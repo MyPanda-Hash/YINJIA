@@ -114,12 +114,17 @@ const orderDailyStampOnly = (mode, today) => (mode === 'incremental' ? '|D' + to
 /**
  * 金蝶「销售出库单」的业务类型 trans_type → MES「出库类别」字典值(普通销售 / 销售退货)。
  *
- * 实测口径:真实账套(2026-11-28)`sal_out_bound` 已审核单据的 `trans_type` **一律 '2'**,
+ * 实测口径:真实账套(2026-11-28)`sal_out_bound` 的 `trans_type` 多数为 '2',
  * 且 MES 转ERP 推送销售出库单时也是写死 `trans_type='2'`(KingdeePushService:345),
- * 故 '2' = 普通销售。字典只有两值,其它取值**留空**而不是猜一个 —— 猜错比空更难发现。
+ * 故 '2' = 普通销售。字典只有两值,其它取值**不猜**(空串)——猜错比空更难发现。
+ *
+ * ⚠ 2026-11-29 回灌实测:2025 年的历史出库单 `trans_type` 不是 '2'(有的为空),
+ *   这里若返回 null 会撞 `bd_sale_out.业务类型` NOT NULL ⇒ 整单 INSERT 失败
+ *   (首轮 5,644 张里失败 5,243 张)。⇒ 未知值必须写**空串**(与库内既有 417 行的空值同口径),
+ *   不能写 null。
  * (销售退货走另一张单据 `sal_in_bound` / MES `SALE_IN`,不在此列。)
  */
-const saleOutTypeOf = (v) => (String(v ?? '') === '2' ? '普通销售' : null);
+const saleOutTypeOf = (v) => (String(v ?? '') === '2' ? '普通销售' : '');
 
 // ---------- 类型注册表 ----------
 // 订单条目:{ code,label,listPath,detailPath,headTable,lineTable,fingerprintOf,mapHead,mapLines }
