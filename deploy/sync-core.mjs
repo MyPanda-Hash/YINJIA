@@ -475,7 +475,9 @@ export const DOCS = [
         经手人: str(d.emp_name), 部门: str(d.dept_name),
         单据状态: d.bill_status === 'C' ? '已审核' : '草稿',
         审核人: str(d.auditor_name), 审核时间: str(d.audit_time),
-        出库类别: saleOutTypeOf(d.trans_type),
+        // 物理列名是「业务类型」(面板 label 是「出库类别」);这里必须用物理列名 ——
+        // keepKnownCols 只认物理列名,写 label 会被丢弃,然后自动映射的 null 就会撞 NOT NULL。
+        业务类型: saleOutTypeOf(d.trans_type),
         // 见上面 ②:金蝶侧已存在 ⇒ 标记已转ERP,挡住二次推送
         是否已转ERP: '是', ERP单号: str(d.bill_no),
       };
@@ -1286,9 +1288,16 @@ export async function runCore({ mode, configPath, dryRun = false, probe = false,
               log(`【${doc.label}】${known ? '更新' : '新增'} ${d.number || d.id} ${d.name || ''}`);
             }
           } else {
+            // 2026-11-29:显式映射优先于自动映射的**空值**(金蝶字段缺省时 autoExtra 写 null)。
+            //   SALE_OUT 的「业务类型」是 NOT NULL:历史单 trans_type 为空时,自动映射的 null
+            //   会覆盖 mapHead 给的空串 ⇒ 整单 INSERT 失败(首轮回灌 5,243 张)。
+            const explicitHead = doc.mapHead(d, ctx);
+            for (const [k, v] of Object.entries(autoExtra(doc.code, d))) {
+              if (v === null && Object.prototype.hasOwnProperty.call(explicitHead, k)) continue;
+              explicitHead[k] = v;
+            }
             const head = keepKnownCols({
-              ...doc.mapHead(d, ctx),
-              ...autoExtra(doc.code, d),
+              ...explicitHead,
               外部数据ID: str(d.id),
               __创建时间: str(d.create_time),
               __已关闭: d.bill_close_state === 'S' || d.bill_close_state === 'H',
