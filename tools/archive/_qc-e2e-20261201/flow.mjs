@@ -1,16 +1,18 @@
-// 2026-12-01 全链路复跑(服务器 · 测试库 YJ_TEST)
-// 采购订单 → 送料暂收单 → 来料检验单 → 检验数据记录(不合格) → 不合格品处理单(来料) → 回填特采 → 采购入库单
-// 用法: node flow.mjs <step>
+// 2026-12-01 全链路复跑(测试库 YJ_TEST;BASE 可用第三个参数覆盖,如 http://127.0.0.1:8091)
+// 采购订单 → 送料暂收单 → 来料检验单 → 检验数据记录(不合格) → 不合格品处理单(来料) → 通过=采购入库 / 驳回=退料
+// 用法: node flow.mjs <step> [base]
 //   step1 po       造采购订单并审核
 //   step2 recv     由采购订单生送料暂收单并审核
 //   step3 insp     由暂收单生来料检验单,填合格/不合格数量
+//   step3a         检验单审核(合格数量 → 采购入库;不合格数量若有在途处理单则挂起)
 //   step4 rec      造检验数据记录(结论=不合格)+ 提交/审批通过 → 自动生成处理单
-//   step5 tc       处理单提交 + 两级审批通过(回填检验单特采)
-//   step6 audit    检验单审核 → 按特采分流入库
+//   step5r         处理单 提交 + **审批驳回** → 期望:不合格数量 → 暂收退回单(退料)
+//   step5a         处理单 提交 + 两级**审批通过** → 期望:退料草稿撤回 + 采购入库单(特采)
+//   step6          检验单审核(若还没审)
 //   clean          删除本次造的全部单据
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 
-const BASE = 'http://36.140.66.163:8090'
+const BASE = process.argv[3] || 'http://36.140.66.163:8090'
 const STATE = new URL('./flow-state.json', import.meta.url)
 const st = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {}
 const save = () => writeFileSync(STATE, JSON.stringify(st, null, 2), 'utf8')
@@ -33,6 +35,23 @@ const SUPPLIER = '福建鑫恒碳业有限公司'
 const MAT = { code: 'YJ-XH-002', name: '鑫恒酸洗（80-250）', unit: 'kg', wh: '恒亿仓' }
 
 const step = process.argv[2]
+
+/** 当前这批的状态快照:检验行特采 / 处理单状态 / 入库单 / 暂收退回单 */
+async function snapshot() {
+  const list = async (p, kw) => rowsOf(await post('/api/px/queryFormDataList', { panelCode: p, condition: {}, keyword: kw, pageNo: 1, pageSize: 20 }))
+  const inspDoc = (await list('QC_INSP', st.insp)).find((x) => x['单据编号'] === st.insp)
+  const lines = (inspDoc?.detail?.items || []).map((it) => ({ 物料: it['物料编码'], 送检: it['送检数量'], 合格: it['合格数量'], 不合格: it['不合格数量'], 特采: it['特采'] }))
+  const ins = (await list('PURCHASE_IN', st.insp)).filter((x) => JSON.stringify(x).includes(st.insp) || JSON.stringify(x).includes(st.tc || '#none#'))
+  const rets = (await list('QC_RETURN', st.insp)).filter((x) => JSON.stringify(x).includes(st.insp) || JSON.stringify(x).includes(st.tc || '#none#'))
+  const tcs = (await list('QC_TC_IN', st.tc || '#none#')).filter((x) => x['单据编号'] === st.tc)
+  return {
+    检验单: inspDoc ? { 单号: inspDoc['单据编号'], 状态: inspDoc['单据状态'] } : null,
+    检验行: lines,
+    处理单: tcs.map((x) => ({ 单号: x['单据编号'], 状态: x['单据状态'] })),
+    入库单: ins.map((x) => ({ 单号: x['单据编号'], 状态: x['单据状态'], 来源单号: x['来源单号'] })),
+    暂收退回单: rets.map((x) => ({ 单号: x['单据编号'], 状态: x['单据状态'], 检验单号: x['检验单号'], 行数: (x.detail?.items || []).length })),
+  }
+}
 
 if (step === 'step1') {
   const SUPPLIER_CODE = 'YJ-XH'
@@ -138,10 +157,35 @@ if (step === 'step4') {
   console.log('QC_INSP_REC=' + recNo)
 }
 
+if (step === 'step3a') {
+  print('检验单审核(合格数量入库;不合格数量若有在途处理单则挂起)', await btn('QC_INSP', '审核', { 编号: st.insp, 单据编号: st.insp }))
+  const after = await snapshot()
+  console.log('审核后: ' + JSON.stringify(after, null, 1))
+}
+
+if (step === 'step5r') {
+  const rec = rowsOf(await post('/api/px/queryFormDataList', { panelCode: 'QC_INSP_REC', condition: {}, keyword: st.rec, pageNo: 1, pageSize: 5 }))
+    .find((x) => x['单据编号'] === st.rec)
+  st.tc = rec?.['不合格品处理单号'] || st.tc
+  save()
+  const tc = { 编号: st.tc, 单据编号: st.tc }
+  print('处理单提交审批', await btn('QC_TC_IN', '提交审批', tc))
+  print('处理单审批驳回', await btn('QC_TC_IN', '审批驳回', { ...tc, 审批意见: '【造数】不同意让步接收,退回供应商' }))
+  console.log('驳回后: ' + JSON.stringify(await snapshot(), null, 1))
+}
+
+if (step === 'step5a') {
+  const tc = { 编号: st.tc, 单据编号: st.tc }
+  print('处理单重新提交', await btn('QC_TC_IN', '提交审批', tc))
+  print('处理单一级通过', await btn('QC_TC_IN', '审批通过', { ...tc, 审批意见: '【造数】一级同意让步接收' }))
+  print('处理单二级批准', await btn('QC_TC_IN', '审批通过', { ...tc, 审批意见: '【造数】二级批准' }))
+  console.log('通过后: ' + JSON.stringify(await snapshot(), null, 1))
+}
+
 if (step === 'step5') {
   const rec = rowsOf(await post('/api/px/queryFormDataList', { panelCode: 'QC_INSP_REC', condition: {}, keyword: st.rec, pageNo: 1, pageSize: 5 }))
     .find((x) => x['单据编号'] === st.rec)
-  const tcNo = rec?.['不合格品处理单号']
+  const tcNo = rec?.['不合格品处理单号'] || st.tc
   console.log('记录回填的处理单号 = ' + tcNo)
   if (!tcNo) throw new Error('记录上没有回填处理单号')
   st.tc = tcNo
@@ -172,7 +216,9 @@ if (step === 'step6') {
 }
 
 if (step === 'clean') {
-  // 顺序很重要:先拆下游(入库单),再处理单(弃审会补生暂收退回单),最后检验/记录/暂收/采购
+  // 顺序(2026-12-01 定):先弃审**来料检验单** —— inspUnauditCascade 会把它自动生出来的
+  // 采购入库单/暂收退回单(都还是草稿)一并作废;再弃审处理单(此时检验单已非已审核,补分流不会再生单),
+  // 最后逐张删除。反过来的顺序会让"处理单弃审 → inspRouteDefects"又补生一张退回单。
   const un = async (panel, no) => {
     const u = await btn(panel, '弃审', { 编号: no, 单据编号: no })
     console.log(`  弃审 ${panel} ${no} => ${u.code}/${u.message}`)
@@ -184,36 +230,45 @@ if (step === 'clean') {
     return d
   }
   const findNew = async (panel, kw) => {
-    const r = await post('/api/px/queryFormDataList', { panelCode: panel, condition: {}, keyword: kw, pageNo: 1, pageSize: 20 })
-    return rowsOf(r).map((x) => x['单据编号'])
+    const r = await post('/api/px/queryFormDataList', { panelCode: panel, condition: {}, keyword: kw, pageNo: 1, pageSize: 30 })
+    return rowsOf(r)
+  }
+  // 本次造的下游单:按本次检验单号 / 处理单号 / 批次号反查(单号由系统生成,不能写死)
+  const mine = (rows, extra = []) => [...new Set(rows
+    .filter((x) => [st.insp, st.tc, ...extra].some((k) => k && JSON.stringify(x).includes(k)))
+    .map((x) => x['单据编号']))]
+
+  const pi = mine([...await findNew('PURCHASE_IN', st.insp), ...await findNew('PURCHASE_IN', st.tc || st.insp)], ['20261129'])
+  const th = mine([...await findNew('QC_RETURN', st.insp), ...await findNew('QC_RETURN', st.tc || st.insp)])
+  console.log('发现本次下游: 入库单 ' + JSON.stringify(pi) + ' / 暂收退回单 ' + JSON.stringify(th))
+
+  console.log('[1] 来料检验单弃审(连带作废下游草稿)')
+  await un('QC_INSP', st.insp)
+
+  console.log('[2] 不合格品处理单弃审 + 删除')
+  await un('QC_TC_IN', st.tc)
+
+  console.log('[3] 下游单据删除(已由检验单弃审连带作废)')
+  for (const no of pi) { await un('PURCHASE_IN', no); await rm('PURCHASE_IN', no) }
+  for (const no of th) { await un('QC_RETURN', no); await rm('QC_RETURN', no) }
+  for (const no of mine(await findNew('PURCHASE_IN', st.tc || st.insp), ['20261129'])) {
+    if (!pi.includes(no)) { await un('PURCHASE_IN', no); await rm('PURCHASE_IN', no) }
   }
 
-  console.log('[1] 采购入库单(合格/特采各一张):弃审+删除')
-  for (const no of ['PI-2026-11-0178', 'PI-2026-11-0179']) { await un('PURCHASE_IN', no); await rm('PURCHASE_IN', no) }
-
-  console.log('[2] 不合格品处理单:弃审(会清特采/作废入库草稿/可能补生暂收退回单)+删除')
-  await un('QC_TC_IN', st.tc)
-  const rets = await findNew('QC_RETURN', st.tc)
-  for (const no of rets) { console.log('  补生的暂收退回单: ' + no); await rm('QC_RETURN', no) }
+  console.log('[4] 处理单 / 检验单 / 检验数据记录 / 暂收单 / 采购订单 删除')
   await rm('QC_TC_IN', st.tc)
-
-  console.log('[3] 来料检验单:弃审+删除')
-  await un('QC_INSP', st.insp)
   await rm('QC_INSP', st.insp)
-
-  console.log('[4] 检验数据记录:弃审+删除')
   await un('QC_INSP_REC', st.rec)
   await rm('QC_INSP_REC', st.rec)
-
-  console.log('[5] 送料暂收单 / 采购订单:弃审+删除')
   await un('QC_RECV', st.recv)
   await rm('QC_RECV', st.recv)
   await un('PU_ORDER', st.po)
   await rm('PU_ORDER', st.po)
 
-  console.log('[6] 复核:各面板按本次单号/批次反查')
-  for (const [panel, kw] of [['PU_ORDER', st.po], ['QC_RECV', st.recv], ['QC_INSP', st.insp], ['QC_INSP_REC', st.rec], ['QC_TC_IN', st.tc], ['PURCHASE_IN', '20261129'], ['QC_RETURN', st.tc]]) {
-    console.log(`  ${panel} 残留(按 ${kw}) = ` + JSON.stringify(await findNew(panel, kw)))
+  console.log('[5] 复核:各面板按本次单号/批次反查')
+  for (const [panel, kw] of [['PU_ORDER', st.po], ['QC_RECV', st.recv], ['QC_INSP', st.insp],
+    ['QC_INSP_REC', st.rec], ['QC_TC_IN', st.tc], ['PURCHASE_IN', st.insp], ['QC_RETURN', st.insp]]) {
+    console.log(`  ${panel} 残留(按 ${kw}) = ` + JSON.stringify((await findNew(panel, kw)).map((x) => x['单据编号'] + '/' + x['单据状态'])))
   }
 }
 

@@ -4742,6 +4742,11 @@ public class ButtonService {
                 + " WHERE panel_code = ? AND doc_no = ? AND pending = 'Y'", def.code(), no);
         if (n == 0) throw new IllegalStateException("单据已被审批或驳回，请刷新后查看");
         recordApproval(def.code(), no, "REJECT", "REJECTED", opinion, node);
+        // 不合格品处理单(来料)被驳回 = **不同意让步接收** ⇒ 该行不合格数量按「退回供应商」分流:
+        //   检验单已审核就当场生成暂收退回单(退料);未审核则等它审核时按 特采=0 正常退回
+        //   (驳回后本单不再是"在途",见 ngDisposalInFlight)。2026-12-01 用户口径:
+        //   「审核通过是采购入库,驳回是退料」。
+        if ("QC_TC_IN".equals(def.code())) tcInRejectedRoute(no, currentUserName());
         // 2026-11-20 产品信息表：驳回即回草稿，两级审批人签名随审批作废清空（重审时再由审批动作写）。
         //   方法内部只认 RD_PROD_INFO，其它面板调用无副作用。
         clearProdInfoApprovers(def.code(), no);
@@ -6912,12 +6917,30 @@ public class ButtonService {
         return byHead.isEmpty() ? "" : nz(byHead.get(0));
     }
 
-    /** 该检验行是否还有**在途**不合格品处理单(草稿/审批中)——在途则挂起不退料,等它出结论 */
+    /** 该检验行是否还有**在途**不合格品处理单(草稿/审批中)——在途则挂起不退料,等它出结论
+     *  ⚠ 例外(2026-12-01):已被**驳回**的处理单虽回草稿,但结论已经出了(不同意让步接收 = 退回供应商)
+     *  ⇒ 不算在途,放行退料。判据取审批留痕最后一条动作(驳回后修改/重新提交会再写新记录,自然恢复在途)。 */
     private boolean ngDisposalInFlight(String inspNo, String matCode, String matName) {
         String ngNo = ngDisposalNoOf(inspNo, matCode, matName);
         if (ngNo.isEmpty()) return false;
         String st = String.valueOf(docStatusOf("QC_TC_IN", ngNo).get("status"));
-        return "草稿".equals(st) || "审批中".equals(st) || "待二级审批".equals(st) || "修改中".equals(st);
+        boolean inFlight = "草稿".equals(st) || "审批中".equals(st) || "待二级审批".equals(st) || "修改中".equals(st);
+        if (!inFlight) return false;
+        return !("草稿".equals(st) || "修改中".equals(st)) || !ngDisposalRejected(ngNo);
+    }
+
+    /** 不合格品处理单最后一条审批留痕是不是「驳回」(驳回 = 已有结论:退回供应商) */
+    private boolean ngDisposalRejected(String ngNo) {
+        if (ngNo == null || ngNo.isEmpty()) return false;
+        try {
+            List<String> acts = jdbc.queryForList(
+                    "SELECT TOP 1 action FROM yj_form_approval WHERE panel_code = 'QC_TC_IN' AND form_no = ?"
+                            + " ORDER BY id DESC", String.class, ngNo);
+            return !acts.isEmpty() && "REJECT".equalsIgnoreCase(nz(acts.get(0)));
+        } catch (Exception e) {
+            log.warn("[不合格分流] 读审批留痕失败(按在途处理):{} {}", ngNo, e.getMessage());
+            return false;
+        }
     }
 
     /**
@@ -7088,7 +7111,60 @@ public class ButtonService {
         } else {
             log.warn("[让步接收] 不合格品处理单 {} 找不到来源来料检验单,特采字段未回填(不影响审批)", no);
         }
+        // 2026-12-01:本单此前被驳回过(那时已按"退回供应商"生了暂收退回单草稿)⇒ 现在改成让步接收,
+        // 先把那张退料草稿撤回(链释放),否则 defectRouted 会挡着不让生采购入库单。
+        withdrawDownstreamDrafts(inspNo, rowId, "QC_RETURN", false, user);
         inspRouteDefects(inspNo, user);
+    }
+
+    /**
+     * 不合格品处理单(来料)**审批驳回**的分流(2026-12-01 用户口径「审核通过是采购入库,驳回是退料」):
+     * 驳回 = 不同意让步接收 ⇒ 该行不合格数量按「退回供应商」处理:
+     * ① 检验行「特采」清 0(驳回不是让步接收);
+     * ② 极端路径(通过 → 弃审 → 重提交 → 驳回)可能还留着"特采"入库草稿 —— 先撤掉,保证只剩退料这一条路;
+     * ③ 检验单已审核 ⇒ 立刻生暂收退回单;未审核则等它审核时按 特采=0 退回(驳回后本单不再算"在途")。
+     */
+    private void tcInRejectedRoute(String no, String user) {
+        String inspNo = ngInspNoOf(no);
+        Integer rowId = ngInspRowIdOf(no, inspNo);
+        if (rowId != null) {
+            jdbc.update("UPDATE qc_insp_detail SET 特采 = 0, asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?", user, rowId);
+        } else if (!inspNo.isEmpty()) {
+            jdbc.update("UPDATE qc_insp_detail SET 特采 = 0, asp_user2 = ?, asp_time2 = GETDATE()"
+                            + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " AND 物料名称 = (SELECT TOP 1 产品名称 FROM qc_tc_in WHERE 单据编号 = ?)",
+                    user, inspNo, no);
+        }
+        withdrawDownstreamDrafts(inspNo, rowId, "PURCHASE_IN", true, user);
+        log.info("[不合格驳回] 不合格品处理单 {} 审批驳回 → 特采=否,按「退回供应商」分流(检验单已审核则生暂收退回单)", no);
+        inspRouteDefects(inspNo, user);
+    }
+
+    /**
+     * 撤回某检验行已分流出去的下游**草稿**(改判时用:通过↔驳回互切)。
+     * 只作废草稿/修改中的;已审核的下游单不硬拆,抛提示让人先弃审(与其它级联同一口径)。
+     *
+     * @param targetPanel PURCHASE_IN(让步接收入库) / QC_RETURN(暂收退回)
+     * @param specialOnly true = 只撤"特采"那条入库链(合格品入库不动)
+     */
+    private void withdrawDownstreamDrafts(String inspNo, Integer rowId, String targetPanel,
+                                          boolean specialOnly, String user) {
+        if (inspNo == null || inspNo.isEmpty() || rowId == null) return;
+        String sql = "SELECT DISTINCT target_form_no FROM form_flow_link WHERE source_line_key = ?"
+                + " AND link_status = 'ACTIVE' AND target_panel_code = ?"
+                + (specialOnly ? " AND ISNULL(备用1, N'') = N'特采'" : "");
+        List<String> nos = jdbc.queryForList(sql, String.class, inspNo + "#" + rowId, targetPanel);
+        if (nos.isEmpty()) return;
+        PanelRegistry.PanelDef p = registry.panel(targetPanel);
+        for (String tno : nos) {
+            String st = String.valueOf(docStatusOf(targetPanel, tno).get("status"));
+            if ("草稿".equals(st) || "修改中".equals(st)) {
+                voidDoc(p, tno, user);
+                log.info("[不合格改判] 撤回 {} 草稿 {}(检验行 {} 改走另一条路)", targetPanel, tno, inspNo + "#" + rowId);
+            } else {
+                throw new IllegalStateException(p.name() + " " + tno + " 已审核,请先弃审该单再改判");
+            }
+        }
     }
 
     /**
