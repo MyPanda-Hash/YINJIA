@@ -271,6 +271,9 @@ public class QcFlowService {
                     ng.不合格品数量 AS 不合格品处理数量,
                     ISNULL(ng.最终处理结果, N'') AS 不合格品处理结果,
                     %s AS 不合格品处理状态,
+                    /* 处理单已「审批驳回」= 结论已出(退回供应商),不再算"待不合格品处理"(2026-12-01)。
+                       判据与 ButtonService.ngDisposalRejected 同一口径:该单最后一条审批留痕是 REJECT。 */
+                    ISNULL(ng.处理单已驳回, 0) AS 不合格品处理已驳回,
                     /* 检验行的「特采」回填(2026-11-28 用户口径:靠它判断不合格数量进采购入库还是暂收退料) */
                     ISNULL(ins.特采, 0) AS 特采,
                     /* ── 入库 ── */
@@ -354,7 +357,11 @@ public class QcFlowService {
                      先按检验单号,再按「批次号 + 产品名称=物料名称」兜底 */
                   OUTER APPLY (SELECT TOP 1 t.单据编号 AS 不合格品处理单号, t.单据日期 AS 不合格品处理日期,
                                       t.不合格品数量, t.最终处理结果,
-                                      t.单据状态 AS 不合格品处理单头状态, t.审核时间 AS 不合格品处理审核时间
+                                      t.单据状态 AS 不合格品处理单头状态, t.审核时间 AS 不合格品处理审核时间,
+                                      /* 最后一条审批留痕是「驳回」⇒ 处理单虽回草稿,结论已经出了(退回供应商) */
+                                      CASE WHEN (SELECT TOP 1 a.action FROM dbo.yj_form_approval a
+                                                  WHERE a.panel_code = N'QC_TC_IN' AND a.form_no = t.单据编号
+                                                  ORDER BY a.id DESC) = N'REJECT' THEN 1 ELSE 0 END AS 处理单已驳回
                                  FROM dbo.qc_tc_in t
                                 WHERE ISNULL(t.asp_cancel,'N') <> 'Y'
                                   /* 已作废的处理单不挂上来(同退回单口径:软删只写 yj_doc_status.canceled) */
@@ -442,7 +449,7 @@ public class QcFlowService {
                   WHEN c.送料状态 <> N'已审核' THEN N'送料'
                   WHEN c.需检验 = 1 AND (c.检验单号 IS NULL OR c.检验状态 <> N'已审核'
                        OR c.检验数据记录单号 IS NULL OR c.检验数据记录状态 <> N'已审核') THEN N'检验'
-                  WHEN c.不合格品处理单号 IS NOT NULL
+                  WHEN c.不合格品处理单号 IS NOT NULL AND ISNULL(c.不合格品处理已驳回, 0) = 0
                        AND c.不合格品处理状态 IN (N'草稿', N'审批中') THEN N'不合格品处理'
                   WHEN c.退货单号 IS NOT NULL AND c.退货状态 IN (N'草稿', N'审批中') THEN N'退货'
                   WHEN c.入库单号 IS NULL AND c.退货单号 IS NULL
