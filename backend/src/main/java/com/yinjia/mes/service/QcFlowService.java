@@ -323,7 +323,11 @@ public class QcFlowService {
                                   AND r.来料检验单号 = ins.检验单号
                                   AND (ISNULL(r.物料编码, N'') = d.物料编码 OR ISNULL(r.物料编码, N'') = N'')
                                 ORDER BY CASE WHEN r.物料编码 = d.物料编码 THEN 0 ELSE 1 END, r.id DESC) rec
-                  /* 暂收退回单(不合格退回):先按检验单号,再按「批次号 + 明细物料编码」兜底 */
+                  /* 暂收退回单(不合格退回):先按检验单号,再按「批次号 + 明细物料编码」兜底。
+                     2026-12-01 两条口径(用户:「允许特采后,不合格数量应该都为采购入库的,不应该出现退料的情况」):
+                       ① 已作废的退回单不再挂上来(删除=软删只写 yj_doc_status.canceled,asp_cancel 仍是 N,
+                          不过滤就会把"驳回时生成、改判通过后作废"的那张退回单一直显示在看板上);
+                       ② 本行「特采=1」(让步接收)时整格不取退回单 —— 那批料走采购入库,不存在退货。 */
                   OUTER APPLY (SELECT TOP 1 r.单据编号 AS 退货单号, r.单据日期 AS 退货日期, r.退货类型,
                                       r.单据状态 AS 退货头状态, r.审核时间 AS 退货审核时间,
                                       r.是否已转ERP AS 退货已转ERP, r.ERP单号 AS 退货ERP单号,
@@ -334,6 +338,10 @@ public class QcFlowService {
                                           AND (rx.物料编码 = d.物料编码 OR ISNULL(rx.物料编码, N'') = N'')) AS 退货数量
                                  FROM dbo.qc_return r
                                 WHERE ISNULL(r.asp_cancel,'N') <> 'Y'
+                                  AND ISNULL(ins.特采, 0) = 0
+                                  AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s
+                                                   WHERE s.panel_code = N'QC_RETURN' AND s.doc_no = r.单据编号
+                                                     AND ISNULL(s.canceled,'N') = 'Y')
                                   AND ((ins.检验单号 IS NOT NULL AND r.检验单号 = ins.检验单号)
                                        OR (ISNULL(d.批次号, N'') <> N'' AND r.批次号 = d.批次号
                                            AND EXISTS (SELECT 1 FROM dbo.qc_return_detail rx
@@ -349,6 +357,10 @@ public class QcFlowService {
                                       t.单据状态 AS 不合格品处理单头状态, t.审核时间 AS 不合格品处理审核时间
                                  FROM dbo.qc_tc_in t
                                 WHERE ISNULL(t.asp_cancel,'N') <> 'Y'
+                                  /* 已作废的处理单不挂上来(同退回单口径:软删只写 yj_doc_status.canceled) */
+                                  AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s2
+                                                   WHERE s2.panel_code = N'QC_TC_IN' AND s2.doc_no = t.单据编号
+                                                     AND ISNULL(s2.canceled,'N') = 'Y')
                                   AND ((ins.检验单号 IS NOT NULL AND t.检验单号 = ins.检验单号)
                                        OR (ISNULL(d.批次号, N'') <> N'' AND t.批次号 = d.批次号
                                            AND t.产品名称 = d.物料名称))

@@ -7119,6 +7119,20 @@ public class ButtonService {
         // 2026-12-01:本单此前被驳回过(那时已按"退回供应商"生了暂收退回单草稿)⇒ 现在改成让步接收,
         // 先把那张退料草稿撤回(链释放),否则 defectRouted 会挡着不让生采购入库单。
         withdrawDownstreamDrafts(inspNo, rowId, "QC_RETURN", false, user);
+        // 同上再补一轮兜底:按「检验单号 或 同批次+物料」认出来的退回单草稿(可能没有精确行键)也撤掉,
+        // 保证「特采=1 ⇒ 不合格数量全进采购入库、不留退料」(用户口径 2026-12-01)。
+        String matCode = "";
+        if (rowId != null) {
+            List<String> ms = jdbc.queryForList("SELECT 物料编码 FROM qc_insp_detail WHERE id = ?", String.class, rowId);
+            matCode = ms.isEmpty() ? "" : nz(ms.get(0));
+        } else if (!inspNo.isEmpty()) {
+            List<String> ms = jdbc.queryForList(
+                    "SELECT TOP 1 x.物料编码 FROM qc_insp_detail x JOIN qc_tc_in t ON t.产品名称 = x.物料名称"
+                            + " WHERE x.单据编号 = ? AND t.单据编号 = ? AND ISNULL(x.asp_cancel,'N') <> 'Y'",
+                    String.class, inspNo, no);
+            matCode = ms.isEmpty() ? "" : nz(ms.get(0));
+        }
+        voidDraftReturnsOfInspLine(inspNo, matCode, "", user);
         inspRouteDefects(inspNo, user);
     }
 
@@ -7151,6 +7165,37 @@ public class ButtonService {
         throw new IllegalStateException("还有不合格品处理单没出结论：" + String.join("、", pending)
                 + "。请先到「不合格品处理单(来料)」点『审批通过』（让步接收 → 采购入库）或『审批驳回』（退回供应商 → 退料），"
                 + "再回来审核本检验单 —— 审核时按明细行『特采』字段分流");
+    }
+
+    /**
+     * 让步接收生效(特采=1)时,把该检验行对应的**暂收退回单草稿**撤掉 —— 用户口径(2026-12-01):
+     * 「允许特采后,不合格数量应该都为采购入库的,不应该出现到退料的情况」。
+     *
+     * <p>认单范围:链路(QC_INSP→QC_RETURN)之外,再按「检验单号 或 同批次 + 明细物料编码」兜底 ——
+     * 驳回那一步生成的退回单可能是按批次兜底挂上的(没有精确行键),只按 source_line_key 撤不干净。
+     * 已审核的退回单不硬拆:抛提示让人先弃审(不会出现"退料已入账、又改成让步接收"的两头都有)。
+     */
+    private void voidDraftReturnsOfInspLine(String inspNo, String matCode, String matName, String user) {
+        if (inspNo == null || inspNo.isEmpty()) return;
+        List<String> nos = jdbc.queryForList(
+                "SELECT DISTINCT r.单据编号 FROM dbo.qc_return r"
+                        + " JOIN dbo.qc_return_detail rx ON rx.单据编号 = r.单据编号 AND ISNULL(rx.asp_cancel,'N') <> 'Y'"
+                        + " WHERE ISNULL(r.asp_cancel,'N') <> 'Y'"
+                        + "   AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code = N'QC_RETURN'"
+                        + "                    AND s.doc_no = r.单据编号 AND ISNULL(s.canceled,'N') = 'Y')"
+                        + "   AND (r.检验单号 = ?"
+                        + "        OR ISNULL(r.批次号, N'') = ISNULL((SELECT TOP 1 批次号 FROM dbo.qc_insp WHERE 单据编号 = ?), N''))"
+                        + "   AND (rx.物料编码 = ? OR ISNULL(rx.物料编码, N'') = N'')",
+                String.class, inspNo, inspNo, nz(matCode));
+        for (String no : nos) {
+            String st = String.valueOf(docStatusOf("QC_RETURN", no).get("status"));
+            if ("草稿".equals(st) || "修改中".equals(st)) {
+                voidDoc(registry.panel("QC_RETURN"), no, user);
+                log.info("[让步接收] 撤回暂收退回单草稿 {}（检验单 {} 改判为让步接收，不合格数量全进采购入库）", no, inspNo);
+            } else {
+                throw new IllegalStateException("暂收退回单 " + no + " 已审核，请先弃审该退回单，再按让步接收处理");
+            }
+        }
     }
 
     /**
