@@ -361,6 +361,21 @@ YINJIA-MES = light-mes 面板引擎(Vue3) + Spring Boot + SQL Server `HSDZ_MES`,
 ⇒ 纸面格子一律**按内容自然高度**(`flex:0 0 auto` + 合理 `min-height`),行容器用 `min-height`
 而非固定 `height`;修完用**注入长文本**实测(把等长原文写进 DOM 再量 boundingBox),不要只依赖短内容截图。
 
+### ⑪ 菜单名/位置不对 = `yj_menu_node` 覆盖行,不是迁移没跑
+
+左栏 = 代码基线 `frontend/src/business/menus.js` **+** 覆盖表 `yj_menu_node`
+(`business/menuOverrides.js` 合并,**有覆盖行就以覆盖行为准**)。「系统管理平台 · 菜单设计」保存走
+`MenuNodeService.replaceAll` 的**整表替换** ⇒ 保存过一次,就把当时整棵树的名字/上级/顺序全钉进库,
+**此后代码里搬菜单、改菜单名,界面一律不变**(迁移脚本跑得再对也没用)。
+
+- 判据:纸面标题 / 权限页分组错 → 查 `yj_panel.panel_name / module_group`;左栏名称或位置错 → 查
+  `yj_menu_node`(`GET /api/sys/menu/nodes` 与 `menus.js` 逐节点比,漂移数应 0)。
+- 修法:改/删那几行覆盖(整表 POST 回写,或 `POST /api/sys/menu/reset` 清空 = 全按代码基线),
+  别去翻 `tools/*.sql` 找"没跑的脚本"。
+- 现场实例(2026-12-01):2026-11-23 09:41 保存快照(226 行),把 `QC_TC_IN` 钉在
+  智能供应链>采购管理>单据、名「特采单」;迁移早跑过(`yj_panel` 已是 不合格品处理单(来料)/品质管理)。
+  同批还残留 生产领料单→材料出库单 等 6 处。取证/复跑:`tools/archive/_menu-override-audit-20261201/`。
+
 ---
 
 ## 6. 文档索引(唯一一份)
