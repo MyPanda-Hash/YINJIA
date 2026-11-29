@@ -3415,6 +3415,9 @@ public class ButtonService {
         // 来料检验单「合格数量」必填兜底(2026-11-17 用户口径):保存已拦一道,但「保存为草稿」豁免必填,
         // 草稿仍可直接审核 ⇒ 审核这一环按**库里的行**复核;审核下游按合格数量分流入库/退料,空了就断链。
         if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no);
+        // 2026-12-01 用户口径:「不合格处理单审批通过或者驳回后,再审批来料检验,根据来料检验的特采字段判断是否特采入库」
+        //   ⇒ 有不合格数量、但对应的不合格品处理单还没出结论(草稿未提交/审批中/待二级)时,不许先审检验单。
+        assertNgDisposalConcluded(def.code(), no);
         // 文档级必填(表头 + 明细全字段,按库里的单据判):审核/审批通过/提交审批三个状态推进点共用,
         // 2026-11-17 用户口径「必填没填也可以提交审批」。
         ensureDocRequiredFilled(def, no, "审核");
@@ -4434,6 +4437,8 @@ public class ButtonService {
         ensureDocRequiredFilled(def, no, "审批通过");
         // 来料检验单的「送检数量 > 0 / 合格数量非空 / 数量守恒」在审批通过前再核一遍(同审核口径)
         if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no);
+        // 2026-12-01:不合格品处理单没出结论前不许审检验单(审核/审批通过两条路都拦)
+        assertNgDisposalConcluded(def.code(), no);
         // 产品变更申请表(2026-11-19):会签全过后的第二节点 = 管理员终审（状态「待批准」）。
         // 与质量单据的「二级审批」共用 approve_node=2，但语义/落点不同 ⇒ 单独分流转发，
         // 不能落进 approveSecond（那里是质量单据的「批准」回填与通知口径）。
@@ -7115,6 +7120,37 @@ public class ButtonService {
         // 先把那张退料草稿撤回(链释放),否则 defectRouted 会挡着不让生采购入库单。
         withdrawDownstreamDrafts(inspNo, rowId, "QC_RETURN", false, user);
         inspRouteDefects(inspNo, user);
+    }
+
+    /**
+     * 来料检验单**审核/审批通过前**的闸(2026-12-01 用户口径):
+     * 「不合格处理单审批通过或者驳回后,再审批来料检验,根据来料检验的特采字段判断是否特采入库」。
+     *
+     * <p>即流程顺序必须是:检验数据记录(不合格) → 不合格品处理单**出结论**(通过=让步接收 / 驳回=退回供应商)
+     * → 再来料检验单审核,审核那一刻按明细行「特采」分流(1=采购入库,0=暂收退回)。
+     * 处理单还在途(草稿未提交 / 审批中 / 待二级)时先审检验单,会按"还没定"的 特采=0 走退料,
+     * 现场就得返工作废 —— 故这里直接拦下并给出可操作的提示。
+     *
+     * <p>放行条件:该行没有不合格数量,或处理单已出结论(已审核 / 已驳回 / 已作废 / 根本没有处理单)。
+     */
+    private void assertNgDisposalConcluded(String panelCode, String no) {
+        if (!"QC_INSP".equals(panelCode)) return;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, 物料编码, 物料名称, ISNULL(NULLIF(不合格数量,0), 不良数量) AS 不合格数量"
+                        + " FROM qc_insp_detail WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", no);
+        List<String> pending = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            if (numOr(r.get("不合格数量")) <= 0.000001) continue;
+            String mat = nz(r.get("物料编码"));
+            String name = nz(r.get("物料名称"));
+            if (!ngDisposalInFlight(no, mat, name)) continue;
+            String ngNo = ngDisposalNoOf(no, mat, name);
+            pending.add((ngNo.isEmpty() ? "不合格品处理单" : ngNo) + "（" + name + "）");
+        }
+        if (pending.isEmpty()) return;
+        throw new IllegalStateException("还有不合格品处理单没出结论：" + String.join("、", pending)
+                + "。请先到「不合格品处理单(来料)」点『审批通过』（让步接收 → 采购入库）或『审批驳回』（退回供应商 → 退料），"
+                + "再回来审核本检验单 —— 审核时按明细行『特采』字段分流");
     }
 
     /**
