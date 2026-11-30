@@ -2928,8 +2928,6 @@ import { SHEET_MARGIN, SHEET_MM, SHEET_PAGE_H, SHEET_PAGE_W, planSheetPages, she
 import { printInPage } from '@core/panel/printChannel'
 import { docKeyOf, findStashedRow, stashKeysToDrop } from '@core/panel/tabDraft'
 import { detailRailColumn } from '@core/panel/docRailDetail'
-// 左栏「采购订单号」只印一个号 + `...`(2026-12-02):合单生单的表头是多单串,口径收在纯函数里
-import { poRailColumn } from '@core/panel/docRailPoNo'
 import { useUnsavedStore } from '@/stores/unsaved'
 
 import QrLabelDialog from './QrLabelDialog.vue'
@@ -6891,11 +6889,7 @@ const ERP_TAG_COL = {
  * 取值口径收在 @core/panel/docRailDetail(纯函数 + 单测),这里只做引用,别再本地复制一份。
  */
 const DOC_RAIL_PANELS = {
-  // 送料暂收单(2026-09-20 面板编码由 SL_RECV 改;原「部门」列实测 12 单仅 1 单有值,按链路可见性换成采购订单号,再加批次号)
-  // 「采购订单号」走 poRailColumn(2026-12-02 用户口径「只显示一个采购订单号,并且用...表示有多个订单号」):
-  //   合单生单会把全部来源订单号用「、」写进表头 ⇒ 原来的裸字符串列把整格撑到几百 px,别的列全被挤走;
-  //   现在只印第一个号 + `...`,完整串仍在本单纸面/明细行的「采购单号」上看。
-  QC_RECV: ['供应商', poRailColumn(), '批次号'],
+  QC_RECV: ['供应商', '采购订单号', '批次号'],   // 送料暂收单(2026-09-20 面板编码由 SL_RECV 改;原「部门」列实测 12 单仅 1 单有值,按链路可见性换成采购订单号,再加批次号)
   // 来料检验单(2026-11-20 用户口径:「来料检验单左侧的栏目进行修改,供应商无需显示,显示物料编码物料名称」):
   //   供应商对本单不承载信息(同一供应商一天可能十几张单),品质在左栏要的是"这张单检的是哪个料"。
   //   ⚠ 物料编码/物料名称是**明细字段**(qc_insp 头表没有这两列)⇒ 用 derive 列从明细去重派生,
@@ -6903,8 +6897,7 @@ const DOC_RAIL_PANELS = {
   QC_INSP: [
     detailRailColumn('物料编码'),
     detailRailColumn('物料名称'),
-    // 采购订单号同样只印一个号 + `...`(2026-12-02,与送料暂收单同一口径)
-    poRailColumn(),
+    '采购订单号',
     '批次号',
   ],
   // 暂收退料单(2026-10-19 接入转ERP ⇒ 左栏补「ERP单」派生列,与其余五张出入库单同款):
@@ -7116,15 +7109,6 @@ function railTitle(name) {
   const wordish = (ch) => /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/.test(ch || '')
   return wordish(base.slice(-1)) && wordish(suffix[0]) ? base + ' ' + suffix : base + suffix
 }
-/**
- * 「左栏可展开大窗」的面板白名单(2026-12-02 用户口径
- * 「送料暂收、来料检验单不能够一个展开全部看全。不够方便」)。
- *
- * 只登记用户点名的两张单:DocSelectRail 的展开按钮是 **opt-in**(prop `expandable`),
- * 未登记的面板左栏与从前一模一样 —— 延续 2026-11-10「不要改动其他页面左栏」的口径。
- * 以后谁再要"展开看全",往这个数组加面板编码即可(组件侧零改动)。
- */
-const RAIL_EXPAND_PANELS = ['QC_RECV', 'QC_INSP']
 const docRailCfg = computed(() => {
   const middles = DOC_RAIL_PANELS[panelCode.value]
   if (!middles) return null
@@ -7171,8 +7155,6 @@ const railBind = computed(() => ({
   // 其余面板 tabs=[] ⇒ DocSelectRail 不渲染页签条,左栏与改动前完全一致
   tabs: railStatusTabs.value,
   activeTab: railStatusTab.value,
-  // 展开大窗(2026-12-02):只有登记进 RAIL_EXPAND_PANELS 的面板栏头才有「⤢ 展开」
-  expandable: RAIL_EXPAND_PANELS.includes(panelCode.value),
 }))
 /**
  * 预览态专用的 rail 绑定：与 railBind 同一套字段，但

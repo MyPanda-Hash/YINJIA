@@ -6879,6 +6879,13 @@ export default {
     '扫物料码解锁:只有这张领料单里的物料才能退;数量默认填可退数量,可改': 'Scan a material code to unlock it: only materials on this picking note can be returned; the quantity defaults to the returnable amount and can be edited',
     // 2026-12-02:退料/领料填数口径(默认 0、小数按需显示)+ 生单先选领料类型
     '扫物料码解锁:只有这张领料单里的物料才能退;数量默认 0,自己填(上限是「本次可退」)': 'Scan a material code to unlock it: only materials on this picking note can be returned; the quantity starts at 0 for you to fill in (capped by "returnable now")',
+    // 2026-12-02:物料码里带的批次号/数量 + 连带的仓库(只展示,不影响逻辑;扫到的批次不领标黄)
+    '该批可用': 'Available in this batch',
+    '码里这一批在库存里没有找到:不影响继续,仓库/数量以金蝶库存为准': 'This batch from the code was not found in stock. You can still continue — warehouse and quantity follow the Kingdee stock.',
+    '二维码里的批次号与数量只作参考,不参与领料判定': 'Batch and quantity in the QR code are for reference only; they do not affect picking.',
+    '扫到的这一批': 'The scanned batch',
+    '这次不领(可以这样:不影响提交,只是提醒)': ' is not issued this time (that is allowed — it does not block submission, just a reminder)',
+    '扫到的这一批这次不领:不影响加入清单,只是提醒这批没出库': 'The scanned batch is not issued this time: it does not block adding to the list — just a reminder that this batch is not going out',
     '生成哪种领料单': 'Which picking sheet to create',
     '组装领料': 'Assembly picking',
     '混料领料': 'Mixing picking',

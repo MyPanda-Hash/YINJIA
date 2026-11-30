@@ -129,6 +129,11 @@
           </div>
         </div>
 
+        <!-- 二维码里带的批次/数量 + 连带出来的仓库(2026-12-02 用户口径
+             「物料码会带批次号和数量,要显示他们的信息,最好可以连带出仓库信息。但是不影响实际逻辑」)
+             ⇒ 纯展示:领多少、扣哪几批仍由勾选 + 本次数量决定。 -->
+        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" />
+
         <!-- 解锁区(2026-10-30):扫到物料才出现;「写入」或「取消」后**重新锁定**回到扫码 -->
         <template v-if="cur">
           <div class="mp-row mp-qty">
@@ -173,7 +178,11 @@
               v-for="(b, i) in batchRows"
               :key="i"
               class="mp-batch-row"
-              :class="{ 'is-checked': b.checked, 'is-scanned': b.scanned }"
+              :class="{
+                'is-checked': b.checked,
+                'is-scanned': b.scanned,
+                'is-skip': skipScanned && b.scanned && round4(b.qty) <= 0,
+              }"
             >
               <span class="mp-bh-lot">
                 <el-checkbox :model-value="b.checked" @change="(v) => onBatchCheck(i, v)" />
@@ -190,6 +199,11 @@
             <div v-if="shortage > 0" class="mp-warn">
               {{ tt('库存不够') }}:{{ tt('还差') }} {{ fmtQty(shortage) }} {{ cur.单位 }}
               · {{ tt('可再勾选别的批次') }}
+            </div>
+            <!-- 2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」:
+                 扫到的那一批这次没出库 ⇒ 标黄提醒(只提醒,不拦提交)。 -->
+            <div v-else-if="skipScanned" class="mp-warn mp-warn-skip">
+              {{ tt('扫到的这一批') }}{{ scannedLotText }}{{ tt('这次不领(可以这样:不影响提交,只是提醒)') }}
             </div>
             <div v-else-if="nonFifo" class="mp-warn">{{ tt('当前不是先进先出,已写进明细备注') }}</div>
           </div>
@@ -321,7 +335,8 @@ import { tt } from '@/i18n'
 import { parseMaterialCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
 import { makeBatchRows, allocateScannedFirst, reallocate, pickProgress, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
-import { isDefaultLot, checkAll, allCheckedState } from '@/business/batchAlloc'
+import { isDefaultLot, checkAll, allCheckedState, skippedScanned } from '@/business/batchAlloc'
+import ScanCodeInfo from './ScanCodeInfo.vue'
 import { printWoQr } from '@/business/print-formats'
 import { printSlip } from '@/business/slipPrintFlow'
 import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStation'
@@ -393,6 +408,11 @@ const curQty = ref(0)
 /** 被点中的明细行(只用于高亮与提示,不解锁 —— 见 pickRow 注释) */
 const curRow = ref(null)
 const batchRows = ref([])
+/**
+ * 这次扫的物料码里带的信息(2026-12-02):批号 / 数量 / 连带出来的仓库与该批可用量。
+ * **只做展示**(用户口径「不影响实际逻辑」)—— 扣哪几批仍由勾选 + 本次数量决定。
+ */
+const scanInfo = ref(null)
 const saving = ref(false)
 const submitting = ref(false)
 const printing = ref(false)
@@ -445,6 +465,16 @@ const shortage = computed(() => round4((Number(curQty.value) || 0) - batchRows.v
 /** 表头「全选批次」勾选框状态:全勾 true / 全不勾 false / 一半 indeterminate */
 const batchAllOn = computed(() => allCheckedState(batchRows.value))
 const nonFifo = computed(() => isNonFifo(batchRows.value))
+/**
+ * 扫到的那一批这次没出库(别的批次有量)⇒ 标黄提醒。
+ * 纯展示,不参与提交判定(用户口径「可以不领这项批次号的料,但是标黄」)。
+ */
+const skipScanned = computed(() => skippedScanned(batchRows.value))
+/** 被跳过的那一批批号(提示语里点名,空则只说"这一批") */
+const scannedLotText = computed(() => {
+  const hit = batchRows.value.find((b) => b.scanned)
+  return hit && hit.lot ? `(${hit.lot})` : ''
+})
 /** 本次退料合计 */
 const returnTotal = computed(() => round4(Object.values(returnQty.value).reduce((s, v) => s + (Number(v) || 0), 0)))
 
@@ -572,6 +602,7 @@ async function refreshDoc() {
 async function loadDoc() {
   if (!docId.value) { errText.value = tt('没有指定单据:请从生产领料列表点进来'); return }
   clearMsg()
+  scanInfo.value = null
   try {
     const res = await request.get('/px/mobilePick/doc', { params: { id: docId.value } })
     const d = res.data?.data || res.data || {}
@@ -645,12 +676,27 @@ function pickRow(r) {
   okText.value = `${tt('请扫物料码')}: ${r.编码}${r.名称 ? ' · ' + r.名称 : ''}`
 }
 
-/** 扫物料码 → 后端校验并回可用量/可退量 */
-async function scanMaterial(scanBatch) {
-  const code = String(matText.value || '').trim()
+/**
+ * 扫物料码 / 手输编码 → 后端校验并回可用量(领料)。
+ *
+ * <p>2026-12-02:物料标识卡二维码现在是 `公司代码@物料编码[@批号[@每箱数量]]`
+ * ⇒ 这里**先解析**:物料编码照旧送后端查库存;批号仍只用于"排序优先"(口径不变);
+ * 批号与每箱数量**只做展示**({@link ScanCodeInfo} 信息条),用户口径「不影响实际逻辑」。
+ *
+ * @param {string} [rawArg] 原始码(相机扫/壳回传会给);不传、或不是字符串(如回车事件对象)就用输入框里的
+ */
+async function scanMaterial(rawArg) {
+  const arg = typeof rawArg === 'string' ? rawArg.trim() : ''
+  const raw = arg || String(matText.value || '').trim()
+  const parsed = parseMaterialCode(raw)
+  const code = parsed.ok ? parsed.code : raw
+  const scanBatch = parsed.ok ? String(parsed.batch || '').trim() : ''
+  // 码里的数量(每箱数量):老码没有 ⇒ 0,信息条里那一格不显示
+  const scanQty = parsed.ok ? Number(parsed.boxQty) || 0 : 0
   clearMsg()
   cur.value = null
   batchRows.value = []
+  scanInfo.value = null
   if (!code) { errText.value = tt('请先扫描或输入物料编码'); return }
   // 🔴 2026-11-01 用户报障「扫码…没有了」的修正:
   //   上一版把「已完成但生产领料单未审批」时的**扫码区整块隐藏**了 ——
@@ -684,7 +730,7 @@ async function scanMaterial(scanBatch) {
 
     // ── 领料:问库存与批次
     const res = await request.post('/px/mobilePick/scanMaterial', {
-      id: docId.value, code, batch: String(scanBatch || '').trim(), side: 'pick',
+      id: docId.value, code, batch: scanBatch, side: 'pick',
     })
     const d = res.data?.data || res.data || {}
     cur.value = {
@@ -694,7 +740,19 @@ async function scanMaterial(scanBatch) {
       当前数量: Number(d.当前数量) || 0,
       已领数量: 0, 已退数量: 0,
     }
-    batchRows.value = makeBatchRows(Array.isArray(d.批次) ? d.批次 : [], String(scanBatch || '').trim())
+    batchRows.value = makeBatchRows(Array.isArray(d.批次) ? d.批次 : [], scanBatch)
+    // 码里信息条(2026-12-02):批号/数量照实显示,并按「物料+批号」连带出那一批的仓库与可用量。
+    //   码里没带批号 ⇒ 仓库/可用留空(不臆造),只显示物料编码。
+    const hit = scanBatch ? batchRows.value.find((b) => b.lot === scanBatch) : null
+    scanInfo.value = {
+      code: String(cur.value.编码 || code),
+      batch: scanBatch,
+      qty: scanQty > 0 ? scanQty : null,
+      warehouse: hit ? hit.warehouse : '',
+      avail: hit ? hit.avail : null,
+      unit: cur.value.单位 || '',
+      notFound: !!scanBatch && !hit,
+    }
     // 默认领用数量(2026-10-30 用户口径:「默认数量根据领料单需要的数量来」):
     //   ① 这一行已经填过数量 ⇒ 沿用(续领时不要把已填的冲掉);
     //   ② 否则取 **BOM 需求用量**(生单时写在明细备注里,后端解析成 BOM用量 下发);
@@ -836,6 +894,8 @@ function cancelLock() {
   matText.value = ''
   cur.value = null
   batchRows.value = []
+  // 码里信息条跟着一起清(2026-12-02):取消后不该还挂着上一张码的批号/数量
+  scanInfo.value = null
   curQty.value = 0
   clearMsg()
   nextTick(() => matInput.value?.focus?.())
@@ -1077,6 +1137,13 @@ async function submit() {
 .mp-batch-row { border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; }
 .mp-batch-row.is-checked { background: var(--el-color-primary-light-9); }
 .mp-batch-row.is-scanned { box-shadow: inset 3px 0 0 var(--el-color-warning); }
+/* 扫到的那一批这次不领(2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」):
+   整行淡黄 + 左侧黄条加粗 —— 只提醒,不拦提交、不改数量逻辑 */
+.mp-batch-row.is-skip {
+  background: var(--el-color-warning-light-9);
+  box-shadow: inset 3px 0 0 var(--el-color-warning);
+}
+.mp-batch-row.is-skip .mp-batch-lot { color: var(--el-color-warning-dark-2); font-weight: 600; }
 .mp-bh-lot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .mp-bh-lot :deep(.el-checkbox) { height: auto; margin-right: 2px; }
 .mp-batch-lot { min-width: 0; word-break: break-all; }
@@ -1144,6 +1211,8 @@ async function submit() {
 .mp-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
 .mp-hint { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
 .mp-warn { margin-top: 6px; padding: 6px 8px; font-size: 12px; color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); border-radius: 4px; }
+/* 「扫到的这一批这次不领」提示(2026-12-02):比普通提示再多一条左黄条,和批次行的标黄呼应 */
+.mp-warn-skip { border-left: 3px solid var(--el-color-warning); }
 
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace; }
 .num { font-variant-numeric: tabular-nums; }

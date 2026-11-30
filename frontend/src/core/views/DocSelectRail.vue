@@ -19,9 +19,16 @@
       <div class="dsr-head">
         <span class="dsr-title" :title="title">{{ title }}</span>
         <span class="dsr-head-ops">
-          <!-- 展开/关闭:只有挂载方显式传 expandable 的面板才有(其余面板左栏与从前一模一样) -->
-          <span v-if="expandable && !expanded" class="dsr-coll" :title="tt('展开')" @click="setExpanded(true)">⤢</span>
-          <span v-if="expanded" class="dsr-coll" :title="tt('关闭')" @click="setExpanded(false)">✕</span>
+          <!-- 展开/关闭:只有挂载方显式传 expandable 的面板才有(其余面板左栏与从前一模一样)。
+               做成**带边框的文字按钮**而不是光溜溜的 ⤢ 字形:13px 的箭头在这个字号下几乎看不见,
+               用户找不到入口(2026-12-02 实测截图里就是一条淡灰细箭)。 -->
+          <span
+            v-if="expandable && !expanded"
+            class="dsr-expand"
+            :title="tt('展开')"
+            @click="setExpanded(true)"
+          >⤢ {{ tt('展开') }}</span>
+          <span v-if="expanded" class="dsr-expand" :title="tt('关闭')" @click="setExpanded(false)">✕ {{ tt('关闭') }}</span>
           <span v-if="!expanded" class="dsr-coll" :title="tt('收起')" @click="$emit('toggle')">«</span>
         </span>
       </div>
@@ -349,11 +356,27 @@ onBeforeUnmount(() => { detachDrag(); setExpanded(false) })
   border-bottom: 1px solid var(--t-border-light, #edf1ef);
   background: var(--t-card-bg, #fff);
 }
-/* 栏头右侧操作区(展开 ⤢ / 关闭 ✕ / 收起 «):顺序固定、间距 4px,
-   命中框比字号大一圈(padding 3px 6px,实测 ⤢ 约 24×22)—— 16px 高的纯文字太难点。 */
+/* 栏头右侧操作区(展开/关闭 + 收起 «):顺序固定、间距 4px。
+   展开做成**带边框的文字按钮**(⤢ 展开 / ✕ 关闭)—— 纯字形太难点也太难认(13px 的箭头肉眼几乎看不见),
+   按钮样式与系统内其它小按钮同一套(浅主色边 + 主色字 + 4px 圆角)。 */
 .dsr-head-ops { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .dsr-head-ops .dsr-coll { font-size: 13px; line-height: 16px; padding: 3px 6px; border-radius: 4px; }
 .dsr-head-ops .dsr-coll:hover { background: var(--t-hover-bg, #e9f3f0); }
+.dsr-expand {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--el-color-primary-light-5, #88b4ac);
+  border-radius: 4px;
+  background: var(--el-color-primary-light-9, #e8f1ef);
+  color: var(--t-primary-dark, #0d584c);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+.dsr-expand:hover { background: var(--el-color-primary-light-8, #cfe1de); }
 .dsr-title {
   overflow: hidden;
   text-overflow: ellipsis;
