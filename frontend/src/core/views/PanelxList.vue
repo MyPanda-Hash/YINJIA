@@ -1565,6 +1565,11 @@
               :resizable="false"
               class-name="col-lazy-spacer"
             />
+            <!-- 2026-11-30 用户口径:「不要出现格子内信息被省略的情况」——
+                 以前只读单据走 show-overflow-tooltip,Element Plus 会给 .cell 加
+                 `.cell.el-tooltip{white-space:nowrap}`,于是单号变成 `SL-2026-11-...`、
+                 采购订单行号左边的数字被切。改成**换行显示全文**(行高随内容变高),
+                 看整段不再需要点开或悬停。可编辑格(.cell-lazy)的 nowrap 也在样式里一起清掉。 -->
             <el-table-column
               v-else
               :prop="c.prop"
@@ -1572,7 +1577,7 @@
               :width="archColW(b, c)"
               :min-width="archColW(b, c) ? undefined : c.width"
               :align="c.align"
-              :show-overflow-tooltip="!detailEditable(b) && !isMultilineField(c.field)"
+              :show-overflow-tooltip="false"
             >
             <template #header>
               <div class="col-hdr" :class="{ filtering: hasColFilter(c.prop) }" @click.stop="toggleColFilter(c.prop)">
@@ -8501,13 +8506,24 @@ function tableH(b) {
 function blockCols(b) {
   const t = activeTab(b)
   const aliases = t.columnAliases || {}
+  // 明细列宽「按内容自适应」(2026-11-30 用户口径「不要出现图一那样格子内信息被省略的情况」)。
+  // 以前只按**列名**给宽(colW:2 字以上中文一律 96px)⇒ 单号被截成 `SL-2026-11-...`、
+  // 采购订单行号左边的数字被切。口径与报表同一套(core/report/colWidth,2026-11-23 那次):
+  //   宽 = max(列名宽, yj_field.width, 当前页真实内容宽 + 内边距),上限 360;
+  //   撞上限的长段落(物料描述/备注…)由 needsWrap 标出,单元格换行全文显示(见样式里的反省略段)。
+  // ⚠ 档案页(singleDocMode)不在这里算:它的列宽由 archColsMap 按「铺满容器」统一分配,
+  //   且可能有几千行 —— 按内容逐格量又慢又会被铺满逻辑覆盖。
+  const rows = singleDocMode.value ? null : blockData(b).slice(0, 200).filter((r) => r && !r._placeholder)
   return (t.cols || []).map((c) => {
     const f = fieldDefOf(c)
+    const base = colW(f)
+    const w = rows ? fitColWidth(base, f.width, rows.map((r) => r[c])) : base
     return {
       prop: c,
       label: aliases[c] || tt(c),
       field: f,
-      width: colW(f),
+      width: w,
+      wrap: needsWrap(w),
       align: f.dataType === '小数' || f.dataType === '整数' ? 'right' : 'left',
     }
   })
@@ -16571,6 +16587,25 @@ onUnmounted(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+/* ── 明细/档案网格:格子里的信息**一律不省略**(2026-11-30 用户口径
+      「不要出现图一那样格子内信息被省略的情况」)────────────────────────────────
+   由来:el-table 的 `.cell` 本来就会换行,是 `show-overflow-tooltip` 给它挂了
+   `.cell.el-tooltip{white-space:nowrap}` 才出省略号;列上已改成 false(见模板 2026-11-30 注释)。
+   但本项目自己的懒渲染/只读 span(`.cell-lazy` / `.cell-locked` / `.inline-computed-value`)
+   还各自带 `white-space:nowrap + overflow:hidden + text-overflow:ellipsis` —— 这里统一清掉,
+   让它们跟着换行;行高自然变高,整段文字都看得见。
+   ⚠ 只清 nowrap/ellipsis 不够:`.cell` 自带 `overflow:hidden`,一格超宽时仍会切,所以 overflow 也放成 visible。 */
+.detail :deep(.el-table td .cell-lazy),
+.detail :deep(.el-table td .cell-locked),
+.detail :deep(.el-table td .inline-computed-value) {
+  overflow: visible;
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-overflow: clip;
+  line-height: 1.4;
 }
 /* 分区选择格(2026-10-08):点击开弹窗而非行内输入 —— 用 pointer + 虚线下划线把"可点选"显出来,
    与参照列(readonly input + 点击选择)的观感区分开 */
