@@ -1,0 +1,23 @@
+feat: 删掉左栏「⤢ 展开」大窗(列表已自动宽到列全显示,不需要第二个窗口)
+
+用户口径(2026-12-02 第三轮):「把展开删除掉」。
+
+背景:第二轮确认真正的诉求是「左边这个能够完全显示出来,而不是点展开按钮」,于是左栏改成
+按表格真实内容宽自动拟合(上限 = 窗口宽 62%、内容一变就重拟合、明细列夹宽 150px),
+1155×600 现场窗口下两张单都是零横滑、列全显示。「展开大窗」那时只是绕路,现按用户要求整块删除。
+
+删除范围(整块,不留开关):
+- DocSelectRail:expandable prop / expanded 状态 / setExpanded / lockBody / ESC 监听 /
+  onRowClick / <Teleport to="body"> / .dsr-backdrop / .dsr-expand / .dsr-head-ops /
+  全部 .doc-select-rail.expanded 样式 / fitOnce 里的展开态短路;模板恢复「栏头 + 搜索 + 翻页 + 表格」
+  原结构与原缩进(去掉了上一版为 Teleport 多缩进的 2 格,审 diff 不再有大片空白噪声)。
+  保留:cellStyle(夹宽)、r.titles(悬停全量)、@click="$emit('select', r.idx)"(点行切单)。
+- PanelxList:RAIL_EXPAND_PANELS 白名单与 railBind 里的 expandable 下发。
+- 测试:docRailPoNo.test.js 的展开钉子改成**反向守卫**(expandable/Teleport/.dsr-backdrop/.expanded/
+  RAIL_EXPAND_PANELS 一个都不许再出现);docSelectRailFit.test.js 去掉「大窗不夹」那条,补「卸载解绑拖拽」。
+- 文档改名并改写:docs/development/左栏选单-采购订单号只显示一个与自动宽到列全显示-20261202.md
+  (第二节留档"当年做过什么、为什么删、别再搬回来")。
+
+8090 实测(正式库,1155×600,jar 已重建重启):
+  送料暂收单 栏宽 609/716、横滑 0、6 列全在、无展开按钮、采购订单号 YJ-20261110-03...;
+  来料检验单 栏宽 710/716、横滑 0、7 列全在、无展开按钮;点行仍正常切单(0020 → 0019)。

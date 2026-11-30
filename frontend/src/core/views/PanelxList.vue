@@ -7116,15 +7116,6 @@ function railTitle(name) {
   const wordish = (ch) => /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/.test(ch || '')
   return wordish(base.slice(-1)) && wordish(suffix[0]) ? base + ' ' + suffix : base + suffix
 }
-/**
- * 「左栏可展开大窗」的面板白名单(2026-12-02 用户口径
- * 「送料暂收、来料检验单不能够一个展开全部看全。不够方便」)。
- *
- * 只登记用户点名的两张单:DocSelectRail 的展开按钮是 **opt-in**(prop `expandable`),
- * 未登记的面板左栏与从前一模一样 —— 延续 2026-11-10「不要改动其他页面左栏」的口径。
- * 以后谁再要"展开看全",往这个数组加面板编码即可(组件侧零改动)。
- */
-const RAIL_EXPAND_PANELS = ['QC_RECV', 'QC_INSP']
 const docRailCfg = computed(() => {
   const middles = DOC_RAIL_PANELS[panelCode.value]
   if (!middles) return null
@@ -7171,8 +7162,6 @@ const railBind = computed(() => ({
   // 其余面板 tabs=[] ⇒ DocSelectRail 不渲染页签条,左栏与改动前完全一致
   tabs: railStatusTabs.value,
   activeTab: railStatusTab.value,
-  // 展开大窗(2026-12-02):只有登记进 RAIL_EXPAND_PANELS 的面板栏头才有「⤢ 展开」
-  expandable: RAIL_EXPAND_PANELS.includes(panelCode.value),
 }))
 /**
  * 预览态专用的 rail 绑定：与 railBind 同一套字段，但

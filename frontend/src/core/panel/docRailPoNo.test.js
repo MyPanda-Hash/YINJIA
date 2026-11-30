@@ -80,9 +80,12 @@ test('PanelxList 接线:送料暂收单 / 来料检验单的左栏都用 poRailC
   assert.ok(!/'采购订单号'/.test(lineOf('QC_INSP')), '来料检验单左栏不能再写裸字符串 采购订单号')
 })
 
-test('DocSelectRail:展开大窗只在 expandable 面板出现(其他面板左栏零变化)', () => {
+test('DocSelectRail:不再有「展开大窗」(2026-12-02 第三轮用户口径「把展开删除掉」)', () => {
   const rail = readFileSync(new URL('../views/DocSelectRail.vue', import.meta.url), 'utf8')
-  assert.match(rail, /expandable:\s*\{\s*type:\s*Boolean,\s*default:\s*false\s*\}/, '展开必须是 opt-in 的 prop')
-  assert.match(rail, /v-if="expandable && !expanded"/, '展开按钮要受 expandable 控制')
-  assert.match(rail, /<Teleport to="body" :disabled="!expanded">/, '展开态必须 teleport 到 body,免得被父容器裁剪')
+  // 列表已经按内容自动宽到"把所有列显示完" ⇒ 展开按钮/teleport/遮罩整套撤掉
+  assert.ok(!/expandable/.test(rail), 'expandable prop 已删除')
+  assert.ok(!/setExpanded|dsr-expand|dsr-backdrop|<Teleport/.test(rail), '展开的模板/状态/样式已删除')
+  assert.ok(!/\.expanded\b/.test(rail), '展开态样式已删除')
+  const list = readFileSync(new URL('../views/PanelxList.vue', import.meta.url), 'utf8')
+  assert.ok(!/RAIL_EXPAND_PANELS|expandable/.test(list), 'PanelxList 不再下发 expandable')
 })
