@@ -139,6 +139,13 @@ SDK 位置探测见 `android/sdk.ps1`:`ANDROID_HOME` → `ANDROID_SDK_ROOT` →
 > 出包前先 `cd frontend && npm run build`(脚本会自己把 `frontend/dist` 收进 `assets/www`,
 > 见 [1/7]);**前端改了不重新出包,手机上就还是旧界面**(整包嵌入模式)。
 
+> **`android/dist/` 只留最新一版**(2026-12-02 用户口径「清理安装包,只留最新的」——
+> 当天清掉 18 个旧版本共 38 个文件 / 52 MB,只留 `yinjia-mes-1.0.27.apk` 与它的 `.idsig`;
+> `android/build/` 下 `base.apk` / `aligned.apk` 这两个**未签名中间产物**也一并删了,下次出包会重新生成)。
+> 要旧版做回滚或对比:按提交重建即可 —— 临时工作树指到那个提交,在里面 `npm run build`,
+> 再 `build.ps1 -WebDist`(做法见上面 §4 开头那段),版本号 `$version` / `$versionCode` 按该提交的历史值。
+> 这也是为什么**不要**把 `dist/` 当归档:它就是「最近一次出包」的落点。
+
 > ⚠ 签名是 `debug.keystore`(自签名,脚本首次运行自动生成,不入库)。**内部侧载够用**;
 > 若要上应用市场/企业分发,换成正式 keystore 并妥善保管(丢了就没法覆盖升级)。
 
