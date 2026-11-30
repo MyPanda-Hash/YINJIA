@@ -460,7 +460,7 @@ export const DOCS = [
       r.bill_date, r.bill_no, r.customer_number, r.emp_name, r.total_amount, r.material_qty]
       .map((v) => (v === undefined || v === null ? '' : String(v))).join('|'),
     mapHead(d) {
-      return {
+      const head = {
         // ⚠ 单据编号必须是**第一个键**:upsertDoc 用 @p0 定位「外部数据ID 为空 + 单据编号相同」的
         //   MES 自建单并把它收编(2026-10-14 之前 MES 开过 455 张,单号与金蝶同一套 XSCK-…)。
         单据编号: str(d.bill_no),
@@ -474,6 +474,17 @@ export const DOCS = [
         // 见上面 ②:金蝶侧已存在 ⇒ 标记已转ERP,挡住二次推送
         是否已转ERP: '是', ERP单号: str(d.bill_no),
       };
+      // 表头「销售订单号」(2026-11-30 补):金蝶 sal_out_bound **表头没有**这个字段,源单只挂在
+      //   明细行 src_bill_no 上 ⇒ 以前表头恒空,用户报「下拉的销售出库单为什么没有关联销售订单号」。
+      //   口径(用户原文「多订单号只保留一个订单剩下…省略,但是模糊搜索对省略的订单号也能搜索」):
+      //   取该单**行序最前**的那张订单号;一行多单时追加 `…` 省略。明细行 源单编号 一字不动,
+      //   完整订单号照样搜得到 —— 后端 keyword 对明细列走 EXISTS(含隐藏列 源单编号),见
+      //   QueryService.appendDocFilters。
+      //   ⚠ 算不出来时**不要写这个键**:upsertDoc 是整列 UPDATE,写 null 会把 MES 生单自己带过来的
+      //     销售订单号洗掉(那些单的行上没有 src_bill_no)。
+      const soNo = saleOutOrderNo(d);
+      if (soNo) head.销售订单号 = soNo;
+      return head;
     },
     mapLines(d) {
       return (d.material_entity || []).map((m) => ({
@@ -496,6 +507,29 @@ export const DOCS = [
     },
   },
 ];
+
+/**
+ * 销售出库单表头「销售订单号」取值(2026-11-30)。
+ *
+ * 金蝶 `sal_out_bound` 的**表头没有订单号字段**,源单只挂在明细行(`src_bill_no` / `src_seq`)
+ * ⇒ 同步只落行级 源单编号,表头那一列恒空(下拉/左栏「销售订单号」一片空白)。
+ * 用户口径(2026-11-30):「多订单号只保留一个订单剩下…省略,但是模糊搜索对省略的订单号也能搜索」
+ *   ⇒ 取**行序最前**的一张(有 seq 按 seq,缺失保持接口顺序),一单多单时追加 `…`。
+ * 返回 null = 该单没有任何源销售订单(金蝶里本来手工开单,属事实,不是漏同步)。
+ * ⚠ 省略号只是**表头展示**;明细行 源单编号 保留完整单号,后端 keyword 对明细列走 EXISTS,
+ *   所以被省略的那几张订单号照样搜得到(见 QueryService.appendDocFilters)。
+ */
+function saleOutOrderNo(d) {
+  const rows = [...(d.material_entity || [])]
+    .sort((a, b) => (num(a.seq) ?? Number.MAX_SAFE_INTEGER) - (num(b.seq) ?? Number.MAX_SAFE_INTEGER));
+  const seen = [];
+  for (const m of rows) {
+    const no = str(m.src_bill_no);
+    if (no && !seen.includes(no)) seen.push(no);
+  }
+  if (!seen.length) return null;
+  return seen.length > 1 ? seen[0] + '…' : seen[0];
+}
 
 // ---------- 基础 ----------
 const readText = (p) => readFileSync(p, 'utf8').replace(/^\uFEFF/, '');

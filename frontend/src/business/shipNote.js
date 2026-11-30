@@ -101,7 +101,9 @@ const batchOf = (line) => str(line?.['批次号']) || str(line?.['批号'])
 export function shipNoteRows(lines, doc = {}) {
   const out = []
   const byKey = new Map()
-  const headOrder = str(doc?.['销售订单号'])
+  // 表头「销售订单号」在多单合并时是「首个订单…」的展示口径(见 deploy/sync-core.mjs saleOutOrderNo):
+  // 纸上不能印省略号(用户看到的应是具体订单号),故兜底取值先去掉尾部 `…`/`...` —— 只留首个订单号。
+  const headOrder = str(doc?.['销售订单号']).replace(/(…|\.\.\.)\s*$/, '').trim()
   for (const line of Array.isArray(lines) ? lines : []) {
     if (!line) continue
     const code = str(line['存货编码'])
