@@ -132,6 +132,25 @@ test('DocSelectRail:页签条存在、三个 label 都走 tt()、模板区没有
   assert.match(rail, /\.dsr-tab\.active \{[^}]*border-bottom-color: var\(--t-primary/, '激活页签用 2px 主色底边')
 })
 
+test('审批通过/审核后:当前纸面保持刚审完的单(切已完成 + _docNo 精确捞回)', () => {
+  // 2026-11-30 用户报障:从「审批中」点审批通过后,单据进入「已完成」页签,
+  // 原逻辑 await load() 后按单号找 curIdx;单据被当前「未完成」页签过滤掉 ⇒ findIndex=-1,
+  // curIdx 留在 0,纸面跳到未完成的第一张。修法 = 先切 done 页签,再用 _docNo 捞这一张。
+  const anchor = list.indexOf('async function focusDocAfterApprove')
+  assert.notEqual(anchor, -1, 'PanelxList 缺 focusDocAfterApprove(审批后保持当前单据)')
+  const end = list.indexOf('async function onButton', anchor)
+  assert.notEqual(end, -1, 'focusDocAfterApprove 没有正常闭合')
+  const fn = list.slice(anchor, end)
+  assert.match(fn, /railStatusTab\.value = 'done'/, '审批完成要切到「已完成」页签')
+  assert.match(fn, /condition\._docNo = no/, '单据可能在已完成第二页,要用 _docNo 精确捞')
+  assert.match(fn, /delete condition\._docNo/, '_docNo 是控制键,取完必须删,不能污染用户筛选')
+  assert.match(fn, /curIdx\.value = idx >= 0 \? idx : 0/, '定位到该单后 curIdx 必须指向它')
+  // onButton:审批通过/审核必须走这个 helper,不能再只 await load() 后按当前页签找
+  assert.match(list,
+    /if \(action === '审批通过' \|\| action === '审核'\) \{\s*await focusDocAfterApprove\(actionDocumentNo\)\s*\} else \{\s*await load\(\)\s*\}/,
+    '审批通过/审核后要走 focusDocAfterApprove(其他动作保持原 load + 按单号定位)')
+})
+
 test('10 个语种都有「全部 / 已完成 / 未完成」词条(不新增词条,只钉住已有译名)', () => {
   const missing = []
   for (const name of LOCALES) {

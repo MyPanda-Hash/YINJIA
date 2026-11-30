@@ -13121,6 +13121,39 @@ if (typeof window !== 'undefined') {
   })
 }
 
+/**
+ * 审批通过/审核后的「当前单据保持」。
+ *
+ * <p>用户 2026-11-30 口径：从「审批中」完成审批后，单据会进入左栏「已完成」页签；
+ * 原实现只 `await load()` 再按单号找 curIdx，单据被当前「未完成」页签过滤掉 ⇒
+ * `findIndex` 返回 -1，`curIdx` 留在 0，纸面直接跳到未完成的第一张。</p>
+ *
+ * <p>这里做两件事：① 若左栏有状态页签且当前不是「全部」，切到「已完成」；
+ * ② 用 `_docNo` 控制键精确取这一张（它可能不在已完成第一页），取到后清掉控制键。</p>
+ */
+async function focusDocAfterApprove(docNo) {
+  const no = String(docNo || '').trim()
+  if (!no) { await load(); return }
+  const tabs = railStatusTabs.value
+  if (tabs.length && tabs.some((t) => t.key === 'done') && railStatusTab.value !== 'all') {
+    railStatusTab.value = 'done'
+  }
+  query.pageNo = 1
+  await load()
+  const idxOf = () => list.value.findIndex((item) => (
+    String(item['编号'] || item['单据编号'] || item['锭号'] || '') === no
+  ))
+  let idx = idxOf()
+  if (idx < 0) {
+    // 与 openDocByNo 同款：_docNo 是后端控制键，不写进用户可见条件，取完即删
+    condition._docNo = no
+    await load()
+    delete condition._docNo
+    idx = idxOf()
+  }
+  curIdx.value = idx >= 0 ? idx : 0
+}
+
 async function onButton(action) {
   // 2026-08-25：灰按钮（disabled）点击不执行；
   // 2026-10-13 用户报障「点了『保存为草稿』没反应，以为保存了草稿也不给编辑」⇒ 补一次原因提示
@@ -14171,7 +14204,14 @@ async function onButton(action) {
     } else {
       ElMessage.success(`「${action}」执行成功`)
     }
-    await load()
+    // 2026-11-30 用户口径：审批通过/审核完成后，当前纸面必须还是**这张刚审完的单**，
+    // 不能因为单据从「未完成」挪到「已完成」、当前页签被过滤掉就跳去另一张。
+    // ⇒ 先切到「已完成」页签，再用 _docNo 精确把它捞回来（不只是碰运气看它是否在第一页）。
+    if (action === '审批通过' || action === '审核') {
+      await focusDocAfterApprove(actionDocumentNo)
+    } else {
+      await load()
+    }
     // 立项申请表：提交审批成功后自动跳「项目流程管控」（2026-11-06 用户口径
     //   「填写提交之后自动跳转到项目流程管控」）。
     // 跳转带上该立项单号 —— 流程页按 ?docNo= 直接定位到这张项目的 10 步时间轴，
@@ -14184,10 +14224,12 @@ async function onButton(action) {
       tabs.open({ path: targetPath, title: tt('项目流程管控') })
       return
     }
-    const actionIndex = list.value.findIndex((item) => (
-      (item['编号'] || item['单据编号'] || item['锭号']) === actionDocumentNo
-    ))
-    if (actionIndex >= 0) curIdx.value = actionIndex
+    if (action !== '审批通过' && action !== '审核') {
+      const actionIndex = list.value.findIndex((item) => (
+        (item['编号'] || item['单据编号'] || item['锭号']) === actionDocumentNo
+      ))
+      if (actionIndex >= 0) curIdx.value = actionIndex
+    }
   } catch (e) {
     // 转ERP 超时不等于失败:服务端可能还在推(金蝶慢),提示"先刷新确认"而不是英文的 timeout 报错
     const erpFail = action === '转ERP' ? erpFailureOutcome(e) : { key: '' }
