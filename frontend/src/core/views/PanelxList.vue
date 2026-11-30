@@ -4248,6 +4248,18 @@ const instanceActive = ref(false)
  *   ⇒ 快照口径与 PanelxForm 的 ownPath 一致(那边 2026-11-11 就为此改过)。
  */
 const ownPath = ref(String(route.path || ''))
+/** 本实例承载的**面板码**(从 ownPath 解析)—— 取配置/取名字一律用它,别再用全局 `panelCode`。
+ *
+ *  为什么(2026-11-30 现场抓到的真凶):路由是 `<component :is="Component" :key="route.path">`,
+ *  切面板会**销毁旧实例、建新实例**;但旧实例里还在飞的 `load()`/`loadCrg()` 断言不到自己已销毁,
+ *  它们继续跑时读到的 `panelCode.value` 已经是**新面板**了 ⇒ 旧实例拿新面板的配置,
+ *  把自己那条页签改成新面板的名字(页签栏「入库 ↔ 暂收单」互相改名)。
+ *  用本实例快照后,迟到的请求只会拿自己的码、自己的名字,最坏也只是把名字写成同一个,
+ *  不会再串到别的单上。 */
+const ownPanelCode = computed(() => {
+  const m = String(ownPath.value || '').match(/\/panelx\/list\/([^/?#]+)/)
+  return m ? m[1] : ''
+})
 /** 本实例是不是**前台页签**(= 当前路由就是本实例承载的页面)。只在前台时才允许动页签/浏览器标题 */
 function isFrontPage() {
   return !ownPath.value || route.path === ownPath.value
@@ -12628,10 +12640,14 @@ const remarkText = computed({
 // ---------- 配置与按钮 ----------
 async function loadCrg() {
   if (cfgCache.value) return cfgCache.value
-  const cfg = await engine.getPanelConfig(panelCode.value)
+  // ⚠ 用**本实例**的面板码取配置:旧实例里迟到的请求若读全局 panelCode,会拿到新面板的配置
+  //   ⇒ 把自己那条页签改成新面板的名字(页签栏 入库↔暂收单 互相改名,2026-11-30 现场)
+  const code = ownPanelCode.value || panelCode.value
+  const cfg = await engine.getPanelConfig(code)
+  if (!cfg) return cfg
   cfgCache.value = cfg
   const tp = cfg?.metadata?.panelPageDto?.tablePages?.[0]
-  panelName.value = cfg?.metadata?.panelName || panelCode.value
+  panelName.value = cfg?.metadata?.panelName || code
   // 页面标题 = 真实面板名（路由 meta.title 是通用占位，配置加载后覆盖）
   // ⚠ 只在前台时改:后台实例改 document.title 会把浏览器标签页也带去别的面板名(2026-11-30)
   if (isFrontPage()) document.title = panelName.value + ' · YINJIA-MES'

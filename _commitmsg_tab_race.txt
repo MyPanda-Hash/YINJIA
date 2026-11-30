@@ -1,0 +1,33 @@
+fix: 迟到的 load 不再拿全局面板码取配置 —— 根治「入库/暂收单 页签名互相改名」
+
+用户报障(2026-11-30):「打开单据多了以后,会出现名字乱跳的情况,一直在入库和暂收单之间跳动」
+截图里两条页签同名「送料暂收单」,其中一条其实是采购入库单被改成了别名。
+
+定位过程(生产实测,不是猜的):
+1. 给 pinia 的 tabs store 装探针 → 改名是**直接赋值**(mutation.type='direct'),不是走 open();
+2. 再给每条页签的 title 装 setter 抓调用栈 → 落点是 PanelxList 里 loadCrg 那一句
+   `curTab.title = panelName.value`;
+3. 上一版已给这句加了 `isFrontPage()` 守卫(按 ownPath 判前台),但改名仍在发生 ⇒
+   **实例当时确实是"前台"**,问题出在 `panelName` 是别的面板的名字。
+
+真凶:路由是 `<component :is="Component" :key="route.path">`(切面板**销毁旧实例、建新实例**),
+而旧实例里还在飞的 `load()`/`loadCrg()` 并不会因为实例销毁而停:
+它们跑完时 `panelCode.value`(全局路由派生)已经是**新面板** ⇒ 旧实例按新面板的码取配置、
+拿到新面板的名字,再写回**自己那条页签** ⇒ 页签栏里「入库 ↔ 暂收单」互相改名。
+
+改法:
+- PanelxList 新增 `ownPanelCode`(从 ownPath 解析出本实例的面板码);
+- `loadCrg()` 取配置改用 `ownPanelCode.value || panelCode.value`,标题/页签同步仍只在 `isFrontPage()` 时做。
+  迟到的请求于是只能拿自己的码、自己的名字(最坏也只是重复写同一个名字),不会串到别的单上;
+- 配套(上一版已落):标题同步/关页签/补页签全部改按 ownPath,不再读全局 route。
+
+验证(生产,round-44 探针):
+- 连开 4 张单后再来回切 3 轮,title 写入日志 **0 条跨面板改名**(修前:同一操作日志里
+  出现「采购入库单→送料暂收单」「来料检验单→送料暂收单」「QC_RECV←来料检验单」等多条);
+- 最终页签与 path 一一对应:送料暂收单@QC_RECV / 采购入库单@PURCHASE_IN / 来料检验单@QC_INSP /
+  采购订单@PU_ORDER;
+- 守卫测试 tabsIdentity.test.js 4 条 + tabs.test.js 5 条全绿;全量 2649/2653
+  (4 条既有红灯与本批无关)。
+
+注:本批 PanelxList.vue 全程由脚本改写,行尾由 CRLF 变为 LF,git diff 会显示整文件重排
+(git show -w / git diff -w 可只看真实差异);仓库里 PanelxForm.vue、tabs.js 本来也是 LF。
