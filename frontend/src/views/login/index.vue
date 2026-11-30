@@ -188,6 +188,8 @@ import { tt } from '@/i18n'
 // 这里只留读取 —— apiOrigin() 现在**优先读原生 SharedPreferences**,见 appConfig 注释。
 // 2026-11-17:壳内登录页加**只读**的「服务器地址」一行,默认值就是服务器的 IP:端口。
 import { API_ORIGIN, apiOrigin } from '@/business/appConfig'
+// 手机端落地页(2026-12-02):壳内/手机浏览器登录后直接进「手机扫码」首页。
+import { isMobileMode, MOBILE_HOME } from '@/business/mobileMode'
 // 背景图 2026-09-28 转 WebP(1967KB→111KB,q80 视觉无损;原图已删)
 import manufacturingImage from '@/assets/login-manufacturing.webp'
 
@@ -287,8 +289,10 @@ async function doLogin() {
     if (rememberAccount.value) localStorage.setItem(REMEMBERED_ACCOUNT_KEY, form.userName)
     else localStorage.removeItem(REMEMBERED_ACCOUNT_KEY)
     // 供应商账号(2026-10-24):登录后**直接进「供应商采购打印」**——它只有这一页(用户口径「没有别的权限」);
-    // 普通/内部账号照旧进我的桌面。判据是后端下发的 supplierCode,不是前端猜的。
-    await router.replace(user.supplierCode ? SUPPLIER_HOME : '/dashboard')
+    // 普通/内部账号:手机端(APK)直接进「手机扫码」首页(2026-12-02 用户口径「进入界面就是这个界面」),
+    // 电脑端照旧进我的桌面。判据是后端下发的 supplierCode + business/mobileMode.js,不是前端猜的面板。
+    const home = isMobileMode() ? MOBILE_HOME : '/dashboard'
+    await router.replace(user.supplierCode ? SUPPLIER_HOME : home)
   } catch (error) {
     errorMessage.value = error.response?.data?.message || error.message || tt('登录失败，请稍后重试')
   } finally {

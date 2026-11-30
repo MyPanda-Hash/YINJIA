@@ -1,4 +1,20 @@
 import { defineStore } from 'pinia'
+// 相对路径 + 显式 .js:stores/tabs 被 node --test 直接 import(tabs.test / sessionSwitchTabs.test),
+// 走 '@/' 别名在 Node 里解析不了(实测 ERR_MODULE_NOT_FOUND,2026-12-02)。
+import { isMobileMode, MOBILE_HOME } from '../business/mobileMode.js'
+
+/**
+ * 首页 = 常驻的「关不掉」那条页签。
+ *
+ * 2026-12-02(用户口径「手机端的前端只保留手机扫码模块的界面,并且进入界面就是这个界面」):
+ * 手机端没有「我的桌面」,常驻页签改成**手机扫码首页**(`/m`,图标导航)。
+ * 电脑端仍是「我的桌面」。判据见 business/mobileMode.js。
+ */
+function homeTab() {
+  return isMobileMode()
+    ? { title: '手机扫码', path: MOBILE_HOME }
+    : { title: '我的桌面', path: '/dashboard' }
+}
 
 /**
  * 页签身份 = **不含 query 的路径**。
@@ -14,10 +30,13 @@ export function tabKey(path) {
 }
 
 export const useTabsStore = defineStore('tabs', {
-  state: () => ({
-    tabs: [{ title: '我的桌面', path: '/dashboard', affix: true }],
-    active: '/dashboard',
-  }),
+  state: () => {
+    const home = homeTab()
+    return {
+      tabs: [{ ...home, affix: true }],
+      active: home.path,
+    }
+  },
   actions: {
     open(menu) {
       const path = tabKey(menu.path)
@@ -63,7 +82,9 @@ export const useTabsStore = defineStore('tabs', {
     },
     closeAll() {
       this.tabs = this.tabs.filter((t) => t.affix)
-      this.active = '/dashboard'
+      // 首页按当前端决定(手机端 = /m),不能硬写 /dashboard —— 那会把手机端送回一个不存在的桌面
+      const home = homeTab().path
+      this.active = this.tabs.some((t) => t.path === home) ? home : (this.tabs[0]?.path || home)
     },
   },
 })

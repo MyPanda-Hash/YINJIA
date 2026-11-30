@@ -244,6 +244,8 @@ import { useAppStore } from '@/stores/app'
 import { useUserStore } from '@/stores/user'
 import { useTabsStore } from '@/stores/tabs'
 import { flatMenus, filterMenuTree } from '@/business/menus'
+import { mobileNavTree } from '@/business/mobileNav'
+import { isMobileMode } from '@/business/mobileMode'
 import { useMenuStore } from '@/stores/menu'
 import { apiGetNotices, apiChangePassword } from '@/business/api'
 import { ElMessage } from 'element-plus'
@@ -292,7 +294,11 @@ const matched = computed(() => {
   const k = keyword.value.trim().toLowerCase()
   if (!k) return []
   // 第 4 个参数传 user:菜单项的 permKey(如「供应商权限配置」)要读登录用户的布尔位(2026-10-25)
-  return flatMenus(filterMenuTree(menuStore.visibleTree, user.visiblePanels, user.isAdmin, user.$state))
+  const allowed = filterMenuTree(menuStore.visibleTree, user.visiblePanels, user.isAdmin, user.$state)
+  // 手机端(2026-12-02):搜索也只在「手机扫码」里搜 —— 搜得到却点进去被守卫弹回来,
+  // 比搜不到更让人困惑。
+  const tree = isMobileMode() ? mobileNavTree(allowed) : allowed
+  return flatMenus(tree)
     .filter((m) => {
       if (!m.path) return false
       return [m.title, m.fullTitle, m.panelCode, m.path]

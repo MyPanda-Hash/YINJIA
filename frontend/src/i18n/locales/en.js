@@ -5924,6 +5924,10 @@ export default {
     '已跳过': 'Skipped',
     '张非已审核单据': 'non-approved document(s)',
     '手机扫码': 'Mobile Scanning',
+    // 2026-12-02 手机扫码首页(手机端唯一落地页,图标面板导航)
+    '选一个面板开始扫码作业': 'Pick a panel to start scanning',
+    '当前账号没有手机扫码面板的权限，请联系管理员授权': 'This account has no access to any mobile-scanning panel. Please ask an administrator to grant it.',
+    '全部功能': 'All functions',
     '生产退料': 'Production Material Return',
     // 2026-11-18 手机扫码 · 生产退料/生产领料(扫工单码弹窗选组装/混料、扫领料单码直接跳)
     '选择要打开的单据': 'Choose the document to open',

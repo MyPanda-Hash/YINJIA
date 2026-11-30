@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { canViewPanel } from '@core/auth/panelAccess'
 import { flatMenus } from '@/business/menus'
+import { isMobileMode, MOBILE_HOME } from '@/business/mobileMode'
 
 const ModuleView = () => import('@/views/modules/ModuleView.vue')
 const PanelxList = () => import('@core/views/PanelxList.vue')
@@ -28,8 +29,20 @@ const routes = [
   {
     path: '/',
     component: () => import('@/layout/PortalLayout.vue'),
-    redirect: '/dashboard',
+    // 落地页(2026-12-02 用户口径「手机端……进入界面就是这个界面」):
+    // 手机端(APK / 手机浏览器,判据 business/mobileMode.js)直接进「手机扫码」首页,
+    // 电脑端仍是「我的桌面」。
+    redirect: () => (isMobileMode() ? MOBILE_HOME : '/dashboard'),
     children: [
+      // ══════════ 手机扫码 · 首页(2026-12-02 新增)══════════
+      // 手机端唯一落地页:按分组平铺**图标块**(一块 = 一张手机扫码面板),工人抬手就点。
+      // 只做导航,不含业务:面板清单与顺序全部来自菜单真源(menus.js + yj_menu_node 覆盖层),
+      // 权限过滤与左栏/路由守卫同源(visiblePanels)。
+      {
+        path: 'm',
+        component: () => import('@/views/mobile/MobileHome.vue'),
+        meta: { title: '手机扫码', code: 'mobileHome' },
+      },
       { path: 'dashboard', component: () => import('@/views/dashboard/index.vue'), meta: { title: '我的桌面' } },
       // 2026-10-28:旧生产加工单 MANU_ORDER 下架,prod/manufacture/order(Form) 两条重定向一并移除
       { path: 'prod/manufacture/board', component: () => import('@/views/modules/board/ManufactureBoard.vue'), meta: { title: '生产看板', code: 'manufactureBoard' } },
@@ -346,6 +359,10 @@ router.onError((err) => {
 router.beforeEach((to) => {
   document.title = `${to.meta.title || ''} · YINJIA-MES`
   const user = useUserStore()
+  // 手机端(2026-12-02):落地页 = 「手机扫码」首页,守卫里所有"送回我的桌面"的分支也一并改成 /m ——
+  // 否则 APK 里会绕一圈:先是 /dashboard,发现没 DASHBOARD 权限再被弹到第一个面板,画面来回闪。
+  const MOBILE = isMobileMode()
+  const HOME = MOBILE ? MOBILE_HOME : '/dashboard'
   // 供应商会话(2026-10-24 用户口径「只能看到供应商采购打印面版……没有别的权限」):
   //   登录/会话还原时后端已把 visiblePanels 裁到只剩 SUPPLIER_PRINT,这里再加一道**显式出口守卫** ——
   //   敲 URL 进任何别的页面(含 /dashboard)一律送回 供应商采购打印。真正的闸门在后端
@@ -354,17 +371,19 @@ router.beforeEach((to) => {
     return to.path === SUPPLIER_HOME ? true : SUPPLIER_HOME
   }
   if (to.path !== '/login' && !user.isLogin) return '/login'
-  if (to.meta.requireAdmin && !user.isAdmin) return '/dashboard'
+  if (to.meta.requireAdmin && !user.isAdmin) return HOME
   // 按登录用户身上的布尔位守卫(2026-10-25):组织架构授权的页面(供应商权限配置)不是 adminOnly,
   // 判定读 user[meta.permKey](canConfigSupplierAccount),与菜单项 permKey 同源。
-  if (to.meta.permKey && user.isLogin && !user[to.meta.permKey]) return '/dashboard'
-  if (to.path === '/login' && user.isLogin) return '/dashboard'
+  if (to.meta.permKey && user.isLogin && !user[to.meta.permKey]) return HOME
+  if (to.path === '/login' && user.isLogin) return HOME
+  // 手机端:桌面页一律送回「手机扫码」首页(APK 里没有我的桌面;老收藏/老链接也照此纠偏)
+  if (MOBILE && user.isLogin && to.path === '/dashboard') return MOBILE_HOME
   // 页面级面板守卫(2026-10-16):直接敲 URL 也要拦 —— 菜单隐藏只是显示层,
   // 订单结转/快速排产/工单排产/生产工单四个看板页面此前没有面板码,任何人都能直连。
   // 口径与菜单 LeftNav(filterMenuTree)、后端 requirePanelView 同源(visiblePanels)。
-  if (to.meta.panelCode && user.isLogin && !canViewPanel(user, to.meta.panelCode)) return '/dashboard'
+  if (to.meta.panelCode && user.isLogin && !canViewPanel(user, to.meta.panelCode)) return HOME
   // 我的桌面权限化:无可见权限时落到第一个可见面板(直接敲 /dashboard 也跳走)
-  if (to.path === '/dashboard' && user.isLogin && !user.isAdmin
+  if (!MOBILE && to.path === '/dashboard' && user.isLogin && !user.isAdmin
       && !(user.visiblePanels || []).includes('DASHBOARD')) {
     const first = flatMenus().find((m) => m.panelCode && m.path && (user.visiblePanels || []).includes(m.panelCode))
     if (first) return first.path
