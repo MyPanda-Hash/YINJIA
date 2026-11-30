@@ -162,7 +162,8 @@
 
       <div class="mo-qty">
         <span class="mo-qty-label">{{ isReturn ? tt('本次数量') : tt('本次出库数量') }}</span>
-        <el-input-number v-model="qty" :min="0" :precision="2" :step="1" size="large" @change="onQtyChange" />
+        <!-- 2026-12-02:去掉 :precision —— 整数就是「0/5」,不显示 0.00;真有小数(kg/米)才带 -->
+        <el-input-number v-model="qty" :min="0" :step="1" size="large" @change="onQtyChange" />
         <span class="mo-qty-unit">{{ current?.['计量单位'] || '' }}</span>
         <el-button type="primary" size="large" :disabled="!canAdd" @click="addLine">{{ tt('加入清单') }}</el-button>
       </div>
@@ -525,13 +526,16 @@ async function onScan() {
       candIndex.value = 0
       syncWarehouse()
       if (isReturn.value) {
-        qty.value = 1
+        // 2026-12-02 用户口径「其他退料扫物料码后默认直接是 0」⇒ 不再预填 1,现场自己填
+        qty.value = 0
         return
       }
       // 领料(2026-11-28):把该物料**全部批次**列成可勾选表 —— PC0000 最前,其余按批号日期先进先出;
-      // 码里带批号的那一批标「扫到」并优先扣。默认数量 = 第一批的可用量(与旧行为一致)。
+      // 码里带批号的那一批标「扫到」并优先扣。
+      // 2026-12-02 用户口径「其他领料扫物料码后默认直接是 0」⇒ 不再预填第一批的可用量,
+      //   数量由现场自己填;一填数就按顺序自动勾够(见 onQtyChange)。
       selRows.value = makeBatchRows(hits, parsed.batch)
-      qty.value = Number(selRows.value[0]?.avail) || 1
+      qty.value = 0
       autoSelectBatches()
       return
     }
@@ -568,7 +572,8 @@ async function onScan() {
       现存量: 0,
       结存单价: 0,
     }]
-    qty.value = 1
+    // 2026-12-02:「扫物料码后默认直接是 0」—— 档案兜底出来的退料行同样不预填数量
+    qty.value = 0
     syncWarehouse()
   } catch (e) {
     errText.value = errMsg(e) || tt('查询可用量失败')
@@ -643,6 +648,12 @@ function recalcBatches() {
 /** 本次数量变化(领料 = 总量,退料 = 这一行的数量) */
 function onQtyChange() {
   if (isReturn.value) return
+  // 2026-12-02:默认数量改成 0 之后,「一个批次都没勾」是常态 ⇒ 一填数就先按顺序自动勾够;
+  //   现场手动勾/取消过(有任何勾选)则保留他的选择,只重算数量。
+  if (!selRows.value.some((b) => b.checked)) {
+    autoSelectBatches()
+    return
+  }
   recalcBatches()
 }
 

@@ -272,11 +272,15 @@ public class MobilePickController {
         for (Map<String, Object> it : items) {
             String woNo = str(it.get("woNo"));
             int line = toInt(it.get("line"));
+            // 2026-12-02 用户口径「扫码生成生产领料单(组装和混料),不要同时生成,现在需要和生产领料
+            //   扫工单码一样做选择」⇒ 每张工单行只生成**现场选定的那一种**(kind 空 = 老行为,两张都生成)。
+            String kind = normalizePickKind(str(it.get("kind")));
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("工单号", woNo);
             row.put("工单行号", line);
+            if (!kind.isEmpty()) row.put("领料类型", kind);
             try {
-                Map<String, Object> r = generateOne(woNo, line, wantPrint);
+                Map<String, Object> r = generateOne(woNo, line, wantPrint, kind);
                 row.putAll(r);
                 ok.add(row);
             } catch (RuntimeException e) {
@@ -338,15 +342,21 @@ public class MobilePickController {
                         + " ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.scx,N'') AS 生产线,"
                         + " ISNULL(p.完工状态,N'') AS 完工状态,"
                         + " d.id AS 台账id, ISNULL(d.领料单号,N'') AS 领料单号, ISNULL(d.状态,N'') AS 状态,"
-                        + " ISNULL(d.已领项数,0) AS 已领项数, ISNULL(d.物料项数,0) AS 物料项数"
+                        + " ISNULL(d.领料类型,N'组装') AS 领料类型,"
+                        + " ISNULL(d.已领项数,0) AS 已领项数, ISNULL(d.物料项数,0) AS 物料项数,"
+                        // 该工单行到底开了几张单(2026-12-02:现在可以只建组装或只建混料,两张也可能都有)
+                        + " (SELECT COUNT(*) FROM dbo.wo_pick_doc c"
+                        + "   WHERE c.工单号 = p.pl_no AND c.工单行号 = p.pl_xc AND c.状态 <> N'已作废') AS 已开单数"
                         + " FROM dbo.plang p"
                         // LEFT JOIN:物料档案可能没建档,这时显示空而不是把工单丢掉
                         + " LEFT JOIN dbo.bs_inv i ON i.存货编码 = p.dm"
-                        + " LEFT JOIN dbo.wo_pick_doc d"
-                        // 2026-11-18:一个工单行现在可能有组装 + 混料两张单,
-                        // 这里按**组装**那张 JOIN 以保持"一行一条工单行"(混料单在 /create/list 里看)
-                        + "   ON d.工单号 = p.pl_no AND d.工单行号 = p.pl_xc AND d.状态 <> N'已作废'"
-                        + "  AND ISNULL(d.领料类型,N'组装') = N'组装'"
+                        // 2026-12-02:原先是"只认组装那张"的 JOIN —— 现在现场可以**只建混料**,
+                        //   那样这张工单会一直显示「未开单」,又被扫一遍、又建一张混料单。
+                        //   ⇒ 改成任意一张在册单都算已开单;两张都有时优先取组装那张(排序在前)。
+                        + " OUTER APPLY (SELECT TOP 1 x.id, x.领料单号, x.状态, x.已领项数, x.物料项数, x.领料类型, x.创建时间"
+                        + "              FROM dbo.wo_pick_doc x"
+                        + "              WHERE x.工单号 = p.pl_no AND x.工单行号 = p.pl_xc AND x.状态 <> N'已作废'"
+                        + "              ORDER BY CASE ISNULL(x.领料类型,N'组装') WHEN N'组装' THEN 0 ELSE 1 END, x.id) d"
                         + " WHERE ISNULL(p.asp_cancel,'N') <> 'Y'");
         List<Object> args = new ArrayList<>();
         if (!kw.isEmpty()) {
@@ -383,6 +393,10 @@ public class MobilePickController {
             m.put("已开单", r.get("台账id") != null);
             m.put("台账id", r.get("台账id"));
             m.put("领料单号", r.get("领料单号"));
+            // 2026-12-02:领料类型(= 组装/混料)+ 这张工单行一共开了几张单 ——
+            //   现场可以只建混料,列表上要看得出来,别让人以为"没开单"再扫一遍。
+            m.put("领料类型", r.get("领料类型"));
+            m.put("已开单数", r.get("已开单数"));
             m.put("状态", r.get("状态"));
             m.put("已领项数", r.get("已领项数"));
             m.put("物料项数", r.get("物料项数"));
@@ -411,7 +425,7 @@ public class MobilePickController {
      * 0 数量行不参与库存记账({@code StockLedgerService.apply} 对 qty=0 直接 continue),
      * 所以这张草稿单挂着不会动库存;不做退料就整单作废、不产生退料单。
      *
-     * @param body {woNo:工单号, line:工单行号(0=取该工单第一行)}
+     * @param body {woNo:工单号, line:工单行号(0=取该工单第一行), kind?:领料类型(组装/混料,空=两张都生成)}
      * @return {id:台账主键, 领料单号, 退料单号, 工单:{...}, 领料明细:[...], 退料明细:[...], 打印:{...}}
      */
     @PostMapping("/generate")
@@ -423,7 +437,7 @@ public class MobilePickController {
         String woNo = str(body.get("woNo"));
         int wantLine = toInt(body.get("line"));
         if (woNo.isEmpty()) throw new IllegalArgumentException("请先扫描或输入工单号");
-        return ApiResult.ok(generateOne(woNo, wantLine, true));
+        return ApiResult.ok(generateOne(woNo, wantLine, true, normalizePickKind(str(body.get("kind")))));
     }
 
     /**
@@ -438,6 +452,31 @@ public class MobilePickController {
      * @return 生单结果(与 {@code /generate} 的 data 同结构)
      */
     private Map<String, Object> generateOne(String woNo, int wantLine, boolean wantPrint) {
+        // 兼容:不指定类型 = 「两张都生成」的旧行为(只给没有类型选择的老调用方用)
+        return generateOne(woNo, wantLine, wantPrint, "");
+    }
+
+    /**
+     * 生单核心(可指定领料类型)。
+     *
+     * <p>2026-12-02 用户口径:「扫码生成生产领料单(组装和混料),不要同时生成,
+     *   现在需要和生产领料扫工单码一样做选择。」⇒ 现场先选「组装领料 / 混料领料」,
+     *   这里**只生成选中的那一种**,不再一次吐两张单。
+     *
+     * <p>三种取值:
+     * <ul>
+     *   <li>{@code 组装} —— 只生成组装领料那一张;</li>
+     *   <li>{@code 混料} —— 只生成混料领料那一张(仍按组装 BOM 找半成品,再读《混料物料清单》);
+     *       找不到半成品/清单没维护 ⇒ 明确报错,**不悄悄退化成组装单**;</li>
+     *   <li>空 —— 老行为:组装 + 混料都生成。</li>
+     * </ul>
+     *
+     * @param wantKind 见上の三种取值(空/组装/混料,其他值直接拒)
+     */
+    private Map<String, Object> generateOne(String woNo, int wantLine, boolean wantPrint, String wantKind) {
+        String kind = normalizePickKind(wantKind);
+        boolean onlyAsm = KIND_ASSEMBLY.equals(kind);
+        boolean onlyMix = KIND_MIX.equals(kind);
         Map<String, Object> wo = resolveWoLine(woNo, wantLine);
         String lineWoNo = str(wo.get("工单号"));
         int line = toInt(wo.get("工单行号"));
@@ -459,10 +498,12 @@ public class MobilePickController {
             throw new IllegalStateException("工单 " + lineWoNo + " 第 " + line + " 行已结案,不能再开领料单");
         }
 
-        // 已开过**组装**单就不重开 —— 用户第二次扫同一行时应当"进到那张单",而不是再开一对空单
-        WoPickDocService.PickDoc exist = docs.findActive(lineWoNo, line, KIND_ASSEMBLY);
+        // 已开过**同一种**单就不重开 —— 用户第二次扫同一行时应当"进到那张单",而不是再开一张空单。
+        // 2026-12-02:按现场选定的类型判(选混料就只看混料那张),不再一律拿组装单挡。
+        WoPickDocService.PickDoc exist = docs.findActive(lineWoNo, line,
+                onlyMix ? KIND_MIX : KIND_ASSEMBLY);
         if (exist != null) {
-            return existingResult(exist, lineWoNo, line, wo, wantPrint);
+            return existingResult(exist, lineWoNo, line, wo, wantPrint, kind);
         }
 
         // BOM 取数(2026-11-13 收口到 WorkOrderBomService):
@@ -507,11 +548,14 @@ public class MobilePickController {
         //   BOM 来源文案/单号由这里算好传进去(远端把 BOM 收口成 WorkOrderBomService.Bom 之后,
         //   方法里已经没有 bomHead 了):临时工单没有独立单号,备注写「临时工单用料」。
         String asmBomNo = "临时工单".equals(bom.source()) ? "" : bom.docNo();
-        Map<String, Object> asm = createPickDoc(wo, productCode, str(wo.get("产品名称")),
-                "生产领料·" + bomLabel, asmBomNo, bomLines, KIND_ASSEMBLY, woQty, wantPrint, user);
-
+        Map<String, Object> asm = null;
         List<Map<String, Object>> made = new ArrayList<>();
-        made.add(asm);
+        // 2026-12-02:选了「混料」就**不建组装单**(用户口径「不要同时生成」)
+        if (!onlyMix) {
+            asm = createPickDoc(wo, productCode, str(wo.get("产品名称")),
+                    "生产领料·" + bomLabel, asmBomNo, bomLines, KIND_ASSEMBLY, woQty, wantPrint, user);
+            made.add(asm);
+        }
         Map<String, Object> mix = null;
 
         // ② 混料领料单(2026-11-18 用户口径,同日二次改口径)——
@@ -521,39 +565,64 @@ public class MobilePickController {
         //   ⇒ 半成品 = 组装清单里编码含 **TB 的那一行(与"只显示不领料"同一判定);
         //     它自己的清单 = 《混料物料清单》(bs_mix_bom,面板 MIX_BOM)里 产品编号 = 半成品编码
         //     (归一后)的那一张 —— 与手机扫码「扫码混料」同源,不再读半成品的组装物料清单。
-        try {
-            for (Map<String, Object> b : bomLines) {
-                String semiCode = str(b.get("物料编号"));
-                if (!isSemiFinished(semiCode)) continue;
-                // 半成品自己的混料配方:MixBomService 负责候选归一(**TB / -tb)与清单定位
-                com.yinjia.mes.service.MixBomService.Doc mixBom = mixBomService.of(semiCode);
-                if (mixBom.isEmpty()) {                               // 半成品没维护混料清单 ⇒ 不出单
-                    log.info("工单 {} 第 {} 行的半成品 {} 在《混料物料清单》里没有明细,不生成混料领料单",
-                            lineWoNo, line, semiCode);
-                    continue;
+        // 2026-12-02:选了「组装」就整段跳过;选了「混料」时若找不到可出的混料单要明确报错。
+        if (!onlyAsm) {
+            try {
+                for (Map<String, Object> b : bomLines) {
+                    String semiCode = str(b.get("物料编号"));
+                    if (!isSemiFinished(semiCode)) continue;
+                    // 半成品自己的混料配方:MixBomService 负责候选归一(**TB / -tb)与清单定位
+                    com.yinjia.mes.service.MixBomService.Doc mixBom = mixBomService.of(semiCode);
+                    if (mixBom.isEmpty()) {                               // 半成品没维护混料清单 ⇒ 不出单
+                        log.info("工单 {} 第 {} 行的半成品 {} 在《混料物料清单》里没有明细,不生成混料领料单",
+                                lineWoNo, line, semiCode);
+                        continue;
+                    }
+                    List<Map<String, Object>> mixLines = mixToPickLines(mixBom.lines());
+                    if (mixLines.isEmpty()) continue;                     // 清单行都没有物料编号 ⇒ 不出空单
+                    // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
+                    double base = round4(woQty * num(b.get("用量")));
+                    String mixNo = mixBom.docNo();
+                    mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
+                            "生产领料·混料物料清单 " + mixNo, mixNo, mixLines, KIND_MIX, base, wantPrint, user);
+                    made.add(mix);
+                    break;   // 一个工单行目前只有一个半成品;多的话唯一约束会撞,取第一个即可
                 }
-                List<Map<String, Object>> mixLines = mixToPickLines(mixBom.lines());
-                if (mixLines.isEmpty()) continue;                     // 清单行都没有物料编号 ⇒ 不出空单
-                // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
-                double base = round4(woQty * num(b.get("用量")));
-                String mixNo = mixBom.docNo();
-                mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
-                        "生产领料·混料物料清单 " + mixNo, mixNo, mixLines, KIND_MIX, base, wantPrint, user);
-                made.add(mix);
-                break;   // 一个工单行目前只有一个半成品;多的话唯一约束会撞,取第一个即可
+            } catch (RuntimeException e) {
+                // 混料单失败**不回滚组装单**:组装那张已经建好、号也占了,
+                // 整体报错只会让现场以为"什么都没生成"。原因带回前端提示,组装单照常可用。
+                log.warn("混料领料单生成失败(组装单已生成):{}/{} - {}", lineWoNo, line, e.getMessage(), e);
+                // 2026-12-02:现场只要混料这一张时,失败就是失败 —— 不能"报成功却什么都没建"
+                if (onlyMix) throw e;
             }
-        } catch (RuntimeException e) {
-            // 混料单失败**不回滚组装单**:组装那张已经建好、号也占了,
-            // 整体报错只会让现场以为"什么都没生成"。原因带回前端提示,组装单照常可用。
-            log.warn("混料领料单生成失败(组装单已生成):{}/{} - {}", lineWoNo, line, e.getMessage(), e);
+        }
+        if (mix == null && onlyMix) {
+            throw new IllegalStateException("这一行生成不了混料领料单:组装清单里没有半成品(**TB),"
+                    + "或半成品在《混料物料清单》里没有明细。工单 " + lineWoNo + " 第 " + line + " 行 —— "
+                    + "请先在 数据建模 → 生产 → 混料物料清单 维护,或改选「组装领料」");
         }
 
-        Map<String, Object> out = new LinkedHashMap<>(asm);
+        // 顶层字段以"这次真正生成的那张单"为准:选了混料就取混料那张(单号/明细/打印载荷都对得上)
+        Map<String, Object> out = new LinkedHashMap<>(asm != null ? asm : mix);
         out.put("工单", wo);
-        // 新结构:一个工单行可能生成两张单,前端按这个数组逐个列出
+        // 新结构:数组里是**这次生成/复用的单**(选了类型就只有一张)
         out.put("单据", made);
         if (mix != null) out.put("混料单", mix);
         return out;
+    }
+
+    /**
+     * 领料类型入参归一(2026-12-02)。
+     *
+     * @param v 空 / 组装 / 混料
+     * @return 空串(不指定=两张都生成)/ {@link #KIND_ASSEMBLY} / {@link #KIND_MIX}
+     */
+    private static String normalizePickKind(String v) {
+        String s = v == null ? "" : v.trim();
+        if (s.isEmpty()) return "";
+        if (KIND_ASSEMBLY.equals(s) || "组装领料".equals(s)) return KIND_ASSEMBLY;
+        if (KIND_MIX.equals(s) || "混料领料".equals(s)) return KIND_MIX;
+        throw new IllegalArgumentException("未知的领料类型:" + s + "(只能是「组装」或「混料」)");
     }
 
     /**
@@ -715,7 +784,7 @@ public class MobilePickController {
             if (raced != null) {
                 log.warn("手机扫码生单并发撞唯一约束:{}/{} [{}];已回落到既有台账 {}",
                         lineWoNo, line, kind, raced.id(), e);
-                return existingResult(raced, lineWoNo, line, wo, wantPrint);
+                return existingResult(raced, lineWoNo, line, wo, wantPrint, kind);
             }
             throw e;
         }
@@ -2192,6 +2261,20 @@ public class MobilePickController {
      */
     private Map<String, Object> existingResult(WoPickDocService.PickDoc d, String woNo, int line,
                                                Map<String, Object> wo, boolean wantPrint) {
+        return existingResult(d, woNo, line, wo, wantPrint, "");
+    }
+
+    /**
+     * 同上,但按**领料类型**过滤 {@code 单据}(2026-12-02)。
+     *
+     * <p>现场只选了「组装」/「混料」其中一种时,重复扫码只要那一张 ——
+     * 否则会把另一种也列进结果、还跟着打印/重打,等于又"两张一起"了。
+     *
+     * @param kindFilter 空 = 不过滤(老行为);否则只返回该类型的单
+     */
+    private Map<String, Object> existingResult(WoPickDocService.PickDoc d, String woNo, int line,
+                                               Map<String, Object> wo, boolean wantPrint, String kindFilter) {
+        String filter = kindFilter == null ? "" : kindFilter.trim();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", d.id());
         out.put("领料单号", d.outNo());
@@ -2213,6 +2296,7 @@ public class MobilePickController {
         String pSpec = wo == null ? "" : str(wo.get("规格型号"));
         List<Map<String, Object>> made = new ArrayList<>();
         for (WoPickDocService.PickDoc x : docs.listActive(woNo, line)) {
+            if (!filter.isEmpty() && !filter.equals(x.pickKind())) continue;   // 只列现场选的那一种
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", x.id());
             m.put("领料单号", x.outNo());

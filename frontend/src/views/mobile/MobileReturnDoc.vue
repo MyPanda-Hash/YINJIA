@@ -111,7 +111,6 @@
             v-model="curQty"
             :min="0"
             :max="Number(cur.可退数量) || 0"
-            :precision="4"
             :step="1"
             size="large"
             controls-position="right"
@@ -142,7 +141,7 @@
       </template>
 
       <div v-if="!cur" class="mp-hint">
-        {{ tt('扫物料码解锁:只有这张领料单里的物料才能退;数量默认填可退数量,可改') }}
+        {{ tt('扫物料码解锁:只有这张领料单里的物料才能退;数量默认 0,自己填(上限是「本次可退」)') }}
       </div>
       <div v-else class="mp-hint">
         {{ tt('确认后重新锁回扫码状态,再扫下一个物料;没打算退的料不用扫') }}
@@ -431,8 +430,9 @@ async function scanMaterial() {
         本次: 0,
       })),
     }
-    // 默认填可退(整项退),现场可改小
-    curQty.value = cur.value.可退数量
+    // 2026-12-02 用户口径「生产退料扫物料码后默认直接是 0」⇒ 不再预填可退数量(以前整项预填),
+    //   现场按实际退了几个填;「本次可退」那一格仍显示上限,填超了确认时会拦。
+    curQty.value = 0
     markBatches(cur.value, curQty.value)
   } catch (e) {
     errText.value = errMsgOf(e) || tt('查询可退数量失败')

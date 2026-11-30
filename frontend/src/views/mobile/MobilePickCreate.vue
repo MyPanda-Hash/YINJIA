@@ -54,7 +54,7 @@
         <el-button v-if="nativeScan" size="large" @click="scanInto">{{ tt('扫码') }}</el-button>
       </div>
       <div class="mp-hint">
-        {{ tt('按工单行的产品取《组装BOM表》,生成一张领料单和一张退料单(退料数量默认 0),并自动打印一次工单二维码') }}
+        {{ tt('按工单行的产品取《组装物料清单》,生成**一张**领料单(组装 / 混料由扫码后选定),并自动打印一次工单二维码') }}
       </div>
       <!-- 2026-11-05 用户口径:「只要扫码一个按钮,然后扫码界面变成勾选确认就可以了,因为生成保持批量生成」。
            ⇒ 不再单独放「扫多张」:扫码按钮直接进**多选确认**界面(勾选 → 确定 → 一起进待生成队列)。 -->
@@ -71,6 +71,7 @@
         <div v-for="(q, i) in queue" :key="i" class="mp-queue-row">
           <span class="mp-queue-no mono">{{ q.woNo }}</span>
           <span class="mp-queue-line">{{ q.line > 0 ? '#' + q.line : tt('全部行') }}</span>
+          <span class="mp-queue-kind" :class="q.kind === '混料' ? 'is-mix' : 'is-asm'">{{ tt(q.kind || '组装') }}</span>
           <span class="mp-queue-del" @click="queue.splice(i, 1)">{{ tt('删除') }}</span>
         </div>
       </div>
@@ -199,6 +200,9 @@
             <span><i>{{ tt('计量单位') }}</i>{{ w.产品单位 || '—' }}</span>
           </div>
           <div class="mp-wo-l3">
+            <span class="mp-wo-kind" :class="String(w.领料类型) === '混料' ? 'is-mix' : 'is-asm'">
+              {{ tt(w.领料类型 || '组装') }}<template v-if="Number(w.已开单数) > 1"> +{{ Number(w.已开单数) - 1 }}</template>
+            </span>
             <span class="mono">{{ w.领料单号 }}</span>
             <span class="mp-wo-prog">{{ tt('已领') }} {{ w.已领项数 || 0 }}/{{ w.物料项数 || 0 }}</span>
             <span class="mp-wo-more">{{ tt('看明细') }} ›</span>
@@ -277,6 +281,10 @@
         <div class="mp-dv-note">{{ tt('只读查看:领料与退料请到「生产领料」里操作') }}</div>
       </template>
     </el-drawer>
+
+    <!-- 扫完工单码先选**生成哪一种**(2026-12-02 用户口径
+         「不要同时生成,现在需要和生产领料扫工单码一样做选择」) -->
+    <PickCreateKindDialog v-model="kindVisible" :targets="kindTargets" @pick="onKindPicked" />
   </div>
 </template>
 
@@ -290,12 +298,22 @@ import { focusScanNow } from '@/business/scanFocus'
 import { printWoQr } from '@/business/print-formats'
 import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStation'
 import { printJobsOf } from '@/business/mobilePick'
+import PickCreateKindDialog from './PickCreateKindDialog.vue'
 
 const router = useRouter()
 
 const woInput = ref(null)
 const woText = ref('')
+/**
+ * 待生成队列(2026-12-02 起每行带 `kind` = 现场选定的领料类型)。
+ *
+ * 用户口径:「扫码生成生产领料单(组装和混料),不要同时生成,现在需要和生产领料扫工单码一样做选择。」
+ * ⇒ 扫完先弹 {@link PickCreateKindDialog} 让人选「组装领料 / 混料领料」,
+ *   队列里记下选择,「批量生成」按行把 kind 一起发给后端(后端只建那一种)。
+ */
 const queue = ref([])
+const kindVisible = ref(false)
+const kindTargets = ref([])
 const autoPrint = ref(true)
 const genLoading = ref(false)
 const results = ref([])
@@ -436,22 +454,26 @@ function onScanMultiResult(codes) {
   const list = Array.isArray(codes) ? codes : []
   clearMsg()
   if (!list.length) return
-  let added = 0
+  woText.value = ''
+  const targets = []
   let skipped = 0
   for (const raw of list) {
     const p = parseWorkOrderCode(String(raw || '').trim())
     if (!p.ok) { skipped++; continue }
-    const dup = queue.value.some((q) => q.woNo === p.wo && q.line === (Number(p.line) || 0))
+    const line = Number(p.line) || 0
+    // 同一工单行+同类型已在队列里就跳过(重复扫不该开两次;服务端唯一约束也兜底)
+    const dup = queue.value.some((q) => q.woNo === p.wo && q.line === line)
     if (dup) { skipped++; continue }
-    queue.value.push({ woNo: p.wo, line: Number(p.line) || 0 })
-    added++
+    targets.push({ woNo: p.wo, line })
   }
-  woText.value = ''
-  if (added) {
-    okText.value = `${tt('已加入')} ${added} ${tt('张工单')}${skipped ? ' · ' + tt('跳过') + ' ' + skipped : ''}`
-  } else {
+  if (!targets.length) {
     errText.value = tt('没有可加入的工单码')
+    nextTick(() => woInput.value?.focus?.())
+    return
   }
+  if (skipped) okText.value = `${tt('跳过')} ${skipped}`
+  // 2026-12-02:这批工单统一选一次类型(多选扫码不该逐张问)
+  askKind(targets)
   nextTick(() => woInput.value?.focus?.())
 }
 
@@ -520,33 +542,56 @@ function scanInto() {
   } catch { errText.value = tt('调不起相机,请改用输入框扫码枪或手工输入') }
 }
 
-/** 扫到的工单码 → 解析工单号 + 行号 → 进队列 */
+/** 扫到的工单码 → 解析工单号 + 行号 → 问类型 → 进队列 */
 function applyScan(code) {
   const p = parseWorkOrderCode(String(code || '').trim())
   if (!p.ok) { errText.value = tt('这个码里没有工单号'); return }
   woText.value = p.wo
-  addQueue(p.line)
+  askKind([{ woNo: p.wo, line: Number(p.line) || 0 }])
+  woText.value = ''
 }
 
 /**
- * 加入待生成队列。
+ * 加入待生成队列(2026-12-02:先问「组装领料 / 混料领料」)。
  *
- * 同一工单行重复扫只留一条(现场扫重了不该开两次)——
- * 真正的防重复还有服务端唯一约束兜底(台账 UX_wo_pick_doc_wo)。
+ * 同一工单行**同一种**重复扫只留一条(现场扫重了不该开两次);
+ * 真要两张都建,扫两次、分别选组装和混料即可 —— 那才是"现场明说要两张"。
+ * 真正的防重复还有服务端唯一约束兜底(台账 UX_wo_pick_doc_wo + 领料类型)。
  */
 function addQueue(line) {
   const woNo = String(woText.value || '').trim()
   clearMsg()
   if (!woNo) { errText.value = tt('请先扫描或输入工单号'); return }
-  const ln = Number(line) || 0
-  const dup = queue.value.some((q) => q.woNo === woNo && q.line === ln)
-  if (dup) {
-    // 重复扫同一张:不报错,但提示一声(现场常连续扫,静默会让人以为没扫上)
-    okText.value = tt('这张工单已在待生成列表里')
-  } else {
-    queue.value.push({ woNo, line: ln })
-  }
+  askKind([{ woNo, line: Number(line) || 0 }])
   woText.value = ''
+  nextTick(() => woInput.value?.focus?.())
+}
+
+/** 弹「生成哪种领料单」:targets = 这次要建的工单行 */
+function askKind(targets) {
+  const list = (Array.isArray(targets) ? targets : []).filter((t) => t && t.woNo)
+  if (!list.length) return
+  kindTargets.value = list
+  kindVisible.value = true
+}
+
+/** 选定类型 → 按这个类型进队列(队列行上带 kind,生成时一起发) */
+function onKindPicked(kind) {
+  const k = kind === '混料' ? '混料' : '组装'
+  let added = 0
+  let dup = 0
+  for (const t of kindTargets.value || []) {
+    const hit = queue.value.some((q) => q.woNo === t.woNo && q.line === t.line && (q.kind || '组装') === k)
+    if (hit) { dup++; continue }
+    queue.value.push({ woNo: t.woNo, line: t.line, kind: k })
+    added++
+  }
+  kindTargets.value = []
+  if (added) {
+    okText.value = `${tt('已加入')} ${added} ${tt('张工单')} · ${tt(k)}`
+  } else if (dup) {
+    okText.value = tt('这张工单已在待生成列表里')
+  }
   nextTick(() => woInput.value?.focus?.())
 }
 
@@ -559,7 +604,8 @@ async function generateBatch() {
   failures.value = []
   try {
     const res = await request.post('/px/mobilePick/create/batch', {
-      items: queue.value.map((q) => ({ woNo: q.woNo, line: q.line })),
+      // 2026-12-02:kind = 现场选定的领料类型(组装/混料)—— 后端只建这一种,不再一次两张
+      items: queue.value.map((q) => ({ woNo: q.woNo, line: q.line, kind: q.kind || '组装' })),
       // 打印载荷由后端给;这里传 true 表示"要自动打印"
       打印: autoPrint.value,
     })
@@ -705,6 +751,12 @@ async function loadWoStatus() {
 .mp-queue-row:last-child { border-bottom: 0; }
 .mp-queue-no { flex: 1; min-width: 0; font-size: 13px; }
 .mp-queue-line { flex: none; font-size: 12px; color: var(--el-text-color-secondary); }
+/* 领料类型标签(2026-12-02):队列里一眼看出这张工单要建组装还是混料 */
+.mp-queue-kind {
+  flex: none; padding: 0 6px; border-radius: 4px; font-size: 11px; white-space: nowrap;
+  background: var(--el-color-primary-light-9); color: var(--el-color-primary);
+}
+.mp-queue-kind.is-mix { background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
 .mp-queue-del { flex: none; padding: 0 4px; font-size: 13px; color: var(--el-color-danger); cursor: pointer; }
 
 /* 生成结果 */
@@ -767,6 +819,12 @@ async function loadWoStatus() {
 .mp-wo-l2b > span { display: inline-flex; align-items: baseline; gap: 3px; min-width: 0; max-width: 100%; }
 .mp-wo-l2b > span > i { font-style: normal; flex: none; color: var(--el-text-color-placeholder); }
 .mp-wo-l3 { display: flex; align-items: baseline; gap: 8px; margin-top: 3px; font-size: 12px; }
+/* 领料类型标签(2026-12-02):现场能只建混料 ⇒ 列表要显示这张是哪种,+N 表示还开了另外几张 */
+.mp-wo-kind {
+  flex: none; padding: 0 5px; border-radius: 4px; font-size: 11px; white-space: nowrap;
+  background: var(--el-color-primary-light-9); color: var(--el-color-primary);
+}
+.mp-wo-kind.is-mix { background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
 .mp-wo-l3 .mono { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mp-wo-prog { flex: none; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
 .mp-wo-more { flex: none; margin-left: auto; color: var(--el-color-primary); font-size: 12px; }

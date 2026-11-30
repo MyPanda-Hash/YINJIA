@@ -137,7 +137,6 @@
               v-model="curQty"
               :min="0"
               :max="cur.上限"
-              :precision="4"
               :step="1"
               size="large"
               controls-position="right"
@@ -731,6 +730,12 @@ function onQtyChange(v) {
       returnQty.value = { ...returnQty.value, [cur.value.编码]: q }
       curQty.value = q
     }
+    return
+  }
+  // 2026-12-02:一个批次都没勾时先按顺序自动勾(扫到物料那一刻默认 0/需求为 0 的情况,
+  //   否则现场把数量清零再填,会卡在「库存不够:还差 X」且加不进去)
+  if (!batchRows.value.some((b) => b.checked)) {
+    autoSelectBatches()
     return
   }
   recalcBatches()
