@@ -72,9 +72,9 @@
           :placeholder="tt('请选择领料部门')"
           @change="changeDept"
         >
-          <!-- ⚠ 选项的 value 用**部门 id**而不是编码:组织架构里部门编码会重号
-               (测试账套 D05 同时挂在「1#车间」和「熔铸车间」),用编码当下拉值会串到另一条上。 -->
-          <el-option v-for="d in deptOptions" :key="d.id || d.编码" :label="d.名称 || d.编码" :value="d.id" />
+          <!-- ⚠ 选项的 value 用**部门 id**:组织架构(yj_dept)的同名/近名部门不少,
+               用名称当下拉值会选错;id 唯一。 -->
+          <el-option v-for="d in deptOptions" :key="d.id" :label="d.名称 || d.编码" :value="d.id" />
         </el-select>
         <b v-else>{{ doc.领料部门名称 || doc.领料部门 || '—' }}</b>
       </div>
@@ -454,23 +454,21 @@ const submittingReturn = ref(false)
 
 const nativeScan = typeof window !== 'undefined' && !!(window.YjNative && window.YjNative.scan)
 
-/* ── 领料部门(2026-11-30 用户口径「默认是账号的所在部门,可以修改;
-      部门的下拉带入组织架构里面的部门就可以」)────────────────────────────────
-   候选 = 后端 /px/mobilePick/depts(读 bs_dept = 组织架构里的部门档案),
-   不是另造的一份字典:组织架构改名/新增,这里跟着变。
-   下拉值用**部门 id**:组织架构的部门编码会重号(测试账套 D05 同时挂在「1#车间」
-   和「熔铸车间」),用编码当值会显示成另一条的名字,纸面也会印错。
-   `deptSelId` 是当前选中的 id;单据加载后按「编码+名称」回填(名称对不上再退到编码)。 */
+/* ── 领料部门(2026-11-30 用户口径「默认必须=登录人在**组织结构**中所属的部门,
+      之后才是通过部门下拉选择」)────────────────────────────────
+   候选 = 后端 /px/mobilePick/depts(读**组织架构** yj_dept,和"账号所属部门"同一张表),
+   不是另造的一份字典;下拉值用**部门 id**(组织架构里部门名称相近的不少,名称不唯一)。
+   `deptSelId` 是当前选中的 id;单据加载后按名称回填(名称对不上再退到编码)。 */
 const deptOptions = ref([])
 const deptSelId = ref('')
 const deptLoading = ref(false)
 
-/** 按台账上的 编码/名称 找回下拉里的那一条(名称优先:重号编码只有名称能区分) */
+/** 按台账上的 名称/编码 找回下拉里的那一条(名称优先) */
 function syncDeptSel() {
   const code = String(doc.value.领料部门 || '').trim()
   const name = String(doc.value.领料部门名称 || '').trim()
   const list = deptOptions.value || []
-  const hit = (name && list.find((d) => String(d.名称 || '').trim() === name && (!code || String(d.编码 || '') === code)))
+  const hit = (name && list.find((d) => String(d.名称 || '').trim() === name))
     || (code && list.find((d) => String(d.编码 || '') === code))
     || null
   deptSelId.value = hit ? hit.id : ''
@@ -496,13 +494,8 @@ async function loadDepts() {
 async function changeDept(id) {
   if (!docId.value) return
   const prev = deptSelId.value
-  const hit = (deptOptions.value || []).find((d) => String(d.id) === String(id))
   try {
-    const res = await request.post('/px/mobilePick/dept', {
-      id: docId.value,
-      部门id: hit && hit.id ? hit.id : 0,
-      部门编码: hit ? (hit.编码 || '') : '',
-    })
+    const res = await request.post('/px/mobilePick/dept', { id: docId.value, 部门id: id || 0 })
     const d = res.data?.data || res.data || {}
     doc.value = { ...doc.value, 领料部门: d.领料部门, 领料部门名称: d.领料部门名称 }
     okText.value = tt('领料部门已改为') + ':' + (d.领料部门名称 || d.领料部门 || '—')

@@ -843,37 +843,65 @@ public class MobilePickController {
     }
 
     /**
-     * 当前登录账号**所属部门** → 领料/退料部门(2026-11-24 用户口径:
-     * 「扫码填表关联领料部门,领料部门根据账号所属部门来填入」)。
+     * 当前登录账号**在组织架构里所属的部门** → 领料/退料部门的默认值
+     * (2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
+     *  2026-11-30 追加「默认必须=登录人在**组织结构**中所属的部门,之后才是下拉可改」)。
      *
-     * <p>取值链:{@code yj_user.dept_id → bs_dept.id} ⇒ 返回 {@code {编码, id, 名称}}。
-     * 账号没配部门 / 部门被删 / 表读不到 ⇒ 三项全空串,**不猜、不拦**(部门不是必填,
-     * 但这张单会缺"谁领的料"这一格,现场看得到、能自己补)。
+     * <p>🔴 2026-11-30 修表:组织架构维护的是 **{@code yj_dept}**(系统功能 → 组织架构,
+     * `yj_dept(id,parent_id,dept_name,sort)`),账号绑定在 {@code yj_user.dept_id};
+     * 而 {@code bs_dept} 是**金蝶部门档案**(BM000xx,基础资料),两者 id 语义完全不同。
+     * 之前这里 JOIN 的是 {@code bs_dept},于是 jxg(dept_id=16=仓管部)等账号一律解析不到部门
+     * ⇒ 纸面「领料部门」空白。现在以 `yj_dept` 为准。
      *
-     * <p>⚠ 部门编码是金蝶侧的键({@code BM000xx}),写进面板的「领料部门」字段
-     * (物理列仍是 部门编码,参照 DEPT);转ERP 时 {@code KingdeePushService} 直接读这一列。
+     * <p>金蝶侧要的是**部门编码**(BM000xx),而组织架构没有编码列 ⇒ 这里按**部门名称**
+     * 到 {@code bs_dept} 做**尽力而为**的匹配(同名才认),匹配不到就只有名称、编码留空 ——
+     * 纸面/单据显示照常(印名称),转ERP 的编码等基础资料补齐后自动就有。
+     *
+     * <p>账号没配部门 ⇒ 三项全空,不猜、不拦(部门不是必填,现场可在手机单据页下拉补选)。
      */
     private Dept deptOf(String user) {
         if (user == null || user.isBlank()) return Dept.EMPTY;
         try {
             List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(d.部门编码,N'') AS 编码, d.id AS id, ISNULL(d.部门名称,N'') AS 名称"
-                            + " FROM dbo.yj_user u JOIN dbo.bs_dept d ON d.id = u.dept_id"
-                            + " WHERE u.username = ? AND ISNULL(u.asp_cancel,'N') <> 'Y'"
-                            + "   AND ISNULL(d.asp_cancel,'N') <> 'Y'", user);
+                    "SELECT TOP 1 d.id AS id, ISNULL(d.dept_name,N'') AS 名称"
+                            + " FROM dbo.yj_user u JOIN dbo.yj_dept d ON d.id = u.dept_id"
+                            + " WHERE u.username = ? AND ISNULL(u.asp_cancel,'N') <> 'Y'", user);
             if (rows.isEmpty()) return Dept.EMPTY;
             Map<String, Object> r = rows.get(0);
-            return new Dept(str(r.get("编码")), toLong(r.get("id")), str(r.get("名称")));
+            String name = str(r.get("名称"));
+            if (name.isEmpty()) return Dept.EMPTY;
+            return new Dept(bsDeptCodeOfName(name), toLong(r.get("id")), name);
         } catch (RuntimeException e) {
             log.debug("取账号所属部门失败(部门不是必填,按空处理):{}", e.getMessage());
             return Dept.EMPTY;
         }
     }
 
-    /** 账号所属部门(编码 / id / 名称);没有部门的账号三项为空串 */
+    /**
+     * 组织架构部门名称 → 金蝶部门档案编码({@code bs_dept.部门编码})。
+     *
+     * <p>只认**同名**(去空格后相等);组织架构与金蝶两套部门口径并不一一对应
+     * (如「仓管部」在金蝶侧是「仓库/仓储部」),这时返回空串 —— 不硬套一个别的部门。
+     */
+    private String bsDeptCodeOfName(String deptName) {
+        String n = deptName == null ? "" : deptName.trim();
+        if (n.isEmpty()) return "";
+        try {
+            List<String> codes = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(部门编码,N'') FROM dbo.bs_dept"
+                            + " WHERE LTRIM(RTRIM(ISNULL(部门名称,N''))) = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " ORDER BY CASE WHEN ISNULL(停用,0) = 1 THEN 1 ELSE 0 END, id",
+                    String.class, n);
+            return codes.isEmpty() ? "" : codes.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** 账号所属部门(金蝶编码可空 / yj_dept id / 名称);没有部门的账号三项为空 */
     private record Dept(String code, long id, String name) {
         static final Dept EMPTY = new Dept("", 0L, "");
-        boolean present() { return code != null && !code.isBlank(); }
+        boolean present() { return (name != null && !name.isBlank()) || (code != null && !code.isBlank()); }
     }
 
     /**
@@ -1155,16 +1183,16 @@ public class MobilePickController {
         }
         out.put("领料明细", pickLines);
         // 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
-        //   2026-11-30 追加「默认是账号的所在部门,可以修改」)⇒ 取值顺序:
-        //   ① 台账上那份(生成时已写入账号部门,手机端改的也是它 —— 改完再打开就是改后的);
-        //   ② 已提交的单读它自己那张生产领料单头的部门(别人可能代填过);
-        //   ③ 都没有 ⇒ 当前账号所属部门。
+        //   2026-11-30 追加「默认是**组织结构里**账号的部门,之后才是下拉可改」)⇒ 取值顺序:
+        //   ① 台账上那份(生成时已按组织架构写入账号部门,手机端改的也是它);
+        //   ② 已提交的单读它自己那张生产领料单头的部门编码(别人可能代填过);
+        //   ③ 都没有 ⇒ 当前账号在组织架构里的部门。
+        //   名称与编码分开取:组织架构(yj_dept)只有名称,金蝶编码(bm)按同名尽力匹配、可能为空。
         Dept cur = deptOf(currentUserName());
         String deptCode = str(d.deptCode());
         String deptName = str(d.deptName());
-        if (deptCode.isEmpty()) { deptCode = cur.code(); deptName = cur.name(); }
-        if (deptName.isEmpty() && !deptCode.isEmpty()) deptName = deptNameOf(deptCode);
-        if (!deptCode.isEmpty() && !draft && d.outNo() != null && !d.outNo().isBlank()) {
+        if (deptCode.isEmpty() && deptName.isEmpty()) { deptCode = cur.code(); deptName = cur.name(); }
+        if (!draft && !deptCode.isEmpty() && d.outNo() != null && !d.outNo().isBlank()) {
             List<Map<String, Object>> head = jdbc.queryForList(
                     "SELECT TOP 1 ISNULL(部门编码,N'') AS 编码 FROM dbo.bd_material_out WHERE 单据编号 = ?",
                     d.outNo());
@@ -1188,11 +1216,11 @@ public class MobilePickController {
     /**
      * 领料部门候选(2026-11-30 用户口径:「部门的下拉带入组织架构里面的部门就可以」)。
      *
-     * <p>唯一真源 = **组织架构的部门档案** {@code bs_dept}(面板 {@code DEPT},
-     * 系统功能 → 组织架构里维护的就是这张表),这里只过滤掉作废/停用的,
-     * 不另造一份"领料部门"字典 —— 组织架构改名后下拉跟着变。
+     * <p>唯一真源 = **组织架构的部门 {@code yj_dept}**(系统功能 → 组织架构里那棵树,
+     * 与「登录人所属部门」是同一张表 —— 这样下拉里一定找得到自己的部门)。
+     * {@code bs_dept} 是金蝶部门档案(BM000xx),只用来**按名称**补一个编码给转ERP 用。
      *
-     * @return [{编码, 名称, id, 全称, 上级编码}],按长编码(没有则部门编码)排序
+     * @return [{id, 名称, 编码(可空), 上级id}],按 sort、id 排序(与组织架构树同序)
      */
     @GetMapping("/depts")
     public ApiResult<List<Map<String, Object>>> depts() {
@@ -1200,19 +1228,20 @@ public class MobilePickController {
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             for (Map<String, Object> r : jdbc.queryForList(
-                    "SELECT id, ISNULL(部门编码,N'') AS 编码, ISNULL(部门名称,N'') AS 名称,"
-                            + " ISNULL(部门全称,N'') AS 全称, ISNULL(上级编码,N'') AS 上级编码"
-                            + " FROM dbo.bs_dept"
-                            + " WHERE ISNULL(asp_cancel,'N') <> 'Y' AND ISNULL(停用,0) = 0"
-                            + " ORDER BY ISNULL(NULLIF(长编码,N''), 部门编码), 部门编码")) {
-                String code = str(r.get("编码"));
-                if (code.isEmpty()) continue;
+                    "SELECT d.id AS id, ISNULL(d.dept_name,N'') AS 名称, ISNULL(d.parent_id,0) AS 上级id,"
+                            + " ISNULL((SELECT TOP 1 b.部门编码 FROM dbo.bs_dept b"
+                            + "          WHERE LTRIM(RTRIM(ISNULL(b.部门名称,N''))) = LTRIM(RTRIM(ISNULL(d.dept_name,N'')))"
+                            + "            AND ISNULL(b.asp_cancel,'N') <> 'Y'"
+                            + "          ORDER BY CASE WHEN ISNULL(b.停用,0) = 1 THEN 1 ELSE 0 END, b.id), N'') AS 编码"
+                            + " FROM dbo.yj_dept d"
+                            + " ORDER BY ISNULL(d.sort,99), d.id")) {
+                String name = str(r.get("名称"));
+                if (name.isEmpty()) continue;
                 Map<String, Object> m = new LinkedHashMap<>();
-                m.put("编码", code);
-                m.put("名称", str(r.get("名称")));
                 m.put("id", r.get("id"));
-                m.put("全称", str(r.get("全称")));
-                m.put("上级编码", str(r.get("上级编码")));
+                m.put("名称", name);
+                m.put("编码", str(r.get("编码")));
+                m.put("上级id", r.get("上级id"));
                 out.add(m);
             }
         } catch (RuntimeException e) {
@@ -1228,7 +1257,8 @@ public class MobilePickController {
      * <p>改的是**台账**({@code wo_pick_doc.领料部门编码/名称})——生成阶段还没建生产领料单,
      * 纸面补打印与提交后的单头都读这一份。只允许改**未完成**的单(已提交的部门跟单走)。
      *
-     * @param body {id:台账主键} 或 {outNo:领料单号};必带 {部门编码};编码为空串 = 清空
+     * @param body {id:台账主键} 或 {outNo:领料单号};带 {部门id}(组织架构 yj_dept.id)
+     *             或老的 {部门编码}(金蝶 bs_dept.部门编码);两者都为空的空串 = 清空
      * @return {领料部门, 领料部门名称}(落库后的值)
      */
     @PostMapping("/dept")
@@ -1244,28 +1274,18 @@ public class MobilePickController {
             throw new IllegalStateException("这张单已经提交(状态:" + d.state() + "),部门不能再改");
         }
         String code = str(body.get("部门编码"));
-        // 部门编码在组织架构里**可能重号**(服务器测试账套实测 D05 同时挂在「1#车间」和「熔铸车间」)
-        // ⇒ 前端把选中的 id 一起带上来时按 id 取,名称才不会张冠李戴。
+        String name = "";
         long deptId = toLong(body.get("部门id"));
         if (deptId > 0) {
+            // 组织架构(yj_dept)是部门真源:按 id 取名称,编码按名称到金蝶档案里尽力匹配
             List<Map<String, Object>> byId = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(部门编码,N'') AS 编码, ISNULL(部门名称,N'') AS 名称"
-                            + " FROM dbo.bs_dept WHERE id = ? AND ISNULL(asp_cancel,'N') <> 'Y'", deptId);
+                    "SELECT TOP 1 ISNULL(dept_name,N'') AS 名称 FROM dbo.yj_dept WHERE id = ?", deptId);
             if (byId.isEmpty()) throw new IllegalArgumentException("组织架构里没有这个部门:id=" + deptId);
-            code = str(byId.get(0).get("编码"));
-            String nm = str(byId.get(0).get("名称"));
-            if (!docs.setDept(d.id(), code, nm, currentUserName())) {
-                throw new IllegalStateException("改领料部门失败(单据可能刚被作废),请刷新后重试");
-            }
-            Map<String, Object> o = new LinkedHashMap<>();
-            o.put("id", d.id());
-            o.put("领料单号", d.outNo());
-            o.put("领料部门", code);
-            o.put("领料部门名称", nm);
-            return ApiResult.ok(o);
-        }
-        String name = "";
-        if (!code.isEmpty()) {
+            name = str(byId.get(0).get("名称"));
+            if (name.isEmpty()) throw new IllegalArgumentException("组织架构里这个部门没有名称:id=" + deptId);
+            code = bsDeptCodeOfName(name);
+        } else if (!code.isEmpty()) {
+            // 兼容老调用:直接给金蝶部门编码
             name = deptNameOf(code);
             if (name.isEmpty()) throw new IllegalArgumentException("组织架构里没有这个部门:" + code);
         }
