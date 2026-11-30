@@ -64,7 +64,7 @@
         <span>{{ tt('领料部门') }}</span>
         <el-select
           v-if="!readOnly && !isDone"
-          v-model="deptCode"
+          v-model="deptSelId"
           class="mp-dept"
           size="small"
           filterable
@@ -72,7 +72,9 @@
           :placeholder="tt('请选择领料部门')"
           @change="changeDept"
         >
-          <el-option v-for="d in deptOptions" :key="d.编码 + '#' + d.id" :label="d.名称 || d.编码" :value="d.编码" />
+          <!-- ⚠ 选项的 value 用**部门 id**而不是编码:组织架构里部门编码会重号
+               (测试账套 D05 同时挂在「1#车间」和「熔铸车间」),用编码当下拉值会串到另一条上。 -->
+          <el-option v-for="d in deptOptions" :key="d.id || d.编码" :label="d.名称 || d.编码" :value="d.id" />
         </el-select>
         <b v-else>{{ doc.领料部门名称 || doc.领料部门 || '—' }}</b>
       </div>
@@ -456,14 +458,27 @@ const nativeScan = typeof window !== 'undefined' && !!(window.YjNative && window
       部门的下拉带入组织架构里面的部门就可以」)────────────────────────────────
    候选 = 后端 /px/mobilePick/depts(读 bs_dept = 组织架构里的部门档案),
    不是另造的一份字典:组织架构改名/新增,这里跟着变。
-   `deptCode` 是当前选择值,单据加载时取台账上那份(生成时已按账号部门写好)。 */
+   下拉值用**部门 id**:组织架构的部门编码会重号(测试账套 D05 同时挂在「1#车间」
+   和「熔铸车间」),用编码当值会显示成另一条的名字,纸面也会印错。
+   `deptSelId` 是当前选中的 id;单据加载后按「编码+名称」回填(名称对不上再退到编码)。 */
 const deptOptions = ref([])
-const deptCode = ref('')
+const deptSelId = ref('')
 const deptLoading = ref(false)
+
+/** 按台账上的 编码/名称 找回下拉里的那一条(名称优先:重号编码只有名称能区分) */
+function syncDeptSel() {
+  const code = String(doc.value.领料部门 || '').trim()
+  const name = String(doc.value.领料部门名称 || '').trim()
+  const list = deptOptions.value || []
+  const hit = (name && list.find((d) => String(d.名称 || '').trim() === name && (!code || String(d.编码 || '') === code)))
+    || (code && list.find((d) => String(d.编码 || '') === code))
+    || null
+  deptSelId.value = hit ? hit.id : ''
+}
 
 /** 取组织架构部门(只取一次;失败不弹错 —— 部门不是必填,弱网下别挡住领料) */
 async function loadDepts() {
-  if (deptOptions.value.length) return
+  if (deptOptions.value.length) { syncDeptSel(); return }
   deptLoading.value = true
   try {
     const res = await request.get('/px/mobilePick/depts')
@@ -473,21 +488,20 @@ async function loadDepts() {
     deptOptions.value = []
   } finally {
     deptLoading.value = false
+    syncDeptSel()
   }
 }
 
 /** 改领料部门 → 落台账(生成阶段还没建生产领料单,改的就是台账这一列) */
-async function changeDept(code) {
+async function changeDept(id) {
   if (!docId.value) return
-  const prev = doc.value.领料部门
-  // 组织架构的部门编码可能重号(测试账套 D05 同时是「1#车间」和「熔铸车间」)⇒ 把选中那条的 id 一起带上,
-  // 后端按 id 取编码+名称,纸面才不会印错部门名。
-  const hit = (deptOptions.value || []).find((d) => String(d.编码 || '') === String(code || ''))
+  const prev = deptSelId.value
+  const hit = (deptOptions.value || []).find((d) => String(d.id) === String(id))
   try {
     const res = await request.post('/px/mobilePick/dept', {
       id: docId.value,
-      部门编码: code || '',
       部门id: hit && hit.id ? hit.id : 0,
+      部门编码: hit ? (hit.编码 || '') : '',
     })
     const d = res.data?.data || res.data || {}
     doc.value = { ...doc.value, 领料部门: d.领料部门, 领料部门名称: d.领料部门名称 }
@@ -495,7 +509,7 @@ async function changeDept(code) {
     ElMessage.success(okText.value)
   } catch (e) {
     // 失败回滚下拉,别让界面显示一个没落库的部门(纸面会跟界面不一致)
-    deptCode.value = prev || ''
+    deptSelId.value = prev
     errText.value = errMsgOf(e) || tt('改领料部门失败')
     ElMessage.error(errText.value)
   }
@@ -677,8 +691,8 @@ async function loadDoc() {
     doc.value = d
     wo.value = d.工单 || {}
     pickRows.value = (d.领料明细 || []).map(normalize)
-    // 领料部门:单据上那份(生成时=账号部门,可能已被改过)+ 组织架构候选,见 changeDept
-    deptCode.value = String(d.领料部门 || '')
+    // 领料部门:单据上那份(生成时=账号部门,可能已被改过)+ 组织架构候选;
+    // 下拉值按「编码+名称」在候选里回填,见 syncDeptSel / changeDept
     loadDepts()
 
     // 已完成单:进页面**直接就是退料模式**(2026-10-30 用户口径
