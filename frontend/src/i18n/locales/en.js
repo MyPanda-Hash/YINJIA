@@ -47,6 +47,10 @@ export default {
   biz: {
     '领料部门': 'Picking Department',
     '退料部门': 'Return Department',
+    // 2026-11-30:领料部门可改(下拉源 = 组织架构里的部门)
+    '请选择领料部门': 'Select the picking department',
+    '领料部门已改为': 'Picking department changed to',
+    '改领料部门失败': 'Failed to change the picking department',
     '库存不够': 'Not enough stock',
     '还差': 'short by',
     '请减少数量,或先补货后再领': 'Reduce the quantity, or restock before picking',

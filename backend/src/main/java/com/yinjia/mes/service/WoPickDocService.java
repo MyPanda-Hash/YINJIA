@@ -78,11 +78,16 @@ public class WoPickDocService {
      *
      * <p>{@code pickKind} = 领料类型({@link #KIND_ASSEMBLY} / {@link #KIND_MIX}):
      * 同一工单行可以有**两张**有效单,靠它区分(唯一索引也是 工单号+工单行号+领料类型)。
+     *
+     * <p>{@code deptCode / deptName} = 领料部门(2026-11-30 新增):生成时默认取**创建人账号
+     * 所属部门**({@code yj_user.dept_id → bs_dept}),手机端单据页可改;
+     * 《生产领料单》纸面抬头「领料部门」与提交生成的生产领料单头都用这一份。
      */
     public record PickDoc(long id, String woNo, int woLine, String productCode, String productName,
                           String outNo, String backNo, String pickKind, String state,
                           int itemCount, int doneCount,
-                          int printCount, String creator, Timestamp createAt, String submitter, Timestamp submitAt) { }
+                          int printCount, String creator, Timestamp createAt, String submitter, Timestamp submitAt,
+                          String deptCode, String deptName) { }
 
     /** 台账表在不在(测试库可能还没跑迁移;不在时调用方要给出可读提示而不是 500) */
     public boolean tableReady() {
@@ -144,7 +149,8 @@ public class WoPickDocService {
     private static final String SQL_SELECT =
             "SELECT id, 工单号, 工单行号, 产品编号, 产品名称, 领料单号, 退料单号,"
                     + " ISNULL(领料类型,N'" + KIND_ASSEMBLY + "') AS 领料类型, 状态,"
-                    + " 物料项数, 已领项数, 打印次数, 创建人, 创建时间, 提交人, 提交时间"
+                    + " 物料项数, 已领项数, 打印次数, 创建人, 创建时间, 提交人, 提交时间,"
+                    + " ISNULL(领料部门编码,N'') AS 领料部门编码, ISNULL(领料部门名称,N'') AS 领料部门名称"
                     + " FROM dbo.wo_pick_doc";
 
     private static final org.springframework.jdbc.core.RowMapper<PickDoc> ROW_MAPPER =
@@ -154,7 +160,8 @@ public class WoPickDocService {
                     rs.getString("状态"),
                     rs.getInt("物料项数"), rs.getInt("已领项数"), rs.getInt("打印次数"),
                     rs.getString("创建人"), rs.getTimestamp("创建时间"),
-                    rs.getString("提交人"), rs.getTimestamp("提交时间"));
+                    rs.getString("提交人"), rs.getTimestamp("提交时间"),
+                    rs.getString("领料部门编码"), rs.getString("领料部门名称"));
 
     /**
      * 新建一对单据的台账行(生单成功后调用)。
@@ -223,6 +230,34 @@ public class WoPickDocService {
         jdbc.update("UPDATE dbo.wo_pick_doc SET 已领项数 = ?, 物料项数 = ?,"
                         + " asp_user2 = ?, asp_time2 = SYSDATETIME() WHERE id = ?",
                 Math.max(0, done), Math.max(0, total), user, id);
+    }
+
+    /**
+     * 记「领料部门」(2026-11-30)。
+     *
+     * <p>用户口径:「领料部门默认是账号的所在部门,可以修改。」部门的落点选在**台账**上:
+     * 生成那一刻就会自动打印《生产领料单》,而真正的领料单本体要到提交才建,
+     * 这中间现场如果要改部门,只能改台账 —— 纸面(补打印)与提交后的单头都跟着它。
+     *
+     * @param code 部门编码({@code bs_dept.部门编码});空串 = 清空
+     * @param name 部门名称;空串时调用方可先查好再传
+     * @return 是否真的更新了(已作废的台账不改)
+     */
+    public boolean setDept(long id, String code, String name, String user) {
+        if (id <= 0 || !tableReady()) return false;
+        return jdbc.update("UPDATE dbo.wo_pick_doc SET 领料部门编码 = ?, 领料部门名称 = ?,"
+                        + " asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                        + " WHERE id = ? AND 状态 <> ?",
+                blankToNull(code), blankToNull(name), user, id, STATE_VOID) > 0;
+    }
+
+    /** 按领料单号取台账(手机端「改领料部门」只拿到单号;已作废的不返回) */
+    public PickDoc findByOutNo(String outNo) {
+        String no = outNo == null ? "" : outNo.trim();
+        if (no.isEmpty() || !tableReady()) return null;
+        List<PickDoc> rows = jdbc.query(SQL_SELECT + " WHERE 领料单号 = ? AND 状态 <> ? ORDER BY id DESC",
+                ROW_MAPPER, no, STATE_VOID);
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     /** 提交成功 → 已完成(记提交人/时间)。调用方负责在此之前真正过账。 */

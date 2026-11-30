@@ -792,6 +792,12 @@ public class MobilePickController {
         // 领料明细落到 wo_pick_line(生产领料单要等提交才生成,见 submit)
         insertPickLines(id, outItems, qtyBase, user);
 
+        // 领料部门(2026-11-30 用户口径「没有带领料部门,需要带入领料部门,领料部门默认是
+        //   账号的所在部门,可以修改」):生成即把**当前账号所属部门**记到台账上,
+        //   纸面抬头印它;手机端单据页可改(改的也是这一列);提交时沿用它。
+        Dept docDept = deptOf(user);
+        if (docDept.present()) docs.setDept(id, docDept.code(), docDept.name(), user);
+
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);
         out.put("领料单号", outNo);
@@ -1148,11 +1154,17 @@ public class MobilePickController {
             it.put("可退数量", round4(Math.max(0, num(it.get("数量")) - ret)));
         }
         out.put("领料明细", pickLines);
-        // 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」)。
-        // 已完成单读它自己那张生产领料单头的部门(别人可能代填过);未完成单按当前账号所属部门显示。
+        // 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
+        //   2026-11-30 追加「默认是账号的所在部门,可以修改」)⇒ 取值顺序:
+        //   ① 台账上那份(生成时已写入账号部门,手机端改的也是它 —— 改完再打开就是改后的);
+        //   ② 已提交的单读它自己那张生产领料单头的部门(别人可能代填过);
+        //   ③ 都没有 ⇒ 当前账号所属部门。
         Dept cur = deptOf(currentUserName());
-        String deptCode = cur.code(), deptName = cur.name();
-        if (!draft && d.outNo() != null && !d.outNo().isBlank()) {
+        String deptCode = str(d.deptCode());
+        String deptName = str(d.deptName());
+        if (deptCode.isEmpty()) { deptCode = cur.code(); deptName = cur.name(); }
+        if (deptName.isEmpty() && !deptCode.isEmpty()) deptName = deptNameOf(deptCode);
+        if (!deptCode.isEmpty() && !draft && d.outNo() != null && !d.outNo().isBlank()) {
             List<Map<String, Object>> head = jdbc.queryForList(
                     "SELECT TOP 1 ISNULL(部门编码,N'') AS 编码 FROM dbo.bd_material_out WHERE 单据编号 = ?",
                     d.outNo());
@@ -1170,6 +1182,101 @@ public class MobilePickController {
         for (Map<String, Object> it : pickLines) returnedTotal += num(it.get("已退数量"));
         out.put("已退合计", round4(returnedTotal));
         out.put("含退料", returnedTotal > 0);
+        return ApiResult.ok(out);
+    }
+
+    /**
+     * 领料部门候选(2026-11-30 用户口径:「部门的下拉带入组织架构里面的部门就可以」)。
+     *
+     * <p>唯一真源 = **组织架构的部门档案** {@code bs_dept}(面板 {@code DEPT},
+     * 系统功能 → 组织架构里维护的就是这张表),这里只过滤掉作废/停用的,
+     * 不另造一份"领料部门"字典 —— 组织架构改名后下拉跟着变。
+     *
+     * @return [{编码, 名称, id, 全称, 上级编码}],按长编码(没有则部门编码)排序
+     */
+    @GetMapping("/depts")
+    public ApiResult<List<Map<String, Object>>> depts() {
+        perm.requirePanelView(PANEL_SELF);
+        List<Map<String, Object>> out = new ArrayList<>();
+        try {
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT id, ISNULL(部门编码,N'') AS 编码, ISNULL(部门名称,N'') AS 名称,"
+                            + " ISNULL(部门全称,N'') AS 全称, ISNULL(上级编码,N'') AS 上级编码"
+                            + " FROM dbo.bs_dept"
+                            + " WHERE ISNULL(asp_cancel,'N') <> 'Y' AND ISNULL(停用,0) = 0"
+                            + " ORDER BY ISNULL(NULLIF(长编码,N''), 部门编码), 部门编码")) {
+                String code = str(r.get("编码"));
+                if (code.isEmpty()) continue;
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("编码", code);
+                m.put("名称", str(r.get("名称")));
+                m.put("id", r.get("id"));
+                m.put("全称", str(r.get("全称")));
+                m.put("上级编码", str(r.get("上级编码")));
+                out.add(m);
+            }
+        } catch (RuntimeException e) {
+            // 部门表读不到不该把手机端单据页打死:返回空清单,前端下拉为空、纸面就不印部门
+            log.debug("取组织架构部门失败(返回空清单):{}", e.getMessage());
+        }
+        return ApiResult.ok(out);
+    }
+
+    /**
+     * 改「领料部门」(2026-11-30 用户口径:「领料部门默认是账号的所在部门,可以修改」)。
+     *
+     * <p>改的是**台账**({@code wo_pick_doc.领料部门编码/名称})——生成阶段还没建生产领料单,
+     * 纸面补打印与提交后的单头都读这一份。只允许改**未完成**的单(已提交的部门跟单走)。
+     *
+     * @param body {id:台账主键} 或 {outNo:领料单号};必带 {部门编码};编码为空串 = 清空
+     * @return {领料部门, 领料部门名称}(落库后的值)
+     */
+    @PostMapping("/dept")
+    public ApiResult<Map<String, Object>> setDept(@RequestBody Map<String, Object> body) {
+        perm.requirePanelView(PANEL_SELF);
+        requireLedger();
+        long id = toLong(body.get("id"));
+        String outNo = str(body.get("outNo"));
+        WoPickDocService.PickDoc d = id > 0 ? docs.byId(id)
+                : (outNo.isEmpty() ? null : docs.findByOutNo(outNo));
+        if (d == null) throw new IllegalArgumentException("没有找到这张领料单(可能已作废)");
+        if (!WoPickDocService.STATE_OPEN.equals(str(d.state()))) {
+            throw new IllegalStateException("这张单已经提交(状态:" + d.state() + "),部门不能再改");
+        }
+        String code = str(body.get("部门编码"));
+        // 部门编码在组织架构里**可能重号**(服务器测试账套实测 D05 同时挂在「1#车间」和「熔铸车间」)
+        // ⇒ 前端把选中的 id 一起带上来时按 id 取,名称才不会张冠李戴。
+        long deptId = toLong(body.get("部门id"));
+        if (deptId > 0) {
+            List<Map<String, Object>> byId = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(部门编码,N'') AS 编码, ISNULL(部门名称,N'') AS 名称"
+                            + " FROM dbo.bs_dept WHERE id = ? AND ISNULL(asp_cancel,'N') <> 'Y'", deptId);
+            if (byId.isEmpty()) throw new IllegalArgumentException("组织架构里没有这个部门:id=" + deptId);
+            code = str(byId.get(0).get("编码"));
+            String nm = str(byId.get(0).get("名称"));
+            if (!docs.setDept(d.id(), code, nm, currentUserName())) {
+                throw new IllegalStateException("改领料部门失败(单据可能刚被作废),请刷新后重试");
+            }
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("id", d.id());
+            o.put("领料单号", d.outNo());
+            o.put("领料部门", code);
+            o.put("领料部门名称", nm);
+            return ApiResult.ok(o);
+        }
+        String name = "";
+        if (!code.isEmpty()) {
+            name = deptNameOf(code);
+            if (name.isEmpty()) throw new IllegalArgumentException("组织架构里没有这个部门:" + code);
+        }
+        if (!docs.setDept(d.id(), code, name, currentUserName())) {
+            throw new IllegalStateException("改领料部门失败(单据可能刚被作废),请刷新后重试");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", d.id());
+        out.put("领料单号", d.outNo());
+        out.put("领料部门", code);
+        out.put("领料部门名称", name);
         return ApiResult.ok(out);
     }
 
@@ -1463,12 +1570,20 @@ public class MobilePickController {
         form.put("加工单号", d.woNo());
         form.put("工单行号", d.woLine());
         form.put("领用人", user);
-        // 领料部门 = **当前登录账号所属部门**(2026-11-24 用户口径
-        //   「扫码填表关联领料部门,领料部门根据账号所属部门来填入」)。
+        // 领料部门 = **台账上那份**(2026-11-30 用户口径「领料部门默认是账号的所在部门,可以修改」):
+        //   生成时已把账号部门写进台账,手机端可能又改过 ⇒ 提交时优先用台账的值;
+        //   台账没有(老单/账号没配部门)才回落到当前账号所属部门。
         //   ⚠ 写的是面板标签「领料部门」(物理列仍是 部门编码,参照 DEPT)——
         //   转ERP 时 KingdeePushService 直接读这一列当金蝶的部门编码(BM000xx)。
         Dept pickDept = deptOf(user);
-        if (pickDept.present()) {
+        String deptCode = d.deptCode() == null ? "" : d.deptCode().trim();
+        if (!deptCode.isEmpty()) {
+            form.put("领料部门", deptCode);
+            List<Map<String, Object>> dRow = jdbc.queryForList(
+                    "SELECT TOP 1 id FROM dbo.bs_dept WHERE 部门编码 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    deptCode);
+            if (!dRow.isEmpty()) form.put("部门id", String.valueOf(dRow.get(0).get("id")));
+        } else if (pickDept.present()) {
             form.put("领料部门", pickDept.code());
             form.put("部门id", String.valueOf(pickDept.id()));
         }
@@ -2692,6 +2807,23 @@ public class MobilePickController {
             m.put("状态", d.state());
             m.put("领料类型", kind);
             m.put("打印日期", java.time.LocalDate.now().toString());
+            // 纸面抬头「领料部门」(2026-11-30 用户口径「没有带领料部门,需要带入领料部门」):
+            //   ① 台账上那份(生成时=账号部门,手机端可能改过);
+            //   ② 老台账没记 + 已有生产领料单 ⇒ 读单头部门编码换名称;
+            //   ③ 都取不到 ⇒ 当前登录账号所属部门。
+            // 纸面印的是**部门名称**(照片上那栏写的是"成型1线"这种),不是编码。
+            String deptName = str(d.deptName());
+            if (deptName.isEmpty() && !str(d.deptCode()).isEmpty()) deptName = deptNameOf(str(d.deptCode()));
+            if (deptName.isEmpty() && d.outNo() != null && !d.outNo().isBlank()) {
+                List<Map<String, Object>> h = jdbc.queryForList(
+                        "SELECT TOP 1 ISNULL(部门编码,N'') AS 编码 FROM dbo.bd_material_out WHERE 单据编号 = ?",
+                        d.outNo());
+                if (!h.isEmpty() && !str(h.get(0).get("编码")).isEmpty()) {
+                    deptName = deptNameOf(str(h.get(0).get("编码")));
+                }
+            }
+            if (deptName.isEmpty()) deptName = deptOf(currentUserName()).name();
+            m.put("领料部门", deptName);
             // 明细与页面同源(未完成读 wo_pick_line,已完成读生产领料单)
             for (Map<String, Object> it : linesOf(d.outNo(), "pick")) {
                 Map<String, Object> row = new LinkedHashMap<>();

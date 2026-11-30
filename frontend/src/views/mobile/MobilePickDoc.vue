@@ -55,8 +55,27 @@
       <div class="mp-kv"><span>{{ tt('计量单位') }}</span><b>{{ wo.计量单位 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('生产线') }}</span><b>{{ wo.生产线 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('领料单号') }}</span><b class="mono">{{ doc.领料单号 || '—' }}</b></div>
-      <!-- 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」) -->
-      <div class="mp-kv"><span>{{ tt('领料部门') }}</span><b>{{ doc.领料部门名称 || doc.领料部门 || '—' }}</b></div>
+      <!-- 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
+           2026-11-30 追加:「领料部门默认是账号的所在部门,**可以修改**,部门的下拉带入组织架构里面的部门就可以」)
+           ⇒ 未完成的单给下拉(候选 = 组织架构 bs_dept,与「系统功能 → 组织架构 → 部门」同一份档案),
+             选完立即落台账,纸面补打印与提交后的生产领料单头都跟着变;
+             已完成/只读的单只显示名称。 -->
+      <div class="mp-kv">
+        <span>{{ tt('领料部门') }}</span>
+        <el-select
+          v-if="!readOnly && !isDone"
+          v-model="deptCode"
+          class="mp-dept"
+          size="small"
+          filterable
+          :loading="deptLoading"
+          :placeholder="tt('请选择领料部门')"
+          @change="changeDept"
+        >
+          <el-option v-for="d in deptOptions" :key="d.编码 + '#' + d.id" :label="d.名称 || d.编码" :value="d.编码" />
+        </el-select>
+        <b v-else>{{ doc.领料部门名称 || doc.领料部门 || '—' }}</b>
+      </div>
       <!-- 退料标志(2026-10-30 第三轮):退过料就把退料单号列出来,一眼看到"这张含退料" -->
       <div class="mp-kv">
         <span>{{ tt('退料单号') }}</span>
@@ -433,6 +452,55 @@ const submittingReturn = ref(false)
 
 const nativeScan = typeof window !== 'undefined' && !!(window.YjNative && window.YjNative.scan)
 
+/* ── 领料部门(2026-11-30 用户口径「默认是账号的所在部门,可以修改;
+      部门的下拉带入组织架构里面的部门就可以」)────────────────────────────────
+   候选 = 后端 /px/mobilePick/depts(读 bs_dept = 组织架构里的部门档案),
+   不是另造的一份字典:组织架构改名/新增,这里跟着变。
+   `deptCode` 是当前选择值,单据加载时取台账上那份(生成时已按账号部门写好)。 */
+const deptOptions = ref([])
+const deptCode = ref('')
+const deptLoading = ref(false)
+
+/** 取组织架构部门(只取一次;失败不弹错 —— 部门不是必填,弱网下别挡住领料) */
+async function loadDepts() {
+  if (deptOptions.value.length) return
+  deptLoading.value = true
+  try {
+    const res = await request.get('/px/mobilePick/depts')
+    const list = res.data?.data || res.data || []
+    deptOptions.value = Array.isArray(list) ? list : []
+  } catch (e) {
+    deptOptions.value = []
+  } finally {
+    deptLoading.value = false
+  }
+}
+
+/** 改领料部门 → 落台账(生成阶段还没建生产领料单,改的就是台账这一列) */
+async function changeDept(code) {
+  if (!docId.value) return
+  const prev = doc.value.领料部门
+  // 组织架构的部门编码可能重号(测试账套 D05 同时是「1#车间」和「熔铸车间」)⇒ 把选中那条的 id 一起带上,
+  // 后端按 id 取编码+名称,纸面才不会印错部门名。
+  const hit = (deptOptions.value || []).find((d) => String(d.编码 || '') === String(code || ''))
+  try {
+    const res = await request.post('/px/mobilePick/dept', {
+      id: docId.value,
+      部门编码: code || '',
+      部门id: hit && hit.id ? hit.id : 0,
+    })
+    const d = res.data?.data || res.data || {}
+    doc.value = { ...doc.value, 领料部门: d.领料部门, 领料部门名称: d.领料部门名称 }
+    okText.value = tt('领料部门已改为') + ':' + (d.领料部门名称 || d.领料部门 || '—')
+    ElMessage.success(okText.value)
+  } catch (e) {
+    // 失败回滚下拉,别让界面显示一个没落库的部门(纸面会跟界面不一致)
+    deptCode.value = prev || ''
+    errText.value = errMsgOf(e) || tt('改领料部门失败')
+    ElMessage.error(errText.value)
+  }
+}
+
 const isDone = computed(() => String(doc.value.状态 || '') === '已完成')
 
 /**
@@ -609,6 +677,9 @@ async function loadDoc() {
     doc.value = d
     wo.value = d.工单 || {}
     pickRows.value = (d.领料明细 || []).map(normalize)
+    // 领料部门:单据上那份(生成时=账号部门,可能已被改过)+ 组织架构候选,见 changeDept
+    deptCode.value = String(d.领料部门 || '')
+    loadDepts()
 
     // 已完成单:进页面**直接就是退料模式**(2026-10-30 用户口径
     // 「已完成的进去扫码应该是其他入库才对」)。
