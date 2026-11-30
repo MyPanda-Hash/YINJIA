@@ -1318,10 +1318,31 @@ public class MobilePickController {
         perm.requireAnyPerm(PANEL_SELF, "扫码核销", "pick");
         requireLedger();
         long id = toLong(body.get("id"));
-        String code = str(body.get("code"));
+        String raw = str(body.get("code"));
         String side = "back".equals(str(body.get("side"))) ? "back" : "pick";
         if (id <= 0) throw new IllegalArgumentException("单据标识缺失,请重新打开单据");
-        if (code.isEmpty()) throw new IllegalArgumentException("请先扫描或输入物料编码");
+        if (raw.isEmpty()) throw new IllegalArgumentException("请先扫描或输入物料编码");
+
+        // 2026-11-30:手机端/扫码枪可能把**整串二维码原文**直接送上来(老客户端、
+        //   或「0@编码@批号@每箱数量」被当成物料编码)。服务端自己按同一套码规则再拆一次,
+        //   这样"码格式"永远不是扫不了料的原因(纯编码输入照旧原样用)。
+        //   码规则与前端 scanCode.parseMaterialCode 一致:公司代码@物料编码[@批号[@每箱数量]],
+        //   首段 ≤3 位纯数字视为占位(现场码首段就是 0);'|' 分隔的老码同样兼容。
+        String code = raw;
+        String batchFromCode = "";
+        if (raw.contains("@") || raw.contains("|")) {
+            String sep = raw.contains("@") ? "@" : "\\|";
+            java.util.List<String> segs = new ArrayList<>();
+            for (String s : raw.split(sep, -1)) {
+                String t = s == null ? "" : s.trim();
+                if (!t.isEmpty()) segs.add(t);
+            }
+            if (segs.size() > 1 && segs.get(0).matches("\\d{1,3}")) segs.remove(0);
+            if (!segs.isEmpty()) code = segs.get(0);
+            if (segs.size() > 1) batchFromCode = segs.get(1);
+        }
+        String batchParam = str(body.get("batch"));
+        String batchIn = batchParam.isEmpty() ? batchFromCode : batchParam;
 
         WoPickDocService.PickDoc d = docs.byId(id);
         if (d == null) throw new IllegalArgumentException("没有找到这张单据(可能已作废)");
@@ -1341,14 +1362,31 @@ public class MobilePickController {
             if (code.equals(str(it.get("编码")))) { hit = it; break; }
         }
         if (hit == null) {
+            // 2026-11-30:扫错单是现场最常见的"报错"(组装单扫了混料料,反之亦然)。
+            //   与其只说"不在本单里",不如直接指出**该去那张单扫**:同一工单行的另一种领料单,
+            //   或该物料所属的混料清单。前端把这句原样显示,现场一看就懂。
+            String cur = KIND_MIX.equals(str(d.pickKind())) ? KIND_ASSEMBLY : KIND_MIX;
+            String hint = "";
+            try {
+                WoPickDocService.PickDoc sibling = docs.findActive(d.woNo(), d.woLine(), cur);
+                if (sibling != null) {
+                    hint = ";这个物料可能属于【" + cur + "】领料单 " + sibling.outNo()
+                            + "(同一工单行 " + d.woNo() + " 第 " + d.woLine() + " 行),请到那张单里扫";
+                }
+            } catch (RuntimeException ignore) {
+                // 提示不出来不影响主流程
+            }
             throw new IllegalStateException("物料 " + code + " 不在本单的"
-                    + ("back".equals(side) ? "退料" : "领料") + "明细里:请核对是否扫错了料(本单只含组装BOM表里的用料)");
+                    + ("back".equals(side) ? "退料" : "领料") + "明细里:请核对是否扫错了料(本单只含"
+                    + (KIND_MIX.equals(str(d.pickKind())) ? "混料" : "组装") + "BOM表里的用料)" + hint);
         }
         // 半成品:只显示、不领料、可跳过(2026-11-16 用户口径)
         if (!"back".equals(side) && isSemiLine(hit)) {
             throw new IllegalStateException("物料 " + code + " 是半成品(编码含 **TB),本厂不入库、不需要领料:"
                     + "这一行只作展示,直接跳过即可");
         }
+        // 码里带的批号(拆出来的或前端传的)往下传给"批次明细排序优先"
+        final String batchOfCode = batchIn;
 
         // ② 库存可用量(按 物料+仓库 汇总;批次明细另给,前端沿用先进先出拆批)
         String wh = str(hit.get("仓库"));
@@ -1371,7 +1409,7 @@ public class MobilePickController {
         out.put("可用总量", total);
         out.put("允许上限", round4(Math.max(0, cap)));
         out.put("批次", stock);
-        out.put("扫到批次", str(body.get("batch")));
+        out.put("扫到批次", batchOfCode);
         return ApiResult.ok(out);
     }
 
