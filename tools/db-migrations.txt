@@ -5265,3 +5265,13 @@ migrate-saleout-sync-cols-20261128.sql
 #      ButtonService 仓位必填校验同时认「仓位」「仓位编码」两种标签。
 #   幂等(COL_LENGTH / 字段存在性守卫 + 注释 add-or-update + 末尾三态自检);两账套均执行。
 migrate-bin-fields-20261201.sql
+# 2026-11-30 出货检验(功能/表观)改为「审核/审批通过后才生成不合格品处理单」(用户口径:
+#   「出货检验（功能）和出货检验（表观）也需要实现当前的审批后才产生对应的不合格处理单,
+#     实现方式模仿检验数据记录产生不合格处理单（来料）的实现模式」):
+#   ① qc_proc_insp_head / qc_asm_insp_head 各加隐藏链路列「不合格品处理单号」+ 中文注明;
+#   ② yj_field 登记隐藏字段(hidden=1/visible=0),供前端在检验结论旁显示可点链接;
+#   ③ 配套代码:ButtonService.shipInspNgGenerate 在审核/审批通过时自动建 QC_BHC/QC_BHCP 草稿,
+#      写 form_flow_link、回填本列、通知品质审核;弃审时草稿单联动作废/已审批则挡弃审;
+#      前端删除“选不合格立即建单”的弹窗与 POST /api/qc/shipInsp/ng 调用。
+#   幂等(COL_LENGTH / 字段存在性守卫 + 注释 add-or-update + 末尾三态自检);两账套均执行。
+migrate-qc-ship-insp-ng-on-approval-20261130.sql

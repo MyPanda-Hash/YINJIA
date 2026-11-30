@@ -8,6 +8,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -3469,6 +3471,10 @@ public class ButtonService {
         // 库存成本重算(移动加权):本单已进入 v_stock_movement(仅已审核单据进视图),成本物化表随之作废。
         // 全量重算而非按分区:单据可能改动了仓库/存货编码,旧分区行不会被范围 DELETE 清掉。
         recalcInvCostIfStockDoc(def.code());
+        // 出货检验(功能/表观)审核通过 → 总结论=不合格时自动生成对应的不合格品处理单(2026-11-30)。
+        // ⚠ 放在 runWoAuditHooks **之前**:处理单 save 会立即按不合格数量下调产成品入库草稿;
+        //   若晚于 syncCloseAfterAsmInsp(组装检验会触发结案重算),会先按未扣减数量结案再扣减。
+        shipInspNgGenerate(def.code(), no, currentUserName());
         // 生产报工审核后副作用(报工记账/工序任务/转序派线/检验单/入库回填/结案重算/不良品记账)
         // —— 与「审批通过」共用同一方法,避免再次出现"只在审核路径生效"的漏挂(见 runWoAuditHooks 注释)
         runWoAuditHooks(def, no, currentUserName());
@@ -3590,6 +3596,8 @@ public class ButtonService {
         // 检验数据记录弃审联动(2026-11-28):由它生成的不合格品处理单草稿一并作废+释放并清回处理单号;
         // 处理单已审批(已回填特采)则拒绝 —— 防「记录退回去了、处理单还挂着」
         inspRecUnauditCascade(def.code(), no, currentUserName());
+        // 出货检验(功能/表观)弃审联动(2026-11-30):同上,只放草稿;处理单已审批则先弃审处理单
+        shipInspNgUnauditCascade(def.code(), no, currentUserName());
         // 送料暂收单弃审联动:由它生成且已审核的来料检验单一并弃审(递归走检验单自身联动,
         // 其下游入库/退料已审核会被拒绝并提示)——否则暂收改完保存时检验单仍"已审核"
         // 被镜像同步跳过,出现"暂收改了检验没改"的错位(2026-09-17 用户报同步失效的根因)
@@ -4578,6 +4586,9 @@ public class ButtonService {
                     Map.of("docNo", no, "actor", operator, "opinion", opinion == null ? "" : opinion, "effect", madeF), operator));
             return result(no, "已生效");
         }
+        // 出货检验(功能/表观)审批通过 → 总结论=不合格时自动生成对应的不合格品处理单(2026-11-30)。
+        // ⚠ 同 audit():必须早于 runWoAuditHooks(先扣减产成品入库草稿,再重算结案)。
+        shipInspNgGenerate(def.code(), no, operator);
         // 🔴 2026-10-15 用户报障:「当前生产报工内点击审批不会自动填入相应的数据;自动填入只在审核按钮实现,
         //   点击审批按钮不会实现」—— 生产报工的审核后副作用(写 wgzt/wgsj、解析工单行号、生成工序检验单、
         //   转序派线、入库/领料回填、结案重算)此前**只挂在 audit()** 里,审批通过这条路整段缺失。
@@ -4656,6 +4667,7 @@ public class ButtonService {
         // 外部开发样品申请单(两级):纸面「确认」格 = 二级确认通过的人(确认人=冯总)
         writeSampleSign(def.code(), no, SAMPLE_SIGN_CONFIRM, operator);
         // 2026-10-15:二级(最终)审批通过同样要跑生产报工的审核后副作用 —— 见 approveApproval 的同款注释
+        shipInspNgGenerate(def.code(), no, operator);
         runWoAuditHooks(def, no, operator);
         inspAutoPurchaseIn(def.code(), no, operator);
         inspRouteDefects(def.code(), no, operator);
@@ -6299,10 +6311,13 @@ public class ButtonService {
     /**
      * 按**下游面板**覆盖「草稿待补充」的收件角色(2026-11-28):
      * 不合格品处理单(来料)是**品质**的纸,不该发给仓库审核 ⇒ 改发 {@code pzsh}(品质审核);
+     * 2026-11-30:出货检验自动生成的两张生产不合格处理单同样是品质的纸 ⇒ 也发 {@code pzsh};
      * 其余面板不在表里,沿用 {@link #DRAFT_FILL_ROLES}(仓库审核)。
      */
     private static final java.util.Map<String, java.util.List<String>> DRAFT_FILL_ROLES_BY_PANEL =
-            java.util.Map.of("QC_TC_IN", java.util.List.of("pzsh"));
+            java.util.Map.of("QC_TC_IN", java.util.List.of("pzsh"),
+                    "QC_BHC", java.util.List.of("pzsh"),
+                    "QC_BHCP", java.util.List.of("pzsh"));
 
     /** 只**知情**的角色(按下游面板区分;采购入库单 = 空 ⇒ 生产销售收不到它) */
     private static final java.util.Map<String, java.util.List<String>> DRAFT_FYI_ROLES = java.util.Map.of(
@@ -6808,6 +6823,268 @@ public class ButtonService {
                 no, no + "#" + rec.get("id"), ngNo, matCode, sendQty, badQty,
                 batchNo, ih.get("批次键"), user);
         notifyAutoDraft("QC_TC_IN", ngNo, no, user);
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // 出货检验(功能/表观)审核/审批通过 → 自动生成不合格品处理单
+    //   (2026-11-30 用户口径:「出货检验（功能）和出货检验（表观）也需要实现当前的审批后
+    //    才产生对应的不合格处理单,实现方式模仿检验数据记录产生不合格处理单（来料）」)
+    //
+    // 与旧实现(2026-11-20~11-29)的区别:
+    //   · 旧:检验结论选成「不合格」时前端立即 POST /api/qc/shipInsp/ng 建草稿;
+    //   · 新:审核 / 审批通过后才建;前端只显示已回填的处理单链接,不再负责建单。
+    //
+    // 幂等(与来料那条同款):
+    //   ① 检验单头「不合格品处理单号」已回填且目标单不是已作废 → 直接用;
+    //   ② 已有 ACTIVE 链路 来源检验单→目标处理单 → 回填头字段后返回;
+    //   ③ 已有一张按「出货检验单号」能查到的存活处理单(旧即时建单/手工建单)
+    //      → 复用并补链,不再新建第二张;
+    //   ④ 作废后重审会重新生成(链路 RELEASED / 头字段已清)。
+    // ══════════════════════════════════════════════════════════════════════
+
+    /** 出货检验 → 不合格品处理单的来源/目标登记(功能→QC_BHC,表观→QC_BHCP) */
+    private record ShipInspNgSource(String panel, String label, String headTable, String detailTable,
+                                    String ngColumn, String target, String targetTable) { }
+
+    private static final List<ShipInspNgSource> SHIP_INSP_NG_SOURCES = List.of(
+            new ShipInspNgSource("QC_PROC_INSP", "出货检验（功能）", "qc_proc_insp_head",
+                    "qc_proc_insp_detail", "不良数量", "QC_BHC", "qc_bhc"),
+            new ShipInspNgSource("QC_ASM_INSP", "出货检验（表观）", "qc_asm_insp_head",
+                    "qc_asm_insp_detail", "不合格数量", "QC_BHCP", "qc_bhc_cp"));
+
+    private static ShipInspNgSource shipInspNgSourceOf(String panelCode) {
+        if (panelCode == null) return null;
+        for (ShipInspNgSource s : SHIP_INSP_NG_SOURCES) {
+            if (s.panel().equals(panelCode)) return s;
+        }
+        return null;
+    }
+
+    /**
+     * 出货检验(功能/表观)审核/审批通过 → 总结论=不合格时自动生成对应处理单草稿。
+     *
+     * <p>只处理这两张面板,其余面板调用无副作用;生单失败抛错(与按钮同一事务),
+     * 不让审核/审批"过了但没有处理单"。</p>
+     */
+    private void shipInspNgGenerate(String panelCode, String no, String user) {
+        ShipInspNgSource src = shipInspNgSourceOf(panelCode);
+        if (src == null) return;
+        // 老库/未跑迁移:不阻断审核,只留 warn(新列是回填+前端链接的锚点)
+        if (COL_LENGTH(src.headTable(), "不合格品处理单号") == 0) {
+            log.warn("[SHIP_INSP_NG] {} 缺 不合格品处理单号 列(未跑迁移),本次不生成处理单", src.headTable());
+            return;
+        }
+        List<Map<String, Object>> heads = jdbc.queryForList(
+                "SELECT [id], ISNULL([总结论], N'') AS 总结论,"
+                        + " ISNULL([工单号], N'') AS 工单号, ISNULL([客户名称], N'') AS 客户名称,"
+                        + " ISNULL([产品编码], N'') AS 产品编码, ISNULL([产品名称], N'') AS 产品名称,"
+                        + " ISNULL([规格型号], N'') AS 规格型号, [检验数量] AS 检验数量, [抽检总量] AS 抽检总量,"
+                        + " ISNULL([工单行号], 0) AS 工单行号, ISNULL([批次号], N'') AS 批次号,"
+                        + " ISNULL([报工单号], N'') AS 报工单号,"
+                        + " ISNULL([不合格品处理单号], N'') AS 不合格品处理单号"
+                        + " FROM dbo." + src.headTable()
+                        + " WHERE [单据编号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y'", no);
+        if (heads.isEmpty()) return;
+        Map<String, Object> h = heads.get(0);
+        if (!"不合格".equals(nz(h.get("总结论")))) return;   // 只对「不合格」生单;合格/未填都不生
+
+        BigDecimal total = decimalOf(h.get("检验数量"));
+        if (total == null) total = decimalOf(h.get("抽检总量"));
+        BigDecimal ngQty = shipInspNgQtyOf(src, no);
+        String batch = nz(h.get("批次号"));
+        if (batch.isEmpty()) batch = shipInspBatchOfReport(nz(h.get("报工单号")));
+
+        // 幂等①:头字段已回填且目标单不是已作废
+        String headNo = nz(h.get("不合格品处理单号"));
+        if (!headNo.isEmpty() && shipInspNgFormExists(src, headNo)
+                && !"已作废".equals(shipInspNgStatusOf(src.target(), headNo))) {
+            ensureShipInspNgLink(src, no, headNo, h, total, ngQty, batch, user);
+            return;
+        }
+        // 幂等②:已有 ACTIVE 链路;目标单已作废/不存在则释放旧链,继续重生成
+        String linked = shipInspNgActiveTarget(src, no);
+        if (!linked.isEmpty() && shipInspNgFormExists(src, linked)) {
+            if (!"已作废".equals(shipInspNgStatusOf(src.target(), linked))) {
+                backfillShipInspNgNo(src, no, linked);
+                return;
+            }
+            releaseShipInspNgLink(src, no);
+        } else if (!linked.isEmpty()) {
+            releaseShipInspNgLink(src, no);
+        }
+        // 幂等③:旧即时建单/手工建单已经在库里的,复用并补链(不重复建)
+        String ngNo = shipInspNgLiveFormByShipNo(src, no);
+        boolean created = false;
+        if (ngNo.isEmpty()) {
+            Map<String, Object> head = new LinkedHashMap<>();
+            head.put("单据日期", LocalDate.now().toString());
+            head.put("出货检验单号", no);
+            head.put("工单号", nz(h.get("工单号")));
+            int lineNo = (int) numOr(h.get("工单行号"));
+            if (lineNo > 0) head.put("工单行号", lineNo);
+            if (!batch.isEmpty()) head.put("批次号", batch);
+            head.put("客户名称", nz(h.get("客户名称")));
+            head.put("产品编码", nz(h.get("产品编码")));
+            head.put("产品名称", nz(h.get("产品名称")));
+            head.put("产品规格", nz(h.get("规格型号")));
+            if (total != null) head.put("生产量", total);
+            if (ngQty != null) {
+                head.put("不合格品数量", ngQty);
+                if (total != null && total.signum() > 0) {
+                    head.put("不合格品比例", ngQty.multiply(BigDecimal.valueOf(100))
+                            .divide(total, 1, RoundingMode.HALF_UP).toPlainString() + "%");
+                }
+            }
+            head.put("detail", Map.of("items", List.of()));
+            Map<String, Object> saved = save(registry.panel(src.target()), head, false);
+            ngNo = str(saved.get("编号"));
+            if (ngNo.isEmpty()) {
+                throw new IllegalStateException(src.target() + " 建单失败:保存后未取到单据编号");
+            }
+            created = true;
+        }
+        backfillShipInspNgNo(src, no, ngNo);
+        ensureShipInspNgLink(src, no, ngNo, h, total, ngQty, batch, user);
+        if (created) notifyAutoDraft(src.target(), ngNo, no, user);
+    }
+
+    /**
+     * 出货检验(功能/表观)弃审联动:它自动生成的处理单还是草稿/修改中 → 一并作废并清头字段;
+     * 已审批(可能已影响产成品入库/已回填特采) → 挡弃审,提示先弃审处理单。
+     */
+    private void shipInspNgUnauditCascade(String panelCode, String no, String user) {
+        ShipInspNgSource src = shipInspNgSourceOf(panelCode);
+        if (src == null) return;
+        Set<String> ngNos = new LinkedHashSet<>();
+        ngNos.addAll(jdbc.queryForList(
+                "SELECT target_form_no FROM dbo.form_flow_link"
+                        + " WHERE source_panel_code = ? AND source_form_no = ? AND target_panel_code = ?"
+                        + "   AND link_status = 'ACTIVE'", String.class, src.panel(), no, src.target()));
+        ngNos.addAll(jdbc.queryForList(
+                "SELECT [单据编号] FROM dbo." + src.targetTable()
+                        + " WHERE [出货检验单号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y'", String.class, no));
+        for (String ngNo : ngNos) {
+            if (ngNo == null || ngNo.isBlank() || !shipInspNgFormExists(src, ngNo)) continue;
+            String st = shipInspNgStatusOf(src.target(), ngNo);
+            if ("草稿".equals(st) || "修改中".equals(st)) {
+                voidDoc(registry.panel(src.target()), ngNo, user);
+            } else if (!"已作废".equals(st) && !st.isBlank()) {
+                throw new IllegalStateException("本检验单生成的不合格品处理单 " + ngNo
+                        + " 已审批,请先弃审该处理单再弃审本检验单");
+            }
+        }
+        backfillShipInspNgNo(src, no, null);
+    }
+
+    private BigDecimal shipInspNgQtyOf(ShipInspNgSource src, String no) {
+        try {
+            return jdbc.queryForObject(
+                    "SELECT SUM(ISNULL([" + src.ngColumn() + "], 0)) FROM dbo." + src.detailTable()
+                            + " WHERE [单据编号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y'",
+                    BigDecimal.class, no);
+        } catch (RuntimeException e) {
+            // 老库缺列:按 0 处理,不阻断审核
+            log.warn("[SHIP_INSP_NG] 取 {} 不合格数量失败(按空处理): {}", src.detailTable(), e.getMessage());
+            return null;
+        }
+    }
+
+    /** 报工单号 → 该笔报工的完工日(批次号 yyyyMMdd;与产成品入库自动分批同口径) */
+    private String shipInspBatchOfReport(String reportNo) {
+        if (reportNo == null || reportNo.isBlank()) return "";
+        try {
+            List<String> v = jdbc.queryForList(
+                    "SELECT TOP 1 CONVERT(varchar(8), COALESCE(wgsj, sc_date), 112) FROM dbo.scjl"
+                            + " WHERE ([报工单号] = ? OR sc_no = ?) AND ISNULL(asp_cancel, 'N') <> 'Y'"
+                            + "   AND COALESCE(wgsj, sc_date) IS NOT NULL ORDER BY id DESC",
+                    String.class, reportNo, reportNo);
+            return v.isEmpty() ? "" : nz(v.get(0));
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    private String shipInspNgActiveTarget(ShipInspNgSource src, String no) {
+        List<String> nos = jdbc.queryForList(
+                "SELECT target_form_no FROM dbo.form_flow_link"
+                        + " WHERE source_panel_code = ? AND source_form_no = ? AND target_panel_code = ?"
+                        + "   AND link_status = 'ACTIVE' ORDER BY id DESC",
+                String.class, src.panel(), no, src.target());
+        return nos.isEmpty() ? "" : nz(nos.get(0));
+    }
+
+    /** 同一张检验单已有一张存活的处理单(按 出货检验单号 查;排除已作废) → 复用它 */
+    private String shipInspNgLiveFormByShipNo(ShipInspNgSource src, String no) {
+        List<String> nos = jdbc.queryForList(
+                "SELECT [单据编号] FROM dbo." + src.targetTable()
+                        + " WHERE [出货检验单号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y' ORDER BY id DESC",
+                String.class, no);
+        for (String n : nos) {
+            if (!"已作废".equals(shipInspNgStatusOf(src.target(), n))) return nz(n);
+        }
+        return "";
+    }
+
+    private String shipInspNgStatusOf(String panel, String no) {
+        if (no == null || no.isBlank()) return "";
+        try {
+            return String.valueOf(docStatusOf(panel, no).get("status"));
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    private boolean shipInspNgFormExists(ShipInspNgSource src, String ngNo) {
+        if (ngNo == null || ngNo.isBlank()) return false;
+        Integer n = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM dbo." + src.targetTable() + " WHERE [单据编号] = ?",
+                Integer.class, ngNo);
+        return n != null && n > 0;
+    }
+
+    private void backfillShipInspNgNo(ShipInspNgSource src, String no, String ngNo) {
+        if (COL_LENGTH(src.headTable(), "不合格品处理单号") == 0) return;
+        jdbc.update("UPDATE dbo." + src.headTable() + " SET [不合格品处理单号] = ?"
+                + " WHERE [单据编号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y'", ngNo, no);
+    }
+
+    private void releaseShipInspNgLink(ShipInspNgSource src, String no) {
+        jdbc.update("UPDATE dbo.form_flow_link SET link_status = 'RELEASED', release_time = SYSDATETIME()"
+                + " WHERE source_panel_code = ? AND source_form_no = ? AND target_panel_code = ?"
+                + "   AND link_status = 'ACTIVE'", src.panel(), no, src.target());
+    }
+
+    /** 补链(幂等):同一来源单 + 目标面板只留一条 ACTIVE;成功返回 true */
+    private boolean ensureShipInspNgLink(ShipInspNgSource src, String no, String ngNo, Map<String, Object> h,
+                                         BigDecimal total, BigDecimal ngQty, String batch, String user) {
+        Integer n = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM dbo.form_flow_link WHERE source_panel_code = ? AND source_form_no = ?"
+                        + " AND target_panel_code = ? AND link_status = 'ACTIVE'",
+                Integer.class, src.panel(), no, src.target());
+        if (n != null && n > 0) return false;
+        // source_line_key 是 NOT NULL:本链路是**单头级**(一张检验单对一张处理单),
+        // 与既有 QC_ASM_INSP→FINISH_IN 的链路一致用空串,不编行键。
+        jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
+                        + " target_panel_code, target_form_no, target_line_key, inventory_code,"
+                        + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
+                        + " VALUES (?, ?, N'', ?, ?, NULL, ?, ?, ?, ?, NULL, 'ACTIVE', ?)",
+                src.panel(), no, src.target(), ngNo, nz(h.get("产品编码")),
+                total, ngQty, batch.isEmpty() ? null : batch, user);
+        return true;
+    }
+
+    /** 数值字段容错(前端/历史单可能是字符串) */
+    private static BigDecimal decimalOf(Object o) {
+        if (o == null) return null;
+        if (o instanceof BigDecimal bd) return bd;
+        if (o instanceof Number n) return BigDecimal.valueOf(n.doubleValue());
+        String s = String.valueOf(o).trim();
+        if (s.isEmpty()) return null;
+        try {
+            return new BigDecimal(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     /**

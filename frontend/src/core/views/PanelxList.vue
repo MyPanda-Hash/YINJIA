@@ -237,7 +237,6 @@
           :result-text-field="procInspResultTextField"
           @dirty="markInlineDirty"
           @open-items="qcInspPlanVisible = true"
-          @ng-verdict="onNgVerdict"
         />
         <QcFirstInspSheet
           v-else-if="panelCode === 'QC_FIRST_INSP'"
@@ -2949,9 +2948,6 @@ import InspCommissionSheet from '@core/qc/InspCommissionSheet.vue'
 // 首件检验单的列模型(「取成型工艺清单」按列合并时用:已有列只刷标准、保留已填数据)
 import { mergeFetchedColumns } from '@core/qc/firstInspCols.js'
 import QcProcInspWoPicker from '@core/qc/QcProcInspWoPicker.vue'
-// 判不合格 → 不合格品处理单(2026-11-24 用户口径):检验结论选「不合格」→ 提示窗询问是否前往 →
-//   确认后跳到对应处理单(功能→制程 QC_BHC / 表观→成品 QC_BHCP,见 NG_TARGETS)。
-import { canOpenNgDisposition, ngTargetOf } from '@core/qc/shipInspNg'
 import ZonePickDialog from './ZonePickDialog.vue'
 import request from '@core/request'
 import { useReportColumns } from '@core/report/useReportColumns'
@@ -11272,90 +11268,6 @@ async function openPickedProcInsp(res) {
   tabs.open({ path: targetPath, title: target })
   // 跨面板同样要**打开那张单**(不是只落到列表):目标页用 ?docNo= 定位(applyDocNoQuery 既有机制)
   router.push({ path: targetPath, query: { docNo: no } })
-}
-
-/** 「去开不合格处理单」防重入(建单是跨面板跳转,连点会连开两次请求) */
-const ngOpening = ref(false)
-/**
- * 出货检验（功能/表观）判定「不合格」→ 开/跳 不合格品处理单(制程)（2026-11-20 用户口径）。
- *
- * <p>用户原话:「品质相关所有检验记录选择不合格都需要跳转至相关流程单据，当前出货检验（功能）就是转到
- * 不合格处理（制程）……为当前不合格处理（制程）的单据增加字段可关联到出货检验(功能）和对应的生产工单。」
- * 追问确认:入口只做这两张检验单;纸面判定不合格出按钮,点击跳到处理单新单并带出检验单号+工单号。</p>
- *
- * <p><b>三步,顺序不能换</b>:</p>
- * <ol>
- *   <li><b>先落库</b>:检验结论是刚在纸上选的「不合格」时,库里可能还是空的 —— 不先保存,
- *       服务端复核会判「结论不是不合格」,用户会以为按钮坏了。脏单先静默保存,保存失败就停;</li>
- *   <li><b>服务端取/建</b>:幂等(同一检验单只留一张存活处理单)、结论复核、带客户/产品/工单/
- *       不合格数量,全部在 {@code POST /api/qc/shipInsp/ng};</li>
- *   <li><b>按 gotoPanel 跳</b>:与「选生产工单」回执同款(关本页签 → 开目标页签 → ?docNo= 定位),
- *       用户要看的始终是**那张单**,不是列表。</li>
- * </ol>
- */
-async function openNgDisposition() {
-  if (ngOpening.value) return
-  const no = curDocNo.value
-  if (!no) return ElMessage.warning(tt('请先保存这张检验单'))
-  if (hasUnsavedChanges()) {
-    const ok = await saveInlineDraft('保存', { silent: true })
-    if (!ok) return
-  }
-  ngOpening.value = true
-  try {
-    const res = await request.post('/qc/shipInsp/ng', { 面板: String(panelCode.value), 单据编号: no })
-    // ⚠ body 里的 code 不是 200 时 axios 不会 reject(权限/业务拒绝按 HTTP 200 + body-code 回,
-    //   见 GlobalExceptionHandler 头注) ⇒ 必须显式判 code,否则会把错误体当成功、拿不到编号
-    if (!res || res.code !== 200) throw new Error(res?.message || tt('开不合格品处理单失败'))
-    const data = res.data || {}
-    const target = String(data['gotoPanel'] || ngTargetOf(panelCode.value)?.panel || 'QC_BHC')
-    const targetNo = String(data['编号'] || '')
-    if (!targetNo) {
-      ElMessage.warning(tt('未生成不合格品处理单'))
-      return
-    }
-    ElMessage.success(`${data['已存在'] === true ? tt('该检验单已有不合格品处理单')
-      : tt('已生成不合格品处理单')}：${targetNo}`)
-    // 2026-11-24 用户口径(第二轮):**不是**在弹窗里内嵌处理单纸面 ——
-    //   提示窗问「是否前往」,确认后直接关本页签 → 开目标页签 → ?docNo= 定位那张不合格单。
-    await guardPageAction(async () => {
-      const targetPath = `/panelx/list/${target}`
-      tabs.close(route.path)
-      tabs.open({ path: targetPath, title: target })
-      router.push({ path: targetPath, query: { docNo: targetNo } })
-    })
-  } catch (e) {
-    ElMessage.error(e?.message || tt('开不合格品处理单失败'))
-  } finally {
-    ngOpening.value = false
-  }
-}
-
-/**
- * 纸面「检验结论」选成「不合格」的那一刻(2026-11-24 用户口径):
- * 「点击这个检验结论为不合格能跳出一个弹窗提示前往那个不合格单据」。
- *
- * <p>只弹一次提示(选一次弹一次);点「暂不」就什么都不做,单据照常保存;
- * 点「前往开单」→ 走 {@link openNgDisposition}(脏单先静默保存 → 服务端取/建对应处理单 → 整页定位到那张单)。
- * 目标是哪张由 {@link ngTargetOf} 决定:功能→不合格品处理单(制程)、表观→不合格品处理单(成品)。</p>
- */
-async function onNgVerdict() {
-  if (!canOpenNgDisposition(panelCode.value, cur.value)) return
-  if (ngOpening.value) return
-  const target = ngTargetOf(panelCode.value)
-  try {
-    await ElMessageBox.confirm(
-      tt('检验结论已选为「不合格」，是否前往「{a}」开单？').replace('{a}', tt(target?.label || '不合格品处理单')),
-      tt('检验结论：不合格'),
-      {
-        type: 'warning',
-        confirmButtonText: tt('前往开单'),
-        cancelButtonText: tt('暂不'),
-        distinguishCancelAndClose: true,
-      },
-    )
-  } catch { return }
-  await openNgDisposition()
 }
 
 /**
