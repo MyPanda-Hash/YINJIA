@@ -1,0 +1,12 @@
+docs: 部署台账记录 80(页签名乱跳根治,ref 3f6409a46)
+
+本次(#80,2026-11-30 15:30):WinRM 增量部署,只换 jar、0 条迁移。
+修「打开单据多了以后,页签名一直在入库/暂收单之间跳动」—— 定位链:
+① store 探针证明改名是直接赋值;② title setter 抓栈落到 PanelxList.loadCrg;
+③ 真凶是切面板销毁旧实例后,旧实例里还在飞的 load 读完时 panelCode 已是新面板,
+   于是拿新面板的名字写回自己那条页签。改法:新增 ownPanelCode(从 ownPath 解析),
+   loadCrg 取配置改用它。
+三条指纹:jar 658A7D02… → E471232F…;入口 index-mMEOvrKb.js → index-BRb0EpEr.js;
+yj_schema_log 910 → 910。验收:线上 title 写入日志 0 条(修前 4 条跨面板改名),
+页签标题与 path 一一对应;守卫测试全绿。回滚点 app-20261130-153021.jar +
+pre-deploy-20261130-153012.bak。台账另注:PanelxList.vue 行尾 CRLF→LF,审 diff 用 -w。
