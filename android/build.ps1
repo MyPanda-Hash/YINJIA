@@ -70,9 +70,14 @@ if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin\javac.exe'))) {
 }
 if (-not $javaHome) { throw '找不到 JDK 25(设 JAVA_HOME)' }
 
-$version = '1.0.27'
+$version = '1.0.28'
 # ── 版本 —— versionName / versionCode 的**唯一真源**(Manifest 里不写,见 README §0)──
-# 1.0.27 = 本版(2026-12-02:整站前端重打,原生壳未改 —— **手机端只留「手机扫码」**:
+# 1.0.28 = 本版(2026-12-02:整站前端重打,原生壳未改 —— 手机扫码三件事:
+#           ① 生成工单领料/退料单**扫工单码先选**「组装领料 / 混料领料」,只建选中的那一种(不再一次两张);
+#           ② 物料码里的**批号/数量**显示出来并连带出仓库(纯展示),扫到的那批这次不领 ⇒ **标黄**;
+#           ③ 生产领料数量默认=需求数量,其他领料/生产退料/其他退料默认 0,都不再带强制小数。
+#           取证 tools/archive/_mobile-pick-kind-qty-20261202/ 与 _mobile-codeinfo-20261202/)。
+# 1.0.27 = 28(2026-12-02:整站前端重打,原生壳未改 —— **手机端只留「手机扫码」**:
 #           落地页 = /m 图标首页(生产扫码登记 8 块 + 实验室记录手机登记 3 块,一块一张面板),
 #           抽屉第一屏直接平铺全部面板带图标(不再两点下钻)、顶栏搜索只在手机扫码内、
 #           常驻页签「手机扫码」;电脑端零改动。判定 ?mobile=1|0 > localStorage > 原生壳 > 手机 UA。
@@ -111,7 +116,7 @@ $version = '1.0.27'
 # 1.0.12 = 13 / 1.0.11 = 12 / 1.0.10 = 11 / 1.0.9 = 10 / 1.0.8 = 9 / 1.0.7 = 8(更早)。
 # versionCode 必须**单调递增**:安卓只在它变大时才允许「覆盖安装」;签名还必须与上一版同一把钥匙
 # (debug.keystore 随仓库保留,丢了就只能卸载重装)。
-$versionCode = 28
+$versionCode = 29
 $zxing = Join-Path $proj 'libs\zxing-core-3.5.3.jar'
 if (-not (Test-Path $zxing)) { throw "缺少 ZXing:$zxing(可从 Maven Central 下 core-3.5.3.jar)" }
 

@@ -1,7 +1,7 @@
 # 银嘉 MES · 安卓壳(`android/`)
 
-> **日期**:2026-10-20(2026-11-17 连出 1.0.14 ~ 1.0.20;2026-11-18~19 出 1.0.21 ~ 1.0.24;最新 **1.0.27** = 2026-12-02 手机端只留「手机扫码」+ 图标首页)
-> **产物**:`android/dist/yinjia-mes-1.0.27.apk`(自签名,可直接侧载 / 覆盖升级)
+> **日期**:2026-10-20(2026-11-17 连出 1.0.14 ~ 1.0.20;2026-11-18~19 出 1.0.21 ~ 1.0.24;最新 **1.0.28** = 2026-12-02 手机扫码:生单先选类型 + 物料码批号/数量信息条 + 数量口径)
+> **产物**:`android/dist/yinjia-mes-1.0.28.apk`(自签名,可直接侧载 / 覆盖升级)
 > **不依赖 Gradle / Android Studio**:用 SDK 的 `aapt2 / javac / d8 / apksigner` 四步手搓出包,
 > 离线、几十秒、可重复构建(本机没有 Gradle,也没有装 Studio)。
 
@@ -10,9 +10,10 @@
 | 项 | 值 |
 |---|---|
 | 包名 | `com.yinjia.mes.app`(**永不改**;改了就是另一个 App,旧图标/旧数据都不跟着走) |
-| 本版 | `versionName=1.0.27`、`versionCode=28`(1.0.26 = 27;1.0.25 = 26;1.0.24 = 25;1.0.23 = 24;1.0.22 = 23;1.0.21 = 22;1.0.20 = 21;1.0.19 = 20;1.0.18 = 19;1.0.17 = 18;1.0.16 = 17) |
+| 本版 | `versionName=1.0.28`、`versionCode=29`(1.0.27 = 28;1.0.26 = 27;1.0.25 = 26;1.0.24 = 25;1.0.23 = 24;1.0.22 = 23;1.0.21 = 22;1.0.20 = 21;1.0.19 = 20;1.0.18 = 19;1.0.17 = 18;1.0.16 = 17) |
 | 签名证书 | `CN=Yinjia MES Debug`(仓库内 `android/debug.keystore`,SHA-256 `b455080b…9cbc`) |
 | 覆盖升级 | 与旧版 **同一把钥匙 + versionCode 更大** ⇒ 手机上直接装新 APK 就是「更新」,不用卸载 |
+| 1.0.28 内容 | **整站前端重打(原生壳代码未改)**:**手机扫码三件事** —— ① 生成工单领料/退料单**扫工单码先选**「组装领料 / 混料领料」,只建选中的那一种(不再一次两张);② 物料码里的**批号/数量**显示出来并**连带出仓库**(纯展示,不改领料逻辑),扫到的那批这次不领 ⇒ **标黄**提示;③ 生产领料数量默认=**需求数量**、其他领料/生产退料/其他退料默认 **0**,都不再带强制小数。验证与指纹见 §21 |
 | 1.0.27 内容 | **整站前端重打(原生壳代码未改)**:**手机端只保留「手机扫码」模块** —— 落地页 = `/m` 图标首页(生产扫码登记 8 块 + 实验室记录手机登记 3 块,一块一张面板)、抽屉第一屏直接平铺全部面板带图标、顶栏搜索只在手机扫码内、常驻页签「手机扫码」;电脑端零改动。判定 `?mobile=1|0` > localStorage > 原生壳 > 手机 UA。取证 `tools/archive/_mobile-scan-home-20261202/` |
 | 1.0.26 内容 | **整站前端重打(原生壳代码未改)**:合并 `origin/main` 后的新版前端 —— 研发样品链(「样品进度跟踪」只读页、外部开发样品单编号＝账号-年月日-序号 / 加「附件」行、客户名称手填新客户并建档打标记、样品开发单删除行二次确认)+ 产品信息表新版式(立项编号/立项名称、产品整体尺寸拆三格、5 标签 10 语种译名)。验证与指纹见 §19 |
 | 1.0.25 内容 | **整站前端重打(原生壳代码未改)**:合并 `origin/main` 后的新版前端 —— 混料领料/扫码混料改按《混料物料清单》取数、工艺清单归档同步基础数据清单(组装/混料物料清单)、出货检验表观选单准入改为「进入末道工序」、排单计划「未完成总数」改为「工序未报工量」。验证与指纹见 §18 |
@@ -675,3 +676,40 @@ SDK 位置探测见 `android/sdk.ps1`:`ANDROID_HOME` → `ANDROID_SDK_ROOT` →
   `powershell -File` 当场报 `Unexpected token ')'`(第 44 行,中文注释按 GBK 读乱后括号错位)。
   修法:`[System.IO.File]::WriteAllText($p, $txt, [System.Text.UTF8Encoding]::new($true))` 补回 BOM,
   改完先跑一次脚本自证能解析。
+
+---
+
+## 21. 2026-12-02:重打 **1.0.28**(手机扫码:生单先选类型 + 物料码批号/数量信息条 + 数量口径)
+
+> 用户口径:「打包安装包」。
+
+- **本版前端改动**(已在 HEAD,两批):
+  ① 生成工单领料/退料单**扫工单码先选**「组装领料 / 混料领料」,只建选中的那一种;
+  ② 物料码里的**批号/数量**显示出来并**连带出仓库**(纯展示),扫到的那批这次不领 ⇒ **标黄**;
+  ③ 生产领料数量默认=**需求数量**、其他领料/生产退料/其他退料默认 **0**,都不再带强制小数。
+  说明见 `docs/development/扫码领料-生单类型选择与数量口径-20261202.md`、
+  `docs/development/手机扫码-物料码批号数量显示与标黄-20261202.md`。
+- **出包方式**:工作区当时有**别的任务未提交的前端改动**(`DocSelectRail.vue`、`QcFlowMonitor.vue`),
+  所以按「干净 HEAD」出:临时工作树指向 `HEAD=91e0050ef` → 在那里 `npm run build`
+  → `android\build.ps1 -WebDist .tmp\apk-head\frontend\dist`。
+- **版本**:`versionName=1.0.28`、`versionCode=29`(1.0.27 = 28 ⇒ 覆盖升级可用)。
+  **原生壳代码一行未改**,dex `class_defs_size` 仍为 **332**。
+
+| 项 | 结果 |
+|---|---|
+| 构建 | `aapt2 / javac / d8 / zip / zipalign / apksigner` 全绿;`assets/www` 收进 **211 个文件 / 9321 KB** |
+| 包信息 | `com.yinjia.mes.app`、`versionCode=29`、`versionName=1.0.28`、`minSdk 24`、`targetSdk 34`、label「银嘉MES」、launcher `MainActivity` |
+| 签名/对齐 | `apksigner verify` 通过(v2+v3;`CN=Yinjia MES Debug`,SHA-256 `b455080b…9cbc` = 与上一版**同一把钥匙** ⇒ 可覆盖升级);`zipalign -c 4` exit 0 |
+| 体积/指纹 | `dist/yinjia-mes-1.0.28.apk` **3.21 MB**(3,361,574 字节),SHA-256 `2223932C96D3F502248F8EC18789E34787C7C86092A7A063C387370D98D0B8EC` |
+| 前端资源 | APK 内 `assets/www/` **211 个文件**,与**干净 HEAD 构建**的 dist 逐文件 SHA-256 全等(**211/211,0 失配**)、**0 个反斜杠条目**、`index.html` 逐字节一致(9850 字节) |
+| 本版改动在包内 | `verify-apk-feature.mjs` **20 条全 PASS**:入口 `index-Birg7mFp.js`;`ScanCodeInfo-BDhu6VxX.js` 含「二维码里的批次号与数量只作参考」「该批可用」「码里这一批在库存里没有找到」;`MobilePickCreate-UOJ_klZb.js` 含「生成哪种领料单」「组装领料」「混料领料」且带 `kind`;三个明细页含 `is-skip` 标黄类与「这次不领」 |
+| 原生能力 | dex 字符串池含 `scanMulti / takePhoto / hasCamera / __yjPhotoResult / __yjScanResultMulti`;dex 494500 字节 |
+| 明文/网络 | manifest 二进制树:`usesCleartextTraffic=true` + `networkSecurityConfig=@0x7f060000` 仍在(否则 WebView 打不开 http 后端) |
+| 权限 | INTERNET / ACCESS_NETWORK_STATE / CAMERA / VIBRATE(与上一版一致) |
+| 真机 | 本轮 `adb devices` 仍为空 ⇒ **未真机验证**;手机插上后跑 `powershell -ExecutionPolicy Bypass -File android\install.ps1`(按 `LastWriteTime` 取 `dist\` 下最新 APK,即 1.0.28) |
+| 自证脚本 | `tools/archive/_apk-1028-20261202/verify-apk-feature.mjs`(功能是否真在包里) + `tools/archive/_apk-1025-20261118/verify-apk.mjs <apk> <dist>`(条目/逐文件哈希/反斜杠/dex) |
+
+- **版本号仍只写 `build.ps1`**:manifest 未加 versionCode/versionName;`aapt2 dump badging` 复核
+  `versionCode='29' versionName='1.0.28'` 与脚本一致 —— 否则就是 §0 记的「假发布」。
+- **`android/dist/` 只留最新一版**(沿用 2026-12-02 用户口径「清理安装包,只留最新的」):
+  本轮出包后已删掉 `yinjia-mes-1.0.27.apk` 与其 `.idsig`;要旧版按提交 + `-WebDist` 重建(见 §4)。
