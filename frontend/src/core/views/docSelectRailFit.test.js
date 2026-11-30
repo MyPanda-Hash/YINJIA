@@ -45,6 +45,16 @@ test('内容一变就重拟合(MutationObserver),不只等 rows.length', () => {
   assert.match(rail, /window\.addEventListener\('resize', onWinResize\)/, '窗口变宽/变窄,上限跟着变')
 })
 
+test('明细派生列的单格最大宽:只在小窗夹,大窗(展开)不夹', () => {
+  assert.match(rail, /function cellStyle\(c\)/, '要有 cellStyle(c) 把 clampPx 变成 max-width')
+  assert.match(rail, /c && c\.clampPx \? \{ maxWidth: c\.clampPx \+ 'px' \} : null/, 'clampPx → maxWidth')
+  assert.match(rail, /:style="cellStyle\(c\)"/, '表头与单元格都要用 cellStyle')
+  const expandedRule = rail.slice(rail.indexOf('.doc-select-rail.expanded .dsr-grid th'))
+  assert.match(expandedRule, /max-width: none !important/, '展开大窗里必须顶掉夹宽(多物料要多看全)')
+  // 夹宽带来的省略号只在有 max-width 时生效,不影响其它面板(/其它列)
+  assert.match(rail, /text-overflow: ellipsis/, '被夹的格子要出省略号')
+})
+
 test('展开态不拟合、卸载要解绑', () => {
   const fit = rail.slice(rail.indexOf('function fitOnce'), rail.indexOf('const refit ='))
   assert.match(fit, /if \(expanded\.value\) return/, '展开态不受栏宽约束,量自然宽没意义')

@@ -84,7 +84,7 @@
                   @change="(v) => $emit('checkAll', { nos: pageNos, checked: v })"
                 />
               </th>
-              <th v-for="c in cols" :key="c.label" :class="c.align === 'center' ? 'a-center' : 'a-left'">{{ tt(c.label) }}</th>
+              <th v-for="c in cols" :key="c.label" :class="c.align === 'center' ? 'a-center' : 'a-left'" :style="cellStyle(c)">{{ tt(c.label) }}</th>
             </tr>
           </thead>
           <tbody>
@@ -105,6 +105,7 @@
                 v-for="(c, ci) in cols"
                 :key="c.label"
                 :class="[c.align === 'center' ? 'a-center' : 'a-left', { 'dsr-no': c.no }]"
+                :style="cellStyle(c)"
                 :title="r.titles[ci] || r.cells[ci]"
               >
                 <span v-if="c.tag && r.cells[ci]" class="dsr-tag" :class="tagClass(r.cells[ci])">{{ tt(r.cells[ci]) }}</span>
@@ -183,6 +184,12 @@ const DEFAULT_COLUMNS = [
   { label: '审核状态', keys: ['单据状态'], align: 'center', tag: true },
 ]
 const cols = computed(() => (props.columns && props.columns.length ? props.columns : DEFAULT_COLUMNS))
+/** 列的单元格样式:目前只有「单格最大宽」一档(见 docRailDetail.RAIL_DETAIL_CLAMP_PX)——
+ *  明细派生列(物料编码/物料名称)一张单挂多个物料时是「A / B」并排,不夹会把左栏撑出横向滚动条。
+ *  夹掉的文字在 title(悬停)与「⤢ 展开」大窗里都还在。 */
+function cellStyle(c) {
+  return c && c.clampPx ? { maxWidth: c.clampPx + 'px' } : null
+}
 const colValue = (row, c) => {
   // derive 列:值由挂载方函数从行派生(如转ERP状态:行上无现成字段,由 ERP单号/是否已转ERP 推出)
   if (typeof c.derive === 'function') return c.derive(row) ?? ''
@@ -523,6 +530,10 @@ onBeforeUnmount(() => {
   white-space: nowrap; /* 强制单行:杜绝折行/竖排/交叉 */
   line-height: 1.2;
   vertical-align: middle;
+  /* 只有给了 max-width(见 cellStyle,明细派生列)的格子才会真的触发省略号:
+     表格是 min-width:max-content,正常情况下每格都拿得到自然宽,这里的 clip 不生效。 */
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dsr-grid th {
   position: sticky;
@@ -627,8 +638,12 @@ onBeforeUnmount(() => {
 }
 /* 大窗空间大 ⇒ 字号略放大,但行高**仍然紧凑**(小窗 11px/约 18px → 大窗 12px/约 19px):
    视口高度有限,把行距拉得太开反而"展开后看到的张数没多多少",与用户口径相悖。
-   实测 1523×742 视口、本页 50 行:大窗一屏可见约 28 行(小窗只有 10 行出头)。 */
+   实测 1523×742 视口、本页 50 行:大窗一屏可见约 24–28 行(小窗只有 20 行出头)。 */
 .doc-select-rail.expanded .dsr-title { font-size: 14px; }
+/* 大窗里**不夹单元格**:被夹掉的「A / B / C」多物料、多单号,这里要能看全(这才是展开的意义)。
+   内联 style 的 max-width 只能用 !important 顶掉。 */
+.doc-select-rail.expanded .dsr-grid th,
+.doc-select-rail.expanded .dsr-grid td { max-width: none !important; overflow: visible; text-overflow: clip; }
 .doc-select-rail.expanded .dsr-grid table { font-size: 12px; }
 .doc-select-rail.expanded .dsr-grid th,
 .doc-select-rail.expanded .dsr-grid td { padding: 1px 8px; line-height: 1.35; }

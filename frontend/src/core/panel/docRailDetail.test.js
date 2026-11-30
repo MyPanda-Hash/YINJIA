@@ -10,7 +10,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { detailRailColumn, detailRailText } from './docRailDetail.js'
+import { detailRailColumn, detailRailText, RAIL_DETAIL_CLAMP_PX } from './docRailDetail.js'
 
 const rowWith = (items) => ({ 编号: 'IJ-1', detail: { items } })
 
@@ -46,6 +46,19 @@ test('detailRailColumn 产出标准列对象(derive 供 DocSelectRail 取值)', 
   assert.equal(typeof col.derive, 'function')
   assert.equal(col.derive(rowWith([{ 物料编码: 'YJ-XH-001' }])), 'YJ-XH-001')
   assert.equal(col.derive(null), '')
+})
+
+test('明细派生列带「单格最大宽」(2026-12-02:多物料并排会把左栏撑出横向滚动条)', () => {
+  // 正式库实测:物料名称最长「鑫恒（80-250） / 鑫恒酸洗（80-250）」⇒ 该列 196px、物料编码 145px,
+  // 左栏 7 列合计 746 > 1155 窗口下 62% 上限(716)⇒ 又出现"要滚到列表底部才能看"的横滑条。
+  assert.equal(RAIL_DETAIL_CLAMP_PX, 150, '夹到 150 后 7 列上限 ≈705 ≤ 716,不再出横滑')
+  assert.equal(detailRailColumn('物料名称').clampPx, 150, '默认要夹')
+  assert.equal(detailRailColumn('物料名称', 0).clampPx, 0, '传 0 = 不夹(留给以后要放宽的列)')
+  // 夹的是**显示宽**,不是值:derive 仍返回全量,title 也就能给全量
+  const col = detailRailColumn('物料名称')
+  const full = '鑫恒（80-250） / 鑫恒酸洗（80-250）'
+  assert.equal(col.derive(rowWith([{ 物料名称: '鑫恒（80-250）' }, { 物料名称: '鑫恒酸洗（80-250）' }])), full)
+  assert.equal(col.clampPx, 150)
 })
 
 test('PanelxList 接线:来料检验单左栏不含供应商,制程单中间列换成产品编码', () => {
