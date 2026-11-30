@@ -1,0 +1,25 @@
+fix: 首页页签不变量 —— 桌面页签不许被面板标题改名、丢了自动补回
+
+用户报障(2026-11-30):「为什么会出现这种情况,明明已经到桌面了,上面还是显示是退料单」——
+截图里桌面的内容在,页签栏却只剩一条 `暂收退料单`(面板名、还可关闭)。
+
+根因:页签栏只渲染 stores/tabs 里的 `tabs`,标题/affix 谁最后 `open()` 过就听谁的:
+  ① `open()` 只按 path 认页签、不看它叫什么 ⇒ 任何一次
+     `open({ path: '/dashboard', title: '<面板名>' })` 都能把首页那条页签改名;
+  ② 首页页签一旦不在列表里(被当普通页签关掉/被清空),桌面就变成一条"名字来自菜单/面板"的
+     普通页签 —— 而路由 watcher 只 `setActive('/dashboard')`,不会把首页页签补回来,
+     于是"内容在桌面、页签写着上一张单"。
+
+改法:在 stores/tabs 引入**首页页签不变量** `ensureHome()`:
+  · 缺了就 `unshift` 补回第一位,`title`/`affix` 一律以 `homeTab()` 为准(桌面端=我的桌面、手机端=手机扫码);
+  · `open / setActive / close / closeOthers / closeAll` 五个入口全部先跑一遍;
+  · `open()` 命中首页路径时**直接接管**(只落 ensureHome + active),调用方传的标题一律忽略。
+即:页签栏永远有一条不可关闭、名字正确的首页页签。
+
+复现与验证(ego,5173):
+  把 pinia 的页签 store 改成报障现场(只剩一条 `暂收退料单`、active 指着它)⇒ 页签栏确实只剩这一条(复现);
+  再路由到 #/dashboard ⇒ 现在显示「我的桌面(active、不可关闭)+ 暂收退料单」(修复)。
+  截图:tools/archive/_rail-expand-po-20261202/round-38-after-fix.png(脚本 round-36..38)。
+
+单测(tabs.test.js 新增 3 条):首页不许被改名 / 丢了 setActive 自动补回并排第一 / close+closeOthers+closeAll 之后都在。
+全量 node --test:2645/2649(4 条既有红灯与本批无关:手机扫码物料码 2、特采链 chainPoNo 1、活库 RD 档案 1)。
