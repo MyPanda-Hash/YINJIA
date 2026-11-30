@@ -222,7 +222,6 @@ FIELD	detail	70	计量单位	计量单位	参照	90	E--V		UOM	计量单位名称
 FIELD	detail	80	送检数量	送检数量	小数	100	E--V		GFDA	mc	mc					12865
 FIELD	detail	90	合格数量	合格数量	小数	100	ER-V		GFDA	mc	mc					12867
 FIELD	detail	100	不合格数量	不合格数量	小数	100	E--V		GFDA	mc	mc					12869
-FIELD	detail	105	特采	特采	是否	80	---V							Special acceptance		15577
 FIELD	detail	110	报废数量	报废数量	小数	100	E-H-		GFDA	mc	mc					12872
 FIELD	detail	120	损耗	损耗	小数	90	E--V		GFDA	mc	mc					12874
 FIELD	detail	130	损耗率	损耗率	小数	90	E--V		GFDA	mc	mc					12876

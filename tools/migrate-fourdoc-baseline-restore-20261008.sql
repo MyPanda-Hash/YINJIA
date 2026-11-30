@@ -17,8 +17,8 @@
  *
  * 【本脚本做什么】
  *   把四单(QC_RECV/QC_INSP/QC_RETURN/PURCHASE_IN)的 yj_field 行**逐字段回正**到基线 dump:
- *     tools/archive/_dump-out/fields-HSDZ_MES.md @ git 44f7f72e04db(sha256 be4a7e56158c6eca…)
- *   回正行数:QC_RECV=73 · QC_INSP=60 · QC_RETURN=39 · PURCHASE_IN=165(共 337 行)。
+ *     tools/archive/_dump-out/fields-HSDZ_MES.md @ git 9eb357142817(sha256 951f1ec291b989f0…)
+ *   回正行数:QC_RECV=73 · QC_INSP=59 · QC_RETURN=39 · PURCHASE_IN=165(共 336 行)。
  *   插入顺序 = 基线 (seq, id) 名次 ⇒ seq 并列组的先后与基线逐行一致(§1.2 并列按 id 升序)。
  *   不动物理表、不动 yj_translation、不动 yj_panel(面板名「暂收退料单」与 en 名属 yj_panel 历史差异,不是本次漂移)。
  *   生成器:tools/archive/_gen-fourdoc-restore.mjs(手改本文件无效,请改生成器重跑)。
@@ -43,7 +43,7 @@
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 
-/* ---------- ⓪ 基线行集(2026-10-03 dump,337 行) ---------- */
+/* ---------- ⓪ 基线行集(2026-10-03 dump,336 行) ---------- */
 IF OBJECT_ID('tempdb..#base') IS NOT NULL DROP TABLE #base;
 CREATE TABLE #base (
   ord           int           NOT NULL,
@@ -163,45 +163,44 @@ INSERT INTO #base (ord,panel_code,col_name,label,data_type,dict_sql,ref_panel,re
   (19,N'QC_INSP',N'部门',N'部门',N'参照',NULL,N'DEPT',N'部门名称',N'部门名称',N'header',90,140,1,0,0,NULL,1,NULL,NULL,NULL),
   (20,N'QC_INSP',N'不合格数量',N'不合格数量',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',100,100,1,0,0,NULL,1,NULL,NULL,NULL),
   (21,N'QC_INSP',N'部门编码',N'部门编码',N'参照',NULL,N'DEPT',N'部门编码',N'部门名称',N'header',100,140,1,0,0,NULL,1,NULL,NULL,NULL),
-  (22,N'QC_INSP',N'特采',N'特采',N'是否',NULL,NULL,NULL,NULL,N'detail',105,80,0,0,0,NULL,1,N'Special acceptance',NULL,NULL),
-  (23,N'QC_INSP',N'检验员',N'检验员',N'参照',NULL,N'EMP',N'员工名称',N'员工名称',N'header',110,100,1,0,0,NULL,1,NULL,NULL,NULL),
-  (24,N'QC_INSP',N'报废数量',N'报废数量',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',110,100,1,0,1,NULL,0,NULL,NULL,NULL),
-  (25,N'QC_INSP',N'检验日期',N'检验日期',N'日期',NULL,N'GFDA',N'mc',N'mc',N'header',120,120,1,0,0,NULL,1,NULL,NULL,NULL),
-  (26,N'QC_INSP',N'损耗',N'损耗',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',120,90,1,0,0,NULL,1,NULL,NULL,NULL),
-  (27,N'QC_INSP',N'检验编号',N'检验编号',N'文本',NULL,N'GFDA',N'mc',N'mc',N'query,header',130,130,1,0,0,NULL,1,NULL,NULL,NULL),
-  (28,N'QC_INSP',N'损耗率',N'损耗率',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',130,90,1,0,0,NULL,1,NULL,NULL,NULL),
-  (29,N'QC_INSP',N'检验方案',N'检验方案',N'参照',NULL,N'QC_PLAN',N'方案名称',N'方案名称',N'header',140,140,1,0,0,NULL,1,N'Inspection Plan',NULL,NULL),
-  (30,N'QC_INSP',N'生产日期',N'生产日期',N'日期',NULL,N'GFDA',N'mc',N'mc',N'detail',140,120,1,0,0,NULL,1,NULL,NULL,NULL),
-  (31,N'QC_INSP',N'执行标准',N'执行标准',N'文本',NULL,N'GFDA',N'mc',N'mc',N'query,header',150,180,1,0,0,NULL,1,NULL,NULL,NULL),
-  (32,N'QC_INSP',N'批次号',N'批次号',N'文本',NULL,NULL,NULL,NULL,N'detail',150,150,0,0,0,NULL,1,NULL,NULL,NULL),
-  (33,N'QC_INSP',N'处置方式',N'处置方式',N'下拉框',N'SELECT v FROM (VALUES (N''入库''),(N''退货''),(N''让步入库'')) AS t(v)',N'GFDA',N'mc',N'mc',N'detail',160,100,1,0,1,NULL,0,NULL,NULL,NULL),
-  (34,N'QC_INSP',N'检验类型',N'检验类型',N'下拉框',N'SELECT v FROM (VALUES (N''全检''),(N''抽检''),(N''免检'')) AS t(v)',N'GFDA',N'mc',N'mc',N'header',160,100,1,0,0,NULL,1,NULL,NULL,NULL),
-  (35,N'QC_INSP',N'总结论',N'总结论',N'下拉框',N'SELECT v FROM (VALUES (N''合格''),(N''不合格''),(N''让步接收'')) AS t(v)',N'GFDA',N'mc',N'mc',N'query,header',170,100,1,0,0,NULL,1,NULL,NULL,NULL),
-  (36,N'QC_INSP',N'条码',N'条码',N'文本',NULL,N'GFDA',N'mc',N'mc',N'query,detail',170,140,1,0,1,NULL,0,NULL,NULL,NULL),
-  (37,N'QC_INSP',N'成品编号',N'成品编号',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',180,130,1,0,1,NULL,0,NULL,NULL,NULL),
-  (38,N'QC_INSP',N'附件1',N'附件1',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',180,220,1,0,0,NULL,1,NULL,NULL,NULL),
-  (39,N'QC_INSP',N'物料描述',N'物料描述',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',190,160,1,0,1,NULL,0,NULL,NULL,NULL),
-  (40,N'QC_INSP',N'附件2',N'附件2',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',190,220,1,0,0,NULL,1,NULL,NULL,NULL),
-  (41,N'QC_INSP',N'箱数',N'箱数',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',200,80,1,0,1,NULL,0,NULL,NULL,NULL),
-  (42,N'QC_INSP',N'附件3',N'附件3',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',200,220,1,0,0,NULL,1,NULL,NULL,NULL),
-  (43,N'QC_INSP',N'日期',N'日期',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',210,100,1,0,1,NULL,0,N'Date',NULL,NULL),
-  (44,N'QC_INSP',N'附件4',N'附件4',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',210,220,1,0,0,NULL,1,NULL,NULL,NULL),
-  (45,N'QC_INSP',N'结案',N'结案',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',220,80,1,0,1,NULL,0,NULL,NULL,NULL),
-  (46,N'QC_INSP',N'附件5',N'附件5',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',220,220,1,0,0,NULL,1,NULL,NULL,NULL),
-  (47,N'QC_INSP',N'部门',N'部门',N'参照',NULL,N'DEPT',N'部门名称',N'部门名称',N'detail',230,100,1,0,1,NULL,0,N'Department',NULL,NULL),
-  (48,N'QC_INSP',N'附件6',N'附件6',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',230,220,1,0,0,NULL,1,NULL,NULL,NULL),
-  (49,N'QC_INSP',N'备注',N'备注',N'文本',NULL,N'GFDA',N'mc',N'mc',N'header,detail',240,220,1,0,1,NULL,0,N'Remark',NULL,NULL),
-  (50,N'QC_INSP',N'单据状态',N'单据状态',N'文本',NULL,N'GFDA',N'mc',N'mc',N'query,header',240,90,0,0,1,NULL,0,N'Doc status',NULL,NULL),
-  (51,N'QC_INSP',N'部门名称',N'部门名称',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',250,100,1,0,1,NULL,0,N'Department Name',NULL,NULL),
-  (52,N'QC_INSP',N'审核人',N'审核人',N'参照',NULL,N'EMP',N'员工名称',N'员工名称',N'header',260,90,0,0,0,NULL,1,N'Approved by',NULL,NULL),
-  (53,N'QC_INSP',N'入库单号',N'入库单号',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',260,130,0,0,0,NULL,1,N'Receipt No.',NULL,NULL),
-  (54,N'QC_INSP',N'现存量',N'现存量',N'小数',NULL,NULL,NULL,NULL,N'detail',265,100,0,0,1,NULL,0,N'Current inventory',NULL,NULL),
-  (55,N'QC_INSP',N'审核时间',N'审核时间',N'文本',NULL,N'GFDA',N'mc',N'mc',N'header',270,140,0,0,0,NULL,1,N'Approved at',NULL,NULL),
-  (56,N'QC_INSP',N'仓库代码',N'仓库代码',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',270,120,1,0,0,NULL,1,N'Warehouse Code',NULL,NULL),
-  (57,N'QC_INSP',N'仓位编码',N'仓位',N'参照',NULL,N'WHLOC',N'仓位编码',N'仓位编码',N'detail',275,120,1,0,0,NULL,1,N'Bin',NULL,N'仓库=$仓库代码'),
-  (58,N'QC_INSP',N'仓位名称',N'仓位名称',N'文本',NULL,NULL,NULL,NULL,N'detail',276,120,1,0,1,NULL,0,NULL,NULL,NULL),
-  (59,N'QC_INSP',N'仓位id',N'仓位id',N'文本',NULL,NULL,NULL,NULL,N'detail',277,120,1,0,1,NULL,0,NULL,NULL,NULL),
-  (60,N'QC_INSP',N'批次键',N'批次键',N'整数',NULL,N'GFDA',N'mc',N'mc',N'header',280,80,0,0,1,NULL,0,NULL,NULL,NULL),
+  (22,N'QC_INSP',N'检验员',N'检验员',N'参照',NULL,N'EMP',N'员工名称',N'员工名称',N'header',110,100,1,0,0,NULL,1,NULL,NULL,NULL),
+  (23,N'QC_INSP',N'报废数量',N'报废数量',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',110,100,1,0,1,NULL,0,NULL,NULL,NULL),
+  (24,N'QC_INSP',N'检验日期',N'检验日期',N'日期',NULL,N'GFDA',N'mc',N'mc',N'header',120,120,1,0,0,NULL,1,NULL,NULL,NULL),
+  (25,N'QC_INSP',N'损耗',N'损耗',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',120,90,1,0,0,NULL,1,NULL,NULL,NULL),
+  (26,N'QC_INSP',N'检验编号',N'检验编号',N'文本',NULL,N'GFDA',N'mc',N'mc',N'query,header',130,130,1,0,0,NULL,1,NULL,NULL,NULL),
+  (27,N'QC_INSP',N'损耗率',N'损耗率',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',130,90,1,0,0,NULL,1,NULL,NULL,NULL),
+  (28,N'QC_INSP',N'检验方案',N'检验方案',N'参照',NULL,N'QC_PLAN',N'方案名称',N'方案名称',N'header',140,140,1,0,0,NULL,1,N'Inspection Plan',NULL,NULL),
+  (29,N'QC_INSP',N'生产日期',N'生产日期',N'日期',NULL,N'GFDA',N'mc',N'mc',N'detail',140,120,1,0,0,NULL,1,NULL,NULL,NULL),
+  (30,N'QC_INSP',N'执行标准',N'执行标准',N'文本',NULL,N'GFDA',N'mc',N'mc',N'query,header',150,180,1,0,0,NULL,1,NULL,NULL,NULL),
+  (31,N'QC_INSP',N'批次号',N'批次号',N'文本',NULL,NULL,NULL,NULL,N'detail',150,150,0,0,0,NULL,1,NULL,NULL,NULL),
+  (32,N'QC_INSP',N'处置方式',N'处置方式',N'下拉框',N'SELECT v FROM (VALUES (N''入库''),(N''退货''),(N''让步入库'')) AS t(v)',N'GFDA',N'mc',N'mc',N'detail',160,100,1,0,1,NULL,0,NULL,NULL,NULL),
+  (33,N'QC_INSP',N'检验类型',N'检验类型',N'下拉框',N'SELECT v FROM (VALUES (N''全检''),(N''抽检''),(N''免检'')) AS t(v)',N'GFDA',N'mc',N'mc',N'header',160,100,1,0,0,NULL,1,NULL,NULL,NULL),
+  (34,N'QC_INSP',N'总结论',N'总结论',N'下拉框',N'SELECT v FROM (VALUES (N''合格''),(N''不合格''),(N''让步接收'')) AS t(v)',N'GFDA',N'mc',N'mc',N'query,header',170,100,1,0,0,NULL,1,NULL,NULL,NULL),
+  (35,N'QC_INSP',N'条码',N'条码',N'文本',NULL,N'GFDA',N'mc',N'mc',N'query,detail',170,140,1,0,1,NULL,0,NULL,NULL,NULL),
+  (36,N'QC_INSP',N'成品编号',N'成品编号',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',180,130,1,0,1,NULL,0,NULL,NULL,NULL),
+  (37,N'QC_INSP',N'附件1',N'附件1',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',180,220,1,0,0,NULL,1,NULL,NULL,NULL),
+  (38,N'QC_INSP',N'物料描述',N'物料描述',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',190,160,1,0,1,NULL,0,NULL,NULL,NULL),
+  (39,N'QC_INSP',N'附件2',N'附件2',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',190,220,1,0,0,NULL,1,NULL,NULL,NULL),
+  (40,N'QC_INSP',N'箱数',N'箱数',N'小数',NULL,N'GFDA',N'mc',N'mc',N'detail',200,80,1,0,1,NULL,0,NULL,NULL,NULL),
+  (41,N'QC_INSP',N'附件3',N'附件3',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',200,220,1,0,0,NULL,1,NULL,NULL,NULL),
+  (42,N'QC_INSP',N'日期',N'日期',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',210,100,1,0,1,NULL,0,N'Date',NULL,NULL),
+  (43,N'QC_INSP',N'附件4',N'附件4',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',210,220,1,0,0,NULL,1,NULL,NULL,NULL),
+  (44,N'QC_INSP',N'结案',N'结案',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',220,80,1,0,1,NULL,0,NULL,NULL,NULL),
+  (45,N'QC_INSP',N'附件5',N'附件5',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',220,220,1,0,0,NULL,1,NULL,NULL,NULL),
+  (46,N'QC_INSP',N'部门',N'部门',N'参照',NULL,N'DEPT',N'部门名称',N'部门名称',N'detail',230,100,1,0,1,NULL,0,N'Department',NULL,NULL),
+  (47,N'QC_INSP',N'附件6',N'附件6',N'附件',NULL,N'GFDA',N'mc',N'mc',N'header',230,220,1,0,0,NULL,1,NULL,NULL,NULL),
+  (48,N'QC_INSP',N'备注',N'备注',N'文本',NULL,N'GFDA',N'mc',N'mc',N'header,detail',240,220,1,0,1,NULL,0,N'Remark',NULL,NULL),
+  (49,N'QC_INSP',N'单据状态',N'单据状态',N'文本',NULL,N'GFDA',N'mc',N'mc',N'query,header',240,90,0,0,1,NULL,0,N'Doc status',NULL,NULL),
+  (50,N'QC_INSP',N'部门名称',N'部门名称',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',250,100,1,0,1,NULL,0,N'Department Name',NULL,NULL),
+  (51,N'QC_INSP',N'审核人',N'审核人',N'参照',NULL,N'EMP',N'员工名称',N'员工名称',N'header',260,90,0,0,0,NULL,1,N'Approved by',NULL,NULL),
+  (52,N'QC_INSP',N'入库单号',N'入库单号',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',260,130,0,0,0,NULL,1,N'Receipt No.',NULL,NULL),
+  (53,N'QC_INSP',N'现存量',N'现存量',N'小数',NULL,NULL,NULL,NULL,N'detail',265,100,0,0,1,NULL,0,N'Current inventory',NULL,NULL),
+  (54,N'QC_INSP',N'审核时间',N'审核时间',N'文本',NULL,N'GFDA',N'mc',N'mc',N'header',270,140,0,0,0,NULL,1,N'Approved at',NULL,NULL),
+  (55,N'QC_INSP',N'仓库代码',N'仓库代码',N'文本',NULL,N'GFDA',N'mc',N'mc',N'detail',270,120,1,0,0,NULL,1,N'Warehouse Code',NULL,NULL),
+  (56,N'QC_INSP',N'仓位编码',N'仓位',N'参照',NULL,N'WHLOC',N'仓位编码',N'仓位编码',N'detail',275,120,1,0,0,NULL,1,N'Bin',NULL,N'仓库=$仓库代码'),
+  (57,N'QC_INSP',N'仓位名称',N'仓位名称',N'文本',NULL,NULL,NULL,NULL,N'detail',276,120,1,0,1,NULL,0,NULL,NULL,NULL),
+  (58,N'QC_INSP',N'仓位id',N'仓位id',N'文本',NULL,NULL,NULL,NULL,N'detail',277,120,1,0,1,NULL,0,NULL,NULL,NULL),
+  (59,N'QC_INSP',N'批次键',N'批次键',N'整数',NULL,N'GFDA',N'mc',N'mc',N'header',280,80,0,0,1,NULL,0,NULL,NULL,NULL),
   (1,N'QC_RETURN',N'单据编号',N'单据编号',N'文本',NULL,NULL,NULL,NULL,N'query,header',10,140,0,1,0,NULL,1,N'Document Number',NULL,NULL),
   (2,N'QC_RETURN',N'单据日期',N'单据日期',N'日期',NULL,NULL,NULL,NULL,N'query,header',20,120,1,1,0,NULL,1,N'Document Date',NULL,NULL),
   (3,N'QC_RETURN',N'物料编码',N'物料编码',N'参照',NULL,N'INV',N'存货编码',N'存货名称',N'query,detail',20,120,1,1,0,NULL,1,N'Material Code',NULL,NULL),

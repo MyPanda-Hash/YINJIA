@@ -222,7 +222,6 @@ FIELD	detail	70	计量单位	计量单位	参照	90	E--V		UOM	计量单位名称
 FIELD	detail	80	送检数量	送检数量	小数	100	E--V		GFDA	mc	mc					12865
 FIELD	detail	90	合格数量	合格数量	小数	100	ER-V		GFDA	mc	mc					12867
 FIELD	detail	100	不合格数量	不合格数量	小数	100	E--V		GFDA	mc	mc					12869
-FIELD	detail	105	特采	特采	是否	80	---V							Special acceptance		15577
 FIELD	detail	110	报废数量	报废数量	小数	100	E-H-		GFDA	mc	mc					12872
 FIELD	detail	120	损耗	损耗	小数	90	E--V		GFDA	mc	mc					12874
 FIELD	detail	130	损耗率	损耗率	小数	90	E--V		GFDA	mc	mc					12876
@@ -369,7 +368,7 @@ COL	qc_insp_detail	损耗率	decimal(9)	null	损耗率(损耗/送检数量,按 0
 COL	qc_insp_detail	条码	nvarchar(200)	null	条码(材料二维码/供应商标签条码,扫码全检的载体)
 COL	qc_insp_detail	成品编号	nvarchar(120)	null	成品编号(件级成品/半成品编号,供扫码追溯)
 COL	qc_insp_detail	生产日期	nvarchar(40)	null	生产日期(供应商生产/制造日期)
-COL	qc_insp_detail	特采	bit(1)	NOT NULL	特采:1=让步接收(不合格数量进采购入库),0=退回供应商(进暂收退回单)。2026-11-28 起由「不合格品处理单(来料)审批通过」回填,前端只读,人工不改;检验单审核/处理单审批通过两处都按它分流
+COL	qc_insp_detail	特采	bit(1)	NOT NULL	特采(已停用 2026-12-02 起):让步接收不再由系统判定 —— 客户直接把数量填进「合格数量」即可,检验单审核按数量分流入库;本列仅留档历史数据,新代码不得再读写
 COL	qc_insp_detail	备用1	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	qc_insp_detail	备用2	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	qc_insp_detail	备用3	nvarchar(1000)	null	预留扩展字段(未绑定)
