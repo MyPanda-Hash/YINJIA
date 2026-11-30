@@ -110,6 +110,14 @@ test('②-金蝶式明细:一张单据拆成多行物料,单据级列合并单�
   assert.match(pickDialog, /__span: i === 0 \? items\.length : 0/, '组内第一行带整组的 rowspan,其余 0')
   assert.match(pickDialog, /:span-method="spanMethod"/, '单据级列靠 span-method 纵向合并')
   assert.match(pickDialog, /function spanMethod\(\{ row, columnIndex \}\)/, 'spanMethod 要能认列号')
+  // 状态列按**行**判,不许跟单据编号/日期/供应商一起合并(2026-12-02 客户口径
+  // 「这里应该显示每一行是否已完成或者可加入。而不是整个单据」——合并后组内第一行的结论盖住整张单)
+  assert.match(pickDialog, /const SPAN_COLS = new Set\(\[0, 1, 2, 3, 4, 5\]\)/,
+    '单据级列只合并前 6 列(勾选/序号/单号/日期/供应商/可送行数)')
+  assert.ok(!/SPAN_COLS = new Set\(\[[^\]]*\b13\b/.test(pickDialog),
+    '状态列(第 13 列)不许纵向合并,必须一行一格')
+  assert.match(pickDialog, /row\.__line && row\.__line\.已完成/, '「已完成」按**本行**判(金蝶未入库 0)')
+  assert.match(pickDialog, /v-else-if="isLineAdded\(row\)"/, '「已添加」也按行判(这一行在不在合单页面)')
   for (const col of ['行号', '物料编码', '物料名称', '规格型号', '单位', '数量', '剩余数量']) {
     assert.match(pickDialog, new RegExp(`tt\\('${col}'\\)`), `明细列要逐行显示「${col}」`)
   }
