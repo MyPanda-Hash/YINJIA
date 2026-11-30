@@ -273,11 +273,23 @@ function tagClass(status) {
 // 面板拖宽时表格跟随一起变宽(列同步伸展),拖窄到自然宽以下时容器出横向滚动条。
 // 宽度不做任何持久化(不写 localStorage):每次进页面按内容量一次即可。
 const MIN_W = 200
-const MAX_W = 560
 const DEFAULT_W = 320 // 量出自然宽之前的兜底值
 const width = ref(DEFAULT_W)
 const railEl = ref(null)
 const tableEl = ref(null)
+
+/** 栏宽上限(2026-12-02 第二轮用户口径:「我需要的是左边这个能够完全显示出来,而不是点展开按钮。
+ *  需要下面滑动很麻烦」)。
+ *
+ *  原来硬编码 `MAX_W = 560`:视口 1155(客户现场就是这种窗口)时,左栏 6 列的自然宽常在 500~700,
+ *  一撞 560 的帽子表就被截断 —— 而 `.dsr-grid` 的横向滚动条在**列表最底部**,
+ *  要横向看被截掉的列得先滚到第 50 行下面,这就是用户说的「需要下面滑动很麻烦」。
+ *  ⇒ 上限改成**随窗口宽度走**(62%,夹在 360~1200):1155 宽的窗口 → 716,够放下整张表;
+ *    再宽的屏也不会把右侧单据挤没(超过 62% 才出横向滚动条,兜底行为保留)。 */
+function maxAllowedW() {
+  const vw = typeof window === 'undefined' ? 1280 : (window.innerWidth || 1280)
+  return Math.max(360, Math.min(1200, Math.round(vw * 0.62)))
+}
 
 /** 进入面板时量表格自然宽,把栏宽定到刚好完整展示;用户一旦拖拽即停止自动拟合(不持久化)。
  *  量法:临时切 max-content 取真实自然宽——表格常态跟随容器,直接量只会量到容器宽。
@@ -294,7 +306,10 @@ function fitOnce() {
   const natural = Math.ceil(el.getBoundingClientRect().width || el.scrollWidth || 0)
   el.style.width = prev
   if (!natural) return
-  const target = Math.min(MAX_W, Math.max(MIN_W, natural + 1))
+  // +8 的余量:`.dsr-grid` 的**纵向**滚动条占 4px(见下方 `::-webkit-scrollbar{width:4px}`),
+  // 它吃掉的是可用宽度 —— 只按"表格自然宽 +1"定栏宽,永远会剩 3~5px 的横向滚动量,
+  // 那 4px 的横向条仍然会出现(用户口径:不希望还有底部横滑)。
+  const target = Math.min(maxAllowedW(), Math.max(MIN_W, natural + 8))
   if (shrinkNext) { shrinkNext = false; fittedW = target; width.value = target; return }
   if (target > fittedW) { fittedW = target; width.value = target }
 }
@@ -305,13 +320,42 @@ let shrinkNext = false
 onMounted(() => nextTick(fitOnce))
 watch(() => props.title, refitShrink)
 watch(() => props.rows.length, (n) => { if (!n) refitShrink(); else nextTick(fitOnce) })
+// 列配置变化(换面板/列增删)也要重拟合:只等 rows.length 会漏掉"列变了、行数没变"
+watch(() => cols.value.map((c) => c.label).join('|'), () => nextTick(fitOnce))
+
+// ── 内容一变就重拟合(2026-12-02 第二轮)─────────────────────────────────────
+// 光靠 rows.length 不够:翻页后行数一样(50→50)、单据状态标签从「草稿」变「已审核」、
+// 供应商名长短不同 —— 表格自然宽都会变,但长度没变 ⇒ 老逻辑不会重算,栏宽停在旧值上把列截掉。
+// 用 MutationObserver 盯表格内容(childList/characterData,不盯 attributes —— 否则 fitOnce
+// 自己改 style.width 又会触发自己,来回抖),合到一帧里跑一次。
+let contentObs = null
+let rafId = 0
+function scheduleFit() {
+  if (rafId) return
+  rafId = (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 16))(() => {
+    rafId = 0
+    fitOnce()
+  })
+}
+function watchContent() {
+  const el = tableEl.value
+  if (!el || typeof MutationObserver === 'undefined') return
+  contentObs?.disconnect()
+  contentObs = new MutationObserver(scheduleFit)
+  contentObs.observe(el, { childList: true, subtree: true, characterData: true })
+}
+onMounted(() => nextTick(watchContent))
+watch(() => tableEl.value, () => nextTick(watchContent))
+/** 窗口变宽/变窄 ⇒ 上限跟着变(1155 与 1920 的合理栏宽不一样),重算一次 */
+function onWinResize() { scheduleFit() }
+onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('resize', onWinResize) })
 // 收成 « 把手时大窗无从挂载 ⇒ 先关掉(否则展开态 `v-if="!collapsed"` 一命中,整条左栏会凭空消失)
 watch(() => props.collapsed, (c) => { if (c) setExpanded(false); else refit() })
 let dragging = false
 function onDragMove(e) {
   if (!dragging) return
   const left = railEl.value?.getBoundingClientRect().left ?? 0
-  width.value = Math.min(MAX_W, Math.max(MIN_W, Math.round(e.clientX - left)))
+  width.value = Math.min(maxAllowedW(), Math.max(MIN_W, Math.round(e.clientX - left)))
 }
 function detachDrag() {
   document.removeEventListener('mousemove', onDragMove)
@@ -332,8 +376,14 @@ function startDrag() {
   document.addEventListener('mousemove', onDragMove)
   document.addEventListener('mouseup', onDragEnd)
 }
-// 卸载:解绑拖拽监听 + 关掉大窗(否则 body 的滚动锁会留在整页上,表现为"页面滚不动了")
-onBeforeUnmount(() => { detachDrag(); setExpanded(false) })
+// 卸载:解绑拖拽监听 + 停掉内容观察/窗口监听 + 关掉大窗(否则 body 的滚动锁会留在整页上,表现为"页面滚不动了")
+onBeforeUnmount(() => {
+  detachDrag()
+  contentObs?.disconnect()
+  contentObs = null
+  if (typeof window !== 'undefined') window.removeEventListener('resize', onWinResize)
+  setExpanded(false)
+})
 </script>
 
 <style scoped>
