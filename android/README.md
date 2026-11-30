@@ -1,7 +1,7 @@
 # 银嘉 MES · 安卓壳(`android/`)
 
-> **日期**:2026-10-20(2026-11-17 连出 1.0.14 ~ 1.0.20;2026-11-18~19 出 1.0.21 ~ 1.0.24;最新 **1.0.26** = 2026-11-19 合并 origin/main 后整站重打)
-> **产物**:`android/dist/yinjia-mes-1.0.26.apk`(自签名,可直接侧载 / 覆盖升级)
+> **日期**:2026-10-20(2026-11-17 连出 1.0.14 ~ 1.0.20;2026-11-18~19 出 1.0.21 ~ 1.0.24;最新 **1.0.27** = 2026-12-02 手机端只留「手机扫码」+ 图标首页)
+> **产物**:`android/dist/yinjia-mes-1.0.27.apk`(自签名,可直接侧载 / 覆盖升级)
 > **不依赖 Gradle / Android Studio**:用 SDK 的 `aapt2 / javac / d8 / apksigner` 四步手搓出包,
 > 离线、几十秒、可重复构建(本机没有 Gradle,也没有装 Studio)。
 
@@ -10,9 +10,10 @@
 | 项 | 值 |
 |---|---|
 | 包名 | `com.yinjia.mes.app`(**永不改**;改了就是另一个 App,旧图标/旧数据都不跟着走) |
-| 本版 | `versionName=1.0.26`、`versionCode=27`(1.0.25 = 26;1.0.24 = 25;1.0.23 = 24;1.0.22 = 23;1.0.21 = 22;1.0.20 = 21;1.0.19 = 20;1.0.18 = 19;1.0.17 = 18;1.0.16 = 17) |
+| 本版 | `versionName=1.0.27`、`versionCode=28`(1.0.26 = 27;1.0.25 = 26;1.0.24 = 25;1.0.23 = 24;1.0.22 = 23;1.0.21 = 22;1.0.20 = 21;1.0.19 = 20;1.0.18 = 19;1.0.17 = 18;1.0.16 = 17) |
 | 签名证书 | `CN=Yinjia MES Debug`(仓库内 `android/debug.keystore`,SHA-256 `b455080b…9cbc`) |
 | 覆盖升级 | 与旧版 **同一把钥匙 + versionCode 更大** ⇒ 手机上直接装新 APK 就是「更新」,不用卸载 |
+| 1.0.27 内容 | **整站前端重打(原生壳代码未改)**:**手机端只保留「手机扫码」模块** —— 落地页 = `/m` 图标首页(生产扫码登记 8 块 + 实验室记录手机登记 3 块,一块一张面板)、抽屉第一屏直接平铺全部面板带图标、顶栏搜索只在手机扫码内、常驻页签「手机扫码」;电脑端零改动。判定 `?mobile=1|0` > localStorage > 原生壳 > 手机 UA。取证 `tools/archive/_mobile-scan-home-20261202/` |
 | 1.0.26 内容 | **整站前端重打(原生壳代码未改)**:合并 `origin/main` 后的新版前端 —— 研发样品链(「样品进度跟踪」只读页、外部开发样品单编号＝账号-年月日-序号 / 加「附件」行、客户名称手填新客户并建档打标记、样品开发单删除行二次确认)+ 产品信息表新版式(立项编号/立项名称、产品整体尺寸拆三格、5 标签 10 语种译名)。验证与指纹见 §19 |
 | 1.0.25 内容 | **整站前端重打(原生壳代码未改)**:合并 `origin/main` 后的新版前端 —— 混料领料/扫码混料改按《混料物料清单》取数、工艺清单归档同步基础数据清单(组装/混料物料清单)、出货检验表观选单准入改为「进入末道工序」、排单计划「未完成总数」改为「工序未报工量」。验证与指纹见 §18 |
 | 1.0.24 内容 | **整站前端重打(原生壳代码未改)**:**「手机扫码 · 其他退料」的退料仓库改成现场可选** —— 扫到物料就出「退到仓库」下拉,默认带库存行所在的仓、可改成别的仓;手选后**粘住**(连扫几条退同仓),提交/清空复位;下拉**排掉停用仓**;其他领料仍固定按库存所在仓。验证与指纹见 §17 |
@@ -108,7 +109,22 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 
 # 出包并 adb 安装到已连的手机(需开 USB 调试)
 powershell -ExecutionPolicy Bypass -File android\build.ps1 -Install
+
+# 指定前端产物目录(2026-12-02 新增 -WebDist;默认就是 frontend\dist)
+powershell -ExecutionPolicy Bypass -File android\build.ps1 -WebDist .tmp\apk-head\frontend\dist
 ```
+
+> **什么时候要用 `-WebDist`**:本仓库常有多会话并行,工作区里可能躺着**别的任务没提交的前端改动**,
+> 直接打 `frontend\dist` 会把别人的半成品烘进工人手机的 APK(`frontend\dist` 是构建产物,
+> 谁最后 build 一次就是谁的)。要出「只含已提交状态」的包时,建一个指向 HEAD 的临时工作树再打:
+> ```powershell
+> git worktree add --detach .tmp/apk-head HEAD
+> New-Item -ItemType Junction .tmp/apk-head\frontend\node_modules  frontend\node_modules
+> cd .tmp\apk-head\frontend; npm run build; cd ..\..
+> powershell -ExecutionPolicy Bypass -File android\build.ps1 -WebDist .tmp\apk-head\frontend\dist
+> ```
+> 打完删掉:`Remove-Item .tmp\apk-head\frontend\node_modules -Force` →
+> `git worktree remove .tmp\apk-head --force`。
 
 前置:Android SDK、JDK(脚本优先 `JAVA_HOME`;本机用 JDK 23 出包通过)、
 `android/libs/zxing-core-3.5.3.jar`(已随仓库提供,离线可构建)。
@@ -116,8 +132,8 @@ SDK 位置探测见 `android/sdk.ps1`:`ANDROID_HOME` → `ANDROID_SDK_ROOT` →
 `%LOCALAPPDATA%\Android\Sdk` → **各盘根目录的 `\SDK` / `\Android\Sdk` / `\android-sdk` 等**
 (本机 SDK 就在 `E:\SDK`,不必再手工设环境变量)。
 
-**手机安装 / 升级**:把 `android/dist/yinjia-mes-1.0.20.apk` 拷到手机点安装(需允许「安装未知应用」)。
-手机上已装旧版的**直接装这个就是升级**(同包名同签名、versionCode 21>20);装完可从「我的桌面 → 设置」里
+**手机安装 / 升级**:把 `android/dist/yinjia-mes-1.0.27.apk` 拷到手机点安装(需允许「安装未知应用」)。
+手机上已装旧版的**直接装这个就是升级**(同包名同签名、versionCode 28 > 27);装完可从「我的桌面 → 设置」里
 看到壳版本,或看 APK 文件名核对。
 
 > 出包前先 `cd frontend && npm run build`(脚本会自己把 `frontend/dist` 收进 `assets/www`,
@@ -613,3 +629,42 @@ SDK 位置探测见 `android/sdk.ps1`:`ANDROID_HOME` → `ANDROID_SDK_ROOT` →
 
 - **版本号仍只写 `build.ps1`**:manifest 未加 versionCode/versionName;`aapt2 dump badging` 复核
   `versionCode='27' versionName='1.0.26'` 与脚本一致 —— 否则就是 §0 记的「假发布」。
+
+---
+
+## 20. 2026-12-02:重打 **1.0.27**(手机端只留「手机扫码」+ `/m` 图标首页)
+
+> 用户口径:「重新打包apk」。
+
+- **本版前端改动**(commit `1492c1b4d`):手机端(APK / 手机浏览器)导航只剩「手机扫码」、
+  落地页 = `/m` 图标首页、抽屉第一屏平铺带图标;电脑端零改动。判定
+  `?mobile=1|0` > `localStorage.mes_mobile_mode` > 原生壳 > 手机 UA(不含 iPad)。
+  界面取证见 `tools/archive/_mobile-scan-home-20261202/`。
+- **为什么用 `-WebDist` 而不是直接打 `frontend/dist`**:出包当时工作区有**别的任务没提交的前端改动**
+  (`core/views/MergePickDocsDialog.vue`、`SelectVoucherDialog.vue` 等),而 `frontend/dist` 是构建产物
+  —— 谁最后 build 一次就是谁的。这版按「只含已提交状态」出:临时工作树指向 `HEAD`,
+  在那里 `npm run build`,再 `build.ps1 -WebDist .tmp/apk-head/frontend/dist`。
+- **出包**:`powershell -ExecutionPolicy Bypass -File android\build.ps1 -WebDist .tmp\apk-head\frontend\dist`;
+  `versionName=1.0.27`、`versionCode=28`(1.0.26 = 27 ⇒ 覆盖升级可用)。**原生壳代码一行未改**,
+  dex `class_defs_size` 仍为 **332**。
+
+| 项 | 结果 |
+|---|---|
+| 构建 | `aapt2 / javac / d8 / zip / zipalign / apksigner` 全绿;`assets/www` 收进 **209 个文件 / 9302 KB** |
+| 包信息 | `com.yinjia.mes.app`、`versionCode=28`、`versionName=1.0.27`、`minSdk 24`、`targetSdk 34`、label「银嘉MES」、launcher `MainActivity` |
+| 签名/对齐 | `apksigner verify` 通过(v2+v3;`CN=Yinjia MES Debug`,SHA-256 `b455080b…9cbc` = 与上一版**同一把钥匙** ⇒ 可覆盖升级);`zipalign -c 4` exit 0 |
+| 体积/指纹 | `dist/yinjia-mes-1.0.27.apk` **3.20 MB**(3,353,205 字节),SHA-256 `617C3D939A6AB379260AC8508211050E7EB888EB24BE81D89CE4D6A437E00693` |
+| 前端资源 | APK 内 `assets/www/` **209 个文件**,与**干净 HEAD 构建**的 dist 逐文件 SHA-256 全等(**209/209,0 失配**)、**0 个反斜杠条目**、`index.html` 逐字节一致(9850 字节) |
+| 本版改动在包内 | `verify-apk-feature.mjs` 11 条全 PASS:入口 `index-BTi5kABF.js`;`MobileHome-D-0jBRyl.js` 在包内且含「选一个面板开始扫码作业」;入口 chunk 含 `mes_mobile_mode` / `mobileScan` / 生产扫码登记 / 实验室记录手机登记 |
+| 原生能力 | dex 字符串池含 `scanMulti / takePhoto / hasCamera / __yjPhotoResult / __yjScanResultMulti` |
+| 明文/网络 | manifest 二进制树:`usesCleartextTraffic=true` + `networkSecurityConfig=@0x7f060000` 仍在(否则 WebView 打不开 http 后端) |
+| 权限 | INTERNET / ACCESS_NETWORK_STATE / CAMERA / VIBRATE(与上一版一致) |
+| 真机 | 本轮 `adb devices` 为空 ⇒ **仍未真机验证**;手机插上后跑 `powershell -ExecutionPolicy Bypass -File android\install.ps1`(按 `LastWriteTime` 取 `dist\` 下最新 APK,即 1.0.27) |
+| 自证脚本 | `tools/archive/_apk-1027-20261202/verify-apk-feature.mjs`(功能是否真在包里) + `tools/archive/_apk-1025-20261118/verify-apk.mjs <apk> <dist>`(条目/逐文件哈希/反斜杠/dex) |
+
+- **版本号仍只写 `build.ps1`**:manifest 未加 versionCode/versionName;`aapt2 dump badging` 复核
+  `versionCode='28' versionName='1.0.27'` 与脚本一致 —— 否则就是 §0 记的「假发布」。
+- **踩坑(第四次)**:用编辑工具改 `build.ps1` 的版本号时,文件开头的 UTF-8 BOM 又被抹掉,
+  `powershell -File` 当场报 `Unexpected token ')'`(第 44 行,中文注释按 GBK 读乱后括号错位)。
+  修法:`[System.IO.File]::WriteAllText($p, $txt, [System.Text.UTF8Encoding]::new($true))` 补回 BOM,
+  改完先跑一次脚本自证能解析。
