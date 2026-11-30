@@ -160,16 +160,16 @@ test('不合格分支:检验判了不合格但还没开处理单 → 处理单/�
   assert.deepEqual(chain.ng.map((n) => n.status), ['未生成'])
 })
 
-test('让步接收(特采=1)的批次:下方不再挂「退回单未生成」(业务上不会退料)', () => {
+test('不合格品处理单是内部流程单据:有它就显示节点,但不改变退回格(2026-12-02 客户口径)', () => {
   const chain = buildChain({
     需检验: 1, 检验单号: 'IJ-1', 检验状态: '已审核', 合格数量: 60, 不合格数量: 40, 检验结论: '部分不合格',
     不合格品处理单号: 'TCI-1', 不合格品处理状态: '已审核',
-    特采: true,
   })
   assert.equal(chain.showTc, true)
   assert.equal(chain.tc.state, 'done')
-  assert.equal(chain.showRet, false)
-  assert.deepEqual(chain.ng, [])
+  // 分流按数量:有不合格数量 ⇒ 退回格照常占版面(处理单在不在、什么状态都不影响)
+  assert.equal(chain.showRet, true)
+  assert.equal(chain.ng[0].panel, 'QC_RETURN')
 })
 
 test('全合格批次不显示不合格分支(不占版面)', () => {

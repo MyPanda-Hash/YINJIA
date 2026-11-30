@@ -295,8 +295,7 @@
                 <a class="qcf-link" :title="nodeTitleOf(row, 'tc')"
                    @click.stop="openDoc('QC_TC_IN', row['不合格品处理单号'])">{{ tt('不合格品处理') }} {{ row['不合格品处理单号'] }}</a>
               </div>
-              <!-- 不合格数量去向(2026-11-28):特采=1 ⇒ 让步接收进采购入库;否则走暂收退料 -->
-              <div v-if="Number(row['特采'] || 0) === 1" class="qcf-l-sub is-tc">{{ tt('特采→采购入库') }}</div>
+              <!-- 2026-12-02 客户口径:让步接收由客户直接把数量填进「合格数量」表达,系统不再有"特采"这回事 -->
             </template>
           </el-table-column>
           <el-table-column :label="tt('停留天数')" width="84" align="right">

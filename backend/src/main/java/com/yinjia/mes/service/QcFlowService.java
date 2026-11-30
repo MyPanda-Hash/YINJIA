@@ -441,19 +441,17 @@ public class QcFlowService {
                                 WHERE s.panel_code = N'QC_INSP_REC' AND s.doc_no = rec.记录单号) d6
                  WHERE ISNULL(d.asp_cancel,'N') <> 'Y'
                 """.formatted(recvStatus, inspStatus, recStatus, retStatus, ngStatus, pinStatus);
-        // 当前环节:送料未审 → 检验(来料检验单 + 检验数据记录**两单都审完**) → (不合格)退货
-        //   → 不合格品处理(让步则回填特采) → 入库或退货 → 完成。
+        // 当前环节:送料未审 → 检验(来料检验单 + 检验数据记录**两单都审完**) → 入库 / 退货 → 完成。
+        // 2026-12-02 客户口径:不合格品处理单是**纯内部流程单据**(不参与系统分流)⇒ 它**不再是一个环节**,
+        //   只在行上/看板上作为节点显示(状态可见);「待不合格品处理」汇总另算(见 summary()).
         // 异常(作废/中止)单独出标记,不参与环节判定(异常单也要看得见卡在哪一步)。
         String stage = """
                 CASE
                   WHEN c.送料状态 <> N'已审核' THEN N'送料'
                   WHEN c.需检验 = 1 AND (c.检验单号 IS NULL OR c.检验状态 <> N'已审核'
                        OR c.检验数据记录单号 IS NULL OR c.检验数据记录状态 <> N'已审核') THEN N'检验'
-                  WHEN c.不合格品处理单号 IS NOT NULL AND ISNULL(c.不合格品处理已驳回, 0) = 0
-                       AND c.不合格品处理状态 IN (N'草稿', N'审批中') THEN N'不合格品处理'
                   WHEN c.退货单号 IS NOT NULL AND c.退货状态 IN (N'草稿', N'审批中') THEN N'退货'
-                  WHEN c.入库单号 IS NULL AND c.退货单号 IS NULL
-                       AND c.检验结论 = N'不合格' THEN N'不合格品处理'
+                  WHEN c.入库单号 IS NULL AND c.退货单号 IS NULL AND c.检验结论 = N'不合格' THEN N'退货'
                   WHEN c.入库单号 IS NOT NULL AND c.入库状态 <> N'已审核' THEN N'入库'
                   WHEN c.入库单号 IS NULL AND c.退货单号 IS NOT NULL
                        AND c.退货状态 = N'已审核' THEN N'完成'
@@ -480,7 +478,12 @@ public class QcFlowService {
             else if (!bad) undone++;
             if ("检验".equals(stage)) waitInsp++;
             if ("退货".equals(stage)) waitRet++;
-            if ("不合格品处理".equals(stage)) waitNg++;
+            // 2026-12-02:不合格品处理单是纯内部流程单据 —— 它**不是环节**,但这个计数仍按"内部单还没走完"给,
+            //   让品质监控的「待不合格品处理」保持可用(不因为不参与分流就看不见)。
+            String ngNo = nz(str(r.get("不合格品处理单号")));
+            String ngSt = nz(str(r.get("不合格品处理状态")));
+            boolean ngRejected = num(r.get("不合格品处理已驳回")) != 0;
+            if (!ngNo.isEmpty() && !ngRejected && ("草稿".equals(ngSt) || "审批中".equals(ngSt))) waitNg++;
             if ("入库".equals(stage)) waitIn++;
             if (bad) abnormal++;
             if (num(r.get("需检验")) == 0) noInspect++;
