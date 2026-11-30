@@ -114,12 +114,17 @@ const orderDailyStampOnly = (mode, today) => (mode === 'incremental' ? '|D' + to
 /**
  * 金蝶「销售出库单」的业务类型 trans_type → MES「出库类别」字典值(普通销售 / 销售退货)。
  *
- * 实测口径:真实账套(2026-11-28)`sal_out_bound` 已审核单据的 `trans_type` **一律 '2'**,
+ * 实测口径:真实账套(2026-11-28)`sal_out_bound` 的 `trans_type` 多数为 '2',
  * 且 MES 转ERP 推送销售出库单时也是写死 `trans_type='2'`(KingdeePushService:345),
- * 故 '2' = 普通销售。字典只有两值,其它取值**留空**而不是猜一个 —— 猜错比空更难发现。
+ * 故 '2' = 普通销售。字典只有两值,其它取值**不猜**(空串)——猜错比空更难发现。
+ *
+ * ⚠ 2026-11-29 回灌实测:2025 年的历史出库单 `trans_type` 不是 '2'(有的为空),
+ *   这里若返回 null 会撞 `bd_sale_out.业务类型` NOT NULL ⇒ 整单 INSERT 失败
+ *   (首轮 5,644 张里失败 5,243 张)。⇒ 未知值必须写**空串**(与库内既有 417 行的空值同口径),
+ *   不能写 null。
  * (销售退货走另一张单据 `sal_in_bound` / MES `SALE_IN`,不在此列。)
  */
-const saleOutTypeOf = (v) => (String(v ?? '') === '2' ? '普通销售' : null);
+const saleOutTypeOf = (v) => (String(v ?? '') === '2' ? '普通销售' : '');
 
 // ---------- 类型注册表 ----------
 // 订单条目:{ code,label,listPath,detailPath,headTable,lineTable,fingerprintOf,mapHead,mapLines }
@@ -470,7 +475,9 @@ export const DOCS = [
         经手人: str(d.emp_name), 部门: str(d.dept_name),
         单据状态: d.bill_status === 'C' ? '已审核' : '草稿',
         审核人: str(d.auditor_name), 审核时间: str(d.audit_time),
-        出库类别: saleOutTypeOf(d.trans_type),
+        // 物理列名是「业务类型」(面板 label 是「出库类别」);这里必须用物理列名 ——
+        // keepKnownCols 只认物理列名,写 label 会被丢弃,然后自动映射的 null 就会撞 NOT NULL。
+        业务类型: saleOutTypeOf(d.trans_type),
         // 见上面 ②:金蝶侧已存在 ⇒ 标记已转ERP,挡住二次推送
         是否已转ERP: '是', ERP单号: str(d.bill_no),
       };
@@ -1315,9 +1322,16 @@ export async function runCore({ mode, configPath, dryRun = false, probe = false,
               log(`【${doc.label}】${known ? '更新' : '新增'} ${d.number || d.id} ${d.name || ''}`);
             }
           } else {
+            // 2026-11-29:显式映射优先于自动映射的**空值**(金蝶字段缺省时 autoExtra 写 null)。
+            //   SALE_OUT 的「业务类型」是 NOT NULL:历史单 trans_type 为空时,自动映射的 null
+            //   会覆盖 mapHead 给的空串 ⇒ 整单 INSERT 失败(首轮回灌 5,243 张)。
+            const explicitHead = doc.mapHead(d, ctx);
+            for (const [k, v] of Object.entries(autoExtra(doc.code, d))) {
+              if (v === null && Object.prototype.hasOwnProperty.call(explicitHead, k)) continue;
+              explicitHead[k] = v;
+            }
             const head = keepKnownCols({
-              ...doc.mapHead(d, ctx),
-              ...autoExtra(doc.code, d),
+              ...explicitHead,
               外部数据ID: str(d.id),
               __创建时间: str(d.create_time),
               __已关闭: d.bill_close_state === 'S' || d.bill_close_state === 'H',
