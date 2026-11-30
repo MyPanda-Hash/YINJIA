@@ -357,7 +357,12 @@ async function load(page) {
       result = await engine.queryFormDataList({ panelCode: props.config.source, condition, pageNo: pageNo.value, pageSize: pageSize.value })
     }
     rows.value = result.list || []
-    total.value = result.totalSize || 0
+    // 页数按「过滤前」的候选总张数算(2026-12-02):
+    // 采购流选单(/px/voucherFlow/sources)是「先按单据分页、再在 Java 侧剔掉未审核/已送完的单」,
+    // 它的 totalSize 只是**本页过滤后**的张数。拿它当 total ⇒ 一页 10 张里剔掉 2 张就只剩 8 < 10,
+    // 分页条直接判成"只有 1 页",后面几百页来源单再也翻不到(与「合单生单 · 选单」同一个坑)。
+    // 其他分支(queryFormDataList 直查)没有这个键,自动落回 totalSize,行为不变。
+    total.value = result.rawTotalSize || result.totalSize || 0
     selRows.value = []
     selectedDetailRows.value = []
     selectionByDocument.value = new Map()

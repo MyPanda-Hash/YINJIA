@@ -56,6 +56,15 @@ public class VoucherFlowService {
      * <p>keyword 直通 {@code queryFormDataList} 的 broad-OR 搜索:单据头各列 + 明细行各列都 LIKE
      * (见 QueryService.appendDocFilters),于是"敲物料名/供应商片段/单号片段"都能命中 ——
      * 与列表页右上角那个搜索框同一口径,不再只能按单号查。
+     *
+     * <p>【分页语义·2026-12-02 用户报障「这个不能界面翻页」】
+     * 返回体三个与翻页相关的键:
+     * <ul>
+     *   <li>{@code list}:本页**可加入**的单据(已审核 + 还有未送量/超送额度),条数可能少于 pageSize;</li>
+     *   <li>{@code totalSize}:本页可加入的张数(旧语义,保留给不翻页的调用方);</li>
+     *   <li>{@code rawTotalSize}:过滤**前**的候选总张数 —— 前端翻页只能按它算页数
+     *       (原因见方法内注释,用本页条数判"有没有下一页"会把列表锁在第一页)。</li>
+     * </ul>
      */
     @SuppressWarnings("unchecked")
     public Map<String, Object> sources(String sourcePanel, String targetPanel,
@@ -66,6 +75,14 @@ public class VoucherFlowService {
         Map<String, Object> cond = new LinkedHashMap<>(condition == null ? Map.of() : condition);
         cond.remove("单据状态");
         Map<String, Object> result = queryService.queryFormDataList(sourcePanel, keyword, cond, pageNo, pageSize);
+        // 过滤前的候选总张数(= queryFormDataList 的 totalSize:符合查询条件的单据数,含未审核/已送完)。
+        // 【为什么必须回给前端·2026-12-02】本方法是 **先分页、再在 Java 侧过滤**,所以
+        //   `list` 的条数 ≤ pageSize 且**不代表没有下一页**:一页 20 张里只要有 1 张未审核
+        //   或已送完,返回的就只有 19 张。前端原来用「本页条数 < pageSize」判下一页
+        //   ⇒ 第一页 15 张(实测截图)就再也不能往下翻,后面 2000+ 张已审核订单根本选不到。
+        //   翻页只能按**候选总张数**算页数,故单独给一个 rawTotalSize(与 totalSize 语义分开,
+        //   免得把"本页可加入张数"和"候选总张数"混成一个数)。
+        int rawTotal = result.get("totalSize") instanceof Number n ? n.intValue() : -1;
         double overRatio = batchService.overRatio();
         List<Map<String, Object>> out = new ArrayList<>();
         for (Object o : (List<Object>) result.getOrDefault("list", List.of())) {
@@ -120,6 +137,11 @@ public class VoucherFlowService {
         }
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("totalSize", out.size());
+        // 翻页用的总张数(见方法内 rawTotal 注释):服务端过滤不掉的那部分也必须算进页数,
+        // 否则「本页不满一页」会被前端当成"没有下一页"。缺值时退回本页条数(旧行为)。
+        resp.put("rawTotalSize", Math.max(rawTotal, out.size()));
+        resp.put("pageNo", pageNo);
+        resp.put("pageSize", pageSize);
         resp.put("list", out);
         return resp;
     }

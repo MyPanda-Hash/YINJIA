@@ -33,6 +33,17 @@
        · 「支持模糊搜索」⇒ 顶部关键字走服务端 broad-OR(单号 / 供应商 / 物料编码 / 物料名称都能命中),
          与列表页搜索框同一口径;锁定后仍可在这家的范围内继续模糊筛。
 
+     【2026-12-02 客户报障「这个不能界面翻页」】
+       现场截图:底部显示「本页 15 张单据 · 33 明细行」,「下一页」是灰的,永远停在第 1 页。
+       根因(两条,一条藏在另一条后面):
+         ① 服务端 /px/voucherFlow/sources 是**先按单据分页、再在 Java 侧过滤**(未审核 / 已送完的行
+            整张剔除),21 张候选里剔掉 2 张,前端只收到 19 张;原来用「本页条数 < 每页 20 张」判下一页
+            ⇒ 第一页不满就再也不能往下翻(正式账套 2445 张已审核订单,实际只能看到第一页的 15 张);
+         ② 翻页成真后才暴露:勾选存在「单号数组」里、每次 load 按"本页单号"回填 ⇒ 一翻页前面的勾选全没了;
+            而且 load 里还把供应商锁清掉,导致翻页后列表混进别家。
+       修法:页数按服务端回的 `rawTotalSize`(过滤前候选总张数)算,分页换成分页条(页码 + 跳页);
+       勾选改存**单据快照**(`pickedDocs`)、翻页/重查都不清;空页自动往后跳(见 `load` 的注释)。
+
      【数据来源为什么不是 queryFormDataList】
        选单要能看出"这张订单还剩多少可送",否则用户只能凭单号猜。/px/voucherFlow/sources 返的是
        已审核 + 行级剩余(剩余数量/可送上限)的同一份口径,与生单页面、后端校验完全同源。 -->
@@ -149,14 +160,27 @@
         </el-table-column>
       </el-table>
 
-      <!-- 分页(服务端按页取;/px/voucherFlow/sources 的 totalSize 是本页过滤后的条数,
-           所以这里只说「本页 N 条」,不编一个跨页的假总数) -->
+      <!-- 分页(服务端按页取)。
+           【2026-12-02 客户报障「这个不能界面翻页」】
+           服务端 /px/voucherFlow/sources 是「**先按单据分页、再在 Java 侧过滤**(未审核 / 已送完的行整张剔除)」,
+           所以本页只回 15~20 张,条数少于每页 20 张**不代表没有下一页**。原来用「本页条数少于每页条数」
+           判下一页 ⇒ 第一页 15 张就把「下一页」焊死,后面 2000+ 张已审核订单再也选不到。
+           现在页数一律按服务端回的 `rawTotalSize`(过滤前的候选总张数)算,并换成带页码/跳页的分页条
+           —— 一页不满时也能直接跳后面。 -->
       <div class="mpd-pager">
         <span class="mpd-sum">{{ tt('本页') }} <b>{{ rows.length }}</b> {{ tt('张单据') }} ·
           <b>{{ flatRows.length }}</b> {{ tt('明细行') }}</span>
-        <el-button size="small" :disabled="pageNo <= 1 || loading" @click="load(pageNo - 1)">{{ tt('上一页') }}</el-button>
-        <span class="mpd-page-no">{{ pageNo }}</span>
-        <el-button size="small" :disabled="rows.length < pageSize || loading" @click="load(pageNo + 1)">{{ tt('下一页') }}</el-button>
+        <el-pagination
+          v-model:current-page="pageNo"
+          size="small"
+          background
+          :page-size="pageSize"
+          :total="pagerTotal"
+          :pager-count="7"
+          layout="prev, pager, next, jumper"
+          :disabled="loading"
+          @current-change="onPageChange"
+        />
       </div>
     </div>
 
@@ -221,9 +245,22 @@ const tableRef = ref(null)
 const loading = ref(false)
 /** 服务端返回的候选单据(每张单一行,`detail.items` 是它还剩可送量的明细行) */
 const rows = ref([])
+/**
+ * 已勾选单据:**单号 → 单据快照**,不是只存单号(2026-12-02 随翻页修)。
+ *
+ * <p>翻页成真之后,勾选必须跟着人走:第 1 页勾两张、翻到第 3 页再勾一张,点「加入合单」要能一次带走
+ * 三张。原来只存单号且每次 load 都按"本页单号"回填 ⇒ 一翻页前面的勾选全被抹掉(以前翻不了页,
+ * 这个坑没暴露);而且 `confirm` 只按本页 `rows` 反查单据对象,跨页的那几张会直接丢失。
+ * 存快照还顺带解决"过滤条件变了、原来那张不在本页列表里"的情况。
+ */
+const pickedDocs = ref(new Map())
 /** 本次勾选的单据号(勾选是**按单据**的,明细行在合单页面才逐行挑) */
-const pickedNos = ref([])
+const pickedNos = computed(() => [...pickedDocs.value.keys()])
 const pageNo = ref(1)
+/** 过滤**前**的候选总张数(服务端 rawTotalSize):页数按它算,见模板里那段注释 */
+const rawTotal = ref(0)
+/** 分页条的总条数:至少覆盖到当前页,避免服务端少算 1 张时当前页被吞掉 */
+const pagerTotal = computed(() => Math.max(rawTotal.value, pageNo.value * pageSize))
 const keyword = ref('')
 /** 供应商片段(未锁定时可用):服务端按 `_fuzzy` 走 LIKE */
 const supplierKw = ref('')
@@ -367,47 +404,51 @@ const pageSome = computed(() => !pageAll.value && selectableDocs.value.some((d) 
  *     而是干脆不列出来(列表里只剩同一供应商);
  *   · 锁定后仍可继续勾(同一家的其他单),不会再触发查询(只在供应商变化时查一次);
  *   · 全部取消勾选 ⇒ 解除锁定、恢复全量候选(相当于自动点一次「清除」)。
+ *   · 勾选本身记在 `pickedDocs`(快照),**翻页不丢** —— 见该 ref 的注释。
  */
 function toggleDoc(doc, on) {
   if (!selectableRow(doc)) return
   const no = noOf(doc)
-  const cur = new Set(pickedNos.value)
-  if (on) cur.add(no)
-  else cur.delete(no)
-  pickedNos.value = [...cur]
+  const map = new Map(pickedDocs.value)
+  if (on) map.set(no, doc)
+  else map.delete(no)
+  pickedDocs.value = map
   if (props.supplier) return
-  if (!cur.size) {
+  if (!map.size) {
     if (chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
     return
   }
   const sup = supplierOf(doc)
-  if (sup && sup !== chosenSupplier.value) {
+  if (on && sup && sup !== chosenSupplier.value) {
     chosenSupplier.value = sup
-    // keepPicked:重新查询后把刚勾的那张保住(不 keep 会"勾了一下就没了")
-    load(1, { keepPicked: true })
+    load(1)
   }
 }
 
-/** 表头全选:只勾**本页可勾**的单据;未锁供应商时按第一张单的供应商收窄(合单只允许同一家) */
+/** 表头全选:只勾**本页可勾**的单据(别页的勾选不动);未锁供应商时按第一张单的供应商收窄(合单只允许同一家) */
 function toggleAllPage(on) {
+  const map = new Map(pickedDocs.value)
   if (!on) {
-    pickedNos.value = []
-    if (!props.supplier && chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
+    // 取消本页全选 = 只放开**本页**这些单据;跨页勾的其他单必须留着(否则翻一页回来全白勾)
+    for (const d of rows.value) map.delete(noOf(d))
+    pickedDocs.value = map
+    if (!props.supplier && !map.size && chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
     return
   }
   const list = selectableDocs.value
   if (!list.length) return
   const sup = lockSupplier.value || supplierOf(list[0])
-  pickedNos.value = list.filter((d) => !sup || supplierOf(d) === sup).map(noOf)
+  for (const d of list) if (!sup || supplierOf(d) === sup) map.set(noOf(d), d)
+  pickedDocs.value = map
   if (!props.supplier && sup && sup !== chosenSupplier.value) {
     chosenSupplier.value = sup
-    load(1, { keepPicked: true })
+    load(1)
   }
 }
 
 function clearLock() {
   chosenSupplier.value = ''
-  pickedNos.value = []
+  pickedDocs.value = new Map()
   load(1)
 }
 
@@ -423,43 +464,75 @@ function onRowClick(row, column, event) {
   toggleDoc(row.__doc, !isDocPicked(row.__no))
 }
 
-async function load(page = 1, opts = {}) {
-  const keepPicked = opts.keepPicked === true
-  const keepNos = keepPicked ? [...pickedNos.value] : []
-  pageNo.value = page || 1
+/** 分页条翻页(el-pagination 的 current-change 已经把页码写进 pageNo) */
+function onPageChange(page) { load(page) }
+
+/** 一次查询:拿第 page 页(原始页)的候选 */
+async function fetchPage(page) {
+  const condition = {}
+  if (lockSupplier.value) {
+    condition['供应商'] = lockSupplier.value
+  } else if (String(supplierKw.value || '').trim()) {
+    condition['供应商'] = String(supplierKw.value).trim()
+    // 参照字段默认等值匹配;手打片段要 LIKE ⇒ 显式声明该字段按模糊走(见 QueryService `_fuzzy`)
+    condition['_fuzzy'] = '供应商'
+  }
+  if (dateFrom.value) condition['开始日期'] = dateFrom.value
+  if (dateTo.value) condition['结束日期'] = dateTo.value
+  const res = await engine.purchaseFlowSources({
+    sourcePanel: props.sourcePanel,
+    targetPanel: props.targetPanel,
+    sourceKey: props.sourceKey,
+    // 关键字走服务端 broad-OR(单号/供应商/物料名都能命中),不再只按单号查
+    keyword: String(keyword.value || '').trim(),
+    condition,
+    pageNo: page,
+    pageSize,
+  })
+  const list = (res?.list || []).map((r) => ({ ...r, __no: noOf(r) }))
+  // 页数按**过滤前**的候选总张数算(服务端是"先分页再过滤",本页条数不能用来判有没有下一页)
+  const total = Number(res?.rawTotalSize) > 0 ? Number(res.rawTotalSize) : list.length
+  return { list, total }
+}
+
+/**
+ * 取某一页(UI 页号 = 服务端原始页号)。
+ *
+ * <p>【为什么要"空页自动跳过"·2026-12-02 实测】服务端先分页再过滤 ⇒ 某一页可能**一张都不剩**
+ * (锁定某家供应商后最常见:这一家最老的几张单早已送完、被整张剔除)。实测「深圳市旭泰橡胶制品」
+ * 第 1 页 2 张、第 2 页 0 张 —— 用户点了「下一页」看到一张空表会直接判定"坏了"。
+ * 处理:空页就往后跳(最多 MAX_SKIP 页);若已经到最后一页还是空,回退一页并把页数收窄到实际有内容的位置
+ * (相当于"没有更多了",而不是把一颗空页挂在最后)。
+ */
+const MAX_SKIP = 4
+async function load(page = 1) {
+  let p = Math.max(1, page || 1)
+  pageNo.value = p
   loading.value = true
   try {
-    const condition = {}
-    if (lockSupplier.value) {
-      condition['供应商'] = lockSupplier.value
-    } else if (String(supplierKw.value || '').trim()) {
-      condition['供应商'] = String(supplierKw.value).trim()
-      // 参照字段默认等值匹配;手打片段要 LIKE ⇒ 显式声明该字段按模糊走(见 QueryService `_fuzzy`)
-      condition['_fuzzy'] = '供应商'
+    for (let hop = 0; hop <= MAX_SKIP; hop++) {
+      const { list, total } = await fetchPage(p)
+      rows.value = list
+      rawTotal.value = total
+      const pageTotal = Math.max(1, Math.ceil(total / pageSize))
+      if (list.length) { pageNo.value = p; break }
+      if (p < pageTotal) { p += 1; continue }        // 本页空、后面还有页 ⇒ 往后跳
+      if (p > 1) {                                    // 最后一页也空 ⇒ 退回有内容的那一页,并收窄页数
+        p -= 1
+        const back = await fetchPage(p)
+        rows.value = back.list
+        rawTotal.value = Math.min(back.total, p * pageSize)
+        pageNo.value = p
+      }
+      break
     }
-    if (dateFrom.value) condition['开始日期'] = dateFrom.value
-    if (dateTo.value) condition['结束日期'] = dateTo.value
-    const res = await engine.purchaseFlowSources({
-      sourcePanel: props.sourcePanel,
-      targetPanel: props.targetPanel,
-      sourceKey: props.sourceKey,
-      // 关键字走服务端 broad-OR(单号/供应商/物料名都能命中),不再只按单号查
-      keyword: String(keyword.value || '').trim(),
-      condition,
-      pageNo: pageNo.value,
-      pageSize,
-    })
-    rows.value = (res?.list || []).map((r) => ({ ...r, __no: noOf(r) }))
-    // 重新查询 = 重新开始:上一轮勾选锁出来的供应商不能继续压着新的查询条件
-    // (否则「先点了 A 家 → 再按 B 家搜」会被旧锁顶掉,列表永远是 A 家);
-    // 但"锁定后为了只显示同一供应商"那一次重查要保住当前勾选,故 keepPicked 时不解除。
-    if (!props.supplier && !keepPicked) chosenSupplier.value = ''
-    const onPage = new Set(rows.value.map(noOf))
-    pickedNos.value = keepNos.filter((no) => onPage.has(no)
-      && selectableRow(rows.value.find((r) => noOf(r) === no)))
+    // ⚠ 这里**不再**清勾选、也不再清供应商锁:
+    //   · 清勾选 ⇒ 勾了第 1 页的两张、翻到第 2 页再勾一张,前两张就没了(翻页修好后才暴露);
+    //   · 清锁 ⇒ 一翻页供应商锁消失,列表突然混进别家,再勾就"跨供应商合单"被拦。
+    //   要"重新开始"就点「清除」(clearLock)或重新打开弹窗(onOpen)——那两处才是真·重来。
   } catch (e) {
     rows.value = []
-    pickedNos.value = []
+    rawTotal.value = 0
     ElMessage.error(engine.errMsg(e) || tt('候选单据加载失败'))
   } finally {
     loading.value = false
@@ -472,7 +545,8 @@ function onOpen() {
   dateFrom.value = ''
   dateTo.value = ''
   chosenSupplier.value = ''
-  pickedNos.value = []
+  pickedDocs.value = new Map()
+  rawTotal.value = 0
   pageNo.value = 1
   load(1)
 }
@@ -482,7 +556,8 @@ function close() { emit('update:modelValue', false) }
 function confirm() {
   // 已加入合单的单据**也允许再选**(用户口径「也可以重新添加……已有的明细只补没有的」):
   // 具体补哪些行由合单页面按 lineKey 去重,这里只做"至少勾了一张 / 同一供应商"两道闸。
-  const picks = pickedNos.value.map((no) => rows.value.find((r) => noOf(r) === no)).filter(Boolean)
+  // ⚠ 用 `pickedDocs` 的快照,不是按本页 `rows` 反查 —— 跨页勾的单据不在本页列表里,反查会直接丢掉。
+  const picks = [...pickedDocs.value.values()]
   if (!picks.length) { ElMessage.warning(tt('请先勾选要加入合单的采购订单')); return }
   // 合单只允许同一供应商(金蝶选单也是必须先按往来单位筛)。
   // 锁定生效时列表里已经全是这一家,这里只兜"父组件没锁 + 用户一次勾了多家"的那种。
@@ -507,7 +582,6 @@ function confirm() {
 .mpd-hint { font-size: 12px; color: #8b9893; }
 .mpd-pager { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #46586e; }
 .mpd-sum { margin-right: auto; }
-.mpd-page-no { min-width: 24px; text-align: center; font-weight: 600; }
 .mpd-picked { float: left; line-height: 32px; font-size: 12.5px; color: #46586e; }
 /* 剩余 0 但还能超送:标黄,别让人以为是"这行没得送了" */
 .mpd-over { color: #b88230; font-weight: 600; }

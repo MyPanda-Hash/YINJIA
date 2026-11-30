@@ -30,6 +30,7 @@ import { readFileSync } from 'node:fs'
 const panelx = readFileSync(new URL('./PanelxList.vue', import.meta.url), 'utf8')
 const glDialog = readFileSync(new URL('./GenerateLinesDialog.vue', import.meta.url), 'utf8')
 const pickDialog = readFileSync(new URL('./MergePickDocsDialog.vue', import.meta.url), 'utf8')
+const selectVoucher = readFileSync(new URL('./SelectVoucherDialog.vue', import.meta.url), 'utf8')
 const engine = readFileSync(new URL('../../business/engine.js', import.meta.url), 'utf8')
 const pushHandler = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/panel/PushGenerateHandler.java', import.meta.url), 'utf8')
 const pxController = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/controller/PxController.java', import.meta.url), 'utf8')
@@ -71,11 +72,13 @@ test('② 选单窗:金蝶口径 —— 已审核+有未送量、勾一张就只
   assert.match(pickDialog, /condition\['供应商'\] = lockSupplier\.value/, '锁了供应商就把条件带上(服务端过滤)')
   assert.match(pickDialog, /const lockSupplier = computed\(\(\) => String\(props\.supplier \|\| chosenSupplier\.value \|\| ''\)\.trim\(\)\)/,
     '供应商锁:父组件给了用父组件的(合单页已有单据),否则由本次第一张勾选锁定')
-  // 「勾选后一个后只出现同一供应商」——锁上就**重查**(不是把别家涂灰),并且保住刚勾的那张
-  assert.match(pickDialog, /if \(sup && sup !== chosenSupplier\.value\) \{[\s\S]{0,200}?load\(1, \{ keepPicked: true \}\)/,
-    '勾第一张就把列表收窄到这家供应商(keepPicked 保住这一勾)')
-  assert.match(pickDialog, /const keepNos = keepPicked \? \[\.\.\.pickedNos\.value\] : \[\]/,
-    '重查后要按单号回填勾选,否则"勾了一下就没了"')
+  // 「勾选后一个后只出现同一供应商」——锁上就**重查**(不是把别家涂灰),并且刚勾的那张不能丢
+  assert.match(pickDialog, /if \(on && sup && sup !== chosenSupplier\.value\) \{[\s\S]{0,120}?load\(1\)/,
+    '勾第一张就把列表收窄到这家供应商')
+  assert.match(pickDialog, /const pickedDocs = ref\(new Map\(\)\)/,
+    '勾选要按单据快照存(单号→单据),否则翻页/重查后"勾了一下就没了"')
+  assert.match(pickDialog, /const picks = \[\.\.\.pickedDocs\.value\.values\(\)\]/,
+    '确定时用快照,不能按本页列表反查(跨页勾的单据不在本页里)')
   // 「支持模糊搜索」——关键字走服务端 broad-OR(单号/供应商/物料名),不再只按单号查
   assert.match(pickDialog, /keyword: String\(keyword\.value \|\| ''\)\.trim\(\)/, '关键字要透传给 /px/voucherFlow/sources')
   assert.match(pickDialog, /tt\('关键字：单号\/供应商\/物料'\)/, '关键字输入框要说明搜什么,且走 tt()')
@@ -87,13 +90,12 @@ test('② 选单窗:金蝶口径 —— 已审核+有未送量、勾一张就只
   assert.match(pickDialog, /function selectableRow\(row\)/, '选择列的可用判据要**只**看供应商锁')
   assert.ok(!/if \(addedOf\(row\)\) return false/.test(pickDialog),
     '已在合单里的单也要能再选(用户口径「也可以重新添加」)—— 去重由合单页面按 lineKey 做')
-  // 状态列(2026-11-28):可加入 / 部分已添加 / 已添加,由 docState 一处派生、模板统一过 tt()
-  assert.match(pickDialog, /function docState\(doc\)/, '状态要集中在一处算,别在模板里散着判')
-  for (const s of ["'可加入'", "'部分已添加'", "'已添加'"]) {
-    assert.match(pickDialog, new RegExp(`text: ${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+  // 状态列(2026-11-28 起**按明细行**判:已完成 / 已添加 / 可加入,模板统一过 tt())
+  assert.match(pickDialog, /function isLineAdded\(row\)/, '已加入的行要能单独判出来')
+  for (const s of ["'已完成'", "'已添加'", "'可加入'"]) {
+    assert.match(pickDialog, new RegExp(`tt\\(${s}\\)`),
       `状态要含 ${s}(客户 2026-11-28 追问「可加入表达什么,还有别的状态吗」)`)
   }
-  assert.match(pickDialog, /tt\(docState\(row\.__doc\)\.text\)/, '状态文案要走 tt(),不能裸写中文')
   assert.match(glDialog, /@confirm="onDocsPicked"/, '合单页面里要能接着选单(用户口径「也可以重新添加」)')
   // 勾了多家供应商当场拦(金蝶选单:必须先按往来单位筛)
   assert.match(pickDialog, /合单生单只能选同一供应商的采购订单，当前勾了/, '混了多家供应商要有一句明确的话')
@@ -121,7 +123,42 @@ test('②-金蝶式明细:一张单据拆成多行物料,单据级列合并单�
   // 勾选仍按单据(合单页面才是逐行挑),并有本页全选
   assert.match(pickDialog, /function toggleDoc\(doc, on\)/, '勾选按单据开着走')
   assert.match(pickDialog, /function toggleAllPage\(on\)/, '表头那颗 = 本页全选')
-  assert.match(pickDialog, /const pickedNos = ref\(\[\]\)/, '选中态就是单据号清单')
+  assert.match(pickDialog, /const pickedDocs = ref\(new Map\(\)\)/, '选中态是「单号 → 单据快照」')
+})
+
+test('⑦ 选单窗能翻页:页数按服务端**过滤前**的候选总张数算(2026-12-02 客户报障「这个不能界面翻页」)', () => {
+  // 现场:第一页只回 15 张(20 张里 5 张未审核/已送完被剔),原来用「本页条数 < 每页条数」判下一页
+  //   ⇒ 「下一页」永远是灰的,后面 2000+ 张已审核订单根本选不到。
+  assert.match(pickDialog, /<el-pagination/, '分页要换成分页条(页码 + 跳页),只留两颗按钮翻 100+ 页等于没修')
+  assert.match(pickDialog, /:total="pagerTotal"/, '分页条的 total 走 pagerTotal')
+  assert.match(pickDialog, /const pagerTotal = computed\(\(\) => Math\.max\(rawTotal\.value, pageNo\.value \* pageSize\)\)/,
+    '页数按过滤前的候选总张数算,并至少覆盖当前页')
+  assert.match(pickDialog, /rawTotal\.value = total/, 'rawTotalSize 从服务端拿(缺值才退回本页条数)')
+  assert.match(pickDialog, /const total = Number\(res\?\.rawTotalSize\) > 0 \? Number\(res\.rawTotalSize\) : list\.length/,
+    '候选总张数取服务端 rawTotalSize')
+  // 空页不能停在那儿:服务端先分页再过滤,锁供应商后「这一家最老的几张单已送完」会让某页整页被剔空
+  assert.match(pickDialog, /const MAX_SKIP = 4/, '空页自动往后跳要有上限')
+  assert.match(pickDialog, /if \(p < pageTotal\) \{ p \+= 1; continue \}/, '本页空且后面还有页 ⇒ 往后跳')
+  assert.match(pickDialog, /rawTotal\.value = Math\.min\(back\.total, p \* pageSize\)/,
+    '最后一页也空 ⇒ 回退一页并把页数收窄(不要挂一张空页在最后)')
+  assert.ok(!/rows\.length < pageSize/.test(pickDialog),
+    '禁止再用「本页条数 < 每页条数」判下一页 —— 服务端是先分页、再在 Java 侧过滤')
+  assert.match(pickDialog, /function onPageChange\(page\) \{ load\(page\) \}/, '分页条翻页走 load(page)')
+  assert.match(pickDialog, /@current-change="onPageChange"/, '分页条要接 current-change')
+  // 服务端:过滤前的总张数必须单独回一个键(别把"本页可加入张数"和"候选总张数"混成一个数)
+  assert.match(voucherFlow, /int rawTotal = result\.get\("totalSize"\) instanceof Number n \? n\.intValue\(\) : -1;/,
+    '服务端要取 queryFormDataList 的 totalSize 作为候选总张数')
+  assert.match(voucherFlow, /resp\.put\("rawTotalSize", Math\.max\(rawTotal, out\.size\(\)\)\)/,
+    '响应要带 rawTotalSize(翻页专用)')
+  // 同一个坑:另一处采购流选单弹窗(SelectVoucherDialog)也用这个接口算页数
+  assert.match(selectVoucher, /total\.value = result\.rawTotalSize \|\| result\.totalSize \|\| 0/,
+    'SelectVoucherDialog 的页数也要按 rawTotalSize 算,否则同样翻不到第二页')
+  // 翻页成真 ⇒ 勾选与供应商锁必须跨页活着(否则勾第 1 页、翻第 2 页就全丢了)
+  assert.match(pickDialog, /function toggleAllPage\(on\) \{[\s\S]{0,400}?for \(const d of rows\.value\) map\.delete\(noOf\(d\)\)/,
+    '「取消本页全选」只能放开本页的单据,别页的勾选要留着')
+  assert.ok(!/pickedNos\.value = \[\]/.test(pickDialog), '勾选不能再整批清空(翻页/重查都不清)')
+  assert.match(pickDialog, /if \(!props\.supplier && !map\.size && chosenSupplier\.value\)/,
+    '供应商锁只在"一张都不剩"时解除,不能一翻页就消失')
 })
 
 test('③ 后端:合单也校验同一供应商,且**先**校验供应商再校验数量', () => {
