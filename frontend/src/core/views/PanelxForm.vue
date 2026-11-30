@@ -1489,14 +1489,14 @@ async function onButton(action) {
       if (res.gotoPanel === 'WORK_ORDER_LIST') {
         // 单轨(2026-09-26):生产工单落 plang,前往生产工单列表页(独立路由,非 panelx 面板)
         ElMessage.success(`已生成生产工单：${(res['编号清单'] || [res['编号']]).join('、')}`)
-        tabsStore.close(route.path)
+        tabsStore.close(ownPath.value)
         router.push('/prod/plan/workOrderList')
         tabsStore.open({ path: '/prod/plan/workOrderList', title: '生产工单' })
         return
       }
       ElMessage.success(`已生成${res.gotoPanel}：${res['编号']}，请在列表页继续填写`)
       const targetPath = `/panelx/list/${res.gotoPanel}`
-      tabsStore.close(route.path) // 关闭当前源表单页签（页签被目标面板替换）
+      tabsStore.close(ownPath.value) // 关闭当前源表单页签（页签被目标面板替换）
       router.push(targetPath)
       tabsStore.open({ path: targetPath, title: res.gotoPanel })
       return

@@ -3572,7 +3572,7 @@ async function doOqcGenerate() {
       ElMessage.success(tt('已生成出厂检验报告：{no}').replace('{no}', nos[0]))
     }
     const targetPath = '/panelx/list/QC_OQC_REPORT'
-    tabs.close(route.path)                                  // 源面板页签被目标面板替换(同 gotoPanel 分支)
+    tabs.close(ownPath.value)                                  // 源面板页签被目标面板替换(同 gotoPanel 分支)
     router.push({ path: targetPath, query: { docNo: nos[0] } })
     tabs.open({ path: targetPath, title: tt('出厂检验报告') })
   } catch (e) {
@@ -4235,6 +4235,23 @@ const rqdAutoOpened = ref(false)
  *  也不能在 setup 里快照路由参数:首次创建时参数还没就绪,快照会拿到空串 ⇒ 弹窗永远不渲染
  *  (实测首次进入 0 个弹窗)。⇒ 只能靠 onActivated/onDeactivated 维护的**实例私有**标志。 */
 const instanceActive = ref(false)
+
+/**
+ * 本实例承载的路径(**挂载时快照**)——凡是要"改我这条页签 / 关我这条页签"的地方都必须用它。
+ *
+ * 为什么不能直接用 `route.path`(2026-11-30 用户报障):
+ *   「打开单据多了以后,会出现名字乱跳的情况,一直在入库和暂收单之间跳动」
+ *   `useRoute()` 返回的是**全局当前路由**,而 keep-alive 里同时活着好几个 PanelxList 实例。
+ *   以前 `loadCrg()` 是「按全局路由找页签」+ 本实例的 `panelName`
+ *   去改标题 ⇒ 后台实例一次 load 就把它**打开着的那张单**改成自己的名字(入库↔暂收单互相盖),
+ *   页签栏看起来就是名字在跳。同理「按全局路由关页签」会关掉别人的页签。
+ *   ⇒ 快照口径与 PanelxForm 的 ownPath 一致(那边 2026-11-11 就为此改过)。
+ */
+const ownPath = ref(String(route.path || ''))
+/** 本实例是不是**前台页签**(= 当前路由就是本实例承载的页面)。只在前台时才允许动页签/浏览器标题 */
+function isFrontPage() {
+  return !ownPath.value || route.path === ownPath.value
+}
 /** 面板还活着(=本实例是前台页签)。查询弹窗用 v-if 绑它,配合"不 append 到 body":
  *  失活实例的弹窗 DOM 留在自己的子树里,随 keep-alive 一起被移走 ⇒ 不会压在别的页面上。 */
 const panelAlive = computed(() => instanceActive.value)
@@ -6537,7 +6554,7 @@ function onBatchGenerated({ panel, no, batchNo, silent }) {
       : `${tt('已生成')} ${targetPanel} ${no}，请在列表页继续填写`)
   }
   const targetPath = `/panelx/list/${targetPanel}`
-  tabs.close(route.path)
+  tabs.close(ownPath.value)
   router.push(targetPath)
   tabs.open({ path: targetPath, title: targetPanel })
 }
@@ -11291,7 +11308,7 @@ async function openPickedProcInsp(res) {
     return
   }
   const targetPath = `/panelx/list/${target}`
-  tabs.close(route.path)
+  tabs.close(ownPath.value)
   tabs.open({ path: targetPath, title: target })
   // 跨面板同样要**打开那张单**(不是只落到列表):目标页用 ?docNo= 定位(applyDocNoQuery 既有机制)
   router.push({ path: targetPath, query: { docNo: no } })
@@ -11343,7 +11360,7 @@ async function openNgDisposition() {
     //   提示窗问「是否前往」,确认后直接关本页签 → 开目标页签 → ?docNo= 定位那张不合格单。
     await guardPageAction(async () => {
       const targetPath = `/panelx/list/${target}`
-      tabs.close(route.path)
+      tabs.close(ownPath.value)
       tabs.open({ path: targetPath, title: target })
       router.push({ path: targetPath, query: { docNo: targetNo } })
     })
@@ -12616,10 +12633,14 @@ async function loadCrg() {
   const tp = cfg?.metadata?.panelPageDto?.tablePages?.[0]
   panelName.value = cfg?.metadata?.panelName || panelCode.value
   // 页面标题 = 真实面板名（路由 meta.title 是通用占位，配置加载后覆盖）
-  document.title = panelName.value + ' · YINJIA-MES'
-  // 页签标题同步（生单直接跳转/页签替换后显示真实面板名）
-  const curTab = tabs.tabs.find((x) => x.path === route.path)
-  if (curTab) curTab.title = panelName.value
+  // ⚠ 只在前台时改:后台实例改 document.title 会把浏览器标签页也带去别的面板名(2026-11-30)
+  if (isFrontPage()) document.title = panelName.value + ' · YINJIA-MES'
+  // 页签标题同步（生单直接跳转/页签替换后显示真实面板名）——**只改本实例那条页签**:
+  //   按 route.path 找会把"当前打开的那张单"改成自己的名字(页签名在 入库/暂收单 之间跳)
+  if (isFrontPage()) {
+    const curTab = tabs.tabs.find((x) => x.path === ownPath.value)
+    if (curTab) curTab.title = panelName.value
+  }
   queryFields.value = tp?.queryFields || []
   // 参照字段动态模式检查(≤20 弹窗,>20 下拉):并行判定全部参照字段
   const allRefFields = [...(queryFields.value || []), ...(headerFields.value || [])].filter(isReferenceField)
@@ -13111,9 +13132,11 @@ function hasUnsavedChanges() {
   } catch { return false }
 }
 
-/** 取消离开时页签可能已被 TabsBar 关闭，补回当前页签 */
+/** 取消离开时页签可能已被 TabsBar 关闭，补回当前页签。
+ *  ⚠ 用本实例快照 ownPath,不能用 route.fullPath:keep-alive 下路由可能已经飘到别的面板,
+ *  那样会把**别人的页签**改名成自己的名字(2026-11-30 页签名乱跳)。 */
 function restoreCurrentTab() {
-  try { tabs.open({ path: route.fullPath, title: panelName.value }) } catch { /* 页签兜底失败不阻断 */ }
+  try { tabs.open({ path: ownPath.value, title: panelName.value }) } catch { /* 页签兜底失败不阻断 */ }
 }
 
 // ---- 离开守卫：同步拦截 → 守卫外弹窗 → 选择后放行 ----
@@ -13130,7 +13153,8 @@ onBeforeRouteLeave((to) => {
   //   本面板页签仍在页签栏里 + 目标是**别的路径** ⇒ 只是切页签,实例留在 keep-alive 里、内容原样保留,
   //   不该弹三态框(尤其"不保存"会把新建草稿整单撤回 —— 切个页签就丢数据就是这么发生的)。
   //   页签被 × 掉(tabs 里已经没有了)或同路径换单据(?code=)仍走下面的守卫弹窗。
-  if (to && to.path !== route.path && tabs.tabs.some((t) => t.path === route.path)) {
+  //   ⚠ 这里同样用本实例快照 ownPath,不读全局 route(keep-alive 下两者可能已经不是一回事)
+  if (to && to.path !== ownPath.value && tabs.tabs.some((t) => t.path === ownPath.value)) {
     pendingLeave.value = null
     return true
   }
@@ -14231,7 +14255,7 @@ async function onButton(action) {
     if (action === '提交审批' && String(panelCode.value) === 'RD_PROD_INFO') {
       const prod = String(current.value?.['产品编号'] || '').trim()
       ElMessage.success(tt('已提交审批，正在打开产品文件列表的流程全览'))
-      tabs.close(route.path)
+      tabs.close(ownPath.value)
       const target = { path: '/panelx/list/RD_PROD_DOCLIST', query: prod ? { product: prod, flow: '1' } : { flow: '1' } }
       router.push(target)
       tabs.open({ path: target.path, title: tt('产品文件列表') })
@@ -14250,7 +14274,7 @@ async function onButton(action) {
       }
       const targetPanel = made[0]['面板']
       const targetPath = `/panelx/list/${targetPanel}`
-      tabs.close(route.path)
+      tabs.close(ownPath.value)
       router.push(targetPath)
       tabs.open({ path: targetPath, title: targetPanel })
       return
@@ -14259,7 +14283,7 @@ async function onButton(action) {
       if (res.gotoPanel === 'WORK_ORDER_LIST') {
         // 单轨(2026-09-26):生产工单落 plang,前往生产工单列表页(独立路由,非 panelx 面板)
         ElMessage.success(`已生成生产工单：${(res['编号清单'] || [res['编号']]).join('、')}`)
-        tabs.close(route.path)
+        tabs.close(ownPath.value)
         router.push('/prod/plan/workOrderList')
         tabs.open({ path: '/prod/plan/workOrderList', title: '生产工单' })
         return
@@ -14267,7 +14291,7 @@ async function onButton(action) {
       // 推式生单：直接跳转到目标面板列表页（不新开标签页），新生成的单据按创建时间倒序显示在第一张（草稿内联可编辑）
       ElMessage.success(`已生成${res.gotoPanel}：${res['编号']}，请在列表页继续填写`)
       const targetPath = `/panelx/list/${res.gotoPanel}`
-      tabs.close(route.path) // 关闭当前源面板页签（页签被目标面板替换）
+      tabs.close(ownPath.value) // 关闭当前源面板页签（页签被目标面板替换）
       router.push(targetPath)
       tabs.open({ path: targetPath, title: res.gotoPanel })
       return
@@ -14290,7 +14314,7 @@ async function onButton(action) {
     if (action === '提交审批' && panelCode.value === 'RD_APPROVAL') {
       const flowNo = actionDocumentNo || ''
       const targetPath = '/rd/projectFlow'
-      tabs.close(route.path)
+      tabs.close(ownPath.value)
       router.push({ path: targetPath, query: flowNo ? { docNo: flowNo } : {} })
       tabs.open({ path: targetPath, title: tt('项目流程管控') })
       return
