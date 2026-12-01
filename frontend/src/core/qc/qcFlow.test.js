@@ -122,8 +122,9 @@ test('缺字段的行不炸(接口降级/老数据):主链仍是 todo,分支不�
   assert.deepEqual(buildChain(null).main.map((s) => s.state), ['todo', 'skip', 'todo'])
 })
 
-/* ── ②b 不合格分支(2026-11-28 改口径:检验数据记录判不合格 → 不合格品处理单(来料) → 特采分流) ── */
-test('不合格分支:有不合格品处理单/退回单时显示,节点各自带状态与面板码', () => {
+/* ── ②b 不合格分支(2026-11-28 改口径:检验数据记录判不合格 → 不合格品处理单(来料) → 特采分流;
+       2026-12-01 版式修订:不合格品处理单升到「检验」那一格的并列位,下方只剩退回单) ── */
+test('不合格分支:处理单升到中间并列格(showTc),下方泳道只剩退回单', () => {
   const chain = buildChain({
     需检验: 1,
     送料暂收单号: 'SL-2026-10-0085', 送料状态: '已审核',
@@ -132,22 +133,43 @@ test('不合格分支:有不合格品处理单/退回单时显示,节点各自�
     退货单号: 'TH-2026-10-0007', 退货状态: '已审核', 退货日期: '2026-10-21',
   })
   assert.equal(chain.showNg, true)
-  // 2026-11-28:分支顺序 = 业务发生顺序(不合格品处理单先出,不特采才有退回单)
-  assert.deepEqual(chain.ng.map((n) => n.panel), ['QC_TC_IN', 'QC_RETURN'])
-  assert.deepEqual(chain.ng.map((n) => n.state), ['warn', 'done'])
-  assert.equal(chain.ng[0].no, 'TCI-2026-11-0003')
-  assert.equal(chain.ng[0].name, '不合格品处理单(来料)')
-  assert.equal(chain.ng[0].status, '审批中')
+  // 2026-12-01:不合格品处理单 = 检验环节的第三个并列节点(不再挂下方泳道)
+  assert.equal(chain.showTc, true)
+  assert.equal(chain.tc.panel, 'QC_TC_IN')
+  assert.equal(chain.tc.no, 'TCI-2026-11-0003')
+  assert.equal(chain.tc.name, '不合格品处理单(来料)')
+  assert.equal(chain.tc.status, '审批中')
+  assert.equal(chain.tc.state, 'warn')
+  // 下方泳道只剩退回单
+  assert.equal(chain.showRet, true)
+  assert.deepEqual(chain.ng.map((n) => n.panel), ['QC_RETURN'])
+  assert.deepEqual(chain.ng.map((n) => n.state), ['done'])
+  assert.equal(chain.ng[0].no, 'TH-2026-10-0007')
 })
 
-test('不合格分支:检验判了不合格但还没开不合格品处理单 → 两格都显示「未生成」待办', () => {
+test('不合格分支:检验判了不合格但还没开处理单 → 处理单/退回单都显示「未生成」待办', () => {
   const chain = buildChain({
     需检验: 1, 送料暂收单号: 'SL-1', 送料状态: '已审核',
     检验单号: 'IJ-1', 检验状态: '已审核', 检验结论: '不合格',
   })
   assert.equal(chain.showNg, true)
-  assert.deepEqual(chain.ng.map((n) => n.state), ['todo', 'todo'])
-  assert.deepEqual(chain.ng.map((n) => n.status), ['未生成', '未生成'])
+  assert.equal(chain.showTc, true)
+  assert.equal(chain.tc.status, '未生成')
+  assert.equal(chain.tc.state, 'todo')
+  assert.deepEqual(chain.ng.map((n) => n.state), ['todo'])
+  assert.deepEqual(chain.ng.map((n) => n.status), ['未生成'])
+})
+
+test('不合格品处理单是内部流程单据:有它就显示节点,但不改变退回格(2026-12-02 客户口径)', () => {
+  const chain = buildChain({
+    需检验: 1, 检验单号: 'IJ-1', 检验状态: '已审核', 合格数量: 60, 不合格数量: 40, 检验结论: '部分不合格',
+    不合格品处理单号: 'TCI-1', 不合格品处理状态: '已审核',
+  })
+  assert.equal(chain.showTc, true)
+  assert.equal(chain.tc.state, 'done')
+  // 分流按数量:有不合格数量 ⇒ 退回格照常占版面(处理单在不在、什么状态都不影响)
+  assert.equal(chain.showRet, true)
+  assert.equal(chain.ng[0].panel, 'QC_RETURN')
 })
 
 test('全合格批次不显示不合格分支(不占版面)', () => {
@@ -156,6 +178,8 @@ test('全合格批次不显示不合格分支(不占版面)', () => {
     检验单号: 'IJ-1', 检验状态: '已审核', 合格数量: 100, 不合格数量: 0, 检验结论: '合格',
   })
   assert.equal(chain.showNg, false)
+  assert.equal(chain.showTc, false)
+  assert.equal(chain.showRet, false)
 })
 
 test('部分不合格:分支照样显示(要人去看那部分不良怎么处置)', () => {
@@ -164,6 +188,7 @@ test('部分不合格:分支照样显示(要人去看那部分不良怎么处置
     合格数量: 60, 不合格数量: 40, 检验结论: '部分不合格',
   })
   assert.equal(chain.showNg, true)
+  assert.equal(chain.showTc, true)
 })
 
 test('makeNode 的 skip 只在没有单号时生效(有单就按真实状态显示)', () => {

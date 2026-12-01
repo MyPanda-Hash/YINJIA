@@ -110,7 +110,8 @@ export function makeNode(key, no, status, date, opt = {}) {
  * + 不合格分支(不合格品处理 → 让步接收入库 / 退回供应商)。
  *
  * @param {object} row 后端 /px/qcFlow/list 的一行
- * @returns {{main: Array, rec: object, ng: Array, showNg: boolean, needInsp: boolean}}
+ * @returns {{main: Array, rec: object, tc: object, ret: object, ng: Array,
+ *            showNg: boolean, showTc: boolean, showRet: boolean, needInsp: boolean}}
  */
 export function buildChain(row) {
   const needInsp = Number(row?.['需检验'] ?? 0) === 1
@@ -128,17 +129,32 @@ export function buildChain(row) {
     insp,
     makeNode('in', row?.['入库单号'], row?.['入库状态'], row?.['入库日期']),
   ]
-  // 分支顺序 = 业务发生顺序:不合格品处理单(来料)先出(它决定让步接收与否),
-  // 暂收退回单只在「不特采」时才生成 —— 与后端 inspRouteDefects 的分流口径一致。
-  const ng = [
-    makeNode('tc', row?.['不合格品处理单号'], row?.['不合格品处理状态'], row?.['不合格品处理日期']),
-    makeNode('ret', row?.['退货单号'], row?.['退货状态'], row?.['退货日期']),
-  ]
+  // 不合格分支(2026-12-02 客户口径):
+  //   · 不合格品处理单(来料)是**纯内部流程单据**(不参与系统分流)⇒ 只作为节点显示、状态可见;
+  //   · 真正的分流按**数量**:合格数量 → 采购入库(inspAutoPurchaseIn),不合格数量 → 暂收退回单(inspAutoReturn)。
+  //     客户要做让步接收,就把数量填进「合格数量」,不存在"特采"这个概念(字段 2026-12-02 已下线)。
+  //
+  // ⚠ 版式(2026-12-01 用户口径「不合格处理单应该也在上面那两个并排那里,有不合格才有」):
+  //   处理单升到中间那一格,与「来料检验单 ∥ 检验数据记录」并排;下方泳道只剩「暂收退回单」。
+  const tc = makeNode('tc', row?.['不合格品处理单号'], row?.['不合格品处理状态'], row?.['不合格品处理日期'])
+  const ret = makeNode('ret', row?.['退货单号'], row?.['退货状态'], row?.['退货日期'])
   // 分支链什么时候出现:有不合格品处理单/退回单,或检验判了不合格(含部分不合格)。
   // 全合格 / 免检 / 还没检的批次不显示,免得每行都挂着两条"未生成"。
-  const hasNgDoc = !!(String(row?.['不合格品处理单号'] ?? '').trim() || String(row?.['退货单号'] ?? '').trim())
+  const hasNgDoc = !!(tc.no || ret.no)
   const showNg = hasNgDoc || verdict === '不合格' || verdict === '部分不合格'
-  return { main, rec, ng, showNg, needInsp }
+  // 有不合格数量、或已经有退回单 ⇒ 下方退回格要占版面(没有单据时显示「未生成」待办)
+  const showRet = !!ret.no || showNg
+  return {
+    main,
+    rec,
+    tc,
+    ret,
+    ng: showRet ? [ret] : [],
+    showNg,
+    showTc: showNg,
+    showRet,
+    needInsp,
+  }
 }
 
 /**

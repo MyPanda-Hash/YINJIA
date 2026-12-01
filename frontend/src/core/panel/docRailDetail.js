@@ -16,12 +16,24 @@
  */
 
 /**
+ * 明细派生列的**单格最大宽度**(2026-12-02 第二轮)。
+ *
+ * 为什么要夹:一张来料检验单挂两个物料时,这一格是「A / B」并排 ——
+ * 实测正式库最长 `鑫恒(80-250) / 鑫恒酸洗(80-250)`(25 字)⇒ 物料名称列 196px、物料编码列 145px,
+ * 左栏 7 列合计 746px > 1155 窗口下 62% 上限(716)⇒ 又出现顶部那张"要滚到底部才能看"的横向滚动条。
+ * 夹到 150 后 7 列上限 ≈ 89+64+150+150+89+111+52 = 705 ≤ 716 ⇒ 不管几物料都不会再撑出横滑;
+ * 被夹掉的文字**鼠标悬停(title)仍能看到全量**,要看整列还有「⤢ 展开」大窗。
+ */
+export const RAIL_DETAIL_CLAMP_PX = 150
+
+/**
  * 造一个左栏列对象:值由 {@link detailRailText} 从明细行派生。
  * @param {string} label 明细行里的数据键(= yj_field.label)
- * @returns {{label:string, align:string, derive:(row:object)=>string}}
+ * @param {number} [clampPx] 单格最大宽(px),默认 {@link RAIL_DETAIL_CLAMP_PX};传 0 = 不夹
+ * @returns {{label:string, align:string, derive:(row:object)=>string, clampPx:number}}
  */
-export function detailRailColumn(label) {
-  return { label, align: 'left', derive: (row) => detailRailText(row, label) }
+export function detailRailColumn(label, clampPx = RAIL_DETAIL_CLAMP_PX) {
+  return { label, align: 'left', derive: (row) => detailRailText(row, label), clampPx: clampPx || 0 }
 }
 
 /**

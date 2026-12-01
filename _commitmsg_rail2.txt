@@ -1,0 +1,16 @@
+fix: 补回被并发「前端静态产物同步」提交覆盖的左栏选单改动
+
+背景:2026-12-02 本地有两个任务在同时改前端。`011cc06e0 chore: 前端静态产物同步(手机扫码…)`
+那次的暂存快照混进了本任务的文件,结果把 `fe87980c2` 引入的三处改动盖回去了:
+  - 删掉了 `frontend/src/core/panel/docRailPoNo.js` 与其单测(HEAD 上 PanelxList 还 import 它 ⇒ 构建会断);
+  - `PanelxList.vue` 回退成 `'采购订单号'` 裸字符串列(多单串又把左栏那一格撑爆);
+  - 只留下了 `DocSelectRail.vue` 与本任务说明文档。
+
+本次只补回被覆盖的三处(内容与 `fe87980c2` 一致,不新增行为):
+  1. `frontend/src/core/panel/docRailPoNo.js` —— firstPoNo / poRailColumn(只印第一个单号 + `...`,
+     悬停 title 给全量;分隔符与后端 addDocNos 同源);
+  2. `frontend/src/core/panel/docRailPoNo.test.js` —— 8 条钉子;
+  3. `frontend/src/core/views/PanelxList.vue` —— QC_RECV / QC_INSP 的「采购订单号」改走 poRailColumn()。
+
+验证:`node node_modules/vite/bin/vite.js build` 通过(import 链完整);`node --test`
+（docRailPoNo / docRailDetail / railStatusTabs / generateLinesDialog / docPreview）本任务相关全绿。

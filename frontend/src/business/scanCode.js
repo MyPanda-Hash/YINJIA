@@ -88,18 +88,28 @@ export function kindOf(seg) {
 }
 
 /**
- * 解析物料码(商品码 / 采购标识码)。
+ * 解析物料码(商品码 / 采购标识码 / 材料仓码)。
  *
- * @param {string} raw `0@YJ-ZZ-001` 或 `0@YJ-ZZ-001@20261021`
- * @returns {{ ok: boolean, code: string, batch: string, reason?: 'empty'|'no-code' }}
+ * <p>码格式(标识卡,见 `core/panel/companyCode.js`):`公司代码@物料编码[@批号[@每箱数量]]`,
+ * `splitScan` 已把首段公司代码丢掉 ⇒ 段顺序 = 物料编码 / 批号 / 每箱数量。
+ *
+ * <p>2026-12-02 用户口径:「手机扫码的物料码会带(现在二维码)批次号和数量,要显示他们的信息,
+ * 最好可以连带出仓库信息。但是不影响实际逻辑。」⇒ 这里把第 4 段也拆出来,交给页面**只做展示**;
+ * 批号仍只用于"扫到的那一批排序优先",批号/数量都不参与领料判定。
+ *
+ * @param {string} raw `0@YJ-ZZ-001` / `0@YJ-ZZ-001@20261021` / `0@YJ-ZZ-001@20261021@100`
+ * @returns {{ ok: boolean, code: string, batch: string, boxQty: number, reason?: 'empty'|'no-code' }}
+ *          boxQty = 码里的数量(每箱数量);没有或不是正数 ⇒ 0
  */
 export function parseMaterialCode(raw) {
   const segs = splitScan(raw)
-  if (!segs.length) return { ok: false, code: '', batch: '', reason: 'empty' }
+  if (!segs.length) return { ok: false, code: '', batch: '', boxQty: 0, reason: 'empty' }
   const code = segs[0]
-  if (!code) return { ok: false, code: '', batch: '', reason: 'no-code' }
+  if (!code) return { ok: false, code: '', batch: '', boxQty: 0, reason: 'no-code' }
   const batch = segs.length > 1 ? segs[1] : ''
-  return { ok: true, code, batch }
+  const box = segs.length > 2 ? Number(String(segs[2]).replace(/[^\d.]/g, '')) : 0
+  const boxQty = Number.isFinite(box) && box > 0 ? Math.round(box * 10000) / 10000 : 0
+  return { ok: true, code, batch, boxQty }
 }
 
 /**

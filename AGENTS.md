@@ -361,6 +361,21 @@ YINJIA-MES = light-mes 面板引擎(Vue3) + Spring Boot + SQL Server `HSDZ_MES`,
 ⇒ 纸面格子一律**按内容自然高度**(`flex:0 0 auto` + 合理 `min-height`),行容器用 `min-height`
 而非固定 `height`;修完用**注入长文本**实测(把等长原文写进 DOM 再量 boundingBox),不要只依赖短内容截图。
 
+### ⑪ 菜单名/位置不对 = `yj_menu_node` 覆盖行,不是迁移没跑
+
+左栏 = 代码基线 `frontend/src/business/menus.js` **+** 覆盖表 `yj_menu_node`
+(`business/menuOverrides.js` 合并,**有覆盖行就以覆盖行为准**)。「系统管理平台 · 菜单设计」保存走
+`MenuNodeService.replaceAll` 的**整表替换** ⇒ 保存过一次,就把当时整棵树的名字/上级/顺序全钉进库,
+**此后代码里搬菜单、改菜单名,界面一律不变**(迁移脚本跑得再对也没用)。
+
+- 判据:纸面标题 / 权限页分组错 → 查 `yj_panel.panel_name / module_group`;左栏名称或位置错 → 查
+  `yj_menu_node`(`GET /api/sys/menu/nodes` 与 `menus.js` 逐节点比,漂移数应 0)。
+- 修法:改/删那几行覆盖(整表 POST 回写,或 `POST /api/sys/menu/reset` 清空 = 全按代码基线),
+  别去翻 `tools/*.sql` 找"没跑的脚本"。
+- 现场实例(2026-12-01):2026-11-23 09:41 保存快照(226 行),把 `QC_TC_IN` 钉在
+  智能供应链>采购管理>单据、名「特采单」;迁移早跑过(`yj_panel` 已是 不合格品处理单(来料)/品质管理)。
+  同批还残留 生产领料单→材料出库单 等 6 处。取证/复跑:`tools/archive/_menu-override-audit-20261201/`。
+
 ---
 
 ## 6. 文档索引(唯一一份)
@@ -378,7 +393,7 @@ YINJIA-MES = light-mes 面板引擎(Vue3) + Spring Boot + SQL Server `HSDZ_MES`,
 | 来料不合格分支改道(**2026-11-28**:特采单正名「不合格品处理单(来料)」;检验数据记录判「不合格」→ 审批通过自动生成处理单 → 两级审批通过回填来料检验单明细「特采」→ 检验单审核按特采分流:是=采购入库/否则=暂收退料;退料单退出中间环节、退料单「特采」字段下线) | `docs/development/来料不合格分支改道-不合格品处理单-20261128.md` |
 | 采购订单「金蝶已入库/未入库」冻结在旧值(31 天修改窗 + 表头指纹双重过滤;`sync-core.pendingPoNos` 强制补拉「待转ERP」单涉及的订单 + 指纹旁路)⇒ 现场据此重复收料、转ERP 被金蝶以「已经构建了关联关系」拒绝 | `docs/development/采购订单执行量同步-31天窗口冻结-20261126.md` |
 | 采购订单行执行量**根治(方案二)**:把金蝶「采购入库单」当触发源(按 modify_time 扫,取 `src_bill_no` 并入 `autoRefreshPos` ⇒ 不受 31 天窗/表头指纹限制),数量仍以金蝶订单行 `in_qty/un_out_qty` 为准;实现 `deploy/inbound-watch.mjs`,水位线 `deploy/state.json:inboundWatchUntil`,`--inbound-window-days` 一次性补扫 | `docs/development/金蝶采购入库单驱动订单行刷新-20261126.md` |
-| 生单界面显示「金蝶已入库/未入库」:生单候选行带 `金蝶已入库数量/金蝶未入库数量`(`PushGenerateHandler.putKingdeeQty`,来源 `bl_pu_order.行已执行/未执行数量`);`剩余 > 金蝶未入库` 标橙提示超收;**只显示不改上限**(超送规则未动) | `docs/development/生单界面显示金蝶未入库-20261127.md` |
+| 生单界面显示「金蝶已入库/未入库」:生单候选行带 `金蝶已入库数量/金蝶未入库数量`(`PushGenerateHandler.putKingdeeQty`,来源 `bl_pu_order.行已执行/未执行数量`);`剩余 > 金蝶未入库` 标橙提示超收;**只显示不改上限**(超送规则未动)。**2026-12-02 追加**:合单生单选单弹窗(`MergePickDocsDialog`)的「剩余数量」列改显示**金蝶未入库**(金蝶没回传该行才灰斜体+`*`退回显示本系统剩余;`已完成`行不标黄) | `docs/development/生单界面显示金蝶未入库-20261127.md` |
 | 转ERP「部分数据已经构建了关联关系」= **金蝶订单行已收满**(不是缺源单行号:补行号只会更精确地挂到满行)+ 本轮三项改动:转ERP 预检与金蝶原文翻译(只预警不拦截)、采购入库批号改推 MES「批次号」(`PURCHASE_IN` 批次号优先/批号兜底)、采购订单行「行号」自动补号 + 推送时按物料兜底定位订单分录。**注意:金蝶只对 `is_batch=true` 的商品吃 `batch_no`(真实账套 61.7%、测试沙箱 0%),且金蝶现存量接口 `batch_no` 恒空** | `docs/development/转ERP关联关系与批次号-20261128.md` |
 | 送料浮层「关联单据」可见性(浮层只列批次台账 ⇒ 统一生单/选单/手工建的暂收单看不见;`BatchService.appendOrphanRows` 补合成行)+ 「单据批次号 ≠ 占用批次号」的根因(2026-10-16 日期对齐脚本只改了有「批次号」列的表) | `docs/development/送料浮层-关联单据可见性-20261125.md` |
 | 工单排产看板数量口径(三处同源;台账唯一权威键 = 工单行 id) | `docs/development/工单排产看板-本线任务量口径.md` |
@@ -386,5 +401,9 @@ YINJIA-MES = light-mes 面板引擎(Vue3) + Spring Boot + SQL Server `HSDZ_MES`,
 | 出货检验纸面(表观/功能)批号消失与统一居中(2026-11-25;只读态印批号 + 明细五列居中/18px + 手工换行) | `docs/development/出货检验纸面-批次号消失与统一居中-20261125.md` |
 | 扫码出库批次勾选(**2026-11-28**:生产领料明细页 + 其他领料;批次表可勾选、按勾选顺序自动填数量、`PC0000` 固定排最上;纯逻辑 `business/batchAlloc.js`) | `docs/development/扫码出库-批次勾选-PC0000优先-20261128.md` |
 | 销售出库单同步 + 出货单打印(**2026-11-28**:金蝶 `sal_out_bound` 整单增量同步进 `bd_sale_out`/`bl_sale_out`(锚点 `外部数据ID`+`外部指纹`,`是否已转ERP='是'` 挡二次推送、不动 `kucun`);「打印」下拉新增「出货单」= 同一物料一行、批号进备注(`business/shipNote.js`);同步写库前有物理列白名单防护,`sync.mjs` 增 `--types/--window-days`) | `docs/development/销售出库单同步与出货单打印-20261128.md` |
+| **手机端只保留「手机扫码」+ 图标首页**(**2026-12-02**:APK/手机浏览器 = 导航只剩手机扫码、落地页 `/m` 图标块首页、抽屉第一屏平铺带图标;电脑端零改动。判定优先级 `?mobile=1|0` > localStorage > 原生壳 > 手机 UA,集中在 `business/mobileMode.js`;菜单裁剪纯逻辑 `business/mobileNav.js`) | `docs/development/手机端只保留手机扫码-图标导航-20261202.md` |
+| 选单弹窗「不能界面翻页」(**2026-12-02**:`/px/voucherFlow/sources` 是「先按单据分页、再在 Java 侧过滤」⇒ 一页 20 张里剔掉未审核/已送完就只剩 15 张,前端用「本页条数<每页条数」判下一页会把列表焊死在第一页。修法:服务端新增 `rawTotalSize`(过滤前候选总张数),选单窗改分页条+跳页、勾选存单据快照跨页不丢、空页自动跳过;`SelectVoucherDialog` 同步改;**同日第二条:状态列改为按行**(`SPAN_COLS` 去掉第 13 列——合并会让组内第一行的「已完成/可加入」盖住整张单,客户口径「显示每一行是否已完成或者可加入,而不是整个单据」)) | `docs/development/选单弹窗翻页-分页口径-20261202.md` |
+| 扫码领料「生单按类型只建一张 + 数量口径」(**2026-12-02**:生成工单领料/退料单**扫工单码先选**「组装领料 / 混料领料」,只建选中的那一种(`create/batch`、`generate` 收 `kind`,空=老行为两张;选混料但没混料清单⇒明确报错,不偷偷建组装);生产领料数量框默认=**需求数量**并去掉强制 4 位小数;其他领料/生产退料/其他退料扫物料后数量**默认 0**、不带强制小数;`/create/woStatus` 的「已开单」改为任一种在册 + 多给 `领料类型`/`已开单数`) | `docs/development/扫码领料-生单类型选择与数量口径-20261202.md` |
+| 手机扫码「物料码带批号/数量」显示 + 扫到的批次不领标黄(**2026-12-02**:`parseMaterialCode` 多拆第 4 段「每箱数量」;`views/mobile/ScanCodeInfo.vue` 信息条摆出 批号/数量/连带仓库/该批可用,**纯展示不改领料逻辑**;扫到的那批本次不领(别的批次有量)⇒ 批次行标黄 + 黄条提示,判据是纯函数 `business/batchAlloc.skippedScanned`;码里批次在库存查不到也转黄但**不拦**;顺手修掉「回车把事件当批号传」) | `docs/development/手机扫码-物料码批号数量显示与标黄-20261202.md` |
 | 开发与质量踩坑台账(§5.5 前端导出/探针:jsPDF px、html2canvas、`$el` fragment、离屏克隆全宽截图、CJK 键、`char(2)` 尾空格) | `docs/development/开发与质量.md`(**涉 PDF/截图导出/CDP 探针/PS 工具/定长列比较,先读该节**) |
 | 通用设计资产库(供其它项目参考) | `https://github.com/MyPanda-Hash/CHENGXIAO` |

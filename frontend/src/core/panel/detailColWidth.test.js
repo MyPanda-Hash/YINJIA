@@ -47,10 +47,15 @@ test('④ 封顶 MULTILINE_COL_MAX:登记再宽也不许挤死其它列', () => 
   assert.ok(MULTILINE_COL_MAX >= 260, '送样登记表检测标准备注 260 必须能完整生效')
 })
 
-test('⑤ 渲染层真的接了:PanalxList 明细列宽走 detailColWidth,报表列宽仍走 fitColWidth', () => {
+test('⑤ 渲染层真的接了:PanalxList 明细列宽 = 标签宽 + 内容自适应(档案页走 detailColWidth),报表仍走 fitColWidth', () => {
   assert.ok(panelx.includes("import { labelColWidth, detailColWidth } from '@core/panel/detailColWidth'"),
     'PanelxList 必须从 detailColWidth 模块取列宽')
-  assert.ok(panelx.includes('width: detailColWidth(f),'), 'blockCols 的列宽必须走 detailColWidth')
+  // 2026-12-02 合并远端「明细列宽按内容自适应」:标签宽用 labelColWidth,单据页再掺内容宽,
+  // 档案页(rows=null)走 detailColWidth(多行文本认 yj_field.width)。
+  assert.ok(panelx.includes('const base = labelColWidth(f)'), 'blockCols 的标签宽必须走 labelColWidth')
+  assert.ok(panelx.includes('fitColWidth(base, f.width, rows.map((r) => r[c]))'),
+    '单据明细列宽必须掺内容宽(2026-11-30 口径)')
+  assert.ok(panelx.includes(': detailColWidth(f)'), '档案页列宽必须走 detailColWidth')
   assert.ok(panelx.includes('fitColWidth(labelColWidth(field), field.width, values)'),
     '报表列宽仍按「标签宽 → fitColWidth 掺入库宽/内容宽」,口径不许漂')
   assert.ok(!/function colW\(f\)/.test(panelx), '旧的本地 colW 应已被模块取代(禁止平行实现)')

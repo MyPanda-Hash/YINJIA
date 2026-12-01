@@ -30,6 +30,7 @@ import { readFileSync } from 'node:fs'
 const panelx = readFileSync(new URL('./PanelxList.vue', import.meta.url), 'utf8')
 const glDialog = readFileSync(new URL('./GenerateLinesDialog.vue', import.meta.url), 'utf8')
 const pickDialog = readFileSync(new URL('./MergePickDocsDialog.vue', import.meta.url), 'utf8')
+const selectVoucher = readFileSync(new URL('./SelectVoucherDialog.vue', import.meta.url), 'utf8')
 const engine = readFileSync(new URL('../../business/engine.js', import.meta.url), 'utf8')
 const pushHandler = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/panel/PushGenerateHandler.java', import.meta.url), 'utf8')
 const pxController = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/controller/PxController.java', import.meta.url), 'utf8')
@@ -71,11 +72,13 @@ test('② 选单窗:金蝶口径 —— 已审核+有未送量、勾一张就只
   assert.match(pickDialog, /condition\['供应商'\] = lockSupplier\.value/, '锁了供应商就把条件带上(服务端过滤)')
   assert.match(pickDialog, /const lockSupplier = computed\(\(\) => String\(props\.supplier \|\| chosenSupplier\.value \|\| ''\)\.trim\(\)\)/,
     '供应商锁:父组件给了用父组件的(合单页已有单据),否则由本次第一张勾选锁定')
-  // 「勾选后一个后只出现同一供应商」——锁上就**重查**(不是把别家涂灰),并且保住刚勾的那张
-  assert.match(pickDialog, /if \(sup && sup !== chosenSupplier\.value\) \{[\s\S]{0,200}?load\(1, \{ keepPicked: true \}\)/,
-    '勾第一张就把列表收窄到这家供应商(keepPicked 保住这一勾)')
-  assert.match(pickDialog, /const keepNos = keepPicked \? \[\.\.\.pickedNos\.value\] : \[\]/,
-    '重查后要按单号回填勾选,否则"勾了一下就没了"')
+  // 「勾选后一个后只出现同一供应商」——锁上就**重查**(不是把别家涂灰),并且刚勾的那张不能丢
+  assert.match(pickDialog, /if \(on && sup && sup !== chosenSupplier\.value\) \{[\s\S]{0,120}?load\(1\)/,
+    '勾第一张就把列表收窄到这家供应商')
+  assert.match(pickDialog, /const pickedDocs = ref\(new Map\(\)\)/,
+    '勾选要按单据快照存(单号→单据),否则翻页/重查后"勾了一下就没了"')
+  assert.match(pickDialog, /const picks = \[\.\.\.pickedDocs\.value\.values\(\)\]/,
+    '确定时用快照,不能按本页列表反查(跨页勾的单据不在本页里)')
   // 「支持模糊搜索」——关键字走服务端 broad-OR(单号/供应商/物料名),不再只按单号查
   assert.match(pickDialog, /keyword: String\(keyword\.value \|\| ''\)\.trim\(\)/, '关键字要透传给 /px/voucherFlow/sources')
   assert.match(pickDialog, /tt\('关键字：单号\/供应商\/物料'\)/, '关键字输入框要说明搜什么,且走 tt()')
@@ -111,7 +114,15 @@ test('②-金蝶式明细:一张单据拆成多行物料,单据级列合并单�
   assert.match(pickDialog, /__span: i === 0 \? items\.length : 0/, '组内第一行带整组的 rowspan,其余 0')
   assert.match(pickDialog, /:span-method="spanMethod"/, '单据级列靠 span-method 纵向合并')
   assert.match(pickDialog, /function spanMethod\(\{ row, columnIndex \}\)/, 'spanMethod 要能认列号')
-  for (const col of ['行号', '物料编码', '物料名称', '规格型号', '单位', '数量', '剩余数量']) {
+  // 状态列按**行**判,不许跟单据编号/日期/供应商一起合并(2026-12-02 客户口径
+  // 「这里应该显示每一行是否已完成或者可加入。而不是整个单据」——合并后组内第一行的结论盖住整张单)
+  assert.match(pickDialog, /const SPAN_COLS = new Set\(\[0, 1, 2, 3, 4, 5\]\)/,
+    '单据级列只合并前 6 列(勾选/序号/单号/日期/供应商/可送行数)')
+  assert.ok(!/SPAN_COLS = new Set\(\[[^\]]*\b13\b/.test(pickDialog),
+    '状态列(第 13 列)不许纵向合并,必须一行一格')
+  assert.match(pickDialog, /row\.__line && row\.__line\.已完成/, '「已完成」按**本行**判(金蝶未入库 0)')
+  assert.match(pickDialog, /v-else-if="isLineAdded\(row\)"/, '「已添加」也按行判(这一行在不在合单页面)')
+  for (const col of ['行号', '物料编码', '物料名称', '规格型号', '单位', '数量', '金蝶未入库']) {
     assert.match(pickDialog, new RegExp(`tt\\('${col}'\\)`), `明细列要逐行显示「${col}」`)
   }
   assert.match(pickDialog, /function lineKeyOf\(row, item\)/, '明细行键要能和合单页面的 lineKey 对上')
@@ -124,7 +135,62 @@ test('②-金蝶式明细:一张单据拆成多行物料,单据级列合并单�
   // 勾选仍按单据(合单页面才是逐行挑),并有本页全选
   assert.match(pickDialog, /function toggleDoc\(doc, on\)/, '勾选按单据开着走')
   assert.match(pickDialog, /function toggleAllPage\(on\)/, '表头那颗 = 本页全选')
-  assert.match(pickDialog, /const pickedNos = ref\(\[\]\)/, '选中态就是单据号清单')
+  assert.match(pickDialog, /const pickedDocs = ref\(new Map\(\)\)/, '选中态是「单号 → 单据快照」')
+})
+
+test('⑦ 选单窗能翻页:页数按服务端**过滤前**的候选总张数算(2026-12-02 客户报障「这个不能界面翻页」)', () => {
+  // 现场:第一页只回 15 张(20 张里 5 张未审核/已送完被剔),原来用「本页条数 < 每页条数」判下一页
+  //   ⇒ 「下一页」永远是灰的,后面 2000+ 张已审核订单根本选不到。
+  assert.match(pickDialog, /<el-pagination/, '分页要换成分页条(页码 + 跳页),只留两颗按钮翻 100+ 页等于没修')
+  assert.match(pickDialog, /:total="pagerTotal"/, '分页条的 total 走 pagerTotal')
+  assert.match(pickDialog, /const pagerTotal = computed\(\(\) => Math\.max\(rawTotal\.value, pageNo\.value \* pageSize\)\)/,
+    '页数按过滤前的候选总张数算,并至少覆盖当前页')
+  assert.match(pickDialog, /rawTotal\.value = total/, 'rawTotalSize 从服务端拿(缺值才退回本页条数)')
+  assert.match(pickDialog, /const total = Number\(res\?\.rawTotalSize\) > 0 \? Number\(res\.rawTotalSize\) : list\.length/,
+    '候选总张数取服务端 rawTotalSize')
+  // 空页不能停在那儿:服务端先分页再过滤,锁供应商后「这一家最老的几张单已送完」会让某页整页被剔空
+  assert.match(pickDialog, /const MAX_SKIP = 4/, '空页自动往后跳要有上限')
+  assert.match(pickDialog, /if \(p < pageTotal\) \{ p \+= 1; continue \}/, '本页空且后面还有页 ⇒ 往后跳')
+  assert.match(pickDialog, /rawTotal\.value = Math\.min\(back\.total, p \* pageSize\)/,
+    '最后一页也空 ⇒ 回退一页并把页数收窄(不要挂一张空页在最后)')
+  assert.ok(!/rows\.length < pageSize/.test(pickDialog),
+    '禁止再用「本页条数 < 每页条数」判下一页 —— 服务端是先分页、再在 Java 侧过滤')
+  assert.match(pickDialog, /function onPageChange\(page\) \{ load\(page\) \}/, '分页条翻页走 load(page)')
+  assert.match(pickDialog, /@current-change="onPageChange"/, '分页条要接 current-change')
+  // 服务端:过滤前的总张数必须单独回一个键(别把"本页可加入张数"和"候选总张数"混成一个数)
+  assert.match(voucherFlow, /int rawTotal = result\.get\("totalSize"\) instanceof Number n \? n\.intValue\(\) : -1;/,
+    '服务端要取 queryFormDataList 的 totalSize 作为候选总张数')
+  assert.match(voucherFlow, /resp\.put\("rawTotalSize", Math\.max\(rawTotal, out\.size\(\)\)\)/,
+    '响应要带 rawTotalSize(翻页专用)')
+  // 同一个坑:另一处采购流选单弹窗(SelectVoucherDialog)也用这个接口算页数
+  assert.match(selectVoucher, /total\.value = result\.rawTotalSize \|\| result\.totalSize \|\| 0/,
+    'SelectVoucherDialog 的页数也要按 rawTotalSize 算,否则同样翻不到第二页')
+  // 翻页成真 ⇒ 勾选与供应商锁必须跨页活着(否则勾第 1 页、翻第 2 页就全丢了)
+  assert.match(pickDialog, /function toggleAllPage\(on\) \{[\s\S]{0,400}?for \(const d of rows\.value\) map\.delete\(noOf\(d\)\)/,
+    '「取消本页全选」只能放开本页的单据,别页的勾选要留着')
+  assert.ok(!/pickedNos\.value = \[\]/.test(pickDialog), '勾选不能再整批清空(翻页/重查都不清)')
+  assert.match(pickDialog, /if \(!props\.supplier && !map\.size && chosenSupplier\.value\)/,
+    '供应商锁只在"一张都不剩"时解除,不能一翻页就消失')
+})
+
+test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {
+  // 客户原话:「剩余数量改为显示金蝶未入库数量」。为什么必须改:
+  //   客户看的是"金蝶还欠多少货";「剩余」= MES 生单口径(数量−已生单),别人在金蝶里手工收过货时它看不出来,
+  //   照它生单就会超收 —— 2026-11-23 转ERP 被金蝶以「部分数据已经构建了关联关系」拒过。
+  assert.ok(!/tt\('剩余数量'\)/.test(pickDialog), '这一列不再叫「剩余数量」(否则等于把两个口径混在一个表头下)')
+  assert.match(pickDialog, /tt\('金蝶未入库'\)/, '数量列标「金蝶未入库」')
+  assert.match(pickDialog, /kingdeeUnrecvOf/, '取值走 2026-11-27 那套纯函数(与生单/分批两个对话框同源)')
+  assert.match(pickDialog, /kingdeeShort/, '「剩余 > 金蝶未入库」仍要标黄提示超收风险')
+  assert.match(pickDialog, /return un === null \? lineNum\(row, '剩余数量'\) : fmtQty\(un\)/,
+    '金蝶没回传的行退回显示本系统剩余(旧单没有行执行量,显示 0/- 会被当成"金蝶不欠货")')
+  assert.match(pickDialog, /function kdFallback\(row\) \{ return kdQty\(row\) === null \}/,
+    '退回值要和金蝶值在视觉上分得开(灰斜体标记)')
+  assert.match(pickDialog, /mpd-kd-fallback/, '退回显示的样式类')
+  assert.match(pickDialog, /'本系统剩余'/, '悬浮提示里要并排列出本系统剩余,两个口径不一样时看得见差在哪')
+  assert.match(pickDialog, /tt\('该行没有金蝶未入库量，显示的是本系统剩余'\)/,
+    '没有金蝶值时的提示要说清这一格显示的是什么')
+  // 数据源已带这个键(服务端 sources 把查询行的标签原样带回),别再让后端算一遍
+  assert.match(voucherFlow, /item\.put\("已完成", done\)/, '服务端仍按金蝶未入库判已完成')
 })
 
 test('③ 后端:合单也校验同一供应商,且**先**校验供应商再校验数量', () => {
@@ -217,7 +283,10 @@ test('多语言:合单 + 选单相关文案都有英文译文', () => {
     '选单加入合单：已加入的明细只补还没进来的行，不会重复',
     // 2026-11-28 金蝶式明细行 + 第三种状态
     '部分已添加', '全选本页可加入的单据', '把这张单据的全部明细加入合单',
-    '灰显的明细行已经在合单页面里', '已送完，仍可超送', '可送行数']) {
+    '灰显的明细行已经在合单页面里', '已送完，仍可超送', '可送行数',
+    // 2026-12-02 数量列改显示金蝶未入库
+    '金蝶未入库', '该行没有金蝶未入库量，显示的是本系统剩余', '本系统剩余',
+    '金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余']) {
     const rx = new RegExp(`'${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}':\\s*'([^']*)'`)
     const m = en.match(rx)
     assert.ok(m, `en.js 缺词条:${k}`)

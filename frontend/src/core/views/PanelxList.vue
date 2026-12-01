@@ -1564,6 +1564,11 @@
               :resizable="false"
               class-name="col-lazy-spacer"
             />
+            <!-- 2026-11-30 用户口径:「不要出现格子内信息被省略的情况」——
+                 以前只读单据走 show-overflow-tooltip,Element Plus 会给 .cell 加
+                 `.cell.el-tooltip{white-space:nowrap}`,于是单号变成 `SL-2026-11-...`、
+                 采购订单行号左边的数字被切。改成**换行显示全文**(行高随内容变高),
+                 看整段不再需要点开或悬停。可编辑格(.cell-lazy)的 nowrap 也在样式里一起清掉。 -->
             <el-table-column
               v-else
               :prop="c.prop"
@@ -1571,7 +1576,7 @@
               :width="archColW(b, c)"
               :min-width="archColW(b, c) ? undefined : c.width"
               :align="c.align"
-              :show-overflow-tooltip="!detailEditable(b) && !isMultilineField(c.field)"
+              :show-overflow-tooltip="false"
             >
             <template #header>
               <div class="col-hdr" :class="{ filtering: hasColFilter(c.prop) }" @click.stop="toggleColFilter(c.prop)">
@@ -2927,6 +2932,8 @@ import { SHEET_MARGIN, SHEET_MM, SHEET_PAGE_H, SHEET_PAGE_W, planSheetPages, she
 import { printInPage } from '@core/panel/printChannel'
 import { docKeyOf, findStashedRow, stashKeysToDrop } from '@core/panel/tabDraft'
 import { detailRailColumn } from '@core/panel/docRailDetail'
+// 左栏「采购订单号」只印一个号 + `...`(2026-12-02):合单生单的表头是多单串,口径收在纯函数里
+import { poRailColumn } from '@core/panel/docRailPoNo'
 import { useUnsavedStore } from '@/stores/unsaved'
 
 import QrLabelDialog from './QrLabelDialog.vue'
@@ -3562,7 +3569,7 @@ async function doOqcGenerate() {
       ElMessage.success(tt('已生成出厂检验报告：{no}').replace('{no}', nos[0]))
     }
     const targetPath = '/panelx/list/QC_OQC_REPORT'
-    tabs.close(route.path)                                  // 源面板页签被目标面板替换(同 gotoPanel 分支)
+    tabs.close(ownPath.value)                                  // 源面板页签被目标面板替换(同 gotoPanel 分支)
     router.push({ path: targetPath, query: { docNo: nos[0] } })
     tabs.open({ path: targetPath, title: tt('出厂检验报告') })
   } catch (e) {
@@ -4225,6 +4232,35 @@ const rqdAutoOpened = ref(false)
  *  也不能在 setup 里快照路由参数:首次创建时参数还没就绪,快照会拿到空串 ⇒ 弹窗永远不渲染
  *  (实测首次进入 0 个弹窗)。⇒ 只能靠 onActivated/onDeactivated 维护的**实例私有**标志。 */
 const instanceActive = ref(false)
+
+/**
+ * 本实例承载的路径(**挂载时快照**)——凡是要"改我这条页签 / 关我这条页签"的地方都必须用它。
+ *
+ * 为什么不能直接用 `route.path`(2026-11-30 用户报障):
+ *   「打开单据多了以后,会出现名字乱跳的情况,一直在入库和暂收单之间跳动」
+ *   `useRoute()` 返回的是**全局当前路由**,而 keep-alive 里同时活着好几个 PanelxList 实例。
+ *   以前 `loadCrg()` 是「按全局路由找页签」+ 本实例的 `panelName`
+ *   去改标题 ⇒ 后台实例一次 load 就把它**打开着的那张单**改成自己的名字(入库↔暂收单互相盖),
+ *   页签栏看起来就是名字在跳。同理「按全局路由关页签」会关掉别人的页签。
+ *   ⇒ 快照口径与 PanelxForm 的 ownPath 一致(那边 2026-11-11 就为此改过)。
+ */
+const ownPath = ref(String(route.path || ''))
+/** 本实例承载的**面板码**(从 ownPath 解析)—— 取配置/取名字一律用它,别再用全局 `panelCode`。
+ *
+ *  为什么(2026-11-30 现场抓到的真凶):路由是 `<component :is="Component" :key="route.path">`,
+ *  切面板会**销毁旧实例、建新实例**;但旧实例里还在飞的 `load()`/`loadCrg()` 断言不到自己已销毁,
+ *  它们继续跑时读到的 `panelCode.value` 已经是**新面板**了 ⇒ 旧实例拿新面板的配置,
+ *  把自己那条页签改成新面板的名字(页签栏「入库 ↔ 暂收单」互相改名)。
+ *  用本实例快照后,迟到的请求只会拿自己的码、自己的名字,最坏也只是把名字写成同一个,
+ *  不会再串到别的单上。 */
+const ownPanelCode = computed(() => {
+  const m = String(ownPath.value || '').match(/\/panelx\/list\/([^/?#]+)/)
+  return m ? m[1] : ''
+})
+/** 本实例是不是**前台页签**(= 当前路由就是本实例承载的页面)。只在前台时才允许动页签/浏览器标题 */
+function isFrontPage() {
+  return !ownPath.value || route.path === ownPath.value
+}
 /** 面板还活着(=本实例是前台页签)。查询弹窗用 v-if 绑它,配合"不 append 到 body":
  *  失活实例的弹窗 DOM 留在自己的子树里,随 keep-alive 一起被移走 ⇒ 不会压在别的页面上。 */
 const panelAlive = computed(() => instanceActive.value)
@@ -6527,7 +6563,7 @@ function onBatchGenerated({ panel, no, batchNo, silent }) {
       : `${tt('已生成')} ${targetPanel} ${no}，请在列表页继续填写`)
   }
   const targetPath = `/panelx/list/${targetPanel}`
-  tabs.close(route.path)
+  tabs.close(ownPath.value)
   router.push(targetPath)
   tabs.open({ path: targetPath, title: targetPanel })
 }
@@ -6886,7 +6922,11 @@ const ERP_TAG_COL = {
  * 取值口径收在 @core/panel/docRailDetail(纯函数 + 单测),这里只做引用,别再本地复制一份。
  */
 const DOC_RAIL_PANELS = {
-  QC_RECV: ['供应商', '采购订单号', '批次号'],   // 送料暂收单(2026-09-20 面板编码由 SL_RECV 改;原「部门」列实测 12 单仅 1 单有值,按链路可见性换成采购订单号,再加批次号)
+  // 送料暂收单(2026-09-20 面板编码由 SL_RECV 改;原「部门」列实测 12 单仅 1 单有值,按链路可见性换成采购订单号,再加批次号)
+  // 「采购订单号」走 poRailColumn(2026-12-02 用户口径「只显示一个采购订单号,并且用...表示有多个订单号」):
+  //   合单生单会把全部来源订单号用「、」写进表头 ⇒ 原来的裸字符串列把整格撑到几百 px,别的列全被挤走;
+  //   现在只印第一个号 + `...`,完整串仍在本单纸面/明细行的「采购单号」上看。
+  QC_RECV: ['供应商', poRailColumn(), '批次号'],
   // 来料检验单(2026-11-20 用户口径:「来料检验单左侧的栏目进行修改,供应商无需显示,显示物料编码物料名称」):
   //   供应商对本单不承载信息(同一供应商一天可能十几张单),品质在左栏要的是"这张单检的是哪个料"。
   //   ⚠ 物料编码/物料名称是**明细字段**(qc_insp 头表没有这两列)⇒ 用 derive 列从明细去重派生,
@@ -6894,7 +6934,8 @@ const DOC_RAIL_PANELS = {
   QC_INSP: [
     detailRailColumn('物料编码'),
     detailRailColumn('物料名称'),
-    '采购订单号',
+    // 采购订单号同样只印一个号 + `...`(2026-12-02,与送料暂收单同一口径)
+    poRailColumn(),
     '批次号',
   ],
   // 暂收退料单(2026-10-19 接入转ERP ⇒ 左栏补「ERP单」派生列,与其余五张出入库单同款):
@@ -8491,13 +8532,24 @@ function tableH(b) {
 function blockCols(b) {
   const t = activeTab(b)
   const aliases = t.columnAliases || {}
+  // 明细列宽「按内容自适应」(2026-11-30 用户口径「不要出现图一那样格子内信息被省略的情况」)。
+  // 以前只按**列名**给宽(colW:2 字以上中文一律 96px)⇒ 单号被截成 `SL-2026-11-...`、
+  // 采购订单行号左边的数字被切。口径与报表同一套(core/report/colWidth,2026-11-23 那次):
+  //   宽 = max(列名宽, yj_field.width, 当前页真实内容宽 + 内边距),上限 360;
+  //   撞上限的长段落(物料描述/备注…)由 needsWrap 标出,单元格换行全文显示(见样式里的反省略段)。
+  // ⚠ 档案页(singleDocMode)不在这里算:它的列宽由 archColsMap 按「铺满容器」统一分配,
+  //   且可能有几千行 —— 按内容逐格量又慢又会被铺满逻辑覆盖。
+  const rows = singleDocMode.value ? null : blockData(b).slice(0, 200).filter((r) => r && !r._placeholder)
   return (t.cols || []).map((c) => {
     const f = fieldDefOf(c)
+    const base = labelColWidth(f)
+    const w = rows ? fitColWidth(base, f.width, rows.map((r) => r[c])) : detailColWidth(f)
     return {
       prop: c,
       label: aliases[c] || tt(c),
       field: f,
-      width: detailColWidth(f),
+      width: w,
+      wrap: needsWrap(w),
       align: f.dataType === '小数' || f.dataType === '整数' ? 'right' : 'left',
     }
   })
@@ -11259,7 +11311,7 @@ async function openPickedProcInsp(res) {
     return
   }
   const targetPath = `/panelx/list/${target}`
-  tabs.close(route.path)
+  tabs.close(ownPath.value)
   tabs.open({ path: targetPath, title: target })
   // 跨面板同样要**打开那张单**(不是只落到列表):目标页用 ?docNo= 定位(applyDocNoQuery 既有机制)
   router.push({ path: targetPath, query: { docNo: no } })
@@ -12495,15 +12547,23 @@ const remarkText = computed({
 // ---------- 配置与按钮 ----------
 async function loadCrg() {
   if (cfgCache.value) return cfgCache.value
-  const cfg = await engine.getPanelConfig(panelCode.value)
+  // ⚠ 用**本实例**的面板码取配置:旧实例里迟到的请求若读全局 panelCode,会拿到新面板的配置
+  //   ⇒ 把自己那条页签改成新面板的名字(页签栏 入库↔暂收单 互相改名,2026-11-30 现场)
+  const code = ownPanelCode.value || panelCode.value
+  const cfg = await engine.getPanelConfig(code)
+  if (!cfg) return cfg
   cfgCache.value = cfg
   const tp = cfg?.metadata?.panelPageDto?.tablePages?.[0]
-  panelName.value = cfg?.metadata?.panelName || panelCode.value
+  panelName.value = cfg?.metadata?.panelName || code
   // 页面标题 = 真实面板名（路由 meta.title 是通用占位，配置加载后覆盖）
-  document.title = panelName.value + ' · YINJIA-MES'
-  // 页签标题同步（生单直接跳转/页签替换后显示真实面板名）
-  const curTab = tabs.tabs.find((x) => x.path === route.path)
-  if (curTab) curTab.title = panelName.value
+  // ⚠ 只在前台时改:后台实例改 document.title 会把浏览器标签页也带去别的面板名(2026-11-30)
+  if (isFrontPage()) document.title = panelName.value + ' · YINJIA-MES'
+  // 页签标题同步（生单直接跳转/页签替换后显示真实面板名）——**只改本实例那条页签**:
+  //   按 route.path 找会把"当前打开的那张单"改成自己的名字(页签名在 入库/暂收单 之间跳)
+  if (isFrontPage()) {
+    const curTab = tabs.tabs.find((x) => x.path === ownPath.value)
+    if (curTab) curTab.title = panelName.value
+  }
   queryFields.value = tp?.queryFields || []
   // 参照字段动态模式检查(≤20 弹窗,>20 下拉):并行判定全部参照字段
   const allRefFields = [...(queryFields.value || []), ...(headerFields.value || [])].filter(isReferenceField)
@@ -12995,9 +13055,11 @@ function hasUnsavedChanges() {
   } catch { return false }
 }
 
-/** 取消离开时页签可能已被 TabsBar 关闭，补回当前页签 */
+/** 取消离开时页签可能已被 TabsBar 关闭，补回当前页签。
+ *  ⚠ 用本实例快照 ownPath,不能用 route.fullPath:keep-alive 下路由可能已经飘到别的面板,
+ *  那样会把**别人的页签**改名成自己的名字(2026-11-30 页签名乱跳)。 */
 function restoreCurrentTab() {
-  try { tabs.open({ path: route.fullPath, title: panelName.value }) } catch { /* 页签兜底失败不阻断 */ }
+  try { tabs.open({ path: ownPath.value, title: panelName.value }) } catch { /* 页签兜底失败不阻断 */ }
 }
 
 // ---- 离开守卫：同步拦截 → 守卫外弹窗 → 选择后放行 ----
@@ -13014,7 +13076,8 @@ onBeforeRouteLeave((to) => {
   //   本面板页签仍在页签栏里 + 目标是**别的路径** ⇒ 只是切页签,实例留在 keep-alive 里、内容原样保留,
   //   不该弹三态框(尤其"不保存"会把新建草稿整单撤回 —— 切个页签就丢数据就是这么发生的)。
   //   页签被 × 掉(tabs 里已经没有了)或同路径换单据(?code=)仍走下面的守卫弹窗。
-  if (to && to.path !== route.path && tabs.tabs.some((t) => t.path === route.path)) {
+  //   ⚠ 这里同样用本实例快照 ownPath,不读全局 route(keep-alive 下两者可能已经不是一回事)
+  if (to && to.path !== ownPath.value && tabs.tabs.some((t) => t.path === ownPath.value)) {
     pendingLeave.value = null
     return true
   }
@@ -14148,7 +14211,7 @@ async function onButton(action) {
     if (action === '提交审批' && String(panelCode.value) === 'RD_PROD_INFO') {
       const prod = String(current.value?.['产品编号'] || '').trim()
       ElMessage.success(tt('已提交审批，正在打开产品文件列表的流程全览'))
-      tabs.close(route.path)
+      tabs.close(ownPath.value)
       const target = { path: '/panelx/list/RD_PROD_DOCLIST', query: prod ? { product: prod, flow: '1' } : { flow: '1' } }
       router.push(target)
       tabs.open({ path: target.path, title: tt('产品文件列表') })
@@ -14167,7 +14230,7 @@ async function onButton(action) {
       }
       const targetPanel = made[0]['面板']
       const targetPath = `/panelx/list/${targetPanel}`
-      tabs.close(route.path)
+      tabs.close(ownPath.value)
       router.push(targetPath)
       tabs.open({ path: targetPath, title: targetPanel })
       return
@@ -14176,7 +14239,7 @@ async function onButton(action) {
       if (res.gotoPanel === 'WORK_ORDER_LIST') {
         // 单轨(2026-09-26):生产工单落 plang,前往生产工单列表页(独立路由,非 panelx 面板)
         ElMessage.success(`已生成生产工单：${(res['编号清单'] || [res['编号']]).join('、')}`)
-        tabs.close(route.path)
+        tabs.close(ownPath.value)
         router.push('/prod/plan/workOrderList')
         tabs.open({ path: '/prod/plan/workOrderList', title: '生产工单' })
         return
@@ -14184,7 +14247,7 @@ async function onButton(action) {
       // 推式生单：直接跳转到目标面板列表页（不新开标签页），新生成的单据按创建时间倒序显示在第一张（草稿内联可编辑）
       ElMessage.success(`已生成${res.gotoPanel}：${res['编号']}，请在列表页继续填写`)
       const targetPath = `/panelx/list/${res.gotoPanel}`
-      tabs.close(route.path) // 关闭当前源面板页签（页签被目标面板替换）
+      tabs.close(ownPath.value) // 关闭当前源面板页签（页签被目标面板替换）
       router.push(targetPath)
       tabs.open({ path: targetPath, title: res.gotoPanel })
       return
@@ -14214,7 +14277,7 @@ async function onButton(action) {
     if (action === '提交审批' && panelCode.value === 'RD_APPROVAL') {
       const flowNo = actionDocumentNo || ''
       const targetPath = '/rd/projectFlow'
-      tabs.close(route.path)
+      tabs.close(ownPath.value)
       router.push({ path: targetPath, query: flowNo ? { docNo: flowNo } : {} })
       tabs.open({ path: targetPath, title: tt('项目流程管控') })
       return
@@ -16513,6 +16576,25 @@ onUnmounted(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+/* ── 明细/档案网格:格子里的信息**一律不省略**(2026-11-30 用户口径
+      「不要出现图一那样格子内信息被省略的情况」)────────────────────────────────
+   由来:el-table 的 `.cell` 本来就会换行,是 `show-overflow-tooltip` 给它挂了
+   `.cell.el-tooltip{white-space:nowrap}` 才出省略号;列上已改成 false(见模板 2026-11-30 注释)。
+   但本项目自己的懒渲染/只读 span(`.cell-lazy` / `.cell-locked` / `.inline-computed-value`)
+   还各自带 `white-space:nowrap + overflow:hidden + text-overflow:ellipsis` —— 这里统一清掉,
+   让它们跟着换行;行高自然变高,整段文字都看得见。
+   ⚠ 只清 nowrap/ellipsis 不够:`.cell` 自带 `overflow:hidden`,一格超宽时仍会切,所以 overflow 也放成 visible。 */
+.detail :deep(.el-table td .cell-lazy),
+.detail :deep(.el-table td .cell-locked),
+.detail :deep(.el-table td .inline-computed-value) {
+  overflow: visible;
+  max-width: none;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-overflow: clip;
+  line-height: 1.4;
 }
 /* 分区选择格(2026-10-08):点击开弹窗而非行内输入 —— 用 pointer + 虚线下划线把"可点选"显出来,
    与参照列(readonly input + 点击选择)的观感区分开 */

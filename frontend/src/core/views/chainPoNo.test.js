@@ -41,10 +41,9 @@ test('② 检验/退回 → 入库:行级订单号落「源单编号」;不合�
   assert.match(button, /Object poNo = row\.get\("采购单号"\)/, '处理单头采购单号必须行级优先')
   assert.match(button, /if \(poNo == null \|\| nz\(poNo\)\.isEmpty\(\)\) poNo = ih\.get\("采购订单号"\)/,
     '行级为空才回落检验单头')
-  // 让步接收入库(特采=是)的行也要落源单编号
-  assert.match(button, /if \(r\.get\("采购单号"\) != null && !String\.valueOf\(r\.get\("采购单号"\)\)\.isBlank\(\)\) \{/,
-    '让步接收自动生入库行 → 源单编号')
-  assert.match(button, /line\.put\("源单编号", r\.get\("采购单号"\)\)/, '让步接收入库行的源单编号取行级订单号')
+  // 2026-12-02「特采下线」后,让步接收不再由系统判定(客户直接填「合格数量」)⇒ 原「让步接收自动生入库行」的
+  // 独立分支已移除;检验/退回行 → 采购入库行的行级源单编号仍由 inspAutoPurchaseIn 统一下落。
+  assert.match(button, /line\.put\("源单编号", r\.get\("采购单号"\)\)/, '检验/退回行 → 入库行的源单编号取行级订单号')
 })
 
 test('③ 转ERP:采购入库单按行取源单编号,表头多单串被显式忽略', () => {

@@ -272,11 +272,15 @@ public class MobilePickController {
         for (Map<String, Object> it : items) {
             String woNo = str(it.get("woNo"));
             int line = toInt(it.get("line"));
+            // 2026-12-02 用户口径「扫码生成生产领料单(组装和混料),不要同时生成,现在需要和生产领料
+            //   扫工单码一样做选择」⇒ 每张工单行只生成**现场选定的那一种**(kind 空 = 老行为,两张都生成)。
+            String kind = normalizePickKind(str(it.get("kind")));
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("工单号", woNo);
             row.put("工单行号", line);
+            if (!kind.isEmpty()) row.put("领料类型", kind);
             try {
-                Map<String, Object> r = generateOne(woNo, line, wantPrint);
+                Map<String, Object> r = generateOne(woNo, line, wantPrint, kind);
                 row.putAll(r);
                 ok.add(row);
             } catch (RuntimeException e) {
@@ -338,15 +342,21 @@ public class MobilePickController {
                         + " ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.scx,N'') AS 生产线,"
                         + " ISNULL(p.完工状态,N'') AS 完工状态,"
                         + " d.id AS 台账id, ISNULL(d.领料单号,N'') AS 领料单号, ISNULL(d.状态,N'') AS 状态,"
-                        + " ISNULL(d.已领项数,0) AS 已领项数, ISNULL(d.物料项数,0) AS 物料项数"
+                        + " ISNULL(d.领料类型,N'组装') AS 领料类型,"
+                        + " ISNULL(d.已领项数,0) AS 已领项数, ISNULL(d.物料项数,0) AS 物料项数,"
+                        // 该工单行到底开了几张单(2026-12-02:现在可以只建组装或只建混料,两张也可能都有)
+                        + " (SELECT COUNT(*) FROM dbo.wo_pick_doc c"
+                        + "   WHERE c.工单号 = p.pl_no AND c.工单行号 = p.pl_xc AND c.状态 <> N'已作废') AS 已开单数"
                         + " FROM dbo.plang p"
                         // LEFT JOIN:物料档案可能没建档,这时显示空而不是把工单丢掉
                         + " LEFT JOIN dbo.bs_inv i ON i.存货编码 = p.dm"
-                        + " LEFT JOIN dbo.wo_pick_doc d"
-                        // 2026-11-18:一个工单行现在可能有组装 + 混料两张单,
-                        // 这里按**组装**那张 JOIN 以保持"一行一条工单行"(混料单在 /create/list 里看)
-                        + "   ON d.工单号 = p.pl_no AND d.工单行号 = p.pl_xc AND d.状态 <> N'已作废'"
-                        + "  AND ISNULL(d.领料类型,N'组装') = N'组装'"
+                        // 2026-12-02:原先是"只认组装那张"的 JOIN —— 现在现场可以**只建混料**,
+                        //   那样这张工单会一直显示「未开单」,又被扫一遍、又建一张混料单。
+                        //   ⇒ 改成任意一张在册单都算已开单;两张都有时优先取组装那张(排序在前)。
+                        + " OUTER APPLY (SELECT TOP 1 x.id, x.领料单号, x.状态, x.已领项数, x.物料项数, x.领料类型, x.创建时间"
+                        + "              FROM dbo.wo_pick_doc x"
+                        + "              WHERE x.工单号 = p.pl_no AND x.工单行号 = p.pl_xc AND x.状态 <> N'已作废'"
+                        + "              ORDER BY CASE ISNULL(x.领料类型,N'组装') WHEN N'组装' THEN 0 ELSE 1 END, x.id) d"
                         + " WHERE ISNULL(p.asp_cancel,'N') <> 'Y'");
         List<Object> args = new ArrayList<>();
         if (!kw.isEmpty()) {
@@ -383,6 +393,10 @@ public class MobilePickController {
             m.put("已开单", r.get("台账id") != null);
             m.put("台账id", r.get("台账id"));
             m.put("领料单号", r.get("领料单号"));
+            // 2026-12-02:领料类型(= 组装/混料)+ 这张工单行一共开了几张单 ——
+            //   现场可以只建混料,列表上要看得出来,别让人以为"没开单"再扫一遍。
+            m.put("领料类型", r.get("领料类型"));
+            m.put("已开单数", r.get("已开单数"));
             m.put("状态", r.get("状态"));
             m.put("已领项数", r.get("已领项数"));
             m.put("物料项数", r.get("物料项数"));
@@ -411,7 +425,7 @@ public class MobilePickController {
      * 0 数量行不参与库存记账({@code StockLedgerService.apply} 对 qty=0 直接 continue),
      * 所以这张草稿单挂着不会动库存;不做退料就整单作废、不产生退料单。
      *
-     * @param body {woNo:工单号, line:工单行号(0=取该工单第一行)}
+     * @param body {woNo:工单号, line:工单行号(0=取该工单第一行), kind?:领料类型(组装/混料,空=两张都生成)}
      * @return {id:台账主键, 领料单号, 退料单号, 工单:{...}, 领料明细:[...], 退料明细:[...], 打印:{...}}
      */
     @PostMapping("/generate")
@@ -423,7 +437,7 @@ public class MobilePickController {
         String woNo = str(body.get("woNo"));
         int wantLine = toInt(body.get("line"));
         if (woNo.isEmpty()) throw new IllegalArgumentException("请先扫描或输入工单号");
-        return ApiResult.ok(generateOne(woNo, wantLine, true));
+        return ApiResult.ok(generateOne(woNo, wantLine, true, normalizePickKind(str(body.get("kind")))));
     }
 
     /**
@@ -438,6 +452,31 @@ public class MobilePickController {
      * @return 生单结果(与 {@code /generate} 的 data 同结构)
      */
     private Map<String, Object> generateOne(String woNo, int wantLine, boolean wantPrint) {
+        // 兼容:不指定类型 = 「两张都生成」的旧行为(只给没有类型选择的老调用方用)
+        return generateOne(woNo, wantLine, wantPrint, "");
+    }
+
+    /**
+     * 生单核心(可指定领料类型)。
+     *
+     * <p>2026-12-02 用户口径:「扫码生成生产领料单(组装和混料),不要同时生成,
+     *   现在需要和生产领料扫工单码一样做选择。」⇒ 现场先选「组装领料 / 混料领料」,
+     *   这里**只生成选中的那一种**,不再一次吐两张单。
+     *
+     * <p>三种取值:
+     * <ul>
+     *   <li>{@code 组装} —— 只生成组装领料那一张;</li>
+     *   <li>{@code 混料} —— 只生成混料领料那一张(仍按组装 BOM 找半成品,再读《混料物料清单》);
+     *       找不到半成品/清单没维护 ⇒ 明确报错,**不悄悄退化成组装单**;</li>
+     *   <li>空 —— 老行为:组装 + 混料都生成。</li>
+     * </ul>
+     *
+     * @param wantKind 见上の三种取值(空/组装/混料,其他值直接拒)
+     */
+    private Map<String, Object> generateOne(String woNo, int wantLine, boolean wantPrint, String wantKind) {
+        String kind = normalizePickKind(wantKind);
+        boolean onlyAsm = KIND_ASSEMBLY.equals(kind);
+        boolean onlyMix = KIND_MIX.equals(kind);
         Map<String, Object> wo = resolveWoLine(woNo, wantLine);
         String lineWoNo = str(wo.get("工单号"));
         int line = toInt(wo.get("工单行号"));
@@ -459,10 +498,12 @@ public class MobilePickController {
             throw new IllegalStateException("工单 " + lineWoNo + " 第 " + line + " 行已结案,不能再开领料单");
         }
 
-        // 已开过**组装**单就不重开 —— 用户第二次扫同一行时应当"进到那张单",而不是再开一对空单
-        WoPickDocService.PickDoc exist = docs.findActive(lineWoNo, line, KIND_ASSEMBLY);
+        // 已开过**同一种**单就不重开 —— 用户第二次扫同一行时应当"进到那张单",而不是再开一张空单。
+        // 2026-12-02:按现场选定的类型判(选混料就只看混料那张),不再一律拿组装单挡。
+        WoPickDocService.PickDoc exist = docs.findActive(lineWoNo, line,
+                onlyMix ? KIND_MIX : KIND_ASSEMBLY);
         if (exist != null) {
-            return existingResult(exist, lineWoNo, line, wo, wantPrint);
+            return existingResult(exist, lineWoNo, line, wo, wantPrint, kind);
         }
 
         // BOM 取数(2026-11-13 收口到 WorkOrderBomService):
@@ -507,11 +548,14 @@ public class MobilePickController {
         //   BOM 来源文案/单号由这里算好传进去(远端把 BOM 收口成 WorkOrderBomService.Bom 之后,
         //   方法里已经没有 bomHead 了):临时工单没有独立单号,备注写「临时工单用料」。
         String asmBomNo = "临时工单".equals(bom.source()) ? "" : bom.docNo();
-        Map<String, Object> asm = createPickDoc(wo, productCode, str(wo.get("产品名称")),
-                "生产领料·" + bomLabel, asmBomNo, bomLines, KIND_ASSEMBLY, woQty, wantPrint, user);
-
+        Map<String, Object> asm = null;
         List<Map<String, Object>> made = new ArrayList<>();
-        made.add(asm);
+        // 2026-12-02:选了「混料」就**不建组装单**(用户口径「不要同时生成」)
+        if (!onlyMix) {
+            asm = createPickDoc(wo, productCode, str(wo.get("产品名称")),
+                    "生产领料·" + bomLabel, asmBomNo, bomLines, KIND_ASSEMBLY, woQty, wantPrint, user);
+            made.add(asm);
+        }
         Map<String, Object> mix = null;
 
         // ② 混料领料单(2026-11-18 用户口径,同日二次改口径)——
@@ -521,39 +565,64 @@ public class MobilePickController {
         //   ⇒ 半成品 = 组装清单里编码含 **TB 的那一行(与"只显示不领料"同一判定);
         //     它自己的清单 = 《混料物料清单》(bs_mix_bom,面板 MIX_BOM)里 产品编号 = 半成品编码
         //     (归一后)的那一张 —— 与手机扫码「扫码混料」同源,不再读半成品的组装物料清单。
-        try {
-            for (Map<String, Object> b : bomLines) {
-                String semiCode = str(b.get("物料编号"));
-                if (!isSemiFinished(semiCode)) continue;
-                // 半成品自己的混料配方:MixBomService 负责候选归一(**TB / -tb)与清单定位
-                com.yinjia.mes.service.MixBomService.Doc mixBom = mixBomService.of(semiCode);
-                if (mixBom.isEmpty()) {                               // 半成品没维护混料清单 ⇒ 不出单
-                    log.info("工单 {} 第 {} 行的半成品 {} 在《混料物料清单》里没有明细,不生成混料领料单",
-                            lineWoNo, line, semiCode);
-                    continue;
+        // 2026-12-02:选了「组装」就整段跳过;选了「混料」时若找不到可出的混料单要明确报错。
+        if (!onlyAsm) {
+            try {
+                for (Map<String, Object> b : bomLines) {
+                    String semiCode = str(b.get("物料编号"));
+                    if (!isSemiFinished(semiCode)) continue;
+                    // 半成品自己的混料配方:MixBomService 负责候选归一(**TB / -tb)与清单定位
+                    com.yinjia.mes.service.MixBomService.Doc mixBom = mixBomService.of(semiCode);
+                    if (mixBom.isEmpty()) {                               // 半成品没维护混料清单 ⇒ 不出单
+                        log.info("工单 {} 第 {} 行的半成品 {} 在《混料物料清单》里没有明细,不生成混料领料单",
+                                lineWoNo, line, semiCode);
+                        continue;
+                    }
+                    List<Map<String, Object>> mixLines = mixToPickLines(mixBom.lines());
+                    if (mixLines.isEmpty()) continue;                     // 清单行都没有物料编号 ⇒ 不出空单
+                    // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
+                    double base = round4(woQty * num(b.get("用量")));
+                    String mixNo = mixBom.docNo();
+                    mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
+                            "生产领料·混料物料清单 " + mixNo, mixNo, mixLines, KIND_MIX, base, wantPrint, user);
+                    made.add(mix);
+                    break;   // 一个工单行目前只有一个半成品;多的话唯一约束会撞,取第一个即可
                 }
-                List<Map<String, Object>> mixLines = mixToPickLines(mixBom.lines());
-                if (mixLines.isEmpty()) continue;                     // 清单行都没有物料编号 ⇒ 不出空单
-                // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
-                double base = round4(woQty * num(b.get("用量")));
-                String mixNo = mixBom.docNo();
-                mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
-                        "生产领料·混料物料清单 " + mixNo, mixNo, mixLines, KIND_MIX, base, wantPrint, user);
-                made.add(mix);
-                break;   // 一个工单行目前只有一个半成品;多的话唯一约束会撞,取第一个即可
+            } catch (RuntimeException e) {
+                // 混料单失败**不回滚组装单**:组装那张已经建好、号也占了,
+                // 整体报错只会让现场以为"什么都没生成"。原因带回前端提示,组装单照常可用。
+                log.warn("混料领料单生成失败(组装单已生成):{}/{} - {}", lineWoNo, line, e.getMessage(), e);
+                // 2026-12-02:现场只要混料这一张时,失败就是失败 —— 不能"报成功却什么都没建"
+                if (onlyMix) throw e;
             }
-        } catch (RuntimeException e) {
-            // 混料单失败**不回滚组装单**:组装那张已经建好、号也占了,
-            // 整体报错只会让现场以为"什么都没生成"。原因带回前端提示,组装单照常可用。
-            log.warn("混料领料单生成失败(组装单已生成):{}/{} - {}", lineWoNo, line, e.getMessage(), e);
+        }
+        if (mix == null && onlyMix) {
+            throw new IllegalStateException("这一行生成不了混料领料单:组装清单里没有半成品(**TB),"
+                    + "或半成品在《混料物料清单》里没有明细。工单 " + lineWoNo + " 第 " + line + " 行 —— "
+                    + "请先在 数据建模 → 生产 → 混料物料清单 维护,或改选「组装领料」");
         }
 
-        Map<String, Object> out = new LinkedHashMap<>(asm);
+        // 顶层字段以"这次真正生成的那张单"为准:选了混料就取混料那张(单号/明细/打印载荷都对得上)
+        Map<String, Object> out = new LinkedHashMap<>(asm != null ? asm : mix);
         out.put("工单", wo);
-        // 新结构:一个工单行可能生成两张单,前端按这个数组逐个列出
+        // 新结构:数组里是**这次生成/复用的单**(选了类型就只有一张)
         out.put("单据", made);
         if (mix != null) out.put("混料单", mix);
         return out;
+    }
+
+    /**
+     * 领料类型入参归一(2026-12-02)。
+     *
+     * @param v 空 / 组装 / 混料
+     * @return 空串(不指定=两张都生成)/ {@link #KIND_ASSEMBLY} / {@link #KIND_MIX}
+     */
+    private static String normalizePickKind(String v) {
+        String s = v == null ? "" : v.trim();
+        if (s.isEmpty()) return "";
+        if (KIND_ASSEMBLY.equals(s) || "组装领料".equals(s)) return KIND_ASSEMBLY;
+        if (KIND_MIX.equals(s) || "混料领料".equals(s)) return KIND_MIX;
+        throw new IllegalArgumentException("未知的领料类型:" + s + "(只能是「组装」或「混料」)");
     }
 
     /**
@@ -715,13 +784,19 @@ public class MobilePickController {
             if (raced != null) {
                 log.warn("手机扫码生单并发撞唯一约束:{}/{} [{}];已回落到既有台账 {}",
                         lineWoNo, line, kind, raced.id(), e);
-                return existingResult(raced, lineWoNo, line, wo, wantPrint);
+                return existingResult(raced, lineWoNo, line, wo, wantPrint, kind);
             }
             throw e;
         }
 
         // 领料明细落到 wo_pick_line(生产领料单要等提交才生成,见 submit)
         insertPickLines(id, outItems, qtyBase, user);
+
+        // 领料部门(2026-11-30 用户口径「没有带领料部门,需要带入领料部门,领料部门默认是
+        //   账号的所在部门,可以修改」):生成即把**当前账号所属部门**记到台账上,
+        //   纸面抬头印它;手机端单据页可改(改的也是这一列);提交时沿用它。
+        Dept docDept = deptOf(user);
+        if (docDept.present()) docs.setDept(id, docDept.code(), docDept.name(), user);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);
@@ -768,37 +843,65 @@ public class MobilePickController {
     }
 
     /**
-     * 当前登录账号**所属部门** → 领料/退料部门(2026-11-24 用户口径:
-     * 「扫码填表关联领料部门,领料部门根据账号所属部门来填入」)。
+     * 当前登录账号**在组织架构里所属的部门** → 领料/退料部门的默认值
+     * (2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
+     *  2026-11-30 追加「默认必须=登录人在**组织结构**中所属的部门,之后才是下拉可改」)。
      *
-     * <p>取值链:{@code yj_user.dept_id → bs_dept.id} ⇒ 返回 {@code {编码, id, 名称}}。
-     * 账号没配部门 / 部门被删 / 表读不到 ⇒ 三项全空串,**不猜、不拦**(部门不是必填,
-     * 但这张单会缺"谁领的料"这一格,现场看得到、能自己补)。
+     * <p>🔴 2026-11-30 修表:组织架构维护的是 **{@code yj_dept}**(系统功能 → 组织架构,
+     * `yj_dept(id,parent_id,dept_name,sort)`),账号绑定在 {@code yj_user.dept_id};
+     * 而 {@code bs_dept} 是**金蝶部门档案**(BM000xx,基础资料),两者 id 语义完全不同。
+     * 之前这里 JOIN 的是 {@code bs_dept},于是 jxg(dept_id=16=仓管部)等账号一律解析不到部门
+     * ⇒ 纸面「领料部门」空白。现在以 `yj_dept` 为准。
      *
-     * <p>⚠ 部门编码是金蝶侧的键({@code BM000xx}),写进面板的「领料部门」字段
-     * (物理列仍是 部门编码,参照 DEPT);转ERP 时 {@code KingdeePushService} 直接读这一列。
+     * <p>金蝶侧要的是**部门编码**(BM000xx),而组织架构没有编码列 ⇒ 这里按**部门名称**
+     * 到 {@code bs_dept} 做**尽力而为**的匹配(同名才认),匹配不到就只有名称、编码留空 ——
+     * 纸面/单据显示照常(印名称),转ERP 的编码等基础资料补齐后自动就有。
+     *
+     * <p>账号没配部门 ⇒ 三项全空,不猜、不拦(部门不是必填,现场可在手机单据页下拉补选)。
      */
     private Dept deptOf(String user) {
         if (user == null || user.isBlank()) return Dept.EMPTY;
         try {
             List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(d.部门编码,N'') AS 编码, d.id AS id, ISNULL(d.部门名称,N'') AS 名称"
-                            + " FROM dbo.yj_user u JOIN dbo.bs_dept d ON d.id = u.dept_id"
-                            + " WHERE u.username = ? AND ISNULL(u.asp_cancel,'N') <> 'Y'"
-                            + "   AND ISNULL(d.asp_cancel,'N') <> 'Y'", user);
+                    "SELECT TOP 1 d.id AS id, ISNULL(d.dept_name,N'') AS 名称"
+                            + " FROM dbo.yj_user u JOIN dbo.yj_dept d ON d.id = u.dept_id"
+                            + " WHERE u.username = ? AND ISNULL(u.asp_cancel,'N') <> 'Y'", user);
             if (rows.isEmpty()) return Dept.EMPTY;
             Map<String, Object> r = rows.get(0);
-            return new Dept(str(r.get("编码")), toLong(r.get("id")), str(r.get("名称")));
+            String name = str(r.get("名称"));
+            if (name.isEmpty()) return Dept.EMPTY;
+            return new Dept(bsDeptCodeOfName(name), toLong(r.get("id")), name);
         } catch (RuntimeException e) {
             log.debug("取账号所属部门失败(部门不是必填,按空处理):{}", e.getMessage());
             return Dept.EMPTY;
         }
     }
 
-    /** 账号所属部门(编码 / id / 名称);没有部门的账号三项为空串 */
+    /**
+     * 组织架构部门名称 → 金蝶部门档案编码({@code bs_dept.部门编码})。
+     *
+     * <p>只认**同名**(去空格后相等);组织架构与金蝶两套部门口径并不一一对应
+     * (如「仓管部」在金蝶侧是「仓库/仓储部」),这时返回空串 —— 不硬套一个别的部门。
+     */
+    private String bsDeptCodeOfName(String deptName) {
+        String n = deptName == null ? "" : deptName.trim();
+        if (n.isEmpty()) return "";
+        try {
+            List<String> codes = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(部门编码,N'') FROM dbo.bs_dept"
+                            + " WHERE LTRIM(RTRIM(ISNULL(部门名称,N''))) = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " ORDER BY CASE WHEN ISNULL(停用,0) = 1 THEN 1 ELSE 0 END, id",
+                    String.class, n);
+            return codes.isEmpty() ? "" : codes.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** 账号所属部门(金蝶编码可空 / yj_dept id / 名称);没有部门的账号三项为空 */
     private record Dept(String code, long id, String name) {
         static final Dept EMPTY = new Dept("", 0L, "");
-        boolean present() { return code != null && !code.isBlank(); }
+        boolean present() { return (name != null && !name.isBlank()) || (code != null && !code.isBlank()); }
     }
 
     /**
@@ -1079,11 +1182,17 @@ public class MobilePickController {
             it.put("可退数量", round4(Math.max(0, num(it.get("数量")) - ret)));
         }
         out.put("领料明细", pickLines);
-        // 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」)。
-        // 已完成单读它自己那张生产领料单头的部门(别人可能代填过);未完成单按当前账号所属部门显示。
+        // 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
+        //   2026-11-30 追加「默认是**组织结构里**账号的部门,之后才是下拉可改」)⇒ 取值顺序:
+        //   ① 台账上那份(生成时已按组织架构写入账号部门,手机端改的也是它);
+        //   ② 已提交的单读它自己那张生产领料单头的部门编码(别人可能代填过);
+        //   ③ 都没有 ⇒ 当前账号在组织架构里的部门。
+        //   名称与编码分开取:组织架构(yj_dept)只有名称,金蝶编码(bm)按同名尽力匹配、可能为空。
         Dept cur = deptOf(currentUserName());
-        String deptCode = cur.code(), deptName = cur.name();
-        if (!draft && d.outNo() != null && !d.outNo().isBlank()) {
+        String deptCode = str(d.deptCode());
+        String deptName = str(d.deptName());
+        if (deptCode.isEmpty() && deptName.isEmpty()) { deptCode = cur.code(); deptName = cur.name(); }
+        if (!draft && !deptCode.isEmpty() && d.outNo() != null && !d.outNo().isBlank()) {
             List<Map<String, Object>> head = jdbc.queryForList(
                     "SELECT TOP 1 ISNULL(部门编码,N'') AS 编码 FROM dbo.bd_material_out WHERE 单据编号 = ?",
                     d.outNo());
@@ -1105,6 +1214,113 @@ public class MobilePickController {
     }
 
     /**
+     * 当前登录账号**在组织架构里的部门**(2026-12-01)。
+     *
+     * <p>用途:手机端「其他领料 / 其他退料」的**部门下拉默认值**(用户口径
+     * 「其他领料和退料的部门都是蒋小刚,应该是默认登陆人部门,并且可选」)。
+     * 候选列表仍走 {@code /depts}(组织架构 yj_dept);这里只回答"我是哪个部门"。
+     *
+     * @return {id, 名称, 编码}(账号没配部门 ⇒ 三项为空,前端就不预选)
+     */
+    @GetMapping("/myDept")
+    public ApiResult<Map<String, Object>> myDept() {
+        perm.requirePanelView(PANEL_SELF);
+        Dept d = deptOf(currentUserName());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", d.id());
+        out.put("名称", d.name());
+        out.put("编码", d.code());
+        return ApiResult.ok(out);
+    }
+
+    /**
+     * 领料部门候选(2026-11-30 用户口径:「部门的下拉带入组织架构里面的部门就可以」)。
+     *
+     * <p>唯一真源 = **组织架构的部门 {@code yj_dept}**(系统功能 → 组织架构里那棵树,
+     * 与「登录人所属部门」是同一张表 —— 这样下拉里一定找得到自己的部门)。
+     * {@code bs_dept} 是金蝶部门档案(BM000xx),只用来**按名称**补一个编码给转ERP 用。
+     *
+     * @return [{id, 名称, 编码(可空), 上级id}],按 sort、id 排序(与组织架构树同序)
+     */
+    @GetMapping("/depts")
+    public ApiResult<List<Map<String, Object>>> depts() {
+        perm.requirePanelView(PANEL_SELF);
+        List<Map<String, Object>> out = new ArrayList<>();
+        try {
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT d.id AS id, ISNULL(d.dept_name,N'') AS 名称, ISNULL(d.parent_id,0) AS 上级id,"
+                            + " ISNULL((SELECT TOP 1 b.部门编码 FROM dbo.bs_dept b"
+                            + "          WHERE LTRIM(RTRIM(ISNULL(b.部门名称,N''))) = LTRIM(RTRIM(ISNULL(d.dept_name,N'')))"
+                            + "            AND ISNULL(b.asp_cancel,'N') <> 'Y'"
+                            + "          ORDER BY CASE WHEN ISNULL(b.停用,0) = 1 THEN 1 ELSE 0 END, b.id), N'') AS 编码"
+                            + " FROM dbo.yj_dept d"
+                            + " ORDER BY ISNULL(d.sort,99), d.id")) {
+                String name = str(r.get("名称"));
+                if (name.isEmpty()) continue;
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("id", r.get("id"));
+                m.put("名称", name);
+                m.put("编码", str(r.get("编码")));
+                m.put("上级id", r.get("上级id"));
+                out.add(m);
+            }
+        } catch (RuntimeException e) {
+            // 部门表读不到不该把手机端单据页打死:返回空清单,前端下拉为空、纸面就不印部门
+            log.debug("取组织架构部门失败(返回空清单):{}", e.getMessage());
+        }
+        return ApiResult.ok(out);
+    }
+
+    /**
+     * 改「领料部门」(2026-11-30 用户口径:「领料部门默认是账号的所在部门,可以修改」)。
+     *
+     * <p>改的是**台账**({@code wo_pick_doc.领料部门编码/名称})——生成阶段还没建生产领料单,
+     * 纸面补打印与提交后的单头都读这一份。只允许改**未完成**的单(已提交的部门跟单走)。
+     *
+     * @param body {id:台账主键} 或 {outNo:领料单号};带 {部门id}(组织架构 yj_dept.id)
+     *             或老的 {部门编码}(金蝶 bs_dept.部门编码);两者都为空的空串 = 清空
+     * @return {领料部门, 领料部门名称}(落库后的值)
+     */
+    @PostMapping("/dept")
+    public ApiResult<Map<String, Object>> setDept(@RequestBody Map<String, Object> body) {
+        perm.requirePanelView(PANEL_SELF);
+        requireLedger();
+        long id = toLong(body.get("id"));
+        String outNo = str(body.get("outNo"));
+        WoPickDocService.PickDoc d = id > 0 ? docs.byId(id)
+                : (outNo.isEmpty() ? null : docs.findByOutNo(outNo));
+        if (d == null) throw new IllegalArgumentException("没有找到这张领料单(可能已作废)");
+        if (!WoPickDocService.STATE_OPEN.equals(str(d.state()))) {
+            throw new IllegalStateException("这张单已经提交(状态:" + d.state() + "),部门不能再改");
+        }
+        String code = str(body.get("部门编码"));
+        String name = "";
+        long deptId = toLong(body.get("部门id"));
+        if (deptId > 0) {
+            // 组织架构(yj_dept)是部门真源:按 id 取名称,编码按名称到金蝶档案里尽力匹配
+            List<Map<String, Object>> byId = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(dept_name,N'') AS 名称 FROM dbo.yj_dept WHERE id = ?", deptId);
+            if (byId.isEmpty()) throw new IllegalArgumentException("组织架构里没有这个部门:id=" + deptId);
+            name = str(byId.get(0).get("名称"));
+            if (name.isEmpty()) throw new IllegalArgumentException("组织架构里这个部门没有名称:id=" + deptId);
+            code = bsDeptCodeOfName(name);
+        } else if (!code.isEmpty()) {
+            // 兼容老调用:直接给金蝶部门编码
+            name = deptNameOf(code);
+            if (name.isEmpty()) throw new IllegalArgumentException("组织架构里没有这个部门:" + code);
+        }
+        if (!docs.setDept(d.id(), code, name, currentUserName())) {
+            throw new IllegalStateException("改领料部门失败(单据可能刚被作废),请刷新后重试");
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", d.id());
+        out.put("领料单号", d.outNo());
+        out.put("领料部门", code);
+        out.put("领料部门名称", name);
+        return ApiResult.ok(out);
+    }
+
+    /**
      * 扫物料码:确认**这个物料码存在**,并返回它的库存可用量、批次明细与"允许填多少"。
      *
      * <p>用户口径:「扫的是物料码,如果对应的物料码存在,就可以填写领料数量
@@ -1122,10 +1338,31 @@ public class MobilePickController {
         perm.requireAnyPerm(PANEL_SELF, "扫码核销", "pick");
         requireLedger();
         long id = toLong(body.get("id"));
-        String code = str(body.get("code"));
+        String raw = str(body.get("code"));
         String side = "back".equals(str(body.get("side"))) ? "back" : "pick";
         if (id <= 0) throw new IllegalArgumentException("单据标识缺失,请重新打开单据");
-        if (code.isEmpty()) throw new IllegalArgumentException("请先扫描或输入物料编码");
+        if (raw.isEmpty()) throw new IllegalArgumentException("请先扫描或输入物料编码");
+
+        // 2026-11-30:手机端/扫码枪可能把**整串二维码原文**直接送上来(老客户端、
+        //   或「0@编码@批号@每箱数量」被当成物料编码)。服务端自己按同一套码规则再拆一次,
+        //   这样"码格式"永远不是扫不了料的原因(纯编码输入照旧原样用)。
+        //   码规则与前端 scanCode.parseMaterialCode 一致:公司代码@物料编码[@批号[@每箱数量]],
+        //   首段 ≤3 位纯数字视为占位(现场码首段就是 0);'|' 分隔的老码同样兼容。
+        String code = raw;
+        String batchFromCode = "";
+        if (raw.contains("@") || raw.contains("|")) {
+            String sep = raw.contains("@") ? "@" : "\\|";
+            java.util.List<String> segs = new ArrayList<>();
+            for (String s : raw.split(sep, -1)) {
+                String t = s == null ? "" : s.trim();
+                if (!t.isEmpty()) segs.add(t);
+            }
+            if (segs.size() > 1 && segs.get(0).matches("\\d{1,3}")) segs.remove(0);
+            if (!segs.isEmpty()) code = segs.get(0);
+            if (segs.size() > 1) batchFromCode = segs.get(1);
+        }
+        String batchParam = str(body.get("batch"));
+        String batchIn = batchParam.isEmpty() ? batchFromCode : batchParam;
 
         WoPickDocService.PickDoc d = docs.byId(id);
         if (d == null) throw new IllegalArgumentException("没有找到这张单据(可能已作废)");
@@ -1145,14 +1382,31 @@ public class MobilePickController {
             if (code.equals(str(it.get("编码")))) { hit = it; break; }
         }
         if (hit == null) {
+            // 2026-11-30:扫错单是现场最常见的"报错"(组装单扫了混料料,反之亦然)。
+            //   与其只说"不在本单里",不如直接指出**该去那张单扫**:同一工单行的另一种领料单,
+            //   或该物料所属的混料清单。前端把这句原样显示,现场一看就懂。
+            String cur = KIND_MIX.equals(str(d.pickKind())) ? KIND_ASSEMBLY : KIND_MIX;
+            String hint = "";
+            try {
+                WoPickDocService.PickDoc sibling = docs.findActive(d.woNo(), d.woLine(), cur);
+                if (sibling != null) {
+                    hint = ";这个物料可能属于【" + cur + "】领料单 " + sibling.outNo()
+                            + "(同一工单行 " + d.woNo() + " 第 " + d.woLine() + " 行),请到那张单里扫";
+                }
+            } catch (RuntimeException ignore) {
+                // 提示不出来不影响主流程
+            }
             throw new IllegalStateException("物料 " + code + " 不在本单的"
-                    + ("back".equals(side) ? "退料" : "领料") + "明细里:请核对是否扫错了料(本单只含组装BOM表里的用料)");
+                    + ("back".equals(side) ? "退料" : "领料") + "明细里:请核对是否扫错了料(本单只含"
+                    + (KIND_MIX.equals(str(d.pickKind())) ? "混料" : "组装") + "BOM表里的用料)" + hint);
         }
         // 半成品:只显示、不领料、可跳过(2026-11-16 用户口径)
         if (!"back".equals(side) && isSemiLine(hit)) {
             throw new IllegalStateException("物料 " + code + " 是半成品(编码含 **TB),本厂不入库、不需要领料:"
                     + "这一行只作展示,直接跳过即可");
         }
+        // 码里带的批号(拆出来的或前端传的)往下传给"批次明细排序优先"
+        final String batchOfCode = batchIn;
 
         // ② 库存可用量(按 物料+仓库 汇总;批次明细另给,前端沿用先进先出拆批)
         String wh = str(hit.get("仓库"));
@@ -1175,7 +1429,7 @@ public class MobilePickController {
         out.put("可用总量", total);
         out.put("允许上限", round4(Math.max(0, cap)));
         out.put("批次", stock);
-        out.put("扫到批次", str(body.get("batch")));
+        out.put("扫到批次", batchOfCode);
         return ApiResult.ok(out);
     }
 
@@ -1393,13 +1647,22 @@ public class MobilePickController {
         form.put("业务类型", BIZ_PICK);
         form.put("加工单号", d.woNo());
         form.put("工单行号", d.woLine());
-        form.put("领用人", user);
-        // 领料部门 = **当前登录账号所属部门**(2026-11-24 用户口径
-        //   「扫码填表关联领料部门,领料部门根据账号所属部门来填入」)。
+        // 2026-12-01:领用人存**姓名**(与「其他退料」那条链路对齐),账号只用于查档案
+        form.put("领用人", realNameOf(user));
+        // 领料部门 = **台账上那份**(2026-11-30 用户口径「领料部门默认是账号的所在部门,可以修改」):
+        //   生成时已把账号部门写进台账,手机端可能又改过 ⇒ 提交时优先用台账的值;
+        //   台账没有(老单/账号没配部门)才回落到当前账号所属部门。
         //   ⚠ 写的是面板标签「领料部门」(物理列仍是 部门编码,参照 DEPT)——
         //   转ERP 时 KingdeePushService 直接读这一列当金蝶的部门编码(BM000xx)。
         Dept pickDept = deptOf(user);
-        if (pickDept.present()) {
+        String deptCode = d.deptCode() == null ? "" : d.deptCode().trim();
+        if (!deptCode.isEmpty()) {
+            form.put("领料部门", deptCode);
+            List<Map<String, Object>> dRow = jdbc.queryForList(
+                    "SELECT TOP 1 id FROM dbo.bs_dept WHERE 部门编码 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    deptCode);
+            if (!dRow.isEmpty()) form.put("部门id", String.valueOf(dRow.get(0).get("id")));
+        } else if (pickDept.present()) {
             form.put("领料部门", pickDept.code());
             form.put("部门id", String.valueOf(pickDept.id()));
         }
@@ -1788,8 +2051,12 @@ public class MobilePickController {
         //   ⇒ 这里必须写 "工单号";写 "加工单号" 会被静默丢弃(实测存进去是 NULL)。
         backForm.put("工单号", d.woNo());
         backForm.put("工单行号", d.woLine());
-        backForm.put("领用人", user);
-        backForm.put("经手人编码", user);
+        // 2026-12-01 用户口径「这个名字要对齐」:领用人存**姓名**(与其他退料那条链路一致),
+        //   经手人编码存**员工编码**(bs_emp,转ERP 用),不再把账号塞进这两列。
+        String backEmpName = realNameOf(user);
+        backForm.put("领用人", backEmpName);
+        String backEmpCode = empCodeOf(backEmpName);
+        if (!backEmpCode.isEmpty()) backForm.put("经手人编码", backEmpCode);
         // 退料部门 = **当前账号所属部门**(2026-11-24 用户口径「扫码填表关联领料部门,
         //   领料部门根据账号所属部门来填入」)。标签是「退料部门」,物理列仍是 部门编码(参照 DEPT)。
         Dept backDept = deptOf(user);
@@ -2192,6 +2459,20 @@ public class MobilePickController {
      */
     private Map<String, Object> existingResult(WoPickDocService.PickDoc d, String woNo, int line,
                                                Map<String, Object> wo, boolean wantPrint) {
+        return existingResult(d, woNo, line, wo, wantPrint, "");
+    }
+
+    /**
+     * 同上,但按**领料类型**过滤 {@code 单据}(2026-12-02)。
+     *
+     * <p>现场只选了「组装」/「混料」其中一种时,重复扫码只要那一张 ——
+     * 否则会把另一种也列进结果、还跟着打印/重打,等于又"两张一起"了。
+     *
+     * @param kindFilter 空 = 不过滤(老行为);否则只返回该类型的单
+     */
+    private Map<String, Object> existingResult(WoPickDocService.PickDoc d, String woNo, int line,
+                                               Map<String, Object> wo, boolean wantPrint, String kindFilter) {
+        String filter = kindFilter == null ? "" : kindFilter.trim();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", d.id());
         out.put("领料单号", d.outNo());
@@ -2213,6 +2494,7 @@ public class MobilePickController {
         String pSpec = wo == null ? "" : str(wo.get("规格型号"));
         List<Map<String, Object>> made = new ArrayList<>();
         for (WoPickDocService.PickDoc x : docs.listActive(woNo, line)) {
+            if (!filter.isEmpty() && !filter.equals(x.pickKind())) continue;   // 只列现场选的那一种
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", x.id());
             m.put("领料单号", x.outNo());
@@ -2608,6 +2890,23 @@ public class MobilePickController {
             m.put("状态", d.state());
             m.put("领料类型", kind);
             m.put("打印日期", java.time.LocalDate.now().toString());
+            // 纸面抬头「领料部门」(2026-11-30 用户口径「没有带领料部门,需要带入领料部门」):
+            //   ① 台账上那份(生成时=账号部门,手机端可能改过);
+            //   ② 老台账没记 + 已有生产领料单 ⇒ 读单头部门编码换名称;
+            //   ③ 都取不到 ⇒ 当前登录账号所属部门。
+            // 纸面印的是**部门名称**(照片上那栏写的是"成型1线"这种),不是编码。
+            String deptName = str(d.deptName());
+            if (deptName.isEmpty() && !str(d.deptCode()).isEmpty()) deptName = deptNameOf(str(d.deptCode()));
+            if (deptName.isEmpty() && d.outNo() != null && !d.outNo().isBlank()) {
+                List<Map<String, Object>> h = jdbc.queryForList(
+                        "SELECT TOP 1 ISNULL(部门编码,N'') AS 编码 FROM dbo.bd_material_out WHERE 单据编号 = ?",
+                        d.outNo());
+                if (!h.isEmpty() && !str(h.get(0).get("编码")).isEmpty()) {
+                    deptName = deptNameOf(str(h.get(0).get("编码")));
+                }
+            }
+            if (deptName.isEmpty()) deptName = deptOf(currentUserName()).name();
+            m.put("领料部门", deptName);
             // 明细与页面同源(未完成读 wo_pick_line,已完成读生产领料单)
             for (Map<String, Object> it : linesOf(d.outNo(), "pick")) {
                 Map<String, Object> row = new LinkedHashMap<>();
@@ -2724,6 +3023,43 @@ public class MobilePickController {
     private String currentUserName() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null && auth.getName() != null && !auth.getName().isBlank() ? auth.getName() : "system";
+    }
+
+    /**
+     * 账号 → **姓名**(yj_user.real_name;查不到退回账号)。
+     *
+     * <p>2026-12-01 用户口径「这个名字要对齐,生产退料和其他退料来的不一样」:
+     * 其他退料那条链路写的是姓名(蒋小刚),生产领料/生产退料写的是账号(jxg) ⇒ 同一列两种值。
+     * 单据上的「领用人 / 经手人」是**人**,统一写姓名;账号只用来查档案。
+     */
+    private String realNameOf(String user) {
+        String u = user == null ? "" : user.trim();
+        if (u.isEmpty()) return user;
+        try {
+            List<String> n = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(real_name,N'') FROM dbo.yj_user WHERE username = ?", String.class, u);
+            String name = n.isEmpty() ? "" : n.get(0).trim();
+            return name.isEmpty() ? u : name;
+        } catch (RuntimeException e) {
+            return u;
+        }
+    }
+
+    /**
+     * 姓名 → **员工编码**(bs_emp)。单据的「经手人编码」列是给转ERP 用的编码,
+     * 之前这里塞的是账号(甚至别的链路塞姓名)⇒ 金蝶查不到。查不到就回空串(推送时按姓名再解析)。
+     */
+    private String empCodeOf(String userName) {
+        String n = userName == null ? "" : userName.trim();
+        if (n.isEmpty()) return "";
+        try {
+            List<String> c = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(员工编码,N'') FROM dbo.bs_emp WHERE LTRIM(RTRIM(ISNULL(员工名称,N''))) = ?",
+                    String.class, n);
+            return c.isEmpty() ? "" : c.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 }
 

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   DEFAULT_LOT, isDefaultLot, lotOf, defaultLotFirst, allocOrder,
-  checkByNeed, allocateChecked, checkAll, allCheckedState,
+  checkByNeed, allocateChecked, checkAll, allCheckedState, skippedScanned,
 } from './batchAlloc.js'
 
 /**
@@ -128,4 +128,44 @@ test('表头全选框状态:全不勾=false / 全勾=true / 一半=indeterminate
   assert.equal(allCheckedState([{ avail: 5, checked: true }, { avail: 3, checked: false }]), 'indeterminate')
   assert.equal(allCheckedState([{ avail: 0, checked: false }, { avail: 3, checked: true }]), true,
     '可用量为 0 的批次不参与全选框判断')
+})
+
+// ── 2026-12-02:扫到的那一批「这次不领」⇒ 标黄(纯展示,不拦) ─────────────────────
+test('skippedScanned:扫到的那批没量、别的批有量 ⇒ true(标黄)', () => {
+  const rows = [
+    { lot: 'PC0000', avail: 5, checked: true, qty: 5, scanned: false },
+    { lot: 'TL-20261001', avail: 30, checked: false, qty: 0, scanned: true },
+  ]
+  assert.equal(skippedScanned(rows), true)
+})
+
+test('skippedScanned:扫到的那批有量 ⇒ false(正常出库,不标黄)', () => {
+  const rows = [
+    { lot: 'PC0000', avail: 5, checked: true, qty: 5, scanned: false },
+    { lot: 'TL-20261001', avail: 30, checked: true, qty: 3, scanned: true },
+  ]
+  assert.equal(skippedScanned(rows), false)
+})
+
+test('skippedScanned:还没填数量(合计 0)⇒ false(刚扫完不能一见黄)', () => {
+  const rows = [
+    { lot: 'PC0000', avail: 5, checked: false, qty: 0, scanned: false },
+    { lot: 'TL-20261001', avail: 30, checked: false, qty: 0, scanned: true },
+  ]
+  assert.equal(skippedScanned(rows), false)
+})
+
+test('skippedScanned:码里没带批号(没有 scanned 行)⇒ false', () => {
+  assert.equal(skippedScanned([{ lot: 'PC0000', avail: 5, checked: true, qty: 5 }]), false)
+  assert.equal(skippedScanned([]), false)
+  assert.equal(skippedScanned(null), false)
+})
+
+test('skippedScanned:同一批号跨多仓(多行都 scanned)时,只要有一条被扣就不算跳过', () => {
+  const rows = [
+    { lot: 'TL-1', avail: 3, checked: true, qty: 3, scanned: true },
+    { lot: 'TL-1', avail: 4, checked: false, qty: 0, scanned: true },
+    { lot: 'PC0000', avail: 9, checked: true, qty: 2, scanned: false },
+  ]
+  assert.equal(skippedScanned(rows), false)
 })

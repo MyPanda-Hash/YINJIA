@@ -86,6 +86,8 @@
             {{ current?.['存货编码'] || '' }} · {{ current?.['规格型号'] || '—' }} · {{ current?.['计量单位'] || '—' }}
           </span>
         </div>
+        <!-- 码里带的批次号 / 数量 + 连带出来的仓库(2026-12-02:只展示,不影响领料逻辑) -->
+        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" />
         <div class="mo-batch-head">
           <el-checkbox
             :model-value="batchAllOn === true"
@@ -102,7 +104,11 @@
           v-for="(b, i) in selRows"
           :key="i"
           class="mo-batch-row"
-          :class="{ 'is-checked': b.checked, 'is-scanned': b.scanned }"
+          :class="{
+            'is-checked': b.checked,
+            'is-scanned': b.scanned,
+            'is-skip': skipScanned && b.scanned && round4(b.qty) <= 0,
+          }"
         >
           <el-checkbox :model-value="b.checked" @change="(v) => onBatchCheck(i, v)" />
           <span class="mo-bh-lot">
@@ -116,11 +122,17 @@
           <span class="mo-bh-avail num">{{ fmt(b.avail) }}</span>
           <span class="mo-bh-qty num">{{ b.qty > 0 ? fmt(b.qty) : '—' }}</span>
         </div>
+        <!-- 扫到的那一批这次不领 ⇒ 标黄提醒(不拦「加入清单」,只是让人看见) -->
+        <div v-if="skipScanned" class="mo-batch-tip mo-batch-tip-skip">
+          {{ tt('扫到的这一批这次不领:不影响加入清单,只是提醒这批没出库') }}
+        </div>
         <div class="mo-batch-tip">{{ tt('勾选的批次按顺序自动填入本次数量（PC0000 最先）') }}</div>
       </template>
 
       <!-- ══════════ 退料:候选批次卡(点一行选中,数量按这一批算)══════════ -->
       <template v-else>
+        <!-- 码里带的批次号 / 数量 + 连带出来的仓库(2026-12-02:只展示,不影响退料逻辑) -->
+        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" />
         <div
           v-for="(c, i) in candidates"
           :key="i"
@@ -142,6 +154,24 @@
         </div>
       </template>
 
+      <!-- 部门(2026-12-01 用户口径「其他领料和退料的部门都是蒋小刚,应该是默认登陆人部门,
+           并且可选」):默认 = 登录人在组织架构里所属的部门(接口 /px/mobilePick/myDept),
+           候选 = 组织架构全部部门(/px/mobilePick/depts);改了就按改的存。 -->
+      <div class="mo-wh">
+        <span class="mo-qty-label">{{ isReturn ? tt('退料部门') : tt('部门') }}</span>
+        <el-select
+          v-model="deptId"
+          :placeholder="tt('请选择部门')"
+          size="large"
+          filterable
+          class="mo-wh-sel"
+          @change="onDeptChange"
+        >
+          <el-option v-for="d in deptOptions" :key="d.id" :label="d.名称 || d.编码" :value="d.id" />
+        </el-select>
+        <span v-if="!deptOptions.length" class="mo-wh-hint">{{ tt('部门档案没加载出来，请返回重进') }}</span>
+      </div>
+
       <!-- 退料到哪个仓(2026-11-19 用户口径「手机扫码的其他退料,改为可以选择退料的仓库」):
            库存里查得到就默认它所在的仓,现场随时可改成别的仓 —— 退的是手上这批货,
            不一定回原仓(如退到原料不良品仓)。其他领料不显示这一栏:领料只能从有货的仓出。 -->
@@ -162,7 +192,8 @@
 
       <div class="mo-qty">
         <span class="mo-qty-label">{{ isReturn ? tt('本次数量') : tt('本次出库数量') }}</span>
-        <el-input-number v-model="qty" :min="0" :precision="2" :step="1" size="large" @change="onQtyChange" />
+        <!-- 2026-12-02:去掉 :precision —— 整数就是「0/5」,不显示 0.00;真有小数(kg/米)才带 -->
+        <el-input-number v-model="qty" :min="0" :step="1" size="large" @change="onQtyChange" />
         <span class="mo-qty-unit">{{ current?.['计量单位'] || '' }}</span>
         <el-button type="primary" size="large" :disabled="!canAdd" @click="addLine">{{ tt('加入清单') }}</el-button>
       </div>
@@ -262,8 +293,9 @@ import { useUserStore } from '@/stores/user'
 import { queryFormDataList, callButton, errMsg } from '@/business/engine'
 import { parseBarcode, matchPickRows } from '@/business/scanPick'
 import { makeBatchRows } from '@/business/scanCode'
-import { isDefaultLot, checkAll, allCheckedState, round4 } from '@/business/batchAlloc'
+import { isDefaultLot, checkAll, allCheckedState, round4, skippedScanned } from '@/business/batchAlloc'
 import { allocateScannedFirst, reallocate } from '@/business/mobilePick'
+import ScanCodeInfo from './ScanCodeInfo.vue'
 import {
   SIDE_RET, isRet, panelOfSide, titleOfSide, checkQty, mergeLine, buildForm,
   doneMessageKey, toWarehouseOptions, defaultWarehouseCode, withWarehouse,
@@ -290,6 +322,40 @@ const userStore = useUserStore()
 const isReturn = computed(() => isRet(props.side))
 const titleText = computed(() => titleOfSide(props.side))
 const listTitle = computed(() => (isReturn.value ? '其他退料清单' : '其他领料清单'))
+
+/**
+ * 部门(2026-12-01 用户口径「其他领料和退料的部门都是蒋小刚,应该是默认登陆人部门,
+ * 并且可选」)。
+ *  - 默认 = 当前账号在**组织架构**(yj_dept)里的部门,取 `/px/mobilePick/myDept`;
+ *  - 候选 = 组织架构全部部门,取 `/px/mobilePick/depts`(与生产领料单据页同一份);
+ *  - 提交时按选中的那条写面板「部门 / 退料部门」;取不到就留空,由后端按账号兜底。
+ */
+const deptOptions = ref([])
+const deptId = ref('')
+
+/** 选中项的部门名(提交时写进 formData;后端还会按名称再兜一层) */
+const deptName = computed(() => {
+  const hit = (deptOptions.value || []).find((d) => String(d.id) === String(deptId.value))
+  return hit ? String(hit.名称 || hit.编码 || '').trim() : ''
+})
+
+function onDeptChange() { /* v-model 已带值,这里只是给 el-select 一个 change 钩子 */ }
+
+/** 拉部门候选 + 预选「我的部门」(失败不弹错:部门不是必填,别挡住扫码提交) */
+async function loadDepts() {
+  try {
+    const [res, mine] = await Promise.all([
+      request.get('/px/mobilePick/depts'),
+      request.get('/px/mobilePick/myDept'),
+    ])
+    const list = res.data?.data || res.data || []
+    deptOptions.value = Array.isArray(list) ? list : []
+    const my = mine.data?.data || mine.data || {}
+    if (my && my.id) deptId.value = my.id
+  } catch (e) {
+    deptOptions.value = []
+  }
+}
 const subText = computed(() => (isReturn.value
   ? '扫物料码 → 核对仓库/批号 → 加入清单 → 提交生成生产退料单;提交后接着扫就是另一张单'
   : '扫物料码 → 核对可用量 → 加入清单 → 提交生成其他出库单;提交后接着扫就是另一张单'))
@@ -312,6 +378,13 @@ const candidates = ref([])
 const selRows = ref([])
 const candIndex = ref(0)
 const qty = ref(1)
+/**
+ * 这次扫的物料码里带的信息(2026-12-02):批号 / 数量 / 连带出来的仓库与该批可用量。
+ * **只做展示**(用户口径「不影响实际逻辑」)—— 出多少、扣哪几批仍由勾选 + 本次数量决定。
+ */
+const scanInfo = ref(null)
+/** 扫到的那一批这次没出库(别的批次有量)⇒ 标黄提醒;纯展示,不拦「加入清单」 */
+const skipScanned = computed(() => (!isReturn.value ? skippedScanned(selRows.value) : false))
 const lines = ref([])
 const lastDoc = ref('')
 const lastMsg = ref('')
@@ -412,6 +485,7 @@ const qtyWarn = computed(() => {
 })
 
 onMounted(() => {
+  loadDepts()
   nextTick(() => scanInput.value?.focus?.())
   // 进页就把历史单据拉出来(生产领料同样是"上面查询、下面列单")
   loadList()
@@ -494,6 +568,33 @@ function scanErrText(r) {
   return map[r.reason] || (tt('扫码失败：') + (r.message || ''))
 }
 
+/**
+ * 码里信息条的数据(2026-12-02 用户口径「物料码会带批次号和数量,要显示他们的信息,
+ * 最好可以连带出仓库信息。但是不影响实际逻辑」)。
+ *
+ * <p>只回答"要显示什么":批号 / 数量照实摆出来,并按「物料+批号」在库存行里找那一批的
+ * 仓库与可用量。找得到就显示,找不到就在信息条里给一句提示(仍是**不拦**继续)。
+ *
+ * @param {{code:string,batch:string,boxQty?:number}} parsed parseBarcode 的结果
+ * @param {any[]} rows STOCK_PICK 行(查不到库存时可为空)
+ */
+function codeInfoOf(parsed, rows) {
+  const list = Array.isArray(rows) ? rows : []
+  const batch = String(parsed?.batch || '').trim()
+  const hit = batch ? list.find((r) => String(r?.['批号'] || '').trim() === batch) : null
+  const first = list[0] || null
+  return {
+    code: String(parsed?.code || ''),
+    batch,
+    qty: Number(parsed?.boxQty) > 0 ? Number(parsed.boxQty) : null,
+    // 码里带了批号 ⇒ 显示**那一批**的仓库/可用;老码没批号就不臆造仓库(下面批次表逐行有仓)
+    warehouse: batch ? String(hit?.['仓库'] || hit?.['仓库编码'] || '') : '',
+    avail: batch && hit ? Number(hit['现存量']) || 0 : null,
+    unit: String(first?.['计量单位'] || ''),
+    notFound: !!batch && !hit,
+  }
+}
+
 /** 扫/回车:解析码 → 按存货编码查 STOCK_PICK(批号级可用量) */
 async function onScan() {
   errText.value = ''
@@ -501,6 +602,7 @@ async function onScan() {
   candidates.value = []
   candIndex.value = 0
   selRows.value = []
+  scanInfo.value = null
   // 本页的扫码框**只认物料码**(2026-11-16 第三轮:补打印改走查询,不再扫单据码)
   const parsed = parseBarcode(scanText.value)
   if (!parsed.ok) {
@@ -524,14 +626,19 @@ async function onScan() {
       candidates.value = hits
       candIndex.value = 0
       syncWarehouse()
+      // 码里信息条(2026-12-02):批号/数量 + 那一批的仓库与可用量(纯展示)
+      scanInfo.value = codeInfoOf(parsed, hits)
       if (isReturn.value) {
-        qty.value = 1
+        // 2026-12-02 用户口径「其他退料扫物料码后默认直接是 0」⇒ 不再预填 1,现场自己填
+        qty.value = 0
         return
       }
       // 领料(2026-11-28):把该物料**全部批次**列成可勾选表 —— PC0000 最前,其余按批号日期先进先出;
-      // 码里带批号的那一批标「扫到」并优先扣。默认数量 = 第一批的可用量(与旧行为一致)。
+      // 码里带批号的那一批标「扫到」并优先扣。
+      // 2026-12-02 用户口径「其他领料扫物料码后默认直接是 0」⇒ 不再预填第一批的可用量,
+      //   数量由现场自己填;一填数就按顺序自动勾够(见 onQtyChange)。
       selRows.value = makeBatchRows(hits, parsed.batch)
-      qty.value = Number(selRows.value[0]?.avail) || 1
+      qty.value = 0
       autoSelectBatches()
       return
     }
@@ -568,7 +675,18 @@ async function onScan() {
       现存量: 0,
       结存单价: 0,
     }]
-    qty.value = 1
+    // 2026-12-02:「扫物料码后默认直接是 0」—— 档案兜底出来的退料行同样不预填数量
+    qty.value = 0
+    // 库存里没有这料:码里的批号/数量照实显示,仓库留空并给一句提示(不拦退料)
+    scanInfo.value = {
+      code: String(parsed.code || ''),
+      batch: String(parsed.batch || '').trim(),
+      qty: Number(parsed.boxQty) > 0 ? Number(parsed.boxQty) : null,
+      warehouse: '',
+      avail: null,
+      unit: String(hit['计量单位'] || ''),
+      notFound: !!String(parsed.batch || '').trim(),
+    }
     syncWarehouse()
   } catch (e) {
     errText.value = errMsg(e) || tt('查询可用量失败')
@@ -643,6 +761,12 @@ function recalcBatches() {
 /** 本次数量变化(领料 = 总量,退料 = 这一行的数量) */
 function onQtyChange() {
   if (isReturn.value) return
+  // 2026-12-02:默认数量改成 0 之后,「一个批次都没勾」是常态 ⇒ 一填数就先按顺序自动勾够;
+  //   现场手动勾/取消过(有任何勾选)则保留他的选择,只重算数量。
+  if (!selRows.value.some((b) => b.checked)) {
+    autoSelectBatches()
+    return
+  }
   recalcBatches()
 }
 
@@ -708,6 +832,8 @@ function clearScan() {
   candidates.value = []
   candIndex.value = 0
   selRows.value = []
+  // 码里信息条一起清(2026-12-02):加完一条就换下一条,别挂着上一张码的批号/数量
+  scanInfo.value = null
   errText.value = ''
   nextTick(() => scanInput.value?.focus?.())
 }
@@ -810,7 +936,11 @@ async function submit() {
   errText.value = ''
   try {
     const panelCode = panelOfSide(props.side)
-    const formData = buildForm(props.side, lines.value, { operator: userStore.realName || userStore.account })
+    const formData = buildForm(props.side, lines.value, {
+      operator: userStore.realName || userStore.account,
+      dept: deptName.value,
+      deptId: deptId.value,
+    })
     const res = await callButton({ panelCode, buttonName: '保存', formData })
     const no = res?.编号 || res?.单据编号 || res?.docNo || ''
     lastDoc.value = String(no || '')
@@ -883,6 +1013,13 @@ async function submit() {
 .mo-batch-row { border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; }
 .mo-batch-row.is-checked { background: var(--el-color-primary-light-9); }
 .mo-batch-row.is-scanned { box-shadow: inset 3px 0 0 var(--el-color-warning); }
+/* 扫到的那一批这次不领(2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」):
+   整行淡黄 + 左黄条;只提醒,不拦「加入清单」、不改数量逻辑 */
+.mo-batch-row.is-skip {
+  background: var(--el-color-warning-light-9);
+  box-shadow: inset 3px 0 0 var(--el-color-warning);
+}
+.mo-batch-row.is-skip .mono { color: var(--el-color-warning-dark-2); font-weight: 600; }
 .mo-bh-lot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; word-break: break-all; }
 .mo-bh-wh { flex: none; width: 66px; color: var(--el-text-color-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mo-bh-avail { flex: none; width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
@@ -896,6 +1033,11 @@ async function submit() {
   background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
 }
 .mo-batch-tip { padding: 6px 12px 10px; font-size: 11px; color: var(--el-text-color-secondary); }
+/* 「扫到的这一批这次不领」提示(2026-12-02):与标黄的行呼应,颜色提到 warning */
+.mo-batch-tip-skip {
+  padding-bottom: 4px; color: var(--el-color-warning-dark-2);
+  border-left: 3px solid var(--el-color-warning); margin-left: 12px;
+}
 .mo-wh { display: flex; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid var(--el-border-color-lighter); }
 .mo-wh-sel { flex: 1; min-width: 0; }
 .mo-wh-hint { flex: none; font-size: 12px; color: var(--el-color-warning); }

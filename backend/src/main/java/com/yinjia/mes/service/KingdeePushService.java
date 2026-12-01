@@ -524,6 +524,12 @@ public class KingdeePushService {
         //     避免"账套里没有该订单 → 转ERP 直接失败";
         //   · src_seq 必须在订单确有该分录时才推,否则金蝶按"源单分录不存在"整单被拒(用分录映射当白名单)。
         String soNo = str(head.get("销售订单号"));
+        // 多订单合并口径(2026-11-30):同步/回填时表头只留「首个订单…」,那是**展示值**、不是可解析的
+        // 金蝶订单号(见 deploy/sync-core.mjs 的 saleOutOrderNo 与 tools/migrate-saleout-order-no-*.sql)。
+        // 拿它去 resolveSoRefs 必然解析不到,会打出「金蝶账套内未找到销售订单[A…]」这种现场无法处理的误导话;
+        // 故按"多单/无单"处理:不挂来源单、提示按行级 源单编号 逐行挂(行级仍是完整单号)。
+        boolean soMultiOrder = soNo.endsWith("…") || soNo.endsWith("...");
+        if (soMultiOrder) soNo = "";
         String soLinkWarning = "";
         SoRefs soRefs = null;
         if (!isPur && !isOrder && !isMatOut && !isFinIn && !isOtherIn && !isOtherOut && !isQcReturn
@@ -531,6 +537,10 @@ public class KingdeePushService {
             if (soNo.isEmpty()) {
                 log.warn("销售出库单[{}]头上无销售订单号:本次转ERP 不带金蝶源单关联(src_bill_no/src_seq),"
                         + "金蝶侧显示为无来源单的普通销售出库单", docNo);
+                if (soMultiOrder) {
+                    soLinkWarning = "；注意:本单表头销售订单号是多单合并口径(只显示首个订单),本次未挂来源单;"
+                            + "要挂来源单请按行级「源单编号/销售订单行号」逐行核对后再转";
+                }
             } else {
                 soRefs = resolveSoRefs(soNo);
                 if (soRefs == null) {
@@ -955,6 +965,10 @@ public class KingdeePushService {
         if (raw == null || raw.isBlank()) return;
         for (String p : raw.split("[、,，;；/\\s]+")) {
             String t = p.trim();
+            // 表头「销售订单号」在多单合并后带省略号(如 `A-1…`,见 deploy/sync-core.mjs saleOutOrderNo):
+            // 省略号不是单号的一部分,去掉后再做在册校验(首个订单本身仍要校验死活)。
+            while (t.endsWith("…")) t = t.substring(0, t.length() - 1).trim();
+            if (t.endsWith("...")) t = t.substring(0, t.length() - 3).trim();
             if (!t.isEmpty()) out.add(t);
         }
     }

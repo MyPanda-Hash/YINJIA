@@ -122,7 +122,7 @@ public class OtherSlipController {
     /** 其他出库单(其他领料):头 = bd_other_out,行 = bl_other_out */
     private void fillOtherOut(Map<String, Object> out, String no) {
         List<Map<String, Object>> head = jdbc.queryForList(
-                "SELECT TOP 1 单据日期, 业务类型, 部门, 经手人, 备注, 审核人, asp_user1, asp_time1"
+                "SELECT TOP 1 单据日期, 业务类型, 部门, 部门编码, 经手人, 备注, 审核人, asp_user1, asp_time1"
                         + " FROM dbo.bd_other_out"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (head.isEmpty()) throw new IllegalArgumentException("没有找到其他出库单 " + no);
@@ -131,12 +131,19 @@ public class OtherSlipController {
         out.put("创建人", str(h.get("asp_user1")));
         out.put("创建时间", str(h.get("asp_time1")));
         out.put("业务类型", str(h.get("业务类型")));
-        // 纸面「领料部门」:部门优先,部门没填就退到经手人(现场至少看得出是谁领的)
-        // 🔴 但**明细页要分开显示**:部门与经手人是两个概念,合成一个字段等于丢信息
+        // 纸面/明细页的「领料部门」(2026-12-01 用户报障「其他领料单打印出来的领料部门是蒋小刚」):
+        //   **部门这一格绝不能拿经手人顶替** —— 经手人是「谁办的」,部门是「哪个部门领的」,
+        //   混用会让纸面把姓名印在部门栏。取值顺序:
+        //     ① 单据的「部门」(金蝶回传的行也是名称);
+        //     ② 「部门编码」(参照 DEPT,有的单据只填了编码)→ 按部门档案换名称;
+        //     ③ 按经手人去**组织架构**(yj_user.real_name → yj_dept)查他所属部门;
+        //     ④ 都没有 ⇒ 留空(空着比印错人对)。
         String dept = str(h.get("部门"));
+        if (dept.isEmpty()) dept = deptText(str(h.get("部门编码")));
         String handler = str(h.get("经手人"));
-        out.put("部门", dept.isEmpty() ? handler : dept);
-        out.put("经手人", handler.isEmpty() ? dept : handler);
+        if (dept.isEmpty()) dept = orgDeptNameOfPerson(handler);
+        out.put("部门", dept);
+        out.put("经手人", handler);
         out.put("备注", str(h.get("备注")));
         String auditor = str(h.get("审核人"));
         if (!auditor.isEmpty()) out.put("审核人", auditor);
@@ -158,8 +165,8 @@ public class OtherSlipController {
     /** 生产退料单(其他退料 / 生产退料):头 = bd_material_ret,行 = bl_material_ret */
     private void fillMaterialRet(Map<String, Object> out, String no) {
         List<Map<String, Object>> head = jdbc.queryForList(
-                "SELECT TOP 1 单据日期, 业务类型, 领用人, 仓库, 加工单号, 来源单号, 备注, 审核人,"
-                        + " asp_user1, asp_time1 FROM dbo.bd_material_ret"
+                "SELECT TOP 1 单据日期, 业务类型, 领用人, 仓库, 加工单号, 工单行号, 来源单号, 部门编码,"
+                        + " 备注, 审核人, asp_user1, asp_time1 FROM dbo.bd_material_ret"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (head.isEmpty()) throw new IllegalArgumentException("没有找到生产退料单 " + no);
         Map<String, Object> h = head.get(0);
@@ -167,9 +174,20 @@ public class OtherSlipController {
         out.put("创建人", str(h.get("asp_user1")));
         out.put("创建时间", str(h.get("asp_time1")));
         out.put("业务类型", str(h.get("业务类型")));
-        out.put("部门", str(h.get("领用人")));
-        // 生产退料单可能带工单号(手机扫码生产退料那条链路会写);有就带出去让纸面能对上工单
+        // 纸面「领料部门」(2026-12-01 用户口径:「领料部门就是生产领料选择的部门,原路退回,
+        //   怎么是 jxg 呢」/「其他退料单打印出来的领料部门是蒋小刚,不是部门」)⇒ 取值顺序:
+        //   ① 退料单头自己的部门编码(有就按部门档案换名称);
+        //   ② **原领料台账(wo_pick_doc)上的领料部门名称** —— 原路退回,与那张领料单一致;
+        //   ③ 按领用人去**组织架构**查他所属部门(其他退料不挂台账,靠这条);
+        //   ④ 都没有 ⇒ 留空。**绝不拿领用人顶替部门。**
+        String deptName = deptText(str(h.get("部门编码")));
+        if (deptName.isEmpty()) deptName = pickDeptNameOfReturn(no);
+        if (deptName.isEmpty()) deptName = orgDeptNameOfPerson(str(h.get("领用人")));
+        out.put("部门", deptName);
+        // 生产退料单可能带工单号(手机扫码生产退料那条链路会写);连行号一起带出去,
+        //   纸面「订单号」列才能像生产领料单那样印成 `GD-… #1`(2026-12-01 用户报障「不带订单号」)。
         out.put("工单号", str(h.get("加工单号")));
+        out.put("工单行号", h.get("工单行号"));
         // 明细页要的抬头(2026-11-18):头级仓库 / 来源单号 / 备注 —— 空值由前端隐藏,不硬塞占位
         out.put("仓库", str(h.get("仓库")));
         out.put("来源单号", str(h.get("来源单号")));
@@ -188,6 +206,90 @@ public class OtherSlipController {
                     l.get("行号"), l.get("单价"), l.get("金额"), str(l.get("明细备注"))));
         }
         out.put("明细", rows);
+    }
+
+    /** 部门编码 → 部门名称(金蝶部门档案 bs_dept;查不到回空串,不猜) */
+    private String deptNameOfCode(String code) {
+        String c = code == null ? "" : code.trim();
+        if (c.isEmpty()) return "";
+        try {
+            List<String> n = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(部门名称,N'') FROM dbo.bs_dept WHERE 部门编码 = ?"
+                            + " AND ISNULL(asp_cancel,'N') <> 'Y'", String.class, c);
+            return n.isEmpty() ? "" : n.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /**
+     * 部门列的取值:**编码**能对上部门档案就用它的名称,对不上就当成**名称**直接用。
+     *
+     * <p>为什么两种都认:生产领料/退料面板的「领料部门/退料部门」物理列叫 `部门编码`,
+     * 但手机端写进去的是**组织架构部门名称**(如「仓管部」,金蝶部门档案里没有同名行),
+     * 只按编码查会把「仓管部」查成空。
+     */
+    private String deptText(String raw) {
+        String v = raw == null ? "" : raw.trim();
+        if (v.isEmpty()) return "";
+        String n = deptNameOfCode(v);
+        return n.isEmpty() ? v : n;
+    }
+
+    /**
+     * 「人」→ 他在**组织架构**里所属的部门名称(2026-12-01)。
+     *
+     * <p>用途:其他领料/其他退料的单头部门没填时,纸面「领料部门」按**经手人/领用人所属部门**
+     * 兜底 —— 用户报障「打印出来的领料部门是蒋小刚」就是这里拿人顶了部门。
+     * 组织架构是 `yj_dept`(账号 `yj_user.dept_id → yj_dept.id`);姓名/账号两种写法都认。
+     *
+     * @return 部门名称;人查不到 / 没配部门 ⇒ 空串(纸面宁可留空也不印人名)
+     */
+    private String orgDeptNameOfPerson(String person) {
+        String p = person == null ? "" : person.trim();
+        if (p.isEmpty()) return "";
+        try {
+            List<String> n = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(d.dept_name,N'') FROM dbo.yj_user u"
+                            + " JOIN dbo.yj_dept d ON d.id = u.dept_id"
+                            + " WHERE (u.real_name = ? OR u.username = ?) AND ISNULL(u.asp_cancel,'N') <> 'Y'",
+                    String.class, p, p);
+            return n.isEmpty() ? "" : n.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /**
+     * 这张**退料单**对应的那笔领料的「领料部门名称」(2026-12-01)。
+     *
+     * <p>用户口径:「领料部门就是生产领料选择的部门,原路退回」。退料是在领料单上扫码退的,
+     * 台账 {@code wo_pick_doc} 上记着那次领料选定的部门(组织架构部门名);退料单头自己
+     * 通常没写部门编码,所以纸面必须回台账取,不能拿"领用人"(账号名)顶上去。
+     *
+     * <p>🔴 2026-12-01 修:一张领料单可以**退好几次**,台账 {@code 退料单号} 是**逗号串**
+     * (`TL-…-0001,TL-…-0002`)。原来按 `退料单号 = ?` 精确匹配,退第二张时就命中 0 行 ⇒
+     * 又回落成「领用人 jxg」(用户报障「订单号有了,领料部门还是 jxg」就是这一条)。
+     * 现在改成**按逗号分段包含匹配**(去掉空格后再比对),单号与列表两种写法都能命中。
+     *
+     * @return 部门名称;台账里没有这张退料单/没记部门 ⇒ 空串(调用方再回落领用人)
+     */
+    private String pickDeptNameOfReturn(String returnNo) {
+        String no = returnNo == null ? "" : returnNo.trim();
+        if (no.isEmpty()) return "";
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(领料部门名称,N'') AS 名称, ISNULL(领料部门编码,N'') AS 编码"
+                            + " FROM dbo.wo_pick_doc"
+                            + " WHERE (N',' + REPLACE(ISNULL(退料单号,N''), N' ', N'') + N',') LIKE N'%,' + ? + N',%'"
+                            + " ORDER BY id DESC", no.replace(" ", ""));
+            if (rows.isEmpty()) return "";
+            String name = str(rows.get(0).get("名称"));
+            if (!name.isEmpty()) return name;
+            return deptNameOfCode(str(rows.get(0).get("编码")));
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 
     /**

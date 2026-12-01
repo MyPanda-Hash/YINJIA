@@ -101,15 +101,31 @@
       <div class="mn-head">
         <span v-if="mStack.length" class="mn-back" @click="mBack">‹ 返回</span>
         <span v-else class="mn-brand">YINJIA-MES</span>
-        <span class="mn-title">{{ mnTitle }}</span>
+        <span class="mn-title">{{ tt(mnTitle) }}</span>
         <span class="mn-close" @click="app.toggleMobileNav()">✕</span>
       </div>
-      <div class="mn-quick">
+      <!-- 手机端(APK)只有「手机扫码」一个模块:单据查询/新增单据那两个入口在这里没有意义,
+           反而会把工人引到别的面板 —— 不渲染。 -->
+      <div v-if="!mobileSecs" class="mn-quick">
         <span class="mn-q" @click="billSearchVisible = true"><el-icon><Search /></el-icon>单据查询</span>
         <span class="mn-q" @click="billAddVisible = true"><el-icon><Plus /></el-icon>新增单据</span>
       </div>
       <div class="mn-list">
-        <template v-if="mnLevel.length">
+        <!-- 手机端(2026-12-02 用户口径「每个面版的导航加入图标,方便工人操作」):
+             第一屏直接按分组平铺**全部**手机扫码面板,每块带图标,一次点到 —— 不再两点下钻。 -->
+        <template v-if="mobileSecs">
+          <div v-for="sec in mobileSecs" :key="sec.code" class="mn-sec">
+            <div class="mn-sec-head">
+              <el-icon class="mn-sec-ico"><component :is="sec.icon" /></el-icon>
+              <span>{{ tt(sec.title) }}</span>
+            </div>
+            <div v-for="n in sec.items" :key="n.code" class="mn-item" @click="go(n)">
+              <el-icon class="mn-ic"><component :is="n.icon || 'Grid'" /></el-icon>
+              <span class="mn-label">{{ tt(n.title) }}</span>
+            </div>
+          </div>
+        </template>
+        <template v-else-if="mnLevel.length">
           <div v-for="n in mnLevel" :key="n.code" class="mn-item" @click="mnClick(n)">
             <el-icon class="mn-ic"><component :is="n.icon || 'Folder'" /></el-icon>
             <span class="mn-label">{{ n.title }}</span>
@@ -133,6 +149,8 @@ import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { filterMenuTree } from '@/business/menus'
 import { cardColumnsFor } from '@/business/menuCard'
+import { mobileNavTree, mobileSections } from '@/business/mobileNav'
+import { isMobileMode } from '@/business/mobileMode'
 import { useMenuStore } from '@/stores/menu'
 import { useTabsStore } from '@/stores/tabs'
 import { useAppStore } from '@/stores/app'
@@ -151,7 +169,17 @@ const cardRef = ref(null)
 // 第 4 个参数传 user:菜单项上的 permKey(如「供应商权限配置」= canConfigSupplierAccount)
 // 要读登录用户身上的布尔位(2026-10-25)
 const menuStore = useMenuStore()
-const menuTree = computed(() => filterMenuTree(menuStore.visibleTree, user.visiblePanels, user.isAdmin, user.$state))
+
+/**
+ * 手机端(APK / 手机浏览器,判据见 business/mobileMode.js):导航**只留「手机扫码」**。
+ * 判定在模块初始化时做一次 —— 它与 URL/localStorage/UA 一样是进程内不变的事实。
+ */
+const MOBILE = isMobileMode()
+const allowedTree = computed(() => filterMenuTree(menuStore.visibleTree, user.visiblePanels, user.isAdmin, user.$state))
+const menuTree = computed(() => (MOBILE ? mobileNavTree(allowedTree.value) : allowedTree.value))
+/** 手机端抽屉第一屏 = 「分组 → 面板(带图标)」平铺;非手机端为 null(走原来的下钻) */
+const mobileSecs = computed(() => (MOBILE ? mobileSections(menuTree.value) : null))
+
 // 覆盖层只拉一次;失败时 store 内部回落到代码基线(导航不会因此变空)
 menuStore.load()
 
@@ -267,6 +295,8 @@ const mnLevel = computed(() => {
   return top.children || []
 })
 const mnTitle = computed(() => {
+  // 手机端没有"下钻",标题固定就是模块名(2026-12-02)
+  if (MOBILE) return '手机扫码'
   if (!mStack.value.length) return '全部功能'
   return mStack.value[mStack.value.length - 1].title
 })
@@ -740,6 +770,29 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateCardPosition))
   .mn-item:active {
     background: var(--t-hover-bg);
     color: var(--t-primary);
+  }
+
+  /* 手机端(APK)抽屉:分组小标题 + 面板条目(带图标,一次点到)2026-12-02 */
+  .mn-sec + .mn-sec {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--t-border-light);
+  }
+  .mn-sec-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 4px 12px 2px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--t-text-3);
+    letter-spacing: 0.3px;
+  }
+  .mn-sec-ico {
+    font-size: var(--ic-sub, 13px);
+    color: var(--t-primary);
+    flex-shrink: 0;
   }
   .mn-ic {
     font-size: var(--ic-main, 16px);

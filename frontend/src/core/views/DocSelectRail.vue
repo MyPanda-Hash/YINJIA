@@ -3,16 +3,19 @@
        首列单号/次列日期/末列审核状态标签,中间列由挂载方挑重要字段),
        点行切换右侧当前单据(数据=当前页单据列表镜像,过滤纯前端)。
        表格 width:100% + min-width:max-content(拖宽跟随/拖窄出横向滚动条),全格 nowrap 无交叉。 -->
+  <!-- 2026-12-02(第二轮用户口径):「我需要的是左边这个能够完全显示出来,而不是点展开按钮。
+       需要下面滑动很麻烦」⇒ 栏宽由 fitOnce 按**表格真实内容宽**自动拟合(maxAllowedW 上限 = 窗口宽 62%),
+       列表自己就宽到把所有列显示完;先后加过的「⤢ 展开大窗」按钮已按用户要求**删除**。 -->
   <div v-if="!collapsed" ref="railEl" class="doc-select-rail" :style="{ width: width + 'px' }">
     <div class="dsr-head">
       <span class="dsr-title" :title="title">{{ title }}</span>
       <span class="dsr-coll" :title="tt('收起')" @click="$emit('toggle')">«</span>
     </div>
-    <!-- 单据状态页签(2026-11-10 出货检验单用户口径):「未完成 / 已完成 / 全部」三段,
-         **顺序与默认项由挂载方传的 tabs 决定**(数组顺序即渲染顺序,首项 = 打开页面默认选中);
-         由挂载方传 tabs 才渲染(未传 = 本组件与从前一模一样,其他页面的左栏零变化);
-         label 以中文原文下发、此处走 tt() 出译名(同表格列头口径)。
-         过滤是**后端**做的(分页 50 条/页,前端只过滤当前页等于骗人),本组件只上报点了哪个键。 -->
+      <!-- 单据状态页签(2026-11-10 出货检验单用户口径):「未完成 / 已完成 / 全部」三段,
+           **顺序与默认项由挂载方传的 tabs 决定**(数组顺序即渲染顺序,首项 = 打开页面默认选中);
+           由挂载方传 tabs 才渲染(未传 = 本组件与从前一模一样,其他页面的左栏零变化);
+           label 以中文原文下发、此处走 tt() 出译名(同表格列头口径)。
+           过滤是**后端**做的(分页 50 条/页,前端只过滤当前页等于骗人),本组件只上报点了哪个键。 -->
     <div v-if="tabs.length" class="dsr-tabs">
       <button
         v-for="t in tabs"
@@ -60,7 +63,7 @@
                 @change="(v) => $emit('checkAll', { nos: pageNos, checked: v })"
               />
             </th>
-            <th v-for="c in cols" :key="c.label" :class="c.align === 'center' ? 'a-center' : 'a-left'">{{ tt(c.label) }}</th>
+            <th v-for="c in cols" :key="c.label" :class="c.align === 'center' ? 'a-center' : 'a-left'" :style="cellStyle(c)">{{ tt(c.label) }}</th>
           </tr>
         </thead>
         <tbody>
@@ -81,7 +84,8 @@
               v-for="(c, ci) in cols"
               :key="c.label"
               :class="[c.align === 'center' ? 'a-center' : 'a-left', { 'dsr-no': c.no }]"
-              :title="r.cells[ci]"
+              :style="cellStyle(c)"
+              :title="r.titles[ci] || r.cells[ci]"
             >
               <span v-if="c.tag && r.cells[ci]" class="dsr-tag" :class="tagClass(r.cells[ci])">{{ tt(r.cells[ci]) }}</span>
               <template v-else>{{ r.cells[ci] }}</template>
@@ -153,6 +157,12 @@ const DEFAULT_COLUMNS = [
   { label: '审核状态', keys: ['单据状态'], align: 'center', tag: true },
 ]
 const cols = computed(() => (props.columns && props.columns.length ? props.columns : DEFAULT_COLUMNS))
+/** 列的单元格样式:目前只有「单格最大宽」一档(见 docRailDetail.RAIL_DETAIL_CLAMP_PX)——
+ *  明细派生列(物料编码/物料名称)一张单挂多个物料时是「A / B」并排,不夹会把左栏撑出横向滚动条。
+ *  夹掉的文字在 title(悬停)里仍是全量。 */
+function cellStyle(c) {
+  return c && c.clampPx ? { maxWidth: c.clampPx + 'px' } : null
+}
 const colValue = (row, c) => {
   // derive 列:值由挂载方函数从行派生(如转ERP状态:行上无现成字段,由 ERP单号/是否已转ERP 推出)
   if (typeof c.derive === 'function') return c.derive(row) ?? ''
@@ -171,7 +181,13 @@ function apply() { emit('search', (kw.value || '').trim()) }
 
 /** 行视图:仅做"行契约→单元格"映射(idx 保持指向 props.rows,点行回传原始下标) */
 const viewRows = computed(() => props.rows.map((row, idx) => ({
-  key: noOf(row) + '#' + idx, idx, no: noOf(row), cells: cols.value.map((c) => colValue(row, c)),
+  key: noOf(row) + '#' + idx,
+  idx,
+  no: noOf(row),
+  cells: cols.value.map((c) => colValue(row, c)),
+  // 悬停提示:列可给 titleFor(「采购订单号」格里只印第一个号 + `...`,悬停仍能看到全部号);
+  // 没给就回落格子文字 —— 与改动前完全一致,其他列/其他面板零变化。
+  titles: cols.value.map((c) => (typeof c.titleFor === 'function' ? c.titleFor(row) : null)),
 })))
 
 /** 本页可勾的单号(空单号不参与 —— 勾了也没法拿去生单) */
@@ -200,11 +216,23 @@ function tagClass(status) {
 // 面板拖宽时表格跟随一起变宽(列同步伸展),拖窄到自然宽以下时容器出横向滚动条。
 // 宽度不做任何持久化(不写 localStorage):每次进页面按内容量一次即可。
 const MIN_W = 200
-const MAX_W = 560
 const DEFAULT_W = 320 // 量出自然宽之前的兜底值
 const width = ref(DEFAULT_W)
 const railEl = ref(null)
 const tableEl = ref(null)
+
+/** 栏宽上限(2026-12-02 第二轮用户口径:「我需要的是左边这个能够完全显示出来,而不是点展开按钮。
+ *  需要下面滑动很麻烦」)。
+ *
+ *  原来硬编码 `MAX_W = 560`:视口 1155(客户现场就是这种窗口)时,左栏 6 列的自然宽常在 500~700,
+ *  一撞 560 的帽子表就被截断 —— 而 `.dsr-grid` 的横向滚动条在**列表最底部**,
+ *  要横向看被截掉的列得先滚到第 50 行下面,这就是用户说的「需要下面滑动很麻烦」。
+ *  ⇒ 上限改成**随窗口宽度走**(62%,夹在 360~1200):1155 宽的窗口 → 716,够放下整张表;
+ *    再宽的屏也不会把右侧单据挤没(超过 62% 才出横向滚动条,兜底行为保留)。 */
+function maxAllowedW() {
+  const vw = typeof window === 'undefined' ? 1280 : (window.innerWidth || 1280)
+  return Math.max(360, Math.min(1200, Math.round(vw * 0.62)))
+}
 
 /** 进入面板时量表格自然宽,把栏宽定到刚好完整展示;用户一旦拖拽即停止自动拟合(不持久化)。
  *  量法:临时切 max-content 取真实自然宽——表格常态跟随容器,直接量只会量到容器宽。
@@ -220,7 +248,10 @@ function fitOnce() {
   const natural = Math.ceil(el.getBoundingClientRect().width || el.scrollWidth || 0)
   el.style.width = prev
   if (!natural) return
-  const target = Math.min(MAX_W, Math.max(MIN_W, natural + 1))
+  // +8 的余量:`.dsr-grid` 的**纵向**滚动条占 4px(见下方 `::-webkit-scrollbar{width:4px}`),
+  // 它吃掉的是可用宽度 —— 只按"表格自然宽 +1"定栏宽,永远会剩 3~5px 的横向滚动量,
+  // 那 4px 的横向条仍然会出现(用户口径:不希望还有底部横滑)。
+  const target = Math.min(maxAllowedW(), Math.max(MIN_W, natural + 8))
   if (shrinkNext) { shrinkNext = false; fittedW = target; width.value = target; return }
   if (target > fittedW) { fittedW = target; width.value = target }
 }
@@ -231,12 +262,42 @@ let shrinkNext = false
 onMounted(() => nextTick(fitOnce))
 watch(() => props.title, refitShrink)
 watch(() => props.rows.length, (n) => { if (!n) refitShrink(); else nextTick(fitOnce) })
+// 列配置变化(换面板/列增删)也要重拟合:只等 rows.length 会漏掉"列变了、行数没变"
+watch(() => cols.value.map((c) => c.label).join('|'), () => nextTick(fitOnce))
+
+// ── 内容一变就重拟合(2026-12-02 第二轮)─────────────────────────────────────
+// 光靠 rows.length 不够:翻页后行数一样(50→50)、单据状态标签从「草稿」变「已审核」、
+// 供应商名长短不同 —— 表格自然宽都会变,但长度没变 ⇒ 老逻辑不会重算,栏宽停在旧值上把列截掉。
+// 用 MutationObserver 盯表格内容(childList/characterData,不盯 attributes —— 否则 fitOnce
+// 自己改 style.width 又会触发自己,来回抖),合到一帧里跑一次。
+let contentObs = null
+let rafId = 0
+function scheduleFit() {
+  if (rafId) return
+  rafId = (typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 16))(() => {
+    rafId = 0
+    fitOnce()
+  })
+}
+function watchContent() {
+  const el = tableEl.value
+  if (!el || typeof MutationObserver === 'undefined') return
+  contentObs?.disconnect()
+  contentObs = new MutationObserver(scheduleFit)
+  contentObs.observe(el, { childList: true, subtree: true, characterData: true })
+}
+onMounted(() => nextTick(watchContent))
+watch(() => tableEl.value, () => nextTick(watchContent))
+/** 窗口变宽/变窄 ⇒ 上限跟着变(1155 与 1920 的合理栏宽不一样),重算一次 */
+function onWinResize() { scheduleFit() }
+onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('resize', onWinResize) })
+// 收成 « 把手再展开回来时重新拟合一次(面板宽度变了,旧拟合值不作数)
 watch(() => props.collapsed, (c) => { if (!c) refit() })
 let dragging = false
 function onDragMove(e) {
   if (!dragging) return
   const left = railEl.value?.getBoundingClientRect().left ?? 0
-  width.value = Math.min(MAX_W, Math.max(MIN_W, Math.round(e.clientX - left)))
+  width.value = Math.min(maxAllowedW(), Math.max(MIN_W, Math.round(e.clientX - left)))
 }
 function detachDrag() {
   document.removeEventListener('mousemove', onDragMove)
@@ -257,8 +318,13 @@ function startDrag() {
   document.addEventListener('mousemove', onDragMove)
   document.addEventListener('mouseup', onDragEnd)
 }
-// 卸载只解绑监听
-onBeforeUnmount(detachDrag)
+// 卸载:解绑拖拽监听 + 停掉内容观察/窗口监听
+onBeforeUnmount(() => {
+  detachDrag()
+  contentObs?.disconnect()
+  contentObs = null
+  if (typeof window !== 'undefined') window.removeEventListener('resize', onWinResize)
+})
 </script>
 
 <style scoped>
@@ -377,6 +443,10 @@ onBeforeUnmount(detachDrag)
   white-space: nowrap; /* 强制单行:杜绝折行/竖排/交叉 */
   line-height: 1.2;
   vertical-align: middle;
+  /* 只有给了 max-width(见 cellStyle,明细派生列)的格子才会真的触发省略号:
+     表格是 min-width:max-content,正常情况下每格都拿得到自然宽,这里的 clip 不生效。 */
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dsr-grid th {
   position: sticky;
@@ -449,4 +519,5 @@ onBeforeUnmount(detachDrag)
   user-select: none;
 }
 .doc-select-rail.coll:hover { color: var(--t-primary, #116a5b); background: var(--t-hover-bg, #e9f3f0); }
+
 </style>

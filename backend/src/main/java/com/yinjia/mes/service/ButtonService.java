@@ -589,29 +589,92 @@ public class ButtonService {
      */
     private void fillDeptByAccount(PanelRegistry.PanelDef def, Map<String, Object> head, String user) {
         if (head == null || def == null) return;
-        String label = "MATERIAL_OUT".equals(def.code()) ? "领料部门"
-                : "MATERIAL_RET".equals(def.code()) ? "退料部门" : "";
-        if (label.isEmpty()) return;
-        if (def.byLabel(label) == null) return;
-        if (!blankSafe(head.get(label)).isEmpty()) return;
         if (user == null || user.isBlank() || "system".equalsIgnoreCase(user.trim())) return;
+        String panel = def.code() == null ? "" : def.code();
+        // 2026-12-01:补齐「其他领料 / 其他退料」两页(用户口径「其他领料和退料的部门都是蒋小刚,
+        //   应该是默认登陆人部门,并且可选」)。两张单的部门列不同:
+        //     MATERIAL_OUT(生产领料单) = `领料部门`(物理列 部门编码,参照 DEPT)
+        //     MATERIAL_RET(生产退料单) = `退料部门`(物理列 部门编码,参照 DEPT)
+        //     OTHER_OUT(其他出库单)    = `部门` + 另有 `部门编码`(库里金蝶行存的是名称)
+        //   取值:能按**同名**在金蝶部门档案(bs_dept)找到编码就写编码(转ERP 对得上),
+        //   否则写**组织架构的部门名称**(现场/纸面至少看得见「仓管部」,不再空白);
+        //   `部门id` 一并写组织架构的部门 id。
+        String label = "MATERIAL_OUT".equals(panel) ? "领料部门"
+                : "MATERIAL_RET".equals(panel) ? "退料部门"
+                : "OTHER_OUT".equals(panel) ? "部门" : "";
+        boolean needDept = !label.isEmpty() && def.byLabel(label) != null && blankSafe(head.get(label)).isEmpty();
+        boolean needCode = "OTHER_OUT".equals(panel) && def.byLabel("部门编码") != null
+                && blankSafe(head.get("部门编码")).isEmpty();
+        // 人:2026-12-01 用户口径「这个名字要对齐,生产退料和其他退料来的不一样」——
+        //   同一列里既有账号(jxg)又有姓名(蒋小刚)。统一写**姓名**;「经手人编码」写员工档案编码。
+        boolean needPickPerson = def.byLabel("领用人") != null && blankSafe(head.get("领用人")).isEmpty();
+        boolean needHandler = def.byLabel("经手人") != null && blankSafe(head.get("经手人")).isEmpty();
+        boolean needEmpCode = def.byLabel("经手人编码") != null && blankSafe(head.get("经手人编码")).isEmpty();
+        if (!needDept && !needCode && !needPickPerson && !needHandler && !needEmpCode) return;
         try {
+            // 🔴 组织架构(系统功能→组织架构)是 `yj_dept`,账号绑 `yj_user.dept_id → yj_dept.id`;
+            //   金蝶部门档案是 `bs_dept`(BM000xx),两张表 id 语义不同 —— 之前这里 JOIN 的是 bs_dept,
+            //   于是这几张单的部门一栏从来没被自动填上过。
             java.util.List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(d.部门编码,N'') AS code, d.id AS id FROM dbo.yj_user u"
-                            + " JOIN dbo.bs_dept d ON d.id = u.dept_id"
-                            + " WHERE u.username = ? AND ISNULL(u.asp_cancel,'N') <> 'Y'"
-                            + "   AND ISNULL(d.asp_cancel,'N') <> 'Y'", user);
+                    "SELECT TOP 1 ISNULL(d.dept_name,N'') AS name, d.id AS id, ISNULL(u.real_name,N'') AS userName"
+                            + " FROM dbo.yj_user u"
+                            + " LEFT JOIN dbo.yj_dept d ON d.id = u.dept_id"
+                            + " WHERE u.username = ? AND ISNULL(u.asp_cancel,'N') <> 'Y'", user);
             if (rows.isEmpty()) return;
-            String code = blankSafe(rows.get(0).get("code"));
-            if (code.isEmpty()) return;
-            head.put(label, code);
+            Map<String, Object> row = rows.get(0);
+            // ① 人(姓名 / 员工编码)—— 不依赖账号有没有配部门
+            String personName = blankSafe(row.get("userName"));
+            if (!personName.isEmpty()) {
+                if (needPickPerson) head.put("领用人", personName);
+                if (needHandler) head.put("经手人", personName);
+                if (needEmpCode) {
+                    String emp = bsEmpCodeOfName(personName);
+                    if (!emp.isEmpty()) head.put("经手人编码", emp);
+                }
+            }
+            // ② 部门(组织架构名称 / 同名金蝶编码)
+            String name = blankSafe(row.get("name"));
+            if (name.isEmpty()) return;
+            String deptCode = bsDeptCodeOfName(name);
+            String value = deptCode.isEmpty() ? name : deptCode;
+            if (needDept) head.put(label, value);
+            if (needCode) head.put("部门编码", value);
             if (def.byLabel("部门id") != null && blankSafe(head.get("部门id")).isEmpty()) {
-                Object id = rows.get(0).get("id");
+                Object id = row.get("id");
                 if (id != null) head.put("部门id", String.valueOf(id));
             }
         } catch (RuntimeException e) {
-            // 部门取不到不该挡住开单(不是必填);留痕便于排查账号/档案问题
-            log.debug("按账号所属部门填 {} 失败:{}", label, e.getMessage());
+            // 部门/人取不到不该挡住开单(都不是必填);留痕便于排查账号/档案问题
+            log.debug("按账号补 {} / 人 失败:{}", label, e.getMessage());
+        }
+    }
+
+    /** 员工姓名 → 员工编码(bs_emp;查不到回空串) */
+    private String bsEmpCodeOfName(String empName) {
+        String n = empName == null ? "" : empName.trim();
+        if (n.isEmpty()) return "";
+        try {
+            java.util.List<String> codes = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(员工编码,N'') FROM dbo.bs_emp WHERE LTRIM(RTRIM(ISNULL(员工名称,N''))) = ?",
+                    String.class, n);
+            return codes.isEmpty() ? "" : codes.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** 组织架构部门名称 → 金蝶部门档案编码(bs_dept;只认同名,查不到回空串) */
+    private String bsDeptCodeOfName(String deptName) {
+        String n = deptName == null ? "" : deptName.trim();
+        if (n.isEmpty()) return "";
+        try {
+            java.util.List<String> codes = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(部门编码,N'') FROM dbo.bs_dept"
+                            + " WHERE LTRIM(RTRIM(ISNULL(部门名称,N''))) = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " ORDER BY CASE WHEN ISNULL(停用,0) = 1 THEN 1 ELSE 0 END, id", String.class, n);
+            return codes.isEmpty() ? "" : codes.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
         }
     }
 
@@ -3487,8 +3550,6 @@ public class ButtonService {
         inspRouteDefects(def.code(), no, currentUserName());
         // 检验数据记录审核通过 → 检验结论=不合格时自动生成不合格品处理单(来料)
         inspRecNgGenerate(def.code(), no, currentUserName());
-        // 不合格品处理单审批通过(= 二级批准)→ 回填检验行「特采」,并在检验单已审核时补分流
-        tcInApprovedGenerate(def.code(), no, currentUserName());
         // 项目实施计划归档 → 自动同步项目进度查询(研发管理)
         if ("RD_PLAN".equals(def.code())) syncAllPlansToProgress();
         // 文件类面板:经审核收尾(修改闭环/弃审留痕) → 计算修改记录并再归档
@@ -3590,9 +3651,6 @@ public class ButtonService {
         // 暂收退料单弃审联动(2026-10-04 老链路,存量的「退料单→特采单」还认):
         // 由它点「特采」生成的特采单草稿一并作废+释放;特采单已审核则拒绝(先弃审那张入库单)
         returnUnauditCascade(def.code(), no, currentUserName());
-        // 不合格品处理单弃审联动(2026-10-04 建 / 2026-11-28 改口径):作废它生成的采购入库单草稿,
-        // 同时把来料检验行「特采」清回 0 并按"不特采"补生暂收退回单
-        tcInUnauditCascade(def.code(), no, currentUserName());
         // 检验数据记录弃审联动(2026-11-28):由它生成的不合格品处理单草稿一并作废+释放并清回处理单号;
         // 处理单已审批(已回填特采)则拒绝 —— 防「记录退回去了、处理单还挂着」
         inspRecUnauditCascade(def.code(), no, currentUserName());
@@ -4603,8 +4661,6 @@ public class ButtonService {
         // 检验数据记录审批通过 → 检验结论=不合格时自动生成不合格品处理单(来料)
         // (2026-11-28 用户口径:「检验结论选择不合格,审批通过后自动生成和进入不合格处理单」)
         inspRecNgGenerate(def.code(), no, operator);
-        // 不合格品处理单审批通过 → 回填检验行「特采」+ 检验单已审核时补分流
-        tcInApprovedGenerate(def.code(), no, operator);
         // 批次号自洽(与「审核」钩子同口径):生单时已写号,此处兜"手工新建/口径上线前的老单"
         batchService.syncBatchNo(def, no, operator);
         // 库存记账(2026-09-22 补):「审批通过」与「审核」同效为已审核,但此前只在审核路径过账 ——
@@ -4677,7 +4733,6 @@ public class ButtonService {
             // 故「按特采分流 / 回填特采」的生单钩子挂在这里(一级通过时**不**动作,见 approveApproval;
             // 对不合格品处理单以外的质量单据 —— 含 2026-11-04 接入的出厂检验报告 —— 该钩子内部直接返回,无副作用)。
             writeBackSignCell(def, no, "审批人", "审批时间", operator);
-            tcInApprovedGenerate(def.code(), no, operator);
             // 消息:批准通过 → 提交人(编制人) + 一级审核人,两端都知情
             //        + 单据上的检验人(2026-11-11:「审批通过也要提示对应的检验人」)
             final String opA = operator;
@@ -6549,20 +6604,16 @@ public class ButtonService {
                 "SELECT id, 物料编码, 物料名称, ISNULL(NULLIF(规格型号, N''), 型号) AS 规格型号,"
                         + " ISNULL(NULLIF(送检数量,0), 数量) AS 送检数量,"
                         + " ISNULL(NULLIF(不合格数量,0), 不良数量) AS 不合格数量,"
-                        + " ISNULL(特采, 0) AS 特采,"
                         + " 备注, 单位, 计量单位, 单价, 采购订单行号, 采购单号, 现存量"
                         + " FROM qc_insp_detail"
-                        // 2026-11-28 分流口径:不合格数量按明细行「特采」决定去向 ——
-                        //   特采=1 ⇒ 让步接收,进采购入库(inspAutoSpecialIn),这里不生成退回单;
-                        //   特采=0/空 ⇒ 退回供应商,生成本单。
+                        // 2026-12-02 客户口径:让步接收不再由系统判定 —— 客户把数量填进「合格数量」即可,
+                        //   故这里只认「不合格数量」:有不合格就生成暂收退回单,没有再谈特采。
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", no);
-        // 逐行筛:① 没有不合格数量 ② 特采=是(走入库) ③ 已分流过(幂等) ④ 处理单还在途(等它定)⇒ 都不退料
+        // 逐行筛:① 没有不合格数量 ② 已分流过(幂等)
         List<Map<String, Object>> defect = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             if (numOr(r.get("不合格数量")) <= 0.000001) continue;
-            if (numOr(r.get("特采")) > 0.5) continue;
             if (defectRouted(no, r.get("id"))) continue;
-            if (ngDisposalInFlight(no, nz(r.get("物料编码")), nz(r.get("物料名称")))) continue;
             defect.add(r);
         }
         if (defect.isEmpty()) return;
@@ -7106,98 +7157,6 @@ public class ButtonService {
     }
 
     /**
-     * 不合格品处理单 → 来源来料检验单号。
-     * 三级取数:①链路 QC_INSP_REC→QC_TC_IN(记录上的 来料检验单号,2026-11-28 起的正规链路)
-     * → ②处理单头「检验单号」→ ③按「批次号 + 产品名称=物料名称」兜底(存量老单)。
-     */
-    private String ngInspNoOf(String ngNo) {
-        if (ngNo == null || ngNo.isEmpty()) return "";
-        List<Map<String, Object>> recs = jdbc.queryForList(
-                "SELECT TOP 1 r.来料检验单号 AS inspNo FROM form_flow_link f"
-                        + " JOIN qc_insp_rec r ON r.单据编号 = f.source_form_no"
-                        + " WHERE f.source_panel_code='QC_INSP_REC' AND f.target_panel_code='QC_TC_IN'"
-                        + "   AND f.target_form_no = ? AND f.link_status='ACTIVE'"
-                        + "   AND ISNULL(r.asp_cancel,'N') <> 'Y'"
-                        + " ORDER BY f.id DESC", ngNo);
-        if (!recs.isEmpty() && !nz(recs.get(0).get("inspNo")).isEmpty()) return nz(recs.get(0).get("inspNo"));
-        List<Map<String, Object>> tcs = jdbc.queryForList(
-                "SELECT 检验单号, 产品名称, 批次号 FROM qc_tc_in"
-                        + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", ngNo);
-        if (tcs.isEmpty()) return "";
-        Map<String, Object> tc = tcs.get(0);
-        if (!nz(tc.get("检验单号")).isEmpty()) return nz(tc.get("检验单号"));
-        // ③ 兜底:批次号 + 该批次下确有这个物料的检验行
-        String batchNo = nz(tc.get("批次号"));
-        String product = nz(tc.get("产品名称"));
-        if (batchNo.isEmpty()) return "";
-        List<String> ins = jdbc.queryForList(
-                "SELECT TOP 1 i.单据编号 FROM qc_insp i WHERE ISNULL(i.asp_cancel,'N') <> 'Y'"
-                        + " AND i.批次号 = ? AND (? = N'' OR EXISTS (SELECT 1 FROM qc_insp_detail x"
-                        + "   WHERE x.单据编号 = i.单据编号 AND ISNULL(x.asp_cancel,'N') <> 'Y' AND x.物料名称 = ?))"
-                        + " ORDER BY i.id DESC", String.class, batchNo, product, product);
-        return ins.isEmpty() ? "" : nz(ins.get(0));
-    }
-
-    /**
-     * 不合格品处理单 → 它在来料检验单里对应的**明细行 id**。
-     * 判据:(检验单号, 物料编码) → 该物料的检验行;物料编码缺失时按处理单「产品名称 = 物料名称」。
-     * 一行都没有返回 null(调用方退化成"整单/按物料名称"写入)。
-     */
-    private Integer ngInspRowIdOf(String ngNo, String inspNo) {
-        if (inspNo == null || inspNo.isEmpty()) return null;
-        List<Map<String, Object>> tcs = jdbc.queryForList(
-                "SELECT 产品名称 FROM qc_tc_in WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", ngNo);
-        if (tcs.isEmpty()) return null;
-        String product = nz(tcs.get(0).get("产品名称"));
-        // 记录链路上的物料编码(最准):记录本身带 物料编码
-        List<Integer> ids = jdbc.queryForList(
-                "SELECT TOP 1 x.id FROM form_flow_link f"
-                        + " JOIN qc_insp_rec r ON r.单据编号 = f.source_form_no"
-                        + " JOIN qc_insp_detail x ON x.单据编号 = r.来料检验单号"
-                        + "   AND x.物料编码 = r.物料编码 AND ISNULL(x.asp_cancel,'N') <> 'Y'"
-                        + " WHERE f.source_panel_code='QC_INSP_REC' AND f.target_panel_code='QC_TC_IN'"
-                        + "   AND f.target_form_no = ? AND f.link_status='ACTIVE'"
-                        + " ORDER BY f.id DESC", Integer.class, ngNo);
-        if (!ids.isEmpty()) return ids.get(0);
-        List<Integer> byName = jdbc.queryForList(
-                "SELECT TOP 1 id FROM qc_insp_detail WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " AND 物料名称 = ? ORDER BY id", Integer.class, inspNo, product);
-        return byName.isEmpty() ? null : byName.get(0);
-    }
-
-    /** 该检验行对应的**活着的**不合格品处理单号(没有返回 "")——判"在途/已批"都用它 */
-    private String ngDisposalNoOf(String inspNo, String matCode, String matName) {
-        if (inspNo == null || inspNo.isEmpty()) return "";
-        List<String> nos = jdbc.queryForList(
-                "SELECT TOP 1 r.不合格品处理单号 FROM qc_insp_rec r"
-                        + " WHERE ISNULL(r.asp_cancel,'N') <> 'Y' AND r.来料检验单号 = ?"
-                        + "   AND ISNULL(r.不合格品处理单号, N'') <> N''"
-                        + "   AND (ISNULL(r.物料编码, N'') = ? OR (ISNULL(r.物料编码, N'') = N'' AND r.物料名称 = ?))"
-                        + " ORDER BY CASE WHEN r.物料编码 = ? THEN 0 ELSE 1 END, r.id DESC",
-                String.class, inspNo, nz(matCode), nz(matName), nz(matCode));
-        if (!nos.isEmpty()) {
-            String ngNo = nz(nos.get(0));
-            if (!ngNo.isEmpty() && !"已作废".equals(String.valueOf(docStatusOf("QC_TC_IN", ngNo).get("status")))) {
-                return ngNo;
-            }
-        }
-        // 兜底:处理单头 检验单号 + 产品名称(处理单可能不是从记录生成的,如手工建的)
-        List<String> byHead = jdbc.queryForList(
-                "SELECT TOP 1 单据编号 FROM qc_tc_in WHERE ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " AND 检验单号 = ? AND 产品名称 = ? ORDER BY id DESC",
-                String.class, inspNo, nz(matName));
-        return byHead.isEmpty() ? "" : nz(byHead.get(0));
-    }
-
-    /** 该检验行是否还有**在途**不合格品处理单(草稿/审批中)——在途则挂起不退料,等它出结论 */
-    private boolean ngDisposalInFlight(String inspNo, String matCode, String matName) {
-        String ngNo = ngDisposalNoOf(inspNo, matCode, matName);
-        if (ngNo.isEmpty()) return false;
-        String st = String.valueOf(docStatusOf("QC_TC_IN", ngNo).get("status"));
-        return "草稿".equals(st) || "审批中".equals(st) || "待二级审批".equals(st) || "修改中".equals(st);
-    }
-
-    /**
      * 某一检验行是否**已经分流**过(让步接收入库 / 暂收退回 任一)。
      * 判据 = form_flow_link 上该检验行键(inspNo#rowId)的 ACTIVE 占用:
      *   · target=QC_RETURN ⇒ 已生成暂收退回单;
@@ -7221,183 +7180,22 @@ public class ButtonService {
     }
 
     /**
-     * **不合格数量分流**(2026-11-28 唯一判据):
-     *   明细行「特采」= 1 ⇒ 采购入库单(让步接收,数量=不合格数量,行上 特采=是);
-     *   否则(0/空)      ⇒ 暂收退回单(退回供应商,数量=不合格数量,照旧转 ERP 采购退货)。
+     * **不合格数量分流**(2026-12-02 客户口径):
+     *   检验单审完 ⇒ 有「不合格数量」就生成暂收退回单(退回供应商,照旧转 ERP 采购退货)。
+     *   让步接收**不再由系统判定**:客户要特采,就把数量填进「合格数量」,那部分由
+     *   {@link #inspAutoPurchaseIn}(合格数量 → 采购入库)自然带走 —— 系统里没有"特采入库"这条支路,
+     *   也不再看 qc_insp_detail.特采(该字段 2026-12-02 已下线,物理列仅留档)。
      *
-     * <p>为什么要在两个时机都调:处理单可能比检验单先批完,也可能后批完。两边都走这里,
-     * 靠 {@link #defectRouted} 幂等去重,先到的那次生效,后到的不重复生单。
+     * <p>不合格品处理单(来料)是**纯内部流程单据**:不参与分流、不拦检验单审核,
+     *   品质监控只把它当节点显示(状态可见),看看内部流程走到哪一步。
      *
-     * <p>检验单没审完(草稿/审批中)直接返回 —— 合格数量那部分的入库也还没生,提前分流会错位。
+     * <p>靠 {@link #defectRouted} 幂等去重:已经生成过退回单的行不再重复生。
      */
     private void inspRouteDefects(String inspNo, String user) {
         if (inspNo == null || inspNo.isEmpty()) return;
         String st = String.valueOf(docStatusOf("QC_INSP", inspNo).get("status"));
         if (!"已审核".equals(st) && !"已归档".equals(st)) return;
-        inspAutoSpecialIn(inspNo, user);
         inspAutoReturn(inspNo, user);
-    }
-
-    /**
-     * 检验单「特采=是」行的不合格数量 → 采购入库单(让步接收)。
-     * 一物料一行一张单;头/行口径对齐 {@link #inspAutoPurchaseIn}(供应商/采购订单号/批次号/批次键),
-     * 数量取**不合格数量**(合格那部分已由 inspAutoPurchaseIn 入过,取送检数量会重复入账)。
-     * 来源单据 = 不合格品处理单(来料)的现名(改名后自动跟随,不写死字面量),
-     * 来源单号 = 处理单号(取不到时退回检验单号)。
-     */
-    private void inspAutoSpecialIn(String inspNo, String user) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, 物料编码, 物料名称, ISNULL(NULLIF(规格型号, N''), 型号) AS 规格型号,"
-                        + " ISNULL(NULLIF(送检数量,0), 数量) AS 送检数量,"
-                        + " ISNULL(NULLIF(不合格数量,0), 不良数量) AS 不合格数量,"
-                        + " 仓库代码, 仓位编码 AS 仓位, 计量单位, 单位, 单价, 采购订单行号, 采购单号, 部门名称, 生产日期, 备注, 现存量"
-                        + " FROM qc_insp_detail WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " AND ISNULL(特采, 0) = 1 AND ISNULL(不合格数量, 0) > 0 ORDER BY id", inspNo);
-        if (rows.isEmpty()) return;
-        List<Map<String, Object>> heads = jdbc.queryForList(
-                "SELECT 供应商代码, 供应商, 采购订单号, 批次号, 批次键 FROM qc_insp"
-                        + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", inspNo);
-        if (heads.isEmpty()) throw new IllegalStateException("检验单头不存在:" + inspNo);
-        Map<String, Object> ih = heads.get(0);
-        PanelRegistry.PanelDef piDef = registry.panel("PURCHASE_IN");
-        String srcName = registry.panel("QC_TC_IN").name();
-        for (Map<String, Object> r : rows) {
-            if (defectRouted(inspNo, r.get("id"))) continue;         // 已分流:幂等
-            double qty = numOr(r.get("不合格数量"));
-            if (qty <= 0.000001) continue;
-            String ngNo = ngDisposalNoOf(inspNo, nz(r.get("物料编码")), nz(r.get("物料名称")));
-            Map<String, Object> line = new LinkedHashMap<>();
-            line.put("存货编码", r.get("物料编码"));
-            line.put("存货名称", r.get("物料名称"));
-            line.put("规格型号", r.get("规格型号"));
-            line.put("实收数量", qty);                                // 让步接收数量 = 不合格数量
-            line.put("计量单位", r.get("计量单位") != null ? r.get("计量单位") : r.get("单位"));
-            if (r.get("单位") != null) line.put("单位", r.get("单位"));
-            line.put("单价", r.get("单价"));
-            line.put("是否来料检验", "是");
-            line.put("特采", "是");                                   // 本单就是让步接收那批
-            if (r.get("送检数量") != null) line.put("送检数量", r.get("送检数量"));
-            if (r.get("部门名称") != null) line.put("部门名称", r.get("部门名称"));
-            if (r.get("生产日期") != null) line.put("生产日期", r.get("生产日期"));
-            if (r.get("备注") != null && !String.valueOf(r.get("备注")).isBlank()) line.put("备注", r.get("备注"));
-            if (r.get("采购订单行号") != null) line.put("采购订单行号", r.get("采购订单行号"));
-            // 行级订单号落「源单编号」(= 金蝶 src_bill_no),合单后靠它逐行挂对源单
-            if (r.get("采购单号") != null && !String.valueOf(r.get("采购单号")).isBlank()) {
-                line.put("源单编号", r.get("采购单号"));
-            }
-            if (r.get("现存量") != null) line.put("现存量", r.get("现存量"));
-            if (ih.get("批次号") != null && !String.valueOf(ih.get("批次号")).isBlank()) {
-                line.put("批次号", ih.get("批次号"));
-            }
-            Object wh = r.get("仓库代码");
-            if (wh != null && !String.valueOf(wh).isBlank()) line.put("仓库", wh);
-            Object bin = r.get("仓位");
-            if (bin != null && !String.valueOf(bin).isBlank()) {
-                line.put("仓位", bin);
-            } else {
-                Object binA = presetBinFor(str(r.get("物料编码")), str(wh));
-                if (binA != null) line.put("仓位", binA);
-            }
-            Map<String, Object> head = new LinkedHashMap<>();
-            head.put("单据日期", LocalDate.now().toString());          // 创建当日,不继承检验单日期
-            head.put("供应商", ih.get("供应商"));
-            head.put("供应商编码", ih.get("供应商代码"));
-            String headPo = r.get("采购单号") != null && !String.valueOf(r.get("采购单号")).isBlank()
-                    ? String.valueOf(r.get("采购单号")) : nz(ih.get("采购订单号"));
-            if (!headPo.isBlank()) head.put("采购订单号", headPo);
-            if (ih.get("批次键") != null) head.put("批次键", ih.get("批次键"));
-            if (ih.get("批次号") != null && !String.valueOf(ih.get("批次号")).isBlank()) {
-                head.put("批次号", ih.get("批次号"));
-            }
-            head.put(colLabel(piDef, "来源单据", "来源单据"), srcName);
-            head.put(colLabel(piDef, "来源单号", "来源单号"), ngNo.isEmpty() ? inspNo : ngNo);
-            head.put("detail", Map.of("items", List.of(line)));
-            Map<String, Object> saved = save(piDef, head, false);
-            String piNo = String.valueOf(saved.get("编号"));
-            List<Integer> tgtIds = jdbc.queryForList(
-                    "SELECT id FROM bl_purchase_in WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id",
-                    Integer.class, piNo);
-            if (!tgtIds.isEmpty()) {
-                // ⚠ 链路 source 保持 QC_INSP:检验单弃审要能连带作废这张入库单(inspUnauditCascade 按
-                //   source_panel_code='QC_INSP' 找);处理单号记在 备用2,供处理单弃审反向定位。
-                //   备用1='特采' 是分流判据(defectRouted),别省。
-                jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
-                                + " target_panel_code, target_form_no, target_line_key, inventory_code,"
-                                + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by, 备用1, 备用2)"
-                                + " VALUES ('QC_INSP', ?, ?, 'PURCHASE_IN', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, N'特采', ?)",
-                        inspNo, inspNo + "#" + r.get("id"), piNo, piNo + "#" + tgtIds.get(0),
-                        r.get("物料编码"), r.get("送检数量"), qty, ih.get("批次号"), ih.get("批次键"),
-                        user, ngNo);
-            }
-            // 检验行「入库单号」只在为空时回填:合格品那张入库单号已写在列上,不能抢
-            jdbc.update("UPDATE qc_insp_detail SET 入库单号 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
-                    + " WHERE id = ? AND ISNULL(RTRIM(入库单号), '') = ''", piNo, user, r.get("id"));
-            notifyAutoDraft("PURCHASE_IN", piNo, inspNo, user);
-        }
-    }
-
-    /**
-     * 不合格品处理单(QC_TC_IN)审批通过(二级批准)→ **回填来料检验单明细「特采」= 1**,并补分流。
-     *
-     * <p>用户口径(2026-11-28):「审批通过后,在来料检验单会回填一个特采字段,通过这个特采字段,
-     * 可以判断不合格数量是采购入库还是暂收退料」+「只要不合格处理单审批通过就回填特采,
-     * 没用就默认不特采」⇒ 本方法只做两件事:回填、按回填结果分流(检验单已审核时当场分流,
-     * 未审核则等它审核时由 inspRouteDefects 分流)。
-     *
-     * <p>历史(2026-10-04~2026-11-27)本方法叫「特采单审批通过 → 直接生成采购入库单」;
-     * 现在生单动作搬到 {@link #inspAutoSpecialIn},由「特采」字段驱动,与"合格数量入库"同处一个分流点。
-     */
-    private void tcInApprovedGenerate(String panelCode, String no, String user) {
-        if (!"QC_TC_IN".equals(panelCode)) return;
-        String inspNo = ngInspNoOf(no);
-        Integer rowId = ngInspRowIdOf(no, inspNo);
-        if (rowId != null) {
-            jdbc.update("UPDATE qc_insp_detail SET 特采 = 1, asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?",
-                    user, rowId);
-            log.info("[让步接收] 不合格品处理单 {} 审批通过 → 检验行 {} 特采=是(不合格数量将进采购入库)", no, rowId);
-        } else if (!inspNo.isEmpty()) {
-            // 行定位不到的兜底:按处理单「产品名称 = 物料名称」写整单该物料的行
-            int n = jdbc.update("UPDATE qc_insp_detail SET 特采 = 1, asp_user2 = ?, asp_time2 = GETDATE()"
-                            + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
-                            + " AND 物料名称 = (SELECT TOP 1 产品名称 FROM qc_tc_in WHERE 单据编号 = ?)",
-                    user, inspNo, no);
-            log.info("[让步接收] 不合格品处理单 {} 审批通过 → 检验单 {} 按物料名称回填特采 {} 行", no, inspNo, n);
-        } else {
-            log.warn("[让步接收] 不合格品处理单 {} 找不到来源来料检验单,特采字段未回填(不影响审批)", no);
-        }
-        inspRouteDefects(inspNo, user);
-    }
-
-    /**
-     * 不合格品处理单弃审联动(2026-11-28):
-     * ① 清掉回填到来料检验行的「特采」= 1(弃审 = 让步接收作废 ⇒ 默认不特采);
-     * ② 由它分流出去的采购入库单——草稿作废+释放占用;已审核(可能已记台账)则挡弃审,提示先弃审入库单;
-     * ③ 检验单已审核的话按"不特采"补生成暂收退回单(否则该行不合格数量会一直悬着没有人处理)。
-     * 历史链(暂收退料单→特采单,2026-10-04 那代)的入库单按 source_panel_code='QC_TC_IN' 也一起找到,照旧作废。
-     */
-    private void tcInUnauditCascade(String panelCode, String no, String user) {
-        if (!"QC_TC_IN".equals(panelCode)) return;
-        String inspNo = ngInspNoOf(no);
-        Integer rowId = ngInspRowIdOf(no, inspNo);
-        if (rowId != null) {
-            jdbc.update("UPDATE qc_insp_detail SET 特采 = 0, asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?",
-                    user, rowId);
-        }
-        List<String> piNos = jdbc.queryForList(
-                "SELECT DISTINCT target_form_no FROM form_flow_link WHERE target_panel_code = 'PURCHASE_IN'"
-                        + " AND link_status = 'ACTIVE'"
-                        + " AND ((source_panel_code = 'QC_TC_IN' AND source_form_no = ?) OR ISNULL(备用2, N'') = ?)",
-                String.class, no, no);
-        for (String piNo : piNos) {
-            String st = String.valueOf(docStatusOf("PURCHASE_IN", piNo).get("status"));
-            if ("草稿".equals(st) || "修改中".equals(st)) {
-                voidDoc(registry.panel("PURCHASE_IN"), piNo, user);
-            } else {
-                throw new IllegalStateException("不合格品处理单生成的采购入库单 " + piNo
-                        + " 已审核,请先弃审该入库单再弃审本单");
-            }
-        }
-        inspRouteDefects(inspNo, user);
     }
 
     /**

@@ -137,8 +137,10 @@
           <div class="qcf-cell qcf-flow">
             <div class="qcf-lane">
               <!-- 2026-11-20 用户口径:「(检验数据记录)应该是和来料检验单作为并列关系的指向采购入库单」
-                   ⇒ 中间那一格是**两单并列**(来料检验单 ∥ 检验数据记录,两单都指向采购入库单),
-                   故一个 slot 内可叠 1~2 个节点,箭头只画在 slot 之间。 -->
+                   ⇒ 中间那一格是**多单并列**(来料检验单 ∥ 检验数据记录,两单都指向采购入库单),
+                   故一个 slot 内可叠 1~3 个节点,箭头只画在 slot 之间。
+                   2026-12-01 版式修订:「不合格品处理单也应该在上面那两个并排那里,有不合格才有」
+                   ⇒ 它升到这一格(检验环节的产物),全合格/免检批次不出现。 -->
               <template v-for="(slot, i) in laneSlots(row)" :key="slot.key">
                 <span v-if="i" class="qcf-arrow" aria-hidden="true">→</span>
                 <div class="qcf-slot" :class="{ 'is-par': slot.nodes.length > 1 }">
@@ -168,8 +170,9 @@
                 </div>
               </template>
             </div>
-            <!-- 不合格分支:只在「有不合格品处理单/退回单」或「检验判了不合格」时出现,全合格批次不占版面 -->
-            <div v-if="chainOf(row).showNg" class="qcf-lane qcf-lane-ng">
+            <!-- 不合格分支:下方泳道现在只剩「暂收退回单」(不合格品处理单已升到中间那一格);
+                 让步接收(特采=1)或全合格批次不占版面 -->
+            <div v-if="chainOf(row).showRet" class="qcf-lane qcf-lane-ng">
               <span class="qcf-lane-tag">{{ tt('不合格') }}</span>
               <template v-for="(s, i) in chainOf(row).ng" :key="s.key">
                 <span v-if="i" class="qcf-arrow" aria-hidden="true">→</span>
@@ -292,8 +295,7 @@
                 <a class="qcf-link" :title="nodeTitleOf(row, 'tc')"
                    @click.stop="openDoc('QC_TC_IN', row['不合格品处理单号'])">{{ tt('不合格品处理') }} {{ row['不合格品处理单号'] }}</a>
               </div>
-              <!-- 不合格数量去向(2026-11-28):特采=1 ⇒ 让步接收进采购入库;否则走暂收退料 -->
-              <div v-if="Number(row['特采'] || 0) === 1" class="qcf-l-sub is-tc">{{ tt('特采→采购入库') }}</div>
+              <!-- 2026-12-02 客户口径:让步接收由客户直接把数量填进「合格数量」表达,系统不再有"特采"这回事 -->
             </template>
           </el-table-column>
           <el-table-column :label="tt('停留天数')" width="84" align="right">
@@ -461,8 +463,11 @@ function chainOf(row) {
   const inNo = String(row?.['入库单号'] || '').trim()
   const retQty = row?.['退货数量']
   const tcQty = row?.['不合格品处理数量']
+  const tcNode = { ...chain.tc, qty: tcQty != null ? `${tt('不合格')} ${num(tcQty)}` : '' }
   return {
     ...chain,
+    // 不合格品处理单已升到中间并列格(2026-12-01),数量副标跟着节点走
+    tc: tcNode,
     main: chain.main.map((s) => {
       if (s.key === 'insp') return { ...s, qty: insp, qtyTitle: inspQtyTitle(row) }
       if (s.key === 'in') {
@@ -472,7 +477,6 @@ function chainOf(row) {
     }),
     ng: chain.ng.map((s) => {
       if (s.key === 'ret') return { ...s, qty: retQty != null ? `${tt('退货')} ${num(retQty)}` : '' }
-      if (s.key === 'tc') return { ...s, qty: tcQty != null ? `${tt('不合格')} ${num(tcQty)}` : '' }
       return s
     }),
   }
@@ -481,6 +485,8 @@ function chainOf(row) {
 /**
  * 主链的一格(slot):`送料 | 检验 | 入库` 三格;中间那格 = 来料检验单 + 检验数据记录 **两单并列**
  * (2026-11-20 用户口径:「和来料检验单作为并列关系的指向采购入库单」)。
+ * 2026-12-01 用户口径:「不合格品处理单应该也在上面那两个并排那里,有不合格才有,没有不合格就没有」
+ * ⇒ 有不合格(或已有处理单)时,把处理单作为这一格的**第三个并列节点**;全合格/免检批次不出现。
  * 免检批次整个检验环节不存在 ⇒ 只留检验单那一个「免检跳过」小标,不把记录格也画一遍。
  * 记录单有钱(有单号)时,即使 需检验=0 也照实显示 —— 有单就绝不藏。
  */
@@ -488,6 +494,7 @@ function laneSlots(row) {
   const c = chainOf(row)
   const mid = [c.main[1]]
   if (c.needInsp || c.rec?.no) mid.push(c.rec)
+  if (c.showTc) mid.push(c.tc)
   return [
     { key: 'recv', nodes: [c.main[0]] },
     { key: 'insp', nodes: mid },
@@ -994,7 +1001,7 @@ onBeforeUnmount(stopTimers)
   display: grid;
   grid-auto-rows: 1fr;
   gap: 6px;
-  max-width: 180px;
+  max-width: 200px;
   padding: 6px;
   border: 1px solid #e4eefb;
   border-radius: 6px;
@@ -1073,6 +1080,11 @@ onBeforeUnmount(stopTimers)
   line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 并列格里节点多(检验单 ∥ 检验数据记录 ∥ 不合格品处理单,2026-12-01),
+   「不合格品处理单(来料)」这类长名允许换两行,不要被截成省略号 */
+.qcf-slot.is-par .qcf-node-name {
+  white-space: normal;
 }
 .qcf-node-no {
   overflow: hidden;

@@ -169,3 +169,32 @@ export function allCheckedState(rows) {
   if (on === usable.length) return true
   return 'indeterminate'
 }
+
+/**
+ * 扫到的那一批「这次不领」⇒ 页面把它标黄(2026-12-02 用户口径:
+ * 「可以不领这项批次号的料,但是标黄」)。
+ *
+ * <h3>为什么是纯展示判定</h3>
+ * 「扫到的批次」只用于**排序优先**,扣哪几批仍由勾选 + 本次数量决定(2026-11-28 口径)。
+ * 所以这里只回答"要不要给现场一个黄色提示",**不参与任何领料/扣减/提交判定** ——
+ * 不领这一批完全合法,黄只是提醒"你扫的那一批这次没出库"。
+ *
+ * <h3>判定</h3>
+ * <ol>
+ *   <li>存在被标 {@code scanned}(码里带来的)批次行;</li>
+ *   <li>这些行的本次数量全是 0(没勾/没被扣);</li>
+ *   <li>而**别的批次**有量(合计 &gt; 0)——
+ *       刚扫完还没填数量时合计也是 0,这时不算"跳过",不能标黄(否则一扫就黄,像报错)。</li>
+ * </ol>
+ *
+ * @param {any[]} rows makeBatchRows 的结果(带 scanned / qty)
+ * @returns {boolean}
+ */
+export function skippedScanned(rows) {
+  const list = Array.isArray(rows) ? rows : []
+  const scanned = list.filter((r) => r && r.scanned)
+  if (!scanned.length) return false
+  const total = round4(list.reduce((s, r) => s + round4(r?.qty), 0))
+  if (total <= 0) return false
+  return scanned.every((r) => round4(r?.qty) <= 0)
+}

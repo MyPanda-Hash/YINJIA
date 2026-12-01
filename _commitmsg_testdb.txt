@@ -1,0 +1,13 @@
+docs: 部署台账补记「服务器测试库与正式库同步」(含数据)
+
+用户口径:「更新完后同步到服务器,并且服务器上的测试库也要和正式库同步更新,数据也同步,方便我测试使用」。
+
+做法:把仓库里的 tools/scripts/make-test-db.ps1 原样上传到服务器(逐字节校验 3702 B),
+在服务器本机用 Windows 集成认证执行(备份 HSDZ_MES → RESTORE FILELISTONLY → MOVE+REPLACE 还原成
+HSDZ_MES_TEST → 授权 yinjia db_owner)。执行器 tools/archive/_winrm-deploy-20261130/_sync_test_db.py
+可重跑。核对:两库 表数 287=287、yj_schema_log 910=910、sl_recv 507=507、qc_insp 41=41、
+bd_sale_out 5670=5670、yj_field 5614=5614;界面以「YINJIA-MES·测试库」工厂登录,
+送料暂收单 191 条与正式库一致,明细表单号完整(本轮反省略生效)。
+
+台账新增独立小节「测试库同步(2026-11-30 14:52)」并注明:测试库是快照、要再同步就重跑脚本;
+还原会踢掉 8090 连测试库的连接(正式库不受影响,Hikari 自愈);正式库只被 BACKUP 一次。

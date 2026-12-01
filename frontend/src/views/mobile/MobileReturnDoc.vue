@@ -105,13 +105,17 @@
             <span>{{ tt('本次可退') }}</span>
           </div>
         </div>
+
+        <!-- 二维码里带的批次/数量 + 连带出来的仓库(2026-12-02 用户口径
+             「物料码会带批次号和数量,要显示他们的信息,最好可以连带出仓库信息。但是不影响实际逻辑」)
+             ⇒ 纯展示:退多少仍由现场填、「本次可退」仍是上限。 -->
+        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" />
         <div class="mp-row mp-qty">
           <span class="mp-qty-label">{{ tt('退料数量') }}</span>
           <el-input-number
             v-model="curQty"
             :min="0"
             :max="Number(cur.可退数量) || 0"
-            :precision="4"
             :step="1"
             size="large"
             controls-position="right"
@@ -132,7 +136,15 @@
             <span class="mp-bh-avail">{{ tt('可退') }}</span>
             <span class="mp-bh-qty">{{ tt('本次') }}</span>
           </div>
-          <div v-for="(b, i) in cur.批次明细" :key="i" class="mp-batch-row" :class="{ 'is-checked': b.本次 > 0 }">
+          <div
+            v-for="(b, i) in cur.批次明细"
+            :key="i"
+            class="mp-batch-row"
+            :class="{
+              'is-checked': b.本次 > 0,
+              'is-skip': b.批号 === cur.扫到批号 && !(b.本次 > 0) && curQty > 0,
+            }"
+          >
             <span class="mp-bh-lot"><span class="mp-batch-lot" :class="{ mono: !!b.批号 }">{{ b.批号 || tt('无批次') }}</span></span>
             <span class="mp-bh-wh">{{ b.仓库 || '—' }}</span>
             <span class="mp-bh-avail num">{{ fmtQty(b.可退数量) }}</span>
@@ -142,7 +154,7 @@
       </template>
 
       <div v-if="!cur" class="mp-hint">
-        {{ tt('扫物料码解锁:只有这张领料单里的物料才能退;数量默认填可退数量,可改') }}
+        {{ tt('扫物料码解锁:只有这张领料单里的物料才能退;数量默认 0,自己填(上限是「本次可退」)') }}
       </div>
       <div v-else class="mp-hint">
         {{ tt('确认后重新锁回扫码状态,再扫下一个物料;没打算退的料不用扫') }}
@@ -238,6 +250,7 @@ import { toReturnRows, applyReturn, clearReturnQty, returnProgress, round4 } fro
 import { printSlip } from '@/business/slipPrintFlow'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
+import ScanCodeInfo from './ScanCodeInfo.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -279,6 +292,11 @@ const rows = ref([])
 /** 解锁中的物料 */
 const cur = ref(null)
 const curQty = ref(0)
+/**
+ * 这次扫的物料码里带的信息(2026-12-02):批号 / 数量 / 连带出来的仓库与该批可退量。
+ * **只做展示**(用户口径「不影响实际逻辑」)—— 退多少仍由现场填,上限仍是「本次可退」。
+ */
+const scanInfo = ref(null)
 
 const progress = computed(() => returnProgress(rows.value))
 const hasReturn = computed(() => !!(doc.value.退料单号 && String(doc.value.退料单号).trim()))
@@ -431,9 +449,23 @@ async function scanMaterial() {
         本次: 0,
       })),
     }
-    // 默认填可退(整项退),现场可改小
-    curQty.value = cur.value.可退数量
+    // 2026-12-02 用户口径「生产退料扫物料码后默认直接是 0」⇒ 不再预填可退数量(以前整项预填),
+    //   现场按实际退了几个填;「本次可退」那一格仍显示上限,填超了确认时会拦。
+    curQty.value = 0
     markBatches(cur.value, curQty.value)
+    // 码里信息条(2026-12-02):批号/数量照实显示,并按「批号」在本单的批次明细里连带出仓库与可退量。
+    //   码里那一批在这张单里没有 ⇒ notFound(黄条提示),但**不拦**退料(可退的仍是其它批)。
+    const scanBatch = String(p.batch || '').trim()
+    const bHit = scanBatch ? cur.value.批次明细.find((b) => b.批号 === scanBatch) : null
+    scanInfo.value = {
+      code: cur.value.编码,
+      batch: scanBatch,
+      qty: Number(p.boxQty) > 0 ? Number(p.boxQty) : null,
+      warehouse: scanBatch ? String(bHit?.仓库 || bHit?.仓库编码 || '') : '',
+      avail: scanBatch && bHit ? Number(bHit.可退数量) || 0 : null,
+      unit: cur.value.单位,
+      notFound: !!scanBatch && !bHit,
+    }
   } catch (e) {
     errText.value = errMsgOf(e) || tt('查询可退数量失败')
   } finally {
@@ -506,6 +538,8 @@ function cancelLock() {
   matText.value = ''
   cur.value = null
   curQty.value = 0
+  // 码里信息条一起清(2026-12-02)
+  scanInfo.value = null
   clearMsg()
   nextTick(() => matInput.value?.focus?.())
 }
@@ -708,6 +742,11 @@ async function reprintBackSlip() {
 .mp-batches-head { background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
 .mp-batch-row { border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; }
 .mp-batch-row.is-checked { background: var(--el-color-primary-light-9); }
+/* 扫到的那一批这次没退(2026-12-02):整行淡黄 + 左黄条;只提醒,不改可退上限也不拦确认 */
+.mp-batch-row.is-skip {
+  background: var(--el-color-warning-light-9);
+  box-shadow: inset 3px 0 0 var(--el-color-warning);
+}
 .mp-bh-lot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .mp-batch-lot { min-width: 0; word-break: break-all; }
 .mp-bh-wh { flex: none; width: 62px; color: var(--el-text-color-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

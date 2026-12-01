@@ -271,6 +271,9 @@ public class QcFlowService {
                     ng.不合格品数量 AS 不合格品处理数量,
                     ISNULL(ng.最终处理结果, N'') AS 不合格品处理结果,
                     %s AS 不合格品处理状态,
+                    /* 处理单已「审批驳回」= 结论已出(退回供应商),不再算"待不合格品处理"(2026-12-01)。
+                       判据与 ButtonService.ngDisposalRejected 同一口径:该单最后一条审批留痕是 REJECT。 */
+                    ISNULL(ng.处理单已驳回, 0) AS 不合格品处理已驳回,
                     /* 检验行的「特采」回填(2026-11-28 用户口径:靠它判断不合格数量进采购入库还是暂收退料) */
                     ISNULL(ins.特采, 0) AS 特采,
                     /* ── 入库 ── */
@@ -323,7 +326,11 @@ public class QcFlowService {
                                   AND r.来料检验单号 = ins.检验单号
                                   AND (ISNULL(r.物料编码, N'') = d.物料编码 OR ISNULL(r.物料编码, N'') = N'')
                                 ORDER BY CASE WHEN r.物料编码 = d.物料编码 THEN 0 ELSE 1 END, r.id DESC) rec
-                  /* 暂收退回单(不合格退回):先按检验单号,再按「批次号 + 明细物料编码」兜底 */
+                  /* 暂收退回单(不合格退回):先按检验单号,再按「批次号 + 明细物料编码」兜底。
+                     2026-12-01 两条口径(用户:「允许特采后,不合格数量应该都为采购入库的,不应该出现退料的情况」):
+                       ① 已作废的退回单不再挂上来(删除=软删只写 yj_doc_status.canceled,asp_cancel 仍是 N,
+                          不过滤就会把"驳回时生成、改判通过后作废"的那张退回单一直显示在看板上);
+                       ② 本行「特采=1」(让步接收)时整格不取退回单 —— 那批料走采购入库,不存在退货。 */
                   OUTER APPLY (SELECT TOP 1 r.单据编号 AS 退货单号, r.单据日期 AS 退货日期, r.退货类型,
                                       r.单据状态 AS 退货头状态, r.审核时间 AS 退货审核时间,
                                       r.是否已转ERP AS 退货已转ERP, r.ERP单号 AS 退货ERP单号,
@@ -334,6 +341,10 @@ public class QcFlowService {
                                           AND (rx.物料编码 = d.物料编码 OR ISNULL(rx.物料编码, N'') = N'')) AS 退货数量
                                  FROM dbo.qc_return r
                                 WHERE ISNULL(r.asp_cancel,'N') <> 'Y'
+                                  AND ISNULL(ins.特采, 0) = 0
+                                  AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s
+                                                   WHERE s.panel_code = N'QC_RETURN' AND s.doc_no = r.单据编号
+                                                     AND ISNULL(s.canceled,'N') = 'Y')
                                   AND ((ins.检验单号 IS NOT NULL AND r.检验单号 = ins.检验单号)
                                        OR (ISNULL(d.批次号, N'') <> N'' AND r.批次号 = d.批次号
                                            AND EXISTS (SELECT 1 FROM dbo.qc_return_detail rx
@@ -346,9 +357,17 @@ public class QcFlowService {
                      先按检验单号,再按「批次号 + 产品名称=物料名称」兜底 */
                   OUTER APPLY (SELECT TOP 1 t.单据编号 AS 不合格品处理单号, t.单据日期 AS 不合格品处理日期,
                                       t.不合格品数量, t.最终处理结果,
-                                      t.单据状态 AS 不合格品处理单头状态, t.审核时间 AS 不合格品处理审核时间
+                                      t.单据状态 AS 不合格品处理单头状态, t.审核时间 AS 不合格品处理审核时间,
+                                      /* 最后一条审批留痕是「驳回」⇒ 处理单虽回草稿,结论已经出了(退回供应商) */
+                                      CASE WHEN (SELECT TOP 1 a.action FROM dbo.yj_form_approval a
+                                                  WHERE a.panel_code = N'QC_TC_IN' AND a.form_no = t.单据编号
+                                                  ORDER BY a.id DESC) = N'REJECT' THEN 1 ELSE 0 END AS 处理单已驳回
                                  FROM dbo.qc_tc_in t
                                 WHERE ISNULL(t.asp_cancel,'N') <> 'Y'
+                                  /* 已作废的处理单不挂上来(同退回单口径:软删只写 yj_doc_status.canceled) */
+                                  AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s2
+                                                   WHERE s2.panel_code = N'QC_TC_IN' AND s2.doc_no = t.单据编号
+                                                     AND ISNULL(s2.canceled,'N') = 'Y')
                                   AND ((ins.检验单号 IS NOT NULL AND t.检验单号 = ins.检验单号)
                                        OR (ISNULL(d.批次号, N'') <> N'' AND t.批次号 = d.批次号
                                            AND t.产品名称 = d.物料名称))
@@ -422,19 +441,17 @@ public class QcFlowService {
                                 WHERE s.panel_code = N'QC_INSP_REC' AND s.doc_no = rec.记录单号) d6
                  WHERE ISNULL(d.asp_cancel,'N') <> 'Y'
                 """.formatted(recvStatus, inspStatus, recStatus, retStatus, ngStatus, pinStatus);
-        // 当前环节:送料未审 → 检验(来料检验单 + 检验数据记录**两单都审完**) → (不合格)退货
-        //   → 不合格品处理(让步则回填特采) → 入库或退货 → 完成。
+        // 当前环节:送料未审 → 检验(来料检验单 + 检验数据记录**两单都审完**) → 入库 / 退货 → 完成。
+        // 2026-12-02 客户口径:不合格品处理单是**纯内部流程单据**(不参与系统分流)⇒ 它**不再是一个环节**,
+        //   只在行上/看板上作为节点显示(状态可见);「待不合格品处理」汇总另算(见 summary()).
         // 异常(作废/中止)单独出标记,不参与环节判定(异常单也要看得见卡在哪一步)。
         String stage = """
                 CASE
                   WHEN c.送料状态 <> N'已审核' THEN N'送料'
                   WHEN c.需检验 = 1 AND (c.检验单号 IS NULL OR c.检验状态 <> N'已审核'
                        OR c.检验数据记录单号 IS NULL OR c.检验数据记录状态 <> N'已审核') THEN N'检验'
-                  WHEN c.不合格品处理单号 IS NOT NULL
-                       AND c.不合格品处理状态 IN (N'草稿', N'审批中') THEN N'不合格品处理'
                   WHEN c.退货单号 IS NOT NULL AND c.退货状态 IN (N'草稿', N'审批中') THEN N'退货'
-                  WHEN c.入库单号 IS NULL AND c.退货单号 IS NULL
-                       AND c.检验结论 = N'不合格' THEN N'不合格品处理'
+                  WHEN c.入库单号 IS NULL AND c.退货单号 IS NULL AND c.检验结论 = N'不合格' THEN N'退货'
                   WHEN c.入库单号 IS NOT NULL AND c.入库状态 <> N'已审核' THEN N'入库'
                   WHEN c.入库单号 IS NULL AND c.退货单号 IS NOT NULL
                        AND c.退货状态 = N'已审核' THEN N'完成'
@@ -461,7 +478,12 @@ public class QcFlowService {
             else if (!bad) undone++;
             if ("检验".equals(stage)) waitInsp++;
             if ("退货".equals(stage)) waitRet++;
-            if ("不合格品处理".equals(stage)) waitNg++;
+            // 2026-12-02:不合格品处理单是纯内部流程单据 —— 它**不是环节**,但这个计数仍按"内部单还没走完"给,
+            //   让品质监控的「待不合格品处理」保持可用(不因为不参与分流就看不见)。
+            String ngNo = nz(str(r.get("不合格品处理单号")));
+            String ngSt = nz(str(r.get("不合格品处理状态")));
+            boolean ngRejected = num(r.get("不合格品处理已驳回")) != 0;
+            if (!ngNo.isEmpty() && !ngRejected && ("草稿".equals(ngSt) || "审批中".equals(ngSt))) waitNg++;
             if ("入库".equals(stage)) waitIn++;
             if (bad) abnormal++;
             if (num(r.get("需检验")) == 0) noInspect++;

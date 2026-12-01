@@ -55,8 +55,29 @@
       <div class="mp-kv"><span>{{ tt('计量单位') }}</span><b>{{ wo.计量单位 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('生产线') }}</span><b>{{ wo.生产线 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('领料单号') }}</span><b class="mono">{{ doc.领料单号 || '—' }}</b></div>
-      <!-- 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」) -->
-      <div class="mp-kv"><span>{{ tt('领料部门') }}</span><b>{{ doc.领料部门名称 || doc.领料部门 || '—' }}</b></div>
+      <!-- 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
+           2026-11-30 追加:「领料部门默认是账号的所在部门,**可以修改**,部门的下拉带入组织架构里面的部门就可以」)
+           ⇒ 未完成的单给下拉(候选 = 组织架构 bs_dept,与「系统功能 → 组织架构 → 部门」同一份档案),
+             选完立即落台账,纸面补打印与提交后的生产领料单头都跟着变;
+             已完成/只读的单只显示名称。 -->
+      <div class="mp-kv">
+        <span>{{ tt('领料部门') }}</span>
+        <el-select
+          v-if="!readOnly && !isDone"
+          v-model="deptSelId"
+          class="mp-dept"
+          size="small"
+          filterable
+          :loading="deptLoading"
+          :placeholder="tt('请选择领料部门')"
+          @change="changeDept"
+        >
+          <!-- ⚠ 选项的 value 用**部门 id**:组织架构(yj_dept)的同名/近名部门不少,
+               用名称当下拉值会选错;id 唯一。 -->
+          <el-option v-for="d in deptOptions" :key="d.id" :label="d.名称 || d.编码" :value="d.id" />
+        </el-select>
+        <b v-else>{{ doc.领料部门名称 || doc.领料部门 || '—' }}</b>
+      </div>
       <!-- 退料标志(2026-10-30 第三轮):退过料就把退料单号列出来,一眼看到"这张含退料" -->
       <div class="mp-kv">
         <span>{{ tt('退料单号') }}</span>
@@ -129,6 +150,11 @@
           </div>
         </div>
 
+        <!-- 二维码里带的批次/数量 + 连带出来的仓库(2026-12-02 用户口径
+             「物料码会带批次号和数量,要显示他们的信息,最好可以连带出仓库信息。但是不影响实际逻辑」)
+             ⇒ 纯展示:领多少、扣哪几批仍由勾选 + 本次数量决定。 -->
+        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" />
+
         <!-- 解锁区(2026-10-30):扫到物料才出现;「写入」或「取消」后**重新锁定**回到扫码 -->
         <template v-if="cur">
           <div class="mp-row mp-qty">
@@ -137,7 +163,6 @@
               v-model="curQty"
               :min="0"
               :max="cur.上限"
-              :precision="4"
               :step="1"
               size="large"
               controls-position="right"
@@ -174,7 +199,11 @@
               v-for="(b, i) in batchRows"
               :key="i"
               class="mp-batch-row"
-              :class="{ 'is-checked': b.checked, 'is-scanned': b.scanned }"
+              :class="{
+                'is-checked': b.checked,
+                'is-scanned': b.scanned,
+                'is-skip': skipScanned && b.scanned && round4(b.qty) <= 0,
+              }"
             >
               <span class="mp-bh-lot">
                 <el-checkbox :model-value="b.checked" @change="(v) => onBatchCheck(i, v)" />
@@ -191,6 +220,11 @@
             <div v-if="shortage > 0" class="mp-warn">
               {{ tt('库存不够') }}:{{ tt('还差') }} {{ fmtQty(shortage) }} {{ cur.单位 }}
               · {{ tt('可再勾选别的批次') }}
+            </div>
+            <!-- 2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」:
+                 扫到的那一批这次没出库 ⇒ 标黄提醒(只提醒,不拦提交)。 -->
+            <div v-else-if="skipScanned" class="mp-warn mp-warn-skip">
+              {{ tt('扫到的这一批') }}{{ scannedLotText }}{{ tt('这次不领(可以这样:不影响提交,只是提醒)') }}
             </div>
             <div v-else-if="nonFifo" class="mp-warn">{{ tt('当前不是先进先出,已写进明细备注') }}</div>
           </div>
@@ -322,7 +356,8 @@ import { tt } from '@/i18n'
 import { parseMaterialCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
 import { makeBatchRows, allocateScannedFirst, reallocate, pickProgress, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
-import { isDefaultLot, checkAll, allCheckedState } from '@/business/batchAlloc'
+import { isDefaultLot, checkAll, allCheckedState, skippedScanned } from '@/business/batchAlloc'
+import ScanCodeInfo from './ScanCodeInfo.vue'
 import { printWoQr } from '@/business/print-formats'
 import { printSlip } from '@/business/slipPrintFlow'
 import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStation'
@@ -394,6 +429,11 @@ const curQty = ref(0)
 /** 被点中的明细行(只用于高亮与提示,不解锁 —— 见 pickRow 注释) */
 const curRow = ref(null)
 const batchRows = ref([])
+/**
+ * 这次扫的物料码里带的信息(2026-12-02):批号 / 数量 / 连带出来的仓库与该批可用量。
+ * **只做展示**(用户口径「不影响实际逻辑」)—— 扣哪几批仍由勾选 + 本次数量决定。
+ */
+const scanInfo = ref(null)
 const saving = ref(false)
 const submitting = ref(false)
 const printing = ref(false)
@@ -413,6 +453,60 @@ const returnQty = ref({})
 const submittingReturn = ref(false)
 
 const nativeScan = typeof window !== 'undefined' && !!(window.YjNative && window.YjNative.scan)
+
+/* ── 领料部门(2026-11-30 用户口径「默认必须=登录人在**组织结构**中所属的部门,
+      之后才是通过部门下拉选择」)────────────────────────────────
+   候选 = 后端 /px/mobilePick/depts(读**组织架构** yj_dept,和"账号所属部门"同一张表),
+   不是另造的一份字典;下拉值用**部门 id**(组织架构里部门名称相近的不少,名称不唯一)。
+   `deptSelId` 是当前选中的 id;单据加载后按名称回填(名称对不上再退到编码)。 */
+const deptOptions = ref([])
+const deptSelId = ref('')
+const deptLoading = ref(false)
+
+/** 按台账上的 名称/编码 找回下拉里的那一条(名称优先) */
+function syncDeptSel() {
+  const code = String(doc.value.领料部门 || '').trim()
+  const name = String(doc.value.领料部门名称 || '').trim()
+  const list = deptOptions.value || []
+  const hit = (name && list.find((d) => String(d.名称 || '').trim() === name))
+    || (code && list.find((d) => String(d.编码 || '') === code))
+    || null
+  deptSelId.value = hit ? hit.id : ''
+}
+
+/** 取组织架构部门(只取一次;失败不弹错 —— 部门不是必填,弱网下别挡住领料) */
+async function loadDepts() {
+  if (deptOptions.value.length) { syncDeptSel(); return }
+  deptLoading.value = true
+  try {
+    const res = await request.get('/px/mobilePick/depts')
+    const list = res.data?.data || res.data || []
+    deptOptions.value = Array.isArray(list) ? list : []
+  } catch (e) {
+    deptOptions.value = []
+  } finally {
+    deptLoading.value = false
+    syncDeptSel()
+  }
+}
+
+/** 改领料部门 → 落台账(生成阶段还没建生产领料单,改的就是台账这一列) */
+async function changeDept(id) {
+  if (!docId.value) return
+  const prev = deptSelId.value
+  try {
+    const res = await request.post('/px/mobilePick/dept', { id: docId.value, 部门id: id || 0 })
+    const d = res.data?.data || res.data || {}
+    doc.value = { ...doc.value, 领料部门: d.领料部门, 领料部门名称: d.领料部门名称 }
+    okText.value = tt('领料部门已改为') + ':' + (d.领料部门名称 || d.领料部门 || '—')
+    ElMessage.success(okText.value)
+  } catch (e) {
+    // 失败回滚下拉,别让界面显示一个没落库的部门(纸面会跟界面不一致)
+    deptSelId.value = prev
+    errText.value = errMsgOf(e) || tt('改领料部门失败')
+    ElMessage.error(errText.value)
+  }
+}
 
 const isDone = computed(() => String(doc.value.状态 || '') === '已完成')
 
@@ -446,6 +540,16 @@ const shortage = computed(() => round4((Number(curQty.value) || 0) - batchRows.v
 /** 表头「全选批次」勾选框状态:全勾 true / 全不勾 false / 一半 indeterminate */
 const batchAllOn = computed(() => allCheckedState(batchRows.value))
 const nonFifo = computed(() => isNonFifo(batchRows.value))
+/**
+ * 扫到的那一批这次没出库(别的批次有量)⇒ 标黄提醒。
+ * 纯展示,不参与提交判定(用户口径「可以不领这项批次号的料,但是标黄」)。
+ */
+const skipScanned = computed(() => skippedScanned(batchRows.value))
+/** 被跳过的那一批批号(提示语里点名,空则只说"这一批") */
+const scannedLotText = computed(() => {
+  const hit = batchRows.value.find((b) => b.scanned)
+  return hit && hit.lot ? `(${hit.lot})` : ''
+})
 /** 本次退料合计 */
 const returnTotal = computed(() => round4(Object.values(returnQty.value).reduce((s, v) => s + (Number(v) || 0), 0)))
 
@@ -543,10 +647,16 @@ function scanInto() {
 }
 
 function applyScan(code) {
-  const p = parseMaterialCode(code)
+  const raw = String(code == null ? '' : code).trim()
+  const p = parseMaterialCode(raw)
   if (!p.ok) { errText.value = tt('这个码里没有物料编码'); return }
   matText.value = p.code
-  scanMaterial(p.batch)
+  // 🔴 2026-12-01 修:这里原来传的是 `p.batch` —— 把**批号当成原始码**再解析一遍,
+  //   于是 code 变成 `20261130`,扫完直接报
+  //   「物料 20261130 不在本单的领料明细里」(点「查询」把输入框里的编码再查一次才正常,
+  //   但那样会丢掉码里带的批号)。正确做法是把**整串原始码**交给 scanMaterial,
+  //   由它自己解析出 编码 / 批号 / 每箱数量。
+  scanMaterial(raw)
 }
 
 /**
@@ -573,12 +683,16 @@ async function refreshDoc() {
 async function loadDoc() {
   if (!docId.value) { errText.value = tt('没有指定单据:请从生产领料列表点进来'); return }
   clearMsg()
+  scanInfo.value = null
   try {
     const res = await request.get('/px/mobilePick/doc', { params: { id: docId.value } })
     const d = res.data?.data || res.data || {}
     doc.value = d
     wo.value = d.工单 || {}
     pickRows.value = (d.领料明细 || []).map(normalize)
+    // 领料部门:单据上那份(生成时=账号部门,可能已被改过)+ 组织架构候选;
+    // 下拉值按「编码+名称」在候选里回填,见 syncDeptSel / changeDept
+    loadDepts()
 
     // 已完成单:进页面**直接就是退料模式**(2026-10-30 用户口径
     // 「已完成的进去扫码应该是其他入库才对」)。
@@ -646,12 +760,27 @@ function pickRow(r) {
   okText.value = `${tt('请扫物料码')}: ${r.编码}${r.名称 ? ' · ' + r.名称 : ''}`
 }
 
-/** 扫物料码 → 后端校验并回可用量/可退量 */
-async function scanMaterial(scanBatch) {
-  const code = String(matText.value || '').trim()
+/**
+ * 扫物料码 / 手输编码 → 后端校验并回可用量(领料)。
+ *
+ * <p>2026-12-02:物料标识卡二维码现在是 `公司代码@物料编码[@批号[@每箱数量]]`
+ * ⇒ 这里**先解析**:物料编码照旧送后端查库存;批号仍只用于"排序优先"(口径不变);
+ * 批号与每箱数量**只做展示**({@link ScanCodeInfo} 信息条),用户口径「不影响实际逻辑」。
+ *
+ * @param {string} [rawArg] 原始码(相机扫/壳回传会给);不传、或不是字符串(如回车事件对象)就用输入框里的
+ */
+async function scanMaterial(rawArg) {
+  const arg = typeof rawArg === 'string' ? rawArg.trim() : ''
+  const raw = arg || String(matText.value || '').trim()
+  const parsed = parseMaterialCode(raw)
+  const code = parsed.ok ? parsed.code : raw
+  const scanBatch = parsed.ok ? String(parsed.batch || '').trim() : ''
+  // 码里的数量(每箱数量):老码没有 ⇒ 0,信息条里那一格不显示
+  const scanQty = parsed.ok ? Number(parsed.boxQty) || 0 : 0
   clearMsg()
   cur.value = null
   batchRows.value = []
+  scanInfo.value = null
   if (!code) { errText.value = tt('请先扫描或输入物料编码'); return }
   // 🔴 2026-11-01 用户报障「扫码…没有了」的修正:
   //   上一版把「已完成但生产领料单未审批」时的**扫码区整块隐藏**了 ——
@@ -685,7 +814,7 @@ async function scanMaterial(scanBatch) {
 
     // ── 领料:问库存与批次
     const res = await request.post('/px/mobilePick/scanMaterial', {
-      id: docId.value, code, batch: String(scanBatch || '').trim(), side: 'pick',
+      id: docId.value, code, batch: scanBatch, side: 'pick',
     })
     const d = res.data?.data || res.data || {}
     cur.value = {
@@ -695,7 +824,19 @@ async function scanMaterial(scanBatch) {
       当前数量: Number(d.当前数量) || 0,
       已领数量: 0, 已退数量: 0,
     }
-    batchRows.value = makeBatchRows(Array.isArray(d.批次) ? d.批次 : [], String(scanBatch || '').trim())
+    batchRows.value = makeBatchRows(Array.isArray(d.批次) ? d.批次 : [], scanBatch)
+    // 码里信息条(2026-12-02):批号/数量照实显示,并按「物料+批号」连带出那一批的仓库与可用量。
+    //   码里没带批号 ⇒ 仓库/可用留空(不臆造),只显示物料编码。
+    const hit = scanBatch ? batchRows.value.find((b) => b.lot === scanBatch) : null
+    scanInfo.value = {
+      code: String(cur.value.编码 || code),
+      batch: scanBatch,
+      qty: scanQty > 0 ? scanQty : null,
+      warehouse: hit ? hit.warehouse : '',
+      avail: hit ? hit.avail : null,
+      unit: cur.value.单位 || '',
+      notFound: !!scanBatch && !hit,
+    }
     // 默认领用数量(2026-10-30 用户口径:「默认数量根据领料单需要的数量来」):
     //   ① 这一行已经填过数量 ⇒ 沿用(续领时不要把已填的冲掉);
     //   ② 否则取 **BOM 需求用量**(生单时写在明细备注里,后端解析成 BOM用量 下发);
@@ -731,6 +872,12 @@ function onQtyChange(v) {
       returnQty.value = { ...returnQty.value, [cur.value.编码]: q }
       curQty.value = q
     }
+    return
+  }
+  // 2026-12-02:一个批次都没勾时先按顺序自动勾(扫到物料那一刻默认 0/需求为 0 的情况,
+  //   否则现场把数量清零再填,会卡在「库存不够:还差 X」且加不进去)
+  if (!batchRows.value.some((b) => b.checked)) {
+    autoSelectBatches()
     return
   }
   recalcBatches()
@@ -831,6 +978,8 @@ function cancelLock() {
   matText.value = ''
   cur.value = null
   batchRows.value = []
+  // 码里信息条跟着一起清(2026-12-02):取消后不该还挂着上一张码的批号/数量
+  scanInfo.value = null
   curQty.value = 0
   clearMsg()
   nextTick(() => matInput.value?.focus?.())
@@ -1072,6 +1221,13 @@ async function submit() {
 .mp-batch-row { border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; }
 .mp-batch-row.is-checked { background: var(--el-color-primary-light-9); }
 .mp-batch-row.is-scanned { box-shadow: inset 3px 0 0 var(--el-color-warning); }
+/* 扫到的那一批这次不领(2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」):
+   整行淡黄 + 左侧黄条加粗 —— 只提醒,不拦提交、不改数量逻辑 */
+.mp-batch-row.is-skip {
+  background: var(--el-color-warning-light-9);
+  box-shadow: inset 3px 0 0 var(--el-color-warning);
+}
+.mp-batch-row.is-skip .mp-batch-lot { color: var(--el-color-warning-dark-2); font-weight: 600; }
 .mp-bh-lot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .mp-bh-lot :deep(.el-checkbox) { height: auto; margin-right: 2px; }
 .mp-batch-lot { min-width: 0; word-break: break-all; }
@@ -1139,6 +1295,8 @@ async function submit() {
 .mp-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
 .mp-hint { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
 .mp-warn { margin-top: 6px; padding: 6px 8px; font-size: 12px; color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); border-radius: 4px; }
+/* 「扫到的这一批这次不领」提示(2026-12-02):比普通提示再多一条左黄条,和批次行的标黄呼应 */
+.mp-warn-skip { border-left: 3px solid var(--el-color-warning); }
 
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace; }
 .num { font-variant-numeric: tabular-nums; }

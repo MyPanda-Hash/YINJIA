@@ -8,8 +8,19 @@
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1            # 出包
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1 -Install   # 出包并 adb 安装到已连的手机
 #
+# -WebDist:前端产物目录(默认 frontend\dist)。为什么要这个参数(2026-12-02):
+#   本仓库常有**别的任务没提交的前端改动**(多会话并行),直接打 frontend\dist 会把别人的
+#   半成品烘进工人手机的 APK。要出「只含已提交状态」的包时,先建一个指向 HEAD 的临时工作树:
+#     git worktree add --detach .tmp/apk-head HEAD
+#     New-Item -ItemType Junction .tmp/apk-head\frontend\node_modules  frontend\node_modules
+#     cd .tmp\apk-head\frontend; npm run build
+#   再 `build.ps1 -WebDist .tmp\apk-head\frontend\dist`。
+#
 # 产物:android\dist\yinjia-mes-<version>.apk(debug 签名,可直接侧载)
-param([switch]$Install)
+param(
+  [switch]$Install,
+  [string]$WebDist = ''
+)
 
 $ErrorActionPreference = 'Stop'
 # $PSScriptRoot 在个别调用方式(如 `powershell -File` + 老版本宿主)下会是空 ⇒ 回退到 MyCommand
@@ -59,9 +70,38 @@ if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin\javac.exe'))) {
 }
 if (-not $javaHome) { throw '找不到 JDK 25(设 JAVA_HOME)' }
 
-$version = '1.0.26'
+$version = '1.0.33'
 # ── 版本 —— versionName / versionCode 的**唯一真源**(Manifest 里不写,见 README §0)──
-# 1.0.26 = 本版(2026-11-19:整站前端重打,原生壳未改 —— 合并 origin/main 后的新版前端:
+# 1.0.33 = 本版(2026-12-01:整站前端重打 —— 其他领料/其他退料的「部门」):
+#           ① 手机「其他领料 / 其他退料」新增**部门下拉**:默认 = 登录人在组织架构里的部门
+#              (接口 /px/mobilePick/myDept),候选 = 组织架构全部部门,可改;
+#           ② 单据「人」的写法跟着改:只写姓名,经手人编码交给后端按员工档案解析(不再塞姓名);
+#           ③ 顺带带上同批已提交的选单窗/文档列表前端改动。
+#           纸面「领料部门」的修复是**后端**的(不需要换 APK);本包是手机端能选部门的那一半。# 1.0.32 = 本版(2026-12-01:整站前端重打,原生壳未改 —— 生产退料单纸面):
+#           ① 「订单号」列带上 `工单号#行号`(退料单头本来就有,前端没透传);
+#           ② 「领料部门」印原领料单选的部门(后端改为回台账取,不再印账号名 jxg)。
+#           后端部分随服务器 jar 生效,前端部分(订单号透传)在这个包里。# 1.0.31 = 本版(2026-12-01:整站前端重打,原生壳未改 —— 修「扫码后报 物料 20261130 不在本单明细里」):
+#           手机端「生产领料单」扫码处理把**批号**当成了原始码再解析一遍(code 变成 20261130),
+#           于是扫完就报「不在本单的领料明细里」,点「查询」才正常(还会丢码里的批号)。
+#           现在把整串原始码交给 scanMaterial,由它解析 编码/批号/每箱数量。# 1.0.30 = 本版(2026-11-30:整站前端重打,原生壳未改 —— 领料部门默认取**组织架构**里的部门):
+#           ① 默认值 = 登录人在组织结构(系统功能→组织架构)里所属的部门。
+#              上一版后端读错表(读的是金蝶部门档案 bs_dept),jxg 等账号一律取不到 ⇒ 纸面空白;
+#           ② 「领料部门」下拉的候选也改成组织架构里的部门(下拉里一定有自己那个);
+#           ③ 改完即时落库,纸面(含补打印)与提交后的生产领料单头都跟着变。
+#           依赖后端 2026-11-30 17:46 那版 jar(/px/mobilePick/depts、/px/mobilePick/dept)。
+# 1.0.29 = 30(2026-11-30:整站前端重打 —— 生产领料单带上**领料部门**:手机端抬头可下拉、
+#           纸面/补打印/提交后的单头都用它;下拉值按部门 id 取,避免部门编码重号串名。
+# 1.0.28 = 29(2026-12-02:整站前端重打,原生壳未改 —— 手机扫码三件事:
+#           ① 生成工单领料/退料单**扫工单码先选**「组装领料 / 混料领料」,只建选中的那一种(不再一次两张);
+#           ② 物料码里的**批号/数量**显示出来并连带出仓库(纯展示),扫到的那批这次不领 ⇒ **标黄**;
+#           ③ 生产领料数量默认=需求数量,其他领料/生产退料/其他退料默认 0,都不再带强制小数。
+#           取证 tools/archive/_mobile-pick-kind-qty-20261202/ 与 _mobile-codeinfo-20261202/)。
+# 1.0.27 = 28(2026-12-02:整站前端重打,原生壳未改 —— **手机端只留「手机扫码」**:
+#           落地页 = /m 图标首页(生产扫码登记 8 块 + 实验室记录手机登记 3 块,一块一张面板),
+#           抽屉第一屏直接平铺全部面板带图标(不再两点下钻)、顶栏搜索只在手机扫码内、
+#           常驻页签「手机扫码」;电脑端零改动。判定 ?mobile=1|0 > localStorage > 原生壳 > 手机 UA。
+#           取证 tools/archive/_mobile-scan-home-20261202/)。
+# 1.0.26 = 27(2026-11-19:整站前端重打,原生壳未改 —— 合并 origin/main 后的新版前端:
 #           研发样品链(样品进度跟踪只读页、外部开发样品单编号＝账号-年月日-序号 / 加「附件」行、
 #           客户名称手填新客户并建档打标记、样品开发单删除行二次确认)+ 产品信息表新版式
 #           (立项编号/立项名称、产品整体尺寸拆三格、5 标签 10 语种译名)。
@@ -95,14 +135,14 @@ $version = '1.0.26'
 # 1.0.12 = 13 / 1.0.11 = 12 / 1.0.10 = 11 / 1.0.9 = 10 / 1.0.8 = 9 / 1.0.7 = 8(更早)。
 # versionCode 必须**单调递增**:安卓只在它变大时才允许「覆盖安装」;签名还必须与上一版同一把钥匙
 # (debug.keystore 随仓库保留,丢了就只能卸载重装)。
-$versionCode = 27
+$versionCode = 34
 $zxing = Join-Path $proj 'libs\zxing-core-3.5.3.jar'
 if (-not (Test-Path $zxing)) { throw "缺少 ZXing:$zxing(可从 Maven Central 下 core-3.5.3.jar)" }
 
 # ① 整个前端打进 APK(2026-10-20 第二轮,用户口径「需要你将整个系统打包过去」)
 #    assets/www = frontend/dist 的完整镜像;aapt2 link 时用 -A 打进去,WebView 从
 #    file:///android_asset/www/index.html 加载 ⇒ 断网/服务器没开也能开界面。
-$webDist = Join-Path $root 'frontend\dist'
+$webDist = if ($WebDist) { (Resolve-Path $WebDist -ErrorAction Stop).Path } else { Join-Path $root 'frontend\dist' }
 $www = Join-Path $app 'assets\www'
 if (-not (Test-Path $webDist)) { throw "没有前端产物:$webDist —— 先 cd frontend; npm run build" }
 Write-Host '[1/7] 收进前端产物(assets\www)'

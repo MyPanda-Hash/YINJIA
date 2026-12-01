@@ -70,11 +70,11 @@ test('工单码:空串 → empty', () => {
 })
 
 test('物料码:商品码不带批次', () => {
-  assert.deepEqual(parseMaterialCode('0@YJ-ZZ-001'), { ok: true, code: 'YJ-ZZ-001', batch: '' })
+  assert.deepEqual(parseMaterialCode('0@YJ-ZZ-001'), { ok: true, code: 'YJ-ZZ-001', batch: '', boxQty: 0 })
 })
 
 test('物料码:采购标识码带批次', () => {
-  assert.deepEqual(parseMaterialCode('0@YJ-ZZ-001@20261021'), { ok: true, code: 'YJ-ZZ-001', batch: '20261021' })
+  assert.deepEqual(parseMaterialCode('0@YJ-ZZ-001@20261021'), { ok: true, code: 'YJ-ZZ-001', batch: '20261021', boxQty: 0 })
 })
 
 test('物料码:空串 → empty', () => {

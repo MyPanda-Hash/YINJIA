@@ -1,0 +1,11 @@
+docs: 部署台账记录 79(首页页签不变量,ref b80bd6757)
+
+本次(#79,2026-11-30 14:59):WinRM 增量部署,只换 jar、0 条迁移、库备份 273.1 MB。
+修用户报障「明明已经到桌面了,上面还是显示是退料单」—— 根因是页签栏只认 stores/tabs:
+① open() 按 path 认页签,任何一次 open({path:'/dashboard', title:'<面板名>'}) 都能把首页页签改名;
+② 首页页签一旦不在列表里,桌面就变成一条"面板名"的普通页签,而路由 watcher 只 setActive、不补回。
+改法:引入 ensureHome() 不变量(open/setActive/close/closeOthers/closeAll 五入口全覆盖)。
+三条指纹:jar B51E3BEB… → 825C138E…;入口 index-iTD8NX5J.js → index-VkUTfdKN.js;
+yj_schema_log 910 → 910。验收:线上把页签 store 改成报障现场可复现;修复后回桌面
+页签栏 = 我的桌面(active、不可关闭)+ 暂收退料单 + 来料检验单;单测 8/8、全量 2645/2649。
+回滚点 app-20261130-145929.jar + pre-deploy-20261130-145921.bak。

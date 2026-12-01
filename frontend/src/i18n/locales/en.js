@@ -47,6 +47,13 @@ export default {
   biz: {
     '领料部门': 'Picking Department',
     '退料部门': 'Return Department',
+    // 2026-11-30:领料部门可改(下拉源 = 组织架构里的部门)
+    '请选择领料部门': 'Select the picking department',
+    // 2026-12-01 手机扫码 · 其他领料/其他退料 的部门下拉(默认登录人部门、可改)
+    '请选择部门': 'Please select a department',
+    '部门档案没加载出来，请返回重进': 'Department list failed to load, please go back and re-enter',
+    '领料部门已改为': 'Picking department changed to',
+    '改领料部门失败': 'Failed to change the picking department',
     '库存不够': 'Not enough stock',
     '还差': 'short by',
     '请减少数量,或先补货后再领': 'Reduce the quantity, or restock before picking',
@@ -5899,6 +5906,10 @@ export default {
     '金蝶未入库': 'Kingdee unreceived',
     '照「剩余」生单会超过金蝶未入库量（多出来的会超收）': 'Generating by "Remaining" exceeds the unreceived quantity in Kingdee (the excess becomes over-receipt)',
     '「金蝶未入库」= 金蝶还欠的货（含别人在金蝶手工收的）；「剩余」= 本系统还能送多少 —— 两者不一样时以金蝶为准': '"Kingdee unreceived" = what Kingdee still expects (including receipts entered directly in Kingdee); "Remaining" = what this system can still send. When they differ, trust Kingdee',
+    // 选单弹窗·数量列改显示金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)
+    '金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余': 'Kingdee unreceived = what the Kingdee purchase-order line still owes; lines without a Kingdee value fall back to this system\'s remaining quantity',
+    '该行没有金蝶未入库量，显示的是本系统剩余': 'No Kingdee unreceived quantity for this line; showing this system\'s remaining instead',
+    '本系统剩余': 'Remaining in MES',
     '未打印': 'Not printed',
     '继承来源单': 'Inherited from source',
     '批次号随来源单继承，不能在这里改': 'Batch No. is inherited from the source document and cannot be changed here',
@@ -5924,6 +5935,10 @@ export default {
     '已跳过': 'Skipped',
     '张非已审核单据': 'non-approved document(s)',
     '手机扫码': 'Mobile Scanning',
+    // 2026-12-02 手机扫码首页(手机端唯一落地页,图标面板导航)
+    '选一个面板开始扫码作业': 'Pick a panel to start scanning',
+    '当前账号没有手机扫码面板的权限，请联系管理员授权': 'This account has no access to any mobile-scanning panel. Please ask an administrator to grant it.',
+    '全部功能': 'All functions',
     '生产退料': 'Production Material Return',
     // 2026-11-18 手机扫码 · 生产退料/生产领料(扫工单码弹窗选组装/混料、扫领料单码直接跳)
     '选择要打开的单据': 'Choose the document to open',
@@ -6876,6 +6891,25 @@ export default {
     '生产领料单还没审批,暂时不能退料:请先让仓管在「生产领料单」里审核通过(审核才扣库存)': 'The material issue note is not approved yet, so returning is not possible: ask the warehouse keeper to approve it under "Material Issue Note" (stock is deducted on approval)',
     '这张单的料已经全部退完了,没有可退的物料': 'All materials on this document have been returned; nothing left to return',
     '扫物料码解锁:只有这张领料单里的物料才能退;数量默认填可退数量,可改': 'Scan a material code to unlock it: only materials on this picking note can be returned; the quantity defaults to the returnable amount and can be edited',
+    // 2026-12-02:退料/领料填数口径(默认 0、小数按需显示)+ 生单先选领料类型
+    '扫物料码解锁:只有这张领料单里的物料才能退;数量默认 0,自己填(上限是「本次可退」)': 'Scan a material code to unlock it: only materials on this picking note can be returned; the quantity starts at 0 for you to fill in (capped by "returnable now")',
+    // 2026-12-02:物料码里带的批次号/数量 + 连带的仓库(只展示,不影响逻辑;扫到的批次不领标黄)
+    '该批可用': 'Available in this batch',
+    '码里这一批在库存里没有找到:不影响继续,仓库/数量以金蝶库存为准': 'This batch from the code was not found in stock. You can still continue — warehouse and quantity follow the Kingdee stock.',
+    '二维码里的批次号与数量只作参考,不参与领料判定': 'Batch and quantity in the QR code are for reference only; they do not affect picking.',
+    '扫到的这一批': 'The scanned batch',
+    '这次不领(可以这样:不影响提交,只是提醒)': ' is not issued this time (that is allowed — it does not block submission, just a reminder)',
+    '扫到的这一批这次不领:不影响加入清单,只是提醒这批没出库': 'The scanned batch is not issued this time: it does not block adding to the list — just a reminder that this batch is not going out',
+    '生成哪种领料单': 'Which picking sheet to create',
+    '组装领料': 'Assembly picking',
+    '混料领料': 'Mixing picking',
+    '按《组装物料清单》领组装用的料': 'Pick assembly materials per the Assembly Material List',
+    '按《混料物料清单》领半成品要投的料': 'Pick mixing materials per the Mixing Material List',
+    '选这个': 'Choose',
+    '这批': 'This batch of',
+    '张工单统一生成哪种领料单?(一次只生成选中的这种,不会再两张一起生成)': 'work orders — which picking sheet for all of them? (only the chosen one is created; no more creating both at once)',
+    '要生成哪种领料单?(一次只生成选中的这种,不会再两张一起生成)': '— which picking sheet to create? (only the chosen one is created; no more creating both at once)',
+    '按工单行的产品取《组装物料清单》,生成**一张**领料单(组装 / 混料由扫码后选定),并自动打印一次工单二维码': 'Reads the Assembly Material List for the work-order line and creates ONE picking sheet (assembly or mixing, chosen after scanning), then prints the work-order QR code once',
     '确认后重新锁回扫码状态,再扫下一个物料;没打算退的料不用扫': 'After confirming, the field locks again for the next material; skip materials you are not returning',
     '超过可退数量': 'Exceeds the returnable quantity',
     '退料数量必须大于 0': 'Return quantity must be greater than 0',

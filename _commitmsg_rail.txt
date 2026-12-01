@@ -1,0 +1,32 @@
+feat: 左栏选单「采购订单号只印一个 + 展开大窗看全」(送料暂收/来料检验单)
+
+用户口径(2026-12-02):
+① 「只显示一个采购订单号,并且用...表示有多个订单号。」
+② 「送料暂收,来料检验单不能够一个展开全部看全。不够方便」
+
+① 采购订单号:
+- 新增纯函数 @core/panel/docRailPoNo:firstPoNo(取首个号,多单追加 ...)、
+  poRailColumn(左栏派生列);分隔符与后端 KingdeePushService.addDocNos 同源
+  (/[、,，;；/\s]+/),不另立一套。
+- PanelxList.DOC_RAIL_PANELS 的 QC_RECV / QC_INSP 改成 poRailColumn()(原来裸字符串直出
+  合单串,整格被撑到百来 px、别的列全被挤走)。
+- DocSelectRail.viewRows 新增 titles:列可给 titleFor,单元格 title 优先用它 ⇒
+  格子里只印一个号,悬停仍能看到全部订单号(信息不丢)。
+
+② 展开大窗:
+- DocSelectRail 新增 opt-in prop expandable(默认 false):栏头「⤢ 展开」按钮(带边框文字按钮,
+  不是光字形 —— 13px 的 ⤢ 实测淡得看不见、也不好点;展开态变「✕ 关闭」),整条左栏
+  (搜索/翻页/勾选/状态页签/表格)teleport 到 body 撑满视口 —— 同一份 DOM 换尺寸,
+  不另做弹窗表格(避免列配置两处维护);淡遮罩 + 锁 body 滚动 + Esc 关闭 +
+  点行选完自动收起 + 展开态隐藏拖宽手柄、跳过自然宽拟合。
+- PanelxList.RAIL_EXPAND_PANELS = ['QC_RECV','QC_INSP'] 白名单挂载,其余面板左栏零变化
+  (延续 2026-11-10「不要改动其他页面左栏」)。
+- 展开不换每页条数:换 pageSize 会让当前打开单的下标漂移(curIdx 只做越界归零的兜底),
+  编辑中草稿有被换成另一张单的风险 ⇒ 保持同一页数据、只把窗口做大。
+
+验证:node --test(docRailPoNo 8 条新钉子 + 既有 railStatusTabs/docRailDetail/docPreview 全绿);
+ego 实测 teleport 到 body、1432×698、小窗 21 行 → 大窗 22/27 行、点行切单并收起、Esc 解锁、
+PU_ORDER 无展开按钮;多单串端到端用 XHR 拦截(只改返回体不碰库)证明
+"PO-2026-11-0015..." + title 全量。证据 tools/archive/_rail-expand-po-20261202/,
+说明 docs/development/左栏选单-采购订单号只显示一个与展开大窗-20261202.md。
+零库改动、零 yj_field 变更(四单基线不受影响)。

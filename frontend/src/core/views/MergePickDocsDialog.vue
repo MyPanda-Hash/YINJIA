@@ -10,7 +10,8 @@
        「客户反馈物料罗列在一起,不好看是总共有哪些物料,改成和金蝶一样,一个单据,多个物料分行罗列出来。」+ 截图红框
        ⇒ 原来一张单一行、物料挤在一格里拼成「M2-D胶粉、M3-D胶粉」(还只显示前两个),看不出这张单到底有哪些物料。
          现在改成金蝶选单的样子:**一张单占一组行,组内一行一个物料**(单据编号/日期/供应商/行数/状态 用
-         合并单元格纵向覆盖这一组的每一行),每行各自带 行号 / 物料编码 / 物料名称 / 规格型号 / 单位 / 数量 / 剩余数量。
+         合并单元格纵向覆盖这一组的每一行),每行各自带 行号 / 物料编码 / 物料名称 / 规格型号 / 单位 / 数量 /
+         金蝶未入库(2026-12-02 起,原「剩余数量」列改成显示金蝶未入库数量,见下)。
          ⇒ 勾选仍是**按单据**(勾一格 = 这张单的全部明细;逐行勾选不是这套流程的语义:
             合单页面才是按行挑的,那里有行级勾选与数量)。
 
@@ -27,11 +28,36 @@
        其余状态(未审核 / 已关闭作废 / 已全部送完且超送额度用尽 / 别家供应商)**根本不进这张列表**,
        所以列表里看不到它们 —— 这不是漏了状态,而是服务端选单口径只放"还能送的单"。
 
+     【状态列按行(2026-12-02 客户口径)】
+       「这里应该显示**每一行**是否已完成或者可加入。而不是整个单据」
+       ⇒ 状态是**按行**算的(已完成 / 已添加 / 可加入),这一列**不参与 spanMethod 纵向合并**;
+       原来它跟单据编号/日期/供应商一起被合并成一格 ⇒ 组内第一行的结论盖住整张单,
+       同一张单里"有的行金蝶已收满、有的行还能送"就完全看不出来了(客户截图里正是这个现象)。
+
+     【数量列改成金蝶未入库(2026-12-02 客户口径,同日第二条)】
+       「剩余数量改为显示金蝶未入库数量」
+       ⇒ 客户看的是"金蝶还欠多少货";「剩余」是 MES 生单口径(数量−已生单),别人在金蝶里手工收过货时
+         它看不出来,照它生单就会超收(2026-11-23 转ERP 被金蝶以「已经构建了关联关系」拒过)。
+         值取 `金蝶未入库数量`(bl_pu_order.行未执行数量 → VoucherFlowService.sources 原样带回);
+         旧单没回传过执行量时**退回显示本系统剩余**(灰斜体 + 悬浮提示说明),绝不显示成 0/-。
+         「剩余」没丢:还在悬浮提示里,合单页面也仍按它预填本次数量。
+
      【两轮用户补充】
        · 2026-11-24 一轮:「勾选后一个后只出现同一供应商」⇒ 第一次勾选即锁供应商并**重查**(服务端收窄),
          列表里干脆不出现别家;全部取消勾选则自动解除锁定。
        · 「支持模糊搜索」⇒ 顶部关键字走服务端 broad-OR(单号 / 供应商 / 物料编码 / 物料名称都能命中),
          与列表页搜索框同一口径;锁定后仍可在这家的范围内继续模糊筛。
+
+     【2026-12-02 客户报障「这个不能界面翻页」】
+       现场截图:底部显示「本页 15 张单据 · 33 明细行」,「下一页」是灰的,永远停在第 1 页。
+       根因(两条,一条藏在另一条后面):
+         ① 服务端 /px/voucherFlow/sources 是**先按单据分页、再在 Java 侧过滤**(未审核 / 已送完的行
+            整张剔除),21 张候选里剔掉 2 张,前端只收到 19 张;原来用「本页条数 < 每页 20 张」判下一页
+            ⇒ 第一页不满就再也不能往下翻(正式账套 2445 张已审核订单,实际只能看到第一页的 15 张);
+         ② 翻页成真后才暴露:勾选存在「单号数组」里、每次 load 按"本页单号"回填 ⇒ 一翻页前面的勾选全没了;
+            而且 load 里还把供应商锁清掉,导致翻页后列表混进别家。
+       修法:页数按服务端回的 `rawTotalSize`(过滤前候选总张数)算,分页换成分页条(页码 + 跳页);
+       勾选改存**单据快照**(`pickedDocs`)、翻页/重查都不清;空页自动往后跳(见 `load` 的注释)。
 
      【数据来源为什么不是 queryFormDataList】
        选单要能看出"这张订单还剩多少可送",否则用户只能凭单号猜。/px/voucherFlow/sources 返的是
@@ -127,11 +153,22 @@
         <el-table-column :label="tt('数量')" width="62" align="right">
           <template #default="{ row }">{{ lineNum(row, '数量') }}</template>
         </el-table-column>
-        <!-- 剩余 = 这行还能送多少(生单页面预填的就是它);剩余 0 但还有超送额度 → 标黄说明 -->
-        <el-table-column :label="tt('剩余数量')" width="66" align="right">
+        <!-- 【2026-12-02 客户口径】「剩余数量改为显示金蝶未入库数量」
+             —— 现场看的是「金蝶还欠多少货」(金蝶采购订单行的未执行量),不是 MES 自己的「还能送多少」:
+               别人直接在金蝶里收过货时「剩余」看不出来(2026-11-23 已因此转ERP超收被拒),
+               照「剩余」生单就会超收。
+             · 值 = `金蝶未入库数量`(bl_pu_order.行未执行数量,服务端 sources 原样带回);
+             · 旧单/没有金蝶回传的行(该键缺席)⇒ 退回显示**本系统剩余**,并灰斜体标出来,别让 0 冒充;
+             · 「剩余」没有丢:仍在这个格的悬浮提示里,合单页面也还按它预填数量。
+             标黄两种情形(提示文案各自说清):① 剩余 > 金蝶未入库(照剩余生单会超收);
+             ② 本系统已送完但还有超送额度(这行照样能收,别以为没得送)。 -->
+        <el-table-column width="78" align="right">
+          <template #header>
+            <span :title="tt('金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余')">{{ tt('金蝶未入库') }}</span>
+          </template>
           <template #default="{ row }">
-            <span :class="{ 'mpd-over': overOnly(row) }" :title="overOnly(row) ? tt('已送完，仍可超送') : ''">
-              {{ lineNum(row, '剩余数量') }}
+            <span :class="{ 'mpd-over': kdWarn(row), 'mpd-kd-fallback': kdFallback(row) }" :title="kdTip(row)">
+              {{ kdText(row) }}
             </span>
           </template>
         </el-table-column>
@@ -139,7 +176,9 @@
              两列合并成**一列**、按行判,优先级:
                已完成 = 金蝶侧该行已收满(未入库 0)⇒ 这行不能再生单(拿它生单转ERP 必被金蝶拒);
                已添加 = 这一行已经在合单页面上(再选不会重复加);
-               可加入 = 还没进合单,可以勾/补进来。 -->
+               可加入 = 还没进合单,可以勾/补进来。
+             2026-12-02 客户口径「应该显示**每一行**是否已完成或者可加入,而不是整个单据」
+             ⇒ 这一列**不进 SPAN_COLS**(不纵向合并),一行一格,各判各的。 -->
         <el-table-column :label="tt('状态')" width="86" align="center">
           <template #default="{ row }">
             <el-tag v-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
@@ -149,14 +188,27 @@
         </el-table-column>
       </el-table>
 
-      <!-- 分页(服务端按页取;/px/voucherFlow/sources 的 totalSize 是本页过滤后的条数,
-           所以这里只说「本页 N 条」,不编一个跨页的假总数) -->
+      <!-- 分页(服务端按页取)。
+           【2026-12-02 客户报障「这个不能界面翻页」】
+           服务端 /px/voucherFlow/sources 是「**先按单据分页、再在 Java 侧过滤**(未审核 / 已送完的行整张剔除)」,
+           所以本页只回 15~20 张,条数少于每页 20 张**不代表没有下一页**。原来用「本页条数少于每页条数」
+           判下一页 ⇒ 第一页 15 张就把「下一页」焊死,后面 2000+ 张已审核订单再也选不到。
+           现在页数一律按服务端回的 `rawTotalSize`(过滤前的候选总张数)算,并换成带页码/跳页的分页条
+           —— 一页不满时也能直接跳后面。 -->
       <div class="mpd-pager">
         <span class="mpd-sum">{{ tt('本页') }} <b>{{ rows.length }}</b> {{ tt('张单据') }} ·
           <b>{{ flatRows.length }}</b> {{ tt('明细行') }}</span>
-        <el-button size="small" :disabled="pageNo <= 1 || loading" @click="load(pageNo - 1)">{{ tt('上一页') }}</el-button>
-        <span class="mpd-page-no">{{ pageNo }}</span>
-        <el-button size="small" :disabled="rows.length < pageSize || loading" @click="load(pageNo + 1)">{{ tt('下一页') }}</el-button>
+        <el-pagination
+          v-model:current-page="pageNo"
+          size="small"
+          background
+          :page-size="pageSize"
+          :total="pagerTotal"
+          :pager-count="7"
+          layout="prev, pager, next, jumper"
+          :disabled="loading"
+          @current-change="onPageChange"
+        />
       </div>
     </div>
 
@@ -175,6 +227,9 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
+// 金蝶行级执行量的取数与判定**不在这里重写**:生单/分批两个对话框已有一套带单测的纯函数
+// (2026-11-27 客户口径那批),选单窗直接复用,免得三处各算一遍迟早漂。
+import { kingdeeShort, kingdeeUnrecvOf } from '@core/selection/pushGenerateLines'
 
 const engine = usePanelRuntime()
 
@@ -221,9 +276,22 @@ const tableRef = ref(null)
 const loading = ref(false)
 /** 服务端返回的候选单据(每张单一行,`detail.items` 是它还剩可送量的明细行) */
 const rows = ref([])
+/**
+ * 已勾选单据:**单号 → 单据快照**,不是只存单号(2026-12-02 随翻页修)。
+ *
+ * <p>翻页成真之后,勾选必须跟着人走:第 1 页勾两张、翻到第 3 页再勾一张,点「加入合单」要能一次带走
+ * 三张。原来只存单号且每次 load 都按"本页单号"回填 ⇒ 一翻页前面的勾选全被抹掉(以前翻不了页,
+ * 这个坑没暴露);而且 `confirm` 只按本页 `rows` 反查单据对象,跨页的那几张会直接丢失。
+ * 存快照还顺带解决"过滤条件变了、原来那张不在本页列表里"的情况。
+ */
+const pickedDocs = ref(new Map())
 /** 本次勾选的单据号(勾选是**按单据**的,明细行在合单页面才逐行挑) */
-const pickedNos = ref([])
+const pickedNos = computed(() => [...pickedDocs.value.keys()])
 const pageNo = ref(1)
+/** 过滤**前**的候选总张数(服务端 rawTotalSize):页数按它算,见模板里那段注释 */
+const rawTotal = ref(0)
+/** 分页条的总条数:至少覆盖到当前页,避免服务端少算 1 张时当前页被吞掉 */
+const pagerTotal = computed(() => Math.max(rawTotal.value, pageNo.value * pageSize))
 const keyword = ref('')
 /** 供应商片段(未锁定时可用):服务端按 `_fuzzy` 走 LIKE */
 const supplierKw = ref('')
@@ -289,8 +357,15 @@ const flatRows = computed(() => {
   return out
 })
 
-/** 单据级列(选择/序号/单据编号/单据日期/供应商/行数/状态)纵向合并;明细列不合并 */
-const SPAN_COLS = new Set([0, 1, 2, 3, 4, 5, 13])
+/**
+ * 单据级列(选择 / 序号 / 单据编号 / 单据日期 / 供应商 / 可送行数)纵向合并;明细列与**状态列不合并**。
+ *
+ * 【状态列为什么不能合并·2026-12-02 客户口径】「这里应该显示每一行是否已完成或者可加入。而不是整个单据」
+ * —— 状态是按**行**算的(已完成 = 金蝶该行已收满;已添加 = 这一行已在合单页面;可加入 = 还能加),
+ * 合并成一格就等于拿组内第一行的结论盖住整张单:同一张单里有的行已收满、有的行还能送,
+ * 客户看到一格「可加入」会以为整张单都能加(或反过来以为整张单都完成了)。
+ */
+const SPAN_COLS = new Set([0, 1, 2, 3, 4, 5])
 function spanMethod({ row, columnIndex }) {
   if (!SPAN_COLS.has(columnIndex)) return undefined
   const n = Number(row?.__span || 0)
@@ -324,6 +399,45 @@ function overOnly(row) {
   const it = row?.__line
   if (!it) return false
   return Number(it['剩余数量'] || 0) <= 0.000001 && Number(it['可送上限'] || 0) > 0.000001
+}
+
+/* ── 数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)──────────
+   三件事必须同时成立,否则现场会看错数:
+     ① 有金蝶值 ⇒ **显示金蝶值**(客户"主要看这个,不然和金蝶不同步");
+     ② 没有金蝶值(旧单没回传过执行量 / 非采购订单来源)⇒ 退回**本系统剩余**并灰显,
+        不能显示成 0 或「-」—— 那会被当成"金蝶不欠货",反而误导生单;
+     ③ 「剩余」仍在悬浮提示里:合单页面按它预填本次数量,两数不同时必须让人一眼看出差在哪。 */
+
+/** 该行的金蝶未入库量(取不到 = null) */
+function kdQty(row) { return kingdeeUnrecvOf(row?.__line) }
+/** 是否退回了本系统剩余(灰显标记) */
+function kdFallback(row) { return kdQty(row) === null }
+/** 数量文本(去尾零,最多 3 位 —— 与 lineNum 同口径) */
+function fmtQty(v) {
+  const n = Number(v)
+  return Number.isFinite(n) ? String(Math.round(n * 1000) / 1000) : String(v ?? '')
+}
+/** 本列显示值:金蝶优先,取不到退回本系统剩余 */
+function kdText(row) {
+  const un = kdQty(row)
+  return un === null ? lineNum(row, '剩余数量') : fmtQty(un)
+}
+/** 剩余 > 金蝶未入库 ⇒ 照剩余生单一定超收(2026-11-23 被金蝶以「已经构建了关联关系」拒过) */
+function kdShort(row) { return kingdeeShort(row?.__line) }
+/** 金蝶侧已收满(服务端打标):这种行剩余/上限都被归 0,再说"会超收"只是噪音(未入库可能是负数=收超) */
+function kdDone(row) { return Boolean(row?.__line && row.__line.已完成) }
+/** 标黄:超收风险 或 「本系统已送完、还能超送」;已完成的行走灰色状态,不再标黄 */
+function kdWarn(row) { return (!kdDone(row) && kdShort(row)) || overOnly(row) }
+/** 悬浮提示:把「金蝶未入库 / 本系统剩余 / 该怎么理解」一次说清 */
+function kdTip(row) {
+  const un = kdQty(row)
+  const left = Number(row?.__line?.['剩余数量'] || 0)
+  const parts = un === null
+    ? [`${tt('该行没有金蝶未入库量，显示的是本系统剩余')} ${fmtQty(left)}`]
+    : [`${tt('金蝶未入库')} ${fmtQty(un)}`, `${tt('本系统剩余')} ${fmtQty(left)}`]
+  if (!kdDone(row) && un !== null && kdShort(row)) parts.push(tt('照「剩余」生单会超过金蝶未入库量（多出来的会超收）'))
+  else if (overOnly(row)) parts.push(tt('已送完，仍可超送'))
+  return parts.join('；')
 }
 
 /** 这一行是不是已经在合单页面上了(有行键就按行判,没有就退回按单据判) */
@@ -367,47 +481,51 @@ const pageSome = computed(() => !pageAll.value && selectableDocs.value.some((d) 
  *     而是干脆不列出来(列表里只剩同一供应商);
  *   · 锁定后仍可继续勾(同一家的其他单),不会再触发查询(只在供应商变化时查一次);
  *   · 全部取消勾选 ⇒ 解除锁定、恢复全量候选(相当于自动点一次「清除」)。
+ *   · 勾选本身记在 `pickedDocs`(快照),**翻页不丢** —— 见该 ref 的注释。
  */
 function toggleDoc(doc, on) {
   if (!selectableRow(doc)) return
   const no = noOf(doc)
-  const cur = new Set(pickedNos.value)
-  if (on) cur.add(no)
-  else cur.delete(no)
-  pickedNos.value = [...cur]
+  const map = new Map(pickedDocs.value)
+  if (on) map.set(no, doc)
+  else map.delete(no)
+  pickedDocs.value = map
   if (props.supplier) return
-  if (!cur.size) {
+  if (!map.size) {
     if (chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
     return
   }
   const sup = supplierOf(doc)
-  if (sup && sup !== chosenSupplier.value) {
+  if (on && sup && sup !== chosenSupplier.value) {
     chosenSupplier.value = sup
-    // keepPicked:重新查询后把刚勾的那张保住(不 keep 会"勾了一下就没了")
-    load(1, { keepPicked: true })
+    load(1)
   }
 }
 
-/** 表头全选:只勾**本页可勾**的单据;未锁供应商时按第一张单的供应商收窄(合单只允许同一家) */
+/** 表头全选:只勾**本页可勾**的单据(别页的勾选不动);未锁供应商时按第一张单的供应商收窄(合单只允许同一家) */
 function toggleAllPage(on) {
+  const map = new Map(pickedDocs.value)
   if (!on) {
-    pickedNos.value = []
-    if (!props.supplier && chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
+    // 取消本页全选 = 只放开**本页**这些单据;跨页勾的其他单必须留着(否则翻一页回来全白勾)
+    for (const d of rows.value) map.delete(noOf(d))
+    pickedDocs.value = map
+    if (!props.supplier && !map.size && chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
     return
   }
   const list = selectableDocs.value
   if (!list.length) return
   const sup = lockSupplier.value || supplierOf(list[0])
-  pickedNos.value = list.filter((d) => !sup || supplierOf(d) === sup).map(noOf)
+  for (const d of list) if (!sup || supplierOf(d) === sup) map.set(noOf(d), d)
+  pickedDocs.value = map
   if (!props.supplier && sup && sup !== chosenSupplier.value) {
     chosenSupplier.value = sup
-    load(1, { keepPicked: true })
+    load(1)
   }
 }
 
 function clearLock() {
   chosenSupplier.value = ''
-  pickedNos.value = []
+  pickedDocs.value = new Map()
   load(1)
 }
 
@@ -423,43 +541,75 @@ function onRowClick(row, column, event) {
   toggleDoc(row.__doc, !isDocPicked(row.__no))
 }
 
-async function load(page = 1, opts = {}) {
-  const keepPicked = opts.keepPicked === true
-  const keepNos = keepPicked ? [...pickedNos.value] : []
-  pageNo.value = page || 1
+/** 分页条翻页(el-pagination 的 current-change 已经把页码写进 pageNo) */
+function onPageChange(page) { load(page) }
+
+/** 一次查询:拿第 page 页(原始页)的候选 */
+async function fetchPage(page) {
+  const condition = {}
+  if (lockSupplier.value) {
+    condition['供应商'] = lockSupplier.value
+  } else if (String(supplierKw.value || '').trim()) {
+    condition['供应商'] = String(supplierKw.value).trim()
+    // 参照字段默认等值匹配;手打片段要 LIKE ⇒ 显式声明该字段按模糊走(见 QueryService `_fuzzy`)
+    condition['_fuzzy'] = '供应商'
+  }
+  if (dateFrom.value) condition['开始日期'] = dateFrom.value
+  if (dateTo.value) condition['结束日期'] = dateTo.value
+  const res = await engine.purchaseFlowSources({
+    sourcePanel: props.sourcePanel,
+    targetPanel: props.targetPanel,
+    sourceKey: props.sourceKey,
+    // 关键字走服务端 broad-OR(单号/供应商/物料名都能命中),不再只按单号查
+    keyword: String(keyword.value || '').trim(),
+    condition,
+    pageNo: page,
+    pageSize,
+  })
+  const list = (res?.list || []).map((r) => ({ ...r, __no: noOf(r) }))
+  // 页数按**过滤前**的候选总张数算(服务端是"先分页再过滤",本页条数不能用来判有没有下一页)
+  const total = Number(res?.rawTotalSize) > 0 ? Number(res.rawTotalSize) : list.length
+  return { list, total }
+}
+
+/**
+ * 取某一页(UI 页号 = 服务端原始页号)。
+ *
+ * <p>【为什么要"空页自动跳过"·2026-12-02 实测】服务端先分页再过滤 ⇒ 某一页可能**一张都不剩**
+ * (锁定某家供应商后最常见:这一家最老的几张单早已送完、被整张剔除)。实测「深圳市旭泰橡胶制品」
+ * 第 1 页 2 张、第 2 页 0 张 —— 用户点了「下一页」看到一张空表会直接判定"坏了"。
+ * 处理:空页就往后跳(最多 MAX_SKIP 页);若已经到最后一页还是空,回退一页并把页数收窄到实际有内容的位置
+ * (相当于"没有更多了",而不是把一颗空页挂在最后)。
+ */
+const MAX_SKIP = 4
+async function load(page = 1) {
+  let p = Math.max(1, page || 1)
+  pageNo.value = p
   loading.value = true
   try {
-    const condition = {}
-    if (lockSupplier.value) {
-      condition['供应商'] = lockSupplier.value
-    } else if (String(supplierKw.value || '').trim()) {
-      condition['供应商'] = String(supplierKw.value).trim()
-      // 参照字段默认等值匹配;手打片段要 LIKE ⇒ 显式声明该字段按模糊走(见 QueryService `_fuzzy`)
-      condition['_fuzzy'] = '供应商'
+    for (let hop = 0; hop <= MAX_SKIP; hop++) {
+      const { list, total } = await fetchPage(p)
+      rows.value = list
+      rawTotal.value = total
+      const pageTotal = Math.max(1, Math.ceil(total / pageSize))
+      if (list.length) { pageNo.value = p; break }
+      if (p < pageTotal) { p += 1; continue }        // 本页空、后面还有页 ⇒ 往后跳
+      if (p > 1) {                                    // 最后一页也空 ⇒ 退回有内容的那一页,并收窄页数
+        p -= 1
+        const back = await fetchPage(p)
+        rows.value = back.list
+        rawTotal.value = Math.min(back.total, p * pageSize)
+        pageNo.value = p
+      }
+      break
     }
-    if (dateFrom.value) condition['开始日期'] = dateFrom.value
-    if (dateTo.value) condition['结束日期'] = dateTo.value
-    const res = await engine.purchaseFlowSources({
-      sourcePanel: props.sourcePanel,
-      targetPanel: props.targetPanel,
-      sourceKey: props.sourceKey,
-      // 关键字走服务端 broad-OR(单号/供应商/物料名都能命中),不再只按单号查
-      keyword: String(keyword.value || '').trim(),
-      condition,
-      pageNo: pageNo.value,
-      pageSize,
-    })
-    rows.value = (res?.list || []).map((r) => ({ ...r, __no: noOf(r) }))
-    // 重新查询 = 重新开始:上一轮勾选锁出来的供应商不能继续压着新的查询条件
-    // (否则「先点了 A 家 → 再按 B 家搜」会被旧锁顶掉,列表永远是 A 家);
-    // 但"锁定后为了只显示同一供应商"那一次重查要保住当前勾选,故 keepPicked 时不解除。
-    if (!props.supplier && !keepPicked) chosenSupplier.value = ''
-    const onPage = new Set(rows.value.map(noOf))
-    pickedNos.value = keepNos.filter((no) => onPage.has(no)
-      && selectableRow(rows.value.find((r) => noOf(r) === no)))
+    // ⚠ 这里**不再**清勾选、也不再清供应商锁:
+    //   · 清勾选 ⇒ 勾了第 1 页的两张、翻到第 2 页再勾一张,前两张就没了(翻页修好后才暴露);
+    //   · 清锁 ⇒ 一翻页供应商锁消失,列表突然混进别家,再勾就"跨供应商合单"被拦。
+    //   要"重新开始"就点「清除」(clearLock)或重新打开弹窗(onOpen)——那两处才是真·重来。
   } catch (e) {
     rows.value = []
-    pickedNos.value = []
+    rawTotal.value = 0
     ElMessage.error(engine.errMsg(e) || tt('候选单据加载失败'))
   } finally {
     loading.value = false
@@ -472,7 +622,8 @@ function onOpen() {
   dateFrom.value = ''
   dateTo.value = ''
   chosenSupplier.value = ''
-  pickedNos.value = []
+  pickedDocs.value = new Map()
+  rawTotal.value = 0
   pageNo.value = 1
   load(1)
 }
@@ -482,7 +633,8 @@ function close() { emit('update:modelValue', false) }
 function confirm() {
   // 已加入合单的单据**也允许再选**(用户口径「也可以重新添加……已有的明细只补没有的」):
   // 具体补哪些行由合单页面按 lineKey 去重,这里只做"至少勾了一张 / 同一供应商"两道闸。
-  const picks = pickedNos.value.map((no) => rows.value.find((r) => noOf(r) === no)).filter(Boolean)
+  // ⚠ 用 `pickedDocs` 的快照,不是按本页 `rows` 反查 —— 跨页勾的单据不在本页列表里,反查会直接丢掉。
+  const picks = [...pickedDocs.value.values()]
   if (!picks.length) { ElMessage.warning(tt('请先勾选要加入合单的采购订单')); return }
   // 合单只允许同一供应商(金蝶选单也是必须先按往来单位筛)。
   // 锁定生效时列表里已经全是这一家,这里只兜"父组件没锁 + 用户一次勾了多家"的那种。
@@ -507,10 +659,12 @@ function confirm() {
 .mpd-hint { font-size: 12px; color: #8b9893; }
 .mpd-pager { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #46586e; }
 .mpd-sum { margin-right: auto; }
-.mpd-page-no { min-width: 24px; text-align: center; font-weight: 600; }
 .mpd-picked { float: left; line-height: 32px; font-size: 12.5px; color: #46586e; }
-/* 剩余 0 但还能超送:标黄,别让人以为是"这行没得送了" */
+/* 剩余 > 金蝶未入库(照剩余生单会超收)/ 已送完但还能超送:标黄,悬浮提示说清是哪一种 */
 .mpd-over { color: #b88230; font-weight: 600; }
+/* 没有金蝶回传 ⇒ 退回显示本系统剩余:灰斜体 + 点线下划线,一眼看出"这格不是金蝶数" */
+.mpd-kd-fallback { color: #9aa4b0; font-style: italic; }
+.mpd-kd-fallback::after { content: '*'; }
 .mpd-dialog :deep(.el-table__body-wrapper tbody tr) { cursor: pointer; }
 /* 已在合单页面里的明细行淡显(提示:加入时只会补没进来的行) */
 .mpd-dialog :deep(.el-table__body .mpd-added-line > td) { color: #9aa4b0; background: #fafbfc; }

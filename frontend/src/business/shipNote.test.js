@@ -72,6 +72,14 @@ test('订单编号按行取「源单编号」;行上没有才退回表头「销�
   assert.equal(fallback[0]['订单编号'], 'HEAD-ORDER')
 })
 
+test('表头多单合并口径「首个订单…」印到纸上不带省略号(2026-11-30)', () => {
+  // 同步把表头销售订单号写成「首个订单 + …」(多单合并),纸上应只印首个订单号,不能带省略号
+  const rows = shipNoteRows([line({ 存货编码: 'A-3', 数量: 1, 源单编号: '' })], { 销售订单号: 'LZW-20261116-05…' })
+  assert.equal(rows[0]['订单编号'], 'LZW-20261116-05')
+  const ascii = shipNoteRows([line({ 存货编码: 'A-4', 数量: 1 })], { 销售订单号: 'LZW-20261116-05...' })
+  assert.equal(ascii[0]['订单编号'], 'LZW-20261116-05')
+})
+
 test('空行(无编码无名称)跳过;只有名称没有编码仍出一行', () => {
   const rows = shipNoteRows([
     line({}),

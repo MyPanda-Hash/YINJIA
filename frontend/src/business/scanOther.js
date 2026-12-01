@@ -263,9 +263,14 @@ export function buildOtherOutForm(lines, head = {}) {
     detail: { items },
   }
   if (String(head.operator || '').trim()) {
+    // 2026-12-01:只写「经手人」(姓名);**经手人编码**由后端按员工档案(bs_emp)解析成编码,
+    //   之前把姓名塞进去,面板上一列是 "蒋小刚"、其余单据是 ZY00013,口径不一致。
     form.经手人 = String(head.operator).trim()
-    form.经手人编码 = String(head.operator).trim()
   }
+  // 2026-12-01 用户口径「其他领料的部门应该是默认登陆人部门,并且可选」:
+  //   页面选了(默认=登录人在组织架构里的部门)就写面板「部门」;不选则由后端按账号兜底。
+  if (String(head.dept || '').trim()) form.部门 = String(head.dept).trim()
+  if (String(head.deptId || '').trim()) form.部门id = String(head.deptId).trim()
   return form
 }
 
@@ -302,9 +307,12 @@ export function buildMaterialRetForm(lines, head = {}) {
     detail: { items },
   }
   if (String(head.operator || '').trim()) {
+    // 2026-12-01:同其他领料 —— 只写姓名,编码交给后端解析
     form.领用人 = String(head.operator).trim()
-    form.经手人编码 = String(head.operator).trim()
   }
+  // 2026-12-01:退料部门同样默认登录人部门、可改(标签是「退料部门」,物理列 部门编码)
+  if (String(head.dept || '').trim()) form.退料部门 = String(head.dept).trim()
+  if (String(head.deptId || '').trim()) form.部门id = String(head.deptId).trim()
   return form
 }
 
