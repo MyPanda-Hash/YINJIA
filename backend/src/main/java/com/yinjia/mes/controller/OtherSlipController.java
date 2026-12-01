@@ -222,6 +222,11 @@ public class OtherSlipController {
      * 台账 {@code wo_pick_doc} 上记着那次领料选定的部门(组织架构部门名);退料单头自己
      * 通常没写部门编码,所以纸面必须回台账取,不能拿"领用人"(账号名)顶上去。
      *
+     * <p>🔴 2026-12-01 修:一张领料单可以**退好几次**,台账 {@code 退料单号} 是**逗号串**
+     * (`TL-…-0001,TL-…-0002`)。原来按 `退料单号 = ?` 精确匹配,退第二张时就命中 0 行 ⇒
+     * 又回落成「领用人 jxg」(用户报障「订单号有了,领料部门还是 jxg」就是这一条)。
+     * 现在改成**按逗号分段包含匹配**(去掉空格后再比对),单号与列表两种写法都能命中。
+     *
      * @return 部门名称;台账里没有这张退料单/没记部门 ⇒ 空串(调用方再回落领用人)
      */
     private String pickDeptNameOfReturn(String returnNo) {
@@ -230,7 +235,9 @@ public class OtherSlipController {
         try {
             List<Map<String, Object>> rows = jdbc.queryForList(
                     "SELECT TOP 1 ISNULL(领料部门名称,N'') AS 名称, ISNULL(领料部门编码,N'') AS 编码"
-                            + " FROM dbo.wo_pick_doc WHERE 退料单号 = ? ORDER BY id DESC", no);
+                            + " FROM dbo.wo_pick_doc"
+                            + " WHERE (N',' + REPLACE(ISNULL(退料单号,N''), N' ', N'') + N',') LIKE N'%,' + ? + N',%'"
+                            + " ORDER BY id DESC", no.replace(" ", ""));
             if (rows.isEmpty()) return "";
             String name = str(rows.get(0).get("名称"));
             if (!name.isEmpty()) return name;
