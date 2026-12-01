@@ -91,5 +91,13 @@ export function buildSlipPayload({ kind, docNo, data, today } = {}) {
   if (Array.isArray(d['表头']) && d['表头'].length) payload.表头 = d['表头']
   if (d['部门标签']) payload.部门标签 = String(d['部门标签'])
   if (Array.isArray(d['签名']) && d['签名'].length) payload.签名 = d['签名']
+  // 2026-12-01:纸面「订单号」列(生产退料单用户报障「不带订单号」)。
+  //   那一列印的是 `工单号#行号`(见 print-formats.pickSlipHtml 的 woTag),后端给了就透传:
+  //   生产退料单头上有「加工单号 + 工单行号」(手机扫码退料时写的)⇒ 纸面能对上工单;
+  //   其他领料/其他退料本来不挂工单,后端不给这两个键 ⇒ 那一列仍是空,行为不变。
+  const woNo = String(d['工单号'] ?? '').trim()
+  if (woNo) payload.工单号 = woNo
+  const woLine = Number(d['工单行号'])
+  if (Number.isFinite(woLine) && woLine > 0) payload.工单行号 = woLine
   return payload
 }

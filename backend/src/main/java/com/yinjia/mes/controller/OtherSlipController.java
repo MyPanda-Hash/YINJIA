@@ -158,8 +158,8 @@ public class OtherSlipController {
     /** 生产退料单(其他退料 / 生产退料):头 = bd_material_ret,行 = bl_material_ret */
     private void fillMaterialRet(Map<String, Object> out, String no) {
         List<Map<String, Object>> head = jdbc.queryForList(
-                "SELECT TOP 1 单据日期, 业务类型, 领用人, 仓库, 加工单号, 来源单号, 备注, 审核人,"
-                        + " asp_user1, asp_time1 FROM dbo.bd_material_ret"
+                "SELECT TOP 1 单据日期, 业务类型, 领用人, 仓库, 加工单号, 工单行号, 来源单号, 部门编码,"
+                        + " 备注, 审核人, asp_user1, asp_time1 FROM dbo.bd_material_ret"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (head.isEmpty()) throw new IllegalArgumentException("没有找到生产退料单 " + no);
         Map<String, Object> h = head.get(0);
@@ -167,9 +167,20 @@ public class OtherSlipController {
         out.put("创建人", str(h.get("asp_user1")));
         out.put("创建时间", str(h.get("asp_time1")));
         out.put("业务类型", str(h.get("业务类型")));
-        out.put("部门", str(h.get("领用人")));
-        // 生产退料单可能带工单号(手机扫码生产退料那条链路会写);有就带出去让纸面能对上工单
+        // 纸面「领料部门」(2026-12-01 用户口径:「领料部门就是生产领料选择的部门,原路退回,
+        //   怎么是 jxg 呢」)⇒ 取值顺序:
+        //   ① 退料单头自己的部门编码(有就按部门档案换名称);
+        //   ② **原领料台账(wo_pick_doc)上的领料部门名称** —— 原路退回,与那张领料单一致;
+        //   ③ 最后才回落到领用人(现场至少看得出是谁退的)。
+        //   退料时并不改写领料部门:退的就是领的那一批,部门跟着领料单走。
+        String deptName = deptNameOfCode(str(h.get("部门编码")));
+        if (deptName.isEmpty()) deptName = pickDeptNameOfReturn(no);
+        if (deptName.isEmpty()) deptName = str(h.get("领用人"));
+        out.put("部门", deptName);
+        // 生产退料单可能带工单号(手机扫码生产退料那条链路会写);连行号一起带出去,
+        //   纸面「订单号」列才能像生产领料单那样印成 `GD-… #1`(2026-12-01 用户报障「不带订单号」)。
         out.put("工单号", str(h.get("加工单号")));
+        out.put("工单行号", h.get("工单行号"));
         // 明细页要的抬头(2026-11-18):头级仓库 / 来源单号 / 备注 —— 空值由前端隐藏,不硬塞占位
         out.put("仓库", str(h.get("仓库")));
         out.put("来源单号", str(h.get("来源单号")));
@@ -188,6 +199,45 @@ public class OtherSlipController {
                     l.get("行号"), l.get("单价"), l.get("金额"), str(l.get("明细备注"))));
         }
         out.put("明细", rows);
+    }
+
+    /** 部门编码 → 部门名称(金蝶部门档案 bs_dept;查不到回空串,不猜) */
+    private String deptNameOfCode(String code) {
+        String c = code == null ? "" : code.trim();
+        if (c.isEmpty()) return "";
+        try {
+            List<String> n = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(部门名称,N'') FROM dbo.bs_dept WHERE 部门编码 = ?"
+                            + " AND ISNULL(asp_cancel,'N') <> 'Y'", String.class, c);
+            return n.isEmpty() ? "" : n.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /**
+     * 这张**退料单**对应的那笔领料的「领料部门名称」(2026-12-01)。
+     *
+     * <p>用户口径:「领料部门就是生产领料选择的部门,原路退回」。退料是在领料单上扫码退的,
+     * 台账 {@code wo_pick_doc} 上记着那次领料选定的部门(组织架构部门名);退料单头自己
+     * 通常没写部门编码,所以纸面必须回台账取,不能拿"领用人"(账号名)顶上去。
+     *
+     * @return 部门名称;台账里没有这张退料单/没记部门 ⇒ 空串(调用方再回落领用人)
+     */
+    private String pickDeptNameOfReturn(String returnNo) {
+        String no = returnNo == null ? "" : returnNo.trim();
+        if (no.isEmpty()) return "";
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(领料部门名称,N'') AS 名称, ISNULL(领料部门编码,N'') AS 编码"
+                            + " FROM dbo.wo_pick_doc WHERE 退料单号 = ? ORDER BY id DESC", no);
+            if (rows.isEmpty()) return "";
+            String name = str(rows.get(0).get("名称"));
+            if (!name.isEmpty()) return name;
+            return deptNameOfCode(str(rows.get(0).get("编码")));
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 
     /**
