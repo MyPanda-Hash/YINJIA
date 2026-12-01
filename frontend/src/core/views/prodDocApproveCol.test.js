@@ -39,6 +39,19 @@ test('触发条件：全部文件都开发完毕才出按钮（不是单个规�
   assert.match(fn[0], /every\(/, '必须对全部文件列求 every')
 })
 
+test('批准 → 受控：同一句 UPDATE 写 受控标记，前端回填「是否受控/受控日期」', () => {
+  const dev = readFileSync(
+    new URL('../../../../backend/src/main/java/com/yinjia/mes/service/DevTaskService.java', import.meta.url), 'utf8')
+  const fn = dev.match(/public Map<String, Object> specApprove\(String docNo\)[\s\S]*?\n    \}/)
+  assert.ok(fn, '找不到 specApprove')
+  assert.match(fn[0], /备用1 = N'是'/, '批准后必须置「是否受控=是」（备用1）')
+  assert.match(fn[0], /备用2 = CONVERT\(nvarchar\(20\), GETDATE\(\), 120\)/,
+    '受控日期（备用2）必须与批准同一时间源（GETDATE），否则两列对不上')
+  // 前端拿返回值就地刷新那两列
+  assert.match(vue, /row\['是否受控'\] = '是'/, '前端要回填是否受控')
+  assert.match(vue, /row\['受控日期'\] = ctl/, '前端要回填受控日期')
+})
+
 test('权限：规格书 与 产品文件列表 两个面板认同一词（specapprove）', () => {
   const fn = vue.match(/function canApprove\(\)[\s\S]*?\n\}/)
   assert.ok(fn, '找不到 canApprove')

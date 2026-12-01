@@ -349,7 +349,11 @@ function approvedAt(row) {
 
 const approving = ref('')
 
-/** 点「批准」→ 后端写 rd_spec_doc_head.批准日期，刷新本表 */
+/**
+ * 点「批准」→ 后端写 rd_spec_doc_head.批准日期（并同一条 UPDATE 置受控标记），然后刷新本表。
+ * 2026-12-01 用户口径：「批准了才受控，同时写入批准的时间为受控日期」⇒ 后端返回「受控日期」，
+ * 这里就地回填「是否受控/受控日期」两列，再 load() 兜底对齐看板口径。
+ */
 async function onApprove(row, c) {
   const no = docNoOf(row, c.panelCode)
   if (!no) {
@@ -361,6 +365,11 @@ async function onApprove(row, c) {
     const res = await request.post('/px/specApprove', { docNo: no })
     const stamp = res?.data?.['批准日期'] || ''
     if (stamp) row.批准日期 = stamp
+    const ctl = res?.data?.['受控日期'] || ''
+    if (ctl) {
+      row['是否受控'] = '是'
+      row['受控日期'] = ctl
+    }
     ElMessage.success(tt('已批准') + '：' + stamp)
     await load()
   } catch (e) {
