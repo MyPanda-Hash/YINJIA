@@ -139,7 +139,7 @@ public class OtherSlipController {
         //     ③ 按经手人去**组织架构**(yj_user.real_name → yj_dept)查他所属部门;
         //     ④ 都没有 ⇒ 留空(空着比印错人对)。
         String dept = str(h.get("部门"));
-        if (dept.isEmpty()) dept = deptNameOfCode(str(h.get("部门编码")));
+        if (dept.isEmpty()) dept = deptText(str(h.get("部门编码")));
         String handler = str(h.get("经手人"));
         if (dept.isEmpty()) dept = orgDeptNameOfPerson(handler);
         out.put("部门", dept);
@@ -180,7 +180,7 @@ public class OtherSlipController {
         //   ② **原领料台账(wo_pick_doc)上的领料部门名称** —— 原路退回,与那张领料单一致;
         //   ③ 按领用人去**组织架构**查他所属部门(其他退料不挂台账,靠这条);
         //   ④ 都没有 ⇒ 留空。**绝不拿领用人顶替部门。**
-        String deptName = deptNameOfCode(str(h.get("部门编码")));
+        String deptName = deptText(str(h.get("部门编码")));
         if (deptName.isEmpty()) deptName = pickDeptNameOfReturn(no);
         if (deptName.isEmpty()) deptName = orgDeptNameOfPerson(str(h.get("领用人")));
         out.put("部门", deptName);
@@ -220,6 +220,20 @@ public class OtherSlipController {
         } catch (RuntimeException e) {
             return "";
         }
+    }
+
+    /**
+     * 部门列的取值:**编码**能对上部门档案就用它的名称,对不上就当成**名称**直接用。
+     *
+     * <p>为什么两种都认:生产领料/退料面板的「领料部门/退料部门」物理列叫 `部门编码`,
+     * 但手机端写进去的是**组织架构部门名称**(如「仓管部」,金蝶部门档案里没有同名行),
+     * 只按编码查会把「仓管部」查成空。
+     */
+    private String deptText(String raw) {
+        String v = raw == null ? "" : raw.trim();
+        if (v.isEmpty()) return "";
+        String n = deptNameOfCode(v);
+        return n.isEmpty() ? v : n;
     }
 
     /**
