@@ -731,7 +731,13 @@ public class PxController {
      */
     @PostMapping("/specApprove")
     public ApiResult<Map<String, Object>> specApprove(@RequestBody Map<String, Object> body) {
-        perm.requireAnyPerm("RD_SPEC_DOC", "规格书批准", "specapprove");
+        // 2026-12-01 用户报障：「批准功能只有管理员能看到，组织架构权限里找不到配置项」。
+        // 实测：矩阵里「规格书批准」列挂在**规格书**(RD_SPEC_DOC)行，但用户在**产品文件列表**
+        // (RD_PROD_DOCLIST)行找并勾选 ⇒ 只认 RD_SPEC_DOC 时勾了也不生效。
+        // 现两个面板认同一词：任一行勾上 specapprove 即可（前端 ProdDocListSheet.canApprove 同步）。
+        if (!perm.hasAnyPerm("RD_SPEC_DOC", "specapprove") && !perm.hasAnyPerm("RD_PROD_DOCLIST", "specapprove")) {
+            throw new org.springframework.security.access.AccessDeniedException("仅该面板「规格书批准」权限的指定人员可操作");
+        }
         String no = body.get("docNo") == null ? "" : String.valueOf(body.get("docNo")).trim();
         if (no.isEmpty()) throw new IllegalArgumentException("缺少单据编号");
         return ApiResult.ok(devTaskService.specApprove(no));

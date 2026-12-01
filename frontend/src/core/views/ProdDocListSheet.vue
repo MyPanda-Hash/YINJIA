@@ -104,6 +104,9 @@
             <th class="pds-c-owner">{{ tt('产品负责人') }}</th>
             <th class="pds-c-ctrl">{{ tt('是否受控') }}</th>
             <th class="pds-c-date">{{ tt('受控日期') }}</th>
+            <!-- 2026-12-01 用户口径：「把这个批准按钮挪到最后边」⇒ 独立成一列放在表格最右侧，
+                 不再挤在「状态」格里（状态格只留状态徽标，点它照旧跳单据）。 -->
+            <th class="pds-c-approve">{{ tt('批准') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -124,33 +127,36 @@
                 <span class="pds-badge" :class="toneOf(statusOf(row, c.panelCode))">
                   {{ tt(statusOf(row, c.panelCode)) }}
                 </span>
-                <!-- 2026-11-06 用户口径：「在产品文件列表里面的规格书的状态的已开发的右边加上一个
-                     批准按钮，谁点击了批准按钮（给这个面板加上一个批准的单独权限…管理员默认拥有）
-                     就回填进批准这一栏，也是账号名加日期」。
-                     只给**规格书**那一列出（RD_SPEC_DOC），且必须有 specapprove 词才渲染
-                     （没有权限的人看不到按钮，与"点了才 403"相比更早暴露）。 -->
-                <button
-                  v-if="canApprove(c) && statusOf(row, c.panelCode) === '开发完毕'"
-                  class="pds-approve"
-                  :title="approveTitle(row, c)"
-                  :disabled="approving === docNoOf(row, c.panelCode)"
-                  @click.stop="onApprove(row, c)"
-                >
-                  {{ tt('批准') }}
-                </button>
-                <span v-else-if="canApprove(c) && approvedAt(row)" class="pds-approved">
-                  {{ approvedAt(row) }}
-                </span>
               </td>
             </template>
             <td class="pds-c-owner">{{ row['产品负责人'] || '' }}</td>
             <td class="pds-c-ctrl">{{ tt(row['是否受控'] || '否') }}</td>
             <td class="pds-c-date">{{ row['受控日期'] || '' }}</td>
+            <!-- 批准列（表格最右，2026-12-01）：
+                 规格书状态=开发完毕 且 有 specapprove 词 → 显示「批准」按钮；
+                 已批准 → 显示落款（姓名/日期）。没有权限的人这一格为空。 -->
+            <td class="pds-c-approve">
+              <!-- 触发条件（2026-12-01 用户口径）：「这个批准按钮是在所有的该产品的 4 个文件都开发完
+                   才进行一个产品开发完毕的批准」⇒ 必须**全部文件**都开发完毕才出按钮，
+                   不是单个规格书完成就出。 -->
+              <button
+                v-if="canApprove() && allDeveloped(row)"
+                class="pds-approve"
+                :title="approveTitle(row, specCol)"
+                :disabled="approving === docNoOf(row, specCol.panelCode)"
+                @click.stop="onApprove(row, specCol)"
+              >
+                {{ tt('批准') }}
+              </button>
+              <span v-else-if="canApprove() && approvedAt(row)" class="pds-approved">
+                {{ approvedAt(row) }}
+              </span>
+            </td>
           </tr>
           <tr v-if="!shownRows.length">
             <!-- 列数 = 产品编号 1 + 产品名称/填写人 2 + 4×(文件+状态) 8
-                 + 产品负责人/是否受控/受控日期 3 = 14 -->
-            <td :colspan="14" class="pds-empty">
+                 + 产品负责人/是否受控/受控日期 3 + 批准 1 = 15 -->
+            <td :colspan="15" class="pds-empty">
               {{ activeFilter
                 ? tt('没有符合筛选条件的产品（点上方「清除筛选」看全部）')
                 : tt('暂无已下发的产品文件记录（先在产品信息表归档后点「产品开发」下发）') }}
@@ -287,23 +293,40 @@ function isSpecColumn(c) {
   return String(c?.panelCode || '') === 'RD_SPEC_DOC'
 }
 
+/** 规格书那一列（批准的落款写在这张单上）；没有就返回 undefined */
+const specCol = computed(() => (columns.value || []).find(isSpecColumn))
+
 /**
- * 当前登录用户能否点「批准」= 持有 RD_SPEC_DOC 的 specapprove 词（管理员恒有）。
- * 与后端 PanelPermissionService.requireAnyPerm('specapprove') 同一口径 —— 前端不渲染按钮，
- * 后端仍会拦（两处都要：只靠前端可绕过，只靠后端则按钮看得见点不动）。
+ * 该产品**全部文件**是否都已开发完毕（2026-12-01 用户口径：
+ * 「这个批准按钮是在所有的该产品的 4 个文件都开发完才进行一个产品开发完毕的批准」）。
+ * 少一份没完成就不出批准按钮 —— 批准是"整份产品文件齐了"的验收动作。
  */
-function canApprove(c) {
-  if (!isSpecColumn(c)) return false
+function allDeveloped(row) {
+  const cols = columns.value || []
+  if (!cols.length) return false
+  return cols.every((c) => statusOf(row, c.panelCode) === '开发完毕')
+}
+
+/**
+ * 当前登录用户能否点「批准」= 持有 specapprove 词（管理员恒有）。
+ *
+ * 【2026-12-01 用户报障】「这个批准功能现在只有管理员才能看到，而且组织架构的权限配置里面
+ *   找不到对应的配置的按钮」—— 实测：组织架构矩阵里「规格书批准」这一列挂在**规格书**
+ *   （RD_SPEC_DOC）那一行，但用户是在**产品文件列表**（RD_PROD_DOCLIST）那一行找/勾，
+ *   勾了也不生效（前端此前只认 RD_SPEC_DOC）。
+ *   ⇒ 两个面板认同一词：在产品文件列表行授权同样生效（后端 PxController 同步放宽）。
+ *
+ * 与后端 PanelPermissionService 的 specapprove 同源 —— 前端不渲染按钮，后端仍会拦
+ * （两处都要：只靠前端可绕过，只靠后端则按钮看得见点不动）。
+ */
+function canApprove() {
   if (user?.isAdmin) return true
-  // 2026-11-17 修「批准按钮不见了」：原先只读 user.pagePerms.RD_SPEC_DOC，
-  // 而 pagePerms **只含页面级虚拟面板**（我的桌面/订单结转/流程管控…），真实单据面板
-  // （RD_SPEC_DOC）从不在里面 ⇒ 该键恒 undefined ⇒ 非管理员永远看不到按钮，
-  // 与数据库里勾没勾 specapprove 无关（只改库不改这里，等于没修）。
-  // 现在优先读登录下发的 panelPerms（角色全部已授权面板 panel_code → perms），
-  // 再退回 pagePerms（兼容旧会话/旧后端）。
+  // panelPerms = 登录下发的「角色已授权面板 → perms」；pagePerms 是旧字段，兼容旧会话/旧后端。
   const pp = user?.panelPerms || {}
-  const csv = pp.RD_SPEC_DOC ?? (user?.pagePerms || {}).RD_SPEC_DOC ?? ''
-  return String(csv).split(',').map((s) => s.trim()).includes('specapprove')
+  const legacy = user?.pagePerms || {}
+  const csvOf = (code) => String(pp[code] ?? legacy[code] ?? '')
+  const has = (code) => csvOf(code).split(',').map((s) => s.trim()).includes('specapprove')
+  return has('RD_SPEC_DOC') || has('RD_PROD_DOCLIST')
 }
 
 /**
@@ -536,9 +559,16 @@ watch(() => [props.panelCode, props.head && props.head['单据编号']], load)
 .pds-c-name { min-width: 150px; max-width: 220px; color: var(--pds-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pds-c-filler { min-width: 84px; color: var(--pds-ink-2); white-space: nowrap; }
 .pds-c-file { min-width: 108px; white-space: nowrap; color: var(--pds-ink-2); }
-/* 2026-11-06 规格书「批准」按钮：紧贴状态标签右侧，体量小于标签（它是动作不是状态） */
+/* 2026-12-01 批准列（表格最右）：按钮/落款都居中、单行，列宽收窄不挤压左侧信息 */
+.pds-c-approve {
+  min-width: 132px;
+  text-align: center;
+  white-space: nowrap;
+}
+/* 2026-11-06 规格书「批准」按钮：体量小于状态标签（它是动作不是状态）。
+   2026-12-01 起已挪进独立「批准」列，故不再需要紧贴状态标签的左边距。 */
 .pds-approve {
-  margin-left: 6px;
+  margin-left: 0;
   padding: 1px 8px;
   font-size: 11px;
   line-height: 18px;
@@ -551,7 +581,7 @@ watch(() => [props.panelCode, props.head && props.head['单据编号']], load)
 .pds-approve:hover:not(:disabled) { background: #e4f3ea; border-color: #8fc4a6; }
 .pds-approve:disabled { opacity: .5; cursor: default; }
 /* 已批准的落款（姓名/日期）比状态标签更弱：它是留痕，不是当前状态 */
-.pds-approved { margin-left: 6px; font-size: 11px; color: #8a9099; }
+.pds-approved { margin-left: 0; font-size: 11px; color: #8a9099; }
 
 .pds-c-status { min-width: 96px; text-align: center; }
 /* 状态格可点：跳该文件面板查看（无权限时给提示）—— 只做极轻的反馈，不抢眼 */
