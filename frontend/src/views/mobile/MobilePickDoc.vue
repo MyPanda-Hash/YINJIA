@@ -647,10 +647,16 @@ function scanInto() {
 }
 
 function applyScan(code) {
-  const p = parseMaterialCode(code)
+  const raw = String(code == null ? '' : code).trim()
+  const p = parseMaterialCode(raw)
   if (!p.ok) { errText.value = tt('这个码里没有物料编码'); return }
   matText.value = p.code
-  scanMaterial(p.batch)
+  // 🔴 2026-12-01 修:这里原来传的是 `p.batch` —— 把**批号当成原始码**再解析一遍,
+  //   于是 code 变成 `20261130`,扫完直接报
+  //   「物料 20261130 不在本单的领料明细里」(点「查询」把输入框里的编码再查一次才正常,
+  //   但那样会丢掉码里带的批号)。正确做法是把**整串原始码**交给 scanMaterial,
+  //   由它自己解析出 编码 / 批号 / 每箱数量。
+  scanMaterial(raw)
 }
 
 /**
