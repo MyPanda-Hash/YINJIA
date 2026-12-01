@@ -107,12 +107,18 @@ test('⑤ 不合格品处理单(制程)纸面:出货检验单号(参照 QC_PROC_
   assert.equal(insp.refAllStatus, true, '参照候选不能按表头「单据状态」过滤(历史遗留列)')
   assert.deepEqual(insp.refExclude, ['文档编号'], '来源单的 YJ-QR-154 不能覆盖本单的 YJ-QR-59')
   assert.deepEqual(insp.refCarry['产品规格'], ['规格型号'])
-  assert.ok(cells.some((c) => c.key === '不合格报告单号'), '不合格报告单号格子不能丢')
+  // 2026-12-01 用户口径(截图红框)「这个不合格处理单中的不合格报告去除掉」:
+  //   原钉子要求「不合格报告单号格子不能丢」已被用户口径推翻 ⇒ 现在断言**必须没有**这一格。
+  assert.ok(!cells.some((c) => c.key === '不合格报告单号'), '不合格报告单号已按用户要求下线')
   const rows = qcSheetCfgs.QC_BHC.rows || []
   const linkRow = rows.find((r) => (r.cells || []).some((c) => c.key === '出货检验单号'))
   assert.ok(linkRow && linkRow.kind === 'pairs', '出货检验单号必须落在 pairs 行里')
   assert.deepEqual((linkRow.cells || []).map((c) => c.key), ['出货检验单号', '工单号'],
     '出货检验单号 + 工单号 独占一行(2 格);挤进 4 格行会在窄窗把参照框压扁')
+  // 问题来源 / 责任人 仍是同一行的两格(去掉不合格报告单号后不新增行)
+  const srcRow = rows.find((r) => (r.cells || []).some((c) => c.key === '问题来源'))
+  assert.deepEqual((srcRow.cells || []).map((c) => c.key), ['问题来源', '责任人'],
+    '问题来源 + 责任人 一行两格(2026-12-01 去掉不合格报告单号)')
 })
 
 test('⑥ 不合格品处理单(成品)纸面:继承制程版式,只换标题/编号', () => {

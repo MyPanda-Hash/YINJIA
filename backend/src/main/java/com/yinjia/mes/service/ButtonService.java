@@ -411,8 +411,10 @@ public class ButtonService {
         // 首件/制程检验单的编制格同样是「检验员」(纸面表尾第一格=检验人),但「检验员」本身是**检验人业务值**
         // (默认当前电脑端登录人,defaultQcInspector 保存时只填空值)⇒ 归 PREPARER_EDITABLE_PANELS 例外类:
         // 该键照常收下(下面的 remove(prepCol) 对它不生效),提交审批只在为空时兜底写提交人。
-        // ⚠ 例外:QC_BHC/QC_BHZ/QC_SCP 的「责任人」格也是**预填型**(用户口径「预填,让他自己修改」)
+        // ⚠ 例外:QC_BHC/QC_BHZ 的「责任人」格也是**预填型**(用户口径「预填,让他自己修改」)
         //   —— 该键照常收下,不然用户改的值存不进去。
+        //   2026-12-01:QC_JJF/QC_SCP 的编制格已拆成独立「编制人」列(纯落款),
+        //   它们的「责任人」不再是编制格 —— 由下面的 remove(编制人) 之外自然收下(见 RESP_OWNER_PREFILL)。
         String prepCol = preparerColOf(def.code());
         if (!prepCol.isBlank() && preparerEditableColOf(def.code()).isBlank()) {
             body.remove(prepCol);
@@ -1193,6 +1195,8 @@ public class ButtonService {
                 // 建单那一刻按创建人姓名补上(仅空值)—— 同段之上 putEditorCols 的理由:本分支直接
                 // return,走不到保存末尾那次调用。字段仍只读、save() 仍剥离入参,故不会变成可手改。
                 prefillPreparerName(def, no, user);
+                // 2026-12-01:QC_JJF/QC_SCP 的「责任人」回归业务值 —— 建单也按创建人姓名补空值
+                prefillRespOwner(def, no, user);
                 // 紧急放行申请单:建单即带出「责任人 / 责任部门」(仅空值;本分支直接 return,故在此补)
                 prefillRespDept(def, no, user);
                 // 产品变更申请单:建单即铺部门评审行(照 YJ-QR-130 纸面 7 个部门)
@@ -1231,6 +1235,11 @@ public class ButtonService {
             if (!preCol2.isBlank() && def.byLabel(preCol2) != null
                     && (head.get(preCol2) == null || String.valueOf(head.get(preCol2)).isBlank())) {
                 head.put(preCol2, realNameOf(user));
+            }
+            // 2026-12-01:QC_JJF/QC_SCP 的「责任人」是业务值(不再是编制格) —— 同口径预填当前用户姓名
+            if (RESP_OWNER_PREFILL.contains(def.code()) && def.byLabel("责任人") != null
+                    && (head.get("责任人") == null || String.valueOf(head.get("责任人")).isBlank())) {
+                head.put("责任人", realNameOf(user));
             }
             // 送样人默认(2026-11-17):同空白草稿分支 —— 检验委托单「联系人」带入当前登录人姓名
             putSenderDefaultInHead(def, head, user);
@@ -1490,6 +1499,8 @@ public class ButtonService {
         // 纯落款「编制」格的创建人预填(2026-11-02):见 prefillPreparerName 注释。
         // 落库后执行 ⇒ 同一次保存即可在纸面上看到;只在为空时写,不覆盖已有/用户已确认的值。
         prefillPreparerName(def, no, user);
+        // 2026-12-01:QC_JJF/QC_SCP 的「责任人」业务值同口径补空值(见 prefillRespOwner)。
+        prefillRespOwner(def, no, user);
         // 不合格品处理单(制程/成品)保存后:按本单不合格数量**下调**同工单行的产成品入库草稿
         // (2026-11-24 用户口径:「不合格处理数量能影响到后面的产成品入库的实际数量」)
         refreshFinishInAfterNg(def, no, user);
@@ -5105,14 +5116,22 @@ public class ButtonService {
             // 2026-11-24:不合格品处理单(成品) —— 出货检验(表观)判不合格的去向,纸面/审批链与制程单同形
             Map.entry("QC_BHCP", "责任人"),
             Map.entry("QC_BHZ", "责任人"),        // YJ-QR-64  不合格品处理单(自制物料)
-            Map.entry("QC_JJF", "责任人"),        // YJ-QR-92  紧急放行申请单(2026-11-17:纸面「编制」= 责任人)
-            Map.entry("QC_SCP", "责任人"),        // YJ-QR-118 试产材料使用申请单
+            // 2026-12-01 用户口径(紧急放行通知单截图):「放行通知单中的编制要为当前帐号的姓名,
+            //   责任人要能修改」—— 编制格从「责任人」拆出来,改绑独立只读列「编制人」
+            //   (建单预填当前账号姓名、提交审批时刷成提交人),责任人恢复为可手改的业务值。
+            Map.entry("QC_JJF", "编制人"),        // YJ-QR-92  紧急放行通知单
+            // 2026-12-01 用户口径(试产材料使用申请单截图):「责任人要可以编写每个独立,编制为当前账号姓名」
+            //   —— 同上,编制格改绑「编制人」,责任人(表头)与两处章节落款各自可填。
+            Map.entry("QC_SCP", "编制人"),        // YJ-QR-118 试产材料使用申请单
             Map.entry("QC_OQC_REPORT", "检验员")); // YJ-QR-05/A1 出厂检验报告(2026-11-04:纸面第一格=检验员=编制)
 
     /**
      * {@link #ADMIN_L2_PANELS} 里「编制」格**不是**纯落款、同时充当业务格的那几张 ——
-     * QC_BHC / QC_BHZ / QC_SCP 的「责任人」(= 表头「产品负责人」格),
+     * QC_BHC / QC_BHZ 的「责任人」(= 表头「产品负责人」格),
      * 以及 2026-11-06 起加入的首件检验单 / 制程检验单的「检验员」(= 检验人业务值)。 // ⚠ 2026-11-09 起首件/制程改**单级审批**,已移出两级名单(见 SINGLE_LEVEL_INSP_PANELS)
+     * <p>⚠ 2026-12-01:QC_JJF / QC_SCP 的编制格已从「责任人」拆成独立只读列「编制人」
+     *   (用户口径「编制要为当前帐号姓名」/「编制为当前账号姓名」)⇒ 这两张不再登记在本集合,
+     *   责任人回归业务值口径(见 {@link #RESP_OWNER_PREFILL})。
      *
      * 用户口径(2026-10-04):「责任人预填,让他自己修改」。故这几张与其余质量单据不同:
      *   · 字段保持 **editable=1**(前端是可编辑输入框,DocSheet 按 yj_field 元数据判只读);
@@ -5127,14 +5146,31 @@ public class ButtonService {
      *   (默认值 = 当前电脑端登录人,{@link #defaultQcInspector} 保存时只填空值/历史 system 占位)。
      *   若按其余质量单据的「纯落款」处理(save 剥离 + 提交审批刷成提交人),会把**实际检验人**
      *   覆盖成提交人姓名 —— 而这两张单的检验人通常就是填单的检验员本人,只是两者未必同一账号。
-     *   故这两张登记在此,口径与 QC_BHC/QC_BHZ/QC_SCP 的「责任人」一致:
+     *   故这两张登记在此,口径与 QC_BHC/QC_BHZ 的「责任人」一致:
      *   · save() **不剥离**「检验员」(用户可以自己填/改真实检验人);
      *   · 提交审批时**只在为空时**兜底写提交人(空草稿兜底;已有检验人一律不动);
      *   · 「审核人/审核时间/审批人/审批时间」仍由 save() 剥离 —— 那四格只由审批流动作写。
      *   ⚠ yj_field 的「检验员」保持 editable=1(前端可编辑);不要照 OQC 把它置只读。
      */
     private static final java.util.Set<String> PREPARER_EDITABLE_PANELS =
-            java.util.Set.of("QC_BHC", "QC_BHCP", "QC_BHZ", "QC_SCP");
+            java.util.Set.of("QC_BHC", "QC_BHCP", "QC_BHZ");
+
+    /**
+     * 「责任人」是**业务值、建单预填当前账号姓名、可随便改**的质量单据(2026-12-01 用户口径)。
+     *
+     * <p>用户原话(紧急放行通知单 / 试产材料使用申请单截图):「责任人要能修改」「责任人要可以编写每个独立」。
+     * 这两张单的「责任人」原先被当成「编制格」(QC_DOC_PREPARER=责任人)：字段被置只读，
+     * save() 还把它从入参里剥掉 ⇒ 界面上填了也存不进去。现在编制格另有独立列「编制人」
+     * (纯落款，见 {@link #PREPARER_CREATOR_PREFILL})，责任人回到业务值口径：</p>
+     * <ul>
+     *   <li>yj_field.editable=1(可手改)，save() 照常接收；</li>
+     *   <li>建单/首次保存时**只填空值**预填当前账号姓名(见 {@link #prefillRespOwner})，
+     *       用户改过的值永不被覆盖；</li>
+     *   <li>提交审批**不再刷新**它(它不再是编制格)。</li>
+     * </ul>
+     */
+    private static final java.util.Set<String> RESP_OWNER_PREFILL =
+            java.util.Set.of("QC_JJF", "QC_SCP");
 
     /**
      * **单级审批、但纸面仍有「检验人 / 审核人」签署格**的工序检验单(2026-11-09 用户口径)。
@@ -5214,7 +5250,8 @@ public class ButtonService {
      * <p>与 {@link #PREPARER_EDITABLE_PANELS} 的区别:那边是"预填且用户可改",
      * 这边是"预填但用户不可改"。要扩大范围只改本集合。
      */
-    private static final java.util.Set<String> PREPARER_CREATOR_PREFILL = java.util.Set.of("QC_BHG", "QC_JJF", "QC_LYB", "QC_SCY");
+    private static final java.util.Set<String> PREPARER_CREATOR_PREFILL =
+            java.util.Set.of("QC_BHG", "QC_JJF", "QC_LYB", "QC_SCY", "QC_SCP");
 
     /**
      * 纯落款「编制」格的**创建人预填**(只在为空时写,绝不覆盖已有值)。
@@ -5233,6 +5270,27 @@ public class ButtonService {
                     realNameOf(user), currentUserName(), no);
         } catch (Exception e) {
             log.warn("[编制格] 预填 {} 失败 no={}: {}", def.code(), no, e.getMessage());
+        }
+    }
+
+    /**
+     * 「责任人」业务值的**创建人预填**(2026-12-01;只在为空时写,绝不覆盖已有值)。
+     *
+     * <p>紧急放行通知单 QC_JJF / 试产材料使用申请单 QC_SCP:编制格拆出「编制人」后,
+     * 责任人不再是编制格 ⇒ 原先由 {@link #prefillPreparerName} 顺带预填的姓名也没了。
+     * 用户口径「责任人预填,让他自己修改」仍要保留,故单独补这一处。</p>
+     *
+     * <p>调用点与 {@link #prefillPreparerName} 完全一致(空白草稿分支 + 保存末尾各一次)。</p>
+     */
+    private void prefillRespOwner(PanelRegistry.PanelDef def, String no, String user) {
+        if (def == null || no == null || !RESP_OWNER_PREFILL.contains(def.code())) return;
+        try {
+            jdbc.update("UPDATE " + def.headTable() + " SET [责任人] = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                            + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " AND ([责任人] IS NULL OR LTRIM(RTRIM([责任人])) = '')",
+                    realNameOf(user), currentUserName(), no);
+        } catch (Exception e) {
+            log.warn("[责任人] 预填 {} 失败 no={}: {}", def.code(), no, e.getMessage());
         }
     }
 

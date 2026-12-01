@@ -5304,3 +5304,9 @@ migrate-pick-dept-20261130.sql
 #   多出来的 20 行是 外部数据ID IS NULL 的模板遗留(D01 总经办…D10 仓储部,含重复行),删除。
 #   幂等:只删 外部数据ID IS NULL 且 部门编码 in (D01..D10);末尾三态自检。两账套都执行。
 migrate-dept-align-kingdee-20261130.sql
+# ── 2026-12-01 质量单据分章节签名 / 编制人独立 / 部门意见可勾选(五张纸面截图口径)──────
+#   ① QC_BHC/QC_BHCP 下线「不合格报告单号」字段行(物理列与历史值保留);
+#   ② QC_BHZ 五处落款责任人各绑独立列;③ QC_JJF 编制=编制人、责任人可改、部门意见勾选落独立列;
+#   ④ QC_SCY 五处签名各绑独立列;⑤ QC_SCP 两处落款责任人独立、编制=编制人、部门意见勾选。
+#   幂等:加列 IF COL_LENGTH IS NULL / 字段/译名 INSERT NOT EXISTS / 回填 IS NULL 才写;两账套都执行。
+migrate-qc-sign-per-section-20261201.sql

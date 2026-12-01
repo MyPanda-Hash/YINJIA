@@ -574,8 +574,15 @@
             >
               <div class="q-dept-sub-head">
                 <span v-if="sub.label" class="q-dept-sub-label">{{ tt(sub.label) }}</span>
-                <span v-if="sub.checks" class="q-checks deco">
-                  <span v-for="o in sub.checks" :key="o" class="q-check">□ {{ tt(o) }}</span>
+                <span v-if="sub.checks" class="q-checks" :class="{ deco: !sub.checksKey }">
+                  <!-- 部门会签勾选(2026-12-01 用户口径「这些内容都要可以勾选」):
+                       sub.checksKey 有值 = **真控件**(单选语义,值落该独立结论列,不覆盖意见正文);
+                       没配 checksKey 的历史面板保持纸面装饰(□ 静态、点击无效,同意/不同意由审批流留痕)。 -->
+                  <span
+                    v-for="o in sub.checks" :key="o" class="q-check"
+                    :class="{ on: sub.checksKey && head[sub.checksKey] === o }"
+                    @click="sub.checksKey && setCheck(sub.checksKey, o)"
+                  >{{ sub.checksKey && head[sub.checksKey] === o ? '☑' : '□' }} {{ tt(o) }}</span>
                 </span>
                 <!-- 关联单据链接(2026-10-19 用户口径 task 5:「品质部意见生成特采要带检验数据记录单号的链接,
                      可以跳转」):config 的部门意见行可配 link={key,panel,label},号在库里有值就渲染成可点链接,
