@@ -1214,6 +1214,26 @@ public class MobilePickController {
     }
 
     /**
+     * 当前登录账号**在组织架构里的部门**(2026-12-01)。
+     *
+     * <p>用途:手机端「其他领料 / 其他退料」的**部门下拉默认值**(用户口径
+     * 「其他领料和退料的部门都是蒋小刚,应该是默认登陆人部门,并且可选」)。
+     * 候选列表仍走 {@code /depts}(组织架构 yj_dept);这里只回答"我是哪个部门"。
+     *
+     * @return {id, 名称, 编码}(账号没配部门 ⇒ 三项为空,前端就不预选)
+     */
+    @GetMapping("/myDept")
+    public ApiResult<Map<String, Object>> myDept() {
+        perm.requirePanelView(PANEL_SELF);
+        Dept d = deptOf(currentUserName());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", d.id());
+        out.put("名称", d.name());
+        out.put("编码", d.code());
+        return ApiResult.ok(out);
+    }
+
+    /**
      * 领料部门候选(2026-11-30 用户口径:「部门的下拉带入组织架构里面的部门就可以」)。
      *
      * <p>唯一真源 = **组织架构的部门 {@code yj_dept}**(系统功能 → 组织架构里那棵树,
@@ -1627,7 +1647,8 @@ public class MobilePickController {
         form.put("业务类型", BIZ_PICK);
         form.put("加工单号", d.woNo());
         form.put("工单行号", d.woLine());
-        form.put("领用人", user);
+        // 2026-12-01:领用人存**姓名**(与「其他退料」那条链路对齐),账号只用于查档案
+        form.put("领用人", realNameOf(user));
         // 领料部门 = **台账上那份**(2026-11-30 用户口径「领料部门默认是账号的所在部门,可以修改」):
         //   生成时已把账号部门写进台账,手机端可能又改过 ⇒ 提交时优先用台账的值;
         //   台账没有(老单/账号没配部门)才回落到当前账号所属部门。
@@ -2030,8 +2051,12 @@ public class MobilePickController {
         //   ⇒ 这里必须写 "工单号";写 "加工单号" 会被静默丢弃(实测存进去是 NULL)。
         backForm.put("工单号", d.woNo());
         backForm.put("工单行号", d.woLine());
-        backForm.put("领用人", user);
-        backForm.put("经手人编码", user);
+        // 2026-12-01 用户口径「这个名字要对齐」:领用人存**姓名**(与其他退料那条链路一致),
+        //   经手人编码存**员工编码**(bs_emp,转ERP 用),不再把账号塞进这两列。
+        String backEmpName = realNameOf(user);
+        backForm.put("领用人", backEmpName);
+        String backEmpCode = empCodeOf(backEmpName);
+        if (!backEmpCode.isEmpty()) backForm.put("经手人编码", backEmpCode);
         // 退料部门 = **当前账号所属部门**(2026-11-24 用户口径「扫码填表关联领料部门,
         //   领料部门根据账号所属部门来填入」)。标签是「退料部门」,物理列仍是 部门编码(参照 DEPT)。
         Dept backDept = deptOf(user);
@@ -2998,6 +3023,43 @@ public class MobilePickController {
     private String currentUserName() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null && auth.getName() != null && !auth.getName().isBlank() ? auth.getName() : "system";
+    }
+
+    /**
+     * 账号 → **姓名**(yj_user.real_name;查不到退回账号)。
+     *
+     * <p>2026-12-01 用户口径「这个名字要对齐,生产退料和其他退料来的不一样」:
+     * 其他退料那条链路写的是姓名(蒋小刚),生产领料/生产退料写的是账号(jxg) ⇒ 同一列两种值。
+     * 单据上的「领用人 / 经手人」是**人**,统一写姓名;账号只用来查档案。
+     */
+    private String realNameOf(String user) {
+        String u = user == null ? "" : user.trim();
+        if (u.isEmpty()) return user;
+        try {
+            List<String> n = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(real_name,N'') FROM dbo.yj_user WHERE username = ?", String.class, u);
+            String name = n.isEmpty() ? "" : n.get(0).trim();
+            return name.isEmpty() ? u : name;
+        } catch (RuntimeException e) {
+            return u;
+        }
+    }
+
+    /**
+     * 姓名 → **员工编码**(bs_emp)。单据的「经手人编码」列是给转ERP 用的编码,
+     * 之前这里塞的是账号(甚至别的链路塞姓名)⇒ 金蝶查不到。查不到就回空串(推送时按姓名再解析)。
+     */
+    private String empCodeOf(String userName) {
+        String n = userName == null ? "" : userName.trim();
+        if (n.isEmpty()) return "";
+        try {
+            List<String> c = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(员工编码,N'') FROM dbo.bs_emp WHERE LTRIM(RTRIM(ISNULL(员工名称,N''))) = ?",
+                    String.class, n);
+            return c.isEmpty() ? "" : c.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 }
 

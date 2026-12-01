@@ -154,6 +154,24 @@
         </div>
       </template>
 
+      <!-- 部门(2026-12-01 用户口径「其他领料和退料的部门都是蒋小刚,应该是默认登陆人部门,
+           并且可选」):默认 = 登录人在组织架构里所属的部门(接口 /px/mobilePick/myDept),
+           候选 = 组织架构全部部门(/px/mobilePick/depts);改了就按改的存。 -->
+      <div class="mo-wh">
+        <span class="mo-qty-label">{{ isReturn ? tt('退料部门') : tt('部门') }}</span>
+        <el-select
+          v-model="deptId"
+          :placeholder="tt('请选择部门')"
+          size="large"
+          filterable
+          class="mo-wh-sel"
+          @change="onDeptChange"
+        >
+          <el-option v-for="d in deptOptions" :key="d.id" :label="d.名称 || d.编码" :value="d.id" />
+        </el-select>
+        <span v-if="!deptOptions.length" class="mo-wh-hint">{{ tt('部门档案没加载出来，请返回重进') }}</span>
+      </div>
+
       <!-- 退料到哪个仓(2026-11-19 用户口径「手机扫码的其他退料,改为可以选择退料的仓库」):
            库存里查得到就默认它所在的仓,现场随时可改成别的仓 —— 退的是手上这批货,
            不一定回原仓(如退到原料不良品仓)。其他领料不显示这一栏:领料只能从有货的仓出。 -->
@@ -304,6 +322,40 @@ const userStore = useUserStore()
 const isReturn = computed(() => isRet(props.side))
 const titleText = computed(() => titleOfSide(props.side))
 const listTitle = computed(() => (isReturn.value ? '其他退料清单' : '其他领料清单'))
+
+/**
+ * 部门(2026-12-01 用户口径「其他领料和退料的部门都是蒋小刚,应该是默认登陆人部门,
+ * 并且可选」)。
+ *  - 默认 = 当前账号在**组织架构**(yj_dept)里的部门,取 `/px/mobilePick/myDept`;
+ *  - 候选 = 组织架构全部部门,取 `/px/mobilePick/depts`(与生产领料单据页同一份);
+ *  - 提交时按选中的那条写面板「部门 / 退料部门」;取不到就留空,由后端按账号兜底。
+ */
+const deptOptions = ref([])
+const deptId = ref('')
+
+/** 选中项的部门名(提交时写进 formData;后端还会按名称再兜一层) */
+const deptName = computed(() => {
+  const hit = (deptOptions.value || []).find((d) => String(d.id) === String(deptId.value))
+  return hit ? String(hit.名称 || hit.编码 || '').trim() : ''
+})
+
+function onDeptChange() { /* v-model 已带值,这里只是给 el-select 一个 change 钩子 */ }
+
+/** 拉部门候选 + 预选「我的部门」(失败不弹错:部门不是必填,别挡住扫码提交) */
+async function loadDepts() {
+  try {
+    const [res, mine] = await Promise.all([
+      request.get('/px/mobilePick/depts'),
+      request.get('/px/mobilePick/myDept'),
+    ])
+    const list = res.data?.data || res.data || []
+    deptOptions.value = Array.isArray(list) ? list : []
+    const my = mine.data?.data || mine.data || {}
+    if (my && my.id) deptId.value = my.id
+  } catch (e) {
+    deptOptions.value = []
+  }
+}
 const subText = computed(() => (isReturn.value
   ? '扫物料码 → 核对仓库/批号 → 加入清单 → 提交生成生产退料单;提交后接着扫就是另一张单'
   : '扫物料码 → 核对可用量 → 加入清单 → 提交生成其他出库单;提交后接着扫就是另一张单'))
@@ -433,6 +485,7 @@ const qtyWarn = computed(() => {
 })
 
 onMounted(() => {
+  loadDepts()
   nextTick(() => scanInput.value?.focus?.())
   // 进页就把历史单据拉出来(生产领料同样是"上面查询、下面列单")
   loadList()
@@ -883,7 +936,11 @@ async function submit() {
   errText.value = ''
   try {
     const panelCode = panelOfSide(props.side)
-    const formData = buildForm(props.side, lines.value, { operator: userStore.realName || userStore.account })
+    const formData = buildForm(props.side, lines.value, {
+      operator: userStore.realName || userStore.account,
+      dept: deptName.value,
+      deptId: deptId.value,
+    })
     const res = await callButton({ panelCode, buttonName: '保存', formData })
     const no = res?.编号 || res?.单据编号 || res?.docNo || ''
     lastDoc.value = String(no || '')

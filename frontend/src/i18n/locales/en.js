@@ -49,6 +49,9 @@ export default {
     '退料部门': 'Return Department',
     // 2026-11-30:领料部门可改(下拉源 = 组织架构里的部门)
     '请选择领料部门': 'Select the picking department',
+    // 2026-12-01 手机扫码 · 其他领料/其他退料 的部门下拉(默认登录人部门、可改)
+    '请选择部门': 'Please select a department',
+    '部门档案没加载出来，请返回重进': 'Department list failed to load, please go back and re-enter',
     '领料部门已改为': 'Picking department changed to',
     '改领料部门失败': 'Failed to change the picking department',
     '库存不够': 'Not enough stock',

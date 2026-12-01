@@ -587,29 +587,92 @@ public class ButtonService {
      */
     private void fillDeptByAccount(PanelRegistry.PanelDef def, Map<String, Object> head, String user) {
         if (head == null || def == null) return;
-        String label = "MATERIAL_OUT".equals(def.code()) ? "领料部门"
-                : "MATERIAL_RET".equals(def.code()) ? "退料部门" : "";
-        if (label.isEmpty()) return;
-        if (def.byLabel(label) == null) return;
-        if (!blankSafe(head.get(label)).isEmpty()) return;
         if (user == null || user.isBlank() || "system".equalsIgnoreCase(user.trim())) return;
+        String panel = def.code() == null ? "" : def.code();
+        // 2026-12-01:补齐「其他领料 / 其他退料」两页(用户口径「其他领料和退料的部门都是蒋小刚,
+        //   应该是默认登陆人部门,并且可选」)。两张单的部门列不同:
+        //     MATERIAL_OUT(生产领料单) = `领料部门`(物理列 部门编码,参照 DEPT)
+        //     MATERIAL_RET(生产退料单) = `退料部门`(物理列 部门编码,参照 DEPT)
+        //     OTHER_OUT(其他出库单)    = `部门` + 另有 `部门编码`(库里金蝶行存的是名称)
+        //   取值:能按**同名**在金蝶部门档案(bs_dept)找到编码就写编码(转ERP 对得上),
+        //   否则写**组织架构的部门名称**(现场/纸面至少看得见「仓管部」,不再空白);
+        //   `部门id` 一并写组织架构的部门 id。
+        String label = "MATERIAL_OUT".equals(panel) ? "领料部门"
+                : "MATERIAL_RET".equals(panel) ? "退料部门"
+                : "OTHER_OUT".equals(panel) ? "部门" : "";
+        boolean needDept = !label.isEmpty() && def.byLabel(label) != null && blankSafe(head.get(label)).isEmpty();
+        boolean needCode = "OTHER_OUT".equals(panel) && def.byLabel("部门编码") != null
+                && blankSafe(head.get("部门编码")).isEmpty();
+        // 人:2026-12-01 用户口径「这个名字要对齐,生产退料和其他退料来的不一样」——
+        //   同一列里既有账号(jxg)又有姓名(蒋小刚)。统一写**姓名**;「经手人编码」写员工档案编码。
+        boolean needPickPerson = def.byLabel("领用人") != null && blankSafe(head.get("领用人")).isEmpty();
+        boolean needHandler = def.byLabel("经手人") != null && blankSafe(head.get("经手人")).isEmpty();
+        boolean needEmpCode = def.byLabel("经手人编码") != null && blankSafe(head.get("经手人编码")).isEmpty();
+        if (!needDept && !needCode && !needPickPerson && !needHandler && !needEmpCode) return;
         try {
+            // 🔴 组织架构(系统功能→组织架构)是 `yj_dept`,账号绑 `yj_user.dept_id → yj_dept.id`;
+            //   金蝶部门档案是 `bs_dept`(BM000xx),两张表 id 语义不同 —— 之前这里 JOIN 的是 bs_dept,
+            //   于是这几张单的部门一栏从来没被自动填上过。
             java.util.List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(d.部门编码,N'') AS code, d.id AS id FROM dbo.yj_user u"
-                            + " JOIN dbo.bs_dept d ON d.id = u.dept_id"
-                            + " WHERE u.username = ? AND ISNULL(u.asp_cancel,'N') <> 'Y'"
-                            + "   AND ISNULL(d.asp_cancel,'N') <> 'Y'", user);
+                    "SELECT TOP 1 ISNULL(d.dept_name,N'') AS name, d.id AS id, ISNULL(u.real_name,N'') AS userName"
+                            + " FROM dbo.yj_user u"
+                            + " LEFT JOIN dbo.yj_dept d ON d.id = u.dept_id"
+                            + " WHERE u.username = ? AND ISNULL(u.asp_cancel,'N') <> 'Y'", user);
             if (rows.isEmpty()) return;
-            String code = blankSafe(rows.get(0).get("code"));
-            if (code.isEmpty()) return;
-            head.put(label, code);
+            Map<String, Object> row = rows.get(0);
+            // ① 人(姓名 / 员工编码)—— 不依赖账号有没有配部门
+            String personName = blankSafe(row.get("userName"));
+            if (!personName.isEmpty()) {
+                if (needPickPerson) head.put("领用人", personName);
+                if (needHandler) head.put("经手人", personName);
+                if (needEmpCode) {
+                    String emp = bsEmpCodeOfName(personName);
+                    if (!emp.isEmpty()) head.put("经手人编码", emp);
+                }
+            }
+            // ② 部门(组织架构名称 / 同名金蝶编码)
+            String name = blankSafe(row.get("name"));
+            if (name.isEmpty()) return;
+            String deptCode = bsDeptCodeOfName(name);
+            String value = deptCode.isEmpty() ? name : deptCode;
+            if (needDept) head.put(label, value);
+            if (needCode) head.put("部门编码", value);
             if (def.byLabel("部门id") != null && blankSafe(head.get("部门id")).isEmpty()) {
-                Object id = rows.get(0).get("id");
+                Object id = row.get("id");
                 if (id != null) head.put("部门id", String.valueOf(id));
             }
         } catch (RuntimeException e) {
-            // 部门取不到不该挡住开单(不是必填);留痕便于排查账号/档案问题
-            log.debug("按账号所属部门填 {} 失败:{}", label, e.getMessage());
+            // 部门/人取不到不该挡住开单(都不是必填);留痕便于排查账号/档案问题
+            log.debug("按账号补 {} / 人 失败:{}", label, e.getMessage());
+        }
+    }
+
+    /** 员工姓名 → 员工编码(bs_emp;查不到回空串) */
+    private String bsEmpCodeOfName(String empName) {
+        String n = empName == null ? "" : empName.trim();
+        if (n.isEmpty()) return "";
+        try {
+            java.util.List<String> codes = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(员工编码,N'') FROM dbo.bs_emp WHERE LTRIM(RTRIM(ISNULL(员工名称,N''))) = ?",
+                    String.class, n);
+            return codes.isEmpty() ? "" : codes.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** 组织架构部门名称 → 金蝶部门档案编码(bs_dept;只认同名,查不到回空串) */
+    private String bsDeptCodeOfName(String deptName) {
+        String n = deptName == null ? "" : deptName.trim();
+        if (n.isEmpty()) return "";
+        try {
+            java.util.List<String> codes = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(部门编码,N'') FROM dbo.bs_dept"
+                            + " WHERE LTRIM(RTRIM(ISNULL(部门名称,N''))) = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " ORDER BY CASE WHEN ISNULL(停用,0) = 1 THEN 1 ELSE 0 END, id", String.class, n);
+            return codes.isEmpty() ? "" : codes.get(0).trim();
+        } catch (RuntimeException e) {
+            return "";
         }
     }
 
