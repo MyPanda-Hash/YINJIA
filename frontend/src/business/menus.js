@@ -583,30 +583,42 @@ export const menuTree = [
   //   生产记录(29份真实单据·家族面板)= 生产日报表 / 投料确认单 / 物料混合记录 / 造粒记录 / 无黑处理登记 / 封箱确认
   // 合并只动菜单分组:**10 个面板入口、面板码、路径、顺序一律不变**(执行 4 项在前、记录 6 项在后),
   // 所以路由/权限/面板元数据零改动,可随时按本段注释回滚成两组。
+  //
+  // ══════════ 2026-12-01 用户口径:「把我红框内的框选的模块内容都隐藏不显示,当前系统中这些无作用」 ══════════
+  // 红框 7 项(全部摘除):
+  //   生产异常处理单 PROD_ABN / 生产日报表 DAY_REPORT / 投料确认单 FEED_CONFIRM /
+  //   物料混合记录 MIX_RECORD / 造粒记录 GRAN_RECORD / 无黑处理登记 WH_RECORD / 封箱确认 PACK_CONFIRM
+  // 框外保留 4 项:工序报工单 WO_REPORT / 报工记录 WO_REPORT_LIST / 完工明细 WO_COMPLETION_LIST /
+  //   混料记录 WO_MIXING_LIST(用户没框它 ⇒ 保留;它会代替「物料混合记录」承接混料数据)。
+  // 走「轻路线」(先例:生产工单 WO_ORDER、样品管理、成型检验单下架那批):**只摘菜单入口**——
+  //   yj_panel / yj_field / yj_role_panel 元数据、物理表、路由 /panelx/list/<CODE> 一个字节都不动,
+  //   老收藏 / 外部链接 / 已授权角色仍可直达面板,数据一条不丢。
+  // 恢复:取消下面 7 行注释即可(顺序沿用「执行 4 项在前、记录类在后」),同时把 menus.test.js
+  //   里「生产过程组」那条用例的期望值改回 11 项。
   {
     code: 'prodProcess',
     title: '生产过程',
     icon: 'Notebook',
     children: [
-      // ── 原「生产执行」4 项 ──
+      // ── 原「生产执行」4 项(2026-12-01 起现役 3 项,生产异常处理单已摘) ──
       { code: 'woReport', title: '工序报工单', path: '/panelx/list/WO_REPORT', icon: 'Promotion', panelCode: 'WO_REPORT', operationName: '新增流程' },
       { code: 'woReportList', title: '报工记录', path: '/panelx/list/WO_REPORT_LIST', panelCode: 'WO_REPORT_LIST', icon: 'List' },
       { code: 'woCompletionList', title: '完工明细', path: '/panelx/list/WO_COMPLETION_LIST', panelCode: 'WO_COMPLETION_LIST', icon: 'List' },
       // 生产异常闭环(生产部纪要 三:异常提出→分析→处理→结案;挂工单号/批次号按批追溯)
-      { code: 'prodAbn', title: '生产异常处理单', path: '/panelx/list/PROD_ABN', panelCode: 'PROD_ABN', icon: 'Warning' },
-      // ── 原「生产记录」6 项 ──
-      { code: 'dayReport', title: '生产日报表', path: '/panelx/list/DAY_REPORT', panelCode: 'DAY_REPORT', operationName: '新增流程' },
-      { code: 'feedConfirm', title: '投料确认单', path: '/panelx/list/FEED_CONFIRM', panelCode: 'FEED_CONFIRM', operationName: '新增流程' },
-      { code: 'mixRecord', title: '物料混合记录', path: '/panelx/list/MIX_RECORD', panelCode: 'MIX_RECORD', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'prodAbn', title: '生产异常处理单', path: '/panelx/list/PROD_ABN', panelCode: 'PROD_ABN', icon: 'Warning' },
+      // ── 原「生产记录」6 项(2026-12-01 起只留「混料记录」WO_MIXING_LIST) ──
+      // 【2026-12-01 隐藏】{ code: 'dayReport', title: '生产日报表', path: '/panelx/list/DAY_REPORT', panelCode: 'DAY_REPORT', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'feedConfirm', title: '投料确认单', path: '/panelx/list/FEED_CONFIRM', panelCode: 'FEED_CONFIRM', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'mixRecord', title: '物料混合记录', path: '/panelx/list/MIX_RECORD', panelCode: 'MIX_RECORD', operationName: '新增流程' },
       // 混料记录(2026-10-22 用户口径「数据库里有 wo_mixing_list 这个表,做个和报工记录一样的
       //   对这个表的显示查询面板,写在生产过程里面」):只读报表,形态对齐「报工记录」——
       //   flat + 报表,一行一条同表展开,面板码 WO_MIXING_LIST,数据源 = 服务端维护的 wo_mixing_list
       //   (表或视图均可;列结构由 tools/migrate-wo-mixing-list-20261022.sql 运行时自适应)。
-      //   位置钉在「物料混合记录」之后(混料业务挨在一起),顺序改动必须同步 menus.test.js。
+      //   原先钉在「物料混合记录」之后(混料业务挨在一起);2026-12-01 物料混合记录摘除后它就成了本类唯一入口。
       { code: 'woMixingList', title: '混料记录', path: '/panelx/list/WO_MIXING_LIST', panelCode: 'WO_MIXING_LIST', icon: 'List' },
-      { code: 'granRecord', title: '造粒记录', path: '/panelx/list/GRAN_RECORD', panelCode: 'GRAN_RECORD', operationName: '新增流程' },
-      { code: 'whRecord', title: '无黑处理登记', path: '/panelx/list/WH_RECORD', panelCode: 'WH_RECORD', operationName: '新增流程' },
-      { code: 'packConfirm', title: '封箱确认', path: '/panelx/list/PACK_CONFIRM', panelCode: 'PACK_CONFIRM', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'granRecord', title: '造粒记录', path: '/panelx/list/GRAN_RECORD', panelCode: 'GRAN_RECORD', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'whRecord', title: '无黑处理登记', path: '/panelx/list/WH_RECORD', panelCode: 'WH_RECORD', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'packConfirm', title: '封箱确认', path: '/panelx/list/PACK_CONFIRM', panelCode: 'PACK_CONFIRM', operationName: '新增流程' },
     ],
   },
   // 设备维护(点检记录 / 保养计划)2026-10-20 用户口径「把设备维护挪到系统管理平台」

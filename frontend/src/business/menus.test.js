@@ -414,18 +414,30 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
  * 顺序被钉住是为了防止合并时不小心丢项或重排(用户按现有位置找菜单)。
  * 2026-10-22:新增只读报表「混料记录」WO_MIXING_LIST,按用户口径插在「物料混合记录」之后
  *   (原 6 项 → 7 项),其余 10 项顺序不动。
+ *
+ * 2026-12-01 用户口径「把我红框内的框选的模块内容都隐藏不显示,当前系统中这些无作用」:
+ *   红框 7 项(生产异常处理单 / 生产日报表 / 投料确认单 / 物料混合记录 / 造粒记录 / 无黑处理登记 /
+ *   封箱确认)只摘菜单入口 ⇒ 本组现役 4 项(红框外的 工序报工单/报工记录/完工明细/混料记录)。
+ *   走轻路线(yj_panel/yj_field/yj_role_panel 元数据、物理表、/panelx/list/<CODE> 路由原样保留),
+ *   所以这里钉「菜单树里不得再有这 7 张面板的入口/标题」,不是「面板已删」——
+ *   恢复 = 放开 menus.js 里那 7 行 `【2026-12-01 隐藏】` 注释,届时本用例改回 11 项。
  */
-test('生产过程组 = 原生产执行 4 项 + 原生产记录 7 项,顺序不变', () => {
+test('生产过程组 = 工序报工单/报工记录/完工明细/混料记录(2026-12-01 七项记录类面板摘除菜单入口)', () => {
   const proc = menuTree.find((n) => n.code === 'prodProcess')
-  // 2026-10-22:新增「混料记录」WO_MIXING_LIST,钉在「物料混合记录」之后(混料业务挨在一起)
   assert.deepEqual((proc.children || []).map((c) => c.panelCode), [
-    'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'PROD_ABN',
-    'DAY_REPORT', 'FEED_CONFIRM', 'MIX_RECORD', 'WO_MIXING_LIST', 'GRAN_RECORD', 'WH_RECORD', 'PACK_CONFIRM',
+    'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'WO_MIXING_LIST',
   ])
   assert.deepEqual((proc.children || []).map((c) => c.title), [
-    '工序报工单', '报工记录', '完工明细', '生产异常处理单',
-    '生产日报表', '投料确认单', '物料混合记录', '混料记录', '造粒记录', '无黑处理登记', '封箱确认',
+    '工序报工单', '报工记录', '完工明细', '混料记录',
   ])
+  // 摘的是菜单入口,不是面板 ⇒ 全树范围内都不得再出现这 7 个面板码/标题
+  const all = JSON.stringify(menuTree)
+  for (const p of ['PROD_ABN', 'DAY_REPORT', 'FEED_CONFIRM', 'MIX_RECORD', 'GRAN_RECORD', 'WH_RECORD', 'PACK_CONFIRM']) {
+    assert.ok(!all.includes(`"${p}"`), `菜单树里不应再有 ${p} 入口`)
+  }
+  for (const t of ['生产异常处理单', '生产日报表', '投料确认单', '物料混合记录', '造粒记录', '无黑处理登记', '封箱确认']) {
+    assert.ok(!all.includes(t), `菜单树里不应再有「${t}」标题`)
+  }
 })
 
 /**
