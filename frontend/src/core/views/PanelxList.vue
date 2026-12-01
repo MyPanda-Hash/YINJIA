@@ -2952,6 +2952,7 @@ import ZonePickDialog from './ZonePickDialog.vue'
 import request from '@core/request'
 import { useReportColumns } from '@core/report/useReportColumns'
 import { fitColWidth, needsWrap } from '@core/report/colWidth'
+import { labelColWidth, detailColWidth } from '@core/panel/detailColWidth'
 // 通用「日期范围查询」控件(2026-11-09 从订单结转抽出的共用实现,带今日/本周/本月快捷档)。
 // 2026-11-18:报工记录的内联查询区「单据日期」也用它(用户口径「要可以选择某个日期段的」)——
 // 与订单结转/生产工单同一份控件、同一套快捷档,不另写一套 date-range。
@@ -8496,7 +8497,7 @@ function blockCols(b) {
       prop: c,
       label: aliases[c] || tt(c),
       field: f,
-      width: colW(f),
+      width: detailColWidth(f),
       align: f.dataType === '小数' || f.dataType === '整数' ? 'right' : 'left',
     }
   })
@@ -8576,15 +8577,9 @@ function rowCls({ row }, b) {
 }
 
 // ---------- 明细表格列宽（按字段类型推算，横向滚动同 T+） ----------
-function colW(f) {
-  const t = f.dataType || '文本'
-  if (t === '是否') return 74
-  if (t === '图片') return 56
-  if (t === '小数' || t === '整数') return 104
-  if (t === '日期' || t === '日期时间') return 136
-  const n = f.label || f.dataName || ''
-  return n.length <= 2 ? 96 : Math.min(Math.max(n.length * 16 + 30, 96), 220)
-}
+// 口径已抽到 core/panel/detailColWidth.js(纯函数 + 单测):普通列仍按标签宽,
+// **只有「多行文本」列认 yj_field.width** —— 否则长段落被挤成细条(送样登记表 19 字折 5 行)。
+// 报表列宽仍走 fitColWidth(colW→labelColWidth, …),两处口径互不影响。
 
 /**
  * 报表列宽(2026-11-23 用户口径:基础列的内容要**默认完全展开**,不能显示成省略号)。
@@ -8601,7 +8596,7 @@ function reportColW(field, prop) {
     if (!row || row._placeholder) continue
     values.push(row[prop])
   }
-  return fitColWidth(colW(field), field.width, values)
+  return fitColWidth(labelColWidth(field), field.width, values)
 }
 
 // ---------- 明细右键/图标操作（作用于当前活动区块） ----------

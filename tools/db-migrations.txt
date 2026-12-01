@@ -5265,6 +5265,7 @@ migrate-saleout-sync-cols-20261128.sql
 #      ButtonService 仓位必填校验同时认「仓位」「仓位编码」两种标签。
 #   幂等(COL_LENGTH / 字段存在性守卫 + 注释 add-or-update + 末尾三态自检);两账套均执行。
 migrate-bin-fields-20261201.sql
+migrate-sample-reg-multiline-20261130.sql
 # 2026-11-30 出货检验(功能/表观)改为「审核/审批通过后才生成不合格品处理单」(用户口径:
 #   「出货检验（功能）和出货检验（表观）也需要实现当前的审批后才产生对应的不合格处理单,
 #     实现方式模仿检验数据记录产生不合格处理单（来料）的实现模式」):
