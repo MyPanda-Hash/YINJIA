@@ -36,7 +36,10 @@ test('前端 canApprove 必须优先读 panelPerms，并保留 pagePerms 兜底'
   assert.ok(at > 0, '缺 canApprove')
   const seg = vue.slice(at, at + 900)
   assert.match(seg, /user\?\.panelPerms/, '必须读 panelPerms')
-  assert.match(seg, /pp\.RD_SPEC_DOC/, '取的是 RD_SPEC_DOC 那一格')
+  // 2026-12-01：同时认 RD_SPEC_DOC（规格书行）与 RD_PROD_DOCLIST（产品文件列表行）——
+  // 用户在"产品文件列表"那一行勾权限，只认前者会让勾选不生效。
+  assert.match(seg, /RD_SPEC_DOC/, '取的是 RD_SPEC_DOC 那一格')
+  assert.match(seg, /RD_PROD_DOCLIST/, '也要认 RD_PROD_DOCLIST 那一格')
   assert.match(seg, /pagePerms/, '保留 pagePerms 兜底（旧会话/旧后端）')
   assert.match(seg, /specapprove/, '判据词不变')
 })

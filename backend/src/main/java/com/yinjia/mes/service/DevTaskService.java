@@ -443,19 +443,34 @@ public class DevTaskService {
      * rd_spec_doc_head.批准日期（单列合写「姓名/yyyy.M.d」，与制订/审核同格式）。
      * 权限闸门在 controller（specapprove 词），本方法只负责落款。
      *
-     * @return 落款结果 {docNo, 批准日期}
+     * <p>2026-12-01 用户口径:「和是否受控和受控日期有关系,批准了才受控,同时写入批准的的时间为受控日期」
+     * ⇒ 同一句 UPDATE 里把该文件头表的受控标记一并写上(备用列池:备用1=是否受控 / 备用2=受控日期,
+     * 与 ButtonService.markFileControlled 完全同口径、同一时间源 GETDATE(),保证"受控日期 == 批准时间")。
+     * 这样产品文件列表那行的「是否受控/受控日期」立即变「是/批准时刻」,不需要再点一次归档。
+     *
+     * @return 落款结果 {docNo, 批准日期, 受控日期}
      */
     public Map<String, Object> specApprove(String docNo) {
         String who = currentUserNameOf();
         String name = realNameOf(who);
         String stamp = (name.isBlank() ? who : name) + "/"
                 + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy.M.d"));
-        int n = jdbc.update("UPDATE rd_spec_doc_head SET 批准日期 = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
-                + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", stamp, who, docNo);
+        int n = jdbc.update("UPDATE rd_spec_doc_head SET 批准日期 = ?,"
+                        + " 备用1 = N'是', 备用2 = CONVERT(nvarchar(20), GETDATE(), 120),"
+                        + " asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                        + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", stamp, who, docNo);
         if (n == 0) throw new IllegalStateException("规格书不存在或已作废：" + docNo);
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("docNo", docNo);
         out.put("批准日期", stamp);
+        // 回读受控日期(同一条 UPDATE 刚写的 GETDATE()):前端拿它就地刷新「受控日期」列
+        try {
+            List<String> ctl = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(备用2,'') FROM rd_spec_doc_head WHERE 单据编号 = ?", String.class, docNo);
+            out.put("受控日期", ctl.isEmpty() || ctl.get(0) == null ? "" : String.valueOf(ctl.get(0)).trim());
+        } catch (Exception e) {
+            out.put("受控日期", "");
+        }
         return out;
     }
 
