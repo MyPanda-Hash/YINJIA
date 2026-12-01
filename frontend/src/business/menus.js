@@ -779,18 +779,30 @@ export const menuTree = [
   // 契约唯一真源 docs/design/检验委托单-首版.md;迁移 tools/migrate-sample-insp-20261115.sql
   // + tools/migrate-sample-insp-module-20261116.sql(yj_panel.module_group/权限矩阵分组 → 样品检验)。
   // 面板码 / 路由 / 权限行 / 表结构一个字节没动,只换导航层级。
+  //
+  // 2026-11-30 用户口径:「样品管理中增加新的列为样品管理,并将送样登记表和样品检验汇总表转移到
+  //   样品管理列下面」⇒ 样品检验下**新增二级分组「样品管理」**,送样登记表 + 样品检验汇总表搬进去;
+  //   检验委托单仍是样品检验的直接子项(用户只点了这两项)。
+  //   同日订正(用户口径「那就不改名称了,把委托检验单放在左侧即可」):检验委托单**排在最前**,
+  //   「样品管理」分组排它后面 —— 侧栏里先看到单据,再看到目录/汇总分组。
+  //   ⚠ 同样只换导航层级:节点 code / path / panelCode / 权限行 / 面板与表结构一个字节没动。
+  //     菜单覆盖层(yj_menu_node)按 code 认节点 ⇒ 老覆盖行里的标题/隐藏等设置继续生效。
   {
     code: 'qcSample',
     title: '样品检验',
     icon: 'Notebook',
     children: [
-      { code: 'qcSampleReg', title: '送样登记表', path: '/panelx/list/SAMPLE_REG', icon: 'Notebook', panelCode: 'SAMPLE_REG' },
       { code: 'qcInspCommission', title: '检验委托单', path: '/panelx/list/INSP_COMMISSION', icon: 'Document', panelCode: 'INSP_COMMISSION', operationName: '新增流程' },
-      // 样品检验汇总表(2026-11-17 用户口径:「为当前的样品检验增加汇总表,能够查看到一天或者一周,
-      //   送好多个样品,测试啥的总表。要按一个时间范围,去导出有多少人送了啥样品测试啥,安排检测工作。」)
-      // 页面级虚拟面板 INSP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /qc/inspSummary,
-      // 数据由 /api/px/inspSummary/summary 现算(只读),导出 Excel 在前端生成。
-      { code: 'qcInspSummary', title: '样品检验汇总表', path: '/qc/inspSummary', icon: 'DataAnalysis', panelCode: 'INSP_SUMMARY' },
+      {
+        code: 'qcSampleMgmt', title: '样品管理', icon: 'Box', children: [
+          { code: 'qcSampleReg', title: '送样登记表', path: '/panelx/list/SAMPLE_REG', icon: 'Notebook', panelCode: 'SAMPLE_REG' },
+          // 样品检验汇总表(2026-11-17 用户口径:「为当前的样品检验增加汇总表,能够查看到一天或者一周,
+          //   送好多个样品,测试啥的总表。要按一个时间范围,去导出有多少人送了啥样品测试啥,安排检测工作。」)
+          // 页面级虚拟面板 INSP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /qc/inspSummary,
+          // 数据由 /api/px/inspSummary/summary 现算(只读),导出 Excel 在前端生成。
+          { code: 'qcInspSummary', title: '样品检验汇总表', path: '/qc/inspSummary', icon: 'DataAnalysis', panelCode: 'INSP_SUMMARY' },
+        ],
+      },
     ],
   },
   // 2026-10-18 用户口径:「写一个数据建模目录」——其下依次放 字段管理 / 数据字典。

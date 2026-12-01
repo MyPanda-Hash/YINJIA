@@ -132,6 +132,7 @@
 import { ref, computed, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { filterMenuTree } from '@/business/menus'
+import { cardColumnsFor } from '@/business/menuCard'
 import { useMenuStore } from '@/stores/menu'
 import { useTabsStore } from '@/stores/tabs'
 import { useAppStore } from '@/stores/app'
@@ -315,50 +316,7 @@ function groupOrPath(path) {
   return null
 }
 
-const cardColumns = computed(() => {
-  const m = cardModule.value
-  if (!m) return []
-  if (!m.children || !m.children.length) return [{ title: m.title, items: [m] }]
-  // 2026-10-14 删除 `m.code === 'mfg'` 特判:生产制造原多包一层空壳二级目录「生产管理」,
-  // 只好在这里"穿"一层才展开出 生产计划/生产执行/… 的分列。该层已在 business/menus.js 拍平
-  // (业务域直接挂在「生产制造」下),生产制造现与 智能供应链/品质管理/基础档案 走同一条通用分支。
-  if (m.code === 'rd') {
-    // 研发管理:二级目录全是分组 → 以「直接含面板的分组」为列(项目管理/数据记录表/实验室使用记录表/产品文件),
-    // 不再像旧结构那样额外拼一列「研发管理」直属叶子(改版后直属叶子为空,会多出一个空列)
-    return leafGroupColumns(m)
-  }
-  if (m.children[0]?.children) {
-    // 子节点有子分类(如 单据/明细表/统计表)→ 按子分类分列
-    return m.children.map((cat) => ({ title: cat.title, items: flattenCardItems(cat.children || [cat]) }))
-  }
-  // 子节点全是叶子 → 合并为一列竖排
-  return [{ title: m.title, items: m.children.flatMap((mod) => flattenCardItems([mod])) }]
-})
-
-function flattenCardItems(nodes) {
-  const out = []
-  const walk = (node, depth) => {
-    if (node.path) out.push({ ...node, depth })
-    if (node.children) node.children.forEach((child) => walk(child, node.path ? depth + 1 : depth))
-  }
-  nodes.forEach((node) => walk(node, 0))
-  return out
-}
-
-/** 悬停浮层列:以「直接含面板(叶子)的分组」为列,递归穿过纯分组层——
- *  既不产生空列,也不会把不同分组的叶子混进同一列(如 数据记录表 / 实验室使用记录表 各成一列)。 */
-function leafGroupColumns(node) {
-  const out = []
-  const walk = (parent) => {
-    const children = parent.children || []
-    const leaves = children.filter((c) => !c.children || !c.children.length)
-    const groups = children.filter((c) => c.children && c.children.length)
-    if (leaves.length) out.push({ title: parent.title, items: flattenCardItems(leaves) })
-    groups.forEach(walk)
-  }
-  walk(node)
-  return out
-}
+const cardColumns = computed(() => cardColumnsFor(cardModule.value))
 watch(
   () => route.path,
   (p) => {
