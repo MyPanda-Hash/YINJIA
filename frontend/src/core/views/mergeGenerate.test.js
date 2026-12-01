@@ -122,7 +122,7 @@ test('②-金蝶式明细:一张单据拆成多行物料,单据级列合并单�
     '状态列(第 13 列)不许纵向合并,必须一行一格')
   assert.match(pickDialog, /row\.__line && row\.__line\.已完成/, '「已完成」按**本行**判(金蝶未入库 0)')
   assert.match(pickDialog, /v-else-if="isLineAdded\(row\)"/, '「已添加」也按行判(这一行在不在合单页面)')
-  for (const col of ['行号', '物料编码', '物料名称', '规格型号', '单位', '数量', '剩余数量']) {
+  for (const col of ['行号', '物料编码', '物料名称', '规格型号', '单位', '数量', '金蝶未入库']) {
     assert.match(pickDialog, new RegExp(`tt\\('${col}'\\)`), `明细列要逐行显示「${col}」`)
   }
   assert.match(pickDialog, /function lineKeyOf\(row, item\)/, '明细行键要能和合单页面的 lineKey 对上')
@@ -171,6 +171,26 @@ test('⑦ 选单窗能翻页:页数按服务端**过滤前**的候选总张数�
   assert.ok(!/pickedNos\.value = \[\]/.test(pickDialog), '勾选不能再整批清空(翻页/重查都不清)')
   assert.match(pickDialog, /if \(!props\.supplier && !map\.size && chosenSupplier\.value\)/,
     '供应商锁只在"一张都不剩"时解除,不能一翻页就消失')
+})
+
+test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {
+  // 客户原话:「剩余数量改为显示金蝶未入库数量」。为什么必须改:
+  //   客户看的是"金蝶还欠多少货";「剩余」= MES 生单口径(数量−已生单),别人在金蝶里手工收过货时它看不出来,
+  //   照它生单就会超收 —— 2026-11-23 转ERP 被金蝶以「部分数据已经构建了关联关系」拒过。
+  assert.ok(!/tt\('剩余数量'\)/.test(pickDialog), '这一列不再叫「剩余数量」(否则等于把两个口径混在一个表头下)')
+  assert.match(pickDialog, /tt\('金蝶未入库'\)/, '数量列标「金蝶未入库」')
+  assert.match(pickDialog, /kingdeeUnrecvOf/, '取值走 2026-11-27 那套纯函数(与生单/分批两个对话框同源)')
+  assert.match(pickDialog, /kingdeeShort/, '「剩余 > 金蝶未入库」仍要标黄提示超收风险')
+  assert.match(pickDialog, /return un === null \? lineNum\(row, '剩余数量'\) : fmtQty\(un\)/,
+    '金蝶没回传的行退回显示本系统剩余(旧单没有行执行量,显示 0/- 会被当成"金蝶不欠货")')
+  assert.match(pickDialog, /function kdFallback\(row\) \{ return kdQty\(row\) === null \}/,
+    '退回值要和金蝶值在视觉上分得开(灰斜体标记)')
+  assert.match(pickDialog, /mpd-kd-fallback/, '退回显示的样式类')
+  assert.match(pickDialog, /'本系统剩余'/, '悬浮提示里要并排列出本系统剩余,两个口径不一样时看得见差在哪')
+  assert.match(pickDialog, /tt\('该行没有金蝶未入库量，显示的是本系统剩余'\)/,
+    '没有金蝶值时的提示要说清这一格显示的是什么')
+  // 数据源已带这个键(服务端 sources 把查询行的标签原样带回),别再让后端算一遍
+  assert.match(voucherFlow, /item\.put\("已完成", done\)/, '服务端仍按金蝶未入库判已完成')
 })
 
 test('③ 后端:合单也校验同一供应商,且**先**校验供应商再校验数量', () => {
@@ -263,7 +283,10 @@ test('多语言:合单 + 选单相关文案都有英文译文', () => {
     '选单加入合单：已加入的明细只补还没进来的行，不会重复',
     // 2026-11-28 金蝶式明细行 + 第三种状态
     '部分已添加', '全选本页可加入的单据', '把这张单据的全部明细加入合单',
-    '灰显的明细行已经在合单页面里', '已送完，仍可超送', '可送行数']) {
+    '灰显的明细行已经在合单页面里', '已送完，仍可超送', '可送行数',
+    // 2026-12-02 数量列改显示金蝶未入库
+    '金蝶未入库', '该行没有金蝶未入库量，显示的是本系统剩余', '本系统剩余',
+    '金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余']) {
     const rx = new RegExp(`'${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}':\\s*'([^']*)'`)
     const m = en.match(rx)
     assert.ok(m, `en.js 缺词条:${k}`)

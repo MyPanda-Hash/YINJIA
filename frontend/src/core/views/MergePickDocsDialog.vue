@@ -10,7 +10,8 @@
        「客户反馈物料罗列在一起,不好看是总共有哪些物料,改成和金蝶一样,一个单据,多个物料分行罗列出来。」+ 截图红框
        ⇒ 原来一张单一行、物料挤在一格里拼成「M2-D胶粉、M3-D胶粉」(还只显示前两个),看不出这张单到底有哪些物料。
          现在改成金蝶选单的样子:**一张单占一组行,组内一行一个物料**(单据编号/日期/供应商/行数/状态 用
-         合并单元格纵向覆盖这一组的每一行),每行各自带 行号 / 物料编码 / 物料名称 / 规格型号 / 单位 / 数量 / 剩余数量。
+         合并单元格纵向覆盖这一组的每一行),每行各自带 行号 / 物料编码 / 物料名称 / 规格型号 / 单位 / 数量 /
+         金蝶未入库(2026-12-02 起,原「剩余数量」列改成显示金蝶未入库数量,见下)。
          ⇒ 勾选仍是**按单据**(勾一格 = 这张单的全部明细;逐行勾选不是这套流程的语义:
             合单页面才是按行挑的,那里有行级勾选与数量)。
 
@@ -32,6 +33,14 @@
        ⇒ 状态是**按行**算的(已完成 / 已添加 / 可加入),这一列**不参与 spanMethod 纵向合并**;
        原来它跟单据编号/日期/供应商一起被合并成一格 ⇒ 组内第一行的结论盖住整张单,
        同一张单里"有的行金蝶已收满、有的行还能送"就完全看不出来了(客户截图里正是这个现象)。
+
+     【数量列改成金蝶未入库(2026-12-02 客户口径,同日第二条)】
+       「剩余数量改为显示金蝶未入库数量」
+       ⇒ 客户看的是"金蝶还欠多少货";「剩余」是 MES 生单口径(数量−已生单),别人在金蝶里手工收过货时
+         它看不出来,照它生单就会超收(2026-11-23 转ERP 被金蝶以「已经构建了关联关系」拒过)。
+         值取 `金蝶未入库数量`(bl_pu_order.行未执行数量 → VoucherFlowService.sources 原样带回);
+         旧单没回传过执行量时**退回显示本系统剩余**(灰斜体 + 悬浮提示说明),绝不显示成 0/-。
+         「剩余」没丢:还在悬浮提示里,合单页面也仍按它预填本次数量。
 
      【两轮用户补充】
        · 2026-11-24 一轮:「勾选后一个后只出现同一供应商」⇒ 第一次勾选即锁供应商并**重查**(服务端收窄),
@@ -144,11 +153,22 @@
         <el-table-column :label="tt('数量')" width="62" align="right">
           <template #default="{ row }">{{ lineNum(row, '数量') }}</template>
         </el-table-column>
-        <!-- 剩余 = 这行还能送多少(生单页面预填的就是它);剩余 0 但还有超送额度 → 标黄说明 -->
-        <el-table-column :label="tt('剩余数量')" width="66" align="right">
+        <!-- 【2026-12-02 客户口径】「剩余数量改为显示金蝶未入库数量」
+             —— 现场看的是「金蝶还欠多少货」(金蝶采购订单行的未执行量),不是 MES 自己的「还能送多少」:
+               别人直接在金蝶里收过货时「剩余」看不出来(2026-11-23 已因此转ERP超收被拒),
+               照「剩余」生单就会超收。
+             · 值 = `金蝶未入库数量`(bl_pu_order.行未执行数量,服务端 sources 原样带回);
+             · 旧单/没有金蝶回传的行(该键缺席)⇒ 退回显示**本系统剩余**,并灰斜体标出来,别让 0 冒充;
+             · 「剩余」没有丢:仍在这个格的悬浮提示里,合单页面也还按它预填数量。
+             标黄两种情形(提示文案各自说清):① 剩余 > 金蝶未入库(照剩余生单会超收);
+             ② 本系统已送完但还有超送额度(这行照样能收,别以为没得送)。 -->
+        <el-table-column width="78" align="right">
+          <template #header>
+            <span :title="tt('金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余')">{{ tt('金蝶未入库') }}</span>
+          </template>
           <template #default="{ row }">
-            <span :class="{ 'mpd-over': overOnly(row) }" :title="overOnly(row) ? tt('已送完，仍可超送') : ''">
-              {{ lineNum(row, '剩余数量') }}
+            <span :class="{ 'mpd-over': kdWarn(row), 'mpd-kd-fallback': kdFallback(row) }" :title="kdTip(row)">
+              {{ kdText(row) }}
             </span>
           </template>
         </el-table-column>
@@ -207,6 +227,9 @@ import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
+// 金蝶行级执行量的取数与判定**不在这里重写**:生单/分批两个对话框已有一套带单测的纯函数
+// (2026-11-27 客户口径那批),选单窗直接复用,免得三处各算一遍迟早漂。
+import { kingdeeShort, kingdeeUnrecvOf } from '@core/selection/pushGenerateLines'
 
 const engine = usePanelRuntime()
 
@@ -376,6 +399,45 @@ function overOnly(row) {
   const it = row?.__line
   if (!it) return false
   return Number(it['剩余数量'] || 0) <= 0.000001 && Number(it['可送上限'] || 0) > 0.000001
+}
+
+/* ── 数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)──────────
+   三件事必须同时成立,否则现场会看错数:
+     ① 有金蝶值 ⇒ **显示金蝶值**(客户"主要看这个,不然和金蝶不同步");
+     ② 没有金蝶值(旧单没回传过执行量 / 非采购订单来源)⇒ 退回**本系统剩余**并灰显,
+        不能显示成 0 或「-」—— 那会被当成"金蝶不欠货",反而误导生单;
+     ③ 「剩余」仍在悬浮提示里:合单页面按它预填本次数量,两数不同时必须让人一眼看出差在哪。 */
+
+/** 该行的金蝶未入库量(取不到 = null) */
+function kdQty(row) { return kingdeeUnrecvOf(row?.__line) }
+/** 是否退回了本系统剩余(灰显标记) */
+function kdFallback(row) { return kdQty(row) === null }
+/** 数量文本(去尾零,最多 3 位 —— 与 lineNum 同口径) */
+function fmtQty(v) {
+  const n = Number(v)
+  return Number.isFinite(n) ? String(Math.round(n * 1000) / 1000) : String(v ?? '')
+}
+/** 本列显示值:金蝶优先,取不到退回本系统剩余 */
+function kdText(row) {
+  const un = kdQty(row)
+  return un === null ? lineNum(row, '剩余数量') : fmtQty(un)
+}
+/** 剩余 > 金蝶未入库 ⇒ 照剩余生单一定超收(2026-11-23 被金蝶以「已经构建了关联关系」拒过) */
+function kdShort(row) { return kingdeeShort(row?.__line) }
+/** 金蝶侧已收满(服务端打标):这种行剩余/上限都被归 0,再说"会超收"只是噪音(未入库可能是负数=收超) */
+function kdDone(row) { return Boolean(row?.__line && row.__line.已完成) }
+/** 标黄:超收风险 或 「本系统已送完、还能超送」;已完成的行走灰色状态,不再标黄 */
+function kdWarn(row) { return (!kdDone(row) && kdShort(row)) || overOnly(row) }
+/** 悬浮提示:把「金蝶未入库 / 本系统剩余 / 该怎么理解」一次说清 */
+function kdTip(row) {
+  const un = kdQty(row)
+  const left = Number(row?.__line?.['剩余数量'] || 0)
+  const parts = un === null
+    ? [`${tt('该行没有金蝶未入库量，显示的是本系统剩余')} ${fmtQty(left)}`]
+    : [`${tt('金蝶未入库')} ${fmtQty(un)}`, `${tt('本系统剩余')} ${fmtQty(left)}`]
+  if (!kdDone(row) && un !== null && kdShort(row)) parts.push(tt('照「剩余」生单会超过金蝶未入库量（多出来的会超收）'))
+  else if (overOnly(row)) parts.push(tt('已送完，仍可超送'))
+  return parts.join('；')
 }
 
 /** 这一行是不是已经在合单页面上了(有行键就按行判,没有就退回按单据判) */
@@ -598,8 +660,11 @@ function confirm() {
 .mpd-pager { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #46586e; }
 .mpd-sum { margin-right: auto; }
 .mpd-picked { float: left; line-height: 32px; font-size: 12.5px; color: #46586e; }
-/* 剩余 0 但还能超送:标黄,别让人以为是"这行没得送了" */
+/* 剩余 > 金蝶未入库(照剩余生单会超收)/ 已送完但还能超送:标黄,悬浮提示说清是哪一种 */
 .mpd-over { color: #b88230; font-weight: 600; }
+/* 没有金蝶回传 ⇒ 退回显示本系统剩余:灰斜体 + 点线下划线,一眼看出"这格不是金蝶数" */
+.mpd-kd-fallback { color: #9aa4b0; font-style: italic; }
+.mpd-kd-fallback::after { content: '*'; }
 .mpd-dialog :deep(.el-table__body-wrapper tbody tr) { cursor: pointer; }
 /* 已在合单页面里的明细行淡显(提示:加入时只会补没进来的行) */
 .mpd-dialog :deep(.el-table__body .mpd-added-line > td) { color: #9aa4b0; background: #fafbfc; }

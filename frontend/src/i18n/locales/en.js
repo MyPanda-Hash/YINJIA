@@ -5903,6 +5903,10 @@ export default {
     '金蝶未入库': 'Kingdee unreceived',
     '照「剩余」生单会超过金蝶未入库量（多出来的会超收）': 'Generating by "Remaining" exceeds the unreceived quantity in Kingdee (the excess becomes over-receipt)',
     '「金蝶未入库」= 金蝶还欠的货（含别人在金蝶手工收的）；「剩余」= 本系统还能送多少 —— 两者不一样时以金蝶为准': '"Kingdee unreceived" = what Kingdee still expects (including receipts entered directly in Kingdee); "Remaining" = what this system can still send. When they differ, trust Kingdee',
+    // 选单弹窗·数量列改显示金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)
+    '金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余': 'Kingdee unreceived = what the Kingdee purchase-order line still owes; lines without a Kingdee value fall back to this system\'s remaining quantity',
+    '该行没有金蝶未入库量，显示的是本系统剩余': 'No Kingdee unreceived quantity for this line; showing this system\'s remaining instead',
+    '本系统剩余': 'Remaining in MES',
     '未打印': 'Not printed',
     '继承来源单': 'Inherited from source',
     '批次号随来源单继承，不能在这里改': 'Batch No. is inherited from the source document and cannot be changed here',
