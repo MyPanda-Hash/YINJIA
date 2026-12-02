@@ -38,10 +38,22 @@ test('dtColSum / dtFillK 与 colgroup 同口径（不乘 span）', () => {
 
 test('配置侧仍守「可见列 w 之和 = 纸宽」的旧口径（本修复不靠改配置）', () => {
   // 该断言由 wideSheetNarrow.test 负责；这里只确认配方表三个 span 列的 w 没被改成"每单元宽"
+  // （即 w 仍是**该列总宽**：物料编号 181 不会变成 181×4=724）。
+  //
+  // 2026-12-02 更新数值（G8「%和g/支不要换行」实测修正）：
+  //   编辑态数值格是 autosize textarea，内容宽 = 列宽 − 17（比只读 span 多扣 1px 边框 + 两侧内边距），
+  //   87px 时 `100.00%` 仍被断成两行 ⇒ 三个数值列要 100/78/95。差额只能从这四列匀出，
+  //   故 物料种类 127→118、物料编号 181→172、物料名称 164→145，序号 81→72。
+  //   **语义没变**：各列仍是「span N + w = 该列总宽」，可见列合计仍 780（wideSheetNarrow 钉着）；
+  //   如果 w 被误改成每单元宽，合计会远超 780，那两条断言会先红。
   const cfg = readFileSync(new URL('./recordSheetConfigs.js', import.meta.url), 'utf8')
   const i = cfg.indexOf("bar: '配方表'")
   const seg = cfg.slice(i, i + 3000)
-  assert.match(seg, /key: '物料种类'[^}]*span: 2, w: 127/, '物料种类 应为 span2 + 总宽127')
-  assert.match(seg, /key: '物料编号'[^}]*span: 4, w: 181/, '物料编号 应为 span4 + 总宽181')
-  assert.match(seg, /key: '物料名称'[^}]*span: 3, w: 164/, '物料名称 应为 span3 + 总宽164')
+  assert.match(seg, /key: '物料种类'[^}]*span: 2, w: 118/, '物料种类 应为 span2 + 总宽118')
+  assert.match(seg, /key: '物料编号'[^}]*span: 4, w: 172/, '物料编号 应为 span4 + 总宽172')
+  assert.match(seg, /key: '物料名称'[^}]*span: 3, w: 145/, '物料名称 应为 span3 + 总宽145')
+  // 数值列必须拿到真能放下的宽度（textarea 内容宽 = w − 17）
+  assert.match(seg, /key: '实际添加比例'[^}]*w: 100[^}]*nowrap: true/, '实际添加比例 应为 w100 + nowrap')
+  assert.match(seg, /key: '单支物料含量'[^}]*w: 78[^}]*nowrap: true/, '单支物料含量 应为 w78 + nowrap')
+  assert.match(seg, /key: '设计添加量'[^}]*w: 95[^}]*nowrap: true/, '设计添加量 应为 w95 + nowrap')
 })

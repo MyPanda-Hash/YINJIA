@@ -474,7 +474,24 @@ const RD_MOLD_FORMULA = {
       { page: 1, label: '使用范围', key: '使用范围', type: 'select' },
       { page: 1, label: '版本号', key: '版本号', type: 'text' },
     ],
-    grid: [76, 45, 82, 64, 39, 39, 39, 110, 48, 48, 91, 58, 41],
+    // ── 列宽重分配（2026-12-02 G8，用户口径「炭棒配方管控清单的打印需要调整」）──
+    // 红字「太大了」追问确认后：「因为生产车间的太宽了，导致前面的字段的内容分到的空间太少，
+    //   出现炭棒编号折叠换行，规格参数被遮盖」⇒ 从 生产车间(span3) 匀出 94px 给 产品编号 / 炭棒规格。
+    // 依据（格内可用宽 = 列宽 − 2×边框 − 2×8px 内边距 = 列宽 − 18；正文 14px / 表头 12.5px 实测）：
+    //   · 产品编号 span2 = 156(88+68) ⇒ 内容 138px：`YJ-YKRS-001`≈87~93px、15 字符
+    //     `YJ-YKRS-001-01`≈108~116px ⇒ 单行（原来 121px/内容 103px，编号一长就折行）；
+    //   · 产品名称 span2 = 132(66+66)：这条格是多行域，本来就该换行，与参照页同量级；
+    //   · 炭棒规格 3×60 ⇒ 每格内容 42px：三格是裸数字(外径/内径/出货长度)，`180.5`≈36~39px ⇒ 单行
+    //     （原来 3×39/内容 21px，连 `45` 都放不下 —— 就是「规格参数被遮盖」）；
+    //   · 产品管控类型 span1 = 104 ⇒ 内容 86px：标签「产品管控类型」14px ≈78px ⇒ 单行；
+    //   · 外观要求 span2 = 112 ⇒ 内容 94px：4 字下拉值 56px + 箭头 ≈20px ⇒ 单行；
+    //   · 生产车间 span3 = 96(3×32) ⇒ 内容 78px：4 字车间名 56px + 箭头 20px = 76px ⇒ 单行
+    //     （原来 190px，正是本次要收窄的元凶；96 与已验收的参照页 93px 同量级）；
+    //   · 合计仍 = 780（纸宽一分不动，报告头/配方表/配料要求右缘对齐靠它，见 wideSheetNarrow.test）；
+    //     报告头三段跨度仍 7/2/4 = 13 列（468/160/152）。
+    // ⚠ 页 1 真正生效的是下面 RD_MOLD_PROC.pages[1].grid（effGrid = 页 > 变体 > 面板），
+    //   改这里必须同步改那一行 —— carbonFormulaLayout.test.js ① 钉着两处逐列一致。
+    grid: [88, 68, 66, 66, 60, 60, 60, 104, 56, 56, 32, 32, 32],
     // 横向对齐:报告头三段跨度合计 = 网格列数(13),右缘与 产品基本信息/配方表/配料要求 平齐
     head: { title: 7, infoLabel: 2, infoValue: 4 },
     sections: [
@@ -518,26 +535,38 @@ const RD_MOLD_FORMULA = {
       //    于是数字被压成竖排（5/7/0/% 四行）。靠 span 调不动（grid 是固定 13 列），
       //    改由 dataTable 的 cols 显式给 w（覆盖 span 兜底宽度），并让「物料名称」让出 17px 平账。
       { page: 1, bar: '配方表', autoSeqBar: true, totalCols: true, designTotal: '设计添加量', recipeCalc: true, blankRows: 10, rowH: 43, filterKey: '表区', filterVal: '配方表', cols: [
-          { key: '序号', label: 'No.', w: 81 },
+          { key: '序号', label: 'No.', w: 72 },
           // 物料种类:普通文本格(2026-10-16 用户口径)。原来这里是 type:'select' 的下拉 —— 页 2 这格
           // 没有"筛选候选"的职责(候选筛选在配方计算弹窗里),而"防写出引擎认不出的词"改由手填物料编号
           // 带出档案类别来承担(见 invCarry.pickInvKind;引擎认不出的类别一律不补)。
           // ⚠ 本表一旦有列带 w，wideSheetNarrow.test 就要求**所有可见列 w 之和 = 780**
           //   （colgroup 不能比章节宽/窄）。故这里逐列给足，替掉原来的 span 兜底。
-          { key: '物料种类', label: '物料种类', span: 2, w: 127 },
+          { key: '物料种类', label: '物料种类', span: 2, w: 118 },
           // 物料编号:商品档案**远程模糊筛选下拉**(2026-10-16 用户口径:「输入 Y 或者 003 时
           // 模糊搜索到含这些数字字母的」,例 YJ-LL-003)。type='inv-code' 由 RecordSheetPanels 渲染成
           // el-select(remote + filterable + allow-create):打字才联网、候选封顶 50、档案里没有的编码照旧能手打;
           // 选中后仍走 onDetailTextCommit 把 物料名称/物料种类 一并带出。口径见 core/panel/invCarry.js。
-          { key: '物料编号', label: '物料编号', span: 4, w: 181, type: 'inv-code' },
-          { key: '物料名称', label: '物料名称', span: 3, w: 164 },
+          { key: '物料编号', label: '物料编号', span: 4, w: 172, type: 'inv-code' },
+          { key: '物料名称', label: '物料名称', span: 3, w: 145 },
           // 2026-11-17：三列都显式给宽（原来只靠 span 分 grid 余量，设计添加量只剩 41px）
-          //   58px 可容 `100.00%`（最长）；单支含量给 66px 容 `77.04`；比例给 91px 不变。
-          { key: '实际添加比例', label: '实际添加\n比例%', w: 91 },
-          { key: '单支物料含量', label: '单支\n物料含量g', w: 66 },
+          // 2026-12-02（G8 红字②「%和g/支不要换行」）再调一版：这两列的值格必须单行 ⇒ nowrap:true
+          //   （RecordSheetPanels 渲染成 .rsp-nowrap：只读/打印都钉 white-space:nowrap，
+          //    打印规则里再反向盖掉 `.rsp-sheet .rs-td { white-space: normal !important }`）；
+          //   宽度：实际添加比例 91→87（内容 69px，`100.00%`≈58~60px）、
+          //         单支物料含量 66→70（内容 52px，`145.55`≈44~48px；且表头第二行
+          //         「物料含量g」12.5px≈60px + 8px 内边距 = 68px，66px 时那个 g 会单独掉行）；
+          //   一增一减共 4px，配方表可见列合计仍 780。
+          // 2026-12-02 复测修正：编辑态是 autosize textarea，内容宽 = 列宽 − 2×8px 内边距 − 2×边框
+          //   ≈ 列宽 − 17（不是 span 的 −18）。87px 时内容只有 65px、再扣 padding 只剩 49px，
+          //   `100.00%`(≈58px) 与 `145.55`(≈48px) 照样折行 ⇒ 三列一起给足：
+          //   比例 87→100、单支 70→78、设计添加量 70→95；差额从 序号/物料种类/物料编号/物料名称 匀出
+          //   (81→72 / 127→118 / 181→172 / 164→145)，可见列合计仍 780。
+          //   设计添加量给 95：textarea 内容宽 = 95−17−16 = 62px ≥ `100.00%`(≈58px)。
+          { key: '实际添加比例', label: '实际添加\n比例%', w: 100, nowrap: true },
+          { key: '单支物料含量', label: '单支\n物料含量g', w: 78, nowrap: true },
           // 70px：容得下最长值 `100.00%`（7 字符 ≈49px）+ 内边距 + 居中余量。
           // 2026-11-17 Excel #8 截图里这一列只有 41px ⇒ `5.70%` 被压成 5/7./0/0/% 五竖行。
-          { key: '设计添加量', label: '设计添加\n量', w: 70 },
+          { key: '设计添加量', label: '设计添加\n量', w: 95, nowrap: true },
         ]},
     ],
     tailSections: [
@@ -1284,7 +1313,9 @@ export const recordSheetConfigs = {
       { title: '成型工艺清单', grid: [98, 68, 68, 64, 52, 58, 58, 75, 52, 94, 93], showHead: true },
       // 原页 3 的 13 列网格;报告头三段跨度合计 = 13,右缘与 产品基本信息/配方表/配料要求 平齐
       // 页级 docNoStatic 覆盖顶层：这一页是「烧结配方管控清单」= YJ-QR-154（顶层给的是工艺管控清单 146）
-      { title: '成型配方', grid: [76, 45, 82, 64, 39, 39, 39, 110, 48, 48, 91, 58, 41], head: { title: 7, infoLabel: 2, infoValue: 4 }, showHead: true, staticTitle: '炭棒配方管控清单', docNoStatic: 'YJ-QR-154' },
+      // 2026-12-02（G8）列宽重分配：与 RD_MOLD_FORMULA.grid 逐列同一份（effGrid 取页级 ⇒ **这行才是生效值**）；
+      //   分配依据与实测像素理由见上面 RD_MOLD_FORMULA.grid 上方那段注释。
+      { title: '成型配方', grid: [88, 68, 66, 66, 60, 60, 60, 104, 56, 56, 32, 32, 32], head: { title: 7, infoLabel: 2, infoValue: 4 }, showHead: true, staticTitle: '炭棒配方管控清单', docNoStatic: 'YJ-QR-154' },
       // 修订记录页不出报告头(设计只有一行居中大标题 + 一行表头,由 dt.pageTitle 出标题)
       { title: '修订记录', headMode: 'report', showHead: false, grid: [98, 68, 68, 64, 52, 58, 58, 75, 52, 94, 93] },
     ],

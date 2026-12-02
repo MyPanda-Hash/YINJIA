@@ -943,11 +943,12 @@
                   :autosize="{ minRows: 1, maxRows: c.rows || 12 }"
                   size="small"
                   class="rs-t-in rs-wrap-in"
+                  :class="{ 'rsp-nowrap-area': c.nowrap }"
                   :style="designInputStyle(dt)"
                   @input="emit('dirty')"
                   @change="onDetailTextCommit(row, c.key)"
                 />
-                <span v-else class="rs-txt rsp-cell" :title="isLockedCell(dt, row, c) ? tt('非本部门栏目（只读）') : ''">{{ readCellText(c, row[c.key]) || ' / ' }}</span>
+                <span v-else class="rs-txt rsp-cell" :class="{ 'rsp-nowrap': c.nowrap }" :title="isLockedCell(dt, row, c) ? tt('非本部门栏目（只读）') : ''">{{ readCellText(c, row[c.key]) || ' / ' }}</span>
               </td>
               <td v-if="editable && !dt.fixedRows" class="rs-td-op"><span class="rs-op-add" :title="tt('在本行下方插入一行')" @click="addRow(dt, row)">＋</span><span class="rs-op-del" @click="removeRow(row)">×</span></td>
             </tr>
@@ -7283,7 +7284,28 @@ body.approval-printing .rs-mold-pick { display: none !important; }
    —— 2026-11-11 用户口径。两条打印路径各有一条规则,@media print 这条管的是
    「浏览器 Ctrl+P / 侧栏打印按钮(打印时会挂 body.approval-printing,由下面的规则集兜底)」;
    截图导出那条路(modern-screenshot)不认 CSS,由 PanelxList.snapSheetPage 里摘节点。 */
-@media print { .no-print, .rs-lib-btn, .rsp-lib-pick { display: none !important; } }
+/* 数值列单行(2026-12-02 G8 红字②「%和g/支不要换行」):配置里写 nowrap:true 的列
+   (炭棒配方表 实际添加比例 / 单支物料含量)走这个类 —— .rs-txt 的 word-break:break-all 与
+   .rsp-cell 的 overflow-wrap:anywhere 会把 100.00% 拆成 100.0 / 0% 两行,数值列必须反向钉死单行
+   (打印态另见下方 @media print 与 body.approval-printing 两条覆盖规则)。 */
+.rsp-nowrap {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+/* 数值列的**编辑态**同样不许折行(2026-12-02 G8 红字②实测补丁):
+   明细文本格是 autosize textarea,默认 white-space:pre-wrap 会把 `100.00%` 断成
+   `100.00` / `%` 两行(实测 textarea 内容宽只有 48~49px)。white-space:pre 钉死单行,
+   再配合 recordSheetConfigs 里给足列宽(比例 100 / 单支 78 / 设计添加量 82)。
+   ⚠ 类名挂在 el-input 根节点(.el-textarea)上,内层 textarea 才是实际排字元素。 */
+.rsp-sheet .rs-td .rsp-nowrap-area .el-textarea__inner {
+  white-space: pre;
+  overflow-x: hidden;
+}
+/* 2026-12-02 (G8 红字③「打印不要显示」):表底「＋ 新增数据记录行」是**录入控件**,纸上不许出现。
+   侧栏「打印」按钮那条路径(body.approval-printing)一直藏着它,漏的是 Ctrl+P / 系统打印对话框
+   走的 @media print —— 用户打印时多出来的那一行就是这里漏的。 */
+@media print { .no-print, .rs-lib-btn, .rsp-lib-pick, .rs-add { display: none !important; } }
 
 /* ═══ 打印/导出：控件退化成**纯文本**（2026-11-18 用户报障）═══
    现象：打印预览里表格出现 select 的选择框痕迹（灰边框 + 下拉箭头），
@@ -7335,6 +7357,34 @@ body.approval-printing .rs-mold-pick { display: none !important; }
     overflow: visible !important;
     text-overflow: clip !important;
   }
+  /* 数值列(配置 nowrap:true)反向钉回单行:上面那条 white-space:normal 是给长文本折行用的,
+     放到 100.00% / 145.55 上会把数字拆成两行(2026-12-02 G8 红字②)。
+     同特异性(0,2,0)靠**位置**取胜 —— 必须待在上面那条 .rs-td 规则之后。 */
+  .rsp-sheet .rsp-nowrap {
+    white-space: nowrap !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+  }
+  /* 编辑态的数值格(el-input textarea):上面那条 .el-textarea__inner 把 white-space 改成了
+     normal !important,会把 100.00% 又断成两行 ⇒ 这里以 !important 反向钉回单行。
+     同特异性靠位置取胜:必须待在那条 .el-textarea__inner 规则之后。 */
+  .rsp-sheet .rsp-nowrap-area .el-textarea__inner {
+    white-space: pre !important;
+    overflow-wrap: normal !important;
+    word-break: normal !important;
+  }
+}
+/* 数值列单行:与 @media print 那条同口径 —— 侧栏打印是独立规则集,不继承上面的 @media print */
+body.approval-printing .rsp-sheet .rsp-nowrap {
+  white-space: nowrap !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+}
+/* 编辑态数值格:侧栏打印是独立规则集,同样要钉回单行(见 @media print 里那条的注释) */
+body.approval-printing .rsp-sheet .rsp-nowrap-area .el-textarea__inner {
+  white-space: pre !important;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
 }
 /* 同一条规则给「侧栏打印」路径（body.approval-printing 是独立规则集，不会继承上面的 @media print） */
 body.approval-printing .rs-t .el-select__wrapper,
