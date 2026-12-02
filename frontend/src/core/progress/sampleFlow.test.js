@@ -195,8 +195,97 @@ test('页面接线：顶部面板切换、切换重拉、行点击按当前面�
   assert.match(page, /@change="[^"]*"/, '切换要触发动作（重拉 + 刷 KPI）')
   assert.match(page, /request\.get\('\/px\/sampleFlow',\s*\{\s*params:\s*\{\s*panel:/, '请求要带当前面板')
   assert.match(page, /sampleDocRoute\(panel\.value, no\)/, '跳转按当前面板 + 单号构造路由')
-  assert.match(page, /@row-click="openDoc"/, '整行点击要接到 openDoc')
+  assert.ok(!/@row-click/.test(page), '2026-12-02 起取消整行点击：只有单号可跳转')
   assert.match(page, /@click\.stop="openDoc\(row\)"/, '单号 el-link 要 stop 后单独接到 openDoc')
   assert.match(page, /sampleKpisOf\(rows\.value,\s*panel\.value\)/, 'KPI 按当前面板统计')
   assert.match(page, /SAMPLE_FLOW_FIELDS/, '字段查询复用')
 })
+
+/* ═══ 2026-12-02 G10 三项改造 ═══
+   用户原话：「样品进度追踪的开发样品单和非开发样品单的进度描述加上双击编辑功能，
+   把客户名称字段去掉，加上行点击跳转」；截图红字补充：「点击单号进行跳转到具体样品单即可，
+   不要客户名称和其他地方点击也跳转」；并确认「客户名称只去掉表格列，检索仍可按客户名查」。 */
+
+/** 取页面上某个表格列的模板片段（从它自己的 <el-table-column 到下一列或表格结束） */
+function columnSeg(label) {
+  const at = page.indexOf(':label="tt(\'' + label + '\')"')
+  assert.ok(at > 0, '页面上找不到「' + label + '」列')
+  const start = page.lastIndexOf('<el-table-column', at)
+  const rest = page.slice(at)
+  const cut = [rest.indexOf('<el-table-column'), rest.indexOf('</el-table>')].filter((i) => i >= 0)
+  assert.ok(cut.length > 0, '「' + label + '」列后面既没有其它列也没有表格结尾')
+  return page.slice(start, at + Math.min(...cut))
+}
+
+test('G10①：去掉整行点击，只有单号 el-link 能跳转（不许客户名称等其它地方可点）', () => {
+  assert.ok(!/@row-click/.test(page), 'el-table 上不得再有 @row-click（整行可点会误触跳转）')
+  assert.ok(!/row-class-name\s*=\s*["']sf-row-click["']/.test(page), '整行可点的手型样式 row-class-name 要一并删掉')
+  assert.ok(!/\.sf-row-click\s*\{/.test(page), '.sf-row-click 规则已无引用，要删干净')
+  assert.match(page, /@click\.stop="openDoc\(row\)"/, '单号 el-link 仍要 @click.stop 单独跳转')
+})
+
+test('G10②：删除「客户名称」表格列，检索字段与提示仍保留（用户确认只去表格列）', () => {
+  assert.ok(!/<el-table-column[^>]*客户名称/.test(page), '表格里不得再渲染客户名称列')
+  assert.ok(!/prop="客户名称"/.test(page), '客户名称列的 prop 要删掉')
+  assert.ok(SAMPLE_FLOW_FIELDS.includes('客户名称'), '检索字段仍要含客户名称（只去掉表格列，检索不能丢）')
+  assert.deepEqual(
+    filterSampleRows([{ 单据编号: 'SPW-1', 客户名称: '傲美' }], { field: '客户名称', keyword: '傲美' }).map((r) => r.单据编号),
+    ['SPW-1'], '按客户名称检索仍要命中')
+})
+
+test('G10③：进度描述列双击就地编辑（Enter 保存 / Esc 取消 / 失焦保存）', () => {
+  const seg = columnSeg('进度描述')
+  assert.match(seg, /@dblclick\.stop="[^"]+"/, '进度描述列要绑双击事件（双击进入编辑）')
+  assert.match(seg, /<el-input[\s\S]*type="textarea"/, '编辑态用 el-input 文本域')
+  assert.match(seg, /v-if="[^"]*editing[^"]*"/, '按「正在编辑的行」切换显示态/编辑态')
+  assert.match(seg, /v-model="[^"]*edit[^"]*"/, '编辑态要绑草稿值')
+  assert.match(seg, /@keydown\.enter[^=]*="[^"]*save/i, 'Enter 要保存')
+  assert.match(seg, /@keydown\.esc[^=]*="[^"]*cancel/i, 'Esc 要取消')
+  assert.match(seg, /@blur="[^"]*save/i, '失焦保存（与"取消"二选一）')
+  assert.match(page, /失焦(保存|即保存|仍保存)/, '失焦取保存还是取消，注释里要写明')
+  assert.match(seg, /row\['进度描述'\]/, '非编辑态仍要显示该行进度描述')
+})
+
+test('G10③：保存走真实 /px/sampleProgress 契约（路径与 PxController 比对，写错即红）', () => {
+  // 真源 = PxController：路径从源码里读出来，不靠记忆/不靠猜
+  const at = pxCtl.indexOf('public ApiResult<Map<String, Object>> sampleProgress(')
+  assert.ok(at > 0, 'PxController 找不到 sampleProgress 端点')
+  const ann = pxCtl.lastIndexOf('@PostMapping("', at)
+  assert.ok(ann > 0, 'sampleProgress 缺 @PostMapping（POST /px/sampleProgress）')
+  const pathMatch = pxCtl.slice(ann).match(/^@PostMapping\("([^"]+)"\)/)
+  assert.ok(pathMatch, '解析不出 sampleProgress 的 @PostMapping 路径')
+  const realPath = pathMatch[1]
+  assert.ok(realPath.includes('sampleProgress'), '端点路径应指向 sampleProgress')
+  // body 字段名也要以后端读取为准：panelCode / docNo / text（外部单头级，rowId 可不传）
+  const seg = pxCtl.slice(at, at + 1200)
+  for (const k of ['panelCode', 'docNo', 'text']) {
+    assert.ok(seg.includes('body.get("' + k + '")'), '后端读 body.' + k + '，前端字段名必须对齐')
+  }
+  assert.match(seg, /requirePanelView\(panelCode\)/, '端点自带面板查看权校验')
+  // 前端：走 business/engine 的既有封装，不另写一份路径/字段
+  assert.match(page, /updateSampleProgress\(/, '页面要调 engine.updateSampleProgress')
+  assert.match(page, /panelCode:\s*panel\.value/, '按当前面板传 panelCode（EXT/ND 各一张表）')
+  assert.match(page, /docNo:/, '要传单据编号')
+  assert.match(page, /updateSampleProgress\(\{[^}]*\btext\b[^}]*\}\)/, 'payload 要带进度描述正文（text）')
+  const engineSrc = read('../../business/engine.js')
+  const expectCall = "request.post('/px" + realPath + "', { panelCode, docNo, rowId, text })"
+  assert.ok(engineSrc.includes(expectCall),
+    'engine.updateSampleProgress 必须打到 PxController 的真实路径 ' + realPath + '（写错/改路径即红）')
+})
+
+test('G10③：成功回填 + 失败回滚，且不吞后端错误信息', () => {
+  const at = page.indexOf('async function saveProgress')
+  assert.ok(at > 0, '缺 saveProgress 实现')
+  const body = page.slice(at, at + 2400)
+  // 先落库成功、再回填（失败分支不动行值 ⇒ 显示仍是原值 = 回滚）
+  const awaitAt = body.indexOf('await')
+  // 只认「赋值」行（`= (`），不认 `== null` 的读取比较
+  const assignAt = body.search(/\n\s*row\['进度描述'\] = /)
+  assert.ok(awaitAt > 0 && assignAt > awaitAt, '必须先 await 落库成功再回填行值（失败不动原值=回滚）')
+  assert.match(body, /ElMessage\.success\(/, '保存成功要 ElMessage.success')
+  assert.match(body, /errMsg\(e\)/, '失败要用 errMsg(e) 原样取后端错误信息（不能吞成成功）')
+  assert.match(body, /ElMessage\.error\(/, '失败要 ElMessage.error')
+  // 后端返回落库后的文本（trim + 500 字截断），界面要与库一致
+  assert.match(body, /进度描述'\] in res|进度描述'\]/, '要用服务端返回的「进度描述」回填')
+})
+

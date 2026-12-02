@@ -936,6 +936,16 @@ public class ButtonService {
      *
      * @return 更新后的进度描述
      */
+    /**
+     * 「外部单」样品单面板：开发样品单与非开发样品单<b>同构</b> —— 非开发单的头表
+     * {@code rd_sample_nondev_head} 是 2026-11-17 用 {@code SELECT TOP 0 * INTO} 从
+     * {@code rd_sample_ext_head} 整表复制出来的（见 migrate-sample-nondev-20261117.sql），
+     * 「进度描述」「申请」两列都在；{@code QueryService.sampleFlowRows} 也是同一套 SQL，
+     * 只把表名换成 rd_sample_nondev_head 直接读 {@code h.[进度描述]}。
+     * <p>⇒ 归属校验与 UPDATE 走同一个分支，不需要为 ND 再写一份。</p>
+     */
+    private static final Set<String> SAMPLE_EXT_LIKE_PANELS = Set.of("RD_SAMPLE_EXT", "RD_SAMPLE_ND");
+
     public String updateSampleProgress(String panelCode, String docNo, Object rowId, String text) {
         String actor = currentUserName();
         if (panelCode == null || docNo == null || docNo.isBlank())
@@ -967,7 +977,7 @@ public class ButtonService {
             return val;
         }
 
-        if ("RD_SAMPLE_EXT".equals(panelCode)) {
+        if (SAMPLE_EXT_LIKE_PANELS.contains(panelCode)) {
             List<Map<String, Object>> rows = jdbc.queryForList(
                     "SELECT asp_user1, 申请 FROM " + def.headTable()
                             + " WHERE " + def.groupCol() + " = ? AND ISNULL(asp_cancel,'N') <> 'Y'", docNo);
