@@ -148,7 +148,14 @@
         <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
           :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked">
           <el-table-column type="selection" width="38" :selectable="rowSelectable" />
-          <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
+          <!-- 批次号(2026-12-02 两段式):供应商先打的那一趟**没有号**,要等这次生单定 ——
+               空单元格会被当成"数据没出来",所以显式写「生单时定号」 -->
+          <el-table-column :label="tt('批次号')" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row['批次号']">{{ row['批次号'] }}</span>
+              <span v-else class="bsd-tip">{{ tt('生单时定号') }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="行号" :label="tt('行号')" width="44" />
           <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
           <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="100" show-overflow-tooltip />

@@ -698,18 +698,23 @@ public class PushGenerateHandler implements PanelActionHandler {
                 boolean isolated = isIsolatedKey(lineKey);
                 String resvBatch = isolated ? str(r.get("批次号")) : "";
                 if (isolated) {
-                    // 隔离行(已打印):数量就是印在标签上的量,不许超;批次号强制取材料码上的号
+                    // 隔离行(已打印):数量就是印在标签上的量,不许超。
+                    // 批次号(2026-12-02 口径「打印材料码不提供填写批次号」+「批次号由生单来决定就行」):
+                    //   供应商先打的那一趟**不带号** ⇒ 这里 resvBatch 可能是空串,那就**不锁定批次号**,
+                    //   走下面的"人工填/当天日期"分支由生单定号;带号的记录(老的打印记录/生单后补打)仍强制取它。
                     double capPending = numOf(r.get("剩余数量"));
                     if (capPending <= 0.000001) {
-                        throw new IllegalStateException("第 " + r.get("行号") + " 行批次号 " + resvBatch
-                                + " 的已打印量已经生过单了,不能重复生单(如需再送请先在采购订单重新打印材料码)");
+                        throw new IllegalStateException("第 " + r.get("行号") + " 行"
+                                + (resvBatch.isEmpty() ? "" : "批次号 " + resvBatch + " ")
+                                + "的已打印量已经生过单了,不能重复生单(如需再送请先在采购订单重新打印材料码)");
                     }
                     if (qty > capPending + 0.000001) {
-                        throw new IllegalStateException("第 " + r.get("行号") + " 行按打印批次号 " + resvBatch + " 送料量 "
-                                + round2(qty) + " 超出该批次号的未生单量 " + round2(capPending)
+                        throw new IllegalStateException("第 " + r.get("行号") + " 行"
+                                + (resvBatch.isEmpty() ? "按材料码" : "按打印批次号 " + resvBatch)
+                                + " 送料量 " + round2(qty) + " 超出该批次号的未生单量 " + round2(capPending)
                                 + "(已打印未生单的量才可按该号生单;超出部分请作为未打印量填写)");
                     }
-                    resvBatches.add(resvBatch);
+                    if (!resvBatch.isEmpty()) resvBatches.add(resvBatch);   // 空号不参与"一张单一个号"的比对
                 } else {
                     // 订单行:上限按**切掉打印量后**的数量算(超送额度也随之按扣后数量算)
                     double capFree = numOf(r.get("可送上限"));
