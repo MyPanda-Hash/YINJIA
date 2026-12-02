@@ -6611,7 +6611,10 @@ const purInMultiWhRows = ref([])
 const MATERIAL_LABEL_PANELS = ['PU_ORDER', 'SUPPLIER_PU_ORDER']
 /** 打印登记完成后提示一句:这批量已从订单数量隔离成独立一行,去生单对话框勾它即可 */
 function onMaterialLabelPrinted({ docNo, batchNo, count }) {
-  ElMessage.success(`${tt('已登记材料码')} ${docNo}（${tt('批次号')} ${batchNo}，${count} ${tt('张标签')}）——${tt('该批数量已从订单数量隔离出来，生单时在明细里直接勾选它')}`)
+  // 批次号(2026-12-02 两段式):供应商先打的那一趟**没有号**(由生单定)⇒ 不能再印出「批次号 ，」这种半截话。
+  // ⚠ 这是弹窗之外的**第二处**回执,别只改 MaterialLabelDialog 里那句(两处都会弹)。
+  const batchPart = batchNo ? `${tt('批次号')} ${batchNo}` : tt('批次号待生单确定')
+  ElMessage.success(`${tt('已登记材料码')} ${docNo}（${batchPart}，${count} ${tt('张标签')}）——${tt('该批数量已从订单数量隔离出来，生单时在明细里直接勾选它')}`)
 }
 /** 多仓库入库拆完:重载列表(明细行已按仓库拆开,必须重新取数才看得到) */
 async function onPurInMultiWhSaved() {
