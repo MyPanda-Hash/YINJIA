@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  shipNoteRows, shipNoteTotal, shipNoteHtml, SHIP_NOTE_HEAD, SHIP_NOTE_SIGNERS, PLACEHOLDER_BATCHES,
+  shipNoteRows, shipNoteTotal, shipNoteHtml, isGiftLine,
+  SHIP_NOTE_HEAD, SHIP_NOTE_SIGNERS, SHIP_NOTE_PAGE, PLACEHOLDER_BATCHES, GIFT_NOTE,
 } from './shipNote.js'
 
 /**
@@ -156,4 +157,77 @@ test('HTML:值里的 < > & 被转义(客户名带 & 不能撕坏版面)', () => 
   const html = shipNoteHtml({ 客户: 'A&B <x>', 客户编码: 'C-1' }, [line({ 存货编码: 'A-1', 数量: 1 })])
   assert.ok(html.includes('A&amp;B &lt;x&gt;'))
   assert.ok(!html.includes('A&B <x>'))
+})
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * 2026-12-03 用户口径:
+ *   「9.5*5.5英寸,/ 订单行号为0算赠品,金额为0,打印到货单不与销售品合并.」
+ * 两条都是**印错了客户就会当场问**的点:纸型(打出来是不是那张联单纸)
+ * 与赠品行(有没有被并进卖的数量里)。
+ * ──────────────────────────────────────────────────────────────────────────── */
+
+test('赠品判定:行号 0 / 是否赠品 true 都算;空行号、非 0 行号不算', () => {
+  assert.equal(isGiftLine(line({ 销售订单行号: '0' })), true, '行号 0 = 赠品')
+  assert.equal(isGiftLine(line({ 销售订单行号: 0 })), true, '数字 0 也认')
+  assert.equal(isGiftLine(line({ 源单行号: '0' })), true, '物理列名(源单行号)也认')
+  assert.equal(isGiftLine(line({ 是否赠品: 'true' })), true, '金蝶 is_free=true')
+  assert.equal(isGiftLine(line({ 是否赠品: '是' })), true, '中文「是」也认')
+  assert.equal(isGiftLine(line({ 是否赠品: 'false' })), false, 'is_free=false 不是赠品')
+  assert.equal(isGiftLine(line({ 销售订单行号: '3' })), false, '正常行号不是赠品')
+  assert.equal(isGiftLine(line({ 销售订单行号: '' })), false, '空行号**不能**当 0(空串 Number 也是 0)')
+  assert.equal(isGiftLine(line({ 销售订单行号: null })), false, 'null 不是赠品')
+  assert.equal(isGiftLine(null), false)
+})
+
+test('赠品行不与销售品合并:同物料同单位 ⇒ 卖的一行、送的一行,备注标「赠品」', () => {
+  const rows = shipNoteRows([
+    line({ 存货编码: 'B-58-07', 存货名称: 'A级烧结炭棒/滤芯', 计量单位: '支', 数量: 1035, 源单行号: '2' }),
+    line({ 存货编码: 'B-58-07', 存货名称: 'A级烧结炭棒/滤芯', 计量单位: '支', 数量: 5, 源单行号: '0' }),
+  ])
+  assert.equal(rows.length, 2, '不能并成一行')
+  assert.deepEqual(rows.map((r) => r['数量']), [1035, 5], '卖的数量里不能含赠送的 5 支')
+  assert.equal(rows[0]['备注'], '', '销售行备注不带赠品标记')
+  assert.equal(rows[1]['备注'], GIFT_NOTE, '赠品行备注印「赠品」')
+})
+
+test('赠品行自己的多行/多批次仍合成一行,批号跟在「赠品」后面;占位批号照样滤掉', () => {
+  const rows = shipNoteRows([
+    line({ 存货编码: 'D-01-21', 计量单位: '支', 数量: 3, 批次号: '101-015-009', 源单行号: '0' }),
+    line({ 存货编码: 'D-01-21', 计量单位: '支', 数量: 3, 批次号: PLACEHOLDER_BATCHES[0], 源单行号: '0' }),
+  ])
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0]['数量'], 6)
+  assert.equal(rows[0]['备注'], `${GIFT_NOTE}, 101-015-009`)
+})
+
+test('合计 = 纸面所有行(含赠品)之和 —— 赠品也是要送出去的货', () => {
+  const rows = shipNoteRows([
+    line({ 存货编码: 'A-1', 计量单位: '支', 数量: 1035, 源单行号: '2' }),
+    line({ 存货编码: 'A-1', 计量单位: '支', 数量: 5, 源单行号: '0' }),
+  ])
+  assert.equal(shipNoteTotal(rows), 1040)
+})
+
+test('纸型 = 9.5in × 5.5in(241×140mm 联单纸),不是 A4 纵向', () => {
+  assert.equal(SHIP_NOTE_PAGE.size, '9.5in 5.5in')
+  const html = shipNoteHtml({ 单据编号: 'XSCK-1' }, [line({ 存货编码: 'A-1', 数量: 1 })])
+  assert.ok(html.includes('@page{size:9.5in 5.5in'), '@page 必须写 9.5in 5.5in')
+  assert.ok(!html.includes('A4 portrait'), '不能再留 A4 纵向')
+  // 窄纸上订单编号/产品编码是代码,不能断成两行
+  assert.ok(html.includes('td.nw{white-space:nowrap'), '代码列不断行')
+})
+
+test('赠品行没有源单号 ⇒ 订单编号取**同物料的销售行**,不拿表头「首个订单」充数', () => {
+  // 实测来源:正式库 XSCK-20270901-00001(A-48-01/12/17 各有卖+赠),赠品行 源单编号 为空、
+  // 行号 0;若按表头兜底会把它印成表头那张单(XQ-20260715-01),与实际出库单不是一张。
+  const rows = shipNoteRows([
+    line({ 存货编码: 'A-1', 数量: 1049, 源单编号: 'XQ-20260715-01' }),
+    line({ 存货编码: 'A-1', 数量: 1, 源单行号: '0', 是否赠品: 'true' }),
+    line({ 存货编码: 'A-2', 数量: 535, 源单编号: 'XQ-20260807-01' }),
+    line({ 存货编码: 'A-2', 数量: 1, 源单行号: '0', 是否赠品: 'true' }),
+  ], { 销售订单号: 'XQ-20260715-01…' })
+  assert.deepEqual(rows.map((r) => r['订单编号']), [
+    'XQ-20260715-01', 'XQ-20260715-01', 'XQ-20260807-01', 'XQ-20260807-01',
+  ])
+  assert.equal(rows[3]['备注'], GIFT_NOTE, '第二张单的赠品行也标了赠品')
 })
