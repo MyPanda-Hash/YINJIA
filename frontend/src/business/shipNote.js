@@ -137,10 +137,15 @@ const fmtNum = (v) => {
 const batchOf = (line) => str(line?.['批次号']) || str(line?.['批号'])
 
 /**
- * 明细行 → 出货单行(**同一物料合成一行**;赠品单独成行)。
+ * 明细行 → 出货单行(**同款货合成一行**;赠品单独成行)。
  *
- * 合并键 = `存货编码 + 计量单位 + 是否赠品`:
- *   · 只用存货编码不够 —— 同一物料偶尔会两种单位并存(件/支),数量直接相加会算错;
+ * 合并键 = `产品种类(存货名称) + 规格型号 + 计量单位 + 是否赠品`:
+ *   · **不是按存货编码合并**(2026-12-03 用户口径:「赠品单独占一行,只是赠品上面的那一行不因为
+ *     不同批次号、**物料编码**、仓位、仓库区分」):金蝶/ERP 里同一款货常挂好几个物料编码
+ *     (例:正式库 `XSCK-20261126-00009` 的 `A-32-31` / `A-32-33` 名称规格单位全同、只是编码不同),
+ *     到货单上**要一行**;编码去重后一起印在「产品编码」列(`A-32-31、A-32-33`)。
+ *   · 规格型号进键:同名不同规格(45*25 vs 48*30)是两款货,不能并(并了纸面就撒谎);
+ *   · 计量单位进键:同一款货偶尔两种单位并存(件/支),数量直接相加会算错;
  *   · **批次号 / 仓位 / 仓库 故意不进键**(2026-12-03 用户口径:「这个到货单合并打印主要是解决
  *     不同批次号和不同仓位的明细问题」):库里一条明细 = (物料, 仓库, 仓位, 批次) 的组合,
  *     同一物料在一张单上常被拆成 3~6 行,**纸上只要一行** —— 批次去重后进「备注」列,
@@ -148,7 +153,7 @@ const batchOf = (line) => str(line?.['批次号']) || str(line?.['批号'])
  *   · **赠品要再分一档**(2026-12-03 用户口径「打印到货单不与销售品合并」):同一物料既有卖 1035 支、
  *     又有送 5 支时,并成 1040 支会把赠送藏进卖的数量里,纸上就没法说明这 5 支是 0 金额的赠品;
  *     ⇒ 赠品只在"是否赠品"这一档上分开,批次/仓位照样并进同一行;
- *   · 编码为空的行跳过(明细区常见的占位空行 / 手工加行)。
+ *   · 名称与编码都为空的行跳过(明细区常见的占位空行 / 手工加行)。
  *
  * @param {Array<Object>} lines 明细行(中文键)
  * @param {Object} [doc] 表头(取「销售订单号」作订单编号兜底)
@@ -161,18 +166,19 @@ export function shipNoteRows(lines, doc = {}) {
   // 纸上不能印省略号(用户看到的应是具体订单号),故兜底取值先去掉尾部 `…`/`...` —— 只留首个订单号。
   const headOrder = str(doc?.['销售订单号']).replace(/(…|\.\.\.)\s*$/, '').trim()
   const list = (Array.isArray(lines) ? lines : []).filter(Boolean)
-  const matKey = (code, name, unit) => (code || name) + '\u0001' + unit
+  // 同款货的键:名称(没有名称才退回编码)+ 规格 + 单位(**不含编码**,见函数头 2026-12-03 口径)
+  const matKey = (code, name, spec, unit) => (name || code) + '\u0001' + spec + '\u0001' + unit
 
-  // 第一遍:每个**物料**(不分赠品)首个「源单编号」。
+  // 第一遍:每款货(不分赠品)首个「源单编号」。
   // 2026-12-03 实测(正式库 XSCK-20270901-00001):赠送行在金蝶是「订单行号 0」,**行上不带源单号**,
   // 直接用表头兜底会把它印成表头里那个「首个订单」—— 同张单里 A-48-12 的赠品被印成 A-48-01 的订单号
   // (XQ-20260715-01),而它其实随 A-48-12 那张单(XQ-20260807-01)一起出。⇒ 赠品行的订单号
-  // 先取**同物料的销售行**,取不到才退回表头(老 MES 单整单都没有源单号,行为不变)。
+  // 先取**同款货的销售行**,取不到才退回表头(老 MES 单整单都没有源单号,行为不变)。
   const orderOfMaterial = new Map()
   for (const line of list) {
     const order = str(line['源单编号'])
     if (!order) continue
-    const k = matKey(str(line['存货编码']), str(line['存货名称']), str(line['计量单位']))
+    const k = matKey(str(line['存货编码']), str(line['存货名称']), str(line['规格型号']), str(line['计量单位']))
     if (!orderOfMaterial.has(k)) orderOfMaterial.set(k, order)
   }
 
@@ -180,36 +186,40 @@ export function shipNoteRows(lines, doc = {}) {
     const code = str(line['存货编码'])
     const name = str(line['存货名称'])
     if (!code && !name) continue // 空行
+    const spec = str(line['规格型号'])
     const unit = str(line['计量单位'])
     const gift = isGiftLine(line)
-    const key = matKey(code, name, unit) + (gift ? '\u0001gift' : '')
+    const k = matKey(code, name, spec, unit)
+    const key = k + (gift ? '\u0001gift' : '')
     let row = byKey.get(key)
     if (!row) {
       row = {
         订单编号: '',
-        产品编码: code || name,
         产品种类: name,
-        产品整体规格: str(line['规格型号']),
+        产品整体规格: spec,
         数量: null,
         单位: unit,
         备注: '',
-        // 内部暂存:算合计与拼备注用,出参时删掉
+        // 内部暂存:算合计、拼编码/备注用,出参时删掉
         _qty: [],
         _orders: [],
         _batches: [],
+        _codes: [],
       }
       byKey.set(key, row)
       out.push(row)
     }
+    if (code && !row._codes.includes(code)) row._codes.push(code)
     row._qty.push(line['数量'])
-    const order = str(line['源单编号']) || orderOfMaterial.get(matKey(code, name, unit)) || headOrder
+    const order = str(line['源单编号']) || orderOfMaterial.get(k) || headOrder
     if (order && !row._orders.includes(order)) row._orders.push(order)
     const batch = batchOf(line)
     if (batch && !PLACEHOLDER_BATCHES.includes(batch) && !row._batches.includes(batch)) row._batches.push(batch)
   }
   return out.map((r) => ({
     订单编号: r._orders.join(', '),
-    产品编码: r.产品编码,
+    // 同款货挂了多个编码 ⇒ 全部印出来(编码去重、保持出现顺序);没有编码的货退回显示名称
+    产品编码: r._codes.length ? r._codes.join('、') : r.产品种类,
     产品种类: r.产品种类,
     产品整体规格: r.产品整体规格,
     数量: sumKeepScale(r._qty) ?? 0,
@@ -237,12 +247,20 @@ export function shipNoteHtml(doc, lines) {
   const total = shipNoteTotal(rows)
   // 明细有几行就印几行(**不铺空行**):用户纸样只有 2 行明细、下面直接就是合计行,
   // 铺空行会让「合计」离明细太远、像漏填(退货单/送货单那两张是手写预留行,这里不是)。
+  // 代码格(订单编号 / 产品编码):**单个**代码 → nowrap 整串不折行(用户 2026-12-02 截图里
+  // `LZW-20261022-0` / `3` 被 word-break 拆开、看着像两张单,就是这条没加);
+  // **多个**代码时(「LYZ-20261119-01, LYZ-20261114-01」/「A-32-31、A-32-33」)每个代码包一层 `.cd`
+  // (自身 nowrap),**只允许在分隔符处换行** —— 否则 word-break:break-all 会把编码拆成 "A-32-" / "33";
+  // 且不改回 nowrap:2026-12-03 实测两个订单号合计 55mm 塞进 38mm 的格子,会顶出格子 18mm 压到下一列。
+  const codeCell = (v, sep) => {
+    const parts = String(v).split(sep).map((s) => s.trim()).filter((s) => s !== '')
+    if (parts.length <= 1) return `<td class="nw">${esc(v)}</td>`
+    return '<td>' + parts.map((c) => `<span class="cd">${esc(c)}</span>`).join(esc(sep)) + '</td>'
+  }
   const trs = rows.map((r, i) => '<tr>'
     + `<td class="c">${i + 1}</td>`
-    // 订单编号/产品编码是**代码**,纸窄了宁可整串挤一点也不要断成两行(用户 2026-12-02 截图里
-    // `LZW-20261022-0` / `3` 就是这么被 word-break 拆开的,看着像两张单)
-    + `<td class="nw">${esc(r['订单编号'])}</td>`
-    + `<td class="nw">${esc(r['产品编码'])}</td>`
+    + codeCell(r['订单编号'], ', ')
+    + codeCell(r['产品编码'], '、')
     + `<td>${esc(r['产品种类'])}</td>`
     + `<td>${esc(r['产品整体规格'])}</td>`
     + `<td class="r">${esc(fmtNum(r['数量']))}</td>`
@@ -277,6 +295,8 @@ export function shipNoteHtml(doc, lines) {
     + 'tr{break-inside:avoid}'
     // 代码列不断行(见上面 订单编号 的注释):窄了就让字挤一点,不拆成两行
     + 'td.nw{white-space:nowrap;word-break:normal}'
+    // 多编码格里的单个编码不拆开(换行只允许发生在「、」上)
+    + '.cd{display:inline-block;white-space:nowrap}'
     + 'tr.sum td{font-weight:600}'
     // 页脚三段(说明 / 签字行 / 五联):各留一点间距,不再挤成一坨;
     // 手签横线用 `height:1em + vertical-align:baseline` 压在文字基线上(原来 1px+middle 会浮在字中间)
@@ -303,9 +323,10 @@ export function shipNoteHtml(doc, lines) {
     + '<table>'
     + '<colgroup>'
     // 纸宽从 A4 的 190mm 变成 9.5in 的 225mm(扣边距):订单编号/产品种类各让一点给代码列,
-    // 让「LZW-20261022-03」这种订单号能整串放下(配合 td.nw 不断行)
-    + '<col style="width:5%"/><col style="width:17%"/><col style="width:12%"/>'
-    + '<col style="width:21%"/><col style="width:16%"/><col style="width:8%"/>'
+    // 让「LZW-20261022-03」这种订单号能整串放下(配合 td.nw 不断行);
+    // 产品编码留 13% —— 同款货多编码时要写「A-32-31、A-32-33」
+    + '<col style="width:5%"/><col style="width:17%"/><col style="width:13%"/>'
+    + '<col style="width:20%"/><col style="width:16%"/><col style="width:8%"/>'
     + '<col style="width:6%"/><col style="width:15%"/>'
     + '</colgroup>'
     + '<thead><tr>'
