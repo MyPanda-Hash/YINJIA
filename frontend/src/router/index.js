@@ -327,6 +327,16 @@ const routes = [
       //   「这个先更新一下」——他打开的仍是 /panelx/list/RD_SELFMADE 的引擎版）。
       //   显式静态路由必须排在下面的参数路由之前，否则又被 PanelxList 接走。
       { path: 'panelx/list/RD_SELFMADE', component: () => import('@/views/rd/SelfmadeEntry.vue'), meta: { title: '制程记录录入', code: 'rdSelfmadeEntry', panelCode: 'RD_SELFMADE' } },
+      // 混料记录 = **单据式列表**(2026-12-02 用户口径:「改成单据的记录形式,和合单生单的界面一样。
+      //   单据作为父行号,每个物料单独为子行,主要是对投料数量做记录」)。
+      //   原来的通用报表面板按**物料行**分页,一张单会被页边界劈成两半,所以换成专用页
+      //   (按单据分页 + span-method 合并单据级列),权限仍挂 yj_panel 的 WO_MIXING_LIST。
+      //   ⚠ 静态路由必须排在下面 `panelx/list/:panelCode` 参数路由**之前**,否则被 PanelxList 接走。
+      {
+        path: 'panelx/list/WO_MIXING_LIST',
+        component: () => import('@core/views/MixRecordList.vue'),
+        meta: { title: '混料记录', code: 'woMixingList', panelCode: 'WO_MIXING_LIST' },
+      },
       { path: 'panelx/list/:panelCode', component: PanelxList, meta: { title: '单据', operationName: '新增流程' } },
       { path: 'panelx/form/:panelCode', component: PanelxForm, meta: { title: '表单' } },
       ...flatMenus()

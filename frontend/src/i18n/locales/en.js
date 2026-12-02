@@ -7040,6 +7040,23 @@ export default {
     '当前时间范围内没有测试申请单': 'No test applications in this date range',
     '统计口径：测试申请单的「单据日期」；内部委托与销售端两个页签合并统计；默认不含已作废/已中止的单；本面板暂无金额字段，收费合计按 0.00 显示': 'Basis: the test application "Doc date"; the internal-commission and sales tabs are merged; void or stopped documents are excluded by default; this panel has no amount field yet, so Total fee shows 0.00',
 
+    // ---- 混料记录 · 单据式列表(2026-12-02)----
+    // 用户口径:「改成单据的记录形式,和合单生单的界面一样。单据作为父行号,每个物料单独为子行。
+    //   主要是对投料数量做记录。」页面 = core/views/MixRecordList.vue,列契约 = business/mixRecordRows.js。
+    '一张单据一组行，每个物料单独一行；投料数量 = 电子秤实际用量':
+      'One group of rows per document, one row per material; Fed qty = the scale reading',
+    '单据编号 / 工单号 / 产品 / 物料': 'Document no. / Work order no. / Product / Material',
+    '没有符合条件的混料记录': 'No mixing records match the filters',
+    '（未保存）': '(unsaved)',
+    '保存时间': 'Saved at',
+    '个物料行': 'material rows',
+    '应投数量': 'Planned qty',
+    '投料数量': 'Fed qty',
+    '应投合计': 'Total planned',
+    '投料合计': 'Total fed',
+    '差异': 'Difference',
+    '没有该面板的查看权限': 'You do not have permission to view this panel',
+
   },
 
 }

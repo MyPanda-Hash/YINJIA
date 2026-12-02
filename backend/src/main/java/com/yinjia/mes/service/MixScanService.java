@@ -620,6 +620,262 @@ public class MixScanService {
         return prefix + String.format("%04d", seq);
     }
 
+    // ═══════════════════ 混料记录 · 单据式列表(2026-12-02 用户口径) ═══════════════════
+
+    /**
+     * 混料记录的**分组键表达式**(SQL 片段,别名恒为 {@code l})。
+     *
+     * <p>用户口径(2026-12-02):「混料记录修改一下,改成单据的记录形式,和合单生单的界面一样。
+     * 单据作为父行号,每个物料单独为子行,主要是对投料数量做记录。」⇒ 列表必须**按单成组**,
+     * 组内一行一个物料。一张单的身份 = {@code 单据编号};还没提交的草稿行没有单号
+     * ({@code 标记='N'},见 {@link #saveDoc}),按「工单号 + 工单行号」自成一组 —— 它们就是
+     * 手机扫码混料里那些"扫了一半"的作业,现场同样要看得见。
+     *
+     * <p>前缀 {@code N|}(已保存) / {@code D|}(草稿)避免两种身份撞键(工单号理论上可能等于单号)。
+     */
+    private static final String RECORD_GKEY =
+            "CASE WHEN l.单据编号 IS NULL OR LTRIM(RTRIM(l.单据编号)) = ''"
+            + " THEN N'D|' + ISNULL(l.工单号, N'') + N'#' + CONVERT(nvarchar(20), ISNULL(l.工单行号, 0))"
+            + " ELSE N'N|' + LTRIM(RTRIM(l.单据编号)) END";
+
+    /**
+     * **混料记录 · 单据式列表**(分页单位 = 单据,不是物料行)。
+     *
+     * <p>为什么分页必须按单据:页面用 el-table 的 span-method 把「单据编号/日期/工单/合计」这些
+     * 单据级列**纵向合并成一格**(与「合单生单 · 选单」弹窗同一个形态)。若还按物料行分页,
+     * 一张单的物料会被页边界劈成两半,第二页开头就冒出半组没有抬头的行。
+     * 所以这里:① 先按组键分页(取本页的单据);② 再取这几张单的**全部**物料行
+     * (关键字只用来筛"哪些单命中",命中后整张单完整显示 —— 按物料名搜到的一张单,
+     *  也要能看见它的其他物料,否则合计对不上)。
+     *
+     * <p>「物料行」的判据见 {@link #recordDocOf}:编码与名称都为空的占位行(老系统的合计行)不算物料,
+     * 不进明细、不进合计,否则列表上会凭空多出一条没有名字的空行(实测 PL2610210002 就有这样一行)。
+     *
+     * @param keyword  可选:单据编号 / 工单号 / 产品编码 / 产品名称 / 物料编号 / 物料名称 的片段
+     * @param dateFrom 可选:开始日期(yyyy-MM-dd,按创建时间 asp_time1)
+     * @param dateTo   可选:结束日期(yyyy-MM-dd,**含当天**)
+     * @param pageNo   页码(从 1 起)
+     * @param pageSize 每页单据数(夹在 1..200)
+     * @return {totalSize(单据数), list:[{单据编号, 单据状态, 单据日期, 创建时间, 保存时间, 工单号,
+     *          工单行号, 产品编码, 产品名称, 生产线, 操作人, 打印次数, 行数, 应投合计, 投料合计,
+     *          明细:[{行号, 物料编号, 物料名称, 规格型号, 单位, 应投数量, 投料数量, 物料批次}]}]}
+     */
+    public Map<String, Object> recordDocs(String keyword, String dateFrom, String dateTo,
+                                          int pageNo, int pageSize) {
+        String kw = trim(keyword);
+        int size = Math.min(Math.max(pageSize, 1), 200);
+        int page = Math.max(pageNo, 1);
+
+        // ① 组的过滤条件(与下面取明细行**分开**拼:明细行不过滤,见方法注释)
+        StringBuilder where = new StringBuilder(" WHERE ISNULL(l.asp_cancel,'N') <> 'Y'");
+        List<Object> args = new ArrayList<>();
+        if (!kw.isEmpty()) {
+            String like = "%" + kw + "%";
+            where.append(" AND (l.单据编号 LIKE ? OR l.工单号 LIKE ? OR l.物料编号 LIKE ? OR l.物料名称 LIKE ?"
+                    + " OR p.dm LIKE ? OR p.mc LIKE ?)");
+            for (int i = 0; i < 6; i++) args.add(like);
+        }
+        String from = trim(dateFrom);
+        if (!from.isEmpty()) {
+            where.append(" AND l.asp_time1 >= ?");
+            args.add(from);
+        }
+        String to = trim(dateTo);
+        if (!to.isEmpty()) {
+            // 含当天:<= 结束日 23:59:59(库里 asp_time1 是 datetime,直接比日期会漏掉当天)
+            where.append(" AND l.asp_time1 < DATEADD(day, 1, CAST(? AS date))");
+            args.add(to);
+        }
+        String fromSql = " FROM dbo.wo_mixing_list l"
+                + " LEFT JOIN dbo.plang p ON p.pl_no = l.工单号 AND p.pl_xc = l.工单行号";
+
+        Integer total = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM (SELECT " + RECORD_GKEY + " AS gkey" + fromSql + where
+                        + " GROUP BY " + RECORD_GKEY + ") g", Integer.class, args.toArray());
+        int totalSize = total == null ? 0 : total;
+
+        // ② 本页的单据组(按创建时间倒序:最新的单在最上面,与既有列表页同一口径)
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add((page - 1) * size);
+        pageArgs.add(size);
+        List<Map<String, Object>> groups = jdbc.queryForList(
+                "SELECT " + RECORD_GKEY + " AS gkey, MAX(l.asp_time1) AS t" + fromSql + where
+                        + " GROUP BY " + RECORD_GKEY
+                        + " ORDER BY MAX(l.asp_time1) DESC, " + RECORD_GKEY + " DESC"
+                        + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", pageArgs.toArray());
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("totalSize", totalSize);
+        if (groups.isEmpty()) {
+            out.put("list", List.of());
+            return out;
+        }
+        List<String> keys = new ArrayList<>();
+        for (Map<String, Object> g : groups) keys.add(trim(g.get("gkey")));
+
+        // ③ 这几张单的**全部**物料行(不过滤:整张单完整呈现)
+        String in = String.join(",", java.util.Collections.nCopies(keys.size(), "?"));
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT " + RECORD_GKEY + " AS gkey, l.id, ISNULL(l.单据编号,N'') AS 单据编号,"
+                        + " ISNULL(l.工单号,N'') AS 工单号, ISNULL(l.工单行号,0) AS 工单行号,"
+                        + " ISNULL(l.序号,N'') AS 序号, ISNULL(l.物料编号,N'') AS 物料编号,"
+                        + " ISNULL(l.物料名称,N'') AS 物料名称, ISNULL(l.物料批次,N'') AS 物料批次,"
+                        + " ISNULL(l.计划用量,0) AS 计划用量, ISNULL(l.实际用量,0) AS 实际用量,"
+                        + " ISNULL(l.标记,N'') AS 标记, ISNULL(l.asp_user1,N'') AS 创建人,"
+                        + " l.asp_time1, l.asp_time2, ISNULL(l.asp_print,0) AS 打印次数"
+                        + " FROM dbo.wo_mixing_list l"
+                        + " WHERE ISNULL(l.asp_cancel,'N') <> 'Y' AND " + RECORD_GKEY + " IN (" + in + ")"
+                        + " ORDER BY TRY_CAST(l.序号 AS int), l.id", keys.toArray());
+
+        // 物料单位/规格来自存货档案(混料记录表本身没有这两列;混料物料清单可能已被改/删,不能依赖它)
+        Map<String, Map<String, Object>> invIndex = invIndexOf(rows);
+        // 工单行抬头(产品编码/名称/生产线)一次批量取齐,别在循环里逐单查
+        Map<String, Map<String, Object>> woIndex = woIndexOf(rows);
+
+        Map<String, List<Map<String, Object>>> byKey = new LinkedHashMap<>();
+        for (String k : keys) byKey.put(k, new ArrayList<>());
+        for (Map<String, Object> r : rows) {
+            List<Map<String, Object>> bucket = byKey.get(trim(r.get("gkey")));
+            if (bucket != null) bucket.add(r);
+        }
+
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (String key : keys) {
+            List<Map<String, Object>> bucket = byKey.get(key);
+            if (bucket == null || bucket.isEmpty()) continue;
+            list.add(recordDocOf(key, bucket, invIndex, woIndex));
+        }
+        out.put("list", list);
+        return out;
+    }
+
+    /** 把一组物料行拼成一张"单据"(抬头汇总 + 明细),见 {@link #recordDocs} */
+    private Map<String, Object> recordDocOf(String key, List<Map<String, Object>> bucket,
+                                            Map<String, Map<String, Object>> invIndex,
+                                            Map<String, Map<String, Object>> woIndex) {
+        // 老系统那批数据里混着"非物料行"(实测 PL2610210002 有一行 工单号/序号/物料编号 全 NULL、
+        // 计划用量 1 的合计占位行)⇒ 不算物料、不进合计,否则列表上会多出一条没有名字的空物料行。
+        // 判据取"编码与名称都没有":只剩名称的残行仍然显示(可能是历史数据丢了编码)。
+        List<Map<String, Object>> materials = new ArrayList<>();
+        for (Map<String, Object> r : bucket) {
+            if (!trim(r.get("物料编号")).isEmpty() || !trim(r.get("物料名称")).isEmpty()) materials.add(r);
+        }
+        Map<String, Object> head = materials.isEmpty() ? bucket.get(0) : materials.get(0);
+        String docNo = trim(head.get("单据编号"));
+        String woNo = trim(head.get("工单号"));
+        int woLine = intOf(head.get("工单行号"));
+        Map<String, Object> wo = woIndex.getOrDefault(woNo + "#" + woLine, Map.of());
+
+        double planSum = 0;
+        double realSum = 0;
+        for (Map<String, Object> r : materials) {
+            planSum += dbl(r.get("计划用量"));
+            realSum += dbl(r.get("实际用量"));
+        }
+
+        List<Map<String, Object>> lines = new ArrayList<>();
+        int seq = 0;
+        for (Map<String, Object> r : materials) {
+            seq += 1;
+            Map<String, Object> inv = invIndex.getOrDefault(trim(r.get("物料编号")), Map.of());
+            Map<String, Object> v = new LinkedHashMap<>();
+            // 行号:库里「序号」是文本(老系统那批是 '1'..'5'),解析不出就按顺序号兜底
+            int no = intOf(r.get("序号"));
+            v.put("行号", no > 0 ? String.valueOf(no) : String.valueOf(seq));
+            v.put("物料编号", trim(r.get("物料编号")));
+            v.put("物料名称", trim(r.get("物料名称")));
+            v.put("规格型号", trim(inv.get("规格型号")));
+            v.put("单位", trim(inv.get("计量单位")));
+            v.put("应投数量", round4(r.get("计划用量")).doubleValue());
+            v.put("投料数量", round4(r.get("实际用量")).doubleValue());
+            v.put("物料批次", trim(r.get("物料批次")));
+            lines.add(v);
+        }
+
+        java.sql.Timestamp created = timestampOf(head.get("asp_time1"));
+        java.sql.Timestamp saved = timestampOf(head.get("asp_time2"));
+        boolean isSaved = MARK_SAVED.equals(trim(head.get("标记"))) || !docNo.isEmpty();
+
+        Map<String, Object> v = new LinkedHashMap<>();
+        v.put("单据编号", docNo);
+        v.put("分组键", key);
+        // 状态口径:有单号/标记 Y = 已保存;草稿(还没提交)明确写"未保存",别让人以为是本系统的正式单据
+        v.put("单据状态", isSaved ? "已保存" : "未保存");
+        v.put("单据日期", created == null ? "" : created.toLocalDateTime()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd")));
+        v.put("创建时间", created == null ? "" : created.toLocalDateTime()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+        v.put("保存时间", saved == null ? "" : saved.toLocalDateTime()
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+        v.put("工单号", woNo);
+        v.put("工单行号", woLine);
+        v.put("产品编码", trim(wo.get("dm")));
+        v.put("产品名称", trim(wo.get("mc")));
+        v.put("生产线", trim(wo.get("scx")));
+        v.put("操作人", trim(head.get("创建人")));
+        v.put("打印次数", intOf(head.get("打印次数")));
+        v.put("行数", lines.size());
+        v.put("应投合计", round4(planSum).doubleValue());
+        v.put("投料合计", round4(realSum).doubleValue());
+        v.put("明细", lines);
+        return v;
+    }
+
+    /** 物料编码 → 存货档案(规格型号 / 计量单位);一次批量查,缺档案就给空(不影响列表打开) */
+    private Map<String, Map<String, Object>> invIndexOf(List<Map<String, Object>> rows) {
+        java.util.Set<String> codes = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> r : rows) {
+            String c = trim(r.get("物料编号"));
+            if (!c.isEmpty()) codes.add(c);
+        }
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        if (codes.isEmpty()) return out;
+        String in = String.join(",", java.util.Collections.nCopies(codes.size(), "?"));
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT ISNULL(存货编码,N'') AS code, ISNULL(规格型号,N'') AS spec,"
+                        + " ISNULL(计量单位,N'') AS unit FROM dbo.bs_inv"
+                        + " WHERE 存货编码 IN (" + in + ") AND ISNULL(asp_cancel,'N') <> 'Y'",
+                codes.toArray())) {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("规格型号", trim(r.get("spec")));
+            v.put("计量单位", trim(r.get("unit")));
+            out.putIfAbsent(trim(r.get("code")), v);
+        }
+        return out;
+    }
+
+    /** 「工单号#行号」→ 工单行抬头(产品编码/名称/生产线);一次批量查 */
+    private Map<String, Map<String, Object>> woIndexOf(List<Map<String, Object>> rows) {
+        java.util.Set<String> nos = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> r : rows) {
+            String no = trim(r.get("工单号"));
+            if (!no.isEmpty()) nos.add(no);
+        }
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        if (nos.isEmpty()) return out;
+        String in = String.join(",", java.util.Collections.nCopies(nos.size(), "?"));
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT ISNULL(pl_no,N'') AS pl_no, ISNULL(pl_xc,0) AS pl_xc, ISNULL(dm,N'') AS dm,"
+                        + " ISNULL(mc,N'') AS mc, ISNULL(scx,N'') AS scx FROM dbo.plang"
+                        + " WHERE pl_no IN (" + in + ") AND ISNULL(asp_cancel,'N') <> 'Y'",
+                nos.toArray())) {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("dm", trim(r.get("dm")));
+            v.put("mc", trim(r.get("mc")));
+            v.put("scx", trim(r.get("scx")));
+            out.put(trim(r.get("pl_no")) + "#" + intOf(r.get("pl_xc")), v);
+        }
+        return out;
+    }
+
+    /** JDBC 日期列 → Timestamp(兼容驱动把 datetime 回成 LocalDateTime 的情形) */
+    private static java.sql.Timestamp timestampOf(Object o) {
+        if (o instanceof java.sql.Timestamp ts) return ts;
+        if (o instanceof java.time.LocalDateTime d) return java.sql.Timestamp.valueOf(d);
+        if (o instanceof java.util.Date d) return new java.sql.Timestamp(d.getTime());
+        return null;
+    }
+
     // ═══════════════════════ 单据查询 / 补打印 ═══════════════════════
 
     /**

@@ -61,6 +61,14 @@ public class MixScanController {
     /** 写操作权限词(与 PagePanelRegistry.MIX_SCAN 的动作集一致) */
     private static final String PERM_SAVE = "save";
     private static final String PERM_PRINT = "print";
+    /**
+     * 混料记录面板({@code yj_panel.panel_code})——**单据式列表**的读权限挂这张面板上。
+     *
+     * <p>为什么不是 {@link PagePanelRegistry#MIX_SCAN}:那一页是「手机扫码 → 扫码混料」的作业入口
+     * (写=扫料/提交),现场有岗位只让看记录不让扫料。混料记录本来就登记在 {@code yj_panel}
+     * (台账面板,角色授权早就按它发过) ⇒ 直接沿用它的 view 词,不新增面板、不重发权限。
+     */
+    private static final String PANEL = "WO_MIXING_LIST";
 
     private final MixScanService mix;
     private final PanelPermissionService perm;
@@ -181,6 +189,31 @@ public class MixScanController {
         out.put("list", list);
         out.put("条数", list.size());
         return out;
+    }
+
+    /**
+     * **混料记录 · 单据式列表**(2026-12-02 用户口径,页面 {@code core/views/MixRecordList.vue})。
+     *
+     * <p>用户原话:「混料记录修改一下,改成单据的记录形式,和合单生单的界面一样。单据作为父行号,
+     * 每个物料单独为子行,主要是对投料数量做记录。」⇒ 服务端按**单据**分页,一张单一个组,
+     * 组内一行一个物料(投料数量 = 实际用量)。分组/合计口径见
+     * {@link MixScanService#recordDocs}。
+     *
+     * <p>为什么不用通用报表接口 {@code /px/queryFormDataList}:那是按**物料行**分页的平表,
+     * 一张单会被页边界劈开、也没有单据级合计;本页要的是"单据为父行"的合并单元格形态。
+     *
+     * @param keyword  可选:单据编号 / 工单号 / 产品编码 / 产品名称 / 物料编号 / 物料名称
+     * @param dateFrom 可选开始日期, @param dateTo 可选结束日期(含当天)
+     * @param pageNo   页码(从 1 起), @param pageSize 每页单据数
+     */
+    @GetMapping("/records")
+    public Map<String, Object> records(@RequestParam(required = false) String keyword,
+                                       @RequestParam(required = false) String dateFrom,
+                                       @RequestParam(required = false) String dateTo,
+                                       @RequestParam(required = false, defaultValue = "1") int pageNo,
+                                       @RequestParam(required = false, defaultValue = "20") int pageSize) {
+        perm.requirePanelView(PANEL);
+        return mix.recordDocs(keyword, dateFrom, dateTo, pageNo, pageSize);
     }
 
     /**
