@@ -174,6 +174,9 @@ if (-not (Test-Task)) {
 }
 
 # ── ④ 启动 / 重启 ────────────────────────────────────────────────
+# 2026-12-02:记下重启前的 PID —— "重启成功"的判据是**出现了新 PID**,
+#   不是 /health 通(旧进程没死时它照样通,现场就是这么假成功的)。
+$pidsBefore = @($procs | ForEach-Object { $_.ProcessId })
 $needRestart = $false
 if (-not $health) {
     $needRestart = $true
@@ -227,13 +230,22 @@ Say '--- 修完之后 ---' 'Cyan'
 if ($health) {
     $pollTxt = ''
     $pollVal = $null
-    try { if ($health.PSObject.Properties.Name -contains 'poll') { $pollVal = $health.poll; $pollTxt = '  领任务=' + $health.poll } } catch { }
+    try { if ($health.PSObject.Properties['poll']) { $pollVal = $health.poll; $pollTxt = '  领任务=' + $health.poll } } catch { }
     Say ('  /health : 通  打印机=' + $health.printer + $pollTxt) 'Green'
     if ($pollVal -eq $false) { Say '  ↑ 进程起来了但没在领任务:等 1 分钟让守护任务再重启一次,或看 agent.log' 'Yellow' }
 } else {
     Say '  /health : 还是不通 —— 请双击「诊断.bat」,把 诊断.txt 发回来' 'Red'
 }
 Say ('  进程    : ' + $(if ($procs.Count) { '在跑(PID ' + (($procs | ForEach-Object { $_.ProcessId }) -join ',') + ')' } else { '没在跑' }))
+# 2026-12-02:重启后 PID 一个都没变 ⇒ 旧进程根本没死,新实例因端口 18777 被占起不来。
+#   这种情况 /health 依然通、肉眼看不出来,必须显式报红(现场 ck 就这样"重启成功"了一整天)。
+if ($needRestart -and $procs.Count -gt 0) {
+    $fresh = @($procs | Where-Object { $pidsBefore -notcontains $_.ProcessId })
+    if ($fresh.Count -eq 0) {
+        Say '  ↑ 还是原来那个进程(PID 没变)= 重启**没生效**,新实例多半因端口 18777 被占没起来' 'Red'
+        Say '    处理:任务管理器里结束上面那个 powershell.exe(或 taskkill /F /PID 号),再双击「补启动.bat」' 'Red'
+    }
+}
 if (Test-Path $hbFile) {
     Say ('  轮询心跳: ' + [int]((Get-Date) - (Get-Item $hbFile).LastWriteTime).TotalSeconds + ' 秒前')
 }
