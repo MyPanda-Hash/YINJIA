@@ -137,15 +137,13 @@ const fmtNum = (v) => {
 const batchOf = (line) => str(line?.['批次号']) || str(line?.['批号'])
 
 /**
- * 明细行 → 出货单行(**同款货合成一行**;赠品单独成行)。
+ * 明细行 → 出货单行(**同一物料合成一行**;赠品单独成行)。
  *
- * 合并键 = `产品种类(存货名称) + 规格型号 + 计量单位 + 是否赠品`:
- *   · **不是按存货编码合并**(2026-12-03 用户口径:「赠品单独占一行,只是赠品上面的那一行不因为
- *     不同批次号、**物料编码**、仓位、仓库区分」):金蝶/ERP 里同一款货常挂好几个物料编码
- *     (例:正式库 `XSCK-20261126-00009` 的 `A-32-31` / `A-32-33` 名称规格单位全同、只是编码不同),
- *     到货单上**要一行**;编码去重后一起印在「产品编码」列(`A-32-31、A-32-33`)。
- *   · 规格型号进键:同名不同规格(45*25 vs 48*30)是两款货,不能并(并了纸面就撒谎);
- *   · 计量单位进键:同一款货偶尔两种单位并存(件/支),数量直接相加会算错;
+ * 合并键 = `存货编码 + 计量单位 + 是否赠品`:
+ *   · **物料编码必须参与**(2026-12-03 用户口径:「产品编码都不一样怎么可以划分到一起……
+ *     只要物料编码是参与的,批次号、仓位、仓库不区分」)⇒ 编码不同 = 两款货,各占一行;
+ *     2026-12-03 曾试过按「名称+规格」合并(把同一款货的多个编码并一行),用户当场否掉,别再来一遍;
+ *   · 计量单位参与:同一物料偶尔两种单位并存(件/支),数量直接相加会算错;
  *   · **批次号 / 仓位 / 仓库 故意不进键**(2026-12-03 用户口径:「这个到货单合并打印主要是解决
  *     不同批次号和不同仓位的明细问题」):库里一条明细 = (物料, 仓库, 仓位, 批次) 的组合,
  *     同一物料在一张单上常被拆成 3~6 行,**纸上只要一行** —— 批次去重后进「备注」列,
@@ -153,7 +151,7 @@ const batchOf = (line) => str(line?.['批次号']) || str(line?.['批号'])
  *   · **赠品要再分一档**(2026-12-03 用户口径「打印到货单不与销售品合并」):同一物料既有卖 1035 支、
  *     又有送 5 支时,并成 1040 支会把赠送藏进卖的数量里,纸上就没法说明这 5 支是 0 金额的赠品;
  *     ⇒ 赠品只在"是否赠品"这一档上分开,批次/仓位照样并进同一行;
- *   · 名称与编码都为空的行跳过(明细区常见的占位空行 / 手工加行)。
+ *   · 编码与名称都为空的行跳过(明细区常见的占位空行 / 手工加行)。
  *
  * @param {Array<Object>} lines 明细行(中文键)
  * @param {Object} [doc] 表头(取「销售订单号」作订单编号兜底)
@@ -166,19 +164,19 @@ export function shipNoteRows(lines, doc = {}) {
   // 纸上不能印省略号(用户看到的应是具体订单号),故兜底取值先去掉尾部 `…`/`...` —— 只留首个订单号。
   const headOrder = str(doc?.['销售订单号']).replace(/(…|\.\.\.)\s*$/, '').trim()
   const list = (Array.isArray(lines) ? lines : []).filter(Boolean)
-  // 同款货的键:名称(没有名称才退回编码)+ 规格 + 单位(**不含编码**,见函数头 2026-12-03 口径)
-  const matKey = (code, name, spec, unit) => (name || code) + '\u0001' + spec + '\u0001' + unit
+  // 同一物料的键:**编码 + 单位**(编码为空才退回名称;批次/仓位/仓库不进键,见函数头口径)
+  const matKey = (code, name, unit) => (code || name) + '\u0001' + unit
 
-  // 第一遍:每款货(不分赠品)首个「源单编号」。
+  // 第一遍:每个物料(不分赠品)首个「源单编号」。
   // 2026-12-03 实测(正式库 XSCK-20270901-00001):赠送行在金蝶是「订单行号 0」,**行上不带源单号**,
   // 直接用表头兜底会把它印成表头里那个「首个订单」—— 同张单里 A-48-12 的赠品被印成 A-48-01 的订单号
   // (XQ-20260715-01),而它其实随 A-48-12 那张单(XQ-20260807-01)一起出。⇒ 赠品行的订单号
-  // 先取**同款货的销售行**,取不到才退回表头(老 MES 单整单都没有源单号,行为不变)。
+  // 先取**同物料的销售行**,取不到才退回表头(老 MES 单整单都没有源单号,行为不变)。
   const orderOfMaterial = new Map()
   for (const line of list) {
     const order = str(line['源单编号'])
     if (!order) continue
-    const k = matKey(str(line['存货编码']), str(line['存货名称']), str(line['规格型号']), str(line['计量单位']))
+    const k = matKey(str(line['存货编码']), str(line['存货名称']), str(line['计量单位']))
     if (!orderOfMaterial.has(k)) orderOfMaterial.set(k, order)
   }
 
@@ -186,30 +184,28 @@ export function shipNoteRows(lines, doc = {}) {
     const code = str(line['存货编码'])
     const name = str(line['存货名称'])
     if (!code && !name) continue // 空行
-    const spec = str(line['规格型号'])
     const unit = str(line['计量单位'])
     const gift = isGiftLine(line)
-    const k = matKey(code, name, spec, unit)
+    const k = matKey(code, name, unit)
     const key = k + (gift ? '\u0001gift' : '')
     let row = byKey.get(key)
     if (!row) {
       row = {
         订单编号: '',
+        产品编码: code || name,
         产品种类: name,
-        产品整体规格: spec,
+        产品整体规格: str(line['规格型号']),
         数量: null,
         单位: unit,
         备注: '',
-        // 内部暂存:算合计、拼编码/备注用,出参时删掉
+        // 内部暂存:算合计与拼备注用,出参时删掉
         _qty: [],
         _orders: [],
         _batches: [],
-        _codes: [],
       }
       byKey.set(key, row)
       out.push(row)
     }
-    if (code && !row._codes.includes(code)) row._codes.push(code)
     row._qty.push(line['数量'])
     const order = str(line['源单编号']) || orderOfMaterial.get(k) || headOrder
     if (order && !row._orders.includes(order)) row._orders.push(order)
@@ -218,8 +214,7 @@ export function shipNoteRows(lines, doc = {}) {
   }
   return out.map((r) => ({
     订单编号: r._orders.join(', '),
-    // 同款货挂了多个编码 ⇒ 全部印出来(编码去重、保持出现顺序);没有编码的货退回显示名称
-    产品编码: r._codes.length ? r._codes.join('、') : r.产品种类,
+    产品编码: r.产品编码,
     产品种类: r.产品种类,
     产品整体规格: r.产品整体规格,
     数量: sumKeepScale(r._qty) ?? 0,
