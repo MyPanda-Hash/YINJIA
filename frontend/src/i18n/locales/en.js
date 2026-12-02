@@ -7031,6 +7031,27 @@ export default {
     // ---- 测试申请汇总表(2026-11-24:按申请人汇总内部委托/销售端两张测试申请表 + 点单号跳转)----
     // 数据源 = 测试申请单 RD_DOM_TEST 的两个页签;列序见 TestApplySummary.vue 的 SUMMARY_COLUMNS。
     '测试申请汇总表': 'Test Application Summary',
+  // ---- 设备使用汇总表（2026-12-02 用户口径「设备使用登记表也做一个汇总表」；权限复用 RD_EQUIP_USE）----
+  '设备使用汇总表': 'Equipment Usage Summary',
+  '设备使用单据数': 'Usage documents',
+  '涉及设备数': 'Distinct equipment',
+  '使用人数': 'Distinct users',
+  '使用记录条数': 'Usage records',
+  '测试项目项次': 'Test item entries',
+  '按设备': 'By equipment',
+  '该设备的使用登记单': 'Usage documents for this equipment',
+  '该单的使用明细': 'Line items of this document',
+  '最近使用日期': 'Last used',
+  '关键字（单号 / 设备 / 使用人 / 测试项目）': 'Keyword (document no. / equipment / user / test item)',
+  '当前时间范围内没有设备使用记录': 'No equipment usage records in the selected range',
+  '没有查看设备使用汇总的权限（需要「设备使用登记表」的查看权）': 'No permission to view the equipment usage summary (requires view access to the equipment usage log)',
+  '统计口径：按设备使用登记表的「单据日期」统计；一行一单；已作废的登记不计；本表是记录表，没有审批状态；行里没有起止时刻，故不统计时长': 'Basis: counted by the 单据日期 of the equipment usage log; one row per document; cancelled documents excluded; this is a record table with no approval state; no start/end times are stored, so duration is not calculated.',
+  // ---- 样品进度跟踪：进度描述就地编辑（2026-12-02 G10）----
+  '进度描述': 'Progress note',
+  '输入进度描述': 'Enter a progress note',
+  '双击编辑进度描述': 'Double-click to edit the progress note',
+  '进度已更新': 'Progress updated',
+  '进度更新失败': 'Failed to update progress',
     '按申请人': 'By applicant',
     '按单据': 'By document',
     '申请人数': 'Applicants',
