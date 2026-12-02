@@ -1,0 +1,350 @@
+# host=36.140.66.163 DB=HSDZ_MES
+
+== yj_role (ckgl/cksh) ==
+  id=1031 | role_code=ckgl | role_name=仓库管理 | is_admin=N | 
+  id=1043 | role_code=cksh | role_name=仓库审核 | is_admin=N | 
+
+== yj_role_panel ckgl (1031) n=101 ==
+  ASM_BOM | view,query | approve=N
+  BARCODE_FIN | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  BARCODE_MAT | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  BARCODE_WIP | view,query,add,modify,modlog,del,export,print | approve=N
+  CUR | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  CUSGRP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  DASHBOARD | view | approve=N
+  DEPT | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  EMP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  EQUIP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FIELDMGR | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FINISH_IN | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FINISH_IN_DETAIL | view,query,add,modify,modlog,del,export,print | approve=N
+  FINISH_IN_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FIN_ACC | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FIN_EXP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FIN_TAX | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  GFDA | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  INSP_COMMISSION | view,query,add,modify,modlog,del,export | approve=N
+  INSP_SUMMARY | view,query,export | approve=N
+  INV | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  INV_PRICE | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  KHDA | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  MATERIAL_OUT | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  MATERIAL_OUT_DETAIL | view,query,add,modify,modlog,del,export,print | approve=N
+  MATERIAL_OUT_STATS | view,query,add,modify,modlog,del,export,print | approve=N
+  MATERIAL_RET | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  MATERIAL_RET_DETAIL | view,query,add,modify,modlog,del,export,print | approve=N
+  MATERIAL_RET_STATS | view,query,add,modify,modlog,del,export,print | approve=N
+  MATGRP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  MIX_BOM | view,query | approve=N
+  MIX_SCAN | view,query,save,print | approve=N
+  MOBILE_PICK | view,query,create,pick,print,submit | approve=N
+  MOBILE_PICK_CREATE | view,query,create,print | approve=N
+  MOBILE_REPORT | view,query,report | approve=N
+  MOBILE_RETURN | view,query,pick | approve=N
+  OP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  OP_TIME | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  OTHER_IN | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  OTHER_IN_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  OTHER_IN_STATS | view,query,add,modify,modlog,del,export,print | approve=N
+  OTHER_OUT | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  OTHER_OUT_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  OTHER_OUT_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PARTNER | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PROC_FLOW_CARD | view,query,entry,confirm | approve=N
+  PROD_LINE | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PROD_MOLD | view,query | approve=N
+  PROD_PICK | view,query,pick | approve=N
+  PROD_PICK_LIST | view,query,export | approve=N
+  PROD_REPORT | view,query,report | approve=N
+  PROD_RET_LIST | view,query,export | approve=N
+  PROJ | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PURCHASE_IN | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PURCHASE_IN_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PURCHASE_IN_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  QC_FIRST_INSP | view,query,add,modify | approve=N
+  QC_FLOW | view,query | approve=N
+  QC_ITEM | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  QC_LINE_PATROL | view,query,add,modify,modlog,del,export | approve=N
+  QC_OQC_ITEMMAP | view,query,add,modify,modlog,del,export | approve=N
+  QC_OQC_REPORT | view,query,add,modify,modlog,del,export | approve=N
+  QC_PLAN | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  QC_RECV | view,query,add,modify,modlog,del,export,print | approve=N
+  QC_RETURN | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  RD_EXTRA_REC_FILE | view,query,add | approve=N
+  RD_SAMPLE_EXT | view,query,add,modify | approve=N
+  RD_SAMPLE_INT | view,query,add,modify | approve=N
+  RD_SAMPLE_ND | view | approve=N
+  RD_SELFMADE | view,query,add,modify,modlog,del,export,print | approve=N
+  REGION | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  REJECT | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  ROUTE | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SALE_IN | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SALE_IN_DETAIL | view,query,add,modify,modlog,del,export,print | approve=N
+  SALE_IN_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SALE_OUT | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SALE_OUT_DETAIL | view,query,add,modify,modlog,del,export,print | approve=N
+  SALE_OUT_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SAMPLE_REG | view,query,add,modify,modlog,del,export | approve=N
+  SETTLE | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  STOCKTAKE | view,query,add,modify,modlog,del,export,print | approve=N
+  STOCKTAKE_DETAIL | view,query,add,modify,modlog,del,export,print | approve=N
+  STOCKTAKE_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  STOCK_BALANCE | view,query,add,modify,modlog,del,export,print | approve=N
+  STOCK_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  STOCK_LEDGER | view,query,add,modify,modlog,del,export,print | approve=N
+  STOCK_PICK | view,query,add,modify,modlog,del,export,print | approve=N
+  STOCK_STATUS | view,query,add,modify,modlog,del,export,print | approve=N
+  STOCK_SUMMARY | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SUPGRP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  TEAM | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  TRANSFER | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  TRANSFER_DETAIL | view,query,add,modify,modlog,del,export,print | approve=N
+  TRANSFER_STATS | view,query,add,modify,modlog,del,export,print | approve=N
+  UOM | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  WC | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  WH | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  WHLOC | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  WLBOM | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  ZDGL | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+
+== yj_role_panel cksh (1043) n=111 ==
+  ASM_BOM | view,query | approve=N
+  BARCODE_FIN | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  BARCODE_MAT | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  BARCODE_WIP | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  CGD | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  CUR | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  CUSGRP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  DASHBOARD | view | approve=N
+  DEPT | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  EMP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  EQUIP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FIELDMGR | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FINISH_IN | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  FINISH_IN_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  FINISH_IN_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  FIN_ACC | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FIN_EXP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  FIN_TAX | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  GFDA | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  INSP_COMMISSION | view,add | approve=N
+  INSP_SUMMARY | view,query,export | approve=N
+  INV | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  INV_PRICE | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  KHDA | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  KHDD | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  MATERIAL_OUT | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  MATERIAL_OUT_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  MATERIAL_OUT_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  MATERIAL_RET | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  MATERIAL_RET_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  MATERIAL_RET_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  MATGRP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  MIX_BOM | view,query | approve=N
+  MIX_SCAN | view,query,save,print | approve=N
+  MOBILE_PICK | view,query,create,pick,print,submit | approve=N
+  MOBILE_PICK_CREATE | view,query,create,print | approve=N
+  MOBILE_REPORT | view,query,report | approve=N
+  MOBILE_RETURN | view,query,pick | approve=N
+  OP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  OP_TIME | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  OTHER_IN | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  OTHER_IN_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  OTHER_IN_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  OTHER_OUT | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  OTHER_OUT_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  OTHER_OUT_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  PARTNER | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PRINT_STATION | view,config | approve=N
+  PROC_FLOW_CARD | view,query,entry,confirm | approve=N
+  PROD_LINE | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PROD_MOLD | view,query | approve=N
+  PROD_PICK_LIST | view,query,export | approve=N
+  PROD_RET_LIST | view,query,export | approve=N
+  PROJ | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  PURCHASE_IN | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  PURCHASE_IN_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  PURCHASE_IN_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  PU_ORDER | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  PU_ORDER_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  PU_ORDER_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  QC_FIRST_INSP | view,query,add,modify | approve=N
+  QC_FLOW | view,query | approve=N
+  QC_INSP | view,add | approve=N
+  QC_ITEM | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  QC_LINE_PATROL | view,query,add,modify,modlog,del,export | approve=N
+  QC_OQC_ITEMMAP | view,query,add,modify,modlog,del,export | approve=N
+  QC_OQC_REPORT | view,query,add,modify,modlog,del,export | approve=N
+  QC_PLAN | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  QC_RECV | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  QC_RETURN | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  RD_EXTRA_REC_FILE | view,query,add | approve=N
+  RD_SAMPLE_EXT | view,query,add,modify | approve=N
+  RD_SAMPLE_INT | view,query,add,modify | approve=N
+  RD_SAMPLE_ND | view | approve=N
+  RD_SELFMADE | view,query,add,modify,modlog,del,export,print | approve=N
+  REGION | view,query,modlog,del,export,print,audit,field,warn,add,modify | approve=Y
+  REJECT | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  ROUTE | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SALES_ORDER_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SALES_ORDER_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SALE_IN | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SALE_IN_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SALE_IN_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SALE_OUT | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SALE_OUT_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SALE_OUT_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SAMPLE_REG | view,add | approve=N
+  SETTLE | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SO_ORDER | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCKTAKE | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCKTAKE_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCKTAKE_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCK_BALANCE | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCK_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCK_LEDGER | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCK_PICK | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCK_STATUS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  STOCK_SUMMARY | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  SUPGRP | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  SUPPLIER_ACCOUNT | supplier | approve=N
+  SUPPLIER_PU_ORDER | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit,specapprove | approve=Y
+  TEAM | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  TRANSFER | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  TRANSFER_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  TRANSFER_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  UOM | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  WC | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  WH | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  WHLOC | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+  WLBOM | view,query,add,modify,modlog,del,export,audit,field | approve=Y
+  ZDGL | view,query,add,modify,modlog,del,export,print,audit,field,warn | approve=Y
+
+== 差异 ==
+  不同: BARCODE_FIN  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: BARCODE_MAT  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: BARCODE_WIP  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  仅 cksh 有: CGD | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  不同: FINISH_IN  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: FINISH_IN_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: FINISH_IN_STATS  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: INSP_COMMISSION  ckgl=[view,query,add,modify,modlog,del,export/N]  cksh=[view,add/N]
+  仅 cksh 有: KHDD | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  不同: MATERIAL_OUT  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: MATERIAL_OUT_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: MATERIAL_OUT_STATS  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: MATERIAL_RET  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: MATERIAL_RET_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: MATERIAL_RET_STATS  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: OTHER_IN  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: OTHER_IN_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: OTHER_IN_STATS  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: OTHER_OUT  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: OTHER_OUT_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: OTHER_OUT_STATS  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  仅 cksh 有: PRINT_STATION | view,config | approve=N
+  仅 ckgl 有: PROD_PICK | view,query,pick | approve=N
+  仅 ckgl 有: PROD_REPORT | view,query,report | approve=N
+  不同: PURCHASE_IN  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: PURCHASE_IN_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: PURCHASE_IN_STATS  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  仅 cksh 有: PU_ORDER | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  仅 cksh 有: PU_ORDER_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  仅 cksh 有: PU_ORDER_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  仅 cksh 有: QC_INSP | view,add | approve=N
+  不同: QC_RECV  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: QC_RETURN  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: REGION  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,modlog,del,export,print,audit,field,warn,add,modify/Y]
+  仅 cksh 有: SALES_ORDER_DETAIL | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  仅 cksh 有: SALES_ORDER_STATS | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  不同: SALE_IN  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: SALE_IN_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: SALE_IN_STATS  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: SALE_OUT  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: SALE_OUT_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: SALE_OUT_STATS  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: SAMPLE_REG  ckgl=[view,query,add,modify,modlog,del,export/N]  cksh=[view,add/N]
+  仅 cksh 有: SO_ORDER | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | approve=Y
+  不同: STOCKTAKE  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: STOCKTAKE_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: STOCKTAKE_STATS  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: STOCK_BALANCE  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: STOCK_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: STOCK_LEDGER  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: STOCK_PICK  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: STOCK_STATUS  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: STOCK_SUMMARY  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  仅 cksh 有: SUPPLIER_ACCOUNT | supplier | approve=N
+  仅 cksh 有: SUPPLIER_PU_ORDER | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit,specapprove | approve=Y
+  不同: TRANSFER  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: TRANSFER_DETAIL  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: TRANSFER_STATS  ckgl=[view,query,add,modify,modlog,del,export,print/N]  cksh=[view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit/Y]
+  不同: WLBOM  ckgl=[view,query,add,modify,modlog,del,export,print,audit,field,warn/Y]  cksh=[view,query,add,modify,modlog,del,export,audit,field/Y]
+
+== 角色下的账号 ==
+  id=45 | username=jxg | real_name=蒋小刚 | enabled=1 | is_admin=N | role_code=cksh | 
+  id=63 | username=xrw | real_name=肖日文 | enabled=1 | is_admin=N | role_code=ckgl | 
+  id=64 | username=zdy | real_name=资道义 | enabled=1 | is_admin=N | role_code=ckgl | 
+  id=65 | username=cjy | real_name=陈友金 | enabled=1 | is_admin=N | role_code=ckgl | 
+
+== 最近新增账号(id 最大 15 个) ==
+  id=65 | username=cjy | real_name=陈友金 | enabled=1 | is_admin=N | role_code=ckgl | role_name=仓库管理 | 
+  id=64 | username=zdy | real_name=资道义 | enabled=1 | is_admin=N | role_code=ckgl | role_name=仓库管理 | 
+  id=63 | username=xrw | real_name=肖日文 | enabled=1 | is_admin=N | role_code=ckgl | role_name=仓库管理 | 
+  id=62 | username=lqy | real_name=黎庆勇 | enabled=1 | is_admin=N | role_code=null | role_name=null | 
+  id=61 | username=qld | real_name=祁勒当 | enabled=1 | is_admin=N | role_code=null | role_name=null | 
+  id=60 | username=zjc | real_name=赵建城 | enabled=1 | is_admin=N | role_code=null | role_name=null | 
+  id=59 | username=lishikai | real_name=李石开 | enabled=1 | is_admin=N | role_code=gongxubaogong | role_name=工序报工 | 
+  id=58 | username=hqs | real_name=黄淇森 | enabled=1 | is_admin=N | role_code=xiaoshou | role_name=销售 | 
+  id=57 | username=zxl | real_name=邹新龙 | enabled=1 | is_admin=N | role_code=xiaoshou | role_name=销售 | 
+  id=56 | username=JC | real_name=检测管理 | enabled=1 | is_admin=N | role_code=jiance | role_name=检测管理 | 
+  id=55 | username=lian612329 | real_name=练庆文 | enabled=1 | is_admin=N | role_code=zzl | role_name=自制料 | 
+  id=54 | username=zhangjin12 | real_name=张瑾 | enabled=1 | is_admin=N | role_code=zzl | role_name=自制料 | 
+  id=53 | username=zaq569676770 | real_name=曹飞平 | enabled=1 | is_admin=N | role_code=zzl | role_name=自制料 | 
+  id=52 | username=chengzhi | real_name=程志 | enabled=1 | is_admin=N | role_code=zhiliangjiance | role_name=质量检测 | 
+  id=51 | username=user | real_name=屏幕演示 | enabled=1 | is_admin=N | role_code=user | role_name=普通用户 | 
+
+== yj_user 行数 / 全部账号(按角色) ==
+  role_code=rd_file_owner | role_name=文件负责人 | n=7 | 
+  role_code=zhiliangjiance | role_name=质量检测 | n=7 | 
+  role_code=xiaoshou | role_name=销售 | n=6 | 
+  role_code=smbgll | role_name=扫码报工领料 | n=4 | 
+  role_code=null | role_name=null | n=3 | 
+  role_code=zzl | role_name=自制料 | n=3 | 
+  role_code=ckgl | role_name=仓库管理 | n=3 | 
+  role_code=rd_review | role_name=研发审核 | n=2 | 
+  role_code=sc | role_name=生产 | n=2 | 
+  role_code=zhiliangshenhe | role_name=质量审核 | n=2 | 
+  role_code=admin | role_name=管理员 | n=2 | 
+  role_code=user | role_name=普通用户 | n=1 | 
+  role_code=scxs | role_name=生产销售 | n=1 | 
+  role_code=cksh | role_name=仓库审核 | n=1 | 
+  role_code=gongxubaogong | role_name=工序报工 | n=1 | 
+  role_code=jiance | role_name=检测管理 | n=1 | 
+
+== 手机端相关面板(panel_code like %MOBILE% / %SCAN%) ==
+  (0 rows)
+
+== 页面级虚拟面板 PagePanel 无表;查 yj_role_panel 里非 yj_panel 的码(仅两角色) ==
+  pc=DASHBOARD | 
+  pc=INSP_SUMMARY | 
+  pc=MIX_SCAN | 
+  pc=MOBILE_PICK | 
+  pc=MOBILE_PICK_CREATE | 
+  pc=MOBILE_REPORT | 
+  pc=MOBILE_RETURN | 
+  pc=PROC_FLOW_CARD | 
+  pc=PROD_PICK | 
+  pc=PROD_REPORT | 
+  pc=QC_FLOW | 
+  pc=DASHBOARD | 
+  pc=INSP_SUMMARY | 
+  pc=MIX_SCAN | 
+  pc=MOBILE_PICK | 
+  pc=MOBILE_PICK_CREATE | 
+  pc=MOBILE_REPORT | 
+  pc=MOBILE_RETURN | 
+  pc=PRINT_STATION | 
+  pc=PROC_FLOW_CARD | 
+  pc=QC_FLOW | 
+  pc=SUPPLIER_ACCOUNT | 

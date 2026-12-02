@@ -1,0 +1,3 @@
+﻿[connected] Microsoft SQL Server 15.00.2000 as yinjia
+== migrate-wh-role-align-20261202.sql ==
+[OK] migrate-wh-role-align-20261202.sql (2 batches)

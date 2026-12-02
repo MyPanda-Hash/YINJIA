@@ -1,0 +1,17 @@
+﻿[connected] Microsoft SQL Server 15.00.2000 as yinjia
+== verify-wh-role-align.sql ==
+  | 1031 | 1043 | 111 | 111 | 0 | 0 | 
+  | 0 | 
+  | FINISH_IN | view,query,add,modify,modlog,del,export,print,field,warn | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | N | 
+  | INSP_COMMISSION | view,add | view,add | N | 
+  | MOBILE_PICK | view,query,print,create,pick,submit | view,query,create,pick,print,submit | N | 
+  | MOBILE_REPORT | view,query,report | view,query,report | N | 
+  | PRINT_STATION | view,config | view,config | N | 
+  | PURCHASE_IN | view,query,add,modify,modlog,del,export,print,field,warn | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | N | 
+  | QC_RECV | view,query,add,modify,modlog,del,export,print,field,warn | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | N | 
+  | QC_RETURN | view,query,add,modify,modlog,del,export,print,field,warn | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit | N | 
+  | REGION | view,query,add,modify,modlog,del,export,print,field,warn | view,query,modlog,del,export,print,audit,field,warn,add,modify | N | 
+  | SUPPLIER_ACCOUNT | supplier | supplier | N | 
+  | SUPPLIER_PU_ORDER | view,query,add,modify,modlog,del,export,print,field,warn,specapprove | view,query,add,modify,modlog,del,export,print,audit,field,warn,selfaudit,specapprove | N | 
+  | WLBOM | view,query,add,modify,modlog,del,export,field | view,query,add,modify,modlog,del,export,audit,field | N | 
+[OK] verify-wh-role-align.sql (1 batches)

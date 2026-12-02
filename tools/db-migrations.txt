@@ -5293,3 +5293,11 @@ migrate-pick-dept-20261130.sql
 #   多出来的 20 行是 外部数据ID IS NULL 的模板遗留(D01 总经办…D10 仓储部,含重复行),删除。
 #   幂等:只删 外部数据ID IS NULL 且 部门编码 in (D01..D10);末尾三态自检。两账套都执行。
 migrate-dept-align-kingdee-20261130.sql
+# ── 2026-12-02 仓库管理(ckgl)对齐仓库审核(cksh)——只差「审批 / 本人自审」──────────────
+#   用户口径:「仓库管理要求的权限和仓库审核除了审核和自审外都一样,看到的面版也要一样。
+#     服务器的,我新增加了 3 个账号。手机端也一样。」
+#   做法:ckgl 面板集合 := cksh(补 12 张、删 PROD_PICK/PROD_REPORT 两张旧码别名行);
+#     每张权限词 := cksh 去掉 audit / selfaudit(词序归一,specapprove 保留);can_approve 一律 N;
+#     手机端无需另改(两角色 MOBILE_* / MIX_SCAN 授权本就一致,手机端导航只取「手机扫码」一支)。
+#   幂等:按 cksh 现算,重复执行 0 行变动;两账套都执行。
+migrate-wh-role-align-20261202.sql
