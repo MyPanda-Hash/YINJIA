@@ -35,7 +35,8 @@
  *   从上往下排(联单是预印纸,字段要贴纸面固定位置,不能垂直居中)。
  * ②「订单行号为0算赠品,金额为0,打印到货单(出货单)不与销售品合并」⇒ 赠品行**必须单独成行**,
  *   不能把数量并进同物料的销售行(并了以后纸上那行看着就是"卖"出去的数量,赠送那份的 0 金额
- *   在纸上无从体现,客户对账会当成多发了货)。判定见 {@link isGiftLine},纸面在「备注」里印「赠品」。
+ *   在纸上无从体现,客户对账会当成多发了货)。判定见 {@link isGiftLine}。
+ *   纸面**不印「赠品」字样**(同口径第二轮:「不用备注赠品,让他自己写就行」)—— 现场手写。
  */
 // 相对路径 + 扩展名:本文件被 `node --test` 直接加载(不认 Vite 别名),见 print-formats.js 同款注释
 import { sumKeepScale } from '../core/panel/sumTotals.js'
@@ -65,7 +66,8 @@ export const PLACEHOLDER_BATCHES = ['PC0000']
  */
 export const SHIP_NOTE_PAGE = { size: '9.5in 5.5in', margin: '8mm' }
 
-/** 赠品行在「备注」列的固定标记(用户口径的纸面可见证据:客户一眼能看出这行是送的) */
+/** 赠品行在「备注」列的固定标记 —— **2026-12-03 已停用**(用户口径「不用备注赠品，让他自己写就行」),
+ *  留常量是为了让别处别再自造一份;纸面现在只在**行**上把赠品与销售分开,不印任何标记字。 */
 export const GIFT_NOTE = '赠品'
 
 /**
@@ -195,7 +197,6 @@ export function shipNoteRows(lines, doc = {}) {
         _qty: [],
         _orders: [],
         _batches: [],
-        _gift: gift,
       }
       byKey.set(key, row)
       out.push(row)
@@ -213,8 +214,9 @@ export function shipNoteRows(lines, doc = {}) {
     产品整体规格: r.产品整体规格,
     数量: sumKeepScale(r._qty) ?? 0,
     单位: r.单位,
-    // 赠品标记排在最前(批号跟在后面):「赠品, 101-015-009」/「赠品」
-    备注: [...(r._gift ? [GIFT_NOTE] : []), ...r._batches].join(', '),
+    // 「备注」列只放批号(2026-12-03 用户口径:「不用备注赠品，让他自己写就行」——
+    //  赠品与销售品仍分成两行,但纸上不印「赠品」字样,由现场手写/自备标记)
+    备注: r._batches.join(', '),
   }))
 }
 

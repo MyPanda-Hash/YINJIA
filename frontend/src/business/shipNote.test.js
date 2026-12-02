@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   shipNoteRows, shipNoteTotal, shipNoteHtml, isGiftLine,
-  SHIP_NOTE_HEAD, SHIP_NOTE_SIGNERS, SHIP_NOTE_PAGE, PLACEHOLDER_BATCHES, GIFT_NOTE,
+  SHIP_NOTE_HEAD, SHIP_NOTE_SIGNERS, SHIP_NOTE_PAGE, PLACEHOLDER_BATCHES,
 } from './shipNote.js'
 
 /**
@@ -179,25 +179,31 @@ test('赠品判定:行号 0 / 是否赠品 true 都算;空行号、非 0 行号�
   assert.equal(isGiftLine(null), false)
 })
 
-test('赠品行不与销售品合并:同物料同单位 ⇒ 卖的一行、送的一行,备注标「赠品」', () => {
+test('赠品行不与销售品合并:同物料同单位 ⇒ 卖的一行、送的一行,**纸上不印「赠品」字样**', () => {
   const rows = shipNoteRows([
     line({ 存货编码: 'B-58-07', 存货名称: 'A级烧结炭棒/滤芯', 计量单位: '支', 数量: 1035, 源单行号: '2' }),
     line({ 存货编码: 'B-58-07', 存货名称: 'A级烧结炭棒/滤芯', 计量单位: '支', 数量: 5, 源单行号: '0' }),
   ])
   assert.equal(rows.length, 2, '不能并成一行')
   assert.deepEqual(rows.map((r) => r['数量']), [1035, 5], '卖的数量里不能含赠送的 5 支')
-  assert.equal(rows[0]['备注'], '', '销售行备注不带赠品标记')
-  assert.equal(rows[1]['备注'], GIFT_NOTE, '赠品行备注印「赠品」')
+  // 2026-12-03 第二轮用户口径:「不用备注赠品，让他自己写就行」⇒ 备注列只放批号,不印标记字
+  assert.equal(rows[0]['备注'], '', '销售行备注为空')
+  assert.equal(rows[1]['备注'], '', '赠品行备注也为空(现场手写)')
+  const html = shipNoteHtml({ 单据编号: 'XSCK-G' }, [
+    line({ 存货编码: 'B-58-07', 计量单位: '支', 数量: 1035, 源单行号: '2' }),
+    line({ 存货编码: 'B-58-07', 计量单位: '支', 数量: 5, 源单行号: '0' }),
+  ])
+  assert.ok(!html.includes('赠品'), '纸面上不能出现「赠品」字样')
 })
 
-test('赠品行自己的多行/多批次仍合成一行,批号跟在「赠品」后面;占位批号照样滤掉', () => {
+test('赠品行自己的多行/多批次仍合成一行,备注只有批号(不带「赠品」);占位批号照样滤掉', () => {
   const rows = shipNoteRows([
     line({ 存货编码: 'D-01-21', 计量单位: '支', 数量: 3, 批次号: '101-015-009', 源单行号: '0' }),
     line({ 存货编码: 'D-01-21', 计量单位: '支', 数量: 3, 批次号: PLACEHOLDER_BATCHES[0], 源单行号: '0' }),
   ])
   assert.equal(rows.length, 1)
   assert.equal(rows[0]['数量'], 6)
-  assert.equal(rows[0]['备注'], `${GIFT_NOTE}, 101-015-009`)
+  assert.equal(rows[0]['备注'], '101-015-009')
 })
 
 test('合计 = 纸面所有行(含赠品)之和 —— 赠品也是要送出去的货', () => {
@@ -239,7 +245,7 @@ test('赠品分档只在「是否赠品」上:赠品行跨批次/跨仓位仍是
   ])
   assert.deepEqual(rows.map((r) => [r['数量'], r['备注']]), [
     [1035, '20261114-BST-001'],
-    [5, '赠品, 20261114-BST-001, 104-015-010'],
+    [5, '20261114-BST-001, 104-015-010'],
   ])
 })
 test('赠品行没有源单号 ⇒ 订单编号取**同物料的销售行**,不拿表头「首个订单」充数', () => {
@@ -254,5 +260,6 @@ test('赠品行没有源单号 ⇒ 订单编号取**同物料的销售行**,不�
   assert.deepEqual(rows.map((r) => r['订单编号']), [
     'XQ-20260715-01', 'XQ-20260715-01', 'XQ-20260807-01', 'XQ-20260807-01',
   ])
-  assert.equal(rows[3]['备注'], GIFT_NOTE, '第二张单的赠品行也标了赠品')
+  assert.equal(rows[3]['数量'], 1, '第二张单的赠品行仍是独立一行')
+  assert.equal(rows[3]['备注'], '', '赠品行不再印「赠品」(现场手写)')
 })
