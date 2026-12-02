@@ -98,7 +98,7 @@ if ($PSVersionTable.PSVersion.Major -lt 3) {
     . $compatFile
 }
 
-$AgentVersion = '1.2.0'
+$AgentVersion = '1.2.1'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'
 $ScriptPath = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
@@ -1153,14 +1153,34 @@ if ($Server) {
             $buf = $resp.RawContentStream.ToArray()
             return ([System.Text.Encoding]::UTF8.GetString($buf) | ConvertFrom-Json)
         }
+        # 🔴 2026-12-02 现场「面板永远离线、本地一切正常」的根因(Win7 + PowerShell 2.0 专属):
+        #   compat-ps2.ps1 的 Invoke-WebRequestCompat 故意把 4xx/5xx 也当**正常响应**返回
+        #   (为了读 /print 的错误文本),所以令牌过期后服务器回的 403 既不抛异常、响应体里也没有
+        #   data 字段 ⇒ $pend.data.task 取到 $null,代理以为"这轮没任务",**不打日志、不重登**。
+        #   结果:每 4 秒空转一次 403,poll-heartbeat.txt 照刷 ⇒ 面板离线但 /health 全绿、
+        #   守护任务也认为正常。服务器侧更致命:401/403 在 Security 就被拦下,heartbeat() 根本
+        #   没执行 ⇒ 站点从未登记。24 小时令牌一到期就必然踩到(2026-12-02 08:25 实例)。
+        #   ⇒ 这里自己判状态码,把 4xx 变回异常,交给下面现成的"重新登录"分支。
+        function Assert-HttpOk($r) {
+            $code = 0
+            if ($r -and $r.PSObject.Properties['StatusCode']) { $code = [int]$r.StatusCode }
+            if ($code -ge 400) {
+                $txt = ''
+                try { $txt = [string]$r.Content } catch { }
+                if ($txt.Length -gt 200) { $txt = $txt.Substring(0, 200) }
+                throw "HTTP $code 未授权/服务端拒绝: $txt"
+            }
+        }
         function Api-Get($url, $headers) {
             $r = Invoke-WebRequest -Uri $url -Headers $headers -UseBasicParsing -TimeoutSec 30
+            Assert-HttpOk $r
             return Read-Utf8Json $r
         }
         function Api-Post($url, $headers, $obj, $timeout) {
             $bytes = [System.Text.Encoding]::UTF8.GetBytes(($obj | ConvertTo-Json -Depth 8 -Compress))
             $r = Invoke-WebRequest -Uri $url -Method Post -Headers $headers -Body $bytes `
                  -ContentType 'application/json; charset=utf-8' -UseBasicParsing -TimeoutSec $timeout
+            Assert-HttpOk $r
             return Read-Utf8Json $r
         }
         function Login-Once {
@@ -1197,13 +1217,30 @@ if ($Server) {
         $st = Url-Encode $Sta
         $pollErr = 0
         $pollErrMsg = ''
+        # 令牌 24 小时到期(jwt.expire-hours=24)⇒ 每 6 小时主动重登一次,不依赖"发现错误"
+        $loginAt = Get-Date
+        $lastRelogin = [datetime]::MinValue
+        $reloginThrottleSec = 30
         JobLog "[轮询] 开始轮询(每 4 秒一次;站点:$Sta)"
         while ($true) {
             $did = $false
             try {
                 Touch-Hb
+                # 定期重登(6 小时):令牌 24 小时到期,到期后服务器回 403,心跳根本不会登记
+                if (((Get-Date) - $loginAt).TotalHours -ge 6) {
+                    try {
+                        $token = Login-Once
+                        $loginAt = Get-Date
+                        JobLog '[轮询] 定期重新登录(每 6 小时,避免 24 小时令牌过期后静默离线)'
+                    } catch { }
+                }
                 $hd = @{ Authorization = "Bearer $token" }
                 $pend = Api-Get "$base/px/print/pending?station=$st" $hd
+                # 令牌失效时服务器在 Security 层就 403 了(不带 data)⇒ 必须显式判一次,
+                # 否则 Win7/PS2 上会被当成"没有任务"一直空转(见 Assert-HttpOk 上方注释)
+                if ($null -eq $pend -or $null -eq $pend.PSObject.Properties['data']) {
+                    throw '响应里没有 data 字段,疑似未授权(令牌过期/被拒)'
+                }
                 if ($pollErr -gt 0) { JobLog "[轮询] 取任务恢复正常(之前连续失败 $pollErr 次)"; $pollErr = 0; $pollErrMsg = '' }
                 if ($pend.data.task) {
                     $task = $pend.data.task
@@ -1251,8 +1288,13 @@ if ($Server) {
             } catch {
                 $msg = "$($_.Exception.Message)"
                 if ($msg -match '401|403|未授权|Forbidden') {
-                    JobLog '[轮询] token 过期/权限不足,重新登录'
-                    try { $token = Login-Once; JobLog '[轮询] token 已刷新' } catch { JobLog "[轮询] 重新登录失败: $($_.Exception.Message)" }
+                    # 30 秒内只试一次重登:登录也不通时别把 agent.log 每 4 秒刷一行
+                    if (((Get-Date) - $lastRelogin).TotalSeconds -ge $reloginThrottleSec) {
+                        $lastRelogin = Get-Date
+                        JobLog '[轮询] token 过期/权限不足,重新登录'
+                        try { $token = Login-Once; $loginAt = Get-Date; JobLog '[轮询] token 已刷新' }
+                        catch { JobLog "[轮询] 重新登录失败: $($_.Exception.Message)" }
+                    }
                 } else {
                     $pollErr++
                     # 同样的错只记第一次和每 30 次(约 2 分钟)一条:断网时日志仍可读
