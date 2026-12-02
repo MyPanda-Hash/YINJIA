@@ -170,6 +170,12 @@ const routes = [
       //   权限**复用测试申请单面板码 RD_DOM_TEST**(能看到这张单的人才看得到它的汇总,不新造虚拟码、不加权限行)
       //   ⇒ 菜单项带 panelCode 不进 flatMenus 自动路由,故在此显式注册。
       { path: 'qc/testApplySummary', component: () => import('@/views/modules/qc/TestApplySummary.vue'), meta: { title: '测试申请汇总表', code: 'qcTestApplySummary', panelCode: 'RD_DOM_TEST' } },
+      // 设备使用汇总表(2026-12-02 用户口径:「设备使用登记表也做一个汇总表」,口径 = 与测试申请汇总表同款):
+      //   按设备 / 按单据两个视角 + 今天/本月/本年快捷区间 + 导出 Excel;点单号跳 RD_EQUIP_USE 并 ?docNo= 定向打开
+      //   （用 docNo 不用 focus —— focus 只在当前已加载列表内定位,跨页会落空,2026-11-20 样品进度跟踪踩过）。
+      //   权限**复用设备使用登记表面板码 RD_EQUIP_USE**（能看到这张记录表的人才看得到汇总,不新造虚拟码）
+      //   ⇒ 菜单项带 panelCode 不进 flatMenus 自动路由,故在此显式注册。
+      { path: 'qc/equipUseSummary', component: () => import('@/views/modules/qc/EquipUseSummary.vue'), meta: { title: '设备使用汇总表', code: 'qcEquipUseSummary', panelCode: 'RD_EQUIP_USE' } },
       // ══════════ 手机扫码(2026-10-30 新增一级目录)══════════
       // 用户口径:「把生产领料和工序报工这两个 app 的面版重新放在一个新的『手机扫码』(和生产计划平级)
       //   导航下。工序报工不变。生产领料重写。」

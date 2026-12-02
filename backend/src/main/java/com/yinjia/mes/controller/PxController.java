@@ -69,6 +69,8 @@ public class PxController {
     private final com.yinjia.mes.service.PurInSplitService purInSplit;
     /** 测试申请汇总表只读取数(2026-11-19):按申请人汇总测试申请单(内部委托 / 销售端两个页签) */
     private final com.yinjia.mes.service.TestApplySummaryService testApplySummaryService;
+    /** 设备使用汇总表只读取数(2026-12-02):汇总设备使用登记表(记录表,没有审批状态) */
+    private final com.yinjia.mes.service.EquipUseSummaryService equipUseSummaryService;
     /**
      * 工艺清单归档 → 基础数据清单的同步(2026-11-18):组装工艺清单→组装物料清单、
      * 烧结/X烧结工艺清单→混料物料清单。同步主体挂在归档入口(ButtonService.markArchived),
@@ -96,7 +98,8 @@ public class PxController {
                         com.yinjia.mes.service.PanelFieldViewService fieldView,
                         com.yinjia.mes.service.PurInSplitService purInSplit,
                         com.yinjia.mes.service.ProcBomArchiveSyncService procBomSync,
-                        com.yinjia.mes.service.TestApplySummaryService testApplySummaryService) {
+                        com.yinjia.mes.service.TestApplySummaryService testApplySummaryService,
+                        com.yinjia.mes.service.EquipUseSummaryService equipUseSummaryService) {
         this.service = service;
         this.configService = configService;
         this.reportColumnSettingsService = reportColumnSettingsService;
@@ -119,6 +122,7 @@ public class PxController {
         this.purInSplit = purInSplit;
         this.procBomSync = procBomSync;
         this.testApplySummaryService = testApplySummaryService;
+        this.equipUseSummaryService = equipUseSummaryService;
     }
 
     // 2026-11-18:原「工单扫码领料」的四个端点(/woPick/lines|bom|scanLog|attachDoc|scanLogs)已随页面下架，
@@ -1487,6 +1491,29 @@ public class PxController {
             @RequestParam(required = false) String keyword) {
         perm.requirePanelView("RD_DOM_TEST");
         return ApiResult.ok(testApplySummaryService.summary(from, to, applicant, status, keyword));
+    }
+
+    /**
+     * 设备使用汇总表(2026-12-02 用户口径「设备使用登记表也做一个汇总表」)。
+     *
+     * <p>口径 = 与 {@code /px/testApplySummary} 同款:按「单据日期」区间统计 + 明细一行一单,
+     * 但本面板是**记录表**(rd_equip_use_head × rd_equip_use_detail),没有审批状态,不查 yj_doc_status。</p>
+     *
+     * @param from    起(含),YYYY-MM-DD;空 = 不限
+     * @param to      止(含),YYYY-MM-DD;空 = 不限
+     * @param device  设备名称模糊匹配
+     * @param user    使用人模糊匹配(明细列)
+     * @param keyword 单据编号 / 设备 / 使用人 / 测试项目 / 测试标准 / 使用工位 / 备注
+     */
+    @GetMapping("/equipUseSummary")
+    public ApiResult<Map<String, Object>> equipUseSummary(
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to,
+            @RequestParam(required = false) String device,
+            @RequestParam(required = false) String user,
+            @RequestParam(required = false) String keyword) {
+        perm.requirePanelView("RD_EQUIP_USE");
+        return ApiResult.ok(equipUseSummaryService.summary(from, to, device, user, keyword));
     }
 
     @PostMapping("/callButton")
