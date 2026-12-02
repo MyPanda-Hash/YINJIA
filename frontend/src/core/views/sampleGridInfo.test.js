@@ -170,8 +170,15 @@ test('config：sampleExtSheetCfg.info 无重复项，单号只登记一次', () 
   assert.equal(cust.manualRef, true, '客户名称仍是 manualRef（输入框 + ＋新客户）')
 })
 
-test('config：内部单 info 为空、非开发单复用外部单信息条（不受本次改动拖累）', () => {
+test('config：内部单 info 为空、非开发单有自己的 7 跨列信息条（不受本次改动拖累）', () => {
   assert.deepEqual(sampleIntSheetCfg.info, [], '内部单没有信息条，grid 信息条根本不渲染')
-  assert.equal(sampleNdSheetCfg.info, sampleExtSheetCfg.info, '非开发单按展开继承复用同一份 info')
+  // 2026-12-02 G11：ND **不再**复用 EXT 的 info —— 它自己的表体只有 7 列（掉了 产品整体规格/
+  //   产品功能/性能要求，换成 产品编码/产品名称），而 EXT 的 info 合计 8 跨列 ⇒ 直接继承会让
+  //   信息条竖线与表头错位，且 20 位单号只分到 200px、编辑态被截断（用户报障）。
+  assert.notEqual(sampleNdSheetCfg.info, sampleExtSheetCfg.info, 'ND 要有一份按 7 列重算的 info')
+  const sum = (info) => info.reduce((n, f) => n + (f.span || 1), 0)
+  assert.equal(sampleNdSheetCfg.grid.cols.length, 7, 'ND 表体 7 列')
+  assert.equal(sum(sampleNdSheetCfg.info), 7, 'ND 信息条跨列合计必须等于表体列数')
+  assert.equal(sum(sampleExtSheetCfg.info), 8, 'EXT 信息条仍是 8 跨列')
   assert.equal(sampleNdSheetCfg.info.find((i) => i.key === '客户名称').manualRef, true)
 })

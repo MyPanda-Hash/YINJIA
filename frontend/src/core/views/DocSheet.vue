@@ -705,7 +705,7 @@
               <span class="as-second-label">{{ tt(row.second.label) }}：</span>
               <span class="as-second-value">
                 <el-date-picker
-                  v-if="editable && !signLocked(row.second) && row.second.kind === 'date'"
+                  v-if="editable && !signLocked(row.second) && !secondFromFallback(row.second) && row.second.kind === 'date'"
                   v-model="head[row.second.key]"
                   type="date"
                   value-format="YYYY-MM-DD"
@@ -715,14 +715,14 @@
                   @change="emit('dirty')"
                 />
                 <el-input
-                  v-else-if="editable && !signLocked(row.second)"
+                  v-else-if="editable && !signLocked(row.second) && !secondFromFallback(row.second)"
                   v-model="head[row.second.key]"
                   size="small"
                   maxlength="50"
                   class="as-cell-input as-second-input"
                   @input="emit('dirty')"
                 />
-                <AnnotatedText v-else class="as-ro-text" :text="head[row.second.key] || ''" :field-key="String(row.second.key || '')" />
+                <AnnotatedText v-else class="as-ro-text" :text="secondText(row.second)" :field-key="secondFieldKey(row.second)" />
               </span>
             </div>
           </div>
@@ -1564,6 +1564,33 @@ function autoRowsOf(row) {
   const rows = Math.floor((h - 8) / 24)
   return rows > 0 ? rows : 1
 }
+
+/**
+ * 行内「第二字段」取值（2026-12-02 G7）。
+ * 配置里给了 fallbackKey 的字段（目前只有实施计划第 8 行的「编制日期」）：
+ *   `rd_plan.编制日期` 是历史遗留列、没有登记 yj_field ⇒ 库里永远拿不到值。
+ * 按用户选定口径（零迁移）显示本单「单据日期」——统一在这里解析，模板里不写死字段名。
+ */
+function secondText(second) {
+  if (!second) return ''
+  const own = props.head?.[second.key]
+  if (own !== undefined && own !== null && String(own).trim() !== '') return own
+  const fb = second.fallbackKey ? props.head?.[second.fallbackKey] : undefined
+  return fb === undefined || fb === null ? '' : fb
+}
+/** 本格的值是不是来自兜底键 —— 是则**只读**：兜底值不进本字段，能改就是「改了不落库」的假可编辑 */
+function secondFromFallback(second) {
+  if (!second || !second.fallbackKey) return false
+  const own = props.head?.[second.key]
+  if (own !== undefined && own !== null && String(own).trim() !== '') return false
+  const fb = props.head?.[second.fallbackKey]
+  return fb !== undefined && fb !== null && String(fb).trim() !== ''
+}
+/** 批注/溯源用的字段键：兜底态下指向真正取值的那个键（单据日期） */
+function secondFieldKey(second) {
+  if (!second) return ''
+  return String((secondFromFallback(second) ? second.fallbackKey : second.key) || '')
+}
 /**
  * 签名格同口径只读(2026-10-04):签名格绑的是 signKey(可能不是 c.key 本身 —— 如特采理由行的
  * 「申请人」绑 编制人、底部落款「批准」绑 审批人),此前这些格子**不认**字段只读,于是
@@ -2152,6 +2179,17 @@ defineExpose({ focusField })
 }
 .as-docno-input {
   width: 130px;
+}
+/* 2026-12-02 G11（用户口径「样品单据号在编写状态下显示不全，这个填写框盖住了」）：
+   信息条里的「样品单编号」格复用了上面这条给右上角文书编号的 130px —— 而单号有 20 位
+   （admin-2026-11-17-0001），编辑态被截成 admin-2026-11-1…。信息条整格就是给这一个单号的，
+   故只覆盖信息条内的宽度（吃满格宽、单行不换行）；右上角那格仍维持 130px 不变。 */
+.sg-info-row .as-docno-input {
+  width: 100%;
+  min-width: 0;
+}
+.sg-info-row .as-docno-input :deep(.el-input__inner) {
+  white-space: nowrap;
 }
 /* 右上角固定文件编号（YJ-QR-155/156）：斜体、右对齐、不可点（不是输入框，也不弹参照）。
    2026-11-17 用户口径：「立项申请和项目实施计划的文件编号是红色的，改为黑色」——
