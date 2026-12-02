@@ -798,6 +798,7 @@ export default {
     '计划完工日期': 'Planned Finish',
     '确认将': 'Confirm to set',
     '每箱数量': 'Qty / Box',
+    '勾选即按上面填的批次号生单（打印记录不再决定批次号）': 'Checked lines are generated under the batch no. entered above (print records no longer decide it)',
     '① 本次打印（供应商）：卡面「批次」留空手写，二维码不带批次号': '① This print (supplier): the "Batch" field is left blank for handwriting and the QR code carries no batch no.',
     '② 生单后回到这里，在「已生单可补打」里按生单定的批次号再打一次（卡面与二维码就带批次号）': '② After the receipt is created, come back and print again from "Supplement for received qty" using that batch no. — that label and its QR code carry it',
     '未定（生单后确定）': 'TBD (set when the receipt is created)',

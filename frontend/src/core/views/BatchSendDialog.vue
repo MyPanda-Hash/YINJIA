@@ -24,24 +24,24 @@
         <span class="bsd-chip">{{ tt('采购订单') }}: {{ sourceNo }}</span>
         <!-- 批次号(2026-10-04 用户口径「在生单时批次号就可以修改」):按「**当天 yyyyMMdd**」
              预填(服务端 batchFlowLines 的 nextBatchNo,与生单同源),**这里就能改**,确定后按此号落库;
-             清空则后端按公式重新取号;「恢复默认」把人工值退回预填值。 -->
+             清空则后端按公式重新取号;「恢复默认」把人工值退回预填值。
+             ⚠ 2026-12-02 用户口径「生单里面就不要(让)打印(记录)占位了批次号了,可以自由生单」:
+               勾「已打印待生单」的行**不再**把这个框锁成材料码上的号 —— 号一律由这里自由填。 -->
         <span class="bsd-chip bsd-batch">
           {{ tt('批次号') }}:
           <el-input
             v-model="batchNo"
             size="small"
             class="bsd-batch-inp"
-            :disabled="batchLocked"
             :placeholder="tt('生单时按当天日期生成')"
             maxlength="100"
             clearable
           />
           <el-button
-            v-if="!batchLocked && batchNo !== nextBatchNo"
+            v-if="batchNo !== nextBatchNo"
             link type="primary" size="small" class="bsd-batch-reset"
             @click="batchNo = nextBatchNo"
           >{{ tt('恢复默认') }}</el-button>
-          <span v-if="batchLocked" class="bsd-batch-lock">{{ tt('已按材料码批次号锁定') }}</span>
         </span>
         <span class="bsd-chip bsd-ratio">
           {{ tt('超送比例') }}:
@@ -137,25 +137,19 @@
 
       <!-- ② 下层:已打印的隔离行(2026-10-04 用户口径「打印后的那一行是已经从原来数量隔离出来的,
            没有作废之前是不会与生单有关联的」)—— 这些量已从上层原行**切走**并**多出一行**放这里:
-           批次号 = 材料码上的号、数量 = 打印数量、已送 = 已生单量、剩余 = 未生单量;
+           数量 = 打印数量、已送 = 已生单量、剩余 = 未生单量;
            用它生单后该行**仍留在列表里**但标「已生单」、剩余归 0、勾选框禁用。
-           ⚠ 默认**不勾**它(隔离 ⇒ 要用户显式勾才与生单发生关系);勾到多个批次号时按号分组各出一张单。 -->
+           ⚠ 默认**不勾**它(隔离 ⇒ 要用户显式勾才与生单发生关系)。
+           ⚠ 2026-12-02:**不显示也不采用**「文档记录上的批次号」—— 用户口径「生单里面就不要(让)打印(记录)
+             占位了批次号了,可以自由生单」;这一列原本会把老打印单的号带出来,现在纯碍事,整列撤掉。 -->
       <div v-if="printedRows.length" class="bsd-printed">
         <div class="bsd-printed-title">
           {{ tt('已打印待生单') }}
-          <span class="bsd-tip">{{ tt('勾选即按该批次号生单；勾到多个批次号会按号分成多张单据') }}</span>
+          <span class="bsd-tip">{{ tt('勾选即按上面填的批次号生单（打印记录不再决定批次号）') }}</span>
         </div>
         <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
           :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked">
           <el-table-column type="selection" width="38" :selectable="rowSelectable" />
-          <!-- 批次号(2026-12-02 两段式):供应商先打的那一趟**没有号**,要等这次生单定 ——
-               空单元格会被当成"数据没出来",所以显式写「生单时定号」 -->
-          <el-table-column :label="tt('批次号')" min-width="110" show-overflow-tooltip>
-            <template #default="{ row }">
-              <span v-if="row['批次号']">{{ row['批次号'] }}</span>
-              <span v-else class="bsd-tip">{{ tt('生单时定号') }}</span>
-            </template>
-          </el-table-column>
           <el-table-column prop="行号" :label="tt('行号')" width="44" />
           <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
           <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="100" show-overflow-tooltip />
@@ -206,8 +200,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, nextTick, onUnmounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 // 生单行构造:勾选是权威(未勾选的行不生成)—— 纯函数,见 core/selection/batchSendLines.js
@@ -291,13 +285,8 @@ const rows = computed(() => allRows.value.filter((r) => r.rowKind !== 'printed')
 /** 下层:已打印的隔离行 */
 const printedRows = computed(() => allRows.value.filter((r) => r.rowKind === 'printed'))
 const printedPicked = ref([])
-/** 下层勾选行涉及的批次号(1 个 ⇒ 顶部批次号锁死为该号;>1 个 ⇒ 按号分组各出一张单) */
-const printedBatches = computed(() => [...new Set(
-  printedPicked.value.filter((r) => r['批次号']).map((r) => r['批次号']),
-)])
-const batchLocked = computed(() => printedBatches.value.length === 1)
-// 勾了已打印行 ⇒ 批次号以材料码为准(标签已印在实物上,系统只能服从)
-watch(printedBatches, (bs) => { if (bs.length === 1) batchNo.value = bs[0] })
+// 批次号(2026-12-02 口径):**不锁、不按打印记录的号拆单** —— 勾了已打印行顶部照样自由填/改,
+// 一张单一个号全部并进这一张(用户口径「生单里面就不要(让)打印(记录)占位了批次号了,可以自由生单」)。
 /** 已生单的隔离行(剩余=0)不允许再勾;其余行照旧 */
 function rowSelectable(row) {
   return capOf(row) > 0
@@ -494,55 +483,27 @@ async function confirm() {
       }))
     }
   }
-  const rowOf = (lineKey) => allRows.value.find((r) => r.lineKey === lineKey) || {}
-  const isPrinted = (l) => rowOf(l.lineKey).rowKind === 'printed'
-  const resvKeys = [...new Set(lines.filter(isPrinted).map((l) => String(rowOf(l.lineKey)['批次号'] || '')).filter(Boolean))]
-  if (resvKeys.length > 1 && lines.some((l) => !isPrinted(l))) {
-    ElMessage.warning(tt('勾选了多个已打印批次号时不能同时送未打印量：请先按已打印行生单，或把未打印量分开操作'))
-    return
-  }
-  if (resvKeys.length > 1) {
-    try {
-      await ElMessageBox.confirm(
-        `${tt('已打印隔离行涉及多个批次号，将按批次号分成多张单据生成：')}\n${resvKeys.join('、')}`,
-        tt('分批生单'), { type: 'info' })
-    } catch { return }
-  }
-  // 目标批次号分组:隔离行取**它自己的号**;原行取顶部输入框的号 ——
-  // 勾了隔离行时顶部已被锁定为该号,于是"未打印量"自然并进同一张单(整单同一个号)。
-  const byBatch = new Map()
-  for (const l of lines) {
-    const target = (isPrinted(l) ? String(rowOf(l.lineKey)['批次号'] || '') : '') || String(batchNo.value || '').trim()
-    if (!byBatch.has(target)) byBatch.set(target, [])
-    byBatch.get(target).push(l)
-  }
+  // 批次号(2026-12-02):一张单**一个**号,且只认顶部输入框 —— 已打印隔离行的老号不再参与,
+  // 所以这里不再分组、不再有"多批次号拆单/不能混送"那两道闸门(用户口径「可以自由生单」)。
+  // 空号 ⇒ 不传 batchNo,后端按当天日期取号。
   saving.value = true
   try {
-    const post = (payload) => engine.batchFlowGenerate({
+    const target = String(batchNo.value || '').trim()
+    const res = await engine.batchFlowGenerate({
       sourcePanel: props.sourcePanel, targetPanel: props.targetPanel, sourceNo: props.sourceNo,
-      overRatio: ratio.value, ...payload,
+      overRatio: ratio.value, lines,
+      ...(target ? { batchNo: target } : {}),
     })
-    const made = []
-    for (const [target, g] of byBatch) {
-      made.push(await post({ lines: g, batchNo: target }))
-    }
     // 批次号已在生单这一刻定稿 —— 提示里回显**真号**(res['批次号']),不再是"以后再取"
-    if (made.length === 1) {
-      const res = made[0]
-      const no = String(res?.['批次号'] || batchNo.value || nextBatchNo.value || '')
-      ElMessage.success(no
-        ? `${tt('已生成')} ${res['编号']}（${tt('批次号')} ${no}）`
-        : `${tt('已生成')} ${res['编号']}`)
-    } else {
-      ElMessage.success(`${tt('已按批次号生成')} ${made.length} ${tt('张单据')}：`
-        + made.map((r) => `${r['编号']}(${r['批次号']})`).join('、'))
-    }
-    const first = made[0] || {}
+    const no = String(res?.['批次号'] || target || nextBatchNo.value || '')
+    ElMessage.success(no
+      ? `${tt('已生成')} ${res['编号']}（${tt('批次号')} ${no}）`
+      : `${tt('已生成')} ${res['编号']}`)
     emit('generated', {
-      panel: first.gotoPanel || props.targetPanel,
-      no: first['编号'],
-      batchNo: String(first['批次号'] || ''),
-      count: made.length,
+      panel: res?.gotoPanel || props.targetPanel,
+      no: res?.['编号'],
+      batchNo: String(res?.['批次号'] || ''),
+      count: 1,
       silent: true,      // 本对话框已把"生成了几张"说清了,列表页不用再说一遍
     })
     emit('update:modelValue', false)
@@ -562,8 +523,6 @@ async function confirm() {
 .bsd-batch { display: inline-flex; align-items: center; gap: 4px; }
 .bsd-batch-inp { width: 190px; }
 .bsd-batch-reset { padding: 0 2px; }
-/* 勾了已打印行 ⇒ 批次号以材料码为准(输入框禁用 + 说明) */
-.bsd-batch-lock { color: #b88230; }
 /* 上下两层:上层原行明细 / 下层已打印隔离行(2026-10-04) */
 .bsd-printed { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
 .bsd-printed-title { font-size: 12.5px; color: #46586e; display: flex; gap: 8px; align-items: baseline; }

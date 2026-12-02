@@ -4,7 +4,9 @@
 
      两条链路共用一套界面(后端 /px/push/lines 下发同一份行契约):
        · 分批链路(目标面板配了表头「批次号」,如 采购订单→送料暂收单):行 = 订单行(数量已切走已打印量)
-         + 已打印隔离行(自带批次号,必须显式勾);顶部可按单改批次号,勾到多个已打印批次号时按号拆单;
+         + 已打印隔离行(必须显式勾);顶部按单**自由填**批次号 ——
+           2026-12-02 用户口径「生单里面就不要(让)打印(记录)占位了批次号了,可以自由生单」:
+           已打印行不再显示/采用它们的老号,也不再按号拆单;
        · 普通推式生单(销售订单→销售出库单 / 生产工单→产成品入库单):剩余量 = 数量 − 行级已生单量,
          于是"先送一部分、剩下的以后再生"成立 —— 这就是"可以勾选和选择数量"的落点。
 
@@ -112,7 +114,8 @@
           <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="80" show-overflow-tooltip />
           <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="64" show-overflow-tooltip />
           <el-table-column prop="计量单位" :label="tt('单位')" width="44" />
-          <el-table-column v-if="meta.batchFlow" prop="批次号" :label="tt('批次号')" min-width="72" show-overflow-tooltip />
+          <!-- 批次号列(2026-12-02 撤掉):原本放的是"已打印隔离行带来的老号",可自由生单后它不参与任何判断,
+               留着只会让人以为生单的号来自打印记录(批次号在上面的输入框里填) -->
           <el-table-column prop="数量" :label="tt('数量')" width="60" align="right" />
           <el-table-column prop="已送数量" :label="tt('已生单')" width="56" align="right" />
           <el-table-column prop="剩余数量" :label="tt('剩余')" width="56" align="right" />
@@ -216,7 +219,7 @@ import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 import {
   buildDocsPayload, capOf, defaultPickKeys, docSummary, hasKingdeeQty, isPrintedRow,
-  kingdeeShort, kingdeeUnrecvOf, mixedBatchBlocked, picksOf, sumPicked,
+  kingdeeShort, kingdeeUnrecvOf, picksOf, sumPicked,
 } from '@core/selection/pushGenerateLines'
 // 生单时的「仓库 / 仓位」预填(2026-11-13 用户口径):取数、级联候选、提交键都在这一份纯函数里
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
@@ -567,8 +570,8 @@ async function confirm() {
       if (Number(qtyOf[row.lineKey] || 0) > cap) qtyOf[row.lineKey] = cap
     }
   }
-  const blocked = mixedBatchBlocked(docs.value, pickedByDoc, qtyOf)
-  if (blocked) { ElMessage.warning(tt(blocked)); return }
+  // 批次号(2026-12-02):不再有"多批次号混送"的拦截 —— 批次号由上面输入框自由填,
+  // 已打印行的老号不参与(见 core/selection/pushGenerateLines.js 的 mixedBatchBlocked 注释)
   const payloadDocs = buildDocsPayload(docs.value, pickedByDoc, qtyOf)
   if (!payloadDocs.length) { ElMessage.warning(tt('请至少勾选一行并填写本次生单数量')); return }
   // 仓库 / 仓位随行提交(2026-11-13):空值不写键 —— 后端据此判"没选",走来源映射/默认仓位那套

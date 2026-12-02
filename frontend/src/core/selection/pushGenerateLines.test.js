@@ -12,7 +12,6 @@ import {
   mixedBatchBlocked,
   pickedCount,
   picksOf,
-  printedBatchesOf,
   rowSelectable,
   sumPicked,
 } from './pushGenerateLines.js'
@@ -23,8 +22,12 @@ import {
  * 覆盖用户口径(2026-10-31):
  *   ① 生单要能**勾选**、能**选数量**(未勾选/数量 0 的行不进新单);
  *   ② 批量生单 = 多张来源单一起挑行 → 每张单各自生成一条提交体;
- *   ③ 分批链路按批次号拆分;已打印隔离行必须显式勾、且不能与未打印量混在多个批次号里;
+ *   ③ 分批链路:批次号**只认该单顶部输入框**(生单自由填);
  *   ④ 可生单上限与后端同公式(超送比例),隔离行按服务端上限(不可超)。
+ *
+ * 2026-12-02 口径修订(用户原话「生单里面就不要打印的占位了批次号了。可以自由生单」):
+ *   已打印隔离行的老批次号**不再**参与生单 —— 不锁输入框、不按号拆单、也不再拦"多批次混送"
+ *   (原 ③ 的"按号拆分/混送拦截"两条断言随之改成"一张单一条")。
  */
 
 const orderRow = (key, qty, sent = 0, returned = 0, extra = {}) => ({
@@ -79,7 +82,7 @@ test('buildDocsPayload:批量生单 = 每张来源单一条(多张单各自生�
   ])
 })
 
-test('buildDocsPayload:分批链路带批次号;多个已打印批次号按号拆成多张单', () => {
+test('buildDocsPayload:分批链路 = 一张单一条,批次号只取该单输入框(打印记录的老号不再拆单)', () => {
   const docs = [{
     sourceNo: 'PO1', batchFlow: true, batchNo: '20261031',
     lines: [
@@ -89,23 +92,31 @@ test('buildDocsPayload:分批链路带批次号;多个已打印批次号按号�
     ],
   }]
   const payload = buildDocsPayload(docs, { PO1: ['PO1#1', 'PO1#1@7', 'PO1#1@8'] }, { 'PO1#1': 10, 'PO1#1@7': 40, 'PO1#1@8': 30 })
-  assert.equal(payload.length, 3)
-  assert.deepEqual(payload.map((p) => p.batchNo).sort(), ['20261020', '20261021', '20261031'])
-  assert.deepEqual(payload.find((p) => p.batchNo === '20261031').lines, [{ lineKey: 'PO1#1', qty: 10 }])
+  // 2026-12-02:不再按已打印批次号拆成 3 条 —— 一张单一个号,号来自顶部输入框
+  assert.equal(payload.length, 1)
+  assert.equal(payload[0].batchNo, '20261031')
+  assert.deepEqual(payload[0].lines.map((l) => l.lineKey), ['PO1#1', 'PO1#1@7', 'PO1#1@8'])
 })
 
-test('printedBatchesOf / mixedBatchBlocked:多批次 + 未打印量必须拦下', () => {
+test('buildDocsPayload:顶部批次号清空 ⇒ 不传 batchNo(后端按当天日期取号)', () => {
+  const docs = [{
+    sourceNo: 'PO1', batchFlow: true, batchNo: '   ',
+    lines: [orderRow('PO1#1', 100), printedRow('PO1#1@7', 40, 0, '20261020')],
+  }]
+  const payload = buildDocsPayload(docs, { PO1: ['PO1#1', 'PO1#1@7'] }, { 'PO1#1': 10, 'PO1#1@7': 40 })
+  assert.equal(payload.length, 1)
+  assert.equal('batchNo' in payload[0], false, '空号不落 batchNo 键(交给后端取号)')
+})
+
+test('mixedBatchBlocked:2026-12-02 起恒放行(打印记录不再占位批次号,可以自由生单)', () => {
   const doc = {
     sourceNo: 'PO1', batchFlow: true, batchNo: '20261031',
     lines: [orderRow('PO1#1', 100), printedRow('PO1#1@7', 40, 0, 'B1'), printedRow('PO1#1@8', 30, 0, 'B2')],
   }
   const all = ['PO1#1', 'PO1#1@7', 'PO1#1@8']
-  assert.deepEqual(printedBatchesOf(doc, all.map((k) => ({ lineKey: k }))), ['B1', 'B2'])
-  assert.match(mixedBatchBlocked([doc], { PO1: all }, { 'PO1#1': 1, 'PO1#1@7': 40, 'PO1#1@8': 30 }), /多个已打印批次号/)
-  // 只勾已有打印行(不含未打印量):放行,由 buildDocsPayload 拆单
+  // 旧口径会在这里拦一句"勾选了多个已打印批次号时不能同时送未打印量";现在必须放行
+  assert.equal(mixedBatchBlocked([doc], { PO1: all }, { 'PO1#1': 1, 'PO1#1@7': 40, 'PO1#1@8': 30 }), '')
   assert.equal(mixedBatchBlocked([doc], { PO1: ['PO1#1@7', 'PO1#1@8'] }, { 'PO1#1@7': 40, 'PO1#1@8': 30 }), '')
-  // 普通链路不受这条限制
-  assert.equal(mixedBatchBlocked([{ sourceNo: 'A', lines: [orderRow('A#1', 1)] }], { A: ['A#1'] }, { 'A#1': 1 }), '')
 })
 
 test('sumPicked / pickedCount:合计只算已勾选并填了量的行', () => {
