@@ -118,8 +118,12 @@ Head '3 守护任务(每 1 分钟自检)'
 try {
     $q = (& cmd.exe /c 'schtasks /query /tn "YinjiaMesPrintAgent-Watch" /fo list /v' 2>&1 | Out-String)
     if ($q -match 'YinjiaMesPrintAgent-Watch') {
+        # 2026-12-02:原来按"任务名/状态/上次运行…"这些**中文标签**过滤 —— 现场 Win7 上
+        #   cmd 输出编码对不上时一条都匹配不到 ⇒ 这一段整片空白,现场误判成"没有守护任务"
+        #   (补启动那边则说"没有 ← 需要补",两边打架)。改成原样输出全部非空行,宁可长一点。
         foreach ($ln in ($q -split "`r?`n")) {
-            if ($ln -match '任务名|TaskName|状态|Status|上次运行|Last Run|上次结果|Last Result|要运行的任务|Task To Run|登录模式|Logon Mode') { Out2 ('  ' + $ln.Trim()) }
+            $s = $ln.Trim()
+            if ($s) { Out2 ('  ' + $s) }
         }
     } else { Out2 '  [没有] 守护任务不存在 —— 代理掉了不会自动起来(重跑一次「安装.bat」)' }
 } catch { Out2 ('  查询失败:' + $_.Exception.Message) }
