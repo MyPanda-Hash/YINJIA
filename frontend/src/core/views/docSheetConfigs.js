@@ -322,12 +322,24 @@ export const qcSheetCfgs = {
       ] },
       // 2026-11-23 用户口径「这每个责任人都是不同的责任人，而不是作为同一个责任人」:
       //   五处落款各自绑独立列(迁移 tools/migrate-qc-bhc-resp-per-section-20261123.sql)，
-      //   不再共用表头「责任人」。表头「责任人」列保留原语义(本单业务责任人，后端预填可改)。
+      //   不再共用表头「责任人」。
+      // 2026-12-02 用户口径「表头的责任人不自动带当前用户，自己填写;底部的责任人是当前账号，
+      //   但可以改」:表头「责任人」(上一行 pairs 格)回归**纯业务值** —— 后端不再预填、
+      //   提交审批也不再刷新它;底部落款第一格「责任人」改绑独立列「落款责任人」
+      //   (迁移 tools/migrate-qc-bh-owner-opinion-20261202.sql)，建单预填当前账号姓名、可手改。
+      //   两格彻底分开:改一个不影响另一个。
       { kind: 'section', label: '一．问题描述（可附图片，必要时另附问题品）', key: '问题描述', h: 110, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '问题描述责任人', attach: '附件' },
       { kind: 'section', label: '二．原因分析', key: '原因分析', h: 100, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '原因分析责任人' },
       { kind: 'section', label: '三．性能验证', key: '性能验证', h: 90, max: 1000, dateKey: '单据日期', sign: '责任人', signKey: '性能验证责任人' },
+      // 2026-12-02 用户口径「处理意见要能填写;提交审批之后只显示勾选的那一条和后面填的文字」:
+      //   · checksNote = 勾选项后面的**可填写说明**列(qc_bhc/qc_bhc_cp.处理意见说明 nvarchar(1000),
+      //     迁移 tools/migrate-qc-bh-owner-opinion-20261202.sql);
+      //   · checksRoOnly = 只读态(提交审批后)只渲染**已勾选**的那一条 + 其后文字,
+      //     未勾选项不再印在纸面上(旧行为:四个选项一直印着)。
+      //   两个开关都是 section 级,其它面板的 checks 行为一字不动。
       { kind: 'section', label: '四．不合格品处理意见', key: '处理意见', h: 70, dateKey: '单据日期', sign: '品质部', signKey: '处理意见责任人',
-        checks: ['返工达到规定要求', '让步使用', '报废', '筛选合格品留用'] },
+        checks: ['返工达到规定要求', '让步使用', '报废', '筛选合格品留用'],
+        checksNote: '处理意见说明', checksNoteMax: 1000, checksNoteRows: 2, checksRoOnly: true },
       { kind: 'section', label: '五．相关部门处理意见', h: 34 },
       { kind: 'dept', label: '产品开发部意见', h: 130, subs: [
         // 2026-12-01 用户口径「这些内容都要可以勾选」:部门意见的「同意使用/不同意使用」由纸面装饰
@@ -347,7 +359,17 @@ export const qcSheetCfgs = {
       ] },
     ],
     signKind: 'plain',
-    signCells: qcSignStd('责任人'),
+    // 底部落款(2026-12-02 用户口径「表头的责任人不自动带当前用户,自己填写;底部的责任人为
+    //   当前账号,但是要能修改」):第一格纸面印「责任人」,绑**独立列「落款责任人」** ——
+    //   建单预填当前账号姓名、可手改、提交审批时为空才兜底
+    //   (见 ButtonService.QC_DOC_PREPARER / PREPARER_EDITABLE_PANELS)。
+    //   ⚠ 此前这一格绑的是表头业务格「责任人」⇒ 填一处两处一起变、而且是同一个名字;
+    //   2026-12-02 起表头「责任人」只由用户自己填,后端不再预填、提交也不刷新。
+    signCells: [
+      { label: '责任人', key: '落款责任人', flex: 1 },
+      { label: '审核', key: '审核人', flex: 1 },
+      { label: '批准', key: '审批人', flex: 1 },
+    ],
   },
 
   // 不合格品处理单(来料)(YJ-QR-60 表单,独立面板 + 独立表,挂 品质管理 > 来料品质)

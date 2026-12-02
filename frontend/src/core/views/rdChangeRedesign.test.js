@@ -11,7 +11,8 @@
  *      但落库仍必须是**账号**：后端 submitSignoff/signersOf 按账号校验启用状态、发通知、
  *      写 yj_form_approval.operator（见 ButtonService.signersOf 按 [,，、;；\s] 切分）。
  *      ⇒ 显示名与存储值分离，本测试同时钉住两头。
- *   ③ 「四、库存产品处理方式」「五、其它」两段**整段删除**。
+ *   ③ 「五、其它」整段删除；「四」这一段 2026-12-02 按新口径**换成**「四、库存产品处理方式」
+ *      （原料/半成品/成品 三行 ×(勾选框/数量/处理方式)，旧「四、相关变更」下线 —— 见 ⑥）。
  *
  * 单测跑不了模板分支，按仓库既有做法读源码钉住（同 rdChangeConfig.test.js）。
  */
@@ -153,17 +154,21 @@ test('⑦ 文件编码挪到右上角（替换单据编号）且是固定值', (
   assert.ok(bodyCells.some((c) => c.key === '单据编号'), '表格里的「单据编号」行要保留')
 })
 
-test('⑥ 「四、库存产品处理方式」「五、其它」两段整段删除', () => {
+test('⑥ 「五、其它」仍删除；「四、库存产品处理方式」按 2026-12-02 口径**回来**（替代「四、相关变更」）', () => {
+  // 口径演变：2026-11-11 用户要求「四五内容区去掉」，两段一起删；
+  //   2026-12-02 用户改口径「相关变更这一段去掉，改成库存产品处理方式（原料/半成品/成品 各一行）」
+  //   ⇒ 「四」回来了，但内容是**三行表格**，不是原来的「相关变更」长文本。
+  // 本条的意图不变：不该出现在纸上的段/字段不得回流。
   const bars = (cfg.tailSections || []).map((s) => s.bar)
-  assert.ok(!bars.some((b) => String(b).includes('库存产品处理方式')), '四、库存产品处理方式 必须删掉')
-  assert.ok(!bars.some((b) => String(b).includes('其它')), '五、其它 必须删掉')
-  // 这两段独有的字段不该再出现在纸面上
+  assert.ok(!bars.some((b) => String(b).includes('其它')), '五、其它 仍必须删掉')
+  assert.ok(bars.some((b) => String(b).includes('库存产品处理方式')), '四、库存产品处理方式 应已回流（2026-12-02 用户口径）')
+  assert.ok(!bars.some((b) => String(b).includes('相关变更')), '旧「四、相关变更」整段下线')
+  // 「五、其它」独有的字段不该再出现在纸面上
   const seen = new Set((cfg.tailSections || []).flatMap((s) => (s.rows || []))
     .flatMap((r) => r.grid || []).flatMap((c) => [c.key, c.label]).filter(Boolean))
-  for (const k of ['原料数量', '成品处理方式', '文件管理人', '文件使用范围']) {
-    assert.ok(!seen.has(k), `${k} 属于已删除的四/五段，不该还留着`)
+  for (const k of ['文件管理人', '文件使用范围']) {
+    assert.ok(!seen.has(k), `${k} 属于已删除的「五、其它」段，不该还留着`)
   }
-  // 三.相关变更 与 批准 仍要保留（删的是四、五，不是把尾巴全砍）
-  assert.ok(bars.some((b) => String(b).includes('相关变更')), '三.相关变更 应保留')
+  // 批准 段仍在（删的从来不是"尾巴全砍"）
   assert.ok(bars.some((b) => String(b).includes('批准')), '批准 段应保留')
 })

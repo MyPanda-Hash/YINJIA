@@ -343,6 +343,13 @@ public class QcInspAutoService {
         head.put("产品名称", str(p.get("mc")));
         String spec = str(p.get("gg"));
         if (!spec.isEmpty()) head.put("规格型号", spec);
+        // 客户名称(2026-12-02 用户口径「新建的出货检验单表头要有客户名称」):
+        //   工单行取数(PLANG_COLS)已 LEFT JOIN dm_kh 带回客户名 ⇒ 出货检验(功能)表头写入。
+        //   下游「总结论=不合格」自动生成的不合格品处理单靠 ButtonService.shipInspNgGenerate
+        //   的**同名字段复制**拿客户名称;上游空 ⇒ 处理单也空(这就是之前处理单客户名称空着的根因)。
+        //   历史出货检验单不回溯(用户口径),只保证新建的有值。
+        String custName = str(p.get("客户名称"));
+        if (!custName.isEmpty()) head.put("客户名称", custName);
         String batch = str(p.get("批次号"));
         if (!batch.isEmpty()) head.put("批次号", batch);
         String line = str(p.get("scx"));
@@ -394,6 +401,10 @@ public class QcInspAutoService {
         head.put("产品名称", firstNonBlank(str(r.get("产品名称")), str(p.get("mc"))));
         String spec = firstNonBlank(str(r.get("规格型号")), str(p.get("gg")));
         if (!spec.isEmpty()) head.put("规格型号", spec);
+        // 客户名称(2026-12-02):与功能单(procInspHead)同口径 —— 表观单判不合格会生成
+        //   不合格品处理单(成品),那张单的客户名称同样由 shipInspNgGenerate 同名复制得来。
+        String custName = str(p.get("客户名称"));
+        if (!custName.isEmpty()) head.put("客户名称", custName);
         // 生产线取**末道那道**的实际线(自动补线后 plang.scx 已切到该线;台账实际线更准)
         String line = firstNonBlank(e.line(), firstNonBlank(str(r.get("生产线")), str(p.get("scx"))));
         if (!line.isEmpty()) {

@@ -411,8 +411,11 @@ public class ButtonService {
         // 首件/制程检验单的编制格同样是「检验员」(纸面表尾第一格=检验人),但「检验员」本身是**检验人业务值**
         // (默认当前电脑端登录人,defaultQcInspector 保存时只填空值)⇒ 归 PREPARER_EDITABLE_PANELS 例外类:
         // 该键照常收下(下面的 remove(prepCol) 对它不生效),提交审批只在为空时兜底写提交人。
-        // ⚠ 例外:QC_BHC/QC_BHZ 的「责任人」格也是**预填型**(用户口径「预填,让他自己修改」)
+        // ⚠ 例外:QC_BHC/QC_BHCP/QC_BHZ 的落款格是**预填型**(用户口径「预填,让他自己修改」)
         //   —— 该键照常收下,不然用户改的值存不进去。
+        //   2026-12-02:QC_BHC/QC_BHCP 的落款格已从表头「责任人」拆成独立列「落款责任人」
+        //   (用户口径「表头的责任人不自动带当前用户,底部的责任人是当前账号但可以改」),
+        //   所以这两张单的「责任人」不再是编制格,上面这条 remove 不再碰它、也不会再预填它。
         //   2026-12-01:QC_JJF/QC_SCP 的编制格已拆成独立「编制人」列(纯落款),
         //   它们的「责任人」不再是编制格 —— 由下面的 remove(编制人) 之外自然收下(见 RESP_OWNER_PREFILL)。
         String prepCol = preparerColOf(def.code());
@@ -1199,8 +1202,9 @@ public class ButtonService {
                 prefillRespOwner(def, no, user);
                 // 紧急放行申请单:建单即带出「责任人 / 责任部门」(仅空值;本分支直接 return,故在此补)
                 prefillRespDept(def, no, user);
-                // 产品变更申请单:建单即铺部门评审行(照 YJ-QR-130 纸面 7 个部门)
-                if (CHANGE_PANEL.equals(def.code())) ensureChangeDeptRows(def, no, user);
+                // 产品变更申请单:建单即按**会签人所属部门**铺部门评审行(2026-12-02 用户口径第 5 条;
+                //   会签人还没填 ⇒ 回退全部部门,见方法注释)
+                if (CHANGE_PANEL.equals(def.code())) ensureChangeDeptRows(def, no, user, head);
                 // 四个受控文件的编辑门禁在**空草稿分支也要过**(2026-09-21 全流程走查发现的门禁洞):
                 // 该分支原来直接 return,于是"带产品编号 + 不带明细"的一次调用就能给**别人负责的已分发
                 // 产品**建出一张空白草稿(实测品质部账号建成 MP-xxxx)。UI 的「新增」不带产品编号,
@@ -1328,9 +1332,11 @@ public class ButtonService {
         // 保存后比对——变了就通知关联出货检验计划表核对(编号=产品编号,2026-09-11 用户口径)
         List<String> specTestOld = "RD_SPEC_DOC".equals(def.code()) && no != null
                 && "Y".equals(modifyStateOf(def.code(), no)) ? specTestRowsSnapshot(no) : null;
-        // 产品变更申请单:先保 7 个部门行在册,再按"部门↔账号"过一遍按格门禁(非本部门一律还原)
+        // 产品变更申请单:先按**本单会签人所属部门**保部门评审行在册,再按"部门↔账号"过一遍按格门禁
+        // (2026-12-02 用户口径第 5 条「根据会签人带入各个部门行」;传 head 是因为表头在本段之后才 upsert,
+        //  只读库会拿到上一版会签人 —— 见 ensureChangeDeptRows 注释)
         if (CHANGE_PANEL.equals(def.code())) {
-            ensureChangeDeptRows(def, no, user);
+            ensureChangeDeptRows(def, no, user, head);
             gateChangeDetail(def, items, no, user, signoffFillOnly);
         }
         // 批号按「日期+3位流水」补号(用户 2026-10-18 口径「后面新加的真实数据就按日期加三位流水来」):
@@ -4457,11 +4463,12 @@ public class ButtonService {
         // 质量单据:纸面「编制」格 = **提交审批的人**(2026-10-04 用户口径;
         // 2026-11-04 出厂检验报告加入,它的编制格列名是「检验员」;2026-11-06 首件/制程检验单加入,
         //   编制格同样是「检验员」,但那是检验人业务值 ⇒ 归 PREPARER_EDITABLE_PANELS,仅空值兜底)。
-        // 落点在提交这一刻而非保存 —— 编制格各表绑的列不同(编制人/填写人/责任人/检测人/检验员,
+        // 落点在提交这一刻而非保存 —— 编制格各表绑的列不同(编制人/填写人/落款责任人/检测人/检验员,
         // 见 QC_DOC_PREPARER);谁提交谁就是编制人;驳回后换人重提也随之更新。
-        // ⚠ 预填型(QC_BHC/QC_BHZ/QC_SCP 的责任人、QC_PROC_INSP/QC_FIRST_INSP 的检验员)例外:
-        //   **只在为空时**兜底填提交人 —— 用户已经自己填/改过的值不许被审批动作抹掉
-        //   (那些是"产品负责人"/"实际检验人"业务值)。
+        // ⚠ 预填型(QC_BHC/QC_BHCP 的落款责任人、QC_BHZ 的责任人、QC_SCP 的责任人、
+        //   QC_PROC_INSP/QC_FIRST_INSP 的检验员)例外:**只在为空时**兜底填提交人 ——
+        //   用户已经自己填/改过的值不许被审批动作抹掉
+        //   (那些是"产品负责人"/"实际检验人"/落款人业务值)。
         String prep = preparerColOf(def.code());
         if (!prep.isBlank()) {
             boolean editable = !preparerEditableColOf(def.code()).isBlank();
@@ -5112,9 +5119,15 @@ public class ButtonService {
             Map.entry("QC_LYB", "编制人"),        // YJ-QR-119 来料异常分析报告
             Map.entry("QC_SCY", "编制人"),        // YJ-QR-120 生产异常分析报告
             Map.entry("QC_BHG", "填写人"),        // YJ-QR-11  不合格报告(制程)
-            Map.entry("QC_BHC", "责任人"),        // YJ-QR-59  不合格品处理单(制程)
+            Map.entry("QC_BHC", "落款责任人"),     // YJ-QR-59  不合格品处理单(制程)
             // 2026-11-24:不合格品处理单(成品) —— 出货检验(表观)判不合格的去向,纸面/审批链与制程单同形
-            Map.entry("QC_BHCP", "责任人"),
+            Map.entry("QC_BHCP", "落款责任人"),
+            // 2026-12-02 用户口径(不合格品处理单 制程/成品):「表头的责任人不自动带当前用户,自己填写;
+            //   底部的责任人是当前账号,但可以改」—— 底部落款格(纸面印「责任人」)从表头业务格「责任人」拆出来,
+            //   改绑独立列「落款责任人」(迁移 tools/migrate-qc-bh-owner-opinion-20261202.sql)。
+            //   表头「责任人」回归纯业务值:不预填、提交审批不刷新、save() 照常收下用户填的值。
+            //   ⚠ 这两张仍留在 PREPARER_EDITABLE_PANELS(落款格可手改),也仍在本 Map(key 集 =
+            //     ADMIN_L2_PANELS ⇒ 两级审批形态不变)。
             Map.entry("QC_BHZ", "责任人"),        // YJ-QR-64  不合格品处理单(自制物料)
             // 2026-12-01 用户口径(紧急放行通知单截图):「放行通知单中的编制要为当前帐号的姓名,
             //   责任人要能修改」—— 编制格从「责任人」拆出来,改绑独立只读列「编制人」
@@ -5127,11 +5140,16 @@ public class ButtonService {
 
     /**
      * {@link #ADMIN_L2_PANELS} 里「编制」格**不是**纯落款、同时充当业务格的那几张 ——
-     * QC_BHC / QC_BHZ 的「责任人」(= 表头「产品负责人」格),
+     * QC_BHZ 的「责任人」(= 表头「产品负责人」格;QC_BHC/QC_BHCP 已于 2026-12-02 改绑
+     * 「落款责任人」，见表尾说明),
      * 以及 2026-11-06 起加入的首件检验单 / 制程检验单的「检验员」(= 检验人业务值)。 // ⚠ 2026-11-09 起首件/制程改**单级审批**,已移出两级名单(见 SINGLE_LEVEL_INSP_PANELS)
      * <p>⚠ 2026-12-01:QC_JJF / QC_SCP 的编制格已从「责任人」拆成独立只读列「编制人」
      *   (用户口径「编制要为当前帐号姓名」/「编制为当前账号姓名」)⇒ 这两张不再登记在本集合,
      *   责任人回归业务值口径(见 {@link #RESP_OWNER_PREFILL})。
+     * <p>⚠ 2026-12-02:QC_BHC / QC_BHCP 的编制格同样从「责任人」拆出,改绑独立列「落款责任人」
+     *   (用户口径「表头的责任人不自动带当前用户,底部的责任人是当前账号但可以改」)。
+     *   这两张**仍留在本集合**,但语义变成「**落款格**可手改」:save() 照常收下「落款责任人」、
+     *   建单预填当前账号姓名、提交审批只在为空时兜底;表头「责任人」既不是编制格也不再预填。
      *
      * 用户口径(2026-10-04):「责任人预填,让他自己修改」。故这几张与其余质量单据不同:
      *   · 字段保持 **editable=1**(前端是可编辑输入框,DocSheet 按 yj_field 元数据判只读);
@@ -5139,6 +5157,9 @@ public class ButtonService {
      *   · **新增草稿时预填**当前用户姓名(只在没有值时写,永不覆盖用户已填/已改的值);
      *   · 提交审批时同样**只在为空时**兜底填提交人(覆盖两级口径上线前建的老草稿)。
      * 其余面板的「编制」格(编制人 / 填写人 / 检测人)= 纯落款,仍为「提交审批时自动写 + 只读」。
+     * ⚠ 2026-12-02:本集合里的 QC_BHC/QC_BHCP 已改绑「落款责任人」(表头「责任人」退出编制格),
+     *   所以上面四条现在作用在**落款格**上:建单预填、可手改、提交只在为空时兜底;
+     *   表头「责任人」不再被这段逻辑碰一下(用户口径「表头的责任人不自动带当前用户」)。
      *
      * <p>⚠ 2026-11-06 首件检验单 QC_FIRST_INSP / 制程检验单 QC_PROC_INSP
      *   (用户口径「首件检验单和制程检验单要实现审批流程」):
@@ -8569,11 +8590,46 @@ public class ButtonService {
     }
 
     /**
-     * 确保 7 个预置部门行存在(幂等,建单/每次保存都调):
-     * ① 有存活行 → 不动;② 有被软删的行 → 复活它(保住 id,行号/引用不乱);③ 都没有 → 插一行空白行。
+     * 确保「本单会签人所属部门」的部门评审行存在(幂等,建单/每次保存都调)。
+     *
+     * <p>用户口径(2026-12-02 第 5 条):「根据会签人带入各个部门行」——
+     * 纸面「三、部门评审意见」不再固定铺 {@code yj_change_dept} 的全部 7 个部门,
+     * 而是按**本单会签人账号各自所属的纸面部门**铺行
+     * ({@code yj_user.dept_id → yj_change_dept.dept_id → 部门},按 sort)。
+     * 前端(RecordSheetPanels + changeDeptRows.js)在选人变化时同步重建同一份行集,
+     * 这里是**保存侧的真源**(前端绕过去也按同一套口径落库)。</p>
+     *
+     * <p>三条口径(每条都对着一个"不能丢用户数据"的边界):</p>
+     * <ol>
+     *   <li><b>期望部门行</b>:存活行复用;被软删的行**复活**(保住 id,行号/引用不乱);都没有 → 插一行空白行。
+     *       与原实现逐字相同,只是行集来源由"全部部门"换成"会签人所属部门"。</li>
+     *   <li><b>会签人为空 ⇒ 回退到全部部门</b>(老单/还没选人时不铺行会让纸面空一片,
+     *       而"部门评审意见"恰恰是这张单的主要填写区)。</li>
+     *   <li><b>不再属于所选会签人的行</b>:只把**空行**软删({@code asp_cancel='Y'});
+     *       已经填过内容(变更后内容/备注/签字/日期任一非空)的行**一律保留**并 {@code log.warn} 留痕 ——
+     *       删行不能抹掉别人已写的评审意见;纸面宁可多一行,不可少一段话。</li>
+     * </ol>
+     *
+     * <p>会签人账号全都查不到部门(如 admin、没配 dept_id 的账号)时**不动行集**,同样 log 留痕:
+     * 凭空清空比多一行糟得多。</p>
+     *
+     * @param head 本次提交的表头(优先用它读「会签人」——表头是**保存之后**才 upsert 的,
+     *             只读库会慢一拍:用户在这张单上改了会签人,这一次保存仍按旧人算部门)。
+     *             传 null 时回落到读库(建单分支已插入表头行,故也能取到)。
      */
-    private void ensureChangeDeptRows(PanelRegistry.PanelDef def, String no, String user) {
-        for (String dept : changeDeptRows()) {
+    private void ensureChangeDeptRows(PanelRegistry.PanelDef def, String no, String user,
+                                      Map<String, Object> head) {
+        List<String> all = changeDeptRows();
+        List<String> signers = changeSignersFor(head, no);
+        List<String> want = signers.isEmpty() ? all : changeDeptRowsOfSigners(signers, all);
+        if (!signers.isEmpty() && want.isEmpty()) {
+            // 选了人但都映射不到部门(admin / 没配 dept_id):不动行集,只留痕
+            log.warn("[变更单] 会签人 {} 在 yj_change_dept 里查不到部门,部门评审行按现状保留 panel={} no={}",
+                    String.join("、", signers), def.code(), no);
+            want = all;
+        }
+        // ① 期望部门行:复活软删 / 复用存活 / 插空行(与原实现逐字一致)
+        for (String dept : want) {
             List<Object> dead = jdbc.queryForList("SELECT TOP 1 id FROM " + def.lineTable()
                             + " WHERE " + def.groupCol() + " = ? AND 部门 = ? AND ISNULL(asp_cancel,'N') = 'Y' ORDER BY id",
                     Object.class, no, dept);
@@ -8593,6 +8649,60 @@ public class ButtonService {
             cols.put("变更后内容", "");
             insertRow(def.lineTable(), cols, user);
         }
+        // ② 会签人非空:不在期望集里的**空行**软删;有内容的行保留并留痕
+        if (signers.isEmpty() || all.isEmpty() || want.containsAll(all)) return;
+        int removed = 0;
+        List<String> kept = new ArrayList<>();
+        for (String dept : all) {
+            if (want.contains(dept)) continue;
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT id, 变更后内容, 备注, 签字, 日期 FROM " + def.lineTable()
+                            + " WHERE " + def.groupCol() + " = ? AND 部门 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    no, dept);
+            for (Map<String, Object> r : rows) {
+                boolean filled = !blankSafe(r.get("变更后内容")).isEmpty() || !blankSafe(r.get("备注")).isEmpty()
+                        || !blankSafe(r.get("签字")).isEmpty() || !blankSafe(r.get("日期")).isEmpty();
+                if (filled) {
+                    kept.add(dept);
+                    continue;
+                }
+                jdbc.update("UPDATE " + def.lineTable()
+                                + " SET asp_cancel = 'Y', asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?",
+                        user, r.get("id"));
+                removed++;
+            }
+        }
+        if (removed > 0 || !kept.isEmpty()) {
+            log.info("[变更单] 按会签人收窄部门评审行 no={} 会签人={} 保留部门={} 软删空行={} 有内容未删部门={}",
+                    no, String.join("、", signers), String.join("、", want), removed,
+                    String.join("、", kept));
+        }
+    }
+
+    /**
+     * 本单会签人账号(优先取**本次提交的表头**,取不到再读库;切分口径与 {@link #signersOf} 一致)。
+     *
+     * <p>为什么优先取表头:saveDoc 里本方法跑在 {@code upsertHeadRow} **之前**,只读库会拿到上一版
+     * 「会签人」—— 用户这张单刚改了会签人,这一次保存仍按旧人算部门,行集要等再存一次才对。</p>
+     */
+    private List<String> changeSignersFor(Map<String, Object> head, String no) {
+        String raw = head != null && head.get("会签人") != null
+                ? blankSafe(head.get("会签人")) : changeHead(no, "会签人");
+        List<String> out = new ArrayList<>();
+        for (String s : raw.split("[,，、;；\\s]+")) {
+            String t = s.trim();
+            if (!t.isEmpty() && !out.contains(t)) out.add(t);
+        }
+        return out;
+    }
+
+    /** 所选会签人 → 纸面部门行(去重;顺序取 {@code all} 的纸面顺序,即 yj_change_dept.sort) */
+    private List<String> changeDeptRowsOfSigners(List<String> signers, List<String> all) {
+        java.util.Set<String> want = new java.util.HashSet<>();
+        for (String u : signers) want.addAll(changeDeptsOf(u));
+        List<String> out = new ArrayList<>();
+        for (String d : all) if (want.contains(d)) out.add(d);
+        return out;
     }
 
     /**

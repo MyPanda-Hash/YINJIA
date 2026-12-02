@@ -140,8 +140,13 @@ public class QcProcInspController {
 
         List<Map<String, Object>> lines = jdbc.queryForList(
                 "SELECT TOP 1 p.pl_no, p.pl_xc, ISNULL(p.dm,N'') AS dm, ISNULL(p.mc,N'') AS mc, ISNULL(p.gg,N'') AS gg,"
-                        + " ISNULL(p.[批次号],N'') AS lot, ISNULL(p.scx,N'') AS scx"
-                        + " FROM dbo.plang p"
+                        + " ISNULL(p.[批次号],N'') AS lot, ISNULL(p.scx,N'') AS scx,"
+                        // 客户名称(2026-12-02 用户口径「新建的出货检验单表头要有客户名称」):
+                        //   客户档案 dm_kh 按工单行 khdm 取名;与 QcInspAutoService.PLANG_COLS 同一 JOIN 口径。
+                        //   出货检验(功能)表头有值 ⇒ 判不合格自动生成的不合格品处理单(制程)
+                        //   才能靠 shipInspNgGenerate 的同名字段复制把客户名称带过去。
+                        + " ISNULL(p.khdm,N'') AS khdm, ISNULL(dk.mc,N'') AS khmc"
+                        + " FROM dbo.plang p LEFT JOIN dbo.dm_kh dk ON dk.dm = p.khdm"
                         + " WHERE p.pl_no=? AND p.pl_xc=? AND ISNULL(p.asp_cancel,'N')<>'Y'"
                         + "   AND " + com.yinjia.mes.service.PlangClose.notClosed("p"), woNo, xc);
         if (lines.isEmpty()) return ApiResult.error(400, "该生产工单行不存在、已作废或已结案：" + woNo + " #" + xc);
@@ -169,6 +174,11 @@ public class QcProcInspController {
         head.put("产品编码", line.get("dm"));
         head.put("产品名称", line.get("mc"));
         head.put("规格型号", line.get("gg"));
+        // 客户名称(2026-12-02 用户口径「新建的出货检验单表头要有客户名称」):
+        //   取客户档案名 dm_kh.mc(出货检验表头的「客户名称」是参照客户档案、落中文名);
+        //   档案里查不到(工单行没填 khdm 或档案缺行)就留空,不拿编码硬填名字。
+        String custName = str(line.get("khmc"));
+        if (!custName.isEmpty()) head.put("客户名称", custName);
         if (!str(line.get("lot")).isEmpty()) head.put("批次号", line.get("lot"));
         String prodLine = str(line.get("scx"));
         if (!prodLine.isEmpty()) {

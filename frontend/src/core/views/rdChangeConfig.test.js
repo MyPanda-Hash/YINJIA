@@ -69,7 +69,9 @@ test('RD_CHANGE 的数据表行也要有最小行高 rowH(空表时别压扁)', 
   assert.match(rec, /:style="dt\.rowH \? \{ height: dt\.rowH \+ 'px' \} : null"/, '数据表行渲染要读 dt.rowH')
 })
 
-// ── 表尾段(四、相关变更 / 批准)── 2026-11-12：原「三.相关变更」与三区撞号，已改为「四、相关变更」
+// ── 表尾段(四、库存产品处理方式 / 批准)──
+// 2026-12-02 用户口径:「相关变更这一段去掉，换成库存产品处理方式」——
+//   旧「四、相关变更」(单行长文本)整段下线，改 3 行 ×(勾选框+物料类型 / 数量 / 处理方式)。
 /**
  * 2026-10-16 用户口径:「这个产品变更申请表的这个位置的格子要大一点,现在有点窄了,
  *   每个格子竖向加长到原来的 1.5 倍」。
@@ -91,24 +93,99 @@ test('表尾段渲染必须认 row.grid 与 row.h(否则调 h 也不生效,行�
     '旧式 {label,key} 尾行仍要渲染')
 })
 
-test('RD_CHANGE 尾段行高 = 原始值与 ×1.5 的**中点**(用户两轮口径:先 ×1.5,再"太长了取中间值")', () => {
+test('RD_CHANGE 尾段换成「四、库存产品处理方式」:3 行 ×(勾选框/数量/处理方式),旧「相关变更」下线', () => {
   const tail = recordSheetConfigs.RD_CHANGE.tailSections || []
   const byBar = Object.fromEntries(tail.map((s) => [s.bar, s]))
-  assert.ok(byBar['四、相关变更'], '尾段「四、相关变更」在')
-  assert.equal(byBar['四、相关变更'].rows[0].h, 115, '相关变更行高:92 与 138 的中点 = 115')
-  assert.equal(byBar['四、相关变更'].rows[0].grid.find((c) => c.area).rows, 3, '长文本格 3 行(1.5 倍那版的口径保留)')
-  // ⚠ 2026-11-11 用户口径:「四五内容区去掉」—— 「四、库存产品处理方式」与「五、其它」
-  //   已整段删除,故这里不再校验它们的行高;只保留仍存在的「批准」段。
-  for (const bar of ['批准']) {
-    const sec = byBar[bar]
-    assert.ok(sec, `尾段「${bar}」在`)
-    for (const r of sec.rows) assert.equal(r.h, 92, `${bar} 每行 h 应为 92(74 与 111 的中点)`)
+  // ① 旧段必须整段下线（用户口径 2026-12-02 第 6 条；物理列与历史值仍保留在库里）
+  assert.equal(byBar['四、相关变更'], undefined, '「四、相关变更」按用户口径已下线')
+  // ② 新段在，且正好三行：原料 / 半成品 / 成品
+  const sec = byBar['四、库存产品处理方式']
+  assert.ok(sec, '尾段应有「四、库存产品处理方式」')
+  assert.deepEqual((sec.rows || []).map((r) => r.stock?.label), ['原料', '半成品', '成品'],
+    '三行依次是 原料 / 半成品 / 成品（设计图顺序）')
+  // 每行：勾选框键 / 数量键 / 处理方式键 三者齐全且互不相同
+  const keys = new Set()
+  for (const r of sec.rows) {
+    for (const k of [r.stock.checkKey, r.stock.qtyKey, r.stock.wayKey]) {
+      assert.ok(k, `第「${r.stock.label}」行缺 checkKey/qtyKey/wayKey`)
+      assert.ok(!keys.has(k), `数据键重复:${k}`)
+      keys.add(k)
+    }
+    assert.equal(r.stock.qtyKey, `${r.stock.label}数量`, '数量键沿用已有字段「<类型>数量」')
+    assert.equal(r.stock.wayKey, `${r.stock.label}处理方式`, '处理方式键沿用已有字段「<类型>处理方式」')
+    assert.ok(Number(r.h) >= 55, '行高沿用尾段口径（h>=55，空白时不至于被压扁）')
   }
-  // 已删的两段不得回流（防手滑把它们加回来）
-  for (const gone of ['四、库存产品处理方式', '五、其它']) {
-    assert.equal(byBar[gone], undefined, `尾段「${gone}」已于 2026-11-11 按用户口径删除`)
-  }
+  // ③ 列标题行与列宽：3 列(382/430/430)之和必须等于纸宽，否则上下竖线错位
+  assert.deepEqual(sec.stockHead, ['数量', '处理方式'], '段内列标题 = 数量 / 处理方式（首格留白）')
+  const sum = (a) => a.reduce((x, y) => x + y, 0)
+  assert.equal(sum(sec.cols), sum(recordSheetConfigs.RD_CHANGE.grid),
+    `本段列宽之和(${sum(sec.cols)})必须等于纸宽(${sum(recordSheetConfigs.RD_CHANGE.grid)})`)
+  // ④ 「批准」段仍在，行高不变
+  const ok = byBar['批准']
+  assert.ok(ok, '「批准」段必须保留')
+  for (const r of ok.rows) assert.equal(r.h, 92, '批准段每行 h 应为 92(74 与 111 的中点)')
+  // ⑤ 2026-11-11 删掉的「五、其它」不得回流
+  assert.equal(byBar['五、其它'], undefined, '「五、其它」仍按 2026-11-11 口径删除')
 })
+
+test('库存产品处理方式:数据键与迁移脚本登记的字段**逐个对齐**(配置写了库里没有=静默丢值)', () => {
+  const sql = readFileSync(new URL('../../../../tools/migrate-rd-change-stock-disposal-20261202.sql', import.meta.url), 'utf8')
+  const sec = (recordSheetConfigs.RD_CHANGE.tailSections || []).find((s) => s.bar === '四、库存产品处理方式')
+  assert.ok(sec, '尾段缺失')
+  for (const r of sec.rows) {
+    // 勾选框是 3 个**新增** bit 列：必须由迁移脚本建列 + 登记（label 与 col_name 同名）
+    assert.ok(sql.includes(`COL_LENGTH('dbo.rd_change_head', N'${r.stock.checkKey}')`),
+      `勾选框列 ${r.stock.checkKey} 没有在建列脚本里(纸面勾了也落不了库)`)
+    assert.ok(sql.includes(`(N'${r.stock.checkKey}',`), `字段 ${r.stock.checkKey} 没有在 yj_field 登记清单里`)
+    // 数量/处理方式是**已有**字段：迁移脚本只做"在册自检"，不该重复建
+    for (const k of [r.stock.qtyKey, r.stock.wayKey]) {
+      assert.ok(sql.includes(k), `自检里应点名既有字段 ${k}(防它被谁删掉还看不出来)`)
+    }
+  }
+  // 3 个勾选框字段必须按 hidden + 不进列表登记(纸面自定义渲染;进通用表单会出现第二个输入口)
+  assert.match(sql, /data_type, place, seq, editable, required, hidden, visible\)[\s\S]{0,200}?N'是否', N'header', f\.seq, 1, 0, 1, 0/,
+    '新增勾选框字段应登记为「是否/header/可编/非必填/hidden=1/visible=0」')
+  // 旧「相关变更」必须显式下线(hidden+visible 同开同关)
+  assert.match(sql, /SET hidden = 1, visible = 0[\s\S]{0,200}?label = N'相关变更'/,
+    '迁移脚本必须把「相关变更」置 hidden=1/visible=0（否则表单/列表里又冒出来）')
+})
+
+test('库存产品处理方式:渲染侧认 row.stock / sec.stockHead,勾选写 1|0(隐藏字段"空值不清库")', () => {
+  const rec = readFileSync(new URL('./RecordSheetPanels.vue', import.meta.url), 'utf8')
+  // ① 行渲染分支
+  assert.match(rec, /<template v-if="row\.stock">/, '尾段要渲染 row.stock 三格')
+  assert.match(rec, /@change="\(v\) => setStockOn\(row\.stock\.checkKey, v\)"/, '勾选框要落 head[checkKey]')
+  assert.match(rec, /v-model="head\[row\.stock\.qtyKey\]"/, '数量格绑 qtyKey')
+  assert.match(rec, /v-model="head\[row\.stock\.wayKey\]"/, '处理方式格绑 wayKey(下拉)')
+  assert.match(rec, /v-for="o in selectOptions\(row\.stock\.wayKey\)"/, '处理方式选项仍走 yj_field.dict_sql')
+  // ② 列标题行
+  assert.match(rec, /<tr v-if="sec\.stockHead" class="rs-stock-head">/, '段内列标题行要按 sec.stockHead 渲染')
+  // ③ 勾选值必须显式写 1/0：这 3 个字段是 hidden，后端 labelsToCols 对隐藏字段"空值不清库"
+  //    ⇒ 取消勾选若提交空串，库里的 1 永远清不掉
+  assert.match(rec, /props\.head\[key\] = val \? 1 : 0/, '取消勾选必须显式提交 0，不能提交空串')
+  // ④ 表尾列宽必须读 secCols(sec)：本段自带 3 列网格，按面板 6 列切会与设计图对不上
+  assert.match(rec, /<colgroup><col v-for="\(w, i\) in secCols\(sec\)"/, '表尾 colgroup 要读 secCols(sec)')
+  assert.match(rec, /<td :colspan="secCols\(sec\)\.length" class="rs-sectionbar">/, '分段标题的 colspan 也要跟着本段列数')
+})
+
+test('会签人 → 部门评审行:配置声明 + 组件接线 + 只读/未就绪时不动行', () => {
+  const cfg = recordSheetConfigs.RD_CHANGE
+  assert.equal(cfg.deptRowsFromSigner?.signerKey, '会签人', '会签人字段是重建的触发键')
+  assert.equal(cfg.deptRowsFromSigner?.sectionVal, '部门评审意见', '只重建「三、部门评审意见」表区的行')
+  const rec = readFileSync(new URL('./RecordSheetPanels.vue', import.meta.url), 'utf8')
+  // 选了人 ⇒ 重建
+  assert.match(rec, /if \(changeDeptCfg\.value\?\.signerKey === key\) rebuildSignerDeptRows\(props\.head\[key\]\)/,
+    'setPickList 后要按所选账号重建部门行')
+  // 映射来自后端接口（前端不自己造 yj_user.dept_id → 部门 的映射）
+  assert.match(rec, /request\.get\('\/px\/rdChange\/userDepts'\)/, '要调只读接口 /px/rdChange/userDepts')
+  assert.match(rec, /import \{ deptRowsBySigners, parkRemovedRows, rebuildDeptRows \} from '\.\/changeDeptRows\.js'/,
+    '纯计算必须复用 changeDeptRows.js（有单测）')
+  // 三条"宁可不做"的边界：只读 / 映射未就绪 / 会签人清空
+  assert.match(rec, /if \(!c \|\| !props\.head \|\| !props\.editable\) return/, '只读态不得重建（会改写库里的行集）')
+  assert.match(rec, /if \(!signUserDepts\.value\) return/, '映射未就绪不得重建（会清掉用户刚填的意见）')
+  assert.match(rec, /const list = splitSigners\(signers\)\s+if \(!list\.length\) return/, '会签人清空时保持现状')
+})
+
 
 test('「批准」段下方三格：审批通过时回填、纸面只读（2026-11-11 口径变更）', () => {
   const sec = (recordSheetConfigs.RD_CHANGE.tailSections || []).find((s) => s.bar === '批准')

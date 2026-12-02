@@ -598,6 +598,25 @@ public class PxController {
     }
 
     /**
+     * 产品变更申请单:启用账号 → 各自所属的**纸面部门行**(2026-12-02 用户口径第 5 条
+     * 「根据会签人带入各个部门行」)。
+     *
+     * <p>前端在「会签人」多选变化时调用,按所选账号的 {@code depts} 重建「三、部门评审意见」的行:
+     * 保留已填内容、补缺、移除不再属于所选会签人的部门行。只读,不写库。</p>
+     *
+     * <p>返回 {@code { depts:[…], users:[{username, realName, depts:[…]}] }} ——
+     * {@code depts} 是纸面部门行全量(按 sort),多账号合并时用它定序。</p>
+     *
+     * <p>映射口径与保存侧 {@code ButtonService.changeDeptsOf} 同源
+     * （{@code yj_user.dept_id → yj_change_dept}）;权限同 {@code /rdChange/users}。</p>
+     */
+    @GetMapping("/rdChange/userDepts")
+    public ApiResult<Map<String, Object>> rdChangeUserDepts() {
+        perm.requirePanelView("RD_CHANGE");
+        return ApiResult.ok(devTaskService.changeUserDepts());
+    }
+
+    /**
      * 四个受控文件「我能不能编这张单」(2026-09-21):前端据此把非责任人的纸张置灰 + 提示责任人是谁。
      * 口径与保存门禁**同一真源**(ButtonService.devFileEditState → devFileEditVerdict),
      * 免得再出现"界面让改、保存被拒"。

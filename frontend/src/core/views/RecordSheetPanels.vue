@@ -1323,11 +1323,43 @@
     </table>
 
     <!-- ═══ 表尾区(成型配方:配料要求——数据表之后;多页签面板按 page 归属渲染) ═══ -->
-    <table v-for="(sec, si) in cfg.tailSections || []" v-show="pageOf(sec) === activePage" :key="'ts' + si" class="rs-t" :style="{ width: gridW + 'px' }">
-      <colgroup><col v-for="(w, i) in effGrid" :key="'tc' + i" :style="{ width: w + 'px' }" /></colgroup>
+    <!-- 列宽取 secCols(sec):尾段默认可沿用面板网格,也允许**本段自定义网格**(2026-12-02:
+         产品变更申请单「四、库存产品处理方式」是 3 列 382/430/430,按面板 6 列切会与设计图对不上)。 -->
+    <table v-for="(sec, si) in cfg.tailSections || []" v-show="pageOf(sec) === activePage" :key="'ts' + si" class="rs-t" :style="{ width: secW(sec) + 'px' }">
+      <colgroup><col v-for="(w, i) in secCols(sec)" :key="'tc' + i" :style="{ width: w + 'px' }" /></colgroup>
       <tbody>
-        <tr><td :colspan="nCols" class="rs-sectionbar">{{ tt(sec.bar) }}</td></tr>
+        <tr><td :colspan="secCols(sec).length" class="rs-sectionbar">{{ tt(sec.bar) }}</td></tr>
+        <!-- 段内列标题行(2026-12-02:库存产品处理方式的「数量 / 处理方式」)——
+             首格留白(设计图那一列头是空的),其余格走标签样式;只在声明了 stockHead 的段落出现。 -->
+        <tr v-if="sec.stockHead" class="rs-stock-head">
+          <td class="rs-td"></td>
+          <td v-for="(lb, li) in sec.stockHead" :key="'sth' + li" class="rs-td rs-label">{{ tt(lb) }}</td>
+        </tr>
         <tr v-for="(row, ri) in sec.rows" :key="'tr' + ri" :style="row.h ? { height: row.h + 'px' } : null">
+          <!-- 勾选框行(2026-12-02 用户口径第 6 条)：「□ 原料 | 数量 | 处理方式」三行。
+               勾选框落 head[checkKey](bit 列),数量/处理方式落已有字段;
+               ⚠ 未勾选也要显式提交 0:这 3 个字段在 yj_field 里是 hidden,后端 labelsToCols
+                 对隐藏字段"空值不清库" ⇒ 传空串会让勾选永远清不掉(见 setStockOn 注释)。 -->
+          <template v-if="row.stock">
+            <td class="rs-td rs-label rs-stock-type">
+              <el-checkbox v-if="editable" class="rs-stock-cb"
+                           :model-value="isStockOn(row.stock.checkKey)"
+                           @change="(v) => setStockOn(row.stock.checkKey, v)">{{ tt(row.stock.label) }}</el-checkbox>
+              <span v-else class="rs-txt rs-stock-ro">{{ (isStockOn(row.stock.checkKey) ? '☑ ' : '□ ') + tt(row.stock.label) }}</span>
+            </td>
+            <td class="rs-td" :class="{ 'rs-focus': isFocus(row.stock.qtyKey) }">
+              <el-input v-if="editable" v-model="head[row.stock.qtyKey]" size="small" :maxlength="100"
+                        :placeholder="tt('填写数量')" class="rs-t-in" @input="emit('dirty')" />
+              <AnnotatedText v-else class="rs-txt" :text="head[row.stock.qtyKey] || ''" :field-key="String(row.stock.qtyKey || '')" />
+            </td>
+            <td class="rs-td" :class="{ 'rs-focus': isFocus(row.stock.wayKey) }">
+              <el-select v-if="editable" v-model="head[row.stock.wayKey]" size="small" clearable
+                         :placeholder="tt('选择处理方式')" @change="emit('dirty')">
+                <el-option v-for="o in selectOptions(row.stock.wayKey)" :key="o.value" :label="o.label" :value="o.value" />
+              </el-select>
+              <AnnotatedText v-else class="rs-txt" :text="head[row.stock.wayKey] || ''" :field-key="String(row.stock.wayKey || '')" />
+            </td>
+          </template>
           <!-- 表尾**网格行**(2026-10-16 用户报障「产品变更申请表这个位置的格子有点窄,竖向加长到 1.5 倍」)——
                尾段原先只认旧式 { label, key } 单键行:RD_CHANGE 那种 { h, grid:[…] } 会被渲染成
                「一个空标签格(row.label 为 undefined)+ 一个大格(head[undefined])」,高度掉到自然行高
@@ -1946,6 +1978,7 @@ import { specCarryFailure, specDrift, specCarryRequest, specNotApprovedTip, spec
 import { mergeExtCols } from '@core/panel/extCols.js'
 import { matchKeyword } from '@core/panel/goodsPick.js'
 import { splitSigners, joinSigners, signerNames } from '@core/panel/signerText.js'
+import { deptRowsBySigners, parkRemovedRows, rebuildDeptRows } from './changeDeptRows.js'
 import RefPickDialog from './RefPickDialog.vue'
 import DocNoPickDialog from './DocNoPickDialog.vue'
 import StdLibManager from './StdLibManager.vue'
@@ -2946,6 +2979,32 @@ function toggleCheck(key, opt, single) {
   if (single) next = cur.includes(opt) ? [] : [opt]
   else next = cur.includes(opt) ? cur.filter((x) => x !== opt) : [...cur, opt]
   props.head[key] = next.join('、')
+  emit('dirty')
+}
+
+/* ── 单格勾选框(bit 字段,2026-12-02 库存产品处理方式)────────────────────────
+ * 与上面的 toggleCheck(顿号串)是**两种存储**:这里一格一个 bit 列
+ * (原料启用/半成品启用/成品启用,见 migrate-rd-change-stock-disposal-20261202.sql),
+ * 库/接口回来可能是 true/false、1/0、"1"/"0" 四种形态,统一按"真值"判读。
+ */
+function isStockOn(key) {
+  if (!key) return false
+  const v = props.head?.[key]
+  if (v === undefined || v === null || v === '') return false
+  if (typeof v === 'boolean') return v
+  if (typeof v === 'number') return v !== 0
+  const s = String(v).trim().toLowerCase()
+  return !(s === '0' || s === 'false' || s === 'n' || s === '否')
+}
+/**
+ * 勾选 → 落库值。
+ * ⚠ 写 **1 / 0** 而不是 true/false 或空串:这 3 个字段在 yj_field 里是 hidden(纸面自定义渲染、
+ *   不进通用表单),而 ButtonService.labelsToCols 对隐藏字段是"有值才写、空值不清库"
+ *   ⇒ 取消勾选若提交空串,库里的 1 永远清不掉(表现为"去掉勾选保存后还是勾着的")。
+ */
+function setStockOn(key, val) {
+  if (!props.head || !key) return
+  props.head[key] = val ? 1 : 0
   emit('dirty')
 }
 
@@ -4425,6 +4484,8 @@ function setPickList(key, arr) {
   if (!props.head) return
   props.head[key] = joinSigners(arr)
   emit('dirty')
+  // 会签人变了 ⇒ 按所选账号重铺「三、部门评审意见」的部门行(仅声明了 deptRowsFromSigner 的面板)
+  if (changeDeptCfg.value?.signerKey === key) rebuildSignerDeptRows(props.head[key])
 }
 /** 账号串 → 人员姓名（查不到回落账号，不让格子空掉） */
 function signNamesOf(v) {
@@ -4441,11 +4502,79 @@ async function loadSignUsers() {
     ElMessage.warning(tt('会签人清单加载失败，可稍后重试') + ':' + String(e?.message || e))
   }
 }
+/* ── 会签人 → 纸面部门行(2026-12-02 用户口径第 5 条)─────────────────────────
+ * 用户原话:「根据会签人带入各个部门行」—— 纸面「三、部门评审意见」不再固定铺 7 个部门,
+ * 而是按**选中的会签人各自所属部门**带行(映射 yj_user.dept_id → yj_change_dept,
+ * 与后端 ButtonService.changeDeptsOf 同一口径)。
+ *
+ * 纯计算在 ./changeDeptRows.js(有单测,断言保留内容/补缺/移除/寄存);
+ * 本组件只做三件事:取映射(`GET /px/rdChange/userDepts`)、改 head.detail.items、寄存被移除的行。
+ *
+ * 三条"宁可不做"的边界(都是为了不把用户刚填的意见看起来弄丢):
+ *   ① 映射接口还没回来 ⇒ 不重建(保留现有行);
+ *   ② 会签人清空 ⇒ 保持现状(清空多半是"改勾选"的中间态;既不铺满全部部门,也不删行);
+ *   ③ 只读态 ⇒ 不重建(纸面展示的是库里已存的行,不该被"当前勾选"改写)。
+ */
+const changeDeptCfg = computed(() => cfg.value?.deptRowsFromSigner || null)
+/** GET /px/rdChange/userDepts 的 data(null = 还没回来 / 拉失败) */
+const signUserDepts = ref(null)
+/** 被移除但**已有内容**的行(部门 → 行对象):取消勾选又勾回来时内容原样回来 */
+const parkedDeptRows = new Map()
+
+async function loadSignUserDepts() {
+  if (!hasUserPick.value || !changeDeptCfg.value) return
+  try {
+    const res = await request.get('/px/rdChange/userDepts')
+    const data = res && res.code === 200 ? res.data : (res && res.data) || null
+    signUserDepts.value = data && Array.isArray(data.users) ? data : null
+  } catch (e) {
+    // 拉不到映射 ⇒ 一律不重建(最坏退回"7 个部门全铺"的老观感),绝不把行清空
+    signUserDepts.value = null
+    // 404 = 后端还是旧包(接口未上线)⇒ 静默降级;其余错误才提示(否则每次开单都弹一次,很吵)
+    if (e?.response?.status !== 404) {
+      ElMessage.warning(tt('会签人部门映射加载失败，部门评审行未自动带入') + ':' + String(e?.message || e))
+    }
+  }
+}
+
+/** 按当前会签人重建「三、部门评审意见」的部门行(只动前端 items,提交时随整单保存) */
+function rebuildSignerDeptRows(signers) {
+  const c = changeDeptCfg.value
+  if (!c || !props.head || !props.editable) return
+  if (!signUserDepts.value) return
+  const list = splitSigners(signers)
+  if (!list.length) return
+  const depts = deptRowsBySigners(signUserDepts.value, list)
+  // 选的账号都没配部门(如 admin)⇒ 不动现有行:凭空清空比"多一行"糟得多
+  if (!depts.length) return
+  const arr = touch()
+  const r = rebuildDeptRows(arr, depts, {
+    sectionKey: c.sectionKey || '表区',
+    sectionVal: c.sectionVal || '部门评审意见',
+    deptKey: c.deptKey || '部门',
+    parked: parkedDeptRows,
+  })
+  parkRemovedRows(parkedDeptRows, r.removedRows)
+  if (!r.added.length && !r.removed.length) return   // 行集没变:别白标 dirty
+  arr.splice(0, arr.length, ...r.items)
+  emit('dirty')
+}
+
 // ⚠ 不能只挂 onMounted:本组件的 cfg 是**异步**来的(loadCrg 之后才有 sections),
 //   挂载那一刻 hasUserPick 还是假 ⇒ 清单请求根本不会发(实测 0 次请求)。
 //   改成监听 hasUserPick,cfg 就绪翻成真时再拉;切面板时按 panelCode 重拉。
-watch(hasUserPick, (v) => { if (v && !signUsers.value.length) loadSignUsers() }, { immediate: true })
-watch(() => props.panelCode, () => { signUsers.value = []; loadSignUsers() })
+watch(hasUserPick, (v) => {
+  if (!v) return
+  if (!signUsers.value.length) loadSignUsers()
+  if (!signUserDepts.value) loadSignUserDepts()
+}, { immediate: true })
+watch(() => props.panelCode, () => {
+  signUsers.value = []
+  signUserDepts.value = null
+  parkedDeptRows.clear()
+  loadSignUsers()
+  loadSignUserDepts()
+})
 
 function openFieldEdit() {
   const rows = []
@@ -6590,6 +6719,27 @@ body.approval-printing .rs-mold-pick { display: none !important; }
 .rs-checks :deep(.el-checkbox) {
   margin-right: 0;
   height: 22px;
+}
+/* 库存产品处理方式(2026-12-02 用户口径第 6 条):列标题行比正文行矮,
+   勾选框格居中且贴左(□ 原料),打印时勾选态以 ✓/□ 文本呈现。 */
+.rs-stock-head .rs-td {
+  height: 30px;
+  padding: 2px 8px;
+}
+.rs-stock-type {
+  text-align: left;
+}
+.rs-stock-cb {
+  height: auto;
+  margin-right: 0;
+  justify-content: flex-start;
+}
+.rs-stock-cb :deep(.el-checkbox__label) {
+  font-weight: 500;
+  color: #333;
+}
+.rs-stock-ro {
+  white-space: nowrap;
 }
 /* 非本部门栏目(行级门禁):灰底 + 灰字,提示"这行不是你的" */
 .rsp-locked {

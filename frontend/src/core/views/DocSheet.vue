@@ -510,12 +510,32 @@
               class="as-fill-input as-fill-area" resize="none" @input="emit('dirty')"
             />
             <AnnotatedText v-else-if="row.key && !row.checks" class="as-ro-text" :text="head[row.key] || ''" :field-key="String(row.key || '')" />
-            <div v-if="row.checks" class="q-checks" :class="{ spread: row.spread }">
+            <!-- 勾选行(单选语义,存选项值)。
+                 2026-12-02 用户口径(不合格品处理单 制程/成品)「提交审批之后只显示勾选的那一条」:
+                   · 默认(!row.checksRoOnly)= 现状,全部选项都印出来(其它面板一字不动);
+                   · row.checksRoOnly + 只读态(提交审批后)= **只渲染已勾选那一条**,未勾选的不印;
+                     编辑态仍是全部选项可点(用户要能改勾选)。
+                 配了 row.checksNote 的章节,勾选项后面还有一个可填写说明格(编辑态输入、只读态回显),
+                 见下;该开关同样只在配了它的面板生效。 -->
+            <div v-if="row.checks && !(row.checksRoOnly && !editable)" class="q-checks" :class="{ spread: row.spread }">
               <span
                 v-for="o in row.checks" :key="o" class="q-check" :class="{ on: head[row.key] === o }"
                 @click="setCheck(row.key, o)"
               >{{ head[row.key] === o ? '☑' : '□' }} {{ tt(o) }}</span>
             </div>
+            <div v-else-if="row.checks && row.checksRoOnly" class="q-checks q-checks-ro">
+              <span v-if="head[row.key]" class="q-check on">☑ {{ tt(String(head[row.key])) }}</span>
+            </div>
+            <el-input
+              v-if="row.checksNote && editable" v-model="head[row.checksNote]" type="textarea"
+              :rows="row.checksNoteRows || 2" :maxlength="row.checksNoteMax || 1000"
+              class="as-fill-input as-fill-area q-checks-note" resize="none"
+              :placeholder="tt('补充说明（选填）')" @input="emit('dirty')"
+            />
+            <AnnotatedText
+              v-else-if="row.checksNote && head[row.checksNote]" class="as-ro-text q-checks-note-ro"
+              :text="String(head[row.checksNote])" :field-key="String(row.checksNote)"
+            />
             <!-- 「可附图片」章节的附件位(2026-11-18 用户口径:提及可附图片的单据要在**这一处**
                  能上传附件,复用既有 FileAttachCell / /api/attachment,不另造组件)。
                  锚点 = panelCode + 单据编号 + row.attach(字段键;列由迁移
@@ -2775,6 +2795,17 @@ defineExpose({ focusField })
 }
 .q-checks.deco .q-check {
   cursor: default;
+}
+/* 只读态只显示已勾选那一条(2026-12-02;row.checksRoOnly 的面板专用) —— 不可点、按纯文本呈现 */
+.q-checks-ro .q-check {
+  cursor: default;
+}
+/* 勾选项后面的可填写说明(2026-12-02):编辑态是文本域,只读态是回显文字,与勾选行同段 */
+.q-checks-note {
+  margin-top: 6px;
+}
+.q-checks-note-ro {
+  margin-top: 4px;
 }
 
 .q-section {

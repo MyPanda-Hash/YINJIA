@@ -119,6 +119,8 @@ export default {
     '跳转到该不合格品处理单': 'Jump to the nonconforming disposal',
     '特采→采购入库': 'Concession → purchase receipt',
 '还没有特采单': 'No concession yet',
+    // ---- 不合格品处理单(制程/成品)处理意见可填写(2026-12-02:勾选项后面的补充说明文本域)----
+    '补充说明（选填）': 'Additional note (optional)',
 
 
     // ---- 品质流程监控 QC_FLOW(2026-11-12:一条来料批次 × 送料/检验/入库 三单状态)----
