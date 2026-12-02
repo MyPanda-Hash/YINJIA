@@ -11,7 +11,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { engineDesignsOf, gramsOfDesign, isGramRow, percentOf, ratioOfDesign } from './designUnits.js'
+import { engineDesignsOf, gramsOfDesign, isGramRow, percentOf, ratioOfDesign, withPercent } from './designUnits.js'
 import { computeXsinter, problemsOf, ROW_KINDS } from './calcEngine.js'
 
 /** 按料位顺序把「人敲在格子里的文本」拼成弹窗那份行 */
@@ -71,4 +71,23 @@ test('⑥ percentOf：比例 → 百分数（0.265 → 26.5，无浮点尾巴）
   assert.equal(percentOf(1), 100)
   assert.equal(percentOf(-0.54), -54)
   assert.equal(percentOf(null), 0)
+})
+
+/* ── ⑦ 落库/上纸的 % 号（G9，2026-12-02） ──
+ * 用户原话：「x烧结工艺清单的面板需要微调，给添加比例字段内容在导入时加上%号」——
+ * 配方表「添加比例」列原来印 25 / 67 / 78.x，没有百分号。
+ * 口径：补在**写入行的那一处**（XsinterCalcDialog 的 apply），页面显示与打印同源；
+ * 且必须幂等 —— 已带 % 不能再加一个，空值/非数字原样返回（绝不能把一个空值变成「%」）。 */
+test('⑦ withPercent：补 % 且幂等（25 → 25%、25% → 25%、空 → 空、abc → abc）', () => {
+  assert.equal(withPercent(25), '25%', '数字 25 补成 25%')
+  assert.equal(withPercent('25'), '25%', '字符串 25 补成 25%')
+  assert.equal(withPercent('25.5'), '25.5%', '小数照原样补 %')
+  assert.equal(withPercent('25%'), '25%', '已带 % 不能再叠加成 25%%')
+  assert.equal(withPercent(' 25% '), '25%', '首尾空格去掉后判定已带 %')
+  assert.equal(withPercent(''), '', '空串保持空')
+  assert.equal(withPercent('   '), '', '纯空格保持空')
+  assert.equal(withPercent(null), '', 'null 保持空')
+  assert.equal(withPercent(undefined), '', 'undefined 保持空')
+  assert.equal(withPercent('abc'), 'abc', '非数字原样返回（不能变成 abc% 或 %）')
+  assert.equal(withPercent('%'), '', '只有一个 % 视为空（否则会出现孤零零的 %）')
 })

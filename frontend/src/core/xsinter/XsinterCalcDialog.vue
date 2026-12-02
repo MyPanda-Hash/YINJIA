@@ -226,7 +226,7 @@ import { tt } from '@/i18n'
 import request from '@/core/request'
 import { invRowsOf } from '@/core/panel/invCarry'
 import { computeXsinter, problemsOf, ROW_KINDS } from './calcEngine.js'
-import { engineDesignsOf, isGramRow, percentOf } from './designUnits.js'
+import { engineDesignsOf, isGramRow, percentOf, withPercent } from './designUnits.js'
 import { kindsOfXsinterRow, rowHasKindFilter } from './materialKindMap.js'
 import { xsinterMaterialOptions } from './materialOptions.js'
 import { slicePage } from '@/core/ui/selectPage.js'
@@ -508,8 +508,11 @@ function apply() {
       // 落**百分数**而不是比例：纸面「添加比例%」那列直接印数字（45 而不是 0.45），
       // 重新打开计算器读回来也还是同一个值（'45' → 0.45 的容错在 designUnits）。
       设计添加量: fmt(gram ? design : percentOf(design), 'ratio'),
-      // 添加比例恒存百分数：颗粒料现在也有实际比例（克数 ÷ 总重），旧口径存的是 9 克本身
-      添加比例: fmt(percentOf(actual), 'ratio'),
+      // 添加比例恒存百分数：颗粒料现在也有实际比例（克数 ÷ 总重），旧口径存的是 9 克本身。
+      // 2026-12-02(G9 用户口径「给添加比例字段内容在导入时加上%号」):落库文本补 %。
+      //   % 只补在**这里**(写入行的那一处) —— 页面与打印读同一份行数据,渲染层不再各补一次;
+      //   幂等由 withPercent 负责(已带 % 不叠加、空/非数字不动),见 designUnits.test.js ⑦。
+      添加比例: withPercent(fmt(percentOf(actual), 'ratio')),
       '单支含量g': fmt(c.rows[idx]?.perPiece, 'piece'),
     }
   })

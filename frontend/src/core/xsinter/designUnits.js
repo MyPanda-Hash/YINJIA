@@ -53,3 +53,27 @@ export function percentOf(ratio) {
   const n = Number(ratio)
   return Number.isFinite(n) ? r6(n * 100) : 0
 }
+
+/**
+ * 「添加比例」落库文本:补百分号,且**幂等**(2026-12-02 G9 用户口径)。
+ *
+ * <p>用户原话:「x烧结工艺清单的面板需要微调,给添加比例字段内容在导入时加上%号」——
+ * 配方表那列原来印 25 / 67 / 78.x,没有百分号(列名却写着「添加比例%」)。</p>
+ *
+ * <p>为什么补在**写入行的那一处**(XsinterCalcDialog 的 apply)而不是渲染层:
+ * 页面显示与打印读的是同一份行数据 —— 只在渲染层补,就会重演 2026-11-17 那种
+ * 「屏幕有 %、导出/打印没有」的半截方案(那次只在 readCellText 的只读态补)。</p>
+ *
+ * <p>口径(单测见 designUnits.test.js ⑦):
+ * · 空 / 只有 % / null / undefined → `''`(绝不把空值变成孤零零的「%」);
+ * · 数值体裁(25 / '25' / '25.5')→ 尾巴补一个 %;已带 % 的原样返回,不叠加成 `25%%`;
+ * · 非数字('abc' / 备注文字)→ trim 后原样返回,不加 %。</p>
+ */
+export function withPercent(value) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return ''
+  const body = raw.endsWith('%') ? raw.slice(0, -1).trim() : raw
+  if (!body) return ''
+  if (!Number.isFinite(Number(body))) return raw
+  return body + '%'
+}
