@@ -27,6 +27,10 @@
 | `round-05.mjs` | 清理 `round-03/04` 遗留的空草稿(`JYSJ-2026-12-0001/0002`,已删除,17/17 恢复) |
 | `round-06.mjs` | **最终验收**:5 行长文本 → 屏幕截图 `round-06-screen.png`、打印 `round-06-print.pdf` / `round-06-pdf-page1.png`;本轮造数当场删除 |
 | `round-07.mjs` | **按报障截图那张单的真实 8 行文字**(含 6 行安全浸泡标准)再跑:编辑态 8 行全可见、表高 561px,纸面 `round-07-print.pdf` 仍 1 页;本轮造数当场删除(面板回到 17 张) |
+| `round-15.mjs` / `round-17.mjs` / `round-18.mjs` | **本地留一张同内容单据**给用户查看:测试账套建 8 行草稿(**`JYSJ-2026-12-0005`**,物料 `YJ-XH-001` / 批次 `20261203`)→ 保存 → 重新打开核对 8 行全部 `TEXTAREA` 且 `scrollHeight == clientHeight`;截图 `demo-record-screen.png`、打印件 `demo-record-print.pdf` / `demo-record-pdf-page1.png`。**这张单不删**,等用户看过后再手动删(侧栏「删除」) |
+
+`round-17` 同时抓了保存请求:`POST /api/px/callButton` 返回 `{"单据状态":"草稿","编号":"JYSJ-2026-12-0005"}`,
+证明单据确实落库(不是只改了 DOM)。
 
 运行方式(项目约定,见 `.dsh/skills/ego-browser-default/SKILL.md`):
 
