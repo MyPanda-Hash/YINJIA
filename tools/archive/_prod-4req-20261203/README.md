@@ -23,12 +23,21 @@ ego-browser nodejs -e "await import('file:///D:/workspace/yinjia/tools/archive/_
 
 ## 截图
 
+- `shot-board-total.png`：工单排产底部「合计」框（红框内：本线排产 2500 / 已报 600 / 未完成 1900 件 + 历史未完成欠产）。
+- `shot-wo-filter.png`：生产工单一个「筛选」按钮，内含 工单状态 + 排产状态 两组。
+- `shot-report-product.png`：工序报工明细填完工单号 + 行号后带入产品编码/名称/规格（灰底只读）。
+- `shot-report-list.png`：报工记录「产品名称」列。
+- `shot-route-rail.png`：工艺路线左侧「工艺路线选择」栏（10 条，当前行高亮）。
+
+以下为全屏取证（未裁剪）：
+
 - `v2-board-total.png`：工单排产合计框（未完成数量 1900 件 + 历史未完成欠产）。
 - `v2-wo-list-filter.png` / `v2-filter-scheduled*.png`：生产工单一个「筛选」按钮 + 两组条件。
 - `v2-route-rail.png`：工艺路线左侧「工艺路线选择」栏。
 - `v2-report-form-filled.png`：工序报工明细自动带入产品编码/名称/规格（只读灰底）。
 - `v2-test-report-saved2.png`：测试账套保存草稿后的单据号（BG-2026-12-0001）。
 - `v2-report-list-product-name.png`：报工记录「产品名称」列。
+
 
 ## DB 取证（测试账套 HSDZ_MES_TEST，造数已清理）
 
