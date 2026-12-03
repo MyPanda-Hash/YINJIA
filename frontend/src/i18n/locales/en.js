@@ -45,6 +45,10 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    // 2026-12-04 来料检验单「合格+不合格 ≠ 送检数量」软确认(提交审批/审核/审批通过前的弹窗)
+    '检验数量不一致': 'Inspection quantity mismatch',
+    '仍然提交': 'Submit anyway',
+    '返回核对': 'Go back and check',
     '领料部门': 'Picking Department',
     '退料部门': 'Return Department',
     // 2026-11-30:领料部门可改(下拉源 = 组织架构里的部门)

@@ -2144,13 +2144,15 @@ public class ButtonService {
      * 审核时照样能过、审完既不进采购入库也不退料 ⇒ 这里补两条:送检数量必须 &gt; 0(没有送检数量的行
      * 请删掉,别混进检验),数量守恒(合格+不合格 ≤ 送检)按库里的行再核一遍(草稿可能绕过了保存校验)。</p>
      */
-    private void ensureInspOkQtyFilledForAudit(PanelRegistry.PanelDef def, String no) {
+    private void ensureInspOkQtyFilledForAudit(PanelRegistry.PanelDef def, String no,
+                                               Map<String, Object> formData, String phase) {
         if (def.lineTable() == null || def.lineTable().isBlank()) return;
         // ⚠ 必须排除软删行(asp_cancel='Y'):保存会"软删旧行 + 插新行",界面看不到旧行(getFormDescriptor 滤掉),
         //   但不过滤的话旧行(合格数量还是 NULL)会先撞上这道闸门 —— 实测"补了合格数量还是审不过"。
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT [合格数量], [不合格数量], [送检数量] FROM " + def.lineTable()
+                "SELECT [物料编码], [合格数量], [不合格数量], [送检数量] FROM " + def.lineTable()
                         + " WHERE [单据编号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y' ORDER BY id", no);
+        List<String> shortfalls = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             int line = i + 1;
             Map<String, Object> row = rows.get(i);
@@ -2171,8 +2173,59 @@ public class ButtonService {
                 throw new IllegalStateException("明细第 " + line + " 行 合格数量(" + trimZero(okQty)
                         + ")+不合格数量(" + trimZero(badQty) + ") 超过送检数量(" + trimZero(sentQty) + ")，请核对后再审核");
             }
+            double gap = sentQty - okQty - badQty;
+            if (gap > 1e-9) {
+                shortfalls.add("第" + line + "行 " + str(row.get("物料编码"))
+                        + "：送检 " + trimZero(sentQty) + "，合格+不合格 " + trimZero(okQty + badQty)
+                        + "，差 " + trimZero(gap) + " 未判定");
+            }
+        }
+        if (shortfalls.isEmpty()) return;
+        String detail = String.join("；", shortfalls);
+        // 软确认(2026-12-04 用户口径):「合格数量与不合格数量总和不等于送料数量,在提交审核的时候要弹窗提示,
+        //   点确认才可以提交,审核也是一样」+「要备注在单据上,不上纸」。
+        //   ⇒ 不带确认标志 = 拦下并给出同一句话(前端据此弹「仍然提交 / 返回核对」);
+        //     带 确认数量差异='Y' = 放行 + log.warn + 把确认痕迹写进表头「备注」(单据上可见,纸面不印:
+        //     本单没有打印模板)。
+        if (!"Y".equalsIgnoreCase(optionalText(formData, "确认数量差异"))) {
+            throw new IllegalStateException("检验数量不一致（" + phase + "前需确认）：" + detail
+                    + "。确认无误请点「仍然" + phase + "」。");
+        }
+        log.warn("[QC_INSP] {} 数量差异已人工确认 环节={} 操作人={}：{}", no, phase, currentUserName(), detail);
+        writeInspQtyRemark(def, no, detail, phase);
+    }
+
+    /**
+     * 把「数量差异已确认」写进来料检验单**表头备注**(2026-12-04 用户口径「要备注在单据上,不上纸」)。
+     *
+     * <p>为什么写备注而不是新开一列:这是一次人工确认的留痕(谁、哪一步、差多少),不是业务量;
+     * 但现场要能在单据上看见、且**不占纸面**。来料检验单没有打印模板
+     * (yj_report_template 只有 SO_ORDER / QC_OQC_REPORT / QC_PROC_INSP,print-formats 也没有它),
+     * 所以表头备注上屏即满足"上单不上纸"。字段可见性由
+     * {@code tools/migrate-qc-gift-qty-20261204.sql} 把 QC_INSP.备注 解隐藏(hidden=0/visible=1)。
+     *
+     * <p>⚠ 备注列是 nvarchar(500):用 LEFT(...,500) 截断,避免追加历史多次确认后撞 8152 整单失败。
+     * 备注列取 {@code def.byLabel("备注").col()} 而不是硬写列名(§5①:label ≠ 物理列名)。
+     */
+    private void writeInspQtyRemark(PanelRegistry.PanelDef def, String no, String detail, String phase) {
+        try {
+            PanelRegistry.FieldDef f = def.byLabel("备注");
+            if (f == null || def.headTable() == null || def.headTable().isBlank()) return;
+            String col = f.col();
+            String stamp = java.time.LocalDateTime.now()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            String line = "【" + phase + "】数量差异已确认：" + detail + "（" + currentUserName() + " " + stamp + "）";
+            if (line.length() > 400) line = line.substring(0, 400) + "…";
+            jdbc.update("UPDATE " + def.headTable() + " SET [" + col + "] = LEFT(CASE WHEN ISNULL([" + col
+                            + "], N'') = N'' THEN ? ELSE [" + col + "] + NCHAR(10) + ? END, 500)"
+                            + " WHERE [" + def.codeCol() + "] = ?",
+                    line, line, no);
+        } catch (Exception e) {
+            // 留痕失败不能挡住状态推进(与 putEditorCols 同口径),但必须留 warn 四要素便于排查
+            log.warn("[QC_INSP] 写「备注」数量差异留痕失败 panel={} no={} col=备注 : {}", def.code(), no, e.getMessage());
         }
     }
+
 
     /**
      * 三张工序检验单(成型/切炭/组装成品)明细数量守恒(2026-10-15 用户口径「数据一致性」)。
@@ -3477,7 +3530,7 @@ public class ButtonService {
             throw new IllegalStateException("该单已提交审批：请用「审批通过」完成审批，不能直接「审核」");
         // 来料检验单「合格数量」必填兜底(2026-11-17 用户口径):保存已拦一道,但「保存为草稿」豁免必填,
         // 草稿仍可直接审核 ⇒ 审核这一环按**库里的行**复核;审核下游按合格数量分流入库/退料,空了就断链。
-        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no);
+        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "审核");
         // 文档级必填(表头 + 明细全字段,按库里的单据判):审核/审批通过/提交审批三个状态推进点共用,
         // 2026-11-17 用户口径「必填没填也可以提交审批」。
         ensureDocRequiredFilled(def, no, "审核");
@@ -4386,14 +4439,14 @@ public class ButtonService {
             if ("是".equals(changeHead(no, "需会签")) && !signoffAllApproved(no))
                 throw new IllegalStateException("本单勾选了「需会签」，请先提交会签并等全部会签通过后再提交审批");
         }
-        return doSubmitApproval(def, no, opinionOf(formData));
+        return doSubmitApproval(def, no, opinionOf(formData), formData);
     }
 
     /**
      * 提交审批内核(会签全部通过后由系统自动调用,故**不校验发起人身份**:最后一位会签人不是发起人)。
      * 其余逐字同原路径:仅草稿/修改中可提交,写 pending='Y' + SUBMIT 留痕 + 通知审批人。
      */
-    private Map<String, Object> doSubmitApproval(PanelRegistry.PanelDef def, String no, String opinion) {
+    private Map<String, Object> doSubmitApproval(PanelRegistry.PanelDef def, String no, String opinion, Map<String, Object> formData) {
         Map<String, Object> st = docStatusOf(def.code(), no);
         // 修改态(文件类:申请修改经管理员审批通过)同样可提交审批,通过后 finalizeModify 再归档
         if (!"草稿".equals(st.get("status")) && !"修改中".equals(st.get("status")))
@@ -4405,7 +4458,7 @@ public class ButtonService {
         // 来料检验单:送检数量必须 > 0、合格数量非空、数量守恒(2026-11-17 第二轮口径
         // 「新增明细行会默认填 0,这个可能会帮助跳过检验」)。审核路径同一道闸门;
         // 提交审批这里也核一遍,别让「0 送检 / 0 合格」的单先混进审批流。
-        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no);
+        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "提交审批");
         // 工序报工单:报工的**整行校验**前移到「提交审批」(2026-11-01 用户口径:
         //   「这个需要在提交审批处来进行校验而不是点击审批通过的时候出现校验」/「当前这个也是」)。
         //   校验内容 = 审核同一份判据(行锚点 / 工序在本行工艺路线内 / 不跳序 / 数量上限 /
@@ -4495,7 +4548,7 @@ public class ButtonService {
         // 文档级必填(2026-11-17):一级/二级通过前都核一遍(库里数据可能被修改申请改过)
         ensureDocRequiredFilled(def, no, "审批通过");
         // 来料检验单的「送检数量 > 0 / 合格数量非空 / 数量守恒」在审批通过前再核一遍(同审核口径)
-        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no);
+        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "审批通过");
         // 产品变更申请表(2026-11-19):会签全过后的第二节点 = 管理员终审（状态「待批准」）。
         // 与质量单据的「二级审批」共用 approve_node=2，但语义/落点不同 ⇒ 单独分流转发，
         // 不能落进 approveSecond（那里是质量单据的「批准」回填与通知口径）。

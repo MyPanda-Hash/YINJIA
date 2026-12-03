@@ -739,7 +739,16 @@ public class KingdeePushService {
             // 行上没有才退回表头;src_seq=该行对应的采购订单行号(订单→暂收→检验→入库 逐站带下来)
             // 仅当订单在金蝶解析到(linkSrc)才推整组;src_seq 必须在订单确有该分录时才推,
             // 否则金蝶会因"源单分录不存在"整单被拒(用分录映射当白名单)。
-            if (isPur) {
+            if (isPur && isGiftPurchaseLine(line)) {
+                // 【2026-12-04 赠品】有采购订单号 + 但采购订单行号 0 + 单价 0 = 赠品(用户口径)。
+                //   赠品行**一个源单字段都不带**:金蝶用"订单第 0 行"表达"这行不挂分录",而
+                //   MES 侧照旧走 resolveSrcSeq 时,分录映射里查不到第 0 行 ⇒ 会退回**按物料唯一匹配**
+                //   ⇒ 0 价赠品量被挂到同物料那条**付款行**的 src_seq 上,金蝶把赠品算进付款行的已入库,
+                //   付款行提前收满,后续真单被"已经构建了关联关系"整单拒(2026-11-28 同一类坑)。
+                //   故这里提前短路:不推 src_bill_no / src_seq(整行不关联订单,金蝶按"无源单"记账)。
+                log.info("采购入库单[{}]第{}行是赠品(采购订单行号 0 / 单价 0):本次转ERP 不带 src_bill_no/src_seq",
+                        docNo, rowNo);
+            } else if (isPur) {
                 // ★ 合单生单:一张采购入库单可能跨多张采购订单(行级「源单编号」各带各的),
                 //   表头「采购订单号」这时是"订单1、订单2"这种人读串 —— 不能拿它当 src_bill_no。
                 String linePo = str(line.get("源单编号"));
@@ -795,6 +804,11 @@ public class KingdeePushService {
                 Integer srcSeq = intOf(lineColumn(line, "源单行号", "销售订单行号"));
                 if (srcSeq == null) {
                     log.warn("销售出库单[{}]第{}行无销售订单行号:该行不带 src_seq(金蝶侧按订单号挂单,不定位到具体行)", docNo, rowNo);
+                } else if (srcSeq == 0) {
+                    // 【2026-12-04 赠品】行号 0 = 金蝶赠品行(正式库 bl_sale_out 实测 32 行,与 shipNote.isGiftLine 同源)
+                    //   —— 赠品不挂订单分录,这里显式不带 src_seq;旧写法会走下面"分录里不存在"的 warn,
+                    //   日志看着像数据有问题,其实是对的。
+                    log.info("销售出库单[{}]第{}行是赠品(销售订单行号 0):该行不带 src_seq/src_entry_id", docNo, rowNo);
                 } else {
                     String entryId = soRefs.entryIdBySeq().get(srcSeq);
                     if (entryId == null) {
@@ -1418,6 +1432,36 @@ public class KingdeePushService {
             if (v != null && !String.valueOf(v).isBlank()) return v;
         }
         return null;
+    }
+
+    /**
+     * 这一行是不是**赠品**(2026-12-04 用户口径:「有采购订单号,但是采购订单行号为 0,价格也为 0,
+     * 这是和非赠品的区分」;判据与销售侧 {@code frontend/src/business/shipNote.js} 的 isGiftLine 同源)。
+     *
+     * <p>判据(任一成立):
+     * <ul>
+     *   <li>行「是否赠品」= true / 1 / 是 / y(金蝶 is_free;正式库 bl_sale_out 实测赠品行全为该值);</li>
+     *   <li>行「采购订单行号」(物理列 `源单行号`)恰为 **0** **且**「单价」为 **0** —— 金蝶把赠品挂在
+     *       订单第 0 分录、单价填 0,这是"有订单号但不占分录"的唯一表达。**两个条件必须同时满足**:
+     *       只认行号 0 会把「手工建单行号留空/误填 0 但单价正常」的真货当赠品,只认单价 0 会把
+     *       退货/样品/免单行一律吞掉。</li>
+     * </ul>
+     *
+     * <p>⚠ 只用于"这行该不该挂金蝶源单分录"与前端拆分判定,<b>不</b>用来决定金额/成本口径
+     * (赠品 0 价由行上的单价/金额列本身表达,见 AGENTS「赠品不算价格,只加入数量」)。
+     */
+    private boolean isGiftPurchaseLine(Map<String, Object> line) {
+        String flag = str(lineColumn(line, "是否赠品")).toLowerCase(java.util.Locale.ROOT);
+        if ("true".equals(flag) || "1".equals(flag) || "是".equals(flag) || "y".equals(flag)) return true;
+        Integer seq = intOf(lineColumn(line, "源单行号", "采购订单行号"));
+        if (seq == null || seq != 0) return false;
+        Object rawPrice = lineColumn(line, "单价");
+        if (rawPrice == null) return false;
+        try {
+            return Math.abs(Double.parseDouble(String.valueOf(rawPrice).trim())) < 1e-9;
+        } catch (NumberFormatException ex) {
+            return false;   // 单价不是数字(老数据/脏值)⇒ 不判赠品,维持原路径
+        }
     }
 
     // ══════════ 档案缓存(编号→金蝶内部id)══════════

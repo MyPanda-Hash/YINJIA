@@ -5324,3 +5324,21 @@ migrate-qc-catalog-result-stdlib-20261202.sql
 #   纯前端两条(比例自动算 / 链接挪到不良说明)与后端一条(提交审批 编制=申请人)不改库。
 #   幂等:COL_LENGTH 守列、NOT EXISTS 守字段行、窄条件 DELETE + 行数守卫、末尾三态自检。两账套都执行。
 migrate-qc-tcin-paper-slim-20261203.sql
+# ════════════════════════════════════════════════════════════════════════════
+# ── 2026-12-04 采购链赠品口径:暂收/检验/入库三单增「赠品数量」+ 来料检验单「备注」上单不上纸 ──
+#   用户口径(三轮):①「生单上加入赠品数量,批次号,仓位不变。有采购订单号,但是采购订单行号为 0,
+#     价格也为 0,这是和非赠品的区分。销售出库单一样」;②「送料暂收正常显示,来料检验单合并显示,
+#     到采购入库再区分开来」;③「赠品不算价格,只加入数量就行」;④「合格数量与不合格数量总和
+#     不等于送料数量,提交审核要弹窗提示…审核也是一样」+「要备注在单据上,不上纸」。
+#   实库取证:bl_sale_out 赠品行 32 行全部 是否赠品=true 且 源单行号=0(与 shipNote.isGiftLine 同源);
+#     bl_pu_order 目前 0 条赠品行(5289 行 是否赠品 只有 null/false)⇒ 采购侧规则先按金蝶口径预留;
+#     「是否赠品」全库只有 5 张表有,bl_qc_recv / bl_qc_insp 一张都没有 ⇒ 赠品拆两行无处落账。
+#   本脚本:① 三张行表 + [赠品数量] decimal(18,4) NULL + 列中文注明;
+#     ② yj_field 登记(QC_RECV seq110 / QC_INSP seq85 / PURCHASE_IN seq50,均取空档不撞号,visible=1 hidden=0);
+#     ③ QC_INSP.备注 place 'header,detail' → 'header' 且 visible=1/hidden=0(单据级备注上屏);
+#        不上纸:本单没有打印模板(yj_report_template 只有 SO_ORDER/QC_OQC_REPORT/QC_PROC_INSP);
+#     ④ en 译名 Gift Qty;⑤ 三态自检(含 visible/hidden 与 备注 位次)。
+#   幂等(COL_LENGTH / NOT EXISTS / 窄条件 UPDATE + 行数打印);两账套均执行。
+#   ⚠ 四单字段基线变化,必须同批重跑 tools/archive/_gen-fourdoc-restore.mjs 刷新
+#     tools/fourdoc-baseline.tsv 与「采购链四单字段与显示字段.md」,否则 FourDocAudit 会红。
+migrate-qc-gift-qty-20261204.sql
