@@ -3900,6 +3900,10 @@ export default {
     '下拉即可从标准库选择；也可以在这里增删条目。填写时直接输入新值后点「加入标准库」也能入库。': 'Pick from the library, or add/remove entries here. Typing a new value while filling and clicking "Add to library" saves it too.',
     '子项目/尺寸': 'Sub-item / Size',
     '必填': 'Required',
+    /* ── 待检验目录「完成检验」:是否合格改标准库维护 + 必填(2026-12-02) ── */
+    '请先选择「是否合格」再完成检验（必填）': 'Select Qualified / Not qualified before completing the inspection (required)',
+    '「是否合格」为必填项，未选择不能完成检验。': '"Qualified" is required — the inspection cannot be completed without it.',
+    '维护「是否合格」的标准库候选：可新增 / 停用条目，改完即时生效': 'Maintain the Qualified options: add or disable entries; changes apply immediately',
     '请填写项目名称': 'Please fill in the project name',
     '请填写子项目/尺寸': 'Please fill in the sub-item / size',
     '补充自定义检验项': 'Add Custom Test Item',
