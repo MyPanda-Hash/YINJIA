@@ -168,7 +168,16 @@
                                style="width: 84px" />
             </template>
           </el-table-column>
-          <!-- 状态(2026-11-28):「已完成」= 采购订单行在金蝶已收满(未入库 0),不能再送 ——
+          <!-- 赠品数量(2026-12-04 用户口径「生单上加入赠品数量,批次号,仓位不变」):
+               只出现在「采购订单 → 送料暂收单」这一跳;赠品与正常货共用同一批次号/仓库仓位,
+               到了暂收单由后端拆成两行(赠品行 0 价 0 金额、采购订单行号 0)。 -->
+          <el-table-column v-if="showGift" :label="tt('赠品数量')" width="96">
+            <template #default="{ row }">
+              <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+                               :disabled="!selectable(doc, row) || pickRowLocked(picksOfDoc(doc), row.lineKey)"
+                               style="width: 84px" />
+            </template>
+          </el-table-column>          <!-- 状态(2026-11-28):「已完成」= 采购订单行在金蝶已收满(未入库 0),不能再送 ——
                该分录关联关系已构建完,拿它生单转ERP 必被金蝶拒;其余仍按打印/生单状态显示 -->
           <el-table-column :label="tt('状态')" width="64" align="center">
             <template #default="{ row }">
@@ -285,6 +294,10 @@ const mergeSupplier = computed(() => String((docs.value[0]?.header || {})['供�
    · 采购订单行的仓库列线上基本是空的(5080 行里只有 47 行),所以必须给"当场选"的入口,
      否则用户只能等下游入库单逐行补,正是用户要解决的那件事。 */
 const showWhBin = computed(() => String(props.sourcePanel) === 'PU_ORDER')
+/** 赠品数量列:只在「采购订单 → 送料暂收单」这一跳出现(其余各站赠品是自动带/自动拆的,不用手填) */
+const showGift = computed(() => String(meta.targetPanel || '') === 'QC_RECV' && showWhBin.value)
+/** 每行填的赠品数量(键 = lineKey;不填 = 0) */
+const giftOf = reactive({})
 /** 档案候选(仓库 WH / 仓位 WHLOC);取不到就退化成空,生单照旧可做 */
 const whSrc = reactive({ warehouses: [], bins: [] })
 /** 每行选中的仓库(仓库名称)/ 仓位(仓位编码) */
@@ -583,6 +596,15 @@ async function confirm() {
           warehouse: whOf[l.lineKey] || '', bin: binOf[l.lineKey] || '',
         })
         Object.assign(l, extra)
+      }
+    }
+  }
+  // 赠品数量随行提交(2026-12-04):只在上述那一跳;0 不写键 —— 后端按"没有赠品"处理,行为与改动前一致
+  if (showGift.value) {
+    for (const d of payloadDocs) {
+      for (const l of d.lines || []) {
+        const g = Number(giftOf[l.lineKey] || 0)
+        if (g > 0) l.giftQty = g
       }
     }
   }

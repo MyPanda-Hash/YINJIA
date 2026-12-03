@@ -49,6 +49,8 @@ export default {
     '检验数量不一致': 'Inspection quantity mismatch',
     '仍然提交': 'Submit anyway',
     '返回核对': 'Go back and check',
+    // 2026-12-04 生单页面「赠品数量」列(采购订单 → 送料暂收单)
+    '赠品数量': 'Gift Qty',
     '领料部门': 'Picking Department',
     '退料部门': 'Return Department',
     // 2026-11-30:领料部门可改(下拉源 = 组织架构里的部门)

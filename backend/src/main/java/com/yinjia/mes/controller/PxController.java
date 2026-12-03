@@ -997,6 +997,9 @@ public class PxController {
         if (!targetPanel.isBlank()) perm.requireButton(targetPanel, "保存");
         Map<String, Double> qtyByLine = null;
         Map<String, Map<String, Object>> whBinByLine = new java.util.LinkedHashMap<>();
+        // 行级「赠品数量」(2026-12-04 用户口径「生单上加入赠品数量」):与本次数量同一条明细里传,
+        //   缺省 = 没有赠品 ⇒ 行为与改动前完全一致。
+        Map<String, Double> giftByLine = new java.util.LinkedHashMap<>();
         Object raw = body.get("lines");
         if (raw instanceof List<?> list && !list.isEmpty()) {
             qtyByLine = new java.util.LinkedHashMap<>();
@@ -1006,6 +1009,11 @@ public class PxController {
                 Object qty = m.get("qty");
                 if (key == null) continue;
                 qtyByLine.put(String.valueOf(key), qty == null ? 0d : Double.parseDouble(String.valueOf(qty)));
+                Object gift = m.get("giftQty");
+                if (gift != null && !String.valueOf(gift).isBlank()) {
+                    double g = Double.parseDouble(String.valueOf(gift));
+                    if (g > 0) giftByLine.put(String.valueOf(key), g);
+                }
                 Map<String, Object> wb = whBinOfLine(m);
                 if (!wb.isEmpty()) whBinByLine.put(String.valueOf(key), wb);
             }
@@ -1017,7 +1025,8 @@ public class PxController {
                 body.get("overRatio") == null || String.valueOf(body.get("overRatio")).isBlank() ? null
                         : Double.parseDouble(String.valueOf(body.get("overRatio"))),
                 body.get("batchNo") == null ? null : String.valueOf(body.get("batchNo")),
-                whBinByLine.isEmpty() ? null : whBinByLine);
+                whBinByLine.isEmpty() ? null : whBinByLine,
+                giftByLine.isEmpty() ? null : giftByLine);
         return ApiResult.ok(res);
     }
 
@@ -1076,6 +1085,8 @@ public class PxController {
                 Map<String, Double> qtyByLine = new java.util.LinkedHashMap<>();
                 // 行级「仓库 / 仓位」预填(2026-11-13 用户口径「生单可以选仓库和仓位,可以每行不一样」)
                 Map<String, Map<String, Object>> whBinByLine = new java.util.LinkedHashMap<>();
+                // 行级赠品数量(2026-12-04):与本次数量同一条明细;缺省 = 无赠品
+                Map<String, Double> giftByLine = new java.util.LinkedHashMap<>();
                 Object rawLines = m.get("lines");
                 if (rawLines instanceof List<?> lineList) {
                     for (Object lo : lineList) {
@@ -1084,6 +1095,11 @@ public class PxController {
                         if (key == null) continue;
                         qtyByLine.put(String.valueOf(key), lm.get("qty") == null ? 0d
                                 : Double.parseDouble(String.valueOf(lm.get("qty"))));
+                        Object gq = lm.get("giftQty");
+                        if (gq != null && !String.valueOf(gq).isBlank()) {
+                            double gv = Double.parseDouble(String.valueOf(gq));
+                            if (gv > 0) giftByLine.put(String.valueOf(key), gv);
+                        }
                         Map<String, Object> wb = whBinOfLine(lm);
                         if (!wb.isEmpty()) whBinByLine.put(String.valueOf(key), wb);
                     }
@@ -1094,7 +1110,8 @@ public class PxController {
                     Map<String, Object> res = generateByAction(sourcePanel, action, sourceNo, user,
                             qtyByLine.isEmpty() ? null : qtyByLine,
                             m.get("batchNo") == null ? null : String.valueOf(m.get("batchNo")),
-                            whBinByLine.isEmpty() ? null : whBinByLine);
+                            whBinByLine.isEmpty() ? null : whBinByLine,
+                            giftByLine.isEmpty() ? null : giftByLine);
                     row.put("编号", res.get("编号"));
                     row.put("面板", res.getOrDefault("gotoPanel", target));
                     row.put("批次号", res.get("批次号"));
@@ -1184,12 +1201,14 @@ public class PxController {
     @SuppressWarnings("unchecked")
     private Map<String, Object> generateByAction(String sourcePanel, String action, String sourceNo, String user,
                                                  Map<String, Double> qtyByLine, String batchNo,
-                                                 Map<String, Map<String, Object>> whBinByLine) {
+                                                 Map<String, Map<String, Object>> whBinByLine,
+                                                 Map<String, Double> giftByLine) {
         if (com.yinjia.mes.panel.QcRecvGenerateHandler.PANEL.equals(sourcePanel)
                 && com.yinjia.mes.panel.QcRecvGenerateHandler.ACTION.equals(action)) {
             return qcRecvGenerate.generateSelected(sourceNo, user, qtyByLine);
         }
-        return pushGenerateHandler.generateOne(sourcePanel, action, sourceNo, user, qtyByLine, batchNo, whBinByLine);
+        return pushGenerateHandler.generateOne(sourcePanel, action, sourceNo, user, qtyByLine, batchNo, whBinByLine,
+                giftByLine);
     }
 
     /**
