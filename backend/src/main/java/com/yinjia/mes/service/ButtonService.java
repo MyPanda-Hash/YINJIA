@@ -1,6 +1,7 @@
 package com.yinjia.mes.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yinjia.mes.panel.GiftSplit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -6520,7 +6521,7 @@ public class ButtonService {
                         // ⚠ 仓位:标签叫「仓位」、物理列叫 **仓位编码**(AGENTS §5① label ≠ 列名);
                         //   下面 r.get("仓位") 取的是别名 —— 2026-11-28 之前漏取,「先吃上游仓位」那段恒走预设。
                         + " 采购单号," + " 仓位编码 AS 仓位,"
-                        + " 送检数量, 部门名称, 生产日期, 备注, 现存量"
+                        + " 送检数量, 赠品数量, 部门名称, 生产日期, 备注, 现存量"
                         + " FROM qc_insp_detail"
                         // 2026-10-04:特采判定已移到「暂收退料单」按钮 —— 检验行不再分流,
                         // 合格数量>0 一律进采购入库单(特采与否由退料单→特采单那条链表达)
@@ -6540,7 +6541,17 @@ public class ButtonService {
             line.put("存货编码", r.get("物料编码"));
             line.put("存货名称", r.get("物料名称"));
             line.put("规格型号", r.get("规格型号"));
-            line.put("实收数量", r.get("合格数量"));
+            // ★ 赠品口径(2026-12-04):检验行是**合并行**(送检数量 = 正常 + 赠品、赠品数量单列、合格数量 = 实收基数),
+            //   入库要**再拆回两行** —— 正常行(带价)+ 赠品行(0 价 0 金额、采购订单行号 0)。
+            //   短装时**赠品先被扣**(用户拍板:正常 1000 + 赠 100、合格 800 ⇒ 正常 800 + 赠品 0),
+            //   算术全在 GiftSplit.pickQty;赠品数量为 0 的老数据走原路径(实收 = 合格数量)。
+            double sentQty = numOr(r.get("送检数量"));
+            double giftQty = numOr(r.get("赠品数量"));
+            double passedQty = numOr(r.get("合格数量"));
+            double[] split = giftQty > GiftSplit.EPS
+                    ? GiftSplit.pickQty(sentQty, giftQty, passedQty)
+                    : new double[]{passedQty, 0d};
+            line.put("实收数量", split[0]);
             line.put("计量单位", r.get("计量单位"));
             if (r.get("单位") != null) line.put("单位", r.get("单位")); // 退回行另有「单位」列(2026-09-21 补齐,原先只写计量单位 → 单位全空)
             line.put("单价", r.get("单价"));
@@ -6581,6 +6592,21 @@ public class ButtonService {
                 if (binA != null) line.put("仓位", binA);
             }
             items.add(line);
+            // ★ 赠品行(2026-12-04):同一物料再落一行 —— 0 价 0 金额、采购订单行号 0、是否赠品=是。
+            //   数量 = max(0, 合格 − 正常) 且不超过申报赠品(GiftSplit.pickQty);短装时赠品先被扣,
+            //   所以「正常 1000 + 赠 100、合格 800」在这里落成 正常 800 + **没有赠品行**。
+            if (split[1] > GiftSplit.EPS) {
+                Map<String, Object> gl = new LinkedHashMap<>(line);
+                gl.put("实收数量", split[1]);
+                gl.put("单价", 0d);
+                gl.put("金额", 0d);
+                gl.put("含税单价", 0d);
+                gl.put("含税金额", 0d);
+                gl.put("赠品数量", split[1]);
+                gl.put("是否赠品", "是");
+                gl.put("采购订单行号", "0");
+                items.add(gl);
+            }
         }
         Map<String, Object> head = new LinkedHashMap<>();
         head.put("单据日期", LocalDate.now().toString()); // 创建当日,不继承检验单日期(2026-09-17 口径)
@@ -10735,4 +10761,6 @@ public class ButtonService {
         return out;
     }
 }
+
+
 
