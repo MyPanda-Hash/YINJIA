@@ -146,7 +146,8 @@ const pageCount = computed(() => Math.max(1, Math.ceil((props.total || 0) / Math
 const rangeFrom = computed(() => (props.rows.length ? (props.pageNo - 1) * props.pageSize + 1 : 0))
 const rangeTo = computed(() => (props.rows.length ? rangeFrom.value + props.rows.length - 1 : 0))
 
-const noOf = (row) => String(row['编号'] || row['单据编号'] || row['单号'] || '')
+// 单号候选键(2026-12-03 补 工艺路线编码:ROUTE 面板的编号列叫工艺路线编码,不是「编号」)
+const noOf = (row) => String(row['编号'] || row['单据编号'] || row['单号'] || row['工艺路线编码'] || '')
 
 /** 兜底列(未传 columns 时):单号/日期/往来单位/审核状态(「部门」列 2026-09-20 去掉:
  *  实测多数面板该列恒空,带左栏的面板已各自指定中间列) */

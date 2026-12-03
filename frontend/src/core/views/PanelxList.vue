@@ -7069,6 +7069,11 @@ const DOC_RAIL_PANELS = {
   //   ERP 列复用 ERP_TAG_COL(本单 ERP单号/是否已转ERP 均在 yj_field 且随列表行下发),
   //   与 SALE_OUT / MATERIAL_OUT 等出入库单同款。
   SALE_IN: ['客户', ERP_TAG_COL],
+  // 工艺路线(ROUTE,2026-12-03 用户口径「工序路线中增加侧边栏目录」):
+  //   原来只能靠顶部 ◀ ▶ 翻十几张,看不到"有哪些路线" ⇒ 补上与送料暂收单同款的单据选择栏
+  //   (编号 | 生效日期 | 工艺路线名称 | 审核状态),点行直接切到该条路线。
+  //   中间列只放工艺路线名称(编码已在首列、生效日期在次列;分组/工艺类型多为空,空列等于没配)。
+  ROUTE: ['工艺路线名称'],
 }
 /**
  * 左栏「单据状态」页签(2026-11-10,出货检验单 = 制程检验单 QC_PROC_INSP)。
@@ -7151,10 +7156,13 @@ const docRailCfg = computed(() => {
   const middles = DOC_RAIL_PANELS[panelCode.value]
   if (!middles) return null
   const columns = [
-    { label: '单号', keys: ['编号', '单据编号', '单号'], align: 'left', no: true },
-    { label: '日期', keys: ['日期', '单据日期'], align: 'left' },
+    // 单号候选键(2026-12-03 补 工艺路线编码:ROUTE 面板的编号列不叫「编号」)
+    { label: '单号', keys: ['编号', '单据编号', '单号', '工艺路线编码'], align: 'left', no: true },
+    // 日期候选键(同上:ROUTE 的单据日期列是「生效日期」)
+    { label: '日期', keys: ['日期', '单据日期', '生效日期'], align: 'left' },
     ...middles.map((m) => (typeof m === 'string' ? { label: m, keys: [m], align: 'left' } : m)),
-    { label: '审核状态', keys: ['单据状态'], align: 'center', tag: true },
+    // 审核状态候选键(ROUTE 用「审核状态」,其余单据用「单据状态」)
+    { label: '审核状态', keys: ['单据状态', '审核状态'], align: 'center', tag: true },
   ]
   return { title: railTitle(panelName.value), columns }
 })
@@ -7169,7 +7177,7 @@ const railStatusTab = ref('all')
 const railCollapsed = ref(false)
 const railCurNo = computed(() => {
   const c = cur.value || {}
-  return String(c['编号'] || c['单据编号'] || c['单号'] || '')
+  return String(c['编号'] || c['单据编号'] || c['单号'] || c['工艺路线编码'] || '')
 })
 /**
  * 左栏的**绑定集合**(一处定义、两处渲染:网格单据卡片 / 文书式纸面 approval-layout)。

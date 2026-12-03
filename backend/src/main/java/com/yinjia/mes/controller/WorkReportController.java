@@ -52,6 +52,33 @@ public class WorkReportController {
     }
 
     /**
+     * 工单行产品信息(2026-12-03 用户口径:「填写生产工单号和工单行号后就能带入对应的产品编号信息
+     * 在当前的工序报工中」)。
+     *
+     * <p>桌面端「工序报工」明细里填完工单号 + 工单行号后,前端调本接口把产品编码/名称/规格与生产线
+     * 带进当前行;保存时后端 {@code WoReportService.stampProductInfo} 再做同一口径的落库兜底 ——
+     * 两边取的都是 plang 这一行,不会各算一套。
+     *
+     * @param woNo 工单号
+     * @param line 工单行号(不传/0 = 取该工单第一行)
+     */
+    @GetMapping("/lineInfo")
+    public ApiResult<Map<String, Object>> lineInfo(@RequestParam String woNo,
+                                                   @RequestParam(required = false) Integer line) {
+        String no = woNo == null ? "" : woNo.trim();
+        if (no.isEmpty()) throw new IllegalArgumentException("工单号不能为空");
+        Integer xc = line == null || line <= 0 ? null : line;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT TOP 1 ISNULL(p.dm,N'') AS 产品编码, ISNULL(p.mc,N'') AS 产品名称,"
+                        + " ISNULL(p.gg,N'') AS 产品规格, ISNULL(p.jldw,N'') AS 计量单位,"
+                        + " ISNULL(p.scx,N'') AS 生产线"
+                        + " FROM dbo.plang p WHERE p.pl_no=? AND ISNULL(p.asp_cancel,'N')<>'Y'"
+                        + "   AND (? IS NULL OR ISNULL(p.pl_xc,0)=?)"
+                        + " ORDER BY ISNULL(p.pl_xc,0), p.id", no, xc, xc);
+        return ApiResult.ok(rows.isEmpty() ? Map.of() : rows.get(0));
+    }
+
+    /**
      * 报工上下文:扫工单码之后页面需要的全部数据。
      *
      * @param woNo 工单号

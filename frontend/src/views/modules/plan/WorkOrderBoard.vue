@@ -65,11 +65,11 @@
                :class="{ active: sel.line === l.生产线, off: l.停用 }" @click="select(l)">
             <div class="wb-line-name">
               <!-- 勾选「车间」(= 左侧这条生产线;2026-11-20 用户口径:要勾选对应车间,
-                   不是只勾成型/切炭/组装这种类型)。勾选只影响右下角未完成数量合计,
+                   不是只勾成型/切炭/组装这种类型)。勾选只影响底部合计框,
                    不切换右侧排产明细 —— 点行仍是 select(l)。 -->
               <span class="wb-line-pick" @click.stop>
                 <el-checkbox size="small" :model-value="pickedLines.includes(l.生产线)"
-                             :title="tt('勾选该车间（左侧生产线），右下角按勾选车间合计未完成数量')"
+                             :title="tt('勾选该车间（左侧生产线），底部合计框按所选车间合计未完成数量')"
                              @change="(v) => toggleLine(l.生产线, v)" />
               </span>
               {{ l.生产线 }}
@@ -274,30 +274,28 @@
             </el-table-column>
             <el-table-column :label="tt('生产状态')" prop="生产状态" width="90" fixed="right" />
           </el-table>
-        </div>
 
-        <!-- 未完成数量(2026-11-19 用户口径;2026-11-20 两轮反馈)──────────────────────────
-             第一轮:勾选车间看当前车间未完成量,历史未完成移入右下蓝框。
-             第二轮:勾选的是**左侧每条车间(生产线:1号车间/成型1线/…)**,不是成型/切炭/组装这种类型。
-             第三轮:「最明显的数量应该为**当前工序的未完成的数量**而不是订单未能提交的数量,
-             应该只显示各个工序的未完成数」⇒ 大数字 = 本线未完工量(工序口径),不是未交量(成品口径);
-             勾多个车间时下面逐个列出「车间 = 该工序未完成数」。
-             · 不勾选 = 当前选中车间;勾选 = 所选车间合计;未选线 = 全部车间;
-             · 原来顶部那条通栏「历史未完成」红条按用户口径并进本框底部(算式不变、悬停看明细)。 -->
-        <div class="wb-unf" :class="{ 'is-picked': pickedLines.length > 0 }">
-          <div class="wb-unf-head">
-            <span class="wb-unf-title">{{ tt('未完成数量') }}</span>
-            <span class="wb-unf-scope" :title="unfScopeTitle">{{ unfScopeText }}</span>
-            <span v-if="pickedLines.length" class="wb-unf-clear" @click="pickedLines = []">{{ tt('清空') }}</span>
-          </div>
-          <div class="wb-unf-qty">{{ num(unfQty) }}<span class="wb-unf-unit">{{ tt('件') }}</span></div>
-          <div v-if="unfBreakdown" class="wb-unf-break">{{ unfBreakdown }}</div>
-          <div v-if="shortInfo.count" class="wb-unf-short" :title="shortTitle">
+        <!-- 合计框(2026-12-03 用户口径:「未完成数量在下方放入合计框内,参考模式为当前的这个
+             标准单据中的合计框」→ 原来贴在右下角的蓝色浮动框取消,数字移进表格底部的合计行):
+             · 合计行显示 本线排产数量 / 已报完工量 / 未完成数量 三项(口径与左侧每线次行同一批行:
+               本线排产数量 = 当前工序计划量合计;已报完工量 = Σ当前工序完工量;
+               未完成数量 = Σmax(本线排产数量 − 已报完工量, 0),逐行截断);
+             · 勾选左侧车间 = 所选车间合计;不勾选 = 当前选中车间;都没选 = 全部车间;
+             · 历史未完成欠产(原计划 − 报工 = 欠产)并入合计行右侧,悬停看逐行明细。 -->
+        <div class="wb-total" :class="{ 'is-picked': pickedLines.length > 0 }" :title="unfScopeTitle">
+          <span class="wb-total-label">{{ tt('合计') }}</span>
+          <span class="wb-total-scope" :title="unfScopeTitle">{{ unfScopeText }}</span>
+          <span v-if="pickedLines.length" class="wb-total-clear" @click.stop="pickedLines = []">{{ tt('清空') }}</span>
+          <span class="wb-total-item">{{ tt('本线排产数量') }} <b>{{ num(totalPlan) }}</b></span>
+          <span class="wb-total-item">{{ tt('已报完工量') }} <b>{{ num(totalDone) }}</b></span>
+          <span class="wb-total-item main">{{ tt('未完成数量') }} <b>{{ num(unfQty) }}</b><em>{{ tt('件') }}</em></span>
+          <span v-if="unfBreakdown" class="wb-total-break">{{ unfBreakdown }}</span>
+          <span v-if="shortInfo.count" class="wb-total-short" :title="shortTitle">
             {{ tt('历史未完成') }} {{ shortInfo.count }} {{ tt('处') }} ·
             {{ tt('原计划') }} {{ num(shortInfo.plan) }} − {{ tt('报工数') }} {{ num(shortInfo.actual) }}
             = {{ tt('欠产') }} {{ num(shortInfo.qty) }}
-          </div>
-          <div class="wb-unf-tip">{{ tt('勾选左侧车间查看各车间的当前工序未完成数；不勾选显示当前车间') }}</div>
+          </span>
+        </div>
         </div>
       </div>
     </div>
@@ -547,9 +545,17 @@ function lineUndone(l) {
   const done = Number(l?.['本线已报完工量'] ?? l?.['当前工序完工量'] ?? 0) || 0
   return Math.max(plan - done, 0)
 }
-const unfQty = computed(() => lineSummary.value
-  .filter((l) => !unfLines.value.length || unfLines.value.includes(String(l['生产线'] || '').trim()))
-  .reduce((a, l) => a + lineUndone(l), 0))
+/** 参与合计的生产线对象(勾选优先;不勾选 = 当前选中线;都没有 = 全部线) */
+const unfLineRows = computed(() => lineSummary.value.filter(
+  (l) => !unfLines.value.length || unfLines.value.includes(String(l['生产线'] || '').trim())))
+const unfQty = computed(() => unfLineRows.value.reduce((a, l) => a + lineUndone(l), 0))
+/** 合计行的另外两项(2026-12-03):与未完成数量同一批行,口径写进 unfScopeTitle */
+const totalPlan = computed(() => unfLineRows.value.reduce((a, l) => {
+  const v = l['本线排产数量']
+  return a + Number((v === undefined || v === null || v === '' ? l['未交量'] : v) || 0)
+}, 0))
+const totalDone = computed(() => unfLineRows.value.reduce(
+  (a, l) => a + Number(l['本线已报完工量'] ?? l['当前工序完工量'] ?? 0), 0))
 /** 勾选多个车间时逐个列出「车间 = 当前工序未完成数」,让用户看到各工序各自的数,而不只是一个合计 */
 const unfBreakdown = computed(() => {
   if (!pickedLines.value.length) return ''
@@ -565,7 +571,7 @@ const unfScopeText = computed(() => (unfLines.value.length
   ? unfLines.value.map((s) => tt(s)).join('、')
   : tt('全部车间')))
 const unfScopeTitle = computed(() => [
-  tt('未完成数量 = 当前工序未完成数量 = Σ max(本线排产数量 − 本线已报完工量, 0)，按车间合计'),
+  tt('合计框 = 当前工序口径：本线排产数量 Σ、已报完工量 Σ、未完成数量 = Σ max(本线排产数量 − 已报完工量, 0)'),
   tt('勾选车间 = 所选车间合计；不勾选 = 当前选中车间；未选车间 = 全部车间'),
 ].join('\\n'))
 /** 勾/取消勾一条生产线(用户口径的「车间」);不传 v 时按当前状态取反 */
@@ -1405,21 +1411,22 @@ watch(() => route.query, () => {
 .wb-title { font-weight: 600; }
 .wb-top .wb-stats { margin-left: auto; font-weight: 600; }
 .wb-p { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #606266; }
-/* 未完成数量框(2026-11-19 用户口径「右下方蓝色边框内」):贴在右侧明细区右下角,蓝框白底;
-   勾选在左侧每条车间(生产线)上,框内只显示合计 + 历史未完成算式。宽 330px,窄屏 max-width 收住。 */
-.wb-unf { align-self: flex-end; width: 330px; max-width: 100%; flex: none; box-sizing: border-box;
-  background: #fff; border: 2px solid #409eff; border-radius: 4px; padding: 7px 10px 8px;
-  display: flex; flex-direction: column; gap: 3px; }
-.wb-unf-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.wb-unf-title { font-size: 13px; font-weight: 700; color: #1e6fb8; white-space: nowrap; }
-.wb-unf-scope { margin-left: auto; font-size: 12px; color: #909399; max-width: 190px;
+/* 合计框(2026-12-03 用户口径「未完成数量在下方放入合计框内,参考标准单据的合计框」):
+   由原来的右下角蓝色浮动框改到明细表下方,一行横条(浅灰底 + 上边框),数字加粗;
+   本线排产数量/已报完工量/未完成数量三项并排,历史未完成欠产并入右侧红字。 */
+.wb-total { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px;
+  min-height: 36px; padding: 5px 12px; box-sizing: border-box;
+  background: #f5f7fa; border: 1px solid #e4e7ed; border-radius: 4px; }
+.wb-total-label { font-size: 13px; font-weight: 700; color: #303133; white-space: nowrap; }
+.wb-total-scope { font-size: 12px; color: #909399; max-width: 240px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
-.wb-unf-clear { flex: none; font-size: 11px; color: #1e6fb8; cursor: pointer; text-decoration: underline dotted; }
-.wb-unf-qty { font-size: 22px; font-weight: 700; line-height: 1.15; color: #1e6fb8; font-variant-numeric: tabular-nums; }
-.wb-unf-break { font-size: 11px; line-height: 1.4; color: #606266; word-break: break-all; }
-.wb-unf-unit { margin-left: 4px; font-size: 12px; font-weight: 400; color: #909399; }
-.wb-unf-short { font-size: 12px; font-weight: 600; line-height: 1.4; color: #f56c6c; cursor: help; }
-.wb-unf-tip { font-size: 11px; line-height: 1.4; color: #c0c4cc; }
+.wb-total-clear { flex: none; font-size: 11px; color: #1e6fb8; cursor: pointer; text-decoration: underline dotted; }
+.wb-total-item { font-size: 13px; color: #606266; white-space: nowrap; }
+.wb-total-item b { margin-left: 4px; font-weight: 700; color: #303133; font-variant-numeric: tabular-nums; }
+.wb-total-item.main b { font-size: 18px; color: #1e6fb8; }
+.wb-total-item.main em { margin-left: 3px; font-size: 12px; font-style: normal; color: #909399; }
+.wb-total-break { font-size: 11px; line-height: 1.4; color: #606266; word-break: break-all; }
+.wb-total-short { margin-left: auto; font-size: 12px; font-weight: 600; line-height: 1.4; color: #f56c6c; cursor: help; }
 .wb-body { display: flex; gap: 8px; flex: 1; min-height: 0; }
 .wb-left { width: 210px; flex: none; background: #fff; border: 1px solid #e4e7ed; border-radius: 4px; overflow: auto; }
 .wb-left-head { padding: 8px 10px; font-weight: 600; font-size: 13px; color: #116a5b; border-bottom: 1px solid #e4e7ed; }

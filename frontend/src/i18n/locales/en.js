@@ -6376,6 +6376,9 @@ export default {
     '没有符合条件的工单行': 'No work-order lines match the filters',
     '工单编号': 'WO No.',
     '工单状态': 'WO Status',
+    // 生产工单筛选按钮(2026-12-03:平铺单选收进一个按钮,新增排产状态一组)
+    '排产状态': 'Scheduling Status',
+    '当前结果': 'Current results',
     // ---- 生产工序进度看板·工序可点 + 检验单跳转(2026-11-13:提示语 + 行/工序/检验徽标点击说明)----
     '该工单未进行排产': 'This work order has not been scheduled',
     '该工序未到达': 'This process has not been reached',
@@ -6971,6 +6974,11 @@ export default {
       'Unfinished quantity = unfinished quantity of the current process = Σ max(line scheduled qty − line reported qty, 0), totalled by workshop',
     '勾选车间 = 所选车间合计；不勾选 = 当前选中车间；未选车间 = 全部车间':
       'Checked workshops = their total; none checked = the current workshop; no workshop selected = all workshops',
+    // 2026-12-03 未完成数量移入表格底部合计框
+    '勾选该车间（左侧生产线），底部合计框按所选车间合计未完成数量':
+      'Check this workshop (left production line); the total bar at the bottom sums the checked workshops',
+    '合计框 = 当前工序口径：本线排产数量 Σ、已报完工量 Σ、未完成数量 = Σ max(本线排产数量 − 已报完工量, 0)':
+      'Total bar (current-process basis): scheduled qty Σ, reported qty Σ, unfinished qty = Σ max(scheduled − reported, 0)',
     '勾选车间查看所选车间合计；不勾选显示当前车间': 'Check workshops to total them; leave unchecked to show the current workshop',
     '请先勾选要导出的行': 'Select the rows to export first',
     '没有可导出的数据': 'No data to export',

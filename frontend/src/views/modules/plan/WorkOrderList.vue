@@ -99,12 +99,38 @@
       </el-select>
       <span class="wol-lb" style="margin-left: 10px">{{ tt('产线代号') }}:</span>
       <el-input v-model="lineCode" size="small" style="width: 120px" readonly />
-      <span class="wol-lb" style="margin-left: auto">{{ tt('筛选') }}:</span>
-      <el-radio-group v-model="stateFilter" size="small" @change="applyFilter">
-        <el-radio-button value="">{{ tt('全部') }}</el-radio-button>
-        <el-radio-button value="未完工">{{ tt('未完工') }}</el-radio-button>
-        <el-radio-button value="已完工">{{ tt('已完工') }}</el-radio-button>
-      </el-radio-group>
+      <!-- 筛选(2026-12-03 用户口径):「生产工单状态筛选增加排产状态筛选,当前只能查看已完工未完工,
+           需要查看是否排产了。然后将当前的筛选整合在一个按钮内,否则平铺开会太长了。」
+           ⇒ 原来的 全部/未完工/已完工 三个平铺单选收进一个弹层按钮,并新增「排产状态」一组
+           (全部/已排产/未排产;判据 = 后端 生产状态 的 '未排产' —— 未排产即未排入产线)。
+           按钮上直接显示当前条件,不点开也看得出在筛什么;「追溯」是动作不是筛选,仍在按钮右侧。 -->
+      <el-popover placement="bottom-end" trigger="click" :width="300" popper-class="wol-filter-pop">
+        <template #reference>
+          <el-button size="small" plain class="wol-filter-btn" :class="{ on: filterActive }">
+            {{ tt('筛选') }}：{{ filterText }} <span class="wol-filter-caret">▾</span>
+          </el-button>
+        </template>
+        <div class="wol-filter-group">
+          <div class="wol-filter-title">{{ tt('工单状态') }}</div>
+          <el-radio-group v-model="stateFilter" size="small" @change="applyFilter">
+            <el-radio-button value="">{{ tt('全部') }}</el-radio-button>
+            <el-radio-button value="未完工">{{ tt('未完工') }}</el-radio-button>
+            <el-radio-button value="已完工">{{ tt('已完工') }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="wol-filter-group">
+          <div class="wol-filter-title">{{ tt('排产状态') }}</div>
+          <el-radio-group v-model="schedFilter" size="small" @change="applyFilter">
+            <el-radio-button value="">{{ tt('全部') }}</el-radio-button>
+            <el-radio-button value="已排产">{{ tt('已排产') }}</el-radio-button>
+            <el-radio-button value="未排产">{{ tt('未排产') }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <div class="wol-filter-foot">
+          <span class="wol-filter-hit">{{ tt('当前结果') }} {{ rows.length }} {{ tt('条') }}</span>
+          <el-button link type="primary" size="small" :disabled="!filterActive" @click="clearFilter">{{ tt('清空筛选') }}</el-button>
+        </div>
+      </el-popover>
       <el-button size="small" plain style="margin-left: 10px" @click="openTrace" :disabled="!currentRow">{{ tt('追溯') }}</el-button>
     </div>
 
@@ -470,7 +496,7 @@ async function applyRouteFocus() {
   if (!row) return
   // 滚动加载(2026-11-09):目标行可能还没进首屏 ⇒ 先把 visibleCount 扩到能覆盖它(按批对齐),否则行不在 DOM 里;
   // 被「未完工/已完工」筛掉时先清筛选,保证跳进来能看到目标行。
-  if (!filtered.value.some((r) => String(r.行id) === id)) stateFilter.value = ''
+  if (!filtered.value.some((r) => String(r.行id) === id)) { stateFilter.value = ''; schedFilter.value = '' }
   const idx = filtered.value.findIndex((r) => String(r.行id) === id)
   if (idx >= 0) {
     const need = Math.ceil((idx + 1) / LOAD_BATCH) * LOAD_BATCH
@@ -507,6 +533,23 @@ const lines = ref([])
 const lineFilter = ref('')
 const lineCode = ref('')
 const stateFilter = ref('')
+/** 排产状态筛选(2026-12-03 用户口径「需要查看是否排产了」):
+ *  空 = 全部;已排产 = 生产状态 ≠ 未排产;未排产 = 生产状态 = 未排产(未排入产线)。 */
+const schedFilter = ref('')
+/** 筛选按钮文案:两组条件的当前值;都为全部时显示「全部」 */
+const filterActive = computed(() => !!stateFilter.value || !!schedFilter.value)
+const filterText = computed(() => {
+  const parts = []
+  if (stateFilter.value) parts.push(tt(stateFilter.value))
+  if (schedFilter.value) parts.push(tt(schedFilter.value))
+  return parts.length ? parts.join(' · ') : tt('全部')
+})
+/** 清空两组筛选(按钮「清空筛选」) */
+function clearFilter() {
+  stateFilter.value = ''
+  schedFilter.value = ''
+  applyFilter()
+}
 /**
  * 默认取数窗口 = 最近 15 天(2026-10-05 用户口径:单据一多就卡,默认不拉全量)。
  * 进页面时预填「今天-14 ~ 今天」(含今天共 15 天);**清空日期范围即查全量**。
@@ -607,6 +650,10 @@ function openSchedule() {
 const filtered = computed(() => rows.value.filter((r) => {
   if (stateFilter.value === '未完工' && r.生产状态 === '完工') return false
   if (stateFilter.value === '已完工' && r.生产状态 !== '完工') return false
+  // 排产状态(2026-12-03):后端 PlangStatus 把「生产线为空」判成 未排产 ⇒ 判据直接用这一个值,
+  //   前端的「已排产」= 除 未排产 以外的所有状态(未完工/在产/完工/已结案)。
+  if (schedFilter.value === '未排产' && r.生产状态 !== '未排产') return false
+  if (schedFilter.value === '已排产' && r.生产状态 === '未排产') return false
   return true
 }))
 
@@ -1581,6 +1628,16 @@ onBeforeUnmount(() => unbindTableScroll())
 .wol-query, .wol-btns, .wol-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wol-query { padding: 6px 0; border-bottom: 1px solid #eee; }
 .wol-lb { font-size: 13px; color: #606266; }
+/* 筛选按钮(2026-12-03):推到产线筛选条右侧;有生效条件时主色描边,一眼看出在筛什么 */
+.wol-filter-btn { margin-left: auto; }
+.wol-filter-btn.on { border-color: var(--el-color-primary); color: var(--el-color-primary); font-weight: 600; }
+.wol-filter-caret { margin-left: 4px; font-size: 11px; color: #909399; }
+.wol-filter-group { display: flex; flex-direction: column; gap: 6px; }
+.wol-filter-group + .wol-filter-group { margin-top: 12px; }
+.wol-filter-title { font-size: 12px; color: #909399; }
+.wol-filter-foot { display: flex; align-items: center; justify-content: space-between;
+  margin-top: 10px; padding-top: 8px; border-top: 1px dashed #ebeef5; }
+.wol-filter-hit { font-size: 12px; color: #909399; }
 .wol-sep { color: #909399; }
 .wol-count { margin-left: auto; font-size: 13px; color: #303133; }
 /* 历史欠产汇总条(2026-11-13):当天已结束但报工未达原计划 ⇒ 一行红色汇总;悬停看逐条明细(不弹窗) */

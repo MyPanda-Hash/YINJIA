@@ -5339,3 +5339,13 @@ migrate-qc-ship-detail-one-row-20261202.sql
 #     数量与处理方式复用已有字段;旧 相关变更 yj_field 隐藏(物理列保留)。
 #   幂等;两账套都执行。
 migrate-rd-change-stock-disposal-20261202.sql
+
+# ── 2026-12-03 工序报工/报工记录:产品编码/名称/规格 + 存量回填(Java save 钩子)────────
+#   用户口径:「电脑操作的报工记录不存在产品编码…填写生产工单号和工单行号后就能带入对应的产品编号
+#     信息在当前的工序报工中」。
+#   本脚本 = ① WO_REPORT 明细登记 产品编码/产品名称/产品规格 三个只读字段(place=detail);
+#     ② WO_REPORT_LIST 增加「产品名称」列;③ 按 gd_id / 工单号+工单行号 回填 scjl 产品信息与排产线。
+#   配套 Java: WoReportService.stampProductInfo(保存时补)+ ButtonService.save 调用;
+#     桌面端填完工单号+行号即时带入走 GET /api/px/workReport/lineInfo。
+#   幂等;两账套都执行。
+migrate-wo-report-product-cols-20261203.sql
