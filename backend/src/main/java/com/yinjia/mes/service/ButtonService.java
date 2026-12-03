@@ -45,11 +45,29 @@ public class ButtonService {
             java.util.Set.of("ROUTE", "ASM_BOM", "MIX_BOM");
 
     /**
-     * 「空明细拒绝保存」护栏覆盖的面板(2026-11-18):单表式 BOM 类基础数据。
-     * 依据 2026-11-18 15:56 实测事故 —— 界面没加载出明细时点「提交」,6 行子件被整批软删、
-     * 整张清单从列表消失(见 saveDoc 里的护栏注释)。只列 BOM 面板,其它单表式面板行为不变。
+     * 「空明细拒绝保存」护栏(2026-11-18 立,2026-12-05 **撤销面板名单、推广到全部单据面板**)。
+     *
+     * <p>语义:库里**已有有效明细行**、而本次保存载荷里**一行明细都没有** ⇒ 拒绝保存。
+     * 因为 {@code upsertLineRows → softDeleteMissing} 的口径是「缺席行 = 已删除」,
+     * 空载荷会把剩下的行**全部软删**({@code asp_cancel='Y'}),单据当场变成"空单"。</p>
+     *
+     * <p>来历两道坎:
+     * <ul>
+     *   <li>2026-11-18 15:56 组装物料清单点「提交」时界面没加载出明细 ⇒ 6 行子件整批软删、
+     *       整张清单从列表消失。当时只给 {@code ASM_BOM}/{@code MIX_BOM} 加了名单式护栏;</li>
+     *   <li>2026-12-05 现场又冒出两张**来料检验单空单**({@code IJ-2026-11-0005} /
+     *       {@code IJ-2026-12-0002}):操作人在列表页用「删除」的勾选删除把最后一行删空,
+     *       前端照样发了一次"只带表头"的保存 ⇒ 唯一明细行被软删(取证脚本与复现见
+     *       {@code tools/archive/_qcinsp-empty-20261205/})。</li>
+     * </ul>
+     * 所以这次**不再按面板列名单**:凡走 {@link #saveDoc} 的单据面板一律生效
+     * (档案面板走 {@link #saveArchive},自有"改动行提交"的误删护栏,不在此列)。
+     * 确实要作废整张单据请用「删除单据」(= {@link #voidDoc}),不要靠"删空明细"来表达。</p>
      */
-    private static final java.util.Set<String> BOM_LINE_GUARD_PANELS = java.util.Set.of("ASM_BOM", "MIX_BOM");
+    private static final int DOWNSTREAM_GUARD_MAX_DEPTH = 8;
+
+    /** 作废前「查下游」遍历的节点上限(防御:链路数据异常时不死循环、不拖慢作废) */
+    private static final int DOWNSTREAM_GUARD_MAX_NODES = 200;
 
     private static final Logger log = LoggerFactory.getLogger(ButtonService.class);
 
@@ -1331,22 +1349,12 @@ public class ButtonService {
         assignNewLineSeq(def, items, no);
         // 采购订单明细「行号」自动补号(2026-11-28):手工新建的订单行没有 seq,会让下游整条链拿不到行号
         assignPoLineNo(def, items, no);
-        // 误删护栏(2026-11-18,依据实测事故):单表式 BOM 面板(组装/混料物料清单)已有有效子件行,
-        // 而本次提交的**明细是空的** ⇒ 拒绝保存。
-        // 事故:2026-11-18 15:56 用户在一张组装物料清单上点「提交」,载荷里明细是空的(界面没加载出行),
-        //   upsertLineRows 的「缺席行=已删除」语义把 6 行全部软删(asp_cancel='Y')⇒ 整张单从列表里消失、
-        //   用户看到"这个产品的数据不见了"。这类清空是**不可逆的界面误操作**,不是业务意图。
-        // 需要清空整张清单请用「删除单据」;需要删个别行请逐行删(只剩最后一行时也会被本护栏拦住)。
-        if (BOM_LINE_GUARD_PANELS.contains(def.code()) && no != null && !no.isBlank() && items.isEmpty()) {
-            Integer existing = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM [" + def.lineTable() + "] WHERE [" + def.groupCol() + "] = ?"
-                            + " AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
-            if (existing != null && existing > 0) {
-                throw new IllegalArgumentException("明细为空,已拒绝保存:" + def.name() + " " + no
-                        + " 现有 " + existing + " 行子件,空明细会把这些行全部删掉。"
-                        + "如确需清空整张清单,请用「删除单据」;要删个别行请逐行删除。");
-            }
-        }
+        // 误删护栏(2026-11-18 立,2026-12-05 推广到**全部**单据面板;判据与来历见常量注释):
+        // 库里已有有效明细行、而本次载荷明细是空的 ⇒ 拒绝保存。
+        // 事故原型:界面没加载出明细 / 用「删除」把最后一行删空后再保存,upsertLineRows 的
+        //   「缺席行=已删除」语义会把剩下的行全部软删(asp_cancel='Y')⇒ 单据变成空壳。
+        // 需要作废整张单据请用「删除单据」;要删个别行请逐行删(删到 0 行会被本护栏拦住)。
+        ensureDetailNotEmptied(def, items, no);
         // 紧急放行申请单:保存时补「责任人 / 责任部门」(仅空值,覆盖"带数据一次保存建单"这条路)
         putRespDept(def, head, user);
         if (split) {
@@ -2696,6 +2704,44 @@ public class ButtonService {
         } catch (NumberFormatException e) {
             try { return (int) Double.parseDouble(s); } catch (NumberFormatException ignored) { return 0; }
         }
+    }
+
+    /**
+     * 误删护栏:库里**已有有效明细行**、而本次保存的载荷里**一行明细都没有** ⇒ 拒绝保存。
+     *
+     * <p>为什么要拦:保存走 {@link #upsertLineRows} → {@link #softDeleteMissing},口径是
+     * 「本次载荷里没有的行 = 用户删掉的行」⇒ 空载荷会把剩下的行**全部软删**(asp_cancel='Y'),
+     * 单据当场变成"有表头没有明细"的空单。这不是业务意图,而是界面误操作/半截载荷造成的
+     * (2026-11-18 组装物料清单 6 行子件消失、2026-12-05 来料检验单两张空单)。</p>
+     *
+     * <p>覆盖范围:**全部单据面板**(2026-12-05 起不再按面板列名单)。档案面板不走本方法
+     * (走 {@code saveArchive},其"改动行提交"本身不做"缺席即删除"推断)。</p>
+     *
+     * <p>不拦的情况(有意放开):
+     * <ul>
+     *   <li>库里本来就没有有效行(新建草稿 / 之前已删空)⇒ 存量 0,拦它没有意义;</li>
+     *   <li>{@code 编号} 为空(新建单据)⇒ 那是 directAdd 建空白草稿的分支,在更早处已 return。</li>
+     * </ul>
+     * 真要作废整张单据请用「删除单据」({@code voidDoc}),别用"删空明细"来表达。</p>
+     */
+    private void ensureDetailNotEmptied(PanelRegistry.PanelDef def, List<Map<String, Object>> items, String no) {
+        if (items != null && !items.isEmpty()) return;
+        if (no == null || no.isBlank()) return;
+        if (def.lineTable() == null || def.groupCol() == null) return;
+        Integer existing;
+        try {
+            existing = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM [" + def.lineTable() + "] WHERE [" + def.groupCol() + "] = ?"
+                            + " AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
+        } catch (Exception e) {
+            // 表/列不存在等结构问题不该把保存打死(与既有护栏同口径:护栏自身出错就放行)
+            log.warn("[空明细护栏] 计数失败,放行:面板={} 单号={} 原因={}", def.code(), no, e.toString());
+            return;
+        }
+        if (existing == null || existing <= 0) return;
+        throw new IllegalArgumentException("明细为空，已拒绝保存：" + def.name() + " " + no
+                + " 现有 " + existing + " 行明细，空明细会把它们全部删掉（这是不可逆的）。"
+                + "如确需作废整张单据，请用「删除单据」；要删个别行请逐行删除（删到 0 行会被本护栏拦住）。");
     }
 
     /** 行表 upsert:有 id 更新,无 id 插入(回填自增 id),缺席行软删(asp_cancel='Y') */
@@ -5952,6 +5998,12 @@ public class ButtonService {
 
     /** 单据作废(软删):yj_doc_status.canceled='Y' + 选单占用释放(文件类面板无流转,语义一致) */
     private Map<String, Object> voidDoc(PanelRegistry.PanelDef def, String no, String user) {
+        // 下游守卫(2026-12-05 用户口径「删除订单要加上这个下游检验,要查到最下游」):
+        // 原先作废只看自身状态 —— 下游单据(暂收→检验→入库→退回/特采…)整串原地悬空。
+        // 实测遗留:SL-2026-11-0031 → PI-2026-11-0037 / SL-2026-11-0037 → PI-2026-11-0051 /
+        //   SL-2026-11-0153 → PI-2026-11-0162 —— 暂收单已作废、入库单已审核(库存已记账)、链路还 ACTIVE。
+        // 现在沿 form_flow_link(ACTIVE) **逐层查到最下游**,只要还有"没作废"的下游单据就拒绝作废。
+        ensureNoLiveDownstream(def, no);
         // 参照守卫(2026-09-12):立项申请仍被实施计划/数据记录表引用时不可作废——
         // 此前作废只看自身状态,下游单据全部悬空,进度同步与数据记录关联失联。
         // 引用键=文档编号(下游单据存的是它),先把本单的编号解析成文档编号
@@ -5992,6 +6044,92 @@ public class ButtonService {
             }
         }
         return result(no, "已作废");
+    }
+
+    /**
+     * 作废前的「最下游」守卫(2026-12-05 用户口径:「删除订单要加上这个下游检验,要查到最下游」)。
+     *
+     * <p>判据:从本单出发,沿 {@code form_flow_link}({@code link_status='ACTIVE'})**逐层展开**,
+     * 任何一层只要还挂着"没作废"的下游单据,就拒绝本次作废,并把链上各层的单据列进提示
+     * (由浅到深),让操作人知道该先作废哪几张。</p>
+     *
+     * <p>为什么必须有:作废只写自己那行状态({@code yj_doc_status.canceled='Y'})+ 释放指向自己的链路,
+     * 原先**完全不看下游** ⇒ 下游单据原地悬空。已发现实例(生产库):
+     * {@code SL-2026-11-0031→PI-2026-11-0037}、{@code SL-2026-11-0037→PI-2026-11-0051}、
+     * {@code SL-2026-11-0153→PI-2026-11-0162} —— 暂收单已作废、入库单**已审核(库存已记账)**、
+     * 链路仍 ACTIVE;而作废暂收单又把 {@code 采购订单→暂收单} 的已送量整段退回,
+     * 于是"同一批货既已入库、订单又显示未送",存在重复送料/重复入库风险。</p>
+     *
+     * <p>边界:① 只走 ACTIVE 链路 —— 下游作废时会把自己的入边置 RELEASED,所以已作废的分支不会被误报;
+     * ② 已作废的下游**不计入提示**,但**仍继续往下走**(它的下游还活着的情况更要报出来);
+     * ③ 深度上限 {@link #DOWNSTREAM_GUARD_MAX_DEPTH}、节点上限 {@link #DOWNSTREAM_GUARD_MAX_NODES},
+     * 链路数据异常时宁可放行也不死循环;④ 取链路/查状态出错只记 warn 并放行(与其它护栏同口径)。</p>
+     */
+    private void ensureNoLiveDownstream(PanelRegistry.PanelDef def, String no) {
+        List<String> live = liveDownstream(def.code(), no);
+        if (live.isEmpty()) return;
+        throw new IllegalStateException("该单据还有 " + live.size() + " 张下游单据没作废，不能作废："
+                + String.join("、", live)
+                + "。请从最下游开始逐级作废（先作废最后一张）后再操作。");
+    }
+
+    /** 递归(逐层 BFS)收集"没作废"的下游单据;返回形如「来料检验单 IJ-2026-12-0002（草稿）」,按层序排列 */
+    private List<String> liveDownstream(String panelCode, String no) {
+        List<String> hits = new ArrayList<>();
+        if (panelCode == null || panelCode.isBlank() || no == null || no.isBlank()) return hits;
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        java.util.ArrayDeque<String[]> queue = new java.util.ArrayDeque<>();
+        seen.add(panelCode + "|" + no);
+        queue.add(new String[]{panelCode, no, "0"});
+        int visited = 0;
+        while (!queue.isEmpty() && visited < DOWNSTREAM_GUARD_MAX_NODES) {
+            String[] cur = queue.poll();
+            int depth = Integer.parseInt(cur[2]);
+            if (depth >= DOWNSTREAM_GUARD_MAX_DEPTH) continue;
+            List<Map<String, Object>> links;
+            try {
+                links = jdbc.queryForList(
+                        "SELECT DISTINCT target_panel_code AS pc, target_form_no AS tno FROM form_flow_link"
+                                + " WHERE source_panel_code = ? AND source_form_no = ? AND link_status = 'ACTIVE'",
+                        cur[0], cur[1]);
+            } catch (Exception e) {
+                log.warn("[作废下游校验] 取链路失败,跳过:{} {} {}", cur[0], cur[1], e.toString());
+                break;
+            }
+            for (Map<String, Object> l : links) {
+                String pc = l.get("pc") == null ? "" : String.valueOf(l.get("pc")).trim();
+                String tno = l.get("tno") == null ? "" : String.valueOf(l.get("tno")).trim();
+                if (pc.isEmpty() || tno.isEmpty()) continue;
+                if (!seen.add(pc + "|" + tno)) continue;
+                visited++;
+                // 业务表里已经查不到行(被物理删/历史脏链)⇒ 既不算"没作废的下游",也没必要再往下走
+                if (!docRowExists(pc, tno)) continue;
+                String status = String.valueOf(docStatusOf(pc, tno).get("status"));
+                if (!"已作废".equals(status)) hits.add(panelNameOf(pc) + " " + tno + "（" + status + "）");
+                queue.add(new String[]{pc, tno, String.valueOf(depth + 1)});
+            }
+        }
+        return hits;
+    }
+
+    /** 该面板这张单在业务表里还有没有行(查不到结构/出错时按"有"处理,宁可多拦不漏拦) */
+    private boolean docRowExists(String panelCode, String no) {
+        try {
+            PanelRegistry.PanelDef d = registry.panel(panelCode);
+            String table = d.hasHeadTable() ? d.headTable() : d.lineTable();
+            String col = d.groupCol() != null ? d.groupCol() : d.codeCol();
+            if (table == null || col == null) return true;
+            Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM [" + table + "] WHERE [" + col + "] = ?",
+                    Integer.class, no);
+            return n == null || n > 0;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /** 面板中文名(取不到时退回面板码,只为把提示写准) */
+    private String panelNameOf(String panelCode) {
+        try { return registry.panel(panelCode).name(); } catch (Exception e) { return panelCode; }
     }
 
     /** 立项申请的文档编号(单据编号 → 文档编号;无/为空返回 null 不启用守卫) */

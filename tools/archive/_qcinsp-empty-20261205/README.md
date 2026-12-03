@@ -150,7 +150,7 @@
 | `yj_doc_status.saved / canceled / pending` | Y / N / N（草稿） | 同 |
 | 明细有效行 | 0（总行 1） | 0（总行 1） |
 
-脚本与截图在 `repro/`（`round-06` 进删除模式、`round-07` 勾选+确认+落库、`round-08` 空单样子）。
+脚本在 `repro/`（`round-06` 进删除模式、`round-07` 勾选+确认+落库、`round-08` 空单样子）;截图同名 `.png` 未入库(`.gitignore` 忽略 `*.png`),复跑脚本即重新生成。
 造数单据已删干净（头 / 明细 / 状态 / 链路 四张表各 0 行，见 `q17-cleanup.sql`）。
 
 **操作者看到的是什么**：删完只有一句绿色「已删除 1 行明细」，没有任何"这张单现在没有明细了""单据未删除"的提示；
@@ -226,3 +226,31 @@ java "-Dstdout.encoding=UTF-8" -cp lib\mssql-jdbc.jar SqlRunner.java `
 **取证脚本**：`q20-upstream-delete.sql`（作废暂收单 × 下游链路全表）、`q21-link-matrix.sql`（链路矩阵/悬空计数）、
 `q22-voided-upstream-live-down.sql`（悬空下游清单）、`q23-target-side.sql`（指向暂收单的链路 + 明细存活）、
 `q24-deleted-recv-line.sql`（唯一被软删的暂收明细行）。
+## 九、护栏已落地（2026-12-05，本次代码改动）
+
+按用户口径做完两条 + 一条前端：
+
+1. **作废前查下游，查到最下游** —— `ButtonService.voidDoc → ensureNoLiveDownstream`
+   （沿 `form_flow_link` 的 `ACTIVE` 边逐层 BFS，深度上限 8 / 节点上限 200）；
+2. **空明细保存护栏推广到所有单据面板** —— `ButtonService.saveDoc → ensureDetailNotEmptied`
+   （`BOM_LINE_GUARD_PANELS` 名单撤掉，改由方法统一判「库存里有有效行 + 载荷明细为空」）；
+3. **前端勾选删除剩 0 行当场拦** —— `PanelxList.vue` 里 `remain` 为空 ⇒ 提示改用「删除单据」并 `return`。
+
+实测（测试账套 `HSDZ_MES_TEST`，造 3 段链 暂收→检验→入库 + 1 行检验明细）：
+
+| 步骤 | 结果 |
+|---|---|
+| 空明细保存（载荷只有编号） | **HTTP 400**「明细为空，已拒绝保存：来料检验单 … 现有 1 行明细…」 |
+| 带明细保存 | HTTP 200 通过 |
+| 作废暂收单（下游 2 张都活着） | **HTTP 409**「该单据还有 2 张下游单据没作废…来料检验单 …（草稿）、采购入库单 …（草稿）」= **查到最下游** |
+| 作废检验单（下游入库单活着） | **HTTP 409**，只列入库单 |
+| 先作废最下游入库单 → 再往上 | 200 / 200 / 200 逐级通过 |
+| 前端勾选删除最后一行（ego，5173） | 弹「这是最后一行明细：删掉会让整张单据没有明细，如要作废整张单据请用「删除单据」」，**明细行仍在**、一个请求都没发 |
+
+脚本：`_verify-api.ps1`（①②⑤⑥⑦ 全序列）、`_verify-msg.ps1`（抓 400/409 原文）、
+`repro/round-11.mjs`（前端护栏，截图 round-11-frontend-guard.png 由脚本生成）；造数已按四表清干净（`qc39` 自检全 0，测试库回到 284 张）。
+说明文档：`docs/development/作废下游校验与空明细护栏-20261205.md`。
+
+> ⚠ 验证时踩到一次「登录工厂传错值」：`factory` 只认 `YJ` / **`YJ_TEST`**，我写了 `TEST`
+> ⇒ 静默落回**正式库**，在本地正式库副本上写出 1 张假单头 + 3 行状态 + 5 行日志；已用
+> `q36-cleanup-prod-pollution.sql` 清干净（自检全 0）。教训与 AGENTS §4 一致：**别用库名猜工厂值**。

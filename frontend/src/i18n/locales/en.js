@@ -45,6 +45,9 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    // 2026-12-05 列表页「删除」的勾选删除:剩 0 行不许提交(否则单据变成没有明细的空单)
+    '这是最后一行明细：删掉会让整张单据没有明细，如要作废整张单据请用「删除单据」':
+      'This is the last detail line. Deleting it would leave the document with no details at all; if you want to void the whole document, use "Delete document" instead.',
     // 2026-12-04 来料检验单「合格+不合格 ≠ 送检数量」软确认(提交审批/审核/审批通过前的弹窗)
     '检验数量不一致': 'Inspection quantity mismatch',
     '仍然提交': 'Submit anyway',

@@ -14022,6 +14022,15 @@ async function onButton(action) {
       const removedIds = singleDocMode.value
         ? delSel.value.map((r) => archiveRowIdOf(r)).filter(Boolean) : []
       const remain = items.filter((it) => !delSel.value.includes(it))
+      // 2026-12-05:最后一行不能靠「删除」清空。这条路直接发保存、**不经过 saveInlineDraft 的
+      // 「请至少添加一行明细」校验**,删到 0 行时载荷就是 detail.items=[];后端 upsertLineRows 的
+      // 「缺席行=已删除」会把这行软删 ⇒ 单据变成"有表头没明细"的空单(2026-12-02/12-03 两张
+      // 来料检验单 IJ-2026-11-0005 / IJ-2026-12-0002 就是这么来的,取证见
+      // tools/archive/_qcinsp-empty-20261205/)。要作废整张单请用「删除单据」。
+      if (!singleDocMode.value && !remain.length) {
+        ElMessage.warning(tt('这是最后一行明细：删掉会让整张单据没有明细，如要作废整张单据请用「删除单据」'))
+        return
+      }
       const head = { ...cur.value }
       delete head.detail
       delete head['编号']
