@@ -1,0 +1,12 @@
+SELECT 单据编号, 生产量, 不合格品数量, 不合格品比例 FROM qc_bhc WHERE 单据编号 = N'BHC-2026-12-0004';
+SELECT 'qc_bhc' AS t, COUNT(*) c FROM qc_bhc WHERE 单据编号 IN (N'BHC-2026-12-0004');
+SELECT 'qc_bhc_detail' AS t, COUNT(*) c FROM qc_bhc_detail WHERE 单据编号 IN (N'BHC-2026-12-0004');
+SELECT 'qc_bhc_cp' AS t, COUNT(*) c FROM qc_bhc_cp WHERE 单据编号 IN (N'BHCP-2026-12-0001');
+SELECT 'qc_bhc_cp_detail' AS t, COUNT(*) c FROM qc_bhc_cp_detail WHERE 单据编号 IN (N'BHCP-2026-12-0001');
+SELECT 'yj_doc_status' AS t, panel_code, doc_no, pending, archived, canceled FROM yj_doc_status WHERE doc_no IN (N'BHC-2026-12-0004', N'BHCP-2026-12-0001');
+SELECT 'yj_form_approval' AS t, form_no FROM yj_form_approval WHERE form_no IN (N'BHC-2026-12-0004', N'BHCP-2026-12-0001');
+SELECT 'form_flow_link' AS t, source_form_no, target_form_no FROM form_flow_link WHERE source_form_no IN (N'BHC-2026-12-0004', N'BHCP-2026-12-0001') OR target_form_no IN (N'BHC-2026-12-0004', N'BHCP-2026-12-0001');
+SELECT 'yj_attachment' AS t, doc_no FROM yj_attachment WHERE doc_no IN (N'BHC-2026-12-0004', N'BHCP-2026-12-0001');
+SELECT 'yj_usage_log' AS t, COUNT(*) c FROM yj_usage_log WHERE doc_no IN (N'BHC-2026-12-0004', N'BHCP-2026-12-0001');
+SELECT 'yj_doc_annotation' AS t, COUNT(*) c FROM yj_doc_annotation WHERE doc_no IN (N'BHC-2026-12-0004', N'BHCP-2026-12-0001');
+SELECT 'yj_doc_modify_log' AS t, COUNT(*) c FROM yj_doc_modify_log WHERE doc_no IN (N'BHC-2026-12-0004', N'BHCP-2026-12-0001');

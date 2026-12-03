@@ -121,6 +121,10 @@ export default {
 '还没有特采单': 'No concession yet',
     // ---- 不合格品处理单(制程/成品)处理意见可填写(2026-12-02:勾选项后面的补充说明文本域)----
     '补充说明（选填）': 'Additional note (optional)',
+    // ---- 不合格品处理单(制程/成品)数量校验 + 比例自动计算(2026-12-03)----
+    '不合格品数量（{n}）不能大于生产量（{p}），请核对后再保存': 'Nonconforming qty ({n}) cannot exceed the production qty ({p}); please check before saving',
+    '请先填写生产量（不合格品数量不能大于生产量）': 'Please fill in the production qty first (the nonconforming qty cannot exceed it)',
+    '按 不合格品数量 ÷ 生产量 自动计算': 'Calculated automatically as nonconforming qty ÷ production qty',
 
 
     // ---- 品质流程监控 QC_FLOW(2026-11-12:一条来料批次 × 送料/检验/入库 三单状态)----

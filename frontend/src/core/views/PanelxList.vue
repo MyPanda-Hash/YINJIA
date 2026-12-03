@@ -3036,6 +3036,9 @@ import { isQcInspReqPanel } from './qcInspReqConfig'
 // (常量的定义一直都在,丢的只是 PanelxList 里的渲染与动作 —— 详见下方 qcRecDetailLinks 段注释)。
 import { QC_REC_DETAIL_PANEL, QC_REC_DETAIL_LINKS, QC_REC_DETAIL_REOPEN } from '@core/qc/qcInspRecDetail'
 import { approvalSheetCfg, planSheetCfg, qcSheetCfgs, sampleExtSheetCfg, sampleIntSheetCfg, sampleNdSheetCfg, fixedSheetWidth } from './docSheetConfigs'
+// 不合格品处理单(制程/成品)表头两格:不合格品数量 ≤ 生产量、比例自动算(2026-12-03 用户口径)。
+// 纸面显示在 DocSheet(同一份纯函数),这里是**保存闸门**;后端 ButtonService 再拦一道。
+import { ngQtyIssue, ngQtyIssueText } from './qcNgRatio.js'
 import { MAX_SHEET_ZOOM, MIN_SHEET_ZOOM, ZOOM_STEP, clampZoom, clearStoredZoom, loadStoredZoom, saveStoredZoom } from './sheetZoom'
 import ImportDialog from './ImportDialog.vue'
 import BomImportDialog from './BomImportDialog.vue'
@@ -11988,6 +11991,20 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
     buttonName = '保存修改'
   }
   const pre = reason ? tt('{a}前需先保存：').replace('{a}', tt(reason)) : ''
+  // 不合格品处理单(制程 QC_BHC / 成品 QC_BHCP)数量口径(2026-12-03 用户口径):
+  //   「不合格数量需要小于等于生产量需要实现校验。不合格品比例自动计算。」
+  //   ① 比例不由用户填:纸面派生格只显示「不合格品数量 ÷ 生产量」,落库值由后端按同一公式重算;
+  //   ② 数量矛盾**不是"填了一半"**,「保存为草稿」同样拦 —— 存进去会让产成品入库实收
+  //      按超限数量下调、比例也失真(下游 ButtonService 用它算实收/统计),所以放在 skipValidation 之前。
+  //   ③ 判据/文案与纸面描红同源(qcNgRatio.js),提示语带具体数字,用户一眼能改。
+  const ngQtyPanel = String(panelCode.value) === 'QC_BHC' || String(panelCode.value) === 'QC_BHCP'
+  const ngQtyProblem = ngQtyPanel
+    ? ngQtyIssueText(ngQtyIssue(cur.value?.['生产量'], cur.value?.['不合格品数量']), tt)
+    : ''
+  if (ngQtyProblem) {
+    ElMessage.warning(pre + ngQtyProblem)
+    return false
+  }
   // 唯一键查重(2026-10-16):「相同编码不允许重复」是**数据正确性**规则,不是"填没填全"——
   // 所以它不受 skipValidation 影响,"保存为草稿"同样不放行(否则草稿先把重复码存进去,
   // 数据库侧的过滤唯一索引会把整笔保存打回,报错还是 SQL 原文,用户看不懂)。

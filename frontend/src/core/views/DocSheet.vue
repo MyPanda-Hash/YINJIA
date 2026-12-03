@@ -385,6 +385,14 @@
                   </span>
                     </div>
                   </template>
+                  <!-- 派生格(2026-12-03,不合格品处理单 制程/成品 的「不合格品比例」):
+                       cell.calc 指明 分子/分母 的数据键,这里只**显示**实时算出来的值,不给输入框 ——
+                       用户口径「不合格品比例自动计算」,手填的比例与数量对不上时没人能发现。
+                       公式与后端保存时的重算同源(见 qcNgRatio.js / ButtonService.normalizeQcBhQtyRatio)。 -->
+                  <div
+                    v-else-if="c.calc" class="q-calc"
+                    :title="tt('按 不合格品数量 ÷ 生产量 自动计算')"
+                  >{{ calcCellText(c) }}</div>
                   <div v-else-if="editable && isRefKey(c.key)" class="as-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
                     <span v-if="custCodeOf(c.key)" class="as-ref-code is-prefix">{{ custCodeOf(c.key) }}</span>
                     <span class="as-ref-text">{{ head[c.key] || tt('点击选择') }}</span>
@@ -404,7 +412,10 @@
                   <el-input
                     v-else-if="editable"
                     v-model="head[c.key]" size="small" :maxlength="c.max || 200"
-                    class="as-cell-input" @input="emit('dirty')"
+                    :class="['as-cell-input', { 'q-cell-bad': !!cellMaxProblem(c) }]"
+                    :title="cellMaxProblem(c)"
+                    @input="emit('dirty')"
+                    @change="onQtyCellChange(c)"
                   />
                   <AnnotatedText v-else class="q-ro" :text="head[c.key] || ''" :field-key="String(c.key || '')" />
                 </div>
@@ -463,6 +474,14 @@
                   </span>
                 </div>
               </template>
+              <!-- 派生格(2026-12-03,不合格品处理单 制程/成品 的「不合格品比例」):
+                   cell.calc 指明 分子/分母 的数据键,这里只**显示**实时算出来的值,不给输入框 ——
+                   用户口径「不合格品比例自动计算」,手填的比例与数量对不上时没人能发现。
+                   公式与后端保存时的重算同源(见 qcNgRatio.js / ButtonService.normalizeQcBhQtyRatio)。 -->
+              <div
+                v-else-if="c.calc" class="q-calc"
+                :title="tt('按 不合格品数量 ÷ 生产量 自动计算')"
+              >{{ calcCellText(c) }}</div>
               <div v-else-if="editable && isRefKey(c.key)" class="as-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
                 <span v-if="custCodeOf(c.key)" class="as-ref-code is-prefix">{{ custCodeOf(c.key) }}</span>
                 <span class="as-ref-text">{{ head[c.key] || tt('点击选择') }}</span>
@@ -482,7 +501,10 @@
               <el-input
                 v-else-if="editable"
                 v-model="head[c.key]" size="small" :maxlength="c.max || 200"
-                class="as-cell-input" @input="emit('dirty')"
+                :class="['as-cell-input', { 'q-cell-bad': !!cellMaxProblem(c) }]"
+                :title="cellMaxProblem(c)"
+                @input="emit('dirty')"
+                @change="onQtyCellChange(c)"
               />
               <AnnotatedText v-else class="q-ro" :text="head[c.key] || ''" :field-key="String(c.key || '')" />
             </div>
@@ -990,6 +1012,7 @@ import { usePanelRuntime } from '@core/panel-runtime'
 import { useRouter } from 'vue-router'
 import { hasPhaseContent } from '@core/progress/stageProgress'
 import { fixedSheetWidth, docnoLabel } from './docSheetConfigs'
+import { ngRatioText, ngQtyIssue, ngQtyIssueText } from './qcNgRatio.js'
 import { fitZoom, resolveZoom } from './sheetZoom'
 import { resolveCustomerCode } from './approvalCustomerCode'
 
@@ -1643,6 +1666,37 @@ function cellOptions(c) {
     return c.options.map((o) => (typeof o === 'object' ? { value: o.value ?? o.label, label: o.label ?? o.value } : { value: o, label: o }))
   }
   return selectOptions(c.key)
+}
+
+/**
+ * 派生格(不合格品比例)的显示文本(2026-12-03)。
+ *
+ * 配置来源:docSheetConfigs 里 cell.calc = { num: 分子数据键, den: 分母数据键 }。
+ * 只影响**声明了 calc 的格子**(当前 = 不合格品处理单 制程/成品 的「不合格品比例」),
+ * 其它纸面一字不动。公式在 qcNgRatio.js,与后端保存时的重算同口径。
+ */
+function calcCellText(c) {
+  const rule = c && c.calc
+  if (!rule) return ''
+  return ngRatioText(props.head[rule.den], props.head[rule.num])
+}
+
+/**
+ * 上限格校验(2026-12-03 用户口径「不合格数量需要小于等于生产量需要实现校验」)。
+ *
+ * 配置:cell.checkMax = 同单**上限格**的数据键(不合格品数量 → 生产量)。
+ * 返回 '' 或人话提示:非空时输入框描红(@change 时再弹一次 toast,
+ * 保存/提交审批由 PanelxList 拦——纸面描红只是"看得见",不是闸门)。
+ */
+function cellMaxProblem(c) {
+  if (!c || !c.checkMax) return ''
+  return ngQtyIssueText(ngQtyIssue(props.head[c.checkMax], props.head[c.key]), tt)
+}
+
+/** 数量格失焦:超限提示一次(输入框已描红,这里补一句具体差在哪) */
+function onQtyCellChange(c) {
+  const msg = cellMaxProblem(c)
+  if (msg) ElMessage.warning(msg)
 }
 
 // 勾选(单选语义,存选项值);只读态仅展示,点击无效
@@ -2769,6 +2823,33 @@ defineExpose({ focusField })
   word-break: break-all;
   padding: 2px;
   font-size: 13px;
+}
+/* 派生格(不合格品比例,2026-12-03):只显示算出来的值,不是填写项 —— 淡底 + 右对齐,数值好读;
+   打印时底色没关系,文字照常印(纸面上比例本来就该是打出来的)。
+   ⚠ 故意**不挂长文本只读那套类**(与长文本共用会被 2026-10-25 的自动换行口径管到):
+     那条 pre-wrap 会把「12%」拆成「12」+「%」两行(实测)。
+     比例只有 3~6 个字符,按数值格处理 —— 自带 flex/内边距 + 单行显示,12px 比正文小一号仍清晰;
+     overflow:hidden 兜住极端长值(如 100%)不顶破格线。
+     故 docSheetWrap.test.js 的「长文本不得截断/折行」断言不覆盖本类(它管的是长文本读值类)。 */
+.approval-sheet .q-calc {
+  flex: 1;
+  min-width: 0;
+  padding: 2px;
+  line-height: 1.6;
+  text-align: right;
+  background: #fafafa;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 12px;
+}
+/* 不合格品数量 > 生产量:输入框描红(2026-12-03)。纸面上看得见即可,真闸门在
+   PanelxList.saveInlineDraft(前端拦)与 ButtonService.normalizeQcBhQtyRatio(后端拦)。 */
+.q-value .as-cell-input.q-cell-bad :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px #d9534f inset;
+}
+.q-value .as-cell-input.q-cell-bad :deep(.el-input__inner) {
+  color: #c0392b;
 }
 .q-checks {
   display: flex;

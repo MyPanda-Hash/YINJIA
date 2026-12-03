@@ -287,11 +287,23 @@ export const qcSheetCfgs = {
         { label: '产品编码', key: '产品编码', labelW: 88, flex: 0.9 },
         { label: '产品名称', key: '产品名称', labelW: 88, flex: 1 },
       ] },
+      // 2026-12-03 用户口径(截图红框那两格)「不合格数量需要小于等于生产量需要实现校验。
+      //   不合格品比例自动计算。」:
+      //   · 「不合格品数量」= 上限格,checkMax 指向同单的「生产量」—— 超限时输入框描红
+      //     (DocSheet.cellMaxProblem)、失焦弹提示、保存/提交审批前拦下(PanelxList);
+      //   · 「不合格品比例」= 派生格,calc 指明分子/分母 —— 纸面只显示实时算出来的值,
+      //     不再给输入框(原先是可手填文本,比例和数量对不上也没人管)。
+      //   两格的判据/公式在 qcNgRatio.js(纯函数,与后端 ButtonService.normalizeQcBhQtyRatio 同口径)。
+      //   QC_BHCP 用展开继承本配置 ⇒ 制程/成品两张单一起生效,不用各改一遍。
+      //   ⚠ 两个 6 字标签的 labelW 由 104 收到 96(标签正文 78px + 左右内边距 16px = 94,仍不换行):
+      //     窄窗(纸宽约 542px)下 104 会把值区挤到 30px,「12%」被拆行、数量框只剩 20px 出头;
+      //     收窄 8px 后值区约 38px,派生比例(12px 字号)一行放得下。
       { kind: 'pairs', cells: [
         { label: '产品规格', key: '产品规格', labelW: 84, flex: 1 },
         { label: '生产量', key: '生产量', labelW: 64, flex: 0.8 },
-        { label: '不合格品数量', key: '不合格品数量', labelW: 104, flex: 0.9 },
-        { label: '不合格品比例', key: '不合格品比例', labelW: 104, flex: 0.9 },
+        { label: '不合格品数量', key: '不合格品数量', labelW: 96, flex: 0.9, checkMax: '生产量' },
+        { label: '不合格品比例', key: '不合格品比例', labelW: 96, flex: 0.9,
+          calc: { num: '不合格品数量', den: '生产量' } },
       ] },
       // 2026-11-20 用户口径「为当前不合格处理（制程）的单据增加字段可关联到出货检验(功能）和对应的
       //   生产工单」⇒ 本行两格 = 出货检验单号(参照 QC_PROC_INSP) + 工单号。

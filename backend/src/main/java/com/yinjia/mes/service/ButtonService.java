@@ -1306,6 +1306,11 @@ public class ButtonService {
         //   ② 明细 Σ不合格数量 超过表头检验数量 ⇒ 派生合格数会是负数,与追溯页/入库分流口径冲突,拒绝。
         // 这样保存下来的单,合格+不合格 恒 = 检验数量(或 ≤),数据一致性闭环。
         if ("QC_ASM_INSP".equals(def.code())) validateProcInspQty(def, head, items);
+        // 不合格品处理单(制程 QC_BHC / 成品 QC_BHCP,2026-12-03 用户口径):
+        //   「不合格数量需要小于等于生产量需要实现校验。不合格品比例自动计算。」
+        //   前端(DocSheet 纸面 + PanelxList 保存闸门)已拦一道,这里再按同一公式核/重算 ——
+        //   绕过界面直调 /api/px/callButton 也不能把超限数量或手填比例写进库。
+        if (QC_BH_PANELS.contains(def.code())) normalizeQcBhQtyRatio(head, markSaved);
         // ⚠ 原「样品编号表(RD_SAMPLE_NO)的样品编号唯一性校验」2026-09-30 随面板下架移除
         //   (用户口径「样品编号表删掉」,见 tools/migrate-drop-sample-no-panel-2026-09-30.sql);
         //   连带删掉私有方法 ensureSampleNoUnique —— 面板没了,该分支永不进入。
@@ -2056,6 +2061,72 @@ public class ButtonService {
                 throw new IllegalStateException("第" + (i + 1) + "行 合格数量(" + trimZero(ok) + ")+不合格数量("
                         + trimZero(bad) + ") 超过送检数量(" + trimZero(qty) + ")，请核对");
             }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // 不合格品处理单(制程 QC_BHC / 成品 QC_BHCP):数量口径 + 比例自动计算
+    //   2026-12-03 用户口径(截图红框):
+    //     「不合格数量需要小于等于生产量需要实现校验。不合格品比例自动计算。」
+    //   两张单同形(纸面 QC_BHCP 展开继承 QC_BHC 的 rows),数量口径一起管。
+    //   前端同一份纯函数:frontend/src/core/views/qcNgRatio.js
+    //     · DocSheet 纸面  = 派生格实时显示 + 超限描红/失焦提示;
+    //     · PanelxList     = 保存/提交审批前拦(含「保存为草稿」:数量矛盾不是"填了一半");
+    //     · 本方法         = 落库闸门 + 比例唯一真源(绕过界面直调接口也写不进超限/手填比例)。
+    //   比例格式必须与前端一致(保留一位小数、去尾零,如 12.5% / 33%),否则保存后纸面数字会跳。
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /** 不合格品处理单(制程/成品):纸面两格都叫「生产量 / 不合格品数量 / 不合格品比例」 */
+    private static final java.util.Set<String> QC_BH_PANELS = java.util.Set.of("QC_BHC", "QC_BHCP");
+
+    /**
+     * 不合格品处理单(制程/成品):「不合格品数量 ≤ 生产量」校验 + 「不合格品比例」自动重算。
+     *
+     * <p><b>校验口径</b>(与前端 qcNgRatio.js 一字对齐):
+     * <ul>
+     *   <li>不合格品数量 空 / 0 ⇒ 通过(0 不存在"超过");</li>
+     *   <li>生产量 有值(&gt;0) 且 不合格品数量 &gt; 生产量 ⇒ **一律拒绝**(草稿也拒:这是数据矛盾,
+     *       不是"填了一半" —— 超限数量会让产成品入库实收被下调成负数口径、比例也失真);</li>
+     *   <li>生产量 没填 / 0,却填了不合格品数量 ⇒ 只在 {@code markSaved}(用户点保存/提交审批)时拒绝;
+     *       ⚠ 不能无条件拒:出货检验判不合格自动生成的草稿走的是 {@code save(..., markSaved=false)},
+     *       上游检验数量没填时它也可能带出不合格品数量 —— 那样会把检验单审核直接焊死。</li>
+     * </ul>
+     *
+     * <p><b>比例</b> = 不合格品数量 ÷ 生产量 × 100%,保留一位小数;生产量没填/≤0 或数量没填 ⇒ 清空
+     * (不凭空写 0%)。「不合格品比例」是可见字段,空串经 {@code labelsToCols} 落成 NULL,
+     * 所以用户把生产量清空后比例也会跟着清掉,不会留下上一次的旧值。
+     */
+    private void normalizeQcBhQtyRatio(Map<String, Object> head, boolean markSaved) {
+        if (head == null) return;
+        Double prod = quantityOrNull(head.get("生产量"));
+        Double ng = quantityOrNull(head.get("不合格品数量"));
+        if (ng != null && ng > 1e-9) {
+            if (prod != null && prod > 1e-9) {
+                if (ng - prod > 1e-6) {
+                    throw new IllegalStateException("不合格品数量（" + trimZero(ng) + "）不能大于生产量（"
+                            + trimZero(prod) + "），请核对后再保存");
+                }
+            } else if (markSaved) {
+                throw new IllegalStateException("请先填写生产量（不合格品数量不能大于生产量）");
+            }
+        }
+        if (prod != null && prod > 1e-9 && ng != null) {
+            // 与前端/两处自动生单同一公式:12.5% / 33% / 0%
+            head.put("不合格品比例", trimZero(Math.round(ng / prod * 1000.0) / 10.0) + "%");
+        } else {
+            head.put("不合格品比例", "");
+        }
+    }
+
+    /** 数量解析:空 / 非数字 → null。⚠ 必须区分「没填」与 0 —— 见 {@link #normalizeQcBhQtyRatio} */
+    private static Double quantityOrNull(Object v) {
+        if (v == null) return null;
+        String s = String.valueOf(v).replace(",", "").trim();
+        if (s.isEmpty()) return null;
+        try {
+            return Double.valueOf(s);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 
