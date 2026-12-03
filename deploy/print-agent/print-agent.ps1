@@ -98,7 +98,7 @@ if ($PSVersionTable.PSVersion.Major -lt 3) {
     . $compatFile
 }
 
-$AgentVersion = '1.2.1'
+$AgentVersion = '1.2.2'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'
 $ScriptPath = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
@@ -341,7 +341,7 @@ function Send-LabelToPrinter {
         # 二维码图的 dataURL(2026-11-01):前端用 qrcode 库生成好传上来,这里直接贴进标签。
         # 空 = 不贴码(退回纯文字版,不让整张标签因为缺图而失败)。
         [string]$QrImage = '',
-        # 纸面「领料单」用的抬头与明细(2026-11-02):明细行 = 材料名称/规格/单位/请领数量/实发数量/备注
+        # 纸面「领料单」用的抬头与明细(2026-11-02):明细行 = 物料编码/材料名称/规格/单位/请领数量/实发数量/备注
         [string]$OutNo = '',
         [string]$Dept = '',
         [string]$PrintDate = '',
@@ -583,13 +583,16 @@ function Send-LabelToPrinter {
             $g.DrawString($pgText, $fontFoot, $gray, 590, 96)
         }
 
-        # ④ 明细表格:七列,行数 = max(8, 本页实际行数)
+        # ④ 明细表格:八列,行数 = max(8, 本页实际行数)
         $x0 = 22
         $y0 = 166
         # 列宽(总 780)。2026-11-06 重排:订单号从 168 收到 130(足够放 "GD-2026-11-0018#1"),
         #   省下来的宽度给「规格」(118→165)和「材料名称」(172→150),单位 45→45,
         #   避免 "滤芯内盖（闭孔）" 这类被截成 "滤芯内盖（闭孔"。
-        $colW = @(130, 138, 150, 70, 85, 85, 122)
+        # 2026-12-03 用户口径「所有打印的领料单和退料单都要在订单号后面都要带有物料编码」:
+        #   订单号后面插一列「物料编码」(116)。宽度从 材料名称/规格/备注 里匀出来,
+        #   总量仍 780(x0=22 + 780 = 802 < 页宽 827),格子不会被挤出纸外。
+        $colW = @(116, 116, 120, 128, 62, 72, 72, 94)
         $totalW = 0
         foreach ($cw in $colW) { $totalW += $cw }
         $headH = 40
@@ -610,7 +613,7 @@ function Send-LabelToPrinter {
             $g.DrawLine($penLine, $x0, $yy, $x0 + $totalW, $yy)
         }
 
-        $heads = @('订单号', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注')
+        $heads = @('订单号', '物料编码', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注')
         $cx = $x0
         for ($i = 0; $i -lt $heads.Count; $i++) {
             $rect = New-Object System.Drawing.RectangleF($cx, ($y0 + 9), ($colW[$i]), ($headH - 12))
@@ -623,17 +626,19 @@ function Send-LabelToPrinter {
             # 🔴 2026-11-05 用户报障「明细只有 3 行,却给了多行的数据」:
             #   以前空行也填「订单号」(GD-…-#1),看上去像 8 行明细全是同一张单。
             #   现在**只有真有数据的行**才写订单号,空行就是空格子(纸表留白)。
-            $vals = @('', '', '', '', '', '', '')
+            $vals = @('', '', '', '', '', '', '', '')
             if ($ri -lt $rows.Count) {
                 $row = $rows[$ri]
                 $q1 = ''
                 $q2 = ''
                 if ([double]$row.'请领数量' -gt 0) { $q1 = [string]$row.'请领数量' }
                 if ([double]$row.'实发数量' -gt 0) { $q2 = [string]$row.'实发数量' }
-                $vals = @(($script:pWoNo + $script:pLine), [string]$row.'材料名称', [string]$row.'规格', [string]$row.'单位', $q1, $q2, [string]$row.'备注')
+                # 2026-12-03:第二列 = 物料编码(后端 printPayload / OtherSlipController 都给这个键;
+                #   老任务/缓存里没有这个键 ⇒ 取到空 ⇒ 那格留白,不会报错、也不影响别的列)。
+                $vals = @(($script:pWoNo + $script:pLine), [string]$row.'物料编码', [string]$row.'材料名称', [string]$row.'规格', [string]$row.'单位', $q1, $q2, [string]$row.'备注')
             }
             $cx = $x0
-            for ($i = 0; $i -lt 7; $i++) {
+            for ($i = 0; $i -lt 8; $i++) {
                 # 🔴 2026-11-06 第二轮(用户报「报表还是会省略,如计量单位这边」):
                 #   以前只给「材料名称/规格」折行,**其它列仍单行硬裁** —— 单位 "支（成型前）" 6 个字
                 #   在 45(≈11mm) 里只放得下 "支 (",后半截直接没了。

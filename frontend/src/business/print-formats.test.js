@@ -641,7 +641,7 @@ test('printSchedPlanSheet:空数据不出纸;有数据出**一张**(计划+单�
 // 用户口径:「明细只有 3 行,却给了多行的数据,并且二维码过大」「大于 9 行还能打印吗」
 // ══════════════════════════════════════════════════════════════════
 const slipRows = (n) => Array.from({ length: n }, (_, i) => ({
-  材料名称: '材料' + (i + 1), 规格: '100*200', 单位: '张', 请领数量: (i + 1) * 2, 实发数量: i + 1, 备注: '',
+  物料编码: 'M-' + (i + 1), 材料名称: '材料' + (i + 1), 规格: '100*200', 单位: '张', 请领数量: (i + 1) * 2, 实发数量: i + 1, 备注: '',
 }))
 const slipPayload = (n) => ({
   标题: '生产领料单', 工单号: 'GD-T-1', 工单行号: 1, 领料单号: 'LL-T-1', 领料部门: '成型1线',
@@ -651,12 +651,29 @@ const slipPayload = (n) => ({
 test('pickSlipHtml:空行不印订单号(3 行明细就只出现 3 次单号)+ 二维码 24mm 不压表格', () => {
   const html = pickSlipHtml(slipPayload(3), 'data:image/png;base64,AA')
   assert.equal((html.match(/GD-T-1#1/g) || []).length, 3, '3 行数据 → 单号只印 3 次(空行不重复)')
-  assert.ok(html.includes('<td></td><td></td><td></td><td></td>'), '空行整行留白')
+  assert.ok(html.includes('<td></td><td></td><td></td><td></td><td></td>'), '空行整行留白(八列)')
   assert.ok(html.includes('材料3') && !html.includes('材料4'), '只有 3 行数据')
   assert.ok(html.includes('width:24mm'), '二维码缩到 24mm')
   assert.ok(!html.includes('left:6mm;top:5mm'), '二维码不再绝对定位压在表格上')
   assert.ok(html.includes('@page{size:210mm 148.5mm'), '中一刀 210×148.5 横打')
   assert.ok(!html.includes('第 1/1 页'), '单页不印页码')
+})
+
+// 2026-12-03 用户口径:「所有打印的领料单和退料单都要在订单号后面都要带有物料编码」
+test('pickSlipHtml:物料编码紧跟订单号(默认八列,二维码之后就是两个编码列)', () => {
+  const html = pickSlipHtml(slipPayload(2), '')
+  const heads = ['订单号', '物料编码', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注']
+  assert.equal((html.match(/<th>/g) || []).length, 8, '八列列头')
+  heads.forEach((h, i) => {
+    const at = html.indexOf(`<th>${h}</th>`)
+    assert.ok(at > 0, '有列头 ' + h)
+    if (i > 0) assert.ok(at > html.indexOf(`<th>${heads[i - 1]}</th>`), h + ' 排在 ' + heads[i - 1] + ' 之后')
+  })
+  assert.ok(html.includes('<th>订单号</th><th>物料编码</th>'), '物料编码紧挨订单号(中间不插别的列)')
+  assert.ok(html.includes('<td class="nw sm">M-1</td>') && html.includes('<td class="nw sm">M-2</td>'),
+    '每行的物料编码都印出来')
+  assert.ok(html.includes('width:15%'), '订单号/物料编码两列各 15%')
+  assert.ok(html.includes('td.sm{font-size:7.6pt}'), '编码列降一档字号,长编码不被省略号截断')
 })
 
 test('pickSlipHtml:超过 10 行自动换页,一行都不丢(13 行 → 2 页)', () => {

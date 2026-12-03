@@ -644,6 +644,9 @@ export async function printWoQr(payload, opts = {}) {
  *       (旧版二维码直接盖住表格前几行的订单号,截图里第一行看不见单号就是它);</li>
  *   <li>**行数不再截断**:旧代码 `Math.min(12, rows.length)` 把第 13 行起丢掉;
  *       现在一页 10 行、超出换页(每页重复抬头/表头/签名),右上角标「第 n/N 页」。</li>
+ *   <li>**列多了「物料编码」**(2026-12-03 用户口径「所有打印的领料单和退料单都要在订单号
+ *       后面都要带有物料编码」):默认八列,物料编码紧跟订单号;`表头` 覆盖的老调用方(混料单)
+ *       仍是七列。</li>
  * </ul>
  *
  * @param {object} payload 与 printWoQr 同一份载荷(标题/工单号/工单行号/领料单号/领料部门/打印日期/明细)
@@ -667,9 +670,14 @@ export function pickSlipHtml(payload, qr = '') {
   //   混料单把七列列头换成 工单号/物料名称/规格/单位/计划用量/实际用量/备注,
   //   「领料部门」换成「生产线」,底部四条签名换成 配料人/复核人/工艺员/班长。
   //   取不到就回落到领料单默认值 —— 老调用方(其他领料/其他退料/生产退料)行为一字不变。
-  const heads = (Array.isArray(p['表头']) && p['表头'].length >= 7)
+  const customHeads = Array.isArray(p['表头']) && p['表头'].length >= 7
+  const heads = customHeads
     ? p['表头'].slice(0, 7).map((x) => String(x ?? ''))
-    : ['订单号', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注']
+    // 2026-12-03 用户口径:「所有打印的领料单和退料单都要在订单号后面都要带有物料编码」
+    //   ⇒ 默认八列,「物料编码」紧跟「订单号」(编码由后端给:生产领料 = printPayload,
+    //     其他领料/其他退料/生产退料 = /px/slip/rows 的 物料编码)。
+    //   显式给了 `表头`(混料单那套七列)的老调用方仍走七列,一格都不动。
+    : ['订单号', '物料编码', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注']
   const deptLabel = String(p['部门标签'] || '').trim() || '领料部门'
   const signs = (Array.isArray(p['签名']) && p['签名'].length >= 4)
     ? p['签名'].slice(0, 4).map((x) => String(x ?? ''))
@@ -686,19 +694,31 @@ export function pickSlipHtml(payload, qr = '') {
     for (let i = 0; i < n; i++) {
       const r = slice[i]
       if (!r) {
-        tbody += '<tr><td></td><td></td><td></td><td></td>'
-          + '<td class="num"></td><td class="num"></td><td></td></tr>'
+        // 空行:整行留白(列数跟着表头走,七列/八列都不能错位)
+        const blank = customHeads
+          ? '<td></td><td></td><td></td><td></td><td class="num"></td><td class="num"></td><td></td>'
+          : '<td></td><td></td><td></td><td></td><td></td><td class="num"></td><td class="num"></td><td></td>'
+        tbody += `<tr>${blank}</tr>`
         continue
       }
-      tbody += '<tr>'
-        + `<td class="nw">${esc(woTag)}</td>`
-        + `<td>${cell(r['材料名称'])}</td>`
-        + `<td>${cell(r['规格'])}</td>`
-        + `<td class="nw">${cell(r['单位'])}</td>`
-        + `<td class="num nw">${fmtQty(r['请领数量'])}</td>`
-        + `<td class="num nw">${fmtQty(r['实发数量'])}</td>`
-        + `<td class="nw">${cell(r['备注'])}</td>`
-        + '</tr>'
+      // 单元格顺序与上面的 heads 一一对应(默认八列 = 订单号/物料编码/材料名称/…)
+      const cells = customHeads
+        ? [`<td class="nw">${esc(woTag)}</td>`,
+          `<td>${cell(r['材料名称'])}</td>`,
+          `<td>${cell(r['规格'])}</td>`,
+          `<td class="nw">${cell(r['单位'])}</td>`,
+          `<td class="num nw">${fmtQty(r['请领数量'])}</td>`,
+          `<td class="num nw">${fmtQty(r['实发数量'])}</td>`,
+          `<td class="nw">${cell(r['备注'])}</td>`]
+        : [`<td class="nw sm">${esc(woTag)}</td>`,
+          `<td class="nw sm">${cell(r['物料编码'])}</td>`,
+          `<td>${cell(r['材料名称'])}</td>`,
+          `<td>${cell(r['规格'])}</td>`,
+          `<td class="nw">${cell(r['单位'])}</td>`,
+          `<td class="num nw">${fmtQty(r['请领数量'])}</td>`,
+          `<td class="num nw">${fmtQty(r['实发数量'])}</td>`,
+          `<td class="nw">${cell(r['备注'])}</td>`]
+      tbody += `<tr>${cells.join('')}</tr>`
     }
     cards.push('<div class="card">'
       + '<div class="hd">'
@@ -713,8 +733,14 @@ export function pickSlipHtml(payload, qr = '') {
       + '</div>'
       + '<table>'
       // 2026-11-06:列宽重排 —— 订单号收窄、材料名称/规格加宽,长文本折行显示全(不再被省略号截断)
-      + '<colgroup><col style="width:17%"><col style="width:19%"><col style="width:21%">'
-      + '<col style="width:6%"><col style="width:12%"><col style="width:12%"><col style="width:13%"></colgroup>'
+      // 2026-12-03:再多一列「物料编码」,总量恒为 100%:订单号/物料编码各 15% 并配 7.6pt 小字
+      //   (那两列是编码串,8.5pt 在 15% 里会被省略号截断),剩下的宽度分给名称/规格。
+      + '<colgroup>' + (customHeads
+        ? '<col style="width:17%"><col style="width:19%"><col style="width:21%">'
+          + '<col style="width:6%"><col style="width:12%"><col style="width:12%"><col style="width:13%">'
+        : '<col style="width:15%"><col style="width:15%"><col style="width:16%"><col style="width:17%">'
+          + '<col style="width:6%"><col style="width:10%"><col style="width:10%"><col style="width:11%">')
+      + '</colgroup>'
       + `<thead><tr>${heads.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>`
       + `<tbody>${tbody}</tbody>`
       + '</table>'
@@ -742,6 +768,8 @@ export function pickSlipHtml(payload, qr = '') {
     + 'th{font-weight:700;text-align:center;height:7mm}'
     + 'td{height:6.4mm;word-break:break-all}'                       // 材料名称/规格:长了就折行,不再省略号截断
     + 'td.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    // 编码串(订单号 / 物料编码)比正文更容易顶到格子边 ⇒ 单独降一档字号,宁可小一点也不截断
+    + 'td.sm{font-size:7.6pt}'
     + 'td.num{text-align:right}'
     + '.sign{margin-top:2.5mm;font-size:10.5pt;display:flex;justify-content:space-between}'
     + '.pg{position:absolute;right:6mm;bottom:3.5mm;font-size:9pt}'
