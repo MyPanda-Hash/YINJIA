@@ -287,6 +287,17 @@ public class WorkOrderDayPlanService {
         if (cells.size() > MAX_SAVE_CELLS) throw new IllegalArgumentException("一次保存的格子过多(" + cells.size() + ")");
 
         int saved = 0, cleared = 0;
+        // 2026-12-03 用户口径「工单排产还有生产工单中的这个排产日期,当前如果是历史的报工完成量的
+        //   内容不能再修改」:历史日期(日期<今天)且该格已有已审报工 ⇒ 拒绝改写/清空。
+        //   前端两页已把这种格子做成只读(business/dayPlan.js 的 isDayPlanLocked);这里是二道闸,
+        //   防接口直调/并发绕过。口径只认「已审报工」,与格内显示/欠产判定同一份 actualByDate。
+        List<Long> guardIds = new ArrayList<>();
+        for (Map<String, Object> cell : cells) {
+            long id = longOf(cell.get("工单行id"));
+            if (id > 0 && !guardIds.contains(id)) guardIds.add(id);
+        }
+        Map<String, Map<String, Double>> actuals = actualByDate(jdbc, guardIds);
+        LocalDate today = LocalDate.now();
         // 本次动过的 (工单行id|工序) —— 保存完逐个做「Σ计划 ≤ 排产数量」的守卫(2026-10-30)
         Map<String, double[]> touched = new LinkedHashMap<>();
         // 2026-11-18:本次**填了数**的格子按 (工单行id|工序) 归堆,记最早/最晚计划日期 + 当时的产线;
@@ -311,6 +322,15 @@ public class WorkOrderDayPlanService {
             String no = str(wo.get("pl_no"));
             Integer xc = wo.get("pl_xc") instanceof Number n ? n.intValue() : null;
             touched.put(rowId + "|" + (op == null ? "" : op), new double[]{0});
+
+            // 2026-12-03:历史日期 + 已有已审报工 ⇒ 这一格不能再改(含"清空"——那也是在改历史事实)
+            if (date.isBefore(today)) {
+                double act = actualAt(actuals, rowId, op, date);
+                if (act > 0) {
+                    throw new IllegalArgumentException("该日期已有报工完成量,不能再修改:"
+                            + no + (xc == null ? "" : "#" + xc) + " " + dateText);
+                }
+            }
 
             if (qty <= 0) {
                 cleared += jdbc.update(
@@ -934,9 +954,29 @@ public class WorkOrderDayPlanService {
         return out;
     }
 
+    /**
+     * 该 (工单行, 工序, 日期) 的**已审报工量**(2026-12-03 历史格锁定用)。
+     *
+     * <p>工序非空 ⇒ 只认该工序(gxdm 与界面行同一把尺);工序为空(未排产行) ⇒ 回落该行同日全部工序合计。
+     * 查不到一律 0(不拿"猜的工序"误锁格子)。
+     */
+    private static double actualAt(Map<String, Map<String, Double>> actuals, long rowId, String op, LocalDate date) {
+        String d = date.toString();
+        Map<String, Double> exact = actuals.get(rowKey(rowId, op));
+        if (op != null && !op.isBlank()) return exact == null ? 0d : exact.getOrDefault(d, 0d);
+        if (exact != null && exact.get(d) != null) return exact.get(d);
+        double sum = 0;
+        String prefix = rowId + "|";
+        for (Map.Entry<String, Map<String, Double>> e : actuals.entrySet()) {
+            if (!e.getKey().startsWith(prefix)) continue;
+            Double v = e.getValue().get(d);
+            if (v != null) sum += v;
+        }
+        return sum;
+    }
+
     /** 每行每道工序的**已审报工合计**(全部日期,不限窗口):key = 行id|工序 */
-    static Map<String, Double> reportedTotals(Map<String, Map<String, Double>> actuals) {
-        Map<String, Double> out = new LinkedHashMap<>();
+    static Map<String, Double> reportedTotals(Map<String, Map<String, Double>> actuals) {        Map<String, Double> out = new LinkedHashMap<>();
         if (actuals == null) return out;
         for (Map.Entry<String, Map<String, Double>> e : actuals.entrySet()) {
             double t = 0;

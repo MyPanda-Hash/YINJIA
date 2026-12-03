@@ -205,6 +205,26 @@ export function dayCellView(plan, actual, baseline, past) {
 }
 
 /**
+ * 日期格是否**锁定**(不可改当天计划)—— 2026-12-03 用户口径:
+ * 「工单排产还有生产工单中的这个排产日期,当前如果是历史的报工完成量的内容不能再修改。」
+ *
+ * <p>判据 = **历史日期**(日期 &lt; 今天)且该格**已有已审报工量**。
+ * 历史已经发生的事不能再改计划(否则欠产/完成率会被重算成假数);空的历史格仍可补填,
+ * 今天/未来的格子不受影响(当天还没结束)。
+ *
+ * <p>⚠ 前后端同口径:后端 `WorkOrderDayPlanService.save` 对同一条件抛错(二道闸),
+ * 前端只负责把格子变成只读并给提示。改口径要两边一起改。
+ *
+ * @param {string} date   列头日期(yyyy-MM-dd)
+ * @param {string} today  今天(yyyy-MM-dd,后端返回)
+ * @param {number} actual 该天已审核报工量
+ * @returns {boolean} true = 锁定(只读)
+ */
+export function isDayPlanLocked(date, today, actual) {
+  return isPast(date, today) && num(actual) > 0
+}
+
+/**
  * **历史欠产明细**(2026-11-13 用户口径「当天结束后未完成会进行提示」):
  * 逐行 × 逐日挑出「日期 &lt; 今天 且 报工 &lt; 原计划」的格子。
  *

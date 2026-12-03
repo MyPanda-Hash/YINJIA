@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   qtyText, isPast, isToday, dayColState, isOverCapacity, dayCellQty, isOutOfPlanRange,
-  dayCellView, historyShortfalls, shortfallTotals,
+  dayCellView, historyShortfalls, shortfallTotals, isDayPlanLocked,
 } from './dayPlan.js'
 
 // ⚠ 2026-10-31 用户口径「当前不需要手填,能自动算就可以了」:
@@ -171,4 +171,18 @@ test('historyShortfalls:后端未升级(没有 原计划)/空行 ⇒ 空,顶部�
   assert.deepEqual(historyShortfalls([], '2026-11-13'), [])
   assert.deepEqual(historyShortfalls([{ 原计划: { '2026-11-10': 5 } }], ''), [])   // 没拿到今天不判
   assert.deepEqual(shortfallTotals(null), { count: 0, plan: 0, actual: 0, qty: 0 })
+})
+
+test('isDayPlanLocked:历史日期且有已审报工 ⇒ 只读;今天/未来/空历史格不锁(2026-12-03)', () => {
+  // 历史 + 有报工 ⇒ 锁
+  assert.equal(isDayPlanLocked('2026-12-01', '2026-12-03', 500), true)
+  // 历史 + 一笔没报(欠产格 177/0) ⇒ 不锁(用户口径只锁"存在报工"的)
+  assert.equal(isDayPlanLocked('2026-12-01', '2026-12-03', 0), false)
+  // 今天/未来即使有报工也不锁(当天还没结束,允许调整)
+  assert.equal(isDayPlanLocked('2026-12-03', '2026-12-03', 500), false)
+  assert.equal(isDayPlanLocked('2026-12-04', '2026-12-03', 500), false)
+  // 边界:没有今天/空日期 ⇒ 不锁(不拿猜的日期锁格子)
+  assert.equal(isDayPlanLocked('', '2026-12-03', 500), false)
+  assert.equal(isDayPlanLocked('2026-12-01', '', 500), false)
+  assert.equal(isDayPlanLocked('2026-12-01', '2026-12-03', null), false)
 })

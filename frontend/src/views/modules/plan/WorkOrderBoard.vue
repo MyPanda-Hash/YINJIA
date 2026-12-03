@@ -248,7 +248,7 @@
                   <span v-else-if="isOutCell(row, col.date)" class="dp-out dp-out-fill"
                         :title="outCellFillTitle" @click="startQtyEdit(row, col.date)">/</span>
                   <span v-else class="dp-plan"
-                        :class="{ manual: isManual(row, col.date), actual: cell(row, col.date).hasActual, short: cell(row, col.date).short > 0 }"
+                        :class="{ manual: isManual(row, col.date), actual: cell(row, col.date).hasActual, short: cell(row, col.date).short > 0, locked: isLocked(row, col.date) }"
                         :title="dayTitle(row, col.date)" @click="startQtyEdit(row, col.date)">
                     {{ cell(row, col.date).text }}<span v-if="isManual(row, col.date)" class="dp-hand"
                       :class="{ over: Number(row.超分配 || 0) > 0 }" :title="overTitle(row)">{{ tt('手') }}</span>
@@ -389,7 +389,7 @@ import { tt } from '@/i18n'
 import WorkOrderTraceDialog from './WorkOrderTraceDialog.vue'
 import ScheduleQuickEditDialog from './ScheduleQuickEditDialog.vue'
 import { qtyText, isOverCapacity, dayColState, isToday, isPast, isOutOfPlanRange,
-  dayCellView, historyShortfalls, shortfallTotals } from '@/business/dayPlan'
+  dayCellView, historyShortfalls, shortfallTotals, isDayPlanLocked } from '@/business/dayPlan'
 // 逐道工序的悬停提示文本(2026-11-14:原「工序流转明细」展开区删除后,数字收到「当前工序」格)
 import { flowChainTip } from '@/business/woFlowChain'
 import { toggleRowOnRowClick } from '@/business/rowSelect'
@@ -767,6 +767,8 @@ function openQuick(row, d) {
 function afterQuickSaved() { loadScheduled().then(() => loadDayPlan()) }
 
 function isManual(row, d) { return ((row.人工指定 || {})[d] ?? null) != null }
+/** 2026-12-03:历史日期 + 有已审报工 ⇒ 只读(判定在 business/dayPlan.js,两页共用) */
+function isLocked(row, d) { return isDayPlanLocked(d, planToday.value, (row.日报工 || {})[d]) }
 function overTitle(row) {
   const over = Number(row.超分配 || 0)
   return over > 0 ? `${tt('人工指定')} · ${tt('超分配')} ${qtyText(over)}` : tt('人工指定')
@@ -797,6 +799,8 @@ function isOutCell(row, d) {
 /** 格 tooltip(2026-11-13 新口径):欠产时把「当天未完成 · 原计划/报工/欠产 · 已并入后续重排」写全;
  *  有报工/有计划时给 原计划 + 报工 + 编辑提示;空格只留编辑提示。 */
 function dayTitle(row, d) {
+  // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(用户口径「历史的报工完成量不能再修改」)
+  if (isLocked(row, d)) return tt('该日期已有报工完成量，不能再修改')
   const v = cell(row, d)
   if (v.short > 0) {
     return `${tt('当天未完成')} · ${tt('原计划')} ${v.planText} · ${tt('报工数')} ${v.actualText || '0'}`
@@ -849,6 +853,11 @@ function focusQtyInput() {
 function qtyKey(row, d) { return `${row.行id}|${d}` }
 async function startQtyEdit(row, d) {
   if (!canDayPlan.value) return
+  // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(与后端 save 的二道闸同口径)
+  if (isLocked(row, d)) {
+    ElMessage.warning(tt('该日期已有报工完成量，不能再修改'))
+    return
+  }
   qtyEdit.value = qtyKey(row, d)
   qtyDraft.value = planEditValue(row, d) || undefined
   await nextTick()
@@ -1496,6 +1505,8 @@ watch(() => route.query, () => {
 /* 2026-11-13 历史欠产:日期 < 今天 且 报工 < 原计划 ⇒ 整格红色加粗。
    放在 .actual / .manual **之后**(同优先级靠后生效),保证「既有报工又欠产」的格子是红色而不是绿色/橙色。 */
 .dp-plan.short { color: #f56c6c; font-weight: 700; }
+/* 2026-12-03:历史日期且已有已审报工 ⇒ 只读,光标明确"不能改"(颜色仍按欠产/报工着色) */
+.dp-plan.locked { cursor: not-allowed; }
 .dp-hand { margin-left: 2px; padding: 0 2px; font-size: 10px; font-weight: 700; color: #fff;
   background: #e6a23c; border-radius: 3px; vertical-align: top; }
 .dp-hand.over { background: #f56c6c; }

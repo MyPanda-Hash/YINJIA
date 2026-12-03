@@ -2542,6 +2542,9 @@ export default {
     '历史未完成': 'Past days incomplete',
     '合计欠产': 'Total shortfall',
     '历史未完成明细': 'Past shortfall details',
+    // 2026-12-03 用户口径「当前如果是历史的报工完成量的内容不能再修改」:
+    //   历史日期(日期<今天)且当天已有已审报工 ⇒ 日期格只读(点格只提示),今天/未来不受影响。
+    '该日期已有报工完成量，不能再修改': 'This date already has reported output and can no longer be edited',
     '标红格 = 当天已结束但报工未达原计划(汇总含未显示为列的日期)':
       'Red cells = the day has ended but reported qty is below the plan (the total also counts dates not shown as columns)',
     '格内:原计划/报工;原计划 = 工序计划量按 开工日→交期 均摊(不扣报工、历史也保留);标红 = 当天已结束未达成':
