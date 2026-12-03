@@ -1158,12 +1158,10 @@ async function onDetailChange(dr, row, tab) {
   // 工序报工(2026-12-03 用户口径):填「工单号 + 工单行号」后把该工单行的产品编码/名称/规格带进本行,
   //   生产线空着时也带上排产线。取数走 /px/workReport/lineInfo(与后端保存时 stampProductInfo 同一口径)。
   if (panelCode.value === 'WO_REPORT' && ['工单号', '工单行号'].includes(dr.dataName)) {
-    // 换了工单/行号 ⇒ 旧产品信息必须先清掉,否则会留着上一行的产品(新行号解析失败时尤其误导)
-    if (dr.dataName === '工单号') {
-      row['产品编码'] = ''
-      row['产品名称'] = ''
-      row['产品规格'] = ''
-    }
+    // 换了工单或行号 ⇒ 旧产品信息先清掉,否则新行解析失败时会留着上一行的产品(误导 + 可能落库)
+    row['产品编码'] = ''
+    row['产品名称'] = ''
+    row['产品规格'] = ''
     await fillWoReportProduct(row)
     return
   }
