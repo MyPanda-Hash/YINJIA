@@ -932,7 +932,12 @@ public class PxController {
         int pageNo = body.get("pageNo") == null ? 1 : Integer.parseInt(String.valueOf(body.get("pageNo")));
         int pageSize = body.get("pageSize") == null ? 20 : Integer.parseInt(String.valueOf(body.get("pageSize")));
         String keyword = body.get("keyword") == null ? null : String.valueOf(body.get("keyword"));
-        return ApiResult.ok(voucherFlowService.sources(sourcePanel, targetPanel, condition, pageNo, pageSize, keyword));
+        // 「不过滤」开关(2026-12-04):false = 剔除「全部完成」的单据(合单生单选单默认);
+        // 缺省 **true** ⇒ 其它选单入口行为一字不变(只有显式传 false 才过滤)。
+        boolean includeDone = !"false".equalsIgnoreCase(
+                String.valueOf(body.getOrDefault("includeDone", "true")).trim());
+        return ApiResult.ok(voucherFlowService.sources(sourcePanel, targetPanel, condition, pageNo, pageSize,
+                keyword, includeDone));
     }
 
     /** 选单生单后写占用(来源行不再出现在选单列表;删除下游草稿自动释放) */

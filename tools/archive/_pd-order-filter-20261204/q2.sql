@@ -1,0 +1,1 @@
+SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.bl_pu_order') ORDER BY column_id;

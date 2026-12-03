@@ -1,0 +1,1 @@
+SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.bl_pu_order') AND (name LIKE N'%执行%' OR name LIKE N'%入库%' OR name LIKE N'%行号%' OR name LIKE N'%行id%');

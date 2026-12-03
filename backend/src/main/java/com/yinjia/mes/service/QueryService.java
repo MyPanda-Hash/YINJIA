@@ -560,6 +560,27 @@ public class QueryService {
             java.util.Set.of("QC_PROC_INSP", "QC_ASM_INSP", "QC_FIRST_INSP");
 
     /**
+     * 左栏页签「未完成」在**订单类面板**上的另一套口径(2026-12-04 用户口径)。
+     *
+     * <p>用户原话:「采购订单和销售订单要做成已完成和已审核的过滤。因为他们是拉取的已审核的数据。」
+     * 追问确认:页签只要两段 —— <b>未完成 / 全部</b>,已完成塞进「全部」;草稿也不在默认页签里
+     * (「默认看不见,只在全部里」)。
+     *
+     * <p>为什么不复用 {@link #STATUS_TAB_PANELS} 那套 done/todo:那套的 done 把「已审核」也算完成
+     * (shr 非空 ⇒ done,因为出货检验单的"完成"就等于审完)。套到订单上会变成
+     * <b>未完成 = 只剩草稿</b> —— 与订单的真实语义相反(订单的"完成"是金蝶把单关掉
+     * {@code erp_close_state='S'},与审核是两件事)。
+     *
+     * <p>故订单口径单列一档:<b>未完成 = 已审核 且 金蝶未关单</b>
+     * ({@code shr} 非空、{@code erp_close_state} 既不是 'S'(已完成)也不是 'H'(手工作中止),
+     * 且不是作废/中止/删除申请中)。草稿、已完成、已中止这些**只在「全部」页签**里出现。
+     *
+     * <p>副本面板(供应商采购打印)的状态行记在源面板名下,与 loadStatus 同一折算。
+     */
+    private static final java.util.Set<String> ORDER_TODO_PANELS =
+            java.util.Set.of("PU_ORDER", "SO_ORDER", "SUPPLIER_PU_ORDER");
+
+    /**
      * 需要后端派生只读字段「检测周期」的面板 —— 出货检验单 **QC_PROC_INSP** 与
      * 出货检验表观 **QC_ASM_INSP**(2026-11-12 起表观单也按图2 纸面出,抬头第 1 行同款要这一格)。
      *
@@ -2494,10 +2515,25 @@ public class QueryService {
     private void appendStatusTabFilter(PanelRegistry.PanelDef def, Map<String, Object> condition,
                                        StringBuilder where, List<Object> args, String g) {
         if (condition == null || def == null) return;
-        // 第二道防线:没有登记页签的面板收到残留键也不能被静默过滤(见 STATUS_TAB_PANELS 注释)
-        if (!STATUS_TAB_PANELS.contains(def.code())) return;
         Object raw = condition.get(STATUS_TAB_KEY);
         String tab = raw == null ? "" : String.valueOf(raw).trim().toLowerCase(java.util.Locale.ROOT);
+        // 订单类面板(采购订单/销售订单/供应商采购打印)走**另一套**口径,见 ORDER_TODO_PANELS:
+        //   未完成 = 已审核 且 金蝶未关单;草稿/已完成/已中止只在「全部」里(本方法对它只认 todo)。
+        if (ORDER_TODO_PANELS.contains(def.code())) {
+            if (!"todo".equals(tab)) return;   // 空/all/认不出的值 ⇒ 不过滤(与"全部"同义)
+            where.append(" AND EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code = ?"
+                    + " AND s.doc_no = CAST(t.[").append(g).append("] AS nvarchar(100))"
+                    + " AND ISNULL(s.canceled,'N') <> 'Y'"
+                    + " AND ISNULL(s.stopped,'N') <> 'Y'"
+                    + " AND ISNULL(s.erp_close_state,'') <> 'H'"
+                    + " AND ISNULL(s.deleting,'N') <> 'Y'"
+                    + " AND s.shr IS NOT NULL"
+                    + " AND ISNULL(s.erp_close_state,'') <> 'S')");
+            args.add(com.yinjia.mes.panel.PanelAliases.statusSource(def.code()));
+            return;
+        }
+        // 第二道防线:没有登记页签的面板收到残留键也不能被静默过滤(见 STATUS_TAB_PANELS 注释)
+        if (!STATUS_TAB_PANELS.contains(def.code())) return;
         if (tab.isEmpty() || "all".equals(tab)) return;            // 全部 = 不加任何条件
         if (!"done".equals(tab) && !"todo".equals(tab)) return;    // 认不出的值当「全部」,不猜
         // 与 docStatus() 同口径:异常终态(作废/中止/删除申请中)先排除,再认"过了审核/归档/生效/金蝶关单"。

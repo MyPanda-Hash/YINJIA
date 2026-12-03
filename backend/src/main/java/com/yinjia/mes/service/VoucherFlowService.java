@@ -70,6 +70,24 @@ public class VoucherFlowService {
     public Map<String, Object> sources(String sourcePanel, String targetPanel,
                                        Map<String, Object> condition, int pageNo, int pageSize,
                                        String keyword) {
+        return sources(sourcePanel, targetPanel, condition, pageNo, pageSize, keyword, true);
+    }
+
+    /**
+     * 同上,外加 {@code includeDone}(2026-12-04 用户口径):
+     * <pre>「合单生单也要做一个单据被标记为全部完成后,选单就默认看不到了,除非勾选不过滤」</pre>
+     *
+     * <p>{@code false} = **剔除「全部完成」的单据**:该单的每一行都已在金蝶侧收满
+     * ({@code 已完成},行未执行数量 ≤ 0)或本系统已送完且超送额度用尽 ⇒ 一行都加不进来,
+     * 留在选单里只会让人误点(拿它生单转ERP 必被金蝶拒)。{@code true} = 老行为(照旧返回并打「已完成」标)。
+     *
+     * <p>默认值由调用方决定:控制器缺省 **true**(其它选单入口行为一字不变),
+     * 合单生单弹窗显式传自己的「不过滤」勾选值(默认不勾 ⇒ false)。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> sources(String sourcePanel, String targetPanel,
+                                       Map<String, Object> condition, int pageNo, int pageSize,
+                                       String keyword, boolean includeDone) {
         // 单据状态不作为 SQL 列条件(状态由工作流注册表推导,物理列可能滞后);
         // 先全量查询,再按 loadDocs 合并出的单据状态在 Java 侧过滤"已审核"。
         Map<String, Object> cond = new LinkedHashMap<>(condition == null ? Map.of() : condition);
@@ -94,6 +112,9 @@ public class VoucherFlowService {
             Map<String, Double> returned = batchService.returnedByOrderLine(no);
             List<Map<String, Object>> items = detailItems(doc);
             List<Map<String, Object>> remain = new ArrayList<>();
+            // 本单里有没有**还能加**的行(2026-12-04):有 ⇒ 这张单值得留在选单里;
+            // 一行都没有 ⇒ 整张单都"全部完成"(见方法注释 includeDone),默认不给选。
+            boolean anyPickable = false;
             for (Map<String, Object> item : items) {
                 String lineKey = lineKey(no, item);
                 item.put("_lineKey", lineKey);
@@ -129,9 +150,15 @@ public class VoucherFlowService {
                     continue;
                 }
                 // 行保留条件:还有剩余,或超送额度没用完(剩余=0 仍可收 订单数量×比例)
-                if (qty <= 0 || left > 0.000001 || cap > 0.000001) remain.add(item);
+                if (qty <= 0 || left > 0.000001 || cap > 0.000001) {
+                    remain.add(item);
+                    // 只有"真能加"的行才算可加入(qty<=0 的占位行只为看得见,不能加)
+                    if (qty > 0 && (left > 0.000001 || cap > 0.000001)) anyPickable = true;
+                }
             }
             if (remain.isEmpty()) continue;
+            // 全部完成 ⇒ 默认不进选单(见 includeDone 注释);勾了「不过滤」才照旧返回并打「已完成」标
+            if (!includeDone && !anyPickable) continue;
             doc.put("detail", Map.of("items", remain));
             out.add(doc);
         }

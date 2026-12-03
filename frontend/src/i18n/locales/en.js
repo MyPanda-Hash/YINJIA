@@ -7084,6 +7084,13 @@ export default {
     '时间倒序': 'Newest first',
     '未处理优先': 'Unprocessed first',
 
+    // ---- 合单生单选单「过滤已完成单据」(2026-12-04)----
+    // 用户口径:「一个单据被标记为全部完成后,选单就默认看不到了,除非勾选不过滤」
+    //   → 追问「勾选要写明是过滤已完成单据」⇒ 勾选框文案即口径,默认勾上。
+    '过滤已完成单据': 'Exclude completed documents',
+    '勾选时隐藏已全部完成的单据；取消勾选可查看':
+      'When ticked, fully completed documents are hidden; untick to show them',
+
   },
 
 }

@@ -97,6 +97,14 @@
         <span class="mpd-between">-</span>
         <el-date-picker v-model="dateTo" size="small" type="date" value-format="YYYY-MM-DD"
                         :placeholder="tt('结束日期')" style="width: 130px" clearable @change="load(1)" />
+        <!-- 勾选口径 = **过滤已完成单据**(2026-12-04 用户口径):
+             「一个单据被标记为全部完成后,选单就默认看不到了,除非勾选不过滤」→ 追问「勾选要写明是过滤已完成单据」。
+             所以勾选框本身写清它干的是什么,并且**默认勾上**:
+               勾上 = 服务端把"每一行都已收满/已无可送量"的单整张剔除(默认,看不到已完成的单);
+               取消勾选 = 不过滤,这些单照常列出并打「已完成」标(复查历史单、解释为什么没得选时用)。 -->
+        <el-checkbox v-model="filterDone" size="small"
+                     :title="tt('勾选时隐藏已全部完成的单据；取消勾选可查看')"
+                     @change="load(1)">{{ tt('过滤已完成单据') }}</el-checkbox>
         <el-button size="small" type="primary" :loading="loading" @click="load(1)">{{ tt('查询') }}</el-button>
       </div>
 
@@ -297,6 +305,15 @@ const keyword = ref('')
 const supplierKw = ref('')
 const dateFrom = ref('')
 const dateTo = ref('')
+/**
+ * 「过滤已完成单据」勾选(2026-12-04 用户口径:「一个单据被标记为全部完成后,选单就默认看不到了,
+ * 除非勾选不过滤」→ 追问「勾选要写明是过滤已完成单据」)。
+ *
+ * 勾选 = **默认 true**,请求带 `includeDone:false` ⇒ 服务端把"每一行都已收满/已无可送量"的单整张剔除;
+ * 取消勾选 = 不过滤,这些单照常列出并打「已完成」标。
+ * 语义与文案同向(勾上就是"过滤已完成单据"),不再是反着写的"不过滤"。
+ */
+const filterDone = ref(true)
 /** 本次勾选的供应商(父组件还没锁定时由第一次勾选锁定,金蝶选单是同一套「选了这家就只剩这家」) */
 const chosenSupplier = ref('')
 
@@ -565,6 +582,9 @@ async function fetchPage(page) {
     condition,
     pageNo: page,
     pageSize,
+    // 「过滤已完成单据」勾选值:勾上(true,默认)⇒ 服务端剔除「全部完成」的单;
+    // 取消勾选 ⇒ includeDone=true,不过滤(2026-12-04 用户口径)
+    includeDone: !filterDone.value,
   })
   const list = (res?.list || []).map((r) => ({ ...r, __no: noOf(r) }))
   // 页数按**过滤前**的候选总张数算(服务端是"先分页再过滤",本页条数不能用来判有没有下一页)
@@ -621,6 +641,9 @@ function onOpen() {
   supplierKw.value = ''
   dateFrom.value = ''
   dateTo.value = ''
+  // 「过滤已完成单据」每次打开弹窗回到**默认勾上**(= 看不到已全部完成的单)。
+  // 上一个用户/上一次取消过勾选不能把它变成默认,否则下一单会莫名其妙看到一堆已完成的单。
+  filterDone.value = true
   chosenSupplier.value = ''
   pickedDocs.value = new Map()
   rawTotal.value = 0

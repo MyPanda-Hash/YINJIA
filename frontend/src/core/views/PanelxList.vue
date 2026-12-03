@@ -3034,6 +3034,8 @@ import { docNoOf, findDocIndex, pageOfPreviewIndex, shouldRestoreAfterDocNo } fr
 import {
   RAIL_SORT_OPTIONS, RAIL_SORT_TIME, normalizeRailSort, railSortParam, railSortStorageKey, railSortVisible,
 } from '@/business/railSort.js'
+// 左栏「单据状态页签」的登记表(2026-12-04 抽出):检验单族 未完成/已完成/全部,订单族 未完成/全部
+import { RAIL_STATUS_TABS as railStatusTabsMap, railTabsOf, railDefaultTab } from '@/business/railStatusTabs.js'
 import { missingKeyFromMessage } from './recordSheetFocus'
 // 产品变更申请表：会签人填本部门行 / 管理员终审的纯判断（单测见 changeCosign.test.js）
 import {
@@ -7091,51 +7093,24 @@ const DOC_RAIL_PANELS = {
  * 【范围】2026-11-12 用户口径「这个页签也为当前的出货检验表观增加」⇒ 出货检验表观(QC_ASM_INSP,
  *   原组装成品检验单)也登记一份;2026-11-13 用户口径「为当前的首件检验单也增加这三个页签」⇒
  *   首件检验单(QC_FIRST_INSP)再登记一份。三张工序检验单同一套左栏/状态口径,都按 未完成/已完成 分堆。
+ *   2026-12-04:采购订单 / 销售订单 / 供应商采购打印也登记了**两段**页签(未完成 / 全部)。
  * 【为什么按面板登记】用户明说「不要修改其他页面的这个组件」⇒ 页签是**按面板登记**的能力:
- *   只有出现在这张表里的面板,左栏才会出现页签条;没登记的(其余 20+ 个带左栏的面板)左栏
- *   与改动前**完全一致**(DocSelectRail 收到 tabs=[] 就不渲染页签条)。用户先看这一张,
- *   确认样式/交互 OK 后再逐个登记到下面即可,不需要再改组件。
- * 【键值语义】三键固定 todo/done/all:
- *   · todo = done 的补集(未完成:草稿/审批中/未审核),两者相加恰好等于全部 ——
- *            没有第三态、不会漏单;
- *   · done = 已审核的完成单据 = 正常终态 —— 口径与后端 QueryService 的 docStatus()/
+ *   只有出现在登记表里的面板,左栏才会出现页签条;没登记的(其余 20+ 个带左栏的面板)左栏
+ *   与改动前**完全一致**(DocSelectRail 收到 tabs=[] 就不渲染页签条)。
+ * 【键值语义】检验单族三键 todo/done/all;订单族两键 todo/all(口径差别见下):
+ *   · todo = 未完成 —— 检验单:done 的补集(草稿/审批中/未审核);订单:**已审核 且 金蝶未关单**;
+ *   · done = 已审核的完成单据(仅检验单族)—— 口径与后端 QueryService 的 docStatus()/
  *            STATUS_TAB_KEY 逐条对齐:未作废、未中止、未删除申请,且(审核人 shr 非空
- *            或 archived='Y' 或 effective='Y' 或 erp_close_state='S');即「已审核/已归档/
- *            已完成/已关闭」这类**可以往下走流程**的单据;
+ *            或 archived='Y' 或 effective='Y' 或 erp_close_state='S');
  *   · all  = 全部(不加任何过滤,与改动前同一条 SQL)。
  * 【顺序与默认页签】2026-11-11 用户口径:「把未完成放在最左侧作为打开页面的默认选项」
- *   ⇒ **数组顺序即渲染顺序,且第一项就是默认页签**(railStatusTabDefault 取首项,见下):
- *   ① 未完成在左、进页面默认停在未完成(用户主要在这张页签上干活,不必每次先点一下);
- *   ② 其余两项保持「已完成 → 全部」的顺序:状态两组挨着,「全部」作为总览放最右。
- *   要把默认改成别的键:调换数组顺序即可(不是改 ref 初值 —— 初值只是 SSR 首帧的占位)。
- * 【谁来过滤】过滤在**后端**:左栏是后端分页(50 条/页,全库 500+ 张),前端只过滤当前页
- *   等于骗人(切「已完成」时第 2 页可能又冒出未完成的)。前端只负责把当前页签键塞进
- *   condition 控制键 `_statusTab`(见 load() 里的派生),后端 QueryService 只对登记在
- *   STATUS_TAB_PANELS 的面板认这个键(其余面板收到就忽略,防串味)。
- * 【以后怎么给别的面板开】往下面加一行 `<面板编码>: [{key:'todo',label:'未完成'}, …]` 即可;
- *   label 用中文原文(渲染时走 tt(),10 个语种的词条都已存在,不用新增词条)。
+ *   ⇒ **数组顺序即渲染顺序,且第一项就是默认页签**(railStatusTabDefault 取首项,见下)。
+ * 【谁来过滤】过滤在**后端**(左栏是后端分页 50 条/页,前端只过滤当前页 = 骗人):
+ *   前端只负责把当前页签键塞进 condition 控制键 `_statusTab`(见 load() 里的派生),
+ *   后端 QueryService 按面板分档翻译成 WHERE(STATUS_TAB_PANELS / ORDER_TODO_PANELS)。
+ * 【登记表在哪】已抽到 `@/business/railStatusTabs`(纯数据 + 单测);本文件只引用,别再往这里加。
  */
-const RAIL_STATUS_TABS = {
-  // 出货检验单功能(2026-11-10 首开)+ 出货检验表观(2026-11-12 用户口径「这个页签也为当前的出货检验表观增加」):
-  // 两张单同一套纸面/同一个左栏,页签键值与顺序一致(顺序即渲染顺序、首项=默认页签)。
-  QC_PROC_INSP: [
-    { key: 'todo', label: '未完成' },
-    { key: 'done', label: '已完成' },
-    { key: 'all', label: '全部' },
-  ],
-  QC_ASM_INSP: [
-    { key: 'todo', label: '未完成' },
-    { key: 'done', label: '已完成' },
-    { key: 'all', label: '全部' },
-  ],
-  // 首件检验单(2026-11-13 用户口径「为当前的首件检验单也增加这三个页签」):
-  // 三张工序检验单(制程/表观/首件)同一套左侧栏、同一套状态口径,页签键值与顺序保持一致。
-  QC_FIRST_INSP: [
-    { key: 'todo', label: '未完成' },
-    { key: 'done', label: '已完成' },
-    { key: 'all', label: '全部' },
-  ],
-}
+const RAIL_STATUS_TABS = railStatusTabsMap
 
 /**
  * 「单据预览」右栏表格的中间列（2026-11-13）。
@@ -7172,12 +7147,12 @@ const docRailCfg = computed(() => {
   ]
   return { title: railTitle(panelName.value), columns }
 })
-/** 左栏状态页签(2026-11-10):只有登记在 RAIL_STATUS_TABS 的面板才有,其余面板恒为 [](零影响) */
-const railStatusTabs = computed(() => RAIL_STATUS_TABS[panelCode.value] || [])
+/** 左栏状态页签(2026-11-10):只有登记在 railStatusTabs.js 里的面板才有,其余面板恒为 [](零影响) */
+const railStatusTabs = computed(() => railTabsOf(panelCode.value))
 /** 页签默认键 = 登记表的**第一项**(QC_PROC_INSP = todo 未完成,2026-11-11 用户口径
  *  「把未完成放在最左侧作为打开页面的默认选项」);未登记页签的面板恒 'all'(不过滤)。
  *  ⚠ 默认值由**数组顺序**决定,别在别处硬写 'todo':以后谁调了顺序或加了面板都以登记表为准。 */
-const railStatusTabDefault = computed(() => (railStatusTabs.value.length ? railStatusTabs.value[0].key : 'all'))
+const railStatusTabDefault = computed(() => railDefaultTab(panelCode.value))
 /** 当前生效的状态页签键;初值只是首帧占位,进面板/切面板时由 load() 置成 railStatusTabDefault */
 const railStatusTab = ref('all')
 const railCollapsed = ref(false)
