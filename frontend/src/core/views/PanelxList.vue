@@ -188,6 +188,7 @@
           @check="onRailCheck"
           @check-all="onRailCheckAll"
           @tab="onRailTab"
+          @sort="onRailSort"
         />
         <!-- 项目进度查询(RD_PROGRESS)= 汇总查看面板:数据由「项目实施计划归档 / 立项申请」自动导入,
              人工不再往里写 ⇒ **单元格恒只读**(:editable 硬编码 false,2026-10-09 用户口径「去掉自己写入功能」)。
@@ -1132,6 +1133,7 @@
           @check="onRailCheck"
           @check-all="onRailCheckAll"
           @tab="onRailTab"
+          @sort="onRailSort"
         />
         <div class="doc-rail-main">
           <div class="fields header-fields udl-fields" :class="{ 'is-draft': draftEditable }">
@@ -2935,6 +2937,8 @@ import { docKeyOf, findStashedRow, stashKeysToDrop } from '@core/panel/tabDraft'
 import { detailRailColumn } from '@core/panel/docRailDetail'
 // 左栏「采购订单号」只印一个号 + `...`(2026-12-02):合单生单的表头是多单串,口径收在纯函数里
 import { poRailColumn } from '@core/panel/docRailPoNo'
+// 来料检验单「合格+不合格 ≠ 送检数量」软确认(2026-12-04):判定/文案是纯函数,见 business/inspQtyCheck.js
+import { inspQtyDiffs, inspQtyText, hasInspQtyGrid, INSP_QTY_ACTIONS, INSP_QTY_CONFIRM_KEY, INSP_QTY_PANEL, INSP_QTY_MSG_PREFIX } from '@/business/inspQtyCheck.js'
 import { useUnsavedStore } from '@/stores/unsaved'
 
 import QrLabelDialog from './QrLabelDialog.vue'
@@ -3026,6 +3030,10 @@ import {
 // 列表按单号定位的公共口径（2026-11-20）：单号键序 编号→单据编号→锭号、预览下标换页码。
 // load() 的 ?focus= 深链与「预览点跳转」的 focus 消费共用，纯函数 + 单测见 docFocus.test.js
 import { docNoOf, findDocIndex, pageOfPreviewIndex, shouldRestoreAfterDocNo } from '@core/panel/docFocus.js'
+// 左栏列表排序方式「时间倒序 / 未处理优先」(2026-12-03):口径、记忆键、传参判据全在纯函数里 + 单测
+import {
+  RAIL_SORT_OPTIONS, RAIL_SORT_TIME, normalizeRailSort, railSortParam, railSortStorageKey, railSortVisible,
+} from '@/business/railSort.js'
 import { missingKeyFromMessage } from './recordSheetFocus'
 // 产品变更申请表：会签人填本部门行 / 管理员终审的纯判断（单测见 changeCosign.test.js）
 import {
@@ -7173,6 +7181,29 @@ const railStatusTabDefault = computed(() => (railStatusTabs.value.length ? railS
 /** 当前生效的状态页签键;初值只是首帧占位,进面板/切面板时由 load() 置成 railStatusTabDefault */
 const railStatusTab = ref('all')
 const railCollapsed = ref(false)
+/**
+ * 左栏「列表排序方式」(2026-12-03 用户口径「多一个可以设置的选项,就是可以选择未处理的先排序
+ * 再按时间排序还是正常按时间顺序排序。每个列表都加上这个」)。
+ *
+ * · `time`    = 老口径:单据日期倒序(最新在上),后端 ORDER BY 不变;
+ * · `pending` = **未处理优先**:未处理 = 不是已审核 **或** 未转ERP(二级审核等中间态不单独算),
+ *              组内仍按单据日期倒序 —— 排序在**后端**做(SQL ORDER BY),不在前端排当前页
+ *              (前端排 = 只把 50 行里的未处理挑到最上面,翻页后又乱,等于骗人)。
+ *
+ * 口径/记忆键/传参判据全在 @/business/railSort(纯函数 + 单测),这里只做状态与请求接线。
+ * 作用域:只有 `metadata.pendingSort` 为真的面板才出这个下拉(= 参与转ERP链的单据:
+ * 采购入库/销售出库/产成品入库/材料出库/其他出入库/暂收退料/采购订单/退料/调拨/盘点);
+ * 不合格品处理单、各类检验单没有「是否已转ERP」列 ⇒ 不出,界面与改动前一模一样。
+ */
+const railSortMode = ref(RAIL_SORT_TIME)
+/** 本面板是否给「未处理优先」下拉(能力位由后端下发,见 PanelConfigService#hasErpFlagColumn) */
+const railSortOn = computed(() => railSortVisible(cfgCache.value?.metadata?.pendingSort))
+/** 读某面板记住的排序方式(没存过/存坏了都按时间倒序) */
+function readRailSort(code) {
+  try {
+    return normalizeRailSort(localStorage.getItem(railSortStorageKey(code)))
+  } catch { return RAIL_SORT_TIME }
+}
 const railCurNo = computed(() => {
   const c = cur.value || {}
   return String(c['编号'] || c['单据编号'] || c['单号'] || '')
@@ -7199,6 +7230,9 @@ const railBind = computed(() => ({
   // 其余面板 tabs=[] ⇒ DocSelectRail 不渲染页签条,左栏与改动前完全一致
   tabs: railStatusTabs.value,
   activeTab: railStatusTab.value,
+  // 列表排序(2026-12-03):能力位为真的面板才传选项 ⇒ 其余面板 DocSelectRail 不渲染那个下拉
+  sortMode: railSortMode.value,
+  sortOptions: railSortOn.value ? RAIL_SORT_OPTIONS : [],
 }))
 /**
  * 预览态专用的 rail 绑定：与 railBind 同一套字段，但
@@ -7260,6 +7294,25 @@ function onRailTab(key) {
   const k = String(key || 'all')
   if (k === railStatusTab.value) return
   guardPageAction(async () => { railStatusTab.value = k; query.pageNo = 1; await load(); curIdx.value = 0 })
+}
+
+/**
+ * 左栏「列表排序方式」下拉(2026-12-03):时间倒序 ↔ 未处理优先。
+ * - 走 guardPageAction(与翻页/搜索/页签同一个未保存草稿守卫),换排序 = 换一整套行序,不能吞掉草稿;
+ * - 页号归 1、当前单据落回本页首张(换了行序后旧下标已指向别的单);
+ * - 选择按面板记进 localStorage,切面板/刷新都保留;
+ * - 真正的排序在后端(load() 里派生 params.sortMode),这里只改真源 + 重取。
+ */
+function onRailSort(mode) {
+  const k = normalizeRailSort(mode)
+  if (k === railSortMode.value || !railSortOn.value) return
+  guardPageAction(async () => {
+    railSortMode.value = k
+    try { localStorage.setItem(railSortStorageKey(panelCode.value), k) } catch { /* 隐私模式忽略 */ }
+    query.pageNo = 1
+    await load()
+    curIdx.value = 0
+  })
 }
 
 async function page(delta) {
@@ -14258,15 +14311,66 @@ async function onButton(action) {
       if (!saved) return
     }
     // 转ERP 推送期间置"进行中":按钮随即置灰(见 isDisabled/disabledReason),连点不会发第二次请求
+    // ── 来料检验单数量差异**软确认**(2026-12-04 用户口径:「合格数量与不合格数量总和不等于送料数量,
+    //   在提交审核的时候要弹窗提示,点确认才可以提交,审核也是一样」):
+    //   ① 先按**界面上的当前行**算一遍(即时,不用等一次往返;判定/文案是纯函数,见 business/inspQtyCheck.js);
+    //   ② 有差额 ⇒ 弹「仍然提交 / 返回核对」,确认后带 确认数量差异='Y' 重发(后端据此放行并写备注);
+    //   ③ 服务端还会按**库里的行**再算一遍(不点保存直接提交、别人刚改过库都能拦住)——
+    //      它拒的时候这里捕获那句话再问一次,用户确认后带标志重发:不让"弹窗没弹"变成静默提交。
+    let inspQtyConfirmed = false
+    const inspQtyGate = String(panelCode.value) === INSP_QTY_PANEL && INSP_QTY_ACTIONS.includes(action)
+    if (inspQtyGate) {
+      const d0 = (cur.value && cur.value.detail) || {}
+      const dk0 = Object.keys(d0).find((k) => Array.isArray(d0[k]))
+      const rows0 = dk0 ? d0[dk0] : []
+      const diffs = hasInspQtyGrid(rows0) ? inspQtyDiffs(rows0) : []
+      if (diffs.length) {
+        try {
+          await ElMessageBox.confirm(inspQtyText(diffs), tt('检验数量不一致'), {
+            confirmButtonText: tt('仍然提交'), cancelButtonText: tt('返回核对'), type: 'warning',
+          })
+          inspQtyConfirmed = true
+        } catch (e) {
+          return
+        }
+      }
+    }
+    // 载荷构造抽成函数:确认后要**重发**同一份(第二次必须带上 确认数量差异)
+    const actionPayload = () => (current.value
+      ? {
+        编号: current.value['编号'],
+        ...(auditOpinion !== '' ? { 审核意见: auditOpinion } : {}),
+        ...(approvalOpinion !== '' ? { 审批意见: approvalOpinion } : {}),
+        ...(modifyReason !== '' ? { 修改原因: modifyReason } : {}),
+        ...(inspQtyConfirmed ? { [INSP_QTY_CONFIRM_KEY]: 'Y' } : {}),
+      }
+      : {})
+    // 转ERP 推送期间置"进行中":按钮随即置灰(见 isDisabled/disabledReason),连点不会发第二次请求
     if (action === '转ERP') erpPushing.value = true
-    const res = await engine.callButton({
-      panelCode: panelCode.value,
-      buttonName: action,
-      formData: current.value ? { 编号: current.value['编号'], ...(auditOpinion !== '' ? { 审核意见: auditOpinion } : {}), ...(approvalOpinion !== '' ? { 审批意见: approvalOpinion } : {}), ...(modifyReason !== '' ? { 修改原因: modifyReason } : {}) } : {},
-      buttonParam: {},
-      // 转ERP 要连金蝶(取 token + 保存),15 s 默认值会把"推送成功但慢"错报成失败(见 erpOutcome.js)
-      ...(action === '转ERP' ? { timeoutMs: ERP_CALL_TIMEOUT_MS } : {}),
-    })
+    let res
+    try {
+      res = await engine.callButton({
+        panelCode: panelCode.value,
+        buttonName: action,
+        formData: actionPayload(),
+        buttonParam: {},
+        // 转ERP 要连金蝶(取 token + 保存),15 s 默认值会把"推送成功但慢"错报成失败(见 erpOutcome.js)
+        ...(action === '转ERP' ? { timeoutMs: ERP_CALL_TIMEOUT_MS } : {}),
+      })
+    } catch (e) {
+      const emsg = engine.errMsg(e) || ''
+      if (inspQtyGate && !inspQtyConfirmed && emsg.includes(INSP_QTY_MSG_PREFIX)) {
+        await ElMessageBox.confirm(emsg, tt('检验数量不一致'), {
+          confirmButtonText: tt('仍然提交'), cancelButtonText: tt('返回核对'), type: 'warning',
+        })
+        inspQtyConfirmed = true
+        res = await engine.callButton({
+          panelCode: panelCode.value, buttonName: action, formData: actionPayload(), buttonParam: {},
+        })
+      } else {
+        throw e
+      }
+    }
     // 产品信息表提交审批后:**跳到「产品文件列表 · 流程全览」**并把该产品展开(2026-11-06 用户口径:
     //   「产品信息表在提交审批之后跳转到产品文件列表，可以查看流程信息」)。
     // 为什么带 flow=1 + product=<编号>:产品文件列表默认是矩阵视图,流程全览才是这个动作想要的落点;
@@ -14412,6 +14516,8 @@ async function load(clamping = false) {
     // 状态页签随面板复位:默认键见 RAIL_STATUS_TABS 的**第一项**(QC_PROC_INSP = 未完成,
     // 2026-11-11 用户口径「打开页面的默认选项」);别把上一张单的页签带到下一张单。
     railStatusTab.value = railStatusTabDefault.value
+    // 左栏排序方式随面板复位:读该面板自己记住的值(2026-12-03)。同一面板内翻页/查询保留。
+    railSortMode.value = readRailSort(railPanelCode)
   }
   if (invalidPanel.value) {
     ElMessage.error('面板编号无效，请从菜单重新进入')
@@ -14433,6 +14539,12 @@ async function load(clamping = false) {
   try {
     loadReportTemplates() // 服务端报表入口(该面板有模板才显示;不阻塞列表)
     const params = { panelCode: loadCode, condition: { ...condition }, pageNo: query.pageNo, pageSize: query.pageSize }
+    // 列表排序方式(2026-12-03):只在「未处理优先」且本面板有该能力位时才发;其余情况一个字节都不多发,
+    // 后端缺省口径 = 单据日期倒序(与改动前完全一致)。
+    // ⚠ 能力位由**后端**下发(metadata.pendingSort = 单据表上有 是否已转ERP 列),前端不自己猜面板名单。
+    // ⚠ 判据收在 @/business/railSort.railSortParam(纯函数 + 单测),两处各写一份必然漂移。
+    const sortParam = railSortParam({ enabled: railSortOn.value, mode: railSortMode.value })
+    if (sortParam) params.sortMode = sortParam
     // 供应商门户(2026-10-25):供应商账号看采购订单时,取数**强制**带本供应商编码。
     // 服务端 QueryService 把它解析成 `供应商编码 LIKE 值` 并 AND 进 WHERE(与「查询」弹窗里
     // 选供应商同一口径),页面版式/交互与采购订单面板完全一致,只有数据范围不同。

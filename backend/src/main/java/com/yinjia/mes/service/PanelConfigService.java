@@ -721,6 +721,12 @@ public class PanelConfigService {
             metadata.put("statusGate", gm);
         }
         if (def.collapseQueryBar()) metadata.put("collapseQueryBar", true);
+        // 列表「未处理优先」排序能力位(2026-12-03 用户口径):
+        //   「多一个可以设置的选项,就是可以选择未处理的先排序再按时间排序还是正常按时间顺序排序」。
+        //   未处理 = **不是已审核 或 未转ERP**(二级审核等中间态不单独算),见 QueryService#queryDocs 的口径注释。
+        //   只有**参与转ERP链的单据**(单据表上有 是否已转ERP 列)才下发 —— 前端据此决定左栏出不出那个下拉;
+        //   不合格品处理单、各类检验单没有这一列 ⇒ 不下发 ⇒ 界面与改动前一模一样。
+        if (doc && hasErpFlagColumn(def)) metadata.put("pendingSort", true);
         // 生单动作 → 目标面板(前端据此判断该动作是否走"分批送料对话框":目标面板配了批次号即分批)
         Map<String, Object> pushTargets = new LinkedHashMap<>();
         for (Map<String, Object> g : buttonGroups) {
@@ -2239,6 +2245,28 @@ public class PanelConfigService {
     private String panelDisplayName(String code) {
         PanelRegistry.PanelDef def = registry.panel(code);
         return def == null ? code : def.name();
+    }
+
+    /**
+     * 单据表上有没有「是否已转ERP」列 = 该单是否参与转ERP链路(2026-12-03,列表「未处理优先」的能力位)。
+     *
+     * <p>只有参与转ERP的单据(采购入库/销售出库/产成品入库/材料出库/其他出入库/暂收退料/采购订单/
+     * 销售退货/生产退料/调拨/盘点)才有这一列;不合格品处理单、各类检验单、文书类单据没有 ⇒
+     * 前端不出「未处理优先」下拉。探测失败按"没有"处理(宁可不给这个选项,也不能把面板配置打挂)。
+     */
+    private boolean hasErpFlagColumn(PanelRegistry.PanelDef def) {
+        String table = def.hasHeadTable() ? def.headTable() : def.lineTable();
+        if (table == null || table.isBlank()) return false;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = N'是否已转ERP'",
+                    Integer.class, "dbo." + table);
+            return n != null && n > 0;
+        } catch (RuntimeException e) {
+            LOG.warn("[pendingSort] 面板 {} 探测 是否已转ERP 列失败(不出未处理优先下拉):{}",
+                    def.code(), e.getMessage());
+            return false;
+        }
     }
 
     /** 保存表头字段排序/栏名/显隐(表头调整;更新 yj_field 的 seq/alias,显隐 hidden+visible 同开同关) */

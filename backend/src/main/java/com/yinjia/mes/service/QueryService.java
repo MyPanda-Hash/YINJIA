@@ -775,6 +775,23 @@ public class QueryService {
     public Map<String, Object> queryFormDataList(String panelCode, String keyword,
                                                  Map<String, Object> condition, int pageNo, int pageSize,
                                                  List<Map<String, Object>> advFilters, boolean countOnly) {
+        return queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters, countOnly, null);
+    }
+
+    /** 列表排序方式常量:{@code time}(缺省,单据日期倒序)/ {@code pending}(未处理优先,见 {@link #queryDocs}) */
+    public static final String SORT_TIME = "time";
+    public static final String SORT_PENDING = "pending";
+
+    /**
+     * @param sortMode 列表排序方式(2026-12-03 用户口径):{@code null}/空/{@code time} = 老口径
+     *                 (单据日期 DESC → asp_time1 DESC → 单号 DESC),{@code pending} = **未处理优先**
+     *                 (未处理=不是已审核 或 未转ERP,组内仍按老口径排)。只对**带 是否已转ERP 列**的
+     *                 单据面板生效 —— 见 {@link #queryDocs} 的口径注释。
+     */
+    public Map<String, Object> queryFormDataList(String panelCode, String keyword,
+                                                 Map<String, Object> condition, int pageNo, int pageSize,
+                                                 List<Map<String, Object>> advFilters, boolean countOnly,
+                                                 String sortMode) {
         PanelRegistry.PanelDef def = registry.panel(panelCode);
         // 供应商会话的范围收口(2026-10-25):优先级最高 —— 登录态认定的供应商编码**覆盖**前端一切条件,
         // 见 {@link #enforceSupplierScope}。这样即便把本条接口放行给供应商,也拉不到别人的单。
@@ -803,7 +820,7 @@ public class QueryService {
         if ("flat".equals(def.mode())) {
             return queryFlat(def, keyword, condition, l2c, pageNo, pageSize, advFilters, countOnly);
         }
-        return def.isDoc() ? queryDocs(def, keyword, condition, l2c, pageNo, pageSize, advFilters, countOnly)
+        return def.isDoc() ? queryDocs(def, keyword, condition, l2c, pageNo, pageSize, advFilters, countOnly, sortMode)
                 : queryArchive(def, keyword, condition, l2c, pageNo, pageSize, countOnly);
     }
 
@@ -1165,7 +1182,7 @@ public class QueryService {
     private Map<String, Object> queryDocs(PanelRegistry.PanelDef def, String keyword,
                                           Map<String, Object> condition, Map<String, String> l2c,
                                           int pageNo, int pageSize, List<Map<String, Object>> advFilters,
-                                          boolean countOnly) {
+                                          boolean countOnly, String sortMode) {
         boolean split = def.hasHeadTable();
         String docTable = split ? def.headTable() : def.lineTable();
         String g = def.groupCol();
@@ -1278,7 +1295,40 @@ public class QueryService {
         }
         String orderBy = (hasDate ? "MAX(t.[" + dateCol + "]) DESC, " : "")
                 + "MAX(t.asp_time1) DESC, t.[" + g + "] DESC";
-        String pageSql = "SELECT t.[" + g + "] AS __no FROM " + docTable + " t " + where
+
+        // ── 「未处理优先」排序(2026-12-03 用户口径)────────────────────────────────
+        // 用户口径原话:「不是已审核或未转erp这两个标志都算,二级审核这些不管。」
+        //   ⇒ **未处理 = 不是「已审核」 或 不是「已转ERP」**;两者同时成立(已审核 且 已转ERP)才算
+        //     处理完、沉到下面;审批中/待二级审批/修改中这些中间态**不单独分类**,只要还没审核就按未处理。
+        //   ⇒ 排序 = 未处理组在前、已处理组在后,组内仍走上面的老口径(单据日期 DESC …)。
+        //
+        // 判据来源(两个都是库里的真标志,不看派生文本):
+        //   · 已审核 = yj_doc_status.shr 有值(与 {@link #docStatus} 同口径:shr != null ⇒ 已审核);
+        //   · 已转ERP = 单据头表上的 是否已转ERP = N'是'(转ERP 成功回写、弃审清回否)。
+        //
+        // 两个约束(踩坑预防):
+        //   ① yj_doc_status 不在单据表里 ⇒ 必须 LEFT JOIN(别写成子查询:GROUP BY 后 ORDER BY 只能
+        //      引用分组列/聚合,子查询引用不到);JOIN 参数**插在 args 第 0 位**(它在 WHERE 之前)。
+        //      别名用 ds,不能叫 s —— WHERE 里那个 NOT EXISTS 子查询自己声明了 s,重名会互相遮蔽。
+        //   ② 只有**单据头表真的有 是否已转ERP 列**的面板才认这个排序(即参与转ERP链的单据:
+        //      采购入库/销售出库/产成品入库/材料出库/其他出入库/暂收退料/采购订单/退料/调拨/盘点)。
+        //      不合格品处理单、各类检验单没有这一列 ⇒ 不下发这个下拉,后端收到也不认(零行为变化)。
+        boolean pendingFirst = SORT_PENDING.equalsIgnoreCase(sortMode == null ? "" : sortMode.trim())
+                && tableHasColumn(docTable, "是否已转ERP");
+        String docJoin = "";
+        if (pendingFirst) {
+            String statusPanelCode = com.yinjia.mes.panel.PanelAliases.statusSource(def.code());
+            docJoin = " LEFT JOIN yj_doc_status ds ON ds.panel_code = ? "
+                    + "AND ds.doc_no = CAST(t.[" + g + "] AS nvarchar(100)) ";
+            args.add(0, statusPanelCode);
+            // 1 = 未处理(排前),0 = 已处理;MAX 只把组里那一个值取出来(GROUP BY 后必须聚合)
+            orderBy = "MAX(CASE WHEN ISNULL(RTRIM(ds.shr), '') = N'' THEN 1"
+                    + " WHEN ISNULL(t.[是否已转ERP], N'否') = N'是' THEN 0 ELSE 1 END) DESC, " + orderBy;
+            org.slf4j.LoggerFactory.getLogger(QueryService.class)
+                    .debug("[sort] 面板 {} 未处理优先(未审核 或 未转ERP 在前)", def.code());
+        }
+
+        String pageSql = "SELECT t.[" + g + "] AS __no FROM " + docTable + " t " + docJoin + where
                 + " GROUP BY t.[" + g + "]"
                 + " ORDER BY " + orderBy
                 + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";

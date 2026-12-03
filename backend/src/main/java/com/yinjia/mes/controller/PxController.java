@@ -1427,7 +1427,10 @@ public class PxController {
             }
         }
         return ApiResult.ok(service.queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters,
-                Boolean.parseBoolean(String.valueOf(body.getOrDefault("countOnly", "false")))));
+                Boolean.parseBoolean(String.valueOf(body.getOrDefault("countOnly", "false"))),
+                // 列表排序方式(2026-12-03):time(缺省)/pending(未处理优先)。
+                // 只对带 是否已转ERP 列的单据面板生效,其余面板后端直接忽略 ⇒ 老调用零影响。
+                body.get("sortMode") == null ? null : String.valueOf(body.get("sortMode"))));
     }
 
     // 2026-11-20:「实验室仪器使用记录汇总」端点随仪器使用记录表面板内的「使用记录汇总」页签一并撤除

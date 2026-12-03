@@ -72,6 +72,17 @@ public class PxRuntimeService implements PanelRuntimeService {
         return queryService.queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters, countOnly);
     }
 
+    /** 列表排序方式(2026-12-03,time/pending):**必须显式转发** —— 接口里那个 7 参重载是 default
+     *  实现(忽略 sortMode),漏了这一层转发,前端传了 pending 也会静默走老排序(本功能第一版就踩了)。 */
+    @Override
+    public Map<String, Object> queryFormDataList(String panelCode, String keyword,
+                                                 Map<String, Object> condition, int pageNo, int pageSize,
+                                                 List<Map<String, Object>> advFilters, boolean countOnly,
+                                                 String sortMode) {
+        return queryService.queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters,
+                countOnly, sortMode);
+    }
+
     @Override
     public List<Map<String, Object>> getApprovalHistory(String panelCode, String formNo) {
         return facade.getApprovalHistory(panelCode, formNo);

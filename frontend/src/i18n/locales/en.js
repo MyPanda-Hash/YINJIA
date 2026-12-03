@@ -7068,6 +7068,13 @@ export default {
     '差异': 'Difference',
     '没有该面板的查看权限': 'You do not have permission to view this panel',
 
+    // ---- 左栏列表排序方式(2026-12-03)----
+    // 用户口径:「可以选择未处理的先排序再按时间排序还是正常按时间顺序排序。每个列表都加上这个。」
+    // 未处理 = 不是已审核 或 未转ERP;只在参与转ERP链的单据左栏出现(见 DocSelectRail / PanelxList)。
+    '列表排序方式': 'List sort order',
+    '时间倒序': 'Newest first',
+    '未处理优先': 'Unprocessed first',
+
   },
 
 }

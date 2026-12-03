@@ -33,6 +33,19 @@ public interface PanelRuntimeService {
         return queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters);
     }
 
+    /**
+     * 同上,外加列表排序方式 {@code sortMode}(2026-12-03):{@code null}/"time" = 老口径,
+     * "pending" = **未处理优先**(未处理 = 不是已审核 或 未转ERP,组内仍按单据日期倒序)。
+     * 默认实现忽略该参数、照常取数 —— 只有真正实现取数分层的运行时(见 {@code QueryService})
+     * 才覆写它,契约保持向后兼容。
+     */
+    default Map<String, Object> queryFormDataList(String panelCode, String keyword,
+                                                  Map<String, Object> condition, int pageNo, int pageSize,
+                                                  List<Map<String, Object>> advFilters, boolean countOnly,
+                                                  String sortMode) {
+        return queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters, countOnly);
+    }
+
     List<Map<String, Object>> getApprovalHistory(String panelCode, String formNo);
 
     Map<String, Object> callButton(String panelCode, String buttonName,
