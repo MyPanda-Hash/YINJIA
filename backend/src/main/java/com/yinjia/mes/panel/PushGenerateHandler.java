@@ -869,7 +869,9 @@ public class PushGenerateHandler implements PanelActionHandler {
                 double giftTotal = 0d;
                 Double price = null;
                 for (Map<String, Object> p : members) {
-                    Object sr = p.get("row");
+                    // ⚠ 取**来源明细行**(item)而不是候选行(row):候选行是 baseRow() 挑出来的展示字段,
+                    //   不含「赠品数量/单价」(实测 giftTotal 恒 0、单价 0 就丢) —— 合并的账必须按原始行算。
+                    Object sr = p.get("item");
                     if (!(sr instanceof Map<?, ?> mr)) continue;
                     @SuppressWarnings("unchecked") Map<String, Object> m2 = (Map<String, Object>) mr;
                     giftTotal += numOf(m2.get("赠品数量"));
@@ -905,7 +907,9 @@ public class PushGenerateHandler implements PanelActionHandler {
             double gift = giftQtyOf(giftQtyByLine, members);
             boolean inSplit = "QC_INSP".equals(sourcePanel) && "PURCHASE_IN".equals(targetPanel);
             if (inSplit) {
-                double total = numOf(item.get("数量"));
+                // 检验单的「到货合计」落在「送检数量」上(数量列在检验单上没有),赠品数量单列 —— 两个都要能取到
+                double total = numOf(item.get("送检数量"));
+                if (total <= 0) total = numOf(item.get("数量"));
                 double srcGift = numOf(item.get("赠品数量"));
                 double[] parts = GiftSplit.pickQty(total, srcGift, qty);
                 row.put(tgtQtyLabel, parts[0]);
