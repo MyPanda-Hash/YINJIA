@@ -63,14 +63,18 @@ public class WorkOrderCreateService {
     private final ProcessTaskService processTask;
     private final QuickScheduleService quickSchedule;
     private final WorkOrderBomService bomService;
+    /** 建工单即出过程检验单(首件 + 出货检验(功能),2026-12-03) */
+    private final WorkOrderInspDraftService inspDrafts;
 
     public WorkOrderCreateService(JdbcTemplate jdbc, FormNoService formNo, ProcessTaskService processTask,
-                                  QuickScheduleService quickSchedule, WorkOrderBomService bomService) {
+                                  QuickScheduleService quickSchedule, WorkOrderBomService bomService,
+                                  WorkOrderInspDraftService inspDrafts) {
         this.jdbc = jdbc;
         this.formNo = formNo;
         this.processTask = processTask;
         this.quickSchedule = quickSchedule;
         this.bomService = bomService;
+        this.inspDrafts = inspDrafts;
     }
 
     // ────────────────────────── ① 弹窗选项 ──────────────────────────
@@ -240,6 +244,11 @@ public class WorkOrderCreateService {
             log.warn("[新增生产工单] {} 建工序台账失败(不阻断建单): {}", plNo, e.getMessage());
         }
 
+        // ── 建工单即出过程检验单(2026-12-03 用户口径) ──
+        //   判据在 ProcessInspPlanGate:有《烧结工艺清单》⇒ 首件;出货检验计划有 1PCS ⇒ 功能;
+        //   都没有就不出单(不阻断建单)。与建单同事务:写失败一起回滚,不让"工单有了、单没出"。
+        List<String> inspNos = inspDrafts.prepare(rowId);
+
         log.info("[新增生产工单] {} {} 产品={} 订单数量={} 生产数量={} 路线={} 子件{}行 by {}",
                 plNo, kind, productCode, orderQty, planQty, route, linesWritten, user);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -248,6 +257,7 @@ public class WorkOrderCreateService {
         out.put("工单行号", 1);
         out.put("工单类型", kind);
         out.put("物料项数", linesWritten);
+        out.put("检验单", inspNos);
         return out;
     }
 

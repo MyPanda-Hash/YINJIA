@@ -7047,8 +7047,8 @@ export default {
       'Used by "Outgoing Inspection (Functional)" only; changes affect this panel only (values already saved stay unchanged).',
     '方案按「适用单据」分套：首件检验单 / 出货检验（功能） / 出货检验（表观）各看自己适用的方案；勾「显示全部单据的方案」可维护所有方案（未填适用单据的旧方案也只在全部里显示）。':
       'Plans are grouped by "Applicable Document": the first-article, outgoing functional and outgoing appearance sheets each see only the plans that apply to them. Tick "Show plans for all documents" to maintain every plan (legacy plans without an applicable document also appear only there).',
-    '成型出首件检验单与出货检验（功能），组装出出货检验（表观）；切炭/混料/装箱不出检验单':
-      'Moulding produces the first-article and outgoing functional inspection sheets; assembly produces the outgoing appearance inspection sheet; cutting, mixing and packing produce none',
+    '首件检验单与出货检验（功能）在建工单时生成，组装出出货检验（表观）；切炭/混料/装箱不出检验单':
+      'The first-article and outgoing functional inspection sheets are created together with the work order; assembly produces the outgoing appearance inspection sheet; cutting, mixing and packing produce none',
     '出货检验（功能）(成型产出)': 'Outgoing functional inspection (moulding output)',
     // ---- 测试申请汇总表(2026-11-24:按申请人汇总内部委托/销售端两张测试申请表 + 点单号跳转)----
     // 数据源 = 测试申请单 RD_DOM_TEST 的两个页签;列序见 TestApplySummary.vue 的 SUMMARY_COLUMNS。

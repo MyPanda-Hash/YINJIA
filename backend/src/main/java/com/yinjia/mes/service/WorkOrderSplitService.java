@@ -47,13 +47,16 @@ public class WorkOrderSplitService {
     private final ProcessTaskService processTask;
     /** 日排产(切单时把切出量对应的日计划移给子单;2026-10-30) */
     private final WorkOrderDayPlanService dayPlanService;
+    /** 建工单即出过程检验单(子单也出;撤回切单时作废,2026-12-03) */
+    private final WorkOrderInspDraftService inspDrafts;
 
     public WorkOrderSplitService(JdbcTemplate jdbc, FormNoService formNo, ProcessTaskService processTask,
-                                 WorkOrderDayPlanService dayPlanService) {
+                                 WorkOrderDayPlanService dayPlanService, WorkOrderInspDraftService inspDrafts) {
         this.jdbc = jdbc;
         this.formNo = formNo;
         this.processTask = processTask;
         this.dayPlanService = dayPlanService;
+        this.inspDrafts = inspDrafts;
     }
 
     // ────────────────────────── 预览(前端弹窗:可切上限) ──────────────────────────
@@ -192,6 +195,10 @@ public class WorkOrderSplitService {
         Long childId = jdbc.queryForObject(
                 "SELECT TOP 1 id FROM dbo.plang WHERE pl_no=? AND [源工单行id]=? ORDER BY id DESC", Long.class,
                 childNo, parentId);
+
+        // ── 建工单即出过程检验单(2026-12-03 用户口径):子单也是新工单,同样出首件 + 出货检验(功能) ──
+        //   判据在 ProcessInspPlanGate(产品编码),与父单互不占号:幂等键是「工单号+工单行号」。
+        if (childId != null) inspDrafts.prepare(childId);
 
         // ②.5 子单台账 = **复制父行的预排台账**(2026-10-30):工序/工序序/计划生产线/计划日期照抄,
         //   计划数量 = 切出量 × 该道换算率。⚠ 不能用 ensureLedgerForWorkOrder —— 它新建的台账计划线为空,
@@ -400,6 +407,13 @@ public class WorkOrderSplitService {
                 "SELECT COUNT(*) FROM dbo.plang WHERE [源工单号]=? AND ISNULL(asp_cancel,'N')<>'Y'", Integer.class, childNo);
         if (grand != null && grand > 0)
             throw new IllegalStateException("子工单 " + childNo + " 之下还有 " + grand + " 张子工单,不能撤回;请先撤回下级");
+        // 检验单守卫(2026-12-03):子单建单时预建了首件/出货检验(功能)。已审核/审批中的不能跟着撤回
+        // (会留下孤儿已审单)⇒ 拒绝;草稿随本撤回一并作废(见下面 cancelDrafts)。
+        int childXcSafe = childXc == null ? 0 : childXc;
+        List<String> inspBlocked = inspDrafts.blockAudited(childNo, childXcSafe);
+        if (!inspBlocked.isEmpty())
+            throw new IllegalStateException("子工单 " + childNo + "#" + childXcSafe + " 已有检验单 "
+                    + String.join("、", inspBlocked) + ",不能撤回;请先作废/弃审该检验单");
 
         // 父行:以 源工单行id 精确还原(同一 pl_no 可有多行)
         Long parentId = c.get("源工单行id") == null ? null : ((Number) c.get("源工单行id")).longValue();
@@ -419,6 +433,8 @@ public class WorkOrderSplitService {
         // ⚠ 2026-10-30:撤回同样**不写 asp_time2**(理由同 split:asp_time2 是排产留痕,不是修改留痕)
         jdbc.update("DELETE FROM dbo.plang_pc WHERE plang_id=?", childId);
         jdbc.update("UPDATE dbo.plang SET asp_cancel='Y', asp_user2=? WHERE id=?", user, childId);
+        // 子单建单时预建的检验单草稿随撤回作废(已审核/审批中的上面已挡下,不会走到这里)
+        inspDrafts.cancelDrafts(childNo, childXcSafe, user);
         double newParentSl = round(num(parent.get("pl_sl")) + childSl);
         // 撤回时**需求数量一并还原**(与切单核减对称,2026-10-05):新需求=旧需求+子单需求;余量仍=需求−排产
         double childXq = round(num(c.get("xq_sl")));

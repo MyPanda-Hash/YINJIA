@@ -3885,10 +3885,10 @@ public class ButtonService {
                 }
             }
         }
-        // 工序检验单(2026-11-12 三张单时机各不同,判定统一在 QcInspAutoService,手机端吸收走同一份):
-        //   首件 QC_FIRST_INSP  = 成型**当天首笔报工**即出(一天一张,不等达标)
-        //   制程 QC_PROC_INSP   = 成型累计已审报工 ≥ 该道计划量(不变)
-        //   表观 QC_ASM_INSP    = 进入组装/装箱环节即出(判据 AsmInspEntry)
+        // 工序检验单(判定统一在 QcInspAutoService,手机端吸收走同一份):
+        //   🔴 2026-12-03 起:首件 QC_FIRST_INSP + 出货检验(功能)QC_PROC_INSP **建工单时就已预建草稿**
+        //     (WorkOrderInspDraftService),这里只作存量兜底 —— 已有存活单则幂等跳过,不再按天追加;
+        //   表观 QC_ASM_INSP = 进入组装/装箱环节即出(判据 AsmInspEntry,未变)。
         woInspGenerate(def.code(), no, user);
         // 最后一道工序报工审核 → 按日期批次自动生成产成品入库单草稿(2026-11-12 phase2b)
         finishInDraftFromReport(def.code(), no, user);
@@ -6350,13 +6350,14 @@ public class ButtonService {
      * ⇒ 手机端/外部直写走 {@link ExternalReportAbsorbService} 调
      * {@link #generateInspFromReportRow(long, String)},与报工审核共用同一份判定。</p>
      *
-     * <p>🔴 2026-11-12 口径(用户逐条拍板,三张单的时机各不相同):
+     * <p>🔴 2026-12-03 口径(建工单即出单之后):首件 {@code QC_FIRST_INSP} 与出货检验(功能)
+     * {@code QC_PROC_INSP} 已在**生产工单创建时**预建草稿(见 {@code WorkOrderInspDraftService}),
+     * 本方法只剩**存量兜底**(改造前建的工单 / 预建失败):
      * <ul>
-     *   <li>**首件** {@code QC_FIRST_INSP}:成型**当天首笔报工**即出,**一天一张**
-     *       (用户原话「按每天一个生产批次吧,就是每天的第一个工序报工一次后就产生」)—— 不再等达计划量;</li>
-     *   <li>**制程** {@code QC_PROC_INSP}:仍按「成型累计已报工 ≥ 该道计划量」(用户原话「制程的先不处理」);</li>
-     *   <li>**出货检验表观** {@code QC_ASM_INSP}:脱离数量判据,改由「进入组装/装箱环节即出单」
-     *       (判据 {@code AsmInspEntry})。三条互不绑定,同一条报工审核钩子里各判各的。</li>
+     *   <li>**首件** {@code QC_FIRST_INSP}:成型报工发现本工单行还没有存活单才补一张
+     *       —— 幂等键 = 工单号+工单行号,**不再按天追加**(后续要更多由品质手动新增);</li>
+     *   <li>**制程/功能** {@code QC_PROC_INSP}:仍按「成型累计已报工 ≥ 该道计划量」,但这张单通常建单时已有;</li>
+     *   <li>**出货检验表观** {@code QC_ASM_INSP}:仍由「进入组装/装箱环节即出单」(判据 {@code AsmInspEntry})。</li>
      * </ul>
      */
     private void woInspGenerate(String panelCode, String repNo, String user) {
