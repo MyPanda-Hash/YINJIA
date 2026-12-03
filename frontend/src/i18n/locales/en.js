@@ -117,6 +117,9 @@ export default {
     '不合格品处理单': 'Nonconforming Disposal',
     '不合格品处理单号': 'Nonconforming Disposal No.',
     '跳转到该不合格品处理单': 'Jump to the nonconforming disposal',
+    // 2026-12-03(纸面收紧:不合格品比例自动算 / 检验数据记录链接挪到不良说明 / 申请人可手填)
+    '自动计算': 'Auto-calculated',
+    '按不合格品数量 ÷ 总数量自动计算': 'Calculated automatically as nonconforming qty ÷ total qty',
     '特采→采购入库': 'Concession → purchase receipt',
 '还没有特采单': 'No concession yet',
 

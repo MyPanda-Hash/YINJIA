@@ -4447,7 +4447,11 @@ public class ButtonService {
         if (!prep.isBlank()) {
             boolean editable = !preparerEditableColOf(def.code()).isBlank();
             if (!editable || signCellOf(def, no, prep).isBlank()) {
-                writeBackSignCell(def, no, prep, null, operator);
+                // 2026-12-03 用户口径(不合格品处理单(来料) 图六):「编制提交审核带入申请人」——
+                // 纸面「申请人」是手填格(qc_tc_in.申请人,editable=1),它代表**真正的申请人**;
+                // 提交审批时把这一格的值带进底部「编制」,为空才退回"谁提交谁编制"的老口径。
+                // 只对 QC_TC_IN 生效:其余质量单据没有「申请人」这一格,口径一字不动。
+                writeBackSignName(def, no, prep, null, preparerSignNameOf(def, no, operator));
             }
         }
         // 紧急放行申请单:右上「责任部门」= 责任人所属部门 ⇒ 与上面「责任人=提交人」同一步刷新,
@@ -5626,17 +5630,51 @@ public class ButtonService {
      * 表名取面板头表;列缺失/面板不对时静默跳过,不阻断审批。
      */
     private void writeBackSignCell(PanelRegistry.PanelDef def, String no, String whoCol, String timeCol, String account) {
+        writeBackSignName(def, no, whoCol, timeCol, signNameOf(account));
+    }
+
+    /**
+     * 同上,但**值是已经算好的姓名**(不再走 账号→姓名 转换)。
+     *
+     * <p>2026-12-03:「编制 = 申请人」那一格的值是**手填的姓名**,不是登录账号 ——
+     * 再走一遍 realNameOf 会把它当账号去查,查不到就变成空值。</p>
+     */
+    private void writeBackSignName(PanelRegistry.PanelDef def, String no, String whoCol, String timeCol, String name) {
         // 2026-11-09:首件/制程检验单改为单级审批后已移出 QC_DOC_PREPARER,但纸面「审核人/审核时间」仍要写 → 一并放行
         if (def == null || (!QC_DOC_PREPARER.containsKey(def.code()) && !SINGLE_LEVEL_INSP_PANELS.contains(def.code()))) return;
         try {
             String sets = "[" + whoCol + "] = ?" + (timeCol == null ? "" : ", [" + timeCol + "] = ?");
             Object[] args = timeCol == null
-                    ? new Object[]{signNameOf(account), currentUserName(), no}
-                    : new Object[]{signNameOf(account), LocalDateTime.now().format(TS_FMT), currentUserName(), no};
+                    ? new Object[]{name, currentUserName(), no}
+                    : new Object[]{name, LocalDateTime.now().format(TS_FMT), currentUserName(), no};
             jdbc.update("UPDATE " + def.headTable() + " SET " + sets + ", asp_user2 = ?, asp_time2 = SYSDATETIME()"
                     + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", args);
         } catch (Exception e) {
             log.warn("[两级审批] 写回 {} 签名格 {} 失败 no={}: {}", def.code(), whoCol, no, e.getMessage());
+        }
+    }
+
+    /**
+     * 「编制」格该落哪个姓名(2026-12-03 用户口径:不合格品处理单(来料)「编制提交审核带入申请人」)。
+     *
+     * <p>纸面「申请人」是**手填格**(`qc_tc_in.申请人`,yj_field editable=1),谁申请就写谁;
+     * 提交审批时把它的值带进底部「编制」。规则:</p>
+     * <ol>
+     *   <li>面板有「申请人」列且**有值** ⇒ 落那个值(手填姓名,原样写,不当账号解析);</li>
+     *   <li>否则退回老口径 = 提交审批的人(账号 → 姓名)。</li>
+     * </ol>
+     * 列名走 {@link #tableCols} 白名单判断,列缺失不会拼出无效 SQL(AGENTS §5①)。
+     */
+    private String preparerSignNameOf(PanelRegistry.PanelDef def, String no, String operator) {
+        String fallback = signNameOf(operator);
+        if (def == null || no == null || no.isBlank()) return fallback;
+        try {
+            if (!tableCols(def.headTable()).contains("申请人")) return fallback;
+            String applicant = signCellOf(def, no, "申请人");
+            return applicant.isBlank() ? fallback : applicant;
+        } catch (Exception e) {
+            log.warn("[编制格] 取申请人失败 panel={} no={}: {}", def.code(), no, e.getMessage());
+            return fallback;
         }
     }
 
