@@ -76,6 +76,8 @@ public class PanelPermissionService {
             // 2026-11-05:「转领料单」前端按钮与权限矩阵列已下架,**picking 词本身保留** ——
             //   /px/workOrderList/toPicking 后端实现不删,该端点仍按 picking 鉴权(见下方 BUTTON_PERMS_OVERRIDE);
             //   只是新矩阵授不出该词(PagePanelRegistry.WORK_ORDER_LIST_ACTIONS 已去掉)。
+            // 2026-12-03:「获取混料配方」按钮下架(用户口径),recipe 词本身保留 —— 仅供
+            //   /px/workOrderList/recipe + /mixing 端点鉴权(见下方 BUTTON_PERMS_OVERRIDE)。
             Map.entry("split", "切单"), Map.entry("picking", "转领料单"), Map.entry("recipe", "获取混料配方"),
             // 供应商权限配置(2026-10-25):组织架构里给角色勾上这个词即可维护供应商账号
             Map.entry("supplier", "配置供应商账号"));
@@ -196,6 +198,9 @@ public class PanelPermissionService {
         //   前端按钮已删、矩阵已不出现「转领料单」列 ⇒ 新勾选授不出该词,历史库里残留的 picking 词
         //   已由 migrate-drop-wol-picking-perm-20261105.sql 清掉(此后该端点只有管理员恒过)。
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|转领料单", new String[]{"picking"});
+        // 2026-12-03:「获取混料配方」前端按钮/弹窗已下架(用户口径「删除生产工单中的这个按钮」),
+        //   矩阵列已由 PagePanelRegistry.WORK_ORDER_LIST_ACTIONS 去掉;本映射**保留**(端点闸门 =
+        //   二道闸;后端 /px/workOrderList/recipe + /mixing、WorkOrderRecipeService 不删)。
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|获取混料配方", new String[]{"recipe"});
         // 「排产」两个入口(快速排产页 / 生产工单页弹出的内嵌快速排产)同挂 assign 词:
         // 页面面板各出一个「排产」格子,端点按 requireButtonAny 取任一命中 —— 即"排产权"可由任一处授予。

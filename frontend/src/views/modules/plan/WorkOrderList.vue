@@ -8,6 +8,13 @@
      **后端实现原样保留**:/px/workOrderList/toPicking + WorkOrderPickingService(含回写)不动,
      端点闸门仍认 picking 词(见 PanelPermissionService.BUTTON_PERMS_OVERRIDE 的说明);
      领料单改由「生产领料单」面板手工建单,审核出库后照旧回写工单「领料单号」(ManuWritebackService)。
+     「获取混料配方」按钮已下架(2026-12-03 用户口径:「删除生产工单中的这个按钮」)——
+     前端入口、专属弹窗与 preview/save 调用已删;组织架构「角色与面板权限」矩阵列已由
+     PagePanelRegistry.WORK_ORDER_LIST_ACTIONS 去掉;库里 yj_role_panel 的 recipe 授权词由
+     migrate-drop-wol-recipe-perm-20261203.sql 清理。
+     **后端实现原样保留**:/px/workOrderList/recipe + /mixing、WorkOrderRecipeService、
+     wo_mixing_head/detail 快照与 plang 配方指针不动,端点闸门仍认 recipe 词
+     (见 PanelPermissionService.BUTTON_PERMS_OVERRIDE 的说明)。
      取数窗口:默认预填最近 15 天(2026-10-05 用户口径,防单据累积后卡),清空日期范围=查全量。
       2026-11-09 用户口径:①日期范围控件换成与「订单结转」同一个实现(`@core/ui/DateRangeQuery`:单框
       daterange + 快捷档,宽度收紧到 240px);②大日期范围改为**滚动加载**:首屏 50 行(按当前显示顺序
@@ -74,7 +81,6 @@
           <el-dropdown-item command="组装生产任务单">{{ tt('组装生产任务单') }}</el-dropdown-item>
         </template>
       </el-dropdown>
-      <el-button v-if="canDo('recipe')" size="small" type="warning" plain @click="openMixingRecipe" :disabled="!checked.length && !currentRow">{{ tt('获取混料配方') }}</el-button>
       <!-- 物料清单(2026-11-13):看这一行按哪份 BOM 领料 —— 临时工单 = 本工单用料(wo_bom),
            常规工单 = 产品的标准组装物料清单(bs_asm_bom)。只读弹窗(权限=可见),也是"BOM 查不查得到"
            这个问题的现场取证入口。 -->
@@ -315,32 +321,6 @@
     <ScheduleQuickEditDialog v-model="quickVisible" :row="quickRow" :date="quickDate"
                              :line="quickRow.生产线 || ''" @saved="afterQuickSaved" />
 
-    <!-- 获取当前工单行的研发配方并保存投料快照 -->
-    <el-dialog v-model="mixingVisible" :title="tt('获取混料配方')" width="760px" append-to-body :close-on-click-modal="false">
-      <div v-if="mixingData" class="wol-split">
-        <div class="wol-split-row"><span>{{ tt('工单号') }} / {{ tt('工单行号') }}</span><b>{{ mixingData['工单号'] }} #{{ mixingData['工单行号'] }}</b></div>
-        <div class="wol-split-row"><span>{{ tt('产品名称') }}</span><span>{{ mixingData['产品名称'] }} ({{ mixingData['产品编号'] }})</span></div>
-        <div class="wol-split-row"><span>{{ tt('配方单号') }}</span><span>{{ mixingData['配方单号'] }} / {{ mixingData['配方版本'] || '-' }} ({{ tt(mixingData['配方状态']) }})</span></div>
-        <div class="wol-split-row"><span>{{ tt('混料数量') }} ({{ tt('支') }})</span>
-          <el-input-number v-model="mixingQty" :min="0.0001" :precision="4" :controls="false" size="small" style="width:180px" @change="previewMixing" />
-        </div>
-        <el-table :data="mixingData['配方行'] || []" size="small" border max-height="360">
-          <el-table-column prop="序号" :label="tt('序号')" width="60" />
-          <el-table-column prop="物料种类" :label="tt('物料种类')" width="105" />
-          <el-table-column prop="物料编号" :label="tt('物料编号')" width="125" />
-          <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="140" />
-          <el-table-column :label="tt('配料比')" width="100" align="right"><template #default="{ row }">{{ row['配料比'] == null ? '-' : (Number(row['配料比']) * 100).toFixed(3) + '%' }}</template></el-table-column>
-          <el-table-column prop="单支物料含量" :label="tt('单支物料含量')" width="120" align="right" />
-          <el-table-column prop="计划用量" :label="tt('计划用量')" width="120" align="right" />
-        </el-table>
-        <div v-if="mixingData['已有快照']" class="wol-split-tip">{{ tt('该工单行已有混料配方快照；确认后将以当前研发配方重新获取。') }}</div>
-      </div>
-      <template #footer>
-        <el-button @click="mixingVisible = false">{{ tt('取消') }}</el-button>
-        <el-button type="primary" :loading="mixingLoading" @click="saveMixingRecipe">{{ tt('确认获取') }}</el-button>
-      </template>
-    </el-dialog>
-
     <!-- 切单弹窗:可切上限 = 排产数量 − max(已入库, 各工序已完工报工最大值);子单取新工单号 -->
     <el-dialog v-model="splitVisible" :title="tt('切单')" width="440px" append-to-body>
       <div v-if="splitInfo" class="wol-split">
@@ -575,11 +555,6 @@ const splitLoading = ref(false)
 const splitInfo = ref(null)
 const splitQty = ref(0)
 const splitInherit = ref(true)
-const mixingVisible = ref(false)
-const mixingLoading = ref(false)
-const mixingData = ref(null)
-const mixingTarget = ref(null)
-const mixingQty = ref(0)
 /** 草稿箱(2026-11-13 方案 A:保存草稿 + 整页编制):弹窗开关 + 草稿态数量角标 */
 const draftBoxVisible = ref(false)
 const draftCount = ref(0)
@@ -1357,16 +1332,6 @@ function splitTarget() {
   return list[0]
 }
 
-function openMixingRecipe() {
-  const alive = (checked.value || []).filter((x) => rows.value.some((r) => String(r.行id) === String(x.行id)))
-  const cur = currentRow.value && rows.value.some((r) => String(r.行id) === String(currentRow.value.行id)) ? currentRow.value : null
-  const list = alive.length ? alive : (cur ? [cur] : [])
-  if (list.length !== 1) { ElMessage.warning(list.length ? tt('请只勾选一张工单') : tt('请先勾选一张工单')); return }
-  mixingTarget.value = list[0]
-  mixingQty.value = Number(list[0].排产数量 || list[0].需求数量 || 0)
-  previewMixing()
-}
-
 /** 新增生产工单(2026-11-13 方案 A):跳整页编制(页面内可「保存草稿」),不再开弹窗 */
 function goCreate() {
   router.push({ path: '/prod/plan/workOrderCreate' })
@@ -1455,33 +1420,6 @@ async function openBom() {
   } finally {
     bomLoading.value = false
   }
-}
-
-async function previewMixing() {
-  if (!mixingTarget.value) return
-  try {
-    const r = mixingTarget.value
-    const res = await request.post('/px/workOrderList/recipe', {
-      工单号: r.工单号, 行id: r.行id, 混料数量: Number(mixingQty.value || 0),
-    })
-    mixingData.value = res.data || null
-    mixingVisible.value = true
-  } catch (e) { err(e, '配方读取失败') }
-}
-
-async function saveMixingRecipe() {
-  if (!mixingTarget.value || !(Number(mixingQty.value) > 0)) { ElMessage.warning(tt('混料数量必须大于0')); return }
-  mixingLoading.value = true
-  try {
-    const r = mixingTarget.value
-    const res = await request.post('/px/workOrderList/mixing', {
-      工单号: r.工单号, 行id: r.行id, 混料数量: Number(mixingQty.value),
-    })
-    mixingData.value = res.data || mixingData.value
-    ElMessage.success(`${tt('混料配方获取成功')}：${mixingData.value?.['配方单号'] || ''}`)
-    mixingVisible.value = false
-    await load()
-  } catch (e) { err(e, '混料配方获取失败') } finally { mixingLoading.value = false }
 }
 
 async function openSplit() {

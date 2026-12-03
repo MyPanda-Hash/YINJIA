@@ -5349,3 +5349,11 @@ migrate-rd-change-stock-disposal-20261202.sql
 #     桌面端填完工单号+行号即时带入走 GET /api/px/workReport/lineInfo。
 #   幂等;两账套都执行。
 migrate-wo-report-product-cols-20261203.sql
+
+# ── 2026-12-03 生产工单「获取混料配方」按钮下架:清理 yj_role_panel 的 recipe 授权词 ──
+#   用户口径:「删除生产工单中的这个按钮。」
+#   前端按钮/专属弹窗已删;组织架构矩阵列由 PagePanelRegistry.WORK_ORDER_LIST_ACTIONS 去掉;
+#   后端 /px/workOrderList/recipe + /mixing + WorkOrderRecipeService(wo_mixing_head/detail 快照)保留,
+#   端点闸门仍认 recipe 词。本脚本只清库里已授出的 recipe 词。
+#   幂等;两账套都执行。
+migrate-drop-wol-recipe-perm-20261203.sql

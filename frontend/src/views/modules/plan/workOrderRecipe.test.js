@@ -7,17 +7,20 @@ import { dirname, resolve } from 'node:path'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..')
 const read = (path) => readFileSync(resolve(root, path), 'utf8')
 
-test('production work-order recipe flow is line-scoped and permission-gated', () => {
+test('production work-order recipe button is retired but its endpoints stay', () => {
   const page = read('frontend/src/views/modules/plan/WorkOrderList.vue')
   const controller = read('backend/src/main/java/com/yinjia/mes/controller/WorkOrderListController.java')
   const registry = read('backend/src/main/java/com/yinjia/mes/service/PagePanelRegistry.java')
   const permissions = read('backend/src/main/java/com/yinjia/mes/service/PanelPermissionService.java')
-  assert.match(page, /canDo\('recipe'\)/)
-  assert.match(page, /工单号: r\.工单号, 行id: r\.行id, 混料数量:/)
+  // 2026-12-03 用户口径「删除生产工单中的这个按钮」:前端入口/弹窗已删,矩阵不再下发 recipe
+  assert.doesNotMatch(page, /canDo\('recipe'\)/)
+  assert.doesNotMatch(page, /openMixingRecipe/)
+  assert.doesNotMatch(page, /mixingVisible/)
+  assert.doesNotMatch(registry, /\{"recipe",\s*"获取混料配方"\}/)
+  // 后端实现与端点闸门原样保留(实现不删,只是入口撤掉)
   assert.match(controller, /@PostMapping\("\/workOrderList\/recipe"\)/)
   assert.match(controller, /@PostMapping\("\/workOrderList\/mixing"\)/)
   assert.match(controller, /requireButton\(PagePanelRegistry\.WORK_ORDER_LIST, "获取混料配方"\)/)
-  assert.match(registry, /\{"recipe",\s*"获取混料配方"\}/)
   assert.match(permissions, /WORK_ORDER_LIST \+ "\|获取混料配方", new String\[\]\{"recipe"\}/)
 })
 
