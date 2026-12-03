@@ -322,8 +322,46 @@ function mergeBack(L) {
 
 const close = () => emit('update:modelValue', false)
 
+/** 这一行是不是**赠品**(2026-12-04:判定与生单/转ERP 同源 —— 是否赠品=是 或 赠品数量>0) */
+function isGiftLine(L) {
+  const r = L?.row || {}
+  return String(r['是否赠品'] || '').trim() === '是' || numOr0(r['赠品数量']) > 0
+}
+
+/**
+ * 赠品行默认落「**最后一次分出来的仓库和仓位**」(2026-12-04 用户口径:
+ *   「在启用多仓库入库的时候,就默认同步在最后一次分出来的仓库和仓位。也可以自由修改。」)。
+ *
+ * <p>为什么要默认:赠品是随货到的几件,拆行是为了「同一批货分几个仓存」——
+ *   它跟着最后一次分配走最省事;而且它自己没填仓库时,服务端要么不知道该入哪个仓、
+ *   要么留在原行仓库(与刚分好的库位对不上)。
+ *   取"最后一次"= 按表格顺序扫到最后一条**已选仓库**的子行(含别的行分出来的子行)。
+ *   用户随时可以在赠品那一行选别的仓库 —— 这里只是**默认值**,不锁。
+ */
+function lastSplitWhBin(L) {
+  let last = null
+  for (const x of splitLines.value) {
+    if (x === L) continue
+    for (const a of (x.allocs || [])) {
+      if (String(a['仓库'] || '').trim()) last = a
+    }
+  }
+  return last
+}
+
 /** 没分完的余量补一行(仓库 = 原行的仓库),这样服务端"合计 = 实收数量"的老口径仍然成立 */
 function payloadOf(L) {
+  // 赠品行为空时先按"最后一次分出来的仓库/仓位"兜一个默认(单条 ⇒ 服务端 applySingle 只设仓库,不拆行)
+  if (!L.allocs.length && isGiftLine(L)) {
+    const last = lastSplitWhBin(L)
+    if (last) {
+      L.allocs.push({
+        仓库: String(last['仓库'] || '').trim(),
+        仓位编码: String(last['仓位编码'] || '').trim(),
+        数量: Math.round(numOr0(L.row['实收数量']) * 10000) / 10000,
+      })
+    }
+  }
   const allocs = L.allocs.map((a) => ({
     仓库: String(a['仓库'] || '').trim(),
     仓位编码: String(a['仓位编码'] || '').trim(),
