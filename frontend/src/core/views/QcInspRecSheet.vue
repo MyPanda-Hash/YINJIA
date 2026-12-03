@@ -72,6 +72,9 @@
                 :title="tt('按物料编码查看来料检验要求相关内容')"
                 @click="openReqView"
               >⧉ {{ tt('检验要求') }}</span>
+              <!-- 打印文字层(2026-12-03):纸面不印编辑控件 —— 输入框只能印出格子里那半句,
+                   占位符「点击选择/选择日期」也会一起上纸。打印时隐藏控件、由这一层按内容换行印全文。 -->
+              <span v-if="editable && !cell.locked" class="qr-print-only qr-cell-text qr-pre">{{ head[cell.key] || '' }}</span>
             </td>
           </template>
         </tr>
@@ -199,15 +202,18 @@
                 <el-option v-for="o in itemOptions" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
               <span v-else class="qr-cell-text">{{ row[K.ITEM] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text">{{ row[K.ITEM] || '' }}</span>
             </td>
             <td class="c-std" :title="row[K.STD] || ''">
               <!-- 检测标准(2026-11-11 用户口径):源文本里本来就可能有**硬换行**(Excel Alt+Enter →
                    char(10)/char(13)),而这一格原来是单行 el-input —— 换行显示不出来、超宽还被截断,
                    于是同一份数据"草稿态一行、审核后多行",看着像带入不一致。现在:
-                   · 编辑态 = 多行 textarea(自动增高 1~6 行),硬换行按原样断行;
+                   · 编辑态 = 多行 textarea(自动增高 1~20 行),硬换行按原样断行;
                    · 只读态 = 保留换行的 span(.qr-pre = white-space: pre-wrap);
                    · 两态都挂 tooltip:内容超过格高/格宽时,光标停上去看全文;
-                   · maxlength 500 → 1000(物理列是 nvarchar(1000),原来编辑一下就会被截到 500 字)。 -->
+                   · maxlength 500 → 1000(物理列是 nvarchar(1000),原来编辑一下就会被截到 500 字)。
+                   · 2026-12-03:自动增高上限 6 → 20 行(用户报「网页看不到完整内容」;真正超出时
+                     由格内滚动 + 打印文字层兜住,见下方 qr-print-only)。 -->
               <el-tooltip
                 v-if="editable"
                 :content="row[K.STD] || ''"
@@ -219,7 +225,7 @@
                 <el-input
                   v-model="row[K.STD]"
                   type="textarea"
-                  :autosize="{ minRows: 1, maxRows: 6 }"
+                  :autosize="{ minRows: 1, maxRows: 20 }"
                   size="small"
                   class="qr-cell-input qr-std-input"
                   maxlength="1000"
@@ -236,17 +242,25 @@
               >
                 <span class="qr-cell-text qr-pre">{{ row[K.STD] || '' }}</span>
               </el-tooltip>
+              <span v-if="editable" class="qr-print-only qr-cell-text qr-pre">{{ row[K.STD] || '' }}</span>
             </td>
             <td class="c-method" :title="row[K.METHOD] || ''">
+              <!-- 检验方法(2026-12-03 用户报「网页看不到完整内容、不能自动换行」):
+                   原来是单行 el-input —— 值比格子宽时只显示前半句(要靠光标左右移才能看后半句),
+                   打印更只印格子里那一截(现场纸样断在「…筛网分20」/「…第一次」)。现在与「检测标准」同款:
+                   编辑态 = 多行 textarea 自动增高,只读态 = pre-wrap span,打印由下方 qr-print-only 印全文。 -->
               <el-input
                 v-if="editable"
                 v-model="row[K.METHOD]"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 20 }"
                 size="small"
-                class="qr-cell-input"
+                class="qr-cell-input qr-std-input"
                 maxlength="1000"
                 @input="emit('dirty')"
               />
               <span v-else class="qr-cell-text qr-pre">{{ row[K.METHOD] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text qr-pre">{{ row[K.METHOD] || '' }}</span>
             </td>
             <td v-for="k in resultKeys" :key="'r' + k" class="c-res" :title="row[k] || ''">
               <el-input
@@ -258,6 +272,7 @@
                 @input="emit('dirty')"
               />
               <span v-else class="qr-cell-text">{{ row[k] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text">{{ row[k] || '' }}</span>
             </td>
             <td class="c-judge" :title="row[K.JUDGE] || ''">
               <el-select
@@ -272,6 +287,7 @@
                 <el-option v-for="o in judgeOptions" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
               <span v-else class="qr-cell-text">{{ row[K.JUDGE] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text">{{ row[K.JUDGE] || '' }}</span>
             </td>
             <td v-if="editable" class="c-op">
               <span class="qr-addrow" :title="tt('在该行后新增一行')" @click="insertAfter(i)">＋</span>
@@ -380,6 +396,9 @@
                 :title="tt('跳转到该不合格品处理单')"
                 @click.stop="gotoNg"
               >{{ tt('不合格品处理单') }} {{ ngNo }}</a>
+              <!-- 打印文字层(2026-12-03):检验结论/处理意见在下拉里会印成「请选择」或截断,
+                   打印时隐藏控件、由这一层印真值(与表头/表体同款)。 -->
+              <span v-if="editable && !cell.locked" class="qr-print-only qr-cell-text qr-pre">{{ head[cell.key] || '' }}</span>
             </td>
           </template>
         </tr>
@@ -1042,8 +1061,13 @@ watch(
 .qr-pre {
   white-space: pre-wrap;
 }
-/* 检测标准改成多行输入后:去掉 textarea 自带的 resize 手柄(版面里不该出现),
-   行高与只读态一致(1.6),超 6 行在格内滚动 + 悬停 tooltip 看全文 */
+/* 打印文字层(2026-12-03):屏幕上**不渲染**(编辑控件本身就是所见即所得),
+   只有打印时替换编辑控件,按内容自动换行印全文 —— 见 @media print 那组规则。 */
+.qr-print-only {
+  display: none;
+}
+/* 检测标准 / 检验方法 都是多行输入:去掉 textarea 自带的 resize 手柄(版面里不该出现),
+   行高与只读态一致(1.6),超 20 行在格内滚动 + 悬停 tooltip / 打印文字层看全文 */
 .qr-std-input :deep(.el-textarea__inner) {
   resize: none;
   min-height: 20px !important;
@@ -1419,6 +1443,32 @@ watch(
      顺带把这一列从打印里摘掉:五格已经占满版面,再留一列空操作格会挤窄格子) */
   body.approval-printing .c-op {
     display: none !important;
+  }
+  /* 🔴 编辑控件一律不上纸(2026-12-03「打印出来断在半句」):
+     · el-input 只能印出格子里可见的那一截(单行,超宽部分被 input 内部裁掉,不会换行);
+     · el-select / 日期框会把自己的占位符(「请选择」「选择日期」「点击选择」)一起印上纸;
+     · textarea 超过自动增高行数后只印滚动区内的部分。
+     所以打印时隐藏控件,改由每格里的 .qr-print-only 文字层印全文(值与该格 v-model 同源)。 */
+  body.approval-printing .qc-rec-sheet .qr-cell-input,
+  body.approval-printing .qc-rec-sheet .qr-ref-ctl,
+  body.approval-printing .qc-rec-sheet .el-select,
+  body.approval-printing .qc-rec-sheet .el-date-editor,
+  body.approval-printing .qc-rec-sheet .no-print {
+    display: none !important;
+  }
+  body.approval-printing .qc-rec-sheet .qr-print-only {
+    display: inline-block !important;
+    width: 100% !important;
+    overflow: visible !important;
+    white-space: pre-wrap !important;
+    word-break: break-all !important;
+    overflow-wrap: anywhere !important;
+  }
+  /* 长文本把行撑高后可能跨页:宁可整行挪到下一页,也不要把一行字切成上下两半
+     (与首件检验单/委托单同一口径) */
+  body.approval-printing .qc-rec-sheet .qr-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   /* 检测结果可增删列(2026-11-19):屏幕上是「基础列定宽 + 结果格 58px」+ 横向滚动,
      纸面反过来 —— 收回 min-width、改回百分比固定布局,按 CSS 变量把整张表压进一页
