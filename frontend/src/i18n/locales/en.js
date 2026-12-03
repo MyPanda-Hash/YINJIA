@@ -6982,6 +6982,11 @@ export default {
       'Check this workshop (left production line); the total bar at the bottom sums the checked workshops',
     '合计框 = 当前工序口径：本线排产数量 Σ、已报完工量 Σ、未完成数量 = Σ max(本线排产数量 − 已报完工量, 0)':
       'Total bar (current-process basis): scheduled qty Σ, reported qty Σ, unfinished qty = Σ max(scheduled − reported, 0)',
+    // 2026-12-03 历史欠产改净额(与未完成数量同口径,超报抵扣)
+    '历史欠产 = 今天以前全部日计划 − 报工（超报按抵扣，不虚增欠产）':
+      'Historical shortfall = all daily plans before today − reported qty (over-production is credited, not added to the shortfall)',
+    '超报抵扣': 'Over-production credit',
+    '明细（只列未达计划的格子）：': 'Details (only cells below plan):',
     '勾选车间查看所选车间合计；不勾选显示当前车间': 'Check workshops to total them; leave unchecked to show the current workshop',
     '请先勾选要导出的行': 'Select the rows to export first',
     '没有可导出的数据': 'No data to export',

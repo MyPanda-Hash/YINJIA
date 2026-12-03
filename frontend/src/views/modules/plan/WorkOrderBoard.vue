@@ -389,7 +389,7 @@ import { tt } from '@/i18n'
 import WorkOrderTraceDialog from './WorkOrderTraceDialog.vue'
 import ScheduleQuickEditDialog from './ScheduleQuickEditDialog.vue'
 import { qtyText, isOverCapacity, dayColState, isToday, isPast, isOutOfPlanRange,
-  dayCellView, historyShortfalls, shortfallTotals, isDayPlanLocked } from '@/business/dayPlan'
+  dayCellView, historyShortfalls, shortfallTotals, historyNet, isDayPlanLocked } from '@/business/dayPlan'
 // 逐道工序的悬停提示文本(2026-11-14:原「工序流转明细」展开区删除后,数字收到「当前工序」格)
 import { flowChainTip } from '@/business/woFlowChain'
 import { toggleRowOnRowClick } from '@/business/rowSelect'
@@ -726,12 +726,20 @@ const canDayPlan = computed(() => canDoAny(permUser, ['WORK_ORDER_LIST', 'WORK_O
 //   判定全部在 business/dayPlan.js(historyShortfalls 只数 日期 < 今天 的格子,与格内 short 同口径);
 //   这里只做「当前页签明细行」的合计与 tooltip 文案。
 //   ⚠ 后端没返回 row.原计划(老 jar/该日不在原计划区间)⇒ items 为空 ⇒ 汇总条 v-if 自然不渲染。
+//   2026-12-03(用户口径「未完成量和未提交量不应该一样吗」):汇总数改用 historyNet ——
+//   把今天以前**全部**日计划/日报工相减(超报抵扣),与「未完成数量」同口径;逐格明细仍用
+//   historyShortfalls(只列没达计划的格子)。两者差 = 超报抵扣,悬停里写明。
 const shortItems = computed(() => historyShortfalls(schedRows.value, planToday.value))
-const shortInfo = computed(() => shortfallTotals(shortItems.value))
-/** 顶部汇总条悬停明细:每行「工单号#行号 · 日期 · 原计划 X / 报工数 Y · 欠产 Z」,最多 15 行 */
+const shortInfo = computed(() => historyNet(schedRows.value, planToday.value))
+/** 逐格欠产合计(只算没达计划的格子);与净欠产的差 = 某天超报的抵扣量 */
+const shortCellSum = computed(() => shortfallTotals(shortItems.value))
+const historyCredit = computed(() => Math.max(0, shortCellSum.value.qty - shortInfo.value.qty))
+/** 汇总条悬停明细:先说清净欠产口径,再逐格列「工单号#行号 · 日期 · 原计划 X / 报工数 Y · 欠产 Z」,最多 15 行 */
 const shortTitle = computed(() => {
   const MAX = 15
-  const lines = [tt('历史未完成明细')]
+  const lines = [tt('历史欠产 = 今天以前全部日计划 − 报工（超报按抵扣，不虚增欠产）')]
+  if (historyCredit.value > 0) lines.push(`${tt('超报抵扣')} ${qtyText(historyCredit.value)}`)
+  lines.push(tt('明细（只列未达计划的格子）：'))
   for (const x of shortItems.value.slice(0, MAX)) {
     const no = x.row['加工单号'] ?? x.row['工单号'] ?? ''
     const ln = x.row['工单行号']

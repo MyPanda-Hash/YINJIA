@@ -279,3 +279,42 @@ export function shortfallTotals(items) {
   }
   return { count: (items || []).length, plan: round4(plan), actual: round4(actual), qty: round4(qty) }
 }
+
+/**
+ * 历史**净欠产**（2026-12-03 用户口径「这两处的数据为什么不一样？未完成量和未提交量不应该一样吗？」）。
+ *
+ * <p>{@link historyShortfalls} 只列「没达到计划的格子」，汇总（{@link shortfallTotals}）时
+ * 某天**超报**的量既不进 plan 也不进 actual ⇒ 会被整格丢掉，导致「历史欠产」比
+ * 「未完成数量」虚高。现场实例（2 号车间）：计划 11000、报工 300，其中 11-05 计划 237
+ * 报了 300（超 63）⇒ 逐格欠产 10763，而未完成数量 = 11000 − 300 = 10700，差的 63
+ * 正是那天超报的量。</p>
+ *
+ * <p>本函数把**今天以前全部日计划 / 日报工**相加再相减（超报作为抵扣），得到与
+ * 「未完成数量」同口径的净欠产；`count` 仍是「未达计划的格子数」（红格数），
+ * 明细（{@link historyShortfalls}）也只列这些格子 —— 汇总与明细各自回答不同问题：
+ * 汇总 = 净欠多少，明细 = 哪些格没达标。</p>
+ *
+ * @returns {{count:number, plan:number, actual:number, qty:number}}
+ */
+export function historyNet(rows, today) {
+  const t = String(today || '').slice(0, 10)
+  let plan = 0
+  let actual = 0
+  let count = 0
+  if (!t) return { count: 0, plan: 0, actual: 0, qty: 0 }
+  for (const row of rows || []) {
+    const base = row && row['原计划']
+    if (!base || typeof base !== 'object') continue
+    const done = (row && row['日报工']) || {}
+    for (const k of Object.keys(base)) {
+      const day = String(k || '').slice(0, 10)
+      if (!day || day >= t) continue
+      const p = num(base[k])
+      const a = num(done[k])
+      plan += p
+      actual += a
+      if (p > 0 && a < p) count++
+    }
+  }
+  return { count, plan: round4(plan), actual: round4(actual), qty: round4(Math.max(plan - actual, 0)) }
+}

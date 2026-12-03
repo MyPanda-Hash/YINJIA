@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   qtyText, isPast, isToday, dayColState, isOverCapacity, dayCellQty, isOutOfPlanRange,
-  dayCellView, historyShortfalls, shortfallTotals, isDayPlanLocked,
+  dayCellView, historyShortfalls, shortfallTotals, historyNet, isDayPlanLocked,
 } from './dayPlan.js'
 
 // ⚠ 2026-10-31 用户口径「当前不需要手填,能自动算就可以了」:
@@ -164,6 +164,21 @@ test('shortfallTotals:三数并列(原计划 / 报工 / 欠产),让「欠产 = �
     { plan: 833, actual: 100, short: 733 },
   ]
   assert.deepEqual(shortfallTotals(items), { count: 2, plan: 1667, actual: 600, qty: 1067 })
+})
+
+test('historyNet:超报抵扣,与未完成数量同口径(2026-12-03 用户口径)', () => {
+  // 现场实例(2 号车间):计划 11000、报工 300;其中 11-05 计划 237 报了 300(超 63)。
+  // 逐格欠产 10763,而 未完成数量 = 11000 − 300 = 10700 —— 差的 63 就是超报。
+  const rows = [
+    { 行id: 1, 原计划: { '2026-11-05': 237, '2026-11-06': 1763 }, 日报工: { '2026-11-05': 300 } },
+    { 行id: 2, 原计划: { '2026-11-07': 9000 }, 日报工: {} },
+  ]
+  assert.deepEqual(historyNet(rows, '2026-12-03'), { count: 2, plan: 11000, actual: 300, qty: 10700 })
+  // 对照:逐格欠产会把超报的那 63 丢掉(10763)—— 汇总条不再用它
+  assert.equal(shortfallTotals(historyShortfalls(rows, '2026-12-03')).qty, 10763)
+  // 今天/未来不计;没拿到今天不判
+  assert.deepEqual(historyNet(rows, '2026-11-05'), { count: 0, plan: 0, actual: 0, qty: 0 })
+  assert.deepEqual(historyNet(rows, ''), { count: 0, plan: 0, actual: 0, qty: 0 })
 })
 
 test('historyShortfalls:后端未升级(没有 原计划)/空行 ⇒ 空,顶部提示整行不出现', () => {

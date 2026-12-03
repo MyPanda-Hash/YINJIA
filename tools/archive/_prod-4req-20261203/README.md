@@ -24,6 +24,7 @@ ego-browser nodejs -e "await import('file:///D:/workspace/yinjia/tools/archive/_
 ## 截图
 
 - `shot-board-total.png`：工单排产底部「合计」框（红框内：本线排产 2500 / 已报 600 / 未完成 1900 件 + 历史未完成欠产）。
+- `shot-board-total-net.png`：2026-12-03 第二轮修正后 —— 历史欠产改净额，2 号车间两处都显示 10700（悬停可见「超报抵扣 63」）。
 - `shot-wo-filter.png`：生产工单一个「筛选」按钮，内含 工单状态 + 排产状态 两组。
 - `shot-report-product.png`：工序报工明细填完工单号 + 行号后带入产品编码/名称/规格（灰底只读）。
 - `shot-report-list.png`：报工记录「产品名称」列。
