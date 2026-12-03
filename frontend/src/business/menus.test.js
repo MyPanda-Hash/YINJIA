@@ -333,24 +333,31 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   assert.ok(topCodes.indexOf('mobileScan') < topCodes.indexOf('plan'),
     '手机扫码应排在生产计划之前')
 
-  // ② 两个同级分组(2026-11-09:原 4 项包进「生产扫码登记」,与「实验室记录手机登记」同级)
-  assert.deepEqual((scan.children || []).map((c) => c.code), ['prodScanReg', 'labMobile'])
-  assert.deepEqual((scan.children || []).map((c) => c.title), ['生产扫码登记', '实验室记录手机登记'])
+  // ② 同级分组(2026-11-09:原 4 项包进「生产扫码登记」,与「实验室记录手机登记」同级)
+  //   2026-12-05:再插入「自制料制程拍照」—— 与实验室记录同一套骨架,但对象是研发管理·自制料的制程记录
+  assert.deepEqual((scan.children || []).map((c) => c.code), ['prodScanReg', 'labMobile', 'selfmadePhoto'])
+  assert.deepEqual((scan.children || []).map((c) => c.title),
+    ['生产扫码登记', '实验室记录手机登记', '自制料制程拍照'])
 
   // ③ 生产扫码登记 = 原来那 4 项,面板码/标题/地址/顺序一律不变
   //   (2026-11-16:在「生产领料」后插入「其他领料 / 其他退料」两页,原有 4 项的相对顺序不变)
   //   (2026-11-18:再插入「生产退料」—— 退料从生产领料里独立成面板,紧跟生产领料之后)
+  //   (2026-12-05:混料之后插入「半成品打印 / 半成品领料」—— 混料提交直接跳半成品打印)
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
-    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet', 'mobileMixScan', 'mobileReport', 'printStation'])
+    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet',
+      'mobileMixScan', 'mobileSemiPrint', 'mobileSemiPick', 'mobileReport', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
-    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET', 'MIX_SCAN', 'MOBILE_REPORT', 'PRINT_STATION'])
+    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET',
+      'MIX_SCAN', 'SEMI_PRINT', 'SEMI_PICK', 'MOBILE_REPORT', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
-    ['生成工单领料/退料单', '生产领料', '生产退料', '其他领料', '其他退料', '扫码混料', '工序报工', '自动打印'])
+    ['生成工单领料/退料单', '生产领料', '生产退料', '其他领料', '其他退料',
+      '扫码混料', '半成品打印', '半成品领料', '工序报工', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
     '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
     '/panelx/list/MOBILE_MIX_SCAN',
+    '/panelx/list/MOBILE_SEMI_PRINT', '/panelx/list/MOBILE_SEMI_PICK',
     '/panelx/list/MOBILE_REPORT', '/sys/printStation',
   ])
   // 2026-11-16:其他领料 = 其他出库单(扣库存);其他退料 = 生产退料单(业务类型仍写「生产退料」)
@@ -390,6 +397,13 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   assert.ok(!(lab.children || []).some((c) => c.panelCode === 'INSTR_SUMMARY'),
     '手机端「实验室记录手机登记」只做登记,不放汇总页')
 
+  // ⑤ 自制料制程拍照(2026-12-05):一个分组一张叶子,面板码**复用 RD_SELFMADE**
+  //   (能看这张单的人才看得到拍照页 —— 不另造页面码,省一套授权与译名)
+  const smp = scan.children.find((c) => c.code === 'selfmadePhoto')
+  assert.equal(smp.title, '自制料制程拍照')
+  assert.deepEqual((smp.children || []).map((c) => c.panelCode), ['RD_SELFMADE'])
+  assert.deepEqual((smp.children || []).map((c) => c.path), ['/panelx/list/MOBILE_SELFMADE_PHOTO'])
+
   // 旧位置不得再残留(生产计划组里) —— 否则侧栏两个「生产领料」入口
   const plan = menuTree.find((n) => n.code === 'plan')
   assert.ok(!(plan.children || []).some((c) => c.code === 'prodPick' || c.code === 'prodReport'),
@@ -415,16 +429,20 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
  * 2026-10-22:新增只读报表「混料记录」WO_MIXING_LIST,按用户口径插在「物料混合记录」之后
  *   (原 6 项 → 7 项),其余 10 项顺序不动。
  */
-test('生产过程组 = 原生产执行 4 项 + 原生产记录 7 项,顺序不变', () => {
+test('生产过程组 = 原生产执行 4 项 + 原生产记录 8 项,顺序不变', () => {
   const proc = menuTree.find((n) => n.code === 'prodProcess')
   // 2026-10-22:新增「混料记录」WO_MIXING_LIST,钉在「物料混合记录」之后(混料业务挨在一起)
+  // 2026-12-05:新增「半成品领料记录」SEMI_PICK_LIST,紧跟混料记录之后(用户口径:
+  //   「半成品领料……要有一个和混料记录一样的记录表在电脑端」)
   assert.deepEqual((proc.children || []).map((c) => c.panelCode), [
     'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'PROD_ABN',
-    'DAY_REPORT', 'FEED_CONFIRM', 'MIX_RECORD', 'WO_MIXING_LIST', 'GRAN_RECORD', 'WH_RECORD', 'PACK_CONFIRM',
+    'DAY_REPORT', 'FEED_CONFIRM', 'MIX_RECORD', 'WO_MIXING_LIST', 'SEMI_PICK_LIST',
+    'GRAN_RECORD', 'WH_RECORD', 'PACK_CONFIRM',
   ])
   assert.deepEqual((proc.children || []).map((c) => c.title), [
     '工序报工单', '报工记录', '完工明细', '生产异常处理单',
-    '生产日报表', '投料确认单', '物料混合记录', '混料记录', '造粒记录', '无黑处理登记', '封箱确认',
+    '生产日报表', '投料确认单', '物料混合记录', '混料记录', '半成品领料记录',
+    '造粒记录', '无黑处理登记', '封箱确认',
   ])
 })
 

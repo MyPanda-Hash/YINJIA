@@ -1,0 +1,418 @@
+package com.yinjia.mes.service;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * 手机扫码 · **半成品打印**的取数与落库(2026-12-05,新增)。
+ *
+ * <h3>用户口径(原话)</h3>
+ * 「半成品打印:就是在混料提交后,要根据混料单据号保存,就跳转到半成品打印对应单据的界面。
+ *  也可以后面进入到半成品打未印单据进行,进入对应单据,进行称重后打印。」
+ *
+ * <h3>数据口径(为什么这么设计)</h3>
+ * <ul>
+ *   <li><b>单据身份 = 混料单号</b>({@code wo_mixing_list.单据编号} PL…)。
+ *       用户口径是「根据混料单据号保存」⇒ 这里**不另发单号**,一张混料单就是这批半成品的打印单据;</li>
+ *   <li><b>一行 = 一件半成品</b>:称重一次加一行,打一张标签 —— 半成品的件数现场自己数,
+ *       不是按排产数量算出来的,所以不能在混料提交时预生成行;</li>
+ *   <li>落库 = {@code wo_semi_print}(见 {@code tools/migrate-semi-print-pick-selfmade-photo-20261205.sql}),
+ *       **报表型 flat 表**,不挂 yj_panel 单据头/审批链(与 {@code wo_mixing_list} 同一种形态);</li>
+ *   <li>标签二维码 = {@code 存货编码|批次号} —— 与现役半成品条码
+ *       ({@code v_barcode_wip} / {@link com.yinjia.mes.business} 的 {@code 存货编码|批号} 形态)
+ *       **同构**,所以下一道「半成品领料」拿同一个扫码组件就能扫得动,不必发明新码制;</li>
+ *   <li>「未打印单据」= 已保存的混料单里,<b>还没称过任何一件</b>,或者<b>有件没打标签</b>
+ *       ({@code asp_print = 0});「已打印」= 有件且每件都打过纸。判据只认件上的 {@code asp_print},
+ *       不认混料单上的打印次数(那是《成型配料记录》那张纸的次数,不是标签)。</li>
+ * </ul>
+ *
+ * <p>打纸动作**不在服务端**:标签由前端本机打印层出纸(见 {@code business/semiLabel.js}) ——
+ * 「自动打印」站点代理({@code tools/printing/print-agent.ps1})目前只有领料单/混料单两种版式,
+ * 硬加一个没有绘制分支的类型会出现"勾了却不打",所以本版不进 PRINT_TYPES,只做打印次数留痕。
+ */
+@Service
+public class SemiPrintService {
+
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SemiPrintService.class);
+
+    /** 混料记录里「已保存」的标记(与 {@link MixScanService} 同一口径:保存前 N / 保存后 Y) */
+    private static final String MARK_SAVED = "Y";
+    private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    private final JdbcTemplate jdbc;
+
+    public SemiPrintService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    // ═══════════════════════ 列表:未打印 / 已打印 ═══════════════════════
+
+    /**
+     * **未打印的半成品单**:已保存的混料单里,还没称重过任何一件,或者还有件没打标签的。
+     *
+     * <p>为什么要「还没称重」也算进来:混料提交后手机直接跳进这一单的称重页(用户口径),
+     * 那张单在称第一件之前一直是「件数 0」,它就是现场待办的第一条。
+     *
+     * @param keyword 可选:混料单号 / 工单号 / 产品编码 / 产品名称 片段
+     * @param days    只看最近多少天的混料单(默认 30;老数据不该把现场清单淹掉)
+     * @return [{混料单号, 工单号, 工单行号, 产品编码, 产品名称, 批次号, 生产线, 件数,
+     *          未打印件数, 件重合计, 投料合计, 保存时间, 操作人, 已领走件数, 状态}]
+     */
+    public List<Map<String, Object>> openDocs(String keyword, int days) {
+        return docs(keyword, days, true);
+    }
+
+    /**
+     * **已打印的半成品单**:有件、且每一件都打过标签(补打印还在这一组里点进去)。
+     *
+     * @param keyword 可选关键字,口径同 {@link #openDocs}
+     * @param days    只看最近多少天的混料单
+     */
+    public List<Map<String, Object>> doneDocs(String keyword, int days) {
+        return docs(keyword, days, false);
+    }
+
+    /**
+     * 未打印 / 已打印两组共用的取数。
+     *
+     * <p>SQL 结构:`混料单分组` LEFT JOIN `件汇总(OUTER APPLY)`,再按「未打印件数」二分 ——
+     * 一个口径只写一次,不给两组各写一条 SQL(那正是两边算不一样的老路)。
+     *
+     * @param open true = 未打印组(件数 0 或有件没打),false = 已打印组(有件且全打过)
+     */
+    private List<Map<String, Object>> docs(String keyword, int days, boolean open) {
+        String kw = trim(keyword);
+        int win = days > 0 ? Math.min(days, 3650) : 30;
+        StringBuilder where = new StringBuilder(" WHERE ISNULL(m.asp_cancel,'N') <> 'Y'"
+                + " AND m.标记 = ? AND m.单据编号 IS NOT NULL AND LTRIM(RTRIM(m.单据编号)) <> ''"
+                + " AND m.asp_time1 >= DATEADD(day, -" + win + ", GETDATE())");
+        List<Object> args = new ArrayList<>();
+        args.add(MARK_SAVED);
+        if (!kw.isEmpty()) {
+            where.append(" AND (m.单据编号 LIKE ? OR m.工单号 LIKE ? OR p.dm LIKE ? OR p.mc LIKE ?)");
+            String like = "%" + kw + "%";
+            for (int i = 0; i < 4; i++) args.add(like);
+        }
+        String sql = "SELECT TOP 300 g.混料单号, g.工单号, g.工单行号, g.投料合计, g.保存时间, g.操作人,"
+                + " ISNULL(s.件数,0) AS 件数, ISNULL(s.未打印件数,0) AS 未打印件数,"
+                + " ISNULL(s.件重合计,0) AS 件重合计, ISNULL(s.已领件数,0) AS 已领件数"
+                + " FROM (SELECT m.单据编号 AS 混料单号, MIN(m.工单号) AS 工单号, MIN(m.工单行号) AS 工单行号,"
+                + "         SUM(ISNULL(m.实际用量,0)) AS 投料合计,"
+                + "         CONVERT(nvarchar(16), MAX(ISNULL(m.asp_time2, m.asp_time1)), 120) AS 保存时间,"
+                + "         MAX(m.asp_user1) AS 操作人"
+                + "       FROM dbo.wo_mixing_list m"
+                + "       LEFT JOIN dbo.plang p ON p.pl_no = m.工单号 AND p.pl_xc = m.工单行号"
+                + where
+                + "       GROUP BY m.单据编号) g"
+                + " OUTER APPLY (SELECT COUNT(*) AS 件数,"
+                + "     SUM(CASE WHEN ISNULL(s2.asp_print,0) = 0 THEN 1 ELSE 0 END) AS 未打印件数,"
+                + "     SUM(ISNULL(s2.重量,0)) AS 件重合计,"
+                + "     SUM(CASE WHEN ISNULL(s2.领料单号,N'') <> N'' THEN 1 ELSE 0 END) AS 已领件数"
+                + "   FROM dbo.wo_semi_print s2"
+                + "   WHERE s2.混料单号 = g.混料单号 AND ISNULL(s2.asp_cancel,'N') <> 'Y') s"
+                + " WHERE " + (open
+                        ? "(ISNULL(s.件数,0) = 0 OR ISNULL(s.未打印件数,0) > 0)"
+                        : "(ISNULL(s.件数,0) > 0 AND ISNULL(s.未打印件数,0) = 0)")
+                + " ORDER BY g.保存时间 DESC, g.混料单号 DESC";
+        List<Map<String, Object>> rows = jdbc.queryForList(sql, args.toArray());
+        Map<String, Map<String, Object>> woIndex = woIndexOf(rows);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            String docNo = trim(r.get("混料单号"));
+            String woNo = trim(r.get("工单号"));
+            int woLine = intOf(r.get("工单行号"));
+            Map<String, Object> wo = woIndex.getOrDefault(woNo + "#" + woLine, Map.of());
+            int pieces = intOf(r.get("件数"));
+            int pending = intOf(r.get("未打印件数"));
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("混料单号", docNo);
+            v.put("工单号", woNo);
+            v.put("工单行号", woLine);
+            v.put("产品编码", trim(wo.get("dm")));
+            v.put("产品名称", trim(wo.get("mc")));
+            v.put("生产线", trim(wo.get("scx")));
+            v.put("批次号", trim(wo.get("lot_no")));
+            v.put("件数", pieces);
+            v.put("未打印件数", pending);
+            v.put("件重合计", round4(r.get("件重合计")).doubleValue());
+            v.put("投料合计", round4(r.get("投料合计")).doubleValue());
+            v.put("已领件数", intOf(r.get("已领件数")));
+            v.put("保存时间", trim(r.get("保存时间")));
+            v.put("操作人", trim(r.get("操作人")));
+            v.put("状态", pieces == 0 ? "待称重" : (pending > 0 ? "待打印" : "已打印"));
+            out.add(v);
+        }
+        return out;
+    }
+
+    // ═══════════════════════ 单据:抬头 + 件列表 ═══════════════════════
+
+    /**
+     * 一张**半成品打印单**的全部内容(单据页一次取齐):混料单抬头 + 已称的件。
+     *
+     * <p>抬头里给的 {@code 批次号} 取自工单批号({@code plang.lot_no});它是标签二维码的后半段,
+     * 也是「半成品领料」扫回来时的匹配键之一 ⇒ **空批次也要照打**,只是码变成单段
+     * (与现役半成品条码「编码|批号」允许批号为空一致)。
+     *
+     * @param docNo 混料单号(PL…)
+     * @return {混料单号, 工单号, 工单行号, 产品编码, 产品名称, 规格型号, 计量单位, 生产线, 批次号,
+     *          投料合计, 件数, 件重合计, 已打印件数, 件:[{行id, 序号, 重量, 二维码内容, 打印次数,
+     *          打印时间, 领料单号, 操作人, 创建时间}]}
+     */
+    public Map<String, Object> docOf(String docNo) {
+        String no = trim(docNo);
+        if (no.isEmpty()) throw new IllegalArgumentException("请提供混料单号");
+        List<Map<String, Object>> heads = jdbc.queryForList(
+                "SELECT TOP 1 工单号, 工单行号 FROM dbo.wo_mixing_list"
+                        + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", no);
+        if (heads.isEmpty()) throw new IllegalArgumentException("没有找到混料单 " + no + "(半成品打印按混料单号归档)");
+        String woNo = trim(heads.get(0).get("工单号"));
+        int woLine = intOf(heads.get(0).get("工单行号"));
+        Map<String, Object> woRow = new LinkedHashMap<>();
+        woRow.put("工单号", woNo);
+        woRow.put("工单行号", woLine);
+        Map<String, Object> wo = woIndexOf(List.of(woRow)).getOrDefault(woNo + "#" + woLine, Map.of());
+        String product = trim(wo.get("dm"));
+        Map<String, Object> inv = invOf(product);
+
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, 序号, 重量, ISNULL(二维码内容,N'') AS 二维码内容, ISNULL(asp_print,0) AS 打印次数,"
+                        + " ISNULL(领料单号,N'') AS 领料单号, ISNULL(asp_user1,N'') AS 操作人, asp_time1,"
+                        + " ISNULL(asp_user2,N'') AS 打印人, asp_time2"
+                        + " FROM dbo.wo_semi_print WHERE 混料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                        + " ORDER BY ISNULL(序号,0), id", no);
+        List<Map<String, Object>> pieces = new ArrayList<>();
+        double sum = 0;
+        int printed = 0;
+        for (Map<String, Object> r : rows) {
+            double w = round4(r.get("重量")).doubleValue();
+            sum += w;
+            int times = intOf(r.get("打印次数"));
+            if (times > 0) printed += 1;
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("行id", longOf(r.get("id")));
+            v.put("序号", intOf(r.get("序号")));
+            v.put("重量", w);
+            v.put("二维码内容", trim(r.get("二维码内容")));
+            v.put("打印次数", times);
+            v.put("打印时间", tsOf(r.get("asp_time2")));
+            v.put("领料单号", trim(r.get("领料单号")));
+            v.put("操作人", trim(r.get("操作人")));
+            v.put("创建时间", tsOf(r.get("asp_time1")));
+            pieces.add(v);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("面板", PagePanelRegistry.SEMI_PRINT);
+        out.put("单据编号", no);
+        out.put("混料单号", no);
+        out.put("工单号", woNo);
+        out.put("工单行号", woLine);
+        out.put("产品编码", product);
+        out.put("产品名称", trim(wo.get("mc")));
+        out.put("规格型号", trim(inv.get("规格型号")));
+        out.put("计量单位", trim(inv.get("计量单位")));
+        out.put("生产线", trim(wo.get("scx")));
+        out.put("批次号", trim(wo.get("lot_no")));
+        out.put("投料合计", round4(jdbc.queryForObject(
+                "SELECT ISNULL(SUM(ISNULL(实际用量,0)),0) FROM dbo.wo_mixing_list"
+                        + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Double.class, no)).doubleValue());
+        out.put("件数", pieces.size());
+        out.put("件重合计", round4(sum).doubleValue());
+        out.put("已打印件数", printed);
+        out.put("明细", pieces);
+        // 前端标签要用的一段文案(批次为空时只印编码,与现役半成品条码一致)
+        out.put("二维码内容", qrTextOf(product, trim(wo.get("lot_no"))));
+        return out;
+    }
+
+    // ═══════════════════════ 称重加一件 / 撤回 / 打印留痕 ═══════════════════════
+
+    /**
+     * **称重一件**:给这张混料单加一行半成品(一件)并返回它(前端据此打一张标签)。
+     *
+     * <p>用户口径「进入对应单据,进行称重后打印」⇒ 一件一次称重、一次打印。
+     * 重量必须 &gt; 0:半成品是称出来的,0 只有"没读到秤"这一种含义,不该落成一件 0 克的货。
+     *
+     * @param body {混料单号, 重量, 来源?}
+     * @param user 操作人
+     * @return {行id, 序号, 重量, 二维码内容, 件数, 件重合计}
+     */
+    @Transactional
+    public synchronized Map<String, Object> weigh(Map<String, Object> body, String user) {
+        String docNo = trim(body.get("混料单号"));
+        if (docNo.isEmpty()) throw new IllegalArgumentException("请先扫混料单/从列表进入一张单据");
+        BigDecimal weight = round4(body.get("重量"));
+        if (weight.signum() <= 0) throw new IllegalArgumentException("重量要大于 0:请确认电子秤有稳定读数或手填本件重量");
+
+        Map<String, Object> doc = docOf(docNo);
+        int seq = 1 + nullToInt(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM dbo.wo_semi_print WHERE 混料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                Integer.class, docNo));
+        String qr = qrTextOf(trim(doc.get("产品编码")), trim(doc.get("批次号")));
+        jdbc.update("INSERT INTO dbo.wo_semi_print (混料单号, 工单号, 工单行号, 序号, 产品编码, 产品名称,"
+                        + " 规格型号, 计量单位, 批次号, 重量, 二维码内容, 来源, asp_user1, asp_time1, asp_cancel, asp_print)"
+                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE(),'N',0)",
+                docNo, trim(doc.get("工单号")), intOf(doc.get("工单行号")), seq,
+                trim(doc.get("产品编码")), trim(doc.get("产品名称")), trim(doc.get("规格型号")),
+                trim(doc.get("计量单位")), trim(doc.get("批次号")), weight, qr,
+                trim(body.get("来源")).isEmpty() ? "MANUAL" : trim(body.get("来源")), user);
+        Long id = jdbc.queryForObject("SELECT MAX(id) FROM dbo.wo_semi_print WHERE 混料单号 = ?"
+                + " AND 序号 = ?", Long.class, docNo, seq);
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("行id", id == null ? 0L : id);
+        out.put("混料单号", docNo);
+        out.put("序号", seq);
+        out.put("重量", weight.doubleValue());
+        out.put("二维码内容", qr);
+        out.put("件数", seq);
+        out.put("件重合计", round4(dbl(doc.get("件重合计")) + weight.doubleValue()).doubleValue());
+        return out;
+    }
+
+    /**
+     * 撤回一件(**只允许没被领走、且本件打印次数为 0 或 1 的**—— 打错重量时重来)。
+     *
+     * <p>为什么允许删已打印的件:称错重量是现场常态,标签本身可以作废重打;
+     * 但**已经被半成品领料领走的件不许删**(那会让领料记录指向一条不存在的货)。
+     *
+     * @param id 件行 id
+     * @return 删除行数(0 = 不存在 / 已领走)
+     */
+    @Transactional
+    public int undoPiece(long id) {
+        if (id <= 0) return 0;
+        return jdbc.update("DELETE FROM dbo.wo_semi_print WHERE id = ?"
+                + " AND ISNULL(asp_cancel,'N') <> 'Y' AND ISNULL(领料单号,N'') = N''", id);
+    }
+
+    /**
+     * 记一次**标签**打印:{@code asp_print + 1}(补打印也算)。
+     *
+     * @param id 件行 id
+     * @return 更新后该件的打印次数(0 = 行不存在)
+     */
+    public int markPrinted(long id) {
+        if (id <= 0) return 0;
+        try {
+            jdbc.update("UPDATE dbo.wo_semi_print SET asp_print = ISNULL(asp_print,0) + 1,"
+                    + " asp_user2 = COALESCE(asp_user2, asp_user1), asp_time2 = GETDATE() WHERE id = ?", id);
+            Integer n = jdbc.queryForObject(
+                    "SELECT ISNULL(asp_print,0) FROM dbo.wo_semi_print WHERE id = ?", Integer.class, id);
+            return n == null ? 0 : n;
+        } catch (Exception e) {
+            log.warn("半成品标签打印次数累加失败(不影响出纸):件id={} {}", id, e.getMessage());
+            return 0;
+        }
+    }
+
+    // ═══════════════════════ 小工具 ═══════════════════════
+
+    /**
+     * 标签二维码内容 = {@code 存货编码|批次号}。
+     *
+     * <p>⚠ 码制**必须与现役半成品条码同构**(见 {@code business/scanPick.parseBarcode} 的第 ② 种形态):
+     * 多一段就变成 {@code too-many} 被扫码端拒掉,少一段又对不上批号。批次为空时只给编码一段。
+     */
+    static String qrTextOf(String code, String batch) {
+        String c = trim(code);
+        String b = trim(batch);
+        if (c.isEmpty()) return "";
+        return b.isEmpty() ? c : c + "|" + b;
+    }
+
+    /** 产品编码 → 存货档案(规格型号/计量单位);取不到就给空,不影响单据打开 */
+    private Map<String, Object> invOf(String code) {
+        String c = trim(code);
+        if (c.isEmpty()) return Map.of();
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT ISNULL(规格型号,N'') AS 规格型号, ISNULL(计量单位,N'') AS 计量单位 FROM dbo.bs_inv"
+                        + " WHERE 存货编码 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", c);
+        return rows.isEmpty() ? Map.of() : rows.get(0);
+    }
+
+    /** 列表行里的「工单号#行号」→ 工单行抬头(产品编码/名称/生产线/批号);一次批量查 */
+    private Map<String, Map<String, Object>> woIndexOf(List<Map<String, Object>> rows) {
+        Set<String> nos = new LinkedHashSet<>();
+        for (Map<String, Object> r : rows) {
+            String no = trim(r.get("工单号"));
+            if (!no.isEmpty()) nos.add(no);
+        }
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        if (nos.isEmpty()) return out;
+        String in = String.join(",", java.util.Collections.nCopies(nos.size(), "?"));
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT ISNULL(pl_no,N'') AS pl_no, ISNULL(pl_xc,0) AS pl_xc, ISNULL(dm,N'') AS dm,"
+                        + " ISNULL(mc,N'') AS mc, ISNULL(scx,N'') AS scx, ISNULL(lot_no,N'') AS lot_no"
+                        + " FROM dbo.plang WHERE pl_no IN (" + in + ") AND ISNULL(asp_cancel,'N') <> 'Y'",
+                nos.toArray())) {
+            out.put(trim(r.get("pl_no")) + "#" + intOf(r.get("pl_xc")), r);
+        }
+        return out;
+    }
+
+    private static String tsOf(Object o) {
+        if (o == null) return "";
+        try {
+            if (o instanceof java.sql.Timestamp ts) return ts.toLocalDateTime().format(TS);
+            if (o instanceof java.time.LocalDateTime d) return d.format(TS);
+            if (o instanceof java.util.Date d) {
+                return new java.sql.Timestamp(d.getTime()).toLocalDateTime().format(TS);
+            }
+        } catch (RuntimeException e) {
+            return "";
+        }
+        return trim(o);
+    }
+
+    private static String trim(Object o) {
+        return o == null ? "" : String.valueOf(o).trim();
+    }
+
+    private static int intOf(Object o) {
+        if (o instanceof Number n) return n.intValue();
+        try {
+            return (int) Double.parseDouble(trim(o));
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    private static long longOf(Object o) {
+        if (o instanceof Number n) return n.longValue();
+        try {
+            return (long) Double.parseDouble(trim(o));
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    private static double dbl(Object o) {
+        if (o instanceof Number n) return n.doubleValue();
+        try {
+            return Double.parseDouble(trim(o));
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    private static int nullToInt(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    private static BigDecimal round4(Object o) {
+        return BigDecimal.valueOf(dbl(o)).setScale(4, RoundingMode.HALF_UP);
+    }
+}

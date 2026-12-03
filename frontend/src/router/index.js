@@ -276,6 +276,37 @@ const routes = [
         path: 'panelx/list/MOBILE_REPORT', component: () => import('@/views/mobile/MobileReport.vue'),
         meta: { title: '工序报工', code: 'mobileReport', panelCode: 'MOBILE_REPORT' },
       },
+      // ══════════ 2026-12-05:半成品打印 / 半成品领料 / 自制料制程拍照 ══════════
+      // 用户口径:①「半成品打印:在混料提交后,要根据混料单据号保存,就跳转到半成品打印对应单据的
+      //   界面。也可以后面进入到半成品打未印单据进行,进入对应单据,进行称重后打印。」
+      //   ②「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
+      //   就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」
+      //   ③「自制料制成拍照录入:……多个子批次号可以按顺序拍照(需要在电脑上新增并且已经保存,
+      //   登录手机后才可以看到,一个子批次号有正反两面要照,然后再到下一个。并且要方便拍错修改)。」
+      //
+      // 页面级虚拟面板 SEMI_PRINT / SEMI_PICK(定义见后端 PagePanelRegistry)。
+      // ⚠ 三条静态路径都必须排在下面 `panelx/list/:panelCode` 参数路由**之前**,
+      //   否则会被通用面板列表页(PanelxList)吃掉。
+      {
+        path: 'panelx/list/MOBILE_SEMI_PRINT', component: () => import('@/views/mobile/MobileSemiPrint.vue'),
+        meta: { title: '半成品打印', code: 'mobileSemiPrint', panelCode: 'SEMI_PRINT' },
+      },
+      // 半成品打印 · 单据页(?docNo=混料单号):逐件称重 + 打标签。
+      //   扫码混料提交成功后自动跳到这里(见 MobileMixDoc.submit),事后也能从列表补打。
+      {
+        path: 'panelx/list/MOBILE_SEMI_PRINT/doc', component: () => import('@/views/mobile/MobileSemiPrintDoc.vue'),
+        meta: { title: '半成品打印单', code: 'mobileSemiPrintDoc', panelCode: 'SEMI_PRINT' },
+      },
+      {
+        path: 'panelx/list/MOBILE_SEMI_PICK', component: () => import('@/views/mobile/MobileSemiPick.vue'),
+        meta: { title: '半成品领料', code: 'mobileSemiPick', panelCode: 'SEMI_PICK' },
+      },
+      // 自制料制程拍照(?no=单据编号):权限复用 RD_SELFMADE(就是那张单本身):
+      //   能看这张单的人才看得到它的拍照页,不另开页面码(理由见后端 SelfmadePhotoController)。
+      {
+        path: 'panelx/list/MOBILE_SELFMADE_PHOTO', component: () => import('@/views/mobile/MobileSelfmadePhoto.vue'),
+        meta: { title: '自制料制程拍照', code: 'mobileSelfmadePhoto', panelCode: 'RD_SELFMADE' },
+      },
       // ══════════ 实验室记录手机登记(2026-11-09 用户口径)══════════
       // 「研发图片上的 3 个面版也要对应的做手机端,在手机扫码下面,叫实验室记录手机登记。
       //   手机端只需要实现,可以拍照上传和可以填写对应字段的内容就可以。再要一个模糊查询。

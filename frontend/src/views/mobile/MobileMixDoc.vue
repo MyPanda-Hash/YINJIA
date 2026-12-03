@@ -579,9 +579,12 @@ async function submit() {
     okText.value = tt('提交成功') + ':' + no
     // 保存后自动打印(用户口径「保存后自动打印」)—— 打印失败不撤销单据
     await doPrint(no, 'mobileMix.submit')
-    // 切到只读视图看这张已提交的单(再配一锅回列表重扫工单);打印结果跟着带过去
-    carriedMsg = okText.value
-    router.replace({ path: '/panelx/list/MOBILE_MIX_SCAN/doc', query: { docNo: no } })
+    // 打印结果要留住:下面立刻换页,页面上的提示条会跟着消失 ⇒ 用浮层再说一遍(打没打成是现场最关心的)
+    if (okText.value) ElMessage.info(okText.value)
+    // 2026-12-05 用户口径:「半成品打印:就是在混料提交后,要根据混料单据号保存,就跳转到半成品打印
+    //   对应单据的界面。」⇒ 提交并打完混料单后**直接进这一锅的半成品称重页**(单据身份 = 混料单号),
+    //   现场不用再回列表找单、也不用重扫工单码。
+    router.replace({ path: '/panelx/list/MOBILE_SEMI_PRINT/doc', query: { docNo: no, from: 'mix' } })
   } catch (e) {
     errText.value = errMsgOf(e) || tt('提交失败')
   } finally {

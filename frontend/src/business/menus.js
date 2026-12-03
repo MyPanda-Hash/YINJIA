@@ -460,6 +460,18 @@ export const menuTree = [
           //   · 打印 = 新增「混料单」类型(自动打印页可勾),提交即打、重扫工单可补打。
           // 位置:紧跟「其他退料」之后 —— 混料是首道工序,与其他扫码登记同属现场作业页。
           { code: 'mobileMixScan', title: '扫码混料', path: '/panelx/list/MOBILE_MIX_SCAN', panelCode: 'MIX_SCAN', icon: 'ScaleToOriginal' },
+          // 半成品打印 / 半成品领料(2026-12-05 新增)。用户口径:
+          //   「半成品打印:就是在混料提交后,要根据混料单据号保存,就跳转到半成品打印对应单据的界面。
+          //    也可以后面进入到半成品打未印单据进行,进入对应单据,进行称重后打印。」
+          //   「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
+          //    就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」
+          //   · 两张都是**页面级虚拟面板**(SEMI_PRINT / SEMI_PICK,见后端 PagePanelRegistry),
+          //     地址 /panelx/list/MOBILE_SEMI_PRINT|MOBILE_SEMI_PICK 在 router 里是静态路由;
+          //   · 顺序 = 混料之后:混料提交直接跳半成品打印,称完打完才有"半成品领料"这一手;
+          //   · 电脑端记录表不在这里:半成品领料记录是 yj_panel 的 SEMI_PICK_LIST,
+          //     挂在「生产过程」组(与混料记录挨着),不在手机扫码菜单里。
+          { code: 'mobileSemiPrint', title: '半成品打印', path: '/panelx/list/MOBILE_SEMI_PRINT', panelCode: 'SEMI_PRINT', icon: 'Ticket' },
+          { code: 'mobileSemiPick', title: '半成品领料', path: '/panelx/list/MOBILE_SEMI_PICK', panelCode: 'SEMI_PICK', icon: 'Box' },
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。
           { code: 'mobileReport', title: '工序报工', path: '/panelx/list/MOBILE_REPORT', panelCode: 'MOBILE_REPORT', icon: 'Memo' },
@@ -489,6 +501,21 @@ export const menuTree = [
           { code: 'labMobSpikeWater', title: '加标水配置记录表', path: '/panelx/list/MOBILE_LAB_SPIKE_WATER', panelCode: 'RD_SPIKE_WATER', icon: 'Coin' },
           { code: 'labMobEquipUse', title: '设备使用登记表', path: '/panelx/list/MOBILE_LAB_EQUIP_USE', panelCode: 'RD_EQUIP_USE', icon: 'Monitor' },
           { code: 'labMobInstrUse', title: '仪器使用记录表', path: '/panelx/list/MOBILE_LAB_INSTR_USE', panelCode: 'RD_INSTR_USE', icon: 'Odometer' },
+        ],
+      },
+      // ══ 自制料制程拍照(2026-12-05 新增)══
+      // 用户口径:「自制料制成拍照录入:和已有开放的开发模板里的一样,现在客户需要选择比如
+      //   多个子批次号可以按顺序拍照(需要在电脑上新增并且已经保存,登录手机后才可以看到,
+      //   一个子批次号有正反两面要照,然后再到下一个。并且要方便拍错修改)。」
+      //   · 与「实验室记录手机登记」**同一套骨架**(照片按明细行挂、数据回填电脑端同一面板);
+      //   · 但**单开一个分组**:对象是研发管理·自制料的制程记录(RD_SELFMADE),不是实验室三张记录表;
+      //   · 权限复用 RD_SELFMADE 面板码(能看这张单的人才看得到拍照页,不另造页面码)。
+      {
+        code: 'selfmadePhoto',
+        title: '自制料制程拍照',
+        icon: 'Camera',
+        children: [
+          { code: 'mobileSelfmadePhoto', title: '自制料制程拍照', path: '/panelx/list/MOBILE_SELFMADE_PHOTO', panelCode: 'RD_SELFMADE', icon: 'Camera' },
         ],
       },
     ],
@@ -604,6 +631,10 @@ export const menuTree = [
       //   (表或视图均可;列结构由 tools/migrate-wo-mixing-list-20261022.sql 运行时自适应)。
       //   位置钉在「物料混合记录」之后(混料业务挨在一起),顺序改动必须同步 menus.test.js。
       { code: 'woMixingList', title: '混料记录', path: '/panelx/list/WO_MIXING_LIST', panelCode: 'WO_MIXING_LIST', icon: 'List' },
+      // 半成品领料记录(2026-12-05 新增)。用户口径:「半成品领料:只要做一个记录就行……但是要有一个
+      //   和混料记录一样的记录表在电脑端。」⇒ 与「混料记录」同一个位置、同一种形态(只读报表,flat 直连
+      //   wo_semi_pick,面板码 SEMI_PICK_LIST);手机端「半成品领料」提交的记录就落在这张表里。
+      { code: 'semiPickList', title: '半成品领料记录', path: '/panelx/list/SEMI_PICK_LIST', panelCode: 'SEMI_PICK_LIST', icon: 'List' },
       { code: 'granRecord', title: '造粒记录', path: '/panelx/list/GRAN_RECORD', panelCode: 'GRAN_RECORD', operationName: '新增流程' },
       { code: 'whRecord', title: '无黑处理登记', path: '/panelx/list/WH_RECORD', panelCode: 'WH_RECORD', operationName: '新增流程' },
       { code: 'packConfirm', title: '封箱确认', path: '/panelx/list/PACK_CONFIRM', panelCode: 'PACK_CONFIRM', operationName: '新增流程' },
