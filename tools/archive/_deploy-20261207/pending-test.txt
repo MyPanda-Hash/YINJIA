@@ -1,0 +1,14 @@
+﻿
+清单脚本数 = 889;服务器已登记 = 915  (HSDZ_MES_TEST)
+  [未执行] migrate-org-from-server-20261111.sql
+  [未执行] migrate-qc-sign-per-section-20261201.sql
+  [未执行] migrate-qc-catalog-result-stdlib-20261202.sql
+  [未执行] migrate-qc-tcin-paper-slim-20261203.sql
+  [未执行] migrate-qc-gift-qty-20261204.sql
+  [未执行] migrate-semi-print-pick-selfmade-photo-20261205.sql
+  [未执行] migrate-mix-record-params-20261206.sql
+  [未执行] migrate-mix-bom-single-per-product-20261207.sql
+  [未执行] migrate-mix-bom-version-20261206.sql
+待执行 = 9,内容变化 = 681  (HSDZ_MES_TEST)
+
+
