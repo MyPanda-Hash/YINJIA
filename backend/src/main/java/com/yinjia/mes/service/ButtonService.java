@@ -2001,13 +2001,105 @@ public class ButtonService {
         }
     }
 
+    // ==================== 弃审前置:下游已生单守卫(2026-12-04) ====================
+
+    /**
+     * 弃审前置守卫:**本单已生成的下游单据还活着(已审核/归档/审批中)⇒ 拒绝弃审本单**。
+     *
+     * <p>用户口径(2026-12-04):「已经生单的弃审修改要加一个校验,如果已经生成的单据已经审核,
+     * <b>需要先弃审下游的单据才可以解锁上游弃审</b>;如果是草稿,弃审重新审核、再生单可以覆盖改过的数据」。
+     *
+     * <p>为什么不能只靠原有级联:各面板的级联是**逐条写的**,只覆盖登记过的那几条链路,而现网
+     * (2026-12-04 生产库 form_flow_link 实测)漏掉的正是量最大的两条:
+     * <ul>
+     *   <li>送料暂收单 → 采购入库单(免检直达):382 条 ACTIVE,其中 **381 条下游已审核**
+     *       ⇒ 原先暂收单能照样弃审,把已记账/已转ERP 的入库单留成孤儿;</li>
+     *   <li>采购订单 → 送料暂收单:461 条下游已审核 ⇒ 订单弃审后暂收/检验/入库全变无源单。</li>
+     * </ul>
+     *
+     * <p>口径细则是三条:
+     * <ol>
+     *   <li>下游**草稿/修改中**:不拦 —— 由各面板级联负责作废并释放占用,之后重新审核可重新生单;</li>
+     *   <li>下游**已作废/已中止**:不拦 —— 链路早已 RELEASED;</li>
+     *   <li>下游**已审核/已归档/已生效/审批中/待二级审批**:拦,并列出单号与状态。</li>
+     * </ol>
+     *
+     * <p>例外(必须有,否则会把已经定过的口径反悔):
+     * <ul>
+     *   <li>{@link #DOWNSTREAM_UNAUDIT_EXEMPT}:2026-11-12 用户明确「入库不和组装成品检验单强关联了」;</li>
+     *   <li>{@link #DOWNSTREAM_UNAUDIT_CASCADE} 且下游为**已审核**:交给既有级联自动弃审下游
+     *       (暂收→检验那条人手习惯是"弃审暂收自动带下检验单",不改),深层锁定由级联自己报。</li>
+     * </ul>
+     *
+     * <p>守卫自身出错**不阻断弃审**(与 {@code assertSourceAlive} 同口径):状态取不到只记 warn。
+     */
+    private void assertNoAuditedDownstream(String panelCode, String no) {
+        List<Map<String, Object>> downs;
+        try {
+            downs = jdbc.queryForList(
+                    "SELECT DISTINCT target_panel_code, target_form_no FROM form_flow_link"
+                            + " WHERE source_panel_code = ? AND source_form_no = ? AND link_status = 'ACTIVE'",
+                    panelCode, no);
+        } catch (Exception e) {
+            log.warn("[弃审守卫] 查下游链路失败 panel={} no={} : {}", panelCode, no, e.getMessage());
+            return;
+        }
+        if (downs == null || downs.isEmpty()) return;
+        List<String> blocked = new ArrayList<>();
+        for (Map<String, Object> d : downs) {
+            String tp = String.valueOf(d.get("target_panel_code"));
+            String tn = String.valueOf(d.get("target_form_no"));
+            String key = panelCode + ">" + tp;
+            if (DOWNSTREAM_UNAUDIT_EXEMPT.contains(key)) continue;
+            String st;
+            try {
+                st = String.valueOf(docStatusOf(tp, tn).get("status"));
+            } catch (Exception e) {
+                log.warn("[弃审守卫] 取下游状态失败 panel={} no={} 下游={}/{} : {}", panelCode, no, tp, tn, e.getMessage());
+                continue;
+            }
+            // 既有级联会"自动弃审下游"的链路:已审核交给级联处理,避免把熟悉的人手顺序改掉
+            if ("已审核".equals(st) && DOWNSTREAM_UNAUDIT_CASCADE.contains(key)) continue;
+            boolean alive = "已审核".equals(st) || "已归档".equals(st) || "已生效".equals(st)
+                    || "审批中".equals(st) || "待二级审批".equals(st);
+            if (alive) blocked.add(tn + "(" + st + ")");
+        }
+        if (blocked.isEmpty()) return;
+        log.warn("[弃审守卫] 拒绝弃审 {} {}:下游仍活着 {}", panelCode, no, blocked);
+        throw new IllegalStateException("本单已生成下游单据:" + String.join("、", blocked)
+                + "。请先弃审这些下游单据,再回来弃审本单"
+                + "(下游还停在草稿/修改中的不用管,弃审本单时会自动作废并释放占用)");
+    }
+
+    /** 弃审守卫的**转义名单**(键 = 源面板>目标面板):这些链路"下游已审核"也不挡上游弃审。 */
+    private static final Set<String> DOWNSTREAM_UNAUDIT_EXEMPT = Set.of(
+            // 2026-11-12 用户口径:「入库不和这个单据强关联了,把之前的实现安全去除掉」
+            // ⇒ 组装成品检验单弃审**不再**联动、也不再被产成品入库单拦住接口(存量入库单保持现状)。
+            "QC_ASM_INSP>FINISH_IN"
+    );
+
+    /** 已有专门级联(会自动弃审/作废下游)的链路:下游"已审核"时交给级联,守卫不再重复拦。 */
+    private static final Set<String> DOWNSTREAM_UNAUDIT_CASCADE = Set.of(
+            "QC_RECV>QC_INSP",        // slUnauditCascade
+            "QC_INSP>PURCHASE_IN",    // inspUnauditCascade
+            "QC_INSP>QC_RETURN",      // inspUnauditCascade
+            "QC_INSP>QC_TC_IN",       // inspUnauditCascade(2026-09-22~10-04 存量老链)
+            "QC_RETURN>QC_TC_IN",     // returnUnauditCascade
+            "QC_INSP_REC>QC_TC_IN",   // inspRecUnauditCascade
+            "WO_REPORT>QC_ASM_INSP",  // woInspUnauditCascade
+            "WO_REPORT>QC_FIRST_INSP" // woInspUnauditCascade
+    );
+
     // ==================== 送料暂收单 → 来料检验单 同步修改(2026-09-15) ====================
 
     /**
      * 送料暂收单(QC_RECV,原名 SL_RECV,2026-09-20 改面板编码)弃审联动(2026-09-17):
-     * 由它生成的来料检验单若已审核则一并弃审——
-     * 递归复用 unaudit(QC_INSP) 的全部联动(其下游入库/退料草稿作废释放,已审核则拒绝并提示先弃审)。
-     * 检验单为草稿则不动(暂收保存时 syncInspFromSlRecv 会镜像同步)。
+     * ① 由它生成的来料检验单若已审核则一并弃审——
+     *    递归复用 unaudit(QC_INSP) 的全部联动(其下游入库/退料草稿作废释放,已审核则拒绝并提示先弃审)。
+     *    检验单为草稿则不动(暂收保存时 syncInspFromSlRecv 会镜像同步)。
+     * ② 由它生成的**草稿**采购入库单(免检直达 QC_RECV→PURCHASE_IN)一并作废释放(2026-12-04),
+     *    否则改完再审核后重新生单会被"该行已生完"挡住,新数据进不去;
+     *    已审核的那张不在这里处理,由弃审入口的 assertNoAuditedDownstream 拦下并提示先弃审下游。
      * 链路口径:暂收→IJ 占用在检验单作废时才 RELEASED,审核不变更,联动弃审后链保持 ACTIVE,同步可寻址。
      */
     private void slUnauditCascade(String panelCode, String no, String user) {
@@ -2022,6 +2114,22 @@ public class ButtonService {
             Map<String, Object> fd = new HashMap<>();
             fd.put("编号", tno);
             unaudit(registry.panel("QC_INSP"), fd);
+        }
+        // ② 免检直达的采购入库单(QC_RECV → PURCHASE_IN,现网 382 条 ACTIVE)弃审时**作废草稿**。
+        //   2026-12-04 用户口径:「如果是草稿,弃审重新审核,再生单可以覆盖改过的数据」——
+        //   而这张草稿单若不作废,form_flow_link 一直 ACTIVE、行上的已生单量还占着,
+        //   暂收单改完再审核后**生单会认为"已生完"**,新数据永远进不去(生单对话框那一行是灰的)。
+        //   已审核的不在这里处理:弃审入口的 assertNoAuditedDownstream 已经拦在前面,
+        //   提示"先弃审下游单据"(用户口径要的就是这个先后)。
+        List<String> piNos = jdbc.queryForList(
+                "SELECT DISTINCT target_form_no FROM form_flow_link"
+                        + " WHERE source_panel_code = 'QC_RECV' AND source_form_no = ?"
+                        + " AND target_panel_code = 'PURCHASE_IN' AND link_status = 'ACTIVE'", String.class, no);
+        for (String piNo : piNos) {
+            String st = String.valueOf(docStatusOf("PURCHASE_IN", piNo).get("status"));
+            if (!"草稿".equals(st) && !"修改中".equals(st)) continue;
+            voidDoc(registry.panel("PURCHASE_IN"), piNo, user);
+            log.info("[暂收弃审] 作废草稿采购入库单 {} (来源暂收 {}),之后可重新生单覆盖改过的数据", piNo, no);
         }
     }
 
@@ -2352,8 +2460,15 @@ public class ButtonService {
                 if (srcAlive == null) continue;
                 if (srcAlive) {
                     // 行镜像同样不含 部门/部门名称(与表头同口径,2026-10-05 跨部门)
+                    // ⚠ 2026-12-04 修:原先只写 `d.数量`,而**来料检验单面板上没有「数量」字段**
+                    //   (yj_field 只有 送检数量/合格数量/不合格数量/报废数量),生单、审核校验
+                    //   (validateInspQty)、赠品拆分(GiftSplit.pickQty)读的全是 `送检数量`
+                    //   ⇒ 暂收单改了数量,检验单上数字一个都不动,下游再生的入库单也还是旧的
+                    //   (用户口径:「弃审修改后再审核,再生单要覆盖改过的数据」)。两个列同写:
+                    //   送检数量 是**活列**,数量 只留给老数据/历史脚本读。
                     jdbc.update("UPDATE d SET d.物料编码 = s.物料编码, d.物料名称 = s.物料名称, d.规格型号 = s.规格型号,"
-                                    + " d.物料描述 = s.物料描述, d.数量 = s.数量, d.箱数 = s.箱数, d.日期 = s.日期,"
+                                    + " d.物料描述 = s.物料描述, d.数量 = s.数量, d.送检数量 = s.数量,"
+                                    + " d.箱数 = s.箱数, d.日期 = s.日期,"
                                     + " d.计量单位 = s.计量单位, d.单价 = s.单价, d.采购订单行号 = s.采购订单行号,"
                                     // 现存量(2026-11-12):采购链透传字段,暂收行 → 检验行镜像同值(隐藏字段)
                                     + " d.现存量 = s.现存量,"
@@ -3719,6 +3834,18 @@ public class ButtonService {
             throw new IllegalStateException("该单据已归档:请先「申请修改」并经管理员审批(状态变为修改中)后再弃审");
         if (!"已审核".equals(status) && !modifying && !changeEffective)
             throw new IllegalStateException("仅已审核/修改中状态可弃审(已归档请先申请修改)");
+        // ★ 已生单守卫(2026-12-04 用户口径):「已经生单的弃审修改要加一个校验:如果已经生成的单据
+        //   已经审核,**需要先弃审下游的单据才可以解锁上游弃审**;如果是草稿,弃审重新审核、
+        //   再生单可以覆盖改过的数据」。
+        //   为什么要有:各面板原有的级联(slUnauditCascade / inspUnauditCascade / returnUnauditCascade)
+        //   只覆盖**部分链路**,漏掉的几条正是现场最常走的:
+        //     · 送料暂收单 → 采购入库单(免检直达)  382 条 ACTIVE,其中 **381 条下游已审核** ⇒ 原先
+        //       暂收单可以照样弃审,把已记账/已转ERP 的入库单留成孤儿(库存、金蝶两张单对不上);
+        //     · 采购订单 → 送料暂收单 461 条下游已审核 ⇒ 订单弃审后暂收/检验/入库全成无源单;
+        //     · 不合格品处理单 → 采购入库单 4 条下游已审核 ⇒ 同上。
+        //   放在**库存冲回之前**:被拦时一笔都没动,不用靠事务回滚兜。
+        //   草稿/修改中不拦(由各面板的级联负责作废并释放占用),已作废/已中止不拦(链已 RELEASED)。
+        assertNoAuditedDownstream(def.code(), no);
         // 检验目录守卫(2026-09-22 用户口径):挂靠单据在检验目录中已「已完成检验」时不许反审核 ——
         // 需先在检验目录点「修改」把状态回弹为「正在检验中」,再回来反审核修改
         qcCatalog.assertLinkedRowNotCompleted(def.code(), no);
