@@ -186,7 +186,17 @@ function fmtQty(n) {
   return Number.isInteger(v) ? String(v) : String(Math.round(v * 10000) / 10000)
 }
 function errTextOf(e) { return errMsg(e) || e?.response?.data?.message || e?.message || '' }
-function goBack() { router.push('/panelx/list/MOBILE_SEMI_PRINT') }
+
+/**
+ * 返回:从哪来退哪去(2026-12-08 起称重不再有独立入口页,现场是从「扫码混料 → 已完成单据」
+ * 或提交成功跳进来的 ⇒ 退回混料列表;直接开链接(没有内部历史)时也回混料列表)。
+ */
+function goBack() {
+  try {
+    if (window.history.state && window.history.state.back) { router.back(); return }
+  } catch { /* 老 WebView 读不到 history.state:走下面的兜底 */ }
+  router.push('/panelx/list/MOBILE_MIX_SCAN')
+}
 
 /** 回看/补打这张混料单(混料单明细页 ?docNo=) */
 function openMixDoc() {

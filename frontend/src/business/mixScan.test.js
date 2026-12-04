@@ -464,12 +464,19 @@ test('扫码混料明细页:手机端**不打混料报表**,提交后直接进�
   assert.match(vue, /去称重 \/ 打半成品标/, '底栏文案')
 })
 
-test('扫码混料列表页:带「半成品称重 · 打标」入口(菜单合并后仍要能进补打)', () => {
+test('扫码混料列表页:没有独立的「半成品称重 · 打标」入口卡,称重挂在单据行内(2026-12-08 用户口径)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const vue = readFileSync(join(here, '../views/mobile/MobileMixScan.vue'), 'utf8')
-  assert.match(vue, /goSemiPrint/, '列表页要有半成品入口')
-  assert.match(vue, /MOBILE_SEMI_PRINT/, '入口指向 /panelx/list/MOBILE_SEMI_PRINT')
-  assert.match(vue, /半成品称重 · 打标/, '入口文案')
+  // 用户口径:「这个(顶部入口卡)要包在整个流程里,不要再出现了」
+  // ⇒ 卡片本身 / 「打开待称重 / 待打标单据」按钮 / goSemiPrint 都必须消失
+  const tplOnly = vue.replace(/<!--[\s\S]*?-->/g, '')
+  assert.doesNotMatch(tplOnly, /打开待称重 \/ 待打标单据/, '独立入口卡已删除')
+  assert.doesNotMatch(tplOnly, /goSemiPrint/, '不再有单独跳"半成品清单"的函数')
+  // 但称重仍在流程里:已完成的每一单行内直接进**这一单**的称重页
+  assert.match(tplOnly, /去称重 \/ 打半成品标/, '单据行内给称重入口')
+  assert.match(tplOnly, /goWeigh\(d\.单据编号\)/, '点的是这一单,不是另开一张清单')
+  assert.match(vue, /MOBILE_SEMI_PRINT\/doc', query: \{ docNo: no, from: 'mix' \}/,
+    '进的是这一单的称重页(同提交后的落点)')
 })
 
 test('扫码混料列表页:已完成单据上直接「补打标识卡」(2026-12-07 用户口径)', () => {
@@ -481,7 +488,13 @@ test('扫码混料列表页:已完成单据上直接「补打标识卡」(2026-1
   assert.match(vue, /@click\.stop="reprintLabels\(d\)"/, '点补打不能顺带点进明细页')
   assert.match(vue, /printPieceLabels/, '出纸走共用模块 business/semiLabelPrint.js')
   assert.match(vue, /\/px\/semi\/print\/doc/, '取这一单的件')
-  assert.match(vue, /还没有称过件/, '没有件时给明确提示,不打空标签')
+  // 没有件时:不打空标签,也不把人推去"独立清单",直接进这一单的称重页(2026-12-08)
+  const code = vue
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+  assert.doesNotMatch(code, /ElMessage\.warning/, '不再给"先去别处称重"的提示(那是死路)')
+  assert.match(code, /if \(!pieces\.length\) \{\s*goWeigh\(no\)/, '没有件 → 直接进这一单的称重页')
 })
 
 test('半成品标识卡出纸:单据页与列表页共用同一份实现(禁止各写一套)', () => {
