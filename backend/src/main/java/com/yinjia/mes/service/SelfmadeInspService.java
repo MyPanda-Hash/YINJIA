@@ -100,16 +100,38 @@ public class SelfmadeInspService {
                 .stream().map(SelfmadeInspService::str).filter(s -> !s.isEmpty()).distinct().toList();
         String remark = "由自制料制程记录 " + no + " 生成"
                 + (subs.isEmpty() ? "" : "；子批次：" + String.join("、", subs));
-        // ③ 物料档案：存货名称恰好 1 行才取编码/单位(0 或多行留空 + warn，绝不猜)
+        // ③ 物料档案：先按**存货名称**精确匹配；名称匹配不到再按**存货编码**精确匹配(2026-12-04 用户现场:
+        //   自制料录入的「材料名」经常直接填物料编码(如 Y-S-Z)，只按名称匹配会让物料编码恒空、审批被挡)。
+        //   按编码命中时把记录上的物料名称**规范成档案名称**(原录入值另记进备注，溯源不丢)。
+        //   0 行或多行仍留空 + warn，绝不猜。
         String invCode = "";
         String unit = "";
+        String recName = matName;                 // 记录上的物料名称(默认=材料名；按编码命中时规范成档案名)
+        boolean matchedByCode = false;
         List<Map<String, Object>> invs = jdbc.queryForList(
-                "SELECT 存货编码, 计量单位 FROM bs_inv WHERE 存货名称 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", matName);
+                "SELECT 存货编码, 存货名称, 计量单位 FROM bs_inv WHERE 存货名称 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                matName);
+        if (invs.size() != 1) {
+            List<Map<String, Object>> byCodeRows = jdbc.queryForList(
+                    "SELECT 存货编码, 存货名称, 计量单位 FROM bs_inv WHERE 存货编码 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    matName);
+            if (byCodeRows.size() == 1) {
+                invs = byCodeRows;
+                matchedByCode = true;
+            }
+        }
         if (invs.size() == 1) {
             invCode = str(invs.get(0).get("存货编码"));
             unit = str(invs.get(0).get("计量单位"));
+            String archiveName = str(invs.get(0).get("存货名称"));
+            if (matchedByCode && !archiveName.isEmpty() && !archiveName.equals(matName)) {
+                recName = archiveName;
+                remark += "；制程记录材料名：" + matName;
+                log.info("[{}] 制程记录 {} 材料名「{}」按**存货编码**命中商品档案 ⇒ 记录物料名称规范为「{}」",
+                        PANEL, no, matName, archiveName);
+            }
         } else {
-            log.warn("[{}] 制程记录 {} 的材料名「{}」在商品档案匹配到 {} 行(需恰好 1 行) ⇒ 物料编码/计量单位留空，待人工补",
+            log.warn("[{}] 制程记录 {} 的材料名「{}」在商品档案按名称/编码都匹配到 {} 行(需恰好 1 行) ⇒ 物料编码/计量单位留空，待人工补",
                     PANEL, no, matName, invs.size());
         }
         // ④ 幂等：来源单号活着就复用
@@ -124,9 +146,9 @@ public class SelfmadeInspService {
                 jdbc.update("UPDATE qc_self_insp_rec SET 物料名称 = ?, 物料编码 = ?, 主批次 = ?, 物料批次 = ?,"
                                 + " 备注 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
                                 + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
-                        nv(matName), nv(invCode), nv(mainBatch), nv(mainBatch), nv(remark), user, recNo);
+                        nv(recName), nv(invCode), nv(mainBatch), nv(mainBatch), nv(remark), user, recNo);
                 out.put("updated", true);
-                log.info("[{}] 制程记录 {} → {}：草稿跟随改名(物料={}, 主批次={})", PANEL, no, recNo, matName, mainBatch);
+                log.info("[{}] 制程记录 {} → {}：草稿跟随改名(物料={}, 主批次={})", PANEL, no, recNo, recName, mainBatch);
             } else {
                 out.put("skipped", true);
                 out.put("说明", "已存在记录 " + recNo + " 且不满足跟随改名条件(非草稿/已有表体/已填合格数量)");
@@ -140,13 +162,13 @@ public class SelfmadeInspService {
         jdbc.update("INSERT INTO qc_self_insp_rec (单据编号, 单据日期, 物料名称, 物料编码, 主批次, 物料批次,"
                         + " 检验日期, 文件编码, 检验依据, 表单审核人, 检验人, 备注, 来源单号, 计量单位, asp_user1, asp_time1)"
                         + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE())",
-                recNo, today, nv(matName), nv(invCode), nv(mainBatch), nv(mainBatch),
+                recNo, today, nv(recName), nv(invCode), nv(mainBatch), nv(mainBatch),
                 today, DOC_CODE, BASIS, REVIEWER, nv(user), remark, nv(no), nv(unit), user);
         mergeStatus(recNo, user);
         out.put("created", true);
         out.put("单号", recNo);
         log.info("[{}] 制程记录 {} → 新记录 {}(物料={} / 编码={} / 主批次={} / 子批次 {})",
-                PANEL, no, recNo, matName, invCode, mainBatch, subs.size());
+                PANEL, no, recNo, recName, invCode, mainBatch, subs.size());
         return out;
     }
 
@@ -198,3 +220,4 @@ public class SelfmadeInspService {
         return s == null || s.isBlank() ? null : s;
     }
 }
+
