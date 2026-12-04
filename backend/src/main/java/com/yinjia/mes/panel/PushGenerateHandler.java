@@ -532,6 +532,20 @@ public class PushGenerateHandler implements PanelActionHandler {
         return null;
     }
 
+    /**
+     * 该组本次的**赠品数量**:组内各成员(订单行 / 已打印隔离行)行键在 giftQtyByLine 里的和。
+     *
+     * <p>没传、没填一律 0 —— 老前端不传这个键时,整条链路的行为与改动前**完全一致**。
+     */
+    private static double giftQtyOf(Map<String, Double> giftQtyByLine, List<Map<String, Object>> members) {
+        if (giftQtyByLine == null || giftQtyByLine.isEmpty()) return 0d;
+        double g = 0d;
+        for (Map<String, Object> p : members) {
+            Double v = giftQtyByLine.get(str(p.get("lineKey")));
+            if (v != null) g += v;
+        }
+        return Math.max(0d, Math.round(g * 100.0) / 100.0);
+    }
     private static int intOf(Object o) {
         if (o instanceof Number n) return n.intValue();
         if (o == null || String.valueOf(o).trim().isEmpty()) return 0;
@@ -634,6 +648,24 @@ public class PushGenerateHandler implements PanelActionHandler {
                                              String user, Map<String, Double> qtyByLineKey,
                                              Double overRatioOverride, String batchNoOverride,
                                              Map<String, Map<String, Object>> whBinByLine) {
+        return generateBatch(sourcePanel, targetPanel, sourceNo, user, qtyByLineKey, overRatioOverride,
+                batchNoOverride, whBinByLine, null);
+    }
+
+    /**
+     * 分批生单(带**行级赠品数量**):giftQtyByLine = lineKey → 该行本次随货赠送的数量(可空)。
+     *
+     * <p>2026-12-04 用户口径:「生单上加入赠品数量,批次号,仓位不变」。赠品与正常货**共用同一批号同一仓位**
+     * (所以不需要额外的批次/仓位参数),但到了暂收单要**分开两行**(赠品行 0 价 0 金额、采购订单行号 0),
+     * 否则金蝶侧分不清哪部分是赠送的。拆行/再拆的算术全在 {@link GiftSplit}。
+     */
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> generateBatch(String sourcePanel, String targetPanel, String sourceNo,
+                                             String user, Map<String, Double> qtyByLineKey,
+                                             Double overRatioOverride, String batchNoOverride,
+                                             Map<String, Map<String, Object>> whBinByLine,
+                                             Map<String, Double> giftQtyByLine) {
         PanelRegistry.PanelDef srcDef = registry.panel(sourcePanel);
         PanelRegistry.PanelDef tgtDef = registry.panel(targetPanel);
         if (!isBatchTarget(targetPanel)) throw new IllegalStateException("目标面板未启用分批送料:" + targetPanel);
@@ -819,12 +851,24 @@ public class PushGenerateHandler implements PanelActionHandler {
         Map<String, List<Map<String, Object>>> groups = new LinkedHashMap<>();
         Map<String, Integer> groupIndex = new LinkedHashMap<>();
         List<String> groupKeys = new ArrayList<>();
+        // ★ 暂收 → 检验**按物料合并**(2026-12-04 用户口径「在来料检验单合并显示」):
+        //   暂收那两行(正常 + 赠品)到了检验只要一行 —— 物资本来就是同一批货,检验员不需要按"送"和"赠"分两行判。
+        //   合并后 数量 = N + G、赠品数量 = G、单价取正常行、金额只算 N×单价(见 GiftSplit)。
+        //   占用链仍是**两条 source_line_key 指向同一个目标行**,暂收侧的已送/剩余照旧各记各的。
+        boolean mergeByMaterial = "QC_RECV".equals(sourcePanel) && "QC_INSP".equals(targetPanel);
         for (Map<String, Object> p : picked) {
             String gk = orderKeyOf(str(p.get("lineKey")));
+            if (mergeByMaterial) {
+                Object it0 = p.get("item");
+                if (it0 instanceof Map<?, ?> m0) gk = "M|" + str(firstOf((Map<String, Object>) m0, SRC_CODE_FIELDS));
+            }
             if (!groups.containsKey(gk)) { groups.put(gk, new ArrayList<>()); groupKeys.add(gk); groupIndex.put(gk, groupKeys.size() - 1); }
             groups.get(gk).add(p);
         }
         List<Map<String, Object>> targetItems = new ArrayList<>();
+        // 组键 → 该组第一行在 targetItems 里的下标(赠品拆行后一组可能占 2 行,不再等于 groupIndex)
+        Map<String, Integer> groupFirstRow = new LinkedHashMap<>();
+        double giftSum = 0d;
         for (String gk : groupKeys) {
             List<Map<String, Object>> members = groups.get(gk);
             Map<String, Object> item = (Map<String, Object>) members.get(0).get("item");
@@ -835,7 +879,29 @@ public class PushGenerateHandler implements PanelActionHandler {
                 Object v = item.get(m.get("from"));
                 if (v != null) row.put(m.get("to"), v);
             }
+            groupFirstRow.put(gk, targetItems.size());
             row.put(tgtQtyLabel, round2(qty));      // 合并后的本次送料数量(打印量 + 未打印量)
+            if (mergeByMaterial) {
+                // 合并行的三个数:数量 = 合计、赠品数量 = 其中赠品、单价取**正常行**、金额只算正常那份
+                double giftTotal = 0d;
+                Double price = null;
+                for (Map<String, Object> p : members) {
+                    // ⚠ 取**来源明细行**(item)而不是候选行(row):候选行是 baseRow() 挑出来的展示字段,
+                    //   不含「赠品数量/单价」(实测 giftTotal 恒 0、单价 0 就丢) —— 合并的账必须按原始行算。
+                    Object sr = p.get("item");
+                    if (!(sr instanceof Map<?, ?> mr)) continue;
+                    @SuppressWarnings("unchecked") Map<String, Object> m2 = (Map<String, Object>) mr;
+                    giftTotal += numOf(m2.get("赠品数量"));
+                    if (price == null && numOf(m2.get("单价")) > 0) price = numOf(m2.get("单价"));
+                }
+                if (tgtDef.byLabel("赠品数量") != null) row.put("赠品数量", round2(giftTotal));
+                if (price != null) {
+                    row.put("单价", price);
+                    if (tgtDef.byLabel("金额") != null) {
+                        row.put("金额", GiftSplit.amountOf(qty, giftTotal, price));
+                    }
+                }
+            }
             if (rowHasBatch) row.put("批次号", batchNo);   // 行随单头(同一批次号,头行一致)
             // 行级「采购单号」(2026-11-13 用户口径「明细行都要带采购订单号,不能只有表头有」):
             // 头一跳(来源 = 采购订单)时把**订单号**写进每一行;下游各站由 detailMap 的
@@ -849,9 +915,73 @@ public class PushGenerateHandler implements PanelActionHandler {
                 if (whBin != null) break;
             }
             applyWhBin(row, whBin, tgtDef);
+            // ★ 赠品拆行(2026-12-04 用户口径「生单上加入赠品数量…在送料暂收正常显示,到采购入库再区分开来」)
+            //   ① 采购订单 → 送料暂收:该行填了「赠品数量」G ⇒ 落**两行** ——
+            //      正常行(数量 = 本次数量 N、带价)+ 赠品行(数量 G、单价 0、金额 0、采购订单行号 0);
+            //      赠品**不占**订单行的已送量(它本来就不计价):占用链只记正常那部分 N。
+            //   ② 来料检验 → 采购入库:源行是**合并行**(数量 = N+G、赠品数量 = G、合格数量 = 实收基数)
+            //      ⇒ 按 GiftSplit.pickQty 再拆两行(短装时赠品先被扣:正常 800 + 赠品 0)。
+            double gift = giftQtyOf(giftQtyByLine, members);
+            boolean inSplit = "QC_INSP".equals(sourcePanel) && "PURCHASE_IN".equals(targetPanel);
+            if (inSplit) {
+                // 检验单的「到货合计」落在「送检数量」上(数量列在检验单上没有),赠品数量单列 —— 两个都要能取到
+                double total = numOf(item.get("送检数量"));
+                if (total <= 0) total = numOf(item.get("数量"));
+                double srcGift = numOf(item.get("赠品数量"));
+                double[] parts = GiftSplit.pickQty(total, srcGift, qty);
+                row.put(tgtQtyLabel, parts[0]);
+                if (tgtDef.byLabel("赠品数量") != null) row.put("赠品数量", srcGift > GiftSplit.EPS ? parts[1] : null);
+                if (tgtDef.byLabel("是否赠品") != null) row.put("是否赠品", null);
+                targetItems.add(row);
+                if (parts[1] > GiftSplit.EPS) {
+                    Map<String, Object> g = new LinkedHashMap<>(row);
+                    g.put(tgtQtyLabel, parts[1]);
+                    g.put("单价", 0d);
+                    g.put("金额", 0d);
+                    if (tgtDef.byLabel("含税单价") != null) g.put("含税单价", 0d);
+                    if (tgtDef.byLabel("含税金额") != null) g.put("含税金额", 0d);
+                    if (tgtDef.byLabel("采购订单行号") != null) g.put("采购订单行号", "0");
+                    if (tgtDef.byLabel("赠品数量") != null) g.put("赠品数量", parts[1]);
+                    if (tgtDef.byLabel("是否赠品") != null) g.put("是否赠品", "是");
+                    targetItems.add(g);
+                }
+                continue;
+            }
+            if (gift > GiftSplit.EPS && "QC_RECV".equals(targetPanel)) {
+                row.put(tgtQtyLabel, round2(qty));                 // 正常行只放正常量
+                if (tgtDef.byLabel("赠品数量") != null) row.put("赠品数量", null);
+                targetItems.add(row);
+                Map<String, Object> g = new LinkedHashMap<>(row);
+                g.put(tgtQtyLabel, round2(gift));
+                g.put("单价", 0d);
+                g.put("金额", 0d);
+                if (tgtDef.byLabel("采购订单行号") != null) g.put("采购订单行号", "0");
+                if (tgtDef.byLabel("赠品数量") != null) g.put("赠品数量", round2(gift));
+                targetItems.add(g);
+                giftSum += gift;
+                continue;
+            }
             targetItems.add(row);
         }
 
+        // ★ 覆盖草稿(2026-12-04 用户口径「生单重新覆盖草稿,把原来草稿的数据更新」):
+        //   同一来源单、同一目标面板、还停在草稿的下游单 ⇒ **复用它**(单号不变,表头+明细整体重写)。
+        //   配套:上游弃审时对草稿下游只释放链路、不作废(见 ButtonService.slUnauditCascade),
+        //   于是"弃审-改数-再审核-再生单"全程只有一张下游单,不会再堆一串"已作废"。
+        //   只对采购链下游两站开放:其他链路(采购订单→暂收这类"分批送料")每次生单本就该是新批次,
+        //   覆盖会连批次号一起改掉,语义不对。
+        if ("QC_INSP".equals(targetPanel) || "PURCHASE_IN".equals(targetPanel)) {
+            String reuseNo = buttonService.reusableDraftNo(sourcePanel, sourceNo, targetPanel);
+            if (reuseNo != null) {
+                buttonService.releaseLinksInto(targetPanel, reuseNo);
+                targetHead.put("编号", reuseNo);
+            } else if (buttonService.hasAuditedDownstream(sourcePanel, sourceNo, targetPanel)) {
+                // 2026-12-04:弃审时把草稿留下了(链路已释放),若现场直接把那张草稿审掉,
+                // 再点生单就会新建出**同一来源的第二张** ⇒ 这里直接拦下并说清怎么改。
+                throw new IllegalStateException("本单已有一张**已审核**的下游单据,不能重复生单:"
+                        + "请先弃审那张单据(或直接改它),再回来重新生单");
+            }
+        }
         Map<String, Object> formData = new LinkedHashMap<>(targetHead);
         formData.put("detail", Map.of("items", targetItems));
         Map<String, Object> saved = buttonService.save(tgtDef, formData, false);
@@ -876,7 +1006,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             //   原行的已送也不会把打印量算进去(见 isolatedLineKey 注释)。
             //   明细行被合并成一行的场合(同一订单行的隔离行 + 原行),两条 link **指向同一行**:
             //   单据上是一行 400,账上仍是 350 + 50 两笔,两边都不失真。
-            Integer gi = groupIndex.get(orderKeyOf(str(pk.get("lineKey"))));
+            Integer gi = groupFirstRow.get(orderKeyOf(str(pk.get("lineKey"))));
             Integer tgtId = (gi != null && gi < tgtIds.size()) ? tgtIds.get(gi) : null;
             links.add(new VoucherFlowService.BatchLine(
                     str(pk.get("lineKey")),
@@ -888,7 +1018,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         // 报账占用链路上的批号:form_flow_link.batch_no 一直留空会让「按批次反查链路」少一条线索
         jdbc.update("UPDATE form_flow_link SET batch_no = ? WHERE batch_id = ? AND ISNULL(batch_no, N'') = N''",
                 batchNo, batchId);
-        if (inheritKey == null) batchService.bind(batchId, targetPanel, newNo, round2(sum)); // 继承批次键时不改台账(归订单那一跳)
+        if (inheritKey == null) batchService.bind(batchId, targetPanel, newNo, round2(sum + giftSum)); // 继承批次键时不改台账(归订单那一跳)
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("编号", newNo);
@@ -896,7 +1026,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         out.put("批次键", batchId);
         out.put("单据状态", "草稿");
         out.put("gotoPanel", targetPanel);
-        out.put("本次送料合计", round2(sum));
+        out.put("本次送料合计", round2(sum + giftSum));   // 赠品也是随货送出去的货(用户口径「只加入数量」)
         return out;
     }
 
@@ -1092,10 +1222,22 @@ public class PushGenerateHandler implements PanelActionHandler {
     public Map<String, Object> generateOne(String sourcePanel, String action, String sourceNo, String user,
                                            Map<String, Double> qtyByLineKey, String batchNo,
                                            Map<String, Map<String, Object>> whBinByLine) {
+        return generateOne(sourcePanel, action, sourceNo, user, qtyByLineKey, batchNo, whBinByLine, null);
+    }
+
+    /**
+     * 生单(带**行级赠品数量**)。分批链路的目标面板直接转发给
+     * {@link #generateBatch} 的九参版本 —— 赠品拆行只在那一处实现,避免两条路各写一套。
+     */
+    public Map<String, Object> generateOne(String sourcePanel, String action, String sourceNo, String user,
+                                           Map<String, Double> qtyByLineKey, String batchNo,
+                                           Map<String, Map<String, Object>> whBinByLine,
+                                           Map<String, Double> giftQtyByLine) {
         String target = pushTarget(sourcePanel, action);
         if (target == null) throw new IllegalStateException("该动作没有可用的生单目标:" + action);
         if (isBatchTarget(target)) {
-            return generateBatch(sourcePanel, target, sourceNo, user, qtyByLineKey, null, batchNo, whBinByLine);
+            return generateBatch(sourcePanel, target, sourceNo, user, qtyByLineKey, null, batchNo, whBinByLine,
+                    giftQtyByLine);
         }
         return generateLines(sourcePanel, action, target, sourceNo, user, qtyByLineKey, whBinByLine);
     }
@@ -1351,8 +1493,10 @@ public class PushGenerateHandler implements PanelActionHandler {
         List<String> orderNos = new ArrayList<>();
         // 勾选行收集(顺序 = 文档顺序 × 行顺序;最终 targetItems 与 links 共用这一份顺序)
         record Pick(String sourceNo, Map<String, Object> item, Map<String, Object> row,
-                    double qty, String lineKey) { }
+                    double qty, String lineKey, double gift) { }
         List<Pick> picks = new ArrayList<>();
+        // 行级赠品数量(2026-12-04):lineKey → 该行随货赠送的数量;缺省 = 无赠品,行为与改动前完全一致
+        Map<String, Double> giftByLine = new LinkedHashMap<>();
 
         // ── 第一轮:**先**把所有来源单的状态与供应商核完(业务规则优先于数量校验)──
         // 用户口径「可以选择同一供应商的单据」——混了别的供应商要第一句就说清,而不是先报某行超量。
@@ -1393,6 +1537,11 @@ public class PushGenerateHandler implements PanelActionHandler {
                     String key = str(lm.get("lineKey"));
                     if (key.isEmpty()) continue;
                     qtyByLine.put(key, lm.get("qty") == null ? 0d : numOf(lm.get("qty")));
+                    Object gq = lm.get("giftQty");
+                    if (gq != null && !String.valueOf(gq).isBlank()) {
+                        double gv = numOf(gq);
+                        if (gv > GiftSplit.EPS) giftByLine.put(key, gv);
+                    }
                 }
             }
             if (qtyByLine.isEmpty()) throw new IllegalStateException("合单生单的来源单没有勾选行:" + no);
@@ -1424,7 +1573,7 @@ public class PushGenerateHandler implements PanelActionHandler {
                     throw new IllegalStateException(no + " " + label + "本次送料量 " + round2(qty)
                             + " 超出允许上限 " + round2(cap));
                 }
-                picks.add(new Pick(no, item, r, qty, lineKey));
+                picks.add(new Pick(no, item, r, qty, lineKey, giftByLine.getOrDefault(lineKey, 0d)));
             }
         }
         if (picks.size() < 1) throw new IllegalStateException("合单生单没有可送的行");
@@ -1468,7 +1617,8 @@ public class PushGenerateHandler implements PanelActionHandler {
 
         // —— 目标行:N 张单的行并进同一张,逐行记住「采购单号(合单前订单号)」——
         List<Map<String, Object>> targetItems = new ArrayList<>();
-        List<Pick> rowPick = new ArrayList<>();      // targetItems 下标 ↔ Pick(占用建 link 用)
+        List<Pick> rowPick = new ArrayList<>();      // Pick ↔ 它的**正常行**下标(赠品拆行后不再等于位置)
+        List<Integer> rowIdx = new ArrayList<>();    // rowPick[i] 在 targetItems 里的下标(占用建 link 用)
         for (Pick p : picks) {
             Map<String, Object> row = new LinkedHashMap<>();
             for (Map<String, String> m : detailMap) {
@@ -1482,7 +1632,19 @@ public class PushGenerateHandler implements PanelActionHandler {
             applySourceFlags(sourcePanel, target, p.item(), row);
             Map<String, Object> whBin = whBinCacheOf(docs, p.sourceNo(), p.lineKey());
             applyWhBin(row, whBin.isEmpty() ? null : whBin, tgtDef);
+            rowIdx.add(targetItems.size());
             targetItems.add(row);
+            // ★ 赠品拆行(2026-12-04,与 generateBatch 同口径):送了赠品 ⇒ 暂收落两行,
+            //   正常行带价、赠品行 0 价 0 金额且采购订单行号 0;赠品不进占用链(不算订单已送量)。
+            if (p.gift() > GiftSplit.EPS && "QC_RECV".equals(target)) {
+                Map<String, Object> g = new LinkedHashMap<>(row);
+                g.put(tgtQtyLabel, round2(p.gift()));
+                g.put("单价", 0d);
+                g.put("金额", 0d);
+                if (tgtDef.byLabel("采购订单行号") != null) g.put("采购订单行号", "0");
+                if (tgtDef.byLabel("赠品数量") != null) g.put("赠品数量", round2(p.gift()));
+                targetItems.add(g);
+            }
             rowPick.add(p);
         }
 
@@ -1500,8 +1662,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         for (int i = 0; i < rowPick.size(); i++) {
             Pick p = rowPick.get(i);
             if (p.qty() <= 0) continue;
-            sum += p.qty();
-            Integer tgtId = i < tgtIds.size() ? tgtIds.get(i) : null;
+            sum += p.qty() + p.gift();
+            Integer tgtId = (i < rowIdx.size() && rowIdx.get(i) < tgtIds.size()) ? tgtIds.get(rowIdx.get(i)) : null;
             linksBySource.computeIfAbsent(p.sourceNo(), k -> new ArrayList<>()).add(new VoucherFlowService.BatchLine(
                     p.lineKey(),
                     tgtId == null ? null : newNo + "#" + tgtId,

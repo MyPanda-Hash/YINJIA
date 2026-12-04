@@ -26,7 +26,8 @@ import java.util.Map;
  *       批次号在「采购订单→送料暂收单」生单那一刻定稿、逐站继承到检验单,报告与目录行**建单即带号**,
  *       不再有"等采购入库审核回填")。</li>
  *   <li><b>检验状态</b>开局「正在检验中」;「完成」按钮校验关联的检验单与检验数据记录都已审批
- *       (检验单=已审核;检验数据记录=已归档/已审核),通过后置「已完成检验」并可同时给出「是否合格」。</li>
+ *       (检验单=已审核;检验数据记录=已归档/已审核),通过后置「已完成检验」;
+ *       「是否合格」是<b>完成检验的必填项</b>(2026-12-02 口径),候选词表来自标准库 qc.catalog_result。</li>
  *   <li><b>两个单号</b>:检验单号(查看详情/跳转)+ 检验数据记录单号(数据挂靠键)。</li>
  *   <li><b>「修改」按钮</b>:把「已完成检验」回弹为「正在检验中」(目录移出完成态后,才可反审核挂靠单据),
  *       并写一条修改记录(复用 yj_doc_modify_log,由既有「修改记录」按钮展示)。</li>
@@ -221,13 +222,25 @@ public class QcCatalogService {
     /**
      * 「完成」:校验挂靠单据已审批 → 置「已完成检验」并给出是否合格。
      *
+     * <p>2026-12-02 用户口径:「合不合格用标准库来维护。可以增加,并且是必填才能完成。」
+     * ⇒ 「是否合格」从「可空、先完成再补」的备注变成**完成检验的必填项**:
+     * <ul><li>候选词表来自标准库(yj_field.data_type=标准库 + dict_sql=库编码;
+     *     播种见 tools/migrate-qc-catalog-result-stdlib-20261202.sql),界面「标准库维护」里可增删条目;</li>
+     * <li>空值在**服务端**硬拦 —— 前端弹窗的校验只是顺手,绕过按钮直接调接口同样被拒。</li></ul>
+     *
      * @param inspStatus 检验单状态(由 ButtonService 按同一状态机推导后传入)
      * @param recStatus  检验数据记录状态(同上;已归档/已审核都算已审批)
-     * @param qualified  是否合格(合格/不合格,可空 —— 允许先完成、后补判定)
+     * @param qualified  是否合格(必填;取值来自标准库 qc.catalog_result)
      */
     @Transactional
     public Map<String, Object> completeRow(Long rowId, String inspStatus, String recStatus, String qualified, String user) {
         Map<String, Object> row = rowOf(rowId);
+        // 必填先行:先报缺项,别让用户补完检验单审批才发现判定没选
+        String q = str(qualified).trim();
+        if (q.isEmpty()) {
+            throw new IllegalStateException("「是否合格」为必填项:请先在「完成检验」弹窗里选择"
+                    + "(候选可在「标准库维护」里增删)");
+        }
         String inspNo = str(row.get("检验单号")), recNo = str(row.get("检验数据记录单号"));
         if (inspNo.isBlank()) throw new IllegalStateException("该目录行没有关联检验单,无法完成");
         if (!"已审核".equals(inspStatus)) {
@@ -237,9 +250,8 @@ public class QcCatalogService {
         if (!("已归档".equals(recStatus) || "已审核".equals(recStatus))) {
             throw new IllegalStateException("关联检验数据记录 " + recNo + " 尚未审批(当前:" + recStatus + "),请先完成报告审批/归档");
         }
-        String q = str(qualified);
         jdbc.update("UPDATE qc_catalog_detail SET 检验状态=?, 是否合格=?, asp_user2=?, asp_time2=GETDATE() WHERE id=?",
-                ST_DONE, q.isBlank() ? null : q, user, rowId);
+                ST_DONE, q, user, rowId);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", rowId);
         out.put("检验状态", ST_DONE);

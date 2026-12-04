@@ -1,0 +1,7 @@
+﻿const task = await taskSpace('mix-record-20261202')
+console.log('task keys: ' + Object.keys(task).join(','))
+const p = task.page('p1')
+console.log('page keys: ' + Object.keys(p).join(','))
+const np = await task.newPage('p2')
+console.log('newPage type: ' + typeof np + ' keys: ' + (np ? Object.keys(np).join(',') : 'null'))
+await task.finish({ keep: [] })

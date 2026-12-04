@@ -1,0 +1,3 @@
+﻿SET NOCOUNT ON;
+SELECT TOP 3 * FROM yj_doc_status;
+GO

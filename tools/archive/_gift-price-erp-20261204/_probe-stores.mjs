@@ -1,0 +1,11 @@
+﻿import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { fetchAppToken, kingdeeGet } from '../../../deploy/kingdee-client.mjs';
+const HERE = dirname(fileURLToPath(import.meta.url));
+const cfg = JSON.parse(readFileSync(join(HERE,'../../../deploy/push/config.json'),'utf8').replace(/^\uFEFF/,'')).kingdee;
+cfg.outerInstanceId = cfg.sandboxInstanceId;
+const tk = await fetchAppToken(cfg); cfg.domain = tk.domain || cfg.domain;
+const stores = (await kingdeeGet(cfg, tk.token, '/jdy/v2/bd/store', { page:'1', page_size:'20' })).rows || [];
+console.log('store keys:', Object.keys(stores[0]||{}).join(','));
+for (const s of stores) console.log(`  ${s.number} | ${s.name} | is_allow_freight=${s.is_allow_freight} | sp=${s.sp_id||'-'}`);

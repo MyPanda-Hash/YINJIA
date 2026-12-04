@@ -13,7 +13,16 @@
     · 扫码卡:扫物料码 → **解锁**该项(只有扫到本单清单里的料才放数量框)→
       「确认」写入 → 重新锁回扫码状态 → 再扫下一个;
     · 明细卡:每行 应投 / 实投(带标签、各占一行);
-    · 底栏:全部确认完毕才点得亮「提交并打印」。
+    · 底栏:全部确认完毕才点得亮「提交」。
+
+  【2026-12-06 改口径:手机端不打混料报表,提交后直接进半成品称重】
+  「现在手机端不用打印报表了,并且把扫码混料和半成品打印合并成扫码混料就行。就是扫工单码,
+    然后扫对应物料码,秤重量。填四个时间,转速的选项。然后点击提交,混料记录那边就要有记录,
+    然后就跳转等待重新成品秤重,打印半成品的标识卡。」
+  ⇒ ① 提交不再调混料单打印(纸面仍可在**电脑端**「混料记录」里看/导出);
+     ② 提交成功即 `router.replace` 到**半成品称重/打标**页(单据身份 = 混料单号);
+     ③ 「转速」从纯输入改成**可选可输**(候选取历史已用值,`/px/mix/task` 的 `转速选项`);
+     ④ 已保存单据的底栏由「补打印」改成「去称重 / 打半成品标」。
 
   【2026-11-19 改口径:数量只认电子秤,不许手输】
   「手机扫码混料,扫物料码解锁后,不能手动填写数据,应该实时抓取电子秤的数据。
@@ -24,12 +33,12 @@
   【与生产领料的三点小区别(其余一模一样)】
   ① **数量来自电子秤实时读数(只读)**:扫物料解锁 → 数字自己跳 → 核对无误点「确认」;
   ② 明细右侧是 **应投 / 实投**(领料是 需求 / 已领),因为混料是"该投多少 vs 秤上实际多少";
-  ③ 底栏是「提交并打印」(用户口径「整单保存。保存后自动打印」),领料是「提交转生产领料单」。
+  ③ 底栏「提交」后进半成品称重打标(领料是「提交转生产领料单」)。
 
   【两种入口,同页两种模式】
   · 未完成(`?wo=工单号&line=行号`):取 `/px/mix/task` → 可扫料/确认/撤回/提交;
-  · 已完成(`?docNo=PL…`):取 `/px/mix/doc` → **只读** + 「补打印」(用户口径「保留单据,
-    重新扫码后进入可以补打印」),不给任何扫码与提交控件。
+  · 已完成(`?docNo=PL…`):取 `/px/mix/doc` → **只读**,底栏给「去称重 / 打半成品标」,
+    不给任何扫码与提交控件。
 -->
 <template>
   <div class="mp">
@@ -51,9 +60,9 @@
     <div v-if="errText" class="mp-err mp-err-top">{{ errText }}</div>
     <div v-if="okText" class="mp-ok mp-err-top">{{ okText }}</div>
 
-    <!-- 只读提示:已保存的混料单只做核对与补打印 -->
+    <!-- 只读提示:已保存的混料单只做核对;做完可去半成品称重/打标 -->
     <div v-if="readOnly" class="mp-ro">
-      {{ tt('已提交的混料单只能查看与补打印;要再配一锅请回「扫码混料」扫工单码重新开一张') }}
+      {{ tt('已提交的混料单只能查看;要再配一锅请回「扫码混料」扫工单码重新开一张。下方「去称重 / 打半成品标」接着做半成品') }}
     </div>
 
     <!-- 抬头 -->
@@ -64,6 +73,8 @@
       <div class="mp-kv"><span>{{ tt('规格型号') }}</span><b>{{ head.规格型号 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('计量单位') }}</span><b>{{ head.计量单位 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('生产线') }}</span><b>{{ head.生产线 || '—' }}</b></div>
+      <!-- 配方版本号:2026-12-06「扫码生产单后填充配方信息」—— 版本号随配方(混料物料清单)一起带出 -->
+      <div class="mp-kv"><span>{{ tt('配方版本号') }}</span><b class="mono">{{ head.配方版本号 || '—' }}</b></div>
       <div v-if="!readOnly" class="mp-kv"><span>{{ tt('排产数量') }}</span><b class="num">{{ fmtQty(head.排产数量) }}</b></div>
       <!-- 未完成时还没有本锅单号(提交才生成),这里显示的是**这张工单行上一锅**已保存的号 -->
       <div class="mp-kv">
@@ -193,11 +204,80 @@
       </div>
     </section>
 
-    <!-- 底栏:未完成 = 提交并打印(全部确认才可点);已完成 = 补打印 -->
+    <!-- 工艺参数(2026-12-06 图1「配料记录格式要求」:开始/结束时间、转速、物料水分 = 手动输入)
+         提交前填;提交时随单据一起落库,纸面《成型配料记录》右七列直接印这四个值。 -->
+    <section v-if="!readOnly" class="mp-card">
+      <div class="mp-sec">
+        <span>{{ tt('工艺参数') }}</span>
+        <span class="mp-sec-num">{{ tt('提交前填写') }}</span>
+      </div>
+      <div class="mp-param">
+        <label class="mp-param-row">
+          <span class="mp-param-lab"><i>*</i>{{ tt('开始时间') }}</span>
+          <el-date-picker
+            v-model="params.开始时间"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm"
+            format="YYYY-MM-DD HH:mm"
+            size="large"
+            :placeholder="tt('配料开始时间')"
+          />
+        </label>
+        <label class="mp-param-row">
+          <span class="mp-param-lab"><i>*</i>{{ tt('结束时间') }}</span>
+          <el-date-picker
+            v-model="params.结束时间"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm"
+            format="YYYY-MM-DD HH:mm"
+            size="large"
+            :placeholder="tt('配料结束时间')"
+          />
+        </label>
+        <label class="mp-param-row">
+          <span class="mp-param-lab">{{ tt('转速') }}</span>
+          <!-- 2026-12-06 用户口径「填四个:时间、转速…」⇒ 转速做成**选项**:候选取历史用过的值,
+               同时允许直接输入新的。用 el-autocomplete 而不是 el-select + allow-create:
+               实测 select 的 allow-create 在手机上"输入后直接点提交"会把输入吞掉
+               (界面显示 1500、v-model 仍是空、库里存空);autocomplete 的 v-model 就是输入框本身,
+               选了候选或自己打字都不会丢。 -->
+          <el-autocomplete
+            v-model="params.转速"
+            size="large"
+            clearable
+            :fetch-suggestions="querySpeeds"
+            :placeholder="tt('选择或输入转速')"
+            value-key="value"
+          />
+        </label>
+        <label class="mp-param-row">
+          <span class="mp-param-lab">{{ tt('物料水分') }}</span>
+          <el-input v-model="params.物料水分" size="large" clearable :placeholder="tt('如 8.5%（选填）')" />
+        </label>
+      </div>
+      <div class="mp-hint">
+        {{ tt('开始/结束时间必填（已按扫码时间预填，可改）；转速与物料水分选填，填了就会印到纸面上') }}
+      </div>
+    </section>
+
+    <!-- 只读(已提交的单):把落库的工艺参数摊开,和纸面对得上 -->
+    <section v-if="readOnly && hasParams" class="mp-card">
+      <div class="mp-sec">
+        <span>{{ tt('工艺参数') }}</span>
+      </div>
+      <div class="mp-kv"><span>{{ tt('开始时间') }}</span><b class="mono">{{ head.开始时间 || '—' }}</b></div>
+      <div class="mp-kv"><span>{{ tt('结束时间') }}</span><b class="mono">{{ head.结束时间 || '—' }}</b></div>
+      <div class="mp-kv"><span>{{ tt('转速') }}</span><b>{{ head.转速 || '—' }}</b></div>
+      <div class="mp-kv"><span>{{ tt('物料水分') }}</span><b>{{ head.物料水分 || '—' }}</b></div>
+      <div class="mp-kv"><span>{{ tt('配料人') }}</span><b>{{ head.配料人 || '—' }}</b></div>
+      <div class="mp-kv"><span>{{ tt('确认人') }}</span><b>{{ head.确认人 || '—' }}</b></div>
+    </section>
+
+    <!-- 底栏:未完成 = 提交并进称重(全部确认才可点);已完成 = 去半成品称重/打标 -->
     <div class="mp-foot">
       <template v-if="readOnly">
-        <el-button type="primary" size="large" :loading="printing" @click="reprint">
-          {{ tt('补打印') }}
+        <el-button type="primary" size="large" class="mp-foot-btn" @click="goSemiPrint">
+          {{ tt('去称重 / 打半成品标') }}
         </el-button>
       </template>
       <template v-else>
@@ -212,7 +292,7 @@
           :disabled="!progress.ok"
           @click="submit"
         >
-          {{ tt('提交并打印') }}
+          {{ tt('提交') }}
         </el-button>
       </template>
     </div>
@@ -241,11 +321,13 @@ import {
   mixProgress,
   applyConfirm,
   buildScanPayload,
+  buildSaveDocPayload,
+  checkMixParams,
+  normDateTime,
   scaleReadingOf,
   checkScaleReading,
   scaleDeviceIdOf,
 } from '@/business/mixScan'
-import { printSlip } from '@/business/slipPrintFlow'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
 
@@ -263,7 +345,7 @@ const nativeScan = hasNativeScan()
 const woNo = computed(() => String(route.query.wo || '').trim())
 const lineNo = computed(() => Number(route.query.line) || 0)
 const docNo = computed(() => String(route.query.docNo || '').trim())
-/** 已保存的单据(只读 + 补打印)= 带了 docNo */
+/** 已保存的单据(只读;可跳去半成品称重打标)= 带了 docNo */
 const readOnly = computed(() => !!docNo.value)
 
 const loading = ref(false)
@@ -272,23 +354,48 @@ const matText = ref('')
 const matLoading = ref(false)
 const saving = ref(false)
 const submitting = ref(false)
-const printing = ref(false)
 
 const errText = ref('')
 const okText = ref('')
-/**
- * 跨「提交 → 跳到只读视图」这一次路由切换的提示(打印结果等)。
- *
- * <p>为什么要它:提交成功后 {@code router.replace} 到 {@code ?docNo=…},watch 会把提示条清空,
- * 现场就看不到「已调用本机打印 / 已发送到打印电脑」这句 —— 而打印恰是提交后最需要人手确认的一件事。
- */
-let carriedMsg = ''
 
 /** 抬头(未完成 / 只读两种来源统一成这一份键) */
 const head = ref({})
 const rows = ref([])
 /** 解锁中的物料(扫到本单清单里的料才非空) */
 const cur = ref(null)
+
+/**
+ * 工艺参数(2026-12-06 图1「配料记录格式要求」)。
+ *
+ * <p>「开始时间 / 结束时间 / 转速 / 物料水分 = 手动输入」⇒ 提交前在这一页填;
+ * 默认值只做**省事**用(开始时间 = 本单第一笔扫料时间,结束时间 = 现在),四个格子都能改。
+ * 提交时随 `/px/mix/save` 一起写库,纸面右七列直接印这四个值。
+ */
+const params = ref({ 开始时间: '', 结束时间: '', 转速: '', 物料水分: '' })
+/** 转速候选(服务端按历史已用值给,`/px/mix/task` 的 `转速选项`;空则退化成纯输入) */
+const speedOptions = ref([])
+/**
+ * 转速下拉的候选过滤(el-autocomplete 的 fetch-suggestions)。
+ *
+ * <p>候选 = 历史已用过的转速(同一车间就那几个数);输入框本身**既是选择也是录入** ——
+ * 现场临时换个转速,直接打字提交即可,不会因为"不是候选"而丢掉(见模板里那段注释)。
+ */
+function querySpeeds(query, cb) {
+  const q = String(query || '').trim()
+  const list = speedOptions.value
+    .filter((v) => !q || v.includes(q))
+    .map((v) => ({ value: v }))
+  cb(list)
+}
+/** 只读模式:库里到底有没有工艺参数(全空就不摆这张卡,别让人以为没填成功) */
+const hasParams = computed(() => ['开始时间', '结束时间', '转速', '物料水分'].some((k) => String(head.value[k] || '').trim()))
+
+/** 当前时间文案(与 value-format 一致:yyyy-MM-dd HH:mm) */
+function nowText() {
+  const d = new Date()
+  const p2 = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`
+}
 
 /** 电子秤实时读数 */
 const scaleVal = ref(0)
@@ -369,6 +476,8 @@ watch([woNo, lineNo, docNo], () => {
 function softReset() {
   matText.value = ''
   cur.value = null
+  // 换单/换模式时工艺参数也跟着重来(下一张单的默认值由 load() 重新给)
+  params.value = { 开始时间: '', 结束时间: '', 转速: '', 物料水分: '' }
   clearMsg()
 }
 
@@ -404,13 +513,19 @@ async function load() {
         产品编码: String(d.产品编号 || ''),
         生产线: String(d.车间 || ''),
         排产数量: 0,
+        // 2026-12-06:纸面抬头里的这几格(图1 要求的施工艺参数与签字人)在只读页也要看得到
+        配方版本号: String(d.配方版本号 || ''),
+        开始时间: String(d.开始时间 || ''),
+        结束时间: String(d.结束时间 || ''),
+        转速: String(d.转速 || ''),
+        物料水分: String(d.物料水分 || ''),
+        配料人: String(d.配料人 || ''),
+        确认人: String(d.确认人 || ''),
       }
       rows.value = toSavedRows(d.明细)
       // 规格型号 / 计量单位:纸面没有这两列,从明细第一行取(与生产领料单抬头同口径,缺就显示 —)
       head.value.规格型号 = rows.value[0]?.规格 || ''
       head.value.计量单位 = rows.value[0]?.单位 || ''
-      // 提交后带过来的提示(打印结果):见 carriedMsg 注释
-      if (carriedMsg) { okText.value = carriedMsg; carriedMsg = '' }
       return
     }
     if (!woNo.value) { errText.value = tt('没有指定单据:请从「扫码混料」列表点进来'); return }
@@ -427,7 +542,15 @@ async function load() {
       生产线: String(d.生产线 || ''),
       排产数量: Number(d.排产数量) || 0,
       工单行id: Number(d.工单行id) || 0,
+      // 配方版本号:扫码生产单后由服务端按《混料物料清单》带出(图1「配方版本号」那一格)
+      配方版本号: String(d.配方版本号 || ''),
+      开始时间: String(d.开始时间 || ''),
     }
+    // 工艺参数默认值只填一次(用户在页面上改过就不要再覆盖):开始时间 ← 本单首笔扫料时间,结束时间 ← 现在
+    if (!params.value.开始时间) params.value.开始时间 = normDateTime(head.value.开始时间) || nowText()
+    if (!params.value.结束时间) params.value.结束时间 = nowText()
+    // 转速候选:历史已用值(服务端给),页面做成「可选可输」
+    speedOptions.value = Array.isArray(d.转速选项) ? d.转速选项.map((v) => String(v || '').trim()).filter(Boolean) : []
     rows.value = toMixRows(d.明细)
   } catch (e) {
     errText.value = errMsgOf(e) || tt('加载单据失败')
@@ -550,17 +673,27 @@ function pickRow(r) {
 }
 
 /**
- * 提交(整单保存)+ 自动打印。
+ * 提交(整单保存)→ **直接进这一锅的半成品称重页**(不再打混料报表)。
  *
- * 用户口径「全部物料确认完毕后,才可以提交」—— 按钮按 progress.ok 置灰,后端 `saveDoc`
- * 还会按混料物料清单再校一遍(界面隐藏从来不是安全边界)。
+ * <p>2026-12-06 用户口径:「现在手机端不用打印报表了,并且把扫码混料和半成品打印合并成扫码混料就行……
+ * 然后点击提交,混料记录那边就要有记录,然后就跳转等待重新成品秤重,打印半成品的标识卡。」
+ * ⇒ 提交只做两件事:落库(混料记录立刻可查)+ 跳到半成品称重/打标页(单据身份 = 混料单号);
+ * 原来「保存后自动打《成型配料记录》」那一步在手机上取消(纸面仍可在电脑端混料记录里看/导出)。
  */
 async function submit() {
   if (readOnly.value || !progress.value.ok) return
-  // 与「生产领料」的提交同一道确认:这是会落库出纸的动作,不给一次明确的"确定提交"太容易误触
+  // 工艺参数先过闸(2026-12-06 图1:开始/结束时间手动输入;缺格不许提交,纸上那一格不能是空的)
+  const chk = checkMixParams(params.value)
+  if (!chk.ok) {
+    errText.value = chk.reason === 'end-before-start'
+      ? tt('结束时间不能早于开始时间')
+      : `${tt('请先填写')}${chk.missing.map((k) => tt(k)).join(' / ')}`
+    return
+  }
+  // 与「生产领料」的提交同一道确认:这是会落库的动作,不给一次明确的"确定提交"太容易误触
   try {
     await ElMessageBox.confirm(
-      tt('提交后生成一张混料单并自动打印,本单不能再修改。确定提交?'),
+      tt('提交后生成一张混料单(混料记录里立刻可查),并进入半成品称重打标;本单不能再修改。确定提交?'),
       tt('提交确认'),
       { confirmButtonText: tt('确定提交'), cancelButtonText: tt('取消'), type: 'warning' },
     )
@@ -568,20 +701,16 @@ async function submit() {
   submitting.value = true
   clearMsg()
   try {
-    const res = await request.post('/px/mix/save', {
-      工单号: woNo.value,
-      工单行号: lineNo.value,
-    })
+    const res = await request.post('/px/mix/save', buildSaveDocPayload({ order: head.value, params: params.value }))
     const saved = res.data?.data || res.data || {}
     const no = String(saved['单据编号'] || '').trim()
     if (!no) throw new Error(tt('保存后没有拿到混料单号'))
     ElMessage.success(tt('提交成功') + ':' + no)
     okText.value = tt('提交成功') + ':' + no
-    // 保存后自动打印(用户口径「保存后自动打印」)—— 打印失败不撤销单据
-    await doPrint(no, 'mobileMix.submit')
-    // 切到只读视图看这张已提交的单(再配一锅回列表重扫工单);打印结果跟着带过去
-    carriedMsg = okText.value
-    router.replace({ path: '/panelx/list/MOBILE_MIX_SCAN/doc', query: { docNo: no } })
+    // 2026-12-05 用户口径:「半成品打印:就是在混料提交后,要根据混料单据号保存,就跳转到半成品打印
+    //   对应单据的界面。」+ 2026-12-06「不用打印报表了……跳转等待重新成品秤重,打印半成品的标识卡」
+    // ⇒ 直接进这一锅的半成品称重页,现场不用再回列表找单、也不用重扫工单码。
+    router.replace({ path: '/panelx/list/MOBILE_SEMI_PRINT/doc', query: { docNo: no, from: 'mix' } })
   } catch (e) {
     errText.value = errMsgOf(e) || tt('提交失败')
   } finally {
@@ -589,32 +718,11 @@ async function submit() {
   }
 }
 
-/**
- * 打一张混料单:优先发打印站点(MIX_SLIP),没电脑在线就退回浏览器打印层。
- *
- * 打印**永远不该让业务回滚**(单据已经存了),失败只提示;成功则让后端累加打印次数,
- * 这样"补打印"列表里能看出这张单已经出过几张纸。
- */
-async function doPrint(no, source) {
-  const docNumber = String(no || '').trim()
-  if (!docNumber) return null
-  printing.value = true
-  try {
-    const r = await printSlip({ kind: 'MIX', docNo: docNumber, source })
-    if (r.ok) request.post('/px/mix/printed', { 单据编号: docNumber }).catch(() => {})
-    okText.value = r.ok
-      ? `${r.mode === 'station' ? tt('已发送到打印电脑') : tt('已调用本机打印')}：${docNumber}`
-      : `${tt('打印失败')}：${docNumber}${r.message ? ' · ' + r.message : ''}`
-    return r
-  } finally {
-    printing.value = false
-  }
-}
-
-/** 只读模式:补打印(已保存的单据一直在库里,不做任何数据改动,只加打印次数) */
-async function reprint() {
-  await doPrint(docNo.value || head.value.单号, 'mobileMix.reprint')
-  await load()
+/** 已保存的混料单:不再打混料报表,而是去「半成品称重 / 打标」那一页(与合并后的菜单口径一致) */
+function goSemiPrint() {
+  const no = String(docNo.value || head.value.单号 || '').trim()
+  if (!no) return
+  router.push({ path: '/panelx/list/MOBILE_SEMI_PRINT/doc', query: { docNo: no, from: 'mix' } })
 }
 
 // ═══════════ 电子秤(与生产领料的唯一硬件差别) ═══════════
@@ -764,6 +872,16 @@ function stopScalePolling() {
 .mp-kv > b { font-weight: 500; min-width: 0; word-break: break-all; }
 .mp-kv > b.ok { color: var(--el-color-success); }
 .mp-kv > b i { font-style: normal; color: var(--el-text-color-secondary); }
+
+/* 工艺参数(2026-12-06 图1「配料记录格式要求」):四个手填格,标签在左、控件在右,单指可点 */
+.mp-param { display: flex; flex-direction: column; gap: 8px; }
+.mp-param-row { display: flex; align-items: center; gap: 8px; }
+.mp-param-lab { width: 76px; flex: none; font-size: 13px; color: var(--el-text-color-secondary); }
+.mp-param-lab > i { font-style: normal; color: var(--el-color-danger); margin-right: 2px; }
+.mp-param-row :deep(.el-date-editor),
+.mp-param-row :deep(.el-input) { flex: 1; min-width: 0; }
+.mp-param-row :deep(.el-input__wrapper) { min-height: 44px; }
+.mp-param-row :deep(.el-input__inner) { font-size: 16px; }   /* 16px 以下 iOS 会自动放大 */
 
 /* 电子秤卡(只读读数:读数由后台每秒刷新,页面不给任何取值/输入按钮) */
 .mp-scale {

@@ -67,7 +67,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.2.0'
+$AgentVersion = '1.2.3'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'
 $ScriptPath = $PSCommandPath
@@ -232,7 +232,7 @@ function Send-LabelToPrinter {
         # 二维码图的 dataURL(2026-11-01):前端用 qrcode 库生成好传上来,这里直接贴进标签。
         # 空 = 不贴码(退回纯文字版,不让整张标签因为缺图而失败)。
         [string]$QrImage = '',
-        # 纸面「领料单」用的抬头与明细(2026-11-02):明细行 = 材料名称/规格/单位/请领数量/实发数量/备注
+        # 纸面「领料单」用的抬头与明细(2026-11-02):明细行 = 物料编码/材料名称/规格/单位/请领数量/实发数量/备注
         [string]$OutNo = '',
         [string]$Dept = '',
         [string]$PrintDate = '',
@@ -426,13 +426,21 @@ function Send-LabelToPrinter {
             $g.DrawString($pgText, $fontFoot, $gray, 590, 96)
         }
 
-        # ④ 明细表格:七列,行数 = max(8, 本页实际行数)
+        # ④ 明细表格:默认八列(订单号 + 物料编码 + …),行数 = max(8, 本页实际行数)
         $x0 = 22
         $y0 = 166
         # 列宽(总 780)。2026-11-06 重排:订单号从 168 收到 130(足够放 "GD-2026-11-0018#1"),
         #   省下来的宽度给「规格」(118→165)和「材料名称」(172→150),单位 45→45,
         #   避免 "滤芯内盖（闭孔）" 这类被截成 "滤芯内盖（闭孔"。
-        $colW = @(130, 138, 150, 70, 85, 85, 122)
+        # 2026-12-03 用户口径「所有打印的领料单和退料单都要在订单号后面都要带有物料编码」:
+        #   订单号后面插一列「物料编码」(116),宽度从 材料名称/规格/备注 里匀出来,总量仍 780。
+        #   任务自己带 7 列 `表头`(混料单老口径)⇒ 仍是原来那七列宽度与取值,一格不动。
+        $customHeads = (@($script:pHeads).Count -ge 7)
+        if ($customHeads) {
+            $colW = @(130, 138, 150, 70, 85, 85, 122)
+        } else {
+            $colW = @(116, 116, 120, 128, 62, 72, 72, 94)
+        }
         $totalW = 0
         foreach ($cw in $colW) { $totalW += $cw }
         $headH = 40
@@ -453,11 +461,11 @@ function Send-LabelToPrinter {
             $g.DrawLine($penLine, $x0, $yy, $x0 + $totalW, $yy)
         }
 
-        # 列头:默认「领料单」那七列;任务带了 `表头`(7 个)就整套换成它(混料单:
-        # 工单号/物料名称/规格/单位/计划用量/实际用量/备注)。个数不足 7 ⇒ 用默认补齐,
+        # 列头:默认「领料单」那八列(订单号 / 物料编码 / …);任务带了 `表头`(7 个)就整套换成它
+        # (混料单:工单号/物料名称/规格/单位/计划用量/实际用量/备注)。个数不足 7 ⇒ 用默认那套,
         # 免得少传一个字符串就把整张表的列头错位。
-        $heads = @('订单号', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注')
-        if (@($script:pHeads).Count -ge 7) {
+        $heads = @('订单号', '物料编码', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注')
+        if ($customHeads) {
             $heads = @($script:pHeads)[0..6]
         }
         $cx = $x0
@@ -472,17 +480,24 @@ function Send-LabelToPrinter {
             # 🔴 2026-11-05 用户报障「明细只有 3 行,却给了多行的数据」:
             #   以前空行也填「订单号」(GD-…-#1),看上去像 8 行明细全是同一张单。
             #   现在**只有真有数据的行**才写订单号,空行就是空格子(纸表留白)。
-            $vals = @('', '', '', '', '', '', '')
+            $vals = @()
+            for ($k = 0; $k -lt $colW.Count; $k++) { $vals += '' }
             if ($ri -lt $rows.Count) {
                 $row = $rows[$ri]
                 $q1 = ''
                 $q2 = ''
                 if ([double]$row.'请领数量' -gt 0) { $q1 = [string]$row.'请领数量' }
                 if ([double]$row.'实发数量' -gt 0) { $q2 = [string]$row.'实发数量' }
-                $vals = @(($script:pWoNo + $script:pLine), [string]$row.'材料名称', [string]$row.'规格', [string]$row.'单位', $q1, $q2, [string]$row.'备注')
+                if ($customHeads) {
+                    # 七列老口径(表头被任务覆盖的单):取值顺序与那七列一一对应,不插物料编码
+                    $vals = @(($script:pWoNo + $script:pLine), [string]$row.'材料名称', [string]$row.'规格', [string]$row.'单位', $q1, $q2, [string]$row.'备注')
+                } else {
+                    # 八列:订单号 后面紧跟 物料编码(2026-12-03 用户口径)
+                    $vals = @(($script:pWoNo + $script:pLine), [string]$row.'物料编码', [string]$row.'材料名称', [string]$row.'规格', [string]$row.'单位', $q1, $q2, [string]$row.'备注')
+                }
             }
             $cx = $x0
-            for ($i = 0; $i -lt 7; $i++) {
+            for ($i = 0; $i -lt $colW.Count; $i++) {
                 # 🔴 2026-11-06 第二轮(用户报「报表还是会省略,如计量单位这边」):
                 #   以前只给「材料名称/规格」折行,**其它列仍单行硬裁** —— 单位 "支（成型前）" 6 个字
                 #   在 45(≈11mm) 里只放得下 "支 (",后半截直接没了。
@@ -656,7 +671,8 @@ function Send-MixSheetToPrinter {
                 $takeN = [Math]::Min([int]$script:mixPerPage, $allRows.Count - $startAt)
                 $pageRows = @($allRows[$startAt..($startAt + $takeN - 1)])
             }
-            $rowCount = [Math]::Max(8, $pageRows.Count)
+            # 2026-12-07:不再补空行(用户报障「为什么打印出来有空行」)——有几个物料画几行
+            $rowCount = [Math]::Max(1, $pageRows.Count)
             $rowH = [Math]::Floor(($tableH - $headH) / $rowCount)
             $bodyH = $rowH * $rowCount
 
@@ -785,6 +801,151 @@ function Send-MixSheetToPrinter {
     $doc.Print()
 }
 
+function Send-SemiLabelsToPrinter {
+    <#
+      半成品标识卡(2026-12-07 用户口径:「现在打印不需要带报表了,但是要带半成品标识卡」)。
+
+      一张任务 = **多张标签**(一件一页),版式与手机端 business/semiLabel.js 一致:
+        混料编号 / 工单号#行号 / 物料编码 / 物料规格 / 重量 / 批次 / 生产日期 + 右下角二维码
+      每张标签自带 `二维码图`(前端用 qrcode 库渲好的 dataURL),没有就只打文字。
+
+      纸型:默认 100×120mm(与 semiLabel.LABEL_SIZE 同一档)。标签机纸不同时,
+      用 `-LabelW/-LabelH`(毫米)覆盖;打印机驱动里选好对应纸张即可,版式按比例自适应。
+    #>
+    param(
+        [array]$Labels = @(),
+        [double]$LabelW = 100,
+        [double]$LabelH = 120,
+        [string]$PdfPath = '',
+        [string]$PrinterName = ''
+    )
+    Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+    if (-not $Labels -or $Labels.Count -eq 0) { throw '这张任务没有标签内容(标签为空)' }
+
+    $doc = New-Object System.Drawing.Printing.PrintDocument
+    if ($PdfPath) {
+        $pdfPrinter = Get-PdfPrinterName
+        if (-not $pdfPrinter) {
+            $allPd = @(Get-InstalledPrinterNames)
+            throw ("这台电脑没有可用的 PDF 虚拟打印机。当前已装:" + ($allPd -join ' / '))
+        }
+        $doc.PrinterSettings.PrinterName = $pdfPrinter
+        $doc.PrinterSettings.PrintToFile = $true
+        $doc.PrinterSettings.PrintFileName = $PdfPath
+    } else {
+        $picked = Resolve-PrinterName $PrinterName
+        if (-not $picked) { $picked = Get-RealPrinterName -Prefer '' }
+        if ($picked) { $doc.PrinterSettings.PrinterName = $picked }
+        if (-not $doc.PrinterSettings.IsValid) {
+            $allPd = @(Get-InstalledPrinterNames)
+            throw ("打印机不可用:[$PrinterName]。这台电脑上可用的打印机:" + ($allPd -join ' / '))
+        }
+        if ($PrinterName -and $picked -ne $PrinterName) {
+            Say ("[打印机] 配置的「{0}」不在系统里,改用「{1}」" -f $PrinterName, $picked) 'Yellow'
+        }
+    }
+    $doc.DocumentName = 'YINJIA-MES 半成品标识卡'
+    $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+
+    try {
+        # 自定义纸型(标签机):优先找同名纸,找不到就按毫米自建(驱动不支持时按默认纸,内容仍按 mm 折算)
+        $wantName = ("{0}x{1}mm" -f [int]$LabelW, [int]$LabelH)
+        $ps = $doc.PrinterSettings.PaperSizes | Where-Object { $_.PaperName -eq $wantName } | Select-Object -First 1
+        if (-not $ps) {
+            try {
+                $inW = [int][Math]::Round(($LabelW / 25.4) * 100)
+                $inH = [int][Math]::Round(($LabelH / 25.4) * 100)
+                $raw = New-Object System.Drawing.Printing.PaperSize($wantName, $inW, $inH)
+                $doc.DefaultPageSettings.PaperSize = $raw
+            } catch {
+                Say "[WARN] 自定义标签纸型失败,按驱动默认纸输出: $($_.Exception.Message)" 'Yellow'
+            }
+        } else {
+            $doc.DefaultPageSettings.PaperSize = $ps
+        }
+        $doc.DefaultPageSettings.Landscape = $false
+        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+    } catch {
+        Say ("[WARN] 标签纸型设置失败,按默认纸输出: {0}" -f $_.Exception.Message) 'Yellow'
+    }
+
+    $script:semiLabels = @($Labels)
+    $script:semiPage = 0
+    $mm = { param($v) [double]$v }   # 1mm = Graphics 的 1 单位?不 —— 统一用 hundredths-inch 折算
+
+    $doc.add_PrintPage({
+        param($sender, $e)
+        try {
+            $g = $e.Graphics
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+            $black = [System.Drawing.Brushes]::Black
+            $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::Black, 1.2)
+            # 1mm = 100/25.4 hundredths-inch(PrintPage 里 Graphics 的单位就是 hundredths-inch)
+            $u = 100.0 / 25.4
+            $W = $LabelW * $u
+            $H = $LabelH * $u
+            $idx = [int]$script:semiPage
+            $all = @($script:semiLabels)
+            if ($idx -ge $all.Count) { return }
+            $l = $all[$idx]
+            $script:semiPage = $idx + 1
+
+            # 边框(细线,与手机端 0.35mm 一致)
+            $g.DrawRectangle($pen, 1, 1, ($W - 2), ($H - 2))
+
+            $rows = @(
+                @{ k = '混料编号'; v = [string]$l.'混料编号' },
+                @{ k = '工 单 号'; v = $(if ([int]$l.'工单行号' -gt 0) { "$($l.'工单号')#$($l.'工单行号')" } else { [string]$l.'工单号' }) },
+                @{ k = '物料编码'; v = [string]$l.'物料编码' },
+                @{ k = '物料规格'; v = [string]$l.'物料规格' },
+                @{ k = '重　　量'; v = $(if ([double]$l.'重量' -gt 0) { ("{0} {1}" -f $l.'重量', [string]$l.'计量单位').Trim() } else { '' }) },
+                @{ k = '批　　次'; v = [string]$l.'批次' },
+                @{ k = '生产日期'; v = [string]$l.'生产日期' }
+            )
+            $padX = 3 * $u
+            $top = 4 * $u
+            $rowH = [Math]::Floor(($H - $top - (30 * $u)) / $rows.Count)
+            $kFont = New-Object System.Drawing.Font('Microsoft YaHei', 9)
+            $vFont = New-Object System.Drawing.Font('Microsoft YaHei', 9.5, [System.Drawing.FontStyle]::Bold)
+            $kW = 24 * $u
+            $y = $top
+            foreach ($r in $rows) {
+                $g.DrawString($r.k + ':', $kFont, $black, ($padX + 1), ($y + 2))
+                $vx = $padX + $kW
+                $vw = $W - $vx - $padX - 2
+                $g.DrawString([string]$r.v, $vFont, $black, $vx, ($y + 2))
+                $g.DrawLine($pen, $vx, ($y + $rowH - 4), ($vx + $vw), ($y + $rowH - 4))
+                $y += $rowH
+            }
+
+            # 二维码:右下角(dataURL → 位图)
+            if ($l.'二维码图') {
+                try {
+                    $b64 = [string]$l.'二维码图'
+                    if ($b64 -match '^data:image/[a-z]+;base64,') { $b64 = $b64.Substring($b64.IndexOf(',') + 1) }
+                    $bytes = [Convert]::FromBase64String($b64)
+                    $ms = New-Object System.IO.MemoryStream(,$bytes)
+                    $img = [System.Drawing.Image]::FromStream($ms)
+                    $qr = 24 * $u
+                    $g.DrawImage($img, ($W - $qr - (3 * $u)), ($H - $qr - (3 * $u)), $qr, $qr)
+                    $img.Dispose(); $ms.Dispose()
+                } catch {
+                    Say "[WARN] 标签二维码解码失败,本轮只打文字: $($_.Exception.Message)" 'Yellow'
+                }
+            }
+
+            if (($idx + 1) -lt $all.Count) { $e.HasMorePages = $true }
+            $kFont.Dispose(); $vFont.Dispose(); $pen.Dispose()
+        } catch {
+            Say "[绘制失败] $($_.Exception.Message)" 'Red'
+            Say "  堆栈: $($_.ScriptStackTrace)" 'DarkYellow'
+            throw
+        }
+    })
+    $doc.Print()
+}
+
 function Send-JobSheet {
     <#
       一张打印任务的出纸分发器(2026-11-18):
@@ -836,6 +997,22 @@ function Invoke-PrintJob {
     # 有它就走专用版式,没有就还是领料单那套 —— 别的单据一个字节不受影响。
     $sheet = $null
     if ($Job.'纸面') { $sheet = $Job.'纸面' }
+    # 半成品标识卡(2026-12-07,与 deploy/print-agent 那份逐行一致):任务带 `标签` 数组
+    # ⇒ 一件一页打标识卡(不再走混料报表/领料单版式)。
+    $labels = @()
+    if ($Job.'标签') { $labels = @($Job.'标签') }
+    if ($labels.Count -gt 0) {
+        $stampSemi = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+        $safeSemi = ($outNo -replace '[^\w\-\.]', '_'); if (-not $safeSemi) { $safeSemi = 'semi' }
+        if ($Mode -eq 'Pdf') {
+            if (-not (Test-Path $PdfDir)) { New-Item -ItemType Directory -Path $PdfDir -Force | Out-Null }
+            $p = Join-Path $PdfDir ("$safeSemi" + "_semi_$stampSemi.pdf")
+            Send-SemiLabelsToPrinter -Labels $labels -PdfPath $p -PrinterName $printerN
+            return @{ ok = $true; mode = 'pdf'; pdfPath = $p; pdfDir = $PdfDir; labels = $labels.Count }
+        }
+        Send-SemiLabelsToPrinter -Labels $labels -PrinterName $printerN
+        return @{ ok = $true; mode = 'printer'; printer = $printerN; labels = $labels.Count }
+    }
     # 纸张(2026-11-05):由「自动打印」页按**每台电脑**配置,服务端派单时随任务下发(A5/A4)。
     # 缺省 A5(中一刀),与以前完全一致。
     $paper    = [string]($Job.'纸张')

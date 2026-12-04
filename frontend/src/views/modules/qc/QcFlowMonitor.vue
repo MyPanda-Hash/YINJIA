@@ -188,6 +188,8 @@
                     <em v-if="s.no" class="qcf-badge" :class="'tone-' + s.tone">{{ tt(s.status) }}</em>
                     <i v-if="s.date">{{ s.date }}</i>
                   </span>
+                  <!-- 2026-12-02 用户口径「暂收退料也要带数量」:与入库格的「实收 60」同款,退回格带上「退货 40」 -->
+                  <span v-if="s.qty" class="qcf-node-qty" :title="s.qtyTitle">{{ s.qty }}</span>
                   <span v-if="s.no && !canOpen(s.panel)" class="qcf-lock" :title="tt('无查看该面板的权限')">
                     <el-icon><Lock /></el-icon>
                   </span>
@@ -290,6 +292,7 @@
               <div v-if="row['退货单号']" class="qcf-l-sub">
                 <a class="qcf-link" :title="nodeTitleOf(row, 'ret')"
                    @click.stop="openDoc('QC_RETURN', row['退货单号'])">{{ tt('退货') }} {{ row['退货单号'] }}</a>
+                <span v-if="row['退货数量'] != null"> · {{ tt('退货数量') }} {{ num(row['退货数量']) }}</span>
               </div>
               <div v-if="row['不合格品处理单号']" class="qcf-l-sub">
                 <a class="qcf-link" :title="nodeTitleOf(row, 'tc')"
@@ -476,7 +479,13 @@ function chainOf(row) {
       return s
     }),
     ng: chain.ng.map((s) => {
-      if (s.key === 'ret') return { ...s, qty: retQty != null ? `${tt('退货')} ${num(retQty)}` : '' }
+      if (s.key === 'ret') {
+        return {
+          ...s,
+          qty: retQty != null ? `${tt('退货')} ${num(retQty)}` : '',
+          qtyTitle: `${tt('退货数量')} ${num(retQty)}`,
+        }
+      }
       return s
     }),
   }

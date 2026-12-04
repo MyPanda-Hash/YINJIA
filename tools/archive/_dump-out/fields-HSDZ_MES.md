@@ -16,6 +16,7 @@ FIELD	detail	80	物料描述	物料描述	文本	200	E--V		GFDA	mc	mc					14438
 FIELD	detail	90	单价	单价	小数	90	E--V		GFDA	mc	mc					14440
 FIELD	detail	100	数量	数量	小数	100	E--V		GFDA	mc	mc					14443
 FIELD	detail	110	计量单位	计量单位	文本	90	E--V		GFDA	mc	mc					14445
+FIELD	detail	110	赠品数量	赠品数量	小数	100	E--V									15583
 FIELD	detail	120	数量2	数量2	小数	90	E--V		GFDA	mc	mc					14447
 FIELD	detail	130	计量单位2	计量单位2	文本	90	E--V		GFDA	mc	mc					14448
 FIELD	detail	140	金额	金额	小数	100	E--V		GFDA	mc	mc					14451
@@ -209,6 +210,7 @@ COL	sl_recv_detail	备用20	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	sl_recv_detail	仓位编码	nvarchar(400)	null	送料暂收行的仓位编码(界面显示名「仓位」)。由采购订单生单时按行预填;参照仓位档案 WHLOC,按本行仓库级联。
 COL	sl_recv_detail	仓位名称	nvarchar(800)	null	送料暂收行的仓位名称(隐藏辅助列,参照回写用,与采购入库行同构)。
 COL	sl_recv_detail	仓位id	nvarchar(2000)	null	送料暂收行的仓位id(隐藏辅助列,参照回写/反查用)。
+COL	sl_recv_detail	赠品数量	decimal(9)	null	赠品数量:该行数量里属于赠品的份额(赠品不计价,单价与金额恒为 0)。判定口径 = 有采购订单号 + 采购订单行号 0 + 单价 0,与销售出库同一口径。
 
 ===== QC_INSP =====
 -- yj_field (place, seq)
@@ -220,6 +222,7 @@ FIELD	detail	50	单位	单位	参照	70	E-H-		UOM	计量单位名称	计量单�
 FIELD	detail	60	单价	单价	小数	100	E--V		GFDA	mc	mc			Unit Price		12861
 FIELD	detail	70	计量单位	计量单位	参照	90	E--V		UOM	计量单位名称	计量单位名称			Unit of measurement		12864
 FIELD	detail	80	送检数量	送检数量	小数	100	E--V		GFDA	mc	mc					12865
+FIELD	detail	85	赠品数量	赠品数量	小数	100	E--V									15584
 FIELD	detail	90	合格数量	合格数量	小数	100	ER-V		GFDA	mc	mc					12867
 FIELD	detail	100	不合格数量	不合格数量	小数	100	E--V		GFDA	mc	mc					12869
 FIELD	detail	110	报废数量	报废数量	小数	100	E-H-		GFDA	mc	mc					12872
@@ -254,10 +257,10 @@ FIELD	header	200	附件3	附件3	附件	220	E--V		GFDA	mc	mc					12890
 FIELD	header	210	附件4	附件4	附件	220	E--V		GFDA	mc	mc					12892
 FIELD	header	220	附件5	附件5	附件	220	E--V		GFDA	mc	mc					12894
 FIELD	header	230	附件6	附件6	附件	220	E--V		GFDA	mc	mc					12896
+FIELD	header	240	备注	备注	文本	220	E--V		GFDA	mc	mc			Remark		12897
 FIELD	header	260	审核人	审核人	参照	90	---V		EMP	员工名称	员工名称			Approved by		12900
 FIELD	header	270	审核时间	审核时间	文本	140	---V		GFDA	mc	mc			Approved at		12902
 FIELD	header	280	批次键	批次键	整数	80	--H-		GFDA	mc	mc					12904
-FIELD	header,detail	240	备注	备注	文本	220	E-H-		GFDA	mc	mc			Remark		12897
 FIELD	query,detail	10	物料编码	物料编码	参照	120	ER-V		INV	存货编码	存货名称			Material Code		12852
 FIELD	query,detail	170	条码	条码	文本	140	E-H-		GFDA	mc	mc					12884
 FIELD	query,header	10	单据编号	单据编号	文本	140	-R-V		GFDA	mc	mc			Document Number		12851
@@ -398,6 +401,7 @@ COL	qc_insp_detail	仓位编码	nvarchar(400)	null	来料检验行的仓位编�
 COL	qc_insp_detail	仓位名称	nvarchar(800)	null	来料检验行的仓位名称(隐藏辅助列,参照回写用)。
 COL	qc_insp_detail	仓位id	nvarchar(2000)	null	来料检验行的仓位id(隐藏辅助列,参照回写/反查用)。
 COL	qc_insp_detail	采购单号	nvarchar(400)	null	来料检验行的来源采购订单号(行级)。合单生单后一张暂收单可能跨多张采购订单,靠它与「采购订单行号」一起认出本行原属哪张订单的哪一行。
+COL	qc_insp_detail	赠品数量	decimal(9)	null	赠品数量:该行数量里属于赠品的份额(赠品不计价,单价与金额恒为 0)。判定口径 = 有采购订单号 + 采购订单行号 0 + 单价 0,与销售出库同一口径。
 
 ===== QC_RETURN =====
 -- yj_field (place, seq)
@@ -545,6 +549,7 @@ FIELD	detail	20	存货名称	存货名称	参照	140	ER-V		INV	存货名称	存�
 FIELD	detail	30	规格型号	规格型号	文本	140	E--V							Specification		13016
 FIELD	detail	40	实收数量	实收数量	小数	110	ER-V							Actual received quantity		13019
 FIELD	detail	50	计量单位	计量单位	下拉框	140	ER-V						SELECT v FROM (VALUES (N'件'),(N'kg'),(N'套'),(N'升')) AS t(v)	Unit of measurement		13021
+FIELD	detail	50	赠品数量	赠品数量	小数	100	E--V									15585
 FIELD	detail	60	实收数量2	实收数量2	小数	110	E--V							Paid-in quantity 2		13023
 FIELD	detail	70	计量单位2	计量单位2	下拉框	140	E--V						SELECT v FROM (VALUES (N'件'),(N'kg'),(N'套'),(N'升')) AS t(v)	Unit of measurement 2		13024
 FIELD	detail	80	单价	单价	小数	110	E--V							Unit Price		13027
@@ -1017,3 +1022,4 @@ COL	bl_purchase_in	备用18	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	bl_purchase_in	备用19	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	bl_purchase_in	备用20	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	bl_purchase_in	源行id	int(4)	null	多仓库入库的拆分组锚点:组内所有行(含原行)都记原始行 id,原行 id=源行id 的那行是父行;空=没拆过(2026-11-17)
+COL	bl_purchase_in	赠品数量	decimal(9)	null	赠品数量:该行数量里属于赠品的份额(赠品不计价,单价与金额恒为 0)。判定口径 = 有采购订单号 + 采购订单行号 0 + 单价 0,与销售出库同一口径。

@@ -27,7 +27,10 @@ import java.util.Map;
  * 现在**都收口到本类**,以后改定位键/单位换算/排序只改这一处。
  *
  * <h3>定位键</h3>
- * {@code bs_mix_bom.产品编号 + 烧结类型} 是清单的定位键(见 {@link ProcBomArchiveSyncService})。
+ * {@code bs_mix_bom.产品编号} 是清单的定位键 —— **一个产品只有一张清单**(2026-12-04 用户口径:
+ * 「一个物料有多个配方,按最新的配方来覆盖;混料物料清单只保留一个bom」,见
+ * {@link ProcBomArchiveSyncService})。{@code 烧结类型} 只是「这张清单从哪来」的来源标记
+ * (烧结工艺清单 / X烧结工艺清单),**不是**定位键;同一产品的多张旧清单已由归档同步合并/作废。
  * 清单里的产品编号是**原始产品编码**:归档时已剥掉烧结单的 {@code -tb} 后缀,也不带半成品的
  * {@code **TB} 标记。所以取数时把调用方给的编码归一成候选集再查:
  * <pre>
@@ -35,8 +38,8 @@ import java.util.Map;
  *   A-48-41-tb → A-48-41   (烧结工艺清单里的写法)
  *   T410       → T410      (成品编码:扫码混料按工单产品找)
  * </pre>
- * 同一产品可能有**两种烧结**各一张清单(烧结工艺清单 / X烧结工艺清单)⇒ 按
- * 「烧结工艺清单 → X烧结工艺清单 → 其它」优先取一张,**不把两张的行合并**(合并会把同一物料算两遍)。
+ * 若历史上仍留着同产品多张(迁移脚本尚未跑到的库),取数按「版本号倒序 → 单据编号倒序」
+ * 取最新那张,**不把多张的行合并**(合并会把同一物料算两遍)。
  *
  * <h3>用量口径(与领料/称重两端共用)</h3>
  * 混料清单里的「单支含量g」是**每 1 支成品的克数**,而生产领料单/电子秤按**存货档案的计量单位**记账
@@ -54,6 +57,7 @@ import java.util.Map;
 @Service
 public class MixBomService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MixBomService.class);
     /** 面板码(与 {@link ProcBomArchiveSyncService#PANEL_MIX_BOM} 同一张面板) */
     public static final String PANEL = ProcBomArchiveSyncService.PANEL_MIX_BOM;
 
@@ -69,7 +73,7 @@ public class MixBomService {
      * @param docNo       清单单据编号(号池 MIX)
      * @param productCode 清单上的产品编号(已是原始编码)
      * @param productName 产品名称
-     * @param sinterType  烧结类型(烧结工艺清单 / X烧结工艺清单)
+     * @param sinterType  烧结类型(**来源标记**,烧结工艺清单 / X烧结工艺清单 —— 不是定位键,一个产品只有一张清单)
      * @param sourceNo    产生本清单的烧结单号(溯源自 {@code 来源单号})
      * @param lines       明细行(见 {@link #rowsOf(String)} 的键)
      */
@@ -101,9 +105,9 @@ public class MixBomService {
                         + "   AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code = 'MIX_BOM'"
                         + "       AND s.doc_no = b.[单据编号] AND s.canceled = 'Y')"
                         + " GROUP BY b.[单据编号], b.[产品编号], b.[产品名称], b.[烧结类型], b.[来源单号]"
-                        + " ORDER BY CASE WHEN ISNULL(b.[烧结类型],N'') = N'烧结工艺清单' THEN 0"
-                        + "               WHEN ISNULL(b.[烧结类型],N'') = N'X烧结工艺清单' THEN 1 ELSE 2 END,"
-                        + "          MAX(ISNULL(b.[版本号],N'')) DESC, b.[单据编号] DESC",
+                        // 一个产品只该有一张(2026-12-04 口径);真出现多张时按「最新那张」取:
+                        // 版本号(源配方单的版本,V+日期,倒序即最新)→ 单据编号倒序。
+                        + " ORDER BY MAX(ISNULL(b.[版本号],N'')) DESC, b.[单据编号] DESC",
                 codes.toArray());
         if (docs.isEmpty()) {
             List<Map<String, Object>> orphans = jdbc.queryForList(
@@ -121,10 +125,48 @@ public class MixBomService {
             return emptyDoc();
         }
         Map<String, Object> doc = docs.get(0);
+        // 表头「版本号」= 产生这张清单的烧结工艺清单的版本号(2026-12-06 用户口径「混料物料清单要把烧结
+        // 工艺清单的版本号也带入表头」)。历史清单(2026-12-06 之前同步的)这一格可能是空的 ——
+        // 那时 INSERT 里还没带版本号,或源单当时没填:这里按「来源单号」回查源烧结单补出,
+        // 否则扫码混料纸面的「配方版本号」会永远空着(用户要的正是它)。
+        // 存量数据由 tools/migrate-mix-bom-version-20261206.sql 一次性覆盖补齐,这里只是兜底。
+        String ver = str(doc.get("ver"));
+        if (ver.isEmpty()) ver = sourceVersionOf(str(doc.get("src")));
         Doc head = new Doc(str(doc.get("no")), str(doc.get("prod")), str(doc.get("pname")),
-                str(doc.get("stype")), str(doc.get("src")), str(doc.get("ver")), List.of());
+                str(doc.get("stype")), str(doc.get("src")), ver, List.of());
         return new Doc(head.docNo(), head.productCode(), head.productName(), head.sinterType(),
                 head.sourceNo(), head.version(), linesOf(head.docNo()));
+    }
+
+    /**
+     * 按「来源单号」回查源烧结工艺清单表头的**版本号**(混料物料清单表头版本号的历史兜底)。
+     *
+     * <p>只在清单自己的 `版本号` 为空时调用:同一张清单的版本号只有源单一个出处
+     * (清单上的那一格是同步过去的副本),所以这里不去猜、也不取"最新归档",只认来源单号。
+     * 查不到(源单已删/编码不是烧结单号)就给空串,调用方照旧留空。
+     */
+    private String sourceVersionOf(String sourceNo) {
+        String no = str(sourceNo);
+        if (no.isEmpty()) return "";
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT ISNULL(版本号, N'') AS ver FROM dbo.rd_mold_proc_head WHERE 单据编号 = ?"
+                            + " AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " UNION ALL"
+                            + " SELECT ISNULL(版本号, N'') AS ver FROM dbo.rd_x_sinter_head WHERE 单据编号 = ?"
+                            + " AND ISNULL(asp_cancel,'N') <> 'Y'", no, no);
+            for (Map<String, Object> r : rows) {
+                String ver = str(r.get("ver"));
+                if (!ver.isEmpty()) {
+                    log.debug("[混料物料清单] 表头版本号为空,按来源单 {} 补出 {}", no, ver);
+                    return ver;
+                }
+            }
+        } catch (RuntimeException e) {
+            // 两张烧结头表缺失/字段被改名都不该让取料失败(清单本身是好的,只是版本号补不出来)
+            log.warn("[混料物料清单] 回查来源单 {} 的版本号失败(表头留空,不影响取料):{}", no, e.getMessage());
+        }
+        return "";
     }
 
     /**

@@ -118,8 +118,12 @@ Head '3 守护任务(每 1 分钟自检)'
 try {
     $q = (& cmd.exe /c 'schtasks /query /tn "YinjiaMesPrintAgent-Watch" /fo list /v' 2>&1 | Out-String)
     if ($q -match 'YinjiaMesPrintAgent-Watch') {
+        # 2026-12-02:原来按"任务名/状态/上次运行…"这些**中文标签**过滤 —— 现场 Win7 上
+        #   cmd 输出编码对不上时一条都匹配不到 ⇒ 这一段整片空白,现场误判成"没有守护任务"
+        #   (补启动那边则说"没有 ← 需要补",两边打架)。改成原样输出全部非空行,宁可长一点。
         foreach ($ln in ($q -split "`r?`n")) {
-            if ($ln -match '任务名|TaskName|状态|Status|上次运行|Last Run|上次结果|Last Result|要运行的任务|Task To Run|登录模式|Logon Mode') { Out2 ('  ' + $ln.Trim()) }
+            $s = $ln.Trim()
+            if ($s) { Out2 ('  ' + $s) }
         }
     } else { Out2 '  [没有] 守护任务不存在 —— 代理掉了不会自动起来(重跑一次「安装.bat」)' }
 } catch { Out2 ('  查询失败:' + $_.Exception.Message) }
@@ -244,10 +248,19 @@ if (-not $health) {
     else { Out2 '  ✗ 有代理进程但端口不通:多半是卡住/启动失败,双击「卸载.bat」再「安装.bat」;日志见第 9 段。' }
 } else {
     $pollField = $null
-    try { if ($health.PSObject.Properties.Name -contains 'poll') { $pollField = [bool]$health.poll } } catch { }
+    # ⚠ 2026-12-02:原来是 $health.PSObject.Properties.Name -contains 'poll' —— PS 2.0 的
+    #   PSMemberInfoCollection 没有 Name,这句抛异常被 catch 吞掉 ⇒ $pollField 恒为 $null ⇒
+    #   现场 Win7 一律被误判成「旧版代理、没有 poll 字段」(2026-12-02 诊断.txt 第 11 段就是这么错的,
+    #   明明 /health 里 poll:true)。改成按名字索引,PS2 / PS5 都可用。
+    try { if ($health.PSObject.Properties['poll']) { $pollField = [bool]$health.poll } } catch { }
     if ($pollField -eq $false) { Out2 '  ✗ 进程活着,但**轮询已经停了**(不会领任务 = 面板离线):守护任务应会在 1 分钟内自动重启;若没重启,手动双击「安装.bat」。' }
     elseif ($pollField -eq $null) { Out2 '  ! 这是旧版代理(没有 poll 字段):建议把新文件夹拷过来、重跑「安装.bat」升级。' }
-    elseif ($station) { Out2 ('  ✓ 本机代理在跑、在拉任务;若面板仍显示离线,那是站点名不一致(见第 7 段:服务器上叫「' + $station + '」吗)。') }
+    elseif ($station) {
+        # 2026-12-02 补充:进程在跑、轮询也在转,但服务器上这台离线 ⇒ 先怀疑令牌过期后静默空转
+        Out2 ('  ✓ 本机代理在跑、在拉任务。若面板仍显示离线:看第 7 段「最近心跳」是否为空 ——')
+        Out2 '     为空 ⇒ 多半是 24 小时令牌过期后静默空转(说明.md §十五):双击「补启动.bat」按 R 重启即恢复;'
+        Out2 ('     不为空 ⇒ 站点名不一致(服务器上叫「' + $station + '」吗)。')
+    }
     else { Out2 '  ✓ 本机代理在跑;但没配服务器地址,不会自动领任务。' }
 }
 

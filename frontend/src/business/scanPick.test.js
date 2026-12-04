@@ -29,13 +29,36 @@ test('码内容:公司代码式异常形态 → no-code / too-many', () => {
 // 老的三段码不许带 boxQty 键(deepEqual 会炸),新的四段码才多这一项。
 test('码内容:标识卡第 4 段 = 每箱数量(2026-11-24)', () => {
   assert.deepEqual(parseBarcode('0@Y-S-Z@20261021004@200'),
-    { ok: true, code: 'Y-S-Z', batch: '20261021004', boxQty: 200 }, '四段码拆出每箱数量')
+    { ok: true, code: 'Y-S-Z', batch: '20261021004', qty: 200, boxQty: 200 }, '四段码拆出每箱数量')
   assert.deepEqual(parseBarcode('0@Y-S-Z@20261021004@12.5'),
-    { ok: true, code: 'Y-S-Z', batch: '20261021004', boxQty: 12.5 }, 'kg 类物料每箱数量带小数')
+    { ok: true, code: 'Y-S-Z', batch: '20261021004', qty: 12.5, boxQty: 12.5 }, 'kg 类物料每箱数量带小数')
   assert.deepEqual(parseBarcode('0@Y-S-Z@20261021004'),
-    { ok: true, code: 'Y-S-Z', batch: '20261021004' }, '三段老码不变(没有 boxQty 键)')
+    { ok: true, code: 'Y-S-Z', batch: '20261021004' }, '三段老码不变(没有 qty/boxQty 键)')
   assert.equal(parseBarcode('0@A@B@0').reason, 'too-many', '第 4 段为 0/非正数 ⇒ 当扫错码拦下')
   assert.equal(parseBarcode('0@A@B@200@9').reason, 'too-many', '第 5 段 ⇒ 仍然是扫错码')
+})
+
+// 🔴 2026-12-05 用户口径:「现在是标签的二维码有 3 种。1.是直接物料编码 2.是物料编码+批次号+数量
+//   3.其实和 2 相同,物料编码+批次号+重量。这 3 种都要可以扫码。」
+//   前两种旧码本来就能扫;第三种(`编码|批次|重量`)以前会被判 too-many —— 现在放开第 3 段。
+test('码内容:三种现场标签码都要能扫(2026-12-05)', () => {
+  // ① 直接物料编码
+  assert.deepEqual(parseBarcode('YJ-TXS-002'), { ok: true, code: 'YJ-TXS-002', batch: '' })
+  // ② 物料编码+批次号+数量
+  assert.deepEqual(parseBarcode('YJ-TXS-002|20261202|3000'),
+    { ok: true, code: 'YJ-TXS-002', batch: '20261202', qty: 3000, boxQty: 3000 })
+  // ③ 物料编码+批次号+重量(半成品标签出的就是这种)
+  assert.deepEqual(parseBarcode('S031-1|SX-20261205|1.5'),
+    { ok: true, code: 'S031-1', batch: 'SX-20261205', qty: 1.5, boxQty: 1.5 })
+  // 批次为空但带重量(中间段留空)
+  assert.deepEqual(parseBarcode('S031-1||2.25'),
+    { ok: true, code: 'S031-1', batch: '', qty: 2.25, boxQty: 2.25 })
+  // 第 3 段不是正数 ⇒ 仍按扫错码拦下(宁可拦,不要把乱码当重量)
+  assert.equal(parseBarcode('A|B|C').reason, 'too-many')
+  assert.equal(parseBarcode('A|B|0').reason, 'too-many')
+  assert.equal(parseBarcode('A|B|-1').reason, 'too-many')
+  // 第 4 段 ⇒ 仍是扫错码(不猜)
+  assert.equal(parseBarcode('A|B|1|2').reason, 'too-many')
 })
 
 test('码内容:只有编码(不分批物料)也算合法', () => {
@@ -52,8 +75,9 @@ test('码内容:以 | 开头(没有编码) → no-code', () => {
   assert.equal(parseBarcode('|20260826').reason, 'no-code')
 })
 
-test('码内容:三段及以上 → too-many(扫错码)', () => {
-  assert.equal(parseBarcode('A|B|C').reason, 'too-many')
+test('码内容:第 4 段以上 → too-many(扫错码)', () => {
+  // 2026-12-05 起第 3 段(数量/重量)合法,所以这里的判据是"4 段起"
+  assert.equal(parseBarcode('A|B|1|2').reason, 'too-many')
 })
 
 test('码内容:首尾空格被 trim', () => {

@@ -333,24 +333,33 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   assert.ok(topCodes.indexOf('mobileScan') < topCodes.indexOf('plan'),
     '手机扫码应排在生产计划之前')
 
-  // ② 两个同级分组(2026-11-09:原 4 项包进「生产扫码登记」,与「实验室记录手机登记」同级)
-  assert.deepEqual((scan.children || []).map((c) => c.code), ['prodScanReg', 'labMobile'])
-  assert.deepEqual((scan.children || []).map((c) => c.title), ['生产扫码登记', '实验室记录手机登记'])
+  // ② 同级分组(2026-11-09:原 4 项包进「生产扫码登记」,与「实验室记录手机登记」同级)
+  //   2026-12-05:再插入「自制料制程拍照」—— 与实验室记录同一套骨架,但对象是研发管理·自制料的制程记录
+  assert.deepEqual((scan.children || []).map((c) => c.code), ['prodScanReg', 'labMobile', 'selfmadePhoto'])
+  assert.deepEqual((scan.children || []).map((c) => c.title),
+    ['生产扫码登记', '实验室记录手机登记', '自制料制程拍照'])
 
   // ③ 生产扫码登记 = 原来那 4 项,面板码/标题/地址/顺序一律不变
   //   (2026-11-16:在「生产领料」后插入「其他领料 / 其他退料」两页,原有 4 项的相对顺序不变)
   //   (2026-11-18:再插入「生产退料」—— 退料从生产领料里独立成面板,紧跟生产领料之后)
+  //   (2026-12-05:混料之后插入「半成品打印 / 半成品领料」—— 混料提交直接跳半成品打印)
+  //   (2026-12-06:「半成品打印」并入「扫码混料」不再单独占菜单 —— 混料提交后自动进那一单的称重/打标页)
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
-    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet', 'mobileMixScan', 'mobileReport', 'printStation'])
+    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet',
+      'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileSemiPick', 'mobileReport', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
-    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET', 'MIX_SCAN', 'MOBILE_REPORT', 'PRINT_STATION'])
+    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET',
+      'MIX_SCAN', 'MIX_SCAN', 'MIX_SCAN', 'SEMI_PICK', 'MOBILE_REPORT', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
-    ['生成工单领料/退料单', '生产领料', '生产退料', '其他领料', '其他退料', '扫码混料', '工序报工', '自动打印'])
+    ['生成工单领料/退料单', '生产领料', '生产退料', '其他领料', '其他退料',
+      '扫码混料', '混料完成确认', '混料记录扫码', '半成品领料', '工序报工', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
     '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
     '/panelx/list/MOBILE_MIX_SCAN',
+    '/panelx/list/MOBILE_MIX_CONFIRM', '/panelx/list/MOBILE_MIX_QUERY',
+    '/panelx/list/MOBILE_SEMI_PICK',
     '/panelx/list/MOBILE_REPORT', '/sys/printStation',
   ])
   // 2026-11-16:其他领料 = 其他出库单(扣库存);其他退料 = 生产退料单(业务类型仍写「生产退料」)
@@ -390,6 +399,13 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   assert.ok(!(lab.children || []).some((c) => c.panelCode === 'INSTR_SUMMARY'),
     '手机端「实验室记录手机登记」只做登记,不放汇总页')
 
+  // ⑤ 自制料制程拍照(2026-12-05):一个分组一张叶子,面板码**复用 RD_SELFMADE**
+  //   (能看这张单的人才看得到拍照页 —— 不另造页面码,省一套授权与译名)
+  const smp = scan.children.find((c) => c.code === 'selfmadePhoto')
+  assert.equal(smp.title, '自制料制程拍照')
+  assert.deepEqual((smp.children || []).map((c) => c.panelCode), ['RD_SELFMADE'])
+  assert.deepEqual((smp.children || []).map((c) => c.path), ['/panelx/list/MOBILE_SELFMADE_PHOTO'])
+
   // 旧位置不得再残留(生产计划组里) —— 否则侧栏两个「生产领料」入口
   const plan = menuTree.find((n) => n.code === 'plan')
   assert.ok(!(plan.children || []).some((c) => c.code === 'prodPick' || c.code === 'prodReport'),
@@ -422,13 +438,15 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
  *   所以这里钉「菜单树里不得再有这 7 张面板的入口/标题」,不是「面板已删」——
  *   恢复 = 放开 menus.js 里那 7 行 `【2026-12-01 隐藏】` 注释,届时本用例改回 11 项。
  */
-test('生产过程组 = 工序报工单/报工记录/完工明细/混料记录(2026-12-01 七项记录类面板摘除菜单入口)', () => {
+test('生产过程组 = 工序报工单/报工记录/完工明细/混料记录/半成品领料记录(2026-12-01 云端摘除七项记录类菜单入口)', () => {
   const proc = menuTree.find((n) => n.code === 'prodProcess')
+  // 2026-12-01 云端把 7 张记录类面板摘出菜单(PROD_ABN/DAY_REPORT/FEED_CONFIRM/MIX_RECORD/GRAN_RECORD/WH_RECORD/PACK_CONFIRM),
+  // 合并 origin/main 时保留该决定;本地 2026-12-05 新增的「半成品领料记录」SEMI_PICK_LIST 照旧紧跟混料记录之后。
   assert.deepEqual((proc.children || []).map((c) => c.panelCode), [
-    'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'WO_MIXING_LIST',
+    'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'WO_MIXING_LIST', 'SEMI_PICK_LIST',
   ])
   assert.deepEqual((proc.children || []).map((c) => c.title), [
-    '工序报工单', '报工记录', '完工明细', '混料记录',
+    '工序报工单', '报工记录', '完工明细', '混料记录', '半成品领料记录',
   ])
   // 摘的是菜单入口,不是面板 ⇒ 全树范围内都不得再出现这 7 个面板码/标题
   const all = JSON.stringify(menuTree)

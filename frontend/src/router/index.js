@@ -271,10 +271,53 @@ const routes = [
         path: 'panelx/list/MOBILE_MIX_SCAN/doc', component: () => import('@/views/mobile/MobileMixDoc.vue'),
         meta: { title: '混料单明细', code: 'mobileMixDoc', panelCode: 'MIX_SCAN' },
       },
+      // 混料完成确认(2026-12-07 新增):列出「已提交 + 确认人为空」的混料单,点确认把「确认人」写成本账号。
+      //   用户口径:「手机端加一个混料完成确认面版……点击确认后,列表里面的对应的单据就消失。
+      //   电脑端的确认人就填入。不要之前确认人的填入逻辑了」
+      {
+        path: 'panelx/list/MOBILE_MIX_CONFIRM', component: () => import('@/views/mobile/MobileMixConfirm.vue'),
+        meta: { title: '混料完成确认', code: 'mobileMixConfirm', panelCode: 'MIX_SCAN' },
+      },
+      // 混料记录扫码(2026-12-07 新增):扫半成品标识卡二维码 → 反查物料编码/批次号 → 显示混料记录详情。
+      {
+        path: 'panelx/list/MOBILE_MIX_QUERY', component: () => import('@/views/mobile/MobileMixQuery.vue'),
+        meta: { title: '混料记录扫码', code: 'mobileMixQuery', panelCode: 'MIX_SCAN' },
+      },
       // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单 → 选工序 → 填完工数量 → 提交。
       {
         path: 'panelx/list/MOBILE_REPORT', component: () => import('@/views/mobile/MobileReport.vue'),
         meta: { title: '工序报工', code: 'mobileReport', panelCode: 'MOBILE_REPORT' },
+      },
+      // ══════════ 2026-12-05:半成品打印 / 半成品领料 / 自制料制程拍照 ══════════
+      // 用户口径:①「半成品打印:在混料提交后,要根据混料单据号保存,就跳转到半成品打印对应单据的
+      //   界面。也可以后面进入到半成品打未印单据进行,进入对应单据,进行称重后打印。」
+      //   ②「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
+      //   就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」
+      //   ③「自制料制成拍照录入:……多个子批次号可以按顺序拍照(需要在电脑上新增并且已经保存,
+      //   登录手机后才可以看到,一个子批次号有正反两面要照,然后再到下一个。并且要方便拍错修改)。」
+      //
+      // 页面级虚拟面板 SEMI_PRINT / SEMI_PICK(定义见后端 PagePanelRegistry)。
+      // ⚠ 三条静态路径都必须排在下面 `panelx/list/:panelCode` 参数路由**之前**,
+      //   否则会被通用面板列表页(PanelxList)吃掉。
+      {
+        path: 'panelx/list/MOBILE_SEMI_PRINT', component: () => import('@/views/mobile/MobileSemiPrint.vue'),
+        meta: { title: '半成品打印', code: 'mobileSemiPrint', panelCode: 'SEMI_PRINT' },
+      },
+      // 半成品打印 · 单据页(?docNo=混料单号):逐件称重 + 打标签。
+      //   扫码混料提交成功后自动跳到这里(见 MobileMixDoc.submit),事后也能从列表补打。
+      {
+        path: 'panelx/list/MOBILE_SEMI_PRINT/doc', component: () => import('@/views/mobile/MobileSemiPrintDoc.vue'),
+        meta: { title: '半成品打印单', code: 'mobileSemiPrintDoc', panelCode: 'SEMI_PRINT' },
+      },
+      {
+        path: 'panelx/list/MOBILE_SEMI_PICK', component: () => import('@/views/mobile/MobileSemiPick.vue'),
+        meta: { title: '半成品领料', code: 'mobileSemiPick', panelCode: 'SEMI_PICK' },
+      },
+      // 自制料制程拍照(?no=单据编号):权限复用 RD_SELFMADE(就是那张单本身):
+      //   能看这张单的人才看得到它的拍照页,不另开页面码(理由见后端 SelfmadePhotoController)。
+      {
+        path: 'panelx/list/MOBILE_SELFMADE_PHOTO', component: () => import('@/views/mobile/MobileSelfmadePhoto.vue'),
+        meta: { title: '自制料制程拍照', code: 'mobileSelfmadePhoto', panelCode: 'RD_SELFMADE' },
       },
       // ══════════ 实验室记录手机登记(2026-11-09 用户口径)══════════
       // 「研发图片上的 3 个面版也要对应的做手机端,在手机扫码下面,叫实验室记录手机登记。
@@ -327,6 +370,16 @@ const routes = [
       //   「这个先更新一下」——他打开的仍是 /panelx/list/RD_SELFMADE 的引擎版）。
       //   显式静态路由必须排在下面的参数路由之前，否则又被 PanelxList 接走。
       { path: 'panelx/list/RD_SELFMADE', component: () => import('@/views/rd/SelfmadeEntry.vue'), meta: { title: '制程记录录入', code: 'rdSelfmadeEntry', panelCode: 'RD_SELFMADE' } },
+      // 混料记录 = **单据式列表**(2026-12-02 用户口径:「改成单据的记录形式,和合单生单的界面一样。
+      //   单据作为父行号,每个物料单独为子行,主要是对投料数量做记录」)。
+      //   原来的通用报表面板按**物料行**分页,一张单会被页边界劈成两半,所以换成专用页
+      //   (按单据分页 + span-method 合并单据级列),权限仍挂 yj_panel 的 WO_MIXING_LIST。
+      //   ⚠ 静态路由必须排在下面 `panelx/list/:panelCode` 参数路由**之前**,否则被 PanelxList 接走。
+      {
+        path: 'panelx/list/WO_MIXING_LIST',
+        component: () => import('@core/views/MixRecordList.vue'),
+        meta: { title: '混料记录', code: 'woMixingList', panelCode: 'WO_MIXING_LIST' },
+      },
       { path: 'panelx/list/:panelCode', component: PanelxList, meta: { title: '单据', operationName: '新增流程' } },
       { path: 'panelx/form/:panelCode', component: PanelxForm, meta: { title: '表单' } },
       ...flatMenus()

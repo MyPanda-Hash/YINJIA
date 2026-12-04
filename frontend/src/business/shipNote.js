@@ -28,6 +28,15 @@
  * ── 版面常量(改文案只动这里)──
  * 公司抬头与「说明」固定条款抄自用户纸样;签字行的人名是纸样上预印的(仓管 蒋小刚 / 财务 叶健乐 /
  * 品质 冯敏),换人只改 SHIP_NOTE_SIGNERS 一处(纸样本来就是预印联单,不是每次现填)。
+ *
+ * ── 2026-12-03 用户口径(两条)──
+ * ①「9.5*5.5英寸」⇒ 纸型改成 **9.5in × 5.5in**(= 241.3 × 139.7mm,针式打印机那款两联/五联连续纸),
+ *   不再是 A4 纵向。纸型只在 `@page` 写一次(见 {@link SHIP_NOTE_PAGE}),版式仍按内容自然高度、
+ *   从上往下排(联单是预印纸,字段要贴纸面固定位置,不能垂直居中)。
+ * ②「订单行号为0算赠品,金额为0,打印到货单(出货单)不与销售品合并」⇒ 赠品行**必须单独成行**,
+ *   不能把数量并进同物料的销售行(并了以后纸上那行看着就是"卖"出去的数量,赠送那份的 0 金额
+ *   在纸上无从体现,客户对账会当成多发了货)。判定见 {@link isGiftLine}。
+ *   纸面**不印「赠品」字样**(同口径第二轮:「不用备注赠品,让他自己写就行」)—— 现场手写。
  */
 // 相对路径 + 扩展名:本文件被 `node --test` 直接加载(不认 Vite 别名),见 print-formats.js 同款注释
 import { sumKeepScale } from '../core/panel/sumTotals.js'
@@ -43,6 +52,46 @@ export const SHIP_NOTE_HEAD = {
 
 /** 占位批号:金蝶无批次商品统一填这个值,印在联单上没有意义 */
 export const PLACEHOLDER_BATCHES = ['PC0000']
+
+/**
+ * 纸型(2026-12-03 用户口径「9.5*5.5英寸」)。
+ *
+ * 9.5in × 5.5in = **241.3mm × 139.7mm** —— 就是针式打印机那款 241×140 连续纸(两联/五联联单)。
+ * 用户现场选纸时按英寸给的,所以这里**照英寸写**(`@page{size:9.5in 5.5in}`),
+ * 不换算成 mm 再四舍五入,免得和打印机驱动里的纸型名字对不上。
+ *
+ * ⚠ 纸变矮了(140mm 而非 A4 的 297mm):版式仍按内容自然高度从上往下排,**不要改成垂直居中** ——
+ *   联单是预印纸,客户编码/客户名称/出货日期这些字段要贴纸面固定位置,居中会让纸面漂。
+ * ⚠ 明细行多到一页放不下时,交给浏览器分页(thead 会自然重复),不在这里手工切页。
+ */
+export const SHIP_NOTE_PAGE = { size: '9.5in 5.5in', margin: '8mm' }
+
+/** 赠品行在「备注」列的固定标记 —— **2026-12-03 已停用**(用户口径「不用备注赠品，让他自己写就行」),
+ *  留常量是为了让别处别再自造一份;纸面现在只在**行**上把赠品与销售分开,不印任何标记字。 */
+export const GIFT_NOTE = '赠品'
+
+/**
+ * 这一行是不是**赠品**(2026-12-03 用户口径「订单行号为0算赠品,金额为0」)。
+ *
+ * 两个信号都认,任一成立即赠品(金蝶不同接口给的字段不完全一致,别只认一个):
+ *   ① 明细「是否赠品」(金蝶 `is_free`)为 true / 1 / 是 / y;
+ *   ② 「销售订单行号」(物理列 `源单行号`,即金蝶 `src_seq`)= 0 —— 金蝶赠品行固定挂在订单第 0 行。
+ *
+ * 只用于**合并分组**:赠品行不许并进同物料的销售行(见文件头 2026-12-03 ②)。
+ * 判 `源单行号` 时先掐空串(空串 `Number('')===0`,不掐会把它当赠品)。
+ *
+ * @param {Object} line 明细行(中文键)
+ * @returns {boolean}
+ */
+export function isGiftLine(line) {
+  if (!line) return false
+  const flag = str(line['是否赠品'] ?? line['is_free']).toLowerCase()
+  if (flag === 'true' || flag === '1' || flag === '是' || flag === 'y' || flag === 'yes') return true
+  const seq = str(line['销售订单行号'] ?? line['源单行号']).trim()
+  if (!seq) return false
+  const n = Number(seq)
+  return Number.isFinite(n) && n === 0
+}
 
 /**
  * 签字行:五格都有一条横线, **有预印人名的格 → 线在名字下面(名字压在下划线上)**;
@@ -88,11 +137,21 @@ const fmtNum = (v) => {
 const batchOf = (line) => str(line?.['批次号']) || str(line?.['批号'])
 
 /**
- * 明细行 → 出货单行(**同一物料合成一行**)。
+ * 明细行 → 出货单行(**同一物料合成一行**;赠品单独成行)。
  *
- * 合并键 = `存货编码 + 计量单位`:
- *   · 只用存货编码不够 —— 同一物料偶尔会两种单位并存(件/支),数量直接相加会算错;
- *   · 编码为空的行跳过(明细区常见的占位空行 / 手工加行)。
+ * 合并键 = `存货编码 + 计量单位 + 是否赠品`:
+ *   · **物料编码必须参与**(2026-12-03 用户口径:「产品编码都不一样怎么可以划分到一起……
+ *     只要物料编码是参与的,批次号、仓位、仓库不区分」)⇒ 编码不同 = 两款货,各占一行;
+ *     2026-12-03 曾试过按「名称+规格」合并(把同一款货的多个编码并一行),用户当场否掉,别再来一遍;
+ *   · 计量单位参与:同一物料偶尔两种单位并存(件/支),数量直接相加会算错;
+ *   · **批次号 / 仓位 / 仓库 故意不进键**(2026-12-03 用户口径:「这个到货单合并打印主要是解决
+ *     不同批次号和不同仓位的明细问题」):库里一条明细 = (物料, 仓库, 仓位, 批次) 的组合,
+ *     同一物料在一张单上常被拆成 3~6 行,**纸上只要一行** —— 批次去重后进「备注」列,
+ *     仓位/仓库属于内部拣货信息,不印在客户联单上;
+ *   · **赠品要再分一档**(2026-12-03 用户口径「打印到货单不与销售品合并」):同一物料既有卖 1035 支、
+ *     又有送 5 支时,并成 1040 支会把赠送藏进卖的数量里,纸上就没法说明这 5 支是 0 金额的赠品;
+ *     ⇒ 赠品只在"是否赠品"这一档上分开,批次/仓位照样并进同一行;
+ *   · 编码与名称都为空的行跳过(明细区常见的占位空行 / 手工加行)。
  *
  * @param {Array<Object>} lines 明细行(中文键)
  * @param {Object} [doc] 表头(取「销售订单号」作订单编号兜底)
@@ -104,13 +163,31 @@ export function shipNoteRows(lines, doc = {}) {
   // 表头「销售订单号」在多单合并时是「首个订单…」的展示口径(见 deploy/sync-core.mjs saleOutOrderNo):
   // 纸上不能印省略号(用户看到的应是具体订单号),故兜底取值先去掉尾部 `…`/`...` —— 只留首个订单号。
   const headOrder = str(doc?.['销售订单号']).replace(/(…|\.\.\.)\s*$/, '').trim()
-  for (const line of Array.isArray(lines) ? lines : []) {
-    if (!line) continue
+  const list = (Array.isArray(lines) ? lines : []).filter(Boolean)
+  // 同一物料的键:**编码 + 单位**(编码为空才退回名称;批次/仓位/仓库不进键,见函数头口径)
+  const matKey = (code, name, unit) => (code || name) + '\u0001' + unit
+
+  // 第一遍:每个物料(不分赠品)首个「源单编号」。
+  // 2026-12-03 实测(正式库 XSCK-20270901-00001):赠送行在金蝶是「订单行号 0」,**行上不带源单号**,
+  // 直接用表头兜底会把它印成表头里那个「首个订单」—— 同张单里 A-48-12 的赠品被印成 A-48-01 的订单号
+  // (XQ-20260715-01),而它其实随 A-48-12 那张单(XQ-20260807-01)一起出。⇒ 赠品行的订单号
+  // 先取**同物料的销售行**,取不到才退回表头(老 MES 单整单都没有源单号,行为不变)。
+  const orderOfMaterial = new Map()
+  for (const line of list) {
+    const order = str(line['源单编号'])
+    if (!order) continue
+    const k = matKey(str(line['存货编码']), str(line['存货名称']), str(line['计量单位']))
+    if (!orderOfMaterial.has(k)) orderOfMaterial.set(k, order)
+  }
+
+  for (const line of list) {
     const code = str(line['存货编码'])
     const name = str(line['存货名称'])
     if (!code && !name) continue // 空行
     const unit = str(line['计量单位'])
-    const key = (code || name) + '\u0001' + unit
+    const gift = isGiftLine(line)
+    const k = matKey(code, name, unit)
+    const key = k + (gift ? '\u0001gift' : '')
     let row = byKey.get(key)
     if (!row) {
       row = {
@@ -130,7 +207,7 @@ export function shipNoteRows(lines, doc = {}) {
       out.push(row)
     }
     row._qty.push(line['数量'])
-    const order = str(line['源单编号']) || headOrder
+    const order = str(line['源单编号']) || orderOfMaterial.get(k) || headOrder
     if (order && !row._orders.includes(order)) row._orders.push(order)
     const batch = batchOf(line)
     if (batch && !PLACEHOLDER_BATCHES.includes(batch) && !row._batches.includes(batch)) row._batches.push(batch)
@@ -142,6 +219,8 @@ export function shipNoteRows(lines, doc = {}) {
     产品整体规格: r.产品整体规格,
     数量: sumKeepScale(r._qty) ?? 0,
     单位: r.单位,
+    // 「备注」列只放批号(2026-12-03 用户口径:「不用备注赠品，让他自己写就行」——
+    //  赠品与销售品仍分成两行,但纸上不印「赠品」字样,由现场手写/自备标记)
     备注: r._batches.join(', '),
   }))
 }
@@ -154,7 +233,8 @@ export function shipNoteTotal(rows) {
 
 /**
  * 出货单 HTML(纯函数:不碰 DOM,可单测)。
- * 版式常量按用户纸样:8 列 + 合计行 + 说明 + 签字行 + 五联说明,A4 纵向。
+ * 版式常量按用户纸样:8 列 + 合计行 + 说明 + 签字行 + 五联说明;
+ * 纸型 = {@link SHIP_NOTE_PAGE}(9.5in × 5.5in 联单纸,2026-12-03 用户口径)。
  */
 export function shipNoteHtml(doc, lines) {
   const d = doc || {}
@@ -162,10 +242,20 @@ export function shipNoteHtml(doc, lines) {
   const total = shipNoteTotal(rows)
   // 明细有几行就印几行(**不铺空行**):用户纸样只有 2 行明细、下面直接就是合计行,
   // 铺空行会让「合计」离明细太远、像漏填(退货单/送货单那两张是手写预留行,这里不是)。
+  // 代码格(订单编号 / 产品编码):**单个**代码 → nowrap 整串不折行(用户 2026-12-02 截图里
+  // `LZW-20261022-0` / `3` 被 word-break 拆开、看着像两张单,就是这条没加);
+  // **多个**代码时(「LYZ-20261119-01, LYZ-20261114-01」/「A-32-31、A-32-33」)每个代码包一层 `.cd`
+  // (自身 nowrap),**只允许在分隔符处换行** —— 否则 word-break:break-all 会把编码拆成 "A-32-" / "33";
+  // 且不改回 nowrap:2026-12-03 实测两个订单号合计 55mm 塞进 38mm 的格子,会顶出格子 18mm 压到下一列。
+  const codeCell = (v, sep) => {
+    const parts = String(v).split(sep).map((s) => s.trim()).filter((s) => s !== '')
+    if (parts.length <= 1) return `<td class="nw">${esc(v)}</td>`
+    return '<td>' + parts.map((c) => `<span class="cd">${esc(c)}</span>`).join(esc(sep)) + '</td>'
+  }
   const trs = rows.map((r, i) => '<tr>'
     + `<td class="c">${i + 1}</td>`
-    + `<td>${esc(r['订单编号'])}</td>`
-    + `<td>${esc(r['产品编码'])}</td>`
+    + codeCell(r['订单编号'], ', ')
+    + codeCell(r['产品编码'], '、')
     + `<td>${esc(r['产品种类'])}</td>`
     + `<td>${esc(r['产品整体规格'])}</td>`
     + `<td class="r">${esc(fmtNum(r['数量']))}</td>`
@@ -179,31 +269,40 @@ export function shipNoteHtml(doc, lines) {
       : `<i class="line" style="width:${Number(s.w) || 90}px"></i>`)
     + '</span>').join('')
   return '<style>'
-    + '@page{size:A4 portrait;margin:12mm 10mm}'
+    + `@page{size:${SHIP_NOTE_PAGE.size};margin:${SHIP_NOTE_PAGE.margin}}`
+    // 字号/间距按**140mm 高**的联单纸重排(2026-12-03):A4 那套在窄纸上"抬头占掉 1/3 张",
+    // 实测 6 行明细就到 120mm ⇒ 8 行就溢出到第二张。这里只压**垂直留白与表内 padding**,
+    // 列与文案一字不动:同口径下 6 行 ≈ 92mm,10 行 ≈ 114mm,一张打完(实测见文档 §7.3)。
     + '.hd{text-align:center}'
-    + '.hd .cn{font-size:21px;font-weight:700;letter-spacing:2px}'
-    + '.hd .en{font-size:13px;margin:2px 0}'
-    + '.hd .tel{font-size:12px;margin-bottom:10px}'
-    + 'h1{font-size:19px;text-align:center;margin:6px 0 12px;letter-spacing:14px;font-weight:700}'
-    + '.top{display:flex;gap:10px;margin-bottom:6px;font-size:12px}'
+    + '.hd .cn{font-size:17px;font-weight:700;letter-spacing:2px}'
+    + '.hd .en{font-size:11px;margin:1px 0}'
+    + '.hd .tel{font-size:10px;margin-bottom:4px}'
+    + 'h1{font-size:15px;text-align:center;margin:2px 0 6px;letter-spacing:10px;font-weight:700}'
+    + '.top{display:flex;gap:10px;margin-bottom:3px;font-size:11px}'
     + '.top .f{white-space:nowrap}'
     + '.top .v{display:inline-block;border-bottom:1px solid #333;padding:0 6px 1px;min-width:70px}'
     + '.top .grow{flex:1}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-    + 'th,td{border:1px solid #333;padding:4px 5px;font-size:12px;word-break:break-all;vertical-align:middle}'
+    + 'th,td{border:1px solid #333;padding:2px 4px;font-size:12px;word-break:break-all;vertical-align:middle}'
     + 'th{background:#f4f4f4;font-weight:600;text-align:center}'
     + 'td.r{text-align:right}td.c{text-align:center}'
+    // 一行明细尽量不跨页断开(长产品种类会折行,折行的一半留在上一张纸上最难看)
+    + 'tr{break-inside:avoid}'
+    // 代码列不断行(见上面 订单编号 的注释):窄了就让字挤一点,不拆成两行
+    + 'td.nw{white-space:nowrap;word-break:normal}'
+    // 多编码格里的单个编码不拆开(换行只允许发生在「、」上)
+    + '.cd{display:inline-block;white-space:nowrap}'
     + 'tr.sum td{font-weight:600}'
     // 页脚三段(说明 / 签字行 / 五联):各留一点间距,不再挤成一坨;
     // 手签横线用 `height:1em + vertical-align:baseline` 压在文字基线上(原来 1px+middle 会浮在字中间)
-    + '.note{margin-top:12px;font-size:12px;line-height:1.8}'
-    + '.sign{display:flex;align-items:baseline;gap:10px;margin-top:8px;font-size:12px;line-height:1.8}'
+    + '.note{margin-top:6px;font-size:10.5px;line-height:1.6}'
+    + '.sign{display:flex;align-items:baseline;gap:10px;margin-top:5px;font-size:11px;line-height:1.6}'
     + '.sign span{flex:1;white-space:nowrap}'
     + '.sign i.line{display:inline-block;height:1em;vertical-align:baseline;border-bottom:1px solid #333;margin-left:4px}'
     // 具名格:名字压在下划线上(`.nm` 自身带 border-bottom,线跟着名字走、且比名字略宽)
     + '.sign .nm{display:inline-block;vertical-align:baseline;text-align:center;font-weight:600;'
     + 'line-height:1.25;padding:0 8px 1px;border-bottom:1px solid #333}'
-    + '.copies{margin-top:8px;font-size:11px;line-height:1.6;color:#222}'
+    + '.copies{margin-top:5px;font-size:10px;line-height:1.5;color:#222}'
     + '</style>'
     + '<div class="hd"><div class="cn">' + esc(SHIP_NOTE_HEAD.name) + '</div>'
     + `<div class="en">${esc(SHIP_NOTE_HEAD.en)}</div>`
@@ -218,8 +317,11 @@ export function shipNoteHtml(doc, lines) {
     + '</div>'
     + '<table>'
     + '<colgroup>'
-    + '<col style="width:6%"/><col style="width:15%"/><col style="width:12%"/>'
-    + '<col style="width:23%"/><col style="width:15%"/><col style="width:8%"/>'
+    // 纸宽从 A4 的 190mm 变成 9.5in 的 225mm(扣边距):订单编号/产品种类各让一点给代码列,
+    // 让「LZW-20261022-03」这种订单号能整串放下(配合 td.nw 不断行);
+    // 产品编码留 13% —— 同款货多编码时要写「A-32-31、A-32-33」
+    + '<col style="width:5%"/><col style="width:17%"/><col style="width:13%"/>'
+    + '<col style="width:20%"/><col style="width:16%"/><col style="width:8%"/>'
     + '<col style="width:6%"/><col style="width:15%"/>'
     + '</colgroup>'
     + '<thead><tr>'

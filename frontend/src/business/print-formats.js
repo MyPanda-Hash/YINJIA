@@ -634,6 +634,9 @@ export async function printWoQr(payload, opts = {}) {
  *       (旧版二维码直接盖住表格前几行的订单号,截图里第一行看不见单号就是它);</li>
  *   <li>**行数不再截断**:旧代码 `Math.min(12, rows.length)` 把第 13 行起丢掉;
  *       现在一页 10 行、超出换页(每页重复抬头/表头/签名),右上角标「第 n/N 页」。</li>
+ *   <li>**列多了「物料编码」**(2026-12-03 用户口径「所有打印的领料单和退料单都要在订单号
+ *       后面都要带有物料编码」):默认八列,物料编码紧跟订单号;`表头` 覆盖的老调用方(混料单)
+ *       仍是七列。</li>
  * </ul>
  *
  * @param {object} payload 与 printWoQr 同一份载荷(标题/工单号/工单行号/领料单号/领料部门/打印日期/明细)
@@ -657,9 +660,14 @@ export function pickSlipHtml(payload, qr = '') {
   //   混料单把七列列头换成 工单号/物料名称/规格/单位/计划用量/实际用量/备注,
   //   「领料部门」换成「生产线」,底部四条签名换成 配料人/复核人/工艺员/班长。
   //   取不到就回落到领料单默认值 —— 老调用方(其他领料/其他退料/生产退料)行为一字不变。
-  const heads = (Array.isArray(p['表头']) && p['表头'].length >= 7)
+  const customHeads = Array.isArray(p['表头']) && p['表头'].length >= 7
+  const heads = customHeads
     ? p['表头'].slice(0, 7).map((x) => String(x ?? ''))
-    : ['订单号', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注']
+    // 2026-12-03 用户口径:「所有打印的领料单和退料单都要在订单号后面都要带有物料编码」
+    //   ⇒ 默认八列,「物料编码」紧跟「订单号」(编码由后端给:生产领料 = printPayload,
+    //     其他领料/其他退料/生产退料 = /px/slip/rows 的 物料编码)。
+    //   显式给了 `表头`(混料单那套七列)的老调用方仍走七列,一格都不动。
+    : ['订单号', '物料编码', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注']
   const deptLabel = String(p['部门标签'] || '').trim() || '领料部门'
   const signs = (Array.isArray(p['签名']) && p['签名'].length >= 4)
     ? p['签名'].slice(0, 4).map((x) => String(x ?? ''))
@@ -676,19 +684,31 @@ export function pickSlipHtml(payload, qr = '') {
     for (let i = 0; i < n; i++) {
       const r = slice[i]
       if (!r) {
-        tbody += '<tr><td></td><td></td><td></td><td></td>'
-          + '<td class="num"></td><td class="num"></td><td></td></tr>'
+        // 空行:整行留白(列数跟着表头走,七列/八列都不能错位)
+        const blank = customHeads
+          ? '<td></td><td></td><td></td><td></td><td class="num"></td><td class="num"></td><td></td>'
+          : '<td></td><td></td><td></td><td></td><td></td><td class="num"></td><td class="num"></td><td></td>'
+        tbody += `<tr>${blank}</tr>`
         continue
       }
-      tbody += '<tr>'
-        + `<td class="nw">${esc(woTag)}</td>`
-        + `<td>${cell(r['材料名称'])}</td>`
-        + `<td>${cell(r['规格'])}</td>`
-        + `<td class="nw">${cell(r['单位'])}</td>`
-        + `<td class="num nw">${fmtQty(r['请领数量'])}</td>`
-        + `<td class="num nw">${fmtQty(r['实发数量'])}</td>`
-        + `<td class="nw">${cell(r['备注'])}</td>`
-        + '</tr>'
+      // 单元格顺序与上面的 heads 一一对应(默认八列 = 订单号/物料编码/材料名称/…)
+      const cells = customHeads
+        ? [`<td class="nw">${esc(woTag)}</td>`,
+          `<td>${cell(r['材料名称'])}</td>`,
+          `<td>${cell(r['规格'])}</td>`,
+          `<td class="nw">${cell(r['单位'])}</td>`,
+          `<td class="num nw">${fmtQty(r['请领数量'])}</td>`,
+          `<td class="num nw">${fmtQty(r['实发数量'])}</td>`,
+          `<td class="nw">${cell(r['备注'])}</td>`]
+        : [`<td class="nw sm">${esc(woTag)}</td>`,
+          `<td class="nw sm">${cell(r['物料编码'])}</td>`,
+          `<td>${cell(r['材料名称'])}</td>`,
+          `<td>${cell(r['规格'])}</td>`,
+          `<td class="nw">${cell(r['单位'])}</td>`,
+          `<td class="num nw">${fmtQty(r['请领数量'])}</td>`,
+          `<td class="num nw">${fmtQty(r['实发数量'])}</td>`,
+          `<td class="nw">${cell(r['备注'])}</td>`]
+      tbody += `<tr>${cells.join('')}</tr>`
     }
     cards.push('<div class="card">'
       + '<div class="hd">'
@@ -703,8 +723,14 @@ export function pickSlipHtml(payload, qr = '') {
       + '</div>'
       + '<table>'
       // 2026-11-06:列宽重排 —— 订单号收窄、材料名称/规格加宽,长文本折行显示全(不再被省略号截断)
-      + '<colgroup><col style="width:17%"><col style="width:19%"><col style="width:21%">'
-      + '<col style="width:6%"><col style="width:12%"><col style="width:12%"><col style="width:13%"></colgroup>'
+      // 2026-12-03:再多一列「物料编码」,总量恒为 100%:订单号/物料编码各 15% 并配 7.6pt 小字
+      //   (那两列是编码串,8.5pt 在 15% 里会被省略号截断),剩下的宽度分给名称/规格。
+      + '<colgroup>' + (customHeads
+        ? '<col style="width:17%"><col style="width:19%"><col style="width:21%">'
+          + '<col style="width:6%"><col style="width:12%"><col style="width:12%"><col style="width:13%">'
+        : '<col style="width:15%"><col style="width:15%"><col style="width:16%"><col style="width:17%">'
+          + '<col style="width:6%"><col style="width:10%"><col style="width:10%"><col style="width:11%">')
+      + '</colgroup>'
       + `<thead><tr>${heads.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>`
       + `<tbody>${tbody}</tbody>`
       + '</table>'
@@ -732,6 +758,8 @@ export function pickSlipHtml(payload, qr = '') {
     + 'th{font-weight:700;text-align:center;height:7mm}'
     + 'td{height:6.4mm;word-break:break-all}'                       // 材料名称/规格:长了就折行,不再省略号截断
     + 'td.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    // 编码串(订单号 / 物料编码)比正文更容易顶到格子边 ⇒ 单独降一档字号,宁可小一点也不截断
+    + 'td.sm{font-size:7.6pt}'
     + 'td.num{text-align:right}'
     + '.sign{margin-top:2.5mm;font-size:10.5pt;display:flex;justify-content:space-between}'
     + '.pg{position:absolute;right:6mm;bottom:3.5mm;font-size:9pt}'
@@ -757,7 +785,10 @@ export function mixSheetHtml(payload) {
   const sheet = (p['纸面'] && typeof p['纸面'] === 'object') ? p['纸面'] : {}
   const rows = Array.isArray(p['明细']) ? p['明细'] : []
   const val = (v) => String(v ?? '').trim()
-  // 纸表是固定 8 行格子(纸样就是 8 行):不足补空行,多了续页
+  // 一页最多 8 个物料,多了续页;**不再补空行**(2026-12-07 用户报障:
+  // 「为什么打印出来有空行」—— 纸样是 8 行格子,以前不足 8 行也照画满,5 个物料出来
+  // 5 行数据 + 3 行空格,现场看着像"漏了 3 个物料"。现在有多少物料印多少行,
+  // 合并格 / 表格边框都跟着实际行数走;明细为空时留 1 行(否则左右那十一格无处显示)。
   const PER_PAGE = 8
   const pageCount = Math.max(1, Math.ceil(rows.length / PER_PAGE))
   const heads = ['序号', '车间', '产品编号', '配方版本号', '物料编号', '物料名', '添加比例',
@@ -774,7 +805,8 @@ export function mixSheetHtml(payload) {
   const cards = []
   for (let pg = 0; pg < pageCount; pg++) {
     const slice = rows.slice(pg * PER_PAGE, (pg + 1) * PER_PAGE)
-    const n = Math.max(PER_PAGE, slice.length)
+    // 实际印几行就画几行(只有"明细为空"这种极端情况补 1 行空行,让合并格有地方落)
+    const n = Math.max(1, slice.length)
     const body = []
     for (let i = 0; i < n; i++) {
       const r = slice[i] || {}
@@ -802,7 +834,10 @@ export function mixSheetHtml(payload) {
   }
 
   const style = '<style>'
-    + '@page{size:297mm 210mm;margin:8mm 8mm}'      // 横板 A4
+    // 2026-12-07:A4 横版改用**关键字 + 朝向**写法。以前写死 `297mm 210mm`(自定义尺寸),
+    // 部分打印机驱动(OneNote / WPS 虚拟机)会把自定义尺寸丢掉、退回「A4 纵向」再缩放 ——
+    // 现场看到的打印对话框就是「布局:纵向」。`A4 landscape` 是浏览器/驱动都认的标准纸型。
+    + '@page{size:A4 landscape;margin:8mm}'
     + '.card{width:281mm;box-sizing:border-box;page-break-after:always;'
     + 'font-family:"Microsoft YaHei",system-ui,sans-serif;color:#000}'
     + '.card:last-child{page-break-after:auto}'
@@ -811,10 +846,16 @@ export function mixSheetHtml(payload) {
     + '.code{font-size:8pt}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
     + 'th,td{border:0.3mm solid #000;padding:0.6mm 0.8mm;font-size:7pt;'
-    + 'text-align:center;vertical-align:middle;word-break:break-all;line-height:1.25}'
+    // 2026-12-07:不再 break-all —— 时间「2026-12-04 13:16」会被劈成「…13:」/「16」、
+    // 批次号「PL2612040001」被劈成「PL261204000」/「1」,纸上别人抄号都抄不全。
+    // 改成只在**词边界**折行(空格/中文之间),装不下时最后才断词(overflow-wrap)。
+    + 'text-align:center;vertical-align:middle;word-break:normal;overflow-wrap:break-word;line-height:1.25}'
     + 'th{font-weight:700;height:8mm;background:#fff}'
     + 'td{height:10mm}'
-    + 'td.mg{font-size:8pt}'
+    // 合并格(左四 + 右七)原来 8pt:批次号「PL2611180001」在那 78/1089 的列宽里放不下,
+    // 会被折成「PL261118000」+「1」(纸上抄号抄不全)。收到 7.4pt 正好一行放得下;
+    // 打印代理那边是靠字号阶梯(9→8→7→6)自己缩,两边最终都是"一行印完"。
+    + 'td.mg{font-size:7.4pt}'
     + '.pg{text-align:right;font-size:8pt;margin-top:1.5mm}'
     + 'body{margin:0;background:#fff}'
     + '</style>'

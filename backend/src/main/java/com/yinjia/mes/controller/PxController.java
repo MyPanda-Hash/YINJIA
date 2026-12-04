@@ -904,7 +904,9 @@ public class PxController {
      * 但**功能上线前已经归档**的单据不会自动补 —— 那些单的归档发生在代码上线之前,归档入口没跑过
      * 新逻辑。本端点就是给它们补一次;也可在怀疑数据不一致时重跑。
      *
-     * <p>幂等:组装按 产品编号、混料按 产品编号 + 烧结类型 覆盖同一张清单,重复调用不会增生单据。
+     * <p>幂等:组装按 产品编号、混料按 产品编号 覆盖同一张清单(一个产品只有一张,2026-12-04 口径),
+     * 重复调用不会增生单据。混料侧**每产品只回填最新那张已归档配方**
+     * (按 {@code yj_doc_status.update_at} 倒序取),见 {@code ProcBomArchiveSyncService#backfillArchived}。
      * 权限 = 管理员(写的是**基础数据**,不是调用者自己的单据;普通用户重放会改别人的取料口径)。
      */
     @PostMapping("/procBom/resync")
@@ -964,7 +966,12 @@ public class PxController {
         int pageNo = body.get("pageNo") == null ? 1 : Integer.parseInt(String.valueOf(body.get("pageNo")));
         int pageSize = body.get("pageSize") == null ? 20 : Integer.parseInt(String.valueOf(body.get("pageSize")));
         String keyword = body.get("keyword") == null ? null : String.valueOf(body.get("keyword"));
-        return ApiResult.ok(voucherFlowService.sources(sourcePanel, targetPanel, condition, pageNo, pageSize, keyword));
+        // 「不过滤」开关(2026-12-04):false = 剔除「全部完成」的单据(合单生单选单默认);
+        // 缺省 **true** ⇒ 其它选单入口行为一字不变(只有显式传 false 才过滤)。
+        boolean includeDone = !"false".equalsIgnoreCase(
+                String.valueOf(body.getOrDefault("includeDone", "true")).trim());
+        return ApiResult.ok(voucherFlowService.sources(sourcePanel, targetPanel, condition, pageNo, pageSize,
+                keyword, includeDone));
     }
 
     /** 选单生单后写占用(来源行不再出现在选单列表;删除下游草稿自动释放) */
@@ -1029,6 +1036,9 @@ public class PxController {
         if (!targetPanel.isBlank()) perm.requireButton(targetPanel, "保存");
         Map<String, Double> qtyByLine = null;
         Map<String, Map<String, Object>> whBinByLine = new java.util.LinkedHashMap<>();
+        // 行级「赠品数量」(2026-12-04 用户口径「生单上加入赠品数量」):与本次数量同一条明细里传,
+        //   缺省 = 没有赠品 ⇒ 行为与改动前完全一致。
+        Map<String, Double> giftByLine = new java.util.LinkedHashMap<>();
         Object raw = body.get("lines");
         if (raw instanceof List<?> list && !list.isEmpty()) {
             qtyByLine = new java.util.LinkedHashMap<>();
@@ -1038,6 +1048,11 @@ public class PxController {
                 Object qty = m.get("qty");
                 if (key == null) continue;
                 qtyByLine.put(String.valueOf(key), qty == null ? 0d : Double.parseDouble(String.valueOf(qty)));
+                Object gift = m.get("giftQty");
+                if (gift != null && !String.valueOf(gift).isBlank()) {
+                    double g = Double.parseDouble(String.valueOf(gift));
+                    if (g > 0) giftByLine.put(String.valueOf(key), g);
+                }
                 Map<String, Object> wb = whBinOfLine(m);
                 if (!wb.isEmpty()) whBinByLine.put(String.valueOf(key), wb);
             }
@@ -1049,7 +1064,8 @@ public class PxController {
                 body.get("overRatio") == null || String.valueOf(body.get("overRatio")).isBlank() ? null
                         : Double.parseDouble(String.valueOf(body.get("overRatio"))),
                 body.get("batchNo") == null ? null : String.valueOf(body.get("batchNo")),
-                whBinByLine.isEmpty() ? null : whBinByLine);
+                whBinByLine.isEmpty() ? null : whBinByLine,
+                giftByLine.isEmpty() ? null : giftByLine);
         return ApiResult.ok(res);
     }
 
@@ -1108,6 +1124,8 @@ public class PxController {
                 Map<String, Double> qtyByLine = new java.util.LinkedHashMap<>();
                 // 行级「仓库 / 仓位」预填(2026-11-13 用户口径「生单可以选仓库和仓位,可以每行不一样」)
                 Map<String, Map<String, Object>> whBinByLine = new java.util.LinkedHashMap<>();
+                // 行级赠品数量(2026-12-04):与本次数量同一条明细;缺省 = 无赠品
+                Map<String, Double> giftByLine = new java.util.LinkedHashMap<>();
                 Object rawLines = m.get("lines");
                 if (rawLines instanceof List<?> lineList) {
                     for (Object lo : lineList) {
@@ -1116,6 +1134,11 @@ public class PxController {
                         if (key == null) continue;
                         qtyByLine.put(String.valueOf(key), lm.get("qty") == null ? 0d
                                 : Double.parseDouble(String.valueOf(lm.get("qty"))));
+                        Object gq = lm.get("giftQty");
+                        if (gq != null && !String.valueOf(gq).isBlank()) {
+                            double gv = Double.parseDouble(String.valueOf(gq));
+                            if (gv > 0) giftByLine.put(String.valueOf(key), gv);
+                        }
                         Map<String, Object> wb = whBinOfLine(lm);
                         if (!wb.isEmpty()) whBinByLine.put(String.valueOf(key), wb);
                     }
@@ -1126,7 +1149,8 @@ public class PxController {
                     Map<String, Object> res = generateByAction(sourcePanel, action, sourceNo, user,
                             qtyByLine.isEmpty() ? null : qtyByLine,
                             m.get("batchNo") == null ? null : String.valueOf(m.get("batchNo")),
-                            whBinByLine.isEmpty() ? null : whBinByLine);
+                            whBinByLine.isEmpty() ? null : whBinByLine,
+                            giftByLine.isEmpty() ? null : giftByLine);
                     row.put("编号", res.get("编号"));
                     row.put("面板", res.getOrDefault("gotoPanel", target));
                     row.put("批次号", res.get("批次号"));
@@ -1216,12 +1240,14 @@ public class PxController {
     @SuppressWarnings("unchecked")
     private Map<String, Object> generateByAction(String sourcePanel, String action, String sourceNo, String user,
                                                  Map<String, Double> qtyByLine, String batchNo,
-                                                 Map<String, Map<String, Object>> whBinByLine) {
+                                                 Map<String, Map<String, Object>> whBinByLine,
+                                                 Map<String, Double> giftByLine) {
         if (com.yinjia.mes.panel.QcRecvGenerateHandler.PANEL.equals(sourcePanel)
                 && com.yinjia.mes.panel.QcRecvGenerateHandler.ACTION.equals(action)) {
             return qcRecvGenerate.generateSelected(sourceNo, user, qtyByLine);
         }
-        return pushGenerateHandler.generateOne(sourcePanel, action, sourceNo, user, qtyByLine, batchNo, whBinByLine);
+        return pushGenerateHandler.generateOne(sourcePanel, action, sourceNo, user, qtyByLine, batchNo, whBinByLine,
+                giftByLine);
     }
 
     /**
@@ -1459,7 +1485,10 @@ public class PxController {
             }
         }
         return ApiResult.ok(service.queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters,
-                Boolean.parseBoolean(String.valueOf(body.getOrDefault("countOnly", "false")))));
+                Boolean.parseBoolean(String.valueOf(body.getOrDefault("countOnly", "false"))),
+                // 列表排序方式(2026-12-03):time(缺省)/pending(未处理优先)。
+                // 只对带 是否已转ERP 列的单据面板生效,其余面板后端直接忽略 ⇒ 老调用零影响。
+                body.get("sortMode") == null ? null : String.valueOf(body.get("sortMode"))));
     }
 
     // 2026-11-20:「实验室仪器使用记录汇总」端点随仪器使用记录表面板内的「使用记录汇总」页签一并撤除

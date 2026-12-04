@@ -5,6 +5,7 @@ PANEL	QC_RECV	送料暂收单	Temporary Material Receipt	库存核算	doc	sl_rec
 PANEL	QC_RETURN	暂收退回单	null	采购管理	doc	qc_return	qc_return_detail	单据编号	单据日期	TH	20	items	WMS管理
 
 ===== QC_RECV =====
+FIELD	detail	110	赠品数量	赠品数量	小数	100	E--V							Gift Qty		15583
 -- yj_field (place, seq)
 FIELD	detail	10	单号	单据编号	文本	150	---V		GFDA	mc	mc					14425
 FIELD	detail	30	采购单号	采购单号	参照	140	E--V		PU_ORDER	单据编号	单据编号					14429
@@ -211,6 +212,7 @@ COL	sl_recv_detail	仓位名称	nvarchar(800)	null	送料暂收行的仓位名�
 COL	sl_recv_detail	仓位id	nvarchar(2000)	null	送料暂收行的仓位id(隐藏辅助列,参照回写/反查用)。
 
 ===== QC_INSP =====
+FIELD	detail	85	赠品数量	赠品数量	小数	100	E--V							Gift Qty		15584
 -- yj_field (place, seq)
 FIELD	detail	20	物料名称	物料名称	参照	160	E--V		INV	存货名称	存货名称			Material Name		12854
 FIELD	detail	30	规格型号	规格型号	文本	140	E--V		GFDA	mc	mc			Specification		12855
@@ -257,7 +259,7 @@ FIELD	header	230	附件6	附件6	附件	220	E--V		GFDA	mc	mc					12896
 FIELD	header	260	审核人	审核人	参照	90	---V		EMP	员工名称	员工名称			Approved by		12900
 FIELD	header	270	审核时间	审核时间	文本	140	---V		GFDA	mc	mc			Approved at		12902
 FIELD	header	280	批次键	批次键	整数	80	--H-		GFDA	mc	mc					12904
-FIELD	header,detail	240	备注	备注	文本	220	E-H-		GFDA	mc	mc			Remark		12897
+FIELD	header	240	备注	备注	文本	220	E--V		GFDA	mc	mc			Remark		12897
 FIELD	query,detail	10	物料编码	物料编码	参照	120	ER-V		INV	存货编码	存货名称			Material Code		12852
 FIELD	query,detail	170	条码	条码	文本	140	E-H-		GFDA	mc	mc					12884
 FIELD	query,header	10	单据编号	单据编号	文本	140	-R-V		GFDA	mc	mc			Document Number		12851
@@ -540,6 +542,7 @@ COL	qc_return_detail	现存量	decimal(9)	null	现存量(采购链透传字段,2
 COL	qc_return_detail	采购单号	nvarchar(400)	null	暂收退回行的来源采购订单号(行级),口径同来料检验行。
 
 ===== PURCHASE_IN =====
+FIELD	detail	50	赠品数量	赠品数量	小数	100	E--V							Gift Qty		15585
 -- yj_field (place, seq)
 FIELD	detail	20	存货名称	存货名称	参照	140	ER-V		INV	存货名称	存货名称			Inventory Name		13015
 FIELD	detail	30	规格型号	规格型号	文本	140	E--V							Specification		13016
@@ -1017,3 +1020,4 @@ COL	bl_purchase_in	备用18	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	bl_purchase_in	备用19	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	bl_purchase_in	备用20	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	bl_purchase_in	源行id	int(4)	null	多仓库入库的拆分组锚点:组内所有行(含原行)都记原始行 id,原行 id=源行id 的那行是父行;空=没拆过(2026-11-17)
+

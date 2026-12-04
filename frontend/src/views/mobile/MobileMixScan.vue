@@ -18,6 +18,11 @@
   【为什么「未完成」按工单行而不是单号】
   混料单号要等**提交**才生成(见 MixScanService#saveDoc),没提交的作业身份就是
   「工单号 + 工单行号」——与「生产领料」未完成组里那些"未生成"的单同一写法。
+
+  【2026-12-08:删掉顶部的「半成品称重 · 打标」入口卡】
+  用户口径:「这个(独立入口卡)要包在整个流程里,不要再出现了」——
+  称重/打标本来就接在提交之后(提交即 `router.replace` 进这一单的称重页),不需要再单独开一张卡;
+  事后要接着称件或补打,就挂在**已完成的每一张混料单**上(「去称重 / 打半成品标」+「补打标识卡」)。
 -->
 <template>
   <div class="mm">
@@ -61,7 +66,7 @@
         <el-button v-if="nativeScan" size="large" @click="scanInto">{{ tt('扫码') }}</el-button>
       </div>
       <div class="mm-hint">
-        {{ tt('扫工单码 → 进该工单行的混料单明细;扫/输入混料单号(PL…)→ 打开已保存的单据(可补打印)') }}
+        {{ tt('扫工单码 → 进该工单行的混料单明细;扫/输入混料单号(PL…)→ 打开已保存的单据') }}
         {{ tt('工单有多行时会列出候选让你选,不替你先猜一行') }}
       </div>
     </section>
@@ -123,7 +128,7 @@
       </template>
     </section>
 
-    <!-- 已完成:已保存的混料单(点进去只读 + 补打印) -->
+    <!-- 已完成:已保存的混料单(点进去只读;行内可去半成品称重/打标、补打标识卡) -->
     <section class="mm-card">
       <div class="mm-grp-head" @click="openDone = !openDone">
         <span class="mm-grp-title">{{ tt('已完成') }}</span>
@@ -155,6 +160,22 @@
             <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实际用量合计) }}</span>
             <span><i>{{ tt('打印次数') }}</i>{{ d.打印次数 || 0 }}</span>
           </div>
+          <!-- 半成品称重 / 打标 + 补打标识卡,都挂在这一单上(2026-12-08 用户口径:
+               「这个(半成品称重 · 打标入口卡)要包在整个流程里,不要再出现了」)
+               —— 提交会自动跳称重页;事后回到这一单,「去称重 / 打半成品标」接着称件,
+               「补打标识卡」把这一单**已称的件**全部重出一遍。@click.stop 防止同时点进明细页 -->
+          <div class="mm-doc-l5">
+            <el-button size="small" class="mm-weigh" @click.stop="goWeigh(d.单据编号)">
+              <el-icon><ScaleToOriginal /></el-icon>
+              <span>{{ tt('去称重 / 打半成品标') }}</span>
+            </el-button>
+            <el-button size="small" class="mm-reprint" :loading="reprintingNo === d.单据编号"
+                       @click.stop="reprintLabels(d)">
+              <el-icon><Ticket /></el-icon>
+              <span>{{ tt('补打标识卡') }}</span>
+            </el-button>
+            <span class="mm-reprint-hint">{{ tt('已称过的件各打一张') }}</span>
+          </div>
         </div>
       </template>
     </section>
@@ -172,10 +193,13 @@
  */
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ScaleToOriginal, Ticket } from '@element-plus/icons-vue'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { errMsg } from '@/business/engine'
 import { parseWorkOrderQr } from '@/business/mixScan'
+// 半成品标识卡的出纸逻辑(与「半成品称重 · 打标」单据页共用一份)
+import { printPieceLabels } from '@/business/semiLabelPrint'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
 
@@ -347,11 +371,63 @@ function openDoc(woNo, lineNo) {
   router.push({ path: '/panelx/list/MOBILE_MIX_SCAN/doc', query: { wo, line: String(Number(lineNo) || 0) } })
 }
 
-/** 打开已保存的混料单(只读 + 补打印) */
+/** 打开已保存的混料单(只读;底栏可去半成品称重/打标) */
 function openSaved(docNo) {
   const no = String(docNo || '').trim()
   if (!no) return
   router.push({ path: '/panelx/list/MOBILE_MIX_SCAN/doc', query: { docNo: no } })
+}
+
+/**
+ * 去这一单的「半成品称重 · 打标」页(2026-12-08:原来列表页顶部那张独立入口卡去掉,
+ * 称重就挂在**每一张已完成的混料单**上 —— 用户口径「这个要包在整个流程里,不要再出现了」)。
+ *
+ * <p>页面路由不变(`/panelx/list/MOBILE_SEMI_PRINT/doc`,单据身份 = 混料单号),
+ * 只是从"另开一个列表去找单"变成"从这一单直接进去接着称"。
+ */
+function goWeigh(docNo) {
+  const no = String(docNo || '').trim()
+  if (!no) return
+  router.push({ path: '/panelx/list/MOBILE_SEMI_PRINT/doc', query: { docNo: no, from: 'mix' } })
+}
+
+/** 正在补打的那张单(按钮 loading) */
+const reprintingNo = ref('')
+
+/**
+ * **补打半成品标识卡** —— 直接在这一行打(2026-12-07 用户口径:
+ * 「补打印标识卡,直接改成在已完成订单单据里面打印就可以」)。
+ *
+ * <p>流程:`/px/semi/print/doc` 取这一单的件 → 已称过的件**各打一张**(一件一页,
+ * 重量/批次/生产日期取第一次称重落库的值,补打不改数)→ 出纸后逐件累加打印次数。
+ *
+ * <p>没有件(还没称过):不硬打一张空标签,也不给"去别处找单"的提示 ——
+ * 直接进这一单的称重页(2026-12-08:称重入口就在流程里的这一步,不再是独立卡片)。
+ */
+async function reprintLabels(d) {
+  const no = String(d?.['单据编号'] || '').trim()
+  if (!no || reprintingNo.value) return
+  reprintingNo.value = no
+  try {
+    const res = await request.get('/px/semi/print/doc', { params: { docNo: no } })
+    const body = res.data?.data || res.data || {}
+    const pieces = Array.isArray(body['明细']) ? body['明细'] : []
+    if (!pieces.length) {
+      goWeigh(no)
+      return
+    }
+    const r = await printPieceLabels({ docNo: no, head: body, pieces })
+    if (!r.ok) {
+      showErr(tt('打印没能调起:请检查本机打印通道'))
+      return
+    }
+    okText.value = `${tt('已补打')} ${r.count} ${tt('张标识卡')}:${no}`
+    setTimeout(() => { if (okText.value.startsWith(tt('已补打'))) okText.value = '' }, 2600)
+  } catch (e) {
+    showErr(errMsgOf(e) || tt('补打失败'))
+  } finally {
+    reprintingNo.value = ''
+  }
 }
 </script>
 
@@ -459,6 +535,11 @@ function openSaved(docNo) {
 .mm-doc-l4 { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 3px; font-size: 11px; color: var(--el-text-color-secondary); }
 .mm-doc-l4 > span { display: inline-flex; align-items: baseline; gap: 3px; min-width: 0; max-width: 100%; }
 .mm-doc-l4 > span > i { font-style: normal; flex: none; color: var(--el-text-color-placeholder); }
+/* 称重 / 补打那一行:两颗按钮靠左、说明跟在后面(2026-12-08 起称重入口在这一单上,不再有独立卡) */
+.mm-doc-l5 { display: flex; align-items: center; gap: 6px 8px; margin-top: 6px; flex-wrap: wrap; }
+.mm-doc-l5 .el-button { flex: none; margin-left: 0; }
+.mm-doc-l5 .el-button .el-icon { margin-right: 4px; }
+.mm-reprint-hint { font-size: 11px; color: var(--el-text-color-placeholder); }
 
 .mm-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace; }

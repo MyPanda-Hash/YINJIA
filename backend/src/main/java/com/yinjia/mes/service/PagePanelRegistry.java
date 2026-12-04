@@ -246,6 +246,51 @@ public final class PagePanelRegistry {
     public static final String MOBILE_RETURN = "MOBILE_RETURN";
 
     /**
+     * 手机扫码 · **半成品打印**(2026-12-05,新增)。
+     *
+     * <p>用户口径(原话):「半成品打印:就是在混料提交后,要根据混料单据号保存,就跳转到半成品打印
+     * 对应单据的界面。也可以后面进入到半成品打未印单据进行,进入对应单据,进行称重后打印。」
+     *
+     * <p>页面 = {@code views/mobile/MobileSemiPrint.vue}(未打印单据列表 / 扫码定位)+
+     * {@code views/mobile/MobileSemiPrintDoc.vue}(单据内称重 → 打标签)。
+     *
+     * <p>数据侧:
+     * <ul>
+     *   <li><b>单据身份 = 混料单号</b>({@code wo_mixing_list.单据编号} PL…),不另发单号
+     *       —— 用户口径「根据混料单据号保存」;</li>
+     *   <li>落库 = {@code wo_semi_print}({@code tools/migrate-semi-print-pick-selfmade-photo-20261205.sql}):
+     *       **一行 = 一件半成品 = 一次称重 = 一张标签**;</li>
+     *   <li>标签二维码 = {@code 存货编码|批次号}(与现役半成品条码同构)⇒ 「半成品领料」直接扫得动。</li>
+     * </ul>
+     *
+     * <p>动作:view/query(看未打印单与单据明细)、weigh(称重加一件/撤回一件)、
+     * print(打标签并累加该件打印次数)。
+     */
+    public static final String SEMI_PRINT = "SEMI_PRINT";
+
+    /**
+     * 手机扫码 · **半成品领料**(2026-12-05,新增)。
+     *
+     * <p>用户口径(原话):「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。
+     * 只要扫码对应的二维码,就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的
+     * 记录表在电脑端。」
+     *
+     * <p>页面 = {@code views/mobile/MobileSemiPick.vue}(扫半成品标签 → 攒清单 → 提交领走);
+     * 电脑端记录表 = {@code yj_panel} 的 {@code SEMI_PICK_LIST}(只读报表,直连 {@code wo_semi_pick})。
+     *
+     * <p>口径:
+     * <ul>
+     *   <li>**不做库存过账** —— 半成品仓实际不入库,本模块只留痕(用户原话);</li>
+     *   <li>落库 = {@code wo_semi_pick},一行 = 领走一件,单号 {@code BL + yyMMdd + 4} 位流水;</li>
+     *   <li>扫到的码优先匹配 {@code wo_semi_print} 里**还没被领走**的那一件(把重量/混料单号带过来),
+     *       匹配不到也**不拦**(记录 still 有效),只标「未匹配标签」。</li>
+     * </ul>
+     *
+     * <p>动作:view/query、pick(扫码领走)。
+     */
+    public static final String SEMI_PICK = "SEMI_PICK";
+
+    /**
      * 手机扫码 · 自动打印(2026-10-30)。
      *
      * <p>用户口径:「(打印)要单独配一个自动打印的面版(这个面版是电脑上的)。只要这个面版配置参数
@@ -454,6 +499,32 @@ public final class PagePanelRegistry {
     };
 
     /**
+     * 半成品打印(2026-12-05):看未打印的混料单 + 进单据称重 + 打标签。
+     *
+     * <p>动作按页面真实能力裁剪:{@code weigh} 是唯一写词(往 {@code wo_semi_print} 加一件/撤回一件),
+     * {@code print} 只累加该件的打印次数并出纸 —— 两者分开,现场可以"只称重不打纸"(
+     * 打印机没开时先把重量记下来)。
+     */
+    private static final String[][] SEMI_PRINT_ACTIONS = {
+            {"view",  "可见"},
+            {"query", "查询"},
+            {"weigh", "称重"},
+            {"print", "打印标签"},
+    };
+
+    /**
+     * 半成品领料(2026-12-05):扫半成品标签 → 攒清单 → 提交领走(只留痕,不动库存)。
+     *
+     * <p>只有一个写词 {@code pick}:提交会生成一张 {@code wo_semi_pick} 记录单(单号 BL…),
+     * 并把 {@code wo_semi_print.领料单号} 回填到被领走的那几件上。
+     */
+    private static final String[][] SEMI_PICK_ACTIONS = {
+            {"view",  "可见"},
+            {"query", "查询"},
+            {"pick",  "扫码领走"},
+    };
+
+    /**
      * 生产退料(2026-11-18 独立面板):看可退单据 + 扫码退料。
      *
      * <p>动作按页面真实能力裁剪:只有「可见 / 查询 / 扫码退料」——
@@ -601,6 +672,9 @@ public final class PagePanelRegistry {
             new PagePanelDef(MOBILE_RETURN, "生产退料", "手机扫码", MOBILE_RETURN_ACTIONS),
             // 2026-11-18:扫码混料(替代已下架的 WMS管理·条码管理 三张扫码页)
             new PagePanelDef(MIX_SCAN, "扫码混料", "手机扫码", MIX_SCAN_ACTIONS),
+            // 2026-12-05:混料提交后的下一道 —— 半成品打印与半成品领料(两个独立页面码,可分岗授权)
+            new PagePanelDef(SEMI_PRINT, "半成品打印", "手机扫码", SEMI_PRINT_ACTIONS),
+            new PagePanelDef(SEMI_PICK, "半成品领料", "手机扫码", SEMI_PICK_ACTIONS),
             new PagePanelDef(MOBILE_REPORT, "工序报工", "手机扫码", PROD_REPORT_ACTIONS),
             new PagePanelDef(PRINT_STATION, "自动打印", "手机扫码", PRINT_STATION_ACTIONS),
             // 2026-10-29:工序流程追踪卡(批次 → 小批次 → 工序照片 → 追溯)。

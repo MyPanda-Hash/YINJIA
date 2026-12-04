@@ -57,7 +57,7 @@ import java.util.Map;
  *   组装领料单:工单产品的《组装物料清单》(bs_asm_bom,临时工单用料优先)   ← 不变
  *   混料领料单:半成品(编码含 **TB)对应的《混料物料清单》(bs_mix_bom)      ← 本版改
  * </pre>
- * 混料侧取数收口在 {@link com.yinjia.mes.service.MixBomService}(定位键 = 产品编号 + 烧结类型;
+ * 混料侧取数收口在 {@link com.yinjia.mes.service.MixBomService}(定位键 = 产品编号,一个产品只有一张清单;
  * 「单支含量g」按存货计量单位换算成单件用量),与手机扫码「扫码混料」**同源**,一套配方不再维护两处。
  * 上一版读的「半成品自己的组装物料清单」{@code bomService.standardOf(semiCode)} 已不再用于混料单。
  *
@@ -2857,7 +2857,7 @@ public class MobilePickController {
      *
      * <p>🔴 2026-11-02 用户口径:「改成图片的样式,二维码放在红框内;打印大小中一刀,A4 一半,横打」——
      * 给的样张是一张**纸质领料单**:左上角红框放码、标题「领 料 单」+ No 单号、
-     * 七列表格(订单号/材料名称/规格/单位/请领数量/实发数量/备注)、底部四栏签名。
+     * 表格(订单号/物料编码/材料名称/规格/单位/请领数量/实发数量/备注)、底部四栏签名。
      * 所以载荷除了抬头与二维码,**必须带明细行** —— 否则打出来只是一张空表头的纸。
      *
      * @param docId 台账主键;非空时按它取明细(请领=BOM需求,实发=已领)。生单/重打都传,
@@ -2910,6 +2910,11 @@ public class MobilePickController {
             // 明细与页面同源(未完成读 wo_pick_line,已完成读生产领料单)
             for (Map<String, Object> it : linesOf(d.outNo(), "pick")) {
                 Map<String, Object> row = new LinkedHashMap<>();
+                // 2026-12-03 用户口径:「所有打印的领料单和退料单都要在订单号后面都要带有物料编码」
+                //   ⇒ 纸面第二列(订单号之后)印物料编码。编码就是页面明细上那个 {@code 编码}(存货编码),
+                //   组装/混料两种台账行的键都是它(见 {@link #linesOf});后端不给的话
+                //   代理与浏览器打印层那一格只能空着 —— 现场凭编码核对料,空着等于白加一列。
+                row.put("物料编码", str(it.get("编码")));
                 row.put("材料名称", str(it.get("名称")));
                 row.put("规格", str(it.get("规格")));
                 row.put("单位", str(it.get("单位")));

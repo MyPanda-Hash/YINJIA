@@ -10,6 +10,7 @@
  *   · scaleReadingOf    → /dc/monitor 扁平 points 的形状归一(重量点位 / 状态 / 设备码)
  *   · mixProgress       → 「全部物料确认完毕才能提交」的判据
  *   · buildScanPayload  → 确认写入 POST /px/mix/scan 的字段名(与后端正文字段逐一对应)
+ *   · checkMixParams / buildSaveDocPayload → 提交前工艺参数(图1:开始/结束时间、转速、物料水分手填)
  *   · buildMixSlipPayload → 混料单纸面载荷(《成型配料记录》横板 A4)
  *   · 页面静态检查       → 两个页面的文案都有英文译名;原生扫码只走 window.YjNative
  */
@@ -28,6 +29,10 @@ import {
   mixProgress,
   buildScanPayload,
   buildMixSlipPayload,
+  checkMixParams,
+  buildSaveDocPayload,
+  normDateTime,
+  MIX_PARAMS,
   MIX_PAPER,
 } from './mixScan.js'
 
@@ -334,10 +339,69 @@ test('MIX_PAPER:纸样口径固定(标题/文件编码/横板 A4)', () => {
   assert.equal(MIX_PAPER.纸张.h, '210mm')
 })
 
+/* ── 工艺参数(2026-12-06 图1「配料记录格式要求」:开始/结束时间、转速、物料水分 = 手动输入) ── */
+
+test('MIX_PARAMS:四个手填格 = 开始时间 / 结束时间 / 转速 / 物料水分', () => {
+  assert.deepEqual(MIX_PARAMS.map((p) => p.key), ['开始时间', '结束时间', '转速', '物料水分'])
+  assert.deepEqual(MIX_PARAMS.filter((p) => p.required).map((p) => p.key), ['开始时间', '结束时间'],
+    '开始/结束时间必填(有扫码时间兜底,填了才能出纸);转速与水分选填')
+})
+
+test('normDateTime:时间控件的 T/斜杠/只有日期 都归一成 yyyy-MM-dd HH:mm(与后端 parseTs 同口径)', () => {
+  assert.equal(normDateTime('2026-12-06T09:01'), '2026-12-06 09:01')
+  assert.equal(normDateTime('2026/12/06 09:01:33'), '2026-12-06 09:01')
+  assert.equal(normDateTime('2026-12-06'), '2026-12-06 00:00')
+  assert.equal(normDateTime(''), '')
+  assert.equal(normDateTime(null), '')
+})
+
+test('checkMixParams:缺开始/结束时间拦下来并点名缺哪个', () => {
+  const r = checkMixParams({ 开始时间: '', 结束时间: '', 转速: '1200', 物料水分: '' })
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'missing')
+  assert.deepEqual(r.missing, ['开始时间', '结束时间'])
+})
+
+test('checkMixParams:结束早于开始 当场拒绝', () => {
+  const r = checkMixParams({ 开始时间: '2026-12-06 10:20', 结束时间: '2026-12-06 09:01' })
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'end-before-start')
+})
+
+test('checkMixParams:转速/物料水分选填,空着也放行', () => {
+  const r = checkMixParams({ 开始时间: '2026-12-06 09:01', 结束时间: '2026-12-06 09:20' })
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.values, { 开始时间: '2026-12-06 09:01', 结束时间: '2026-12-06 09:20', 转速: '', 物料水分: '' })
+})
+
+test('buildSaveDocPayload:提交体带工艺参数,字段名与后端 saveDoc 逐字对应', () => {
+  const body = buildSaveDocPayload({
+    order: { 工单号: 'GD-2026-12-0001', 工单行号: 2, 工单行id: 9 },
+    params: { 开始时间: '2026-12-06T09:01', 结束时间: '2026-12-06 09:20', 转速: ' 1200 ', 物料水分: '8.5%' },
+  })
+  assert.deepEqual(body, {
+    工单号: 'GD-2026-12-0001',
+    工单行号: 2,
+    开始时间: '2026-12-06 09:01',
+    结束时间: '2026-12-06 09:20',
+    转速: '1200',
+    物料水分: '8.5%',
+  })
+  // 确认人由服务端按提交账号自动写(图1「扫码后根据账户自动填」)⇒ 前端不传
+  assert.ok(!('确认人' in body))
+})
+
+test('buildMixSlipPayload:序号按服务端给的「当天第几张」印,缺省才是 1', () => {
+  const p1 = buildMixSlipPayload({ docNo: 'PL1', data: { 序号: 3 } })
+  assert.equal(p1.纸面.序号, 3)
+  const p2 = buildMixSlipPayload({ docNo: 'PL1', data: {} })
+  assert.equal(p2.纸面.序号, 1)
+})
+
 test('扫码混料两个页面(列表 + 明细):每个 tt() 文案都有英文译名', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const en = readFileSync(join(here, '../i18n/locales/en.js'), 'utf8')
-  const pages = ['MobileMixScan.vue', 'MobileMixDoc.vue']
+  const pages = ['MobileMixScan.vue', 'MobileMixDoc.vue', 'MobileMixConfirm.vue', 'MobileMixQuery.vue']
   let total = 0
   for (const page of pages) {
     const vue = readFileSync(join(here, '../views/mobile/', page), 'utf8')
@@ -360,6 +424,85 @@ test('扫码混料明细页:扫物料码只解锁(走 scanMaterial),确认才走
   assert.match(vue, /:disabled="!progress\.ok"/, '提交按钮必须按「全部确认完毕」置灰')
   // 秤值要真的被读(不是只显示)
   assert.match(vue, /scaleReadingOf/, '电子秤读数必须参与取数')
+})
+
+test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDocPayload(图1 口径)' +
+  '', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
+  // 2026-12-06 图1「开始/结束时间、转速、物料水分 = 手动输入」⇒ 页面上必须有这 4 个输入点
+  assert.match(vue, /v-model="params\.开始时间"/, '开始时间手填')
+  assert.match(vue, /v-model="params\.结束时间"/, '结束时间手填')
+  assert.match(vue, /v-model="params\.转速"/, '转速(2026-12-06 起是「可选可输」的下拉)')
+  assert.match(vue, /v-model="params\.物料水分"/, '物料水分手填')
+  // 转速做成选项:候选取服务端历史值(转速选项),且允许手输新的
+  assert.match(vue, /speedOptions/, '转速候选要取自 /px/mix/task 的 转速选项')
+  // 用 el-autocomplete(不是 el-select 的 allow-create):后者实测会吞掉"输入后直接提交"的值。
+  // ⚠ 只查**去掉注释**后的模板 —— 注释里正解释"为什么不用 allow-create",直接匹配整文件会假红。
+  const tplOnly = vue.replace(/<!--[\s\S]*?-->/g, '')
+  assert.match(tplOnly, /el-autocomplete/, '转速用 el-autocomplete(输入即取值,不会吞输入)')
+  assert.match(tplOnly, /:fetch-suggestions="querySpeeds"/, '候选由 speedOptions 过滤给出')
+  assert.doesNotMatch(tplOnly, /allow-create/, 'el-select + allow-create 会吞输入,禁止再用')
+  // 缺格不许提交,提交体必须由纯函数组装(字段名与后端 saveDoc 逐字对应,单测已钉)
+  assert.match(vue, /checkMixParams\(/, '提交前必须过 checkMixParams 校验')
+  assert.match(vue, /buildSaveDocPayload\(\{ order: head\.value, params: params\.value \}\)/,
+    '提交体必须由 buildSaveDocPayload 组装(别在组件里手拼字段)')
+})
+
+test('扫码混料明细页:手机端**不打混料报表**,提交后直接进半成品称重打标(2026-12-06)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
+  // 用户口径:「现在手机端不用打印报表了……点击提交,混料记录那边就要有记录,然后就跳转等待重新成品秤重,
+  //   打印半成品的标识卡。」⇒ 这一页不许再出现混料单打印(printSlip / MIX_SLIP / 打印次数累加)
+  assert.doesNotMatch(vue, /printSlip/, '手机端不再调打印通道')
+  assert.doesNotMatch(vue, /\/px\/mix\/printed/, '不再累加混料单打印次数')
+  assert.doesNotMatch(vue, /提交并打印/, '底栏文案不再是「提交并打印」')
+  // 提交成功后必须跳到半成品称重页(单据身份 = 混料单号)
+  assert.match(vue, /MOBILE_SEMI_PRINT\/doc', query: \{ docNo: no/, '提交成功要跳到半成品称重/打标页')
+  // 已保存单据的底栏给「去称重 / 打半成品标」,而不是补打印
+  assert.match(vue, /goSemiPrint/, '只读页要能直接进半成品称重')
+  assert.match(vue, /去称重 \/ 打半成品标/, '底栏文案')
+})
+
+test('扫码混料列表页:没有独立的「半成品称重 · 打标」入口卡,称重挂在单据行内(2026-12-08 用户口径)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixScan.vue'), 'utf8')
+  // 用户口径:「这个(顶部入口卡)要包在整个流程里,不要再出现了」
+  // ⇒ 卡片本身 / 「打开待称重 / 待打标单据」按钮 / goSemiPrint 都必须消失
+  const tplOnly = vue.replace(/<!--[\s\S]*?-->/g, '')
+  assert.doesNotMatch(tplOnly, /打开待称重 \/ 待打标单据/, '独立入口卡已删除')
+  assert.doesNotMatch(tplOnly, /goSemiPrint/, '不再有单独跳"半成品清单"的函数')
+  // 但称重仍在流程里:已完成的每一单行内直接进**这一单**的称重页
+  assert.match(tplOnly, /去称重 \/ 打半成品标/, '单据行内给称重入口')
+  assert.match(tplOnly, /goWeigh\(d\.单据编号\)/, '点的是这一单,不是另开一张清单')
+  assert.match(vue, /MOBILE_SEMI_PRINT\/doc', query: \{ docNo: no, from: 'mix' \}/,
+    '进的是这一单的称重页(同提交后的落点)')
+})
+
+test('扫码混料列表页:已完成单据上直接「补打标识卡」(2026-12-07 用户口径)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixScan.vue'), 'utf8')
+  // 「补打印标识卡,直接改成在已完成订单单据里面打印就可以」⇒ 不用再进半成品页
+  assert.match(vue, /reprintLabels/, '已完成行要有补打动作')
+  assert.match(vue, /补打标识卡/, '按钮文案')
+  assert.match(vue, /@click\.stop="reprintLabels\(d\)"/, '点补打不能顺带点进明细页')
+  assert.match(vue, /printPieceLabels/, '出纸走共用模块 business/semiLabelPrint.js')
+  assert.match(vue, /\/px\/semi\/print\/doc/, '取这一单的件')
+  // 没有件时:不打空标签,也不把人推去"独立清单",直接进这一单的称重页(2026-12-08)
+  const code = vue
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '')
+  assert.doesNotMatch(code, /ElMessage\.warning/, '不再给"先去别处称重"的提示(那是死路)')
+  assert.match(code, /if \(!pieces\.length\) \{\s*goWeigh\(no\)/, '没有件 → 直接进这一单的称重页')
+})
+
+test('半成品标识卡出纸:单据页与列表页共用同一份实现(禁止各写一套)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const docVue = readFileSync(join(here, '../views/mobile/MobileSemiPrintDoc.vue'), 'utf8')
+  assert.match(docVue, /printPieceLabels/, '「半成品称重 · 打标」单据页走共用模块')
+  assert.doesNotMatch(docVue, /printInPage/, '页面里不许再自己调打印层(版式/口径会分叉)')
+  assert.doesNotMatch(docVue, /semiLabelHtml/, '标签 HTML 由共用模块拼')
 })
 
 test('扫码混料扫码:只走 YjNative 桥,不再用 @capacitor-mlkit(手搓壳没装这个原生插件)', () => {

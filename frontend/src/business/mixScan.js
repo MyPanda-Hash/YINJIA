@@ -314,7 +314,8 @@ export function buildScanPayload(p) {
  *   序号 | 车间 | 产品编号 | 配方版本号 | 物料编号 | 物料名 | 添加比例 | 应投重量 |
  *   实投重量 | 物料批次 | 开始时间 | 结束时间 | 转速 | 配料批次号 | 物料水分 | 配料人 | 确认人
  * ```
- * 代理(print-agent.ps1 的 Send-MixSheetToPrinter)与浏览器兜底(mixSheetHtml)共用这份键。
+ * 代理(print-agent.ps1 的 Send-MixSheetToPrinter)、浏览器兜底(mixSheetHtml)与
+ * 电脑端「混料记录」纸面(`core/views/MixRecordList.vue`)共用这份键。
  *
  * 为什么不再复用「领料单七列表」:纸样是**另一种纸**——列名、列数、纸张(A4 横)都不一样,
  * 硬套领料单版式只会两边都改得四不像。
@@ -324,6 +325,75 @@ export const MIX_PAPER = {
   文件编码: 'YJ-QR-147',
   /** A4 横向:210mm 高 × 297mm 宽(浏览器兜底打印用) */
   纸张: { w: '297mm', h: '210mm' },
+}
+
+/**
+ * 提交前手填的**工艺参数**(2026-12-06 用户给的图1「配料记录格式要求」)。
+ *
+ * ```
+ *   开始时间  手动输入      结束时间  手动输入
+ *   转速      手动输入      物料水分  手动输入
+ * ```
+ * ⇒ 手机扫码混料明细页在「提交并打印」之前填这四个格子,`/px/mix/save` 随提交一起写库;
+ * 纸面《成型配料记录》右七列直接印这四个值。改造前这四个格子:开始/结束取首笔扫码时间与保存时间、
+ * 转速/物料水分**永远空白**(服务端写死 "")。
+ */
+export const MIX_PARAMS = [
+  { key: '开始时间', type: 'datetime', required: true },
+  { key: '结束时间', type: 'datetime', required: true },
+  { key: '转速', type: 'text', required: false },
+  { key: '物料水分', type: 'text', required: false },
+]
+
+/** `YYYY-MM-DDTHH:mm` / `YYYY-MM-DD HH:mm(:ss)` / `YYYY-MM-DD` → `YYYY-MM-DD HH:mm`(给后端与纸面同一口径) */
+export function normDateTime(v) {
+  const s = String(v ?? '').trim().replace('T', ' ').replace(/\//g, '-')
+  if (!s) return ''
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return `${s} 00:00`
+  return s.slice(0, 16)
+}
+
+/**
+ * 提交前的工艺参数校验 + 归一(纯函数,页面与单测共用)。
+ *
+ * @param {{开始时间?:string,结束时间?:string,转速?:string,物料水分?:string}} p
+ * @returns {{ ok: boolean, missing: string[], values: {开始时间:string,结束时间:string,转速:string,物料水分:string} }}
+ */
+export function checkMixParams(p) {
+  const values = {
+    开始时间: normDateTime(p?.开始时间),
+    结束时间: normDateTime(p?.结束时间),
+    转速: String(p?.转速 ?? '').trim(),
+    物料水分: String(p?.物料水分 ?? '').trim(),
+  }
+  const missing = []
+  if (!values.开始时间) missing.push('开始时间')
+  if (!values.结束时间) missing.push('结束时间')
+  if (missing.length) return { ok: false, missing, values, reason: 'missing' }
+  if (values.结束时间 < values.开始时间) return { ok: false, missing: [], values, reason: 'end-before-start' }
+  return { ok: true, missing: [], values, reason: '' }
+}
+
+/**
+ * 「提交(整单保存)」的请求体(2026-12-06 起带工艺参数)。
+ *
+ * 字段名与后端 {@code MixScanService.saveDoc} 逐字对应(数据键中文,ADR-0001);
+ * 确认人由服务端按**提交账号**自动写(图1「扫码后根据账户自动填」),前端不传。
+ *
+ * @param {{ order?: object, params?: object }} p
+ * @returns {object} {工单号, 工单行号, 开始时间, 结束时间, 转速, 物料水分}
+ */
+export function buildSaveDocPayload(p) {
+  const order = p?.order || {}
+  const values = checkMixParams(p?.params).values
+  return {
+    工单号: String(order.工单号 || '').trim(),
+    工单行号: Number(order.工单行号) || 0,
+    开始时间: values.开始时间,
+    结束时间: values.结束时间,
+    转速: values.转速,
+    物料水分: values.物料水分,
+  }
 }
 
 /**
@@ -344,7 +414,8 @@ export function buildMixSlipPayload({ docNo, data } = {}) {
     纸面: {
       标题: String(d['标题'] || MIX_PAPER.标题),
       文件编码: String(d['文件编码'] || MIX_PAPER.文件编码),
-      序号: 1,
+      // 序号 = 自动生(服务端按「当天第几张混料单」给;拿不到就按 1)
+      序号: Number(d['序号']) > 0 ? Number(d['序号']) : 1,
       车间: String(d['车间'] || '').trim(),
       产品编号: String(d['产品编号'] || '').trim(),
       配方版本号: String(d['配方版本号'] || '').trim(),

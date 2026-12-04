@@ -34,8 +34,23 @@
         <el-button size="small" type="primary" plain @click="apply">{{ tt('查找') }}</el-button>
       </div>
       <div class="dsr-count">
-        {{ tt('共有数据: {n} 条').replace('{n}', String(total)) }}
-        <span v-if="keyword" class="dsr-count-sub">（{{ tt('模糊搜索') }}: {{ keyword }}）</span>
+        <span class="dsr-count-text">
+          {{ tt('共有数据: {n} 条').replace('{n}', String(total)) }}
+          <span v-if="keyword" class="dsr-count-sub">（{{ tt('模糊搜索') }}: {{ keyword }}）</span>
+        </span>
+        <!-- 列表排序(2026-12-03 用户口径「可以选择未处理的先排序再按时间排序还是正常按时间顺序排序」):
+             只在父组件传了 sortOptions 时才出现(= 参与转ERP链的单据);选了即上抛,由父组件重取列表。
+             文案全部走 tt(),中文原文即键。 -->
+        <el-select
+          v-if="sortOptions.length"
+          :model-value="sortMode"
+          class="dsr-sort"
+          size="small"
+          :title="tt('列表排序方式')"
+          @change="(v) => emit('sort', v)"
+        >
+          <el-option v-for="o in sortOptions" :key="o.key" :label="tt(o.label)" :value="o.key" />
+        </el-select>
       </div>
       <!-- 勾选摘要(2026-10-31 批量生单):「勾了哪几张」必须一眼看见,否则多页翻着勾很容易糊 -->
       <div v-if="selectable" class="dsr-picked">
@@ -137,8 +152,15 @@ const props = defineProps({
   tabs: { type: Array, default: () => [] },
   /** 当前生效的页签键('all' = 全部/不过滤);父组件是唯一真源 */
   activeTab: { type: String, default: 'all' },
+  /** 列表排序方式(2026-12-03):'time' = 时间倒序(缺省) / 'pending' = 未处理优先。
+   *  排序由**后端**执行(见 PanelxList.load 的 params.sortMode),本组件只负责选与上报。 */
+  sortMode: { type: String, default: 'time' },
+  /** 排序选项 [{ key, label }]:**空数组 = 不渲染排序下拉**(= 本面板没有这个能力位,
+   *  如不合格品处理单/各类检验单 —— 它们没有「是否已转ERP」,未处理优先无从谈起)。
+   *  label 是中文原文,渲染走 tt()。 */
+  sortOptions: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['select', 'toggle', 'page', 'search', 'check', 'checkAll', 'tab'])
+const emit = defineEmits(['select', 'toggle', 'page', 'search', 'check', 'checkAll', 'tab', 'sort'])
 
 /** 总页数:按总张数与每页条数算,至少 1 页 */
 const pageCount = computed(() => Math.max(1, Math.ceil((props.total || 0) / Math.max(1, props.pageSize))))
@@ -395,7 +417,20 @@ onBeforeUnmount(() => {
 }
 .dsr-filters { padding: 8px 10px; border-bottom: 1px solid var(--t-border-light, #edf1ef); }
 .dsr-kw { display: flex; gap: 6px; margin-top: 8px; }
-.dsr-count { margin-top: 8px; font-size: 12px; color: var(--t-text-2, #5d6c67); }
+/* 共有数据 + 排序下拉同一行:计数占余量、下拉贴右(2026-12-03)。
+   没有下拉的面板(.dsr-sort 不渲染)行为与从前一致 —— 只是外面多套了一层 span。 */
+.dsr-count {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--t-text-2, #5d6c67);
+}
+.dsr-count-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsr-sort { flex: 0 0 auto; width: 104px; }
+.dsr-sort :deep(.el-select__wrapper) { min-height: 22px; padding: 0 6px; font-size: 12px; }
 .dsr-count-sub { margin-left: 6px; color: var(--t-text-3, #8b9893); }
 /* 勾选摘要(批量生单):已勾几张 + 清空 */
 .dsr-picked { margin-top: 6px; font-size: 12px; color: var(--t-text-2, #5d6c67); display: flex; align-items: center; gap: 6px; }

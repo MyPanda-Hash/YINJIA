@@ -423,41 +423,48 @@ export const qcSheetCfgs = {
       { kind: 'pairs', h: 63, vcell: '请', cells: [
         { label: '总数量', key: '总数量', labelW: 130, flex: 292 },
         { label: '不合格品数量', key: '不合格品数量', labelW: 130, flex: 292 },
-        { label: '不合格品比例', key: '不合格品比例', labelW: 130, flex: 292 },
+        // 2026-12-03 用户口径(图一):「按百分比自动计数,按填入不合格数量的百分比计数」
+        // ⇒ 比例 = 不合格品数量 ÷ 总数量,由 DocSheet 的 autoPercent 监视器自动算并写回
+        //   (只读展示,不再让人手打);「总数量」存的是「数量+单位」串,取值走 leadingQty。
+        { label: '不合格品比例', key: '不合格品比例', labelW: 130, flex: 292,
+          autoPercent: { num: '不合格品数量', den: '总数量' } },
       ] },
       // 原图:不良说明 与 严重程度 是上下两行、各占整宽(不是并排)→ 各用单元素 pairs 行
       // 不良说明(2026-10-28 用户口径):**行高保持原图 63px 不动**,能多行显示、最多两行;
       //   填得长时**自动缩小字号**装进两行(fitLines),而不是加高行或截断。
       //   原实现没写 kind ⇒ 单行 el-input,长文本被横向截断成残句(用户两次报障)。
-      //   fitLines:2 = 打印/只读态按字数自动选字号,保证最多两行、不溢出格。
+      //   fitLines:2 = 打印/只读态按字数选字号,保证最多两行、不溢出格。
+      // 2026-12-03 用户口径(图三):「检验数据记录挂在不良说明那里」——
+      //   可点的检验数据记录单号从「品质部意见」挪到这一格(见 DocSheet 的 cell.link 渲染)。
       { kind: 'pairs', h: 63, vcell: '单', cells: [
-        { label: '不良说明', key: '不良说明', kind: 'textarea', rows: 2, max: 500, flex: 1, fitLines: 2 },
+        { label: '不良说明', key: '不良说明', kind: 'textarea', rows: 2, max: 500, flex: 1, fitLines: 2,
+          link: { key: '检验数据记录单号', panel: 'QC_INSP_REC', label: '检验数据记录' } },
       ] },
       { kind: 'pairs', h: 61, vcell: '位', cells: [
         { label: '严重程度', key: '严重程度', kind: 'checks', options: ['严重', '一般', '轻微'], spread: true, flex: 1 },
       ] },
       // 原图:特采理由 一格到底 —— 左侧标签 + 整宽填写区,最下一行右端「申请人：　年　月　日」
       // (申请单位列在此行只有竖线、无字,故 vcell 给空串;dateKey=年月日三段可填,存 特采理由日期)
+      // 2026-12-03 用户口径(图二):「申请人要可以手动填」——
+      //   此前 signKey 绑「编制人」(yj_field editable=0,纸面只能显示、打不了字),现改绑**独立字段「申请人」**
+      //   (editable=1,可手填,**新建时不预填** —— 用户口径「申请人不预填,手动填」);
+      //   「编制人」只留纸面底部「编制」格,提交审批时由后端把申请人带进去(图六)。
       { kind: 'pairs', h: 185, vcell: '', cells: [
         { label: '特采理由', key: '特采理由', kind: 'textarea', rows: 3, max: 1000,
-          sign: '申请人', signKey: '编制人', dateKey: '特采理由日期', flex: 1 },
+          sign: '申请人', signKey: '申请人', dateKey: '特采理由日期', flex: 1 },
       ] },
       { kind: 'section', label: '一．相关部门处理意见', h: 34 },
       // 部门意见区:原图只有「签名：　年　月　日」(落在各块最下一行),没有勾选框(同意/不同意由审批流留痕);
-      // 行高与子区比例(性能 101 / 工艺 124)、品质/销售/研发 124/122/92 均取原图实测;
+      // 行高与子区比例(品质/研发 124/92)均取原图实测;
       // signKey/dateKey=会签签名与年月日可填(各落一列,hidden 字段,不进通用表单)
-      { kind: 'dept', label: '产品开发部意见', h: 225, nameW: 170, signKey: '产品开发部签名', dateKey: '产品开发部日期', subs: [
-        { label: '性能', key: '产品开发部性能意见', max: 500, rows: 1, flex: 101 },
-        { label: '工艺', key: '产品开发部工艺意见', max: 500, rows: 1, flex: 124 },
-      ] },
-      // 品质部意见(2026-10-19 用户口径 task 5:「品质部意见生成特采要带检验数据记录单号的链接,可以跳转」):
-      // 小字标题后面挂一条**可点的检验数据记录单号**(link.key = 头字段「检验数据记录单号」,
-      // 由 ButtonService.returnAutoSpecialAccept 在生成特采单时按 检验单号+物料名称 从检验目录行带出;
-      // 号为空(手工特采/老单)时链接整条不渲染)。渲染与跳转在 DocSheet 的 docLinkNo/gotoLink。
+      // 2026-12-03 用户口径(图四、图五):「删除销售部与产品开放部」——
+      //   **产品开发部意见**(性能/工艺 + 签名/日期)与**销售部意见**(意见 + 签名/日期)两整块下线:
+      //   版式里删行,yj_field 删 7 个字段行(tools/migrate-qc-tcin-paper-slim-20261203.sql),
+      //   物理列与历史数据留档(数据库规范 §3「永不 DROP」)。
+      // 品质部意见:2026-10-19 加的「检验数据记录」可点链接 2026-12-03 起**挪到「不良说明」格**
+      //   (用户口径图三),本块只留意见区。
       { kind: 'dept', label: '品质部意见', h: 124, nameW: 170, signKey: '品质部签名', dateKey: '品质部日期',
-        link: { key: '检验数据记录单号', panel: 'QC_INSP_REC', label: '检验数据记录' },
         subs: [{ key: '品质部意见', max: 500, rows: 1, flex: 1 }] },
-      { kind: 'dept', label: '销售部意见', h: 122, nameW: 170, signKey: '销售部签名', dateKey: '销售部日期', subs: [{ key: '销售部意见', max: 500, rows: 1, flex: 1 }] },
       { kind: 'dept', label: '研发意见', h: 92, nameW: 170, signKey: '研发签名', dateKey: '研发日期', subs: [{ key: '研发意见', max: 500, rows: 1, flex: 1 }] },
       // 原图:先一条整宽标题带,再一行整宽勾选(正常使用/管控使用/挑选使用,左起均匀铺开)
       { kind: 'section', label: '二．最终处理结果', h: 36 },

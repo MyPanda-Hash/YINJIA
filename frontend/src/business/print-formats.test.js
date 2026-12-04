@@ -615,7 +615,7 @@ test('printSchedPlanSheet:空数据不出纸;有数据出**一张**(计划+单�
 // 用户口径:「明细只有 3 行,却给了多行的数据,并且二维码过大」「大于 9 行还能打印吗」
 // ══════════════════════════════════════════════════════════════════
 const slipRows = (n) => Array.from({ length: n }, (_, i) => ({
-  材料名称: '材料' + (i + 1), 规格: '100*200', 单位: '张', 请领数量: (i + 1) * 2, 实发数量: i + 1, 备注: '',
+  物料编码: 'M-' + (i + 1), 材料名称: '材料' + (i + 1), 规格: '100*200', 单位: '张', 请领数量: (i + 1) * 2, 实发数量: i + 1, 备注: '',
 }))
 const slipPayload = (n) => ({
   标题: '生产领料单', 工单号: 'GD-T-1', 工单行号: 1, 领料单号: 'LL-T-1', 领料部门: '成型1线',
@@ -625,12 +625,29 @@ const slipPayload = (n) => ({
 test('pickSlipHtml:空行不印订单号(3 行明细就只出现 3 次单号)+ 二维码 24mm 不压表格', () => {
   const html = pickSlipHtml(slipPayload(3), 'data:image/png;base64,AA')
   assert.equal((html.match(/GD-T-1#1/g) || []).length, 3, '3 行数据 → 单号只印 3 次(空行不重复)')
-  assert.ok(html.includes('<td></td><td></td><td></td><td></td>'), '空行整行留白')
+  assert.ok(html.includes('<td></td><td></td><td></td><td></td><td></td>'), '空行整行留白(八列)')
   assert.ok(html.includes('材料3') && !html.includes('材料4'), '只有 3 行数据')
   assert.ok(html.includes('width:24mm'), '二维码缩到 24mm')
   assert.ok(!html.includes('left:6mm;top:5mm'), '二维码不再绝对定位压在表格上')
   assert.ok(html.includes('@page{size:210mm 148.5mm'), '中一刀 210×148.5 横打')
   assert.ok(!html.includes('第 1/1 页'), '单页不印页码')
+})
+
+// 2026-12-03 用户口径:「所有打印的领料单和退料单都要在订单号后面都要带有物料编码」
+test('pickSlipHtml:物料编码紧跟订单号(默认八列,二维码之后就是两个编码列)', () => {
+  const html = pickSlipHtml(slipPayload(2), '')
+  const heads = ['订单号', '物料编码', '材料名称', '规格', '单位', '请领数量', '实发数量', '备注']
+  assert.equal((html.match(/<th>/g) || []).length, 8, '八列列头')
+  heads.forEach((h, i) => {
+    const at = html.indexOf(`<th>${h}</th>`)
+    assert.ok(at > 0, '有列头 ' + h)
+    if (i > 0) assert.ok(at > html.indexOf(`<th>${heads[i - 1]}</th>`), h + ' 排在 ' + heads[i - 1] + ' 之后')
+  })
+  assert.ok(html.includes('<th>订单号</th><th>物料编码</th>'), '物料编码紧挨订单号(中间不插别的列)')
+  assert.ok(html.includes('<td class="nw sm">M-1</td>') && html.includes('<td class="nw sm">M-2</td>'),
+    '每行的物料编码都印出来')
+  assert.ok(html.includes('width:15%'), '订单号/物料编码两列各 15%')
+  assert.ok(html.includes('td.sm{font-size:7.6pt}'), '编码列降一档字号,长编码不被省略号截断')
 })
 
 test('pickSlipHtml:超过 10 行自动换页,一行都不丢(13 行 → 2 页)', () => {
@@ -817,7 +834,8 @@ const mixSheetPayload = (n = 2) => ({
 
 test('mixSheetHtml:横板 A4 + 17 列 + 左右合并格(纸样版式)', () => {
   const html = mixSheetHtml(mixSheetPayload(2))
-  assert.ok(html.includes('@page{size:297mm 210mm'), '横板 A4')
+  // 2026-12-07:关键字 + 朝向写法,驱动才认得(A4 landscape),不再写死 297mm 210mm
+  assert.ok(html.includes('@page{size:A4 landscape'), 'A4 横版')
   assert.ok(html.includes('成型配料记录') && html.includes('YJ-QR-147'), '标题 + 右上文件编码')
   for (const h of ['序号', '车间', '产品编号', '配方版本号', '物料编号', '物料名', '添加比例',
     '应投重量', '实投重量', '物料批次', '开始时间', '结束时间', '转速', '配料批次号',
@@ -825,14 +843,39 @@ test('mixSheetHtml:横板 A4 + 17 列 + 左右合并格(纸样版式)', () => {
     assert.ok(html.includes('>' + h + '<'), '列头缺:' + h)
   }
   // 左四列 + 右七列各只有一格(rowspan 合并),中间六列每行一个
-  assert.equal((html.match(/rowspan="8"/g) || []).length, 11, '11 个合并格(左4 + 右7),rowspan = 纸表 8 行')
+  assert.equal((html.match(/rowspan="2"/g) || []).length, 11, '11 个合并格(左4 + 右7),rowspan = 实际 2 行')
   assert.ok(html.includes('M-001') && html.includes('B20261'), '物料行数据在')
   assert.ok(html.includes('admin') && html.includes('成型1线'), '抬头值在')
 })
 
-test('mixSheetHtml:明细超过 8 行自动续页,一行都不丢', () => {
+test('mixSheetHtml:有几个物料印几行,不补空行(用户报障「为什么打印出来有空行」)', () => {
+  // 2026-12-07 用户截图:5 个物料的单,纸上却是 5 行数据 + 3 行空格
+  const five = mixSheetHtml(mixSheetPayload(5))
+  assert.equal((five.match(/<tr>/g) || []).length, 1 + 5, '表头 1 行 + 物料 5 行,不多画空行')
+  assert.equal((five.match(/rowspan="/g) || []).length, 11, '合并格仍是 11 个')
+  assert.ok(five.includes('rowspan="5"'), '合并格跨 5 行(跟着实际行数走)')
+  // 极端情况:明细为空也要留 1 行,否则左/右那十一格无处显示
+  const empty = mixSheetHtml({ ...mixSheetPayload(1), 明细: [] })
+  assert.equal((empty.match(/<tr>/g) || []).length, 1 + 1, '空明细 ⇒ 表头 + 1 空行')
+})
+
+test('mixSheetHtml:只在词边界折行 + 合并格字号收一档(时间与批次号不许被劈断)', () => {
+  const html = mixSheetHtml(mixSheetPayload(2))
+  // 2026-12-07 实测:break-all 会把「2026-11-18 09:27」劈成「…13:」/「16」、
+  // 「PL2611180001」劈成「PL261118000」/「1」⇒ 纸上抄号抄不全
+  assert.ok(html.includes('word-break:normal'), '不许再用 break-all')
+  assert.ok(html.includes('overflow-wrap:break-word'), '装不下时最后才断词')
+  assert.ok(html.includes('td.mg{font-size:7.4pt}'), '合并格(批次号/时间)字号一档,一行放得下')
+  assert.ok(html.includes('@page{size:A4 landscape'), '纸型仍是 A4 横向')
+})
+
+test('mixSheetHtml:明细超过 8 行自动续页,一行都不丢也不补白', () => {
   const html = mixSheetHtml(mixSheetPayload(11))
   assert.equal((html.match(/<div class="card">/g) || []).length, 2, '11 行 → 2 张纸')
   for (let i = 1; i <= 11; i++) assert.ok(html.includes('M-00' + (i < 10 ? i : i)), '第 ' + i + ' 行必须在纸上')
   assert.ok(html.includes('第 1/2 页') && html.includes('第 2/2 页'), '每页标页码')
+  // 第一页满 8 行、第二页只有剩下 3 行(不补到 8)
+  const cards = html.split('<div class="card">').slice(1)
+  assert.equal((cards[0].match(/<tr>/g) || []).length, 1 + 8, '第 1 页 = 表头 + 8 行')
+  assert.equal((cards[1].match(/<tr>/g) || []).length, 1 + 3, '第 2 页 = 表头 + 3 行')
 })

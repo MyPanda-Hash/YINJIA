@@ -1,6 +1,7 @@
 package com.yinjia.mes.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yinjia.mes.panel.GiftSplit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -46,11 +47,29 @@ public class ButtonService {
             java.util.Set.of("ROUTE", "ASM_BOM", "MIX_BOM");
 
     /**
-     * 「空明细拒绝保存」护栏覆盖的面板(2026-11-18):单表式 BOM 类基础数据。
-     * 依据 2026-11-18 15:56 实测事故 —— 界面没加载出明细时点「提交」,6 行子件被整批软删、
-     * 整张清单从列表消失(见 saveDoc 里的护栏注释)。只列 BOM 面板,其它单表式面板行为不变。
+     * 「空明细拒绝保存」护栏(2026-11-18 立,2026-12-05 **撤销面板名单、推广到全部单据面板**)。
+     *
+     * <p>语义:库里**已有有效明细行**、而本次保存载荷里**一行明细都没有** ⇒ 拒绝保存。
+     * 因为 {@code upsertLineRows → softDeleteMissing} 的口径是「缺席行 = 已删除」,
+     * 空载荷会把剩下的行**全部软删**({@code asp_cancel='Y'}),单据当场变成"空单"。</p>
+     *
+     * <p>来历两道坎:
+     * <ul>
+     *   <li>2026-11-18 15:56 组装物料清单点「提交」时界面没加载出明细 ⇒ 6 行子件整批软删、
+     *       整张清单从列表消失。当时只给 {@code ASM_BOM}/{@code MIX_BOM} 加了名单式护栏;</li>
+     *   <li>2026-12-05 现场又冒出两张**来料检验单空单**({@code IJ-2026-11-0005} /
+     *       {@code IJ-2026-12-0002}):操作人在列表页用「删除」的勾选删除把最后一行删空,
+     *       前端照样发了一次"只带表头"的保存 ⇒ 唯一明细行被软删(取证脚本与复现见
+     *       {@code tools/archive/_qcinsp-empty-20261205/})。</li>
+     * </ul>
+     * 所以这次**不再按面板列名单**:凡走 {@link #saveDoc} 的单据面板一律生效
+     * (档案面板走 {@link #saveArchive},自有"改动行提交"的误删护栏,不在此列)。
+     * 确实要作废整张单据请用「删除单据」(= {@link #voidDoc}),不要靠"删空明细"来表达。</p>
      */
-    private static final java.util.Set<String> BOM_LINE_GUARD_PANELS = java.util.Set.of("ASM_BOM", "MIX_BOM");
+    private static final int DOWNSTREAM_GUARD_MAX_DEPTH = 8;
+
+    /** 作废前「查下游」遍历的节点上限(防御:链路数据异常时不死循环、不拖慢作废) */
+    private static final int DOWNSTREAM_GUARD_MAX_NODES = 200;
 
     private static final Logger log = LoggerFactory.getLogger(ButtonService.class);
 
@@ -1400,22 +1419,12 @@ public class ButtonService {
         assignNewLineSeq(def, items, no);
         // 采购订单明细「行号」自动补号(2026-11-28):手工新建的订单行没有 seq,会让下游整条链拿不到行号
         assignPoLineNo(def, items, no);
-        // 误删护栏(2026-11-18,依据实测事故):单表式 BOM 面板(组装/混料物料清单)已有有效子件行,
-        // 而本次提交的**明细是空的** ⇒ 拒绝保存。
-        // 事故:2026-11-18 15:56 用户在一张组装物料清单上点「提交」,载荷里明细是空的(界面没加载出行),
-        //   upsertLineRows 的「缺席行=已删除」语义把 6 行全部软删(asp_cancel='Y')⇒ 整张单从列表里消失、
-        //   用户看到"这个产品的数据不见了"。这类清空是**不可逆的界面误操作**,不是业务意图。
-        // 需要清空整张清单请用「删除单据」;需要删个别行请逐行删(只剩最后一行时也会被本护栏拦住)。
-        if (BOM_LINE_GUARD_PANELS.contains(def.code()) && no != null && !no.isBlank() && items.isEmpty()) {
-            Integer existing = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM [" + def.lineTable() + "] WHERE [" + def.groupCol() + "] = ?"
-                            + " AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
-            if (existing != null && existing > 0) {
-                throw new IllegalArgumentException("明细为空,已拒绝保存:" + def.name() + " " + no
-                        + " 现有 " + existing + " 行子件,空明细会把这些行全部删掉。"
-                        + "如确需清空整张清单,请用「删除单据」;要删个别行请逐行删除。");
-            }
-        }
+        // 误删护栏(2026-11-18 立,2026-12-05 推广到**全部**单据面板;判据与来历见常量注释):
+        // 库里已有有效明细行、而本次载荷明细是空的 ⇒ 拒绝保存。
+        // 事故原型:界面没加载出明细 / 用「删除」把最后一行删空后再保存,upsertLineRows 的
+        //   「缺席行=已删除」语义会把剩下的行全部软删(asp_cancel='Y')⇒ 单据变成空壳。
+        // 需要作废整张单据请用「删除单据」;要删个别行请逐行删(删到 0 行会被本护栏拦住)。
+        ensureDetailNotEmptied(def, items, no);
         // 紧急放行申请单:保存时补「责任人 / 责任部门」(仅空值,覆盖"带数据一次保存建单"这条路)
         putRespDept(def, head, user);
         if (split) {
@@ -2067,28 +2076,228 @@ public class ButtonService {
         }
     }
 
+    // ==================== 弃审前置:下游已生单守卫(2026-12-04) ====================
+
+    /**
+     * 弃审前置守卫:**本单已生成的下游单据还活着(已审核/归档/审批中)⇒ 拒绝弃审本单**。
+     *
+     * <p>用户口径(2026-12-04):「已经生单的弃审修改要加一个校验,如果已经生成的单据已经审核,
+     * <b>需要先弃审下游的单据才可以解锁上游弃审</b>;如果是草稿,弃审重新审核、再生单可以覆盖改过的数据」。
+     *
+     * <p>为什么不能只靠原有级联:各面板的级联是**逐条写的**,只覆盖登记过的那几条链路,而现网
+     * (2026-12-04 生产库 form_flow_link 实测)漏掉的正是量最大的两条:
+     * <ul>
+     *   <li>送料暂收单 → 采购入库单(免检直达):382 条 ACTIVE,其中 **381 条下游已审核**
+     *       ⇒ 原先暂收单能照样弃审,把已记账/已转ERP 的入库单留成孤儿;</li>
+     *   <li>采购订单 → 送料暂收单:461 条下游已审核 ⇒ 订单弃审后暂收/检验/入库全变无源单。</li>
+     * </ul>
+     *
+     * <p>口径细则是三条:
+     * <ol>
+     *   <li>下游**草稿/修改中**:不拦 —— 由各面板级联负责作废并释放占用,之后重新审核可重新生单;</li>
+     *   <li>下游**已作废/已中止**:不拦 —— 链路早已 RELEASED;</li>
+     *   <li>下游**已审核/已归档/已生效/审批中/待二级审批**:拦,并列出单号与状态。</li>
+     * </ol>
+     *
+     * <p>例外(必须有,否则会把已经定过的口径反悔):
+     * <ul>
+     *   <li>{@link #DOWNSTREAM_UNAUDIT_EXEMPT}:2026-11-12 用户明确「入库不和组装成品检验单强关联了」;</li>
+     *   <li>{@link #DOWNSTREAM_UNAUDIT_CASCADE} 且下游为**已审核**:交给既有级联自动弃审下游
+     *       (暂收→检验那条人手习惯是"弃审暂收自动带下检验单",不改),深层锁定由级联自己报。</li>
+     * </ul>
+     *
+     * <p>守卫自身出错**不阻断弃审**(与 {@code assertSourceAlive} 同口径):状态取不到只记 warn。
+     */
+    private void assertNoAuditedDownstream(String panelCode, String no) {
+        List<Map<String, Object>> downs;
+        try {
+            downs = jdbc.queryForList(
+                    "SELECT DISTINCT target_panel_code, target_form_no FROM form_flow_link"
+                            + " WHERE source_panel_code = ? AND source_form_no = ? AND link_status = 'ACTIVE'",
+                    panelCode, no);
+        } catch (Exception e) {
+            log.warn("[弃审守卫] 查下游链路失败 panel={} no={} : {}", panelCode, no, e.getMessage());
+            return;
+        }
+        if (downs == null || downs.isEmpty()) return;
+        List<String> blocked = new ArrayList<>();
+        for (Map<String, Object> d : downs) {
+            String tp = String.valueOf(d.get("target_panel_code"));
+            String tn = String.valueOf(d.get("target_form_no"));
+            String key = panelCode + ">" + tp;
+            if (DOWNSTREAM_UNAUDIT_EXEMPT.contains(key)) continue;
+            String st;
+            try {
+                st = String.valueOf(docStatusOf(tp, tn).get("status"));
+            } catch (Exception e) {
+                log.warn("[弃审守卫] 取下游状态失败 panel={} no={} 下游={}/{} : {}", panelCode, no, tp, tn, e.getMessage());
+                continue;
+            }
+            // 既有级联会"自动弃审下游"的链路:已审核交给级联处理,避免把熟悉的人手顺序改掉
+            if ("已审核".equals(st) && DOWNSTREAM_UNAUDIT_CASCADE.contains(key)) continue;
+            boolean alive = "已审核".equals(st) || "已归档".equals(st) || "已生效".equals(st)
+                    || "审批中".equals(st) || "待二级审批".equals(st);
+            if (alive) blocked.add(tn + "(" + st + ")");
+        }
+        if (blocked.isEmpty()) return;
+        log.warn("[弃审守卫] 拒绝弃审 {} {}:下游仍活着 {}", panelCode, no, blocked);
+        throw new IllegalStateException("本单已生成下游单据:" + String.join("、", blocked)
+                + "。请先弃审这些下游单据,再回来弃审本单"
+                + "(下游还停在草稿/修改中的不用管,弃审本单时会自动作废并释放占用)");
+    }
+
+    /**
+     * 找「可覆盖的草稿下游单」(2026-12-04 用户口径:「生单重新覆盖草稿的问题 —— 将原来草稿的数据更新」)。
+     *
+     * <p>场景:上游弃审 → 改数 → 再审核 → 重新生单。原先每生一次就新建一张单,旧的那张被作废,
+     * 列表里越堆越多,现场也分不清哪张是准的。现在改成**复用那张还停在草稿的下游单**:
+     * 单号不变,表头重写、明细整行覆盖(见 {@code upsertLineRows} 的"缺席行软删")。
+     *
+     * <p>判定只看三条:同来源面板 + 同来源单号 + 同目标面板,并且该目标单状态是草稿/修改中。
+     * **两张以上草稿时返回 null**(不猜,照老路新建)——宁可多一张,也不要把数据写到不该写的那张上。
+     *
+     * @return 可复用的目标单号;没有/不确定返回 {@code null}
+     */
+    public String reusableDraftNo(String sourcePanel, String sourceNo, String targetPanel) {
+        List<String> candidates;
+        try {
+            candidates = jdbc.queryForList(
+                    "SELECT DISTINCT target_form_no FROM form_flow_link"
+                            + " WHERE source_panel_code = ? AND source_form_no = ? AND target_panel_code = ?",
+                    String.class, sourcePanel, sourceNo, targetPanel);
+        } catch (Exception e) {
+            log.warn("[覆盖草稿] 查下游草稿失败 {} {} -> {} : {}", sourcePanel, sourceNo, targetPanel, e.getMessage());
+            return null;
+        }
+        String hit = null;
+        for (String tn : candidates) {
+            String st;
+            try {
+                st = String.valueOf(docStatusOf(targetPanel, tn).get("status"));
+            } catch (Exception e) {
+                continue;
+            }
+            if (!"草稿".equals(st) && !"修改中".equals(st)) continue;
+            if (hit != null) return null;
+            hit = tn;
+        }
+        return hit;
+    }
+
+    /** 覆盖草稿前把指向该目标单的 ACTIVE 链路全部释放,否则新旧两套占用会同时算进"已生单量" */
+    public void releaseLinksInto(String targetPanel, String targetNo) {
+        jdbc.update("UPDATE form_flow_link SET link_status='RELEASED', release_time=SYSDATETIME()"
+                + " WHERE target_panel_code = ? AND target_form_no = ? AND link_status = 'ACTIVE'",
+                targetPanel, targetNo);
+    }
+
+    /**
+     * 同一来源单 → 同一目标面板,是不是已经有一张**已审核/已归档**的下游单(2026-12-04)。
+     *
+     * <p>为什么要单独查一遍:弃审时我们把下游草稿**留着待覆盖**,链路是 RELEASED 的 ——
+     * 这时如果现场直接把那张旧草稿**审核**掉,再回来重新审核上游,
+     * {@link #reusableDraftNo} 就找不到"草稿"可覆盖,一路新建 ⇒ **同一个来源出两张下游单**
+     * (库存/金蝶都重复)。所以生成前必须拦:已有已审核的下游,先弃审它,或直接改它。
+     *
+     * <p>只用于"覆盖草稿"生效的那几条链路(采购入库 / 来料检验);采购订单→暂收这类
+     * "分批送料可以多次出单"的链路**不能**用这条判据,否则第二批就生不出来了。
+     */
+    public boolean hasAuditedDownstream(String sourcePanel, String sourceNo, String targetPanel) {
+        List<String> nos;
+        try {
+            nos = jdbc.queryForList(
+                    "SELECT DISTINCT target_form_no FROM form_flow_link"
+                            + " WHERE source_panel_code = ? AND source_form_no = ? AND target_panel_code = ?",
+                    String.class, sourcePanel, sourceNo, targetPanel);
+        } catch (Exception e) {
+            log.warn("[重复生单守卫] 查下游失败 {} {} -> {} : {}", sourcePanel, sourceNo, targetPanel, e.getMessage());
+            return false;
+        }
+        for (String tn : nos) {
+            String st;
+            try {
+                st = String.valueOf(docStatusOf(targetPanel, tn).get("status"));
+            } catch (Exception e) {
+                continue;
+            }
+            if ("已审核".equals(st) || "已归档".equals(st)) return true;
+        }
+        return false;
+    }
+
+    /** 弃审守卫的**转义名单**(键 = 源面板>目标面板):这些链路"下游已审核"也不挡上游弃审。 */
+    private static final Set<String> DOWNSTREAM_UNAUDIT_EXEMPT = Set.of(
+            // 2026-11-12 用户口径:「入库不和这个单据强关联了,把之前的实现安全去除掉」
+            // ⇒ 组装成品检验单弃审**不再**联动、也不再被产成品入库单拦住接口(存量入库单保持现状)。
+            "QC_ASM_INSP>FINISH_IN"
+    );
+
+    /** 已有专门级联(会自动弃审/作废下游)的链路:下游"已审核"时交给级联,守卫不再重复拦。 */
+    private static final Set<String> DOWNSTREAM_UNAUDIT_CASCADE = Set.of(
+            "QC_RECV>QC_INSP",        // slUnauditCascade
+            "QC_INSP>PURCHASE_IN",    // inspUnauditCascade
+            "QC_INSP>QC_RETURN",      // inspUnauditCascade
+            "QC_INSP>QC_TC_IN",       // inspUnauditCascade(2026-09-22~10-04 存量老链)
+            "QC_RETURN>QC_TC_IN",     // returnUnauditCascade
+            "QC_INSP_REC>QC_TC_IN",   // inspRecUnauditCascade
+            "WO_REPORT>QC_ASM_INSP",  // woInspUnauditCascade
+            "WO_REPORT>QC_FIRST_INSP" // woInspUnauditCascade
+    );
+
     // ==================== 送料暂收单 → 来料检验单 同步修改(2026-09-15) ====================
 
     /**
      * 送料暂收单(QC_RECV,原名 SL_RECV,2026-09-20 改面板编码)弃审联动(2026-09-17):
-     * 由它生成的来料检验单若已审核则一并弃审——
-     * 递归复用 unaudit(QC_INSP) 的全部联动(其下游入库/退料草稿作废释放,已审核则拒绝并提示先弃审)。
-     * 检验单为草稿则不动(暂收保存时 syncInspFromSlRecv 会镜像同步)。
+     * ① 由它生成的来料检验单若已审核则一并弃审——
+     *    递归复用 unaudit(QC_INSP) 的全部联动(其下游入库/退料草稿作废释放,已审核则拒绝并提示先弃审)。
+     *    检验单为草稿则不动(暂收保存时 syncInspFromSlRecv 会镜像同步)。
+     * ② 由它生成的**草稿**采购入库单(免检直达 QC_RECV→PURCHASE_IN)一并作废释放(2026-12-04),
+     *    否则改完再审核后重新生单会被"该行已生完"挡住,新数据进不去;
+     *    已审核的那张不在这里处理,由弃审入口的 assertNoAuditedDownstream 拦下并提示先弃审下游。
      * 链路口径:暂收→IJ 占用在检验单作废时才 RELEASED,审核不变更,联动弃审后链保持 ACTIVE,同步可寻址。
      */
-    private void slUnauditCascade(String panelCode, String no, String user) {
-        if (!"QC_RECV".equals(panelCode)) return;
+    private List<String> slUnauditCascade(String panelCode, String no, String user) {
+        List<String> keptDrafts = new ArrayList<>();
+        if (!"QC_RECV".equals(panelCode)) return keptDrafts;
         List<String> targets = jdbc.queryForList(
                 "SELECT DISTINCT target_form_no FROM form_flow_link"
                         + " WHERE source_panel_code = 'QC_RECV' AND source_form_no = ?"
                         + " AND target_panel_code = 'QC_INSP'", String.class, no);
         for (String tno : targets) {
             String st = String.valueOf(docStatusOf("QC_INSP", tno).get("status"));
-            if (!"已审核".equals(st)) continue;
+            if (!"已审核".equals(st)) {
+                // 2026-12-04 追加:检验单还停在草稿/修改中时,弃审暂收单要**释放**它身上的占用
+                // (留单不作废)。否则暂收行一直算作"已送完",重新审核后再点生单只会得到
+                // 「该单据已无剩余可生单」—— 用户要的"改完再生单覆盖原草稿"根本走不到。
+                if ("草稿".equals(st) || "修改中".equals(st)) {
+                    releaseLinksInto("QC_INSP", tno);
+                    keptDrafts.add(tno);
+                }
+                continue;
+            }
             Map<String, Object> fd = new HashMap<>();
             fd.put("编号", tno);
             unaudit(registry.panel("QC_INSP"), fd);
         }
+        // ② 免检直达的采购入库单(QC_RECV → PURCHASE_IN,现网 382 条 ACTIVE)弃审时**作废草稿**。
+        //   2026-12-04 用户口径:「如果是草稿,弃审重新审核,再生单可以覆盖改过的数据」——
+        //   而这张草稿单若不作废,form_flow_link 一直 ACTIVE、行上的已生单量还占着,
+        //   暂收单改完再审核后**生单会认为"已生完"**,新数据永远进不去(生单对话框那一行是灰的)。
+        //   已审核的不在这里处理:弃审入口的 assertNoAuditedDownstream 已经拦在前面,
+        //   提示"先弃审下游单据"(用户口径要的就是这个先后)。
+        List<String> piNos = jdbc.queryForList(
+                "SELECT DISTINCT target_form_no FROM form_flow_link"
+                        + " WHERE source_panel_code = 'QC_RECV' AND source_form_no = ?"
+                        + " AND target_panel_code = 'PURCHASE_IN' AND link_status = 'ACTIVE'", String.class, no);
+        for (String piNo : piNos) {
+            String st = String.valueOf(docStatusOf("PURCHASE_IN", piNo).get("status"));
+            if (!"草稿".equals(st) && !"修改中".equals(st)) continue;
+            // 2026-12-04:草稿不作废,只释放占用 —— 重新生单会用这张草稿覆盖(单号不变、数据更新)
+            releaseLinksInto("PURCHASE_IN", piNo);
+            keptDrafts.add(piNo);
+            log.info("[暂收弃审] 释放草稿采购入库单 {} 的占用(留单待覆盖,不作废)", piNo);
+        }
+        return keptDrafts;
     }
 
     /**
@@ -2285,13 +2494,15 @@ public class ButtonService {
      * 审核时照样能过、审完既不进采购入库也不退料 ⇒ 这里补两条:送检数量必须 &gt; 0(没有送检数量的行
      * 请删掉,别混进检验),数量守恒(合格+不合格 ≤ 送检)按库里的行再核一遍(草稿可能绕过了保存校验)。</p>
      */
-    private void ensureInspOkQtyFilledForAudit(PanelRegistry.PanelDef def, String no) {
+    private void ensureInspOkQtyFilledForAudit(PanelRegistry.PanelDef def, String no,
+                                               Map<String, Object> formData, String phase) {
         if (def.lineTable() == null || def.lineTable().isBlank()) return;
         // ⚠ 必须排除软删行(asp_cancel='Y'):保存会"软删旧行 + 插新行",界面看不到旧行(getFormDescriptor 滤掉),
         //   但不过滤的话旧行(合格数量还是 NULL)会先撞上这道闸门 —— 实测"补了合格数量还是审不过"。
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT [合格数量], [不合格数量], [送检数量] FROM " + def.lineTable()
+                "SELECT [物料编码], [合格数量], [不合格数量], [送检数量] FROM " + def.lineTable()
                         + " WHERE [单据编号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y' ORDER BY id", no);
+        List<String> shortfalls = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             int line = i + 1;
             Map<String, Object> row = rows.get(i);
@@ -2312,8 +2523,59 @@ public class ButtonService {
                 throw new IllegalStateException("明细第 " + line + " 行 合格数量(" + trimZero(okQty)
                         + ")+不合格数量(" + trimZero(badQty) + ") 超过送检数量(" + trimZero(sentQty) + ")，请核对后再审核");
             }
+            double gap = sentQty - okQty - badQty;
+            if (gap > 1e-9) {
+                shortfalls.add("第" + line + "行 " + str(row.get("物料编码"))
+                        + "：送检 " + trimZero(sentQty) + "，合格+不合格 " + trimZero(okQty + badQty)
+                        + "，差 " + trimZero(gap) + " 未判定");
+            }
+        }
+        if (shortfalls.isEmpty()) return;
+        String detail = String.join("；", shortfalls);
+        // 软确认(2026-12-04 用户口径):「合格数量与不合格数量总和不等于送料数量,在提交审核的时候要弹窗提示,
+        //   点确认才可以提交,审核也是一样」+「要备注在单据上,不上纸」。
+        //   ⇒ 不带确认标志 = 拦下并给出同一句话(前端据此弹「仍然提交 / 返回核对」);
+        //     带 确认数量差异='Y' = 放行 + log.warn + 把确认痕迹写进表头「备注」(单据上可见,纸面不印:
+        //     本单没有打印模板)。
+        if (!"Y".equalsIgnoreCase(optionalText(formData, "确认数量差异"))) {
+            throw new IllegalStateException("检验数量不一致（" + phase + "前需确认）：" + detail
+                    + "。确认无误请点「仍然" + phase + "」。");
+        }
+        log.warn("[QC_INSP] {} 数量差异已人工确认 环节={} 操作人={}：{}", no, phase, currentUserName(), detail);
+        writeInspQtyRemark(def, no, detail, phase);
+    }
+
+    /**
+     * 把「数量差异已确认」写进来料检验单**表头备注**(2026-12-04 用户口径「要备注在单据上,不上纸」)。
+     *
+     * <p>为什么写备注而不是新开一列:这是一次人工确认的留痕(谁、哪一步、差多少),不是业务量;
+     * 但现场要能在单据上看见、且**不占纸面**。来料检验单没有打印模板
+     * (yj_report_template 只有 SO_ORDER / QC_OQC_REPORT / QC_PROC_INSP,print-formats 也没有它),
+     * 所以表头备注上屏即满足"上单不上纸"。字段可见性由
+     * {@code tools/migrate-qc-gift-qty-20261204.sql} 把 QC_INSP.备注 解隐藏(hidden=0/visible=1)。
+     *
+     * <p>⚠ 备注列是 nvarchar(500):用 LEFT(...,500) 截断,避免追加历史多次确认后撞 8152 整单失败。
+     * 备注列取 {@code def.byLabel("备注").col()} 而不是硬写列名(§5①:label ≠ 物理列名)。
+     */
+    private void writeInspQtyRemark(PanelRegistry.PanelDef def, String no, String detail, String phase) {
+        try {
+            PanelRegistry.FieldDef f = def.byLabel("备注");
+            if (f == null || def.headTable() == null || def.headTable().isBlank()) return;
+            String col = f.col();
+            String stamp = java.time.LocalDateTime.now()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            String line = "【" + phase + "】数量差异已确认：" + detail + "（" + currentUserName() + " " + stamp + "）";
+            if (line.length() > 400) line = line.substring(0, 400) + "…";
+            jdbc.update("UPDATE " + def.headTable() + " SET [" + col + "] = LEFT(CASE WHEN ISNULL([" + col
+                            + "], N'') = N'' THEN ? ELSE [" + col + "] + NCHAR(10) + ? END, 500)"
+                            + " WHERE [" + def.codeCol() + "] = ?",
+                    line, line, no);
+        } catch (Exception e) {
+            // 留痕失败不能挡住状态推进(与 putEditorCols 同口径),但必须留 warn 四要素便于排查
+            log.warn("[QC_INSP] 写「备注」数量差异留痕失败 panel={} no={} col=备注 : {}", def.code(), no, e.getMessage());
         }
     }
+
 
     /**
      * 三张工序检验单(成型/切炭/组装成品)明细数量守恒(2026-10-15 用户口径「数据一致性」)。
@@ -2431,8 +2693,15 @@ public class ButtonService {
                 if (srcAlive == null) continue;
                 if (srcAlive) {
                     // 行镜像同样不含 部门/部门名称(与表头同口径,2026-10-05 跨部门)
+                    // ⚠ 2026-12-04 修:原先只写 `d.数量`,而**来料检验单面板上没有「数量」字段**
+                    //   (yj_field 只有 送检数量/合格数量/不合格数量/报废数量),生单、审核校验
+                    //   (validateInspQty)、赠品拆分(GiftSplit.pickQty)读的全是 `送检数量`
+                    //   ⇒ 暂收单改了数量,检验单上数字一个都不动,下游再生的入库单也还是旧的
+                    //   (用户口径:「弃审修改后再审核,再生单要覆盖改过的数据」)。两个列同写:
+                    //   送检数量 是**活列**,数量 只留给老数据/历史脚本读。
                     jdbc.update("UPDATE d SET d.物料编码 = s.物料编码, d.物料名称 = s.物料名称, d.规格型号 = s.规格型号,"
-                                    + " d.物料描述 = s.物料描述, d.数量 = s.数量, d.箱数 = s.箱数, d.日期 = s.日期,"
+                                    + " d.物料描述 = s.物料描述, d.数量 = s.数量, d.送检数量 = s.数量,"
+                                    + " d.箱数 = s.箱数, d.日期 = s.日期,"
                                     + " d.计量单位 = s.计量单位, d.单价 = s.单价, d.采购订单行号 = s.采购订单行号,"
                                     // 现存量(2026-11-12):采购链透传字段,暂收行 → 检验行镜像同值(隐藏字段)
                                     + " d.现存量 = s.现存量,"
@@ -2445,6 +2714,106 @@ public class ButtonService {
                     jdbc.update("UPDATE qc_insp_detail SET asp_cancel = 'Y', asp_user2 = ?, asp_time2 = GETDATE()"
                             + " WHERE id = ? AND 单据编号 = ? AND ISNULL(asp_cancel, 'N') <> 'Y'", user, tgtId, tno);
                 }
+            }
+            // ③ 新增行的补齐(2026-12-04 用户口径「加行也要补」):
+            //    上面那段"对行镜像"只处理**已有 form_flow_link** 的行;暂收单后来新增的行没有链
+            //    ⇒ 检验单少一行 ⇒ 转入库单也少一行,而且生单对话框里那行显示"未生单"却生不出检验行。
+            //    这里给"活着、但没有 ACTIVE 链"的暂收行补一行检验行并把链补上:
+            //      · 同物料已有检验行 ⇒ 只把本次数量加回那一行的「送检数量」(暂收→检验的口径就是按物料合并);
+            //      · 没有 ⇒ 插一行,共享字段照镜像同款带过去,检验侧自有列(合格数量等)留空等人填。
+            syncInspAddMissingRows(no, tno, user);
+        }
+    }
+
+    /**
+     * 「暂收新增行 → 检验单补行」(2026-12-04)。
+     *
+     * <p>补的是**在检验单里还没有链**的暂收行;已经同步过的行由调用方那段 UPDATE 负责。
+     * 数量口径:暂收行的「数量」= 本次送检量 ⇒ 检验行「送检数量」+同样数值、链占用同值
+     * (与生单那一刻 {@code linkBatch} 的写法一致,后续"已生单量"的计算才能闭合)。
+     *
+     * <p>同物料合并:来料检验单的行是**按物料合并**的(送礼暂收可能拆成"正常行 + 赠品行"两行),
+     * 故同物料已有检验行时不再新插行,直接把数量累加回「送检数量」——
+     * 与 {@code PushGenerateHandler} 的 {@code mergeByMaterial} 同口径。
+     */
+    private void syncInspAddMissingRows(String slNo, String inspNo, String user) {
+        List<Map<String, Object>> orphans = jdbc.queryForList(
+                "SELECT s.id, s.物料编码, s.物料名称, s.规格型号, s.物料描述, s.数量, s.箱数, s.日期,"
+                        + " s.计量单位, s.单价, s.采购订单行号, s.采购单号, s.批次号, s.现存量, s.备注, s.结案"
+                        + " FROM sl_recv_detail s"
+                        + " WHERE s.单据编号 = ? AND ISNULL(s.asp_cancel,'N') <> 'Y'"
+                        + "   AND NOT EXISTS (SELECT 1 FROM form_flow_link l"
+                        + "        WHERE l.source_panel_code = 'QC_RECV' AND l.target_panel_code = 'QC_INSP'"
+                        + "          AND l.target_form_no = ? AND l.link_status = 'ACTIVE'"
+                        + "          AND l.source_line_key = s.单据编号 + N'#' + CAST(s.id AS nvarchar(20)))"
+                        + " ORDER BY s.id", slNo, inspNo);
+        if (orphans.isEmpty()) return;
+        // 沿用本单已有的批次键/批次号,免得补出来的链跟别的行不同源
+        Map<String, Object> carried = new HashMap<>();
+        List<Map<String, Object>> any = jdbc.queryForList(
+                "SELECT TOP 1 batch_id, batch_no FROM form_flow_link"
+                        + " WHERE source_panel_code='QC_RECV' AND source_form_no=? AND target_panel_code='QC_INSP'"
+                        + " ORDER BY id DESC", slNo);
+        if (!any.isEmpty()) carried = any.get(0);
+        List<VoucherFlowService.BatchLine> newLinks = new ArrayList<>();
+        for (Map<String, Object> s : orphans) {
+            double qty = numOf(s.get("数量"));
+            if (qty <= 1e-9) continue;
+            String material = str(s.get("物料编码"));
+            Integer existTgt = null;
+            try {
+                List<Integer> hit = jdbc.queryForList(
+                        "SELECT TOP 1 id FROM qc_insp_detail WHERE 单据编号 = ? AND ISNULL(物料编码,N'') = ?"
+                                + " AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", Integer.class, inspNo, material);
+                if (!hit.isEmpty()) existTgt = hit.get(0);
+            } catch (Exception e) {
+                log.warn("[暂收→检验补行] 查同物料检验行失败 暂收={} 检验={} 物料={} : {}", slNo, inspNo, material, e.getMessage());
+            }
+            if (existTgt != null) {
+                jdbc.update("UPDATE qc_insp_detail SET 送检数量 = ISNULL(送检数量,0) + ?, 数量 = ISNULL(数量,0) + ?,"
+                                + " asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?", qty, qty, user, existTgt);
+                log.info("[暂收→检验补行] {} 新增行 物料[{}] 并入检验行 id={}(数量 +{})", slNo, material, existTgt, qty);
+            } else {
+                Map<String, Object> cols = new LinkedHashMap<>();
+                cols.put("单据编号", inspNo);
+                cols.put("物料编码", material);
+                cols.put("物料名称", s.get("物料名称"));
+                cols.put("规格型号", s.get("规格型号"));
+                cols.put("物料描述", s.get("物料描述"));
+                cols.put("数量", qty);
+                cols.put("送检数量", qty);
+                cols.put("箱数", s.get("箱数"));
+                cols.put("计量单位", s.get("计量单位"));
+                cols.put("单价", s.get("单价"));
+                cols.put("采购订单行号", s.get("采购订单行号"));
+                cols.put("采购单号", s.get("采购单号"));
+                cols.put("批次号", s.get("批次号"));
+                cols.put("现存量", s.get("现存量"));
+                cols.put("备注", s.get("备注"));
+                cols.put("结案", s.get("结案"));
+                cols.put("asp_user1", user);
+                cols.put("asp_time1", LocalDateTime.now());
+                Object newId = insertRow("qc_insp_detail", cols, user);
+                existTgt = newId instanceof Number n ? n.intValue() : null;
+                log.info("[暂收→检验补行] {} 新增行 物料[{}] 在检验单 {} 补新行 id={}", slNo, material, inspNo, existTgt);
+            }
+            if (existTgt == null) continue;
+            newLinks.add(new VoucherFlowService.BatchLine(
+                    slNo + "#" + s.get("id"), inspNo + "#" + existTgt, material, qty, qty));
+        }
+        if (!newLinks.isEmpty()) {
+            String batchNo = carried.isEmpty() ? null : str(carried.get("batch_no"));
+            Integer batchId = carried.isEmpty() || !(carried.get("batch_id") instanceof Number bn) ? null : bn.intValue();
+            // 直接写 form_flow_link(与 VoucherFlowService.linkBatch 同一条 INSERT)。
+            // 不注入 VoucherFlowService 是刻意的:该类被 PushGenerateHandler 注入、而后者又反过来调本类,
+            // 再加一条本类→它的构造依赖会绕成环;SQL 就这一句,就地写更安全。
+            for (VoucherFlowService.BatchLine nl : newLinks) {
+                jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
+                                + " target_panel_code, target_form_no, target_line_key, inventory_code,"
+                                + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
+                                + " VALUES ('QC_RECV', ?, ?, 'QC_INSP', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)",
+                        slNo, nl.sourceLineKey(), inspNo, nl.targetLineKey(), nl.inventoryCode(),
+                        nl.sourceQty(), nl.qty(), batchNo, batchId, user);
             }
         }
     }
@@ -2783,6 +3152,44 @@ public class ButtonService {
         } catch (NumberFormatException e) {
             try { return (int) Double.parseDouble(s); } catch (NumberFormatException ignored) { return 0; }
         }
+    }
+
+    /**
+     * 误删护栏:库里**已有有效明细行**、而本次保存的载荷里**一行明细都没有** ⇒ 拒绝保存。
+     *
+     * <p>为什么要拦:保存走 {@link #upsertLineRows} → {@link #softDeleteMissing},口径是
+     * 「本次载荷里没有的行 = 用户删掉的行」⇒ 空载荷会把剩下的行**全部软删**(asp_cancel='Y'),
+     * 单据当场变成"有表头没有明细"的空单。这不是业务意图,而是界面误操作/半截载荷造成的
+     * (2026-11-18 组装物料清单 6 行子件消失、2026-12-05 来料检验单两张空单)。</p>
+     *
+     * <p>覆盖范围:**全部单据面板**(2026-12-05 起不再按面板列名单)。档案面板不走本方法
+     * (走 {@code saveArchive},其"改动行提交"本身不做"缺席即删除"推断)。</p>
+     *
+     * <p>不拦的情况(有意放开):
+     * <ul>
+     *   <li>库里本来就没有有效行(新建草稿 / 之前已删空)⇒ 存量 0,拦它没有意义;</li>
+     *   <li>{@code 编号} 为空(新建单据)⇒ 那是 directAdd 建空白草稿的分支,在更早处已 return。</li>
+     * </ul>
+     * 真要作废整张单据请用「删除单据」({@code voidDoc}),别用"删空明细"来表达。</p>
+     */
+    private void ensureDetailNotEmptied(PanelRegistry.PanelDef def, List<Map<String, Object>> items, String no) {
+        if (items != null && !items.isEmpty()) return;
+        if (no == null || no.isBlank()) return;
+        if (def.lineTable() == null || def.groupCol() == null) return;
+        Integer existing;
+        try {
+            existing = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM [" + def.lineTable() + "] WHERE [" + def.groupCol() + "] = ?"
+                            + " AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
+        } catch (Exception e) {
+            // 表/列不存在等结构问题不该把保存打死(与既有护栏同口径:护栏自身出错就放行)
+            log.warn("[空明细护栏] 计数失败,放行:面板={} 单号={} 原因={}", def.code(), no, e.toString());
+            return;
+        }
+        if (existing == null || existing <= 0) return;
+        throw new IllegalArgumentException("明细为空，已拒绝保存：" + def.name() + " " + no
+                + " 现有 " + existing + " 行明细，空明细会把它们全部删掉（这是不可逆的）。"
+                + "如确需作废整张单据，请用「删除单据」；要删个别行请逐行删除（删到 0 行会被本护栏拦住）。");
     }
 
     /** 行表 upsert:有 id 更新,无 id 插入(回填自增 id),缺席行软删(asp_cancel='Y') */
@@ -3618,7 +4025,7 @@ public class ButtonService {
             throw new IllegalStateException("该单已提交审批：请用「审批通过」完成审批，不能直接「审核」");
         // 来料检验单「合格数量」必填兜底(2026-11-17 用户口径):保存已拦一道,但「保存为草稿」豁免必填,
         // 草稿仍可直接审核 ⇒ 审核这一环按**库里的行**复核;审核下游按合格数量分流入库/退料,空了就断链。
-        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no);
+        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "审核");
         // 文档级必填(表头 + 明细全字段,按库里的单据判):审核/审批通过/提交审批三个状态推进点共用,
         // 2026-11-17 用户口径「必填没填也可以提交审批」。
         ensureDocRequiredFilled(def, no, "审核");
@@ -3773,6 +4180,18 @@ public class ButtonService {
         //   为什么连"只改个名字"也挡:弃审后这张路线对**新建/结转**工单立刻不可用(要审核状态才可选),
         //   留下一个半截态;要改名字/备注就等工单完工,不值得为此把路线摘下来。
         if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "弃审(修改)");
+        // ★ 已生单守卫(2026-12-04 用户口径):「已经生单的弃审修改要加一个校验:如果已经生成的单据
+        //   已经审核,**需要先弃审下游的单据才可以解锁上游弃审**;如果是草稿,弃审重新审核、
+        //   再生单可以覆盖改过的数据」。
+        //   为什么要有:各面板原有的级联(slUnauditCascade / inspUnauditCascade / returnUnauditCascade)
+        //   只覆盖**部分链路**,漏掉的几条正是现场最常走的:
+        //     · 送料暂收单 → 采购入库单(免检直达)  382 条 ACTIVE,其中 **381 条下游已审核** ⇒ 原先
+        //       暂收单可以照样弃审,把已记账/已转ERP 的入库单留成孤儿(库存、金蝶两张单对不上);
+        //     · 采购订单 → 送料暂收单 461 条下游已审核 ⇒ 订单弃审后暂收/检验/入库全成无源单;
+        //     · 不合格品处理单 → 采购入库单 4 条下游已审核 ⇒ 同上。
+        //   放在**库存冲回之前**:被拦时一笔都没动,不用靠事务回滚兜。
+        //   草稿/修改中不拦(由各面板的级联负责作废并释放占用),已作废/已中止不拦(链已 RELEASED)。
+        assertNoAuditedDownstream(def.code(), no);
         // 检验目录守卫(2026-09-22 用户口径):挂靠单据在检验目录中已「已完成检验」时不许反审核 ——
         // 需先在检验目录点「修改」把状态回弹为「正在检验中」,再回来反审核修改
         qcCatalog.assertLinkedRowNotCompleted(def.code(), no);
@@ -3793,9 +4212,11 @@ public class ButtonService {
         //   「入库不和这个单据强关联了,把之前的实现安全去除掉」)⇒ 原 asmInspUnauditCascade 已删除;
         //   存量入库单保持现状,弃审检验单不会再去作废/拦截它们。
         // 不良品处理冲回钩子同样随 QC_DISPOSAL 下架移除(见审核侧注释,2026-10-09)
+        // 弃审时会**留下来待覆盖**的草稿下游单(2026-12-04 用户口径「弃审后下游还有单据就要通知」)
+        List<String> keptDraftDownstream = new ArrayList<>();
         // 来料检验单弃审联动:自动生成的采购入库单为草稿则作废+释放占用+清入库单号回填;
         // 已审核(可能已记台账)则拒绝,提示先弃审入库单——防止"检验弃审了、库存已入账"的错位
-        inspUnauditCascade(def.code(), no, currentUserName());
+        keptDraftDownstream.addAll(inspUnauditCascade(def.code(), no, currentUserName()));
         // 暂收退料单弃审联动(2026-10-04 老链路,存量的「退料单→特采单」还认):
         // 由它点「特采」生成的特采单草稿一并作废+释放;特采单已审核则拒绝(先弃审那张入库单)
         returnUnauditCascade(def.code(), no, currentUserName());
@@ -3811,7 +4232,7 @@ public class ButtonService {
         // 送料暂收单弃审联动:由它生成且已审核的来料检验单一并弃审(递归走检验单自身联动,
         // 其下游入库/退料已审核会被拒绝并提示)——否则暂收改完保存时检验单仍"已审核"
         // 被镜像同步跳过,出现"暂收改了检验没改"的错位(2026-09-17 用户报同步失效的根因)
-        slUnauditCascade(def.code(), no, currentUserName());
+        keptDraftDownstream.addAll(slUnauditCascade(def.code(), no, currentUserName()));
         // 弃审留痕(2026-09-12 修复):文件类面板弃审回到草稿后可直接改,此前的改动不走申请修改闭环,
         // 修改记录完全丢失。弃审时先落一份快照(弃审前的数据),此后再编辑保存/审核/审批通过时
         // 由 finalizeOpenModify 收尾 diff 并盖章再归档——弃审路径与申请修改路径留痕同构。
@@ -3912,7 +4333,13 @@ public class ButtonService {
                     no).stream().findFirst().orElse(java.util.Map.of()).get("产品编号"));
             if (!prodNoOfDoc.isBlank()) markMaterialListDraft(prodNoOfDoc, currentUserName());
         }
-        return result(no, "草稿");
+        Map<String, Object> out = result(no, "草稿");
+        // 2026-12-04 用户口径「弃审后下游还有单据就要通知」:把"留单待覆盖"的草稿下游单带回去,
+        // 前端弹窗提醒现场"必须重新生单才会覆盖成新数据"(提示只走弹窗,不写单据备注)。
+        if (!keptDraftDownstream.isEmpty()) {
+            out.put("下游草稿待覆盖", new ArrayList<>(new LinkedHashSet<>(keptDraftDownstream)));
+        }
+        return out;
     }
 
     /**
@@ -4546,14 +4973,14 @@ public class ButtonService {
             if ("是".equals(changeHead(no, "需会签")) && !signoffAllApproved(no))
                 throw new IllegalStateException("本单勾选了「需会签」，请先提交会签并等全部会签通过后再提交审批");
         }
-        return doSubmitApproval(def, no, opinionOf(formData));
+        return doSubmitApproval(def, no, opinionOf(formData), formData);
     }
 
     /**
      * 提交审批内核(会签全部通过后由系统自动调用,故**不校验发起人身份**:最后一位会签人不是发起人)。
      * 其余逐字同原路径:仅草稿/修改中可提交,写 pending='Y' + SUBMIT 留痕 + 通知审批人。
      */
-    private Map<String, Object> doSubmitApproval(PanelRegistry.PanelDef def, String no, String opinion) {
+    private Map<String, Object> doSubmitApproval(PanelRegistry.PanelDef def, String no, String opinion, Map<String, Object> formData) {
         Map<String, Object> st = docStatusOf(def.code(), no);
         // 修改态(文件类:申请修改经管理员审批通过)同样可提交审批,通过后 finalizeModify 再归档
         if (!"草稿".equals(st.get("status")) && !"修改中".equals(st.get("status")))
@@ -4565,7 +4992,7 @@ public class ButtonService {
         // 来料检验单:送检数量必须 > 0、合格数量非空、数量守恒(2026-11-17 第二轮口径
         // 「新增明细行会默认填 0,这个可能会帮助跳过检验」)。审核路径同一道闸门;
         // 提交审批这里也核一遍,别让「0 送检 / 0 合格」的单先混进审批流。
-        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no);
+        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "提交审批");
         // 工序报工单:报工的**整行校验**前移到「提交审批」(2026-11-01 用户口径:
         //   「这个需要在提交审批处来进行校验而不是点击审批通过的时候出现校验」/「当前这个也是」)。
         //   校验内容 = 审核同一份判据(行锚点 / 工序在本行工艺路线内 / 不跳序 / 数量上限 /
@@ -4608,7 +5035,11 @@ public class ButtonService {
         if (!prep.isBlank()) {
             boolean editable = !preparerEditableColOf(def.code()).isBlank();
             if (!editable || signCellOf(def, no, prep).isBlank()) {
-                writeBackSignCell(def, no, prep, null, operator);
+                // 2026-12-03 用户口径(不合格品处理单(来料) 图六):「编制提交审核带入申请人」——
+                // 纸面「申请人」是手填格(qc_tc_in.申请人,editable=1),它代表**真正的申请人**;
+                // 提交审批时把这一格的值带进底部「编制」,为空才退回"谁提交谁编制"的老口径。
+                // 只对 QC_TC_IN 生效:其余质量单据没有「申请人」这一格,口径一字不动。
+                writeBackSignName(def, no, prep, null, preparerSignNameOf(def, no, operator));
             }
         }
         // 紧急放行申请单:右上「责任部门」= 责任人所属部门 ⇒ 与上面「责任人=提交人」同一步刷新,
@@ -4652,7 +5083,7 @@ public class ButtonService {
         // 文档级必填(2026-11-17):一级/二级通过前都核一遍(库里数据可能被修改申请改过)
         ensureDocRequiredFilled(def, no, "审批通过");
         // 来料检验单的「送检数量 > 0 / 合格数量非空 / 数量守恒」在审批通过前再核一遍(同审核口径)
-        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no);
+        if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "审批通过");
         // 产品变更申请表(2026-11-19):会签全过后的第二节点 = 管理员终审（状态「待批准」）。
         // 与质量单据的「二级审批」共用 approve_node=2，但语义/落点不同 ⇒ 单独分流转发，
         // 不能落进 approveSecond（那里是质量单据的「批准」回填与通知口径）。
@@ -5856,17 +6287,51 @@ public class ButtonService {
      * 表名取面板头表;列缺失/面板不对时静默跳过,不阻断审批。
      */
     private void writeBackSignCell(PanelRegistry.PanelDef def, String no, String whoCol, String timeCol, String account) {
+        writeBackSignName(def, no, whoCol, timeCol, signNameOf(account));
+    }
+
+    /**
+     * 同上,但**值是已经算好的姓名**(不再走 账号→姓名 转换)。
+     *
+     * <p>2026-12-03:「编制 = 申请人」那一格的值是**手填的姓名**,不是登录账号 ——
+     * 再走一遍 realNameOf 会把它当账号去查,查不到就变成空值。</p>
+     */
+    private void writeBackSignName(PanelRegistry.PanelDef def, String no, String whoCol, String timeCol, String name) {
         // 2026-11-09:首件/制程检验单改为单级审批后已移出 QC_DOC_PREPARER,但纸面「审核人/审核时间」仍要写 → 一并放行
         if (def == null || (!QC_DOC_PREPARER.containsKey(def.code()) && !SINGLE_LEVEL_INSP_PANELS.contains(def.code()))) return;
         try {
             String sets = "[" + whoCol + "] = ?" + (timeCol == null ? "" : ", [" + timeCol + "] = ?");
             Object[] args = timeCol == null
-                    ? new Object[]{signNameOf(account), currentUserName(), no}
-                    : new Object[]{signNameOf(account), LocalDateTime.now().format(TS_FMT), currentUserName(), no};
+                    ? new Object[]{name, currentUserName(), no}
+                    : new Object[]{name, LocalDateTime.now().format(TS_FMT), currentUserName(), no};
             jdbc.update("UPDATE " + def.headTable() + " SET " + sets + ", asp_user2 = ?, asp_time2 = SYSDATETIME()"
                     + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", args);
         } catch (Exception e) {
             log.warn("[两级审批] 写回 {} 签名格 {} 失败 no={}: {}", def.code(), whoCol, no, e.getMessage());
+        }
+    }
+
+    /**
+     * 「编制」格该落哪个姓名(2026-12-03 用户口径:不合格品处理单(来料)「编制提交审核带入申请人」)。
+     *
+     * <p>纸面「申请人」是**手填格**(`qc_tc_in.申请人`,yj_field editable=1),谁申请就写谁;
+     * 提交审批时把它的值带进底部「编制」。规则:</p>
+     * <ol>
+     *   <li>面板有「申请人」列且**有值** ⇒ 落那个值(手填姓名,原样写,不当账号解析);</li>
+     *   <li>否则退回老口径 = 提交审批的人(账号 → 姓名)。</li>
+     * </ol>
+     * 列名走 {@link #tableCols} 白名单判断,列缺失不会拼出无效 SQL(AGENTS §5①)。
+     */
+    private String preparerSignNameOf(PanelRegistry.PanelDef def, String no, String operator) {
+        String fallback = signNameOf(operator);
+        if (def == null || no == null || no.isBlank()) return fallback;
+        try {
+            if (!tableCols(def.headTable()).contains("申请人")) return fallback;
+            String applicant = signCellOf(def, no, "申请人");
+            return applicant.isBlank() ? fallback : applicant;
+        } catch (Exception e) {
+            log.warn("[编制格] 取申请人失败 panel={} no={}: {}", def.code(), no, e.getMessage());
+            return fallback;
         }
     }
 
@@ -6093,6 +6558,12 @@ public class ButtonService {
         // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):作废 = 把路线从在用工单底下抽走
         //   (报工/台账会退回 DEFAULT_OPS 五道),在用就不许作废/删除。
         if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "作废/删除");
+        // 下游守卫(2026-12-05 用户口径「删除订单要加上这个下游检验,要查到最下游」):
+        // 原先作废只看自身状态 —— 下游单据(暂收→检验→入库→退回/特采…)整串原地悬空。
+        // 实测遗留:SL-2026-11-0031 → PI-2026-11-0037 / SL-2026-11-0037 → PI-2026-11-0051 /
+        //   SL-2026-11-0153 → PI-2026-11-0162 —— 暂收单已作废、入库单已审核(库存已记账)、链路还 ACTIVE。
+        // 现在沿 form_flow_link(ACTIVE) **逐层查到最下游**,只要还有"没作废"的下游单据就拒绝作废。
+        ensureNoLiveDownstream(def, no);
         // 参照守卫(2026-09-12):立项申请仍被实施计划/数据记录表引用时不可作废——
         // 此前作废只看自身状态,下游单据全部悬空,进度同步与数据记录关联失联。
         // 引用键=文档编号(下游单据存的是它),先把本单的编号解析成文档编号
@@ -6133,6 +6604,92 @@ public class ButtonService {
             }
         }
         return result(no, "已作废");
+    }
+
+    /**
+     * 作废前的「最下游」守卫(2026-12-05 用户口径:「删除订单要加上这个下游检验,要查到最下游」)。
+     *
+     * <p>判据:从本单出发,沿 {@code form_flow_link}({@code link_status='ACTIVE'})**逐层展开**,
+     * 任何一层只要还挂着"没作废"的下游单据,就拒绝本次作废,并把链上各层的单据列进提示
+     * (由浅到深),让操作人知道该先作废哪几张。</p>
+     *
+     * <p>为什么必须有:作废只写自己那行状态({@code yj_doc_status.canceled='Y'})+ 释放指向自己的链路,
+     * 原先**完全不看下游** ⇒ 下游单据原地悬空。已发现实例(生产库):
+     * {@code SL-2026-11-0031→PI-2026-11-0037}、{@code SL-2026-11-0037→PI-2026-11-0051}、
+     * {@code SL-2026-11-0153→PI-2026-11-0162} —— 暂收单已作废、入库单**已审核(库存已记账)**、
+     * 链路仍 ACTIVE;而作废暂收单又把 {@code 采购订单→暂收单} 的已送量整段退回,
+     * 于是"同一批货既已入库、订单又显示未送",存在重复送料/重复入库风险。</p>
+     *
+     * <p>边界:① 只走 ACTIVE 链路 —— 下游作废时会把自己的入边置 RELEASED,所以已作废的分支不会被误报;
+     * ② 已作废的下游**不计入提示**,但**仍继续往下走**(它的下游还活着的情况更要报出来);
+     * ③ 深度上限 {@link #DOWNSTREAM_GUARD_MAX_DEPTH}、节点上限 {@link #DOWNSTREAM_GUARD_MAX_NODES},
+     * 链路数据异常时宁可放行也不死循环;④ 取链路/查状态出错只记 warn 并放行(与其它护栏同口径)。</p>
+     */
+    private void ensureNoLiveDownstream(PanelRegistry.PanelDef def, String no) {
+        List<String> live = liveDownstream(def.code(), no);
+        if (live.isEmpty()) return;
+        throw new IllegalStateException("该单据还有 " + live.size() + " 张下游单据没作废，不能作废："
+                + String.join("、", live)
+                + "。请从最下游开始逐级作废（先作废最后一张）后再操作。");
+    }
+
+    /** 递归(逐层 BFS)收集"没作废"的下游单据;返回形如「来料检验单 IJ-2026-12-0002（草稿）」,按层序排列 */
+    private List<String> liveDownstream(String panelCode, String no) {
+        List<String> hits = new ArrayList<>();
+        if (panelCode == null || panelCode.isBlank() || no == null || no.isBlank()) return hits;
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        java.util.ArrayDeque<String[]> queue = new java.util.ArrayDeque<>();
+        seen.add(panelCode + "|" + no);
+        queue.add(new String[]{panelCode, no, "0"});
+        int visited = 0;
+        while (!queue.isEmpty() && visited < DOWNSTREAM_GUARD_MAX_NODES) {
+            String[] cur = queue.poll();
+            int depth = Integer.parseInt(cur[2]);
+            if (depth >= DOWNSTREAM_GUARD_MAX_DEPTH) continue;
+            List<Map<String, Object>> links;
+            try {
+                links = jdbc.queryForList(
+                        "SELECT DISTINCT target_panel_code AS pc, target_form_no AS tno FROM form_flow_link"
+                                + " WHERE source_panel_code = ? AND source_form_no = ? AND link_status = 'ACTIVE'",
+                        cur[0], cur[1]);
+            } catch (Exception e) {
+                log.warn("[作废下游校验] 取链路失败,跳过:{} {} {}", cur[0], cur[1], e.toString());
+                break;
+            }
+            for (Map<String, Object> l : links) {
+                String pc = l.get("pc") == null ? "" : String.valueOf(l.get("pc")).trim();
+                String tno = l.get("tno") == null ? "" : String.valueOf(l.get("tno")).trim();
+                if (pc.isEmpty() || tno.isEmpty()) continue;
+                if (!seen.add(pc + "|" + tno)) continue;
+                visited++;
+                // 业务表里已经查不到行(被物理删/历史脏链)⇒ 既不算"没作废的下游",也没必要再往下走
+                if (!docRowExists(pc, tno)) continue;
+                String status = String.valueOf(docStatusOf(pc, tno).get("status"));
+                if (!"已作废".equals(status)) hits.add(panelNameOf(pc) + " " + tno + "（" + status + "）");
+                queue.add(new String[]{pc, tno, String.valueOf(depth + 1)});
+            }
+        }
+        return hits;
+    }
+
+    /** 该面板这张单在业务表里还有没有行(查不到结构/出错时按"有"处理,宁可多拦不漏拦) */
+    private boolean docRowExists(String panelCode, String no) {
+        try {
+            PanelRegistry.PanelDef d = registry.panel(panelCode);
+            String table = d.hasHeadTable() ? d.headTable() : d.lineTable();
+            String col = d.groupCol() != null ? d.groupCol() : d.codeCol();
+            if (table == null || col == null) return true;
+            Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM [" + table + "] WHERE [" + col + "] = ?",
+                    Integer.class, no);
+            return n == null || n > 0;
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /** 面板中文名(取不到时退回面板码,只为把提示写准) */
+    private String panelNameOf(String panelCode) {
+        try { return registry.panel(panelCode).name(); } catch (Exception e) { return panelCode; }
     }
 
     /** 立项申请的文档编号(单据编号 → 文档编号;无/为空返回 null 不启用守卫) */
@@ -6725,6 +7282,17 @@ public class ButtonService {
                 "SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code='QC_INSP' AND source_form_no=?"
                         + " AND target_panel_code='PURCHASE_IN' AND link_status='ACTIVE'", Integer.class, no);
         if (linked != null && linked > 0) return; // 已自动生单(重审幂等;下游作废释放后可再生成)
+        // ★ 覆盖草稿(2026-12-04 用户口径「再生单可以覆盖原来草稿的数据」):本检验单**曾经生成过**
+        //   一张还停在草稿的采购入库单时,这一次不再新建 —— 复用它的单号、把表头与明细整单重写。
+        //   配套:检验单弃审时对草稿入库单只**释放链路**、不作废(见 inspUnauditCascade),
+        //   这样"弃审-改数-再审核"走完,下游永远是同一张单号、数据是最新的。
+        String reusePiNo = reusableDraftNo("QC_INSP", no, "PURCHASE_IN");
+        // 2026-12-04:弃审后若现场把那张留下的旧草稿**审核**掉了,这里再生成就是同一来源第二张
+        // (库存/金蝶重复)⇒ 直接拒绝并说清怎么办。判据只看"有没有已审核的下游入库单"。
+        if (reusePiNo == null && hasAuditedDownstream("QC_INSP", no, "PURCHASE_IN")) {
+            throw new IllegalStateException("本检验单已有一张**已审核**的采购入库单,不能再重复生成。"
+                    + "请先弃审那张入库单(或直接改它),再回来审核检验单");
+        }
         List<Map<String, Object>> rows = jdbc.queryForList(
                 // 2026-10-15:原先 SELECT 里没有「单位」,而下面 line.put("单位", ...) 恒拿 NULL 被守卫挡掉
                 //   (注释写着"退回行另有单位列,原先只写计量单位 → 单位全空"却没把列取回来)⇒ 补进 SELECT。
@@ -6735,7 +7303,7 @@ public class ButtonService {
                         // ⚠ 仓位:标签叫「仓位」、物理列叫 **仓位编码**(AGENTS §5① label ≠ 列名);
                         //   下面 r.get("仓位") 取的是别名 —— 2026-11-28 之前漏取,「先吃上游仓位」那段恒走预设。
                         + " 采购单号," + " 仓位编码 AS 仓位,"
-                        + " 送检数量, 部门名称, 生产日期, 备注, 现存量"
+                        + " 送检数量, 赠品数量, 部门名称, 生产日期, 备注, 现存量"
                         + " FROM qc_insp_detail"
                         // 2026-10-04:特采判定已移到「暂收退料单」按钮 —— 检验行不再分流,
                         // 合格数量>0 一律进采购入库单(特采与否由退料单→特采单那条链表达)
@@ -6755,7 +7323,17 @@ public class ButtonService {
             line.put("存货编码", r.get("物料编码"));
             line.put("存货名称", r.get("物料名称"));
             line.put("规格型号", r.get("规格型号"));
-            line.put("实收数量", r.get("合格数量"));
+            // ★ 赠品口径(2026-12-04):检验行是**合并行**(送检数量 = 正常 + 赠品、赠品数量单列、合格数量 = 实收基数),
+            //   入库要**再拆回两行** —— 正常行(带价)+ 赠品行(0 价 0 金额、采购订单行号 0)。
+            //   短装时**赠品先被扣**(用户拍板:正常 1000 + 赠 100、合格 800 ⇒ 正常 800 + 赠品 0),
+            //   算术全在 GiftSplit.pickQty;赠品数量为 0 的老数据走原路径(实收 = 合格数量)。
+            double sentQty = numOr(r.get("送检数量"));
+            double giftQty = numOr(r.get("赠品数量"));
+            double passedQty = numOr(r.get("合格数量"));
+            double[] split = giftQty > GiftSplit.EPS
+                    ? GiftSplit.pickQty(sentQty, giftQty, passedQty)
+                    : new double[]{passedQty, 0d};
+            line.put("实收数量", split[0]);
             line.put("计量单位", r.get("计量单位"));
             if (r.get("单位") != null) line.put("单位", r.get("单位")); // 退回行另有「单位」列(2026-09-21 补齐,原先只写计量单位 → 单位全空)
             line.put("单价", r.get("单价"));
@@ -6796,6 +7374,21 @@ public class ButtonService {
                 if (binA != null) line.put("仓位", binA);
             }
             items.add(line);
+            // ★ 赠品行(2026-12-04):同一物料再落一行 —— 0 价 0 金额、采购订单行号 0、是否赠品=是。
+            //   数量 = max(0, 合格 − 正常) 且不超过申报赠品(GiftSplit.pickQty);短装时赠品先被扣,
+            //   所以「正常 1000 + 赠 100、合格 800」在这里落成 正常 800 + **没有赠品行**。
+            if (split[1] > GiftSplit.EPS) {
+                Map<String, Object> gl = new LinkedHashMap<>(line);
+                gl.put("实收数量", split[1]);
+                gl.put("单价", 0d);
+                gl.put("金额", 0d);
+                gl.put("含税单价", 0d);
+                gl.put("含税金额", 0d);
+                gl.put("赠品数量", split[1]);
+                gl.put("是否赠品", "是");
+                gl.put("采购订单行号", "0");
+                items.add(gl);
+            }
         }
         Map<String, Object> head = new LinkedHashMap<>();
         head.put("单据日期", LocalDate.now().toString()); // 创建当日,不继承检验单日期(2026-09-17 口径)
@@ -6817,6 +7410,12 @@ public class ButtonService {
         PanelRegistry.PanelDef piDef = registry.panel("PURCHASE_IN");
         head.put(colLabel(piDef, "来源单据", "来源单据"), "来料检验单");
         head.put(colLabel(piDef, "来源单号", "来源单号"), no);
+        if (reusePiNo != null) {
+            // 覆盖:先放掉旧占用(否则新旧两套占用会一起算进"已生单量"),再用原单号重写。
+            releaseLinksInto("PURCHASE_IN", reusePiNo);
+            head.put("编号", reusePiNo);
+            log.info("[检验→入库] 覆盖草稿采购入库单 {} (来源检验单 {})", reusePiNo, no);
+        }
         head.put("detail", Map.of("items", items));
         Map<String, Object> saved = save(piDef, head, false);
         String piNo = String.valueOf(saved.get("编号"));
@@ -6908,6 +7507,13 @@ public class ButtonService {
             defect.add(r);
         }
         if (defect.isEmpty()) return;
+        // 2026-12-04 用户口径「退料单同样要能覆盖」:本检验单曾生成过、且还停在草稿的暂收退料单
+        // ⇒ 复用它的单号、整单重写(与采购入库单同一个口径);已审核的那张则拒绝重复生成。
+        String reuseThNo = reusableDraftNo("QC_INSP", no, "QC_RETURN");
+        if (reuseThNo == null && hasAuditedDownstream("QC_INSP", no, "QC_RETURN")) {
+            throw new IllegalStateException("本检验单已有一张**已审核**的暂收退料单,不能再重复生成。"
+                    + "请先弃审那张退料单(或直接改它),再回来审核检验单");
+        }
         List<Map<String, Object>> heads = jdbc.queryForList(
                 "SELECT 业务员, 供应商代码, 供应商, 部门, 部门名称, 采购订单号, 批次号, 批次键 FROM qc_insp"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
@@ -6958,6 +7564,12 @@ public class ButtonService {
         // rebuild 血统原无该字段行(写入被静默丢弃,溯源断链),配套迁移 migrate-qcreturn-srcfix 已补;
         // 此处守卫仅为再遇血统缺字段时显式跳过,不再静默碰运气。
         if (thDef.byLabel("检验单号") != null) head.put("检验单号", no);
+        if (reuseThNo != null) {
+            // 覆盖:先放掉旧占用(否则新旧两套占用会一起算进"已退回量"),再用原单号重写
+            releaseLinksInto("QC_RETURN", reuseThNo);
+            head.put("编号", reuseThNo);
+            log.info("[检验→退料] 覆盖草稿暂收退料单 {} (来源检验单 {})", reuseThNo, no);
+        }
         head.put("detail", Map.of("items", items));
         Map<String, Object> saved = save(registry.panel("QC_RETURN"), head, false);
         String thNo = String.valueOf(saved.get("编号"));
@@ -6979,24 +7591,33 @@ public class ButtonService {
         notifyAutoDraft("QC_RETURN", thNo, no, user);
     }
 
-    /** 来料检验单弃审联动:自动生成的采购入库单/暂收退回单草稿 → 作废留痕+释放占用+清 入库单号 回填;
-     *  已审核则拒绝弃审(先弃审该下游单),防止库存已入账/退货已确认而检验单被弃审的错位。 */
-    private void inspUnauditCascade(String panelCode, String no, String user) {
-        if (!"QC_INSP".equals(panelCode)) return;
+    /** 来料检验单弃审联动:自动生成的采购入库单**草稿**→只释放占用(留单待覆盖,2026-12-04);
+     *  暂收退回单/特采单草稿 → 作废留痕+释放;已审核则拒绝弃审(先弃审该下游单)。
+     *
+     * @return 保留下来的草稿下游单号(前端弹窗据此提醒"要重新生单覆盖")
+     */
+    private List<String> inspUnauditCascade(String panelCode, String no, String user) {
+        List<String> keptDrafts = new ArrayList<>();
+        if (!"QC_INSP".equals(panelCode)) return keptDrafts;
         List<String> piNos = jdbc.queryForList(
                 "SELECT DISTINCT target_form_no FROM form_flow_link WHERE source_panel_code='QC_INSP' AND source_form_no=?"
                         + " AND target_panel_code='PURCHASE_IN' AND link_status='ACTIVE'", String.class, no);
         for (String piNo : piNos) {
             String st = String.valueOf(docStatusOf("PURCHASE_IN", piNo).get("status"));
             if ("草稿".equals(st) || "修改中".equals(st)) {
-                voidDoc(registry.panel("PURCHASE_IN"), piNo, user);
+                // 2026-12-04 改口径:草稿**不再作废**,只释放链路 —— 检验单重新审核后
+                // inspAutoPurchaseIn 会**复用这张草稿**(单号不变、表头明细整体重写),
+                // 现场不再看到一堆"已作废"的下游单。
+                releaseLinksInto("PURCHASE_IN", piNo);
+                keptDrafts.add(piNo);
+                log.info("[检验弃审] 释放草稿采购入库单 {} 的占用(留单待覆盖,不作废)", piNo);
             } else {
                 throw new IllegalStateException("自动生成的采购入库单 " + piNo + " 已审核,请先弃审该入库单再弃审检验单");
             }
             jdbc.update("UPDATE qc_insp_detail SET 入库单号 = NULL, asp_user2 = ?, asp_time2 = GETDATE()"
                     + " WHERE 单据编号 = ? AND 入库单号 = ?", user, no, piNo);
         }
-        // 暂收退回单(2026-09-16 自动生单):同口径联动——草稿作废释放,已审核则挡弃审;
+        // 暂收退回单(2026-09-16 自动生单;2026-12-04 改口径:草稿**留单待覆盖**,不再作废)
         // 检验明细无「退回单号」列,无回填可清
         List<String> thNos = jdbc.queryForList(
                 "SELECT DISTINCT target_form_no FROM form_flow_link WHERE source_panel_code='QC_INSP' AND source_form_no=?"
@@ -7004,7 +7625,11 @@ public class ButtonService {
         for (String thNo : thNos) {
             String st = String.valueOf(docStatusOf("QC_RETURN", thNo).get("status"));
             if ("草稿".equals(st) || "修改中".equals(st)) {
-                voidDoc(registry.panel("QC_RETURN"), thNo, user);
+                // 2026-12-04 用户口径「退料单同样要能覆盖」:与入库单同一个口径 ——
+                // 只释放占用、留单待覆盖;检验单重新审核时 inspAutoReturn 会复用这张单号重写。
+                releaseLinksInto("QC_RETURN", thNo);
+                keptDrafts.add(thNo);
+                log.info("[检验弃审] 释放草稿暂收退料单 {} 的占用(留单待覆盖,不作废)", thNo);
             } else {
                 throw new IllegalStateException("自动生成的暂收退回单 " + thNo + " 已审核,请先弃审该退回单再弃审检验单");
             }
@@ -7024,6 +7649,7 @@ public class ButtonService {
                 throw new IllegalStateException("不合格品处理单 " + tcNo + " 已审核(已生成采购入库单),请先弃审该入库单再弃审检验单");
             }
         }
+        return keptDrafts;
     }
 
     /**
@@ -11563,4 +12189,6 @@ public class ButtonService {
         return out;
     }
 }
+
+
 

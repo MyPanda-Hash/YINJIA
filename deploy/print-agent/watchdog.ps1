@@ -141,6 +141,10 @@ function Stop-Agents {
 }
 
 function Start-Agent {
+    # 2026-12-02:光看 /health 通**不算启动成功** —— 旧进程没死时它照样应答,
+    #   新实例反而因端口冲突立刻退出,于是"重启成功"是假的(现场 ck 一整天 PID 未变、
+    #   /health 一直是 v1.2.0,而磁盘上的脚本早换了)。必须看到**一个新的代理 PID**。
+    param([int[]]$AvoidPids = @())
     try {
         Start-Process -FilePath $agentExe -ArgumentList $agentArgs | Out-Null
     } catch {
@@ -149,7 +153,10 @@ function Start-Agent {
     }
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 500
-        if (Get-Health) { return $true }
+        if (Get-Health) {
+            $fresh = @(Get-AgentProcs | Where-Object { $AvoidPids -notcontains $_.ProcessId })
+            if ($fresh.Count -gt 0) { return $true }
+        }
     }
     return $false
 }
@@ -186,9 +193,30 @@ function Do-Restart {
         exit 1
     }
     Log ('[守护] ' + $Why + ' ⇒ 重启代理') 'Yellow'
+    $oldPids = @(Get-AgentProcs | ForEach-Object { $_.ProcessId })
     Stop-Agents
-    if (Start-Agent) { Log '[守护] 代理已重启' 'Green'; exit 0 }
-    Log '[FAIL] 重启后 15 秒内 /health 仍不通 —— 看同目录 agent.log 最后几行' 'Red'
+    # 2026-12-02:Stop-Process 之后必须**确认进程真的没了**(http.sys 端口可能还被占着)。
+    #   否则新实例起不来、Get-Health 探到旧进程 ⇒ 假成功,令牌过期的问题一点没解决。
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Milliseconds 500
+        if ((@(Get-AgentProcs).Count -eq 0) -and (-not (Get-Health))) { break }
+    }
+    $left = @(Get-AgentProcs)
+    if ($left.Count -gt 0) {
+        foreach ($p in $left) { try { & taskkill.exe /F /PID $p.ProcessId 2>&1 | Out-Null } catch { } }
+        Start-Sleep -Seconds 2
+        $left = @(Get-AgentProcs)
+        if ($left.Count -gt 0) {
+            Log ('[FAIL] 旧代理进程杀不掉(PID ' + (($left | ForEach-Object { $_.ProcessId }) -join ',') + '):请用任务管理器结束它,再双击「补启动.bat」') 'Red'
+            exit 1
+        }
+        Log '[守护] Stop-Process 没清掉,已用 taskkill 兜底' 'Yellow'
+    }
+    if (Start-Agent -AvoidPids $oldPids) {
+        Log ('[守护] 代理已重启(新 PID ' + ((Get-AgentProcs | ForEach-Object { $_.ProcessId }) -join ',') + ')') 'Green'
+        exit 0
+    }
+    Log '[FAIL] 重启后没看到新代理进程(/health 通的是旧进程也算失败)—— 看同目录 agent.log 最后几行' 'Red'
     exit 1
 }
 
@@ -202,7 +230,7 @@ if ($Status) {
     Write-Host ("站点名     : " + $(if ($station) { $station } else { '(未配置)' }))
     if ($h) {
         $pf = ''
-        try { if ($h.PSObject.Properties.Name -contains 'poll') { $pf = ' poll=' + $h.poll } } catch { }
+        try { if ($h.PSObject.Properties['poll']) { $pf = ' poll=' + $h.poll } } catch { }
         Write-Host ("/health    : 通 · " + $h.printer + $pf)
     } else { Write-Host '/health    : 不通' }
     Write-Host ("进程       : " + $(if ($procs.Count) { ($procs | ForEach-Object { $_.ProcessId }) -join ',' } else { '无' }))
@@ -235,7 +263,7 @@ if (-not $h) {
 # ── ② 活着,但没在领任务(最隐蔽的一种"掉") ──────────────────────
 if ($server) {
     $pollFlag = $null
-    try { if ($h.PSObject.Properties.Name -contains 'poll') { $pollFlag = [bool]$h.poll } } catch { }
+    try { if ($h.PSObject.Properties['poll']) { $pollFlag = [bool]$h.poll } } catch { }
     if ($pollFlag -eq $false) { Do-Restart '/health 正常但轮询已停(poll=false)' }
     if ($null -eq $pollFlag) {
         # 旧版代理没上报 poll:退化为看心跳文件新鲜度(轮询每 4 秒写一次)

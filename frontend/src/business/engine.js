@@ -631,9 +631,11 @@ export async function extFieldRetire(payload) {
 // ==================== 选单流转(对齐 T+ SelectVoucher;占用跟踪 form_flow_link) ====================
 
 /** 选单来源查询:已审核 + 未被占用行(带 _lineKey/剩余数量)
- *  keyword(可选)= 关键字模糊搜索(单号/供应商/物料名都能命中,与列表页搜索同一口径) */
-export async function outsourceFlowSources({ sourcePanel, targetPanel, sourceKey, businessType = '', condition = {}, pageNo = 1, pageSize = 20, keyword = '' }) {
-  return unwrap(await request.post('/px/voucherFlow/sources', { sourcePanel, targetPanel, sourceKey, businessType, condition, pageNo, pageSize, keyword }))
+ *  keyword(可选)= 关键字模糊搜索(单号/供应商/物料名都能命中,与列表页搜索同一口径)
+ *  includeDone(可选)= 是否把「全部完成」的单据也返回(2026-12-04 用户口径「选单默认看不到已完成,
+ *  除非勾选不过滤」);不传 = 后端缺省 true(其它选单入口行为不变),合单生单显式传勾选值。 */
+export async function outsourceFlowSources({ sourcePanel, targetPanel, sourceKey, businessType = '', condition = {}, pageNo = 1, pageSize = 20, keyword = '', includeDone }) {
+  return unwrap(await request.post('/px/voucherFlow/sources', { sourcePanel, targetPanel, sourceKey, businessType, condition, pageNo, pageSize, keyword, includeDone }))
 }
 
 /** 采购流选单来源(与选单来源同服务,统一占用语义) */

@@ -61,6 +61,14 @@ public class MixScanController {
     /** 写操作权限词(与 PagePanelRegistry.MIX_SCAN 的动作集一致) */
     private static final String PERM_SAVE = "save";
     private static final String PERM_PRINT = "print";
+    /**
+     * 混料记录面板({@code yj_panel.panel_code})——**单据式列表**的读权限挂这张面板上。
+     *
+     * <p>为什么不是 {@link PagePanelRegistry#MIX_SCAN}:那一页是「手机扫码 → 扫码混料」的作业入口
+     * (写=扫料/提交),现场有岗位只让看记录不让扫料。混料记录本来就登记在 {@code yj_panel}
+     * (台账面板,角色授权早就按它发过) ⇒ 直接沿用它的 view 词,不新增面板、不重发权限。
+     */
+    private static final String PANEL = "WO_MIXING_LIST";
 
     private final MixScanService mix;
     private final PanelPermissionService perm;
@@ -184,13 +192,92 @@ public class MixScanController {
     }
 
     /**
-     * 一张混料单的抬头 + 明细(打印代理与明细页共用;前端 {@code /px/slip/rows} 的同位接口)。
+     * **混料记录 · 单据式列表**(2026-12-02 用户口径,页面 {@code core/views/MixRecordList.vue})。
+     *
+     * <p>用户原话:「混料记录修改一下,改成单据的记录形式,和合单生单的界面一样。单据作为父行号,
+     * 每个物料单独为子行,主要是对投料数量做记录。」⇒ 服务端按**单据**分页,一张单一个组,
+     * 组内一行一个物料(投料数量 = 实际用量)。分组/合计口径见
+     * {@link MixScanService#recordDocs}。
+     *
+     * <p>为什么不用通用报表接口 {@code /px/queryFormDataList}:那是按**物料行**分页的平表,
+     * 一张单会被页边界劈开、也没有单据级合计;本页要的是"单据为父行"的合并单元格形态。
+     *
+     * @param keyword  可选:单据编号 / 工单号 / 产品编码 / 产品名称 / 物料编号 / 物料名称
+     * @param dateFrom 可选开始日期, @param dateTo 可选结束日期(含当天)
+     * @param pageNo   页码(从 1 起), @param pageSize 每页单据数
+     */
+    @GetMapping("/records")
+    public Map<String, Object> records(@RequestParam(required = false) String keyword,
+                                       @RequestParam(required = false) String dateFrom,
+                                       @RequestParam(required = false) String dateTo,
+                                       @RequestParam(required = false, defaultValue = "1") int pageNo,
+                                       @RequestParam(required = false, defaultValue = "20") int pageSize) {
+        perm.requirePanelView(PANEL);
+        return mix.recordDocs(keyword, dateFrom, dateTo, pageNo, pageSize);
+    }
+
+    /**
+     * **混料完成确认 · 待确认清单**(2026-12-07 用户口径:「手机端加一个混料完成确认面版,
+     * 进入这个界面可以看到混料记录里面未确认的已经完成秤重确认并打印的混料单据」)。
+     *
+     * <p>口径 = 已提交 + 确认人为空;每行带半成品标识卡的打印情况(件数/已打/未打),
+     * 现场据此判断"这锅是不是已经打完标了"。
+     *
+     * @param keyword 可选:混料单号 / 工单号 / 产品编码 / 产品名称 片段
+     */
+    @GetMapping("/unconfirmed")
+    public Map<String, Object> unconfirmed(@RequestParam(required = false) String keyword) {
+        perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
+        List<Map<String, Object>> list = mix.unconfirmedDocs(keyword, 100);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("list", list);
+        out.put("条数", list.size());
+        return out;
+    }
+
+    /**
+     * **确认一张混料单** —— 把「确认人」写成当前账号(用户口径「点击确认后,列表里面的对应的单据就消失,
+     * 电脑端的确认人就填入」)。
+     *
+     * <p>权限 = 扫码混料面板的「保存」词(确认会写库,不能只给查看权);幂等:只从空态写。
+     *
+     * @param body {单据编号}
+     */
+    @PostMapping("/confirm")
+    public ApiResult<Map<String, Object>> confirm(@RequestBody Map<String, Object> body) {
+        perm.requireAnyPerm(PagePanelRegistry.MIX_SCAN, "混料确认", PERM_SAVE);
+        String no = body.get("单据编号") == null ? "" : String.valueOf(body.get("单据编号")).trim();
+        return ApiResult.ok(mix.confirmDoc(no, currentUser()));
+    }
+
+    /**
+     * **扫半成品标识卡 → 反查混料记录**(2026-12-07 用户口径:「手机端再加一个混料记录扫码面版,
+     * 通过扫半成品的二维码查询物料编码和物料批次号,显示混料记录的详细信息」)。
+     *
+     * <p>标签二维码 = `物料编码|批次号|重量`;前端拆段后把 code / batch 传进来(重量不参与定位)。
+     *
+     * @param code  物料编码
+     * @param batch 物料批次号(可空;为空时按编码找)
+     */
+    @GetMapping("/bySemi")
+    public ApiResult<Map<String, Object>> bySemi(@RequestParam String code,
+                                                 @RequestParam(required = false) String batch) {
+        perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
+        return ApiResult.ok(mix.semiLookup(code, batch));
+    }
+
+    /**
+     * 一张混料单的抬头 + 明细(打印代理 / 手机明细页 / 电脑端「混料记录」纸面 共用)。
+     *
+     * <p>权限:扫码作业页({@code MIX_SCAN})与混料记录面板({@code WO_MIXING_LIST})**任一个**可见即可 ——
+     * 2026-12-06 起电脑端「混料记录」也按这张纸面呈现(左侧单据选择 + 右侧 17 列),
+     * 只有记录查看权、没有扫码作业权的岗位同样要能看这一张。
      *
      * @param docNo 混料单号(PL…)
      */
     @GetMapping("/doc")
     public ApiResult<Map<String, Object>> doc(@RequestParam String docNo) {
-        perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
+        perm.requirePanelViewAny(PANEL, PagePanelRegistry.MIX_SCAN);
         return ApiResult.ok(mix.docRows(docNo));
     }
 
@@ -233,13 +320,19 @@ public class MixScanController {
     }
 
     /**
-     * 记一次打印(保存后自动打印 / 补打印都走这里):{@code asp_print + 1}。
+     * 记一次打印(保存后自动打印 / 补打印 / 电脑端「混料记录」点打印都走这里):{@code asp_print + 1}。
+     *
+     * <p>权限与 {@code GET /doc} 对齐(2026-12-07 用户口径「混料记录不是要导出,而是要打印」):
+     * 电脑端「混料记录」选一张单按「打印」,打的是同一张《成型配料记录》——
+     * 能看这张纸({@code WO_MIXING_LIST} view)**或**能打混料单({@code MIX_SCAN} print)任一个即可。
+     * 只有记录查看权、没有扫码作业权的岗位,不该因为缺 {@code print} 词让「打印次数」永远停在 0。
      *
      * @param body {单据编号}
      */
     @PostMapping("/printed")
     public ApiResult<Map<String, Object>> printed(@RequestBody Map<String, Object> body) {
-        perm.requireAnyPerm(PagePanelRegistry.MIX_SCAN, "打印", PERM_PRINT);
+        if (!perm.hasAnyPerm(PANEL, "view") && !perm.hasAnyPerm(PagePanelRegistry.MIX_SCAN, PERM_PRINT))
+            throw new org.springframework.security.access.AccessDeniedException("仅该面板「打印」权限的指定人员可操作");
         Object raw = body.get("单据编号");
         String no = raw == null ? "" : String.valueOf(raw).trim();
         Map<String, Object> out = new LinkedHashMap<>();

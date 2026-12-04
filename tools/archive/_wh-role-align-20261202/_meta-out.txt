@@ -1,0 +1,62 @@
+﻿==== 127.0.0.1|HSDZ_MES ====
+  v=Microsoft SQL Server 2019 (RTM) - 15.0.2000.5 (X64) 
+	Sep 24 2019 13:48:23 
+	Copyright (C) 2019 Microsoft Corporation
+	Enterprise Edition (64-bit) on Windows 10 Home China 10.0 <X64> (Build 19044: )
+ | 
+  name=HSDZ_MES | compatibility_level=100 | collation_name=Chinese_PRC_CI_AS | 
+  name=HSDZ_MES_TEST | compatibility_level=100 | collation_name=Chinese_PRC_CI_AS | 
+  name=id | ty=int | max_length=4 | is_nullable=0 | 
+  name=role_id | ty=int | max_length=4 | is_nullable=0 | 
+  name=panel_code | ty=nvarchar | max_length=80 | is_nullable=0 | 
+  name=can_approve | ty=char | max_length=1 | is_nullable=0 | 
+  name=perms | ty=nvarchar | max_length=1000 | is_nullable=1 | 
+  name=null | is_primary_key=0 | 
+  (0 rows)
+==== 127.0.0.1|HSDZ_MES_TEST ====
+  v=Microsoft SQL Server 2019 (RTM) - 15.0.2000.5 (X64) 
+	Sep 24 2019 13:48:23 
+	Copyright (C) 2019 Microsoft Corporation
+	Enterprise Edition (64-bit) on Windows 10 Home China 10.0 <X64> (Build 19044: )
+ | 
+  name=HSDZ_MES | compatibility_level=100 | collation_name=Chinese_PRC_CI_AS | 
+  name=HSDZ_MES_TEST | compatibility_level=100 | collation_name=Chinese_PRC_CI_AS | 
+  name=id | ty=int | max_length=4 | is_nullable=0 | 
+  name=role_id | ty=int | max_length=4 | is_nullable=0 | 
+  name=panel_code | ty=nvarchar | max_length=80 | is_nullable=0 | 
+  name=can_approve | ty=char | max_length=1 | is_nullable=0 | 
+  name=perms | ty=nvarchar | max_length=1000 | is_nullable=1 | 
+  name=null | is_primary_key=0 | 
+  (0 rows)
+==== 36.140.66.163|HSDZ_MES ====
+  v=Microsoft SQL Server 2019 (RTM) - 15.0.2000.5 (X64) 
+	Sep 24 2019 13:48:23 
+	Copyright (C) 2019 Microsoft Corporation
+	Enterprise Edition (64-bit) on Windows Server 2022 Datacenter 10.0 <X64> (Build 20348: ) (Hypervisor)
+ | 
+  name=HSDZ_MES | compatibility_level=100 | collation_name=Chinese_PRC_CI_AS | 
+  name=HSDZ_MES_TEST | compatibility_level=100 | collation_name=Chinese_PRC_CI_AS | 
+  name=id | ty=int | max_length=4 | is_nullable=0 | 
+  name=role_id | ty=int | max_length=4 | is_nullable=0 | 
+  name=panel_code | ty=nvarchar | max_length=80 | is_nullable=0 | 
+  name=can_approve | ty=char | max_length=1 | is_nullable=0 | 
+  name=perms | ty=nvarchar | max_length=1000 | is_nullable=1 | 
+  name=PK__yj_role___3213E83FB676FDD1 | is_primary_key=1 | 
+  name=uq_yjrp | is_primary_key=0 | 
+  (0 rows)
+==== 36.140.66.163|HSDZ_MES_TEST ====
+  v=Microsoft SQL Server 2019 (RTM) - 15.0.2000.5 (X64) 
+	Sep 24 2019 13:48:23 
+	Copyright (C) 2019 Microsoft Corporation
+	Enterprise Edition (64-bit) on Windows Server 2022 Datacenter 10.0 <X64> (Build 20348: ) (Hypervisor)
+ | 
+  name=HSDZ_MES | compatibility_level=100 | collation_name=Chinese_PRC_CI_AS | 
+  name=HSDZ_MES_TEST | compatibility_level=100 | collation_name=Chinese_PRC_CI_AS | 
+  name=id | ty=int | max_length=4 | is_nullable=0 | 
+  name=role_id | ty=int | max_length=4 | is_nullable=0 | 
+  name=panel_code | ty=nvarchar | max_length=80 | is_nullable=0 | 
+  name=can_approve | ty=char | max_length=1 | is_nullable=0 | 
+  name=perms | ty=nvarchar | max_length=1000 | is_nullable=1 | 
+  name=PK__yj_role___3213E83FB676FDD1 | is_primary_key=1 | 
+  name=uq_yjrp | is_primary_key=0 | 
+  (0 rows)

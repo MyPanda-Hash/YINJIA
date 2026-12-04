@@ -409,6 +409,13 @@
                   >
                     <el-option v-for="o in cellOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
                   </el-select>
+                  <!-- 自动百分比格(2026-12-03 用户口径 图一「按百分比自动计数」):
+                       值由 autoRatioCells 监视器算好写回 head,**任何态都不给输入框** ——
+                       否则用户手打一个数,下次数量一变又对不上。 -->
+                  <span
+                    v-else-if="c.autoPercent" class="q-auto-val" :class="{ empty: !head[c.key] }"
+                    :title="tt('按不合格品数量 ÷ 总数量自动计算')"
+                  >{{ head[c.key] || tt('自动计算') }}</span>
                   <el-input
                     v-else-if="editable"
                     v-model="head[c.key]" size="small" :maxlength="c.max || 200"
@@ -418,6 +425,12 @@
                     @change="onQtyCellChange(c)"
                   />
                   <AnnotatedText v-else class="q-ro" :text="head[c.key] || ''" :field-key="String(c.key || '')" />
+                  <!-- 取值格里的关联单据链接(2026-12-03 图三「检验数据记录挂在不良说明那里」):
+                       与部门意见行那条同款(⧉ 面板名 单号,点击跳转定位);号为空整条不渲染,打印不出现。 -->
+                  <span
+                    v-if="c.link && docLinkNo(c)" class="q-doclink no-print"
+                    :title="tt('跳转到该单据')" @click.stop="gotoLink(c)"
+                  >⧉ {{ tt(c.link.label || '关联单据') }} {{ docLinkNo(c) }}</span>
                 </div>
               </div>
             </div>
@@ -502,6 +515,11 @@
               >
                 <el-option v-for="o in cellOptions(c)" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
+              <!-- 自动百分比格(同上方 vcell 段内的那段,改版式时两处同步) -->
+              <span
+                v-else-if="c.autoPercent" class="q-auto-val" :class="{ empty: !head[c.key] }"
+                :title="tt('按不合格品数量 ÷ 总数量自动计算')"
+              >{{ head[c.key] || tt('自动计算') }}</span>
               <el-input
                 v-else-if="editable"
                 v-model="head[c.key]" size="small" :maxlength="c.max || 200"
@@ -511,6 +529,11 @@
                 @change="onQtyCellChange(c)"
               />
               <AnnotatedText v-else class="q-ro" :text="head[c.key] || ''" :field-key="String(c.key || '')" />
+              <!-- 取值格里的关联单据链接(同上方那段) -->
+              <span
+                v-if="c.link && docLinkNo(c)" class="q-doclink no-print"
+                :title="tt('跳转到该单据')" @click.stop="gotoLink(c)"
+              >⧉ {{ tt(c.link.label || '关联单据') }} {{ docLinkNo(c) }}</span>
             </div>
           </div>
         </div>
@@ -1035,6 +1058,7 @@ import { useRouter } from 'vue-router'
 import { hasPhaseContent } from '@core/progress/stageProgress'
 import { fixedSheetWidth, docnoLabel } from './docSheetConfigs'
 import { ngRatioText, ngQtyIssue, ngQtyIssueText } from './qcNgRatio.js'
+import { autoPercentCells, ratioPercentText } from './sheetAutoRatio'
 import { fitZoom, resolveZoom } from './sheetZoom'
 import { resolveCustomerCode } from './approvalCustomerCode'
 
@@ -1171,6 +1195,29 @@ function gotoLink(row) {
   if (!no || !row.link || !row.link.panel) return
   router.push({ path: `/panelx/list/${row.link.panel}`, query: { docNo: no } })
 }
+
+/* ── 自动百分比格(2026-12-03 用户口径 图一「按百分比自动计数」)──
+   纸面「不合格品比例」= 不合格品数量 ÷ 总数量,由录入的数量算,不让人手打:
+     · 只在 editable(草稿/修改中)写回 —— 只读/已审核的单据**绝不改写历史数据**;
+     · 算不出(总数量空 / 0)时保留原值,不写 '0%'(口径见 sheetAutoRatio.ratioPercentText);
+     · 格式化与后端生单文字逐字一致(1 位小数、去多余 0、带 %),否则"打开草稿就被改成另一个值"。
+   监视器的依赖是源字段的值,而不是 autoPercent 格自己的值 ⇒ 写回不会自激。 */
+const autoRatioCells = computed(() => autoPercentCells(props.config))
+watch(
+  () => autoRatioCells.value.map((c) => [
+    String(props.head?.[c.autoPercent.num] ?? ''),
+    String(props.head?.[c.autoPercent.den] ?? ''),
+  ]),
+  () => {
+    if (!props.editable) return
+    for (const c of autoRatioCells.value) {
+      const v = ratioPercentText(props.head?.[c.autoPercent.num], props.head?.[c.autoPercent.den])
+      if (!v) continue
+      if (String(props.head?.[c.key] ?? '') !== v) props.head[c.key] = v
+    }
+  },
+  { immediate: true },
+)
 
 /**
  * 定死纸宽(2026-10-16 用户口径:「定死纸宽 1242」):纸宽表在 docSheetConfigs.FIXED_SHEET_W
@@ -2901,6 +2948,20 @@ defineExpose({ focusField })
 .q-value .as-cell-input.q-cell-bad :deep(.el-input__inner) {
   color: #c0392b;
 }
+/* 自动百分比格(2026-12-03):值由系统算,任何态都不是输入框;空值时给灰字提示"自动计算"。
+   排版与同格的只读文本一致(左对齐、垂直居中),打印出来就是一个数。 */
+.q-auto-val {
+  flex: 1;
+  padding: 2px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #333;
+  word-break: break-all;
+}
+.q-auto-val.empty {
+  color: #c0c4cc;
+  font-size: 12.5px;
+}
 .q-checks {
   display: flex;
   flex-wrap: wrap;
@@ -3130,6 +3191,12 @@ defineExpose({ focusField })
 }
 .q-doclink:hover {
   text-decoration: underline;
+}
+/* 取值格(不良说明)里的关联单据链接(2026-12-03 图三「检验数据记录挂在不良说明那里」):
+   贴在该格填写区下方、右对齐;只上屏、不打印(带 .no-print),不影响纸面高度与分页。 */
+.q-value > .q-doclink {
+  align-self: flex-end;
+  margin-top: 2px;
 }
 /* 签名行落子区最下一行(原图);填写区 flex:1 撑开,margin-top:auto 兜底。
    flex 行布局容纳可填的 签名/年/月/日 输入框(不给 signKey/dateKey 时是纯文本,排布不变) */

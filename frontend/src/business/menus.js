@@ -457,9 +457,24 @@ export const menuTree = [
           //   提交保存一笔,全部扫完,整单保存。保存后自动打印,并且保留单据,重新扫码后进入可以补打印。」)。
           //   · 落库 = 混料记录 wo_mixing_list(「生产过程 → 混料记录」的底表,保存后电脑端立刻可查);
           //   · 与「生产领料」的取料差别是刻意的:领料读《组装物料清单》,混料读《物料清单》;
-          //   · 打印 = 新增「混料单」类型(自动打印页可勾),提交即打、重扫工单可补打。
+          //   · **2026-12-06 口径变更**:手机端不再打混料报表 —— 提交只落库,然后直接跳半成品称重/打标页。
           // 位置:紧跟「其他退料」之后 —— 混料是首道工序,与其他扫码登记同属现场作业页。
           { code: 'mobileMixScan', title: '扫码混料', path: '/panelx/list/MOBILE_MIX_SCAN', panelCode: 'MIX_SCAN', icon: 'ScaleToOriginal' },
+          // 混料完成确认 / 混料记录扫码(2026-12-07 新增;与「扫码混料」同一张面板 MIX_SCAN,
+          // 不新增面板、不重发权限):
+          //   · 混料完成确认:已提交 + 确认人为空的单列出来,点确认 → 确认人写成本账号(提交时不再写确认人);
+          //   · 混料记录扫码:扫半成品标识卡二维码(物料编码|批次号|重量)→ 反查混料记录详情。
+          { code: 'mobileMixConfirm', title: '混料完成确认', path: '/panelx/list/MOBILE_MIX_CONFIRM', panelCode: 'MIX_SCAN', icon: 'Select' },
+          { code: 'mobileMixQuery', title: '混料记录扫码', path: '/panelx/list/MOBILE_MIX_QUERY', panelCode: 'MIX_SCAN', icon: 'Search' },
+          // 半成品领料(2026-12-05 新增)。用户口径:
+          //   「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
+          //    就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」
+          //   · 页面级虚拟面板 SEMI_PICK(见后端 PagePanelRegistry),地址在 router 里是静态路由;
+          //   · 电脑端记录表是 yj_panel 的 SEMI_PICK_LIST,挂在「生产过程」组(与混料记录挨着)。
+          //   · 「半成品打印」不再单独占一个菜单(2026-12-06 用户口径:「把扫码混料和半成品打印合并成
+          //     扫码混料就行」):混料提交后自动进那一单的称重/打标页,补打从「扫码混料」页里的入口进
+          //     (路由 /panelx/list/MOBILE_SEMI_PRINT|MOBILE_SEMI_PRINT/doc 仍然在,只是不在左栏菜单里)。
+          { code: 'mobileSemiPick', title: '半成品领料', path: '/panelx/list/MOBILE_SEMI_PICK', panelCode: 'SEMI_PICK', icon: 'Box' },
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。
           { code: 'mobileReport', title: '工序报工', path: '/panelx/list/MOBILE_REPORT', panelCode: 'MOBILE_REPORT', icon: 'Memo' },
@@ -489,6 +504,21 @@ export const menuTree = [
           { code: 'labMobSpikeWater', title: '加标水配置记录表', path: '/panelx/list/MOBILE_LAB_SPIKE_WATER', panelCode: 'RD_SPIKE_WATER', icon: 'Coin' },
           { code: 'labMobEquipUse', title: '设备使用登记表', path: '/panelx/list/MOBILE_LAB_EQUIP_USE', panelCode: 'RD_EQUIP_USE', icon: 'Monitor' },
           { code: 'labMobInstrUse', title: '仪器使用记录表', path: '/panelx/list/MOBILE_LAB_INSTR_USE', panelCode: 'RD_INSTR_USE', icon: 'Odometer' },
+        ],
+      },
+      // ══ 自制料制程拍照(2026-12-05 新增)══
+      // 用户口径:「自制料制成拍照录入:和已有开放的开发模板里的一样,现在客户需要选择比如
+      //   多个子批次号可以按顺序拍照(需要在电脑上新增并且已经保存,登录手机后才可以看到,
+      //   一个子批次号有正反两面要照,然后再到下一个。并且要方便拍错修改)。」
+      //   · 与「实验室记录手机登记」**同一套骨架**(照片按明细行挂、数据回填电脑端同一面板);
+      //   · 但**单开一个分组**:对象是研发管理·自制料的制程记录(RD_SELFMADE),不是实验室三张记录表;
+      //   · 权限复用 RD_SELFMADE 面板码(能看这张单的人才看得到拍照页,不另造页面码)。
+      {
+        code: 'selfmadePhoto',
+        title: '自制料制程拍照',
+        icon: 'Camera',
+        children: [
+          { code: 'mobileSelfmadePhoto', title: '自制料制程拍照', path: '/panelx/list/MOBILE_SELFMADE_PHOTO', panelCode: 'RD_SELFMADE', icon: 'Camera' },
         ],
       },
     ],
@@ -616,9 +646,14 @@ export const menuTree = [
       //   (表或视图均可;列结构由 tools/migrate-wo-mixing-list-20261022.sql 运行时自适应)。
       //   原先钉在「物料混合记录」之后(混料业务挨在一起);2026-12-01 物料混合记录摘除后它就成了本类唯一入口。
       { code: 'woMixingList', title: '混料记录', path: '/panelx/list/WO_MIXING_LIST', panelCode: 'WO_MIXING_LIST', icon: 'List' },
-      // 【2026-12-01 隐藏】{ code: 'granRecord', title: '造粒记录', path: '/panelx/list/GRAN_RECORD', panelCode: 'GRAN_RECORD', operationName: '新增流程' },
-      // 【2026-12-01 隐藏】{ code: 'whRecord', title: '无黑处理登记', path: '/panelx/list/WH_RECORD', panelCode: 'WH_RECORD', operationName: '新增流程' },
-      // 【2026-12-01 隐藏】{ code: 'packConfirm', title: '封箱确认', path: '/panelx/list/PACK_CONFIRM', panelCode: 'PACK_CONFIRM', operationName: '新增流程' },
+      // 半成品领料记录(2026-12-05 新增)。用户口径:「半成品领料:只要做一个记录就行……但是要有一个
+      //   和混料记录一样的记录表在电脑端。」⇒ 与「混料记录」同一个位置、同一种形态(只读报表,flat 直连
+      //   wo_semi_pick,面板码 SEMI_PICK_LIST);手机端「半成品领料」提交的记录就落在这张表里。
+      { code: 'semiPickList', title: '半成品领料记录', path: '/panelx/list/SEMI_PICK_LIST', panelCode: 'SEMI_PICK_LIST', icon: 'List' },
+      // 【2026-12-01 云端隐藏(合并 origin/main 时保留其决定)】下列三项记录类面板不再占左栏菜单:
+      //   { code: 'granRecord', title: '造粒记录', path: '/panelx/list/GRAN_RECORD', panelCode: 'GRAN_RECORD', operationName: '新增流程' },
+      //   { code: 'whRecord', title: '无黑处理登记', path: '/panelx/list/WH_RECORD', panelCode: 'WH_RECORD', operationName: '新增流程' },
+      //   { code: 'packConfirm', title: '封箱确认', path: '/panelx/list/PACK_CONFIRM', panelCode: 'PACK_CONFIRM', operationName: '新增流程' },
     ],
   },
   // 设备维护(点检记录 / 保养计划)2026-10-20 用户口径「把设备维护挪到系统管理平台」

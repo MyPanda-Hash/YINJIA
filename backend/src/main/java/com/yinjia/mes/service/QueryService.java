@@ -191,12 +191,17 @@ public class QueryService {
      * 自制料制程记录查询（2026-11-19 用户口径）：按 材料名 + 批次起止 查，一行 = 一个子批次。
      * 返回列与 Excel《记录查询界面》一致：主批次 / 子批次 / 流程卡 / 配料表 / 异常情况描述 /
      * 录入人 / **录入日期**（用户补充要求显示这一列）。
+     *
+     * <p>2026-12-04 追加 **正面照片 / 反面照片**（+ 各自附件清单）：手机「自制料制程拍照」把每一件拍两面
+     * 存进 `rd_selfmade_detail.正面照片/反面照片`（锚点 `正面照片-&lt;行id&gt;` / `反面照片-&lt;行id&gt;`），
+     * 而这张查询页原先只画 流程卡/配料表 两列 ⇒ 现场拍完回来看是"一片 —"，以为没存上（实测 4 件 8 张都在）。
      */
     public List<java.util.Map<String, Object>> selfmadeRows(String name, String batchFrom, String batchTo, String field, String keyword) {
         StringBuilder sql = new StringBuilder(
                 "SELECT ISNULL(CAST(d.id AS varchar(20)), '') AS 明细id, ISNULL(d.[序号], N'') AS 序号, h.[单据编号], ISNULL(h.[材料名], N'') AS 材料名, ISNULL(h.[主批次], N'') AS 主批次, "
               + "ISNULL(d.[子批次], N'') AS 子批次, ISNULL(d.[流程卡], N'') AS 流程卡, "
-              + "ISNULL(d.[配料表], N'') AS 配料表, ISNULL(d.[异常情况描述], N'') AS 异常情况描述, "
+              + "ISNULL(d.[配料表], N'') AS 配料表, ISNULL(d.[正面照片], N'') AS 正面照片, "
+              + "ISNULL(d.[反面照片], N'') AS 反面照片, ISNULL(d.[异常情况描述], N'') AS 异常情况描述, "
               + "ISNULL(h.[录入人], N'') AS 录入人, ISNULL(CONVERT(varchar(10), h.[单据日期], 23), '') AS 录入日期 "
               + "FROM rd_selfmade_head h JOIN rd_selfmade_detail d ON d.[单据编号] = h.[单据编号] "
               + "WHERE ISNULL(h.asp_cancel, 'N') <> 'Y' AND ISNULL(d.asp_cancel, 'N') <> 'Y'");
@@ -229,6 +234,8 @@ public class QueryService {
             row.put("子批次", rs.getString("子批次"));
             row.put("流程卡", rs.getString("流程卡"));
             row.put("配料表", rs.getString("配料表"));
+            row.put("正面照片", rs.getString("正面照片"));
+            row.put("反面照片", rs.getString("反面照片"));
             row.put("异常情况描述", rs.getString("异常情况描述"));
             row.put("录入人", rs.getString("录入人"));
             row.put("录入日期", rs.getString("录入日期"));
@@ -280,7 +287,8 @@ public class QueryService {
               + "FROM yj_attachment a WHERE a.panel_code = N'RD_SELFMADE' AND ("
               + "a.doc_no IN (" + in + ") OR EXISTS (SELECT 1 FROM rd_selfmade_detail d "
               + "WHERE d.[单据编号] IN (" + in + ") AND a.field_key IN ("
-              + "N'流程卡-' + CAST(d.id AS varchar(20)), N'配料表-' + CAST(d.id AS varchar(20))))) "
+              + "N'流程卡-' + CAST(d.id AS varchar(20)), N'配料表-' + CAST(d.id AS varchar(20)), "
+              + "N'正面照片-' + CAST(d.id AS varchar(20)), N'反面照片-' + CAST(d.id AS varchar(20))))) "
               + "ORDER BY a.id", duplicateArgs(docNos));
         for (java.util.Map<String, Object> row : rows) {
             String no = strOf(row.get("单据编号"));
@@ -291,6 +299,11 @@ public class QueryService {
                     row.get("流程卡"), singleRow));
             row.put("配料表附件", pickSelfmadeFiles(files, "配料表", no, row.get("明细id"), row.get("序号"),
                     row.get("配料表"), singleRow));
+            // 手机「自制料制程拍照」拍的每一件正/反面(2026-12-04:查询页也要显示,否则现场看这张表以为没拍上)
+            row.put("正面照片附件", pickSelfmadeFiles(files, "正面照片", no, row.get("明细id"), row.get("序号"),
+                    row.get("正面照片"), singleRow));
+            row.put("反面照片附件", pickSelfmadeFiles(files, "反面照片", no, row.get("明细id"), row.get("序号"),
+                    row.get("反面照片"), singleRow));
         }
     }
 
@@ -560,6 +573,27 @@ public class QueryService {
             java.util.Set.of("QC_PROC_INSP", "QC_ASM_INSP", "QC_FIRST_INSP");
 
     /**
+     * 左栏页签「未完成」在**订单类面板**上的另一套口径(2026-12-04 用户口径)。
+     *
+     * <p>用户原话:「采购订单和销售订单要做成已完成和已审核的过滤。因为他们是拉取的已审核的数据。」
+     * 追问确认:页签只要两段 —— <b>未完成 / 全部</b>,已完成塞进「全部」;草稿也不在默认页签里
+     * (「默认看不见,只在全部里」)。
+     *
+     * <p>为什么不复用 {@link #STATUS_TAB_PANELS} 那套 done/todo:那套的 done 把「已审核」也算完成
+     * (shr 非空 ⇒ done,因为出货检验单的"完成"就等于审完)。套到订单上会变成
+     * <b>未完成 = 只剩草稿</b> —— 与订单的真实语义相反(订单的"完成"是金蝶把单关掉
+     * {@code erp_close_state='S'},与审核是两件事)。
+     *
+     * <p>故订单口径单列一档:<b>未完成 = 已审核 且 金蝶未关单</b>
+     * ({@code shr} 非空、{@code erp_close_state} 既不是 'S'(已完成)也不是 'H'(手工作中止),
+     * 且不是作废/中止/删除申请中)。草稿、已完成、已中止这些**只在「全部」页签**里出现。
+     *
+     * <p>副本面板(供应商采购打印)的状态行记在源面板名下,与 loadStatus 同一折算。
+     */
+    private static final java.util.Set<String> ORDER_TODO_PANELS =
+            java.util.Set.of("PU_ORDER", "SO_ORDER", "SUPPLIER_PU_ORDER");
+
+    /**
      * 需要后端派生只读字段「检测周期」的面板 —— 出货检验单 **QC_PROC_INSP** 与
      * 出货检验表观 **QC_ASM_INSP**(2026-11-12 起表观单也按图2 纸面出,抬头第 1 行同款要这一格)。
      *
@@ -775,6 +809,23 @@ public class QueryService {
     public Map<String, Object> queryFormDataList(String panelCode, String keyword,
                                                  Map<String, Object> condition, int pageNo, int pageSize,
                                                  List<Map<String, Object>> advFilters, boolean countOnly) {
+        return queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters, countOnly, null);
+    }
+
+    /** 列表排序方式常量:{@code time}(缺省,单据日期倒序)/ {@code pending}(未处理优先,见 {@link #queryDocs}) */
+    public static final String SORT_TIME = "time";
+    public static final String SORT_PENDING = "pending";
+
+    /**
+     * @param sortMode 列表排序方式(2026-12-03 用户口径):{@code null}/空/{@code time} = 老口径
+     *                 (单据日期 DESC → asp_time1 DESC → 单号 DESC),{@code pending} = **未处理优先**
+     *                 (未处理=不是已审核 或 未转ERP,组内仍按老口径排)。只对**带 是否已转ERP 列**的
+     *                 单据面板生效 —— 见 {@link #queryDocs} 的口径注释。
+     */
+    public Map<String, Object> queryFormDataList(String panelCode, String keyword,
+                                                 Map<String, Object> condition, int pageNo, int pageSize,
+                                                 List<Map<String, Object>> advFilters, boolean countOnly,
+                                                 String sortMode) {
         PanelRegistry.PanelDef def = registry.panel(panelCode);
         // 供应商会话的范围收口(2026-10-25):优先级最高 —— 登录态认定的供应商编码**覆盖**前端一切条件,
         // 见 {@link #enforceSupplierScope}。这样即便把本条接口放行给供应商,也拉不到别人的单。
@@ -803,7 +854,7 @@ public class QueryService {
         if ("flat".equals(def.mode())) {
             return queryFlat(def, keyword, condition, l2c, pageNo, pageSize, advFilters, countOnly);
         }
-        return def.isDoc() ? queryDocs(def, keyword, condition, l2c, pageNo, pageSize, advFilters, countOnly)
+        return def.isDoc() ? queryDocs(def, keyword, condition, l2c, pageNo, pageSize, advFilters, countOnly, sortMode)
                 : queryArchive(def, keyword, condition, l2c, pageNo, pageSize, countOnly);
     }
 
@@ -1165,7 +1216,7 @@ public class QueryService {
     private Map<String, Object> queryDocs(PanelRegistry.PanelDef def, String keyword,
                                           Map<String, Object> condition, Map<String, String> l2c,
                                           int pageNo, int pageSize, List<Map<String, Object>> advFilters,
-                                          boolean countOnly) {
+                                          boolean countOnly, String sortMode) {
         boolean split = def.hasHeadTable();
         String docTable = split ? def.headTable() : def.lineTable();
         String g = def.groupCol();
@@ -1278,7 +1329,40 @@ public class QueryService {
         }
         String orderBy = (hasDate ? "MAX(t.[" + dateCol + "]) DESC, " : "")
                 + "MAX(t.asp_time1) DESC, t.[" + g + "] DESC";
-        String pageSql = "SELECT t.[" + g + "] AS __no FROM " + docTable + " t " + where
+
+        // ── 「未处理优先」排序(2026-12-03 用户口径)────────────────────────────────
+        // 用户口径原话:「不是已审核或未转erp这两个标志都算,二级审核这些不管。」
+        //   ⇒ **未处理 = 不是「已审核」 或 不是「已转ERP」**;两者同时成立(已审核 且 已转ERP)才算
+        //     处理完、沉到下面;审批中/待二级审批/修改中这些中间态**不单独分类**,只要还没审核就按未处理。
+        //   ⇒ 排序 = 未处理组在前、已处理组在后,组内仍走上面的老口径(单据日期 DESC …)。
+        //
+        // 判据来源(两个都是库里的真标志,不看派生文本):
+        //   · 已审核 = yj_doc_status.shr 有值(与 {@link #docStatus} 同口径:shr != null ⇒ 已审核);
+        //   · 已转ERP = 单据头表上的 是否已转ERP = N'是'(转ERP 成功回写、弃审清回否)。
+        //
+        // 两个约束(踩坑预防):
+        //   ① yj_doc_status 不在单据表里 ⇒ 必须 LEFT JOIN(别写成子查询:GROUP BY 后 ORDER BY 只能
+        //      引用分组列/聚合,子查询引用不到);JOIN 参数**插在 args 第 0 位**(它在 WHERE 之前)。
+        //      别名用 ds,不能叫 s —— WHERE 里那个 NOT EXISTS 子查询自己声明了 s,重名会互相遮蔽。
+        //   ② 只有**单据头表真的有 是否已转ERP 列**的面板才认这个排序(即参与转ERP链的单据:
+        //      采购入库/销售出库/产成品入库/材料出库/其他出入库/暂收退料/采购订单/退料/调拨/盘点)。
+        //      不合格品处理单、各类检验单没有这一列 ⇒ 不下发这个下拉,后端收到也不认(零行为变化)。
+        boolean pendingFirst = SORT_PENDING.equalsIgnoreCase(sortMode == null ? "" : sortMode.trim())
+                && tableHasColumn(docTable, "是否已转ERP");
+        String docJoin = "";
+        if (pendingFirst) {
+            String statusPanelCode = com.yinjia.mes.panel.PanelAliases.statusSource(def.code());
+            docJoin = " LEFT JOIN yj_doc_status ds ON ds.panel_code = ? "
+                    + "AND ds.doc_no = CAST(t.[" + g + "] AS nvarchar(100)) ";
+            args.add(0, statusPanelCode);
+            // 1 = 未处理(排前),0 = 已处理;MAX 只把组里那一个值取出来(GROUP BY 后必须聚合)
+            orderBy = "MAX(CASE WHEN ISNULL(RTRIM(ds.shr), '') = N'' THEN 1"
+                    + " WHEN ISNULL(t.[是否已转ERP], N'否') = N'是' THEN 0 ELSE 1 END) DESC, " + orderBy;
+            org.slf4j.LoggerFactory.getLogger(QueryService.class)
+                    .debug("[sort] 面板 {} 未处理优先(未审核 或 未转ERP 在前)", def.code());
+        }
+
+        String pageSql = "SELECT t.[" + g + "] AS __no FROM " + docTable + " t " + docJoin + where
                 + " GROUP BY t.[" + g + "]"
                 + " ORDER BY " + orderBy
                 + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
@@ -2444,10 +2528,25 @@ public class QueryService {
     private void appendStatusTabFilter(PanelRegistry.PanelDef def, Map<String, Object> condition,
                                        StringBuilder where, List<Object> args, String g) {
         if (condition == null || def == null) return;
-        // 第二道防线:没有登记页签的面板收到残留键也不能被静默过滤(见 STATUS_TAB_PANELS 注释)
-        if (!STATUS_TAB_PANELS.contains(def.code())) return;
         Object raw = condition.get(STATUS_TAB_KEY);
         String tab = raw == null ? "" : String.valueOf(raw).trim().toLowerCase(java.util.Locale.ROOT);
+        // 订单类面板(采购订单/销售订单/供应商采购打印)走**另一套**口径,见 ORDER_TODO_PANELS:
+        //   未完成 = 已审核 且 金蝶未关单;草稿/已完成/已中止只在「全部」里(本方法对它只认 todo)。
+        if (ORDER_TODO_PANELS.contains(def.code())) {
+            if (!"todo".equals(tab)) return;   // 空/all/认不出的值 ⇒ 不过滤(与"全部"同义)
+            where.append(" AND EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code = ?"
+                    + " AND s.doc_no = CAST(t.[").append(g).append("] AS nvarchar(100))"
+                    + " AND ISNULL(s.canceled,'N') <> 'Y'"
+                    + " AND ISNULL(s.stopped,'N') <> 'Y'"
+                    + " AND ISNULL(s.erp_close_state,'') <> 'H'"
+                    + " AND ISNULL(s.deleting,'N') <> 'Y'"
+                    + " AND s.shr IS NOT NULL"
+                    + " AND ISNULL(s.erp_close_state,'') <> 'S')");
+            args.add(com.yinjia.mes.panel.PanelAliases.statusSource(def.code()));
+            return;
+        }
+        // 第二道防线:没有登记页签的面板收到残留键也不能被静默过滤(见 STATUS_TAB_PANELS 注释)
+        if (!STATUS_TAB_PANELS.contains(def.code())) return;
         if (tab.isEmpty() || "all".equals(tab)) return;            // 全部 = 不加任何条件
         if (!"done".equals(tab) && !"todo".equals(tab)) return;    // 认不出的值当「全部」,不猜
         // 与 docStatus() 同口径:异常终态(作废/中止/删除申请中)先排除,再认"过了审核/归档/生效/金蝶关单"。

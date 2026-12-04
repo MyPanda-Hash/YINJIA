@@ -1,0 +1,24 @@
+﻿ego-browser : {
+所在位置 行:1 字符: 129
++ ... ew($false); ego-browser nodejs -e "await import('file:///C:/Users/Len ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ({:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  "shot": "fail: Page p1 (http://127.0.0.1:8090/#/sys/org) did not answer Page.captureScreenshot within 15000ms: a main
+-frame navigation ",
+  "url": "http://127.0.0.1:8090/#/sys/org",
+  "tabs": [
+    {
+      "label": "p1",
+      "active": true,
+      "url": "http://127.0.0.1:8090/#/sys/org"
+    },
+    {
+      "label": "p2",
+      "active": false,
+      "url": "http://127.0.0.1:8090/#/dashboard"
+    }
+  ]
+}
+
