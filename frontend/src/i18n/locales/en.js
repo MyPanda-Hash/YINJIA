@@ -1182,6 +1182,18 @@ export default {
     '勾选工单后打印排单计划,只打印勾选的工单': 'Print the scheduling plan of the checked work orders (checked rows only)',
     '请先勾选要打印的工单': 'Select the work orders to print first',
     '没有可打印的排产行': 'No scheduled rows to print',
+    // 日排产日期列显示控制(2026-12-04 用户口径:隐藏日期 / 选择日期查看 / 可设置默认查看天数,
+    //   日期列不超过默认天数时按原来显示全部)—— 工单排产、生产工单·列表两页共用一个控件
+    '日期列显示': 'Date column display',
+    '查看日期': 'View dates',
+    '默认查看天数': 'Default view days',
+    '隐藏日期列': 'Hide date columns',
+    '显示日期列': 'Show date columns',
+    '日期列设置': 'Date column settings',
+    '日期列不超过默认天数时全部显示（与原来一致）；超过时只显示离今天最近的这些天。选了日期范围就只显示范围内的列。': 'When there are no more date columns than the default days, all are shown (same as before); otherwise only the days closest to today are shown. If a date range is selected, only columns inside it are shown.',
+    '「列设置」里已关闭「日排产日期列」，这里打开也不会显示': '"Daily plan dates" is turned off in Column settings, so date columns stay hidden even when enabled here',
+    '所选日期范围内没有日期列': 'No date columns in the selected range',
+    '当前显示': 'Showing',
     // 计划/实报融合显示(2026-10-31 用户口径「当前太丑了…没达成再填入实际的数量」):
     //   一格只显示一个数 —— 没报工显示计划、未达成显示实际(橙色)、达成显示计划;tooltip 里两值都给
     '计划': 'Planned',

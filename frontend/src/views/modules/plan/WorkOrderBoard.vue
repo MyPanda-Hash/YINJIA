@@ -123,6 +123,15 @@
                  (useReportColumns + /px/reportColumnSettings,panelCode=WORK_ORDER_BOARD),保存后刷新仍生效。
                  注意它是**全用户共享**的一份设置(后端按面板存一行),不是各人各一份。 -->
             <el-button size="small" plain @click="openDialog">{{ tt('列设置') }}</el-button>
+            <!-- 日期列显示(2026-12-04 用户口径:「排产日期需要增加按钮可以隐藏日期,选择日期查看,
+                 可设置默认查看天数。当当前排产日期小于默认天数的时候就按原来形式显示」)——
+                 左半点击 = 隐藏/显示日期列,菜单/弹窗 = 查看日期范围 + 默认查看天数;
+                 偏好按账号存本机(不影响别人的列设置),口径见 business/dayPlanView.js 文件头。 -->
+            <DayPlanDateFilter v-if="dateColTotal > 0" :shown="dayPrefs.shown" :range="dayPrefs.range" :days="dayPrefs.days"
+                               :total="dateColTotal" :visible="dateColVisible" :hidden-by-columns="!dayColFromSettings"
+                               @update:shown="(v) => (dayPrefs.shown = v)"
+                               @update:range="(v) => (dayPrefs.range = v)"
+                               @update:days="(v) => (dayPrefs.days = v)" />
             <div class="wb-actions">
               <!-- 日排产(2026-10-29):日期列由后端按数据生成。
                    2026-10-31 用户口径「**当前不需要手填,能自动算就可以了**」⇒ 「保存日排产」按钮已撤,
@@ -402,6 +411,10 @@ import { WO_BOARD_COLUMNS, WO_BOARD_FROZEN_PROPS, WO_BOARD_DEFAULT_PINS, DAY_PLA
 import { useReportColumns } from '@core/report/useReportColumns'
 import { columnPinOf, normalizePin } from '@core/report/reportColumnSettings'
 import ColumnSettingsDialog from '@core/views/ColumnSettingsDialog.vue'
+// 日期列显示控制(2026-12-04 用户口径:隐藏日期 / 选择日期查看 / 默认查看天数):
+//   状态与窗口计算 = @/core/ui/useDayPlanDateView + @/business/dayPlanView(纯函数,带单测),两页共用。
+import DayPlanDateFilter from '@core/ui/DayPlanDateFilter.vue'
+import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
 
 /**
  * 页面级动作权限(2026-10-16):页面面板 WORK_ORDER_BOARD
@@ -658,8 +671,19 @@ const {
   openDialog, saveDialog, cancelDialog, init: initColumns, resetDraft,
 } = useReportColumns(ref('WORK_ORDER_BOARD'), computed(() => BOARD_COL_PROPS), schedRows)
 
-/** 表格实际渲染的列序:冻结区(顺序锁定)在前 → 滚动区按草稿顺序,日期组在伪列位置整组展开 */
-const renderCols = computed(() => boardRenderColumns(columnDraft.value, WO_BOARD_COLUMNS, planDates.value))
+/** 日期列显示窗口(2026-12-04 用户口径):隐藏 / 查看日期范围 / 默认查看天数 —— 口径全在
+ *  business/dayPlanView.js(纯函数:短列表全出、窗口=离今天最近的 N 列、选了范围只看范围内);
+ *  偏好按账号存本机(core/ui/useDayPlanDateView),与「列设置」里那份**全用户共享**的伪列互不覆盖。 */
+const { prefs: dayPrefs, viewDates: viewPlanDates, total: dateColTotal, visible: dateColVisible } =
+  useDayPlanDateView(() => permUser.account, planDates, planToday)
+/** 「列设置」里的「日排产日期列」伪列是否仍开着(关掉 ⇒ 日期列整组不显示,新按钮弹窗要给提示) */
+const dayColFromSettings = computed(() => {
+  const hit = columnDraft.value.find((c) => c.prop === DAY_PLAN_COL_PROP)
+  return hit ? hit.visible !== false : true
+})
+/** 表格实际渲染的列序:冻结区(顺序锁定)在前 → 滚动区按草稿顺序,日期组在伪列位置整组展开
+ *  (日期列用**本次显示的日期** viewPlanDates,不是后端给的全量 planDates) */
+const renderCols = computed(() => boardRenderColumns(columnDraft.value, WO_BOARD_COLUMNS, viewPlanDates.value))
 
 /** 弹窗里的列草稿:冻结区 4 列带 locked(只能显隐,顺序固定),其余可拖动/▲▼/改固定位置
  *  (2026-11-18 用户口径「列设置增加可以对列固定位置」);`pin` 是**生效值**(设置没存过就用默认冻结区)。 */

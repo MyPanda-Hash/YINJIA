@@ -90,6 +90,13 @@
            拖动/▲▼ 调整列顺序;与订单结转共用系统级实现(useReportColumns + /px/reportColumnSettings,
            panelCode=WORK_ORDER_LIST),保存后刷新仍按该顺序/显隐渲染。 -->
       <el-button size="small" plain @click="openDialog">{{ tt('列设置') }}</el-button>
+      <!-- 日期列显示(2026-12-04 用户口径,与「工单排产」同一套控件):隐藏日期列 / 选择日期查看 /
+           默认查看天数;日期列不超过默认天数时原样全出。偏好按账号存本机,口径见 business/dayPlanView.js。 -->
+      <DayPlanDateFilter v-if="dateColTotal > 0" :shown="dayPrefs.shown" :range="dayPrefs.range" :days="dayPrefs.days"
+                         :total="dateColTotal" :visible="dateColVisible" :hidden-by-columns="!dayPlanColVisible"
+                         @update:shown="(v) => (dayPrefs.shown = v)"
+                         @update:range="(v) => (dayPrefs.range = v)"
+                         @update:days="(v) => (dayPrefs.days = v)" />
       <!-- 刷新 = 按当前条件重查并回第 1 页(2026-11-09 与订单结转同口径;翻页只切渲染页,不重查) -->
       <el-button size="small" @click="onQuery">{{ tt('刷新') }}</el-button>
       <!-- 日排产(2026-10-29):表格内的日期列 —— 列由后端按数据生成。
@@ -416,6 +423,11 @@ import { canDo as canDoPerm, canDoAny } from '@core/auth/panelAccess'
 import { useReportColumns } from '@core/report/useReportColumns'
 import { columnPinOf, groupColumnsByPin, normalizePin } from '@core/report/reportColumnSettings'
 import ColumnSettingsDialog from '@core/views/ColumnSettingsDialog.vue'
+// 日期列显示控制(2026-12-04 用户口径:隐藏日期 / 选择日期查看 / 默认查看天数):
+//   与「工单排产」共用同一套控件与口径(@/core/ui/DayPlanDateFilter + useDayPlanDateView,
+//   窗口计算在 @/business/dayPlanView,纯函数带单测)。
+import DayPlanDateFilter from '@core/ui/DayPlanDateFilter.vue'
+import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
 
 /**
  * 页面级动作权限(2026-10-16):页面面板 WORK_ORDER_LIST
@@ -893,6 +905,12 @@ function err(e, f) { ElMessage.error(e?.response?.data?.message || tt(f)) }
 // 数据接口与工单排产同一套(/px/scheduleBoard/dayPlan/*),两页行为一致。
 const planDates = ref([])
 const planToday = ref('')
+// 日期列显示窗口(2026-12-04 用户口径,与「工单排产」同一套):
+//   隐藏 / 查看日期范围 / 默认查看天数 ⇒ @/core/ui/useDayPlanDateView + @/business/dayPlanView(纯函数,带单测)。
+//   注意:planDates 仍是**后端全量日期**,buildRowDayCells 的 row.__dp 按下标对齐全量表;
+//   下面 planCols 只筛"本次显示哪几列",并把原始下标 i 带出去 ⇒ 格子数据不会错位。
+const { prefs: dayPrefs, viewDates: viewPlanDates, total: dateColTotal, visible: dateColVisible } =
+  useDayPlanDateView(() => permUser.account, planDates, planToday)
 /** 「日排产」权(改当天数量/日期):两页任一授予即可 */
 const canDayPlan = computed(() => canDoAny(permUser, ['WORK_ORDER_LIST', 'WORK_ORDER_BOARD'], 'dayplan'))
 /** 排产快速调整弹窗(生产工单页不带「调线」块 —— 用户口径 A:该页不需要调线) */
@@ -1013,12 +1031,20 @@ const shortTitle = computed(() => {
 /**
  * 日排产列(渲染用,预计算):短日期 + 今天标记 + 过去/今天底色状态。
  * 原来在模板里逐列调 dayColState/isToday(83 列 × 每次重渲),现在随 planDates/planToday 一次算好。
+ * 2026-12-04:再按「日期列显示窗口」(隐藏/范围/默认查看天数)筛一层 —— **只筛渲染列,
+ * 不改 planDates**(row.__dp 是全量下标数组,这里保留原下标 i,格子取值仍对得上)。
  */
 const planCols = computed(() => {
   const today = planToday.value
-  return planDates.value.map((d, i) => ({
-    d, i, short: d.slice(5), isToday: isToday(d, today), state: dayColState(d, today),
-  }))
+  const all = planDates.value
+  const shown = new Set(viewPlanDates.value)
+  const out = []
+  for (let i = 0; i < all.length; i++) {
+    const d = all[i]
+    if (!shown.has(d)) continue
+    out.push({ d, i, short: d.slice(5), isToday: isToday(d, today), state: dayColState(d, today) })
+  }
+  return out
 })
 
 /**
