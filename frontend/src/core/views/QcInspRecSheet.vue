@@ -451,6 +451,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
+import { useTabsStore } from '@/stores/tabs'
 import { errMsg } from '@core/panel-engine'
 import StdLibManager from './StdLibManager.vue'
 import QcInspReqViewDialog from './QcInspReqViewDialog.vue'
@@ -680,7 +681,11 @@ function gotoInsp() {
 const srcNo = computed(() => String(props.head?.['来源单号'] ?? '').trim())
 function gotoSrc() {
   if (!srcNo.value) return
-  router.push({ path: '/rd/selfmadeEntry', query: { docNo: srcNo.value } })
+  const no = srcNo.value
+  // 目标页是**自定义页**(不是 /panelx/list/:panelCode),页签身份不含 query ⇒ 先把 docNo 登记到页签,
+  // 否则「制程记录录入」页签已打开时,切走再回来会退回空白新单。
+  tabsStore.open({ path: '/rd/selfmadeEntry', title: tt('制程记录录入'), query: { docNo: no } })
+  router.push({ path: '/rd/selfmadeEntry', query: { docNo: no } })
 }
 const inboundNo = computed(() => String(props.head?.['入库单号'] ?? '').trim())
 function gotoInbound() {
@@ -953,6 +958,8 @@ onBeforeUnmount(() => { if (autoCarryTimer) clearTimeout(autoCarryTimer) })
 const route = useRoute()
 /** 跳到关联单据(来料检验单链接用,2026-10-19 task 6):与检验目录的 ↗ 跳转同款 */
 const router = useRouter()
+/** 页签 store(2026-12-04):点「制程记录」链接时先把 query 存到页签,切走再回来不丢单号 */
+const tabsStore = useTabsStore()
 const prefilled = ref(false)
 watch(
   () => [props.editable, props.head?.['单据编号'], props.head?.['物料批次']],

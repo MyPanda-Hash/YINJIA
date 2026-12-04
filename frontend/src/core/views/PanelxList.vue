@@ -14401,7 +14401,11 @@ async function load(clamping = false) {
     railStatusTab.value = railStatusTabDefault.value
   }
   if (invalidPanel.value) {
-    ElMessage.error('面板编号无效，请从菜单重新进入')
+    // 路由已离开面板列表(跳到 /rd/selfmadeEntry 等自定义页)时不再提示:
+    // keep-alive 里失活实例收到全局路由变化会走到这里,旧写法会在别人的页面上弹「面板编号无效」。
+    if (String(route.path || '').startsWith('/panelx/list/')) {
+      ElMessage.error('面板编号无效，请从菜单重新进入')
+    }
     return
   }
   await loadCrg() // 配置先行(弹窗门依赖 metadata.reportQueryDialog)
@@ -14730,6 +14734,11 @@ watch(
 let lastDocJumpAt = 0
 /** 消费 URL 上的 ?docNo=(定位到指定单据);消费后从地址栏摘除,避免污染后续切换。挂载与路由变化共用 */
 function applyDocNoQuery() {
+  // 🔴 只消费「发给面板列表页」的 ?docNo(2026-12-04 现场):点检验数据记录右上角「制程记录」跳到
+  //   `/rd/selfmadeEntry?docNo=…` 时,keep-alive 里失活的 PanelxList 实例也会收到这条全局路由变化,
+  //   旧实现不判路由归属就直接 replace 摘掉 docNo ⇒ 目标页拿不到单号、停在空白新单。
+  //   判据只认面板列表前缀;别的页面(自制料录入/自定义页)的 docNo 不归本实例管。
+  if (!String(route.path || '').startsWith('/panelx/list/')) return false
   const no = route.query.docNo
   if (!no) return false
   docQueryNo.value = String(no)
@@ -14799,6 +14808,9 @@ watch(
   () => route.query.docNo,
   (v) => {
     if (!v || Date.now() - lastDocJumpAt < 400) return
+    // 只认「发给面板列表页」的 docNo:路由已经切到 /rd/selfmadeEntry 等自定义页时,
+    // 后台/失活实例不许把别人的单号从地址栏摘掉(2026-12-04 制程记录链接踩到)。
+    if (!String(route.path || '').startsWith('/panelx/list/')) return
     if (applyDocNoQuery()) loadDocNoTarget()
   }
 )

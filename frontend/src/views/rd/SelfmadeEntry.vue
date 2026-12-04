@@ -279,6 +279,14 @@ onMounted(async () => {
   const no = String(route.query?.docNo || '').trim()
   if (no) await load(no)
 })
+
+// 2026-12-04：页签已经打开时，再点另一张「制程记录 <单号>」链接 —— 路由 query 变了但组件
+// 不会重新挂载（同一个 path，keep-alive），onMounted 不会再跑。这里跟着 docNo 换单；
+// docNo 为空（例如从菜单重新进入）不动当前单，保持「进来自动空白新单」的既有口径。
+watch(
+  () => String(route.query?.docNo || '').trim(),
+  (no) => { if (no) load(no) },
+)
 </script>
 
 <style scoped>

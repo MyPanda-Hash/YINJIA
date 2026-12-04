@@ -185,7 +185,9 @@ test('QcInspRecSheet:self 专属接线(链接/联动/带入/校验),来料分支
   // 标题右侧:自制 → 制程记录(来源单号) + 入库单号
   assert.match(SHEET, /const srcNo = computed\(\(\) => String\(props\.head\?\.\['来源单号'\]/,
     '自制要读 来源单号')
-  assert.match(SHEET, /router\.push\(\{ path: '\/rd\/selfmadeEntry', query: \{ docNo: srcNo\.value \} \}\)/,
+  assert.match(SHEET, /tabsStore\.open\(\{ path: '\/rd\/selfmadeEntry', title: tt\('制程记录录入'\), query: \{ docNo: no \} \}\)/,
+    '制程记录链接先把 docNo 登记到页签(自定义页页签身份不含 query,否则切走再回来会丢单号)')
+  assert.match(SHEET, /router\.push\(\{ path: '\/rd\/selfmadeEntry', query: \{ docNo: no \} \}\)/,
     '制程记录链接要带 ?docNo= 直达 SelfmadeEntry')
   assert.match(SHEET, /const inboundNo = computed\(\(\) => String\(props\.head\?\.\['入库单号'\]/,
     '自制要读 入库单号')
