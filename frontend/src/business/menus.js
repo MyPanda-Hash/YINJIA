@@ -685,6 +685,12 @@ export const menuTree = [
           // 检验数据记录(2026-09-22):纸张式检验报告 YJ-QR-96,版式对照《品质资料 2026.09.19.xlsx》「检验数据记录模版」;
           // 待检验目录行上的批次号 📄 可按物料批次查阅本面板的报告。
           { code: 'qcInspRec', title: '检验数据记录', path: '/panelx/list/QC_INSP_REC', icon: 'Document', panelCode: 'QC_INSP_REC', operationName: '新增流程' },
+          // 检验数据记录（自制）(2026-12-04 自制物料检验链路,SPEC §4.1):**紧跟来料那条**,同一张 YJ-QR-96
+          // 纸面(QcInspRecSheet 的 variant='self'),独立面板 QC_SELF_INSP_REC / 独立表 qc_self_insp_rec /
+          // 前缀 ZZJY。单子不是手工新建的 —— 保存「自制料-制程记录」时后端自动按主批次生成一张
+          // (SelfmadeInspService.ensureRecord),这里给检验人员一个入口去打开/填检验项/审批。
+          // 审批通过 → 产成品入库单(合格数量>0) / 不合格品处理单(自制物料)(检验结论=不合格)。
+          { code: 'qcSelfInspRec', title: '检验数据记录（自制）', path: '/panelx/list/QC_SELF_INSP_REC', icon: 'Document', panelCode: 'QC_SELF_INSP_REC', operationName: '新增流程' },
           // 检验数据记录明细表(2026-11-11 用户口径):检验数据记录的可查询明细表 —— 一行 = 一条检验数据记录,
           // 带 来料检验单号+行号 / 检验数据记录单号 / 采购订单号+行号 / 送料暂收单号+行号 / 采购入库单号+行号;
           // 前两个可点跳转,后三组只显示不跳(「只有上面两个才用」),50 行一页。

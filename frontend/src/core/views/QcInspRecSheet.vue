@@ -12,12 +12,27 @@
          这里只负责把它渲染成一条可点的链接 —— 点它切到该检验单并定位;打印不出现(no-print)。 -->
     <div class="qr-titlerow">
       <div class="qr-title">{{ tt('检验报告') }}</div>
-      <div v-if="inspNo" class="qr-doclink no-print" :title="tt('跳转到该来料检验单')" @click="gotoInsp">
+      <!-- 标题右侧关联单据链接(绝对定位,不参与居中排版;打印不出现 no-print):
+           · 来料(incoming):「来料检验单 <单号>」→ QC_INSP(2026-10-19 用户口径 task 6);
+           · 自制(self,2026-12-04 自制料检验链路):「制程记录 <来源单号>」→ 制程记录录入
+             `/rd/selfmadeEntry?docNo=…`(SelfmadeEntry 支持 query.docNo 直达);
+             另加「入库单号 <入库单号>」→ 产成品入库单(审批通过时后端回填,有号才显示)。 -->
+      <div v-if="isSelf" class="qr-doclinks no-print">
+        <div v-if="srcNo" class="qr-doclink-in" :title="tt('跳转到该制程记录')" @click="gotoSrc">
+          ⧉ {{ tt('制程记录') }} {{ srcNo }}
+        </div>
+        <div v-if="inboundNo" class="qr-doclink-in" :title="tt('跳转到该产成品入库单')" @click="gotoInbound">
+          ⧉ {{ tt('入库单号') }} {{ inboundNo }}
+        </div>
+      </div>
+      <div v-else-if="inspNo" class="qr-doclink no-print" :title="tt('跳转到该来料检验单')" @click="gotoInsp">
         ⧉ {{ tt('来料检验单') }} {{ inspNo }}
       </div>
     </div>
 
-    <!-- ② 抬头(四行 × 标签/值 两对,对齐原表 B|C:D|E|F:I) -->
+    <!-- ② 抬头(标签/值 两对一行;来料 4 行 / 自制 5 行,行集见 headRows):
+         来料 incoming = QC_INSP_REC_HEAD_ROWS,自制 self = QC_SELF_INSP_REC_HEAD_ROWS
+         (2026-12-04:两面板共用本纸面,抬头行集按 variant 取,版式本身一字不改) -->
     <table class="qr-head-table">
       <colgroup>
         <col class="fc-label" />
@@ -26,7 +41,7 @@
         <col class="fc-v2" />
       </colgroup>
       <tbody>
-        <tr v-for="(pair, ri) in QC_INSP_REC_HEAD_ROWS" :key="'h' + ri">
+        <tr v-for="(pair, ri) in headRows" :key="'h' + ri">
           <template v-for="cell in pair" :key="cell.key">
             <th class="qr-label">{{ tt(cell.label) }}</th>
             <!-- 物料编码的值格:编码 右侧跟「检验要求」查看链接 —— 2026-09-23
@@ -443,9 +458,11 @@ import RefPickDialog from './RefPickDialog.vue'
 import { applyRefCarry, refConfigOf } from '@core/ref/refCarry'
 import { fetchReqRows, fetchExtOverview, QC_INSP_REQ_PANEL, QC_INSP_REQ_SERIES_PANEL } from '@core/qc/qcInspReqApi'
 import { carryPlan } from '@core/qc/qcInspReqCarry'
+import { validateSelfInspQty } from '@core/qc/qcSelfInspQty'
 import { qcInspReqTabs, tabsOfPanel } from './qcInspReqConfig'
 import {
   QC_INSP_REC_HEAD_ROWS,
+  QC_SELF_INSP_REC_HEAD_ROWS,
   QC_INSP_REC_FOOT_ROWS,
   QC_INSP_REC_RESULT_KEYS,
   QC_INSP_REC_RESULT_COUNT_KEY,
@@ -486,8 +503,23 @@ const props = defineProps({
   head: { type: Object, required: true },
   fields: { type: Array, default: () => [] },
   editable: { type: Boolean, default: false },
+  /**
+   * 纸面变体(2026-12-04 自制物料检验链路):
+   *   · 'incoming'(默认)= 来料「检验数据记录」QC_INSP_REC —— **行为必须一字不变**;
+   *   · 'self'           = 「检验数据记录（自制）」QC_SELF_INSP_REC —— 抬头换成 5 行 × 2 对,
+   *     标题右侧链接改为「制程记录 / 入库单号」,主批次联动物料批次、打开即静默带入检验要求、
+   *     三数量校验(validateSelfInspQty)。
+   * 两个面板共用同一份纸面(SPEC §4.2),差异只走本 prop,不复制组件。
+   */
+  variant: { type: String, default: 'incoming' },
 })
 const emit = defineEmits(['dirty', 'refresh-config'])
+
+/** 是否「检验数据记录（自制）」变体(下面所有 self 专属分支的唯一判据) */
+const isSelf = computed(() => String(props.variant || '') === 'self')
+
+/** 抬头行集:来料沿用现有常量(一字不改),自制取 2026-12-04 新增的 5 行 × 2 对 */
+const headRows = computed(() => (isSelf.value ? QC_SELF_INSP_REC_HEAD_ROWS : QC_INSP_REC_HEAD_ROWS))
 
 /* ── 检测结果的列数(2026-11-19 可增删列)── */
 /** 当前单据的结果列数(头字段优先;没这个值 ⇒ 默认 1 格,用户口径「默认是1格,后面再自主增加」) */
@@ -640,13 +672,31 @@ function gotoInsp() {
   router.push({ path: '/panelx/list/QC_INSP', query: { docNo: inspNo.value } })
 }
 
-/* ── 不合格品处理单(来料)链接(2026-11-28 用户口径「检验结论处可以链接进入不合格处理单」)──
-   号由后端 ButtonService.inspRecNgGenerate 在「检验结论=不合格」且审批通过那一刻生成处理单并回填
-   (qc_insp_rec.不合格品处理单号,隐藏链路列);这里只做跳转,与上面的来料检验单号链接同一套做法。 */
+/* ── 「检验数据记录（自制）」的两条源头链接(2026-12-04)──
+   · 制程记录:来源单号 = 生成这张记录的「自制料-制程记录」单号(后端 SelfmadeInspService 写 来源单号),
+     点它回到 `/rd/selfmadeEntry?docNo=…` 看当时录的材料名/主批次/子批次(SelfmadeEntry 支持 query.docNo 直达);
+   · 入库单号:审批通过后后端生成产成品入库单草稿并回填(合格数量>0 才有),点它跳到 FINISH_IN 定位该单。
+   两条都只在 self 变体渲染,没有号就整条不出现。 */
+const srcNo = computed(() => String(props.head?.['来源单号'] ?? '').trim())
+function gotoSrc() {
+  if (!srcNo.value) return
+  router.push({ path: '/rd/selfmadeEntry', query: { docNo: srcNo.value } })
+}
+const inboundNo = computed(() => String(props.head?.['入库单号'] ?? '').trim())
+function gotoInbound() {
+  if (!inboundNo.value) return
+  router.push({ path: '/panelx/list/FINISH_IN', query: { docNo: inboundNo.value } })
+}
+
+/* ── 不合格品处理单链接(2026-11-28 用户口径「检验结论处可以链接进入不合格处理单」)──
+   号由后端 ButtonService 在「检验结论=不合格」且审批通过那一刻生成处理单并回填
+   (qc_insp_rec.不合格品处理单号,隐藏链路列);这里只做跳转,与上面的来料检验单号链接同一套做法。
+   ⚠ 2026-12-04 自制记录(自制品)的「不合格品处理单」是另一张单:来料走 QC_TC_IN(不合格品处理单(来料)),
+     自制走 QC_BHZ(不合格品处理单(自制物料),后端 selfmadeInspNg 生成)—— 按变体分流,不混跳。 */
 const ngNo = computed(() => String(props.head?.['不合格品处理单号'] ?? '').trim())
 function gotoNg() {
   if (!ngNo.value) return
-  router.push({ path: '/panelx/list/QC_TC_IN', query: { docNo: ngNo.value } })
+  router.push({ path: isSelf.value ? '/panelx/list/QC_BHZ' : '/panelx/list/QC_TC_IN', query: { docNo: ngNo.value } })
 }
 
 function isDateField(key) {
@@ -763,6 +813,10 @@ function onStdLibChanged() {
  */
 const reqViewVisible = ref(false)
 const materialCode = computed(() => String(props.head?.['物料编码'] ?? '').trim())
+/** 物料名称(2026-12-04):self 变体的**名称兜底**查询键 —— 后端解析 bs_inv 恰好 1 行才写物料编码,
+ *  0/多行时编码为空、只有名称;此时把名称当物料编号再精确查一次来料检验要求(见 carryFromReq)。
+ *  来料变体不看它,行为一字不变。 */
+const materialName = computed(() => String(props.head?.['物料名称'] ?? '').trim())
 function openReqView() {
   if (!materialCode.value) {
     ElMessage.warning(tt('请先填写物料编码'))
@@ -808,7 +862,11 @@ async function onDialogCarry() {
 const carrying = ref(false)
 async function carryFromReq(opts = {}) {
   const code = materialCode.value
-  if (!code) {
+  // 自制记录可能**只有物料名称**:后端 SelfmadeInspService 解析 bs_inv 恰好命中 1 行才写物料编码,
+  // 0/多行时留空 ⇒ 名称也能当查询键(名称兜底见下面 fetch 之后那一段)。
+  const nameKey = isSelf.value ? materialName.value : ''
+  const queryKey = code || nameKey
+  if (!queryKey) {
     if (!opts.silent) ElMessage.warning(tt('请先填写物料编码'))
     return 0
   }
@@ -818,13 +876,20 @@ async function carryFromReq(opts = {}) {
     // 两个面板一起带:要求可能维护在 QC_INSP_REQ(7 张固定表)或 QC_INSP_REQ_SERIES(10 张系列表);
     // 动态字段(每张表各自的自定义列)与页签全集一并取,否则界面上看得到的自定义列带不进来。
     const [rows, ovA, ovB] = await Promise.all([
-      fetchReqRows(code),
+      fetchReqRows(queryKey),
       fetchExtOverview(QC_INSP_REQ_PANEL),
       fetchExtOverview(QC_INSP_REQ_SERIES_PANEL),
     ])
     const extFields = [...ovA.fields, ...ovB.fields]
     const tabs = [...qcInspReqTabs, ...tabsOfPanel(QC_INSP_REQ_SERIES_PANEL, ovB.tabs)]
-    const plan = carryPlan(rows, code, items.value, extFields, tabs)
+    let plan = carryPlan(rows, queryKey, items.value, extFields, tabs)
+    // 名称兜底(2026-12-04 SPEC §4.2):按物料编码查不到任何要求行时,把**物料名称当物料编号**
+    // 再精确匹配一次(仍不做模糊 LIKE:物料编号是唯一规格标识,LIKE 会把 YJ-AJ-001 串到 YJ-AJ-0011)。
+    if (!plan.entries.length && isSelf.value && code && nameKey && nameKey !== code) {
+      const rowsByName = await fetchReqRows(nameKey)
+      const planByName = carryPlan(rowsByName, nameKey, items.value, extFields, tabs)
+      if (planByName.entries.length) plan = planByName
+    }
     // 抬头两项(文件编码/检验依据):按物料编码带入,纸面不可修改 ——
     // 要求表没填的项**不动**(保留报告原值/默认 YJ-QR-96 / YJ-Q-30)
     let headChanged = 0
@@ -910,6 +975,78 @@ watch(
   },
   { immediate: true },
 )
+
+/* ══════════════════════════════════════════════════════════════════════════
+   以下三块**只在 self 变体(检验数据记录（自制）)下生效** —— 每块第一行都判 isSelf,
+   来料(incoming)分支没有任何一行会跑到这里 ⇒ 来料的渲染/带入/跳转行为一字不变。
+   契约:2026-12-04 SPEC §4.2(前端)。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/** ① 主批次 → 物料批次(记录粒度 = 主批次,SPEC §1.5):
+ *  记录一张单只按**主批次**记(如 261025),子批次不参与(后端只在备注里做汇总);
+ *  纸面上「物料批次」是 locked 只读格 ⇒ 它只能由这里跟着主批次走(清空主批次即清空物料批次)。 */
+watch(
+  () => String(props.head?.['主批次'] ?? ''),
+  (v) => {
+    if (!isSelf.value || !props.editable) return
+    const want = String(v ?? '').trim()
+    if (String(props.head?.['物料批次'] ?? '') === want) return
+    props.head['物料批次'] = want
+    emit('dirty')
+  },
+)
+
+/**
+ * ② 打开即带入(SPEC §4.2):self + 可编辑 + 有「物料编码或物料名称」+ 表体为空 + 状态为草稿/空
+ *   ⇒ `onMounted` 那一下**静默**调一次 `carryFromReq({ silent: true })`。
+ *   为什么挂在 watch 而不是 onMounted:打开单据时 head 是**异步**灌进来的(onMounted 那一刻还是空对象),
+ *   所以用 immediate watch 盯着「单据编号 / 编码 / 名称 / 表体行数 / 可编辑」这几件事,条件齐了才带一次。
+ *   幂等:只补缺失项(qcInspReqCarry.missingCarryRows),重复触发也不会重复加行;
+ *   因此按**单据编号**记「这一张已经带过了」,换一张单重新算。
+ */
+let selfCarriedNo = ''
+watch(
+  () => [
+    isSelf.value, props.editable, props.head?.['单据编号'], props.head?.['单据状态'],
+    materialCode.value, materialName.value, items.value.length,
+  ],
+  () => {
+    if (!isSelf.value || !props.editable) return
+    const no = String(props.head?.['单据编号'] ?? '').trim()
+    if (!no || selfCarriedNo === no) return
+    const st = docStatusText.value
+    if (st && st !== '草稿') return            // 只有草稿(或状态还没回来)才自动带
+    if (!materialCode.value && !materialName.value) return
+    if (items.value.length) return             // 表体已有行 ⇒ 不是"打开即带"的场景,交给按钮
+    selfCarriedNo = no
+    // 顺手补齐「物料批次 = 主批次」:后端建单已写,老单/异常单可能缺(只补空,不覆盖已有值)
+    const base = String(props.head?.['主批次'] ?? '').trim()
+    if (base && !String(props.head?.['物料批次'] ?? '').trim()) {
+      props.head['物料批次'] = base
+      emit('dirty')
+    }
+    void carryFromReq({ silent: true })
+  },
+  { immediate: true },
+)
+
+/**
+ * ③ 三数量校验(SPEC §1.9 / §4.2):self 下 送检/合格/不合格 任一变化即校验。
+ *   失败**只提示、不改值**(`ElMessage.warning`)—— 悄悄把用户填的数改掉,现场会以为"我填的就是存下去的";
+ *   真正的闸门是服务端 ButtonService.save()(同一套规则,硬校验)。
+ */
+watch(
+  () => [props.head?.['送检数量'], props.head?.['合格数量'], props.head?.['不合格数量']],
+  () => {
+    if (!isSelf.value || !props.editable) return
+    const r = validateSelfInspQty({
+      send: props.head?.['送检数量'],
+      pass: props.head?.['合格数量'],
+      fail: props.head?.['不合格数量'],
+    })
+    if (!r.ok && r.message) ElMessage.warning(tt(r.message))
+  },
+)
 </script>
 
 <style scoped>
@@ -980,6 +1117,32 @@ watch(
   user-select: none;
 }
 .qr-doclink:hover {
+  text-decoration: underline;
+}
+/* 自制变体(self)的标题右侧链接组(2026-12-04):「制程记录 / 入库单号」两条竖排,
+   同样绝对定位贴右端、不参与标题居中;窄窗整条省略号;打印不出现(.no-print 由全局样式隐藏)。 */
+.qr-doclinks {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 42%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+.qr-doclink-in {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: #1f5fa8;
+  cursor: pointer;
+  user-select: none;
+}
+.qr-doclink-in:hover {
   text-decoration: underline;
 }
 /* 检验结论下拉(2026-10-19 task 2):格内铺满、高度与其它整宽格一致 */

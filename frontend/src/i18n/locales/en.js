@@ -7065,6 +7065,21 @@ export default {
     '当前时间范围内没有测试申请单': 'No test applications in this date range',
     '统计口径：测试申请单的「单据日期」；内部委托与销售端两个页签合并统计；默认不含已作废/已中止的单；本面板暂无金额字段，收费合计按 0.00 显示': 'Basis: the test application "Doc date"; the internal-commission and sales tabs are merged; void or stopped documents are excluded by default; this panel has no amount field yet, so Total fee shows 0.00',
 
+    // ---- 2026-12-04 检验数据记录（自制）QC_SELF_INSP_REC（自制物料检验链路）----
+    // 菜单/纸面文案（menus.js 的标题、QcInspRecSheet 的 self 变体标题右侧链接）：
+    '检验数据记录（自制）': 'Inspection Data Record (In-house)',
+    '制程记录': 'Process record',
+    '跳转到该制程记录': 'Go to this process record',
+    // 入库单号：'入库单号' 键已在别处登记（Receipt No.），此处不重复；
+    // 只有这条 title 是新的（点它跳到产成品入库单）。
+    '跳转到该产成品入库单': 'Go to this finished-goods receipt',
+    // 数量校验文案（@core/qc/qcSelfInspQty 的 SELF_INSP_QTY_MSG，纸面 ElMessage.warning 显示）
+    '数量不能为负数': 'Quantity cannot be negative',
+    '合格数量不能大于送检数量': 'Passed qty cannot exceed the inspected qty',
+    '合格+不合格不能大于送检数量': 'Passed + rejected qty cannot exceed the inspected qty',
+    // 抬头标签（自制纸面第 1 行右格，主批次/子批次口径见 SPEC §1.5）
+    '主批次': 'Main batch',
+
   },
 
 }

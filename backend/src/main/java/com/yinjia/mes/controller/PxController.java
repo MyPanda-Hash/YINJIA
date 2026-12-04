@@ -76,6 +76,17 @@ public class PxController {
      */
     private final com.yinjia.mes.service.ProcBomArchiveSyncService procBomSync;
 
+    /**
+     * 自制料制程记录 → 检验数据记录（自制）的出单(2026-12-04)。
+     *
+     * <p>为什么注入在**控制器**而不是 ButtonService:保存链路 {@code ButtonService.callButton}
+     * 是 {@code @Transactional},在它内部调出单会跟着录入一起回滚、失败还会把录入搞挂;
+     * 而用户口径是「生成失败不影响录入,下次保存幂等补上」⇒ 必须等事务**提交之后**再调,
+     * 控制器这一层正好是提交点(见 {@link #callButton})。
+     * 该类只依赖 JdbcTemplate + FormNoService,不反向依赖 ButtonService,没有循环依赖。
+     */
+    private final com.yinjia.mes.service.SelfmadeInspService selfmadeInsp;
+
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(PxController.class);
 
     public PxController(PanelRuntimeService service, PanelConfigService configService,
@@ -96,7 +107,8 @@ public class PxController {
                         com.yinjia.mes.service.PanelFieldViewService fieldView,
                         com.yinjia.mes.service.PurInSplitService purInSplit,
                         com.yinjia.mes.service.ProcBomArchiveSyncService procBomSync,
-                        com.yinjia.mes.service.TestApplySummaryService testApplySummaryService) {
+                        com.yinjia.mes.service.TestApplySummaryService testApplySummaryService,
+                        com.yinjia.mes.service.SelfmadeInspService selfmadeInsp) {
         this.service = service;
         this.configService = configService;
         this.reportColumnSettingsService = reportColumnSettingsService;
@@ -119,6 +131,7 @@ public class PxController {
         this.purInSplit = purInSplit;
         this.procBomSync = procBomSync;
         this.testApplySummaryService = testApplySummaryService;
+        this.selfmadeInsp = selfmadeInsp;
     }
 
     // 2026-11-18:原「工单扫码领料」的四个端点(/woPick/lines|bom|scanLog|attachDoc|scanLogs)已随页面下架，
@@ -1526,10 +1539,43 @@ public class PxController {
         }
         Map<String, Object> formData = formData0;
         Map<String, Object> buttonParam = (Map<String, Object>) body.getOrDefault("buttonParam", Map.of());
-        ApiResult<Map<String, Object>> result = ApiResult.ok(service.callButton(panelCode, buttonName, formData, buttonParam));
+        Map<String, Object> data = service.callButton(panelCode, buttonName, formData, buttonParam);
+        ApiResult<Map<String, Object>> result = ApiResult.ok(data);
+        // 自制料录入保存 → 自动生成检验数据记录（自制）(2026-12-04)。
+        // ⚠ 必须在 service.callButton 返回**之后**：callButton 是 @Transactional，到这里事务已提交，
+        //   出错也不会把录入一起回滚（用户口径「生成失败不允许影响自制料录入」）；
+        //   方法内部 try/catch，异常只 log.warn，绝不抛给前端。
+        ensureSelfmadeInspRecord(panelCode, buttonName, data);
         // 使用记录:业务按钮动作(成功后才记;表单类动作附单据号)
         recordUsage(panelCode, buttonName, docNoOf(panelCode, formData), request);
         return result;
+    }
+
+    /** 触发「保存」类按钮(空表单「新增」只是开空白草稿，也顺带补一次 —— 幂等，不出单就跳过) */
+    private static final java.util.Set<String> SELFMADE_SAVE_BUTTONS =
+            java.util.Set.of("保存", "保存新增", "保存为草稿", "新增流程", "新增");
+
+    /**
+     * 自制料制程记录(RD_SELFMADE)保存后 → 检验数据记录（自制）(2026-12-04)。
+     *
+     * <p>口径(契约 {@code _scratch/selfmade-insp-20261204/SPEC.md} §3.1):
+     * 保存即自动产生**一张**(主批次一张，不按子批次拆)；失败只 {@code log.warn}，
+     * <b>绝不影响录入保存</b>；下次保存同一张单按「来源单号」幂等补上。
+     *
+     * <p>这里刻意吞掉**所有** RuntimeException(含 SQL 异常):出单是"顺手多一张纸"，
+     * 不能因为它把用户刚填的制程记录退回。日志带单号与异常，便于后台补。
+     */
+    private void ensureSelfmadeInspRecord(String panelCode, String buttonName, Map<String, Object> data) {
+        if (!"RD_SELFMADE".equals(panelCode)) return;
+        if (buttonName == null || !SELFMADE_SAVE_BUTTONS.contains(buttonName)) return;
+        try {
+            Object no = data == null ? null : data.get("编号");
+            if (no == null || String.valueOf(no).isBlank()) return;
+            Map<String, Object> out = selfmadeInsp.ensureRecord(String.valueOf(no), currentUser());
+            log.info("[RD_SELFMADE] 制程记录 {} → 检验数据记录（自制）:{}", no, out);
+        } catch (RuntimeException e) {
+            log.warn("[RD_SELFMADE] 自动生成检验数据记录（自制）失败，不影响录入保存：{}", e.getMessage(), e);
+        }
     }
 
     @PostMapping("/deleteForms")

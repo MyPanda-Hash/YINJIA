@@ -466,12 +466,55 @@ public class ButtonService {
             Object plan = body.get("检验方案");
             if (plan == null || String.valueOf(plan).isBlank()) body.put("检验方案", "出货控制计划执行");
         }
+        // 检验数据记录（自制）(2026-12-04,契约见 _scratch/selfmade-insp-20261204/SPEC.md §3.4):
+        //   ① 数量口径前端已拦一次,这里**硬校验**一次 —— 接口直连/旧页面也拦得住;
+        //   ② 「入库单号 / 不合格品处理单号 / 来源单号」三个键只由**后端链路**写
+        //      (出单服务 SelfmadeInspService 建记录、审批钩子回填下游单号),保存入参一律剥离 ——
+        //      否则前端旧缓存/直连接口就能改掉链路锚点,改完再也找不到下游单(与 RD_PROD_INFO 两级签核同理)。
+        if ("QC_SELF_INSP_REC".equals(def.code())) {
+            body.remove("入库单号");
+            body.remove("不合格品处理单号");
+            body.remove("来源单号");
+            ensureSelfmadeInspQtyOk(body);
+        }
         if (def.isDoc()) {
             return saveDoc(def, body, items, no, user, markSaved);
         }
         // 档案面板:按客户端声明分流(改动行提交 / 整档提交 / 都不声明=保守只 upsert),
         // 详见 saveArchive 方法头的误删护栏(2026-10-03 商品面板带筛选保存误删 3873 行)
         return saveArchive(def, items, user, buttonParam, body);
+    }
+
+    /**
+     * 「检验数据记录（自制）」数量校验(2026-12-04;空值跳过 —— 草稿允许先存半张)。
+     *
+     * <p>规则(与前端 {@code core/qc/qcSelfInspQty.js} 同口径,前后端各校验一次):
+     * {@code 合格数量 ≥ 0}、{@code 不合格数量 ≥ 0}、{@code 送检数量} 非空时
+     * {@code 合格 ≤ 送检} 且 {@code 合格 + 不合格 ≤ 送检}。
+     * 不满足抛 {@link IllegalStateException}(中文可读,前端直接弹这条)。
+     *
+     * <p>为什么必须在后端再拦一次:审批通过时「合格数量」直接决定产成品入库单的实收数量,
+     * 前端算错/绕过界面填大数会让那张入库单凭空多出库存。
+     */
+    private static void ensureSelfmadeInspQtyOk(Map<String, Object> body) {
+        BigDecimal pass = decimalOf(body.get("合格数量"));
+        BigDecimal fail = decimalOf(body.get("不合格数量"));
+        BigDecimal send = decimalOf(body.get("送检数量"));
+        if (pass != null && pass.signum() < 0) {
+            throw new IllegalStateException("合格数量不能小于 0（当前：" + trimZero(pass.doubleValue()) + "）");
+        }
+        if (fail != null && fail.signum() < 0) {
+            throw new IllegalStateException("不合格数量不能小于 0（当前：" + trimZero(fail.doubleValue()) + "）");
+        }
+        if (send == null) return;
+        if (pass != null && pass.compareTo(send) > 0) {
+            throw new IllegalStateException("合格数量不能大于送检数量（合格 " + trimZero(pass.doubleValue())
+                    + " > 送检 " + trimZero(send.doubleValue()) + "）");
+        }
+        if (pass != null && fail != null && pass.add(fail).compareTo(send) > 0) {
+            throw new IllegalStateException("合格+不合格不能大于送检数量（合格 " + trimZero(pass.doubleValue())
+                    + " + 不合格 " + trimZero(fail.doubleValue()) + " > 送检 " + trimZero(send.doubleValue()) + "）");
+        }
     }
 
     /** 宽松布尔:true/"true"/"Y"/1 都算真(前端 boolean 与字符串两种来源都要认) */
@@ -3641,6 +3684,11 @@ public class ButtonService {
         inspRouteDefects(def.code(), no, currentUserName());
         // 检验数据记录审核通过 → 检验结论=不合格时自动生成不合格品处理单(来料)
         inspRecNgGenerate(def.code(), no, currentUserName());
+        // 检验数据记录（自制）审核通过(2026-12-04):合格数量>0 → 产成品入库单草稿;
+        // 检验结论=不合格 → 不合格品处理单(自制物料)草稿。两条**互不影响**(让步接收时两张都出),
+        // 各自靠回填单号 / form_flow_link ACTIVE 幂等,重审不会生第二张。
+        selfmadeInspInbound(def.code(), no, currentUserName());
+        selfmadeInspNg(def.code(), no, currentUserName());
         // 项目实施计划归档 → 自动同步项目进度查询(研发管理)
         if ("RD_PLAN".equals(def.code())) syncAllPlansToProgress();
         // 文件类面板:经审核收尾(修改闭环/弃审留痕) → 计算修改记录并再归档
@@ -3745,6 +3793,10 @@ public class ButtonService {
         // 检验数据记录弃审联动(2026-11-28):由它生成的不合格品处理单草稿一并作废+释放并清回处理单号;
         // 处理单已审批(已回填特采)则拒绝 —— 防「记录退回去了、处理单还挂着」
         inspRecUnauditCascade(def.code(), no, currentUserName());
+        // 检验数据记录（自制）弃审联动(2026-12-04):由它生成的产成品入库单 / 不合格品处理单(自制物料)
+        // **草稿/修改中**一并作废并清回填;下游已审核/审批中则抛可读异常挡住弃审 ——
+        // 防「记录退回去了、入库单还挂着」(与上面来料那条同一口径)
+        selfmadeInspUnauditCascade(def.code(), no, currentUserName());
         // 出货检验(功能/表观)弃审联动(2026-11-30):同上,只放草稿;处理单已审批则先弃审处理单
         shipInspNgUnauditCascade(def.code(), no, currentUserName());
         // 送料暂收单弃审联动:由它生成且已审核的来料检验单一并弃审(递归走检验单自身联动,
@@ -4753,6 +4805,10 @@ public class ButtonService {
         // 检验数据记录审批通过 → 检验结论=不合格时自动生成不合格品处理单(来料)
         // (2026-11-28 用户口径:「检验结论选择不合格,审批通过后自动生成和进入不合格处理单」)
         inspRecNgGenerate(def.code(), no, operator);
+        // 检验数据记录（自制）审批通过(2026-12-04):与「审核」同效 —— 合格数量>0 → 产成品入库单草稿;
+        // 检验结论=不合格 → 不合格品处理单(自制物料)草稿(见 selfmadeInspInbound / selfmadeInspNg)
+        selfmadeInspInbound(def.code(), no, operator);
+        selfmadeInspNg(def.code(), no, operator);
         // 批次号自洽(与「审核」钩子同口径):生单时已写号,此处兜"手工新建/口径上线前的老单"
         batchService.syncBatchNo(def, no, operator);
         // 库存记账(2026-09-22 补):「审批通过」与「审核」同效为已审核,但此前只在审核路径过账 ——
@@ -8054,6 +8110,268 @@ public class ButtonService {
             return kingdeePush.pushDocument(def.code(), docNo, operator);
         } catch (Exception e) {
             throw new RuntimeException("转ERP失败: " + e.getMessage(), e);
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // 检验数据记录（自制）QC_SELF_INSP_REC：审批 → 产成品入库单 / 不合格品处理单(自制物料)
+    //   (2026-12-04 用户口径;唯一契约 _scratch/selfmade-insp-20261204/SPEC.md §3.2/§3.3/§3.4)
+    //
+    // 链路:
+    //   自制料制程记录(RD_SELFMADE)
+    //     --保存--> 检验数据记录（自制）(QC_SELF_INSP_REC)
+    //               (PxController 在 callButton **事务提交之后**调 SelfmadeInspService.ensureRecord,
+    //                失败只 log.warn,绝不影响录入保存 —— 下次保存同一张单幂等补上)
+    //     --审核/审批通过--> 合格数量>0        ⇒ 产成品入库单(FINISH_IN)草稿,实收数量=合格数量
+    //                       检验结论=不合格    ⇒ 不合格品处理单(自制物料)(QC_BHZ)草稿
+    // 两条互不影响(让步接收时两张都出)。幂等:回填单号存活 或 form_flow_link ACTIVE 即跳过,
+    // 重审/二级审批都不会生第二张;下游被作废(链路 RELEASED)后可重新生成。
+    //
+    // ⚠ 生成的草稿一律 markSaved=false(与来料链同一口径):草稿由仓库/品质补充完善后再自己审核,
+    //   本服务不替任何人审核,也不动库存。
+    // ══════════════════════════════════════════════════════════════════════
+
+    /**
+     * 检验数据记录（自制）审核/审批通过 → 合格数量>0 时自动生成**一张产成品入库单(FINISH_IN)草稿**。
+     *
+     * <p>字段口径(用户口径 §1.7):
+     * 头 = 单据日期今天 / 业务类型=其他入库 / 入库类别=自制加工入库 / 经手人=当前操作人姓名 /
+     *     备注带来源(记录单号 + 自制物料 + 主批次 + 合格数量);**不写外部单据号**;
+     * 行 = 产品编码/产品名称/规格型号(按物料编码查 bs_inv) / 批号=物料批次(主批次) /
+     *     实收数量=合格数量 / 计量单位(记录优先,空则 bs_inv);**仓库留空**(由仓库审核时自己选)。
+     *
+     * <p>幂等:① 记录「入库单号」存活(且目标单不是已作废)⇒ 跳过;② 已有 ACTIVE 链
+     * QC_SELF_INSP_REC→FINISH_IN ⇒ 跳过(回填列被清过也兜得住)。
+     */
+    private void selfmadeInspInbound(String panelCode, String no, String user) {
+        if (!"QC_SELF_INSP_REC".equals(panelCode)) return;
+        List<Map<String, Object>> recs = jdbc.queryForList(
+                "SELECT id, ISNULL(物料名称, N'') AS 物料名称, ISNULL(物料编码, N'') AS 物料编码,"
+                        + " ISNULL(主批次, N'') AS 主批次, ISNULL(物料批次, N'') AS 物料批次,"
+                        + " ISNULL(计量单位, N'') AS 计量单位, 合格数量, ISNULL(入库单号, N'') AS 入库单号"
+                        + " FROM qc_self_insp_rec WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+        if (recs.isEmpty()) return;
+        Map<String, Object> rec = recs.get(0);
+        BigDecimal pass = decimalOf(rec.get("合格数量"));
+        if (pass == null || pass.signum() <= 0) return;             // 合格数量>0 才入库(空/0 一律不生单)
+        // 幂等①:记录上已有活着的入库单号
+        String existed = nz(rec.get("入库单号"));
+        if (!existed.isEmpty() && !"已作废".equals(String.valueOf(docStatusOf("FINISH_IN", existed).get("status")))) return;
+        // 幂等②:链路已 ACTIVE(回填列被清过也能兜住)
+        Integer linked = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code='QC_SELF_INSP_REC' AND source_form_no=?"
+                        + " AND target_panel_code='FINISH_IN' AND link_status='ACTIVE'", Integer.class, no);
+        if (linked != null && linked > 0) return;
+        String matCode = nz(rec.get("物料编码"));
+        // 物料编码为空 ⇒ 生不出入库行(产品编码是入库单的主键级字段),按可读异常挡住审批,
+        // 让人回去把物料编码补上 —— 静默跳过会变成"审批过了但没有入库单",更难查。
+        if (matCode.isEmpty()) {
+            throw new IllegalStateException("检验数据记录（自制）" + no
+                    + " 的物料编码为空，无法生成产成品入库单，请先补物料编码再审批");
+        }
+        String matName = nz(rec.get("物料名称"));
+        String mainBatch = nz(rec.get("主批次"));
+        if (mainBatch.isEmpty()) mainBatch = nz(rec.get("物料批次"));   // 物料批次 建单时=主批次,兜底
+        String unit = nz(rec.get("计量单位"));
+        String spec = "";
+        try {
+            List<Map<String, Object>> invs = jdbc.queryForList(
+                    "SELECT ISNULL(规格型号, N'') AS 规格型号, ISNULL(计量单位, N'') AS 计量单位"
+                            + " FROM bs_inv WHERE 存货编码 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", matCode);
+            if (!invs.isEmpty()) {
+                spec = nz(invs.get(0).get("规格型号"));
+                if (unit.isEmpty()) unit = nz(invs.get(0).get("计量单位"));
+            }
+        } catch (RuntimeException e) {
+            log.warn("[QC_SELF_INSP_REC] {} 读商品档案失败(规格型号/计量单位留空,不影响生单):{}", no, e.getMessage());
+        }
+        PanelRegistry.PanelDef fiDef = registry.panel("FINISH_IN");
+        if (fiDef == null) throw new IllegalStateException("面板 FINISH_IN 未登记，无法生成产成品入库单");
+        Map<String, Object> head = new LinkedHashMap<>();
+        head.put("单据日期", LocalDate.now().toString());
+        head.put("业务类型", "其他入库");
+        head.put("入库类别", "自制加工入库");
+        String handler = realNameOf(user);
+        if (!handler.isBlank()) head.put("经手人", handler);
+        head.put("备注", "由检验数据记录（自制）" + no + " 自动生成；自制物料 " + matName
+                + "；主批次 " + mainBatch + "；合格 " + trimZero(pass.doubleValue()));
+        // ⚠ 不写「外部单据号」:那是金蝶同步/转ERP 的锚点,自动草稿不该占它(用户口径 §1.7)
+        Map<String, Object> line = new LinkedHashMap<>();
+        line.put("产品编码", matCode);
+        line.put("产品名称", matName);
+        if (!spec.isEmpty()) line.put("规格型号", spec);
+        // 批号列的**标签**按物理列反查(产成品入库单的标签是「批次号」,不是「批号」——
+        // 与 batchLabelOf 同一口径,两账套/多血统都成立)
+        String batchLabel = batchLabelOf(fiDef);
+        if (batchLabel == null) {
+            log.warn("[QC_SELF_INSP_REC] FINISH_IN 找不到映射到「批号」列的标签(批号/批次号)，主批次 {} 未写入", mainBatch);
+        } else if (!mainBatch.isEmpty()) {
+            line.put(batchLabel, mainBatch);
+        }
+        line.put("实收数量", pass);
+        if (!unit.isEmpty()) line.put("计量单位", unit);
+        // 仓库刻意留空(用户口径:草稿由仓库补充完善后再审核)
+        head.put("detail", Map.of(fiDef.tabKey(), List.of(line)));
+        Map<String, Object> saved = save(fiDef, head, false);
+        String fiNo = String.valueOf(saved.get("编号"));
+        // 回填 + 链路(行键 = 记录单号#记录行 id;目标行键 = 入库单号#入库行 id)
+        List<Integer> lineIds = jdbc.queryForList(
+                "SELECT id FROM bl_finish_in WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id",
+                Integer.class, fiNo);
+        String targetLineKey = lineIds.isEmpty() ? null : fiNo + "#" + lineIds.get(0);
+        jdbc.update("UPDATE qc_self_insp_rec SET 入库单号 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
+                + " WHERE 单据编号 = ?", fiNo, user, no);
+        jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
+                        + " target_panel_code, target_form_no, target_line_key, inventory_code,"
+                        + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
+                        + " VALUES ('QC_SELF_INSP_REC', ?, ?, 'FINISH_IN', ?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?)",
+                no, no + "#" + rec.get("id"), fiNo, targetLineKey, matCode, pass, pass,
+                mainBatch.isEmpty() ? null : mainBatch, user);
+        log.info("[QC_SELF_INSP_REC] {} → 产成品入库单 {} 草稿(实收 {}, 批号 {}, 物料 {} / {})",
+                no, fiNo, trimZero(pass.doubleValue()), mainBatch, matCode, matName);
+        // 消息:自动生成的草稿入库单 → 仓库审核一条「请补充完善后再审核」(草稿不进门户待办)
+        notifyAutoDraft("FINISH_IN", fiNo, no, user);
+    }
+
+    /**
+     * 检验数据记录（自制）审核/审批通过 → 「检验结论=不合格」时自动生成**一张不合格品处理单
+     * (自制物料)(QC_BHZ)草稿**。
+     *
+     * <p>字段口径(用户口径 §1.8):单据日期今天 / 物料名称·物料编码·物料批次(=主批次) /
+     * 生产数量=送检数量(空则 合格+不合格) / 问题来源=制程 / 问题描述=处理意见(空则 检验结论) /
+     * 备注=由检验数据记录（自制）<单号> 自动生成 / 检验数据记录单号=<ZZJY 单号>。
+     *
+     * <p>幂等:① 记录「不合格品处理单号」存活(且不是已作废)⇒ 跳过;② ACTIVE 链
+     * QC_SELF_INSP_REC→QC_BHZ ⇒ 跳过。与入库互不影响(让步接收时两张都出)。
+     */
+    private void selfmadeInspNg(String panelCode, String no, String user) {
+        if (!"QC_SELF_INSP_REC".equals(panelCode)) return;
+        List<Map<String, Object>> recs = jdbc.queryForList(
+                "SELECT id, ISNULL(检验结论, N'') AS 检验结论, ISNULL(物料名称, N'') AS 物料名称,"
+                        + " ISNULL(物料编码, N'') AS 物料编码, ISNULL(主批次, N'') AS 主批次,"
+                        + " ISNULL(物料批次, N'') AS 物料批次, ISNULL(处理意见, N'') AS 处理意见,"
+                        + " 送检数量, 合格数量, 不合格数量, ISNULL(不合格品处理单号, N'') AS 不合格品处理单号"
+                        + " FROM qc_self_insp_rec WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+        if (recs.isEmpty()) return;
+        Map<String, Object> rec = recs.get(0);
+        if (!"不合格".equals(nz(rec.get("检验结论")))) return;       // 只对「不合格」进处理单
+        // 幂等①:记录上已有活着的处理单号
+        String existed = nz(rec.get("不合格品处理单号"));
+        if (!existed.isEmpty() && !"已作废".equals(String.valueOf(docStatusOf("QC_BHZ", existed).get("status")))) return;
+        // 幂等②:链路已 ACTIVE
+        Integer linked = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code='QC_SELF_INSP_REC' AND source_form_no=?"
+                        + " AND target_panel_code='QC_BHZ' AND link_status='ACTIVE'", Integer.class, no);
+        if (linked != null && linked > 0) return;
+        PanelRegistry.PanelDef bhzDef = registry.panel("QC_BHZ");
+        if (bhzDef == null) throw new IllegalStateException("面板 QC_BHZ 未登记，无法生成不合格品处理单");
+        String matName = nz(rec.get("物料名称"));
+        String matCode = nz(rec.get("物料编码"));
+        String mainBatch = nz(rec.get("主批次"));
+        if (mainBatch.isEmpty()) mainBatch = nz(rec.get("物料批次"));
+        BigDecimal send = decimalOf(rec.get("送检数量"));
+        // 生产数量 = 送检数量;为空则 合格+不合格(两格都空 ⇒ 0)
+        BigDecimal prodQty = send;
+        if (prodQty == null) {
+            BigDecimal p = decimalOf(rec.get("合格数量"));
+            BigDecimal f = decimalOf(rec.get("不合格数量"));
+            prodQty = (p == null ? BigDecimal.ZERO : p).add(f == null ? BigDecimal.ZERO : f);
+        }
+        String disposal = nz(rec.get("处理意见"));
+        Map<String, Object> head = new LinkedHashMap<>();
+        head.put("单据日期", LocalDate.now().toString());
+        head.put("物料名称", matName);
+        head.put("物料编码", matCode);
+        if (!mainBatch.isEmpty()) head.put("物料批次", mainBatch);
+        head.put("生产数量", prodQty);
+        head.put("问题来源", "制程");                                  // 自制料 = 制程问题(字典只有 制程/成品)
+        head.put("问题描述", disposal.isEmpty() ? nz(rec.get("检验结论")) : disposal);
+        head.put("备注", "由检验数据记录（自制）" + no + " 自动生成");
+        // 检验数据记录单号 = 回填/追溯锚点(QUALITY 纸面「品质部意见」旁的可点链接)。
+        // 列由 migrate-selfmade-insp-rec-20261204.sql 加;迁移没跑时只 warn 不回填,不阻断生单。
+        boolean hasRecCol = bhzDef.byLabel("检验数据记录单号") != null
+                && COL_LENGTH("qc_bhz", "检验数据记录单号") > 0;
+        if (hasRecCol) {
+            head.put("检验数据记录单号", no);
+        } else {
+            // AGENTS §5①:包了 try/catch / 条件跳过的写库动作,失败必须带 面板 / 单号 / 列 / 原因
+            log.warn("[QC_SELF_INSP_REC] 面板 QC_BHZ 缺字段「检验数据记录单号」或 qc_bhz.检验数据记录单号 列不存在"
+                    + "(迁移未跑),记录 {} 生成的处理单未回填该列", no);
+        }
+        Map<String, Object> saved = save(bhzDef, head, false);
+        String ngNo = String.valueOf(saved.get("编号"));
+        jdbc.update("UPDATE qc_self_insp_rec SET 不合格品处理单号 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
+                + " WHERE 单据编号 = ?", ngNo, user, no);
+        BigDecimal fail = decimalOf(rec.get("不合格数量"));
+        jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
+                        + " target_panel_code, target_form_no, target_line_key, inventory_code,"
+                        + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
+                        + " VALUES ('QC_SELF_INSP_REC', ?, ?, 'QC_BHZ', ?, NULL, ?, ?, ?, ?, NULL, 'ACTIVE', ?)",
+                no, no + "#" + rec.get("id"), ngNo, matCode, prodQty, fail,
+                mainBatch.isEmpty() ? null : mainBatch, user);
+        log.info("[QC_SELF_INSP_REC] {} → 不合格品处理单(自制物料) {} 草稿(生产数量 {}, 不合格 {})",
+                no, ngNo, trimZero(prodQty.doubleValue()),
+                fail == null ? "0" : trimZero(fail.doubleValue()));
+        notifyAutoDraft("QC_BHZ", ngNo, no, user);
+    }
+
+    /**
+     * 检验数据记录（自制）弃审联动(2026-12-04):由它自动生成的产成品入库单 / 不合格品处理单(自制物料)
+     * 在**草稿/修改中**时一并作废(释放占用、清回填),否则拒绝弃审并提示先弃审下游单。
+     *
+     * <p>与 {@link #inspRecUnauditCascade}(来料那条)同一口径:防止「记录退回去了、入库单还挂着」——
+     * 那张草稿一旦被仓库审核就记了库存,再回头弃审记录就对不上了。
+     */
+    private void selfmadeInspUnauditCascade(String panelCode, String no, String user) {
+        if (!"QC_SELF_INSP_REC".equals(panelCode)) return;
+        voidSelfmadeDownstream(no, "FINISH_IN", "入库单号", "产成品入库单", user);
+        voidSelfmadeDownstream(no, "QC_BHZ", "不合格品处理单号", "不合格品处理单(自制物料)", user);
+    }
+
+    /**
+     * 弃审联动的单边实现:目标单在草稿/修改中 ⇒ 作废 + 清回填;已审核/审批中 ⇒ 抛错挡弃审;
+     * 目标单已不存在/已作废 ⇒ 只清回填。
+     *
+     * @param targetPanel 下游面板编码(FINISH_IN / QC_BHZ)
+     * @param backfillCol 记录上的回填列(物理列名,写死在此处两个调用点)
+     */
+    private void voidSelfmadeDownstream(String no, String targetPanel, String backfillCol,
+                                        String label, String user) {
+        PanelRegistry.PanelDef targetDef = registry.panel(targetPanel);
+        if (targetDef == null) return;
+        java.util.Set<String> targets = new java.util.LinkedHashSet<>(jdbc.queryForList(
+                "SELECT DISTINCT target_form_no FROM form_flow_link WHERE source_panel_code='QC_SELF_INSP_REC'"
+                        + " AND source_form_no=? AND target_panel_code=? AND link_status='ACTIVE'",
+                String.class, no, targetPanel));
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT ISNULL(" + backfillCol + ", N'') AS v FROM qc_self_insp_rec WHERE 单据编号 = ?", no);
+        if (!rows.isEmpty()) {
+            String v = nz(rows.get(0).get("v"));
+            if (!v.isEmpty()) targets.add(v);
+        }
+        boolean touched = false;
+        for (String targetNo : targets) {
+            if (targetNo == null || targetNo.isBlank()) continue;
+            String headTable = targetDef.headTable();
+            Integer alive = (headTable == null || headTable.isBlank()) ? 0 : jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM " + headTable + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    Integer.class, targetNo);
+            String st = String.valueOf(docStatusOf(targetPanel, targetNo).get("status"));
+            if (alive == null || alive == 0 || "已作废".equals(st)) {
+                touched = true;                                   // 已经不在了:清回填即可
+                continue;
+            }
+            if ("草稿".equals(st) || "修改中".equals(st)) {
+                voidDoc(targetDef, targetNo, user);
+                touched = true;
+            } else {
+                throw new IllegalStateException("检验数据记录（自制）生成的" + label + " " + targetNo
+                        + " 已" + st + "，请先弃审该单据再弃审本记录");
+            }
+        }
+        if (touched) {
+            jdbc.update("UPDATE qc_self_insp_rec SET " + backfillCol + " = NULL, asp_user2 = ?, asp_time2 = GETDATE()"
+                    + " WHERE 单据编号 = ?", user, no);
         }
     }
 

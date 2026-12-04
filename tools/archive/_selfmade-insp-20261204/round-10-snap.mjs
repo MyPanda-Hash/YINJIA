@@ -1,0 +1,5 @@
+const task = await taskSpace('selfmade-insp-20261204')
+const page = task.page('p1')
+const snap = String(await page.snapshot()).split('\n')
+const idx = snap.findIndex((l) => l.includes('text "保存"'))
+console.log(snap.slice(Math.max(0, idx - 30), idx + 30).join('\n'))

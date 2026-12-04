@@ -208,10 +208,17 @@
           @dirty="markInlineDirty"
         />
         <!-- 来料品质·检验数据记录(QC_INSP_REC):纸张式检验报告,与原表「检验数据记录模版」一比一 -->
+        <!-- 2026-12-04 自制物料检验链路:「检验数据记录（自制）」QC_SELF_INSP_REC **复用同一份纸面**
+             (SPEC §4.2),差异只走 `:variant`(self / incoming):
+               · 抬头行集:来料 4 行×2 对 / 自制 5 行×2 对(qcInspRecColumns 的两个常量);
+               · 标题右侧链接:来料「来料检验单」/ 自制「制程记录 + 入库单号」;
+               · 主批次 → 物料批次联动、打开即静默带入检验要求、三数量校验。
+             来料分支的渲染与行为**一字不改**(qcInspRecColumns/ qcInspRecMaterial 等现有测试会查)。 -->
         <QcInspRecSheet
-          v-else-if="panelCode === 'QC_INSP_REC'"
+          v-else-if="panelCode === 'QC_INSP_REC' || panelCode === 'QC_SELF_INSP_REC'"
           ref="approvalSheetRef"
           :head="cur" :fields="sheetAllFields" :editable="draftEditable && !annOn"
+          :variant="panelCode === 'QC_SELF_INSP_REC' ? 'self' : 'incoming'"
           @dirty="markInlineDirty"
           @refresh-config="onFieldEditRefresh"
         />
@@ -3098,6 +3105,10 @@ const procInspSheetTitle = computed(() => (String(panelCode.value) === 'QC_ASM_I
 const procInspResultTextField = computed(() => (String(panelCode.value) === 'QC_ASM_INSP' ? '检验结果' : '实测数值'))
 const RECORD_SHEET_PANELS = Object.keys(recordSheetConfigs)
 const isApprovalDoc = computed(() => ['RD_APPROVAL', 'RD_PLAN', 'RD_PROGRESS', 'RD_PROD_DOCLIST', 'RD_FILTER_EFF', 'QC_CATALOG', 'QC_INSP_REC',
+  // 检验数据记录（自制）QC_SELF_INSP_REC（2026-12-04 自制物料检验链路）：
+  //   与来料记录**共用同一份纸面**（QcInspRecSheet，:variant="self"），必须同属文书式面板，
+  //   否则会掉进「表头字段平铺 + 明细表格」的数据页分支 —— 纸面根本不会渲染（见模板 175 行那段）。
+  'QC_SELF_INSP_REC',
   // 制程检验单(2026-10-12):用户口径「参考检验数据记录的做法」—— 作为文书式面板,
   // 整页纸张居中 + 功能按钮右侧竖排,由 QcProcInspSheet 以报表形态接管
   'QC_PROC_INSP', 'QC_FIRST_INSP',
@@ -5559,6 +5570,11 @@ const isStandardFlowSheet = computed(() => Object.prototype.hasOwnProperty.call(
  */
 const hasApprovalBtns = computed(() => isStandardFlowSheet.value
   || String(panelCode.value) === 'QC_INSP_REC'
+  // 检验数据记录（自制）QC_SELF_INSP_REC（2026-12-04）：审批通过是整条链路的**触发点** ——
+  //   后端 ButtonService 在审批通过时生成 产成品入库单（合格数量>0）/ 不合格品处理单(自制物料)
+  //   （检验结论=不合格），弃审时作废两边草稿。所以侧栏必须放出「提交审批 / 审批通过 / 审批驳回 / 弃审」，
+  //   与来料记录同形（后端同批登记；这里只管显示，能不能点由 isDisabled + 后端裁决）。
+  || String(panelCode.value) === 'QC_SELF_INSP_REC'
   || String(panelCode.value) === 'QC_OQC_REPORT'
   || String(panelCode.value) === 'QC_PROC_INSP'
   || String(panelCode.value) === 'QC_FIRST_INSP'
