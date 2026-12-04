@@ -1,0 +1,27 @@
+[1/7] 收进前端产物(assets\www)
+      229 个文件 / 9466 KB
+[2/7] 清理 + 资源编译(aapt2 compile)
+[3/7] 资源链接 + 生成 R.java(aapt2 link)
+[4/7] 编译 Java(javac)
+ע: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+ע: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[5/7] 转 dex(d8)
+[6/7] 合成 APK + 对齐(zip / zipalign)
+      已写入前端资源 229 个文件(assets/www/…)
+[7/7] 签名(apksigner + debug keystore)
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by org.conscrypt.NativeLibraryUtil in an unnamed module (file:/C:/Users/Lenovo/AppData/Local/Android/Sdk/build-tools/34.0.0/lib/apksigner.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+WARNING: A restricted method in java.lang.System has been called
+WARNING: java.lang.System::loadLibrary has been called by org.conscrypt.NativeLibraryUtil in an unnamed module (file:/C:/Users/Lenovo/AppData/Local/Android/Sdk/build-tools/34.0.0/lib/apksigner.jar)
+WARNING: Use --enable-native-access=ALL-UNNAMED to avoid a warning for callers in this module
+WARNING: Restricted methods will be blocked in a future release unless native access is enabled
+
+Signer #1 certificate DN: CN=Yinjia MES Debug, O=Yinjia, C=CN
+Signer #1 certificate SHA-256 digest: b455080b69046052887e6c5d5afe8dd2472b2d5f873f91479d75cd5d97159cbc
+Signer #1 certificate SHA-1 digest: 71c06dbaad25ba95603ec52253a31cc9089f95a7
+
+APK : D:\YINJIA-main\android\dist\yinjia-mes-1.0.36.apk  (3336.4 KB)
+签名: debug.keystore(自签名,可直接侧载;上架需换正式签名)
