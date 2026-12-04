@@ -86,13 +86,17 @@ function dateOnly(v) {
  *   订单编号 / 物料编码 / 物料规格 / 重  量 / 批  次 / 生产日期
  * </pre>
  *
+ * <p>🔴 2026-12-06 第二轮用户口径:「订单编号应该是工单号+工单行号」⇒ **订单编号 = `工单号#行号`**
+ * (与纸面其他单据同一个拼法,见 `print-formats.woTag`)。工单号取不到时才退回混料单号,
+ * 保证这一行不会空着。
+ *
  * <p>🔴 2026-12-06 用户口径:「批次号和生产日期按对半成品秤重的那天算,后面补打印的都是
  * 第一次生成的重量」。⇒ **批次 / 生产日期 / 重量一律取这一件自己的值**(件是第一次称重时落库的),
  * 只有老件(升级前没有这两个字段)才回落到整单抬头 / 打印当天。
  * 这样"补打印"印出来的永远是第一次称重那一套,不会因为隔几天补打就把日期改掉。
  *
  * @param {object} piece 件行({行id, 序号, 重量, 批次号?, 生产日期?, 二维码内容?})
- * @param {object} doc 单据抬头({混料单号, 工单号, 产品编码, 产品名称, 规格型号, 计量单位, 批次号})
+ * @param {object} doc 单据抬头({混料单号, 工单号, 工单行号, 产品编码, 产品名称, 规格型号, 计量单位, 批次号})
  * @param {{qrImage?:string, at?:string}} [opt] qrImage = 二维码 dataURL;at = 打印时刻(仅老件兜底用)
  */
 export function buildLabel(piece, doc, opt = {}) {
@@ -103,10 +107,14 @@ export function buildLabel(piece, doc, opt = {}) {
   const batch = String(p.批次号 ?? '').trim() || String(d.批次号 ?? '').trim()
   const weight = Number(p.重量) || 0
   const at = String(opt.at ?? '').trim()
+  const woNo = String(d.工单号 ?? '').trim()
+  const woLine = Number(d.工单行号) || 0
   return {
     标题: LABEL_TITLE,
     序号: Number(p.序号) || 0,
-    订单编号: String(d.混料单号 ?? d.单据编号 ?? '').trim(),
+    // 订单编号 = 工单号#行号(与纸面其他单据同一拼法);工单号缺失才退回混料单号
+    订单编号: woNo ? (woLine > 0 ? `${woNo}#${woLine}` : woNo)
+      : String(d.混料单号 ?? d.单据编号 ?? '').trim(),
     物料编码: code,
     物料名称: String(d.产品名称 ?? '').trim(),
     物料规格: String(d.规格型号 ?? '').trim(),
@@ -116,8 +124,9 @@ export function buildLabel(piece, doc, opt = {}) {
     // 生产日期 = 这件**称重那天**;老件没这个字段才退回打印当天
     生产日期: dateOnly(p.生产日期) || dateOnly(at),
     打印时间: at,
-    工单号: String(d.工单号 ?? '').trim(),
-    工单行号: Number(d.工单行号) || 0,
+    工单号: woNo,
+    工单行号: woLine,
+    混料单号: String(d.混料单号 ?? d.单据编号 ?? '').trim(),
     二维码内容: String(p.二维码内容 ?? '').trim() || qrTextOf(code, batch, weight),
     二维码图: String(opt.qrImage ?? ''),
   }
