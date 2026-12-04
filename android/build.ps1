@@ -70,9 +70,14 @@ if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin\javac.exe'))) {
 }
 if (-not $javaHome) { throw '找不到 JDK 25(设 JAVA_HOME)' }
 
-$version = '1.0.33'
+$version = '1.0.34'
 # ── 版本 —— versionName / versionCode 的**唯一真源**(Manifest 里不写,见 README §0)──
-# 1.0.33 = 本版(2026-12-01:整站前端重打 —— 其他领料/其他退料的「部门」):
+# 1.0.34 = 本版(2026-12-07:整站前端重打,原生壳未改 —— 合并云端 origin/main 后的新版前端 + 手机端新功能):
+#           ① 「混料完成确认」新页面:列出已提交未确认的混料单,点确认 → 确认人记成当前账号、该单从列表消失
+#              (提交混料单时不再写确认人);② 「混料记录扫码」新页面:扫半成品标识卡二维码反查混料记录详情;
+#           ③ 半成品标识卡改版(第一行混料编号、第二行 工单号#行号);④ 扫码混料「已完成单据」可直接补打标识卡;
+#           ⑤ 合并云端 11 个提交(质量单据分章节签名 / 样品管理 / 生产过程隐藏 7 项记录类面板 / 出货检验审批后生成)。
+#           依赖服务器 2026-12-07 那版 jar(/px/mix/unconfirmed、/px/mix/confirm、/px/mix/bySemi、SEMI_LABEL 打印类型)。# 1.0.33 = (2026-12-01:整站前端重打 —— 其他领料/其他退料的「部门」):
 #           ① 手机「其他领料 / 其他退料」新增**部门下拉**:默认 = 登录人在组织架构里的部门
 #              (接口 /px/mobilePick/myDept),候选 = 组织架构全部部门,可改;
 #           ② 单据「人」的写法跟着改:只写姓名,经手人编码交给后端按员工档案解析(不再塞姓名);
@@ -135,7 +140,7 @@ $version = '1.0.33'
 # 1.0.12 = 13 / 1.0.11 = 12 / 1.0.10 = 11 / 1.0.9 = 10 / 1.0.8 = 9 / 1.0.7 = 8(更早)。
 # versionCode 必须**单调递增**:安卓只在它变大时才允许「覆盖安装」;签名还必须与上一版同一把钥匙
 # (debug.keystore 随仓库保留,丢了就只能卸载重装)。
-$versionCode = 34
+$versionCode = 35
 $zxing = Join-Path $proj 'libs\zxing-core-3.5.3.jar'
 if (-not (Test-Path $zxing)) { throw "缺少 ZXing:$zxing(可从 Maven Central 下 core-3.5.3.jar)" }
 

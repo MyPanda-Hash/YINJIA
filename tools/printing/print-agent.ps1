@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   YINJIA-MES 本地打印代理(2026-10-30)
 
@@ -67,7 +67,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$AgentVersion = '1.2.0'
+$AgentVersion = '1.2.3'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'
 $ScriptPath = $PSCommandPath

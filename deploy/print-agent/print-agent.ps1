@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   YINJIA-MES 本地打印代理(2026-10-30)
 
@@ -98,7 +98,7 @@ if ($PSVersionTable.PSVersion.Major -lt 3) {
     . $compatFile
 }
 
-$AgentVersion = '1.2.2'
+$AgentVersion = '1.2.3'
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'
 $ScriptPath = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
