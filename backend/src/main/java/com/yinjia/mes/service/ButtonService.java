@@ -7201,6 +7201,13 @@ public class ButtonService {
             defect.add(r);
         }
         if (defect.isEmpty()) return;
+        // 2026-12-04 用户口径「退料单同样要能覆盖」:本检验单曾生成过、且还停在草稿的暂收退料单
+        // ⇒ 复用它的单号、整单重写(与采购入库单同一个口径);已审核的那张则拒绝重复生成。
+        String reuseThNo = reusableDraftNo("QC_INSP", no, "QC_RETURN");
+        if (reuseThNo == null && hasAuditedDownstream("QC_INSP", no, "QC_RETURN")) {
+            throw new IllegalStateException("本检验单已有一张**已审核**的暂收退料单,不能再重复生成。"
+                    + "请先弃审那张退料单(或直接改它),再回来审核检验单");
+        }
         List<Map<String, Object>> heads = jdbc.queryForList(
                 "SELECT 业务员, 供应商代码, 供应商, 部门, 部门名称, 采购订单号, 批次号, 批次键 FROM qc_insp"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
@@ -7251,6 +7258,12 @@ public class ButtonService {
         // rebuild 血统原无该字段行(写入被静默丢弃,溯源断链),配套迁移 migrate-qcreturn-srcfix 已补;
         // 此处守卫仅为再遇血统缺字段时显式跳过,不再静默碰运气。
         if (thDef.byLabel("检验单号") != null) head.put("检验单号", no);
+        if (reuseThNo != null) {
+            // 覆盖:先放掉旧占用(否则新旧两套占用会一起算进"已退回量"),再用原单号重写
+            releaseLinksInto("QC_RETURN", reuseThNo);
+            head.put("编号", reuseThNo);
+            log.info("[检验→退料] 覆盖草稿暂收退料单 {} (来源检验单 {})", reuseThNo, no);
+        }
         head.put("detail", Map.of("items", items));
         Map<String, Object> saved = save(registry.panel("QC_RETURN"), head, false);
         String thNo = String.valueOf(saved.get("编号"));
@@ -7298,7 +7311,7 @@ public class ButtonService {
             jdbc.update("UPDATE qc_insp_detail SET 入库单号 = NULL, asp_user2 = ?, asp_time2 = GETDATE()"
                     + " WHERE 单据编号 = ? AND 入库单号 = ?", user, no, piNo);
         }
-        // 暂收退回单(2026-09-16 自动生单):同口径联动——草稿作废释放,已审核则挡弃审;
+        // 暂收退回单(2026-09-16 自动生单;2026-12-04 改口径:草稿**留单待覆盖**,不再作废)
         // 检验明细无「退回单号」列,无回填可清
         List<String> thNos = jdbc.queryForList(
                 "SELECT DISTINCT target_form_no FROM form_flow_link WHERE source_panel_code='QC_INSP' AND source_form_no=?"
@@ -7306,7 +7319,11 @@ public class ButtonService {
         for (String thNo : thNos) {
             String st = String.valueOf(docStatusOf("QC_RETURN", thNo).get("status"));
             if ("草稿".equals(st) || "修改中".equals(st)) {
-                voidDoc(registry.panel("QC_RETURN"), thNo, user);
+                // 2026-12-04 用户口径「退料单同样要能覆盖」:与入库单同一个口径 ——
+                // 只释放占用、留单待覆盖;检验单重新审核时 inspAutoReturn 会复用这张单号重写。
+                releaseLinksInto("QC_RETURN", thNo);
+                keptDrafts.add(thNo);
+                log.info("[检验弃审] 释放草稿暂收退料单 {} 的占用(留单待覆盖,不作废)", thNo);
             } else {
                 throw new IllegalStateException("自动生成的暂收退回单 " + thNo + " 已审核,请先弃审该退回单再弃审检验单");
             }
