@@ -1,0 +1,7 @@
+﻿test: 金蝶账套 0 价赠品行取证(采购入库 7 行/销售出库 172 行)
+
+只读探针 tools/archive/_gift-price-erp-20261204/probe.mjs:
+- pur_inbound 近 90 天 716 行里 7 行 price=0,全部 is_free=true 且 src_bill_no 空 / src_seq=0;
+- sal_out_bound 780 行里 172 行 price=0,其中 170 行 is_free=true。
+=> 金蝶接受 0 价赠品行,但要求带 is_free;MES 转ERP 当前只发 price 不发 is_free,
+   赠品行会被「单价为0」告警拒单(PI-2026-12-0048 同一条)。
