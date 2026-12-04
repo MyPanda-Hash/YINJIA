@@ -60,7 +60,9 @@ test('⑥ 文字宽度估算必须偏大:CGRK-20261014-03414 与 ZC-2026-11-0006
 
 test('⑦ 组件真接了纯函数(只改纯函数不改渲染层 = 白改)', () => {
   assert.match(panelx, /import \{ fitColWidth, needsWrap \} from '@core\/report\/colWidth'/)
-  assert.match(panelx, /function reportColW\(field, prop\) \{[\s\S]{0,400}?return fitColWidth\(colW\(field\), field\.width, values\)/)
+  // 2026-11-30:标签宽已抽到 @core/panel/detailColWidth(明细表对多行文本列另认 yj_field.width),
+  // 报表格仍按「标签宽 → fitColWidth 掺入库宽/内容宽」,口径不变,只换了函数名。
+  assert.match(panelx, /function reportColW\(field, prop\) \{[\s\S]{0,400}?return fitColWidth\(labelColWidth\(field\), field\.width, values\)/)
   assert.match(panelx, /wrap: needsWrap\(width\)/)
   // 报表表格的两处列(散列 + 分组子列)都要按 wrap 关掉省略号
   assert.match(panelx, /:show-overflow-tooltip="!column\.wrap"/)

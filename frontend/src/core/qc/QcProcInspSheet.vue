@@ -77,9 +77,8 @@
     <div class="qr-band">
       <span class="qr-band-title">{{ tt('检验明细') }}</span>
       <!-- 动作条:三个纸面录入动作只在草稿态出现。
-           ⚠ 2026-11-24 用户口径(第二轮):**去掉「⧉ 去开不合格处理单」按钮** ——
-             现在改为「检验结论选成不合格的那一刻弹提示窗,询问是否前往对应处理单」,
-             入口不再挂在动作条上(见下方 onSummaryChange / emit('ng-verdict'))。 -->
+           ⚠ 2026-11-30:不再有「去开不合格处理单」按钮,也不在选「不合格」时建单 ——
+             处理单由后端在审核/审批通过后自动生成,纸面只在检验结论旁显示已回填的链接。 -->
       <span class="qr-band-acts no-print">
         <template v-if="editable">
           <span class="qr-band-act" @click="addItem()">＋ {{ tt('新增检验项') }}</span>
@@ -282,6 +281,14 @@
               <el-option v-for="o in summaryOptions" :key="o" :label="o" :value="o" />
             </el-select>
             <span v-else class="qr-cell-text">{{ headText('总结论') }}</span>
+            <!-- 2026-11-30:处理单由后端在审核/审批通过后自动生成并回填单号;
+                 这里只显示链接,未生成(空)/已作废不渲染。 -->
+            <a
+              v-if="ngNo"
+              class="qr-nglink no-print"
+              :title="tt('跳转到该不合格品处理单')"
+              @click.stop="gotoNg"
+            >{{ tt('不合格品处理单') }} {{ ngNo }}</a>
           </td>
         </tr>
         <tr>
@@ -372,6 +379,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { tt } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { appendFieldOption, saveFieldOptions } from '@/business/engine'
@@ -383,8 +391,8 @@ import {
   PROC_INSP_FORM_CODE,
   PROC_INSP_TITLE,
 } from '@/core/qc/qcProcInspExport.js'
-// 判定不合格 → 去开不合格品处理单(制程):显隐契约是纯函数(见模块头注),纸面只管渲染
-import { NG_VERDICT } from '@/core/qc/shipInspNg.js'
+// 审批后生成的处理单号回填在 head['不合格品处理单号'];本组件只按来源面板映射到目标面板做跳转
+import { ngTargetOf } from '@/core/qc/shipInspNg.js'
 // 项目行分组(按身份全局归并,不按"连续行"分组)—— 纯函数 + 单测,避免"新增批次后内容出现第二块"
 import { buildGroups, isContiguouslyGrouped, setToken, tokenOf } from '@/core/qc/qcProcInspGroups.js'
 
@@ -408,12 +416,7 @@ const props = defineProps({
   /** 草稿态才可填;只读态(已审核/归档/无权限/标注模式)全部渲染成纯文本 */
   editable: { type: Boolean, default: false },
 })
-/**
- * 2026-11-24 用户口径:「点击这个检验结论为不合格能跳出一个弹窗提示前往那个不合格单据」
- *   ⇒ 检验结论下拉**选中「不合格」的那一刻**发 ng-verdict,由面板层弹提示窗并前往对应处理单。
- *   (不再是“先点按钮、弹窗里内嵌处理单纸面”那种形态。)
- */
-const emit = defineEmits(['dirty', 'open-items', 'ng-verdict'])
+const emit = defineEmits(['dirty', 'open-items'])
 
 /** 「⚙ 维护处理意见选项」入口的权限:与后端 perm.requireFieldConfig 同源 ——
  *  管理员,或该面板在角色里勾了「自定义字段」(fieldPanels)。没权限的人不显示入口,
@@ -440,14 +443,20 @@ const FOOT_KEYS = {
   disposal: { key: '处理方式' },
 }
 /**
- * 检验结论下拉变更(2026-11-24 用户口径):
- * 「点击这个检验结论为不合格能跳出一个弹窗提示前往那个不合格单据」。
- * ⇒ 只在**本次选中「不合格」**时发 ng-verdict(面板层弹提示窗);清空/选回合格不发。
- * 提交给面板层的判定仍走同一份纯函数(canOpenNgDisposition),避免两处口径漂移。
+ * 检验结论下拉变更(2026-11-30):只标脏,不再在选「不合格」时建单 ——
+ * 处理单由后端在审核/审批通过后自动生成,前端只显示已回填的「不合格品处理单号」链接。
  */
-function onSummaryChange(value) {
+function onSummaryChange() {
   emit('dirty')
-  if (String(value ?? '').trim() === NG_VERDICT) emit('ng-verdict')
+}
+
+/** 审批通过后回填的不合格品处理单号(空 = 尚未生成/已作废,不渲染链接) */
+const ngNo = computed(() => String(props.head?.['不合格品处理单号'] ?? '').trim())
+const ngTarget = computed(() => ngTargetOf(props.panelCode))
+const router = useRouter()
+function gotoNg() {
+  if (!ngNo.value || !ngTarget.value) return
+  router.push({ path: `/panelx/list/${ngTarget.value.panel}`, query: { docNo: ngNo.value } })
 }
 /** 下拉兜底选项(元数据没下发 options 时用;存储数据键,不翻译) */
 const RESULT_FALLBACK = ['合格', '不合格']
@@ -1209,8 +1218,23 @@ defineExpose({ exportProcInspExcel })
 .qr-band-act:hover {
   text-decoration: underline;
 }
-/* 判定不合格时的跨单动作(去开不合格品处理单(制程)):与纸面录入动作同排,用警示色区分,
-   不让用户以为它也是"加一行/加一列"这类纸面编辑。数据键(合格/不合格)不在这里翻译。 */
+/* 检验结论旁的「不合格品处理单」链接(2026-11-30):后端审批通过后回填单号才出现;
+   行内排布、窄格自动省略号;打印不出现(.no-print)。 */
+.qr-nglink {
+  display: block;
+  margin-top: 2px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #1f5fa8;
+  cursor: pointer;
+  user-select: none;
+}
+.qr-nglink:hover {
+  text-decoration: underline;
+}
 /* 明细矩阵:屏上列多时横向滚动(打印收回纸宽) */
 .qr-grid-scroll {
   overflow-x: auto;

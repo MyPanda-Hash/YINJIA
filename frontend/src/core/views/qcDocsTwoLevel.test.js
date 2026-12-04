@@ -69,8 +69,9 @@ test('① 各章节「责任人/日期」:日期段绑单据日期(自动生成,
   // 「责任人」签名必须绑到责任人列(2026-11-18 实测:sign 写了「责任人」但缺 signKey 时
   // DocSheet 回落「填写人」⇒ 纸面签名行是空的,而表头明明有责任人姓名)
   // 2026-11-23 用户口径「这每个责任人都是不同的责任人，而不是作为同一个责任人」:
-  //   QC_BHC 五处落款各绑独立列(迁移 migrate-qc-bhc-resp-per-section-20261123.sql)；
-  //   QC_BHZ/QC_SCP 维持原口径(共用表头「责任人」)。
+  //   QC_BHC 五处落款各绑独立列(迁移 migrate-qc-bhc-resp-per-section-20261123.sql);
+  // 2026-12-01 用户口径「这些责任人都要可以单独填写」/「责任人要可以编写每个独立」:
+  //   QC_BHZ / QC_SCP 也各绑独立列(迁移 migrate-qc-sign-per-section-20261201.sql)。
   const BHC_SIGN_KEYS = [
     '问题描述责任人', '原因分析责任人', '性能验证责任人', '处理意见责任人', '改善效果验证责任人',
   ]
@@ -79,10 +80,17 @@ test('① 各章节「责任人/日期」:日期段绑单据日期(自动生成,
     .map((r) => r.signKey)
   assert.deepEqual(bhcSigns, BHC_SIGN_KEYS, 'QC_BHC 五段责任人必须各绑独立列')
   assert.equal(new Set(bhcSigns).size, bhcSigns.length, 'QC_BHC 责任人列不得重复')
-  for (const code of ['QC_BHZ', 'QC_SCP']) {
-    for (const row of qcSheetCfgs[code].rows.filter((r) => r.kind === 'section' && r.sign === '责任人')) {
-      assert.equal(row.signKey, '责任人', `${code}「${row.label}」的签名键必须显式写责任人`)
-    }
+  const PER_SECTION = {
+    QC_BHZ: BHC_SIGN_KEYS,
+    QC_SCP: ['材料来源描述责任人', '测试结果责任人'],
+  }
+  for (const [code, expect] of Object.entries(PER_SECTION)) {
+    const keys = qcSheetCfgs[code].rows
+      .filter((r) => r.kind === 'section' && r.signKey)
+      .map((r) => r.signKey)
+    assert.deepEqual(keys, expect, `${code} 各段落款必须各绑独立责任人列(不再共用表头「责任人」)`)
+    assert.equal(new Set(keys).size, keys.length, `${code} 责任人列不得重复`)
+    assert.ok(!keys.includes('责任人'), `${code} 章节落款不得再共用表头「责任人」`)
   }
   // 元数据侧:这 6 张的单据日期必须只读(否则「日期自动生成」变回可手填)
   assert.match(SQL, /UPDATE yj_field\s+SET editable = 0\s+WHERE panel_code IN \(N'QC_BHG', N'QC_BHC', N'QC_BHZ', N'QC_SCP', N'QC_LYB', N'QC_SCY'\)\s+AND label = N'单据日期'/)

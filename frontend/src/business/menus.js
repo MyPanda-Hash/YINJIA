@@ -613,34 +613,47 @@ export const menuTree = [
   //   生产记录(29份真实单据·家族面板)= 生产日报表 / 投料确认单 / 物料混合记录 / 造粒记录 / 无黑处理登记 / 封箱确认
   // 合并只动菜单分组:**10 个面板入口、面板码、路径、顺序一律不变**(执行 4 项在前、记录 6 项在后),
   // 所以路由/权限/面板元数据零改动,可随时按本段注释回滚成两组。
+  //
+  // ══════════ 2026-12-01 用户口径:「把我红框内的框选的模块内容都隐藏不显示,当前系统中这些无作用」 ══════════
+  // 红框 7 项(全部摘除):
+  //   生产异常处理单 PROD_ABN / 生产日报表 DAY_REPORT / 投料确认单 FEED_CONFIRM /
+  //   物料混合记录 MIX_RECORD / 造粒记录 GRAN_RECORD / 无黑处理登记 WH_RECORD / 封箱确认 PACK_CONFIRM
+  // 框外保留 4 项:工序报工单 WO_REPORT / 报工记录 WO_REPORT_LIST / 完工明细 WO_COMPLETION_LIST /
+  //   混料记录 WO_MIXING_LIST(用户没框它 ⇒ 保留;它会代替「物料混合记录」承接混料数据)。
+  // 走「轻路线」(先例:生产工单 WO_ORDER、样品管理、成型检验单下架那批):**只摘菜单入口**——
+  //   yj_panel / yj_field / yj_role_panel 元数据、物理表、路由 /panelx/list/<CODE> 一个字节都不动,
+  //   老收藏 / 外部链接 / 已授权角色仍可直达面板,数据一条不丢。
+  // 恢复:取消下面 7 行注释即可(顺序沿用「执行 4 项在前、记录类在后」),同时把 menus.test.js
+  //   里「生产过程组」那条用例的期望值改回 11 项。
   {
     code: 'prodProcess',
     title: '生产过程',
     icon: 'Notebook',
     children: [
-      // ── 原「生产执行」4 项 ──
+      // ── 原「生产执行」4 项(2026-12-01 起现役 3 项,生产异常处理单已摘) ──
       { code: 'woReport', title: '工序报工单', path: '/panelx/list/WO_REPORT', icon: 'Promotion', panelCode: 'WO_REPORT', operationName: '新增流程' },
       { code: 'woReportList', title: '报工记录', path: '/panelx/list/WO_REPORT_LIST', panelCode: 'WO_REPORT_LIST', icon: 'List' },
       { code: 'woCompletionList', title: '完工明细', path: '/panelx/list/WO_COMPLETION_LIST', panelCode: 'WO_COMPLETION_LIST', icon: 'List' },
       // 生产异常闭环(生产部纪要 三:异常提出→分析→处理→结案;挂工单号/批次号按批追溯)
-      { code: 'prodAbn', title: '生产异常处理单', path: '/panelx/list/PROD_ABN', panelCode: 'PROD_ABN', icon: 'Warning' },
-      // ── 原「生产记录」6 项 ──
-      { code: 'dayReport', title: '生产日报表', path: '/panelx/list/DAY_REPORT', panelCode: 'DAY_REPORT', operationName: '新增流程' },
-      { code: 'feedConfirm', title: '投料确认单', path: '/panelx/list/FEED_CONFIRM', panelCode: 'FEED_CONFIRM', operationName: '新增流程' },
-      { code: 'mixRecord', title: '物料混合记录', path: '/panelx/list/MIX_RECORD', panelCode: 'MIX_RECORD', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'prodAbn', title: '生产异常处理单', path: '/panelx/list/PROD_ABN', panelCode: 'PROD_ABN', icon: 'Warning' },
+      // ── 原「生产记录」6 项(2026-12-01 起只留「混料记录」WO_MIXING_LIST) ──
+      // 【2026-12-01 隐藏】{ code: 'dayReport', title: '生产日报表', path: '/panelx/list/DAY_REPORT', panelCode: 'DAY_REPORT', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'feedConfirm', title: '投料确认单', path: '/panelx/list/FEED_CONFIRM', panelCode: 'FEED_CONFIRM', operationName: '新增流程' },
+      // 【2026-12-01 隐藏】{ code: 'mixRecord', title: '物料混合记录', path: '/panelx/list/MIX_RECORD', panelCode: 'MIX_RECORD', operationName: '新增流程' },
       // 混料记录(2026-10-22 用户口径「数据库里有 wo_mixing_list 这个表,做个和报工记录一样的
       //   对这个表的显示查询面板,写在生产过程里面」):只读报表,形态对齐「报工记录」——
       //   flat + 报表,一行一条同表展开,面板码 WO_MIXING_LIST,数据源 = 服务端维护的 wo_mixing_list
       //   (表或视图均可;列结构由 tools/migrate-wo-mixing-list-20261022.sql 运行时自适应)。
-      //   位置钉在「物料混合记录」之后(混料业务挨在一起),顺序改动必须同步 menus.test.js。
+      //   原先钉在「物料混合记录」之后(混料业务挨在一起);2026-12-01 物料混合记录摘除后它就成了本类唯一入口。
       { code: 'woMixingList', title: '混料记录', path: '/panelx/list/WO_MIXING_LIST', panelCode: 'WO_MIXING_LIST', icon: 'List' },
       // 半成品领料记录(2026-12-05 新增)。用户口径:「半成品领料:只要做一个记录就行……但是要有一个
       //   和混料记录一样的记录表在电脑端。」⇒ 与「混料记录」同一个位置、同一种形态(只读报表,flat 直连
       //   wo_semi_pick,面板码 SEMI_PICK_LIST);手机端「半成品领料」提交的记录就落在这张表里。
       { code: 'semiPickList', title: '半成品领料记录', path: '/panelx/list/SEMI_PICK_LIST', panelCode: 'SEMI_PICK_LIST', icon: 'List' },
-      { code: 'granRecord', title: '造粒记录', path: '/panelx/list/GRAN_RECORD', panelCode: 'GRAN_RECORD', operationName: '新增流程' },
-      { code: 'whRecord', title: '无黑处理登记', path: '/panelx/list/WH_RECORD', panelCode: 'WH_RECORD', operationName: '新增流程' },
-      { code: 'packConfirm', title: '封箱确认', path: '/panelx/list/PACK_CONFIRM', panelCode: 'PACK_CONFIRM', operationName: '新增流程' },
+      // 【2026-12-01 云端隐藏(合并 origin/main 时保留其决定)】下列三项记录类面板不再占左栏菜单:
+      //   { code: 'granRecord', title: '造粒记录', path: '/panelx/list/GRAN_RECORD', panelCode: 'GRAN_RECORD', operationName: '新增流程' },
+      //   { code: 'whRecord', title: '无黑处理登记', path: '/panelx/list/WH_RECORD', panelCode: 'WH_RECORD', operationName: '新增流程' },
+      //   { code: 'packConfirm', title: '封箱确认', path: '/panelx/list/PACK_CONFIRM', panelCode: 'PACK_CONFIRM', operationName: '新增流程' },
     ],
   },
   // 设备维护(点检记录 / 保养计划)2026-10-20 用户口径「把设备维护挪到系统管理平台」
@@ -813,18 +826,30 @@ export const menuTree = [
   // 契约唯一真源 docs/design/检验委托单-首版.md;迁移 tools/migrate-sample-insp-20261115.sql
   // + tools/migrate-sample-insp-module-20261116.sql(yj_panel.module_group/权限矩阵分组 → 样品检验)。
   // 面板码 / 路由 / 权限行 / 表结构一个字节没动,只换导航层级。
+  //
+  // 2026-11-30 用户口径:「样品管理中增加新的列为样品管理,并将送样登记表和样品检验汇总表转移到
+  //   样品管理列下面」⇒ 样品检验下**新增二级分组「样品管理」**,送样登记表 + 样品检验汇总表搬进去;
+  //   检验委托单仍是样品检验的直接子项(用户只点了这两项)。
+  //   同日订正(用户口径「那就不改名称了,把委托检验单放在左侧即可」):检验委托单**排在最前**,
+  //   「样品管理」分组排它后面 —— 侧栏里先看到单据,再看到目录/汇总分组。
+  //   ⚠ 同样只换导航层级:节点 code / path / panelCode / 权限行 / 面板与表结构一个字节没动。
+  //     菜单覆盖层(yj_menu_node)按 code 认节点 ⇒ 老覆盖行里的标题/隐藏等设置继续生效。
   {
     code: 'qcSample',
     title: '样品检验',
     icon: 'Notebook',
     children: [
-      { code: 'qcSampleReg', title: '送样登记表', path: '/panelx/list/SAMPLE_REG', icon: 'Notebook', panelCode: 'SAMPLE_REG' },
       { code: 'qcInspCommission', title: '检验委托单', path: '/panelx/list/INSP_COMMISSION', icon: 'Document', panelCode: 'INSP_COMMISSION', operationName: '新增流程' },
-      // 样品检验汇总表(2026-11-17 用户口径:「为当前的样品检验增加汇总表,能够查看到一天或者一周,
-      //   送好多个样品,测试啥的总表。要按一个时间范围,去导出有多少人送了啥样品测试啥,安排检测工作。」)
-      // 页面级虚拟面板 INSP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /qc/inspSummary,
-      // 数据由 /api/px/inspSummary/summary 现算(只读),导出 Excel 在前端生成。
-      { code: 'qcInspSummary', title: '样品检验汇总表', path: '/qc/inspSummary', icon: 'DataAnalysis', panelCode: 'INSP_SUMMARY' },
+      {
+        code: 'qcSampleMgmt', title: '样品管理', icon: 'Box', children: [
+          { code: 'qcSampleReg', title: '送样登记表', path: '/panelx/list/SAMPLE_REG', icon: 'Notebook', panelCode: 'SAMPLE_REG' },
+          // 样品检验汇总表(2026-11-17 用户口径:「为当前的样品检验增加汇总表,能够查看到一天或者一周,
+          //   送好多个样品,测试啥的总表。要按一个时间范围,去导出有多少人送了啥样品测试啥,安排检测工作。」)
+          // 页面级虚拟面板 INSP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /qc/inspSummary,
+          // 数据由 /api/px/inspSummary/summary 现算(只读),导出 Excel 在前端生成。
+          { code: 'qcInspSummary', title: '样品检验汇总表', path: '/qc/inspSummary', icon: 'DataAnalysis', panelCode: 'INSP_SUMMARY' },
+        ],
+      },
     ],
   },
   // 2026-10-18 用户口径:「写一个数据建模目录」——其下依次放 字段管理 / 数据字典。

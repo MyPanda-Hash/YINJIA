@@ -6689,6 +6689,9 @@ export default {
     "暂无巡线记录": "No patrol records",
     // ---- 样品检验:送样登记表 / 检验委托单(SAMPLE_REG / INSP_COMMISSION,2026-11-15)----
     "样品检验": "Sample Inspection",
+    // 2026-11-30 用户口径:「样品管理中增加新的列为样品管理,并将送样登记表和样品检验汇总表转移到
+    //   样品管理列下面」⇒ 二级分组「样品管理」的译名(菜单/导航按 tt() 显示,数据键仍是中文)
+    "样品管理": "Sample Management",
     "送样登记表": "Sample Submission Register",
     // 2026-11-24 用户口径:SAMPLE_REG 明细页签标题「送样登记表明细」→「内部检测目录」
     // (yj_panel.config 的 detailTabLabel;后端下发中文数据键,显示层由 tt() 翻译 —— ADR-0001)

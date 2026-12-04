@@ -238,7 +238,6 @@
           :result-text-field="procInspResultTextField"
           @dirty="markInlineDirty"
           @open-items="qcInspPlanVisible = true"
-          @ng-verdict="onNgVerdict"
         />
         <QcFirstInspSheet
           v-else-if="panelCode === 'QC_FIRST_INSP'"
@@ -2960,13 +2959,11 @@ import InspCommissionSheet from '@core/qc/InspCommissionSheet.vue'
 // 首件检验单的列模型(「取成型工艺清单」按列合并时用:已有列只刷标准、保留已填数据)
 import { mergeFetchedColumns } from '@core/qc/firstInspCols.js'
 import QcProcInspWoPicker from '@core/qc/QcProcInspWoPicker.vue'
-// 判不合格 → 不合格品处理单(2026-11-24 用户口径):检验结论选「不合格」→ 提示窗询问是否前往 →
-//   确认后跳到对应处理单(功能→制程 QC_BHC / 表观→成品 QC_BHCP,见 NG_TARGETS)。
-import { canOpenNgDisposition, ngTargetOf } from '@core/qc/shipInspNg'
 import ZonePickDialog from './ZonePickDialog.vue'
 import request from '@core/request'
 import { useReportColumns } from '@core/report/useReportColumns'
 import { fitColWidth, needsWrap } from '@core/report/colWidth'
+import { labelColWidth, detailColWidth } from '@core/panel/detailColWidth'
 // 通用「日期范围查询」控件(2026-11-09 从订单结转抽出的共用实现,带今日/本周/本月快捷档)。
 // 2026-11-18:报工记录的内联查询区「单据日期」也用它(用户口径「要可以选择某个日期段的」)——
 // 与订单结转/生产工单同一份控件、同一套快捷档,不另写一套 date-range。
@@ -8573,8 +8570,8 @@ function blockCols(b) {
   const rows = singleDocMode.value ? null : blockData(b).slice(0, 200).filter((r) => r && !r._placeholder)
   return (t.cols || []).map((c) => {
     const f = fieldDefOf(c)
-    const base = colW(f)
-    const w = rows ? fitColWidth(base, f.width, rows.map((r) => r[c])) : base
+    const base = labelColWidth(f)
+    const w = rows ? fitColWidth(base, f.width, rows.map((r) => r[c])) : detailColWidth(f)
     return {
       prop: c,
       label: aliases[c] || tt(c),
@@ -8660,15 +8657,9 @@ function rowCls({ row }, b) {
 }
 
 // ---------- 明细表格列宽（按字段类型推算，横向滚动同 T+） ----------
-function colW(f) {
-  const t = f.dataType || '文本'
-  if (t === '是否') return 74
-  if (t === '图片') return 56
-  if (t === '小数' || t === '整数') return 104
-  if (t === '日期' || t === '日期时间') return 136
-  const n = f.label || f.dataName || ''
-  return n.length <= 2 ? 96 : Math.min(Math.max(n.length * 16 + 30, 96), 220)
-}
+// 口径已抽到 core/panel/detailColWidth.js(纯函数 + 单测):普通列仍按标签宽,
+// **只有「多行文本」列认 yj_field.width** —— 否则长段落被挤成细条(送样登记表 19 字折 5 行)。
+// 报表列宽仍走 fitColWidth(colW→labelColWidth, …),两处口径互不影响。
 
 /**
  * 报表列宽(2026-11-23 用户口径:基础列的内容要**默认完全展开**,不能显示成省略号)。
@@ -8685,7 +8676,7 @@ function reportColW(field, prop) {
     if (!row || row._placeholder) continue
     values.push(row[prop])
   }
-  return fitColWidth(colW(field), field.width, values)
+  return fitColWidth(labelColWidth(field), field.width, values)
 }
 
 // ---------- 明细右键/图标操作（作用于当前活动区块） ----------
@@ -11354,90 +11345,6 @@ async function openPickedProcInsp(res) {
   router.push({ path: targetPath, query: { docNo: no } })
 }
 
-/** 「去开不合格处理单」防重入(建单是跨面板跳转,连点会连开两次请求) */
-const ngOpening = ref(false)
-/**
- * 出货检验（功能/表观）判定「不合格」→ 开/跳 不合格品处理单(制程)（2026-11-20 用户口径）。
- *
- * <p>用户原话:「品质相关所有检验记录选择不合格都需要跳转至相关流程单据，当前出货检验（功能）就是转到
- * 不合格处理（制程）……为当前不合格处理（制程）的单据增加字段可关联到出货检验(功能）和对应的生产工单。」
- * 追问确认:入口只做这两张检验单;纸面判定不合格出按钮,点击跳到处理单新单并带出检验单号+工单号。</p>
- *
- * <p><b>三步,顺序不能换</b>:</p>
- * <ol>
- *   <li><b>先落库</b>:检验结论是刚在纸上选的「不合格」时,库里可能还是空的 —— 不先保存,
- *       服务端复核会判「结论不是不合格」,用户会以为按钮坏了。脏单先静默保存,保存失败就停;</li>
- *   <li><b>服务端取/建</b>:幂等(同一检验单只留一张存活处理单)、结论复核、带客户/产品/工单/
- *       不合格数量,全部在 {@code POST /api/qc/shipInsp/ng};</li>
- *   <li><b>按 gotoPanel 跳</b>:与「选生产工单」回执同款(关本页签 → 开目标页签 → ?docNo= 定位),
- *       用户要看的始终是**那张单**,不是列表。</li>
- * </ol>
- */
-async function openNgDisposition() {
-  if (ngOpening.value) return
-  const no = curDocNo.value
-  if (!no) return ElMessage.warning(tt('请先保存这张检验单'))
-  if (hasUnsavedChanges()) {
-    const ok = await saveInlineDraft('保存', { silent: true })
-    if (!ok) return
-  }
-  ngOpening.value = true
-  try {
-    const res = await request.post('/qc/shipInsp/ng', { 面板: String(panelCode.value), 单据编号: no })
-    // ⚠ body 里的 code 不是 200 时 axios 不会 reject(权限/业务拒绝按 HTTP 200 + body-code 回,
-    //   见 GlobalExceptionHandler 头注) ⇒ 必须显式判 code,否则会把错误体当成功、拿不到编号
-    if (!res || res.code !== 200) throw new Error(res?.message || tt('开不合格品处理单失败'))
-    const data = res.data || {}
-    const target = String(data['gotoPanel'] || ngTargetOf(panelCode.value)?.panel || 'QC_BHC')
-    const targetNo = String(data['编号'] || '')
-    if (!targetNo) {
-      ElMessage.warning(tt('未生成不合格品处理单'))
-      return
-    }
-    ElMessage.success(`${data['已存在'] === true ? tt('该检验单已有不合格品处理单')
-      : tt('已生成不合格品处理单')}：${targetNo}`)
-    // 2026-11-24 用户口径(第二轮):**不是**在弹窗里内嵌处理单纸面 ——
-    //   提示窗问「是否前往」,确认后直接关本页签 → 开目标页签 → ?docNo= 定位那张不合格单。
-    await guardPageAction(async () => {
-      const targetPath = `/panelx/list/${target}`
-      tabs.close(ownPath.value)
-      tabs.open({ path: targetPath, title: target })
-      router.push({ path: targetPath, query: { docNo: targetNo } })
-    })
-  } catch (e) {
-    ElMessage.error(e?.message || tt('开不合格品处理单失败'))
-  } finally {
-    ngOpening.value = false
-  }
-}
-
-/**
- * 纸面「检验结论」选成「不合格」的那一刻(2026-11-24 用户口径):
- * 「点击这个检验结论为不合格能跳出一个弹窗提示前往那个不合格单据」。
- *
- * <p>只弹一次提示(选一次弹一次);点「暂不」就什么都不做,单据照常保存;
- * 点「前往开单」→ 走 {@link openNgDisposition}(脏单先静默保存 → 服务端取/建对应处理单 → 整页定位到那张单)。
- * 目标是哪张由 {@link ngTargetOf} 决定:功能→不合格品处理单(制程)、表观→不合格品处理单(成品)。</p>
- */
-async function onNgVerdict() {
-  if (!canOpenNgDisposition(panelCode.value, cur.value)) return
-  if (ngOpening.value) return
-  const target = ngTargetOf(panelCode.value)
-  try {
-    await ElMessageBox.confirm(
-      tt('检验结论已选为「不合格」，是否前往「{a}」开单？').replace('{a}', tt(target?.label || '不合格品处理单')),
-      tt('检验结论：不合格'),
-      {
-        type: 'warning',
-        confirmButtonText: tt('前往开单'),
-        cancelButtonText: tt('暂不'),
-        distinguishCancelAndClose: true,
-      },
-    )
-  } catch { return }
-  await openNgDisposition()
-}
-
 /**
  * 在同一面板内把当前单据切到指定单号(2026-10-18)。
  *
@@ -13300,6 +13207,39 @@ if (typeof window !== 'undefined') {
   })
 }
 
+/**
+ * 审批通过/审核后的「当前单据保持」。
+ *
+ * <p>用户 2026-11-30 口径：从「审批中」完成审批后，单据会进入左栏「已完成」页签；
+ * 原实现只 `await load()` 再按单号找 curIdx，单据被当前「未完成」页签过滤掉 ⇒
+ * `findIndex` 返回 -1，`curIdx` 留在 0，纸面直接跳到未完成的第一张。</p>
+ *
+ * <p>这里做两件事：① 若左栏有状态页签且当前不是「全部」，切到「已完成」；
+ * ② 用 `_docNo` 控制键精确取这一张（它可能不在已完成第一页），取到后清掉控制键。</p>
+ */
+async function focusDocAfterApprove(docNo) {
+  const no = String(docNo || '').trim()
+  if (!no) { await load(); return }
+  const tabs = railStatusTabs.value
+  if (tabs.length && tabs.some((t) => t.key === 'done') && railStatusTab.value !== 'all') {
+    railStatusTab.value = 'done'
+  }
+  query.pageNo = 1
+  await load()
+  const idxOf = () => list.value.findIndex((item) => (
+    String(item['编号'] || item['单据编号'] || item['锭号'] || '') === no
+  ))
+  let idx = idxOf()
+  if (idx < 0) {
+    // 与 openDocByNo 同款：_docNo 是后端控制键，不写进用户可见条件，取完即删
+    condition._docNo = no
+    await load()
+    delete condition._docNo
+    idx = idxOf()
+  }
+  curIdx.value = idx >= 0 ? idx : 0
+}
+
 async function onButton(action) {
   // 2026-08-25：灰按钮（disabled）点击不执行；
   // 2026-10-13 用户报障「点了『保存为草稿』没反应，以为保存了草稿也不给编辑」⇒ 补一次原因提示
@@ -14421,7 +14361,14 @@ async function onButton(action) {
     } else {
       ElMessage.success(`「${action}」执行成功`)
     }
-    await load()
+    // 2026-11-30 用户口径：审批通过/审核完成后，当前纸面必须还是**这张刚审完的单**，
+    // 不能因为单据从「未完成」挪到「已完成」、当前页签被过滤掉就跳去另一张。
+    // ⇒ 先切到「已完成」页签，再用 _docNo 精确把它捞回来（不只是碰运气看它是否在第一页）。
+    if (action === '审批通过' || action === '审核') {
+      await focusDocAfterApprove(actionDocumentNo)
+    } else {
+      await load()
+    }
     // 立项申请表：提交审批成功后自动跳「项目流程管控」（2026-11-06 用户口径
     //   「填写提交之后自动跳转到项目流程管控」）。
     // 跳转带上该立项单号 —— 流程页按 ?docNo= 直接定位到这张项目的 10 步时间轴，
@@ -14434,10 +14381,12 @@ async function onButton(action) {
       tabs.open({ path: targetPath, title: tt('项目流程管控') })
       return
     }
-    const actionIndex = list.value.findIndex((item) => (
-      (item['编号'] || item['单据编号'] || item['锭号']) === actionDocumentNo
-    ))
-    if (actionIndex >= 0) curIdx.value = actionIndex
+    if (action !== '审批通过' && action !== '审核') {
+      const actionIndex = list.value.findIndex((item) => (
+        (item['编号'] || item['单据编号'] || item['锭号']) === actionDocumentNo
+      ))
+      if (actionIndex >= 0) curIdx.value = actionIndex
+    }
   } catch (e) {
     // 转ERP 超时不等于失败:服务端可能还在推(金蝶慢),提示"先刷新确认"而不是英文的 timeout 报错
     const erpFail = action === '转ERP' ? erpFailureOutcome(e) : { key: '' }

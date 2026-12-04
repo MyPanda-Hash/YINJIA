@@ -43,26 +43,30 @@ test('② 物料编码由「点击选择」改为责任人手动录入(纸面不
   assert.match(SQL, /SET data_type\s*=\s*N'文本'[\s\S]{0,200}ref_panel\s*=\s*NULL/, '迁移必须清参照源')
 })
 
-test('③ 一．紧急放行原因:责任人 + 日期自动生成(两格只读);三．检测结果整行删除', () => {
+test('③ 一．紧急放行原因:责任人(2026-12-01 起可手改) + 日期自动生成;三．检测结果整行删除', () => {
   const sec = CFG.rows.find((r) => r.kind === 'section' && r.key === '紧急放行原因')
   assert.ok(sec, '缺少 一．紧急放行原因')
-  assert.equal(sec.signKey, '责任人', '责任人 = 编制格(自动生成填写人员)')
+  assert.equal(sec.signKey, '责任人', '责任人绑「责任人」列')
   assert.equal(sec.dateKey, '单据日期', '日期 = 单据日期(自动生成时间),不能是纸面空白「年 月 日」')
   assert.equal(CFG.rows.some((r) => r.key === '检测结果'), false, '「三．检测结果」整行必须已下线')
   assert.match(SQL, /DELETE FROM yj_field WHERE panel_code = N'QC_JJF' AND label = N'检测结果'/)
-  // 责任人/单据日期 在元数据侧只读(纸面不给手填),否则「自动生成」会变成「想填填不进去」
-  assert.match(SQL, /UPDATE yj_field SET editable = 0[^;]*label = N'责任人'[\s\S]{0,200}?label = N'单据日期'/,
-    '责任人/单据日期 必须两格都置只读')
+  // 2026-12-01 用户口径「责任人要能修改」:责任人不再是只读的编制格 ——
+  //   yj_field.editable=1、save() 不再剥离,建单预填当前账号姓名、之后随便改。
+  assert.match(JAVA, /RESP_OWNER_PREFILL\s*=\s*\n?\s*java\.util\.Set\.of\("QC_JJF"/, 'QC_JJF 必须进责任人预填名单')
+  assert.doesNotMatch(JAVA, /Map\.entry\("QC_JJF", "责任人"\)/, '编制格不得再绑「责任人」')
 })
 
-test('④ 底部落款:编制 = 责任人(不再绑检测人);审核/批准仍由审批流写', () => {
+test('④ 底部落款:编制 = 独立只读列「编制人」;审核/批准仍由审批流写', () => {
   assert.deepEqual(CFG.signCells.map((c) => c.label), ['编制', '审核', '批准'])
-  assert.equal(CFG.signCells[0].key, '责任人', '编制格绑「责任人」')
+  assert.equal(CFG.signCells[0].key, '编制人', '编制格绑独立列「编制人」(不再绑责任人)')
   assert.equal(CFG.signCells[1].key, '审核人', '审核 = 一级审批通过人')
   assert.equal(CFG.signCells[2].key, '审批人', '批准 = 二级(超级管理员)')
-  // 后端「编制格」登记表同步改列(否则提交审批会把姓名写进旧列 检测人)
-  assert.match(JAVA, /Map\.entry\("QC_JJF", "责任人"\)/, 'QC_DOC_PREPARER[QC_JJF] 必须是「责任人」')
-  assert.doesNotMatch(JAVA, /Map\.entry\("QC_JJF", "检测人"\)/, '旧的「检测人」绑定必须已移除')
+  // 后端「编制格」登记表同步改列(否则提交审批会把姓名写进责任人)
+  assert.match(JAVA, /Map\.entry\("QC_JJF", "编制人"\)/, 'QC_DOC_PREPARER[QC_JJF] 必须是「编制人」')
+  assert.doesNotMatch(JAVA, /Map\.entry\("QC_JJF", "责任人"\)/, '旧的「责任人」绑定必须已移除')
+  // 建单预填(创建人姓名)——编制格是纯落款,建单/首次保存时补空值
+  const setLine = JAVA.match(/PREPARER_CREATOR_PREFILL\s*=\s*[\s\S]{0,160}?\);/)
+  assert.ok(setLine && setLine[0].includes('"QC_JJF"'), 'QC_JJF 必须在「创建人预填」名单里(建单即出编制)')
 })
 
 test('④b 表头自动生成钩子:建单预填 + 保存补 + 提交时责任部门跟提交人刷新', () => {

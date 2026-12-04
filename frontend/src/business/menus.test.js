@@ -430,22 +430,32 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
  * 顺序被钉住是为了防止合并时不小心丢项或重排(用户按现有位置找菜单)。
  * 2026-10-22:新增只读报表「混料记录」WO_MIXING_LIST,按用户口径插在「物料混合记录」之后
  *   (原 6 项 → 7 项),其余 10 项顺序不动。
+ *
+ * 2026-12-01 用户口径「把我红框内的框选的模块内容都隐藏不显示,当前系统中这些无作用」:
+ *   红框 7 项(生产异常处理单 / 生产日报表 / 投料确认单 / 物料混合记录 / 造粒记录 / 无黑处理登记 /
+ *   封箱确认)只摘菜单入口 ⇒ 本组现役 4 项(红框外的 工序报工单/报工记录/完工明细/混料记录)。
+ *   走轻路线(yj_panel/yj_field/yj_role_panel 元数据、物理表、/panelx/list/<CODE> 路由原样保留),
+ *   所以这里钉「菜单树里不得再有这 7 张面板的入口/标题」,不是「面板已删」——
+ *   恢复 = 放开 menus.js 里那 7 行 `【2026-12-01 隐藏】` 注释,届时本用例改回 11 项。
  */
-test('生产过程组 = 原生产执行 4 项 + 原生产记录 8 项,顺序不变', () => {
+test('生产过程组 = 工序报工单/报工记录/完工明细/混料记录/半成品领料记录(2026-12-01 云端摘除七项记录类菜单入口)', () => {
   const proc = menuTree.find((n) => n.code === 'prodProcess')
-  // 2026-10-22:新增「混料记录」WO_MIXING_LIST,钉在「物料混合记录」之后(混料业务挨在一起)
-  // 2026-12-05:新增「半成品领料记录」SEMI_PICK_LIST,紧跟混料记录之后(用户口径:
-  //   「半成品领料……要有一个和混料记录一样的记录表在电脑端」)
+  // 2026-12-01 云端把 7 张记录类面板摘出菜单(PROD_ABN/DAY_REPORT/FEED_CONFIRM/MIX_RECORD/GRAN_RECORD/WH_RECORD/PACK_CONFIRM),
+  // 合并 origin/main 时保留该决定;本地 2026-12-05 新增的「半成品领料记录」SEMI_PICK_LIST 照旧紧跟混料记录之后。
   assert.deepEqual((proc.children || []).map((c) => c.panelCode), [
-    'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'PROD_ABN',
-    'DAY_REPORT', 'FEED_CONFIRM', 'MIX_RECORD', 'WO_MIXING_LIST', 'SEMI_PICK_LIST',
-    'GRAN_RECORD', 'WH_RECORD', 'PACK_CONFIRM',
+    'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'WO_MIXING_LIST', 'SEMI_PICK_LIST',
   ])
   assert.deepEqual((proc.children || []).map((c) => c.title), [
-    '工序报工单', '报工记录', '完工明细', '生产异常处理单',
-    '生产日报表', '投料确认单', '物料混合记录', '混料记录', '半成品领料记录',
-    '造粒记录', '无黑处理登记', '封箱确认',
+    '工序报工单', '报工记录', '完工明细', '混料记录', '半成品领料记录',
   ])
+  // 摘的是菜单入口,不是面板 ⇒ 全树范围内都不得再出现这 7 个面板码/标题
+  const all = JSON.stringify(menuTree)
+  for (const p of ['PROD_ABN', 'DAY_REPORT', 'FEED_CONFIRM', 'MIX_RECORD', 'GRAN_RECORD', 'WH_RECORD', 'PACK_CONFIRM']) {
+    assert.ok(!all.includes(`"${p}"`), `菜单树里不应再有 ${p} 入口`)
+  }
+  for (const t of ['生产异常处理单', '生产日报表', '投料确认单', '物料混合记录', '造粒记录', '无黑处理登记', '封箱确认']) {
+    assert.ok(!all.includes(t), `菜单树里不应再有「${t}」标题`)
+  }
 })
 
 /**
@@ -454,8 +464,13 @@ test('生产过程组 = 原生产执行 4 项 + 原生产记录 8 项,顺序不�
  * 工序派工单明细表 DISPATCH_DETAIL / 工序派工单统计表 DISPATCH_STATS)两组整体摘除。
  * 走轻路线(元数据与物理表保留可回滚)⇒ 钉住的是「菜单里不得再有入口」,不是「面板已删」。
  * 恢复 = 放开 menus.js 里那两段的注释,届时本测试必须同步改回。
+ *
+ * 2026-11-30 订正:用户口径「样品管理中增加新的列为样品管理,并将送样登记表和样品检验汇总表转移到
+ *   样品管理列下面」⇒ 标题「样品管理」被**新分组 qcSampleMgmt**(样品检验 › 样品管理)重新使用。
+ *   下架口径不变:老分组 code='sample' 与 5 张老面板仍不得出现 ⇒ 标题黑名单只留「经典单据」,
+ *   改按 code 钉(标题可复用,code 不复用)。
  */
-test('样品管理 / 经典单据 两组下架:菜单树里不得再有这 5 张面板的入口或分组', () => {
+test('样品管理(老分组) / 经典单据 两组下架:菜单树里不得再有这 5 张面板的入口或分组', () => {
   // 2026-10-20:「生产制造」一级目录已拆,故改为在全树范围内钉(原来只看 mfg.children)
   const allGroups = []
   const collect = (nodes) => nodes.forEach((n) => { allGroups.push(n); if (n.children) collect(n.children) })
@@ -463,7 +478,8 @@ test('样品管理 / 经典单据 两组下架:菜单树里不得再有这 5 张
   for (const code of ['sample', 'legacy']) {
     assert.ok(!allGroups.some((c) => c.code === code), `不应再有 ${code} 二级分组`)
   }
-  for (const title of ['样品管理', '经典单据']) {
+  // 「样品管理」标题自 2026-11-30 起由 qcSampleMgmt 持有(见上方说明),故不再按标题钉它
+  for (const title of ['经典单据']) {
     assert.ok(!allGroups.some((c) => c.title === title), `不应再有「${title}」分组`)
   }
   const all = JSON.stringify(menuTree)
@@ -508,13 +524,17 @@ const PAGE_LEAF_GROUPS = new Set(['dc'])
 //   ⇒ 手机扫码改为**带面板的二级分组**(生产扫码登记 / 实验室记录手机登记),走下面通用分支;
 //   分组内的叶子仍是带面板码的页面(断言在「手机扫码:二级 = …」那条用例里)。
 // 2026-11-16:样品检验(qcSample)由「品质管理」的二级分组提升为**一级模块**(用户口径
-//   「样品检验需要单独放在外面的位置,相当于单独一个模块实现了」) ⇒ 它的一级子项是两个带
-//   面板码的**面板叶子**(送样登记表 SAMPLE_REG / 检验委托单 INSP_COMMISSION),不是再套一层分组,
-//   与「手机扫码」改版前同款,故登记进 PANEL_LEAF_GROUPS(下面的层级同构断言会逐项校验)。
+//   「样品检验需要单独放在外面的位置,相当于单独一个模块实现了」) ⇒ 它的一级子项是带
+//   面板码的**面板叶子**(送样登记表 SAMPLE_REG / 检验委托单 INSP_COMMISSION)。
 // 2026-11-17:新增第三个叶子「样品检验汇总表」INSP_SUMMARY(用户口径「按一个时间范围,去导出
 //   有多少人送了啥样品测试啥,安排检测工作」)—— 页面级虚拟面板,专用路由 /qc/inspSummary。
-const PANEL_LEAF_GROUPS = new Set(['plan', 'prodProcess', 'qcSample'])
-test('样品检验为独立一级模块,紧跟品质管理(送样登记表 / 检验委托单 / 汇总表)', () => {
+// 2026-11-30:用户口径「样品管理中增加新的列为样品管理,并将送样登记表和样品检验汇总表转移到
+//   样品管理列下面」⇒ qcSample 的二级目录**混排**:「样品管理」分组(两个叶子)+「检验委托单」叶子,
+//   故从 PANEL_LEAF_GROUPS 移出,登记进 MIXED_LEVEL_GROUPS(层级同构断言按"分组 / 面板叶子"二选一校验)。
+const PANEL_LEAF_GROUPS = new Set(['plan', 'prodProcess'])
+/** 二级目录允许"分组 + 面板叶子"混排的一级模块(分组必须有子项,叶子必须带面板码) */
+const MIXED_LEVEL_GROUPS = new Set(['qcSample'])
+test('样品检验为独立一级模块,紧跟品质管理(样品管理[送样登记表/汇总表] + 检验委托单)', () => {
   const topCodes = menuTree.map((n) => n.code)
   const qcAt = topCodes.indexOf('qc')
   const sampleAt = topCodes.indexOf('qcSample')
@@ -524,10 +544,18 @@ test('样品检验为独立一级模块,紧跟品质管理(送样登记表 / 检
   assert.ok(sampleAt < dmAt, '样品检验应在数据建模之前')
   const node = menuTree[sampleAt]
   assert.equal(node.title, '样品检验')
-  assert.deepEqual((node.children || []).map((c) => c.panelCode), ['SAMPLE_REG', 'INSP_COMMISSION', 'INSP_SUMMARY'])
-  assert.deepEqual((node.children || []).map((c) => c.title), ['送样登记表', '检验委托单', '样品检验汇总表'])
+  // 2026-11-30:二级 = 检验委托单(叶子) + 样品管理(分组);送样登记表/汇总表挪进「样品管理」
+  //   同日用户订正「那就不改名称了,把委托检验单放在左侧即可」⇒ 检验委托单排在**最前**
+  assert.deepEqual((node.children || []).map((c) => c.code), ['qcInspCommission', 'qcSampleMgmt'])
+  assert.deepEqual((node.children || []).map((c) => c.title), ['检验委托单', '样品管理'])
+  const mgmt = node.children.find((c) => c.code === 'qcSampleMgmt')
+  assert.equal(mgmt.title, '样品管理')
+  assert.deepEqual((mgmt.children || []).map((c) => c.code), ['qcSampleReg', 'qcInspSummary'])
+  assert.deepEqual((mgmt.children || []).map((c) => c.title), ['送样登记表', '样品检验汇总表'])
+  assert.deepEqual((mgmt.children || []).map((c) => c.panelCode), ['SAMPLE_REG', 'INSP_SUMMARY'])
+  assert.equal(node.children.find((c) => c.code === 'qcInspCommission').panelCode, 'INSP_COMMISSION')
   // 汇总表是页面级虚拟面板:走专用路由,不能写成 /panelx/list(否则会落进通用面板)
-  const summary = node.children.find((c) => c.panelCode === 'INSP_SUMMARY')
+  const summary = mgmt.children.find((c) => c.panelCode === 'INSP_SUMMARY')
   assert.equal(summary.path, '/qc/inspSummary')
   // 迁移而非复制:品质管理下不得残留旧分组/旧面板入口
   const qcJson = JSON.stringify(menuTree.find((n) => n.code === 'qc'))
@@ -553,6 +581,18 @@ test('导航层级同构:一级模块的二级目录一律是"带面板的分组
       for (const c of g.children) {
         assert.ok(typeof c.panelCode === 'string' && c.panelCode.length > 0, `${g.title} > ${c.title} 应带面板编码`)
         assert.equal(c.children, undefined, `${g.title} > ${c.title} 是面板叶子,不该再套分组`)
+      }
+      continue
+    }
+    if (MIXED_LEVEL_GROUPS.has(g.code)) {
+      // 2026-11-30:允许"分组 + 面板叶子"混排(样品检验 = 样品管理分组 + 检验委托单叶子)。
+      //   仍然逐项校验:是分组就必须有子项,是叶子就必须带面板码 —— 不许出现空壳层或裸叶子。
+      for (const c of g.children) {
+        if (Array.isArray(c.children)) {
+          assert.ok(c.children.length > 0, `${g.title} > ${c.title} 是空壳分组`)
+        } else {
+          assert.ok(typeof c.panelCode === 'string' && c.panelCode.length > 0, `${g.title} > ${c.title} 应带面板编码`)
+        }
       }
       continue
     }
