@@ -123,3 +123,31 @@ export function docPhotoState(doc) {
   if (done >= total) return { text: '已拍完', done, total, complete: true }
   return { text: '待拍照', done, total, complete: false }
 }
+
+/**
+ * 列表卡片上那行「能不能拍」的判据(2026-12-07 用户报「怎么有这么多空数据」后加的)。
+ *
+ * 用户口径:「实际我看服务器只有两个未拍摄的」—— 所以列表里不该出现点进去什么都拍不了的卡。
+ * 一张单能不能拍只看一件事:**有没有子批次行**(`行数 > 0`)。
+ *
+ * 行数为 0 的两种来路都给出**可操作**的说法,而不是原来那句含糊的「无子批次」:
+ *   · 头表填过内容、明细是空的 ⇒ 「没录子批次」:回电脑端补子批次;
+ *   · 连材料名/主批次都是空的   ⇒ 「空单据」:电脑端「新增」只建了一张空壳,回电脑端填写保存或删除。
+ * 后端已把「只有单号 + 日期」的空壳挡在列表之外(见 SelfmadePhotoService.docs),
+ * 这一层是**第二道**:手填了材料名但没加子批次的单仍然会列出来,此时必须说清楚点进去也拍不了。
+ *
+ * @param {object} doc 后端 /px/selfmade/docs 的一行({行数, 材料名, 主批次})
+ * @returns {{canShoot:boolean, tone:'ok'|'warn'|'blank', text:string}}
+ */
+export function docShootable(doc) {
+  const total = Number(doc?.行数) || 0
+  if (total > 0) return { canShoot: true, tone: 'ok', text: '' }
+  // 卡片上用 '—' 顶空值,判空时也要把它当空(否则"空壳"会被当成"填了材料名")
+  const filled = (v) => {
+    const s = String(v ?? '').trim()
+    return s !== '' && s !== '—'
+  }
+  const named = filled(doc?.材料名) || filled(doc?.主批次)
+  if (named) return { canShoot: false, tone: 'warn', text: '没录子批次' }
+  return { canShoot: false, tone: 'blank', text: '空单据' }
+}

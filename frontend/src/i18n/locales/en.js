@@ -7131,6 +7131,13 @@ export default {
     '今日记录': 'Today\'s records',
     '今日领料记录': 'Today\'s issue records',
     '可拍照的单据': 'Documents available for photos',
+    // ── 2026-12-07:列表里行数为 0 的单据(点进去也拍不了)说清楚该回电脑端做什么 ──
+    '空单据': 'Empty document',
+    '没录子批次': 'No sub-batch',
+    '电脑端「新增」建的空壳单据,没填内容也没录子批次:请回电脑端填写保存,或删除它': 'This shell was created by "New" on the PC and has no content or sub-batch: fill and save it on the PC, or delete it',
+    '这张单还没录子批次:请回电脑端补子批次后再拍': 'This document has no sub-batch yet: add sub-batches on the PC before taking photos',
+    // ── 2026-12-07:点照片看大图 + 重拍按钮放大 ──
+    '点照片可放大看效果': 'Tap a photo to view it enlarged',
     '录入人': 'Entered by',
     '码里是「存货编码|批次号」(半成品打印出来的标签);同一条码扫两次只记一件': 'The code is "item code|batch" (the label printed by Semi-finished Printing); scanning the same code twice records only one piece',
     '吗?标签作废,可重新称。': '? The label is void and you can weigh again.',

@@ -58,7 +58,13 @@
       <section class="sm-card">
         <div class="sm-sec"><span>{{ tt('可拍照的单据') }}</span><span class="sm-sec-num">{{ docs.length }}</span></div>
         <div v-if="!docs.length" class="sm-empty">{{ tt('还没有已保存的制程记录:请先在电脑端新增并保存') }}</div>
-        <div v-for="d in docs" :key="d.单据编号" class="sm-doc" @click="openDoc(d.单据编号)">
+        <div
+          v-for="d in docs"
+          :key="d.单据编号"
+          class="sm-doc"
+          :class="{ 'sm-doc-blank': !shootableOf(d).canShoot }"
+          @click="openDoc(d.单据编号)"
+        >
           <div class="sm-doc-l1">
             <span class="sm-doc-no mono">{{ d.单据编号 }}</span>
             <span class="sm-doc-state" :class="{ done: d.状态 === '已拍完', warn: d.状态 === '待拍照' }">{{ tt(d.状态) }}</span>
@@ -72,6 +78,10 @@
             <span><i>{{ tt('已拍完') }}</i>{{ d.完成行数 }}/{{ d.行数 }}</span>
             <span><i>{{ tt('照片') }}</i>{{ d.已拍数 }}/{{ d.总照片数 }}</span>
             <span><i>{{ tt('日期') }}</i>{{ d.单据日期 || '—' }}</span>
+          </div>
+          <!-- 2026-12-07:行数为 0 的单点进去什么都拍不了,当场说清楚回电脑端做什么 -->
+          <div v-if="!shootableOf(d).canShoot" class="sm-doc-tip" :class="shootableOf(d).tone">
+            {{ shootableTip(d) }}
           </div>
         </div>
       </section>
@@ -100,7 +110,14 @@
         <div class="sm-task-prev">
           <div v-for="f in FACES" :key="f.key" class="sm-face-slot" :class="{ on: hasPhoto(task.row, f.key), cur: task.face === f.key }">
             <span class="sm-face-lab">{{ tt(f.label) }}</span>
-            <img v-if="thumbOf(task.row, f.key)" :src="thumbOf(task.row, f.key)" alt="" class="sm-face-img" />
+            <!-- 2026-12-07:点照片看大图(用户口径「拍完照后能不能实现点击照片可以看效果」) -->
+            <img
+              v-if="thumbOf(task.row, f.key)"
+              :src="thumbOf(task.row, f.key)"
+              alt=""
+              class="sm-face-img sm-zoomable"
+              @click.stop="openPhoto(task.row, f.key, task.rowIndex)"
+            />
             <span v-else class="sm-face-empty">{{ tt('未拍') }}</span>
           </div>
         </div>
@@ -108,12 +125,13 @@
           <el-button type="primary" size="large" :loading="uploading" @click="shoot">
             {{ tt('拍照') }}
           </el-button>
-          <el-button size="large" :disabled="!canClear" :loading="uploading" @click="clearFace">
+          <el-button size="large" class="sm-btn-retake" :disabled="!canClear" :loading="uploading" @click="clearFace">
             {{ tt('重拍') }}
           </el-button>
         </div>
         <div class="sm-hint">
           {{ tt('一件拍两面:先正面、后反面;两面都有才算这一件完成,然后自动跳下一件') }}
+          <span v-if="progress.shot > 0" class="sm-hint-zoom"> · {{ tt('点照片可放大看效果') }}</span>
         </div>
       </section>
       <section v-else class="sm-card sm-all-done">
@@ -132,11 +150,22 @@
             </div>
             <div class="sm-line-faces">
               <div v-for="f in FACES" :key="f.key" class="sm-mini" :class="{ on: hasPhoto(r, f.key) }">
-                <img v-if="thumbOf(r, f.key)" :src="thumbOf(r, f.key)" alt="" class="sm-mini-img" />
+                <img
+                  v-if="thumbOf(r, f.key)"
+                  :src="thumbOf(r, f.key)"
+                  alt=""
+                  class="sm-mini-img sm-zoomable"
+                  @click.stop="openPhoto(r, f.key, i)"
+                />
                 <span v-else class="sm-mini-empty">{{ tt(f.short) }}</span>
                 <div class="sm-mini-btns">
-                  <el-button size="small" text @click.stop="shootFace(i, f.key)">{{ hasPhoto(r, f.key) ? tt('重拍') : tt('拍') }}</el-button>
-                  <el-button v-if="hasPhoto(r, f.key)" size="small" text @click.stop="clearFaceOf(i, f.key)">✕</el-button>
+                  <el-button
+                    size="default"
+                    :type="hasPhoto(r, f.key) ? 'warning' : 'primary'"
+                    plain
+                    @click.stop="shootFace(i, f.key)"
+                  >{{ hasPhoto(r, f.key) ? tt('重拍') : tt('拍') }}</el-button>
+                  <el-button v-if="hasPhoto(r, f.key)" size="default" text @click.stop="clearFaceOf(i, f.key)">✕</el-button>
                 </div>
               </div>
             </div>
@@ -144,6 +173,13 @@
         </div>
       </section>
     </template>
+
+    <!-- 点照片看大图(2026-12-07):全屏黑色遮罩,点任意处关闭 —— 车间光线强,黑底比白底看得清 -->
+    <div v-if="viewer.src" class="sm-viewer" @click="closeViewer">
+      <img :src="viewer.src" alt="" class="sm-viewer-img" />
+      <div class="sm-viewer-cap">{{ viewer.caption }}</div>
+      <div class="sm-viewer-close">✕</div>
+    </div>
 
     <!-- 隐藏的 file input(浏览器/手机网页:capture 直接拉相机) -->
     <input ref="fileEl" type="file" accept="image/*" capture="environment" hidden @change="onFilesPicked" />
@@ -169,7 +205,7 @@ import {
 } from '@/business/labMobileApi'
 import { hasNativeCamera, takeNativePhoto } from '@/business/nativeCamera'
 import {
-  FACES, hasPhoto, anchorOf, rowProgress, photoProgress, nextPhotoTask,
+  FACES, hasPhoto, anchorOf, rowProgress, photoProgress, nextPhotoTask, docShootable,
 } from '@/business/selfmadePhoto'
 
 const PANEL = 'RD_SELFMADE'
@@ -279,6 +315,8 @@ function filesByAnchorClear() {
   for (const k of Object.keys(filesByAnchor)) delete filesByAnchor[k]
 }
 function thumbClear() {
+  // 大图用的就是缩略图那个 objectURL:先关查看器再 revoke,否则遮罩里会变成裂图
+  closeViewer()
   for (const k of Object.keys(thumbById)) {
     try { URL.revokeObjectURL(thumbById[k]) } catch { /* ignore */ }
     delete thumbById[k]
@@ -293,6 +331,38 @@ function thumbOf(row, faceKey) {
   return first ? (thumbById[first.id] || '') : ''
 }
 
+/**
+ * 点照片看大图(2026-12-07 用户口径「拍完照后能不能实现点击照片可以看效果」)。
+ *
+ * <p>为什么不用 el-image / el-image-viewer:车间是手机 APK 壳(WebView)在拍,
+ * 那个组件的全屏层要接管滚动与手势,实测在壳里会把整页顶动;这里一个 fixed 遮罩最简单也最稳。
+ *
+ * <p>**不额外发请求**:缩略图用的就是 `loadAttachmentBlob` 取回的**原图字节**
+ * (只是 CSS 缩到 44×120px 显示),所以放大直接复用同一个 objectURL —— 点开是瞬时的。
+ * 代价是 URL 只在 `thumbClear()` 之前有效,所以那边要顺手关掉查看器(见 thumbClear)。
+ */
+const viewer = reactive({ src: '', caption: '' })
+
+/**
+ * 打开大图。
+ * @param {object} row 明细行
+ * @param {string} faceKey 'front' | 'back'
+ * @param {number} rowIndex 行下标(行没有序号时用来显示"第几件")
+ */
+function openPhoto(row, faceKey, rowIndex) {
+  const src = thumbOf(row, faceKey)
+  if (!src) return
+  const face = FACES.find((f) => f.key === faceKey)
+  const seq = row?.序号 || Number(rowIndex) + 1
+  viewer.src = src
+  viewer.caption = `${tt('第')} ${seq} ${tt('件')} · ${row?.子批次 || tt('未填子批次')} · ${tt(face?.label || '')}`
+}
+
+function closeViewer() {
+  viewer.src = ''
+  viewer.caption = ''
+}
+
 function rowTagText(r) {
   const p = rowProgress(r)
   if (p.done) return tt('已拍完')
@@ -302,6 +372,22 @@ function rowTagText(r) {
 function rowTagClass(r) {
   const p = rowProgress(r)
   return { done: p.done, warn: !p.done && (p.front || p.back) }
+}
+
+/** 列表卡片能否拍(判据在 business/selfmadePhoto.js,纯逻辑带单测) */
+function shootableOf(d) {
+  return docShootable(d)
+}
+
+/**
+ * 行数为 0 的卡片给一句可操作的话(2026-12-07):
+ * 原来只显示「无子批次」,现场看不懂该干什么,于是以为"手机坏了"。
+ */
+function shootableTip(d) {
+  const s = docShootable(d)
+  if (s.canShoot) return ''
+  if (s.tone === 'blank') return tt('电脑端「新增」建的空壳单据,没填内容也没录子批次:请回电脑端填写保存,或删除它')
+  return tt('这张单还没录子批次:请回电脑端补子批次后再拍')
 }
 
 /** 拍当前这件的那一面 */
@@ -359,10 +445,14 @@ async function uploadShot(file) {
   uploading.value = true
   errText.value = ''
   okText.value = ''
+  closeViewer() // 这一面的旧图马上要被替换掉,先收起大图
   try {
     // 重拍 = 替换:先清掉这一面已有的附件(只影响这一行这一面)
     for (const old of (filesByAnchor[anchor] || [])) {
       try { await deletePhoto(old.id) } catch { /* 删不掉也继续传新的 */ }
+      if (thumbById[old.id]) {
+        try { URL.revokeObjectURL(thumbById[old.id]) } catch { /* ignore */ }
+      }
       delete thumbById[old.id]
     }
     const res = await uploadPhoto({ panelCode: PANEL, docNo: docNo.value, fieldKey: anchor, file })
@@ -410,9 +500,13 @@ async function clearFaceOf(rowIndex, faceKey) {
     )
   } catch { return }
   uploading.value = true
+  closeViewer() // 要删的那张可能正开着大图
   try {
     for (const old of list) {
       try { await deletePhoto(old.id) } catch { /* ignore */ }
+      if (thumbById[old.id]) {
+        try { URL.revokeObjectURL(thumbById[old.id]) } catch { /* ignore */ }
+      }
       delete thumbById[old.id]
     }
     filesByAnchor[anchor] = []
@@ -466,6 +560,11 @@ async function clearFaceOf(rowIndex, faceKey) {
 .sm-doc-batch { margin-left: auto; color: var(--el-text-color-secondary); }
 .sm-doc-l3 { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--el-text-color-regular); }
 .sm-doc-l3 i { font-style: normal; color: var(--el-text-color-secondary); margin-right: 3px; }
+/* 行数为 0、点进去也拍不了的单据:整卡压灰 + 一句可操作提示(2026-12-07) */
+.sm-doc-blank { border-left-color: var(--el-color-info-light-5); opacity: .78; }
+.sm-doc-tip { margin-top: 6px; padding: 4px 6px; border-radius: 4px; font-size: 11px; line-height: 1.5;
+  background: var(--el-color-info-light-9); color: var(--el-color-info-dark-2); }
+.sm-doc-tip.warn { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
 
 /* 当前一件:大按钮、大图,车间单手可点 */
 .sm-task { border-left: 3px solid var(--el-color-primary); }
@@ -482,7 +581,29 @@ async function clearFaceOf(rowIndex, faceKey) {
 .sm-face-img { width: 100%; max-height: 120px; object-fit: cover; border-radius: 4px; }
 .sm-face-empty { font-size: 12px; color: var(--el-text-color-placeholder); padding: 22px 0; }
 .sm-task-btns { margin-top: 10px; display: flex; gap: 8px; }
-.sm-task-btns :deep(.el-button) { flex: 1; height: 48px; margin: 0; }
+.sm-task-btns :deep(.el-button) { flex: 1; height: 52px; margin: 0; font-size: 16px; }
+/* 重拍:车间单手戴手套按,比「拍照」再大一号、给醒目的橙色描边(2026-12-07 用户口径「重拍按钮大一点」) */
+.sm-task-btns :deep(.el-button.sm-btn-retake) {
+  height: 56px; flex: 1.1; font-size: 17px; font-weight: 600;
+  border-width: 2px; border-color: var(--el-color-warning); color: var(--el-color-warning-dark-2);
+}
+.sm-task-btns :deep(.el-button.sm-btn-retake:not(.is-disabled):hover) {
+  background: var(--el-color-warning-light-9); border-color: var(--el-color-warning);
+}
+/* 点照片看大图:可点的图给放大手势,配合下面那句「点照片可放大看效果」 */
+.sm-zoomable { cursor: zoom-in; }
+.sm-zoomable:active { opacity: .82; }
+.sm-hint-zoom { color: var(--el-color-primary); }
+
+/* 大图遮罩(点任意处关闭):黑底、图片居中铺满但不裁切 */
+.sm-viewer { position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center;
+  padding: 24px 16px; background: rgba(0, 0, 0, .93); }
+.sm-viewer-img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.sm-viewer-cap { position: absolute; left: 0; right: 0; bottom: 20px; padding: 0 56px; text-align: center;
+  font-size: 13px; line-height: 1.5; color: #fff; opacity: .92; word-break: break-all; }
+.sm-viewer-close { position: absolute; top: 12px; right: 12px; width: 40px; height: 40px;
+  display: flex; align-items: center; justify-content: center; border-radius: 50%;
+  font-size: 18px; color: #fff; background: rgba(255, 255, 255, .18); }
 
 .sm-all-done { text-align: center; font-size: 13px; color: var(--el-color-success-dark-2); background: var(--el-color-success-light-9); line-height: 1.7; }
 
@@ -499,8 +620,10 @@ async function clearFaceOf(rowIndex, faceKey) {
 .sm-mini.on { background: var(--el-color-success-light-9); }
 .sm-mini-img { width: 44px; height: 44px; object-fit: cover; border-radius: 3px; flex: none; }
 .sm-mini-empty { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 3px; background: var(--el-fill-color); font-size: 12px; color: var(--el-text-color-placeholder); }
-.sm-mini-btns { display: flex; flex-direction: column; gap: 2px; }
-.sm-mini-btns :deep(.el-button) { margin: 0; padding: 2px 6px; font-size: 12px; }
+/* 逐行「拍 / 重拍」:原来是 text + small(字小到现场按不准),2026-12-07 改成实体按钮并放大 */
+.sm-mini-btns { display: flex; flex-direction: column; gap: 4px; margin-left: auto; flex: none; }
+.sm-mini-btns :deep(.el-button) { margin: 0; min-height: 36px; min-width: 62px; padding: 0 12px; font-size: 13px; }
+.sm-mini-btns :deep(.el-button + .el-button) { margin-left: 0; }
 
 .sm-empty { padding: 16px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); line-height: 1.6; }
 .sm-err, .sm-ok { margin: 10px 12px 0; padding: 10px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5; }

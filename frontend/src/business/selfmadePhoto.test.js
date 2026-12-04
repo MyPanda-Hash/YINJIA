@@ -11,6 +11,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   FACES, hasPhoto, photoNames, anchorOf, rowProgress, photoProgress, nextPhotoTask, missingFaces, docPhotoState,
+  docShootable,
 } from './selfmadePhoto.js'
 
 const row = (id, front = '', back = '') => ({ 行id: id, 序号: String(id), 正面照片: front, 反面照片: back })
@@ -104,4 +105,24 @@ test('进度与列表状态', () => {
   assert.equal(docPhotoState({ 行数: 3, 完成行数: 1 }).text, '待拍照')
   assert.equal(docPhotoState({ 行数: 0, 完成行数: 0 }).text, '无子批次')
   assert.equal(docPhotoState({ 行数: 3, 完成行数: 3 }).complete, true)
+})
+
+/**
+ * 2026-12-07 用户报「自制料拍照,怎么有这么多空数据,实际我看服务器只有两个未拍摄的」。
+ * 钉住:列表卡片能不能拍,只看有没有子批次行;行数为 0 时说清楚该回电脑端做什么。
+ */
+test('列表卡片:只有子批次行 > 0 才拍得了;空壳 / 没录子批次分开说', () => {
+  // 正常录入的单(有子批次)—— 哪怕一张都没拍,也是"能拍"
+  assert.deepEqual(docShootable({ 行数: 2, 材料名: 'X14', 主批次: 'P1' }), { canShoot: true, tone: 'ok', text: '' })
+
+  // 头填了、明细空:点进去确实没东西可拍 ⇒ 提示回电脑端补子批次
+  assert.deepEqual(docShootable({ 行数: 0, 材料名: 'X14', 主批次: 'P1' }),
+    { canShoot: false, tone: 'warn', text: '没录子批次' })
+  assert.equal(docShootable({ 行数: 0, 材料名: '', 主批次: 'P1' }).tone, 'warn')
+
+  // 连材料名/主批次都空 = 电脑端「新增」只建了空壳(截图里 19 条的形态)
+  assert.deepEqual(docShootable({ 行数: 0, 材料名: '—', 主批次: '—' }).canShoot, false)
+  assert.equal(docShootable({ 行数: 0, 材料名: '—', 主批次: '—' }).tone, 'blank')
+  assert.equal(docShootable({}).tone, 'blank', '缺字段也按空壳处理,不能抛')
+  assert.equal(docShootable(null).canShoot, false)
 })
