@@ -433,12 +433,43 @@ test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDoc
   // 2026-12-06 图1「开始/结束时间、转速、物料水分 = 手动输入」⇒ 页面上必须有这 4 个输入点
   assert.match(vue, /v-model="params\.开始时间"/, '开始时间手填')
   assert.match(vue, /v-model="params\.结束时间"/, '结束时间手填')
-  assert.match(vue, /v-model="params\.转速"/, '转速手填')
+  assert.match(vue, /v-model="params\.转速"/, '转速(2026-12-06 起是「可选可输」的下拉)')
   assert.match(vue, /v-model="params\.物料水分"/, '物料水分手填')
+  // 转速做成选项:候选取服务端历史值(转速选项),且允许手输新的
+  assert.match(vue, /speedOptions/, '转速候选要取自 /px/mix/task 的 转速选项')
+  // 用 el-autocomplete(不是 el-select 的 allow-create):后者实测会吞掉"输入后直接提交"的值。
+  // ⚠ 只查**去掉注释**后的模板 —— 注释里正解释"为什么不用 allow-create",直接匹配整文件会假红。
+  const tplOnly = vue.replace(/<!--[\s\S]*?-->/g, '')
+  assert.match(tplOnly, /el-autocomplete/, '转速用 el-autocomplete(输入即取值,不会吞输入)')
+  assert.match(tplOnly, /:fetch-suggestions="querySpeeds"/, '候选由 speedOptions 过滤给出')
+  assert.doesNotMatch(tplOnly, /allow-create/, 'el-select + allow-create 会吞输入,禁止再用')
   // 缺格不许提交,提交体必须由纯函数组装(字段名与后端 saveDoc 逐字对应,单测已钉)
   assert.match(vue, /checkMixParams\(/, '提交前必须过 checkMixParams 校验')
   assert.match(vue, /buildSaveDocPayload\(\{ order: head\.value, params: params\.value \}\)/,
     '提交体必须由 buildSaveDocPayload 组装(别在组件里手拼字段)')
+})
+
+test('扫码混料明细页:手机端**不打混料报表**,提交后直接进半成品称重打标(2026-12-06)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
+  // 用户口径:「现在手机端不用打印报表了……点击提交,混料记录那边就要有记录,然后就跳转等待重新成品秤重,
+  //   打印半成品的标识卡。」⇒ 这一页不许再出现混料单打印(printSlip / MIX_SLIP / 打印次数累加)
+  assert.doesNotMatch(vue, /printSlip/, '手机端不再调打印通道')
+  assert.doesNotMatch(vue, /\/px\/mix\/printed/, '不再累加混料单打印次数')
+  assert.doesNotMatch(vue, /提交并打印/, '底栏文案不再是「提交并打印」')
+  // 提交成功后必须跳到半成品称重页(单据身份 = 混料单号)
+  assert.match(vue, /MOBILE_SEMI_PRINT\/doc', query: \{ docNo: no/, '提交成功要跳到半成品称重/打标页')
+  // 已保存单据的底栏给「去称重 / 打半成品标」,而不是补打印
+  assert.match(vue, /goSemiPrint/, '只读页要能直接进半成品称重')
+  assert.match(vue, /去称重 \/ 打半成品标/, '底栏文案')
+})
+
+test('扫码混料列表页:带「半成品称重 · 打标」入口(菜单合并后仍要能进补打)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixScan.vue'), 'utf8')
+  assert.match(vue, /goSemiPrint/, '列表页要有半成品入口')
+  assert.match(vue, /MOBILE_SEMI_PRINT/, '入口指向 /panelx/list/MOBILE_SEMI_PRINT')
+  assert.match(vue, /半成品称重 · 打标/, '入口文案')
 })
 
 test('扫码混料扫码:只走 YjNative 桥,不再用 @capacitor-mlkit(手搓壳没装这个原生插件)', () => {

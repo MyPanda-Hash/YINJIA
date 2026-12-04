@@ -24,7 +24,7 @@
     <div class="sd-top">
       <span class="sd-back" @click="goBack">‹</span>
       <div class="sd-head">
-        <span class="sd-title">{{ tt('半成品打印') }}</span>
+        <span class="sd-title">{{ tt('半成品称重 · 打标') }}</span>
         <span class="sd-sub2">{{ head.混料单号 || docNo }}</span>
       </div>
       <span class="sd-state" :class="{ done: allPrinted }">{{ allPrinted ? tt('已打印') : tt('待打印') }}</span>
@@ -205,7 +205,7 @@ onBeforeUnmount(() => stopScalePolling())
 watch(docNo, () => { head.value = {}; pieces.value = []; errText.value = ''; okText.value = ''; load() })
 
 async function load() {
-  if (!docNo.value) { errText.value = tt('没有指定单据:请从「半成品打印」列表点进来'); return }
+  if (!docNo.value) { errText.value = tt('没有指定单据:请从「扫码混料 → 半成品称重 · 打标」列表点进来'); return }
   loading.value = true
   try {
     const res = await request.get('/px/semi/print/doc', { params: { docNo: docNo.value } })

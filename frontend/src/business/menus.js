@@ -457,20 +457,17 @@ export const menuTree = [
           //   提交保存一笔,全部扫完,整单保存。保存后自动打印,并且保留单据,重新扫码后进入可以补打印。」)。
           //   · 落库 = 混料记录 wo_mixing_list(「生产过程 → 混料记录」的底表,保存后电脑端立刻可查);
           //   · 与「生产领料」的取料差别是刻意的:领料读《组装物料清单》,混料读《物料清单》;
-          //   · 打印 = 新增「混料单」类型(自动打印页可勾),提交即打、重扫工单可补打。
+          //   · **2026-12-06 口径变更**:手机端不再打混料报表 —— 提交只落库,然后直接跳半成品称重/打标页。
           // 位置:紧跟「其他退料」之后 —— 混料是首道工序,与其他扫码登记同属现场作业页。
           { code: 'mobileMixScan', title: '扫码混料', path: '/panelx/list/MOBILE_MIX_SCAN', panelCode: 'MIX_SCAN', icon: 'ScaleToOriginal' },
-          // 半成品打印 / 半成品领料(2026-12-05 新增)。用户口径:
-          //   「半成品打印:就是在混料提交后,要根据混料单据号保存,就跳转到半成品打印对应单据的界面。
-          //    也可以后面进入到半成品打未印单据进行,进入对应单据,进行称重后打印。」
+          // 半成品领料(2026-12-05 新增)。用户口径:
           //   「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
           //    就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」
-          //   · 两张都是**页面级虚拟面板**(SEMI_PRINT / SEMI_PICK,见后端 PagePanelRegistry),
-          //     地址 /panelx/list/MOBILE_SEMI_PRINT|MOBILE_SEMI_PICK 在 router 里是静态路由;
-          //   · 顺序 = 混料之后:混料提交直接跳半成品打印,称完打完才有"半成品领料"这一手;
-          //   · 电脑端记录表不在这里:半成品领料记录是 yj_panel 的 SEMI_PICK_LIST,
-          //     挂在「生产过程」组(与混料记录挨着),不在手机扫码菜单里。
-          { code: 'mobileSemiPrint', title: '半成品打印', path: '/panelx/list/MOBILE_SEMI_PRINT', panelCode: 'SEMI_PRINT', icon: 'Ticket' },
+          //   · 页面级虚拟面板 SEMI_PICK(见后端 PagePanelRegistry),地址在 router 里是静态路由;
+          //   · 电脑端记录表是 yj_panel 的 SEMI_PICK_LIST,挂在「生产过程」组(与混料记录挨着)。
+          //   · 「半成品打印」不再单独占一个菜单(2026-12-06 用户口径:「把扫码混料和半成品打印合并成
+          //     扫码混料就行」):混料提交后自动进那一单的称重/打标页,补打从「扫码混料」页里的入口进
+          //     (路由 /panelx/list/MOBILE_SEMI_PRINT|MOBILE_SEMI_PRINT/doc 仍然在,只是不在左栏菜单里)。
           { code: 'mobileSemiPick', title: '半成品领料', path: '/panelx/list/MOBILE_SEMI_PICK', panelCode: 'SEMI_PICK', icon: 'Box' },
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。

@@ -343,21 +343,22 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   //   (2026-11-16:在「生产领料」后插入「其他领料 / 其他退料」两页,原有 4 项的相对顺序不变)
   //   (2026-11-18:再插入「生产退料」—— 退料从生产领料里独立成面板,紧跟生产领料之后)
   //   (2026-12-05:混料之后插入「半成品打印 / 半成品领料」—— 混料提交直接跳半成品打印)
+  //   (2026-12-06:「半成品打印」并入「扫码混料」不再单独占菜单 —— 混料提交后自动进那一单的称重/打标页)
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
     ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet',
-      'mobileMixScan', 'mobileSemiPrint', 'mobileSemiPick', 'mobileReport', 'printStation'])
+      'mobileMixScan', 'mobileSemiPick', 'mobileReport', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
     ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET',
-      'MIX_SCAN', 'SEMI_PRINT', 'SEMI_PICK', 'MOBILE_REPORT', 'PRINT_STATION'])
+      'MIX_SCAN', 'SEMI_PICK', 'MOBILE_REPORT', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
     ['生成工单领料/退料单', '生产领料', '生产退料', '其他领料', '其他退料',
-      '扫码混料', '半成品打印', '半成品领料', '工序报工', '自动打印'])
+      '扫码混料', '半成品领料', '工序报工', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
     '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
     '/panelx/list/MOBILE_MIX_SCAN',
-    '/panelx/list/MOBILE_SEMI_PRINT', '/panelx/list/MOBILE_SEMI_PICK',
+    '/panelx/list/MOBILE_SEMI_PICK',
     '/panelx/list/MOBILE_REPORT', '/sys/printStation',
   ])
   // 2026-11-16:其他领料 = 其他出库单(扣库存);其他退料 = 生产退料单(业务类型仍写「生产退料」)

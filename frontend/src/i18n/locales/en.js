@@ -7214,6 +7214,18 @@ export default {
     '可按 单据编号 / 工单号 / 产品 / 物料 搜索,或清空条件看全部': 'Search by document no. / work order / product / material, or clear the filters to see everything',
     '这张单保存于 2026-12-06 之前:转速 / 物料水分 / 确认人': 'This document was saved before 2026-12-06: speed / material moisture / confirmed by',
     ' 是之后才开始采集的字段,空白属于历史数据;「配方版本号」取该产品《混料物料清单》的表头版本,清单未维护时为空。新提交的单会自动带上这些值。': ' are fields that only started being captured afterwards, so blanks here are historical data; "Formula version" comes from the header of that product\'s Mixing BOM and stays blank when no BOM is maintained. Newly submitted documents carry these values automatically.',
+
+    // ── 2026-12-06:手机端不打混料报表,扫码混料 + 半成品打印合并 ──
+    '去称重 / 打半成品标': 'Weigh & print semi-finished label',
+    '提交后生成一张混料单(混料记录里立刻可查),并进入半成品称重打标;本单不能再修改。确定提交?': 'Submitting creates a mixing document (immediately searchable in Mixing Records) and opens semi-finished weighing/labelling; it cannot be edited afterwards. Submit?',
+    '已提交的混料单只能查看;要再配一锅请回「扫码混料」扫工单码重新开一张。下方「去称重 / 打半成品标」接着做半成品': 'A submitted mixing document is read-only; scan the work order again in Mixing Scan to start another batch. Use "Weigh & print semi-finished label" below to continue with semi-finished pieces',
+    '半成品称重 · 打标': 'Semi-finished weighing & labelling',
+    '混料提交后也会自动到这里': 'Also reached automatically after submitting a mixing document',
+    '打开待称重 / 待打标单据': 'Open documents awaiting weighing / labelling',
+    '选择或输入转速': 'Select or enter speed',
+    '按混料单找单 → 逐件称重 → 打标识卡（混料提交后会自动到这里）': 'Find a document by mixing no. → weigh each piece → print the ID card (reached automatically after submitting a mixing document)',
+    '没有指定单据:请从「扫码混料 → 半成品称重 · 打标」列表点进来': 'No document specified: open it from Mixing Scan → Semi-finished weighing & labelling',
+    '扫工单码 → 进该工单行的混料单明细;扫/输入混料单号(PL…)→ 打开已保存的单据': 'Scan the work-order code to open that line\'s mixing document; scan/enter a mixing document no. (PL…) to open a saved document',
   },
 
 }

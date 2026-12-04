@@ -61,8 +61,21 @@
         <el-button v-if="nativeScan" size="large" @click="scanInto">{{ tt('扫码') }}</el-button>
       </div>
       <div class="mm-hint">
-        {{ tt('扫工单码 → 进该工单行的混料单明细;扫/输入混料单号(PL…)→ 打开已保存的单据(可补打印)') }}
+        {{ tt('扫工单码 → 进该工单行的混料单明细;扫/输入混料单号(PL…)→ 打开已保存的单据') }}
         {{ tt('工单有多行时会列出候选让你选,不替你先猜一行') }}
+      </div>
+    </section>
+
+    <!-- 半成品称重 / 打标入口(2026-12-06:半成品打印合并进「扫码混料」,不再单独占菜单) -->
+    <section class="mm-card">
+      <div class="mm-sec">
+        <span>{{ tt('半成品称重 · 打标') }}</span>
+        <span class="mm-sec-num">{{ tt('混料提交后也会自动到这里') }}</span>
+      </div>
+      <div class="mm-row">
+        <el-button type="primary" size="large" class="mm-semi-btn" @click="goSemiPrint">
+          {{ tt('打开待称重 / 待打标单据') }}
+        </el-button>
       </div>
     </section>
 
@@ -123,7 +136,7 @@
       </template>
     </section>
 
-    <!-- 已完成:已保存的混料单(点进去只读 + 补打印) -->
+    <!-- 已完成:已保存的混料单(点进去只读;底栏可去半成品称重/打标) -->
     <section class="mm-card">
       <div class="mm-grp-head" @click="openDone = !openDone">
         <span class="mm-grp-title">{{ tt('已完成') }}</span>
@@ -347,11 +360,19 @@ function openDoc(woNo, lineNo) {
   router.push({ path: '/panelx/list/MOBILE_MIX_SCAN/doc', query: { wo, line: String(Number(lineNo) || 0) } })
 }
 
-/** 打开已保存的混料单(只读 + 补打印) */
+/** 打开已保存的混料单(只读;底栏可去半成品称重/打标) */
 function openSaved(docNo) {
   const no = String(docNo || '').trim()
   if (!no) return
   router.push({ path: '/panelx/list/MOBILE_MIX_SCAN/doc', query: { docNo: no } })
+}
+
+/**
+ * 去「半成品称重 · 打标」列表(2026-12-06:半成品打印并入扫码混料,不再单独占菜单)。
+ * 页面路由不变(/panelx/list/MOBILE_SEMI_PRINT),只是入口挪到这里。
+ */
+function goSemiPrint() {
+  router.push({ path: '/panelx/list/MOBILE_SEMI_PRINT' })
 }
 </script>
 

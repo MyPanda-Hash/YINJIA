@@ -331,6 +331,9 @@ public class MixScanService {
                 "SELECT MIN(asp_time1) FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ?"
                         + " AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                 java.sql.Timestamp.class, woNo, useLine, MARK_DRAFT))));
+        // 「转速」在页面上是**选项**(2026-12-06 用户口径「填四个:时间、转速…」):
+        // 候选取历史已用过的值(同一车间就那几个数),同时允许手输新的 —— 不硬编码一份字典。
+        out.put("转速选项", speedOptions());
         out.put("应投合计", round4(requiredSum).doubleValue());
         out.put("明细", lines);
         Map<String, Object> prog = new LinkedHashMap<>();
@@ -1236,8 +1239,32 @@ public class MixScanService {
         return ready;
     }
 
-    /** 纸面「序号」:**自动生** = 本单开始的当天,排在这张单之前的混料单数 + 1(取不到就给 1) */
-    private int docSeqOf(String docNo, Object anchor) {
+    /**
+     * 「转速」的历史候选(手机端做成**可选可输**的下拉,2026-12-06 用户口径)。
+     *
+     * <p>为什么要候选:现场同一台机台的转速就那几个数(1200/1500…),每次手打容易打错一个 0;
+     * 但又不该硬编码一份字典(不同车间型号不一样)⇒ 取**已用过的值**,同时允许自己输入新的。
+     * 列不存在(迁移没跑)或查询出错一律回空列表,页面退化成纯输入框。
+     */
+    private List<String> speedOptions() {
+        if (!paramCols()) return List.of();
+        try {
+            List<String> out = new ArrayList<>();
+            for (String v : jdbc.queryForList(
+                    "SELECT DISTINCT TOP 20 转速 FROM dbo.wo_mixing_list"
+                            + " WHERE ISNULL(asp_cancel,'N') <> 'Y' AND LTRIM(RTRIM(ISNULL(转速,''))) <> ''"
+                            + " ORDER BY 转速 DESC", String.class)) {
+                String t = trim(v);
+                if (!t.isEmpty()) out.add(t);
+            }
+            return out;
+        } catch (Exception e) {
+            log.warn("混料转速候选取数失败(页面退化成纯输入):{}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /** 纸面「序号」:**自动生** = 本单开始的当天,排在这张单之前的混料单数 + 1(取不到就给 1) */    private int docSeqOf(String docNo, Object anchor) {
         java.sql.Timestamp t = timestampOf(anchor);
         if (t == null) return 1;
         try {
