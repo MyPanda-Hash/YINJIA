@@ -51,6 +51,9 @@ test('③ 前端工序卡:4 道及以上按两列排', () => {
   assert.ok(vue.includes('\n.mp-ops--many .mp-op { flex: 1 1 calc(50% - 4px); min-width: 0; }'), '两列规则必须存在')
   // 三道及以下的排版不动
   assert.ok(vue.includes('\n.mp-op {\n  flex: 1 1 96px; min-width: 96px;'), '三道及以下仍是原 flex 规则')
+  // 两列后卡片只有 ~145px:「可报 1700 可加工量 2000」换行时不许把「可报」拆成 可 / 报
+  assert.ok(vue.includes('<span class="mp-op-lb">{{ tt(\'可报\') }}</span>'), '「可报」标签必须是独立 span')
+  assert.ok(vue.includes('\n.mp-op-lb, .mp-op-flow b, .mp-op-avail { white-space: nowrap; }'), '标签/数值不可折行')
 })
 
 test('④ 工序清单仍取后端下发的「工序台账」(不在前端另算一套)', () => {

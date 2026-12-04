@@ -87,7 +87,7 @@
               <!-- 按量流转(2026-11-11 用户口径):本道能报多少 = **上一道已审完工量**流下来的量,
                    不是本道的计划量。工序1 计划 500 只报 200 ⇒ 工序2 这里显示"可报 200"。 -->
               <div class="mp-op-flow" :title="tt('本道可报量 = 上一道已审核完工量(按量流转)')">
-                {{ tt('可报') }} <b>{{ fmt(leftOf(op)) }}</b>
+                <span class="mp-op-lb">{{ tt('可报') }}</span> <b>{{ fmt(leftOf(op)) }}</b>
                 <span class="mp-op-avail">{{ tt('可加工量') }} {{ fmt(op.可加工量 || 0) }}</span>
               </div>
               <div class="mp-op-bar"><i :style="{ width: pct(op) + '%' }"></i></div>
@@ -626,9 +626,12 @@ async function submit() {
 .mp-op-pending { color: var(--el-color-warning); }
 /* 按量流转(2026-11-11):本道可报量 = 上一道已审核完工量流下来的量 —— 现场一眼看到"还能报多少" */
 .mp-op-flow {
-  display: flex; align-items: baseline; gap: 6px;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px;
   margin-top: 3px; font-size: 11px; color: var(--el-text-color-secondary);
 }
+/* 4 道工序时手机两列只有 ~145px:「可报 1700 可加工量 2000」换行时**不许把「可报」拆成两个字**
+   (2026-12-04 实测 375 宽下「可报」被断成 可 / 报)—— 标签各自成一个不可折的 flex 项,只在项之间换行。 */
+.mp-op-lb, .mp-op-flow b, .mp-op-avail { white-space: nowrap; }
 .mp-op-flow b { color: var(--el-color-primary); font-size: 13px; }
 .mp-op-avail { color: var(--el-text-color-placeholder); }
 .mp-op-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--el-fill-color); overflow: hidden; }

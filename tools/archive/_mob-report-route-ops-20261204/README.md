@@ -48,7 +48,7 @@
 | 旧代码(8090)看 `GD-2026-11-0017` | 3 张卡(成型/切炭/组装),**可加工量/可报全 0** —— 复现 |
 | 新代码(8091)看同一单 | **4 张卡**:投料 可报 30 可加工量 30;成型/切炭/组装 0(等投料流入) |
 | 新代码提交投料 100(`GD-2026-11-0027`) | `BG-2026-12-0003` 已审核;`plang.当前工序` 投料→**成型**;成型 可加工量 **100**、可报 100 |
-| 手机宽度 375/390/430 | 4 张卡 2×2(145/152/172px),「可报 X 可加工量 Y」一行读得完,`scrollWidth == innerWidth`(无横向滚动) |
+| 手机宽度 375/390/430 | 4 张卡 2×2(145/152/172px),`scrollWidth == innerWidth`(无横向滚动);数字到四位数时「可加工量」换到第二行,但「可报」不再被拆成两个字(`.mp-op-lb` + `white-space: nowrap`) |
 | 桌面宽度 | 4 张卡一行,抬头「GY-CB-STD · 4 道工序」 |
 
 截图(仓库规矩 `*.png` 不入库,原件留在本机 `_scratch/ego-report4/`):`round-06.png`(桌面 4 卡)、`round-10-375.png` / `round-10-390.png`(手机两列)。
@@ -63,6 +63,8 @@ UPDATE dbo.plang SET [当前工序]=NULL,[当前工序完工量]=NULL,[完工状
 DELETE FROM dbo.bs_route WHERE 工艺路线编码=N'GY-CB-STD' AND 工序名称=N'投料' AND asp_user1=N'fixture-20261204';  -- 1 行
 UPDATE dbo.bs_route SET 加工顺序=加工顺序-1, asp_user2=NULL, asp_time2=NULL WHERE 工艺路线编码=N'GY-CB-STD' AND asp_user2=N'fixture-20261204';  -- 3 行
 ```
+第二批(round-03 在 4 道台账的 GD-2026-10-0228#3 上试报的「切炭 10」)同样清掉:`DELETE scjl id=5430`、`DELETE yj_doc_status id=39373`、`UPDATE wo_process_line id=20132 状态=计划/实际生产线=NULL/落实时间=NULL`;复跑页面:切炭回到 0/6000、组装回到 0(可加工量 0)、今日报工为空。
+
 复核:`GY-CB-STD` 恢复 成型(1)/切炭(2)/组装(3);`GD-2026-11-0027` 报工 0 行、单据状态 0 行;
 `bs_op` 未加过投料(报工保存不校验工序字典,已实测)。号池 `BG-2026-12-0003` 用掉一个号,不回填。
 
