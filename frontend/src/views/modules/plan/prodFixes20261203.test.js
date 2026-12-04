@@ -4,7 +4,8 @@
  * ① 工单排产:未完成数量进表格底部合计框(见 workOrderBoardUnfinished.test.js);
  * ② 工序报工电脑端建单没有产品编码/名称 ⇒ 填工单号+工单行号即带入,保存时后端落库,
  *    报工记录补「产品名称」列;
- * ③ 生产工单状态筛选:平铺单选收进一个按钮,新增「排产状态」(已排产/未排产);
+ * ③ 生产工单状态筛选:平铺单选收进一个按钮,候选含「已排产/未排产」
+ *    (2026-12-04 用户口径「状态全都在一列,不需要分开」⇒ 并成一组单选);
  * ④ 工艺路线(ROUTE)左侧单据选择栏。
  */
 import test from 'node:test'
@@ -42,17 +43,23 @@ test('② 工序报工明细:填工单号+行号带入产品编码/名称/规格
   assert.ok(read('tools/db-migrations.txt').includes('migrate-wo-report-product-cols-20261203.sql'), '迁移必须登记进链')
 })
 
-test('③ 生产工单筛选:一个按钮内两组条件,新增排产状态', () => {
-  assert.match(list, /<el-popover[\s\S]{0,600}popper-class="wol-filter-pop"/, '筛选用一个弹层按钮承载')
+test('③ 生产工单筛选:一个按钮、一组状态(2026-12-04 并成一组)', () => {
+  assert.match(list, /<el-popover[\s\S]{0,900}popper-class="wol-filter-pop"/, '筛选用一个弹层按钮承载')
   assert.doesNotMatch(list, /<span class="wol-lb" style="margin-left: auto">\{\{ tt\('筛选'\) \}\}:<\/span>/, '不再平铺「筛选:」标签')
-  assert.match(list, /v-model="stateFilter"/, '保留工单状态一组')
-  assert.match(list, /v-model="schedFilter"/, '新增排产状态一组')
-  assert.match(list, /const schedFilter = ref\(''\)/, '排产状态要有状态')
-  assert.match(list, /schedFilter\.value === '未排产' && r\.生产状态 !== '未排产'/, '未排产判据 = 生产状态未排产')
-  assert.match(list, /schedFilter\.value === '已排产' && r\.生产状态 === '未排产'/, '已排产判据 = 非未排产')
+  assert.match(list, /v-model="statusFilter"/, '状态筛选一组')
+  assert.match(list, /const statusFilter = ref\(''\)/, '筛选要有状态')
+  assert.match(list, /statusFilter\.value === '未完工' && r\.生产状态 === '完工'/, '未完工判据 = 生产状态完工')
+  assert.match(list, /statusFilter\.value === '未排产' && r\.生产状态 !== '未排产'/, '未排产判据 = 生产状态未排产')
+  assert.match(list, /statusFilter\.value === '已排产' && r\.生产状态 === '未排产'/, '已排产判据 = 非未排产')
   assert.match(list, /function clearFilter\(\)/, '要有清空筛选')
-  assert.match(list, /\{\{ tt\('排产状态'\) \}\}/, '按钮内要有排产状态标题')
-  assert.ok(en.includes("'排产状态'"), 'en.js 缺译名:排产状态')
+  // 2026-12-04 用户口径「这个状态全都在一列内容,不需要分开」⇒ 弹层里只有一组单选,5 个候选同排
+  const at = list.indexOf('popper-class="wol-filter-pop"')
+  const pop = list.slice(at, list.indexOf('</el-popover>', at))
+  assert.equal((pop.match(/<el-radio-group/g) || []).length, 1, '筛选弹层里只留一组单选')
+  assert.equal((pop.match(/<el-radio-button/g) || []).length, 5, '全部/未完工/已完工/已排产/未排产 共 5 个候选')
+  assert.doesNotMatch(pop, /排产状态/, '不再单独分「排产状态」一段')
+  assert.match(pop, /当前结果'\) \}\} \{\{ filtered\.length \}\}/, '「当前结果」要按筛选后的行数')
+  assert.ok(en.includes("'状态'"), 'en.js 缺译名:状态')
 })
 
 test('④ 工艺路线:注册左栏 + 单号/日期/状态候选键认工艺路线字段', () => {
