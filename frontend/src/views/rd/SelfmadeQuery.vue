@@ -35,31 +35,17 @@
              前端不再自己猜锚点 —— 历史单据保存换号后，附件可能还挂在旧单号下。
              清单为空但列里存着文件名时，**保留文件名文本**（2026-11-20 用户报障：不能把已有信息藏成「—」），
              点击提示「仅记录文件名，原文件未入库」；真没有才显示「—」。 -->
-        <el-table-column :label="tt('流程卡')" width="150">
+        <el-table-column v-for="c in ATT_COLS" :key="c.key" :label="tt(c.key)" :width="150">
           <template #default="{ row }">
             <FileAttachCell
-              v-if="attachList(row, '流程卡').length" :panel-code="'RD_SELFMADE'" :doc-no="row['单据编号']"
-              :field-key="row['明细id'] ? `流程卡-${row['明细id']}` : '流程卡'" :attachments="attachList(row, '流程卡')"
+              v-if="attachList(row, c.key).length" :panel-code="'RD_SELFMADE'" :doc-no="row['单据编号']"
+              :field-key="row['明细id'] ? `${c.key}-${row['明细id']}` : c.key" :attachments="attachList(row, c.key)"
               :can-edit="false"
             />
             <span
-              v-else-if="legacyText(row, '流程卡')" class="smq-file smq-legacy"
-              @click="showLegacyOnly(row, '流程卡')"
-            >{{ legacyText(row, '流程卡') }}</span>
-            <span v-else class="smq-file">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tt('配料表')" width="150">
-          <template #default="{ row }">
-            <FileAttachCell
-              v-if="attachList(row, '配料表').length" :panel-code="'RD_SELFMADE'" :doc-no="row['单据编号']"
-              :field-key="row['明细id'] ? `配料表-${row['明细id']}` : '配料表'" :attachments="attachList(row, '配料表')"
-              :can-edit="false"
-            />
-            <span
-              v-else-if="legacyText(row, '配料表')" class="smq-file smq-legacy"
-              @click="showLegacyOnly(row, '配料表')"
-            >{{ legacyText(row, '配料表') }}</span>
+              v-else-if="legacyText(row, c.key)" class="smq-file smq-legacy"
+              @click="showLegacyOnly(row, c.key)"
+            >{{ legacyText(row, c.key) }}</span>
             <span v-else class="smq-file">—</span>
           </template>
         </el-table-column>
@@ -101,6 +87,8 @@ const rows = ref([])
 const loading = ref(false)
 const denied = ref(false)
 const FIELDS = ['主批次', '材料名', '子批次', '异常情况描述', '录入人', '单据日期']
+/** 四个附件格（顺序 = 表格列序；2026-12-04 追加手机拍的正/反面照片） */
+const ATT_COLS = [{ key: '流程卡' }, { key: '配料表' }, { key: '正面照片' }, { key: '反面照片' }]
 const q = reactive({ name: '', batchFrom: '', batchTo: '', field: '主批次', keyword: '' })
 const qr = reactive({ open: false, dataUrl: '', text: '' })
 
@@ -136,8 +124,12 @@ function fileNamesOf(row, field) {
   return names || String(row?.[field] || '')
 }
 
-/** 合并列（索引按当前列序）：0 主批次 / 5 录入人 / 6 材料名 / 8 二维码 */
-const MERGE_COLS = [0, 5, 6, 8]
+/**
+ * 合并列（索引按当前列序）：0 主批次 / 7 录入人 / 8 材料名 / 10 二维码。
+ * 列序 = 0 主批次 | 1 子批次 | 2 流程卡 | 3 配料表 | 4 正面照片 | 5 反面照片
+ *        | 6 异常情况描述 | 7 录入人 | 8 材料名 | 9 录入日期 | 10 二维码
+ */
+const MERGE_COLS = [0, 7, 8, 10]
 /** 按「单据编号」把行分组（一张单 = 一个主批次），得到每组的首行下标 → 行数 */
 const groupSpans = computed(() => {
   const map = {}
@@ -175,9 +167,10 @@ async function load() {
 
 async function exportExcel() {
   const XLSX = await import('xlsx')
-  const aoa = [[tt('主批次'), tt('子批次'), tt('材料名'), tt('流程卡'), tt('配料表'), tt('异常情况描述'), tt('录入人'), tt('录入日期')]]
+  const aoa = [[tt('主批次'), tt('子批次'), tt('材料名'), tt('流程卡'), tt('配料表'), tt('正面照片'), tt('反面照片'), tt('异常情况描述'), tt('录入人'), tt('录入日期')]]
   for (const r of rows.value) {
-    aoa.push([r['主批次'] || '', r['子批次'] || '', r['材料名'] || '', fileNamesOf(r, '流程卡'), fileNamesOf(r, '配料表'), r['异常情况描述'] || '', r['录入人'] || '', r['录入日期'] || ''])
+    aoa.push([r['主批次'] || '', r['子批次'] || '', r['材料名'] || '', fileNamesOf(r, '流程卡'), fileNamesOf(r, '配料表'),
+      fileNamesOf(r, '正面照片'), fileNamesOf(r, '反面照片'), r['异常情况描述'] || '', r['录入人'] || '', r['录入日期'] || ''])
   }
   const ws = XLSX.utils.aoa_to_sheet(aoa)
   const wb = XLSX.utils.book_new()

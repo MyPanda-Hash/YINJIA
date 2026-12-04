@@ -191,12 +191,17 @@ public class QueryService {
      * 自制料制程记录查询（2026-11-19 用户口径）：按 材料名 + 批次起止 查，一行 = 一个子批次。
      * 返回列与 Excel《记录查询界面》一致：主批次 / 子批次 / 流程卡 / 配料表 / 异常情况描述 /
      * 录入人 / **录入日期**（用户补充要求显示这一列）。
+     *
+     * <p>2026-12-04 追加 **正面照片 / 反面照片**（+ 各自附件清单）：手机「自制料制程拍照」把每一件拍两面
+     * 存进 `rd_selfmade_detail.正面照片/反面照片`（锚点 `正面照片-&lt;行id&gt;` / `反面照片-&lt;行id&gt;`），
+     * 而这张查询页原先只画 流程卡/配料表 两列 ⇒ 现场拍完回来看是"一片 —"，以为没存上（实测 4 件 8 张都在）。
      */
     public List<java.util.Map<String, Object>> selfmadeRows(String name, String batchFrom, String batchTo, String field, String keyword) {
         StringBuilder sql = new StringBuilder(
                 "SELECT ISNULL(CAST(d.id AS varchar(20)), '') AS 明细id, ISNULL(d.[序号], N'') AS 序号, h.[单据编号], ISNULL(h.[材料名], N'') AS 材料名, ISNULL(h.[主批次], N'') AS 主批次, "
               + "ISNULL(d.[子批次], N'') AS 子批次, ISNULL(d.[流程卡], N'') AS 流程卡, "
-              + "ISNULL(d.[配料表], N'') AS 配料表, ISNULL(d.[异常情况描述], N'') AS 异常情况描述, "
+              + "ISNULL(d.[配料表], N'') AS 配料表, ISNULL(d.[正面照片], N'') AS 正面照片, "
+              + "ISNULL(d.[反面照片], N'') AS 反面照片, ISNULL(d.[异常情况描述], N'') AS 异常情况描述, "
               + "ISNULL(h.[录入人], N'') AS 录入人, ISNULL(CONVERT(varchar(10), h.[单据日期], 23), '') AS 录入日期 "
               + "FROM rd_selfmade_head h JOIN rd_selfmade_detail d ON d.[单据编号] = h.[单据编号] "
               + "WHERE ISNULL(h.asp_cancel, 'N') <> 'Y' AND ISNULL(d.asp_cancel, 'N') <> 'Y'");
@@ -229,6 +234,8 @@ public class QueryService {
             row.put("子批次", rs.getString("子批次"));
             row.put("流程卡", rs.getString("流程卡"));
             row.put("配料表", rs.getString("配料表"));
+            row.put("正面照片", rs.getString("正面照片"));
+            row.put("反面照片", rs.getString("反面照片"));
             row.put("异常情况描述", rs.getString("异常情况描述"));
             row.put("录入人", rs.getString("录入人"));
             row.put("录入日期", rs.getString("录入日期"));
@@ -280,7 +287,8 @@ public class QueryService {
               + "FROM yj_attachment a WHERE a.panel_code = N'RD_SELFMADE' AND ("
               + "a.doc_no IN (" + in + ") OR EXISTS (SELECT 1 FROM rd_selfmade_detail d "
               + "WHERE d.[单据编号] IN (" + in + ") AND a.field_key IN ("
-              + "N'流程卡-' + CAST(d.id AS varchar(20)), N'配料表-' + CAST(d.id AS varchar(20))))) "
+              + "N'流程卡-' + CAST(d.id AS varchar(20)), N'配料表-' + CAST(d.id AS varchar(20)), "
+              + "N'正面照片-' + CAST(d.id AS varchar(20)), N'反面照片-' + CAST(d.id AS varchar(20))))) "
               + "ORDER BY a.id", duplicateArgs(docNos));
         for (java.util.Map<String, Object> row : rows) {
             String no = strOf(row.get("单据编号"));
@@ -291,6 +299,11 @@ public class QueryService {
                     row.get("流程卡"), singleRow));
             row.put("配料表附件", pickSelfmadeFiles(files, "配料表", no, row.get("明细id"), row.get("序号"),
                     row.get("配料表"), singleRow));
+            // 手机「自制料制程拍照」拍的每一件正/反面(2026-12-04:查询页也要显示,否则现场看这张表以为没拍上)
+            row.put("正面照片附件", pickSelfmadeFiles(files, "正面照片", no, row.get("明细id"), row.get("序号"),
+                    row.get("正面照片"), singleRow));
+            row.put("反面照片附件", pickSelfmadeFiles(files, "反面照片", no, row.get("明细id"), row.get("序号"),
+                    row.get("反面照片"), singleRow));
         }
     }
 
