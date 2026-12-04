@@ -5393,3 +5393,8 @@ migrate-selfmade-insp-catalog-20261204.sql
 #         docSheetConfigs.js 的 freeNote 与 DocSheet.vue 的 .q-free-note。
 #   幂等；两账套都执行。
 migrate-qc-bh-free-opinion-20261204.sql
+# 2026-12-04 生产台账补首道「投料」(用户拍板「补 463 行台账」):
+#   2026-12-02 路线加了首道「投料」,存量在制工单台账 wo_process_line 没有该行 ⇒ 按量流转下
+#   成型可加工量恒 0(现场在 MES 报不了成型)。本脚本只补数据:工序序后移 + 插投料行
+#   (序1/已落实/计划数量=排产数量×换算率),幂等;两账套都执行。
+migrate-wo-ledger-touliao-backfill-20261204.sql
