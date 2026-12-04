@@ -5645,11 +5645,9 @@ export default {
     '子批次明细': 'Sub-batch details',
     '银嘉自制功能材料制程记录': 'YINJIA in-house functional material process record',
     '仅记录文件名，原文件未入库': 'Only the file name was recorded; the original file is not in the system',
-    /* ── 2026-12-04:制程记录查询补 正面照片/反面照片 两列(手机拍的每一件正反面) ── */
+    /* ── 2026-12-04:制程记录查询两格附件(手机拍的「正面」并进流程卡、「反面」并进配料表) ── */
     '流程卡': 'Process card',
     '配料表': 'Ingredient sheet',
-    '正面照片': 'Front photo',
-    '反面照片': 'Back photo',
     /* ── 研发管理·样品 → 手填客户（建档打标记）2026-11-18 ── */
     '删除后需要重新填写。': 'It will need to be filled in again.',
 

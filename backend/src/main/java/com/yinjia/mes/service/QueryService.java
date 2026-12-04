@@ -192,9 +192,11 @@ public class QueryService {
      * 返回列与 Excel《记录查询界面》一致：主批次 / 子批次 / 流程卡 / 配料表 / 异常情况描述 /
      * 录入人 / **录入日期**（用户补充要求显示这一列）。
      *
-     * <p>2026-12-04 追加 **正面照片 / 反面照片**（+ 各自附件清单）：手机「自制料制程拍照」把每一件拍两面
-     * 存进 `rd_selfmade_detail.正面照片/反面照片`（锚点 `正面照片-&lt;行id&gt;` / `反面照片-&lt;行id&gt;`），
-     * 而这张查询页原先只画 流程卡/配料表 两列 ⇒ 现场拍完回来看是"一片 —"，以为没存上（实测 4 件 8 张都在）。
+     * <p>2026-12-04（用户口径）：「**正面图片就是对应流程卡，反面就是对应配料表，不用额外增加**」
+     * ⇒ 手机「自制料制程拍照」给每一件拍的**正面**并列到「流程卡」这一格、**反面**并列到「配料表」这一格
+     * （锚点 `正面照片-&lt;行id&gt;` / `反面照片-&lt;行id&gt;`；与电脑端上传的 `流程卡-&lt;行id&gt;` /
+     * `配料表-&lt;行id&gt;` 取并集），**不再单开两列** —— 之前只画 流程卡/配料表 两列、手机又写另外两列，
+     * 现场拍完回来看是"一片 —"，以为没存上。
      */
     public List<java.util.Map<String, Object>> selfmadeRows(String name, String batchFrom, String batchTo, String field, String keyword) {
         StringBuilder sql = new StringBuilder(
@@ -295,16 +297,34 @@ public class QueryService {
             // 「字段名本身」这级兜底只对**单行单**开放：多行单的旧数据整单挂在同一个键下，
             // 逐行复制会把同一份文件贴到每一行（错行比空着更糟）。
             boolean singleRow = rowCountByDoc.getOrDefault(no, 0) == 1;
-            row.put("流程卡附件", pickSelfmadeFiles(files, "流程卡", no, row.get("明细id"), row.get("序号"),
-                    row.get("流程卡"), singleRow));
-            row.put("配料表附件", pickSelfmadeFiles(files, "配料表", no, row.get("明细id"), row.get("序号"),
-                    row.get("配料表"), singleRow));
-            // 手机「自制料制程拍照」拍的每一件正/反面(2026-12-04:查询页也要显示,否则现场看这张表以为没拍上)
-            row.put("正面照片附件", pickSelfmadeFiles(files, "正面照片", no, row.get("明细id"), row.get("序号"),
-                    row.get("正面照片"), singleRow));
-            row.put("反面照片附件", pickSelfmadeFiles(files, "反面照片", no, row.get("明细id"), row.get("序号"),
-                    row.get("反面照片"), singleRow));
+            // 用户口径（2026-12-04）：「**正面图片就是对应流程卡，反面就是对应配料表，不用额外增加**」
+            // ⇒ 手机「自制料制程拍照」拍的两面**并进这两格**，不再单开「正面照片/反面照片」列：
+            //    流程卡 = 电脑端上传的 流程卡-<行id>  ∪ 手机拍的 正面照片-<行id>
+            //    配料表 = 电脑端上传的 配料表-<行id>  ∪ 手机拍的 反面照片-<行id>
+            // 两边都有的行两处都列（同一份文件按附件 id 去重，不会重复出现）。
+            row.put("流程卡附件", mergeSelfmadeFiles(
+                    pickSelfmadeFiles(files, "流程卡", no, row.get("明细id"), row.get("序号"),
+                            row.get("流程卡"), singleRow),
+                    pickSelfmadeFiles(files, "正面照片", no, row.get("明细id"), row.get("序号"),
+                            row.get("正面照片"), singleRow)));
+            row.put("配料表附件", mergeSelfmadeFiles(
+                    pickSelfmadeFiles(files, "配料表", no, row.get("明细id"), row.get("序号"),
+                            row.get("配料表"), singleRow),
+                    pickSelfmadeFiles(files, "反面照片", no, row.get("明细id"), row.get("序号"),
+                            row.get("反面照片"), singleRow)));
         }
+    }
+
+    /** 两批附件按 id 并集（前者在前）；用于「电脑端上传」与「手机拍的那一面」合成同一格。 */
+    private java.util.List<java.util.Map<String, Object>> mergeSelfmadeFiles(
+            java.util.List<java.util.Map<String, Object>> primary,
+            java.util.List<java.util.Map<String, Object>> extra) {
+        if (extra.isEmpty()) return primary;
+        if (primary.isEmpty()) return extra;
+        java.util.LinkedHashMap<Object, java.util.Map<String, Object>> byId = new java.util.LinkedHashMap<>();
+        for (java.util.Map<String, Object> f : primary) byId.put(f.get("id"), f);
+        for (java.util.Map<String, Object> f : extra) byId.putIfAbsent(f.get("id"), f);
+        return new java.util.ArrayList<>(byId.values());
     }
 
     /** 同一批单号再排一遍（SQL 里 doc_no 与 EXISTS 子查询各要一份），保持参数顺序与占位符一致。 */

@@ -7,9 +7,9 @@
  * 只读:一条写语句都没有。
  */
 import { readFileSync } from 'node:fs';
-import mssql from 'mssql';
+import mssql from '../../../deploy/node_modules/mssql/index.js';
 
-const raw = readFileSync('winrm/config.json', 'utf8').replace(/^\uFEFF/, '');
+const raw = readFileSync(new URL('../../../deploy/winrm/config.json', import.meta.url), 'utf8').replace(/^\uFEFF/, '');
 const cfg = JSON.parse(raw).sql;
 
 const DBS = [cfg.db || 'HSDZ_MES', cfg.db_test || 'HSDZ_MES_TEST'];

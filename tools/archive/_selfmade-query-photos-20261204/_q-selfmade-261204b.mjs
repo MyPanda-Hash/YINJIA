@@ -3,9 +3,9 @@
  *   node _q-selfmade-261204b.mjs
  */
 import { readFileSync } from 'node:fs';
-import mssql from 'mssql';
+import mssql from '../../../deploy/node_modules/mssql/index.js';
 
-const cfg = JSON.parse(readFileSync('winrm/config.json', 'utf8').replace(/^\uFEFF/, '')).sql;
+const cfg = JSON.parse(readFileSync(new URL('../../../deploy/winrm/config.json', import.meta.url), 'utf8').replace(/^\uFEFF/, '')).sql;
 const DB = cfg.db_test || 'HSDZ_MES_TEST';
 
 const pool = await mssql.connect({
