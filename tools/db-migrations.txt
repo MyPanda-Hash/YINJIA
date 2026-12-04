@@ -5357,3 +5357,9 @@ migrate-wo-report-product-cols-20261203.sql
 #   端点闸门仍认 recipe 词。本脚本只清库里已授出的 recipe 词。
 #   幂等;两账套都执行。
 migrate-drop-wol-recipe-perm-20261203.sql
+
+# ── 2026-12-04 产成品入库单明细补「备注」(行备注可填 + 转ERP 推 comment) ──
+#   用户口径:「为当前的表格增加备注字段」。物理列 bl_finish_in.[备注] 早存在,
+#   只补 yj_field 登记(place=detail, seq=130, 可编辑、可空);表头「备注」不动。
+#   幂等;两账套都执行。
+migrate-finish-in-line-remark-20261204.sql
