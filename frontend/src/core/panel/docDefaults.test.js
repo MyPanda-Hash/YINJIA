@@ -357,3 +357,26 @@ test('出货检验计划的表单管理人默认崔晓云（2026-11-18 用户口
   assert.equal(form['标题'], '出货检验项目控制计划')
   assert.equal(form['密级'], '保密')
 })
+
+/**
+ * 2026-12-04 用户口径:「这个日期设成默认为填单当天」(不合格品处理单(来料) 纸面最下一行
+ *   「申请人：　年　月　日」那一格 = 字段 label「特采理由日期」)。
+ *
+ * 守三件事:
+ *  ① 新增空白单 ⇒ 日期 = 当天(格式 'YYYY-MM-DD',纸面三段输入才拆得开);
+ *  ② 已有日期(老草稿 / 用户手改)⇒ 不覆盖 —— 否则打开历史单会把签名日期改成今天;
+ *  ③ 键必须是「特采理由日期」:纸面 dateKey 读的就是这个 label,
+ *     写成物理列名以外的东西(如「申请日期」)纸面还是空。
+ */
+test('不合格品处理单(来料):申请人签名日期默认填单当天(仅空值时带出、可改)', () => {
+  const blank = {}
+  applyDocDefaults('QC_TC_IN', blank, USER, { isNew: true, today: T })
+  assert.equal(blank['特采理由日期'], T, '空白单应带出当天 YYYY-MM-DD')
+
+  const filled = { 特采理由日期: '2026-11-20' }
+  applyDocDefaults('QC_TC_IN', filled, USER, { isNew: false, today: T })
+  assert.equal(filled['特采理由日期'], '2026-11-20', '已填日期不得被改成今天')
+
+  // 纸面读的键与这里写的键必须是同一个 label(见 docSheetConfigs.QC_TC_IN 的 dateKey)
+  assert.ok('特采理由日期' in blank, '键必须是字段 label「特采理由日期」')
+})

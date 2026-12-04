@@ -186,6 +186,14 @@ const DOC_DEFAULTS = {
   //   (后者会被 ButtonService.save() 的 body.remove("审核人") 静默丢弃)。
   //   ⚠ 走 DOC_DEFAULTS(仅空值时带出)而不是 LOCKED_PERSON:这是纸面签名不是审批权。
   QC_ASM_INSP: [['表单审核人', '冯敏']],
+  // 2026-12-04 用户口径:「这个日期设成默认为填单当天」——指不合格品处理单(来料)纸面最下一行
+  //   右端「申请人：　　年　　月　　日」那一格(用户截图红框处)。
+  //   落库键 = 「特采理由日期」(见 docSheetConfigs.QC_TC_IN 特采理由行的 dateKey;yj_field 里
+  //   hidden=1、纸面渲染成 年/月/日 三段,存储格式 'YYYY-MM-DD' —— DocSheet.datePart/setDatePart)。
+  //   走 DOC_DEFAULTS(仅空值时带出、用户可改),**不锁只读**:这是申请人签名日期,不是审批落款;
+  //   与 QC_INSP_REC 的「检验日期=@today」同款。已填过的日期(老单/手改)一律不覆盖,
+  //   所以打开历史草稿不会把当时的签名日期改成今天;真正改写的只有**还是空的**那一格。
+  QC_TC_IN: [['特采理由日期', '@today']],
 }
 
 /** 该面板由当前用户锁定的字段标签;没有则 null */
