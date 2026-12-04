@@ -21,10 +21,19 @@
   纸面 17 列里有 11 列是单据级(车间/配方版本号/工艺参数/签字),这些只有 `/px/mix/doc` 才齐;
   左列表只要"单号 + 日期 + 产品 + 行数"就能选单。按需取一张,列表翻页不被 17 列拖慢。
 
+  【出纸(2026-12-07)】
+  用户口径:「混料记录不是要导出,而是要打印,打印的大小就是 A4 纸横过来」
+  ⇒ 工具栏那颗按钮从「导出」换成「打印」:点了就把**当前这张纸**按 A4 横向印出来
+  (`business/print-formats.js#mixSheetHtml`,与打印代理 `Send-MixSheetToPrinter` 同一张纸、
+  同一个 `@page{size:297mm 210mm}`),Excel 导出随之删掉(不留僵尸分支,见代码规范 E1)。
+  走的是**浏览器打印层**(`core/panel/printChannel.js`):电脑端点一下就在**本机**出纸;
+  打印站点那套是手机端「提交即自动打印」的机台代打,电脑端点按钮却跑去车间出纸会和人对不上。
+
   【权限】
-  面板仍是 `WO_MIXING_LIST`(角色授权早就按它发过):列表 `view`,导出 `export`。
+  面板仍是 `WO_MIXING_LIST`(角色授权早就按它发过):列表 `view`。
   纸面接口 `/px/mix/doc` 后端已放宽为 `WO_MIXING_LIST` 或 `MIX_SCAN` 任一可见
-  (见 MixScanController#doc)—— 只有记录查看权的岗位不该因为缺扫码作业权而看不了纸面。
+  (见 MixScanController#doc)—— 只有记录查看权的岗位不该因为缺扫码作业权而看不了纸面;
+  同一条口径也给了「记一次打印」(`/px/mix/printed`),能看这张纸就能打、就能留痕。
 -->
 <template>
   <div class="mr-page" :class="{ 'is-side-wide': sideWide }">
@@ -102,10 +111,11 @@
             {{ tt('当前单据') }} <b>{{ sheet['单据编号'] }}</b>
             · {{ tt('打印次数') }} {{ Number(sheet['打印次数'] || 0) }}
           </span>
-          <el-button v-if="canExport" size="small" type="success" plain :disabled="!sheet"
-                     @click="exportExcel">
-            <el-icon><Download /></el-icon>
-            <span>{{ tt('导出 Excel') }}</span>
+          <!-- 出纸:按《成型配料记录》**A4 横向**印当前这张纸(2026-12-07 用户口径:不是导出,是打印) -->
+          <el-button size="small" type="primary" plain :disabled="!sheet || printing" :loading="printing"
+                     :title="tt('A4 横向打印当前这张纸')" @click="printSheet">
+            <el-icon><Printer /></el-icon>
+            <span>{{ tt('打印') }}</span>
           </el-button>
         </div>
       </div>
@@ -160,22 +170,28 @@
  * 混料记录(WO_MIXING_LIST)—— 左侧单据选择 + 右侧纸面 17 列。
  *
  * 取数:`GET /px/mix/records`(按单据分页)→ 选中后 `GET /px/mix/doc`(纸面抬头 + 明细)。
- * 纯逻辑(列契约 / rowspan / 单元格取值 / 导出列序)在 `business/mixRecordRows.js`。
+ * 出纸:工具栏「打印」→ `business/print-formats.js#mixSheetHtml`(A4 横向)。
+ * 纯逻辑(列契约 / rowspan / 单元格取值)在 `business/mixRecordRows.js`。
  */
 import { computed, onActivated, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Download, Expand, Fold, Search } from '@element-plus/icons-vue'
+import { Expand, Fold, Printer, Search } from '@element-plus/icons-vue'
 import request from '@core/request'
-import { canPanelDo, canViewPanel } from '@core/auth/panelAccess'
+import { canViewPanel } from '@core/auth/panelAccess'
+// 浏览器打印层(全系统唯一的出纸通道):把待打印 HTML 挂进页面隐藏层 + window.print,
+// 打完自动摘层 —— 不弹子窗口(2026-10-18 现场「打印后整页卡死」的教训,见该文件注释)。
+import { printInPage } from '@core/panel/printChannel'
 // 账号信息走应用外壳注入的上下文(core 层不许直接 import stores —— 见 core/request.js 的分层注释;
 // 与 PanelxList.vue 的 `const { user } = useAppContext()` 同一写法)
 import { useAppContext } from '@core/panel-runtime'
 import { tt } from '@/i18n'
-import {
-  MIX_SHEET_COLUMNS, docSubtitle, qtyText, sheetAoa, toSheetView,
-} from '@/business/mixRecordRows'
+// 纸面 17 列的视图模型(列契约 / rowspan / 单元格取值)在 business 层,页面只做交互与请求
+import { docSubtitle, qtyText, toSheetView } from '@/business/mixRecordRows'
+// 出纸:版式与打印代理 `Send-MixSheetToPrinter` 同一张纸(A4 横向 297×210mm,17 列)
+import { mixSheetHtml } from '@/business/print-formats'
+import { buildMixSlipPayload } from '@/business/mixScan'
 
-/** 面板码 = 混料记录(yj_panel 行;权限沿用它的 view/export) */
+/** 面板码 = 混料记录(yj_panel 行;权限沿用它的 view) */
 const PANEL = 'WO_MIXING_LIST'
 /** 每页**单据**数(左侧列表;选中后才取纸面,所以这里只管选单不必很大) */
 const PAGE_SIZE = 20
@@ -213,7 +229,8 @@ const pickedKey = ref('')
 
 /** 只看不改:没有该面板查看权限就别发请求(后端也会拦,这里只是别让它白屏) */
 const canView = computed(() => canViewPanel({ isAdmin: user.isAdmin, visiblePanels: user.visiblePanels }, PANEL))
-const canExport = computed(() => canPanelDo({ isAdmin: user.isAdmin, panelPerms: user.panelPerms }, PANEL, 'export'))
+/** 正在出纸(浏览器打印对话框打开期间);打印是同步阻塞的,用它按住按钮别连点两张 */
+const printing = ref(false)
 
 /** 纸面视图模型(表头 + 按 17 列原序排好的格子,单据级列只在第一行带 rowspan) */
 const view = computed(() => toSheetView(sheet.value, (k) => tt(k)))
@@ -310,26 +327,54 @@ function reset() {
 }
 
 /**
- * 导出 Excel(.xlsx,单 sheet):**当前这张纸面**(17 列,明细口径逐行重复单据级列)。
+ * 出纸:把**当前这张纸**按《成型配料记录》(YJ-QR-147)**A4 横向**印出来。
  *
- * 与页面"合并格子"不冲突:页面要的是像那张纸,导出要的是能继续筛选/透视。
+ * <p>用户口径(2026-12-07):「混料记录不是要导出,而是要打印,打印的大小就是 A4 纸横过来」。
+ *
+ * <p>为什么用 {@link mixSheetHtml} 而不是把屏幕上这张表直接 `window.print()`:
+ * 屏幕上那张表是**给屏看的**(百分比列宽、11px 字、左侧还有单据选择栏),而这张纸有自己的
+ * 纸张与字号(`@page{size:297mm 210mm}`、7pt、一页 8 个物料续页)。两者共用同一份 17 列契约,
+ * 所以「屏幕上看到的就是打出来的那张纸」仍然成立,但出纸必须走纸面那套版式。
+ * 同一份 HTML 也是**打印代理在线时那张纸**的浏览器兜底版(见 print-formats.js 注释)。
  */
-async function exportExcel() {
-  if (!sheet.value) return
-  const tip = ElMessage({ message: tt('正在生成 Excel…'), duration: 0 })
+async function printSheet() {
+  const s = sheet.value
+  if (!s || printing.value) return
+  const no = String(s['单据编号'] || '').trim()
+  printing.value = true
   try {
-    const XLSX = await import('xlsx')
-    const aoa = sheetAoa(sheet.value, (k) => tt(k))
-    const ws = XLSX.utils.aoa_to_sheet(aoa)
-    ws['!cols'] = MIX_SHEET_COLUMNS.map((c) => ({ wch: Math.max(8, Math.round(c.width / 8)) }))
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, '成型配料记录')
-    XLSX.writeFile(wb, `成型配料记录_${String(sheet.value['单据编号'] || 'mix').replace(/[\\/:*?"<>|]/g, '_')}.xlsx`)
-    ElMessage.success(tt('已导出'))
-  } catch (e) {
-    ElMessage.error(e?.message || tt('导出失败'))
+    const payload = buildMixSlipPayload({ docNo: no, data: s })
+    // 打印期间的 document.title = 打印页眉/另存 PDF 的默认文件名,用「纸名_单号」
+    const ok = printInPage(`${String(s['标题'] || '成型配料记录')}_${no}`, mixSheetHtml(payload))
+    if (!ok) {
+      ElMessage.error(`${tt('打印失败')}：${no}`)
+      return
+    }
+    ElMessage.success(`${tt('已调用本机打印')}：${no}`)
+    // 出纸成功才留痕(打不成/浏览器拒了不该算一次)
+    recordPrinted(no)
   } finally {
-    tip.close()
+    printing.value = false
+  }
+}
+
+/**
+ * 记一次打印(`asp_print + 1`,与手机端补打印同一个接口)。
+ *
+ * <p>**永不抛错**:留痕是次要动作,不许因为它把"纸已经出来了"变成一条红色报错;
+ * 失败只让工具栏上的「打印次数」停在旧值。成功则用服务端回来的次数就地刷新,不再整单重取。
+ *
+ * @param {string} no 混料单号
+ */
+async function recordPrinted(no) {
+  if (!no) return
+  try {
+    const res = await request.post('/px/mix/printed', { 单据编号: no })
+    const body = res?.data?.data || res?.data || {}
+    const n = Number(body['打印次数'])
+    if (sheet.value && Number.isFinite(n)) sheet.value['打印次数'] = n
+  } catch (e) {
+    console.warn('[MixRecordList] 打印留痕失败(不影响出纸):', e?.message || e)
   }
 }
 

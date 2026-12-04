@@ -9,7 +9,7 @@
  *   · 单据级列只有一格(rowspan = 物料行数),物料级列每行一个值
  *   · 单元格取值:数据键对不上就是整列空白(踩过的坑),数字去掉尾零
  *   · 空明细也要留一行(否则整张纸只剩表头,左/右那十一格无处显示)
- *   · 导出 Excel = 明细口径(单据级列逐行重复),列序与页面同一份契约
+ *   · 页面只做交互与请求:纸面走纯函数、出纸走 A4 横向那一套(2026-12-07 起按钮是「打印」)
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -20,7 +20,6 @@ import {
   LINE_CELL_KEYS,
   docSubtitle,
   qtyText,
-  sheetAoa,
   toSheetView,
 } from './mixRecordRows.js'
 
@@ -144,7 +143,7 @@ test('toSheetView.columns:页面用**百分比**铺满整宽(定宽会把右侧�
   const sum = v.columns.reduce((s, c) => s + c.pct, 0)
   assert.ok(Math.abs(sum - 100) < 0.05, `17 列比例合计必须是 100%(实际 ${sum})`)
   assert.ok(v.columns.every((c) => c.pct > 0), '每列都要有正的百分比')
-  // px 宽度仍保留给导出 Excel 换算字符宽
+  // width 是纸样列宽(px 口径),页面用它折算百分比
   assert.ok(v.columns.every((c) => c.width > 0))
 })
 
@@ -171,31 +170,6 @@ test('toSheetView:重量列按 qtyText 收敛尾零,但比例列原样保留百�
   assert.equal(v.rows[0].values[4], '86.172', '数字按 qtyText 收敛(不出现 86.17200000000001)')
 })
 
-/* ── ④ 导出 Excel ─────────────────────────────────────────────────── */
-
-test('sheetAoa:明细口径 —— 一个物料一行,单据级列逐行重复,列序 = 纸面列序', () => {
-  const aoa = sheetAoa(SHEET)
-  assert.equal(aoa.length, 1 + 2, '表头 + 2 个物料行')
-  assert.deepEqual(aoa[0], MIX_SHEET_COLUMNS.map((c) => c.key))
-  const idx = (k) => MIX_SHEET_COLUMNS.findIndex((c) => c.key === k)
-  for (let i = 1; i <= 2; i++) {
-    assert.equal(aoa[i][idx('车间')], '成型1线')
-    assert.equal(aoa[i][idx('配方版本号')], 'V2')
-    assert.equal(aoa[i][idx('确认人')], 'lisi')
-  }
-  // 重量列是**数字**(Excel 才能求和)
-  assert.equal(aoa[1][idx('应投重量')], 79.2)
-  assert.equal(aoa[2][idx('实投重量')], 53)
-})
-
-test('sheetAoa:空明细也给一行单据级数据(否则导出只有表头)', () => {
-  const aoa = sheetAoa(EMPTY_SHEET)
-  assert.equal(aoa.length, 2)
-  const idx = (k) => MIX_SHEET_COLUMNS.findIndex((c) => c.key === k)
-  assert.equal(aoa[1][idx('序号')], '3')
-  assert.equal(aoa[1][idx('配料批次号')], 'PL2611180001')
-})
-
 /* ── ⑤ 左侧单据选择 ───────────────────────────────────────────────── */
 
 test('docSubtitle:左列表副标题 = 产品 · 工单 · 行数', () => {
@@ -219,8 +193,27 @@ test('页面 MixRecordList.vue 走「左侧单据选择 + 右侧 17 列纸面」
   assert.doesNotMatch(page, /span-method/, '2026-12-02 的 el-table 合并列表已按用户口径换成纸面')
 })
 
-test('页面 MixRecordList.vue:老单据要给出"为什么空"的说明', () => {
+test('页面 MixRecordList.vue:工具栏是「打印」(A4 横向),不再是导出 Excel', () => {
   const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
+  // 2026-12-07 用户口径:「混料记录不是要导出,而是要打印,打印的大小就是 A4 纸横过来」
+  assert.match(page, /printInPage\(/, '出纸走全系统唯一的浏览器打印层(printInPage)')
+  assert.match(page, /mixSheetHtml\(/, '按《成型配料记录》那套版式出纸 —— 与打印代理同一张纸(A4 横向)')
+  assert.match(page, /buildMixSlipPayload\(/, '载荷走混料单专用口径(纸面抬头 + 明细),别自己拼一份')
+  assert.match(page, /\/px\/mix\/printed/, '出纸成功要留痕(打印次数 +1)')
+  assert.doesNotMatch(page, /导出 Excel/, '导出 Excel 已按用户口径换成打印')
+  assert.doesNotMatch(page, /sheetAoa|xlsx/, '导出的二维表与 xlsx 依赖一并删掉(代码规范 E1 无死代码)')
+})
+
+test('页面 MixRecordList.vue:每个 tt() 文案都有英文译名(否则切 en 还是中文)', () => {
+  const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
+  const en = readFileSync(new URL('../i18n/locales/en.js', import.meta.url), 'utf8')
+  const keys = [...page.matchAll(/tt\('([^']+)'\)/g)].map((m) => m[1])
+  const missing = [...new Set(keys)].filter((k) => !en.includes(`'${k}'`) && !en.includes(`"${k}"`))
+  assert.deepEqual(missing, [], '这些文案缺英文译名: ' + missing.join(' / '))
+  assert.ok(new Set(keys).size > 20, '页面文案不该被抽空')
+})
+
+test('页面 MixRecordList.vue:老单据要给出"为什么空"的说明', () => {  const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
   // 2026-12-06 起才有 转速/物料水分/确认人/物料批次;改造前保存的单必然空 —— 不解释就像"数据丢了"
   assert.match(page, /const legacyNote = computed/, '要有老单据判定(legacyNote)')
   assert.match(page, /s\['确认人'\] \|\| ''\)\.trim\(\)/, '判据用「确认人」为空(新单提交即自动填,不会空)')

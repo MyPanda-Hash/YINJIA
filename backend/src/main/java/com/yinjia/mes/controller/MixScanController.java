@@ -270,13 +270,19 @@ public class MixScanController {
     }
 
     /**
-     * 记一次打印(保存后自动打印 / 补打印都走这里):{@code asp_print + 1}。
+     * 记一次打印(保存后自动打印 / 补打印 / 电脑端「混料记录」点打印都走这里):{@code asp_print + 1}。
+     *
+     * <p>权限与 {@code GET /doc} 对齐(2026-12-07 用户口径「混料记录不是要导出,而是要打印」):
+     * 电脑端「混料记录」选一张单按「打印」,打的是同一张《成型配料记录》——
+     * 能看这张纸({@code WO_MIXING_LIST} view)**或**能打混料单({@code MIX_SCAN} print)任一个即可。
+     * 只有记录查看权、没有扫码作业权的岗位,不该因为缺 {@code print} 词让「打印次数」永远停在 0。
      *
      * @param body {单据编号}
      */
     @PostMapping("/printed")
     public ApiResult<Map<String, Object>> printed(@RequestBody Map<String, Object> body) {
-        perm.requireAnyPerm(PagePanelRegistry.MIX_SCAN, "打印", PERM_PRINT);
+        if (!perm.hasAnyPerm(PANEL, "view") && !perm.hasAnyPerm(PagePanelRegistry.MIX_SCAN, PERM_PRINT))
+            throw new org.springframework.security.access.AccessDeniedException("仅该面板「打印」权限的指定人员可操作");
         Object raw = body.get("单据编号");
         String no = raw == null ? "" : String.valueOf(raw).trim();
         Map<String, Object> out = new LinkedHashMap<>();

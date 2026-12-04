@@ -839,10 +839,16 @@ export function mixSheetHtml(payload) {
     + '.code{font-size:8pt}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
     + 'th,td{border:0.3mm solid #000;padding:0.6mm 0.8mm;font-size:7pt;'
-    + 'text-align:center;vertical-align:middle;word-break:break-all;line-height:1.25}'
+    // 2026-12-07:不再 break-all —— 时间「2026-12-04 13:16」会被劈成「…13:」/「16」、
+    // 批次号「PL2612040001」被劈成「PL261204000」/「1」,纸上别人抄号都抄不全。
+    // 改成只在**词边界**折行(空格/中文之间),装不下时最后才断词(overflow-wrap)。
+    + 'text-align:center;vertical-align:middle;word-break:normal;overflow-wrap:break-word;line-height:1.25}'
     + 'th{font-weight:700;height:8mm;background:#fff}'
     + 'td{height:10mm}'
-    + 'td.mg{font-size:8pt}'
+    // 合并格(左四 + 右七)原来 8pt:批次号「PL2611180001」在那 78/1089 的列宽里放不下,
+    // 会被折成「PL261118000」+「1」(纸上抄号抄不全)。收到 7.4pt 正好一行放得下;
+    // 打印代理那边是靠字号阶梯(9→8→7→6)自己缩,两边最终都是"一行印完"。
+    + 'td.mg{font-size:7.4pt}'
     + '.pg{text-align:right;font-size:8pt;margin-top:1.5mm}'
     + 'body{margin:0;background:#fff}'
     + '</style>'

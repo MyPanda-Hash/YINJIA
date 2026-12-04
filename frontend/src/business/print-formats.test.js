@@ -847,6 +847,16 @@ test('mixSheetHtml:横板 A4 + 17 列 + 左右合并格(纸样版式)', () => {
   assert.ok(html.includes('admin') && html.includes('成型1线'), '抬头值在')
 })
 
+test('mixSheetHtml:只在词边界折行 + 合并格字号收一档(时间与批次号不许被劈断)', () => {
+  const html = mixSheetHtml(mixSheetPayload(2))
+  // 2026-12-07 实测:break-all 会把「2026-11-18 09:27」劈成「…13:」/「16」、
+  // 「PL2611180001」劈成「PL261118000」/「1」⇒ 纸上抄号抄不全
+  assert.ok(html.includes('word-break:normal'), '不许再用 break-all')
+  assert.ok(html.includes('overflow-wrap:break-word'), '装不下时最后才断词')
+  assert.ok(html.includes('td.mg{font-size:7.4pt}'), '合并格(批次号/时间)字号一档,一行放得下')
+  assert.ok(html.includes('@page{size:297mm 210mm'), '纸型仍是 A4 横向')
+})
+
 test('mixSheetHtml:明细超过 8 行自动续页,一行都不丢', () => {
   const html = mixSheetHtml(mixSheetPayload(11))
   assert.equal((html.match(/<div class="card">/g) || []).length, 2, '11 行 → 2 张纸')

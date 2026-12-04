@@ -7215,6 +7215,11 @@ export default {
     '这张单保存于 2026-12-06 之前:转速 / 物料水分 / 确认人': 'This document was saved before 2026-12-06: speed / material moisture / confirmed by',
     ' 是之后才开始采集的字段,空白属于历史数据;「配方版本号」取该产品《混料物料清单》的表头版本,清单未维护时为空。新提交的单会自动带上这些值。': ' are fields that only started being captured afterwards, so blanks here are historical data; "Formula version" comes from the header of that product\'s Mixing BOM and stays blank when no BOM is maintained. Newly submitted documents carry these values automatically.',
 
+    // ── 2026-12-07:混料记录要「打印」不要「导出」,纸型 A4 横向 ──
+    'A4 横向打印当前这张纸': 'Print this sheet on A4 landscape',
+    // 老单据说明条里的可选片段(判据见 MixRecordList.vue#legacyNote;2026-12-07 补齐,原来切 en 会夹一句中文)
+    ' / 物料批次': ' / material batch',
+
     // ── 2026-12-06:手机端不打混料报表,扫码混料 + 半成品打印合并 ──
     '去称重 / 打半成品标': 'Weigh & print semi-finished label',
     '提交后生成一张混料单(混料记录里立刻可查),并进入半成品称重打标;本单不能再修改。确定提交?': 'Submitting creates a mixing document (immediately searchable in Mixing Records) and opens semi-finished weighing/labelling; it cannot be edited afterwards. Submit?',

@@ -17,13 +17,14 @@
  * 「页面上看到的就是打出来的那张纸」是本页的全部意义,任何一侧单改都会立刻对不上。
  *
  * <h3>为什么纯函数单独一个模块</h3>
- * 单据级格子的 rowspan、单元格取值(键名对不上就整列空白)、导出列序、空单兜底,
+ * 单据级格子的 rowspan、单元格取值(键名对不上就整列空白)、空单兜底,
  * 全是"错一位就整张错"的东西,用 `node --test` 钉住边界;页面只做交互与请求
- * (`core/views/MixRecordList.vue`)。
+ * (`core/views/MixRecordList.vue`)。出纸走 `print-formats.js#mixSheetHtml`(A4 横向),
+ * 与这里共用同一份 17 列契约。
  */
 
 /**
- * 纸面 17 列(顺序 = 页面顺序 = 打印顺序 = 导出顺序)。
+ * 纸面 17 列(顺序 = 页面顺序 = 打印顺序)。
  *
  * - `doc: true` ⇒ **单据级列**:整张单只有一格,纵向合并到物料行数;
  * - `doc: false` ⇒ **物料级列**:一行一个值;
@@ -60,7 +61,7 @@ const TOTAL_WIDTH = MIX_SHEET_COLUMNS.reduce((s, c) => s + c.width, 0)
  * 为什么用百分比:纸面本来就不该横向滚动 —— 左侧「单据选择」占掉 268px 后,纸面只剩 ≈1000px,
  * 定宽 1255px 会把右侧「转速 / 物料水分 / 确认人」挤出屏幕,现场会以为那几格没值。
  * 换成比例后:窗口宽就宽着铺,窗口窄就整体压窄(文字按词边界折行),**永远一屏看全 17 列**。
- * 导出 Excel 仍用 `width`(px)换算字符宽,两处不冲突。
+ * (出纸另有纸面那套固定宽度,见 `print-formats.js#mixSheetHtml` —— 屏上用比例、纸上用毫米,两处不冲突。)
  */
 export const MIX_SHEET_PCT = MIX_SHEET_COLUMNS.map((c) => ({
   ...c,
@@ -73,7 +74,7 @@ export const DOC_CELL_KEYS = MIX_SHEET_COLUMNS.filter((c) => c.doc).map((c) => c
 /** 物料级列的列键(中间六列) */
 export const LINE_CELL_KEYS = MIX_SHEET_COLUMNS.filter((c) => !c.doc).map((c) => c.key)
 
-/** 数值列(导出 Excel 写成 number,别写成文本) */
+/** 数值列(屏上/纸上都按 {@link qtyText} 收尾差,别把 86.17200000000001 印出去) */
 const NUM_KEYS = new Set(['添加比例', '应投重量', '实投重量'])
 
 /**
@@ -143,34 +144,6 @@ export function toSheetView(sheet, labelOf) {
     rows,
     rowCells,
   }
-}
-
-/**
- * 导出 Excel 的二维表(**明细口径**:一个物料一行,单据级列逐行重复)。
- *
- * <p>与纸面"合并格子"不冲突:页面要的是像那张纸,导出要的是能继续筛选/透视 ——
- * 合并单元格在 Excel 里没法直接筛。
- *
- * @param {any} sheet `/px/mix/doc` 的返回
- * @param {(key: string) => string} [labelOf] 表头文案转换
- * @returns {Array<Array<any>>} 第一行表头,其后每行一个物料(明细为空时也留一行单据级数据)
- */
-export function sheetAoa(sheet, labelOf) {
-  const label = typeof labelOf === 'function' ? labelOf : (k) => k
-  const view = toSheetView(sheet, label)
-  const docText = Object.fromEntries(view.docCells.map((c) => [c.key, c.text]))
-  const heads = MIX_SHEET_COLUMNS.map((c) => label(c.key))
-  const aoa = [heads]
-  for (const row of view.rows) {
-    const lineText = Object.fromEntries(LINE_CELL_KEYS.map((k, i) => [k, row.values[i]]))
-    aoa.push(MIX_SHEET_COLUMNS.map((c) => {
-      const text = c.doc ? (docText[c.key] || '') : (lineText[c.key] || '')
-      if (!NUM_KEYS.has(c.key)) return text
-      const n = Number(text)
-      return Number.isFinite(n) && text !== '' ? n : text
-    }))
-  }
-  return aoa
 }
 
 /**
