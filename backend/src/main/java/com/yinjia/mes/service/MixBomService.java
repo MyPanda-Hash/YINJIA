@@ -57,6 +57,7 @@ import java.util.Map;
 @Service
 public class MixBomService {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MixBomService.class);
     /** 面板码(与 {@link ProcBomArchiveSyncService#PANEL_MIX_BOM} 同一张面板) */
     public static final String PANEL = ProcBomArchiveSyncService.PANEL_MIX_BOM;
 
@@ -124,10 +125,48 @@ public class MixBomService {
             return emptyDoc();
         }
         Map<String, Object> doc = docs.get(0);
+        // 表头「版本号」= 产生这张清单的烧结工艺清单的版本号(2026-12-06 用户口径「混料物料清单要把烧结
+        // 工艺清单的版本号也带入表头」)。历史清单(2026-12-06 之前同步的)这一格可能是空的 ——
+        // 那时 INSERT 里还没带版本号,或源单当时没填:这里按「来源单号」回查源烧结单补出,
+        // 否则扫码混料纸面的「配方版本号」会永远空着(用户要的正是它)。
+        // 存量数据由 tools/migrate-mix-bom-version-20261206.sql 一次性覆盖补齐,这里只是兜底。
+        String ver = str(doc.get("ver"));
+        if (ver.isEmpty()) ver = sourceVersionOf(str(doc.get("src")));
         Doc head = new Doc(str(doc.get("no")), str(doc.get("prod")), str(doc.get("pname")),
-                str(doc.get("stype")), str(doc.get("src")), str(doc.get("ver")), List.of());
+                str(doc.get("stype")), str(doc.get("src")), ver, List.of());
         return new Doc(head.docNo(), head.productCode(), head.productName(), head.sinterType(),
                 head.sourceNo(), head.version(), linesOf(head.docNo()));
+    }
+
+    /**
+     * 按「来源单号」回查源烧结工艺清单表头的**版本号**(混料物料清单表头版本号的历史兜底)。
+     *
+     * <p>只在清单自己的 `版本号` 为空时调用:同一张清单的版本号只有源单一个出处
+     * (清单上的那一格是同步过去的副本),所以这里不去猜、也不取"最新归档",只认来源单号。
+     * 查不到(源单已删/编码不是烧结单号)就给空串,调用方照旧留空。
+     */
+    private String sourceVersionOf(String sourceNo) {
+        String no = str(sourceNo);
+        if (no.isEmpty()) return "";
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT ISNULL(版本号, N'') AS ver FROM dbo.rd_mold_proc_head WHERE 单据编号 = ?"
+                            + " AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " UNION ALL"
+                            + " SELECT ISNULL(版本号, N'') AS ver FROM dbo.rd_x_sinter_head WHERE 单据编号 = ?"
+                            + " AND ISNULL(asp_cancel,'N') <> 'Y'", no, no);
+            for (Map<String, Object> r : rows) {
+                String ver = str(r.get("ver"));
+                if (!ver.isEmpty()) {
+                    log.debug("[混料物料清单] 表头版本号为空,按来源单 {} 补出 {}", no, ver);
+                    return ver;
+                }
+            }
+        } catch (RuntimeException e) {
+            // 两张烧结头表缺失/字段被改名都不该让取料失败(清单本身是好的,只是版本号补不出来)
+            log.warn("[混料物料清单] 回查来源单 {} 的版本号失败(表头留空,不影响取料):{}", no, e.getMessage());
+        }
+        return "";
     }
 
     /**
