@@ -413,6 +413,7 @@
                     v-else-if="editable"
                     v-model="head[c.key]" size="small" :maxlength="c.max || 200"
                     :class="['as-cell-input', { 'q-cell-bad': !!cellMaxProblem(c) }]"
+                    v-title-text="cellMaxProblem(c) || String(head[c.key] ?? '')"
                     @input="emit('dirty')"
                     @change="onQtyCellChange(c)"
                   />
@@ -502,7 +503,7 @@
                 v-else-if="editable"
                 v-model="head[c.key]" size="small" :maxlength="c.max || 200"
                 :class="['as-cell-input', { 'q-cell-bad': !!cellMaxProblem(c) }]"
-                :title="cellMaxProblem(c)"
+                v-title-text="cellMaxProblem(c) || String(head[c.key] ?? '')"
                 @input="emit('dirty')"
                 @change="onQtyCellChange(c)"
               />
@@ -1046,6 +1047,20 @@ const props = defineProps({
   userZoom: { type: Number, default: null },
 })
 const emit = defineEmits(['dirty', 'term-changed', 'progress-save', 'zoom-change'])
+
+/**
+ * 单行格悬停全文(2026-12-04)。为什么不用 `:title` 直接绑在 el-input 上：
+ * ElInput 把 `title` 透传到原生 input 时实测会落成 `title=""`（Vue/EP 的 patch 行为），
+ * 悬停看不到内容；这里在指令里直接写原生 input/textarea 的 `title`，mount/updated 都同步。
+ */
+const vTitleText = {
+  mounted(el, binding) { setNativeTitle(el, binding.value) },
+  updated(el, binding) { setNativeTitle(el, binding.value) },
+}
+function setNativeTitle(el, value) {
+  const ctl = el && (el.matches?.('input, textarea') ? el : el.querySelector?.('input, textarea'))
+  if (ctl) ctl.title = value == null ? '' : String(value)
+}
 
 /**
  * 备注栏旁的附件入口(元数据驱动):从下发的 fields 里发现 dataType='附件' 的字段。

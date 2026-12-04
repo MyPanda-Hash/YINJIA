@@ -57,3 +57,8 @@ python _render22.py
 给可能写长的单行 input 补了 `:title`(悬停查看全文),实测出厂检验报告「规格型号」native input 的
 title = 完整 60 字(脚本 `round-27.mjs`)。未动的:首件数据格、巡线 12 列、数量/日期/编码等短字段。
 单行 input 打印仍只印可见片段,本次只解决屏幕查看。
+
+## DocSheet 局部指令(2026-12-04)
+
+`el-input :title` 在 DocSheet 的 pairs 格实测落成 `title=""`;改用局部指令 `v-title-text`
+直接写原生 input/textarea 的 title。`round-30.mjs` 验证「产品规格」input title = 完整值。
