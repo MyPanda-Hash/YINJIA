@@ -57,7 +57,7 @@ import java.util.Map;
  *   组装领料单:工单产品的《组装物料清单》(bs_asm_bom,临时工单用料优先)   ← 不变
  *   混料领料单:半成品(编码含 **TB)对应的《混料物料清单》(bs_mix_bom)      ← 本版改
  * </pre>
- * 混料侧取数收口在 {@link com.yinjia.mes.service.MixBomService}(定位键 = 产品编号 + 烧结类型;
+ * 混料侧取数收口在 {@link com.yinjia.mes.service.MixBomService}(定位键 = 产品编号,一个产品只有一张清单;
  * 「单支含量g」按存货计量单位换算成单件用量),与手机扫码「扫码混料」**同源**,一套配方不再维护两处。
  * 上一版读的「半成品自己的组装物料清单」{@code bomService.standardOf(semiCode)} 已不再用于混料单。
  *

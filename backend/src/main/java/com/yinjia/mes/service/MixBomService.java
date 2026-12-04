@@ -27,7 +27,10 @@ import java.util.Map;
  * 现在**都收口到本类**,以后改定位键/单位换算/排序只改这一处。
  *
  * <h3>定位键</h3>
- * {@code bs_mix_bom.产品编号 + 烧结类型} 是清单的定位键(见 {@link ProcBomArchiveSyncService})。
+ * {@code bs_mix_bom.产品编号} 是清单的定位键 —— **一个产品只有一张清单**(2026-12-04 用户口径:
+ * 「一个物料有多个配方,按最新的配方来覆盖;混料物料清单只保留一个bom」,见
+ * {@link ProcBomArchiveSyncService})。{@code 烧结类型} 只是「这张清单从哪来」的来源标记
+ * (烧结工艺清单 / X烧结工艺清单),**不是**定位键;同一产品的多张旧清单已由归档同步合并/作废。
  * 清单里的产品编号是**原始产品编码**:归档时已剥掉烧结单的 {@code -tb} 后缀,也不带半成品的
  * {@code **TB} 标记。所以取数时把调用方给的编码归一成候选集再查:
  * <pre>
@@ -35,8 +38,8 @@ import java.util.Map;
  *   A-48-41-tb → A-48-41   (烧结工艺清单里的写法)
  *   T410       → T410      (成品编码:扫码混料按工单产品找)
  * </pre>
- * 同一产品可能有**两种烧结**各一张清单(烧结工艺清单 / X烧结工艺清单)⇒ 按
- * 「烧结工艺清单 → X烧结工艺清单 → 其它」优先取一张,**不把两张的行合并**(合并会把同一物料算两遍)。
+ * 若历史上仍留着同产品多张(迁移脚本尚未跑到的库),取数按「版本号倒序 → 单据编号倒序」
+ * 取最新那张,**不把多张的行合并**(合并会把同一物料算两遍)。
  *
  * <h3>用量口径(与领料/称重两端共用)</h3>
  * 混料清单里的「单支含量g」是**每 1 支成品的克数**,而生产领料单/电子秤按**存货档案的计量单位**记账
@@ -69,7 +72,7 @@ public class MixBomService {
      * @param docNo       清单单据编号(号池 MIX)
      * @param productCode 清单上的产品编号(已是原始编码)
      * @param productName 产品名称
-     * @param sinterType  烧结类型(烧结工艺清单 / X烧结工艺清单)
+     * @param sinterType  烧结类型(**来源标记**,烧结工艺清单 / X烧结工艺清单 —— 不是定位键,一个产品只有一张清单)
      * @param sourceNo    产生本清单的烧结单号(溯源自 {@code 来源单号})
      * @param lines       明细行(见 {@link #rowsOf(String)} 的键)
      */
@@ -101,9 +104,9 @@ public class MixBomService {
                         + "   AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code = 'MIX_BOM'"
                         + "       AND s.doc_no = b.[单据编号] AND s.canceled = 'Y')"
                         + " GROUP BY b.[单据编号], b.[产品编号], b.[产品名称], b.[烧结类型], b.[来源单号]"
-                        + " ORDER BY CASE WHEN ISNULL(b.[烧结类型],N'') = N'烧结工艺清单' THEN 0"
-                        + "               WHEN ISNULL(b.[烧结类型],N'') = N'X烧结工艺清单' THEN 1 ELSE 2 END,"
-                        + "          MAX(ISNULL(b.[版本号],N'')) DESC, b.[单据编号] DESC",
+                        // 一个产品只该有一张(2026-12-04 口径);真出现多张时按「最新那张」取:
+                        // 版本号(源配方单的版本,V+日期,倒序即最新)→ 单据编号倒序。
+                        + " ORDER BY MAX(ISNULL(b.[版本号],N'')) DESC, b.[单据编号] DESC",
                 codes.toArray());
         if (docs.isEmpty()) {
             List<Map<String, Object>> orphans = jdbc.queryForList(
