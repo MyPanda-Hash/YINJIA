@@ -558,6 +558,11 @@ public class KingdeePushService {
         String qtyKey = isPur || isFinIn ? "实收数量" : isQcReturn ? "退货数量" : "数量";
         String priceKey = isPur || isOrder || isMatOut || isQcReturn || isPickRet ? "单价" : "售价";
         String unitKey = isOrder ? "单位" : "计量单位";
+        // 支持金蝶 is_free(赠品标记)的单据族:采购入库 + 销售出库/销售退货(2026-12-04 用户口径
+        //   「销售出库也要」)。生产领料/退料、产品入库、其他出入库、暂收退料(采购退货单)都不带 ——
+        //   那些接口的行字段表里没有 is_free,带了只会多一个未知键。
+        boolean giftCapable = isPur || isSaleRet
+                || (!isOrder && !isMatOut && !isFinIn && !isOtherIn && !isOtherOut && !isQcReturn && !isPickRet);
         // 行仓库编号 → 金蝶仓库id(采购订单不推仓库,不必拉)
         Map<String, String> storeIds = isOrder ? Map.of() : safeIdMap(STORE_LIST_PATH, "仓库");
         // 暂收退料单的行上**没有**仓库列,仓库只在单头且存的是**名称** ⇒ 这里先按 bs_wh 把名称换成编码,
@@ -626,7 +631,10 @@ public class KingdeePushService {
                 //   ⚠ 金蝶要 **int32**(1/0):传 true/false 直接报
                 //     「proto: invalid value for int32 type: true」(同一次实测踩到,别再改回布尔)。
                 //   正式账套既有 7 行 0 价采购入库行也全是 is_free=true 且不挂源单,形态与本路径一致。
-                if (isPur && isGiftPurchaseLine(line)) e.put("is_free", 1);
+                //   ★ 判据按用户口径(2026-12-04):「通过判断采购订单行号为 0、单价也为 0,填入这个字段」——
+                //     见 isGiftPurchaseLine;来料检验把赠品与订单品合并成一行,到采购入库才拆开,
+                //     所以**只在转ERP 这一刻**判,不依赖检验阶段有没有「是否赠品」值。
+                if (giftCapable && isGiftPurchaseLine(line)) e.put("is_free", 1);
             }
             // 价格族:生产领料单只有 price/cost/unit_cost 三键(无金额/含税价),成本两键有值才推
             if (isMatOut || isPickRet) {

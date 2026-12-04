@@ -964,6 +964,19 @@ public class PushGenerateHandler implements PanelActionHandler {
             targetItems.add(row);
         }
 
+        // ★ 覆盖草稿(2026-12-04 用户口径「生单重新覆盖草稿,把原来草稿的数据更新」):
+        //   同一来源单、同一目标面板、还停在草稿的下游单 ⇒ **复用它**(单号不变,表头+明细整体重写)。
+        //   配套:上游弃审时对草稿下游只释放链路、不作废(见 ButtonService.slUnauditCascade),
+        //   于是"弃审-改数-再审核-再生单"全程只有一张下游单,不会再堆一串"已作废"。
+        //   只对采购链下游两站开放:其他链路(采购订单→暂收这类"分批送料")每次生单本就该是新批次,
+        //   覆盖会连批次号一起改掉,语义不对。
+        if ("QC_INSP".equals(targetPanel) || "PURCHASE_IN".equals(targetPanel)) {
+            String reuseNo = buttonService.reusableDraftNo(sourcePanel, sourceNo, targetPanel);
+            if (reuseNo != null) {
+                buttonService.releaseLinksInto(targetPanel, reuseNo);
+                targetHead.put("编号", reuseNo);
+            }
+        }
         Map<String, Object> formData = new LinkedHashMap<>(targetHead);
         formData.put("detail", Map.of("items", targetItems));
         Map<String, Object> saved = buttonService.save(tgtDef, formData, false);

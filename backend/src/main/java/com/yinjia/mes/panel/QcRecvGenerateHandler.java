@@ -197,8 +197,10 @@ public class QcRecvGenerateHandler implements PanelActionHandler {
         try {
             PanelRegistry.PanelDef def = registry.panel(target);
             if (def.lineTable() == null || def.groupCol() == null || newNo.isEmpty()) return fallback;
+            // 2026-12-04:覆盖草稿时旧行是**软删**留痕(asp_cancel='Y'),必须排除 ——
+            // 否则生单结果里"行数"会把作废行也数进去(实测覆盖后 3 行显示成 5 行)。
             Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM " + def.lineTable()
-                    + " WHERE [" + def.groupCol() + "] = ?", Integer.class, newNo);
+                    + " WHERE [" + def.groupCol() + "] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, newNo);
             return n == null ? fallback : n;
         } catch (Exception ignore) {
             return fallback;      // 计数失败不该影响生单结果
