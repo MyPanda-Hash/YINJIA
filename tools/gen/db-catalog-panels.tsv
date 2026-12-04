@@ -91,6 +91,7 @@ QC_RECV	送料暂收单	库存核算	doc	sl_recv_detail	sl_recv	单据编号	id	
 QC_RETURN	暂收退料单	采购管理	doc	qc_return_detail	qc_return	单据编号	id	单据编号	TH	单据日期	20	items	WMS管理			Temporary Receipt Return
 QC_SCP	试产材料使用申请单	单据	doc	qc_scp_detail	qc_scp	单据编号	id	单据编号	SCP	单据日期	20	items	品质管理			
 QC_SCY	生产异常分析报告	单据	doc	qc_scy_detail	qc_scy	单据编号	id	单据编号	SCY	单据日期	20	items	品质管理			
+QC_SELF_INSP_REC	检验数据记录（自制）	单据	doc	qc_self_insp_rec_detail	qc_self_insp_rec	单据编号	id	单据编号	ZZJY	单据日期	20	items	品质管理	{"approvalNotify":["fm"]}		In-house Inspection Data Record
 QC_TC_IN	不合格品处理单(来料)	采购管理	doc	qc_tc_in_detail	qc_tc_in	单据编号	id	单据编号	TCI	单据日期	20	items	品质管理		Dec  1 2026  7:18AM	Incoming Nonconforming Disposal
 RD_ALKALINE	碱性	单据	doc	rd_alkaline_detail	rd_alkaline_head	单据编号	id	单据编号	PH	单据日期	20	items	研发管理			Alkalinity
 RD_ANTIBACT	抑菌	单据	doc	rd_antibact_detail	rd_antibact_head	单据编号	id	单据编号	AB	单据日期	20	items	研发管理			Antibacterial

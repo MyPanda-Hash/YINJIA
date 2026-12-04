@@ -5363,3 +5363,17 @@ migrate-drop-wol-recipe-perm-20261203.sql
 #   只补 yj_field 登记(place=detail, seq=130, 可编辑、可空);表头「备注」不动。
 #   幂等;两账套都执行。
 migrate-finish-in-line-remark-20261204.sql
+
+# ── 2026-12-04 检验数据记录（自制）：自制物料录入保存即自动出记录（面板 QC_SELF_INSP_REC）──
+#   用户口径（2026-12-04）：「自制物料录入 → 保存即自动产生一张检验数据记录（自制）→ 检验填数量/结果
+#     → 审批通过合格数量>0 生成产成品入库单草稿；检验结论=不合格 生成不合格品处理单(自制物料)草稿。」
+#   本脚本 = ① 新建 qc_self_insp_rec / qc_self_insp_rec_detail（结构照来料记录 qc_insp_rec*，
+#     加 主批次/送检·合格·不合格数量/入库单号/不合格品处理单号/来源单号 + 两张索引）；
+#     ② qc_bhz 补「检验数据记录单号」（COL_LENGTH + sp_executesql）；③ yj_panel QC_SELF_INSP_REC
+#     （mode=doc、prefix=ZZJY、品质管理、config={"approvalNotify":["fm"]}）；④ yj_field header 22 /
+#     query 10 / detail 24（label=col_name；标准库 qc.insp_item / qc.insp_verdict / qc.insp_disposal；
+#     参照源 INV）+ QC_BHZ「检验数据记录单号」；⑤ yj_role_panel 从 QC_INSP_REC 复制全部角色行；
+#     ⑥ 面板名 10 locale 译名；⑦ 两表表级/关键列 MS_Description。三态自检，失败 RAISERROR。
+#   配套：后端 SelfmadeInspService + ButtonService 审批/弃审钩子；前端 QcInspRecSheet variant=self。
+#   幂等；两账套都执行。契约：_scratch/selfmade-insp-20261204/SPEC.md §2。
+migrate-selfmade-insp-rec-20261204.sql
