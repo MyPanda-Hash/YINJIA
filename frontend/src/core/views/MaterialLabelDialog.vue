@@ -1,18 +1,14 @@
 <template>
   <!-- 打印材料码(2026-10-04 用户口径「在打印材料的时候弹出一个弹窗,可以填写打印的批次号(按之前的格式预填)
        与勾选需要打印的行号和他的数量」):
+        批次号默认 = **当天日期 yyyyMMdd**(服务端算,与生单同一公式;2026-10-19 用户口径:
+        改回纯日期,不再拼供应商编码),**可改**;
         勾行 + 填本次打印数量(上限 = 该行头寸 − 其它打印记录已预约的量);
         ⚠ **一次只打一行**(追加口径「打印需要是每次一行,不能多行否则作废就全部作废了」):
         选行用**单选**、一次一张打印单 ⇒ 作废只影响这一行;要打第二行就再打开一次弹窗。
-        ★ **2026-12-02 改成两段式打码**(用户口径「生产日期自动当天填充,打印材料码不提供填写批次号」
-          +「二维码不带批次号,批次号由生单来决定就行。就是供应商打印一次,采购订单生单后再打印一次。
-          我希望在打印上可以看到这个流程」):
-           ① **供应商这一趟**:弹窗**不给填批次号** ⇒ 登记时批次为空(由生单定号),卡面「批次」留空**手写**、
-              「生产日期」印**当天**(自动预填,可改),二维码 = 公司代码@物料编码(**不带批次号**);
-           ② **生单之后**:批次号在生单那一刻定稿(见 PushGenerateHandler.generateBatch);
-              回到本窗「已生单可补打」里按那个号再打一次 ⇒ 那张卡面/二维码才带批次号。
-        确定后**先落库登记**再出纸;底部「已打印记录」是反查入口(用户不要新加面板,故放在这张弹窗里),
-        可就地**作废**或**重打**(重打 = 原样再打,不改号码)。 -->
+        确定后**先落库登记**再出纸 —— 这张纸上的批次号从此成为该订单上批次号的权威值,
+        生单对话框里它会是**独立的一行**（数量已从原行切走），勾它即按这个号生单。
+       底部「已打印记录」是反查入口(用户不要新加面板,故放在这张弹窗里),可就地**作废**或**重打**。 -->
   <el-dialog
     :model-value="modelValue"
     :title="tt('打印材料码') + (orderNo ? ' · ' + orderNo : '')"
@@ -27,25 +23,21 @@
     <div v-loading="loading" class="mlq">
       <div class="mlq-bar">
         <span class="mlq-chip">{{ tt('供应商') }}: {{ head['供应商'] || head['供应商编码'] || '—' }}</span>
-        <!-- 生产日期(2026-12-02 用户口径「生产日期自动当天填充」):
-             进窗即预填**当天**,仍可改(补打历史批次时按实际生产日改);填了登记到这张打印单上,
-             出纸时印到材料码「生产日期」栏。 -->
-        <span class="mlq-chip mlq-prod">
+        <span class="mlq-chip mlq-batch">
+          {{ tt('批次号') }}:
+          <el-input v-model="batchNo" size="small" class="mlq-batch-inp" maxlength="100" clearable
+            :placeholder="tt('生单时按当天日期生成')" />
+          <el-button v-if="batchNo !== (data.prefBatchNo || '')" link type="primary" size="small"
+            @click="batchNo = data.prefBatchNo">{{ tt('恢复默认') }}</el-button>
+        </span>
+        <!-- 生产日期(2026-10-23 用户口径「在批次号后面加个生产日期,进行填写,填写后可以打印的材料码会加上生产日期」):
+             紧跟在批次号右边;填了就会登记到这张打印单上,出纸时印到材料码「生产日期」栏(不填则该栏留空白手填) -->
+        <span class="mlq-chip mlq-batch">
           {{ tt('生产日期') }}:
           <el-date-picker v-model="prodDate" type="date" size="small" class="mlq-prod-inp" clearable
             value-format="YYYY-MM-DD" :placeholder="tt('选择日期')" />
         </span>
-        <!-- ⚠ 批次号(2026-12-02 用户口径「打印材料码不提供填写批次号」+「批次号由生单来决定就行」):
-             弹窗**不再给填批次号** —— 这一趟打印的批次为空(由生单定号),卡面「批次」留空手写、二维码不带批次号;
-             等生单定号后回到本窗,在「已生单可补打」里按生单的批次号再打一次,那张卡面与二维码才带批次号。 -->
         <span class="mlq-chip mlq-tip">{{ tt('打印上限 = 订单数量 ×（1 + 超送比例）− 已送 + 已退回 − 已打印未生单（超送量按计量单位取整）') }}</span>
-      </div>
-
-      <!-- 两段式流程说明(2026-12-02 用户口径「我希望在打印上可以看到这个流程」):
-           ① 供应商先打一次(无批次,手写) ② 生单定号后再打一次(带批次) —— 界面上要能看见这两步 -->
-      <div class="mlq-stage">
-        <span class="mlq-stage-line">{{ tt('① 本次打印（供应商）：卡面「批次」留空手写，二维码不带批次号') }}</span>
-        <span class="mlq-stage-line">{{ tt('② 生单后回到这里，在「已生单可补打」里按生单定的批次号再打一次（卡面与二维码就带批次号）') }}</span>
       </div>
 
       <!-- 一次可以勾**多行**,但服务端会**每行各出一张打印单**(用户口径「作废不希望连坐」+
@@ -60,7 +52,7 @@
            带入的只是纸上的数量,一箱装多少是打码时现场定的,锁掉就等于没法打);
            「取消带入」放在记录表的操作列(用户口径:取消按钮直接在操作那里) -->
       <div v-if="lockedBySource" class="mlq-lock">
-        {{ tt('已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期') }}
+        {{ tt('已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的批次号与生产日期') }}
         <span class="mlq-lock-no">{{ sourcePrintNo }}</span>
       </div>
 
@@ -163,14 +155,7 @@
             <span class="mlq-coll-count">{{ (data.records || []).length }}</span>
           </template>
           <el-table :data="data.records || []" border size="small" max-height="200">
-            <!-- 批次号(2026-12-02):这一趟「供应商先打」的批次是空的(由生单定号)⇒ 显示「未定」而不是空单元格,
-                 生单后补打的那一张(用途=已生单补登)才带号 —— 记录表上一眼能看见两段式的进展 -->
-            <el-table-column :label="tt('批次号')" min-width="160">
-              <template #default="{ row }">
-                <span v-if="row['批次号']">{{ row['批次号'] }}</span>
-                <span v-else class="mlq-tip">{{ tt('未定（生单后确定）') }}</span>
-              </template>
-            </el-table-column>
+            <el-table-column prop="批次号" :label="tt('批次号')" min-width="160" />
             <el-table-column prop="生产日期" :label="tt('生产日期')" width="110" />
             <el-table-column prop="单据编号" :label="tt('打印单号')" min-width="150" />
             <el-table-column :label="tt('用途')" width="110" align="center">
@@ -256,24 +241,18 @@
 /**
  * MaterialLabelDialog — 采购订单「打印材料码」弹窗(2026-10-04)
  *
- * 本弹窗的职责 = **打码 + 预约**该行数量(未生单的预约量从余量里扣减),确认后先落库
- * (bd_pu_label/bl_pu_label)再出纸;生单对话框里它是**独立的一行**(数量已从原行切走)。
- *
- * ★ 2026-12-02 两段式打码(用户口径「生产日期自动当天填充,打印材料码不提供填写批次号」
- *   +「二维码不带批次号,批次号由生单来决定就行。就是供应商打印一次,采购订单生单后再打印一次。
- *   我希望在打印上可以看到这个流程」):
- *     ① 供应商这一趟 → 批次号**为空**(本弹窗不给填),卡面「批次」留空手写、生产日期印当天、
- *        二维码 = 公司代码@物料编码(无批次号段,也没有每箱数量段 —— 第 4 段必须在批号在时才有意义);
- *     ② 生单定号后 → 回到本窗「已生单可补打」,按生单那个批次号补打,那张卡面/二维码才带批次号。
- *   所以本弹窗**不再**是"批次号的权威登记处";权威在生单(PushGenerateHandler.generateBatch)。
+ * 为什么有这个弹窗:供应商自己打码时,标签上必须印批次号,而批次号原本要到**生单那一刻**才有。
+ * 本弹窗把批次号前移:打印时按公式预填、可人工改,确认后**先落库**(bd_pu_label/bl_pu_label)再出纸。
+ * 打印记录即该订单上批次号的权威登记处,并**预约**该行数量(未生单的预约量从余量里扣减);
+ * 生单对话框里它是**独立的一行**（数量已从原行切走），勾它即按这个号生单,不再按公式重算。
  *
  * ⚠ **一次可以勾多行,但每行各自出一张打印单**(用户口径:先「不能多行否则作废就全部作废了」,
  * 再追加「一次是可以打印多行的」⇒ 粒度落在**单**上而不是弹窗上):
- * 勾 3 行 ⇒ 落 3 张 bd_pu_label(3 个单号),作废其中一张只影响它自己那一行。
- * 方案:docs/plans/2026-10-04-采购订单材料码批次号方案.md(批次号前移那套已被 2026-12-02 口径取代)
+ * 勾 3 行 ⇒ 落 3 张 bd_pu_label(同一个批次号、3 个单号),作废其中一张只影响它自己那一行。
+ * 方案:docs/plans/2026-10-04-采购订单材料码批次号方案.md
  *
- * 出纸复用 printProductCards(75×100mm 产品标识卡),并传 `prodDateFirst`:卡面把「生产日期」排在
- * 「批次」**上面**(用户口径「上下调换」)—— 生产日期是印出来的事实,批次是手写的空栏。
+ * 出纸复用 printProductCards(75×100mm 产品标识卡),这次把「批次」传真值 ——
+ * 纸面不再留横线,二维码也随之带上批号段(公司代码@物料编码@批次号,与采购入库单标识卡同口径)。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -283,9 +262,8 @@ import { usePanelRuntime } from '@core/panel-runtime'
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
 
 const engine = usePanelRuntime()
-/** 纸质单据打印(与其让本组件直接依赖 atom print-formats,不如统一由面板 runtime 下发);
- *  `prodDateFirst` = 材料码卡面「生产日期」在「批次」上面(2026-12-02 用户口径「上下调换」) */
-const printProductCards = (rows, opts) => engine.printProductCards(rows, { prodDateFirst: true, ...(opts || {}) })
+/** 纸质单据打印(与其让本组件直接依赖 atom print-formats,不如统一<｜hy_place▁holder▁no▁813｜>面板 runtime 下发) */
+const printProductCards = (rows) => engine.printProductCards(rows)
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -323,9 +301,9 @@ const busy = ref(false)
 const data = ref({})
 const head = computed(() => data.value || {})
 const rows = computed(() => data.value.lines || [])
-/** 生产日期(2026-12-02 用户口径「生产日期自动当天填充」):`YYYY-MM-DD` 字符串(不是 Date 对象),
- *  进窗默认**当天**(服务端 prefill,拿不到再前端兜一个),仍可改;空则卡面该栏留空白手填线。
- *  ⚠ 2026-10-23 那版「默认空,系统不猜」已被这条口径取代。 */
+const batchNo = ref('')
+/** 生产日期(2026-10-23):批次号旁边填,`YYYY-MM-DD`(**不是** Date 对象,el-date-picker 用 value-format 直接给串);
+ *  默认空 —— 生产日期是事实,系统不猜;空则卡面该栏留空白手填线(与原行为一致) */
 const prodDate = ref('')
 const tableRef = ref(null)
 /** **多选**:本次要打的行(勾选是权威;服务端会按**每行一张单**落库) */
@@ -352,7 +330,7 @@ const usedLocal = ref([])
 const isUsedSrc = (no) => usedSrcSet.value.has(String(no)) || usedLocal.value.includes(String(no))
 /**
  * 是否已按「采购订单打印记录」带入(2026-11-09 用户口径:
- * 点击按这次打印打码后,不能改变数量和行号,只可以写上面的生产日期) ⇒ 锁定表格。
+ * 点击按这次打印打码后,不能改变数量和行号,只可以写上面的批次号和生产日期) ⇒ 锁定表格。
  */
 const lockedBySource = computed(() => !!sourcePrintNo.value)
 /** 取消带入:解除锁定(数量/行恢复可改),来源清空,已勾选与数量保持当前值由用户自行调整 */
@@ -460,12 +438,7 @@ function onSuppPicked(list) {
     if (!(Number(suppQty[r.suppKey] || 0) > 0)) suppQty[r.suppKey] = Number(r['可补登数量'] || 0)
   }
 }
-/** 本地当天 `YYYY-MM-DD`(服务端 prefill 拿不到时的兜底;不能用 toISOString —— 那是 UTC,晚饭后会差一天) */
-function todayStr() {
-  const d = new Date()
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
-}
+const isEmpty = (v) => v === undefined || v === null || String(v).trim() === ''
 
 async function load() {
   if (!props.orderNo) return
@@ -474,9 +447,9 @@ async function load() {
     data.value = await engine.puLabelDialog(props.orderNo)
     // 服务端已回「已打码打印单」⇒ 本地临时标记清空(作废后可重新用,以服务端为准)
     usedLocal.value = []
-    // 生产日期(2026-12-02 用户口径「生产日期自动当天填充」):服务端 prefill 的就是当天,
-    // 拿不到时前端按本地日期兜一个;每次开窗重置,不沿用上次填过的值。
-    prodDate.value = String(data.value?.['生产日期'] || todayStr())
+    batchNo.value = String(data.value?.prefBatchNo || '')
+    // 生产日期:取服务端回的可选预填(目前恒空,不猜),每次开窗重置,避免沿用上次的值
+    prodDate.value = String(data.value?.['生产日期'] || '')
     Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
     Object.keys(boxOf).forEach((k) => delete boxOf[k])
     for (const r of rows.value) {
@@ -652,8 +625,8 @@ async function confirm() {
     ElMessage.warning(`${tt('请填写每箱数量（必填）')} —— ${missing.map((l) => `${tt('行号')} ${lineNoOf(l['采购订单行id'])}`).join('；')}`)
     return
   }
-  // 上层不再有批次号输入框(2026-12-02 用户口径「打印材料码不提供填写批次号」):
-  // 这一趟登记时批次**为空**,由生单那一刻定号(补登行自带各自的号,不在此列)。
+  // 上层走顶部批次号(未生单的码,公式号/人工号);只勾下层补登行时不需要顶部号
+  if (lines.length && isEmpty(batchNo.value)) { ElMessage.warning(tt('请填写批次号')); return }
   // 张数守卫(每箱数量填错会出上千张纸)
   const totalCards = all.reduce((n, l) => n + cardsOfQty(Number(l['打印数量']) || 0, Number(l['每箱数量']) || 0).cards, 0)
   if (totalCards > MAX_CARDS) {
@@ -677,10 +650,8 @@ async function confirm() {
   try {
     // 可以一次勾多行:服务端**每行各出一张打印单**(作废因此只影响对应那一行)
     const res = await engine.puLabelPrint({
-      // 批次号恒空(2026-12-02 用户口径「不提供填写批次号」+「批次号由生单来决定」):
-      // 顶层这一趟只登记"打了多少量",号留给生单定;补登行各自带自己的号(见 supLines)
-      orderNo: props.orderNo, batchNo: '',
-      // 生产日期(2026-10-23 加、2026-12-02 改自动当天):登记在单头,出纸时印到卡面「生产日期」栏;空串 = 不登记
+      orderNo: props.orderNo, batchNo: String(batchNo.value).trim(),
+      // 生产日期(2026-10-23):与批次号一起登记在单头,出纸时印到卡面「生产日期」栏;空串 = 不登记
       prodDate: String(prodDate.value || '').trim(), lines: all,
       // 来源打印记录(2026-11-09):按「有金额」采购订单打印记录打码时带上,服务端防重复 + 界面置灰
       ...(sourcePrintNo.value ? { sourcePrintNo: sourcePrintNo.value } : {}),
@@ -694,11 +665,7 @@ async function confirm() {
     const refreshOnce = () => { if (refreshed) return; refreshed = true; load() }
     await printProductCards(cardsOf(res), { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
     const docs = res['单据编号列表'] || [res['单据编号']]
-    // 提示尾巴:这一趟批次是空的(生单定号)⇒ 只说生产日期 + 一句"批次号待生单确定",
-    // 别印出一个「批次号 」后面空着的半截话(2026-12-02 两段式口径)
-    const tail = `（${res['批次号'] ? `${tt('批次号')} ${res['批次号']} · ` : ''}`
-      + `${tt('生产日期')} ${res['生产日期'] || tt('未填')}`
-      + `${res['批次号'] ? '' : ` · ${tt('批次号待生单确定')}`}）`
+    const tail = `（${tt('批次号')} ${res['批次号']}${res['生产日期'] ? ` · ${tt('生产日期')} ${res['生产日期']}` : ''}）`
     ElMessage.success(docs.length > 1
       ? `${tt('已登记并打印 {n} 张打印单').replace('{n}', docs.length)}${docs.join('、')}${tail}`
       : `${tt('已登记并打印')} ${res['单据编号']}${tail}`)
@@ -767,14 +734,11 @@ async function doVoid(row) {
 .mlq { display: flex; flex-direction: column; gap: 8px; }
 .mlq-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; font-size: 12.5px; color: #46586e; }
 .mlq-chip { background: #f2f6fa; border: 1px solid #e1e8f0; border-radius: 4px; padding: 2px 8px; }
-/* 生产日期 chip(批次号输入框已按 2026-12-02 口径撤掉,原来的 .mlq-batch/.mlq-batch-inp 一并删除) */
-.mlq-prod { display: inline-flex; align-items: center; gap: 4px; }
+.mlq-batch { display: inline-flex; align-items: center; gap: 4px; }
+.mlq-batch-inp { width: 190px; }
+/* 生产日期日期框:与批次号框同高同宽,保证两枚 chip 并排不跳行 */
 .mlq-prod-inp { width: 150px; }
 .mlq-tip { color: #8b9893; }
-/* 两段式流程条(2026-12-02):浅蓝底 + 左侧竖线,与"多行提示"的琥珀底区分开,避免同一片黄块堆两种意思 */
-.mlq-stage { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; color: #1f4e79;
-  background: #eef4fb; border: 1px solid #cfe0f2; border-left: 3px solid #6fa8dc; border-radius: 4px; padding: 4px 8px; }
-.mlq-stage-line { white-space: normal; }
 /* 多行提示条(浅黄底,说明"每行各出一张打印单;作废只影响对应那一行") */
 .mlq-oneline { font-size: 12.5px; color: #8a6d3b; background: #fdf6e3; border: 1px solid #f5e3b3; border-radius: 4px; padding: 3px 8px; }
 /* 按打印记录带入后的锁定提示(数量/行锁定,只能改批次号与生产日期) */

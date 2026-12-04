@@ -142,32 +142,6 @@ test('打印标识卡:每箱数量真的进了纸上那个二维码(不只是算
   assert.ok(captured.html.includes(await qrDataUrl('0@YJ-KBL-028@20261021')), '无每箱数量 ⇒ 三段码不变')
 })
 
-// ── 2026-12-02 两段式打码:卡面「生产日期」在「批次」上面(prodDateFirst)+ 批次空则码只有两段 ──────
-test('材料码卡面:prodDateFirst ⇒ 生产日期排在批次上面(用户口径「上下调换」)', async () => {
-  const card = {
-    编码: 'YJ-KG-NBN-B01', 规格: 'B-84-T366/T367', 数量: 50, 批次: '', 每箱数量: 50,
-    订单编号: 'YJ-20261130-08', 供应商名称: '惠州市双喜科技有限公司', 生产日期: '2026-12-02',
-  }
-  await printProductCards([card], { prodDateFirst: true })
-  const html = captured.html
-  const dateAt = html.indexOf('生产日期：')
-  const batchAt = html.indexOf('批　　次：')
-  assert.ok(dateAt > 0 && batchAt > 0, '两个字段都要在卡面上')
-  assert.ok(dateAt < batchAt, '生产日期必须在批次**上面**(供应商那一趟的批次是手写的空栏)')
-  // 批次留空 ⇒ 卡面是手填横线(空值),不是漏字段
-  assert.ok(/批　　次：<\/span><span class="v"><\/span>/.test(html), '批次留空 = 手填横线')
-  assert.ok(/生产日期：<\/span><span class="v">2026-12-02/.test(html), '生产日期印当天')
-  // 二维码不带批次号(用户口径「二维码不带批次号」):批次空 ⇒ 只有两段,每箱数量也不补第 4 段
-  assert.equal(productCardQrText(card), '0@YJ-KG-NBN-B01', '无批次 ⇒ 公司代码@物料编码 两段')
-  assert.ok(html.includes(await qrDataUrl('0@YJ-KG-NBN-B01')), '纸上二维码就是两段码')
-})
-
-test('材料码卡面:不传 prodDateFirst 的旧入口版式不变(批次在上,采购入库单/商品档案)', async () => {
-  await printProductCards([{ 编码: 'YJ-KBL-028', 批次: '20261021', 生产日期: '2026-10-21' }])
-  const html = captured.html
-  assert.ok(html.indexOf('批　　次：') < html.indexOf('生产日期：'), '旧入口仍是批次在上')
-})
-
 // ═══ 仓位标识卡(WHLOC 仓位档案「二维码标签」,2026-09-28 建为库位卡,2026-10-08 库位→仓位):同款 75×100mm,卡面只放仓位字段 ═══
 
 test('仓位标识卡:卡面=仓库/仓位地址/仓位编码,二维码=仓库编码@仓位编码(固定两段)', async () => {

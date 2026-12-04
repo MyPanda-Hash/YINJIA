@@ -15,25 +15,18 @@ import java.util.Map;
  * 方案见 docs/plans/2026-10-04-采购订单材料码批次号方案.md)。
  *
  * <h3>为什么有这张表</h3>
- * 批次号原本只在**生单那一刻**产生(见 {@link BatchService#buildBatchNo}),而供应商自己贴码时
- * 标签上也要有个号。2026-10-04 的原设计是"把批次号前移到打印时"(打印记录 = 批次号权威登记处);
- * **2026-12-02 用户改口**(「打印材料码不提供填写批次号」+「二维码不带批次号,批次号由生单来决定就行。
- * 就是供应商打印一次,采购订单生单后再打印一次。我希望在打印上可以看到这个流程」)⇒ 改成**两段式**:
- * <pre>
- *   ① 供应商先打一趟:批次号**留空**(弹窗不给填) ⇒ 卡面「批次」留空白手写、二维码=公司代码@物料编码,
- *      本次只登记"打了多少量"(预约);
- *   ② 采购订单生单:批次号**在这一步定稿**({@code PushGenerateHandler.generateBatch} 的
- *      inherited/人工/当天日期三选一,与 2026-10-19 口径一致)⇒ 回到打印材料码弹窗,
- *      在「已生单可补打」里按该批次号补打(补登行自带号),那张卡面/二维码才带批次号。
- * </pre>
- * 所以本表的批次号列现在是**可空语义**(库列 NOT NULL,空值存空串),不再"权威"。
+ * 批次号原本只在**生单那一刻**产生(见 {@link BatchService#buildBatchNo}),而供应商自己贴码时,
+ * 标签上必须印批次号 —— 打印发生在生单之前,于是"打印时还没有号"。本服务把批次号**前移**到打印时:
+ * 打印记录即该采购订单上批次号的**权威登记处**,生单只是**消费**它,不再按公式重算
+ * (标签已贴在实物上,系统只能服从)。
  *
  * <h3>口径(用户 2026-10-04 拍板,含当日追加的「一次可多行、但一行一张单」修订)</h3>
  * <ul>
- *   <li>批次号(2026-12-02 起):**供应商这一趟为空**,由生单定号;{@link #prefBatchNo} 仅兼容保留;</li>
- *   <li><b>生产日期</b>(2026-10-23 加 / 2026-12-02 改「自动当天」):弹窗进窗即预填当天、可改;
- *       打印时登记在单头 {@code bd_pu_label.[生产日期]},标识卡卡面「生产日期」栏印这个值;
- *       重打按单头读数原样带出;</li>
+ *   <li>批次号默认 = {@link BatchService#buildBatchNo}(当天) 即 **纯日期 yyyyMMdd**(2026-10-19 口径),
+ *       **可人工改**;</li>
+ *   <li><b>生产日期</b>(2026-10-23 用户口径「在批次号后面加个生产日期,填写后打印的材料码会加上生产日期」):
+ *       弹窗在批次号右边填,**打印时与批次号一起登记在单头** {@code bd_pu_label.[生产日期]},
+ *       标识卡卡面「生产日期」栏印这个值;重打按单头读数原样带出(与批次号同一条路径);</li>
  *   <li>**打印即预约**:未生单的预约量从「剩余可送 / 可送上限」里扣减;</li>
  *   <li><b>一次可以勾多行,但**每行各出一张单**</b>(用户 2026-10-04 两条口径合起来:「打印需要是每次一行,
  *       不能多行否则作废就全部作废了」+「一次是可以打印多行的」)⇒ 弹窗上多选,落库时**一行一张头**,
@@ -150,14 +143,11 @@ public class PuLabelService {
         out.put("供应商", head.get("supplier"));
         out.put("单据日期", head.get("docDate"));
         out.put("overRatio", ratio);
-        // 预填批次号:与生单同一公式(**纯日期 yyyyMMdd**,2026-10-19 用户口径:不再拼供应商编码)。
-        // ⚠ 2026-12-02 起弹窗**不再显示/填写**它(用户口径「打印材料码不提供填写批次号」
-        //    +「批次号由生单来决定就行」),字段保留仅为兼容老前端/回滚,不再参与打印。
+        // 预填批次号:与生单同一公式(**纯日期 yyyyMMdd**,2026-10-19 用户口径:不再拼供应商编码)
         out.put("prefBatchNo", BatchService.buildBatchNo(LocalDate.now()));
-        // 预填生产日期(2026-10-23 加,**2026-12-02 改成自动当天**):
-        //   用户口径「生产日期自动当天填充」⇒ 进窗即带当天,可改;出纸印到卡面「生产日期」栏。
-        //   (2026-10-23 那版「默认空,系统不猜」已被这条口径取代。)
-        out.put("生产日期", LocalDate.now().toString());
+        // 预填生产日期(2026-10-23):**不猜**,默认空由人工填 —— 生产日期是事实,不能由系统编,
+        // 缺值时卡面该栏留空白手填线(与原行为一致)。前端只认 yyyy-MM-dd 字符串。
+        out.put("生产日期", "");
         // 已用过的「采购订单打印记录」(2026-11-09):界面把对应按钮置灰,不能重复打码
         List<Map<String, Object>> usedSrc = jdbc.queryForList(
                 "SELECT DISTINCT [来源打印单号] AS no FROM bd_pu_label"
@@ -334,10 +324,8 @@ public class PuLabelService {
      * (否则两段数量会各按"未含对方"的额度算,合起来可能超)。
      *
      * @param rows [{采购订单行id, 打印数量}] —— 一行或多行,但**每行一张单**
-     * @param prodDate 生产日期(yyyy-MM-dd,**可空**) —— 2026-10-23 加 / 2026-12-02 口径改「自动当天」:
-     *                 弹窗进窗即预填当天、可改;空 = 不登记,卡面该栏留空白手填线
-     * @param batchNo 顶部批次号(**2026-12-02 起恒为空**:用户口径「打印材料码不提供填写批次号」
-     *                +「批次号由生单来决定」;补登行各自带号)
+     * @param prodDate 生产日期(yyyy-MM-dd,**可空**) —— 2026-10-23 用户口径:批次号旁边填,
+     *                 打印后印到材料码卡面「生产日期」栏;空 = 不登记,卡面该栏留空白手填线
      */
     @Transactional
     public Map<String, Object> print(String orderNo, String batchNo, List<Map<String, Object>> rows, String user) {
@@ -438,15 +426,9 @@ public class PuLabelService {
             }
             Map<String, Object> line = orderLines.stream().filter(x -> (int) num(x.get("id")) == lineId).findFirst().orElse(null);
             if (line == null) throw new IllegalArgumentException("采购订单行不存在或已作废:行id " + lineId);
-            // ★ 2026-12-02 两段式打码:常规行的批次号**允许为空** ——
-            //   用户口径「打印材料码不提供填写批次号」+「二维码不带批次号,批次号由生单来决定就行。
-            //   就是供应商打印一次,采购订单生单后再打印一次」。
-            //   ⇒ 供应商这一趟只登记"打了多少量"(预约),批次留空;生单时按公式/人工定号
-            //     (PushGenerateHandler.generateBatch 的 printedBatchNo 为空 ⇒ 走 inherited/manual/当天日期)。
-            //   补登行(已生单补打)仍然**必须**自带批次号:它要跟已生单单据同号。
-            if (rowBatch.isEmpty() && supplement) {
-                throw new IllegalArgumentException("「已生单补打」行必须带批次号(取该批货单据上的号):行 "
-                        + str(line.get("行号")));
+            if (rowBatch.isEmpty()) {
+                throw new IllegalArgumentException((supplement ? "「已生单补打」行必须带批次号(取该批货单据上的号)"
+                        : "批次号不能为空") + ":行 " + str(line.get("行号")));
             }
             if (qty <= 0) continue;
             // 每箱数量(2026-11-11 用户口径「每箱数量才等于标识卡上的数量」+ 同日「这个设计为必填」):
@@ -704,7 +686,7 @@ public class PuLabelService {
             if (row == null) return out;
             out.put("锁定", true);
             out.put("批次号", str(row.get("b")));
-            out.put("依据", "本单由材料码打印明细生成(批次号在生单时定稿),批次号不可修改");
+            out.put("依据", "本单由材料码打印明细生成(标签上已印此批次号),批次号不可修改");
         } catch (Exception ignore) { /* 表未建/无 link:不锁 */ }
         return out;
     }

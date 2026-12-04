@@ -441,12 +441,9 @@ export function printQcReturn(doc, lines) {
  * 2026-11-24 用户口径「标识卡的二维码要带每箱数量」⇒ 有每箱数量时补**第 4 段**:
  *   公司代码@物料编码@批号@每箱数量(如 0@YJ-KBL-028@20261021@200)。
  *   ⚠ 第 4 段必须在**第 3 段(批号)非空**时才加 —— 三段码的第 3 段会被扫码端当成批号,
- *     批号空着补段会变成「0@编码@200」把每箱数量误读成批号。
- * 2026-12-02 两段式打码(用户口径「打印材料码不提供填写批次号」+「二维码不带批次号,批次号由生单来决定」):
- *   材料码「供应商先打」那一趟批次为空 ⇒ 码只有**两段**(0@物料编码),批次/每箱数量都不进码;
- *   生单定号后按那个号补打的那一张,才回到 3/4 段码。卡面顺序用 `opts.prodDateFirst` 调换(生产日期在上)。
+ *     批号空着补段会变成「0@编码@200」把每箱数量误读成批号(材料码打印的批次号本来就必填,
+ *     MaterialLabelDialog 会拦空);不带每箱数量的老入口(商品档案/采购入库单)仍是 2/3 段码,不变。
  * @param rows [{编码, 规格, 数量?, 批次?, 每箱数量?, 订单编号?, 供应商名称?, 生产日期?}]
- * @param [opts] 透传给 printInPage(getPagePrint);`prodDateFirst` = 卡面「生产日期」排在「批次」上面
  */
 /** 标识卡二维码内容:公司代码@物料编码[@批号[@每箱数量]](批号空→两段;2026-09-28 旧系统扫码口径) */
 export function productCardQrText(card, companyCode = COMPANY.companyCode) {
@@ -462,10 +459,6 @@ export function productCardQrText(card, companyCode = COMPANY.companyCode) {
 export async function printProductCards(rows, opts) {
   const cards = (Array.isArray(rows) ? rows : []).filter((r) => r && r['编码'])
   if (!cards.length) return false
-  // 卡面字段顺序(2026-12-02 用户口径「上下调换」):材料码这一路把「生产日期」排到「批次」上面 ——
-  // 生产日期是**印出来的事实**(默认当天),批次那一栏在供应商先打的那一趟是**留空手写**的。
-  // 其余入口(商品档案/采购入库单标识卡)不传这个开关,版式保持原样。
-  const dateFirst = !!(opts && opts.prodDateFirst)
   const pageCss = '@page{size:75mm 100mm;margin:0}'
   const cardCss = '.card{width:75mm;height:100mm;box-sizing:border-box;border:0.35mm solid #000;'
     + 'padding:5mm 5mm 26mm 5mm;position:relative;page-break-after:always;background:#fff;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#111}'
@@ -489,10 +482,7 @@ export async function printProductCards(rows, opts) {
     trs.push('<div class="card">'
       + f('订单编号', c['订单编号']) + f('供应商名称', c['供应商名称'])
       + f('物料编码', c['编码']) + f('物料规格', c['规格'])
-      + f('数　　量', c['数量'])
-      + (dateFirst
-        ? f('生产日期', c['生产日期']) + f('批　　次', c['批次'])
-        : f('批　　次', c['批次']) + f('生产日期', c['生产日期']))
+      + f('数　　量', c['数量']) + f('批　　次', c['批次']) + f('生产日期', c['生产日期'])
       + `<div class="qr">${qr ? `<img src="${qr}"/>` : ''}</div>`
       + '</div>')
   }
