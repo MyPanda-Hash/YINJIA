@@ -5385,3 +5385,11 @@ migrate-selfmade-insp-rec-20261204.sql
 #         + yj_role_panel 照 QC_SELF_INSP_REC 的角色(只读) + 面板名 10 locale。
 #   幂等；两账套都执行。配套前端 menus.js 入口；实现见 docs/development/自制物料检验与入库-20261204.md。
 migrate-selfmade-insp-catalog-20261204.sql
+
+# ── 2026-12-04 不合格品处理单(制程/成品)四．处理意见加「其他意见」自由意见格 ──
+#   用户口径(截图红框):「这里是需要能增加一个可任意填写的意见的项」。
+#   落地:qc_bhc / qc_bhc_cp 各补 [其他意见] nvarchar(1000) + yj_field(QC_BHC/QC_BHCP, header, seq 152,
+#         hidden=0 editable=1) + 字段译名(en/zh-TW) + MS_Description；纸面渲染在
+#         docSheetConfigs.js 的 freeNote 与 DocSheet.vue 的 .q-free-note。
+#   幂等；两账套都执行。
+migrate-qc-bh-free-opinion-20261204.sql

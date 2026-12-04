@@ -562,6 +562,24 @@
               v-else-if="row.checksNote && head[row.checksNote]" class="as-ro-text q-checks-note-ro"
               :text="String(head[row.checksNote])" :field-key="String(row.checksNote)"
             />
+            <!-- 自由意见格(2026-12-04,不合格品处理单 制程/成品 的「四．不合格品处理意见」):
+                 row.freeNote = 数据键(列由迁移 migrate-qc-bh-free-opinion-20261204.sql 补在单头),
+                 freeNoteLabel = 纸面印的标题。与上面的勾选项**无关** —— 勾不勾、勾哪一条都能写,
+                 编辑态是文本域、只读态/打印印「标题 + 文字」(没填就只印标题,纸面留一条空线)。
+                 打印撑高沿用 @media print 的 `field-sizing: content`(见文件尾部那条规则)。 -->
+            <div v-if="row.freeNote" class="q-free-note">
+              <span class="q-free-note-label">{{ tt(row.freeNoteLabel || '其他意见') }}：</span>
+              <el-input
+                v-if="editable" v-model="head[row.freeNote]" type="textarea"
+                :rows="row.freeNoteRows || 2" :maxlength="row.freeNoteMax || 1000"
+                class="as-fill-input as-fill-area q-free-note-input" resize="none"
+                @input="emit('dirty')"
+              />
+              <AnnotatedText
+                v-else class="as-ro-text q-free-note-ro"
+                :text="String(head[row.freeNote] || '')" :field-key="String(row.freeNote)"
+              />
+            </div>
             <!-- 「可附图片」章节的附件位(2026-11-18 用户口径:提及可附图片的单据要在**这一处**
                  能上传附件,复用既有 FileAttachCell / /api/attachment,不另造组件)。
                  锚点 = panelCode + 单据编号 + row.attach(字段键;列由迁移
@@ -2919,6 +2937,25 @@ defineExpose({ focusField })
 }
 .q-checks-note-ro {
   margin-top: 4px;
+}
+/* 自由意见格(2026-12-04):纸面印「其他意见：」+ 文本域同一行;只读态标题 + 文字。
+   标题不换行(3~4 字),文本域吃掉剩余宽度(min-width:0 防 flex 子项撑破格线)。 */
+.q-free-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 6px;
+}
+.q-free-note-label {
+  flex: 0 0 auto;
+  font-size: 13.5px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.q-free-note-input,
+.q-free-note-ro {
+  flex: 1;
+  min-width: 0;
 }
 
 .q-section {

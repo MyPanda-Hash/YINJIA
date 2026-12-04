@@ -349,9 +349,15 @@ export const qcSheetCfgs = {
       //   · checksRoOnly = 只读态(提交审批后)只渲染**已勾选**的那一条 + 其后文字,
       //     未勾选项不再印在纸面上(旧行为:四个选项一直印着)。
       //   两个开关都是 section 级,其它面板的 checks 行为一字不动。
+      // 2026-12-04 用户口径(截图红框「这里是需要能增加一个可任意填写的意见的项」):
+      //   本节再加一格**与勾选无关**的自由意见「其他意见」(qc_bhc/qc_bhc_cp.其他意见 nvarchar(1000),
+      //   迁移 tools/migrate-qc-bh-free-opinion-20261204.sql)。两格分工:
+      //   · 「处理意见说明」(checksNote)= 跟着勾选项走的补充,提交后只印已勾选项 + 这段文字;
+      //   · 「其他意见」(freeNote)      = 独立的任意意见,勾不勾、勾哪一条都能写,只读态/打印都印。
       { kind: 'section', label: '四．不合格品处理意见', key: '处理意见', h: 70, dateKey: '单据日期', sign: '品质部', signKey: '处理意见责任人',
         checks: ['返工达到规定要求', '让步使用', '报废', '筛选合格品留用'],
-        checksNote: '处理意见说明', checksNoteMax: 1000, checksNoteRows: 2, checksRoOnly: true },
+        checksNote: '处理意见说明', checksNoteMax: 1000, checksNoteRows: 2, checksRoOnly: true,
+        freeNote: '其他意见', freeNoteLabel: '其他意见', freeNoteMax: 1000, freeNoteRows: 2 },
       { kind: 'section', label: '五．相关部门处理意见', h: 34 },
       { kind: 'dept', label: '产品开发部意见', h: 130, subs: [
         // 2026-12-01 用户口径「这些内容都要可以勾选」:部门意见的「同意使用/不同意使用」由纸面装饰
