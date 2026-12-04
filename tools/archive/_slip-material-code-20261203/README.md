@@ -61,13 +61,42 @@ java '-Dstdout.encoding=UTF-8' --class-path .m2-repo\com\github\librepdf\openpdf
 | 5 | 单测 | `cd frontend; node --test src/business/print-formats.test.js` → 46 pass（含新增「物料编码紧跟订单号」） |
 | 6 | 代理脚本语法/BOM | `Parser::ParseFile` 两份 `.ps1` 均 OK；仍是 UTF-8 **带 BOM** |
 
-## 四、文件
+## 四、第二轮：三张扫码单用**真实单据**各打一张（2026-12-03 用户追问「其他领料，生产退料，其他退料都得有」）
 
-- `pdf-生产领料单-GD-2026-11-0038#1.pdf` — 代理真跑出来的那张纸（中一刀横打，1 页）
+第一轮只用了合成数据，证明不了「这三张单的明细里到底有没有物料编码」——这三张单的明细是
+`POST /api/px/slip/rows`（`OtherSlipController`）按单号取的。所以第二轮**全用真单**：
+
+```powershell
+# ① 从正在跑的后端(8090)取三张真单的纸面载荷 → payload-*.json
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\archive\_slip-material-code-20261203\fetch-payloads.ps1
+# ② 用**真的** buildSlipPayload 拼载荷,POST 给代理落 PDF → 三张 PDF
+node tools\archive\_slip-material-code-20261203\render-three.mjs
+# ③ 抽文本层 + ego 截图(round-03.mjs)
+```
+
+| 单据 | 真单号 | 明细 | 纸上「订单号」 | 纸上「物料编码」 |
+|---|---|---|---|---|
+| 其他领料单 | `QTCK-20260908-01109` | 6 行 | 空（不挂工单，本就如此） | `B-46-13 / B-46-20 / B-46-22 / B-46-10 / B-80-08 / B-06-04`（6/6） |
+| 生产退料单 | `TL-2026-11-0013` | 2 行 | `GD-2026-10-0217#10` | `YJ-KBL-003 / YJ-TBRW-001`（2/2） |
+| 其他退料单 | `TL-2026-11-0008` | 1 行 | 空（其他退料不挂工单） | `C-53-02`（1/1） |
+
+文本层逐字复核（`文本层-*.txt`）+ 目检截图 `shot-03/04/05`。三张纸的列头都是
+`订单号 物料编码 材料名称 规格 单位 请领数量 实发数量 备注`。
+
+> 取数来源：`GET/POST /api/px/slip/list` 取最近单据 → `/api/px/slip/rows` 取行；
+> 登录工厂 `YJ_TEST`（测试库），**只读**，没有造数、没有改库。
+
+## 五、文件
+
+- `pdf-生产领料单-GD-2026-11-0038#1.pdf` — 代理真跑出来的那张纸（合成 8 行，中一刀横打，1 页）
 - `pdf-文本层.txt` — `_PdfText` 抽出来的文本层（列头 + 8 行编码）
 - `shot-01-browser-layer.png` — 浏览器兜底层（ego 渲染真实 `pickSlipHtml`）
 - `shot-02-agent-pdf.png` — 代理 PDF 在 ego 的 PDF 阅读器里（目检八列）
-- `ego/round-01.mjs` / `ego/round-02.mjs` — 两轮截图脚本（每轮一个新文件，可独立复跑）
+- `ego/round-01.mjs` / `ego/round-02.mjs` — 第一轮截图脚本
+- 第二轮（真单）：`fetch-payloads.ps1`、`payload-OTHER_PICK.json` / `payload-MAT_RET.json` /
+  `payload-OTHER_RET.json`、`render-three.mjs`、`render-three.out.json`、
+  `pdf-其他领料单-QTCK-20260908-01109.pdf`、`pdf-生产退料单-TL-2026-11-0013.pdf`、
+  `pdf-其他退料单-TL-2026-11-0008.pdf` + 对应 `文本层-*.txt`、`shot-03/04/05-*.png`、`ego/round-03.mjs`
 
-> ⚠ 第 2 张截图里的 PDF 路径是临时目录（`%TEMP%\agent-test-20261203\out\`），
-> 复跑时按上面 ① 重新生成即可；归档里的 PDF 是当次产物。
+> ⚠ 截图里的 PDF 路径是临时目录（`%TEMP%\agent-test-20261203*\out\`），
+> 复跑时按上面步骤重新生成即可；归档里的 PDF 是当次产物。
