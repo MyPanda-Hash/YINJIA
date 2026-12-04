@@ -303,7 +303,9 @@ async function selectDoc(d) {
   pickedKey.value = String(d['分组键'] || no || '')
   sheetError.value = ''
   if (!no) {
-    // 草稿(还没提交)没有单号,也就没有可打的纸面:说清楚,别让人以为坏了
+    // 兜底:2026-12-04 起后端 `GET /px/mix/records` **只返回已提交单据**(草稿不进混料记录),
+    // 正常走不到这一支;留着是防"某张单没有单据编号"的异常数据把页面点崩。
+    // (文案沿用旧串,不新增未翻译文案 —— 这一支实际不可达。)
     sheet.value = null
     sheetError.value = tt('这张是还没提交的草稿（没有混料单号），提交后才能看纸面')
     return

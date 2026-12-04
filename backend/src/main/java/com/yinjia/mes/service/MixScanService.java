@@ -221,6 +221,10 @@ public class MixScanService {
         }
         sql.append(" GROUP BY l.工单号, l.工单行号 ORDER BY MAX(ISNULL(l.asp_time2,l.asp_time1)) DESC");
         List<Map<String, Object>> groups = jdbc.queryForList(sql.toString(), args.toArray());
+        // 操作人印**姓名**(2026-12-04 用户口径「配料人要是姓名」;未完成组展示的也是配料的人)
+        List<String> makers = new ArrayList<>();
+        for (Map<String, Object> g : groups) makers.add(trim(g.get("操作人")));
+        Map<String, String> names = realNamesOf(makers);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> g : groups) {
             String woNo = trim(g.get("工单号"));
@@ -242,7 +246,7 @@ public class MixScanService {
             v.put("实投合计", dbl(g.get("实投合计")));
             v.put("开始时间", trim(g.get("开始时间")));
             v.put("更新时间", trim(g.get("更新时间")));
-            v.put("操作人", trim(g.get("操作人")));
+            v.put("操作人", nameOf(names, trim(g.get("操作人"))));
             // 还没提交 ⇒ 没有混料单号(与生产领料列表的「未生成」同一写法)
             v.put("单据编号", "");
             out.add(v);
@@ -687,11 +691,12 @@ public class MixScanService {
      *
      * <p>用户口径(2026-12-02):「混料记录修改一下,改成单据的记录形式,和合单生单的界面一样。
      * 单据作为父行号,每个物料单独为子行,主要是对投料数量做记录。」⇒ 列表必须**按单成组**,
-     * 组内一行一个物料。一张单的身份 = {@code 单据编号};还没提交的草稿行没有单号
-     * ({@code 标记='N'},见 {@link #saveDoc}),按「工单号 + 工单行号」自成一组 —— 它们就是
-     * 手机扫码混料里那些"扫了一半"的作业,现场同样要看得见。
+     * 组内一行一个物料。一张单的身份 = {@code 单据编号}。
      *
-     * <p>前缀 {@code N|}(已保存) / {@code D|}(草稿)避免两种身份撞键(工单号理论上可能等于单号)。
+     * <p>⚠ 2026-12-04 起**草稿行不再进混料记录**(用户口径:「只有提交了的才做记录,没有的没有混料记录」,
+     * 过滤条件在 {@link #recordDocs} 的 where 里:`标记='Y'`)。`D|` 前缀那条分支因此取不到行,
+     * 保留它只是为了让分组键表达式**对历史/异常数据也不撞键**(单号理论上可能等于工单号),
+     * 不是"草稿会显示"。
      */
     private static final String RECORD_GKEY =
             "CASE WHEN l.单据编号 IS NULL OR LTRIM(RTRIM(l.单据编号)) = ''"
@@ -727,8 +732,14 @@ public class MixScanService {
         int page = Math.max(pageNo, 1);
 
         // ① 组的过滤条件(与下面取明细行**分开**拼:明细行不过滤,见方法注释)
+        //    🔴 2026-12-04 用户口径(原话):「**只有提交了的才做记录,没有的没有混料记录**」
+        //    ⇒ 草稿行(`标记='N'`、还没有单据编号 —— 手机扫码扫了一半就退出的作业)只留在
+        //    「扫码混料 → 未完成」里可继续/撤回,**不进混料记录**。此前按 `D|工单号#行号`
+        //    成组显示成「未保存」草稿,现场会当成脏数据(见 RECORD_GKEY 的历史注释)。
         StringBuilder where = new StringBuilder(" WHERE ISNULL(l.asp_cancel,'N') <> 'Y'");
         List<Object> args = new ArrayList<>();
+        where.append(" AND l.标记 = ?");
+        args.add(MARK_SAVED);
         if (!kw.isEmpty()) {
             String like = "%" + kw + "%";
             where.append(" AND (l.单据编号 LIKE ? OR l.工单号 LIKE ? OR l.物料编号 LIKE ? OR l.物料名称 LIKE ?"
@@ -791,6 +802,10 @@ public class MixScanService {
         Map<String, Map<String, Object>> invIndex = invIndexOf(rows);
         // 工单行抬头(产品编码/名称/生产线)一次批量取齐,别在循环里逐单查
         Map<String, Map<String, Object>> woIndex = woIndexOf(rows);
+        // 操作人印姓名(不是登录账号):同样一次批量解析,别逐单发 SQL
+        List<String> makers = new ArrayList<>();
+        for (Map<String, Object> r : rows) makers.add(trim(r.get("创建人")));
+        Map<String, String> namesIndex = realNamesOf(makers);
 
         Map<String, List<Map<String, Object>>> byKey = new LinkedHashMap<>();
         for (String k : keys) byKey.put(k, new ArrayList<>());
@@ -803,7 +818,7 @@ public class MixScanService {
         for (String key : keys) {
             List<Map<String, Object>> bucket = byKey.get(key);
             if (bucket == null || bucket.isEmpty()) continue;
-            list.add(recordDocOf(key, bucket, invIndex, woIndex));
+            list.add(recordDocOf(key, bucket, invIndex, woIndex, namesIndex));
         }
         out.put("list", list);
         return out;
@@ -812,7 +827,8 @@ public class MixScanService {
     /** 把一组物料行拼成一张"单据"(抬头汇总 + 明细),见 {@link #recordDocs} */
     private Map<String, Object> recordDocOf(String key, List<Map<String, Object>> bucket,
                                             Map<String, Map<String, Object>> invIndex,
-                                            Map<String, Map<String, Object>> woIndex) {
+                                            Map<String, Map<String, Object>> woIndex,
+                                            Map<String, String> namesIndex) {
         // 老系统那批数据里混着"非物料行"(实测 PL2610210002 有一行 工单号/序号/物料编号 全 NULL、
         // 计划用量 1 的合计占位行)⇒ 不算物料、不进合计,否则列表上会多出一条没有名字的空物料行。
         // 判据取"编码与名称都没有":只剩名称的残行仍然显示(可能是历史数据丢了编码)。
@@ -872,7 +888,7 @@ public class MixScanService {
         v.put("产品编码", trim(wo.get("dm")));
         v.put("产品名称", trim(wo.get("mc")));
         v.put("生产线", trim(wo.get("scx")));
-        v.put("操作人", trim(head.get("创建人")));
+        v.put("操作人", nameOf(namesIndex, trim(head.get("创建人"))));
         v.put("打印次数", intOf(head.get("打印次数")));
         v.put("行数", lines.size());
         v.put("应投合计", round4(planSum).doubleValue());
@@ -979,6 +995,10 @@ public class MixScanService {
         }
         sql.append(" GROUP BY l.单据编号 ORDER BY MIN(l.asp_time1) DESC, l.单据编号 DESC");
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
+        // 操作人印姓名(2026-12-04 用户口径:人是人名,不是登录账号)
+        List<String> makers = new ArrayList<>();
+        for (Map<String, Object> r : rows) makers.add(trim(r.get("操作人")));
+        Map<String, String> names = realNamesOf(makers);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             String rowWo = trim(r.get("工单号"));
@@ -991,7 +1011,7 @@ public class MixScanService {
             v.put("实际用量合计", dbl(r.get("实际用量合计")));
             v.put("计划用量合计", dbl(r.get("计划用量合计")));
             v.put("打印次数", intOf(r.get("打印次数")));
-            v.put("操作人", trim(r.get("操作人")));
+            v.put("操作人", nameOf(names, trim(r.get("操作人"))));
             v.put("工单号", rowWo);
             v.put("工单行号", rowLine);
             v.put("产品编码", wo == null ? "" : trim(wo.get("产品编码")));
@@ -1050,6 +1070,10 @@ public class MixScanService {
         }
         sql.append(" GROUP BY m.单据编号 ORDER BY MIN(m.asp_time2) DESC, m.单据编号 DESC");
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
+        // 配料人印姓名(不是登录账号)
+        List<String> makers = new ArrayList<>();
+        for (Map<String, Object> r : rows) makers.add(trim(r.get("maker")));
+        Map<String, String> names = realNamesOf(makers);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             String no = trim(r.get("no"));
@@ -1063,7 +1087,7 @@ public class MixScanService {
             v.put("产品编码", wo == null ? "" : trim(wo.get("产品编码")));
             v.put("产品名称", wo == null ? "" : trim(wo.get("产品名称")));
             v.put("生产线", wo == null ? "" : trim(wo.get("生产线")));
-            v.put("配料人", trim(r.get("maker")));
+            v.put("配料人", nameOf(names, trim(r.get("maker"))));
             v.put("保存时间", fmtTs(r.get("savedAt")));
             v.put("行数", intOf(r.get("lineCount")));
             v.put("投料合计", round4(r.get("realSum")).doubleValue());
@@ -1078,14 +1102,18 @@ public class MixScanService {
     }
 
     /**
-     * **确认一张混料单**:把「确认人」写成当前账号(图1「确认环节…扫码后根据账户自动填」)。
+     * **确认一张混料单**:把「确认人」写成**当前登录人的姓名**(图1「确认环节…扫码后根据账户自动填」)。
      *
      * <p>幂等:只从**空态**写(`WHERE 确认人为空`)。已经有人确认过的单不再改写,
      * 返回值里带上现确认人,页面据此提示「已被 X 确认」而不是默默覆盖别人的签名。
      *
+     * <p>🔴 2026-12-04 用户口径:「确认人和配料人都要是**姓名**,不是账号」⇒ 落库值是
+     * `yj_user.real_name`(查不到姓名才退回账号);**账号留在 `asp_user2`** 供追溯
+     * (账号是审计键、姓名是纸面署名,与 `ButtonService.realNameOf` 同口径)。
+     *
      * @param docNo 混料单号(PL…)
      * @param user  确认人账号
-     * @return {单据编号, 确认人, 更新行数, 是否已确认过}
+     * @return {单据编号, 确认人(姓名), 更新行数, 是否已确认过}
      */
     @Transactional
     public Map<String, Object> confirmDoc(String docNo, String user) {
@@ -1093,10 +1121,11 @@ public class MixScanService {
         if (no.isEmpty()) throw new IllegalArgumentException("请提供混料单号");
         if (!paramCols()) throw new IllegalStateException(
                 "库还没有「确认人」列:请先执行 tools/migrate-mix-record-params-20261206.sql");
+        String signer = realNameOf(user);
         int n = jdbc.update("UPDATE dbo.wo_mixing_list SET 确认人 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
                         + " AND LTRIM(RTRIM(ISNULL(确认人,N''))) = N''",
-                user, user, no);
+                signer, user, no);
         String cur = first(jdbc.queryForList(
                 "SELECT TOP 1 确认人 FROM dbo.wo_mixing_list WHERE 单据编号 = ?", String.class, no));
         if (n == 0 && (cur == null || cur.trim().isEmpty())) {
@@ -1104,7 +1133,8 @@ public class MixScanService {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", no);
-        out.put("确认人", cur == null ? "" : cur.trim());
+        // 历史单可能存的是账号(2026-12-04 之前):回给页面的一律是姓名
+        out.put("确认人", realNameOf(cur));
         out.put("更新行数", n);
         out.put("是否已确认过", n == 0);
         return out;
@@ -1249,8 +1279,8 @@ public class MixScanService {
      *   <li>物料批次 ← 扫码时从物料码 {@code 存货编码|批号} 带下来的批号;</li>
      *   <li>开始/结束时间 ← 提交前手填的值(2026-12-06 图1 口径);老单据(列未填)退回
      *       「首笔扫码时间 / 保存时间」;</li>
-     *   <li>转速 / 物料水分 ← 提交前手填;确认人 ← 提交账号(图1「扫码后根据账户自动填」);
-     *       配料批次号 ← 混料单号;配料人 ← 创建人。</li>
+     *   <li>转速 / 物料水分 ← 提交前手填;确认人 ← 「混料完成确认」扫码签名的人(**姓名**);
+     *       配料批次号 ← 混料单号;配料人 ← 扫码创建人(**姓名**,账号存 asp_user1)。</li>
      * </ul>
      *
      * @param docNo 混料单号(PL…)
@@ -1360,8 +1390,11 @@ public class MixScanService {
         out.put("转速", pc ? trim(h.get("转速")) : "");
         out.put("配料批次号", no);
         out.put("物料水分", pc ? trim(h.get("物料水分")) : "");
-        out.put("配料人", trim(h.get("asp_user1")));
-        out.put("确认人", pc ? trim(h.get("确认人")) : "");
+        // 2026-12-04 用户口径:「确认人和配料人都要是**姓名**,不是账号」——
+        // 库里配料人存的是扫码账号(asp_user1),确认人 2026-12-04 起直接存姓名,
+        // 但历史单可能存账号 ⇒ 两者都过一遍 realNameOf(查不到姓名就退回原值,历史单不留白)。
+        out.put("配料人", realNameOf(trim(h.get("asp_user1"))));
+        out.put("确认人", pc ? realNameOf(trim(h.get("确认人"))) : "");
         // ↓ 明细页/兼容用的抬头
         out.put("单据日期", startAt);
         // 保存时间(2026-12-07):电脑端「混料记录」用它判断「这是不是 2026-12-06 改造前的老单」
@@ -1369,7 +1402,7 @@ public class MixScanService {
         // 不能再用「确认人为空」当判据 —— 2026-12-07 起提交本来就不写确认人,得等「混料完成确认」才填。
         out.put("保存时间", fmtTs(times.isEmpty() ? null : times.get(0).get("结束时间")));
         out.put("部门", trim(h.get("asp_user1")));
-        out.put("创建人", trim(h.get("asp_user1")));
+        out.put("创建人", realNameOf(trim(h.get("asp_user1"))));
         out.put("打印次数", intOf(h.get("打印次数")));
         out.put("计划用量合计", num(planSum));
         out.put("实际用量合计", num(realSum));
@@ -1514,6 +1547,70 @@ public class MixScanService {
 
     private static <T> T first(List<T> list) {
         return list == null || list.isEmpty() ? null : list.get(0);
+    }
+
+    // ─────────────── 账号 → 姓名(纸面上的人一律印人名,不印登录账号) ───────────────
+
+    /**
+     * **账号 → 姓名**(`yj_user.real_name`)。
+     *
+     * <p>2026-12-04 用户口径:「确认人和配料人都要是**姓名**,不是账号」。项目里通用口径同
+     * `ButtonService.realNameOf` / `QueryService.realNameOf`:**查不到姓名就退回账号本身**
+     * (历史单据的制单账号可能已不在 `yj_user` 里,退回账号好过纸上留白)。
+     *
+     * @param account 登录账号({@code wo_mixing_list.asp_user1 / 确认人})
+     * @return 姓名;空账号回空串
+     */
+    private String realNameOf(String account) {
+        String acc = trim(account);
+        if (acc.isEmpty()) return "";
+        try {
+            String name = first(jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(real_name,N'') FROM dbo.yj_user WHERE username = ?", String.class, acc));
+            return name == null || name.trim().isEmpty() ? acc : name.trim();
+        } catch (Exception e) {
+            log.warn("混料记录取姓名失败(回退账号) 账号={} 原因={}", acc, e.getMessage());
+            return acc;
+        }
+    }
+
+    /**
+     * **批量**账号 → 姓名(一次查完,列表页别在循环里逐行发 SQL)。
+     *
+     * <p>键统一按**小写账号**存:库里的账号大小写不统一(`Admin` / `admin` 并存),
+     * SQL Server 的默认排序规则不区分大小写能查到,Java 的 Map 可区分 —— 所以两边都折成小写。
+     *
+     * @param accounts 出现的账号(可空、可重复、可含空串)
+     * @return {小写账号 → 姓名};查不到姓名的账号不在 Map 里(取值处回退账号)
+     */
+    private Map<String, String> realNamesOf(java.util.Collection<String> accounts) {
+        Map<String, String> out = new LinkedHashMap<>();
+        java.util.Set<String> accs = new java.util.LinkedHashSet<>();
+        for (String a : accounts) {
+            String t = trim(a);
+            if (!t.isEmpty()) accs.add(t);
+        }
+        if (accs.isEmpty()) return out;
+        String in = String.join(",", java.util.Collections.nCopies(accs.size(), "?"));
+        try {
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT ISNULL(username,N'') AS acc, ISNULL(real_name,N'') AS name FROM dbo.yj_user"
+                            + " WHERE username IN (" + in + ")", accs.toArray())) {
+                String name = trim(r.get("name"));
+                if (!name.isEmpty()) out.put(trim(r.get("acc")).toLowerCase(), name);
+            }
+        } catch (Exception e) {
+            log.warn("混料记录批量取姓名失败(回退账号) 原因={}", e.getMessage());
+        }
+        return out;
+    }
+
+    /** 批量结果里取姓名:查不到退回账号本身(与 {@link #realNameOf} 同口径) */
+    private static String nameOf(Map<String, String> names, String account) {
+        String acc = trim(account);
+        if (acc.isEmpty()) return "";
+        String hit = names.get(acc.toLowerCase());
+        return hit == null || hit.isEmpty() ? acc : hit;
     }
 
     private static String trim(Object o) {
