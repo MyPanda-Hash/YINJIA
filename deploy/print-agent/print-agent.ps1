@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   YINJIA-MES 本地打印代理(2026-10-30)
 
@@ -846,7 +846,10 @@ function Send-MixSheetToPrinter {
                 $takeN = [Math]::Min([int]$script:mixPerPage, $allRows.Count - $startAt)
                 $pageRows = @($allRows[$startAt..($startAt + $takeN - 1)])
             }
-            $rowCount = [Math]::Max(8, $pageRows.Count)
+            # 2026-12-07(用户报障「为什么打印出来有空行」):以前不足 8 行也照画满 8 行,
+            # 5 个物料出来就是「5 行数据 + 3 行空格」,现场看着像漏投了 3 个物料。
+            # 现在有几个物料画几行(空单才补 1 行,否则合并格没处落)。浏览器兜底那份同改。
+            $rowCount = [Math]::Max(1, $pageRows.Count)
             $rowH = [Math]::Floor(($tableH - $headH) / $rowCount)
             $bodyH = $rowH * $rowCount
 

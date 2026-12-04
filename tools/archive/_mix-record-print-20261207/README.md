@@ -24,6 +24,9 @@ ego-browser nodejs -e "await import('file:///C:/Users/Lenovo/ego/mix-record-prin
 | `round-13.mjs` / `round-13-panel.png` | 面板 + 点击「打印」 | `window.print()` 调 1 次;注入纸面 `@page{size:297mm 210mm}`、17 个 `<th>`、11 个合并格;提示「已调用本机打印」;打印次数 +1 |
 | `round-16.mjs` / `round-16-print-media.png` | print 媒体下的这张纸 | 标题「成型配料记录」+ 文件编码 YJ-QR-147;纸宽 281mm(= 297 − 8×2);时间按空格折两行、批次号一行印完 |
 | `round-17.mjs` / `round-17-final.png` | 收尾复看(刷新后) | 「打印」按钮在、`title` = 「A4 横向打印当前这张纸」、页面上搜不到「导出 Excel」 |
+| `round-18.mjs` / `round-18.pdf` | 用户报障「为什么打印出来有空行」取证 | 5 个物料 ⇒ 纸面仍画 8 行(3 行空);`@page{size:297mm 210mm}` 在 `preferCSSPageSize` 下 PDF 是 297×210,但真实打印对话框退回「纵向」 |
+| `round-19.mjs` / `round-19.pdf` | 修完复验(量数 + 真 PDF) | `rows=5`、`emptyRows=0`、`rowspan="5"`;`@page{size:A4 landscape;margin:8mm}`;PDF 页尺寸 **297×210mm** |
+| `round-20.mjs` / `round-20-print-media.png` | 修完的纸面截图 | 纸宽 281mm、**5 行数据、0 空行**(与面板上的物料行数一致) |
 
 > 📌 `.gitignore` 里 `*.png` 是全局忽略的,**截图只落在本地**(本目录),进仓库的是脚本 + 本 README;
 > 截图按上面的轮次名重新跑一遍即可复现。

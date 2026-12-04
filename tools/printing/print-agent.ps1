@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   YINJIA-MES 本地打印代理(2026-10-30)
 
@@ -671,7 +671,8 @@ function Send-MixSheetToPrinter {
                 $takeN = [Math]::Min([int]$script:mixPerPage, $allRows.Count - $startAt)
                 $pageRows = @($allRows[$startAt..($startAt + $takeN - 1)])
             }
-            $rowCount = [Math]::Max(8, $pageRows.Count)
+            # 2026-12-07:不再补空行(用户报障「为什么打印出来有空行」)——有几个物料画几行
+            $rowCount = [Math]::Max(1, $pageRows.Count)
             $rowH = [Math]::Floor(($tableH - $headH) / $rowCount)
             $bodyH = $rowH * $rowCount
 

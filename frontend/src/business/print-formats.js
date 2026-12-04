@@ -785,7 +785,10 @@ export function mixSheetHtml(payload) {
   const sheet = (p['纸面'] && typeof p['纸面'] === 'object') ? p['纸面'] : {}
   const rows = Array.isArray(p['明细']) ? p['明细'] : []
   const val = (v) => String(v ?? '').trim()
-  // 纸表是固定 8 行格子(纸样就是 8 行):不足补空行,多了续页
+  // 一页最多 8 个物料,多了续页;**不再补空行**(2026-12-07 用户报障:
+  // 「为什么打印出来有空行」—— 纸样是 8 行格子,以前不足 8 行也照画满,5 个物料出来
+  // 5 行数据 + 3 行空格,现场看着像"漏了 3 个物料"。现在有多少物料印多少行,
+  // 合并格 / 表格边框都跟着实际行数走;明细为空时留 1 行(否则左右那十一格无处显示)。
   const PER_PAGE = 8
   const pageCount = Math.max(1, Math.ceil(rows.length / PER_PAGE))
   const heads = ['序号', '车间', '产品编号', '配方版本号', '物料编号', '物料名', '添加比例',
@@ -802,7 +805,8 @@ export function mixSheetHtml(payload) {
   const cards = []
   for (let pg = 0; pg < pageCount; pg++) {
     const slice = rows.slice(pg * PER_PAGE, (pg + 1) * PER_PAGE)
-    const n = Math.max(PER_PAGE, slice.length)
+    // 实际印几行就画几行(只有"明细为空"这种极端情况补 1 行空行,让合并格有地方落)
+    const n = Math.max(1, slice.length)
     const body = []
     for (let i = 0; i < n; i++) {
       const r = slice[i] || {}
@@ -830,7 +834,10 @@ export function mixSheetHtml(payload) {
   }
 
   const style = '<style>'
-    + '@page{size:297mm 210mm;margin:8mm 8mm}'      // 横板 A4
+    // 2026-12-07:A4 横版改用**关键字 + 朝向**写法。以前写死 `297mm 210mm`(自定义尺寸),
+    // 部分打印机驱动(OneNote / WPS 虚拟机)会把自定义尺寸丢掉、退回「A4 纵向」再缩放 ——
+    // 现场看到的打印对话框就是「布局:纵向」。`A4 landscape` 是浏览器/驱动都认的标准纸型。
+    + '@page{size:A4 landscape;margin:8mm}'
     + '.card{width:281mm;box-sizing:border-box;page-break-after:always;'
     + 'font-family:"Microsoft YaHei",system-ui,sans-serif;color:#000}'
     + '.card:last-child{page-break-after:auto}'
