@@ -15,7 +15,8 @@
      **后端实现原样保留**:/px/workOrderList/recipe + /mixing、WorkOrderRecipeService、
      wo_mixing_head/detail 快照与 plang 配方指针不动,端点闸门仍认 recipe 词
      (见 PanelPermissionService.BUTTON_PERMS_OVERRIDE 的说明)。
-     取数窗口:默认预填最近 15 天(2026-10-05 用户口径,防单据累积后卡),清空日期范围=查全量。
+     取数窗口(2026-12-04 用户口径修订):进页面**不预填日期范围**、默认查全量(此前默认最近 15 天,
+      用户口径「生产工单进入不默认选择日期范围」);想只看某段日期就自己选,清空日期范围仍=查全量。
       2026-11-09 用户口径:①日期范围控件换成与「订单结转」同一个实现(`@core/ui/DateRangeQuery`:单框
       daterange + 快捷档,宽度收紧到 240px);②大日期范围改为**滚动加载**:首屏 50 行(按当前显示顺序
       从上到下),向下滚到接近底部再追加 50 行,底部状态条显示「已加载 x / y 条」(可点击继续加载),
@@ -537,14 +538,12 @@ function clearFilter() {
   applyFilter()
 }
 /**
- * 默认取数窗口 = 最近 15 天(2026-10-05 用户口径:单据一多就卡,默认不拉全量)。
- * 进页面时预填「今天-14 ~ 今天」(含今天共 15 天);**清空日期范围即查全量**。
- * 注意:日期串按本机时区拼(不用 toISOString —— UTC 下东八区 00:00~08:00 会退一天)。
+ * 日期范围(2026-12-04 用户口径修订):进页面**不预填**,即默认查全量;想只看某段就自己选。
+ * 历史:2026-10-05 曾预填「今天-14 ~ 今天」(防单据累积后卡),本次按用户口径撤掉。
  *
  * 2026-11-09:日期范围控件换成与「订单结转」页同一个实现(`@core/ui/DateRangeQuery`,
  * 单框 daterange + 快捷档)。绑定值是 ['开始','结束'](YYYY-MM-DD);`[]`/null = 不按日期过滤。
  */
-const DEFAULT_WINDOW_DAYS = 15
 const datePick = ref([])
 /** 生效区间(含端点):反序自动交换(先点结束日再点开始日不丢条件);清空/半截 = 不带日期条件 */
 const queryRange = computed(() => {
@@ -1533,23 +1532,13 @@ function exportCsv() {
   a.click()
 }
 
-/** 本机时区的 yyyy-MM-dd(偏移 n 天;n=0 为今天) */
-function dayStr(n) {
-  const d = new Date()
-  d.setDate(d.getDate() + n)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
 onMounted(async () => {
   // 列设置(2026-11-13):先把后端已保存的列显隐/顺序应用上 —— 不打开弹窗也要按用户口径渲染,
   // 否则刷新后表格又是全部列(与订单结转页同一口径)。读取失败 ⇒ 草稿=全部可见,不阻断页面。
   await initColumns()
-  // 从桌面「单据入口」带 keyword 进来优先(否则按默认 15 天窗口取数)
-  const routed = applyRouteKeyword()
-  if (!routed && !(datePick.value || []).length) {
-    // 已填过值(如热更重挂)不覆盖用户输入;daterange 绑定值 = [开始, 结束]
-    datePick.value = [dayStr(-(DEFAULT_WINDOW_DAYS - 1)), dayStr(0)]
-  }
+  // 桌面「单据入口」带 keyword 进来时优先按关键词过滤;没有则**不预填日期范围**(2026-12-04 用户口径:
+  // 「生产工单进入不默认选择日期范围」⇒ 进页面即查全量,日期窗由用户自己选)。
+  applyRouteKeyword()
   await load()
   loadLines()
   // 生产工序进度看板点行跳进来(?focus=行id):定位该行并自动打开追溯
