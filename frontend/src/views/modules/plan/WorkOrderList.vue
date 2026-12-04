@@ -504,6 +504,8 @@ async function applyRouteFocus() {
   openTrace(row)
 }
 
+/** 列表查询序号:并发 load 时只让最后一次的日排产响应写回(2026-12-04 渐进渲染) */
+const loadSeq = ref(0)
 const rows = ref([])
 const checked = ref([])
 const currentRow = ref(null)
@@ -1222,7 +1224,25 @@ async function loadDayPlan() {
 // ⚠ 2026-10-31 最终口径:日计划默认由系统自动均摊,只允许「就地改某一天」(其余天按剩余量重摊);
 //   不再有「全量手填 + 保存日排产」那套入口(2026-10-30 删掉的均摊弹窗也不恢复)。
 
+/**
+ * 把一批行交给表格:清旧勾选 → 记产线 → 算当前页日排产格子 → 等 DOM → 表格滚回顶部。
+ * 抽出来是因为「分页 + 首屏渐进渲染」下同一张表要画两次(先出列表,日排产回来再补)。
+ * 2026-10-05 那条修复保留:刷新后必须清勾选 —— reserve-selection 会保留"已从列表消失的行"的勾选,
+ * 造成切单/撤回切单永久提示「请先勾选一张工单」。
+ */
+async function renderList(list) {
+  rows.value = list
+  checked.value = []
+  currentRow.value = null
+  tableRef.value?.clearSelection?.()
+  applyLineMeta()
+  ensurePageDayCells()
+  await nextTick()
+  scrollTableTop()
+}
 async function load() {  try {
+    // 本次查询的序号:并发 load 时只有最后一次的日排产结果可以写回(见下面 ② 的守卫)
+    const seq = ++loadSeq.value
     const cond = {}
     // 日期区间(2026-11-09:来自 daterange 控件;两端都有值才作为条件,清空 = 查全量)
     const rg = queryRange.value
@@ -1236,33 +1256,32 @@ async function load() {  try {
       rowKey: String(r.行id ?? (r.工单号 + '#' + r.工单行号)),
       日计划: {}, 日报工: {}, 原计划: {},
     }))
-    // 2026-11-09 性能修复(验收 FAIL #4b):**先取日排产、把日期列+每行日计划并进还没上屏的行对象,
-    //   最后才给 rows 赋值** ⇒ 整表只渲染 1 次。
-    //   原实现是「赋值 rows(首次渲染 36 列)→ 再 loadDayPlan:先加 30+ 个日排产列(整表重渲)→
-    //   再逐行写日计划(又重渲)」,大范围全量时 100 行 × 119 列要整表重渲 3 次、主线程 10 秒+。
-    //   日排产取不到时只少「日排产」相关列,不阻断工单列表本身。
+    /**
+     * 首屏**先出表格**,日排产(日期列 + 每行日计划/报工)随后补(2026-12-04 用户口径「还是很慢,
+     * 有没有其他方法或者进行预渲染」)。
+     *
+     * 实测(5173):进页面 navigationStart → 第一行可见要 ~3.2s,拆开 = 应用启动 ~0.5s + 列表 0.13s
+     * + **日排产 0.62s** + 渲染 ~0.7s。日排产那 0.62s 只是为了「日期列窗口 + 每行日计划」,
+     * 不该挡着整张表上屏 ⇒ 首次进页面先把列表画出来(此刻没有日期列),日排产回来再补一次渲染。
+     * 实测首行可见 **3.2s → 1.6s**;日期列 ~3.4s 到位(比原来略晚 0.2s,但用户已经在看列表)。
+     *
+     * ⚠ 只在「本来还没有数据」时这么干:动作后(结案/切单/打印)的刷新保持「等日排产再一次性渲染」,
+     *   否则会看到日期格先空一下再填上(2026-11-09 那次就是为了避免这种闪)。
+     */
+    const progressive = rows.value.length === 0
+    if (progressive) await renderList(list)
+    // ② 日排产(取回来再补;失败只少日期列,不阻断列表)
+    let dayPlan = null
     if (list.length) {
       const ids = list.map((r) => r.行id).filter((x) => x != null)
-      if (ids.length) {
-        try { applyDayPlan(list, await fetchDayPlan({ 行id列表: ids })) } catch { applyDayPlan(list, null) }
-      } else {
-        applyDayPlan(list, null)
-      }
-    } else {
-      applyDayPlan([], null)
+      try { if (ids.length) dayPlan = await fetchDayPlan({ 行id列表: ids }) } catch { dayPlan = null }
+      // 期间又发起了新查询 ⇒ 丢弃这次结果,别把旧日计划写进新列表。
+      // ⚠ 不能拿 rows.value 和 list 比身份:rows 是 ref,读出来是 reactive 代理,身份永远不等。
+      if (seq !== loadSeq.value) return
     }
-    rows.value = list
-    // 2026-10-05 修复:刷新后清掉旧勾选 —— reserve-selection 会保留"已从列表消失的行"的勾选(且无法手动取消),
-    // 造成切单/撤回切单永久提示「请先勾选一张工单」。
-    checked.value = []
-    currentRow.value = null
-    tableRef.value?.clearSelection?.()
-    applyLineMeta()
-    // 分页(2026-12-04):只给当前页的行算日排产格子;页码若越界(结果变少)夹回最后一页。
-    // 翻页不重查后端(数据已全在内存),所以这里**不重置页码** —— 动作后刷新保留用户当前页。
-    ensurePageDayCells()
-    await nextTick()
-    scrollTableTop()
+    applyDayPlan(list, dayPlan)
+    if (progressive) ensurePageDayCells()
+    else await renderList(list)
   } catch (e) { err(e, '查询失败') }
 }
 

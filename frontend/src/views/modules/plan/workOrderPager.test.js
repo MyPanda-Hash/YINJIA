@@ -60,3 +60,13 @@ test('D. 导出/欠产汇总读 filtered(全量),不读当前页', () => {
   const shortInfo = page.slice(page.indexOf('const shortInfo'), page.indexOf('const shortInfo') + 400)
   assert.match(shortInfo, /historyShortfalls\(filtered\.value/, '欠产汇总按全量筛选结果')
 })
+
+test('E. 首屏渐进:先出列表,日排产随后补(不再让 0.6s 的日排产挡着上屏)', () => {
+  const load = page.slice(page.indexOf('async function load()'), page.indexOf('async function loadLines'))
+  assert.match(load, /const progressive = rows\.value\.length === 0/, '只有「本来没数据」时才先出列表')
+  assert.match(load, /if \(progressive\) await renderList\(list\)/, '先画列表')
+  assert.match(load, /applyDayPlan\(list, dayPlan\)/, '日排产回来再补')
+  assert.match(load, /if \(seq !== loadSeq\.value\) return/, '并发查询要丢弃过期响应(ref 读出来是代理,不能用身份比较)')
+  assert.doesNotMatch(load, /rows\.value !== list/, '禁止用数组身份判断(ref 代理永远不等,会把日排产整段跳过)')
+  assert.match(page, /async function renderList\(list\)/, '列表渲染抽成 renderList(两条路径共用)')
+})
