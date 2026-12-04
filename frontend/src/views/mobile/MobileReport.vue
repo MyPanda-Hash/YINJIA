@@ -71,7 +71,7 @@
         <section class="mp-card" :class="{ dim: !wo }">
           <div class="mp-sec">{{ tt('报工') }}</div>
 
-          <div class="mp-ops">
+          <div class="mp-ops" :class="{ 'mp-ops--many': ops.length > 3 }">
             <div
               v-for="op in ops"
               :key="op.工序"
@@ -605,6 +605,10 @@ async function submit() {
 
 /* 工序卡:三道横排(窄屏换行),进度条用已报/计划 */
 .mp-ops { display: flex; flex-wrap: wrap; gap: 8px; }
+/* 4 道及以上(2026-12-04:路线加了首道「投料」= 4 道):手机上按三列排会把前三道挤到 ~99px,
+   「可报 X 可加工量 Y」折成两行,第四道又被 flex-grow 拉成整行 —— 改成两列(4 道 = 2×2),
+   卡片宽度接近电脑端,一行读得完。三道及以下维持原样。 */
+.mp-ops--many .mp-op { flex: 1 1 calc(50% - 4px); min-width: 0; }
 .mp-op {
   flex: 1 1 96px; min-width: 96px;
   padding: 8px;
