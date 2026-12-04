@@ -19,6 +19,7 @@ import * as QRCodeMod from 'qrcode'
 import request from '@core/request'
 import { printInPage } from '@core/panel/printChannel'
 import { buildLabel, semiLabelHtml, qrTextOf, LABEL_TITLE } from '@/business/semiLabel'
+import { PRINT_TYPE_SEMI_LABEL, queueToPrintStation } from '@/business/printStation'
 
 /** `yyyy-MM-dd HH:mm`(标签上的打印时间) */
 export function nowText() {
@@ -43,14 +44,19 @@ export async function qrDataUrl(text) {
 }
 
 /**
- * 打印若干件的标识卡:**一件一页**(`semiLabel.semiLabelHtml`),出纸后逐件累加打印次数。
+ * 打印若干件的标识卡:**一件一页**,出纸后逐件累加打印次数。
+ *
+ * <p>出纸通道(2026-12-07 起,按现场实际情况分流):
+ * ① **先走打印电脑**(`SEMI_LABEL` 类型,站点勾了「半成品标识卡」且在线)—— 车间那台标签机出纸,
+ *    这才是现场真正常用的路径(手机本身没有标签机);
+ * ② 站点没勾/不在线 ⇒ 退回**本机打印层**(`printInPage`,浏览器出一张,热敏标签机自己排页)。
  *
  * <p>打印失败**不回滚业务**(件已经在库里了),返回 `ok:false` 由调用方提示重打即可 ——
  * 与混料单打印同一条口径。
  *
  * @param {{ docNo: string, head?: object, pieces?: any[] }} p
  *   `head` = `/px/semi/print/doc` 的抬头(产品编码/批次号…);`pieces` = 该单的件(每件带 行id/重量/批次号)
- * @returns {Promise<{ok: boolean, count: number}>} count = 本次出纸张数
+ * @returns {Promise<{ok: boolean, count: number, mode?: 'station'|'page'}>} count = 本次出纸张数
  */
 export async function printPieceLabels({ docNo, head, pieces } = {}) {
   const items = (Array.isArray(pieces) ? pieces : []).filter(Boolean)
@@ -65,12 +71,48 @@ export async function printPieceLabels({ docNo, head, pieces } = {}) {
     // 件上的 批次号/生产日期 优先(补打保持第一次称重那天),老件才回落到抬头/当天
     labels.push(buildLabel({ ...p, 二维码内容: qrText }, h, { qrImage, at }))
   }
-  const ok = printInPage(`${LABEL_TITLE} ${String(docNo || h.混料单号 || '').trim()}`, semiLabelHtml(labels))
+  const no = String(docNo || h.混料单号 || '').trim()
+
+  // ① 打印电脑(车间标签机):任务里带每张标签的全文与二维码图
+  const stationRes = await queueToPrintStation({
+    类型: PRINT_TYPE_SEMI_LABEL,
+    标题: LABEL_TITLE,
+    工单号: String(h.工单号 || '').trim(),
+    工单行号: Number(h.工单行号) || 0,
+    产品名称: String(h.产品名称 || '').trim(),
+    规格型号: String(h.规格型号 || '').trim(),
+    领料单号: no,
+    标签: labels.map((l) => ({
+      混料编号: l.混料单号,
+      工单号: l.工单号,
+      工单行号: l.工单行号,
+      物料编码: l.物料编码,
+      物料规格: l.物料规格,
+      重量: l.重量,
+      计量单位: l.计量单位,
+      批次: l.批次,
+      生产日期: l.生产日期,
+      二维码内容: l.二维码内容,
+      二维码图: l.二维码图,
+    })),
+    来源: 'semiLabel',
+  })
+  if (stationRes && (stationRes.queued || stationRes.online)) {
+    markPrinted(items)
+    return { ok: true, count: items.length, mode: 'station' }
+  }
+
+  // ② 本机打印层
+  const ok = printInPage(`${LABEL_TITLE} ${no}`, semiLabelHtml(labels))
   if (!ok) return { ok: false, count: 0 }
-  // 出纸后累加每件的打印次数(失败不影响出纸,只影响"待打/已打"的判据)
+  markPrinted(items)
+  return { ok: true, count: items.length, mode: 'page' }
+}
+
+/** 出纸后逐件累加打印次数(失败不影响出纸,只影响"待打/已打"的判据) */
+function markPrinted(items) {
   for (const p of items) {
     request.post('/px/semi/print/printed', { 行id: p.行id }).catch(() => {})
     p.打印次数 = (Number(p.打印次数) || 0) + 1
   }
-  return { ok: true, count: items.length }
 }

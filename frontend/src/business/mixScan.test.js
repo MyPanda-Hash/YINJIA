@@ -401,7 +401,7 @@ test('buildMixSlipPayload:序号按服务端给的「当天第几张」印,缺�
 test('扫码混料两个页面(列表 + 明细):每个 tt() 文案都有英文译名', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const en = readFileSync(join(here, '../i18n/locales/en.js'), 'utf8')
-  const pages = ['MobileMixScan.vue', 'MobileMixDoc.vue']
+  const pages = ['MobileMixScan.vue', 'MobileMixDoc.vue', 'MobileMixConfirm.vue', 'MobileMixQuery.vue']
   let total = 0
   for (const page of pages) {
     const vue = readFileSync(join(here, '../views/mobile/', page), 'utf8')

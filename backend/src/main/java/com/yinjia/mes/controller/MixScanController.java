@@ -217,6 +217,56 @@ public class MixScanController {
     }
 
     /**
+     * **混料完成确认 · 待确认清单**(2026-12-07 用户口径:「手机端加一个混料完成确认面版,
+     * 进入这个界面可以看到混料记录里面未确认的已经完成秤重确认并打印的混料单据」)。
+     *
+     * <p>口径 = 已提交 + 确认人为空;每行带半成品标识卡的打印情况(件数/已打/未打),
+     * 现场据此判断"这锅是不是已经打完标了"。
+     *
+     * @param keyword 可选:混料单号 / 工单号 / 产品编码 / 产品名称 片段
+     */
+    @GetMapping("/unconfirmed")
+    public Map<String, Object> unconfirmed(@RequestParam(required = false) String keyword) {
+        perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
+        List<Map<String, Object>> list = mix.unconfirmedDocs(keyword, 100);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("list", list);
+        out.put("条数", list.size());
+        return out;
+    }
+
+    /**
+     * **确认一张混料单** —— 把「确认人」写成当前账号(用户口径「点击确认后,列表里面的对应的单据就消失,
+     * 电脑端的确认人就填入」)。
+     *
+     * <p>权限 = 扫码混料面板的「保存」词(确认会写库,不能只给查看权);幂等:只从空态写。
+     *
+     * @param body {单据编号}
+     */
+    @PostMapping("/confirm")
+    public ApiResult<Map<String, Object>> confirm(@RequestBody Map<String, Object> body) {
+        perm.requireAnyPerm(PagePanelRegistry.MIX_SCAN, "混料确认", PERM_SAVE);
+        String no = body.get("单据编号") == null ? "" : String.valueOf(body.get("单据编号")).trim();
+        return ApiResult.ok(mix.confirmDoc(no, currentUser()));
+    }
+
+    /**
+     * **扫半成品标识卡 → 反查混料记录**(2026-12-07 用户口径:「手机端再加一个混料记录扫码面版,
+     * 通过扫半成品的二维码查询物料编码和物料批次号,显示混料记录的详细信息」)。
+     *
+     * <p>标签二维码 = `物料编码|批次号|重量`;前端拆段后把 code / batch 传进来(重量不参与定位)。
+     *
+     * @param code  物料编码
+     * @param batch 物料批次号(可空;为空时按编码找)
+     */
+    @GetMapping("/bySemi")
+    public ApiResult<Map<String, Object>> bySemi(@RequestParam String code,
+                                                 @RequestParam(required = false) String batch) {
+        perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
+        return ApiResult.ok(mix.semiLookup(code, batch));
+    }
+
+    /**
      * 一张混料单的抬头 + 明细(打印代理 / 手机明细页 / 电脑端「混料记录」纸面 共用)。
      *
      * <p>权限:扫码作业页({@code MIX_SCAN})与混料记录面板({@code WO_MIXING_LIST})**任一个**可见即可 ——

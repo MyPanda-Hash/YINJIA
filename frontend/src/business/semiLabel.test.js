@@ -107,7 +107,7 @@ test('补打印:批次/生产日期/重量都取第一次称重那一件,不跟�
   assert.equal(old.二维码内容, 'CB-001||2.25', '老件按件重量现算三段码')
 })
 
-test('打印 HTML:一件一页 + 六行 + 二维码右下 + 转义', () => {
+test('打印 HTML:一件一页 + 七行(混料编号在前) + 二维码右下 + 转义', () => {
   const html = semiLabelHtml([
     buildLabel({ 序号: 1, 重量: 1.5 }, {
       混料单号: 'PL1', 工单号: 'WO1', 产品编码: 'CB<1>', 产品名称: 'A&B',
@@ -121,10 +121,13 @@ test('打印 HTML:一件一页 + 六行 + 二维码右下 + 转义', () => {
   assert.equal(LABEL_SIZE.w, 100)
   assert.equal((html.match(/class="lbl"/g) || []).length, 2, '两件 = 两张标签')
   assert.match(html, /page-break-after:\s*always/, '一件一页')
-  // 六行齐、且没有供应商行
-  for (const k of ['订单编号', '物料编码', '物料规格', '重　　量', '批　　次', '生产日期']) {
+  // 七行齐、且没有供应商行;2026-12-07 用户口径:第一行混料编号、第二行工单号#行号
+  for (const k of ['混料编号', '工 单 号', '物料编码', '物料规格', '重　　量', '批　　次', '生产日期']) {
     assert.ok(html.includes(k), `缺这一行:${k}`)
   }
+  assert.ok(html.indexOf('混料编号') < html.indexOf('工 单 号'), '混料编号必须排在工单号之前')
+  assert.ok(html.includes('PL1'), '混料编号印的是混料单号')
+  assert.ok(html.includes('WO1'), '第二行印工单号#行号')
   assert.ok(!html.includes('供应商'), '用户口径:标签上不印供应商')
   assert.ok(!html.includes('数　　量'), '「数量」已改为「重量」')
   // 值带下划线(border-bottom)才算"样张那种填空线"

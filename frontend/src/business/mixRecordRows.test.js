@@ -213,10 +213,12 @@ test('页面 MixRecordList.vue:每个 tt() 文案都有英文译名(否则切 en
   assert.ok(new Set(keys).size > 20, '页面文案不该被抽空')
 })
 
-test('页面 MixRecordList.vue:老单据要给出"为什么空"的说明', () => {  const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
-  // 2026-12-06 起才有 转速/物料水分/确认人/物料批次;改造前保存的单必然空 —— 不解释就像"数据丢了"
+test('页面 MixRecordList.vue:老单据要给出"为什么空"的说明', () => {
+  const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
+  // 2026-12-06 起才有 转速/物料水分/物料批次;改造前保存的单必然空 —— 不解释就像"数据丢了"
   assert.match(page, /const legacyNote = computed/, '要有老单据判定(legacyNote)')
-  assert.match(page, /s\['确认人'\] \|\| ''\)\.trim\(\)/, '判据用「确认人」为空(新单提交即自动填,不会空)')
+  // 判据 = 保存时间早于 2026-12-06(2026-12-07 起确认人不再随提交写,不能当判据)
+  assert.match(page, /saved >= '2026-12-06'/, '判据用 保存时间')
   assert.match(page, /class="mr-legacy"/, '说明条要挂在纸面上方')
   assert.match(page, /\.mr-legacy \{/, '说明条要有自己的样式(淡黄底提示,不是报错)')
 })

@@ -44,6 +44,14 @@ export const PRINT_TYPE_PICK_SLIP = 'PICK_SLIP'   // 生产领料单(工单二�
 export const PRINT_TYPE_OTHER_PICK_SLIP = 'OTHER_PICK_SLIP'   // 其他领料单(其他出库单)
 export const PRINT_TYPE_OTHER_RET_SLIP = 'OTHER_RET_SLIP'     // 其他退料单(生产退料单上的其他退料)
 export const PRINT_TYPE_MAT_RET_SLIP = 'MAT_RET_SLIP'         // 生产退料单(手机扫码生产退料)
+/**
+ * **半成品标识卡**(2026-12-07)。
+ *
+ * <p>用户口径:「现在打印不需要带报表了,但是要带半成品标识卡」—— 原来站点的「混料单」(MIX_SLIP,
+ * 《成型配料记录》A4 横)已从后端 `PRINT_TYPES` 撤掉,换成本类型:一件一页,
+ * 每张标签自带自己的 二维码内容/二维码图(见 `business/semiLabel.js` 的 `buildLabel`)。
+ */
+export const PRINT_TYPE_SEMI_LABEL = 'SEMI_LABEL'
 
 /**
  * 把二维码渲染成 dataURL(PNG,base64)。
@@ -108,6 +116,8 @@ export async function queueToPrintStation(payload) {
       // 2026-11-18 第二轮:整张单的抬头数据(混料单 →《成型配料记录》横板 A4 专用纸表)。
       // 服务端把 `纸面` 原样存进打印缓存、派单时一起下发,代理按固定版式画。
       纸面: payload?.纸面 && typeof payload.纸面 === 'object' ? payload.纸面 : undefined,
+      // 2026-12-07:半成品标识卡 —— 一任务多张标签,每张自带 二维码内容/二维码图(原样透传给代理)
+      标签: Array.isArray(payload?.标签) ? payload.标签 : undefined,
       来源: payload?.来源 || 'mobile',
     })
     const d = res.data?.data || res.data || {}

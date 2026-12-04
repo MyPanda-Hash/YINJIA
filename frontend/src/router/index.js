@@ -271,6 +271,18 @@ const routes = [
         path: 'panelx/list/MOBILE_MIX_SCAN/doc', component: () => import('@/views/mobile/MobileMixDoc.vue'),
         meta: { title: '混料单明细', code: 'mobileMixDoc', panelCode: 'MIX_SCAN' },
       },
+      // 混料完成确认(2026-12-07 新增):列出「已提交 + 确认人为空」的混料单,点确认把「确认人」写成本账号。
+      //   用户口径:「手机端加一个混料完成确认面版……点击确认后,列表里面的对应的单据就消失。
+      //   电脑端的确认人就填入。不要之前确认人的填入逻辑了」
+      {
+        path: 'panelx/list/MOBILE_MIX_CONFIRM', component: () => import('@/views/mobile/MobileMixConfirm.vue'),
+        meta: { title: '混料完成确认', code: 'mobileMixConfirm', panelCode: 'MIX_SCAN' },
+      },
+      // 混料记录扫码(2026-12-07 新增):扫半成品标识卡二维码 → 反查物料编码/批次号 → 显示混料记录详情。
+      {
+        path: 'panelx/list/MOBILE_MIX_QUERY', component: () => import('@/views/mobile/MobileMixQuery.vue'),
+        meta: { title: '混料记录扫码', code: 'mobileMixQuery', panelCode: 'MIX_SCAN' },
+      },
       // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单 → 选工序 → 填完工数量 → 提交。
       {
         path: 'panelx/list/MOBILE_REPORT', component: () => import('@/views/mobile/MobileReport.vue'),

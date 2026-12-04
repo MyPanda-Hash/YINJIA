@@ -151,12 +151,11 @@ public class PrintStationController {
         PRINT_TYPES.put("OTHER_PICK_SLIP", "其他领料单");
         PRINT_TYPES.put("OTHER_RET_SLIP", "其他退料单");
         PRINT_TYPES.put("MAT_RET_SLIP", "生产退料单");
-        // 2026-11-18:手机扫码 →「扫码混料」整单保存后自动打印的**混料单**。
-        // 版式仍复用代理那套「领料单纸表」(210×148 中一刀横打),只是表头/签名换成混料的:
-        //   表头 = 工单号/物料名称/规格/单位/计划用量/实际用量/备注(随任务 `表头` 下发);
-        //   签名 = 配料人/复核人/工艺员/班长(随任务 `签名` 下发)。
-        // ⚠ 这样加类型**不改绘制分支**:代理读 `表头`/`签名`,取不到就回落到领料单的默认字。
-        PRINT_TYPES.put("MIX_SLIP", "混料单");
+        // 2026-12-07 用户口径:「现在打印不需要带报表了,但是要带半成品标识卡」:
+        //   · 混料单(MIX_SLIP)《成型配料记录》不再由打印电脑代打(手机端已不出这张报表);
+        //   · 改成 **SEMI_LABEL 半成品标识卡** —— 一件一页,版式见 business/semiLabel.js,
+        //     代理端按任务里的 `标签` 数组逐张画(每张自带 二维码图)。
+        PRINT_TYPES.put("SEMI_LABEL", "半成品标识卡");
     }
     /**
      * **纸上不打二维码**的打印类型(2026-11-16 用户口径:「二维码也不用打了」)。
@@ -167,9 +166,12 @@ public class PrintStationController {
      *
      * <p>落在这里的效果:入队时**不校验二维码内容**(否则这三类会被"打印内容为空"挡下),
      * 并把二维码内容/二维码图都清空 —— 代理端拿到空图就不贴码(print-agent.ps1 的 $QrImage 判空)。
+     *
+     * <p>⚠ 半成品标识卡**不在这里**:它的码就是标签的身份(扫码反查混料记录),
+     * 而且一张任务里有多张标签、每张各带自己的码(见 {@code 标签} 透传)。
      */
     private static final Set<String> NO_QR_TYPES = Set.of(
-            "OTHER_PICK_SLIP", "OTHER_RET_SLIP", "MAT_RET_SLIP", "MIX_SLIP");
+            "OTHER_PICK_SLIP", "OTHER_RET_SLIP", "MAT_RET_SLIP");
 
     /** 手机端没带 {@code 类型} 时的默认值(旧调用方兼容;现役只有领料单会入队) */
     private static final String DEFAULT_TYPE = "PICK_SLIP";
@@ -325,7 +327,13 @@ public class PrintStationController {
         int line = toInt(body.get("工单行号"));
         String qr = str(body.get("二维码内容"));
         String qrImg = str(body.get("二维码图"));
-        if (NO_QR_TYPES.contains(type)) {
+        // 半成品标识卡:一张任务里是**多张标签**,每张自带 二维码内容/二维码图(见 标签 透传)。
+        // 所以这类任务不校验"单据级"二维码 —— 它本来就没有整单一个码。
+        boolean semiLabels = "SEMI_LABEL".equals(type);
+        if (semiLabels) {
+            qr = "";
+            qrImg = "";
+        } else if (NO_QR_TYPES.contains(type)) {
             // 这几类纸上不打码(用户 2026-11-16 口径):不校验、不留内容、不兜底出图
             qr = "";
             qrImg = "";
@@ -370,6 +378,11 @@ public class PrintStationController {
         // 键值对原样透传,代理按固定版式取;没有这张表的老单据不带这个键,代理仍走领料单版式。
         if (body.get("纸面") instanceof java.util.Map<?, ?> sheet && !sheet.isEmpty()) {
             payload.put("纸面", sheet);
+        }
+        // 2026-12-07:半成品标识卡(SEMI_LABEL)—— 一件一页,每张标签自带自己的 二维码内容/二维码图
+        // (由前端 business/semiLabel.js 拼好),这里原样透传给代理逐张画。
+        if (semiLabels && body.get("标签") instanceof java.util.List<?> labels) {
+            payload.put("标签", labels);
         }
         payload.put("工单号", woNo);
         payload.put("工单行号", line);

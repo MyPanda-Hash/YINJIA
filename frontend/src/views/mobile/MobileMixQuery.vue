@@ -1,0 +1,223 @@
+<!--
+  MobileMixQuery.vue — 手机扫码 · **混料记录扫码**(2026-12-07)
+
+  【用户口径(原话)】
+  「手机端再加一个混料记录扫码面版,通过扫半成品的二维码查询物料编码和物料批次号,
+   显示混料记录的详细信息。」
+  ⇒ 扫一张**半成品标识卡**上的二维码(内容 = `物料编码|批次号|重量`)→
+    页面摆出扫到的 **物料编码 / 物料批次号**,并把这两项对应的**混料记录详情**列出来:
+    混料单号 / 工单号#行号 / 产品 / 车间 / 配料人 / 确认人 / 工艺参数(开始结束时间、转速、物料水分)/
+    该批次称过几件 / 整锅的物料明细(应投、实投、物料批次)。
+
+  【为什么按「物料编码+批次号」找,而不是找混料单号】
+  标识卡上的码里**没有混料单号**(码是 物料编码|批次号|重量,见 business/semiLabel.js),
+  但 `wo_semi_print` 的每一件都带「混料单号」——所以路径是:
+  码 → 件(产品编码+批次号)→ 件上的混料单号 → 混料记录(documentRows)。
+  一个批次可能对应多张混料单(补料/换锅),页面按单分组**全部列出来**,不替人挑一张。
+  码里没有批次(老标签)时退回只按编码找,并在页面上写明"按编码匹配"。
+-->
+<template>
+  <div class="mq">
+    <div class="mq-top">
+      <div class="mq-head">
+        <span class="mq-title">{{ tt('混料记录扫码') }}</span>
+        <span class="mq-sub">{{ tt('扫半成品标识卡二维码 → 看它属于哪一锅混料、投料多少') }}</span>
+      </div>
+      <el-button class="mq-refresh" size="small" :loading="loading" @click="rescan">{{ tt('重扫') }}</el-button>
+    </div>
+
+    <div v-if="errText" class="mq-err">{{ errText }}</div>
+
+    <section class="mq-card">
+      <div class="mq-sec">{{ tt('扫描 / 输入') }}</div>
+      <div class="mq-row">
+        <el-input ref="scanInput" v-model="codeText" size="large" clearable
+                  :placeholder="tt('扫半成品标识卡上的二维码（或输入物料编码|批次号）')"
+                  @keyup.enter="lookup" />
+        <el-button type="primary" size="large" :loading="loading" @click="lookup">{{ tt('查询') }}</el-button>
+        <el-button v-if="nativeScan" size="large" @click="scanInto">{{ tt('扫码') }}</el-button>
+      </div>
+      <div class="mq-hint">{{ tt('码内容 = 物料编码|批次号|重量；查不到时会退回按物料编码找') }}</div>
+    </section>
+
+    <!-- 扫到的东西 + 命中结果 -->
+    <template v-if="hit">
+      <section class="mq-card">
+        <div class="mq-sec">
+          <span>{{ tt('扫到的标签') }}</span>
+          <span class="mq-sec-num">{{ hitTree.modeLabel }}</span>
+        </div>
+        <div class="mq-kv"><span>{{ tt('物料编码') }}</span><b class="mono">{{ hit['物料编码'] || code }}</b></div>
+        <div class="mq-kv"><span>{{ tt('物料批次号') }}</span><b class="mono">{{ hit['物料批次号'] || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('称过的件') }}</span><b class="num">{{ pieceRows.length }}</b></div>
+      </section>
+
+      <section v-if="!docs.length" class="mq-card">
+        <div class="mq-empty">
+          {{ tt('这个码在混料记录里查不到:确认扫的是半成品标识卡（不是物料码/工单码），或这一件还没称重') }}
+        </div>
+      </section>
+
+      <section v-for="d in docs" :key="d['单据编号']" class="mq-card">
+        <div class="mq-sec">
+          <span class="mono">{{ d['单据编号'] }}</span>
+          <span class="mq-sec-num">{{ tt('这一锅') }}</span>
+        </div>
+        <div class="mq-kv"><span>{{ tt('工单号') }}</span>
+          <b>{{ d['工单号'] }}<i v-if="d['工单行号']"> #{{ d['工单行号'] }}</i></b></div>
+        <div class="mq-kv"><span>{{ tt('产品') }}</span><b>{{ d['产品名称'] || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('物料编码') }}</span><b class="mono">{{ d['产品编号'] || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('车间') }}</span><b>{{ d['车间'] || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('配料人') }}</span><b>{{ d['配料人'] || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('确认人') }}</span>
+          <b :class="{ warn: !d['确认人'] }">{{ d['确认人'] || tt('未确认') }}</b></div>
+        <div class="mq-kv"><span>{{ tt('开始 / 结束') }}</span>
+          <b>{{ d['开始时间'] || '—' }} → {{ d['结束时间'] || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('转速 / 水分') }}</span>
+          <b>{{ d['转速'] || '—' }} / {{ d['物料水分'] || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('配方版本号') }}</span><b class="mono">{{ d['配方版本号'] || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('这锅称过的件') }}</span><b class="num">{{ d['件数'] || 0 }}</b></div>
+
+        <div class="mq-sub2">{{ tt('本码对应的件') }}</div>
+        <div v-for="p in d['件']" :key="p['行id']" class="mq-piece">
+          <span>{{ tt('第') }} {{ p['序号'] }} {{ tt('件') }}</span>
+          <b class="num">{{ fmtQty(p['重量']) }} kg</b>
+          <span class="mono">{{ p['物料批次号'] || '—' }}</span>
+          <span class="mq-piece-t">{{ p['生产日期'] || '' }}</span>
+          <span class="mq-piece-t">{{ tt('已打') }} {{ p['打印次数'] || 0 }}</span>
+        </div>
+
+        <div class="mq-sub2">{{ tt('投料明细') }}</div>
+        <div v-for="l in d['明细']" :key="l['物料编号']" class="mq-line">
+          <span class="mq-line-name">{{ l['物料名'] || l['物料编号'] }}</span>
+          <span class="mono">{{ l['物料编号'] }}</span>
+          <span>{{ tt('应投') }} {{ l['应投重量'] }}</span>
+          <span class="mq-line-real">{{ tt('实投') }} {{ l['实投重量'] }}</span>
+          <span class="mono">{{ l['物料批次'] || '—' }}</span>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>
+
+<script setup>
+/**
+ * 混料记录扫码(2026-12-07)。取数在 `business/mobileMixApi.js`。
+ *
+ * 扫码输入框同时接受「标识卡二维码整串」和「手输物料编码」;回车即查,查完自动全选下一枪。
+ */
+import { computed, nextTick, onActivated, onMounted, ref } from 'vue'
+import { tt } from '@/i18n'
+import { lookupBySemi, parseSemiQr } from '@/business/mobileMixApi'
+import { scanOnce, hasNativeScan } from '@/business/nativeScan'
+import { focusScanNow } from '@/business/scanFocus'
+
+const nativeScan = hasNativeScan()
+const scanInput = ref(null)
+const codeText = ref('')
+const loading = ref(false)
+const errText = ref('')
+const hit = ref(null)
+
+const pieceRows = computed(() => (Array.isArray(hit.value?.['件']) ? hit.value['件'] : []))
+const docs = computed(() => (Array.isArray(hit.value?.['单据']) ? hit.value['单据'] : []))
+const hitTree = computed(() => ({
+  modeLabel: String(hit.value?.['匹配方式'] || '') || tt('按物料编码'),
+}))
+
+const code = computed(() => parseSemiQr(codeText.value).code)
+function fmtQty(n) {
+  const v = Number(n)
+  if (!Number.isFinite(v)) return '0'
+  return Number.isInteger(v) ? String(v) : String(Math.round(v * 10000) / 10000)
+}
+function errMsgOf(e) { return e?.response?.data?.message || e?.message || tt('查询失败') }
+
+async function lookup() {
+  const p = parseSemiQr(codeText.value)
+  if (!p.ok) { errText.value = tt('请扫半成品标识卡二维码，或输入物料编码'); return }
+  loading.value = true
+  errText.value = ''
+  hit.value = null
+  try {
+    hit.value = await lookupBySemi(p.code, p.batch)
+  } catch (e) {
+    errText.value = errMsgOf(e)
+  } finally {
+    loading.value = false
+    focusScanNow(() => scanInput.value, { delay: 150 })
+  }
+}
+
+async function scanInto() {
+  const r = await scanOnce({ formats: ['QR_CODE', 'CODE_128', 'CODE_39', 'EAN_13'] })
+  if (!r.ok) {
+    if (r.reason !== 'cancelled') errText.value = tt('没有识别到二维码,请重试;也可以直接用扫码枪扫进输入框')
+    return
+  }
+  codeText.value = String(r.text || '').trim()
+  lookup()
+}
+
+function rescan() {
+  codeText.value = ''
+  hit.value = null
+  errText.value = ''
+  nextTick(() => scanInput.value?.focus?.())
+}
+
+onMounted(() => nextTick(() => scanInput.value?.focus?.()))
+/** keep-alive:切回来继续扫码,不用再点输入框 */
+let activatedOnce = false
+onActivated(() => {
+  if (!activatedOnce) { activatedOnce = true; return }
+  focusScanNow(() => scanInput.value, { delay: 120 })
+})
+</script>
+
+<style scoped>
+.mq {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 0 16px;
+  background: var(--el-bg-color-page);
+  min-height: calc(100vh - 130px);
+}
+.mq * { box-sizing: border-box; }
+.mq-top {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 14px; background: #fff; border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.mq-head { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mq-title { font-size: 16px; font-weight: 600; }
+.mq-sub { font-size: 12px; color: var(--el-text-color-secondary); }
+.mq-refresh { margin-left: auto; flex: none; }
+.mq-err { margin: 8px 14px 0; padding: 8px 12px; border-radius: 6px; font-size: 13px; color: #c45656; background: #fef0f0; border: 1px solid #fbc4c4; }
+.mq-card {
+  margin: 10px 14px 0; background: #fff; border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px; padding: 10px 12px;
+}
+.mq-sec { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.mq-sec-num { font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
+.mq-row { display: flex; gap: 8px; }
+.mq-row :deep(.el-input) { flex: 1; min-width: 0; }
+.mq-hint { margin-top: 6px; font-size: 12px; color: var(--el-text-color-placeholder); }
+.mq-empty { font-size: 13px; color: var(--el-text-color-secondary); padding: 12px 2px; line-height: 1.7; }
+.mq-kv { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 13px; }
+.mq-kv > span { width: 108px; flex: none; color: var(--el-text-color-secondary); }
+.mq-kv > b { font-weight: 500; min-width: 0; word-break: break-all; }
+.mq-kv > b.warn { color: #b88230; }
+.mq-kv > b i { font-style: normal; color: var(--el-text-color-secondary); }
+.mq-sub2 { margin: 10px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--el-text-color-regular); }
+.mq-piece { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; padding: 4px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }
+.mq-piece-t { color: var(--el-text-color-secondary); }
+.mq-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; padding: 4px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }
+.mq-line-name { font-weight: 600; }
+.mq-line-real { color: var(--el-color-primary); font-weight: 600; }
+.mono { font-family: Consolas, 'Courier New', monospace; }
+.num { font-variant-numeric: tabular-nums; }
+</style>

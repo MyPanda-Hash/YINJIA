@@ -460,6 +460,12 @@ export const menuTree = [
           //   · **2026-12-06 口径变更**:手机端不再打混料报表 —— 提交只落库,然后直接跳半成品称重/打标页。
           // 位置:紧跟「其他退料」之后 —— 混料是首道工序,与其他扫码登记同属现场作业页。
           { code: 'mobileMixScan', title: '扫码混料', path: '/panelx/list/MOBILE_MIX_SCAN', panelCode: 'MIX_SCAN', icon: 'ScaleToOriginal' },
+          // 混料完成确认 / 混料记录扫码(2026-12-07 新增;与「扫码混料」同一张面板 MIX_SCAN,
+          // 不新增面板、不重发权限):
+          //   · 混料完成确认:已提交 + 确认人为空的单列出来,点确认 → 确认人写成本账号(提交时不再写确认人);
+          //   · 混料记录扫码:扫半成品标识卡二维码(物料编码|批次号|重量)→ 反查混料记录详情。
+          { code: 'mobileMixConfirm', title: '混料完成确认', path: '/panelx/list/MOBILE_MIX_CONFIRM', panelCode: 'MIX_SCAN', icon: 'Select' },
+          { code: 'mobileMixQuery', title: '混料记录扫码', path: '/panelx/list/MOBILE_MIX_QUERY', panelCode: 'MIX_SCAN', icon: 'Search' },
           // 半成品领料(2026-12-05 新增)。用户口径:
           //   「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
           //    就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」

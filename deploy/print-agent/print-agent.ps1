@@ -978,6 +978,151 @@ function Send-MixSheetToPrinter {
     $doc.Print()
 }
 
+function Send-SemiLabelsToPrinter {
+    <#
+      半成品标识卡(2026-12-07 用户口径:「现在打印不需要带报表了,但是要带半成品标识卡」)。
+
+      一张任务 = **多张标签**(一件一页),版式与手机端 business/semiLabel.js 一致:
+        混料编号 / 工单号#行号 / 物料编码 / 物料规格 / 重量 / 批次 / 生产日期 + 右下角二维码
+      每张标签自带 `二维码图`(前端用 qrcode 库渲好的 dataURL),没有就只打文字。
+
+      纸型:默认 100×120mm(与 semiLabel.LABEL_SIZE 同一档)。标签机纸不同时,
+      用 `-LabelW/-LabelH`(毫米)覆盖;打印机驱动里选好对应纸张即可,版式按比例自适应。
+    #>
+    param(
+        [array]$Labels = @(),
+        [double]$LabelW = 100,
+        [double]$LabelH = 120,
+        [string]$PdfPath = '',
+        [string]$PrinterName = ''
+    )
+    Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+    if (-not $Labels -or $Labels.Count -eq 0) { throw '这张任务没有标签内容(标签为空)' }
+
+    $doc = New-Object System.Drawing.Printing.PrintDocument
+    if ($PdfPath) {
+        $pdfPrinter = Get-PdfPrinterName
+        if (-not $pdfPrinter) {
+            $allPd = @(Get-InstalledPrinterNames)
+            throw ("这台电脑没有可用的 PDF 虚拟打印机。当前已装:" + ($allPd -join ' / '))
+        }
+        $doc.PrinterSettings.PrinterName = $pdfPrinter
+        $doc.PrinterSettings.PrintToFile = $true
+        $doc.PrinterSettings.PrintFileName = $PdfPath
+    } else {
+        $picked = Resolve-PrinterName $PrinterName
+        if (-not $picked) { $picked = Get-RealPrinterName -Prefer '' }
+        if ($picked) { $doc.PrinterSettings.PrinterName = $picked }
+        if (-not $doc.PrinterSettings.IsValid) {
+            $allPd = @(Get-InstalledPrinterNames)
+            throw ("打印机不可用:[$PrinterName]。这台电脑上可用的打印机:" + ($allPd -join ' / '))
+        }
+        if ($PrinterName -and $picked -ne $PrinterName) {
+            Say ("[打印机] 配置的「{0}」不在系统里,改用「{1}」" -f $PrinterName, $picked) 'Yellow'
+        }
+    }
+    $doc.DocumentName = 'YINJIA-MES 半成品标识卡'
+    $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+
+    try {
+        # 自定义纸型(标签机):优先找同名纸,找不到就按毫米自建(驱动不支持时按默认纸,内容仍按 mm 折算)
+        $wantName = ("{0}x{1}mm" -f [int]$LabelW, [int]$LabelH)
+        $ps = $doc.PrinterSettings.PaperSizes | Where-Object { $_.PaperName -eq $wantName } | Select-Object -First 1
+        if (-not $ps) {
+            try {
+                $inW = [int][Math]::Round(($LabelW / 25.4) * 100)
+                $inH = [int][Math]::Round(($LabelH / 25.4) * 100)
+                $raw = New-Object System.Drawing.Printing.PaperSize($wantName, $inW, $inH)
+                $doc.DefaultPageSettings.PaperSize = $raw
+            } catch {
+                Say "[WARN] 自定义标签纸型失败,按驱动默认纸输出: $($_.Exception.Message)" 'Yellow'
+            }
+        } else {
+            $doc.DefaultPageSettings.PaperSize = $ps
+        }
+        $doc.DefaultPageSettings.Landscape = $false
+        $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
+    } catch {
+        Say ("[WARN] 标签纸型设置失败,按默认纸输出: {0}" -f $_.Exception.Message) 'Yellow'
+    }
+
+    $script:semiLabels = @($Labels)
+    $script:semiPage = 0
+    $mm = { param($v) [double]$v }   # 1mm = Graphics 的 1 单位?不 —— 统一用 hundredths-inch 折算
+
+    $doc.add_PrintPage({
+        param($sender, $e)
+        try {
+            $g = $e.Graphics
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::ClearTypeGridFit
+            $black = [System.Drawing.Brushes]::Black
+            $pen = New-Object System.Drawing.Pen([System.Drawing.Color]::Black, 1.2)
+            # 1mm = 100/25.4 hundredths-inch(PrintPage 里 Graphics 的单位就是 hundredths-inch)
+            $u = 100.0 / 25.4
+            $W = $LabelW * $u
+            $H = $LabelH * $u
+            $idx = [int]$script:semiPage
+            $all = @($script:semiLabels)
+            if ($idx -ge $all.Count) { return }
+            $l = $all[$idx]
+            $script:semiPage = $idx + 1
+
+            # 边框(细线,与手机端 0.35mm 一致)
+            $g.DrawRectangle($pen, 1, 1, ($W - 2), ($H - 2))
+
+            $rows = @(
+                @{ k = '混料编号'; v = [string]$l.'混料编号' },
+                @{ k = '工 单 号'; v = $(if ([int]$l.'工单行号' -gt 0) { "$($l.'工单号')#$($l.'工单行号')" } else { [string]$l.'工单号' }) },
+                @{ k = '物料编码'; v = [string]$l.'物料编码' },
+                @{ k = '物料规格'; v = [string]$l.'物料规格' },
+                @{ k = '重　　量'; v = $(if ([double]$l.'重量' -gt 0) { ("{0} {1}" -f $l.'重量', [string]$l.'计量单位').Trim() } else { '' }) },
+                @{ k = '批　　次'; v = [string]$l.'批次' },
+                @{ k = '生产日期'; v = [string]$l.'生产日期' }
+            )
+            $padX = 3 * $u
+            $top = 4 * $u
+            $rowH = [Math]::Floor(($H - $top - (30 * $u)) / $rows.Count)
+            $kFont = New-Object System.Drawing.Font('Microsoft YaHei', 9)
+            $vFont = New-Object System.Drawing.Font('Microsoft YaHei', 9.5, [System.Drawing.FontStyle]::Bold)
+            $kW = 24 * $u
+            $y = $top
+            foreach ($r in $rows) {
+                $g.DrawString($r.k + ':', $kFont, $black, ($padX + 1), ($y + 2))
+                $vx = $padX + $kW
+                $vw = $W - $vx - $padX - 2
+                $g.DrawString([string]$r.v, $vFont, $black, $vx, ($y + 2))
+                $g.DrawLine($pen, $vx, ($y + $rowH - 4), ($vx + $vw), ($y + $rowH - 4))
+                $y += $rowH
+            }
+
+            # 二维码:右下角(dataURL → 位图)
+            if ($l.'二维码图') {
+                try {
+                    $b64 = [string]$l.'二维码图'
+                    if ($b64 -match '^data:image/[a-z]+;base64,') { $b64 = $b64.Substring($b64.IndexOf(',') + 1) }
+                    $bytes = [Convert]::FromBase64String($b64)
+                    $ms = New-Object System.IO.MemoryStream(,$bytes)
+                    $img = [System.Drawing.Image]::FromStream($ms)
+                    $qr = 24 * $u
+                    $g.DrawImage($img, ($W - $qr - (3 * $u)), ($H - $qr - (3 * $u)), $qr, $qr)
+                    $img.Dispose(); $ms.Dispose()
+                } catch {
+                    Say "[WARN] 标签二维码解码失败,本轮只打文字: $($_.Exception.Message)" 'Yellow'
+                }
+            }
+
+            if (($idx + 1) -lt $all.Count) { $e.HasMorePages = $true }
+            $kFont.Dispose(); $vFont.Dispose(); $pen.Dispose()
+        } catch {
+            Say "[绘制失败] $($_.Exception.Message)" 'Red'
+            Say "  堆栈: $($_.ScriptStackTrace)" 'DarkYellow'
+            throw
+        }
+    })
+    $doc.Print()
+}
+
 function Send-JobSheet {
     <#
       一张打印任务的出纸分发器(2026-11-18):
@@ -1025,6 +1170,25 @@ function Invoke-PrintJob {
     # `纸面` 里;有它就换版式,没有就还是领料单那套 —— 别的单据一个字节不受影响。
     $sheet = $null
     if ($Job.'纸面') { $sheet = $Job.'纸面' }
+    # 半成品标识卡(2026-12-07):任务里带 `标签` 数组 ⇒ 一件一页打标识卡(不再走混料报表/领料单版式)。
+    $labels = @()
+    if ($Job.'标签') { $labels = @($Job.'标签') }
+    if ($labels.Count -gt 0) {
+        $doSemi = {
+            param([string]$pdfOut)
+            Send-SemiLabelsToPrinter -Labels $labels -PdfPath $pdfOut -PrinterName $printerN
+        }
+        if ($Mode -eq 'Pdf') {
+            if (-not (Test-Path $PdfDir)) { New-Item -ItemType Directory -Path $PdfDir -Force | Out-Null }
+            $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+            $safe = ($outNo -replace '[^\w\-\.]', '_'); if (-not $safe) { $safe = 'semi' }
+            $p = Join-Path $PdfDir ("$safe" + "_semi_$stamp.pdf")
+            & $doSemi $p
+            return @{ ok = $true; mode = 'pdf'; pdfPath = $p; pdfDir = $PdfDir; labels = $labels.Count }
+        }
+        & $doSemi ''
+        return @{ ok = $true; mode = 'printer'; printer = $printerN; labels = $labels.Count }
+    }
     # 🔴 无码单据(2026-11-18):「其他领料 / 其他退料 / 生产退料」这几张扫码单**纸上不打二维码**
     #   (用户口径「二维码也不用打了」),服务端入队时就把 二维码内容/二维码图 清空了
     #   (见 PrintStationController.NO_QR_TYPES);它们又都不挂工单号 ⇒ 以前这里直接
