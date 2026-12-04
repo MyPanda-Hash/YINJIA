@@ -27,12 +27,16 @@
          el-table 的 span-method 按「同一张单（单据编号）」把这几列纵向合并。 -->
       <el-table :data="rows" size="small" border max-height="560" v-loading="loading" :span-method="mergeSpan">
         <!-- 列序照 Excel《记录查询界面》：主批次 | 子批次 | 流程卡 | 配料表 | 异常 | 录入人，
-             其后是本系统补充的 材料名 / 录入日期 / 二维码 -->
+             其后是本系统补充的 材料名 / 录入日期 / 二维码。
+             2026-12-04 用户口径：「**正面图片就是对应流程卡，反面就是对应配料表，不用额外增加**」
+             ⇒ 手机「自制料制程拍照」拍的两面并进 流程卡 / 配料表 这两格（后端已把 `正面照片-/反面照片-`
+             两个锚点并进这两份清单），这张表**不再多开「正面照片 / 反面照片」两列**。 -->
         <el-table-column prop="主批次" :label="tt('主批次')" width="130" />
         <el-table-column prop="子批次" :label="tt('子批次')" width="140" />
         <!-- 附件格可点开预览（2026-11-19 用户口径）：只读 FileAttachCell。
-             附件清单由后端 selfmadeRows 统一解析（行 id 本单/跨单 → 序号 → 文件名 → 字段名单行兜底），
-             前端不再自己猜锚点 —— 历史单据保存换号后，附件可能还挂在旧单号下。
+             两格共用同一段模板（避免各写一套分叉）；清单由后端 selfmadeRows 统一解析
+             （行 id 本单/跨单 → 序号 → 文件名 → 字段名单行兜底），前端不再自己猜锚点 ——
+             历史单据保存换号后，附件可能还挂在旧单号下。
              清单为空但列里存着文件名时，**保留文件名文本**（2026-11-20 用户报障：不能把已有信息藏成「—」），
              点击提示「仅记录文件名，原文件未入库」；真没有才显示「—」。 -->
         <el-table-column v-for="c in ATT_COLS" :key="c.key" :label="tt(c.key)" :width="150">
@@ -87,8 +91,9 @@ const rows = ref([])
 const loading = ref(false)
 const denied = ref(false)
 const FIELDS = ['主批次', '材料名', '子批次', '异常情况描述', '录入人', '单据日期']
-/** 四个附件格（顺序 = 表格列序；2026-12-04 追加手机拍的正/反面照片） */
-const ATT_COLS = [{ key: '流程卡' }, { key: '配料表' }, { key: '正面照片' }, { key: '反面照片' }]
+/** 两个附件格（顺序 = 表格列序）。用户口径：手机拍的**正面**并进「流程卡」、**反面**并进「配料表」，
+ *  所以这里永远只有这两格 —— 后端 `selfmadeRows` 已经把 `正面照片-/反面照片-` 两个锚点并进这两份清单。 */
+const ATT_COLS = [{ key: '流程卡' }, { key: '配料表' }]
 const q = reactive({ name: '', batchFrom: '', batchTo: '', field: '主批次', keyword: '' })
 const qr = reactive({ open: false, dataUrl: '', text: '' })
 
@@ -125,11 +130,10 @@ function fileNamesOf(row, field) {
 }
 
 /**
- * 合并列（索引按当前列序）：0 主批次 / 7 录入人 / 8 材料名 / 10 二维码。
- * 列序 = 0 主批次 | 1 子批次 | 2 流程卡 | 3 配料表 | 4 正面照片 | 5 反面照片
- *        | 6 异常情况描述 | 7 录入人 | 8 材料名 | 9 录入日期 | 10 二维码
+ * 合并列（索引按当前列序）：0 主批次 / 5 录入人 / 6 材料名 / 8 二维码。
+ * 列序 = 0 主批次 | 1 子批次 | 2 流程卡 | 3 配料表 | 4 异常情况描述 | 5 录入人 | 6 材料名 | 7 录入日期 | 8 二维码
  */
-const MERGE_COLS = [0, 7, 8, 10]
+const MERGE_COLS = [0, 5, 6, 8]
 /** 按「单据编号」把行分组（一张单 = 一个主批次），得到每组的首行下标 → 行数 */
 const groupSpans = computed(() => {
   const map = {}
@@ -167,10 +171,9 @@ async function load() {
 
 async function exportExcel() {
   const XLSX = await import('xlsx')
-  const aoa = [[tt('主批次'), tt('子批次'), tt('材料名'), tt('流程卡'), tt('配料表'), tt('正面照片'), tt('反面照片'), tt('异常情况描述'), tt('录入人'), tt('录入日期')]]
+  const aoa = [[tt('主批次'), tt('子批次'), tt('材料名'), tt('流程卡'), tt('配料表'), tt('异常情况描述'), tt('录入人'), tt('录入日期')]]
   for (const r of rows.value) {
-    aoa.push([r['主批次'] || '', r['子批次'] || '', r['材料名'] || '', fileNamesOf(r, '流程卡'), fileNamesOf(r, '配料表'),
-      fileNamesOf(r, '正面照片'), fileNamesOf(r, '反面照片'), r['异常情况描述'] || '', r['录入人'] || '', r['录入日期'] || ''])
+    aoa.push([r['主批次'] || '', r['子批次'] || '', r['材料名'] || '', fileNamesOf(r, '流程卡'), fileNamesOf(r, '配料表'), r['异常情况描述'] || '', r['录入人'] || '', r['录入日期'] || ''])
   }
   const ws = XLSX.utils.aoa_to_sheet(aoa)
   const wb = XLSX.utils.book_new()

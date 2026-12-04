@@ -1,8 +1,8 @@
 /** 2026-12-04 探针 5b：分开跑，定位哪条 SQL 报错，并核对新口径解析结果。 */
 import { readFileSync } from 'node:fs';
-import mssql from 'mssql';
+import mssql from '../../../deploy/node_modules/mssql/index.js';
 
-const cfg = JSON.parse(readFileSync('winrm/config.json', 'utf8').replace(/^\uFEFF/, '')).sql;
+const cfg = JSON.parse(readFileSync(new URL('../../../deploy/winrm/config.json', import.meta.url), 'utf8').replace(/^\uFEFF/, '')).sql;
 const pool = await mssql.connect({
   server: cfg.host, port: cfg.port, database: cfg.db_test,
   user: cfg.user, password: cfg.pass,
