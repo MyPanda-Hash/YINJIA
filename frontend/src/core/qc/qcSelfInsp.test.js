@@ -266,14 +266,49 @@ test('en.js:自制记录的新文案都有 en 译名,且不重复登记既有键
     '合格数量不能大于送检数量': 'Passed qty cannot exceed the inspected qty',
     '合格+不合格不能大于送检数量': 'Passed + rejected qty cannot exceed the inspected qty',
     '主批次': 'Main batch',
+    '点击填写': 'Click to fill',
+    '点击填写数量': 'Click to enter quantity',
   }
   for (const [zh, en] of Object.entries(need)) {
     const hits = EN.split(`'${zh}':`).length - 1
     assert.equal(hits, 1, `en.js 里「${zh}」应恰好登记一次(实际 ${hits})`)
     assert.ok(EN.includes(`'${zh}': '${en}'`), `「${zh}」的 en 译名应为「${en}」`)
   }
+  // 只读格的悬停说明也要有译名(英文界面下 hover 不能露出中文)
+  for (const hint of [
+    '跟随「主批次」自动带入（回填批次号），不在这里手填',
+    '按「物料编码」从「来料检验要求」带入，不在这里手填',
+    '该格由系统回填，不在这里手填',
+  ]) {
+    assert.equal(EN.split(`'${hint}':`).length - 1, 1, `只读格说明「${hint}」缺 en 译名`)
+  }
   // 数量校验文案必须与纯函数模块同源(文案改了要两边一起改,否则界面显示英文键名)
   for (const msg of Object.values(SELF_INSP_QTY_MSG)) {
     assert.ok(EN.includes(`'${msg}':`), `数量校验文案「${msg}」缺 en 译名`)
   }
 })
+
+/* ══════════════════ ⑥ 抬头可填写性(2026-12-04「这些表格能不能填写」) ══════════════════ */
+
+test('QcInspRecSheet:抬头可编辑格有"能填"的可见提示,只读格说清来源', () => {
+  // 空格子与只读格长得一样 ⇒ 必须给占位符(数量格单独一句)
+  assert.match(SHEET, /:placeholder="headPlaceholder\(cell\.key\)"/, '抬头可编辑格必须有占位提示')
+  assert.match(SHEET, /function headPlaceholder\(key\)/, '占位提示函数要在')
+  assert.match(SHEET, /tt\('点击填写数量'\)/, '数量格占位文案')
+  // 整格可点:点在格子边缘(输入框只有 22px 高)也要能聚焦
+  assert.match(SHEET, /'qr-cell-edit': editable && !cell\.locked/, '可编辑格要挂 qr-cell-edit')
+  assert.match(SHEET, /@click="focusHeadCell"/, '整格点击要聚焦输入框')
+  assert.match(SHEET, /function focusHeadCell\(ev\)/, 'focusHeadCell 要在')
+  assert.match(SHEET, /if \(input\) \{ input\.focus\(\); return \}/, '点空白处要把焦点送进 input')
+  // 悬停/聚焦要有底色与内描边(无边框纸面上只能靠这个区分)
+  assert.match(SHEET, /\.qr-value\.qr-cell-edit:hover \{/, '悬停样式')
+  assert.match(SHEET, /\.qr-value\.qr-cell-edit:focus-within \{/, '聚焦样式')
+  // 只读格(物料批次/文件编码/检验依据)悬停要解释来源,别被当成"输入框丢了"
+  assert.match(SHEET, /:title="cell\.locked \? lockHint\(cell\.key\) : ''"/, '只读格要挂来源说明')
+  assert.match(SHEET, /function lockHint\(key\)/)
+  assert.match(SHEET, /跟随「主批次」自动带入/, '物料批次说明')
+  assert.match(SHEET, /从「来料检验要求」带入/, '文件编码/检验依据说明')
+  // 抬头必填格要有 ★(原来只有表体/表尾有)
+  assert.match(SHEET, /<span v-if="isRequired\(cell\.key\)" class="qr-req"/, '抬头必填格标 ★')
+})
+

@@ -7094,6 +7094,13 @@ export default {
     '合格+不合格不能大于送检数量': 'Passed + rejected qty cannot exceed the inspected qty',
     // 抬头标签（自制纸面第 1 行右格，主批次/子批次口径见 SPEC §1.5）
     '主批次': 'Main batch',
+    // 抬头可编辑格的空值占位（2026-12-04：空格子与只读格原来长得一样，现场看不出能填）
+    '点击填写': 'Click to fill',
+    '点击填写数量': 'Click to enter quantity',
+    // 抬头只读格的悬停说明（同样 2026-12-04：说清"不是坏了，是自动带入"）
+    '跟随「主批次」自动带入（回填批次号），不在这里手填': 'Carried automatically from "Main batch" (batch no. is backfilled); not typed here',
+    '按「物料编码」从「来料检验要求」带入，不在这里手填': 'Carried from "Incoming inspection requirements" by material code; not typed here',
+    '该格由系统回填，不在这里手填': 'Filled by the system; not typed here',
 
   },
 

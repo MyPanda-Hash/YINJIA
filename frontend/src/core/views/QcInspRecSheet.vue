@@ -43,10 +43,20 @@
       <tbody>
         <tr v-for="(pair, ri) in headRows" :key="'h' + ri">
           <template v-for="cell in pair" :key="cell.key">
-            <th class="qr-label">{{ tt(cell.label) }}</th>
+            <!-- 必填星号(2026-12-04 用户口径「这些表格能不能填写」):抬头也要标出必填格 ——
+                 质量口径里 合格数量/物料名称/检验日期/检验结论/处理意见 都是 required,
+                 原来只有表体/表尾有 ★,抬头的必填格没有任何标记,现场不知道该填哪几格。 -->
+            <th class="qr-label">
+              {{ tt(cell.label) }}<span v-if="isRequired(cell.key)" class="qr-req" :title="tt('必填')">*</span>
+            </th>
             <!-- 物料编码的值格:编码 右侧跟「检验要求」查看链接 —— 2026-09-23
                  用户口径「把检验要求的链接放在右边物料编码后面」;纸面打印不出现(no-print) -->
-            <td class="qr-value" :class="{ 'qr-value-code': cell.key === '物料编码' }">
+            <td
+              class="qr-value"
+              :class="{ 'qr-value-code': cell.key === '物料编码', 'qr-cell-edit': editable && !cell.locked }"
+              :title="cell.locked ? lockHint(cell.key) : ''"
+              @click="focusHeadCell"
+            >
               <!-- 商品参照(2026-10-09 用户口径:「物料名称和物料编码要关联商品,并且要两个一并填入」):
                    两列都是参照 商品档案(INV)的字段 ⇒ 点格子弹参照,选一条商品后
                    主字段写 refField,再按 refMap 整串带回 —— 存货编码↔物料名称 的同义映射
@@ -77,6 +87,7 @@
                 size="small"
                 class="qr-cell-input"
                 maxlength="200"
+                :placeholder="headPlaceholder(cell.key)"
                 @input="emit('dirty')"
               />
               <!-- locked 字段(物料批次=回填批次号)即便在草稿态也只显示文本,不允许手填 -->
@@ -708,6 +719,45 @@ function isDateField(key) {
   return String(fieldMap.value.get(key)?.dataType || '') === '日期'
 }
 
+/**
+ * 抬头可编辑格的占位提示(2026-12-04 用户口径「检查一下这些表格能不能填写」)。
+ *
+ * 问题:这张纸是「无边框白纸」观感 —— 输入框去掉了边框/底色/占位符,于是**空格子与只读格
+ * (物料批次 / 文件编码 / 检验依据)长得一模一样**,现场看不出「送检数量 / 合格数量 / 不合格数量」
+ * 这三格可以填;而且输入框只有 22px 高,点在格子上下边缘时点不进输入框,看起来就是"点不动"。
+ * 处理:
+ *   ① 空的可编辑格给人话占位符(数量格「点击填写数量」,其余「点击填写」);
+ *   ② 整格可点(focusHeadCell):点格子的任何位置都把焦点送进输入框;
+ *   ③ 悬停/聚焦时整格淡蓝底 + 内描边(CSS 的 .qr-value.qr-cell-edit)。
+ * 打印不受影响:占位符和控件在 @media print 里都被隐藏,纸上只印 .qr-print-only 文字层。
+ */
+function headPlaceholder(key) {
+  const t = String(fieldMap.value.get(key)?.dataType || '')
+  return t === '小数' || t === '整数' ? tt('点击填写数量') : tt('点击填写')
+}
+
+/** 点抬头值格的**任意位置**都聚焦到格内输入框(数量/文本为 input,标准库为下拉,日期为日期框)。
+ *  已经点在控件本身(或「检验要求」链接/参照格)上时不抢事件 —— 那些元素有自己的点击行为。 */
+function focusHeadCell(ev) {
+  if (!props.editable) return
+  const td = ev.currentTarget
+  if (!td || !td.classList || !td.classList.contains('qr-cell-edit')) return
+  const t = ev.target
+  if (t && t !== td && t.closest && t.closest('input, textarea, .el-select, .el-date-editor, .qr-lib-btn, .qr-ref-ctl, a')) return
+  const input = td.querySelector('input')
+  if (input) { input.focus(); return }
+  const sel = td.querySelector('.el-select__wrapper')
+  if (sel) sel.click()
+}
+
+/** 只读抬头格的悬停说明(2026-12-04):这几格不是"坏了不能填",而是由别的动作写 —— 说清楚来源,
+ *  现场才不会以为是输入框丢了(本次「这些表格能不能填写」的疑问主要就落在这三格上)。 */
+function lockHint(key) {
+  if (key === '物料批次') return tt('跟随「主批次」自动带入（回填批次号），不在这里手填')
+  if (key === '文件编码' || key === '检验依据') return tt('按「物料编码」从「来料检验要求」带入，不在这里手填')
+  return tt('该格由系统回填，不在这里手填')
+}
+
 /* ── 商品参照(物料名称 / 物料编码 → 商品档案 INV,2026-10-09 用户口径)──
    用户口径:「检验数据记录的物料名称和物料编码要关联商品,并且要两个一并填入。」
    两列在 yj_field 里是**参照 INV** 的字段(物料编码→存货编码 / 物料名称→存货名称),
@@ -1220,6 +1270,25 @@ watch(
 .qr-value {
   background: #fff;
   height: 26px;
+}
+/* 可编辑值格(2026-12-04 用户口径「这些表格能不能填写」):
+   无边框纸面上,空的输入框与只读文字格看不出区别 ⇒ 悬停给淡蓝底+内描边、聚焦再深一档,
+   鼠标也是"I 形文本光标",让「这一格能填」一眼可见。只读格(物料批次/文件编码/检验依据)不加这套样式,
+   两种格子的观感从此不同。 */
+.qr-value.qr-cell-edit {
+  cursor: text;
+}
+.qr-value.qr-cell-edit:hover {
+  background: #f5faff;
+  box-shadow: inset 0 0 0 1px #bcd8f5;
+}
+.qr-value.qr-cell-edit:focus-within {
+  background: #eff7ff;
+  box-shadow: inset 0 0 0 1px #5b93d6;
+}
+/* 占位符(「点击填写 / 点击填写数量」)用浅灰,与真实值区分;打印时控件整块隐藏,不会上纸 */
+.qc-rec-sheet :deep(.qr-cell-edit .el-input__inner::placeholder) {
+  color: #a8abb2;
 }
 .qr-cell-text {
   display: inline-block;
