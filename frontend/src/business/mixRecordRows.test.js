@@ -218,3 +218,16 @@ test('页面 MixRecordList.vue 走「左侧单据选择 + 右侧 17 列纸面」
   // 已经被替换掉的上一版(16 列单据式列表)不该留下痕迹
   assert.doesNotMatch(page, /span-method/, '2026-12-02 的 el-table 合并列表已按用户口径换成纸面')
 })
+
+test('页面 MixRecordList.vue:左栏不许顶出栏外 —— 日期改两个单日期框,带搜索与展开', () => {
+  const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
+  // 2026-12-04 现场:区间日期控件(el-date-editor--daterange)默认 350px 起步,
+  // 塞进 268px 的左栏会把「开始日期 至 结束日期」顶到纸面区上
+  assert.doesNotMatch(page, /type="daterange"/, '左栏日期不能用区间控件(350px 起步,必然溢出)')
+  assert.match(page, /class="mr-side-dates"/, '日期用「开始 / 至 / 结束」两个单日期框拼一行')
+  assert.match(page, /:prefix-icon="Search"/, '搜索框要有放大镜,让人一眼看出能搜')
+  assert.match(page, /WIDE_KEY/, '展开状态要记在本地(localStorage)')
+  assert.match(page, /is-wide/, '左栏要有展开态(长单号/产品名不被省略号截断)')
+  assert.match(page, /toggleWide/, '标题右侧要有展开/收起按钮')
+  assert.match(page, /\.mr-side \{[^}]*overflow: hidden/, '左栏要裁掉溢出,任何控件都不许压到纸面区')
+})

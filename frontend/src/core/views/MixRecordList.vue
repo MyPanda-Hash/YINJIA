@@ -27,21 +27,31 @@
   (见 MixScanController#doc)—— 只有记录查看权的岗位不该因为缺扫码作业权而看不了纸面。
 -->
 <template>
-  <div class="mr-page">
-    <!-- ===== ① 左侧:单据选择(查询 + 单据列表 + 分页) ===== -->
-    <aside class="mr-side">
+  <div class="mr-page" :class="{ 'is-side-wide': sideWide }">
+    <!-- ===== ① 左侧:单据选择(搜索 + 日期 + 列表 + 分页;可展开加宽) ===== -->
+    <aside class="mr-side" :class="{ 'is-wide': sideWide }">
       <div class="mr-side-head">
         <span class="mr-side-title">{{ tt('单据选择') }}</span>
-        <span class="mr-side-count">{{ totalSize }}</span>
+        <span class="mr-side-count">{{ totalSize }} {{ tt('张') }}</span>
+        <el-button class="mr-side-expand" size="small" text :title="sideWide ? tt('收起') : tt('展开')"
+                   @click="toggleWide">
+          <el-icon><component :is="sideWide ? Fold : Expand" /></el-icon>
+          <span>{{ sideWide ? tt('收起') : tt('展开') }}</span>
+        </el-button>
       </div>
       <div class="mr-side-filter">
-        <el-input v-model="keyword" size="small" clearable
+        <!-- 搜索:单据编号 / 工单号 / 产品 / 物料(回车即查,清空自动回到全部) -->
+        <el-input v-model="keyword" size="small" clearable :prefix-icon="Search"
                   :placeholder="tt('单据编号 / 工单号 / 产品 / 物料')"
                   @keyup.enter="search" @clear="search" />
-        <el-date-picker v-model="range" type="daterange" value-format="YYYY-MM-DD" size="small"
-                        class="mr-side-range" :range-separator="tt('至')"
-                        :start-placeholder="tt('开始日期')" :end-placeholder="tt('结束日期')"
-                        @change="search" />
+        <!-- 日期:两个单日期框(区间控件 350px 起步,塞不进 268px 的窄栏,会顶出栏外) -->
+        <div class="mr-side-dates">
+          <el-date-picker v-model="dateFrom" type="date" value-format="YYYY-MM-DD" size="small"
+                          :placeholder="tt('开始日期')" @change="search" />
+          <span class="mr-side-dash">{{ tt('至') }}</span>
+          <el-date-picker v-model="dateTo" type="date" value-format="YYYY-MM-DD" size="small"
+                          :placeholder="tt('结束日期')" @change="search" />
+        </div>
         <div class="mr-side-btns">
           <el-button size="small" type="primary" :loading="loading" @click="search">{{ tt('查询') }}</el-button>
           <el-button size="small" :disabled="loading" @click="reset">{{ tt('重置') }}</el-button>
@@ -52,7 +62,10 @@
                 :title="`${tt('加载失败')}：${error}`" />
 
       <div v-loading="loading" class="mr-side-list">
-        <div v-if="!docs.length" class="mr-side-empty">{{ tt('没有符合条件的混料记录') }}</div>
+        <div v-if="!docs.length" class="mr-side-empty">
+          {{ tt('没有符合条件的混料记录') }}
+          <p class="mr-side-hint">{{ tt('可按 单据编号 / 工单号 / 产品 / 物料 搜索,或清空条件看全部') }}</p>
+        </div>
         <div v-for="d in docs" :key="d['分组键'] || d['单据编号']"
              class="mr-doc" :class="{ 'is-active': isActive(d) }" @click="selectDoc(d)">
           <div class="mr-doc-top">
@@ -147,7 +160,7 @@
  */
 import { computed, onActivated, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Download } from '@element-plus/icons-vue'
+import { Download, Expand, Fold, Search } from '@element-plus/icons-vue'
 import request from '@core/request'
 import { canPanelDo, canViewPanel } from '@core/auth/panelAccess'
 // 账号信息走应用外壳注入的上下文(core 层不许直接 import stores —— 见 core/request.js 的分层注释;
@@ -162,13 +175,27 @@ import {
 const PANEL = 'WO_MIXING_LIST'
 /** 每页**单据**数(左侧列表;选中后才取纸面,所以这里只管选单不必很大) */
 const PAGE_SIZE = 20
+/** 左栏加宽态的本地记忆键(现场习惯:看长单号时展开,选完单收起) */
+const WIDE_KEY = 'mes_mixRecord_sideWide'
 
 const { user } = useAppContext()
 const loading = ref(false)
 const error = ref('')
 const keyword = ref('')
-const range = ref([])
+/** 日期过滤:两个**单日期**框(区间控件起步 350px,塞不进窄栏 —— 见模板注释) */
+const dateFrom = ref('')
+const dateTo = ref('')
 const pageNo = ref(1)
+/** 左栏「展开/收起」(展开 430px,长单号与产品名不再被省略号截断) */
+const sideWide = ref(readWide())
+
+function readWide() {
+  try { return localStorage.getItem(WIDE_KEY) === '1' } catch { return false }
+}
+function toggleWide() {
+  sideWide.value = !sideWide.value
+  try { localStorage.setItem(WIDE_KEY, sideWide.value ? '1' : '0') } catch { /* 隐私模式忽略 */ }
+}
 /** 服务端的候选总**单据**数 */
 const totalSize = ref(0)
 /** 左侧列表:本页单据 */
@@ -199,7 +226,8 @@ async function load(page = 1) {
   if (!canView.value) { error.value = tt('没有该面板的查看权限'); docs.value = []; totalSize.value = 0; return }
   loading.value = true
   error.value = ''
-  const [from, to] = Array.isArray(range.value) && range.value.length === 2 ? range.value : ['', '']
+  const from = String(dateFrom.value || '').trim()
+  const to = String(dateTo.value || '').trim()
   try {
     const res = await request.get('/px/mix/records', {
       params: {
@@ -256,7 +284,8 @@ async function selectDoc(d) {
 function search() { load(1) }
 function reset() {
   keyword.value = ''
-  range.value = []
+  dateFrom.value = ''
+  dateTo.value = ''
   load(1)
 }
 
@@ -320,17 +349,31 @@ onActivated(() => {
   border-radius: 6px;
   padding: 10px;
   max-height: calc(100vh - 150px);
+  /* 栏内一切控件都不许顶出栏外(2026-12-04 现场:区间日期控件撑破左栏,压到纸面区) */
+  overflow: hidden;
+  box-sizing: border-box;
 }
-.mr-side-head { display: flex; align-items: baseline; gap: 8px; }
+/* 展开态:长单号 / 产品名 / 工单不再被省略号截断(点标题右侧「展开」切换,记在本地) */
+.mr-side.is-wide { width: 430px; }
+.mr-side.is-wide .mr-doc-sub { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.5; }
+.mr-side-head { display: flex; align-items: center; gap: 6px; }
 .mr-side-title { font-size: 14px; font-weight: 600; color: #303133; }
 .mr-side-count { margin-left: auto; font-size: 12px; color: #909399; }
-.mr-side-filter { display: flex; flex-direction: column; gap: 6px; }
-.mr-side-range { width: 100% !important; }
+.mr-side-expand { padding: 2px 4px; font-size: 12px; color: #5b6b7c; }
+.mr-side-expand .el-icon { margin-right: 2px; }
+.mr-side-filter { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* 两个单日期框平分一行:区间控件(el-date-editor--daterange)默认 350px 起步,这里用 2×单位置 */
+.mr-side-dates { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.mr-side-dates :deep(.el-date-editor) { flex: 1 1 0; min-width: 0; width: auto; }
+.mr-side-dates :deep(.el-input__wrapper) { padding-left: 4px; padding-right: 4px; }
+.mr-side-dates :deep(.el-input__inner) { font-size: 12px; }
+.mr-side-dash { flex: none; font-size: 11px; color: #9aa4b0; }
 .mr-side-btns { display: flex; gap: 6px; }
 .mr-side-btns .el-button { flex: 1; }
 .mr-side-alert :deep(.el-alert__title) { font-size: 12px; }
-.mr-side-list { flex: 1; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.mr-side-list { flex: 1; min-height: 120px; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; gap: 6px; }
 .mr-side-empty { font-size: 12.5px; color: #9aa4b0; text-align: center; padding: 24px 0; }
+.mr-side-hint { margin: 6px 0 0; font-size: 11.5px; color: #b3bcc6; line-height: 1.5; }
 .mr-doc {
   border: 1px solid #ebeef5;
   border-radius: 6px;
@@ -342,12 +385,13 @@ onActivated(() => {
 }
 .mr-doc:hover { border-color: #b6cdE6; background: #f5f9ff; }
 .mr-doc.is-active { border-color: #1e6fb8; background: #eef6ff; box-shadow: inset 3px 0 0 #1e6fb8; }
-.mr-doc-top { display: flex; align-items: center; gap: 6px; }
-.mr-doc-no { font-size: 13px; font-weight: 600; color: #1f2d3d; letter-spacing: .2px; }
+.mr-doc-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mr-doc-no { font-size: 13px; font-weight: 600; color: #1f2d3d; letter-spacing: .2px; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mr-doc-sub { font-size: 12px; color: #5b6b7c; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mr-doc-meta { display: flex; justify-content: space-between; font-size: 11.5px; color: #9aa4b0; margin-top: 3px; }
-.mr-doc-qty { color: #1e6fb8; font-weight: 600; }
-.mr-side-foot { display: flex; justify-content: center; }
+.mr-doc-meta { display: flex; justify-content: space-between; gap: 6px; font-size: 11.5px; color: #9aa4b0; margin-top: 3px; }
+.mr-doc-qty { color: #1e6fb8; font-weight: 600; flex: none; }
+.mr-side-foot { display: flex; justify-content: center; overflow-x: auto; }
 
 /* ── 右:纸面 ─────────────────────────────────────────────────── */
 .mr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
@@ -378,6 +422,9 @@ onActivated(() => {
   min-height: 360px;
 }
 .mr-paper-empty { font-size: 13px; color: #9aa4b0; text-align: center; padding: 60px 0; }
+/* 左栏展开(430px)后纸面区只剩 ≈800px:这时不压缩 17 列(压到 47px/列会惨不忍睹),
+   改成纸面保持可读宽度、在自己的容器里横向滚动 —— 收起左栏即恢复"一屏 17 列" */
+.mr-page.is-side-wide .mr-paper { min-width: 980px; }
 .mr-paper-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
 .mr-paper-title { font-size: 17px; font-weight: 700; color: #1f2d3d; letter-spacing: 1px; }
 .mr-paper-code { font-size: 12px; color: #606266; }
