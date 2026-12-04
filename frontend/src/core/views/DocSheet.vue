@@ -443,8 +443,11 @@
                 <el-input
                   v-if="editable" v-model="head[c.key]" type="textarea"
                   :rows="c.rows || 3" :maxlength="c.max || 2000"
-                  class="as-fill-input as-fill-area" resize="none" @input="emit('dirty')"
+                  class="as-fill-input as-fill-area q-print-src" resize="none" @input="emit('dirty')"
                 />
+                <!-- 打印文字层(2026-12-04):textarea 打印时 Chrome 会带出控件边框;
+                     打印改为普通 span 按内容换行,纸面只有文字没有输入框 -->
+                <span v-if="editable" class="q-print-text">{{ head[c.key] || '' }}</span>
                 <!-- 只读/打印态:声明 fitLines 的格子按字数自动缩字号(最多 N 行,行高不变),
                      并加 line-clamp 兜底 —— 见 fitFontSize 注释 -->
                 <AnnotatedText
@@ -2463,6 +2466,16 @@ defineExpose({ focusField })
 .as-fill-area :deep(.el-textarea__inner) {
   line-height: 1.7;
 }
+/* 表头 pairs 的长值格(2026-12-04:产品规格/异常产品规格改多行域)：
+   纸面观感与同格其它值一致 —— 去边框/底色，文字按内容换行；打印时由 field-sizing 撑高。 */
+.q-value .as-fill-area :deep(.el-textarea__inner) {
+  width: 100%;
+  box-shadow: none !important;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  resize: none;
+}
 .as-ro-text {
   flex: 1;
   line-height: 1.7;
@@ -2787,6 +2800,10 @@ defineExpose({ focusField })
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+/* 表头长值格的打印文字层:屏幕上不渲染,打印时替换 textarea(避免 Chrome 把控件边框印上纸) */
+.q-print-text {
+  display: none;
 }
 .q-vrows .as-row:last-child {
   border-bottom: none;
@@ -3336,9 +3353,27 @@ defineExpose({ focusField })
   .approval-sheet textarea {
     field-sizing: content !important;
     height: auto !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
+  /* 表头长值格(textarea)打印改文字层:内容全量换行,且不印控件边框 */
+  body.approval-printing .approval-sheet .q-print-src {
+    display: none !important;
+  }
+  body.approval-printing .approval-sheet .q-print-text {
+    display: inline-block !important;
+    width: 100%;
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
   }
   /* 长正文把纸面撑过一页时按块分页:章节/部门意见/表头行各自不拆,避免一行字被切在两张纸上 */
   .approval-sheet .q-section,
@@ -3352,3 +3387,4 @@ defineExpose({ focusField })
   }
 }
 </style>
+

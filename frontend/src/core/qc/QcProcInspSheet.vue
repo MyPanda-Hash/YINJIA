@@ -60,6 +60,8 @@
               <el-input
                 v-if="canEditHead(cell)"
                 v-model="head[cell.key]"
+                :type="PROC_LONG_HEAD.includes(cell.key) ? 'textarea' : 'text'"
+                :autosize="PROC_LONG_HEAD.includes(cell.key) ? { minRows: 1 } : undefined"
                 size="small"
                 class="qr-cell-input"
                 maxlength="200"
@@ -437,6 +439,8 @@ const HEAD_ROWS = [
   [{ key: '产品编码', label: '产品编码' }, { key: '工单号', label: '工单号' }],
   [{ key: '规格型号', label: '产品型号' }, { key: '检验方案', label: '抽检方案' }],
 ]
+/** 会写长的抬头格:产品型号/抽检方案用多行域(打印按内容撑高);编码/单号保持单行 */
+const PROC_LONG_HEAD = ['规格型号', '检验方案']
 /** 表尾 4 组的可编辑判定(传对象给 canEditHead,保持一处判定逻辑) */
 const FOOT_KEYS = {
   inspector: { key: '检验员' },
@@ -1543,9 +1547,16 @@ defineExpose({ exportProcInspExcel })
   body.approval-printing .qr-sheet textarea {
     field-sizing: content !important;
     height: auto !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    background: transparent !important;
+    padding: 0 !important;
   }
   body.approval-printing .qr-head-table,
   body.approval-printing .qr-foot-table {
@@ -1640,3 +1651,4 @@ defineExpose({ exportProcInspExcel })
 
 
 </style>
+

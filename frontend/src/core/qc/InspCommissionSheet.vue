@@ -117,8 +117,10 @@
                 <el-input
                   v-if="canEdit(row.keys[0])"
                   :model-value="headVal(row.keys[0])"
+                  type="textarea"
+                  :autosize="{ minRows: 1 }"
                   size="small"
-                  :class="['ic-input', 'ic-party-name']"
+                  :class="['ic-input', 'ic-party-name', 'ic-textarea']"
                   maxlength="200"
                   :title="String(headVal(row.keys[0]) ?? '')"
                   :placeholder="tt(row.keys[0])"
@@ -129,8 +131,10 @@
               <el-input
                 v-if="canEdit(row.keys[1])"
                 :model-value="headVal(row.keys[1])"
+                type="textarea"
+                :autosize="{ minRows: 1 }"
                 size="small"
-                :class="['ic-input', 'ic-party-addr']"
+                :class="['ic-input', 'ic-party-addr', 'ic-textarea']"
                 maxlength="300"
                 :title="String(headVal(row.keys[1]) ?? '')"
                 :placeholder="tt(row.keys[1])"
@@ -238,8 +242,10 @@
             <el-input
               v-if="canEdit('检验依据')"
               :model-value="headVal('检验依据')"
+              type="textarea"
+              :autosize="{ minRows: 1 }"
               size="small"
-              class="ic-input"
+              class="ic-input ic-textarea"
               maxlength="500"
               :title="String(headVal('检验依据') ?? '')"
               @update:model-value="(v) => setHead('检验依据', v)"
@@ -1873,9 +1879,16 @@ watch(
   body.approval-printing .ic-sheet textarea {
     field-sizing: content !important;
     height: auto !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    background: transparent !important;
+    padding: 0 !important;
   }
   @page {
     margin: 8mm;
@@ -1907,3 +1920,4 @@ watch(
   background: #eef3ff;
 }
 </style>
+

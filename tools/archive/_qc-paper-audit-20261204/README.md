@@ -62,3 +62,10 @@ title = 完整 60 字(脚本 `round-27.mjs`)。未动的:首件数据格、巡�
 
 `el-input :title` 在 DocSheet 的 pairs 格实测落成 `title=""`;改用局部指令 `v-title-text`
 直接写原生 input/textarea 的 title。`round-30.mjs` 验证「产品规格」input title = 完整值。
+
+## 单行长字段改多行(2026-12-04 同日)
+
+出厂报告 客户名称/产品名称/规格型号/检验结论、出货检验 产品型号/抽检方案、委托单 名称地址/检验依据、
+质量单据 产品规格/异常产品规格 改成多行域;打印由 field-sizing 撑高。
+`round-32.mjs` 取证:OQC/委托单/BHC 的长文本全部印出(END-CUST/END-LONG/END-ADDR 可见)。
+DocSheet pairs 多行格打印改用 `.q-print-text` 文字层(避免 Chrome 印出控件边框)。

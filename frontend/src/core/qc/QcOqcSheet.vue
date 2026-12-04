@@ -94,6 +94,8 @@
               <el-input
                 v-else-if="canEditCell(cell)"
                 v-model="head[cell.key]"
+                :type="OQC_LONG_HEAD.includes(cell.key) ? 'textarea' : 'text'"
+                :autosize="OQC_LONG_HEAD.includes(cell.key) ? { minRows: 1 } : undefined"
                 size="small"
                 class="oqc-cell"
                 maxlength="100"
@@ -179,6 +181,8 @@
             <el-input
               v-if="editable"
               :model-value="head['检验结论'] ?? ''"
+              type="textarea"
+              :autosize="{ minRows: 1 }"
               size="small"
               class="oqc-cell"
               maxlength="200"
@@ -315,6 +319,8 @@ const HEAD_ROWS = [
   [{ key: '生产日期', label: '生产日期', type: 'date' }, { key: '生产数量', label: '生产量', type: 'number' }],
   [{ key: '检测日期', label: '检测日期', type: 'date' }, { key: 'AQL', label: 'AQL' }],
 ]
+/** 会写长的抬头格(客户/产品/规格):用多行域,打印按内容撑高;编码/AQL 等短字段保持单行 */
+const OQC_LONG_HEAD = ['客户名称', '产品名称', '规格型号']
 
 /**
  * 主表 7 列(列宽 = 原件 twips 占比)。
@@ -805,9 +811,16 @@ function setCell(row, key, v) {
   body.approval-printing .oqc-sheet textarea {
     field-sizing: content !important;
     height: auto !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
     min-height: 0 !important;
     max-height: none !important;
     overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    background: transparent !important;
+    padding: 0 !important;
   }
   /* 输入控件里的占位词不该印在纸上 */
   body.approval-printing .oqc-sheet input::placeholder,
@@ -834,3 +847,4 @@ function setCell(row, key, v) {
   }
 }
 </style>
+

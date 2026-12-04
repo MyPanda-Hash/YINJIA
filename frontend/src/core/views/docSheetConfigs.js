@@ -252,7 +252,7 @@ export const qcSheetCfgs = {
       ] },
       { kind: 'pairs', cells: [
         { label: '产品名称', key: '产品名称', flex: 1 },
-        { label: '异常产品规格', key: '异常产品规格', flex: 1 },
+        { label: '异常产品规格', key: '异常产品规格', flex: 1, kind: 'textarea', rows: 2, max: 200 },
       ] },
       { kind: 'pairs', cells: [
         { label: '不合格品数量', key: '不合格品数量', flex: 0.9 },
@@ -299,7 +299,7 @@ export const qcSheetCfgs = {
       //     窄窗(纸宽约 542px)下 104 会把值区挤到 30px,「12%」被拆行、数量框只剩 20px 出头;
       //     收窄 8px 后值区约 38px,派生比例(12px 字号)一行放得下。
       { kind: 'pairs', cells: [
-        { label: '产品规格', key: '产品规格', labelW: 84, flex: 1 },
+        { label: '产品规格', key: '产品规格', labelW: 84, flex: 1, kind: 'textarea', rows: 2, max: 200 },
         { label: '生产量', key: '生产量', labelW: 64, flex: 0.8 },
         { label: '不合格品数量', key: '不合格品数量', labelW: 96, flex: 0.9, checkMax: '生产量' },
         { label: '不合格品比例', key: '不合格品比例', labelW: 96, flex: 0.9,
