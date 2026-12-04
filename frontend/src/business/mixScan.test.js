@@ -426,6 +426,21 @@ test('扫码混料明细页:扫物料码只解锁(走 scanMaterial),确认才走
   assert.match(vue, /scaleReadingOf/, '电子秤读数必须参与取数')
 })
 
+test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDocPayload(图1 口径)' +
+  '', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
+  // 2026-12-06 图1「开始/结束时间、转速、物料水分 = 手动输入」⇒ 页面上必须有这 4 个输入点
+  assert.match(vue, /v-model="params\.开始时间"/, '开始时间手填')
+  assert.match(vue, /v-model="params\.结束时间"/, '结束时间手填')
+  assert.match(vue, /v-model="params\.转速"/, '转速手填')
+  assert.match(vue, /v-model="params\.物料水分"/, '物料水分手填')
+  // 缺格不许提交,提交体必须由纯函数组装(字段名与后端 saveDoc 逐字对应,单测已钉)
+  assert.match(vue, /checkMixParams\(/, '提交前必须过 checkMixParams 校验')
+  assert.match(vue, /buildSaveDocPayload\(\{ order: head\.value, params: params\.value \}\)/,
+    '提交体必须由 buildSaveDocPayload 组装(别在组件里手拼字段)')
+})
+
 test('扫码混料扫码:只走 YjNative 桥,不再用 @capacitor-mlkit(手搓壳没装这个原生插件)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const src = readFileSync(join(here, 'nativeScan.js'), 'utf8')
