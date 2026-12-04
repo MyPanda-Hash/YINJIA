@@ -1,168 +1,154 @@
 /**
- * mixRecordRows.test.js — 混料记录「单据式列表」纯逻辑单测(2026-12-02)
+ * mixRecordRows.test.js — 混料记录「**纸面 17 列**」纯逻辑单测(2026-12-06 改版)
  *
- * 夹具**照测试账套(HSDZ_MES_TEST)的真实数据形状**写(2026-12-02 直接查
- * `wo_mixing_list` 取证:5 张已保存单 + 2 行未保存草稿,单内 2~5 个物料,
- * 序号是文本 '1'..'5',计划/实际用量 decimal(18,8) 形态 `79.20000000`):
- *
- *   PL2611180001 / GD-2026-11-0009 #1 → 5 个物料(应投合计 160,投料合计 159.4)
- *   PL2611170001 / GD-2026-11-0015 #1 → 2 个物料(应投 107.214,投料 107.214)
- *   草稿(无单号) / GD-2026-10-0089 #3 → 2 个物料(应投 281.41,投料 0.78)
+ * 夹具**照后端 `/px/mix/doc` 的真实形状**写(2026-12-06 直接查 `wo_mixing_list` +
+ * `MixScanService.docRows` 取证:纸面抬头 11 个单据级字段 + 明细每行 6 个物料级字段)。
  *
  * 每条断言都对着一条生产口径,改坏必红:
- *   · 单据级列只有组内第一行带跨度,其余为 0(否则整张表塌成一格)
- *   · 单据级列 = 前 9 列,物料列不参与合并(合并了就看不出每行投了多少)
- *   · 数量文案去尾零、差异正负号/着色口径
- *   · 页脚合计只算本页,且抹掉浮点尾差
+ *   · 列契约 = 纸样《成型配料记录》YJ-QR-147 的 17 列,列序一字不差(左四 + 中六 + 右七)
+ *   · 单据级列只有一格(rowspan = 物料行数),物料级列每行一个值
+ *   · 单元格取值:数据键对不上就是整列空白(踩过的坑),数字去掉尾零
+ *   · 空明细也要留一行(否则整张纸只剩表头,左/右那十一格无处显示)
  *   · 导出 Excel = 明细口径(单据级列逐行重复),列序与页面同一份契约
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  RECORD_COLUMNS,
-  DOC_COL_INDEXES,
-  docKeyOf,
-  toRecordRows,
-  spanMethod,
+  MIX_SHEET_COLUMNS,
+  DOC_CELL_KEYS,
+  LINE_CELL_KEYS,
+  docSubtitle,
   qtyText,
-  diffOf,
-  cellText,
-  pageSums,
-  recordAoa,
+  sheetAoa,
+  toSheetView,
 } from './mixRecordRows.js'
 
-/* ── 夹具:后端 /px/mix/records 的真实形状 ───────────────────────────── */
-const line = (no, code, name, spec, unit, should, actual, batch = '') => ({
-  行号: String(no), 物料编号: code, 物料名称: name, 规格型号: spec, 单位: unit,
-  应投数量: should, 投料数量: actual, 物料批次: batch,
-})
-
-const DOC_DONE = {
+/* ── 夹具:`GET /px/mix/doc` 的真实形状(测试账套 PL2611180001) ────────── */
+const SHEET = {
+  面板: 'MIX_SCAN',
   单据编号: 'PL2611180001',
-  分组键: 'N|PL2611180001',
-  单据状态: '已保存',
-  单据日期: '2026-11-18',
-  创建时间: '2026-11-18 09:27',
-  保存时间: '2026-11-18 09:29',
+  标题: '成型配料记录',
+  文件编码: 'YJ-QR-147',
+  序号: 3,
   工单号: 'GD-2026-11-0009',
   工单行号: 1,
-  产品编码: 'T410',
+  车间: '成型1线',
+  产品编号: 'T410',
   产品名称: 'T410 滤芯',
-  生产线: '炭棒线',
-  操作人: 'admin',
-  打印次数: 0,
-  行数: 5,
-  应投合计: 160,
-  投料合计: 159.4,
+  配方版本号: 'V2',
+  开始时间: '2026-11-18 09:01',
+  结束时间: '2026-11-18 09:20',
+  转速: '1200',
+  配料批次号: 'PL2611180001',
+  物料水分: '8.5%',
+  配料人: 'zhangsan',
+  确认人: 'lisi',
+  打印次数: 1,
   明细: [
-    line(1, 'YJ-XH-002', '鑫恒酸洗（80-250）', '', 'kg', 79.2, 79.0),
-    line(2, 'YJ-ZX-003', 'M2-D胶粉', '', 'kg', 53.4, 53.0),
-    line(3, 'KG-AJE-A01', 'ANGEL-阻垢', '', 'kg', 15, 15),
-    line(4, 'YJ-YPS-002', '依品晟（250-400）', '', 'kg', 4.8, 4.8),
-    line(5, 'YJ-SLD-009', '4012T1', '', 'kg', 7.6, 7.6),
+    { 物料编号: 'YJ-XH-002', 物料名: '鑫恒酸洗（80-250）', 添加比例: '49.50%', 应投重量: '79.2', 实投重量: '79', 物料批次: '20261118001' },
+    { 物料编号: 'YJ-ZX-003', 物料名: 'M2-D胶粉', 添加比例: '33.38%', 应投重量: '53.4', 实投重量: '53', 物料批次: '20261118002' },
   ],
 }
 
-const DOC_TWO = {
-  单据编号: 'PL2611170001',
-  分组键: 'N|PL2611170001',
-  单据状态: '已保存',
-  单据日期: '2026-11-17',
-  工单号: 'GD-2026-11-0015',
-  工单行号: 1,
-  产品编码: 'C-87',
-  产品名称: 'C-87 炭棒',
-  行数: 2,
-  应投合计: 107.214,
-  投料合计: 107.214,
-  明细: [
-    line(1, 'YJ-TJHZ-001', '雅可比CS（80-200）', '', 'kg', 86.172, 86.172, '20261118001'),
-    line(2, 'YJ-YKRS-005', '英克瑞斯椰壳活性炭粉', '150-400目', 'kg', 21.042, 21.042, '20261118002'),
-  ],
-}
+const EMPTY_SHEET = { ...SHEET, 明细: [] }
 
-const DOC_DRAFT = {
-  单据编号: '',
-  分组键: 'D|GD-2026-10-0089#3',
-  单据状态: '未保存',
-  单据日期: '2026-10-21',
-  工单号: 'GD-2026-10-0089',
-  工单行号: 3,
-  产品编码: '',
-  产品名称: '',
-  行数: 2,
-  应投合计: 281.41,
-  投料合计: 0.78,
-  明细: [
-    line(1, 'YJ-YKRS-005', '英克瑞斯椰完活性炭', '', 'kg', 226.18, 0.39),
-    line(2, 'YJ-YKRS-005', '英克瑞斯椰完活性炭', '', 'kg', 55.23, 0.39),
-  ],
-}
+/* ── ① 列契约 = 纸样 17 列 ─────────────────────────────────────────── */
 
-const DOCS = [DOC_DONE, DOC_TWO, DOC_DRAFT]
-
-/* ── ① 分组键 / 行展开 ─────────────────────────────────────────────── */
-
-test('docKeyOf:已保存用单号、草稿用「工单号#行号」,与后端 RECORD_GKEY 同口径', () => {
-  assert.equal(docKeyOf(DOC_DONE), 'N|PL2611180001')
-  assert.equal(docKeyOf(DOC_DRAFT), 'D|GD-2026-10-0089#3')
-  // 服务端没给分组键时按同一套约定现拼(老接口兼容)
-  assert.equal(docKeyOf({ 单据编号: 'PL1', 工单号: 'X', 工单行号: 2 }), 'N|PL1')
-  assert.equal(docKeyOf({ 单据编号: '', 工单号: 'X', 工单行号: 2 }), 'D|X#2')
+test('列契约:纸样《成型配料记录》17 列,列序一字不差(左四 + 中六 + 右七)', () => {
+  assert.deepEqual(MIX_SHEET_COLUMNS.map((c) => c.key), [
+    '序号', '车间', '产品编号', '配方版本号',
+    '物料编号', '物料名', '添加比例', '应投重量', '实投重量', '物料批次',
+    '开始时间', '结束时间', '转速', '配料批次号', '物料水分', '配料人', '确认人',
+  ])
+  assert.equal(MIX_SHEET_COLUMNS.length, 17)
 })
 
-test('toRecordRows:一张单拆成 N 行,只有组内第一行带跨度', () => {
-  const rows = toRecordRows(DOCS)
-  assert.equal(rows.length, 5 + 2 + 2, '总行数 = 各单物料数之和')
-  assert.deepEqual(rows.slice(0, 5).map((r) => r.__span), [5, 0, 0, 0, 0], '第一张单:5 行合并成一格')
-  assert.deepEqual(rows.slice(5, 7).map((r) => r.__span), [2, 0])
-  assert.deepEqual(rows.slice(7, 9).map((r) => r.__span), [2, 0], '草稿单同样成组')
-  // 每行都指向自己那张单(页面上「物料 → 单据」的对应关系不能丢)
-  assert.equal(rows[0].__doc['单据编号'], 'PL2611180001')
-  assert.equal(rows[5].__doc['单据编号'], 'PL2611170001')
-  assert.equal(rows[7].__doc['单据状态'], '未保存')
-  // 行键唯一(el-table row-key 用)
-  assert.equal(new Set(rows.map((r) => r.__key)).size, rows.length)
+test('列契约:左四 + 右七 = 单据级(整单只有一格),中间六列 = 物料级', () => {
+  assert.deepEqual(DOC_CELL_KEYS, [
+    '序号', '车间', '产品编号', '配方版本号',
+    '开始时间', '结束时间', '转速', '配料批次号', '物料水分', '配料人', '确认人',
+  ])
+  assert.deepEqual(LINE_CELL_KEYS, ['物料编号', '物料名', '添加比例', '应投重量', '实投重量', '物料批次'])
+  // 纸面「实投重量」是用户说的"电子秤实际多少"那一列,必须留在物料级(一行一个值)
+  assert.ok(LINE_CELL_KEYS.includes('实投重量'))
 })
 
-test('toRecordRows:没有物料的空单也留一行(不能凭空消失)', () => {
-  const rows = toRecordRows([{ 单据编号: 'PL9', 分组键: 'N|PL9', 明细: [] }])
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0].__span, 1)
-  assert.equal(rows[0].__line, null)
+/* ── ② 视图模型:单据级格子 + 物料行 ───────────────────────────────── */
+
+test('toSheetView:单据级格子出一份,rowspan = 物料行数', () => {
+  const v = toSheetView(SHEET)
+  assert.equal(v.title, '成型配料记录')
+  assert.equal(v.code, 'YJ-QR-147')
+  assert.equal(v.rowspan, 2, '2 个物料 ⇒ 左/右那十一格各跨 2 行')
+  assert.deepEqual(v.docCells.map((c) => c.text), [
+    '3', '成型1线', 'T410', 'V2',
+    '2026-11-18 09:01', '2026-11-18 09:20', '1200', 'PL2611180001', '8.5%', 'zhangsan', 'lisi',
+  ])
 })
 
-test('toRecordRows:脏输入不炸(空数组 / 非数组 / 空元素)', () => {
-  assert.deepEqual(toRecordRows([]), [])
-  assert.deepEqual(toRecordRows(null), [])
-  assert.deepEqual(toRecordRows([null, undefined]), [])
+test('toSheetView:物料行按「物料编号/物料名/添加比例/应投/实投/物料批次」取值', () => {
+  const v = toSheetView(SHEET)
+  assert.equal(v.rows.length, 2)
+  assert.deepEqual(v.rows[0].values, ['YJ-XH-002', '鑫恒酸洗（80-250）', '49.50%', '79.2', '79', '20261118001'])
+  assert.deepEqual(v.rows[1].values, ['YJ-ZX-003', 'M2-D胶粉', '33.38%', '53.4', '53', '20261118002'])
 })
 
-/* ── ② 合并单元格 ─────────────────────────────────────────────────── */
-
-test('spanMethod:只合并单据级列(前 7 列:单据编号→投料合计),物料列一律不合并', () => {
-  assert.deepEqual(DOC_COL_INDEXES, [0, 1, 2, 3, 4, 5, 6], '单据级列 = 列契约里 doc:true 的那 7 列')
-  const first = { __span: 5 }
-  assert.deepEqual(spanMethod({ row: first, columnIndex: 0 }), { rowspan: 5, colspan: 1 })
-  assert.deepEqual(spanMethod({ row: first, columnIndex: 6 }), { rowspan: 5, colspan: 1 })
-  // 组内第二行起:跨度 0 ⇒ el-table 不渲染这一格
-  assert.deepEqual(spanMethod({ row: { __span: 0 }, columnIndex: 2 }), { rowspan: 0, colspan: 0 })
-  // 物料列(7 起)不合并 —— 否则「每行投了多少」看不出来
-  assert.equal(spanMethod({ row: first, columnIndex: 7 }), undefined)
-  assert.equal(spanMethod({ row: first, columnIndex: RECORD_COLUMNS.length - 1 }), undefined)
+test('toSheetView.rowCells:按 17 列原序渲染,单据级列只在第一行出格子(带 rowspan)', () => {
+  const v = toSheetView(SHEET)
+  const r0 = v.rowCells[0].filter(Boolean)
+  assert.equal(r0.length, 17, '第一行 17 格都要有')
+  assert.deepEqual(r0.map((c) => c.key), MIX_SHEET_COLUMNS.map((c) => c.key), '列序必须是纸样那 17 列')
+  assert.equal(r0.filter((c) => c.doc).length, 11, '左四 + 右七 = 11 个单据级格子')
+  assert.ok(r0.filter((c) => c.doc).every((c) => c.rowspan === 2), '单据级格子跨满 2 个物料行')
+  // 位置也要对:第 1 格是序号、第 5 格是物料编号、第 11 格是开始时间(中间六列夹在两坨合并格之间)
+  assert.equal(r0[0].key, '序号')
+  assert.equal(r0[4].key, '物料编号')
+  assert.equal(r0[10].key, '开始时间')
+  // 第二行只剩中间六列(单据级那 11 格由上一行跨下来,不能重复渲染,否则整行错列)
+  const r1 = v.rowCells[1].filter(Boolean)
+  assert.equal(r1.length, 6)
+  assert.ok(r1.every((c) => !c.doc))
+  assert.deepEqual(r1.map((c) => c.key), LINE_CELL_KEYS)
 })
 
-test('列契约:单据级列在前、物料级列在后,列序号与 DOC_COL_INDEXES 不矛盾', () => {
-  const firstLine = RECORD_COLUMNS.findIndex((c) => c.line)
-  assert.equal(firstLine, DOC_COL_INDEXES.length, 'doc 列必须连续排在 line 列之前(span 才认列号)')
-  assert.ok(RECORD_COLUMNS.every((c) => c.doc || c.line), '每列必须声明 doc 或 line')
-  // 用户口径「主要是对投料数量做记录」:投料数量必须是物料级列
-  const qtyCol = RECORD_COLUMNS.find((c) => c.key === '投料数量')
-  assert.ok(qtyCol && qtyCol.line, '投料数量 = 物料级列(每行一个值)')
+test('toSheetView:空明细也留一行(只在表头下面没有格子,左/右那十一格就无处显示)', () => {
+  const v = toSheetView(EMPTY_SHEET)
+  assert.equal(v.rowspan, 1)
+  assert.equal(v.rows.length, 1)
+  assert.deepEqual(v.rows[0].values, ['', '', '', '', '', ''])
+  // 单据级格子照样有值(车间/配方版本号/签字不因为没明细就消失)
+  assert.equal(v.docCells[1].text, '成型1线')
+  assert.equal(v.docCells[10].text, 'lisi')
 })
 
-/* ── ③ 数量 / 差异文案 ─────────────────────────────────────────────── */
+test('toSheetView:脏输入不炸,缺字段给空串(老单据没有工艺参数)', () => {
+  for (const bad of [null, undefined, {}, { 明细: 'x' }]) {
+    const v = toSheetView(bad)
+    assert.equal(v.rowspan, 1)
+    assert.equal(v.rows.length, 1)
+    assert.equal(v.docCells[0].text, '')
+    assert.equal(v.code, 'YJ-QR-147', '缺文件编码时兜纸样那个号')
+  }
+})
+
+test('toSheetView:表头可走 tt(),数据不受影响', () => {
+  const v = toSheetView(SHEET, (k) => `EN:${k}`)
+  assert.equal(v.heads[0], 'EN:序号')
+  assert.equal(v.docCells[0].text, '3')
+})
+
+test('toSheetView.columns:页面用**百分比**铺满整宽(定宽会把右侧工艺参数挤出屏幕)', () => {
+  const v = toSheetView(SHEET)
+  assert.equal(v.columns.length, 17)
+  const sum = v.columns.reduce((s, c) => s + c.pct, 0)
+  assert.ok(Math.abs(sum - 100) < 0.05, `17 列比例合计必须是 100%(实际 ${sum})`)
+  assert.ok(v.columns.every((c) => c.pct > 0), '每列都要有正的百分比')
+  // px 宽度仍保留给导出 Excel 换算字符宽
+  assert.ok(v.columns.every((c) => c.width > 0))
+})
+
+/* ── ③ 数量文案 ───────────────────────────────────────────────────── */
 
 test('qtyText:去尾零、最多 4 位小数;空值给空串(不是 0)', () => {
   assert.equal(qtyText(79.2), '79.2')
@@ -175,89 +161,60 @@ test('qtyText:去尾零、最多 4 位小数;空值给空串(不是 0)', () => {
   assert.equal(qtyText(''), '')
 })
 
-test('diffOf:投料 − 应投,正=多投 / 负=少投 / 0=刚好', () => {
-  assert.deepEqual(diffOf(79.2, 79.0), { text: '-0.2', kind: 'under' })
-  assert.deepEqual(diffOf(7.6, 7.6), { text: '0', kind: 'ok' })
-  assert.deepEqual(diffOf(15, 15.5), { text: '+0.5', kind: 'over' })
-  // 0.1+0.2 这类浮点尾差不能变成 ±0.0000001
-  assert.deepEqual(diffOf(0.1, 0.3), { text: '+0.2', kind: 'over' })
-  // 没投(草稿 0.39 / 应投 226.18)是新口径下最常见的一格
-  assert.deepEqual(diffOf(226.18, 0.39), { text: '-225.79', kind: 'under' })
+test('toSheetView:重量列按 qtyText 收敛尾零,但比例列原样保留百分号', () => {
+  const v = toSheetView({
+    ...SHEET,
+    明细: [{ 物料编号: 'A', 物料名: 'B', 添加比例: '18.67%', 应投重量: '86.17200000', 实投重量: 86.172 }],
+  })
+  assert.equal(v.rows[0].values[2], '18.67%')
+  assert.equal(v.rows[0].values[3], '86.172')
+  assert.equal(v.rows[0].values[4], '86.172', '数字按 qtyText 收敛(不出现 86.17200000000001)')
 })
 
-test('cellText:单据级列读 __doc、物料级列读 __line、差异算出来', () => {
-  const rows = toRecordRows([DOC_DONE])
-  const row = rows[1] // 第二行:跨度 0,但自己那份单据仍然读得到
-  const col = (k) => {
-    const c = RECORD_COLUMNS.find((x) => x.key === k)
-    assert.ok(c, `列契约里必须有「${k}」`)
-    return c
+/* ── ④ 导出 Excel ─────────────────────────────────────────────────── */
+
+test('sheetAoa:明细口径 —— 一个物料一行,单据级列逐行重复,列序 = 纸面列序', () => {
+  const aoa = sheetAoa(SHEET)
+  assert.equal(aoa.length, 1 + 2, '表头 + 2 个物料行')
+  assert.deepEqual(aoa[0], MIX_SHEET_COLUMNS.map((c) => c.key))
+  const idx = (k) => MIX_SHEET_COLUMNS.findIndex((c) => c.key === k)
+  for (let i = 1; i <= 2; i++) {
+    assert.equal(aoa[i][idx('车间')], '成型1线')
+    assert.equal(aoa[i][idx('配方版本号')], 'V2')
+    assert.equal(aoa[i][idx('确认人')], 'lisi')
   }
-  assert.equal(cellText(row, col('单据编号')), 'PL2611180001')
-  assert.equal(cellText(row, col('产品名称')), 'T410 滤芯')
-  assert.equal(cellText(row, col('应投合计')), '160')
-  assert.equal(cellText(row, col('物料编号')), 'YJ-ZX-003')
-  assert.equal(cellText(row, col('投料数量')), '53')
-  assert.equal(cellText(row, col('差异')), '-0.4')
-  // 空单行(没有物料)不会抛:物料列与算出来的差异都给空串(0 会被读成"没投")
-  assert.equal(cellText({ __doc: DOC_DONE, __line: null }, col('物料编号')), '')
-  assert.equal(cellText({ __doc: DOC_DONE, __line: null }, col('差异')), '')
-  assert.equal(cellText({ __doc: DOC_DONE, __line: null }, col('工单号')), 'GD-2026-11-0009')
+  // 重量列是**数字**(Excel 才能求和)
+  assert.equal(aoa[1][idx('应投重量')], 79.2)
+  assert.equal(aoa[2][idx('实投重量')], 53)
 })
 
-test('列契约:只留 16 列(产品编码/行数 退到悬浮提示),数量三兄弟紧跟物料名', () => {
-  assert.equal(RECORD_COLUMNS.length, 16, '16 列才铺得满 1264px 内容区而不截关键字段')
-  const keys = RECORD_COLUMNS.map((c) => c.key)
-  assert.ok(!keys.includes('产品编码'), '产品编码不占列(进单据编号的悬浮提示)')
-  assert.ok(!keys.includes('行数'), '行数不占列(进单据编号的悬浮提示)')
-  // 用户口径「主要是对投料数量做记录」:应投/投料/差异 必须紧跟在物料名称后面
-  const nameIdx = keys.indexOf('物料名称')
-  assert.deepEqual(keys.slice(nameIdx + 1, nameIdx + 4), ['应投数量', '投料数量', '差异'])
+test('sheetAoa:空明细也给一行单据级数据(否则导出只有表头)', () => {
+  const aoa = sheetAoa(EMPTY_SHEET)
+  assert.equal(aoa.length, 2)
+  const idx = (k) => MIX_SHEET_COLUMNS.findIndex((c) => c.key === k)
+  assert.equal(aoa[1][idx('序号')], '3')
+  assert.equal(aoa[1][idx('配料批次号')], 'PL2611180001')
 })
 
-/* ── ④ 页脚合计 ───────────────────────────────────────────────────── */
+/* ── ⑤ 左侧单据选择 ───────────────────────────────────────────────── */
 
-test('pageSums:只算本页,累加抹掉浮点尾差', () => {
-  const s = pageSums(DOCS)
-  assert.equal(s.docs, 3)
-  assert.equal(s.lines, 9)
-  assert.equal(s.应投合计, Math.round((160 + 107.214 + 281.41) * 10000) / 10000)
-  assert.equal(s.投料合计, Math.round((159.4 + 107.214 + 0.78) * 10000) / 10000)
-  assert.deepEqual(pageSums(null), { docs: 0, lines: 0, 应投合计: 0, 投料合计: 0 })
+test('docSubtitle:左列表副标题 = 产品 · 工单 · 行数', () => {
+  assert.equal(docSubtitle({ 产品名称: 'T410 滤芯', 工单号: 'GD-1', 行数: 5 }), 'T410 滤芯 · GD-1 · 5 项')
+  assert.equal(docSubtitle({ 工单号: 'GD-1' }), 'GD-1')
+  assert.equal(docSubtitle(null), '')
 })
 
-/* ── ⑤ 导出 Excel ─────────────────────────────────────────────────── */
+/* ── ⑥ 页面静态检查(改回"平表"或绕开纸面契约就红) ───────────────── */
 
-test('recordAoa:明细口径 —— 一个物料一行,单据级列逐行重复,列序 = 页面列序', () => {
-  const aoa = recordAoa(DOCS)
-  assert.equal(aoa.length, 1 + 9, '表头 + 9 个物料行')
-  assert.equal(aoa[0].length, RECORD_COLUMNS.length)
-  assert.deepEqual(aoa[0], RECORD_COLUMNS.map((c) => c.key))
-  // 同一张单的 5 个物料行,单据编号/工单号/产品名一个都不缺(拿去筛选才有意义)
-  const idx = (k) => RECORD_COLUMNS.findIndex((c) => c.key === k)
-  for (let i = 1; i <= 5; i++) {
-    assert.equal(aoa[i][idx('单据编号')], 'PL2611180001')
-    assert.equal(aoa[i][idx('工单号')], 'GD-2026-11-0009')
-    assert.equal(aoa[i][idx('产品名称')], 'T410 滤芯')
-  }
-  // 数量列是**数字**(Excel 才能求和),差异列带符号
-  assert.equal(aoa[2][idx('投料数量')], 53)
-  assert.equal(aoa[2][idx('差异')], -0.4)
-})
-
-test('recordAoa:表头可走 tt(),数据不受影响', () => {
-  const aoa = recordAoa([DOC_TWO], (k) => `EN:${k}`)
-  assert.equal(aoa[0][0], 'EN:单据编号')
-  assert.equal(aoa[1][0], 'PL2611170001')
-})
-
-/* ── ⑥ 页面静态检查(改回"平表"或绕开 tt 就红) ───────────────────── */
-
-test('页面 MixRecordList.vue 走单据式合并 + tt() 文案 + 单据式接口', () => {
+test('页面 MixRecordList.vue 走「左侧单据选择 + 右侧 17 列纸面」', () => {
   const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
-  assert.match(page, /:span-method="spanMethod"/, '单据级列必须靠 span-method 纵向合并(合单生单同款)')
-  assert.match(page, /toRecordRows\(/, '行展开必须走纯函数(不在组件里另写一份)')
-  assert.match(page, /\/px\/mix\/records/, '取数走按**单据**分页的窄接口,不用平表 queryFormDataList')
+  assert.match(page, /toSheetView\(/, '纸面视图必须走纯函数(不在组件里另写一份 17 列)')
+  assert.match(page, /:rowspan="cell\.rowspan"/, '左四 + 右七列必须靠 rowspan 整单合并(与纸面一致)')
+  assert.match(page, /view\.rowCells/, '按 17 列原序逐格渲染(单据级格子夹在中间六列两侧)')
+  assert.match(page, /\/px\/mix\/records/, '左侧列表走按**单据**分页的窄接口')
+  assert.match(page, /\/px\/mix\/doc/, '选中单据后取纸面抬头 + 明细')
   assert.match(page, /import \{ tt \} from '@\/i18n'/, '显示层文案一律 tt()')
   assert.doesNotMatch(page, /queryFormDataList/, '通用报表接口是按物料行分页的,会把一张单劈成两半')
+  // 已经被替换掉的上一版(16 列单据式列表)不该留下痕迹
+  assert.doesNotMatch(page, /span-method/, '2026-12-02 的 el-table 合并列表已按用户口径换成纸面')
 })

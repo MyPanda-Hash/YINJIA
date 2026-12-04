@@ -7186,6 +7186,28 @@ export default {
     '这个码扫不出来:标签码应为「物料编码」/「物料编码|批次号|数量」/「物料编码|批次号|重量」': 'This code cannot be read: a label is "item code" / "item code|batch|qty" / "item code|batch|weight"',
     '没找到这张标签的半成品打印记录(仍可提交,重量取码里的值)': 'No semi-finished printing record was found for this label (you can still submit; the weight comes from the code)',
     '物　　料': 'Material',
+
+    // ── 2026-12-06 混料记录纸面按《配料确认流程》图1补齐工艺参数与确认人 ──
+    '配方版本号': 'Formula version',
+    '成型配料记录': 'Moulding mixing record',
+    '配料人': 'Mixed by',
+    '结束时间': 'End time',
+    '转速': 'Speed',
+    '物料水分': 'Material moisture',
+    '提交前填写': 'Fill before submitting',
+    '配料开始时间': 'Mixing start time',
+    '配料结束时间': 'Mixing end time',
+    '如 1200（选填）': 'e.g. 1200 (optional)',
+    '如 8.5%（选填）': 'e.g. 8.5% (optional)',
+    '开始/结束时间必填（已按扫码时间预填，可改）；转速与物料水分选填，填了就会印到纸面上': 'Start/end time are required (pre-filled from scanning time, editable); speed and material moisture are optional and printed when filled',
+    '请先填写': 'Please fill in',
+    '结束时间不能早于开始时间': 'End time cannot be earlier than start time',
+    '单据选择': 'Select document',
+    '当前单据': 'Current document',
+    '版式与《成型配料记录》(YJ-QR-147)纸面一致：左四列与右七列整单合并，中间六列一行一个物料': 'Layout matches the Mixing Record sheet YJ-QR-147: the left four and right seven columns span the whole document, the middle six hold one material per row',
+    '这张是还没提交的草稿（没有混料单号），提交后才能看纸面': 'This is an unsubmitted draft (no mixing document number); its sheet is available after submitting',
+    '在左侧选一张混料单，这里就是它的《成型配料记录》纸面': 'Pick a mixing document on the left; its Mixing Record sheet shows here',
+    '没有该面板的查看权限': 'No permission to view this panel',
   },
 
 }

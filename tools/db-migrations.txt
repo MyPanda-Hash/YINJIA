@@ -5361,3 +5361,22 @@ migrate-qc-gift-qty-20261204.sql
 #     ⑤ 页面级虚拟面板 SEMI_PRINT / SEMI_PICK 的 yj_role_panel 授权行(有 MIX_SCAN 可见权的角色)。
 #   幂等:OBJECT_ID / COL_LENGTH / NOT EXISTS / 窄条件 UPDATE + 末尾三态自检;两账套都执行。
 migrate-semi-print-pick-selfmade-photo-20261205.sql
+# ── 2026-12-06 混料记录纸面补齐工艺参数与确认人(图1 配料记录格式要求) ─────────────
+#   用户口径(2026-12-06,给了《配料确认流程》图1「配料记录格式要求」):
+#     「打印报表的信息要按照图1的要求来,还有扫码混料是否需要对应的做修改」
+#     「混料记录面板改成和打印报表一样的 17 列,并且左边加单据选择的页签」
+#   ⇒ 开始时间/结束时间/转速/物料水分 由手机扫码混料**提交前手填**(原来是:开始/结束取首笔扫码时间,
+#     转速/物料水分/确认人 写死为空);确认人 = 提交账号(配料人 = 扫码创建人);
+#     配方版本号 = 混料物料清单的版本号(扫码生产单后随配方信息一起带出)。
+#   幂等:COL_LENGTH / OBJECT_ID / NOT EXISTS + 末尾守卫;两账套都执行。
+migrate-mix-record-params-20261206.sql
+# ── 2026-12-04 混料物料清单:一个产品只保留一张(定位键 产品编号 + 烧结类型 → 产品编号) ──
+#   用户口径:「混料物料清单要是通过烧结工艺清单的成型配方回填的,现在要是一个物料有多个配方,
+#     按最新的配方来覆盖。混料物料清单只保留一个bom。烧结工艺清单保持现在不变。」
+#   ⇒ ① 代码:ProcBomArchiveSyncService.syncSinterProc 定位键去掉 烧结类型(一个产品一张),
+#        归档覆盖 + 顺手把同产品多余旧清单作废(cancelOtherMixDocs);backfillArchived 每产品只回填
+#        「最新那张配方」(yj_doc_status.update_at 倒序 → 版本号 → 单号);MixBomService.of 取数同样按最新;
+#      ② 库:存量同产品多张清单保留最新一张,其余只写 yj_doc_status.canceled='Y'(行数据留档);
+#        产品编号/烧结类型/来源单号 三列 + 表级中文说明按新口径改写。
+#   幂等:无重复时作废 0 行,其余只更新说明文字;末尾三态自检(仍有重复 ⇒ RAISERROR)。两账套都执行。
+migrate-mix-bom-single-per-product-20261207.sql

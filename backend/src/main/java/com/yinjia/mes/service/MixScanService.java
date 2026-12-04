@@ -57,8 +57,8 @@ import java.util.Map;
  *
  * <p>🔴 2026-11-18 用户口径:「扫码混料也是一样,扫工单码查询对应的物料清单,带出需要称重的物料,
  * 带入的bom从物料清单改为混料物料清单。」—— 上一版读的是遗留表 {@code mate}(面板 WLBOM《物料清单》),
- * 实测正式库 0 行 ⇒ 扫工单永远带不出料。现改由 {@link MixBomService} 统一取数(定位键 = 产品编号 +
- * 烧结类型;单支含量g 按存货单位换算成单件用量),与「生成工单领料 → 混料领料单」同源,
+ * 实测正式库 0 行 ⇒ 扫工单永远带不出料。现改由 {@link MixBomService} 统一取数(定位键 = 产品编号,
+ * 一个产品只有一张清单;单支含量g 按存货单位换算成单件用量),与「生成工单领料 → 混料领料单」同源,
  * 一套配方不再维护两处。
  *
  * <p>只读取数之外的写操作都限定在本服务内做参数校验与行级过滤(不接通用面板引擎:
@@ -324,6 +324,13 @@ public class MixScanService {
         out.put("排产数量", planQty);
         out.put("批号", trim(wo.get("批号")));
         out.put("上次单号", lastDocNo == null ? "" : lastDocNo);
+        // 2026-12-06(图1 配料记录格式要求):「配方版本号」扫码生产单后随配方信息带出;
+        // 「开始时间」给页面一个初值(= 本单第一笔扫料时间,可手改) —— 提交时前端一并写回。
+        out.put("配方版本号", formulaVersionOf(woNo, useLine));
+        out.put("开始时间", fmtTs(first(jdbc.queryForList(
+                "SELECT MIN(asp_time1) FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ?"
+                        + " AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                java.sql.Timestamp.class, woNo, useLine, MARK_DRAFT))));
         out.put("应投合计", round4(requiredSum).doubleValue());
         out.put("明细", lines);
         Map<String, Object> prog = new LinkedHashMap<>();
@@ -534,8 +541,14 @@ public class MixScanService {
      * (号池 {@code s_allno} 里没有 PL 段,故以业务表为准;本方法 synchronized,
      * 单实例内不会两个页签同时算出同一个号)。
      *
-     * @param body {工单号, 工单行号}
-     * @param user 操作人
+     * <p>🔴 2026-12-06 用户口径(图1「配料记录格式要求」):「打印报表的信息要按照图1的要求来」——
+     * 纸面「开始时间 / 结束时间 / 转速 / 物料水分」是**手填**的,页面在提交前填,随本请求带上来
+     * ({@code body.开始时间/结束时间/转速/物料水分});「确认环节(配料人、确认人)扫码后根据账户自动填」
+     * ⇒ 配料人 = 扫码创建人({@code asp_user1}),确认人 = **提交账号**(本方法的 {@code user});
+     * 「配方版本号」= 本产品《混料物料清单》的版本号(扫码生产单后随配方信息一起带出)。
+     *
+     * @param body {工单号, 工单行号, 开始时间?, 结束时间?, 转速?, 物料水分?}
+     * @param user 操作人(= 确认人)
      * @return {单据编号, 行数, 实际用量合计, 明细}
      */
     @Transactional
@@ -554,9 +567,30 @@ public class MixScanService {
         requireAllConfirmed(woNo, woLine, draft);
 
         String docNo = nextDocNo();
-        jdbc.update("UPDATE dbo.wo_mixing_list SET 单据编号 = ?, 标记 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
-                        + " WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
-                docNo, MARK_SAVED, user, woNo, woLine, MARK_DRAFT);
+        // 工艺参数(图1:开始/结束时间、转速、物料水分 = 手动输入)
+        java.sql.Timestamp startAt = parseTs(body.get("开始时间"), "开始时间");
+        java.sql.Timestamp endAt = parseTs(body.get("结束时间"), "结束时间");
+        String speed = trim(body.get("转速"));
+        String moisture = trim(body.get("物料水分"));
+        // 配方版本号 ← 混料物料清单的版本号(取不到就留空,不因此拦提交:纸面那格留白好过整张单发不出去)
+        String formulaVer = formulaVersionOf(woNo, woLine);
+
+        if (paramCols()) {
+            jdbc.update("UPDATE dbo.wo_mixing_list SET 单据编号 = ?, 标记 = ?, asp_user2 = ?, asp_time2 = GETDATE(),"
+                            + " 开始时间 = COALESCE(?, 开始时间), 结束时间 = COALESCE(?, 结束时间),"
+                            + " 转速 = COALESCE(NULLIF(?, ''), 转速),"
+                            + " 物料水分 = COALESCE(NULLIF(?, ''), 物料水分),"
+                            + " 确认人 = ?,"
+                            + " 配方版本 = COALESCE(NULLIF(?, ''), 配方版本)"
+                            + " WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    docNo, MARK_SAVED, user, startAt, endAt, speed, moisture, user, formulaVer,
+                    woNo, woLine, MARK_DRAFT);
+        } else {
+            // 迁移还没跑(旧库):照旧口径保存,纸上那五格留空 —— 见 paramCols() 的 warn
+            jdbc.update("UPDATE dbo.wo_mixing_list SET 单据编号 = ?, 标记 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
+                            + " WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    docNo, MARK_SAVED, user, woNo, woLine, MARK_DRAFT);
+        }
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", docNo);
@@ -565,6 +599,25 @@ public class MixScanService {
         out.put("行数", draft.size());
         out.put("明细", docRows(docNo).get("明细"));
         return out;
+    }
+
+    /**
+     * 本工单行产品的《混料物料清单》版本号(纸面「配方版本号」列)。
+     *
+     * <p>取不到(清单没维护/已删除/查询出错)就回空串:**配方版本号是纸面信息,不该拦住提交**
+     * —— 现场把料都称好了,因为查不到版本号不让提交,比纸上那格留白糟糕得多。
+     */
+    private String formulaVersionOf(String woNo, int woLine) {
+        try {
+            Map<String, Object> wo = tail(workOrderLines(woNo, woLine));
+            if (wo == null) return "";
+            MixBomService.Doc doc = mixBom.of(trim(wo.get("产品编码")));
+            return doc == null || doc.version() == null ? "" : trim(doc.version());
+        } catch (Exception e) {
+            log.warn("混料单取配方版本号失败(纸上那格留空,不拦提交) 工单={} 行={} 原因={}",
+                    woNo, woLine, e.getMessage());
+            return "";
+        }
     }
 
     /**
@@ -983,13 +1036,17 @@ public class MixScanService {
      *
      * <p>各列取值:
      * <ul>
-     *   <li>车间/产品编号 ← {@code plang.scx / plang.dm}(工单行);</li>
-     *   <li>配方版本号 ← {@code wo_mixing_list.配方版本}(本版不挂配方,留空);</li>
+     *   <li>序号 ← **自动生**(当天的第几张混料单,见 {@link #docSeqOf});</li>
+     *   <li>车间/产品编号 ← {@code plang.scx / plang.dm}(工单行,扫码带出);</li>
+     *   <li>配方版本号 ← {@code wo_mixing_list.配方版本}(2026-12-06 起提交时写入《混料物料清单》版本号;
+     *       老单据留空则回查清单版本号);</li>
      *   <li>添加比例 ← 该行 计划用量 / 本单 计划用量合计(与配方配料比同口径);</li>
      *   <li>应投重量 ← 计划用量;实投重量 ← 实际用量(电子秤);</li>
      *   <li>物料批次 ← 扫码时从物料码 {@code 存货编码|批号} 带下来的批号;</li>
-     *   <li>配料批次号 ← 混料单号;配料人 ← 创建人;开始/结束时间 ← 首笔与保存时间;</li>
-     *   <li>转速 / 物料水分 / 确认人:本系统没有对应数据源,留空由现场手填。</li>
+     *   <li>开始/结束时间 ← 提交前手填的值(2026-12-06 图1 口径);老单据(列未填)退回
+     *       「首笔扫码时间 / 保存时间」;</li>
+     *   <li>转速 / 物料水分 ← 提交前手填;确认人 ← 提交账号(图1「扫码后根据账户自动填」);
+     *       配料批次号 ← 混料单号;配料人 ← 创建人。</li>
      * </ul>
      *
      * @param docNo 混料单号(PL…)
@@ -997,9 +1054,12 @@ public class MixScanService {
     public Map<String, Object> docRows(String docNo) {
         String no = trim(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("请提供混料单号");
+        // 工艺参数列(2026-12-06 迁移新增)可能还没跟上(旧库/未跑迁移):按 paramCols() 决定取不取
+        boolean pc = paramCols();
         List<Map<String, Object>> heads = jdbc.queryForList(
                 "SELECT TOP 1 工单号, 工单行号, asp_user1, asp_time1, ISNULL(asp_print,0) AS 打印次数,"
                         + " 配方版本, ISNULL(物料批次,'') AS 物料批次"
+                        + (pc ? ", 开始时间, 结束时间, 转速, 物料水分, 确认人" : "")
                         + " FROM dbo.wo_mixing_list WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
                         + " ORDER BY id", no);
         if (heads.isEmpty()) throw new IllegalArgumentException("没有找到混料单 " + no);
@@ -1068,8 +1128,15 @@ public class MixScanService {
         List<Map<String, Object>> times = jdbc.queryForList(
                 "SELECT MIN(asp_time1) AS 开始时间, MAX(ISNULL(asp_time2, asp_time1)) AS 结束时间"
                         + " FROM dbo.wo_mixing_list WHERE 单据编号 = ?", no);
-        String startAt = times.isEmpty() ? "" : trim(times.get(0).get("开始时间"));
-        String endAt = times.isEmpty() ? "" : trim(times.get(0).get("结束时间"));
+        Object rawStart = times.isEmpty() ? null : times.get(0).get("开始时间");
+        // 2026-12-06:手填的开始/结束时间优先;没填(老单据)才退回「首笔扫码时间 / 保存时间」
+        Object colStart = pc ? h.get("开始时间") : null;
+        Object colEnd = pc ? h.get("结束时间") : null;
+        String startAt = fmtTs(colStart != null ? colStart : rawStart);
+        String endAt = fmtTs(colEnd != null ? colEnd : (times.isEmpty() ? null : times.get(0).get("结束时间")));
+        // 配方版本号:提交时写入的清单版本;老单据没写就回查当前清单版本(取不到留空)
+        String formulaVer = trim(h.get("配方版本"));
+        if (formulaVer.isEmpty()) formulaVer = formulaVersionOf(woNo, woLine);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("面板", PagePanelRegistry.MIX_SCAN);
@@ -1077,19 +1144,20 @@ public class MixScanService {
         // ↓ 纸面《成型配料记录》抬头
         out.put("标题", "成型配料记录");
         out.put("文件编码", "YJ-QR-147");
+        out.put("序号", docSeqOf(no, colStart != null ? colStart : rawStart));
         out.put("工单号", woNo);
         out.put("工单行号", woLine);
         out.put("车间", wo == null ? "" : trim(wo.get("scx")));
         out.put("产品编号", wo == null ? "" : trim(wo.get("dm")));
         out.put("产品名称", wo == null ? "" : trim(wo.get("mc")));
-        out.put("配方版本号", trim(h.get("配方版本")));
+        out.put("配方版本号", formulaVer);
         out.put("开始时间", startAt);
         out.put("结束时间", endAt);
-        out.put("转速", "");
+        out.put("转速", pc ? trim(h.get("转速")) : "");
         out.put("配料批次号", no);
-        out.put("物料水分", "");
+        out.put("物料水分", pc ? trim(h.get("物料水分")) : "");
         out.put("配料人", trim(h.get("asp_user1")));
-        out.put("确认人", "");
+        out.put("确认人", pc ? trim(h.get("确认人")) : "");
         // ↓ 明细页/兼容用的抬头
         out.put("单据日期", startAt);
         out.put("部门", trim(h.get("asp_user1")));
@@ -1135,6 +1203,82 @@ public class MixScanService {
     }
 
     // ═══════════════════════ 小工具 ═══════════════════════
+
+    /** 纸面时间文案:yyyy-MM-dd HH:mm(打印代理按空格折成两行;带秒/毫秒在现场纸上反而难看) */
+    private static final DateTimeFormatter MIN_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+
+    /**
+     * 工艺参数列是否已在库里(2026-12-06 迁移 {@code migrate-mix-record-params-20261206.sql})。
+     *
+     * <p>为什么要探测:这些列是「纸面补齐」新增的,老库/漏跑迁移的库上没有 ——
+     * 直接写 {@code SET 开始时间 = ?} 会抛「列名无效」,表现是**整张单提交不了**,
+     * 比纸上那五格留白严重得多。所以探一次(缓存住),缺列就退回旧口径并 warn 出迁移脚本名。
+     */
+    private volatile Boolean paramColsReady;
+
+    private boolean paramCols() {
+        Boolean ready = paramColsReady;
+        if (ready != null) return ready;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.wo_mixing_list')"
+                            + " AND name IN (N'开始时间', N'结束时间', N'转速', N'物料水分', N'确认人')",
+                    Integer.class);
+            ready = n != null && n >= 5;
+        } catch (Exception e) {
+            ready = false;
+        }
+        if (!ready) {
+            log.warn("混料记录缺工艺参数列(开始时间/结束时间/转速/物料水分/确认人):"
+                    + "请先执行 tools/migrate-mix-record-params-20261206.sql;本次按旧口径处理,纸上这五格留空");
+        }
+        paramColsReady = ready;
+        return ready;
+    }
+
+    /** 纸面「序号」:**自动生** = 本单开始的当天,排在这张单之前的混料单数 + 1(取不到就给 1) */
+    private int docSeqOf(String docNo, Object anchor) {
+        java.sql.Timestamp t = timestampOf(anchor);
+        if (t == null) return 1;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM (SELECT 单据编号, MIN(asp_time1) AS t FROM dbo.wo_mixing_list"
+                            + " WHERE 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + "   AND 单据编号 IS NOT NULL AND LTRIM(RTRIM(单据编号)) <> ''"
+                            + "   AND 单据编号 <> ? GROUP BY 单据编号) g"
+                            + " WHERE CAST(g.t AS date) = CAST(? AS date) AND g.t < ?",
+                    Integer.class, MARK_SAVED, docNo, t, t);
+            return (n == null ? 0 : n) + 1;
+        } catch (Exception e) {
+            log.warn("混料单序号推算失败(纸上按 1 印) 单号={} 原因={}", docNo, e.getMessage());
+            return 1;
+        }
+    }
+
+    /** 时间列 → 纸面文案;空值给空串 */
+    private static String fmtTs(Object o) {
+        java.sql.Timestamp ts = timestampOf(o);
+        return ts == null ? "" : ts.toLocalDateTime().format(MIN_FMT);
+    }
+
+    /**
+     * 手机端传来的时间文案 → Timestamp。
+     *
+     * <p>接受 {@code yyyy-MM-dd HH:mm}(时间控件)/ {@code yyyy-MM-dd HH:mm:ss} / {@code yyyy-MM-dd}
+     * / ISO 的 {@code T} 分隔与 {@code /} 分隔;空串给 null(不覆盖库里的值)。
+     */
+    private static java.sql.Timestamp parseTs(Object v, String label) {
+        String s = trim(v);
+        if (s.isEmpty()) return null;
+        String t = s.replace('T', ' ').replace('/', '-').trim();
+        if (t.length() == 10) t = t + " 00:00:00";
+        else if (t.length() == 16) t = t + ":00";
+        try {
+            return java.sql.Timestamp.valueOf(t);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(label + "格式不对:" + s + "(应为 yyyy-MM-dd HH:mm)");
+        }
+    }
 
     private static <T> T first(List<T> list) {
         return list == null || list.isEmpty() ? null : list.get(0);

@@ -1,0 +1,97 @@
+﻿=== ���ݿ�淶��� @ HSDZ_MES ===
+(����Ǽ�:table 53, panel 2, col 67, dupkey 90, count 3, skiplabel 27)
+
+[PASS] 01 �������Ϲ�(��������)
+[FAIL] 02 �������ע��(��������) ���� 1 ��
+        rd_sample_int_detail
+[FAIL] 03 ƴ��/Ӣ����������ע��(�� 3 ��;��������) ���� ʵ�� 3,������������ 0(����:ֻ���������)
+        bl_pu_order.kf_period
+        bs_inv.parent_name
+        bs_inv.is_show_aux_barcode
+[FAIL] 04 ҵ�������������ļ��� ���� 38 ��
+        bd_account
+        bd_dispatch
+        bd_expense_type
+        bd_finish_in
+        bd_manu_order
+        bd_material_out
+        bd_outsource_order
+        bd_pu_order
+        bd_purchase_in
+        bd_sale_out
+        bd_so_order
+        bd_tax_type
+        ��(���� 26 ��)
+[FAIL] 05 Ԫ����Ư��(�ֶβ��������ڶ�����) ���� 23 ��
+        MANU_SCHEDULE.�ص�ܿ�(query,detail �� v_manu_schedule)
+        MANU_SCHEDULE.����״̬(query,detail �� v_manu_schedule)
+        MANU_SCHEDULE.�ص�ܿ�(detail �� v_manu_schedule)
+        MANU_SCHEDULE.������������(query,detail �� v_manu_schedule)
+        MANU_SCHEDULE.ÿ������(detail �� v_manu_schedule)
+        MANU_SCHEDULE.����(detail �� v_manu_schedule)
+        MANU_SCHEDULE.������(query,detail �� v_manu_schedule)
+        MANU_SCHEDULE.������������(detail �� v_manu_schedule)
+        MANU_SCHEDULE.�ƻ�������(query,detail �� v_manu_schedule)
+        MANU_SCHEDULE.���ϼƻ�(detail �� v_manu_schedule)
+        MANU_SCHEDULE.����δ���(detail �� v_manu_schedule)
+        MANU_SCHEDULE.���ͼƻ�(detail �� v_manu_schedule)
+        ��(���� 11 ��)
+[PASS] 06 ���ָ�򲻴��ڵı�/��ͼ
+[PASS] 07 ��ȫ�ظ����ֶεǼ���
+[WARN] 08 ͬһ�ж��ǩ(���ݼ���Ψһ;�ѵǼ� 81 ��) ���� 48 ��
+        MANU_ORDER.����
+        MANU_ORDER.���
+        MANU_ORDER.�Ų�����
+        MANU_ORDER.����
+        MANU_ORDER.�������
+        MANU_ORDER.��������
+        MANU_ORDER.����
+        MANU_SCHEDULE.��Ʒ����
+        MANU_SCHEDULE.��Ʒ����
+        MANU_SCHEDULE.�������
+        MANU_SCHEDULE.��������
+        MANU_SCHEDULE.������
+        ��(���� 36 ��)
+[FAIL] 09 ȱ en ����(��� 18 / �ֶα�ǩ 176) ���� ʵ�� 194,������������ 0(����:ֻ���������)
+        ���ȱ: 18 ��;�ֶα�ǩȱ: 176 ��
+        Z-G-C����
+        Z-HP-C����
+        ��װ����
+        ��������
+        �������
+        ������
+        ����������
+        ��������
+        ��������(��)
+        �ұ����
+        ����
+        ��׼��ʱ(����)
+        ��(���� 164 ��)
+        ����:tools/scripts/trigger-mt.ps1;�����ǩ�ǼǼ� ��5
+[FAIL] 10 ����/��ʱ��(Ӧ����) ���� ʵ�� 9,������������ 0(����:ֻ���������)
+        _bak_pc0000_20261018_inh
+        _bak_pc0000_20261018_kucun
+        _bak_pc0000_20261018_outh
+        _bak_pc0000_baseline
+        _bak_pc0000_merge
+        kucun_bak_beforelot
+        ��(���� 3 ��)
+[PASS] 11 ��10 �������޷Ǿۼ������ı�(�ִ� 0 �Ŵ��)
+[FAIL] 12 Ǩ�����嵥 ? �ļ�һ��(�嵥 884 / �ļ� 937) ���� 18 ��
+        δ�ǼǵĽű�: add-bom-B-70-04-20261101.sql
+        δ�ǼǵĽű�: check-mobile-write-20261020.sql
+        δ�ǼǵĽű�: cleanup-rd-prod-20261029.sql
+        δ�ǼǵĽű�: fix-pick-qty-generated-20261101.sql
+        δ�ǼǵĽű�: migrate-enable-rcsi-20261018.sql
+        δ�ǼǵĽű�: migrate-free-pick-rid-20261020.sql
+        δ�ǼǵĽű�: migrate-record-group-20261028.sql
+        δ�ǼǵĽű�: reset-mobile-pick-seed-20261030.sql
+        δ�ǼǵĽű�: rollback-finish-in-wo-backfill-20261022.sql
+        δ�ǼǵĽű�: rollback-prod-pick-outh-20261022.sql
+        δ�ǼǵĽű�: rollback-test-convert-20261030.sql
+        δ�ǼǵĽű�: rollback-wo-mixing-list.sql
+        ��(���� 6 ��)
+[PASS] 13 ������ö���ȱ pk_col / asp_cancel(�򿪼� 500)
+
+=== ����: FAIL 7 / WARN 1 ===
+RESULT: FAIL-7

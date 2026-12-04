@@ -217,13 +217,17 @@ public class MixScanController {
     }
 
     /**
-     * 一张混料单的抬头 + 明细(打印代理与明细页共用;前端 {@code /px/slip/rows} 的同位接口)。
+     * 一张混料单的抬头 + 明细(打印代理 / 手机明细页 / 电脑端「混料记录」纸面 共用)。
+     *
+     * <p>权限:扫码作业页({@code MIX_SCAN})与混料记录面板({@code WO_MIXING_LIST})**任一个**可见即可 ——
+     * 2026-12-06 起电脑端「混料记录」也按这张纸面呈现(左侧单据选择 + 右侧 17 列),
+     * 只有记录查看权、没有扫码作业权的岗位同样要能看这一张。
      *
      * @param docNo 混料单号(PL…)
      */
     @GetMapping("/doc")
     public ApiResult<Map<String, Object>> doc(@RequestParam String docNo) {
-        perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
+        perm.requirePanelViewAny(PANEL, PagePanelRegistry.MIX_SCAN);
         return ApiResult.ok(mix.docRows(docNo));
     }
 

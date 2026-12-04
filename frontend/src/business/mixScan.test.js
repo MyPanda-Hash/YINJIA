@@ -10,6 +10,7 @@
  *   · scaleReadingOf    → /dc/monitor 扁平 points 的形状归一(重量点位 / 状态 / 设备码)
  *   · mixProgress       → 「全部物料确认完毕才能提交」的判据
  *   · buildScanPayload  → 确认写入 POST /px/mix/scan 的字段名(与后端正文字段逐一对应)
+ *   · checkMixParams / buildSaveDocPayload → 提交前工艺参数(图1:开始/结束时间、转速、物料水分手填)
  *   · buildMixSlipPayload → 混料单纸面载荷(《成型配料记录》横板 A4)
  *   · 页面静态检查       → 两个页面的文案都有英文译名;原生扫码只走 window.YjNative
  */
@@ -28,6 +29,10 @@ import {
   mixProgress,
   buildScanPayload,
   buildMixSlipPayload,
+  checkMixParams,
+  buildSaveDocPayload,
+  normDateTime,
+  MIX_PARAMS,
   MIX_PAPER,
 } from './mixScan.js'
 
@@ -332,6 +337,65 @@ test('MIX_PAPER:纸样口径固定(标题/文件编码/横板 A4)', () => {
   assert.equal(MIX_PAPER.文件编码, 'YJ-QR-147')
   assert.equal(MIX_PAPER.纸张.w, '297mm')
   assert.equal(MIX_PAPER.纸张.h, '210mm')
+})
+
+/* ── 工艺参数(2026-12-06 图1「配料记录格式要求」:开始/结束时间、转速、物料水分 = 手动输入) ── */
+
+test('MIX_PARAMS:四个手填格 = 开始时间 / 结束时间 / 转速 / 物料水分', () => {
+  assert.deepEqual(MIX_PARAMS.map((p) => p.key), ['开始时间', '结束时间', '转速', '物料水分'])
+  assert.deepEqual(MIX_PARAMS.filter((p) => p.required).map((p) => p.key), ['开始时间', '结束时间'],
+    '开始/结束时间必填(有扫码时间兜底,填了才能出纸);转速与水分选填')
+})
+
+test('normDateTime:时间控件的 T/斜杠/只有日期 都归一成 yyyy-MM-dd HH:mm(与后端 parseTs 同口径)', () => {
+  assert.equal(normDateTime('2026-12-06T09:01'), '2026-12-06 09:01')
+  assert.equal(normDateTime('2026/12/06 09:01:33'), '2026-12-06 09:01')
+  assert.equal(normDateTime('2026-12-06'), '2026-12-06 00:00')
+  assert.equal(normDateTime(''), '')
+  assert.equal(normDateTime(null), '')
+})
+
+test('checkMixParams:缺开始/结束时间拦下来并点名缺哪个', () => {
+  const r = checkMixParams({ 开始时间: '', 结束时间: '', 转速: '1200', 物料水分: '' })
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'missing')
+  assert.deepEqual(r.missing, ['开始时间', '结束时间'])
+})
+
+test('checkMixParams:结束早于开始 当场拒绝', () => {
+  const r = checkMixParams({ 开始时间: '2026-12-06 10:20', 结束时间: '2026-12-06 09:01' })
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'end-before-start')
+})
+
+test('checkMixParams:转速/物料水分选填,空着也放行', () => {
+  const r = checkMixParams({ 开始时间: '2026-12-06 09:01', 结束时间: '2026-12-06 09:20' })
+  assert.equal(r.ok, true)
+  assert.deepEqual(r.values, { 开始时间: '2026-12-06 09:01', 结束时间: '2026-12-06 09:20', 转速: '', 物料水分: '' })
+})
+
+test('buildSaveDocPayload:提交体带工艺参数,字段名与后端 saveDoc 逐字对应', () => {
+  const body = buildSaveDocPayload({
+    order: { 工单号: 'GD-2026-12-0001', 工单行号: 2, 工单行id: 9 },
+    params: { 开始时间: '2026-12-06T09:01', 结束时间: '2026-12-06 09:20', 转速: ' 1200 ', 物料水分: '8.5%' },
+  })
+  assert.deepEqual(body, {
+    工单号: 'GD-2026-12-0001',
+    工单行号: 2,
+    开始时间: '2026-12-06 09:01',
+    结束时间: '2026-12-06 09:20',
+    转速: '1200',
+    物料水分: '8.5%',
+  })
+  // 确认人由服务端按提交账号自动写(图1「扫码后根据账户自动填」)⇒ 前端不传
+  assert.ok(!('确认人' in body))
+})
+
+test('buildMixSlipPayload:序号按服务端给的「当天第几张」印,缺省才是 1', () => {
+  const p1 = buildMixSlipPayload({ docNo: 'PL1', data: { 序号: 3 } })
+  assert.equal(p1.纸面.序号, 3)
+  const p2 = buildMixSlipPayload({ docNo: 'PL1', data: {} })
+  assert.equal(p2.纸面.序号, 1)
 })
 
 test('扫码混料两个页面(列表 + 明细):每个 tt() 文案都有英文译名', () => {
