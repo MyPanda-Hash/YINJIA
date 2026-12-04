@@ -975,6 +975,11 @@ public class PushGenerateHandler implements PanelActionHandler {
             if (reuseNo != null) {
                 buttonService.releaseLinksInto(targetPanel, reuseNo);
                 targetHead.put("编号", reuseNo);
+            } else if (buttonService.hasAuditedDownstream(sourcePanel, sourceNo, targetPanel)) {
+                // 2026-12-04:弃审时把草稿留下了(链路已释放),若现场直接把那张草稿审掉,
+                // 再点生单就会新建出**同一来源的第二张** ⇒ 这里直接拦下并说清怎么改。
+                throw new IllegalStateException("本单已有一张**已审核**的下游单据,不能重复生单:"
+                        + "请先弃审那张单据(或直接改它),再回来重新生单");
             }
         }
         Map<String, Object> formData = new LinkedHashMap<>(targetHead);

@@ -2116,6 +2116,40 @@ public class ButtonService {
                 targetPanel, targetNo);
     }
 
+    /**
+     * 同一来源单 → 同一目标面板,是不是已经有一张**已审核/已归档**的下游单(2026-12-04)。
+     *
+     * <p>为什么要单独查一遍:弃审时我们把下游草稿**留着待覆盖**,链路是 RELEASED 的 ——
+     * 这时如果现场直接把那张旧草稿**审核**掉,再回来重新审核上游,
+     * {@link #reusableDraftNo} 就找不到"草稿"可覆盖,一路新建 ⇒ **同一个来源出两张下游单**
+     * (库存/金蝶都重复)。所以生成前必须拦:已有已审核的下游,先弃审它,或直接改它。
+     *
+     * <p>只用于"覆盖草稿"生效的那几条链路(采购入库 / 来料检验);采购订单→暂收这类
+     * "分批送料可以多次出单"的链路**不能**用这条判据,否则第二批就生不出来了。
+     */
+    public boolean hasAuditedDownstream(String sourcePanel, String sourceNo, String targetPanel) {
+        List<String> nos;
+        try {
+            nos = jdbc.queryForList(
+                    "SELECT DISTINCT target_form_no FROM form_flow_link"
+                            + " WHERE source_panel_code = ? AND source_form_no = ? AND target_panel_code = ?",
+                    String.class, sourcePanel, sourceNo, targetPanel);
+        } catch (Exception e) {
+            log.warn("[重复生单守卫] 查下游失败 {} {} -> {} : {}", sourcePanel, sourceNo, targetPanel, e.getMessage());
+            return false;
+        }
+        for (String tn : nos) {
+            String st;
+            try {
+                st = String.valueOf(docStatusOf(targetPanel, tn).get("status"));
+            } catch (Exception e) {
+                continue;
+            }
+            if ("已审核".equals(st) || "已归档".equals(st)) return true;
+        }
+        return false;
+    }
+
     /** 弃审守卫的**转义名单**(键 = 源面板>目标面板):这些链路"下游已审核"也不挡上游弃审。 */
     private static final Set<String> DOWNSTREAM_UNAUDIT_EXEMPT = Set.of(
             // 2026-11-12 用户口径:「入库不和这个单据强关联了,把之前的实现安全去除掉」
@@ -6947,6 +6981,12 @@ public class ButtonService {
         //   配套:检验单弃审时对草稿入库单只**释放链路**、不作废(见 inspUnauditCascade),
         //   这样"弃审-改数-再审核"走完,下游永远是同一张单号、数据是最新的。
         String reusePiNo = reusableDraftNo("QC_INSP", no, "PURCHASE_IN");
+        // 2026-12-04:弃审后若现场把那张留下的旧草稿**审核**掉了,这里再生成就是同一来源第二张
+        // (库存/金蝶重复)⇒ 直接拒绝并说清怎么办。判据只看"有没有已审核的下游入库单"。
+        if (reusePiNo == null && hasAuditedDownstream("QC_INSP", no, "PURCHASE_IN")) {
+            throw new IllegalStateException("本检验单已有一张**已审核**的采购入库单,不能再重复生成。"
+                    + "请先弃审那张入库单(或直接改它),再回来审核检验单");
+        }
         List<Map<String, Object>> rows = jdbc.queryForList(
                 // 2026-10-15:原先 SELECT 里没有「单位」,而下面 line.put("单位", ...) 恒拿 NULL 被守卫挡掉
                 //   (注释写着"退回行另有单位列,原先只写计量单位 → 单位全空"却没把列取回来)⇒ 补进 SELECT。
