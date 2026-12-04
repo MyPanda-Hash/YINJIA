@@ -615,6 +615,18 @@ public class KingdeePushService {
                 // 生产领料单(生产领料单)无税金族:金蝶 inv_pick 头/行**没有** cess/tax_price/tax_amount/
                 // amount/all_amount 键(真实账套实测),MES 行表也没有 税率% 列 —— 不推税金(2026-09-28 用户口径)。
                 if (!isMatOut) { double cess = num(line, "税率%"); if (cess != 0) e.put("cess", cess); }
+                // ★ 赠品行必须显式带 is_free(2026-12-04 用户口径「测试沙箱来测试」,已实推取证):
+                //   金蝶对**0 价行**一律告警「第N行商品[xx]单价为0」并整单拒绝,不管它是不是赠品 ——
+                //   只有带上 is_free 才认。沙箱三次实推(tools/archive/_gift-price-erp-20261204/
+                //   sandbox-probe.mjs):
+                //     V1 正常行 + 0 价行(不带 is_free) → 被拒「第2行商品[006项目/功能炭棒滤芯]单价为0」
+                //        (与正式账套 PI-2026-12-0048 的报错原文一模一样)
+                //     V2 同上但 is_free=1            → 通过 CGRK-20261204-00052
+                //     V3 整单只有赠品行(is_free=1)   → 通过 CGRK-20261204-00053(整单 0 金额无额外限制)
+                //   ⚠ 金蝶要 **int32**(1/0):传 true/false 直接报
+                //     「proto: invalid value for int32 type: true」(同一次实测踩到,别再改回布尔)。
+                //   正式账套既有 7 行 0 价采购入库行也全是 is_free=true 且不挂源单,形态与本路径一致。
+                if (isPur && isGiftPurchaseLine(line)) e.put("is_free", 1);
             }
             // 价格族:生产领料单只有 price/cost/unit_cost 三键(无金额/含税价),成本两键有值才推
             if (isMatOut || isPickRet) {
