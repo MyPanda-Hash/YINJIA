@@ -460,8 +460,9 @@ public class ButtonService {
         // 制程检验单「检验方案」**默认值**「出货控制计划执行」(2026-11-06 用户口径「抽检方案固定写(出货控制计划执行)」;
         //   同日第二轮口径:「这个检验方案需要能够默认为这个的情况下也能进行修改」⇒ 字段**可编辑**,
         //   这里只做"空值兜底默认",**绝不覆盖用户已填/已改的值**)。
-        // 自动出单(QcInspAutoService.procInspHead)同样写这个默认值 —— 两处各一处字面量(本类不能反向引用那边),
-        // 改口径两处一起改;默认值只影响新建/空值,历史单与人工改过的值一律保留。
+        // 自动出单(QcInspAutoService.procInspHeadForRow,建工单即出)同样写这个默认值 ——
+        //   两处各一处字面量(本类不能反向引用那边),改口径两处一起改;默认值只影响新建/空值,
+        //   历史单与人工改过的值一律保留。
         if ("QC_PROC_INSP".equals(def.code())) {
             Object plan = body.get("检验方案");
             if (plan == null || String.valueOf(plan).isBlank()) body.put("检验方案", "出货控制计划执行");
@@ -3938,9 +3939,9 @@ public class ButtonService {
             }
         }
         // 工序检验单(判定统一在 QcInspAutoService,手机端吸收走同一份):
-        //   🔴 2026-12-03 起:首件 QC_FIRST_INSP + 出货检验(功能)QC_PROC_INSP **建工单时就已预建草稿**
-        //     (WorkOrderInspDraftService),这里只作存量兜底 —— 已有存活单则幂等跳过,不再按天追加;
-        //   表观 QC_ASM_INSP = 进入组装/装箱环节即出(判据 AsmInspEntry,未变)。
+        //   🔴 2026-12-04 起报工**只产表观** QC_ASM_INSP(进入组装/装箱环节即出,判据 AsmInspEntry);
+        //   首件 QC_FIRST_INSP + 出货检验(功能)QC_PROC_INSP 已改为**建工单时出草稿**
+        //   (WorkOrderInspDraftService),报工不再补单。
         woInspGenerate(def.code(), no, user);
         // 最后一道工序报工审核 → 按日期批次自动生成产成品入库单草稿(2026-11-12 phase2b)
         finishInDraftFromReport(def.code(), no, user);
@@ -6406,15 +6407,11 @@ public class ButtonService {
      * ⇒ 手机端/外部直写走 {@link ExternalReportAbsorbService} 调
      * {@link #generateInspFromReportRow(long, String)},与报工审核共用同一份判定。</p>
      *
-     * <p>🔴 2026-12-03 口径(建工单即出单之后):首件 {@code QC_FIRST_INSP} 与出货检验(功能)
-     * {@code QC_PROC_INSP} 已在**生产工单创建时**预建草稿(见 {@code WorkOrderInspDraftService}),
-     * 本方法只剩**存量兜底**(改造前建的工单 / 预建失败):
-     * <ul>
-     *   <li>**首件** {@code QC_FIRST_INSP}:成型报工发现本工单行还没有存活单才补一张
-     *       —— 幂等键 = 工单号+工单行号,**不再按天追加**(后续要更多由品质手动新增);</li>
-     *   <li>**制程/功能** {@code QC_PROC_INSP}:仍按「成型累计已报工 ≥ 该道计划量」,但这张单通常建单时已有;</li>
-     *   <li>**出货检验表观** {@code QC_ASM_INSP}:仍由「进入组装/装箱环节即出单」(判据 {@code AsmInspEntry})。</li>
-     * </ul>
+     * <p>🔴 2026-12-04 口径:首件 {@code QC_FIRST_INSP} 与出货检验(功能){@code QC_PROC_INSP}
+     * **报工触发已下线**(用户口径「检验实际上是在这个生产之前的」)—— 这两张单在建生产工单时
+     * 就出草稿(见 {@code WorkOrderInspDraftService}),报工既不补单也不再造;
+     * 本方法现在**只产出「出货检验表观」**{@code QC_ASM_INSP}(仍由「进入组装/装箱环节即出单」,
+     * 判据 {@code AsmInspEntry})。</p>
      */
     private void woInspGenerate(String panelCode, String repNo, String user) {
         if (!"WO_REPORT".equals(panelCode)) return;
@@ -6480,12 +6477,12 @@ public class ButtonService {
         return nos;
     }
 
-    /** 自动出单日志里的「触发口径」一句话(三张单时机不同:首件按天 / 制程达标 / 表观进入组装,2026-11-12) */
+    /** 自动出单日志里的「触发口径」一句话(2026-12-04 起报工只剩表观:进入组装/装箱) */
     private static String triggerOf(QcInspAutoService.Result r, QcInspAutoService.Draft d,
                                     boolean entry, String srcNo) {
         if (entry) return "进入组装/装箱 " + srcNo;
-        if (QcInspAutoService.FIRST_PANEL.equals(d.panelCode())) return "成型当天首笔报工";
-        return "达计划量(累计报工 " + r.done() + ")";
+        if (QcInspAutoService.FIRST_PANEL.equals(d.panelCode())) return "建工单即出(首件)";
+        return "建工单即出(功能)";
     }
 
     // 【已迁移】firstInspGenerate(报工审核 → 首件检验单草稿)——

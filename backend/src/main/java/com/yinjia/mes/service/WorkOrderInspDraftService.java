@@ -27,7 +27,7 @@ import java.util.Map;
  * <ul>
  *   <li><b>判定 / 单头组装</b> 不在这里 —— 全在 {@link QcInspAutoService#buildForWorkOrder(long)}
  *       (判据 {@link ProcessInspPlanGate}:烧结工艺清单 / 出货检验计划 1PCS);</li>
- *   <li>本类只做**保存草稿**(复用 {@code ButtonService.save},与报工出单同一条落库路径,
+ *   <li>本类只做**保存草稿**(复用 {@code ButtonService.save},与手工/自动出单同一条落库路径,
  *       单号/明细/状态口径完全一致)和**工单删除时的清理**;</li>
  *   <li>不写 {@code form_flow_link}:这两张单挂在**工单行**(工单号 + 工单行号)上,
  *       不是报工占用链 ⇒ 弃审报工不会级联作废它们(它们本来就不属于某一条报工)。</li>
@@ -38,6 +38,7 @@ import java.util.Map;
  *   <li>{@link WorkOrderCreateService#create}(新增生产工单 / 草稿提交);</li>
  *   <li>{@link QuickScheduleService#createFromOrderLine}(订单结转转工单);</li>
  *   <li>{@link WorkOrderSplitService#split}(切单子工单);</li>
+ *   <li>{@link WorkOrderSplitService#splitRemainderForSchedule}(排产剩余自动切出的子工单,2026-12-04 补上);</li>
  *   <li>{@link WorkOrderDeleteService#delete} / {@link WorkOrderSplitService#unsplit}
  *       —— 删/撤回未投产工单时把这两张**草稿**一并软删(已审核/审批中的拒绝删除,防止孤儿已审单)。</li>
  * </ul>

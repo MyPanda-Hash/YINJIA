@@ -2,10 +2,6 @@ package com.yinjia.mes.service;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-
 /**
  * 首件检验单(QC_FIRST_INSP)的**完工回填** —— 用户口径(2026-10-16 第二轮):
  *
@@ -15,8 +11,8 @@ import java.util.Map;
  *
  * <p><b>链路</b>(与用户口径一字不差地照做):
  * <ol>
- *   <li>首件检验单**绑工单号**(+工单行号)——出单时照抄报工单,见
- *       {@code QcInspAutoService}(成型达计划量自动出单,报工审核与手机端吸收共用);</li>
+ *   <li>首件检验单**绑工单号**(+工单行号)——建生产工单时按工单行出草稿,见
+ *       {@code QcInspAutoService#buildForWorkOrder}(2026-12-04 起报工触发已下线);</li>
  *   <li>生产批号是**完工那一刻**定下来的 —— 见 {@link ProcessTaskService} 的
  *       {@code assignProductionBatch}(工单行首次进入 {@code 完工状态='生产完工'} 时
  *       写 {@code plang.批次号}(空则取当天 yyyyMMdd),并同步到排产行/工序任务/报工行);</li>
@@ -47,27 +43,6 @@ public final class FirstInspBackfill {
      * 现按现役面板 QC_FIRST_INSP 恢复。列存在性仍动态判断(见下),换表/缺列都不会炸。
      */
     private static final String HEAD = "dbo.qc_first_insp_head";
-
-    /**
-     * 工单行的**完工批次**:已完工即返回 {@code {批次号, 生产日期}}(生产日期 = 完工当日
-     * {@code yyyy-MM-dd});未完工 / 行不存在 ⇒ 返回 {@code null}(调用方据此判断"这一格现在填不填")。
-     *
-     * <p>判据取 {@code 完工时间非空} —— {@link ProcessTaskService} 只在 {@code 生产完工} 时写它,
-     * 退回在制时又会清掉,所以"有完工时间"就是"这一行完工了"。批次号可能为空(历史行/尚未取号),
-     * 此时只回生产日期,不硬造批号。
-     */
-    public static Map<String, String> completedBatch(JdbcTemplate jdbc, long plangRowId) {
-        if (plangRowId <= 0) return null;
-        List<Map<String, Object>> rs = jdbc.queryForList(
-                "SELECT ISNULL([批次号],N'') AS 批次号, CONVERT(varchar(10), 完工时间, 120) AS 生产日期"
-                        + " FROM dbo.plang WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y' AND 完工时间 IS NOT NULL",
-                plangRowId);
-        if (rs.isEmpty()) return null;
-        Map<String, String> out = new LinkedHashMap<>();
-        out.put("批次号", String.valueOf(rs.get(0).get("批次号")));
-        out.put("生产日期", String.valueOf(rs.get(0).get("生产日期")));
-        return out;
-    }
 
     /**
      * 工单行**第一批完工**时,把批号与生产日期回填到该工单(该行)的首件检验单上。

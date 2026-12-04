@@ -151,7 +151,8 @@ public class ScheduleBoardService {
     /**
      * 工序检验单:面板 → 头表 + 明细的不合格列 + 追溯里显示的类别。
      * 表**同构**(头/行结构一致,建表见 {@code tools/migrate-qc-process-insp.sql}),
-     * 故同一段 SQL 换表名即可全查;出单口径见 {@code QcInspAutoService.OP_PANELS}:
+     * 故同一段 SQL 换表名即可全查;出单口径:首件/功能 = 建工单即出
+     * ({@code QcInspAutoService.buildForWorkOrder}),表观 = 进入组装/装箱即出({@code AsmInspEntry}):
      * 成型 ⇒ 首件 {@code QC_FIRST_INSP} + 制程 {@code QC_PROC_INSP};组装 ⇒ 组装成品 {@code QC_ASM_INSP}。
      * <p>2026-10-18(用户口径「追溯内没有首件检验单之类的数据」):此前只登记组装成品,
      * 首件/制程两张单在追溯里根本查不到 ⇒ 三张全部登记,按 {@code 工单行号} 逐行收敛。
@@ -182,7 +183,7 @@ public class ScheduleBoardService {
             //   面板代号 QC_ASM_INSP / 表名 qc_asm_insp_* / 单号前缀 ZJ / 历史数据一律不动。
             "QC_ASM_INSP", new InspSpec("qc_asm_insp_head", "不合格数量", "出货检验表观"));
 
-    /** 应检工序:成型、组装 —— 与 {@code QcInspAutoService.OP_PANELS} 同源 */
+    /** 应检工序:成型、组装 —— 与 {@code WorkOrderInspectionService.OP_TYPES} 同源 */
     private static final List<String> INSP_OPS = List.of("成型", "组装");
 
     public ScheduleBoardService(JdbcTemplate jdbc) {
@@ -1820,7 +1821,7 @@ public class ScheduleBoardService {
             if (ia != ib) return Integer.compare(ia < 0 ? 99 : ia, ib < 0 ? 99 : ib);
             return String.valueOf(a.get("检验单号")).compareTo(String.valueOf(b.get("检验单号")));
         });
-        // 汇总(「对上」用):应检 = 成型(首件+制程)/组装(组装成品),与 QcInspAutoService.OP_PANELS 同源;
+        // 汇总(「对上」用):应检 = 成型(首件+制程)/组装(组装成品),与 WorkOrderInspectionService.OP_TYPES 同源;
         // 已检 = 存活检验单上出现的工序;缺检 = 应检 − 已检。
         // 合格/不合格取各单派生值求和(未检验的合格数为 NULL，Num.of 按 0 计)。
         LinkedHashSet<String> doneOps = new LinkedHashSet<>();

@@ -39,7 +39,10 @@ test('① 客户名称:出货检验(功能/表观)表头带客户名称 → 处�
   assert.match(AUTO, /LEFT JOIN dbo\.dm_kh dk ON dk\.dm = p\.khdm/, 'PLANG_COLS 必须按 khdm 关联客户档案')
   assert.match(AUTO, /ISNULL\(dk\.mc,N''\) AS 客户名称/, 'PLANG_COLS 必须带回客户名称')
   // 两个 head 组装方法都要写 客户名称(否则新建的出货检验表头是空的)
-  for (const fn of ['procInspHead', 'asmInspHead']) {
+  // 2026-12-04:功能的报工触发单头 procInspHead 已随报工出单路径删除,现役的是
+  //   「建工单即出」的 procInspHeadForRow(表观仍是 asmInspHead);断言改指向现役方法,
+  //   钉子本身(客户名称必须落到表头)不变。
+  for (const fn of ['procInspHeadForRow', 'asmInspHead']) {
     const re = new RegExp(`private Map<String, Object> ${fn}\\([\\s\\S]*?head\\.put\\("客户名称", custName\\)`)
     assert.match(AUTO, re, `${fn} 必须把工单行客户名称写进表头(需求①的根因)`)
     assert.match(AUTO, new RegExp(`${fn}\\([\\s\\S]*?String custName = str\\(p\\.get\\("客户名称"\\)\\)`),

@@ -13,22 +13,20 @@ import java.util.Map;
  * 工序检验单的**数据驱动出单**深模块(2026-10-18)。
  *
  * <h3>为什么要它</h3>
- * 手机端(PDA/小程序/参考库)报工是**直连数据库写 {@code scjl}** 的,不生成 MES 的报工单、更不会走审核。
- * 原来的检验单只挂在 {@code ButtonService.runWoAuditHooks}(报工单审核)上 ⇒ 手机端报工**永远不会出检验单**
- * (实测 2026-10-18 备份库:GD-2026-10-0011 成型/切炭/组装各 270 件全部直写完工,首件/制程/组装三张单一张都没有)。
- *
- * <p>用户口径(2026-10-18):
- * 「手机端报工是直接写入当前数据库表……检验单生成的形式修改为当前**排产转产线**相同的形式实现,
- * 只要当前报工数量达到当前要求就可以进入到下一步。」
- * ⇒ 判据从「有没有报工单审核」改成「**该工序累计已报工量是否达到该道计划量**」,
- * 与 {@code ProcessTaskService.applyNextProcess}(转序)同一个达标口径:
- * 数据一满足就出单,不需要任何单据动作。</p>
+ * 三张工序检验单(首件/出货检验(功能)/出货检验(表观))的**判据、单头组装、幂等**此前散在多个调用点,
+ * 手机端报工又是直连数据库写 {@code scjl}(不经报工单审核)⇒ 收成一个深模块,自动出单/手工入口共用同一份,
+ * 避免「出不出单」各写一套。2026-12-04 起首件/功能改为**建工单即出**({@link #buildForWorkOrder}),
+ * 本类的报工入口({@link #build})只剩出货检验(表观)。</p>
  *
  * <h3>触发面(两处共用,禁止各写一份)</h3>
  * <ol>
  *   <li>手机端报工吸收 {@link ExternalReportAbsorbService} —— 每吸收一行成功后调用;</li>
  *   <li>MES 报工单审核 {@code ButtonService.woInspGenerate} —— 审核后按同一判据出单。</li>
  * </ol>
+ *
+ * <p>🔴 2026-12-04 起这两处**只再产出「出货检验(表观)」**:首件检验单与出货检验(功能)的报工触发路径
+ * 已下线 —— 它们检验的是**生产之前**的产出(建工单时就要有单),出单时机统一在
+ * {@link #buildForWorkOrder},见 {@link #build} 的说明。</p>
  *
  * <h3>出单判据(2026-11-24,取代 2026-11-14 的商品档案开关)</h3>
  * <p>判据**全部按产品编码**、收在 {@link ProcessInspPlanGate} 一处(三张单 + 产成品入库门禁共用):
@@ -54,29 +52,25 @@ import java.util.Map;
  *
  * <h3>工序 → 检验单</h3>
  * <ul>
- *   <li>{@code 成型}(= 烧结工艺清单对应的检验工序)**当天首次报工** ⇒ 首件检验单 {@code QC_FIRST_INSP}
- *       —— 2026-11-12 曾按「每天一生产批次、一天一张」;🔴 2026-12-03 起**建工单时已预建一张**,
- *       报工路径按「工单号+工单行号」幂等跳过,不再按天追加(后续要更多就由品质手动新增);</li>
- *   <li>{@code 成型} 累计达计划量 ⇒ 制程检验单 {@code QC_PROC_INSP}(2026-10-18 口径;
- *       **2026-11-12 明确「制程的先不处理」**;🔴 2026-12-03 起建工单时已预建,**本路径只作存量兜底**);</li>
+ *   <li>{@code 成型}(= 烧结工艺清单对应的检验工序)—— 首件检验单 {@code QC_FIRST_INSP} 与
+ *       出货检验(功能){@code QC_PROC_INSP} 都在**生产工单创建时**出草稿
+ *       ({@link #buildForWorkOrder});🔴 2026-12-04 起**报工触发已下线**(用户口径:
+ *       「检验实际上是在这个生产之前的」)—— 成型报工只保留「看板提示可以来检」的语义
+ *       (见 {@code WorkOrderInspectionService.attach}),不再补单;</li>
  *   <li>{@code 组装/装箱} ⇒ 出货检验表观 {@code QC_ASM_INSP} —— 🔴 2026-11-12 口径变更:不再等
  *       「组装累计达计划量」,改成**进入组装/装箱环节就出单**(判据见 {@link AsmInspEntry})。
  *       用户原话:「出货表观在组装/装箱环节就要进行检验……在进入到组装/装箱这个工序或者产线的时候就
- *       生成这个出货表观的表单」;</li>
+ *       生成这个出货表观的表单」;它检验的是**组装产出**,仍是生产之后才出,故保留报工触发;</li>
  *   <li>切炭/混料 不出单(2026-10-16 成型/切炭两张工序检验单已下架;混料无载体)。</li>
  * </ul>
  *
- * <h3>计划量取数(逐级兜底,取不到不瞎猜)</h3>
- * ① 预排台账 {@code wo_process_line.计划数量}(该工单行该工序);
- * ② 工单行 {@code plang.pl_sl} × 工艺路线 {@code bs_route.换算率};
- * ③ 都为 0 ⇒ 不做数量门禁(有已报工就出单),与旧行为一致 —— 老工单没有台账时不会永远出不了单。
- *
  * <h3>幂等</h3>
  * <ul>
- *   <li>首件检验单 / 制程检验单(功能)/ 出货检验表观:唯一键 = {@code (工单号, 工单行号)};
+ *   <li>首件检验单 / 出货检验(功能)/ 出货检验表观:唯一键 = {@code (工单号, 工单行号)};
  *       已有存活单则跳过(作废后可再次生成)。🔴 2026-12-03 起首件**不再按天** ——
- *       建工单时那份就是本工单行唯一的一张,报工不再按天追加(后续要更多由品质手动新增);</li>
- *   <li>预建单与报工出单共用这一个键:预建成功后再报工不会重复出单。</li>
+ *       建工单时那份就是本工单行唯一的一张(后续要更多由品质手动新增);</li>
+ *   <li>🔴 2026-12-04 起首件/功能的**报工触发已下线** —— 唯一键只在「建工单 / 手工入口」上校验,
+ *       报工不再补单(存量缺单由品质手工「选生产工单」建)。</li>
  * </ul>
  */
 @Service
@@ -114,31 +108,11 @@ public class QcInspAutoService {
      */
     private static final String FIRST_OP = "成型";
 
-    /** 首件检验单(🔴 2026-12-03 起:建工单时预建一张,报工不再按天追加,见 {@link #buildForWorkOrder}) */
+    /** 首件检验单(建工单时预建一张,见 {@link #buildForWorkOrder};报工不再补单) */
     public static final String FIRST_PANEL = "QC_FIRST_INSP";
 
-    /** 制程检验单(成型累计达计划量,2026-10-18 口径不变) */
+    /** 制程检验单/出货检验(功能)(建工单时预建一张,见 {@link #buildForWorkOrder};报工不再补单) */
     public static final String PROC_PANEL = "QC_PROC_INSP";
-
-    /**
-     * 工序 → 检验单面板(顺序即出单顺序;改口径只改这一处)。
-     *
-     * <p>🔴 2026-11-12 口径变更:这张表**只剩制程** ——
-     * ①「组装」不再走这里:出货检验表观改成「进入组装/装箱环节」触发(判据 {@link AsmInspEntry}),
-     *    与报工工序不再绑定;②「首件」不再走这里:改成「成型当天首笔报工即出、一天一张」,
-     *    由 {@link #build} 的 ① 分支单独判定(它不再要求达计划量)。</p>
-     *
-     * <p>🔴 2026-10-29 修正(实测,必须记下来):2026-10-21 曾把成型改成只出 {@code QC_MOLD_INSP}
-     * (前提是「首件/制程两张单及其表已下架」)——**该前提到 2026-10-29 已不成立**:
-     * 现库 yj_panel + sys.tables 双证 {@code QC_FIRST_INSP}(qc_first_insp_head 425 行)、
-     * {@code QC_PROC_INSP}(qc_proc_insp_head 434 行)、{@code QC_ASM_INSP}(435 行)三张单都在用,
-     * 而 {@code qc_mold_insp_head}/{@code qc_cut_insp_head} 不存在(2026-10-16 已下架)。
-     * ⇒ 继续出 QC_MOLD_INSP 会让**任何一次成型报工审核直接回滚**(INSERT 报「对象名无效」),
-     * 现场表现为「报工提交不了」;2026-10-29 已由本修正恢复成首件 + 制程两张单。
-     * 与 {@link ScheduleBoardService} 的追溯检验段、{@link ButtonService} 的弃审级联同一口径。
-     */
-    private static final Map<String, List<String>> OP_PANELS = Map.of(
-            FIRST_OP, List.of(PROC_PANEL));
 
     /** 出货检验表观(2026-11-11 起由「组装成品检验单」改显示名;代号/表/单号前缀不动) */
     public static final String ASM_PANEL = "QC_ASM_INSP";
@@ -164,7 +138,7 @@ public class QcInspAutoService {
      * 研发模块的关联单据才会带出,首件是根据烧结,而出货检验(功能)是根据出货检验是否存在对应的
      * 检验项目,是按照出货频率的 1PCS 执行……没用就不需要进行这个功能检验。」</p>
      *
-     * <p>判据与报工路径**完全同一份**({@link ProcessInspPlanGate},禁止各写一套 SQL):
+     * <p>判据与产成品入库门禁**完全同一份**({@link ProcessInspPlanGate},禁止各写一套 SQL):
      * <ul>
      *   <li>首件 {@code QC_FIRST_INSP} ← 《烧结工艺清单》{@code rd_mold_proc_head} 有该产品;</li>
      *   <li>功能 {@code QC_PROC_INSP} ← 《出货检验计划》最新版明细有 {@code 1PCS} 行;</li>
@@ -243,6 +217,11 @@ public class QcInspAutoService {
     /**
      * 按一条报工行判定并组装检验单草稿。
      *
+     * <p>🔴 2026-12-04:**只再产出「出货检验(表观)」**。首件检验单 / 出货检验(功能)的报工触发路径
+     * 已下线 —— 它们检验的是**生产之前的产出**,出单时机统一在 {@link #buildForWorkOrder}
+     * (用户口径:「检验实际上是在这个生产之前的」)。存量工单缺单时由品质手工「选生产工单 / 新增」补,
+     * 不再由报工补单。</p>
+     *
      * @param scjlId 报工行 id({@code scjl.id});调用方已确认该行未作废
      * @param repNo  报工单号(手机端直写时为空串;仅用于表头留痕)
      *
@@ -294,52 +273,10 @@ public class QcInspAutoService {
         List<Draft> drafts = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         List<String> reasons = new ArrayList<>();
-        double opDone = 0;
-        double opPlan = 0;
 
-        // ── ① 首件检验单(成型=烧结):🔴 2026-12-03 起**建工单时已预建一张**(buildForWorkOrder),
-        //    这里只作**兜底**:存量工单(改造前建的)或预建失败时,成型报工才发现没有单 ⇒ 补一张。
-        //    幂等键 = (工单号, 工单行号) —— 不再按天:预建那张就是本工单行唯一的一张,
-        //    后续要更多由品质手动「选生产工单 / 新增」(2026-12-03 用户口径「之后要创建自己手动新增吧」)。
-        //    日期仍取**报工日期**(sc_date → wgsj → asp_time1),补出来的单跟着业务日期走。
-        if (FIRST_OP.equals(op) && !needs.first()) {
-            reasons.add("出货检验计划/烧结工艺清单:该产品没有《烧结工艺清单》,不出首件检验单");
-        } else if (FIRST_OP.equals(op)) {
-            String day = str(r.get("报工日期"));
-            if (day.isBlank()) day = LocalDate.now().toString();
-            if (existsLive(FIRST_PANEL, wo, xc)) {
-                skipped.add(FIRST_PANEL);
-            } else {
-                drafts.add(new Draft(FIRST_PANEL,
-                        firstInspHead(r, p, op, xc, num(r.get("数量")), repNo, day)));
-            }
-        }
-
-        // ── ② 制程检验单(成型):累计已审报工 ≥ 该道计划量(2026-10-18 口径;2026-11-12「制程先不处理」)──
-        List<String> panels = OP_PANELS.get(op);
-        if (panels != null && !panels.isEmpty() && !needs.func()) {
-            reasons.add("出货检验计划最新版明细里没有「1PCS」行,不出出货检验(功能)单");
-        } else if (panels != null && !panels.isEmpty()) {
-            opPlan = planQty(wo, rowId, op, p);
-            opDone = WoInspGate.reportedQty(jdbc, wo, rowId, op);
-            boolean reached = opPlan <= 0 ? opDone > 0 : opDone + 0.0001 >= opPlan;
-            if (!reached) {
-                reasons.add("该工序累计已报工 " + trim(opDone) + " < 计划 " + trim(opPlan) + ",未达标暂不出单");
-            } else {
-                for (String panel : panels) {
-                    if (existsLive(panel, wo, xc)) {
-                        skipped.add(panel);
-                        continue;
-                    }
-                    drafts.add(new Draft(panel, head(panel, r, p, op, xc, opDone, repNo)));
-                }
-            }
-        } else if (!FIRST_OP.equals(op) && !AsmInspEntry.isAsmOp(op)) {
-            reasons.add("工序「" + op + "」不出检验单");
-        }
-
-        // ── ③ 出货检验表观:进入**末道工序**即出(2026-11-18 口径;判据在 AsmInspEntry)──
-        //    与①②互不绑定:切炭报工把量流进组装/组装装箱时会出;末道自己报工也会出(此时①②本来就没有这张单)。
+        // ── 出货检验表观:进入**末道工序**即出(2026-11-18 口径;判据在 AsmInspEntry)──
+        //    🔴 2026-12-04:首件 / 出货检验(功能)的报工触发已下线(见方法注释),这里只剩表观一张;
+        //    表观检验的是**组装/装箱产出**,本来就是生产之后才出,故仍由「进入末道工序」触发。
         AsmInspEntry.Status asm = AsmInspEntry.of(jdbc, rowId);
         if (asm.entered() && !needs.look()) {
             reasons.add("出货检验计划最新版明细里没有「1%」行,不出出货检验(表观)单");
@@ -361,127 +298,19 @@ public class QcInspAutoService {
         } else {
             reason = String.join("；", reasons);
         }
-        return new Result(drafts, reason, op, opDone, opPlan);
+        return new Result(drafts, reason, op, 0, 0);
     }
 
     // ────────────────────────────── 单头组装 ──────────────────────────────
 
-    private Map<String, Object> head(String panel, Map<String, Object> r, Map<String, Object> p,
-                                     String op, int xc, double done, String repNo) {
-        // ⚠ 各单的「检验员」**都不在这里写**(2026-10-21):后台定时吸收没有登录人,
-        //   写 system 占位没有意义;真值 = 保存时在电脑前操作的那个人,见
-        //   ButtonService.defaultQcInspector(保存兜底)+ core/qc/qcInspector.js(打开即带出)。
-        // 2026-11-12:首件改按天出(build ① 直接调 firstInspHead)、出货检验表观按「进入组装/装箱」出
-        //   (见 asmInspHead / AsmInspEntry),本方法只剩制程走这里。
-        // 2026-12-03:首件/功能另有「建工单即出」的组装(firstInspHeadForRow / procInspHeadForRow),
-        //   单头来源不同但字段口径一致;本方法仍是报工触发路径(存量兜底)。
-        return switch (panel) {
-            case "QC_PROC_INSP" -> procInspHead(p, xc, done, op, repNo);
-            default -> Map.of();
-        };
-    }
-
-    /**
-     * 首件检验单(报工触发路径;🔴 2026-12-03 起仅作**存量兜底**,建工单时的那份见
-     * {@link #firstInspHeadForRow}):头照抄报工行 + 工单行。
-     * <ul>
-     *   <li>「单据日期 / 检验日期」= 该报工的**报工日期**({@code yyyy-MM-dd});</li>
-     *   <li>「报工数量」= 触发本次出单的那笔报工数量;</li>
-     *   <li>明细按《烧结工艺清单》RD_MOLD_PROC 预铺;</li>
-     *   <li>生产日期/批号由工单行**首批完工**时回填(见 {@link FirstInspBackfill})——出单时先留空。</li>
-     * </ul>
-     */
-    private Map<String, Object> firstInspHead(Map<String, Object> r, Map<String, Object> p, String op,
-                                              int xc, double qty, String repNo, String day) {
-        String wo = str(r.get("工单号"));
-        String productCode = firstNonBlank(str(r.get("产品编码")), str(p.get("dm")));
-        String batch = str(r.get("批次号"));
-
-        Map<String, Object> head = new LinkedHashMap<>();
-        head.put("单据日期", day);
-        head.put("检验日期", day);
-        head.put("工单号", wo);
-        if (xc != 0) head.put("工单行号", xc);
-        if (!repNo.isBlank()) head.put("报工单号", repNo);
-        head.put("工序", op);
-        head.put("批次号", batch);
-        long rowId = (long) num(p.get("id"));
-        Map<String, String> completed = FirstInspBackfill.completedBatch(jdbc, rowId);
-        if (completed != null) {
-            if (!completed.get("批次号").isBlank()) head.put("批次号", completed.get("批次号"));
-            head.put("生产日期", completed.get("生产日期"));
-        }
-        head.put("产品编码", productCode);
-        head.put("产品名称", firstNonBlank(str(r.get("产品名称")), str(p.get("mc"))));
-        String spec = firstNonBlank(str(r.get("规格型号")), str(p.get("gg")));
-        if (!spec.isEmpty()) head.put("规格型号", spec);
-        String custCode = str(p.get("客户代码"));
-        if (!custCode.isEmpty()) head.put("客户代码", custCode);
-        String custName = str(p.get("客户名称"));
-        if (!custName.isEmpty()) head.put("客户名称", custName);
-        String line = firstNonBlank(str(r.get("生产线")), str(p.get("scx")));
-        if (!line.isEmpty()) {
-            head.put("生产线", line);
-            String shop = lineShop(line);
-            if (shop != null) head.put("生产车间", shop);
-        }
-        head.put("报工数量", round(qty));
-        FirstInspItems.Result items = FirstInspItems.load(jdbc, productCode);
-        if (items.docNo() != null) head.put("工艺清单单号", items.docNo());
-        head.put("detail", Map.of("items", items.rows()));
-        return head;
-    }
-
-    /** 制程检验单(与 {@code QcProcInspController.fromWoLine} 同一套字段;明细留空由品质带入) */
-    private Map<String, Object> procInspHead(Map<String, Object> p, int xc, double done, String op,
-                                             String repNo) {
-        String today = LocalDate.now().toString();
-        Map<String, Object> head = new LinkedHashMap<>();
-        head.put("单据日期", today);
-        head.put("检验日期", today);
-        head.put("工单号", str(p.get("pl_no")));
-        if (xc != 0) head.put("工单行号", xc);
-        head.put("工序", op);
-        if (!repNo.isBlank()) head.put("报工单号", repNo);
-        head.put("报工数量", round(done));
-        head.put("产品编码", str(p.get("dm")));
-        head.put("产品名称", str(p.get("mc")));
-        String spec = str(p.get("gg"));
-        if (!spec.isEmpty()) head.put("规格型号", spec);
-        // 客户名称(2026-12-02 用户口径「新建的出货检验单表头要有客户名称」):
-        //   工单行取数(PLANG_COLS)已 LEFT JOIN dm_kh 带回客户名 ⇒ 出货检验(功能)表头写入。
-        //   下游「总结论=不合格」自动生成的不合格品处理单靠 ButtonService.shipInspNgGenerate
-        //   的**同名字段复制**拿客户名称;上游空 ⇒ 处理单也空(这就是之前处理单客户名称空着的根因)。
-        //   历史出货检验单不回溯(用户口径),只保证新建的有值。
-        String custName = str(p.get("客户名称"));
-        if (!custName.isEmpty()) head.put("客户名称", custName);
-        String batch = str(p.get("批次号"));
-        if (!batch.isEmpty()) head.put("批次号", batch);
-        String line = str(p.get("scx"));
-        if (!line.isEmpty()) {
-            head.put("生产线", line);
-            String shop = lineShop(line);
-            if (shop != null) head.put("生产车间", shop);
-        }
-        head.put("检验类别", "制程检验");
-        // 「检验方案」**默认值**(2026-11-06 用户口径「抽检方案固定写(出货控制计划执行)」;
-        //   同日第二轮「默认为这个的情况下也能进行修改」⇒ 字段可编辑,这里只是自动出单的初值)：
-        // 自动出单在这里写默认值;人工建单/保存走 ButtonService.save() 的"空值兜底默认"(不覆盖用户改过的值)。
-        // 两处各一处字面量(本类被 ButtonService 依赖、不能反向引用那边),改口径两处一起改。
-        head.put("检验方案", "出货控制计划执行");
-        // 2026-11-24 用户口径「自动生成单据后需要能将对应的检验项目也自动带入了」:
-        //   功能单按《出货检验计划》里**含 1PCS** 的项预铺明细(表观单早已按 1% 预铺,同一份规则取互补两半)。
-        AsmInspItems.Result procItems = AsmInspItems.load(jdbc, str(p.get("dm")), "1PCS");
-        head.put("detail", Map.of("items", procItems.rows()));
-        return head;
-    }
-
     /**
      * **建工单即出单**用的首件检验单单头(2026-12-03):只从工单行取数。
      *
-     * <p>与 {@link #firstInspHead} 的差别:「报工单号 / 报工数量 / 生产日期」全部留空 ——
-     * 建单时还没生产(生产日期/批号仍由工单行**首批完工**时回填,见 {@link FirstInspBackfill});
-     * 单据日期/检验日期取**工单日期**(工单列表显示的那一天),不是服务器当天。</p>
+     * <p>「报工单号 / 报工数量 / 生产日期」全部留空 —— 建单时还没生产(生产日期/批号仍由工单行
+     * **首批完工**时回填,见 {@link FirstInspBackfill});单据日期/检验日期取**工单日期**
+     * (工单列表显示的那一天),不是服务器当天。报工触发的旧组装(带报工单号/报工数量)已随
+     * 2026-12-04 的路径下线一并删除,手工「选生产工单」走
+     * {@code QcFirstInspController.fromWoLine},与这里字段同口径。</p>
      */
     private Map<String, Object> firstInspHeadForRow(Map<String, Object> p, int xc, String day) {
         String productCode = str(p.get("dm"));
@@ -515,8 +344,8 @@ public class QcInspAutoService {
 
     /**
      * **建工单即出单**用的出货检验(功能)单头(2026-12-03):只从工单行取数,
-     * 字段口径与 {@link #procInspHead} 一致(检验类别/检验方案/客户名称/1PCS 明细预铺),
-     * 只有「报工单号 / 报工数量」留空(建单时还没生产)。日期取**工单日期**。
+     * 口径 = 检验类别/检验方案/客户名称/1PCS 明细预铺;「报工单号 / 报工数量」留空(建单时还没生产)。
+     * 日期取**工单日期**。手工「选生产工单」走 {@code QcProcInspController.fromWoLine}(明细留空)。
      */
     private Map<String, Object> procInspHeadForRow(Map<String, Object> p, int xc, String day) {
         Map<String, Object> head = new LinkedHashMap<>();
@@ -529,7 +358,7 @@ public class QcInspAutoService {
         head.put("产品名称", str(p.get("mc")));
         String spec = str(p.get("gg"));
         if (!spec.isEmpty()) head.put("规格型号", spec);
-        // 客户名称:与 procInspHead 同口径(下游不合格品处理单靠同名字段复制取值)
+        // 客户名称:下游不合格品处理单靠同名字段复制取值,这里必须带出来
         String custName = str(p.get("客户名称"));
         if (!custName.isEmpty()) head.put("客户名称", custName);
         String batch = str(p.get("批次号"));
@@ -541,7 +370,7 @@ public class QcInspAutoService {
             if (shop != null) head.put("生产车间", shop);
         }
         head.put("检验类别", "制程检验");
-        // 「检验方案」默认值与 procInspHead 同一份(改口径两处一起改)
+        // 「检验方案」默认值与 ButtonService.save() 的"空值兜底默认"同一份(改口径两处一起改)
         head.put("检验方案", "出货控制计划执行");
         AsmInspItems.Result procItems = AsmInspItems.load(jdbc, str(p.get("dm")), "1PCS");
         head.put("detail", Map.of("items", procItems.rows()));
@@ -578,7 +407,7 @@ public class QcInspAutoService {
         head.put("产品名称", firstNonBlank(str(r.get("产品名称")), str(p.get("mc"))));
         String spec = firstNonBlank(str(r.get("规格型号")), str(p.get("gg")));
         if (!spec.isEmpty()) head.put("规格型号", spec);
-        // 客户名称(2026-12-02):与功能单(procInspHead)同口径 —— 表观单判不合格会生成
+        // 客户名称(2026-12-02):与功能单(建工单即出的 procInspHeadForRow)同口径 —— 表观单判不合格会生成
         //   不合格品处理单(成品),那张单的客户名称同样由 shipInspNgGenerate 同名复制得来。
         String custName = str(p.get("客户名称"));
         if (!custName.isEmpty()) head.put("客户名称", custName);
@@ -688,43 +517,10 @@ public class QcInspAutoService {
             + " FROM dbo.plang p LEFT JOIN dbo.dm_kh dk ON dk.dm = p.khdm";
 
     /**
-     * 该工单行该道工序的**计划量**:①预排台账 → ②排产数量×路线换算率 → ③0(不做数量门禁)。
-     */
-    private double planQty(String wo, long rowId, String op, Map<String, Object> p) {
-        try {
-            List<Double> ledger = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(计划数量,0) FROM dbo.wo_process_line"
-                            + " WHERE 工单号=? AND 工单行id=? AND 工序=? AND ISNULL(asp_cancel,'N')<>'Y'",
-                    Double.class, wo, rowId, op);
-            if (!ledger.isEmpty() && ledger.get(0) != null && ledger.get(0) > 0) {
-                return round(ledger.get(0));
-            }
-        } catch (Exception e) {
-            // 台账缺列/缺表不阻断出单,退到路线换算率
-        }
-        double plSl = num(p.get("pl_sl"));
-        if (plSl <= 0) return 0;
-        double rate = 1;
-        String route = str(p.get("工艺路线"));
-        if (!route.isBlank()) {
-            try {
-                List<Double> rs = jdbc.queryForList(
-                        "SELECT TOP 1 ISNULL(换算率,1) FROM dbo.bs_route"
-                                + " WHERE 工艺路线编码=? AND 工序名称=? AND ISNULL(asp_cancel,'N')<>'Y'",
-                        Double.class, route, op);
-                if (!rs.isEmpty() && rs.get(0) != null && rs.get(0) > 0) rate = rs.get(0);
-            } catch (Exception e) {
-                rate = 1;
-            }
-        }
-        return round(plSl * rate);
-    }
-
-    /**
      * 该面板在该工单行上是否已有存活单(幂等键 = 工单号 + 工单行号)。
      *
-     * <p>🔴 2026-12-03 起首件检验单也用它(**不再按天**):建工单时那份就是本行唯一的一张,
-     * 报工路径只作存量兜底;后续要更多由品质手动「选生产工单 / 新增」。</p>
+     * <p>🔴 2026-12-03 起首件检验单也用它(**不再按天**):建工单时那份就是本行唯一的一张;
+     * 2026-12-04 起报工触发下线,后续要更多由品质手动「选生产工单 / 新增」。</p>
      */
     private boolean existsLive(String panel, String wo, int xc) {
         String table = HEAD_TABLE.get(panel);
@@ -761,10 +557,6 @@ public class QcInspAutoService {
         } catch (NumberFormatException e) {
             return 0;
         }
-    }
-
-    private static String trim(double v) {
-        return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
     }
 
     private static double round(double v) {

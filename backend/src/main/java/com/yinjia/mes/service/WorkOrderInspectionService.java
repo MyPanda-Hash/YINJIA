@@ -29,7 +29,8 @@ import java.util.Set;
  * <p><b>数据源与口径</b>(与「工单详情·追溯」的质检段同源,不另立一套):
  * <ul>
  *   <li>三张工序检验单:首件 {@code QC_FIRST_INSP}(成型)、制程 {@code QC_PROC_INSP}(成型)、
- *       组装成品 {@code QC_ASM_INSP}(组装)—— 出单口径见 {@link QcInspAutoService} 的 OP_PANELS;</li>
+ *       组装成品 {@code QC_ASM_INSP}(组装)—— 出单口径:首件/功能 = 建工单即出
+ *       ({@link QcInspAutoService#buildForWorkOrder}),表观 = 进入组装/装箱即出({@link AsmInspEntry});</li>
  *   <li>单据状态必须走 {@code yj_doc_status} 推导(三张头表的物理「单据状态」列实测全为 NULL,
  *       口径与面板列表一致:canceled→已作废 / stopped→已中止 / pending→审批中 / shr→已审核 / 否则草稿);</li>
  *   <li>不合格数量取明细汇总(首件/组装成品列名=「不合格数量」、制程=「不良数量」,逐表登记不得写死);
@@ -83,7 +84,7 @@ public class WorkOrderInspectionService {
             new InspPanel("QC_PROC_INSP", "制程检验", "制程检验", "qc_proc_insp_head", "qc_proc_insp_detail", "不良数量"),
             new InspPanel("QC_ASM_INSP", "组装成品检验", "出货检验表观", "qc_asm_insp_head", "qc_asm_insp_detail", "不合格数量"));
 
-    /** 应检工序 → 该工序的检验类型(与 {@link QcInspAutoService} 的 OP_PANELS 同源;改口径只改这里) */
+    /** 应检工序 → 该工序的检验类型(成型:首件/制程;组装:组装成品;改口径只改这里) */
     private static final Map<String, List<String>> OP_TYPES = new LinkedHashMap<>();
 
     static {

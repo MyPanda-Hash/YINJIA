@@ -328,6 +328,11 @@ public class WorkOrderSplitService {
                 "SELECT TOP 1 id FROM dbo.plang WHERE pl_no=? AND [源工单行id]=? ORDER BY id DESC",
                 Long.class, childNo, parentId);
 
+        // ── 建工单即出过程检验单(2026-12-04):排产剩余自动切出的子单**也是新工单**,
+        //   同样要出「首件 + 出货检验(功能)」草稿 —— 与手动切单 split() 同一口径。
+        //   ⚠ 2026-12-04 报工触发已下线,这里不补就会让这类子单永远没有检验单(只能手工建)。
+        if (childId != null) inspDrafts.prepare(childId);
+
         // 父行:需求核减(排产数量不动,由后续排产写入);余量按 需求−排产 重算
         jdbc.update("UPDATE dbo.plang SET xq_sl=ISNULL(xq_sl,0)-?, yl=(ISNULL(xq_sl,0)-?)-ISNULL(pl_sl,0),"
                 + " asp_user2=? WHERE id=?", rest, rest, user, parentId);
