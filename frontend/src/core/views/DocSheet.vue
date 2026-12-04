@@ -413,7 +413,6 @@
                     v-else-if="editable"
                     v-model="head[c.key]" size="small" :maxlength="c.max || 200"
                     :class="['as-cell-input', { 'q-cell-bad': !!cellMaxProblem(c) }]"
-                    :title="cellMaxProblem(c) || String(head[c.key] ?? '')"
                     @input="emit('dirty')"
                     @change="onQtyCellChange(c)"
                   />
@@ -430,7 +429,8 @@
         <div v-if="row.kind === 'pairs'" class="as-row q-pairs" :style="{ minHeight: (row.h || 40) + 'px' }">
           <div v-for="(c, ci) in row.cells" :key="(c.key || c.label) + ci" class="q-pair" :style="{ flex: c.flex || 1 }">
             <div v-if="c.label" class="q-label" :style="{ width: (c.labelW || row.labelW || config.labelW || 110) + 'px' }">{{ tt(c.label) }}</div>
-            <div class="q-value" :class="{ 'q-col': c.kind === 'textarea' }">
+            <div class="q-value" :class="{ 'q-col': c.kind === 'textarea' }"
+              :title="c.key ? (cellMaxProblem(c) || String(head[c.key] ?? '') || undefined) : undefined">
               <div v-if="c.kind === 'checks'" class="q-checks" :class="{ spread: c.spread }">
                 <span
                   v-for="o in c.options" :key="o" class="q-check" :class="{ on: head[c.key] === o }"
