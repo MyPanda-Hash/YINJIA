@@ -7212,6 +7212,8 @@ export default {
     '在左侧选一张混料单，这里就是它的《成型配料记录》纸面': 'Pick a mixing document on the left; its Mixing Record sheet shows here',
     '没有该面板的查看权限': 'No permission to view this panel',
     '可按 单据编号 / 工单号 / 产品 / 物料 搜索,或清空条件看全部': 'Search by document no. / work order / product / material, or clear the filters to see everything',
+    '这张单保存于 2026-12-06 之前:转速 / 物料水分 / 确认人': 'This document was saved before 2026-12-06: speed / material moisture / confirmed by',
+    ' 是之后才开始采集的字段,空白属于历史数据;「配方版本号」取该产品《混料物料清单》的表头版本,清单未维护时为空。新提交的单会自动带上这些值。': ' are fields that only started being captured afterwards, so blanks here are historical data; "Formula version" comes from the header of that product\'s Mixing BOM and stays blank when no BOM is maintained. Newly submitted documents carry these values automatically.',
   },
 
 }

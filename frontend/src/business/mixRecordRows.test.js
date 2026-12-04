@@ -219,6 +219,15 @@ test('页面 MixRecordList.vue 走「左侧单据选择 + 右侧 17 列纸面」
   assert.doesNotMatch(page, /span-method/, '2026-12-02 的 el-table 合并列表已按用户口径换成纸面')
 })
 
+test('页面 MixRecordList.vue:老单据要给出"为什么空"的说明', () => {
+  const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
+  // 2026-12-06 起才有 转速/物料水分/确认人/物料批次;改造前保存的单必然空 —— 不解释就像"数据丢了"
+  assert.match(page, /const legacyNote = computed/, '要有老单据判定(legacyNote)')
+  assert.match(page, /s\['确认人'\] \|\| ''\)\.trim\(\)/, '判据用「确认人」为空(新单提交即自动填,不会空)')
+  assert.match(page, /class="mr-legacy"/, '说明条要挂在纸面上方')
+  assert.match(page, /\.mr-legacy \{/, '说明条要有自己的样式(淡黄底提示,不是报错)')
+})
+
 test('页面 MixRecordList.vue:左栏不许顶出栏外 —— 日期改两个单日期框,带搜索与展开', () => {
   const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
   // 2026-12-04 现场:区间日期控件(el-date-editor--daterange)默认 350px 起步,

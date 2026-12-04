@@ -113,6 +113,10 @@
       <el-alert v-if="sheetError" class="mr-alert" type="error" :closable="false" show-icon
                 :title="`${tt('加载失败')}：${sheetError}`" />
 
+      <!-- 老单据说明:确认人/转速/物料水分/物料批次 是 2026-12-06 才开始的字段,
+           改造前保存的单这几格必然是空的 —— 不说明的话看着就像"没数据/坏了" -->
+      <div v-if="legacyNote" class="mr-legacy">{{ legacyNote }}</div>
+
       <div v-loading="sheetLoading" class="mr-paper-wrap">
         <div v-if="!sheet && !sheetLoading" class="mr-paper-empty">
           {{ tt('在左侧选一张混料单，这里就是它的《成型配料记录》纸面') }}
@@ -213,6 +217,22 @@ const canExport = computed(() => canPanelDo({ isAdmin: user.isAdmin, panelPerms:
 
 /** 纸面视图模型(表头 + 按 17 列原序排好的格子,单据级列只在第一行带 rowspan) */
 const view = computed(() => toSheetView(sheet.value, (k) => tt(k)))
+
+/**
+ * 老单据说明:`确认人` 是 2026-12-06 起「提交即自动填」的字段 —— 它为空,只可能是**改造前**保存的单。
+ * 那种单的 转速 / 物料水分 / 物料批次 / 配方版本号 也都没采到(当时还没有这些输入点/列),
+ * 不解释一句,现场看着就像"数据丢了"。
+ */
+const legacyNote = computed(() => {
+  const s = sheet.value
+  if (!s) return ''
+  if (String(s['确认人'] || '').trim()) return ''
+  const lines = Array.isArray(s['明细']) ? s['明细'] : []
+  const noBatch = lines.length > 0 && lines.every((l) => !String(l['物料批次'] || '').trim())
+  return tt('这张单保存于 2026-12-06 之前:转速 / 物料水分 / 确认人')
+    + (noBatch ? tt(' / 物料批次') : '')
+    + tt(' 是之后才开始采集的字段,空白属于历史数据;「配方版本号」取该产品《混料物料清单》的表头版本,清单未维护时为空。新提交的单会自动带上这些值。')
+})
 
 /** 一条列表项是否当前选中 */
 function isActive(d) {
@@ -412,6 +432,16 @@ onActivated(() => {
 .mr-picked b { color: #1e6fb8; }
 .mr-controls .el-button { margin-left: auto; }
 .mr-alert :deep(.el-alert__title) { font-size: 12.5px; }
+/* 老单据说明条:淡黄底,提示"这几格空是历史数据,不是坏了" */
+.mr-legacy {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #8a6d1f;
+  background: #fdf6e3;
+  border: 1px solid #f2e2b8;
+  border-radius: 6px;
+  padding: 7px 12px;
+}
 .mr-paper-wrap {
   flex: 1;
   background: #fff;
