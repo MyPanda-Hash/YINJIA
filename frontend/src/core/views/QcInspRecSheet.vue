@@ -53,8 +53,12 @@
                  用户口径「把检验要求的链接放在右边物料编码后面」;纸面打印不出现(no-print) -->
             <td
               class="qr-value"
-              :class="{ 'qr-value-code': cell.key === '物料编码', 'qr-cell-edit': editable && !cell.locked }"
-              :title="cell.locked ? lockHint(cell.key) : ''"
+              :class="{
+                'qr-value-code': cell.key === '物料编码',
+                'qr-cell-edit': editable && !cell.locked,
+                'qr-cell-error': qtyCellError(cell.key),
+              }"
+              :title="cell.locked ? lockHint(cell.key) : (qtyCellError(cell.key) ? qtyIssueText : '')"
               @click="focusHeadCell"
             >
               <!-- 商品参照(2026-10-09 用户口径:「物料名称和物料编码要关联商品,并且要两个一并填入」):
@@ -106,6 +110,14 @@
         </tr>
       </tbody>
     </table>
+
+    <!-- 三数量「强制校验」的常驻红字(2026-12-04 用户口径「这个需要强制校验而不是作为单独一个提示」):
+         原来只是每敲一个字弹一条 toast,字一消失就当没发生。现在违规时抬头下方一直挂着这行,
+         违规格同时描红(qr-cell-error)、悬停有 tooltip;保存 / 保存为草稿由 PanelxList 硬拦。
+         打印不出现(no-print):纸上不该有屏幕提示。 -->
+    <div v-if="qtyIssueText" class="qr-qty-err no-print">
+      <span class="qr-qty-err-ico">⚠</span>{{ qtyIssueText }}
+    </div>
 
     <!-- ③ 分区标题:检验结果(右侧「带入检验要求」= 按本单物料编码从品质管理 > 来料检验要求
          把「检验项(上方的列名) / 检测标准(下方该列的数据)」补进表体;只补缺失项,已填内容不动) -->
@@ -470,7 +482,7 @@ import RefPickDialog from './RefPickDialog.vue'
 import { applyRefCarry, refConfigOf } from '@core/ref/refCarry'
 import { fetchReqRows, fetchExtOverview, QC_INSP_REQ_PANEL, QC_INSP_REQ_SERIES_PANEL } from '@core/qc/qcInspReqApi'
 import { carryPlan } from '@core/qc/qcInspReqCarry'
-import { validateSelfInspQty } from '@core/qc/qcSelfInspQty'
+import { selfInspQtyIssue, selfInspQtyIssueText } from '@core/qc/qcSelfInspQty'
 import { qcInspReqTabs, tabsOfPanel } from './qcInspReqConfig'
 import {
   QC_INSP_REC_HEAD_ROWS,
@@ -1087,23 +1099,49 @@ watch(
   { immediate: true },
 )
 
-/**
- * ③ 三数量校验(SPEC §1.9 / §4.2):self 下 送检/合格/不合格 任一变化即校验。
- *   失败**只提示、不改值**(`ElMessage.warning`)—— 悄悄把用户填的数改掉,现场会以为"我填的就是存下去的";
- *   真正的闸门是服务端 ButtonService.save()(同一套规则,硬校验)。
- */
-watch(
-  () => [props.head?.['送检数量'], props.head?.['合格数量'], props.head?.['不合格数量']],
-  () => {
-    if (!isSelf.value || !props.editable) return
-    const r = validateSelfInspQty({
+/* ── 三数量「强制校验」的纸面呈现(2026-12-04;规则真源仍是 qcSelfInspQty.js)──
+   · qtyIssue       : 结构化违规(null = 合法),带 code / 涉及哪几格 / 具体数值;
+   · qtyIssueText  : 带数字的人话(抬头下方那行红字,也用于 toast 与保存拦截);
+   · qtyErrKeys    : 要描红的格(合格/不合格/送检按违规类型取子集)。
+   只在 self 变体算(来料那张纸没有这三格,算了也是 null)。 */
+const qtyIssue = computed(() => (isSelf.value
+  ? selfInspQtyIssue({
       send: props.head?.['送检数量'],
       pass: props.head?.['合格数量'],
       fail: props.head?.['不合格数量'],
     })
-    if (!r.ok && r.message) ElMessage.warning(tt(r.message))
+  : null))
+const qtyIssueText = computed(() => selfInspQtyIssueText(qtyIssue.value, tt))
+const qtyErrKeys = computed(() => new Set(qtyIssue.value?.fields || []))
+function qtyCellError(key) {
+  return qtyErrKeys.value.has(key)
+}
+/** 上一句已弹过的数量提示(同一个问题不重复刷屏) */
+let lastQtyMsg = ''
+
+/**
+ * ③ 三数量校验(SPEC §1.9 / §4.2;2026-12-04 用户口径「这个需要强制校验而不是作为单独一个提示」)。
+ *
+ * 三件事(判据都是纯函数 `qcSelfInspQty.js` 的唯一真源):
+ *   ① 纸面描红 + 常驻红字:违规的格子加 `.qr-cell-error`,抬头下方一行红字带具体数字
+ *      (`qtyIssue` / `qtyIssueText`,见模板与 computed)—— 不再只是一闪而过的 toast;
+ *   ② 保存硬拦:`PanelxList.saveInlineDraft()` 保存前调同一个函数,拦下"保存"与"保存为草稿";
+ *   ③ 这里只在**刚变成不合法**时补一声 toast(便于正在打字时察觉到),
+ *      同一句话不重复刷屏(2026-12-04 之前是每敲一个字弹一次,三格连弹三条)。
+ * 仍然**不改值** —— 由用户自己改成什么(静默改值会让现场以为"我填的就是存下去的")。
+ */
+watch(
+  () => [props.head?.['送检数量'], props.head?.['合格数量'], props.head?.['不合格数量']],
+  () => {
+    if (!qtyIssue.value) { lastQtyMsg = ''; return }
+    if (!isSelf.value || !props.editable) return
+    if (qtyIssueText.value && qtyIssueText.value !== lastQtyMsg) {
+      lastQtyMsg = qtyIssueText.value
+      ElMessage.warning(qtyIssueText.value)
+    }
   },
 )
+
 </script>
 
 <style scoped>
@@ -1289,6 +1327,37 @@ watch(
 /* 占位符(「点击填写 / 点击填写数量」)用浅灰,与真实值区分;打印时控件整块隐藏,不会上纸 */
 .qc-rec-sheet :deep(.qr-cell-edit .el-input__inner::placeholder) {
   color: #a8abb2;
+}
+/* 三数量强制校验的描红(2026-12-04):违规的格子红底 + 红内描边,常驻不闪;
+   与只读格、可填格三者一眼可分。打印不上纸(no-print 那行字已经说明原因)。 */
+.qr-value.qr-cell-error {
+  background: #fff2f0;
+  box-shadow: inset 0 0 0 1px #f0a5a0;
+}
+.qr-value.qr-cell-error:focus-within {
+  background: #ffeceb;
+  box-shadow: inset 0 0 0 1px #d9534f;
+}
+.qr-value.qr-cell-error :deep(.el-input__inner) {
+  color: #c0392b;
+  font-weight: 600;
+}
+/* 抬头下方那行红字:横贯纸面,左侧图标 + 具体数字(合格 1 + 不合格 111 > 送检 1) */
+.qr-qty-err {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-top: 1px solid #f0a5a0;
+  border-bottom: 1px solid #f0a5a0;
+  background: #fff4f3;
+  color: #c0392b;
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 3px 8px;
+}
+.qr-qty-err-ico {
+  flex: none;
+  font-size: 13px;
 }
 .qr-cell-text {
   display: inline-block;

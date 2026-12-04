@@ -18,7 +18,7 @@ import {
   QC_INSP_REC_HEAD_ROWS,
   QC_SELF_INSP_REC_HEAD_ROWS,
 } from './qcInspRecColumns.js'
-import { SELF_INSP_QTY_MSG, qtyNum, validateSelfInspQty } from './qcSelfInspQty.js'
+import { SELF_INSP_QTY_MSG, qtyNum, validateSelfInspQty, selfInspQtyIssue, selfInspQtyIssueText } from './qcSelfInspQty.js'
 import { menuTree } from '../../business/menus.js'
 import { applyDocDefaults, lockedPersonLabel } from '../panel/docDefaults.js'
 
@@ -212,13 +212,13 @@ test('QcInspRecSheet:self 专属接线(链接/联动/带入/校验),来料分支
   assert.match(SHEET, /const planByName = carryPlan\(rowsByName, nameKey, items\.value, extFields, tabs\)/,
     '名称兜底要按名称当物料编号再精确匹配一次')
 
-  // 三数量校验:失败只 warning,不改值
-  assert.match(SHEET, /import \{ validateSelfInspQty \} from '@core\/qc\/qcSelfInspQty'/,
+  // 三数量校验:唯一真源 + 只在"刚变不合法"时补一声 toast(不再每敲一个字弹一条)
+  assert.match(SHEET, /import \{ selfInspQtyIssue, selfInspQtyIssueText \} from '@core\/qc\/qcSelfInspQty'/,
     '数量校验必须用纯函数模块的唯一真源')
-  const qtyAt = SHEET.indexOf('const r = validateSelfInspQty(')
-  assert.ok(qtyAt > 0, '要 watch 三个数量并调用 validateSelfInspQty')
-  const seg = SHEET.slice(qtyAt, qtyAt + 500)
-  assert.match(seg, /ElMessage\.warning\(tt\(r\.message\)\)/, '校验失败用 ElMessage.warning 提示')
+  assert.match(SHEET, /const qtyIssue = computed\(\(\) => \(isSelf\.value/, '纸面要算结构化违规')
+  assert.match(SHEET, /ElMessage\.warning\(qtyIssueText\.value\)/, '校验失败用 ElMessage.warning 提示')
+  const qtyAt = SHEET.indexOf('ElMessage.warning(qtyIssueText.value)')
+  const seg = SHEET.slice(qtyAt, qtyAt + 200)
   assert.ok(!/props\.head\['合格数量'\]\s*=/.test(seg), '失败时**不许**静默改值')
   assert.ok(!/props\.head\['不合格数量'\]\s*=/.test(seg), '失败时**不许**静默改值')
 
@@ -304,11 +304,61 @@ test('QcInspRecSheet:抬头可编辑格有"能填"的可见提示,只读格说�
   assert.match(SHEET, /\.qr-value\.qr-cell-edit:hover \{/, '悬停样式')
   assert.match(SHEET, /\.qr-value\.qr-cell-edit:focus-within \{/, '聚焦样式')
   // 只读格(物料批次/文件编码/检验依据)悬停要解释来源,别被当成"输入框丢了"
-  assert.match(SHEET, /:title="cell\.locked \? lockHint\(cell\.key\) : ''"/, '只读格要挂来源说明')
+  assert.match(SHEET, /:title="cell\.locked \? lockHint\(cell\.key\) : \(qtyCellError\(cell\.key\) \? qtyIssueText : ''\)"/,
+    '只读格要挂来源说明(可填格挂数量违规说明)')
   assert.match(SHEET, /function lockHint\(key\)/)
   assert.match(SHEET, /跟随「主批次」自动带入/, '物料批次说明')
   assert.match(SHEET, /从「来料检验要求」带入/, '文件编码/检验依据说明')
   // 抬头必填格要有 ★(原来只有表体/表尾有)
   assert.match(SHEET, /<span v-if="isRequired\(cell\.key\)" class="qr-req"/, '抬头必填格标 ★')
+})
+
+/* ══════════════════ ⑦ 三数量强制校验(2026-12-04「要强制校验而不是单独一个提示」) ══════════════════ */
+
+test('三数量:结构化违规带 code / 描红格 / 具体数字提示', () => {
+  // 合法:不报(含空格子、空格子按 0 参与合计)
+  assert.equal(selfInspQtyIssue({ send: 100, pass: 90, fail: 10 }), null)
+  assert.equal(selfInspQtyIssue({ send: 100, pass: 100 }), null)
+  assert.equal(selfInspQtyIssue({ pass: 999, fail: 999 }), null, '送检没填 ⇒ 上界无从判断')
+
+  const pass = selfInspQtyIssue({ send: 100, pass: 101, fail: 0 })
+  assert.equal(pass.code, 'PASS_GT_SEND')
+  assert.deepEqual([...pass.fields], ['合格数量', '送检数量'], '合格>送检 描红 合格+送检')
+
+  const sum = selfInspQtyIssue({ send: 1, pass: 1, fail: 111 })
+  assert.equal(sum.code, 'SUM_GT_SEND')
+  assert.deepEqual([...sum.fields], ['合格数量', '不合格数量', '送检数量'], '合计超送检 三格都描红')
+
+  assert.equal(selfInspQtyIssue({ pass: -1 }).code, 'NEGATIVE_PASS')
+  assert.deepEqual([...selfInspQtyIssue({ fail: -0.5 }).fields], ['不合格数量'])
+
+  // 提示语必须带具体数字(用户不用自己算),与后端 ButtonService 的文案同观感
+  assert.equal(selfInspQtyIssueText(sum),
+    '合格+不合格不能大于送检数量（合格 1 + 不合格 111 > 送检 1），请核对后再保存')
+  assert.equal(selfInspQtyIssueText(pass),
+    '合格数量不能大于送检数量（合格 101 > 送检 100），请核对后再保存')
+  assert.equal(selfInspQtyIssueText(null), '')
+  // 空格子按 0 显示,不出现 "undefined"
+  assert.ok(!selfInspQtyIssueText(selfInspQtyIssue({ send: 10, fail: 11 })).includes('undefined'))
+})
+
+test('纸面 + 保存闸门都接了同一套强制校验', () => {
+  // 纸面:描红 + 常驻红字(不是只弹 toast)
+  assert.match(SHEET, /'qr-cell-error': qtyCellError\(cell\.key\)/, '违规格要描红')
+  assert.match(SHEET, /class="qr-qty-err no-print"/, '抬头下方要有常驻红字')
+  assert.match(SHEET, /function qtyCellError\(key\)/)
+  assert.match(SHEET, /\.qr-value\.qr-cell-error \{/, '描红样式要在')
+  // 保存闸门:PanelxList 在 skipValidation 之前硬拦(保存与保存为草稿都拦)
+  assert.match(LIST, /import \{ selfInspQtyIssue, selfInspQtyIssueText \} from '@core\/qc\/qcSelfInspQty'/,
+    'PanelxList 必须用同一份纯函数')
+  const gateAt = LIST.indexOf('const qtyIssue = selfInspQtyIssue({')
+  assert.ok(gateAt > 0, 'PanelxList 要有 QC_SELF_INSP_REC 的数量闸门')
+  const gate = LIST.slice(gateAt - 900, gateAt + 700)
+  assert.match(gate, /selfInspQtyIssue\(\{/, '闸门要调 selfInspQtyIssue')
+  assert.match(gate, /ElMessage\.error\(pre \+ selfInspQtyIssueText\(qtyIssue, tt\)\)/, '拦下要有可读原因')
+  assert.match(gate, /return false/, '拦下要 return false(不落库)')
+  // 必须在 skipValidation 之前 ⇒ 位置早于 validateInlineDraft
+  const skipAt = LIST.indexOf('const validation = (skipValidation || narrowDeptFill)')
+  assert.ok(gateAt < skipAt, '数量闸门必须在必填校验/草稿跳过的判断之前(草稿同样拦)')
 })
 

@@ -7092,6 +7092,11 @@ export default {
     '数量不能为负数': 'Quantity cannot be negative',
     '合格数量不能大于送检数量': 'Passed qty cannot exceed the inspected qty',
     '合格+不合格不能大于送检数量': 'Passed + rejected qty cannot exceed the inspected qty',
+    // 强制校验的带数字提示（2026-12-04：纸面红字 / 保存拦截共用一个函数 selfInspQtyIssueText）
+    '合格数量不能为负数（当前：{p}）': 'Passed qty cannot be negative (current: {p})',
+    '不合格数量不能为负数（当前：{f}）': 'Rejected qty cannot be negative (current: {f})',
+    '合格数量不能大于送检数量（合格 {p} > 送检 {s}），请核对后再保存': 'Passed qty cannot exceed the inspected qty ({p} > {s}); please correct it before saving',
+    '合格+不合格不能大于送检数量（合格 {p} + 不合格 {f} > 送检 {s}），请核对后再保存': 'Passed + rejected qty cannot exceed the inspected qty ({p} + {f} > {s}); please correct it before saving',
     // 抬头标签（自制纸面第 1 行右格，主批次/子批次口径见 SPEC §1.5）
     '主批次': 'Main batch',
     // 抬头可编辑格的空值占位（2026-12-04：空格子与只读格原来长得一样，现场看不出能填）

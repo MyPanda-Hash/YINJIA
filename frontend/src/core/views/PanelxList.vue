@@ -3046,6 +3046,9 @@ import { approvalSheetCfg, planSheetCfg, qcSheetCfgs, sampleExtSheetCfg, sampleI
 // 不合格品处理单(制程/成品)表头两格:不合格品数量 ≤ 生产量、比例自动算(2026-12-03 用户口径)。
 // 纸面显示在 DocSheet(同一份纯函数),这里是**保存闸门**;后端 ButtonService 再拦一道。
 import { ngQtyIssue, ngQtyIssueText } from './qcNgRatio.js'
+// 检验数据记录(自制)三数量:合格/不合格 ≤ 送检(2026-12-04 用户口径「这个需要强制校验而不是作为
+// 单独一个提示」)。纸面描红/红字在 QcInspRecSheet(同一份纯函数),这里是**保存闸门**;后端再拦一道。
+import { selfInspQtyIssue, selfInspQtyIssueText } from '@core/qc/qcSelfInspQty'
 import { MAX_SHEET_ZOOM, MIN_SHEET_ZOOM, ZOOM_STEP, clampZoom, clearStoredZoom, loadStoredZoom, saveStoredZoom } from './sheetZoom'
 import ImportDialog from './ImportDialog.vue'
 import BomImportDialog from './BomImportDialog.vue'
@@ -12020,6 +12023,22 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
   if (ngQtyProblem) {
     ElMessage.warning(pre + ngQtyProblem)
     return false
+  }
+  // 检验数据记录（自制）QC_SELF_INSP_REC 三数量口径(2026-12-04 用户口径:
+  //   「这个需要强制校验而不是作为单独一个提示」)——
+  //   合格/不合格/送检 相互矛盾不是"填了一半",所以**保存与保存为草稿都拦**(放在 skipValidation 之前,
+  //   与上面 QC_BHC 的不合格数量口径同款)。判据/文案与纸面描红同源(qcSelfInspQty.js),
+  //   提示带具体数字(合格 1 + 不合格 111 > 送检 1),并把焦点打到违规格上。
+  //   后端 ButtonService.ensureSelfmadeInspQtyOk 同一套规则再拦一道(接口直连也写不进)。
+  if (String(panelCode.value) === 'QC_SELF_INSP_REC') {
+    const qtyIssue = selfInspQtyIssue({
+      send: cur.value?.['送检数量'], pass: cur.value?.['合格数量'], fail: cur.value?.['不合格数量'],
+    })
+    if (qtyIssue) {
+      ElMessage.error(pre + selfInspQtyIssueText(qtyIssue, tt))
+      focusMissingField(qtyIssue.fields?.[0] || '合格数量')
+      return false
+    }
   }
   // 唯一键查重(2026-10-16):「相同编码不允许重复」是**数据正确性**规则,不是"填没填全"——
   // 所以它不受 skipValidation 影响,"保存为草稿"同样不放行(否则草稿先把重复码存进去,
