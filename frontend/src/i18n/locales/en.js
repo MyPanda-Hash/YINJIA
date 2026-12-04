@@ -661,6 +661,9 @@ export default {
     '弃审：已审核直接退回草稿；已归档需先申请修改并经审批(修改中)后才可弃审': 'Un-audit: audited docs return to draft directly; archived docs require an approved modify request (status: modifying) first',
     '确认弃审该单据？弃审后需重新审核。': 'Un-audit this document? It must be audited again afterwards.',
     '弃审确认': 'Un-audit confirmation',
+    // 弃审后下游草稿仍保留的弹窗提示(2026-12-04)
+    '下游草稿待重新生单': 'Downstream drafts need regenerating',
+    '本单生成的下游草稿单仍保留：{nos}。\n请重新生单覆盖它们（单号不变，数据会按本次修改重写）；若跳过重新生单直接审核下游，用的仍是旧数据。': 'The downstream drafts generated from this document are kept: {nos}.\nPlease regenerate them to overwrite (same document number, data rewritten from this edit); auditing them without regenerating will still use the old data.',
     '{action}确认': '{action} confirmation',
     '确认{n}': 'Confirm {n}',
     '仅草稿状态可提交审批': 'Only draft documents can be submitted for approval',
@@ -7208,6 +7211,7 @@ export default {
     '这张是还没提交的草稿（没有混料单号），提交后才能看纸面': 'This is an unsubmitted draft (no mixing document number); its sheet is available after submitting',
     '在左侧选一张混料单，这里就是它的《成型配料记录》纸面': 'Pick a mixing document on the left; its Mixing Record sheet shows here',
     '没有该面板的查看权限': 'No permission to view this panel',
+    '可按 单据编号 / 工单号 / 产品 / 物料 搜索,或清空条件看全部': 'Search by document no. / work order / product / material, or clear the filters to see everything',
   },
 
 }

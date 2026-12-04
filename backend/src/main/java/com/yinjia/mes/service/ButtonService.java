@@ -2147,8 +2147,9 @@ public class ButtonService {
      *    已审核的那张不在这里处理,由弃审入口的 assertNoAuditedDownstream 拦下并提示先弃审下游。
      * 链路口径:暂收→IJ 占用在检验单作废时才 RELEASED,审核不变更,联动弃审后链保持 ACTIVE,同步可寻址。
      */
-    private void slUnauditCascade(String panelCode, String no, String user) {
-        if (!"QC_RECV".equals(panelCode)) return;
+    private List<String> slUnauditCascade(String panelCode, String no, String user) {
+        List<String> keptDrafts = new ArrayList<>();
+        if (!"QC_RECV".equals(panelCode)) return keptDrafts;
         List<String> targets = jdbc.queryForList(
                 "SELECT DISTINCT target_form_no FROM form_flow_link"
                         + " WHERE source_panel_code = 'QC_RECV' AND source_form_no = ?"
@@ -2159,7 +2160,10 @@ public class ButtonService {
                 // 2026-12-04 追加:检验单还停在草稿/修改中时,弃审暂收单要**释放**它身上的占用
                 // (留单不作废)。否则暂收行一直算作"已送完",重新审核后再点生单只会得到
                 // 「该单据已无剩余可生单」—— 用户要的"改完再生单覆盖原草稿"根本走不到。
-                if ("草稿".equals(st) || "修改中".equals(st)) releaseLinksInto("QC_INSP", tno);
+                if ("草稿".equals(st) || "修改中".equals(st)) {
+                    releaseLinksInto("QC_INSP", tno);
+                    keptDrafts.add(tno);
+                }
                 continue;
             }
             Map<String, Object> fd = new HashMap<>();
@@ -2181,8 +2185,10 @@ public class ButtonService {
             if (!"草稿".equals(st) && !"修改中".equals(st)) continue;
             // 2026-12-04:草稿不作废,只释放占用 —— 重新生单会用这张草稿覆盖(单号不变、数据更新)
             releaseLinksInto("PURCHASE_IN", piNo);
+            keptDrafts.add(piNo);
             log.info("[暂收弃审] 释放草稿采购入库单 {} 的占用(留单待覆盖,不作废)", piNo);
         }
+        return keptDrafts;
     }
 
     /**
@@ -4018,9 +4024,11 @@ public class ButtonService {
         //   「入库不和这个单据强关联了,把之前的实现安全去除掉」)⇒ 原 asmInspUnauditCascade 已删除;
         //   存量入库单保持现状,弃审检验单不会再去作废/拦截它们。
         // 不良品处理冲回钩子同样随 QC_DISPOSAL 下架移除(见审核侧注释,2026-10-09)
+        // 弃审时会**留下来待覆盖**的草稿下游单(2026-12-04 用户口径「弃审后下游还有单据就要通知」)
+        List<String> keptDraftDownstream = new ArrayList<>();
         // 来料检验单弃审联动:自动生成的采购入库单为草稿则作废+释放占用+清入库单号回填;
         // 已审核(可能已记台账)则拒绝,提示先弃审入库单——防止"检验弃审了、库存已入账"的错位
-        inspUnauditCascade(def.code(), no, currentUserName());
+        keptDraftDownstream.addAll(inspUnauditCascade(def.code(), no, currentUserName()));
         // 暂收退料单弃审联动(2026-10-04 老链路,存量的「退料单→特采单」还认):
         // 由它点「特采」生成的特采单草稿一并作废+释放;特采单已审核则拒绝(先弃审那张入库单)
         returnUnauditCascade(def.code(), no, currentUserName());
@@ -4030,7 +4038,7 @@ public class ButtonService {
         // 送料暂收单弃审联动:由它生成且已审核的来料检验单一并弃审(递归走检验单自身联动,
         // 其下游入库/退料已审核会被拒绝并提示)——否则暂收改完保存时检验单仍"已审核"
         // 被镜像同步跳过,出现"暂收改了检验没改"的错位(2026-09-17 用户报同步失效的根因)
-        slUnauditCascade(def.code(), no, currentUserName());
+        keptDraftDownstream.addAll(slUnauditCascade(def.code(), no, currentUserName()));
         // 弃审留痕(2026-09-12 修复):文件类面板弃审回到草稿后可直接改,此前的改动不走申请修改闭环,
         // 修改记录完全丢失。弃审时先落一份快照(弃审前的数据),此后再编辑保存/审核/审批通过时
         // 由 finalizeOpenModify 收尾 diff 并盖章再归档——弃审路径与申请修改路径留痕同构。
@@ -4131,7 +4139,13 @@ public class ButtonService {
                     no).stream().findFirst().orElse(java.util.Map.of()).get("产品编号"));
             if (!prodNoOfDoc.isBlank()) markMaterialListDraft(prodNoOfDoc, currentUserName());
         }
-        return result(no, "草稿");
+        Map<String, Object> out = result(no, "草稿");
+        // 2026-12-04 用户口径「弃审后下游还有单据就要通知」:把"留单待覆盖"的草稿下游单带回去,
+        // 前端弹窗提醒现场"必须重新生单才会覆盖成新数据"(提示只走弹窗,不写单据备注)。
+        if (!keptDraftDownstream.isEmpty()) {
+            out.put("下游草稿待覆盖", new ArrayList<>(new LinkedHashSet<>(keptDraftDownstream)));
+        }
+        return out;
     }
 
     /**
@@ -7218,10 +7232,14 @@ public class ButtonService {
         notifyAutoDraft("QC_RETURN", thNo, no, user);
     }
 
-    /** 来料检验单弃审联动:自动生成的采购入库单/暂收退回单草稿 → 作废留痕+释放占用+清 入库单号 回填;
-     *  已审核则拒绝弃审(先弃审该下游单),防止库存已入账/退货已确认而检验单被弃审的错位。 */
-    private void inspUnauditCascade(String panelCode, String no, String user) {
-        if (!"QC_INSP".equals(panelCode)) return;
+    /** 来料检验单弃审联动:自动生成的采购入库单**草稿**→只释放占用(留单待覆盖,2026-12-04);
+     *  暂收退回单/特采单草稿 → 作废留痕+释放;已审核则拒绝弃审(先弃审该下游单)。
+     *
+     * @return 保留下来的草稿下游单号(前端弹窗据此提醒"要重新生单覆盖")
+     */
+    private List<String> inspUnauditCascade(String panelCode, String no, String user) {
+        List<String> keptDrafts = new ArrayList<>();
+        if (!"QC_INSP".equals(panelCode)) return keptDrafts;
         List<String> piNos = jdbc.queryForList(
                 "SELECT DISTINCT target_form_no FROM form_flow_link WHERE source_panel_code='QC_INSP' AND source_form_no=?"
                         + " AND target_panel_code='PURCHASE_IN' AND link_status='ACTIVE'", String.class, no);
@@ -7232,6 +7250,7 @@ public class ButtonService {
                 // inspAutoPurchaseIn 会**复用这张草稿**(单号不变、表头明细整体重写),
                 // 现场不再看到一堆"已作废"的下游单。
                 releaseLinksInto("PURCHASE_IN", piNo);
+                keptDrafts.add(piNo);
                 log.info("[检验弃审] 释放草稿采购入库单 {} 的占用(留单待覆盖,不作废)", piNo);
             } else {
                 throw new IllegalStateException("自动生成的采购入库单 " + piNo + " 已审核,请先弃审该入库单再弃审检验单");
@@ -7267,6 +7286,7 @@ public class ButtonService {
                 throw new IllegalStateException("不合格品处理单 " + tcNo + " 已审核(已生成采购入库单),请先弃审该入库单再弃审检验单");
             }
         }
+        return keptDrafts;
     }
 
     /**
