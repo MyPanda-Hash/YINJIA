@@ -120,6 +120,7 @@
                   size="small"
                   :class="['ic-input', 'ic-party-name']"
                   maxlength="200"
+                  :title="String(headVal(row.keys[0]) ?? '')"
                   :placeholder="tt(row.keys[0])"
                   @update:model-value="(v) => setHead(row.keys[0], v)"
                 />
@@ -131,6 +132,7 @@
                 size="small"
                 :class="['ic-input', 'ic-party-addr']"
                 maxlength="300"
+                :title="String(headVal(row.keys[1]) ?? '')"
                 :placeholder="tt(row.keys[1])"
                 @update:model-value="(v) => setHead(row.keys[1], v)"
               />
@@ -180,6 +182,7 @@
                 size="small"
                 class="ic-input"
                 :maxlength="c.key === '联系电话（手机）' ? 40 : 120"
+                :title="String(headVal(c.key) ?? '')"
                 @update:model-value="(v) => setHead(c.key, v)"
               />
               <span v-else class="ic-text">{{ headVal(c.key) }}</span>
@@ -238,6 +241,7 @@
               size="small"
               class="ic-input"
               maxlength="500"
+              :title="String(headVal('检验依据') ?? '')"
               @update:model-value="(v) => setHead('检验依据', v)"
             />
             <span v-else class="ic-text">{{ headVal('检验依据') }}</span>
@@ -339,6 +343,7 @@
                 size="small"
                 class="ic-input ic-input-inline"
                 maxlength="200"
+                :title="String(headVal('样品处理备注') ?? '')"
                 @update:model-value="(v) => setHead('样品处理备注', v)"
               />
               <span v-else class="ic-text">{{ headVal('样品处理备注') }}</span>
@@ -373,6 +378,7 @@
                 size="small"
                 class="ic-input ic-input-fill"
                 maxlength="200"
+                :title="String(headVal('其他判定规则') ?? '')"
                 @update:model-value="(v) => setHead('其他判定规则', v)"
               />
               <span v-else class="ic-fill-text">{{ headVal('其他判定规则') }}</span>

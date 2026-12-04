@@ -97,6 +97,7 @@
                 size="small"
                 class="oqc-cell"
                 maxlength="100"
+                :title="String(head[cell.key] ?? '')"
                 @input="emit('dirty')"
               />
               <span v-else class="oqc-ro">{{ head[cell.key] ?? '' }}</span>
@@ -116,6 +117,7 @@
               size="small"
               class="oqc-cell"
               maxlength="100"
+              :title="String(head['产品编码'] ?? '')"
               @input="emit('dirty')"
             />
             <span v-else class="oqc-ro">{{ head['产品编码'] || '' }}</span>
@@ -180,6 +182,7 @@
               size="small"
               class="oqc-cell"
               maxlength="200"
+              :title="String(head['检验结论'] ?? '')"
               @update:model-value="(v) => setHead('检验结论', v)"
             />
             <span v-else class="oqc-ro">{{ head['检验结论'] || '' }}</span>
@@ -235,6 +238,7 @@
                   size="small"
                   class="oqc-cell oqc-hygiene-input"
                   maxlength="50"
+                  :title="String(head[h.key] ?? '')"
                   @update:model-value="(v) => setHead(h.key, v)"
                 />
                 <span v-else class="oqc-ro">{{ head[h.key] || '' }}</span>

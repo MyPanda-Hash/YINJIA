@@ -413,7 +413,7 @@
                     v-else-if="editable"
                     v-model="head[c.key]" size="small" :maxlength="c.max || 200"
                     :class="['as-cell-input', { 'q-cell-bad': !!cellMaxProblem(c) }]"
-                    :title="cellMaxProblem(c)"
+                    :title="cellMaxProblem(c) || String(head[c.key] ?? '')"
                     @input="emit('dirty')"
                     @change="onQtyCellChange(c)"
                   />

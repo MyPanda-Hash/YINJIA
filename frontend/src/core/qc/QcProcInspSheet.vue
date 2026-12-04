@@ -63,6 +63,7 @@
                 size="small"
                 class="qr-cell-input"
                 maxlength="200"
+                :title="String(head[cell.key] ?? '')"
                 @input="emit('dirty')"
               />
               <span v-else class="qr-cell-text">{{ headText(cell.key) }}</span>
@@ -229,6 +230,7 @@
                   size="small"
                   class="qr-cell-input"
                   maxlength="20"
+                  :title="String(cellValue(g, b) ?? '')"
                   @update:model-value="(v) => setResult(g, b, v)"
                 />
                 <span v-else class="qr-cell-text">{{ cellValue(g, b) }}</span>
