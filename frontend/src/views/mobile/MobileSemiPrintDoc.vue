@@ -305,10 +305,11 @@ async function printAllPending() {
 /**
  * 打印若干件的标签:**一件一页**(semiLabel.semiLabelHtml),打完逐件累加打印次数。
  *
- * 二维码内容 = 件上已存的码(称重时服务端按`物料编码|批次号|重量`写好);
- * 老件(升级前写的两段码)没有重量 ⇒ 这里按抬头的编码/批次 + 本件重量现算一次,保证纸上码可扫。
+ * <p>🔴 2026-12-06 用户口径:「后面补打印的都是第一次生成的重量」——
+ * 标签上的**批次 / 生产日期 / 重量**全部取**这一件自己落库的值**(称重那次写进去的),
+ * 补打印只重出纸、不改任何一个数。件上没有码的老件才按抬头 + 本件重量现算。
  *
- * 打印失败不回滚业务:件已经在库里了,提示一下重打即可(与混料单打印同一条口径)。
+ * <p>打印失败不回滚业务:件已经在库里了,提示一下重打即可(与混料单打印同一条口径)。
  */
 async function printPieces(list, { silent = false } = {}) {
   const items = (Array.isArray(list) ? list : []).filter(Boolean)
@@ -316,9 +317,11 @@ async function printPieces(list, { silent = false } = {}) {
   const at = nowText()
   const labels = []
   for (const p of items) {
+    const batch = String(p.批次号 || head.value.批次号 || '').trim()
     const qrText = String(p.二维码内容 || '').trim()
-      || qrTextOf(head.value.产品编码, head.value.批次号, p.重量)
+      || qrTextOf(head.value.产品编码, batch, p.重量)
     const qrImage = await qrDataUrl(qrText)
+    // 件上的 批次号/生产日期 优先(补打印保持第一次称重那天),老件才回落到抬头/当天
     labels.push(buildLabel({ ...p, 二维码内容: qrText }, head.value, { qrImage, at }))
   }
   const html = semiLabelHtml(labels)

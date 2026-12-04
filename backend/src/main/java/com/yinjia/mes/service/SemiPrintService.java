@@ -6,6 +6,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -48,6 +49,13 @@ public class SemiPrintService {
 
     /** 混料记录里「已保存」的标记(与 {@link MixScanService} 同一口径:保存前 N / 保存后 Y) */
     private static final String MARK_SAVED = "Y";
+    /**
+     * 半成品批次号的日期格式:{@code yyyyMMdd}(与客户样张上「批次 20261202」同构)。
+     *
+     * <p>2026-12-06 用户口径:「批次号和生产日期按对半成品秤重的那天算」—— 批次按**称重当天**
+     * 生成,不再取工单批号 {@code plang.lot_no}(现场工单常常没有批号,取它会得到空值)。
+     */
+    private static final DateTimeFormatter BATCH_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final JdbcTemplate jdbc;
@@ -106,7 +114,8 @@ public class SemiPrintService {
         }
         String sql = "SELECT TOP 300 g.混料单号, g.工单号, g.工单行号, g.投料合计, g.保存时间, g.操作人,"
                 + " ISNULL(s.件数,0) AS 件数, ISNULL(s.未打印件数,0) AS 未打印件数,"
-                + " ISNULL(s.件重合计,0) AS 件重合计, ISNULL(s.已领件数,0) AS 已领件数"
+                + " ISNULL(s.件重合计,0) AS 件重合计, ISNULL(s.已领件数,0) AS 已领件数,"
+                + " ISNULL(s.批次号,N'') AS 批次号"
                 + " FROM (SELECT m.单据编号 AS 混料单号, MIN(m.工单号) AS 工单号, MIN(m.工单行号) AS 工单行号,"
                 + "         SUM(ISNULL(m.实际用量,0)) AS 投料合计,"
                 + "         CONVERT(nvarchar(16), MAX(ISNULL(m.asp_time2, m.asp_time1)), 120) AS 保存时间,"
@@ -118,7 +127,9 @@ public class SemiPrintService {
                 + " OUTER APPLY (SELECT COUNT(*) AS 件数,"
                 + "     SUM(CASE WHEN ISNULL(s2.asp_print,0) = 0 THEN 1 ELSE 0 END) AS 未打印件数,"
                 + "     SUM(ISNULL(s2.重量,0)) AS 件重合计,"
-                + "     SUM(CASE WHEN ISNULL(s2.领料单号,N'') <> N'' THEN 1 ELSE 0 END) AS 已领件数"
+                + "     SUM(CASE WHEN ISNULL(s2.领料单号,N'') <> N'' THEN 1 ELSE 0 END) AS 已领件数,"
+                // 批次号 = 称重当天生成的那个(首件的),不再取工单批号
+                + "     MAX(ISNULL(s2.批次号,N'')) AS 批次号"
                 + "   FROM dbo.wo_semi_print s2"
                 + "   WHERE s2.混料单号 = g.混料单号 AND ISNULL(s2.asp_cancel,'N') <> 'Y') s"
                 + " WHERE " + (open
@@ -142,7 +153,8 @@ public class SemiPrintService {
             v.put("产品编码", trim(wo.get("dm")));
             v.put("产品名称", trim(wo.get("mc")));
             v.put("生产线", trim(wo.get("scx")));
-            v.put("批次号", trim(wo.get("lot_no")));
+            // 批次号 = 称重当天生成的那个(还没称重时为空)
+            v.put("批次号", trim(r.get("批次号")));
             v.put("件数", pieces);
             v.put("未打印件数", pending);
             v.put("件重合计", round4(r.get("件重合计")).doubleValue());
@@ -187,7 +199,8 @@ public class SemiPrintService {
         Map<String, Object> inv = invOf(product);
 
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, 序号, 重量, ISNULL(二维码内容,N'') AS 二维码内容, ISNULL(asp_print,0) AS 打印次数,"
+                "SELECT id, 序号, 重量, ISNULL(批次号,N'') AS 批次号,"
+                        + " ISNULL(二维码内容,N'') AS 二维码内容, ISNULL(asp_print,0) AS 打印次数,"
                         + " ISNULL(领料单号,N'') AS 领料单号, ISNULL(asp_user1,N'') AS 操作人, asp_time1,"
                         + " ISNULL(asp_user2,N'') AS 打印人, asp_time2"
                         + " FROM dbo.wo_semi_print WHERE 混料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
@@ -195,15 +208,22 @@ public class SemiPrintService {
         List<Map<String, Object>> pieces = new ArrayList<>();
         double sum = 0;
         int printed = 0;
+        String batchOfDoc = "";
         for (Map<String, Object> r : rows) {
             double w = round4(r.get("重量")).doubleValue();
             sum += w;
             int times = intOf(r.get("打印次数"));
             if (times > 0) printed += 1;
+            String batch = trim(r.get("批次号"));
+            // 单据抬头显示首件的批次(= 第一次称重那天生成的批次)
+            if (batchOfDoc.isEmpty()) batchOfDoc = batch;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("行id", longOf(r.get("id")));
             v.put("序号", intOf(r.get("序号")));
             v.put("重量", w);
+            v.put("批次号", batch);
+            // 生产日期 = 这件**称重那天**(asp_time1 的日期部分);补打印读它,不读打印当天
+            v.put("生产日期", dateOf(r.get("asp_time1")));
             v.put("二维码内容", trim(r.get("二维码内容")));
             v.put("打印次数", times);
             v.put("打印时间", tsOf(r.get("asp_time2")));
@@ -224,7 +244,8 @@ public class SemiPrintService {
         out.put("规格型号", trim(inv.get("规格型号")));
         out.put("计量单位", trim(inv.get("计量单位")));
         out.put("生产线", trim(wo.get("scx")));
-        out.put("批次号", trim(wo.get("lot_no")));
+        // 批次号 = 称重当天生成的批次(还没称过任何一件时为空 —— 不冒充工单批号)
+        out.put("批次号", batchOfDoc);
         out.put("投料合计", round4(jdbc.queryForObject(
                 "SELECT ISNULL(SUM(ISNULL(实际用量,0)),0) FROM dbo.wo_mixing_list"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Double.class, no)).doubleValue());
@@ -232,9 +253,8 @@ public class SemiPrintService {
         out.put("件重合计", round4(sum).doubleValue());
         out.put("已打印件数", printed);
         out.put("明细", pieces);
-        // 前端标签要用的一段文案(批次为空时只印编码,与现役半成品条码一致)
         // 单据级只给「码前缀」(不含重量 —— 重量是逐件的,见每一件的 二维码内容)
-        out.put("二维码内容", qrTextOf(product, trim(wo.get("lot_no")), 0));
+        out.put("二维码内容", qrTextOf(product, batchOfDoc, 0));
         return out;
     }
 
@@ -261,13 +281,16 @@ public class SemiPrintService {
         int seq = 1 + nullToInt(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM dbo.wo_semi_print WHERE 混料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                 Integer.class, docNo));
-        String qr = qrTextOf(trim(doc.get("产品编码")), trim(doc.get("批次号")), weight.doubleValue());
+        // 批次号 = 称重当天(用户口径:「批次号和生产日期按对半成品秤重的那天算」);
+        // 生产日期 = 同一天(落 asp_time1,标签读它而不是读打印当天)⇒ 补打印永远是第一次那一套
+        String batch = LocalDate.now().format(BATCH_FMT);
+        String qr = qrTextOf(trim(doc.get("产品编码")), batch, weight.doubleValue());
         jdbc.update("INSERT INTO dbo.wo_semi_print (混料单号, 工单号, 工单行号, 序号, 产品编码, 产品名称,"
                         + " 规格型号, 计量单位, 批次号, 重量, 二维码内容, 来源, asp_user1, asp_time1, asp_cancel, asp_print)"
                         + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE(),'N',0)",
                 docNo, trim(doc.get("工单号")), intOf(doc.get("工单行号")), seq,
                 trim(doc.get("产品编码")), trim(doc.get("产品名称")), trim(doc.get("规格型号")),
-                trim(doc.get("计量单位")), trim(doc.get("批次号")), weight, qr,
+                trim(doc.get("计量单位")), batch, weight, qr,
                 trim(body.get("来源")).isEmpty() ? "MANUAL" : trim(body.get("来源")), user);
         Long id = jdbc.queryForObject("SELECT MAX(id) FROM dbo.wo_semi_print WHERE 混料单号 = ?"
                 + " AND 序号 = ?", Long.class, docNo, seq);
@@ -277,6 +300,8 @@ public class SemiPrintService {
         out.put("混料单号", docNo);
         out.put("序号", seq);
         out.put("重量", weight.doubleValue());
+        out.put("批次号", batch);
+        out.put("生产日期", LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE));
         out.put("二维码内容", qr);
         out.put("件数", seq);
         out.put("件重合计", round4(dbl(doc.get("件重合计")) + weight.doubleValue()).doubleValue());
@@ -369,6 +394,28 @@ public class SemiPrintService {
             out.put(trim(r.get("pl_no")) + "#" + intOf(r.get("pl_xc")), r);
         }
         return out;
+    }
+
+    /**
+     * 日期列 → {@code yyyy-MM-dd}(标签上的「生产日期」)。
+     *
+     * <p>取的是**这件称重那一刻**({@code asp_time1}),不是打印当天 —— 用户口径
+     * 「后面补打印的都是第一次生成的重量」,同理补打印也不该把生产日期改成补打那天。
+     */
+    private static String dateOf(Object o) {
+        if (o == null) return "";
+        try {
+            if (o instanceof java.sql.Timestamp ts) return ts.toLocalDateTime().toLocalDate().toString();
+            if (o instanceof java.time.LocalDate d) return d.toString();
+            if (o instanceof java.time.LocalDateTime d) return d.toLocalDate().toString();
+            if (o instanceof java.util.Date d) {
+                return new java.sql.Timestamp(d.getTime()).toLocalDateTime().toLocalDate().toString();
+            }
+        } catch (RuntimeException e) {
+            return "";
+        }
+        String s = trim(o);
+        return s.length() >= 10 ? s.substring(0, 10) : s;
     }
 
     private static String tsOf(Object o) {

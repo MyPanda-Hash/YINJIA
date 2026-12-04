@@ -85,18 +85,22 @@ function dateOnly(v) {
  * <pre>
  *   订单编号 / 物料编码 / 物料规格 / 重  量 / 批  次 / 生产日期
  * </pre>
- * 「订单编号」取**混料单号**(这批半成品的单据身份,用户口径「根据混料单据号保存」)——
- * 若要改成工单号,改 {@link buildLabel} 里这一处即可。
  *
- * @param {object} piece 件行({行id, 序号, 重量, 二维码内容})
+ * <p>🔴 2026-12-06 用户口径:「批次号和生产日期按对半成品秤重的那天算,后面补打印的都是
+ * 第一次生成的重量」。⇒ **批次 / 生产日期 / 重量一律取这一件自己的值**(件是第一次称重时落库的),
+ * 只有老件(升级前没有这两个字段)才回落到整单抬头 / 打印当天。
+ * 这样"补打印"印出来的永远是第一次称重那一套,不会因为隔几天补打就把日期改掉。
+ *
+ * @param {object} piece 件行({行id, 序号, 重量, 批次号?, 生产日期?, 二维码内容?})
  * @param {object} doc 单据抬头({混料单号, 工单号, 产品编码, 产品名称, 规格型号, 计量单位, 批次号})
- * @param {{qrImage?:string, at?:string}} [opt] qrImage = 二维码 dataURL;at = 打印时刻
+ * @param {{qrImage?:string, at?:string}} [opt] qrImage = 二维码 dataURL;at = 打印时刻(仅老件兜底用)
  */
 export function buildLabel(piece, doc, opt = {}) {
   const d = doc || {}
   const p = piece || {}
   const code = String(d.产品编码 ?? '').trim()
-  const batch = String(d.批次号 ?? '').trim()
+  // 批次:件优先(称重当天生成),老件才用抬头的
+  const batch = String(p.批次号 ?? '').trim() || String(d.批次号 ?? '').trim()
   const weight = Number(p.重量) || 0
   const at = String(opt.at ?? '').trim()
   return {
@@ -109,7 +113,8 @@ export function buildLabel(piece, doc, opt = {}) {
     重量: weight,
     计量单位: String(d.计量单位 ?? '').trim(),
     批次: batch,
-    生产日期: dateOnly(at),
+    // 生产日期 = 这件**称重那天**;老件没这个字段才退回打印当天
+    生产日期: dateOnly(p.生产日期) || dateOnly(at),
     打印时间: at,
     工单号: String(d.工单号 ?? '').trim(),
     工单行号: Number(d.工单行号) || 0,
