@@ -4418,6 +4418,47 @@ public class ButtonService {
         return doSubmitApproval(def, no, opinionOf(formData));
     }
 
+    /** 纸面上写「炭棒编号」、数据键是 产品编号 的两张工艺清单(2026-12-04) */
+    private static final Set<String> CARBON_CODE_PANELS = Set.of("RD_MOLD_PROC", "RD_X_SINTER");
+
+    /**
+     * 「炭棒编号」必须能在《产品信息表》里找到对应产品(2026-12-04 用户口径)。
+     *
+     * <p>用户原话:「给烧结工艺清单的两个单据加上可以自己写炭棒编码进行信息填写……但是在产品信息表
+     * 没有对应的炭棒编码的 bom 的时候,只能保存为草稿,不能提交审批……因为一个产品的产品编码是固定的,
+     * 产品里面也有一个固定的炭棒编码就是这个单据要填写的」。</p>
+     *
+     * <p>⇒ 纸面那一格改成可手填(refTypable),**绑定校验只放在提交审批**:产品信息表里没有该产品时,
+     * 存草稿照旧允许、提交审批被拦并给明确提示。已归档的历史单不会再走提交审批,不受影响。</p>
+     *
+     * <p>⚠ 编号比对沿用 FirstInspItems / ProcessInspPlanGate 的口径:工艺清单的产品编号带 {@code -tb}
+     * 后缀,而产品信息表存的是原始编号 ⇒ 两种形态都算命中。</p>
+     */
+    private void assertProductInfoBound(PanelRegistry.PanelDef def, String no) {
+        if (!CARBON_CODE_PANELS.contains(def.code())) return;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT TOP 1 [产品编号] AS code FROM " + def.headTable()
+                        + " WHERE " + def.groupCol() + " = ?", no);
+        String code = rows.isEmpty() ? "" : blankSafe(rows.get(0).get("code"));
+        if (code.isEmpty())
+            throw new IllegalStateException("请先填写「炭棒编号」（产品编号）后再提交审批");
+        String base = code.trim().replaceAll("(?i)-tb$", "").trim();
+        Set<String> candidates = new LinkedHashSet<>();
+        if (!base.isEmpty()) {
+            candidates.add(base);
+            candidates.add(base + "-tb");
+        }
+        candidates.add(code.trim());
+        String placeholders = String.join(",", java.util.Collections.nCopies(candidates.size(), "?"));
+        Integer hit = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM rd_prod_info_head WHERE ISNULL(asp_cancel,'N') <> 'Y'"
+                        + " AND LTRIM(RTRIM([产品编号])) IN (" + placeholders + ")",
+                Integer.class, candidates.toArray());
+        if (hit == null || hit == 0)
+            throw new IllegalStateException("产品信息表里还没有炭棒编号「" + code + "」对应的产品，本单只能保存为草稿；"
+                    + "请先在产品信息表补录该产品（含同一炭棒编码）后再提交审批");
+    }
+
     /**
      * 提交审批内核(会签全部通过后由系统自动调用,故**不校验发起人身份**:最后一位会签人不是发起人)。
      * 其余逐字同原路径:仅草稿/修改中可提交,写 pending='Y' + SUBMIT 留痕 + 通知审批人。
@@ -4431,6 +4472,9 @@ public class ButtonService {
         // 这里按**库里的单据**核表头+明细必填 —— 不点保存直接点提交审批时,载荷里只有单号,
         // 保存那两道载荷校验等于没跑(见 ensureDocRequiredFilled 方法注释)。
         ensureDocRequiredFilled(def, no, "提交审批");
+        // 烧结/X烧结工艺清单:纸面「炭棒编号」必须能在《产品信息表》里找到对应产品(2026-12-04 用户口径)。
+        // 存草稿不受限 —— 产品信息表录得慢时允许先把单填起来。
+        assertProductInfoBound(def, no);
         // 来料检验单:送检数量必须 > 0、合格数量非空、数量守恒(2026-11-17 第二轮口径
         // 「新增明细行会默认填 0,这个可能会帮助跳过检验」)。审核路径同一道闸门;
         // 提交审批这里也核一遍,别让「0 送检 / 0 合格」的单先混进审批流。

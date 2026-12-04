@@ -400,7 +400,17 @@
                 </div>
               </td>
               <td v-else class="rs-td" :class="{ 'rs-focus': isFocus(c.key) }" :colspan="c.span || 1" :rowspan="c.rowspan || 1">
-                <div v-if="editable && isRefKey(c.key)" class="rs-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
+                <!-- 可手填的参照格（2026-12-04 用户口径「给烧结工艺清单的两个单据加上可以自己写炭棒编码
+                     进行信息填写」）：产品信息表可能还没建好，故这一格允许直接键入编码，右侧放大镜仍可
+                     参照选择；「产品信息表里没有该产品就只许存草稿」的闸门在提交审批时由后端校验。 -->
+                <div v-if="editable && isRefKey(c.key) && c.refTypable" class="rs-ref-edit">
+                  <el-input v-model="head[c.key]" size="small" class="rs-t-in rs-ref-edit-in"
+                            :maxlength="c.max || 60" :placeholder="tt('可直接填写，或点右侧放大镜选择')"
+                            @input="emit('dirty')" />
+                  <span v-if="devStatus && devKey === c.key" class="rs-dev-badge" :class="devStatus === '已开发' ? 'done' : 'none'">{{ tt(devStatus) }}</span>
+                  <el-icon class="rs-ref-ico" :title="tt('点击选择')" @click.stop="openProdRef(c.key)"><Search /></el-icon>
+                </div>
+                <div v-else-if="editable && isRefKey(c.key)" class="rs-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
                   <span class="rs-ref-text">{{ head[c.key] || tt('点击选择') }}</span>
                   <span v-if="devStatus && devKey === c.key" class="rs-dev-badge" :class="devStatus === '已开发' ? 'done' : 'none'">{{ tt(devStatus) }}</span>
                   <el-icon class="rs-ref-ico"><Search /></el-icon>
@@ -1137,7 +1147,17 @@
                 </div>
               </td>
               <td v-else class="rs-td" :class="{ 'rs-focus': isFocus(c.key) }" :colspan="c.span || 1" :rowspan="c.rowspan || 1">
-                <div v-if="editable && isRefKey(c.key)" class="rs-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
+                <!-- 可手填的参照格（2026-12-04 用户口径「给烧结工艺清单的两个单据加上可以自己写炭棒编码
+                     进行信息填写」）：产品信息表可能还没建好，故这一格允许直接键入编码，右侧放大镜仍可
+                     参照选择；「产品信息表里没有该产品就只许存草稿」的闸门在提交审批时由后端校验。 -->
+                <div v-if="editable && isRefKey(c.key) && c.refTypable" class="rs-ref-edit">
+                  <el-input v-model="head[c.key]" size="small" class="rs-t-in rs-ref-edit-in"
+                            :maxlength="c.max || 60" :placeholder="tt('可直接填写，或点右侧放大镜选择')"
+                            @input="emit('dirty')" />
+                  <span v-if="devStatus && devKey === c.key" class="rs-dev-badge" :class="devStatus === '已开发' ? 'done' : 'none'">{{ tt(devStatus) }}</span>
+                  <el-icon class="rs-ref-ico" :title="tt('点击选择')" @click.stop="openProdRef(c.key)"><Search /></el-icon>
+                </div>
+                <div v-else-if="editable && isRefKey(c.key)" class="rs-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
                   <span class="rs-ref-text">{{ head[c.key] || tt('点击选择') }}</span>
                   <span v-if="devStatus && devKey === c.key" class="rs-dev-badge" :class="devStatus === '已开发' ? 'done' : 'none'">{{ tt(devStatus) }}</span>
                   <el-icon class="rs-ref-ico"><Search /></el-icon>
@@ -5975,6 +5995,21 @@ body.approval-printing .rs-mold-pick { display: none !important; }
 .rs-ref-ctl:hover {
   border-color: var(--el-color-primary, #409eff);
   background: #f0f6ff;
+}
+/* 可手填的参照格：左边是真输入框(能直接敲编码)，右边放大镜开参照弹窗、
+   角标仍标 已开发/未开发。与 .rs-ref-ctl 的差异只在「值区是输入框而不是只读文本」。 */
+.rs-ref-edit {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+.rs-ref-edit-in {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.rs-ref-edit .rs-ref-ico {
+  cursor: pointer;
 }
 .rs-ref-text {
   flex: 1;
