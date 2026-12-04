@@ -69,12 +69,25 @@ test('工单码:空串 → empty', () => {
   assert.equal(parseWorkOrderCode('').reason, 'empty')
 })
 
+// 2026-12-05:`parseMaterialCode` 自 2026-12-02 起**恒定**返回 boxQty(没有就是 0),
+// 这两条老断言还是"没有 boxQty 键"的旧口径 ⇒ 期望补上 0(实现没变,是期望过期了)。
 test('物料码:商品码不带批次', () => {
-  assert.deepEqual(parseMaterialCode('0@YJ-ZZ-001'), { ok: true, code: 'YJ-ZZ-001', batch: '' })
+  assert.deepEqual(parseMaterialCode('0@YJ-ZZ-001'), { ok: true, code: 'YJ-ZZ-001', batch: '', boxQty: 0 })
 })
 
 test('物料码:采购标识码带批次', () => {
-  assert.deepEqual(parseMaterialCode('0@YJ-ZZ-001@20261021'), { ok: true, code: 'YJ-ZZ-001', batch: '20261021' })
+  assert.deepEqual(parseMaterialCode('0@YJ-ZZ-001@20261021'),
+    { ok: true, code: 'YJ-ZZ-001', batch: '20261021', boxQty: 0 })
+})
+
+// 🔴 2026-12-05 用户口径(三种标签码都要能扫):`|` 形式第 3 段(数量或重量)也要能读出来。
+test('物料码:三种现场标签码(编码 / 编码|批次|数量 / 编码|批次|重量)', () => {
+  assert.deepEqual(parseMaterialCode('YJ-ZZ-001'),
+    { ok: true, code: 'YJ-ZZ-001', batch: '', boxQty: 0 })
+  assert.deepEqual(parseMaterialCode('YJ-ZZ-001|20261202|3000'),
+    { ok: true, code: 'YJ-ZZ-001', batch: '20261202', boxQty: 3000 })
+  assert.deepEqual(parseMaterialCode('S031-1|SX-20261205|1.5'),
+    { ok: true, code: 'S031-1', batch: 'SX-20261205', boxQty: 1.5 })
 })
 
 test('物料码:空串 → empty', () => {

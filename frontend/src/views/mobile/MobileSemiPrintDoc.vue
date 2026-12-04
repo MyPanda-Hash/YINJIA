@@ -154,7 +154,7 @@ import request from '@core/request'
 import { tt } from '@/i18n'
 import { errMsg } from '@/business/engine'
 import { printInPage } from '@core/panel/printChannel'
-import { buildLabel, semiLabelHtml, pieceSummary, LABEL_TITLE } from '@/business/semiLabel'
+import { buildLabel, semiLabelHtml, pieceSummary, qrTextOf, LABEL_TITLE } from '@/business/semiLabel'
 import { scaleReadingOf, checkScaleReading, scaleDeviceIdOf } from '@/business/mixScan'
 
 const route = useRoute()
@@ -305,6 +305,9 @@ async function printAllPending() {
 /**
  * 打印若干件的标签:**一件一页**(semiLabel.semiLabelHtml),打完逐件累加打印次数。
  *
+ * 二维码内容 = 件上已存的码(称重时服务端按`物料编码|批次号|重量`写好);
+ * 老件(升级前写的两段码)没有重量 ⇒ 这里按抬头的编码/批次 + 本件重量现算一次,保证纸上码可扫。
+ *
  * 打印失败不回滚业务:件已经在库里了,提示一下重打即可(与混料单打印同一条口径)。
  */
 async function printPieces(list, { silent = false } = {}) {
@@ -313,8 +316,10 @@ async function printPieces(list, { silent = false } = {}) {
   const at = nowText()
   const labels = []
   for (const p of items) {
-    const qrImage = await qrDataUrl(p.二维码内容 || '')
-    labels.push(buildLabel(p, head.value, { qrImage, at }))
+    const qrText = String(p.二维码内容 || '').trim()
+      || qrTextOf(head.value.产品编码, head.value.批次号, p.重量)
+    const qrImage = await qrDataUrl(qrText)
+    labels.push(buildLabel({ ...p, 二维码内容: qrText }, head.value, { qrImage, at }))
   }
   const html = semiLabelHtml(labels)
   const ok = printInPage(`${LABEL_TITLE} ${docNo.value}`, html)

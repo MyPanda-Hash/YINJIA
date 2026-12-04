@@ -64,58 +64,110 @@ public class SemiPickService {
     /**
      * 扫一个半成品标签 → 这一件的身份(能不能领、重多少、哪一锅混出来的)。
      *
-     * @param code  存货编码(物料码 {@code 存货编码|批号} 的前半段)
-     * @param batch 批次号(可为空:{@code 存货编码|批号} 只有一段时码里没有批号)
-     * @param raw   扫到的原始码(原样留痕到记录里,便于事后对账)
-     * @return {匹配, 打印记录id, 半成品编码, 半成品名称, 规格型号, 计量单位, 批次号, 重量,
-     *          混料单号, 工单号, 工单行号, 二维码内容, 提示}
+     * <h3>匹配顺序(2026-12-05 第二轮:标签码带上了重量)</h3>
+     * <ol>
+     *   <li>码里带**重量**(第 3 段)⇒ 先按「产品编码 + 批次号(码里没批号就不限) + 重量」精确找那一件:
+     *       同一批次打了 N 件、每件重量不同时,扫哪张标签就领哪一件,不会"扫谁都领最早那件";</li>
+     *   <li>没带重量 / 重量对不上(手工改过秤值等)⇒ 退回「编码 + 批次」里**最早一件未领**;</li>
+     *   <li>还找不到 ⇒ `匹配:false`,仍允许提交(用户口径"扫码就能提交领走"),重量用码里的值。</li>
+     * </ol>
+     *
+     * <p>码里没批号(第 1 种形态,只有物料编码)时**不按批次过滤** —— 只带编码的标签本来就不区分批次。
+     *
+     * @param code   存货编码({@code 存货编码|批次号|重量} 的第 1 段)
+     * @param batch  批次号(可空)
+     * @param weight 码里带的数值(第 3 段:数量或重量;≤0 视为没带)
+     * @param raw    扫到的原始码(原样留痕到记录里,便于事后对账)
+     * @return {匹配, 按重量匹配, 打印记录id, 半成品编码, 半成品名称, 规格型号, 计量单位, 批次号,
+     *          重量, 混料单号, 工单号, 工单行号, 二维码内容, 码内数值, 提示}
      */
-    public Map<String, Object> scan(String code, String batch, String raw) {
+    public Map<String, Object> scan(String code, String batch, double weight, String raw) {
         String c = trim(code);
         String b = trim(batch);
+        double asked = round4(weight).doubleValue();
         if (c.isEmpty()) throw new IllegalArgumentException("这个码里没有存货编码:请扫半成品的标签二维码");
         Map<String, Object> inv = invOf(c);
 
-        List<Map<String, Object>> hits = jdbc.queryForList(
-                "SELECT TOP 1 id, 混料单号, 工单号, 工单行号, ISNULL(产品编码,N'') AS 产品编码,"
-                        + " ISNULL(产品名称,N'') AS 产品名称, ISNULL(规格型号,N'') AS 规格型号,"
-                        + " ISNULL(计量单位,N'') AS 计量单位, ISNULL(批次号,N'') AS 批次号,"
-                        + " ISNULL(重量,0) AS 重量, ISNULL(二维码内容,N'') AS 二维码内容"
-                        + " FROM dbo.wo_semi_print"
-                        + " WHERE 产品编码 = ? AND ISNULL(批次号,N'') = ?"
-                        + "   AND ISNULL(领料单号,N'') = N'' AND ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " ORDER BY id", c, b);
+        // ① 码里带重量:先精确对上那一件
+        List<Map<String, Object>> hits = asked > 0 ? findPiece(c, b, asked) : List.of();
+        // ② 退一步:同编码(+批次)里最早一件未领
+        if (hits.isEmpty()) hits = findPiece(c, b, -1d);
+        // ③ 再退一步:码上的批次与件上的批次对不上(件上批次为空 / 老数据批次不一致)时,
+        //    只按编码(带重量优先)再找一遍 —— 否则站在现场就是"这张标签谁也扫不出来"
+        boolean batchRelaxed = false;
+        if (hits.isEmpty() && !b.isEmpty()) {
+            hits = asked > 0 ? findPiece(c, "", asked) : List.of();
+            if (hits.isEmpty()) hits = findPiece(c, "", -1d);
+            batchRelaxed = !hits.isEmpty();
+        }
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("半成品编码", c);
         out.put("批次号", b);
+        out.put("码内数值", asked);
         out.put("二维码内容", trim(raw).isEmpty() ? (b.isEmpty() ? c : c + "|" + b) : trim(raw));
         if (hits.isEmpty()) {
             // 没匹配到打印记录:仍然允许记录(用户口径只要"扫码就能提交领走"),但把话说清楚
             out.put("匹配", false);
+            out.put("按重量匹配", false);
             out.put("打印记录id", 0L);
             out.put("半成品名称", trim(inv.get("存货名称")));
             out.put("规格型号", trim(inv.get("规格型号")));
             out.put("计量单位", trim(inv.get("计量单位")));
-            out.put("重量", 0d);
+            out.put("重量", asked > 0 ? asked : 0d);
             out.put("混料单号", "");
             out.put("工单号", "");
             out.put("工单行号", 0);
-            out.put("提示", "没找到这张标签的半成品打印记录(可能还没打印,或该批次已被领完):仍可提交,重量记为 0");
+            out.put("提示", "没找到这张标签的半成品打印记录(可能还没打印,或该批次已被领完):仍可提交"
+                    + (asked > 0 ? ",重量取码里的值" : ",重量记为 0"));
             return out;
         }
         Map<String, Object> r = hits.get(0);
+        double pieceWeight = round4(r.get("重量")).doubleValue();
+        boolean byWeight = asked > 0 && Math.abs(pieceWeight - asked) < 0.00005;
         out.put("匹配", true);
+        out.put("按重量匹配", byWeight);
         out.put("打印记录id", longOf(r.get("id")));
         out.put("半成品名称", nonEmpty(trim(r.get("产品名称")), trim(inv.get("存货名称"))));
         out.put("规格型号", nonEmpty(trim(r.get("规格型号")), trim(inv.get("规格型号"))));
         out.put("计量单位", nonEmpty(trim(r.get("计量单位")), trim(inv.get("计量单位"))));
-        out.put("重量", round4(r.get("重量")).doubleValue());
+        out.put("重量", pieceWeight);
         out.put("混料单号", trim(r.get("混料单号")));
         out.put("工单号", trim(r.get("工单号")));
         out.put("工单行号", intOf(r.get("工单行号")));
-        out.put("提示", "");
+        String tip = "";
+        if (!byWeight && asked > 0) {
+            tip = "码里的重量 " + asked + " 与这件打印记录的 " + pieceWeight + " 不一致:按同批次最早未领的一件记";
+        }
+        if (batchRelaxed) {
+            tip = (tip.isEmpty() ? "" : tip + ";")
+                    + "码上的批次 " + b + " 与本件批次 " + trim(r.get("批次号")) + " 不一致:按物料编码找到的这一件";
+        }
+        out.put("提示", tip);
         return out;
+    }
+
+    /** 件行查询:weight &lt; 0 ⇒ 不加重量条件;批号为空 ⇒ 不限批次 */
+    private List<Map<String, Object>> findPiece(String code, String batch, double weight) {
+        StringBuilder sql = new StringBuilder(
+                "SELECT TOP 1 id, 混料单号, 工单号, 工单行号, ISNULL(产品编码,N'') AS 产品编码,"
+                        + " ISNULL(产品名称,N'') AS 产品名称, ISNULL(规格型号,N'') AS 规格型号,"
+                        + " ISNULL(计量单位,N'') AS 计量单位, ISNULL(批次号,N'') AS 批次号,"
+                        + " ISNULL(重量,0) AS 重量, ISNULL(二维码内容,N'') AS 二维码内容"
+                        + " FROM dbo.wo_semi_print WHERE 产品编码 = ?");
+        List<Object> args = new ArrayList<>();
+        args.add(code);
+        if (!batch.isEmpty()) {
+            sql.append(" AND ISNULL(批次号,N'') = ?");
+            args.add(batch);
+        }
+        if (weight >= 0) {
+            // 重量是 decimal(18,8):用 0.0001 容差比,避免 4 位小数落地后的尾差对不上
+            sql.append(" AND ABS(ISNULL(重量,0) - ?) < 0.0001");
+            args.add(round4(weight));
+        }
+        sql.append(" AND ISNULL(领料单号,N'') = N'' AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id");
+        return jdbc.queryForList(sql.toString(), args.toArray());
     }
 
     // ═══════════════════════ 提交:生成一张领料记录 + 回填件上的领料单号 ═══════════════════════

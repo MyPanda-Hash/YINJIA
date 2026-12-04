@@ -7180,6 +7180,12 @@ export default {
     '主批次': 'Main batch',
     '子批次': 'Sub batch',
     '自制料制程拍照': 'In-house Material Process Photos',
+
+    // ── 2026-12-05 第二轮:标签码三种形态 + 标签样张 ──
+    '三种标签码都认:物料编码 / 物料编码|批次号|数量 / 物料编码|批次号|重量(半成品打印出的就是这个);同一条码扫两次只记一件': 'All three label codes are accepted: item code / item code|batch|qty / item code|batch|weight (this is the one printed by Semi-finished Printing); scanning the same code twice records only one piece',
+    '这个码扫不出来:标签码应为「物料编码」/「物料编码|批次号|数量」/「物料编码|批次号|重量」': 'This code cannot be read: a label is "item code" / "item code|batch|qty" / "item code|batch|weight"',
+    '没找到这张标签的半成品打印记录(仍可提交,重量取码里的值)': 'No semi-finished printing record was found for this label (you can still submit; the weight comes from the code)',
+    '物　　料': 'Material',
   },
 
 }

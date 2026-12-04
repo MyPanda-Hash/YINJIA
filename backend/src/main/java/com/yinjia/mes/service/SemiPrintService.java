@@ -233,7 +233,8 @@ public class SemiPrintService {
         out.put("已打印件数", printed);
         out.put("明细", pieces);
         // 前端标签要用的一段文案(批次为空时只印编码,与现役半成品条码一致)
-        out.put("二维码内容", qrTextOf(product, trim(wo.get("lot_no"))));
+        // 单据级只给「码前缀」(不含重量 —— 重量是逐件的,见每一件的 二维码内容)
+        out.put("二维码内容", qrTextOf(product, trim(wo.get("lot_no")), 0));
         return out;
     }
 
@@ -260,7 +261,7 @@ public class SemiPrintService {
         int seq = 1 + nullToInt(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM dbo.wo_semi_print WHERE 混料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                 Integer.class, docNo));
-        String qr = qrTextOf(trim(doc.get("产品编码")), trim(doc.get("批次号")));
+        String qr = qrTextOf(trim(doc.get("产品编码")), trim(doc.get("批次号")), weight.doubleValue());
         jdbc.update("INSERT INTO dbo.wo_semi_print (混料单号, 工单号, 工单行号, 序号, 产品编码, 产品名称,"
                         + " 规格型号, 计量单位, 批次号, 重量, 二维码内容, 来源, asp_user1, asp_time1, asp_cancel, asp_print)"
                         + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE(),'N',0)",
@@ -321,16 +322,23 @@ public class SemiPrintService {
     // ═══════════════════════ 小工具 ═══════════════════════
 
     /**
-     * 标签二维码内容 = {@code 存货编码|批次号}。
+     * 标签二维码内容 = {@code 存货编码|批次号|重量}。
      *
-     * <p>⚠ 码制**必须与现役半成品条码同构**(见 {@code business/scanPick.parseBarcode} 的第 ② 种形态):
-     * 多一段就变成 {@code too-many} 被扫码端拒掉,少一段又对不上批号。批次为空时只给编码一段。
+     * <p>🔴 2026-12-05 第二轮用户口径:「打印的二维码信息是物料编码+批次号+重量」,并且现场三种码
+     * (编码 / 编码+批次+数量 / 编码+批次+重量)都要求能扫 ⇒ 必须落在扫码端
+     * {@code business/scanPick.parseBarcode} 认得的形态里(第 3 段 = 正数)。
+     * 多一段会被判 {@code too-many} 直接拒掉。
+     *
+     * <p>重量为空/非正数时退化成两段(不让一个坏数把整张码变成扫不动的码)。
      */
-    static String qrTextOf(String code, String batch) {
+    static String qrTextOf(String code, String batch, double weight) {
         String c = trim(code);
         String b = trim(batch);
         if (c.isEmpty()) return "";
-        return b.isEmpty() ? c : c + "|" + b;
+        if (!(weight > 0)) return b.isEmpty() ? c : c + "|" + b;
+        String w = java.math.BigDecimal.valueOf(weight).setScale(4, RoundingMode.HALF_UP)
+                .stripTrailingZeros().toPlainString();
+        return c + "|" + b + "|" + w;
     }
 
     /** 产品编码 → 存货档案(规格型号/计量单位);取不到就给空,不影响单据打开 */

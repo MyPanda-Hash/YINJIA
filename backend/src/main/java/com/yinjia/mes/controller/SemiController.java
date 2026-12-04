@@ -152,10 +152,12 @@ public class SemiController {
     /**
      * 扫半成品标签 → 这一件的身份(重量/混料单号从半成品打印记录里带过来)。
      *
-     * <p>匹配不到**不拦**:仍然回一份"可提交"的行,只是重量 0、{@code 匹配=false},
-     * 由页面黄条提示「没找到打印记录」。
+     * <p>码里带的第 3 段数值(数量或重量)会用于**精确挑那一件**:同一批次打了多件时,
+     * 扫哪张标签就领哪一件;第 3 段没有/对不上则退回"同批次最早未领"。
      *
-     * @param body {编码, 批次号?, 二维码内容?}
+     * <p>匹配不到**不拦**:仍然回一份"可提交"的行,只是 `匹配=false`,由页面黄条提示。
+     *
+     * @param body {编码, 批次号?, 重量?, 二维码内容?}  重量 = 码里第 3 段的数值
      */
     @PostMapping("/pick/scan")
     public ApiResult<Map<String, Object>> pickScan(@RequestBody Map<String, Object> body) {
@@ -163,7 +165,18 @@ public class SemiController {
         String code = body.get("编码") == null ? "" : String.valueOf(body.get("编码"));
         String batch = body.get("批次号") == null ? "" : String.valueOf(body.get("批次号"));
         String raw = body.get("二维码内容") == null ? "" : String.valueOf(body.get("二维码内容"));
-        return ApiResult.ok(pick.scan(code, batch, raw));
+        Object w = body.get("重量");
+        double weight = w instanceof Number n ? n.doubleValue()
+                : (w == null || String.valueOf(w).isBlank() ? 0d : parseDouble(String.valueOf(w)));
+        return ApiResult.ok(pick.scan(code, batch, weight, raw));
+    }
+
+    private static double parseDouble(String s) {
+        try {
+            return Double.parseDouble(s.replaceAll("[^\\d.\\-]", "").trim());
+        } catch (RuntimeException e) {
+            return 0d;
+        }
     }
 
     /**

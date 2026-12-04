@@ -46,7 +46,7 @@
         <el-button v-if="nativeScan" size="large" @click="scanInto">{{ tt('扫码') }}</el-button>
       </div>
       <div class="sp-hint">
-        {{ tt('码里是「存货编码|批次号」(半成品打印出来的标签);同一条码扫两次只记一件') }}
+        {{ tt('三种标签码都认:物料编码 / 物料编码|批次号|数量 / 物料编码|批次号|重量(半成品打印出的就是这个);同一条码扫两次只记一件') }}
       </div>
     </section>
 
@@ -155,7 +155,11 @@ function nextTickFocus() {
 /**
  * 扫一张标签:先本地解析(挡住乱码/不带编码的码),再问服务端"这一件是哪一件"。
  *
- * 服务端匹配不到打印记录**也不拦**(用户口径只要"扫码就能领走"),回来的是 `匹配:false` 的一行,
+ * <p>三种码都要能扫(2026-12-05 用户口径):① 只有物料编码 ② 编码+批次+数量 ③ 编码+批次+重量。
+ * 第 3 段的数值**原样带给服务端**当"码内重量"—— 同一批次打了多件时,靠它精确挑那一件;
+ * 没有第 3 段就退回"同批次最早未领一件"。
+ *
+ * <p>服务端匹配不到打印记录**也不拦**(用户口径只要"扫码就能领走"),回来的是 `匹配:false` 的一行,
  * 页面上标黄提示,提交时备注写「未匹配半成品打印记录」。
  */
 async function doScan() {
@@ -166,7 +170,7 @@ async function doScan() {
   const parsed = parseSemiCode(raw)
   if (!parsed.ok) {
     errText.value = parsed.reason === 'too-many'
-      ? tt('这个码段数太多:半成品标签应为「存货编码|批次号」')
+      ? tt('这个码扫不出来:标签码应为「物料编码」/「物料编码|批次号|数量」/「物料编码|批次号|重量」')
       : tt('这个码里没有存货编码')
     return
   }
@@ -175,6 +179,7 @@ async function doScan() {
     const res = await request.post('/px/semi/pick/scan', {
       编码: parsed.code,
       批次号: parsed.batch,
+      重量: parsed.qty || undefined,
       二维码内容: raw,
     })
     const piece = res.data?.data || res.data || {}
@@ -186,7 +191,8 @@ async function doScan() {
     } else {
       list.value = merged.list
       okText.value = `${tt('已加入')} ${piece.半成品名称 || piece.半成品编码} ${piece.重量 ? '· ' + fmtQty(piece.重量) : ''}`
-      if (piece.匹配 === false) errText.value = tt(piece.提示) || tt('没找到这张标签的半成品打印记录')
+      if (piece.匹配 === false) errText.value = tt('没找到这张标签的半成品打印记录(仍可提交,重量取码里的值)')
+      else if (piece.提示) errText.value = tt(piece.提示)
     }
     scanText.value = ''
   } catch (e) {

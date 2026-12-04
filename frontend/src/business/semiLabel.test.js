@@ -1,34 +1,43 @@
 /**
- * semiLabel.test.js — 半成品标签的口径单测(2026-12-05)
+ * semiLabel.test.js — 半成品标签的口径单测(2026-12-05;同日第二轮按用户样张重做)
  *
- * 钉住四件事(这四项错了现场就是贴错码 / 印错重量):
- *  ① 标签二维码 = `存货编码|批次号`,**与现役半成品条码同构**(多一段会被 parseBarcode 判 too-many);
+ * 钉住四件事(这四项错了现场就是贴错码 / 印错重量 / 扫不动):
+ *  ① 标签二维码 = `物料编码|批次号|重量`,且**必须能被扫码端 parseBarcode 解析回来**
+ *     (现场三种码:编码 / 编码|批次|数量 / 编码|批次|重量,三种都要能扫);
  *  ② 件汇总:件数 / 件重合计 / 未打印件数(判据只认件上的 打印次数);
- *  ③ 标签数据:重量取件、批次/工单/混料单取抬头,`单位` 缺省 kg;
- *  ④ 打印 HTML:一件一页(page-break)、二维码图有就贴、名称里的 `<`/`&` 要转义。
+ *  ③ 标签数据:六行 = 订单编号/物料编码/物料规格/重量/批次/生产日期,**没有供应商行**;
+ *  ④ 打印 HTML:一件一页、二维码右下、六行带下划线、`<`/`&` 转义。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  qrTextOf, fmtWeight, pieceSummary, buildLabel, semiLabelHtml, LABEL_TITLE,
+  qrTextOf, fmtWeight, pieceSummary, buildLabel, semiLabelHtml, LABEL_TITLE, LABEL_SIZE,
 } from './semiLabel.js'
 import { parseBarcode } from './scanPick.js'
 
-test('标签码 = 编码|批次,且能被扫码端原样解析回来', () => {
-  assert.equal(qrTextOf('CB-001', 'SX-20261205'), 'CB-001|SX-20261205')
-  // 批号为空 ⇒ 只有一段(现役半成品条码也允许只有编码)
-  assert.equal(qrTextOf('CB-001', ''), 'CB-001')
-  assert.equal(qrTextOf('', 'X'), '', '没有编码就出不了码')
+test('标签码 = 编码|批次|重量,且能被扫码端原样解析回来', () => {
+  assert.equal(qrTextOf('CB-001', 'SX-20261205', 1.5), 'CB-001|SX-20261205|1.5')
+  assert.equal(qrTextOf('CB-001', 'SX-20261205', 2.25), 'CB-001|SX-20261205|2.25')
+  // 批次为空 ⇒ 中间段留空,仍要拆得出重量
+  assert.equal(qrTextOf('CB-001', '', 3), 'CB-001||3')
+  // 没有重量(异常数据)⇒ 退化成两段,别产出一个扫不动的码
+  assert.equal(qrTextOf('CB-001', 'B1', 0), 'CB-001|B1')
+  assert.equal(qrTextOf('', 'B1', 1), '', '没有编码就出不了码')
 
-  // 🔴 最关键的一条:标签码必须能被 parseBarcode 认成两段(否则"半成品领料"扫不动)
-  const p = parseBarcode(qrTextOf('CB-001', 'SX-20261205'))
+  // 🔴 最关键:三种码都要能被 parseBarcode 认(否则"半成品领料"扫不动)
+  const p = parseBarcode(qrTextOf('CB-001', 'SX-20261205', 1.5))
   assert.equal(p.ok, true)
   assert.equal(p.code, 'CB-001')
   assert.equal(p.batch, 'SX-20261205')
-  const p2 = parseBarcode(qrTextOf('CB-001', ''))
-  assert.equal(p2.ok, true, '空批次的老式码也要认')
-  assert.equal(p2.code, 'CB-001')
+  assert.equal(p.qty, 1.5, '第 3 段 = 重量')
+  const p2 = parseBarcode(qrTextOf('CB-001', '', 2.25))
+  assert.equal(p2.ok, true)
   assert.equal(p2.batch, '')
+  assert.equal(p2.qty, 2.25)
+  const p3 = parseBarcode(qrTextOf('CB-001', 'B1', 0))   // 老式两段码仍然能扫
+  assert.equal(p3.ok, true)
+  assert.equal(p3.code, 'CB-001')
+  assert.equal(p3.qty, undefined, '两段码不带数值')
 })
 
 test('重量文案:去尾随 0,不出现 1.000', () => {
@@ -52,45 +61,55 @@ test('件汇总:件数/件重合计/未打印件数', () => {
   assert.deepEqual(pieceSummary(null), { 件数: 0, 件重合计: 0, 未打印件数: 0 })
 })
 
-test('标签数据:件给重量,抬头给产品/批次/单据身份', () => {
+test('标签数据:六行与用户样张对应,没有供应商', () => {
   const doc = {
     混料单号: 'PL2612050001', 工单号: 'WO260001', 工单行号: 2,
     产品编码: 'CB-001', 产品名称: '炭棒半成品', 规格型号: 'Φ8', 计量单位: 'kg', 批次号: 'SX-20261205',
   }
-  const l = buildLabel({ 序号: 3, 重量: 1.25 }, doc, { qrImage: 'data:image/png;base64,AA' })
+  const l = buildLabel({ 序号: 3, 重量: 1.25 }, doc, { qrImage: 'data:image/png;base64,AA', at: '2026-12-05 09:30' })
   assert.equal(l.标题, LABEL_TITLE)
-  assert.equal(l.序号, 3)
+  assert.equal(l.订单编号, 'PL2612050001', '订单编号取混料单号')
+  assert.equal(l.物料编码, 'CB-001')
+  assert.equal(l.物料规格, 'Φ8')
   assert.equal(l.重量, 1.25)
-  assert.equal(l.批次号, 'SX-20261205')
-  assert.equal(l.混料单号, 'PL2612050001')
-  assert.equal(l.工单行号, 2)
-  assert.equal(l.二维码内容, 'CB-001|SX-20261205', '件上没给码时按抬头现算')
+  assert.equal(l.批次, 'SX-20261205')
+  assert.equal(l.生产日期, '2026-12-05', '生产日期取打印当天(日期部分)')
+  assert.equal(l.二维码内容, 'CB-001|SX-20261205|1.25', '件上没给码时按抬头+本件重量现算')
   assert.equal(l.二维码图, 'data:image/png;base64,AA')
+  assert.equal('供应商名称' in l, false, '用户口径:不用供应商')
 
-  // 件上已经带了码(称重时服务端就写好)→ 以件为准,不再现算
-  const l2 = buildLabel({ 序号: 1, 重量: 1, 二维码内容: 'CB-001|AAA' }, doc)
-  assert.equal(l2.二维码内容, 'CB-001|AAA')
-
-  // 单据抬头只给了 单据编号(部分接口口径)→ 混料单号回落到它
-  assert.equal(buildLabel({ 重量: 1 }, { 产品编码: 'C', 单据编号: 'PL1' }).混料单号, 'PL1')
+  // 件上已带码(称重时服务端写好的)→ 以件为准
+  const l2 = buildLabel({ 重量: 1, 二维码内容: 'CB-001|AAA|1' }, doc)
+  assert.equal(l2.二维码内容, 'CB-001|AAA|1')
+  // 抬头只给 单据编号 时,订单编号回落到它
+  assert.equal(buildLabel({ 重量: 1 }, { 产品编码: 'C', 单据编号: 'PL1' }).订单编号, 'PL1')
 })
 
-test('打印 HTML:一件一页 + 码图 + 转义', () => {
+test('打印 HTML:一件一页 + 六行 + 二维码右下 + 转义', () => {
   const html = semiLabelHtml([
-    buildLabel({ 序号: 1, 重量: 1 }, {
-      混料单号: 'PL1', 工单号: 'WO1', 产品编码: 'CB<1>', 产品名称: 'A&B', 批次号: 'B1', 计量单位: 'kg',
-    }, { qrImage: 'data:image/png;base64,AA' }),
-    buildLabel({ 序号: 2, 重量: 2 }, {
-      混料单号: 'PL1', 工单号: 'WO1', 产品编码: 'CB2', 产品名称: 'n2', 批次号: 'B1',
+    buildLabel({ 序号: 1, 重量: 1.5 }, {
+      混料单号: 'PL1', 工单号: 'WO1', 产品编码: 'CB<1>', 产品名称: 'A&B',
+      规格型号: 'A&B-Φ8', 批次号: 'B1', 计量单位: 'kg',
+    }, { qrImage: 'data:image/png;base64,AA', at: '2026-12-05 10:00' }),
+    buildLabel({ 序号: 2, 重量: 2.25 }, {
+      混料单号: 'PL1', 产品编码: 'CB2', 产品名称: 'n2', 批次号: 'B1',
     }),
   ])
-  assert.match(html, /@page\{size:70mm 45mm/, '默认热敏标签纸 70×45')
-  assert.equal((html.match(/class="lbl"/g) || []).length, 2, '两件 = 两个标签块')
+  assert.match(html, /@page\{size:100mm 120mm/, '默认竖版单张贴纸(改 LABEL_SIZE 一行即可换纸)')
+  assert.equal(LABEL_SIZE.w, 100)
+  assert.equal((html.match(/class="lbl"/g) || []).length, 2, '两件 = 两张标签')
   assert.match(html, /page-break-after:\s*always/, '一件一页')
+  // 六行齐、且没有供应商行
+  for (const k of ['订单编号', '物料编码', '物料规格', '重　　量', '批　　次', '生产日期']) {
+    assert.ok(html.includes(k), `缺这一行:${k}`)
+  }
+  assert.ok(!html.includes('供应商'), '用户口径:标签上不印供应商')
+  assert.ok(!html.includes('数　　量'), '「数量」已改为「重量」')
+  // 值带下划线(border-bottom)才算"样张那种填空线"
+  assert.match(html, /border-bottom:\s*0\.3mm solid #000/)
   assert.match(html, /<img src="data:image\/png;base64,AA"/, '有码图就贴')
-  assert.match(html, /A&amp;B/, '名称里的 & 要转义')
+  assert.match(html, /A&amp;B/, '规格里的 & 要转义')
   assert.match(html, /CB&lt;1&gt;/, '编码里的尖括号要转义')
   assert.equal((html.match(/<img /g) || []).length, 1, '第二张没给码图就不画 img')
-  // 空数组也要给一个空标签壳(页面提示"先称一件"时不会打出 undefined)
-  assert.match(semiLabelHtml([]), /class="lbl"/)
+  assert.match(semiLabelHtml([]), /class="lbl"/, '空数组也要给一个空标签壳')
 })

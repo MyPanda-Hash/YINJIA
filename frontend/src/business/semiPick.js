@@ -16,27 +16,40 @@
 import { parseBarcode } from './scanPick.js'
 
 /**
- * 扫到的原始码 → {编码, 批次号}(复用 `scanPick.parseBarcode`:两种现役码形都认)。
+ * 扫到的原始码 → {编码, 批次号, 码内重量}(复用 `scanPick.parseBarcode`:三种码形都认)。
  *
- * 为什么要复用而不是自己 split `|`:`编码|批号` 与 `公司代码@编码@批号[@每箱数量]` 并存,
- * 自己切一遍迟早和领料/混料两页的解析口径分叉(那两页都走 parseBarcode)。
+ * 为什么要复用而不是自己 split `|`:`编码|批号`、`编码|批号|数量或重量` 与
+ * `公司代码@编码@批号[@每箱数量]` 并存,自己切一遍迟早和领料/混料两页的解析口径分叉。
+ *
+ * <p>🔴 2026-12-05 用户口径:现场标签码有 3 种(编码 / 编码+批次+数量 / 编码+批次+重量),
+ * **三种都要能扫**。第 3 段单看字符串分不出数量还是重量,统一当"码内数值"用:
+ * 半成品标签出的是重量 ⇒ 拿它精确挑那一件。</p>
  *
  * @param {string} raw 扫码枪/手输原串
- * @returns {{ok:boolean, code:string, batch:string, reason?:string}}
+ * @returns {{ok:boolean, code:string, batch:string, qty:number, boxQty:number, reason?:string}}
  */
 export function parseSemiCode(raw) {
   const p = parseBarcode(raw)
-  if (!p.ok) return { ok: false, code: '', batch: '', reason: p.reason || 'no-code' }
-  return { ok: true, code: p.code, batch: p.batch || '' }
+  if (!p.ok) return { ok: false, code: '', batch: '', qty: 0, boxQty: 0, reason: p.reason || 'no-code' }
+  const qty = Number(p.qty ?? p.boxQty ?? 0)
+  const q = Number.isFinite(qty) && qty > 0 ? qty : 0
+  return { ok: true, code: p.code, batch: p.batch || '', qty: q, boxQty: q }
 }
 
-/** 这一件的身份键:有打印记录 id 用它(唯一),否则退回「编码|批次」 */
+/**
+ * 这一件的身份键:有打印记录 id 用它(唯一);否则用「编码|批次|码内重量」。
+ *
+ * 为什么兜底键要带重量:标签码现在带重量,同一批次的多件重量不同 ⇒ 带上重量才能区分;
+ * 不带重量的老码仍按「编码|批次」去重(那时本来也分不出件)。
+ */
 export function keyOfPiece(p) {
   const id = Number(p?.打印记录id)
   if (Number.isFinite(id) && id > 0) return `id:${id}`
   const code = String(p?.半成品编码 ?? '').trim()
   const batch = String(p?.批次号 ?? '').trim()
-  return `cb:${code}|${batch}`
+  const w = Number(p?.重量)
+  const wKey = Number.isFinite(w) && w > 0 ? String(Math.round(w * 10000) / 10000) : ''
+  return `cb:${code}|${batch}|${wKey}`
 }
 
 /**

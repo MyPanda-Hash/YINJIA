@@ -26,9 +26,17 @@ import { COMPANY_CODE } from '../core/panel/companyCode.js'
  * 「标识卡的二维码要带每箱数量」,标识卡码变成 公司代码@存货编码@批号@每箱数量);
  * 第 4 段不是正数(比如扫到了别的码)仍按 too-many 拦下,第 5 段及以后一律 too-many。
  *
+ * <p>🔴 2026-12-05 用户口径(三条都要能扫):「现在是标签的二维码有 3 种。1.是直接物料编码
+ * 2.是物料编码+批次号+数量 3.其实和 2 相同,物料编码+批次号+重量。这 3 种都要可以扫码。」
+ * ⇒ `|` 形式**放开到第 3 段**:`存货编码|批号|数值`(第 3 段 = 数量或重量,只要求是正数)。
+ * 单看字符串分不出"数量"还是"重量"(同一位置、都是数),故统一叫 {@code qty} 并保留
+ * {@code boxQty} 别名(标识卡"每箱数量"那条老口径读的就是它,不破坏既有页面)。
+ * 第 3 段不是正数 ⇒ 仍按 too-many 拦下(那是扫错了别的码);`|` 形式第 4 段及以后一律 too-many。
+ *
  * @param {string} raw 扫码枪或手工输入的原串
- * @returns {{ ok: boolean, code: string, batch: string, boxQty?: number, reason?: 'empty'|'no-code'|'too-many' }}
- *          boxQty 只在码里真的带了「每箱数量」时存在(三段以内的老码不带这个键,行为与以前一致)
+ * @returns {{ ok: boolean, code: string, batch: string, qty?: number, boxQty?: number,
+ *            reason?: 'empty'|'no-code'|'too-many' }}
+ *          qty/boxQty 只在码里真的带了第 3/4 段数值时存在(不带数值的老码没有这两个键,行为与以前一致)
  */
 export function parseBarcode(raw) {
   const text = String(raw == null ? '' : raw).trim()
@@ -43,17 +51,26 @@ export function parseBarcode(raw) {
     if (parts.length > 3) {
       const box = Number(parts[3])
       if (!Number.isFinite(box) || box <= 0) return { ok: false, code, batch: res.batch, reason: 'too-many' }
+      res.qty = box
       res.boxQty = box
     }
     return res
   }
-  // ② 旧式:存货编码|批号
+  // ② 旧式:存货编码|批号[|数值]  —— 数值 = 数量或重量(2026-12-05 放开第 3 段)
   const parts = text.split('|')
   const code = (parts[0] || '').trim()
   const batch = (parts[1] || '').trim()
   if (!code) return { ok: false, code: '', batch: '', reason: 'no-code' }
-  if (parts.length > 2) return { ok: false, code, batch, reason: 'too-many' }
-  return { ok: true, code, batch }
+  if (parts.length > 3) return { ok: false, code, batch, reason: 'too-many' }
+  const res = { ok: true, code, batch }
+  if (parts.length > 2) {
+    const qty = Number((parts[2] || '').trim())
+    // 第 3 段不是正数 ⇒ 当扫错码(与 @ 形式第 4 段的判据一致)
+    if (!Number.isFinite(qty) || qty <= 0) return { ok: false, code, batch, reason: 'too-many' }
+    res.qty = qty
+    res.boxQty = qty
+  }
+  return res
 }
 
 /**
