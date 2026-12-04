@@ -447,7 +447,6 @@ export default {
     '选择或输入联系方式': 'Elija o escriba un teléfono',
     '这两个会印在「需方」框里；填了名单里没有的名字或电话，打印时会自动存进下拉选项': 'Ambos se imprimen en el recuadro «Comprador»; un nombre o teléfono no listado se guarda al imprimir',
     '每箱数量': 'Cantidad por caja',
-    '勾选即按上面填的批次号生单（打印记录不再决定批次号）': 'Las líneas marcadas se generan con el lote escrito arriba (los registros de impresión ya no lo deciden)',
     '已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期': 'Cargado desde el registro de impresión del pedido: la cantidad y las líneas están bloqueadas; la cantidad por caja sigue editable, igual que la fecha de producción de arriba',
     '① 本次打印（供应商）：卡面「批次」留空手写，二维码不带批次号': '① Esta impresión (proveedor): el campo «Lote» queda en blanco para escribirlo a mano y el código QR no incluye lote',
     '② 生单后回到这里，在「已生单可补打」里按生单定的批次号再打一次（卡面与二维码就带批次号）': '② Tras crear el documento, vuelva aquí y reimprima desde «Suplemento de cantidad recibida» con ese lote (esa etiqueta y su QR lo llevan)',

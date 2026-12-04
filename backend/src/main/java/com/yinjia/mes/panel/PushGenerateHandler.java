@@ -695,7 +695,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
         for (Map<String, Object> r : candidates) byKey.put(str(r.get("lineKey")), r);
 
-        List<Map<String, Object>> picked = new ArrayList<>();   // {item, row, qty, lineKey}
+        java.util.Set<String> resvBatches = new java.util.TreeSet<>();
+        List<Map<String, Object>> picked = new ArrayList<>();   // {item, row, qty, resvBatch, lineKey}
         if (qtyByLineKey == null) {
             // 一次性整送(推式按钮/选单):只走**订单行**的剩余量,不动隔离行
             // (用户口径:隔离行"没有作废之前不会与生单有关联",要它必须显式勾选)
@@ -708,6 +709,7 @@ public class PushGenerateHandler implements PanelActionHandler {
                 p.put("item", m);
                 p.put("row", r);
                 p.put("qty", qty);
+                p.put("resvBatch", "");
                 p.put("lineKey", str(r.get("lineKey")));
                 picked.add(p);
             }
@@ -726,22 +728,25 @@ public class PushGenerateHandler implements PanelActionHandler {
                 if (m == null) throw new IllegalStateException("送料行对应的来源明细已不存在:" + lineKey);
                 assertNotDone(r);   // 2026-11-28:金蝶已收满(已完成)的行直接拒绝,别造一张转不进金蝶的单
                 boolean isolated = isIsolatedKey(lineKey);
+                String resvBatch = isolated ? str(r.get("批次号")) : "";
                 if (isolated) {
                     // 隔离行(已打印):数量就是印在标签上的量,不许超。
-                    // 批次号(2026-12-02 用户口径「生单里面就不要(让)打印(记录)占位了批次号了,可以自由生单」):
-                    //   打印记录上的老号**一概不采用** —— 批次号只认本次生单的输入值(见下面 batchNo 三条分支),
-                    //   也不再有"多批次号必须分开生单"的拦截。材料码改成两段式后卡面批次是手写的,
-                    //   系统里本来就没有号(见 docs/development/打印材料码-两段式打码-20261202.md)。
+                    // 批次号(2026-12-02 口径「打印材料码不提供填写批次号」+「批次号由生单来决定就行」):
+                    //   供应商先打的那一趟**不带号** ⇒ 这里 resvBatch 可能是空串,那就**不锁定批次号**,
+                    //   走下面的"人工填/当天日期"分支由生单定号;带号的记录(老的打印记录/生单后补打)仍强制取它。
                     double capPending = numOf(r.get("剩余数量"));
                     if (capPending <= 0.000001) {
-                        throw new IllegalStateException("第 " + r.get("行号")
-                                + " 行的已打印量已经生过单了,不能重复生单(如需再送请先在采购订单重新打印材料码)");
+                        throw new IllegalStateException("第 " + r.get("行号") + " 行"
+                                + (resvBatch.isEmpty() ? "" : "批次号 " + resvBatch + " ")
+                                + "的已打印量已经生过单了,不能重复生单(如需再送请先在采购订单重新打印材料码)");
                     }
                     if (qty > capPending + 0.000001) {
-                        throw new IllegalStateException("第 " + r.get("行号") + " 行按材料码送料量 "
-                                + round2(qty) + " 超出该行的未生单量 " + round2(capPending)
-                                + "(已打印未生单的量才可以这样生单;超出部分请作为未打印量填写)");
+                        throw new IllegalStateException("第 " + r.get("行号") + " 行"
+                                + (resvBatch.isEmpty() ? "按材料码" : "按打印批次号 " + resvBatch)
+                                + " 送料量 " + round2(qty) + " 超出该批次号的未生单量 " + round2(capPending)
+                                + "(已打印未生单的量才可按该号生单;超出部分请作为未打印量填写)");
                     }
+                    if (!resvBatch.isEmpty()) resvBatches.add(resvBatch);   // 空号不参与"一张单一个号"的比对
                 } else {
                     // 订单行:上限按**切掉打印量后**的数量算(超送额度也随之按扣后数量算)
                     double capFree = numOf(r.get("可送上限"));
@@ -758,10 +763,18 @@ public class PushGenerateHandler implements PanelActionHandler {
                 p.put("item", m);
                 p.put("row", r);
                 p.put("qty", qty);
+                p.put("resvBatch", resvBatch);
                 p.put("lineKey", lineKey);
                 picked.add(p);
             }
         }
+        // 一张单只能一个批次号:勾到多个已打印批次时,请按号分开生单(前端按号分组逐组调用)
+        if (resvBatches.size() > 1) {
+            throw new IllegalStateException("一张" + tgtDef.displayName(false) + "只能是一个批次号,"
+                    + "本次勾选的已打印行涉及 " + String.join("、", resvBatches)
+                    + " 共 " + resvBatches.size() + " 个批次号,请按批次号分开生单");
+        }
+        String printedBatchNo = resvBatches.isEmpty() ? "" : resvBatches.iterator().next();
         if (picked.isEmpty()) {
             throw new IllegalStateException("该单据已无剩余可送(各明细行均已送满)");
         }
@@ -790,16 +803,25 @@ public class PushGenerateHandler implements PanelActionHandler {
         //        不再是"供应商编码 + 日期";改版前供应商 YJ-WR 会取成 `WR-20261019`,现在只有 `20261019`)。
         //   单头与全部明细行写**同一个号** —— 用户口径「头与下面的明细项目批次号一致」,
         //   且不再需要"入库审核时逆流回填上游"(该机制已删除)。
-        // ⚠ 2026-12-02 用户口径「生单里面就不要(让)打印(记录)占位了批次号了,可以自由生单」:
-        //   材料码打印记录上的号**不再参与**(原来勾了已打印行就强制取那个号、还对不上就报错);
-        //   现在勾不勾打印行都一样 —— 号只认对话框输入值(或下游继承/当天公式)。
         Object srcKeyObj = head.get("批次键");
         Integer inheritKey = srcKeyObj instanceof Number n ? n.intValue()
                 : (srcKeyObj == null || String.valueOf(srcKeyObj).isBlank() ? null
                 : Integer.valueOf(String.valueOf(srcKeyObj).trim()));
         String inherited = str(head.get("批次号"));
         String batchNo;
-        if (!inherited.isEmpty()) {
+        if (!printedBatchNo.isEmpty()) {
+            // ★ 材料码预约(2026-10-04):批次号**以打印记录为准** —— 标签已经印好贴在实物上,
+            //   对话框输入框前端也已锁定,这里再兜一道(输入值若与打印号不同直接拒,不做静默覆盖)。
+            if (!inherited.isEmpty() && !inherited.equals(printedBatchNo)) {
+                throw new IllegalStateException("来源单批次号为 " + inherited + ",与选中的已打印批次号 "
+                        + printedBatchNo + " 不一致,不能生单");
+            }
+            if (!str(batchNoOverride).isEmpty() && !str(batchNoOverride).equals(printedBatchNo)) {
+                throw new IllegalStateException("本次填写的批次号 " + str(batchNoOverride) + " 与选中的已打印批次号 "
+                        + printedBatchNo + " 不一致:勾了已打印行时批次号以材料码为准,不能改");
+            }
+            batchNo = printedBatchNo;
+        } else if (!inherited.isEmpty()) {
             batchNo = inherited;                       // 下游:继承,不接受覆盖
         } else {
             String manual = str(batchNoOverride);      // 头一跳:生单对话框里人工改的号优先

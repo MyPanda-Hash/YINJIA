@@ -16,11 +16,7 @@
  *     (用户口径:打印后的那一行在作废之前不会与生单有关联);
  *   · 可生单上限:订单行 = 数量×(1+超送比例)−已送+已退回(与后端 BatchService.overAllowance 同公式),
  *     隔离行 = 服务端给的可送上限(= 未生单量,印在标签上的量不可超);
- *   · 分批链路的**批次号由生单自由填写**(每张单顶部的输入框)——
- *     ⚠ 2026-12-02 用户口径「生单里面就不要(让)打印(记录)占位了批次号了,可以自由生单」:
- *     已打印隔离行**不再**把自己的批次号带进生单(既不锁顶部输入框、也不按号拆单、也不再拦"多批次混送")。
- *     背景:材料码改成两段式后,供应商先打的那一张卡面批次是**手写**的,系统里没有号,
- *     号在生单这一刻定稿(见 docs/development/打印材料码-两段式打码-20261202.md)。
+ *   · 分批链路的**一张单只能一个批次号**:勾到多个已打印批次就按号拆成多张单(与原分批对话框同款)。
  */
 import { buildBatchSendLines, overAllowance } from './batchSendLines.js'
 
@@ -75,12 +71,25 @@ export function docSummary(header = {}) {
   return parts.join(' · ')
 }
 
+/** 行集合里出现的已打印批次号(去重、保序) */
+export function printedBatchesOf(doc, lines = []) {
+  const rowOf = new Map((doc?.lines || []).map((r) => [r.lineKey, r]))
+  const out = []
+  for (const l of lines || []) {
+    const row = rowOf.get(l.lineKey)
+    if (!isPrintedRow(row)) continue
+    const batch = String(row?.['批次号'] || '').trim()
+    if (batch && !out.includes(batch)) out.push(batch)
+  }
+  return out
+}
+
 /**
  * 组装提交体:`[{ sourceNo, batchNo?, lines:[{lineKey, qty}] }]`
  *
  * · 未勾选 / 数量为 0 的行不提交(勾选是权威);
- * · **分批链路**:批次号**只认这一张单的输入框**(生单自由填)⇒ 每张来源单一条,不再按已打印批次号拆单
- *   (2026-12-02 口径;打印记录上的老批次号只作历史信息,不参与生单);
+ * · **分批链路**按"目标批次号"分组:隔离行取**它自己的号**,订单行取该单的批次号输入框 ——
+ *   勾到多个已打印批次号时同一张来源单会拆成多条(后端每批生一张单,与旧分批对话框一致);
  * · 普通链路每张来源单一条。
  *
  * @param {Array} docs           /px/push/lines 的 docs(每条含 sourceNo/lines/batchFlow/batchNo)
@@ -92,11 +101,23 @@ export function buildDocsPayload(docs = [], pickedByDoc = {}, qtyOf = {}) {
   for (const doc of docs || []) {
     const lines = buildBatchSendLines(doc?.lines || [], pickedByDoc?.[doc.sourceNo] || [], qtyOf)
     if (!lines.length) continue
-    const item = { sourceNo: doc.sourceNo, lines }
-    // 分批链路:顶部输入框那个号(空 ⇒ 后端按当天日期取号),与"勾了哪些行"无关 —— 一张单一个号
-    const batchNo = doc.batchFlow ? String(doc.batchNo || '').trim() : ''
-    if (batchNo) item.batchNo = batchNo
-    out.push(item)
+    if (!doc.batchFlow) {
+      out.push({ sourceNo: doc.sourceNo, lines })
+      continue
+    }
+    const rowOf = new Map((doc.lines || []).map((r) => [r.lineKey, r]))
+    const groups = new Map()
+    for (const l of lines) {
+      const row = rowOf.get(l.lineKey)
+      const target = (isPrintedRow(row) ? String(row?.['批次号'] || '').trim() : '') || String(doc.batchNo || '').trim()
+      if (!groups.has(target)) groups.set(target, [])
+      groups.get(target).push(l)
+    }
+    for (const [batchNo, groupLines] of groups) {
+      const item = { sourceNo: doc.sourceNo, lines: groupLines }
+      if (batchNo) item.batchNo = batchNo
+      out.push(item)
+    }
   }
   return out
 }
@@ -123,14 +144,19 @@ export function pickedCount(docs = [], pickedByDoc = {}) {
 }
 
 /**
- * 提交前的分批闸门 —— **2026-12-02 起恒放行**。
- *
- * 原口径(2026-10-04):「一张单只能一个批次号」⇒ 勾了多个已打印批次号又勾未打印量时拦下来。
- * 用户 2026-12-02「生单里面就不要(让)打印(记录)占位了批次号了,可以自由生单」之后,
- * 批次号由生单顶部输入框**自由填**、已打印行的老号不再参与 ⇒ 这条闸门没有意义了。
- * 函数保留(调用点在 `GenerateLinesDialog.confirm`,删掉反而多一处 diff),恒返回空串。
+ * 提交前的分批闸门:勾了**多个已打印批次号**又同时勾了未打印量 ⇒ 不能混在一张单里
+ * (一张单只能一个批次号;原分批对话框同一句提示)。
+ * @returns {string} 需要拦截时返回提示文案键,通过返回空串
  */
-export function mixedBatchBlocked() {
+export function mixedBatchBlocked(docs = [], pickedByDoc = {}, qtyOf = {}) {
+  for (const doc of docs || []) {
+    if (!doc.batchFlow) continue
+    const lines = buildBatchSendLines(doc?.lines || [], pickedByDoc?.[doc.sourceNo] || [], qtyOf)
+    const batches = printedBatchesOf(doc, lines)
+    if (batches.length <= 1) continue
+    const rowOf = new Map((doc.lines || []).map((r) => [r.lineKey, r]))
+    if (lines.some((l) => !isPrintedRow(rowOf.get(l.lineKey)))) return '勾选了多个已打印批次号时不能同时送未打印量：请先按已打印行生单，或把未打印量分开操作'
+  }
   return ''
 }
 

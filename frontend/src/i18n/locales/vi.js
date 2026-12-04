@@ -437,7 +437,6 @@ export default {
     '选择或输入联系方式': 'Chọn hoặc nhập số liên hệ',
     '这两个会印在「需方」框里；填了名单里没有的名字或电话，打印时会自动存进下拉选项': 'Cả hai được in trong khung "Bên mua"; tên/số chưa có trong danh sách sẽ tự lưu khi in',
     '每箱数量': 'Số lượng mỗi thùng',
-    '勾选即按上面填的批次号生单（打印记录不再决定批次号）': 'Các dòng đã chọn được tạo chứng từ với số lô nhập ở trên (bản ghi in không còn quyết định số lô)',
     '已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期': 'Đã nạp từ bản ghi in đơn mua: số lượng in và dòng đã bị khóa; số lượng mỗi thùng và ngày sản xuất ở trên vẫn sửa được',
     '① 本次打印（供应商）：卡面「批次」留空手写，二维码不带批次号': '① Lần in này (nhà cung cấp): ô «Lô» để trống để viết tay, mã QR không kèm số lô',
     '② 生单后回到这里，在「已生单可补打」里按生单定的批次号再打一次（卡面与二维码就带批次号）': '② Sau khi tạo chứng từ, quay lại đây và in lại trong «In bổ sung cho lượng đã nhận» với số lô đó (nhãn và mã QR sẽ có số lô)',

@@ -447,7 +447,6 @@ export default {
     '选择或输入联系方式': 'Telefon wählen oder eingeben',
     '这两个会印在「需方」框里；填了名单里没有的名字或电话，打印时会自动存进下拉选项': 'Beide werden im Kasten „Käufer“ gedruckt; nicht gelistete Namen/Nummern werden beim Drucken gespeichert',
     '每箱数量': 'Menge pro Karton',
-    '勾选即按上面填的批次号生单（打印记录不再决定批次号）': 'Angehakte Zeilen werden mit der oben eingegebenen Chargennummer erzeugt (Druckdatensätze entscheiden sie nicht mehr)',
     '已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期': 'Aus dem Bestell-Druckdatensatz übernommen: Druckmenge und Zeilen sind gesperrt; die Menge pro Karton bleibt eingebbar, ebenso das Produktionsdatum oben',
     '① 本次打印（供应商）：卡面「批次」留空手写，二维码不带批次号': '① Dieser Druck (Lieferant): Das Feld „Charge“ bleibt zum Handschreiben leer, der QR-Code enthält keine Chargennummer',
     '② 生单后回到这里，在「已生单可补打」里按生单定的批次号再打一次（卡面与二维码就带批次号）': '② Nach der Belegerstellung hierher zurückkehren und unter „Nachdruck für bereits erzeugte Menge“ mit dieser Chargennummer erneut drucken (dann tragen Karte und QR-Code die Charge)',

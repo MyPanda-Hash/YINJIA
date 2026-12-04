@@ -448,7 +448,6 @@ export default {
     '选择或输入联系方式': 'Choisir ou saisir un téléphone',
     '这两个会印在「需方」框里；填了名单里没有的名字或电话，打印时会自动存进下拉选项': 'Les deux sont imprimés dans le cadre « Acheteur » ; un nom ou téléphone absent est enregistré à l’impression',
     '每箱数量': 'Quantité par boîte',
-    '勾选即按上面填的批次号生单（打印记录不再决定批次号）': 'Les lignes cochées sont générées avec le lot saisi ci-dessus (les enregistrements d\'impression ne le déterminent plus)',
     '已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期': 'Chargé depuis l\'enregistrement d\'impression de la commande : la quantité et les lignes sont verrouillées ; la quantité par carton reste modifiable, comme la date de production ci-dessus',
     '① 本次打印（供应商）：卡面「批次」留空手写，二维码不带批次号': '① Cette impression (fournisseur) : le champ « Lot » reste vide pour être écrit à la main et le QR code ne contient pas de lot',
     '② 生单后回到这里，在「已生单可补打」里按生单定的批次号再打一次（卡面与二维码就带批次号）': '② Après création du document, revenez ici et réimprimez depuis « Réimpression pour quantité réceptionnée » avec ce lot (l\'étiquette et son QR le portent)',

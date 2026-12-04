@@ -52,20 +52,12 @@ test('对话框 + 左栏 + 列表页新增文案在 en.js 都有词条', () => {
   assert.deepEqual(missing, [], 'en.js 缺词条:\n' + missing.join('\n'))
 })
 
-test('分批闸门已按 2026-12-02 口径取消(打印记录不再占位批次号)', () => {
-  // 用户原话「生单里面就不要打印的占位了批次号了。可以自由生单」⇒
-  // 「勾选了多个已打印批次号时不能同时送未打印量」这句话不该再出现在纯函数或对话框里。
-  const msg = '勾选了多个已打印批次号时不能同时送未打印量'
-  assert.ok(!helper.includes(msg), '纯函数里不应还留着"多批次号混送"的拦截文案')
-  assert.ok(!dialog.includes(msg), '对话框里不应还留着这条拦截')
-  assert.match(helper, /export function mixedBatchBlocked\(\) \{\s*return ''/,
-    'mixedBatchBlocked 保留但恒放行(调用点还在,语义已作废)')
-})
-
-test('对话框明细表不再显示「批次号」列(号在顶部输入框里填)', () => {
-  assert.ok(!/prop="批次号"\s+:label="tt\('批次号'\)"/.test(dialog),
-    '明细表里的批次号列(原本放已打印行的老号)应已撤掉')
-  assert.match(dialog, /tt\('批次号'\)/, '顶部批次号输入框还在(号由生单自由填)')
+test('纯函数里的提示文案(拦截原因)也在 en.js 有词条', () => {
+  // 只有 mixedBatchBlocked 会回一句用户可见的话(其余返回的都是空串)——
+  // 这句话在原分批对话框里已有译名,这里要求两处同一条,别各说各的。
+  const msg = '勾选了多个已打印批次号时不能同时送未打印量：请先按已打印行生单，或把未打印量分开操作'
+  assert.ok(helper.includes(msg), '纯函数里的拦截文案要与原分批对话框保持同一条')
+  assert.ok(en.includes("'" + msg + "'"), 'en.js 缺这条提示的译名')
 })
 
 test('「批量生单」是生单组的下拉项,且没有勾选时先提示而不是弹窗', () => {
