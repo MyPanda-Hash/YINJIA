@@ -1535,6 +1535,16 @@ defineExpose({ exportProcInspExcel })
     table-layout: fixed !important;
     font-size: 9px !important;
   }
+  /* 打印时文本域按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     检验项目/方法/要求(maxRows 12)与实测数值(maxRows 6)在网页上超出会滚动,
+     打印只印可见行 ⇒ field-sizing 按内容长高,整段上纸。 */
+  body.approval-printing .qr-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
   body.approval-printing .qr-head-table,
   body.approval-printing .qr-foot-table {
     font-size: 9px !important;

@@ -795,6 +795,16 @@ function setCell(row, key, v) {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
+  /* 打印时文本域按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     主表多行格/备注用 autosize(不设 maxRows)本就会长高;这条兜住固定 rows 的文本域,
+     保证「有滚动条就说明还有内容」时整段上纸。 */
+  body.approval-printing .oqc-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
   /* 输入控件里的占位词不该印在纸上 */
   body.approval-printing .oqc-sheet input::placeholder,
   body.approval-printing .oqc-sheet textarea::placeholder {

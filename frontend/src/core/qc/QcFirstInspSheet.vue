@@ -1199,6 +1199,16 @@ defineExpose({ exportFirstInspExcel })
     min-width: 0 !important;
     width: 100% !important;
   }
+  /* 打印时文本域按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     抬头值格(maxRows 4)/标准行(maxRows 6)在网页上超出会滚动,打印只印可见行 ⇒ 用
+     field-sizing 按内容长高,整段上纸(行高随之增加,浏览器自然分页)。 */
+  body.approval-printing .fi-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
   /* 纸面缩到一页(与检验目录/项目进度查询同一套口径:10px + 1px 内边距 + 允许换行) */
   body.approval-printing .fi-head th,
   body.approval-printing .fi-head td,

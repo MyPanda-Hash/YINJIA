@@ -1861,6 +1861,16 @@ watch(
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
+  /* 打印时文本域按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     备注(rows=3)/检验项目及要求(rows=2)在网页上超出会滚动,打印只印可见行 ⇒
+     field-sizing 按内容长高,整段上纸;行内仍保持不拆页。 */
+  body.approval-printing .ic-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
   @page {
     margin: 8mm;
   }

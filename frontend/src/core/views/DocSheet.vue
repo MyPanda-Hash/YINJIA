@@ -3246,11 +3246,13 @@ defineExpose({ focusField })
      *   · 宽:733.2 / 938 = 78.2%
      *   · 高:设计纸高 1362px ⇒ 1062 / 1362 = 78.0%
      *   取 0.78 两者同时满足(宽 732 ≤ 733、高 1062 ≤ 1062,余量较紧故取 0.78 不多也不少)。
-     * ⚠ 改任何行高都要重算本值 —— docSheetPrint.test.js 的「纸高不超可打印高」会挡住漏算。 */
+     * ⚠ 改任何行高都要重算本值 —— docSheetPrint.test.js 的「纸高不超可打印高」会挡住漏算。
+     * ⚠ 2026-12-04:长正文(textarea 打印按内容撑高)会把纸面撑过一页 —— 这里不再强制
+     *   「整张纸不可分页」(否则后半张被裁),改为允许自然分页;每个章节/部门意见/表头行
+     *   各自 break-inside:avoid(见下面规则),不会把一段字切在两张纸上。 */
     zoom: 0.78 !important;
-    /* 分页兜底:纸面本身是不可分割的整块,任何情况下优先整体成页,不做拦腰截断 */
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
   }
   /* 表格式纸面（样品申请单 layout:'grid'，2026-11-06）：
    * 两张纸 1188/1220px，竖向 A4 只装得下 733px ⇒ 字会缩到 0.5 以下。
@@ -3308,6 +3310,27 @@ defineExpose({ focusField })
   /* 没填过内容的阶段框不导出(整框 5 个字段全空) */
   body.approval-printing .as-phase[data-filled="0"] {
     display: none !important;
+  }
+  /* 🔴 打印时文本域必须按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     章节正文/部门意见/备注都是固定 rows(3/2 行)的 textarea —— 网页上滚动能看全,
+     但打印时浏览器只印**可见区**,滚动条还会一起印上纸,后面的内容直接丢失
+     (实测不合格品处理单「问题描述」478 字只印前 3 行,取证见 tools/archive/_qc-paper-audit-20261204/)。
+     `field-sizing: content` 让文本域在打印布局里按内容长高;纸面总高随之变化,
+     超出一页时正常分页(页内各 section 用 break-inside:avoid 保持不拆段)。
+     ⚠ 不依赖 body.approval-printing 再写一条:Ctrl+P 也要生效。 */
+  .approval-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  /* 长正文把纸面撑过一页时按块分页:章节/部门意见/表头行各自不拆,避免一行字被切在两张纸上 */
+  .approval-sheet .q-section,
+  .approval-sheet .q-dept,
+  .approval-sheet .q-pairs {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   @page {
     margin: 8mm;

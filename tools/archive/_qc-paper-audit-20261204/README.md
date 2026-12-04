@@ -37,6 +37,15 @@ python _render22.py
 
 每个脚本都在同一轮里点「删除」并确认;若中途异常退出,重跑前先到面板删掉第 1 张空草稿。
 
+## 修复后(2026-12-04,`field-sizing: content` 打印撑高文本域)
+
+| 用例 | 结果 | 证据 |
+|---|---|---|
+| 不合格品处理单(制程) 问题描述 478 字 | 全文打印、无滚动条、2 页 | `bhc-fixed.pdf` / `bhc-fixed-p1.png` / `bhc-fixed-p2.png` |
+| 检验委托单 备注+检验项目及要求 各 600 字 | 全文打印、1 页 | `commission-fixed.pdf` / `commission-fixed-p1.png` |
+
+复跑:`round-25.mjs`(BHC)、`round-26.mjs`(委托单);PDF 转图 `_render25.py` / `_render26.py`。
+
 ## 数据边界
 
 - 只在**测试账套**造单,不碰正式账套;单据内容为占位长文本,不含真实业务数据。
