@@ -149,12 +149,12 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import * as QRCodeMod from 'qrcode'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { errMsg } from '@/business/engine'
-import { printInPage } from '@core/panel/printChannel'
-import { buildLabel, semiLabelHtml, pieceSummary, qrTextOf, LABEL_TITLE } from '@/business/semiLabel'
+import { pieceSummary } from '@/business/semiLabel'
+// 出纸逻辑与「扫码混料 → 已完成单据 → 补打标识卡」共用一份(见 business/semiLabelPrint.js)
+import { printPieceLabels } from '@/business/semiLabelPrint'
 import { scaleReadingOf, checkScaleReading, scaleDeviceIdOf } from '@/business/mixScan'
 
 const route = useRoute()
@@ -303,62 +303,23 @@ async function printAllPending() {
 }
 
 /**
- * 打印若干件的标签:**一件一页**(semiLabel.semiLabelHtml),打完逐件累加打印次数。
+ * 打印若干件的标签(一件一页)—— 出纸逻辑在 `business/semiLabelPrint.js`,
+ * 与「扫码混料 → 已完成单据 → 补打标识卡」共用同一份,保证两处纸张一模一样。
  *
  * <p>🔴 2026-12-06 用户口径:「后面补打印的都是第一次生成的重量」——
- * 标签上的**批次 / 生产日期 / 重量**全部取**这一件自己落库的值**(称重那次写进去的),
- * 补打印只重出纸、不改任何一个数。件上没有码的老件才按抬头 + 本件重量现算。
- *
- * <p>打印失败不回滚业务:件已经在库里了,提示一下重打即可(与混料单打印同一条口径)。
+ * 标签上的**批次 / 生产日期 / 重量**全部取**这一件自己落库的值**,补打只重出纸、不改任何一个数。
  */
 async function printPieces(list, { silent = false } = {}) {
   const items = (Array.isArray(list) ? list : []).filter(Boolean)
   if (!items.length) return
-  const at = nowText()
-  const labels = []
-  for (const p of items) {
-    const batch = String(p.批次号 || head.value.批次号 || '').trim()
-    const qrText = String(p.二维码内容 || '').trim()
-      || qrTextOf(head.value.产品编码, batch, p.重量)
-    const qrImage = await qrDataUrl(qrText)
-    // 件上的 批次号/生产日期 优先(补打印保持第一次称重那天),老件才回落到抬头/当天
-    labels.push(buildLabel({ ...p, 二维码内容: qrText }, head.value, { qrImage, at }))
-  }
-  const html = semiLabelHtml(labels)
-  const ok = printInPage(`${LABEL_TITLE} ${docNo.value}`, html)
-  if (!ok) {
+  const r = await printPieceLabels({ docNo: docNo.value, head: head.value, pieces: items })
+  if (!r.ok) {
     if (!silent) errText.value = tt('打印没能调起:请检查本机打印通道')
     return
   }
-  // 出纸后累加每件的打印次数(失败不影响出纸,只影响"待打/已打"的判据)
-  for (const p of items) {
-    request.post('/px/semi/print/printed', { 行id: p.行id }).catch(() => {})
-    p.打印次数 = (Number(p.打印次数) || 0) + 1
-  }
   if (!silent) {
-    okText.value = `${tt('已打印')} ${items.length} ${tt('张标签')}`
+    okText.value = `${tt('已打印')} ${r.count} ${tt('张标签')}`
     setTimeout(() => load(), 800)
-  }
-}
-
-function nowText() {
-  const d = new Date()
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
-}
-
-/** 标签二维码图(dataURL):与打印站点同一个 qrcode 库,失败就退化成"只有文字" */
-async function qrDataUrl(text) {
-  const content = String(text || '').trim()
-  if (!content) return ''
-  try {
-    const lib = typeof QRCodeMod?.toDataURL === 'function'
-      ? QRCodeMod
-      : (typeof QRCodeMod?.default?.toDataURL === 'function' ? QRCodeMod.default : null)
-    if (!lib) return ''
-    return await lib.toDataURL(content, { margin: 0, width: 220, errorCorrectionLevel: 'M' })
-  } catch {
-    return ''
   }
 }
 

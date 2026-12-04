@@ -1,0 +1,76 @@
+/**
+ * semiLabelPrint.js — 半成品标识卡的**出纸**逻辑(2026-12-07 抽出来给两处共用)
+ *
+ * <h3>为什么单独一个模块</h3>
+ * 半成品标识卡有两个出纸入口:
+ * 1. 「半成品称重 · 打标」单据页(`MobileSemiPrintDoc.vue`):称一件打一件 / 打全部待打;
+ * 2. 「扫码混料」列表页的**已完成单据**上直接「补打标识卡」(`MobileMixScan.vue`)——
+ *    用户口径(2026-12-07):「补打印标识卡,直接改成在已完成订单单据里面打印就可以。」
+ *
+ * 两处必须打**同一张纸**(同一套 `business/semiLabel.js` 版式、同一份二维码口径、同样"补打只重出纸
+ * 不改重量/批次/生产日期"),所以把"拼标签 HTML → 本机打印层出纸 → 逐件累加打印次数"收在这里,
+ * 两页只负责取数与提示。各写一份迟早两边纸张不一样(这正是 2026-12-03 领料单踩过的坑)。
+ *
+ * <h3>口径(沿用 2026-12-06 用户口径)</h3>
+ * 「后面补打印的都是第一次生成的重量」—— 标签上的 **批次 / 生产日期 / 重量** 取这一件自己落库的值
+ * (`wo_semi_print` 那一行),补打只重出纸、不改任何一个数;件上没有码的老件才按抬头 + 本件重量现算。
+ */
+import * as QRCodeMod from 'qrcode'
+import request from '@core/request'
+import { printInPage } from '@core/panel/printChannel'
+import { buildLabel, semiLabelHtml, qrTextOf, LABEL_TITLE } from '@/business/semiLabel'
+
+/** `yyyy-MM-dd HH:mm`(标签上的打印时间) */
+export function nowText() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+/** 标签二维码图(dataURL):与打印站点同一个 qrcode 库,失败就退化成"只有文字" */
+export async function qrDataUrl(text) {
+  const content = String(text || '').trim()
+  if (!content) return ''
+  try {
+    const lib = typeof QRCodeMod?.toDataURL === 'function'
+      ? QRCodeMod
+      : (typeof QRCodeMod?.default?.toDataURL === 'function' ? QRCodeMod.default : null)
+    if (!lib) return ''
+    return await lib.toDataURL(content, { margin: 0, width: 220, errorCorrectionLevel: 'M' })
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 打印若干件的标识卡:**一件一页**(`semiLabel.semiLabelHtml`),出纸后逐件累加打印次数。
+ *
+ * <p>打印失败**不回滚业务**(件已经在库里了),返回 `ok:false` 由调用方提示重打即可 ——
+ * 与混料单打印同一条口径。
+ *
+ * @param {{ docNo: string, head?: object, pieces?: any[] }} p
+ *   `head` = `/px/semi/print/doc` 的抬头(产品编码/批次号…);`pieces` = 该单的件(每件带 行id/重量/批次号)
+ * @returns {Promise<{ok: boolean, count: number}>} count = 本次出纸张数
+ */
+export async function printPieceLabels({ docNo, head, pieces } = {}) {
+  const items = (Array.isArray(pieces) ? pieces : []).filter(Boolean)
+  if (!items.length) return { ok: false, count: 0 }
+  const h = head || {}
+  const at = nowText()
+  const labels = []
+  for (const p of items) {
+    const batch = String(p.批次号 || h.批次号 || '').trim()
+    const qrText = String(p.二维码内容 || '').trim() || qrTextOf(h.产品编码, batch, p.重量)
+    const qrImage = await qrDataUrl(qrText)
+    // 件上的 批次号/生产日期 优先(补打保持第一次称重那天),老件才回落到抬头/当天
+    labels.push(buildLabel({ ...p, 二维码内容: qrText }, h, { qrImage, at }))
+  }
+  const ok = printInPage(`${LABEL_TITLE} ${String(docNo || h.混料单号 || '').trim()}`, semiLabelHtml(labels))
+  if (!ok) return { ok: false, count: 0 }
+  // 出纸后累加每件的打印次数(失败不影响出纸,只影响"待打/已打"的判据)
+  for (const p of items) {
+    request.post('/px/semi/print/printed', { 行id: p.行id }).catch(() => {})
+    p.打印次数 = (Number(p.打印次数) || 0) + 1
+  }
+  return { ok: true, count: items.length }
+}

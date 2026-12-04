@@ -168,6 +168,16 @@
             <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实际用量合计) }}</span>
             <span><i>{{ tt('打印次数') }}</i>{{ d.打印次数 || 0 }}</span>
           </div>
+          <!-- 补打半成品标识卡(2026-12-07 用户口径:「补打印标识卡,直接改成在已完成订单单据里面打印就可以」)
+               —— 在这一行点一下就把这一单**已称的件**的标签全部重出一遍,@click.stop 防止同时点进明细页 -->
+          <div class="mm-doc-l5">
+            <el-button size="small" class="mm-reprint" :loading="reprintingNo === d.单据编号"
+                       @click.stop="reprintLabels(d)">
+              <el-icon><Ticket /></el-icon>
+              <span>{{ tt('补打标识卡') }}</span>
+            </el-button>
+            <span class="mm-reprint-hint">{{ tt('已称过的件各打一张') }}</span>
+          </div>
         </div>
       </template>
     </section>
@@ -185,10 +195,14 @@
  */
 import { onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Ticket } from '@element-plus/icons-vue'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { errMsg } from '@/business/engine'
 import { parseWorkOrderQr } from '@/business/mixScan'
+// 半成品标识卡的出纸逻辑(与「半成品称重 · 打标」单据页共用一份)
+import { printPieceLabels } from '@/business/semiLabelPrint'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
 
@@ -374,6 +388,45 @@ function openSaved(docNo) {
 function goSemiPrint() {
   router.push({ path: '/panelx/list/MOBILE_SEMI_PRINT' })
 }
+
+/** 正在补打的那张单(按钮 loading) */
+const reprintingNo = ref('')
+
+/**
+ * **补打半成品标识卡** —— 直接在这一行打(2026-12-07 用户口径:
+ * 「补打印标识卡,直接改成在已完成订单单据里面打印就可以」)。
+ *
+ * <p>流程:`/px/semi/print/doc` 取这一单的件 → 已称过的件**各打一张**(一件一页,
+ * 重量/批次/生产日期取第一次称重落库的值,补打不改数)→ 出纸后逐件累加打印次数。
+ *
+ * <p>没有件(还没称过):不硬打一张空标签,提示去「半成品称重 · 打标」称重 ——
+ * 单据身份是混料单号,没称过的单确实还没有半成品。
+ */
+async function reprintLabels(d) {
+  const no = String(d?.['单据编号'] || '').trim()
+  if (!no || reprintingNo.value) return
+  reprintingNo.value = no
+  try {
+    const res = await request.get('/px/semi/print/doc', { params: { docNo: no } })
+    const body = res.data?.data || res.data || {}
+    const pieces = Array.isArray(body['明细']) ? body['明细'] : []
+    if (!pieces.length) {
+      ElMessage.warning(tt('这一单还没有称过件:先去「半成品称重 · 打标」称重,再来补打'))
+      return
+    }
+    const r = await printPieceLabels({ docNo: no, head: body, pieces })
+    if (!r.ok) {
+      showErr(tt('打印没能调起:请检查本机打印通道'))
+      return
+    }
+    okText.value = `${tt('已补打')} ${r.count} ${tt('张标识卡')}:${no}`
+    setTimeout(() => { if (okText.value.startsWith(tt('已补打'))) okText.value = '' }, 2600)
+  } catch (e) {
+    showErr(errMsgOf(e) || tt('补打失败'))
+  } finally {
+    reprintingNo.value = ''
+  }
+}
 </script>
 
 <style scoped>
@@ -480,6 +533,11 @@ function goSemiPrint() {
 .mm-doc-l4 { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 3px; font-size: 11px; color: var(--el-text-color-secondary); }
 .mm-doc-l4 > span { display: inline-flex; align-items: baseline; gap: 3px; min-width: 0; max-width: 100%; }
 .mm-doc-l4 > span > i { font-style: normal; flex: none; color: var(--el-text-color-placeholder); }
+/* 补打标识卡那一行:按钮靠左、说明紧跟(点这一下就把这一单已称的件各打一张) */
+.mm-doc-l5 { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.mm-reprint { flex: none; }
+.mm-reprint .el-icon { margin-right: 4px; }
+.mm-reprint-hint { font-size: 11px; color: var(--el-text-color-placeholder); }
 
 .mm-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace; }

@@ -7231,6 +7231,14 @@ export default {
     '按混料单找单 → 逐件称重 → 打标识卡（混料提交后会自动到这里）': 'Find a document by mixing no. → weigh each piece → print the ID card (reached automatically after submitting a mixing document)',
     '没有指定单据:请从「扫码混料 → 半成品称重 · 打标」列表点进来': 'No document specified: open it from Mixing Scan → Semi-finished weighing & labelling',
     '扫工单码 → 进该工单行的混料单明细;扫/输入混料单号(PL…)→ 打开已保存的单据': 'Scan the work-order code to open that line\'s mixing document; scan/enter a mixing document no. (PL…) to open a saved document',
+
+    // ── 2026-12-07:半成品标识卡补打挪到「扫码混料 → 已完成单据」 ──
+    '补打标识卡': 'Reprint ID cards',
+    '已称过的件各打一张': 'One card per weighed piece',
+    '这一单还没有称过件:先去「半成品称重 · 打标」称重,再来补打': 'No piece has been weighed for this document yet: weigh it in "Semi-finished weighing & labelling" first, then reprint',
+    '已补打': 'Reprinted',
+    '张标识卡': 'ID card(s)',
+    '补打失败': 'Reprint failed',
   },
 
 }

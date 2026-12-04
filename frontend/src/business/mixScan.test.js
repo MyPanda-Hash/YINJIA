@@ -472,6 +472,26 @@ test('扫码混料列表页:带「半成品称重 · 打标」入口(菜单合�
   assert.match(vue, /半成品称重 · 打标/, '入口文案')
 })
 
+test('扫码混料列表页:已完成单据上直接「补打标识卡」(2026-12-07 用户口径)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixScan.vue'), 'utf8')
+  // 「补打印标识卡,直接改成在已完成订单单据里面打印就可以」⇒ 不用再进半成品页
+  assert.match(vue, /reprintLabels/, '已完成行要有补打动作')
+  assert.match(vue, /补打标识卡/, '按钮文案')
+  assert.match(vue, /@click\.stop="reprintLabels\(d\)"/, '点补打不能顺带点进明细页')
+  assert.match(vue, /printPieceLabels/, '出纸走共用模块 business/semiLabelPrint.js')
+  assert.match(vue, /\/px\/semi\/print\/doc/, '取这一单的件')
+  assert.match(vue, /还没有称过件/, '没有件时给明确提示,不打空标签')
+})
+
+test('半成品标识卡出纸:单据页与列表页共用同一份实现(禁止各写一套)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const docVue = readFileSync(join(here, '../views/mobile/MobileSemiPrintDoc.vue'), 'utf8')
+  assert.match(docVue, /printPieceLabels/, '「半成品称重 · 打标」单据页走共用模块')
+  assert.doesNotMatch(docVue, /printInPage/, '页面里不许再自己调打印层(版式/口径会分叉)')
+  assert.doesNotMatch(docVue, /semiLabelHtml/, '标签 HTML 由共用模块拼')
+})
+
 test('扫码混料扫码:只走 YjNative 桥,不再用 @capacitor-mlkit(手搓壳没装这个原生插件)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const src = readFileSync(join(here, 'nativeScan.js'), 'utf8')
