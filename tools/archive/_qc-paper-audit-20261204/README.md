@@ -69,3 +69,8 @@ title = 完整 60 字(脚本 `round-27.mjs`)。未动的:首件数据格、巡�
 质量单据 产品规格/异常产品规格 改成多行域;打印由 field-sizing 撑高。
 `round-32.mjs` 取证:OQC/委托单/BHC 的长文本全部印出(END-CUST/END-LONG/END-ADDR 可见)。
 DocSheet pairs 多行格打印改用 `.q-print-text` 文字层(避免 Chrome 印出控件边框)。
+
+## 打印比例(2026-12-04)
+
+出厂检验报告整表 `zoom: 0.85` → 长文本也 1 页(round-35 实测 0.85 是一页临界,1.0 为 2 页);
+质量单据保持 0.78,长章节允许分页(完整优先)。取证 `oqc-fixed2-p1.png`(1 页、END 标记齐全)。

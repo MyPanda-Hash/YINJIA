@@ -733,6 +733,9 @@ function setCell(row, key, v) {
     border: none !important;
     box-shadow: none !important;
     color: #000 !important;
+    /* 2026-12-04 用户口径「一张 A4 能打出就一张」:整表 0.85 缩到一页(实测 1 页);
+       内容再长时允许自然分页,不裁字(完整优先)。 */
+    zoom: 0.85 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
