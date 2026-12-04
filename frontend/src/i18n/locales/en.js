@@ -5414,6 +5414,19 @@ export default {
     '首道工序按排产数量封顶。': 'The first operation is capped by the scheduled qty.',
     '本道只能报上一道工序真正流下来的量,不能超过它。':
       'This operation can only report what the previous operation actually produced; it cannot exceed that.',
+    // 品质提示·扫码报工弹窗(2026-12-04 用户口径:「出货检验判定不合格后,能给到生产那边提示即可,
+    //   比如扫码准备报工的时候出现弹窗提示被出货检验（功能）判定为不合格,是否继续生产？这种形式实现。
+    //   而不是直接阻断,然后再根据不合格处理单进行处理」)⇒ 只提示不阻断,点「继续报工」照常提交。
+    '品质提示': 'Quality alert',
+    '已被判定为不合格': 'has been judged NG',
+    '品质提示：出货检验判定不合格': 'Quality alert: outgoing inspection judged NG',
+    '该生产工单行已被检验判定为不合格：': 'This work-order line has been judged NG by inspection:',
+    '是否继续生产？系统不阻断报工；不良品请按不合格品处理单处理。':
+      'Continue production? Reporting is not blocked; handle the NG parts per the nonconformity disposal sheet.',
+    '系统不阻断报工：确认继续生产后照常提交，不良品按不合格品处理单处理。':
+      'Reporting is not blocked: submit as usual after confirming; handle NG parts per the nonconformity disposal sheet.',
+    '继续报工': 'Continue reporting',
+    '先不报，返回查看': 'Not now, back to review',
     '改为': 'Set to',
     '报工未提交成功': 'Report not submitted',
     '请稍后重试;仍不行就到「工序报工单」手工开单。':

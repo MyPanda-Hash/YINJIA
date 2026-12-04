@@ -3,6 +3,7 @@ package com.yinjia.mes.controller;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.ProcessFlow;
+import com.yinjia.mes.service.QcNgNotice;
 import com.yinjia.mes.service.WorkOrderBomService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -177,6 +178,10 @@ public class WorkReportController {
         out.put("工单", head);
         out.put("工序台账", ledger);
         out.put("今日报工", today);
+        // 品质提示(2026-12-04 用户口径):该工单行的出货检验已判**不合格**时,扫码报工先弹窗告知
+        // 「是否继续生产」;**只提示不拦截** —— 报工闸门不看这个字段,点「继续报工」照常提交。
+        // 查询失败由 QcNgNotice 内部吞掉(返回空),不会因为一条提醒把报工上下文打挂。
+        out.put("质检不合格", QcNgNotice.ofLine(jdbc, no, (int) num(head.get("工单行号"))));
         out.put("可报工行", rows);      // 同工单其它行(扫错行时可切换)
         // 组装物料清单(2026-11-01 用户口径:「只有组装工序有 BOM;工序报工这里选到『组装』时,
         //   要能看到当前工单对应的组装 BOM,其它工序的 BOM 和这个无关」)。
