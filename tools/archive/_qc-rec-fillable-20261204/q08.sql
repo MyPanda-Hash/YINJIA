@@ -1,0 +1,3 @@
+SET NOCOUNT ON;
+SELECT TOP 2 单据编号 FROM qc_insp_rec ORDER BY id DESC;
+GO

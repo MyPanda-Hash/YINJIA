@@ -1,0 +1,5 @@
+SET NOCOUNT ON;
+SELECT id, 单据编号, 检验项, 检测标准, 检验方法, 单项判定 FROM qc_self_insp_rec_detail WHERE 单据编号=N'ZZJY-2026-12-0002' ORDER BY id;
+GO
+SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME='qc_self_insp_rec_detail' ORDER BY ORDINAL_POSITION;
+GO
