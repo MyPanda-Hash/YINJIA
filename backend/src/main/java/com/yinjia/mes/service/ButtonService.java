@@ -479,6 +479,10 @@ public class ButtonService {
             ensureSelfmadeInspQtyOk(body);
         }
         if (def.isDoc()) {
+            // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):在用的路线只许改标题/备注,
+            //   工序一增删/改序/改换算率就拦 —— 否则存量工单按旧路线生成的台账立刻对不上
+            //   (2026-12-02 给全部路线加首道「投料」= 463 张在制单成型可加工量归零)。
+            if ("ROUTE".equals(def.code())) ensureRouteProcessesMutable(no, body, items, def);
             return saveDoc(def, body, items, no, user, markSaved);
         }
         // 档案面板:按客户端声明分流(改动行提交 / 整档提交 / 都不声明=保守只 upsert),
@@ -3765,6 +3769,10 @@ public class ButtonService {
             throw new IllegalStateException("该单据已归档:请先「申请修改」并经管理员审批(状态变为修改中)后再弃审");
         if (!"已审核".equals(status) && !modifying && !changeEffective)
             throw new IllegalStateException("仅已审核/修改中状态可弃审(已归档请先申请修改)");
+        // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):弃审是改工序的唯一入口 ⇒ 在用就不许弃审。
+        //   为什么连"只改个名字"也挡:弃审后这张路线对**新建/结转**工单立刻不可用(要审核状态才可选),
+        //   留下一个半截态;要改名字/备注就等工单完工,不值得为此把路线摘下来。
+        if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "弃审(修改)");
         // 检验目录守卫(2026-09-22 用户口径):挂靠单据在检验目录中已「已完成检验」时不许反审核 ——
         // 需先在检验目录点「修改」把状态回弹为「正在检验中」,再回来反审核修改
         qcCatalog.assertLinkedRowNotCompleted(def.code(), no);
@@ -6082,6 +6090,9 @@ public class ButtonService {
 
     /** 单据作废(软删):yj_doc_status.canceled='Y' + 选单占用释放(文件类面板无流转,语义一致) */
     private Map<String, Object> voidDoc(PanelRegistry.PanelDef def, String no, String user) {
+        // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):作废 = 把路线从在用工单底下抽走
+        //   (报工/台账会退回 DEFAULT_OPS 五道),在用就不许作废/删除。
+        if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "作废/删除");
         // 参照守卫(2026-09-12):立项申请仍被实施计划/数据记录表引用时不可作废——
         // 此前作废只看自身状态,下游单据全部悬空,进度同步与数据记录关联失联。
         // 引用键=文档编号(下游单据存的是它),先把本单的编号解析成文档编号
@@ -6157,6 +6168,79 @@ public class ButtonService {
         }
         if (!refs.isEmpty()) throw new IllegalStateException("该立项申请仍被引用，不可作废：" + String.join("，", refs)
                 + "；请先作废或删除引用单据");
+    }
+
+    /**
+     * 工艺路线:**正在被未完工工单使用**的路线不许改工序(2026-12-04 用户口径「已经在使用的工序不能修改」)。
+     *
+     * <p>判据(与 {@link RouteUsage} 同源):
+     * <pre>
+     *   在用的路线 + 本次提交的工序指纹(工序名称|换算率|加工顺序)与库里**不同** ⇒ 拒绝
+     * </pre>
+     * 只改了标题/备注/生效日期 ⇒ 指纹不变 ⇒ 放行(这类改动不破坏存量台账)。
+     *
+     * <p>为什么必须拦在**保存**这一层:路线不是"审核后才生效的配置副本",{@code ProcessFlow}、
+     * 排产、报工闸门读的都是 {@code bs_route} 的**当前行** —— 工序一改,存量工单按旧路线生成的
+     * {@code wo_process_line} 立刻对不上(2026-12-02 给全部路线加首道「投料」,463 张在制单的
+     * 「成型」可加工量当场归零、手机端一道都报不了,见 tools/archive/_mob-report-route-ops-20261204/)。
+     */
+    private void ensureRouteProcessesMutable(String no, Map<String, Object> body, List<Map<String, Object>> items,
+                                             PanelRegistry.PanelDef def) {
+        String route = blankSafe(no);
+        // 新建路线(还没有编号)⇒ 一定没在用;编号可能在 body 里(单表式面板的表头列也叫 工艺路线编码)
+        if (route.isEmpty()) route = blankSafe(body == null ? null : body.get("工艺路线编码"));
+        if (route.isEmpty()) route = blankSafe(body == null ? null : body.get("编号"));
+        if (route.isEmpty()) return;
+        // ⚠ 明细行的键是**标签**不是物理列名(面板引擎按 yj_field.label 提交):
+        //   换算率 = 标签「计划数量换算率」、加工顺序 = 标签「工序序列」。
+        //   只读列名会把每一行的换算率/加工顺序读成空 ⇒ "什么都没改"也被判成"改了"(2026-12-04 实测踩到)。
+        PanelRegistry.FieldDef rateDef = def.byLabel("计划数量换算率");
+        PanelRegistry.FieldDef seqDef = def.byLabel("工序序列");
+        List<Map<String, Object>> incoming = new ArrayList<>(items.size());
+        for (Map<String, Object> it : items) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("工序名称", pick(it, "工序名称", "工序名称"));
+            row.put("工序编码", pick(it, "工序编码", "工序编码"));
+            row.put("换算率", pick(it, rateDef == null ? null : rateDef.label(), "换算率"));
+            row.put("加工顺序", pick(it, seqDef == null ? null : seqDef.label(), "加工顺序"));
+            incoming.add(row);
+        }
+        List<String> before = RouteUsage.signature(jdbc.queryForList(
+                "SELECT ISNULL(工序名称,N'') AS 工序名称, ISNULL(换算率,1) AS 换算率, ISNULL(加工顺序,999) AS 加工顺序"
+                        + " FROM dbo.bs_route WHERE 工艺路线编码=? AND ISNULL(asp_cancel,'N')<>'Y'", route));
+        List<String> after = RouteUsage.signature(incoming, RouteUsage.nameResolver(jdbc));
+        if (before.equals(after)) return;                       // 只改表头/备注:放行
+        int n = RouteUsage.activeCount(jdbc, route);
+        if (n <= 0) return;                                     // 没在用的路线可以随便改
+        throw new IllegalStateException("工艺路线「" + route + "」正在被 " + n + " 张未完工工单使用("
+                + RouteUsage.sampleText(jdbc, route, 3) + "),不能修改工序(增删/排序/换算率)。"
+                + "工序一改,这些工单按旧路线生成的工序台账就对不上,报工/看板会整片错位;"
+                + "要改请等这些工单完工,或新增一条工艺路线给新工单用。");
+    }
+
+    /** 明细行取值:先按**标签**(引擎口径),空再回退物理列名(老页面/直连接口) */
+    private static Object pick(Map<String, Object> row, String label, String col) {
+        Object v = label == null || row == null ? null : row.get(label);
+        if (v == null || String.valueOf(v).isBlank()) v = row == null ? null : row.get(col);
+        return v;
+    }
+
+    /**
+     * 工艺路线:**在用**就不许弃审/作废(2026-12-04)。
+     *
+     * <p>弃审是"改工序"的唯一入口(已审核单据不许保存),作废等于把路线从在用工单底下抽走
+     * (报工/台账会退回 {@code DEFAULT_OPS} 五道)⇒ 两者都用同一个判据挡。
+     *
+     * @param action 报错文案里的动作名(弃审(修改) / 作废/删除)
+     */
+    private void ensureRouteNotInUse(String no, String action) {
+        String route = blankSafe(no);
+        if (route.isEmpty()) return;
+        int n = RouteUsage.activeCount(jdbc, route);
+        if (n <= 0) return;
+        throw new IllegalStateException("工艺路线「" + route + "」正在被 " + n + " 张未完工工单使用("
+                + RouteUsage.sampleText(jdbc, route, 3) + "),不能" + action + "。"
+                + "要改工序请等这些工单完工,或新增一条工艺路线给新工单用。");
     }
 
     public void deleteForms(String panelCode, List<String> rowCodes) {
