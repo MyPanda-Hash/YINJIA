@@ -124,10 +124,18 @@
         <!-- 赠品数量(2026-12-04 用户口径「生单上加入赠品数量,批次号,仓位不变」):
              与本次送料数量并列的第二个量 —— 赠品不占可送上限(它本来就不计价),批次号/仓位与正常货共用;
              到暂收单由后端拆两行(赠品行 0 价 0 金额、采购订单行号 0)。合单生单页面已有同一列。 -->
+        <!-- 【2026-12-05 修】这里原来写的是 `selectableRow`,**本组件没有这个函数**
+             (真名是 `rowSelectable`,见下方定义;`selectableRow` 只是把两个词写反了)。
+             后果不是"禁用判断失效",而是**整个单元格渲染抛 TypeError**:
+               `_ctx.selectableRow is not a function  at BatchSendDialog.vue  → column.renderCell`
+             ⇒ el-table 无法为「赠品数量」这一列生成 <td>(dev 下表体整块 0 行,生产包下表现为
+               表头 17 th / 每行 16 td),状态格的内容就顶到赠品数量列下面、状态列空白
+               —— 这正是用户看到的「赠品数量怎么是可加入/已完成」。
+             取证:tools/archive/_bsd-gift-col-20261205/README.md -->
         <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
           <template #default="{ row }">
             <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
-              :disabled="!selectableRow(row) || pickRowLocked(pickedKeys, row.lineKey)"
+              :disabled="!rowSelectable(row) || pickRowLocked(pickedKeys, row.lineKey)"
               style="width: 92px" />
           </template>
         </el-table-column>
