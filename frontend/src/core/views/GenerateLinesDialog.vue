@@ -174,15 +174,11 @@
                                :disabled="!selectable(doc, row) || pickRowLocked(picksOfDoc(doc), row.lineKey)"
                                style="width: 84px" />
             </template>
-          </el-table-column>          <!-- 状态(2026-11-28 / 2026-12-05):「已完成」= 采购订单行在金蝶已收满(未入库 0);
-                「金蝶已关闭」= 该行在金蝶被关闭(close_state=1,账面可能还有量但金蝶不许再关联)。
-                两种都不能再送 —— 拿它生单转ERP 必被金蝶拒;其余仍按打印/生单状态显示 -->
-          <el-table-column :label="tt('状态')" width="86" align="center">
+          </el-table-column>          <!-- 状态(2026-11-28):「已完成」= 采购订单行在金蝶已收满(未入库 0),不能再送 ——
+               该分录关联关系已构建完,拿它生单转ERP 必被金蝶拒;其余仍按打印/生单状态显示 -->
+          <el-table-column :label="tt('状态')" width="64" align="center">
             <template #default="{ row }">
-              <el-tooltip v-if="row.金蝶已关闭" :content="tt('该采购订单行在金蝶已关闭（行关闭状态=1），账面剩余量也不能再构建关联关系；需在金蝶反关闭后才能送')" placement="top">
-                <el-tag size="small" type="danger">{{ tt('金蝶已关闭') }}</el-tag>
-              </el-tooltip>
-              <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+              <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
               <el-tag v-else-if="meta.batchFlow" size="small"
                       :type="isPrintedRow(row) ? (row['已生单'] ? 'info' : 'warning') : 'success'">
                 {{ tt(isPrintedRow(row) ? (row['已生单'] ? '已生单' : '已打印') : '未打印') }}

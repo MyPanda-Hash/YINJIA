@@ -139,20 +139,14 @@ public class VoucherFlowService {
                 // 已完成的行进"可送量 0",但**保留在列表里**并打标 —— 现场要看得见"这行为什么不能加了"。
                 Double kdLeft = kdUnInbound(item);
                 boolean done = kdLeft != null && kdLeft <= 0.000001;
-                // 2026-12-05:金蝶**行已关闭**(close_state=1)同样不可再生单 —— 关闭后账面剩下的量
-                // 金蝶不再允许构建关联关系,放行只会造成「生单成功、转ERP 失败」。
-                Boolean closed = kdClosed(item);
-                boolean blocked = done || Boolean.TRUE.equals(closed);
-                if (kdLeft != null || closed != null) {
-                    item.put("已完成", blocked);
-                    item.put("金蝶已关闭", Boolean.TRUE.equals(closed));
-                    item.put("行状态", !blocked ? "可加入"
-                            : Boolean.TRUE.equals(closed) ? "金蝶已关闭" : "已完成");
+                if (kdLeft != null) {
+                    item.put("已完成", done);
+                    item.put("行状态", done ? "已完成" : "可加入");
                 }
-                if (blocked) {
+                if (done) {
                     item.put("剩余数量", 0.0);
                     item.put("可送上限", 0.0);
-                    remain.add(item);        // 仍然返回(给界面打「已完成 / 金蝶已关闭」),但没有任何可送量
+                    remain.add(item);        // 已完成的行仍然返回(给界面打「已完成」),但没有任何可送量
                     continue;
                 }
                 // 行保留条件:还有剩余,或超送额度没用完(剩余=0 仍可收 订单数量×比例)
@@ -342,22 +336,6 @@ public class VoucherFlowService {
         Object v = item == null ? null : item.get("金蝶未入库数量");
         if (v == null || String.valueOf(v).isBlank()) return null;
         try { return Double.parseDouble(String.valueOf(v).trim()); } catch (NumberFormatException e) { return null; }
-    }
-
-    /**
-     * 该订单行在金蝶是否**已被关闭**({@code bl_pu_order.行关闭状态} = 金蝶 {@code close_state} = 1)。
-     *
-     * <p>2026-12-05 现场口径「为什么金蝶系统上已关闭,我这里还能正常生单,需要把这个状态也带入生单进来」:
-     * 只判「未入库 ≤ 0」会把**关闭但账面还有量**的行放行 —— 实例 {@code YJ-20261123-06} 第6行
-     * 40000/已入 6000/未入 34000 却在金蝶已被关闭,生单后转ERP 必报
-     * 「部分数据已经构建了关联关系,无法再构建关联关系」。
-     *
-     * <p>返回 {@code null} = 没有这项数据(非采购订单来源 / 旧库缺列)⇒ 不做判定。
-     */
-    private Boolean kdClosed(Map<String, Object> item) {
-        Object v = item == null ? null : item.get("行关闭状态");
-        if (v == null || String.valueOf(v).isBlank()) return null;
-        return "1".equals(String.valueOf(v).trim());
     }
 
     private String currentUser() {

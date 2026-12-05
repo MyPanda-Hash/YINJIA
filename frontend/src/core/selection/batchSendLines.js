@@ -24,11 +24,10 @@ export function pickedKeySet(picked = []) {
 }
 
 /** 默认勾选范围:还有剩余可送的行(lineKey 升序保持表格顺序)。
- *  2026-12-05:金蝶已关闭 / 已收满的行不进默认勾选(后端已把剩余归 0,这里再兜一层,
- *  免得服务端漏标时把关闭行默认勾上直接送去转ERP)。 */
+ *  已收满(金蝶未入库 ≤ 0 ⇒ 后端打「已完成」)的行不进默认勾选。 */
 export function defaultPickKeys(rows = []) {
   return (rows || [])
-    .filter((r) => Number(r?.剩余数量 || 0) > 0 && !r?.已完成 && !r?.金蝶已关闭)
+    .filter((r) => Number(r?.剩余数量 || 0) > 0 && !r?.已完成)
     .map((r) => r.lineKey)
 }
 

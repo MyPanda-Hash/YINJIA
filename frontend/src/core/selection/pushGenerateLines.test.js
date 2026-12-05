@@ -7,8 +7,6 @@ import {
   docSummary,
   hasKingdeeQty,
   isPrintedRow,
-  kdBlockReason,
-  kdBlocked,
   kingdeeShort,
   kingdeeUnrecvOf,
   mixedBatchBlocked,
@@ -46,42 +44,28 @@ test('capOf:订单行按「数量×(1+比例)−已送+已退回」,隔离行按
 })
 
 /**
- * 2026-12-05 客户口径:「为什么金蝶系统上已关闭,我这里还能正常生单,需要把这个状态也带入生单进来」。
+ * 2026-12-05:金蝶「已收满」的行(标签「已完成」= 金蝶未入库 ≤ 0)前端**不许再自己算一遍上限**。
  *
- * 现场实例 `YJ-20261123-06` 第6行:订单量 40000、已入库 6000、**未入库 34000**(看着还有量),
- * 但该行在金蝶**已被关闭**(行关闭状态=1)⇒ 转ERP 被金蝶以「部分数据已经构建了关联关系」拒。
- * 只按「金蝶未入库 > 0」判可送会放行它;前端还必须**不许自己再算一遍上限**
- * (原来 order 行走 overAllowance 会算出 48000,把后端的 0 覆盖掉)。
+ * 病根:后端已把该行 剩余/可送上限 归 0,但订单行走的是 `overAllowance(数量, 已送, 已退回, 比例)` 现算
+ * ⇒ 又算出 48000 这种虚数,界面上照样能勾、能填,送出去后转ERP 才被金蝶拒。
+ *
+ * ⚠ **只按「已完成」拦**,不再看「行关闭状态」:实测金蝶 `close_state` 与「是否收满」100% 共线
+ * (收满 ⇒ 0、未收满 ⇒ 1),分不出「关闭」和「没收到货」,拿它拦会把正常待收货行全干掉
+ * (现场 2026-12-05「怎么所有单都可补 0」)。见 docs/development/生单带入金蝶行关闭状态-20261205.md §七。
  */
-test('金蝶已关闭 / 已收满的行:可送上限 0、不可勾、不进默认勾选', () => {
-  const closed = orderRow('B#6', 40000, 12000, 0, { 已完成: true, 金蝶已关闭: true, 可送上限: 0, 剩余数量: 0 })
-  const done = orderRow('B#7', 40000, 40000, 0, { 已完成: true, 金蝶已关闭: false, 可送上限: 0, 剩余数量: 0 })
-  const ok = orderRow('B#8', 1000, 0, 0, { 已完成: false, 金蝶已关闭: false })
+test('已完成(已收满)的行:上限 0、不可勾、不进默认勾选;未收满且带关闭状态的行照旧可送', () => {
+  const done = orderRow('B#7', 40000, 40000, 0, { 已完成: true, 可送上限: 0, 剩余数量: 0 })
+  const ok = orderRow('B#8', 1000, 0, 0, { 已完成: false })
+  // 关键回归:金蝶未收满的行即使 close_state=1(行关闭状态),也**必须**保持可送
+  const notDone = orderRow('C#6', 40000, 6000, 0, { 已完成: false, 行关闭状态: '1', 金蝶未入库数量: 34000 })
 
-  // ① 上限:关闭/收满一律 0 —— 不许前端按 overAllowance 再算出 48000
-  assert.equal(capOf(closed, 50), 0, '已关闭行即使超送比例 50% 也不许有可送量')
-  assert.equal(capOf(done, 50), 0, '已收满行同样为 0')
-  assert.equal(capOf(ok, 50), 1500, '正常行口径不变(1000×(1+50%))')
-
-  // ② 勾选:不可勾
-  assert.equal(rowSelectable(closed, 50), false)
+  assert.equal(capOf(done, 50), 0, '已收满的行即使 50% 超送也不许有可送量')
   assert.equal(rowSelectable(done, 50), false)
-  assert.equal(rowSelectable(ok, 50), true)
+  assert.deepEqual(defaultPickKeys([done, ok, notDone]), ['B#8', 'C#6'])
 
-  // ③ 默认勾选:关闭/收满的行不能被默认勾上(否则用户点确定就送出去了)
-  assert.deepEqual(defaultPickKeys([closed, done, ok]), ['B#8'])
-
-  // ④ 原因:关闭优先于收满(处置完全不同:关闭要去金蝶反关闭,收满要加量/加行)
-  assert.equal(kdBlocked(closed), true)
-  assert.equal(kdBlockReason(closed), '金蝶已关闭')
-  assert.equal(kdBlockReason(done), '已完成')
-  assert.equal(kdBlockReason(ok), '')
-  assert.equal(kdBlocked(ok), false)
-
-  // ⑤ 旧数据(后端还没下发这两个键)口径不变,不能把老单据焊死
-  const legacy = orderRow('C#1', 100, 0)
-  assert.equal(capOf(legacy, 0), 100)
-  assert.equal(rowSelectable(legacy, 0), true)
+  assert.equal(capOf(ok, 50), 1500, '正常行口径不变(1000×(1+50%))')
+  assert.equal(rowSelectable(notDone, 0), true, '未收满的行必须仍可送(不能被"关闭状态"误杀)')
+  assert.equal(capOf(notDone, 0), 34000, '未收满的行上限 = 剩余量')
 })
 
 test('rowSelectable:没剩余/没额度 → 不可勾', () => {

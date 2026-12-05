@@ -2608,10 +2608,6 @@ export default {
     '列表已只显示这一家的单据，可用关键字继续模糊搜索': 'Only this supplier is listed now — use the keyword to search within it',
     '可送数量': 'Shippable qty',
     '可加入': 'Available',
-    /* 2026-12-05 生单候选带入金蝶「行关闭状态」:关闭行与已收满行同样不可再生单,但原因/处置不同 */
-    '金蝶已关闭': 'Closed in Kingdee',
-    '该采购订单行在金蝶已关闭（行关闭状态=1），账面剩余量也不能再构建关联关系；需在金蝶反关闭后才能送':
-      'This purchase-order line is closed in Kingdee (line close state = 1). The remaining qty on paper can no longer be linked — reopen the line in Kingdee before shipping',
     '已添加': 'Added',
     /* 2026-11-28 选单窗按金蝶改成「一张单据多行物料」:状态多了「部分已添加」,并加了本页全选/行灰显提示 */
     '部分已添加': 'Partly added',
