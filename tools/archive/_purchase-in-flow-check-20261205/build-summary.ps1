@@ -53,7 +53,7 @@ foreach ($m in $data.materials) {
     $poSorted = $po | Sort-Object { $d = D (ColVal $_ '单据日期'); if ($d) { $d } else { [datetime]::MinValue } } -Descending
     $poDec = @($poSorted | Where-Object { $d = D (ColVal $_ '单据日期'); $d -and $d -ge [datetime]'2026-12-01' })
     if ($poDec.Count -gt 0) {
-        $poText = (($poDec | Select-Object -First 2 | ForEach-Object { Fmt (ColVal $_ '单据编号') (ColVal $_ '单据日期') (Qty (ColVal $_ '数量') (ColVal $_ '单位')) }) -join '、')
+        $poText = (($poDec | Select-Object -First 2 | ForEach-Object { Fmt (ColVal $_ '单据编号') (ColVal $_ '单据日期') (Qty (ColVal $_ '数量') (ColVal $_ '单位')) }) -join ([string][char]10))
     } elseif ($poSorted.Count -gt 0) {
         $top = $poSorted | Select-Object -First 1
         $poText = '无（最新 ' + (FmtPlain (ColVal $top '单据编号') (ColVal $top '单据日期') (Qty (ColVal $top '数量') (ColVal $top '单位'))) + '）'
@@ -67,23 +67,29 @@ foreach ($m in $data.materials) {
         $recvText = ((@($recvSorted) | Select-Object -First 2 | ForEach-Object {
             $q = QtyFromDetail (ColVal $_ '明细')
             Fmt (ColVal $_ '单号') (ColVal $_ '单据日期') $q
-        }) -join '、')
+        }) -join ([string][char]10))
     } else { $recvText = '0 张' }
 
     # 来料检验单
     $inspSorted = $insp | Sort-Object { $d = D (ColVal $_ '单据日期'); if ($d) { $d } else { [datetime]::MinValue } } -Descending
     if ($inspSorted.Count -gt 0) {
-        $inspText = ((@($inspSorted) | Select-Object -First 2 | ForEach-Object { Fmt (ColVal $_ '单据编号') (ColVal $_ '单据日期') '' }) -join '、')
+        $inspText = ((@($inspSorted) | Select-Object -First 2 | ForEach-Object { Fmt (ColVal $_ '单据编号') (ColVal $_ '单据日期') '' }) -join ([string][char]10))
     } else { $inspText = '0 张' }
 
     # 采购入库单（只看 MES 生成的，排除历史 CGRK 期初）
     $pinMes = @($pin | Where-Object { (ColVal $_ '单据编号') -notlike 'CGRK-*' })
     $pinSorted = $pinMes | Sort-Object { $d = D (ColVal $_ '单据日期'); if ($d) { $d } else { [datetime]::MinValue } } -Descending
     if ($pinSorted.Count -gt 0) {
-        $pinText = ((@($pinSorted) | Select-Object -First 2 | ForEach-Object { Fmt (ColVal $_ '单据编号') (ColVal $_ '单据日期') (Qty (ColVal $_ '实收数量') (ColVal $_ '计量单位')) }) -join '、')
+        $pinText = ((@($pinSorted) | Select-Object -First 2 | ForEach-Object { Fmt (ColVal $_ '单据编号') (ColVal $_ '单据日期') (Qty (ColVal $_ '实收数量') (ColVal $_ '计量单位')) }) -join ([string][char]10))
     } else { $pinText = '0 张' }
 
-    $rowsOut += , @($m.MES编码 + ' ' + $m.物料名称, $poText, $recvText, $inspText, $pinText)
+    $rowsOut += [pscustomobject]@{
+        Mat  = [string]($m.MES编码 + ' ' + $m.物料名称)
+        Po   = [string]$poText
+        Recv = [string]$recvText
+        Insp = [string]$inspText
+        Pin  = [string]$pinText
+    }
 }
 
 $excel = New-Object -ComObject Excel.Application
@@ -111,14 +117,16 @@ for ($i = 0; $i -lt $headers.Count; $i++) {
 }
 $r = 4
 foreach ($row in $rowsOut) {
+    $vals = @([string]$row.Mat, [string]$row.Po, [string]$row.Recv, [string]$row.Insp, [string]$row.Pin)
     for ($i = 0; $i -lt 5; $i++) {
         $c = $ws.Cells.Item($r, $i + 1)
-        $c.Value2 = $row[$i]
+        $c.Value2 = $vals[$i]
         $c.WrapText = $true
+        $c.IndentLevel = 1
+        $c.Font.Size = 10.5
         $c.VerticalAlignment = -4108
         if ($i -eq 0) { $c.HorizontalAlignment = -4131 } else { $c.HorizontalAlignment = -4108 }
     }
-    $ws.Rows.Item($r).RowHeight = 46
     $r++
 }
 
@@ -129,11 +137,18 @@ $rng.Borders.Weight = 2
 $ws.Range($ws.Cells.Item(3, 1), $ws.Cells.Item(3, 5)).Borders.Item(9).LineStyle = 1
 $ws.Range($ws.Cells.Item(3, 1), $ws.Cells.Item($lastRow, 5)).Borders.Item(12).LineStyle = 1
 
-$ws.Columns.Item(1).ColumnWidth = 26
-$ws.Columns.Item(2).ColumnWidth = 30
-$ws.Columns.Item(3).ColumnWidth = 30
-$ws.Columns.Item(4).ColumnWidth = 16
-$ws.Columns.Item(5).ColumnWidth = 30
+$ws.Rows.Item(3).RowHeight = 30
+$ws.Columns.Item(1).ColumnWidth = 36
+$ws.Columns.Item(2).ColumnWidth = 40
+$ws.Columns.Item(3).ColumnWidth = 42
+$ws.Columns.Item(4).ColumnWidth = 14
+$ws.Columns.Item(5).ColumnWidth = 42
+
+# 行高交给 Excel 自动适应（固定高度会把多行文本压扁 = 现场报的"挤在一起"），再兜一个最小高度
+for ($i = 4; $i -le $lastRow; $i++) {
+    $ws.Rows.Item($i).AutoFit() | Out-Null
+    if ($ws.Rows.Item($i).RowHeight -lt 32) { $ws.Rows.Item($i).RowHeight = 32 }
+}
 
 $ws.PageSetup.Orientation = 2
 $ws.PageSetup.Zoom = $false
@@ -151,5 +166,5 @@ $excel.Quit()
 if (Test-Path $xlsxPath) {
     $f = Get-Item $xlsxPath
     Write-Output ('OK ' + $f.FullName + '  ' + [math]::Round($f.Length / 1KB, 1) + ' KB')
-    foreach ($row in $rowsOut) { Write-Output ($row -join ' | ') }
+    foreach ($row in $rowsOut) { Write-Output (($row.Mat, $row.Po, $row.Recv, $row.Insp, $row.Pin) -join ' || ') }
 } else { Write-Output 'FAIL' }
