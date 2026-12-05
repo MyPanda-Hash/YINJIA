@@ -154,15 +154,36 @@ export function semiLabelHtml(labels, size = {}) {
   const list = (Array.isArray(labels) ? labels : []).filter((l) => l && (l.物料编码 || l.物料名称))
   const w = Number(size.w) > 0 ? Number(size.w) : LABEL_SIZE.w
   const h = Number(size.h) > 0 ? Number(size.h) : LABEL_SIZE.h
+  // 🔴🔴 2026-12-08 用户报障:「标识卡打印,**偶数页会出现空页**」—— 浏览器这条通道的根因在这里。
+  //
+  //   改之前的写法是 `.lbl{width:100mm;height:120mm;border:0.35mm solid;padding:…;page-break-after:always}`。
+  //   看着对,实际叠了三个坑:
+  //     ① **每张无条件强制分页**(`page-break-after:always`)+ 末尾内容:最后一张后面被 `:last-child`
+  //        改成 auto 只是"不分页",但打印层(`#yj-print-host`)是个普通块,强制 break 之后那一页
+  //        仍会被算进去 ⇒ 一张标签 = 2 页,**空页全在偶数位**;
+  //     ② **盒高 = 纸高**:`height:120mm` 再叠 `border`/`padding`,只要 `box-sizing` 没兜住,
+  //        盒子的外边尺寸就超过 120mm ⇒ 引擎把一张标签断成两页,第二页空白;
+  //     ③ 纵向 `flex` 容器里的强制分页在 Blink 上会额外生成分页点。
+  //
+  //   ⇒ 现在(三条一起才成立,实测见 tools/archive/_semi-label-blank-page-20261208/):
+  //     ① 分页**只加在"后面还有标签"的那张上**(`.lbl:not(:last-child)`),最后一张不分页 ⇒ 末尾不多纸;
+  //     ② 盒高**仍写死毫米**(`height:120mm`)—— ⚠ 不能用 `height:100%`:父级没有确定高度,
+  //        实测标签会被压成 189px(纸高 453px),整个版面塌掉;
+  //     ③ `box-sizing:border-box`(文件顶部 `*` 规则已给)保证边框/内边距算在 120mm **里面**,
+  //        再加 `max-height` 兜一层,物理上不可能超出一页;`break-inside:avoid` 不许被劈开。
+  //   ⚠ 纸型仍是 `@page{size:100mm 120mm;margin:0}`;真实标签机的纸不一样就改 `LABEL_SIZE` 那一行。
   const style = ''
     + `@page{size:${w}mm ${h}mm;margin:0}`
     + '*{box-sizing:border-box}'
-    + 'body{margin:0;font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif;color:#000}'
+    + 'html,body{margin:0;padding:0}'
+    + 'body{font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif;color:#000}'
     // 整张贴纸:细边框 + 内容自上而下排,二维码贴右下
-    + `.lbl{position:relative;width:${w}mm;height:${h}mm;border:0.35mm solid #000;`
-    + 'padding:9mm 8mm 6mm;page-break-after:always;break-after:page;overflow:hidden;'
+    + `.lbl{position:relative;width:${w}mm;height:${h}mm;max-height:${h}mm;`
+    + 'border:0.35mm solid #000;padding:9mm 8mm 6mm;overflow:hidden;'
+    + 'break-inside:avoid;page-break-inside:avoid;'
     + 'display:flex;flex-direction:column}'
-    + '.lbl:last-child{page-break-after:auto;break-after:auto}'
+    // 只在"后面还有标签"时分页;最后一张不分页(否则末尾必多一张白纸)
+    + '.lbl:not(:last-child){break-after:page;page-break-after:always}'
     + '.rows{display:flex;flex-direction:column;gap:3.4mm}'
     // 一行 = 「标签:值」,标签 4 字宽(与样张「数  量」对齐感一致),值带下划线
     + '.row{display:flex;align-items:flex-end;gap:1.5mm;font-size:3.6mm;line-height:1.15}'
@@ -186,7 +207,7 @@ export function semiLabelHtml(labels, size = {}) {
     ['生产日期', l.生产日期],
   ])
 
-  const html = list.map((l) => {
+  const html = list.map((l, i) => {
     const rows = rowsOf(l)
       .map(([k, v]) => {
         const val = String(v ?? '').trim()
@@ -195,8 +216,10 @@ export function semiLabelHtml(labels, size = {}) {
       })
       .join('')
     const qr = String(l.二维码图 || '')
+    // 最后一张打个标记:分页规则靠 `.lbl:not(:last-child)` 判定,这里只是给探针/单测一个稳定钩子
+    const last = i === list.length - 1 ? ' is-last' : ''
     return ''
-      + '<div class="lbl">'
+      + '<div class="lbl' + last + '">'
       + '  <div class="rows">\n' + rows + '\n  </div>'
       + '  <div class="qr">' + (qr ? '<img src="' + esc(qr) + '" alt="qr">' : '<span class="none"></span>') + '</div>'
       + '</div>'
