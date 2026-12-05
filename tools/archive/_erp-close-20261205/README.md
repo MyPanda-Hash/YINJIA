@@ -2,7 +2,17 @@
 
 对应文档:`docs/development/生单带入金蝶行关闭状态-20261205.md`
 
-全部只读(除临时实例 8091 的接口调用),不写金蝶、不写 MES。
+## 界面截图(ego 浏览器,2026-12-05)
+
+| 图 | 说明 |
+|---|---|
+| `生单-金蝶已关闭-分批送料-20261205.png` | **核心证据**:「分批送料 · YJ-20261120-01」—— 行2~5 状态列红标 **金蝶已关闭**、可送上限 **0**、本次送料数量输入框禁用;行1 灰标 `已完成`(金蝶未入库 −20);底部「已选 0 行 · 本次合计 0」。改动前这些行是可勾、可填(截图里第6行能算到 48000) |
+| `采购订单-可补0-20261205.png` | 采购订单页 YJ-20261120-01:「送料 已送 0 批 / 剩余 0 / **可补 0**」—— 该单已无可送量 |
+
+截图环境:`vite 5175 → 新后端 8091`(见 `_vite-5175-proxy-8091.config.js`),**不动**用户正在看的 8090/5173;
+账套 = 本机正式库 `HSDZ_MES`;复跑脚本 `round-01/04/05/14.mjs`。
+
+## 数据侧探针(全只读,不写金蝶、不写 MES)
 
 | 文件 | 用途 |
 |---|---|
@@ -35,7 +45,17 @@ java "-Dstdout.encoding=UTF-8" -cp tools\lib\mssql-jdbc.jar tools\SqlRunner.java
 cd backend; ..\tools\apache-maven-3.9.9\bin\mvn.cmd -o -DskipTests spring-boot:run "-Dspring-boot.run.arguments=--server.port=8091"
 node tools\archive\_erp-close-20261205\_verify-batchLines.mjs     http://127.0.0.1:8091 YJ-20261120-01 YJ-20261121-01
 node tools\archive\_erp-close-20261205\_verify-voucherSources.mjs http://127.0.0.1:8091
+
+# 界面截图(见上表)
+cd frontend; npx vite --config ..\tools\archive\_erp-close-20261205\_vite-5175-proxy-8091.config.js
+ego-browser nodejs -e "await import('file:///D:/YINJIA-main/tools/archive/_erp-close-20261205/round-14.mjs')"
 ```
 
-⚠ `SqlRunner` 单条语句输出上限 50 行;`SET NOCOUNT ON`/`PRINT` 会让同批次后续 SELECT 不执行
-(execute() 返 false 且 updateCount=-1 会 break)⇒ 脚本里每段用 `GO` 分隔、不要靠 PRINT。
+## 两个坑
+
+1. **`ego page.screenshot()` 返回的是临时文件路径(字符串),不是 Buffer** —— 直接
+   `fs.writeFile(dst, buf)` 会把那 62 字节的路径当图片写下去;要 `fs.copyFile(tmp, dst)`。
+   截图前先 `Browser.getWindowForTarget` + `Browser.setWindowBounds {windowState:'normal'}`,
+   否则窗口最小化时拿到的是占位图。
+2. **`SqlRunner` 单条语句输出上限 50 行**;`SET NOCOUNT ON`/`PRINT` 会让同批次后续 SELECT 不执行
+   (`execute()` 返 false 且 `updateCount=-1` 会 break)⇒ 脚本里每段用 `GO` 分隔、不要靠 PRINT。
