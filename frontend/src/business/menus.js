@@ -727,9 +727,14 @@ export const menuTree = [
           // 审批通过 → 产成品入库单(合格数量>0) / 不合格品处理单(自制物料)(检验结论=不合格)。
           { code: 'qcSelfInspRec', title: '检验数据记录（自制）', path: '/panelx/list/QC_SELF_INSP_REC', icon: 'Document', panelCode: 'QC_SELF_INSP_REC', operationName: '新增流程' },
           // 待检验目录（自制）(2026-12-04 用户口径:「检验数据记录（自制）也要增加一个待检验目录（自制）,
-          // 不使用原有的待检验目录防止冲突」):独立 flat 只读面板 QC_SELF_CATALOG / 视图 v_qc_self_catalog,
-          // 一行 = 一张仍在检验中的自制记录(草稿/审批中);已审核的到上面的「检验数据记录（自制）」列表看。
+          // 不使用原有的待检验目录防止冲突」):独立只读面板 QC_SELF_CATALOG / 视图 v_qc_self_catalog,
+          // 一行 = 一张仍在检验中的自制记录(草稿/审批中);已审核的到下面的「检验数据记录明细表（自制）」查。
+          // 2026-12-05 改成**单据式只读纸张目录**(参照来料 QC_CATALOG):纸张 + 类别归块 + 单号 📄/↗ + 整张打印。
           { code: 'qcSelfCatalog', title: '待检验目录（自制）', path: '/panelx/list/QC_SELF_CATALOG', icon: 'Notebook', panelCode: 'QC_SELF_CATALOG' },
+          // 检验数据记录明细表（自制）(2026-12-05 用户口径:「这个增加后需要一个数据记录表列表(自制)，
+          // 同样参照当前的来料检验的列表实现」):平表只读报表,一行 = 一张 ZZJY 记录,
+          // 数据来自视图 v_qc_self_insp_rec_detail(见 tools/migrate-selfmade-insp-rec-detail-20261205.sql)。
+          { code: 'qcSelfInspRecDetail', title: '检验数据记录明细表（自制）', path: '/panelx/list/QC_SELF_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
           // 检验数据记录明细表(2026-11-11 用户口径):检验数据记录的可查询明细表 —— 一行 = 一条检验数据记录,
           // 带 来料检验单号+行号 / 检验数据记录单号 / 采购订单号+行号 / 送料暂收单号+行号 / 采购入库单号+行号;
           // 前两个可点跳转,后三组只显示不跳(「只有上面两个才用」),50 行一页。

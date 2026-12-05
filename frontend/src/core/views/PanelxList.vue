@@ -208,6 +208,14 @@
           :head="cur" :fields="sheetAllFields" :editable="draftEditable && !annOn"
           @dirty="markInlineDirty"
         />
+        <!-- 待检验目录（自制）(QC_SELF_CATALOG,2026-12-05):同一套纸张控制列表形态,但**只读、无「完成检验」**
+             —— 自制链路没有检验单/暂收单两张单,记录审批通过即完成(行自动从本表消失),弃审自动回来。
+             数据 = 只读视图 v_qc_self_catalog;列/归块/单号链接/定位/导出/打印都在 QcSelfCatalogSheet 里。 -->
+        <QcSelfCatalogSheet
+          v-else-if="panelCode === 'QC_SELF_CATALOG'"
+          ref="approvalSheetRef"
+          :head="cur" :fields="sheetAllFields" :editable="false"
+        />
         <!-- 来料品质·检验数据记录(QC_INSP_REC):纸张式检验报告,与原表「检验数据记录模版」一比一 -->
         <!-- 2026-12-04 自制物料检验链路:「检验数据记录（自制）」QC_SELF_INSP_REC **复用同一份纸面**
              (SPEC §4.2),差异只走 `:variant`(self / incoming):
@@ -487,18 +495,24 @@
             </div>
             <div v-else class="as-side-btns">
               <div class="as-side-section">{{ tt('① 查找') }}</div>
-              <!-- 查询单据:编号模糊(单据编号/文档编号) + 首次归档时间区间(所有文件面板)
-                   ⚠ 产品文件列表(单单据+矩阵)改叫「查询产品」:按产品编号筛矩阵行 -->
-              <div class="as-side-btn" @click="docQueryVisible = true">{{ tt(isProdDocMatrix ? '查询产品' : '查询单据') }}</div>
-              <!-- 模糊搜索:字段+内容(表头/明细/全部字段)多条件 AND,命中一张直接跳转,多张列清单;
-                   矩阵面板的字段清单换成矩阵列(产品编号/是否受控/受控日期/状态（任一文件）) -->
-              <div class="as-side-btn" @click="openFuzzy">{{ tt('模糊搜索') }}</div>
-              <!-- 单据预览:全量单据卡片化预览(关键信息摘要),快速分辨并跳转——文件档案查看效果;
-                   矩阵面板的卡片 = 产品行(编号 + 受控 + 4 个文件状态) -->
-              <!-- 2026-11-13 用户口径：「把侧边栏换成右边展开，使用的时候替换右边栏，要有返回按钮」。
-                   ⇒ 产品信息表 / 立项申请：点本按钮把**右侧操作栏整体换成预览面板**（带返回）；
-                     其余面板仍走原来的窄侧栏卡片预览（openDocPreview），行为逐字不变。 -->
-              <div class="as-side-btn" @click="openPreviewEntry()">{{ tt(isProdDocMatrix ? '产品预览' : previewBtnLabel) }}</div>
+              <!-- 待检验目录（自制）(2026-12-05):singleDoc 纸张目录,全部行都在同一张「目录单」里
+                   ⇒ 「查询」不该去别的单据里找,而是**在本单的行里定位**(与来料目录 2026-11-12 口径同源)。
+                   故这三个单据级查找按钮对它无意义,只留一个「查询定位」(点开同一个条件弹窗)。 -->
+              <template v-if="!rowLocatePanel">
+                <!-- 查询单据:编号模糊(单据编号/文档编号) + 首次归档时间区间(所有文件面板)
+                     ⚠ 产品文件列表(单单据+矩阵)改叫「查询产品」:按产品编号筛矩阵行 -->
+                <div class="as-side-btn" @click="docQueryVisible = true">{{ tt(isProdDocMatrix ? '查询产品' : '查询单据') }}</div>
+                <!-- 模糊搜索:字段+内容(表头/明细/全部字段)多条件 AND,命中一张直接跳转,多张列清单;
+                     矩阵面板的字段清单换成矩阵列(产品编号/是否受控/受控日期/状态（任一文件）) -->
+                <div class="as-side-btn" @click="openFuzzy">{{ tt('模糊搜索') }}</div>
+                <!-- 单据预览:全量单据卡片化预览(关键信息摘要),快速分辨并跳转——文件档案查看效果;
+                     矩阵面板的卡片 = 产品行(编号 + 受控 + 4 个文件状态) -->
+                <!-- 2026-11-13 用户口径：「把侧边栏换成右边展开，使用的时候替换右边栏，要有返回按钮」。
+                     ⇒ 产品信息表 / 立项申请：点本按钮把**右侧操作栏整体换成预览面板**（带返回）；
+                       其余面板仍走原来的窄侧栏卡片预览（openDocPreview），行为逐字不变。 -->
+                <div class="as-side-btn" @click="openPreviewEntry()">{{ tt(isProdDocMatrix ? '产品预览' : previewBtnLabel) }}</div>
+              </template>
+              <div v-else class="as-side-btn" @click="openQueryDialog">{{ tt('查询定位') }}</div>
               <!-- 流程管控(2026-11-11 用户口径:「新的流程管控面板应该放在产品文件列表」)——
                    入口就放在这张表的侧栏,点开是**独立页面** /rd/productFlow(版式照项目流程管控:
                    KPI + 检索 + 5 步时间轴),不再是本页里的内嵌切换。 -->
@@ -729,6 +743,7 @@
                 @click="onSideAction('导出')"
               >{{ tt('导出') }}</div>
               <div
+                v-if="!sideReadonly"
                 class="as-side-btn"
                 :class="{ disabled: isDisabled('扫描填单') }"
                 @click="onSideAction('扫描填单')"
@@ -779,11 +794,11 @@
                    判据一条没改:删除走 isApprovalDoc;撤回删除/修改申请只在自己那个申请态出现;
                    弃审走 canUnauditHere(已审核·已归档 + 审批权或四文件责任人,与后端 unaudit 同口径);
                    QC/标准流面板沿用原「有审批权就给按钮、按状态置灰」的显隐口径。 -->
-              <div v-if="isApprovalDoc || curDocStatus === '修改申请中' || canUnauditHere || (hasApprovalBtns && canApproveHere())"
+              <div v-if="!sideReadonly && (isApprovalDoc || curDocStatus === '修改申请中' || canUnauditHere || (hasApprovalBtns && canApproveHere()))"
                    class="as-side-section">{{ tt('⑤ 危险操作') }}</div>
               <!-- 删除组:整单删除;下拉含管理员删除审批(通过/驳回);删除申请中出「撤回删除申请」(卡死单据出口)。
                    菜单贴底 ⇒ flip-up 向上展开(否则超出侧栏可视区)。 -->
-              <div class="as-side-del danger" v-if="isApprovalDoc">
+              <div class="as-side-del danger" v-if="isApprovalDoc && !sideReadonly">
                 <div class="as-side-btn-row">
                   <div class="as-side-btn" style="flex: 1" @click="onSideAction('删除')">{{ tt('删除') }}</div>
                   <div class="as-side-caret" :title="tt('更多操作')" @click.stop="openDelMenu = !openDelMenu">▼</div>
@@ -1082,6 +1097,12 @@
                     class="doc-no-link"
                     :title="tt('点击跳转到该单据')"
                     @click.stop="gotoLinkedDoc(row[column.prop], qcRecLinkPanel(column.prop))">{{ row[column.prop] }}</span>
+              <!-- 检验数据记录明细表（自制）(2026-12-05):检验数据记录单号 → QC_SELF_INSP_REC;
+                   来源单号 → 制程记录 /rd/selfmadeEntry?docNo=(自定义页,先登记页签再跳)。契约见 qcSelfRecDetail。 -->
+              <span v-else-if="selfRecLinkKind(column.prop) && row[column.prop]"
+                    class="doc-no-link"
+                    :title="tt('点击跳转到该单据')"
+                    @click.stop="openSelfRecLink(row, column.prop)">{{ row[column.prop] }}</span>
               <span v-else>{{ row[column.prop] }}</span>
             </template>
             <template #header>
@@ -3022,6 +3043,9 @@ import { provideAnnotations, ANN_KEY } from '@core/panel/annotationBus.js'
 import { ANNOTATION_COLORS } from '@core/panel/docAnnotation.js'
 import ProgressControlSheet from './ProgressControlSheet.vue'
 import QcCatalogSheet from './QcCatalogSheet.vue'
+// 待检验目录（自制）(2026-12-05):参照来料 QcCatalogSheet 的纸张控制列表;数据来自只读视图
+// v_qc_self_catalog,完成 = 记录审批通过(行自动消失),不做人工「完成检验」。
+import QcSelfCatalogSheet from './QcSelfCatalogSheet.vue'
 import QcInspRecSheet from './QcInspRecSheet.vue'
 import ProdDocListSheet from './ProdDocListSheet.vue'
 import DataRecordSheet from './DataRecordSheet.vue'
@@ -3052,6 +3076,9 @@ import { isQcInspReqPanel } from './qcInspReqConfig'
 // 2026-11-24:该表的这两处渲染在 merge 9e8e5db2c(2026-11-13)里被整段丢掉,本次按原实现恢复
 // (常量的定义一直都在,丢的只是 PanelxList 里的渲染与动作 —— 详见下方 qcRecDetailLinks 段注释)。
 import { QC_REC_DETAIL_PANEL, QC_REC_DETAIL_LINKS, QC_REC_DETAIL_REOPEN } from '@core/qc/qcInspRecDetail'
+// 检验数据记录明细表（自制）(2026-12-05,参照来料 QC_INSP_REC_DETAIL):单号列 → 目标面板/自定义页。
+// 与来料那份**分开成两个模块**(来料是只读参照,不因本页改造被牵连);跳转一律过面板查看权。
+import { QC_SELF_REC_DETAIL_PANEL, selfRecDetailLink, selfRecJumpTarget } from '@core/qc/qcSelfRecDetail'
 import { approvalSheetCfg, planSheetCfg, qcSheetCfgs, sampleExtSheetCfg, sampleIntSheetCfg, sampleNdSheetCfg, fixedSheetWidth } from './docSheetConfigs'
 // 不合格品处理单(制程/成品)表头两格:不合格品数量 ≤ 生产量、比例自动算(2026-12-03 用户口径)。
 // 纸面显示在 DocSheet(同一份纯函数),这里是**保存闸门**;后端 ButtonService 再拦一道。
@@ -3122,6 +3149,9 @@ const isApprovalDoc = computed(() => ['RD_APPROVAL', 'RD_PLAN', 'RD_PROGRESS', '
   //   与来料记录**共用同一份纸面**（QcInspRecSheet，:variant="self"），必须同属文书式面板，
   //   否则会掉进「表头字段平铺 + 明细表格」的数据页分支 —— 纸面根本不会渲染（见模板 175 行那段）。
   'QC_SELF_INSP_REC',
+  // 待检验目录（自制）(2026-12-05):单据式纸张控制列表(QcSelfCatalogSheet)。列进来才会走
+  // 「纸张 + 右侧竖排按钮」分支,否则会掉进「表头字段平铺 + 明细表格」的数据页。
+  'QC_SELF_CATALOG',
   // 制程检验单(2026-10-12):用户口径「参考检验数据记录的做法」—— 作为文书式面板,
   // 整页纸张居中 + 功能按钮右侧竖排,由 QcProcInspSheet 以报表形态接管
   'QC_PROC_INSP', 'QC_FIRST_INSP',
@@ -6337,7 +6367,28 @@ const queryDialogFields = computed(() => {
  * Cannot access 'READONLY_PANELS' before initialization(合并后 dev 控制台连报 4 次,实测)。
  * 常量一律前置,消灭 TDZ。
  */
-const READONLY_PANELS = ['ERPLG', 'ERPLG_ROW', 'RD_PROGRESS']
+const READONLY_PANELS = ['ERPLG', 'ERPLG_ROW', 'RD_PROGRESS',
+  // 待检验目录（自制）(2026-12-05):只读纸张目录,数据全由视图派生;服务端同名单
+  // (PanelPermissionService.READONLY_PANELS)是权威闸门,这里只负责把写按钮摘掉。
+  'QC_SELF_CATALOG',
+  // 检验数据记录明细表（自制）(2026-12-05):平表只读报表,理由同上(来料那张 QC_INSP_REC_DETAIL 也是只读)。
+  'QC_SELF_INSP_REC_DETAIL']
+/**
+ * 「查询 = 在本单的行里定位」的面板(2026-12-05):这类面板是 **singleDoc**,全部行都在同一张单据里,
+ * 服务端按明细字段 EXISTS 过滤只会命中同一张单、返回全部行(用户观感=查询没反应)。
+ * ⇒ 查询条件交给纸面组件在行里过滤(定位条 + 匹配 N 行 + 清除定位 + 落点闪一下),
+ * 与来料目录 2026-11-12 的口径一致。**默认空名单**:只登记自制目录,来料一字节不动。
+ * ⚠ 来料 QC_CATALOG 的同一功能在 PanelxList 里的接线 2026-11 之后丢了(只剩纸面组件里的 applyLocate),
+ * 本名单刻意不把 QC_CATALOG 加回来 —— 那是另一个任务,别顺手改来料行为。
+ */
+const ROW_LOCATE_PANELS = ['QC_SELF_CATALOG']
+const rowLocatePanel = computed(() => ROW_LOCATE_PANELS.includes(String(panelCode.value || '')))
+/**
+ * 侧栏「只读模式」:命中文书式只读面板(READONLY_PANELS)时,把**硬编码**的写入口一并摘掉
+ * —— 顶部工具栏/本单操作组已按 READONLY_PANELS 过滤,但「扫描填单」「删除」在模板里是写死的,
+ * 只靠服务端 403 会留一排"点了才报错"的按钮(2026-12-05 自制目录实测:侧栏出现 扫描填单/删除)。
+ */
+const sideReadonly = computed(() => READONLY_PANELS.includes(String(panelCode.value || '')))
 /**
  * 写操作仅管理员的面板(与服务端 PanelPermissionService.ADMIN_ONLY_PANELS 同源)。
  * 2026-10-18:原先"连看都不给",用户追加"给非管理员开只读" ⇒ 非管理员进这两张面板时
@@ -8104,6 +8155,35 @@ function gotoLinkedDoc(no, targetPanel) {
   router.push({ path: '/panelx/list/' + targetPanel, query: { docNo: v } })
 }
 
+/* ══════════ 检验数据记录明细表（自制）(QC_SELF_INSP_REC_DETAIL,2026-12-05) ══════════
+ * 与来料那张表同形:单号列可点跳转。差异 = 「来源单号」跳**自定义页** /rd/selfmadeEntry
+ * (不是 /panelx/list/:panelCode),必须先 tabs.open 把 docNo 登记到页签,否则制程记录页签
+ * 已打开时切走再回来会退回空白新单(2026-12-04 修过的坑)。
+ * 判定/目标/权限唯一真源 = @core/qc/qcSelfRecDetail(纯函数,有单测)。 */
+const selfRecDetailOn = computed(() => String(panelCode.value) === QC_SELF_REC_DETAIL_PANEL)
+
+/** 该列是不是可跳转的单号列;是则返回目标配置 */
+function selfRecLinkKind(prop) {
+  return selfRecDetailOn.value ? selfRecDetailLink(panelCode.value, prop) : null
+}
+
+/** 点单号 → 跳目标(面板 / 自定义页);无查看权只提示,不发路由 */
+function openSelfRecLink(row, prop) {
+  const no = String(row?.[prop] ?? '').trim()
+  const target = selfRecJumpTarget(
+    { isAdmin: user.isAdmin, visiblePanels: user.visiblePanels }, prop, no)
+  if (!target.ok) {
+    if (target.reason === 'no-permission') {
+      ElMessage.warning(tt('无查看该面板的权限') + ':' + tt(target.title))
+    }
+    return
+  }
+  if (target.kind === 'route') {
+    tabs.open({ path: target.path, title: tt(target.title), query: { docNo: no } })
+  }
+  router.push({ path: target.path, query: target.query })
+}
+
 /** 已完成检验的行 →「取消完成」:回弹为正在检验中,并写一条修改记录(后端 QC_CATALOG「修改」) */
 async function reopenCatalogRow(row) {
   const cfg = QC_REC_DETAIL_REOPEN
@@ -9436,7 +9516,7 @@ const isOqcSheetPanel = computed(() => String(panelCode.value) === 'QC_OQC_REPOR
 const sheetExcelDesc = computed(() => {
   const code = String(panelCode.value)
   if (code === 'QC_PROC_INSP' || code === 'QC_FIRST_INSP') return tt('导出当前这张纸，版式与纸面一致')
-  if (code === 'RD_PROGRESS' || code === 'QC_CATALOG') return tt('按纸面列定义导出全部行')
+  if (code === 'RD_PROGRESS' || code === 'QC_CATALOG' || code === 'QC_SELF_CATALOG') return tt('按纸面列定义导出全部行')
   // 出厂检验报告:面板上的纸是**连续 HTML**,PDF/Excel 都改走服务端受控表单报表(见 downloadOqcReport),
   // 与「导出报表」同一份模板 ⇒ 文案要说清楚,别让人以为导的是屏幕这张截图。
   if (code === 'QC_OQC_REPORT') return tt('服务端受控表单版式（与「导出报表」同一份模板，按 A4 分页）')
@@ -10170,6 +10250,7 @@ async function exportSheetExcel() {
   const catalogExporter = {
     RD_PROGRESS: 'exportProgressExcel',
     QC_CATALOG: 'exportCatalogExcel',
+    QC_SELF_CATALOG: 'exportSelfCatalogExcel',
     QC_PROC_INSP: 'exportProcInspExcel',
     QC_ASM_INSP: 'exportProcInspExcel',
     QC_FIRST_INSP: 'exportFirstInspExcel',
@@ -12366,6 +12447,13 @@ function onQueryRefConfirm(rows) {
 }
 
 function applyHeaderQuery() {
+  // 待检验目录（自制）(2026-12-05):singleDoc 纸张目录 —— 查询条件不进服务端(只会命中原单、返回全部行),
+  // 而是交给纸面在**本单的行里定位**。必须先 await:上一版(来料 2026-11-12)漏 await 拿到 Promise,
+  // 命中数恒判为 0、永远弹「没有匹配的行」(当时实测踩过)。
+  return applyHeaderQueryAsync()
+}
+
+async function applyHeaderQueryAsync() {
   // 查询弹窗面板:单据日期(区间)必填;台账加验 仓库/存货 必填(单一仓库的一种存货)
   // 判据在 @core/report/reportQuery.validateReportQuery(单测钉死),这里只映射提示文案。
   if (reportQueryDialog.value) {
@@ -12402,6 +12490,15 @@ function applyHeaderQuery() {
   rqdDone.value = true // 已通过弹窗查询(此后关闭弹窗不再退页;后台 load 也不再自动弹窗)
   rqdOpening.value = false
   queryDialogVisible.value = false
+  if (rowLocatePanel.value && approvalSheetRef.value?.applyLocate) {
+    let n = 0
+    try {
+      n = await approvalSheetRef.value.applyLocate(condition)
+    } catch { n = 0 }
+    if (n > 0) ElMessage.success(tt('已定位') + ' ' + n + ' ' + tt('行'))
+    else ElMessage.warning(tt('没有匹配的行，点上面的「清除定位」看全部待检验行'))
+    return
+  }
   search()
 }
 
@@ -14656,6 +14753,8 @@ async function load(clamping = false) {
 }
 
 function search() {
+  // 「查询 = 行里定位」的面板:刷新/重置回到全部行(定位只是纸面上的过滤,不是取数条件)
+  if (rowLocatePanel.value) { try { approvalSheetRef.value?.clearLocate?.() } catch { /* 忽略 */ } }
   query.pageNo = 1
   curIdx.value = 0
   load()

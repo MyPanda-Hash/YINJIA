@@ -5495,3 +5495,21 @@ migrate-mix-bom-single-per-product-20261207.sql
 #     本脚本按「来源单号」把源烧结单(已归档+未作废)表头版本号覆盖回清单每行(单表 doc 的表头值),
 #     源单版本号为空/查不到的不动;幂等,末尾打印空值前后对比 + 守卫。两账套都要跑。
 migrate-mix-bom-version-20261206.sql
+# ── 2026-12-05 待检验目录（自制）改「单据式只读纸张目录」（参照来料 QC_CATALOG） ──
+#   用户口径:「当前的目录实现需要参照当前来料的目录实现,不允许修改参考的来料检验的目录」「实现上面的两个新增页面」。
+#   ⇒ ① 新建目录头表 qc_self_catalog(单单据身份,1 行,ZJML-…);
+#     ② 改写 v_qc_self_catalog:加 单据编号(标量子查询)/检测物料类别(bs_inv.所属类别)/计量单位/asp_cancel,
+#        id 改记录 id(原 ROW_NUMBER 不稳);删 入库单号/不合格品处理单号(审批后才写、审批后行已消失 ⇒ 恒空);
+#     ③ QC_SELF_CATALOG 由 flat 报表改 doc + singleDoc(隐藏新增,保留单据身份);
+#     ④ yj_field 重建 18 行(纸张 9 列 + header 3 + 隐藏 6);授权收口只读;中文注明;三态自检。
+#   幂等:OBJECT_ID / CREATE OR ALTER VIEW / 字段先删后插 / NOT EXISTS。两账套都执行(先测试库验证视图当 line_table)。
+migrate-selfmade-insp-catalog-doc-20261205.sql
+
+# ── 2026-12-05 检验数据记录明细表（自制）QC_SELF_INSP_REC_DETAIL（参照来料 QC_INSP_REC_DETAIL） ──
+#   用户口径:「这个增加后需要一个数据记录表列表(自制)，同样参照当前的来料检验的列表实现。」
+#   ⇒ ① 只读视图 v_qc_self_insp_rec_detail(一行=一条 ZZJY 记录,摊平 来源制程记录+子批次/主批次/三数量/
+#        检验结论/入库单/不合格品处理单;派生 检测物料类别/检验状态/是否合格/单据状态);
+#     ② flat 面板 QC_SELF_INSP_REC_DETAIL(报表,50 行/页,单据日期倒序,查询区默认收起);
+#     ③ 22 个字段;照 QC_SELF_INSP_REC 角色授权(只读);面板名 10 语言;中文注明;三态自检(含双向列校验)。
+#   兼容级别 100 ⇒ 子批次聚合用 STUFF+FOR XML PATH(不用 STRING_AGG)。幂等。两账套都执行。
+migrate-selfmade-insp-rec-detail-20261205.sql

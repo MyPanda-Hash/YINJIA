@@ -517,9 +517,13 @@ public class PanelPermissionService {
      *       仅查询面板,只有对应的立项申请和项目实施计划删掉才把对应的项目进度查询数据删掉」)。
      *       数据由 ButtonService.syncAllPlansToProgress 从「项目实施计划 + 立项申请」汇总写入,
      *       删除也只随源单据消失而自动清理(pruneProgressRows),人工不得新增/保存/删除。</li>
+     *   <li>QC_SELF_CATALOG(待检验目录（自制）,2026-12-05):单据式**只读纸张目录**,数据全由只读视图
+     *       v_qc_self_catalog 从「检验数据记录（自制）」实时派生,界面只有查询/定位/导出/打印;</li>
+     *   <li>QC_SELF_INSP_REC_DETAIL(检验数据记录明细表（自制）,2026-12-05):平表只读报表,同上。</li>
      * </ul>
      */
-    public static final Set<String> READONLY_PANELS = Set.of("ERPLG", "ERPLG_ROW", "RD_PROGRESS");
+    public static final Set<String> READONLY_PANELS = Set.of(
+            "ERPLG", "ERPLG_ROW", "RD_PROGRESS", "QC_SELF_CATALOG", "QC_SELF_INSP_REC_DETAIL");
 
     /** 只读面板里**允许**的按钮 = 纯浏览动作(查询/刷新/导出打印/表格调整这类只看不改的)。
      *  ⚠ 不含「复制到剪贴板/从剪贴板粘贴」:后者会往单元格里写值(粘完若再点保存就落库),

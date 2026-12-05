@@ -1687,6 +1687,11 @@ export default {
     '该行没有关联的检验目录记录，无法取消完成': 'This row has no linked catalog record, so completion cannot be cancelled',
     '取消完成并回弹为正在检验中（之后才可反审核挂靠的检验单与检验数据记录）': 'Cancel completion and roll back to In Progress (then the linked inspection sheet and inspection data record can be un-audited)',
     '点击跳转到该单据': 'Click to open this document',
+    // ---- 2026-12-05 自制待检验目录 + 检验数据记录明细表（自制）(参照来料两张表) ----
+    '待检验目录（自制）': 'In-house Pending Inspection List',
+    '检验数据记录明细表（自制）': 'In-house Inspection Record Details',
+    '暂无待检验的自制记录，自制料录入保存后自动带出': 'No pending in-house record — one is created automatically when a self-made material process record is saved',
+    '目录记录由检验数据记录（自制）自动派生、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表（自制）」查询。': 'Catalog rows are derived automatically from in-house inspection data records and cannot be edited by hand; this sheet lists only pending (in progress) rows — completed inspections are found in "In-house Inspection Record Details".',
     // ---- 检验数据记录纸张式检验报告(QcInspRecSheet:YJ-QR-96 检验报告) ----
     '检验数据记录': 'Inspection Data Record',
     '检验报告': 'Inspection Report',

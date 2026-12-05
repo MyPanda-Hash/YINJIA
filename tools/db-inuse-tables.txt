@@ -340,3 +340,8 @@ table:bs_mix_bom   # 混料物料清单(单表 doc 模式按 单据编号 分组
 # ── 2026-11-24 不合格品处理单(成品)(面板 QC_BHCP;出货检验表观判不合格的去向) ──
 table:qc_bhc_cp   # 不合格品处理单(成品)头表——面板 QC_BHCP;带 出货检验单号/工单号/工单行号/批次号,不合格品数量参与产成品入库实收数量扣减(migrate-qc-bhcp-finished-20261124.sql 新建)
 table:qc_bhc_cp_detail   # 不合格品处理单(成品)行表——面板 QC_BHCP 明细(单表式纸面,行表只留审计四件套与备用列池)
+
+# ── 2026-12-05 待检验目录（自制）改单据式 + 检验数据记录明细表（自制） ──
+table:qc_self_catalog   # 自制物料待检验目录头表(单单据身份,只有 1 行 ZJML-…;明细由只读视图 v_qc_self_catalog 从 qc_self_insp_rec 实时派生,不自存业务数据;2026-12-05 migrate-selfmade-insp-catalog-doc-20261205.sql 新建)
+view:v_qc_self_catalog   # 待检验目录（自制）只读视图(一行=一张仍在检验中的自制检验数据记录;单据式纸张目录 QC_SELF_CATALOG 取数,含 单据编号/检测物料类别/主批次/送检数量/检验状态/是否合格/检验数据记录单号/来源单号;2026-12-05 改写)
+view:v_qc_self_insp_rec_detail   # 检验数据记录明细表（自制）只读视图(一行=一条 ZZJY 记录;摊平 来源制程记录+子批次/主批次/三数量/检验结论/入库单/不合格品处理单;派生 检测物料类别/检验状态/是否合格/单据状态;QC_SELF_INSP_REC_DETAIL 取数;2026-12-05 新建)

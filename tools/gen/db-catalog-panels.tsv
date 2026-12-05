@@ -91,8 +91,9 @@ QC_RECV	送料暂收单	库存核算	doc	sl_recv_detail	sl_recv	单据编号	id	
 QC_RETURN	暂收退料单	采购管理	doc	qc_return_detail	qc_return	单据编号	id	单据编号	TH	单据日期	20	items	WMS管理			Temporary Receipt Return
 QC_SCP	试产材料使用申请单	单据	doc	qc_scp_detail	qc_scp	单据编号	id	单据编号	SCP	单据日期	20	items	品质管理			
 QC_SCY	生产异常分析报告	单据	doc	qc_scy_detail	qc_scy	单据编号	id	单据编号	SCY	单据日期	20	items	品质管理			
-QC_SELF_CATALOG	待检验目录（自制）	报表	flat	v_qc_self_catalog			id			检验日期	100	items	品质管理			In-house Pending Inspection List
+QC_SELF_CATALOG	待检验目录（自制）	单据	doc	v_qc_self_catalog	qc_self_catalog	单据编号	id	单据编号		单据日期	20	items	品质管理	{"singleDoc":true}		In-house Pending Inspection List
 QC_SELF_INSP_REC	检验数据记录（自制）	单据	doc	qc_self_insp_rec_detail	qc_self_insp_rec	单据编号	id	单据编号	ZZJY	单据日期	20	items	品质管理	{"approvalNotify":["fm"]}		In-house Inspection Data Record
+QC_SELF_INSP_REC_DETAIL	检验数据记录明细表（自制）	报表	flat	v_qc_self_insp_rec_detail			id			单据日期	50	items	品质管理	{"collapseQueryBar":true}		In-house Inspection Record Details
 QC_TC_IN	不合格品处理单(来料)	采购管理	doc	qc_tc_in_detail	qc_tc_in	单据编号	id	单据编号	TCI	单据日期	20	items	品质管理		Dec  1 2026  7:18AM	Incoming Nonconforming Disposal
 RD_ALKALINE	碱性	单据	doc	rd_alkaline_detail	rd_alkaline_head	单据编号	id	单据编号	PH	单据日期	20	items	研发管理			Alkalinity
 RD_ANTIBACT	抑菌	单据	doc	rd_antibact_detail	rd_antibact_head	单据编号	id	单据编号	AB	单据日期	20	items	研发管理			Antibacterial
@@ -138,6 +139,7 @@ SALES_ORDER_DETAIL	销售订单明细表	报表	flat	v_sales_order_detail			id		
 SALES_ORDER_STATS	销售订单统计表	报表	flat	v_sales_order_stats			id				50	items	智能供应链			Sales Order Statistics
 SAMPLE_REG	送样登记表	品质管理	archive	qc_sample_reg			id	检测元素			100	items	样品检验	{"uniqueKeys":[["检测元素"]],"detailTabLabel":"内部检测目录","listOrder":["序号","ASC"]}	Nov 19 2026  4:31AM	
 SAMPLE_REQ	样品申请单	生产管理	doc	sample_req_detail	sample_req	单据编号	id	单据编号	SP	下单日期	20	items	生产计划			
+SEMI_PICK_LIST	半成品领料记录	报表	flat	wo_semi_pick			id			asp_time1	100	items	生产过程			Semi-finished Issue Records
 SETTLE	结算方式	基础档案	archive	bs_settle_type			id	名称			50	settle	数据建模			Settlement Method
 SO_ORDER	销售订单	智能供应链	doc	bl_so_order	bd_so_order	单据编号	id	单据编号	SO	单据日期	50	items	智能供应链			Sales Order
 STOCK_BALANCE	库存状况表	报表	flat	v_stock_balance			id				50	items	WMS管理			Stock Balance
