@@ -26,7 +26,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from winrm_client import Server, load_config  # noqa: E402
 
-CHUNK = 24 * 1024
+# 分块大小(**实测上限,别再调大**):
+#   pywinrm 的 run_ps 走 `-EncodedCommand`,脚本文本进 UTF-16(×2)再 base64(×4/3);
+#   本服务器(36.140.66.163:5985)实测 2000 字符能过、4000 字符报
+#   `The command line is too long`(Windows WSMan CreateProcess 限制)。
+#   取 1800 留余量 ⇒ 4MB 的 base64 约 2300 块、约 8~12 分钟(整包静态)。
+#   ⚠ 2026-12-08 之前这里写 24KB,在改过 WinRM 配置的服务器上必然失败。
+CHUNK = 1800
 ROOT = Path(r"D:\YINJIA-main")
 CLS = ROOT / "backend" / "target" / "classes"
 STATIC = ROOT / "backend" / "src" / "main" / "resources" / "static"
