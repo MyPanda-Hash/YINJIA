@@ -120,6 +120,16 @@
               :precision="precisionOf(row)" style="width: 96px" />
           </template>
         </el-table-column>
+        <!-- 赠品数量(2026-12-04 用户口径「生单上加入赠品数量,批次号,仓位不变」):
+             与本次送料数量并列的第二个量 —— 赠品不占可送上限(它本来就不计价),批次号/仓位与正常货共用;
+             到暂收单由后端拆两行(赠品行 0 价 0 金额、采购订单行号 0)。合单生单页面已有同一列。 -->
+        <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
+          <template #default="{ row }">
+            <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+              :disabled="!selectableRow(row) || pickRowLocked(pickedKeys, row.lineKey)"
+              style="width: 92px" />
+          </template>
+        </el-table-column>
         <!-- 状态(2026-11-28):已完成 = 该采购订单行在金蝶已收满(未入库 0),不能再送 ——
              该分录关联关系已构建完,生单后转ERP 必被金蝶拒 -->
         <el-table-column :label="tt('状态')" width="76" align="center">
@@ -237,6 +247,11 @@ const nextBatchNo = ref('')
 const batchNo = ref('')
 /** 两层共用一个「本次送料数量」映射:行键唯一(隔离行是 `...#行id@打印行id`),不会撞 */
 const qtyOf = reactive({})
+/** 赠品数量(2026-12-04 用户口径「生单上加入赠品数量」):与本次送料数量并列的第二个量。
+ *  不填 = 0 ⇒ 后端按「没有赠品」走原路径(行为与改动前完全一致)。 */
+const giftOf = reactive({})
+/** 这一跳的目标面板是否吃赠品:只有「采购订单 → 送料暂收单」这一跳有赠品概念 */
+const giftEnabled = computed(() => String(props.targetPanel || '') === 'QC_RECV')
 
 /* ── 仓库 / 仓位按行预填(2026-11-13 用户口径「从采购订单生单的时候就开始预填仓库仓位」)──
    只在**采购订单 → 送料暂收单**这一跳出现(该对话框就是这条链路的单张生单入口);
@@ -490,6 +505,13 @@ async function confirm() {
         warehouses: whSrc.warehouses, bins: whSrc.bins,
         warehouse: whOf[l.lineKey] || '', bin: binOf[l.lineKey] || '',
       }))
+    }
+  }
+  // 赠品数量随行提交(2026-12-04):0 不写键 —— 后端据此判"没有赠品",老路径一字不变
+  if (giftEnabled.value) {
+    for (const l of lines) {
+      const g = Number(giftOf[l.lineKey] || 0)
+      if (g > 0) l.giftQty = g
     }
   }
   const rowOf = (lineKey) => allRows.value.find((r) => r.lineKey === lineKey) || {}
