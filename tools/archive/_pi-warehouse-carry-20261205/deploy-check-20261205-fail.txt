@@ -1,4 +1,4 @@
-# deploy_src.py --check 失败输出(2026-12-08,原样摘录,仅去掉 PowerShell 包装噪音)
+# deploy_src.py --check 失败输出(2026-12-05,原样摘录,仅去掉 PowerShell 包装噪音)
 # 命令: py -3 deploy/winrm/deploy_src.py --check
 # 结果: EXIT=1,第 0 步连不上服务器 5985
 # 备注: 这一段是「临时把连接超时放宽到 180s」的那次(为验证是不是只是慢),照样连不上
