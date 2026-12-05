@@ -77,6 +77,7 @@
             <span :title="`${tt('订单数量')} ${row['订单数量']} − ${tt('已打印')} ${row['已打印数量']}`">{{ row['数量'] }}</span>
           </template>
         </el-table-column>
+        <el-table-column prop="计量单位" :label="tt('计量单位')" width="60" />
         <el-table-column prop="已送数量" :label="tt('已送')" width="62" align="right" />
         <el-table-column prop="已退回数量" :label="tt('已退回')" width="62" align="right" />
         <el-table-column prop="剩余数量" :label="tt('剩余')" width="62" align="right" />
@@ -131,14 +132,14 @@
           </template>
         </el-table-column>
         <!-- 状态(2026-11-28):已完成 = 该采购订单行在金蝶已收满(未入库 0),不能再送 ——
-             该分录关联关系已构建完,生单后转ERP 必被金蝶拒 -->
-        <el-table-column :label="tt('状态')" width="76" align="center">
+             该分录关联关系已构建完,生单后转ERP 必被金蝶拒。放在最后一列(2026-12-04 用户口径:
+             「状态是不是在错位置了」—— 它不该夹在赠品数量与计量单位之间) -->
+        <el-table-column :label="tt('状态')" width="96" align="center">
           <template #default="{ row }">
             <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
-            <span v-else-if="row.rowKind === 'order'">{{ tt('可加入') }}</span>
-            <span v-else>{{ tt(row['已生单'] ? '已生单' : '已打印') }}</span>
+            <span v-else>{{ tt('可加入') }}</span>
           </template>
-        </el-table-column>        <el-table-column prop="计量单位" :label="tt('计量单位')" width="60" />
+        </el-table-column>
       </el-table>
       <div class="bsd-foot">
         <span>{{ tt('已选') }} <b>{{ picked.length }}</b> {{ tt('行') }} · {{ tt('本次合计') }}: <b>{{ totalQty }}</b></span>
@@ -158,13 +159,33 @@
         <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
           :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked">
           <el-table-column type="selection" width="38" :selectable="rowSelectable" />
-          <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
           <el-table-column prop="行号" :label="tt('行号')" width="44" />
+          <!-- 已打印这一层只多「批次号」一列(2026-12-04 用户口径:「已打印的区别就是批次号是由供应商过来的,
+               别的都要一样」)—— 它是材料码/供应商带过来的号,原行那层没有这个号。 -->
+          <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
           <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
           <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="100" show-overflow-tooltip />
-          <el-table-column prop="数量" :label="tt('打印数量')" width="95" align="right" />
-          <el-table-column prop="已送数量" :label="tt('已生单')" width="90" align="right" />
-          <el-table-column prop="剩余数量" :label="tt('未生单')" width="90" align="right" />
+          <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="82" show-overflow-tooltip />
+          <el-table-column prop="数量" :label="tt('数量')" width="74" align="right">
+            <template #default="{ row }">
+              <span :title="tt('打印数量（已从原行切走）')">{{ row['数量'] }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="计量单位" :label="tt('计量单位')" width="60" />
+          <el-table-column prop="已送数量" :label="tt('已送')" width="62" align="right" />
+          <el-table-column prop="已退回数量" :label="tt('已退回')" width="62" align="right" />
+          <el-table-column prop="剩余数量" :label="tt('剩余')" width="62" align="right" />
+          <el-table-column v-if="hasKingdee" :label="tt('金蝶未入库')" width="84" align="right">
+            <template #default="{ row }">
+              <span :class="{ 'bsd-jd-short': jdShort(row) }"
+                    :title="jdShort(row) ? tt('照「剩余」生单会超过金蝶未入库量（多出来的会超收）') : ''">
+                {{ jdNum(row['金蝶未入库数量']) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tt('可送上限')" width="76" align="right">
+            <template #default="{ row }">{{ capOf(row) }}</template>
+          </el-table-column>
           <el-table-column v-if="showWhBin" :label="tt('仓库')" width="106">
             <template #default="{ row }">
               <el-select v-model="whOf[row.lineKey]" size="small" filterable clearable
@@ -190,9 +211,22 @@
                 :precision="precisionOf(row)" style="width: 96px" />
             </template>
           </el-table-column>
-          <el-table-column :label="tt('状态')" width="90" align="center">
+          <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
             <template #default="{ row }">
-              <el-tag :type="row.已生单 ? 'info' : 'warning'" size="small">{{ tt(row.已生单 ? '已生单' : '已打印') }}</el-tag>
+              <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+                :disabled="!(capOf(row) > 0) || pickRowLocked(printedKeys, row.lineKey)"
+                style="width: 92px" />
+            </template>
+          </el-table-column>
+          <!-- 状态(2026-12-04 用户口径「已打印也要有状态,已打印只是标识」):
+               状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作为标识挂在前面,不占状态位。 -->
+          <el-table-column :label="tt('状态')" width="120" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+              <template v-else>
+                <el-tag size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
+                <span>{{ tt('可加入') }}</span>
+              </template>
             </template>
           </el-table-column>
           <el-table-column prop="打印单号" :label="tt('打印单号')" min-width="110" show-overflow-tooltip />
