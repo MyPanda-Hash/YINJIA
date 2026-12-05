@@ -80,7 +80,33 @@ ego-browser nodejs -e "await import('file:///D:/YINJIA-main/tools/archive/_purch
 > （送料暂收单 →〔来料检验单〕→ 采购入库单 → 转 ERP 出 `CGRK-…`），
 > 金蝶里直接做的采购入库**不会反向生成 MES 单据**；MES 侧能看到的 `CGRK-` 号都是历史上导入的期初。
 
-## 六、口径提醒
+## 六、Excel 交付（2026-12-05 追加）
+
+`采购入库流程核查-原料车间物料-20261205.xlsx`（4 个 sheet）：
+
+| sheet | 内容 |
+|---|---|
+| 汇总与说明 | 数据源/账套/查询时点 + 三个编码的单据数量对比 + 五条结论 |
+| `① Y-P-E` | 95%酒精：采购订单行 34 / 送料暂收单 2 / 来料检验单 0 / 采购入库 4 / 库存 5 / 领料明细 5 / 库存台账 10 |
+| `③ Y-P-A` | PBTCA：采购订单行 22 / 其余全 0（库存 3、台账 8） |
+| `⑤ Y-GL-300400` | 硅胶粉300-400目：采购订单行 6 / 其余全 0（库存 4、台账 5） |
+
+生成链路（可重跑）：
+
+1. `rounds/round-30.mjs` —— 在服务器正式库按编码拉全量数据，落 `data-20261205.json`
+   （去重键＝整行值；`INV` 面板是「商品」分组视图，不取行，物料信息取采购订单行里的编码/名称/规格/单位）。
+2. `build-excel.ps1` —— Excel COM 生成 xlsx。
+   ⚠ **PS 5.1 执行前必须转成 UTF-8 带 BOM**，否则脚本里的中文会按 GBK 解析成乱码：
+
+   ```powershell
+   $c = [IO.File]::ReadAllText('build-excel.ps1', [Text.Encoding]::UTF8)
+   [IO.File]::WriteAllText("$env:TEMP\build-excel-bom.ps1", $c, (New-Object Text.UTF8Encoding($true)))
+   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\build-excel-bom.ps1"
+   ```
+3. 字段名采坑：`PURCHASE_IN_DETAIL` 的列是 `存货/规格型号/实收数量`（**没有** `存货编码/金额/来源`）；
+   `QC_RECV` 的单号键叫 `单号`；`STOCK_LEDGER` 的批号键叫 `批次号`；`kucun` 的数量键叫 `现存量(主)`/`金蝶数量`。
+
+## 七、口径提醒
 
 - `PURCHASE_IN.来源`/`来源单号` 是判断"走没走检验"的唯一可靠字段（`来料检验单` vs `送料暂收单`）。
 - MES 物料编码与金蝶简码不同：酒精金蝶侧 `P-E`、MES 侧 `Y-P-E`；PBTCA 金蝶侧 `Y-P-A`、MES 同名但名称是「2-膦酸基-1,2，4-三羟酸丁烷」。
