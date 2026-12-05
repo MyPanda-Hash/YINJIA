@@ -64,17 +64,8 @@
       <!-- 2026-11-13 用户口径「不要滚动，一次显示全部」:表不再固定高度(height/max-height 会出内层滚动条),
            全部行一次铺开;弹窗放到 96vw 宽。 -->
       <!-- 未勾选的行置灰 + 行内不可填(2026-11-17 客户口径「没有勾选为灰色而且不能有输入」;
-           灰类见 core/selection/pickRowStyle.js,样式在 styles/index.css)
-
-           ⚠ `:key` 必须绑 giftEnabled(2026-12-05 修):「赠品数量」列是 `v-if="giftEnabled"` 的条件列,
-           而 giftEnabled 取自 `props.targetPanel === 'QC_RECV'` —— 父组件挂载时传的 targetPanel 还是空串
-           (`:target-panel="batchSend?.targetPanel || ''"`),等用户点生单后才填成 QC_RECV。
-           于是**表格先按 16 列渲染了行并被 el-table 按 row-key 缓存**,之后 giftEnabled 变 true,
-           表头补出第 17 列(赠品数量),但缓存的行 VNode 不会重渲染 ⇒
-           实测 **表头 17 th / 每行 16 td**,状态列内容顶到「赠品数量」下面(用户报障「赠品数量怎么是可加入已完成」)。
-           resize / 重新勾选都无效(行缓存不失效),只有整表重建才行 —— 故用 key 把列数变化变成一次重建。 -->
-      <el-table ref="tableRef" :key="`bsd-${giftEnabled ? 'gift' : 'nogift'}`"
-                :data="rows" row-key="lineKey" border size="small"
+           灰类见 core/selection/pickRowStyle.js,样式在 styles/index.css) -->
+      <el-table ref="tableRef" :data="rows" row-key="lineKey" border size="small"
                 :row-class-name="rowClassRows" @selection-change="onPicked">
         <el-table-column type="selection" width="38" :selectable="rowSelectable" />
         <el-table-column prop="行号" :label="tt('行号')" width="44" />
@@ -133,9 +124,17 @@
         <!-- 赠品数量(2026-12-04 用户口径「生单上加入赠品数量,批次号,仓位不变」):
              与本次送料数量并列的第二个量 —— 赠品不占可送上限(它本来就不计价),批次号/仓位与正常货共用;
              到暂收单由后端拆两行(赠品行 0 价 0 金额、采购订单行号 0)。合单生单页面已有同一列。 -->
-        <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
+        <!-- 【2026-12-05 修复「赠品数量列显示成 可加入/已完成」】
+             原来这一列是 `v-if="giftEnabled"`。giftEnabled 取自 props.targetPanel(挂载时还是空串,
+             点生单后才变 QC_RECV)⇒ el-table 先以 16 列建表,之后表头补出第 17 列,但数据行**只生成了 16 个 td**
+             (实测 td 的列 id 27..40、43、42,**独缺 41** = 赠品数量列)⇒ 状态格的内容顶到赠品数量下面、状态列空白。
+             试过给 el-table 绑 :key 强制重建 —— 无效(resize / 重勾也无效),说明是列注册本身缺一格,
+             不是行 VNode 缓存问题。
+             ⇒ 改成**列常驻**、用宽度/标题归零来"关掉"它:列数恒定,el-table 不会再出现表头与行不一致;
+             非 QC_RECV 那一跳仍是一个 0 宽空列,视觉上等于没有。 -->
+        <el-table-column :label="giftEnabled ? tt('赠品数量') : ''" :width="giftEnabled ? 104 : 0">
           <template #default="{ row }">
-            <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+            <el-input-number v-if="giftEnabled" v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
               :disabled="!selectableRow(row) || pickRowLocked(pickedKeys, row.lineKey)"
               style="width: 92px" />
           </template>
@@ -165,9 +164,7 @@
           {{ tt('已打印待生单') }}
           <span class="bsd-tip">{{ tt('勾选即按该批次号生单；勾到多个批次号会按号分成多张单据') }}</span>
         </div>
-        <!-- 同样要绑 giftEnabled:下层也有一列 `v-if="giftEnabled"` 的赠品数量,同样的行缓存问题 -->
-        <el-table ref="printedRef" :key="`bsd-printed-${giftEnabled ? 'gift' : 'nogift'}`"
-          :data="printedRows" row-key="lineKey" border size="small"
+        <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
           :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked">
           <el-table-column type="selection" width="38" :selectable="rowSelectable" />
           <el-table-column prop="行号" :label="tt('行号')" width="44" />
@@ -222,9 +219,10 @@
                 :precision="precisionOf(row)" style="width: 96px" />
             </template>
           </el-table-column>
-          <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
+          <!-- 同样改成「列常驻 + 宽度归零」(理由见上层同名列的注释:条件列会导致表头多一列、行少一格) -->
+          <el-table-column :label="giftEnabled ? tt('赠品数量') : ''" :width="giftEnabled ? 104 : 0">
             <template #default="{ row }">
-              <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+              <el-input-number v-if="giftEnabled" v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
                 :disabled="!(capOf(row) > 0) || pickRowLocked(printedKeys, row.lineKey)"
                 style="width: 92px" />
             </template>
