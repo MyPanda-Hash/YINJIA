@@ -124,17 +124,9 @@
         <!-- 赠品数量(2026-12-04 用户口径「生单上加入赠品数量,批次号,仓位不变」):
              与本次送料数量并列的第二个量 —— 赠品不占可送上限(它本来就不计价),批次号/仓位与正常货共用;
              到暂收单由后端拆两行(赠品行 0 价 0 金额、采购订单行号 0)。合单生单页面已有同一列。 -->
-        <!-- 【2026-12-05 修复「赠品数量列显示成 可加入/已完成」】
-             原来这一列是 `v-if="giftEnabled"`。giftEnabled 取自 props.targetPanel(挂载时还是空串,
-             点生单后才变 QC_RECV)⇒ el-table 先以 16 列建表,之后表头补出第 17 列,但数据行**只生成了 16 个 td**
-             (实测 td 的列 id 27..40、43、42,**独缺 41** = 赠品数量列)⇒ 状态格的内容顶到赠品数量下面、状态列空白。
-             试过给 el-table 绑 :key 强制重建 —— 无效(resize / 重勾也无效),说明是列注册本身缺一格,
-             不是行 VNode 缓存问题。
-             ⇒ 改成**列常驻**、用宽度/标题归零来"关掉"它:列数恒定,el-table 不会再出现表头与行不一致;
-             非 QC_RECV 那一跳仍是一个 0 宽空列,视觉上等于没有。 -->
-        <el-table-column :label="giftEnabled ? tt('赠品数量') : ''" :width="giftEnabled ? 104 : 0">
+        <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
           <template #default="{ row }">
-            <el-input-number v-if="giftEnabled" v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+            <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
               :disabled="!selectableRow(row) || pickRowLocked(pickedKeys, row.lineKey)"
               style="width: 92px" />
           </template>
@@ -219,10 +211,9 @@
                 :precision="precisionOf(row)" style="width: 96px" />
             </template>
           </el-table-column>
-          <!-- 同样改成「列常驻 + 宽度归零」(理由见上层同名列的注释:条件列会导致表头多一列、行少一格) -->
-          <el-table-column :label="giftEnabled ? tt('赠品数量') : ''" :width="giftEnabled ? 104 : 0">
+          <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
             <template #default="{ row }">
-              <el-input-number v-if="giftEnabled" v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+              <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
                 :disabled="!(capOf(row) > 0) || pickRowLocked(printedKeys, row.lineKey)"
                 style="width: 92px" />
             </template>
