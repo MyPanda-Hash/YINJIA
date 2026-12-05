@@ -341,30 +341,62 @@ public class PushGenerateHandler implements PanelActionHandler {
     }
 
     /**
-     * 把「已完成」落到候选行上并**关掉可送量**:已完成 ⇒ 剩余/可送上限一律 0(不可勾、不可填数量)。
+     * 该订单行在金蝶是否**已被关闭**({@code close_state=1},2026-12-05)。
      *
-     * <p>为什么必须在生单侧拦:金蝶对已入库满的分录不再允许构建关联关系
+     * <p>【为什么必须单独判】金蝶的行关闭**不等于**"收满了" —— 现场实例
+     * {@code YJ-20261123-06} 第6行:订单量 40000、已入库 6000、未入库 **34000**(看着还有量),
+     * 但该行在金蝶已被关闭({@code close_state=1}、{@code entry_realio_status=Z})。
+     * 关闭后剩下的量只是账面数,**金蝶不再允许构建关联关系**,推上去必报
+     * 「部分数据已经构建了关联关系,无法再构建关联关系」。
+     * 只按「未入库 ≤ 0」判「已完成」时这种行会漏判 ⇒ 现场能正常生单、转ERP 才崩。
+     *
+     * <p>取值来源:{@code bl_pu_order.行关闭状态}(金蝶 {@code close_state},由 sync-core 每轮写入)。
+     * 返回 {@code null} = 该来源面板没有金蝶行级数据,不做判定。
+     */
+    private Boolean kdClosed(Map<String, Object> it) {
+        Object v = it == null ? null : it.get("行关闭状态");
+        if (v == null || String.valueOf(v).trim().isEmpty()) return null;
+        // 金蝶 close_state:0=未关闭,1=已关闭。历史数据里还见过 2(2026-01 之前的老单),
+        // 口径未明 ⇒ 只按确证的 1 拦,不让"猜"把本来能收的行焊死。
+        return "1".equals(String.valueOf(v).trim());
+    }
+
+    /**
+     * 把「不能用」落到候选行上并**关掉可送量**:金蝶已收满或**已被关闭** ⇒ 剩余/可送上限一律 0
+     * (不可勾、不可填数量),并用「行状态」区分是哪一种(界面据此显示不同标签)。
+     *
+     * <p>为什么必须在生单侧拦:金蝶对已入库满/已关闭的分录不再允许构建关联关系
      * (报「部分数据已经构建了关联关系 / 单据已关闭,不允许下推」),照它生单 = 造一张永远转不上去的单。
-     * 与 {@code KingdeePushService.warnPoLineQuota} 的判定同源(都以 {@code un_out_qty} 为准)。
+     * 与 {@code KingdeePushService.warnPoLineQuota} / {@code VoucherFlowService.sources} 同口径。
      */
     private void markKdDone(Map<String, Object> row, Map<String, Object> it) {
         Boolean done = kdDone(it);
-        if (done == null) return;
-        row.put("已完成", done);
-        row.put("行状态", done ? "已完成" : "可加入");
-        if (done) {
+        Boolean closed = kdClosed(it);
+        if (done == null && closed == null) return;
+        boolean blocked = Boolean.TRUE.equals(done) || Boolean.TRUE.equals(closed);
+        row.put("已完成", blocked);
+        // 关闭优先展示:同样是"不能送",但原因不同、处置也完全不同(关闭要去金蝶反关闭,收满要加量/加行)
+        row.put("金蝶已关闭", Boolean.TRUE.equals(closed));
+        row.put("行状态", !blocked ? "可加入" : Boolean.TRUE.equals(closed) ? "金蝶已关闭" : "已完成");
+        if (blocked) {
             row.put("剩余数量", 0d);
             row.put("可送上限", 0d);
         }
     }
 
-    /** 已完成(金蝶已收满)的行不允许再生单 —— 生单只会制造一张永远转不进金蝶的单据 */
+    /** 已完成/已关闭的行不允许再生单 —— 生单只会制造一张永远转不进金蝶的单据 */
     private void assertNotDone(Map<String, Object> r) {
-        if (Boolean.TRUE.equals(r.get("已完成"))) {
-            throw new IllegalStateException("第 " + r.get("行号") + " 行 " + str(r.get("物料编码"))
-                    + " 在采购订单里**已完成**(金蝶未入库 0):该分录的关联关系已经构建完,再生单转ERP 必被金蝶拒。"
-                    + "请在金蝶给该订单加量/加行,等同步(≤5 分钟)后再送,或改选其它行");
+        if (!Boolean.TRUE.equals(r.get("已完成"))) return;
+        String head = "第 " + r.get("行号") + " 行 " + str(r.get("物料编码"));
+        if (Boolean.TRUE.equals(r.get("金蝶已关闭"))) {
+            throw new IllegalStateException(head
+                    + " 在采购订单里**已被金蝶关闭**(行关闭状态=1):该分录已不能再构建关联关系,"
+                    + "再生单转ERP 必被金蝶拒。请在金蝶**反关闭该行**或改挂其它未关闭的订单行,"
+                    + "等同步(≤5 分钟)后再送。");
         }
+        throw new IllegalStateException(head
+                + " 在采购订单里**已完成**(金蝶未入库 0):该分录的关联关系已经构建完,再生单转ERP 必被金蝶拒。"
+                + "请在金蝶给该订单加量/加行,等同步(≤5 分钟)后再送,或改选其它行");
     }
 
     @SuppressWarnings("unchecked")

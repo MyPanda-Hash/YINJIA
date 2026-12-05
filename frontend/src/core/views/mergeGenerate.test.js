@@ -82,7 +82,12 @@ test('② 选单窗:金蝶口径 —— 已审核+有未送量、勾一张就只
   // 「支持模糊搜索」——关键字走服务端 broad-OR(单号/供应商/物料名),不再只按单号查
   assert.match(pickDialog, /keyword: String\(keyword\.value \|\| ''\)\.trim\(\)/, '关键字要透传给 /px/voucherFlow/sources')
   assert.match(pickDialog, /tt\('关键字：单号\/供应商\/物料'\)/, '关键字输入框要说明搜什么,且走 tt()')
-  assert.match(engine, /pageNo = 1, pageSize = 20, keyword = '' \}\)/, '引擎要能带 keyword')
+  // 2026-12-05:「引擎」侧已重构成 outsourceFlowSources({...}) 的**解构默认值**写法
+  // (原来那种 `{ …, pageNo = 1, pageSize = 20, keyword = '' })` 内联对象已不存在),
+  // 断言跟着改成解构默认值 + 显式传参两处,口径不变:引擎得能把 keyword 透传给服务。
+  assert.match(engine, /pageNo = 1, pageSize = 20, keyword = ''/, '引擎要能带 keyword')
+  assert.match(engine, /request\.post\('\/px\/voucherFlow\/sources', \{[^}]*keyword[^}]*\}\)/,
+    'keyword 要真的进 POST body')
   assert.match(pxController, /String keyword = body\.get\("keyword"\) == null \? null : String\.valueOf\(body\.get\("keyword"\)\)/,
     '控制器要把 keyword 交给服务')
   assert.match(voucherFlow, /queryService\.queryFormDataList\(sourcePanel, keyword, cond, pageNo, pageSize\)/,
@@ -190,7 +195,14 @@ test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口
   assert.match(pickDialog, /tt\('该行没有金蝶未入库量，显示的是本系统剩余'\)/,
     '没有金蝶值时的提示要说清这一格显示的是什么')
   // 数据源已带这个键(服务端 sources 把查询行的标签原样带回),别再让后端算一遍
-  assert.match(voucherFlow, /item\.put\("已完成", done\)/, '服务端仍按金蝶未入库判已完成')
+  // 2026-12-05:判定扩成「金蝶已收满(未入库 ≤ 0)**或行已关闭(close_state=1)**」——
+  //   关闭行账面可能还剩量(实例 YJ-20261123-06 第6行 40000/已入 6000/未入 34000 却已关闭),
+  //   只看未入库会把它当可送,生单后转ERP 被金蝶以「关联关系已构建完」拒。
+  assert.match(voucherFlow, /boolean blocked = done \|\| Boolean\.TRUE\.equals\(closed\)/,
+    '服务端按「已收满 或 金蝶已关闭」判不可送')
+  assert.match(voucherFlow, /item\.put\("已完成", blocked\)/, '服务端仍把结论落在「已完成」上(前端各窗统一认它)')
+  assert.match(voucherFlow, /item\.put\("金蝶已关闭", Boolean\.TRUE\.equals\(closed\)\)/,
+    '另带一个「金蝶已关闭」标记,界面据此区分原因(关闭要去金蝶反关闭,收满要加量/加行)')
 })
 
 test('③ 后端:合单也校验同一供应商,且**先**校验供应商再校验数量', () => {

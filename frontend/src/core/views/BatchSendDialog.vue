@@ -120,11 +120,15 @@
               :precision="precisionOf(row)" style="width: 96px" />
           </template>
         </el-table-column>
-        <!-- 状态(2026-11-28):已完成 = 该采购订单行在金蝶已收满(未入库 0),不能再送 ——
-             该分录关联关系已构建完,生单后转ERP 必被金蝶拒 -->
-        <el-table-column :label="tt('状态')" width="76" align="center">
+        <!-- 状态(2026-11-28 / 2026-12-05):「已完成」= 该采购订单行在金蝶已收满(未入库 0);
+             「金蝶已关闭」= 该行在金蝶被关闭(close_state=1,账面可能还有量但金蝶不许再关联)。
+             两种都不能再送 —— 拿去生单,转ERP 必被金蝶拒 -->
+        <el-table-column :label="tt('状态')" width="86" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tooltip v-if="row.金蝶已关闭" :content="tt('该采购订单行在金蝶已关闭（行关闭状态=1），账面剩余量也不能再构建关联关系；需在金蝶反关闭后才能送')" placement="top">
+              <el-tag size="small" type="danger">{{ tt('金蝶已关闭') }}</el-tag>
+            </el-tooltip>
+            <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <span v-else-if="row.rowKind === 'order'">{{ tt('可加入') }}</span>
             <span v-else>{{ tt(row['已生单'] ? '已生单' : '已打印') }}</span>
           </template>
@@ -211,7 +215,7 @@ import { buildBatchSendLines, defaultPickKeys, sumPickedQty, overAllowance } fro
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
-import { hasKingdeeQty, kingdeeShort } from '@core/selection/pushGenerateLines'
+import { hasKingdeeQty, kdBlockReason, kdBlocked, kingdeeShort } from '@core/selection/pushGenerateLines'
 
 const engine = usePanelRuntime()
 
@@ -326,6 +330,9 @@ const ratio = computed(() => Math.max(0, Math.min(50, Number(overRatioPct.value)
  *   保留本地算法是为了"超送比例输入框一改就即时重算"的预览体验。
  */
 function capOf(row) {
+  // 2026-12-05:金蝶已关闭 / 已收满的行一律 0 —— 关掉"本地再按 overAllowance 算出可送量"这条路,
+  // 否则后端已把可送上限归 0,界面还会显示 48000 并允许勾选(现场报的正是这个)。
+  if (kdBlocked(row)) return 0
   if (row?.rowKind === 'printed') return Math.max(0, Number(row.可送上限 || 0))
   // 2026-11-09:超送量按该行单位精度取整(计件单位整数、kg/米 3 位);精度由服务端逐行下发
   return overAllowance(row.数量, row.已送数量, row.已退回数量, overRatioPct.value, row?.小数位数 ?? 2)

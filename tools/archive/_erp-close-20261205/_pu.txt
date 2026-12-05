@@ -1,0 +1,9 @@
+﻿[connected] Microsoft SQL Server 15.00.2000 as yinjia
+== _q-pu-fields.sql ==
+  | 6487 | PU_ORDER | 金蝶已入库数量 | 行已执行数量 | 1 | 1 | 51 | 
+  | 6494 | PU_ORDER | 金蝶未入库数量 | 行未执行数量 | 1 | 1 | 52 | 
+  | 6488 | PU_ORDER | 行关闭状态 | 行关闭状态 | 0 | 1 | 960 | 
+  | 6490 | PU_ORDER | 行入库状态 | 行入库状态 | 0 | 1 | 960 | 
+  | 6491 | PU_ORDER | 行执行状态 | 行执行状态 | 0 | 1 | 960 | 
+  | PU_ORDER | 186 | 149 | 
+[OK] _q-pu-fields.sql (2 batches)

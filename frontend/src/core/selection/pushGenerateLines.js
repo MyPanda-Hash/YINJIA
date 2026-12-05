@@ -32,12 +32,33 @@ export function picksOf(picked) {
 }
 
 /**
+ * 该行在金蝶侧是不是**不能再送**了(已收满 或 已被关闭)。
+ *
+ * 2026-12-05 客户口径「为什么金蝶系统上已关闭,我这里还能正常生单,需要把这个状态也带入生单进来」:
+ * 只按「金蝶未入库 > 0」放行会漏掉**关闭但账面还有量**的行(实例 YJ-20261123-06 第6行
+ * 40000/已入 6000/未入 34000 却已关闭)⇒ 生单成功、转ERP 被金蝶拒(关联关系已构建完)。
+ * 后端把判定结果落在 `已完成` / `金蝶已关闭` 两个标记上,前端一律以它们为准,**不再自己推算上限**。
+ */
+export function kdBlocked(row) {
+  return Boolean(row?.已完成 || row?.金蝶已关闭)
+}
+
+/** 该行不能送的原因(给界面出标签/提示用):'金蝶已关闭' | '已完成' | '' */
+export function kdBlockReason(row) {
+  if (row?.金蝶已关闭) return '金蝶已关闭'
+  if (row?.已完成) return '已完成'
+  return ''
+}
+
+/**
  * 行的「本次可生单上限」。
  * @param {object} row  /px/push/lines 下发的行
  * @param {number} ratioPct 超送比例百分数(0~50);普通链路传 0
  */
 export function capOf(row, ratioPct = 0) {
   if (!row) return 0
+  // 金蝶已关闭 / 已收满 ⇒ 一律 0(不能靠本地 overAllowance 再算出 48000 这种虚数)
+  if (kdBlocked(row)) return 0
   if (isPrintedRow(row)) return Math.max(0, Number(row.可送上限 ?? row.剩余数量 ?? 0))
   return overAllowance(row.数量, row.已送数量, row.已退回数量, ratioPct)
 }
@@ -50,10 +71,11 @@ export function rowSelectable(row, ratioPct = 0) {
 /**
  * 默认勾选:有剩余的**订单行**(lineKey 顺序 = 表格顺序)。
  * 隔离行**不在**默认勾选里 —— 见文件头口径。
+ * 2026-12-05:金蝶已关闭 / 已完成的订单行也不进默认勾选(后端已把剩余归 0,这里再兜一层)。
  */
 export function defaultPickKeys(rows = []) {
   return (rows || [])
-    .filter((r) => !isPrintedRow(r) && Number(r?.剩余数量 || 0) > 0)
+    .filter((r) => !isPrintedRow(r) && !kdBlocked(r) && Number(r?.剩余数量 || 0) > 0)
     .map((r) => r.lineKey)
 }
 

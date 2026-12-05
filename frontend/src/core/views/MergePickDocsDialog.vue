@@ -181,15 +181,19 @@
           </template>
         </el-table-column>
         <!-- 状态(2026-11-28 客户口径「为什么会出现两个状态,一个状态就够了」):
-             两列合并成**一列**、按行判,优先级:
+             两列合并成**一列**、按行判,优先级(2026-12-05 增「金蝶已关闭」):
+               金蝶已关闭 = 该行在金蝶被关闭(close_state=1,账面可能还有量但金蝶不许再关联)⇒ 不能生单;
                已完成 = 金蝶侧该行已收满(未入库 0)⇒ 这行不能再生单(拿它生单转ERP 必被金蝶拒);
                已添加 = 这一行已经在合单页面上(再选不会重复加);
                可加入 = 还没进合单,可以勾/补进来。
              2026-12-02 客户口径「应该显示**每一行**是否已完成或者可加入,而不是整个单据」
              ⇒ 这一列**不进 SPAN_COLS**(不纵向合并),一行一格,各判各的。 -->
-        <el-table-column :label="tt('状态')" width="86" align="center">
+        <el-table-column :label="tt('状态')" width="92" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tooltip v-if="row.__line && row.__line.金蝶已关闭" :content="tt('该采购订单行在金蝶已关闭（行关闭状态=1），账面剩余量也不能再构建关联关系；需在金蝶反关闭后才能送')" placement="top">
+              <el-tag size="small" type="danger">{{ tt('金蝶已关闭') }}</el-tag>
+            </el-tooltip>
+            <el-tag v-else-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <el-tag v-else-if="isLineAdded(row)" size="small" type="success">{{ tt('已添加') }}</el-tag>
             <el-tag v-else size="small">{{ tt('可加入') }}</el-tag>
           </template>
