@@ -111,6 +111,62 @@ $ws.Columns.Item(3).ColumnWidth = 16
 $ws.Columns.Item(4).ColumnWidth = 34
 for ($i = 5; $i -le 9; $i++) { $ws.Columns.Item($i).ColumnWidth = 14 }
 
+# ---------------- 按订单号明细页 ----------------
+$ordersPath = Join-Path $dir 'data-orders-20261205.json'
+if (Test-Path $ordersPath) {
+    $orders = [System.IO.File]::ReadAllText($ordersPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+
+    $ws = $wb.Worksheets.Add()
+    try { $ws.Move([System.Reflection.Missing]::Value, $wb.Worksheets.Item($wb.Worksheets.Count)) } catch { }
+    $ws.Name = '按订单号明细'
+
+    Set-Title $ws 1 '原料车间物料 · 按采购订单号串联的单据记录（每行一张单据）' 12
+    $ws.Cells.Item(2, 1).Value2 = $orders.meta.口径
+    $ws.Range($ws.Cells.Item(2, 1), $ws.Cells.Item(2, 12)).Merge()
+
+    $row = 4
+    $orderCols = @('截图行', '物料编码', '物料名称', '单据类型', '单据编号', '单据日期', '对应采购订单号', '上游单号', '数量', '供应商', '单据状态', '审核人')
+    foreach ($m in $orders.materials) {
+        Set-BlockTitle $ws $row ($m.no + ' ' + $m.name + '（金蝶编码 ' + $m.jd + ' / MES 编码 ' + $m.mes + '）　共 ' + @($m.rows).Count + ' 行') 12
+        $row++
+        Set-Header $ws $row $orderCols
+        $row++
+        foreach ($r in $m.rows) {
+            Set-Val $ws.Cells.Item($row, 1) ([string]$r.行号)
+            Set-Val $ws.Cells.Item($row, 2) ([string]$r.物料编码)
+            Set-Val $ws.Cells.Item($row, 3) ([string]$r.物料名称)
+            Set-Val $ws.Cells.Item($row, 4) ([string]$r.单据类型)
+            Set-Val $ws.Cells.Item($row, 5) ([string]$r.单据编号)
+            Set-Val $ws.Cells.Item($row, 6) ([string]$r.单据日期)
+            Set-Val $ws.Cells.Item($row, 7) ([string]$r.采购订单号)
+            Set-Val $ws.Cells.Item($row, 8) ([string]$r.上游单号)
+            Set-Val $ws.Cells.Item($row, 9) ([string]$r.数量)
+            Set-Val $ws.Cells.Item($row, 10) ([string]$r.供应商)
+            Set-Val $ws.Cells.Item($row, 11) ([string]$r.单据状态)
+            Set-Val $ws.Cells.Item($row, 12) ([string]$r.审核人)
+            if ([string]$r.单据类型 -eq '来料检验单' -or [string]$r.单据类型 -eq '采购入库单') {
+                $ws.Cells.Item($row, 7).Font.Color = 0x0000C0
+            }
+            $row++
+        }
+        $row++
+    }
+
+    $ws.Columns.Item(1).ColumnWidth = 8
+    $ws.Columns.Item(2).ColumnWidth = 15
+    $ws.Columns.Item(3).ColumnWidth = 30
+    $ws.Columns.Item(4).ColumnWidth = 12
+    $ws.Columns.Item(5).ColumnWidth = 22
+    $ws.Columns.Item(6).ColumnWidth = 15
+    $ws.Columns.Item(7).ColumnWidth = 18
+    $ws.Columns.Item(8).ColumnWidth = 26
+    $ws.Columns.Item(9).ColumnWidth = 16
+    $ws.Columns.Item(10).ColumnWidth = 28
+    $ws.Columns.Item(11).ColumnWidth = 12
+    $ws.Columns.Item(12).ColumnWidth = 10
+    $ws.Rows.Item(4).RowHeight = 22
+}
+
 # ---------------- 每个物料一页 ----------------
 $blockOrder = @('采购订单行', '送料暂收单', '来料检验单', '采购入库明细', '库存(kucun)', '领料明细', '库存台账')
 
