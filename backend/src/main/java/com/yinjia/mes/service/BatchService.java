@@ -811,9 +811,66 @@ public class BatchService {
     }
 
     /**
-     * 退货回冲:采购订单行号 → 退货数量合计。
-     * 只认**已审核且未作废**的暂收退回单(QC_RETURN):草稿退回还没定论,不应提前把额度放回去。
-     * 兜底:退货行没写「采购订单行号」时按订单行号为空分组(不参与任何行,避免错回冲)。
+     * 退货回冲的**有效量**:退货量最多只抵掉「本系统已经生单占用的量」。
+     *
+     * <p>【为什么必须夹这一道·2026-12-08】退货可以只冲掉一部分、也可以冲掉本系统没占用的部分:
+     * 现场常见「金蝶里直接收货 + 直接退货」的单据,MES 根本没有对应占用 ⇒ 若把金蝶退货量原样加进
+     * 「已退回」,剩余会被放大到**超过订单数量**(实测 {@code YJ-20261012-07} 行2:订单 1200、
+     * 已生单 1200、金蝶退货 1909 ⇒ 剩余一度算出 1909),进而可送上限虚高、按它生单转ERP 必被金蝶拒。
+     *
+     * <p>夹紧后保持一条硬不变量:**剩余 ≤ 订单数量**。退货冲掉本系统没占用的部分不产生额外额度
+     * (那部分本来就没占,不需要"退回")。
+     *
+     * @param used     本系统该行已生单量(form_flow_link 占用)
+     * @param returned 原始退货回冲量(MES 暂收退回单 + 金蝶采购退货单)
+     */
+    public static double effectiveReturned(double used, double returned) {
+        double u = Math.max(0d, used);
+        double r = Math.max(0d, returned);
+        return Math.min(r, u);
+    }
+
+    /**
+     * 采购订单行号归一化:去掉小数尾零,让「3」「3.0000」算同一行。
+     *
+     * <p>【为什么要它·2026-12-08】**两侧物理列类型不同,实测取值形态不一致**:
+     * {@code bl_pu_order.行号} 存的是 {@code "1.0000" / "2.0000"}（也有一批存 {@code "5"}），
+     * 而 {@code qc_return_detail.采购订单行号} 存的是 {@code "1" / "3"}（无小数）。
+     * 退货回冲是拿「行号」当 Map 键**精确匹配**的 ⇒ 只要订单行是 {@code "1.0000"} 那一类,
+     * 与退回行的 {@code "1"} 永远对不上 ⇒ 回冲**静默失效为 0**。
+     *
+     * <p>⚠ 证据边界:本地账套里现存 MES 暂收退回单**全部未审核**,而回冲只认已审核
+     * ({@code yj_doc_status.shr} 非空)⇒ 无法在现网数据上直接复现"曾经漏算"的金额;
+     * 但两个列的取值形态差异是**实测**的(见
+     * tools/archive/_pi-2026120006-erp-check-20261208/README.md),属结构性隐患,
+     * 一旦有已审核退回单就会踩。归一化两侧同键,顺带修掉这类格式不一致。
+     */
+    public static String normLineNo(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.isEmpty()) return "";
+        // 形如 12.0000 / 12.50 / -3.000 → 12 / 12.5 / -3(只吃纯数字,其它原样返回)
+        if (!s.matches("[+-]?\\d+(\\.\\d+)?")) return s;
+        try {
+            java.math.BigDecimal d = new java.math.BigDecimal(s).stripTrailingZeros();
+            return d.toPlainString();
+        } catch (NumberFormatException e) {
+            return s;
+        }
+    }
+
+    /**
+     * 退货回冲:采购订单行号 → 退货数量合计。**两个来源相加**:
+     * <ol>
+     *   <li><b>MES 暂收退回单</b>({@code QC_RETURN}):只认已审核且未作废的 ——
+     *       草稿退回还没定论,不应提前把额度放回去;</li>
+     *   <li><b>金蝶采购退货单</b>({@code erp_pur_ret_line},2026-12-08 新增):现场经常直接在金蝶里
+     *       对已转ERP 的入库单做整张退货,那种退货**从不经过 MES**;不把它算进来,
+     *       form_flow_link 的占用就永远退不掉,订单行会一直「已生单满、剩余 0」而无法重新生单
+     *       (实例 PI-2026-12-0006 → CGTH-20261203-00129,取证见
+     *       tools/archive/_pi-2026120006-erp-check-20261208/)。</li>
+     * </ol>
+     *
+     * <p>兜底:退货行没写「采购订单行号」时按订单行号为空分组(不参与任何行,避免错回冲)。
      *
      * <p>⚠ 2026-11-13(合单/全链行级订单号):匹配口径从"退回单**表头** 采购订单号 = 订单号"
      * 改为"退回行**行级** 采购单号 = 订单号",表头只作兜底 ——
@@ -834,10 +891,36 @@ public class BatchService {
                             + "               AND s.doc_no = r.单据编号 AND s.shr IS NOT NULL AND ISNULL(s.canceled,'N')<>'Y')"
                             + " GROUP BY LTRIM(RTRIM(CAST(d.采购订单行号 AS nvarchar(50))))",
                     rs -> {
-                        String k = rs.getString(1);
-                        if (k != null && !k.isBlank()) out.put(k, rs.getDouble(2));
+                        String k = normLineNo(rs.getString(1));
+                        if (!k.isEmpty()) out.merge(k, rs.getDouble(2), Double::sum);
                     }, srcNo, srcNo);
-        } catch (Exception ignore) { /* 表未建 */ }
+        } catch (Exception e) {
+            log.warn("[退货回冲] 读 MES 暂收退回单失败(按 0 处理): 订单={} 原因={}", srcNo, e.getMessage());
+        }
+        // 金蝶采购退货单(erp_pur_ret_line):只算已审核(C)+ 已解出采购订单行的;
+        // 表不存在(未跑迁移)⇒ 跳过,不让"没跑迁移"变成"生不了单"。
+        try {
+            // 去重(2026-12-08):MES 暂收退回单自己也能转ERP(QC_RETURN 在 ERP_PANELS 里),
+            // 那种退货在金蝶侧会另生成一张 pur_ret,若两边都算 ⇒ 同一笔退货被回冲两次
+            // ⇒ 可送上限虚高 ⇒ 超收。判据:金蝶退货单号已被某张 qc_return.ERP单号 认领过 ⇒ 归 MES 那条口径。
+            jdbc.query("SELECT LTRIM(RTRIM(ISNULL(e.采购订单行号, N''))) ln,"
+                            + " SUM(COALESCE(TRY_CAST(e.退货数量 AS decimal(18,4)),0))"
+                            + " FROM erp_pur_ret_line e"
+                            + " WHERE LTRIM(RTRIM(ISNULL(e.采购订单号, N''))) = ?"
+                            + "   AND LTRIM(RTRIM(ISNULL(e.金蝶单据状态, N''))) = N'C'"
+                            + "   AND ISNULL(e.asp_cancel,'N')<>'Y'"
+                            + "   AND NOT EXISTS (SELECT 1 FROM qc_return q"
+                            + "                    WHERE LTRIM(RTRIM(ISNULL(q.ERP单号, N''))) = LTRIM(RTRIM(e.退货单号)))"
+                            + " GROUP BY LTRIM(RTRIM(ISNULL(e.采购订单行号, N'')))",
+                    rs -> {
+                        String k = normLineNo(rs.getString(1));
+                        if (!k.isEmpty()) out.merge(k, rs.getDouble(2), Double::sum);
+                    }, srcNo);
+        } catch (Exception e) {
+            // 缺表是预期情况(未跑迁移),只记一条 warn 带上订单号,避免"静默失败"被当成功
+            log.warn("[退货回冲] 读金蝶采购退货镜像失败(按 0 处理,确认已跑 migrate-erp-purchase-return-20261208.sql): 订单={} 原因={}",
+                    srcNo, e.getMessage());
+        }
         return out;
     }
 

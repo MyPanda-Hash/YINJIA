@@ -5413,3 +5413,10 @@ migrate-mix-bom-version-20261206.sql
 #     代码:QcCatalogService 生单建目录行时写该列(同优先级)。
 #   幂等:COL_LENGTH / NOT EXISTS / 只填空值;末尾自检;两账套都执行。
 migrate-qc-catalog-spec-20261208.sql
+# 2026-12-08 金蝶采购退货单镜像(退货回冲数据源):
+#   用户口径「能不能实现采购退货单退货后会回写退货数量到已退回里面，让采购订单生单可以正常生单，不被退货影响」;
+#   PI-2026-12-0006 → CGTH-20261203-00129 取证见 tools/archive/_pi-2026120006-erp-check-20261208/;
+#   建 erp_pur_ret_line(一行=退货单一个明细行,带「退货行→源入库单→采购订单行」中转解析结果);
+#   BatchService.returnedByOrderLine 据此把金蝶退货回冲进「已退回」;同步器 deploy/pur-ret-sync.mjs。
+#   幂等:OBJECT_ID / sys.indexes / sys.extended_properties 守卫 + 末尾自检;两账套都执行。
+migrate-erp-purchase-return-20261208.sql

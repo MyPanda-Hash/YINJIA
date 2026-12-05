@@ -103,7 +103,23 @@ node tools/archive/_pi-2026120006-erp-check-20261208/_q-inv-fuzzy.mjs
 
 # ⑥ 金蝶:退货单全貌 + 各单据类型里带 [MES:PI-2026-12-0006] 的单
 node tools/archive/_pi-2026120006-erp-check-20261208/_q-trace-ret.mjs CGTH-20261203-00129 PI-2026-12-0006
+
+# ⑦ 退货能否回写「已退回」的取证(2026-12-08 第二轮)
+#    7a 两个行号列的实际取值形态(证明 1 vs 1.0000 的键不一致)
+node tools/archive/_pi-2026120006-erp-check-20261208/_q-qcret-columns.mjs
+#    7b 按**真实口径**(含 yj_doc_status 审核过滤)对比 原样 vs 归一化 —— 早期一版证明漏了这个过滤,
+#       结论(0→30)不成立,该脚本已删除;以本脚本为准
+node tools/archive/_pi-2026120006-erp-check-20261208/_q-return-key-proof2.mjs
+#    7c 金蝶退货明细行能拿到哪些定位键(证明它不带采购订单号,必须经源入库单中转)
+node tools/archive/_pi-2026120006-erp-check-20261208/_q-ret-keys.mjs
+#    7d 全部已审核退货行「解出采购订单行」的可解率(41/44 有源单行可解;332 行是手工退)
+node tools/archive/_pi-2026120006-erp-check-20261208/_q-ret-chain.mjs
+#    7e 运行时验收:跑完 pur-ret-sync 后,该行「已退回」是否已回冲、剩余是否已放大
+node tools/archive/_pi-2026120006-erp-check-20261208/_q-verify-returned-runtime.mjs YJ-20261012-07 2 1200
 ```
+
+> **实现与验收结论**见 `docs/development/采购退货后MES占位不放-修复方案-20261208.md` §二 / §七
+> (镜像表 + 同步器 + 回冲并入口径;实测 `YJ-20261012-07` 行2 从「剩余 0」变「剩余 1200」)。
 
 ## 六、踩到的坑(写下来省下一次)
 
@@ -115,3 +131,7 @@ node tools/archive/_pi-2026120006-erp-check-20261208/_q-trace-ret.mjs CGTH-20261
 | `pur_ret` 接口不支持 `modify_start_time/modify_end_time` | 传了直接 HTTP 500;按 `bill_status` 翻页 + 本地筛备注 |
 | `bill_status` 取值 | `C` = **已审核**(与 `deploy/sync-core.mjs` 的 `'C' ? '已审核'` 一致);判定"是否生效"要看 `audit_time` 是否有值 |
 | 金蝶订单行 `return_qty` 才是退货量 | `in_qty` 是已入库;`return_qty=1064` 正是那张退货单的回填 |
+| **行号键 1 vs 1.0000** | `bl_pu_order.行号` 存 `"1.0000"/"2.0000"`(也有一批 `"5"`),`qc_return_detail.采购订单行号` 存 `"1"/"3"`;回冲拿行号当 Map 键精确比对 ⇒ 形态不一致就永远对不上。**已用 `BatchService.normLineNo` 归一化** |
+| **回冲不能超过已生单量** | 金蝶退货可以冲掉本系统根本没占用的量(现场常见"金蝶直接收货+直接退")⇒ 原始退货量原样加进「已退回」会把剩余放大到超过订单数量(`YJ-20261012-07` 行2:订单 1200、退货 1909 ⇒ 剩余曾算出 1909)。**已用 `BatchService.effectiveReturned` 夹紧:剩余 ≤ 订单数量** |
+| **本地 MES 暂收退回单全是未审核** | 回冲只认 `yj_doc_status.shr` 非空的;本地账套里 41 张 `qc_return` 全部未审核 ⇒ 无法在现网数据上复现"MES 退回单漏算"的金额,只能证明**结构性隐患**(列形态不一致) |
+

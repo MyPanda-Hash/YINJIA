@@ -51,6 +51,10 @@ import { runStockSync } from './sync-stock.mjs';
 // 2026-11-16「金蝶在册核对」:金蝶删了/作废了已审核单,MES 不能还当"已审核"继续生单
 // (增量只拉 bill_status=C ⇒ 这类单会从列表里消失;口径与阈值见 sync-presence.mjs 头注)。
 import { runPresenceCheck } from './sync-presence.mjs';
+// 2026-12-08「金蝶采购退货单」:退货回冲的唯一数据源 —— 现场常直接在金蝶里对已转ERP 的入库单做退货,
+// 那种退货从不经过 MES;不同步它,form_flow_link 的占用就永远退不掉,订单行会一直「已生单满」不能重新生单
+// (实例 PI-2026-12-0006 → CGTH-20261203-00129,取证 tools/archive/_pi-2026120006-erp-check-20261208/)。
+import { runPurRetSync } from './pur-ret-sync.mjs';
 
 const args = process.argv.slice(2);
 const argOf = (name) => { const a = args.find((x) => x.startsWith(`--${name}=`)); return a ? a.split('=').slice(1).join('=') : undefined; };
@@ -116,6 +120,23 @@ if (!probe && !has('no-presence')) {
     });
   } catch (e) {
     const line = `[${new Date().toISOString().replace('T', ' ').slice(0, 19)}] ⚠ 在册核对失败(同步结果不受影响): ${e.message}`;
+    console.error(line);
+    try {
+      const { appendFileSync } = await import('node:fs');
+      appendFileSync(new URL(`./logs/sync-${new Date().toISOString().slice(0, 10)}.log`, import.meta.url), line + '\n', 'utf8');
+    } catch { /* 忽略 */ }
+  }
+}
+
+// ④ 金蝶采购退货单(2026-12-08):写 erp_pur_ret_line,供 BatchService.returnedByOrderLine 做退货回冲。
+//    放最后 —— 它只服务「已退回/可送上限」这一个口径,失败不影响 ①②③。
+//    为什么必须做:退货回冲原来只认 MES 暂收退回单,而现场常在金蝶里直接对已转ERP 的入库单退货,
+//    那种退货 MES 看不见 ⇒ 占用退不掉 ⇒ 订单行永远「已生单满」、重送后生不了单(--no-pur-ret 可跳过)。
+if (!probe && !has('no-pur-ret')) {
+  try {
+    await runPurRetSync({ configPath: argOf('config'), dryRun });
+  } catch (e) {
+    const line = `[${new Date().toISOString().replace('T', ' ').slice(0, 19)}] ⚠ 采购退货同步失败(同步结果不受影响): ${e.message}`;
     console.error(line);
     try {
       const { appendFileSync } = await import('node:fs');
