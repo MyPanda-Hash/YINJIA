@@ -1,0 +1,24 @@
+# deploy_src.py --check 失败输出(2026-12-08,原样摘录,仅去掉 PowerShell 包装噪音)
+# 命令: py -3 deploy/winrm/deploy_src.py --check
+# 结果: EXIT=1,第 0 步连不上服务器 5985
+# 备注: 这一段是「临时把连接超时放宽到 180s」的那次(为验证是不是只是慢),照样连不上
+#       ⇒ 真因是 SYN 被丢(来源 IP 没放行),不是超时太短;那段临时补丁已 git checkout 复原。
+# 首轮(默认 30s)报的是 (connect timeout=30),结论相同。
+
+[连接失败] http://36.140.66.163:5985/wsman
+  ConnectTimeout: HTTPConnectionPool(host='36.140.66.163', port=5985): Max retries exceeded with url: /wsman (Caused by
+ ConnectTimeoutError(<HTTPConnection(host='36.140.66.163', port=5985) at 0x20ef8d05ab0>, 'Connection to 36.140.66.163 t
+imed out. (connect timeout=180)'))
+
+排查顺序:
+  1) 网络:ping 36.140.66.163;telnet 36.140.66.163 5985
+  2) 凭据:确认 YJ_SERVER_PASS / config.json 里的密码正确(注意 % 等特殊字符要加引号)
+  3) 服务器 WinRM:
+     winrm quickconfig
+     winrm get winrm/config/service    # 看 AllowUnencrypted / Auth
+
+============================================================
+  YINJIA-MES 部署  ref=main
+============================================================
+  模式: 只读体检
+      [注意] 使用 Basic 认证（明文 HTTP，仅限本次部署会话）

@@ -117,3 +117,58 @@ powershell -ExecutionPolicy Bypass -File tools\archive\_pi-warehouse-carry-20261
 
 - 采购入库单里逐行选「仓库」;或
 - 用表头 **「多仓库入库」** 一次性给各行分派仓库(原行没有仓库时要求分派完才让存)。
+
+---
+
+## 7. 部署(2026-12-08)**被服务器 5985 阻断,尚未上服务器**
+
+### 7.1 已就绪
+
+| 项 | 状态 |
+|---|---|
+| 提交 | `a19c63cef` fix: 暂收→采购入库 行级仓库带不过去(明细映射 14 条上限) |
+| 推送 | 已推 `origin/main`(`c4635b2a9..a19c63cef`),服务器可拉到 |
+| 迁移 | **0 条**(纯 Java,不动 `yj_field`;`yj_schema_log` 前后应仍是 923) |
+| 本地构建 | `mvn -o -DskipTests compile` 通过 |
+
+### 7.2 阻断点:从本机**连不到**服务器 5985(WinRM)
+
+`py -3 deploy/winrm/deploy_src.py --check` 在第 0 步就失败(日志 `deploy-check-20261208.txt`):
+
+```
+[连接失败] http://36.140.66.163:5985/wsman
+  ConnectTimeout: ... Connection to 36.140.66.163 timed out. (connect timeout=30)
+```
+
+端口实测(`_probe-ports.py`,裸 socket,25s 上限):
+
+| 端口 | 用途 | 结果 |
+|---|---|---|
+| 8090 | 应用 | **OK 0.1s** |
+| 5985 | WinRM | FAIL 21.0s `WSAETIMEDOUT 10060` |
+| 3389 | RDP | FAIL 21.0s `WSAETIMEDOUT 10060` |
+| 1433 | SQL | FAIL 21.0s `WSAETIMEDOUT 10060` |
+
+⇒ **应用活着,但 5985/3389/1433 的 SYN 被丢**(不是"慢":21s 是 Windows 的 SYN 重传放弃时间;
+`SELECT` 里的 `WSAETIMEDOUT` 是真失败)。经本地代理(127.0.0.1:7890)访问 5985 同样 502,
+访问 8090 则 200 ⇒ 与本机出网路径无关,是**服务器侧安全组/防火墙按来源 IP 放行**。
+
+本机当前出口 IP(DNS 法测,不经代理):**`14.150.0.227`**;
+台账 #93 时代记录过的开发机出口是 `119.132.147.228` —— 出口 IP 变了,而 5985 被收敛到固定来源
+(台账 #93/#94/#96 均提示「5985 仍需收敛安全组到开发机出口 IP」)。
+
+### 7.3 解除后的一条命令(无需再改代码)
+
+```powershell
+$env:NO_PROXY='36.140.66.163,127.0.0.1,localhost'; $env:HTTP_PROXY=''; $env:HTTPS_PROXY=''
+$env:YJ_WINRM_TRANSPORT='basic'
+py -3 deploy/winrm/deploy_src.py --ref a19c63cef        # 先 --check 再正式跑
+```
+
+> ⚠ 2026-12-08 期间为排查试过给 `winrm_client.py` 加宽超时,**已 `git checkout` 复原**,未入库 ——
+> 加宽超时救不了 SYN 被丢(`connect timeout=180` 同样失败),真因是来源 IP 不在放行名单里。
+
+### 7.4 部署后验收(§5)
+
+生单后 `SELECT 仓库 FROM bl_purchase_in WHERE 单据编号=<新单>` 应非空;界面保存不再报
+「明细第 N 行仓库不能为空」。
