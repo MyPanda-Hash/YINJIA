@@ -23,12 +23,12 @@ test('每个列 key 必须存在于 qc_catalog_detail 的元数据列里', () =>
   assert.deepEqual(bad, [], `以下列的落库键不在 yj_field 里,保存会被丢弃:\n  ${bad.join('\n  ')}`)
 })
 
-test('表格一比一 + 联动列:9 列,顺序=类别/名称/编码/批次号/数量/检验状态/是否合格/检验单号/检验数据记录单号', () => {
+test('表格一比一 + 联动列:10 列,顺序=类别/名称/编码/规格型号/批次号/数量/检验状态/是否合格/检验单号/检验数据记录单号', () => {
   assert.deepEqual(QC_CATALOG_COLUMNS.map((c) => c.label), [
-    '检测物料类别', '物料名称', '物料编码', '批次号', '数量', '检验状态', '是否合格',
+    '检测物料类别', '物料名称', '物料编码', '规格型号', '批次号', '数量', '检验状态', '是否合格',
     '检验单号', '检验数据记录单号',
   ])
-  assert.equal(new Set(QC_CATALOG_COLUMNS.map((c) => c.label)).size, 9)
+  assert.equal(new Set(QC_CATALOG_COLUMNS.map((c) => c.label)).size, 10)
 })
 
 test('表头分组:只保留「检验记录目录」分组(第1/2/3类 层级标签行已按用户口径删除)', () => {
@@ -38,9 +38,9 @@ test('表头分组:只保留「检验记录目录」分组(第1/2/3类 层级标
   // 该分组覆盖的六列(含两个挂靠单号)
   const third = QC_CATALOG_COLUMNS.filter((c) => c.group === '检验记录目录')
   assert.deepEqual(third.map((c) => c.label), ['批次号', '数量', '检验状态', '是否合格', '检验单号', '检验数据记录单号'])
-  // 物料层三列各有自己的列名(不再依赖 第1类/第2类)
-  assert.deepEqual(QC_CATALOG_COLUMNS.slice(0, 3).map((c) => c.label), ['检测物料类别', '物料名称', '物料编码'])
-  assert.ok(QC_CATALOG_COLUMNS.slice(0, 3).every((c) => !c.group), '物料层三列不挂在分组下')
+  // 物料层四列各有自己的列名(不再依赖 第1类/第2类;规格型号 紧跟物料编码,2026-12-08 用户口径)
+  assert.deepEqual(QC_CATALOG_COLUMNS.slice(0, 4).map((c) => c.label), ['检测物料类别', '物料名称', '物料编码', '规格型号'])
+  assert.ok(QC_CATALOG_COLUMNS.slice(0, 4).every((c) => !c.group), '物料层四列不挂在分组下')
 })
 
 test('分组列 = 前两列(合并单元格);必填列 = 类别/物料名称/批次号(与 yj_field required 一致)', () => {
@@ -52,10 +52,10 @@ test('分组列 = 前两列(合并单元格);必填列 = 类别/物料名称/批
 })
 
 test('导出:表头=列显示名,行取值按列定义', () => {
-  assert.deepEqual(exportHeaderRow(), ['检测物料类别', '物料名称', '物料编码', '批次号', '数量', '检验状态', '是否合格', '检验单号', '检验数据记录单号'])
-  const row = { 检测物料类别: '折叠棉', 物料名称: 'HP-12', 物料编码: 'Y-ZDM-001', 批次号: '260807', 数量: '51Kg' }
-  assert.deepEqual(exportRow(row), ['折叠棉', 'HP-12', 'Y-ZDM-001', '260807', '51Kg', undefined, undefined, undefined, undefined])
-  assert.deepEqual(exportRow(null), ['', '', '', '', '', '', '', '', ''])
+  assert.deepEqual(exportHeaderRow(), ['检测物料类别', '物料名称', '物料编码', '规格型号', '批次号', '数量', '检验状态', '是否合格', '检验单号', '检验数据记录单号'])
+  const row = { 检测物料类别: '折叠棉', 物料名称: 'HP-12', 物料编码: 'Y-ZDM-001', 规格型号: '48*37*263', 批次号: '260807', 数量: '51Kg' }
+  assert.deepEqual(exportRow(row), ['折叠棉', 'HP-12', 'Y-ZDM-001', '48*37*263', '260807', '51Kg', undefined, undefined, undefined, undefined])
+  assert.deepEqual(exportRow(null), ['', '', '', '', '', '', '', '', '', ''])
 })
 
 /**

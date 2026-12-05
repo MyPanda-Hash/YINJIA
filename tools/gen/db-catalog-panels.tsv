@@ -8,7 +8,7 @@ CUR	币别	基础档案	archive	bs_currency			id	编码			50	cur	数据建模			
 CUSGRP	客户分类	基础档案	archive	bs_customer_group			id	编码			50	cusgrp	数据建模			Customer Group
 DAY_REPORT	生产日报表	生产管理	doc	day_report_detail	day_report	单据编号	id	单据编号	RB	单据日期	20	items	生产过程			
 DEPT	部门	基础档案	archive	bs_dept			id				50	dept	数据建模			Department
-DISPATCH	工序派工单	生产制造	doc	bl_dispatch	bd_dispatch	单据编号	id	单据编号	PG	单据日期	50	items	生产计划			Process Dispatch Sheet
+DISPATCH	工序派工单	单据	doc	bl_dispatch	bd_dispatch	单据编号	id		PG	单据日期	20	items	生产计划			Process Dispatch Sheet
 DISPATCH_DETAIL	工序派工单明细表	报表	flat	v_dispatch_detail			id				25	items	生产计划			Process Dispatch Details
 DISPATCH_STATS	工序派工单统计表	报表	flat	v_dispatch_stats			id				50	items	生产计划			Process Dispatch Statistics
 EMP	职员	基础档案	archive	bs_emp			id				50	emp	数据建模			Employee
@@ -31,18 +31,21 @@ INV	商品	基础档案	archive	bs_inv			id				25	inv	数据建模			Material
 INV_PRICE	存货价格本	基础档案	archive	bs_inv_price			id				50	inv_price	数据建模			Inventory price list
 KHDA	客户	基础档案	archive	dm_kh			id	dm			25	khda	数据建模			Customer Archive
 KHDD	客户订单	单据	doc	order_bs	order_bt	od_no	id		OD	od_date	20	items	智能供应链			Customer Order
-LINE_LOAD	产线排产负荷	报表	flat	v_line_load			id				25	items	生产计划			
+LINE_CAP	产线产能	生产制造	archive	bs_line_capacity			id	生产线			50	items	生产计划			
+LINE_LOAD	产线排产负荷	生产制造	flat	v_line_load			id				50	items	生产计划			
 MAINT_PLAN	保养计划	生产管理	doc	maint_plan_detail	maint_plan	单据编号	id	单据编号	BY		20	items	系统管理平台			
-MATERIAL_OUT	材料出库单	库存核算	doc	bl_material_out	bd_material_out	单据编号	id	单据编号	LL	单据日期	50	items	WMS管理			Material Issue Slip
-MATERIAL_OUT_DETAIL	材料出库单明细表	报表	flat	v_material_out_detail			id				50	items	WMS管理			Material Warehouse-out Doc Details
-MATERIAL_OUT_STATS	材料出库单统计表	报表	flat	v_material_out_stats			id				50	items	WMS管理			Materials Issue Form Statistics Table
+MANU_ORDER	生产工单	生产制造	doc	bl_manu_order	bd_manu_order	合同号	id	合同号	GD	单据日期	50	items	生产计划			Production Work Order
+MANU_SCHEDULE	生产排产	生产制造	flat	v_manu_schedule			id				25	items	生产计划			
+MATERIAL_OUT	生产领料单	库存核算	doc	bl_material_out	bd_material_out	单据编号	id	单据编号	LL	单据日期	50	items	WMS管理			Production Picking Slip
+MATERIAL_OUT_DETAIL	生产领料单明细表	报表	flat	v_material_out_detail			id				50	items	WMS管理			Production Picking Slip Details
+MATERIAL_OUT_STATS	生产领料单统计表	报表	flat	v_material_out_stats			id				50	items	WMS管理			Production Picking Slip Statistics
 MATERIAL_RET	生产退料单	库存核算	doc	bl_material_ret	bd_material_ret	单据编号	id	单据编号	TL	单据日期	50	items	WMS管理	{"headDefaults":{"业务类型":"生产退料"}}		Production Return Note
 MATERIAL_RET_DETAIL	生产退料单明细表	报表	flat	v_material_ret_detail			id				50	items	WMS管理			Production Return Note Details
 MATERIAL_RET_STATS	生产退料单统计表	报表	flat	v_material_ret_stats			id				50	items	WMS管理			Production Return Note Statistics
 MATGRP	商品分类	基础档案	archive	bs_material_group			id	编码			50	matgrp	数据建模			Material Group
 MIX_BOM	混料物料清单	基础档案	doc	bs_mix_bom		单据编号	id	单据编号	MIX		100	items	数据建模	{"headDefaults":{"状态":"启用"}}		Mixing BOM
 MIX_RECORD	物料混合记录	生产管理	doc	mix_record_detail	mix_record	单据编号	id	单据编号	HH	单据日期	20	items	生产过程			
-OP	工序	基础档案	archive	bs_op			id				50	op	数据建模	{"uniqueKeys":["工序编码"]}		Operation
+OP	工序	基础档案	archive	bs_op			id				50	op	数据建模			Operation
 OP_TIME	工序工时	基础档案	archive	gxgs			id				50	op_time	数据建模			
 OTHER_IN	其他入库单	库存核算	doc	bl_other_in	bd_other_in	单据编号	id	单据编号	OI	单据日期	50	items	WMS管理			Other inbound delivery notes
 OTHER_IN_DETAIL	其他入库单明细表	报表	flat	v_other_in_detail			id				50	items	WMS管理			
@@ -53,10 +56,10 @@ OTHER_OUT_STATS	其他出库单统计表	报表	flat	v_other_out_stats			id				5
 OUTSOURCE_ORDER	委外加工单	委外加工	doc	bl_outsource_order	bd_outsource_order	单据编号	id	单据编号	WW	单据日期	50	items	生产计划			subcontracting document
 PACK_CONFIRM	封箱确认	生产管理	doc	pack_confirm_detail	pack_confirm	单据编号	id	单据编号	FX	装箱日期	20	items	生产过程			
 PARTNER	往来单位	基础档案	archive	bs_partner			id				50	partner	数据建模			Business partner
-PROD_ABN	生产异常处理单	基础档案	archive	bd_prod_abn			id	单据编号	YC	单据日期	50	prod_abn	生产过程			
-PROD_LINE	生产线	基础档案	archive	bs_prod_line			id	生产线			50	prod_line	数据建模			
+PROD_ABN	生产异常处理单	生产制造	archive	bd_prod_abn			id	单据编号	YC	单据日期	50	prod_abn	生产过程			
+PROD_LINE	生产线	基础资料	archive	bs_prod_line			id	生产线			50	prod_line	数据建模			
 PROD_MOLD	生产模具表	基础设置	archive	rd_sinter_tolerance			id	型号			50	items	系统管理平台			Production Mold Table
-PROD_PICK_LIST	生产领料明细表	报表	flat	v_prod_pick_list			id			单据日期	50	items	WMS管理系统			Production Picking Details
+PROD_PICK_LIST	生产领料明细表	报表	flat	v_prod_pick_list			id			单据日期	50	items	WMS管理			Production Picking Details
 PROD_RET_LIST	生产退料明细表	报表	flat	v_prod_ret_list			id			单据日期	50	items	WMS管理			Production Return Details
 PROJ	项目	基础档案	archive	bs_proj			id				50	proj	数据建模			Project
 PU_ORDER	采购订单	采购管理	doc	bl_pu_order	bd_pu_order	单据编号	id	单据编号	PO	单据日期	50	items	智能供应链			Purchase Order
@@ -65,61 +68,62 @@ PU_ORDER_STATS	采购订单统计表	报表	flat	v_pu_order_stats			id				50	ite
 PURCHASE_IN	采购入库单	库存核算	doc	bl_purchase_in	bd_purchase_in	单据编号	id	单据编号	PI	单据日期	50	items	WMS管理			Purchase Receiving Order
 PURCHASE_IN_DETAIL	采购入库单明细表	报表	flat	v_purchase_in_detail			id				50	items	WMS管理			Purchase receipt document details
 PURCHASE_IN_STATS	采购入库单统计表	报表	flat	v_purchase_in_stats			id				50	items	WMS管理			Purchase receipt document statistics
-QC_ASM_INSP	出货检验（表观）	生产管理	doc	qc_asm_insp_detail	qc_asm_insp_head	单据编号	id	单据编号	ZJ	单据日期	20	items	品质管理	{"fixedItems":[{"group":"外观","items":["端盖两头","管身两侧"]},{"group":"尺寸","items":[],"label":"按照尺寸检验项目填充"},{"group":"出货重量","items":[],"label":"按照重量检验项目填充"}],"inspGate":"block","inspGateLegacy":"pass"}		Outgoing Inspection Sheet (Appearance)
-QC_ASM_INSP_DETAIL	出货检验（表观）明细表	报表	flat	v_qc_asm_insp_detail			id			单据日期	100	items	品质管理			Outgoing Inspection (Appearance) Details
+QC_ASM_INSP	出货检验表观	生产管理	doc	qc_asm_insp_detail	qc_asm_insp_head	单据编号	id	单据编号	ZJ	单据日期	20	items	品质管理	{"inspGate":"block","inspGateLegacy":"pass"}		Outgoing Inspection Sheet (Appearance)
 QC_BHC	不合格品处理单(制程)	单据	doc	qc_bhc_detail	qc_bhc	单据编号	id	单据编号	BHC	单据日期	20	items	品质管理			
 QC_BHCP	不合格品处理单(成品)	单据	doc	qc_bhc_cp_detail	qc_bhc_cp	单据编号	id	单据编号	BHCP	单据日期	20	items	品质管理			Nonconforming Product Disposition (Finished Goods)
 QC_BHG	不合格报告(制程)	单据	doc	qc_bhg_detail	qc_bhg	单据编号	id	单据编号	BHG	单据日期	20	items	品质管理			
 QC_BHZ	不合格品处理单(自制物料)	单据	doc	qc_bhz_detail	qc_bhz	单据编号	id	单据编号	BHZ	单据日期	20	items	品质管理			
 QC_CATALOG	待检验目录	单据	doc	qc_catalog_detail	qc_catalog	单据编号	id	单据编号	JYML	单据日期	20	items	品质管理	{"singleDoc":true}		Pending Inspections
-QC_FIRST_INSP	首件检验单	生产管理	doc	qc_first_insp_detail	qc_first_insp_head	单据编号	id	单据编号	SJ	单据日期	20	items	品质管理	{"inspGate":"block","inspGateLegacy":"pass"}		
-QC_INSP	来料检验单	采购管理	doc	qc_insp_detail	qc_insp	单据编号	id	单据编号	IJ	单据日期	20	items	品质管理			Incoming Inspection Sheet
+QC_CUT_INSP	切炭检验单	生产管理	doc	qc_cut_insp_detail	qc_cut_insp_head	单据编号	id	单据编号	QT	单据日期	20	items	生产计划			
+QC_FIN_SPEC	成品检验规范	品质管理	doc	qc_fin_spec_detail	qc_fin_spec_head	单据编号	id	单据编号	CPJY	单据日期	20	items	品质管理			
+QC_FIRST_INSP	首件检验单	生产管理	doc	qc_first_insp_detail	qc_first_insp_head	单据编号	id	单据编号	SJ	单据日期	20	items	生产制造			
+QC_INSP	来料检验单	采购管理	doc	qc_insp_detail	qc_insp	单据编号	id	单据编号	IJ	单据日期	20	items	品质管理			
 QC_INSP_REC	检验数据记录	单据	doc	qc_insp_rec_detail	qc_insp_rec	单据编号	id	单据编号	JYSJ	单据日期	20	items	品质管理	{"approvalNotify":["fm"]}		Inspection Data Record
 QC_INSP_REC_DETAIL	检验数据记录明细表	报表	flat	v_qc_insp_rec_detail			id			单据日期	50	items	品质管理	{"statusGate":{"field":"检验状态","value":"已完成检验"},"collapseQueryBar":true}		Inspection Record Details
-QC_INSP_REQ	来料检验要求	档案	archive	qc_insp_req			id				50	items	品质管理			Incoming Inspection Requirements
+QC_INSP_REQ	来料检验要求	基础档案	archive	qc_insp_req			id				50	qc_insp_req	品质管理			Incoming Inspection Requirements
 QC_INSP_REQ_SERIES	来料检验要求(系列)	基础档案	archive	qc_insp_req_series			id				100	qc_insp_req_series	品质管理			Incoming Inspection Requirements (Series)
 QC_ITEM	检验项目	基础档案	archive	bs_qc_item			id				50	qc_item	数据建模			Inspection item
 QC_JJF	紧急放行申请单	单据	doc	qc_jjf_detail	qc_jjf	单据编号	id	单据编号	JJF	单据日期	20	items	品质管理			
 QC_LINE_PATROL	成型车间巡线记录表	品质管理	doc	qc_line_patrol_detail	qc_line_patrol_head	单据编号	id	单据编号	XJ	单据日期	20	items	品质管理			
 QC_LYB	来料异常分析报告	单据	doc	qc_lyb_detail	qc_lyb	单据编号	id	单据编号	LYB	单据日期	20	items	品质管理			
+QC_MOLD_INSP	成型检验单	生产管理	doc	qc_mold_insp_detail	qc_mold_insp_head	单据编号	id	单据编号	CX	单据日期	20	items	生产计划			
 QC_OQC_ITEMMAP	出厂检验项目对齐	基础设置	archive	qc_oqc_item_map			id				100	items	品质管理			
 QC_OQC_REPORT	出厂检验报告	品质管理	doc	qc_oqc_detail	qc_oqc_head	单据编号	id	单据编号	OQC	单据日期	20	items	品质管理			
 QC_PLAN	检验方案	基础档案	archive	bs_qc_plan			id				50	qc_plan	数据建模			Inspection plan
-QC_PROC_INSP	出货检验（功能）	生产管理	doc	qc_proc_insp_detail	qc_proc_insp_head	单据编号	id	单据编号	ZC	单据日期	20	items	品质管理	{"inspGate":"block","inspGateLegacy":"pass"}		Outgoing Inspection Sheet (Functional)
-QC_PROC_INSP_DETAIL	出货检验（功能）明细表	报表	flat	v_qc_proc_insp_detail			id			单据日期	100	items	品质管理			Outgoing Inspection (Function) Details
+QC_PROC_INSP	出货检验（功能）	生产管理	doc	qc_proc_insp_detail	qc_proc_insp_head	单据编号	id	单据编号	ZC	单据日期	20	items	生产制造			Outgoing Inspection Sheet (Functional)
 QC_RECV	送料暂收单	库存核算	doc	sl_recv_detail	sl_recv	单据编号	id	单据编号	SL	单据日期	20	items	WMS管理			Temporary Material Receipt
-QC_RETURN	暂收退料单	采购管理	doc	qc_return_detail	qc_return	单据编号	id	单据编号	TH	单据日期	20	items	WMS管理			Temporary Receipt Return
+QC_RETURN	暂收退回单	采购管理	doc	qc_return_detail	qc_return	单据编号	id	单据编号	TH	单据日期	20	items	WMS管理			
 QC_SCP	试产材料使用申请单	单据	doc	qc_scp_detail	qc_scp	单据编号	id	单据编号	SCP	单据日期	20	items	品质管理			
 QC_SCY	生产异常分析报告	单据	doc	qc_scy_detail	qc_scy	单据编号	id	单据编号	SCY	单据日期	20	items	品质管理			
-QC_TC_IN	特采单	采购管理	doc	qc_tc_in_detail	qc_tc_in	单据编号	id	单据编号	TCI	单据日期	20	items	智能供应链			Incoming Special Procurement
-RD_ALKALINE	碱性	单据	doc	rd_alkaline_detail	rd_alkaline_head	单据编号	id	单据编号	PH	单据日期	20	items	研发管理			Alkalinity
-RD_ANTIBACT	抑菌	单据	doc	rd_antibact_detail	rd_antibact_head	单据编号	id	单据编号	AB	单据日期	20	items	研发管理			Antibacterial
+QC_TC_IN	不合格品处理单(来料)	采购管理	doc	qc_tc_in_detail	qc_tc_in	单据编号	id	单据编号	TCI	单据日期	20	items	品质管理		11 27 2026  8:57PM	Incoming Nonconforming Disposal
+RD_ALKALINE	碱性	单据	doc	rd_alkaline_detail	rd_alkaline_head	单据编号	id	单据编号	PH	单据日期	20	items	研发管理			
+RD_ANTIBACT	抑菌	单据	doc	rd_antibact_detail	rd_antibact_head	单据编号	id	单据编号	AB	单据日期	20	items	研发管理			
 RD_APPROVAL	立项申请	单据	doc	rd_approval_detail	rd_approval	单据编号	id	单据编号	LXA	单据日期	20	items	研发管理			
 RD_ASM_BOM	组装BOM表	单据	doc	rd_asm_bom_detail	rd_asm_bom_head	单据编号	id	单据编号	AB2	单据日期	20	items	研发管理			
 RD_ASM_PROC	组装工艺清单	单据	doc	rd_asm_proc_detail	rd_asm_proc_head	单据编号	id	单据编号	AP	单据日期	20	items	研发管理			
 RD_CHANGE	产品变更申请单	单据	doc	rd_change_detail	rd_change_head	单据编号	id	单据编号	CHG	单据日期	20	items	研发管理			Product Change Request
-RD_DOM_TEST	测试申请单	单据	doc	rd_dom_test_detail	rd_dom_test_head	单据编号	id	单据编号	DT	单据日期	20	items	研发管理	{"headDefaults":{"密级":"保密","文件使用范围":"银嘉内部"}}	Oct 29 2026  4:20PM	Test Application
-RD_DROP_PREC	压降、精度	单据	doc	rd_drop_prec_detail	rd_drop_prec_head	单据编号	id	单据编号	DP	单据日期	20	items	研发管理			
+RD_DOM_TEST	测试申请单	单据	doc	rd_dom_test_detail	rd_dom_test_head	单据编号	id	单据编号	DT	单据日期	20	items	研发管理	{"headDefaults":{"密级":"保密","文件使用范围":"银嘉内部"}}	10 30 2026 11:51AM	Test Application
+RD_DROP_PREC	压降精度	单据	doc	rd_drop_prec_detail	rd_drop_prec_head	单据编号	id	单据编号	DP	单据日期	20	items	研发管理			
 RD_EQUIP_USE	设备使用登记表	单据	doc	rd_equip_use_detail	rd_equip_use_head	单据编号	id	单据编号	EU	单据日期	20	items	研发管理			
 RD_EXTRA_REC_FILE	特殊数据记录表	研发管理	archive	rd_extra_rec_file	rd_extra_rec_file	文件编号	id	文件编号		上传时间	20	items	研发管理			Special Data Record Files
-RD_FILTER_EFF	功能性滤效	单据	doc	rd_filter_eff_detail	rd_filter_eff_head	单据编号	id	单据编号	FE	单据日期	20	items	研发管理	{"waterIndicators":[   {"key":"原水自来水","name":"自来水","kind":"bool"},   {"key":"原水纯水","name":"纯水","kind":"bool"},   {"key":"原水超纯水","name":"超纯水","kind":"bool"},   {"key":"原水PH","name":"PH","kind":"text"},   {"key":"原水TDS","name":"TDS","kind":"text"},   {"key":"缸内自来水VOC浓度","name":"缸内自来水VOC浓度","kind":"tex	Nov  1 2026  1:17PM	
+RD_FILTER_EFF	功能性滤效	单据	doc	rd_filter_eff_detail	rd_filter_eff_head	单据编号	id	单据编号	FE	单据日期	20	items	研发管理	{"waterIndicators":[   {"key":"原水自来水","name":"自来水","kind":"bool"},   {"key":"原水纯水","name":"纯水","kind":"bool"},   {"key":"原水超纯水","name":"超纯水","kind":"bool"},   {"key":"原水PH","name":"PH","kind":"text"},   {"key":"原水TDS","name":"TDS","kind":"text"},   {"key":"缸内自来水VOC浓度","name":"缸内自来水VOC浓度","kind":"tex	10 30 2026 11:51AM	
 RD_INSP_PLAN	出货检验计划表	单据	doc	rd_insp_plan_detail	rd_insp_plan_head	单据编号	id	单据编号	IP	单据日期	20	items	研发管理			
 RD_INSTR_USE	仪器使用记录表	单据	doc	rd_instr_use_detail	rd_instr_use_head	单据编号	id	单据编号	IU	单据日期	20	items	研发管理			
-RD_MINERAL	矿化	单据	doc	rd_mineral_detail	rd_mineral_head	单据编号	id	单据编号	MI	单据日期	20	items	研发管理			Mineralization
+RD_MINERAL	矿化	单据	doc	rd_mineral_detail	rd_mineral_head	单据编号	id	单据编号	MI	单据日期	20	items	研发管理			
 RD_MOLD_FORMULA	成型配方	单据	doc	rd_mold_formula_detail	rd_mold_formula_head	单据编号	id	单据编号	MF	单据日期	20	items	研发管理			
 RD_MOLD_PROC	烧结工艺清单	单据	doc	rd_mold_proc_detail	rd_mold_proc_head	单据编号	id	单据编号	MP	单据日期	20	items	研发管理			
 RD_PLAN	项目实施计划	单据	doc	rd_plan_detail	rd_plan	单据编号	id	单据编号	LXB	单据日期	20	items	研发管理			
 RD_PROD_DOCLIST	产品文件列表	单据	doc	rd_prod_doclist_detail	rd_prod_doclist_head	单据编号	id	单据编号	PDL	单据日期	50	items	研发管理	{"singleDoc":true}		
 RD_PROD_INFO	产品信息表	单据	doc	rd_prod_info_detail	rd_prod_info_head	单据编号	id	单据编号	PI	单据日期	20	items	研发管理	{"headDefaults":{}}		
 RD_PROGRESS	项目进度查询	单据	doc	rd_progress_detail	rd_progress	单据编号	id	单据编号	LXJ	单据日期	20	items	研发管理	{"singleDoc":true}		
-RD_RO_PROTECT	RO保护	单据	doc	rd_ro_protect_detail	rd_ro_protect_head	单据编号	id	单据编号	RO	单据日期	20	items	研发管理			RO Protection
+RD_RO_PROTECT	RO保护	单据	doc	rd_ro_protect_detail	rd_ro_protect_head	单据编号	id	单据编号	RO	单据日期	20	items	研发管理			
 RD_SAMPLE_EXT	外部开发样品申请单	单据	doc	rd_sample_ext_detail	rd_sample_ext_head	单据编号	id	单据编号	SPW	单据日期	20	items	研发管理			
 RD_SAMPLE_INT	内部开发样品申请单	单据	doc	rd_sample_int_detail	rd_sample_int_head	单据编号	id	单据编号	SPN	单据日期	20	items	研发管理			
 RD_SAMPLE_ND	外部-非开发样品申请单	单据	doc	rd_sample_nondev_detail	rd_sample_nondev_head	单据编号	id	单据编号	SPN2	单据日期	20	items	研发管理			
-RD_SCALE	阻垢性能	单据	doc	rd_scale_detail	rd_scale_head	单据编号	id	单据编号	SC	单据日期	20	items	研发管理			Scale Inhibition
+RD_SCALE	阻垢性能	单据	doc	rd_scale_detail	rd_scale_head	单据编号	id	单据编号	SC	单据日期	20	items	研发管理			
 RD_SELFMADE	自制料-制程记录录入	单据	doc	rd_selfmade_detail	rd_selfmade_head	单据编号	id	单据编号	ZL	单据日期	20	items	研发管理			
-RD_SHARE_FILE	共享文件库	基础档案	archive	yj_share_file	yj_share_file	文件编号	id	文件编号		上传时间	20	rd_share_file	研发管理			Shared Files
-RD_SOAK	浸泡安全	单据	doc	rd_soak_detail	rd_soak_head	单据编号	id	单据编号	SK	单据日期	20	items	研发管理			Soaking Safety
+RD_SHARE_FILE	共享文件库	研发管理	archive	yj_share_file	yj_share_file	文件编号	id	文件编号		上传时间	20	rd_share_file	研发管理			Shared Files
+RD_SOAK	浸泡安全	单据	doc	rd_soak_detail	rd_soak_head	单据编号	id	单据编号	SK	单据日期	20	items	研发管理			
 RD_SPEC_DOC	规格书	单据	doc	rd_spec_doc_detail	rd_spec_doc_head	单据编号	id	单据编号	SD	单据日期	20	items	研发管理			
 RD_SPIKE_WATER	加标水配置记录表	单据	doc	rd_spike_water_detail	rd_spike_water_head	单据编号	id	单据编号	SW	单据日期	20	items	研发管理			
 RD_X_SINTER	X烧结工艺清单	单据	doc	rd_x_sinter_detail	rd_x_sinter_head	单据编号	id	单据编号	XS	单据日期	20	items	研发管理			
@@ -134,8 +138,9 @@ SALE_OUT_DETAIL	销售出库单明细表	报表	flat	v_sale_out_detail			id				5
 SALE_OUT_STATS	销售出库单统计表	报表	flat	v_sale_out_stats			id				50	items	WMS管理			Sales issue document statistics
 SALES_ORDER_DETAIL	销售订单明细表	报表	flat	v_sales_order_detail			id				50	items	智能供应链			Sales Order Details
 SALES_ORDER_STATS	销售订单统计表	报表	flat	v_sales_order_stats			id				50	items	智能供应链			Sales Order Statistics
-SAMPLE_REG	送样登记表	品质管理	archive	qc_sample_reg			id	检测元素			100	items	样品检验	{"uniqueKeys":[["检测元素"]],"detailTabLabel":"内部检测目录","listOrder":["序号","ASC"]}	Nov 19 2026  4:31AM	
+SAMPLE_REG	送样登记表	品质管理	archive	qc_sample_reg			id	检测元素			100	items	样品检验	{"uniqueKeys":[["检测元素"]],"detailTabLabel":"内部检测目录","listOrder":["序号","ASC"]}	11 24 2026  1:50PM	
 SAMPLE_REQ	样品申请单	生产管理	doc	sample_req_detail	sample_req	单据编号	id	单据编号	SP	下单日期	20	items	生产计划			
+SEMI_PICK_LIST	半成品领料记录	报表	flat	wo_semi_pick			id			asp_time1	100	items	生产过程			Semi-finished Issue Records
 SETTLE	结算方式	基础档案	archive	bs_settle_type			id	名称			50	settle	数据建模			Settlement Method
 SO_ORDER	销售订单	智能供应链	doc	bl_so_order	bd_so_order	单据编号	id	单据编号	SO	单据日期	50	items	智能供应链			Sales Order
 STOCK_BALANCE	库存状况表	报表	flat	v_stock_balance			id				50	items	WMS管理			Stock Balance
@@ -164,6 +169,6 @@ WO_MIXING_LIST	混料记录	报表	flat	wo_mixing_list			id			asp_time1	100	item
 WO_ORDER	生产工单(旧版)	生产管理	doc	wo_progress	wo_order	单据编号	id	单据编号	GD	单据日期	20	items	生产计划			Production WO (legacy)
 WO_PROGRESS	工单工序进度	报表	flat	wo_progress			id				50	items	生产计划			
 WO_REPORT	工序报工单	生产管理	doc	scjl		报工单号	id	报工单号	BG	单据日期	20	items	生产过程			
-WO_REPORT_LIST	报工记录	报表	flat	scjl			id				50	items	生产过程	{"queryInputRef":true}	Nov 13 2026  2:23AM	
+WO_REPORT_LIST	报工记录	报表	flat	scjl			id				50	items	生产过程	{"queryInputRef":true}	11 24 2026  1:48PM	
 WO_SCHEDULE	排单计划	报表	flat	v_wo_schedule			id				50	items	生产计划			
 ZDGL	数据字典	基础档案	archive	bs_dict			id	dm			25	zdgl	数据建模			Data Dictionary

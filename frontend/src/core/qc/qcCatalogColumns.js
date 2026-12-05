@@ -13,14 +13,16 @@
 
 /** qc_catalog_detail 的物理列(yj_field where panel_code='QC_CATALOG' and place='detail') */
 export const QC_CATALOG_DETAIL_COLUMNS = Object.freeze([
-  '检测物料类别', '物料名称', '物料编码', '批次号', '数量', '检验状态', '是否合格',
+  '检测物料类别', '物料名称', '物料编码', '规格型号', '批次号', '数量', '检验状态', '是否合格',
   '检验单号', '检验数据记录单号',
 ])
 
 /**
  * 表头分组(2026-09-22 用户口径:去掉「第1类/第2类/第3类」层级标签行,只留「检验记录目录」分组)
- * 表头两行:第一行 = 检测物料类别(rowspan) / 物料名称(rowspan) / 物料编码(rowspan) / 检验记录目录(colspan);
+ * 表头两行:第一行 = 检测物料类别(rowspan) / 物料名称(rowspan) / 物料编码(rowspan) /
+ *           规格型号(rowspan) / 检验记录目录(colspan);
  *          第二行 = 检验记录目录下的六个叶子列(批次号|数量|检验状态|是否合格|检验单号|检验数据记录单号)。
+ * 规格型号(2026-12-08 用户口径「在物料编码后面加个规格型号」)属**物料层**,不挂在分组下面。
  */
 export const QC_CATALOG_HEADER_GROUPS = Object.freeze([
   { label: '检验记录目录', span: 6 },
@@ -31,6 +33,7 @@ export const QC_CATALOG_COLUMNS = Object.freeze([
   { label: '检测物料类别', key: '检测物料类别', width: 14 },
   { label: '物料名称', key: '物料名称', width: 16 },
   { label: '物料编码', key: '物料编码', width: 13 },
+  { label: '规格型号', key: '规格型号', width: 12 },
   { label: '批次号', key: '批次号', width: 12, group: '检验记录目录' },
   { label: '数量', key: '数量', width: 9, group: '检验记录目录' },
   { label: '检验状态', key: '检验状态', width: 11, group: '检验记录目录' },
