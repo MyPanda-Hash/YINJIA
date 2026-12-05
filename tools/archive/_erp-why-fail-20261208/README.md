@@ -102,6 +102,10 @@ node tools/archive/_erp-why-fail-20261208/_q-inbound-recent.mjs YJ-AJ-003
 # ③ 同一张单:纸面状态 vs 生单候选行(已完成 / 金蝶未入库 / 可送上限)
 node tools/archive/_erp-why-fail-20261208/_q-done-vs-generate.mjs YJ-20261111-06 YJ-20261123-06
 
+# ③b 某张单当前能不能转:表头全字段 + 列表里的转ERP列(纸面表头没有那几列)
+node tools/archive/_erp-why-fail-20261208/_q-doc-head.mjs  PURCHASE_IN PI-2026-12-0061
+node tools/archive/_erp-why-fail-20261208/_q-doc-state.mjs PURCHASE_IN PI-2026-12-0061
+
 # ④ 行级执行量空值分布 + 已完成后仍可收的行(本地库,需 YINJIA_SQL_PASS 或默认口令)
 cd tools
 java "-Dstdout.encoding=UTF-8" -cp lib/mssql-jdbc.jar SqlRunner.java `
