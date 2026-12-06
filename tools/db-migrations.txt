@@ -5529,3 +5529,11 @@ migrate-qc-catalog-spec-20261208.sql
 #   BatchService.returnedByOrderLine 据此把金蝶退货回冲进「已退回」;同步器 deploy/pur-ret-sync.mjs。
 #   幂等:OBJECT_ID / sys.indexes / sys.extended_properties 守卫 + 末尾自检;两账套都执行。
 migrate-erp-purchase-return-20261208.sql
+# ── 2026-12-08 来料检验记录 + 不合格品处理单(来料) 加「规格型号」 ─────────────────────
+#   用户口径:「来料部分新增规格型号,相关的来料检验记录表和对应的不合格品处理单都得加上这个规格」
+#   ⇒ qc_insp_rec / qc_tc_in 各加 规格型号 nvarchar(400) + yj_field(header seq=45 / 55);
+#     历史回填:检验数据记录 ← 检验单明细(规格型号→型号)→ 商品档案;
+#               不合格品处理单 ← 检验数据记录 → 检验单明细(检验单号+产品名称);
+#     代码:QcCatalogService 建记录时写规格;ButtonService 生处理单时带入。
+#   幂等:COL_LENGTH / NOT EXISTS / 只填空值;末尾自检;两账套都执行。
+migrate-qc-insp-spec-20261208.sql

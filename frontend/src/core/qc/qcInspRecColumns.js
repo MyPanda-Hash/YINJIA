@@ -33,6 +33,10 @@
 export const QC_INSP_REC_HEAD_ROWS = Object.freeze([
   [{ label: '物料名称', key: '物料名称' }, { label: '来料日期', key: '来料日期' }],
   [{ label: '物料编码', key: '物料编码' }, { label: '来料数量', key: '来料数量' }],
+  // 2026-12-08 用户口径:检验报告抬头也要显示来料规格,位置与待检验目录同序(物料编码后面、物料批次前面)。
+  // 单独占一整行(label + colspan=3 的值区),因为规格型号常是 「FLP炭棒上盖+逆止盖-F(均聚)」这类长串,
+  // 挤进半行会被截断。可编辑:检验员可按实物修正;后端生单时先带入。
+  [{ label: '规格型号', key: '规格型号', colspan: 3 }],
   [{ label: '物料批次', key: '物料批次', locked: true }, { label: '文件编码', key: '文件编码', locked: true }],
   [{ label: '检验日期', key: '检验日期' }, { label: '检验依据', key: '检验依据', locked: true }],
 ])

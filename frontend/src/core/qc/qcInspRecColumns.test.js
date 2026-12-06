@@ -87,19 +87,31 @@ test('检验项挂在标准库 qc.insp_item(原表「检验项为数据库选择
   assert.equal(item.lib, QC_INSP_ITEM_LIB)
 })
 
-test('抬头四行成对(左标签-右值),与 Excel 模版一致', () => {
-  assert.equal(QC_INSP_REC_HEAD_ROWS.length, 4)
+test('抬头成对(左标签-右值)+「规格型号」单独整宽一行(2026-12-08)', () => {
+  // 2026-12-08 用户口径「来料部分新增规格型号,相关的来料检验记录表…都得加上这个规格」:
+  // 规格型号常是长串,单独占一整行(label + colspan=3 的值区),位置在「物料编码」之后、「物料批次」之前。
+  assert.equal(QC_INSP_REC_HEAD_ROWS.length, 5)
   const flat = QC_INSP_REC_HEAD_ROWS.flat().map((c) => c.label)
   assert.deepEqual(flat, [
-    '物料名称', '来料日期', '物料编码', '来料数量',
+    '物料名称', '来料日期', '物料编码', '来料数量', '规格型号',
     '物料批次', '文件编码', '检验日期', '检验依据',
   ])
-  for (const row of QC_INSP_REC_HEAD_ROWS) assert.equal(row.length, 2, '每行两对')
+  assert.deepEqual(QC_INSP_REC_HEAD_ROWS.map((row) => row.length), [2, 2, 1, 2, 2],
+    '除 规格型号 行外仍是每行两对')
+  const specCell = QC_INSP_REC_HEAD_ROWS.flat().find((c) => c.key === '规格型号')
+  assert.equal(specCell.label, '规格型号')
+  assert.equal(specCell.colspan, 3, '规格型号的值区跨掉后三列(整宽),否则长规格被截断')
+  assert.equal(specCell.locked, undefined, '规格型号可改(检验员按实物修正)')
   // 物料批次=回填字段(入库审核时才分配批次号并回填)→ 不可编辑(纸面显示为文本)
   const batchCell = QC_INSP_REC_HEAD_ROWS.flat().find((c) => c.key === '物料批次')
   assert.equal(batchCell.locked, true, '物料批次由回填得到 → 锁定只读')
   // 其余抬头字段仍可填(不要顺手把所有抬头都锁了)
   assert.equal(QC_INSP_REC_HEAD_ROWS[0][0].locked, undefined, '物料名称可填')
+})
+
+test('纸张组件支持抬头单元格 colspan(规格型号整宽一行要靠它)', () => {
+  const src = readFileSync(new URL('../views/QcInspRecSheet.vue', import.meta.url), 'utf8')
+  assert.match(src, /:colspan="cell\.colspan \|\| 1"/, '抬头值格要按 cell.colspan 跨列')
 })
 
 test('表尾按模板排成两行两对:检验人|检验结论 / 审核人|处理意见', () => {

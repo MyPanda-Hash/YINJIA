@@ -53,6 +53,7 @@
                  用户口径「把检验要求的链接放在右边物料编码后面」;纸面打印不出现(no-print) -->
             <td
               class="qr-value"
+              :colspan="cell.colspan || 1"
               :class="{
                 'qr-value-code': cell.key === '物料编码',
                 'qr-cell-edit': editable && !cell.locked,

@@ -60,12 +60,15 @@ test('自制抬头 = 5 行 × 2 对,顺序与 SPEC §4.2 一致', () => {
   }
 })
 
-test('来料抬头保持不变(4 行 × 2 对)—— 自制是新增常量,不是改写原常量', () => {
-  assert.equal(QC_INSP_REC_HEAD_ROWS.length, 4)
+test('来料抬头 5 行(2026-12-08 加「规格型号」整宽一行)—— 自制仍是独立常量,不是改写原常量', () => {
+  assert.equal(QC_INSP_REC_HEAD_ROWS.length, 5)
   assert.deepEqual(QC_INSP_REC_HEAD_ROWS.flat().map((c) => c.label), [
-    '物料名称', '来料日期', '物料编码', '来料数量',
+    '物料名称', '来料日期', '物料编码', '来料数量', '规格型号',
     '物料批次', '文件编码', '检验日期', '检验依据',
   ])
+  // 规格型号只进「来料」抬头;自制那份(QC_SELF_INSP_REC)不受影响、仍是 5 行 × 2 对
+  assert.equal(QC_SELF_INSP_REC_HEAD_ROWS.length, 5)
+  assert.ok(!QC_SELF_INSP_REC_HEAD_ROWS.flat().some((c) => c.key === '规格型号'))
   assert.notEqual(QC_SELF_INSP_REC_HEAD_ROWS, QC_INSP_REC_HEAD_ROWS)
   assert.notDeepEqual(QC_SELF_INSP_REC_HEAD_ROWS, QC_INSP_REC_HEAD_ROWS)
 })

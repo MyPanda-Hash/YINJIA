@@ -7720,7 +7720,8 @@ public class ButtonService {
         if (!"QC_INSP_REC".equals(panelCode)) return;
         List<Map<String, Object>> recs = jdbc.queryForList(
                 "SELECT id, ISNULL(检验结论, N'') AS 检验结论, ISNULL(物料名称, N'') AS 物料名称,"
-                        + " ISNULL(物料编码, N'') AS 物料编码, ISNULL(物料批次, N'') AS 物料批次,"
+                        + " ISNULL(物料编码, N'') AS 物料编码, ISNULL(规格型号, N'') AS 规格型号,"
+                        + " ISNULL(物料批次, N'') AS 物料批次,"
                         + " ISNULL(来料检验单号, N'') AS 来料检验单号, ISNULL(来料数量, N'') AS 来料数量,"
                         + " ISNULL(计量单位, N'') AS 计量单位, ISNULL(处理意见, N'') AS 处理意见,"
                         + " ISNULL(不合格品处理单号, N'') AS 不合格品处理单号"
@@ -7762,6 +7763,11 @@ public class ButtonService {
         if (poNo == null || nz(poNo).isEmpty()) poNo = ih.get("采购订单号");
         if (poNo != null && !nz(poNo).isEmpty()) head.put("采购单号", poNo);
         head.put("产品名称", matName);
+        // 规格型号(2026-12-08 用户口径「不合格品处理单也得加上这个规格」):
+        //   优先取检验数据记录上的规格(检验员可在报告上修正);老记录没有就回落来源检验行。
+        String spec = nz(rec.get("规格型号"));
+        if (spec.isEmpty()) spec = nz(row.get("规格型号"));
+        if (!spec.isEmpty()) head.put("规格型号", spec);
         head.put("总数量", trimZero(totQty) + unit);              // 数量+单位拼合(与原特采单同口径)
         head.put("不合格品数量", badQty);
         if (totQty > 0.000001) {

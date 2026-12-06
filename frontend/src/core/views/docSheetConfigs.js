@@ -419,6 +419,13 @@ export const qcSheetCfgs = {
         { label: '采购单号', key: '采购单号', labelW: 130, flex: 292 },
         { label: '产品名称', key: '产品名称', labelW: 130, flex: 292 },
       ] },
+      // 2026-12-08 用户口径:「对应的不合格品处理单都得加上这个规格」。
+      // 单独一行整宽(规格型号常是「FLP炭棒上盖+逆止盖-F(均聚)」这类长串,挤进 292px 的值区会被截断),
+      // 位置紧跟「产品名称」;vcell='' 并入左侧「申请单位」竖列(竖排字仍是一段,不会多字/断字)。
+      // 自动生单时由 ButtonService.inspRecNgGenerate 从检验数据记录(回落检验单明细)带入;可人工修正。
+      { kind: 'pairs', h: 52, vcell: '', cells: [
+        { label: '规格型号', key: '规格型号', labelW: 130, flex: 1 },
+      ] },
       // 与上一行同一组列宽(原图两行竖线本是重合的)→ 两组值区左右边界逐格对齐
       { kind: 'pairs', h: 63, vcell: '请', cells: [
         { label: '总数量', key: '总数量', labelW: 130, flex: 292 },
