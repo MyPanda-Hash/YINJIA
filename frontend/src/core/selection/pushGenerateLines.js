@@ -32,12 +32,28 @@ export function picksOf(picked) {
 }
 
 /**
+ * 该行在金蝶侧是否**已收满**(后端 `kdDone` 的结论,标签「已完成」)。
+ *
+ * 2026-12-05 二次修订:这里**只认「已完成 = 金蝶未入库 ≤ 0」**。
+ * 曾经还想按 `行关闭状态`(金蝶 `close_state=1`)判「已关闭」并一起拦 —— **已撤回**:
+ * 实测该字段与「是否收满」100% 共线(480+ 行无一例外:收满 ⇒ 0,未收满 ⇒ 1),
+ * 它**分不出「关闭」和「没收到货」**;拿它拦等价于"只要没收到货就不许生单",
+ * 会把正常待收货的订单行全干掉(现场 2026-12-05:「怎么所有单都可补 0」)。
+ */
+export function kdDoneRow(row) {
+  return Boolean(row?.已完成)
+}
+
+/**
  * 行的「本次可生单上限」。
  * @param {object} row  /px/push/lines 下发的行
  * @param {number} ratioPct 超送比例百分数(0~50);普通链路传 0
  */
 export function capOf(row, ratioPct = 0) {
   if (!row) return 0
+  // 已收满(金蝶未入库 ≤ 0)⇒ 一律 0:后端已把 剩余/可送上限 归 0,前端不许再按
+  // overAllowance 现算一遍把它算回来(现场截图里那行算出 48000 就是这么来的)。
+  if (kdDoneRow(row)) return 0
   if (isPrintedRow(row)) return Math.max(0, Number(row.可送上限 ?? row.剩余数量 ?? 0))
   return overAllowance(row.数量, row.已送数量, row.已退回数量, ratioPct)
 }
@@ -50,10 +66,11 @@ export function rowSelectable(row, ratioPct = 0) {
 /**
  * 默认勾选:有剩余的**订单行**(lineKey 顺序 = 表格顺序)。
  * 隔离行**不在**默认勾选里 —— 见文件头口径。
+ * 已收满的行也不进默认勾选(后端剩余已归 0,这里再兜一层)。
  */
 export function defaultPickKeys(rows = []) {
   return (rows || [])
-    .filter((r) => !isPrintedRow(r) && Number(r?.剩余数量 || 0) > 0)
+    .filter((r) => !isPrintedRow(r) && !kdDoneRow(r) && Number(r?.剩余数量 || 0) > 0)
     .map((r) => r.lineKey)
 }
 

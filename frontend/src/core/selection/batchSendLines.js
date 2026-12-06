@@ -23,9 +23,12 @@ export function pickedKeySet(picked = []) {
   return new Set((picked || []).map((r) => (typeof r === 'string' ? r : r && r.lineKey)).filter(Boolean))
 }
 
-/** 默认勾选范围:还有剩余可送的行(lineKey 升序保持表格顺序) */
+/** 默认勾选范围:还有剩余可送的行(lineKey 升序保持表格顺序)。
+ *  已收满(金蝶未入库 ≤ 0 ⇒ 后端打「已完成」)的行不进默认勾选。 */
 export function defaultPickKeys(rows = []) {
-  return (rows || []).filter((r) => Number(r?.剩余数量 || 0) > 0).map((r) => r.lineKey)
+  return (rows || [])
+    .filter((r) => Number(r?.剩余数量 || 0) > 0 && !r?.已完成)
+    .map((r) => r.lineKey)
 }
 
 /**

@@ -81,6 +81,28 @@ test('单据行(带可选键):订单编号/供应商/数量/批次/生产日期�
   assert.ok(/class="lb">供应商名称：/.test(html), '字段标签应包 .lb(恒不折行)')
 })
 
+// 🔴 2026-12-08 用户报障「采购订单打印标识卡,偶数页出现空页」(「预览的时候就看到了」)的回归闸。
+//   根因:`.card{height:100mm}` 与纸高 100mm 只差 0.003px,卡底死死贴页边界 ⇒ 浏览器分页取整时
+//   一张卡被判成跨页,多出的那页只有几像素高 = 一整页空白,且必然隔一页出现一次。
+//   修法:卡高收到 99.6mm 留出安全余量 + 分页只加在非末张 + break-inside:avoid。
+test('采购标识卡:卡高留安全余量,分页只加在非末张(偶数页空页的回归闸)', async () => {
+  await printProductCards([
+    { 编码: 'CB-001', 规格: 'D50', 数量: 100, 批次: 'PL1' },
+    { 编码: 'CB-002', 规格: 'D50', 数量: 100, 批次: 'PL1' },
+  ])
+  const html = captured.html
+  // ① 卡高必须**小于**纸高(99.6mm vs 100mm),否则卡底贴边 ⇒ 分页翻转出空白页
+  assert.match(html, /\.card\{[^}]*height:99\.6mm/, '卡高收到 99.6mm,给分页留 0.4mm 余量')
+  assert.ok(!/\.card\{[^}]*height:100mm/.test(html), '卡高不许再等于纸高(贴边会出偶数页空白页)')
+  assert.match(html, /\.card\{[^}]*max-height:99\.6mm/, 'max-height 兜底')
+  assert.match(html, /\.card\{[^}]*break-inside:avoid/, '一张卡不许被劈成两页')
+  // ② 分页只在"后面还有卡"时发生,最后一张不分页
+  assert.match(html, /\.card:not\(:last-child\)\{page-break-after:always/, '只在还有下一张时分页')
+  assert.ok(!/\.card\{[^}]*page-break-after:always/.test(html), '分页不许无条件加在每张上')
+  // ③ 纸型仍是 75×100mm(卡面尺寸不变,只是卡框矮了 0.4mm)
+  assert.match(html, /@page\{size:75mm 100mm/, '纸型不变')
+})
+
 test('商品档案旧调用(仅 编码/规格):可选键留空手填,行为不变', async () => {
   const sent = await printProductCards([{ 编码: 'YJ-TS-004', 规格: '44.1*28.7*215.5' }])
   assert.equal(sent, true)

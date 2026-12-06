@@ -1,0 +1,19 @@
+﻿[connected] Microsoft SQL Server 15.00.2000 as yinjia
+== _q-po-close-state.sql ==
+  | 62 | 退货数量 | nvarchar | 
+  | 98 | 行已执行数量 | nvarchar | 
+  | 99 | 行关闭状态 | nvarchar | 
+  | 101 | 行入库状态 | nvarchar | 
+  | 102 | 行执行状态 | nvarchar | 
+  | 105 | 行未执行数量 | nvarchar | 
+  | 110 | 行号 | nvarchar | 
+  | 5289 | 4337 | 952 | 4337 | 952 | 
+  | 行关闭状态 | (NULL) | 4337 | 
+  | 行关闭状态 | 1 | 247 | 
+  | 行关闭状态 | 0 | 705 | 
+  | 行入库状态 | A | 125 | 
+  | 行入库状态 | (NULL) | 4337 | 
+  | 行入库状态 | Z | 122 | 
+  | 行入库状态 | C | 705 | 
+  | 247 | 
+[OK] _q-po-close-state.sql (7 batches)

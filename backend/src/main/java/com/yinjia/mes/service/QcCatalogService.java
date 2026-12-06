@@ -96,6 +96,11 @@ public class QcCatalogService {
             String qty = qtyWithUnit(r);                          // 数量+单位拼合文本(2026-09-24 用户口径:合在一起,不拆列)
             String unit = unitOf(r);                              // 计量单位独立列仅作链路流转(界面隐藏)
             String category = categoryOf(invCode);               // 商品档案 所属类别(空则不填,不归纳)
+            // 规格型号(2026-12-08 用户口径「待检验目录在物料编码后面加个规格型号」):
+            // 检验单明细上的 规格型号 是生单时从商品档案带下来、检验员可能改过的副本 ⇒ 优先它;
+            // 明细为空再回落商品档案 bs_inv.规格型号;两边都空就留空(纸面空白,不写空串)。
+            String spec = str(r.get("规格型号"));
+            if (spec.isBlank()) spec = specOf(invCode);
             String curBatch = str(r.get("批次号"));
             if (curBatch.isBlank()) curBatch = batchNo;          // 明细批次号为空时用检验单头(批次号可能后回填)
 
@@ -106,18 +111,19 @@ public class QcCatalogService {
                 // 已生成过:复用其检验数据记录单号(仍存活才复用,否则新建)
                 String oldRec = str(firstValue("SELECT 检验数据记录单号 FROM qc_catalog_detail WHERE id=?", existId));
                 recNo = recExists(oldRec) ? oldRec : createInspRecord(inspNo, invName, invCode, qty, unit, inspDate, curBatch, user);
-                jdbc.update("UPDATE qc_catalog_detail SET 检测物料类别=?, 物料名称=?, 数量=?, 计量单位=?, 批次号=?, 检验数据记录单号=?,"
+                jdbc.update("UPDATE qc_catalog_detail SET 检测物料类别=?, 物料名称=?, 规格型号=?, 数量=?, 计量单位=?, 批次号=?, 检验数据记录单号=?,"
                         + " asp_user2=?, asp_time2=GETDATE() WHERE id=?",
-                        nv(category), nv(invName), nv(qty), nv(unit), nv(curBatch), nv(recNo), user, existId);
+                        nv(category), nv(invName), nv(spec), nv(qty), nv(unit), nv(curBatch), nv(recNo), user, existId);
             } else {
                 recNo = createInspRecord(inspNo, invName, invCode, qty, unit, inspDate, curBatch, user);
                 // 列序:…,计量单位,检验状态,是否合格,检验单号,检验数据记录单号,asp_user1,asp_time1
                 // ⇒ 检验状态=ST_DOING(正在检验中)、是否合格=NULL(未判定) —— 原实现把 NULL 写在检验状态位、
                 //    且少一个 ?(10 占位 vs 11 参数)致 "index 11 out of range"(2026-09-24 修,口径同存量数据)
-                jdbc.update("INSERT INTO qc_catalog_detail (单据编号, 检测物料类别, 物料名称, 物料编码, 批次号, 数量, 计量单位,"
+                // 2026-12-08:补 规格型号(纸面「物料编码」后面那列),取数见上方 spec
+                jdbc.update("INSERT INTO qc_catalog_detail (单据编号, 检测物料类别, 物料名称, 物料编码, 规格型号, 批次号, 数量, 计量单位,"
                         + " 检验状态, 是否合格, 检验单号, 检验数据记录单号, asp_user1, asp_time1)"
-                        + " VALUES (?,?,?,?,?,?,?,?,NULL,?,?,?,GETDATE())",
-                        catalogNo, nv(category), nv(invName), nv(invCode), nv(curBatch), nv(qty), nv(unit),
+                        + " VALUES (?,?,?,?,?,?,?,?,?,NULL,?,?,?,GETDATE())",
+                        catalogNo, nv(category), nv(invName), nv(invCode), nv(spec), nv(curBatch), nv(qty), nv(unit),
                         ST_DOING, inspNo, nv(recNo), user);
             }
             n++;
@@ -126,9 +132,9 @@ public class QcCatalogService {
         return n;
     }
 
-    /** 检验单明细行(中文标签键,与前端取数口径一致) */
+    /** 检验单明细行(中文标签键,与前端取数口径一致;2026-12-08 起带 规格型号 —— 目录纸面要在物料编码后面显示) */
     private List<Map<String, Object>> loadInspRows(String inspNo) {
-        return jdbc.queryForList("SELECT id, 物料编码, 物料名称, 批次号, 送检数量, 数量, 单位, 计量单位"
+        return jdbc.queryForList("SELECT id, 物料编码, 物料名称, 规格型号, 批次号, 送检数量, 数量, 单位, 计量单位"
                 + " FROM qc_insp_detail WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id", inspNo);
     }
 
@@ -163,6 +169,11 @@ public class QcCatalogService {
     /** 检测物料类别:商品档案 bs_inv.所属类别(按存货编码);找不到/为空 → 空串(前端不归纳) */
     private String categoryOf(String invCode) {
         return str(firstValue("SELECT TOP 1 所属类别 FROM bs_inv WHERE 存货编码=? ORDER BY id", invCode));
+    }
+
+    /** 规格型号兜底:商品档案 bs_inv.规格型号(按存货编码);找不到/为空 → 空串(纸面留空) */
+    private String specOf(String invCode) {
+        return str(firstValue("SELECT TOP 1 规格型号 FROM bs_inv WHERE 存货编码=? ORDER BY id", invCode));
     }
 
     /** 目录单:单单据面板只有一张,没有则建一张(与前端「新增」同口径) */

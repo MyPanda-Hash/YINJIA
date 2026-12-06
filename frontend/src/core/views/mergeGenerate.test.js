@@ -82,7 +82,12 @@ test('② 选单窗:金蝶口径 —— 已审核+有未送量、勾一张就只
   // 「支持模糊搜索」——关键字走服务端 broad-OR(单号/供应商/物料名),不再只按单号查
   assert.match(pickDialog, /keyword: String\(keyword\.value \|\| ''\)\.trim\(\)/, '关键字要透传给 /px/voucherFlow/sources')
   assert.match(pickDialog, /tt\('关键字：单号\/供应商\/物料'\)/, '关键字输入框要说明搜什么,且走 tt()')
-  assert.match(engine, /pageNo = 1, pageSize = 20, keyword = '' \}\)/, '引擎要能带 keyword')
+  // 2026-12-05:「引擎」侧已重构成 outsourceFlowSources({...}) 的**解构默认值**写法
+  // (原来那种 `{ …, pageNo = 1, pageSize = 20, keyword = '' })` 内联对象已不存在),
+  // 断言跟着改成解构默认值 + 显式传参两处,口径不变:引擎得能把 keyword 透传给服务。
+  assert.match(engine, /pageNo = 1, pageSize = 20, keyword = ''/, '引擎要能带 keyword')
+  assert.match(engine, /request\.post\('\/px\/voucherFlow\/sources', \{[^}]*keyword[^}]*\}\)/,
+    'keyword 要真的进 POST body')
   assert.match(pxController, /String keyword = body\.get\("keyword"\) == null \? null : String\.valueOf\(body\.get\("keyword"\)\)/,
     '控制器要把 keyword 交给服务')
   assert.match(voucherFlow, /queryService\.queryFormDataList\(sourcePanel, keyword, cond, pageNo, pageSize\)/,
@@ -190,7 +195,14 @@ test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口
   assert.match(pickDialog, /tt\('该行没有金蝶未入库量，显示的是本系统剩余'\)/,
     '没有金蝶值时的提示要说清这一格显示的是什么')
   // 数据源已带这个键(服务端 sources 把查询行的标签原样带回),别再让后端算一遍
-  assert.match(voucherFlow, /item\.put\("已完成", done\)/, '服务端仍按金蝶未入库判已完成')
+  // 2026-12-05 二次修订(**撤回**「按行关闭状态拦」):实测金蝶 `close_state` 与「是否收满」100% 共线
+  //   (收满 ⇒ 0、未收满 ⇒ 1,480+ 行无一例外),分不出「关闭」和「没收到货」;
+  //   拿它拦 = 只要没收到货就不许生单,会把正常待收货的订单行全干掉(现场「所有单都可补 0」)。
+  //   ⇒ 判定回到唯一有据可依的口径:**金蝶未入库 ≤ 0 ⇒ 已完成**。
+  assert.match(voucherFlow, /boolean done = kdLeft != null && kdLeft <= 0\.000001/,
+    '服务端只按「金蝶未入库 ≤ 0」判已完成')
+  assert.match(voucherFlow, /item\.put\("已完成", done\)/, '服务端仍把结论落在「已完成」上(前端各窗统一认它)')
+  assert.ok(!/金蝶已关闭/.test(voucherFlow), '「金蝶已关闭」判据必须已从服务端撤掉')
 })
 
 test('③ 后端:合单也校验同一供应商,且**先**校验供应商再校验数量', () => {
@@ -286,7 +298,10 @@ test('多语言:合单 + 选单相关文案都有英文译文', () => {
     '灰显的明细行已经在合单页面里', '已送完，仍可超送', '可送行数',
     // 2026-12-02 数量列改显示金蝶未入库
     '金蝶未入库', '该行没有金蝶未入库量，显示的是本系统剩余', '本系统剩余',
-    '金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余']) {
+    '金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余',
+    // 2026-12-08 合单生单补「已退回」列(与单张分批送料弹窗对齐)
+    '已退回 = 这张订单行已退回的数量（MES 暂收退回单 + 金蝶采购退货单）；退货会把额度还给订单，因此已计入剩余与可送上限',
+    '退货已把额度还给本行']) {
     const rx = new RegExp(`'${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}':\\s*'([^']*)'`)
     const m = en.match(rx)
     assert.ok(m, `en.js 缺词条:${k}`)
@@ -302,4 +317,57 @@ test('多语言:选单窗与合单页面新增的中文全部走 tt()', () => {
       .filter((line) => !line.includes('tt('))
     assert.deepEqual(bare, [], '模板里出现未走 tt() 的中文:\n' + bare.join('\n'))
   }
+})
+
+/**
+ * ⑦ 合单生单选单窗必须有「已退回」列(2026-12-08 用户口径)
+ *
+ * 「现在生单界面有退回数量但是合单生单界面没有，是不是需要补充完整」
+ * —— 单张分批送料弹窗(BatchSendDialog)自始就有这一列，合单生单选单窗没有。
+ * 这一列不是装饰:剩余 = 数量 − 已生单 + 已退回，没有它现场看「已生单满、剩余 0」会误判
+ * 额度永远回不来(PI-2026-12-0006 那次就是这么卡住的)。
+ */
+test('⑦ 合单生单选单窗有「已退回」列,且数据来自服务端 sources', () => {
+  assert.match(pickDialog, /lineNum\(row, '已退回数量'\)/, '合单选单窗要显示 已退回数量')
+  assert.match(pickDialog, /function retQty\(row\)/, '要有 retQty 取值函数(用于标色与悬浮提示)')
+  assert.match(pickDialog, /\.mpd-ret \{/, '已退回 > 0 要有独立标色样式(与超收黄字区分)')
+  // 悬浮提示要把退回量单独说清,否则"已生单满但剩余>0"无法解释
+  assert.match(pickDialog, /退货已把额度还给本行/, '悬浮提示里要解释已退回')
+  // 数据来源:后端 sources 已经把该键放进每一行(不允许前端自己再算一遍)
+  assert.match(voucherFlow, /item\.put\("已退回数量", round\(ret\)\)/, '服务端 sources 必须返回 已退回数量')
+})
+
+/**
+ * ⑧ 退货回冲的行号键必须归一化(2026-12-08)
+ *
+ * 实测两个列的取值形态不一致:bl_pu_order.行号 存 "1.0000"/"2.0000"(也有一批 "5"),
+ * qc_return_detail.采购订单行号 存 "1"/"3" —— 回冲是拿行号当 Map 键精确匹配的,
+ * 形态不一致就永远对不上 ⇒ 一旦有已审核退回单,回冲会静默失效。
+ * (本地账套现存 MES 退回单全部未审核,故无法在现网数据上直接复现金额,属结构性隐患。)
+ */
+test('⑧ 退货回冲按归一化行号匹配(否则 1 与 1.0000 对不上 ⇒ 回冲失效)', () => {
+  const batch = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/BatchService.java', import.meta.url), 'utf8')
+  assert.match(batch, /public static String normLineNo\(String raw\)/, '必须有行号归一化函数')
+  assert.match(batch, /stripTrailingZeros/, '归一化要真的吃掉小数尾零')
+  // 两个消费点都要走归一化
+  assert.match(voucherFlow, /return BatchService\.normLineNo\(String\.valueOf\(v\)\)/, 'VoucherFlowService.lineNoOf 要归一化')
+  assert.match(pushHandler, /return BatchService\.normLineNo\(String\.valueOf\(v\)\)/, 'PushGenerateHandler.lineNoOf 要归一化')
+  // 来源两端都归一化:Map 的键(写入)也要归一化
+  assert.match(batch, /String k = normLineNo\(rs\.getString\(1\)\)/, 'returnedByOrderLine 的键要归一化')
+})
+
+/**
+ * ⑨ 金蝶采购退货单必须进「已退回」(2026-12-08)
+ *
+ * 现场经常直接在金蝶里对已转ERP 的入库单做整张退货,那种退货不经过 MES;
+ * 原来 returnedByOrderLine 只查 MES 暂收退回单 ⇒ 金蝶退货看不见 ⇒ 占用永远退不掉。
+ */
+test('⑨ 金蝶采购退货单(erp_pur_ret_line)并入退货回冲,且防重复计算', () => {
+  const batch = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/BatchService.java', import.meta.url), 'utf8')
+  assert.match(batch, /FROM erp_pur_ret_line/, '要读金蝶采购退货镜像表')
+  assert.match(batch, /金蝶单据状态[^=]*\) = N'C'/, '只认已审核(C)的退货单')
+  // 去重:MES 自己的暂收退回单也能转ERP,同一笔退货不能算两次
+  assert.match(batch, /NOT EXISTS \(SELECT 1 FROM qc_return q/, '要与 MES 已推金蝶的退回单去重')
+  // 缺表要降级 + 留痕,不许静默失败
+  assert.match(batch, /读金蝶采购退货镜像失败/, '缺表(未跑迁移)要 log.warn 留痕')
 })

@@ -120,7 +120,8 @@ public class VoucherFlowService {
                 item.put("_lineKey", lineKey);
                 double qty = qtyOf(item);
                 double used = sent.getOrDefault(lineKey, 0.0);
-                double ret = returned.getOrDefault(lineNoOf(item), 0.0);
+                // 2026-12-08:退货回冲夹在「本系统已生单量」以内(剩余 ≤ 订单数量,见 BatchService.effectiveReturned)
+                double ret = BatchService.effectiveReturned(used, returned.getOrDefault(lineNoOf(item), 0.0));
                 double left = qty - used + ret;
                 // 可送上限(2026-09-22 口径):**按订单全部数量算** = 数量×(1+超送比例)−已送+已退回,
                 // 超送比例最高 50%;2026-11-09 起**按该行单位精度取整**(计件单位整数、kg/米 3 位),
@@ -288,11 +289,17 @@ public class VoucherFlowService {
         return out;
     }
 
-    /** 来源行的行号(退货回冲按「采购订单行号」匹配;无行号返回空串=不回冲) */
+    /**
+     * 来源行的行号(退货回冲按「采购订单行号」匹配;无行号返回空串=不回冲)。
+     *
+     * <p>【2026-12-08 必须归一化】{@code bl_pu_order.行号} 实测存 {@code "1.0000"} 一类，
+     * 而退回单/金蝶退货镜像的 采购订单行号 存 {@code "1"} —— 原样比对对不上，回冲静默失效。
+     * 见 {@link BatchService#normLineNo}。
+     */
     private String lineNoOf(Map<String, Object> item) {
         for (String f : LINE_NO_FIELDS) {
             Object v = item.get(f);
-            if (v != null && !String.valueOf(v).isBlank()) return String.valueOf(v).trim();
+            if (v != null && !String.valueOf(v).isBlank()) return BatchService.normLineNo(String.valueOf(v));
         }
         return "";
     }

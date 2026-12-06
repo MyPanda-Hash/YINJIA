@@ -77,6 +77,7 @@
             <span :title="`${tt('订单数量')} ${row['订单数量']} − ${tt('已打印')} ${row['已打印数量']}`">{{ row['数量'] }}</span>
           </template>
         </el-table-column>
+        <el-table-column prop="计量单位" :label="tt('计量单位')" width="60" />
         <el-table-column prop="已送数量" :label="tt('已送')" width="62" align="right" />
         <el-table-column prop="已退回数量" :label="tt('已退回')" width="62" align="right" />
         <el-table-column prop="剩余数量" :label="tt('剩余')" width="62" align="right" />
@@ -120,15 +121,33 @@
               :precision="precisionOf(row)" style="width: 96px" />
           </template>
         </el-table-column>
+        <!-- 赠品数量(2026-12-04 用户口径「生单上加入赠品数量,批次号,仓位不变」):
+             与本次送料数量并列的第二个量 —— 赠品不占可送上限(它本来就不计价),批次号/仓位与正常货共用;
+             到暂收单由后端拆两行(赠品行 0 价 0 金额、采购订单行号 0)。合单生单页面已有同一列。 -->
+        <!-- 【2026-12-05 修】这里原来写的是 `selectableRow`,**本组件没有这个函数**
+             (真名是 `rowSelectable`,见下方定义;`selectableRow` 只是把两个词写反了)。
+             后果不是"禁用判断失效",而是**整个单元格渲染抛 TypeError**:
+               `_ctx.selectableRow is not a function  at BatchSendDialog.vue  → column.renderCell`
+             ⇒ el-table 无法为「赠品数量」这一列生成 <td>(dev 下表体整块 0 行,生产包下表现为
+               表头 17 th / 每行 16 td),状态格的内容就顶到赠品数量列下面、状态列空白
+               —— 这正是用户看到的「赠品数量怎么是可加入/已完成」。
+             取证:tools/archive/_bsd-gift-col-20261205/README.md -->
+        <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
+          <template #default="{ row }">
+            <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+              :disabled="!rowSelectable(row) || pickRowLocked(pickedKeys, row.lineKey)"
+              style="width: 92px" />
+          </template>
+        </el-table-column>
         <!-- 状态(2026-11-28):已完成 = 该采购订单行在金蝶已收满(未入库 0),不能再送 ——
-             该分录关联关系已构建完,生单后转ERP 必被金蝶拒 -->
-        <el-table-column :label="tt('状态')" width="76" align="center">
+             该分录关联关系已构建完,生单后转ERP 必被金蝶拒。放在最后一列(2026-12-04 用户口径:
+             「状态是不是在错位置了」—— 它不该夹在赠品数量与计量单位之间) -->
+        <el-table-column :label="tt('状态')" width="96" align="center">
           <template #default="{ row }">
             <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
-            <span v-else-if="row.rowKind === 'order'">{{ tt('可加入') }}</span>
-            <span v-else>{{ tt(row['已生单'] ? '已生单' : '已打印') }}</span>
+            <span v-else>{{ tt('可加入') }}</span>
           </template>
-        </el-table-column>        <el-table-column prop="计量单位" :label="tt('计量单位')" width="60" />
+        </el-table-column>
       </el-table>
       <div class="bsd-foot">
         <span>{{ tt('已选') }} <b>{{ picked.length }}</b> {{ tt('行') }} · {{ tt('本次合计') }}: <b>{{ totalQty }}</b></span>
@@ -148,13 +167,33 @@
         <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
           :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked">
           <el-table-column type="selection" width="38" :selectable="rowSelectable" />
-          <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
           <el-table-column prop="行号" :label="tt('行号')" width="44" />
+          <!-- 已打印这一层只多「批次号」一列(2026-12-04 用户口径:「已打印的区别就是批次号是由供应商过来的,
+               别的都要一样」)—— 它是材料码/供应商带过来的号,原行那层没有这个号。 -->
+          <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
           <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
           <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="100" show-overflow-tooltip />
-          <el-table-column prop="数量" :label="tt('打印数量')" width="95" align="right" />
-          <el-table-column prop="已送数量" :label="tt('已生单')" width="90" align="right" />
-          <el-table-column prop="剩余数量" :label="tt('未生单')" width="90" align="right" />
+          <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="82" show-overflow-tooltip />
+          <el-table-column prop="数量" :label="tt('数量')" width="74" align="right">
+            <template #default="{ row }">
+              <span :title="tt('打印数量（已从原行切走）')">{{ row['数量'] }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="计量单位" :label="tt('计量单位')" width="60" />
+          <el-table-column prop="已送数量" :label="tt('已送')" width="62" align="right" />
+          <el-table-column prop="已退回数量" :label="tt('已退回')" width="62" align="right" />
+          <el-table-column prop="剩余数量" :label="tt('剩余')" width="62" align="right" />
+          <el-table-column v-if="hasKingdee" :label="tt('金蝶未入库')" width="84" align="right">
+            <template #default="{ row }">
+              <span :class="{ 'bsd-jd-short': jdShort(row) }"
+                    :title="jdShort(row) ? tt('照「剩余」生单会超过金蝶未入库量（多出来的会超收）') : ''">
+                {{ jdNum(row['金蝶未入库数量']) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tt('可送上限')" width="76" align="right">
+            <template #default="{ row }">{{ capOf(row) }}</template>
+          </el-table-column>
           <el-table-column v-if="showWhBin" :label="tt('仓库')" width="106">
             <template #default="{ row }">
               <el-select v-model="whOf[row.lineKey]" size="small" filterable clearable
@@ -180,9 +219,22 @@
                 :precision="precisionOf(row)" style="width: 96px" />
             </template>
           </el-table-column>
-          <el-table-column :label="tt('状态')" width="90" align="center">
+          <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
             <template #default="{ row }">
-              <el-tag :type="row.已生单 ? 'info' : 'warning'" size="small">{{ tt(row.已生单 ? '已生单' : '已打印') }}</el-tag>
+              <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+                :disabled="!(capOf(row) > 0) || pickRowLocked(printedKeys, row.lineKey)"
+                style="width: 92px" />
+            </template>
+          </el-table-column>
+          <!-- 状态(2026-12-04 用户口径「已打印也要有状态,已打印只是标识」):
+               状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作为标识挂在前面,不占状态位。 -->
+          <el-table-column :label="tt('状态')" width="120" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+              <template v-else>
+                <el-tag size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
+                <span>{{ tt('可加入') }}</span>
+              </template>
             </template>
           </el-table-column>
           <el-table-column prop="打印单号" :label="tt('打印单号')" min-width="110" show-overflow-tooltip />
@@ -237,6 +289,11 @@ const nextBatchNo = ref('')
 const batchNo = ref('')
 /** 两层共用一个「本次送料数量」映射:行键唯一(隔离行是 `...#行id@打印行id`),不会撞 */
 const qtyOf = reactive({})
+/** 赠品数量(2026-12-04 用户口径「生单上加入赠品数量」):与本次送料数量并列的第二个量。
+ *  不填 = 0 ⇒ 后端按「没有赠品」走原路径(行为与改动前完全一致)。 */
+const giftOf = reactive({})
+/** 这一跳的目标面板是否吃赠品:只有「采购订单 → 送料暂收单」这一跳有赠品概念 */
+const giftEnabled = computed(() => String(props.targetPanel || '') === 'QC_RECV')
 
 /* ── 仓库 / 仓位按行预填(2026-11-13 用户口径「从采购订单生单的时候就开始预填仓库仓位」)──
    只在**采购订单 → 送料暂收单**这一跳出现(该对话框就是这条链路的单张生单入口);
@@ -326,6 +383,11 @@ const ratio = computed(() => Math.max(0, Math.min(50, Number(overRatioPct.value)
  *   保留本地算法是为了"超送比例输入框一改就即时重算"的预览体验。
  */
 function capOf(row) {
+  // 已收满(金蝶未入库 ≤ 0 ⇒ 后端打「已完成」)⇒ 一律 0:后端已把 剩余/可送上限 归 0,
+  // 这里不许再按 overAllowance 现算一遍把它算回来(否则界面上又出现可勾的虚数)。
+  // 注:不再按「行关闭状态」拦 —— 该字段与"是否收满"100% 共线,分不出"关闭/没到货",见
+  // docs/development/生单带入金蝶行关闭状态-20261205.md §七(撤回说明)。
+  if (row?.已完成) return 0
   if (row?.rowKind === 'printed') return Math.max(0, Number(row.可送上限 || 0))
   // 2026-11-09:超送量按该行单位精度取整(计件单位整数、kg/米 3 位);精度由服务端逐行下发
   return overAllowance(row.数量, row.已送数量, row.已退回数量, overRatioPct.value, row?.小数位数 ?? 2)
@@ -485,6 +547,13 @@ async function confirm() {
         warehouses: whSrc.warehouses, bins: whSrc.bins,
         warehouse: whOf[l.lineKey] || '', bin: binOf[l.lineKey] || '',
       }))
+    }
+  }
+  // 赠品数量随行提交(2026-12-04):0 不写键 —— 后端据此判"没有赠品",老路径一字不变
+  if (giftEnabled.value) {
+    for (const l of lines) {
+      const g = Number(giftOf[l.lineKey] || 0)
+      if (g > 0) l.giftQty = g
     }
   }
   const rowOf = (lineKey) => allRows.value.find((r) => r.lineKey === lineKey) || {}

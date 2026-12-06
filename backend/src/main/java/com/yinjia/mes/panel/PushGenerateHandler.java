@@ -210,11 +210,18 @@ public class PushGenerateHandler implements PanelActionHandler {
         return "数量";
     }
 
-    /** 来源行的行号(退货回冲按「采购订单行号」匹配;无则空串) */
+    /**
+     * 来源行的行号(退货回冲按「采购订单行号」匹配;无则空串)。
+     *
+     * <p>【2026-12-08 必须归一化】{@code bl_pu_order.行号} 实测存 {@code "1.0000"} 一类，
+     * 而退回单/金蝶退货镜像的 采购订单行号 存 {@code "1"} —— 原样字符串比对会永远对不上，
+     * 退货回冲静默失效。一律走 {@link BatchService#normLineNo}，与
+     * {@code returnedByOrderLine} 的键同口径。
+     */
     private String lineNoOf(Map<String, Object> item) {
         for (String f : List.of("行号", "采购订单行号", "源单行号")) {
             Object v = item.get(f);
-            if (v != null && !String.valueOf(v).isBlank()) return String.valueOf(v).trim();
+            if (v != null && !String.valueOf(v).isBlank()) return BatchService.normLineNo(String.valueOf(v));
         }
         return "";
     }
@@ -451,7 +458,8 @@ public class PushGenerateHandler implements PanelActionHandler {
             double orderQty = numOf(it.get("数量"));
             double carved = Math.max(0d, orderQty - printed);     // ★ 切走打印量后的"原行数量"
             double used = sent.getOrDefault(orderKey, 0d);        // 只认订单行自己的 link(隔离行的键不同)
-            double ret = returned.getOrDefault(lineNoOf(it), 0d);
+            // 2026-12-08:退货回冲夹在「本系统已生单量」以内(剩余 ≤ 订单数量,见 BatchService.effectiveReturned)
+            double ret = BatchService.effectiveReturned(used, returned.getOrDefault(lineNoOf(it), 0d));
 
             Map<String, Object> row = baseRow(it, orderKey, id);
             row.put("rowKind", "order");

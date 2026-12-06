@@ -1,0 +1,2 @@
+﻿SET NOCOUNT ON;
+SELECT TABLE_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE COLUMN_NAME LIKE N'%规格%' AND TABLE_NAME IN (N'sl_recv_detail',N'bl_pu_order',N'bl_sale_out',N'bd_purchase_in',N'bl_purchase_in') ORDER BY TABLE_NAME;

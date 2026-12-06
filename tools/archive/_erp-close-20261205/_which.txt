@@ -1,0 +1,11 @@
+﻿[connected] Microsoft SQL Server 15.00.2000 as yinjia
+== _q-which-db.sql ==
+  | bd_pu_order | YJ-20261123-01 | 2026-11-23 | 中玺新材料（安徽）有限公司 | 
+  | 把款单据 | 0 | 
+java : [SQL FAIL] ���� '�ɹ�������' ��Ч��
+所在位置 行:2 字符: 8
++ $out = java "-Dstdout.encoding=UTF-8" -cp tools\lib\mssql-jdbc.jar to ...
++        ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([SQL FAIL] ���� '�ɹ�������' ��Ч��:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

@@ -161,6 +161,19 @@
         <el-table-column :label="tt('数量')" width="62" align="right">
           <template #default="{ row }">{{ lineNum(row, '数量') }}</template>
         </el-table-column>
+        <!-- 【2026-12-08 用户口径】「现在生单界面有退回数量但是合单生单界面没有，是不是需要补充完整」
+             —— 后端 sources 一直有回这个键(VoucherFlowService 已退回数量)，只是合单这里没摆出来。
+             值 = **退货回冲量**(MES 暂收退回单 + 金蝶采购退货单两路相加，见 BatchService.returnedByOrderLine)，
+             它已经加进「剩余/可送上限」(剩余 = 数量 − 已生单 + 已退回)。
+             没有它，现场看到「已生单 1064 / 剩余 0」会以为额度回不来 —— 正是 PI-2026-12-0006 的困惑。 -->
+        <el-table-column width="66" align="right">
+          <template #header>
+            <span :title="tt('已退回 = 这张订单行已退回的数量（MES 暂收退回单 + 金蝶采购退货单）；退货会把额度还给订单，因此已计入剩余与可送上限')">{{ tt('已退回') }}</span>
+          </template>
+          <template #default="{ row }">
+            <span :class="{ 'mpd-ret': retQty(row) > 0 }">{{ lineNum(row, '已退回数量') }}</span>
+          </template>
+        </el-table-column>
         <!-- 【2026-12-02 客户口径】「剩余数量改为显示金蝶未入库数量」
              —— 现场看的是「金蝶还欠多少货」(金蝶采购订单行的未执行量),不是 MES 自己的「还能送多少」:
                别人直接在金蝶里收过货时「剩余」看不出来(2026-11-23 已因此转ERP超收被拒),
@@ -417,6 +430,12 @@ function overOnly(row) {
   if (!it) return false
   return Number(it['剩余数量'] || 0) <= 0.000001 && Number(it['可送上限'] || 0) > 0.000001
 }
+/** 该行的退货回冲量(2026-12-08):>0 说明退货把额度还回来了,标色提示"这行能送是因为退过货" */
+function retQty(row) {
+  const v = row?.__line ? row.__line['已退回数量'] : 0
+  const n = Number(v)
+  return Number.isFinite(n) ? n : 0
+}
 
 /* ── 数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)──────────
    三件事必须同时成立,否则现场会看错数:
@@ -445,13 +464,16 @@ function kdShort(row) { return kingdeeShort(row?.__line) }
 function kdDone(row) { return Boolean(row?.__line && row.__line.已完成) }
 /** 标黄:超收风险 或 「本系统已送完、还能超送」;已完成的行走灰色状态,不再标黄 */
 function kdWarn(row) { return (!kdDone(row) && kdShort(row)) || overOnly(row) }
-/** 悬浮提示:把「金蝶未入库 / 本系统剩余 / 该怎么理解」一次说清 */
+/** 悬浮提示:把「金蝶未入库 / 本系统剩余 / 已退回 / 该怎么理解」一次说清 */
 function kdTip(row) {
   const un = kdQty(row)
   const left = Number(row?.__line?.['剩余数量'] || 0)
+  const ret = retQty(row)
   const parts = un === null
     ? [`${tt('该行没有金蝶未入库量，显示的是本系统剩余')} ${fmtQty(left)}`]
     : [`${tt('金蝶未入库')} ${fmtQty(un)}`, `${tt('本系统剩余')} ${fmtQty(left)}`]
+  // 2026-12-08:退回量要单独说 —— 现场看到「已生单满但剩余 > 0」时必须能看懂是被退货还回来的
+  if (ret > 0) parts.push(`${tt('已退回')} ${fmtQty(ret)}（${tt('退货已把额度还给本行')}）`)
   if (!kdDone(row) && un !== null && kdShort(row)) parts.push(tt('照「剩余」生单会超过金蝶未入库量（多出来的会超收）'))
   else if (overOnly(row)) parts.push(tt('已送完，仍可超送'))
   return parts.join('；')
@@ -688,6 +710,8 @@ function confirm() {
 /* 没有金蝶回传 ⇒ 退回显示本系统剩余:灰斜体 + 点线下划线,一眼看出"这格不是金蝶数" */
 .mpd-kd-fallback { color: #9aa4b0; font-style: italic; }
 .mpd-kd-fallback::after { content: '*'; }
+/* 已退回 > 0(退货回冲):绿字提示"这行的额度是被退货还回来的",与超收黄字区分开 */
+.mpd-ret { color: #2f9e6b; font-weight: 600; }
 .mpd-dialog :deep(.el-table__body-wrapper tbody tr) { cursor: pointer; }
 /* 已在合单页面里的明细行淡显(提示:加入时只会补没进来的行) */
 .mpd-dialog :deep(.el-table__body .mpd-added-line > td) { color: #9aa4b0; background: #fafbfc; }

@@ -108,13 +108,18 @@
             </template>
           </el-table-column>
           <el-table-column prop="行号" :label="tt('行号')" width="38" />
+          <!-- 批次号紧跟在行号后面:与「分批送料」对话框的已打印层同序(2026-12-04 用户口径
+               「两个的字段要同步,已打印也一样,已打印的区别就是批次号是由供应商过来的」) -->
+          <el-table-column v-if="meta.batchFlow" prop="批次号" :label="tt('批次号')" min-width="72" show-overflow-tooltip />
           <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="76" show-overflow-tooltip />
           <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="80" show-overflow-tooltip />
           <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="64" show-overflow-tooltip />
-          <el-table-column prop="计量单位" :label="tt('单位')" width="44" />
-          <el-table-column v-if="meta.batchFlow" prop="批次号" :label="tt('批次号')" min-width="72" show-overflow-tooltip />
+          <el-table-column prop="计量单位" :label="tt('计量单位')" width="60" />
           <el-table-column prop="数量" :label="tt('数量')" width="60" align="right" />
-          <el-table-column prop="已送数量" :label="tt('已生单')" width="56" align="right" />
+          <!-- 已送 / 已退回 / 剩余 / 可送上限:与「分批送料」对话框同一套口径(2026-12-04 用户口径
+               「两个的字段要同步,已打印也一样,已打印的区别就是批次号是由供应商过来的,别的都要一样」) -->
+          <el-table-column prop="已送数量" :label="tt('已送')" width="56" align="right" />
+          <el-table-column prop="已退回数量" :label="tt('已退回')" width="62" align="right" />
           <el-table-column prop="剩余数量" :label="tt('剩余')" width="56" align="right" />
           <!-- 金蝶行级执行量(2026-11-27 客户口径:「生单界面要加入金蝶的未入库数量,我主要看这个,
                不然它和金蝶不同步」):
@@ -154,10 +159,10 @@
               </el-select>
             </template>
           </el-table-column>
-          <el-table-column :label="tt('可生单')" width="62" align="right">
+          <el-table-column :label="tt('可送上限')" width="62" align="right">
             <template #default="{ row }">{{ capOf(row, ratioPct) }}</template>
           </el-table-column>
-          <el-table-column :label="tt('本次数量')" width="96">
+          <el-table-column :label="tt(meta.batchFlow ? '本次送料数量' : '本次数量')" width="104">
             <template #default="{ row }">
               <el-input-number v-model="qtyOf[row.lineKey]" :min="0" :max="capOf(row, ratioPct)" :controls="false"
                                :precision="2"
@@ -176,14 +181,15 @@
             </template>
           </el-table-column>          <!-- 状态(2026-11-28):「已完成」= 采购订单行在金蝶已收满(未入库 0),不能再送 ——
                该分录关联关系已构建完,拿它生单转ERP 必被金蝶拒;其余仍按打印/生单状态显示 -->
-          <el-table-column :label="tt('状态')" width="64" align="center">
+          <!-- 状态(2026-12-04 用户口径「已打印也要有状态,已打印只是标识」,与分批送料对话框同口径):
+               状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作标识挂在前面,不占状态位 -->
+          <el-table-column :label="tt('状态')" width="120" align="center">
             <template #default="{ row }">
               <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
-              <el-tag v-else-if="meta.batchFlow" size="small"
-                      :type="isPrintedRow(row) ? (row['已生单'] ? 'info' : 'warning') : 'success'">
-                {{ tt(isPrintedRow(row) ? (row['已生单'] ? '已生单' : '已打印') : '未打印') }}
-              </el-tag>
-              <span v-else>{{ tt('可加入') }}</span>
+              <template v-else>
+                <el-tag v-if="isPrintedRow(row)" size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
+                <span>{{ tt('可加入') }}</span>
+              </template>
             </template>
           </el-table-column>
         </el-table>

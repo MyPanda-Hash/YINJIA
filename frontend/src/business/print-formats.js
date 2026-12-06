@@ -460,9 +460,26 @@ export async function printProductCards(rows, opts) {
   const cards = (Array.isArray(rows) ? rows : []).filter((r) => r && r['编码'])
   if (!cards.length) return false
   const pageCss = '@page{size:75mm 100mm;margin:0}'
-  const cardCss = '.card{width:75mm;height:100mm;box-sizing:border-box;border:0.35mm solid #000;'
-    + 'padding:5mm 5mm 26mm 5mm;position:relative;page-break-after:always;background:#fff;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#111}'
-    + '.card:last-child{page-break-after:auto}'
+  // 🔴🔴 2026-12-08 用户报障:「采购订单打印标识卡,偶数页会出现空页」(「预览的时候就看到了」)
+  //
+  //   根因是**亚像素分页边界**,不是打印机、也不是驱动纸型(采购订单标识卡只走浏览器打印,
+  //   全程不经过打印代理)。实测几何(ego + CDP,75×100mm 纸):
+  //     页高 = 377.953px,而 `.card{height:100mm}` 量出来 = **377.95px** —— 卡比页**少 0.003px**。
+  //   于是每张卡的底边都死死贴着页边界、只差几百分之一像素。浏览器真打分页时按设备像素取整
+  //   (或纸的实际尺寸与名义值略有差异),这点余量就会**翻转**:一张卡被判成"跨页",
+  //   多出来的那一页只有几个像素高 ⇒ **看着就是一整页空白**,而且必然隔一页出现一次
+  //   ⇒ 与「偶数页空页」完全吻合。用理想纸高 printToPDF 复现不出来,现场真实纸张就翻转。
+  //
+  //   ⇒ 修法(不动版式、不改卡面尺寸):把卡高从 100mm **收到 99.6mm**,人为留出 0.4mm
+  //     (≈1.5px)的安全余量,让卡底**永远不可能**压到页边界;同时加 `break-inside:avoid`
+  //     不许被劈开。0.4mm 在 100mm 的卡上肉眼不可见,但足以吃掉取整误差。
+  //     ⚠ 卡面**内容**仍按原比例排(内边距/字号/二维码尺寸一个都没改),只是卡框矮了 0.4mm。
+  const cardCss = '.card{width:75mm;height:99.6mm;max-height:99.6mm;box-sizing:border-box;border:0.35mm solid #000;'
+    + 'padding:5mm 5mm 26mm 5mm;position:relative;overflow:hidden;'
+    + 'break-inside:avoid;page-break-inside:avoid;'
+    + 'background:#fff;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#111}'
+    // 分页只加在"后面还有卡"的那张上;最后一张不分页(否则末尾必多一张白纸)
+    + '.card:not(:last-child){page-break-after:always;break-after:page}'
     + '.card .f{display:flex;align-items:flex-end;margin:2.2mm 0;line-height:1.3;font-size:10pt}'
     + '.card .f .lb{flex:none;white-space:nowrap}'
     + '.card .f .v{flex:0 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:9.5pt;word-break:break-all;overflow-wrap:anywhere}'

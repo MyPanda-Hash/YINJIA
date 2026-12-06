@@ -5513,3 +5513,19 @@ migrate-selfmade-insp-catalog-doc-20261205.sql
 #     ③ 22 个字段;照 QC_SELF_INSP_REC 角色授权(只读);面板名 10 语言;中文注明;三态自检(含双向列校验)。
 #   兼容级别 100 ⇒ 子批次聚合用 STUFF+FOR XML PATH(不用 STRING_AGG)。幂等。两账套都执行。
 migrate-selfmade-insp-rec-detail-20261205.sql
+# ── 2026-12-08 待检验目录(QC_CATALOG)在「物料编码」后面加「规格型号」 ───────────────
+#   用户口径:「待检验目录在物料编码后面加个规格型号」
+#   ⇒ 纸面列序 检测物料类别 / 物料名称 / 物料编码 / **规格型号** / 批次号 / 数量 / 检验状态 /
+#     是否合格 / 检验单号 / 检验数据记录单号(规格型号属物料层第 4 列,不进「检验记录目录」分组);
+#     库:qc_catalog_detail 加 规格型号 nvarchar(200) + yj_field(detail seq=16 / query seq=65)+
+#     历史回填(检验单明细优先 → 商品档案 bs_inv.规格型号 兜底,只填空值);
+#     代码:QcCatalogService 生单建目录行时写该列(同优先级)。
+#   幂等:COL_LENGTH / NOT EXISTS / 只填空值;末尾自检;两账套都执行。
+migrate-qc-catalog-spec-20261208.sql
+# 2026-12-08 金蝶采购退货单镜像(退货回冲数据源):
+#   用户口径「能不能实现采购退货单退货后会回写退货数量到已退回里面，让采购订单生单可以正常生单，不被退货影响」;
+#   PI-2026-12-0006 → CGTH-20261203-00129 取证见 tools/archive/_pi-2026120006-erp-check-20261208/;
+#   建 erp_pur_ret_line(一行=退货单一个明细行,带「退货行→源入库单→采购订单行」中转解析结果);
+#   BatchService.returnedByOrderLine 据此把金蝶退货回冲进「已退回」;同步器 deploy/pur-ret-sync.mjs。
+#   幂等:OBJECT_ID / sys.indexes / sys.extended_properties 守卫 + 末尾自检;两账套都执行。
+migrate-erp-purchase-return-20261208.sql

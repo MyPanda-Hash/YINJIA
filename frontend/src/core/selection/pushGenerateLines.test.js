@@ -43,6 +43,31 @@ test('capOf:订单行按「数量×(1+比例)−已送+已退回」,隔离行按
   assert.equal(capOf(null), 0)
 })
 
+/**
+ * 2026-12-05:金蝶「已收满」的行(标签「已完成」= 金蝶未入库 ≤ 0)前端**不许再自己算一遍上限**。
+ *
+ * 病根:后端已把该行 剩余/可送上限 归 0,但订单行走的是 `overAllowance(数量, 已送, 已退回, 比例)` 现算
+ * ⇒ 又算出 48000 这种虚数,界面上照样能勾、能填,送出去后转ERP 才被金蝶拒。
+ *
+ * ⚠ **只按「已完成」拦**,不再看「行关闭状态」:实测金蝶 `close_state` 与「是否收满」100% 共线
+ * (收满 ⇒ 0、未收满 ⇒ 1),分不出「关闭」和「没收到货」,拿它拦会把正常待收货行全干掉
+ * (现场 2026-12-05「怎么所有单都可补 0」)。见 docs/development/生单带入金蝶行关闭状态-20261205.md §七。
+ */
+test('已完成(已收满)的行:上限 0、不可勾、不进默认勾选;未收满且带关闭状态的行照旧可送', () => {
+  const done = orderRow('B#7', 40000, 40000, 0, { 已完成: true, 可送上限: 0, 剩余数量: 0 })
+  const ok = orderRow('B#8', 1000, 0, 0, { 已完成: false })
+  // 关键回归:金蝶未收满的行即使 close_state=1(行关闭状态),也**必须**保持可送
+  const notDone = orderRow('C#6', 40000, 6000, 0, { 已完成: false, 行关闭状态: '1', 金蝶未入库数量: 34000 })
+
+  assert.equal(capOf(done, 50), 0, '已收满的行即使 50% 超送也不许有可送量')
+  assert.equal(rowSelectable(done, 50), false)
+  assert.deepEqual(defaultPickKeys([done, ok, notDone]), ['B#8', 'C#6'])
+
+  assert.equal(capOf(ok, 50), 1500, '正常行口径不变(1000×(1+50%))')
+  assert.equal(rowSelectable(notDone, 0), true, '未收满的行必须仍可送(不能被"关闭状态"误杀)')
+  assert.equal(capOf(notDone, 0), 34000, '未收满的行上限 = 剩余量')
+})
+
 test('rowSelectable:没剩余/没额度 → 不可勾', () => {
   assert.equal(rowSelectable(orderRow('A#1', 100, 100)), false)
   assert.equal(rowSelectable(orderRow('A#1', 100, 90)), true)

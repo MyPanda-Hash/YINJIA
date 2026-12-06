@@ -31,7 +31,7 @@
       <span class="cs-locate-clear" :title="tt('清除定位，显示全部待检验行')" @click="clearLocate">{{ tt('清除定位') }} ✕</span>
     </div>
 
-    <!-- ③ 控制表(两行表头:物料层三列各有列名,检验记录目录跨其后六列) -->
+    <!-- ③ 控制表(两行表头:物料层四列各占两行,检验记录目录跨其后六列) -->
     <div class="cs-scroll">
       <table class="cs-table">
         <thead>
@@ -39,6 +39,8 @@
             <th class="c-cat" rowspan="2">{{ tt('检测物料类别') }}</th>
             <th class="c-mat" rowspan="2">{{ tt('物料名称') }}</th>
             <th class="c-code" rowspan="2">{{ tt('物料编码') }}</th>
+            <!-- 规格型号(2026-12-08 用户口径「在物料编码后面加个规格型号」):物料层第 4 列,不挂分组 -->
+            <th class="c-spec" rowspan="2">{{ tt('规格型号') }}</th>
             <th class="c-group" :colspan="catalogCols.length">{{ tt('检验记录目录') }}</th>
             <!-- 操作列表头:列内是行按钮,表头无内容 —— 去边框/底色(视觉上不出现空框),保留单元格以稳定列宽 -->
             <th class="c-op c-op-plain" :rowspan="2"></th>
@@ -63,6 +65,8 @@
               <span class="cs-cell-text cs-block">{{ row[K.MAT] || '' }}</span>
             </td>
             <td class="c-code">{{ row[K.CODE] || '' }}</td>
+            <!-- 规格型号(2026-12-08):生单时按 检验单明细 → 商品档案 带下;两处都没维护就是空白格 -->
+            <td class="c-spec">{{ row[K.SPEC] || '' }}</td>
             <td class="c-batch">{{ row[K.BATCH] || '' }}</td>
             <td class="c-qty">{{ row[K.QTY] || '' }}</td>
             <td class="c-status">
@@ -103,7 +107,7 @@
             </td>
           </tr>
           <tr v-if="!displayRows.length">
-            <td :colspan="catalogCols.length + 4" class="cs-empty">
+            <td :colspan="catalogCols.length + 5" class="cs-empty">
               {{ locateActive
                 ? tt('没有匹配的行，点上面的「清除定位」看全部待检验行')
                 : tt('暂无待检验记录，暂收单生单生成检验单后自动带入') }}
@@ -204,6 +208,7 @@ const K = Object.freeze({
   CAT: '检测物料类别',
   MAT: '物料名称',
   CODE: '物料编码',
+  SPEC: '规格型号',
   BATCH: '批次号',
   QTY: '数量',
   STATUS: '检验状态',
@@ -389,6 +394,7 @@ function matSpan(i) {
 }
 function colClass(key) {
   return {
+    规格型号: 'c-spec',
     批次号: 'c-batch',
     数量: 'c-qty',
     检验状态: 'c-status',
@@ -578,7 +584,7 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
 }
 .cs-table {
   width: 100%;
-  min-width: 980px;
+  min-width: 1110px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -610,6 +616,7 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
 .c-cat { width: 110px; }
 .c-mat { width: 130px; }
 .c-code { width: 110px; }
+.c-spec { width: 110px; }
 .c-batch { width: 100px; }
 .c-qty { width: 80px; }
 .c-status { width: 104px; text-align: center; }

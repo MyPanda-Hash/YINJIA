@@ -207,6 +207,7 @@ TABLE	dbo	erp_imp_row	ERP导入行明细(逐行导入结果)	45	16
 TABLE	dbo	erp_integ_api	ERP集成接口配置(一张接口一行:方向=导入/转出、分类=基础资料/单据/设备、接口地址、对应MES面板、启用与排序;界面=ERP系统集成·ERP集成配置清单)	24	19
 TABLE	dbo	erp_integ_device	ERP集成设备绑定(一行=接口 × 设备:该接口的数据来自哪些设备/作用于哪些设备,设备编码取 bs_equip)	14	11
 TABLE	dbo	erp_integ_field	ERP集成字段映射(一行=一个 MES 字段/常量 → 金蝶接口字段,含映射层级/转换规则/必填;界面按接口分组编辑)	176	16
+TABLE	dbo	erp_pur_ret_line	金蝶采购退货单明细镜像(一行=一张退货单的一个明细行):由 deploy/pur-ret-sync.mjs 同步已审核(bill_status=C)的 pur_ret,并把「退货行→源入库单→采购订单行」中转解析结果写进 采购订单号/采购订单行号;BatchService.returnedByOrderLine 据此把退货数量回冲进采购订单生单的「已退回」。弃审/作废的退货单由同步器删除。表结构见 migrate-erp-purchase-return-20261208.sql	0	25
 TABLE	dbo	erp_stock_snapshot	金蝶库存快照(最近一轮):一行=一个(物料编码,仓库编码,批号)键的金蝶现存量与覆盖前MES数量;每轮整表替换,历史轮次看 erp_stock_sync_log。表结构见 migrate-erp-stock-sync-20261110.sql	0	18
 TABLE	dbo	erp_stock_sync_log	金蝶库存同步日志(每轮一行):账套指纹/金蝶行数/覆盖·新增·清零·一致行数/差异合计/耗时/状态;由 deploy/sync-stock.mjs 写入,计划任务每 5 分钟一轮	0	19
 TABLE	dbo	feed_confirm	投料确认单头表(阶段:溶解/合成/A液/B液/浆体)	1	34
@@ -244,7 +245,7 @@ TABLE	dbo	qc_bhg_detail	不合格报告(制程)行表——面板 QC_BHG 明细	
 TABLE	dbo	qc_bhz	不合格品处理单(自制物料)头表——面板 QC_BHZ	1	61
 TABLE	dbo	qc_bhz_detail	不合格品处理单(自制物料)行表——面板 QC_BHZ 明细	0	27
 TABLE	dbo	qc_catalog	来料品质检验目录头表(单单据面板:全部检验批次记录进同一张目录单,单据号前缀 JYML,方式对照项目进度查询 RD_PROGRESS)	1	29
-TABLE	dbo	qc_catalog_detail	来料品质检验目录行表(检验记录目录,每行=一个物料批次;由检验单生单自动生成、不可手工编辑;检测物料类别来自商品档案所属类别)	17	37
+TABLE	dbo	qc_catalog_detail	来料品质检验目录行表(检验记录目录,每行=一个物料批次;由检验单生单自动生成、不可手工编辑;检测物料类别来自商品档案所属类别)	17	38
 TABLE	dbo	qc_first_insp_detail	首件检验单行表(检验项目/检验要求/检验方法/检查频率/实测数值/测量值1..5/结果判断;生成时按《成型工艺清单》RD_MOLD_PROC 的检验要求预铺 5 项)	38979	29
 TABLE	dbo	qc_first_insp_head	首件检验单头表(2026-10-15:实现方式照组装成品检验单;本(工单号,批次号,工单行号)第一张报工审核时自动出一张草稿)	439	40
 TABLE	dbo	qc_insp	检验单头表——面板 QC_INSP;暂收单号/采购订单号/批次号/供应商口径	20	58
@@ -389,7 +390,7 @@ TABLE	dbo	yj_doc_modify_log	归档单修改记录(修改前后差异快照与审
 TABLE	dbo	yj_doc_status	单据状态表(shr审核/canceled作废/stopped中止/pending审批中/archived归档/modify_state修改态)	6117	31
 TABLE	dbo	yj_erp_wh_map	金蝶(ERP)仓库编码 → MES 仓库编码 映射(条码/库存面板按此把外部仓归到 MES 仓;改口径只改数据)	2	7
 TABLE	dbo	yj_ext_bind_log	动态字段绑定审计(bind绑定/retire退绑/clear清空;备用列池操作留痕)	2	8
-TABLE	dbo	yj_field	面板字段注册表(列名/中文标签/类型/字典SQL/参照面板/位置query|header|detail/必填)	5590	21
+TABLE	dbo	yj_field	面板字段注册表(列名/中文标签/类型/字典SQL/参照面板/位置query|header|detail/必填)	5592	21
 TABLE	dbo	yj_field_view	角色字段视图(2026-11-13):同一面板在不同角色下"显示/隐藏哪些字段、按什么顺序"。行存在=该角色显式设定,行不存在=跟随系统整体(yj_field);只存显隐与角色内序号,栏名仍走系统整体	0	9
 TABLE	dbo	yj_form_approval	审批记录表（提交/通过/驳回/弃审全留痕）	5608	10
 TABLE	dbo	yj_locale	语言表(启用语言清单,插行即出现语言切换器)	10	5
@@ -402,11 +403,11 @@ TABLE	dbo	yj_print_task	自动打印·任务缓存(2026-11-16)。一行=一条�
 TABLE	dbo	yj_report_template	报表模板表(ADR-0002:DB 存储精细模板,上传即编译校验生效免重启;template_code 唯一,panel_code 绑定面板)	3	11
 TABLE	dbo	yj_role	角色表(角色编码/名称/is_admin)	20	5
 TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2049	5
-TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	940	3
+TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	942	3
 TABLE	dbo	yj_share_file	共享文件表(研发管理·全公司共享资料:标准/测试报告/认证报告;1行=1份文件,文件本体存yj_attachment,权限=指定人上传改删、其余仅查阅)	0	37
 TABLE	dbo	yj_share_file_cat	共享文件分类表(树形 parent_id,研发管理·共享文件模块;分类可增减,有文件或子分类时禁删)	13	8
 TABLE	dbo	yj_std_lib	标准库(lib_code+item_code 内容片段,供文书面板引用)	272	11
 TABLE	dbo	yj_supplier_account	☆供应商门户账号(2026-10-24 用户口径「供应商可以通过登录供应商配置的账号登录进来,只能看到供应商采购打印面版(和对应供应商编码的数据)」):一行 = 一个供应商登录账号的供应商归属;登录凭据仍在 yj_user(口令同 PasswordEncoder 口径),本表按 username 一对一给出「这个账号属于哪个供应商」;登录命中本表即整体降权为供应商会话(只剩 供应商采购打印 一个页面、一份数据)。维护入口:采购管理 → 供应商权限配置(管理员专属)。	0	16
 TABLE	dbo	yj_translation	多语言翻译表(scope=panel|field,ref_key=中文键,source=mt机翻|manual人工)	8189	8
-TABLE	dbo	yj_usage_log	使用日志(登录与面板操作留痕,使用权限查看页面数据源)	11221	10
+TABLE	dbo	yj_usage_log	使用日志(登录与面板操作留痕,使用权限查看页面数据源)	11222	10
 TABLE	dbo	yj_user	用户表(登录名/口令哈希/姓名/部门dept_id/角色role_id/管理员标志is_admin)	32	28
