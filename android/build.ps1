@@ -70,8 +70,13 @@ if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin\javac.exe'))) {
 }
 if (-not $javaHome) { throw '找不到 JDK 25(设 JAVA_HOME)' }
 
-$version = '1.0.36'
+$version = '1.0.37'
 # ── 版本 —— versionName / versionCode 的**唯一真源**(Manifest 里不写,见 README §0)──
+# 1.0.37 = 38(2026-12-08:整站前端重打,原生壳未改 —— 自制料制程拍照):
+#           ① 两面改称「流程卡 / 配料表」(只改显示,附件锚点仍是 正面照片-/反面照片-);
+#           ② 列表只显示已保存的单据(点过保存 / 录过子批次 / 已拍过照片);
+#           ③ 列表分三段且每段可收缩,「已拍照完成(照片数量完整)」单独一段排最下方。
+#           依赖服务器 928f30e46 那版 jar(SelfmadePhotoService.docs 收紧了过滤口径)。
 # 1.0.36 = 本版(2026-12-04:整站前端重打,原生壳未改 —— 入口 assets/index-BCTjmE9I.js,与服务器同一份构建):
 #           ① 制程记录查询:手机拍的**正面照并进「流程卡」、反面照并进「配料表」**(按用户口径不额外加列);
 #           ② 混料记录只收**已提交**的单(草稿不进记录)、配料人/确认人/操作人一律印**姓名**;
@@ -152,7 +157,7 @@ $version = '1.0.36'
 # 1.0.12 = 13 / 1.0.11 = 12 / 1.0.10 = 11 / 1.0.9 = 10 / 1.0.8 = 9 / 1.0.7 = 8(更早)。
 # versionCode 必须**单调递增**:安卓只在它变大时才允许「覆盖安装」;签名还必须与上一版同一把钥匙
 # (debug.keystore 随仓库保留,丢了就只能卸载重装)。
-$versionCode = 37
+$versionCode = 38
 $zxing = Join-Path $proj 'libs\zxing-core-3.5.3.jar'
 if (-not (Test-Path $zxing)) { throw "缺少 ZXing:$zxing(可从 Maven Central 下 core-3.5.3.jar)" }
 
