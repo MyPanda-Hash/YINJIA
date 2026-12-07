@@ -5445,3 +5445,10 @@ migrate-supplier-print-date-gift-20261207.sql
 #        产品编码/版本号/默认BOM 三列 + 表级中文说明按新口径改写。
 #   幂等:无重复时作废 0 行,其余只更新说明文字;末尾三态自检(仍有重复 ⇒ RAISERROR)。两账套都执行。
 migrate-asm-bom-single-per-product-20261208.sql
+# 2026-12-07 出货检验两张明细表按当前列补建(承接 11-23 旧脚本):
+#   本机两库 qc_asm_insp_detail 没有旧分支假设的 [检验结果] 列(实测数值在 [实测数值]),
+#   重跑 migrate-qc-insp-detail-panels-20261123.sql 会在 asm 视图报「列名 '检验结果' 无效」。
+#   本脚本按当前真实列重建两视图 + 两张 flat 面板/字段/授权/译名 + 隐藏工单行id(幂等);
+#   旧 11-23 两条脚本随后做有证据的定向 baseline(只登记哈希,不重跑)。
+#   幂等:CREATE OR ALTER / IF NOT EXISTS + 末尾自检;两账套都执行。
+migrate-qc-insp-detail-panels-resync-20261207.sql

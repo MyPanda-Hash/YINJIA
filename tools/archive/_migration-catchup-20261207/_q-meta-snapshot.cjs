@@ -1,0 +1,23 @@
+﻿const fs = require('fs');
+const mssql = require('./node_modules/mssql');
+const cfg = require('./config.json');
+const db = cfg.database;
+(async () => {
+  const pool = await mssql.connect({ server: db.server, port: db.port, database: db.database, user: db.user, password: db.password, options: { encrypt: false, trustServerCertificate: true } });
+  const q = async (sql) => (await pool.request().query(sql)).recordset;
+  const out = {};
+  out.yj_field = await q("SELECT * FROM yj_field WHERE panel_code IN ('QC_ASM_INSP','QC_PROC_INSP','SAMPLE_REG','QC_BHC','QC_BHCP','QC_BHZ','QC_JJF','QC_SCP','QC_PROC_INSP_DETAIL','QC_ASM_INSP_DETAIL')");
+  out.yj_panel = await q("SELECT * FROM yj_panel WHERE panel_code IN ('QC_PROC_INSP_DETAIL','QC_ASM_INSP_DETAIL','SAMPLE_REG','QC_BHC','QC_BHCP','QC_BHZ','QC_JJF','QC_SCP')");
+  out.yj_role_panel = await q("SELECT * FROM yj_role_panel WHERE panel_code IN ('QC_PROC_INSP_DETAIL','QC_ASM_INSP_DETAIL')");
+  out.yj_translation = await q("SELECT * FROM yj_translation WHERE ref_key IN (N'出货检验（功能）明细表',N'出货检验（表观）明细表',N'工单行id',N'不合格品处理单号',N'问题描述责任人',N'原因分析责任人',N'性能验证责任人',N'处理意见责任人',N'改善效果验证责任人',N'研发部意见结论',N'产品开发部意见结论',N'产品开发部性能意见结论',N'产品开发部工艺意见结论',N'销售部意见结论',N'编制人',N'材料来源描述责任人',N'测试结果责任人',N'品质部意见结论')");
+  out.yj_menu_node = await q("SELECT * FROM yj_menu_node");
+  out.qc_bhz_cols = await q("SELECT name FROM sys.columns WHERE object_id=OBJECT_ID('dbo.qc_bhz') ORDER BY column_id");
+  out.qc_bhc_cols = await q("SELECT name FROM sys.columns WHERE object_id=OBJECT_ID('dbo.qc_bhc') ORDER BY column_id");
+  out.qc_jjf_cols = await q("SELECT name FROM sys.columns WHERE object_id=OBJECT_ID('dbo.qc_jjf') ORDER BY column_id");
+  out.qc_scp_cols = await q("SELECT name FROM sys.columns WHERE object_id=OBJECT_ID('dbo.qc_scp') ORDER BY column_id");
+  out.qc_bhcp_exists = await q("SELECT OBJECT_ID('dbo.qc_bhcp') o");
+  const path = '../tools/archive/_supplier-print-20261207/_baseline-snapshot-HSDZ_MES.json';
+  fs.writeFileSync(path, JSON.stringify(out, null, 1));
+  console.log('snapshot written', path, 'sizes', Object.fromEntries(Object.entries(out).map(([k,v])=>[k, Array.isArray(v)?v.length:v])));
+  await pool.close();
+})().catch(e=>{console.error(e.message);process.exit(1)});
