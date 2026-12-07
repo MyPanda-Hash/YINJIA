@@ -233,8 +233,8 @@
       :supplier="mergeSupplier"
       @confirm="onDocsPicked"
     />
-    <!-- 占用单据(双击行打开):与「分批送料」对话框同一个组件 -->
-    <OccupiedDocsDialog v-model="occOpen" :docs="occDocs" :subtitle="occSubtitle" />
+    <!-- 占用单据(双击行打开):与「分批送料」对话框同一个组件;@jump ⇒ 本窗也关掉(否则盖住目标单) -->
+    <OccupiedDocsDialog v-model="occOpen" :docs="occDocs" :subtitle="occSubtitle" @jump="closeSelf" />
   </el-dialog>
 </template>
 
@@ -387,6 +387,10 @@ function onRowDblclick(row) {
     `${tt('占用数量')} ${occupiedQtyOf(row)}`,
   ].filter(Boolean).join(' · ')
   occOpen.value = true
+}
+/** 从「占用单据」跳走时把本窗也关掉(append-to-body 的大窗不会随路由卸载,不关会盖住目标单) */
+function closeSelf() {
+  emit('update:modelValue', false)
 }
 
 const count = computed(() => {

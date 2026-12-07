@@ -264,8 +264,10 @@
         </el-table>
       </div>
     </div>
-    <!-- 占用单据(双击行打开):列这一行被哪几张未转ERP 的入库单 / 未生入库的暂收单压着,点单号跳转 -->
-    <OccupiedDocsDialog v-model="occOpen" :docs="occDocs" :subtitle="occSubtitle" />
+    <!-- 占用单据(双击行打开):列这一行被哪几张未转ERP 的入库单 / 未生入库的暂收单压着,点单号跳转。
+         @jump ⇒ 本窗自己关掉:跳转后路由换面板,这个 append-to-body 的大窗不会跟着卸载,
+         不关就会把目标单整个盖住(2026-12-12 实测)。 -->
+    <OccupiedDocsDialog v-model="occOpen" :docs="occDocs" :subtitle="occSubtitle" @jump="closeSelf" />
     <template #footer>
       <el-button @click="fillRemaining">{{ tt('按剩余量填充') }}</el-button>
       <el-button @click="clearAll">{{ tt('清空') }}</el-button>
@@ -413,6 +415,10 @@ function onRowDblclick(row) {
     `${tt('占用数量')} ${occupiedQtyOf(row)}`,
   ].filter(Boolean).join(' · ')
   occOpen.value = true
+}
+/** 从「占用单据」跳走时把本窗也关掉(否则 append-to-body 的大窗盖住目标单) */
+function closeSelf() {
+  emit('update:modelValue', false)
 }
 const jdNum = (v) => (v === null || v === undefined || v === '' ? '-' : v)
 /** 剩余 > 金蝶未入库 ⇒ 照剩余送料会超收(标黄 + 悬浮提示) */

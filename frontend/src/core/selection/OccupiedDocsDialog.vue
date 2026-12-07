@@ -41,7 +41,7 @@ const props = defineProps({
   /** 触发这一行的摘要(行号 + 物料编码),纯展示 */
   subtitle: { type: String, default: '' },
 })
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits(['update:modelValue', 'jump'])
 
 const router = useRouter()
 const docs = computed(() => (props.docs || []).filter(Boolean))
@@ -61,6 +61,10 @@ function panelLabel(docNo) {
  * (见 core/panel/docFocus.js),跨面板跳到采购入库单时目标单多半不在第一页 ⇒ 落在列表默认视图,
  * 看着就是"没跳"。跨页打开某张单的正确口径是 `?docNo=`(applyDocNoQuery → 条件 _docNo),
  * 这条规矩与 core/views/panelxDocNoJump.test.js 同一份。
+ *
+ * ⚠ `jump` 事件必须发给宿主弹窗,让宿主自己关掉(2026-12-12 实测):
+ * 分批送料/生单窗是 `append-to-body` 的,路由换到目标面板后**它不会跟着卸载**
+ * (PanelxList 同组件复用),实测跳过去目标单被这张大窗整个盖住 ⇒ 看着像"没跳"。
  */
 function jump(docNo) {
   const panel = occupiedDocPanel(docNo)
@@ -69,6 +73,7 @@ function jump(docNo) {
     return
   }
   emit('update:modelValue', false)
+  emit('jump', docNo)
   router.push({ path: `/panelx/list/${panel}`, query: { docNo } })
 }
 </script>
