@@ -19,7 +19,7 @@
     <div class="ms-top">
       <div class="ms-head">
         <span class="ms-title">{{ tt('半成品称重 · 打标') }}</span>
-        <span class="ms-sub">{{ tt('按混料单找单 → 逐件称重 → 打标识卡（混料提交后会自动到这里）') }}</span>
+        <span class="ms-sub">{{ tt('按混料单找单 → 成品过秤 → 打标识卡（混料提交后会自动到这里）') }}</span>
       </div>
       <el-button class="ms-refresh" size="small" :loading="loading" @click="refreshAll">{{ tt('刷新') }}</el-button>
     </div>

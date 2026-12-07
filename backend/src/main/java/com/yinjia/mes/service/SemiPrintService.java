@@ -26,8 +26,9 @@ import java.util.Set;
  * <ul>
  *   <li><b>单据身份 = 混料单号</b>({@code wo_mixing_list.单据编号} PL…)。
  *       用户口径是「根据混料单据号保存」⇒ 这里**不另发单号**,一张混料单就是这批半成品的打印单据;</li>
- *   <li><b>一行 = 一件半成品</b>:称重一次加一行,打一张标签 —— 半成品的件数现场自己数,
- *       不是按排产数量算出来的,所以不能在混料提交时预生成行;</li>
+ *   <li><b>一行 = 这一锅混出来的成品(只有一件)</b>:混料完成后把成品放上电子秤过秤一次、落一行、
+ *       打一张标识卡 —— 2026-12-07 用户口径「不是重新加一件,而是得到混料后的成品,称重提交就可以了……
+ *       只有一件就是混料bom表头的成品」⇒ {@link #weigh} 挡第二件,要重称先撤回;</li>
  *   <li>落库 = {@code wo_semi_print}(见 {@code tools/migrate-semi-print-pick-selfmade-photo-20261205.sql}),
  *       **报表型 flat 表**,不挂 yj_panel 单据头/审批链(与 {@code wo_mixing_list} 同一种形态);</li>
  *   <li>标签二维码 = {@code 存货编码|批次号} —— 与现役半成品条码
@@ -261,10 +262,18 @@ public class SemiPrintService {
     // ═══════════════════════ 称重加一件 / 撤回 / 打印留痕 ═══════════════════════
 
     /**
-     * **称重一件**:给这张混料单加一行半成品(一件)并返回它(前端据此打一张标签)。
+     * **称重提交**:这一单的**唯一一件成品**过秤落库,返回它(前端据此打一张标识卡)。
      *
-     * <p>用户口径「进入对应单据,进行称重后打印」⇒ 一件一次称重、一次打印。
-     * 重量必须 &gt; 0:半成品是称出来的,0 只有"没读到秤"这一种含义,不该落成一件 0 克的货。
+     * <p>🔴 2026-12-07 用户口径:「混料完成后,需要重新过秤的,不能手动填数。不是重新加一件,
+     * 而是得到混料后的成品,称重提交就可以了。直接确认就提交了。只有一件就是混料bom表头的成品。」
+     * ⇒ 三件事:
+     * <ol>
+     *   <li><b>一张混料单只有一件</b> —— 已经有件了就直接拒绝(要重称先「重新过秤」撤回那一件),
+     *       不再像 2026-12-05 那版一样"称一次加一行";</li>
+     *   <li><b>重量必须由电子秤给</b> —— 前端页面已无输入框(手填的口子删掉了),
+     *       这里仍然只校验 &gt; 0:0 只有"没读到秤"这一种含义,不该落成一件 0 克的货;</li>
+     *   <li>序号恒为 1(历史数据里若已有多件,新称重照样被挡,导出/列表照旧按行读)。</li>
+     * </ol>
      *
      * @param body {混料单号, 重量, 来源?}
      * @param user 操作人
@@ -275,12 +284,19 @@ public class SemiPrintService {
         String docNo = trim(body.get("混料单号"));
         if (docNo.isEmpty()) throw new IllegalArgumentException("请先扫混料单/从列表进入一张单据");
         BigDecimal weight = round4(body.get("重量"));
-        if (weight.signum() <= 0) throw new IllegalArgumentException("重量要大于 0:请确认电子秤有稳定读数或手填本件重量");
+        if (weight.signum() <= 0) {
+            throw new IllegalArgumentException("重量要大于 0:请确认电子秤有稳定读数(本页不接受手工填写重量)");
+        }
 
         Map<String, Object> doc = docOf(docNo);
-        int seq = 1 + nullToInt(jdbc.queryForObject(
+        int existing = nullToInt(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM dbo.wo_semi_print WHERE 混料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                 Integer.class, docNo));
+        if (existing > 0) {
+            throw new IllegalArgumentException("这一单只有一件成品(混料物料清单表头的成品),已经称过了:"
+                    + "要重新过秤请先点「重新过秤」撤回那一件");
+        }
+        int seq = 1;
         // 批次号 = 称重当天(用户口径:「批次号和生产日期按对半成品秤重的那天算」);
         // 生产日期 = 同一天(落 asp_time1,标签读它而不是读打印当天)⇒ 补打印永远是第一次那一套
         String batch = LocalDate.now().format(BATCH_FMT);
