@@ -7225,6 +7225,9 @@ export default {
     '应投合计': 'Total planned',
     '投料合计': 'Total fed',
     '差异': 'Difference',
+    // ── 2026-12-07:手机「混料记录扫码」投料明细补齐(比例/规格/单位/合计) ──
+    '应投重量': 'Planned weight',
+    '这一锅没有投料明细': 'No feeding lines for this batch',
     '没有该面板的查看权限': 'You do not have permission to view this panel',
     // ---- 左栏列表排序方式(2026-12-03)----
     // 用户口径:「可以选择未处理的先排序再按时间排序还是正常按时间顺序排序。每个列表都加上这个。」

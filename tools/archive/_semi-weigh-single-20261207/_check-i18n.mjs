@@ -16,6 +16,8 @@ const pages = [
   'src/views/mobile/MobileSemiPrint.vue',
   'src/views/mobile/MobileMixScan.vue',
   'src/views/mobile/MobileMixDoc.vue',
+  'src/views/mobile/MobileMixQuery.vue',
+  'src/views/mobile/MobileMixConfirm.vue',
 ]
 
 let bad = 0

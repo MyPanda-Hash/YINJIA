@@ -1216,6 +1216,10 @@ public class MixScanService {
             d.put("转速", trim(sheet.get("转速")));
             d.put("物料水分", trim(sheet.get("物料水分")));
             d.put("配方版本号", trim(sheet.get("配方版本号")));
+            // 2026-12-07 用户口径「投料明细没有把混料记录的明细数据全部显示出来(如比例那些)」:
+            // 手机页要摆「应投合计 / 实投合计」,这里必须一起带出去(原来只挑了抬头字段,合计被丢掉)
+            d.put("计划用量合计", sheet.get("计划用量合计"));
+            d.put("实际用量合计", sheet.get("实际用量合计"));
             d.put("件数", e.getValue().size());
             d.put("件", e.getValue());
             d.put("明细", sheet.get("明细"));
