@@ -1845,6 +1845,9 @@
       :docs="deliveryPickDocs"
       :supplier="deliverySupplier"
       :supplier-code="deliverySupplierCode"
+      :source-panel="panelCode"
+      :default-date-from="railDateFrom"
+      :default-date-to="railDateTo"
     />
 
     <!-- 下拉框字段弹窗模式(>20 条):字典项搜索选择 -->

@@ -30,6 +30,7 @@ import { readFileSync } from 'node:fs'
 const panelx = readFileSync(new URL('./PanelxList.vue', import.meta.url), 'utf8')
 const glDialog = readFileSync(new URL('./GenerateLinesDialog.vue', import.meta.url), 'utf8')
 const pickDialog = readFileSync(new URL('./MergePickDocsDialog.vue', import.meta.url), 'utf8')
+const mergedDialog = readFileSync(new URL('./MergedDeliveryNoteDialog.vue', import.meta.url), 'utf8')
 const selectVoucher = readFileSync(new URL('./SelectVoucherDialog.vue', import.meta.url), 'utf8')
 const engine = readFileSync(new URL('../../business/engine.js', import.meta.url), 'utf8')
 const pushHandler = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/panel/PushGenerateHandler.java', import.meta.url), 'utf8')
@@ -185,6 +186,25 @@ test('②-合单送货单:选单窗供应商过滤锁死(2026-12-07 用户口径
   assert.match(pickDialog, /v-else-if="supplierLocked"/, '锁定条要渲染(供应商过滤已锁定)')
   assert.match(pickDialog, /v-if="!lockSupplier && !supplierLocked"/, '锁定态下供应商输入框必须藏掉(不能打开)')
   assert.match(pickDialog, /if \(props\.supplier \|\| props\.supplierLocked\) return/, '锁定态不再按勾选收窄供应商')
+})
+
+test('②-合单送货单:不过滤已完成 + 可继续选单 + 单据分组可删(2026-12-07 用户口径)', () => {
+  // 「打印不需要已完成这个状态,都是可以加入的」:送货单模式不勾「过滤已完成」,服务端 includeDone=true,
+  // 选单行也不按 已完成 剔除(打印额度由「剩余可打」另算)。
+  assert.match(pickDialog, /v-if="!isDelivery"[\s\S]*过滤已完成单据/, '送货单模式藏掉「过滤已完成单据」勾选')
+  assert.match(pickDialog, /includeDone: isDelivery\.value \? true : !filterDone\.value/, '送货单模式服务端不过滤已完成')
+  assert.match(pickDialog, /isDelivery\.value \? items : items\.filter\(\(it\) => !it\.已完成\)/, '送货单模式选单行不剔除已完成')
+  // 「打印也和合单生单一样,需要可以再加入订单」:弹窗内嵌同一个选单窗,续选只补没有的行。
+  assert.match(mergedDialog, /<MergePickDocsDialog[\s\S]*mode="delivery"/, '弹窗内可继续选单')
+  assert.match(mergedDialog, /已加入的明细只补还没进来的行/, '续选只补没有的明细')
+  // 「单据分离也一样,和图三一样。也要可以叉掉单据」:按订单分组,单据头/行首都能删。
+  assert.match(mergedDialog, /v-for="doc in docs"/, '按订单分组渲染')
+  assert.match(mergedDialog, /删除本单/, '单据头可整单删除')
+  assert.match(mergedDialog, /removeLine\(doc, row\)/, '行首可删行')
+  assert.match(mergedDialog, /:source-panel="sourcePanel"/, '续选按当前来源面板')
+  // 「赠品单独占一行」:弹窗提示写清,纸面拆分由 print-formats 负责(见 print-formats.test.js)。
+  assert.match(mergedDialog, /赠品在纸上单独占一行/, '赠品行口径写进弹窗提示')
+  assert.ok(!/if \(!it \|\| it\['已完成'\]\) continue/.test(mergedDialog), '加载明细不得再按 已完成 跳过')
 })
 
 test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {

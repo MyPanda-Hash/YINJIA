@@ -263,25 +263,26 @@ test('送货单:页头右上角出 1 个二维码,内容 = deliveryNoteQrText;�
   assert.ok(!captured.html.includes('class="hdqr"'), '没有行 ⇒ 不出二维码,纸面其余照旧')
 })
 
-// ── 2026-12-07 用户口径「送货单也需要考虑赠品数量」:手填的赠品数量随纸打印,有才多一列 ──
-test('送货单:有赠品才多印「赠品数量」列,没有赠品老纸面一字不变;合计只并入数量', async () => {
+// ── 2026-12-07 用户口径「赠品单独占一行」:赠品不占列,同物料拆成独立一行(备注带「赠品」) ──
+test('送货单:赠品单独占一行(不再多一列),合计只并入数量;没有赠品老纸面一字不变', async () => {
   await printPuOrderNoAmount(PU_DOC, [
     { ...PU_LINES[0], 赠品数量: 2 },
     { ...PU_LINES[1], 赠品数量: 0 },
   ])
   let html = captured.html
-  assert.ok(html.includes('<th>赠品数量</th>'), '有赠品 ⇒ 多一列')
-  assert.ok(/总　计<\/td><td class="r">15<\/td><td class="r">2<\/td>/.test(html), '总计 = 数量 15 + 赠品 2')
+  assert.ok(!html.includes('<th>赠品数量</th>'), '赠品不再占一列')
+  assert.ok(html.includes('<td>赠品</td>'), '赠品行独立一行,备注带「赠品」')
+  assert.ok(/总　计<\/td><td class="r">17<\/td><td><\/td><td><\/td>/.test(html), '总计 = 数量 15 + 赠品 2（并入数量）')
   assert.ok(!html.includes('<th>小计</th>'), '送货单仍无金额列')
 
   await printPuOrderNoAmount(PU_DOC, PU_LINES)
   html = captured.html
-  assert.ok(!html.includes('<th>赠品数量</th>'), '没有赠品 ⇒ 不印那一列(老纸面不变)')
+  assert.ok(!html.includes('赠品'), '没有赠品 ⇒ 纸面不出现「赠品」')
   assert.ok(/总　计<\/td><td class="r">15<\/td><td><\/td><td><\/td>/.test(html), '合计行与改动前一致')
 })
 
 // ── 2026-12-07 用户口径「无金额打印(送货单)也要有和合单生单一样的功能」:N 张单出**一张**纸 ──
-test('合单送货单:N 张订单合成一张纸,行带来源订单号 + 赠品数量,二维码按行出', async () => {
+test('合单送货单:N 张订单合成一张纸,行带来源订单号 + 赠品单独占一行,二维码按行出', async () => {
   const before = captured.printed
   const doc = { 单据编号: 'PO-A、PO-B', 单据日期: '2026-12-07', 供应商编码: 'YJ-XH', 供应商: '福建鑫恒碳业有限公司' }
   const lines = [
@@ -294,12 +295,13 @@ test('合单送货单:N 张订单合成一张纸,行带来源订单号 + 赠品�
   const html = captured.html
   assert.ok(html.includes('<h1>送货单</h1>'), '标题仍是送货单')
   assert.ok(html.includes('<th>订单编号</th>'), '合单多一列「订单编号」(行上是来源单号)')
-  assert.ok(html.includes('<th>赠品数量</th>'), '有赠品 ⇒ 赠品数量列')
+  assert.ok(!html.includes('<th>赠品数量</th>'), '赠品不再占一列')
+  assert.ok(html.includes('<td>赠品</td>'), '赠品单独占一行,备注带「赠品」')
   assert.ok(html.includes('PO-A') && html.includes('PO-B'), '两个来源单号都印在行上')
   assert.ok(html.includes('合单张数'), '抬头注明合单张数')
-  assert.ok(/总　计<\/td><td class="r">15<\/td><td class="r">2<\/td>/.test(html), '合计 = 数量 15 + 赠品 2')
-  assert.ok(html.includes(await qrDataUrl('PO-A@A-1@5;PO-B@B-1@10')),
-    '二维码内容按行 = 来源订单号@物料编码@数量')
+  assert.ok(/总　计<\/td><td class="r">17<\/td><td><\/td><td><\/td>/.test(html), '合计 = 数量 15 + 赠品 2')
+  assert.ok(html.includes(await qrDataUrl('PO-A@A-1@5;PO-A@A-1@2;PO-B@B-1@10')),
+    '二维码内容按行 = 来源订单号@物料编码@数量(赠品也有一行)')
   assert.ok(!html.includes('undefined'), '不得漏出 undefined')
 })
 

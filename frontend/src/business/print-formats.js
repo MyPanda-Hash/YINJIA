@@ -333,23 +333,29 @@ export function deliveryNoteQrText(doc, lines) {
  */
 export async function printPuOrderNoAmount(doc, lines, opts) {
   const rows = (Array.isArray(lines) ? lines : []).filter((l) => l && (l['物料编码'] || l['物料名称']))
-  const pad = Math.max(0, 4 - rows.length)
   const tax = rows.some((l) => Number(l['税率%']) > 0) ? '是' : '否'
-  const totalQty = sumKeepScale(rows.map((l) => l['数量'])) ?? 0
-  // 赠品数量(2026-12-07 用户口径「送货单也需要考虑赠品数量」):有赠品才多印一列,
-  // 没有赠品的老纸面一个字节不变(列数/合计 colspan 都跟着 hasGift 走)。
-  const hasGift = rows.some((l) => Number(l['赠品数量']) > 0)
-  const totalGift = hasGift ? (sumKeepScale(rows.map((l) => l['赠品数量'])) ?? 0) : 0
-  const trs = rows.map((l) => '<tr>'
+  // 2026-12-07 用户口径「赠品单独占一行」:赠品不再占一列,而是同物料拆成独立一行
+  // (数量 = 赠品数量,备注带「赠品」);没有赠品的老纸面一个字节不变。
+  const printRows = []
+  for (const l of rows) {
+    printRows.push({ ...l, 数量: Number(l['数量']) || 0, 备注: l['备注'] || '' })
+    const gift = Number(l['赠品数量']) || 0
+    if (gift > 0) {
+      printRows.push({ ...l, 数量: gift, __gift: true,
+        备注: [l['备注'], '赠品'].filter(Boolean).join('；') })
+    }
+  }
+  const pad = Math.max(0, 4 - printRows.length)
+  const totalQty = sumKeepScale(printRows.map((l) => l['数量'])) ?? 0
+  const trs = printRows.map((l) => '<tr>'
     + `<td>${esc(l['物料编码'])}</td><td>${esc(l['物料名称'])}</td><td>${esc(l['规格型号'])}</td>`
     + `<td>${esc(l['单位'])}</td><td class="r">${esc(fmtNum(l['数量']))}</td>`
-    + (hasGift ? `<td class="r">${esc(fmtNum(l['赠品数量']))}</td>` : '')
     + `<td>${esc(fmtDate(l['预计到货日期']) || fmtDate(doc['交货日期']))}</td>`
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
-    + Array.from({ length: pad }, () => '<tr>' + Array.from({ length: hasGift ? 8 : 7 },
+    + Array.from({ length: pad }, () => '<tr>' + Array.from({ length: 7 },
         (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>').join('')
   // 二维码(2026-11-24):出图失败不挡出纸 —— 纸面其余内容照打,控制台留 warn
-  const qrText = deliveryNoteQrText(doc, rows)
+  const qrText = deliveryNoteQrText(doc, printRows)
   let qr = ''
   if (qrText) {
     try {
@@ -372,14 +378,11 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + (qr ? `<div class="hdqr"><img src="${qr}" alt=""/></div>` : '')
     + '</div>'
     + '<table><thead><tr>'
-    + ['物料编码', '物料名称', '粉料规格及要求', '单位', '数量']
-        .concat(hasGift ? ['赠品数量'] : [])
-        .concat(['交期要求', '备注'])
+    + ['物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '交期要求', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
     + `<tr class="sum"><td colspan="4" class="c">总　计</td>`
     + `<td class="r">${esc(fmtNum(totalQty))}</td>`
-    + (hasGift ? `<td class="r">${esc(fmtNum(totalGift))}</td>` : '')
     + '<td></td><td></td></tr>'
     + '</tbody></table>'
     + PU_NOTES_HTML
@@ -402,24 +405,31 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
  */
 export async function printPuDeliveryNoteMerged(doc, lines, opts) {
   const rows = (Array.isArray(lines) ? lines : []).filter((l) => l && (l['物料编码'] || l['物料名称']))
-  const pad = Math.max(0, 4 - rows.length)
   const tax = rows.some((l) => Number(l['税率%']) > 0) ? '是' : '否'
-  const hasGift = rows.some((l) => Number(l['赠品数量']) > 0)
-  const totalQty = sumKeepScale(rows.map((l) => l['数量'])) ?? 0
-  const totalGift = hasGift ? (sumKeepScale(rows.map((l) => l['赠品数量'])) ?? 0) : 0
-  const orderNos = [...new Set(rows.map((l) => String(l['来源订单号'] || '').trim()).filter(Boolean))]
-  const qrText = rows.map((l) => [
+  // 2026-12-07 用户口径「赠品单独占一行」:赠品不再占一列,而是同物料拆成独立一行
+  // (数量 = 赠品数量,备注带「赠品」);没有赠品的老纸面一个字节不变。
+  const printRows = []
+  for (const l of rows) {
+    printRows.push({ ...l, 数量: Number(l['数量']) || 0, 备注: l['备注'] || '' })
+    const gift = Number(l['赠品数量']) || 0
+    if (gift > 0) {
+      printRows.push({ ...l, 数量: gift, __gift: true,
+        备注: [l['备注'], '赠品'].filter(Boolean).join('；') })
+    }
+  }
+  const pad = Math.max(0, 4 - printRows.length)
+  const totalQty = sumKeepScale(printRows.map((l) => l['数量'])) ?? 0
+  const orderNos = [...new Set(printRows.map((l) => String(l['来源订单号'] || '').trim()).filter(Boolean))]
+  const qrText = printRows.map((l) => [
     String(l['来源订单号'] || doc['单据编号'] || '').trim(),
     String(l['物料编码'] ?? '').trim(),
     fmtNum(l['数量']),
   ].join('@')).filter((rec) => rec.replace(/@/g, '') !== '').join(';')
-  const colCount = hasGift ? 9 : 8
-  const padRow = '<tr>' + Array.from({ length: colCount }, (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>'
-  const trs = rows.map((l) => '<tr>'
+  const padRow = '<tr>' + Array.from({ length: 8 }, (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>'
+  const trs = printRows.map((l) => '<tr>'
     + `<td class="no">${esc(l['来源订单号'])}</td>`
     + `<td>${esc(l['物料编码'])}</td><td>${esc(l['物料名称'])}</td><td>${esc(l['规格型号'])}</td>`
     + `<td>${esc(l['单位'])}</td><td class="r">${esc(fmtNum(l['数量']))}</td>`
-    + (hasGift ? `<td class="r">${esc(fmtNum(l['赠品数量']))}</td>` : '')
     + `<td>${esc(fmtDate(l['预计到货日期']) || fmtDate(doc['交货日期']))}</td>`
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => padRow).join('')
@@ -446,14 +456,11 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + (qr ? `<div class="hdqr"><img src="${qr}" alt=""/></div>` : '')
     + '</div>'
     + '<table><thead><tr>'
-    + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量']
-        .concat(hasGift ? ['赠品数量'] : [])
-        .concat(['交期要求', '备注'])
+    + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '交期要求', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
     + `<tr class="sum"><td colspan="5" class="c">总　计</td>`
     + `<td class="r">${esc(fmtNum(totalQty))}</td>`
-    + (hasGift ? `<td class="r">${esc(fmtNum(totalGift))}</td>` : '')
     + '<td></td><td></td></tr>'
     + '</tbody></table>'
     + PU_NOTES_HTML
