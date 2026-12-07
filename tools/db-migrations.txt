@@ -5550,10 +5550,11 @@ migrate-qc-insp-detail-one-row-restore-20261207.sql
 #   JYSJ-2026-11-0011 都已作废;点删除被拒(挂靠单据仍在),点单据又提示作废单不进列表。
 #   根因:作废只写 yj_doc_status.canceled(业务行 asp_cancel 仍 'N'),目录行不跟着清;
 #        旧删除守卫只看业务表 ⇒ 把作废单当仍挂靠。
-#   代码层:ButtonService.voidDoc → QcCatalogService.detachVoidedDoc 自动软删目录行;
+#   代码层:ButtonService.voidDoc → QcCatalogService.detachVoidedDoc,
+#          两张挂靠单据都作废时自动软删目录行;
 #          assertNoLinkedDocs/docAlive 改为「业务行在 且 状态表未作废」才算挂靠。
-#   本脚本只做数据层:把积压的「挂靠检验单已作废 + 待检验」目录行软删(已完成检验的行不动)。
-#   幂等:UPDATE 带 asp_cancel<>'Y' + 末尾自检;两账套都执行。
+#   本脚本只做数据层:把积压的「两张挂靠单据都已作废 + 待检验」目录行软删(已完成检验的行不动)。
+#   幂等:UPDATE 带 asp_cancel<>'Y' + 开头 DB_NAME() + 末尾自检;两账套都执行。
 migrate-qc-catalog-clean-voided-20261207.sql
 # ── 2026-12-08 出货检验(功能/表观)纸面红框四项必填 ────────────────────────────────
 #   用户口径(2026-12-07):「出货检验（功能）和出货检验（表观）需要能实现红框内的内容必填」。

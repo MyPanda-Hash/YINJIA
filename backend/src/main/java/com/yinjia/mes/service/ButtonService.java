@@ -6580,12 +6580,12 @@ public class ButtonService {
                 + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, canceled, cancel_by, cancel_at, update_at) "
                 + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), GETDATE());",
                 def.code(), no, user, user);
-        // 待检验目录:检验单作废后,目录行一并软删(2026-12-07 用户报障)。
+        // 待检验目录:挂靠单据作废后,把**两张单都已作废**的目录行一并软删(2026-12-07 用户报障)。
         // 原实现只写单据状态 ⇒ 目录里一直挂着「正在检验中 + 已作废单」;点「删除记录」时旧守卫
         // 又按业务行判活,把作废单当成"仍挂靠"拒绝 ⇒ 目录行删不掉、单据又点不进去(作废单不进列表)。
-        // ⚠ 只在**检验单**作废时清:检验单是目录行的来源。若只删了「检验数据记录」,检验仍在进行,
-        //   目录行必须留着让人看见(否则会把"流程卡在检验"掩盖掉);两单仍可分别删除,后果由业务处理。
-        if (QcCatalogService.INSP_PANEL.equals(def.code())) {
+        // ⚠ 清理条件与删除守卫同口径:两张挂靠单据都作废才清。只删报告时检验单还活着,目录行必须留着
+        //   让人看见(否则会把"流程卡在检验"掩盖掉);两单仍可分别删除,最后一张也作废时这里收尾。
+        if (QcCatalogService.INSP_PANEL.equals(def.code()) || QcCatalogService.REC_PANEL.equals(def.code())) {
             qcCatalog.detachVoidedDoc(def.code(), no, user);
         }
         jdbc.update("UPDATE form_flow_link SET link_status='RELEASED', release_time=SYSDATETIME()"

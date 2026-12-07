@@ -235,8 +235,9 @@ public class QcCatalogService {
 
     private boolean recExists(String recNo) {
         if (recNo == null || recNo.isBlank()) return false;
-        // 2026-12-07:作废单只写 yj_doc_status.canceled,业务行 asp_cancel 仍为 'N' ⇒ 判活必须两处同看
-        return docAlive("qc_insp_rec", REC_PANEL, recNo);
+        Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM qc_insp_rec WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'",
+                Integer.class, recNo);
+        return c != null && c > 0;
     }
 
     // ==================== ② 完成 / 修改(按钮) ====================
@@ -350,34 +351,47 @@ public class QcCatalogService {
         if (!inspNo.isBlank() && docAlive("qc_insp", INSP_PANEL, inspNo)) alive.add("检验单 " + inspNo);
         if (!recNo.isBlank() && docAlive("qc_insp_rec", REC_PANEL, recNo)) alive.add("检验数据记录 " + recNo);
         if (!alive.isEmpty()) {
-            throw new IllegalStateException("该目录行仍挂靠 " + String.join("、", alive) + ",请先删除这两个挂靠单据后再删除目录记录");
+            throw new IllegalStateException("该目录行仍挂靠 " + String.join("、", alive) + ",请先删除仍挂靠的单据后再删除目录记录");
         }
     }
 
     /**
-     * 检验单作废(删除)后清理目录行(2026-12-07 用户报障)。
+     * 挂靠单据作废(删除)后清理**已经彻底失去挂靠**的目录行(2026-12-07 用户报障)。
      *
-     * <p>背景:检验单删掉后,{@code qc_catalog_detail} 那一行仍留着「正在检验中」并指向已作废的单据;
-     * 用户点「删除记录」时旧守卫又按业务行判活拒绝 ⇒ 目录行删不掉、单据也点不进去
-     * (作废单不进列表),形成死锁。检验单是目录行的**来源**,它作废后目录行已没有待检业务 ⇒ 一并软删。</p>
+     * <p>背景:检验单 / 检验数据记录删掉后,{@code qc_catalog_detail} 那一行仍留着「正在检验中」并指向
+     * 已作废单据;用户点「删除记录」时旧守卫又按业务行判活拒绝 ⇒ 目录行删不掉、单据也点不进去
+     * (作废单不进列表),形成死锁。</p>
      *
-     * <p><b>只认检验单,不认检验数据记录</b>:如果只删了报告、检验单还活着,检验其实仍在进行 ——
-     * 这时把目录行清掉会把「流程卡在检验」掩盖掉。两单仍按用户口径**可分别删除**,
-     * 这种情况目录行保持可见,等检验单也作废后自动清理(或按删除守卫规则手动删除)。</p>
+     * <p><b>只有两张挂靠单据都作废才清</b>:和 {@link #assertNoLinkedDocs} 同一口径。
+     * 只删了报告、检验单还活着时,检验仍在进行,目录行必须留着让人看见(否则会把"流程卡在检验"掩盖掉);
+     * 两单仍按用户口径可分别删除,最后一张也作废时本方法负责收尾。</p>
      *
-     * <p>只清理**未完成检验**的行:已完成检验的行在检验单弃审时已被
-     * {@link #assertLinkedRowNotCompleted} 拦下(须先「取消完成」),不应在这里被清掉历史。</p>
+     * <p>只清理**未完成检验**的行:已完成检验的行不从这条自动路径清掉(历史留在库里)。</p>
      *
      * @return 本次清理的目录行数
      */
     @Transactional
     public int detachVoidedDoc(String panelCode, String docNo, String user) {
-        if (!INSP_PANEL.equals(panelCode) || docNo == null || docNo.isBlank()) return 0;
-        int n = jdbc.update("UPDATE qc_catalog_detail SET asp_cancel='Y', asp_user2=?, asp_time2=GETDATE()"
-                        + " WHERE 检验单号=? AND ISNULL(asp_cancel,'N')<>'Y'"
-                        + " AND ISNULL(检验状态,N'')<>?",
-                user, docNo, ST_DONE);
-        if (n > 0) log.info("[QC目录] 检验单 {} 已作废 → 清理待检验目录行 {} 行", docNo, n);
+        String col = INSP_PANEL.equals(panelCode) ? "检验单号"
+                : (REC_PANEL.equals(panelCode) ? "检验数据记录单号" : null);
+        if (col == null || docNo == null || docNo.isBlank()) return 0;
+        List<Long> ids = jdbc.queryForList("SELECT id FROM qc_catalog_detail WHERE " + col + "=?"
+                        + " AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(检验状态,N'')<>?",
+                Long.class, docNo, ST_DONE);
+        int n = 0;
+        for (Long id : ids) {
+            Map<String, Object> row;
+            try {
+                row = rowOf(id);
+            } catch (IllegalStateException e) {
+                continue; // 并发下已被删掉
+            }
+            String inspNo = str(row.get("检验单号")), recNo = str(row.get("检验数据记录单号"));
+            if (docAlive("qc_insp", INSP_PANEL, inspNo) || docAlive("qc_insp_rec", REC_PANEL, recNo)) continue;
+            n += jdbc.update("UPDATE qc_catalog_detail SET asp_cancel='Y', asp_user2=?, asp_time2=GETDATE()"
+                    + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", user, id);
+        }
+        if (n > 0) log.info("[QC目录] 挂靠单据 {} {} 已作废 → 清理待检验目录行 {} 行", panelCode, docNo, n);
         return n;
     }
 
