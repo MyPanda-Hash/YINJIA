@@ -47,8 +47,15 @@
     </span>
     <!-- 检验徽标(2026-11-08 第4轮):应检工序(成型/组装)才有;用户口径
          「进行到哪一步,那个环节会提示品质进行检验」——环下直接给状态色 + 悬停列出检验单
-         2026-11-13:徽标可点 → 打开该工序的检验单(父组件选单/跳转) -->
-    <span v-if="inspect" class="wpr-ins is-clickable" :class="'ins-' + insTone"
+         2026-11-13:徽标可点 → 打开该工序的检验单(父组件选单/跳转)
+         2026-12-07(用户口径「把这个首件检验和出货检验（功能）分开处理」):
+           按**检验类型**一枚徽标(首件 / 功能 / 表观),点哪枚就开哪一类的那张单;
+           接口没给单据时退回原来那枚聚合徽标(向后兼容)。 -->
+    <span v-if="badges.length" class="wpr-ins-row">
+      <span v-for="b in badges" :key="b.类型名" class="wpr-ins is-clickable" :class="'ins-' + toneOfState(b.状态)"
+            :title="badgeTip(b)" @click.stop="onBadgeClick(b)">{{ badgeText(b) }}</span>
+    </span>
+    <span v-else-if="inspect" class="wpr-ins is-clickable" :class="'ins-' + insTone"
           :title="insTitle" @click.stop="onInspClick">{{ insText }}</span>
   </div>
 </template>
@@ -56,6 +63,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { tt } from '@/i18n'
+import { stepTypeBadges } from '@/business/workOrderProgressQc'
 
 defineOptions({ name: 'WoProgressRing' })
 
@@ -79,6 +87,39 @@ function onStepClick() {
 }
 function onInspClick() {
   emit('insp-click', props.step)
+}
+
+/**
+ * 2026-12-07:按检验类型拆分的徽标(首件 / 功能 / 表观)。
+ * 数据来自 step.检验.单据 的类型聚合(纯逻辑见 business/workOrderProgressQc.js);
+ * 没有单据(或旧接口)时返回空数组 ⇒ 模板退回单枚聚合徽标。
+ */
+const badges = computed(() => stepTypeBadges(props.step))
+/** 徽标档位:合格绿 / 不合格红 / 待检验·待审核橙 / 其余灰「需检」 */
+function toneOfState(state) {
+  if (state === '合格') return 'ok'
+  if (state === '不合格') return 'bad'
+  if (state === '待检验' || state === '待审核') return 'wait'
+  return 'need'
+}
+function badgeText(b) {
+  // 环宽只有 60/72px,全称放不下 ⇒ 徽标用短名 + 状态短写(待检/待审);
+  // 完整类型名与单号在悬停 title 里(badgeTip),明细在行内提示条里。
+  return `${tt(b['短名'])} ${tt(stateShort(b['状态']))}`
+}
+/** 状态短写(只影响徽标 11px 那一格;行内提示条仍用全称) */
+function stateShort(state) {
+  if (state === '待检验') return '待检'
+  if (state === '待审核') return '待审'
+  return state || '需检'
+}
+function badgeTip(b) {
+  const no = b['单号'] ? ` ${b['单号']}` : ''
+  return `${tt(b['类型名'])}${no} · ${tt(b['状态'] || '需检')}\n${tt('点击查看检验单')}`
+}
+/** 点某一类徽标:带上类型交给父组件选该类型的那张单 */
+function onBadgeClick(b) {
+  emit('insp-click', props.step, b)
 }
 
 const half = computed(() => props.size / 2)
@@ -328,6 +369,15 @@ const insTitle = computed(() => (insTip.value ? `${insTip.value}\n${tt('点击�
    2026-11-24(用户口径「待检验要更明显,但检验不阻断工单流程,不要关卡/告警式表达」):
    只把徽标升到**与页面其它状态标签同规格**(11px / 18px 高 / radius 10px,同 .wpb-qc / .wpb-status),
    位置、浅底配色、文案一律不动 —— 不染色、不加角标、不新增状态词。 */
+/* 2026-12-07:多枚徽标(首件 / 功能 / 表观)横排,wrapper 过窄时换行 —— 环宽只有 72/60px,
+   两枚短名徽标("首件 · 待检验"/"功能 · 待检验")会超宽 ⇒ 允许换行但不撑破单元格。 */
+.wpr-ins-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
 .wpr-ins {
   max-width: 100%;
   margin-top: 2px;
