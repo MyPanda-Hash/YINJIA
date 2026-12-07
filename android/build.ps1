@@ -70,8 +70,12 @@ if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin\javac.exe'))) {
 }
 if (-not $javaHome) { throw '找不到 JDK 25(设 JAVA_HOME)' }
 
-$version = '1.0.37'
+$version = '1.0.38'
 # ── 版本 —— versionName / versionCode 的**唯一真源**(Manifest 里不写,见 README §0)──
+# 1.0.38 = 39(2026-12-08:整站前端重打,原生壳未改 —— 自制料拍照三段各自一张卡):
+#           用户口径「每个展开应该是自己对应的,而不是合在一个大块里面」⇒ 没录子批次 / 待拍照 /
+#           已拍照完成 三段各占一张卡(标题条 + 自己那几张单),收起只影响自己那一张卡。
+#           同时带上云端 178c2e4b5 之前那批前端(合单送货单/采购订单打印额度)。
 # 1.0.37 = 38(2026-12-08:整站前端重打,原生壳未改 —— 自制料制程拍照):
 #           ① 两面改称「流程卡 / 配料表」(只改显示,附件锚点仍是 正面照片-/反面照片-);
 #           ② 列表只显示已保存的单据(点过保存 / 录过子批次 / 已拍过照片);
@@ -157,7 +161,7 @@ $version = '1.0.37'
 # 1.0.12 = 13 / 1.0.11 = 12 / 1.0.10 = 11 / 1.0.9 = 10 / 1.0.8 = 9 / 1.0.7 = 8(更早)。
 # versionCode 必须**单调递增**:安卓只在它变大时才允许「覆盖安装」;签名还必须与上一版同一把钥匙
 # (debug.keystore 随仓库保留,丢了就只能卸载重装)。
-$versionCode = 38
+$versionCode = 39
 $zxing = Join-Path $proj 'libs\zxing-core-3.5.3.jar'
 if (-not (Test-Path $zxing)) { throw "缺少 ZXing:$zxing(可从 Maven Central 下 core-3.5.3.jar)" }
 

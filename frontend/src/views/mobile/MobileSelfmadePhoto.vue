@@ -62,16 +62,21 @@
           <span class="sm-sec-hint">{{ tt('只显示电脑端已保存的单据') }}</span>
         </div>
         <div v-if="!savedDocs.length" class="sm-empty">{{ tt('还没有已保存的制程记录:请先在电脑端新增并保存') }}</div>
+      </section>
 
-        <!-- 三段(2026-12-08):①没录子批次(有才显示) ②待拍照 ③已拍照完成(单独一段、放最下方);
-             每段标题可点收缩/展开。渲染用打平后的 rows,段边界见 business/selfmadePhoto.js#groupDocs -->
-        <div
-          v-for="sec in visibleSections"
-          :key="sec.key"
-          class="sm-group"
-          :class="{ done: sec.complete, collapsed: sec.collapsed }"
-          @click="toggleGroup(sec.key)"
-        >
+      <!--
+        三段各自**独立一张卡**(2026-12-08 用户口径「每个展开应该是自己对应的,而不是合在一个大块里面」):
+          ① 没录子批次(有才显示) ② 待拍照 ③ 已拍照完成(排最下方)
+        每张卡 = 自己的段标题 + 自己那几张单据卡片;收起只影响**这一张卡**,不会把别段的单卷进同一个大块里。
+        段边界仍由 business/selfmadePhoto.js#groupDocs 算(打平 rows + 每段 from/to)。
+      -->
+      <section
+        v-for="sec in visibleSections"
+        :key="sec.key"
+        class="sm-card sm-card-group"
+        :class="{ 'sm-card-done': sec.complete }"
+      >
+        <div class="sm-group" :class="{ done: sec.complete, collapsed: sec.collapsed }" @click="toggleGroup(sec.key)">
           <span class="sm-group-arrow">{{ sec.collapsed ? '▸' : '▾' }}</span>
           <span class="sm-group-lab">{{ tt(sec.label) }}</span>
           <span class="sm-group-num">{{ sec.total }}</span>
@@ -83,10 +88,10 @@
         </div>
 
         <div
-          v-for="(d, i) in listRows"
+          v-for="d in listRows.slice(sec.from, sec.to)"
           :key="d.单据编号"
           class="sm-doc"
-          :class="{ 'sm-doc-blank': !shootableOf(d).canShoot, 'sm-doc-done': secOfIndex(i) === 'done' }"
+          :class="{ 'sm-doc-blank': !shootableOf(d).canShoot, 'sm-doc-done': sec.complete }"
           @click="openDoc(d.单据编号)"
         >
           <div class="sm-doc-l1">
@@ -108,6 +113,9 @@
             {{ shootableTip(d) }}
           </div>
         </div>
+
+        <!-- 收起后仍让人知道这一张卡里还有什么,不点也能看出条数(标题上已有数字,这里只补一句空态) -->
+        <div v-if="!sec.collapsed && !sec.total" class="sm-empty">{{ tt('这一组暂时没有单据') }}</div>
       </section>
     </template>
 
@@ -287,13 +295,7 @@ function seriesOf(key) {
   return { total: list.reduce((s, d) => s + (Number(d.行数) || 0), 0) }
 }
 
-/** 打平列表里第 i 行属于哪一段(卡片样式用:已完成段压灰) */
-function secOfIndex(i) {
-  const hit = sections.value.find((s) => i >= s.from && i < s.to)
-  return hit ? hit.key : ''
-}
-
-/** 收缩 / 展开某一段(点段标题即切换) */
+/** 收缩 / 展开某一段(点段标题即切换;只影响**这一张卡**,2026-12-08) */
 function toggleGroup(key) {
   collapsed[key] = !collapsed[key]
 }
@@ -618,20 +620,27 @@ async function clearFaceOf(rowIndex, faceKey) {
 /* 已拍照完成段:整卡压成绿色左边条 + 略淡,与"还要拍"的一眼分开(2026-12-08) */
 .sm-doc-done { border-left-color: var(--el-color-success); opacity: .9; }
 
-/* 段标题(可点收缩/展开,2026-12-08):整行 44px 高,车间手指好按 */
+/* ── 三段各自一张卡(2026-12-08 用户口径「每个展开应该是自己对应的,而不是合在一个大块里面」)──
+   每张卡的标题行就是可点的折叠条:负 margin 把标题铺满卡片内边距,视觉上像卡片自带的一条标题带。 */
+.sm-card-group { padding: 10px 12px 12px; }
+.sm-card-group .sm-group { margin: -10px -12px 0; padding: 10px 12px; border-radius: 8px 8px 0 0; background: transparent; }
+.sm-card-group .sm-group.done { background: var(--el-color-success-light-9); }
+/* 收起时整张卡只剩标题条 ⇒ 标题条自己圆成一张小卡 */
+.sm-card-group .sm-group.collapsed { border-radius: 8px; }
+.sm-card-done { border-color: var(--el-color-success-light-7); }
+
+/* 段标题(可点收缩/展开):整行 44px 高,车间手指好按 */
 .sm-group {
-  display: flex; align-items: center; gap: 6px; margin-top: 12px; padding: 8px 10px;
-  border-radius: 6px; background: var(--el-fill-color-light);
+  display: flex; align-items: center; gap: 6px;
   font-size: 13px; font-weight: 600; color: var(--el-text-color-primary);
-  cursor: pointer; user-select: none;
+  cursor: pointer; user-select: none; min-height: 44px; box-sizing: border-box;
 }
-.sm-group:first-of-type { margin-top: 4px; }
-.sm-group.done { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
+.sm-group.done { color: var(--el-color-success-dark-2); }
 .sm-group-arrow { flex: none; width: 14px; font-size: 12px; }
 .sm-group-lab { flex: none; }
 .sm-group-num { min-width: 20px; padding: 0 6px; border-radius: 10px; text-align: center;
-  background: var(--el-bg-color); color: var(--el-color-primary); font-size: 12px; font-weight: 500; }
-.sm-group.done .sm-group-num { color: var(--el-color-success-dark-2); }
+  background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-size: 12px; font-weight: 500; }
+.sm-group.done .sm-group-num { background: var(--el-bg-color); color: var(--el-color-success-dark-2); }
 .sm-group-sub { font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
 .sm-group-tip { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--el-text-color-placeholder); }
 .sm-sec-hint { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }

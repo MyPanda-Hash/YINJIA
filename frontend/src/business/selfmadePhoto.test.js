@@ -231,3 +231,42 @@ test('列表三段:keep 过滤(只留已保存)在分段之前生效', () => {
   assert.deepEqual(g.sections.map((s) => s.total), [0, 1, 0])
   assert.deepEqual(groupDocs(null).rows, [], '非数组不抛')
 })
+
+/**
+ * 2026-12-08 用户口径:「每个展开应该是自己对应的,而不是合在一个大块里面」。
+ * 页面按 `rows.slice(sec.from, sec.to)` 给每一段各自渲染一张卡 —— 这里钉住"切出来的就是这一段的单",
+ * 收起某段只会让**它自己**切出空数组,别段的单不会被卷进去、也不会跑到别人的卡里。
+ */
+test('每段切出来的就是自己那几张单(收起只影响自己)', () => {
+  const docs = [
+    { 单据编号: 'D1', 行数: 2, 完成行数: 2 }, // done
+    { 单据编号: 'S1', 行数: 3, 完成行数: 1 }, // shoot
+    { 单据编号: 'N1', 行数: 0 },              // noBatch
+    { 单据编号: 'S2', 行数: 4, 完成行数: 0 }, // shoot
+    { 单据编号: 'D2', 行数: 1, 完成行数: 1 }, // done
+  ]
+  const sliceOf = (g, key) => {
+    const s = g.sections.find((x) => x.key === key)
+    return g.rows.slice(s.from, s.to).map((d) => d.单据编号)
+  }
+
+  // 全展开:每段只拿到自己的单,且三段合起来 = 全部单(不重不漏)
+  const g = groupDocs(docs)
+  assert.deepEqual(sliceOf(g, 'noBatch'), ['N1'])
+  assert.deepEqual(sliceOf(g, 'shoot'), ['S1', 'S2'])
+  assert.deepEqual(sliceOf(g, 'done'), ['D1', 'D2'])
+  assert.deepEqual([...sliceOf(g, 'noBatch'), ...sliceOf(g, 'shoot'), ...sliceOf(g, 'done')].sort(),
+    ['D1', 'D2', 'N1', 'S1', 'S2'])
+
+  // 收起「待拍照」:它自己切出空,另外两段一张不少(这正是"合在一个大块里"做不到的)
+  const c = groupDocs(docs, { shoot: true })
+  assert.deepEqual(sliceOf(c, 'shoot'), [], '收起的段自己是空的')
+  assert.deepEqual(sliceOf(c, 'noBatch'), ['N1'], '别段不受影响')
+  assert.deepEqual(sliceOf(c, 'done'), ['D1', 'D2'], '别段不受影响')
+  assert.equal(c.sections.find((x) => x.key === 'shoot').total, 2, '收起后条数照报')
+
+  // 收起最后一段:前面的段切片不变
+  const c2 = groupDocs(docs, { done: true })
+  assert.deepEqual(sliceOf(c2, 'done'), [])
+  assert.deepEqual(sliceOf(c2, 'shoot'), ['S1', 'S2'])
+})

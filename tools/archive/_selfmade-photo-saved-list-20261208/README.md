@@ -109,3 +109,60 @@ java -Dstdout.encoding=UTF-8 -cp lib\mssql-jdbc.jar archive\_selfmade-photo-save
 - 电脑端「制程记录查询」的两格本来就叫「流程卡 / 配料表」,本轮只对齐手机端叫法,那边未动;
 - 8090 已用 `rebuild-prod.ps1 -SkipFrontend` 换包(前端已先 `npm run build` + 同步 static),
   入口 `assets/index-DWqdtEqe.js`。
+
+---
+
+## 第二轮(2026-12-08 晚):每段**各自一张卡**
+
+> 用户口径:「每个展开应该是自己对应的,而不是合在一个大块里面」。
+
+### 问题
+
+第一轮把三段做成了**同一张卡里的三条标题 + 一张打平的卡片列表**:收起一段,只是它下面那几张单
+从列表里消失,但**别段的单仍留在同一个大块里** —— 现场看起来"收起了却没缩回去",也分不清
+哪几张属于哪一段。
+
+### 改法(纯前端,`MobileSelfmadePhoto.vue`)
+
+| | 第一轮 | 第二轮 |
+|---|---|---|
+| 结构 | 一张 `section.sm-card`:标题 ×3 + 打平的全部单据卡 | **`v-for` 三张 `section.sm-card-group`**,每张 = 自己的标题条 + `listRows.slice(sec.from, sec.to)` |
+| 收起 | 只从打平列表里删掉那几行,卡片不收缩 | **整张卡塌成一条 58px 的圆角标题条**,别段完全不受影响 |
+| 归属 | 靠位置猜 | 标题条就在自己那张卡顶上,单据卡只出现在自己那段 |
+
+- 段边界仍由 `business/selfmadePhoto.js#groupDocs` 打平算出(**纯逻辑没改**,只改了模板怎么切);
+- 标题条做成卡片自带的一条带(负 margin 铺满内边距 + 上圆角),收起时四角圆成一张小卡;
+- 「已拍照完成」那张卡绿边 + 绿色标题带,与「待拍照」一眼分开。
+
+### 验证
+
+- **单测**(`selfmadePhoto.test.js` 12/12):新增「每段切出来的就是自己那几张单(收起只影响自己)」——
+  三段合起来 = 全部单(不重不漏);收起任一段只让它自己切出空数组。
+
+- **5173(源码)** `ego/round-03*.png` / `round-03.mjs`:
+
+```
+sectionCards: 2,每张 hasOwnHeader=true
+待拍照     num=3 docs=[DRAFT, HALF, SHOOT]  boxH=313
+已拍照完成 num=1 docs=[]                    boxH=58   ← 默认收起,就一条
+收起待拍照 → 待拍照 boxH=58,已完成不变
+展开已完成 → DONE 出现在它自己那张卡里
+```
+
+- **8090(打包版)· 430×900 手机宽度 · 关缓存** `ego/round-04-8090-mobile*.png` / `round-04.mjs`:
+
+```
+待拍照     boxTop=350 boxH=313
+已拍照完成 boxTop=673 boxH=58     ← 两张独立卡,纵向各占各的
+收起待拍照 → 两张都塌成 58px 的标题条
+```
+
+### 并发提醒(本轮真踩到)
+
+打包时另一个会话正在改 `MergePickDocsDialog.vue`,并且**先一步同步了 static**(`index-C5V8xVMF.js`)。
+出包前先比对 chunk 内容:他们那份**包含**本任务第一轮的改动、但**不含**这轮的"每段一张卡" ⇒
+于是用当前工作区(他们已提交的提交 + 本任务这两处未提交源码)重新 `npm run build` 再覆盖同步,
+打出来的包两边改动都在;并从 `GET http://127.0.0.1:8090/index.html` 复核到新入口 `index-DaubEpME.js` 生效。
+
+> 教训:**并发仓库里"dist 是谁的最后一次构建"不能靠时间戳猜**,要看 chunk 里有没有自己这次的标记
+> (`sm-card-group` 这种字面量最好用)。

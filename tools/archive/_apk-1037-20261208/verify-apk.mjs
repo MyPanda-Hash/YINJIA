@@ -17,7 +17,7 @@ import { execFileSync } from 'node:child_process'
 import { inflateRawSync } from 'node:zlib'
 
 const ROOT = process.cwd()
-const APK = join(ROOT, 'android', 'dist', 'yinjia-mes-1.0.37.apk')
+const APK = join(ROOT, 'android', 'dist', 'yinjia-mes-1.0.38.apk')
 const DIST = join(ROOT, 'frontend', 'dist')
 
 const sha = (buf) => createHash('sha256').update(buf).digest('hex')
@@ -90,7 +90,7 @@ const extra = apkWww.filter((n) => !distFiles.includes(n.slice('assets/www/'.len
 const backslash = apkWww.filter((n) => n.includes('\\'))
 
 console.log(JSON.stringify({
-  apk: 'android/dist/yinjia-mes-1.0.37.apk',
+  apk: 'android/dist/yinjia-mes-1.0.38.apk',
   distFiles: distFiles.length,
   apkAssetsWww: apkWww.length,
   identical: same,
