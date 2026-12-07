@@ -307,7 +307,10 @@ public class PuPrintService {
             row.put("税率%", line.get("税率"));
             row.put("预计到货日期", due);           // 纸面「交期要求」列
             row.put("赠品数量", round4(gift));      // 纸面「赠品数量」列(只有该版式/合单才印)
-            row.put("备注", str(line.get("备注")));
+            // 2026-12-07 合单送货单「双击行添加备注,不引用行备注」:请求行带了 备注 就用请求的,
+            // 没带(单张打印/老调用方)仍取订单行当前备注。
+            Object remarkIn = r.get("备注");
+            row.put("备注", remarkIn == null ? str(line.get("备注")) : str(remarkIn));
             outLines.add(row);
             qtyTotal += qty;
             giftTotal += gift;

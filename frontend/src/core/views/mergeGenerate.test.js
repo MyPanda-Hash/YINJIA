@@ -188,12 +188,13 @@ test('②-合单送货单:选单窗供应商过滤锁死(2026-12-07 用户口径
   assert.match(pickDialog, /if \(props\.supplier \|\| props\.supplierLocked\) return/, '锁定态不再按勾选收窄供应商')
 })
 
-test('②-合单送货单:不过滤已完成 + 可继续选单 + 单据分组可删(2026-12-07 用户口径)', () => {
-  // 「打印不需要已完成这个状态,都是可以加入的」:送货单模式不勾「过滤已完成」,服务端 includeDone=true,
-  // 选单行也不按 已完成 剔除(打印额度由「剩余可打」另算)。
-  assert.match(pickDialog, /v-if="!isDelivery"[\s\S]*过滤已完成单据/, '送货单模式藏掉「过滤已完成单据」勾选')
-  assert.match(pickDialog, /includeDone: isDelivery\.value \? true : !filterDone\.value/, '送货单模式服务端不过滤已完成')
-  assert.match(pickDialog, /isDelivery\.value \? items : items\.filter\(\(it\) => !it\.已完成\)/, '送货单模式选单行不剔除已完成')
+test('②-合单送货单:整单完成才过滤 + 行级已完成不显示 + 0 额度也列行 + 双击备注(2026-12-07 用户口径)', () => {
+  // 「整单完成才需要过滤。是行明细的已完成不需要显示，也不做行过滤。」
+  //   ⇒ 勾选框保留(默认 true)但只按整单过滤;行级已完成整列不显示、也不从候选行里剔除。
+  assert.match(pickDialog, /const filterDone = ref\(true\)/, '「过滤已完成单据」默认勾上(整单口径)')
+  assert.match(pickDialog, /includeDone: !filterDone\.value/, '服务端按整单过滤(includeDone 与勾选反向)')
+  assert.match(pickDialog, /isDelivery\.value \? items : items\.filter\(\(it\) => !it\.已完成\)/, '送货单行级不剔除已完成')
+  assert.match(pickDialog, /v-if="!isDelivery"[^>]*:label="tt\('状态'\)"/, '送货单隐藏行级状态列(不再显示已完成)')
   // 「打印也和合单生单一样,需要可以再加入订单」:弹窗内嵌同一个选单窗,续选只补没有的行。
   assert.match(mergedDialog, /<MergePickDocsDialog[\s\S]*mode="delivery"/, '弹窗内可继续选单')
   assert.match(mergedDialog, /已加入的明细只补还没进来的行/, '续选只补没有的明细')
@@ -205,6 +206,15 @@ test('②-合单送货单:不过滤已完成 + 可继续选单 + 单据分组可
   // 「赠品单独占一行」:弹窗提示写清,纸面拆分由 print-formats 负责(见 print-formats.test.js)。
   assert.match(mergedDialog, /赠品在纸上单独占一行/, '赠品行口径写进弹窗提示')
   assert.ok(!/if \(!it \|\| it\['已完成'\]\) continue/.test(mergedDialog), '加载明细不得再按 已完成 跳过')
+  // 0 额度(已送/已打印完)也要把行列出来并点名,不能弹窗一片空白(用户截图「勾选后没有对应明细行」)。
+  assert.match(mergedDialog, /可打印: printable/, '行上带「是否可打印」标记')
+  assert.match(mergedDialog, /noPrintDocNames/, '0 额度单据在顶部点名提示')
+  assert.match(mergedDialog, /剩余可打: Math\.max\(0, cap\)/, '0 额度行保留并显示剩余可打 0')
+  // 「可以双击行添加备注，不要引用行备注」。
+  assert.match(mergedDialog, /@row-dblclick="onRowDblclick"/, '双击行打开备注')
+  assert.match(mergedDialog, /ElMessageBox\.prompt/, '备注用输入弹窗')
+  assert.match(mergedDialog, /备注: r\['备注'\] \|\| ''/, '提交本次备注')
+  assert.match(mergedDialog, /remarkByKey/, '纸面按行键用本次备注(不引用订单行备注)')
 })
 
 test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {

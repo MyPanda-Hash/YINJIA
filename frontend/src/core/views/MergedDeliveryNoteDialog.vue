@@ -40,26 +40,35 @@
       <div class="mdn-tip">
         {{ tt('勾选要打印的明细行，填写本次送货数量与赠品数量；只影响这张送货单，不改动订单数据') }}
         · {{ tt('赠品不计价，只并入数量') }} · {{ tt('赠品在纸上单独占一行') }}
+        · {{ tt('双击行添加备注（不使用订单行备注）') }}
+      </div>
+      <!-- 0 额度也要把行列出来并说清原因(2026-12-07 用户报障「勾选后没有对应明细行」:
+           实际是这两张单已送/已打印完,不是行丢了) -->
+      <div v-if="noPrintDocNames.length" class="mdn-warn">
+        {{ tt('以下单据已无可打印量（已送/已打印）：') }}{{ noPrintDocNames.join('、') }}；
+        {{ tt('请改选其他订单或取消勾选「过滤已完成」后重选') }}
       </div>
 
       <div v-for="doc in docs" :key="doc.sourceNo" class="mdn-doc">
         <div class="mdn-doc-head">
           <span class="mdn-doc-no">{{ doc.sourceNo }}</span>
           <el-tag v-if="doc.status" size="small" :type="doc.status === '已审核' ? 'success' : 'info'">{{ tt(doc.status) }}</el-tag>
+          <el-tag v-if="!printableLines(doc).length" size="small" type="warning">{{ tt('无可打印量') }}</el-tag>
           <span class="mdn-doc-sum">{{ docSummary(doc) }}</span>
           <span class="mdn-picked">{{ tt('已选') }} {{ pickedCount(doc) }} {{ tt('行') }}</span>
           <el-button link type="danger" size="small" @click="removeDoc(doc)">✕ {{ tt('删除本单') }}</el-button>
         </div>
         <el-table :data="doc.lines" row-key="__key" border size="small"
-          :empty-text="tt('该单据没有可打印的明细行')">
+          :empty-text="tt('该单据没有可打印的明细行')" @row-dblclick="onRowDblclick">
           <el-table-column width="34" align="center">
             <template #header>
               <el-checkbox :model-value="docAll(doc)" :indeterminate="docSome(doc)"
-                :disabled="!doc.lines.length" :title="tt('全选本单的全部明细行')"
+                :disabled="!printableLines(doc).length" :title="tt('全选本单的全部明细行')"
                 @change="(v) => (v ? selectAllDoc(doc) : selectNoneDoc(doc))" />
             </template>
             <template #default="{ row }">
-              <el-checkbox :model-value="isPicked(doc, row)" @change="(v) => togglePick(doc, row, v)" />
+              <el-checkbox :model-value="isPicked(doc, row)" :disabled="!row['可打印']"
+                @change="(v) => togglePick(doc, row, v)" />
             </template>
           </el-table-column>
           <el-table-column width="26" align="center">
@@ -95,6 +104,12 @@
             <template #default="{ row }">
               <el-input-number v-model="row['赠品数量']" :min="0" :precision="row['小数位数']"
                 :controls="false" :disabled="!isPicked(doc, row)" style="width: 92px" />
+            </template>
+          </el-table-column>
+          <el-table-column :label="tt('备注')" min-width="160">
+            <template #default="{ row }">
+              <span class="mdn-remark" :class="{ 'mdn-remark-empty': !row['备注'] }"
+                :title="tt('双击行添加备注')">{{ row['备注'] || tt('双击添加备注') }}</span>
             </template>
           </el-table-column>
           <el-table-column :label="tt('交期要求')" width="104">
@@ -148,7 +163,7 @@
  * 赠品不计价,只并入数量合计;纸上由 printPuDeliveryNoteMerged 拆成独立行。
  */
 import { computed, nextTick, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 import { sumKeepScale } from '@core/panel/sumTotals'
@@ -211,10 +226,20 @@ function pickedKeysOf(doc) {
 }
 function pickedCount(doc) { return pickedKeysOf(doc).length }
 function isPicked(doc, row) { return pickedKeysOf(doc).includes(row.__key) }
-function docAll(doc) { return doc.lines.length > 0 && doc.lines.every((r) => isPicked(doc, r)) }
-function docSome(doc) { const n = pickedCount(doc); return n > 0 && n < doc.lines.length }
+function printableLines(doc) { return (doc?.lines || []).filter((r) => r['可打印']) }
+function docAll(doc) {
+  const ps = printableLines(doc)
+  return ps.length > 0 && ps.every((r) => isPicked(doc, r))
+}
+function docSome(doc) {
+  const ps = printableLines(doc)
+  const n = ps.filter((r) => isPicked(doc, r)).length
+  return n > 0 && n < ps.length
+}
 
 const rowCount = computed(() => docs.value.reduce((n, d) => n + d.lines.length, 0))
+/** 已无可打印量的单据号(0 额度也把行列出来,但顶部要点名说明) */
+const noPrintDocNames = computed(() => docs.value.filter((d) => !printableLines(d).length).map((d) => d.sourceNo))
 const pickedRows = computed(() => docs.value.flatMap((d) => d.lines.filter((r) => isPicked(d, r))))
 const allLineKeys = computed(() => docs.value.flatMap((d) => d.lines.map((r) => r.__key)))
 
@@ -225,6 +250,7 @@ function syncPicks(doc, keys) {
   pickedByDoc[doc.sourceNo] = [...new Set(keys)]
 }
 function togglePick(doc, row, on) {
+  if (on && !row['可打印']) return
   const cur = pickedKeysOf(doc).filter((k) => k !== row.__key)
   if (on) {
     cur.push(row.__key)
@@ -233,10 +259,11 @@ function togglePick(doc, row, on) {
   syncPicks(doc, cur)
 }
 function selectAllDoc(doc) {
-  for (const r of doc.lines) {
+  const ps = printableLines(doc)
+  for (const r of ps) {
     if (!(Number(r['本次数量'] || 0) > 0)) r['本次数量'] = Number(r['剩余可打'] || 0)
   }
-  syncPicks(doc, doc.lines.map((r) => r.__key))
+  syncPicks(doc, ps.map((r) => r.__key))
 }
 function selectNoneDoc(doc) { syncPicks(doc, []) }
 function selectAll() { for (const d of docs.value) selectAllDoc(d) }
@@ -252,6 +279,22 @@ function onQtyChange(row) {
   const cap = Number(row['剩余可打'])
   if (Number.isFinite(cap) && f > cap) f = cap
   if (f !== v) row['本次数量'] = f
+}
+
+/** 双击行添加备注(2026-12-07 用户口径「可以双击行添加备注，不要引用行备注」) */
+async function onRowDblclick(row, column, event) {
+  const t = event?.target
+  if (t && typeof t.closest === 'function' && t.closest('input,button,textarea,.el-input,.el-checkbox,.el-select')) return
+  try {
+    const { value } = await ElMessageBox.prompt(tt('备注会印在送货单该行'), tt('添加备注'), {
+      inputValue: row['备注'] || '',
+      confirmButtonText: tt('确定'),
+      cancelButtonText: tt('取消'),
+      inputPlaceholder: tt('可选，最多 200 字'),
+      inputValidator: (v) => String(v || '').length <= 200 || tt('最多 200 字'),
+    })
+    row['备注'] = String(value || '').trim()
+  } catch { /* 取消 */ }
 }
 
 async function onOpen() {
@@ -272,9 +315,11 @@ async function quotaMapOf(orderNo) {
 }
 
 /**
- * 一张订单的可打印行。
- * 【2026-12-07 用户口径「打印不需要已完成这个状态,都是可以加入的」】不再按 `已完成` 跳过 ——
- * 已完成只代表金蝶收满,打印额度(未打印量)仍可能 >0;真正能不能打由「剩余可打」决定。
+ * 一张订单的打印行。
+ * 【2026-12-07 用户口径「整单完成才需要过滤；行明细的已完成不需要显示，也不做行过滤」】
+ * 不再按 `已完成` 跳过,也不把 0 额度的行丢掉 —— 行都列出来,`剩余可打 = 0` 的行禁用并说明
+ * 「已送/已打印」,用户一眼知道为什么打不了(而不是弹窗一片空白)。
+ * 额度优先级:打印额度(剩余可打) → 可送上限(超送) → 本系统剩余。
  */
 function linesOf(raw, quotaById) {
   const orderNo = docNoOf(raw)
@@ -284,8 +329,10 @@ function linesOf(raw, quotaById) {
     const lineId = Number(it.id)
     if (!Number.isFinite(lineId) || lineId <= 0) continue
     const q = quotaById.get(String(lineId))
-    const cap = q ? Number(q['剩余可打']) : Number(it['剩余数量'] ?? 0)
-    if (!(cap > 0)) continue   // 没有未打印量(已送完且已打完、超送也用尽)才不上这张纸
+    const cap = q
+      ? Number(q['剩余可打'])
+      : Number(it['可送上限'] ?? it['剩余数量'] ?? 0)
+    const printable = cap > 0
     const nd = Number(q?.['小数位数'] ?? it['小数位数'] ?? 2)
     out.push({
       __key: `${orderNo}#${lineId}`,
@@ -303,10 +350,12 @@ function linesOf(raw, quotaById) {
       订单数量: Number(it['数量'] ?? 0),
       已送: q ? Number(q['已送数量'] ?? 0) : Number(it['已生单数量'] ?? 0),
       已打印: q ? Number(q['已打印数量'] ?? 0) : 0,
-      剩余可打: cap,
+      剩余可打: Math.max(0, cap),
+      可打印: printable,
       小数位数: Number.isFinite(nd) ? Math.max(0, Math.min(4, nd)) : 2,
-      本次数量: cap,
+      本次数量: printable ? cap : 0,
       赠品数量: 0,
+      备注: '',
       预计到货日期: String(it['预计到货日期'] || it['交期要求'] || raw['交货日期'] || ''),
     })
   }
@@ -331,9 +380,8 @@ async function appendRaw(raw) {
   const exist = docs.value.find((d) => d.sourceNo === orderNo)
   if (!exist) {
     const doc = await buildDoc(raw)
-    if (!doc.lines.length) return 0   // 没有未打印量:不建空分组(避免打开一张空单)
     docs.value.push(doc)
-    syncPicks(doc, doc.lines.map((r) => r.__key))
+    syncPicks(doc, doc.lines.filter((r) => r['可打印']).map((r) => r.__key))
     return doc.lines.length
   }
   const quotaById = await quotaMapOf(orderNo)
@@ -341,7 +389,7 @@ async function appendRaw(raw) {
   const add = linesOf(raw, quotaById).filter((r) => !have.has(r.__key))
   for (const r of add) {
     exist.lines.push(r)
-    pickedByDoc[orderNo] = [...(pickedByDoc[orderNo] || []), r.__key]
+    if (r['可打印']) pickedByDoc[orderNo] = [...(pickedByDoc[orderNo] || []), r.__key]
   }
   return add.length
 }
@@ -414,13 +462,19 @@ async function confirm() {
       采购订单行id: r['采购订单行id'],
       打印数量: Number(r['本次数量']),
       赠品数量: Number(r['赠品数量'] || 0),
+      备注: r['备注'] || '',
     })
   }
   const orders = [...byOrder.entries()].map(([orderNo, lines]) => ({ orderNo, lines }))
   busy.value = true
   try {
     const res = await engine.puPrintMerge({ orders })
-    const printRows = res?.['lines'] || []
+    // 纸面备注用本次双击填的，**不引用订单行备注**；按 来源订单号#采购订单行id 对齐
+    const remarkByKey = new Map(pickedRows.value.map((r) => [`${r['来源订单号']}#${r['采购订单行id']}`, r['备注'] || '']))
+    const printRows = (res?.['lines'] || []).map((l) => {
+      const k = `${l['来源订单号']}#${l['采购订单行id']}`
+      return { ...l, 备注: remarkByKey.has(k) ? remarkByKey.get(k) : '' }
+    })
     if (!printRows.length) throw new Error(tt('打印记录未返回落纸行'))
     const heads = res?.['单据编号s'] || []
     const doc = {
@@ -460,6 +514,9 @@ async function confirm() {
 .mdn-chip { background: #f2f6fa; border: 1px solid #e1e8f0; border-radius: 4px; padding: 2px 8px; }
 .mdn-hint { color: #8b9893; }
 .mdn-tip { font-size: 12.5px; color: #8a6d3b; background: #fdf6e3; border: 1px solid #f5e3b3; border-radius: 4px; padding: 3px 8px; }
+.mdn-warn { font-size: 12.5px; color: #b43a3a; background: #fdf0f0; border: 1px solid #f2c9c9; border-radius: 4px; padding: 3px 8px; }
+.mdn-remark { display: block; min-height: 18px; color: #46586e; cursor: text; }
+.mdn-remark-empty { color: #a8b3bf; font-style: italic; }
 .mdn-doc { border: 1px solid #dfe7ef; border-radius: 4px; overflow: hidden; }
 .mdn-doc-head { display: flex; align-items: center; gap: 10px; padding: 5px 8px; background: #f4f8fb; border-bottom: 1px solid #dfe7ef; font-size: 12.5px; color: #46586e; }
 .mdn-doc-no { font-weight: 600; color: #1f2d3d; }

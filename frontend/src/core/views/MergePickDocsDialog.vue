@@ -108,18 +108,18 @@
              所以勾选框本身写清它干的是什么,并且**默认勾上**:
                勾上 = 服务端把"每一行都已收满/已无可送量"的单整张剔除(默认,看不到已完成的单);
                取消勾选 = 不过滤,这些单照常列出并打「已完成」标(复查历史单、解释为什么没得选时用)。 -->
-        <!-- 合单送货单(2026-12-07 用户口径「打印不需要已完成这个状态,都是可以加入的」):
-             打印是出送货单,不生成下游单据,已完成(金蝶收满)的行只要还有未打印量就能打 ⇒
-             本模式**不再过滤已完成**,勾选框也藏掉,免得现场以为"已完成的单打不了"。 -->
-        <el-checkbox v-if="!isDelivery" v-model="filterDone" size="small"
-                     :title="tt('勾选时隐藏已全部完成的单据；取消勾选可查看')"
+        <!-- 过滤口径(2026-12-07 用户口径「整单完成才需要过滤。是行明细的已完成不需要显示，也不做行过滤」):
+             只按**整单**过滤(服务端 includeDone=false 剔除"没有一行还能加"的单);
+             单行已完成既不显示、也不剔除,能不能打印由合单送货单里的「剩余可打」判断。 -->
+        <el-checkbox v-model="filterDone" size="small"
+                     :title="tt('勾选时隐藏整单已全部完成的单据；单行已完成不影响')"
                      @change="load(1)">{{ tt('过滤已完成单据') }}</el-checkbox>
         <el-button size="small" type="primary" :loading="loading" @click="load(1)">{{ tt('查询') }}</el-button>
       </div>
 
       <!-- 表:一张单据占一组行,组内**一行一个物料**(2026-11-28 客户口径「和金蝶一样,一个单据,多个物料分行」) -->
       <div class="mpd-hint">
-        <template v-if="isDelivery">{{ tt('勾选要合单打印的采购订单：不过滤已完成，只要有未打印量都能加入；同一供应商才能合在一张送货单上') }}</template>
+        <template v-if="isDelivery">{{ tt('勾选要合单打印的采购订单：整单完成才默认过滤，单行已完成不显示也不影响；同一供应商才能合在一张送货单上') }}</template>
         <template v-else>{{ tt('选单加入合单：已加入的明细只补还没进来的行，不会重复') }} · {{ tt('灰显的明细行已经在合单页面里') }}</template>
       </div>
       <el-table ref="tableRef" v-loading="loading" :data="flatRows" row-key="__key" size="small" border height="470"
@@ -211,7 +211,9 @@
                可加入 = 还没进合单,可以勾/补进来。
              2026-12-02 客户口径「应该显示**每一行**是否已完成或者可加入,而不是整个单据」
              ⇒ 这一列**不进 SPAN_COLS**(不纵向合并),一行一格,各判各的。 -->
-        <el-table-column :label="tt('状态')" width="86" align="center">
+        <!-- 合单送货单(2026-12-07 用户口径「是行明细的已完成不需要显示，也不做行过滤」):
+             整列隐藏 —— 单行已完成既不显示、也不参与过滤;是否还能打印由合单弹窗的「剩余可打」判断。 -->
+        <el-table-column v-if="!isDelivery" :label="tt('状态')" width="86" align="center">
           <template #default="{ row }">
             <el-tag v-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <el-tag v-else-if="isLineAdded(row)" size="small" type="success">{{ tt('已添加') }}</el-tag>
@@ -354,7 +356,7 @@ const dateTo = ref('')
  * 取消勾选 = 不过滤,这些单照常列出并打「已完成」标。
  * 语义与文案同向(勾上就是"过滤已完成单据"),不再是反着写的"不过滤"。
  */
-const filterDone = ref(!isDelivery.value)
+const filterDone = ref(true)
 /** 本次勾选的供应商(父组件还没锁定时由第一次勾选锁定,金蝶选单是同一套「选了这家就只剩这家」) */
 const chosenSupplier = ref('')
 
@@ -639,7 +641,7 @@ async function fetchPage(page) {
     pageSize,
     // 「过滤已完成单据」勾选值:勾上(true,默认)⇒ 服务端剔除「全部完成」的单;
     // 取消勾选 ⇒ includeDone=true,不过滤(2026-12-04 用户口径)
-    includeDone: isDelivery.value ? true : !filterDone.value,
+    includeDone: !filterDone.value,
   })
   const list = (res?.list || []).map((r) => ({ ...r, __no: noOf(r) }))
   // 页数按**过滤前**的候选总张数算(服务端是"先分页再过滤",本页条数不能用来判有没有下一页)
@@ -699,7 +701,7 @@ function onOpen() {
   dateTo.value = String(props.defaultDateTo || '')
   // 「过滤已完成单据」每次打开弹窗回到**默认勾上**(= 看不到已全部完成的单)。
   // 上一个用户/上一次取消过勾选不能把它变成默认,否则下一单会莫名其妙看到一堆已完成的单。
-  filterDone.value = !isDelivery.value
+  filterDone.value = true
   chosenSupplier.value = ''
   pickedDocs.value = new Map()
   rawTotal.value = 0
