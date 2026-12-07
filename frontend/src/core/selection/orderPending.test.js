@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { blockedByPending, occupiedTip, pendingOf } from './orderPending.js'
+import {
+  blockedByPending, occupiedDocPanel, occupiedDocsOf, occupiedQtyOf, occupiedQtyText, occupiedTip, pendingOf,
+} from './orderPending.js'
 
 /**
  * 2026-12-12:「金蝶未入库 − 已生单未转ERP 的在途量」的判定。
@@ -37,4 +39,39 @@ test('悬浮说明带上 金蝶未入库 / 在途占用 / 占用单据', () => {
   assert.match(tip, /3000/)
   assert.match(tip, /PI-1,PI-2/)
   assert.match(tip, /占用单据/)
+})
+
+/* ── 2026-12-12 客户口径:生单界面要加「占用数量」列 + 双击看是哪几张单 ── */
+
+test('占用数量:取 在途占用数量,0 显示成「-」', () => {
+  assert.equal(occupiedQtyOf({ 在途占用数量: 6000 }), 6000)
+  assert.equal(occupiedQtyOf({ 在途占用数量: 0 }), 0)
+  assert.equal(occupiedQtyOf({ 在途占用数量: null }), 0)
+  assert.equal(occupiedQtyOf({ 在途占用数量: 'abc' }), 0)
+  assert.equal(occupiedQtyOf({}), 0)
+  // 显示层:没有占用不写 0(一屏的 0 看不出重点),要显示「-」
+  assert.equal(occupiedQtyText({ 在途占用数量: 0 }), '-')
+  assert.equal(occupiedQtyText({}), '-')
+  assert.equal(occupiedQtyText({ 在途占用数量: 6000 }), '6000')
+})
+
+test('占用单据:后端是逗号分隔的串,拆成数组并容错中文标点/空白', () => {
+  assert.deepEqual(occupiedDocsOf({ 占用单据: 'PI-2026-12-0082,SL-2026-11-0175' }),
+    ['PI-2026-12-0082', 'SL-2026-11-0175'])
+  assert.deepEqual(occupiedDocsOf({ 占用单据: 'PI-1，PI-2、PI-3；PI-4' }), ['PI-1', 'PI-2', 'PI-3', 'PI-4'])
+  assert.deepEqual(occupiedDocsOf({ 占用单据: '  ' }), [])
+  assert.deepEqual(occupiedDocsOf({}), [])
+  // 选单弹窗的 row.__line 包装同样能取到
+  assert.deepEqual(occupiedDocsOf({ __line: { 占用单据: 'PI-9' } }), ['PI-9'])
+})
+
+test('占用单据 → 面板:PI 跳采购入库单、SL 跳送料暂收单,认不出就不跳', () => {
+  assert.equal(occupiedDocPanel('PI-2026-12-0082'), 'PURCHASE_IN')
+  assert.equal(occupiedDocPanel('PI-2026-11-0183'), 'PURCHASE_IN')
+  assert.equal(occupiedDocPanel('SL-2026-11-0175'), 'QC_RECV')
+  assert.equal(occupiedDocPanel('sl-2026-11-0175'), 'QC_RECV', '小写单号也要认')
+  // 认不出 ⇒ 空串(调用方只提示不跳,绝不猜面板把用户送到错页面)
+  assert.equal(occupiedDocPanel('XX-1'), '')
+  assert.equal(occupiedDocPanel(''), '')
+  assert.equal(occupiedDocPanel(null), '')
 })

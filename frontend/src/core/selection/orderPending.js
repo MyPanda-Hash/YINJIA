@@ -30,6 +30,55 @@ export function blockedByPending(row) {
   return p.done || p.occupied
 }
 
+/**
+ * 「占用数量」列的值(**数值**,取不到才给 0)。
+ *
+ * 2026-12-12 客户口径:生单界面上要能直接看见「这行的余量被谁压着」——
+ * 只写「全部占用」标签看不出来占了多少(占用 6000 和占用 3000 的补救办法不一样)。
+ * 后端 `OrderLinePending.apply` 恒给 `在途占用数量`(没有占用=0),但非采购订单链路整列不出现,
+ * 所以这里返回数值,由调用方决定要不要显示「-」(见 {@link occupiedQtyText}).
+ */
+export function occupiedQtyOf(row) {
+  const p = pendingOf(row)
+  if (p.occ === null || p.occ === undefined || String(p.occ).trim() === '') return 0
+  const v = Number(p.occ)
+  return Number.isFinite(v) ? v : 0
+}
+
+/** 「占用数量」列的显示文本:0 显示成 `-`(否则一屏全是 0,看不出重点) */
+export function occupiedQtyText(row) {
+  const v = occupiedQtyOf(row)
+  return v > 0.000001 ? String(v) : '-'
+}
+
+/**
+ * 占用单据 → 单号数组。后端 `占用单据` 是**逗号分隔**的一串(见 OrderLinePending.Occ.docs
+ * 与 PushGenerateHandler 的 `String.join(",")`),这里顺手容错中文逗号/顿号/分号/空白。
+ */
+export function occupiedDocsOf(row) {
+  const p = pendingOf(row)
+  return String(p.docs || '')
+    .split(/[,，、;；\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+/**
+ * 占用单据的单号 → 该单所在面板 code(双击占用单据跳转用)。
+ *
+ * 单号前缀是各面板自己的取号规则(见 BatchService / 号池 s_allno),占用里只会出现两类:
+ *   · `PI-…` 采购入库单(PURCHASE_IN)—— ①「入库未转ERP」那一段;
+ *   · `SL-…` 送料暂收单(QC_RECV)  —— ②「暂收未生入库」那一段。
+ * 认不出的前缀返回空串,调用方据此只提示不跳(绝不猜面板把用户送到错页面)。
+ */
+export function occupiedDocPanel(docNo) {
+  const s = String(docNo || '').trim().toUpperCase()
+  if (!s) return ''
+  if (s.startsWith('PI-')) return 'PURCHASE_IN'
+  if (s.startsWith('SL-')) return 'QC_RECV'
+  return ''
+}
+
 /** 「已被生单占用」的悬浮说明:金蝶还欠多少 / 在途占了多少 / 是哪几张单 */
 export function occupiedTip(row, tt) {
   const p = pendingOf(row)

@@ -6030,6 +6030,11 @@ export default {
     '已生单未转ERP': 'Generated but not pushed to Kingdee',
     '占用单据': 'Occupying docs',
     '余量已被未转ERP的采购入库单占满，不能再收；先把这些单转ERP或作废': 'The remaining quantity is fully consumed by purchase receipts that have not been pushed to Kingdee; push or void them first',
+    // 生单·双击看占用单据(2026-12-12 客户口径「双击能看是哪几张单占着,点单号能跳过去」)
+    '这一行没有被在途单据占用': 'No pending document is occupying this line',
+    '这些单还没转ERP / 还没生成入库单，所以金蝶看不到它们占的量；转ERP（或作废）后占用自动释放':
+      'These documents are not pushed to Kingdee yet (or have no receipt generated), so Kingdee cannot see the quantity they hold. The occupation is released once they are pushed to Kingdee or voided',
+    '这张单的单号前缀不认识，无法跳转': 'Unrecognized document-number prefix; cannot open it',
     // 合单生单·已退回列(2026-12-08 客户口径「生单界面有退回数量但合单生单界面没有，需要补充完整」)
     '已退回 = 这张订单行已退回的数量（MES 暂收退回单 + 金蝶采购退货单）；退货会把额度还给订单，因此已计入剩余与可送上限': 'Returned = quantity already returned on this order line (MES temporary-receipt returns + Kingdee purchase returns). A return gives the allowance back to the order, so it is already included in Remaining and Max deliverable',
     '退货已把额度还给本行': 'the return gave the allowance back to this line',
