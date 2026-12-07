@@ -98,7 +98,8 @@ if ($PSVersionTable.PSVersion.Major -lt 3) {
     . $compatFile
 }
 
-$AgentVersion = '1.2.3'
+$AgentVersion = '1.2.5'
+$script:UseSystemProxy = $false   # 默认直连;配置 true 才走系统代理(2026-12-07)
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'
 $ScriptPath = if ($PSCommandPath) { $PSCommandPath } else { $MyInvocation.MyCommand.Path }
@@ -120,12 +121,24 @@ if (Test-Path $script:CfgPath) {
         if (-not $PSBoundParameters.ContainsKey('Pass') -and $cfgObj.pass) { $Pass = [string]$cfgObj.pass }
         if (-not $PSBoundParameters.ContainsKey('Factory') -and $cfgObj.factory) { $Factory = [string]$cfgObj.factory }
         if (-not $PSBoundParameters.ContainsKey('Station') -and $cfgObj.station) { $Station = [string]$cfgObj.station }
+        if ($cfgObj.PSObject.Properties.Name -contains 'useSystemProxy') { $script:UseSystemProxy = [bool]$cfgObj.useSystemProxy }
         Say ("[配置] 已读取 " + $script:CfgPath) 'DarkGray'
     } catch {
         Say ("[WARN] 配置文件读取失败(继续用命令行参数):" + $_.Exception.Message) 'Yellow'
     }
 }
 
+# ── 网络:直连 MES 服务器(2026-12-07)─────────────────────────────────
+# 🔴 现场/本机常开着 IE 系统代理(如 127.0.0.1:7890);PS 5.1 的 Invoke-WebRequest 默认走它 ⇒
+#   轮询 /px/print/pending 间歇性 502「错误的网关」(agent.log 实测每小时多次),任务延迟。
+#   代理只该用来上网,去 MES 服务器一律直连;确要经代理的现场在 print-agent.config.json 里加
+#   "useSystemProxy": true。
+if (-not $script:UseSystemProxy) {
+    try {
+        [System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy
+        Say '[网络] 已绕过系统代理:直连 MES 服务器(要改回,配置里加 useSystemProxy=true)' 'DarkGray'
+    } catch { Say ('[WARN] 关闭系统代理失败(继续):' + $_.Exception.Message) 'Yellow' }
+}
 # PDF 输出目录:默认放在脚本同级的 print-out\(不污染仓库根)
 if (-not $PdfDir) { $PdfDir = Join-Path (Split-Path -Parent $ScriptPath) 'print-out' }
 
@@ -1350,11 +1363,19 @@ if ($Server) {
     #   看不到任何轮询痕迹,现场无法判断"是代理掉了,还是只是没任务"。改成写同一个 agent.log;
     #   另写一个 poll-heartbeat.txt(每轮刷新),给 watchdog.ps1 判断"轮询作业是不是死了"。
     $script:HbFile = Join-Path $script:HereDir 'poll-heartbeat.txt'
-    $pollArgs = @($compatForJob, $srvBase, $User, $Pass, $Factory, $Station, $Port, $Mode, $PdfDir, $Printer, $script:SayLog, $script:HbFile)
+    $pollArgs = @($compatForJob, $srvBase, $User, $Pass, $Factory, $Station, $Port, $Mode, $PdfDir, $Printer, $script:SayLog, $script:HbFile, [bool]$script:UseSystemProxy)
     $script:pollJob = Start-Job -ScriptBlock {
-        param($Cmp, $Srv, $Usr, $Pwd, $Fac, $Sta, $AgentPort, $ModeX, $PdfDirX, $PrinterX, $LogX, $HbX)
+        param($Cmp, $Srv, $Usr, $Pwd, $Fac, $Sta, $AgentPort, $ModeX, $PdfDirX, $PrinterX, $LogX, $HbX, $UseSysProxy)
         if ($PSVersionTable.PSVersion.Major -lt 3) { . $Cmp }
-        # 作业里的日志:直接追加到代理的 agent.log(带时间戳),不再丢进没人读的作业流
+        # 🔴 2026-12-07:轮询跑在 Start-Job 的**独立进程**里,主进程设的 DefaultWebProxy 带不过来 ⇒
+#   子进程仍按 IE 系统代理走,实测重启后 18:03:25 又报 (502) 错误的网关。这里再设一次(同口径)。
+if (-not $UseSysProxy) {
+    try {
+        [System.Net.WebRequest]::DefaultWebProxy = New-Object System.Net.WebProxy
+        Add-Content -LiteralPath $LogX -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' [网络] 轮询作业已绕过系统代理:直连 MES 服务器') -Encoding UTF8 -ErrorAction SilentlyContinue
+    } catch { }
+}
+# 作业里的日志:直接追加到代理的 agent.log(带时间戳),不再丢进没人读的作业流
         function JobLog {
             param([string]$T)
             try { Add-Content -LiteralPath $LogX -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $T) -Encoding UTF8 -ErrorAction SilentlyContinue } catch { }
