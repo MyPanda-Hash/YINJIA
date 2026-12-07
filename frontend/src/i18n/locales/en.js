@@ -2636,7 +2636,7 @@ export default {
     '选单加入：已加入的明细只补还没进来的行，不会重复': 'Add documents: only lines not yet included are added, never duplicated',
     '没有可打印的明细行': 'No printable lines',
     '所选单据没有可打印的明细行（或已全部在页面中）': 'The selected documents have no printable lines (or are already all on the sheet)',
-    '无可打印量': 'No printable quantity',
+    '打印数量不设上限（已送 / 已打印 / 剩余可打仅作参考）': 'Print quantity is not capped (delivered / printed / remaining printable are for reference only)',
     '明细行数': 'Detail lines',
     '以下单据已无可打印量（已送/已打印）：': 'The following documents have no printable quantity (already delivered/printed):',
     '请改选其他订单或取消勾选「过滤已完成」后重选': 'Select other orders, or clear "Filter completed documents" and select again',

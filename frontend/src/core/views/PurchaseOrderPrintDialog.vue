@@ -31,10 +31,10 @@
       <!-- 这句话是口径本身,别删:用户最容易误解的就是"是不是改了订单数量";
            末句是 2026-11-17 客户口径(未勾选的行置灰且不可填)的说明 -->
       <div class="pup-tip">{{ tt('勾选要打印的明细行，并填写本次打印数量；只影响这张报表，不改动订单数据') }} · {{ tt('未勾选的明细行置灰、不能填写') }}</div>
-      <!-- 超送上限(2026-11-09 用户口径:和材料码一样,已送/已打印/剩余可打都要有) -->
+      <!-- 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
+           已送/已打印/剩余可打只作参考列,不再卡打印数量。 -->
       <div class="pup-quota-tip">
-        {{ tt('打印上限 = 订单数量 ×（1 + 超送比例）− 已送 + 已退回 − 已打印（超送量按计量单位取整）') }}
-        <span v-if="overRatioPct != null" class="pup-ratio">{{ tt('超送比例') }} {{ overRatioPct }}%</span>
+        {{ tt('打印数量不设上限（已送 / 已打印 / 剩余可打仅作参考）') }}
       </div>
 
       <!-- 需方联系人 / 联系方式(2026-11-11 用户口径「还有需方的联系人和联系方式改为打印前先弹窗。
@@ -101,7 +101,7 @@
         </el-table-column>
         <el-table-column :label="tt('本次打印数量')" width="132">
           <template #default="{ row }">
-            <el-input-number v-model="qtyOf[row.__key]" :min="0" :max="capOf(row) ?? undefined"
+            <el-input-number v-model="qtyOf[row.__key]" :min="0"
               :precision="precisionOf(row)" :controls="false" :disabled="pickRowLocked(pickedKeys, row.__key)"
               style="width: 112px" @change="onQtyChange(row)" />
           </template>
@@ -207,7 +207,7 @@
       </div>
     </div>
     <template #footer>
-      <el-button @click="fillOrderQty">{{ tt('按剩余可打填充') }}</el-button>
+      <el-button @click="fillOrderQty">{{ tt('按订单数量填充') }}</el-button>
       <el-button @click="selectAll">{{ tt('全选') }}</el-button>
       <el-button @click="clearAll">{{ tt('清空') }}</el-button>
       <el-button type="primary" :loading="busy" @click="confirm">{{ tt('确定并打印') }}</el-button>
@@ -347,7 +347,6 @@ const giftOf = reactive({})
 /** 采购订单行id → { 可打印上限, 小数位数 }(2026-11-09:打印数量按超送+单位精度封顶) */
 const quotaOf = ref({})
 /** 超送比例(百分数,来自系统参数 receive_over_ratio;取不到时 null) */
-const overRatioPct = ref(null)
 /** 本订单的打印记录(服务端落库快照;弹窗底部两个独立框) */
 const records = ref([])
 /**
@@ -514,11 +513,6 @@ async function saveContactsMgr() {
     mgrBusy.value = false
   }
 }
-/** 该行的「剩余可打」(服务端已按单位精度取整:订单×(1+比例)−已送+已退回−已打印);没取到 → null */
-function capOf(row) {
-  const q = quotaOf.value[String(row?.id)]
-  return q ? Number(q['剩余可打']) : null
-}
 /** 额度列文字(已送/已打印/剩余可打):按服务端给的数显示,取不到留空 */
 function rowText(row, field) {
   const q = quotaOf.value[String(row?.id)]
@@ -531,7 +525,7 @@ function precisionOf(row) {
   const n = Number(q?.['小数位数'])
   return Number.isFinite(n) ? Math.max(0, Math.min(4, Math.trunc(n))) : 2
 }
-/** 数量改完:按单位精度向下取整,再夹到可打印上限(与服务端同一方向) */
+/** 数量改完:按单位精度向下取整;不再夹「剩余可打」上限(2026-12-07 用户口径:打印不设额度) */
 function onQtyChange(row) {
   const key = row?.__key
   const v = Number(qtyOf[key])
@@ -539,8 +533,6 @@ function onQtyChange(row) {
   const nd = precisionOf(row)
   const p = Math.pow(10, nd)
   let f = Math.floor(v * p + 1e-9) / p
-  const cap = capOf(row)
-  if (cap != null && f > cap) f = cap
   if (f !== v) qtyOf[key] = f
 }
 function amountText(row) {
@@ -572,7 +564,6 @@ async function load() {
   lines.value = []
   records.value = []
   quotaOf.value = {}
-  overRatioPct.value = null
   Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
   Object.keys(giftOf).forEach((k) => delete giftOf[k])
   // 需方联系人:候选名单每次开窗重取(别人刚加过的人这里也能看到);默认选第一条
@@ -592,8 +583,6 @@ async function load() {
       const m = {}
       for (const r of quota['lines'] || []) m[String(r['采购订单行id'])] = r
       quotaOf.value = m
-      const pct = Number(quota['超送比例'])
-      overRatioPct.value = Number.isFinite(pct) ? Math.round(pct * 100) : null
     }
     doc.value = res?.data || {}
     if (!doc.value['单据编号'] && !doc.value['单号'] && !doc.value['编号']) {
@@ -605,10 +594,9 @@ async function load() {
       .filter((l) => l && (l['物料编码'] || l['物料名称']))
     if (!lines.value.length) return ElMessage.warning(tt('当前单据没有可打印的明细行'))
     lines.value.forEach((l, i) => {
-      // 2026-11-09 用户口径「和材料码一样」:默认填「剩余可打」(订单×(1+超送)−已送+已退回−已打印),
-      // 取不到额度时退回订单数量,不让弹窗空着。
-      const remain = quotaOf.value[String(l.id)]?.['剩余可打']
-      const v = remain != null ? Number(remain) : Number(l['数量'])
+      // 2026-12-07 用户口径「打印不要有额度限制」:默认按**订单数量**填,不再用「剩余可打」;
+      // 已送/已打印/剩余可打仍显示,仅供参考。
+      const v = Number(l['数量'])
       qtyOf[keyOf(l, i)] = Number.isFinite(v) ? v : undefined
       // 赠品数量默认 0(只在无金额版式可填;留空/0 = 没有赠品)
       giftOf[keyOf(l, i)] = 0
@@ -637,11 +625,8 @@ async function onFormatChange() {
     const m = {}
     for (const r of q?.['lines'] || []) m[String(r['采购订单行id'])] = r
     quotaOf.value = m
-    const pct = Number(q?.['超送比例'])
-    if (Number.isFinite(pct)) overRatioPct.value = Math.round(pct * 100)
     for (const r of rows.value) {
-      const remain = m[String(r.id)]?.['剩余可打']
-      const v = remain != null ? Number(remain) : Number(r['数量'])
+      const v = Number(r['数量'])
       qtyOf[r.__key] = Number.isFinite(v) ? v : undefined
       if (giftOf[r.__key] === undefined) giftOf[r.__key] = 0
     }
@@ -680,8 +665,7 @@ function clearAll() {
 /** 数量回填成「剩余可打」**并全选**(复位动作;取不到额度时退回订单数量) */
 function fillOrderQty() {
   for (const r of rows.value) {
-    const remain = quotaOf.value[String(r.id)]?.['剩余可打']
-    const v = remain != null ? Number(remain) : Number(r['数量'])
+    const v = Number(r['数量'])
     qtyOf[r.__key] = Number.isFinite(v) ? v : undefined
   }
   selectAll()
@@ -700,17 +684,8 @@ async function confirm() {
   if (bad.length) {
     return ElMessage.warning(tt('本次打印数量必须大于 0（不打印的行请取消勾选）'))
   }
-  // 超送上限(2026-11-09):本次打印数量 ≤ 订单数量 ×(1+超送比例);后端会再校验一遍
-  const over = picked.value.filter((r) => {
-    const cap = capOf(r)
-    return cap != null && Number(qtyOf[r.__key]) > cap + 1e-9
-  })
-  if (over.length) {
-    const r = over[0]
-    const cap = capOf(r)
-    return ElMessage.warning(`${tt('本次打印数量超出可打印上限')} ${qtyText(cap)}（${tt('订单数量 ×（1 + 超送比例）')}）`
-      + ` · ${tt('行号')} ${r['行号'] ?? ''}`)
-  }
+  // 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
+  // 不再校验「剩余可打」上限,后端也已去掉同一道闸门;数量只要求 > 0。
   const picks = picked.value.map((r) => ({
     采购订单行id: Number(r.id),
     打印数量: Number(qtyOf[r.__key]),

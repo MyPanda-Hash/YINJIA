@@ -13,7 +13,7 @@
        · 选单与合单生单共用 MergePickDocsDialog(mode=delivery):不过滤已完成,可继续「选择单据」补单;
        · 页面按**订单分组**(图三同款):每张单一段表头 + 明细,单头/行首都有「叉」可删;
        · 赠品数量在弹窗里按行手填;**纸上把赠品拆成独立一行**(不再占「赠品数量」列);
-       · 只管无金额版式(送货单);默认数量 = 每行「剩余可打」,可改小;
+       · 只管无金额版式(送货单);默认数量 = 每行「订单数量」,可改;**不设打印额度上限**;
        · 先落库再出纸(服务端逐单落无金额快照),出纸失败逐张作废。
       ============================================================================ -->
 <template>
@@ -31,7 +31,6 @@
       <div class="mdn-bar">
         <span class="mdn-chip">{{ tt('供应商') }}：{{ supplier || '—' }}</span>
         <span class="mdn-chip">{{ tt('合单张数') }}：{{ docs.length }}</span>
-        <span class="mdn-chip">{{ tt('可打印行数') }}：{{ printableRowCount }}</span>
         <span class="mdn-chip">{{ tt('明细行数') }}：{{ rowCount }}</span>
         <el-button type="primary" size="small" :disabled="!supplier" @click="pickVisible = true">
           {{ tt('选择单据') }}
@@ -41,20 +40,13 @@
       <div class="mdn-tip">
         {{ tt('勾选要打印的明细行，填写本次送货数量与赠品数量；只影响这张送货单，不改动订单数据') }}
         · {{ tt('赠品不计价，只并入数量') }} · {{ tt('赠品在纸上单独占一行') }}
-        · {{ tt('双击行添加备注（不使用订单行备注）') }}
-      </div>
-      <!-- 0 额度也要把行列出来并说清原因(2026-12-07 用户报障「勾选后没有对应明细行」:
-           实际是这两张单已送/已打印完,不是行丢了) -->
-      <div v-if="noPrintDocNames.length" class="mdn-warn">
-        {{ tt('以下单据已无可打印量（已送/已打印）：') }}{{ noPrintDocNames.join('、') }}；
-        {{ tt('请改选其他订单（这些单据已送/已打印完）') }}
+        · {{ tt('双击行添加备注（不使用订单行备注）') }} · {{ tt('打印数量不设上限（已送/已打印/剩余可打仅作参考）') }}
       </div>
 
       <div v-for="doc in docs" :key="doc.sourceNo" class="mdn-doc">
         <div class="mdn-doc-head">
           <span class="mdn-doc-no">{{ doc.sourceNo }}</span>
           <el-tag v-if="doc.status" size="small" :type="doc.status === '已审核' ? 'success' : 'info'">{{ tt(doc.status) }}</el-tag>
-          <el-tag v-if="!printableLines(doc).length" size="small" type="warning">{{ tt('无可打印量') }}</el-tag>
           <span class="mdn-doc-sum">{{ docSummary(doc) }}</span>
           <span class="mdn-picked">{{ tt('已选') }} {{ pickedCount(doc) }} {{ tt('行') }}</span>
           <el-button link type="danger" size="small" @click="removeDoc(doc)">✕ {{ tt('删除本单') }}</el-button>
@@ -64,11 +56,11 @@
           <el-table-column width="34" align="center">
             <template #header>
               <el-checkbox :model-value="docAll(doc)" :indeterminate="docSome(doc)"
-                :disabled="!printableLines(doc).length" :title="tt('全选本单的全部明细行')"
+                :disabled="!doc.lines.length" :title="tt('全选本单的全部明细行')"
                 @change="(v) => (v ? selectAllDoc(doc) : selectNoneDoc(doc))" />
             </template>
             <template #default="{ row }">
-              <el-checkbox :model-value="isPicked(doc, row)" :disabled="!row['可打印']"
+              <el-checkbox :model-value="isPicked(doc, row)"
                 @change="(v) => togglePick(doc, row, v)" />
             </template>
           </el-table-column>
@@ -96,7 +88,7 @@
           </el-table-column>
           <el-table-column :label="tt('本次送货数量')" width="128">
             <template #default="{ row }">
-              <el-input-number v-model="row['本次数量']" :min="0" :max="row['剩余可打'] ?? undefined"
+              <el-input-number v-model="row['本次数量']" :min="0"
                 :precision="row['小数位数']" :controls="false" :disabled="!isPicked(doc, row)"
                 style="width: 108px" @change="() => onQtyChange(row)" />
             </template>
@@ -158,7 +150,7 @@
  * 合单送货单弹窗(2026-12-07)。
  *
  * <p>与单张 PurchaseOrderPrintDialog 的差别:输入是**多张采购订单**(选单弹窗传进来的单据快照),
- * 输出是**一张纸**;每个订单行仍按自己的「剩余可打」封顶(服务端 puPrintMerge 会再校验一遍)。
+ * 输出是**一张纸**;打印数量不按「剩余可打」封顶(2026-12-07 用户口径),已送/已打印/剩余可打仅作参考列。
  *
  * <p>赠品数量是**手填**(用户 2026-12-07 拍板:打印前按行填,随纸打印),不填 = 0;
  * 赠品不计价,只并入数量合计;纸上由 printPuDeliveryNoteMerged 拆成独立行。
@@ -227,21 +219,15 @@ function pickedKeysOf(doc) {
 }
 function pickedCount(doc) { return pickedKeysOf(doc).length }
 function isPicked(doc, row) { return pickedKeysOf(doc).includes(row.__key) }
-function printableLines(doc) { return (doc?.lines || []).filter((r) => r['可打印']) }
 function docAll(doc) {
-  const ps = printableLines(doc)
-  return ps.length > 0 && ps.every((r) => isPicked(doc, r))
+  return doc.lines.length > 0 && doc.lines.every((r) => isPicked(doc, r))
 }
 function docSome(doc) {
-  const ps = printableLines(doc)
-  const n = ps.filter((r) => isPicked(doc, r)).length
-  return n > 0 && n < ps.length
+  const n = pickedCount(doc)
+  return n > 0 && n < doc.lines.length
 }
 
 const rowCount = computed(() => docs.value.reduce((n, d) => n + d.lines.length, 0))
-const printableRowCount = computed(() => docs.value.reduce((n, d) => n + printableLines(d).length, 0))
-/** 已无可打印量的单据号(0 额度也把行列出来,但顶部要点名说明) */
-const noPrintDocNames = computed(() => docs.value.filter((d) => !printableLines(d).length).map((d) => d.sourceNo))
 const pickedRows = computed(() => docs.value.flatMap((d) => d.lines.filter((r) => isPicked(d, r))))
 const allLineKeys = computed(() => docs.value.flatMap((d) => d.lines.map((r) => r.__key)))
 
@@ -252,20 +238,18 @@ function syncPicks(doc, keys) {
   pickedByDoc[doc.sourceNo] = [...new Set(keys)]
 }
 function togglePick(doc, row, on) {
-  if (on && !row['可打印']) return
   const cur = pickedKeysOf(doc).filter((k) => k !== row.__key)
   if (on) {
     cur.push(row.__key)
-    if (!(Number(row['本次数量'] || 0) > 0)) row['本次数量'] = Number(row['剩余可打'] || 0)
+    if (!(Number(row['本次数量'] || 0) > 0)) row['本次数量'] = Number(row['订单数量'] || 0)
   }
   syncPicks(doc, cur)
 }
 function selectAllDoc(doc) {
-  const ps = printableLines(doc)
-  for (const r of ps) {
-    if (!(Number(r['本次数量'] || 0) > 0)) r['本次数量'] = Number(r['剩余可打'] || 0)
+  for (const r of doc.lines) {
+    if (!(Number(r['本次数量'] || 0) > 0)) r['本次数量'] = Number(r['订单数量'] || 0)
   }
-  syncPicks(doc, ps.map((r) => r.__key))
+  syncPicks(doc, doc.lines.map((r) => r.__key))
 }
 function selectNoneDoc(doc) { syncPicks(doc, []) }
 function selectAll() { for (const d of docs.value) selectAllDoc(d) }
@@ -273,13 +257,11 @@ function clearAll() {
   for (const d of docs.value) syncPicks(d, [])
   for (const d of docs.value) for (const r of d.lines) r['本次数量'] = 0
 }
-/** 数量改完:按行精度向下取整,再夹到「剩余可打」上限(与服务端同一方向) */
+/** 数量改完:按行精度向下取整;不再夹「剩余可打」上限(2026-12-07 用户口径:打印不设额度) */
 function onQtyChange(row) {
   const v = Number(row['本次数量'])
   if (!Number.isFinite(v)) return
-  let f = floorTo(v, row['小数位数'])
-  const cap = Number(row['剩余可打'])
-  if (Number.isFinite(cap) && f > cap) f = cap
+  const f = floorTo(v, row['小数位数'])
   if (f !== v) row['本次数量'] = f
 }
 
@@ -319,9 +301,7 @@ async function quotaMapOf(orderNo) {
 /**
  * 一张订单的打印行。
  * 【2026-12-07 用户口径「整单完成才需要过滤；行明细的已完成不需要显示，也不做行过滤」】
- * 不再按 `已完成` 跳过,也不把 0 额度的行丢掉 —— 行都列出来,`剩余可打 = 0` 的行禁用并说明
- * 「已送/已打印」,用户一眼知道为什么打不了(而不是弹窗一片空白)。
- * 额度优先级:打印额度(剩余可打) → 可送上限(超送) → 本系统剩余。
+ * 行全部列出;默认数量 = 订单数量。`剩余可打` 只作参考,不再卡打印数量。
  */
 function linesOf(raw, quotaById) {
   const orderNo = docNoOf(raw)
@@ -334,7 +314,6 @@ function linesOf(raw, quotaById) {
     const cap = q
       ? Number(q['剩余可打'])
       : Number(it['可送上限'] ?? it['剩余数量'] ?? 0)
-    const printable = cap > 0
     const nd = Number(q?.['小数位数'] ?? it['小数位数'] ?? 2)
     out.push({
       __key: `${orderNo}#${lineId}`,
@@ -353,9 +332,8 @@ function linesOf(raw, quotaById) {
       已送: q ? Number(q['已送数量'] ?? 0) : Number(it['已生单数量'] ?? 0),
       已打印: q ? Number(q['已打印数量'] ?? 0) : 0,
       剩余可打: Math.max(0, cap),
-      可打印: printable,
       小数位数: Number.isFinite(nd) ? Math.max(0, Math.min(4, nd)) : 2,
-      本次数量: printable ? cap : 0,
+      本次数量: Number(it['数量'] ?? 0),
       赠品数量: 0,
       备注: '',
       预计到货日期: String(it['预计到货日期'] || it['交期要求'] || raw['交货日期'] || ''),
@@ -383,7 +361,7 @@ async function appendRaw(raw) {
   if (!exist) {
     const doc = await buildDoc(raw)
     docs.value.push(doc)
-    syncPicks(doc, doc.lines.filter((r) => r['可打印']).map((r) => r.__key))
+    syncPicks(doc, doc.lines.map((r) => r.__key))
     return doc.lines.length
   }
   const quotaById = await quotaMapOf(orderNo)
@@ -391,7 +369,7 @@ async function appendRaw(raw) {
   const add = linesOf(raw, quotaById).filter((r) => !have.has(r.__key))
   for (const r of add) {
     exist.lines.push(r)
-    if (r['可打印']) pickedByDoc[orderNo] = [...(pickedByDoc[orderNo] || []), r.__key]
+    pickedByDoc[orderNo] = [...(pickedByDoc[orderNo] || []), r.__key]
   }
   return add.length
 }

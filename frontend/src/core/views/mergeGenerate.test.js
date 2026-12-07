@@ -31,6 +31,7 @@ const panelx = readFileSync(new URL('./PanelxList.vue', import.meta.url), 'utf8'
 const glDialog = readFileSync(new URL('./GenerateLinesDialog.vue', import.meta.url), 'utf8')
 const pickDialog = readFileSync(new URL('./MergePickDocsDialog.vue', import.meta.url), 'utf8')
 const mergedDialog = readFileSync(new URL('./MergedDeliveryNoteDialog.vue', import.meta.url), 'utf8')
+const singlePrint = readFileSync(new URL('./PurchaseOrderPrintDialog.vue', import.meta.url), 'utf8')
 const selectVoucher = readFileSync(new URL('./SelectVoucherDialog.vue', import.meta.url), 'utf8')
 const engine = readFileSync(new URL('../../business/engine.js', import.meta.url), 'utf8')
 const pushHandler = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/panel/PushGenerateHandler.java', import.meta.url), 'utf8')
@@ -38,6 +39,7 @@ const pxController = readFileSync(new URL('../../../../backend/src/main/java/com
 const buttonService = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/ButtonService.java', import.meta.url), 'utf8')
 const kingdee = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/KingdeePushService.java', import.meta.url), 'utf8')
 const voucherFlow = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/VoucherFlowService.java', import.meta.url), 'utf8')
+const puPrint = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/PuPrintService.java', import.meta.url), 'utf8')
 const en = readFileSync(new URL('../../i18n/locales/en.js', import.meta.url), 'utf8')
 
 /** 取 onButton 里「合单生单」那一层分支(到「批量生单」那一段为止) */
@@ -206,15 +208,27 @@ test('②-合单送货单:整单完成才过滤 + 行级已完成不显示 + 0 �
   // 「赠品单独占一行」:弹窗提示写清,纸面拆分由 print-formats 负责(见 print-formats.test.js)。
   assert.match(mergedDialog, /赠品在纸上单独占一行/, '赠品行口径写进弹窗提示')
   assert.ok(!/if \(!it \|\| it\['已完成'\]\) continue/.test(mergedDialog), '加载明细不得再按 已完成 跳过')
-  // 0 额度(已送/已打印完)也要把行列出来并点名,不能弹窗一片空白(用户截图「勾选后没有对应明细行」)。
-  assert.match(mergedDialog, /可打印: printable/, '行上带「是否可打印」标记')
-  assert.match(mergedDialog, /noPrintDocNames/, '0 额度单据在顶部点名提示')
-  assert.match(mergedDialog, /剩余可打: Math\.max\(0, cap\)/, '0 额度行保留并显示剩余可打 0')
+  // 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
+  // 默认数量 = 订单数量,不再按剩余可打禁用/提示。
+  assert.match(mergedDialog, /本次数量: Number\(it\['数量'\] \?\? 0\)/, '默认数量 = 订单数量')
+  assert.ok(!/可打印: printable/.test(mergedDialog), '不再有行级「可打印」闸门')
+  assert.ok(!/noPrintDocNames/.test(mergedDialog), '不再有 0 额度警告条')
+  assert.match(mergedDialog, /打印数量不设上限/, '提示打印不设额度')
   // 「可以双击行添加备注，不要引用行备注」。
   assert.match(mergedDialog, /@row-dblclick="onRowDblclick"/, '双击行打开备注')
   assert.match(mergedDialog, /ElMessageBox\.prompt/, '备注用输入弹窗')
   assert.match(mergedDialog, /备注: r\['备注'\] \|\| ''/, '提交本次备注')
   assert.match(mergedDialog, /remarkByKey/, '纸面按行键用本次备注(不引用订单行备注)')
+})
+
+test('采购订单打印不设额度上限(单张/合单,有金额/无金额;2026-12-07 用户口径)', () => {
+  assert.ok(!singlePrint.includes(':max="capOf(row)"'), '单张弹窗不再按剩余可打封顶')
+  assert.ok(!singlePrint.includes('本次打印数量超出可打印上限'), '单张弹窗不再拦超额')
+  assert.match(singlePrint, /按订单数量填充/, '填充按钮改为按订单数量')
+  assert.match(singlePrint, /打印数量不设上限/, '弹窗提示不设上限')
+  assert.ok(!puPrint.includes('超出剩余可打'), '后端 printInternal 不再校验剩余可打')
+  assert.ok(!mergedDialog.includes('可打印: printable'), '合单弹窗不再按额度禁用行')
+  assert.match(mergedDialog, /打印数量不设上限/, '合单弹窗提示不设上限')
 })
 
 test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {

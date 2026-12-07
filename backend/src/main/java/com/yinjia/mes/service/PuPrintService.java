@@ -247,13 +247,6 @@ public class PuPrintService {
         // 只并入数量合计;单张验收两条路(单张/合单)在出纸前都由服务端按行落快照。
         double giftTotal = 0d;
         boolean hasAmt = false;
-        // 超送比例(每次打印取一次;与材料码/生单同一系统参数 receive_over_ratio)
-        double overRatio = batchService.overRatio();
-        // 每行剩余可打(与弹窗同源):订单数量×(1+超送比例)−已送+已退回−已打印
-        Map<Integer, Map<String, Object>> quotaById = new HashMap<>();
-        for (Map<String, Object> q : quotaRows(no, fmt)) {
-            quotaById.put((int) num(q.get("采购订单行id")), q);
-        }
         for (Map<String, Object> r : rows) {
             int lineId = (int) num(r.get("采购订单行id"));
             double qty = num(r.get("打印数量"));
@@ -268,20 +261,9 @@ public class PuPrintService {
             if (!(qty > 0)) {
                 throw new IllegalArgumentException("第 " + str(line.get("行号")) + " 行的本次打印数量必须大于 0(不打印的行请取消勾选)");
             }
+            // 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
+            // 打印数量不再按「剩余可打」封顶(仍必须 > 0);已送/已打印/剩余可打仅作弹窗参考列。
             double orderQty = num(line.get("数量"));
-            // 剩余可打(2026-11-09,与材料码同口径):超送量按单位精度向下取整,减去已送/已退回/已打印。
-            // 服务端强制,前端弹窗给的 max 只是即时体验(供应商面板同一口径)。
-            Map<String, Object> q = quotaById.get(lineId);
-            if (q != null) {
-                double cap = num(q.get("剩余可打"));
-                if (qty > cap + 1e-6) {
-                    throw new IllegalArgumentException("第 " + str(line.get("行号")) + " 行:本次打印 " + fmtNum(qty)
-                            + " 超出剩余可打 " + fmtNum(cap) + "(订单数量 " + fmtNum(num(q.get("订单数量")))
-                            + " ×(1+超送比例 " + Math.round(overRatio * 100) + "%)− 已送 " + fmtNum(num(q.get("已送数量")))
-                            + " + 已退回 " + fmtNum(num(q.get("已退回数量"))) + " − 已打印 " + fmtNum(num(q.get("已打印数量")))
-                            + ",超送量按计量单位取整)");
-                }
-            }
             boolean changed = Math.abs(qty - orderQty) > 1e-9;
             Double subtotal = null;
             if (changed) {
