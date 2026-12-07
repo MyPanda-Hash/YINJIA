@@ -6543,6 +6543,9 @@ public class ButtonService {
             String no = requireNo(formData);
             Map<String, Object> st = docStatusOf(def.code(), no);
             if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
+            // 来料流程守卫(2026-12-07 用户追问「删除这个来料数据记录会导致当前的来料流程错误吧」):
+            // 报告删了、检验单还在 ⇒ 流程永远停在「检验」,且报告没有重新生成入口。要重做只能连检验单一起删。
+            if (QcCatalogService.REC_PANEL.equals(def.code())) ensureInspRecParentDeletable(no);
             return voidDoc(def, no, user);
         }
         Object no = formData.get("编号");
@@ -6552,6 +6555,43 @@ public class ButtonService {
         }
         return result(String.valueOf(no), "已作废");
     }
+
+    /**
+     * 删「检验数据记录」前的流程守卫(2026-12-07 用户追问)。
+     *
+     * <p>来料流程的「检验」环节要求**检验单 + 检验数据记录都审批完**(见
+     * {@code QcFlowService} 的 stage 条件);待检验目录「完成检验」也要求报告已归档/已审核
+     * ({@link QcCatalogService#completeRow})。而报告没有「重新生成」入口 —— 只在
+     * 检验单生单时由 {@code QcCatalogService.syncFromInspection} 建一张。
+     * ⇒ 单独删报告 = 流程永久卡在「检验」+ 目录永远完不成 + 报告再也回不来;
+     * 正确路径是连检验单一起删、从暂收单重新生单。</p>
+     *
+     * <p>挂靠检验单已作废时放行(这时删报告只是收拾残局,不会再把流程弄坏);
+     * 找不到来源单号(老/手工记录)也放行,不凭空拦截。</p>
+     */
+    private void ensureInspRecParentDeletable(String recNo) {
+        String inspNo = "";
+        List<String> parents = jdbc.queryForList(
+                "SELECT TOP 1 来料检验单号 FROM qc_insp_rec WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'",
+                String.class, recNo);
+        if (!parents.isEmpty() && parents.get(0) != null) inspNo = parents.get(0).trim();
+        if (inspNo.isEmpty()) {
+            // 老数据/手工记录没回填来源单号:从待检验目录的挂靠关系兜底取
+            List<String> fromCatalog = jdbc.queryForList(
+                    "SELECT TOP 1 检验单号 FROM qc_catalog_detail WHERE 检验数据记录单号=?"
+                            + " AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id DESC",
+                    String.class, recNo);
+            if (!fromCatalog.isEmpty() && fromCatalog.get(0) != null) inspNo = fromCatalog.get(0).trim();
+        }
+        if (inspNo.isEmpty()) return;
+        String status = String.valueOf(docStatusOf(QcCatalogService.INSP_PANEL, inspNo).get("status"));
+        if ("已作废".equals(status)) return;
+        throw new IllegalStateException("检验数据记录 " + recNo + " 挂靠的来料检验单 " + inspNo
+                + " 仍在使用(当前:" + status + "),不能单独删除报告:来料流程会停在「检验」,"
+                + "目录也无法完成检验,而且报告没有重新生成入口。"
+                + "要重做请先删除/作废检验单、再从暂收单重新生单;只是报告填错请弃审后修改。");
+    }
+
 
     /** 单据作废(软删):yj_doc_status.canceled='Y' + 选单占用释放(文件类面板无流转,语义一致) */
     private Map<String, Object> voidDoc(PanelRegistry.PanelDef def, String no, String user) {
@@ -6577,11 +6617,12 @@ public class ButtonService {
                 + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, canceled, cancel_by, cancel_at, update_at) "
                 + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), GETDATE());",
                 def.code(), no, user, user);
-        // 待检验目录:挂靠的检验单 / 检验数据记录作废后,目录行一并软删(2026-12-07 用户报障)。
-        // 原实现只写单据状态 ⇒ 目录里一直挂着「正在检验中 + 两张已作废单」;点「删除记录」时旧守卫
+        // 待检验目录:检验单作废后,目录行一并软删(2026-12-07 用户报障)。
+        // 原实现只写单据状态 ⇒ 目录里一直挂着「正在检验中 + 已作废单」;点「删除记录」时旧守卫
         // 又按业务行判活,把作废单当成"仍挂靠"拒绝 ⇒ 目录行删不掉、单据又点不进去(作废单不进列表)。
-        // 作废是终态,目录行已无待检业务;只清未完成的行 —— 已完成的行弃审前必须先在明细表「取消完成」。
-        if (QcCatalogService.INSP_PANEL.equals(def.code()) || QcCatalogService.REC_PANEL.equals(def.code())) {
+        // ⚠ 只在**检验单**作废时清:检验单是目录行的来源。若只删了「检验数据记录」,检验仍在进行,
+        //   目录行必须留着让人看见(否则会把"流程卡在检验"掩盖掉);删报告的后果由 delete() 的守卫拦。
+        if (QcCatalogService.INSP_PANEL.equals(def.code())) {
             qcCatalog.detachVoidedDoc(def.code(), no, user);
         }
         jdbc.update("UPDATE form_flow_link SET link_status='RELEASED', release_time=SYSDATETIME()"

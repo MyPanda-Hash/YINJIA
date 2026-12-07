@@ -38,6 +38,30 @@ VALUES ('JYML-2026-10-0001', '测试类别', '测试物料B', 'TEST-CATDEL-02', 
        'TEST-IJ-CATDEL-02', 'test', GETDATE());
 GO
 
-SELECT id, 物料编码, 检验状态, ISNULL(asp_cancel,'N') AS cancel
+-- C) 检验单/报告都活着:删报告应被拦,删检验单后报告才可删
+INSERT INTO qc_insp (单据编号, 单据日期, 单据状态, asp_user1, asp_time1)
+VALUES ('TEST-IJ-CATDEL-03', '2026-12-07', '草稿', 'test', GETDATE());
+INSERT INTO qc_insp_rec (单据编号, 单据日期, 物料名称, 物料编码, 来料检验单号, asp_user1, asp_time1)
+VALUES ('TEST-JYSJ-CATDEL-03', '2026-12-07', '测试物料C', 'TEST-CATDEL-03', 'TEST-IJ-CATDEL-03', 'test', GETDATE());
+INSERT INTO qc_catalog_detail (单据编号, 检测物料类别, 物料名称, 物料编码, 批次号, 数量, 检验状态,
+       检验单号, 检验数据记录单号, 计量单位, asp_user1, asp_time1)
+VALUES ('JYML-2026-10-0001', '测试类别', '测试物料C', 'TEST-CATDEL-03', 'BATCH-03', '300', '正在检验中',
+       'TEST-IJ-CATDEL-03', 'TEST-JYSJ-CATDEL-03', 'kg', 'test', GETDATE());
+GO
+
+-- D) 报告已作废、检验单还活着:目录行应保留且删不掉(验证不掩盖流程卡死)
+INSERT INTO qc_insp (单据编号, 单据日期, 单据状态, asp_user1, asp_time1)
+VALUES ('TEST-IJ-CATDEL-04', '2026-12-07', '草稿', 'test', GETDATE());
+INSERT INTO qc_insp_rec (单据编号, 单据日期, 物料名称, 物料编码, 来料检验单号, asp_user1, asp_time1)
+VALUES ('TEST-JYSJ-CATDEL-04', '2026-12-07', '测试物料D', 'TEST-CATDEL-04', 'TEST-IJ-CATDEL-04', 'test', GETDATE());
+INSERT INTO yj_doc_status (panel_code, doc_no, canceled, cancel_by, cancel_at, saved, update_at)
+VALUES ('QC_INSP_REC', 'TEST-JYSJ-CATDEL-04', 'Y', 'test', GETDATE(), 'Y', GETDATE());
+INSERT INTO qc_catalog_detail (单据编号, 检测物料类别, 物料名称, 物料编码, 批次号, 数量, 检验状态,
+       检验单号, 检验数据记录单号, 计量单位, asp_user1, asp_time1)
+VALUES ('JYML-2026-10-0001', '测试类别', '测试物料D', 'TEST-CATDEL-04', 'BATCH-04', '400', '正在检验中',
+       'TEST-IJ-CATDEL-04', 'TEST-JYSJ-CATDEL-04', 'kg', 'test', GETDATE());
+GO
+
+SELECT id, 物料编码, 检验状态, ISNULL(asp_cancel,'N') AS cancel, 检验单号, 检验数据记录单号
   FROM qc_catalog_detail WHERE 物料编码 LIKE 'TEST-CATDEL-%' ORDER BY id;
 GO

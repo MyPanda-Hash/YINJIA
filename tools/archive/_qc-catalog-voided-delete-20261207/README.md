@@ -24,10 +24,13 @@
 
 ## 修复（代码 + 数据）
 
-- `QcCatalogService.detachVoidedDoc()`：`voidDoc` 作废 `QC_INSP` / `QC_INSP_REC` 后，
-  同事务软删对应目录行（只清未完成检验的行）。
+- `QcCatalogService.detachVoidedDoc()`：`voidDoc` 作废 **`QC_INSP`** 后，同事务软删对应目录行
+  （只清未完成检验的行）。**故意不在 `QC_INSP_REC` 作废时清**：只删报告、检验单还活着时，
+  检验仍在进行；这时清目录行会把“流程卡在检验”掩盖掉。
 - `QcCatalogService.docAlive()`：判活 = 业务行在 **且** `yj_doc_status` 未作废；
   `assertNoLinkedDocs` 与 `recExists` 都改用它。
+- `ButtonService.delete()`：删 `QC_INSP_REC` 前先查挂靠检验单，还活着就 409 拒绝
+  （报告没有重新生成入口，单独删会让来料流程永久停在「检验」）。
 - `tools/migrate-qc-catalog-clean-voided-20261207.sql`：清理积压的
   「挂靠检验单已作废 + 待检验」目录行（两账套已执行）。
 
@@ -60,11 +63,27 @@ powershell -ExecutionPolicy Bypass -File `
 ```
 
 3. 作废联动：调 `QC_INSP` 的「删除」按钮（`buttonName=删除`，`formData.编号=TEST-IJ-CATDEL-02`），
-   然后跑 `verify.sql`：两条目录行都应为 `asp_cancel='Y'`。
-4. 清理：跑 `cleanup.sql`，四个残留计数应全为 0。
+   然后跑 `verify.sql`：B 行应为 `asp_cancel='Y'`。
 
-本次实测结果：删除记录返回 `删除行数=1`；删除检验单后目录行自动 `asp_cancel='Y'`
-（`asp_user2=admin`）；清理脚本两账套 `[OK]`，自检残留 0；测试数据已全部删除。
+4. 删报告守卫：
+
+```powershell
+# C) 报告 03 的检验单还活着 → 应 409(不能单独删报告),目录行 77 保持 N
+# D) 目录行 78 的检验单还活着(报告已作废)→ 点删除记录应 409
+# 然后删检验单 03/04 → 两行自动 asp_cancel='Y';此时再删报告 03 → 成功
+```
+
+5. 清理：跑 `cleanup.sql`，四个残留计数应全为 0。
+
+本次实测结果：
+
+| 场景 | 结果 |
+|---|---|
+| A 两张单都作废,点「删除记录」 | `删除行数=1`，目录行 `asp_cancel='Y'` |
+| B 删检验单 | 目录行自动 `asp_cancel='Y'`（`asp_user2=admin`） |
+| C 检验单活着时删报告 | **409**「不能单独删除报告…」；删检验单后目录行自动清理，报告才可删 |
+| D 报告已作废、检验单活着 | 目录行保持，点删除记录 **409**（不掩盖流程卡住） |
+| 清理脚本 | 两账套 `[OK]`，自检残留 0；测试数据已全部删除 |
 
 ## 备注
 
@@ -72,3 +91,6 @@ powershell -ExecutionPolicy Bypass -File `
   不是本次缺陷；本次不改变它。
 - 生产现场积压的那一行由迁移脚本软删（`asp_user2='migration'`），部署跑迁移后即从目录消失；
   若暂不跑迁移，代码修复后手动点红叉也能删掉。
+- **删目录行 ≠ 修流程**：现场那两张单都已作废，这批的来料流程本来就停在「检验」；
+  删目录行只是清掉待检验清单上的死行。要让这批重新检验，只能在暂收单上重新生单
+  （检验单 + 报告会一起重建）。只删报告、不删检验单的做法已被新守卫 409 拦下。

@@ -355,27 +355,29 @@ public class QcCatalogService {
     }
 
     /**
-     * 挂靠单据作废(删除)后清理目录行(2026-12-07 用户报障)。
+     * 检验单作废(删除)后清理目录行(2026-12-07 用户报障)。
      *
-     * <p>背景:检验单 / 检验数据记录删掉后,{@code qc_catalog_detail} 那一行仍留着「正在检验中」并指向
-     * 两张已作废的单据;用户点「删除记录」时旧守卫又按业务行判活拒绝 ⇒ 目录行删不掉、单据也点不进去
-     * (作废单不进列表),形成死锁。作废是终态、目录行已没有对应的待检业务 ⇒ 这里一并软删。</p>
+     * <p>背景:检验单删掉后,{@code qc_catalog_detail} 那一行仍留着「正在检验中」并指向已作废的单据;
+     * 用户点「删除记录」时旧守卫又按业务行判活拒绝 ⇒ 目录行删不掉、单据也点不进去
+     * (作废单不进列表),形成死锁。检验单是目录行的**来源**,它作废后目录行已没有待检业务 ⇒ 一并软删。</p>
      *
-     * <p>只清理**未完成检验**的行:已完成检验的行在挂靠单据弃审时已被
+     * <p><b>只认检验单,不认检验数据记录</b>:如果只删了报告、检验单还活着,检验其实仍在进行 ——
+     * 这时把目录行清掉会把「流程卡在检验」掩盖掉。那种情况由 {@code ButtonService.delete} 的
+     * 流程守卫直接拒绝删除报告(报告没有重新生成入口),目录行保持可见。</p>
+     *
+     * <p>只清理**未完成检验**的行:已完成检验的行在检验单弃审时已被
      * {@link #assertLinkedRowNotCompleted} 拦下(须先「取消完成」),不应在这里被清掉历史。</p>
      *
      * @return 本次清理的目录行数
      */
     @Transactional
     public int detachVoidedDoc(String panelCode, String docNo, String user) {
-        String col = INSP_PANEL.equals(panelCode) ? "检验单号"
-                : (REC_PANEL.equals(panelCode) ? "检验数据记录单号" : null);
-        if (col == null || docNo == null || docNo.isBlank()) return 0;
+        if (!INSP_PANEL.equals(panelCode) || docNo == null || docNo.isBlank()) return 0;
         int n = jdbc.update("UPDATE qc_catalog_detail SET asp_cancel='Y', asp_user2=?, asp_time2=GETDATE()"
-                        + " WHERE " + col + "=? AND ISNULL(asp_cancel,'N')<>'Y'"
+                        + " WHERE 检验单号=? AND ISNULL(asp_cancel,'N')<>'Y'"
                         + " AND ISNULL(检验状态,N'')<>?",
                 user, docNo, ST_DONE);
-        if (n > 0) log.info("[QC目录] 挂靠单据 {} {} 已作废 → 清理待检验目录行 {} 行", panelCode, docNo, n);
+        if (n > 0) log.info("[QC目录] 检验单 {} 已作废 → 清理待检验目录行 {} 行", docNo, n);
         return n;
     }
 
