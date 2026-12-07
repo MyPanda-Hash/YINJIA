@@ -6023,6 +6023,11 @@ export default {
     '金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余': 'Kingdee unreceived = what the Kingdee purchase-order line still owes; lines without a Kingdee value fall back to this system\'s remaining quantity',
     '该行没有金蝶未入库量，显示的是本系统剩余': 'No Kingdee unreceived quantity for this line; showing this system\'s remaining instead',
     '本系统剩余': 'Remaining in MES',
+    // 生单·在途占用(2026-12-12:金蝶未入库只扣"已建进金蝶"的单,不扣 MES 已生单未转ERP 的量)
+    '已被生单占用': 'Taken by pending docs',
+    '已生单未转ERP': 'Generated but not pushed to Kingdee',
+    '占用单据': 'Occupying docs',
+    '余量已被未转ERP的采购入库单占满，不能再收；先把这些单转ERP或作废': 'The remaining quantity is fully consumed by purchase receipts that have not been pushed to Kingdee; push or void them first',
     // 合单生单·已退回列(2026-12-08 客户口径「生单界面有退回数量但合单生单界面没有，需要补充完整」)
     '已退回 = 这张订单行已退回的数量（MES 暂收退回单 + 金蝶采购退货单）；退货会把额度还给订单，因此已计入剩余与可送上限': 'Returned = quantity already returned on this order line (MES temporary-receipt returns + Kingdee purchase returns). A return gives the allowance back to the order, so it is already included in Remaining and Max deliverable',
     '退货已把额度还给本行': 'the return gave the allowance back to this line',

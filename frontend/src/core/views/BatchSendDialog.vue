@@ -144,7 +144,9 @@
              「状态是不是在错位置了」—— 它不该夹在赠品数量与计量单位之间) -->
         <el-table-column :label="tt('状态')" width="96" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                    :title="occupiedTip(row, tt)">{{ tt('已被生单占用') }}</el-tag>
+            <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <span v-else>{{ tt('可加入') }}</span>
           </template>
         </el-table-column>
@@ -230,7 +232,9 @@
                状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作为标识挂在前面,不占状态位。 -->
           <el-table-column :label="tt('状态')" width="120" align="center">
             <template #default="{ row }">
-              <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+              <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                      :title="occupiedTip(row, tt)">{{ tt('已被生单占用') }}</el-tag>
+              <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
               <template v-else>
                 <el-tag size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
                 <span>{{ tt('可加入') }}</span>
@@ -263,6 +267,7 @@ import { buildBatchSendLines, defaultPickKeys, sumPickedQty, overAllowance } fro
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
+import { pendingOf, occupiedTip } from '@core/selection/orderPending'
 import { hasKingdeeQty, kingdeeShort } from '@core/selection/pushGenerateLines'
 
 const engine = usePanelRuntime()
@@ -388,9 +393,17 @@ function capOf(row) {
   // 注:不再按「行关闭状态」拦 —— 该字段与"是否收满"100% 共线,分不出"关闭/没到货",见
   // docs/development/生单带入金蝶行关闭状态-20261205.md §七(撤回说明)。
   if (row?.已完成) return 0
-  if (row?.rowKind === 'printed') return Math.max(0, Number(row.可送上限 || 0))
-  // 2026-11-09:超送量按该行单位精度取整(计件单位整数、kg/米 3 位);精度由服务端逐行下发
-  return overAllowance(row.数量, row.已送数量, row.已退回数量, overRatioPct.value, row?.小数位数 ?? 2)
+  const raw = row?.rowKind === 'printed'
+    ? Math.max(0, Number(row.可送上限 || 0))
+    // 2026-11-09:超送量按该行单位精度取整(计件单位整数、kg/米 3 位);精度由服务端逐行下发
+    : overAllowance(row.数量, row.已送数量, row.已退回数量, overRatioPct.value, row?.小数位数 ?? 2)
+  // 2026-12-12:再封顶到「金蝶未入库 − 在途占用」(后端算好的 可用数量)
+  const avail = row?.可用数量
+  if (avail !== null && avail !== undefined && avail !== ''
+      && Number.isFinite(Number(avail))) {
+    return Math.max(0, Math.min(raw, Number(avail)))
+  }
+  return raw
 }
 /** 该行输入框精度 = 单位小数位数(计件 0 位:不让填 0.5 个;kg/米 3 位) */
 function precisionOf(row) {

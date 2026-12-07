@@ -120,6 +120,8 @@ public class VoucherFlowService {
             Map<Integer, Double> printedByLine = deliveryPicker
                     ? puPrint.printedByLine(no, "无金额") : Map.of();
             List<Map<String, Object>> items = detailItems(doc);
+            // 2026-12-12:这一单的行还欠多少,要扣掉 MES 已生单未转ERP 的在途量(见 OrderLinePending)
+            Map<String, OrderLinePending.Occ> pendingByLine = OrderLinePending.load(jdbc, List.of(no));
             List<Map<String, Object>> remain = new ArrayList<>();
             // 本单里有没有**还能加**的行(2026-12-04):有 ⇒ 这张单值得留在选单里;
             // 一行都没有 ⇒ 整张单都"全部完成"(见方法注释 includeDone),默认不给选。
@@ -127,6 +129,7 @@ public class VoucherFlowService {
             for (Map<String, Object> item : items) {
                 String lineKey = lineKey(no, item);
                 item.put("_lineKey", lineKey);
+                OrderLinePending.apply(item, pendingByLine, no);
                 double qty = qtyOf(item);
                 double used = sent.getOrDefault(lineKey, 0.0);
                 // 2026-12-08:退货回冲夹在「本系统已生单量」以内(剩余 ≤ 订单数量,见 BatchService.effectiveReturned)
@@ -153,9 +156,28 @@ public class VoucherFlowService {
                 // 与 PushGenerateHandler.markKdDone / KingdeePushService.warnPoLineQuota 同源)。
                 // 已完成的行进"可送量 0",但**保留在列表里**并打标 —— 现场要看得见"这行为什么不能加了"。
                 Double kdLeft = kdUnInbound(item);
-                boolean done = kdLeft != null && kdLeft <= 0.000001;
+                // 2026-12-12:金蝶还欠多少 **减去** 已生单未转ERP 的在途量 —— 减到 ≤0 就一样不能再生单
+                // (否则造出来的单推到金蝶必被拒,实例 PI-2026-12-0082)。
+                Object availObj = item.get("可用数量");
+                double effective = availObj instanceof Number nAvail ? nAvail.doubleValue()
+                        : (kdLeft == null ? 0d : kdLeft);
+                // 可送量封顶到可用量:选单弹窗里也别让人按「剩余」把超额的量加进来
+                if (availObj instanceof Number nAvail2) {
+                    double avail = Math.max(0d, nAvail2.doubleValue());
+                    if (avail < cap) {
+                        cap = avail;
+                        item.put("可送上限", round(cap));
+                    }
+                    if (avail < left) {
+                        left = avail;
+                        item.put("剩余数量", round(left));
+                    }
+                }
+                boolean done = kdLeft != null && effective <= 0.000001;
+                boolean occupied = done && Boolean.TRUE.equals(item.get("占用满"));
                 if (kdLeft != null) {
                     item.put("已完成", done);
+                    item.put("占用满", occupied);
                     item.put("行状态", done ? "已完成" : "可加入");
                 }
                 if (done) {

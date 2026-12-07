@@ -185,7 +185,11 @@
                状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作标识挂在前面,不占状态位 -->
           <el-table-column :label="tt('状态')" width="120" align="center">
             <template #default="{ row }">
-              <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+              <!-- 2026-12-12:先判「已被在途单占满」(金蝶还欠,但余量被未转ERP的单吃光),
+                   再判「已完成」(金蝶收满)—— 两者都不可再生单,但含义不同,不能混着写 -->
+              <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                      :title="occupiedTip(row, tt)">{{ tt('已被生单占用') }}</el-tag>
+              <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
               <template v-else>
                 <el-tag v-if="isPrintedRow(row)" size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
                 <span>{{ tt('可加入') }}</span>
@@ -237,6 +241,7 @@ import {
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
+import { pendingOf, occupiedTip } from '@core/selection/orderPending'
 // 合单的「选单」弹窗(2026-11-24 用户口径:合单生单不再靠左栏勾选,改成金蝶式选单窗口)
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
 

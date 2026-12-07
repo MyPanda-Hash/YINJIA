@@ -259,8 +259,12 @@ test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口
   //   (收满 ⇒ 0、未收满 ⇒ 1,480+ 行无一例外),分不出「关闭」和「没收到货」;
   //   拿它拦 = 只要没收到货就不许生单,会把正常待收货的订单行全干掉(现场「所有单都可补 0」)。
   //   ⇒ 判定回到唯一有据可依的口径:**金蝶未入库 ≤ 0 ⇒ 已完成**。
-  assert.match(voucherFlow, /boolean done = kdLeft != null && kdLeft <= 0\.000001/,
-    '服务端只按「金蝶未入库 ≤ 0」判已完成')
+  // 2026-12-12 再补一半:金蝶还没收满、但余量已被「已生单未转ERP」的在途单吃光,同样不能再生单
+  //   (否则造出来的单推到金蝶必被拒,实例 PI-2026-12-0082);占用由 OrderLinePending 现算、不落表。
+  assert.match(voucherFlow, /boolean done = kdLeft != null && effective <= 0\.000001/,
+    '服务端按「金蝶未入库 − 在途占用 ≤ 0」判已完成')
+  assert.match(voucherFlow, /OrderLinePending\.load\(jdbc/,
+    '在途占用按 OrderLinePending 现算(作废/转ERP 后自动释放)')
   assert.match(voucherFlow, /item\.put\("已完成", done\)/, '服务端仍把结论落在「已完成」上(前端各窗统一认它)')
   assert.ok(!/金蝶已关闭/.test(voucherFlow), '「金蝶已关闭」判据必须已从服务端撤掉')
 })

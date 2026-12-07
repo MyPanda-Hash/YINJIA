@@ -220,7 +220,9 @@
              整列隐藏 —— 单行已完成既不显示、也不参与过滤;是否还能打印由合单弹窗的「剩余可打」判断。 -->
         <el-table-column v-if="!isDelivery" :label="tt('状态')" width="86" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                    :title="occupiedTip(row, tt)">{{ tt('已被生单占用') }}</el-tag>
+            <el-tag v-else-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <el-tag v-else-if="isLineAdded(row)" size="small" type="success">{{ tt('已添加') }}</el-tag>
             <el-tag v-else size="small">{{ tt('可加入') }}</el-tag>
           </template>
@@ -269,6 +271,7 @@ import { usePanelRuntime } from '@core/panel-runtime'
 // 金蝶行级执行量的取数与判定**不在这里重写**:生单/分批两个对话框已有一套带单测的纯函数
 // (2026-11-27 客户口径那批),选单窗直接复用,免得三处各算一遍迟早漂。
 import { kingdeeShort, kingdeeUnrecvOf } from '@core/selection/pushGenerateLines'
+import { pendingOf, occupiedTip } from '@core/selection/orderPending'
 
 const engine = usePanelRuntime()
 
