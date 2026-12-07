@@ -44,7 +44,8 @@ test('① 可编辑态:检验项目用多行域(autosize + qr-cell-wrap),不再�
   const cell = itemCellTemplate()
   assert.match(cell, /v-if="editable"/)
   assert.match(cell, /type="textarea"/, '检验项目必须是 textarea —— 单行 input 装不下长项目名')
-  assert.match(cell, /:autosize="\{ minRows: 1, maxRows: 12 \}"/, '按内容自动增高(空行保持 1 行高)')
+  // 2026-12-07 长文本上限:检验项目 12 → 20 行(见 docs/development/检验报告检测结果换行-出货检验长文本-20261207.md §2)
+  assert.match(cell, /:autosize="\{ minRows: 1, maxRows: 20 \}"/, '按内容自动增高(空行保持 1 行高,上限 20 行)')
   assert.match(cell, /class="qr-cell-input qr-cell-wrap qr-item-input"/, '要带 qr-cell-wrap 才会换行')
   // 旧实现(单行 input + 右侧 size="small" 无 type) 不许回来
   assert.doesNotMatch(cell, /<el-input\s+v-if="editable"\s+:model-value="g\.name"\s+size="small"/,
