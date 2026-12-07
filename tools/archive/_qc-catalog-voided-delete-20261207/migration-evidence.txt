@@ -1,0 +1,14 @@
+migrate-qc-catalog-clean-voided-20261207.sql — local evidence (2026-12-07)
+
+===== HSDZ_MES =====
+[connected] Microsoft SQL Server 15.00.4480 as yinjia
+== migration-evidence.sql ==
+  | HSDZ_MES | migrate-qc-catalog-clean-voided-20261207.sql | 73a1f724b0eb256e82a194642d37fb81abcce0ebaa24c00a2ef8de86b3c89ad2 | 2026-12-07 09:41:17.0332260 | 
+  | HSDZ_MES | 0 | 
+[OK] migration-evidence.sql (3 batches)
+===== HSDZ_MES_TEST =====
+[connected] Microsoft SQL Server 15.00.4480 as yinjia
+== migration-evidence.sql ==
+  | HSDZ_MES_TEST | migrate-qc-catalog-clean-voided-20261207.sql | 73a1f724b0eb256e82a194642d37fb81abcce0ebaa24c00a2ef8de86b3c89ad2 | 2026-12-07 09:40:57.7304862 | 
+  | HSDZ_MES_TEST | 0 | 
+[OK] migration-evidence.sql (3 batches)

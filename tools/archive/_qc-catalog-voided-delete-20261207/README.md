@@ -33,6 +33,7 @@
   最后一张也删掉时目录行自动清理（先删哪张都行）。
 - `tools/migrate-qc-catalog-clean-voided-20261207.sql`：清理积压的
   「两张挂靠单据都已作废 + 待检验」目录行（本地两账套已执行，脚本打印 `DB_NAME()`）。
+  两库 `yj_schema_log` 哈希与残留数取证：`migration-evidence.txt`。
 
 详见 `docs/development/待检验目录-作废单据行删不掉-20261207.md`。
 
