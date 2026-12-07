@@ -103,15 +103,10 @@ function toneOfState(state) {
   return 'need'
 }
 function badgeText(b) {
-  // 环宽只有 60/72px,全称放不下 ⇒ 徽标用短名 + 状态短写(待检/待审);
-  // 完整类型名与单号在悬停 title 里(badgeTip),明细在行内提示条里。
-  return `${tt(b['短名'])} ${tt(stateShort(b['状态']))}`
-}
-/** 状态短写(只影响徽标 11px 那一格;行内提示条仍用全称) */
-function stateShort(state) {
-  if (state === '待检验') return '待检'
-  if (state === '待审核') return '待审'
-  return state || '需检'
+  // 环宽只有 60/72px:徽标只印**类型短名**(首件 / 功能 / 表观),状态交给底色 + 悬停 title。
+  // 2026-12-07 第二版(用户反馈「太丑」):上一版把状态也塞进徽标(首件 待检)横向放不下、
+  // 竖排两行又压高行高 ⇒ 只留短名,两枚并排。
+  return tt(b['短名'])
 }
 function badgeTip(b) {
   const no = b['单号'] ? ` ${b['单号']}` : ''
@@ -373,9 +368,10 @@ const insTitle = computed(() => (insTip.value ? `${insTip.value}\n${tt('点击�
    两枚短名徽标("首件 · 待检验"/"功能 · 待检验")会超宽 ⇒ 允许换行但不撑破单元格。 */
 .wpr-ins-row {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  gap: 3px;
   max-width: 100%;
 }
 .wpr-ins {

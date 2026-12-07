@@ -157,31 +157,33 @@
             <div v-if="row['订单号']" class="wpb-meta-line wpb-ellipsis" :title="orderText(row)">
               {{ tt('订单号') }}: {{ orderText(row) }}
             </div>
-            <!-- 品质提示(2026-11-08 第4轮):走到应检工序时提示品质去检验;当前工序就在待检清单里时加底色更醒目
-                 2026-11-13(契约 §4):提示条本身可点 → 打开第一条待检验/待审核且有单据的工序的检验单;
-                 整行点击行为不变,所以这里必须 stop(否则会连带跳生产工单)
-                 2026-12-07(用户口径「提示能不能更加明细,并把这个首件检验和出货检验(功能)分开处理」):
-                   不再是「待品质检验: 成型」一句话,而是**每张没审完的检验单一行**
-                   (成型 · 首件检验 SJ-…（草稿） / 成型 · 出货检验（功能）ZC-…（草稿）),点哪行开哪张。 -->
-            <div v-if="pendingLines(row).length" class="wpb-qc-hint is-clickable"
-                 :class="{ hot: pendingHot(row) }" role="button" tabindex="0"
-                 :title="hintTitle(row)"
-                 @click.stop="onQcHintClick(row)"
-                 @keydown.enter.stop.prevent="onQcHintClick(row)"
-                 @keydown.space.stop.prevent="onQcHintClick(row)">
-              <div class="wpb-qc-hint-hd">{{ tt('待品质检验') }}</div>
-              <div v-for="(ln, i) in pendingLines(row)" :key="i" class="wpb-qc-hint-line"
+            <!-- 品质提示(2026-11-08 第4轮):走到应检工序时提示品质去检验
+                 2026-11-13(契约 §4):提示本身可点 → 打开待检检验单;整行点击不变,故必须 stop
+                 2026-12-07(用户口径「更加明细,首件检验和出货检验(功能)分开」→ 又反馈「太丑」):
+                   界面只留**一枚计数标签**(待品质检验 2),明细收进悬停浮层:
+                   浮层里每张没审完的检验单一行(成型 · 首件检验 SJ-…（待检验）),点哪行开哪张;
+                   标签本身点一下 = 打开第一张(与改造前一致,不多一步)。 -->
+            <el-popover v-if="pendingLines(row).length" placement="bottom-start" :width="330"
+                        trigger="hover" popper-class="wpb-qc-pop" :show-arrow="true">
+              <template #reference>
+                <span class="wpb-qc-hint is-clickable" :class="{ hot: pendingHot(row) }"
+                      role="button" tabindex="0" :title="hintTitle(row)"
+                      @click.stop="onQcHintClick(row)"
+                      @keydown.enter.stop.prevent="onQcHintClick(row)"
+                      @keydown.space.stop.prevent="onQcHintClick(row)">
+                  {{ tt('待品质检验') }} {{ pendingLines(row).length }}
+                </span>
+              </template>
+              <div class="wpb-qc-pop-hd">{{ tt('待品质检验') }}</div>
+              <div v-for="(ln, i) in pendingLines(row)" :key="i" class="wpb-qc-pop-line"
                    :title="`${lineText(ln)} · ${tt('点击查看检验单')}`"
                    @click.stop="openInspLine(ln)">
-                <span class="wpb-qc-hint-op">{{ tt(ln.工序) }}</span>
-                <template v-if="ln.类型名">
-                  <span class="wpb-qc-hint-sep">·</span>
-                  <span class="wpb-qc-hint-type">{{ tt(ln.类型名) }}</span>
-                </template>
-                <span v-if="ln.单号" class="wpb-qc-hint-no">{{ ln.单号 }}</span>
-                <span class="wpb-qc-hint-st">（{{ tt(ln.状态) }}）</span>
+                <span class="wpb-qc-pop-op">{{ tt(ln.工序) }}</span>
+                <span v-if="ln.类型名" class="wpb-qc-pop-type">{{ tt(ln.类型名) }}</span>
+                <span v-if="ln.单号" class="wpb-qc-pop-no">{{ ln.单号 }}</span>
+                <span class="wpb-qc-pop-st">{{ tt(ln.状态) }}</span>
               </div>
-            </div>
+            </el-popover>
           </div>
           <!-- ② 客户:名称 + 客户代码 -->
           <div class="wpb-cell">
@@ -1159,47 +1161,75 @@ onBeforeUnmount(() => {
   background: #fdf6ec;
   color: #e6a23c;
 }
-/* 品质提示:逐单明细(2026-12-07)——
-   头一行「待品质检验」,下面每张没审完的检验单一行:成型 · 首件检验 SJ-…（草稿）。
-   工单列只有 220px,长单号必须允许换行(原来 nowrap 会把整行截成省略号,反而看不清是哪张单)。 */
+/* 品质提示(2026-12-07 第二版):界面只留一枚**计数标签**(与 未完工/检验中 同规格),
+   明细全部收进悬停浮层 —— 不再在工单列里堆多行橙字(会撑高行、把「待检验）」断行)。 */
 .wpb-qc-hint {
+  display: inline-block;
   margin-top: 4px;
-  overflow: hidden;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #fdf6ec;
   color: #e6a23c;
   font-size: 11px;
-  line-height: 16px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+/* 2026-11-13(契约 §4):提示可点 → 打开检验单;cursor + 轻量 hover,不加底色块/动画 */
+.wpb-qc-hint.is-clickable {
+  cursor: pointer;
+}
+.wpb-qc-hint.is-clickable:hover {
+  background: #faecd8;
+}
+/* 当前工序就在待检清单里:只加粗提示,不再额外铺底色(已经是浅底标签了) */
+.wpb-qc-hint.hot {
+  font-weight: 600;
+}
+/* 悬停浮层:每张没审完的检验单一行,行可点(去哪张开哪张) */
+.wpb-qc-pop-hd {
+  margin-bottom: 4px;
+  color: #909399;
+  font-size: 12px;
+}
+.wpb-qc-pop-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border-radius: 3px;
+  color: #606266;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.wpb-qc-pop-line:hover {
+  background: #f5f7fa;
+  color: #e6a23c;
+}
+.wpb-qc-pop-op {
+  flex: none;
+  color: #909399;
+}
+.wpb-qc-pop-type {
+  flex: none;
+  color: #303133;
+}
+.wpb-qc-pop-no {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wpb-qc-hint-hd {
-  font-weight: 600;
-  white-space: nowrap;
-}
-.wpb-qc-hint-line {
-  display: block;
-  white-space: normal;
-  overflow-wrap: break-word;
-}
-.wpb-qc-hint-line:hover {
-  text-decoration: underline;
-}
-.wpb-qc-hint-sep {
-  margin: 0 2px;
-  color: #c8a15a;
-}
-.wpb-qc-hint-no {
-  margin-left: 2px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-/* 类型/状态不拆行:「（待检 / 验）」这种断法比截断更难读 */
-.wpb-qc-hint-type {
-  white-space: nowrap;
-}
-.wpb-qc-hint-st {
-  margin-left: 2px;
+.wpb-qc-pop-st {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #fdf6ec;
   color: #b88230;
-  white-space: nowrap;
+  font-size: 11px;
+  line-height: 18px;
 }
 /* 2026-11-13(契约 §4):提示条可点 → 打开该工序检验单;cursor + 轻量 hover(只有下划线,
    不加底色块/动画,保持浅色系统风) */
