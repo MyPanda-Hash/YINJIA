@@ -1,0 +1,3 @@
+SET NOCOUNT ON;
+SELECT * FROM qc_self_insp_rec WHERE 单据编号=N'ZZJY-2026-12-0002';
+GO

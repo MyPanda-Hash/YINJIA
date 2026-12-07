@@ -1,0 +1,501 @@
+{
+  "metadata": {
+    "panelCode": "ROUTE",
+    "panelName": "工艺路线",
+    "panelCategory": "基础档案",
+    "singleDoc": false,
+    "autoCodeField": "工艺路线编码",
+    "docArchive": false,
+    "selfMaintained": false,
+    "panelState": {
+      "defaultOptions": [
+        "草稿",
+        "已审核",
+        "已完成",
+        "审批中",
+        "已中止",
+        "已作废"
+      ],
+      "dataName": "单据状态",
+      "dataType": "STRING"
+    },
+    "panelButtons": [
+      {
+        "buttonName": "新增流程"
+      },
+      {
+        "buttonName": "删除"
+      },
+      {
+        "buttonName": "刷新"
+      }
+    ],
+    "buttonGroups": [
+      {
+        "name": "新增",
+        "actions": [
+          "新增"
+        ]
+      },
+      {
+        "name": "选单",
+        "actions": [
+          "选单"
+        ]
+      },
+      {
+        "name": "保存",
+        "actions": [
+          "保存",
+          "保存为草稿"
+        ]
+      },
+      {
+        "name": "删除",
+        "actions": [
+          "删除",
+          "删除单据"
+        ]
+      },
+      {
+        "name": "审批",
+        "actions": [
+          "审核",
+          "提交审批",
+          "审批通过",
+          "审批驳回",
+          "审批情况",
+          "弃审"
+        ]
+      },
+      {
+        "name": "生单",
+        "actions": [
+          "生单"
+        ]
+      },
+      {
+        "name": "刷新",
+        "actions": [
+          "刷新"
+        ]
+      },
+      {
+        "name": "更多",
+        "actions": [
+          "复制",
+          "表格调整",
+          "表头调整",
+          "字段管理",
+          "导出",
+          "退出"
+        ]
+      }
+    ],
+    "disabledActions": [
+      "选单",
+      "生单"
+    ],
+    "panelPageDto": {
+      "tablePages": [
+        {
+          "tableName": "工艺路线列表",
+          "pageSize": 50,
+          "queryFields": [
+            {
+              "dataName": "工艺路线编码",
+              "dataType": "文本",
+              "width": 140
+            },
+            {
+              "dataName": "停用",
+              "dataType": "是否",
+              "width": 140,
+              "visible": false
+            },
+            {
+              "dataName": "审核状态",
+              "dataType": "文本",
+              "width": 100,
+              "readonly": true
+            },
+            {
+              "dataName": "状态",
+              "dataType": "是否",
+              "width": 90
+            },
+            {
+              "dataName": "工艺路线分组",
+              "dataType": "文本",
+              "width": 120
+            },
+            {
+              "dataName": "工资类型",
+              "dataType": "下拉框",
+              "width": 140,
+              "visible": false,
+              "options": "计件 计时"
+            },
+            {
+              "dataName": "计件依据",
+              "dataType": "下拉框",
+              "width": 140,
+              "visible": false,
+              "options": "合格数量 完工数量"
+            },
+            {
+              "dataName": "委外供应商",
+              "dataType": "参照",
+              "width": 140,
+              "visible": false,
+              "refPanel": "PARTNER",
+              "refField": "往来单位名称",
+              "displayField": "往来单位名称"
+            },
+            {
+              "dataName": "按辅单位计价",
+              "dataType": "是否",
+              "width": 140,
+              "visible": false
+            },
+            {
+              "dataName": "辅单位",
+              "dataType": "下拉框",
+              "width": 140,
+              "visible": false,
+              "options": "件 kg"
+            },
+            {
+              "dataName": "默认报工数量",
+              "dataType": "小数",
+              "width": 110,
+              "visible": false
+            },
+            {
+              "dataName": "关键工序",
+              "dataType": "是否",
+              "width": 140,
+              "visible": false
+            },
+            {
+              "dataName": "标准合格率%",
+              "dataType": "小数",
+              "width": 110,
+              "visible": false
+            }
+          ],
+          "gridTabs": [
+            {
+              "label": "明细",
+              "rowSource": "items",
+              "columns": "工序编码 工序名称 工序说明 工序组 班组 操作工 工序单位 计划数量换算率 工序序列 是否末道工序 允许超额 是否质检 是否首检 生产车间"
+            },
+            {
+              "label": "汇总",
+              "rowSource": "items",
+              "summary": true,
+              "columns": "工序编码 工序名称 计划数量换算率 工序序列"
+            }
+          ],
+          "topBarBtn": [
+            {
+              "buttonName": "新增流程"
+            },
+            {
+              "buttonName": "删除"
+            },
+            {
+              "buttonName": "刷新"
+            }
+          ],
+          "rowOperationBarBtn": [],
+          "events": []
+        }
+      ]
+    },
+    "formPages": [
+      {
+        "formName": "工艺路线",
+        "fieldNames": "工艺路线编码,工艺路线名称,生效日期,失效日期,审核状态,状态,工艺路线分组,工艺类型,备注1,备注2,备注3,生产单据类型,是否连续委外",
+        "bottomOperationBarBtn": [
+          {
+            "buttonName": "新增流程"
+          },
+          {
+            "buttonName": "删除"
+          },
+          {
+            "buttonName": "刷新"
+          },
+          {
+            "buttonName": "放弃"
+          }
+        ],
+        "events": []
+      }
+    ]
+  },
+  "dataSchema": {
+    "fields": [
+      {
+        "dataName": "工艺路线编码",
+        "dataType": "文本",
+        "width": 140,
+        "isRequired": true
+      },
+      {
+        "dataName": "工艺路线名称",
+        "dataType": "文本",
+        "width": 180,
+        "isRequired": true
+      },
+      {
+        "dataName": "生效日期",
+        "dataType": "日期",
+        "width": 120,
+        "isRequired": false
+      },
+      {
+        "dataName": "失效日期",
+        "dataType": "日期",
+        "width": 120,
+        "isRequired": false
+      },
+      {
+        "dataName": "审核状态",
+        "dataType": "文本",
+        "width": 100,
+        "readonly": true,
+        "isRequired": false
+      },
+      {
+        "dataName": "状态",
+        "dataType": "是否",
+        "width": 90,
+        "isRequired": false
+      },
+      {
+        "dataName": "工艺路线分组",
+        "dataType": "文本",
+        "width": 120,
+        "isRequired": false
+      },
+      {
+        "dataName": "工艺类型",
+        "dataType": "文本",
+        "width": 120,
+        "isRequired": false
+      },
+      {
+        "dataName": "备注1",
+        "dataType": "文本",
+        "width": 160,
+        "isRequired": false
+      },
+      {
+        "dataName": "备注2",
+        "dataType": "文本",
+        "width": 160,
+        "isRequired": false
+      },
+      {
+        "dataName": "备注3",
+        "dataType": "文本",
+        "width": 160,
+        "isRequired": false
+      },
+      {
+        "dataName": "生产单据类型",
+        "dataType": "文本",
+        "width": 120,
+        "isRequired": false
+      },
+      {
+        "dataName": "是否连续委外",
+        "dataType": "是否",
+        "width": 90,
+        "isRequired": false
+      }
+    ]
+  },
+  "detail": {
+    "tabs": [
+      {
+        "key": "items",
+        "label": "明细",
+        "fields": [
+          {
+            "dataName": "工序图片",
+            "dataType": "文本",
+            "width": 90,
+            "hidden": true,
+            "visible": false,
+            "isRequired": false
+          },
+          {
+            "dataName": "工序编码",
+            "dataType": "参照",
+            "width": 110,
+            "refPanel": "OP",
+            "refField": "工序编码",
+            "displayField": "工序名称",
+            "refMap": [
+              "@{to=工序名称; from=工序名称}",
+              "@{to=计件依据; from=计件依据}",
+              "@{to=辅单位; from=辅单位}",
+              "@{to=标准合格率%; from=标准合格率%}"
+            ],
+            "isRequired": true
+          },
+          {
+            "dataName": "工序名称",
+            "dataType": "参照",
+            "width": 120,
+            "refPanel": "OP",
+            "refField": "工序名称",
+            "displayField": "工序名称",
+            "refMap": [
+              "@{to=工序编码; from=工序编码}",
+              "@{to=计件依据; from=计件依据}",
+              "@{to=辅单位; from=辅单位}",
+              "@{to=标准合格率%; from=标准合格率%}"
+            ],
+            "isRequired": false
+          },
+          {
+            "dataName": "工序说明",
+            "dataType": "文本",
+            "width": 200,
+            "isRequired": false
+          },
+          {
+            "dataName": "工序控制",
+            "dataType": "下拉框",
+            "width": 90,
+            "hidden": true,
+            "visible": false,
+            "options": [
+              "自制",
+              "委外"
+            ],
+            "isRequired": false
+          },
+          {
+            "dataName": "工序组",
+            "dataType": "文本",
+            "width": 100,
+            "isRequired": false
+          },
+          {
+            "dataName": "班组",
+            "dataType": "参照",
+            "width": 110,
+            "refPanel": "OP",
+            "refField": "默认车间",
+            "displayField": "默认车间",
+            "refMap": [
+              "@{to=工序编码; from=工序编码}",
+              "@{to=工序名称; from=工序名称}",
+              "@{to=计件依据; from=计件依据}",
+              "@{to=辅单位; from=辅单位}",
+              "@{to=标准合格率%; from=标准合格率%}"
+            ],
+            "isRequired": false
+          },
+          {
+            "dataName": "操作工",
+            "dataType": "参照",
+            "width": 90,
+            "refPanel": "EMP",
+            "refField": "员工名称",
+            "displayField": "员工名称",
+            "isRequired": false
+          },
+          {
+            "dataName": "工序单位",
+            "dataType": "文本",
+            "width": 80,
+            "isRequired": false
+          },
+          {
+            "dataName": "计划数量换算率",
+            "dataType": "数值",
+            "width": 120,
+            "isRequired": false
+          },
+          {
+            "dataName": "工序序列",
+            "dataType": "数值",
+            "width": 90,
+            "isRequired": true
+          },
+          {
+            "dataName": "是否末道工序",
+            "dataType": "是否",
+            "width": 110,
+            "isRequired": false
+          },
+          {
+            "dataName": "允许超额",
+            "dataType": "是否",
+            "width": 90,
+            "isRequired": false
+          },
+          {
+            "dataName": "是否质检",
+            "dataType": "是否",
+            "width": 90,
+            "isRequired": false
+          },
+          {
+            "dataName": "是否首检",
+            "dataType": "是否",
+            "width": 90,
+            "isRequired": false
+          },
+          {
+            "dataName": "生产车间",
+            "dataType": "文本",
+            "width": 110,
+            "isRequired": false
+          }
+        ],
+        "isRequired": true,
+        "summaryItems": [
+          {
+            "label": "计划数量换算率合计",
+            "field": "计划数量换算率"
+          }
+        ]
+      }
+    ]
+  },
+  "unitDecimals": {
+    "包": 0,
+    "片": 0,
+    "盒": 0,
+    "套": 0,
+    "kg": 3,
+    "ml": 0,
+    "张": 0,
+    "pcs": 0,
+    "条": 0,
+    "次": 0,
+    "g": 0,
+    "吨": 0,
+    "cm": 0,
+    "个": 0,
+    "只": 0,
+    "l": 0,
+    "支": 0,
+    "台": 0,
+    "箱": 0,
+    "米": 3,
+    "件": 0,
+    "桶": 0,
+    "瓶": 0,
+    "卷": 0,
+    "支（成型前）": 0,
+    "份": 0
+  }
+}

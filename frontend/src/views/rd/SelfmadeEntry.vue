@@ -114,11 +114,14 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@/core/request'
 import FileAttachCell from '@/core/views/FileAttachCell.vue'
 import QRCode from 'qrcode'
+
+const route = useRoute()
 
 const head = reactive({ 单据编号: '', 单据日期: new Date().toISOString().slice(0, 10), 材料名: '', 主批次: '', 录入人: '练庆文' })
 const rows = ref([])
@@ -271,7 +274,19 @@ onMounted(async () => {
   rows.value = [newRow()]
   renumber()
   await fetchDocs()
+  // 2026-12-04：支持 `?docNo=<制程记录单号>` 直达（入口 = 检验数据记录（自制）纸面标题右侧那条
+  //   「制程记录 <来源单号>」链接、以及任何按单号跳过来的地方）。没有 docNo 就保持上面的空白新单。
+  const no = String(route.query?.docNo || '').trim()
+  if (no) await load(no)
 })
+
+// 2026-12-04：页签已经打开时，再点另一张「制程记录 <单号>」链接 —— 路由 query 变了但组件
+// 不会重新挂载（同一个 path，keep-alive），onMounted 不会再跑。这里跟着 docNo 换单；
+// docNo 为空（例如从菜单重新进入）不动当前单，保持「进来自动空白新单」的既有口径。
+watch(
+  () => String(route.query?.docNo || '').trim(),
+  (no) => { if (no) load(no) },
+)
 </script>
 
 <style scoped>

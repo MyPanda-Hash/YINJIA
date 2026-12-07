@@ -165,6 +165,18 @@ dupkey:QC_INSP_REC.检验结论
 dupkey:QC_INSP_REC.物料名称
 dupkey:QC_INSP_REC.物料批次
 dupkey:QC_INSP_REC.物料编码
+# 检验数据记录（自制）QC_SELF_INSP_REC(2026-12-04):query/header 同标签的 10 列 ——
+#   与来料记录 QC_INSP_REC 的 6 行同形(列表查询字段与纸面表头同标签),不是重复字段。
+dupkey:QC_SELF_INSP_REC.单据编号
+dupkey:QC_SELF_INSP_REC.主批次
+dupkey:QC_SELF_INSP_REC.合格数量
+dupkey:QC_SELF_INSP_REC.入库单号
+dupkey:QC_SELF_INSP_REC.物料名称
+dupkey:QC_SELF_INSP_REC.物料编码
+dupkey:QC_SELF_INSP_REC.物料批次
+dupkey:QC_SELF_INSP_REC.检验日期
+dupkey:QC_SELF_INSP_REC.检验结论
+dupkey:QC_SELF_INSP_REC.检验人
 dupkey:QC_RECV.仓库
 dupkey:QC_RECV.供应商
 dupkey:QC_RECV.单据编号

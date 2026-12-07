@@ -131,6 +131,14 @@ export default {
     '按不合格品数量 ÷ 总数量自动计算': 'Calculated automatically as nonconforming qty ÷ total qty',
     '特采→采购入库': 'Concession → purchase receipt',
 '还没有特采单': 'No concession yet',
+    // ---- 不合格品处理单(制程/成品)处理意见可填写(2026-12-02:勾选项后面的补充说明文本域)----
+    '补充说明（选填）': 'Additional note (optional)',
+    // ---- 不合格品处理单(制程/成品)「其他意见」自由意见格(2026-12-04)----
+    '其他意见': 'Other Comments',
+    // ---- 不合格品处理单(制程/成品)数量校验 + 比例自动计算(2026-12-03)----
+    '不合格品数量（{n}）不能大于生产量（{p}），请核对后再保存': 'Nonconforming qty ({n}) cannot exceed the production qty ({p}); please check before saving',
+    '请先填写生产量（不合格品数量不能大于生产量）': 'Please fill in the production qty first (the nonconforming qty cannot exceed it)',
+    '按 不合格品数量 ÷ 生产量 自动计算': 'Calculated automatically as nonconforming qty ÷ production qty',
 
 
     // ---- 品质流程监控 QC_FLOW(2026-11-12:一条来料批次 × 送料/检验/入库 三单状态)----
@@ -1189,6 +1197,18 @@ export default {
     '勾选工单后打印排单计划,只打印勾选的工单': 'Print the scheduling plan of the checked work orders (checked rows only)',
     '请先勾选要打印的工单': 'Select the work orders to print first',
     '没有可打印的排产行': 'No scheduled rows to print',
+    // 日排产日期列显示控制(2026-12-04 用户口径:隐藏日期 / 选择日期查看 / 可设置默认查看天数,
+    //   日期列不超过默认天数时按原来显示全部)—— 工单排产、生产工单·列表两页共用一个控件
+    '日期列显示': 'Date column display',
+    '查看日期': 'View dates',
+    '默认查看天数': 'Default view days',
+    '隐藏日期列': 'Hide date columns',
+    '显示日期列': 'Show date columns',
+    '日期列设置': 'Date column settings',
+    '日期列不超过默认天数时全部显示（与原来一致）；超过时只显示离今天最近的这些天。选了日期范围就只显示范围内的列。': 'When there are no more date columns than the default days, all are shown (same as before); otherwise only the days closest to today are shown. If a date range is selected, only columns inside it are shown.',
+    '「列设置」里已关闭「日排产日期列」，这里打开也不会显示': '"Daily plan dates" is turned off in Column settings, so date columns stay hidden even when enabled here',
+    '所选日期范围内没有日期列': 'No date columns in the selected range',
+    '当前显示': 'Showing',
     // 计划/实报融合显示(2026-10-31 用户口径「当前太丑了…没达成再填入实际的数量」):
     //   一格只显示一个数 —— 没报工显示计划、未达成显示实际(橙色)、达成显示计划;tooltip 里两值都给
     '计划': 'Planned',
@@ -1667,6 +1687,11 @@ export default {
     '该行没有关联的检验目录记录，无法取消完成': 'This row has no linked catalog record, so completion cannot be cancelled',
     '取消完成并回弹为正在检验中（之后才可反审核挂靠的检验单与检验数据记录）': 'Cancel completion and roll back to In Progress (then the linked inspection sheet and inspection data record can be un-audited)',
     '点击跳转到该单据': 'Click to open this document',
+    // ---- 2026-12-05 自制待检验目录 + 检验数据记录明细表（自制）(参照来料两张表) ----
+    '待检验目录（自制）': 'In-house Pending Inspection List',
+    '检验数据记录明细表（自制）': 'In-house Inspection Record Details',
+    '暂无待检验的自制记录，自制料录入保存后自动带出': 'No pending in-house record — one is created automatically when a self-made material process record is saved',
+    '目录记录由检验数据记录（自制）自动派生、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表（自制）」查询。': 'Catalog rows are derived automatically from in-house inspection data records and cannot be edited by hand; this sheet lists only pending (in progress) rows — completed inspections are found in "In-house Inspection Record Details".',
     // ---- 检验数据记录纸张式检验报告(QcInspRecSheet:YJ-QR-96 检验报告) ----
     '检验数据记录': 'Inspection Data Record',
     '检验报告': 'Inspection Report',
@@ -2555,6 +2580,9 @@ export default {
     '历史未完成': 'Past days incomplete',
     '合计欠产': 'Total shortfall',
     '历史未完成明细': 'Past shortfall details',
+    // 2026-12-03 用户口径「当前如果是历史的报工完成量的内容不能再修改」:
+    //   历史日期(日期<今天)且当天已有已审报工 ⇒ 日期格只读(点格只提示),今天/未来不受影响。
+    '该日期已有报工完成量，不能再修改': 'This date already has reported output and can no longer be edited',
     '标红格 = 当天已结束但报工未达原计划(汇总含未显示为列的日期)':
       'Red cells = the day has ended but reported qty is below the plan (the total also counts dates not shown as columns)',
     '格内:原计划/报工;原计划 = 工序计划量按 开工日→交期 均摊(不扣报工、历史也保留);标红 = 当天已结束未达成':
@@ -5453,6 +5481,19 @@ export default {
     '首道工序按排产数量封顶。': 'The first operation is capped by the scheduled qty.',
     '本道只能报上一道工序真正流下来的量,不能超过它。':
       'This operation can only report what the previous operation actually produced; it cannot exceed that.',
+    // 品质提示·扫码报工弹窗(2026-12-04 用户口径:「出货检验判定不合格后,能给到生产那边提示即可,
+    //   比如扫码准备报工的时候出现弹窗提示被出货检验（功能）判定为不合格,是否继续生产？这种形式实现。
+    //   而不是直接阻断,然后再根据不合格处理单进行处理」)⇒ 只提示不阻断,点「继续报工」照常提交。
+    '品质提示': 'Quality alert',
+    '已被判定为不合格': 'has been judged NG',
+    '品质提示：出货检验判定不合格': 'Quality alert: outgoing inspection judged NG',
+    '该生产工单行已被检验判定为不合格：': 'This work-order line has been judged NG by inspection:',
+    '是否继续生产？系统不阻断报工；不良品请按不合格品处理单处理。':
+      'Continue production? Reporting is not blocked; handle the NG parts per the nonconformity disposal sheet.',
+    '系统不阻断报工：确认继续生产后照常提交，不良品按不合格品处理单处理。':
+      'Reporting is not blocked: submit as usual after confirming; handle NG parts per the nonconformity disposal sheet.',
+    '继续报工': 'Continue reporting',
+    '先不报，返回查看': 'Not now, back to review',
     '改为': 'Set to',
     '报工未提交成功': 'Report not submitted',
     '请稍后重试;仍不行就到「工序报工单」手工开单。':
@@ -6428,6 +6469,9 @@ export default {
     '没有符合条件的工单行': 'No work-order lines match the filters',
     '工单编号': 'WO No.',
     '工单状态': 'WO Status',
+    // 生产工单筛选按钮(2026-12-03:平铺单选收进一个按钮,新增排产状态一组)
+    '排产状态': 'Scheduling Status',
+    '当前结果': 'Current results',
     // ---- 生产工序进度看板·工序可点 + 检验单跳转(2026-11-13:提示语 + 行/工序/检验徽标点击说明)----
     '该工单未进行排产': 'This work order has not been scheduled',
     '该工序未到达': 'This process has not been reached',
@@ -7023,6 +7067,16 @@ export default {
       'Unfinished quantity = unfinished quantity of the current process = Σ max(line scheduled qty − line reported qty, 0), totalled by workshop',
     '勾选车间 = 所选车间合计；不勾选 = 当前选中车间；未选车间 = 全部车间':
       'Checked workshops = their total; none checked = the current workshop; no workshop selected = all workshops',
+    // 2026-12-03 未完成数量移入表格底部合计框
+    '勾选该车间（左侧生产线），底部合计框按所选车间合计未完成数量':
+      'Check this workshop (left production line); the total bar at the bottom sums the checked workshops',
+    '合计框 = 当前工序口径：本线排产数量 Σ、已报完工量 Σ、未完成数量 = Σ max(本线排产数量 − 已报完工量, 0)':
+      'Total bar (current-process basis): scheduled qty Σ, reported qty Σ, unfinished qty = Σ max(scheduled − reported, 0)',
+    // 2026-12-03 历史欠产改净额(与未完成数量同口径,超报抵扣)
+    '历史欠产 = 今天以前全部日计划 − 报工（超报按抵扣，不虚增欠产）':
+      'Historical shortfall = all daily plans before today − reported qty (over-production is credited, not added to the shortfall)',
+    '超报抵扣': 'Over-production credit',
+    '明细（只列未达计划的格子）：': 'Details (only cells below plan):',
     '勾选车间查看所选车间合计；不勾选显示当前车间': 'Check workshops to total them; leave unchecked to show the current workshop',
     '请先勾选要导出的行': 'Select the rows to export first',
     '没有可导出的数据': 'No data to export',
@@ -7079,8 +7133,8 @@ export default {
       'Used by "Outgoing Inspection (Functional)" only; changes affect this panel only (values already saved stay unchanged).',
     '方案按「适用单据」分套：首件检验单 / 出货检验（功能） / 出货检验（表观）各看自己适用的方案；勾「显示全部单据的方案」可维护所有方案（未填适用单据的旧方案也只在全部里显示）。':
       'Plans are grouped by "Applicable Document": the first-article, outgoing functional and outgoing appearance sheets each see only the plans that apply to them. Tick "Show plans for all documents" to maintain every plan (legacy plans without an applicable document also appear only there).',
-    '成型出首件检验单与出货检验（功能），组装出出货检验（表观）；切炭/混料/装箱不出检验单':
-      'Moulding produces the first-article and outgoing functional inspection sheets; assembly produces the outgoing appearance inspection sheet; cutting, mixing and packing produce none',
+    '首件检验单与出货检验（功能）在建工单时生成，组装出出货检验（表观）；切炭/混料/装箱不出检验单':
+      'The first-article and outgoing functional inspection sheets are created together with the work order; assembly produces the outgoing appearance inspection sheet; cutting, mixing and packing produce none',
     '出货检验（功能）(成型产出)': 'Outgoing functional inspection (moulding output)',
     // ---- 测试申请汇总表(2026-11-24:按申请人汇总内部委托/销售端两张测试申请表 + 点单号跳转)----
     // 数据源 = 测试申请单 RD_DOM_TEST 的两个页签;列序见 TestApplySummary.vue 的 SUMMARY_COLUMNS。
@@ -7097,6 +7151,32 @@ export default {
     '当前时间范围内没有测试申请单': 'No test applications in this date range',
     '统计口径：测试申请单的「单据日期」；内部委托与销售端两个页签合并统计；默认不含已作废/已中止的单；本面板暂无金额字段，收费合计按 0.00 显示': 'Basis: the test application "Doc date"; the internal-commission and sales tabs are merged; void or stopped documents are excluded by default; this panel has no amount field yet, so Total fee shows 0.00',
 
+    // ---- 2026-12-04 检验数据记录（自制）QC_SELF_INSP_REC（自制物料检验链路）----
+    // 菜单/纸面文案（menus.js 的标题、QcInspRecSheet 的 self 变体标题右侧链接）：
+    '检验数据记录（自制）': 'Inspection Data Record (In-house)',
+    '制程记录': 'Process record',
+    '跳转到该制程记录': 'Go to this process record',
+    // 入库单号：'入库单号' 键已在别处登记（Receipt No.），此处不重复；
+    // 只有这条 title 是新的（点它跳到产成品入库单）。
+    '跳转到该产成品入库单': 'Go to this finished-goods receipt',
+    // 数量校验文案（@core/qc/qcSelfInspQty 的 SELF_INSP_QTY_MSG，纸面 ElMessage.warning 显示）
+    '数量不能为负数': 'Quantity cannot be negative',
+    '合格数量不能大于送检数量': 'Passed qty cannot exceed the inspected qty',
+    '合格+不合格不能大于送检数量': 'Passed + rejected qty cannot exceed the inspected qty',
+    // 强制校验的带数字提示（2026-12-04：纸面红字 / 保存拦截共用一个函数 selfInspQtyIssueText）
+    '合格数量不能为负数（当前：{p}）': 'Passed qty cannot be negative (current: {p})',
+    '不合格数量不能为负数（当前：{f}）': 'Rejected qty cannot be negative (current: {f})',
+    '合格数量不能大于送检数量（合格 {p} > 送检 {s}），请核对后再保存': 'Passed qty cannot exceed the inspected qty ({p} > {s}); please correct it before saving',
+    '合格+不合格不能大于送检数量（合格 {p} + 不合格 {f} > 送检 {s}），请核对后再保存': 'Passed + rejected qty cannot exceed the inspected qty ({p} + {f} > {s}); please correct it before saving',
+    // 抬头标签（自制纸面第 1 行右格，主批次/子批次口径见 SPEC §1.5）
+    '主批次': 'Main batch',
+    // 抬头可编辑格的空值占位（2026-12-04：空格子与只读格原来长得一样，现场看不出能填）
+    '点击填写': 'Click to fill',
+    '点击填写数量': 'Click to enter quantity',
+    // 抬头只读格的悬停说明（同样 2026-12-04：说清"不是坏了，是自动带入"）
+    '跟随「主批次」自动带入（回填批次号），不在这里手填': 'Carried automatically from "Main batch" (batch no. is backfilled); not typed here',
+    '按「物料编码」从「来料检验要求」带入，不在这里手填': 'Carried from "Incoming inspection requirements" by material code; not typed here',
+    '该格由系统回填，不在这里手填': 'Filled by the system; not typed here',
     // ---- 混料记录 · 单据式列表(2026-12-02)----
     // 用户口径:「改成单据的记录形式,和合单生单的界面一样。单据作为父行号,每个物料单独为子行。
     //   主要是对投料数量做记录。」页面 = core/views/MixRecordList.vue,列契约 = business/mixRecordRows.js。
@@ -7113,22 +7193,18 @@ export default {
     '投料合计': 'Total fed',
     '差异': 'Difference',
     '没有该面板的查看权限': 'You do not have permission to view this panel',
-
     // ---- 左栏列表排序方式(2026-12-03)----
     // 用户口径:「可以选择未处理的先排序再按时间排序还是正常按时间顺序排序。每个列表都加上这个。」
     // 未处理 = 不是已审核 或 未转ERP;只在参与转ERP链的单据左栏出现(见 DocSelectRail / PanelxList)。
     '列表排序方式': 'List sort order',
     '时间倒序': 'Newest first',
     '未处理优先': 'Unprocessed first',
-
     // ---- 合单生单选单「过滤已完成单据」(2026-12-04)----
     // 用户口径:「一个单据被标记为全部完成后,选单就默认看不到了,除非勾选不过滤」
     //   → 追问「勾选要写明是过滤已完成单据」⇒ 勾选框文案即口径,默认勾上。
     '过滤已完成单据': 'Exclude completed documents',
     '勾选时隐藏已全部完成的单据；取消勾选可查看':
       'When ticked, fully completed documents are hidden; untick to show them',
-
-
     // ── 2026-12-05 手机扫码三模块:半成品打印 / 半成品领料 / 自制料制程拍照 ──
     '按混料单找单 → 逐件称重 → 打标签': 'Find the mixing doc → weigh each piece → print labels',
     '半成品打印': 'Semi-finished Printing',
@@ -7232,16 +7308,13 @@ export default {
     '这张单没有子批次:请回电脑端补子批次后再拍': 'This document has no sub batch: add sub batches on the PC first',
     '重量要大于 0': 'Weight must be greater than 0',
     '重拍': 'Retake',
-    '主批次': 'Main batch',
     '子批次': 'Sub batch',
     '自制料制程拍照': 'In-house Material Process Photos',
-
     // ── 2026-12-05 第二轮:标签码三种形态 + 标签样张 ──
     '三种标签码都认:物料编码 / 物料编码|批次号|数量 / 物料编码|批次号|重量(半成品打印出的就是这个);同一条码扫两次只记一件': 'All three label codes are accepted: item code / item code|batch|qty / item code|batch|weight (this is the one printed by Semi-finished Printing); scanning the same code twice records only one piece',
     '这个码扫不出来:标签码应为「物料编码」/「物料编码|批次号|数量」/「物料编码|批次号|重量」': 'This code cannot be read: a label is "item code" / "item code|batch|qty" / "item code|batch|weight"',
     '没找到这张标签的半成品打印记录(仍可提交,重量取码里的值)': 'No semi-finished printing record was found for this label (you can still submit; the weight comes from the code)',
     '物　　料': 'Material',
-
     // ── 2026-12-06 混料记录纸面按《配料确认流程》图1补齐工艺参数与确认人 ──
     '配方版本号': 'Formula version',
     '成型配料记录': 'Moulding mixing record',
@@ -7262,17 +7335,14 @@ export default {
     '版式与《成型配料记录》(YJ-QR-147)纸面一致：左四列与右七列整单合并，中间六列一行一个物料': 'Layout matches the Mixing Record sheet YJ-QR-147: the left four and right seven columns span the whole document, the middle six hold one material per row',
     '这张是还没提交的草稿（没有混料单号），提交后才能看纸面': 'This is an unsubmitted draft (no mixing document number); its sheet is available after submitting',
     '在左侧选一张混料单，这里就是它的《成型配料记录》纸面': 'Pick a mixing document on the left; its Mixing Record sheet shows here',
-    '没有该面板的查看权限': 'No permission to view this panel',
     '可按 单据编号 / 工单号 / 产品 / 物料 搜索,或清空条件看全部': 'Search by document no. / work order / product / material, or clear the filters to see everything',
     '这张单保存于 2026-12-06 之前:转速 / 物料水分 / 物料批次': 'This document was saved before 2026-12-06: speed / material moisture / material batch',
     '「确认人」自 2026-12-07 起由「混料完成确认」扫码签名后填入。': '"Confirmed by" is filled in after signing in Mixing completion confirmation (from 2026-12-07).',
     ' 是之后才开始采集的字段,空白属于历史数据;「配方版本号」取该产品《混料物料清单》的表头版本,清单未维护时为空。新提交的单会自动带上这些值。': ' are fields that only started being captured afterwards, so blanks here are historical data; "Formula version" comes from the header of that product\'s Mixing BOM and stays blank when no BOM is maintained. Newly submitted documents carry these values automatically.',
-
     // ── 2026-12-07:混料记录要「打印」不要「导出」,纸型 A4 横向 ──
     'A4 横向打印当前这张纸': 'Print this sheet on A4 landscape',
     // 老单据说明条里的可选片段(判据见 MixRecordList.vue#legacyNote;2026-12-07 补齐,原来切 en 会夹一句中文)
     ' / 物料批次': ' / material batch',
-
     // ── 2026-12-06:手机端不打混料报表,扫码混料 + 半成品打印合并 ──
     '去称重 / 打半成品标': 'Weigh & print semi-finished label',
     '提交后生成一张混料单(混料记录里立刻可查),并进入半成品称重打标;本单不能再修改。确定提交?': 'Submitting creates a mixing document (immediately searchable in Mixing Records) and opens semi-finished weighing/labelling; it cannot be edited afterwards. Submit?',
@@ -7284,7 +7354,6 @@ export default {
     '按混料单找单 → 逐件称重 → 打标识卡（混料提交后会自动到这里）': 'Find a document by mixing no. → weigh each piece → print the ID card (reached automatically after submitting a mixing document)',
     '没有指定单据:请从「扫码混料 → 半成品称重 · 打标」列表点进来': 'No document specified: open it from Mixing Scan → Semi-finished weighing & labelling',
     '扫工单码 → 进该工单行的混料单明细;扫/输入混料单号(PL…)→ 打开已保存的单据': 'Scan the work-order code to open that line\'s mixing document; scan/enter a mixing document no. (PL…) to open a saved document',
-
     // ── 2026-12-07:半成品标识卡补打挪到「扫码混料 → 已完成单据」 ──
     '补打标识卡': 'Reprint ID cards',
     '已称过的件各打一张': 'One card per weighed piece',
@@ -7292,7 +7361,6 @@ export default {
     '已补打': 'Reprinted',
     '张标识卡': 'ID card(s)',
     '补打失败': 'Reprint failed',
-
     // ── 2026-12-07:混料完成确认 + 混料记录扫码(两个新手机页) ──
     '混料完成确认': 'Mixing completion confirmation',
     '已提交、还没人确认的混料单；点「确认」＝ 以当前账号签名': 'Submitted mixing documents nobody has confirmed yet; tapping "Confirm" signs them with your account',

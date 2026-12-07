@@ -47,10 +47,12 @@ public class QuickScheduleService {
     /** 工序任务(路线驱动,A 项):转工单即按工艺路线生成各工序任务 */
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(QuickScheduleService.class);
     private final ProcessTaskService processTask;
+    /** 建工单即出过程检验单(首件 + 出货检验(功能),2026-12-03) */
+    private final WorkOrderInspDraftService inspDrafts;
 
     public QuickScheduleService(JdbcTemplate jdbc, FormNoService formNo, PanelRegistry registry, QueryService queryService,
                                 ButtonService buttonService, VoucherFlowService voucherFlow,
-                                ProcessTaskService processTask) {
+                                ProcessTaskService processTask, WorkOrderInspDraftService inspDrafts) {
         this.jdbc = jdbc;
         this.formNo = formNo;
         this.registry = registry;
@@ -58,6 +60,7 @@ public class QuickScheduleService {
         this.buttonService = buttonService;
         this.voucherFlow = voucherFlow;
         this.processTask = processTask;
+        this.inspDrafts = inspDrafts;
     }
 
     // ────────────────────────── ① 销售订单 → 生产工单(一单可多次生成多张) ──────────────────────────
@@ -248,6 +251,14 @@ public class QuickScheduleService {
         // 键 = 工单号#工单行号 ⇒ 同一张工单的多行各挂各的占用链,互不干扰。
         voucherFlow.linkLine("SO_ORDER", sourceNo, sourceNo + "#" + lineId, str(line.get("存货编码")), qty,
                 "PLANG", targetNo, targetNo + "#" + lineNo, "");
+        // ── 建工单即出过程检验单(2026-12-03 用户口径) ──
+        //   判据在 ProcessInspPlanGate:有《烧结工艺清单》⇒ 首件;计划有 1PCS ⇒ 功能;都没有不出单。
+        //   与转单同事务:写失败一起回滚(这两张单是工单的一部分)。
+        Long newRowId = jdbc.queryForObject(
+                "SELECT TOP 1 id FROM dbo.plang WHERE pl_no=? AND ISNULL(pl_xc,0)=?"
+                        + " AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id DESC",
+                Long.class, targetNo, lineNo);
+        if (newRowId != null) inspDrafts.prepare(newRowId);
         return targetNo;
     }
 

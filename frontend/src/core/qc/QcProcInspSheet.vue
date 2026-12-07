@@ -60,9 +60,12 @@
               <el-input
                 v-if="canEditHead(cell)"
                 v-model="head[cell.key]"
+                :type="PROC_LONG_HEAD.includes(cell.key) ? 'textarea' : 'text'"
+                :autosize="PROC_LONG_HEAD.includes(cell.key) ? { minRows: 1 } : undefined"
                 size="small"
                 class="qr-cell-input"
                 maxlength="200"
+                :title="String(head[cell.key] ?? '')"
                 @input="emit('dirty')"
               />
               <span v-else class="qr-cell-text">{{ headText(cell.key) }}</span>
@@ -229,6 +232,7 @@
                   size="small"
                   class="qr-cell-input"
                   maxlength="20"
+                  :title="String(cellValue(g, b) ?? '')"
                   @update:model-value="(v) => setResult(g, b, v)"
                 />
                 <span v-else class="qr-cell-text">{{ cellValue(g, b) }}</span>
@@ -435,6 +439,8 @@ const HEAD_ROWS = [
   [{ key: '产品编码', label: '产品编码' }, { key: '工单号', label: '工单号' }],
   [{ key: '规格型号', label: '产品型号' }, { key: '检验方案', label: '抽检方案' }],
 ]
+/** 会写长的抬头格:产品型号/抽检方案用多行域(打印按内容撑高);编码/单号保持单行 */
+const PROC_LONG_HEAD = ['规格型号', '检验方案']
 /** 表尾 4 组的可编辑判定(传对象给 canEditHead,保持一处判定逻辑) */
 const FOOT_KEYS = {
   inspector: { key: '检验员' },
@@ -1535,6 +1541,23 @@ defineExpose({ exportProcInspExcel })
     table-layout: fixed !important;
     font-size: 9px !important;
   }
+  /* 打印时文本域按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     检验项目/方法/要求(maxRows 12)与实测数值(maxRows 6)在网页上超出会滚动,
+     打印只印可见行 ⇒ field-sizing 按内容长高,整段上纸。 */
+  body.approval-printing .qr-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
   body.approval-printing .qr-head-table,
   body.approval-printing .qr-foot-table {
     font-size: 9px !important;
@@ -1628,3 +1651,4 @@ defineExpose({ exportProcInspExcel })
 
 
 </style>
+

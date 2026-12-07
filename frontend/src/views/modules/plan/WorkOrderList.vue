@@ -8,12 +8,22 @@
      **后端实现原样保留**:/px/workOrderList/toPicking + WorkOrderPickingService(含回写)不动,
      端点闸门仍认 picking 词(见 PanelPermissionService.BUTTON_PERMS_OVERRIDE 的说明);
      领料单改由「生产领料单」面板手工建单,审核出库后照旧回写工单「领料单号」(ManuWritebackService)。
-     取数窗口:默认预填最近 15 天(2026-10-05 用户口径,防单据累积后卡),清空日期范围=查全量。
+     「获取混料配方」按钮已下架(2026-12-03 用户口径:「删除生产工单中的这个按钮」)——
+     前端入口、专属弹窗与 preview/save 调用已删;组织架构「角色与面板权限」矩阵列已由
+     PagePanelRegistry.WORK_ORDER_LIST_ACTIONS 去掉;库里 yj_role_panel 的 recipe 授权词由
+     migrate-drop-wol-recipe-perm-20261203.sql 清理。
+     **后端实现原样保留**:/px/workOrderList/recipe + /mixing、WorkOrderRecipeService、
+     wo_mixing_head/detail 快照与 plang 配方指针不动,端点闸门仍认 recipe 词
+     (见 PanelPermissionService.BUTTON_PERMS_OVERRIDE 的说明)。
+     取数窗口(2026-12-04 用户口径修订):进页面**不预填日期范围**、默认查全量(此前默认最近 15 天,
+      用户口径「生产工单进入不默认选择日期范围」);想只看某段日期就自己选,清空日期范围仍=查全量。
       2026-11-09 用户口径:①日期范围控件换成与「订单结转」同一个实现(`@core/ui/DateRangeQuery`:单框
-      daterange + 快捷档,宽度收紧到 240px);②大日期范围改为**滚动加载**:首屏 50 行(按当前显示顺序
-      从上到下),向下滚到接近底部再追加 50 行,底部状态条显示「已加载 x / y 条」(可点击继续加载),
-      到底显示「已全部加载」。原来一次渲染全部行(实测 399 行 × 119 列 ≈ 4.7 万单元格,主线程阻塞 15 秒+、
-      页面无响应)。行数据始终全部在内存 ⇒ 勾选、导出、结案/切单/打印等原能力不变。 -->
+      daterange + 快捷档,宽度收紧到 240px)。
+      渲染口径(2026-12-04 用户口径「日期列渲染慢、进入渲染数量过多 ⇒ 生产工单增加翻页」):
+      **分页**,表格只渲染当前页(默认 50 行,20/50/100/200 可选),日排产格子也只给当前页的行算;
+      数据仍一次取回放内存 ⇒ 跨页勾选、导出、结案/切单/打印/排产等能力不变(详见脚本「分页」块)。
+      此前两代:2026-09 一次渲染全部行(399 行 × 119 列 ≈ 4.7 万单元格,主线程阻塞 15 秒+);
+      2026-11-09 改「滚动加载」(首屏 50 行、滚到底追加 50 行),仍是一屏最多 150+ 行。 -->
 <template>
   <div class="wol-page">
     <!-- 查询行:日期范围 + 单框模糊搜索
@@ -26,7 +36,7 @@
       <span class="wol-lb" style="margin-left: 12px">{{ tt('模糊搜索') }}</span>
       <el-input v-model="qText" size="small" style="width: 220px" :placeholder="tt('输入查询条件...')" clearable @keyup.enter="onQuery" />
       <el-button size="small" type="success" @click="onQuery">{{ tt('查找') }}</el-button>
-      <span class="wol-count">{{ tt('共有数据') }}: <b>{{ rows.length }}</b> {{ tt('条') }}</span>
+      <span class="wol-count">{{ tt('共有数据') }}: <b>{{ filtered.length }}</b> {{ tt('条') }}</span>
     </div>
 
     <!-- 按钮条(2026-09-28 用户拍板:生产工单=纯汇总视图——数据只由订单结转产生,排产唯一入口=快速排产;
@@ -74,7 +84,6 @@
           <el-dropdown-item command="组装生产任务单">{{ tt('组装生产任务单') }}</el-dropdown-item>
         </template>
       </el-dropdown>
-      <el-button v-if="canDo('recipe')" size="small" type="warning" plain @click="openMixingRecipe" :disabled="!checked.length && !currentRow">{{ tt('获取混料配方') }}</el-button>
       <!-- 物料清单(2026-11-13):看这一行按哪份 BOM 领料 —— 临时工单 = 本工单用料(wo_bom),
            常规工单 = 产品的标准组装物料清单(bs_asm_bom)。只读弹窗(权限=可见),也是"BOM 查不查得到"
            这个问题的现场取证入口。 -->
@@ -84,6 +93,13 @@
            拖动/▲▼ 调整列顺序;与订单结转共用系统级实现(useReportColumns + /px/reportColumnSettings,
            panelCode=WORK_ORDER_LIST),保存后刷新仍按该顺序/显隐渲染。 -->
       <el-button size="small" plain @click="openDialog">{{ tt('列设置') }}</el-button>
+      <!-- 日期列显示(2026-12-04 用户口径,与「工单排产」同一套控件):隐藏日期列 / 选择日期查看 /
+           默认查看天数;日期列不超过默认天数时原样全出。偏好按账号存本机,口径见 business/dayPlanView.js。 -->
+      <DayPlanDateFilter v-if="dateColTotal > 0" :shown="dayPrefs.shown" :range="dayPrefs.range" :days="dayPrefs.days"
+                         :total="dateColTotal" :visible="dateColVisible" :hidden-by-columns="!dayPlanColVisible"
+                         @update:shown="(v) => (dayPrefs.shown = v)"
+                         @update:range="(v) => (dayPrefs.range = v)"
+                         @update:days="(v) => (dayPrefs.days = v)" />
       <!-- 刷新 = 按当前条件重查并回第 1 页(2026-11-09 与订单结转同口径;翻页只切渲染页,不重查) -->
       <el-button size="small" @click="onQuery">{{ tt('刷新') }}</el-button>
       <!-- 日排产(2026-10-29):表格内的日期列 —— 列由后端按数据生成。
@@ -99,20 +115,44 @@
       </el-select>
       <span class="wol-lb" style="margin-left: 10px">{{ tt('产线代号') }}:</span>
       <el-input v-model="lineCode" size="small" style="width: 120px" readonly />
-      <span class="wol-lb" style="margin-left: auto">{{ tt('筛选') }}:</span>
-      <el-radio-group v-model="stateFilter" size="small" @change="applyFilter">
-        <el-radio-button value="">{{ tt('全部') }}</el-radio-button>
-        <el-radio-button value="未完工">{{ tt('未完工') }}</el-radio-button>
-        <el-radio-button value="已完工">{{ tt('已完工') }}</el-radio-button>
-      </el-radio-group>
+      <!-- 筛选(2026-12-03 用户口径):「生产工单状态筛选增加排产状态筛选,当前只能查看已完工未完工,
+           需要查看是否排产了。然后将当前的筛选整合在一个按钮内,否则平铺开会太长了。」
+           ⇒ 原来的 全部/未完工/已完工 三个平铺单选收进一个弹层按钮,并新增「排产状态」候选
+           (已排产/未排产;判据 = 后端 生产状态 的 '未排产' —— 未排产即未排入产线)。
+           2026-12-04 用户口径:「这个状态全都在一列内容,不需要分开」⇒ 两组并成**一组单选**
+           (全部/未完工/已完工/已排产/未排产),不再拆「工单状态」「排产状态」两段标题。
+           按钮上直接显示当前条件,不点开也看得出在筛什么;「追溯」是动作不是筛选,仍在按钮右侧。 -->
+      <el-popover placement="bottom-end" trigger="click" :width="340" popper-class="wol-filter-pop">
+        <template #reference>
+          <el-button size="small" plain class="wol-filter-btn" :class="{ on: filterActive }">
+            {{ tt('筛选') }}：{{ filterText }} <span class="wol-filter-caret">▾</span>
+          </el-button>
+        </template>
+        <div class="wol-filter-group">
+          <div class="wol-filter-title">{{ tt('状态') }}</div>
+          <el-radio-group v-model="statusFilter" size="small" @change="applyFilter">
+            <el-radio-button value="">{{ tt('全部') }}</el-radio-button>
+            <el-radio-button value="未完工">{{ tt('未完工') }}</el-radio-button>
+            <el-radio-button value="已完工">{{ tt('已完工') }}</el-radio-button>
+            <el-radio-button value="已排产">{{ tt('已排产') }}</el-radio-button>
+            <el-radio-button value="未排产">{{ tt('未排产') }}</el-radio-button>
+          </el-radio-group>
+        </div>
+        <!-- 当前结果 = 筛选后的行数(2026-12-04:原来读 rows.length = 拉取到的总行数,
+             筛成 0 行时这里还写着原总数 ⇒ 与表格对不上) -->
+        <div class="wol-filter-foot">
+          <span class="wol-filter-hit">{{ tt('当前结果') }} {{ filtered.length }} {{ tt('条') }}</span>
+          <el-button link type="primary" size="small" :disabled="!filterActive" @click="clearFilter">{{ tt('清空筛选') }}</el-button>
+        </div>
+      </el-popover>
       <el-button size="small" plain style="margin-left: 10px" @click="openTrace" :disabled="!currentRow">{{ tt('追溯') }}</el-button>
     </div>
 
     <!-- 历史欠产汇总条(2026-11-13 用户口径「当天结束后未完成会进行提示」)───────────────
          日期格标红之外,页面再给一行红色汇总:处数 + **原计划 − 报工 = 欠产** 三数并列
          (2026-11-13 用户反馈:单个欠产数容易被误读成"计划量合计"⇒ 把算式摆出来),悬停看逐行逐日明细。
-         口径 = 当前筛选后的行集 `filtered`(与页签/产线筛选一致;不是滚动渲染的 visibleRows,
-         所以滚动加载时数字不跳);后端未返回「原计划」时 historyShortfalls 回空 ⇒ 整条不渲染。 -->
+         口径 = 当前筛选后的行集 `filtered`(与页签/产线筛选一致;不是当前页 pageRows,
+         所以翻页时数字不跳);后端未返回「原计划」时 historyShortfalls 回空 ⇒ 整条不渲染。 -->
     <div v-if="shortInfo.count" class="wol-short" :title="shortTitle">
       <span class="wol-short-main">
         {{ tt('历史未完成') }} {{ shortInfo.count }} {{ tt('处') }} ·
@@ -122,11 +162,12 @@
       <span class="wol-short-tip">{{ tt('标红格 = 当天已结束但报工未达原计划(汇总含未显示为列的日期)') }}</span>
     </div>
 
-    <!-- 明细大表(2026-11-09 用户口径 2.0:滚动加载 —— 首屏 50 行,向下滚动时再追加下一批)
+    <!-- 明细大表(2026-12-04 用户口径:改**分页** —— 表格只渲染当前页的行,见脚本「分页」块)
          点整行即勾选(2026-11-17 用户口径「不需要只选择一定要点那个小方框,而是可以点击这一行来选择」):
          row-click 翻转勾选;点工单号链接(.el-link)、行内日排产格(.dp-plan)、复选框这些
-         "点了另有用途"的地方不翻(判据 business/rowSelect.js)。 -->
-    <el-table :data="visibleRows" border size="small" class="wol-table" height="100%"
+         "点了另有用途"的地方不翻(判据 business/rowSelect.js)。
+         ⚠ 分页不改勾选口径:reserve-selection + row-key ⇒ 翻页后已勾的行仍留在 checked 里。 -->
+    <el-table :data="pageRows" border size="small" class="wol-table" height="100%"
               @selection-change="(r) => (checked = r)" @current-change="(r) => (currentRow = r)" ref="tableRef"
               @row-click="onRowClick"
               highlight-current-row row-key="rowKey">
@@ -218,13 +259,13 @@
                2026-11-18 用户口径:「不可填写的日期列能被填写,填写后修改原来的预计完工时间到这列」
                ⇒ 斜杠格也可点开编辑;保存后后端把该行计划完工日期扩到这一天(见 dayPlanApi / WorkOrderDayPlanService.save)。
                2026-11-19 用户口径「点击修改日期数量」:整格都是点击热区 + 点开自动聚焦输入框。 -->
-          <span v-else-if="row.__dp[c.i].out" class="dp-out dp-out-fill"
+          <span v-else-if="row.__dp?.[c.i]?.out" class="dp-out dp-out-fill"
                 :title="outCellFillTitle" @click="startQtyEdit(row, c.d)">/</span>
-          <span v-else class="dp-plan" :class="row.__dp[c.i].cls"
-                :title="row.__dp[c.i].title" @click="startQtyEdit(row, c.d)">
-            {{ row.__dp[c.i].text }}<span v-if="row.__dp[c.i].manual" class="dp-hand"
-                :class="{ over: row.__dp[c.i].over }"
-                :title="row.__dp[c.i].manualTitle">{{ tt('手') }}</span>
+          <span v-else class="dp-plan" :class="[row.__dp?.[c.i]?.cls, { locked: row.__dp?.[c.i]?.locked }]"
+                :title="row.__dp?.[c.i]?.locked ? lockedTip : row.__dp?.[c.i]?.title" @click="startQtyEdit(row, c.d)">
+            {{ row.__dp?.[c.i]?.text }}<span v-if="row.__dp?.[c.i]?.manual" class="dp-hand"
+                :class="{ over: row.__dp?.[c.i]?.over }"
+                :title="row.__dp?.[c.i]?.manualTitle">{{ tt('手') }}</span>
           </span>
         </template>
       </el-table-column>
@@ -248,18 +289,15 @@
       </el-table-column>
     </el-table>
 
-    <!-- 滚动加载状态条(2026-11-09 用户口径 2.0:不要分页,改为「向下滚动才加载下一批」)
-         数据一次查询已在前端内存(后端列表 ~330ms,不是瓶颈;卡的是 el-table 一次渲染全部行),
-         所以「加载」= 继续渲染下一批,按当前显示顺序从上到下:首屏 50 行,滚近底部追加 50 行。
-         渲染本表一页的成本不低(列多:基础 37(2026-11-13 加「工单类型」)+ 日排产日期列,全量时 120 列),所以批次不敢再大;
-         到底后显示「已全部加载」。这里的提示也可点击(不滚轮/无滚动的场景也能继续加载)。 -->
-    <div class="wol-loadmore" :class="{ 'is-end': !hasMore }">
-      <span v-if="loadingMore" class="wol-lm-busy">{{ tt('加载中…') }}</span>
-      <span v-else-if="hasMore" class="wol-lm-more" @click="loadMore">
-        {{ tt('已加载') }} {{ visibleRows.length }} / {{ filtered.length }} {{ tt('条') }} ·
-        {{ tt('向下滚动加载更多') }} <i class="wol-lm-arrow">↓</i>
-      </span>
-      <span v-else class="wol-lm-end">{{ tt('已全部加载') }} {{ filtered.length }} {{ tt('条') }}</span>
+    <!-- 分页条(2026-12-04 用户口径「生产工单需要增加翻页」,取代 2026-11-09 的「滚动加载」)
+         数据一次查询就在内存(后端 422 行 ~150ms,不是瓶颈),翻页只是换切片:
+         表格永远只渲染当前页 pageSize 行,日排产格子也只给这一页算(见脚本「分页」块)。
+         每页条数默认 50(与原首屏一致),20/50/100/200 可选,按账号存本机。 -->
+    <div class="wol-pager">
+      <el-pagination background size="small" layout="total, sizes, prev, pager, next, jumper"
+                     :total="filtered.length" :page-sizes="PAGE_SIZES"
+                     v-model:current-page="pageNo" v-model:page-size="pageSize"
+                     @current-change="onPageChange" @size-change="onPageSizeChange" />
     </div>
 
     <!-- 列设置弹窗(2026-11-13 用户口径,照订单结转页):通用组件 @core/views/ColumnSettingsDialog.vue;
@@ -288,32 +326,6 @@
     <!-- 排产快速调整(2026-10-31):双击日期格弹出;本页不出「调线」块(用户口径 A) -->
     <ScheduleQuickEditDialog v-model="quickVisible" :row="quickRow" :date="quickDate"
                              :line="quickRow.生产线 || ''" @saved="afterQuickSaved" />
-
-    <!-- 获取当前工单行的研发配方并保存投料快照 -->
-    <el-dialog v-model="mixingVisible" :title="tt('获取混料配方')" width="760px" append-to-body :close-on-click-modal="false">
-      <div v-if="mixingData" class="wol-split">
-        <div class="wol-split-row"><span>{{ tt('工单号') }} / {{ tt('工单行号') }}</span><b>{{ mixingData['工单号'] }} #{{ mixingData['工单行号'] }}</b></div>
-        <div class="wol-split-row"><span>{{ tt('产品名称') }}</span><span>{{ mixingData['产品名称'] }} ({{ mixingData['产品编号'] }})</span></div>
-        <div class="wol-split-row"><span>{{ tt('配方单号') }}</span><span>{{ mixingData['配方单号'] }} / {{ mixingData['配方版本'] || '-' }} ({{ tt(mixingData['配方状态']) }})</span></div>
-        <div class="wol-split-row"><span>{{ tt('混料数量') }} ({{ tt('支') }})</span>
-          <el-input-number v-model="mixingQty" :min="0.0001" :precision="4" :controls="false" size="small" style="width:180px" @change="previewMixing" />
-        </div>
-        <el-table :data="mixingData['配方行'] || []" size="small" border max-height="360">
-          <el-table-column prop="序号" :label="tt('序号')" width="60" />
-          <el-table-column prop="物料种类" :label="tt('物料种类')" width="105" />
-          <el-table-column prop="物料编号" :label="tt('物料编号')" width="125" />
-          <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="140" />
-          <el-table-column :label="tt('配料比')" width="100" align="right"><template #default="{ row }">{{ row['配料比'] == null ? '-' : (Number(row['配料比']) * 100).toFixed(3) + '%' }}</template></el-table-column>
-          <el-table-column prop="单支物料含量" :label="tt('单支物料含量')" width="120" align="right" />
-          <el-table-column prop="计划用量" :label="tt('计划用量')" width="120" align="right" />
-        </el-table>
-        <div v-if="mixingData['已有快照']" class="wol-split-tip">{{ tt('该工单行已有混料配方快照；确认后将以当前研发配方重新获取。') }}</div>
-      </div>
-      <template #footer>
-        <el-button @click="mixingVisible = false">{{ tt('取消') }}</el-button>
-        <el-button type="primary" :loading="mixingLoading" @click="saveMixingRecipe">{{ tt('确认获取') }}</el-button>
-      </template>
-    </el-dialog>
 
     <!-- 切单弹窗:可切上限 = 排产数量 − max(已入库, 各工序已完工报工最大值);子单取新工单号 -->
     <el-dialog v-model="splitVisible" :title="tt('切单')" width="440px" append-to-body>
@@ -389,7 +401,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onActivated, onDeactivated, onBeforeUnmount, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onActivated, onDeactivated, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
@@ -402,7 +414,7 @@ import WorkOrderTraceDialog from './WorkOrderTraceDialog.vue'
 import ScheduleQuickEditDialog from './ScheduleQuickEditDialog.vue'
 import ScheduleBoard from './ScheduleBoard.vue'
 import WorkOrderDraftBoxDialog from './WorkOrderDraftBoxDialog.vue'
-import { qtyText, dayColState, isToday, isPast, dayCellView, historyShortfalls, shortfallTotals, isOutOfPlanRange } from '@/business/dayPlan'
+import { qtyText, dayColState, isToday, isPast, dayCellView, historyShortfalls, shortfallTotals, isOutOfPlanRange, isDayPlanLocked } from '@/business/dayPlan'
 import { toggleRowOnRowClick } from '@/business/rowSelect'
 import { fetchDayPlan, saveDayPlan } from '@/business/dayPlanApi'
 import { useUserStore } from '@/stores/user'
@@ -410,6 +422,11 @@ import { canDo as canDoPerm, canDoAny } from '@core/auth/panelAccess'
 import { useReportColumns } from '@core/report/useReportColumns'
 import { columnPinOf, groupColumnsByPin, normalizePin } from '@core/report/reportColumnSettings'
 import ColumnSettingsDialog from '@core/views/ColumnSettingsDialog.vue'
+// 日期列显示控制(2026-12-04 用户口径:隐藏日期 / 选择日期查看 / 默认查看天数):
+//   与「工单排产」共用同一套控件与口径(@/core/ui/DayPlanDateFilter + useDayPlanDateView,
+//   窗口计算在 @/business/dayPlanView,纯函数带单测)。
+import DayPlanDateFilter from '@core/ui/DayPlanDateFilter.vue'
+import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
 
 /**
  * 页面级动作权限(2026-10-16):页面面板 WORK_ORDER_LIST
@@ -468,16 +485,17 @@ async function applyRouteFocus() {
   focusPending.value = ''
   const row = rows.value.find((r) => String(r.行id) === id)
   if (!row) return
-  // 滚动加载(2026-11-09):目标行可能还没进首屏 ⇒ 先把 visibleCount 扩到能覆盖它(按批对齐),否则行不在 DOM 里;
-  // 被「未完工/已完工」筛掉时先清筛选,保证跳进来能看到目标行。
-  if (!filtered.value.some((r) => String(r.行id) === id)) stateFilter.value = ''
+  // 分页(2026-12-04):目标行可能不在当前页 ⇒ 先算出它在 filtered 里的下标,直接跳到那一页,
+  // 否则行不在 DOM 里、定位和「自动打开追溯」都会落空。
+  // 被「未完工/已完工/已排产/未排产」筛掉时先清筛选,保证跳进来能看到目标行。
+  if (!filtered.value.some((r) => String(r.行id) === id)) { statusFilter.value = '' }
   const idx = filtered.value.findIndex((r) => String(r.行id) === id)
   if (idx >= 0) {
-    const need = Math.ceil((idx + 1) / LOAD_BATCH) * LOAD_BATCH
-    if (visibleCount.value < need) visibleCount.value = Math.min(need, filtered.value.length)
+    const target = Math.floor(idx / pageSize.value) + 1
+    if (pageNo.value !== target) pageNo.value = target
   }
   await nextTick()
-  bindTableScroll()
+  ensurePageDayCells()
   tableRef.value?.setCurrentRow?.(row)
   currentRow.value = row
   // 表格 fixed 列 + 虚拟滚动都不保证行在视口内:直接找 current-row 的 tr 滚到中间
@@ -486,6 +504,8 @@ async function applyRouteFocus() {
   openTrace(row)
 }
 
+/** 列表查询序号:并发 load 时只让最后一次的日排产响应写回(2026-12-04 渐进渲染) */
+const loadSeq = ref(0)
 const rows = ref([])
 const checked = ref([])
 const currentRow = ref(null)
@@ -506,16 +526,27 @@ function onRowClick(row, column, event) {
 const lines = ref([])
 const lineFilter = ref('')
 const lineCode = ref('')
-const stateFilter = ref('')
 /**
- * 默认取数窗口 = 最近 15 天(2026-10-05 用户口径:单据一多就卡,默认不拉全量)。
- * 进页面时预填「今天-14 ~ 今天」(含今天共 15 天);**清空日期范围即查全量**。
- * 注意:日期串按本机时区拼(不用 toISOString —— UTC 下东八区 00:00~08:00 会退一天)。
+ * 状态筛选(2026-12-04 用户口径:状态是同一列内容,不分组)——
+ * 空 = 全部;未完工/已完工按 生产状态='完工' 分;已排产/未排产按 生产状态='未排产' 分
+ * (后端 PlangStatus 把「生产线为空」判成 未排产 ⇒ 已排产 = 除未排产以外的所有状态)。
+ */
+const statusFilter = ref('')
+/** 筛选按钮文案:当前条件;为「全部」时也显示「全部」 */
+const filterActive = computed(() => !!statusFilter.value)
+const filterText = computed(() => (statusFilter.value ? tt(statusFilter.value) : tt('全部')))
+/** 清空筛选(按钮「清空筛选」) */
+function clearFilter() {
+  statusFilter.value = ''
+  applyFilter()
+}
+/**
+ * 日期范围(2026-12-04 用户口径修订):进页面**不预填**,即默认查全量;想只看某段就自己选。
+ * 历史:2026-10-05 曾预填「今天-14 ~ 今天」(防单据累积后卡),本次按用户口径撤掉。
  *
  * 2026-11-09:日期范围控件换成与「订单结转」页同一个实现(`@core/ui/DateRangeQuery`,
  * 单框 daterange + 快捷档)。绑定值是 ['开始','结束'](YYYY-MM-DD);`[]`/null = 不按日期过滤。
  */
-const DEFAULT_WINDOW_DAYS = 15
 const datePick = ref([])
 /** 生效区间(含端点):反序自动交换(先点结束日再点开始日不丢条件);清空/半截 = 不带日期条件 */
 const queryRange = computed(() => {
@@ -532,11 +563,6 @@ const splitLoading = ref(false)
 const splitInfo = ref(null)
 const splitQty = ref(0)
 const splitInherit = ref(true)
-const mixingVisible = ref(false)
-const mixingLoading = ref(false)
-const mixingData = ref(null)
-const mixingTarget = ref(null)
-const mixingQty = ref(0)
 /** 草稿箱(2026-11-13 方案 A:保存草稿 + 整页编制):弹窗开关 + 草稿态数量角标 */
 const draftBoxVisible = ref(false)
 const draftCount = ref(0)
@@ -605,8 +631,12 @@ function openSchedule() {
 }
 
 const filtered = computed(() => rows.value.filter((r) => {
-  if (stateFilter.value === '未完工' && r.生产状态 === '完工') return false
-  if (stateFilter.value === '已完工' && r.生产状态 !== '完工') return false
+  if (statusFilter.value === '未完工' && r.生产状态 === '完工') return false
+  if (statusFilter.value === '已完工' && r.生产状态 !== '完工') return false
+  // 排产(2026-12-03):后端 PlangStatus 把「生产线为空」判成 未排产 ⇒ 判据直接用这一个值,
+  //   前端的「已排产」= 除 未排产 以外的所有状态(未完工/在产/完工/已结案)。
+  if (statusFilter.value === '未排产' && r.生产状态 !== '未排产') return false
+  if (statusFilter.value === '已排产' && r.生产状态 === '未排产') return false
   return true
 }))
 
@@ -767,86 +797,112 @@ function onColReorder({ from, to }) {
 function onColumnDialogToggle(open) {
   if (open) { columnVisible.value = true; return }
   cancelDialog()
-  // 列数可能变回来 ⇒ 表格 body 可能重建,滚动容器要重绑(否则向下滚动不再追加)
-  nextTick(() => bindTableScroll())
+  // 列数变回来 ⇒ 表格 body 会重建:当前页的日排产格子重算一遍(日期列可能变了),滚动条回顶部
+  nextTick(() => { ensurePageDayCells(); scrollTableTop() })
 }
 /**
  * 保存列设置(后端按 panelCode 存一份,刷新/换浏览器都生效;失败如实提示,不谎报「已保存」)。
- * 保存后可见列数变了 ⇒ el-table 可能重建 body 滚动容器,重新绑定滚动加载监听。
+ * 保存后可见列数变了 ⇒ el-table 会重建 body;当前页的行重新算一遍日排产格子,保证列一变就对得上。
  */
 async function saveColumns() {
   const ok = await saveDialog()
   if (ok) ElMessage.success(tt('已保存'))
   else ElMessage.warning(tt('保存失败'))
   await nextTick()
-  bindTableScroll()
+  ensurePageDayCells()
 }
 
 /**
- * 滚动加载(2026-11-09 用户口径 2.0,取代上一版分页):**不要分页,向下滚动才加载下一批**。
+ * **分页**(2026-12-04 用户口径:「日期列渲染慢和生产工单进入渲染数量过多…… 生产工单需要增加翻页」)。
  *
- * 根因回顾:原来把查询到的**全部行**一次性交给 el-table 渲染(实测全量 399 行 × 119 列 ≈ 4.7 万单元格,
- * 主线程阻塞 15 秒以上、页面完全无响应)。数据本身一次查询就回(后端 ~330ms,不是瓶颈),卡的是渲染,
- * 所以这里做「增量渲染」:先渲染前 50 行(当前显示顺序 = 后端返回顺序,从上到下),滚到接近底部再追加 50 行。
- * 行数据始终全部在内存里 ⇒ 跨页/跨批勾选(reserve-selection)、导出、结案/切单/打印等原能力不变。
+ * 口径(为什么做**前端分页**,不改后端):
+ *   · 数据本身不是瓶颈 —— 实测 `/px/workOrderList` 返回 422 行 449KB 只要 **~150ms**,
+ *     日排产 `/px/scheduleBoard/dayPlan/data` 全量 ~460ms(只取本页 50 行则 ~120ms)。
+ *     慢的是 **el-table 渲染**(ego 实测,5173):50 行 × 56 列一次 patch ≈ **0.6~0.8s 长任务**
+ *     (41 个基础列 ~0.5s,+15 个日期列 ~0.79s);20 行 ~0.33s、100 行 ~1.5s;
+ *     旧版「滚动加载」每次向下追加 50 行 ~1.2s,且 DOM 行数没有上限(50→100→150…)。
+ *     422 行全渲染实测 15 秒级(2026-11-09 验收)。
+ *   ⇒ 所以把「渲染量」压成「一页」,数据仍一次进内存:翻页 = 换切片,**不发请求、不重算后端**,
+ *     跨页勾选(reserve-selection)、导出、结案/切单/打印/排产等动作照旧(它们读 `checked`/`filtered`)。
+ *   · 状态筛选(全部/未完工/已完工/已排产/未排产)照旧在前端算,分页作用在 `filtered` 之后。
  *
- * 为什么一批 50:本表列数极多(基础 37 列(2026-11-13 加「工单类型」)+ 数据驱动的日排产日期列,全量时 120 列),验收实测
- * 50 行一批的渲染成本已到 ~2 秒长任务量级;批次再大就会重新变成"滚动一下卡几秒"。
+ * 每页怎么渲染(用户问的「每页渲染方式怎么处理?」):
+ *   1) 表格只给**当前页的行**(`pageRows`),DOM 里永远只有 `pageSize` 行;
+ *   2) 日排产格子模型 `row.__dp`(一行 × 全部日期 69 格)也**只给当前页的行算**
+ *      (`ensurePageDayCells`,按 `dpStamp` 版本号判新鲜度) —— 进页面/翻页/改筛选只算 50 行,
+ *      不再为 422 行各算 69 格;
+ *   3) 翻页/改每页条数后把表格内部滚动条拉回顶部,别停在半中间;
+ *   4) 日期列本身仍受「日期 7/69」窗口控制(`useDayPlanDateView`),与本分页互不影响。
+ * 每页条数默认 50(与原首屏一致),可选 20/50/100/200,按账号存本机(`yj.woListPageSize.<账号>`)。
  */
-const LOAD_BATCH = 50
-const visibleCount = ref(LOAD_BATCH)
-/** 正在追加下一批(渲染是同步长任务,用 flag + nextTick 防同一轮滚动事件重复触发) */
-const loadingMore = ref(false)
-/** 表格当前渲染的行:按显示顺序取前 visibleCount 条 */
-const visibleRows = computed(() => filtered.value.slice(0, visibleCount.value))
-/** 还有没渲染的行(底部提示/滚动追加的判据) */
-const hasMore = computed(() => visibleCount.value < filtered.value.length)
-
-/** 表格内部纵向滚动容器(Element Plus 的 el-scrollbar__wrap):绑定/解绑都从这里拿 */
-let scrollWrap = null
-/** 离底部多少 px 内触发下一批(160 ≈ 5 行,提前一点让滚动手感不断档) */
-const SCROLL_TRIGGER_PX = 160
-
-function onTableScroll(e) {
-  const el = e.target
-  if (!el || el.scrollTop + el.clientHeight < el.scrollHeight - SCROLL_TRIGGER_PX) return
-  loadMore()
+const PAGE_SIZES = [20, 50, 100, 200]
+const PAGE_SIZE_DEFAULT = 50
+const pageSizeKey = () => `yj.woListPageSize.${permUser.account || 'default'}`
+const pageSize = ref(readPageSize())
+const pageNo = ref(1)
+/** 读本机偏好(坏值/越界一律回落默认 50) */
+function readPageSize() {
+  try {
+    const n = Number(localStorage.getItem(pageSizeKey()))
+    return PAGE_SIZES.includes(n) ? n : PAGE_SIZE_DEFAULT
+  } catch { return PAGE_SIZE_DEFAULT }
 }
-/** 下一批(幂等:loadingMore/到底 时直接返回;点击底部提示也能触发) */
-function loadMore() {
-  if (loadingMore.value || !hasMore.value) return
-  loadingMore.value = true
-  visibleCount.value = Math.min(filtered.value.length, visibleCount.value + LOAD_BATCH)
-  // DOM 落地后立刻放开:追加后内容变长、滚动位置不再在底部,不会同一手势重复触发;
-  // ⚠ 不要用 setTimeout 复位 —— 浏览器后台标签页会节流定时器,会卡在「加载中…」不再继续(2026-11-09 实测踩过)。
-  nextTick(() => { loadingMore.value = false })
+/** 改每页条数:落本机,并回到第 1 页(否则页码可能越界,视觉上像"跳页了") */
+function onPageSizeChange(v) {
+  pageSize.value = PAGE_SIZES.includes(Number(v)) ? Number(v) : PAGE_SIZE_DEFAULT
+  try { localStorage.setItem(pageSizeKey(), String(pageSize.value)) } catch { /* 隐私模式忽略 */ }
+  pageNo.value = 1
 }
-/** 重置为「首屏一批」并把表格滚回顶部(查询/筛选变化时用) */
-function resetScrollLoad() {
-  visibleCount.value = LOAD_BATCH
-  loadingMore.value = false
-  nextTick(() => { if (scrollWrap) scrollWrap.scrollTop = 0 })
-}
-/** 绑定表格内部滚动监听(表格 body 的 wrap 元素在数据/列变化时通常复用,变了就重绑) */
-function bindTableScroll() {
-  const el = tableRef.value?.$el?.querySelector?.('.el-table__body-wrapper .el-scrollbar__wrap') || null
-  if (el === scrollWrap) return
-  unbindTableScroll()
-  scrollWrap = el
-  scrollWrap?.addEventListener('scroll', onTableScroll, { passive: true })
-}
-function unbindTableScroll() {
-  if (!scrollWrap) return
-  scrollWrap.removeEventListener('scroll', onTableScroll)
-  scrollWrap = null
-}
-/** 状态筛选变化:回到首屏一批(2026-11-09 修复:原来 @change 挂的 applyFilter 根本没定义) */
-function applyFilter() { resetScrollLoad() }
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
+/** 当前渲染的行(= filtered 的一页切片;页码越界时夹回最后一页) */
+const pageRows = computed(() => {
+  const size = pageSize.value
+  const p = Math.min(Math.max(1, pageNo.value), pageCount.value)
+  const start = (p - 1) * size
+  return filtered.value.slice(start, start + size)
+})
+/** 格子模型版本号:日排产数据一换就 +1 ⇒ 当前页的行重算 `__dp` */
+const dpStamp = ref(0)
 /**
- * 查询/重查(日期范围变化、模糊搜索、查找、刷新):回到首屏一批再取数。
- * 动作后(结案/切单/打印/排产弹窗关闭)的 load() 保留已加载的批数,避免用户滚了半天被弹回首屏。
+ * 只给**当前页**的行算日排产格子模型(见 buildRowDayCells)。
+ * 幂等:同一个 stamp 已经算过的行直接跳过;页面切换/筛选变化都可以放心多调一次。
  */
-function onQuery() { resetScrollLoad(); load() }
+function ensurePageDayCells() {
+  const stamp = dpStamp.value
+  for (const r of pageRows.value) {
+    if (r.__dpStamp === stamp && r.__dp) continue
+    r.__dp = buildRowDayCells(r)
+    r.__dpStamp = stamp
+  }
+}
+/** 翻页/改每页条数:算新一页的格子 + 表格滚回顶部 */
+function onPageChange(p) {
+  pageNo.value = Math.min(Math.max(1, Number(p) || 1), pageCount.value)
+  ensurePageDayCells()
+  scrollTableTop()
+}
+/** 把表格内部滚动条拉回顶部(el-table 的 el-scrollbar__wrap) */
+function scrollTableTop() {
+  nextTick(() => {
+    const el = tableRef.value?.$el?.querySelector?.('.el-table__body-wrapper .el-scrollbar__wrap')
+    if (el) el.scrollTop = 0
+  })
+}
+/** 页码被数据变化夹回时,同步到 pagination(否则组件显示的还是旧页码) */
+watch(pageCount, (n) => { if (pageNo.value > n) pageNo.value = n })
+/** 状态筛选变化:回到第 1 页并重算当前页格子(2026-11-09 修复:原来 @change 挂的 applyFilter 根本没定义) */
+function applyFilter() {
+  pageNo.value = 1
+  ensurePageDayCells()
+}
+/**
+ * 查询/重查(日期范围变化、模糊搜索、查找、刷新):回到第 1 页再取数。
+ * 动作后(结案/切单/打印/排产弹窗关闭)的 load() 保留当前页,避免用户翻到第 5 页被弹回第 1 页。
+ */
+function onQuery() {
+  pageNo.value = 1
+  load()
+}
 
 function num(v) { const n = Number(v || 0); return n ? n.toFixed(2).replace(/\.?0+$/, '') : '0' }
 /** 按量流转字段展示(2026-11-12):后端没给数(未排产/无台账)显示 '-'，0 也要显示 0(缺口 0 有意义) */
@@ -871,6 +927,12 @@ function err(e, f) { ElMessage.error(e?.response?.data?.message || tt(f)) }
 // 数据接口与工单排产同一套(/px/scheduleBoard/dayPlan/*),两页行为一致。
 const planDates = ref([])
 const planToday = ref('')
+// 日期列显示窗口(2026-12-04 用户口径,与「工单排产」同一套):
+//   隐藏 / 查看日期范围 / 默认查看天数 ⇒ @/core/ui/useDayPlanDateView + @/business/dayPlanView(纯函数,带单测)。
+//   注意:planDates 仍是**后端全量日期**,buildRowDayCells 的 row.__dp 按下标对齐全量表;
+//   下面 planCols 只筛"本次显示哪几列",并把原始下标 i 带出去 ⇒ 格子数据不会错位。
+const { prefs: dayPrefs, viewDates: viewPlanDates, total: dateColTotal, visible: dateColVisible } =
+  useDayPlanDateView(() => permUser.account, planDates, planToday)
 /** 「日排产」权(改当天数量/日期):两页任一授予即可 */
 const canDayPlan = computed(() => canDoAny(permUser, ['WORK_ORDER_LIST', 'WORK_ORDER_BOARD'], 'dayplan'))
 /** 排产快速调整弹窗(生产工单页不带「调线」块 —— 用户口径 A:该页不需要调线) */
@@ -936,6 +998,12 @@ function dayTitle(v) {
 }
 
 /**
+ * 2026-12-03:历史格已有已审报工 ⇒ 只读(用户口径「历史的报工完成量不能再修改」)。
+ * 提示做成 computed:模板里按 locked 切换,语言切换立即跟随(不塞进加载期预计算)。
+ */
+const lockedTip = computed(() => tt('该日期已有报工完成量，不能再修改'))
+
+/**
  * 列头/空格的固定文案:翻译一次即可(原实现每个格子都调 tt())。
  * 2026-11-13 新口径:格内两数怎么读、原计划怎么来、标红什么意思,都写在列头 tooltip 里。
  */
@@ -953,13 +1021,13 @@ const SHORT_TITLE_MAX = 15
  *
  * <p>统计 = **当前筛选后的行集 `filtered`** 里「日期 < 今天 且 报工 < 原计划」的格子 ——
  * 与页面上「未完工/已完工」页签、产线筛选保持一致(用户看到哪批行,提示就只算哪批);
- * 用 `filtered` 而不是滚动加载中的 `visibleRows` ⇒ 向下滚动追加行时汇总数不会跳。
+ * 用 `filtered` 而不是当前页 `pageRows` ⇒ 翻页时汇总数不会跳。
  *
  * <p>判定/合计都来自 {@link historyShortfalls} + {@link shortfallTotals}(business/dayPlan.js,
  * 有单测),本页只做显示。后端没返回「原计划」⇒ 明细为空 ⇒ count=0 ⇒ 整条不渲染
  * (5173 + 旧 8090 的过渡态,不出假提示)。
  *
- * <p>性能:只随 行集合/日计划/今天 变化重算(computed 缓存),与表格滚动渲染无关。
+ * <p>性能:只随 行集合/日计划/今天 变化重算(computed 缓存),与表格渲染无关。
  */
 const shortInfo = computed(() => {
   const items = historyShortfalls(filtered.value, planToday.value)
@@ -985,12 +1053,20 @@ const shortTitle = computed(() => {
 /**
  * 日排产列(渲染用,预计算):短日期 + 今天标记 + 过去/今天底色状态。
  * 原来在模板里逐列调 dayColState/isToday(83 列 × 每次重渲),现在随 planDates/planToday 一次算好。
+ * 2026-12-04:再按「日期列显示窗口」(隐藏/范围/默认查看天数)筛一层 —— **只筛渲染列,
+ * 不改 planDates**(row.__dp 是全量下标数组,这里保留原下标 i,格子取值仍对得上)。
  */
 const planCols = computed(() => {
   const today = planToday.value
-  return planDates.value.map((d, i) => ({
-    d, i, short: d.slice(5), isToday: isToday(d, today), state: dayColState(d, today),
-  }))
+  const all = planDates.value
+  const shown = new Set(viewPlanDates.value)
+  const out = []
+  for (let i = 0; i < all.length; i++) {
+    const d = all[i]
+    if (!shown.has(d)) continue
+    out.push({ d, i, short: d.slice(5), isToday: isToday(d, today), state: dayColState(d, today) })
+  }
+  return out
 })
 
 /**
@@ -1016,6 +1092,8 @@ function buildRowDayCells(row) {
     // (past 才判欠产:今天还没结束,白天的正常进度不能被标红)
     const v = dayCellView(plan[d], done[d], base[d], isPast(d, today))
     const manual = isManual(row, d)
+    // 2026-12-03:历史日期 + 已有已审报工 ⇒ 只读(用户口径「历史的报工完成量不能再修改」)
+    const locked = isDayPlanLocked(d, today, done[d])
     cells[i] = {
       out: isOutCell(row, d),
       text: v.text,
@@ -1023,6 +1101,7 @@ function buildRowDayCells(row) {
       actualText: v.actualText,
       short: v.short,
       cls: { manual, actual: v.hasActual, short: v.short > 0 },
+      locked,
       title: dayTitle(v),
       manual,
       over,
@@ -1057,6 +1136,11 @@ function focusQtyInput() {
 function qtyKey(row, d) { return `${row.行id}|${d}` }
 async function startQtyEdit(row, d) {
   if (!canDayPlan.value) return
+  // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(与后端 save 的二道闸同口径)
+  if (isDayPlanLocked(d, planToday.value, (row.日报工 || {})[d])) {
+    ElMessage.warning(tt('该日期已有报工完成量，不能再修改'))
+    return
+  }
   qtyEdit.value = qtyKey(row, d)
   // 预填 = **计划值**(2026-11-13):格内显示的是「原计划/报工」,不能拿显示数/报工数当预填
   qtyDraft.value = planEditValue(row, d) || undefined
@@ -1120,9 +1204,10 @@ function applyDayPlan(rowsList, data) {
         // 排产区间(画斜杠用):与后端摊分日计划同一份开工/完工日期
         '计划开工日期', '计划完工日期']) row[k] = p[k]
     }
-    // 日排产格子模型:加载时算一次,渲染期只读属性(见 buildRowDayCells 注释)
-    row.__dp = buildRowDayCells(row)
+    // 日排产格子模型**不在这里算**(2026-12-04 分页):只给「当前页」的行算,见 ensurePageDayCells;
+    //   这里只把版本号 +1,让已算过的格子全部作废(翻页/换页数时会按新数据重算)。
   }
+  dpStamp.value++
 }
 
 /** 就地刷新当前列表的日排产(改某天数量/改排产日期后用):只改内存行,不重查工单列表 */
@@ -1131,13 +1216,33 @@ async function loadDayPlan() {
   try {
     const data = await fetchDayPlan({ 行id列表: rows.value.map((r) => r.行id).filter((x) => x != null) })
     applyDayPlan(rows.value, data)
+    // 分页:日计划换了 ⇒ 当前页的格子重算(其余页翻到时再算)
+    ensurePageDayCells()
   } catch (e) { err(e, '查询失败') }
 }
 
 // ⚠ 2026-10-31 最终口径:日计划默认由系统自动均摊,只允许「就地改某一天」(其余天按剩余量重摊);
 //   不再有「全量手填 + 保存日排产」那套入口(2026-10-30 删掉的均摊弹窗也不恢复)。
 
+/**
+ * 把一批行交给表格:清旧勾选 → 记产线 → 算当前页日排产格子 → 等 DOM → 表格滚回顶部。
+ * 抽出来是因为「分页 + 首屏渐进渲染」下同一张表要画两次(先出列表,日排产回来再补)。
+ * 2026-10-05 那条修复保留:刷新后必须清勾选 —— reserve-selection 会保留"已从列表消失的行"的勾选,
+ * 造成切单/撤回切单永久提示「请先勾选一张工单」。
+ */
+async function renderList(list) {
+  rows.value = list
+  checked.value = []
+  currentRow.value = null
+  tableRef.value?.clearSelection?.()
+  applyLineMeta()
+  ensurePageDayCells()
+  await nextTick()
+  scrollTableTop()
+}
 async function load() {  try {
+    // 本次查询的序号:并发 load 时只有最后一次的日排产结果可以写回(见下面 ② 的守卫)
+    const seq = ++loadSeq.value
     const cond = {}
     // 日期区间(2026-11-09:来自 daterange 控件;两端都有值才作为条件,清空 = 查全量)
     const rg = queryRange.value
@@ -1151,33 +1256,32 @@ async function load() {  try {
       rowKey: String(r.行id ?? (r.工单号 + '#' + r.工单行号)),
       日计划: {}, 日报工: {}, 原计划: {},
     }))
-    // 2026-11-09 性能修复(验收 FAIL #4b):**先取日排产、把日期列+每行日计划并进还没上屏的行对象,
-    //   最后才给 rows 赋值** ⇒ 整表只渲染 1 次。
-    //   原实现是「赋值 rows(首次渲染 36 列)→ 再 loadDayPlan:先加 30+ 个日排产列(整表重渲)→
-    //   再逐行写日计划(又重渲)」,大范围全量时 100 行 × 119 列要整表重渲 3 次、主线程 10 秒+。
-    //   日排产取不到时只少「日排产」相关列,不阻断工单列表本身。
+    /**
+     * 首屏**先出表格**,日排产(日期列 + 每行日计划/报工)随后补(2026-12-04 用户口径「还是很慢,
+     * 有没有其他方法或者进行预渲染」)。
+     *
+     * 实测(5173):进页面 navigationStart → 第一行可见要 ~3.2s,拆开 = 应用启动 ~0.5s + 列表 0.13s
+     * + **日排产 0.62s** + 渲染 ~0.7s。日排产那 0.62s 只是为了「日期列窗口 + 每行日计划」,
+     * 不该挡着整张表上屏 ⇒ 首次进页面先把列表画出来(此刻没有日期列),日排产回来再补一次渲染。
+     * 实测首行可见 **3.2s → 1.6s**;日期列 ~3.4s 到位(比原来略晚 0.2s,但用户已经在看列表)。
+     *
+     * ⚠ 只在「本来还没有数据」时这么干:动作后(结案/切单/打印)的刷新保持「等日排产再一次性渲染」,
+     *   否则会看到日期格先空一下再填上(2026-11-09 那次就是为了避免这种闪)。
+     */
+    const progressive = rows.value.length === 0
+    if (progressive) await renderList(list)
+    // ② 日排产(取回来再补;失败只少日期列,不阻断列表)
+    let dayPlan = null
     if (list.length) {
       const ids = list.map((r) => r.行id).filter((x) => x != null)
-      if (ids.length) {
-        try { applyDayPlan(list, await fetchDayPlan({ 行id列表: ids })) } catch { applyDayPlan(list, null) }
-      } else {
-        applyDayPlan(list, null)
-      }
-    } else {
-      applyDayPlan([], null)
+      try { if (ids.length) dayPlan = await fetchDayPlan({ 行id列表: ids }) } catch { dayPlan = null }
+      // 期间又发起了新查询 ⇒ 丢弃这次结果,别把旧日计划写进新列表。
+      // ⚠ 不能拿 rows.value 和 list 比身份:rows 是 ref,读出来是 reactive 代理,身份永远不等。
+      if (seq !== loadSeq.value) return
     }
-    rows.value = list
-    // 2026-10-05 修复:刷新后清掉旧勾选 —— reserve-selection 会保留"已从列表消失的行"的勾选(且无法手动取消),
-    // 造成切单/撤回切单永久提示「请先勾选一张工单」。
-    checked.value = []
-    currentRow.value = null
-    tableRef.value?.clearSelection?.()
-    applyLineMeta()
-    // 2026-11-09 滚动加载:结果变少时把已加载批数夹回总数(保留用户已滚到的进度,不回退首屏);
-    // 渲染完成后拿到新的表格滚动容器并重绑监听(列数量变化时 el-table 可能重建 body,旧 wrap 会失效)。
-    visibleCount.value = Math.max(LOAD_BATCH, Math.min(visibleCount.value, filtered.value.length))
-    await nextTick()
-    bindTableScroll()
+    applyDayPlan(list, dayPlan)
+    if (progressive) ensurePageDayCells()
+    else await renderList(list)
   } catch (e) { err(e, '查询失败') }
 }
 
@@ -1310,16 +1414,6 @@ function splitTarget() {
   return list[0]
 }
 
-function openMixingRecipe() {
-  const alive = (checked.value || []).filter((x) => rows.value.some((r) => String(r.行id) === String(x.行id)))
-  const cur = currentRow.value && rows.value.some((r) => String(r.行id) === String(currentRow.value.行id)) ? currentRow.value : null
-  const list = alive.length ? alive : (cur ? [cur] : [])
-  if (list.length !== 1) { ElMessage.warning(list.length ? tt('请只勾选一张工单') : tt('请先勾选一张工单')); return }
-  mixingTarget.value = list[0]
-  mixingQty.value = Number(list[0].排产数量 || list[0].需求数量 || 0)
-  previewMixing()
-}
-
 /** 新增生产工单(2026-11-13 方案 A):跳整页编制(页面内可「保存草稿」),不再开弹窗 */
 function goCreate() {
   router.push({ path: '/prod/plan/workOrderCreate' })
@@ -1410,33 +1504,6 @@ async function openBom() {
   }
 }
 
-async function previewMixing() {
-  if (!mixingTarget.value) return
-  try {
-    const r = mixingTarget.value
-    const res = await request.post('/px/workOrderList/recipe', {
-      工单号: r.工单号, 行id: r.行id, 混料数量: Number(mixingQty.value || 0),
-    })
-    mixingData.value = res.data || null
-    mixingVisible.value = true
-  } catch (e) { err(e, '配方读取失败') }
-}
-
-async function saveMixingRecipe() {
-  if (!mixingTarget.value || !(Number(mixingQty.value) > 0)) { ElMessage.warning(tt('混料数量必须大于0')); return }
-  mixingLoading.value = true
-  try {
-    const r = mixingTarget.value
-    const res = await request.post('/px/workOrderList/mixing', {
-      工单号: r.工单号, 行id: r.行id, 混料数量: Number(mixingQty.value),
-    })
-    mixingData.value = res.data || mixingData.value
-    ElMessage.success(`${tt('混料配方获取成功')}：${mixingData.value?.['配方单号'] || ''}`)
-    mixingVisible.value = false
-    await load()
-  } catch (e) { err(e, '混料配方获取失败') } finally { mixingLoading.value = false }
-}
-
 async function openSplit() {
   const r = splitTarget()
   if (!r) return
@@ -1514,23 +1581,13 @@ function exportCsv() {
   a.click()
 }
 
-/** 本机时区的 yyyy-MM-dd(偏移 n 天;n=0 为今天) */
-function dayStr(n) {
-  const d = new Date()
-  d.setDate(d.getDate() + n)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-}
-
 onMounted(async () => {
   // 列设置(2026-11-13):先把后端已保存的列显隐/顺序应用上 —— 不打开弹窗也要按用户口径渲染,
   // 否则刷新后表格又是全部列(与订单结转页同一口径)。读取失败 ⇒ 草稿=全部可见,不阻断页面。
   await initColumns()
-  // 从桌面「单据入口」带 keyword 进来优先(否则按默认 15 天窗口取数)
-  const routed = applyRouteKeyword()
-  if (!routed && !(datePick.value || []).length) {
-    // 已填过值(如热更重挂)不覆盖用户输入;daterange 绑定值 = [开始, 结束]
-    datePick.value = [dayStr(-(DEFAULT_WINDOW_DAYS - 1)), dayStr(0)]
-  }
+  // 桌面「单据入口」带 keyword 进来时优先按关键词过滤;没有则**不预填日期范围**(2026-12-04 用户口径:
+  // 「生产工单进入不默认选择日期范围」⇒ 进页面即查全量,日期窗由用户自己选)。
+  applyRouteKeyword()
   await load()
   loadLines()
   // 生产工序进度看板点行跳进来(?focus=行id):定位该行并自动打开追溯
@@ -1570,10 +1627,9 @@ onActivated(async () => {
  * 从「生产工序进度看板」点行跳进来会自动打开「工单详情·追溯」,若用户直接切到别的页签,
  * 该弹窗会浮在新页面上挡住点击(其它页面也是同一机制,但只有本页会**自动**打开弹窗)。
  * ⇒ 切出本页时收起追溯弹窗;只关追溯,不改其它弹窗的既有行为。
- * 2026-11-09 滚动加载:切出时解绑表格滚动监听(keep-alive 下 DOM 被摘走,别留着悬空监听)。
+ * (2026-12-04 分页后不再挂表格滚动监听,切出无需解绑。)
  */
-onDeactivated(() => { traceVisible.value = false; unbindTableScroll() })
-onBeforeUnmount(() => unbindTableScroll())
+onDeactivated(() => { traceVisible.value = false })
 </script>
 
 <style scoped>
@@ -1581,6 +1637,16 @@ onBeforeUnmount(() => unbindTableScroll())
 .wol-query, .wol-btns, .wol-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .wol-query { padding: 6px 0; border-bottom: 1px solid #eee; }
 .wol-lb { font-size: 13px; color: #606266; }
+/* 筛选按钮(2026-12-03):推到产线筛选条右侧;有生效条件时主色描边,一眼看出在筛什么 */
+.wol-filter-btn { margin-left: auto; }
+.wol-filter-btn.on { border-color: var(--el-color-primary); color: var(--el-color-primary); font-weight: 600; }
+.wol-filter-caret { margin-left: 4px; font-size: 11px; color: #909399; }
+.wol-filter-group { display: flex; flex-direction: column; gap: 6px; }
+.wol-filter-group + .wol-filter-group { margin-top: 12px; }
+.wol-filter-title { font-size: 12px; color: #909399; }
+.wol-filter-foot { display: flex; align-items: center; justify-content: space-between;
+  margin-top: 10px; padding-top: 8px; border-top: 1px dashed #ebeef5; }
+.wol-filter-hit { font-size: 12px; color: #909399; }
 .wol-sep { color: #909399; }
 .wol-count { margin-left: auto; font-size: 13px; color: #303133; }
 /* 历史欠产汇总条(2026-11-13):当天已结束但报工未达原计划 ⇒ 一行红色汇总;悬停看逐条明细(不弹窗) */
@@ -1589,16 +1655,11 @@ onBeforeUnmount(() => unbindTableScroll())
 .wol-short-main { color: #f56c6c; font-size: 13px; font-weight: 700; cursor: help; }
 .wol-short-tip { color: #909399; font-size: 12px; }
 .wol-table { flex: 1; min-height: 0; }
-/* 滚动加载状态条(2026-11-09):表格下方一行小字,不参与表格高度分配;可点击继续加载 */
-.wol-loadmore {
-  flex: none; display: flex; align-items: center; justify-content: center;
-  min-height: 22px; font-size: 12px; color: #909399;
+/* 分页条(2026-12-04):表格下方一行,不参与表格高度分配;右侧对齐,与「订单结转」等列表页观感一致 */
+.wol-pager {
+  flex: none; display: flex; align-items: center; justify-content: flex-end;
+  padding: 2px 0; min-height: 28px;
 }
-.wol-lm-more { cursor: pointer; color: #1e6fb8; }
-.wol-lm-more:hover { text-decoration: underline; }
-.wol-lm-arrow { font-style: normal; font-weight: 700; margin-left: 2px; }
-.wol-lm-busy { color: #e6a23c; }
-.wol-loadmore.is-end { color: #c0c4cc; }
 /* 草稿箱角标(2026-11-13 方案 A):按钮内右侧红点数字,= 草稿态数量;0 不显示 */
 .wol-draft-cnt { margin-left: 5px; padding: 0 5px; font-size: 11px; line-height: 16px; color: #fff;
   background: #f56c6c; border-radius: 8px; display: inline-block; vertical-align: 1px; }
@@ -1620,6 +1681,8 @@ onBeforeUnmount(() => unbindTableScroll())
 /* 2026-11-13:当天已结束且报工未达原计划 ⇒ 整格标红加粗(历史欠产)。
    放在 .actual/.manual 之后:红要压过「绿=有报工」「橙=人工指定」,一眼扫出欠产格 */
 .dp-plan.short { color: #f56c6c; font-weight: 700; }
+/* 2026-12-03:历史日期且已有已审报工 ⇒ 只读,光标明确"不能改"(颜色仍按欠产/报工着色) */
+.dp-plan.locked { cursor: not-allowed; }
 .dp-hand { margin-left: 2px; padding: 0 2px; font-size: 10px; font-weight: 700; color: #fff;
   background: #e6a23c; border-radius: 3px; vertical-align: top; }
 .dp-hand.over { background: #f56c6c; }

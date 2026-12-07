@@ -1,0 +1,5 @@
+const task = await taskSpace('selfmade-insp-20261204')
+const page = task.page('p1')
+const snap = await page.snapshot()
+const lines = String(snap).split('\n').filter((l) => l.includes('保存') || l.includes('提交审批') || l.includes('审核') || l.includes('approval') || l.includes('button'))
+console.log(lines.join('\n'))

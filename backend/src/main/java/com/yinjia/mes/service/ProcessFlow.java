@@ -112,9 +112,30 @@ public final class ProcessFlow {
      * @param route 本行工艺路线编码(可空 ⇒ 兜底 {@link #DEFAULT_OPS})
      */
     public static List<Step> steps(JdbcTemplate jdbc, String plNo, Long rowId, double plSl, String route) {
-        if (plNo == null || plNo.isBlank()) return new ArrayList<>();
         // 数据侧只做"取数",算式统一走下面的纯计算重载(两处不可能出现两套公式)
-        List<Map<String, Object>> rls = routeLines(jdbc, route);
+        return stepsOf(jdbc, plNo, rowId, plSl, routeLines(jdbc, route));
+    }
+
+    /**
+     * **只按路线算**(不做 {@link #DEFAULT_OPS} 兜底):路线为空/编码查不到明细 ⇒ 空表。
+     *
+     * <p>给「必须知道这条路线上到底有哪几道」的调用方用 —— 例:{@code WorkReportController.context}
+     * 用**路线**当手机报工页的工序清单(2026-12-04),而不是只读预排台账 {@code wo_process_line}。
+     * 为什么不能直接用 {@link #steps}:路线缺失时它会兜底成「混料/成型/切炭/组装/装箱」五道,
+     * 页面就会凭空多出根本没排过的工序;台账才是有没有一个工序的可靠判据,路线缺失时调用方
+     * 退回台账口径即可。
+     *
+     * @see #steps(JdbcTemplate, String, Long, double, String)
+     */
+    public static List<Step> routeSteps(JdbcTemplate jdbc, String plNo, Long rowId, double plSl, String route) {
+        return stepsOf(jdbc, plNo, rowId, plSl, routeLinesOnly(jdbc, route));
+    }
+
+    /** 取数(已审报工 / 台账计划量)+ 纯计算 —— {@link #steps} 与 {@link #routeSteps} 共用 */
+    private static List<Step> stepsOf(JdbcTemplate jdbc, String plNo, Long rowId, double plSl,
+                                      List<Map<String, Object>> rls) {
+        if (plNo == null || plNo.isBlank()) return new ArrayList<>();
+        if (rls == null || rls.isEmpty()) return new ArrayList<>();
         Map<String, Double> done = new LinkedHashMap<>();
         for (Map<String, Object> line : rls) {
             String op = str(line.get("工序名称"));
@@ -371,15 +392,7 @@ public final class ProcessFlow {
 
     /** 本行路线:工序名称 + 换算率(空路线 → {@link #DEFAULT_OPS},换算率一律 1) */
     private static List<Map<String, Object>> routeLines(JdbcTemplate jdbc, String route) {
-        List<Map<String, Object>> lines = new ArrayList<>();
-        String r = route == null ? "" : route.trim();
-        if (!r.isEmpty()) {
-            lines.addAll(jdbc.queryForList(
-                    "SELECT 工序名称, ISNULL(换算率,1) AS 换算率 FROM dbo.bs_route"
-                            + " WHERE 工艺路线编码=? AND ISNULL(asp_cancel,'N')<>'Y'"
-                            + "   AND ISNULL(工序名称,N'')<>N''"
-                            + " ORDER BY ISNULL(加工顺序,999), id", r));
-        }
+        List<Map<String, Object>> lines = routeLinesOnly(jdbc, route);
         if (lines.isEmpty()) {
             for (String op : DEFAULT_OPS) {
                 Map<String, Object> m = new LinkedHashMap<>();
@@ -389,6 +402,17 @@ public final class ProcessFlow {
             }
         }
         return lines;
+    }
+
+    /** 路线明细**原样**(空路线/编码查不到明细 ⇒ 空表,不兜底) */
+    private static List<Map<String, Object>> routeLinesOnly(JdbcTemplate jdbc, String route) {
+        String r = route == null ? "" : route.trim();
+        if (r.isEmpty()) return new ArrayList<>();
+        return new ArrayList<>(jdbc.queryForList(
+                "SELECT 工序名称, ISNULL(换算率,1) AS 换算率 FROM dbo.bs_route"
+                        + " WHERE 工艺路线编码=? AND ISNULL(asp_cancel,'N')<>'Y'"
+                        + "   AND ISNULL(工序名称,N'')<>N''"
+                        + " ORDER BY ISNULL(加工顺序,999), id", r));
     }
 
     /**

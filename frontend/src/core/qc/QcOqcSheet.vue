@@ -94,9 +94,12 @@
               <el-input
                 v-else-if="canEditCell(cell)"
                 v-model="head[cell.key]"
+                :type="OQC_LONG_HEAD.includes(cell.key) ? 'textarea' : 'text'"
+                :autosize="OQC_LONG_HEAD.includes(cell.key) ? { minRows: 1 } : undefined"
                 size="small"
                 class="oqc-cell"
                 maxlength="100"
+                :title="String(head[cell.key] ?? '')"
                 @input="emit('dirty')"
               />
               <span v-else class="oqc-ro">{{ head[cell.key] ?? '' }}</span>
@@ -116,6 +119,7 @@
               size="small"
               class="oqc-cell"
               maxlength="100"
+              :title="String(head['产品编码'] ?? '')"
               @input="emit('dirty')"
             />
             <span v-else class="oqc-ro">{{ head['产品编码'] || '' }}</span>
@@ -177,9 +181,12 @@
             <el-input
               v-if="editable"
               :model-value="head['检验结论'] ?? ''"
+              type="textarea"
+              :autosize="{ minRows: 1 }"
               size="small"
               class="oqc-cell"
               maxlength="200"
+              :title="String(head['检验结论'] ?? '')"
               @update:model-value="(v) => setHead('检验结论', v)"
             />
             <span v-else class="oqc-ro">{{ head['检验结论'] || '' }}</span>
@@ -235,6 +242,7 @@
                   size="small"
                   class="oqc-cell oqc-hygiene-input"
                   maxlength="50"
+                  :title="String(head[h.key] ?? '')"
                   @update:model-value="(v) => setHead(h.key, v)"
                 />
                 <span v-else class="oqc-ro">{{ head[h.key] || '' }}</span>
@@ -311,6 +319,8 @@ const HEAD_ROWS = [
   [{ key: '生产日期', label: '生产日期', type: 'date' }, { key: '生产数量', label: '生产量', type: 'number' }],
   [{ key: '检测日期', label: '检测日期', type: 'date' }, { key: 'AQL', label: 'AQL' }],
 ]
+/** 会写长的抬头格(客户/产品/规格):用多行域,打印按内容撑高;编码/AQL 等短字段保持单行 */
+const OQC_LONG_HEAD = ['客户名称', '产品名称', '规格型号']
 
 /**
  * 主表 7 列(列宽 = 原件 twips 占比)。
@@ -723,6 +733,9 @@ function setCell(row, key, v) {
     border: none !important;
     box-shadow: none !important;
     color: #000 !important;
+    /* 2026-12-04 用户口径「一张 A4 能打出就一张」:整表 0.85 缩到一页(实测 1 页);
+       内容再长时允许自然分页,不裁字(完整优先)。 */
+    zoom: 0.85 !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
@@ -795,6 +808,23 @@ function setCell(row, key, v) {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
+  /* 打印时文本域按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     主表多行格/备注用 autosize(不设 maxRows)本就会长高;这条兜住固定 rows 的文本域,
+     保证「有滚动条就说明还有内容」时整段上纸。 */
+  body.approval-printing .oqc-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
   /* 输入控件里的占位词不该印在纸上 */
   body.approval-printing .oqc-sheet input::placeholder,
   body.approval-printing .oqc-sheet textarea::placeholder {
@@ -820,3 +850,4 @@ function setCell(row, key, v) {
   }
 }
 </style>
+

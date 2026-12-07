@@ -111,6 +111,45 @@ public class WoReportService {
     }
 
     /**
+     * 报工单**保存时**补产品信息(2026-12-03 用户口径:
+     * 「这两个报工记录是电脑操作的导致不存在产品编码,需要为电脑的报工记录处增加产品编号和产品名称
+     *  这些内容带入到报工记录中,当前报工记录填写了对应的生产工单和工单行号还有工序进行报工,
+     *  填写生产工单号和工单行号后就能带入对应的产品编号信息在当前的工序报工中」)。
+     *
+     * <p>根因:{@link #writeComplete} 只在**审核**时把 plang 的产品信息(编码/名称/规格/单位)与排产线
+     * 镜像进 scjl ⇒ 电脑端建的单在「审批中/草稿」阶段列表上产品编码一栏是空的(现场截图两行:
+     * 报工人已填、完工状态空)。本方法在保存后按行锚点补镜像,保存即可见,审核路径行为不变。
+     *
+     * <p>只补空值:已有值不覆盖(老数据/参考库直写的历史值保持原样)。行锚点解析与
+     * {@link #stampRowNo} 同一优先级 —— ① gd_id(= plang_pc.id)精确到排产行;② 工单号+工单行号;
+     * 两者都没有(行号=0 且无 gd_id)时不猜,留给审核时的判据。
+     */
+    public void stampProductInfo(String panelCode, String no) {
+        if (!posts(panelCode) || no == null || no.isBlank()) return;
+        jdbc.update(
+                "UPDATE s SET"
+                        + " s.wzdm = CASE WHEN ISNULL(s.wzdm,N'')=N'' THEN x.dm ELSE s.wzdm END,"
+                        + " s.mc   = CASE WHEN ISNULL(s.mc,N'')=N'' THEN x.mc ELSE s.mc END,"
+                        + " s.gg   = CASE WHEN ISNULL(s.gg,N'')=N'' THEN x.gg ELSE s.gg END,"
+                        + " s.jldw = CASE WHEN ISNULL(s.jldw,N'')=N'' THEN x.jldw ELSE s.jldw END,"
+                        + " s.scx  = CASE WHEN ISNULL(s.scx,N'')=N'' THEN x.scx ELSE s.scx END"
+                        + " FROM dbo.scjl s"
+                        + " OUTER APPLY (SELECT TOP 1 p.dm, p.mc, p.gg, p.jldw,"
+                        + "        COALESCE(NULLIF(p.scx,N''), pc.scx) AS scx"
+                        + "   FROM dbo.plang p"
+                        + "   LEFT JOIN dbo.plang_pc pc ON pc.plang_id = p.id AND ISNULL(pc.asp_cancel,'N')<>'Y'"
+                        + "     AND (ISNULL(s.gd_id,0)=0 OR pc.id = s.gd_id)"
+                        + "   WHERE p.pl_no = s.gldh AND ISNULL(p.asp_cancel,'N')<>'Y'"
+                        + "     AND (ISNULL(s.gd_id,0)>0 OR ISNULL(s.[工单行号],0)>0)"
+                        + "     AND (ISNULL(s.[工单行号],0)=0 OR ISNULL(p.pl_xc,0)=s.[工单行号])"
+                        + "   ORDER BY ISNULL(pc.id,0), p.id) x"
+                        + " WHERE s.[报工单号]=? AND ISNULL(s.asp_cancel,'N')<>'Y'"
+                        + "   AND ISNULL(s.gldh,N'')<>N''"
+                        + "   AND (ISNULL(s.wzdm,N'')=N'' OR ISNULL(s.mc,N'')=N'' OR ISNULL(s.gg,N'')=N''"
+                        + "        OR ISNULL(s.jldw,N'')=N'' OR ISNULL(s.scx,N'')=N'')", no);
+    }
+
+    /**
      * 报工行的**行锚点**解析(取不到返回 null = 不猜):
      *   ① 本单已带 gd_id(=plang_pc.id,重审/再报时)→ plang_pc.plang_id;
      *   ② 本单带 工单行号(scjl.工单行号,界面可见)→ (工单号 + 行号 [+批次]) 恰命中 1 行。

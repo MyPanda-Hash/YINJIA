@@ -3,6 +3,7 @@ package com.yinjia.mes.controller;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.ProcessFlow;
+import com.yinjia.mes.service.QcNgNotice;
 import com.yinjia.mes.service.WorkOrderBomService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -52,6 +53,33 @@ public class WorkReportController {
     }
 
     /**
+     * 工单行产品信息(2026-12-03 用户口径:「填写生产工单号和工单行号后就能带入对应的产品编号信息
+     * 在当前的工序报工中」)。
+     *
+     * <p>桌面端「工序报工」明细里填完工单号 + 工单行号后,前端调本接口把产品编码/名称/规格与生产线
+     * 带进当前行;保存时后端 {@code WoReportService.stampProductInfo} 再做同一口径的落库兜底 ——
+     * 两边取的都是 plang 这一行,不会各算一套。
+     *
+     * @param woNo 工单号
+     * @param line 工单行号(不传/0 = 取该工单第一行)
+     */
+    @GetMapping("/lineInfo")
+    public ApiResult<Map<String, Object>> lineInfo(@RequestParam String woNo,
+                                                   @RequestParam(required = false) Integer line) {
+        String no = woNo == null ? "" : woNo.trim();
+        if (no.isEmpty()) throw new IllegalArgumentException("工单号不能为空");
+        Integer xc = line == null || line <= 0 ? null : line;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT TOP 1 ISNULL(p.dm,N'') AS 产品编码, ISNULL(p.mc,N'') AS 产品名称,"
+                        + " ISNULL(p.gg,N'') AS 产品规格, ISNULL(p.jldw,N'') AS 计量单位,"
+                        + " ISNULL(p.scx,N'') AS 生产线"
+                        + " FROM dbo.plang p WHERE p.pl_no=? AND ISNULL(p.asp_cancel,'N')<>'Y'"
+                        + "   AND (? IS NULL OR ISNULL(p.pl_xc,0)=?)"
+                        + " ORDER BY ISNULL(p.pl_xc,0), p.id", no, xc, xc);
+        return ApiResult.ok(rows.isEmpty() ? Map.of() : rows.get(0));
+    }
+
+    /**
      * 报工上下文:扫工单码之后页面需要的全部数据。
      *
      * @param woNo 工单号
@@ -88,51 +116,59 @@ public class WorkReportController {
 
         // 工序台账(wo_process_line):工序序 / 计划数量 / 状态 / 计划生产线
         String batch = String.valueOf(head.getOrDefault("批号", "") == null ? "" : head.get("批号")).trim();
-        // 🔴 2026-11-11 按量流转:本行各道的**可加工量 / 在制量 / 剩余可报**由 {@link ProcessFlow} 派生
-        //   (唯一口径,与报工闸门、转序、完工判定同源)。前端据此把数量默认成"还能报多少",
-        //   而不是"计划量 − 已报工"(那会让后道把前道还没流下来的量报掉)。
-        java.util.Map<String, ProcessFlow.Step> flowOf = new LinkedHashMap<>();
-        for (ProcessFlow.Step s : ProcessFlow.steps(jdbc, no, rowId,
-                num(head.get("排产数量")), str(head.get("工艺路线")))) {
-            flowOf.put(s.op(), s);
-        }
-        List<Map<String, Object>> ledger = new ArrayList<>();
+        // 预排台账(wo_process_line)按工序名索引 —— 路线里有的道可能**没有**台账行,见下
+        Map<String, Map<String, Object>> ledgerRows = new LinkedHashMap<>();
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT ISNULL(工序,N'') AS 工序, ISNULL(工序序,0) AS 工序序,"
                         + " ISNULL(计划数量,0) AS 计划数量, ISNULL(状态,N'') AS 状态,"
                         + " ISNULL(计划生产线,N'') AS 计划生产线, ISNULL(实际生产线,N'') AS 实际生产线"
                         + " FROM dbo.wo_process_line WHERE 工单行id=? AND ISNULL(asp_cancel,'N')<>'Y'"
                         + " ORDER BY ISNULL(工序序,999)", rowId)) {
-            Map<String, Object> m = new LinkedHashMap<>(r);
-            String op = String.valueOf(m.getOrDefault("工序", "")).trim();
-            // 口径与 ProcessTaskService.syncOneRowState / WorkOrderListController 完全一致:
-            //   行锚 = scjl.gd_id → plang_pc.plang_id;**草稿期 gd_id 还是 0**(审核时才写),
-            //   所以必须带「批次号」兜底,否则刚报上去的单在页面上看不到(2026-10-21 实测踩到)。
-            // 已报工 = 已审核(wgzt='Y');待审核 = 其余(审核后才会变已报工并推进工序进度)。
-            Double done = jdbc.queryForObject(
-                    "SELECT ISNULL(SUM(ISNULL(sl,0)),0) FROM dbo.scjl"
-                            + " WHERE gldh=? AND gxdm=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(wgzt,'N')='Y'"
-                            + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=scjl.gd_id AND pc.plang_id=?)"
-                            + "        OR (ISNULL(gd_id,0)=0 AND ISNULL([批次号],N'')=ISNULL(?,N'')))",
-                    Double.class, no, op, rowId, batch);
-            Double pending = jdbc.queryForObject(
-                    "SELECT ISNULL(SUM(ISNULL(sl,0)),0) FROM dbo.scjl"
-                            + " WHERE gldh=? AND gxdm=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(wgzt,'N')<>'Y'"
-                            + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=scjl.gd_id AND pc.plang_id=?)"
-                            + "        OR (ISNULL(gd_id,0)=0 AND ISNULL([批次号],N'')=ISNULL(?,N'')))",
-                    Double.class, no, op, rowId, batch);
-            m.put("已报工", done == null ? 0 : done);
-            m.put("待审核", pending == null ? 0 : pending);
-            // 按量流转(2026-11-11):可加工量 = 上一道已审报工折成品 × 本道换算率(首道 = 排产数量×本道换算率);
-            //   剩余可报 = 可加工量 − 已报工(不足 0 记 0)⇒ 工序1 只报 200/500 时,工序2 这里就是 200。
-            ProcessFlow.Step step = flowOf.get(op);
-            double avail = step == null ? 0 : step.avail();
-            double approved = done == null ? 0 : done;
-            m.put("可加工量", round4(avail));
-            m.put("在制量", round4(Math.max(avail - approved, 0)));
-            m.put("剩余可报", round4(Math.max(avail - approved, 0)));
-            m.put("上道已完", round4(step == null ? 0 : step.availBase()));
-            ledger.add(m);
+            String op = String.valueOf(r.getOrDefault("工序", "")).trim();
+            if (!op.isEmpty()) ledgerRows.putIfAbsent(op, r);
+        }
+        // 🔴 2026-12-04 用户口径(原话):「手机端工序报工的**所选工序**要能根据修改的工序…对应进行实现;
+        //   当前存在**四个工序**就无法进行报工处理了」。
+        //   现场实况:2026-12-02 给全部 5 条工艺路线加了首道「投料」(GY-CB-STD 变 投料→成型→切炭→组装),
+        //   但**存量工单的预排台账是排产当时生成的、没有投料行**(全库 463 行在制都是这样)。
+        //   ⇒ 页面原来只按台账列工序 ⇒ 只看到 3 个卡片、投料根本选不到;
+        //     而按量流转下「成型」的可加工量 = 投料已审报工 = 0 ⇒ 成型永远「可报 0」,四个工序的路线就彻底报不了工。
+        //   所以工序清单改成**以工艺路线为准**(路线里有几道就列几道),台账只在有行时补「计划生产线/状态」,
+        //   路线里有、台账没有的那道照常可报工(`无台账=true`,只是还没派计划线)。
+        //   ⚠ 路线查不到明细(空路线 / 编码已作废)⇒ 退回**台账口径**(老行为),不凭空拿 DEFAULT_OPS 凑五道。
+        double rowPlSl = num(head.get("排产数量"));
+        List<ProcessFlow.Step> flow = ProcessFlow.routeSteps(jdbc, no, rowId, rowPlSl, str(head.get("工艺路线")));
+        List<Map<String, Object>> ledger = new ArrayList<>();
+        if (!flow.isEmpty()) {
+            int seq = 0;
+            for (ProcessFlow.Step step : flow) {
+                seq++;
+                Map<String, Object> lg = ledgerRows.get(step.op());
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("工序", step.op());
+                m.put("工序序", lg == null ? seq : lg.getOrDefault("工序序", seq));
+                m.put("计划数量", round4(step.planQty()));
+                m.put("状态", lg == null ? step.state(rowPlSl) : lg.getOrDefault("状态", ""));
+                m.put("计划生产线", lg == null ? "" : lg.getOrDefault("计划生产线", ""));
+                m.put("实际生产线", lg == null ? "" : lg.getOrDefault("实际生产线", ""));
+                // 路线里有、预排台账里没有 ⇒ 前端照常显示/可选(数量口径来自路线),但不冒充"已排线"
+                m.put("无台账", lg == null);
+                putQtyAndFlow(m, no, rowId, batch, step.op(), step);
+                ledger.add(m);
+            }
+        } else {
+            // 路线缺失/查不到明细:退回台账口径(历史行为 —— 老单没有路线也要能按台账报工);
+            //   按量派生的兜底工序顺序仍走 {@link ProcessFlow#steps}(= DEFAULT_OPS),与改造前完全一致。
+            Map<String, ProcessFlow.Step> flowOf = new LinkedHashMap<>();
+            for (ProcessFlow.Step s : ProcessFlow.steps(jdbc, no, rowId, rowPlSl, str(head.get("工艺路线")))) {
+                flowOf.put(s.op(), s);
+            }
+            for (Map<String, Object> lg : ledgerRows.values()) {
+                Map<String, Object> m = new LinkedHashMap<>(lg);
+                String op = String.valueOf(m.get("工序")).trim();
+                putQtyAndFlow(m, no, rowId, batch, op, flowOf.get(op));
+                ledger.add(m);
+            }
         }
 
         // 今日该工单行的报工明细(报工记录)
@@ -150,6 +186,10 @@ public class WorkReportController {
         out.put("工单", head);
         out.put("工序台账", ledger);
         out.put("今日报工", today);
+        // 品质提示(2026-12-04 用户口径):该工单行的出货检验已判**不合格**时,扫码报工先弹窗告知
+        // 「是否继续生产」;**只提示不拦截** —— 报工闸门不看这个字段,点「继续报工」照常提交。
+        // 查询失败由 QcNgNotice 内部吞掉(返回空),不会因为一条提醒把报工上下文打挂。
+        out.put("质检不合格", QcNgNotice.ofLine(jdbc, no, (int) num(head.get("工单行号"))));
         out.put("可报工行", rows);      // 同工单其它行(扫错行时可切换)
         // 组装物料清单(2026-11-01 用户口径:「只有组装工序有 BOM;工序报工这里选到『组装』时,
         //   要能看到当前工单对应的组装 BOM,其它工序的 BOM 和这个无关」)。
@@ -168,6 +208,42 @@ public class WorkReportController {
 
     // ⚠ 2026-11-13:原 private asmBomOf(...) 已删除 —— BOM 取数收口到 {@link WorkOrderBomService}
     //   (临时工单用料 wo_bom 优先 → 产品标准组装 BOM 兜底),与手机扫码领料端同一口径。
+
+    /**
+     * 给一道工序补「已报工 / 待审核 / 可加工量 / 在制量 / 剩余可报 / 上道已完」。
+     *
+     * @param m     工序卡(会被就地写入;键名是前端 {@code MobileReport.vue} 读的那几个)
+     * @param step  该道的按量派生(路线缺失/老单查不到 ⇒ null,此时可加工量按 0 下发)
+     */
+    private void putQtyAndFlow(Map<String, Object> m, String no, Long rowId, String batch,
+                               String op, ProcessFlow.Step step) {
+        // 口径与 ProcessTaskService.syncOneRowState / WorkOrderListController 完全一致:
+        //   行锚 = scjl.gd_id → plang_pc.plang_id;**草稿期 gd_id 还是 0**(审核时才写),
+        //   所以必须带「批次号」兜底,否则刚报上去的单在页面上看不到(2026-10-21 实测踩到)。
+        // 已报工 = 已审核(wgzt='Y');待审核 = 其余(审核后才会变已报工并推进工序进度)。
+        Double done = jdbc.queryForObject(
+                "SELECT ISNULL(SUM(ISNULL(sl,0)),0) FROM dbo.scjl"
+                        + " WHERE gldh=? AND gxdm=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(wgzt,'N')='Y'"
+                        + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=scjl.gd_id AND pc.plang_id=?)"
+                        + "        OR (ISNULL(gd_id,0)=0 AND ISNULL([批次号],N'')=ISNULL(?,N'')))",
+                Double.class, no, op, rowId, batch);
+        Double pending = jdbc.queryForObject(
+                "SELECT ISNULL(SUM(ISNULL(sl,0)),0) FROM dbo.scjl"
+                        + " WHERE gldh=? AND gxdm=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(wgzt,'N')<>'Y'"
+                        + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=scjl.gd_id AND pc.plang_id=?)"
+                        + "        OR (ISNULL(gd_id,0)=0 AND ISNULL([批次号],N'')=ISNULL(?,N'')))",
+                Double.class, no, op, rowId, batch);
+        double approved = done == null ? 0 : done;
+        m.put("已报工", approved);
+        m.put("待审核", pending == null ? 0 : pending);
+        // 按量流转(2026-11-11):可加工量 = 上一道已审报工折成品 × 本道换算率(首道 = 排产数量×本道换算率);
+        //   剩余可报 = 可加工量 − 已报工(不足 0 记 0)⇒ 工序1 只报 200/500 时,工序2 这里就是 200。
+        double avail = step == null ? 0 : step.avail();
+        m.put("可加工量", round4(avail));
+        m.put("在制量", round4(Math.max(avail - approved, 0)));
+        m.put("剩余可报", round4(Math.max(avail - approved, 0)));
+        m.put("上道已完", round4(step == null ? 0 : step.availBase()));
+    }
 
     /**
      * 提交报工:建 {@code WO_REPORT} 报工单并**立即审核** —— 只有审核才会触发

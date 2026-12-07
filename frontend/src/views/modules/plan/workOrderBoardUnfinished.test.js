@@ -24,8 +24,11 @@ const read = (path) => readFileSync(resolve(root, path), 'utf8')
 const board = read('frontend/src/views/modules/plan/WorkOrderBoard.vue')
 const list = read('frontend/src/views/modules/plan/WorkOrderList.vue')
 
-test('未完成数量框在右下角:勾左侧每条车间=合计,不勾=当前车间,口径是当前工序', () => {
-  assert.match(board, /<div class="wb-unf"/, '必须有蓝框容器 .wb-unf')
+test('未完成数量已放进表格底部合计框:勾左侧每条车间=合计,不勾=当前车间,口径是当前工序', () => {
+  // 2026-12-03 用户口径:「未完成数量在下方放入合计框内,参考标准单据的合计框」⇒ 蓝框已撤,改 .wb-total
+  assert.match(board, /<div class="wb-total"/, '必须有表格底部的合计框 .wb-total')
+  assert.doesNotMatch(board, /<div class="wb-unf"/, '右下角蓝色浮动框 .wb-unf 必须移除')
+  assert.doesNotMatch(board, /\.wb-unf \{/, '旧蓝框样式一并移除')
   // 2026-11-20 用户口径:勾的是「对应车间」(左侧每条生产线),不是成型/切炭/组装这种类型
   const lineRow = board.slice(board.indexOf('v-for="l in g.lines"'), board.indexOf('v-for="l in g.lines"') + 900)
   assert.match(lineRow, /:model-value="pickedLines.includes\(l\.生产线\)"/, '左侧每条车间行上要有勾选框(绑定生产线)')
@@ -42,14 +45,18 @@ test('未完成数量框在右下角:勾左侧每条车间=合计,不勾=当前�
   assert.match(fn, /本线排产数量/, '老接口兜底 = 本线排产数量 − 本线已报完工量')
   assert.match(fn, /本线已报完工量/, '老接口兜底要扣本线已报完工量')
   assert.doesNotMatch(fn, /未交量/, '不能拿成品口径的未交量冒充当前工序未完成数')
-  assert.match(board, /reduce\(\(a, l\) => a \+ lineUndone\(l\), 0\)/, '合计必须逐线累加 lineUndone')
+  assert.match(board, /unfLineRows\.value\.reduce\(\(a, l\) => a \+ lineUndone\(l\), 0\)/, '合计必须逐线累加 lineUndone')
   assert.match(board, /const unfBreakdown = computed\(/, '勾多个车间时要逐个列出各车间的当前工序未完成数')
   assert.match(board, /unfLines\.value\.includes\(String\(l\['生产线'\]/, '合计必须按生产线(车间)逐条区分')
+  // 合计框三项(2026-12-03):本线排产数量 / 已报完工量 / 未完成数量
+  assert.match(board, /const totalPlan = computed\(/, '合计框要有本线排产数量合计')
+  assert.match(board, /const totalDone = computed\(/, '合计框要有已报完工量合计')
+  assert.match(board, /tt\('未完成数量'\)/, '合计框要有未完成数量')
 })
 
-test('历史未完成量已并入右下角蓝框,顶部通栏红条不再存在', () => {
+test('历史未完成量已并入底部合计框,顶部通栏红条不再存在', () => {
   assert.doesNotMatch(board, /wb-short-bar/, '旧通栏红条(wb-short-bar)必须移除')
-  assert.match(board, /wb-unf-short/, '历史未完成算式要显示在蓝框里')
+  assert.match(board, /wb-total-short/, '历史未完成算式要显示在合计框里')
   assert.match(board, /shortInfo\.count/, '历史未完成仍按 shortInfo 口径显示(空则不出)')
 })
 
@@ -67,8 +74,8 @@ test('日期数量格:整格可点 + 点开自动聚焦(两页同改)', () => {
 
 test('新 UI 文案有多语言(en)', () => {
   const en = read('frontend/src/i18n/locales/en.js')
-  for (const phrase of ['未完成数量', '勾选左侧车间查看各车间的当前工序未完成数；不勾选显示当前车间',
-    '勾选该车间（左侧生产线），右下角按勾选车间合计未完成数量',
+  for (const phrase of ['未完成数量', '勾选该车间（左侧生产线），底部合计框按所选车间合计未完成数量',
+    '合计框 = 当前工序口径：本线排产数量 Σ、已报完工量 Σ、未完成数量 = Σ max(本线排产数量 − 已报完工量, 0)',
     '导出 Excel（勾选行）', '导出 Excel（全部当前结果）', '请先勾选要导出的行']) {
     assert.ok(en.includes(`'${phrase}'`), `en.js 缺译名:${phrase}`)
   }

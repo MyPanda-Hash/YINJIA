@@ -111,10 +111,17 @@ test('六格等宽:供应商/采购单号/产品名称 与 总数量/不合格�
   }
 })
 
-test('纸面整体成页:分页守卫存在', () => {
+test('分页守卫:纸面允许长内容自然分页,但章节/部门意见/表头行各自不拆', () => {
   const rule = qcPrintRule()
-  assert.match(rule, /break-inside:\s*avoid\s*!important/)
-  assert.match(rule, /page-break-inside:\s*avoid\s*!important/)
+  // 2026-12-04:长正文打印时 textarea 按内容撑高(field-sizing),纸面会超过一页;
+  // 若仍把整张纸 break-inside:avoid,后半张会被裁掉 ⇒ 纸面允许分页。
+  assert.match(rule, /break-inside:\s*auto\s*!important/)
+  assert.match(rule, /page-break-inside:\s*auto\s*!important/)
+  const block = VUE.slice(VUE.indexOf('@media print'))
+  assert.match(block, /\.approval-sheet \.q-section,[\s\S]{0,120}\.q-dept,[\s\S]{0,120}\.q-pairs\s*\{\s*break-inside:\s*avoid/,
+    '章节/部门意见/表头行必须各自 break-inside:avoid(一段字不能切在两张纸上)')
+  assert.match(block, /\.approval-sheet textarea\s*\{[\s\S]{0,200}field-sizing:\s*content\s*!important/,
+    '打印时 textarea 要按内容撑高(field-sizing),否则滚动条里的内容印不出来')
 })
 
 // ── 不良说明(2026-10-28 用户口径)────────────────────────────────────────────

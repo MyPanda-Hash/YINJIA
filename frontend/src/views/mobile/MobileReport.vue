@@ -53,6 +53,17 @@
             <div class="mp-kv"><span>{{ tt('完工状态') }}</span><b>{{ wo.完工状态 || '—' }}</b></div>
             <div class="mp-kv"><span>{{ tt('报工人') }}</span><b>{{ reporterName || '—' }}</b></div>
           </div>
+          <!-- 品质提示(2026-12-04 用户口径):出货检验判不合格后**只告知、不阻断** ——
+               扫码/查完工单时弹窗问「是否继续生产」,页面里常驻这条提示;不良品按不合格品处理单处理。 -->
+          <div v-if="wo && ngItems.length" class="mp-ng">
+            <div class="mp-ng-head">{{ tt('品质提示') }}：{{ tt('已被判定为不合格') }}</div>
+            <div v-for="(n, i) in ngItems" :key="i" class="mp-ng-line">
+              <b>{{ tt(n.label) }}</b> {{ n.docNo }}
+              <template v-if="Number(n.ngQty) > 0"> · {{ tt('不合格数量') }} <b>{{ fmt(n.ngQty) }}</b></template>
+              <template v-if="n.disposeNo"> · {{ tt('不合格品处理单') }} {{ n.disposeNo }}<template v-if="n.disposeStatus">（{{ tt(n.disposeStatus) }}）</template></template>
+            </div>
+            <div class="mp-ng-tip">{{ tt('系统不阻断报工：确认继续生产后照常提交，不良品按不合格品处理单处理。') }}</div>
+          </div>
           <div v-if="!wo" class="mp-hint">{{ tt('先扫工单码:报工会写进该工单行的工序进度') }}</div>
         </section>
 
@@ -60,7 +71,7 @@
         <section class="mp-card" :class="{ dim: !wo }">
           <div class="mp-sec">{{ tt('报工') }}</div>
 
-          <div class="mp-ops">
+          <div class="mp-ops" :class="{ 'mp-ops--many': ops.length > 3 }">
             <div
               v-for="op in ops"
               :key="op.工序"
@@ -76,7 +87,7 @@
               <!-- 按量流转(2026-11-11 用户口径):本道能报多少 = **上一道已审完工量**流下来的量,
                    不是本道的计划量。工序1 计划 500 只报 200 ⇒ 工序2 这里显示"可报 200"。 -->
               <div class="mp-op-flow" :title="tt('本道可报量 = 上一道已审核完工量(按量流转)')">
-                {{ tt('可报') }} <b>{{ fmt(leftOf(op)) }}</b>
+                <span class="mp-op-lb">{{ tt('可报') }}</span> <b>{{ fmt(leftOf(op)) }}</b>
                 <span class="mp-op-avail">{{ tt('可加工量') }} {{ fmt(op.可加工量 || 0) }}</span>
               </div>
               <div class="mp-op-bar"><i :style="{ width: pct(op) + '%' }"></i></div>
@@ -214,6 +225,29 @@
         </div>
       </template>
     </el-dialog>
+    <!-- 品质不合格弹窗(2026-12-04 用户口径):「扫码准备报工的时候出现弹窗提示被出货检验（功能）
+         判定为不合格,是否继续生产？」⇒ **只提示不阻断**:点「继续报工」照常选工序/填数量/提交;
+         点「先不报」只是关掉弹窗,页面仍可操作。同一工单行只在本次页面里弹一次。 -->
+    <el-dialog v-model="ngDlg.visible" :title="tt('品质提示：出货检验判定不合格')" class="mp-cap-dlg mp-ng-dlg"
+               width="92%" align-center :close-on-click-modal="false" append-to-body>
+      <div class="mp-cap">
+        <div class="mp-cap-line">{{ tt('该生产工单行已被检验判定为不合格：') }}</div>
+        <div v-for="(n, i) in ngItems" :key="i" class="mp-ng-dlg-row">
+          <b>「{{ tt(n.label) }}」{{ n.docNo }}</b>
+          <div class="mp-ng-dlg-sub">
+            <template v-if="Number(n.ngQty) > 0">{{ tt('不合格数量') }} {{ fmt(n.ngQty) }} · </template>{{ n.date }}
+            <template v-if="n.disposeNo"><br>{{ tt('不合格品处理单') }} {{ n.disposeNo }}<template v-if="n.disposeStatus">（{{ tt(n.disposeStatus) }}）</template></template>
+          </div>
+        </div>
+        <div class="mp-cap-tip">{{ tt('是否继续生产？系统不阻断报工；不良品请按不合格品处理单处理。') }}</div>
+      </div>
+      <template #footer>
+        <div class="mp-cap-actions">
+          <el-button size="large" @click="ngDlg.visible = false">{{ tt('先不报，返回查看') }}</el-button>
+          <el-button size="large" type="primary" @click="continueAfterNg">{{ tt('继续报工') }}</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -246,6 +280,13 @@ const errText = ref('')
 const cap = ref({ visible: false, op: '', prevOp: '', isFirst: true, plan: 0, avail: 0, reported: 0, max: 0, qty: 0, over: false, overBy: 0 })
 /** 其它提交失败弹窗(一句人话;不再把后端长原文挂横幅) */
 const errDlg = ref({ visible: false, text: '' })
+/** 品质提示(2026-12-04 用户口径):后端 /workReport/context 下发的「质检不合格」——
+ *  该工单行的出货检验(功能/表观)或首件已判**不合格**时,扫码报工先弹窗问「是否继续生产」。
+ *  **只提示不阻断**:报工闸门不看这个字段,点「继续报工」照常提交;不良品按不合格品处理单处理。 */
+const ngItems = ref([])
+const ngDlg = ref({ visible: false })
+/** 同一次扫码(工单号#行号)只弹一次;报工后刷新同一行不再重复打扰 */
+const ngWarned = new Set()
 /** 组装物料清单(2026-11-01):后端 /workReport/context 按工单行产品下发的 bs_asm_bom 内容;
  *  只有「组装」工序才有 BOM,其它工序与此无关 ⇒ 仅当选中的工序=组装 时才展示。 */
 const asmBom = ref(null)
@@ -386,6 +427,7 @@ async function loadWo(line) {
   pickedOp.value = ''
   qty.value = 0
   asmBom.value = null
+  ngItems.value = []
   if (!kw) {
     errText.value = tt('请先扫描或输入工单号')
     return
@@ -399,6 +441,8 @@ async function loadWo(line) {
     today.value = Array.isArray(data.今日报工) ? data.今日报工 : []
     // 组装物料(2026-11-01):后端按工单行产品编码下发;只有选中「组装」工序时才展示
     asmBom.value = data.组装物料 || null
+    // 品质提示(2026-12-04):该工单行有已审核的「不合格」检验单 ⇒ 弹一次「是否继续生产」
+    ngItems.value = Array.isArray(data.质检不合格) ? data.质检不合格 : []
     // 默认选中「当前工序」,没有就选第一道还有可报量的
     const cur = String(wo.value?.当前工序 || '').trim()
     const hit = ops.value.find((o) => o.工序 === cur)
@@ -409,6 +453,12 @@ async function loadWo(line) {
       // 数量默认 = **本道剩余可报**(按量流转:上一道流下来多少就只能报多少)
       const left = leftOf(hit)
       qty.value = left > 0 ? Math.round(left * 10000) / 10000 : 0
+    }
+    // 品质提示(2026-12-04):扫码/查完工单即弹「是否继续生产」;同一工单行只弹一次,不阻断
+    const wkey = `${wo.value?.工单号 || ''}#${wo.value?.工单行号 || 0}`
+    if (ngItems.value.length && wo.value && !ngWarned.has(wkey)) {
+      ngWarned.add(wkey)
+      ngDlg.value.visible = true
     }
   } catch (e) {
     errText.value = e?.response?.data?.message || e?.message || tt('查询工单失败')
@@ -424,6 +474,12 @@ function pickOp(op) {
   // 数量默认 = 本道剩余可报(按量流转:计划量在这里不再等于可报量)
   const left = leftOf(op)
   qty.value = left > 0 ? Math.round(left * 10000) / 10000 : 0
+}
+
+/** 品质弹窗「继续报工」:只关弹窗 —— 系统本就不阻断,照常选工序/填数量/提交 */
+function continueAfterNg() {
+  ngDlg.value.visible = false
+  nextTick(() => focusScanNow(() => woInput.value, { delay: 120 }))
 }
 
 async function submit() {
@@ -549,6 +605,10 @@ async function submit() {
 
 /* 工序卡:三道横排(窄屏换行),进度条用已报/计划 */
 .mp-ops { display: flex; flex-wrap: wrap; gap: 8px; }
+/* 4 道及以上(2026-12-04:路线加了首道「投料」= 4 道):手机上按三列排会把前三道挤到 ~99px,
+   「可报 X 可加工量 Y」折成两行,第四道又被 flex-grow 拉成整行 —— 改成两列(4 道 = 2×2),
+   卡片宽度接近电脑端,一行读得完。三道及以下维持原样。 */
+.mp-ops--many .mp-op { flex: 1 1 calc(50% - 4px); min-width: 0; }
 .mp-op {
   flex: 1 1 96px; min-width: 96px;
   padding: 8px;
@@ -566,9 +626,12 @@ async function submit() {
 .mp-op-pending { color: var(--el-color-warning); }
 /* 按量流转(2026-11-11):本道可报量 = 上一道已审核完工量流下来的量 —— 现场一眼看到"还能报多少" */
 .mp-op-flow {
-  display: flex; align-items: baseline; gap: 6px;
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px;
   margin-top: 3px; font-size: 11px; color: var(--el-text-color-secondary);
 }
+/* 4 道工序时手机两列只有 ~145px:「可报 1700 可加工量 2000」换行时**不许把「可报」拆成两个字**
+   (2026-12-04 实测 375 宽下「可报」被断成 可 / 报)—— 标签各自成一个不可折的 flex 项,只在项之间换行。 */
+.mp-op-lb, .mp-op-flow b, .mp-op-avail { white-space: nowrap; }
 .mp-op-flow b { color: var(--el-color-primary); font-size: 13px; }
 .mp-op-avail { color: var(--el-text-color-placeholder); }
 .mp-op-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--el-fill-color); overflow: hidden; }
@@ -597,6 +660,12 @@ async function submit() {
 .mp-line:first-of-type { border-top: 0; }
 .mp-line-name { font-size: 13px; font-weight: 500; }
 .mp-line-meta { margin-top: 2px; font-size: 11px; color: var(--el-text-color-secondary); word-break: break-all; }
+
+/* 品质提示(2026-12-04):出货检验判不合格的常驻提示条 —— 橙色告知,不阻断报工 */
+.mp-ng { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #fff6e8; border: 1px solid #f3c07a; }
+.mp-ng-head { margin-bottom: 4px; font-size: 13px; font-weight: 600; color: #b45309; }
+.mp-ng-line { font-size: 13px; line-height: 1.55; color: #7c4a03; word-break: break-all; }
+.mp-ng-tip { margin-top: 6px; font-size: 11px; line-height: 1.5; color: #9a6a2a; }
 
 /* ≥900px 双栏(电脑端同一份组件) */
 @media (min-width: 900px) {
@@ -632,6 +701,12 @@ async function submit() {
 .mp-cap-reason { font-size: 15px; line-height: 1.6; word-break: break-word; }
 .mp-cap-actions { display: flex; gap: 10px; }
 .mp-cap-actions .el-button { flex: 1; margin-left: 0; }
+/* 品质不合格弹窗(2026-12-04):每张判不合格的单一行,处理单号/状态另起一行,手机窄屏也能读全 */
+.mp-ng-dlg .mp-ng-dlg-row { margin-top: 8px; font-size: 15px; line-height: 1.5; }
+.mp-ng-dlg .mp-ng-dlg-sub {
+  margin-top: 2px; font-size: 13px; line-height: 1.6;
+  color: var(--el-text-color-secondary); word-break: break-all;
+}
 /* 极窄屏(iPhone SE 320 等):两个按钮竖排,主按钮在上(拇指够得到) */
 @media (max-width: 360px) {
   .mp-cap-actions { flex-direction: column-reverse; }

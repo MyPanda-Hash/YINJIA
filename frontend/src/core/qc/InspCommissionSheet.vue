@@ -117,9 +117,12 @@
                 <el-input
                   v-if="canEdit(row.keys[0])"
                   :model-value="headVal(row.keys[0])"
+                  type="textarea"
+                  :autosize="{ minRows: 1 }"
                   size="small"
-                  :class="['ic-input', 'ic-party-name']"
+                  :class="['ic-input', 'ic-party-name', 'ic-textarea']"
                   maxlength="200"
+                  :title="String(headVal(row.keys[0]) ?? '')"
                   :placeholder="tt(row.keys[0])"
                   @update:model-value="(v) => setHead(row.keys[0], v)"
                 />
@@ -128,9 +131,12 @@
               <el-input
                 v-if="canEdit(row.keys[1])"
                 :model-value="headVal(row.keys[1])"
+                type="textarea"
+                :autosize="{ minRows: 1 }"
                 size="small"
-                :class="['ic-input', 'ic-party-addr']"
+                :class="['ic-input', 'ic-party-addr', 'ic-textarea']"
                 maxlength="300"
+                :title="String(headVal(row.keys[1]) ?? '')"
                 :placeholder="tt(row.keys[1])"
                 @update:model-value="(v) => setHead(row.keys[1], v)"
               />
@@ -180,6 +186,7 @@
                 size="small"
                 class="ic-input"
                 :maxlength="c.key === '联系电话（手机）' ? 40 : 120"
+                :title="String(headVal(c.key) ?? '')"
                 @update:model-value="(v) => setHead(c.key, v)"
               />
               <span v-else class="ic-text">{{ headVal(c.key) }}</span>
@@ -235,9 +242,12 @@
             <el-input
               v-if="canEdit('检验依据')"
               :model-value="headVal('检验依据')"
+              type="textarea"
+              :autosize="{ minRows: 1 }"
               size="small"
-              class="ic-input"
+              class="ic-input ic-textarea"
               maxlength="500"
+              :title="String(headVal('检验依据') ?? '')"
               @update:model-value="(v) => setHead('检验依据', v)"
             />
             <span v-else class="ic-text">{{ headVal('检验依据') }}</span>
@@ -339,6 +349,7 @@
                 size="small"
                 class="ic-input ic-input-inline"
                 maxlength="200"
+                :title="String(headVal('样品处理备注') ?? '')"
                 @update:model-value="(v) => setHead('样品处理备注', v)"
               />
               <span v-else class="ic-text">{{ headVal('样品处理备注') }}</span>
@@ -373,6 +384,7 @@
                 size="small"
                 class="ic-input ic-input-fill"
                 maxlength="200"
+                :title="String(headVal('其他判定规则') ?? '')"
                 @update:model-value="(v) => setHead('其他判定规则', v)"
               />
               <span v-else class="ic-fill-text">{{ headVal('其他判定规则') }}</span>
@@ -1861,6 +1873,23 @@ watch(
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
+  /* 打印时文本域按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     备注(rows=3)/检验项目及要求(rows=2)在网页上超出会滚动,打印只印可见行 ⇒
+     field-sizing 按内容长高,整段上纸;行内仍保持不拆页。 */
+  body.approval-printing .ic-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
   @page {
     margin: 8mm;
   }
@@ -1891,3 +1920,4 @@ watch(
   background: #eef3ff;
 }
 </style>
+

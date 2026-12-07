@@ -390,7 +390,9 @@ public final class PagePanelRegistry {
             {"split",   "切单"},
             // 2026-11-05:{"picking","转领料单"} 已移除(前端按钮下架,矩阵不再下发该词);
             //   后端 /px/workOrderList/toPicking + WorkOrderPickingService 保留,端点闸门仍认 picking。
-            {"recipe",  "获取混料配方"},
+            // 2026-12-03:recipe / 获取混料配方 已移除(用户口径「删除生产工单中的这个按钮」)——
+            //   前端按钮/弹窗已删,矩阵不再下发 recipe 词;后端 /px/workOrderList/recipe + /mixing
+            //   与 WorkOrderRecipeService(wo_mixing_head/detail 快照)原样保留,端点闸门仍认 recipe。
             {"export",  "导出"},
             {"assign",  "排产"},
             // 2026-10-29:表格内「日排产」日期列(计划可填)—— 与工单排产页同一动作词

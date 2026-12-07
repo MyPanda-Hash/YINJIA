@@ -277,6 +277,56 @@ public class DevTaskService {
                         + " WHERE ISNULL(enabled,'1') = '1' ORDER BY ISNULL(real_name, username)");
     }
 
+    /**
+     * 产品变更申请单:启用账号 → 各自所属的**纸面部门行**(2026-12-02 用户口径第 5 条
+     * 「根据会签人带入各个部门行」)。
+     *
+     * <p>映射口径与保存侧门禁**逐字同一套**（{@code ButtonService.changeDeptsOf} /
+     * {@code ensureChangeDeptRows}）：
+     * <pre>yj_user.dept_id → yj_change_dept.dept_id → yj_change_dept.部门（按 sort, 部门）</pre>
+     * 前端据此在「会签人」多选变化时重建纸面「三、部门评审意见」的行；这里只读、不写库。</p>
+     *
+     * <p>返回结构（前端 {@code changeDeptRows.deptRowsBySigners} 消费）：
+     * <pre>{ depts: ["开发部", …],           // 纸面部门行全量，按 sort —— 合并多账号时用它定序
+     *   users: [{ username, realName, depts: ["品质部", …] }, …] }</pre>
+     * admin / 没配 dept_id 的账号 {@code depts} 是空数组（不是 null，前端免判空）。</p>
+     *
+     * <p>⚠ 纸面部门名在 {@code yj_dept} 里并不存在（历史原因），故映射表是唯一真源；
+     * 同一部门可能对应多个系统部门 id（如开发部 7/8/11），SQL 用 DISTINCT 去重，
+     * Java 侧再用 LinkedHashSet 兜一次，避免一个账号出现两个「开发部」。</p>
+     */
+    public Map<String, Object> changeUserDepts() {
+        // 纸面部门行全量（与 ButtonService.changeDeptRows 同一 SQL 口径：GROUP BY 去重 + MIN(sort) 定序）
+        List<String> paperDepts = jdbc.queryForList(
+                "SELECT 部门 FROM yj_change_dept GROUP BY 部门, sort ORDER BY MIN(sort), 部门", String.class);
+        // 账号 → 部门（只取有映射的；ORDER BY sort 保证每个账号的 depts 也是纸面顺序）
+        List<Map<String, Object>> pairs = jdbc.queryForList(
+                "SELECT DISTINCT u.username AS username, c.部门 AS dept, c.sort AS sortKey"
+                        + " FROM yj_user u JOIN yj_change_dept c ON c.dept_id = u.dept_id"
+                        + " WHERE ISNULL(u.enabled,'1') = '1'"
+                        + " ORDER BY c.sort, c.部门");
+        Map<String, Set<String>> deptSet = new HashMap<>();
+        for (Map<String, Object> r : pairs) {
+            Object u = r.get("username");
+            Object d = r.get("dept");
+            if (u == null || d == null) continue;
+            deptSet.computeIfAbsent(String.valueOf(u), k -> new LinkedHashSet<>()).add(String.valueOf(d));
+        }
+        List<Map<String, Object>> users = new ArrayList<>();
+        for (Map<String, Object> u : enabledUsers()) {
+            String name = String.valueOf(u.get("username"));
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("username", name);
+            row.put("realName", u.get("realName"));
+            row.put("depts", new ArrayList<>(deptSet.getOrDefault(name, Set.of())));
+            users.add(row);
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("depts", paperDepts);
+        out.put("users", users);
+        return out;
+    }
+
 
 
     /** 输出补总负责人字段(supervisor/supervisorName/supervisorResolved) */

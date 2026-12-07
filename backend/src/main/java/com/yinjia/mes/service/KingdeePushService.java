@@ -675,8 +675,29 @@ public class KingdeePushService {
                 e.put("base_unit_id", baseId.isEmpty() ? unitId : baseId);
                 if (!baseNo.isEmpty()) e.put("base_unit_number", baseNo);
                 if (!unit.isEmpty()) e.put("unit_number", unit);
-                // MES 侧没有"基本数量"独立列(单位=基本单位时两者相等),按本行数量同值推
-                e.put("base_qty", plainDecimal(num(line, qtyKey)));
+                // 基本数量(2026-12-03 修):原写法「按本行数量同值推」只在"单位 = 基本单位"时成立;
+                // 多单位商品(如 HP-08:单位 kg、基本单位 g、换算系数 1000)金蝶实际 base_qty = 175000,
+                // 同值推只发 175 ⇒ 金蝶若不按系数自算,按基本单位统计的库存/报表会差 1000 倍。
+                // 口径:单位 = 基本单位 ⇒ base_qty = 数量;两者不同 ⇒ base_qty = 数量 × 换算系数;
+                // 多单位但换算系数为空/非法 ⇒ **不推** base_qty(保存最小集不含它,沙箱实测可保存成功),
+                // 交金蝶按商品档案自算 —— 宁可不推,也不推错。
+                String baseQty = null;
+                String baseName = str(line.get("基本单位名称"));
+                if (!baseName.isEmpty() && !unit.isEmpty() && !baseName.equals(unit)) {
+                    double coef = num(line, "换算系数");
+                    if (coef > 0) {
+                        baseQty = java.math.BigDecimal.valueOf(num(line, qtyKey))
+                                .multiply(java.math.BigDecimal.valueOf(coef))
+                                .stripTrailingZeros().toPlainString();
+                    } else {
+                        log.warn("{}[{}]第{}行[{}]单位[{}]与基本单位[{}]不同但换算系数为空/非法[{}]:"
+                                        + "不推 base_qty,交金蝶按商品档案自算",
+                                docLabel, docNo, rowNo, materialNo, unit, baseName, str(line.get("换算系数")));
+                    }
+                } else {
+                    baseQty = plainDecimal(num(line, qtyKey));
+                }
+                if (baseQty != null) e.put("base_qty", baseQty);
             }
             // 仓库:行级 > 头级 > 默认正品仓(金蝶要求非服务商品必须录入仓库);
             // 落到默认仓时打日志 —— 否则"单据没录仓库"会被静默推成 CK00001,账面上看不出来。

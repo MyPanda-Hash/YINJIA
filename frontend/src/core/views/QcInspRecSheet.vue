@@ -12,12 +12,27 @@
          这里只负责把它渲染成一条可点的链接 —— 点它切到该检验单并定位;打印不出现(no-print)。 -->
     <div class="qr-titlerow">
       <div class="qr-title">{{ tt('检验报告') }}</div>
-      <div v-if="inspNo" class="qr-doclink no-print" :title="tt('跳转到该来料检验单')" @click="gotoInsp">
+      <!-- 标题右侧关联单据链接(绝对定位,不参与居中排版;打印不出现 no-print):
+           · 来料(incoming):「来料检验单 <单号>」→ QC_INSP(2026-10-19 用户口径 task 6);
+           · 自制(self,2026-12-04 自制料检验链路):「制程记录 <来源单号>」→ 制程记录录入
+             `/rd/selfmadeEntry?docNo=…`(SelfmadeEntry 支持 query.docNo 直达);
+             另加「入库单号 <入库单号>」→ 产成品入库单(审批通过时后端回填,有号才显示)。 -->
+      <div v-if="isSelf" class="qr-doclinks no-print">
+        <div v-if="srcNo" class="qr-doclink-in" :title="tt('跳转到该制程记录')" @click="gotoSrc">
+          ⧉ {{ tt('制程记录') }} {{ srcNo }}
+        </div>
+        <div v-if="inboundNo" class="qr-doclink-in" :title="tt('跳转到该产成品入库单')" @click="gotoInbound">
+          ⧉ {{ tt('入库单号') }} {{ inboundNo }}
+        </div>
+      </div>
+      <div v-else-if="inspNo" class="qr-doclink no-print" :title="tt('跳转到该来料检验单')" @click="gotoInsp">
         ⧉ {{ tt('来料检验单') }} {{ inspNo }}
       </div>
     </div>
 
-    <!-- ② 抬头(四行 × 标签/值 两对,对齐原表 B|C:D|E|F:I) -->
+    <!-- ② 抬头(标签/值 两对一行;来料 4 行 / 自制 5 行,行集见 headRows):
+         来料 incoming = QC_INSP_REC_HEAD_ROWS,自制 self = QC_SELF_INSP_REC_HEAD_ROWS
+         (2026-12-04:两面板共用本纸面,抬头行集按 variant 取,版式本身一字不改) -->
     <table class="qr-head-table">
       <colgroup>
         <col class="fc-label" />
@@ -26,12 +41,27 @@
         <col class="fc-v2" />
       </colgroup>
       <tbody>
-        <tr v-for="(pair, ri) in QC_INSP_REC_HEAD_ROWS" :key="'h' + ri">
+        <tr v-for="(pair, ri) in headRows" :key="'h' + ri">
           <template v-for="cell in pair" :key="cell.key">
-            <th class="qr-label">{{ tt(cell.label) }}</th>
+            <!-- 必填星号(2026-12-04 用户口径「这些表格能不能填写」):抬头也要标出必填格 ——
+                 质量口径里 合格数量/物料名称/检验日期/检验结论/处理意见 都是 required,
+                 原来只有表体/表尾有 ★,抬头的必填格没有任何标记,现场不知道该填哪几格。 -->
+            <th class="qr-label">
+              {{ tt(cell.label) }}<span v-if="isRequired(cell.key)" class="qr-req" :title="tt('必填')">*</span>
+            </th>
             <!-- 物料编码的值格:编码 右侧跟「检验要求」查看链接 —— 2026-09-23
                  用户口径「把检验要求的链接放在右边物料编码后面」;纸面打印不出现(no-print) -->
-            <td class="qr-value" :class="{ 'qr-value-code': cell.key === '物料编码' }">
+            <td
+              class="qr-value"
+              :colspan="cell.colspan || 1"
+              :class="{
+                'qr-value-code': cell.key === '物料编码',
+                'qr-cell-edit': editable && !cell.locked,
+                'qr-cell-error': qtyCellError(cell.key),
+              }"
+              :title="cell.locked ? lockHint(cell.key) : (qtyCellError(cell.key) ? qtyIssueText : '')"
+              @click="focusHeadCell"
+            >
               <!-- 商品参照(2026-10-09 用户口径:「物料名称和物料编码要关联商品,并且要两个一并填入」):
                    两列都是参照 商品档案(INV)的字段 ⇒ 点格子弹参照,选一条商品后
                    主字段写 refField,再按 refMap 整串带回 —— 存货编码↔物料名称 的同义映射
@@ -62,6 +92,7 @@
                 size="small"
                 class="qr-cell-input"
                 maxlength="200"
+                :placeholder="headPlaceholder(cell.key)"
                 @input="emit('dirty')"
               />
               <!-- locked 字段(物料批次=回填批次号)即便在草稿态也只显示文本,不允许手填 -->
@@ -72,11 +103,22 @@
                 :title="tt('按物料编码查看来料检验要求相关内容')"
                 @click="openReqView"
               >⧉ {{ tt('检验要求') }}</span>
+              <!-- 打印文字层(2026-12-03):纸面不印编辑控件 —— 输入框只能印出格子里那半句,
+                   占位符「点击选择/选择日期」也会一起上纸。打印时隐藏控件、由这一层按内容换行印全文。 -->
+              <span v-if="editable && !cell.locked" class="qr-print-only qr-cell-text qr-pre">{{ head[cell.key] || '' }}</span>
             </td>
           </template>
         </tr>
       </tbody>
     </table>
+
+    <!-- 三数量「强制校验」的常驻红字(2026-12-04 用户口径「这个需要强制校验而不是作为单独一个提示」):
+         原来只是每敲一个字弹一条 toast,字一消失就当没发生。现在违规时抬头下方一直挂着这行,
+         违规格同时描红(qr-cell-error)、悬停有 tooltip;保存 / 保存为草稿由 PanelxList 硬拦。
+         打印不出现(no-print):纸上不该有屏幕提示。 -->
+    <div v-if="qtyIssueText" class="qr-qty-err no-print">
+      <span class="qr-qty-err-ico">⚠</span>{{ qtyIssueText }}
+    </div>
 
     <!-- ③ 分区标题:检验结果(右侧「带入检验要求」= 按本单物料编码从品质管理 > 来料检验要求
          把「检验项(上方的列名) / 检测标准(下方该列的数据)」补进表体;只补缺失项,已填内容不动) -->
@@ -199,15 +241,18 @@
                 <el-option v-for="o in itemOptions" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
               <span v-else class="qr-cell-text">{{ row[K.ITEM] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text">{{ row[K.ITEM] || '' }}</span>
             </td>
             <td class="c-std" :title="row[K.STD] || ''">
               <!-- 检测标准(2026-11-11 用户口径):源文本里本来就可能有**硬换行**(Excel Alt+Enter →
                    char(10)/char(13)),而这一格原来是单行 el-input —— 换行显示不出来、超宽还被截断,
                    于是同一份数据"草稿态一行、审核后多行",看着像带入不一致。现在:
-                   · 编辑态 = 多行 textarea(自动增高 1~6 行),硬换行按原样断行;
+                   · 编辑态 = 多行 textarea(自动增高 1~20 行),硬换行按原样断行;
                    · 只读态 = 保留换行的 span(.qr-pre = white-space: pre-wrap);
                    · 两态都挂 tooltip:内容超过格高/格宽时,光标停上去看全文;
-                   · maxlength 500 → 1000(物理列是 nvarchar(1000),原来编辑一下就会被截到 500 字)。 -->
+                   · maxlength 500 → 1000(物理列是 nvarchar(1000),原来编辑一下就会被截到 500 字)。
+                   · 2026-12-03:自动增高上限 6 → 20 行(用户报「网页看不到完整内容」;真正超出时
+                     由格内滚动 + 打印文字层兜住,见下方 qr-print-only)。 -->
               <el-tooltip
                 v-if="editable"
                 :content="row[K.STD] || ''"
@@ -219,7 +264,7 @@
                 <el-input
                   v-model="row[K.STD]"
                   type="textarea"
-                  :autosize="{ minRows: 1, maxRows: 6 }"
+                  :autosize="{ minRows: 1, maxRows: 20 }"
                   size="small"
                   class="qr-cell-input qr-std-input"
                   maxlength="1000"
@@ -236,17 +281,25 @@
               >
                 <span class="qr-cell-text qr-pre">{{ row[K.STD] || '' }}</span>
               </el-tooltip>
+              <span v-if="editable" class="qr-print-only qr-cell-text qr-pre">{{ row[K.STD] || '' }}</span>
             </td>
             <td class="c-method" :title="row[K.METHOD] || ''">
+              <!-- 检验方法(2026-12-03 用户报「网页看不到完整内容、不能自动换行」):
+                   原来是单行 el-input —— 值比格子宽时只显示前半句(要靠光标左右移才能看后半句),
+                   打印更只印格子里那一截(现场纸样断在「…筛网分20」/「…第一次」)。现在与「检测标准」同款:
+                   编辑态 = 多行 textarea 自动增高,只读态 = pre-wrap span,打印由下方 qr-print-only 印全文。 -->
               <el-input
                 v-if="editable"
                 v-model="row[K.METHOD]"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 20 }"
                 size="small"
-                class="qr-cell-input"
+                class="qr-cell-input qr-std-input"
                 maxlength="1000"
                 @input="emit('dirty')"
               />
               <span v-else class="qr-cell-text qr-pre">{{ row[K.METHOD] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text qr-pre">{{ row[K.METHOD] || '' }}</span>
             </td>
             <td v-for="k in resultKeys" :key="'r' + k" class="c-res" :title="row[k] || ''">
               <el-input
@@ -258,6 +311,7 @@
                 @input="emit('dirty')"
               />
               <span v-else class="qr-cell-text">{{ row[k] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text">{{ row[k] || '' }}</span>
             </td>
             <td class="c-judge" :title="row[K.JUDGE] || ''">
               <el-select
@@ -272,6 +326,7 @@
                 <el-option v-for="o in judgeOptions" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
               <span v-else class="qr-cell-text">{{ row[K.JUDGE] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text">{{ row[K.JUDGE] || '' }}</span>
             </td>
             <td v-if="editable" class="c-op">
               <span class="qr-addrow" :title="tt('在该行后新增一行')" @click="insertAfter(i)">＋</span>
@@ -380,6 +435,9 @@
                 :title="tt('跳转到该不合格品处理单')"
                 @click.stop="gotoNg"
               >{{ tt('不合格品处理单') }} {{ ngNo }}</a>
+              <!-- 打印文字层(2026-12-03):检验结论/处理意见在下拉里会印成「请选择」或截断,
+                   打印时隐藏控件、由这一层印真值(与表头/表体同款)。 -->
+              <span v-if="editable && !cell.locked" class="qr-print-only qr-cell-text qr-pre">{{ head[cell.key] || '' }}</span>
             </td>
           </template>
         </tr>
@@ -417,6 +475,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
+import { useTabsStore } from '@/stores/tabs'
 import { errMsg } from '@core/panel-engine'
 import StdLibManager from './StdLibManager.vue'
 import QcInspReqViewDialog from './QcInspReqViewDialog.vue'
@@ -424,9 +483,11 @@ import RefPickDialog from './RefPickDialog.vue'
 import { applyRefCarry, refConfigOf } from '@core/ref/refCarry'
 import { fetchReqRows, fetchExtOverview, QC_INSP_REQ_PANEL, QC_INSP_REQ_SERIES_PANEL } from '@core/qc/qcInspReqApi'
 import { carryPlan } from '@core/qc/qcInspReqCarry'
+import { selfInspQtyIssue, selfInspQtyIssueText } from '@core/qc/qcSelfInspQty'
 import { qcInspReqTabs, tabsOfPanel } from './qcInspReqConfig'
 import {
   QC_INSP_REC_HEAD_ROWS,
+  QC_SELF_INSP_REC_HEAD_ROWS,
   QC_INSP_REC_FOOT_ROWS,
   QC_INSP_REC_RESULT_KEYS,
   QC_INSP_REC_RESULT_COUNT_KEY,
@@ -467,8 +528,23 @@ const props = defineProps({
   head: { type: Object, required: true },
   fields: { type: Array, default: () => [] },
   editable: { type: Boolean, default: false },
+  /**
+   * 纸面变体(2026-12-04 自制物料检验链路):
+   *   · 'incoming'(默认)= 来料「检验数据记录」QC_INSP_REC —— **行为必须一字不变**;
+   *   · 'self'           = 「检验数据记录（自制）」QC_SELF_INSP_REC —— 抬头换成 5 行 × 2 对,
+   *     标题右侧链接改为「制程记录 / 入库单号」,主批次联动物料批次、打开即静默带入检验要求、
+   *     三数量校验(validateSelfInspQty)。
+   * 两个面板共用同一份纸面(SPEC §4.2),差异只走本 prop,不复制组件。
+   */
+  variant: { type: String, default: 'incoming' },
 })
 const emit = defineEmits(['dirty', 'refresh-config'])
+
+/** 是否「检验数据记录（自制）」变体(下面所有 self 专属分支的唯一判据) */
+const isSelf = computed(() => String(props.variant || '') === 'self')
+
+/** 抬头行集:来料沿用现有常量(一字不改),自制取 2026-12-04 新增的 5 行 × 2 对 */
+const headRows = computed(() => (isSelf.value ? QC_SELF_INSP_REC_HEAD_ROWS : QC_INSP_REC_HEAD_ROWS))
 
 /* ── 检测结果的列数(2026-11-19 可增删列)── */
 /** 当前单据的结果列数(头字段优先;没这个值 ⇒ 默认 1 格,用户口径「默认是1格,后面再自主增加」) */
@@ -621,17 +697,78 @@ function gotoInsp() {
   router.push({ path: '/panelx/list/QC_INSP', query: { docNo: inspNo.value } })
 }
 
-/* ── 不合格品处理单(来料)链接(2026-11-28 用户口径「检验结论处可以链接进入不合格处理单」)──
-   号由后端 ButtonService.inspRecNgGenerate 在「检验结论=不合格」且审批通过那一刻生成处理单并回填
-   (qc_insp_rec.不合格品处理单号,隐藏链路列);这里只做跳转,与上面的来料检验单号链接同一套做法。 */
+/* ── 「检验数据记录（自制）」的两条源头链接(2026-12-04)──
+   · 制程记录:来源单号 = 生成这张记录的「自制料-制程记录」单号(后端 SelfmadeInspService 写 来源单号),
+     点它回到 `/rd/selfmadeEntry?docNo=…` 看当时录的材料名/主批次/子批次(SelfmadeEntry 支持 query.docNo 直达);
+   · 入库单号:审批通过后后端生成产成品入库单草稿并回填(合格数量>0 才有),点它跳到 FINISH_IN 定位该单。
+   两条都只在 self 变体渲染,没有号就整条不出现。 */
+const srcNo = computed(() => String(props.head?.['来源单号'] ?? '').trim())
+function gotoSrc() {
+  if (!srcNo.value) return
+  const no = srcNo.value
+  // 目标页是**自定义页**(不是 /panelx/list/:panelCode),页签身份不含 query ⇒ 先把 docNo 登记到页签,
+  // 否则「制程记录录入」页签已打开时,切走再回来会退回空白新单。
+  tabsStore.open({ path: '/rd/selfmadeEntry', title: tt('制程记录录入'), query: { docNo: no } })
+  router.push({ path: '/rd/selfmadeEntry', query: { docNo: no } })
+}
+const inboundNo = computed(() => String(props.head?.['入库单号'] ?? '').trim())
+function gotoInbound() {
+  if (!inboundNo.value) return
+  router.push({ path: '/panelx/list/FINISH_IN', query: { docNo: inboundNo.value } })
+}
+
+/* ── 不合格品处理单链接(2026-11-28 用户口径「检验结论处可以链接进入不合格处理单」)──
+   号由后端 ButtonService 在「检验结论=不合格」且审批通过那一刻生成处理单并回填
+   (qc_insp_rec.不合格品处理单号,隐藏链路列);这里只做跳转,与上面的来料检验单号链接同一套做法。
+   ⚠ 2026-12-04 自制记录(自制品)的「不合格品处理单」是另一张单:来料走 QC_TC_IN(不合格品处理单(来料)),
+     自制走 QC_BHZ(不合格品处理单(自制物料),后端 selfmadeInspNg 生成)—— 按变体分流,不混跳。 */
 const ngNo = computed(() => String(props.head?.['不合格品处理单号'] ?? '').trim())
 function gotoNg() {
   if (!ngNo.value) return
-  router.push({ path: '/panelx/list/QC_TC_IN', query: { docNo: ngNo.value } })
+  router.push({ path: isSelf.value ? '/panelx/list/QC_BHZ' : '/panelx/list/QC_TC_IN', query: { docNo: ngNo.value } })
 }
 
 function isDateField(key) {
   return String(fieldMap.value.get(key)?.dataType || '') === '日期'
+}
+
+/**
+ * 抬头可编辑格的占位提示(2026-12-04 用户口径「检查一下这些表格能不能填写」)。
+ *
+ * 问题:这张纸是「无边框白纸」观感 —— 输入框去掉了边框/底色/占位符,于是**空格子与只读格
+ * (物料批次 / 文件编码 / 检验依据)长得一模一样**,现场看不出「送检数量 / 合格数量 / 不合格数量」
+ * 这三格可以填;而且输入框只有 22px 高,点在格子上下边缘时点不进输入框,看起来就是"点不动"。
+ * 处理:
+ *   ① 空的可编辑格给人话占位符(数量格「点击填写数量」,其余「点击填写」);
+ *   ② 整格可点(focusHeadCell):点格子的任何位置都把焦点送进输入框;
+ *   ③ 悬停/聚焦时整格淡蓝底 + 内描边(CSS 的 .qr-value.qr-cell-edit)。
+ * 打印不受影响:占位符和控件在 @media print 里都被隐藏,纸上只印 .qr-print-only 文字层。
+ */
+function headPlaceholder(key) {
+  const t = String(fieldMap.value.get(key)?.dataType || '')
+  return t === '小数' || t === '整数' ? tt('点击填写数量') : tt('点击填写')
+}
+
+/** 点抬头值格的**任意位置**都聚焦到格内输入框(数量/文本为 input,标准库为下拉,日期为日期框)。
+ *  已经点在控件本身(或「检验要求」链接/参照格)上时不抢事件 —— 那些元素有自己的点击行为。 */
+function focusHeadCell(ev) {
+  if (!props.editable) return
+  const td = ev.currentTarget
+  if (!td || !td.classList || !td.classList.contains('qr-cell-edit')) return
+  const t = ev.target
+  if (t && t !== td && t.closest && t.closest('input, textarea, .el-select, .el-date-editor, .qr-lib-btn, .qr-ref-ctl, a')) return
+  const input = td.querySelector('input')
+  if (input) { input.focus(); return }
+  const sel = td.querySelector('.el-select__wrapper')
+  if (sel) sel.click()
+}
+
+/** 只读抬头格的悬停说明(2026-12-04):这几格不是"坏了不能填",而是由别的动作写 —— 说清楚来源,
+ *  现场才不会以为是输入框丢了(本次「这些表格能不能填写」的疑问主要就落在这三格上)。 */
+function lockHint(key) {
+  if (key === '物料批次') return tt('跟随「主批次」自动带入（回填批次号），不在这里手填')
+  if (key === '文件编码' || key === '检验依据') return tt('按「物料编码」从「来料检验要求」带入，不在这里手填')
+  return tt('该格由系统回填，不在这里手填')
 }
 
 /* ── 商品参照(物料名称 / 物料编码 → 商品档案 INV,2026-10-09 用户口径)──
@@ -744,6 +881,10 @@ function onStdLibChanged() {
  */
 const reqViewVisible = ref(false)
 const materialCode = computed(() => String(props.head?.['物料编码'] ?? '').trim())
+/** 物料名称(2026-12-04):self 变体的**名称兜底**查询键 —— 后端解析 bs_inv 恰好 1 行才写物料编码,
+ *  0/多行时编码为空、只有名称;此时把名称当物料编号再精确查一次来料检验要求(见 carryFromReq)。
+ *  来料变体不看它,行为一字不变。 */
+const materialName = computed(() => String(props.head?.['物料名称'] ?? '').trim())
 function openReqView() {
   if (!materialCode.value) {
     ElMessage.warning(tt('请先填写物料编码'))
@@ -789,7 +930,11 @@ async function onDialogCarry() {
 const carrying = ref(false)
 async function carryFromReq(opts = {}) {
   const code = materialCode.value
-  if (!code) {
+  // 自制记录可能**只有物料名称**:后端 SelfmadeInspService 解析 bs_inv 恰好命中 1 行才写物料编码,
+  // 0/多行时留空 ⇒ 名称也能当查询键(名称兜底见下面 fetch 之后那一段)。
+  const nameKey = isSelf.value ? materialName.value : ''
+  const queryKey = code || nameKey
+  if (!queryKey) {
     if (!opts.silent) ElMessage.warning(tt('请先填写物料编码'))
     return 0
   }
@@ -799,13 +944,20 @@ async function carryFromReq(opts = {}) {
     // 两个面板一起带:要求可能维护在 QC_INSP_REQ(7 张固定表)或 QC_INSP_REQ_SERIES(10 张系列表);
     // 动态字段(每张表各自的自定义列)与页签全集一并取,否则界面上看得到的自定义列带不进来。
     const [rows, ovA, ovB] = await Promise.all([
-      fetchReqRows(code),
+      fetchReqRows(queryKey),
       fetchExtOverview(QC_INSP_REQ_PANEL),
       fetchExtOverview(QC_INSP_REQ_SERIES_PANEL),
     ])
     const extFields = [...ovA.fields, ...ovB.fields]
     const tabs = [...qcInspReqTabs, ...tabsOfPanel(QC_INSP_REQ_SERIES_PANEL, ovB.tabs)]
-    const plan = carryPlan(rows, code, items.value, extFields, tabs)
+    let plan = carryPlan(rows, queryKey, items.value, extFields, tabs)
+    // 名称兜底(2026-12-04 SPEC §4.2):按物料编码查不到任何要求行时,把**物料名称当物料编号**
+    // 再精确匹配一次(仍不做模糊 LIKE:物料编号是唯一规格标识,LIKE 会把 YJ-AJ-001 串到 YJ-AJ-0011)。
+    if (!plan.entries.length && isSelf.value && code && nameKey && nameKey !== code) {
+      const rowsByName = await fetchReqRows(nameKey)
+      const planByName = carryPlan(rowsByName, nameKey, items.value, extFields, tabs)
+      if (planByName.entries.length) plan = planByName
+    }
     // 抬头两项(文件编码/检验依据):按物料编码带入,纸面不可修改 ——
     // 要求表没填的项**不动**(保留报告原值/默认 YJ-QR-96 / YJ-Q-30)
     let headChanged = 0
@@ -869,6 +1021,8 @@ onBeforeUnmount(() => { if (autoCarryTimer) clearTimeout(autoCarryTimer) })
 const route = useRoute()
 /** 跳到关联单据(来料检验单链接用,2026-10-19 task 6):与检验目录的 ↗ 跳转同款 */
 const router = useRouter()
+/** 页签 store(2026-12-04):点「制程记录」链接时先把 query 存到页签,切走再回来不丢单号 */
+const tabsStore = useTabsStore()
 const prefilled = ref(false)
 watch(
   () => [props.editable, props.head?.['单据编号'], props.head?.['物料批次']],
@@ -891,6 +1045,104 @@ watch(
   },
   { immediate: true },
 )
+
+/* ══════════════════════════════════════════════════════════════════════════
+   以下三块**只在 self 变体(检验数据记录（自制）)下生效** —— 每块第一行都判 isSelf,
+   来料(incoming)分支没有任何一行会跑到这里 ⇒ 来料的渲染/带入/跳转行为一字不变。
+   契约:2026-12-04 SPEC §4.2(前端)。
+   ══════════════════════════════════════════════════════════════════════════ */
+
+/** ① 主批次 → 物料批次(记录粒度 = 主批次,SPEC §1.5):
+ *  记录一张单只按**主批次**记(如 261025),子批次不参与(后端只在备注里做汇总);
+ *  纸面上「物料批次」是 locked 只读格 ⇒ 它只能由这里跟着主批次走(清空主批次即清空物料批次)。 */
+watch(
+  () => String(props.head?.['主批次'] ?? ''),
+  (v) => {
+    if (!isSelf.value || !props.editable) return
+    const want = String(v ?? '').trim()
+    if (String(props.head?.['物料批次'] ?? '') === want) return
+    props.head['物料批次'] = want
+    emit('dirty')
+  },
+)
+
+/**
+ * ② 打开即带入(SPEC §4.2):self + 可编辑 + 有「物料编码或物料名称」+ 表体为空 + 状态为草稿/空
+ *   ⇒ `onMounted` 那一下**静默**调一次 `carryFromReq({ silent: true })`。
+ *   为什么挂在 watch 而不是 onMounted:打开单据时 head 是**异步**灌进来的(onMounted 那一刻还是空对象),
+ *   所以用 immediate watch 盯着「单据编号 / 编码 / 名称 / 表体行数 / 可编辑」这几件事,条件齐了才带一次。
+ *   幂等:只补缺失项(qcInspReqCarry.missingCarryRows),重复触发也不会重复加行;
+ *   因此按**单据编号**记「这一张已经带过了」,换一张单重新算。
+ */
+let selfCarriedNo = ''
+watch(
+  () => [
+    isSelf.value, props.editable, props.head?.['单据编号'], props.head?.['单据状态'],
+    materialCode.value, materialName.value, items.value.length,
+  ],
+  () => {
+    if (!isSelf.value || !props.editable) return
+    const no = String(props.head?.['单据编号'] ?? '').trim()
+    if (!no || selfCarriedNo === no) return
+    const st = docStatusText.value
+    if (st && st !== '草稿') return            // 只有草稿(或状态还没回来)才自动带
+    if (!materialCode.value && !materialName.value) return
+    if (items.value.length) return             // 表体已有行 ⇒ 不是"打开即带"的场景,交给按钮
+    selfCarriedNo = no
+    // 顺手补齐「物料批次 = 主批次」:后端建单已写,老单/异常单可能缺(只补空,不覆盖已有值)
+    const base = String(props.head?.['主批次'] ?? '').trim()
+    if (base && !String(props.head?.['物料批次'] ?? '').trim()) {
+      props.head['物料批次'] = base
+      emit('dirty')
+    }
+    void carryFromReq({ silent: true })
+  },
+  { immediate: true },
+)
+
+/* ── 三数量「强制校验」的纸面呈现(2026-12-04;规则真源仍是 qcSelfInspQty.js)──
+   · qtyIssue       : 结构化违规(null = 合法),带 code / 涉及哪几格 / 具体数值;
+   · qtyIssueText  : 带数字的人话(抬头下方那行红字,也用于 toast 与保存拦截);
+   · qtyErrKeys    : 要描红的格(合格/不合格/送检按违规类型取子集)。
+   只在 self 变体算(来料那张纸没有这三格,算了也是 null)。 */
+const qtyIssue = computed(() => (isSelf.value
+  ? selfInspQtyIssue({
+      send: props.head?.['送检数量'],
+      pass: props.head?.['合格数量'],
+      fail: props.head?.['不合格数量'],
+    })
+  : null))
+const qtyIssueText = computed(() => selfInspQtyIssueText(qtyIssue.value, tt))
+const qtyErrKeys = computed(() => new Set(qtyIssue.value?.fields || []))
+function qtyCellError(key) {
+  return qtyErrKeys.value.has(key)
+}
+/** 上一句已弹过的数量提示(同一个问题不重复刷屏) */
+let lastQtyMsg = ''
+
+/**
+ * ③ 三数量校验(SPEC §1.9 / §4.2;2026-12-04 用户口径「这个需要强制校验而不是作为单独一个提示」)。
+ *
+ * 三件事(判据都是纯函数 `qcSelfInspQty.js` 的唯一真源):
+ *   ① 纸面描红 + 常驻红字:违规的格子加 `.qr-cell-error`,抬头下方一行红字带具体数字
+ *      (`qtyIssue` / `qtyIssueText`,见模板与 computed)—— 不再只是一闪而过的 toast;
+ *   ② 保存硬拦:`PanelxList.saveInlineDraft()` 保存前调同一个函数,拦下"保存"与"保存为草稿";
+ *   ③ 这里只在**刚变成不合法**时补一声 toast(便于正在打字时察觉到),
+ *      同一句话不重复刷屏(2026-12-04 之前是每敲一个字弹一次,三格连弹三条)。
+ * 仍然**不改值** —— 由用户自己改成什么(静默改值会让现场以为"我填的就是存下去的")。
+ */
+watch(
+  () => [props.head?.['送检数量'], props.head?.['合格数量'], props.head?.['不合格数量']],
+  () => {
+    if (!qtyIssue.value) { lastQtyMsg = ''; return }
+    if (!isSelf.value || !props.editable) return
+    if (qtyIssueText.value && qtyIssueText.value !== lastQtyMsg) {
+      lastQtyMsg = qtyIssueText.value
+      ElMessage.warning(qtyIssueText.value)
+    }
+  },
+)
+
 </script>
 
 <style scoped>
@@ -963,6 +1215,32 @@ watch(
 .qr-doclink:hover {
   text-decoration: underline;
 }
+/* 自制变体(self)的标题右侧链接组(2026-12-04):「制程记录 / 入库单号」两条竖排,
+   同样绝对定位贴右端、不参与标题居中;窄窗整条省略号;打印不出现(.no-print 由全局样式隐藏)。 */
+.qr-doclinks {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 42%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+}
+.qr-doclink-in {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: #1f5fa8;
+  cursor: pointer;
+  user-select: none;
+}
+.qr-doclink-in:hover {
+  text-decoration: underline;
+}
 /* 检验结论下拉(2026-10-19 task 2):格内铺满、高度与其它整宽格一致 */
 .qr-verdict-sel {
   width: 100%;
@@ -1032,6 +1310,56 @@ watch(
   background: #fff;
   height: 26px;
 }
+/* 可编辑值格(2026-12-04 用户口径「这些表格能不能填写」):
+   无边框纸面上,空的输入框与只读文字格看不出区别 ⇒ 悬停给淡蓝底+内描边、聚焦再深一档,
+   鼠标也是"I 形文本光标",让「这一格能填」一眼可见。只读格(物料批次/文件编码/检验依据)不加这套样式,
+   两种格子的观感从此不同。 */
+.qr-value.qr-cell-edit {
+  cursor: text;
+}
+.qr-value.qr-cell-edit:hover {
+  background: #f5faff;
+  box-shadow: inset 0 0 0 1px #bcd8f5;
+}
+.qr-value.qr-cell-edit:focus-within {
+  background: #eff7ff;
+  box-shadow: inset 0 0 0 1px #5b93d6;
+}
+/* 占位符(「点击填写 / 点击填写数量」)用浅灰,与真实值区分;打印时控件整块隐藏,不会上纸 */
+.qc-rec-sheet :deep(.qr-cell-edit .el-input__inner::placeholder) {
+  color: #a8abb2;
+}
+/* 三数量强制校验的描红(2026-12-04):违规的格子红底 + 红内描边,常驻不闪;
+   与只读格、可填格三者一眼可分。打印不上纸(no-print 那行字已经说明原因)。 */
+.qr-value.qr-cell-error {
+  background: #fff2f0;
+  box-shadow: inset 0 0 0 1px #f0a5a0;
+}
+.qr-value.qr-cell-error:focus-within {
+  background: #ffeceb;
+  box-shadow: inset 0 0 0 1px #d9534f;
+}
+.qr-value.qr-cell-error :deep(.el-input__inner) {
+  color: #c0392b;
+  font-weight: 600;
+}
+/* 抬头下方那行红字:横贯纸面,左侧图标 + 具体数字(合格 1 + 不合格 111 > 送检 1) */
+.qr-qty-err {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-top: 1px solid #f0a5a0;
+  border-bottom: 1px solid #f0a5a0;
+  background: #fff4f3;
+  color: #c0392b;
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 3px 8px;
+}
+.qr-qty-err-ico {
+  flex: none;
+  font-size: 13px;
+}
 .qr-cell-text {
   display: inline-block;
   width: 100%;
@@ -1042,8 +1370,13 @@ watch(
 .qr-pre {
   white-space: pre-wrap;
 }
-/* 检测标准改成多行输入后:去掉 textarea 自带的 resize 手柄(版面里不该出现),
-   行高与只读态一致(1.6),超 6 行在格内滚动 + 悬停 tooltip 看全文 */
+/* 打印文字层(2026-12-03):屏幕上**不渲染**(编辑控件本身就是所见即所得),
+   只有打印时替换编辑控件,按内容自动换行印全文 —— 见 @media print 那组规则。 */
+.qr-print-only {
+  display: none;
+}
+/* 检测标准 / 检验方法 都是多行输入:去掉 textarea 自带的 resize 手柄(版面里不该出现),
+   行高与只读态一致(1.6),超 20 行在格内滚动 + 悬停 tooltip / 打印文字层看全文 */
 .qr-std-input :deep(.el-textarea__inner) {
   resize: none;
   min-height: 20px !important;
@@ -1419,6 +1752,32 @@ watch(
      顺带把这一列从打印里摘掉:五格已经占满版面,再留一列空操作格会挤窄格子) */
   body.approval-printing .c-op {
     display: none !important;
+  }
+  /* 🔴 编辑控件一律不上纸(2026-12-03「打印出来断在半句」):
+     · el-input 只能印出格子里可见的那一截(单行,超宽部分被 input 内部裁掉,不会换行);
+     · el-select / 日期框会把自己的占位符(「请选择」「选择日期」「点击选择」)一起印上纸;
+     · textarea 超过自动增高行数后只印滚动区内的部分。
+     所以打印时隐藏控件,改由每格里的 .qr-print-only 文字层印全文(值与该格 v-model 同源)。 */
+  body.approval-printing .qc-rec-sheet .qr-cell-input,
+  body.approval-printing .qc-rec-sheet .qr-ref-ctl,
+  body.approval-printing .qc-rec-sheet .el-select,
+  body.approval-printing .qc-rec-sheet .el-date-editor,
+  body.approval-printing .qc-rec-sheet .no-print {
+    display: none !important;
+  }
+  body.approval-printing .qc-rec-sheet .qr-print-only {
+    display: inline-block !important;
+    width: 100% !important;
+    overflow: visible !important;
+    white-space: pre-wrap !important;
+    word-break: break-all !important;
+    overflow-wrap: anywhere !important;
+  }
+  /* 长文本把行撑高后可能跨页:宁可整行挪到下一页,也不要把一行字切成上下两半
+     (与首件检验单/委托单同一口径) */
+  body.approval-printing .qc-rec-sheet .qr-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   /* 检测结果可增删列(2026-11-19):屏幕上是「基础列定宽 + 结果格 58px」+ 横向滚动,
      纸面反过来 —— 收回 min-width、改回百分比固定布局,按 CSS 变量把整张表压进一页

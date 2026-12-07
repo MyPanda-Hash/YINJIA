@@ -385,6 +385,14 @@
                   </span>
                     </div>
                   </template>
+                  <!-- 派生格(2026-12-03,不合格品处理单 制程/成品 的「不合格品比例」):
+                       cell.calc 指明 分子/分母 的数据键,这里只**显示**实时算出来的值,不给输入框 ——
+                       用户口径「不合格品比例自动计算」,手填的比例与数量对不上时没人能发现。
+                       公式与后端保存时的重算同源(见 qcNgRatio.js / ButtonService.normalizeQcBhQtyRatio)。 -->
+                  <div
+                    v-else-if="c.calc" class="q-calc"
+                    :title="tt('按 不合格品数量 ÷ 生产量 自动计算')"
+                  >{{ calcCellText(c) }}</div>
                   <div v-else-if="editable && isRefKey(c.key)" class="as-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
                     <span v-if="custCodeOf(c.key)" class="as-ref-code is-prefix">{{ custCodeOf(c.key) }}</span>
                     <span class="as-ref-text">{{ head[c.key] || tt('点击选择') }}</span>
@@ -411,7 +419,10 @@
                   <el-input
                     v-else-if="editable"
                     v-model="head[c.key]" size="small" :maxlength="c.max || 200"
-                    class="as-cell-input" @input="emit('dirty')"
+                    :class="['as-cell-input', { 'q-cell-bad': !!cellMaxProblem(c) }]"
+                    v-title-text="cellMaxProblem(c) || String(head[c.key] ?? '')"
+                    @input="emit('dirty')"
+                    @change="onQtyCellChange(c)"
                   />
                   <AnnotatedText v-else class="q-ro" :text="head[c.key] || ''" :field-key="String(c.key || '')" />
                   <!-- 取值格里的关联单据链接(2026-12-03 图三「检验数据记录挂在不良说明那里」):
@@ -432,7 +443,8 @@
         <div v-if="row.kind === 'pairs'" class="as-row q-pairs" :style="{ minHeight: (row.h || 40) + 'px' }">
           <div v-for="(c, ci) in row.cells" :key="(c.key || c.label) + ci" class="q-pair" :style="{ flex: c.flex || 1 }">
             <div v-if="c.label" class="q-label" :style="{ width: (c.labelW || row.labelW || config.labelW || 110) + 'px' }">{{ tt(c.label) }}</div>
-            <div class="q-value" :class="{ 'q-col': c.kind === 'textarea' }">
+            <div class="q-value" :class="{ 'q-col': c.kind === 'textarea' }"
+              :title="c.key ? (cellMaxProblem(c) || String(head[c.key] ?? '') || undefined) : undefined">
               <div v-if="c.kind === 'checks'" class="q-checks" :class="{ spread: c.spread }">
                 <span
                   v-for="o in c.options" :key="o" class="q-check" :class="{ on: head[c.key] === o }"
@@ -444,8 +456,11 @@
                 <el-input
                   v-if="editable" v-model="head[c.key]" type="textarea"
                   :rows="c.rows || 3" :maxlength="c.max || 2000"
-                  class="as-fill-input as-fill-area" resize="none" @input="emit('dirty')"
+                  class="as-fill-input as-fill-area q-print-src" resize="none" @input="emit('dirty')"
                 />
+                <!-- 打印文字层(2026-12-04):textarea 打印时 Chrome 会带出控件边框;
+                     打印改为普通 span 按内容换行,纸面只有文字没有输入框 -->
+                <span v-if="editable" class="q-print-text">{{ head[c.key] || '' }}</span>
                 <!-- 只读/打印态:声明 fitLines 的格子按字数自动缩字号(最多 N 行,行高不变),
                      并加 line-clamp 兜底 —— 见 fitFontSize 注释 -->
                 <AnnotatedText
@@ -476,6 +491,14 @@
                   </span>
                 </div>
               </template>
+              <!-- 派生格(2026-12-03,不合格品处理单 制程/成品 的「不合格品比例」):
+                   cell.calc 指明 分子/分母 的数据键,这里只**显示**实时算出来的值,不给输入框 ——
+                   用户口径「不合格品比例自动计算」,手填的比例与数量对不上时没人能发现。
+                   公式与后端保存时的重算同源(见 qcNgRatio.js / ButtonService.normalizeQcBhQtyRatio)。 -->
+              <div
+                v-else-if="c.calc" class="q-calc"
+                :title="tt('按 不合格品数量 ÷ 生产量 自动计算')"
+              >{{ calcCellText(c) }}</div>
               <div v-else-if="editable && isRefKey(c.key)" class="as-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
                 <span v-if="custCodeOf(c.key)" class="as-ref-code is-prefix">{{ custCodeOf(c.key) }}</span>
                 <span class="as-ref-text">{{ head[c.key] || tt('点击选择') }}</span>
@@ -500,7 +523,10 @@
               <el-input
                 v-else-if="editable"
                 v-model="head[c.key]" size="small" :maxlength="c.max || 200"
-                class="as-cell-input" @input="emit('dirty')"
+                :class="['as-cell-input', { 'q-cell-bad': !!cellMaxProblem(c) }]"
+                v-title-text="cellMaxProblem(c) || String(head[c.key] ?? '')"
+                @input="emit('dirty')"
+                @change="onQtyCellChange(c)"
               />
               <AnnotatedText v-else class="q-ro" :text="head[c.key] || ''" :field-key="String(c.key || '')" />
               <!-- 取值格里的关联单据链接(同上方那段) -->
@@ -533,11 +559,49 @@
               class="as-fill-input as-fill-area" resize="none" @input="emit('dirty')"
             />
             <AnnotatedText v-else-if="row.key && !row.checks" class="as-ro-text" :text="head[row.key] || ''" :field-key="String(row.key || '')" />
-            <div v-if="row.checks" class="q-checks" :class="{ spread: row.spread }">
+            <!-- 勾选行(单选语义,存选项值)。
+                 2026-12-02 用户口径(不合格品处理单 制程/成品)「提交审批之后只显示勾选的那一条」:
+                   · 默认(!row.checksRoOnly)= 现状,全部选项都印出来(其它面板一字不动);
+                   · row.checksRoOnly + 只读态(提交审批后)= **只渲染已勾选那一条**,未勾选的不印;
+                     编辑态仍是全部选项可点(用户要能改勾选)。
+                 配了 row.checksNote 的章节,勾选项后面还有一个可填写说明格(编辑态输入、只读态回显),
+                 见下;该开关同样只在配了它的面板生效。 -->
+            <div v-if="row.checks && !(row.checksRoOnly && !editable)" class="q-checks" :class="{ spread: row.spread }">
               <span
                 v-for="o in row.checks" :key="o" class="q-check" :class="{ on: head[row.key] === o }"
                 @click="setCheck(row.key, o)"
               >{{ head[row.key] === o ? '☑' : '□' }} {{ tt(o) }}</span>
+            </div>
+            <div v-else-if="row.checks && row.checksRoOnly" class="q-checks q-checks-ro">
+              <span v-if="head[row.key]" class="q-check on">☑ {{ tt(String(head[row.key])) }}</span>
+            </div>
+            <el-input
+              v-if="row.checksNote && editable" v-model="head[row.checksNote]" type="textarea"
+              :rows="row.checksNoteRows || 2" :maxlength="row.checksNoteMax || 1000"
+              class="as-fill-input as-fill-area q-checks-note" resize="none"
+              :placeholder="tt('补充说明（选填）')" @input="emit('dirty')"
+            />
+            <AnnotatedText
+              v-else-if="row.checksNote && head[row.checksNote]" class="as-ro-text q-checks-note-ro"
+              :text="String(head[row.checksNote])" :field-key="String(row.checksNote)"
+            />
+            <!-- 自由意见格(2026-12-04,不合格品处理单 制程/成品 的「四．不合格品处理意见」):
+                 row.freeNote = 数据键(列由迁移 migrate-qc-bh-free-opinion-20261204.sql 补在单头),
+                 freeNoteLabel = 纸面印的标题。与上面的勾选项**无关** —— 勾不勾、勾哪一条都能写,
+                 编辑态是文本域、只读态/打印印「标题 + 文字」(没填就只印标题,纸面留一条空线)。
+                 打印撑高沿用 @media print 的 `field-sizing: content`(见文件尾部那条规则)。 -->
+            <div v-if="row.freeNote" class="q-free-note">
+              <span class="q-free-note-label">{{ tt(row.freeNoteLabel || '其他意见') }}：</span>
+              <el-input
+                v-if="editable" v-model="head[row.freeNote]" type="textarea"
+                :rows="row.freeNoteRows || 2" :maxlength="row.freeNoteMax || 1000"
+                class="as-fill-input as-fill-area q-free-note-input" resize="none"
+                @input="emit('dirty')"
+              />
+              <AnnotatedText
+                v-else class="as-ro-text q-free-note-ro"
+                :text="String(head[row.freeNote] || '')" :field-key="String(row.freeNote)"
+              />
             </div>
             <!-- 「可附图片」章节的附件位(2026-11-18 用户口径:提及可附图片的单据要在**这一处**
                  能上传附件,复用既有 FileAttachCell / /api/attachment,不另造组件)。
@@ -993,6 +1057,7 @@ import { usePanelRuntime } from '@core/panel-runtime'
 import { useRouter } from 'vue-router'
 import { hasPhaseContent } from '@core/progress/stageProgress'
 import { fixedSheetWidth, docnoLabel } from './docSheetConfigs'
+import { ngRatioText, ngQtyIssue, ngQtyIssueText } from './qcNgRatio.js'
 import { autoPercentCells, ratioPercentText } from './sheetAutoRatio'
 import { fitZoom, resolveZoom } from './sheetZoom'
 import { resolveCustomerCode } from './approvalCustomerCode'
@@ -1027,6 +1092,20 @@ const props = defineProps({
   userZoom: { type: Number, default: null },
 })
 const emit = defineEmits(['dirty', 'term-changed', 'progress-save', 'zoom-change'])
+
+/**
+ * 单行格悬停全文(2026-12-04)。为什么不用 `:title` 直接绑在 el-input 上：
+ * ElInput 把 `title` 透传到原生 input 时实测会落成 `title=""`（Vue/EP 的 patch 行为），
+ * 悬停看不到内容；这里在指令里直接写原生 input/textarea 的 `title`，mount/updated 都同步。
+ */
+const vTitleText = {
+  mounted(el, binding) { setNativeTitle(el, binding.value) },
+  updated(el, binding) { setNativeTitle(el, binding.value) },
+}
+function setNativeTitle(el, value) {
+  const ctl = el && (el.matches?.('input, textarea') ? el : el.querySelector?.('input, textarea'))
+  if (ctl) ctl.title = value == null ? '' : String(value)
+}
 
 /**
  * 备注栏旁的附件入口(元数据驱动):从下发的 fields 里发现 dataType='附件' 的字段。
@@ -1670,6 +1749,37 @@ function cellOptions(c) {
     return c.options.map((o) => (typeof o === 'object' ? { value: o.value ?? o.label, label: o.label ?? o.value } : { value: o, label: o }))
   }
   return selectOptions(c.key)
+}
+
+/**
+ * 派生格(不合格品比例)的显示文本(2026-12-03)。
+ *
+ * 配置来源:docSheetConfigs 里 cell.calc = { num: 分子数据键, den: 分母数据键 }。
+ * 只影响**声明了 calc 的格子**(当前 = 不合格品处理单 制程/成品 的「不合格品比例」),
+ * 其它纸面一字不动。公式在 qcNgRatio.js,与后端保存时的重算同口径。
+ */
+function calcCellText(c) {
+  const rule = c && c.calc
+  if (!rule) return ''
+  return ngRatioText(props.head[rule.den], props.head[rule.num])
+}
+
+/**
+ * 上限格校验(2026-12-03 用户口径「不合格数量需要小于等于生产量需要实现校验」)。
+ *
+ * 配置:cell.checkMax = 同单**上限格**的数据键(不合格品数量 → 生产量)。
+ * 返回 '' 或人话提示:非空时输入框描红(@change 时再弹一次 toast,
+ * 保存/提交审批由 PanelxList 拦——纸面描红只是"看得见",不是闸门)。
+ */
+function cellMaxProblem(c) {
+  if (!c || !c.checkMax) return ''
+  return ngQtyIssueText(ngQtyIssue(props.head[c.checkMax], props.head[c.key]), tt)
+}
+
+/** 数量格失焦:超限提示一次(输入框已描红,这里补一句具体差在哪) */
+function onQtyCellChange(c) {
+  const msg = cellMaxProblem(c)
+  if (msg) ElMessage.warning(msg)
 }
 
 // 勾选(单选语义,存选项值);只读态仅展示,点击无效
@@ -2421,6 +2531,16 @@ defineExpose({ focusField })
 .as-fill-area :deep(.el-textarea__inner) {
   line-height: 1.7;
 }
+/* 表头 pairs 的长值格(2026-12-04:产品规格/异常产品规格改多行域)：
+   纸面观感与同格其它值一致 —— 去边框/底色，文字按内容换行；打印时由 field-sizing 撑高。 */
+.q-value .as-fill-area :deep(.el-textarea__inner) {
+  width: 100%;
+  box-shadow: none !important;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  resize: none;
+}
 .as-ro-text {
   flex: 1;
   line-height: 1.7;
@@ -2746,6 +2866,10 @@ defineExpose({ focusField })
   display: flex;
   flex-direction: column;
 }
+/* 表头长值格的打印文字层:屏幕上不渲染,打印时替换 textarea(避免 Chrome 把控件边框印上纸) */
+.q-print-text {
+  display: none;
+}
 .q-vrows .as-row:last-child {
   border-bottom: none;
 }
@@ -2797,6 +2921,33 @@ defineExpose({ focusField })
   padding: 2px;
   font-size: 13px;
 }
+/* 派生格(不合格品比例,2026-12-03):只显示算出来的值,不是填写项 —— 淡底 + 右对齐,数值好读;
+   打印时底色没关系,文字照常印(纸面上比例本来就该是打出来的)。
+   ⚠ 故意**不挂长文本只读那套类**(与长文本共用会被 2026-10-25 的自动换行口径管到):
+     那条 pre-wrap 会把「12%」拆成「12」+「%」两行(实测)。
+     比例只有 3~6 个字符,按数值格处理 —— 自带 flex/内边距 + 单行显示,12px 比正文小一号仍清晰;
+     overflow:hidden 兜住极端长值(如 100%)不顶破格线。
+     故 docSheetWrap.test.js 的「长文本不得截断/折行」断言不覆盖本类(它管的是长文本读值类)。 */
+.approval-sheet .q-calc {
+  flex: 1;
+  min-width: 0;
+  padding: 2px;
+  line-height: 1.6;
+  text-align: right;
+  background: #fafafa;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 12px;
+}
+/* 不合格品数量 > 生产量:输入框描红(2026-12-03)。纸面上看得见即可,真闸门在
+   PanelxList.saveInlineDraft(前端拦)与 ButtonService.normalizeQcBhQtyRatio(后端拦)。 */
+.q-value .as-cell-input.q-cell-bad :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px #d9534f inset;
+}
+.q-value .as-cell-input.q-cell-bad :deep(.el-input__inner) {
+  color: #c0392b;
+}
 /* 自动百分比格(2026-12-03):值由系统算,任何态都不是输入框;空值时给灰字提示"自动计算"。
    排版与同格的只读文本一致(左对齐、垂直居中),打印出来就是一个数。 */
 .q-auto-val {
@@ -2836,6 +2987,36 @@ defineExpose({ focusField })
 }
 .q-checks.deco .q-check {
   cursor: default;
+}
+/* 只读态只显示已勾选那一条(2026-12-02;row.checksRoOnly 的面板专用) —— 不可点、按纯文本呈现 */
+.q-checks-ro .q-check {
+  cursor: default;
+}
+/* 勾选项后面的可填写说明(2026-12-02):编辑态是文本域,只读态是回显文字,与勾选行同段 */
+.q-checks-note {
+  margin-top: 6px;
+}
+.q-checks-note-ro {
+  margin-top: 4px;
+}
+/* 自由意见格(2026-12-04):纸面印「其他意见：」+ 文本域同一行;只读态标题 + 文字。
+   标题不换行(3~4 字),文本域吃掉剩余宽度(min-width:0 防 flex 子项撑破格线)。 */
+.q-free-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 6px;
+}
+.q-free-note-label {
+  flex: 0 0 auto;
+  font-size: 13.5px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+.q-free-note-input,
+.q-free-note-ro {
+  flex: 1;
+  min-width: 0;
 }
 
 .q-section {
@@ -3201,11 +3382,13 @@ defineExpose({ focusField })
      *   · 宽:733.2 / 938 = 78.2%
      *   · 高:设计纸高 1362px ⇒ 1062 / 1362 = 78.0%
      *   取 0.78 两者同时满足(宽 732 ≤ 733、高 1062 ≤ 1062,余量较紧故取 0.78 不多也不少)。
-     * ⚠ 改任何行高都要重算本值 —— docSheetPrint.test.js 的「纸高不超可打印高」会挡住漏算。 */
+     * ⚠ 改任何行高都要重算本值 —— docSheetPrint.test.js 的「纸高不超可打印高」会挡住漏算。
+     * ⚠ 2026-12-04:长正文(textarea 打印按内容撑高)会把纸面撑过一页 —— 这里不再强制
+     *   「整张纸不可分页」(否则后半张被裁),改为允许自然分页;每个章节/部门意见/表头行
+     *   各自 break-inside:avoid(见下面规则),不会把一段字切在两张纸上。 */
     zoom: 0.78 !important;
-    /* 分页兜底:纸面本身是不可分割的整块,任何情况下优先整体成页,不做拦腰截断 */
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
+    break-inside: auto !important;
+    page-break-inside: auto !important;
   }
   /* 表格式纸面（样品申请单 layout:'grid'，2026-11-06）：
    * 两张纸 1188/1220px，竖向 A4 只装得下 733px ⇒ 字会缩到 0.5 以下。
@@ -3264,8 +3447,48 @@ defineExpose({ focusField })
   body.approval-printing .as-phase[data-filled="0"] {
     display: none !important;
   }
+  /* 🔴 打印时文本域必须按内容撑高(2026-12-04 用户口径「存在滚动条的内容，打印要显示完全」):
+     章节正文/部门意见/备注都是固定 rows(3/2 行)的 textarea —— 网页上滚动能看全,
+     但打印时浏览器只印**可见区**,滚动条还会一起印上纸,后面的内容直接丢失
+     (实测不合格品处理单「问题描述」478 字只印前 3 行,取证见 tools/archive/_qc-paper-audit-20261204/)。
+     `field-sizing: content` 让文本域在打印布局里按内容长高;纸面总高随之变化,
+     超出一页时正常分页(页内各 section 用 break-inside:avoid 保持不拆段)。
+     ⚠ 不依赖 body.approval-printing 再写一条:Ctrl+P 也要生效。 */
+  .approval-sheet textarea {
+    field-sizing: content !important;
+    height: auto !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    outline: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
+  /* 表头长值格(textarea)打印改文字层:内容全量换行,且不印控件边框 */
+  body.approval-printing .approval-sheet .q-print-src {
+    display: none !important;
+  }
+  body.approval-printing .approval-sheet .q-print-text {
+    display: inline-block !important;
+    width: 100%;
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+    overflow-wrap: anywhere !important;
+  }
+  /* 长正文把纸面撑过一页时按块分页:章节/部门意见/表头行各自不拆,避免一行字被切在两张纸上 */
+  .approval-sheet .q-section,
+  .approval-sheet .q-dept,
+  .approval-sheet .q-pairs {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
   @page {
     margin: 8mm;
   }
 }
 </style>
+

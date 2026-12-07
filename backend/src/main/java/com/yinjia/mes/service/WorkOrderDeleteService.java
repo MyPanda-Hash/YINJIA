@@ -41,10 +41,14 @@ public class WorkOrderDeleteService {
 
     private final JdbcTemplate jdbc;
     private final VoucherFlowService voucherFlow;
+    /** 建单时预建的首件/出货检验(功能)单:删工单时一并作废草稿,已审核的拦下(2026-12-03) */
+    private final WorkOrderInspDraftService inspDrafts;
 
-    public WorkOrderDeleteService(JdbcTemplate jdbc, VoucherFlowService voucherFlow) {
+    public WorkOrderDeleteService(JdbcTemplate jdbc, VoucherFlowService voucherFlow,
+                                  WorkOrderInspDraftService inspDrafts) {
         this.jdbc = jdbc;
         this.voucherFlow = voucherFlow;
+        this.inspDrafts = inspDrafts;
     }
 
     /**
@@ -93,6 +97,14 @@ public class WorkOrderDeleteService {
                 plNo, lineKey)) {
             throw new IllegalStateException("工单 " + lineKey + " 已有下游单据(领料/检验/入库等占用),不能删除");
         }
+        // 检验单守卫(2026-12-03):建单时预建了首件/出货检验(功能)。**已审核/审批中**的不能跟着删
+        // (会留下孤儿已审单)⇒ 拒绝;草稿随本删除一并作废(见下面 cancelDrafts)。
+        int xcSafe = xc == null ? 0 : xc;
+        List<String> inspBlocked = inspDrafts.blockAudited(plNo, xcSafe);
+        if (!inspBlocked.isEmpty()) {
+            throw new IllegalStateException("工单 " + lineKey + " 已有检验单 " + String.join("、", inspBlocked)
+                    + ",不能删除;请先作废/弃审该检验单");
+        }
 
         // ── 删(软删) ──
         // ① 释放 SO→PLANG 占用链(订单结转转来的单:释放后订单行重新出现在订单结转,可再转单)
@@ -109,6 +121,8 @@ public class WorkOrderDeleteService {
                 + " WHERE 工单行id=? AND ISNULL(asp_cancel,'N')<>'Y'", user, id);
         jdbc.update("UPDATE dbo.wo_day_plan SET asp_cancel='Y', asp_user2=?, asp_time2=SYSDATETIME()"
                 + " WHERE 工单行id=? AND ISNULL(asp_cancel,'N')<>'Y'", user, id);
+        // 建单时预建的检验单草稿随工单作废(已审核/审批中的上面已挡下)
+        inspDrafts.cancelDrafts(plNo, xcSafe, user);
 
         log.info("[删除工单] {} 删除工单行 {} (来源订单={}, 释放占用链={} 条) by {}",
                 plNo, lineKey, odNo.isEmpty() ? "手工新增" : odNo, released, user);

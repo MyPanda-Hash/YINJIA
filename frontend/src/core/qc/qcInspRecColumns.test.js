@@ -87,19 +87,31 @@ test('检验项挂在标准库 qc.insp_item(原表「检验项为数据库选择
   assert.equal(item.lib, QC_INSP_ITEM_LIB)
 })
 
-test('抬头四行成对(左标签-右值),与 Excel 模版一致', () => {
-  assert.equal(QC_INSP_REC_HEAD_ROWS.length, 4)
+test('抬头成对(左标签-右值)+「规格型号」单独整宽一行(2026-12-08)', () => {
+  // 2026-12-08 用户口径「来料部分新增规格型号,相关的来料检验记录表…都得加上这个规格」:
+  // 规格型号常是长串,单独占一整行(label + colspan=3 的值区),位置在「物料编码」之后、「物料批次」之前。
+  assert.equal(QC_INSP_REC_HEAD_ROWS.length, 5)
   const flat = QC_INSP_REC_HEAD_ROWS.flat().map((c) => c.label)
   assert.deepEqual(flat, [
-    '物料名称', '来料日期', '物料编码', '来料数量',
+    '物料名称', '来料日期', '物料编码', '来料数量', '规格型号',
     '物料批次', '文件编码', '检验日期', '检验依据',
   ])
-  for (const row of QC_INSP_REC_HEAD_ROWS) assert.equal(row.length, 2, '每行两对')
+  assert.deepEqual(QC_INSP_REC_HEAD_ROWS.map((row) => row.length), [2, 2, 1, 2, 2],
+    '除 规格型号 行外仍是每行两对')
+  const specCell = QC_INSP_REC_HEAD_ROWS.flat().find((c) => c.key === '规格型号')
+  assert.equal(specCell.label, '规格型号')
+  assert.equal(specCell.colspan, 3, '规格型号的值区跨掉后三列(整宽),否则长规格被截断')
+  assert.equal(specCell.locked, undefined, '规格型号可改(检验员按实物修正)')
   // 物料批次=回填字段(入库审核时才分配批次号并回填)→ 不可编辑(纸面显示为文本)
   const batchCell = QC_INSP_REC_HEAD_ROWS.flat().find((c) => c.key === '物料批次')
   assert.equal(batchCell.locked, true, '物料批次由回填得到 → 锁定只读')
   // 其余抬头字段仍可填(不要顺手把所有抬头都锁了)
   assert.equal(QC_INSP_REC_HEAD_ROWS[0][0].locked, undefined, '物料名称可填')
+})
+
+test('纸张组件支持抬头单元格 colspan(规格型号整宽一行要靠它)', () => {
+  const src = readFileSync(new URL('../views/QcInspRecSheet.vue', import.meta.url), 'utf8')
+  assert.match(src, /:colspan="cell\.colspan \|\| 1"/, '抬头值格要按 cell.colspan 跨列')
 })
 
 test('表尾按模板排成两行两对:检验人|检验结论 / 审核人|处理意见', () => {
@@ -216,4 +228,43 @@ test('检验项列不再挂「标准库维护」入口(检验项改为带入),�
   assert.ok(!/QC_INSP_ITEM_LIB/.test(src), '组件不应再导入检验项标准库(仅保留 检验结论/处理意见 两处)')
   assert.match(src, /openStdLib\(VERDICT_LIB, '检验结论'\)/, '检验结论的标准库维护入口要保留')
   assert.match(src, /openStdLib\(DISPOSAL_LIB, '处理意见'\)/, '处理意见的标准库维护入口要保留')
+})
+
+/**
+ * 2026-12-03 用户报障:「电子网页无法查看完整的内容、无法自动换行;打印出来断在半句」。
+ * 根因两条:
+ *   ① 检验方法 是**单行 el-input** —— 值比格子宽时只显示前半句,打印更只印格子里那一截;
+ *   ② 打印时没有摘掉编辑控件:输入框只印可见片段,el-select/日期框连占位符
+ *      「请选择 / 选择日期 / 点击选择」一起上纸,textarea 超出自动增高行数只印滚动区。
+ * 修法(本测试钉死,防止改回单行 input 或删掉打印文字层):
+ *   · 检验方法 / 检测标准 都是多行 textarea(随内容增高,硬换行照原样断);
+ *   · 每个可编辑格配一个 .qr-print-only 文字层(屏幕隐藏,打印时替换控件、按内容换行印全文);
+ *   · 打印规则隐藏 .qr-cell-input / .el-select / .el-date-editor / .qr-ref-ctl,只放行文字层。
+ */
+test('检验报告长文本格:多行 textarea + 打印文字层(2026-12-03 打印断句修复)', () => {
+  const src = readFileSync(new URL('../views/QcInspRecSheet.vue', import.meta.url), 'utf8')
+  // ① 检验方法 必须是多行 textarea(表格该 td 内),且随内容增高
+  const methodCell = src.match(/<td class="c-method"[\s\S]*?<\/td>/)?.[0] || ''
+  assert.match(methodCell, /type="textarea"/, '检验方法必须改成多行 textarea(单行 input 显示不全)')
+  assert.match(methodCell, /:autosize="\{ minRows: 1, maxRows: 20 \}"/, '检验方法要随内容增高到完整显示')
+  assert.match(methodCell, /qr-print-only/, '检验方法格要有打印文字层')
+  // 检测标准同样多行 + 文字层
+  const stdCell = src.match(/<td class="c-std"[\s\S]*?<\/td>/)?.[0] || ''
+  assert.match(stdCell, /type="textarea"[\s\S]{0,200}maxRows: 20/, '检测标准自动增高上限要到 20 行')
+  assert.match(stdCell, /qr-print-only/, '检测标准格要有打印文字层')
+  // ② 表头/表体/表尾都要铺文字层(表头 1 处 v-if 覆盖四行 + 表体 5 列 + 表尾 1 处 v-if 覆盖两行 = 7)
+  const layers = (src.match(/class="qr-print-only/g) || []).length
+  assert.ok(layers >= 7, `打印文字层至少 7 处(表头/表体/表尾),实际 ${layers}`)
+  assert.match(src, /v-if="editable && !cell\.locked" class="qr-print-only/, '表头/表尾要按「非回填字段」铺文字层')
+  assert.match(src, /v-if="editable" class="qr-print-only qr-cell-text">\{\{ row\[K\.JUDGE\]/, '单项判定要有打印文字层')
+  // ③ 打印规则:藏控件、放行文字层
+  assert.match(src, /body\.approval-printing \.qc-rec-sheet \.qr-cell-input,[\s\S]{0,400}display: none !important/,
+    '打印时必须隐藏编辑控件(否则只印可见片段/占位符)')
+  assert.match(src, /body\.approval-printing \.qc-rec-sheet \.el-select[\s\S]{0,300}display: none !important/,
+    '打印时必须隐藏下拉(占位符「请选择」不能上纸)')
+  assert.match(src, /body\.approval-printing \.qc-rec-sheet \.qr-print-only \{[\s\S]{0,300}display: inline-block !important/,
+    '打印时文字层要显示')
+  assert.match(src, /body\.approval-printing \.qc-rec-sheet \.qr-print-only \{[\s\S]{0,300}white-space: pre-wrap !important/,
+    '文字层要保留换行并自动折行')
+  assert.match(src, /\.qc-rec-sheet \.qr-table tr \{\s*break-inside: avoid;/, '长行撑高后不能跨页切成两半')
 })

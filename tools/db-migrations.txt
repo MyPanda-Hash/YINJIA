@@ -5310,6 +5310,97 @@ migrate-dept-align-kingdee-20261130.sql
 #   ④ QC_SCY 五处签名各绑独立列;⑤ QC_SCP 两处落款责任人独立、编制=编制人、部门意见勾选。
 #   幂等:加列 IF COL_LENGTH IS NULL / 字段/译名 INSERT NOT EXISTS / 回填 IS NULL 才写;两账套都执行。
 migrate-qc-sign-per-section-20261201.sql
+
+# ── 2026-12-02 工艺路线明细下线「是否质检 / 是否首检 / 生产车间」三个字段 ─────────────
+#   用户口径:「这三个部分的存在意义不明确…是否质检和是否首检都不是在这个地方进行处理,
+#     生产车间也不在这里进行处理。这些无用字段可以删除掉。」
+#   ① 删 yj_field 三行(明细表/列设置/保存都不再出现);② 清 yj_field_view 孤儿覆盖行;
+#   ③ 物理列保留留档、注明「界面已下线」;④ 末尾三态自检。幂等;两账套都执行。
+migrate-route-retire-qc-shop-fields-20261202.sql
+
+# ── 2026-12-02 不合格品处理单(制程/成品):落款责任人独立 + 处理意见说明 + 客户名称(Java)────
+#   用户口径:①客户名称要带进处理单;②表头责任人不自动带当前用户、底部责任人=当前账号可改;
+#   ③处理意见可填写、提交审批后只保留勾选项+其后文字。
+#   本脚本 = 两张单加 [落款责任人]/[处理意见说明] 两列 + 字段/译名/中文注明 + 存量回填;
+#   客户名称带入是 QcInspAutoService/QcProcInspController 的 Java 改动,不涉及本脚本。
+#   幂等;两账套都执行。
+migrate-qc-bh-owner-opinion-20261202.sql
+
+# ── 2026-12-02 出货检验两张明细表:一张检验单一行的 12 列报表 ─────────────────────
+#   用户口径:内部批次号保留,检验项目等删除,只保留检验结论/检验意见;一单一行。
+#   视图去明细 JOIN + 内部批次聚合;yj_field 收口为 12 可见列 + 隐藏工单行id;
+#   补视图/列注明与译名。幂等;两账套都执行。
+migrate-qc-ship-detail-one-row-20261202.sql
+
+# ── 2026-12-02 产品变更申请单:会签人带部门行 + 相关变更→库存产品处理方式 ────────────
+#   用户口径:①根据会签人带入各个部门行;②相关变更去掉,改成库存产品处理方式(原料/半成品/成品
+#     × 数量/处理方式,带勾选框)。
+#   本脚本 = rd_change_head 新增 原料启用/半成品启用/成品启用 三个 bit 列 + 字段/译名/中文注明;
+#     数量与处理方式复用已有字段;旧 相关变更 yj_field 隐藏(物理列保留)。
+#   幂等;两账套都执行。
+migrate-rd-change-stock-disposal-20261202.sql
+
+# ── 2026-12-03 工序报工/报工记录:产品编码/名称/规格 + 存量回填(Java save 钩子)────────
+#   用户口径:「电脑操作的报工记录不存在产品编码…填写生产工单号和工单行号后就能带入对应的产品编号
+#     信息在当前的工序报工中」。
+#   本脚本 = ① WO_REPORT 明细登记 产品编码/产品名称/产品规格 三个只读字段(place=detail);
+#     ② WO_REPORT_LIST 增加「产品名称」列;③ 按 gd_id / 工单号+工单行号 回填 scjl 产品信息与排产线。
+#   配套 Java: WoReportService.stampProductInfo(保存时补)+ ButtonService.save 调用;
+#     桌面端填完工单号+行号即时带入走 GET /api/px/workReport/lineInfo。
+#   幂等;两账套都执行。
+migrate-wo-report-product-cols-20261203.sql
+
+# ── 2026-12-03 生产工单「获取混料配方」按钮下架:清理 yj_role_panel 的 recipe 授权词 ──
+#   用户口径:「删除生产工单中的这个按钮。」
+#   前端按钮/专属弹窗已删;组织架构矩阵列由 PagePanelRegistry.WORK_ORDER_LIST_ACTIONS 去掉;
+#   后端 /px/workOrderList/recipe + /mixing + WorkOrderRecipeService(wo_mixing_head/detail 快照)保留,
+#   端点闸门仍认 recipe 词。本脚本只清库里已授出的 recipe 词。
+#   幂等;两账套都执行。
+migrate-drop-wol-recipe-perm-20261203.sql
+
+# ── 2026-12-04 产成品入库单明细补「备注」(行备注可填 + 转ERP 推 comment) ──
+#   用户口径:「为当前的表格增加备注字段」。物理列 bl_finish_in.[备注] 早存在,
+#   只补 yj_field 登记(place=detail, seq=130, 可编辑、可空);表头「备注」不动。
+#   幂等;两账套都执行。
+migrate-finish-in-line-remark-20261204.sql
+
+# ── 2026-12-04 检验数据记录（自制）：自制物料录入保存即自动出记录（面板 QC_SELF_INSP_REC）──
+#   用户口径（2026-12-04）：「自制物料录入 → 保存即自动产生一张检验数据记录（自制）→ 检验填数量/结果
+#     → 审批通过合格数量>0 生成产成品入库单草稿；检验结论=不合格 生成不合格品处理单(自制物料)草稿。」
+#   本脚本 = ① 新建 qc_self_insp_rec / qc_self_insp_rec_detail（结构照来料记录 qc_insp_rec*，
+#     加 主批次/送检·合格·不合格数量/入库单号/不合格品处理单号/来源单号 + 两张索引）；
+#     ② qc_bhz 补「检验数据记录单号」（COL_LENGTH + sp_executesql）；③ yj_panel QC_SELF_INSP_REC
+#     （mode=doc、prefix=ZZJY、品质管理、config={"approvalNotify":["fm"]}）；④ yj_field header 22 /
+#     query 10 / detail 24（label=col_name；标准库 qc.insp_item / qc.insp_verdict / qc.insp_disposal；
+#     参照源 INV）+ QC_BHZ「检验数据记录单号」；⑤ yj_role_panel 从 QC_INSP_REC 复制全部角色行；
+#     ⑥ 面板名 10 locale 译名；⑦ 两表表级/关键列 MS_Description。三态自检，失败 RAISERROR。
+#   配套：后端 SelfmadeInspService + ButtonService 审批/弃审钩子；前端 QcInspRecSheet variant=self。
+#   幂等；两账套都执行。契约：_scratch/selfmade-insp-20261204/SPEC.md §2。
+migrate-selfmade-insp-rec-20261204.sql
+
+# ── 2026-12-04 待检验目录（自制）QC_SELF_CATALOG（独立面板，不污染来料待检验目录） ──
+#   用户口径:「当前的检验数据记录（自制）也要增加一个待检验目录（自制），不使用原有的待检验目录防止冲突」。
+#   落地:只读视图 v_qc_self_catalog(一行=一张仍在检验中的自制记录，草稿/审批中；已审核的到记录列表看)
+#         + flat 面板 QC_SELF_CATALOG(只读:查询/导出/打印) + 18 列 yj_field
+#         + yj_role_panel 照 QC_SELF_INSP_REC 的角色(只读) + 面板名 10 locale。
+#   幂等；两账套都执行。配套前端 menus.js 入口；实现见 docs/development/自制物料检验与入库-20261204.md。
+migrate-selfmade-insp-catalog-20261204.sql
+
+# ── 2026-12-04 不合格品处理单(制程/成品)四．处理意见加「其他意见」自由意见格 ──
+#   用户口径(截图红框):「这里是需要能增加一个可任意填写的意见的项」。
+#   落地:qc_bhc / qc_bhc_cp 各补 [其他意见] nvarchar(1000) + yj_field(QC_BHC/QC_BHCP, header, seq 152,
+#         hidden=0 editable=1) + 字段译名(en/zh-TW) + MS_Description；纸面渲染在
+#         docSheetConfigs.js 的 freeNote 与 DocSheet.vue 的 .q-free-note。
+#   幂等；两账套都执行。
+migrate-qc-bh-free-opinion-20261204.sql
+# 2026-12-04 生产台账补首道「投料」(用户拍板「补 463 行台账」+「存在后面工序的就补上投料的数量」):
+#   2026-12-02 路线加了首道「投料」,存量在制工单台账 wo_process_line 没有该行 ⇒ 按量流转下
+#   成型可加工量恒 0(现场在 MES 报不了成型)。本脚本只补数据、不动路线/代码:
+#     ① 台账:工序序后移 + 插投料行(序1/已落实/计划数量=排产数量×换算率);
+#     ② 报工:下游已有已审报工的单,补一条已审投料报工(scjl,数量=下游折成品最大值,封顶排产;
+#        无报工单号,asp_user1=mig-touliao-20261204 / jc_no=迁移补建投料 可识别)。
+#   同一事务 + 自检不过整体回滚;幂等;两账套都执行。
+migrate-wo-ledger-touliao-backfill-20261204.sql
 # ── 2026-12-02 仓库管理(ckgl)对齐仓库审核(cksh)——只差「审批 / 本人自审」──────────────
 #   用户口径:「仓库管理要求的权限和仓库审核除了审核和自审外都一样,看到的面版也要一样。
 #     服务器的,我新增加了 3 个账号。手机端也一样。」
@@ -5404,6 +5495,24 @@ migrate-mix-bom-single-per-product-20261207.sql
 #     本脚本按「来源单号」把源烧结单(已归档+未作废)表头版本号覆盖回清单每行(单表 doc 的表头值),
 #     源单版本号为空/查不到的不动;幂等,末尾打印空值前后对比 + 守卫。两账套都要跑。
 migrate-mix-bom-version-20261206.sql
+# ── 2026-12-05 待检验目录（自制）改「单据式只读纸张目录」（参照来料 QC_CATALOG） ──
+#   用户口径:「当前的目录实现需要参照当前来料的目录实现,不允许修改参考的来料检验的目录」「实现上面的两个新增页面」。
+#   ⇒ ① 新建目录头表 qc_self_catalog(单单据身份,1 行,ZJML-…);
+#     ② 改写 v_qc_self_catalog:加 单据编号(标量子查询)/检测物料类别(bs_inv.所属类别)/计量单位/asp_cancel,
+#        id 改记录 id(原 ROW_NUMBER 不稳);删 入库单号/不合格品处理单号(审批后才写、审批后行已消失 ⇒ 恒空);
+#     ③ QC_SELF_CATALOG 由 flat 报表改 doc + singleDoc(隐藏新增,保留单据身份);
+#     ④ yj_field 重建 18 行(纸张 9 列 + header 3 + 隐藏 6);授权收口只读;中文注明;三态自检。
+#   幂等:OBJECT_ID / CREATE OR ALTER VIEW / 字段先删后插 / NOT EXISTS。两账套都执行(先测试库验证视图当 line_table)。
+migrate-selfmade-insp-catalog-doc-20261205.sql
+
+# ── 2026-12-05 检验数据记录明细表（自制）QC_SELF_INSP_REC_DETAIL（参照来料 QC_INSP_REC_DETAIL） ──
+#   用户口径:「这个增加后需要一个数据记录表列表(自制)，同样参照当前的来料检验的列表实现。」
+#   ⇒ ① 只读视图 v_qc_self_insp_rec_detail(一行=一条 ZZJY 记录,摊平 来源制程记录+子批次/主批次/三数量/
+#        检验结论/入库单/不合格品处理单;派生 检测物料类别/检验状态/是否合格/单据状态);
+#     ② flat 面板 QC_SELF_INSP_REC_DETAIL(报表,50 行/页,单据日期倒序,查询区默认收起);
+#     ③ 22 个字段;照 QC_SELF_INSP_REC 角色授权(只读);面板名 10 语言;中文注明;三态自检(含双向列校验)。
+#   兼容级别 100 ⇒ 子批次聚合用 STUFF+FOR XML PATH(不用 STRING_AGG)。幂等。两账套都执行。
+migrate-selfmade-insp-rec-detail-20261205.sql
 # ── 2026-12-08 待检验目录(QC_CATALOG)在「物料编码」后面加「规格型号」 ───────────────
 #   用户口径:「待检验目录在物料编码后面加个规格型号」
 #   ⇒ 纸面列序 检测物料类别 / 物料名称 / 物料编码 / **规格型号** / 批次号 / 数量 / 检验状态 /
@@ -5420,6 +5529,14 @@ migrate-qc-catalog-spec-20261208.sql
 #   BatchService.returnedByOrderLine 据此把金蝶退货回冲进「已退回」;同步器 deploy/pur-ret-sync.mjs。
 #   幂等:OBJECT_ID / sys.indexes / sys.extended_properties 守卫 + 末尾自检;两账套都执行。
 migrate-erp-purchase-return-20261208.sql
+# ── 2026-12-08 来料检验记录 + 不合格品处理单(来料) 加「规格型号」 ─────────────────────
+#   用户口径:「来料部分新增规格型号,相关的来料检验记录表和对应的不合格品处理单都得加上这个规格」
+#   ⇒ qc_insp_rec / qc_tc_in 各加 规格型号 nvarchar(400) + yj_field(header seq=45 / 55);
+#     历史回填:检验数据记录 ← 检验单明细(规格型号→型号)→ 商品档案;
+#               不合格品处理单 ← 检验数据记录 → 检验单明细(检验单号+产品名称);
+#     代码:QcCatalogService 建记录时写规格;ButtonService 生处理单时带入。
+#   幂等:COL_LENGTH / NOT EXISTS / 只填空值;末尾自检;两账套都执行。
+migrate-qc-insp-spec-20261208.sql
 
 # 2026-12-07 供应商采购打印:日期过滤(默认 2026-01-01 至今)+ 送货单合单赠品数量:
 #   用户口径「供应商打印:做个过滤,可以只看某个时间段的单据,并且固定下来,现在先固定下来为今年

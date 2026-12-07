@@ -19,10 +19,18 @@ import java.util.Set;
  * 订单完成状态合格绿色不合格红色」⇒ 看板要能把「这道工序该不该检、检了没有、结果合格不合格」
  * 直接显示在工序步骤上,并在已完工工单上给出合格/不合格的结论。
  *
+ * <p>🔴 2026-12-03 口径(gate 在建工单即出单之后):首件/出货检验(功能)两张单在生产工单创建时就已生成草稿
+ * ({@link QcInspAutoService#buildForWorkOrder}),但看板的「待品质检验」提示**必须等第一个工序完成**
+ * (用户原话「只是当第一个工序完成后才会提示要去检验(在生产看板中)」),且第一个工序随工艺路线配置而变
+ * (「不是成型了,这个生产的工序会被修改,第一个可能是投料,也可能是领料之类的」)⇒ 本类按**路线第一道**
+ * (工序步骤第 1 条)的已审产出来判「工单已开工」,不写死成型。预建草稿在开工前一律按「未开始」,
+ * 不提示品质。</p>
+ *
  * <p><b>数据源与口径</b>(与「工单详情·追溯」的质检段同源,不另立一套):
  * <ul>
  *   <li>三张工序检验单:首件 {@code QC_FIRST_INSP}(成型)、制程 {@code QC_PROC_INSP}(成型)、
- *       组装成品 {@code QC_ASM_INSP}(组装)—— 出单口径见 {@link QcInspAutoService} 的 OP_PANELS;</li>
+ *       组装成品 {@code QC_ASM_INSP}(组装)—— 出单口径:首件/功能 = 建工单即出
+ *       ({@link QcInspAutoService#buildForWorkOrder}),表观 = 进入组装/装箱即出({@link AsmInspEntry});</li>
  *   <li>单据状态必须走 {@code yj_doc_status} 推导(三张头表的物理「单据状态」列实测全为 NULL,
  *       口径与面板列表一致:canceled→已作废 / stopped→已中止 / pending→审批中 / shr→已审核 / 否则草稿);</li>
  *   <li>不合格数量取明细汇总(首件/组装成品列名=「不合格数量」、制程=「不良数量」,逐表登记不得写死);
@@ -76,7 +84,7 @@ public class WorkOrderInspectionService {
             new InspPanel("QC_PROC_INSP", "制程检验", "制程检验", "qc_proc_insp_head", "qc_proc_insp_detail", "不良数量"),
             new InspPanel("QC_ASM_INSP", "组装成品检验", "出货检验表观", "qc_asm_insp_head", "qc_asm_insp_detail", "不合格数量"));
 
-    /** 应检工序 → 该工序的检验类型(与 {@link QcInspAutoService} 的 OP_PANELS 同源;改口径只改这里) */
+    /** 应检工序 → 该工序的检验类型(成型:首件/制程;组装:组装成品;改口径只改这里) */
     private static final Map<String, List<String>> OP_TYPES = new LinkedHashMap<>();
 
     static {
@@ -172,6 +180,19 @@ public class WorkOrderInspectionService {
             if (!("已作废".equals(st) || "已中止".equals(st))) valid.add(d);
         }
 
+        // 🔴 2026-12-03 用户口径:首件/出货检验(功能)改成**建工单时就出单**(见 QcInspAutoService
+        //   .buildForWorkOrder),但看板「待品质检验」提示必须等**第一个工序完成**才出现,
+        //   且第一个工序随工艺路线配置而变(用户原话「不是成型了,这个生产的工序会被修改,
+        //   第一个可能是投料,也可能是领料之类的」)⇒ 取**路线第一道**(工序步骤第 1 条)判工单是否已开工,
+        //   不写死成型。判定用已审产出(与看板其它「进行中/已完工」同一口径:待审量只作着色)。
+        String firstOp = "";
+        double firstDone = 0;
+        if (!steps.isEmpty()) {
+            firstOp = nz(str(steps.get(0).get("工序")));
+            firstDone = num(steps.get(0).get("完工量"));
+        }
+        boolean started = !firstOp.isEmpty() && firstDone > 0;
+
         List<String> expectedOps = new ArrayList<>();
         List<String> existedOps = new ArrayList<>();
         List<String> waitOps = new ArrayList<>();
@@ -189,7 +210,6 @@ public class WorkOrderInspectionService {
             for (Map<String, Object> d : valid) {
                 if (op.equals(nz(str(d.get("检验工序"))))) docsOp.add(d);
             }
-            if (!docsOp.isEmpty()) existedOps.add(op);
 
             List<Map<String, Object>> audited = new ArrayList<>();
             boolean ngStep = false;
@@ -199,12 +219,22 @@ public class WorkOrderInspectionService {
                 else if (isPass(d)) audited.add(d);
             }
             double done = num(step.get("完工量"));
+            boolean produced = done > 0;
+            // 这道工序「可进入检验」的口径:
+            //   · 本道已有产出(原口径,任何工序都适用);或
+            //   · 工单已开工(第一个工序完成)且**本道已有检验单**(2026-12-03 预建的首件/功能)
+            //     —— 开工前预建草稿不算,开工后它才是「待检验」;
+            //     ⚠ 没有预建单的工序(如还进没组装、没有表观单)不能因为「工单开工了」就变待检验,
+            //       否则新工单一行刚生产就提示「待品质检验:组装」。
+            //   · 单已审核/判不合格(手工预填也可能是先检后产)照旧算。
+            boolean canInsp = produced || (!docsOp.isEmpty() && (started || !audited.isEmpty() || ngStep));
+            // 「已检工序」只算这张单**真的进入检验**的(同 canInsp 口径;预建草稿开工前不算)
+            if (!docsOp.isEmpty() && canInsp) existedOps.add(op);
 
             String st;
             if (ngStep) st = "不合格";
-            // 「未开始」= 这道工序还没有任何产出(报工量=0)且没有检验单 —— 此时不该提示品质(还没东西可检);
-            // 一旦有产出(哪怕只报了一部分,如首件/首批)而检验没完成 ⇒ 待检验/待审核,提示品质。
-            else if (docsOp.isEmpty()) st = done > 0 ? "待检验" : "未开始";
+            else if (!canInsp) st = "未开始";
+            else if (docsOp.isEmpty()) st = "待检验";
             else if (audited.size() == docsOp.size()) st = "合格";
             else if (hasPending(docsOp)) { st = "待审核"; anyPending = true; }
             else st = "待检验";
@@ -216,8 +246,8 @@ public class WorkOrderInspectionService {
             // 「应检类型」也下发显示名,与单据上的「检验类型」同一套词(2026-11-11 组装成品检验 → 出货检验表观)
             insp.put("类型", types.stream().map(WorkOrderInspectionService::displayOfType).toList());
             insp.put("状态", st);
-            // 品质提示:该工序已有产出、但检验还没完成(缺单/草稿/审批中)⇒ 提示品质去检验
-            boolean prompt = ("待检验".equals(st) || "待审核".equals(st)) && done > 0;
+            // 品质提示(2026-12-03):可检验且检验未完成 ⇒ 提示品质去检验(开工前预建草稿不提示)。
+            boolean prompt = ("待检验".equals(st) || "待审核".equals(st)) && canInsp;
             insp.put("提示", prompt ? "待品质检验" : "");
             if (prompt) waitOps.add(op);
             insp.put("单据数", docsOp.size());

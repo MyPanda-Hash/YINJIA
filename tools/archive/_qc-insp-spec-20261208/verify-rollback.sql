@@ -1,0 +1,1 @@
+SELECT COUNT(*) AS n FROM qc_insp_rec WHERE 单据编号='TEST-QCSPEC-001';

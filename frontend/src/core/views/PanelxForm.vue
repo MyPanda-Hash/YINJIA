@@ -245,6 +245,7 @@
                     :controls="false"
                     :disabled="!editable || dr.computed"
                     style="width: 100%"
+                    @change="onDetailChange(dr, row, tab)"
                   />
                   <el-date-picker
                     v-else-if="dr.dataType === '日期'"
@@ -264,7 +265,7 @@
                     :disabled="!editable || dr.computed"
                     class="multi-text"
                   />
-                  <el-input v-else v-model="row[dr.dataName]" :disabled="!editable || dr.computed" />
+                  <el-input v-else v-model="row[dr.dataName]" :disabled="!editable || dr.computed || drLocked(dr)" />
                 </template>
               </el-table-column>
               <el-table-column v-if="editable" label="操作" width="50" align="center" fixed="right">
@@ -390,6 +391,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['saved'])
 import { tt } from '@/i18n'
+import request from '@core/request'
 import { sourceHintOf, sourceHintText as sourceHintTextOf, sourceHintTitle as sourceHintTitleOf, hasHiddenSourceColumn } from '@core/panel/sourceHint'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Back, Plus, Delete, ArrowDown, Search } from '@element-plus/icons-vue'
@@ -1143,10 +1145,49 @@ watch(detailData, applyCalc, { deep: true })
 
 // ---------- 明细字段联动 ----------
 
+/**
+ * 明细格只读判定(2026-12-03):只锁「由工单行带入」的工序报工产品字段。
+ * ⚠ 不能把后端按 yj_field.editable=0 下发的 readonly 一律当真 —— 报工单的「工单行号 / 批次号」
+ *   在元数据里也是 editable=0,但现场必须能手填(用户口径「填写生产工单号和工单行号后带入产品信息」)。
+ */
+function drLocked(dr) {
+  return panelCode.value === 'WO_REPORT' && ['产品编码', '产品名称', '产品规格'].includes(dr.dataName)
+}
+
 async function onDetailChange(dr, row, tab) {
+  // 工序报工(2026-12-03 用户口径):填「工单号 + 工单行号」后把该工单行的产品编码/名称/规格带进本行,
+  //   生产线空着时也带上排产线。取数走 /px/workReport/lineInfo(与后端保存时 stampProductInfo 同一口径)。
+  if (panelCode.value === 'WO_REPORT' && ['工单号', '工单行号'].includes(dr.dataName)) {
+    // 换了工单或行号 ⇒ 旧产品信息先清掉,否则新行解析失败时会留着上一行的产品(误导 + 可能落库)
+    row['产品编码'] = ''
+    row['产品名称'] = ''
+    row['产品规格'] = ''
+    await fillWoReportProduct(row)
+    return
+  }
   if (['存货编码', '存货名称', '产品编码', '产品名称', '材料编码', '材料名称', '仓库', '预出仓库', '出库仓库'].includes(dr.dataName)) {
     try { await engine.fillCurrentStock(row) } catch (error) { ElMessage.error(engine.errMsg(error) || '现存量刷新失败') }
   }
+}
+
+/**
+ * 工序报工明细:按 工单号 + 工单行号 取该行产品信息并回填(空值不覆盖)。
+ * 行号为空时按工单第一行带(与后端 lineInfo 的缺省一致);带不进来不提示 ——
+ * 保存时后端 stampProductInfo 会再按同一口径补一次,不影响落库。
+ */
+async function fillWoReportProduct(row) {
+  const wo = String(row['工单号'] || '').trim()
+  if (!wo) return
+  const xc = Number(row['工单行号'] || 0)
+  try {
+    const res = await request.get('/px/workReport/lineInfo', { params: { woNo: wo, line: xc > 0 ? xc : undefined } })
+    const d = res?.data || {}
+    for (const k of ['产品编码', '产品名称', '产品规格']) {
+      const v = d[k]
+      if (v !== undefined && v !== null && String(v).trim() !== '') row[k] = v
+    }
+    if (!String(row['生产线'] || '').trim() && d['生产线']) row['生产线'] = d['生产线']
+  } catch { /* 只读带出,失败静默(保存时后端兜底) */ }
 }
 
 async function refreshTabCurrentStock(tab) {

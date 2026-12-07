@@ -65,11 +65,11 @@
                :class="{ active: sel.line === l.生产线, off: l.停用 }" @click="select(l)">
             <div class="wb-line-name">
               <!-- 勾选「车间」(= 左侧这条生产线;2026-11-20 用户口径:要勾选对应车间,
-                   不是只勾成型/切炭/组装这种类型)。勾选只影响右下角未完成数量合计,
+                   不是只勾成型/切炭/组装这种类型)。勾选只影响底部合计框,
                    不切换右侧排产明细 —— 点行仍是 select(l)。 -->
               <span class="wb-line-pick" @click.stop>
                 <el-checkbox size="small" :model-value="pickedLines.includes(l.生产线)"
-                             :title="tt('勾选该车间（左侧生产线），右下角按勾选车间合计未完成数量')"
+                             :title="tt('勾选该车间（左侧生产线），底部合计框按所选车间合计未完成数量')"
                              @change="(v) => toggleLine(l.生产线, v)" />
               </span>
               {{ l.生产线 }}
@@ -123,6 +123,15 @@
                  (useReportColumns + /px/reportColumnSettings,panelCode=WORK_ORDER_BOARD),保存后刷新仍生效。
                  注意它是**全用户共享**的一份设置(后端按面板存一行),不是各人各一份。 -->
             <el-button size="small" plain @click="openDialog">{{ tt('列设置') }}</el-button>
+            <!-- 日期列显示(2026-12-04 用户口径:「排产日期需要增加按钮可以隐藏日期,选择日期查看,
+                 可设置默认查看天数。当当前排产日期小于默认天数的时候就按原来形式显示」)——
+                 左半点击 = 隐藏/显示日期列,菜单/弹窗 = 查看日期范围 + 默认查看天数;
+                 偏好按账号存本机(不影响别人的列设置),口径见 business/dayPlanView.js 文件头。 -->
+            <DayPlanDateFilter v-if="dateColTotal > 0" :shown="dayPrefs.shown" :range="dayPrefs.range" :days="dayPrefs.days"
+                               :total="dateColTotal" :visible="dateColVisible" :hidden-by-columns="!dayColFromSettings"
+                               @update:shown="(v) => (dayPrefs.shown = v)"
+                               @update:range="(v) => (dayPrefs.range = v)"
+                               @update:days="(v) => (dayPrefs.days = v)" />
             <div class="wb-actions">
               <!-- 日排产(2026-10-29):日期列由后端按数据生成。
                    2026-10-31 用户口径「**当前不需要手填,能自动算就可以了**」⇒ 「保存日排产」按钮已撤,
@@ -248,7 +257,7 @@
                   <span v-else-if="isOutCell(row, col.date)" class="dp-out dp-out-fill"
                         :title="outCellFillTitle" @click="startQtyEdit(row, col.date)">/</span>
                   <span v-else class="dp-plan"
-                        :class="{ manual: isManual(row, col.date), actual: cell(row, col.date).hasActual, short: cell(row, col.date).short > 0 }"
+                        :class="{ manual: isManual(row, col.date), actual: cell(row, col.date).hasActual, short: cell(row, col.date).short > 0, locked: isLocked(row, col.date) }"
                         :title="dayTitle(row, col.date)" @click="startQtyEdit(row, col.date)">
                     {{ cell(row, col.date).text }}<span v-if="isManual(row, col.date)" class="dp-hand"
                       :class="{ over: Number(row.超分配 || 0) > 0 }" :title="overTitle(row)">{{ tt('手') }}</span>
@@ -274,30 +283,28 @@
             </el-table-column>
             <el-table-column :label="tt('生产状态')" prop="生产状态" width="90" fixed="right" />
           </el-table>
-        </div>
 
-        <!-- 未完成数量(2026-11-19 用户口径;2026-11-20 两轮反馈)──────────────────────────
-             第一轮:勾选车间看当前车间未完成量,历史未完成移入右下蓝框。
-             第二轮:勾选的是**左侧每条车间(生产线:1号车间/成型1线/…)**,不是成型/切炭/组装这种类型。
-             第三轮:「最明显的数量应该为**当前工序的未完成的数量**而不是订单未能提交的数量,
-             应该只显示各个工序的未完成数」⇒ 大数字 = 本线未完工量(工序口径),不是未交量(成品口径);
-             勾多个车间时下面逐个列出「车间 = 该工序未完成数」。
-             · 不勾选 = 当前选中车间;勾选 = 所选车间合计;未选线 = 全部车间;
-             · 原来顶部那条通栏「历史未完成」红条按用户口径并进本框底部(算式不变、悬停看明细)。 -->
-        <div class="wb-unf" :class="{ 'is-picked': pickedLines.length > 0 }">
-          <div class="wb-unf-head">
-            <span class="wb-unf-title">{{ tt('未完成数量') }}</span>
-            <span class="wb-unf-scope" :title="unfScopeTitle">{{ unfScopeText }}</span>
-            <span v-if="pickedLines.length" class="wb-unf-clear" @click="pickedLines = []">{{ tt('清空') }}</span>
-          </div>
-          <div class="wb-unf-qty">{{ num(unfQty) }}<span class="wb-unf-unit">{{ tt('件') }}</span></div>
-          <div v-if="unfBreakdown" class="wb-unf-break">{{ unfBreakdown }}</div>
-          <div v-if="shortInfo.count" class="wb-unf-short" :title="shortTitle">
+        <!-- 合计框(2026-12-03 用户口径:「未完成数量在下方放入合计框内,参考模式为当前的这个
+             标准单据中的合计框」→ 原来贴在右下角的蓝色浮动框取消,数字移进表格底部的合计行):
+             · 合计行显示 本线排产数量 / 已报完工量 / 未完成数量 三项(口径与左侧每线次行同一批行:
+               本线排产数量 = 当前工序计划量合计;已报完工量 = Σ当前工序完工量;
+               未完成数量 = Σmax(本线排产数量 − 已报完工量, 0),逐行截断);
+             · 勾选左侧车间 = 所选车间合计;不勾选 = 当前选中车间;都没选 = 全部车间;
+             · 历史未完成欠产(原计划 − 报工 = 欠产)并入合计行右侧,悬停看逐行明细。 -->
+        <div class="wb-total" :class="{ 'is-picked': pickedLines.length > 0 }" :title="unfScopeTitle">
+          <span class="wb-total-label">{{ tt('合计') }}</span>
+          <span class="wb-total-scope" :title="unfScopeTitle">{{ unfScopeText }}</span>
+          <span v-if="pickedLines.length" class="wb-total-clear" @click.stop="pickedLines = []">{{ tt('清空') }}</span>
+          <span class="wb-total-item">{{ tt('本线排产数量') }} <b>{{ num(totalPlan) }}</b></span>
+          <span class="wb-total-item">{{ tt('已报完工量') }} <b>{{ num(totalDone) }}</b></span>
+          <span class="wb-total-item main">{{ tt('未完成数量') }} <b>{{ num(unfQty) }}</b><em>{{ tt('件') }}</em></span>
+          <span v-if="unfBreakdown" class="wb-total-break">{{ unfBreakdown }}</span>
+          <span v-if="shortInfo.count" class="wb-total-short" :title="shortTitle">
             {{ tt('历史未完成') }} {{ shortInfo.count }} {{ tt('处') }} ·
             {{ tt('原计划') }} {{ num(shortInfo.plan) }} − {{ tt('报工数') }} {{ num(shortInfo.actual) }}
             = {{ tt('欠产') }} {{ num(shortInfo.qty) }}
-          </div>
-          <div class="wb-unf-tip">{{ tt('勾选左侧车间查看各车间的当前工序未完成数；不勾选显示当前车间') }}</div>
+          </span>
+        </div>
         </div>
       </div>
     </div>
@@ -391,7 +398,7 @@ import { tt } from '@/i18n'
 import WorkOrderTraceDialog from './WorkOrderTraceDialog.vue'
 import ScheduleQuickEditDialog from './ScheduleQuickEditDialog.vue'
 import { qtyText, isOverCapacity, dayColState, isToday, isPast, isOutOfPlanRange,
-  dayCellView, historyShortfalls, shortfallTotals } from '@/business/dayPlan'
+  dayCellView, historyShortfalls, shortfallTotals, historyNet, isDayPlanLocked } from '@/business/dayPlan'
 // 逐道工序的悬停提示文本(2026-11-14:原「工序流转明细」展开区删除后,数字收到「当前工序」格)
 import { flowChainTip } from '@/business/woFlowChain'
 import { toggleRowOnRowClick } from '@/business/rowSelect'
@@ -404,6 +411,10 @@ import { WO_BOARD_COLUMNS, WO_BOARD_FROZEN_PROPS, WO_BOARD_DEFAULT_PINS, DAY_PLA
 import { useReportColumns } from '@core/report/useReportColumns'
 import { columnPinOf, normalizePin } from '@core/report/reportColumnSettings'
 import ColumnSettingsDialog from '@core/views/ColumnSettingsDialog.vue'
+// 日期列显示控制(2026-12-04 用户口径:隐藏日期 / 选择日期查看 / 默认查看天数):
+//   状态与窗口计算 = @/core/ui/useDayPlanDateView + @/business/dayPlanView(纯函数,带单测),两页共用。
+import DayPlanDateFilter from '@core/ui/DayPlanDateFilter.vue'
+import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
 
 /**
  * 页面级动作权限(2026-10-16):页面面板 WORK_ORDER_BOARD
@@ -547,9 +558,17 @@ function lineUndone(l) {
   const done = Number(l?.['本线已报完工量'] ?? l?.['当前工序完工量'] ?? 0) || 0
   return Math.max(plan - done, 0)
 }
-const unfQty = computed(() => lineSummary.value
-  .filter((l) => !unfLines.value.length || unfLines.value.includes(String(l['生产线'] || '').trim()))
-  .reduce((a, l) => a + lineUndone(l), 0))
+/** 参与合计的生产线对象(勾选优先;不勾选 = 当前选中线;都没有 = 全部线) */
+const unfLineRows = computed(() => lineSummary.value.filter(
+  (l) => !unfLines.value.length || unfLines.value.includes(String(l['生产线'] || '').trim())))
+const unfQty = computed(() => unfLineRows.value.reduce((a, l) => a + lineUndone(l), 0))
+/** 合计行的另外两项(2026-12-03):与未完成数量同一批行,口径写进 unfScopeTitle */
+const totalPlan = computed(() => unfLineRows.value.reduce((a, l) => {
+  const v = l['本线排产数量']
+  return a + Number((v === undefined || v === null || v === '' ? l['未交量'] : v) || 0)
+}, 0))
+const totalDone = computed(() => unfLineRows.value.reduce(
+  (a, l) => a + Number(l['本线已报完工量'] ?? l['当前工序完工量'] ?? 0), 0))
 /** 勾选多个车间时逐个列出「车间 = 当前工序未完成数」,让用户看到各工序各自的数,而不只是一个合计 */
 const unfBreakdown = computed(() => {
   if (!pickedLines.value.length) return ''
@@ -565,7 +584,7 @@ const unfScopeText = computed(() => (unfLines.value.length
   ? unfLines.value.map((s) => tt(s)).join('、')
   : tt('全部车间')))
 const unfScopeTitle = computed(() => [
-  tt('未完成数量 = 当前工序未完成数量 = Σ max(本线排产数量 − 本线已报完工量, 0)，按车间合计'),
+  tt('合计框 = 当前工序口径：本线排产数量 Σ、已报完工量 Σ、未完成数量 = Σ max(本线排产数量 − 已报完工量, 0)'),
   tt('勾选车间 = 所选车间合计；不勾选 = 当前选中车间；未选车间 = 全部车间'),
 ].join('\\n'))
 /** 勾/取消勾一条生产线(用户口径的「车间」);不传 v 时按当前状态取反 */
@@ -652,8 +671,19 @@ const {
   openDialog, saveDialog, cancelDialog, init: initColumns, resetDraft,
 } = useReportColumns(ref('WORK_ORDER_BOARD'), computed(() => BOARD_COL_PROPS), schedRows)
 
-/** 表格实际渲染的列序:冻结区(顺序锁定)在前 → 滚动区按草稿顺序,日期组在伪列位置整组展开 */
-const renderCols = computed(() => boardRenderColumns(columnDraft.value, WO_BOARD_COLUMNS, planDates.value))
+/** 日期列显示窗口(2026-12-04 用户口径):隐藏 / 查看日期范围 / 默认查看天数 —— 口径全在
+ *  business/dayPlanView.js(纯函数:短列表全出、窗口=离今天最近的 N 列、选了范围只看范围内);
+ *  偏好按账号存本机(core/ui/useDayPlanDateView),与「列设置」里那份**全用户共享**的伪列互不覆盖。 */
+const { prefs: dayPrefs, viewDates: viewPlanDates, total: dateColTotal, visible: dateColVisible } =
+  useDayPlanDateView(() => permUser.account, planDates, planToday)
+/** 「列设置」里的「日排产日期列」伪列是否仍开着(关掉 ⇒ 日期列整组不显示,新按钮弹窗要给提示) */
+const dayColFromSettings = computed(() => {
+  const hit = columnDraft.value.find((c) => c.prop === DAY_PLAN_COL_PROP)
+  return hit ? hit.visible !== false : true
+})
+/** 表格实际渲染的列序:冻结区(顺序锁定)在前 → 滚动区按草稿顺序,日期组在伪列位置整组展开
+ *  (日期列用**本次显示的日期** viewPlanDates,不是后端给的全量 planDates) */
+const renderCols = computed(() => boardRenderColumns(columnDraft.value, WO_BOARD_COLUMNS, viewPlanDates.value))
 
 /** 弹窗里的列草稿:冻结区 4 列带 locked(只能显隐,顺序固定),其余可拖动/▲▼/改固定位置
  *  (2026-11-18 用户口径「列设置增加可以对列固定位置」);`pin` 是**生效值**(设置没存过就用默认冻结区)。 */
@@ -720,12 +750,20 @@ const canDayPlan = computed(() => canDoAny(permUser, ['WORK_ORDER_LIST', 'WORK_O
 //   判定全部在 business/dayPlan.js(historyShortfalls 只数 日期 < 今天 的格子,与格内 short 同口径);
 //   这里只做「当前页签明细行」的合计与 tooltip 文案。
 //   ⚠ 后端没返回 row.原计划(老 jar/该日不在原计划区间)⇒ items 为空 ⇒ 汇总条 v-if 自然不渲染。
+//   2026-12-03(用户口径「未完成量和未提交量不应该一样吗」):汇总数改用 historyNet ——
+//   把今天以前**全部**日计划/日报工相减(超报抵扣),与「未完成数量」同口径;逐格明细仍用
+//   historyShortfalls(只列没达计划的格子)。两者差 = 超报抵扣,悬停里写明。
 const shortItems = computed(() => historyShortfalls(schedRows.value, planToday.value))
-const shortInfo = computed(() => shortfallTotals(shortItems.value))
-/** 顶部汇总条悬停明细:每行「工单号#行号 · 日期 · 原计划 X / 报工数 Y · 欠产 Z」,最多 15 行 */
+const shortInfo = computed(() => historyNet(schedRows.value, planToday.value))
+/** 逐格欠产合计(只算没达计划的格子);与净欠产的差 = 某天超报的抵扣量 */
+const shortCellSum = computed(() => shortfallTotals(shortItems.value))
+const historyCredit = computed(() => Math.max(0, shortCellSum.value.qty - shortInfo.value.qty))
+/** 汇总条悬停明细:先说清净欠产口径,再逐格列「工单号#行号 · 日期 · 原计划 X / 报工数 Y · 欠产 Z」,最多 15 行 */
 const shortTitle = computed(() => {
   const MAX = 15
-  const lines = [tt('历史未完成明细')]
+  const lines = [tt('历史欠产 = 今天以前全部日计划 − 报工（超报按抵扣，不虚增欠产）')]
+  if (historyCredit.value > 0) lines.push(`${tt('超报抵扣')} ${qtyText(historyCredit.value)}`)
+  lines.push(tt('明细（只列未达计划的格子）：'))
   for (const x of shortItems.value.slice(0, MAX)) {
     const no = x.row['加工单号'] ?? x.row['工单号'] ?? ''
     const ln = x.row['工单行号']
@@ -761,6 +799,8 @@ function openQuick(row, d) {
 function afterQuickSaved() { loadScheduled().then(() => loadDayPlan()) }
 
 function isManual(row, d) { return ((row.人工指定 || {})[d] ?? null) != null }
+/** 2026-12-03:历史日期 + 有已审报工 ⇒ 只读(判定在 business/dayPlan.js,两页共用) */
+function isLocked(row, d) { return isDayPlanLocked(d, planToday.value, (row.日报工 || {})[d]) }
 function overTitle(row) {
   const over = Number(row.超分配 || 0)
   return over > 0 ? `${tt('人工指定')} · ${tt('超分配')} ${qtyText(over)}` : tt('人工指定')
@@ -791,6 +831,8 @@ function isOutCell(row, d) {
 /** 格 tooltip(2026-11-13 新口径):欠产时把「当天未完成 · 原计划/报工/欠产 · 已并入后续重排」写全;
  *  有报工/有计划时给 原计划 + 报工 + 编辑提示;空格只留编辑提示。 */
 function dayTitle(row, d) {
+  // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(用户口径「历史的报工完成量不能再修改」)
+  if (isLocked(row, d)) return tt('该日期已有报工完成量，不能再修改')
   const v = cell(row, d)
   if (v.short > 0) {
     return `${tt('当天未完成')} · ${tt('原计划')} ${v.planText} · ${tt('报工数')} ${v.actualText || '0'}`
@@ -843,6 +885,11 @@ function focusQtyInput() {
 function qtyKey(row, d) { return `${row.行id}|${d}` }
 async function startQtyEdit(row, d) {
   if (!canDayPlan.value) return
+  // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(与后端 save 的二道闸同口径)
+  if (isLocked(row, d)) {
+    ElMessage.warning(tt('该日期已有报工完成量，不能再修改'))
+    return
+  }
   qtyEdit.value = qtyKey(row, d)
   qtyDraft.value = planEditValue(row, d) || undefined
   await nextTick()
@@ -1405,21 +1452,22 @@ watch(() => route.query, () => {
 .wb-title { font-weight: 600; }
 .wb-top .wb-stats { margin-left: auto; font-weight: 600; }
 .wb-p { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #606266; }
-/* 未完成数量框(2026-11-19 用户口径「右下方蓝色边框内」):贴在右侧明细区右下角,蓝框白底;
-   勾选在左侧每条车间(生产线)上,框内只显示合计 + 历史未完成算式。宽 330px,窄屏 max-width 收住。 */
-.wb-unf { align-self: flex-end; width: 330px; max-width: 100%; flex: none; box-sizing: border-box;
-  background: #fff; border: 2px solid #409eff; border-radius: 4px; padding: 7px 10px 8px;
-  display: flex; flex-direction: column; gap: 3px; }
-.wb-unf-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.wb-unf-title { font-size: 13px; font-weight: 700; color: #1e6fb8; white-space: nowrap; }
-.wb-unf-scope { margin-left: auto; font-size: 12px; color: #909399; max-width: 190px;
+/* 合计框(2026-12-03 用户口径「未完成数量在下方放入合计框内,参考标准单据的合计框」):
+   由原来的右下角蓝色浮动框改到明细表下方,一行横条(浅灰底 + 上边框),数字加粗;
+   本线排产数量/已报完工量/未完成数量三项并排,历史未完成欠产并入右侧红字。 */
+.wb-total { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px;
+  min-height: 36px; padding: 5px 12px; box-sizing: border-box;
+  background: #f5f7fa; border: 1px solid #e4e7ed; border-radius: 4px; }
+.wb-total-label { font-size: 13px; font-weight: 700; color: #303133; white-space: nowrap; }
+.wb-total-scope { font-size: 12px; color: #909399; max-width: 240px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: help; }
-.wb-unf-clear { flex: none; font-size: 11px; color: #1e6fb8; cursor: pointer; text-decoration: underline dotted; }
-.wb-unf-qty { font-size: 22px; font-weight: 700; line-height: 1.15; color: #1e6fb8; font-variant-numeric: tabular-nums; }
-.wb-unf-break { font-size: 11px; line-height: 1.4; color: #606266; word-break: break-all; }
-.wb-unf-unit { margin-left: 4px; font-size: 12px; font-weight: 400; color: #909399; }
-.wb-unf-short { font-size: 12px; font-weight: 600; line-height: 1.4; color: #f56c6c; cursor: help; }
-.wb-unf-tip { font-size: 11px; line-height: 1.4; color: #c0c4cc; }
+.wb-total-clear { flex: none; font-size: 11px; color: #1e6fb8; cursor: pointer; text-decoration: underline dotted; }
+.wb-total-item { font-size: 13px; color: #606266; white-space: nowrap; }
+.wb-total-item b { margin-left: 4px; font-weight: 700; color: #303133; font-variant-numeric: tabular-nums; }
+.wb-total-item.main b { font-size: 18px; color: #1e6fb8; }
+.wb-total-item.main em { margin-left: 3px; font-size: 12px; font-style: normal; color: #909399; }
+.wb-total-break { font-size: 11px; line-height: 1.4; color: #606266; word-break: break-all; }
+.wb-total-short { margin-left: auto; font-size: 12px; font-weight: 600; line-height: 1.4; color: #f56c6c; cursor: help; }
 .wb-body { display: flex; gap: 8px; flex: 1; min-height: 0; }
 .wb-left { width: 210px; flex: none; background: #fff; border: 1px solid #e4e7ed; border-radius: 4px; overflow: auto; }
 .wb-left-head { padding: 8px 10px; font-weight: 600; font-size: 13px; color: #116a5b; border-bottom: 1px solid #e4e7ed; }
@@ -1489,6 +1537,8 @@ watch(() => route.query, () => {
 /* 2026-11-13 历史欠产:日期 < 今天 且 报工 < 原计划 ⇒ 整格红色加粗。
    放在 .actual / .manual **之后**(同优先级靠后生效),保证「既有报工又欠产」的格子是红色而不是绿色/橙色。 */
 .dp-plan.short { color: #f56c6c; font-weight: 700; }
+/* 2026-12-03:历史日期且已有已审报工 ⇒ 只读,光标明确"不能改"(颜色仍按欠产/报工着色) */
+.dp-plan.locked { cursor: not-allowed; }
 .dp-hand { margin-left: 2px; padding: 0 2px; font-size: 10px; font-weight: 700; color: #fff;
   background: #e6a23c; border-radius: 3px; vertical-align: top; }
 .dp-hand.over { background: #f56c6c; }
