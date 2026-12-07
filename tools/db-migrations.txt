@@ -5569,3 +5569,12 @@ migrate-asm-bom-single-per-product-20261208.sql
 #   旧 11-23 两条脚本随后做有证据的定向 baseline(只登记哈希,不重跑)。
 #   幂等:CREATE OR ALTER / IF NOT EXISTS + 末尾自检;两账套都执行。
 migrate-qc-insp-detail-panels-resync-20261207.sql
+# ── 2026-12-10 采购订单明细补「备注」(行备注可见可填) ──
+#   用户报障:「我的 mes 系统的明细行没有看到这个行备注字段」。物理列 bl_pu_order.[备注]
+#   早已存在且有数据(金蝶分录 comment;9166 存活行里 3795 行有值),但 yj_field 只有
+#   place='header' 一行(且隐藏)⇒ 明细行数据里没有「备注」键,界面上看不到也填不了,
+#   而纸面「备注」列直接读物理列 ⇒ 出现「纸上有、界面没有」的错位。
+#   只补 yj_field 登记(place=detail, seq=150, 可编辑、选填、可见);PU_ORDER 与
+#   供应商副本 SUPPLIER_PU_ORDER 两个面板同批;表头「备注」原样不动。
+#   幂等;两账套都执行。取证 tools/archive/_pu-remark-field-20261210/。
+migrate-pu-order-line-remark-20261210.sql
