@@ -93,7 +93,7 @@
           </template>
         </el-table-column>
         <!-- 在途占用数量(2026-12-12 客户口径「要能看到这行的余量被谁压着」):
-             金蝶未入库 − 占用数量 = 可用数量,可送上限就封顶到可用量。
+             金蝶未入库 − 占用数量 = 剩余可用;≤0 即「全部占用」,只拦生单、**不改可送上限**。
              有占用的行**双击**看是哪几张单(见 OccupiedDocsDialog),点单号直接跳那张单。 -->
         <el-table-column v-if="hasPending" :label="tt('占用数量')" width="80" align="right">
           <template #default="{ row }">
@@ -444,12 +444,7 @@ function capOf(row) {
     ? Math.max(0, Number(row.可送上限 || 0))
     // 2026-11-09:超送量按该行单位精度取整(计件单位整数、kg/米 3 位);精度由服务端逐行下发
     : overAllowance(row.数量, row.已送数量, row.已退回数量, overRatioPct.value, row?.小数位数 ?? 2)
-  // 2026-12-12:再封顶到「金蝶未入库 − 在途占用」(后端算好的 可用数量)
-  const avail = row?.可用数量
-  if (avail !== null && avail !== undefined && avail !== ''
-      && Number.isFinite(Number(avail))) {
-    return Math.max(0, Math.min(raw, Number(avail)))
-  }
+  // 2026-12-12:只判「全部占用/已完成」拦生单,**不改可送上限**(超送额度维持原口径)
   return raw
 }
 /** 该行输入框精度 = 单位小数位数(计件 0 位:不让填 0.5 个;kg/米 3 位) */

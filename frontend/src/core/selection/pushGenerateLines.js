@@ -57,13 +57,7 @@ export function capOf(row, ratioPct = 0) {
   const raw = isPrintedRow(row)
     ? Math.max(0, Number(row.可送上限 ?? row.剩余数量 ?? 0))
     : overAllowance(row.数量, row.已送数量, row.已退回数量, ratioPct)
-  // 2026-12-12:再封顶到「金蝶未入库 − 在途占用」(`可用数量`,后端 OrderLinePending 算好),
-  // 否则按超送比例现算出来的量会大于金蝶还欠的,生单再多也推不进去。
-  const avail = row.可用数量
-  if (avail !== null && avail !== undefined && avail !== ''
-      && Number.isFinite(Number(avail))) {
-    return Math.max(0, Math.min(raw, Number(avail)))
-  }
+  // 2026-12-12:只判「全部占用/已完成」拦生单,**不改可送上限**(超送额度维持原口径)
   return raw
 }
 

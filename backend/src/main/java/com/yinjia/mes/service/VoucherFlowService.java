@@ -161,18 +161,7 @@ public class VoucherFlowService {
                 Object availObj = item.get("可用数量");
                 double effective = availObj instanceof Number nAvail ? nAvail.doubleValue()
                         : (kdLeft == null ? 0d : kdLeft);
-                // 可送量封顶到可用量:选单弹窗里也别让人按「剩余」把超额的量加进来
-                if (availObj instanceof Number nAvail2) {
-                    double avail = Math.max(0d, nAvail2.doubleValue());
-                    if (avail < cap) {
-                        cap = avail;
-                        item.put("可送上限", round(cap));
-                    }
-                    if (avail < left) {
-                        left = avail;
-                        item.put("剩余数量", round(left));
-                    }
-                }
+                // 可送量**不封顶**:超送比例、剩余量按原口径(客户口径:只判"是否全部占用",不改上限)
                 boolean done = kdLeft != null && effective <= 0.000001;
                 boolean occupied = done && Boolean.TRUE.equals(item.get("占用满"));
                 if (kdLeft != null) {

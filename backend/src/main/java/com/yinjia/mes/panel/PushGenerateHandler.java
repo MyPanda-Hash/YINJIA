@@ -374,16 +374,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         row.put("在途占用数量", it.get("在途占用数量"));
         row.put("占用单据", it.get("占用单据"));
         row.put("可用数量", it.get("可用数量"));
-        // 2026-12-12:可送量封顶到「金蝶未入库 − 在途占用」—— 生单再多也只是造一张推不进金蝶的单。
-        // 只在拿得到可用量时封顶(非采购订单链路没有金蝶行级数据,维持原口径)。
-        Object availObj = it.get("可用数量");
-        if (availObj != null) {
-            double avail = Math.max(0d, numOf(availObj));
-            double cap = numOf(row.get("可送上限"));
-            double left = numOf(row.get("剩余数量"));
-            if (avail < cap) row.put("可送上限", round2(avail));
-            if (avail < left) row.put("剩余数量", round2(avail));
-        }
+        // 2026-12-12:只判「余量是否被占满」,**不动超送额度** —— 可送上限/剩余仍按
+        //   「数量×(1+超送比例)−已送+已退回」原口径算(客户口径:只要拦,不要改上限)。
         Boolean done = kdDone(it);
         if (done == null) return;
         boolean occupied = done && Boolean.TRUE.equals(it.get("占用满"));
