@@ -5564,3 +5564,12 @@ migrate-qc-catalog-clean-voided-20261207.sql
 #   三项 alias 补成纸面标签,让拦截文案对得上(只在别名为空时补)。
 #   幂等:按 panel_code+col_name 窄条件;末尾自检四项 + place/hidden;两账套都执行。
 migrate-qc-ship-required-20261208.sql
+
+# ── 2026-12-08 菜单:不合格品处理单(来料)搬进「质量单据」──────────────────────────
+#   用户口径(2026-12-08):「帮我将当前的不合格处理单移动到质量单据中」(箭头指向质量单据列末行)。
+#   基线:menus.js 里 qcTcIn 从 品质管理 › 来料品质 移到 品质管理 › 质量单据 末尾;
+#   面板码/路径/表/前缀/权限行一字节未动(纯导航位置)。
+#   本脚本只对齐覆盖层 yj_menu_node:有 qcTcIn 行就把它改成 parent=qcDoc、现名、seq=组末;
+#   没有该行的账套(开发机正式库 0 行 / 生产快照无此行)直接 SKIP,按代码基线显示。
+#   幂等:无行 SKIP + 窄条件 UPDATE + 末尾自检;两账套都执行。
+migrate-menu-qctcin-to-qcdoc-20261208.sql
