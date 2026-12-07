@@ -3374,11 +3374,18 @@ defineExpose({ focusField })
    *   基准,以及其余自适应宽面板,一律**不动** —— 否则会把 1242 的设计纸压成 938。
    *   判据用 qc 版式独有的网格结构 `.q-vrows`(左侧竖排「申请单位」字列 + 右侧 pairs 网格),
    *   RD 系列走的是 as-no/as-name 那一套,不会命中。 */
-  body.approval-printing .approval-sheet:has(.q-vrows) {
+  /* 质量单据(938px 设计基准):
+     · 没有 .q-vrows 的版式(试产材料使用申请单/异常分析/不合格报告等)—— 0.74 缩放进一页;
+     · 有 .q-vrows 的版式(不合格品处理单等)—— 0.78(原一页基准),长章节允许自然分页。
+     两条单独成规则,顺序:q-pairs 在前、q-vrows 在后(同时命中时以 vrows 为准)。
+     RD_APPROVAL / RD_PLAN 走 1242px 另一套,不命中这两条。 */
+  body.approval-printing .approval-sheet:has(.q-pairs) {
     width: 938px !important;
     max-width: none !important;
     flex: none !important;
-    /* 缩放比 = min(可打印宽 / 938, 可打印高 / 设计纸高)
+    zoom: 0.78 !important;
+  }
+  /* 缩放比 = min(可打印宽 / 938, 可打印高 / 设计纸高)
      *   · 宽:733.2 / 938 = 78.2%
      *   · 高:设计纸高 1362px ⇒ 1062 / 1362 = 78.0%
      *   取 0.78 两者同时满足(宽 732 ≤ 733、高 1062 ≤ 1062,余量较紧故取 0.78 不多也不少)。
@@ -3386,6 +3393,10 @@ defineExpose({ focusField })
      * ⚠ 2026-12-04:长正文(textarea 打印按内容撑高)会把纸面撑过一页 —— 这里不再强制
      *   「整张纸不可分页」(否则后半张被裁),改为允许自然分页;每个章节/部门意见/表头行
      *   各自 break-inside:avoid(见下面规则),不会把一段字切在两张纸上。 */
+  body.approval-printing .approval-sheet:has(.q-vrows) {
+    width: 938px !important;
+    max-width: none !important;
+    flex: none !important;
     zoom: 0.78 !important;
     break-inside: auto !important;
     page-break-inside: auto !important;
@@ -3491,4 +3502,11 @@ defineExpose({ focusField })
   }
 }
 </style>
+
+
+
+
+
+
+
 
