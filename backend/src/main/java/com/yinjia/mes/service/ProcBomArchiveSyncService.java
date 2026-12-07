@@ -31,7 +31,7 @@ import java.util.Map;
  * 两个新链路,挂的也是**同一个归档入口**({@code markArchived},保存即归档/审批通过/再归档
  * 四条路都汇到它),因此天然满足「只要已归档状态的内容」——保存中/审批中的单据不写:
  * <pre>
- *   RD_ASM_PROC     归档  →  bs_asm_bom(组装物料清单 ASM_BOM)        按 产品编号 定位
+ *   RD_ASM_PROC     归档  →  bs_asm_bom(组装物料清单 ASM_BOM)        按 产品编号+工序 定位(一个产品只有一张)
  *   RD_MOLD_PROC    归档  →  bs_mix_bom(混料物料清单 MIX_BOM)        按 产品编号 定位(一个产品只有一张)
  *   RD_X_SINTER     归档  →  bs_mix_bom                              (烧结类型 = X烧结工艺清单,只作来源标记)
  * </pre>
@@ -40,10 +40,13 @@ import java.util.Map;
  * 「产品编号应该是唯一的,按照产品编号填入就行」⇒ 同一产品重复归档**覆盖上一次那一张**,
  * 不再增生单据:
  * <ul>
- *   <li>组装:定位键 = 产品编码。优先找「来源 = 组装工艺清单 …」(本服务上一次写的)那张;
+ *   <li>组装:**一个产品(同工序)只有一张清单**(2026-12-08 用户口径:「混料和组装要同步,保证扫码
+ *       领料的时候,生成的领料单根据的bom是最新的bom。多个bom不能取旧版」—— 与混料同口径)。
+ *       定位键 = 产品编码。优先找「来源 = 组装工艺清单 …」(本服务上一次写的)那张;
  *       没有才退回该产品当前会被取料端选中的那张(默认BOM=是 → 版本号倒序 → 单据编号倒序);
  *       一张都没有才新建(号池前缀 BOM),且**该产品原本没有任何 BOM 时**才把新单置
- *       「默认BOM=是」(用户口径:不改变现有领料/报工取数口径)。</li>
+ *       「默认BOM=是」(用户口径:不改变现有领料/报工取数口径);
+ *       写完把同产品**同工序**还活着的其它清单**作废**(见 {@link #cancelOtherAsmDocs})。</li>
  *   <li>混料:**一个产品只有一张清单**(定位键 = 产品编号,号池前缀 MIX)。
  *       2026-12-04 用户口径:「现在要是一个物料有多个配方,按最新的配方来覆盖。混料物料清单
  *       只保留一个bom。烧结工艺清单保持现在不变。」⇒
@@ -55,8 +58,10 @@ import java.util.Map;
  *          是从哪来的」,**不是**定位键),并把该产品还留着的旧清单**作废**(行数据留档);
  *       ④ 烧结工艺清单本身(多版本多单据、审批流)不受影响。</li>
  * </ul>
- * ⚠ 刻意**不删**别的来源(金蝶导入)的 BOM 单据:那 3640 行是生产领料/报工在用的标准 BOM,
- * 删掉等于换料。要「完全以工艺清单为准」是另一件事,需用户另行拍板。
+ * ⚠ 不**物理删除**别的来源(金蝶导入)的 BOM 行:那 3640 行是生产领料/报工在用的标准 BOM,
+ * 删掉等于换料。2026-12-08 起改成与混料一致的做法 —— **作废(软删)同产品多余的清单**,行数据留档,
+ * 且只保留「会被取料端选中的那一张」,所以领料取数结果不变(以前取哪张,现在还是那张),
+ * 只是列表里不再并列显示旧版本。要「完全以工艺清单为准」是另一件事,需用户另行拍板。
  *
  * <h3>失败策略</h3>
  * 归档是业务主流程,同步失败**只记 warning 不抛**(与 {@code syncProdBomToMaterialList} 同口径):
@@ -212,6 +217,14 @@ public class ProcBomArchiveSyncService {
                         bomNo, cut(prod, 100), cut(pname, 200), cut(prodSpec, 200), cut(ver, 20), defaultBom,
                         "组装工艺清单 " + docNo,
                         i, cut(code, 100), name, spec, unit, qty, qty, user);
+            }
+            // 收尾:同产品(同工序)若还留着别的清单(金蝶导入的其它版本、手工新建的草稿),
+            // 一律作废,兑现「一个产品只有一张」—— 与混料侧 cancelOtherMixDocs 完全同口径
+            // (2026-12-08 用户口径:「混料和组装要同步…多个bom不能取旧版」)。
+            int dup = cancelOtherAsmDocs(prod, bomNo, user);
+            if (dup > 0) {
+                out.put("作废多余清单", dup);
+                log.info("[工艺清单→组装物料清单] 产品 {} 另有 {} 张旧清单已作废(只保留 {})", prod, dup, bomNo);
             }
             out.put("结果", "成功");
             out.put("目标清单号", bomNo);
@@ -375,81 +388,111 @@ public class ProcBomArchiveSyncService {
      * <p>用途:功能上线前已归档的单据不会自动补(同步只在归档那一刻发生),由管理端手工触发一次;
      * 也可在怀疑数据不一致时重复调用(按产品编号覆盖,不会增生)。
      *
-     * <p><b>混料侧按「每产品最新那张配方」回填</b>(2026-12-04 口径「一个物料有多个配方,按最新的
-     * 配方来覆盖;混料物料清单只保留一个bom」):
-     * 同一产品常有 烧结工艺清单 / X烧结工艺清单 / 多个版本号 好几张已归档的单,
+     * <p><b>组装 / 混料两侧都按「每产品最新那张源单」回填</b>(2026-12-04 混料口径;2026-12-08 组装
+     * 同口径「多个bom不能取旧版,生成的领料单必须按最新bom」):
+     * 同一产品常有 组装工艺清单 / 烧结工艺清单 / X烧结工艺清单 / 多个版本号 好几张已归档的单,
      * 逐张跑就等于「谁最后被遍历到谁赢」——与「最新」毫无关系,所以这里先按产品归组,
      * 每产品只取 {@code yj_doc_status.update_at}(最近一次状态变动 = 最近归档)最大的那张,
      * 同刻退到 版本号 倒序、单据编号 倒序。被跳过的单不写库,只在日志里说明。
      *
-     * @return {@code {组装: [每单结果], 烧结: [每产品最新配方结果]}}
+     * @return {@code {组装: [每产品最新那张的结果], 烧结: [每产品最新配方结果]}}
      */
     public Map<String, Object> backfillArchived(String user) {
         Map<String, Object> out = new LinkedHashMap<>();
         List<Map<String, Object>> asm = new ArrayList<>();
-        for (String no : archivedDocs(PANEL_ASM_PROC)) asm.add(syncAsmProc(no, user));
+        try {
+            for (ProcDoc d : latestAsmByProduct().values()) asm.add(syncAsmProc(d.docNo(), user));
+        } catch (Exception e) {
+            // 定位阶段就炸(例如面板的「产品编号/版本号」字段被改名)不能把整个回填端点打成 500:
+            // 另一半照旧跑,只把失败记进结果,返回 200 让管理员看到原因。
+            asm.add(failureRow(PANEL_ASM_PROC, e, "[工艺清单→组装物料清单] 回填定位失败:" + e));
+        }
         List<Map<String, Object>> sinter = new ArrayList<>();
         try {
-            for (SinterDoc d : latestSinterByProduct().values()) {
+            for (ProcDoc d : latestSinterByProduct().values()) {
                 sinter.add(syncSinterProc(d.panelCode(), d.docNo(), user));
             }
         } catch (Exception e) {
-            // 定位阶段就炸(例如某张烧结面板的「产品编号/版本号」字段被改名)不能把整个回填端点打成 500:
-            // 组装那半已经跑完,这里只把失败记进结果,照旧返回 200 让管理员看到原因。
-            Map<String, Object> err = new LinkedHashMap<>();
-            err.put("面板", PANEL_MOLD_PROC + "/" + PANEL_X_SINTER);
-            err.put("结果", "失败");
-            err.put("原因", e.getMessage());
-            sinter.add(err);
-            log.warn("[烧结工艺清单→混料物料清单] 回填定位失败:{}", e.toString());
+            sinter.add(failureRow(PANEL_MOLD_PROC + "/" + PANEL_X_SINTER,
+                    e, "[烧结工艺清单→混料物料清单] 回填定位失败:" + e));
         }
         out.put("组装", asm);
         out.put("烧结", sinter);
         return out;
     }
 
-    /** 一张已归档的烧结侧配方单(候选),{@code archivedAt} 取 yj_doc_status.update_at(最近归档时间) */
-    private record SinterDoc(String panelCode, String docNo, String product, String version, String archivedAt) {}
+    /** 回填里「这一段定位就炸了」的统一结果行(与逐单结果同一套键,前端/日志都好读) */
+    private static Map<String, Object> failureRow(String panel, Exception e, String logMessage) {
+        log.warn("{}(归档照常完成)", logMessage);
+        Map<String, Object> err = new LinkedHashMap<>();
+        err.put("面板", panel);
+        err.put("结果", "失败");
+        err.put("原因", e.getMessage());
+        return err;
+    }
+
+    /** 一张已归档的工艺清单(源单候选),{@code archivedAt} 取 yj_doc_status.update_at(最近归档时间) */
+    private record ProcDoc(String panelCode, String docNo, String product, String version, String archivedAt) {}
+
+    /**
+     * 每个产品**最新那张**已归档组装工艺清单。
+     *
+     * <p>键 = 表头「产品编号」**原样**(组装侧按字面精确匹配:带不带 {@code -tb} / {@code **TB} 属于不同
+     * 产品,与烧结侧要先剥 {@code -tb} 不同 —— 见「工艺清单归档同步基础数据清单」§六)。
+     * 表头产品编号为空的单跳过(定位不到清单,也建不出有意义的清单)。
+     */
+    private Map<String, ProcDoc> latestAsmByProduct() {
+        Map<String, List<ProcDoc>> byProduct = new LinkedHashMap<>();
+        for (ProcDoc d : archivedProcDocs(PANEL_ASM_PROC)) {
+            if (d.product().isEmpty()) continue;
+            byProduct.computeIfAbsent(d.product(), k -> new ArrayList<>()).add(d);
+        }
+        return pickLatest(byProduct, "[工艺清单→组装物料清单]", "已归档组装工艺清单");
+    }
 
     /**
      * 每个产品**最新那张**已归档配方单(产品编号已按 {@link DevTaskService#baseProductCode} 归一,
      * 所以 -tb 与不带 -tb 视为同一产品)。键 = 归一化产品编号,值 = 选中的那张单。
-     *
-     * <p>排序:归档时间倒序 → 版本号倒序 → 单据编号倒序(与同产品的多张做确定性比较)。
-     * 表头产品编号为空的单跳过(定位不到清单,也建不出有意义的清单)。
      */
-    private Map<String, SinterDoc> latestSinterByProduct() {
-        Map<String, SinterDoc> best = new LinkedHashMap<>();
+    private Map<String, ProcDoc> latestSinterByProduct() {
+        Map<String, List<ProcDoc>> byProduct = new LinkedHashMap<>();
         for (String panel : List.of(PANEL_MOLD_PROC, PANEL_X_SINTER)) {
-            Map<String, List<SinterDoc>> byProduct = new LinkedHashMap<>();
-            for (SinterDoc d : archivedSinterDocs(panel)) {
+            for (ProcDoc d : archivedProcDocs(panel)) {
                 String key = DevTaskService.baseProductCode(d.product());
                 if (key.isEmpty()) continue;
-                SinterDoc cand = new SinterDoc(d.panelCode(), d.docNo(), key, d.version(), d.archivedAt());
-                byProduct.computeIfAbsent(key, k -> new ArrayList<>()).add(cand);
+                byProduct.computeIfAbsent(key, k -> new ArrayList<>())
+                        .add(new ProcDoc(d.panelCode(), d.docNo(), key, d.version(), d.archivedAt()));
             }
-            for (Map.Entry<String, List<SinterDoc>> e : byProduct.entrySet()) {
-                SinterDoc win = null;
-                for (SinterDoc cand : e.getValue()) win = (win == null || newer(cand, win)) ? cand : win;
-                if (e.getValue().size() > 1) {
-                    StringBuilder skipped = new StringBuilder();
-                    for (SinterDoc cand : e.getValue()) {
-                        if (!cand.docNo().equals(win.docNo())) {
-                            skipped.append(skipped.isEmpty() ? "" : ",").append(cand.docNo());
-                        }
+        }
+        return pickLatest(byProduct, "[烧结工艺清单→混料物料清单]", "已归档配方");
+    }
+
+    /**
+     * 每产品取「最新」那张:归档时间倒序 → 版本号倒序 → 单据编号倒序(同产品的多张做确定性比较),
+     * 被跳过的单只在日志里说明(不静默丢弃)。
+     */
+    private static Map<String, ProcDoc> pickLatest(Map<String, List<ProcDoc>> byProduct, String logTag, String what) {
+        Map<String, ProcDoc> best = new LinkedHashMap<>();
+        for (Map.Entry<String, List<ProcDoc>> e : byProduct.entrySet()) {
+            ProcDoc win = null;
+            for (ProcDoc cand : e.getValue()) win = (win == null || newer(cand, win)) ? cand : win;
+            if (e.getValue().size() > 1) {
+                StringBuilder skipped = new StringBuilder();
+                for (ProcDoc cand : e.getValue()) {
+                    if (!cand.docNo().equals(win.docNo())) {
+                        skipped.append(skipped.isEmpty() ? "" : ",").append(cand.docNo());
                     }
-                    log.info("[烧结工艺清单→混料物料清单] 产品 {} 有 {} 张已归档配方,取最新 {} ({}),跳过 {}",
-                            e.getKey(), e.getValue().size(), win.docNo(), win.archivedAt(), skipped);
                 }
-                SinterDoc prev = best.get(e.getKey());
-                if (prev == null || newer(win, prev)) best.put(e.getKey(), win);
+                log.info("{} 产品 {} 有 {} 张{},取最新 {} ({}),跳过 {}", logTag, e.getKey(),
+                        e.getValue().size(), what, win.docNo(), win.archivedAt(), skipped);
             }
+            best.put(e.getKey(), win);
         }
         return best;
     }
 
     /** 两个候选谁更新:归档时间 → 版本号 → 单据编号,三者都倒序(字符串比较,归档时间是 yyyy-mm-dd hh:mi:ss) */
-    private static boolean newer(SinterDoc a, SinterDoc b) {
+    private static boolean newer(ProcDoc a, ProcDoc b) {
         int c = a.archivedAt().compareTo(b.archivedAt());
         if (c != 0) return c > 0;
         c = a.version().compareTo(b.version());
@@ -457,8 +500,8 @@ public class ProcBomArchiveSyncService {
         return a.docNo().compareTo(b.docNo()) > 0;
     }
 
-    /** 某烧结面板当前「已归档 + 未作废」的单据(带表头产品编号/版本号与最近归档时间) */
-    private List<SinterDoc> archivedSinterDocs(String panelCode) {
+    /** 某工艺清单面板当前「已归档 + 未作废」的单据(带表头产品编号/版本号与最近归档时间) */
+    private List<ProcDoc> archivedProcDocs(String panelCode) {
         PanelRegistry.PanelDef proc = registry.panel(panelCode);
         String headTbl = proc.headTable();
         if (headTbl == null || headTbl.isBlank()) return List.of();
@@ -472,9 +515,9 @@ public class ProcBomArchiveSyncService {
                         + " AND ISNULL(s.canceled,'N') <> 'Y' AND ISNULL(h.asp_cancel,'N') <> 'Y'"
                         + " ORDER BY s.doc_no",
                 panelCode);
-        List<SinterDoc> out = new ArrayList<>();
+        List<ProcDoc> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
-            out.add(new SinterDoc(panelCode, str(r.get("no")), str(r.get("prod")),
+            out.add(new ProcDoc(panelCode, str(r.get("no")), str(r.get("prod")),
                     str(r.get("ver")), str(r.get("upd"))));
         }
         return out;
@@ -508,13 +551,40 @@ public class ProcBomArchiveSyncService {
         return others.size();
     }
 
-    /** 某面板当前已归档、未作废的单据号(归档入口写的 archived='Y';canceled='N') */
-    private List<String> archivedDocs(String panelCode) {
-        return jdbc.queryForList(
-                "SELECT s.doc_no FROM yj_doc_status s"
-                        + " WHERE s.panel_code = ? AND ISNULL(s.archived,'N') = 'Y'"
-                        + " AND ISNULL(s.canceled,'N') <> 'Y' ORDER BY s.doc_no",
-                String.class, panelCode);
+    /**
+     * 把该产品**除 {@code keepDocNo} 以外**还活着的组装物料清单作废(只写
+     * {@code yj_doc_status.canceled='Y'},行数据留档不删 —— 与面板「删除单据」同一口径)。
+     *
+     * <p>存在意义(2026-12-08 用户口径「混料和组装要同步,保证扫码领料的时候,生成的领料单根据的bom
+     * 是最新的bom。多个bom不能取旧版」):组装侧此前只做「覆盖同一张」,同产品若还留着别的清单
+     * (金蝶导入的另一个版本 / 手工新建的草稿),它仍会在列表里并列存在,而
+     * {@code WorkOrderBomService.standardOf} 是按「默认BOM=是 → 版本号 → 单号」挑一张 ——
+     * 一旦旧版带着「默认BOM=是」,扫码领料就会取旧版。现在与混料完全同口径:**一个产品只有一张**,
+     * 归档时把多余的同工序清单作废。
+     *
+     * <p>只作废**同工序**的清单:领料取数按 {@code 工序='组装'},把别的工序(如半成品)的清单
+     * 一起作废会误伤;本服务写进去的行工序恒为「组装」。
+     *
+     * @return 作废张数
+     */
+    private int cancelOtherAsmDocs(String product, String keepDocNo, String user) {
+        List<String> others = jdbc.queryForList(
+                "SELECT DISTINCT b.[单据编号] FROM [bs_asm_bom] b"
+                        + " WHERE b.[产品编码] = ? AND b.[单据编号] <> ? AND ISNULL(b.asp_cancel,'N') <> 'Y'"
+                        + " AND ISNULL(b.[工序], N'组装') = N'组装'"
+                        + " AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code = 'ASM_BOM'"
+                        + "     AND s.doc_no = b.[单据编号] AND s.canceled = 'Y')",
+                String.class, product, keepDocNo);
+        for (String other : others) {
+            jdbc.update("MERGE yj_doc_status AS t USING (VALUES (?)) AS s(doc_no) "
+                    + "ON t.panel_code = 'ASM_BOM' AND t.doc_no = s.doc_no "
+                    + "WHEN MATCHED THEN UPDATE SET canceled = 'Y', cancel_by = ?, cancel_at = GETDATE(),"
+                    + " update_at = GETDATE() "
+                    + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, canceled, cancel_by, cancel_at, update_at) "
+                    + "VALUES ('ASM_BOM', s.doc_no, 'Y', ?, GETDATE(), GETDATE());",
+                    other, user, user);
+        }
+        return others.size();
     }
 
     // ================================================================ 工具

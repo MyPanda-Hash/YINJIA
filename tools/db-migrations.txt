@@ -5431,3 +5431,17 @@ migrate-erp-purchase-return-20261208.sql
 #   yj_app_setting 两条缺省 supplier_portal.print_date_from/to(只补缺省,不覆盖现场设的值)。
 #   幂等:COL_LENGTH / NOT EXISTS + 末尾自检;两账套都执行。
 migrate-supplier-print-date-gift-20261207.sql
+
+# ── 2026-12-08 组装物料清单:一个产品(同工序)只保留一张(与混料 2026-12-04 口径对齐) ──
+#   用户口径:「组装物料清单是金蝶同步的吗?混料和组装要同步,保证扫码领料的时候,生成的领料单
+#     根据的bom是最新的bom。多个bom不能取旧版。」
+#   ⇒ ① 代码:ProcBomArchiveSyncService.syncAsmProc 写完顺手把同产品**同工序**的多余活清单作废
+#        (cancelOtherAsmDocs,与 cancelOtherMixDocs 同口径);backfillArchived 组装侧也改成
+#        「每产品取最近归档那张源单」(yj_doc_status.update_at 倒序 → 版本号 → 单号),
+#        不再"逐张全跑、谁最后遍历谁赢";
+#      ② 库:存量同产品(+同工序)多张清单,保留「领料会选中的那张」(未停用 → 默认BOM=是 →
+#        版本号倒序 → 单据编号倒序,与 WorkOrderBomService.standardOf 逐字同序 ⇒ 领料取到的 BOM
+#        不变),其余只写 yj_doc_status.canceled='Y'(行数据留档);
+#        产品编码/版本号/默认BOM 三列 + 表级中文说明按新口径改写。
+#   幂等:无重复时作废 0 行,其余只更新说明文字;末尾三态自检(仍有重复 ⇒ RAISERROR)。两账套都执行。
+migrate-asm-bom-single-per-product-20261208.sql

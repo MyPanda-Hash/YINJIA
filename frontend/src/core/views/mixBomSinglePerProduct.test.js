@@ -68,14 +68,16 @@ test('③ 存量回填每产品只取「最新那张配方」,不逐张贪最后
   assert.match(body, /latestSinterByProduct\s*\(/, '回填要先按产品归组取最新')
   assert.ok(!/archivedDocs\(PANEL_X_SINTER\)/.test(body), '不许再按面板逐张回填烧结(顺序决定谁赢不是「最新」)')
 
-  const latest = methodBody(sync, 'private Map<String, SinterDoc> latestSinterByProduct(')
+  const latest = methodBody(sync, 'private Map<String, ProcDoc> latestSinterByProduct(')
   for (const p of ['PANEL_MOLD_PROC', 'PANEL_X_SINTER']) {
     assert.match(latest, new RegExp(p), `两种烧结都要参与比较(${p})`)
   }
   // 「最新」的第一判据 = 归档时间(yj_doc_status.update_at),不是版本号、更不是遍历顺序
   assert.match(latest, /baseProductCode/, '产品编号要先归一(带不带 -tb 是同一产品)')
+  // 2026-12-08 起「取最新」抽成 pickLatest 与组装侧共用一份规则,不允许在这里另写一套
+  assert.match(latest, /pickLatest\(/, '每产品取最新走共用 pickLatest(组装/混料同一套规则)')
 
-  const arch = methodBody(sync, 'private List<SinterDoc> archivedSinterDocs(')
+  const arch = methodBody(sync, 'private List<ProcDoc> archivedProcDocs(')
   assert.match(arch, /archived,'N'\) = 'Y'/, '只认已归档')
   assert.match(arch, /update_at/, '「最近归档」读 yj_doc_status.update_at(archived_at 只保首次,不能用)')
   assert.ok(!/archived_at/.test(arch), '不许用 archived_at 判新旧(仅首次归档写入)')
