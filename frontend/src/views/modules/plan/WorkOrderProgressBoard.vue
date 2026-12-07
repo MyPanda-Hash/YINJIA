@@ -144,8 +144,32 @@
                     @keydown.space.prevent="openRow(row)">{{ row['工单号'] || '-' }}</span>
               <!-- 已完工/已结案行的生产状态 tag 按质检结果着色(合格绿/不合格红/待检验橙),见 metaOf() -->
               <span class="wpb-status" :class="'tone-' + metaOf(row).tone">{{ tt(metaOf(row).label) }}</span>
-              <!-- 行级质检徽标(2026-11-08 第4轮):生产状态 tag 旁 -->
-              <span v-if="qcBadgeText(row)" class="wpb-qc" :class="'tone-' + qcTone(row)">{{ qcBadgeText(row) }}</span>
+              <!-- 行级质检徽标(2026-11-08 第4轮):生产状态 tag 旁
+                   2026-12-07(第三版):待品质检验不再另加元素 —— 就挂在**这枚既有徽标**上:
+                   有未审完的检验单时它可点、悬停弹浮层逐单列出(点哪行开哪张),
+                   文案与配色一字不改(不加张数,免得把 tag 挤到第二行、把行高顶起来)。 -->
+              <el-popover v-if="pendingLines(row).length" placement="bottom-start" :width="330"
+                          trigger="hover" popper-class="wpb-qc-pop" :show-arrow="true">
+                <template #reference>
+                  <span class="wpb-qc is-clickable" :class="'tone-' + qcTone(row)" role="button" tabindex="0"
+                        :title="hintTitle(row)"
+                        @click.stop="onQcHintClick(row)"
+                        @keydown.enter.stop.prevent="onQcHintClick(row)"
+                        @keydown.space.stop.prevent="onQcHintClick(row)">
+                    {{ qcBadgeText(row) }}
+                  </span>
+                </template>
+                <div class="wpb-qc-pop-hd">{{ tt('待品质检验') }} · {{ pendingLines(row).length }}</div>
+                <div v-for="(ln, i) in pendingLines(row)" :key="i" class="wpb-qc-pop-line"
+                     :title="`${lineText(ln)} · ${tt('点击查看检验单')}`"
+                     @click.stop="openInspLine(ln)">
+                  <span class="wpb-qc-pop-op">{{ tt(ln.工序) }}</span>
+                  <span v-if="ln.类型名" class="wpb-qc-pop-type">{{ tt(ln.类型名) }}</span>
+                  <span v-if="ln.单号" class="wpb-qc-pop-no">{{ ln.单号 }}</span>
+                  <span class="wpb-qc-pop-st">{{ tt(ln.状态) }}</span>
+                </div>
+              </el-popover>
+              <span v-else-if="qcBadgeText(row)" class="wpb-qc" :class="'tone-' + qcTone(row)">{{ qcBadgeText(row) }}</span>
             </div>
             <div class="wpb-meta-line">
               <span class="wpb-pill">{{ tt('工单行号') }} {{ row['工单行号'] ?? '-' }}</span>
@@ -158,32 +182,9 @@
               {{ tt('订单号') }}: {{ orderText(row) }}
             </div>
             <!-- 品质提示(2026-11-08 第4轮):走到应检工序时提示品质去检验
-                 2026-11-13(契约 §4):提示本身可点 → 打开待检检验单;整行点击不变,故必须 stop
-                 2026-12-07(用户口径「更加明细,首件检验和出货检验(功能)分开」→ 又反馈「太丑」):
-                   界面只留**一枚计数标签**(待品质检验 2),明细收进悬停浮层:
-                   浮层里每张没审完的检验单一行(成型 · 首件检验 SJ-…（待检验）),点哪行开哪张;
-                   标签本身点一下 = 打开第一张(与改造前一致,不多一步)。 -->
-            <el-popover v-if="pendingLines(row).length" placement="bottom-start" :width="330"
-                        trigger="hover" popper-class="wpb-qc-pop" :show-arrow="true">
-              <template #reference>
-                <span class="wpb-qc-hint is-clickable" :class="{ hot: pendingHot(row) }"
-                      role="button" tabindex="0" :title="hintTitle(row)"
-                      @click.stop="onQcHintClick(row)"
-                      @keydown.enter.stop.prevent="onQcHintClick(row)"
-                      @keydown.space.stop.prevent="onQcHintClick(row)">
-                  {{ tt('待品质检验') }} {{ pendingLines(row).length }}
-                </span>
-              </template>
-              <div class="wpb-qc-pop-hd">{{ tt('待品质检验') }}</div>
-              <div v-for="(ln, i) in pendingLines(row)" :key="i" class="wpb-qc-pop-line"
-                   :title="`${lineText(ln)} · ${tt('点击查看检验单')}`"
-                   @click.stop="openInspLine(ln)">
-                <span class="wpb-qc-pop-op">{{ tt(ln.工序) }}</span>
-                <span v-if="ln.类型名" class="wpb-qc-pop-type">{{ tt(ln.类型名) }}</span>
-                <span v-if="ln.单号" class="wpb-qc-pop-no">{{ ln.单号 }}</span>
-                <span class="wpb-qc-pop-st">{{ tt(ln.状态) }}</span>
-              </div>
-            </el-popover>
+                 2026-11-13(契约 §4):提示本身可点 → 打开待检检验单
+                 2026-12-07:第一版把逐单明细铺在这里(用户:「太丑」,与排版不符)⇒ 已收进
+                   工单号旁那枚既有质检徽标的悬停浮层,本列不再额外加元素。 -->
           </div>
           <!-- ② 客户:名称 + 客户代码 -->
           <div class="wpb-cell">
@@ -571,16 +572,10 @@ function lineText(ln) {
   return type ? `${tt(ln['工序'])} ·${type}${no}（${tt(ln['状态'])}）` : `${tt(ln['工序'])} · ${tt(ln['状态'])}`
 }
 
-/** 提示条整体悬停 title:逐单列出 + 可点提示 */
+/** 提示悬停 title:逐单列出 + 可点提示 */
 function hintTitle(row) {
   const lines = pendingLines(row).map(lineText).join(' / ')
   return `${tt('待品质检验')}: ${lines} · ${tt('点击查看检验单')}`
-}
-
-/** 当前工序是否就在待检验清单里 —— 是则品质提示加底色、更醒目 */
-function pendingHot(row) {
-  const cur = String(row?.['当前工序'] || '').trim()
-  return !!cur && pendingOps(row).includes(cur)
 }
 
 /** 订单号展示:有订单行号时追加 #N(用户口径:「订单号(有订单行号时 #N)」) */
@@ -1161,29 +1156,13 @@ onBeforeUnmount(() => {
   background: #fdf6ec;
   color: #e6a23c;
 }
-/* 品质提示(2026-12-07 第二版):界面只留一枚**计数标签**(与 未完工/检验中 同规格),
-   明细全部收进悬停浮层 —— 不再在工单列里堆多行橙字(会撑高行、把「待检验）」断行)。 */
-.wpb-qc-hint {
-  display: inline-block;
-  margin-top: 4px;
-  padding: 0 6px;
-  border-radius: 10px;
-  background: #fdf6ec;
-  color: #e6a23c;
-  font-size: 11px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-/* 2026-11-13(契约 §4):提示可点 → 打开检验单;cursor + 轻量 hover,不加底色块/动画 */
-.wpb-qc-hint.is-clickable {
+/* 已并入工单号旁的质检徽标(2026-12-07 第三版):不再单独一个「待品质检验」标签,
+   只有「有未审完的检验单」时这枚徽标可点(悬停出浮层),其余时候与原来一模一样。 */
+.wpb-qc.is-clickable {
   cursor: pointer;
 }
-.wpb-qc-hint.is-clickable:hover {
-  background: #faecd8;
-}
-/* 当前工序就在待检清单里:只加粗提示,不再额外铺底色(已经是浅底标签了) */
-.wpb-qc-hint.hot {
-  font-weight: 600;
+.wpb-qc.is-clickable:hover {
+  filter: brightness(0.95);
 }
 /* 悬停浮层:每张没审完的检验单一行,行可点(去哪张开哪张) */
 .wpb-qc-pop-hd {
@@ -1230,21 +1209,6 @@ onBeforeUnmount(() => {
   color: #b88230;
   font-size: 11px;
   line-height: 18px;
-}
-/* 2026-11-13(契约 §4):提示条可点 → 打开该工序检验单;cursor + 轻量 hover(只有下划线,
-   不加底色块/动画,保持浅色系统风) */
-.wpb-qc-hint.is-clickable {
-  cursor: pointer;
-}
-.wpb-qc-hint.is-clickable:hover {
-  color: #cf9236;
-  text-decoration: underline;
-}
-.wpb-qc-hint.hot {
-  padding: 0 4px;
-  border-radius: 3px;
-  background: #fdf6ec;
-  font-weight: 600;
 }
 .wpb-cust {
   display: -webkit-box;

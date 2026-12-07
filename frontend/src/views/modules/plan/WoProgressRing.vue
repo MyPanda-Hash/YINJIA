@@ -45,18 +45,12 @@
     <span class="wpr-nums">
       <b>{{ fmt(step['完工量']) }}</b><i>/</i><em>{{ fmt(step['计划量']) }}</em>
     </span>
-    <!-- 检验徽标(2026-11-08 第4轮):应检工序(成型/组装)才有;用户口径
-         「进行到哪一步,那个环节会提示品质进行检验」——环下直接给状态色 + 悬停列出检验单
-         2026-11-13:徽标可点 → 打开该工序的检验单(父组件选单/跳转)
-         2026-12-07(用户口径「把这个首件检验和出货检验（功能）分开处理」):
-           按**检验类型**一枚徽标(首件 / 功能 / 表观),点哪枚就开哪一类的那张单;
-           接口没给单据时退回原来那枚聚合徽标(向后兼容)。 -->
-    <span v-if="badges.length" class="wpr-ins-row">
-      <span v-for="b in badges" :key="b.类型名" class="wpr-ins is-clickable" :class="'ins-' + toneOfState(b.状态)"
-            :title="badgeTip(b)" @click.stop="onBadgeClick(b)">{{ badgeText(b) }}</span>
-    </span>
-    <span v-else-if="inspect" class="wpr-ins is-clickable" :class="'ins-' + insTone"
-          :title="insTitle" @click.stop="onInspClick">{{ insText }}</span>
+    <!-- 检验说明(2026-11-08 第4轮;2026-12-07 第三版):
+         环下这一段是**工序的说明文字**,不是行内标签 —— 所以只印类型短名(首件 · 功能),
+         用文字色区分状态,不加圆角底色(上一版的圆角小标签与「工序名/环/数量」的排版节奏不符)。
+         悬停 title 列出 类型 + 单号 + 状态;点击打开该工序待处理的那张单。 -->
+    <span v-if="insCaption" class="wpr-ins is-clickable" :class="'ins-' + insCaptionTone"
+          :title="insTitle" @click.stop="onInspClick">{{ insCaption }}</span>
   </div>
 </template>
 
@@ -95,27 +89,25 @@ function onInspClick() {
  * 没有单据(或旧接口)时返回空数组 ⇒ 模板退回单枚聚合徽标。
  */
 const badges = computed(() => stepTypeBadges(props.step))
-/** 徽标档位:合格绿 / 不合格红 / 待检验·待审核橙 / 其余灰「需检」 */
-function toneOfState(state) {
-  if (state === '合格') return 'ok'
-  if (state === '不合格') return 'bad'
-  if (state === '待检验' || state === '待审核') return 'wait'
+
+/**
+ * 环下的检验说明(2026-12-07 第三版):
+ * 有单据时 = 类型短名串联(首件 · 功能),状态交给文字色;没单据时 = 原来的聚合状态(待检验/需检)。
+ * 只作说明,不做标签 —— 不加圆角底色(用户口径「标识要和整体排版相符」)。
+ */
+const insCaption = computed(() => {
+  if (badges.value.length) return badges.value.map((b) => tt(b['短名'])).join(' · ')
+  return inspect.value ? insText.value : ''
+})
+/** 说明文字的颜色档位:有单据按类型聚合(不合格 > 待检 > 合格 > 需检),否则沿用聚合状态 */
+const insCaptionTone = computed(() => {
+  if (!badges.value.length) return insTone.value
+  const states = badges.value.map((b) => String(b['状态'] || ''))
+  if (states.includes('不合格')) return 'bad'
+  if (states.includes('待检验') || states.includes('待审核')) return 'wait'
+  if (states.length && states.every((s) => s === '合格')) return 'ok'
   return 'need'
-}
-function badgeText(b) {
-  // 环宽只有 60/72px:徽标只印**类型短名**(首件 / 功能 / 表观),状态交给底色 + 悬停 title。
-  // 2026-12-07 第二版(用户反馈「太丑」):上一版把状态也塞进徽标(首件 待检)横向放不下、
-  // 竖排两行又压高行高 ⇒ 只留短名,两枚并排。
-  return tt(b['短名'])
-}
-function badgeTip(b) {
-  const no = b['单号'] ? ` ${b['单号']}` : ''
-  return `${tt(b['类型名'])}${no} · ${tt(b['状态'] || '需检')}\n${tt('点击查看检验单')}`
-}
-/** 点某一类徽标:带上类型交给父组件选该类型的那张单 */
-function onBadgeClick(b) {
-  emit('insp-click', props.step, b)
-}
+})
 
 const half = computed(() => props.size / 2)
 /** 留 2px 给描边/描边外圈,避免被 viewBox 裁掉 */
@@ -364,42 +356,29 @@ const insTitle = computed(() => (insTip.value ? `${insTip.value}\n${tt('点击�
    2026-11-24(用户口径「待检验要更明显,但检验不阻断工单流程,不要关卡/告警式表达」):
    只把徽标升到**与页面其它状态标签同规格**(11px / 18px 高 / radius 10px,同 .wpb-qc / .wpb-status),
    位置、浅底配色、文案一律不动 —— 不染色、不加角标、不新增状态词。 */
-/* 2026-12-07:多枚徽标(首件 / 功能 / 表观)横排,wrapper 过窄时换行 —— 环宽只有 72/60px,
-   两枚短名徽标("首件 · 待检验"/"功能 · 待检验")会超宽 ⇒ 允许换行但不撑破单元格。 */
-.wpr-ins-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  max-width: 100%;
-}
+/* 环下的检验说明(2026-12-07 第三版):**文字**,不是标签 ——
+   与「工序名 / 环 / 完工量/计划量」同一套排版(11px 文字 + 颜色),不加圆角底色。
+   2026-11-24 的「和状态标签同规格」只针对**行内**那枚 .wpb-qc(它确实是标签);环下这里不是。 */
 .wpr-ins {
   max-width: 100%;
   margin-top: 2px;
   overflow: hidden;
-  padding: 0 6px;
-  border-radius: 10px;
   font-size: 11px;
-  line-height: 18px;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .wpr-ins.ins-wait {
-  background: #fdf6ec;
   color: #b88230;
 }
 .wpr-ins.ins-ok {
-  background: #f0f9eb;
   color: #529b2e;
 }
 .wpr-ins.ins-bad {
-  background: #fef0f0;
   color: #f56c6c;
 }
 .wpr-ins.ins-need {
-  background: #f4f4f5;
-  color: #909399;
+  color: #a8abb2;
 }
 /* 检验徽标可点(2026-11-13):cursor + 轻量 hover(仅轻微压暗,不放大/不发光) */
 .wpr-ins.is-clickable {
