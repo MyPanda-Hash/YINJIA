@@ -6556,7 +6556,6 @@ public class ButtonService {
         return result(String.valueOf(no), "已作废");
     }
 
-
     /** 单据作废(软删):yj_doc_status.canceled='Y' + 选单占用释放(文件类面板无流转,语义一致) */
     private Map<String, Object> voidDoc(PanelRegistry.PanelDef def, String no, String user) {
         // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):作废 = 把路线从在用工单底下抽走
@@ -6585,7 +6584,7 @@ public class ButtonService {
         // 原实现只写单据状态 ⇒ 目录里一直挂着「正在检验中 + 已作废单」;点「删除记录」时旧守卫
         // 又按业务行判活,把作废单当成"仍挂靠"拒绝 ⇒ 目录行删不掉、单据又点不进去(作废单不进列表)。
         // ⚠ 只在**检验单**作废时清:检验单是目录行的来源。若只删了「检验数据记录」,检验仍在进行,
-        //   目录行必须留着让人看见(否则会把"流程卡在检验"掩盖掉);删报告的后果由 delete() 的守卫拦。
+        //   目录行必须留着让人看见(否则会把"流程卡在检验"掩盖掉);两单仍可分别删除,后果由业务处理。
         if (QcCatalogService.INSP_PANEL.equals(def.code())) {
             qcCatalog.detachVoidedDoc(def.code(), no, user);
         }
