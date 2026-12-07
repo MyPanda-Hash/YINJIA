@@ -21,6 +21,12 @@
         <el-tag size="small" type="warning" class="psb-tag">{{ tt('供应商采购打印') }}</el-tag>
         <span class="psb-supplier">{{ supplierLabel }}</span>
         <span class="psb-spacer"></span>
+        <!-- 自助改密入口(2026-12-08):用户口径「供应商打印需要供应商可以自己登录修改密码」。
+             供应商是**外部账号**,入口不能只藏在姓名下拉里(现场没人会去点自己的名字) ——
+             顶栏常驻一颗「修改密码」,下拉里那一项照旧保留(与内部账号顶栏同一口径)。 -->
+        <el-button link type="primary" size="small" class="psb-pwd" @click="pwdVisible = true">
+          <el-icon><Key /></el-icon>{{ tt('修改密码') }}
+        </el-button>
         <el-dropdown trigger="click" @command="onSupplierCommand">
           <span class="psb-user">
             <el-icon><User /></el-icon>
@@ -49,7 +55,14 @@
       <component :is="ChangePwdDialog" v-model="pwdVisible" />
     </template>
 
-    <template v-else>
+    <!-- 会话已清、但路由还没跳到 /login 的那一瞬(2026-12-08):**不要把内部壳挂起来**。
+         供应商自助改密成功 → `user.logout()` → isSupplier 立刻变 false → 以前这里会短暂挂上
+         内部壳(顶栏/侧栏/页签),而顶栏一挂就拉 /api/sys/menu/nodes 与 /api/portal/notice/*,
+         此刻令牌已经清掉 ⇒ 全部 403;request.js 对这些 403 只做「登出 + 跳登录」,
+         Promise 没人接住 ⇒ index.html 的 unhandledrejection 画一个红色
+         「页面脚本异常（异步）Request failed with status code 403」盖在登录页上
+         (供应商实测:改完密码就吃一个报错框)。这里按"没登录就什么都不挂"收口。 -->
+    <template v-else-if="user.isLogin">
     <!-- ⚠ 这一行是内部账号(含管理员)的**整条顶栏**(银嘉数字化平台/账本/搜索/公告/通知/系统管理员/用户下拉)。
          2026-10-24 加供应商门户分支时被误删过一行 ⇒ 所有人顶栏消失(截图可见工作区从侧栏开始)。
          改本文件的分支结构时,务必先确认内部账号那支里 TopBar / LeftNav / TabsBar / HelpPanel 四件套齐全。 -->
@@ -86,6 +99,12 @@
     <!-- T+ 浮层：右侧帮助面板 -->
     <HelpPanel />
     </template>
+
+    <!-- 已退出、尚未进入登录页:只留一块空白(见上面 v-else-if="user.isLogin" 的注释)。
+         不渲染任何会取数的壳:此刻没有令牌,任何请求都只会换来 403 与一个红色报错框。 -->
+    <template v-else>
+      <div class="portal-logout"></div>
+    </template>
   </div>
 </template>
 
@@ -97,7 +116,7 @@ import TopBar from './TopBar.vue'
 import LeftNav from './LeftNav.vue'
 import TabsBar from './TabsBar.vue'
 import HelpPanel from './HelpPanel.vue'
-import { User, ArrowDown } from '@element-plus/icons-vue'
+import { User, ArrowDown, Key } from '@element-plus/icons-vue'
 import { useAppStore } from '@/stores/app'
 import { applySkin } from '@core/ui/skins.js'
 import { useUserStore } from '@/stores/user'
@@ -246,6 +265,12 @@ watch(
   border-radius: 4px;
 }
 .psb-user:hover { background: #f2f6fc; }
+/* 顶栏常驻「修改密码」:与姓名下拉同一行,字号对齐;右侧留一点间距,避免贴着姓名 */
+.psb-pwd { margin-right: 6px; font-size: 13px; }
+.psb-pwd .el-icon { margin-right: 3px; }
+
+/* 已退出、等路由跳登录页的空档(不挂任何会取数的壳) */
+.portal-logout { flex: 1; }
 
 /* 移动端：抽屉遮罩 */
 .nav-mask {
