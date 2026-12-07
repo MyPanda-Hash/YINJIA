@@ -62,18 +62,21 @@ public class SelfmadePhotoService {
      * 原查询只认「没作废」,于是每点一次「新增」又不填/不保存,就在手机端多一条
      * 「ZL-2026-12-0005 / — / 子批次 0 / 0/0」的空记录 —— 用户实测手机 19 条、现场只剩 2 张真要拍的。
      *
-     * <p>现在的口径 = 「电脑上真的存过内容」,四条任一满足即列出(仍以 {@code saved='N'} 的
-     * **已填内容活草稿**为准 —— 「保存为草稿」要能拍):
+     * <p>🔴 2026-12-08 用户口径(原话):「自制料拍照,单据显示只显示已保存的单据(现在显示的垃圾单据
+     * 太多了)」⇒ 12-07 那四条「任一满足」太宽了(**只要填了个材料名就算**),现场看到的仍是十几张
+     * 一行子批次都没录的空壳。现在的口径收紧成**两条,任一满足才列出**:
      * <ol>
-     *   <li>{@code yj_doc_status.saved='Y'}(点过保存);</li>
-     *   <li>头表填过内容(材料名 / 主批次 / 备注任一非空);</li>
-     *   <li>明细有行(子批次 / 流程卡 / 配料表 / 异常描述任一非空);</li>
-     *   <li>已经拍过照片(正面照片 / 反面照片非空)。</li>
+     *   <li>{@code yj_doc_status.saved='Y'} —— 电脑端点过「保存」;</li>
+     *   <li>明细里**至少有一行的子批次号填了** —— 电脑端把子批次录完整了(哪怕只是「保存为草稿」)。</li>
      * </ol>
-     * 只把「单据编号 + 单据日期」的空壳挡掉,正常录入的单一张都不会少。
+     * 挡掉的正是「只有单号 / 只有材料名 / 建了单没录子批次」的半成品 —— 那些单点进去也拍不了。
+     *
+     * <p>⚠ **已经拍过照片的单永远不挡**:手机上拍了一半、电脑端又没保存的,不能让它从列表消失
+     * (否则拍了的照片现场再也找不回来)。前端 {@code isSavedDoc} 是同一口径的第二道,两处要一起改。
      *
      * @param keyword 可选:单据编号 / 材料名 / 主批次 片段
-     * @return [{单据编号, 单据日期, 材料名, 主批次, 录入人, 行数, 正反面完成行数, 已拍数, 总照片数, 进度}]
+     * @return [{单据编号, 单据日期, 材料名, 主批次, 录入人, 行数, 完成行数, 已拍数, 总照片数,
+     *          已保存, 已填子批次行数, 状态}]
      */
     public List<Map<String, Object>> docs(String keyword) {
         String kw = trim(keyword);
@@ -85,25 +88,15 @@ public class SelfmadePhotoService {
                         + " SUM(CASE WHEN ISNULL(d.正面照片,N'') <> N'' THEN 1 ELSE 0 END) AS 正面行数,"
                         + " SUM(CASE WHEN ISNULL(d.反面照片,N'') <> N'' THEN 1 ELSE 0 END) AS 反面行数,"
                         + " SUM(CASE WHEN ISNULL(d.正面照片,N'') <> N'' AND ISNULL(d.反面照片,N'') <> N''"
-                        + "          THEN 1 ELSE 0 END) AS 完成行数"
+                        + "          THEN 1 ELSE 0 END) AS 完成行数,"
+                        + " SUM(CASE WHEN LTRIM(RTRIM(ISNULL(d.子批次,N''))) <> N'' THEN 1 ELSE 0 END) AS 已填子批次行数,"
+                        + " CASE WHEN EXISTS (SELECT 1 FROM dbo.yj_doc_status s"
+                        + "                    WHERE s.panel_code = ? AND s.doc_no = h.单据编号 AND s.saved = 'Y')"
+                        + "      THEN 1 ELSE 0 END AS 已保存"
                         + " FROM dbo.rd_selfmade_head h"
                         + " LEFT JOIN dbo.rd_selfmade_detail d ON d.单据编号 = h.单据编号"
                         + "   AND ISNULL(d.asp_cancel,'N') <> 'Y'"
-                        + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y'"
-                        // ── 「电脑上存过内容」的四条判据(见方法注释;2026-12-07) ──
-                        + "   AND ( EXISTS (SELECT 1 FROM dbo.yj_doc_status s"
-                        + "                 WHERE s.panel_code = ? AND s.doc_no = h.单据编号 AND s.saved = 'Y')"
-                        + "      OR EXISTS (SELECT 1 FROM dbo.rd_selfmade_detail dc"
-                        + "                 WHERE dc.单据编号 = h.单据编号 AND ISNULL(dc.asp_cancel,'N') <> 'Y'"
-                        + "                   AND (LTRIM(RTRIM(ISNULL(dc.子批次,N''))) <> N''"
-                        + "                     OR LTRIM(RTRIM(ISNULL(dc.流程卡,N''))) <> N''"
-                        + "                     OR LTRIM(RTRIM(ISNULL(dc.配料表,N''))) <> N''"
-                        + "                     OR LTRIM(RTRIM(ISNULL(dc.异常情况描述,N''))) <> N''"
-                        + "                     OR LTRIM(RTRIM(ISNULL(dc.正面照片,N''))) <> N''"
-                        + "                     OR LTRIM(RTRIM(ISNULL(dc.反面照片,N''))) <> N''))"
-                        + "      OR LTRIM(RTRIM(ISNULL(h.材料名,N''))) <> N''"
-                        + "      OR LTRIM(RTRIM(ISNULL(h.主批次,N''))) <> N''"
-                        + "      OR LTRIM(RTRIM(ISNULL(h.备注,N''))) <> N'')");
+                        + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y'");
         List<Object> args = new ArrayList<>();
         args.add(PANEL);
         if (!kw.isEmpty()) {
@@ -122,6 +115,12 @@ public class SelfmadePhotoService {
             int front = intOf(r.get("正面行数"));
             int back = intOf(r.get("反面行数"));
             int done = intOf(r.get("完成行数"));
+            int filledBatch = intOf(r.get("已填子批次行数"));
+            boolean saved = intOf(r.get("已保存")) > 0;
+            int shot = front + back;
+            // ── 「只显示已保存的单据」(2026-12-08) ──
+            //   ① 点过保存;② 录过子批次号;③ 已经拍过照片(拍了一半的单不许消失,见方法注释)。
+            if (!saved && filledBatch <= 0 && shot <= 0) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("单据编号", trim(r.get("单据编号")));
             v.put("单据日期", trim(r.get("单据日期")));
@@ -132,8 +131,10 @@ public class SelfmadePhotoService {
             v.put("正面行数", front);
             v.put("反面行数", back);
             v.put("完成行数", done);
-            v.put("已拍数", front + back);
+            v.put("已拍数", shot);
             v.put("总照片数", lines * 2);
+            v.put("已保存", saved);
+            v.put("已填子批次行数", filledBatch);
             // 状态:没有子批次 / 已拍完 / 待拍照(另有“无明细行”的根本拍不了,前端自己判 行数===0)
             v.put("状态", lines == 0 ? "无子批次" : (done == lines ? "已拍完" : "待拍照"));
             out.add(v);

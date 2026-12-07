@@ -30,6 +30,8 @@ import { readFileSync } from 'node:fs'
 const panelx = readFileSync(new URL('./PanelxList.vue', import.meta.url), 'utf8')
 const glDialog = readFileSync(new URL('./GenerateLinesDialog.vue', import.meta.url), 'utf8')
 const pickDialog = readFileSync(new URL('./MergePickDocsDialog.vue', import.meta.url), 'utf8')
+const mergedDialog = readFileSync(new URL('./MergedDeliveryNoteDialog.vue', import.meta.url), 'utf8')
+const singlePrint = readFileSync(new URL('./PurchaseOrderPrintDialog.vue', import.meta.url), 'utf8')
 const selectVoucher = readFileSync(new URL('./SelectVoucherDialog.vue', import.meta.url), 'utf8')
 const engine = readFileSync(new URL('../../business/engine.js', import.meta.url), 'utf8')
 const pushHandler = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/panel/PushGenerateHandler.java', import.meta.url), 'utf8')
@@ -37,6 +39,7 @@ const pxController = readFileSync(new URL('../../../../backend/src/main/java/com
 const buttonService = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/ButtonService.java', import.meta.url), 'utf8')
 const kingdee = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/KingdeePushService.java', import.meta.url), 'utf8')
 const voucherFlow = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/VoucherFlowService.java', import.meta.url), 'utf8')
+const puPrint = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/PuPrintService.java', import.meta.url), 'utf8')
 const en = readFileSync(new URL('../../i18n/locales/en.js', import.meta.url), 'utf8')
 
 /** 取 onButton 里「合单生单」那一层分支(到「批量生单」那一段为止) */
@@ -174,8 +177,65 @@ test('⑦ 选单窗能翻页:页数按服务端**过滤前**的候选总张数�
   assert.match(pickDialog, /function toggleAllPage\(on\) \{[\s\S]{0,400}?for \(const d of rows\.value\) map\.delete\(noOf\(d\)\)/,
     '「取消本页全选」只能放开本页的单据,别页的勾选要留着')
   assert.ok(!/pickedNos\.value = \[\]/.test(pickDialog), '勾选不能再整批清空(翻页/重查都不清)')
-  assert.match(pickDialog, /if \(!props\.supplier && !map\.size && chosenSupplier\.value\)/,
-    '供应商锁只在"一张都不剩"时解除,不能一翻页就消失')
+  assert.match(pickDialog, /if \(!props\.supplier && !props\.supplierLocked && !map\.size && chosenSupplier\.value\)/,
+    '供应商锁只在"一张都不剩"时解除(供应商会话锁定态不参与),不能一翻页就消失')
+})
+
+test('②-合单送货单:选单窗供应商过滤锁死(2026-12-07 用户口径「供应商过滤必须、不能够打开」)', () => {
+  // 供应商会话:不渲染供应商输入框、只出锁定条;数据范围另由服务端 QueryService 强制。
+  assert.match(pickDialog, /supplierLocked: \{ type: Boolean, default: false \}/, '要有 supplierLocked 开关')
+  assert.match(pickDialog, /supplierLabel: \{ type: String, default: '' \}/, '锁定态要有展示名')
+  assert.match(pickDialog, /v-else-if="supplierLocked"/, '锁定条要渲染(供应商过滤已锁定)')
+  assert.match(pickDialog, /v-if="!lockSupplier && !supplierLocked"/, '锁定态下供应商输入框必须藏掉(不能打开)')
+  assert.match(pickDialog, /if \(props\.supplier \|\| props\.supplierLocked\) return/, '锁定态不再按勾选收窄供应商')
+})
+
+test('②-合单送货单:整单完成才过滤 + 行级已完成不显示 + 0 额度也列行 + 双击备注(2026-12-07 用户口径)', () => {
+  // 「整单完成才需要过滤。是行明细的已完成不需要显示，也不做行过滤。」
+  //   ⇒ 勾选框保留(默认 true)但只按整单过滤;行级已完成整列不显示、也不从候选行里剔除。
+  assert.match(pickDialog, /const filterDone = ref\(true\)/, '「过滤已完成单据」默认勾上(整单口径)')
+  assert.match(pickDialog, /includeDone: !filterDone\.value/, '服务端按整单过滤(includeDone 与勾选反向)')
+  assert.match(pickDialog, /isDelivery\.value \? items : items\.filter\(\(it\) => !it\.已完成\)/, '送货单行级不剔除已完成')
+  assert.match(pickDialog, /v-if="!isDelivery"[^>]*:label="tt\('状态'\)"/, '送货单隐藏行级状态列(不再显示已完成)')
+  // 「打印也和合单生单一样,需要可以再加入订单」:弹窗内嵌同一个选单窗,续选只补没有的行。
+  assert.match(mergedDialog, /<MergePickDocsDialog[\s\S]*mode="delivery"/, '弹窗内可继续选单')
+  assert.match(mergedDialog, /已加入的明细只补还没进来的行/, '续选只补没有的明细')
+  // 「单据分离也一样,和图三一样。也要可以叉掉单据」:按订单分组,单据头/行首都能删。
+  assert.match(mergedDialog, /v-for="doc in docs"/, '按订单分组渲染')
+  assert.match(mergedDialog, /删除本单/, '单据头可整单删除')
+  assert.match(mergedDialog, /removeLine\(doc, row\)/, '行首可删行')
+  assert.match(mergedDialog, /:source-panel="sourcePanel"/, '续选按当前来源面板')
+  // 「赠品单独占一行」:弹窗提示写清,纸面拆分由 print-formats 负责(见 print-formats.test.js)。
+  assert.match(mergedDialog, /赠品在纸上单独占一行/, '赠品行口径写进弹窗提示')
+  assert.ok(!/if \(!it \|\| it\['已完成'\]\) continue/.test(mergedDialog), '加载明细不得再按 已完成 跳过')
+  // 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
+  // 默认数量 = 订单数量,不再按剩余可打禁用/提示。
+  assert.match(mergedDialog, /本次数量: Number\(it\['数量'\] \?\? 0\)/, '默认数量 = 订单数量')
+  assert.ok(!/可打印: printable/.test(mergedDialog), '不再有行级「可打印」闸门')
+  assert.ok(!/noPrintDocNames/.test(mergedDialog), '不再有 0 额度警告条')
+  assert.match(mergedDialog, /打印数量不设上限/, '提示打印不设额度')
+  // 「可以双击行添加备注，不要引用行备注」。
+  assert.match(mergedDialog, /@row-dblclick="onRowDblclick"/, '双击行打开备注')
+  assert.match(mergedDialog, /ElMessageBox\.prompt/, '备注用输入弹窗')
+  assert.match(mergedDialog, /备注: r\['备注'\] \|\| ''/, '提交本次备注')
+  assert.match(mergedDialog, /remarkByKey/, '纸面按行键用本次备注(不引用订单行备注)')
+})
+
+test('采购订单打印不设额度上限(单张/合单,有金额/无金额;2026-12-07 用户口径)', () => {
+  assert.ok(!singlePrint.includes(':max="capOf(row)"'), '单张弹窗不再按剩余可打封顶')
+  assert.ok(!singlePrint.includes('本次打印数量超出可打印上限'), '单张弹窗不再拦超额')
+  assert.match(singlePrint, /按订单数量填充/, '填充按钮改为按订单数量')
+  assert.match(singlePrint, /打印数量不设上限/, '弹窗提示不设上限')
+  assert.ok(!puPrint.includes('超出剩余可打'), '后端 printInternal 不再校验剩余可打')
+  assert.ok(!mergedDialog.includes('可打印: printable'), '合单弹窗不再按额度禁用行')
+  assert.match(mergedDialog, /打印数量不设上限/, '合单弹窗提示不设上限')
+  // 2026-12-07 用户口径「不需要显示已送和剩余打印。选单界面只需要显示采购订单数量和已打印数量」。
+  assert.ok(!mergedDialog.includes("tt('已送')"), '合单弹窗不再显示已送')
+  assert.ok(!mergedDialog.includes("tt('剩余可打')"), '合单弹窗不再显示剩余可打')
+  assert.match(pickDialog, /tt\('采购订单数量'\)/, '送货单选单显示采购订单数量')
+  assert.match(pickDialog, /tt\('已打印数量'\)/, '送货单选单显示已打印数量')
+  assert.match(voucherFlow, /已打印数量/, 'sources 回已打印数量')
+  assert.match(puPrint, /printedByLine/, '已打印量按订单行汇总')
 })
 
 test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {
@@ -199,8 +259,12 @@ test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口
   //   (收满 ⇒ 0、未收满 ⇒ 1,480+ 行无一例外),分不出「关闭」和「没收到货」;
   //   拿它拦 = 只要没收到货就不许生单,会把正常待收货的订单行全干掉(现场「所有单都可补 0」)。
   //   ⇒ 判定回到唯一有据可依的口径:**金蝶未入库 ≤ 0 ⇒ 已完成**。
-  assert.match(voucherFlow, /boolean done = kdLeft != null && kdLeft <= 0\.000001/,
-    '服务端只按「金蝶未入库 ≤ 0」判已完成')
+  // 2026-12-12 再补一半:金蝶还没收满、但余量已被「已生单未转ERP」的在途单吃光,同样不能再生单
+  //   (否则造出来的单推到金蝶必被拒,实例 PI-2026-12-0082);占用由 OrderLinePending 现算、不落表。
+  assert.match(voucherFlow, /boolean done = kdLeft != null && effective <= 0\.000001/,
+    '服务端按「金蝶未入库 − 在途占用 ≤ 0」判已完成')
+  assert.match(voucherFlow, /OrderLinePending\.load\(jdbc/,
+    '在途占用按 OrderLinePending 现算(作废/转ERP 后自动释放)')
   assert.match(voucherFlow, /item\.put\("已完成", done\)/, '服务端仍把结论落在「已完成」上(前端各窗统一认它)')
   assert.ok(!/金蝶已关闭/.test(voucherFlow), '「金蝶已关闭」判据必须已从服务端撤掉')
 })

@@ -5538,6 +5538,38 @@ migrate-erp-purchase-return-20261208.sql
 #   幂等:COL_LENGTH / NOT EXISTS / 只填空值;末尾自检;两账套都执行。
 migrate-qc-insp-spec-20261208.sql
 
+# 2026-12-07 供应商采购打印:日期过滤(默认 2026-01-01 至今)+ 送货单合单赠品数量:
+#   用户口径「供应商打印:做个过滤,可以只看某个时间段的单据,并且固定下来,现在先固定下来为今年
+#   2026-1-1到现在。供应商配置那可以统一设置默认配置。每个供应商可以在这个基础上再单独修改,
+#   并且保存记忆。」+「采购订单的无金额打印(送货单)也需要有和合单生单一样的功能,也需要考虑
+#   赠品数量。(并且可选择单据要考虑上一条的时间过滤、已完成过滤、供应商过滤【供应商过滤是必须的,
+#   不能够打开,每个供应商只能看自己的】)」;
+#   yj_supplier_account + print_date_from/print_date_to(每家覆盖);bl_pu_print + 赠品数量;
+#   yj_app_setting 两条缺省 supplier_portal.print_date_from/to(只补缺省,不覆盖现场设的值)。
+#   幂等:COL_LENGTH / NOT EXISTS + 末尾自检;两账套都执行。
+migrate-supplier-print-date-gift-20261207.sql
+
+# ── 2026-12-08 组装物料清单:一个产品(同工序)只保留一张(与混料 2026-12-04 口径对齐) ──
+#   用户口径:「组装物料清单是金蝶同步的吗?混料和组装要同步,保证扫码领料的时候,生成的领料单
+#     根据的bom是最新的bom。多个bom不能取旧版。」
+#   ⇒ ① 代码:ProcBomArchiveSyncService.syncAsmProc 写完顺手把同产品**同工序**的多余活清单作废
+#        (cancelOtherAsmDocs,与 cancelOtherMixDocs 同口径);backfillArchived 组装侧也改成
+#        「每产品取最近归档那张源单」(yj_doc_status.update_at 倒序 → 版本号 → 单号),
+#        不再"逐张全跑、谁最后遍历谁赢";
+#      ② 库:存量同产品(+同工序)多张清单,保留「领料会选中的那张」(未停用 → 默认BOM=是 →
+#        版本号倒序 → 单据编号倒序,与 WorkOrderBomService.standardOf 逐字同序 ⇒ 领料取到的 BOM
+#        不变),其余只写 yj_doc_status.canceled='Y'(行数据留档);
+#        产品编码/版本号/默认BOM 三列 + 表级中文说明按新口径改写。
+#   幂等:无重复时作废 0 行,其余只更新说明文字;末尾三态自检(仍有重复 ⇒ RAISERROR)。两账套都执行。
+migrate-asm-bom-single-per-product-20261208.sql
+# 2026-12-07 出货检验两张明细表按当前列补建(承接 11-23 旧脚本):
+#   本机两库 qc_asm_insp_detail 没有旧分支假设的 [检验结果] 列(实测数值在 [实测数值]),
+#   重跑 migrate-qc-insp-detail-panels-20261123.sql 会在 asm 视图报「列名 '检验结果' 无效」。
+#   本脚本按当前真实列重建两视图 + 两张 flat 面板/字段/授权/译名 + 隐藏工单行id(幂等);
+#   旧 11-23 两条脚本随后做有证据的定向 baseline(只登记哈希,不重跑)。
+#   幂等:CREATE OR ALTER / IF NOT EXISTS + 末尾自检;两账套都执行。
+migrate-qc-insp-detail-panels-resync-20261207.sql
+
 # ── 2026-12-07 出货检验明细表「一单一行」回正(生产 207 事故)─────────────────────────
 #   事故:两张明细表报 error 207「列名 '检验结论' 无效」整片空白。
 #   根因:migrate-qc-insp-detail-panels-resync-20261207.sql(迁移链补记那批)按 11-23 旧列重建了
@@ -5574,3 +5606,12 @@ migrate-qc-ship-required-20261208.sql
 #   没有该行的账套(开发机正式库 0 行 / 生产快照无此行)直接 SKIP,按代码基线显示。
 #   幂等:无行 SKIP + 窄条件 UPDATE + 末尾自检;两账套都执行。
 migrate-menu-qctcin-to-qcdoc-20261208.sql
+# ── 2026-12-10 采购订单明细补「备注」(行备注可见可填) ──
+#   用户报障:「我的 mes 系统的明细行没有看到这个行备注字段」。物理列 bl_pu_order.[备注]
+#   早已存在且有数据(金蝶分录 comment;9166 存活行里 3795 行有值),但 yj_field 只有
+#   place='header' 一行(且隐藏)⇒ 明细行数据里没有「备注」键,界面上看不到也填不了,
+#   而纸面「备注」列直接读物理列 ⇒ 出现「纸上有、界面没有」的错位。
+#   只补 yj_field 登记(place=detail, seq=150, 可编辑、选填、可见);PU_ORDER 与
+#   供应商副本 SUPPLIER_PU_ORDER 两个面板同批;表头「备注」原样不动。
+#   幂等;两账套都执行。取证 tools/archive/_pu-remark-field-20261210/。
+migrate-pu-order-line-remark-20261210.sql

@@ -88,12 +88,27 @@
         </div>
 
         <div class="mq-sub2">{{ tt('投料明细') }}</div>
-        <div v-for="l in d['明细']" :key="l['物料编号']" class="mq-line">
-          <span class="mq-line-name">{{ l['物料名'] || l['物料编号'] }}</span>
-          <span class="mono">{{ l['物料编号'] }}</span>
-          <span>{{ tt('应投') }} {{ l['应投重量'] }}</span>
-          <span class="mq-line-real">{{ tt('实投') }} {{ l['实投重量'] }}</span>
-          <span class="mono">{{ l['物料批次'] || '—' }}</span>
+        <!-- 2026-12-07:明细曾只印 5 项(缺「添加比例 / 规格型号 / 单位」),用户报「没有把混料记录的明细
+             数据全部显示出来(如比例那些)」⇒ 按纸面《成型配料记录》的物料级列补齐,一格都不少。
+             版面用「物料名一行 + 带标签的字段(会自动换行)」:390px 手机上不横向滚动也能看全,
+             桌面端也就一行摆得下。⚠ 别改回固定列宽的表格 —— 窄屏会撑出横向滚动。 -->
+        <div v-for="(l, i) in d['明细']" :key="`${l['物料编号']}-${i}`" class="mq-line">
+          <div class="mq-l-title">
+            <b class="mq-l-name">{{ l['物料名'] || l['物料编号'] || '—' }}</b>
+            <span class="mq-l-code mono">{{ l['物料编号'] || '—' }}</span>
+            <span v-if="l['规格型号']" class="mq-l-spec">{{ l['规格型号'] }}</span>
+          </div>
+          <div class="mq-l-fields">
+            <span class="mq-f"><i>{{ tt('添加比例') }}</i><b class="num">{{ l['添加比例'] || '—' }}</b></span>
+            <span class="mq-f"><i>{{ tt('应投重量') }}</i><b class="num">{{ fmtQty(l['应投重量']) }} {{ l['单位'] || '' }}</b></span>
+            <span class="mq-f"><i>{{ tt('实投重量') }}</i><b class="num mq-line-real">{{ fmtQty(l['实投重量']) }} {{ l['单位'] || '' }}</b></span>
+            <span class="mq-f"><i>{{ tt('物料批次') }}</i><b class="mono">{{ l['物料批次'] || '—' }}</b></span>
+          </div>
+        </div>
+        <div v-if="!(d['明细'] || []).length" class="mq-empty">{{ tt('这一锅没有投料明细') }}</div>
+        <div v-if="(d['明细'] || []).length" class="mq-lsum">
+          <span class="mq-f"><i>{{ tt('应投合计') }}</i><b class="num">{{ fmtQty(d['计划用量合计']) }}</b></span>
+          <span class="mq-f"><i>{{ tt('实投合计') }}</i><b class="num">{{ fmtQty(d['实际用量合计']) }}</b></span>
         </div>
       </section>
     </template>
@@ -215,9 +230,20 @@ onActivated(() => {
 .mq-sub2 { margin: 10px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--el-text-color-regular); }
 .mq-piece { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; padding: 4px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }
 .mq-piece-t { color: var(--el-text-color-secondary); }
-.mq-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; padding: 4px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }
-.mq-line-name { font-weight: 600; }
-.mq-line-real { color: var(--el-color-primary); font-weight: 600; }
+/* 投料明细:物料名一行 + 带标签的字段(自动换行)。
+   ⚠ 别改成固定列宽表格:390px 手机上会撑出横向滚动条(2026-12-07 已按手机宽度实测)。 */
+.mq-line { padding: 6px 0; border-bottom: 1px dashed var(--el-border-color-lighter); font-size: 12px; }
+.mq-line:last-of-type { border-bottom: 0; }
+.mq-l-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.mq-l-name { font-weight: 600; font-size: 13px; }
+.mq-l-code { color: var(--el-text-color-secondary); font-size: 11.5px; }
+.mq-l-spec { color: var(--el-text-color-placeholder); font-size: 11.5px; }
+.mq-l-fields { display: flex; flex-wrap: wrap; gap: 3px 16px; margin-top: 3px; }
+.mq-f { display: inline-flex; align-items: baseline; gap: 4px; }
+.mq-f > i { font-style: normal; font-size: 11px; color: var(--el-text-color-secondary); }
+.mq-f > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.mq-line-real { color: var(--el-color-primary); }
+.mq-lsum { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--el-border-color-lighter); font-size: 12px; }
 .mono { font-family: Consolas, 'Courier New', monospace; }
 .num { font-variant-numeric: tabular-nums; }
 </style>

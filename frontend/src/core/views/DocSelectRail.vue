@@ -33,6 +33,22 @@
         <el-input v-model="kw" size="small" clearable :placeholder="tt('模糊搜索')" @keyup.enter="apply" @clear="apply" />
         <el-button size="small" type="primary" plain @click="apply">{{ tt('查找') }}</el-button>
       </div>
+      <!-- 日期范围(2026-12-07 用户口径「供应商打印:做个过滤,可以只看某个时间段的单据,并且固定下来」):
+           只有挂载方传 dateFilter 才渲染(其余面板左栏与改动前完全一致);过滤在**后端**做 ——
+           关键字上抛 parent,这里只负责选与上报。清空 = 该端不设边界(截止留空 = 至今)。 -->
+      <div v-if="dateFilter" class="dsr-date">
+        <el-date-picker
+          v-model="dateRange"
+          type="daterange"
+          size="small"
+          value-format="YYYY-MM-DD"
+          :start-placeholder="tt('开始日期')"
+          :end-placeholder="tt('结束日期')"
+          :clearable="true"
+          unlink-panels
+          @change="onDateChange"
+        />
+      </div>
       <div class="dsr-count">
         <span class="dsr-count-text">
           {{ tt('共有数据: {n} 条').replace('{n}', String(total)) }}
@@ -159,8 +175,15 @@ const props = defineProps({
    *  如不合格品处理单/各类检验单 —— 它们没有「是否已转ERP」,未处理优先无从谈起)。
    *  label 是中文原文,渲染走 tt()。 */
   sortOptions: { type: Array, default: () => [] },
+  /** 左栏「日期范围」过滤(2026-12-07 供应商采购打印):为真才渲染那行日期选择器。
+   *  默认 false ⇒ 其他面板的左栏与改动前完全一致(用户口径「不要修改其他页面的这个组件」)。 */
+  dateFilter: { type: Boolean, default: false },
+  /** 生效中的起始日期(yyyy-MM-dd;空 = 不设下界) */
+  dateFrom: { type: String, default: '' },
+  /** 生效中的截止日期(yyyy-MM-dd;空 = 至今,不设上界) */
+  dateTo: { type: String, default: '' },
 })
-const emit = defineEmits(['select', 'toggle', 'page', 'search', 'check', 'checkAll', 'tab', 'sort'])
+const emit = defineEmits(['select', 'toggle', 'page', 'search', 'check', 'checkAll', 'tab', 'sort', 'date-change'])
 
 /** 总页数:按总张数与每页条数算,至少 1 页 */
 const pageCount = computed(() => Math.max(1, Math.ceil((props.total || 0) / Math.max(1, props.pageSize))))
@@ -201,6 +224,30 @@ const kw = ref(props.keyword || '')
 watch(() => props.keyword, (v) => { if (String(v || '') !== (kw.value || '').trim()) kw.value = String(v || '') })
 /** 点「查找」/回车:关键字上抛,由父组件走后端全库模糊搜索(本组件不再本地过滤) */
 function apply() { emit('search', (kw.value || '').trim()) }
+
+/** 本地日期(yyyy-MM-dd):「至今」在日期控件里显示成**今天**(用户口径「2026-1-1 到现在」),
+ *  但上抛时仍回空串 —— 存的是"不限",过一天不会变成过期范围。 */
+function localToday() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+const dateRange = ref([props.dateFrom || null, props.dateTo || localToday()])
+watch(() => [props.dateFrom, props.dateTo], ([f, t]) => {
+  const cur = dateRange.value || []
+  const want = [f || null, t || localToday()]
+  if (String(cur[0] || '') !== String(want[0] || '') || String(cur[1] || '') !== String(want[1] || '')) {
+    dateRange.value = want
+  }
+})
+function onDateChange(v) {
+  const arr = Array.isArray(v) ? v : []
+  const from = arr[0] ? String(arr[0]) : ''
+  const toRaw = arr[1] ? String(arr[1]) : ''
+  // 截止 = 今天 ⇒ 视为「至今」(回空串),这样默认范围永远是"到今天"而不是写死某一天
+  const to = toRaw && toRaw !== localToday() ? toRaw : ''
+  emit('date-change', [from, to])
+}
 
 /** 行视图:仅做"行契约→单元格"映射(idx 保持指向 props.rows,点行回传原始下标) */
 const viewRows = computed(() => props.rows.map((row, idx) => ({
@@ -417,6 +464,9 @@ onBeforeUnmount(() => {
 }
 .dsr-filters { padding: 8px 10px; border-bottom: 1px solid var(--t-border-light, #edf1ef); }
 .dsr-kw { display: flex; gap: 6px; margin-top: 8px; }
+/* 日期范围(2026-12-07):与模糊搜索同宽、整行铺满;栏窄时 Element 自己会缩成约 2/3 宽 */
+.dsr-date { margin-top: 8px; }
+.dsr-date :deep(.el-date-editor) { width: 100%; box-sizing: border-box; }
 /* 共有数据 + 排序下拉同一行:计数占余量、下拉贴右(2026-12-03)。
    没有下拉的面板(.dsr-sort 不渲染)行为与从前一致 —— 只是外面多套了一层 span。 */
 .dsr-count {

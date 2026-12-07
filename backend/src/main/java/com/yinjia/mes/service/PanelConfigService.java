@@ -726,7 +726,12 @@ public class PanelConfigService {
         //   未处理 = **不是已审核 或 未转ERP**(二级审核等中间态不单独算),见 QueryService#queryDocs 的口径注释。
         //   只有**参与转ERP链的单据**(单据表上有 是否已转ERP 列)才下发 —— 前端据此决定左栏出不出那个下拉;
         //   不合格品处理单、各类检验单没有这一列 ⇒ 不下发 ⇒ 界面与改动前一模一样。
-        if (doc && hasErpFlagColumn(def)) metadata.put("pendingSort", true);
+        //   2026-12-07 追加例外:送料暂收单(QC_RECV)是仓储收货单、前端与采购入库单同款,但**暂收不转ERP**
+        //   ⇒ 表上没有那一列而被判掉(用户口径「送料暂收单没有时间和未处理的选项」)。
+        //   这类面板登记在 PanelPendingSort(未处理只按"未审核"算),见该类注释。
+        if (doc && (hasErpFlagColumn(def) || PanelPendingSort.extra(def.code()))) {
+            metadata.put("pendingSort", true);
+        }
         // 生单动作 → 目标面板(前端据此判断该动作是否走"分批送料对话框":目标面板配了批次号即分批)
         Map<String, Object> pushTargets = new LinkedHashMap<>();
         for (Map<String, Object> g : buttonGroups) {
@@ -1219,7 +1224,9 @@ public class PanelConfigService {
             // 供应商账号进来的数据由 QueryService.enforceSupplierScope 按登录态供应商编码强制过滤。
             java.util.Map.entry("SUPPLIER_PU_ORDER", List.of(
                     new String[]{"查询", "查询"},
-                    new String[]{"打印", "打印采购订单", "预览", "导出", "打印订单无金额", "打印材料码"})),
+                    // 合单送货单(2026-12-07 用户口径「无金额打印(送货单)也需要有和合单生单一样的功能」):
+                    // 与采购订单同一颗入口,供应商只能合自己供应商的订单(服务端逐单归属核对)
+                    new String[]{"打印", "打印采购订单", "预览", "导出", "打印订单无金额", "合单送货单", "打印材料码"})),
             // 销售订单:选单灰(无上游);生单=生产工单/销售出库单(已实现)
             java.util.Map.entry("SO_ORDER", List.of(
                     new String[]{"新增", "新增"},
@@ -1255,7 +1262,7 @@ public class PanelConfigService {
                     // 打印材料码(2026-09-28):供应商自己打码场景——订单明细行出材料二维码标签
                     // (QrLabelDialog,二维码=物料编码|批号@数量,订单行无批号→编码@数量,收货扫码解析入库与追溯)
                     // 打印订单无金额(2026-09-28):采购订单另一种报表,同版式仅去 单价/小计/总计金额(print-formats.printPuOrderNoAmount)
-                    new String[]{"打印", "打印采购订单", "预览", "导出", "打印采购订单", "打印订单无金额", "打印材料码"},
+                    new String[]{"打印", "打印采购订单", "预览", "导出", "打印采购订单", "打印订单无金额", "合单送货单", "打印材料码"},
                     new String[]{"导入", "导入"},
                     new String[]{"更多", "复制", "放弃", "草稿", "表格调整", "刷新"})),
             // 采购入库单:选单=送料暂收单(2026-09-22 起;原为采购订单,那条免检直达已被取消);

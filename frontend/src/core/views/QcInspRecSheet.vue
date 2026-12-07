@@ -302,16 +302,20 @@
               <span v-if="editable" class="qr-print-only qr-cell-text qr-pre">{{ row[K.METHOD] || '' }}</span>
             </td>
             <td v-for="k in resultKeys" :key="'r' + k" class="c-res" :title="row[k] || ''">
+              <!-- 检测结果(2026-12-07):原来是单行 input —— 一行里填多个元素(如「铝:0.95 ppb 铁:…」)
+                   横向被裁,看不到全文。改为多行 textarea 自动增高,按内容换行;打印由文字层印全文。 -->
               <el-input
                 v-if="editable"
                 v-model="row[k]"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 20 }"
                 size="small"
-                class="qr-cell-input"
-                maxlength="200"
+                class="qr-cell-input qr-res-input"
+                maxlength="500"
                 @input="emit('dirty')"
               />
-              <span v-else class="qr-cell-text">{{ row[k] || '' }}</span>
-              <span v-if="editable" class="qr-print-only qr-cell-text">{{ row[k] || '' }}</span>
+              <span v-else class="qr-cell-text qr-pre">{{ row[k] || '' }}</span>
+              <span v-if="editable" class="qr-print-only qr-cell-text qr-pre">{{ row[k] || '' }}</span>
             </td>
             <td class="c-judge" :title="row[K.JUDGE] || ''">
               <el-select
@@ -560,8 +564,8 @@ const resultKeys = computed(() => RESULT_KEYS.slice(0, resultColCount.value))
  * ⚠ 1~2 格时放宽到 96px:表头那句话「检测结果 + 列数 + ＋」在 58px 里放不下,
  *   文字按钮会盖住标题(2026-11-19 第三轮实测,默认 1 格时最明显)。
  */
-const RESULT_COL_W = 58
-const RESULT_COL_W_WIDE = 96
+const RESULT_COL_W = 96
+const RESULT_COL_W_WIDE = 160
 const resultColW = computed(() => (resultColCount.value <= 2 ? RESULT_COL_W_WIDE : RESULT_COL_W))
 /** 表头那个「＋ 新增列」按钮要不要收成只有 ＋ 的图标(1~2 格时窄到放不下文字) */
 const headerAddCompact = computed(() => resultColCount.value <= 2)
@@ -587,7 +591,10 @@ const tableMinWidth = computed(() => `${STD_COLS_W + resultColW.value * resultCo
    (内联的 px 宽度在打印里一律被 !important 覆盖)。 */
 const printBandPct = computed(() => {
   const n = resultColCount.value
-  return n <= 5 ? Number((n * 6.8).toFixed(2)) : Math.min(80, 34 + (n - 5) * 4)
+  // 2026-12-07:每格 6.8% 时「铝:0.95 ppb 铁:…」这类多元素结果会被压成一字一行;
+  // 按列数给更宽的纸面格,长结果换行后能读全(内容多时靠行高/分页,不裁字)。
+  const per = n <= 1 ? 20 : n === 2 ? 16 : n === 3 ? 12 : n === 4 ? 10 : 9
+  return Math.min(80, n * per)
 })
 const printResPct = computed(() => `${(printBandPct.value / resultColCount.value).toFixed(4)}%`)
 /** 结果区**整段**(「检测结果」那一格,colspan=n)的打印宽度 = 每格 × 列数。
@@ -1381,6 +1388,19 @@ watch(
   resize: none;
   min-height: 20px !important;
 }
+/* 检测结果多行域(2026-12-07):一行填多个元素时按格宽自动换行,不再横向裁掉;
+   行高随内容自然增长,打印文字层同样换行。 */
+.qr-res-input :deep(.el-textarea__inner) {
+  resize: none;
+  min-height: 20px !important;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.qr-table td.c-res {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
 /* 商品参照单元格(物料名称/物料编码):拟态输入框 —— 点整格即弹参照,未填时给占位提示。
    与 DataRecordSheet/RecordSheetPanels 的参照格同观感(纸面上仍是"一格值",不带边框)。 */
 .qr-ref-ctl {
@@ -1811,3 +1831,5 @@ watch(
   }
 }
 </style>
+
+

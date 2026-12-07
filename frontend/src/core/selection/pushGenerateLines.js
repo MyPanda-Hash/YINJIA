@@ -54,8 +54,11 @@ export function capOf(row, ratioPct = 0) {
   // 已收满(金蝶未入库 ≤ 0)⇒ 一律 0:后端已把 剩余/可送上限 归 0,前端不许再按
   // overAllowance 现算一遍把它算回来(现场截图里那行算出 48000 就是这么来的)。
   if (kdDoneRow(row)) return 0
-  if (isPrintedRow(row)) return Math.max(0, Number(row.可送上限 ?? row.剩余数量 ?? 0))
-  return overAllowance(row.数量, row.已送数量, row.已退回数量, ratioPct)
+  const raw = isPrintedRow(row)
+    ? Math.max(0, Number(row.可送上限 ?? row.剩余数量 ?? 0))
+    : overAllowance(row.数量, row.已送数量, row.已退回数量, ratioPct)
+  // 2026-12-12:只判「全部占用/已完成」拦生单,**不改可送上限**(超送额度维持原口径)
+  return raw
 }
 
 /** 该行能不能勾(还有可生单量) */

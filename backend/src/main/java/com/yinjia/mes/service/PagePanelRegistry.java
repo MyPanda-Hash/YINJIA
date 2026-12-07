@@ -259,11 +259,11 @@ public final class PagePanelRegistry {
      *   <li><b>单据身份 = 混料单号</b>({@code wo_mixing_list.单据编号} PL…),不另发单号
      *       —— 用户口径「根据混料单据号保存」;</li>
      *   <li>落库 = {@code wo_semi_print}({@code tools/migrate-semi-print-pick-selfmade-photo-20261205.sql}):
-     *       **一行 = 一件半成品 = 一次称重 = 一张标签**;</li>
+     *       **一行 = 这一锅的成品(只有一件)= 一次称重 = 一张标签**(2026-12-07 用户口径);</li>
      *   <li>标签二维码 = {@code 存货编码|批次号}(与现役半成品条码同构)⇒ 「半成品领料」直接扫得动。</li>
      * </ul>
      *
-     * <p>动作:view/query(看未打印单与单据明细)、weigh(称重加一件/撤回一件)、
+     * <p>动作:view/query(看未打印单与单据明细)、weigh(成品称重提交/重新过秤撤回)、
      * print(打标签并累加该件打印次数)。
      */
     public static final String SEMI_PRINT = "SEMI_PRINT";

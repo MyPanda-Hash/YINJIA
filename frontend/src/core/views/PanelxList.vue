@@ -189,6 +189,7 @@
           @check-all="onRailCheckAll"
           @tab="onRailTab"
           @sort="onRailSort"
+          @date-change="onRailDateRange"
         />
         <!-- 项目进度查询(RD_PROGRESS)= 汇总查看面板:数据由「项目实施计划归档 / 立项申请」自动导入,
              人工不再往里写 ⇒ **单元格恒只读**(:editable 硬编码 false,2026-10-09 用户口径「去掉自己写入功能」)。
@@ -1161,6 +1162,7 @@
           @check-all="onRailCheckAll"
           @tab="onRailTab"
           @sort="onRailSort"
+          @date-change="onRailDateRange"
         />
         <div class="doc-rail-main">
           <div class="fields header-fields udl-fields" :class="{ 'is-draft': draftEditable }">
@@ -1822,6 +1824,30 @@
       :source-panel="panelCode"
       :target-panel="pushTargets[mergePickAction] || ''"
       @confirm="onMergeDocsPicked"
+    />
+    <!-- 合单送货单选单(2026-12-07 用户口径「无金额打印(送货单)也要有和合单生单一样的功能」):
+         与合单生单**同一个选单窗**(mode=delivery 只换文案/不参与已添加判定),供应商会话锁定
+         自己的供应商(服务端 QueryService 还会再强制一次范围);确定后进合并打印弹窗。 -->
+    <MergePickDocsDialog
+      v-model="deliveryPickVisible"
+      mode="delivery"
+      :source-panel="panelCode"
+      :supplier="''"
+      :supplier-locked="deliverySupplierLocked"
+      :supplier-label="deliverySupplier"
+      :default-date-from="railDateFrom"
+      :default-date-to="railDateTo"
+      @confirm="onDeliveryDocsPicked"
+    />
+    <!-- 合单送货单:勾选过的多张订单 → 一张合并送货单(每行带来源订单号 + 手填赠品数量) -->
+    <MergedDeliveryNoteDialog
+      v-model="deliveryPrintVisible"
+      :docs="deliveryPickDocs"
+      :supplier="deliverySupplier"
+      :supplier-code="deliverySupplierCode"
+      :source-panel="panelCode"
+      :default-date-from="railDateFrom"
+      :default-date-to="railDateTo"
     />
 
     <!-- 下拉框字段弹窗模式(>20 条):字典项搜索选择 -->
@@ -3029,6 +3055,8 @@ import RefPickDialog from './RefPickDialog.vue'
 import BatchSendDialog from './BatchSendDialog.vue'
 import GenerateLinesDialog from './GenerateLinesDialog.vue'
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
+// 合单送货单打印弹窗(2026-12-07):选单 → 勾行/填赠品数量 → 一张合并送货单
+import MergedDeliveryNoteDialog from './MergedDeliveryNoteDialog.vue'
 import NewVoucherDialog from './NewVoucherDialog.vue'
 import ApprovalHistoryDialog from './ApprovalHistoryDialog.vue'
 import SelectVoucherDialog from './SelectVoucherDialog.vue'
@@ -6582,6 +6610,37 @@ function onMergeDocsPicked({ nos }) {
   }
   openGenerateDialog(mergePickAction.value, list, true)
 }
+
+/* ── 合单送货单(2026-12-07):选单 → 合并打印一张送货单 ───────────────────────────
+ * 用户口径:「采购订单的无金额打印(送货单)也需要有和合单生单一样的功能,也需要考虑赠品数量。
+ * (并且可选择单据要考虑上一条的时间过滤、已完成过滤、供应商过滤【供应商过滤是必须的,
+ *  不能够打开,每个供应商只能看自己的】)」
+ * 选单窗与合单生单共用 MergePickDocsDialog(mode=delivery);这里只负责开窗 / 收勾选。 */
+const deliveryPickVisible = ref(false)
+const deliveryPrintVisible = ref(false)
+const deliveryPickDocs = ref([])
+const deliverySupplier = ref('')
+const deliverySupplierCode = ref('')
+/** 供应商会话:选单窗的供应商过滤锁死(不可打开)。真范围仍由服务端强制。 */
+const deliverySupplierLocked = ref(false)
+
+function openDeliveryPick() {
+  const code = String(user.supplierCode || '')
+  deliverySupplierCode.value = code
+  // 供应商会话:锁死在自己这一家(过滤条件不可打开);内部账号不带锁,可在选单窗里按供应商收窄
+  deliverySupplierLocked.value = !!code
+  deliverySupplier.value = code ? String(user.supplierName || code) : ''
+  deliveryPickDocs.value = []
+  deliveryPickVisible.value = true
+}
+function onDeliveryDocsPicked(payload) {
+  const rows = payload?.rows || []
+  if (!rows.length) return
+  deliveryPickDocs.value = rows
+  if (payload?.supplier) deliverySupplier.value = String(payload.supplier)
+  if (!deliverySupplierCode.value) deliverySupplierCode.value = String(rows[0]?.['供应商编码'] || '')
+  deliveryPrintVisible.value = true
+}
 /** 左栏勾选(单号数组;PanelxList 是唯一真源,翻页/切换当前单都不丢) */
 const railChecked = ref([])
 /** 勾选归属的面板 —— 切面板必须清零:单号是上一个面板的,留着会拿错单去生单 */
@@ -7248,6 +7307,66 @@ const railCollapsed = ref(false)
 const railSortMode = ref(RAIL_SORT_TIME)
 /** 本面板是否给「未处理优先」下拉(能力位由后端下发,见 PanelConfigService#hasErpFlagColumn) */
 const railSortOn = computed(() => railSortVisible(cfgCache.value?.metadata?.pendingSort))
+
+/* ── 左栏「日期范围」(2026-12-07,供应商采购打印) ──────────────────────────────
+ * 用户口径:「供应商打印:做个过滤,可以只看某个时间段的单据,并且固定下来,现在先固定下来为今年
+ * 2026-1-1到现在。供应商配置那可以统一设置默认配置。每个供应商可以在这个基础上再单独修改,
+ * 并且保存记忆。」
+ * 口径:
+ *   · 只有 SUPPLIER_PU_ORDER 画这一行(其余面板左栏与改动前完全一致);
+ *   · 初值 = 后端「当前会话生效值」(供应商账号覆盖 → 全局默认 → 2026-01-01 至今);
+ *   · 改了之后:供应商会话**立即存回自己账号**(保存记忆);内部账号只在本次会话生效;
+ *   · 过滤在**后端**做(传 _dateFrom/_dateTo,见 QueryService.appendDateRangeFilter)。 */
+const railDateFilter = computed(() => String(panelCode.value) === 'SUPPLIER_PU_ORDER')
+const railDateFrom = ref('')
+const railDateTo = ref('')
+/** 已从后端取过初值(每个面板实例只取一次;切面板时归零) */
+let railDateInited = false
+let railDatePromise = null
+
+/** 取当前会话生效的日期范围(只取一次;失败回落 2026-01-01 ~ 至今,与用户口径一致) */
+async function ensureRailDateRange() {
+  if (!railDateFilter.value || railDateInited) return
+  if (railDatePromise) return railDatePromise
+  railDatePromise = (async () => {
+    try {
+      const p = await engine.supplierPortalPref()
+      railDateFrom.value = String(p?.dateFrom || '')
+      railDateTo.value = String(p?.dateTo || '')
+    } catch (e) {
+      console.warn('[supplier-print] 日期范围加载失败:', e?.message || e)
+      railDateFrom.value = '2026-01-01'
+      railDateTo.value = ''
+    }
+    railDateInited = true
+  })()
+  try { await railDatePromise } finally { railDatePromise = null }
+}
+
+/** 左栏日期范围变化:换过滤 = 换一整套行序,走同一个未保存草稿守卫;供应商会话顺手保存记忆 */
+function onRailDateRange(arr) {
+  const from = String(arr?.[0] || '')
+  const to = String(arr?.[1] || '')
+  if (from === railDateFrom.value && to === railDateTo.value) return
+  guardPageAction(async () => {
+    railDateFrom.value = from
+    railDateTo.value = to
+    query.pageNo = 1
+    await load()
+    curIdx.value = 0
+    if (supplierScope.value) {
+      try {
+        const p = await engine.supplierPortalSavePref(from, to)
+        if (p) {
+          railDateFrom.value = String(p.dateFrom || from)
+          railDateTo.value = String(p.dateTo ?? to)
+        }
+      } catch (e) {
+        console.warn('[supplier-print] 日期范围保存失败(本次仍按所选范围查看):', e?.message || e)
+      }
+    }
+  })
+}
 /** 读某面板记住的排序方式(没存过/存坏了都按时间倒序) */
 function readRailSort(code) {
   try {
@@ -7283,6 +7402,10 @@ const railBind = computed(() => ({
   // 列表排序(2026-12-03):能力位为真的面板才传选项 ⇒ 其余面板 DocSelectRail 不渲染那个下拉
   sortMode: railSortMode.value,
   sortOptions: railSortOn.value ? RAIL_SORT_OPTIONS : [],
+  // 日期范围(2026-12-07):只有供应商采购打印传 dateFilter=true ⇒ 其余面板左栏不渲染这行
+  dateFilter: railDateFilter.value,
+  dateFrom: railDateFrom.value,
+  dateTo: railDateTo.value,
 }))
 /**
  * 预览态专用的 rail 绑定：与 railBind 同一套字段，但
@@ -12820,7 +12943,9 @@ async function loadCrg() {
   //      若按 READONLY_ACTIONS 过滤动作,这组会被剥成空组 ⇒ 主按钮变成组名、点了什么也不发生
   //      (实测:点「打印」无窗口、无请求、无报错)。
   //   ③ 故这里按**动作语义**判:打印/预览/导出族一律放行,其余只留 READONLY_ACTIONS 白名单。
-  const PRINT_FAMILY = ['打印采购订单', '打印订单无金额', '打印材料码', '打印', '预览', '导出', '导出报表']
+  //      合单送货单(2026-12-07)同属打印族 —— 漏登记 ⇒ 供应商/只读副本面板的「打印 ▼」里
+  //      看不到这颗新入口(服务端已下发,前端自己筛掉了)。
+  const PRINT_FAMILY = ['打印采购订单', '打印订单无金额', '合单送货单', '打印材料码', '打印', '预览', '导出', '导出报表']
   const isReadonlyAction = (a) => READONLY_ACTIONS.includes(a) || PRINT_FAMILY.includes(a)
   if (supplierReadonly.value) {
     groups.value = groups.value
@@ -13610,6 +13735,12 @@ async function onButton(action) {
   //    (PurchaseOrderPrintDialog:勾明细行 + 填本次打印数量,确认后才出纸),不再直接出纸。
   //    判据用面板族 PU_PRINT_PANELS(供应商采购打印 SUPPLIER_PU_ORDER 是同一张单的另一个面板编码)。
   //    下面的直接出纸分支保留给「打印退货单」以及万一别的面板也配了这两个动作的兜底。
+  // 合单送货单(2026-12-07 用户口径):先选多张同供应商采购订单,再打一张合并送货单。
+  // 与单张「打印订单无金额」并列在「打印 ▼」组里;供应商会话的供应商过滤在选单窗内锁死。
+  if (action === '合单送货单' && PU_PRINT_PANELS.includes(String(panelCode.value))) {
+    openDeliveryPick()
+    return
+  }
   if ((action === '打印采购订单' || action === '打印订单无金额')
       && PU_PRINT_PANELS.includes(String(panelCode.value))) {
     const cur = current.value || {}
@@ -14626,6 +14757,11 @@ async function load(clamping = false) {
     railStatusTab.value = railStatusTabDefault.value
     // 左栏排序方式随面板复位:读该面板自己记住的值(2026-12-03)。同一面板内翻页/查询保留。
     railSortMode.value = readRailSort(railPanelCode)
+    // 左栏日期范围随面板复位:切面板后重新从后端取「当前会话生效值」(2026-12-07 供应商采购打印)
+    railDateInited = false
+    railDatePromise = null
+    railDateFrom.value = ''
+    railDateTo.value = ''
   }
   if (invalidPanel.value) {
     // 路由已离开面板列表(跳到 /rd/selfmadeEntry 等自定义页)时不再提示:
@@ -14636,6 +14772,8 @@ async function load(clamping = false) {
     return
   }
   await loadCrg() // 配置先行(弹窗门依赖 metadata.reportQueryDialog)
+  // 左栏日期范围(2026-12-07 供应商采购打印):初值来自后端「当前会话生效值」,只取一次
+  await ensureRailDateRange()
   // 库存报表弹窗门(台账/收发存汇总):没查过就先把条件弹窗亮着,并跳过列表取数。
   // ⚠ 2026-10-20 重写:原判据 `reportQueryDialog && !rqdDone` 不认"弹窗已经开着" ——
   //   load() 在一轮里会被十几处调用(切面板双触发 / 刷新 / 弹窗关闭后…),于是弹窗会被重开,
@@ -14674,6 +14812,12 @@ async function load(clamping = false) {
     //   控制键以 _ 开头,后端只对登记在 STATUS_TAB_PANELS 的面板认这个键(其余面板收到即忽略);
     //   'all' 不传键 = 与改动前同一条 SQL(零影响),done/todo 由后端按 docStatus() 同一口径拼 WHERE。
     if (railStatusTabs.value.length && railStatusTab.value !== 'all') params.condition._statusTab = railStatusTab.value
+    // 左栏「日期范围」(2026-12-07,供应商采购打印):与 _statusTab 同款请求时派生控制键,
+    // 后端只对登记在 DATE_RANGE_PANELS 的面板认;空 = 该端不设边界(截止空 = 至今)。
+    if (railDateFilter.value) {
+      if (railDateFrom.value) params.condition._dateFrom = railDateFrom.value
+      if (railDateTo.value) params.condition._dateTo = railDateTo.value
+    }
     // 模糊搜索生效中:叠加字段条件(后端 AND)与「全部字段」关键字
     if (fuzzyApplied.value?.valid) {
       Object.assign(params.condition, fuzzyApplied.value.condition || {})

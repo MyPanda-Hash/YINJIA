@@ -30,6 +30,21 @@
       {{ tt('谁能进入本页:管理员,以及在「组织架构 → 角色与面板权限 → 智能供应链 → 供应商权限配置」勾了「配置供应商账号」的角色下的账号。') }}
     </div>
 
+    <!-- 默认配置(2026-12-07 用户口径「供应商配置那可以统一设置默认配置。每个供应商可以在这个基础上
+         再单独修改,并且保存记忆」):全局默认打印日期范围 —— 供应商采购打印左栏的初值。
+         截止留空 = 至今(不写死今天,否则过一天就过期)。 -->
+    <div class="sa-defaults">
+      <span class="sa-defaults-t">{{ tt('默认配置') }}</span>
+      <span class="sa-defaults-l">{{ tt('打印日期范围') }}</span>
+      <el-date-picker v-model="defaults.dateFrom" type="date" size="small" value-format="YYYY-MM-DD"
+        :placeholder="tt('开始日期')" clearable style="width: 140px" />
+      <span class="sa-defaults-sep">~</span>
+      <el-date-picker v-model="defaults.dateTo" type="date" size="small" value-format="YYYY-MM-DD"
+        :placeholder="tt('至今')" clearable style="width: 140px" />
+      <el-button size="small" type="primary" :loading="defaultsSaving" @click="saveDefaults">{{ tt('保存默认配置') }}</el-button>
+      <span class="sa-hint">{{ tt('全局默认：供应商采购打印只显示这个时间段的单据；每家供应商可在自己的账号上单独覆盖（供应商改完会自动保存）。') }}</span>
+    </div>
+
     <!-- 顶部统计 -->
     <div class="sa-stats">
       <div class="sa-stat"><span class="sa-stat-n">{{ stats.accounts ?? '-' }}</span><span class="sa-stat-l">{{ tt('供应商账号') }}</span></div>
@@ -53,6 +68,12 @@
       <el-table-column :label="tt('供应商编码')" prop="supplierCode" width="130" />
       <el-table-column :label="tt('供应商名称')" prop="supplierName" min-width="200" show-overflow-tooltip>
         <template #default="{ row }">{{ row.supplierName || '-' }}</template>
+      </el-table-column>
+      <!-- 打印日期范围(2026-12-07):显示该账号的覆盖值;没设过 = 跟随全局默认 -->
+      <el-table-column :label="tt('打印日期范围')" width="190">
+        <template #default="{ row }">
+          <span :class="{ 'sa-date-inherit': !row.printDateFrom && !row.printDateTo }">{{ rangeText(row) }}</span>
+        </template>
       </el-table-column>
       <el-table-column :label="tt('姓名')" prop="realName" width="110" show-overflow-tooltip />
       <el-table-column :label="tt('联系电话')" width="130" show-overflow-tooltip>
@@ -107,6 +128,17 @@
         <el-form-item :label="tt('联系电话')">
           <el-input v-model="dlg.form.phone" maxlength="50" clearable
             :placeholder="tt('如 13800000000 / 0752-5583930')" />
+        </el-form-item>
+        <!-- 打印日期范围覆盖(2026-12-07):留空 = 跟随上方「默认配置」 -->
+        <el-form-item :label="tt('打印日期范围')">
+          <div class="sa-date-range">
+            <el-date-picker v-model="dlg.form.printDateFrom" type="date" size="small" value-format="YYYY-MM-DD"
+              :placeholder="tt('开始日期')" clearable style="width: 150px" />
+            <span class="sa-defaults-sep">~</span>
+            <el-date-picker v-model="dlg.form.printDateTo" type="date" size="small" value-format="YYYY-MM-DD"
+              :placeholder="tt('至今')" clearable style="width: 150px" />
+          </div>
+          <div class="sa-hint">{{ tt('留空 = 跟随全局默认；填了 = 这家供应商单独使用这个范围。') }}</div>
         </el-form-item>
         <el-form-item :label="tt('登录密码')" :required="!dlg.id">
           <el-input v-model="dlg.form.password" type="password" show-password maxlength="40" autocomplete="new-password"
@@ -167,8 +199,12 @@ const selectedSupplierLabel = computed(() => {
 const dlg = reactive({
   visible: false,
   id: null,
-  form: { userName: '', supplierCode: '', realName: '', phone: '', password: '', enabled: true, remark: '' },
+  form: { userName: '', supplierCode: '', realName: '', phone: '', password: '', enabled: true, remark: '', printDateFrom: '', printDateTo: '' },
 })
+
+/** 全局默认打印日期范围(2026-12-07):供应商采购打印左栏的初值;每家账号可单独覆盖 */
+const defaults = reactive({ dateFrom: '2026-01-01', dateTo: '' })
+const defaultsSaving = ref(false)
 
 /**
  * 「账号是自动填的供应商编码」的标记(2026-10-25)。
@@ -208,6 +244,49 @@ async function load() {
   }
 }
 
+/** 全局默认打印日期范围(2026-12-07):只读本页配置;无权限/未跑迁移时保持缺省,不挡账号列表 */
+async function loadDefaults() {
+  try {
+    const res = await request.get('/supplier/portal/defaults')
+    if (res?.code && res.code !== 200) return
+    defaults.dateFrom = String(res?.data?.dateFrom || '')
+    defaults.dateTo = String(res?.data?.dateTo || '')
+  } catch (e) {
+    // 静默:加载不到默认值不该让整页空着(账号列表仍可用)
+  }
+}
+
+/** 保存全局默认(供应商采购打印左栏初值)—— 每家账号没覆盖时都用它 */
+async function saveDefaults() {
+  if (defaults.dateFrom && defaults.dateTo && defaults.dateFrom > defaults.dateTo) {
+    return ElMessage.warning(tt('开始日期不能晚于截止日期'))
+  }
+  defaultsSaving.value = true
+  try {
+    const res = await request.post('/supplier/portal/defaults', {
+      dateFrom: defaults.dateFrom || '',
+      dateTo: defaults.dateTo || '',
+    })
+    if (res?.code && res.code !== 200) throw new Error(res.message || tt('保存失败'))
+    defaults.dateFrom = String(res?.data?.dateFrom || defaults.dateFrom)
+    defaults.dateTo = String(res?.data?.dateTo || '')
+    ElMessage.success(tt('默认配置已保存'))
+    await load() // 列表里的「跟随默认」列要跟着刷新
+  } catch (e) {
+    ElMessage.error(apiMsg(e, tt('保存失败')))
+  } finally {
+    defaultsSaving.value = false
+  }
+}
+
+/** 某账号的日期范围展示:没设过 = 跟随全局默认(灰显),设过 = 自己的值(截止空 = 至今) */
+function rangeText(row) {
+  const f = String(row?.printDateFrom || '')
+  const t = String(row?.printDateTo || '')
+  if (!f && !t) return `${tt('跟随默认')}（${defaults.dateFrom || '—'} ~ ${defaults.dateTo || tt('至今')}）`
+  return `${f || defaults.dateFrom || '—'} ~ ${t || tt('至今')}`
+}
+
 /**
  * 勾选弹窗回填(2026-10-25)。用户口径:「每次勾选,账号密码都要对应变化」
  * —— 实际只让**账号**跟着供应商变(= 该供应商编码),姓名与密码不动
@@ -234,7 +313,7 @@ function openCreate() {
   dlg.id = null
   autoFilledUser.value = ''
   supplierName.value = ''
-  dlg.form = { userName: '', supplierCode: '', realName: '', phone: '', password: '', enabled: true, remark: '' }
+  dlg.form = { userName: '', supplierCode: '', realName: '', phone: '', password: '', enabled: true, remark: '', printDateFrom: '', printDateTo: '' }
   dlg.visible = true
 }
 
@@ -250,6 +329,8 @@ function openEdit(row) {
     password: '',
     enabled: row.enabled === '1',
     remark: row.remark || '',
+    printDateFrom: row.printDateFrom || '',
+    printDateTo: row.printDateTo || '',
   }
   dlg.visible = true
 }
@@ -270,6 +351,8 @@ async function save() {
       password: f.password,
       enabled: f.enabled ? '1' : '0',
       remark: f.remark,
+      printDateFrom: f.printDateFrom || '',
+      printDateTo: f.printDateTo || '',
     })
     ElMessage.success(tt('已保存'))
     dlg.visible = false
@@ -352,6 +435,7 @@ async function remove(row) {
 onMounted(() => {
   // 供应商档案改为**勾选弹窗内加载**(打开时才查,避免进页面就拉 500 行档案)
   load()
+  loadDefaults()
 })
 </script>
 
@@ -374,6 +458,16 @@ onMounted(() => {
 .sa-hint { font-size: 12px; color: #909399; line-height: 1.6; }
 .sa-inline { margin-left: 10px; }
 .sa-perm { font-size: 13px; color: #303133; }
+/* 默认配置条(2026-12-07):与账号列表同一张卡片风格,一行放得下(窄屏自动换行) */
+.sa-defaults {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  background: #fff; border: 1px solid #e3e8ef; border-radius: 6px; padding: 8px 12px;
+}
+.sa-defaults-t { font-size: 13px; font-weight: 600; color: #1c4f8a; }
+.sa-defaults-l { font-size: 12.5px; color: #46586e; }
+.sa-defaults-sep { color: #909399; }
+.sa-date-range { display: flex; align-items: center; gap: 6px; }
+.sa-date-inherit { color: #9aa4b0; }
 
 @media (max-width: 900px) {
   .sa-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }

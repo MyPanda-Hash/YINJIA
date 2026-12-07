@@ -80,7 +80,8 @@
              灰类见 core/selection/pickRowStyle.js,样式在 styles/index.css;每张来源单各按自己的勾选集合判 -->
         <el-table :data="doc.lines" row-key="lineKey" border size="small"
                   :row-class-name="rowClassOfDoc(doc)"
-                  :empty-text="tt('该单据没有可生单的明细行')">
+                  :empty-text="tt('该单据没有可生单的明细行')"
+                  @cell-dblclick="onRowDblclick">
           <!-- 勾选列的表头 = **本单全选**(2026-11-18 用户口径「全选按钮在行号前面的格子上就行,
                和生单保持一致」):三态勾选框(全勾 ✓ / 部分勾 ▬ / 全空),口径复用下面的 selectAll ——
                只勾可选行(非已审核单据、已打印隔离行、可生单 = 0 的行都不会被顺手带进来)。 -->
@@ -137,6 +138,13 @@
               </span>
             </template>
           </el-table-column>
+          <!-- 在途占用数量(2026-12-12):与「分批送料」对话框同一列同一口径;双击行看占用单据 -->
+          <el-table-column v-if="hasPending" :label="tt('占用数量')" width="72" align="right">
+            <template #default="{ row }">
+              <span :class="{ 'gl-occ': occupiedQtyOf(row) > 0 }"
+                    :title="occupiedTip(row, tt)">{{ occupiedQtyText(row) }}</span>
+            </template>
+          </el-table-column>
           <!-- 仓库 / 仓位(2026-11-13 用户口径「从采购订单生单的时候就开始预填仓库仓位」):
                采购订单这一跳按行选,可以每行不一样;点行头「仓库仓位应用到所有行」把第一个填好的
                仓库+仓位铺满本单所有行。选完随生单提交,沿 暂收 → 检验 → 采购入库 一路带下去。 -->
@@ -185,7 +193,11 @@
                状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作标识挂在前面,不占状态位 -->
           <el-table-column :label="tt('状态')" width="120" align="center">
             <template #default="{ row }">
-              <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+              <!-- 2026-12-12:先判「已被在途单占满」(金蝶还欠,但余量被未转ERP的单吃光),
+                   再判「已完成」(金蝶收满)—— 两者都不可再生单,但含义不同,不能混着写 -->
+              <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                      :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
+              <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
               <template v-else>
                 <el-tag v-if="isPrintedRow(row)" size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
                 <span>{{ tt('可加入') }}</span>
@@ -221,6 +233,8 @@
       :supplier="mergeSupplier"
       @confirm="onDocsPicked"
     />
+    <!-- 占用单据(双击行打开):与「分批送料」对话框同一个组件;@jump ⇒ 本窗也关掉(否则盖住目标单) -->
+    <OccupiedDocsDialog v-model="occOpen" :docs="occDocs" :subtitle="occSubtitle" @jump="closeSelf" />
   </el-dialog>
 </template>
 
@@ -237,6 +251,9 @@ import {
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
+import { pendingOf, occupiedTip, occupiedQtyOf, occupiedQtyText, occupiedDocsOf } from '@core/selection/orderPending'
+// 双击行 → 「占用单据」小弹窗(与「分批送料」对话框共用一份,不各写一套)
+import OccupiedDocsDialog from '@core/selection/OccupiedDocsDialog.vue'
 // 合单的「选单」弹窗(2026-11-24 用户口径:合单生单不再靠左栏勾选,改成金蝶式选单窗口)
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
 
@@ -349,10 +366,32 @@ const showOverRatio = computed(() => meta.batchFlow && OVER_RATIO_PANELS.has(Str
 const totalQty = computed(() => sumPicked(docs.value, pickedByDoc, qtyOf))
 
 const hasKingdee = computed(() => docs.value.some((d) => (d.lines || []).some((r) => hasKingdeeQty(r))))
+/** 有没有「在途占用」这一档(只有采购订单链路有;后端 apply 会给出 `在途占用数量` 键) */
+const hasPending = computed(() => docs.value.some((d) => (d.lines || []).some((r) => pendingOf(r).occ !== undefined)))
 /** 单元格显示:空值给「-」,别显示 0 冒充"还欠 0" */
 const jdNum = (v) => (v === null || v === undefined || v === '' ? '-' : v)
 /** 「剩余」比「金蝶未入库」还大 ⇒ 照剩余生单一定超收(标黄 + 悬浮提示) */
 const jdShort = (row) => kingdeeShort(row)
+
+/* ── 双击行 → 占用单据弹窗(2026-12-12;与「分批送料」对话框共用同一个弹窗组件)──────── */
+const occOpen = ref(false)
+const occDocs = ref([])
+const occSubtitle = ref('')
+function onRowDblclick(row) {
+  const docs4row = occupiedDocsOf(row)
+  if (!docs4row.length) return
+  occDocs.value = docs4row
+  occSubtitle.value = [
+    `${tt('行号')} ${row?.行号 ?? ''}`.trim(),
+    String(row?.物料编码 || ''),
+    `${tt('占用数量')} ${occupiedQtyOf(row)}`,
+  ].filter(Boolean).join(' · ')
+  occOpen.value = true
+}
+/** 从「占用单据」跳走时把本窗也关掉(append-to-body 的大窗不会随路由卸载,不关会盖住目标单) */
+function closeSelf() {
+  emit('update:modelValue', false)
+}
 
 const count = computed(() => {
   let n = 0
@@ -691,6 +730,8 @@ async function confirm() {
 /* 金蝶未入库列(2026-11-27):口径提示与"会超收"的黄色标记 —— 同一套颜色在 BatchSendDialog 复用 */
 .gl-jd-tip { flex-basis: 100%; color: #b26a00; }
 .gl-jd-short { color: #d46b08; font-weight: 600; border-bottom: 1px dashed #f0a020; cursor: help; }
+/* 在途占用数量(2026-12-12):>0 描红,0 显示灰色「-」 */
+.gl-occ { color: #c45656; font-weight: 600; cursor: help; }
 .gl-doc { border: 1px solid #e4e9ef; border-radius: 4px; padding: 6px 8px 8px; background: #fff; }
 .gl-doc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
 .gl-doc-no { font-weight: 600; color: #1e6fb8; }

@@ -1,23 +1,23 @@
 <!--
-  MobileSemiPrintDoc.vue — 手机扫码 · **半成品打印(单据页)**(2026-12-05 新增)
+  MobileSemiPrintDoc.vue — 手机扫码 · **半成品称重 · 打标(单据页)**(2026-12-05 新增)
 
   【用户口径(原话)】
   「半成品打印:就是在混料提交后,要根据混料单据号保存,就跳转到半成品打印对应单据的界面。
    也可以后面进入到半成品打未印单据进行,进入对应单据,进行称重后打印。」
 
-  ⇒ 本页是"对应单据的界面":
-    ① 抬头 = 混料单(混料单号 / 工单 / 产品 / 批次 / 投料合计);
-    ② 称重区 = 电子秤实时读数(与扫码混料同一台秤)+ **一件一件地加**;
-    ③ 每加一件 = 一张标签(一件一页,热敏 70×45mm),`称重后自动打印` 默认打开;
-    ④ 件列表可**补打印**、可**撤回**(称错重量),已被半成品领料领走的件不许撤回。
+  【2026-12-07 口径修订(用户原话)】
+  「混料完成后,需要重新过秤的,不能手动填数。不是重新加一件,而是得到混料后的成品,
+   称重提交就可以了。直接确认就提交了。只有一件就是混料bom表头的成品。」
+  ⇒ 这一页不再是"一件一件地加":
+    ① **一张混料单 = 一件成品**(混料物料清单表头的成品),称一次就完事,第二件由服务端拒绝;
+    ② **重量只能取自电子秤** —— 页面上没有重量输入框、也没有「取秤值」中转,
+       点「称重提交」就是拿秤上当前稳定读数落库(手填的口子已按用户口径删掉);
+    ③ 落库即打这一件的标识卡(一件一张,热敏 100×120mm);
+    ④ 称错了点「重新过秤」撤回那一件再称(已被半成品领料领走的不许撤回,服务端也挡)。
 
   【入口】
   · 扫码混料提交成功后自动跳到 `?docNo=<混料单号>`(见 MobileMixDoc.submit);
-  · 也可以从「半成品打印」列表的未打印/已打印组点进来(同一个地址)。
-
-  【为什么不做"件数校验"】
-  半成品件数是现场数出来的,不是按排产数量算的 —— 系统只记"称了几件、每件多重",
-  不猜应该有几件;所以这一页永远可以继续加件,也没有"提交"这个动作(称一件就落库一件)。
+  · 也可以从「扫码混料 → 已完成」这张单的「去称重 / 打半成品标」点进来。
 -->
 <template>
   <div class="sd">
@@ -27,7 +27,7 @@
         <span class="sd-title">{{ tt('半成品称重 · 打标') }}</span>
         <span class="sd-sub2">{{ head.混料单号 || docNo }}</span>
       </div>
-      <span class="sd-state" :class="{ done: allPrinted }">{{ allPrinted ? tt('已打印') : tt('待打印') }}</span>
+      <span class="sd-state" :class="{ done: allPrinted }">{{ pieces.length ? (allPrinted ? tt('已打印') : tt('待打印')) : tt('待称重') }}</span>
       <el-button class="sd-refresh" size="small" :loading="loading" @click="refresh">{{ tt('刷新') }}</el-button>
     </div>
 
@@ -35,7 +35,7 @@
     <div v-if="okText" class="sd-ok">{{ okText }}</div>
     <!-- 从扫码混料提交后自动跳过来:说一句"混料单已提交",并把回看/补打混料单的入口放在这里 -->
     <div v-if="fromMix" class="sd-ro">
-      {{ tt('混料单已提交:本页按这一锅逐件称重打标签;要回看或补打混料单,点右边「混料单」') }}
+      {{ tt('混料单已提交:把这一锅混出来的成品放上电子秤称一次,提交即打标识卡;要回看或补打混料单,点右边「混料单」') }}
       <el-button size="small" class="sd-ro-btn" @click="openMixDoc">{{ tt('混料单') }}</el-button>
     </div>
 
@@ -52,11 +52,11 @@
       <div class="sd-kv"><span>{{ tt('件重合计') }}</span><b class="num">{{ fmtQty(sum.件重合计) }}</b></div>
     </section>
 
-    <!-- 称重区 -->
+    <!-- 称重区:一张混料单只有一件成品(混料物料清单表头的成品),重量只认电子秤 -->
     <section class="sd-card">
       <div class="sd-sec">
-        <span>{{ tt('称重 · 加一件') }}</span>
-        <span v-if="sum.未打印件数" class="sd-sec-num">{{ tt('待打') }} {{ sum.未打印件数 }}</span>
+        <span>{{ tt('成品称重') }}</span>
+        <span class="sd-sec-num">{{ pieces.length }}/1</span>
       </div>
 
       <div class="sd-scale" :class="{ live: scaleOk }">
@@ -65,45 +65,46 @@
           <span class="sd-scale-num">{{ scaleText }}</span>
           <span class="sd-scale-hint">{{ scaleHint }}</span>
         </div>
-        <el-button size="small" :disabled="!(liveQty > 0)" @click="useScale">{{ tt('取秤值') }}</el-button>
       </div>
 
-      <div class="sd-row">
-        <el-input-number
-          v-model="weight"
-          :min="0"
-          :step="0.01"
-          :precision="3"
-          :controls="false"
-          :value-on-clear="null"
-          size="large"
-          class="sd-weight"
-          :placeholder="tt('本件重量')"
-        />
-        <span class="sd-unit">{{ head.计量单位 || 'kg' }}</span>
-        <el-button type="primary" size="large" :loading="adding" :disabled="!(Number(weight) > 0)" @click="addPiece">
-          {{ tt('称重加一件') }}
-        </el-button>
-      </div>
+      <!-- 没有输入框:点一下 = 拿秤上当前稳定读数落库并打这一件的标识卡 -->
+      <el-button
+        v-if="!piece"
+        class="sd-submit"
+        type="primary"
+        size="large"
+        :loading="submitting"
+        :disabled="!(liveQty > 0)"
+        @click="submitWeight"
+      >
+        {{ liveQty > 0 ? `${tt('称重提交')} ${fmtQty(liveQty)} ${head.计量单位 || 'kg'}` : tt('称重提交') }}
+      </el-button>
       <div class="sd-qty-tip">
-        {{ tt('优先用电子秤实时读数(点「取秤值」);秤没接通时可直接手填本件重量') }}
+        <template v-if="!piece">
+          {{ tt('把混料后的成品放上电子秤,读数稳定后点「称重提交」。本单只有一件(混料物料清单表头的成品),重量只取电子秤读数,不能手填。') }}
+        </template>
+        <template v-else>
+          {{ tt('这一件成品已称重提交;要重新过秤,点下面「重新过秤」撤回后重称(标签作废)。') }}
+        </template>
       </div>
-      <el-checkbox v-model="autoPrint" class="sd-auto">{{ tt('称重后自动打印这一件的标签') }}</el-checkbox>
+      <div v-if="!piece && !scaleOk" class="sd-qty-tip is-warn">
+        {{ tt('电子秤没有稳定读数:请确认秤已接通;本页不接受手工填写重量。') }}
+      </div>
     </section>
 
-    <!-- 件列表 -->
+    <!-- 本单成品(只有一件) -->
     <section class="sd-card">
       <div class="sd-sec">
-        <span>{{ tt('已称的件') }}</span>
+        <span>{{ tt('本单成品') }}</span>
         <span class="sd-sec-num">{{ pieces.length }}</span>
       </div>
       <div v-if="!pieces.length" class="sd-empty">
-        {{ tt('还没有称过任何一件:把半成品放上电子秤,点「称重加一件」') }}
+        {{ tt('还没有称重:把混料后的成品放上电子秤,点「称重提交」') }}
       </div>
       <div v-for="p in pieces" :key="p.行id" class="sd-line" :class="{ 'is-printed': p.打印次数 > 0, 'is-issued': !!p.领料单号 }">
         <div class="sd-line-main">
           <div class="sd-line-name">
-            {{ tt('第') }} {{ p.序号 }} {{ tt('件') }}
+            {{ tt('成品') }}
             <span v-if="p.领料单号" class="sd-tag">{{ tt('已领') }} {{ p.领料单号 }}</span>
             <span v-else-if="p.打印次数 > 0" class="sd-tag ok">{{ tt('已打印') }} ×{{ p.打印次数 }}</span>
             <span v-else class="sd-tag warn">{{ tt('未打印') }}</span>
@@ -122,14 +123,8 @@
             size="small"
             :loading="undoingId === p.行id"
             @click="undoOne(p)"
-          >{{ tt('撤回') }}</el-button>
+          >{{ tt('重新过秤') }}</el-button>
         </div>
-      </div>
-
-      <div v-if="sum.未打印件数 > 1" class="sd-batch">
-        <el-button size="large" class="sd-batch-btn" :loading="printingAll" @click="printAllPending">
-          {{ tt('打印全部未打印件') }}({{ sum.未打印件数 }})
-        </el-button>
       </div>
     </section>
   </div>
@@ -137,18 +132,20 @@
 
 <script setup>
 /**
- * 半成品打印 · 单据页(2026-12-05)。
+ * 半成品称重 · 打标 · 单据页(2026-12-05;2026-12-07 按用户口径改成「单件成品」)。
  *
  * 版面与「混料单明细」(MobileMixDoc.vue)同一套卡片/行结构;两处刻意的差别:
- *  · 数量**允许手填**(秤不在旁边的兜底),混料页是只认秤 —— 理由是标签上的重量现场能肉眼核对;
- *  · 没有"提交"动作:称一件就落库一件(见 SemiPrintService.weigh 的注释)。
+ *  · **重量只认秤**:页面上没有输入框,点「称重提交」= 拿秤上当前稳定读数直接落库
+ *    (用户口径「需要重新过秤的,不能手动填数」);
+ *  · **一张混料单只有一件成品**(混料物料清单表头的成品):称一次就完事,
+ *    第二件由 SemiPrintService.weigh 拒绝,前端连按钮都不再给。
  *
- * 打印走**本机打印层**(core/panel/printChannel):标签版式在 business/semiLabel.js,
- * 不进「自动打印」站点的 PRINT_TYPES —— 那边代理还没有标签绘制分支。
+ * 打印走共用的 `business/semiLabelPrint.js`(它与「扫码混料 → 已完成 → 补打标识卡」是同一份),
+ * 标签版式在 `business/semiLabel.js`。
  */
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { errMsg } from '@/business/engine'
@@ -165,19 +162,17 @@ const docNo = computed(() => String(route.query.docNo || '').trim())
 const fromMix = computed(() => String(route.query.from || '') === 'mix')
 
 const loading = ref(false)
-const adding = ref(false)
+const submitting = ref(false)
 const printingId = ref(0)
-const printingAll = ref(false)
 const undoingId = ref(0)
 const errText = ref('')
 const okText = ref('')
 const head = ref({})
 const pieces = ref([])
-/** 本件重量:null = 还没填(显示占位符,不显示 0.000) */
-const weight = ref(null)
-const autoPrint = ref(true)
 
 const sum = computed(() => pieceSummary(pieces.value))
+/** 这一单的成品(只有一件;还没称就是 null) */
+const piece = computed(() => pieces.value[0] || null)
 const allPrinted = computed(() => pieces.value.length > 0 && sum.value.未打印件数 === 0)
 
 function fmtQty(n) {
@@ -238,16 +233,18 @@ async function refresh() {
   }
 }
 
-/** 把当前稳定的秤值填进重量框(只填不落库:人还要看一眼) */
-function useScale() {
-  if (liveQty.value > 0) weight.value = liveQty.value
-}
-
-/** 称重加一件 → 可选自动打印这一件的标签 */
-async function addPiece() {
-  const w = Number(weight.value)
-  if (!(w > 0)) { errText.value = tt('重量要大于 0'); return }
-  adding.value = true
+/**
+ * **称重提交**(2026-12-07 用户口径:「不是重新加一件,而是得到混料后的成品,称重提交就可以了。
+ * 直接确认就提交了。只有一件就是混料bom表头的成品」)。
+ *
+ * <p>点一下 = 拿秤上**当前稳定读数**直接落库(不经过任何输入框,页面上也没有输入框)+ 打这一件的标识卡;
+ * 一张混料单只有一件成品,第二次点由服务端拒绝(见 {@code SemiPrintService.weigh})。
+ * 出纸失败**不回滚称重**(货已经在库里了),提示点「补打」即可 —— 与混料单打印同一条口径。
+ */
+async function submitWeight() {
+  const w = Number(liveQty.value)
+  if (!(w > 0)) { errText.value = tt('电子秤还没有稳定读数'); return }
+  submitting.value = true
   errText.value = ''
   okText.value = ''
   try {
@@ -257,26 +254,27 @@ async function addPiece() {
       来源: 'MIX',
     })
     const saved = res.data?.data || res.data || {}
-    weight.value = null
     await load()
-    okText.value = `${tt('已加一件')} · ${tt('第')} ${saved.序号 || ''} ${tt('件')} · ${fmtQty(saved.重量)} ${head.value.计量单位 || 'kg'}`
-    if (autoPrint.value) {
-      const piece = pieces.value.find((p) => Number(p.行id) === Number(saved.行id))
-      if (piece) await printPieces([piece], { silent: true })
+    okText.value = `${tt('已称重提交')} · ${fmtQty(saved.重量)} ${head.value.计量单位 || 'kg'}`
+    const one = pieces.value.find((p) => Number(p.行id) === Number(saved.行id)) || piece.value
+    if (one) {
+      const r = await printPieceLabels({ docNo: docNo.value, head: head.value, pieces: [one] })
+      if (!r.ok) errText.value = tt('已记录称重,但标识卡没打出来:请点这一件的「补打」')
+      else await load()
     }
   } catch (e) {
-    errText.value = errTextOf(e) || tt('加件失败')
+    errText.value = errTextOf(e) || tt('称重提交失败')
   } finally {
-    adding.value = false
+    submitting.value = false
   }
 }
 
-/** 撤回一件(称错):已被领走的不给删(服务端也挡) */
+/** 重新过秤(称错重量):撤回这一件再称;已被半成品领料领走的不给删(服务端也挡) */
 async function undoOne(p) {
   try {
     await ElMessageBox.confirm(
-      `${tt('确定撤回')} ${tt('第')} ${p.序号} ${tt('件')}(${fmtQty(p.重量)})${tt('吗?标签作废,可重新称。')}`,
-      tt('撤回一件'),
+      `${tt('撤回这件成品')}(${fmtQty(p.重量)} ${head.value.计量单位 || 'kg'})${tt('吗?标签作废,可重新过秤。')}`,
+      tt('重新过秤'),
       { type: 'warning', confirmButtonText: tt('撤回'), cancelButtonText: tt('取消') },
     )
   } catch { return }
@@ -284,7 +282,7 @@ async function undoOne(p) {
   try {
     await request.post('/px/semi/print/undo', { 行id: p.行id })
     await load()
-    okText.value = tt('已撤回一件')
+    okText.value = tt('已撤回,可以重新过秤')
   } catch (e) {
     errText.value = errTextOf(e) || tt('撤回失败')
   } finally {
@@ -301,19 +299,8 @@ async function printOne(p) {
   }
 }
 
-async function printAllPending() {
-  const pending = pieces.value.filter((p) => !(Number(p.打印次数) > 0))
-  if (!pending.length) return
-  printingAll.value = true
-  try {
-    await printPieces(pending, {})
-  } finally {
-    printingAll.value = false
-  }
-}
-
 /**
- * 打印若干件的标签(一件一页)—— 出纸逻辑在 `business/semiLabelPrint.js`,
+ * 打印标识卡(一件一页)—— 出纸逻辑在 `business/semiLabelPrint.js`,
  * 与「扫码混料 → 已完成单据 → 补打标识卡」共用同一份,保证两处纸张一模一样。
  *
  * <p>🔴 2026-12-06 用户口径:「后面补打印的都是第一次生成的重量」——
@@ -344,7 +331,7 @@ let scaleTimer = null
 const liveQty = computed(() => (scaleOk.value && scaleVal.value > 0 ? scaleVal.value : 0))
 const scaleText = computed(() => (scaleVal.value > 0 ? `${fmtQty(scaleVal.value)} kg` : '—'))
 const scaleHint = computed(() => {
-  if (scaleOk.value) return tt('读数稳定，可取秤值')
+  if (scaleOk.value) return tt('读数稳定,可以称重提交')
   if (scaleVal.value <= 0) return tt('等待称重')
   return tt('读数跳动中')
 })
@@ -428,14 +415,10 @@ function stopScalePolling() {
 .sd-scale-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sd-scale-hint { font-size: 11px; color: var(--el-text-color-secondary); white-space: nowrap; }
 
-.sd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.sd-weight { flex: 1 1 130px; min-width: 110px; }
-.sd-row :deep(.el-button) { height: 44px; min-width: 72px; margin-left: 0; }
-.sd-row :deep(.el-input__wrapper) { min-height: 44px; }
-.sd-row :deep(.el-input__inner) { font-size: 16px; }
-.sd-unit { flex: none; font-size: 13px; color: var(--el-text-color-secondary); }
-.sd-qty-tip { margin-top: 6px; font-size: 11px; color: var(--el-text-color-secondary); line-height: 1.5; }
-.sd-auto { margin-top: 6px; }
+/* 称重提交:整宽大按钮 —— 现场戴手套点,别靠小按钮 */
+.sd-submit { width: 100%; height: 52px; font-size: 17px; font-weight: 600; }
+.sd-qty-tip { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
+.sd-qty-tip.is-warn { color: var(--el-color-warning-dark-2); }
 
 .sd-line { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }
 .sd-line:last-child { border-bottom: 0; }
@@ -450,9 +433,6 @@ function stopScalePolling() {
 .sd-line-w b { font-size: 18px; font-variant-numeric: tabular-nums; }
 .sd-line-w i { font-style: normal; font-size: 11px; color: var(--el-text-color-secondary); margin-left: 3px; }
 .sd-line-btns { flex: none; display: flex; flex-direction: column; gap: 4px; }
-
-.sd-batch { margin-top: 10px; }
-.sd-batch-btn { width: 100%; }
 
 .sd-empty { padding: 16px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); line-height: 1.6; }
 /* 提交后跳过来的提示条(带一个「混料单」回看入口) */

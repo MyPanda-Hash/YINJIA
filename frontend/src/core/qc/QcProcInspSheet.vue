@@ -167,7 +167,7 @@
                 v-if="editable"
                 :model-value="g.name"
                 type="textarea"
-                :autosize="{ minRows: 1, maxRows: 12 }"
+                :autosize="{ minRows: 1, maxRows: 20 }"
                 size="small"
                 class="qr-cell-input qr-cell-wrap qr-item-input"
                 maxlength="200"
@@ -180,7 +180,7 @@
                 v-if="editable"
                 :model-value="groupCell(g, '检验方法')"
                 type="textarea"
-                :autosize="{ minRows: 2, maxRows: 12 }"
+                :autosize="{ minRows: 2, maxRows: 30 }"
                 size="small"
                 class="qr-cell-input qr-cell-wrap"
                 maxlength="1000"
@@ -193,7 +193,7 @@
                 v-if="editable"
                 :model-value="groupCell(g, '检验要求')"
                 type="textarea"
-                :autosize="{ minRows: 2, maxRows: 12 }"
+                :autosize="{ minRows: 2, maxRows: 30 }"
                 size="small"
                 class="qr-cell-input qr-cell-wrap"
                 maxlength="500"
@@ -209,7 +209,7 @@
                   v-if="editable"
                   :model-value="cellResultText(g, b)"
                   type="textarea"
-                  :autosize="{ minRows: 1, maxRows: 6 }"
+                  :autosize="{ minRows: 1, maxRows: 12 }"
                   size="small"
                   class="qr-cell-input qr-cell-wrap"
                   maxlength="200"
@@ -369,7 +369,7 @@
             v-model="optDraft[i]"
             type="textarea"
             size="small"
-            :autosize="{ minRows: 1, maxRows: 5 }"
+            :autosize="{ minRows: 1, maxRows: 10 }"
             maxlength="200"
             resize="none"
             class="qr-opt-input"
@@ -1679,4 +1679,5 @@ defineExpose({ exportProcInspExcel })
 
 
 </style>
+
 

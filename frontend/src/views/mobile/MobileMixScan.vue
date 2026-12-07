@@ -174,7 +174,7 @@
               <el-icon><Ticket /></el-icon>
               <span>{{ tt('补打标识卡') }}</span>
             </el-button>
-            <span class="mm-reprint-hint">{{ tt('已称过的件各打一张') }}</span>
+            <span class="mm-reprint-hint">{{ tt('已称过的成品打一张') }}</span>
           </div>
         </div>
       </template>

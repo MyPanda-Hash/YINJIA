@@ -209,6 +209,8 @@ const PU_SHEET_CSS = '<style>'
   + '.info .f{white-space:nowrap}.info .f b{font-weight:400}'
   + '.info .v{display:inline-block;min-width:180px;border-bottom:1px dotted #666;padding:0 6px 1px}'
   + '.info .v.s{min-width:80px}'
+  // 合单送货单抬头「订单编号」是多个单号串:整格换行,别被 inline-block 的最小宽撑出纸边
+  + '.info .v.w{display:block;min-width:0;white-space:normal;word-break:break-all}'
   + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
   + 'th,td{border:1px solid #444;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
   + 'th{background:#f2f2f2;font-weight:600}'
@@ -331,17 +333,29 @@ export function deliveryNoteQrText(doc, lines) {
  */
 export async function printPuOrderNoAmount(doc, lines, opts) {
   const rows = (Array.isArray(lines) ? lines : []).filter((l) => l && (l['物料编码'] || l['物料名称']))
-  const pad = Math.max(0, 4 - rows.length)
   const tax = rows.some((l) => Number(l['税率%']) > 0) ? '是' : '否'
-  const totalQty = sumKeepScale(rows.map((l) => l['数量'])) ?? 0
-  const trs = rows.map((l) => '<tr>'
+  // 2026-12-07 用户口径「赠品单独占一行」:赠品不再占一列,而是同物料拆成独立一行
+  // (数量 = 赠品数量,备注带「赠品」);没有赠品的老纸面一个字节不变。
+  const printRows = []
+  for (const l of rows) {
+    printRows.push({ ...l, 数量: Number(l['数量']) || 0, 备注: l['备注'] || '' })
+    const gift = Number(l['赠品数量']) || 0
+    if (gift > 0) {
+      printRows.push({ ...l, 数量: gift, __gift: true,
+        备注: [l['备注'], '赠品'].filter(Boolean).join('；') })
+    }
+  }
+  const pad = Math.max(0, 4 - printRows.length)
+  const totalQty = sumKeepScale(printRows.map((l) => l['数量'])) ?? 0
+  const trs = printRows.map((l) => '<tr>'
     + `<td>${esc(l['物料编码'])}</td><td>${esc(l['物料名称'])}</td><td>${esc(l['规格型号'])}</td>`
     + `<td>${esc(l['单位'])}</td><td class="r">${esc(fmtNum(l['数量']))}</td>`
     + `<td>${esc(fmtDate(l['预计到货日期']) || fmtDate(doc['交货日期']))}</td>`
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
-    + Array.from({ length: pad }, () => '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')
+    + Array.from({ length: pad }, () => '<tr>' + Array.from({ length: 7 },
+        (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>').join('')
   // 二维码(2026-11-24):出图失败不挡出纸 —— 纸面其余内容照打,控制台留 warn
-  const qrText = deliveryNoteQrText(doc, rows)
+  const qrText = deliveryNoteQrText(doc, printRows)
   let qr = ''
   if (qrText) {
     try {
@@ -368,11 +382,89 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
     + `<tr class="sum"><td colspan="4" class="c">总　计</td>`
-    + `<td class="r">${esc(fmtNum(totalQty))}</td><td></td><td></td></tr>`
+    + `<td class="r">${esc(fmtNum(totalQty))}</td>`
+    + '<td></td><td></td></tr>'
     + '</tbody></table>'
     + PU_NOTES_HTML
     // ⚠ 无供方/需方签章框(2026-11-11 用户口径「送货单下方不需要写供方和需方」)
   const ok = printInPage('送货单-' + (doc['单据编号'] || doc['单号'] || doc['编号'] || ''), body, opts)
+  if (!ok) alert(PRINT_FAIL_MSG)
+  return ok
+}
+
+/**
+ * 采购订单·送货单·**合单版**(2026-12-07 用户口径「无金额打印(送货单)也需要有和合单生单一样的功能」)
+ *
+ * <p>与单张送货单同一套版面(CSS/品牌/注意事项),差别只有三处:
+ * <ol>
+ *   <li>抬头「订单编号」= 本次合单的**全部订单号**(`、` 连接),并注明张数;</li>
+ *   <li>行表多一列 **订单编号** —— 合单后只靠单号才知道这行原来属于哪张订单;</li>
+ *   <li>二维码按行出 `来源订单号@物料编码@数量`,不拿表头第一个单号冒充(与出货单同一坑)。</li>
+ * </ol>
+ * 赠品数量列 = 有赠品才印(手填值随行传入;不计价、只进合计)。
+ */
+export async function printPuDeliveryNoteMerged(doc, lines, opts) {
+  const rows = (Array.isArray(lines) ? lines : []).filter((l) => l && (l['物料编码'] || l['物料名称']))
+  const tax = rows.some((l) => Number(l['税率%']) > 0) ? '是' : '否'
+  // 2026-12-07 用户口径「赠品单独占一行」:赠品不再占一列,而是同物料拆成独立一行
+  // (数量 = 赠品数量,备注带「赠品」);没有赠品的老纸面一个字节不变。
+  const printRows = []
+  for (const l of rows) {
+    printRows.push({ ...l, 数量: Number(l['数量']) || 0, 备注: l['备注'] || '' })
+    const gift = Number(l['赠品数量']) || 0
+    if (gift > 0) {
+      printRows.push({ ...l, 数量: gift, __gift: true,
+        备注: [l['备注'], '赠品'].filter(Boolean).join('；') })
+    }
+  }
+  const pad = Math.max(0, 4 - printRows.length)
+  const totalQty = sumKeepScale(printRows.map((l) => l['数量'])) ?? 0
+  const orderNos = [...new Set(printRows.map((l) => String(l['来源订单号'] || '').trim()).filter(Boolean))]
+  const qrText = printRows.map((l) => [
+    String(l['来源订单号'] || doc['单据编号'] || '').trim(),
+    String(l['物料编码'] ?? '').trim(),
+    fmtNum(l['数量']),
+  ].join('@')).filter((rec) => rec.replace(/@/g, '') !== '').join(';')
+  const padRow = '<tr>' + Array.from({ length: 8 }, (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>'
+  const trs = printRows.map((l) => '<tr>'
+    + `<td class="no">${esc(l['来源订单号'])}</td>`
+    + `<td>${esc(l['物料编码'])}</td><td>${esc(l['物料名称'])}</td><td>${esc(l['规格型号'])}</td>`
+    + `<td>${esc(l['单位'])}</td><td class="r">${esc(fmtNum(l['数量']))}</td>`
+    + `<td>${esc(fmtDate(l['预计到货日期']) || fmtDate(doc['交货日期']))}</td>`
+    + `<td>${esc(l['备注'])}</td></tr>`).join('')
+    + Array.from({ length: pad }, () => padRow).join('')
+  let qr = ''
+  if (qrText) {
+    try {
+      const lib = qrLib()
+      if (!lib) throw new Error('qrcode lib unavailable')
+      qr = await lib.toDataURL(qrText, { margin: 1, errorCorrectionLevel: 'M' })
+    } catch (e) { console.warn('[print-formats] 合单送货单二维码生成失败:', e?.message || e) }
+  }
+  const headNo = orderNos.length ? orderNos.join('、') : String(doc['单据编号'] || '')
+  const body = PU_SHEET_CSS
+    + PU_BRAND_HTML
+    + '<h1>送货单</h1>'
+    + '<div class="head"><div class="info">'
+    + `<span class="f">订单编号：<span class="v w">${esc(headNo)}</span></span>`
+    + `<span class="f">合单张数：<span class="v s">${orderNos.length || 1}</span></span>`
+    + `<span class="f">下单日期：<span class="v">${esc(fmtDate(doc['单据日期']))}</span></span>`
+    + `<span class="f">供应商编号：<span class="v">${esc(doc['供应商编码'])}</span></span>`
+    + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'])}</span></span>`
+    + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
+    + '</div>'
+    + (qr ? `<div class="hdqr"><img src="${qr}" alt=""/></div>` : '')
+    + '</div>'
+    + '<table><thead><tr>'
+    + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '交期要求', '备注']
+        .map((h) => `<th>${esc(h)}</th>`).join('')
+    + '</tr></thead><tbody>' + trs
+    + `<tr class="sum"><td colspan="5" class="c">总　计</td>`
+    + `<td class="r">${esc(fmtNum(totalQty))}</td>`
+    + '<td></td><td></td></tr>'
+    + '</tbody></table>'
+    + PU_NOTES_HTML
+  const ok = printInPage('送货单-合单-' + (headNo || ''), body, opts)
   if (!ok) alert(PRINT_FAIL_MSG)
   return ok
 }

@@ -22,6 +22,8 @@ export { roundDecimal } from '@core/panel/calcRules'
 export {
   printPuOrder, printPuOrderNoAmount, printQcReturn,
   printProductCards, printLocationCards, printProductionTask, woQrText,
+  // 合单送货单(2026-12-07):N 张同供应商采购订单合打一张送货单,行带来源订单号与赠品数量
+  printPuDeliveryNoteMerged,
 } from './print-formats'
 /**
  * 出货单(2026-11-28):销售出库单的对外联单 —— 同一物料合成一行、批号进「备注」。
@@ -760,6 +762,39 @@ export async function puPrintBuyerContactAdd(payload) {
  */
 export async function puPrintBuyerContactSave(contacts) {
   return unwrapStrict(await request.put('/px/puPrint/buyerContacts', { contacts: contacts || [] }))
+}
+
+/**
+ * 合单送货单(2026-12-07 用户口径「无金额打印(送货单)也需要有和合单生单一样的功能」):
+ * 一次提交多张**同一供应商**采购订单的行/数量/赠品数量,服务端逐单落「无金额」快照,
+ * 返合并后的落纸行(每行带 来源订单号),前端只出一张纸。
+ */
+export async function puPrintMerge(payload) {
+  return unwrapStrict(await request.post('/px/puPrint/merge', payload || {}))
+}
+
+/* ── 供应商采购打印·日期范围偏好(2026-12-07):全局默认 + 每家供应商覆盖并记忆 ─────────
+ * 供应商会话:GET 取自己的覆盖(没有覆盖回落到全局默认);POST 存自己的覆盖。
+ * 供应商权限配置页:GET/POST /defaults 读写全局默认(后端 requireAccountConfig)。 */
+
+/** 当前会话生效的打印日期范围 { dateFrom, dateTo, source, canSave, supplierCode } */
+export async function supplierPortalPref() {
+  return unwrap(await request.get('/supplier/portal/pref'))
+}
+
+/** 供应商保存自己的日期范围覆盖(存到自己账号;内部账号后端会拒) */
+export async function supplierPortalSavePref(dateFrom, dateTo) {
+  return unwrapStrict(await request.post('/supplier/portal/pref', { dateFrom: dateFrom || '', dateTo: dateTo || '' }))
+}
+
+/** 全局默认日期范围(供应商权限配置页) */
+export async function supplierPortalDefaults() {
+  return unwrap(await request.get('/supplier/portal/defaults'))
+}
+
+/** 保存全局默认日期范围(供应商权限配置页) */
+export async function supplierPortalSaveDefaults(dateFrom, dateTo) {
+  return unwrapStrict(await request.post('/supplier/portal/defaults', { dateFrom: dateFrom || '', dateTo: dateTo || '' }))
 }
 
 /** 保存「收料超送比例」(生单对话框改动即自动保存):落系统参数 receive_over_ratio,传 0~1 小数 */

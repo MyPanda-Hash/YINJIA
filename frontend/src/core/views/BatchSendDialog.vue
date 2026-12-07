@@ -66,7 +66,8 @@
       <!-- 未勾选的行置灰 + 行内不可填(2026-11-17 客户口径「没有勾选为灰色而且不能有输入」;
            灰类见 core/selection/pickRowStyle.js,样式在 styles/index.css) -->
       <el-table ref="tableRef" :data="rows" row-key="lineKey" border size="small"
-                :row-class-name="rowClassRows" @selection-change="onPicked">
+                :row-class-name="rowClassRows" @selection-change="onPicked"
+                @cell-dblclick="onRowDblclick">
         <el-table-column type="selection" width="38" :selectable="rowSelectable" />
         <el-table-column prop="行号" :label="tt('行号')" width="44" />
         <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
@@ -89,6 +90,15 @@
                   :title="jdShort(row) ? tt('照「剩余」生单会超过金蝶未入库量（多出来的会超收）') : ''">
               {{ jdNum(row['金蝶未入库数量']) }}
             </span>
+          </template>
+        </el-table-column>
+        <!-- 在途占用数量(2026-12-12 客户口径「要能看到这行的余量被谁压着」):
+             金蝶未入库 − 占用数量 = 剩余可用;≤0 即「全部占用」,只拦生单、**不改可送上限**。
+             有占用的行**双击**看是哪几张单(见 OccupiedDocsDialog),点单号直接跳那张单。 -->
+        <el-table-column v-if="hasPending" :label="tt('占用数量')" width="80" align="right">
+          <template #default="{ row }">
+            <span :class="{ 'bsd-occ': occupiedQtyOf(row) > 0 }"
+                  :title="occupiedTip(row, tt)">{{ occupiedQtyText(row) }}</span>
           </template>
         </el-table-column>
         <el-table-column :label="tt('可送上限')" width="76" align="right">
@@ -144,7 +154,9 @@
              「状态是不是在错位置了」—— 它不该夹在赠品数量与计量单位之间) -->
         <el-table-column :label="tt('状态')" width="96" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                    :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
+            <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <span v-else>{{ tt('可加入') }}</span>
           </template>
         </el-table-column>
@@ -165,7 +177,8 @@
           <span class="bsd-tip">{{ tt('勾选即按该批次号生单；勾到多个批次号会按号分成多张单据') }}</span>
         </div>
         <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
-          :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked">
+          :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked"
+          @cell-dblclick="onRowDblclick">
           <el-table-column type="selection" width="38" :selectable="rowSelectable" />
           <el-table-column prop="行号" :label="tt('行号')" width="44" />
           <!-- 已打印这一层只多「批次号」一列(2026-12-04 用户口径:「已打印的区别就是批次号是由供应商过来的,
@@ -189,6 +202,13 @@
                     :title="jdShort(row) ? tt('照「剩余」生单会超过金蝶未入库量（多出来的会超收）') : ''">
                 {{ jdNum(row['金蝶未入库数量']) }}
               </span>
+            </template>
+          </el-table-column>
+          <!-- 在途占用数量:与上层同一列(已打印行也吃同一笔订单行占用 —— 后端按行号合计,不分层) -->
+          <el-table-column v-if="hasPending" :label="tt('占用数量')" width="80" align="right">
+            <template #default="{ row }">
+              <span :class="{ 'bsd-occ': occupiedQtyOf(row) > 0 }"
+                    :title="occupiedTip(row, tt)">{{ occupiedQtyText(row) }}</span>
             </template>
           </el-table-column>
           <el-table-column :label="tt('可送上限')" width="76" align="right">
@@ -230,7 +250,9 @@
                状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作为标识挂在前面,不占状态位。 -->
           <el-table-column :label="tt('状态')" width="120" align="center">
             <template #default="{ row }">
-              <el-tag v-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+              <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                      :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
+              <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
               <template v-else>
                 <el-tag size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
                 <span>{{ tt('可加入') }}</span>
@@ -242,6 +264,10 @@
         </el-table>
       </div>
     </div>
+    <!-- 占用单据(双击行打开):列这一行被哪几张未转ERP 的入库单 / 未生入库的暂收单压着,点单号跳转。
+         @jump ⇒ 本窗自己关掉:跳转后路由换面板,这个 append-to-body 的大窗不会跟着卸载,
+         不关就会把目标单整个盖住(2026-12-12 实测)。 -->
+    <OccupiedDocsDialog v-model="occOpen" :docs="occDocs" :subtitle="occSubtitle" @jump="closeSelf" />
     <template #footer>
       <el-button @click="fillRemaining">{{ tt('按剩余量填充') }}</el-button>
       <el-button @click="clearAll">{{ tt('清空') }}</el-button>
@@ -263,6 +289,9 @@ import { buildBatchSendLines, defaultPickKeys, sumPickedQty, overAllowance } fro
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
+import { pendingOf, occupiedTip, occupiedQtyOf, occupiedQtyText, occupiedDocsOf } from '@core/selection/orderPending'
+// 双击行 → 「占用单据」小弹窗(两个生单弹窗共用一份,不各写一套)
+import OccupiedDocsDialog from '@core/selection/OccupiedDocsDialog.vue'
 import { hasKingdeeQty, kingdeeShort } from '@core/selection/pushGenerateLines'
 
 const engine = usePanelRuntime()
@@ -368,6 +397,29 @@ const totalQty = computed(() =>
    数据来自后端 batchLines 的候选行(`金蝶已入库数量` / `金蝶未入库数量`);
    源面板没有这两个字段时 hasKingdeeQty=false,列不出现。 */
 const hasKingdee = computed(() => allRows.value.some((r) => hasKingdeeQty(r)))
+/** 有没有「在途占用」这一档(只有采购订单链路有;后端 apply 会给 `在途占用数量` 键) */
+const hasPending = computed(() => allRows.value.some((r) => pendingOf(r).occ !== undefined))
+
+/* ── 双击行 → 占用单据弹窗(2026-12-12 客户口径「双击能看是哪几张单占着」)────────────
+   只读:列单号 + 该单属于哪个面板,点单号跳那张单。没有占用的行双击什么都不做(不弹空窗)。 */
+const occOpen = ref(false)
+const occDocs = ref([])
+const occSubtitle = ref('')
+function onRowDblclick(row) {
+  const docs = occupiedDocsOf(row)
+  if (!docs.length) return
+  occDocs.value = docs
+  occSubtitle.value = [
+    `${tt('行号')} ${row?.行号 ?? ''}`.trim(),
+    String(row?.物料编码 || ''),
+    `${tt('占用数量')} ${occupiedQtyOf(row)}`,
+  ].filter(Boolean).join(' · ')
+  occOpen.value = true
+}
+/** 从「占用单据」跳走时把本窗也关掉(否则 append-to-body 的大窗盖住目标单) */
+function closeSelf() {
+  emit('update:modelValue', false)
+}
 const jdNum = (v) => (v === null || v === undefined || v === '' ? '-' : v)
 /** 剩余 > 金蝶未入库 ⇒ 照剩余送料会超收(标黄 + 悬浮提示) */
 const jdShort = (row) => kingdeeShort(row)
@@ -388,9 +440,12 @@ function capOf(row) {
   // 注:不再按「行关闭状态」拦 —— 该字段与"是否收满"100% 共线,分不出"关闭/没到货",见
   // docs/development/生单带入金蝶行关闭状态-20261205.md §七(撤回说明)。
   if (row?.已完成) return 0
-  if (row?.rowKind === 'printed') return Math.max(0, Number(row.可送上限 || 0))
-  // 2026-11-09:超送量按该行单位精度取整(计件单位整数、kg/米 3 位);精度由服务端逐行下发
-  return overAllowance(row.数量, row.已送数量, row.已退回数量, overRatioPct.value, row?.小数位数 ?? 2)
+  const raw = row?.rowKind === 'printed'
+    ? Math.max(0, Number(row.可送上限 || 0))
+    // 2026-11-09:超送量按该行单位精度取整(计件单位整数、kg/米 3 位);精度由服务端逐行下发
+    : overAllowance(row.数量, row.已送数量, row.已退回数量, overRatioPct.value, row?.小数位数 ?? 2)
+  // 2026-12-12:只判「全部占用/已完成」拦生单,**不改可送上限**(超送额度维持原口径)
+  return raw
 }
 /** 该行输入框精度 = 单位小数位数(计件 0 位:不让填 0.5 个;kg/米 3 位) */
 function precisionOf(row) {
@@ -637,4 +692,6 @@ async function confirm() {
 .bsd-tip { color: #8b9893; }
 /* 金蝶未入库列(2026-11-27):与合单生单同色,提示"照剩余送会超收" */
 .bsd-jd-short { color: #d46b08; font-weight: 600; border-bottom: 1px dashed #f0a020; cursor: help; }
+/* 在途占用数量列(2026-12-12):>0 才描红加粗,0 显示成灰色「-」——一屏量多时重点才看得出来 */
+.bsd-occ { color: #c45656; font-weight: 600; cursor: help; }
 </style>

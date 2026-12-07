@@ -191,9 +191,13 @@ test('组件按 结果列数 渲染 1..n 个格子(可增删列),不再是固定
   assert.match(src, /removeResultColumnAt\(gi\)/, '每列表头的 × 要能删掉指定那一列')
   assert.match(src, /function removeResultColumnAt/, '删列逻辑要在(右侧各列左移 + 末列清空)')
   assert.match(src, /row\[RESULT_KEYS\[i\]\] = row\[RESULT_KEYS\[i \+ 1\]\]/, '删中间列要把右侧各列左移')
-  // 原来那一格是 type="textarea" + maxlength="500" 的自由文本域;格子是单值输入
-  assert.ok(!/type="textarea"[\s\S]{0,200}maxlength="500"/.test(src),
-    '检测结果的自由文本域应已换成 1..n 个单值格子')
+  // 2026-12-07:结果格是**每列一个**多行域(长结果如「铝:0.95 ppb 铁:…」自动换行),
+  // 不再是"一个自由文本域装所有结果";单值格 + 1..n 循环仍必须成立。
+  assert.match(
+    src,
+    /v-for="k in resultKeys"[\s\S]{0,800}?v-model="row\[k\]"[\s\S]{0,160}?type="textarea"/,
+    '检测结果必须按列渲染多行格(每格绑 row[k])'
+  )
   // 列多了要能横向滚动,不能被纸面宽度挤掉
   assert.match(src, /class="qr-table-scroll"/, '表体要套横向滚动容器')
 })

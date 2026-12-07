@@ -25,7 +25,7 @@
       <span v-if="docMode" class="sm-back" @click="goList">‹</span>
       <div class="sm-head">
         <span class="sm-title">{{ docMode ? (head.材料名 || docNo) : tt('自制料制程拍照') }}</span>
-        <span class="sm-sub">{{ docMode ? `${head.主批次 || ''} · ${docNo}` : tt('选一张电脑上已保存的单据,按子批次逐件拍正反面') }}</span>
+        <span class="sm-sub">{{ docMode ? `${head.主批次 || ''} · ${docNo}` : tt('选一张电脑上已保存的单据,按子批次逐件拍流程卡和配料表') }}</span>
       </div>
       <span v-if="docMode" class="sm-state" :class="{ done: progress.done === progress.total && progress.total > 0 }">
         {{ progress.done }}/{{ progress.total }}
@@ -51,23 +51,52 @@
           <el-button type="primary" size="large" :loading="loading" @click="loadList">{{ tt('查询') }}</el-button>
         </div>
         <div class="sm-hint">
-          {{ tt('这里只列电脑端「制程记录录入」已经新增并保存的单据;手机上不建单') }}
+          {{ tt('这里只列电脑端「制程记录录入」已经保存的单据;手机上不建单') }}
         </div>
       </section>
 
       <section class="sm-card">
-        <div class="sm-sec"><span>{{ tt('可拍照的单据') }}</span><span class="sm-sec-num">{{ docs.length }}</span></div>
-        <div v-if="!docs.length" class="sm-empty">{{ tt('还没有已保存的制程记录:请先在电脑端新增并保存') }}</div>
+        <div class="sm-sec">
+          <span>{{ tt('可拍照的单据') }}</span>
+          <span class="sm-sec-num">{{ savedDocs.length }}</span>
+          <span class="sm-sec-hint">{{ tt('只显示电脑端已保存的单据') }}</span>
+        </div>
+        <div v-if="!savedDocs.length" class="sm-empty">{{ tt('还没有已保存的制程记录:请先在电脑端新增并保存') }}</div>
+      </section>
+
+      <!--
+        三段各自**独立一张卡**(2026-12-08 用户口径「每个展开应该是自己对应的,而不是合在一个大块里面」):
+          ① 没录子批次(有才显示) ② 待拍照 ③ 已拍照完成(排最下方)
+        每张卡 = 自己的段标题 + 自己那几张单据卡片;收起只影响**这一张卡**,不会把别段的单卷进同一个大块里。
+        段边界仍由 business/selfmadePhoto.js#groupDocs 算(打平 rows + 每段 from/to)。
+      -->
+      <section
+        v-for="sec in visibleSections"
+        :key="sec.key"
+        class="sm-card sm-card-group"
+        :class="{ 'sm-card-done': sec.complete }"
+      >
+        <div class="sm-group" :class="{ done: sec.complete, collapsed: sec.collapsed }" @click="toggleGroup(sec.key)">
+          <span class="sm-group-arrow">{{ sec.collapsed ? '▸' : '▾' }}</span>
+          <span class="sm-group-lab">{{ tt(sec.label) }}</span>
+          <span class="sm-group-num">{{ sec.total }}</span>
+          <span v-if="sec.key === 'shoot'" class="sm-group-sub">
+            {{ tt('已完成') }} {{ sec.done }} / {{ seriesOf(sec.key).total }} {{ tt('件') }}
+          </span>
+          <span v-else-if="sec.complete" class="sm-group-sub">{{ tt('照片数量完整') }}</span>
+          <span class="sm-group-tip">{{ sec.collapsed ? tt('展开') : tt('收起') }}</span>
+        </div>
+
         <div
-          v-for="d in docs"
+          v-for="d in listRows.slice(sec.from, sec.to)"
           :key="d.单据编号"
           class="sm-doc"
-          :class="{ 'sm-doc-blank': !shootableOf(d).canShoot }"
+          :class="{ 'sm-doc-blank': !shootableOf(d).canShoot, 'sm-doc-done': sec.complete }"
           @click="openDoc(d.单据编号)"
         >
           <div class="sm-doc-l1">
             <span class="sm-doc-no mono">{{ d.单据编号 }}</span>
-            <span class="sm-doc-state" :class="{ done: d.状态 === '已拍完', warn: d.状态 === '待拍照' }">{{ tt(d.状态) }}</span>
+            <span class="sm-doc-state" :class="{ done: docComplete(d), warn: !docComplete(d) && d.状态 === '待拍照' }">{{ tt(d.状态) }}</span>
           </div>
           <div class="sm-doc-l2">
             <span class="sm-doc-name">{{ d.材料名 || '—' }}</span>
@@ -84,6 +113,9 @@
             {{ shootableTip(d) }}
           </div>
         </div>
+
+        <!-- 收起后仍让人知道这一张卡里还有什么,不点也能看出条数(标题上已有数字,这里只补一句空态) -->
+        <div v-if="!sec.collapsed && !sec.total" class="sm-empty">{{ tt('这一组暂时没有单据') }}</div>
       </section>
     </template>
 
@@ -130,7 +162,7 @@
           </el-button>
         </div>
         <div class="sm-hint">
-          {{ tt('一件拍两面:先正面、后反面;两面都有才算这一件完成,然后自动跳下一件') }}
+          {{ tt('一件拍两面:先拍流程卡、后拍配料表;两张都有才算这一件完成,然后自动跳下一件') }}
           <span v-if="progress.shot > 0" class="sm-hint-zoom"> · {{ tt('点照片可放大看效果') }}</span>
         </div>
       </section>
@@ -206,6 +238,7 @@ import {
 import { hasNativeCamera, takeNativePhoto } from '@/business/nativeCamera'
 import {
   FACES, hasPhoto, anchorOf, rowProgress, photoProgress, nextPhotoTask, docShootable,
+  docComplete, groupDocs, isSavedDoc,
 } from '@/business/selfmadePhoto'
 
 const PANEL = 'RD_SELFMADE'
@@ -221,6 +254,13 @@ const errText = ref('')
 const okText = ref('')
 const keyword = ref('')
 const docs = ref([])
+/**
+ * 列表分段的折叠状态(2026-12-08 用户口径「下面可以收缩和扩展」「已拍照完成的……也是可收缩可扩展的」)。
+ *
+ * <p>默认:「待拍照」展开,「已拍照完成」**收起**(现场手机上一眼就要看到还要拍的,完成的单不该占屏),
+ * 「没录子批次」展开(那是要回电脑端处理的事)。记住用户点过什么,切回列表不会被重置。
+ */
+const collapsed = reactive({ noBatch: false, shoot: false, done: true })
 const head = ref({})
 const rows = ref([])
 /** 当前要拍的那一面:子批次行 + face(顺序由 nextPhotoTask 算) */
@@ -232,6 +272,33 @@ const thumbById = reactive({})
 
 const progress = computed(() => photoProgress(rows.value))
 const canClear = computed(() => !!task.value && hasPhoto(task.value.row, task.value.face))
+
+/**
+ * 列表口径(2026-12-08 用户口径「单据显示只显示已保存的单据(现在显示的垃圾单据太多了)」):
+ * 后端已按「点过保存 / 录过子批次 / 拍过照片」过滤一遍(见 SelfmadePhotoService.docs),
+ * 这里是**第二道** —— 后端是老 jar 时也不会把半成品列出来。判据在 business/selfmadePhoto.js。
+ */
+const savedDocs = computed(() => (docs.value || []).filter((d) => isSavedDoc(d)))
+/** 打平后的列表行 + 三段边界(折叠的段不产出行);纯逻辑带单测 */
+const grouped = computed(() => groupDocs(savedDocs.value, collapsed))
+const sections = computed(() => grouped.value.sections)
+/** 列表真正渲染的卡片(折叠的段已剔除) */
+const listRows = computed(() => grouped.value.rows)
+/** 段标题只在「有内容」时出现;「没录子批次」是异常态 —— 一条都没有就连标题都不显示 */
+const visibleSections = computed(() => sections.value.filter((s) => s.key !== 'noBatch' || s.total > 0))
+
+/** 某一段的总件数(段标题上「已完成 a / b 件」的分母) */
+function seriesOf(key) {
+  const list = key === 'noBatch'
+    ? savedDocs.value.filter((d) => (Number(d.行数) || 0) <= 0)
+    : savedDocs.value.filter((d) => (Number(d.行数) || 0) > 0 && docComplete(d) === (key === 'done'))
+  return { total: list.reduce((s, d) => s + (Number(d.行数) || 0), 0) }
+}
+
+/** 收缩 / 展开某一段(点段标题即切换;只影响**这一张卡**,2026-12-08) */
+function toggleGroup(key) {
+  collapsed[key] = !collapsed[key]
+}
 
 const fileEl = ref(null)
 /** 这一次选文件是给哪一面(没有 = 走"当前要拍的那一面") */
@@ -550,6 +617,33 @@ async function clearFaceOf(rowIndex, faceKey) {
 .sm-prog { margin-top: 8px; }
 
 .sm-doc { margin-top: 8px; padding: 10px; border-radius: 6px; background: var(--el-fill-color-lighter); border-left: 3px solid var(--el-color-warning); cursor: pointer; }
+/* 已拍照完成段:整卡压成绿色左边条 + 略淡,与"还要拍"的一眼分开(2026-12-08) */
+.sm-doc-done { border-left-color: var(--el-color-success); opacity: .9; }
+
+/* ── 三段各自一张卡(2026-12-08 用户口径「每个展开应该是自己对应的,而不是合在一个大块里面」)──
+   每张卡的标题行就是可点的折叠条:负 margin 把标题铺满卡片内边距,视觉上像卡片自带的一条标题带。 */
+.sm-card-group { padding: 10px 12px 12px; }
+.sm-card-group .sm-group { margin: -10px -12px 0; padding: 10px 12px; border-radius: 8px 8px 0 0; background: transparent; }
+.sm-card-group .sm-group.done { background: var(--el-color-success-light-9); }
+/* 收起时整张卡只剩标题条 ⇒ 标题条自己圆成一张小卡 */
+.sm-card-group .sm-group.collapsed { border-radius: 8px; }
+.sm-card-done { border-color: var(--el-color-success-light-7); }
+
+/* 段标题(可点收缩/展开):整行 44px 高,车间手指好按 */
+.sm-group {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 13px; font-weight: 600; color: var(--el-text-color-primary);
+  cursor: pointer; user-select: none; min-height: 44px; box-sizing: border-box;
+}
+.sm-group.done { color: var(--el-color-success-dark-2); }
+.sm-group-arrow { flex: none; width: 14px; font-size: 12px; }
+.sm-group-lab { flex: none; }
+.sm-group-num { min-width: 20px; padding: 0 6px; border-radius: 10px; text-align: center;
+  background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-size: 12px; font-weight: 500; }
+.sm-group.done .sm-group-num { background: var(--el-bg-color); color: var(--el-color-success-dark-2); }
+.sm-group-sub { font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
+.sm-group-tip { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--el-text-color-placeholder); }
+.sm-sec-hint { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
 .sm-doc-l1 { display: flex; align-items: center; gap: 8px; }
 .sm-doc-no { font-size: 14px; font-weight: 600; }
 .sm-doc-state { margin-left: auto; padding: 0 6px; border-radius: 4px; font-size: 11px; background: var(--el-color-info-light-9); color: var(--el-color-info-dark-2); }

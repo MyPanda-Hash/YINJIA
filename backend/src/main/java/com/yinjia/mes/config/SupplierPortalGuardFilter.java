@@ -129,6 +129,15 @@ public class SupplierPortalGuardFilter extends OncePerRequestFilter {
         if (path.equals("/api/px/puPrint/lines")) return true;
         if (path.equals("/api/px/puPrint/quotas")) return true;
         if (path.equals("/api/px/puPrint/twin")) return true;
+        // 合单送货单选单(2026-12-07 用户口径「无金额打印(送货单)也要有和合单生单一样的功能」):
+        // 候选来源必须走同一条「已审核 + 还有未送量」口径(VoucherFlowService.sources)。
+        // 供应商会话只能查 SUPPLIER_PU_ORDER —— QueryService.enforceSupplierScope 在服务端二次收口,
+        // 传别的面板/别的供应商条件一律 403,故放行这一条不扩大数据范围。
+        if (path.equals("/api/px/voucherFlow/sources")) return true;
+        // 合单送货单(2026-12-07 用户口径「无金额打印(送货单)也要有和合单生单一样的功能」):
+        // 供应商自己勾自己供应商的订单打一张合并送货单;归属核对在 PxController(逐单
+        // requirePrintRecordAccess),混别的供应商一律 403。
+        if (path.equals("/api/px/puPrint/merge")) return true;
         return path.equals("/api/auth/logout")
                 || path.equals("/api/auth/changePassword")
                 || path.equals("/api/auth/perms")

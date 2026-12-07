@@ -375,6 +375,27 @@ public class PxController {
     }
 
     /**
+     * 合单送货单(2026-12-07 用户口径「采购订单的无金额打印(送货单)也需要有和合单生单一样的功能,
+     * 也需要考虑赠品数量」):一次勾多张**同一供应商**的采购订单 → 各落一份「无金额」记录、出一张合并送货单。
+     *
+     * <p>body = {@code { orders: [{ orderNo, lines: [{采购订单行id, 打印数量, 赠品数量}] }] }}。
+     * 权限与单张打印同源:逐单 requirePrintRecordAccess(供应商只能合自己供应商的订单)。
+     */
+    @PostMapping("/puPrint/merge")
+    @SuppressWarnings("unchecked")
+    public ApiResult<Map<String, Object>> puPrintMerge(@RequestBody Map<String, Object> body) {
+        List<Map<String, Object>> orders = new java.util.ArrayList<>();
+        if (body != null && body.get("orders") instanceof List<?> l) {
+            for (Object o : l) {
+                if (o instanceof Map<?, ?> m) orders.add(new LinkedHashMap<>((Map<String, Object>) m));
+            }
+        }
+        if (orders.isEmpty()) throw new IllegalArgumentException("请至少选择一张采购订单");
+        for (String no : puPrint.orderNosOf(orders)) requirePrintRecordAccess(no);
+        return ApiResult.ok(puPrint.printMerged(orders, currentUser()));
+    }
+
+    /**
      * 对着另一版式打印(2026-11-09 用户口径「可以相互对着打印」):
      * 按这张现有记录的行/数量,用**另一个打印版式**再出一张(有金额 ↔ 无金额),两张纸互写 对应单号。
      */

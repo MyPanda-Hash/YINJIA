@@ -32,7 +32,7 @@ import java.util.Map;
  *   GET  /api/px/semi/print/open     未打印:还没称重 / 还有件没打标签
  *   GET  /api/px/semi/print/docs     已打印:有件且每件都打过
  *   GET  /api/px/semi/print/doc      一张单:混料抬头 + 已称的件
- *   POST /api/px/semi/print/weigh    称重加一件(返回该件的标签内容)
+ *   POST /api/px/semi/print/weigh    称重提交(这一单唯一一件成品;第二件拒绝)
  *   POST /api/px/semi/print/undo     撤回一件(未领走的才允许)
  *   POST /api/px/semi/print/printed  记一次标签打印(件 asp_print + 1)
  *  半成品领料(页面码 SEMI_PICK;写词 pick)
@@ -105,7 +105,8 @@ public class SemiController {
     }
 
     /**
-     * **称重一件**:重量 &gt; 0 才落库(半成品是称出来的,0 只代表没读到秤)。
+     * **称重提交**:这一单的成品过秤落库 —— 重量 &gt; 0 才写(半成品是称出来的,0 只代表没读到秤);
+     * 一张混料单只有一件成品(2026-12-07 用户口径),已经有件就 400 拒绝。
      *
      * @param body {混料单号, 重量, 来源?}
      */
@@ -116,7 +117,7 @@ public class SemiController {
     }
 
     /**
-     * 撤回一件(称错重量):只删**还没被半成品领料领走**的件。
+     * 重新过秤(称错重量):只删**还没被半成品领料领走**的那一件。
      *
      * @param body {行id}
      */

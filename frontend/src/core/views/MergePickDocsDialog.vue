@@ -65,7 +65,7 @@
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="tt('选择采购订单')"
+    :title="isDelivery ? tt('选择采购订单（合单送货单）') : tt('选择采购订单')"
     width="96vw"
     top="4vh"
     class="mpd-dialog"
@@ -83,14 +83,20 @@
           {{ tt('只能选同一供应商的采购订单') }}: {{ lockSupplier }}
           <el-button v-if="!supplier" link type="primary" size="small" @click="clearLock">{{ tt('清除') }}</el-button>
         </span>
+        <!-- 供应商会话(2026-12-07):供应商过滤**必须锁死**、不可打开(用户口径「供应商过滤是必须的,
+             不能够打开,每个供应商只能看自己的」)。真正范围由服务端 QueryService 强制,这里只是把入口藏掉。 -->
+        <span v-else-if="supplierLocked" class="mpd-chip mpd-lock">
+          {{ tt('供应商过滤已锁定') }}: {{ supplierLabel || supplier }}
+        </span>
         <span v-if="lockSupplier" class="mpd-tip">{{ tt('列表已只显示这一家的单据，可用关键字继续模糊搜索') }}</span>
+        <span v-else-if="supplierLocked" class="mpd-tip">{{ tt('每个供应商只能看到自己的采购订单') }}</span>
         <!-- 关键字:模糊搜索(单号 / 供应商 / 物料编码 / 物料名称 都能命中) —— 与列表页搜索框同一口径,
              勾了第一张单后这里就在"这一家"的范围里继续模糊筛 -->
         <el-input v-model="keyword" size="small" style="width: 210px" clearable
                   :placeholder="tt('关键字：单号/供应商/物料')" @keyup.enter="load(1)" @clear="load(1)" />
         <!-- 供应商可手打片段(还没锁定时):合单必须同一家,先按供应商收窄才找得到"两张同家的单"。
              服务端「供应商」是参照字段(默认等值),片段搜索靠控制键 `_fuzzy`(= 该字段按 LIKE) -->
-        <el-input v-if="!lockSupplier" v-model="supplierKw" size="small" style="width: 150px" clearable
+        <el-input v-if="!lockSupplier && !supplierLocked" v-model="supplierKw" size="small" style="width: 150px" clearable
                   :placeholder="tt('供应商')" @keyup.enter="load(1)" @clear="load(1)" />
         <el-date-picker v-model="dateFrom" size="small" type="date" value-format="YYYY-MM-DD"
                         :placeholder="tt('开始日期')" style="width: 130px" clearable @change="load(1)" />
@@ -102,15 +108,20 @@
              所以勾选框本身写清它干的是什么,并且**默认勾上**:
                勾上 = 服务端把"每一行都已收满/已无可送量"的单整张剔除(默认,看不到已完成的单);
                取消勾选 = 不过滤,这些单照常列出并打「已完成」标(复查历史单、解释为什么没得选时用)。 -->
+        <!-- 过滤口径(2026-12-07 用户口径「整单完成才需要过滤。是行明细的已完成不需要显示，也不做行过滤」):
+             只按**整单**过滤(服务端 includeDone=false 剔除"没有一行还能加"的单);
+             单行已完成既不显示、也不剔除,能不能打印由合单送货单里的「剩余可打」判断。 -->
         <el-checkbox v-model="filterDone" size="small"
-                     :title="tt('勾选时隐藏已全部完成的单据；取消勾选可查看')"
+                     :title="tt('勾选时隐藏整单已全部完成的单据；单行已完成不影响')"
                      @change="load(1)">{{ tt('过滤已完成单据') }}</el-checkbox>
         <el-button size="small" type="primary" :loading="loading" @click="load(1)">{{ tt('查询') }}</el-button>
       </div>
 
       <!-- 表:一张单据占一组行,组内**一行一个物料**(2026-11-28 客户口径「和金蝶一样,一个单据,多个物料分行」) -->
-      <div class="mpd-hint">{{ tt('选单加入合单：已加入的明细只补还没进来的行，不会重复') }}
-        · {{ tt('灰显的明细行已经在合单页面里') }}</div>
+      <div class="mpd-hint">
+        <template v-if="isDelivery">{{ tt('勾选要合单打印的采购订单：整单完成才默认过滤，单行已完成不显示也不影响；同一供应商才能合在一张送货单上') }}</template>
+        <template v-else>{{ tt('选单加入合单：已加入的明细只补还没进来的行，不会重复') }} · {{ tt('灰显的明细行已经在合单页面里') }}</template>
+      </div>
       <el-table ref="tableRef" v-loading="loading" :data="flatRows" row-key="__key" size="small" border height="470"
                 :empty-text="tt('没有可加入的已审核采购订单')" :span-method="spanMethod"
                 :row-class-name="rowClassName" @row-click="onRowClick">
@@ -158,15 +169,20 @@
         <el-table-column :label="tt('单位')" width="44" align="center">
           <template #default="{ row }">{{ lineText(row, UNIT_KEYS) }}</template>
         </el-table-column>
-        <el-table-column :label="tt('数量')" width="62" align="right">
+        <el-table-column :label="isDelivery ? tt('采购订单数量') : tt('数量')" width="86" align="right">
           <template #default="{ row }">{{ lineNum(row, '数量') }}</template>
+        </el-table-column>
+        <!-- 送货单选单(2026-12-07 用户口径「选单界面只需要显示采购订单数量和已打印数量」):
+             只多一列已打印数量(无金额版式),不再摆 已退回/金蝶未入库。 -->
+        <el-table-column v-if="isDelivery" :label="tt('已打印数量')" width="86" align="right">
+          <template #default="{ row }">{{ lineNum(row, '已打印数量') }}</template>
         </el-table-column>
         <!-- 【2026-12-08 用户口径】「现在生单界面有退回数量但是合单生单界面没有，是不是需要补充完整」
              —— 后端 sources 一直有回这个键(VoucherFlowService 已退回数量)，只是合单这里没摆出来。
              值 = **退货回冲量**(MES 暂收退回单 + 金蝶采购退货单两路相加，见 BatchService.returnedByOrderLine)，
              它已经加进「剩余/可送上限」(剩余 = 数量 − 已生单 + 已退回)。
              没有它，现场看到「已生单 1064 / 剩余 0」会以为额度回不来 —— 正是 PI-2026-12-0006 的困惑。 -->
-        <el-table-column width="66" align="right">
+        <el-table-column v-if="!isDelivery" width="66" align="right">
           <template #header>
             <span :title="tt('已退回 = 这张订单行已退回的数量（MES 暂收退回单 + 金蝶采购退货单）；退货会把额度还给订单，因此已计入剩余与可送上限')">{{ tt('已退回') }}</span>
           </template>
@@ -183,7 +199,7 @@
              · 「剩余」没有丢:仍在这个格的悬浮提示里,合单页面也还按它预填数量。
              标黄两种情形(提示文案各自说清):① 剩余 > 金蝶未入库(照剩余生单会超收);
              ② 本系统已送完但还有超送额度(这行照样能收,别以为没得送)。 -->
-        <el-table-column width="78" align="right">
+        <el-table-column v-if="!isDelivery" width="78" align="right">
           <template #header>
             <span :title="tt('金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余')">{{ tt('金蝶未入库') }}</span>
           </template>
@@ -200,9 +216,13 @@
                可加入 = 还没进合单,可以勾/补进来。
              2026-12-02 客户口径「应该显示**每一行**是否已完成或者可加入,而不是整个单据」
              ⇒ 这一列**不进 SPAN_COLS**(不纵向合并),一行一格,各判各的。 -->
-        <el-table-column :label="tt('状态')" width="86" align="center">
+        <!-- 合单送货单(2026-12-07 用户口径「是行明细的已完成不需要显示，也不做行过滤」):
+             整列隐藏 —— 单行已完成既不显示、也不参与过滤;是否还能打印由合单弹窗的「剩余可打」判断。 -->
+        <el-table-column v-if="!isDelivery" :label="tt('状态')" width="86" align="center">
           <template #default="{ row }">
-            <el-tag v-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                    :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
+            <el-tag v-else-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <el-tag v-else-if="isLineAdded(row)" size="small" type="success">{{ tt('已添加') }}</el-tag>
             <el-tag v-else size="small">{{ tt('可加入') }}</el-tag>
           </template>
@@ -238,7 +258,7 @@
         {{ tt('已选') }} <b>{{ pickedNos.length }}</b> {{ tt('张单据') }}
       </span>
       <el-button @click="close">{{ tt('取消') }}</el-button>
-      <el-button type="primary" :disabled="!pickedNos.length" @click="confirm">{{ tt('加入合单') }}</el-button>
+      <el-button type="primary" :disabled="!pickedNos.length" @click="confirm">{{ isDelivery ? tt('确定') : tt('加入合单') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -251,6 +271,7 @@ import { usePanelRuntime } from '@core/panel-runtime'
 // 金蝶行级执行量的取数与判定**不在这里重写**:生单/分批两个对话框已有一套带单测的纯函数
 // (2026-11-27 客户口径那批),选单窗直接复用,免得三处各算一遍迟早漂。
 import { kingdeeShort, kingdeeUnrecvOf } from '@core/selection/pushGenerateLines'
+import { pendingOf, occupiedTip } from '@core/selection/orderPending'
 
 const engine = usePanelRuntime()
 
@@ -288,8 +309,25 @@ const props = defineProps({
   addedLineKeys: { type: Array, default: () => [] },
   /** 已加入单据的供应商:一旦有值就锁死,只列这一家的订单(合单只允许同一供应商) */
   supplier: { type: String, default: '' },
+  /** 供应商会话:供应商过滤**锁死不可打开**(2026-12-07 用户口径「供应商过滤是必须的,不能够打开,
+   *  每个供应商只能看自己的」)。数据范围由服务端强制(QueryService.enforceSupplierScope),
+   *  这里只负责把输入框藏掉并显示锁定提示 —— 不传 supplier(避免拿名称当条件时名称缺失查空)。 */
+  supplierLocked: { type: Boolean, default: false },
+  /** 锁定态下显示的供应商名(纯展示) */
+  supplierLabel: { type: String, default: '' },
+  /**
+   * 用途(2026-12-07):'merge' = 合单生单选单(原有行为,一个字节不变);
+   * 'delivery' = 合单送货单选单(同一份候选来源,只是标题/提示/按钮文案不同,不参与「已添加」判定)。
+   */
+  mode: { type: String, default: 'merge' },
+  /** 打开时的默认日期范围(合单送货单用:供应商配置/上次选择的范围) */
+  defaultDateFrom: { type: String, default: '' },
+  defaultDateTo: { type: String, default: '' },
 })
 const emit = defineEmits(['update:modelValue', 'confirm'])
+
+/** 是否「合单送货单」模式:只改文案与"已添加"判定,选单/翻页/勾选逻辑与合单生单共用一份 */
+const isDelivery = computed(() => String(props.mode || 'merge') === 'delivery')
 
 const PAGE_SIZE = 20
 const pageSize = PAGE_SIZE
@@ -493,7 +531,9 @@ function rowClassName({ row }) { return isLineAdded(row) ? 'mpd-added-line' : ''
  * —— 客户口径「为什么会出现两个状态,一个状态就够了」。
  */
 function usableLinesOf(doc) {
-  return itemsOf(doc).filter((it) => !it.已完成)
+  const items = itemsOf(doc)
+  // 合单送货单:不做"已完成"剔除 —— 已完成只代表金蝶收满,打印额度(未打印量)仍可能 >0
+  return isDelivery.value ? items : items.filter((it) => !it.已完成)
 }
 
 /**
@@ -529,7 +569,7 @@ function toggleDoc(doc, on) {
   if (on) map.set(no, doc)
   else map.delete(no)
   pickedDocs.value = map
-  if (props.supplier) return
+  if (props.supplier || props.supplierLocked) return
   if (!map.size) {
     if (chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
     return
@@ -548,7 +588,7 @@ function toggleAllPage(on) {
     // 取消本页全选 = 只放开**本页**这些单据;跨页勾的其他单必须留着(否则翻一页回来全白勾)
     for (const d of rows.value) map.delete(noOf(d))
     pickedDocs.value = map
-    if (!props.supplier && !map.size && chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
+    if (!props.supplier && !props.supplierLocked && !map.size && chosenSupplier.value) { chosenSupplier.value = ''; load(1) }
     return
   }
   const list = selectableDocs.value
@@ -556,7 +596,7 @@ function toggleAllPage(on) {
   const sup = lockSupplier.value || supplierOf(list[0])
   for (const d of list) if (!sup || supplierOf(d) === sup) map.set(noOf(d), d)
   pickedDocs.value = map
-  if (!props.supplier && sup && sup !== chosenSupplier.value) {
+  if (!props.supplier && !props.supplierLocked && sup && sup !== chosenSupplier.value) {
     chosenSupplier.value = sup
     load(1)
   }
@@ -593,8 +633,11 @@ async function fetchPage(page) {
     // 参照字段默认等值匹配;手打片段要 LIKE ⇒ 显式声明该字段按模糊走(见 QueryService `_fuzzy`)
     condition['_fuzzy'] = '供应商'
   }
-  if (dateFrom.value) condition['开始日期'] = dateFrom.value
-  if (dateTo.value) condition['结束日期'] = dateTo.value
+  // 日期范围(2026-12-07):doc 模式的 queryFormDataList **不认**字段标签「开始日期/结束日期」,
+  // 必须用控制键 `_dateFrom/_dateTo`(QueryService.appendDateRangeFilter 只对订单族认)。
+  // 2026-12-07 之前这里传的是 开始日期/结束日期 ⇒ 选单窗的日期选择器其实一直没生效。
+  if (dateFrom.value) condition['_dateFrom'] = dateFrom.value
+  if (dateTo.value) condition['_dateTo'] = dateTo.value
   const res = await engine.purchaseFlowSources({
     sourcePanel: props.sourcePanel,
     targetPanel: props.targetPanel,
@@ -661,8 +704,9 @@ async function load(page = 1) {
 function onOpen() {
   keyword.value = ''
   supplierKw.value = ''
-  dateFrom.value = ''
-  dateTo.value = ''
+  // 日期范围(2026-12-07):合单送货单带供应商自己的默认范围(左栏同一个值);合单生单仍从空开始
+  dateFrom.value = String(props.defaultDateFrom || '')
+  dateTo.value = String(props.defaultDateTo || '')
   // 「过滤已完成单据」每次打开弹窗回到**默认勾上**(= 看不到已全部完成的单)。
   // 上一个用户/上一次取消过勾选不能把它变成默认,否则下一单会莫名其妙看到一堆已完成的单。
   filterDone.value = true
@@ -680,7 +724,10 @@ function confirm() {
   // 具体补哪些行由合单页面按 lineKey 去重,这里只做"至少勾了一张 / 同一供应商"两道闸。
   // ⚠ 用 `pickedDocs` 的快照,不是按本页 `rows` 反查 —— 跨页勾的单据不在本页列表里,反查会直接丢掉。
   const picks = [...pickedDocs.value.values()]
-  if (!picks.length) { ElMessage.warning(tt('请先勾选要加入合单的采购订单')); return }
+  if (!picks.length) {
+    ElMessage.warning(isDelivery.value ? tt('请先勾选要打印送货单的采购订单') : tt('请先勾选要加入合单的采购订单'))
+    return
+  }
   // 合单只允许同一供应商(金蝶选单也是必须先按往来单位筛)。
   // 锁定生效时列表里已经全是这一家,这里只兜"父组件没锁 + 用户一次勾了多家"的那种。
   const suppliers = [...new Set(picks.map(supplierOf).filter(Boolean))]

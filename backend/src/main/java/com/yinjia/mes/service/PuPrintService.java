@@ -135,6 +135,32 @@ public class PuPrintService {
     }
 
     /**
+     * 已打印量(按采购订单行):只统计**指定版式**、未作废的打印记录。
+     * 选单列表「已打印数量」列用(2026-12-07 用户口径:送货单选单只显示采购订单数量 + 已打印数量)。
+     */
+    public Map<Integer, Double> printedByLine(String orderNo, String format) {
+        String no = str(orderNo);
+        String fmt = normalizeFormat(format);
+        Map<Integer, Double> out = new HashMap<>();
+        List<Object> args = new ArrayList<>();
+        args.add(no);
+        StringBuilder sql = new StringBuilder(
+                "SELECT l.[采购订单行id] AS id, SUM(l.[打印数量]) AS q FROM " + LINE + " l"
+                        + " JOIN " + HEAD + " h ON h.[单据编号] = l.[单据编号]"
+                        + " WHERE h.[采购订单号] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                        + "   AND ISNULL(h.asp_cancel,'N') <> 'Y' AND l.[采购订单行id] IS NOT NULL");
+        if (fmt != null) {
+            sql.append(" AND h.[打印版式] = ?");
+            args.add(fmt);
+        }
+        sql.append(" GROUP BY l.[采购订单行id]");
+        for (Map<String, Object> r : jdbc.queryForList(sql.toString(), args.toArray())) {
+            out.put((int) num(r.get("id")), num(r.get("q")));
+        }
+        return out;
+    }
+
+    /**
      * 额度行(内部/公开共用):口径见 {@link #quotas(String, String)};print() 校验也用它,保证弹窗与校验同源。
      *
      * @param format 只统计该打印版式的已打印量;null = 全部版式合计
@@ -209,6 +235,17 @@ public class PuPrintService {
      */
     @Transactional
     public Map<String, Object> print(String orderNo, String format, List<Map<String, Object>> rows, String user) {
+        return printInternal(orderNo, format, rows, user, true);
+    }
+
+    /**
+     * 打印主逻辑(单张订单)。
+     *
+     * @param linkTwin 是否做「有金额 ↔ 无金额」互相对应(单张打印要;合单送货单不要 ——
+     *                 合单是几张订单各落一份无金额记录,不该跟别的纸配成一对)
+     */
+    private Map<String, Object> printInternal(String orderNo, String format, List<Map<String, Object>> rows,
+                                              String user, boolean linkTwin) {
         String no = str(orderNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少采购订单号");
         String fmt = FMT_NO_AMOUNT.equals(str(format)) ? FMT_NO_AMOUNT : FMT_AMOUNT;
@@ -232,17 +269,15 @@ public class PuPrintService {
         List<Map<String, Object>> outLines = new ArrayList<>();
         double qtyTotal = 0d;
         double amtTotal = 0d;
+        // 赠品数量(2026-12-07 用户口径「送货单也需要考虑赠品数量」):按行手工填,不计价、
+        // 只并入数量合计;单张验收两条路(单张/合单)在出纸前都由服务端按行落快照。
+        double giftTotal = 0d;
         boolean hasAmt = false;
-        // 超送比例(每次打印取一次;与材料码/生单同一系统参数 receive_over_ratio)
-        double overRatio = batchService.overRatio();
-        // 每行剩余可打(与弹窗同源):订单数量×(1+超送比例)−已送+已退回−已打印
-        Map<Integer, Map<String, Object>> quotaById = new HashMap<>();
-        for (Map<String, Object> q : quotaRows(no, fmt)) {
-            quotaById.put((int) num(q.get("采购订单行id")), q);
-        }
         for (Map<String, Object> r : rows) {
             int lineId = (int) num(r.get("采购订单行id"));
             double qty = num(r.get("打印数量"));
+            // 赠品数量(2026-12-07):与本行数量并列的第二个量,可空/0;负数当 0,不挡打印。
+            double gift = Math.max(0d, num(r.get("赠品数量")));
             if (lineId <= 0) throw new IllegalArgumentException("打印行缺少采购订单行id");
             if (!seen.add(lineId)) {
                 throw new IllegalArgumentException("同一订单行在一次打印里出现了两次:行id " + lineId + "(请合并成一行)");
@@ -252,20 +287,9 @@ public class PuPrintService {
             if (!(qty > 0)) {
                 throw new IllegalArgumentException("第 " + str(line.get("行号")) + " 行的本次打印数量必须大于 0(不打印的行请取消勾选)");
             }
+            // 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
+            // 打印数量不再按「剩余可打」封顶(仍必须 > 0);已送/已打印/剩余可打仅作弹窗参考列。
             double orderQty = num(line.get("数量"));
-            // 剩余可打(2026-11-09,与材料码同口径):超送量按单位精度向下取整,减去已送/已退回/已打印。
-            // 服务端强制,前端弹窗给的 max 只是即时体验(供应商面板同一口径)。
-            Map<String, Object> q = quotaById.get(lineId);
-            if (q != null) {
-                double cap = num(q.get("剩余可打"));
-                if (qty > cap + 1e-6) {
-                    throw new IllegalArgumentException("第 " + str(line.get("行号")) + " 行:本次打印 " + fmtNum(qty)
-                            + " 超出剩余可打 " + fmtNum(cap) + "(订单数量 " + fmtNum(num(q.get("订单数量")))
-                            + " ×(1+超送比例 " + Math.round(overRatio * 100) + "%)− 已送 " + fmtNum(num(q.get("已送数量")))
-                            + " + 已退回 " + fmtNum(num(q.get("已退回数量"))) + " − 已打印 " + fmtNum(num(q.get("已打印数量")))
-                            + ",超送量按计量单位取整)");
-                }
-            }
             boolean changed = Math.abs(qty - orderQty) > 1e-9;
             Double subtotal = null;
             if (changed) {
@@ -290,9 +314,14 @@ public class PuPrintService {
             row.put("金额", subtotal);             // 纸面「小计」列
             row.put("税率%", line.get("税率"));
             row.put("预计到货日期", due);           // 纸面「交期要求」列
-            row.put("备注", str(line.get("备注")));
+            row.put("赠品数量", round4(gift));      // 纸面「赠品数量」列(只有该版式/合单才印)
+            // 2026-12-07 合单送货单「双击行添加备注,不引用行备注」:请求行带了 备注 就用请求的,
+            // 没带(单张打印/老调用方)仍取订单行当前备注。
+            Object remarkIn = r.get("备注");
+            row.put("备注", remarkIn == null ? str(line.get("备注")) : str(remarkIn));
             outLines.add(row);
             qtyTotal += qty;
+            giftTotal += gift;
             if (subtotal != null) { amtTotal += subtotal; hasAmt = true; }
         }
 
@@ -306,12 +335,12 @@ public class PuPrintService {
                 outLines.size(), qtySum, amtSum, user);
         for (Map<String, Object> l : outLines) {
             jdbc.update("INSERT INTO " + LINE + " ([单据编号],[采购订单行id],[行号],[物料编码],[物料名称],"
-                            + " [规格型号],[单位],[订单数量],[打印数量],[单价],[小计],[税率%],[交期要求],[备注],"
+                            + " [规格型号],[单位],[订单数量],[打印数量],[赠品数量],[单价],[小计],[税率%],[交期要求],[备注],"
                             + " asp_user1,asp_time1,asp_cancel)"
-                            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,SYSDATETIME(),'N')",
+                            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,SYSDATETIME(),'N')",
                     docNo, l.get("采购订单行id"), l.get("行号"), l.get("物料编码"), l.get("物料名称"),
-                    l.get("规格型号"), l.get("单位"), l.get("订单数量"), l.get("数量"), l.get("单价"),
-                    l.get("金额"), l.get("税率%"), l.get("预计到货日期"), l.get("备注"), user);
+                    l.get("规格型号"), l.get("单位"), l.get("订单数量"), l.get("数量"), l.get("赠品数量"),
+                    l.get("单价"), l.get("金额"), l.get("税率%"), l.get("预计到货日期"), l.get("备注"), user);
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -328,7 +357,7 @@ public class PuPrintService {
                         + "   AND [对应单号] IS NULL"
                         + " ORDER BY ISNULL([打印时间], CAST('1900-01-01' AS datetime2)) DESC, id DESC",
                 String.class, no, fmt, docNo);
-        String twin = twins.isEmpty() ? null : twins.get(0);
+        String twin = (linkTwin && !twins.isEmpty()) ? twins.get(0) : null;
         if (twin != null && !twin.isBlank()) {
             // 一对一:先把别人指向 twin / docNo 的旧引用清掉,再互写,避免出现"两张都指着同一张"
             jdbc.update("UPDATE " + HEAD + " SET [对应单号] = NULL WHERE [对应单号] = ? AND [单据编号] <> ?", twin, docNo);
@@ -340,9 +369,101 @@ public class PuPrintService {
         out.put("打印人", user);
         out.put("行数", outLines.size());
         out.put("数量合计", qtySum);
+        out.put("赠品合计", round4(giftTotal));
         out.put("金额合计", amtSum);
         out.put("打印次数", 1);
         out.put("lines", outLines);
+        return out;
+    }
+
+    // ==================== ②-1b 合单送货单(2026-12-07) ====================
+
+    /**
+     * 采购订单「无金额打印(送货单)」的**合单**入口(2026-12-07 用户口径):
+     * 「采购订单的无金额打印(送货单)也需要有和合单生单一样的功能,也需要考虑赠品数量。
+     * (并且可选择单据要考虑上一条的时间过滤、已完成过滤、供应商过滤【供应商过滤是必须的,
+     * 不能够打开,每个供应商只能看自己的】)」
+     *
+     * <p>口径:
+     * <ul>
+     *   <li>**按单落账、按纸出纸**:N 张订单各落一份「无金额」打印记录(额度、重打、作废仍按单,
+     *       与单张送货单完全同源),但**只出一张纸** —— 返回的 {@code lines} 把各单的落纸行合并,
+     *       每行多一个 `来源订单号`;</li>
+     *   <li>**同一供应商**:混了别家直接拒(与合单生单同一条闸门;服务端也兜一次,不信前端);</li>
+     *   <li>**赠品数量**:每行随行传入(可空/0),落 {@code bl_pu_print.赠品数量},只并入数量、不计价;</li>
+     *   <li>**不配对**({@code linkTwin=false}):合单是几张单各打一张无金额纸,不该与别的有金额纸互写「对应单号」。</li>
+     * </ul>
+     *
+     * @param orders [{ orderNo, lines: [{采购订单行id, 打印数量, 赠品数量}] }]
+     * @return 纸面:打印版式 / 单据编号s(各单记录号)/ 供应商编码 / 供应商 / lines(合并,带来源订单号)/ 数量合计 / 赠品合计
+     */
+    @Transactional
+    public Map<String, Object> printMerged(List<Map<String, Object>> orders, String user) {
+        if (orders == null || orders.isEmpty()) throw new IllegalArgumentException("请至少选择一张采购订单");
+        List<Map<String, Object>> combined = new ArrayList<>();
+        List<String> heads = new ArrayList<>();
+        String supplierCode = "";
+        String supplierName = "";
+        double qtyTotal = 0d;
+        double giftTotal = 0d;
+        Set<String> seen = new LinkedHashSet<>();
+        for (Map<String, Object> group : orders) {
+            String orderNo = str(group.get("orderNo"));
+            if (orderNo.isEmpty()) throw new IllegalArgumentException("合单送货单缺少采购订单号");
+            if (!seen.add(orderNo)) throw new IllegalArgumentException("同一张采购订单在合单里出现了两次:" + orderNo);
+            List<Map<String, Object>> lines = new ArrayList<>();
+            if (group.get("lines") instanceof List<?> list) {
+                for (Object o : list) {
+                    if (o instanceof Map<?, ?> m) {
+                        @SuppressWarnings("unchecked")
+                        Map<String, Object> mm = new LinkedHashMap<>((Map<String, Object>) m);
+                        lines.add(mm);
+                    }
+                }
+            }
+            if (lines.isEmpty()) throw new IllegalArgumentException("采购订单 " + orderNo + " 没有任何要打印的明细行");
+            Map<String, Object> head = firstRow(
+                    "SELECT ISNULL([供应商编码],N'') AS c, ISNULL([供应商],N'') AS n FROM " + ORDER_HEAD
+                            + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", orderNo);
+            if (head == null) throw new IllegalArgumentException("采购订单不存在:" + orderNo);
+            if (supplierCode.isEmpty()) {
+                supplierCode = str(head.get("c"));
+                supplierName = str(head.get("n"));
+            } else if (!supplierCode.equals(str(head.get("c")))) {
+                throw new IllegalArgumentException("合单送货单只能选同一供应商的采购订单:" + orderNo);
+            }
+            Map<String, Object> one = printInternal(orderNo, FMT_NO_AMOUNT, lines, user, false);
+            heads.add(str(one.get("单据编号")));
+            for (Object o : (List<?>) one.get("lines")) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> line = new LinkedHashMap<>((Map<String, Object>) o);
+                line.put("来源订单号", orderNo);
+                combined.add(line);
+                qtyTotal += num(line.get("数量"));
+                giftTotal += num(line.get("赠品数量"));
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("打印版式", FMT_NO_AMOUNT);
+        out.put("单据编号s", heads);
+        out.put("供应商编码", supplierCode);
+        out.put("供应商", supplierName);
+        out.put("单据日期", LocalDate.now().toString());
+        out.put("lines", combined);
+        out.put("件数", combined.size());
+        out.put("数量合计", round4(qtyTotal));
+        out.put("赠品合计", round4(giftTotal));
+        return out;
+    }
+
+    /** 合单送货单的候选行里,前端要按行校验「哪张单、哪个行 id」—— 服务端逐单归属核对时用 */
+    public List<String> orderNosOf(List<Map<String, Object>> orders) {
+        List<String> out = new ArrayList<>();
+        if (orders == null) return out;
+        for (Map<String, Object> g : orders) {
+            String no = str(g.get("orderNo"));
+            if (!no.isEmpty()) out.add(no);
+        }
         return out;
     }
 
@@ -429,6 +550,7 @@ public class PuPrintService {
                 "SELECT [采购订单行id] AS 采购订单行id, [行号] AS 行号, [物料编码] AS 物料编码,"
                         + " [物料名称] AS 物料名称, [规格型号] AS 规格型号, [单位] AS 单位,"
                         + " ISNULL([订单数量],0) AS 订单数量, ISNULL([打印数量],0) AS 打印数量,"
+                        + " ISNULL([赠品数量],0) AS 赠品数量,"
                         + " [单价] AS 单价, [小计] AS 小计, ISNULL([税率%],0) AS 税率,"
                         + " ISNULL([交期要求],N'') AS 交期要求, ISNULL([备注],N'') AS 备注"
                         + " FROM " + LINE + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", printNo);
@@ -443,6 +565,7 @@ public class PuPrintService {
             m.put("单位", r.get("单位"));
             m.put("订单数量", round4(num(r.get("订单数量"))));
             m.put("数量", r.get("打印数量"));
+            m.put("赠品数量", round4(num(r.get("赠品数量"))));
             m.put("单价", r.get("单价"));
             m.put("金额", r.get("小计"));
             m.put("税率%", r.get("税率"));

@@ -35,13 +35,16 @@ public class VoucherFlowService {
     private final QueryService queryService;
     private final PanelRegistry registry;
     private final BatchService batchService;
+    /** 送货单选单「已打印数量」列:统计无金额版式的打印记录 */
+    private final PuPrintService puPrint;
 
     public VoucherFlowService(JdbcTemplate jdbc, QueryService queryService, PanelRegistry registry,
-                              BatchService batchService) {
+                              BatchService batchService, PuPrintService puPrint) {
         this.jdbc = jdbc;
         this.queryService = queryService;
         this.registry = registry;
         this.batchService = batchService;
+        this.puPrint = puPrint;
     }
 
     /** 选单来源:已审核 + 未完全占用的行(带 _lineKey/已生单数量/已退回数量/剩余数量/可送上限) */
@@ -102,6 +105,10 @@ public class VoucherFlowService {
         //   免得把"本页可加入张数"和"候选总张数"混成一个数)。
         int rawTotal = result.get("totalSize") instanceof Number n ? n.intValue() : -1;
         double overRatio = batchService.overRatio();
+        // 送货单选单(targetPanel 为空、且来源是采购订单)多回一列「已打印数量」;
+        // 合单生单选单(targetPanel=QC_RECV)与其他来源面板不带,避免无谓的打印记录查询。
+        boolean deliveryPicker = (targetPanel == null || targetPanel.isBlank())
+                && ("PU_ORDER".equals(sourcePanel) || "SUPPLIER_PU_ORDER".equals(sourcePanel));
         List<Map<String, Object>> out = new ArrayList<>();
         for (Object o : (List<Object>) result.getOrDefault("list", List.of())) {
             if (!(o instanceof Map)) continue;
@@ -110,7 +117,11 @@ public class VoucherFlowService {
             String no = String.valueOf(doc.get("编号"));
             Map<String, Double> sent = batchService.sentByLineKey(sourcePanel, no);
             Map<String, Double> returned = batchService.returnedByOrderLine(no);
+            Map<Integer, Double> printedByLine = deliveryPicker
+                    ? puPrint.printedByLine(no, "无金额") : Map.of();
             List<Map<String, Object>> items = detailItems(doc);
+            // 2026-12-12:这一单的行还欠多少,要扣掉 MES 已生单未转ERP 的在途量(见 OrderLinePending)
+            Map<String, OrderLinePending.Occ> pendingByLine = OrderLinePending.load(jdbc, List.of(no));
             List<Map<String, Object>> remain = new ArrayList<>();
             // 本单里有没有**还能加**的行(2026-12-04):有 ⇒ 这张单值得留在选单里;
             // 一行都没有 ⇒ 整张单都"全部完成"(见方法注释 includeDone),默认不给选。
@@ -118,6 +129,7 @@ public class VoucherFlowService {
             for (Map<String, Object> item : items) {
                 String lineKey = lineKey(no, item);
                 item.put("_lineKey", lineKey);
+                OrderLinePending.apply(item, pendingByLine, no);
                 double qty = qtyOf(item);
                 double used = sent.getOrDefault(lineKey, 0.0);
                 // 2026-12-08:退货回冲夹在「本系统已生单量」以内(剩余 ≤ 订单数量,见 BatchService.effectiveReturned)
@@ -129,6 +141,11 @@ public class VoucherFlowService {
                 Object unit = item.get("计量单位") != null ? item.get("计量单位") : item.get("单位");
                 int nd = batchService.unitDecimals(unit == null ? "" : String.valueOf(unit));
                 item.put("小数位数", nd);
+                if (deliveryPicker) {
+                    Object idObj = item.get("id");
+                    int lineId = idObj instanceof Number idNum ? idNum.intValue() : 0;
+                    item.put("已打印数量", round(printedByLine.getOrDefault(lineId, 0d)));
+                }
                 double cap = BatchService.overAllowance(qty, used, ret, overRatio, nd);
                 item.put("已生单数量", round(used));
                 item.put("已退回数量", round(ret));
@@ -139,9 +156,17 @@ public class VoucherFlowService {
                 // 与 PushGenerateHandler.markKdDone / KingdeePushService.warnPoLineQuota 同源)。
                 // 已完成的行进"可送量 0",但**保留在列表里**并打标 —— 现场要看得见"这行为什么不能加了"。
                 Double kdLeft = kdUnInbound(item);
-                boolean done = kdLeft != null && kdLeft <= 0.000001;
+                // 2026-12-12:金蝶还欠多少 **减去** 已生单未转ERP 的在途量 —— 减到 ≤0 就一样不能再生单
+                // (否则造出来的单推到金蝶必被拒,实例 PI-2026-12-0082)。
+                Object availObj = item.get("可用数量");
+                double effective = availObj instanceof Number nAvail ? nAvail.doubleValue()
+                        : (kdLeft == null ? 0d : kdLeft);
+                // 可送量**不封顶**:超送比例、剩余量按原口径(客户口径:只判"是否全部占用",不改上限)
+                boolean done = kdLeft != null && effective <= 0.000001;
+                boolean occupied = done && Boolean.TRUE.equals(item.get("占用满"));
                 if (kdLeft != null) {
                     item.put("已完成", done);
+                    item.put("占用满", occupied);
                     item.put("行状态", done ? "已完成" : "可加入");
                 }
                 if (done) {

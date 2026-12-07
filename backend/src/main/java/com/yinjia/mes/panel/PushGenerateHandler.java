@@ -341,10 +341,22 @@ public class PushGenerateHandler implements PanelActionHandler {
      *
      * <p>返回 {@code null} = 该来源面板没有金蝶行级数据(销售订单/工单等链路)⇒ 不做判定。
      */
+    /**
+     * 该订单行现在还能不能再生单:{@code 金蝶未入库 − 已生单未转ERP的在途量 ≤ 0}。
+     *
+     * <p>2026-11-28 口径是「金蝶已收满 ⇒ 已完成」;2026-12-12 补齐另一半 —— 金蝶还没收满、
+     * 但 MES 手里已有未转ERP 的单把余量占光时,同样不能再收(再收就是一张必然被金蝶拒的单,
+     * 实例 {@code PI-2026-12-0082})。判定与 {@link com.yinjia.mes.service.OrderLinePending} 同源。
+     *
+     * <p>返回 {@code null} = 该来源面板没有金蝶行级数据(销售订单/工单等链路)⇒ 不做判定。
+     */
     private Boolean kdDone(Map<String, Object> it) {
-        Object v = it == null ? null : it.get("金蝶未入库数量");
+        if (it == null) return null;
+        Object v = it.get("金蝶未入库数量");
         if (v == null || String.valueOf(v).trim().isEmpty()) return null;
-        return numOf(v) <= 0.000001;
+        Object avail = it.get("可用数量");
+        double left = avail == null ? numOf(v) : numOf(avail);
+        return left <= 0.000001;
     }
 
     /**
@@ -353,11 +365,22 @@ public class PushGenerateHandler implements PanelActionHandler {
      * <p>为什么必须在生单侧拦:金蝶对已入库满的分录不再允许构建关联关系
      * (报「部分数据已经构建了关联关系 / 单据已关闭,不允许下推」),照它生单 = 造一张永远转不上去的单。
      * 与 {@code KingdeePushService.warnPoLineQuota} 的判定同源(都以 {@code un_out_qty} 为准)。
+     *
+     * <p>2026-12-12:除「金蝶已收满」外,再加「已被在途单占满」这一档 —— 两者都不可再生单,
+     * 但界面要分得清(前者是金蝶收完了,后者是我们自己的单还压着没转)。
      */
     private void markKdDone(Map<String, Object> row, Map<String, Object> it) {
+        // 在途占用(不论是否完成都带上,界面要显示"这行为什么收不了")
+        row.put("在途占用数量", it.get("在途占用数量"));
+        row.put("占用单据", it.get("占用单据"));
+        row.put("可用数量", it.get("可用数量"));
+        // 2026-12-12:只判「余量是否被占满」,**不动超送额度** —— 可送上限/剩余仍按
+        //   「数量×(1+超送比例)−已送+已退回」原口径算(客户口径:只要拦,不要改上限)。
         Boolean done = kdDone(it);
         if (done == null) return;
+        boolean occupied = done && Boolean.TRUE.equals(it.get("占用满"));
         row.put("已完成", done);
+        row.put("占用满", occupied);
         row.put("行状态", done ? "已完成" : "可加入");
         if (done) {
             row.put("剩余数量", 0d);
@@ -365,13 +388,17 @@ public class PushGenerateHandler implements PanelActionHandler {
         }
     }
 
-    /** 已完成(金蝶已收满)的行不允许再生单 —— 生单只会制造一张永远转不进金蝶的单据 */
+    /** 已完成(金蝶已收满 / 余量已被在途单占满)的行不允许再生单 */
     private void assertNotDone(Map<String, Object> r) {
-        if (Boolean.TRUE.equals(r.get("已完成"))) {
-            throw new IllegalStateException("第 " + r.get("行号") + " 行 " + str(r.get("物料编码"))
-                    + " 在采购订单里**已完成**(金蝶未入库 0):该分录的关联关系已经构建完,再生单转ERP 必被金蝶拒。"
-                    + "请在金蝶给该订单加量/加行,等同步(≤5 分钟)后再送,或改选其它行");
+        if (!Boolean.TRUE.equals(r.get("已完成"))) return;
+        String line = "第 " + r.get("行号") + " 行 " + str(r.get("物料编码"));
+        if (Boolean.TRUE.equals(r.get("占用满"))) {
+            throw new IllegalStateException(line + " 的金蝶未入库量已经被**未转ERP 的采购入库单**全部占用"
+                    + "(占用单:" + str(r.get("占用单据")) + "):再收一张只会重复占用同一笔额度、转ERP 必被金蝶拒。"
+                    + "请先把这些单转ERP(或作废/删除)后再送,或改选其它行");
         }
+        throw new IllegalStateException(line + " 在采购订单里**已完成**(金蝶未入库 0):该分录的关联关系已经构建完,"
+                + "再生单转ERP 必被金蝶拒。请在金蝶给该订单加量/加行,等同步(≤5 分钟)后再送,或改选其它行");
     }
 
     @SuppressWarnings("unchecked")
@@ -447,7 +474,11 @@ public class PushGenerateHandler implements PanelActionHandler {
             byLine.computeIfAbsent(intOf(lb.get("采购订单行id")), k -> new ArrayList<>()).add(lb);
         }
         List<Map<String, Object>> rows = new ArrayList<>();
+        // 2026-12-12:这一行还欠多少要扣掉"MES 已生单、未转ERP"的在途量(见 OrderLinePending)
+        Map<String, com.yinjia.mes.service.OrderLinePending.Occ> pendingOcc =
+                com.yinjia.mes.service.OrderLinePending.load(jdbc, List.of(sourceNo));
         for (Map<String, Object> it : srcItems) {
+            com.yinjia.mes.service.OrderLinePending.apply(it, pendingOcc, sourceNo);
             Object id = it.get("id");
             int lineId = intOf(id);
             String orderKey = sourceNo + "#" + (id == null ? "" : String.valueOf(id));
@@ -1180,7 +1211,10 @@ public class PushGenerateHandler implements PanelActionHandler {
     private List<Map<String, Object>> genericRows(List<Map<String, Object>> items, String sourceNo,
                                                   Map<String, Double> sent) {
         List<Map<String, Object>> rows = new ArrayList<>();
+        Map<String, com.yinjia.mes.service.OrderLinePending.Occ> pending =
+                com.yinjia.mes.service.OrderLinePending.load(jdbc, List.of(sourceNo));
         for (Map<String, Object> it : items) {
+            com.yinjia.mes.service.OrderLinePending.apply(it, pending, sourceNo);
             Object id = it.get("id");
             String lineKey = sourceNo + "#" + (id == null ? "" : String.valueOf(id));
             double qty = round2(numOf(firstOf(it, SRC_QTY_FIELDS)));
