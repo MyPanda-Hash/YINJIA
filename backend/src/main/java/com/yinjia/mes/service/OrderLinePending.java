@@ -106,6 +106,68 @@ public final class OrderLinePending {
             Collections.sort(d);
             out.put(k, new Occ(round4(v[0]), d));
         });
+        // ②「送料暂收单」在途:客户是从采购订单生**暂收单**开始收货的,暂收单到入库单要等检验审核
+        //   (实测 SL-2026-12-0070 12-05 生单 → PI-2026-12-0082 12-07 才生成)。只算入库单会漏掉这段,
+        //   于是同一行能连着生好几张暂收单。规则:**该暂收行还没产生入库单**才计入(有了入库单改由①按
+        //   未转ERP 的入库量占,避免同一批货算两遍);入库单被作废/释放后,暂收行自动重新计入。
+        String rcvSql = "SELECT r.单据编号 doc, d.采购单号 po, d.采购订单行号 ln, d.数量 qty"
+                + " FROM sl_recv_detail d"
+                + " JOIN sl_recv r ON r.单据编号 = d.单据编号"
+                + " LEFT JOIN yj_doc_status s ON s.doc_no = r.单据编号"
+                + " WHERE ISNULL(r.asp_cancel,'N') <> 'Y'"
+                + "   AND ISNULL(s.canceled,'N') <> 'Y'"
+                + "   AND ISNULL(d.asp_cancel,'N') <> 'Y'"
+                + "   AND d.采购单号 IN (" + marks + ")"
+                + "   AND NOT EXISTS ("
+                + "     SELECT 1 FROM form_flow_link f"
+                + "     WHERE f.source_panel_code = 'QC_RECV' AND f.source_form_no = r.单据编号"
+                + "       AND f.source_line_key = r.单据编号 + N'#' + CAST(d.id AS nvarchar(20))"
+                + "       AND f.link_status = 'ACTIVE'"
+                + "       AND (f.target_panel_code = 'PURCHASE_IN'"
+                + "            OR (f.target_panel_code = 'QC_INSP' AND EXISTS ("
+                + "                 SELECT 1 FROM form_flow_link g"
+                + "                 WHERE g.source_panel_code = 'QC_INSP' AND g.source_form_no = f.target_form_no"
+                + "                   AND g.target_panel_code = 'PURCHASE_IN' AND g.link_status = 'ACTIVE')))"
+                + "   )";
+        Map<String, double[]> qty2 = new LinkedHashMap<>();
+        Map<String, List<String>> docs2 = new LinkedHashMap<>();
+        try {
+            jdbc.query(rcvSql, new RowCallbackHandler() {
+                @Override
+                public void processRow(ResultSet rs) throws SQLException {
+                    String k = key(rs.getString("po"), rs.getString("ln"));
+                    if (k == null) return;
+                    double q;
+                    try {
+                        q = rs.getDouble("qty");
+                    } catch (SQLException e) {
+                        q = 0d;
+                    }
+                    qty2.merge(k, new double[] { q }, (a, b) -> {
+                        a[0] += b[0];
+                        return a;
+                    });
+                    String doc = rs.getString("doc");
+                    List<String> list = docs2.computeIfAbsent(k, x -> new ArrayList<>());
+                    if (doc != null && !list.contains(doc)) list.add(doc);
+                }
+            }, in.toArray());
+        } catch (Exception e) {
+            return out;   // 暂收这一段失败不影响「入库未转」的占用
+        }
+        qty2.forEach((k, v) -> {
+            List<String> d = new ArrayList<>(docs2.getOrDefault(k, List.of()));
+            Collections.sort(d);
+            Occ old = out.get(k);
+            if (old == null) {
+                out.put(k, new Occ(round4(v[0]), d));
+            } else {
+                List<String> merged = new ArrayList<>(old.docs());
+                for (String s : d) if (!merged.contains(s)) merged.add(s);
+                Collections.sort(merged);
+                out.put(k, new Occ(round4(old.qty() + v[0]), merged));
+            }
+        });
         return out;
     }
 
