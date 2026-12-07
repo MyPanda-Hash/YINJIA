@@ -367,7 +367,10 @@ public class SupplierPortalService {
                         + " CONVERT(varchar(19),a.create_at,120) AS createAt, ISNULL(a.create_by,N'') AS createBy,"
                         // 姓名/启停全部来自本表(口令列查询接口不返回)
                         + " ISNULL(a.real_name,N'') AS realName, a.supplier_code AS userSupplierCode,"
-                        + " a.enabled AS userEnabled"
+                        + " a.enabled AS userEnabled,"
+                        // 供应商采购打印的日期范围覆盖(2026-12-07):空 = 跟随全局默认,见 datePref()
+                        + " CONVERT(varchar(10), a.print_date_from, 120) AS printDateFrom,"
+                        + " CONVERT(varchar(10), a.print_date_to, 120) AS printDateTo"
                         + " FROM yj_supplier_account a"
                         + " LEFT JOIN dm_gf g ON g.[dm] = a.supplier_code WHERE 1=1");
         List<Object> args = new ArrayList<>();
@@ -464,6 +467,18 @@ public class SupplierPortalService {
         // 权限:只读词(view,query,print)登记到 yj_role_panel —— 供应商账号无角色时是空操作,
         // 真闸门仍是 SupplierPortalGuardFilter + QueryService 的 supplier_code 强制过滤。
         syncAccountPanel(userName);
+        // 供应商采购打印日期范围覆盖(2026-12-07 用户口径「每个供应商可以在这个基础上再单独修改,
+        // 并且保存记忆」):**只有显式带了这两个键才写** —— 启停/重置密码这类局部保存不带它们,
+        // 不能把已经设好的覆盖清掉。
+        if (body.containsKey("printDateFrom") || body.containsKey("printDateTo")) {
+            String pdf = normDate(str(body.get("printDateFrom")), "打印起始日期");
+            String pdt = normDate(str(body.get("printDateTo")), "打印截止日期");
+            if (!pdf.isEmpty() && !pdt.isEmpty() && pdf.compareTo(pdt) > 0) {
+                throw new IllegalArgumentException("打印起始日期不能晚于截止日期");
+            }
+            jdbc.update("UPDATE yj_supplier_account SET print_date_from = ?, print_date_to = ? WHERE username = ?",
+                    pdf.isEmpty() ? null : pdf, pdt.isEmpty() ? null : pdt, userName);
+        }
     }
 
     /** 启用中的供应商账号必须有口令,否则"启用了却登不进"—— 报错说清补救办法 */
@@ -594,6 +609,151 @@ public class SupplierPortalService {
         out.put("prints30d", prints);
         out.put("ledger", DataSourceRouter.current());
         return out;
+    }
+
+    // ==================== 供应商采购打印·日期范围偏好(2026-12-07) ====================
+    //
+    // 用户口径:「供应商打印:做个过滤,可以只看某个时间段的单据,并且固定下来,现在先固定下来为今年
+    // 2026-1-1到现在。供应商配置那可以统一设置默认配置。每个供应商可以在这个基础上再单独修改,
+    // 并且保存记忆。」
+    //
+    // 三层取值(从高到低):
+    //   ① 该供应商账号在 yj_supplier_account.print_date_from/to 上的覆盖(供应商自己改、自己保存);
+    //   ② 全局默认 yj_app_setting.supplier_portal.print_date_from/to(供应商权限配置页统一设置);
+    //   ③ 代码兜底 2026-01-01 ~ 至今(迁移也把这对缺省写进了参数表,这里只是双保险)。
+    // 截止留空 = 至今(不设上限),正是用户说的「到现在」—— 不写死今天,否则过一天就过期。
+
+    /** 全局默认起始日期参数键 / 截止参数键(与迁移脚本同一对键) */
+    private static final String DATE_FROM_SETTING = "supplier_portal.print_date_from";
+    private static final String DATE_TO_SETTING = "supplier_portal.print_date_to";
+    /** 代码兜底起始日期(用户口径「先固定下来为今年 2026-1-1」) */
+    private static final String DATE_FROM_FALLBACK = "2026-01-01";
+
+    /**
+     * 当前会话**生效**的打印日期范围。
+     *
+     * <p>供应商会话:账号覆盖优先;账号没设过 ⇒ 全局默认。
+     * 内部账号:没有"自己的覆盖",一律全局默认(可改但不落库 —— 他们不是某一家供应商)。
+     *
+     * @return {@code { dateFrom, dateTo, source('account'|'default'), canSave, supplierCode }}
+     *         {@code dateTo} 空串 = 至今
+     */
+    public Map<String, Object> datePref() {
+        Map<String, Object> def = globalDateDefaults();
+        String from = str(def.get("dateFrom"));
+        String to = str(def.get("dateTo"));
+        String source = "default";
+        Map<String, Object> acc = accountPrefRow(currentUserName());
+        if (acc != null && (acc.get("f") != null || acc.get("t") != null)) {
+            String af = str(acc.get("f"));
+            from = af.isEmpty() ? from : af;   // 只设了截止 ⇒ 起始仍跟全局默认
+            to = str(acc.get("t"));            // 空 = 至今(该账号自己取消过截止)
+            source = "account";
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("dateFrom", from);
+        out.put("dateTo", to);
+        out.put("source", source);
+        out.put("canSave", acc != null && "1".equals(str(acc.get("enabled"))));
+        out.put("supplierCode", acc == null ? "" : str(acc.get("supplier_code")));
+        return out;
+    }
+
+    /**
+     * 供应商自己保存打印日期范围(存到自己账号行;供应商会话专属)。
+     * 内部账号调用一律拒绝 —— 他们的"默认"在供应商权限配置页统一设。
+     */
+    @Transactional
+    public Map<String, Object> saveDatePref(String dateFrom, String dateTo) {
+        String user = currentUserName();
+        Map<String, Object> acc = accountPrefRow(user);
+        if (acc == null) throw new AccessDeniedException("只有供应商账号可以保存自己的打印日期范围");
+        if (!"1".equals(str(acc.get("enabled")))) throw new AccessDeniedException("供应商账号已停用");
+        String f = normDate(dateFrom, "打印起始日期");
+        String t = normDate(dateTo, "打印截止日期");
+        if (!f.isEmpty() && !t.isEmpty() && f.compareTo(t) > 0) {
+            throw new IllegalArgumentException("打印起始日期不能晚于截止日期");
+        }
+        jdbc.update("UPDATE yj_supplier_account SET print_date_from = ?, print_date_to = ?,"
+                        + " update_by = ?, update_at = SYSDATETIME() WHERE username = ?",
+                f.isEmpty() ? null : f, t.isEmpty() ? null : t, user, user);
+        return datePref();
+    }
+
+    /** 全局默认日期范围(供应商权限配置页设;缺省 = 2026-01-01 ~ 至今) */
+    public Map<String, Object> globalDateDefaults() {
+        String from = readSetting(DATE_FROM_SETTING);
+        if (from.isEmpty()) from = DATE_FROM_FALLBACK;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("dateFrom", from);
+        out.put("dateTo", readSetting(DATE_TO_SETTING));
+        return out;
+    }
+
+    /** 保存全局默认日期范围(权限闸门在控制器:requireAccountConfig) */
+    @Transactional
+    public Map<String, Object> saveGlobalDateDefaults(String dateFrom, String dateTo) {
+        String f = normDate(dateFrom, "默认起始日期");
+        String t = normDate(dateTo, "默认截止日期");
+        if (!f.isEmpty() && !t.isEmpty() && f.compareTo(t) > 0) {
+            throw new IllegalArgumentException("默认起始日期不能晚于截止日期");
+        }
+        String by = currentUserName();
+        writeSetting(DATE_FROM_SETTING, f,
+                "供应商采购打印·全局默认起始日期(2026-12-07 用户口径:先固定为今年 2026-1-1;"
+                        + "在「供应商权限配置」里可改,每家供应商可在其账号上单独覆盖)", by);
+        writeSetting(DATE_TO_SETTING, t,
+                "供应商采购打印·全局默认截止日期(空 = 至今,不设上限)", by);
+        return globalDateDefaults();
+    }
+
+    /** 当前登录账号在 yj_supplier_account 的偏好行(不是供应商账号 ⇒ null) */
+    private Map<String, Object> accountPrefRow(String username) {
+        if (username == null || username.isBlank() || "system".equals(username)) return null;
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT username, supplier_code, enabled,"
+                            + " CONVERT(varchar(10), print_date_from, 120) AS f,"
+                            + " CONVERT(varchar(10), print_date_to, 120) AS t"
+                            + " FROM yj_supplier_account WHERE username = ?", username);
+            return rows.isEmpty() ? null : rows.get(0);
+        } catch (RuntimeException e) {
+            return null;   // 未跑迁移/表不可用:按"没有覆盖"处理,不挡打印页
+        }
+    }
+
+    /** yj_app_setting 取值(没有/表不可用 ⇒ 空串) */
+    private String readSetting(String key) {
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT TOP 1 setting_value AS v FROM yj_app_setting WHERE setting_key = ?", key);
+            return rows.isEmpty() ? "" : str(rows.get(0).get("v"));
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /** yj_app_setting 写值(有则 UPDATE、无则 INSERT;只碰这两列,两账套结构差异不影响) */
+    private void writeSetting(String key, String value, String remark, String user) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM yj_app_setting WHERE setting_key = ?", Integer.class, key);
+        if (n == null || n == 0) {
+            jdbc.update("INSERT INTO yj_app_setting (setting_key, setting_value, remark, asp_user1, asp_time1)"
+                            + " VALUES (?,?,?,?,SYSDATETIME())", key, value, remark, user);
+        } else {
+            jdbc.update("UPDATE yj_app_setting SET setting_value = ?, asp_time2 = SYSDATETIME() WHERE setting_key = ?",
+                    value, key);
+        }
+    }
+
+    /** yyyy-MM-dd 校验:合法回原串、空回空串、非法抛可读异常(前端弹提示) */
+    private static String normDate(String raw, String label) {
+        String s = str(raw);
+        if (s.isEmpty()) return "";
+        try {
+            return java.time.LocalDate.parse(s).toString();
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException(label + "格式应为 yyyy-MM-dd");
+        }
     }
 
     private static String str(Object v) {

@@ -106,6 +106,14 @@
               style="width: 112px" @change="onQtyChange(row)" />
           </template>
         </el-table-column>
+        <!-- 赠品数量(2026-12-07 用户口径「送货单也需要考虑赠品数量」):只在**无金额(送货单)**版式出现;
+             手填、不填 = 0,赠品不计价,只并入数量。有赠品时纸面自动多印一列(见 print-formats)。 -->
+        <el-table-column v-if="!showAmount" :label="tt('赠品数量')" width="104">
+          <template #default="{ row }">
+            <el-input-number v-model="giftOf[row.__key]" :min="0" :precision="precisionOf(row)"
+              :controls="false" :disabled="pickRowLocked(pickedKeys, row.__key)" style="width: 92px" />
+          </template>
+        </el-table-column>
         <!-- 单价/小计只属于"有金额"版式:无金额版纸面本来就没这两列,弹窗跟着收起,避免看成两张报表 -->
         <el-table-column v-if="showAmount" prop="单价" :label="tt('单价')" width="92" align="right" />
         <el-table-column v-if="showAmount" :label="tt('小计')" width="104" align="right">
@@ -334,6 +342,8 @@ const picked = ref([])
 const openRecPanels = ref(['own'])
 /** 行键 → 本次打印数量(键由 keyOf 生成) */
 const qtyOf = reactive({})
+/** 行键 → 赠品数量(2026-12-07:只在无金额/送货单版式手填,不填 = 0) */
+const giftOf = reactive({})
 /** 采购订单行id → { 可打印上限, 小数位数 }(2026-11-09:打印数量按超送+单位精度封顶) */
 const quotaOf = ref({})
 /** 超送比例(百分数,来自系统参数 receive_over_ratio;取不到时 null) */
@@ -564,6 +574,7 @@ async function load() {
   quotaOf.value = {}
   overRatioPct.value = null
   Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
+  Object.keys(giftOf).forEach((k) => delete giftOf[k])
   // 需方联系人:候选名单每次开窗重取(别人刚加过的人这里也能看到);默认选第一条
   loadBuyerContacts()
   try {
@@ -599,6 +610,8 @@ async function load() {
       const remain = quotaOf.value[String(l.id)]?.['剩余可打']
       const v = remain != null ? Number(remain) : Number(l['数量'])
       qtyOf[keyOf(l, i)] = Number.isFinite(v) ? v : undefined
+      // 赠品数量默认 0(只在无金额版式可填;留空/0 = 没有赠品)
+      giftOf[keyOf(l, i)] = 0
     })
     // 打印额度已在上面的 Promise.all 里取到并先行落地(见注释:precision 要赶在首渲染前)
     // 默认全选(与材料码弹窗同款便利):大部分打印就是整单打,勾选仍是权威
@@ -630,6 +643,7 @@ async function onFormatChange() {
       const remain = m[String(r.id)]?.['剩余可打']
       const v = remain != null ? Number(remain) : Number(r['数量'])
       qtyOf[r.__key] = Number.isFinite(v) ? v : undefined
+      if (giftOf[r.__key] === undefined) giftOf[r.__key] = 0
     }
   } catch (e) {
     console.warn('[pu-print] 切换版式后额度加载失败:', e?.message || e)
@@ -700,6 +714,8 @@ async function confirm() {
   const picks = picked.value.map((r) => ({
     采购订单行id: Number(r.id),
     打印数量: Number(qtyOf[r.__key]),
+    // 赠品数量(2026-12-07):只在无金额版式有意义;有金额时不带,后端按 0 处理
+    赠品数量: showAmount.value ? 0 : Number(giftOf[r.__key] || 0),
   }))
   busy.value = true
   try {

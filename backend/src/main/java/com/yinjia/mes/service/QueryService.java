@@ -578,6 +578,29 @@ public class QueryService {
     public static final String STATUS_TAB_KEY = "_statusTab";
 
     /**
+     * 左栏「日期范围」过滤的取数控制键(2026-12-07 用户口径):
+     * 「供应商打印:做个过滤,可以只看某个时间段的单据,并且固定下来,现在先固定下来为今年
+     * 2026-1-1到现在。」
+     *
+     * <p>值 = `yyyy-MM-dd`;缺省/空 = 该端不设边界。过滤在**服务端**做(左栏是后端分页,
+     * 前端只筛当前页等于骗人),翻成 {@code t.[单据日期] >= ?} / {@code t.[单据日期] < DATEADD(day,1,?)}。
+     *
+     * <p>与 {@link #STATUS_TAB_KEY} 同一套闸门思路:只对登记在 {@link #DATE_RANGE_PANELS} 的面板认,
+     * 其余面板收到残留键**静默忽略**(防跨面板串味 —— 前端切面板没清干净时不能把别的列表筛空)。
+     */
+    public static final String DATE_FROM_KEY = "_dateFrom";
+    public static final String DATE_TO_KEY = "_dateTo";
+
+    /**
+     * 认日期范围控制键的面板。供应商采购打印 + **采购/销售订单本身**(2026-12-07):
+     * 前者是用户要的左栏过滤;后两者是「合单送货单/合单生单」选单窗的日期筛选 ——
+     * 选单窗走的是同一个 {@link #queryDocs}(sourcePanel=PU_ORDER/SO_ORDER),不登记的话
+     * 选单窗里的日期选择器会被静默忽略(2026-12-07 之前用 开始日期/结束日期 作键,doc 模式本来就不认)。
+     */
+    private static final java.util.Set<String> DATE_RANGE_PANELS =
+            java.util.Set.of("PU_ORDER", "SO_ORDER", "SUPPLIER_PU_ORDER");
+
+    /**
      * 认 {@link #STATUS_TAB_KEY} 的面板 —— 目前**只有出货检验单 QC_PROC_INSP**(用户明确要求
      * 「不要修改其他页面的这个组件」)。
      *
@@ -1266,6 +1289,9 @@ public class QueryService {
         // 传原始 condition(fieldCond 只是剔掉了 _docNo/_archFrom/_archTo 的副本);
         // _statusTab 以下划线开头,appendDocFilters 里因 l2c 查不到列名自然跳过,不会被当成字段名。
         appendStatusTabFilter(def, condition, where, args, g);
+        // 左栏「日期范围」(2026-12-07,供应商采购打印):与页签同一位置、同一套闸门 ——
+        // 必须在 COUNT 之前,否则「共 N 条」与页内的行数对不上。
+        appendDateRangeFilter(def, condition, where, args, docTable);
         String noKw = qDocNo == null ? "" : String.valueOf(qDocNo).trim();
         if (!noKw.isEmpty()) {
             where.append(" AND (t.[").append(g).append("] LIKE ?");
@@ -2583,5 +2609,51 @@ public class QueryService {
         // 副本面板(供应商采购打印之类)的状态行记在源面板名下,与 loadStatus / 归档区间过滤同一折算,
         // 见 PanelAliases —— 不折算的话副本面板的页签会恒为空。
         args.add(com.yinjia.mes.panel.PanelAliases.statusSource(def.code()));
+    }
+
+    /**
+     * 左栏「日期范围」过滤(2026-12-07 用户口径,见 {@link #DATE_FROM_KEY}):把
+     * {@code _dateFrom} / {@code _dateTo} 翻成头表「单据日期」的区间条件。
+     *
+     * <p>口径:
+     * <ul>
+     *   <li>**起止都含端点**:下界 {@code >= from},上界用 {@code < DATEADD(day,1,to)} ——
+     *       单据日期是 {@code date} 列,写成 {@code <= to} 也对;用半开区间是为了将来列型变 datetime
+     *       也不会把当天 00:00 之后的单漏掉。</li>
+     *   <li>只对 {@link #DATE_RANGE_PANELS} 登记的面板认;其余面板收到残留键**静默忽略**
+     *       (与 {@link #appendStatusTabFilter} 同一道防串味闸门)。</li>
+     *   <li>值非法(不是 yyyy-MM-dd)或被请求的面板没有「单据日期」列 ⇒ 静默忽略,不把列表打挂。</li>
+     *   <li>空串 = 该端不设边界(截止留空 = 至今,正是用户要的「2026-1-1 到现在」)。</li>
+     * </ul>
+     */
+    private void appendDateRangeFilter(PanelRegistry.PanelDef def, Map<String, Object> condition,
+                                       StringBuilder where, List<Object> args, String docTable) {
+        if (condition == null || def == null) return;
+        Object rawFrom = condition.get(DATE_FROM_KEY);
+        Object rawTo = condition.get(DATE_TO_KEY);
+        if (rawFrom == null && rawTo == null) return;
+        if (!DATE_RANGE_PANELS.contains(def.code())) return;
+        if (!tableHasColumn(docTable, "单据日期")) return;
+        String from = isoDateOrEmpty(rawFrom);
+        String to = isoDateOrEmpty(rawTo);
+        if (!from.isEmpty()) {
+            where.append(" AND t.[单据日期] >= ?");
+            args.add(from);
+        }
+        if (!to.isEmpty()) {
+            where.append(" AND t.[单据日期] < DATEADD(day, 1, ?)");
+            args.add(to);
+        }
+    }
+
+    /** yyyy-MM-dd 校验:合法则回原串,空/非法一律回空串(= 不设边界,不抛错) */
+    private static String isoDateOrEmpty(Object raw) {
+        String s = raw == null ? "" : String.valueOf(raw).trim();
+        if (s.isEmpty()) return "";
+        try {
+            return java.time.LocalDate.parse(s).toString();
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 }

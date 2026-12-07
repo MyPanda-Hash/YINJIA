@@ -94,6 +94,45 @@ public class SupplierPortalController {
         return ApiResult.ok(null);
     }
 
+    // ============ 供应商采购打印·日期范围(2026-12-07) ============
+    // 用户口径:供应商可以在这上面只看到某个时间段的单据(默认 2026-01-01 至今),
+    // 每家供应商在全局默认基础上可单独改并保存记忆。
+    //   · /pref        当前会话生效值(供应商 = 自己的覆盖 → 全局默认;内部账号 = 全局默认)
+    //   · POST /pref   供应商保存自己的覆盖(内部账号 403)
+    //   · /defaults    全局默认(只有「配置供应商账号」权限能读写,与账号维护同一条闸门)
+
+    /** 当前会话生效的打印日期范围 */
+    @GetMapping("/pref")
+    public ApiResult<Map<String, Object>> datePref() {
+        return ApiResult.ok(portal.datePref());
+    }
+
+    /** 供应商保存自己的日期范围覆盖(存到自己账号) */
+    @PostMapping("/pref")
+    public ApiResult<Map<String, Object>> saveDatePref(@RequestBody(required = false) Map<String, Object> body) {
+        Map<String, Object> b = body == null ? Map.of() : body;
+        return ApiResult.ok(portal.saveDatePref(
+                b.get("dateFrom") == null ? "" : String.valueOf(b.get("dateFrom")),
+                b.get("dateTo") == null ? "" : String.valueOf(b.get("dateTo"))));
+    }
+
+    /** 全局默认日期范围(供应商权限配置页) */
+    @GetMapping("/defaults")
+    public ApiResult<Map<String, Object>> dateDefaults() {
+        portal.requireAccountConfig();
+        return ApiResult.ok(portal.globalDateDefaults());
+    }
+
+    /** 保存全局默认日期范围(供应商权限配置页) */
+    @PostMapping("/defaults")
+    public ApiResult<Map<String, Object>> saveDateDefaults(@RequestBody(required = false) Map<String, Object> body) {
+        portal.requireAccountConfig();
+        Map<String, Object> b = body == null ? Map.of() : body;
+        return ApiResult.ok(portal.saveGlobalDateDefaults(
+                b.get("dateFrom") == null ? "" : String.valueOf(b.get("dateFrom")),
+                b.get("dateTo") == null ? "" : String.valueOf(b.get("dateTo"))));
+    }
+
     // ============ 管理端:供应商账号维护 ============
     // 2026-10-25 用户口径「不只是管理员可以来配置,需要能够通过组织架构添加可以配置的账号」:
     //   **管理员 ∪ 组织架构里给该角色勾了「供应商权限配置 · 配置供应商账号」的账号** 都能进;

@@ -52,7 +52,7 @@ globalThis.window = {
 globalThis.requestAnimationFrame = (cb) => { cb(); return 1 }
 globalThis.alert = () => { throw new Error('不应触发打印失败告警') }
 
-const { printProductCards, productCardQrText, printPuOrder, printPuOrderNoAmount, printLocationCards, locationCardQrText,
+const { printProductCards, productCardQrText, printPuOrder, printPuOrderNoAmount, printPuDeliveryNoteMerged, printLocationCards, locationCardQrText,
   deliveryNoteQrText,
   schedPlanSheetHtml, planSheetDates, printSchedPlanSheet, pickPlanSheetRows, planSheetShop, planSheetTitle, planSheetDatesFromRows, planSheetWindow, ymdAddDays, MAX_SHEET_DAYS, planSheetPrintDates, PLAN_SHEET_DEFAULT_DAYS, PLAN_SHEET_MAX_PRINT_DAYS, planSheetUnreportedQty, pickSlipHtml, mixSheetHtml, printWoQr, moldPlanQty } = await import('./print-formats.js')
 
@@ -261,6 +261,46 @@ test('送货单:页头右上角出 1 个二维码,内容 = deliveryNoteQrText;�
   // 没有可印的行 ⇒ 没有码(不印个空框)
   await printPuOrderNoAmount({ 单据编号: 'YJ-EMPTY' }, [])
   assert.ok(!captured.html.includes('class="hdqr"'), '没有行 ⇒ 不出二维码,纸面其余照旧')
+})
+
+// ── 2026-12-07 用户口径「送货单也需要考虑赠品数量」:手填的赠品数量随纸打印,有才多一列 ──
+test('送货单:有赠品才多印「赠品数量」列,没有赠品老纸面一字不变;合计只并入数量', async () => {
+  await printPuOrderNoAmount(PU_DOC, [
+    { ...PU_LINES[0], 赠品数量: 2 },
+    { ...PU_LINES[1], 赠品数量: 0 },
+  ])
+  let html = captured.html
+  assert.ok(html.includes('<th>赠品数量</th>'), '有赠品 ⇒ 多一列')
+  assert.ok(/总　计<\/td><td class="r">15<\/td><td class="r">2<\/td>/.test(html), '总计 = 数量 15 + 赠品 2')
+  assert.ok(!html.includes('<th>小计</th>'), '送货单仍无金额列')
+
+  await printPuOrderNoAmount(PU_DOC, PU_LINES)
+  html = captured.html
+  assert.ok(!html.includes('<th>赠品数量</th>'), '没有赠品 ⇒ 不印那一列(老纸面不变)')
+  assert.ok(/总　计<\/td><td class="r">15<\/td><td><\/td><td><\/td>/.test(html), '合计行与改动前一致')
+})
+
+// ── 2026-12-07 用户口径「无金额打印(送货单)也要有和合单生单一样的功能」:N 张单出**一张**纸 ──
+test('合单送货单:N 张订单合成一张纸,行带来源订单号 + 赠品数量,二维码按行出', async () => {
+  const before = captured.printed
+  const doc = { 单据编号: 'PO-A、PO-B', 单据日期: '2026-12-07', 供应商编码: 'YJ-XH', 供应商: '福建鑫恒碳业有限公司' }
+  const lines = [
+    { 来源订单号: 'PO-A', 物料编码: 'A-1', 物料名称: '料A', 规格型号: 'X', 单位: 'kg', 数量: 5, 赠品数量: 2, 预计到货日期: '2026-12-08', 备注: '' },
+    { 来源订单号: 'PO-B', 物料编码: 'B-1', 物料名称: '料B', 规格型号: '', 单位: '个', 数量: 10, 赠品数量: 0, 备注: '' },
+  ]
+  const ok = await printPuDeliveryNoteMerged(doc, lines)
+  assert.equal(ok, true, '已交给打印层')
+  assert.equal(captured.printed, before + 1, '整张合单只 window.print 一次')
+  const html = captured.html
+  assert.ok(html.includes('<h1>送货单</h1>'), '标题仍是送货单')
+  assert.ok(html.includes('<th>订单编号</th>'), '合单多一列「订单编号」(行上是来源单号)')
+  assert.ok(html.includes('<th>赠品数量</th>'), '有赠品 ⇒ 赠品数量列')
+  assert.ok(html.includes('PO-A') && html.includes('PO-B'), '两个来源单号都印在行上')
+  assert.ok(html.includes('合单张数'), '抬头注明合单张数')
+  assert.ok(/总　计<\/td><td class="r">15<\/td><td class="r">2<\/td>/.test(html), '合计 = 数量 15 + 赠品 2')
+  assert.ok(html.includes(await qrDataUrl('PO-A@A-1@5;PO-B@B-1@10')),
+    '二维码内容按行 = 来源订单号@物料编码@数量')
+  assert.ok(!html.includes('undefined'), '不得漏出 undefined')
 })
 
 test('打印采购订单:供方单位名称带入供应商名称 + 需方联系人/联系方式按 opts.buyer 印(2026-11-11)', () => {

@@ -5420,3 +5420,14 @@ migrate-qc-catalog-spec-20261208.sql
 #   BatchService.returnedByOrderLine 据此把金蝶退货回冲进「已退回」;同步器 deploy/pur-ret-sync.mjs。
 #   幂等:OBJECT_ID / sys.indexes / sys.extended_properties 守卫 + 末尾自检;两账套都执行。
 migrate-erp-purchase-return-20261208.sql
+
+# 2026-12-07 供应商采购打印:日期过滤(默认 2026-01-01 至今)+ 送货单合单赠品数量:
+#   用户口径「供应商打印:做个过滤,可以只看某个时间段的单据,并且固定下来,现在先固定下来为今年
+#   2026-1-1到现在。供应商配置那可以统一设置默认配置。每个供应商可以在这个基础上再单独修改,
+#   并且保存记忆。」+「采购订单的无金额打印(送货单)也需要有和合单生单一样的功能,也需要考虑
+#   赠品数量。(并且可选择单据要考虑上一条的时间过滤、已完成过滤、供应商过滤【供应商过滤是必须的,
+#   不能够打开,每个供应商只能看自己的】)」;
+#   yj_supplier_account + print_date_from/print_date_to(每家覆盖);bl_pu_print + 赠品数量;
+#   yj_app_setting 两条缺省 supplier_portal.print_date_from/to(只补缺省,不覆盖现场设的值)。
+#   幂等:COL_LENGTH / NOT EXISTS + 末尾自检;两账套都执行。
+migrate-supplier-print-date-gift-20261207.sql

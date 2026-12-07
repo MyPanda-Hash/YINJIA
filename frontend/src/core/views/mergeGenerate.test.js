@@ -174,8 +174,17 @@ test('⑦ 选单窗能翻页:页数按服务端**过滤前**的候选总张数�
   assert.match(pickDialog, /function toggleAllPage\(on\) \{[\s\S]{0,400}?for \(const d of rows\.value\) map\.delete\(noOf\(d\)\)/,
     '「取消本页全选」只能放开本页的单据,别页的勾选要留着')
   assert.ok(!/pickedNos\.value = \[\]/.test(pickDialog), '勾选不能再整批清空(翻页/重查都不清)')
-  assert.match(pickDialog, /if \(!props\.supplier && !map\.size && chosenSupplier\.value\)/,
-    '供应商锁只在"一张都不剩"时解除,不能一翻页就消失')
+  assert.match(pickDialog, /if \(!props\.supplier && !props\.supplierLocked && !map\.size && chosenSupplier\.value\)/,
+    '供应商锁只在"一张都不剩"时解除(供应商会话锁定态不参与),不能一翻页就消失')
+})
+
+test('②-合单送货单:选单窗供应商过滤锁死(2026-12-07 用户口径「供应商过滤必须、不能够打开」)', () => {
+  // 供应商会话:不渲染供应商输入框、只出锁定条;数据范围另由服务端 QueryService 强制。
+  assert.match(pickDialog, /supplierLocked: \{ type: Boolean, default: false \}/, '要有 supplierLocked 开关')
+  assert.match(pickDialog, /supplierLabel: \{ type: String, default: '' \}/, '锁定态要有展示名')
+  assert.match(pickDialog, /v-else-if="supplierLocked"/, '锁定条要渲染(供应商过滤已锁定)')
+  assert.match(pickDialog, /v-if="!lockSupplier && !supplierLocked"/, '锁定态下供应商输入框必须藏掉(不能打开)')
+  assert.match(pickDialog, /if \(props\.supplier \|\| props\.supplierLocked\) return/, '锁定态不再按勾选收窄供应商')
 })
 
 test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {
