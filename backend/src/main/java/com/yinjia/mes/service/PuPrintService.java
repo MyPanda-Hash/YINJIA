@@ -135,6 +135,32 @@ public class PuPrintService {
     }
 
     /**
+     * 已打印量(按采购订单行):只统计**指定版式**、未作废的打印记录。
+     * 选单列表「已打印数量」列用(2026-12-07 用户口径:送货单选单只显示采购订单数量 + 已打印数量)。
+     */
+    public Map<Integer, Double> printedByLine(String orderNo, String format) {
+        String no = str(orderNo);
+        String fmt = normalizeFormat(format);
+        Map<Integer, Double> out = new HashMap<>();
+        List<Object> args = new ArrayList<>();
+        args.add(no);
+        StringBuilder sql = new StringBuilder(
+                "SELECT l.[采购订单行id] AS id, SUM(l.[打印数量]) AS q FROM " + LINE + " l"
+                        + " JOIN " + HEAD + " h ON h.[单据编号] = l.[单据编号]"
+                        + " WHERE h.[采购订单号] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                        + "   AND ISNULL(h.asp_cancel,'N') <> 'Y' AND l.[采购订单行id] IS NOT NULL");
+        if (fmt != null) {
+            sql.append(" AND h.[打印版式] = ?");
+            args.add(fmt);
+        }
+        sql.append(" GROUP BY l.[采购订单行id]");
+        for (Map<String, Object> r : jdbc.queryForList(sql.toString(), args.toArray())) {
+            out.put((int) num(r.get("id")), num(r.get("q")));
+        }
+        return out;
+    }
+
+    /**
      * 额度行(内部/公开共用):口径见 {@link #quotas(String, String)};print() 校验也用它,保证弹窗与校验同源。
      *
      * @param format 只统计该打印版式的已打印量;null = 全部版式合计

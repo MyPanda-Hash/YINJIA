@@ -40,7 +40,7 @@
       <div class="mdn-tip">
         {{ tt('勾选要打印的明细行，填写本次送货数量与赠品数量；只影响这张送货单，不改动订单数据') }}
         · {{ tt('赠品不计价，只并入数量') }} · {{ tt('赠品在纸上单独占一行') }}
-        · {{ tt('双击行添加备注（不使用订单行备注）') }} · {{ tt('打印数量不设上限（已送/已打印/剩余可打仅作参考）') }}
+        · {{ tt('双击行添加备注（不使用订单行备注）') }} · {{ tt('打印数量不设上限（已打印仅作参考）') }}
       </div>
 
       <div v-for="doc in docs" :key="doc.sourceNo" class="mdn-doc">
@@ -77,14 +77,8 @@
           <el-table-column :label="tt('订单数量')" width="88" align="right">
             <template #default="{ row }">{{ qtyText(row['订单数量']) }}</template>
           </el-table-column>
-          <el-table-column :label="tt('已送')" width="74" align="right">
-            <template #default="{ row }">{{ qtyText(row['已送']) }}</template>
-          </el-table-column>
           <el-table-column :label="tt('已打印')" width="78" align="right">
             <template #default="{ row }">{{ qtyText(row['已打印']) }}</template>
-          </el-table-column>
-          <el-table-column :label="tt('剩余可打')" width="92" align="right">
-            <template #default="{ row }">{{ qtyText(row['剩余可打']) }}</template>
           </el-table-column>
           <el-table-column :label="tt('本次送货数量')" width="128">
             <template #default="{ row }">

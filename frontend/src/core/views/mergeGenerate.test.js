@@ -229,6 +229,13 @@ test('采购订单打印不设额度上限(单张/合单,有金额/无金额;202
   assert.ok(!puPrint.includes('超出剩余可打'), '后端 printInternal 不再校验剩余可打')
   assert.ok(!mergedDialog.includes('可打印: printable'), '合单弹窗不再按额度禁用行')
   assert.match(mergedDialog, /打印数量不设上限/, '合单弹窗提示不设上限')
+  // 2026-12-07 用户口径「不需要显示已送和剩余打印。选单界面只需要显示采购订单数量和已打印数量」。
+  assert.ok(!mergedDialog.includes("tt('已送')"), '合单弹窗不再显示已送')
+  assert.ok(!mergedDialog.includes("tt('剩余可打')"), '合单弹窗不再显示剩余可打')
+  assert.match(pickDialog, /tt\('采购订单数量'\)/, '送货单选单显示采购订单数量')
+  assert.match(pickDialog, /tt\('已打印数量'\)/, '送货单选单显示已打印数量')
+  assert.match(voucherFlow, /已打印数量/, 'sources 回已打印数量')
+  assert.match(puPrint, /printedByLine/, '已打印量按订单行汇总')
 })
 
 test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {

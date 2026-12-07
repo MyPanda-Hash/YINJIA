@@ -35,13 +35,16 @@ public class VoucherFlowService {
     private final QueryService queryService;
     private final PanelRegistry registry;
     private final BatchService batchService;
+    /** 送货单选单「已打印数量」列:统计无金额版式的打印记录 */
+    private final PuPrintService puPrint;
 
     public VoucherFlowService(JdbcTemplate jdbc, QueryService queryService, PanelRegistry registry,
-                              BatchService batchService) {
+                              BatchService batchService, PuPrintService puPrint) {
         this.jdbc = jdbc;
         this.queryService = queryService;
         this.registry = registry;
         this.batchService = batchService;
+        this.puPrint = puPrint;
     }
 
     /** 选单来源:已审核 + 未完全占用的行(带 _lineKey/已生单数量/已退回数量/剩余数量/可送上限) */
@@ -102,6 +105,10 @@ public class VoucherFlowService {
         //   免得把"本页可加入张数"和"候选总张数"混成一个数)。
         int rawTotal = result.get("totalSize") instanceof Number n ? n.intValue() : -1;
         double overRatio = batchService.overRatio();
+        // 送货单选单(targetPanel 为空、且来源是采购订单)多回一列「已打印数量」;
+        // 合单生单选单(targetPanel=QC_RECV)与其他来源面板不带,避免无谓的打印记录查询。
+        boolean deliveryPicker = (targetPanel == null || targetPanel.isBlank())
+                && ("PU_ORDER".equals(sourcePanel) || "SUPPLIER_PU_ORDER".equals(sourcePanel));
         List<Map<String, Object>> out = new ArrayList<>();
         for (Object o : (List<Object>) result.getOrDefault("list", List.of())) {
             if (!(o instanceof Map)) continue;
@@ -110,6 +117,8 @@ public class VoucherFlowService {
             String no = String.valueOf(doc.get("编号"));
             Map<String, Double> sent = batchService.sentByLineKey(sourcePanel, no);
             Map<String, Double> returned = batchService.returnedByOrderLine(no);
+            Map<Integer, Double> printedByLine = deliveryPicker
+                    ? puPrint.printedByLine(no, "无金额") : Map.of();
             List<Map<String, Object>> items = detailItems(doc);
             List<Map<String, Object>> remain = new ArrayList<>();
             // 本单里有没有**还能加**的行(2026-12-04):有 ⇒ 这张单值得留在选单里;
@@ -129,6 +138,11 @@ public class VoucherFlowService {
                 Object unit = item.get("计量单位") != null ? item.get("计量单位") : item.get("单位");
                 int nd = batchService.unitDecimals(unit == null ? "" : String.valueOf(unit));
                 item.put("小数位数", nd);
+                if (deliveryPicker) {
+                    Object idObj = item.get("id");
+                    int lineId = idObj instanceof Number idNum ? idNum.intValue() : 0;
+                    item.put("已打印数量", round(printedByLine.getOrDefault(lineId, 0d)));
+                }
                 double cap = BatchService.overAllowance(qty, used, ret, overRatio, nd);
                 item.put("已生单数量", round(used));
                 item.put("已退回数量", round(ret));

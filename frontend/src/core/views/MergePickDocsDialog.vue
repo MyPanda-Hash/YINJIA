@@ -169,15 +169,20 @@
         <el-table-column :label="tt('单位')" width="44" align="center">
           <template #default="{ row }">{{ lineText(row, UNIT_KEYS) }}</template>
         </el-table-column>
-        <el-table-column :label="tt('数量')" width="62" align="right">
+        <el-table-column :label="isDelivery ? tt('采购订单数量') : tt('数量')" width="86" align="right">
           <template #default="{ row }">{{ lineNum(row, '数量') }}</template>
+        </el-table-column>
+        <!-- 送货单选单(2026-12-07 用户口径「选单界面只需要显示采购订单数量和已打印数量」):
+             只多一列已打印数量(无金额版式),不再摆 已退回/金蝶未入库。 -->
+        <el-table-column v-if="isDelivery" :label="tt('已打印数量')" width="86" align="right">
+          <template #default="{ row }">{{ lineNum(row, '已打印数量') }}</template>
         </el-table-column>
         <!-- 【2026-12-08 用户口径】「现在生单界面有退回数量但是合单生单界面没有，是不是需要补充完整」
              —— 后端 sources 一直有回这个键(VoucherFlowService 已退回数量)，只是合单这里没摆出来。
              值 = **退货回冲量**(MES 暂收退回单 + 金蝶采购退货单两路相加，见 BatchService.returnedByOrderLine)，
              它已经加进「剩余/可送上限」(剩余 = 数量 − 已生单 + 已退回)。
              没有它，现场看到「已生单 1064 / 剩余 0」会以为额度回不来 —— 正是 PI-2026-12-0006 的困惑。 -->
-        <el-table-column width="66" align="right">
+        <el-table-column v-if="!isDelivery" width="66" align="right">
           <template #header>
             <span :title="tt('已退回 = 这张订单行已退回的数量（MES 暂收退回单 + 金蝶采购退货单）；退货会把额度还给订单，因此已计入剩余与可送上限')">{{ tt('已退回') }}</span>
           </template>
@@ -194,7 +199,7 @@
              · 「剩余」没有丢:仍在这个格的悬浮提示里,合单页面也还按它预填数量。
              标黄两种情形(提示文案各自说清):① 剩余 > 金蝶未入库(照剩余生单会超收);
              ② 本系统已送完但还有超送额度(这行照样能收,别以为没得送)。 -->
-        <el-table-column width="78" align="right">
+        <el-table-column v-if="!isDelivery" width="78" align="right">
           <template #header>
             <span :title="tt('金蝶未入库 = 金蝶采购订单行还欠的货；没有金蝶回传的行显示本系统剩余')">{{ tt('金蝶未入库') }}</span>
           </template>
