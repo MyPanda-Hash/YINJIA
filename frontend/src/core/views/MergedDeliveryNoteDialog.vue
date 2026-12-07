@@ -232,7 +232,12 @@ function togglePick(doc, row, on) {
   }
   syncPicks(doc, cur)
 }
-function selectAllDoc(doc) { syncPicks(doc, doc.lines.map((r) => r.__key)) }
+function selectAllDoc(doc) {
+  for (const r of doc.lines) {
+    if (!(Number(r['本次数量'] || 0) > 0)) r['本次数量'] = Number(r['剩余可打'] || 0)
+  }
+  syncPicks(doc, doc.lines.map((r) => r.__key))
+}
 function selectNoneDoc(doc) { syncPicks(doc, []) }
 function selectAll() { for (const d of docs.value) selectAllDoc(d) }
 function clearAll() {
@@ -326,6 +331,7 @@ async function appendRaw(raw) {
   const exist = docs.value.find((d) => d.sourceNo === orderNo)
   if (!exist) {
     const doc = await buildDoc(raw)
+    if (!doc.lines.length) return 0   // 没有未打印量:不建空分组(避免打开一张空单)
     docs.value.push(doc)
     syncPicks(doc, doc.lines.map((r) => r.__key))
     return doc.lines.length
@@ -367,7 +373,7 @@ async function onDocsPicked({ rows } = {}) {
       added += await appendRaw(raw)
       if (docs.value.length > before) docsAdded++
     }
-    if (!added) ElMessage.info(tt('该单据的明细已全部在合单页面中，无需重复添加'))
+    if (!added) ElMessage.info(tt('所选单据没有可打印的明细行（或已全部在页面中）'))
     else ElMessage.success(`${tt('已加入')} ${docsAdded} ${tt('张单据')} · ${tt('新增明细')} ${added} ${tt('行')}`)
   } catch (e) {
     ElMessage.error(engine.errMsg(e) || tt('选单明细加载失败'))

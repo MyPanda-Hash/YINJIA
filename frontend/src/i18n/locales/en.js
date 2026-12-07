@@ -2635,6 +2635,7 @@ export default {
     '该单据没有可打印的明细行': 'This document has no printable lines',
     '选单加入：已加入的明细只补还没进来的行，不会重复': 'Add documents: only lines not yet included are added, never duplicated',
     '没有可打印的明细行': 'No printable lines',
+    '所选单据没有可打印的明细行（或已全部在页面中）': 'The selected documents have no printable lines (or are already all on the sheet)',
     '选单加入合单：已加入的明细只补还没进来的行，不会重复': 'Pick documents to merge: only lines not yet on the sheet are added, never duplicated',
     '关键字：单号/供应商/物料': 'Keyword: doc no. / supplier / item',
     '列表已只显示这一家的单据，可用关键字继续模糊搜索': 'Only this supplier is listed now — use the keyword to search within it',
