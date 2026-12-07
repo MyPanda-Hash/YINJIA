@@ -38,7 +38,7 @@ VALUES ('JYML-2026-10-0001', '测试类别', '测试物料B', 'TEST-CATDEL-02', 
        'TEST-IJ-CATDEL-02', 'test', GETDATE());
 GO
 
--- C) 检验单/报告都活着:删报告应被拦,删检验单后报告才可删
+-- C) 检验单/报告都活着:两单可分别删除;只删报告时目录行保留
 INSERT INTO qc_insp (单据编号, 单据日期, 单据状态, asp_user1, asp_time1)
 VALUES ('TEST-IJ-CATDEL-03', '2026-12-07', '草稿', 'test', GETDATE());
 INSERT INTO qc_insp_rec (单据编号, 单据日期, 物料名称, 物料编码, 来料检验单号, asp_user1, asp_time1)

@@ -9,7 +9,7 @@ GO
 -- 修复后期望:
 --   ① A 行(TEST-CATDEL-01,两张单都作废):点「删除记录」成功 → asp_cancel='Y';
 --   ② B 行(TEST-CATDEL-02):删检验单 → 自动 asp_cancel='Y';
---   ③ C 行(TEST-CATDEL-03):先删报告被 409 拦;删检验单 → 自动 asp_cancel='Y';
---      再删报告 TEST-JYSJ-CATDEL-03 → 成功(挂靠检验单已作废);
+--   ③ C 行(TEST-CATDEL-03):检验单活着时先删报告 → 成功(两单可分别删);目录行保留,
+--      点删除记录 → 409(检验单还活着);再删检验单 → 自动 asp_cancel='Y';
 --   ④ D 行(TEST-CATDEL-04,报告已作废/检验单活着):点「删除记录」被 409 拦;
 --      删检验单 TEST-IJ-CATDEL-04 → 自动 asp_cancel='Y'。

@@ -6543,9 +6543,9 @@ public class ButtonService {
             String no = requireNo(formData);
             Map<String, Object> st = docStatusOf(def.code(), no);
             if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
-            // 来料流程守卫(2026-12-07 用户追问「删除这个来料数据记录会导致当前的来料流程错误吧」):
-            // 报告删了、检验单还在 ⇒ 流程永远停在「检验」,且报告没有重新生成入口。要重做只能连检验单一起删。
-            if (QcCatalogService.REC_PANEL.equals(def.code())) ensureInspRecParentDeletable(no);
+            // 2026-12-07 用户口径:检验单 / 检验数据记录**保持可分别删除**,不加"必须先删检验单"的闸。
+            // 代价:只删报告时来料流程会停在「检验」(报告没有重新生成入口),这是业务自己的选择;
+            // 目录行在检验单作废时会自动清理,不替用户做"删报告=完成检验"的推断。
             return voidDoc(def, no, user);
         }
         Object no = formData.get("编号");
@@ -6554,42 +6554,6 @@ public class ButtonService {
                     + " WHERE " + def.codeCol() + " = ?", user, no);
         }
         return result(String.valueOf(no), "已作废");
-    }
-
-    /**
-     * 删「检验数据记录」前的流程守卫(2026-12-07 用户追问)。
-     *
-     * <p>来料流程的「检验」环节要求**检验单 + 检验数据记录都审批完**(见
-     * {@code QcFlowService} 的 stage 条件);待检验目录「完成检验」也要求报告已归档/已审核
-     * ({@link QcCatalogService#completeRow})。而报告没有「重新生成」入口 —— 只在
-     * 检验单生单时由 {@code QcCatalogService.syncFromInspection} 建一张。
-     * ⇒ 单独删报告 = 流程永久卡在「检验」+ 目录永远完不成 + 报告再也回不来;
-     * 正确路径是连检验单一起删、从暂收单重新生单。</p>
-     *
-     * <p>挂靠检验单已作废时放行(这时删报告只是收拾残局,不会再把流程弄坏);
-     * 找不到来源单号(老/手工记录)也放行,不凭空拦截。</p>
-     */
-    private void ensureInspRecParentDeletable(String recNo) {
-        String inspNo = "";
-        List<String> parents = jdbc.queryForList(
-                "SELECT TOP 1 来料检验单号 FROM qc_insp_rec WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'",
-                String.class, recNo);
-        if (!parents.isEmpty() && parents.get(0) != null) inspNo = parents.get(0).trim();
-        if (inspNo.isEmpty()) {
-            // 老数据/手工记录没回填来源单号:从待检验目录的挂靠关系兜底取
-            List<String> fromCatalog = jdbc.queryForList(
-                    "SELECT TOP 1 检验单号 FROM qc_catalog_detail WHERE 检验数据记录单号=?"
-                            + " AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id DESC",
-                    String.class, recNo);
-            if (!fromCatalog.isEmpty() && fromCatalog.get(0) != null) inspNo = fromCatalog.get(0).trim();
-        }
-        if (inspNo.isEmpty()) return;
-        String status = String.valueOf(docStatusOf(QcCatalogService.INSP_PANEL, inspNo).get("status"));
-        if ("已作废".equals(status)) return;
-        throw new IllegalStateException("检验数据记录 " + recNo + " 挂靠的来料检验单 " + inspNo
-                + " 仍在使用(当前:" + status + "),不能单独删除报告:来料流程会停在「检验」,"
-                + "目录也无法完成检验,而且报告没有重新生成入口。"
-                + "要重做请先删除/作废检验单、再从暂收单重新生单;只是报告填错请弃审后修改。");
     }
 
 
