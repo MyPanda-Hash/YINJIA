@@ -1393,19 +1393,29 @@ public class QueryService {
         //   ② 只有**单据头表真的有 是否已转ERP 列**的面板才认这个排序(即参与转ERP链的单据:
         //      采购入库/销售出库/产成品入库/材料出库/其他出入库/暂收退料/采购订单/退料/调拨/盘点)。
         //      不合格品处理单、各类检验单没有这一列 ⇒ 不下发这个下拉,后端收到也不认(零行为变化)。
+        //   ③ 例外(2026-12-07 用户口径「送料暂收单没有时间和未处理的选项」):送料暂收单 QC_RECV 是仓储
+        //      收货单,前端与采购入库单同款,但**暂收不转ERP** ⇒ 表上没有 是否已转ERP 列,被判据②挡掉。
+        //      这类面板登记在 {@link PanelPendingSort}:没有 ERP 这一维 ⇒ **未处理 = 未审核**,
+        //      ORDER BY 里那个 CASE 也相应少一段(不许去引用不存在的列,否则整句 SQL 报「列名无效」)。
+        boolean erpFlagCol = tableHasColumn(docTable, "是否已转ERP");
         boolean pendingFirst = SORT_PENDING.equalsIgnoreCase(sortMode == null ? "" : sortMode.trim())
-                && tableHasColumn(docTable, "是否已转ERP");
+                && (erpFlagCol || PanelPendingSort.extra(def.code()));
         String docJoin = "";
         if (pendingFirst) {
             String statusPanelCode = com.yinjia.mes.panel.PanelAliases.statusSource(def.code());
             docJoin = " LEFT JOIN yj_doc_status ds ON ds.panel_code = ? "
                     + "AND ds.doc_no = CAST(t.[" + g + "] AS nvarchar(100)) ";
             args.add(0, statusPanelCode);
-            // 1 = 未处理(排前),0 = 已处理;MAX 只把组里那一个值取出来(GROUP BY 后必须聚合)
-            orderBy = "MAX(CASE WHEN ISNULL(RTRIM(ds.shr), '') = N'' THEN 1"
-                    + " WHEN ISNULL(t.[是否已转ERP], N'否') = N'是' THEN 0 ELSE 1 END) DESC, " + orderBy;
+            // 1 = 未处理(排前),0 = 已处理;MAX 只把组里那一个值取出来(GROUP BY 后必须聚合)。
+            // erpFlagCol 为假的面板(PanelPendingSort 登记项)只有"未审核"一档:已审核即算处理完。
+            String pendingCase = erpFlagCol
+                    ? "MAX(CASE WHEN ISNULL(RTRIM(ds.shr), '') = N'' THEN 1"
+                      + " WHEN ISNULL(t.[是否已转ERP], N'否') = N'是' THEN 0 ELSE 1 END) DESC, "
+                    : "MAX(CASE WHEN ISNULL(RTRIM(ds.shr), '') = N'' THEN 1 ELSE 0 END) DESC, ";
+            orderBy = pendingCase + orderBy;
             org.slf4j.LoggerFactory.getLogger(QueryService.class)
-                    .debug("[sort] 面板 {} 未处理优先(未审核 或 未转ERP 在前)", def.code());
+                    .debug("[sort] 面板 {} 未处理优先({} 在前)", def.code(),
+                            erpFlagCol ? "未审核 或 未转ERP" : "未审核");
         }
 
         String pageSql = "SELECT t.[" + g + "] AS __no FROM " + docTable + " t " + docJoin + where

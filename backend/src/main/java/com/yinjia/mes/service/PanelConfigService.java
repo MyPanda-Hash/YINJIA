@@ -726,7 +726,12 @@ public class PanelConfigService {
         //   未处理 = **不是已审核 或 未转ERP**(二级审核等中间态不单独算),见 QueryService#queryDocs 的口径注释。
         //   只有**参与转ERP链的单据**(单据表上有 是否已转ERP 列)才下发 —— 前端据此决定左栏出不出那个下拉;
         //   不合格品处理单、各类检验单没有这一列 ⇒ 不下发 ⇒ 界面与改动前一模一样。
-        if (doc && hasErpFlagColumn(def)) metadata.put("pendingSort", true);
+        //   2026-12-07 追加例外:送料暂收单(QC_RECV)是仓储收货单、前端与采购入库单同款,但**暂收不转ERP**
+        //   ⇒ 表上没有那一列而被判掉(用户口径「送料暂收单没有时间和未处理的选项」)。
+        //   这类面板登记在 PanelPendingSort(未处理只按"未审核"算),见该类注释。
+        if (doc && (hasErpFlagColumn(def) || PanelPendingSort.extra(def.code()))) {
+            metadata.put("pendingSort", true);
+        }
         // 生单动作 → 目标面板(前端据此判断该动作是否走"分批送料对话框":目标面板配了批次号即分批)
         Map<String, Object> pushTargets = new LinkedHashMap<>();
         for (Map<String, Object> g : buttonGroups) {
