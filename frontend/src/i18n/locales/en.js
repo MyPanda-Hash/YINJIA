@@ -6025,6 +6025,8 @@ export default {
     '本系统剩余': 'Remaining in MES',
     // 生单·在途占用(2026-12-12:金蝶未入库只扣"已建进金蝶"的单,不扣 MES 已生单未转ERP 的量)
     '已被生单占用': 'Taken by pending docs',
+    '全部占用': 'Fully taken',
+    '占用数量': 'Occupied qty',
     '已生单未转ERP': 'Generated but not pushed to Kingdee',
     '占用单据': 'Occupying docs',
     '余量已被未转ERP的采购入库单占满，不能再收；先把这些单转ERP或作废': 'The remaining quantity is fully consumed by purchase receipts that have not been pushed to Kingdee; push or void them first',

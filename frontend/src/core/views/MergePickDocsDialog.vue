@@ -221,7 +221,7 @@
         <el-table-column v-if="!isDelivery" :label="tt('状态')" width="86" align="center">
           <template #default="{ row }">
             <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
-                    :title="occupiedTip(row, tt)">{{ tt('已被生单占用') }}</el-tag>
+                    :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
             <el-tag v-else-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <el-tag v-else-if="isLineAdded(row)" size="small" type="success">{{ tt('已添加') }}</el-tag>
             <el-tag v-else size="small">{{ tt('可加入') }}</el-tag>

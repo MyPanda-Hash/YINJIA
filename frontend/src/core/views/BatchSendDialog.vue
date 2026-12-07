@@ -145,7 +145,7 @@
         <el-table-column :label="tt('状态')" width="96" align="center">
           <template #default="{ row }">
             <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
-                    :title="occupiedTip(row, tt)">{{ tt('已被生单占用') }}</el-tag>
+                    :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
             <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
             <span v-else>{{ tt('可加入') }}</span>
           </template>
@@ -233,7 +233,7 @@
           <el-table-column :label="tt('状态')" width="120" align="center">
             <template #default="{ row }">
               <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
-                      :title="occupiedTip(row, tt)">{{ tt('已被生单占用') }}</el-tag>
+                      :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
               <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
               <template v-else>
                 <el-tag size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>

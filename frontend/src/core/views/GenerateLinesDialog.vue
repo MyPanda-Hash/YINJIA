@@ -188,7 +188,7 @@
               <!-- 2026-12-12:先判「已被在途单占满」(金蝶还欠,但余量被未转ERP的单吃光),
                    再判「已完成」(金蝶收满)—— 两者都不可再生单,但含义不同,不能混着写 -->
               <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
-                      :title="occupiedTip(row, tt)">{{ tt('已被生单占用') }}</el-tag>
+                      :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
               <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
               <template v-else>
                 <el-tag v-if="isPrintedRow(row)" size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
