@@ -5545,3 +5545,13 @@ migrate-qc-insp-spec-20261208.sql
 #   本脚本 = 把 12-02 的「一单一行」口径重新落一遍(幂等),并放在链尾;旧脚本被重放也能拉回。
 #   ⚠ 之后再改这两个视图,必须同步处理 resync 那条脚本,否则它一被重放(改字节即触发)又退回去。
 migrate-qc-insp-detail-one-row-restore-20261207.sql
+# ── 2026-12-07 待检验目录「已作废单据仍挂着、行却删不掉」清理 ──────────────────────
+#   用户报障:目录一行「正在检验中」,挂靠的检验单 IJ-2026-11-0002 与检验数据记录
+#   JYSJ-2026-11-0011 都已作废;点删除被拒(挂靠单据仍在),点单据又提示作废单不进列表。
+#   根因:作废只写 yj_doc_status.canceled(业务行 asp_cancel 仍 'N'),目录行不跟着清;
+#        旧删除守卫只看业务表 ⇒ 把作废单当仍挂靠。
+#   代码层:ButtonService.voidDoc → QcCatalogService.detachVoidedDoc 自动软删目录行;
+#          assertNoLinkedDocs/docAlive 改为「业务行在 且 状态表未作废」才算挂靠。
+#   本脚本只做数据层:把积压的「挂靠检验单已作废 + 待检验」目录行软删(已完成检验的行不动)。
+#   幂等:UPDATE 带 asp_cancel<>'Y' + 末尾自检;两账套都执行。
+migrate-qc-catalog-clean-voided-20261207.sql

@@ -6577,6 +6577,13 @@ public class ButtonService {
                 + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, canceled, cancel_by, cancel_at, update_at) "
                 + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), GETDATE());",
                 def.code(), no, user, user);
+        // 待检验目录:挂靠的检验单 / 检验数据记录作废后,目录行一并软删(2026-12-07 用户报障)。
+        // 原实现只写单据状态 ⇒ 目录里一直挂着「正在检验中 + 两张已作废单」;点「删除记录」时旧守卫
+        // 又按业务行判活,把作废单当成"仍挂靠"拒绝 ⇒ 目录行删不掉、单据又点不进去(作废单不进列表)。
+        // 作废是终态,目录行已无待检业务;只清未完成的行 —— 已完成的行弃审前必须先在明细表「取消完成」。
+        if (QcCatalogService.INSP_PANEL.equals(def.code()) || QcCatalogService.REC_PANEL.equals(def.code())) {
+            qcCatalog.detachVoidedDoc(def.code(), no, user);
+        }
         jdbc.update("UPDATE form_flow_link SET link_status='RELEASED', release_time=SYSDATETIME()"
                 + " WHERE target_panel_code = ? AND target_form_no = ? AND link_status = 'ACTIVE'", def.code(), no);
         // 生产退料单作废 ⇒ **把这次退料从"已退数量"台账里放回去**(2026-11-18)。

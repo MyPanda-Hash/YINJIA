@@ -235,9 +235,8 @@ public class QcCatalogService {
 
     private boolean recExists(String recNo) {
         if (recNo == null || recNo.isBlank()) return false;
-        Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM qc_insp_rec WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'",
-                Integer.class, recNo);
-        return c != null && c > 0;
+        // 2026-12-07:作废单只写 yj_doc_status.canceled,业务行 asp_cancel 仍为 'N' ⇒ 判活必须两处同看
+        return docAlive("qc_insp_rec", REC_PANEL, recNo);
     }
 
     // ==================== ② 完成 / 修改(按钮) ====================
@@ -336,18 +335,48 @@ public class QcCatalogService {
     }
 
     /**
-     * 删除守卫(单向,用户口径):删除目录行时,若挂靠的检验单 / 检验数据记录还在 → 拒绝,
+     * 删除守卫(单向,用户口径):删除目录行时,若挂靠的检验单 / 检验数据记录**还活着** → 拒绝,
      * 提示先删除这两个挂靠单据。
+     *
+     * <p><b>2026-12-07 修正「已作废也算仍在」</b>:判活原先只看业务表 {@code asp_cancel}(作废单据
+     * 走的是 {@code yj_doc_status.canceled='Y'},业务表一字节不动)⇒ 两张单据都已作废,这里仍判"活着"
+     * 拒绝删除;而作废单又不出现在列表里、没有删除入口 ⇒ 目录行永久删不掉(现场报障)。
+     * 现在与全库状态机同口径:业务行还在 **且** 状态表未作废,才算活着。</p>
      */
     public void assertNoLinkedDocs(Long rowId) {
         Map<String, Object> row = rowOf(rowId);
         List<String> alive = new ArrayList<>();
         String inspNo = str(row.get("检验单号")), recNo = str(row.get("检验数据记录单号"));
-        if (!inspNo.isBlank() && countAlive("qc_insp", inspNo) > 0) alive.add("检验单 " + inspNo);
-        if (!recNo.isBlank() && countAlive("qc_insp_rec", recNo) > 0) alive.add("检验数据记录 " + recNo);
+        if (!inspNo.isBlank() && docAlive("qc_insp", INSP_PANEL, inspNo)) alive.add("检验单 " + inspNo);
+        if (!recNo.isBlank() && docAlive("qc_insp_rec", REC_PANEL, recNo)) alive.add("检验数据记录 " + recNo);
         if (!alive.isEmpty()) {
             throw new IllegalStateException("该目录行仍挂靠 " + String.join("、", alive) + ",请先删除这两个挂靠单据后再删除目录记录");
         }
+    }
+
+    /**
+     * 挂靠单据作废(删除)后清理目录行(2026-12-07 用户报障)。
+     *
+     * <p>背景:检验单 / 检验数据记录删掉后,{@code qc_catalog_detail} 那一行仍留着「正在检验中」并指向
+     * 两张已作废的单据;用户点「删除记录」时旧守卫又按业务行判活拒绝 ⇒ 目录行删不掉、单据也点不进去
+     * (作废单不进列表),形成死锁。作废是终态、目录行已没有对应的待检业务 ⇒ 这里一并软删。</p>
+     *
+     * <p>只清理**未完成检验**的行:已完成检验的行在挂靠单据弃审时已被
+     * {@link #assertLinkedRowNotCompleted} 拦下(须先「取消完成」),不应在这里被清掉历史。</p>
+     *
+     * @return 本次清理的目录行数
+     */
+    @Transactional
+    public int detachVoidedDoc(String panelCode, String docNo, String user) {
+        String col = INSP_PANEL.equals(panelCode) ? "检验单号"
+                : (REC_PANEL.equals(panelCode) ? "检验数据记录单号" : null);
+        if (col == null || docNo == null || docNo.isBlank()) return 0;
+        int n = jdbc.update("UPDATE qc_catalog_detail SET asp_cancel='Y', asp_user2=?, asp_time2=GETDATE()"
+                        + " WHERE " + col + "=? AND ISNULL(asp_cancel,'N')<>'Y'"
+                        + " AND ISNULL(检验状态,N'')<>?",
+                user, docNo, ST_DONE);
+        if (n > 0) log.info("[QC目录] 挂靠单据 {} {} 已作废 → 清理待检验目录行 {} 行", panelCode, docNo, n);
+        return n;
     }
 
     /** 目录行软删(守卫通过后调用) */
@@ -367,10 +396,20 @@ public class QcCatalogService {
         return rows.get(0);
     }
 
-    private int countAlive(String table, String docNo) {
-        Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'",
-                Integer.class, docNo);
-        return c == null ? 0 : c;
+    /**
+     * 挂靠单据是否**还活着**:业务表行存在(未软删)**且**状态表未标「已作废」。
+     *
+     * <p>两个口径都必须看 —— 单据作废只写 {@code yj_doc_status.canceled='Y'},业务表
+     * {@code asp_cancel} 仍是 'N'(见 {@code ButtonService.voidDoc});只查业务表会把作废单
+     * 当成还在,导致目录行永远删不掉(2026-12-07 报障)。
+     */
+    private boolean docAlive(String table, String panelCode, String docNo) {
+        Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " t"
+                        + " WHERE t.单据编号=? AND ISNULL(t.asp_cancel,'N')<>'Y'"
+                        + " AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=?"
+                        + "   AND s.doc_no=t.单据编号 AND ISNULL(s.canceled,'N')='Y')",
+                Integer.class, docNo, panelCode);
+        return c != null && c > 0;
     }
 
     private Object firstValue(String sql, Object... args) {
