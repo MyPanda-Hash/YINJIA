@@ -31,7 +31,8 @@
       <div class="mdn-bar">
         <span class="mdn-chip">{{ tt('供应商') }}：{{ supplier || '—' }}</span>
         <span class="mdn-chip">{{ tt('合单张数') }}：{{ docs.length }}</span>
-        <span class="mdn-chip">{{ tt('可打印行数') }}：{{ rowCount }}</span>
+        <span class="mdn-chip">{{ tt('可打印行数') }}：{{ printableRowCount }}</span>
+        <span class="mdn-chip">{{ tt('明细行数') }}：{{ rowCount }}</span>
         <el-button type="primary" size="small" :disabled="!supplier" @click="pickVisible = true">
           {{ tt('选择单据') }}
         </el-button>
@@ -46,7 +47,7 @@
            实际是这两张单已送/已打印完,不是行丢了) -->
       <div v-if="noPrintDocNames.length" class="mdn-warn">
         {{ tt('以下单据已无可打印量（已送/已打印）：') }}{{ noPrintDocNames.join('、') }}；
-        {{ tt('请改选其他订单或取消勾选「过滤已完成」后重选') }}
+        {{ tt('请改选其他订单（这些单据已送/已打印完）') }}
       </div>
 
       <div v-for="doc in docs" :key="doc.sourceNo" class="mdn-doc">
@@ -238,6 +239,7 @@ function docSome(doc) {
 }
 
 const rowCount = computed(() => docs.value.reduce((n, d) => n + d.lines.length, 0))
+const printableRowCount = computed(() => docs.value.reduce((n, d) => n + printableLines(d).length, 0))
 /** 已无可打印量的单据号(0 额度也把行列出来,但顶部要点名说明) */
 const noPrintDocNames = computed(() => docs.value.filter((d) => !printableLines(d).length).map((d) => d.sourceNo))
 const pickedRows = computed(() => docs.value.flatMap((d) => d.lines.filter((r) => isPicked(d, r))))
