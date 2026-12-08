@@ -29,7 +29,10 @@ test('落库格式按列语义分精度（长度/重量 2 位、密度 3 位、�
 })
 
 test('关键列必须真的用上新精度', () => {
-  assert.match(dlg, /添加比例: fmt\(percentOf\(actual\), 'ratio'\)/, '添加比例要 2 位')
+  // 2026-12-09 用户口径：添加比例落库要带 %（原来只存数字 45，纸面看着像 45 而不是 45%）
+  assert.match(dlg, /添加比例: withPercent\(fmt\(percentOf\(actual\), 'ratio'\)\)/,
+    '添加比例要 2 位且带 %')
+  assert.ok(dlg.includes("import { withPercent } from '@/core/panel/percentText.js'"), '要引入幂等的 withPercent')
   // 2026-11-18：回填改为只写有物料的行（用户口径「没有数据的行自己去掉」），
   //   过滤后原始下标改名 idx ⇒ 取值用 c.rows[idx]，精度口径不变。
   assert.match(dlg, /'单支含量g': fmt\(c\.rows\[(i|idx)\]\?\.perPiece, 'piece'\)/, '单支含量要 2 位')

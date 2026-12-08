@@ -53,3 +53,14 @@ test('④ 值必须仍是数值：计算器写「理论水分」时不能把 % �
   assert.ok(sheet.includes('理论水分: fixed(result.actual_moisture * 100, 2)'),
     '计算器落格必须保持纯数字（公式要 Number() 它）')
 })
+test('⑤ 落库值补 %（X烧结添加比例）：幂等，且计算器确实用它', async () => {
+  const { withPercent, percentText } = await import('../panel/percentText.js')
+  assert.equal(withPercent(fmtLike(26.5)), '26.5%')
+  assert.equal(withPercent('26.5%'), '26.5%', '已有 % 不叠加成 %%')
+  assert.equal(percentText, withPercent, '显示与落库共用同一函数（口径只有一份）')
+  const dlg = readFileSync(fileURLToPath(new URL('../xsinter/XsinterCalcDialog.vue', import.meta.url)), 'utf8')
+  assert.ok(dlg.includes("添加比例: withPercent(fmt(percentOf(actual), 'ratio'))"), 'X烧结添加比例落库要补 %')
+})
+
+/** 模拟 X烧结的 fmt(…, 'ratio')：2 位去尾零 */
+function fmtLike(n) { return String(Math.round(n * 100) / 100) }

@@ -227,6 +227,8 @@ import request from '@/core/request'
 import { invRowsOf } from '@/core/panel/invCarry'
 import { computeXsinter, problemsOf, ROW_KINDS } from './calcEngine.js'
 import { engineDesignsOf, isGramRow, percentOf } from './designUnits.js'
+// 落库值补 %（幂等）：2026-12-09 用户口径「导入数据时给添加比例字段内容加上%号」
+import { withPercent } from '@/core/panel/percentText.js'
 import { kindsOfXsinterRow, rowHasKindFilter } from './materialKindMap.js'
 import { xsinterMaterialOptions } from './materialOptions.js'
 import { slicePage } from '@/core/ui/selectPage.js'
@@ -509,7 +511,10 @@ function apply() {
       // 重新打开计算器读回来也还是同一个值（'45' → 0.45 的容错在 designUnits）。
       设计添加量: fmt(gram ? design : percentOf(design), 'ratio'),
       // 添加比例恒存百分数：颗粒料现在也有实际比例（克数 ÷ 总重），旧口径存的是 9 克本身
-      添加比例: fmt(percentOf(actual), 'ratio'),
+      // 2026-12-09 用户口径（G9/A6）：「X烧结工艺清单导入数据时给添加比例字段内容加上%号」
+      //   —— 纸面那列的表头本来就是「添加比例%」，但值只存数字（45），看着像 45 而不是 45%。
+      //   这里落库就带 %（幂等：已有 % 不重复叠加），全仓没有按数字回读这一列的地方。
+      添加比例: withPercent(fmt(percentOf(actual), 'ratio')),
       '单支含量g': fmt(c.rows[idx]?.perPiece, 'piece'),
     }
   })
