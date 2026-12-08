@@ -31,6 +31,12 @@ INSERT INTO #t (seq, tbl) VALUES
 
 CREATE TABLE #rep (seq int, tbl sysname, n int, 结果 nvarchar(400));
 
+-- 先抓「被作废的工单号」：下面循环会把 plang.asp_user2 清空，占用链子查询必须靠这份快照
+IF OBJECT_ID('tempdb..#plnos') IS NOT NULL DROP TABLE #plnos;
+CREATE TABLE #plnos (pl_no nvarchar(50) PRIMARY KEY);
+INSERT INTO #plnos (pl_no)
+SELECT DISTINCT pl_no FROM dbo.plang WHERE asp_cancel = 'Y' AND asp_user2 = @marker;
+
 DECLARE @seq int, @tbl sysname, @sql nvarchar(max), @n int;
 DECLARE cur CURSOR LOCAL FAST_FORWARD FOR SELECT seq, tbl FROM #t ORDER BY seq;
 OPEN cur; FETCH NEXT FROM cur INTO @seq, @tbl;
@@ -70,13 +76,14 @@ BEGIN
         UPDATE l SET l.link_status = 'ACTIVE'
           FROM dbo.form_flow_link l
          WHERE l.link_status = 'CANCELLED' AND l.target_panel_code = 'PLANG'
-           AND l.target_form_no IN (SELECT pl_no FROM dbo.plang WHERE asp_user2 = @marker);
+           AND l.target_form_no IN (SELECT pl_no FROM #plnos);
         INSERT INTO #rep VALUES (99, N'form_flow_link', @@ROWCOUNT, N'占用链恢复');
     END TRY
     BEGIN CATCH INSERT INTO #rep VALUES (99, N'form_flow_link', NULL, N'FAIL ' + ERROR_MESSAGE()); END CATCH
 END
 
 SELECT seq AS 序, tbl AS 表, n AS 行数, 结果 FROM #rep ORDER BY seq;
+SELECT N'被作废的工单号数' AS 项, COUNT(*) AS 值 FROM #plnos;
 
 IF @apply = 0 SELECT N'[DRY-RUN] @apply=0，未修改任何数据；核对后把 @apply 改成 1 再跑。' AS 结果;
 ELSE SELECT N'[已回滚]' AS 结果;

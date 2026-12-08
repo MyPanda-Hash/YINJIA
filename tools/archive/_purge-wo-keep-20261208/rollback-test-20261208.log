@@ -1,0 +1,41 @@
+[connected] Microsoft SQL Server 15.00.2000 db=HSDZ_MES_TEST
+---- batch ----
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  | 10 | scjl | 1201 | 已恢复 | 
+  | 11 | wo_progress | 1152 | 已恢复 | 
+  | 12 | wo_process_line | 219 | 已恢复 | 
+  | 13 | wo_day_plan | 18 | 已恢复 | 
+  | 14 | wo_bom | 0 | 无标记行 | 
+  | 15 | wo_mixing_head | 0 | 无标记行 | 
+  | 16 | wo_mixing_detail | 0 | 无标记行 | 
+  | 17 | wo_mixing_list | 12 | 已恢复 | 
+  | 18 | wo_proc_card_head | 1 | 已恢复 | 
+  | 19 | wo_semi_print | 3 | 已恢复 | 
+  | 20 | wo_semi_pick | 2 | 已恢复 | 
+  | 21 | wo_pick_doc | 28 | 已恢复 | 
+  | 22 | wo_pick_return | 4 | 已恢复 | 
+  | 30 | qc_first_insp_detail | 35640 | 已恢复 | 
+  | 31 | qc_first_insp_head | 396 | 已恢复 | 
+  | 32 | qc_proc_insp_detail | 2343 | 已恢复 | 
+  | 33 | qc_proc_insp_head | 405 | 已恢复 | 
+  | 34 | qc_asm_insp_detail | 1017 | 已恢复 | 
+  | 35 | qc_asm_insp_head | 394 | 已恢复 | 
+  | 36 | qc_bhc | 2 | 已恢复 | 
+  | 37 | qc_bhc_detail | 0 | 无标记行 | 
+  | 38 | qc_bhc_cp | 0 | 无标记行 | 
+  | 39 | qc_oqc_head | 0 | 无标记行 | 
+  | 40 | bl_finish_in | 428 | 已恢复 | 
+  | 41 | bd_finish_in | 421 | 已恢复 | 
+  | 42 | bl_material_out | 1154 | 已恢复 | 
+  | 43 | bd_material_out | 387 | 已恢复 | 
+  | 44 | bl_material_ret | 4 | 已恢复 | 
+  | 45 | bd_material_ret | 4 | 已恢复 | 
+  | 50 | plang_pc | 431 | 已恢复 | 
+  | 51 | plang | 465 | 已恢复 | 
+  | 90 | yj_doc_status | 1982 | 状态恢复 | 
+  | 99 | form_flow_link | 464 | 占用链恢复 | 
+  | 被作废的工单号数 | 262 | 
+  | [已回滚] | 
+[OK] rollback-apply.sql (1 batches)
