@@ -5563,11 +5563,7 @@ public class ButtonService {
     private boolean canSelfAudit(String user, String panelCode) {
         if (isAdminUser(user)) return true;
         // ① 显式授权(角色在该面板勾了「本人自审」)
-        List<String> perms = jdbc.query(
-                "SELECT rp.perms FROM yj_user u JOIN yj_role_panel rp ON rp.role_id = u.role_id"
-                        + " WHERE u.username = ? AND rp.panel_code = ?",
-                (rs, i) -> rs.getString(1), user, panelCode);
-        for (String p : perms) if (hasPermWordCsv(p, "selfaudit")) return true;
+        if (hasSelfAuditPerm(user, panelCode)) return true;
         // ② 单人审批兜底:除我之外还有没有别的启用审批人
         if (TWO_LEVEL_PANELS.contains(panelCode)) return false;
         Integer others = jdbc.queryForObject(
@@ -5578,6 +5574,46 @@ public class ButtonService {
                         + "   AND ISNULL(o.enabled,1) = 1 AND ISNULL(o.asp_cancel,'N') <> 'Y'",
                 Integer.class, panelCode, user);
         return others == null || others == 0;
+    }
+
+    /**
+     * 本面板是否**显式**授了「本人自审」(role perms 里含 selfaudit 词)。
+     *
+     * <p>从 {@link #canSelfAudit} 第 ① 条抽出来复用 —— 手机报工直审判据
+     * ({@link #canSelfAuditOwnDoc}) 只认这**一个**来源,不含下方的「单人审批兜底」,
+     * 两处口径分开写清楚,避免"面板没配审批人 ⇒ 人人免审"。
+     */
+    private boolean hasSelfAuditPerm(String user, String panelCode) {
+        List<String> perms = jdbc.query(
+                "SELECT rp.perms FROM yj_user u JOIN yj_role_panel rp ON rp.role_id = u.role_id"
+                        + " WHERE u.username = ? AND rp.panel_code = ?",
+                (rs, i) -> rs.getString(1), user, panelCode);
+        for (String p : perms) if (hasPermWordCsv(p, "selfaudit")) return true;
+        return false;
+    }
+
+    /**
+     * **本人刚建的这张单能不能当场「审核」**(手机扫码报工的直审判据,2026-12-08)。
+     *
+     * <p>用户口径(原话):「能不能让当前工序报工存在这个本人自审的人员就可以直接报工后
+     * 就是已审批的工序报工单」。判据 = <b>管理员 ∪ 本面板显式授「本人自审」</b>:
+     * <ul>
+     *   <li>与 {@link #audit} 的 {@code selfGranted} 同一份放行条件 —— audit() 里"有 selfaudit
+     *       且是本人制的单"本来就能点「审核」,这里只是把这个判断**提前**到"选审核还是提交审批";</li>
+     *   <li>**不含**「单人审批兜底」:那个兜底是给"没有别人可批、别把单卡死"用的,
+     *       挪来当直审会让"面板上没配审批人"等于"人人免审" —— 直审只认显式授权的词;</li>
+     *   <li>非管理员自审时 {@link #audit} 会自动记 {@code self_audit='Y'},「审批情况」里显示「自审」;</li>
+     *   <li>不绕过任何业务校验:审核路径照走 {@code runWoAuditHooks} →
+     *       {@code WoReportService.post} → {@code validateRow("审核")}
+     *       (行锚点/工序在路线内/不跳序/按量上限/工单未结案),与「审批通过」同一份判据。</li>
+     * </ul>
+     *
+     * @param panelCode 单据面板码(手机报工固定传 {@code WO_REPORT})
+     */
+    public boolean canSelfAuditOwnDoc(String panelCode) {
+        String user = currentUserName();
+        if (isAdminUser(user)) return true;
+        return hasSelfAuditPerm(user, panelCode);
     }
 
     /** csv 权限词表是否含某词(trim + 逐词精确匹配;null/空 = 不含) */
