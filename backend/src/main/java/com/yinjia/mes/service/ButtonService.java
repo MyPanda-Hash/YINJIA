@@ -6543,6 +6543,9 @@ public class ButtonService {
             String no = requireNo(formData);
             Map<String, Object> st = docStatusOf(def.code(), no);
             if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
+            // 2026-12-07 用户口径:检验单 / 检验数据记录**保持可分别删除**,不加"必须先删检验单"的闸。
+            // 代价:只删报告时来料流程会停在「检验」(报告没有重新生成入口),这是业务自己的选择;
+            // 目录行在检验单作废时会自动清理,不替用户做"删报告=完成检验"的推断。
             return voidDoc(def, no, user);
         }
         Object no = formData.get("编号");
@@ -6577,6 +6580,14 @@ public class ButtonService {
                 + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, canceled, cancel_by, cancel_at, update_at) "
                 + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), GETDATE());",
                 def.code(), no, user, user);
+        // 待检验目录:挂靠单据作废后,把**两张单都已作废**的目录行一并软删(2026-12-07 用户报障)。
+        // 原实现只写单据状态 ⇒ 目录里一直挂着「正在检验中 + 已作废单」;点「删除记录」时旧守卫
+        // 又按业务行判活,把作废单当成"仍挂靠"拒绝 ⇒ 目录行删不掉、单据又点不进去(作废单不进列表)。
+        // ⚠ 清理条件与删除守卫同口径:两张挂靠单据都作废才清。只删报告时检验单还活着,目录行必须留着
+        //   让人看见(否则会把"流程卡在检验"掩盖掉);两单仍可分别删除,最后一张也作废时这里收尾。
+        if (QcCatalogService.INSP_PANEL.equals(def.code()) || QcCatalogService.REC_PANEL.equals(def.code())) {
+            qcCatalog.detachVoidedDoc(def.code(), no, user);
+        }
         jdbc.update("UPDATE form_flow_link SET link_status='RELEASED', release_time=SYSDATETIME()"
                 + " WHERE target_panel_code = ? AND target_form_no = ? AND link_status = 'ACTIVE'", def.code(), no);
         // 生产退料单作废 ⇒ **把这次退料从"已退数量"台账里放回去**(2026-11-18)。

@@ -22,7 +22,8 @@ const buttons = readFileSync(new URL('../../../../backend/src/main/java/com/yinj
 const en = readFileSync(new URL('../../i18n/locales/en.js', import.meta.url), 'utf8')
 
 test('前端:勾选删除到 0 行时先拦下,不发明细为空的保存', () => {
-  const m = panelx.match(/const remain = items\.filter\(\(it\) => !delSel\.value\.includes\(it\)\)\n([\s\S]{0,900}?)const head = \{ \.\.\.cur\.value \}/)
+  // \r?\n：Windows 工作区(core.autocrlf=true)检出为 CRLF，正则要兼容两种行尾
+  const m = panelx.match(/const remain = items\.filter\(\(it\) => !delSel\.value\.includes\(it\)\)\r?\n([\s\S]{0,900}?)const head = \{ \.\.\.cur\.value \}/)
   assert.ok(m, '找不到勾选删除那段(remain → 组 head)')
   const seg = m[1]
   assert.match(seg, /if \(!singleDocMode\.value && !remain\.length\) \{/, '必须有"剩下 0 行"的判断')

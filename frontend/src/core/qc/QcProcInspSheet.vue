@@ -104,7 +104,9 @@
         </colgroup>
         <thead>
           <tr>
-            <th>{{ tt('检验项目') }}</th>
+            <th>
+              {{ tt('检验项目') }}<span v-if="isReq('检验项目')" class="qr-req" :title="tt('必填')">*</span>
+            </th>
             <th>{{ tt('检验方法') }}</th>
             <th>{{ tt('检验要求') }}</th>
             <template v-for="(b, bi) in batches" :key="'hb' + bi">
@@ -136,7 +138,9 @@
                   <span v-else class="qr-batch-value" :title="b">{{ b }}</span>
                 </div>
               </th>
-              <th class="c-result">{{ tt('本批结果判断') }}</th>
+              <th class="c-result">
+                {{ tt('本批结果判断') }}<span v-if="isReq('结果判断')" class="qr-req" :title="tt('必填')">*</span>
+              </th>
             </template>
             <th v-if="editable" class="c-op no-print"></th>
           </tr>
@@ -163,7 +167,7 @@
                 v-if="editable"
                 :model-value="g.name"
                 type="textarea"
-                :autosize="{ minRows: 1, maxRows: 12 }"
+                :autosize="{ minRows: 1, maxRows: 20 }"
                 size="small"
                 class="qr-cell-input qr-cell-wrap qr-item-input"
                 maxlength="200"
@@ -176,7 +180,7 @@
                 v-if="editable"
                 :model-value="groupCell(g, '检验方法')"
                 type="textarea"
-                :autosize="{ minRows: 2, maxRows: 12 }"
+                :autosize="{ minRows: 2, maxRows: 30 }"
                 size="small"
                 class="qr-cell-input qr-cell-wrap"
                 maxlength="1000"
@@ -189,7 +193,7 @@
                 v-if="editable"
                 :model-value="groupCell(g, '检验要求')"
                 type="textarea"
-                :autosize="{ minRows: 2, maxRows: 12 }"
+                :autosize="{ minRows: 2, maxRows: 30 }"
                 size="small"
                 class="qr-cell-input qr-cell-wrap"
                 maxlength="500"
@@ -205,7 +209,7 @@
                   v-if="editable"
                   :model-value="cellResultText(g, b)"
                   type="textarea"
-                  :autosize="{ minRows: 1, maxRows: 6 }"
+                  :autosize="{ minRows: 1, maxRows: 12 }"
                   size="small"
                   class="qr-cell-input qr-cell-wrap"
                   maxlength="200"
@@ -271,7 +275,9 @@
             />
             <span v-else class="qr-cell-text">{{ headText('检验员') }}</span>
           </td>
-          <th class="qr-label">{{ tt('检验结论') }}</th>
+          <th class="qr-label">
+            {{ tt('检验结论') }}<span v-if="isReq('总结论')" class="qr-req" :title="tt('必填')">*</span>
+          </th>
           <td class="qr-value">
             <el-select
               v-if="canEditHead(FOOT_KEYS.summary)"
@@ -310,7 +316,7 @@
             <span v-else class="qr-cell-text">{{ headText('表单审核人') || headText('审核人') }}</span>
           </td>
           <th class="qr-label">
-            {{ tt('处理意见') }}
+            {{ tt('处理意见') }}<span v-if="isReq('处理方式')" class="qr-req" :title="tt('必填')">*</span>
             <!-- 2026-11-20 用户口径:这一格的维护入口照图1《检验报告》的样式来 —— 用
                  「⧉ 标准库维护」文字按钮,不再是 11-11 那版的小齿轮 ⚙(太小,现场看不出是什么、
                  也不好点)。**只改这一格**,检验结论/其余版式一律不动。
@@ -363,7 +369,7 @@
             v-model="optDraft[i]"
             type="textarea"
             size="small"
-            :autosize="{ minRows: 1, maxRows: 5 }"
+            :autosize="{ minRows: 1, maxRows: 10 }"
             maxlength="200"
             resize="none"
             class="qr-opt-input"
@@ -489,6 +495,21 @@ function ensureItems() {
 
 const fieldMap = computed(() => new Map((props.fields || []).map((f) => [f.dataName, f])))
 const detailFieldMap = computed(() => new Map((props.detailFields || []).map((f) => [f.dataName, f])))
+
+/**
+ * 该数据键是否**必填**(唯一真源 = `yj_field.required`,经 fieldSpec 下发为 isRequired)。
+ *
+ * <p>纸面红框四项(检验项目 / 本批结果判断 / 检验结论 / 处理意见)的必填与校验不写死在组件里:
+ * 置位在 `tools/migrate-qc-ship-required-20261208.sql`,拦截走 PanelxList.validateInlineDraft
+ * 与 ButtonService 的三道必填闸门,这里只负责把红星画出来 —— 以后在字段管理里关掉必填,
+ * 红星与拦截会一起消失(与 QcInspRecSheet 的 isRequired 同口径)。</p>
+ *
+ * <p>表头键(总结论/处理方式)在 fields,明细键(检验项目/结果判断)在 detailFields,故两处都查。</p>
+ */
+function isReq(key) {
+  const f = fieldMap.value.get(key) || detailFieldMap.value.get(key)
+  return !!(f && (f.isRequired === true || f.isRequired === 1))
+}
 
 /* ────────────────────────────── 行分组(一个检验项目一组) ────────────────────────────── */
 
@@ -1191,6 +1212,13 @@ defineExpose({ exportProcInspExcel })
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* 必填红星(2026-12-07 用户口径「红框内的内容必填」):真源仍是 yj_field.required,
+   本组件只是按 isRequired 画出来;关掉必填红星与拦截一起消失(与 QcInspRecSheet 同口径) */
+.qr-req {
+  color: #c0392b;
+  font-weight: 700;
+  margin-left: 2px;
+}
 /* 分区带(「检验明细」+ 动作):标题与动作放同一行居中,窄屏自动换行
    (原实现动作绝对定位到右侧,面板一窄就压到标题上 —— 2026-11-11 实测) */
 .qr-band {
@@ -1651,4 +1679,5 @@ defineExpose({ exportProcInspExcel })
 
 
 </style>
+
 

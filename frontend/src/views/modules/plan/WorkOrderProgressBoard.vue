@@ -144,8 +144,32 @@
                     @keydown.space.prevent="openRow(row)">{{ row['工单号'] || '-' }}</span>
               <!-- 已完工/已结案行的生产状态 tag 按质检结果着色(合格绿/不合格红/待检验橙),见 metaOf() -->
               <span class="wpb-status" :class="'tone-' + metaOf(row).tone">{{ tt(metaOf(row).label) }}</span>
-              <!-- 行级质检徽标(2026-11-08 第4轮):生产状态 tag 旁 -->
-              <span v-if="qcBadgeText(row)" class="wpb-qc" :class="'tone-' + qcTone(row)">{{ qcBadgeText(row) }}</span>
+              <!-- 行级质检徽标(2026-11-08 第4轮):生产状态 tag 旁
+                   2026-12-07(第三版):待品质检验不再另加元素 —— 就挂在**这枚既有徽标**上:
+                   有未审完的检验单时它可点、悬停弹浮层逐单列出(点哪行开哪张),
+                   文案与配色一字不改(不加张数,免得把 tag 挤到第二行、把行高顶起来)。 -->
+              <el-popover v-if="pendingLines(row).length" placement="bottom-start" :width="330"
+                          trigger="hover" popper-class="wpb-qc-pop" :show-arrow="true">
+                <template #reference>
+                  <span class="wpb-qc is-clickable" :class="'tone-' + qcTone(row)" role="button" tabindex="0"
+                        :title="hintTitle(row)"
+                        @click.stop="onQcHintClick(row)"
+                        @keydown.enter.stop.prevent="onQcHintClick(row)"
+                        @keydown.space.stop.prevent="onQcHintClick(row)">
+                    {{ qcBadgeText(row) }}
+                  </span>
+                </template>
+                <div class="wpb-qc-pop-hd">{{ tt('待品质检验') }} · {{ pendingLines(row).length }}</div>
+                <div v-for="(ln, i) in pendingLines(row)" :key="i" class="wpb-qc-pop-line"
+                     :title="`${lineText(ln)} · ${tt('点击查看检验单')}`"
+                     @click.stop="openInspLine(ln)">
+                  <span class="wpb-qc-pop-op">{{ tt(ln.工序) }}</span>
+                  <span v-if="ln.类型名" class="wpb-qc-pop-type">{{ tt(ln.类型名) }}</span>
+                  <span v-if="ln.单号" class="wpb-qc-pop-no">{{ ln.单号 }}</span>
+                  <span class="wpb-qc-pop-st">{{ tt(ln.状态) }}</span>
+                </div>
+              </el-popover>
+              <span v-else-if="qcBadgeText(row)" class="wpb-qc" :class="'tone-' + qcTone(row)">{{ qcBadgeText(row) }}</span>
             </div>
             <div class="wpb-meta-line">
               <span class="wpb-pill">{{ tt('工单行号') }} {{ row['工单行号'] ?? '-' }}</span>
@@ -157,17 +181,10 @@
             <div v-if="row['订单号']" class="wpb-meta-line wpb-ellipsis" :title="orderText(row)">
               {{ tt('订单号') }}: {{ orderText(row) }}
             </div>
-            <!-- 品质提示(2026-11-08 第4轮):走到应检工序时提示品质去检验;当前工序就在待检清单里时加底色更醒目
-                 2026-11-13(契约 §4):提示条本身可点 → 打开第一条待检验/待审核且有单据的工序的检验单;
-                 整行点击行为不变,所以这里必须 stop(否则会连带跳生产工单) -->
-            <div v-if="pendingOps(row).length" class="wpb-qc-hint is-clickable"
-                 :class="{ hot: pendingHot(row) }" role="button" tabindex="0"
-                 :title="`${tt('待品质检验')}: ${pendingOpsText(row)} · ${tt('点击查看检验单')}`"
-                 @click.stop="onQcHintClick(row)"
-                 @keydown.enter.stop.prevent="onQcHintClick(row)"
-                 @keydown.space.stop.prevent="onQcHintClick(row)">
-              {{ tt('待品质检验') }}: {{ pendingOpsText(row) }}
-            </div>
+            <!-- 品质提示(2026-11-08 第4轮):走到应检工序时提示品质去检验
+                 2026-11-13(契约 §4):提示本身可点 → 打开待检检验单
+                 2026-12-07:第一版把逐单明细铺在这里(用户:「太丑」,与排版不符)⇒ 已收进
+                   工单号旁那枚既有质检徽标的悬停浮层,本列不再额外加元素。 -->
           </div>
           <!-- ② 客户:名称 + 客户代码 -->
           <div class="wpb-cell">
@@ -214,7 +231,7 @@
             <template v-if="stepsOf(row).length">
               <WoProgressRing v-for="(s, i) in stepsOf(row)" :key="i" :step="s" :size="ringSize"
                               @step-click="onStepClick(row, $event)"
-                              @insp-click="onInspClick(row, $event)" />
+                              @insp-click="(st, badge) => onInspClick(row, st, badge)" />
             </template>
             <span v-else class="wpb-ops-empty">{{ tt('未排产') }}</span>
           </div>
@@ -308,6 +325,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh, Tickets, WarningFilled } from '@element-plus/icons-vue'
 import request from '@core/request'
 import { tt } from '@/i18n'
+import { pendingInspDocLines } from '@/business/workOrderProgressQc'
 import WoProgressRing from './WoProgressRing.vue'
 import WoProgressChain from './WoProgressChain.vue'
 
@@ -352,6 +370,9 @@ const STATUS_META = {
 const INSP_PANEL_BY_TYPE = {
   首件检验: 'QC_FIRST_INSP',
   制程检验: 'QC_PROC_INSP',
+  // 2026-12-07:面板正名「出货检验（功能）」= 旧数据键「制程检验」的同一张单(两个名字都认)
+  // ⚠ 键里的全角括号不是标识符字符,必须加引号
+  '出货检验（功能）': 'QC_PROC_INSP',
   出货检验表观: 'QC_ASM_INSP',
   组装成品检验: 'QC_ASM_INSP',
 }
@@ -535,15 +556,26 @@ function pendingOps(row) {
   return Array.isArray(v) ? v.filter(Boolean) : []
 }
 
-/** 待检验工序显示文本(工序名走 tt,分隔用 /) */
-function pendingOpsText(row) {
-  return pendingOps(row).map((x) => tt(x)).join(' / ')
+/**
+ * 行级提示条的数据源(2026-12-07 用户口径「提示更加明细,首件检验和出货检验(功能)分开处理」):
+ * **每张没审完的检验单一行**,而不是一道工序一句话。
+ * 纯逻辑在 business/workOrderProgressQc.js(单测钉死);接口没给 工序步骤 时返回空数组,提示条整块不渲染。
+ */
+function pendingLines(row) {
+  return pendingInspDocLines(stepsOf(row))
 }
 
-/** 当前工序是否就在待检验清单里 —— 是则品质提示加底色、更醒目 */
-function pendingHot(row) {
-  const cur = String(row?.['当前工序'] || '').trim()
-  return !!cur && pendingOps(row).includes(cur)
+/** 一行提示的文案:工序 · 检验类型 单号（状态）;没挂单时只显示「工序 · 状态」 */
+function lineText(ln) {
+  const no = ln['单号'] ? ` ${ln['单号']}` : ''
+  const type = ln['类型名'] ? ` ${ln['类型名']}` : ''
+  return type ? `${tt(ln['工序'])} ·${type}${no}（${tt(ln['状态'])}）` : `${tt(ln['工序'])} · ${tt(ln['状态'])}`
+}
+
+/** 提示悬停 title:逐单列出 + 可点提示 */
+function hintTitle(row) {
+  const lines = pendingLines(row).map(lineText).join(' / ')
+  return `${tt('待品质检验')}: ${lines} · ${tt('点击查看检验单')}`
 }
 
 /** 订单号展示:有订单行号时追加 #N(用户口径:「订单号(有订单行号时 #N)」) */
@@ -627,9 +659,29 @@ function inspTypeOf(doc, step) {
   return Array.isArray(list) && list.length ? String(list[0] || '').trim() : ''
 }
 
-/** 打开某道工序的检验单:选单 → 检验类型映射面板码 → /panelx/list/<面板码>?docNo=<单号> */
-function openInspDoc(step) {
-  const doc = pickInspDoc(step)
+/** 按「类型 + 单号」直接打开某一张检验单(提示条逐行 / 分类徽标共用) */
+function openInspByNo(type, no) {
+  const docNo = String(no || '').trim()
+  const panelCode = panelCodeOf(type)
+  if (!docNo || !panelCode) {
+    ElMessage.warning(tt('该工序暂无检验单'))
+    return
+  }
+  router.push(`/panelx/list/${panelCode}?docNo=${encodeURIComponent(docNo)}`)
+}
+
+/** 点提示条里的某一行:直接打开那一张(2026-12-07 逐单提示) */
+function openInspLine(ln) {
+  openInspByNo(ln?.['类型'], ln?.['单号'])
+}
+
+/** 打开某道工序的检验单:优先用徽标指定的那类,否则选一张待处理单 */
+function openInspDoc(step, badge) {
+  if (badge && badge['单号']) return openInspByNo(badge['类型'], badge['单号'])
+  const pool = badge
+    ? inspDocsOf(step).filter((d) => String(d?.['检验类型'] || '').trim() === badge['类型'])
+    : inspDocsOf(step)
+  const doc = pickInspDoc({ 检验: { 单据: pool } })
   const no = String(doc?.['检验单号'] ?? '').trim()
   // 单据缺失、单号缺失、检验类型不在契约映射内:都按「暂无检验单」提示,不盲目打开错面板
   const panelCode = panelCodeOf(inspTypeOf(doc, step))
@@ -671,25 +723,23 @@ function onStepClick(row, step) {
   })
 }
 
-/** 点检验徽标(环下徽标 / 列表圆点右上角小点):有单按 §3.2 跳,无单提示 */
-function onInspClick(row, step) {
-  openInspDoc(step)
+/** 点检验徽标(环下徽标 / 列表圆点右上角小点):有单按 §3.2 跳,无单提示
+ *  2026-12-07:徽标按检验类型拆了,click 会带上该类型(第三参),直接开那一类的那张单 */
+function onInspClick(row, step, badge) {
+  openInspDoc(step, badge)
 }
 
 /**
- * 点行级「待品质检验: 成型 / 组装」提示条(契约 §4 最后一条):
- * 打开第一条「检验状态 ∈ {待检验,待审核} 且 有单据」的工序的检验单;一条都没有则提示。
+ * 点行级提示条(2026-11-13 契约 §4 最后一条;2026-12-07 改为逐单):
+ * 打开第一条待处理行的检验单(提示条内每一行自己可点,点哪行开哪张)。
  */
 function onQcHintClick(row) {
-  const hit = stepsOf(row).find((s) => {
-    const state = String(s?.['检验']?.['状态'] || '').trim()
-    return QC_PENDING_STATES.includes(state) && inspDocsOf(s).length > 0
-  })
-  if (!hit) {
+  const first = pendingLines(row)[0]
+  if (!first) {
     ElMessage.warning(tt('该工序暂无检验单'))
     return
   }
-  openInspDoc(hit)
+  openInspLine(first)
 }
 
 /** 列表模式 el-table 行样式(整行可点击) */
@@ -1106,30 +1156,59 @@ onBeforeUnmount(() => {
   background: #fdf6ec;
   color: #e6a23c;
 }
-/* 品质提示:待品质检验: 成型 / 组装;当前工序就在待检清单里时加底色更醒目 */
-.wpb-qc-hint {
-  margin-top: 4px;
-  overflow: hidden;
+/* 已并入工单号旁的质检徽标(2026-12-07 第三版):不再单独一个「待品质检验」标签,
+   只有「有未审完的检验单」时这枚徽标可点(悬停出浮层),其余时候与原来一模一样。 */
+.wpb-qc.is-clickable {
+  cursor: pointer;
+}
+.wpb-qc.is-clickable:hover {
+  filter: brightness(0.95);
+}
+/* 悬停浮层:每张没审完的检验单一行,行可点(去哪张开哪张) */
+.wpb-qc-pop-hd {
+  margin-bottom: 4px;
+  color: #909399;
+  font-size: 12px;
+}
+.wpb-qc-pop-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 4px;
+  border-radius: 3px;
+  color: #606266;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.wpb-qc-pop-line:hover {
+  background: #f5f7fa;
   color: #e6a23c;
-  font-size: 11px;
-  line-height: 16px;
+}
+.wpb-qc-pop-op {
+  flex: none;
+  color: #909399;
+}
+.wpb-qc-pop-type {
+  flex: none;
+  color: #303133;
+}
+.wpb-qc-pop-no {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 2026-11-13(契约 §4):提示条可点 → 打开该工序检验单;cursor + 轻量 hover(只有下划线,
-   不加底色块/动画,保持浅色系统风) */
-.wpb-qc-hint.is-clickable {
-  cursor: pointer;
-}
-.wpb-qc-hint.is-clickable:hover {
-  color: #cf9236;
-  text-decoration: underline;
-}
-.wpb-qc-hint.hot {
-  padding: 0 4px;
-  border-radius: 3px;
+.wpb-qc-pop-st {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 10px;
   background: #fdf6ec;
-  font-weight: 600;
+  color: #b88230;
+  font-size: 11px;
+  line-height: 18px;
 }
 .wpb-cust {
   display: -webkit-box;

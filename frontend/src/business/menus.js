@@ -711,11 +711,10 @@ export const menuTree = [
           // 节点带单号/状态/日期;点节点跳对应面板定位该单,**没有该面板查看权时只提示不跳**。
           { code: 'qcFlowMonitor', title: '来料品质流程监控', path: '/qc/flowMonitor', icon: 'DataLine', panelCode: 'QC_FLOW' },
           { code: 'qcInsp', title: '来料检验单', path: '/panelx/list/QC_INSP', icon: 'Search', panelCode: 'QC_INSP', operationName: '新增流程' },
-          // 不合格品处理单(来料)(2026-11-28 用户口径「先将特采单改为不合格品处理单（来料），
-          // 放在品质的来料检验里面」):面板 QC_TC_IN 由「特采单」正名而来,表/前缀/权限与原来同一个;
-          // 发起口 = 检验数据记录「检验结论=不合格」审批通过时自动生成(不再是退料单勾特采),
-          // 审批通过后回填来料检验单明细「特采」,据此判断不合格数量进采购入库还是走暂收退料。
-          { code: 'qcTcIn', title: '不合格品处理单(来料)', path: '/panelx/list/QC_TC_IN', icon: 'DocumentAdd', panelCode: 'QC_TC_IN', operationName: '新增流程' },
+          // 🔴 不合格品处理单(来料)曾挂在这里(2026-11-28 用户口径「放在品质的来料检验里面」);
+          //   2026-12-08 用户口径「帮我将当前的不合格处理单移动到质量单据中」⇒ 入口搬到
+          //   品质管理 > 质量单据 末尾(见下方 qcDoc 组)。面板 QC_TC_IN / 路径 / 表 qc_tc_in /
+          //   前缀 TCI / 权限行仍然一个字节没动,只改导航父节点。
           { code: 'qcCatalog', title: '待检验目录', path: '/panelx/list/QC_CATALOG', icon: 'Notebook', panelCode: 'QC_CATALOG' },
           // 检验数据记录(2026-09-22):纸张式检验报告 YJ-QR-96,版式对照《品质资料 2026.09.19.xlsx》「检验数据记录模版」;
           // 待检验目录行上的批次号 📄 可按物料批次查阅本面板的报告。
@@ -826,6 +825,14 @@ export const menuTree = [
           { code: 'qcScp', title: '试产材料使用申请单', path: '/panelx/list/QC_SCP', icon: 'DocumentChecked', panelCode: 'QC_SCP', operationName: '新增流程' },
           { code: 'qcLyb', title: '来料异常分析报告', path: '/panelx/list/QC_LYB', icon: 'DataAnalysis', panelCode: 'QC_LYB', operationName: '新增流程' },
           { code: 'qcScy', title: '生产异常分析报告', path: '/panelx/list/QC_SCY', icon: 'TrendCharts', panelCode: 'QC_SCY', operationName: '新增流程' },
+          // 不合格品处理单(来料)(2026-09-21 建为「特采单」,2026-10-19 迁到采购管理,2026-11-28 迁回
+          //   品质管理并正名为「不合格品处理单(来料)」,**2026-12-08 再迁到本组末尾**):
+          //   用户口径「帮我将当前的不合格处理单移动到质量单据中」(现场截图:从「来料品质」列的红框
+          //   箭头指向「质量单据」列的最后一行)⇒ 放进质量单据、排在最后。
+          //   面板编码 QC_TC_IN / 表 qc_tc_in / 单号前缀 TCI / 路由 / 权限行一个字节没动,只改导航父节点;
+          //   业务链路不变(发起口 = 检验数据记录「检验结论=不合格」审批通过自动生成,审批通过回填
+          //   来料检验单明细「特采」,据此判断不合格数量进采购入库还是走暂收退料)。
+          { code: 'qcTcIn', title: '不合格品处理单(来料)', path: '/panelx/list/QC_TC_IN', icon: 'DocumentAdd', panelCode: 'QC_TC_IN', operationName: '新增流程' },
         ],
       },
     ],

@@ -45,17 +45,19 @@
     <span class="wpr-nums">
       <b>{{ fmt(step['完工量']) }}</b><i>/</i><em>{{ fmt(step['计划量']) }}</em>
     </span>
-    <!-- 检验徽标(2026-11-08 第4轮):应检工序(成型/组装)才有;用户口径
-         「进行到哪一步,那个环节会提示品质进行检验」——环下直接给状态色 + 悬停列出检验单
-         2026-11-13:徽标可点 → 打开该工序的检验单(父组件选单/跳转) -->
-    <span v-if="inspect" class="wpr-ins is-clickable" :class="'ins-' + insTone"
-          :title="insTitle" @click.stop="onInspClick">{{ insText }}</span>
+    <!-- 检验说明(2026-11-08 第4轮;2026-12-07 第三版):
+         环下这一段是**工序的说明文字**,不是行内标签 —— 所以只印类型短名(首件 · 功能),
+         用文字色区分状态,不加圆角底色(上一版的圆角小标签与「工序名/环/数量」的排版节奏不符)。
+         悬停 title 列出 类型 + 单号 + 状态;点击打开该工序待处理的那张单。 -->
+    <span v-if="insCaption" class="wpr-ins is-clickable" :class="'ins-' + insCaptionTone"
+          :title="insTitle" @click.stop="onInspClick">{{ insCaption }}</span>
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { tt } from '@/i18n'
+import { stepTypeBadges } from '@/business/workOrderProgressQc'
 
 defineOptions({ name: 'WoProgressRing' })
 
@@ -80,6 +82,32 @@ function onStepClick() {
 function onInspClick() {
   emit('insp-click', props.step)
 }
+
+/**
+ * 2026-12-07:按检验类型拆分的徽标(首件 / 功能 / 表观)。
+ * 数据来自 step.检验.单据 的类型聚合(纯逻辑见 business/workOrderProgressQc.js);
+ * 没有单据(或旧接口)时返回空数组 ⇒ 模板退回单枚聚合徽标。
+ */
+const badges = computed(() => stepTypeBadges(props.step))
+
+/**
+ * 环下的检验说明(2026-12-07 第三版):
+ * 有单据时 = 类型短名串联(首件 · 功能),状态交给文字色;没单据时 = 原来的聚合状态(待检验/需检)。
+ * 只作说明,不做标签 —— 不加圆角底色(用户口径「标识要和整体排版相符」)。
+ */
+const insCaption = computed(() => {
+  if (badges.value.length) return badges.value.map((b) => tt(b['短名'])).join(' · ')
+  return inspect.value ? insText.value : ''
+})
+/** 说明文字的颜色档位:有单据按类型聚合(不合格 > 待检 > 合格 > 需检),否则沿用聚合状态 */
+const insCaptionTone = computed(() => {
+  if (!badges.value.length) return insTone.value
+  const states = badges.value.map((b) => String(b['状态'] || ''))
+  if (states.includes('不合格')) return 'bad'
+  if (states.includes('待检验') || states.includes('待审核')) return 'wait'
+  if (states.length && states.every((s) => s === '合格')) return 'ok'
+  return 'need'
+})
 
 const half = computed(() => props.size / 2)
 /** 留 2px 给描边/描边外圈,避免被 viewBox 裁掉 */
@@ -328,32 +356,29 @@ const insTitle = computed(() => (insTip.value ? `${insTip.value}\n${tt('点击�
    2026-11-24(用户口径「待检验要更明显,但检验不阻断工单流程,不要关卡/告警式表达」):
    只把徽标升到**与页面其它状态标签同规格**(11px / 18px 高 / radius 10px,同 .wpb-qc / .wpb-status),
    位置、浅底配色、文案一律不动 —— 不染色、不加角标、不新增状态词。 */
+/* 环下的检验说明(2026-12-07 第三版):**文字**,不是标签 ——
+   与「工序名 / 环 / 完工量/计划量」同一套排版(11px 文字 + 颜色),不加圆角底色。
+   2026-11-24 的「和状态标签同规格」只针对**行内**那枚 .wpb-qc(它确实是标签);环下这里不是。 */
 .wpr-ins {
   max-width: 100%;
   margin-top: 2px;
   overflow: hidden;
-  padding: 0 6px;
-  border-radius: 10px;
   font-size: 11px;
-  line-height: 18px;
+  line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .wpr-ins.ins-wait {
-  background: #fdf6ec;
   color: #b88230;
 }
 .wpr-ins.ins-ok {
-  background: #f0f9eb;
   color: #529b2e;
 }
 .wpr-ins.ins-bad {
-  background: #fef0f0;
   color: #f56c6c;
 }
 .wpr-ins.ins-need {
-  background: #f4f4f5;
-  color: #909399;
+  color: #a8abb2;
 }
 /* 检验徽标可点(2026-11-13):cursor + 轻量 hover(仅轻微压暗,不放大/不发光) */
 .wpr-ins.is-clickable {

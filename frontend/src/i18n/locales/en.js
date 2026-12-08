@@ -6527,6 +6527,10 @@ export default {
     '不合格': 'Fail',
     '需检': 'Needs QC',
     '待品质检验': 'Pending Quality Inspection',
+    // 2026-12-07:提示拆到「每张检验单一行 + 按类型一枚徽标」后的短名(环下 11px 放不下全称)
+    '首件': 'FAI',
+    '功能': 'Functional',
+    '表观': 'Appearance',
     '质检状态': 'QC Status',
     '无需检验': 'No QC Required',
     '检验中': 'Inspecting',

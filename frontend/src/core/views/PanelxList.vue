@@ -10532,6 +10532,16 @@ async function printApprovalSheet() {
     sgPageStyle.id = 'ic-print-page'
     sgPageStyle.textContent = '@page { size: A4 portrait; margin: 8mm; }'
     document.head.appendChild(sgPageStyle)
+  } else if (paperEl && paperEl.classList.contains('approval-sheet')
+    && paperEl.querySelector('.q-pairs, .q-vrows')) {
+    // 质量单据 8 张 + 来料/自制不合格品处理单(DocSheet,2026-12-07):
+    // 同样是 A4 竖版纸。之前没注入 @page,被 QcLinePatrolSheet 的全局 landscape 带走 ⇒
+    // 可打印高只有 733px,签名行/最后一节被挤到第 2 页(试产申请单、异常分析、来料处理单实测)。
+    // 注入竖版后 1062px 高,0.74/0.78 的缩放才真正按"一页 A4"生效。
+    sgPageStyle = document.createElement('style')
+    sgPageStyle.id = 'qc-doc-sheet-print-page'
+    sgPageStyle.textContent = '@page { size: A4 portrait; margin: 8mm; }'
+    document.head.appendChild(sgPageStyle)
   }
   const paperW = paperEl ? Math.max(paperEl.scrollWidth, paperEl.offsetWidth) : 0
   const printZoom = paperW > 0
@@ -17248,6 +17258,37 @@ onUnmounted(() => {
   body.doc-printing .approval-side {
     display: none !important;
   }
+  /* 2026-12-07:标准单据(来料检验单/送料暂收单/采购入库单)打印时应用外壳仍在纸上
+     —— doc-printing 只藏了 .body/.approval-side,顶栏/左导航/页签/左选择栏没藏。
+     只留 doc-print 纸面,并让右栏铺满整页。 */
+  body.doc-printing .topbar,
+  body.doc-printing .leftnav,
+  body.doc-printing .func-zone,
+  body.doc-printing .tabsbar,
+  body.doc-printing .help-panel,
+  body.doc-printing .nav-mask,
+  body.doc-printing .doc-select-rail,
+  body.doc-printing .portal-rail {
+    display: none !important;
+  }
+  body.doc-printing .doc-rail-layout,
+  body.doc-printing .doc-rail-main {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  body.doc-printing .portal-body,
+  body.doc-printing .portal-main,
+  body.doc-printing .portal-content {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
   body.doc-printing .panelx-list {
     display: block;
     min-height: 0;
@@ -17824,3 +17865,37 @@ onUnmounted(() => {
 .pc-label::after { content: '：'; }
 .pc-value { color: #444; word-break: break-all; min-width: 0; }
 .pc-none { font-size: 11px; color: #c2ccd4; font-style: italic; }</style>
+
+<style>
+/* 标准单据(doc-printing)打印:顶栏/左导航/页签属于其它组件,scoped 选择器选不中它们,
+   所以在全局样式里兜底隐藏,只留 .doc-print 纸面(2026-12-07 打印审计)。 */
+@media print {
+  body.doc-printing .topbar,
+  body.doc-printing .leftnav,
+  body.doc-printing .func-zone,
+  body.doc-printing .tabsbar,
+  body.doc-printing .help-panel,
+  body.doc-printing .nav-mask,
+  body.doc-printing .doc-select-rail {
+    display: none !important;
+  }
+  body.doc-printing .doc-rail-layout,
+  body.doc-printing .doc-rail-main {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+  body.doc-printing .portal-body,
+  body.doc-printing .portal-main,
+  body.doc-printing .portal-content {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+}
+</style>

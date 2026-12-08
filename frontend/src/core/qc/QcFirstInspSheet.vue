@@ -1269,6 +1269,13 @@ defineExpose({ exportFirstInspExcel })
   body.approval-printing .col-op {
     display: none !important;
   }
+  /* 相关要求 10 条:屏幕 12.5px 偏大,打印按 10px/1.35 收(2026-12-07 用户改格式后
+     第 10 条 + 签名行被挤到第 2 页;收字号后一页装下,内容仍完整) */
+  body.approval-printing .fi-requirements {
+    font-size: 10px !important;
+    line-height: 1.35 !important;
+    padding: 4px 8px !important;
+  }
   @page {
     margin: 8mm;
   }
