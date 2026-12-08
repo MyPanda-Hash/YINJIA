@@ -5638,3 +5638,13 @@ migrate-pu-order-line-remark-20261210.sql
 #   本脚本:bs_op 加列 [参与排产](默认1) + OP 面板字段/中文注释/英文译名 + 投料置0。
 #   幂等;两账套都执行。
 migrate-op-schedule-flag-20261208.sql
+# ── 2026-12-08 组装工艺清单(RD_ASM_PROC)「产品名称」取消必填 ────────────────
+#   用户报障:「组装工艺清单显示产品名称未填写,但是当前的没有产品名称填写」。
+#   2026-09-20 三页签改版把该格从纸面撤下时只置 visible=0,required 仍是 1;
+#   而必填校验只跳 hidden 不跳 visible(PanelxList.validateInlineDraft /
+#   ButtonService.requiredEnforced)⇒ 保存被「产品名称不能为空」拦住,界面上却
+#   没有这一格,点「去填写」也定位不到。
+#   本脚本:RD_ASM_PROC.产品名称 表头行 required 置 0(可见性/字段/历史值保留;
+#   ⚠ 不改 hidden —— 那会连带从列表列里拿掉)。
+#   幂等;两账套(HSDZ_MES / HSDZ_MES_TEST)都执行。
+migrate-asm-proc-name-not-required-20261208.sql
