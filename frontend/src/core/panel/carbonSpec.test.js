@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { carbonSpecFrom } from './carbonSpec.js'
+import { carbonSpecFrom, nominalOf } from './carbonSpec.js'
 
 // 背景(2026-10-14 用户报障):
 //   成型工艺清单「选产品编号 → 自动带出炭棒外径/内径/长度」一直没生效。
@@ -79,4 +79,40 @@ test('落格值一律 Number() 可解析 —— 这是本次事故的判据,不�
       assert.ok(!/[：:]/.test(v), `${k}=${JSON.stringify(v)} 仍带冒号前缀`)
     }
   }
+})
+
+// ⚠ 2026-12-08 再改口径（用户口径「这个不需要带入公差」）：
+//   生产实测产品信息表三列存的是 `60±0.5mm` / `45±0.5mm` / `215±0.5mm`（B-34-04），
+//   原先原样落格 ⇒ 纸面三格显示整串、窄格处还被截成 `60±0.`。
+//   公差属于产品信息表自己的信息，本清单三格只要**尺寸数字**（与「纸上只有数字」一致）。
+test('带 ±公差 + 单位的独立字段：只落名义尺寸数字', () => {
+  const out = carbonSpecFrom({ 炭棒外径: '60±0.5mm', 炭棒内径: '45±0.5mm', 炭棒长度: '215±0.5mm' })
+  assert.deepEqual(out, { 炭棒规格1: '60', 炭棒规格2: '45', 炭棒规格3: '215' })
+})
+
+test('公差写法变体（无单位 / +- / +0.5）与前置关键词：同样只取数字', () => {
+  assert.deepEqual(carbonSpecFrom({ 炭棒外径: '45±0.5', 炭棒内径: '外径:12.5', 炭棒长度: '215 +0.5/-0.2' }),
+    { 炭棒规格1: '45', 炭棒规格2: '12.5', 炭棒规格3: '215' })
+})
+
+test('小数保留，且结果一定是裸数字（Number 可解析、无 ± / 无单位 / 无冒号）', () => {
+  const out = carbonSpecFrom({ 炭棒外径: '12.5±0.3mm', 炭棒内径: '5±0.2', 炭棒长度: '60 mm' })
+  assert.deepEqual(out, { 炭棒规格1: '12.5', 炭棒规格2: '5', 炭棒规格3: '60' })
+  for (const [k, v] of Object.entries(out)) {
+    assert.ok(Number.isFinite(Number(v)), k + '=' + JSON.stringify(v) + ' 不是裸数字')
+    assert.ok(!/[±：:]/.test(v), k + '=' + JSON.stringify(v) + ' 仍带公差/前缀')
+    assert.ok(!/mm/i.test(v), k + '=' + JSON.stringify(v) + ' 仍带单位')
+  }
+})
+
+test('取不到数字时这一格不写（绝不把「待定」这类文字塞进规格格）', () => {
+  assert.deepEqual(carbonSpecFrom({ 炭棒外径: '待定', 炭棒内径: '', 炭棒长度: '' }), {})
+})
+
+test('nominalOf 单独可用：空值/纯文字 → 空串', () => {
+  assert.equal(nominalOf('60±0.5mm'), '60')
+  assert.equal(nominalOf('  12.5  '), '12.5')
+  assert.equal(nominalOf(''), '')
+  assert.equal(nominalOf(null), '')
+  assert.equal(nominalOf('待定'), '')
 })

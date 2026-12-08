@@ -41,6 +41,22 @@ const SPEC_SLOTS = [
 const textOf = (v) => (v === null || v === undefined ? '' : String(v).trim())
 
 /**
+ * 名义尺寸：从 `60±0.5mm` / `外径:60` / `60 mm` 这类文本里取出**第一个数字**（保留小数）。
+ *
+ * 2026-12-08 用户口径（截图红字「这个不需要带入公差」）：产品信息表那三列实际存的是
+ *   `60±0.5mm` / `45±0.5mm` / `215±0.5mm`（生产实测 B-34-04），原先原样落格 ⇒ 纸面上三格显示
+ *   `60±0.5mm` 这类整串，格窄处还被截成 `60±0.`。公差是产品信息表自己的信息，
+ *   本清单三格只要**尺寸数字**（与「纸上只有数字」的既有口径一致，见文件头注 ③）。
+ * 取不到数字时返回空串（宁可这一格不写，也不把整段文字塞进去）。
+ */
+export function nominalOf(value) {
+  const s = textOf(value)
+  if (!s) return ''
+  const m = s.match(/[0-9]+(?:\.[0-9]+)?/)
+  return m ? m[0] : ''
+}
+
+/**
  * 产品信息表的参照行 → 炭棒规格三格的值。
  *
  * @param {object|null} source   参照行(键 = 产品信息表的字段 label)
@@ -53,8 +69,9 @@ export function carbonSpecFrom(source, enabled = true) {
   if (!enabled || !source) return out
   const sizeStr = textOf(source['炭棒尺寸'])
   for (const s of SPEC_SLOTS) {
-    // ① 独立字段优先(裸数字,trim 后照原样落格 —— 不拼前缀)
-    const own = textOf(source[s.own])
+    // ① 独立字段优先：只取名义尺寸数字（剥掉 ±公差 / 单位 / 关键词，2026-12-08 用户口径），
+    //    取不到数字才退到下一档，绝不把整段带公差的文字写进格子里。
+    const own = nominalOf(source[s.own])
     if (own) {
       out[s.key] = own
       continue
