@@ -1,0 +1,68 @@
+[connected] Microsoft SQL Server 15.00.2000 db=HSDZ_MES_TEST
+---- batch ----
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  (0 rows affected)
+  | 候选工单行 | 465 | 
+  | 保留(2026-12-08) | 1 | 
+  | 排产行 plang_pc | 431 | 
+  | 首件检验单 | 396 | 
+  | 出货检验(功能)单 | 405 | 
+  | 出货检验(表观)单 | 394 | 
+  | 产成品入库单 | 421 | 
+  | 生产领料单 | 387 | 
+  | 生产退料单 | 4 | 
+  (0 rows affected)
+  | 10 | scjl | 1201 | 作废 | 
+  | 11 | wo_progress | 1152 | 作废 | 
+  | 12 | wo_process_line | 219 | 作废 | 
+  | 13 | wo_day_plan | 18 | 作废 | 
+  | 14 | wo_bom | 0 | 无需处理 | 
+  | 15 | wo_mixing_head | 0 | 无需处理 | 
+  | 16 | wo_mixing_detail | 0 | 无需处理 | 
+  | 17 | wo_mixing_list | 12 | 作废 | 
+  | 18 | wo_proc_card_head | 1 | 作废 | 
+  | 19 | wo_semi_print | 3 | 作废 | 
+  | 20 | wo_semi_pick | 2 | 作废 | 
+  | 21 | wo_pick_doc | 28 | 作废 | 
+  | 22 | wo_pick_return | 4 | 作废 | 
+  | 30 | qc_first_insp_detail | 35640 | 作废 | 
+  | 31 | qc_first_insp_head | 396 | 作废 | 
+  | 32 | qc_proc_insp_detail | 2343 | 作废 | 
+  | 33 | qc_proc_insp_head | 405 | 作废 | 
+  | 34 | qc_asm_insp_detail | 1017 | 作废 | 
+  | 35 | qc_asm_insp_head | 394 | 作废 | 
+  | 36 | qc_bhc | 2 | 作废 | 
+  | 37 | qc_bhc_detail | 0 | 无需处理 | 
+  | 38 | qc_bhc_cp | 0 | 无需处理 | 
+  | 39 | qc_oqc_head | 0 | 无需处理 | 
+  | 40 | bl_finish_in | 428 | 作废 | 
+  | 41 | bd_finish_in | 421 | 作废 | 
+  | 42 | bl_material_out | 1154 | 作废 | 
+  | 43 | bd_material_out | 387 | 作废 | 
+  | 44 | bl_material_ret | 4 | 作废 | 
+  | 45 | bd_material_ret | 4 | 作废 | 
+  | 50 | plang_pc | 431 | 作废 | 
+  | 51 | plang | 465 | 作废 | 
+  (0 rows affected)
+  | 90 | yj_doc_status:QC_FIRST_INSP | 389 | 状态置作废 | 
+  | 90 | yj_doc_status:QC_PROC_INSP | 395 | 状态置作废 | 
+  | 90 | yj_doc_status:QC_ASM_INSP | 387 | 状态置作废 | 
+  | 90 | yj_doc_status:QC_BHC | 1 | 状态置作废 | 
+  | 90 | yj_doc_status:QC_BHC_CP | 0 | 状态置作废 | 
+  | 90 | yj_doc_status:QC_OQC | 0 | 状态置作废 | 
+  | 90 | yj_doc_status:FINISH_IN | 420 | 状态置作废 | 
+  | 90 | yj_doc_status:MATERIAL_OUT | 386 | 状态置作废 | 
+  | 90 | yj_doc_status:MATERIAL_RET | 4 | 状态置作废 | 
+  | 99 | form_flow_link | 463 | 撤销 SO→PLANG 占用链 | 
+  | [已执行] 合计作废 46131 行；失败表 0 个。 | 
+  | [PASS] 已无 2026-12-08 以前的工单行 | 1 | 
+  | GD-2026-12-0004 | 1 | 2026-12-08 13:33 | S阻垢炭棒/滤芯 | 
+[OK] purge-apply.sql (1 batches)
