@@ -535,14 +535,14 @@
                   :class="{ primary: btnName(g) === '保存' && curDocStatus === '草稿', disabled: isDisabled(btnName(g)) }"
                   :title="btnName(g) === '修改' ? tt('修改：退回草稿后可以继续修改，改完保存即重新归档') : ''"
                   @click="onSideAction(btnName(g))"
-                >{{ tt(btnName(g)) }}</div>
+                >{{ tt(sideBtnLabel(btnName(g))) }}</div>
                 <div
                   v-for="a in dropItems(g)"
                   :key="a"
                   class="as-side-btn sub"
                   :class="{ disabled: isDisabled(a) }"
                   @click="onSideAction(a)"
-                >{{ tt(a) }}</div>
+                >{{ tt(sideBtnLabel(a)) }}</div>
               </template>
               <!-- 四个受控文件:非该文件责任人只读时,把"责任人是谁"写在侧栏(否则用户只会觉得点不动)。
                    2026-10-16 用户报障「一填写保存规格书就提示报错」——真正卡点是本单的**产品编号**
@@ -9611,7 +9611,29 @@ function pickDelAction(a) {
   openDelMenu.value = false
   onSideAction(a)
 }
-function onSideAction(a) {
+/**
+ * 2026-12-08 用户口径：研发下游这四张文件面板的「保存」，实际就是"提交审批"这一步的动作 ——
+ *   ① 侧栏按钮显示名改成「提交审批」（数据里的动作名仍是 保存，不改后端按钮契约）；
+ *   ② 点之前先弹「是否提交审核」二次确认，取消就什么都不提交。
+ * 只登记这四张（成型工艺清单 / X烧结工艺清单 / 组装工艺清单 / 出货检验计划表），
+ * 其它面板的「保存」一字不动 —— 那边的保存是真的只保存草稿。
+ * X烧结(RD_X_SINTER)与成型工艺清单是同一份文件的两种模板，口径必须一致。
+ */
+const SUBMIT_CONFIRM_PANELS = new Set(['RD_MOLD_PROC', 'RD_X_SINTER', 'RD_ASM_PROC', 'RD_INSP_PLAN'])
+const needsSubmitConfirm = computed(() => SUBMIT_CONFIRM_PANELS.has(String(panelCode.value)))
+/** 按钮显示名：这四个面板的「保存」显示成「提交审批」 */
+function sideBtnLabel(name) { return needsSubmitConfirm.value && name === '保存' ? '提交审批' : name }
+
+async function onSideAction(a) {
+  // 「保存」= 提交审批：先二次确认（2026-12-08）；取消则一个请求都不发
+  if (needsSubmitConfirm.value && a === '保存') {
+    try {
+      await ElMessageBox.confirm(tt('提交后进入审批流程，是否提交审核？'), tt('提交审批'),
+        { confirmButtonText: tt('提交'), cancelButtonText: tt('取消'), type: 'warning' })
+    } catch (e) {
+      return
+    }
+  }
   // 导出:文书面板=选择格式导出(PDF/Excel 分离,打印按钮独立);控制列表=完整 Excel(全字段+全数据)
   if (isApprovalDoc.value && a === '导出') {
     exportFmtVisible.value = true
