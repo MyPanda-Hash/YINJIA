@@ -331,6 +331,11 @@ public class KingdeePushService {
             if (stockCode != null && !String.valueOf(stockCode).isBlank()) continue;
             String raw = str(line.get("仓库名称"));
             if (raw.isEmpty()) raw = str(line.get("仓库"));
+            // 2026-12-08:产成品入库的自动草稿不再预填仓库(用户口径「可以不要默认仓」)⇒ 现场可能只填了
+            //   **表头**仓库。记账本来就是「行仓库 > 头仓库」(StockLedgerService),这里与它同口径,
+            //   否则行上没填、头上有仓时会被静默推成默认正品仓 CK00001,账面仓库就错了。
+            if (raw.isEmpty()) raw = str(head.get("仓库名称"));
+            if (raw.isEmpty()) raw = str(head.get("仓库"));
             if (raw.isEmpty()) continue;
             try {
                 List<String> hit = jdbc.queryForList(

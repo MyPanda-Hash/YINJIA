@@ -3871,6 +3871,21 @@ public class ButtonService {
         java.util.Map<String, Object> h = hs.get(0);
         String ext = String.valueOf(h.get("ext") == null ? "" : h.get("ext")).trim();
         if (!ext.isEmpty()) return; // 金蝶导入的历史单:不纳入本门禁
+        // 2026-12-08(用户口径「可以不要默认仓」):自动生成的草稿不再预填仓库 ⇒ 提交审批/审核前必须有人补上,
+        //   否则记账会抛「仓库档案不存在:[null]」。判据与记账同一口径(行仓库 > 头仓库,逐行都要有),
+        //   给一句人话,别让现场对着 null 猜。
+        java.util.List<java.util.Map<String, Object>> whRows = jdbc.queryForList(
+                "SELECT ISNULL(l.[仓库],N'') AS 行仓库, ISNULL(h.[仓库],N'') AS 头仓库"
+                        + " FROM bd_finish_in h JOIN bl_finish_in l ON l.[单据编号]=h.[单据编号]"
+                        + " WHERE h.[单据编号]=? AND ISNULL(l.asp_cancel,'N')<>'Y'"
+                        + " ORDER BY l.[序号], l.id", no);
+        for (int i = 0; i < whRows.size(); i++) {
+            java.util.Map<String, Object> wr = whRows.get(i);
+            if (String.valueOf(wr.get("行仓库")).isBlank() && String.valueOf(wr.get("头仓库")).isBlank()) {
+                throw new IllegalStateException("本单明细第" + (i + 1) + "行还没有填仓库:"
+                        + "请先在明细行(或表头)选好入库仓库,再提交审批/审核");
+            }
+        }
         String func = String.valueOf(h.get("func") == null ? "" : h.get("func")).trim();
         String look = String.valueOf(h.get("look") == null ? "" : h.get("look")).trim();
         // 2026-11-13:草稿允许先空着两张检验单号,提交/审核时**自动补**同工单行最新已审核的检验单号
@@ -4523,7 +4538,13 @@ public class ButtonService {
                         + " AND COALESCE(s.wgsj, s.sc_date) IS NOT NULL"
                         + " GROUP BY CONVERT(varchar(8), COALESCE(s.wgsj, s.sc_date), 112) ORDER BY 1", wo, xc, lastOp);
         if (batches.isEmpty()) return out;
-        String wh = finishWarehouse();
+        // 2026-12-08 用户口径(报障「改成恒亿仓→审核→又变回 C仓」):
+        //   「主要不覆盖手动更改内容,可以不要默认仓」⇒ 本方法**不再解析、也不再写仓库**:
+        //   · 自动生成的草稿不预填仓库,由仓库审核在界面上自己选;
+        //   · 更新既有草稿时**绝不覆盖**已经填好的仓库(原来每次都用 finishWarehouse() 改回去,
+        //     而那个方法按「名称/分类含成品的第一个启用仓」取,恰好命中的是 CK-C C仓);
+        //   · 仓库为空由提交/审核前的门禁 assertFinishInInspLink 提示补,不在这里兜;
+        //   · 记账与转ERP 都是「行仓库 > 头仓库」(StockLedgerService / KingdeePushService),填哪边都算。
         // 既有 MES 自建入库单(外部单据号空)+ 状态:草稿=可追加多批次;审批中/已审核=锁定;作废忽略
         java.util.List<java.util.Map<String, Object>> docs = jdbc.queryForList(
                 "SELECT f.id, f.单据编号 AS no, ISNULL(f.仓库,N'') AS wh, ISNULL(f.批次号,N'') AS batch,"
@@ -4630,9 +4651,9 @@ public class ButtonService {
                     Integer seq = jdbc.queryForObject(
                             "SELECT ISNULL(MAX(序号),0)+1 FROM dbo.bl_finish_in WHERE 单据编号=?", Integer.class, openNo);
                     jdbc.update("INSERT INTO dbo.bl_finish_in (单据编号, 序号, 产品编码, 产品名称, 规格型号, 计量单位,"
-                                    + " 批号, 生产数量, 实收数量, 不合格数量, 仓库, asp_cancel, asp_user1, asp_time1)"
-                                    + " VALUES (?,?,?,?,?,?,?,?,?,?,?,N'N',?,GETDATE())",
-                            openNo, seq, inv, invName, spec, unit, batch, produced, qty, ng, wh, user);
+                                    + " 批号, 生产数量, 实收数量, 不合格数量, asp_cancel, asp_user1, asp_time1)"
+                                    + " VALUES (?,?,?,?,?,?,?,?,?,?,N'N',?,GETDATE())",
+                            openNo, seq, inv, invName, spec, unit, batch, produced, qty, ng, user);
                 } else {
                     // onlyLower:只下调「生产数量」(用户手工改小的数量不被抬回去);
                     // 实收数量始终 = 生产数量 − 不合格数量(2026-11-24 口径,自动算)
@@ -4640,12 +4661,12 @@ public class ButtonService {
                     double finalProduced = (onlyLower && curProduced > 0.0001)
                             ? Math.min(produced, curProduced) : produced;
                     double finalQty = Math.max(0d, roundQty(finalProduced - ng));
-                    jdbc.update("UPDATE dbo.bl_finish_in SET 生产数量=?, 实收数量=?, 不合格数量=?, 仓库=?,"
+                    jdbc.update("UPDATE dbo.bl_finish_in SET 生产数量=?, 实收数量=?, 不合格数量=?,"
                                     + " 产品编码=CASE WHEN ISNULL(产品编码,N'')=N'' THEN ? ELSE 产品编码 END,"
                                     + " 产品名称=CASE WHEN ISNULL(产品名称,N'')=N'' THEN ? ELSE 产品名称 END,"
                                     + " 规格型号=CASE WHEN ISNULL(规格型号,N'')=N'' THEN ? ELSE 规格型号 END,"
                                     + " 计量单位=CASE WHEN ISNULL(计量单位,N'')=N'' THEN ? ELSE 计量单位 END"
-                                    + " WHERE id=?", finalProduced, finalQty, ng, wh, inv, invName, spec, unit, exists.get(0).get("id"));
+                                    + " WHERE id=?", finalProduced, finalQty, ng, inv, invName, spec, unit, exists.get(0).get("id"));
                 }
                 out.put("更新明细", (int) numOr(out.get("更新明细")) + 1);
             }
@@ -4664,7 +4685,7 @@ public class ButtonService {
                 ? firstBatch.substring(0, 4) + "-" + firstBatch.substring(4, 6) + "-" + firstBatch.substring(6, 8)
                 : java.time.LocalDate.now().toString());
         head.put("业务类型", "产成品入库");
-        head.put("仓库", wh);
+        // 2026-12-08:不再预填仓库(用户口径「可以不要默认仓」),由仓库审核补充后再提交/审核
         head.put("加工单号", wo);
         head.put("工单行号", xc);
         head.put("批次号", firstBatch);
@@ -4683,7 +4704,6 @@ public class ButtonService {
             line.put("生产数量", numOr(item.get("produced")));
             line.put("实收数量", numOr(item.get("qty")));
             if (numOr(item.get("ng")) > 0.0001) line.put("不合格数量", numOr(item.get("ng")));
-            line.put("仓库", wh);
             items.add(line);
         }
         head.put("detail", java.util.Map.of("items", items));
@@ -7179,22 +7199,6 @@ public class ButtonService {
             jdbc.update("UPDATE form_flow_link SET link_status='RELEASED', release_time=SYSDATETIME()"
                     + " WHERE target_panel_code=? AND target_form_no=? AND link_status='ACTIVE'", p, no);
         }
-    }
-
-    /**
-     * 成品仓解析(优先成品类启用仓,无则首个启用仓)—— 口径与 {@link #dualOutFinishIn} 内联实现一致;
-     * 该内联实现保留原样(切炭直销链已在跑,不为重构动它),新代码统一走本方法。
-     */
-    private String finishWarehouse() {
-        List<String> whs = jdbc.queryForList(
-                "SELECT TOP 1 仓库名称 FROM bs_wh WHERE ISNULL(停用,0) = 0 AND ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " AND (仓库名称 LIKE N'%成品%' OR 仓库分类 LIKE N'%成品%') ORDER BY id", String.class);
-        if (whs.isEmpty()) {
-            whs = jdbc.queryForList(
-                    "SELECT TOP 1 仓库名称 FROM bs_wh WHERE ISNULL(停用,0) = 0 AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id",
-                    String.class);
-        }
-        return whs.isEmpty() ? "成品仓" : whs.get(0);
     }
 
     // ==================== 来料检验单审核 → 自动生成采购入库单(2026-09-15) ====================
