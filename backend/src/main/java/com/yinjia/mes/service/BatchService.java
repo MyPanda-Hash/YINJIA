@@ -409,11 +409,20 @@ public class BatchService {
                 String no = nextBatchNo(str(b.get("code")));
                 jdbc.update("UPDATE " + line + " SET [" + BATCH_COL + "] = ? WHERE id = ?", no, b.get("id"));
             }
-            // ② 单头:全单只一个号且头还空着才写(多物料 = 头留空)
+            // ② 单头:**单物料单**且号唯一、头还空着才写(多物料 = 头留空)
+            //    判据看"物料只有一个"而不只是"号只有一个" —— 用户口径「不同物料可以是相同的批次号」,
+            //    两种料撞成同一个号时,单头照样不能带(否则单头替整单认了一个批)。
             if (headNo.isEmpty()) {
                 List<String> nos = jdbc.queryForList("SELECT DISTINCT ISNULL([" + BATCH_COL + "], N'') FROM " + line
                         + " WHERE [" + gc + "] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", String.class, docNo);
-                if (nos.size() == 1 && !str(nos.get(0)).isEmpty()) {
+                int materials = 1;
+                if (codeCol != null) {
+                    Integer m = jdbc.queryForObject("SELECT COUNT(DISTINCT [" + codeCol + "]) FROM " + line
+                            + " WHERE [" + gc + "] = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " AND ISNULL([" + codeCol + "], N'') <> N''", Integer.class, docNo);
+                    materials = m == null ? 0 : m;
+                }
+                if (nos.size() == 1 && materials <= 1 && !str(nos.get(0)).isEmpty()) {
                     headNo = str(nos.get(0));
                     jdbc.update("UPDATE " + head + " SET [" + BATCH_COL + "] = ? WHERE [" + gc + "] = ?", headNo, docNo);
                 }

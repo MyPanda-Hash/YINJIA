@@ -7480,20 +7480,28 @@ public class ButtonService {
      *   的字面量——同因顺手补了 头「检验单号」(rebuild 血统缺字段行,溯源断链,配套 migrate-qcreturn-srcfix)。
      */
     /**
-     * 目标明细行们**共用的那个批次号**(2026-12-15):全部行一个号才返回它,否则返回空串。
+     * 目标明细行们的**单头批次号**(2026-12-15):只有「**整单只有一个物料、且号也只有一个**」才返回它,
+     * 否则返回空串。
      *
-     * <p>用途:单头「批次号」只在单物料单上写(用户口径「明细行带批次号,单头不带」);
-     * 多物料单的单头必须留空 —— 写"随便一个"等于把别的物料的号挂在单头上,下游一继承就串号。
+     * <p>用途:单头「批次号」只在单物料单上写(用户口径「明细行带批次号,单头不带」)。
+     * ⚠ 判据是**物料只有一个**,不是"号只有一个" —— 用户明确「不同物料可以是同一个批次号」,
+     * 两张不同物料的号撞在一起时,单头照样不能带(带了就等于指着两种料说"这是同一批")。
+     * 老单(检验行全部没号)由调用方再退回检验单头那个号,保持历史行为。
      */
     private static String uniformBatchOf(List<Map<String, Object>> items) {
         String found = "";
+        java.util.Set<String> materials = new java.util.LinkedHashSet<>();
         for (Map<String, Object> it : items) {
+            for (String k : new String[]{"物料编码", "存货编码", "产品编码", "材料编码"}) {
+                String mc = nz(it.get(k));
+                if (!mc.isEmpty()) { materials.add(mc); break; }
+            }
             String b = nz(it.get("批次号"));
             if (b.isEmpty()) continue;
             if (found.isEmpty()) found = b;
             else if (!found.equals(b)) return "";
         }
-        return found;
+        return materials.size() <= 1 ? found : "";
     }
 
     /** 目标面板明细字段标签解析:按候选顺序取第一个已注册的标签(多血统字段名兼容,如 退货数量/数量) */    private static String pickDetailLabel(PanelRegistry.PanelDef def, String... candidates) {

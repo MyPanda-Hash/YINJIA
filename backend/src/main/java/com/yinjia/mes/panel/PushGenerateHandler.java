@@ -975,12 +975,20 @@ public class PushGenerateHandler implements PanelActionHandler {
             targetItems.add(row);
         }
 
-        // 4a) 单头批次号 + 批次台账(2026-12-15:号已逐行算好,**单头只在全单唯一时带**)
-        //   用户口径「明细行带批次号,单头不带」:多物料单的单头留空,单物料单仍写同一个号(老观感不变)。
-        //   批次台账(yj_doc_batch)是**单级**的链路身份,号取"本单第一个号",只作链路/反查的标识,
+        // 4a) 单头批次号 + 批次台账(2026-12-15:号已逐行算好,**单头只在"单物料单"上带**)
+        //   用户口径「明细行带批次号,单头不带」+「不同物料可以是相同的批次号」:
+        //   判据是**物料只有一个**,不是"号只有一个" —— 两个不同物料恰好撞成同一个号时,
+        //   单头照样留空(否则单头会替整单认一个批,读纸质单的人会以为这批货是同一个物料)。
+        //   批次台账(yj_doc_batch)是**单级**的链路身份,号取"本单第一个号",只作链路/反查标识,
         //   不再是"这一单里所有货同一个批号"的承诺 —— 每行自己的号见明细行的「批次号」。
         java.util.Set<String> rowBatches = new java.util.LinkedHashSet<>(batchByGroup.values());
-        String headBatchNo = rowBatches.size() == 1 ? rowBatches.iterator().next() : "";
+        java.util.Set<String> rowMaterials = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> it : targetItems) {
+            String mc = str(firstOf(it, SRC_CODE_FIELDS));
+            if (!mc.isEmpty()) rowMaterials.add(mc);
+        }
+        boolean singleMaterial = rowMaterials.size() <= 1;
+        String headBatchNo = (singleMaterial && rowBatches.size() == 1) ? rowBatches.iterator().next() : "";
         if (!headBatchNo.isEmpty()) setIfRegistered(targetHead, tgtDef, "header", "批次号", headBatchNo);
         String ledgerBatch = !headBatchNo.isEmpty() ? headBatchNo
                 : (rowBatches.isEmpty() ? BatchService.formatBatchNo(java.time.LocalDate.now(), 1)
@@ -1747,13 +1755,17 @@ public class PushGenerateHandler implements PanelActionHandler {
             rowPick.add(p);
         }
 
-        // —— 单头号 + 批次台账:单头只在全单唯一时带(多物料留空,2026-12-15 口径) ——
+        // —— 单头号 + 批次台账:**单物料单**才带单头号(多物料留空,2026-12-15 口径) ——
+        //    判据是"物料只有一个",不是"号只有一个":不同物料撞成同一个号时单头也必须空。
         java.util.Set<String> rowBatches = new java.util.LinkedHashSet<>();
+        java.util.Set<String> rowMaterials = new java.util.LinkedHashSet<>();
         for (Map<String, Object> it : targetItems) {
             String b = str(it.get("批次号"));
             if (!b.isEmpty()) rowBatches.add(b);
+            String mc = str(firstOf(it, SRC_CODE_FIELDS));
+            if (!mc.isEmpty()) rowMaterials.add(mc);
         }
-        String batchNo = rowBatches.size() == 1 ? rowBatches.iterator().next() : "";
+        String batchNo = (rowMaterials.size() <= 1 && rowBatches.size() == 1) ? rowBatches.iterator().next() : "";
         if (!batchNo.isEmpty()) setIfRegistered(targetHead, tgtDef, "header", "批次号", batchNo);
         String ledgerBatch = !batchNo.isEmpty() ? batchNo
                 : (rowBatches.isEmpty() ? BatchService.formatBatchNo(java.time.LocalDate.now(), 1)
