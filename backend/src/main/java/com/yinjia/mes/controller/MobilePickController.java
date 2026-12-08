@@ -567,19 +567,29 @@ public class MobilePickController {
         //     (归一后)的那一张 —— 与手机扫码「扫码混料」同源,不再读半成品的组装物料清单。
         // 2026-12-02:选了「组装」就整段跳过;选了「混料」时若找不到可出的混料单要明确报错。
         if (!onlyAsm) {
+            // 2026-12-08:报错要能指出**到底是哪一种**没成 —— 老文案把"没有半成品行"与
+            //   "半成品没维护混料清单"合成一句,现场只能猜(GD-2026-12-0001 的真实原因其实是
+            //   组装清单把半成品写成了成品编码 B-34-04,根本没有 `**TB` 行)。
+            List<String> semiCodes = new ArrayList<>();      // 组装清单里找到的半成品
+            List<String> noMixBom = new ArrayList<>();       // 有半成品、但《混料物料清单》没明细
             try {
                 for (Map<String, Object> b : bomLines) {
                     String semiCode = str(b.get("物料编号"));
                     if (!isSemiFinished(semiCode)) continue;
+                    semiCodes.add(semiCode);
                     // 半成品自己的混料配方:MixBomService 负责候选归一(**TB / -tb)与清单定位
                     com.yinjia.mes.service.MixBomService.Doc mixBom = mixBomService.of(semiCode);
                     if (mixBom.isEmpty()) {                               // 半成品没维护混料清单 ⇒ 不出单
+                        noMixBom.add(semiCode);
                         log.info("工单 {} 第 {} 行的半成品 {} 在《混料物料清单》里没有明细,不生成混料领料单",
                                 lineWoNo, line, semiCode);
                         continue;
                     }
                     List<Map<String, Object>> mixLines = mixToPickLines(mixBom.lines());
-                    if (mixLines.isEmpty()) continue;                     // 清单行都没有物料编号 ⇒ 不出空单
+                    if (mixLines.isEmpty()) {                             // 清单行都没有物料编号 ⇒ 不出空单
+                        noMixBom.add(semiCode);
+                        continue;
+                    }
                     // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
                     double base = round4(woQty * num(b.get("用量")));
                     String mixNo = mixBom.docNo();
@@ -595,11 +605,20 @@ public class MobilePickController {
                 // 2026-12-02:现场只要混料这一张时,失败就是失败 —— 不能"报成功却什么都没建"
                 if (onlyMix) throw e;
             }
-        }
-        if (mix == null && onlyMix) {
-            throw new IllegalStateException("这一行生成不了混料领料单:组装清单里没有半成品(**TB),"
-                    + "或半成品在《混料物料清单》里没有明细。工单 " + lineWoNo + " 第 " + line + " 行 —— "
-                    + "请先在 数据建模 → 生产 → 混料物料清单 维护,或改选「组装领料」");
+            if (mix == null && onlyMix) {
+                if (semiCodes.isEmpty()) {
+                    // 组装清单里一行 `**TB` 都没有:九成是工艺/BOM 把半成品写成了成品编码
+                    // (成品不可能由它自己组成)。点名产品、给出该有的编码,别让人去翻 BOM。
+                    throw new IllegalStateException("这一行生成不了混料领料单:工单产品 " + productCode
+                            + " 的组装物料清单里没有半成品行 —— 半成品的「子件编码」必须带 **TB(如 "
+                            + productCode + "**TB)。工单 " + lineWoNo + " 第 " + line + " 行 —— "
+                            + "请到 数据建模 → 生产 → 组装物料清单 核对半成品那行(来源写「组装工艺清单 …」的,"
+                            + "先改工艺清单再重新归档),或改选「组装领料」");
+                }
+                throw new IllegalStateException("这一行生成不了混料领料单:半成品 " + String.join("、", noMixBom)
+                        + " 在《混料物料清单》里没有明细。工单 " + lineWoNo + " 第 " + line + " 行 —— "
+                        + "请先在 数据建模 → 生产 → 混料物料清单 维护(或归档对应的烧结工艺清单),或改选「组装领料」");
+            }
         }
 
         // 顶层字段以"这次真正生成的那张单"为准:选了混料就取混料那张(单号/明细/打印载荷都对得上)

@@ -163,6 +163,23 @@ public class ProcBomArchiveSyncService {
                 return out;
             }
 
+            // 🔴 2026-12-08:把「子件编码 = 产品编码」的半成品行归一成 {@code 产品编码**TB}。
+            //
+            // 现场实例:组装工艺清单 AP-2026-11-0011 的物料清单第 1 行写的是 `B-34-04 / 烧结炭棒`
+            // (成品编码),而存货档案里半成品是 `B-34-04**TB`(单位「支(成型前)」)——
+            // 金蝶引出的 BOM(A-48-41_V0001 / C-23-11_V0001)写的是 `**TB`,同一批工艺清单里
+            // AP-2026-10-0016 / AP-2026-10-0006 也漏写了。归档时原样落库的后果:
+            //   ① 组装物料清单里**没有 `**TB` 行** ⇒ 「生成工单领料」找不到半成品,
+            //      「混料领料」直接报错「组装清单里没有半成品(**TB)」(GD-2026-12-0001 实测);
+            //   ② 组装领料还会把**成品**当子件真领料(半成品「只显示不领料」的规则失效)。
+            // ⇒ 只在**存货档案里确实存在 `产品编码**TB`**时才归一(不编造编码),并留 warn 便于追溯。
+            int semiFixed = normalizeSelfSemiRows(rows, prod);
+            if (semiFixed > 0) {
+                out.put("半成品编码归一", semiFixed);
+                log.warn("[工艺清单→组装物料清单] {} (产品 {}):{} 行把半成品写成了成品编码,已按存货档案归一为 {}**TB"
+                        + "(建议把工艺清单里这行也改过来)", docNo, prod, semiFixed, prod);
+            }
+
             Map<String, String[]> inv = loadInv(rows.stream().map(r -> str(r.get("code"))).toList());
 
             // 目标单:优先上一次同步写的那张(来源=组装工艺清单…),否则退回取料端会选中的那张
@@ -606,6 +623,45 @@ public class ProcBomArchiveSyncService {
                         + "     AND s.doc_no = b.[单据编号] AND s.canceled = 'Y')",
                 Integer.class, productCode);
         return n != null && n > 0;
+    }
+
+    /**
+     * 把「自己引用自己」的半成品行归一成 {@code 产品编码**TB}(2026-12-08)。
+     *
+     * <p>为什么只处理「子件编码 = 产品编码」这一种:一套 BOM 里出现与成品同编码的子件,
+     * 在语义上只剩「成型前的那个半成品」(成品不可能由它自己组成)。实测三张组装工艺清单这么写
+     * (AP-2026-10-0006 / AP-2026-10-0016 / AP-2026-11-0011),金蝶引出的 BOM 则一律写 {@code **TB}。
+     *
+     * <p>安全边界:① 只在本行编码**恰好等于**产品编码时动手(不做任何模糊/包含匹配,
+     * 免得像「只认裸 TB」那样把 {@code YJ-TB-004} 之类的正常物料吞掉);
+     * ② 只在**存货档案里确实有 {@code X**TB}** 时才改,查不到就原样保留、不编造编码;
+     * ③ 名称/规格仍用工艺清单里手填的值(那是工艺规格,不该被存货档案盖掉),只按半成品的
+     * 存货单位补「计量单位」——与手工按正确编码归档时的落库结果一致。
+     *
+     * @param rows 工艺清单「物料清单」行(键 seq/code/name/spec/qty,就地改 code)
+     * @param prod 该单表头「产品编号」
+     * @return 归一的行数(0 = 没有这种行,或存货档案里没有对应的半成品)
+     */
+    private int normalizeSelfSemiRows(List<Map<String, Object>> rows, String prod) {
+        String product = str(prod);
+        if (rows == null || rows.isEmpty() || product.isEmpty()) return 0;
+        String semiCode = product + "**TB";
+        Integer found = null;             // 本期只查一次:同一张单的产品是同一个
+        int fixed = 0;
+        for (Map<String, Object> r : rows) {
+            String code = str(r.get("code"));
+            if (!code.equalsIgnoreCase(product)) continue;
+            if (found == null) {
+                Integer n = jdbc.queryForObject(
+                        "SELECT COUNT(1) FROM [bs_inv] WHERE [存货编码] = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                        Integer.class, semiCode);
+                found = n == null ? 0 : n;
+            }
+            if (found <= 0) return fixed;   // 存货档案没有这个半成品 ⇒ 一行都不改
+            r.put("code", semiCode);
+            fixed++;
+        }
+        return fixed;
     }
 
     /**
