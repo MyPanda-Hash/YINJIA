@@ -1,8 +1,9 @@
 <template>
   <!-- 打印材料码(2026-10-04 用户口径「在打印材料的时候弹出一个弹窗,可以填写打印的批次号(按之前的格式预填)
        与勾选需要打印的行号和他的数量」):
-        批次号默认 = **当天日期 yyyyMMdd**(服务端算,与生单同一公式;2026-10-19 用户口径:
-        改回纯日期,不再拼供应商编码),**可改**;
+        批次号(2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01。根据不同物料编码来识别,
+        不同物料可以是相同的批次号」)= **按该行物料当天第几次到货取号** `yyyyMMdd-NN`:
+        行上预告、登记时由服务端发号(一行一张打印单 ⇒ 每行一个号,不再有整单一个输入框);
         勾行 + 填本次打印数量(上限 = 该行头寸 − 其它打印记录已预约的量);
         ⚠ **一次只打一行**(追加口径「打印需要是每次一行,不能多行否则作废就全部作废了」):
         选行用**单选**、一次一张打印单 ⇒ 作废只影响这一行;要打第二行就再打开一次弹窗。
@@ -23,12 +24,11 @@
     <div v-loading="loading" class="mlq">
       <div class="mlq-bar">
         <span class="mlq-chip">{{ tt('供应商') }}: {{ head['供应商'] || head['供应商编码'] || '—' }}</span>
-        <span class="mlq-chip mlq-batch">
-          {{ tt('批次号') }}:
-          <el-input v-model="batchNo" size="small" class="mlq-batch-inp" maxlength="100" clearable
-            :placeholder="tt('生单时按当天日期生成')" />
-          <el-button v-if="batchNo !== (data.prefBatchNo || '')" link type="primary" size="small"
-            @click="batchNo = data.prefBatchNo">{{ tt('恢复默认') }}</el-button>
+        <!-- 批次号(2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01。根据不同物料编码来
+             识别,不同物料可以是相同的批次号」):号在**明细行**,每行按「物料 + 当天」自动取号
+             (`yyyyMMdd-NN`)—— 整单不再有输入框,行上的号见表格「批次号」列 -->
+        <span class="mlq-chip mlq-batch-note">
+          {{ tt('批次号') }}: <b>{{ tt('按物料自动取号（日期-01）') }}</b>
         </span>
         <!-- 生产日期(2026-10-23 用户口径「在批次号后面加个生产日期,进行填写,填写后可以打印的材料码会加上生产日期」):
              紧跟在批次号右边;填了就会登记到这张打印单上,出纸时印到材料码「生产日期」栏(不填则该栏留空白手填) -->
@@ -52,7 +52,7 @@
            带入的只是纸上的数量,一箱装多少是打码时现场定的,锁掉就等于没法打);
            「取消带入」放在记录表的操作列(用户口径:取消按钮直接在操作那里) -->
       <div v-if="lockedBySource" class="mlq-lock">
-        {{ tt('已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的批次号与生产日期') }}
+        {{ tt('已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期') }}
         <span class="mlq-lock-no">{{ sourcePrintNo }}</span>
       </div>
 
@@ -62,6 +62,9 @@
                 :row-class-name="rowClassMain" @selection-change="onPicked">
         <el-table-column type="selection" width="42" :selectable="rowSelectable" />
         <el-table-column prop="行号" :label="tt('行号')" width="70" />
+        <!-- 批次号(2026-12-15):本行**将得到**的号 —— 服务端按「物料 + 当天」预告 `yyyyMMdd-NN`,
+             登记时由后端真正发号(结果里回显真号);一行一张打印单 ⇒ 每行一个号、互不相同 -->
+        <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
         <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="130" show-overflow-tooltip />
         <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="130" show-overflow-tooltip />
         <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="110" show-overflow-tooltip />
@@ -242,8 +245,9 @@
  * MaterialLabelDialog — 采购订单「打印材料码」弹窗(2026-10-04)
  *
  * 为什么有这个弹窗:供应商自己打码时,标签上必须印批次号,而批次号原本要到**生单那一刻**才有。
- * 本弹窗把批次号前移:打印时按公式预填、可人工改,确认后**先落库**(bd_pu_label/bl_pu_label)再出纸。
- * 打印记录即该订单上批次号的权威登记处,并**预约**该行数量(未生单的预约量从余量里扣减);
+ * 本弹窗把批次号前移:打印时**按该行物料取号**({@code yyyyMMdd-NN},2026-12-15 口径),
+ * 确认后**先落库**(bd_pu_label/bl_pu_label)再出纸。
+ * 打印记录即该行批次号的权威登记处,并**预约**该行数量(未生单的预约量从余量里扣减);
  * 生单对话框里它是**独立的一行**（数量已从原行切走），勾它即按这个号生单,不再按公式重算。
  *
  * ⚠ **一次可以勾多行,但每行各自出一张打印单**(用户口径:先「不能多行否则作废就全部作废了」,
@@ -301,7 +305,7 @@ const busy = ref(false)
 const data = ref({})
 const head = computed(() => data.value || {})
 const rows = computed(() => data.value.lines || [])
-const batchNo = ref('')
+// 2026-12-15:整单批次号输入框已下线(号在明细行,按物料取) —— 不再有 batchNo 状态
 /** 生产日期(2026-10-23):批次号旁边填,`YYYY-MM-DD`(**不是** Date 对象,el-date-picker 用 value-format 直接给串);
  *  默认空 —— 生产日期是事实,系统不猜;空则卡面该栏留空白手填线(与原行为一致) */
 const prodDate = ref('')
@@ -438,7 +442,6 @@ function onSuppPicked(list) {
     if (!(Number(suppQty[r.suppKey] || 0) > 0)) suppQty[r.suppKey] = Number(r['可补登数量'] || 0)
   }
 }
-const isEmpty = (v) => v === undefined || v === null || String(v).trim() === ''
 
 async function load() {
   if (!props.orderNo) return
@@ -447,7 +450,6 @@ async function load() {
     data.value = await engine.puLabelDialog(props.orderNo)
     // 服务端已回「已打码打印单」⇒ 本地临时标记清空(作废后可重新用,以服务端为准)
     usedLocal.value = []
-    batchNo.value = String(data.value?.prefBatchNo || '')
     // 生产日期:取服务端回的可选预填(目前恒空,不猜),每次开窗重置,避免沿用上次的值
     prodDate.value = String(data.value?.['生产日期'] || '')
     Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
@@ -625,8 +627,7 @@ async function confirm() {
     ElMessage.warning(`${tt('请填写每箱数量（必填）')} —— ${missing.map((l) => `${tt('行号')} ${lineNoOf(l['采购订单行id'])}`).join('；')}`)
     return
   }
-  // 上层走顶部批次号(未生单的码,公式号/人工号);只勾下层补登行时不需要顶部号
-  if (lines.length && isEmpty(batchNo.value)) { ElMessage.warning(tt('请填写批次号')); return }
+  // 2026-12-15:上层(未生单的码)不再需要顶部批次号 —— 服务端按该行物料自动取号 yyyyMMdd-NN
   // 张数守卫(每箱数量填错会出上千张纸)
   const totalCards = all.reduce((n, l) => n + cardsOfQty(Number(l['打印数量']) || 0, Number(l['每箱数量']) || 0).cards, 0)
   if (totalCards > MAX_CARDS) {
@@ -650,7 +651,7 @@ async function confirm() {
   try {
     // 可以一次勾多行:服务端**每行各出一张打印单**(作废因此只影响对应那一行)
     const res = await engine.puLabelPrint({
-      orderNo: props.orderNo, batchNo: String(batchNo.value).trim(),
+      orderNo: props.orderNo, batchNo: '',   // 空 = 服务端按各行物料自动取号(2026-12-15)
       // 生产日期(2026-10-23):与批次号一起登记在单头,出纸时印到卡面「生产日期」栏;空串 = 不登记
       prodDate: String(prodDate.value || '').trim(), lines: all,
       // 来源打印记录(2026-11-09):按「有金额」采购订单打印记录打码时带上,服务端防重复 + 界面置灰
@@ -665,12 +666,15 @@ async function confirm() {
     const refreshOnce = () => { if (refreshed) return; refreshed = true; load() }
     await printProductCards(cardsOf(res), { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
     const docs = res['单据编号列表'] || [res['单据编号']]
-    const tail = `（${tt('批次号')} ${res['批次号']}${res['生产日期'] ? ` · ${tt('生产日期')} ${res['生产日期']}` : ''}）`
+    // 批次号(2026-12-15):号在明细行 —— 全单唯一时顶层给一个,多行时逐行列出真号
+    const nos = [...new Set((Array.isArray(res['批次号列表']) ? res['批次号列表'] : []).filter(Boolean))]
+    const batchTxt = res['批次号'] ? String(res['批次号']) : nos.join('、')
+    const tail = `（${tt('批次号')} ${batchTxt}${res['生产日期'] ? ` · ${tt('生产日期')} ${res['生产日期']}` : ''}）`
     ElMessage.success(docs.length > 1
       ? `${tt('已登记并打印 {n} 张打印单').replace('{n}', docs.length)}${docs.join('、')}${tail}`
       : `${tt('已登记并打印')} ${res['单据编号']}${tail}`)
     emit('printed', {
-      orderNo: props.orderNo, docNo: res['单据编号'], batchNo: res['批次号'], count: docs.length,
+      orderNo: props.orderNo, docNo: res['单据编号'], batchNo: res['批次号'] || nos[0] || '', count: docs.length,
     })
     // 本地立刻标记来源已用(按钮马上置灰,不等异步重载),再按 1.5s 兜底刷新
     if (sourcePrintNo.value && !usedLocal.value.includes(sourcePrintNo.value)) {

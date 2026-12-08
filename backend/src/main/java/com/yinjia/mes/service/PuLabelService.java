@@ -15,15 +15,15 @@ import java.util.Map;
  * 方案见 docs/plans/2026-10-04-采购订单材料码批次号方案.md)。
  *
  * <h3>为什么有这张表</h3>
- * 批次号原本只在**生单那一刻**产生(见 {@link BatchService#buildBatchNo}),而供应商自己贴码时,
+ * 批次号原本是**生单那一刻**取的(见 {@link BatchService#nextBatchNo}),而供应商自己贴码时,
  * 标签上必须印批次号 —— 打印发生在生单之前,于是"打印时还没有号"。本服务把批次号**前移**到打印时:
  * 打印记录即该采购订单上批次号的**权威登记处**,生单只是**消费**它,不再按公式重算
  * (标签已贴在实物上,系统只能服从)。
  *
  * <h3>口径(用户 2026-10-04 拍板,含当日追加的「一次可多行、但一行一张单」修订)</h3>
  * <ul>
- *   <li>批次号默认 = {@link BatchService#buildBatchNo}(当天) 即 **纯日期 yyyyMMdd**(2026-10-19 口径),
- *       **可人工改**;</li>
+ *   <li>批次号 = **按该行物料取号** `yyyyMMdd-NN`(2026-12-15 口径,与生单共用号池;不同物料可以是
+ *       同一个号),一行一张单 ⇒ 一个号只属于一个物料,
  *   <li><b>生产日期</b>(2026-10-23 用户口径「在批次号后面加个生产日期,填写后打印的材料码会加上生产日期」):
  *       弹窗在批次号右边填,**打印时与批次号一起登记在单头** {@code bd_pu_label.[生产日期]},
  *       标识卡卡面「生产日期」栏印这个值;重打按单头读数原样带出(与批次号同一条路径);</li>
@@ -135,6 +135,9 @@ public class PuLabelService {
             row.put("每箱数量", lastBox.getOrDefault(lineId, 0d));
             // 可补登 = 该行**已收(已生单)但还没打码**的量 = 已送 − 已补登(不按批次拆的口径,仅用于概览)
             row.put("可补登数量", UnitPrecision.roundTo(Math.max(0d, used - marked), nd));
+            // 本行**将得到**的批次号(2026-12-15,只预告不占用):按该行物料取下一个 `yyyyMMdd-NN`。
+            // 同一次打印里同一物料只出现一次(一行一张单),所以各行的号互不相同。
+            row.put("批次号", batchService.peekBatchNo(str(it.get("物料编码"))));
             rows.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -143,8 +146,10 @@ public class PuLabelService {
         out.put("供应商", head.get("supplier"));
         out.put("单据日期", head.get("docDate"));
         out.put("overRatio", ratio);
-        // 预填批次号:与生单同一公式(**纯日期 yyyyMMdd**,2026-10-19 用户口径:不再拼供应商编码)
-        out.put("prefBatchNo", BatchService.buildBatchNo(LocalDate.now()));
+        // 预填批次号(2026-12-15):号**按物料**取(`yyyyMMdd-NN`,与生单同一号池)—— 整单不再有"一个号",
+        // 每行的号见 lines[].批次号(预览值,真号在登记那一刻由 nextBatchNo 落库)。
+        // 保留 prefBatchNo 键给旧前端:多物料时为空,前端已改成读行上的号。
+        out.put("prefBatchNo", "");
         // 预填生产日期(2026-10-23):**不猜**,默认空由人工填 —— 生产日期是事实,不能由系统编,
         // 缺值时卡面该栏留空白手填线(与原行为一致)。前端只认 yyyy-MM-dd 字符串。
         out.put("生产日期", "");
@@ -425,7 +430,13 @@ public class PuLabelService {
                 throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + rowBatch);
             }
             Map<String, Object> line = orderLines.stream().filter(x -> (int) num(x.get("id")) == lineId).findFirst().orElse(null);
-            if (line == null) throw new IllegalArgumentException("采购订单行不存在或已作废:行id " + lineId);
+            if (line == null) throw new IllegalArgumentException("采购订单行不存在或已作废:行 id " + lineId);
+            // 2026-12-15:没带号的行按**该行物料**现取号 `yyyyMMdd-NN`(号池与生单共用,打印即占用)——
+            // 用户口径「根据不同的物料编码来识别,不同物料可以是相同的批次号」。
+            // 补登行例外:它必须自带号(要跟已生单单据上的号一致),绝不在这里发新号。
+            if (rowBatch.isEmpty() && !supplement) {
+                rowBatch = batchService.nextBatchNo(str(line.get("物料编码")));
+            }
             if (rowBatch.isEmpty()) {
                 throw new IllegalArgumentException((supplement ? "「已生单补打」行必须带批次号(取该批货单据上的号)"
                         : "批次号不能为空") + ":行 " + str(line.get("行号")));
@@ -523,7 +534,12 @@ public class PuLabelService {
         out.put("单据编号", docNos.get(0));       // 兼容单行调用:就是它
         out.put("单据编号列表", docNos);
         out.put("张数", docNos.size());
-        out.put("批次号", no);
+        // 批次号(2026-12-15):号在**明细行**,每行一张单 ⇒ 各行一个号。整单唯一的那个才回在顶层键上,
+        // 多行(多号)时顶层为空、逐号看 lines[].批次号 —— 前端成功提示据此列出真号。
+        java.util.Set<String> rowNos = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> o : outRows) if (o.get("批次号") != null) rowNos.add(String.valueOf(o.get("批次号")));
+        out.put("批次号", rowNos.size() == 1 ? rowNos.iterator().next() : "");
+        out.put("批次号列表", new ArrayList<>(rowNos));
         out.put("生产日期", prod == null ? "" : prod.toString());   // 出纸卡面直接印它(空=留手填线)
         out.put("采购订单号", orderNo);
         out.put("供应商编码", str(head.get("supplierCode")));

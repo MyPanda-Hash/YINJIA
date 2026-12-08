@@ -17,10 +17,11 @@ table:yj_archive_change_log   # 档案式面板修改记录(每次存档留一�
 table:yj_attachment   # 单据附件表(panel_code+doc_no+field_key定位,文件名/存储名/大小/类型)
 table:yj_backup_log   # 数据库备份留痕:一次备份一行(手动/自动、成功/失败、文件名/大小/耗时/原因;只增不改)—— 系统管理平台·数据安全面板的「备份记录」数据源
 table:yj_barcode_label_log   # 条码标签打印留痕(材料/半成品/成品条码面板:一张标签一行=谁/何时/哪个码/哪张单据;只增不改)
+table:yj_batch_no_seq   # 批次号流水表(2026-12-15):批次号=yyyyMMdd-NN,按「物料编码 + 日期」各自取号(不同物料可以是相同的号);材料码打印与采购订单生单共用一个号池
 table:yj_change_dept   # 产品变更申请单部门映射:纸面「部门评审意见」的部门行(YJ-QR-130 的 7 个部门)↔ 系统部门 yj_dept.id —— 账号按 yj_user.dept_id 命中本表即可填写对应部门行(管理员豁免)
 table:yj_dept   # 部门表(多级,parentId)
 table:yj_doc_annotation   # 单据纸面文字标注(标注笔/橡皮擦):panel_code+doc_no+field_key 定位,一条=一段字符区间 [start_pos,end_pos) + 颜色 #RRGGBB + 是否加粗;只读纸面与打印按它切段着色(可编辑态的值在 input 里无法分段上色)
-table:yj_doc_batch   # 采购订单送料批次台账(每张暂收单一个批次键;批次号=供应商编码去 YJ- 前缀 + - + 生单当天 yyyyMMdd,生单即定号、下游逐站继承;2026-10-04 口径,旧的"订单号+3位序号 / 入库审核取号回填"已废)
+table:yj_doc_batch   # 采购订单送料批次台账(每张暂收单一个批次键;2026-12-15 起号在明细行、按「物料+当天」各自取号,本表只记链路身份与单级批次号,下游逐站继承)
 table:yj_doc_modify_log   # 归档单修改记录(修改前后差异快照与审批链)
 table:yj_doc_status   # 单据状态表(shr审核/canceled作废/stopped中止/pending审批中/archived归档/modify_state修改态)
 table:yj_erp_wh_map   # 金蝶仓库编码 → MES 仓库编码 映射(条码/库存面板按此把外部仓归到 MES 仓;改口径只改数据:CK00006/YCL-01→WH-CL)

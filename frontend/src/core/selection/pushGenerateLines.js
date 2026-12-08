@@ -16,7 +16,9 @@
  *     (用户口径:打印后的那一行在作废之前不会与生单有关联);
  *   · 可生单上限:订单行 = 数量×(1+超送比例)−已送+已退回(与后端 BatchService.overAllowance 同公式),
  *     隔离行 = 服务端给的可送上限(= 未生单量,印在标签上的量不可超);
- *   · 分批链路的**一张单只能一个批次号**:勾到多个已打印批次就按号拆成多张单(与原分批对话框同款)。
+ *   · **批次号在明细行**(2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01,根据不同物料
+ *     编码来识别,不同物料可以是相同的批次号」):一张单可以带多个批次号 ⇒ 前端**不再按号拆单**、
+ *     也不再要求"顶部填一个号";每行将得到的号由服务端预告(行上的 `批次号` 键),生单后回显真号。
  */
 import { buildBatchSendLines, overAllowance } from './batchSendLines.js'
 
@@ -91,28 +93,14 @@ export function docSummary(header = {}) {
   return parts.join(' · ')
 }
 
-/** 行集合里出现的已打印批次号(去重、保序) */
-export function printedBatchesOf(doc, lines = []) {
-  const rowOf = new Map((doc?.lines || []).map((r) => [r.lineKey, r]))
-  const out = []
-  for (const l of lines || []) {
-    const row = rowOf.get(l.lineKey)
-    if (!isPrintedRow(row)) continue
-    const batch = String(row?.['批次号'] || '').trim()
-    if (batch && !out.includes(batch)) out.push(batch)
-  }
-  return out
-}
-
 /**
- * 组装提交体:`[{ sourceNo, batchNo?, lines:[{lineKey, qty}] }]`
+ * 组装提交体:`[{ sourceNo, lines:[{lineKey, qty}] }]`
  *
  * · 未勾选 / 数量为 0 的行不提交(勾选是权威);
- * · **分批链路**按"目标批次号"分组:隔离行取**它自己的号**,订单行取该单的批次号输入框 ——
- *   勾到多个已打印批次号时同一张来源单会拆成多条(后端每批生一张单,与旧分批对话框一致);
- * · 普通链路每张来源单一条。
+ * · **一张来源单一条**(2026-12-15:批次号在明细行,单可以带多个号 ⇒ 不再按号分组拆单、
+ *   也不再随请求带整单 batchNo —— 号由服务端按物料逐行取,人工覆盖走 batchNo 留空即自动);
  *
- * @param {Array} docs           /px/push/lines 的 docs(每条含 sourceNo/lines/batchFlow/batchNo)
+ * @param {Array} docs           /px/push/lines 的 docs(每条含 sourceNo/lines/batchFlow)
  * @param {object} pickedByDoc   { [sourceNo]: Set|Array } 勾选行键
  * @param {object} qtyOf         { [lineKey]: number } 本次数量
  */
@@ -121,23 +109,7 @@ export function buildDocsPayload(docs = [], pickedByDoc = {}, qtyOf = {}) {
   for (const doc of docs || []) {
     const lines = buildBatchSendLines(doc?.lines || [], pickedByDoc?.[doc.sourceNo] || [], qtyOf)
     if (!lines.length) continue
-    if (!doc.batchFlow) {
-      out.push({ sourceNo: doc.sourceNo, lines })
-      continue
-    }
-    const rowOf = new Map((doc.lines || []).map((r) => [r.lineKey, r]))
-    const groups = new Map()
-    for (const l of lines) {
-      const row = rowOf.get(l.lineKey)
-      const target = (isPrintedRow(row) ? String(row?.['批次号'] || '').trim() : '') || String(doc.batchNo || '').trim()
-      if (!groups.has(target)) groups.set(target, [])
-      groups.get(target).push(l)
-    }
-    for (const [batchNo, groupLines] of groups) {
-      const item = { sourceNo: doc.sourceNo, lines: groupLines }
-      if (batchNo) item.batchNo = batchNo
-      out.push(item)
-    }
+    out.push({ sourceNo: doc.sourceNo, lines })
   }
   return out
 }
@@ -161,23 +133,6 @@ export function pickedCount(docs = [], pickedByDoc = {}) {
     n += size
   }
   return n
-}
-
-/**
- * 提交前的分批闸门:勾了**多个已打印批次号**又同时勾了未打印量 ⇒ 不能混在一张单里
- * (一张单只能一个批次号;原分批对话框同一句提示)。
- * @returns {string} 需要拦截时返回提示文案键,通过返回空串
- */
-export function mixedBatchBlocked(docs = [], pickedByDoc = {}, qtyOf = {}) {
-  for (const doc of docs || []) {
-    if (!doc.batchFlow) continue
-    const lines = buildBatchSendLines(doc?.lines || [], pickedByDoc?.[doc.sourceNo] || [], qtyOf)
-    const batches = printedBatchesOf(doc, lines)
-    if (batches.length <= 1) continue
-    const rowOf = new Map((doc.lines || []).map((r) => [r.lineKey, r]))
-    if (lines.some((l) => !isPrintedRow(rowOf.get(l.lineKey)))) return '勾选了多个已打印批次号时不能同时送未打印量：请先按已打印行生单，或把未打印量分开操作'
-  }
-  return ''
 }
 
 /* ── 金蝶行级执行量(2026-11-27 客户口径)─────────────────────────────

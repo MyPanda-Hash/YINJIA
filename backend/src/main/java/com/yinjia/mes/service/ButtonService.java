@@ -7314,6 +7314,7 @@ public class ButtonService {
                         // ⚠ 仓位:标签叫「仓位」、物理列叫 **仓位编码**(AGENTS §5① label ≠ 列名);
                         //   下面 r.get("仓位") 取的是别名 —— 2026-11-28 之前漏取,「先吃上游仓位」那段恒走预设。
                         + " 采购单号," + " 仓位编码 AS 仓位,"
+                        + " 批次号,"
                         + " 送检数量, 赠品数量, 部门名称, 生产日期, 备注, 现存量"
                         + " FROM qc_insp_detail"
                         // 2026-10-04:特采判定已移到「暂收退料单」按钮 —— 检验行不再分流,
@@ -7368,8 +7369,11 @@ public class ButtonService {
             if (r.get("采购单号") != null) line.put("源单编号", r.get("采购单号"));
             // 现存量(2026-11-12 用户口径):采购链透传字段,检验行 → 采购入库行,隐藏但全流程都在
             if (r.get("现存量") != null) line.put("现存量", r.get("现存量"));
-            // 批次号随链带入采购入库行(2026-09-20 分批送料:同一批次可反查四单)
-            if (h.get("批次号") != null && !String.valueOf(h.get("批次号")).isBlank()) line.put("批次号", h.get("批次号"));
+            // 批次号逐行随链带入采购入库行(2026-12-15:号在明细行,按该行自己的号继承;
+            // 检验单头只在全单唯一时才有号,不能再拿头部那个号盖全行 —— 那会把多物料单串成同一个号)
+            String rowBatch = nz(r.get("批次号"));
+            if (rowBatch.isEmpty()) rowBatch = nz(h.get("批次号"));   // 老单(行上没号)退回单头号
+            if (!rowBatch.isEmpty()) line.put("批次号", rowBatch);
             // 行仓库(2026-09-23 正名):检验行「仓库代码」的值(名称形)落入库行「仓库」——
             // 单据选仓库字段已全局统一叫「仓库」(migrate-wh-field-rename),参照/必填/推送兜底同列
             Object wh = r.get("仓库代码");
@@ -7409,9 +7413,11 @@ public class ButtonService {
         if (h.get("采购订单号") != null && !String.valueOf(h.get("采购订单号")).isBlank()) {
             head.put("采购订单号", h.get("采购订单号"));
         }
-        // 批次号随链带入(2026-10-04 口径:号在生单那一刻就写好了,逐站继承,不再有"审核时回填");
-        // 老单(口径上线前)此处仍可能是空 —— 由 saveDoc→BatchService.syncBatchNo 兜底取号,不会留空。
-        if (h.get("批次号") != null && !String.valueOf(h.get("批次号")).isBlank()) head.put("批次号", h.get("批次号"));
+        // 单头批次号(2026-12-15 用户口径「明细行带批次号,单头不带」):**全单只有一个号**才写,
+        // 多物料单留空;老单(检验行全部没号)仍退回检验单头那个号,保持历史行为。
+        String headBatch = uniformBatchOf(items);
+        if (headBatch.isEmpty()) headBatch = nz(h.get("批次号"));
+        if (!headBatch.isEmpty()) head.put("批次号", headBatch);
         // 批次键随链带入:链路身份(按批次反查/链路终点解析用),与批次号各司其职。
         if (h.get("批次键") != null) head.put("批次键", h.get("批次键"));
         head.put("外部单据号", no);
@@ -7441,7 +7447,9 @@ public class ButtonService {
                             + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
                             + " VALUES ('QC_INSP', ?, ?, 'PURCHASE_IN', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)",
                     no, no + "#" + r.get("id"), piNo, piNo + "#" + tgtIds.get(i), r.get("物料编码"),
-                    r.get("送检数量"), r.get("合格数量"), h.get("批次号"), h.get("批次键"), user);
+                    r.get("送检数量"), r.get("合格数量"),
+                    // 2026-12-15:占用链上的批号逐行落(该行自己的号;老单退回单头号)
+                    nz(r.get("批次号")).isEmpty() ? headBatch : nz(r.get("批次号")), h.get("批次键"), user);
             jdbc.update("UPDATE qc_insp_detail SET 入库单号 = ?, asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?",
                     piNo, user, r.get("id"));
         }
@@ -7471,8 +7479,24 @@ public class ButtonService {
      *   TH-2026-09-0002~0004 行数量全空。教训:生单写入的标签必须**按目标面板注册动态解析**,不能写死单侧血统
      *   的字面量——同因顺手补了 头「检验单号」(rebuild 血统缺字段行,溯源断链,配套 migrate-qcreturn-srcfix)。
      */
-    /** 目标面板明细字段标签解析:按候选顺序取第一个已注册的标签(多血统字段名兼容,如 退货数量/数量) */
-    private static String pickDetailLabel(PanelRegistry.PanelDef def, String... candidates) {
+    /**
+     * 目标明细行们**共用的那个批次号**(2026-12-15):全部行一个号才返回它,否则返回空串。
+     *
+     * <p>用途:单头「批次号」只在单物料单上写(用户口径「明细行带批次号,单头不带」);
+     * 多物料单的单头必须留空 —— 写"随便一个"等于把别的物料的号挂在单头上,下游一继承就串号。
+     */
+    private static String uniformBatchOf(List<Map<String, Object>> items) {
+        String found = "";
+        for (Map<String, Object> it : items) {
+            String b = nz(it.get("批次号"));
+            if (b.isEmpty()) continue;
+            if (found.isEmpty()) found = b;
+            else if (!found.equals(b)) return "";
+        }
+        return found;
+    }
+
+    /** 目标面板明细字段标签解析:按候选顺序取第一个已注册的标签(多血统字段名兼容,如 退货数量/数量) */    private static String pickDetailLabel(PanelRegistry.PanelDef def, String... candidates) {
         java.util.Set<String> labels = new java.util.HashSet<>();
         for (PanelRegistry.FieldDef f : def.fieldsAt("detail")) labels.add(f.label());
         for (String c : candidates) if (labels.contains(c)) return c;
@@ -7505,7 +7529,7 @@ public class ButtonService {
                 "SELECT id, 物料编码, 物料名称, ISNULL(NULLIF(规格型号, N''), 型号) AS 规格型号,"
                         + " ISNULL(NULLIF(送检数量,0), 数量) AS 送检数量,"
                         + " ISNULL(NULLIF(不合格数量,0), 不良数量) AS 不合格数量,"
-                        + " 备注, 单位, 计量单位, 单价, 采购订单行号, 采购单号, 现存量"
+                        + " 备注, 单位, 计量单位, 单价, 采购订单行号, 采购单号, 现存量, 批次号"
                         + " FROM qc_insp_detail"
                         // 2026-12-02 客户口径:让步接收不再由系统判定 —— 客户把数量填进「合格数量」即可,
                         //   故这里只认「不合格数量」:有不合格就生成暂收退回单,没有再谈特采。
@@ -7553,8 +7577,10 @@ public class ButtonService {
             if (r.get("采购单号") != null) line.put("采购单号", r.get("采购单号"));
             // 现存量(2026-11-12 用户口径):检验行 → 暂收退回行(隐藏字段,退料链也留痕)
             if (r.get("现存量") != null) line.put("现存量", r.get("现存量"));
-            // 批次号随链带入退回行(2026-09-20 分批送料:退回不回冲送货量,但批次号要能追到同一批)
-            if (h.get("批次号") != null && !String.valueOf(h.get("批次号")).isBlank()) line.put("批次号", h.get("批次号"));
+            // 批次号逐行随链带入退回行(2026-12-15:号在明细行,该行自己的号;老单退回单头号)
+            String rowBatchTh = nz(r.get("批次号"));
+            if (rowBatchTh.isEmpty()) rowBatchTh = nz(h.get("批次号"));
+            if (!rowBatchTh.isEmpty()) line.put("批次号", rowBatchTh);
             Object m = r.get("备注");
             if (m != null && !String.valueOf(m).isBlank()) line.put("备注", String.valueOf(m));
             items.add(line);
@@ -7570,7 +7596,10 @@ public class ButtonService {
         if (h.get("采购订单号") != null && !String.valueOf(h.get("采购订单号")).isBlank()) {
             head.put("采购订单号", h.get("采购订单号"));
         }
-        if (h.get("批次号") != null && !String.valueOf(h.get("批次号")).isBlank()) head.put("批次号", h.get("批次号"));
+        // 单头批次号(2026-12-15):全单唯一才写,多物料留空(见 uniformBatchOf 注释);老单退回检验单头号
+        String headBatchTh = uniformBatchOf(items);
+        if (headBatchTh.isEmpty()) headBatchTh = nz(h.get("批次号"));
+        if (!headBatchTh.isEmpty()) head.put("批次号", headBatchTh);
         // 头「检验单号」=来源检验单(参照字段存单号)。2026-09-30:按目标注册择标签写入——
         // rebuild 血统原无该字段行(写入被静默丢弃,溯源断链),配套迁移 migrate-qcreturn-srcfix 已补;
         // 此处守卫仅为再遇血统缺字段时显式跳过,不再静默碰运气。
@@ -7595,7 +7624,8 @@ public class ButtonService {
                             + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
                             + " VALUES ('QC_INSP', ?, ?, 'QC_RETURN', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)",
                     no, no + "#" + r.get("id"), thNo, thNo + "#" + tgtIds.get(i), r.get("物料编码"),
-                    r.get("送检数量"), r.get("不合格数量"), h.get("批次号"), h.get("批次键"), user);
+                    r.get("送检数量"), r.get("不合格数量"),
+                    nz(r.get("批次号")).isEmpty() ? headBatchTh : nz(r.get("批次号")), h.get("批次键"), user);
         }
         // 消息(2026-11-17 第二轮同口径):自动生成的**草稿**暂收退料单 →
         // 仓库审核「请补充完善后再审核」+ 生产销售「知会」两条(生产销售只对这张单知情)

@@ -5615,3 +5615,9 @@ migrate-menu-qctcin-to-qcdoc-20261208.sql
 #   供应商副本 SUPPLIER_PU_ORDER 两个面板同批;表头「备注」原样不动。
 #   幂等;两账套都执行。取证 tools/archive/_pu-remark-field-20261210/。
 migrate-pu-order-line-remark-20261210.sql
+
+# ── 2026-12-15 批次号改「日期-序号」并按物料取号(采购订单生单 + 材料码打印) ──
+#   用户口径:「采购订单生单和打印的批次号改为:日期-01。根据不同物料编码来识别,不同物料可以是
+#   相同的批次号。如果一个料早上来一次第一次就是-01,第二次就是-02以此类推」
+#   本脚本只建号池 yj_batch_no_seq(物料编码, 日期, 当前流水) + 中文注明;号形/取号时机在代码里。
+migrate-batch-no-item-seq-20261215.sql

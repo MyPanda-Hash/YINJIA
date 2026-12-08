@@ -437,6 +437,11 @@ export default {
     '该批数量已从订单数量隔离出来，生单时在明细里直接勾选它': 'This qty has been isolated from the ordered qty; check it directly in the line list when generating',
     '已打印待生单': 'Printed, awaiting receipt',
     '勾选即按该批次号生单；勾到多个批次号会按号分成多张单据': 'Checking a line generates the document with that batch No.; multiple batch Nos. are split into separate documents',
+    // 批次号改「日期-01」并按物料取号(2026-12-15 用户口径:号在明细行,不同物料可以是相同的号)
+    '按物料自动取号（日期-01）': 'Auto-numbered per material (date-01)',
+    '按物料自动取号（日期-01），逐行见明细': 'Auto-numbered per material (date-01); see each line',
+    '勾选即按该行自己的批次号生单（标签上的号原样沿用，同一张单可以带多个号）': 'Checking a line generates it with that line\'s own batch No. (the label number is reused; one document may carry several numbers)',
+    '已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期': 'Loaded from the purchase-order print record: the print qty and lines are locked; the qty per box is still editable, as is the production date above',
     '打印数量': 'Printed qty',
     '剩余': 'Remaining',
     '重打': 'Reprint',

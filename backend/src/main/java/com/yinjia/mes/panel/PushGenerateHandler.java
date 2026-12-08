@@ -494,6 +494,9 @@ public class PushGenerateHandler implements PanelActionHandler {
 
             Map<String, Object> row = baseRow(it, orderKey, id);
             row.put("rowKind", "order");
+            // 2026-12-15:本行**将得到**的批次号(只预告、不占用)—— 下游站继承来源行上的号,
+            // 链路头一跳按「物料 + 当天」预告下一个号(与 generateBatch 同一取号器,见 BatchService.peekBatchNo)
+            row.put("批次号", rowBatchPreview(it));
             row.put("订单数量", round2(orderQty));
             row.put("已打印数量", printed);
             row.put("数量", round2(carved));
@@ -610,11 +613,9 @@ public class PushGenerateHandler implements PanelActionHandler {
         out.put("sourceNo", sourceNo);
         out.put("targetPanel", targetPanel);
         out.put("overRatio", ratio);
-        // 本批批次号(生单即定号;与 generateBatch 同一公式 —— 来源单已有号则继承)
-        String srcBatch = str(src.get("批次号"));
-        out.put("nextBatchNo", srcBatch.isEmpty()
-                ? BatchService.buildBatchNo(java.time.LocalDate.now())
-                : srcBatch);
+        // 2026-12-15:批次号**按明细行**取(每行一个号),整单不再有"本批批次号"这回事 ——
+        // 前端改成读 lines[].批次号 显示"该行将得到的号";这里留空键只为兼容旧前端。
+        out.put("nextBatchNo", "");
         out.put("batches", batchService.batches(sourcePanel, sourceNo)); // 有效批次(ACTIVE 已编号 + 历史 PENDING)
         out.put("lines", rows);
         return out;
@@ -625,13 +626,13 @@ public class PushGenerateHandler implements PanelActionHandler {
      * - qtyByLineKey 为空 = 所有"还有剩余"的行按剩余量全部送出(推式按钮直接点、或选单一次性送完);
      * - 校验:来源已审核 / 目标为分批面板 / 每行 0 < 本次 ≤ 可送上限(= 订单数量×(1+超送比例)−已送+已退回,
      *   **按全部数量算**,2026-09-22 口径;超送比例最高 50%) / 至少一行;
-     * - **批次号在生单这一刻就写**(2026-10-04 口径「生单即定号」;号本身按 2026-10-19 用户口径改回纯日期):
-     *   链路头一跳(采购订单→送料暂收单)= 按「**当天 yyyyMMdd**」取号(如 2026-10-19 ⇒ 20261019,
-     *   见 BatchService.buildBatchNo;改版前的"供应商编码 + 日期"如 `WR-20261019` 已作废);
+     * - **批次号按明细行取**(2026-12-15 用户口径「改为:日期-01,根据不同物料编码来识别,不同物料
+     *   可以是相同的批次号」):链路头一跳按「**物料 + 当天**」逐行取号 {@code yyyyMMdd-NN}
+     *   (见 BatchService.nextBatchNo),同一次生单里同物料共用一个号;
      *   **这一跳允许在生单对话框里人工改号**(batchNoOverride,用户口径「在生单时批次号就可以修改」);
-     *   下游各跳(暂收→检验、暂收/检验→入库、检验→退回)= **继承来源单头上的号**,不重新取号、
+     *   下游各跳(暂收→检验、暂收/检验→入库、检验→退回)= **逐行继承来源明细行上的号**,不重新取号、
      *   也不接受覆盖(继承优先,避免下游把上游的号改飘);
-     *   单头与**全部明细行**写同一个号(头行一致,下游单据元数据里明细列已置只读);
+     *   单头只在**全单唯一**时带号(多物料单留空,用户口径「明细行带批次号,单头不带」);
      * - 失败回滚:台账行随 @Transactional 一并回滚,不再有"回收序号"一说(@Transactional)。
      */
     @Transactional
@@ -734,7 +735,6 @@ public class PushGenerateHandler implements PanelActionHandler {
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
         for (Map<String, Object> r : candidates) byKey.put(str(r.get("lineKey")), r);
 
-        java.util.Set<String> resvBatches = new java.util.TreeSet<>();
         List<Map<String, Object>> picked = new ArrayList<>();   // {item, row, qty, resvBatch, lineKey}
         if (qtyByLineKey == null) {
             // 一次性整送(推式按钮/选单):只走**订单行**的剩余量,不动隔离行
@@ -780,7 +780,6 @@ public class PushGenerateHandler implements PanelActionHandler {
                                 + round2(qty) + " 超出该批次号的未生单量 " + round2(capPending)
                                 + "(已打印未生单的量才可按该号生单;超出部分请作为未打印量填写)");
                     }
-                    resvBatches.add(resvBatch);
                 } else {
                     // 订单行:上限按**切掉打印量后**的数量算(超送额度也随之按扣后数量算)
                     double capFree = numOf(r.get("可送上限"));
@@ -802,13 +801,8 @@ public class PushGenerateHandler implements PanelActionHandler {
                 picked.add(p);
             }
         }
-        // 一张单只能一个批次号:勾到多个已打印批次时,请按号分开生单(前端按号分组逐组调用)
-        if (resvBatches.size() > 1) {
-            throw new IllegalStateException("一张" + tgtDef.displayName(false) + "只能是一个批次号,"
-                    + "本次勾选的已打印行涉及 " + String.join("、", resvBatches)
-                    + " 共 " + resvBatches.size() + " 个批次号,请按批次号分开生单");
-        }
-        String printedBatchNo = resvBatches.isEmpty() ? "" : resvBatches.iterator().next();
+        // 一张单可以带多个批次号(2026-12-15 用户口径「明细行带批次号,单头不带」) —— 不再按单据掐号;
+        // 只有**同一明细行**勾到多个已打印批次号时才拒绝(合并成一行会丢号,见 batchNoOfGroup)。
         if (picked.isEmpty()) {
             throw new IllegalStateException("该单据已无剩余可送(各明细行均已送满)");
         }
@@ -828,49 +822,22 @@ public class PushGenerateHandler implements PanelActionHandler {
         targetHead.put(colLabel(tgtDef, "来源单据", "来源单据"), srcDef.name());
         targetHead.put(colLabel(tgtDef, "来源单号", "来源单号"), sourceNo);
 
-        // 批次键 + 批次号(2026-10-04 口径:**生单即定号**,且在生单对话框里可当场改)
-        // · 批次键:来源单已带「批次键」时**继承**它(键在「采购订单→送料暂收单」这一跳产生),
-        //   否则本跳就是链路头一跳 → 新登记一行 ACTIVE 台账,把该行 id 当键逐站带下去;
-        // · 批次号:来源单已有号(下游各跳)→ 原样继承(**忽略**传进来的覆盖值,不让下游把上游的号改飘);
-        //   来源单没号(链路头一跳)→ ① 对话框里人工填的 batchNoOverride(用户口径「生单时就能改」)
-        //   → ② 都空则按「**当天日期 yyyyMMdd**」现取一个(2026-10-19 用户口径:批次号改回纯日期,
-        //        不再是"供应商编码 + 日期";改版前供应商 YJ-WR 会取成 `WR-20261019`,现在只有 `20261019`)。
-        //   单头与全部明细行写**同一个号** —— 用户口径「头与下面的明细项目批次号一致」,
-        //   且不再需要"入库审核时逆流回填上游"(该机制已删除)。
+        // 批次号(2026-12-15 口径:**号在明细行**,单头只在全单唯一时带)
+        // · 不再"全单一个号":逐行取值 —— 已打印行用标签上的号;下游各站继承来源行上的号;
+        //   链路头一跳(采购订单→送料暂收)按「**物料 + 当天**」逐行取号(yyyyMMdd-NN,
+        //   见 BatchService.nextBatchNo),**同一次生单里同一物料共用一个号**(= 一次到货);
+        // · batchNoOverride(对话框里人工填的号)保留为**显式整单覆盖**的逃生口:填了就给所有行用这个号;
+        // · 单头「批次号」只在**全单只有一个号**时写(单物料单),多物料单留空 ——
+        //   用户口径「明细行带批次号,单头不带」;
+        // · 批次键(台账)仍是单级的链路身份,在行号算完之后登记(见下方 4a)。
         Object srcKeyObj = head.get("批次键");
         Integer inheritKey = srcKeyObj instanceof Number n ? n.intValue()
                 : (srcKeyObj == null || String.valueOf(srcKeyObj).isBlank() ? null
                 : Integer.valueOf(String.valueOf(srcKeyObj).trim()));
-        String inherited = str(head.get("批次号"));
-        String batchNo;
-        if (!printedBatchNo.isEmpty()) {
-            // ★ 材料码预约(2026-10-04):批次号**以打印记录为准** —— 标签已经印好贴在实物上,
-            //   对话框输入框前端也已锁定,这里再兜一道(输入值若与打印号不同直接拒,不做静默覆盖)。
-            if (!inherited.isEmpty() && !inherited.equals(printedBatchNo)) {
-                throw new IllegalStateException("来源单批次号为 " + inherited + ",与选中的已打印批次号 "
-                        + printedBatchNo + " 不一致,不能生单");
-            }
-            if (!str(batchNoOverride).isEmpty() && !str(batchNoOverride).equals(printedBatchNo)) {
-                throw new IllegalStateException("本次填写的批次号 " + str(batchNoOverride) + " 与选中的已打印批次号 "
-                        + printedBatchNo + " 不一致:勾了已打印行时批次号以材料码为准,不能改");
-            }
-            batchNo = printedBatchNo;
-        } else if (!inherited.isEmpty()) {
-            batchNo = inherited;                       // 下游:继承,不接受覆盖
-        } else {
-            String manual = str(batchNoOverride);      // 头一跳:生单对话框里人工改的号优先
-            if (manual.length() > BATCH_NO_MAX) {
-                throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + manual);
-            }
-            batchNo = manual.isEmpty()
-                    ? BatchService.buildBatchNo(java.time.LocalDate.now())
-                    : manual;
+        String manualBatch = str(batchNoOverride);
+        if (manualBatch.length() > BATCH_NO_MAX) {
+            throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + manualBatch);
         }
-        int batchId = inheritKey != null ? inheritKey
-                : batchService.createBatch(sourcePanel, sourceNo, targetPanel, batchNo, user);
-
-        targetHead.put("批次键", batchId);      // 链路键:逐站继承(目标面板未登记该字段时被通用保存忽略)
-        setIfRegistered(targetHead, tgtDef, "header", "批次号", batchNo);   // 生单即定号(头)
         String dateLabel = "单据日期";
         if (tgtDef.dateCol() != null && !tgtDef.dateCol().isBlank()) {
             PanelRegistry.FieldDef df = tgtDef.byCol(tgtDef.dateCol());
@@ -896,21 +863,26 @@ public class PushGenerateHandler implements PanelActionHandler {
         //   占用链仍是**两条 source_line_key 指向同一个目标行**,暂收侧的已送/剩余照旧各记各的。
         boolean mergeByMaterial = "QC_RECV".equals(sourcePanel) && "QC_INSP".equals(targetPanel);
         for (Map<String, Object> p : picked) {
-            String gk = orderKeyOf(str(p.get("lineKey")));
-            if (mergeByMaterial) {
-                Object it0 = p.get("item");
-                if (it0 instanceof Map<?, ?> m0) gk = "M|" + str(firstOf((Map<String, Object>) m0, SRC_CODE_FIELDS));
-            }
+            String gk = groupKeyOf(p, mergeByMaterial);
             if (!groups.containsKey(gk)) { groups.put(gk, new ArrayList<>()); groupKeys.add(gk); groupIndex.put(gk, groupKeys.size() - 1); }
             groups.get(gk).add(p);
         }
         List<Map<String, Object>> targetItems = new ArrayList<>();
         // 组键 → 该组第一行在 targetItems 里的下标(赠品拆行后一组可能占 2 行,不再等于 groupIndex)
         Map<String, Integer> groupFirstRow = new LinkedHashMap<>();
+        // 组键 → 该组的批次号(2026-12-15:批号在明细行;占用链 form_flow_link.batch_no 也按它逐行落)
+        Map<String, String> batchByGroup = new LinkedHashMap<>();
+        // 本次生单内「物料 → 号」缓存:同一物料在一次生单里共用一个号(= 一次到货)
+        Map<String, String> allocByMaterial = new LinkedHashMap<>();
         double giftSum = 0d;
         for (String gk : groupKeys) {
             List<Map<String, Object>> members = groups.get(gk);
             Map<String, Object> item = (Map<String, Object>) members.get(0).get("item");
+            // 2026-12-15:本组批次号(已打印行取标签号 / 下游继承来源行号 / 头一跳按物料取号)
+            // ⚠ 采购订单这一跳**不继承**来源行「批次号」—— bl_pu_order.批次号 同时登记成
+            //   「商品是否开启批次」(同列隐藏字段),金蝶可能存「是/否」,照抄等于把「是」当批次号。
+            String rowBatchNo = batchNoOfGroup(members, manualBatch, allocByMaterial, !isOrderSource(sourcePanel), tgtDef);
+            batchByGroup.put(gk, rowBatchNo);
             double qty = 0d;
             for (Map<String, Object> p : members) qty += (double) p.get("qty");
             Map<String, Object> row = new LinkedHashMap<>();
@@ -941,7 +913,7 @@ public class PushGenerateHandler implements PanelActionHandler {
                     }
                 }
             }
-            if (rowHasBatch) row.put("批次号", batchNo);   // 行随单头(同一批次号,头行一致)
+            if (rowHasBatch) row.put("批次号", rowBatchNo);   // 2026-12-15:号在明细行(单头只在全单唯一时带)
             // 行级「采购单号」(2026-11-13 用户口径「明细行都要带采购订单号,不能只有表头有」):
             // 头一跳(来源 = 采购订单)时把**订单号**写进每一行;下游各站由 detailMap 的
             // 采购单号→采购单号 同义词原样继承(这里不覆盖,否则会把上游订单号写成暂收单号)。
@@ -1003,6 +975,20 @@ public class PushGenerateHandler implements PanelActionHandler {
             targetItems.add(row);
         }
 
+        // 4a) 单头批次号 + 批次台账(2026-12-15:号已逐行算好,**单头只在全单唯一时带**)
+        //   用户口径「明细行带批次号,单头不带」:多物料单的单头留空,单物料单仍写同一个号(老观感不变)。
+        //   批次台账(yj_doc_batch)是**单级**的链路身份,号取"本单第一个号",只作链路/反查的标识,
+        //   不再是"这一单里所有货同一个批号"的承诺 —— 每行自己的号见明细行的「批次号」。
+        java.util.Set<String> rowBatches = new java.util.LinkedHashSet<>(batchByGroup.values());
+        String headBatchNo = rowBatches.size() == 1 ? rowBatches.iterator().next() : "";
+        if (!headBatchNo.isEmpty()) setIfRegistered(targetHead, tgtDef, "header", "批次号", headBatchNo);
+        String ledgerBatch = !headBatchNo.isEmpty() ? headBatchNo
+                : (rowBatches.isEmpty() ? BatchService.formatBatchNo(java.time.LocalDate.now(), 1)
+                : rowBatches.iterator().next());
+        int batchId = inheritKey != null ? inheritKey
+                : batchService.createBatch(sourcePanel, sourceNo, targetPanel, ledgerBatch, user);
+        targetHead.put("批次键", batchId);      // 链路键:逐站继承(目标面板未登记该字段时被通用保存忽略)
+
         // ★ 覆盖草稿(2026-12-04 用户口径「生单重新覆盖草稿,把原来草稿的数据更新」):
         //   同一来源单、同一目标面板、还停在草稿的下游单 ⇒ **复用它**(单号不变,表头+明细整体重写)。
         //   配套:上游弃审时对草稿下游只释放链路、不作废(见 ButtonService.slUnauditCascade),
@@ -1045,28 +1031,96 @@ public class PushGenerateHandler implements PanelActionHandler {
             //   原行的已送也不会把打印量算进去(见 isolatedLineKey 注释)。
             //   明细行被合并成一行的场合(同一订单行的隔离行 + 原行),两条 link **指向同一行**:
             //   单据上是一行 400,账上仍是 350 + 50 两笔,两边都不失真。
-            Integer gi = groupFirstRow.get(orderKeyOf(str(pk.get("lineKey"))));
+            Integer gi = groupFirstRow.get(groupKeyOf(pk, mergeByMaterial));
             Integer tgtId = (gi != null && gi < tgtIds.size()) ? tgtIds.get(gi) : null;
             links.add(new VoucherFlowService.BatchLine(
                     str(pk.get("lineKey")),
                     tgtId == null ? null : newNo + "#" + tgtId,
                     item.get("物料编码") == null ? null : String.valueOf(item.get("物料编码")),
-                    numOf(srcRow == null ? item.get("数量") : srcRow.get("数量")), qty));
+                    numOf(srcRow == null ? item.get("数量") : srcRow.get("数量")), qty,
+                    batchByGroup.getOrDefault(groupKeyOf(pk, mergeByMaterial), headBatchNo)));
         }
-        voucherFlow.linkBatch(sourcePanel, sourceNo, targetPanel, newNo, null, batchId, links);
+        voucherFlow.linkBatch(sourcePanel, sourceNo, targetPanel, newNo, headBatchNo, batchId, links);
         // 报账占用链路上的批号:form_flow_link.batch_no 一直留空会让「按批次反查链路」少一条线索
-        jdbc.update("UPDATE form_flow_link SET batch_no = ? WHERE batch_id = ? AND ISNULL(batch_no, N'') = N''",
-                batchNo, batchId);
+        // (2026-12-15:号已逐行落库,这句只兜"某行没带号"的残余情形,单头没号时不写)
+        if (!headBatchNo.isEmpty()) {
+            jdbc.update("UPDATE form_flow_link SET batch_no = ? WHERE batch_id = ? AND ISNULL(batch_no, N'') = N''",
+                    headBatchNo, batchId);
+        }
         if (inheritKey == null) batchService.bind(batchId, targetPanel, newNo, round2(sum + giftSum)); // 继承批次键时不改台账(归订单那一跳)
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("编号", newNo);
-        out.put("批次号", batchNo);             // 生单即定号:前端直接显示,不再是"以后再取"
+        out.put("批次号", headBatchNo);          // 全单唯一才有值;多物料单为空,见「批次号列表」
+        out.put("批次号列表", new ArrayList<>(rowBatches));   // 本单实际用到的号(前端提示用)
         out.put("批次键", batchId);
         out.put("单据状态", "草稿");
         out.put("gotoPanel", targetPanel);
         out.put("本次送料合计", round2(sum + giftSum));   // 赠品也是随货送出去的货(用户口径「只加入数量」)
         return out;
+    }
+
+    /**
+     * 该来源行**将得到**的批次号(仅供对话框预告,不占用号池):
+     * ① 来源明细行已经带号(下游各站)→ 原样显示(生单时会被继承);
+     * ② 否则(链路头一跳)→ 按「物料 + 当天」预告下一个号 {@code yyyyMMdd-NN}。
+     */
+    private String rowBatchPreview(Map<String, Object> item) {
+        String inherited = str(item.get("批次号"));
+        if (!inherited.isEmpty()) return inherited;
+        try {
+            return batchService.peekBatchNo(str(firstOf(item, SRC_CODE_FIELDS)));
+        } catch (Exception ignore) {
+            return "";   // 预告失败不该让对话框打不开(真号在生单那一刻由 generateBatch 落库)
+        }
+    }
+
+    /** 分组键(与合并成一行那段同一口径):普通链路 = 订单行键;暂收→检验按物料合并 */
+    private static String groupKeyOf(Map<String, Object> p, boolean mergeByMaterial) {
+        if (!mergeByMaterial) return orderKeyOf(str(p.get("lineKey")));
+        Object it = p.get("item");
+        return "M|" + (it instanceof Map<?, ?> m ? str(firstOf(castMap(m), SRC_CODE_FIELDS)) : "");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> castMap(Map<?, ?> m) { return (Map<String, Object>) m; }
+
+    /**
+     * 本组(一条目标明细行)的批次号 —— 2026-12-15 口径「号在明细行,按物料取号」。
+     *
+     * <ol>
+     *   <li><b>人工整单覆盖</b>(生单对话框里显式填了号):所有行都用这个号 —— 逃生口,不再逐行发号;</li>
+     *   <li><b>已打印行</b>(材料码隔离行):用**标签上的号**(纸已经贴在实物上,系统只能服从);
+     *       同一行勾到多个已打印号 ⇒ 合并成一行会丢号,直接拒;</li>
+     *   <li><b>下游各站</b>(暂收→检验/入库、检验→入库/退回):**继承来源明细行上的号**,不重新取号 —
+     *       ⚠ 只对**非采购订单**来源生效:采购订单行表 `bl_pu_order.批次号` 同时被登记成
+     *       「商品是否开启批次」(同一物理列、隐藏字段),金蝶若把「是/否」同步进来,
+     *       照抄就会把「是」当成批次号写下去 —— 链路头一跳一律现取号,不继承;</li>
+     *   <li><b>链路头一跳</b>(采购订单→送料暂收):按「**物料 + 当天**」取号
+     *       {@code yyyyMMdd-NN},本次生单里同一物料共用一个号(= 一次到货)。</li>
+     * </ol>
+     */
+    private String batchNoOfGroup(List<Map<String, Object>> members, String manual,
+                                  Map<String, String> allocByMaterial, boolean inheritSource,
+                                  PanelRegistry.PanelDef tgtDef) {
+        if (!manual.isEmpty()) return manual;
+        java.util.Set<String> printed = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> p : members) {
+            String b = str(p.get("resvBatch"));
+            if (!b.isEmpty()) printed.add(b);
+        }
+        if (printed.size() > 1) {
+            throw new IllegalStateException("同一行勾到了多个已打印批次号(" + String.join("、", printed)
+                    + "):合并成一行会丢掉其中一个号,请按批次号分开生单");
+        }
+        if (printed.size() == 1) return printed.iterator().next();
+        Object it = members.get(0).get("item");
+        if (inheritSource && it instanceof Map<?, ?> m) {
+            String inherited = str(castMap(m).get("批次号"));
+            if (!inherited.isEmpty()) return inherited;      // 下游站:逐行继承来源行上的号
+        }
+        String code = it instanceof Map<?, ?> m2 ? str(firstOf(castMap(m2), SRC_CODE_FIELDS)) : "";
+        return allocByMaterial.computeIfAbsent(code, k -> batchService.nextBatchNo(k));
     }
 
     // ==================== 统一生单对话框(2026-10-31 用户口径) ====================
@@ -1158,10 +1212,9 @@ public class PushGenerateHandler implements PanelActionHandler {
             Map<String, Double> sent = batchService.sentByLineKey(sourcePanel, sourceNo);
             Map<String, Double> returned = batchService.returnedByOrderLine(sourceNo);
             doc.put("lines", batchRows(sourcePanel, sourceNo, items, sent, returned, batchService.overRatio()));
-            // 与服务端 generateBatch 同一公式:来源单已有号 → 继承(下游站),否则按当天取号(链路头一跳)
-            String srcBatch = str(src.get("批次号"));
-            doc.put("batchInherited", !srcBatch.isEmpty());
-            doc.put("nextBatchNo", srcBatch.isEmpty() ? BatchService.buildBatchNo(java.time.LocalDate.now()) : srcBatch);
+            // 2026-12-15:号在明细行(每行一个),整单不再预告一个号;batchInherited 仍表示"下游站逐行继承"
+            doc.put("batchInherited", !str(src.get("批次号")).isEmpty());
+            doc.put("nextBatchNo", "");
             doc.put("batches", batchService.batches(sourcePanel, sourceNo));
         } else {
             doc.put("lines", genericRows(items, sourceNo, batchService.sentByLineKey(sourcePanel, sourceNo)));
@@ -1646,21 +1699,19 @@ public class PushGenerateHandler implements PanelActionHandler {
         }
         targetHead.put(dateLabel, java.time.LocalDate.now().toString());
 
-        // —— 批次号/批次台账:一张合单 = 一个号 ——
-        String batchNo;
+        // —— 批次号:2026-12-15 起**按明细行(物料)**取号,合单也是每行一个号 ——
+        //   (合单 = N 张采购订单的行并进同一张;货是同一个物料的多张订单一起到,同物料仍共用一个号)
         String manual = str(batchNoOverride);
         if (manual.length() > BATCH_NO_MAX) {
             throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + manual);
         }
-        batchNo = manual.isEmpty() ? BatchService.buildBatchNo(java.time.LocalDate.now()) : manual;
-        int batchId = batchService.createBatch(sourcePanel, orderNos.get(0), target, batchNo, user);
-        targetHead.put("批次键", batchId);
-        setIfRegistered(targetHead, tgtDef, "header", "批次号", batchNo);
+        Map<String, String> allocByMaterial = new LinkedHashMap<>();
 
         // —— 目标行:N 张单的行并进同一张,逐行记住「采购单号(合单前订单号)」——
         List<Map<String, Object>> targetItems = new ArrayList<>();
         List<Pick> rowPick = new ArrayList<>();      // Pick ↔ 它的**正常行**下标(赠品拆行后不再等于位置)
         List<Integer> rowIdx = new ArrayList<>();    // rowPick[i] 在 targetItems 里的下标(占用建 link 用)
+        Map<String, String> batchByLine = new LinkedHashMap<>();   // 行键 → 该行的批次号(占用链逐行落号)
         for (Pick p : picks) {
             Map<String, Object> row = new LinkedHashMap<>();
             for (Map<String, String> m : detailMap) {
@@ -1668,7 +1719,13 @@ public class PushGenerateHandler implements PanelActionHandler {
                 if (v != null) row.put(m.get("to"), v);
             }
             row.put(tgtQtyLabel, round2(p.qty()));
-            if (rowHasBatch) row.put("批次号", batchNo);
+            // 2026-12-15:本行批次号 —— 人工整单覆盖优先,否则按物料取号(本次合单内同物料共用一个号)
+            String rowBatch = manual.isEmpty()
+                    ? allocByMaterial.computeIfAbsent(str(firstOf(p.item(), SRC_CODE_FIELDS)),
+                            k -> batchService.nextBatchNo(k))
+                    : manual;
+            if (rowHasBatch) row.put("批次号", rowBatch);
+            batchByLine.put(p.lineKey(), rowBatch);
             // ★ 合单**前**的订单号(行级):合单后一行一个号,不能靠表头
             if (rowHasPoNo) row.put("采购单号", p.sourceNo());
             applySourceFlags(sourcePanel, target, p.item(), row);
@@ -1690,6 +1747,20 @@ public class PushGenerateHandler implements PanelActionHandler {
             rowPick.add(p);
         }
 
+        // —— 单头号 + 批次台账:单头只在全单唯一时带(多物料留空,2026-12-15 口径) ——
+        java.util.Set<String> rowBatches = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> it : targetItems) {
+            String b = str(it.get("批次号"));
+            if (!b.isEmpty()) rowBatches.add(b);
+        }
+        String batchNo = rowBatches.size() == 1 ? rowBatches.iterator().next() : "";
+        if (!batchNo.isEmpty()) setIfRegistered(targetHead, tgtDef, "header", "批次号", batchNo);
+        String ledgerBatch = !batchNo.isEmpty() ? batchNo
+                : (rowBatches.isEmpty() ? BatchService.formatBatchNo(java.time.LocalDate.now(), 1)
+                : rowBatches.iterator().next());
+        int batchId = batchService.createBatch(sourcePanel, orderNos.get(0), target, ledgerBatch, user);
+        targetHead.put("批次键", batchId);
+
         Map<String, Object> formData = new LinkedHashMap<>(targetHead);
         formData.put("detail", Map.of("items", targetItems));
         Map<String, Object> saved = buttonService.save(tgtDef, formData, false);
@@ -1710,18 +1781,22 @@ public class PushGenerateHandler implements PanelActionHandler {
                     p.lineKey(),
                     tgtId == null ? null : newNo + "#" + tgtId,
                     p.item().get("物料编码") == null ? null : String.valueOf(p.item().get("物料编码")),
-                    numOf(p.row() == null ? p.item().get("数量") : p.row().get("数量")), p.qty()));
+                    numOf(p.row() == null ? p.item().get("数量") : p.row().get("数量")), p.qty(),
+                    batchByLine.get(p.lineKey())));
         }
         for (Map.Entry<String, List<VoucherFlowService.BatchLine>> e : linksBySource.entrySet()) {
             voucherFlow.linkBatch(sourcePanel, e.getKey(), target, newNo, null, batchId, e.getValue());
         }
-        jdbc.update("UPDATE form_flow_link SET batch_no = ? WHERE batch_id = ? AND ISNULL(batch_no, N'') = N''",
-                batchNo, batchId);
+        if (!batchNo.isEmpty()) {
+            jdbc.update("UPDATE form_flow_link SET batch_no = ? WHERE batch_id = ? AND ISNULL(batch_no, N'') = N''",
+                    batchNo, batchId);
+        }
         batchService.bind(batchId, target, newNo, round2(sum));
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("编号", newNo);
         out.put("批次号", batchNo);
+        out.put("批次号列表", new ArrayList<>(rowBatches));
         out.put("批次键", batchId);
         out.put("单据状态", "草稿");
         out.put("gotoPanel", target);
