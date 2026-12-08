@@ -31,6 +31,39 @@ public class ScheduleBoardService {
 
     private final JdbcTemplate jdbc;
 
+    /** 工序档案「参与排产」列是否已就绪(迁移未跑 ⇒ 按旧口径:全部工序参与排产) */
+    private Boolean opScheduleCol;
+
+    /**
+     * 工序档案「参与排产」列是否可用(懒加载一次)。列不存在时返回 false,
+     * 所有「排除不排产工序」的 SQL 片段退化为空串 —— 旧库/未跑迁移时行为与改造前一致。
+     */
+    private boolean hasOpScheduleColumn() {
+        if (opScheduleCol == null) {
+            Integer n = jdbc.queryForObject(
+                    "SELECT ISNULL(COL_LENGTH('dbo.bs_op', N'参与排产'), 0)", Integer.class);
+            opScheduleCol = n != null && n > 0;
+        }
+        return opScheduleCol;
+    }
+
+    /**
+     * 「不参与排产」工序的 SQL 排除片段(2026-12-08 用户口径)。
+     *
+     * <p>投料这类工序(工序档案 参与排产=否)仍然留在工艺路线/预排台账里供报工与按量流转,
+     * 但**不进工单排产看板**:当前工序/本线排产数量/本线工序任务都跳过它们,
+     * 工单直接显示在第一道参与排产的工序(成型)上。生产工单列表/工序进度仍按
+     * {@code plang.当前工序} 显示投料,两套口径互不影响。
+     *
+     * @param opExpr 工序名的 SQL 表达式(如 {@code w.工序} / {@code r0.工序名称} / {@code x.工序})
+     */
+    private String notUnscheduled(String opExpr) {
+        if (!hasOpScheduleColumn()) return "";
+        return " AND NOT EXISTS (SELECT 1 FROM dbo.bs_op o"
+                + " WHERE ISNULL(o.asp_cancel,'N')<>'Y' AND ISNULL(o.是否停用,0)=0"
+                + "   AND ISNULL(o.参与排产,1)=0 AND o.工序名称 = " + opExpr + ")";
+    }
+
     /**
      * 「该工单行**已完成生产**」的判据(plang.完工状态,由 ProcessTaskService 在**全部报工达标**时置位):
      * 生产完工 / 已完工。**与入库无关** —— 入库是仓库的事,不改变"这条线已经没活了"。
@@ -120,12 +153,21 @@ public class ScheduleBoardService {
      * **当前工序** = 台账里**最前一道「已落实」**(行级归属),缺台账回落本行 {@code p.[当前工序]}。
      * 2026-11-11 按量流转后可能多道同时在制 ⇒ 取工序序最前、尚未做完的那道,与
      * {@code ProcessFlow.currentOp} 同口径。(别名固定 p / 子查询内 w)
+     *
+     * <p>2026-12-08(投料不排产):台账里**不参与排产的工序**(投料)不参与这里的排序 ——
+     * 先取最前一道「已落实」的排产工序;一条都没有(投料报工前)时回落**工艺路线第一道排产工序**
+     * (成型),再不行才回落本行 p.当前工序。于是看板里工单直接显示在成型工序,
+     * 投料报工/不报工都不会把工单拉回投料线。
      */
-    private static String curOpExpr() {
+    private String curOpExpr() {
         return "ISNULL(NULLIF((SELECT TOP 1 w.工序 FROM dbo.wo_process_line w"
                 + " WHERE ISNULL(w.asp_cancel,'N')<>'Y' AND ISNULL(w.状态,N'')=N'已落实'"
-                + "   AND " + ledgerOfRow("p", "w")
-                + " ORDER BY ISNULL(w.工序序,999) ASC, w.id ASC), N''), ISNULL(p.[当前工序],N''))";
+                + "   AND " + ledgerOfRow("p", "w") + notUnscheduled("w.工序")
+                + " ORDER BY ISNULL(w.工序序,999) ASC, w.id ASC), N''),"
+                + " ISNULL(NULLIF((SELECT TOP 1 ISNULL(r0.工序名称,N'') FROM dbo.bs_route r0"
+                + "   WHERE r0.工艺路线编码 = ISNULL(p.[工艺路线],N'') AND ISNULL(r0.asp_cancel,'N')<>'Y'"
+                + "     AND ISNULL(r0.工序名称,N'')<>''" + notUnscheduled("r0.工序名称")
+                + "   ORDER BY ISNULL(r0.加工顺序,999), r0.id), N''), ISNULL(p.[当前工序],N'')))";
     }
 
     /** 某道工序在本工单行上的**已审报工量**(行锚定:scjl.gd_id → plang_pc.plang_id,老数据按批次兜底) */
@@ -973,9 +1015,11 @@ public class ScheduleBoardService {
                         + " " + ROW_YL + " AS 余量,"
                         + " CONVERT(varchar(10), p.st_date, 120) AS 预开工日,"
                         + " CONVERT(varchar(10), p.cp_date, 120) AS 预完工日,"
-                        // 计划线(各工序)(2026-10-07 预排全程线):排产时人工逐道选定的线
+                        // 计划线(各工序)(2026-10-07 预排全程线):排产时人工逐道选定的线;
+                        // 2026-12-08:不排产工序(投料)不进计划线文本(用户口径「不会出现在排产路线中」)
                         + " (SELECT STUFF((SELECT N' → ' + x.工序 + N':' + ISNULL(NULLIF(x.计划生产线,N''),N'待定')"
                         + "   FROM dbo.wo_process_line x WHERE ISNULL(x.asp_cancel,'N')<>N'Y' AND " + ledgerOfRow("p", "x")
+                        + notUnscheduled("x.工序")
                         + "   ORDER BY ISNULL(x.工序序,999) FOR XML PATH('')),1,3,N'')) AS 计划线"
                         + " FROM dbo.plang p"
                         + " WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND ISNULL(p.scx,N'') <> N''"
@@ -1139,6 +1183,7 @@ public class ScheduleBoardService {
                 + "   JOIN dbo.plang p ON p.id = w.工单行id AND ISNULL(p.asp_cancel,'N')<>'Y'"
                 + "   JOIN dbo.plang_pc pp ON pp.plang_id = p.id AND ISNULL(pp.asp_cancel,'N')<>'Y'"
                 + "   WHERE ISNULL(w.asp_cancel,'N')<>'Y' AND ISNULL(w.状态,N'')=N'已落实'"
+                + notUnscheduled("w.工序")
                 + "     AND " + NOT_CLOSED + " AND NOT (" + DONE_ROW + ")"
                 + "     AND ISNULL(pp.scx,N'') <> " + lineExpr + wsCondB
                 + " ) t WHERE t.rn = 1 GROUP BY t.生产线";
@@ -1225,6 +1270,7 @@ public class ScheduleBoardService {
                         // 计划线(各工序)(2026-10-07 预排全程线):排产时人工逐道选定的线,按工序序箭头串联
                         + " (SELECT STUFF((SELECT N' → ' + x.工序 + N':' + ISNULL(NULLIF(x.计划生产线,N''),N'待定')"
                         + "   FROM dbo.wo_process_line x WHERE ISNULL(x.asp_cancel,'N')<>N'Y' AND " + ledgerOfRow("p", "x")
+                        + notUnscheduled("x.工序")
                         + "   ORDER BY ISNULL(x.工序序,999) FOR XML PATH('')),1,3,N'')) AS 计划线,"
                         + " " + com.yinjia.mes.service.PlangClose.closedFlag("p") + " AS 结案,"
                         + " N'' AS 结案人, CAST(NULL AS datetime) AS 结案时间,"
@@ -1392,6 +1438,7 @@ public class ScheduleBoardService {
                         + " LEFT JOIN (SELECT iv.存货编码, MAX(CASE WHEN iv.商品标签 LIKE N'%重点%' THEN N'是' ELSE N'否' END) AS 重点管控"
                         + "            FROM bs_inv iv GROUP BY iv.存货编码) 管控 ON 管控.存货编码 = p.dm"
                         + " WHERE ISNULL(w.asp_cancel,'N')<>'Y'"
+                        + notUnscheduled("w.工序")
                         + "   AND (ISNULL(w.实际生产线,N'') = ? OR (ISNULL(w.实际生产线,N'')=N'' AND ISNULL(w.计划生产线,N'') = ?))"
                         + "   AND ISNULL(pp.scx,N'') <> ?"          // 工单当前**不在**本线(在本线的由上面的查询出)
                         + notDone

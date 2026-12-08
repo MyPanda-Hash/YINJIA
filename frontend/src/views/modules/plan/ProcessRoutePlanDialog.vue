@@ -29,9 +29,22 @@
           </el-select>
         </span>
       </div>
-      <el-alert v-if="!rows.length && !loading" type="warning" :closable="false" show-icon
+      <div v-if="unscheduledRows.length" class="prp-init-line">
+        <span class="prp-init-title">{{ tt('初始排产线') }}</span>
+        <span class="prp-init-dim">{{ tt('不参与排产的工序：只报工、不排计划日期；这里选它自己的产线') }}</span>
+        <span v-for="r in unscheduledRows" :key="'init-' + r.工序" class="prp-init">
+          <b>{{ r.工序 }}</b>
+          <el-select v-model="r.生产线" filterable size="small" style="width: 160px" :disabled="locked"
+                     :placeholder="tt('请选择初始排产线')">
+            <el-option v-for="l in optionsOf(r)" :key="l.生产线" :value="l.生产线"
+                       :label="`${l.生产线} · ${tt('负荷')}${num(l['今日负荷'])}/${tt('日产能')}${num(l['日产能'])}`" />
+          </el-select>
+          <span v-if="locked" class="prp-lock">{{ tt('初始线 = 当前报工线；换线请先撤销排产') }}</span>
+        </span>
+      </div>
+      <el-alert v-if="!tableRows.length && !loading" type="warning" :closable="false" show-icon
                 :title="tt('该工单未绑定工艺路线(或路线无工序明细),不能排线 —— 请先在订单结转/工单上选择工艺路线')" />
-      <el-table v-else :data="rows" size="small" border max-height="380" empty-text="">
+      <el-table v-else :data="tableRows" size="small" border max-height="380" empty-text="">
         <el-table-column type="index" :label="tt('序')" width="52" />
         <el-table-column :label="tt('工序')" prop="工序" width="110" />
         <el-table-column :label="tt('生产车间')" width="120">
@@ -96,8 +109,9 @@
           </template>
         </el-table-column>
       </el-table>
-      <div v-if="rows.length" class="prp-dim">
-        {{ tt('说明') }}：{{ tt('首道工序的线 = 该工单的排产线(报工闸门按它判已排产);其余各道为预排线,前道报工完工审核后自动转序到下一道的线') }}。
+      <div v-if="tableRows.length" class="prp-dim">
+        {{ tt('说明') }}：{{ tt('第一道参与排产的工序的线 = 该工单的排产线(报工闸门按它判已排产);其余各道为预排线,前道报工完工审核后自动转序到下一道的线') }}。
+        <span v-if="unscheduledRows.length">{{ tt('不参与排产的工序（投料）只报工，不占排产道数；它的线在顶部「初始排产线」里选') }}。</span>
         {{ tt('计划数量 = 本工单行排产数量 × 该工序自己的换算率(各道分开算,不累乘)') }}。
         {{ tt('上一道的计划完工日期 = 下一道的计划开工日期') }}。
         <!-- 2026-11-18 第二轮用户口径:开工按上一道实际开工(报工)推导,预计完工仍是排产时选的日期 -->
@@ -126,6 +140,7 @@ import { ElMessage } from 'element-plus'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { applyLineDefaults, lineOptions } from '@/business/routeDefaults'
+import { splitRows, missingInitialLines, toSubmitSteps } from '@/business/opSchedule'
 import { cascadeDue, cascadeStart, normalizePlanChain } from '@/business/planChain'
 import { planFixMessages, planProblemMessages } from '@/business/planChainNotice'
 
@@ -151,6 +166,10 @@ const team = ref('')
 /** 本次排产数量(2026-10-16 用户口径「实现排产数」):默认=本行现状(已排产→当前排产数量;未排产→需求数量) */
 const qty = ref(0)
 const locked = computed(() => props.已排产)
+/** 不排产工序(投料,2026-12-08):只报工 + 选初始排产线,不进排产路线表;表格只渲染参与排产的工序 */
+const split = computed(() => splitRows(rows.value))
+const tableRows = computed(() => split.value.scheduled)
+const unscheduledRows = computed(() => split.value.unscheduled)
 const no = computed(() => props.加工单号 || '')
 const lineNo = computed(() => props.工单行号 || head.value['工单行号'] || '')
 const batch = computed(() => props.批次号 || head.value['批次号'] || '')
@@ -179,12 +198,12 @@ const hasOpenLineRow = computed(() => rows.value.some((r) => !lineOptions(r, lin
 /** 计划完工日变化 → 本道不得早于上道完工、本道开工不得晚于本道完工,下一道开工日跟着变并沿链下传
  *  (2026-10-29 用户口径;纯逻辑在 business/planChain.js,话术在 business/planChainNotice.js,与批量弹窗共用) */
 function onDueChange(index, v) {
-  const msgs = planFixMessages(cascadeDue(rows.value, index, v), 'due')
+  const msgs = planFixMessages(cascadeDue(tableRows.value, index, v), 'due')
   if (msgs.length) ElMessage.warning(msgs.join('; '))
 }
 /** 计划开工日早于上道完工 ⇒ 夹到上道完工日;晚于本道完工 ⇒ 完工拉到开工日,并继续向后传链 */
 function onStartChange(index, v) {
-  const msgs = planFixMessages(cascadeStart(rows.value, index, v), 'start')
+  const msgs = planFixMessages(cascadeStart(tableRows.value, index, v), 'start')
   if (msgs.length) ElMessage.warning(msgs.join('; '))
 }
 
@@ -209,6 +228,8 @@ async function load() {
       const rate = Number(s['换算率'] || 0)
       return {
         工序: s['工序'], 生产车间: s['生产车间'], 工序序: s['工序序'],
+        // 2026-12-08:不排产标识(投料)——投料只报工 + 选初始排产线,不进下面的路线表
+        不排产: s['不排产'] === true,
         // 2026-10-28:这道工序是否**只允许本车间产线**(后端 requiredShop 的口径)。
         // false = 工序没登记固定车间 / 该车间还没建线 ⇒ 下拉列全部启用产线(见 optionsOf)
         限定车间: s['限定车间'] === true,
@@ -233,8 +254,9 @@ async function load() {
     const lastFirst = d['上次首道'] && Object.keys(d['上次首道']).length ? d['上次首道'] : null
     applyLineDefaults(rows.value, d['上次产线'] || [], lastFirst, lines.value, { lockedFirst: locked.value })
     // 计划链规整:台账里的历史日期各排各的(实测 成型 10-29~10-31、切炭 10-08~10-15、
-    // 装箱 10-30~10-29),打开时统一按「上一道完工日 = 下一道开工日」收口,避免出现开工晚于完工
-    normalizePlanChain(rows.value)
+    // 装箱 10-30~10-29),打开时统一按「上一道完工日 = 下一道开工日」收口,避免出现开工晚于完工。
+    // 2026-12-08:日期链只规整**参与排产**的工序(不排产工序不排日期,也不占下一道的开工日)。
+    normalizePlanChain(tableRows.value)
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || tt('读取工艺路线失败'))
     rows.value = []
@@ -242,14 +264,20 @@ async function load() {
 }
 
 async function submit() {
-  const miss = rows.value.filter((r) => !r['生产线'])
+  // 不排产工序(投料)必须有「初始排产线」(2026-12-08);它不进路线表,单独点名
+  const missInit = missingInitialLines(unscheduledRows.value)
+  if (missInit.length) {
+    ElMessage.warning(`${tt('还有初始排产线未选')}：${missInit.join('、')}`)
+    return
+  }
+  const miss = tableRows.value.filter((r) => !r['生产线'])
   if (miss.length) {
     ElMessage.warning(`${tt('还有工序未选生产线')}：${miss.map((r) => r['工序']).join('、')}`)
     return
   }
   // 计划日期硬校验(2026-11-09「开工不得晚于完工」+ 2026-11-11「下方的工序不能比上方的工序小」):
-  //   改日期时已自动调平,这里再兜一道,把两类问题一次点名单
-  const badMsg = planProblemMessages(rows.value)
+  //   改日期时已自动调平,这里再兜一道,把两类问题一次点名单;投料不排日期、不参与校验。
+  const badMsg = planProblemMessages(tableRows.value)
   if (badMsg) { ElMessage.warning(badMsg); return }
   // 排产数量:前端只做"非空"这一层便利挡(上限由 el-input-number 的 :max 收口),
   // 范围/超需求/改小到低于已报工等**业务守卫一律由后端**给话术(避免同一句提示两处维护)
@@ -262,13 +290,8 @@ async function submit() {
       行id: props.行id ?? undefined,
       排产班组: team.value || undefined,
       排产数量: q,                                  // 2026-10-16:人工给定的排产数量(写 plang.pl_sl + plang_pc 镜像)
-      步骤: rows.value.map((r) => ({
-        工序: r.工序,
-        生产线: r.生产线,
-        // 计划时间(2026-10-29):上一道计划完工日 = 下一道计划开工日
-        计划开工日期: r['计划开工日期'] || undefined,
-        计划完工日期: r['计划完工日期'] || undefined,
-      })),
+      // 全部工序都带线(后端按工序逐道对齐);不排产工序不带计划日期(2026-12-08)
+      步骤: toSubmitSteps(rows.value),
     })
     const d = res.data || {}
     const plan = (d['计划线'] || []).join(' → ')
@@ -303,4 +326,9 @@ watch(() => props.modelValue, (v) => { if (v) load() })
 .prp-open-tag { margin-left: 4px; }
 .prp-open { color: #e6a23c; }
 .prp-bad { font-size: 12px; color: #f56c6c; margin-top: 2px; }
+/* 2026-12-08:不排产工序(投料)的「初始排产线」区块 —— 只报工用,不进排产路线表 */
+.prp-init-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 8px; font-size: 13px; color: #303133; }
+.prp-init-title { font-weight: 600; }
+.prp-init-dim { font-size: 12px; color: #909399; }
+.prp-init { display: inline-flex; align-items: center; gap: 6px; }
 </style>

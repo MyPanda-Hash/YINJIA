@@ -4811,6 +4811,21 @@ export default {
     '请选择生产线': 'Select a line',
     '负荷': 'load',
     '首道线 = 当前排产线;换线请先撤销排产': 'First line = the currently scheduled line; revoke the schedule before changing lines',
+    // 2026-12-08:工序「参与排产」= 否(投料)—— 只报工 + 选初始排产线,不进工单排产路线
+    '初始排产线': 'Initial line',
+    '请选择初始排产线': 'Select the initial line',
+    '还有初始排产线未选': 'Some initial lines are not selected',
+    '初始线 = 当前报工线；换线请先撤销排产':
+      'Initial line = the current reporting line; revoke the schedule before changing lines',
+    '不参与排产的工序：只报工、不排计划日期；这里选它自己的产线':
+      'Operations excluded from scheduling: report only, no planned dates — choose their own line here',
+    '不参与排产的工序：只报工、不排计划日期；整批共用这条线':
+      'Operations excluded from scheduling: report only, no planned dates — the whole batch shares this line',
+    '第一道参与排产的工序的线 = 该工单的排产线(报工闸门按它判已排产);其余各道为预排线,前道报工完工审核后自动转序到下一道的线':
+      "The first scheduled operation's line is the work order's scheduled line (the reporting gate uses it); the remaining operations are planned lines — once the previous operation is reported and approved, the order moves to the next operation's line automatically",
+    '不参与排产的工序（投料）只报工，不占排产道数；它的线在顶部「初始排产线」里选':
+      'Operations excluded from scheduling (feeding) report only and do not count as scheduled operations; their line is chosen in "Initial line" above',
+    '参与排产': 'In Scheduling',
     '说明': 'Note',
     '首道工序的线 = 该工单的排产线(报工闸门按它判已排产);其余各道为预排线,前道报工完工审核后自动转序到下一道的线':
       "The first operation's line is the work order's scheduled line (the reporting gate uses it); the remaining operations are planned lines — once the previous operation is reported and approved, the order moves to the next operation's line automatically",
