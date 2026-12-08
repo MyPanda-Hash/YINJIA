@@ -7186,7 +7186,7 @@ export default {
     '该申请人的测试申请单': "This applicant's test applications",
     '该单的检测项目明细': 'Test item details of this document',
     '当前时间范围内没有测试申请单': 'No test applications in this date range',
-    '统计口径：测试申请单的「单据日期」；内部委托与销售端两个页签合并统计；默认不含已作废/已中止的单；本面板暂无金额字段，收费合计按 0.00 显示': 'Basis: the test application "Doc date"; the internal-commission and sales tabs are merged; void or stopped documents are excluded by default; this panel has no amount field yet, so Total fee shows 0.00',
+    '统计口径：按测试申请单的「日期」（明细行，纸面上那一列；没填时用单据日期）；内部委托与销售端两个页签合并统计；默认不含已作废/已中止的单；本面板暂无金额字段，收费合计按 0.00 显示': 'Basis: the test application "Date" (detail row, the column printed on the form; falls back to the doc date); the internal-commission and sales tabs are merged; void or stopped documents are excluded by default; this panel has no amount field yet, so Total fee shows 0.00',
 
     // ---- 2026-12-04 检验数据记录（自制）QC_SELF_INSP_REC（自制物料检验链路）----
     // 菜单/纸面文案（menus.js 的标题、QcInspRecSheet 的 self 变体标题右侧链接）：

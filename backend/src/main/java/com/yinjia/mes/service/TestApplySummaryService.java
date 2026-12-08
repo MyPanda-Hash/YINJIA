@@ -168,7 +168,15 @@ public class TestApplySummaryService {
                         : "N'')")
                 : "N''";
         String statusExpr = statusExpr();
-        String dateExpr = "LEFT(ISNULL(CONVERT(nvarchar(20), h.[单据日期]), N''), 10)";
+        // 2026-12-08 用户口径:汇总日期以**明细行的「日期」**为准 —— 纸面上测试申请单那张表里印的「日期」
+        //   就是它;该行没填才回退到头表单据日期。
+        //   原口径只看头表 ⇒ 「11-17 建单、12-08 才补填测试日期并审批」的单在「本周」汇总里看不到
+        //   (生产实测 DT-2026-11-0005:头 2026-11-17 / 明细 2026-12-08 / 审核时间 2026-12-08 11:48)。
+        String headDateExpr = "LEFT(ISNULL(CONVERT(nvarchar(20), h.[单据日期]), N''), 10)";
+        String dateExpr = detailCols.contains("日期")
+                ? "COALESCE(NULLIF(LTRIM(RTRIM(LEFT(ISNULL(CONVERT(nvarchar(20), d.[日期]), N''), 10))), N''), "
+                  + headDateExpr + ")"
+                : headDateExpr;
         String feeExpr = feeExpr(headCols, detailCols);
 
         List<Object> args = new ArrayList<>();

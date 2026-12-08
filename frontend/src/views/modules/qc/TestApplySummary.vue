@@ -79,7 +79,7 @@
       <span class="tas-stat is-fee"><em>{{ tt('收费合计') }}</em><b>{{ money(stat['收费合计']) }}</b></span>
       <span class="tas-stat is-done"><em>{{ tt('已审核单数') }}</em><b>{{ stat['已审核单数'] ?? 0 }}</b></span>
       <span class="tas-stat is-wait"><em>{{ tt('待处理单数') }}</em><b>{{ stat['待处理单数'] ?? 0 }}</b></span>
-      <span class="tas-tip">{{ tt('统计口径：测试申请单的「单据日期」；内部委托与销售端两个页签合并统计；默认不含已作废/已中止的单；本面板暂无金额字段，收费合计按 0.00 显示') }}</span>
+      <span class="tas-tip">{{ tt('统计口径：按测试申请单的「日期」（明细行，纸面上那一列；没填时用单据日期）；内部委托与销售端两个页签合并统计；默认不含已作废/已中止的单；本面板暂无金额字段，收费合计按 0.00 显示') }}</span>
     </div>
 
     <el-alert v-if="error && hasData" class="tas-alert" type="error" :closable="false" show-icon

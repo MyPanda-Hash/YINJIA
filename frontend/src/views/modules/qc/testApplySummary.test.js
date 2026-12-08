@@ -126,3 +126,19 @@ test('⑥ 菜单:紧贴「测试申请单」,不新造重复分组(品质管理�
   const all = JSON.stringify(menuTree)
   assert.equal(all.split('测试申请汇总表').length - 1, 1, '全树只允许一个「测试申请汇总表」入口')
 })
+
+test('⑦ 日期口径：按明细行「日期」，没填才回头表单据日期（2026-12-08 用户口径）', () => {
+  // 起因：生产 DT-2026-11-0005 头表单据日期 2026-11-17、明细行日期 2026-12-08、审核时间 12-08，
+  //   「本周」汇总按头表日期过滤 ⇒ 这张单被排除，用户以为汇总漏了一单。
+  //   用户拍板：汇总按明细行「日期」（纸面上那一列），该行没填才回退头表单据日期。
+  assert.ok(svc.includes('String headDateExpr ='), '头表单据日期要保留成 headDateExpr 作兜底')
+  assert.ok(svc.includes('h.[单据日期]'), '兜底表达式仍读头表单据日期')
+  assert.ok(svc.includes('detailCols.contains("日期")'), '明细行日期要按列存在性判断（缺列的库不能 500）')
+  assert.ok(svc.includes('COALESCE(NULLIF(LTRIM(RTRIM(LEFT(ISNULL(CONVERT(nvarchar(20), d.[日期])'), '明细日期优先用 COALESCE(NULLIF(...))')
+  // 过滤 / 排序 / 输出三处必须共用同一个 dateExpr（否则会出现「显示一套、筛选另一套」）
+  assert.ok(svc.includes('AND ").append(dateExpr).append(" >= ?'), '区间过滤要用 dateExpr')
+  assert.ok(svc.includes('ORDER BY ").append(dateExpr).append(" DESC'), '排序要用 dateExpr')
+  assert.ok(svc.includes('.append(dateExpr).append(" AS [单据日期],")'), '输出列要用 dateExpr')
+  // 页面统计口径文案要跟着说清楚（否则用户仍按旧口径理解）
+  assert.ok(page.includes('按测试申请单的「日期」（明细行'), '统计口径文案要写明明细行日期优先')
+})
