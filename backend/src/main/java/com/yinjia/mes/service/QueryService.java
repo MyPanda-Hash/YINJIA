@@ -1429,7 +1429,21 @@ public class QueryService {
 
         Map<String, Object> out = new HashMap<>();
         out.put("totalSize", total == null ? 0 : total);
-        out.put("list", docNos.isEmpty() ? List.of() : loadDocs(def, docNos));
+        List<Map<String, Object>> rows = docNos.isEmpty() ? List.of() : loadDocs(def, docNos);
+        // 2026-12-08 用户口径（产品信息表「产品搜索」里产品名称整列为空）：产品信息表的「产品名称」
+        //   字段已下线（不是漏填）⇒ 显示层回退到该产品最近一张已归档规格书的名称，只作用于列表读出，
+        //   不写库、也不改单据详情页。
+        if ("RD_PROD_INFO".equals(def.code()) && !rows.isEmpty()) {
+            Map<String, String> specNames = SpecNameLookup.archivedByProduct(jdbc,
+                    rows.stream().map(r -> String.valueOf(r.getOrDefault("产品编号", ""))).toList());
+            for (Map<String, Object> r : rows) {
+                if (String.valueOf(r.getOrDefault("产品名称", "")).trim().isEmpty()) {
+                    String specName = SpecNameLookup.resolve(specNames, String.valueOf(r.get("产品编号")));
+                    if (!specName.isBlank()) r.put("产品名称", specName);
+                }
+            }
+        }
+        out.put("list", rows);
         return out;
     }
 

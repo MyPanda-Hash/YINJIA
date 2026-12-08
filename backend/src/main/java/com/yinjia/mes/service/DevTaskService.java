@@ -678,9 +678,21 @@ public class DevTaskService {
                         + "         AND ISNULL(s.canceled,'N') = 'Y'))"
                         + " GROUP BY t.产品编号 ORDER BY MAX(t.下发时间) DESC");
         List<Map<String, Object>> out = new ArrayList<>();
+        // 2026-12-08 用户口径（产品文件列表「产品名称」整列为空）：产品信息表那个字段已下线，
+        //   分发记录里带下来的也是空 ⇒ 显示层回退到该产品最近一张**已归档规格书**的名称。
+        List<String> codes = tasks.stream().map(t -> String.valueOf(t.get("产品编号"))).toList();
+        Map<String, String> specNames = SpecNameLookup.archivedByProduct(jdbc, codes);
+        // 优先级：产品信息表**当前**名称 → 分发记录里的旧副本 → 最近已归档规格书名称。
+        // 中间那档是历史行为（rd_dev_task.产品名称 是下发时抄的快照），保留它只为兼容老数据。
+        Map<String, String> prodNames = SpecNameLookup.productInfoNames(jdbc, codes);
         for (Map<String, Object> t : tasks) {
             String productCode = String.valueOf(t.get("产品编号"));
             Map<String, Object> row = new LinkedHashMap<>(t);
+            if (String.valueOf(row.getOrDefault("产品名称", "")).trim().isEmpty()) {
+                String current = SpecNameLookup.resolve(prodNames, productCode);
+                if (current.isBlank()) current = SpecNameLookup.resolve(specNames, productCode);
+                if (!current.isBlank()) row.put("产品名称", current);
+            }
             Map<String, String> cells = new LinkedHashMap<>();
             // 每格状态对应的单据号(前端点状态直达该单;未开发=空)——与状态同一取法,一次查询取两样
             Map<String, String> docNos = new LinkedHashMap<>();
