@@ -465,6 +465,10 @@
                   </span>
                   <template v-else>
                     <el-input v-if="c.area" v-model="head[c.key]" type="textarea" :autosize="{ minRows: c.rows || 1, maxRows: 6 }" size="small" :maxlength="c.max || 2000" :placeholder="c.ph ? tt(c.ph) : ''" class="rs-t-in" @input="emit('dirty')" />
+                    <!-- 百分数格(理论水分):输入框右侧常显 %，但**值仍是数值**（不写进数据，见 percentText.js 头注） -->
+                    <el-input v-else-if="c.percent" v-model="head[c.key]" size="small" :maxlength="c.max || 2000" :placeholder="c.ph ? tt(c.ph) : ''" class="rs-t-in rs-pct-in" @input="emit('dirty')">
+                      <template #suffix><span class="rs-pct-suffix">%</span></template>
+                    </el-input>
                     <el-input v-else v-model="head[c.key]" size="small" :maxlength="c.max || 2000" :placeholder="c.ph ? tt(c.ph) : ''" class="rs-t-in" @input="emit('dirty')" />
                   </template>
                   <!-- 标准库型字段但版式要文本框(配料要求/热压要求):文本可自由改 + ⌄标准库 选预设 -->
@@ -483,6 +487,8 @@
                   <span class="rs-pre">{{ tt(c.pre) }}</span>
                   <AnnotatedText class="rs-txt" :text="head[c.key] || tt(c.fixed) || ''" :field-key="String(c.key || '')" />
                 </span>
+                <!-- 百分数格只读态：纸面带 %（空值不加，避免孤零零的 %） -->
+                <AnnotatedText v-else-if="c.percent" class="rs-txt" :text="percentText(head[c.key])" :field-key="String(c.key || '')" />
                 <AnnotatedText v-else class="rs-txt" :text="head[c.key] || tt(c.fixed) || ''" :field-key="String(c.key || '')" />
               </td>
             </template>
@@ -1179,6 +1185,10 @@
                   </span>
                   <template v-else>
                     <el-input v-if="c.area" v-model="head[c.key]" type="textarea" :autosize="{ minRows: c.rows || 1, maxRows: 6 }" size="small" :maxlength="c.max || 2000" :placeholder="c.ph ? tt(c.ph) : ''" class="rs-t-in" @input="emit('dirty')" />
+                    <!-- 百分数格(理论水分):输入框右侧常显 %，但**值仍是数值**（不写进数据，见 percentText.js 头注） -->
+                    <el-input v-else-if="c.percent" v-model="head[c.key]" size="small" :maxlength="c.max || 2000" :placeholder="c.ph ? tt(c.ph) : ''" class="rs-t-in rs-pct-in" @input="emit('dirty')">
+                      <template #suffix><span class="rs-pct-suffix">%</span></template>
+                    </el-input>
                     <el-input v-else v-model="head[c.key]" size="small" :maxlength="c.max || 2000" :placeholder="c.ph ? tt(c.ph) : ''" class="rs-t-in" @input="emit('dirty')" />
                   </template>
                   <!-- 标准库型字段但版式要文本框(配料要求/热压要求):文本可自由改 + ⌄标准库 选预设 -->
@@ -1195,6 +1205,8 @@
                   <span class="rs-pre">{{ tt(c.pre) }}</span>
                   <AnnotatedText class="rs-txt" :text="head[c.key] || tt(c.fixed) || ''" :field-key="String(c.key || '')" />
                 </span>
+                <!-- 百分数格只读态：纸面带 %（空值不加，避免孤零零的 %） -->
+                <AnnotatedText v-else-if="c.percent" class="rs-txt" :text="percentText(head[c.key])" :field-key="String(c.key || '')" />
                 <AnnotatedText v-else class="rs-txt" :text="head[c.key] || tt(c.fixed) || ''" :field-key="String(c.key || '')" />
               </td>
             </template>
@@ -1416,6 +1428,8 @@
                   <el-button v-for="o in checkList(head[c.key])" :key="o" link type="primary" size="small"
                              @click.stop="openLinkedFile(c, o)">{{ tt(o) }}</el-button>
                 </span>
+                <!-- 百分数格只读态：纸面带 %（空值不加，避免孤零零的 %） -->
+                <AnnotatedText v-else-if="c.percent" class="rs-txt" :text="percentText(head[c.key])" :field-key="String(c.key || '')" />
                 <AnnotatedText v-else class="rs-txt" :text="head[c.key] || tt(c.fixed) || ''" :field-key="String(c.key || '')" />
               </td>
             </template>
@@ -1968,6 +1982,8 @@ import { pageOfKeyIn, pageOfLabelIn } from './recordSheetFocus'
 import { signoffPaperText } from '@core/panel/paperSignoff.js'
 import { productCodeWithSuffix, rawProductCode } from '@core/panel/productCodeSuffix.js'
 import { sectionLibText } from './sectionLibText'
+// 百分数格的**显示**口径(只加 %、不改值):见文件头注与 core/panel/percentText.js
+import { percentText } from '@core/panel/percentText.js'
 import { toCanonical, toSpecSub, toInspRow, toContentJson, emptyEntry, orderSpecGroups, clusterSpecGroups, SPEC_MOTHERS } from '@/core/panel/testItemLib'
 import { docNoKeyOf, docNoKeyFor, docnoPrefixOf } from '@/core/panel/sheetDocNo'
 import { parseLayout } from '@/core/panel/spikeWaterLayout.js'

@@ -317,7 +317,10 @@ const RD_MOLD_PROC_SEC0 = [
         ]},
         { grid: [
           { label: '理论水分', span: 2 },
-          { key: '理论水分', span: 8 },
+          // 2026-12-08 用户口径（截图红字「这个默认加一个百分号」）：这一格是百分数，纸面默认带 %。
+          //   ⚠ percent 只是**显示**标记：值仍是数值（公式 (1-理论水分%) 要按数字取它，见
+          //     core/panel/percentText.js 头注与 core/mold/recipeSheet.test.js 的闭环断言）。
+          { key: '理论水分', span: 8, percent: true },
         ]},
         { grid: [
           { label: '实际灌料重量计算公式', span: 2 },
