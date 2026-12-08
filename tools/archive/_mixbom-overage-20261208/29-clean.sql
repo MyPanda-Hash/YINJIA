@@ -1,0 +1,4 @@
+SET NOCOUNT ON;
+DELETE FROM dbo.bs_mix_bom WHERE 单据编号=N'ZZ-MIX-OVERAGE-TEST-01';
+SELECT COUNT(*) AS left_rows FROM dbo.bs_mix_bom WHERE 单据编号=N'ZZ-MIX-OVERAGE-TEST-01';
+GO

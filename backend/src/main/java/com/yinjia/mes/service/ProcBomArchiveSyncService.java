@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -246,10 +247,20 @@ public class ProcBomArchiveSyncService {
      *
      * <p>字段映射(两张烧结单「配方表」→ 混料物料清单):
      * <pre>
-     *   RD_MOLD_PROC: 实际添加比例 → 添加比例   单支物料含量 → 单支含量g   设计添加量 → 设计添加量
-     *   RD_X_SINTER : 添加比例     → 添加比例   单支含量g    → 单支含量g   设计添加量 → 设计添加量
+     *   RD_MOLD_PROC: 实际添加比例 → 添加比例   单支物料含量 → **不回抄,按表头重算**   设计添加量 → 设计添加量
+     *   RD_X_SINTER : 添加比例     → 添加比例   单支含量g    → 单支含量g(无理论最高灌料重量可算)  设计添加量 → 设计添加量
      *   两张单的 物料种类/物料编号/物料名称 同名直取; 表头 产品编号/产品名称/版本号 一起带过来
      * </pre>
+     *
+     * <p><b>2026-12-08 单支含量g 口径</b>(用户口径:「按照当前的理论最高灌料重量*各个物料的比例
+     * 得出的最终的单只比例重量,然后再乘订单数」):烧结工艺清单有「理论最高灌料重量g」,
+     * 清单里的 **单支含量g = 理论最高灌料重量g × 添加比例**(例:B-34-04 的 160.3 × 39.00% = 62.52),
+     * 不再照抄源单配方表的「单支物料含量」(那个是配方引擎的干重合计 149.4,差水分口径)。
+     * 源单没有「理论最高灌料重量g」/比例解析不出时,退回照抄源单值(不写 0 把料算没)。
+     * 表头的「超额数量%」(默认 3,可现场调整)也一并回填,领料/扫码时按
+     * {@code 单支含量g × (1 + 超额数量%/100) × 订单数量} 出应投量 —— 见 {@link MixBomService}。
+     * X烧结工艺清单没有「理论最高灌料重量g」列 ⇒ 其清单只补超额数量,单支含量g 照旧。</p>
+     *
      * 定位键 = **产品编号**(一个产品只留一张清单;2026-12-04 口径,见类注释)。
      * 同一产品的烧结工艺清单 / X烧结工艺清单 / 多个版本号,谁最新归档就覆盖这一张,
      * 烧结类型 / 来源单号 / 版本号 只是「这张清单从哪来」的标记。
@@ -279,15 +290,21 @@ public class ProcBomArchiveSyncService {
             }
             String groupCol = proc.groupCol();
 
+            // 2026-12-08:单支含量g 改为「理论最高灌料重量g × 添加比例」。
+            // 只有烧结工艺清单(RD_MOLD_PROC)表头有这一列;X烧结工艺清单没有 ⇒ 保留源单值。
+            PanelRegistry.FieldDef pourDef = xsinter ? null : proc.byLabel("理论最高灌料重量g");
+            String pourSelect = pourDef == null ? "" : ", ISNULL([" + pourDef.col() + "], N'') AS pour";
+
             List<Map<String, Object>> heads = jdbc.queryForList(
                     "SELECT TOP 1 [" + col(proc, "产品编号") + "] AS prod, [" + col(proc, "产品名称") + "] AS pname,"
-                            + " ISNULL([" + col(proc, "版本号") + "], N'') AS ver"
+                            + " ISNULL([" + col(proc, "版本号") + "], N'') AS ver" + pourSelect
                             + " FROM [" + headTbl + "] WHERE [" + groupCol + "] = ?"
                             + " AND ISNULL(asp_cancel,'N') <> 'Y'", docNo);
             if (heads.isEmpty()) throw new IllegalStateException("单据不存在:" + docNo);
             String prodRaw = str(heads.get(0).get("prod"));
             String pname = str(heads.get(0).get("pname"));
             String ver = str(heads.get(0).get("ver"));
+            String pour = pourDef == null ? "" : str(heads.get(0).get("pour"));
             if (prodRaw.isEmpty()) throw new IllegalStateException("表头「产品编号」为空,无法定位混料物料清单");
             // 2026-11-18 用户口径:「混料产品编码需要把末尾的 -tb 过滤了」——
             // 烧结工艺清单/ X烧结工艺清单的「产品编号」按前端口径带 -tb 后缀(见 core/panel/productCodeSuffix.js),
@@ -330,8 +347,19 @@ public class ProcBomArchiveSyncService {
             // 多个版本,谁最新归档谁覆盖这张(烧结类型 列随之改成这张源单的值)。
             // ⚠ 与组装侧同口径:被「删除单据」作废的清单(yj_doc_status.canceled='Y')不参与定位,
             //   否则会往废单里写。
+            // 2026-12-08 新列:表头「理论最高灌料重量g / 超额数量%」落每行(单表 doc 模式)。
+            // 列缺失(迁移未跑)时降级:仍然按新口径重算单支含量g,只是清单上不记这两个值 ——
+            // 不能因为少一列把归档同步整段打挂(归档是业务主流程,见类注释「失败策略」)。
+            boolean pourCol = columnExists("bs_mix_bom", "理论最高灌料重量g");
+            boolean overageCol = columnExists("bs_mix_bom", "超额数量");
+            if (!pourCol) log.warn("[烧结工艺清单→混料物料清单] bs_mix_bom 缺「理论最高灌料重量g」列:清单不记该值,单支含量g 仍按新口径重算;请跑 migrate-mix-bom-overage-20261208.sql");
+            if (!overageCol) log.warn("[烧结工艺清单→混料物料清单] bs_mix_bom 缺「超额数量」列:清单按默认 3% 处理;请跑 migrate-mix-bom-overage-20261208.sql");
+            // 覆盖时保留现场调过的超额数量(不是每次归档都重置回 3%)
+            String overageSelect = overageCol ? "MAX(ISNULL(b.[超额数量], N'3')) AS overage" : "N'3' AS overage";
+
             List<Map<String, Object>> targets = jdbc.queryForList(
-                    "SELECT TOP 1 b.[单据编号] AS no FROM [bs_mix_bom] b"
+                    "SELECT TOP 1 b.[单据编号] AS no," + overageSelect
+                            + " FROM [bs_mix_bom] b"
                             + " WHERE b.[产品编号] = ? AND ISNULL(b.asp_cancel,'N') <> 'Y'"
                             + " AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code = 'MIX_BOM'"
                             + "     AND s.doc_no = b.[单据编号] AND s.canceled = 'Y')"
@@ -339,10 +367,13 @@ public class ProcBomArchiveSyncService {
                             + " ORDER BY MAX(ISNULL(b.[版本号], N'')) DESC, b.[单据编号] DESC",
                     prod);
             String docNoOut;
+            String overage = "3";
             if (!targets.isEmpty()) {
                 docNoOut = str(targets.get(0).get("no"));
+                overage = firstNonBlank(str(targets.get(0).get("overage")), "3");
                 int del = jdbc.update("DELETE FROM [bs_mix_bom] WHERE [单据编号] = ?", docNoOut);
-                log.info("[烧结工艺清单→混料物料清单] {}/{} → 覆盖 {}:删旧行 {} 行", sinterType, docNo, docNoOut, del);
+                log.info("[烧结工艺清单→混料物料清单] {}/{} → 覆盖 {}:删旧行 {} 行(超额数量 {}%)",
+                        sinterType, docNo, docNoOut, del, overage);
             } else {
                 docNoOut = formNoService.next("MIX", user);
                 log.info("[烧结工艺清单→混料物料清单] {}/{} (产品 {}) → 新建 {}", sinterType, docNo, prod, docNoOut);
@@ -351,13 +382,33 @@ public class ProcBomArchiveSyncService {
             int i = 0;
             for (Map<String, Object> r : rows) {
                 i++;
+                // 单支含量g = 理论最高灌料重量g × 添加比例(源单没有/解析不出时退回源单值)
+                String content = contentOf(pour, str(r.get("ratio")), str(r.get("content")));
                 jdbc.update("INSERT INTO [bs_mix_bom] ([单据编号],[产品编号],[产品名称],[烧结类型],[来源单号],[版本号],"
                                 + "[状态],[行序],[物料种类],[物料编号],[物料名称],[添加比例],[单支含量g],[设计添加量],"
                                 + "[行备注],[asp_user1],[asp_time1],[asp_cancel])"
                                 + " VALUES (?,?,?,?,?,?,N'启用',?,?,?,?,?,?,?,N'',?,GETDATE(),'N')",
                         docNoOut, cut(prod, 100), cut(pname, 200), sinterType, cut(docNo, 60), cut(ver, 60),
                         i, cut(str(r.get("kind")), 60), cut(str(r.get("code")), 100), cut(str(r.get("name")), 200),
-                        cut(str(r.get("ratio")), 50), cut(str(r.get("content")), 50), cut(str(r.get("design")), 50), user);
+                        cut(str(r.get("ratio")), 50), cut(content, 50), cut(str(r.get("design")), 50), user);
+            }
+            // 新列单独回填(照旧 INSERT 不含它们,缺列时可整段跳过)
+            if (pourCol || overageCol) {
+                List<String> sets = new ArrayList<>();
+                List<Object> args = new ArrayList<>();
+                if (pourCol) {
+                    sets.add("[理论最高灌料重量g] = ?");
+                    args.add(pour.isEmpty() ? null : cut(pour, 50));
+                }
+                if (overageCol) {
+                    sets.add("[超额数量] = ?");
+                    args.add(cut(overage, 20));
+                }
+                args.add(docNoOut);
+                int n = jdbc.update("UPDATE [bs_mix_bom] SET " + String.join(",", sets)
+                        + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", args.toArray());
+                log.info("[烧结工艺清单→混料物料清单] {} 回填 理论最高灌料重量g={} / 超额数量={}% ({} 行)",
+                        docNoOut, pour.isEmpty() ? "-" : pour, overage, n);
             }
             // 收尾:同产品若还留着别的清单(2026-12-04 之前按 产品编号+烧结类型 各建一张留下的),
             // 一律作废,兑现「混料物料清单只保留一个bom」。行数据留档不删(全系统作废口径)。
@@ -585,6 +636,68 @@ public class ProcBomArchiveSyncService {
                     other, user, user);
         }
         return others.size();
+    }
+
+    // ================================================================ 单支含量g 新口径(2026-12-08)
+
+    /**
+     * 单支含量g = 理论最高灌料重量g × 添加比例(2 位小数)。
+     *
+     * <p>用户口径(2026-12-08):「按照当前的理论最高灌料重量*各个物料的比例得出的最终的
+     * 单只比例重量,然后再乘订单数。」 —— 例:B-34-04 的 160.3 × 39.00% = 62.52
+     * (源单配方表的「单支物料含量」是 58.27,那是配方引擎的干重口径,不是要的数)。
+     *
+     * <p>源单没有理论最高灌料重量 / 比例解析不出 / 算出来 ≤0 时**退回源单值**({@code fallback}),
+     * 不写 0 —— 宁可保留旧数,也不能把料算没。
+     */
+    static String contentOf(String pour, String ratio, String fallback) {
+        BigDecimal weight = decimalOf(pour);
+        BigDecimal percent = ratioOf(ratio);
+        if (weight == null || percent == null || weight.signum() <= 0 || percent.signum() <= 0) return fallback;
+        return weight.multiply(percent).setScale(2, RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /** 文本里的第一个数字(支持 `160.3`、`160.3 g`、`1,234.5`;取不到给 null) */
+    private static BigDecimal decimalOf(String raw) {
+        String s = str(raw).replace(",", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("-?\\d+(?:\\.\\d+)?").matcher(s);
+        if (!m.find()) return null;
+        try {
+            return new BigDecimal(m.group());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * 「添加比例」文本 → 小数。
+     *
+     * <p>与前端 {@code recipeSheet.parseRatio} 同口径:`39.00%` / `39%` / `39` 都按百分数
+     * (0.39),`0.39` 按小数;`1` 恰为 100%。认不出给 null(调用方退回源单值)。
+     */
+    private static BigDecimal ratioOf(String raw) {
+        String s = str(raw).replace("%", "").replace("％", "").replace(",", "").trim();
+        if (s.isEmpty()) return null;
+        BigDecimal v;
+        try {
+            v = new BigDecimal(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        boolean asPercent = str(raw).contains("%") || str(raw).contains("％") || v.compareTo(BigDecimal.ONE) > 0;
+        return asPercent ? v.divide(BigDecimal.valueOf(100), 6, RoundingMode.HALF_UP) : v;
+    }
+
+    /** 表里有没有这一列(迁移没跑时降级,不让归档同步整段失败) */
+    private boolean columnExists(String table, String colName) {
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?",
+                    Integer.class, "dbo." + table, colName);
+            return n != null && n > 0;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     // ================================================================ 工具

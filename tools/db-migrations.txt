@@ -5648,3 +5648,9 @@ migrate-op-schedule-flag-20261208.sql
 #   ⚠ 不改 hidden —— 那会连带从列表列里拿掉)。
 #   幂等;两账套(HSDZ_MES / HSDZ_MES_TEST)都执行。
 migrate-asm-proc-name-not-required-20261208.sql
+
+# ── 2026-12-08 混料物料清单:超额数量%(默认3) + 理论最高灌料重量g;单支含量g 按「理论最高灌料重量g × 添加比例」重算 ──
+#   用户口径:「在当前这个混料物料清单中增加一个可以调整超额数量默认为百分之3;
+#   按照当前的理论最高灌料重量*各个物料的比例得出的最终的单只比例重量,然后再乘订单数」。
+#   幂等;两账套(HSDZ_MES / HSDZ_MES_TEST)都执行。
+migrate-mix-bom-overage-20261208.sql

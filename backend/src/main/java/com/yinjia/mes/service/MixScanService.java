@@ -176,7 +176,11 @@ public class MixScanService {
     /**
      * 按混料物料清单 + 排产数量算出**应投料量**:单件用量 × 排产数量 + 损耗量(与界面/纸面同一口径)。
      *
-     * @param standard 单件用量({@code MixBomService} 归一行:单支含量g 已按存货单位换算)
+     * <p>2026-12-08 起 {@code 标准用量} 已包含清单表头的「超额数量%」
+     * ({@code 单支含量g × (1+超额%/100)} 再按存货单位换算) ⇒ 本方法**不再乘**余量,
+     * 否则会乘两遍。订单数量 = {@code plang.pl_sl}(混料领料端还会再乘半成品的单件用量)。
+     *
+     * @param standard 单件用量({@code MixBomService} 归一行:单支需求g 已按存货单位换算)
      * @param loss     损耗量(混料清单没有损耗列 ⇒ 0)
      * @param planQty  排产数量({@code plang.pl_sl})
      * @return 应投量(4 位小数)
@@ -285,10 +289,11 @@ public class MixScanService {
             confirmed.put(trim(d.get("物料编号")), d);
         }
 
+        List<Map<String, Object>> bom = bomRowsOf(product);
         List<Map<String, Object>> lines = new ArrayList<>();
         java.util.Set<String> used = new java.util.HashSet<>();
         double requiredSum = 0;
-        for (Map<String, Object> b : bomRowsOf(product)) {
+        for (Map<String, Object> b : bom) {
             String code = trim(b.get("物料编号"));
             double required = requiredOf(dbl(b.get("标准用量")), dbl(b.get("损耗量")), planQty);
             Map<String, Object> d = confirmed.get(code);
@@ -338,6 +343,8 @@ public class MixScanService {
         // 「转速」在页面上是**选项**(2026-12-06 用户口径「填四个:时间、转速…」):
         // 候选取历史已用过的值(同一车间就那几个数),同时允许手输新的 —— 不硬编码一份字典。
         out.put("转速选项", speedOptions());
+        // 2026-12-08:超额数量随清单带回(应投已含它;页面可提示「含超额 3%」,不改计算)
+        out.put("超额数量", bom.isEmpty() ? "" : trim(bom.get(0).get("超额数量")));
         out.put("应投合计", round4(requiredSum).doubleValue());
         out.put("明细", lines);
         Map<String, Object> prog = new LinkedHashMap<>();

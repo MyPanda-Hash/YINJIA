@@ -1,0 +1,3 @@
+SET NOCOUNT ON;
+UPDATE dbo.bs_mix_bom SET 超额数量=N'5' WHERE 单据编号=N'ZZ-MIX-OVERAGE-TEST-01';
+GO
