@@ -60,18 +60,72 @@ public class ProcessTaskService {
     //   ③ 只有 ① 与 ② 都不成立(成型/切炭/组装/装箱 且车间真的有线)才要求线的车间一致
     //      —— 2026-10-21「装箱归组装」的口径照旧生效。
     // 返回 null = 不设限;返回车间名 = 必须进该车间。调用点不要再各写一套 if。
+    //
+    // 2026-12-08 追加(用户报障原话「这个工序填写车间在哪里?没有办法处理这个默认车间,
+    //   导致当前的投料无法维护」):工序档案的「默认车间」此前是**死字段** —— 排产/派工/转序
+    //   全都不读它,判据只认本类硬编码的 成型/切炭/组装/装箱 + 路线上的自由文本。于是
+    //   「投料」这类工序永远只能"全部产线",在工序档案里填车间对排产毫无作用(现场 2026-12-08
+    //   新建了「投料1/投料2」产线、车间=投料,却怎么填都不生效)。
+    //   现在改成三层:**① 固定映射优先 → ② 工序档案默认车间(该车间确有启用线)→ ③ 不设限**。
+    //   没填默认车间的工序行为与 2026-10-28 完全一致(不猜、不拦)。
 
     /**
-     * 这道工序**必须**进哪个车间(2026-10-28);{@code null} = 不设限(全部启用产线都可选)。
+     * 这道工序**必须**进哪个车间(2026-10-28 / 2026-12-08);{@code null} = 不设限(全部启用产线都可选)。
      *
      * @param op        工序名(路线/任务上的原始值)
      * @param routeShop 路线上登记的车间(自由文本,可为空)
      */
     private String requiredShop(String op, String routeShop) {
-        if (!ProcessShop.hasFixedShop(op)) return null;
-        String want = ProcessShop.resolve(op, routeShop);
-        if (want.isEmpty()) return null;
-        return hasEnabledLine(want) ? want : null;
+        String p = op == null ? "" : op.trim();
+        // ① 硬归属(成型/切炭/组装/装箱)—— 压过路线上的自由文本
+        if (ProcessShop.hasFixedShop(p)) {
+            String want = ProcessShop.resolve(p, routeShop);
+            if (!want.isEmpty() && hasEnabledLine(want)) return want;
+        }
+        // ② 工序档案的「默认车间」(2026-12-08 —— 让这个字段真正可维护)
+        String opShop = usableOpShop(p);
+        return opShop.isEmpty() ? null : opShop;
+    }
+
+    /**
+     * 工序档案「默认车间」是否可当排产判据(2026-12-08)。
+     *
+     * <p>只认**产线档案里确有启用线**的车间名 —— 和下拉候选(产线档案真实车间)同一口径;
+     * 填了「熔铸车间」这种产线档案里没有的车间、或该车间没有启用线,一律返回空串(不设限),
+     * 不会把工序锁死。
+     *
+     * @param op 工序名
+     * @return 可用的车间名;不可用返回空串
+     */
+    private String usableOpShop(String op) {
+        String raw = opShopOf(op);
+        if (raw.isEmpty() || !hasEnabledLine(raw)) return "";
+        return raw;
+    }
+
+    /** 工序档案登记的「默认车间」(按工序名称取启用行;没有该工序/没填返回空串) */
+    private String opShopOf(String op) {
+        if (op == null || op.isBlank()) return "";
+        List<String> v = jdbc.queryForList(
+                "SELECT TOP 1 ISNULL(默认车间,N'') FROM dbo.bs_op"
+                        + " WHERE 工序名称=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(是否停用,0)=0"
+                        + " ORDER BY id DESC", String.class, op.trim());
+        return v.isEmpty() || v.get(0) == null ? "" : v.get(0).trim();
+    }
+
+    /**
+     * 这道工序的**归口车间**(展示 / 候选线 / 派工校验共用同一处):
+     * 固定映射(成型/切炭/组装/装箱)> 工序档案默认车间 > 路线车间。
+     *
+     * <p>判不出来返回空串 —— 调用方据此列全部启用线(2026-10-28 口径不变)。
+     * 2026-12-08 起 ProcCardService 也走这里,避免"工序卡片上的车间"与排产弹窗各写一套。
+     *
+     * @param op        工序名
+     * @param routeShop 路线车间(可空)
+     */
+    public String shopOf(String op, String routeShop) {
+        String need = requiredShop(op, routeShop);
+        return need != null ? need : ProcessShop.resolve(op, routeShop);
     }
 
     /** 该车间在产线档案里有没有**启用**线(停用/作废不算) */
@@ -113,8 +167,9 @@ public class ProcessTaskService {
                             + " FROM dbo.bs_route WHERE 工艺路线编码=? AND ISNULL(asp_cancel,'N')<>'Y'"
                             + " ORDER BY 加工顺序", route);
             for (Map<String, Object> op : ops) {
-                // 归口车间(2026-10-21):装箱归组装,路线上的车间空着/写成工序名也照样能判(见 ProcessShop)
-                String opShop = ProcessShop.resolve(str(op.get("工序")), str(op.get("生产车间")));
+                // 归口车间(2026-10-21):装箱归组装,路线上的车间空着/写成工序名也照样能判(见 ProcessShop);
+                // 2026-12-08 起还会认工序档案的「默认车间」(投料→投料车间),与排产弹窗同一口径(shopOf)
+                String opShop = shopOf(str(op.get("工序")), str(op.get("生产车间")));
                 Integer dup = jdbc.queryForObject(
                         "SELECT COUNT(*) FROM dbo.wo_progress WHERE 单据编号=? AND 工单行id=? AND 工序=?"
                                 + " AND ISNULL(asp_cancel,'N')<>'Y'",
@@ -376,9 +431,7 @@ public class ProcessTaskService {
                 // 工序↔产线软判据(2026-10-28):requiredShop 返回 null = 这道工序没固定车间/该车间没线
                 // ⇒ 不拦(新工序也能派工);只有 成型/切炭/组装/装箱 且车间有线时才要求一致。
                 String needShop = requiredShop(op, String.valueOf(rows.get(0).get("生产车间")));
-                String taskShop = needShop == null
-                        ? ProcessShop.resolve(op, String.valueOf(rows.get(0).get("生产车间")))
-                        : needShop;
+                String taskShop = shopOf(op, String.valueOf(rows.get(0).get("生产车间")));
                 if (needShop != null && !needShop.equals(lineShop == null ? "" : lineShop.trim())) {
                     throw new IllegalStateException("生产线「" + line.trim() + "」属于「" + lineShop + "」,"
                             + "与任务的工序「" + op + "」(应进「" + taskShop + "」车间)不一致");
@@ -557,7 +610,7 @@ public class ProcessTaskService {
             //   不再返回空列表(原先空列表 ⇒ 前端下拉一条都看不到,新工序无法调拨/排线)。
             String op = str(r.get("下一道工序"));
             String needShop = requiredShop(op, str(r.get("生产车间")));
-            String shop = needShop != null ? needShop : ProcessShop.resolve(op, str(r.get("生产车间")));
+            String shop = shopOf(op, str(r.get("生产车间")));
             String rt = String.valueOf(r.get("工艺路线"));
             r.put("生产车间", shop);
             r.put("候选产线", needShop == null ? allEnabledLines().stream()
@@ -994,8 +1047,8 @@ public class ProcessTaskService {
                 //   只有 requiredShop 非 null(工序登记过固定车间 **且** 该车间真有启用线)才限定;
                 //   否则 弹窗列**全部启用产线**(前端按「限定车间」这个开关决定,别在前端再猜)。
                 String needShop = requiredShop(str(r.get("工序")), str(r.get("生产车间")));
-                s.put("生产车间", needShop != null ? needShop
-                        : ProcessShop.resolve(str(r.get("工序")), str(r.get("生产车间"))));
+                // 展示的车间与筛选口径同一处:硬归属 > 工序档案默认车间 > 路线 (2026-12-08)
+                s.put("生产车间", shopOf(str(r.get("工序")), str(r.get("生产车间"))));
                 s.put("限定车间", needShop != null);
                 s.put("计划数量", round(baseQty * rate));
                 s.put("计划完工日期", head.get("交期"));
