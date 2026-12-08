@@ -305,3 +305,17 @@ test('⑱ 后端产品信息表行也下发 actor；姓名解析走 displayName�
   assert.match(svc, /SELECT shr, pending_by, modify_appr_by FROM yj_doc_status/,
     '第二级兜底改查真实列：shr / pending_by / modify_appr_by')
 })
+
+test('⑲ 流程里产品名称为空时的回退：取该产品最近一张已归档规格书的「名称」', () => {
+  // 2026-12-08 用户报障：「流程追踪里面没有这个 B-34-04 的名字，规格书明明是有的」。
+  //   根因：这一列取 rd_prod_info_head.产品名称，而该字段早已下线（visible=0、纸面不画），新单不填；
+  //   规格书有自己的 rd_spec_doc_head.名称，但两张表不互通。
+  //   ⇒ 显示层回退：产品信息表有名字用自己的，空则取该产品**最近一张已归档**规格书的名称。
+  const svc = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/RdDevProductService.java', import.meta.url), 'utf8')
+  assert.match(svc, /COALESCE\(NULLIF\(LTRIM\(RTRIM\(ISNULL\(h\.\[产品名称\]/, '名称要「产品信息表优先 + 回退」两段式')
+  assert.ok(svc.includes('rd_spec_doc_head'), '回退来源必须是规格书头表')
+  assert.ok(svc.includes('OUTER APPLY'), '回退要用 OUTER APPLY 取最近一张（不能内连接，否则没规格书的产品会整行消失）')
+  assert.ok(svc.includes("ISNULL(ss.archived,'N') = 'Y'"), '只认已归档的规格书（草稿/审批中不算）')
+  assert.ok(svc.includes("ss.panel_code = N'RD_SPEC_DOC'"), '规格书状态要按 RD_SPEC_DOC 关联')
+  assert.ok(svc.includes("+ N'-tb'"), '产品编号要兼容带 -tb 后缀的写法')
+})

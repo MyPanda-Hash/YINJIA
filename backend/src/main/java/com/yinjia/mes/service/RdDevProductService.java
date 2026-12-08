@@ -94,11 +94,26 @@ public class RdDevProductService {
         String l2Sel = hasL2 ? "ISNULL([审核人二级],N'')" : "N''";
         boolean hasDuty = hasColumn("rd_prod_info_head", "责任人");
         String dutySel = hasDuty ? "ISNULL([责任人],N'')" : "N''";
+        // 2026-12-08 用户口径（流程追踪里 B-34-04 没有名字、规格书里却有）：
+        //   产品信息表的「产品名称」字段早已下线（visible=0、纸面不画），新单根本不填 ⇒ 这一列恒空；
+        //   而规格书有自己的「名称」(rd_spec_doc_head.名称)。
+        //   ⇒ 显示层回退：产品信息表有名字用它的；为空则取该产品**最近一张已归档规格书**的名称。
+        //   只改取数、不动任何业务数据（名称不是真源，真源仍分别是两张表自己的字段）。
         List<Map<String, Object>> pis = jdbc.queryForList(
-                "SELECT [单据编号] AS no, ISNULL([产品编号],N'') AS code, ISNULL([产品名称],N'') AS name,"
+                "SELECT [单据编号] AS no, ISNULL([产品编号],N'') AS code,"
+                        + " COALESCE(NULLIF(LTRIM(RTRIM(ISNULL(h.[产品名称],N''))), N''), sp.[nm], N'') AS name,"
                         + " ISNULL([客户项目名称],N'') AS project, " + linkSel + " AS linkNo,"
                         + " ISNULL(h.asp_user1,N'') AS creator, " + l2Sel + " AS l2, " + dutySel + " AS duty"
-                        + " FROM rd_prod_info_head h WHERE ISNULL(h.asp_cancel,'N') <> 'Y'"
+                        + " FROM rd_prod_info_head h"
+                        // 最近一张**已归档**规格书（取消/中止的不算；产品编号兼容带 -tb 的写法）
+                        + " OUTER APPLY (SELECT TOP 1 ISNULL(s.[名称],N'') AS nm FROM rd_spec_doc_head s"
+                        + "   LEFT JOIN yj_doc_status ss ON ss.panel_code = N'RD_SPEC_DOC' AND ss.doc_no = s.[单据编号]"
+                        + "   WHERE ISNULL(s.asp_cancel,'N') <> 'Y' AND ISNULL(ss.canceled,'N') <> 'Y'"
+                        + "     AND ISNULL(ss.archived,'N') = 'Y'"
+                        + "     AND (LTRIM(RTRIM(ISNULL(s.[产品编号],N''))) = LTRIM(RTRIM(ISNULL(h.[产品编号],N'')))"
+                        + "       OR LTRIM(RTRIM(ISNULL(s.[产品编号],N''))) = LTRIM(RTRIM(ISNULL(h.[产品编号],N''))) + N'-tb')"
+                        + "   ORDER BY s.[id] DESC) sp"
+                        + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y'"
                         + " AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code = 'RD_PROD_INFO'"
                         + " AND s.doc_no = h.[单据编号] AND ISNULL(s.canceled,'N') = 'Y')"
                         // 2026-11-17 用户口径「新增的产品信息应该放最上面，不要放下面」:
