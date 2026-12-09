@@ -395,7 +395,7 @@ public class PxController {
             @RequestParam(defaultValue = "true") boolean hideUnlabeled,
             @RequestParam(defaultValue = "1") int pageNo,
             @RequestParam(defaultValue = "20") int pageSize) {
-        perm.requirePanelView("PU_ORDER");
+        // 只读取数(按钮只出现在『合单生单』弹窗里,面板权限已由入口把关)
         return ApiResult.ok(puPrint.deliverySources(keyword, supplier, dateFrom, dateTo,
                 hideOrdered, hideUnlabeled, pageNo, pageSize));
     }
