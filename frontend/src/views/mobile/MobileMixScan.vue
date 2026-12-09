@@ -144,7 +144,9 @@
           @click="openSaved(d.单据编号)"
         >
           <div class="mm-doc-l1">
-            <span class="mm-doc-no mono">{{ d.单据编号 }}</span>
+            <!-- 2026-12-09:现场认的是「配料批次号」(年月日+流水),不是内部混料单号 —— 主标题换成它 -->
+            <span class="mm-doc-no mono">{{ d.配料批次号 || d.单据编号 }}</span>
+            <span v-if="d.混料批次 > 0" class="mm-doc-batch">{{ tt('第') }} {{ d.混料批次 }} {{ tt('锅') }}</span>
             <span class="mm-doc-state is-done">{{ tt('已完成') }}</span>
           </div>
           <div class="mm-doc-l2">
@@ -156,7 +158,7 @@
             <span class="mm-doc-t">{{ d.操作人 || '' }} {{ d.保存时间 || '' }}</span>
           </div>
           <div class="mm-doc-l4">
-            <span><i>{{ tt('物料编码') }}</i>{{ d.产品编码 || '—' }}</span>
+            <span><i>{{ tt('混料单号') }}</i>{{ d.单据编号 }}</span>
             <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实际用量合计) }}</span>
             <span><i>{{ tt('打印次数') }}</i>{{ d.打印次数 || 0 }}</span>
           </div>
@@ -522,6 +524,11 @@ async function reprintLabels(d) {
   background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
 }
 .mm-doc-state.is-done { background: var(--el-color-success-light-8); color: var(--el-color-success-dark-2); }
+/* 第几锅(2026-12-09 分锅混料):一个工单行可以有多张单,靠这个一眼分出先后 */
+.mm-doc-batch {
+  padding: 0 5px; border-radius: 4px; font-size: 11px; white-space: nowrap;
+  background: var(--el-color-primary-light-9); color: var(--el-color-primary);
+}
 .mm-doc-l2 { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; font-size: 12px; }
 .mm-doc-wo { color: var(--el-text-color-regular); }
 .mm-doc-wo i { font-style: normal; color: var(--el-text-color-secondary); }

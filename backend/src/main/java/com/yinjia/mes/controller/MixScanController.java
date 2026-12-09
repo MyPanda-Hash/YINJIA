@@ -112,6 +112,31 @@ public class MixScanController {
     }
 
     /**
+     * 保存「最大混料重量」(2026-12-09):工单行级设置,落 {@code plang.混料最大重量}。
+     *
+     * <p>用户口径:「需要填写最大混料重量,然后根据这个混料重量计算这一次混料需要的物料重量。
+     * 填写的最大重量需要在当前的这次工单混料能固定下来,保持不会被关闭后台清零」⇒
+     * 存库(不是页面内存),重新打开单据/换手机登录都还在;后面每一锅按它折算本批应投。
+     *
+     * @param body {工单号, 工单行号, 最大混料重量}
+     */
+    @PostMapping("/weight")
+    public ApiResult<Map<String, Object>> weight(@RequestBody Map<String, Object> body) {
+        perm.requireAnyPerm(PagePanelRegistry.MIX_SCAN, "混料重量", PERM_SAVE);
+        String woNo = body.get("工单号") == null ? "" : String.valueOf(body.get("工单号"));
+        Object rawLine = body.get("工单行号");
+        int lineNo = rawLine instanceof Number n ? n.intValue() : 0;
+        Object rawWeight = body.get("最大混料重量");
+        double weight;
+        try {
+            weight = rawWeight == null ? 0d : Double.parseDouble(String.valueOf(rawWeight).trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("最大混料重量要填数字(kg)");
+        }
+        return ApiResult.ok(mix.saveWeight(woNo, lineNo, weight));
+    }
+
+    /**
      * 扫物料码 → **解锁该项**(只校验、不落库)。
      *
      * <p>与 {@code POST /px/mobilePick/scanMaterial} 同位:命中才把数量框放出来,

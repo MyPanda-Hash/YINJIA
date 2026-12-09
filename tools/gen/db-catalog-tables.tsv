@@ -231,7 +231,7 @@ TABLE	dbo	outh	出库流水(2026-09-30 由遗留纺织表 outh 重建为 MES 语
 TABLE	dbo	pack_confirm	封箱确认单据头(单据编号/装箱日期/状态/审核人;记录内容见 pack_confirm_detail)	1	32
 TABLE	dbo	pack_confirm_detail	封箱确认明细表(一行一条:产品编号/装箱数量/装箱人/确认人/主管签名)	1	32
 TABLE	dbo	permission	权限明细表(经典 HSDZ:USERID 账号 × MODULE1 模块 × RW 权限位 × GROP 分组;MES 权限走 yj_role/yj_role_panel,本表仅存档)	1550	18
-TABLE	dbo	plang	工单	514	94
+TABLE	dbo	plang	工单	514	95
 TABLE	dbo	plang_pc	工单排产	451	77
 TABLE	dbo	Porder	采购单	12	93
 TABLE	dbo	qc_asm_insp_detail	组装成品检验单行表(检验项目/标准/实测/判定;组装成品另有 数量+处理方式)	1360	28
@@ -363,7 +363,7 @@ TABLE	dbo	wo_draft_head	生产工单编制草稿·头表(2026-11-13 方案 A):�
 TABLE	dbo	wo_draft_line	生产工单编制草稿·临时工单用料行表(2026-11-13 方案 A):一行=草稿单头×一个子件;草稿期允许不完整,提交时按提交口径校验并写入正式临时用料 wo_bom	4	15
 TABLE	dbo	wo_mixing_detail	生产工单混料配方快照行表(配方物料、配料比、计划用量)	0	21
 TABLE	dbo	wo_mixing_head	生产工单混料配方快照头表(一行=一个工单行的一次有效混料获取)	0	17
-TABLE	dbo	wo_mixing_list	混料时通过电子称自动获取的实际用量	8	33
+TABLE	dbo	wo_mixing_list	混料时通过电子称自动获取的实际用量	8	36
 TABLE	dbo	wo_order	生产工单(五工序计划预填,产品批号取号)	7	49
 TABLE	dbo	wo_pick_batch	生产领料批次分摊台账（手机扫码一次领料跨多仓库/多批号时逐笔留痕；提交生成生产领料单时按 仓库+批号 拆明细行）	0	13
 TABLE	dbo	wo_pick_doc	手机扫码·生产领料 配对台账:一行 = 一个工单行的一对「生产领料单 + 生产退料单」;记录单号/状态/已领项数,不参与库存增减	12	24
@@ -403,7 +403,7 @@ TABLE	dbo	yj_print_task	自动打印·任务缓存(2026-11-16)。一行=一条�
 TABLE	dbo	yj_report_template	报表模板表(ADR-0002:DB 存储精细模板,上传即编译校验生效免重启;template_code 唯一,panel_code 绑定面板)	3	11
 TABLE	dbo	yj_role	角色表(角色编码/名称/is_admin)	20	5
 TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2049	5
-TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	956	3
+TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	957	3
 TABLE	dbo	yj_share_file	共享文件表(研发管理·全公司共享资料:标准/测试报告/认证报告;1行=1份文件,文件本体存yj_attachment,权限=指定人上传改删、其余仅查阅)	0	37
 TABLE	dbo	yj_share_file_cat	共享文件分类表(树形 parent_id,研发管理·共享文件模块;分类可增减,有文件或子分类时禁删)	13	8
 TABLE	dbo	yj_std_lib	标准库(lib_code+item_code 内容片段,供文书面板引用)	272	11

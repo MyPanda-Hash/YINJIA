@@ -78,7 +78,9 @@
         <div v-for="d in docs" :key="d['分组键'] || d['单据编号']"
              class="mr-doc" :class="{ 'is-active': isActive(d) }" @click="selectDoc(d)">
           <div class="mr-doc-top">
-            <span class="mr-doc-no">{{ d['单据编号'] || tt('（未保存）') }}</span>
+            <!-- 2026-12-09:现场认「配料批次号」(年月日+流水),内部混料单号作副行 -->
+            <span class="mr-doc-no">{{ d['配料批次号'] || d['单据编号'] || tt('（未保存）') }}</span>
+            <span v-if="Number(d['混料批次']) > 0" class="mr-doc-batch">{{ tt('第') }} {{ d['混料批次'] }} {{ tt('锅') }}</span>
             <el-tag size="small" :type="d['单据状态'] === '已保存' ? 'success' : 'warning'">
               {{ tt(d['单据状态'] || '') }}
             </el-tag>
@@ -108,7 +110,9 @@
         </div>
         <div class="mr-controls">
           <span v-if="sheet" class="mr-picked">
-            {{ tt('当前单据') }} <b>{{ sheet['单据编号'] }}</b>
+            {{ tt('当前单据') }} <b>{{ sheet['配料批次号'] || sheet['单据编号'] }}</b>
+            <i v-if="sheet['单据编号'] && sheet['配料批次号'] !== sheet['单据编号']" class="mr-picked-no">
+              {{ sheet['单据编号'] }}</i>
             · {{ tt('打印次数') }} {{ Number(sheet['打印次数'] || 0) }}
           </span>
           <!-- 出纸:按《成型配料记录》**A4 横向**印当前这张纸(2026-12-07 用户口径:不是导出,是打印) -->
@@ -458,6 +462,11 @@ onActivated(() => {
 .mr-doc-no { font-size: 13px; font-weight: 600; color: #1f2d3d; letter-spacing: .2px; min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mr-doc-sub { font-size: 12px; color: #5b6b7c; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 第几锅(2026-12-09 分锅混料):同一工单行有多张单时靠它分先后 */
+.mr-doc-batch {
+  flex: none; padding: 0 5px; border-radius: 4px; font-size: 11px;
+  color: #1e6fb8; background: #e8f2fd; white-space: nowrap;
+}
 .mr-doc-meta { display: flex; justify-content: space-between; gap: 6px; font-size: 11.5px; color: #9aa4b0; margin-top: 3px; }
 .mr-doc-qty { color: #1e6fb8; font-weight: 600; flex: none; }
 .mr-side-foot { display: flex; justify-content: center; overflow-x: auto; }
@@ -479,6 +488,7 @@ onActivated(() => {
 .mr-controls { display: flex; align-items: center; gap: 10px; }
 .mr-picked { font-size: 12.5px; color: #46586e; }
 .mr-picked b { color: #1e6fb8; }
+.mr-picked-no { margin-left: 4px; font-style: normal; font-size: 11.5px; color: #9aa4b0; }
 .mr-controls .el-button { margin-left: auto; }
 .mr-alert :deep(.el-alert__title) { font-size: 12.5px; }
 /* 老单据说明条:淡黄底,提示"这几格空是历史数据,不是坏了" */

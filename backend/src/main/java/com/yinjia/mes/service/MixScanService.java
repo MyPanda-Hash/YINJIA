@@ -72,6 +72,17 @@ public class MixScanService {
     /** 混料单号前缀(与老系统 {@code PL2610210002} 同段位:PL + yyMMdd + 4 位流水) */
     private static final String DOC_PREFIX = "PL";
     private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("yyMMdd");
+    /**
+     * 配料批次号:年月日 + 2 位当日流水({@code 2026120901})。
+     *
+     * <p>2026-12-09 用户口径:「修改当前的配料记录的配料批次号为年月日期+编号…当物料批次出现
+     * 不同物料批次的情况下就需要增加对应的尾数编号;物料批次相同的时候就不再增加这个配料批次号」。
+     * 口径确认:一锅首个物料批次用 {@code 2026120901},出现第二个物料批次后用 {@code 2026120902}
+     * (末两位 +1)⇒ **一批一个号、换批就 +1**(一批 = 一张混料单 = 一条混料记录)。
+     */
+    private static final DateTimeFormatter BATCH_DAY_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+    /** 分批混料:本批投料合计的最小值(小于它的"一锅"没有意义,按没填处理) */
+    private static final double MIN_BATCH_KG = 1e-4;
     /** 逐笔保存 = 保存前;整单保存后置 Y(表注释口径:保存前=N,保存后=Y) */
     private static final String MARK_DRAFT = "N";
     private static final String MARK_SAVED = "Y";
@@ -189,6 +200,202 @@ public class MixScanService {
         return round4(standard * planQty + loss).doubleValue();
     }
 
+    // ═══════════════════ 分锅混料(2026-12-09):最大混料重量 / 本批应投 ═══════════════════
+
+    /**
+     * 一个工单行**当前这一锅**的应投口径(整单 / 已混 / 剩余 / 本批)。
+     *
+     * @param required   整单应投(混料物料清单 × 排产数量,零件单位)
+     * @param done       已混(已提交单据的计划用量合计,按物料)
+     * @param remain     剩余应投(= required − done,不小于 0)
+     * @param batchNeed  本批应投(= remain × 本批混料重量 ÷ 剩余合计)
+     * @param units      物料计量单位(kg/g/t;用于把不同单位的剩余量折成 kg 再加总)
+     * @param requiredKg 整单应投折 kg 合计
+     * @param doneKg     已混合计(kg)
+     * @param remainKg   剩余合计(kg)
+     * @param maxWeight  工单行填的「最大混料重量」(0 = 没填)
+     * @param batchKg    本批混料重量 = min(maxWeight, remainKg);没填就是一锅混完
+     * @param batches    这一工单行已经混了几锅(已提交单据数)
+     */
+    private record BatchPlan(Map<String, Double> required, Map<String, Double> done, Map<String, Double> remain,
+                             Map<String, Double> batchNeed, Map<String, String> units,
+                             double requiredKg, double doneKg, double remainKg,
+                             double maxWeight, double batchKg, int batches) {
+    }
+
+    /**
+     * 算这一锅能混多少、每种料该投多少。
+     *
+     * <p>用户口径(2026-12-09):「需要填写最大混料重量,然后根据这个混料重量计算这一次混料需要的物料重量」
+     * + 口径确认「按投料总重换算」⇒
+     * <pre>
+     *   本批混料重量 W = min(最大混料重量, 剩余应投合计kg)      (没填最大重量 ⇒ W = 剩余合计)
+     *   本批每种料应投 = 剩余应投 × (W ÷ 剩余应投合计kg)
+     * </pre>
+     * 剩余量按**单位折 kg 后**加总:各物料计量单位可能不同(kg / g / t),
+     * 直接加原始数字会把 30000(g) 和 181(kg) 加成一个没有意义的数。
+     * 已混量取**已提交单据的计划用量**(草稿行是还没混完的账,不算)。
+     */
+    private BatchPlan batchPlanOf(String woNo, int lineNo) {
+        String wo = trim(woNo);
+        Map<String, Double> required = new LinkedHashMap<>();
+        Map<String, String> units = new LinkedHashMap<>();
+        if (!wo.isEmpty()) {
+            Map<String, Object> row = tail(workOrderLines(wo, lineNo));
+            if (row != null) {
+                double planQty = dbl(row.get("排产数量"));
+                for (Map<String, Object> b : bomRowsOf(trim(row.get("产品编码")))) {
+                    String code = trim(b.get("物料编号"));
+                    if (code.isEmpty() || required.containsKey(code)) continue;
+                    required.put(code, requiredOf(dbl(b.get("标准用量")), dbl(b.get("损耗量")), planQty));
+                    units.put(code, trim(b.get("单位")));
+                }
+            }
+        }
+        Map<String, Double> done = new LinkedHashMap<>();
+        if (!wo.isEmpty()) {
+            try {
+                for (Map<String, Object> d : jdbc.queryForList(
+                        "SELECT ISNULL(物料编号,N'') AS code, SUM(ISNULL(计划用量,0)) AS q"
+                                + " FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ?"
+                                + "   AND ISNULL(asp_cancel,'N') <> 'Y'"
+                                + "   AND 单据编号 IS NOT NULL AND LTRIM(RTRIM(单据编号)) <> ''"
+                                + " GROUP BY 物料编号", wo, lineNo, MARK_SAVED)) {
+                    String code = trim(d.get("code"));
+                    if (!code.isEmpty()) done.put(code, dbl(d.get("q")));
+                }
+            } catch (Exception e) {
+                log.warn("混料已投量取数失败(按 0 处理) 工单={} 行={} 原因={}", wo, lineNo, e.getMessage());
+            }
+        }
+
+        Map<String, Double> remain = new LinkedHashMap<>();
+        Map<String, Double> need = new LinkedHashMap<>();
+        double requiredKg = 0;
+        double doneKg = 0;
+        double remainKg = 0;
+        for (Map.Entry<String, Double> e : required.entrySet()) {
+            String code = e.getKey();
+            double r = Math.max(round4(e.getValue()).doubleValue() - done.getOrDefault(code, 0d), 0d);
+            remain.put(code, round4(r).doubleValue());
+            requiredKg += kgOf(e.getValue(), units.get(code));
+            doneKg += kgOf(done.getOrDefault(code, 0d), units.get(code));
+            remainKg += kgOf(r, units.get(code));
+        }
+        requiredKg = round4(requiredKg).doubleValue();
+        doneKg = round4(doneKg).doubleValue();
+        remainKg = round4(remainKg).doubleValue();
+        double maxWeight = maxWeightOf(wo, lineNo);
+        double batchKg = remainKg <= MIN_BATCH_KG ? 0d
+                : (maxWeight > MIN_BATCH_KG ? Math.min(maxWeight, remainKg) : remainKg);
+        if (remainKg > MIN_BATCH_KG) {
+            for (Map.Entry<String, Double> e : remain.entrySet()) {
+                need.put(e.getKey(), round4(e.getValue() * batchKg / remainKg).doubleValue());
+            }
+        }
+        return new BatchPlan(required, done, remain, need, units, requiredKg, doneKg, remainKg,
+                maxWeight, round4(batchKg).doubleValue(), batchCountOf(wo, lineNo));
+    }
+
+    /**
+     * 数量 + 计量单位 → kg(用于把不同单位的料加总成"这一锅多重")。
+     *
+     * <p>认不出重量单位(支 / 个 / 袋…)时按原值参与:宁可比例有一点点偏,
+     * 也不能让整批应投算不出来、现场投不了料。
+     */
+    private static double kgOf(double amount, String unit) {
+        String u = trim(unit).toLowerCase(java.util.Locale.ROOT);
+        if (u.isEmpty() || u.equals("kg") || u.contains("千克") || u.contains("公斤")) return amount;
+        if (u.contains("吨") || u.equals("t")) return amount * 1000d;
+        if (u.contains("毫克") || u.equals("mg")) return amount / 1_000_000d;
+        if (u.equals("g") || u.contains("克")) return amount / 1000d;
+        return amount;
+    }
+
+    /** 工单行填的「最大混料重量」(没填/缺列 = 0) */
+    private double maxWeightOf(String woNo, int lineNo) {
+        String wo = trim(woNo);
+        if (wo.isEmpty() || !maxWeightCol()) return 0d;
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(混料最大重量,0) AS w FROM dbo.plang"
+                            + " WHERE pl_no = ? AND pl_xc = ? AND ISNULL(asp_cancel,'N') <> 'Y'", wo, lineNo);
+            return rows.isEmpty() ? 0d : round4(rows.get(0).get("w")).doubleValue();
+        } catch (Exception e) {
+            log.warn("取工单行最大混料重量失败(按没填处理) 工单={} 行={} 原因={}", wo, lineNo, e.getMessage());
+            return 0d;
+        }
+    }
+
+    /**
+     * **保存最大混料重量**(手机端填一次就落库,关掉页面再进来还在)。
+     *
+     * <p>用户口径(2026-12-09):「填写的最大重量需要在当前的这次工单混料能固定下来,
+     * 保持不会被关闭后台清零」⇒ 存 {@code plang.混料最大重量}(工单行级),
+     * 不放在页面内存、也不随混料单提交清掉。
+     *
+     * @param woNo   工单号
+     * @param lineNo 工单行号
+     * @param weight 最大混料重量(kg,> 0)
+     * @return {工单号, 工单行号, 最大混料重量, 剩余应投合计, 本批混料重量, 已混批次}
+     */
+    @Transactional
+    public Map<String, Object> saveWeight(String woNo, int lineNo, double weight) {
+        String wo = trim(woNo);
+        if (wo.isEmpty()) throw new IllegalArgumentException("请先扫工单码");
+        if (!(weight > 0)) throw new IllegalArgumentException("最大混料重量要大于 0");
+        if (!maxWeightCol()) {
+            throw new IllegalStateException("库还没有「混料最大重量」列:请先执行"
+                    + " tools/migrate-mix-batch-no-20261209.sql");
+        }
+        int n = jdbc.update("UPDATE dbo.plang SET 混料最大重量 = ? WHERE pl_no = ? AND pl_xc = ?"
+                        + " AND ISNULL(asp_cancel,'N') <> 'Y'",
+                round4(weight), wo, lineNo);
+        if (n == 0) throw new IllegalArgumentException("没有找到工单行 " + wo + " #" + lineNo);
+        BatchPlan plan = batchPlanOf(wo, lineNo);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("工单号", wo);
+        out.put("工单行号", lineNo);
+        out.put("最大混料重量", plan.maxWeight());
+        out.put("剩余应投合计", plan.remainKg());
+        out.put("本批混料重量", plan.batchKg());
+        out.put("已混批次", plan.batches());
+        return out;
+    }
+
+    /** 取一个配料批次号:{@code yyyyMMdd} + 2 位当日流水(一天超过 99 锅就自动变 3 位) */
+    private String nextBatchNo() {
+        String day = LocalDate.now().format(BATCH_DAY_FMT);
+        int max = 0;
+        try {
+            Integer m = jdbc.queryForObject(
+                    "SELECT MAX(TRY_CAST(RIGHT(RTRIM(配料批次号), 2) AS int)) FROM dbo.wo_mixing_list"
+                            + " WHERE LEN(RTRIM(配料批次号)) = 10 AND RTRIM(配料批次号) LIKE ?",
+                    Integer.class, day + "[0-9][0-9]");
+            max = m == null ? 0 : Math.max(m, 0);
+        } catch (Exception e) {
+            log.warn("配料批次号取当日流水失败(本轮从 01 起) 前缀={} 原因={}", day, e.getMessage());
+        }
+        int seq = max + 1;
+        return day + (seq > 99 ? String.format("%03d", seq) : String.format("%02d", seq));
+    }
+
+    /** 这一工单行已提交几锅(= 几张混料单) */
+    private int batchCountOf(String woNo, int lineNo) {
+        String wo = trim(woNo);
+        if (wo.isEmpty()) return 0;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(DISTINCT 单据编号) FROM dbo.wo_mixing_list"
+                            + " WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + "   AND 单据编号 IS NOT NULL AND LTRIM(RTRIM(单据编号)) <> ''",
+                    Integer.class, wo, lineNo, MARK_SAVED);
+            return n == null ? 0 : n;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     // ═══════════════════════ 列表页:未完成 / 已完成 ═══════════════════════
 
     /**
@@ -283,11 +490,22 @@ public class MixScanService {
         String product = trim(wo.get("产品编码"));
         double planQty = dbl(wo.get("排产数量"));
 
-        // 已确认的草稿行(标记 N):按物料编号索引
-        Map<String, Map<String, Object>> confirmed = new LinkedHashMap<>();
+        // 已确认的草稿行(标记 N):**按物料编号汇总实投**(2026-12-09 起同一物料可能按物料批次占多行),
+        // 物料批次取最后一次扫到的那个(纸面「物料批次」列显示扫到的批号)
+        Map<String, Double> actualOf = new LinkedHashMap<>();
+        Map<String, String> batchOf = new LinkedHashMap<>();
+        Map<String, Long> rowIdOf = new LinkedHashMap<>();
         for (Map<String, Object> d : draftRows(woNo, useLine)) {
-            confirmed.put(trim(d.get("物料编号")), d);
+            String code = trim(d.get("物料编号"));
+            if (code.isEmpty()) continue;
+            actualOf.merge(code, dbl(d.get("实际用量")), Double::sum);
+            String batch = trim(d.get("物料批次"));
+            if (!batch.isEmpty()) batchOf.put(code, batch);
+            rowIdOf.put(code, longOf(d.get("行id")));
         }
+
+        // 分锅口径:整单应投 / 已混 / 剩余 / 本批应投(最大混料重量来自工单行,已落库)
+        BatchPlan plan = batchPlanOf(woNo, useLine);
 
         List<Map<String, Object>> bom = bomRowsOf(product);
         List<Map<String, Object>> lines = new ArrayList<>();
@@ -296,19 +514,24 @@ public class MixScanService {
         for (Map<String, Object> b : bom) {
             String code = trim(b.get("物料编号"));
             double required = requiredOf(dbl(b.get("标准用量")), dbl(b.get("损耗量")), planQty);
-            Map<String, Object> d = confirmed.get(code);
-            double actual = d == null ? 0d : dbl(d.get("实际用量"));
             requiredSum += required;
             used.add(code);
             lines.add(lineRow(code, trim(b.get("物料名称")), trim(b.get("规格型号")), trim(b.get("单位")),
-                    required, actual, d));
+                    required,
+                    plan.done().getOrDefault(code, 0d),
+                    plan.remain().getOrDefault(code, 0d),
+                    plan.batchNeed().getOrDefault(code, 0d),
+                    actualOf.getOrDefault(code, 0d),
+                    batchOf.get(code),
+                    rowIdOf.getOrDefault(code, 0L)));
         }
-        // 清单后来改过、草稿里还有清单外的料:照样列出来(否则提交时会漏算它)
-        for (Map.Entry<String, Map<String, Object>> e : confirmed.entrySet()) {
+        // 清单后来改过、草稿里还有清单外的料:照样列出来(否则提交时会漏算它)——
+        // 它们没有"本批应投"口径,按实际投料量展示,不再拦提交
+        for (Map.Entry<String, Double> e : actualOf.entrySet()) {
             if (used.contains(e.getKey())) continue;
-            Map<String, Object> d = e.getValue();
-            lines.add(lineRow(e.getKey(), trim(d.get("物料名称")), "", "",
-                    dbl(d.get("计划用量")), dbl(d.get("实际用量")), d));
+            double actual = e.getValue();
+            lines.add(lineRow(e.getKey(), e.getKey(), "", "", actual, 0d, 0d, actual, actual,
+                    batchOf.get(e.getKey()), rowIdOf.getOrDefault(e.getKey(), 0L)));
         }
 
         int done = 0;
@@ -346,6 +569,15 @@ public class MixScanService {
         // 2026-12-08:超额数量随清单带回(应投已含它;页面可提示「含超额 3%」,不改计算)
         out.put("超额数量", bom.isEmpty() ? "" : trim(bom.get(0).get("超额数量")));
         out.put("应投合计", round4(requiredSum).doubleValue());
+        // ↓ 2026-12-09 分锅混料:最大混料重量已落库(plang.混料最大重量),关掉页面再进来不丢
+        out.put("最大混料重量", plan.maxWeight());
+        out.put("整单应投合计", plan.requiredKg());
+        out.put("已投合计", plan.doneKg());
+        out.put("剩余应投合计", plan.remainKg());
+        out.put("本批混料重量", plan.batchKg());
+        out.put("已混批次", plan.batches());
+        // 下一批的配料批次号只做**提示**(真正取号在提交时,两台手机同时提交时以服务端为准)
+        out.put("下一配料批次号", plan.remainKg() > MIN_BATCH_KG ? nextBatchNo() : "");
         out.put("明细", lines);
         Map<String, Object> prog = new LinkedHashMap<>();
         prog.put("done", done);
@@ -355,19 +587,30 @@ public class MixScanService {
         return out;
     }
 
-    /** 明细页的一行(应投 / 实投 / 待投) */
+    /**
+     * 明细页的一行(整单应投 / 已混 / 剩余 / **本批应投** / 本批实投 / 待投)。
+     *
+     * <p>2026-12-09 起「应投」不再是"整单一次投完"的数字:一锅一锅混时,现场要看的是
+     * **这一锅该投多少**(= 本批应投);整单/已混/剩余只作参照。
+     */
     private Map<String, Object> lineRow(String code, String name, String spec, String uom,
-                                        double required, double actual, Map<String, Object> draft) {
+                                        double required, double done, double remain, double need,
+                                        double actual, String batch, long rowId) {
         Map<String, Object> v = new LinkedHashMap<>();
-        v.put("行id", draft == null ? 0L : longOf(draft.get("行id")));
+        v.put("行id", rowId);
         v.put("物料编号", code);
         v.put("物料名称", name);
         v.put("规格型号", spec);
         v.put("单位", uom);
+        // 旧键:保留「应投」(整单口径)给既有调用方;新页面一律看「本批应投」
         v.put("应投", round4(required).doubleValue());
+        v.put("整单应投", round4(required).doubleValue());
+        v.put("已投", round4(done).doubleValue());
+        v.put("剩余应投", round4(remain).doubleValue());
+        v.put("本批应投", round4(need).doubleValue());
         v.put("实投", round4(actual).doubleValue());
-        v.put("待投", round4(required - actual).doubleValue());
-        v.put("物料批次", draft == null ? "" : trim(draft.get("物料批次")));
+        v.put("待投", round4(need - actual).doubleValue());
+        v.put("物料批次", batch == null ? "" : batch);
         // 已确认 = 该行已有实投(>0) —— 与「全部确认完毕才能提交」同一判据
         v.put("已确认", round4(actual).doubleValue() > 0);
         return v;
@@ -419,6 +662,16 @@ public class MixScanService {
         out.put("产品编码", product);
         out.put("排产数量", planQty);
         out.put("应投合计", dbl(task.get("应投合计")));
+        // 2026-12-09 分锅混料:解锁时就把「这一锅该投多少」与整单/剩余一起给页面,
+        // 页面不再用"整单应投"当本批目标(否则第一锅就会把整张工单的料都称进去)
+        out.put("本批混料重量", dbl(task.get("本批混料重量")));
+        out.put("剩余应投合计", dbl(task.get("剩余应投合计")));
+        out.put("已混批次", intOf(task.get("已混批次")));
+        double remain = dbl(task.get("剩余应投合计"));
+        if (remain <= MIN_BATCH_KG) {
+            throw new IllegalStateException("本工单行已经混完了(剩余应投为 0):"
+                    + "要再配一锅请先核对《混料物料清单》或已混数量");
+        }
         return out;
     }
 
@@ -471,23 +724,24 @@ public class MixScanService {
         BigDecimal qty = round4(body.get("实际用量"));
         if (qty.signum() <= 0) throw new IllegalArgumentException(
                 "实际用量要大于 0:请确认电子秤已连接并有稳定读数(页面不支持手动填写数量)");
+        String batch = trim(body.get("物料批次"));
 
+        // 2026-12-09 起同一物料**按物料批次分行**:同一物料换了批次就是另一行(混料记录逐行显示批号),
+        // 同批次再次确认仍是覆盖(不累加)。计划用量在**提交**时按本批应投统一分配,这里先写 0。
         Map<String, Object> exists = first(jdbc.queryForList(
                 "SELECT TOP 1 id, 实际用量 FROM dbo.wo_mixing_list"
                         + " WHERE 工单号 = ? AND 工单行号 = ? AND 物料编号 = ? AND 标记 = ?"
-                        + "   AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id DESC",
-                woNo, woLine, materialCode, MARK_DRAFT));
+                        + "   AND ISNULL(物料批次,'') = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id DESC",
+                woNo, woLine, materialCode, MARK_DRAFT, batch));
 
         if (exists != null) {
             long id = longOf(exists.get("id"));
             // 物料批次随最新一次扫码走(同一料换了批次,纸面印最后一次扫到的那个);
             // 本次码里没带批号 ⇒ 保留原来的,别把已扫到的批次清空
-            String batch = trim(body.get("物料批次"));
-            jdbc.update("UPDATE dbo.wo_mixing_list SET 实际用量 = ?, 计划用量 = ?, 物料名称 = ?,"
+            jdbc.update("UPDATE dbo.wo_mixing_list SET 实际用量 = ?, 计划用量 = 0, 物料名称 = ?,"
                             + " 物料批次 = COALESCE(NULLIF(?, ''), 物料批次),"
                             + " asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?",
-                    qty, round4(body.get("计划用量")),
-                    nonEmptyOr(trim(body.get("物料名称")), materialCode), batch, user, id);
+                    qty, nonEmptyOr(trim(body.get("物料名称")), materialCode), batch, user, id);
             return rowResult(id, woNo, woLine, materialCode, qty, user);
         }
 
@@ -496,14 +750,16 @@ public class MixScanService {
                         + " AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, woNo, woLine, MARK_DRAFT));
 
         // 单支物料含量/配料比/设计添加量 本版不写(官方口径走混料物料清单,不挂成型配方)
+        // 计划用量先写 0:2026-12-09 起按「本批应投」在提交时统一分配(同一物料多批次时按实投分摊)
         jdbc.update("INSERT INTO dbo.wo_mixing_list ("
                         + "工单号, 工单行id, 工单行号, 序号, 物料编号, 物料名称, 计划用量, 实际用量, 物料批次, 标记,"
                         + "asp_user1, asp_time1, asp_cancel) VALUES (?,?,?,?,?,?,?,?,?,?,?,GETDATE(),'N')",
                 woNo, longOrNull(body.get("工单行id")), woLine, String.format("%d", seq),
                 materialCode, nonEmptyOr(trim(body.get("物料名称")), materialCode),
-                round4(body.get("计划用量")), qty, trim(body.get("物料批次")), MARK_DRAFT, user);
+                0, qty, batch, MARK_DRAFT, user);
         Long id = jdbc.queryForObject("SELECT MAX(id) FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ?"
-                + " AND 物料编号 = ? AND 标记 = ?", Long.class, woNo, woLine, materialCode, MARK_DRAFT);
+                + " AND 物料编号 = ? AND 标记 = ? AND ISNULL(物料批次,'') = ?", Long.class,
+                woNo, woLine, materialCode, MARK_DRAFT, batch);
         return rowResult(id == null ? 0 : id, woNo, woLine, materialCode, qty, user);
     }
 
@@ -575,7 +831,7 @@ public class MixScanService {
         int woLine = intOf(body.get("工单行号"));
 
         List<Map<String, Object>> draft = jdbc.queryForList(
-                "SELECT id, 物料编号, 物料名称, 计划用量, 实际用量 FROM dbo.wo_mixing_list"
+                "SELECT id, 物料编号, 物料名称, 计划用量, 实际用量, 物料批次 FROM dbo.wo_mixing_list"
                         + " WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
                         + " ORDER BY id", woNo, woLine, MARK_DRAFT);
         if (draft.isEmpty()) {
@@ -583,7 +839,16 @@ public class MixScanService {
         }
         requireAllConfirmed(woNo, woLine, draft);
 
+        // 本批口径由**服务端**重算(不信任界面传上来的数字):剩余多少就混多少,最后一锅自然收口
+        BatchPlan plan = batchPlanOf(woNo, woLine);
+        if (plan.batchKg() <= MIN_BATCH_KG) {
+            throw new IllegalStateException("本工单行已没有可混的料(剩余应投为 0):"
+                    + "请检查《混料物料清单》或已经混完的数量;要加混请先在清单里补用量");
+        }
+
         String docNo = nextDocNo();
+        String batchNo = nextBatchNo();
+        int batchSeq = plan.batches() + 1;
         // 工艺参数(图1:开始/结束时间、转速、物料水分 = 手动输入)
         java.sql.Timestamp startAt = parseTs(body.get("开始时间"), "开始时间");
         java.sql.Timestamp endAt = parseTs(body.get("结束时间"), "结束时间");
@@ -592,29 +857,75 @@ public class MixScanService {
         // 配方版本号 ← 混料物料清单的版本号(取不到就留空,不因此拦提交:纸面那格留白好过整张单发不出去)
         String formulaVer = formulaVersionOf(woNo, woLine);
 
-        if (paramCols()) {
-            jdbc.update("UPDATE dbo.wo_mixing_list SET 单据编号 = ?, 标记 = ?, asp_user2 = ?, asp_time2 = GETDATE(),"
-                            + " 开始时间 = COALESCE(?, 开始时间), 结束时间 = COALESCE(?, 结束时间),"
-                            + " 转速 = COALESCE(NULLIF(?, ''), 转速),"
-                            + " 物料水分 = COALESCE(NULLIF(?, ''), 物料水分),"
-                            // 确认人留空:等「混料完成确认」面板由确认人账号回填(2026-12-07 口径)
-                            + " 确认人 = NULL,"
-                            + " 配方版本 = COALESCE(NULLIF(?, ''), 配方版本)"
-                            + " WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
-                    docNo, MARK_SAVED, user, startAt, endAt, speed, moisture, formulaVer,
-                    woNo, woLine, MARK_DRAFT);
-        } else {
-            // 迁移还没跑(旧库):照旧口径保存,纸上那五格留空 —— 见 paramCols() 的 warn
-            jdbc.update("UPDATE dbo.wo_mixing_list SET 单据编号 = ?, 标记 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
-                            + " WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
-                    docNo, MARK_SAVED, user, woNo, woLine, MARK_DRAFT);
+        // 本批应投分配到草稿行:同一物料若扫了多个物料批次(多行),按各自实投占比分摊,尾差给最后一行
+        Map<String, List<Map<String, Object>>> byMaterial = new LinkedHashMap<>();
+        for (Map<String, Object> d : draft) {
+            byMaterial.computeIfAbsent(trim(d.get("物料编号")), k -> new ArrayList<>()).add(d);
+        }
+        Map<Long, BigDecimal> planOf = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Map<String, Object>>> e : byMaterial.entrySet()) {
+            List<Map<String, Object>> rows = e.getValue();
+            double need = plan.batchNeed().getOrDefault(e.getKey(), 0d);
+            double sumActual = 0;
+            for (Map<String, Object> r : rows) sumActual += dbl(r.get("实际用量"));
+            BigDecimal assigned = BigDecimal.ZERO;
+            for (int i = 0; i < rows.size(); i++) {
+                BigDecimal v;
+                if (i == rows.size() - 1) {
+                    v = round4(need - assigned.doubleValue());
+                } else {
+                    v = sumActual > 0 ? round4(need * dbl(rows.get(i).get("实际用量")) / sumActual)
+                            : BigDecimal.ZERO;
+                }
+                if (v.signum() < 0) v = BigDecimal.ZERO;
+                assigned = assigned.add(v);
+                planOf.put(longOf(rows.get(i).get("id")), v);
+            }
         }
 
+        for (Map<String, Object> d : draft) {
+            long id = longOf(d.get("id"));
+            BigDecimal q = planOf.getOrDefault(id, BigDecimal.ZERO);
+            if (paramCols()) {
+                jdbc.update("UPDATE dbo.wo_mixing_list SET 单据编号 = ?, 标记 = ?, 计划用量 = ?,"
+                                + " asp_user2 = ?, asp_time2 = GETDATE(),"
+                                + " 开始时间 = COALESCE(?, 开始时间), 结束时间 = COALESCE(?, 结束时间),"
+                                + " 转速 = COALESCE(NULLIF(?, ''), 转速),"
+                                + " 物料水分 = COALESCE(NULLIF(?, ''), 物料水分),"
+                                // 确认人留空:等「混料完成确认」面板由确认人账号回填(2026-12-07 口径)
+                                + " 确认人 = NULL,"
+                                + " 配方版本 = COALESCE(NULLIF(?, ''), 配方版本)"
+                                + " WHERE id = ?",
+                        docNo, MARK_SAVED, q, user, startAt, endAt, speed, moisture, formulaVer, id);
+            } else {
+                // 迁移还没跑(旧库):照旧口径保存,纸上那五格留空 —— 见 paramCols() 的 warn
+                jdbc.update("UPDATE dbo.wo_mixing_list SET 单据编号 = ?, 标记 = ?, 计划用量 = ?,"
+                                + " asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?",
+                        docNo, MARK_SAVED, q, user, id);
+            }
+        }
+
+        // 分批三列(2026-12-09)整批一次写:配料批次号 / 本批投料合计 / 本工单行第几锅
+        if (batchCols()) {
+            jdbc.update("UPDATE dbo.wo_mixing_list SET 配料批次号 = ?, 混料重量 = ?, 混料批次 = ?"
+                            + " WHERE 单据编号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    batchNo, plan.batchKg(), batchSeq, docNo, MARK_SAVED);
+        }
+
+        double remainAfter = Math.max(round4(plan.remainKg() - plan.batchKg()).doubleValue(), 0d);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", docNo);
         out.put("工单号", woNo);
         out.put("工单行号", woLine);
         out.put("行数", draft.size());
+        // ↓ 2026-12-09 分锅混料:本批的身份与结果(手机端据此提示"还剩多少 / 能不能继续下一批")
+        out.put("配料批次号", batchNo);
+        out.put("混料重量", plan.batchKg());
+        out.put("混料批次", batchSeq);
+        out.put("最大混料重量", plan.maxWeight());
+        out.put("已混批次", batchSeq);
+        out.put("剩余应投合计", remainAfter);
+        out.put("是否混完", remainAfter <= MIN_BATCH_KG);
         out.put("明细", docRows(docNo).get("明细"));
         return out;
     }
@@ -801,6 +1112,7 @@ public class MixScanService {
                         + " ISNULL(l.计划用量,0) AS 计划用量, ISNULL(l.实际用量,0) AS 实际用量,"
                         + " ISNULL(l.标记,N'') AS 标记, ISNULL(l.asp_user1,N'') AS 创建人,"
                         + " l.asp_time1, l.asp_time2, ISNULL(l.asp_print,0) AS 打印次数"
+                        + batchSelectCols("l")
                         + " FROM dbo.wo_mixing_list l"
                         + " WHERE ISNULL(l.asp_cancel,'N') <> 'Y' AND " + RECORD_GKEY + " IN (" + in + ")"
                         + " ORDER BY TRY_CAST(l.序号 AS int), l.id", keys.toArray());
@@ -882,6 +1194,11 @@ public class MixScanService {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("单据编号", docNo);
         v.put("分组键", key);
+        // 2026-12-09:配料批次号(年月日+流水)是纸面/现场的"这批料的号";历史单据回退单据编号
+        String batchNo = trim(head.get("配料批次号"));
+        v.put("配料批次号", batchNo.isEmpty() ? docNo : batchNo);
+        v.put("混料重量", round4(head.get("混料重量")).doubleValue());
+        v.put("混料批次", intOf(head.get("混料批次")));
         // 状态口径:有单号/标记 Y = 已保存;草稿(还没提交)明确写"未保存",别让人以为是本系统的正式单据
         v.put("单据状态", isSaved ? "已保存" : "未保存");
         v.put("单据日期", created == null ? "" : created.toLocalDateTime()
@@ -978,6 +1295,7 @@ public class MixScanService {
                         + " SUM(ISNULL(l.实际用量,0)) AS 实际用量合计, SUM(ISNULL(l.计划用量,0)) AS 计划用量合计,"
                         + " MAX(ISNULL(l.asp_print,0)) AS 打印次数, MAX(l.asp_user1) AS 操作人,"
                         + " MIN(l.工单行号) AS 工单行号, MIN(l.工单号) AS 工单号"
+                        + batchAggCols("l")
                         + " FROM dbo.wo_mixing_list l"
                         + " LEFT JOIN dbo.plang p ON p.pl_no = l.工单号 AND p.pl_xc = l.工单行号"
                         + " WHERE l.标记 = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'"
@@ -1013,7 +1331,13 @@ public class MixScanService {
             Map<String, Object> wo = rowWo.isEmpty() ? null : tail(workOrderLines(rowWo, rowLine));
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("单据编号", trim(r.get("单据编号")));
-            v.put("保存时间", trim(r.get("保存时间")));
+            // 2026-12-09:配料批次号(年月日+流水)与这一锅投了多少;历史单据回退单据编号
+            String batchNo = trim(r.get("配料批次号"));
+            v.put("配料批次号", batchNo.isEmpty() ? trim(r.get("单据编号")) : batchNo);
+            v.put("混料重量", dbl(r.get("混料重量")));
+            v.put("混料批次", intOf(r.get("混料批次")));
+            // 保存时间:卡上只印到分钟(库里是 datetime2,trim 出来会带 ".673" 的毫秒尾巴)
+            v.put("保存时间", fmtTs(r.get("保存时间")));
             v.put("行数", intOf(r.get("行数")));
             v.put("实际用量合计", dbl(r.get("实际用量合计")));
             v.put("计划用量合计", dbl(r.get("计划用量合计")));
@@ -1305,6 +1629,7 @@ public class MixScanService {
                 "SELECT TOP 1 工单号, 工单行号, asp_user1, asp_time1, ISNULL(asp_print,0) AS 打印次数,"
                         + " 配方版本, ISNULL(物料批次,'') AS 物料批次"
                         + (pc ? ", 开始时间, 结束时间, 转速, 物料水分, 确认人" : "")
+                        + batchSelectCols("")
                         + " FROM dbo.wo_mixing_list WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
                         + " ORDER BY id", no);
         if (heads.isEmpty()) throw new IllegalArgumentException("没有找到混料单 " + no);
@@ -1399,7 +1724,12 @@ public class MixScanService {
         out.put("开始时间", startAt);
         out.put("结束时间", endAt);
         out.put("转速", pc ? trim(h.get("转速")) : "");
-        out.put("配料批次号", no);
+        // 2026-12-09:配料批次号改为「年月日+流水」(历史单据仍回退显示原混料单号),
+        // 另外把这一锅投了多少 / 第几锅一起给页面与打印载荷
+        String batchNo = trim(h.get("配料批次号"));
+        out.put("配料批次号", batchNo.isEmpty() ? no : batchNo);
+        out.put("混料重量", round4(h.get("混料重量")).doubleValue());
+        out.put("混料批次", intOf(h.get("混料批次")));
         out.put("物料水分", pc ? trim(h.get("物料水分")) : "");
         // 2026-12-04 用户口径:「确认人和配料人都要是**姓名**,不是账号」——
         // 库里配料人存的是扫码账号(asp_user1),确认人 2026-12-04 起直接存姓名,
@@ -1486,6 +1816,74 @@ public class MixScanService {
         }
         paramColsReady = ready;
         return ready;
+    }
+
+    /**
+     * 分批混料列({@code 配料批次号 / 混料重量 / 混料批次})是否已在库里
+     * (2026-12-09 迁移 {@code migrate-mix-batch-no-20261209.sql})。
+     *
+     * <p>与 {@link #paramCols()} 同一个理由:缺列时直接 SELECT/UPDATE 会整页 500,
+     * 后退口径(配料批次号回退单据编号、混料重量留空)比"混料记录打不开"好得多。
+     */
+    private volatile Boolean batchColsReady;
+
+    private boolean batchCols() {
+        Boolean ready = batchColsReady;
+        if (ready != null) return ready;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.wo_mixing_list')"
+                            + " AND name IN (N'配料批次号', N'混料重量', N'混料批次')",
+                    Integer.class);
+            ready = n != null && n >= 3;
+        } catch (Exception e) {
+            ready = false;
+        }
+        if (!ready) {
+            log.warn("混料记录缺分批列(配料批次号/混料重量/混料批次):请先执行"
+                    + " tools/migrate-mix-batch-no-20261209.sql;本次按旧口径处理(批次号回退单据编号)");
+        }
+        batchColsReady = ready;
+        return ready;
+    }
+
+    /** {@code plang.混料最大重量}(工单行级设置;缺列时手机端按"没填"处理,不拦作业) */
+    private volatile Boolean maxWeightColReady;
+
+    private boolean maxWeightCol() {
+        Boolean ready = maxWeightColReady;
+        if (ready != null) return ready;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.plang')"
+                            + " AND name = N'混料最大重量'", Integer.class);
+            ready = n != null && n > 0;
+        } catch (Exception e) {
+            ready = false;
+        }
+        if (!ready) {
+            log.warn("plang 缺「混料最大重量」列:请先执行 tools/migrate-mix-batch-no-20261209.sql;"
+                    + "本次按'没有设置最大混料重量'处理(一锅 = 剩余全部)");
+        }
+        maxWeightColReady = ready;
+        return ready;
+    }
+
+    /** 记录/纸面查询里「分批」三列的 SELECT 片段(缺列时给常量,查询不 500) */
+    private String batchSelectCols(String alias) {
+        if (!batchCols()) return ", N'' AS 配料批次号, 0 AS 混料重量, 0 AS 混料批次";
+        String a = alias == null || alias.isEmpty() ? "" : alias + ".";
+        return ", ISNULL(" + a + "配料批次号,N'') AS 配料批次号, ISNULL(" + a + "混料重量,0) AS 混料重量,"
+                + " ISNULL(" + a + "混料批次,0) AS 混料批次";
+    }
+
+    /** 分组查询(GROUP BY 单据编号)里「分批」三列的聚合片段 */
+    private String batchAggCols(String alias) {
+        if (!batchCols()) return ", N'' AS 配料批次号, 0 AS 混料重量, 0 AS 混料批次";
+        String a = alias == null || alias.isEmpty() ? "" : alias + ".";
+        return ", MAX(ISNULL(" + a + "配料批次号,N'')) AS 配料批次号,"
+                + " MAX(ISNULL(" + a + "混料重量,0)) AS 混料重量,"
+                + " MAX(ISNULL(" + a + "混料批次,0)) AS 混料批次";
     }
 
     /**

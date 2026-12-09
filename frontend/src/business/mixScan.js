@@ -92,12 +92,18 @@ export function round4(n) {
  * <p>应投量由**后端**按《混料物料清单》算(单件用量 × 排产数量;损耗量 0),页面不再自己乘 ——
  * 一处算、一处显示,免得界面和提交时的校验各算一套。
  *
+ * <p>2026-12-09 起一个工单行可以**分多锅**混:后端同时给「整单应投 / 已投 / 剩余应投 / 本批应投」,
+ * 页面主口径用 **本批应投** —— 否则第一锅就会把整张工单的料都称进去。
+ *
  * @param {any[]} lines 后端明细行
- * @returns {any[]} 每行 { 行号, 编码, 名称, 规格, 单位, 应投, 实投, 待投, 行id, 批号, 已确认 }
+ * @returns {any[]} 每行 { 行号, 编码, 名称, 规格, 单位, 应投, 本批应投, 已投, 剩余应投,
+ *                    实投, 待投, 行id, 批号, 已确认 }
  */
 export function toMixRows(lines) {
   return (Array.isArray(lines) ? lines : []).map((l, i) => {
     const required = round4(l?.['应投'])
+    // 老后端(没跑 2026-12-09 改造)不给 本批应投 ⇒ 退回整单应投,行为与改造前一致
+    const need = l?.['本批应投'] == null ? required : round4(l['本批应投'])
     const actual = round4(l?.['实投'])
     return {
       行号: String(l?.['行id'] ?? i + 1),
@@ -106,8 +112,11 @@ export function toMixRows(lines) {
       规格: String(l?.['规格型号'] ?? '').trim(),
       单位: String(l?.['单位'] ?? '').trim(),
       应投: required,
+      本批应投: need,
+      已投: round4(l?.['已投']),
+      剩余应投: l?.['剩余应投'] == null ? required : round4(l['剩余应投']),
       实投: actual,
-      待投: round4(required - actual),
+      待投: round4(need - actual),
       行id: Number(l?.['行id']) || 0,
       批号: String(l?.['物料批次'] ?? '').trim(),
       // 已确认 = 该行已有实投(>0);与后端的提交闸门、mixProgress 同一判据
@@ -133,6 +142,9 @@ export function toSavedRows(lines) {
     规格: String(l?.['规格型号'] ?? '').trim(),
     单位: String(l?.['单位'] ?? '').trim(),
     应投: round4(l?.['应投重量']),
+    // 2026-12-09:已提交单据的纸面「应投重量」就是**这一锅**的计划量 ⇒ 直接当本批应投显示
+    // (页面数量格的主口径是「本批应投」,不补这一项只读页会显示「—」)
+    本批应投: round4(l?.['应投重量']),
     实投: round4(l?.['实投重量']),
     批号: String(l?.['物料批次'] ?? '').trim(),
     比例: String(l?.['添加比例'] ?? '').trim(),
@@ -177,7 +189,9 @@ export function applyConfirm(rows, p) {
   if (idx < 0) return { ok: false, reason: 'miss' }
   const line = list[idx]
   line.实投 = qty
-  line.待投 = round4(round4(line.应投) - qty)
+  // 2026-12-09:待投按**本批应投**算(分锅混料;老后端没有该字段就退回整单应投)
+  const need = round4(line.本批应投 != null ? line.本批应投 : line.应投)
+  line.待投 = round4(need - qty)
   line.已确认 = true
   const batch = String(p?.batch || '').trim()
   if (batch) line.批号 = batch
@@ -300,7 +314,8 @@ export function buildScanPayload(p) {
     物料名称: String(line.名称 || '').trim(),
     // 物料批次:物料码是 `存货编码|批号`,批号随码带下来 —— 纸面《成型配料记录》有「物料批次」一列
     物料批次: String(p?.batch || '').trim(),
-    计划用量: round4(line.应投),
+    // 计划用量:分锅混料时是**本批应投**(服务端提交时会按本批口径重算并分配到行,这里只作留痕)
+    计划用量: round4(line.本批应投 != null ? line.本批应投 : line.应投),
     实际用量: round4(p?.qty),
     单位: String(line.单位 || '').trim(),
   }

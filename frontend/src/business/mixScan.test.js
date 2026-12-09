@@ -449,7 +449,7 @@ test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDoc
     '提交体必须由 buildSaveDocPayload 组装(别在组件里手拼字段)')
 })
 
-test('扫码混料明细页:手机端**不打混料报表**,提交后直接进半成品称重打标(2026-12-06)', () => {
+test('扫码混料明细页:手机端**不打混料报表**,提交后进半成品称重/打标(2026-12-06;2026-12-09 改为停在本页给结果卡)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
   // 用户口径:「现在手机端不用打印报表了……点击提交,混料记录那边就要有记录,然后就跳转等待重新成品秤重,
@@ -457,12 +457,52 @@ test('扫码混料明细页:手机端**不打混料报表**,提交后直接进�
   assert.doesNotMatch(vue, /printSlip/, '手机端不再调打印通道')
   assert.doesNotMatch(vue, /\/px\/mix\/printed/, '不再累加混料单打印次数')
   assert.doesNotMatch(vue, /提交并打印/, '底栏文案不再是「提交并打印」')
-  // 提交成功后必须跳到半成品称重页(单据身份 = 混料单号)
-  assert.match(vue, /MOBILE_SEMI_PRINT\/doc', query: \{ docNo: no/, '提交成功要跳到半成品称重/打标页')
+  // 2026-12-09:一个工单行可以混很多锅 ⇒ 提交后**不再强制跳走**,结果卡上给两条路
+  assert.match(vue, /goSemiPrintBy\(lastBatch\.单据编号\)/, '结果卡要能进这一锅的半成品称重页')
+  assert.match(vue, /继续下一锅/, '结果卡要能直接接着混下一锅')
+  assert.doesNotMatch(vue.replace(/<!--[\s\S]*?-->/g, ''), /router\.replace\(\{\s*path: '\/panelx\/list\/MOBILE_SEMI_PRINT\/doc'/,
+    '提交后不许再自动 replace 到称重页(现场还没决定是去称重还是继续混)')
   // 已保存单据的底栏给「去称重 / 打半成品标」,而不是补打印
   assert.match(vue, /goSemiPrint/, '只读页要能直接进半成品称重')
   assert.match(vue, /去称重 \/ 打半成品标/, '底栏文案')
 })
+
+test('扫码混料明细页:分锅混料 —— 最大混料重量落库 + 本批应投 + 提交本锅(2026-12-09)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
+  const tpl = vue.replace(/<!--[\s\S]*?-->/g, '')
+  // 用户口径:「需要填写最大混料重量…填写的最大重量需要…固定下来,保持不会被关闭后台清零」
+  // ⇒ 必须发请求落库(工单行级),不能只存页面变量
+  assert.match(tpl, /最大混料重量/, '页面上要有最大混料重量')
+  assert.match(vue, /request\.post\('\/px\/mix\/weight'/, '最大混料重量要落库(关掉页面再进来不丢)')
+  assert.match(tpl, /本批应投/, '明细主口径 = 本批应投(不是整单应投)')
+  assert.match(tpl, /剩余应投合计/, '要显示还剩多少')
+  assert.match(tpl, /本锅混料重量/, '要显示这一锅多重')
+  assert.match(tpl, /提交本锅/, '按钮文案改成提交本锅')
+  assert.match(tpl, /配料批次号/, '结果卡/只读页要能看到配料批次号')
+  // 只读单还有剩余时,底栏直接「继续下一锅」(不用回列表重扫工单码)
+  assert.match(vue, /remainInfo/, '只读页要查这一工单行还剩多少')
+  assert.match(vue, /continueNextFromDoc/, '只读页要能接着开下一锅')
+})
+
+test('toMixRows:分锅口径 —— 本批应投优先,老后端缺该字段就退回整单应投(2026-12-09)', () => {
+  const rows = toMixRows([
+    { 物料编号: 'A', 应投: 10.3, 本批应投: 5, 实投: 2, 已投: 5, 剩余应投: 5.3 },
+    { 物料编号: 'B', 应投: 6.18, 实投: 1 },
+  ])
+  assert.equal(rows[0].本批应投, 5, '有本批应投就用它')
+  assert.equal(rows[0].待投, 3, '待投按本批应投算')
+  assert.equal(rows[0].剩余应投, 5.3)
+  assert.equal(rows[1].本批应投, 6.18, '老后端(没有本批应投)→ 退回整单应投,行为与改造前一致')
+  assert.equal(rows[1].待投, 5.18)
+})
+
+test('toSavedRows:已提交单据的「应投重量」就是这一锅 ⇒ 只读页本批应投不空(2026-12-09)', () => {
+  const rows = toSavedRows([{ 物料编号: 'A', 应投重量: '5', 实投重量: '5.02' }])
+  assert.equal(rows[0].本批应投, 5, '纸面应投重量 → 本批应投(否则只读页数量格显示「—」)')
+  assert.equal(rows[0].实投, 5.02)
+})
+
 
 test('扫码混料列表页:没有独立的「半成品称重 · 打标」入口卡,称重挂在单据行内(2026-12-08 用户口径)', () => {
   const here = dirname(fileURLToPath(import.meta.url))

@@ -30,6 +30,19 @@
   ⇒ 解锁后数量框换成**电子秤实时读数**(1 秒一抓,只读),没有输入控件可改;
     读数稳定(连续两次一致 / 数采报 normal)才点得亮「确认」,点下去就是"以这一秤为准"。
 
+  【2026-12-09 分锅混料 + 配料批次号】(用户口径原话)
+  「修改当前的配料记录的配料批次号为年月日期+编号…物料批次不同就增加对应的尾数编号,
+    物料批次相同就不再增加这个配料批次号」
+  「手机扫码混料需要能够将当前的料多次混料,需要填写最大混料重量,然后根据这个混料重量
+    计算这一次混料需要的物料重量。填写的最大重量需要在当前的这次工单混料能固定下来,
+    保持不会被关闭后台清零。」
+  ⇒ ① 页面顶部加「分锅混料」卡:**最大混料重量填一次落库**(plang.混料最大重量,重进不丢),
+       显示 整单应投 / 已投 / 剩余 / 本锅混料重量 / 下一配料批次号;
+     ② 明细行主口径从「应投」改成 **本批应投**(= 剩余应投 × 本锅重量 ÷ 剩余合计);
+     ③ 提交按钮改「提交本锅」:落一张混料单(配料批次号 = yyyyMMdd+当日流水,换一锅 +1),
+        **停在本页**给结果卡 —— 「去称重 / 打半成品标」与「继续下一锅」由现场点;
+     ④ 已提交的单(只读)底栏也给「继续下一锅」(还有剩余时),不用重新扫工单码。
+
   【与生产领料的三点小区别(其余一模一样)】
   ① **数量来自电子秤实时读数(只读)**:扫物料解锁 → 数字自己跳 → 核对无误点「确认」;
   ② 明细右侧是 **应投 / 实投**(领料是 需求 / 已领),因为混料是"该投多少 vs 秤上实际多少";
@@ -60,9 +73,9 @@
     <div v-if="errText" class="mp-err mp-err-top">{{ errText }}</div>
     <div v-if="okText" class="mp-ok mp-err-top">{{ okText }}</div>
 
-    <!-- 只读提示:已保存的混料单只做核对;做完可去半成品称重/打标 -->
+    <!-- 只读提示:已保存的混料单只做核对;这一工单行还有料没混完,底栏可直接「继续下一锅」 -->
     <div v-if="readOnly" class="mp-ro">
-      {{ tt('已提交的混料单只能查看;要再配一锅请回「扫码混料」扫工单码重新开一张。下方「去称重 / 打半成品标」接着做半成品') }}
+      {{ tt('已提交的混料单只能查看;这一工单行还有剩余时,底栏「继续下一锅」接着配下一锅;「去称重 / 打半成品标」接着做半成品') }}
     </div>
 
     <!-- 抬头 -->
@@ -84,6 +97,81 @@
       <div class="mp-kv">
         <span>{{ tt('混料进度') }}</span>
         <b class="num" :class="{ ok: progress.ok }">{{ progress.done }} / {{ progress.total }}</b>
+      </div>
+      <!-- 这一锅的身份(2026-12-09):配料批次号 / 本锅投了多少 / 第几锅 —— 已提交的单核对纸面用 -->
+      <template v-if="readOnly">
+        <div class="mp-kv"><span>{{ tt('配料批次号') }}</span><b class="mono">{{ head.配料批次号 || '—' }}</b></div>
+        <div class="mp-kv">
+          <span>{{ tt('本锅混料重量') }}</span>
+          <b class="num">{{ head.混料重量 > 0 ? fmtQty(head.混料重量) + ' kg' : '—' }}</b>
+        </div>
+        <div class="mp-kv">
+          <span>{{ tt('混料批次') }}</span>
+          <b class="num">{{ head.混料批次 > 0 ? `${tt('第')} ${head.混料批次} ${tt('锅')}` : '—' }}</b>
+        </div>
+      </template>
+    </section>
+
+    <!-- 本锅提交结果(2026-12-09):提交一批就停在这里,不强制跳走 ——
+         「去称重 / 打半成品标」与「继续下一锅」都由现场点(一个工单行可以混很多锅) -->
+    <section v-if="lastBatch" class="mp-card mp-batch-done">
+      <div class="mp-sec">
+        <span>{{ tt('本锅已提交') }}</span>
+        <span class="mp-sec-num">{{ tt('第') }} {{ lastBatch.混料批次 }} {{ tt('锅') }}</span>
+      </div>
+      <div class="mp-kv"><span>{{ tt('配料批次号') }}</span><b class="mono">{{ lastBatch.配料批次号 || '—' }}</b></div>
+      <div class="mp-kv"><span>{{ tt('混料单号') }}</span><b class="mono">{{ lastBatch.单据编号 || '—' }}</b></div>
+      <div class="mp-kv">
+        <span>{{ tt('本锅混料重量') }}</span>
+        <b class="num">{{ fmtQty(lastBatch.混料重量) }} kg</b>
+      </div>
+      <div class="mp-kv">
+        <span>{{ tt('剩余应投合计') }}</span>
+        <b class="num">{{ fmtQty(lastBatch.剩余应投合计) }} kg</b>
+      </div>
+      <div class="mp-row mp-done-actions">
+        <el-button type="primary" size="large" @click="goSemiPrintBy(lastBatch.单据编号)">
+          {{ tt('去称重 / 打半成品标') }}
+        </el-button>
+        <el-button v-if="!lastBatch.是否混完" size="large" @click="continueNext">
+          {{ tt('继续下一锅') }}
+        </el-button>
+      </div>
+      <div class="mp-hint">
+        {{ lastBatch.是否混完
+          ? tt('本工单行的料已经全部混完：去称这一锅的半成品、打标识卡即可')
+          : tt('本工单行还没混完：点「继续下一锅」接着扫料(配料批次号会自动 +1)；本锅的半成品可以先称重打标') }}
+      </div>
+    </section>
+
+    <!-- 分锅混料(2026-12-09):最大混料重量**落库**在工单行上,关掉页面再进来还在;
+         每锅按「剩余应投 × 本锅重量 ÷ 剩余合计」折算本批应投 -->
+    <section v-if="!readOnly" class="mp-card">
+      <div class="mp-sec">
+        <span>{{ tt('分锅混料') }}</span>
+        <span class="mp-sec-num">{{ tt('第') }} {{ (head.已混批次 || 0) + 1 }} {{ tt('锅') }}</span>
+      </div>
+      <div class="mp-kv"><span>{{ tt('整单应投合计') }}</span><b class="num">{{ fmtQty(head.整单应投合计) }} kg</b></div>
+      <div class="mp-kv"><span>{{ tt('已投合计') }}</span><b class="num">{{ fmtQty(head.已投合计) }} kg</b></div>
+      <div class="mp-kv"><span>{{ tt('剩余应投合计') }}</span><b class="num">{{ fmtQty(head.剩余应投合计) }} kg</b></div>
+      <div class="mp-row mp-weight">
+        <span class="mp-qty-label">{{ tt('最大混料重量') }}</span>
+        <el-input
+          v-model="maxWeightText"
+          size="large"
+          clearable
+          inputmode="decimal"
+          :placeholder="tt('如 50（kg）')"
+          @input="weightEditing = true"
+        />
+        <el-button size="large" :loading="savingWeight" @click="saveWeight">{{ tt('保存') }}</el-button>
+      </div>
+      <div class="mp-batch-info">
+        <span>{{ tt('本锅混料重量') }} <b>{{ fmtQty(head.本批混料重量) }} kg</b></span>
+        <span>{{ tt('下一配料批次号') }} <b class="mono">{{ head.下一配料批次号 || '—' }}</b></span>
+      </div>
+      <div class="mp-hint">
+        {{ tt('最大混料重量填一次就固定在本工单行(关掉页面再进来还在)：每锅按它折算各种料应投；不填 = 一锅把剩余全部混完') }}
       </div>
     </section>
 
@@ -123,7 +211,7 @@
             <div class="mp-mat-name">{{ cur.名称 || cur.编码 }}</div>
             <div class="mp-mat-meta">
               {{ cur.编码 }} · {{ cur.规格 || '—' }} · {{ cur.单位 || '—' }}
-              · {{ tt('应投') }} {{ fmtQty(cur.应投) }} · {{ tt('已投') }} {{ fmtQty(cur.实投) }}
+              · {{ tt('本批应投') }} {{ fmtQty(cur.本批应投) }} · {{ tt('实投') }} {{ fmtQty(cur.实投) }}
             </div>
           </div>
           <div class="mp-mat-stock">
@@ -149,6 +237,9 @@
           <el-button size="large" @click="cancelLock">{{ tt('取消') }}</el-button>
         </div>
         <div class="mp-qty-tip" :class="{ warn: !scaleOk }">{{ qtyTip }}</div>
+        <!-- 同一物料换了物料批次:允许继续确认(会新增一行、本批应投按实投分摊),
+             但现场多半应该先提交这一锅再开下一锅(配料批次号 +1) -->
+        <div v-if="batchWarn" class="mp-qty-tip warn">{{ batchWarn }}</div>
       </template>
 
       <div v-if="!cur" class="mp-hint">
@@ -188,17 +279,21 @@
             <template v-if="readOnly && r.比例"><div><dt>{{ tt('添加比例') }}</dt><dd>{{ r.比例 }}</dd></div></template>
           </dl>
         </div>
-        <!-- 应投 / 实投 各带标签、各占一行(与生产领料单的 需求 / 已领 同一写法) -->
+        <!-- 本批应投 / 实投 各带标签、各占一行(与生产领料单的 需求 / 已领 同一写法);
+             2026-12-09 起主口径是**本批应投**(分锅混料),整单/剩余只在下面小字里作参照 -->
         <div class="mp-line-qty">
           <div class="mp-q-row">
-            <span class="mp-q-lab">{{ tt('应投') }}</span>
-            <b class="num">{{ r.应投 > 0 ? fmtQty(r.应投) : '—' }}</b>
+            <span class="mp-q-lab">{{ tt('本批应投') }}</span>
+            <b class="num">{{ r.本批应投 > 0 ? fmtQty(r.本批应投) : '—' }}</b>
             <i>{{ r.单位 }}</i>
           </div>
           <div class="mp-q-row" :class="{ ok: r.实投 > 0, zero: !(r.实投 > 0) }">
             <span class="mp-q-lab">{{ tt('实投') }}</span>
             <b class="num">{{ fmtQty(r.实投) }}</b>
             <i>{{ r.单位 }}</i>
+          </div>
+          <div v-if="!readOnly" class="mp-q-scale">
+            {{ tt('整单') }} {{ fmtQty(r.应投) }} · {{ tt('剩余') }} {{ fmtQty(r.剩余应投) }}
           </div>
         </div>
       </div>
@@ -273,11 +368,20 @@
       <div class="mp-kv"><span>{{ tt('确认人') }}</span><b>{{ head.确认人 || '—' }}</b></div>
     </section>
 
-    <!-- 底栏:未完成 = 提交并进称重(全部确认才可点);已完成 = 去半成品称重/打标 -->
+    <!-- 底栏:未完成 = 提交本锅(全部确认才可点);已完成 = 去半成品称重/打标 + 继续下一锅 -->
     <div class="mp-foot">
       <template v-if="readOnly">
         <el-button type="primary" size="large" class="mp-foot-btn" @click="goSemiPrint">
           {{ tt('去称重 / 打半成品标') }}
+        </el-button>
+        <!-- 2026-12-09:一个工单行可以混很多锅 —— 这一锅做完、料还没混完时,直接从这张单接着开下一锅 -->
+        <el-button
+          v-if="remainInfo && Number(remainInfo.剩余应投合计) > 0"
+          size="large"
+          class="mp-foot-btn mp-foot-btn-second"
+          @click="continueNextFromDoc"
+        >
+          {{ tt('继续下一锅') }}
         </el-button>
       </template>
       <template v-else>
@@ -292,7 +396,7 @@
           :disabled="!progress.ok"
           @click="submit"
         >
-          {{ tt('提交') }}
+          {{ tt('提交本锅') }}
         </el-button>
       </template>
     </div>
@@ -354,6 +458,18 @@ const matText = ref('')
 const matLoading = ref(false)
 const saving = ref(false)
 const submitting = ref(false)
+
+/** 2026-12-09 分锅混料:最大混料重量(落库在工单行,关掉页面再进来还在) */
+const maxWeightText = ref('')
+const savingWeight = ref(false)
+/** 用户正在改重量输入框时,load() 不要用库里的值覆盖他(否则打字打到一半被回填) */
+const weightEditing = ref(false)
+/** 本锅提交结果(提交后停在页面上,"继续下一锅 / 去称重"由现场点) */
+const lastBatch = ref(null)
+/** 只读单:这一工单行还剩多少(决定要不要给「继续下一锅」) */
+const remainInfo = ref(null)
+/** 同一物料换了物料批次的提示(允许继续,但提醒会新增一行) */
+const batchWarn = ref('')
 
 const errText = ref('')
 const okText = ref('')
@@ -476,8 +592,14 @@ watch([woNo, lineNo, docNo], () => {
 function softReset() {
   matText.value = ''
   cur.value = null
-  // 换单/换模式时工艺参数也跟着重来(下一张单的默认值由 load() 重新给)
+  batchWarn.value = ''
+  lastBatch.value = null
+  remainInfo.value = null
+  // 换单/换模式时工艺参数跟着重来(下一张单的默认值由 load() 重新给)
   params.value = { 开始时间: '', 结束时间: '', 转速: '', 物料水分: '' }
+  // 最大混料重量是新单的设置,先清空,load() 再把库里的值带回来
+  maxWeightText.value = ''
+  weightEditing.value = false
   clearMsg()
 }
 
@@ -521,11 +643,17 @@ async function load() {
         物料水分: String(d.物料水分 || ''),
         配料人: String(d.配料人 || ''),
         确认人: String(d.确认人 || ''),
+        // 2026-12-09:这一锅的身份(配料批次号/混料重量/第几锅)
+        配料批次号: String(d.配料批次号 || ''),
+        混料重量: Number(d.混料重量) || 0,
+        混料批次: Number(d.混料批次) || 0,
       }
       rows.value = toSavedRows(d.明细)
       // 规格型号 / 计量单位:纸面没有这两列,从明细第一行取(与生产领料单抬头同口径,缺就显示 —)
       head.value.规格型号 = rows.value[0]?.规格 || ''
       head.value.计量单位 = rows.value[0]?.单位 || ''
+      // 这一工单行还剩多少(有剩余才给「继续下一锅」;取不到就不给,别把按钮当摆设)
+      loadRemain(head.value.工单号, head.value.工单行号)
       return
     }
     if (!woNo.value) { errText.value = tt('没有指定单据:请从「扫码混料」列表点进来'); return }
@@ -545,6 +673,18 @@ async function load() {
       // 配方版本号:扫码生产单后由服务端按《混料物料清单》带出(图1「配方版本号」那一格)
       配方版本号: String(d.配方版本号 || ''),
       开始时间: String(d.开始时间 || ''),
+      // 2026-12-09 分锅混料:最大混料重量/整单/已混/剩余/本锅重量/第几锅(服务端算,页面只显示)
+      最大混料重量: Number(d.最大混料重量) || 0,
+      整单应投合计: Number(d.整单应投合计) || 0,
+      已投合计: Number(d.已投合计) || 0,
+      剩余应投合计: Number(d.剩余应投合计) || 0,
+      本批混料重量: Number(d.本批混料重量) || 0,
+      已混批次: Number(d.已混批次) || 0,
+      下一配料批次号: String(d.下一配料批次号 || ''),
+    }
+    // 最大混料重量:库里有的值回填到输入框(用户正在改就不打断)
+    if (!weightEditing.value) {
+      maxWeightText.value = head.value.最大混料重量 > 0 ? String(head.value.最大混料重量) : ''
     }
     // 工艺参数默认值只填一次(用户在页面上改过就不要再覆盖):开始时间 ← 本单首笔扫料时间,结束时间 ← 现在
     if (!params.value.开始时间) params.value.开始时间 = normDateTime(head.value.开始时间) || nowText()
@@ -587,10 +727,19 @@ async function scanMaterial() {
       规格: String(d.规格型号 || ''),
       单位: String(d.单位 || ''),
       应投: Number(d.应投) || 0,
+      // 2026-12-09:这一锅该投多少(分锅混料;后端按最大混料重量折算)
+      本批应投: Number(d.本批应投) || 0,
       实投: Number(d.实投) || 0,
       待投: Number(d.待投) || 0,
       批号: String(d.物料批次 || p.batch || ''),
     }
+    // 同一物料换物料批次:允许(多行、按实投分摊本批应投),但提示一句 ——
+    // 现场通常应该先把这一锅提交了,下一锅的配料批次号会自动 +1(2026-12-09 口径)
+    const prev = rows.value.find((r) => r.编码 === cur.value.编码 && r.批号)
+    const nowBatch = String(cur.value.批号 || '').trim()
+    batchWarn.value = prev && nowBatch && prev.批号 !== nowBatch
+      ? `${tt('本锅已投过该物料的另一批次')}(${prev.批号});${tt('继续确认会新增一行,本锅应投按实投分摊;要分开记请先提交本锅')}`
+      : ''
     // 不解锁数量、也不预填:数字由秤实时给,人只负责核对与确认
     if (scaleOk.value && scaleVal.value > 0) {
       okText.value = `${tt('电子秤当前读数')}: ${fmtQty(scaleVal.value)} ${cur.value.单位 || ''}`
@@ -673,15 +822,20 @@ function pickRow(r) {
 }
 
 /**
- * 提交(整单保存)→ **直接进这一锅的半成品称重页**(不再打混料报表)。
+ * 提交**本锅**(2026-12-09 起):生成一张混料单 + 一个配料批次号,然后**停在本页**。
  *
- * <p>2026-12-06 用户口径:「现在手机端不用打印报表了,并且把扫码混料和半成品打印合并成扫码混料就行……
- * 然后点击提交,混料记录那边就要有记录,然后就跳转等待重新成品秤重,打印半成品的标识卡。」
- * ⇒ 提交只做两件事:落库(混料记录立刻可查)+ 跳到半成品称重/打标页(单据身份 = 混料单号);
- * 原来「保存后自动打《成型配料记录》」那一步在手机上取消(纸面仍可在电脑端混料记录里看/导出)。
+ * <p>2026-12-06 口径是「提交后直接进半成品称重打标」;2026-12-09 用户口径改成
+ * 「一个工单行可以多次混料,混料记录没混一批就一个记录」⇒ 提交后给结果卡:
+ * 「去称重 / 打半成品标」(这一锅的半成品要先称重打标)与「继续下一锅」(还有剩余时)。
+ * 不强制跳走,否则现场每混一锅都要回列表重新扫工单码。
  */
 async function submit() {
   if (readOnly.value || !progress.value.ok) return
+  // 剩 0 就别让他再"提交一批空锅"(服务端也会挡,这里先说清楚)
+  if (Number(head.value.剩余应投合计) <= 0) {
+    errText.value = tt('本工单行已经混完了(剩余应投为 0)')
+    return
+  }
   // 工艺参数先过闸(2026-12-06 图1:开始/结束时间手动输入;缺格不许提交,纸上那一格不能是空的)
   const chk = checkMixParams(params.value)
   if (!chk.ok) {
@@ -693,7 +847,8 @@ async function submit() {
   // 与「生产领料」的提交同一道确认:这是会落库的动作,不给一次明确的"确定提交"太容易误触
   try {
     await ElMessageBox.confirm(
-      tt('提交后生成一张混料单(混料记录里立刻可查),并进入半成品称重打标;本单不能再修改。确定提交?'),
+      `${tt('提交本锅')}:${tt('本锅投料')} ${fmtQty(head.value.本批混料重量)} kg,`
+        + `${tt('生成一张混料单(混料记录里立刻可查);本锅不能再修改。')}${tt('确定提交?')}`,
       tt('提交确认'),
       { confirmButtonText: tt('确定提交'), cancelButtonText: tt('取消'), type: 'warning' },
     )
@@ -705,17 +860,99 @@ async function submit() {
     const saved = res.data?.data || res.data || {}
     const no = String(saved['单据编号'] || '').trim()
     if (!no) throw new Error(tt('保存后没有拿到混料单号'))
-    ElMessage.success(tt('提交成功') + ':' + no)
-    okText.value = tt('提交成功') + ':' + no
-    // 2026-12-05 用户口径:「半成品打印:就是在混料提交后,要根据混料单据号保存,就跳转到半成品打印
-    //   对应单据的界面。」+ 2026-12-06「不用打印报表了……跳转等待重新成品秤重,打印半成品的标识卡」
-    // ⇒ 直接进这一锅的半成品称重页,现场不用再回列表找单、也不用重扫工单码。
-    router.replace({ path: '/panelx/list/MOBILE_SEMI_PRINT/doc', query: { docNo: no, from: 'mix' } })
+    // 2026-12-09:提交后**停在本页**(一个工单行要混很多锅)——
+    // 结果卡上给「去称重 / 打半成品标」与「继续下一锅」,不再强制跳走。
+    lastBatch.value = {
+      单据编号: no,
+      配料批次号: String(saved['配料批次号'] || ''),
+      混料重量: Number(saved['混料重量']) || 0,
+      混料批次: Number(saved['混料批次']) || 0,
+      剩余应投合计: Number(saved['剩余应投合计']) || 0,
+      是否混完: saved['是否混完'] === true,
+    }
+    matText.value = ''
+    cur.value = null
+    batchWarn.value = ''
+    // 工艺参数换到下一锅重新默认(开始时间取新一批的首笔扫码时间,结束时间=现在)
+    params.value = { 开始时间: '', 结束时间: '', 转速: '', 物料水分: '' }
+    // 服务端为准:重拉(剩余/本批应投/已混锅数全跟着库走)
+    weightEditing.value = false
+    await load()
+    ElMessage.success(`${tt('本锅已提交')}:${no}`)
+    okText.value = `${tt('本锅已提交')}: ${no}`
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   } catch (e) {
     errText.value = errMsgOf(e) || tt('提交失败')
   } finally {
     submitting.value = false
   }
+}
+
+/**
+ * 保存「最大混料重量」:落库到工单行({@code plang.混料最大重量}),关掉页面再进来还在。
+ *
+ * <p>用户口径(2026-12-09):「填写的最大重量需要在当前的这次工单混料能固定下来,
+ * 保持不会被关闭后台清零」—— 所以这里必须发请求落库,不能只存在页面上。
+ */
+async function saveWeight() {
+  const v = Number(maxWeightText.value)
+  if (!(v > 0)) {
+    errText.value = tt('最大混料重量要大于 0(kg)')
+    return
+  }
+  savingWeight.value = true
+  clearMsg()
+  try {
+    const remain = Number(head.value.剩余应投合计) || 0
+    await request.post('/px/mix/weight', {
+      工单号: woNo.value, 工单行号: lineNo.value, 最大混料重量: v,
+    })
+    weightEditing.value = false
+    await load()
+    okText.value = remain > 0 && v > remain
+      ? `${tt('已保存')}:${tt('填的重量比剩余还大,本锅按剩余')} ${fmtQty(remain)} kg ${tt('混')}`
+      : `${tt('已保存')}:${tt('每锅最多')} ${fmtQty(v)} kg`
+  } catch (e) {
+    errText.value = errMsgOf(e) || tt('保存失败')
+  } finally {
+    savingWeight.value = false
+  }
+}
+
+/** 继续下一锅:关掉结果卡,页面已按新的剩余量重新算好本批应投 */
+function continueNext() {
+  lastBatch.value = null
+  clearMsg()
+  nextTick(() => matInput.value?.focus?.())
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+/** 结果卡上的「去称重 / 打半成品标」:按这一锅的单号跳称重页 */
+function goSemiPrintBy(no) {
+  const doc = String(no || '').trim()
+  if (!doc) return
+  router.push({ path: '/panelx/list/MOBILE_SEMI_PRINT/doc', query: { docNo: doc, from: 'mix' } })
+}
+
+/** 只读单:查这一工单行还剩多少(有剩余才给「继续下一锅」) */
+async function loadRemain(wo, line) {
+  if (!wo) return
+  try {
+    const res = await request.get('/px/mix/task', { params: { orderNo: wo, lineNo: Number(line) || 0 } })
+    remainInfo.value = res.data?.data || res.data || null
+  } catch {
+    remainInfo.value = null
+  }
+}
+
+/** 只读单底栏「继续下一锅」:回未完成模式,接着称这一工单行的下一锅 */
+function continueNextFromDoc() {
+  const wo = String(head.value.工单号 || '').trim()
+  if (!wo) return
+  router.push({
+    path: '/panelx/list/MOBILE_MIX_SCAN/doc',
+    query: { wo, line: String(Number(head.value.工单行号) || 0) },
+  })
 }
 
 /** 已保存的混料单:不再打混料报表,而是去「半成品称重 / 打标」那一页(与合并后的菜单口径一致) */
@@ -930,6 +1167,25 @@ function stopScalePolling() {
 .mp-q-row.zero > b { color: var(--el-text-color-placeholder); }
 .mp-q-lab { font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
 .mp-line-qty i { font-style: normal; font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
+/* 整单 / 剩余 只作参照,不和「本批应投 / 实投」抢视线(2026-12-09 分锅混料) */
+.mp-q-scale { margin-top: 2px; font-size: 10px; font-weight: 400; color: var(--el-text-color-placeholder); text-align: right; }
+
+/* ── 分锅混料(2026-12-09)────────────────────────────────────────────────── */
+/* 最大混料重量:整行输入框 + 保存按钮(现场戴手套点,别做小) */
+.mp-weight { margin-top: 10px; }
+.mp-weight :deep(.el-input) { flex: 1; min-width: 0; }
+.mp-weight :deep(.el-input__wrapper) { min-height: 44px; }
+.mp-weight :deep(.el-input__inner) { font-size: 16px; }
+.mp-batch-info {
+  display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 8px;
+  font-size: 12px; color: var(--el-text-color-secondary);
+}
+.mp-batch-info b { font-weight: 600; color: var(--el-text-color-regular); font-variant-numeric: tabular-nums; }
+/* 本锅提交结果卡:绿边强调「这一锅已经落库」 */
+.mp-batch-done { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
+.mp-done-actions { margin-top: 10px; }
+.mp-done-actions :deep(.el-button) { flex: 1 1 140px; height: 46px; margin: 0; }
+.mp-foot-btn-second { margin-top: 0; }
 
 
 .mp-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); line-height: 1.6; }
