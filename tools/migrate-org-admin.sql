@@ -81,8 +81,15 @@ IF COL_LENGTH('yj_user', 'dept_id') IS NULL ALTER TABLE yj_user ADD dept_id int 
 IF COL_LENGTH('yj_user', 'role_id') IS NULL ALTER TABLE yj_user ADD role_id int NULL;
 IF COL_LENGTH('yj_user', 'enabled') IS NULL ALTER TABLE yj_user ADD enabled char(1) NOT NULL CONSTRAINT df_yju_en DEFAULT ('1');
 GO
-UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='admin' AND is_admin='Y') WHERE is_admin='Y';
-UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='user' AND is_admin='N') WHERE ISNULL(is_admin,'N')<>'Y';
+-- 🔴 2026-12-09 事故守卫(务必保留 role_id IS NULL):
+--   原写法是无条件 UPDATE,把**所有账号**的角色统一刷成「管理员/普通用户」。本文件属于基础脚本,
+--   `DbSync sync` 判"内容变了"会重放它 —— 2026-12-09 13:32 服务器整链重放时就是这样把 55 个账号的
+--   角色(研发审核/文件负责人/销售/生产/质量审核/质量检测/仓库审核/扫码报工领料)全部抹成「普通用户」,
+--   现场「所有人的权限都变成普通用户了」。修复脚本见
+--   tools/archive/_user-roles-restore-20261209/restore-user-roles-after-replay.sql。
+--   现在只在**角色还没配过**(role_id 为空)时给默认角色:新建库照样能初始化,重放不再覆盖用户配置。
+UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='admin' AND is_admin='Y') WHERE is_admin='Y' AND role_id IS NULL;
+UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='user' AND is_admin='N') WHERE ISNULL(is_admin,'N')<>'Y' AND role_id IS NULL;
 GO
 IF USER_NAME() <> 'yinjia' GRANT SELECT, INSERT, UPDATE, DELETE ON yj_dept TO yinjia;
 IF USER_NAME() <> 'yinjia' GRANT SELECT, INSERT, UPDATE, DELETE ON yj_role TO yinjia;
