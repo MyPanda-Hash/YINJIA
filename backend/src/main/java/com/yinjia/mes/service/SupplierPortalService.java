@@ -354,8 +354,13 @@ public class SupplierPortalService {
                     "SELECT l.[单据编号] AS docNo, ISNULL(l.[采购订单行id],0) AS [lineId], ISNULL(l.[行号],N'') AS [行号],"
                             + " ISNULL(l.[物料编码],N'') AS [物料编码], ISNULL(l.[物料名称],N'') AS [物料名称],"
                             + " ISNULL(l.[规格型号],N'') AS [规格型号], ISNULL(l.[单位],N'') AS [单位],"
-                            + " ISNULL(l.[打印数量],0) AS [送货数量], ISNULL(l.[赠品数量],0) AS [赠品数量]"
-                            + " FROM " + DELIVERY_LINE + " l WHERE l.[单据编号] IN (" + in + ")"
+                            + " ISNULL(l.[打印数量],0) AS [送货数量], ISNULL(l.[赠品数量],0) AS [赠品数量],"
+                            // 行上的采购订单号(2026-12-15:界面点物料要能跳那张采购订单看这个物料的订单信息;
+                            // 合单送货单里不同行可能来自不同订单 ⇒ 以**行**为准,单头只作兜底)
+                            + " ISNULL(o.[单据编号],N'') AS [采购订单号], ISNULL(o.[行号],N'') AS [订单行号]"
+                            + " FROM " + DELIVERY_LINE + " l"
+                            + " LEFT JOIN bl_pu_order o ON o.id = l.[采购订单行id]"
+                            + " WHERE l.[单据编号] IN (" + in + ")"
                             + " AND ISNULL(l.asp_cancel,'N') <> 'Y' ORDER BY l.[单据编号], l.id",
                     allDocNos.toArray())) {
                 linesByDoc.computeIfAbsent(str(l.get("docNo")), k -> new ArrayList<>()).add(l);

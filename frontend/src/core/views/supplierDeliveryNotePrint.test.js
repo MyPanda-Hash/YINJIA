@@ -109,3 +109,15 @@ test('⑥ 权限:内部账号要 SUPPLIER_PU_ORDER 查看权;供应商只看自�
   assert.match(portal, /public Map<String, Object> deliveryDetail[\s\S]*?AND ISNULL\(h\.\[供应商编码\],N''\) = \?/,
     '详情按 单号 + 供应商编码 双过滤(猜别人的单号也取不到)')
 })
+test('8) click material / order no -> open that purchase order (2026-12-15)', () => {
+  const page = readFileSync(new URL('../../views/scm/SupplierDeliveryNotePrint.vue', import.meta.url), 'utf8')
+  assert.match(page, /function openOrder\(docNo\)/)
+  assert.match(page, /path: '\/panelx\/list\/PU_ORDER', query: \{ docNo: no \}/)
+  assert.match(page, /function orderNoOf\(row\)[\s\S]*?row\['\u91c7\u8d2d\u8ba2\u5355\u53f7'\] \|\| row\.orderNo/)
+  assert.match(page, /@click\.stop="openOrder\(orderNoOf\(row\)\)"/)
+  assert.match(page, /@click\.stop="openOrder\(row\.orderNo\)"/)
+  const portal = readFileSync(
+    new URL('../../../../backend/src/main/java/com/yinjia/mes/service/SupplierPortalService.java', import.meta.url), 'utf8')
+  assert.match(portal, /LEFT JOIN bl_pu_order o ON o\.id = l\.\[\u91c7\u8d2d\u8ba2\u5355\u884cid\]/)
+  assert.match(portal, /ISNULL\(o\.\[\u5355\u636e\u7f16\u53f7\],N''\) AS \[\u91c7\u8d2d\u8ba2\u5355\u53f7\]/)
+})

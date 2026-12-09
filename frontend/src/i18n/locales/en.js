@@ -7512,6 +7512,9 @@ export default {
     '打过就不能重复打；打错了在下面作废后可重来': 'One print per delivery note; void the record below to print again',
     '本单材料码已打印，作废下面那张打印单后可重打': 'Material labels already printed; void the record below to print again',
     '作废后这张材料码打印单选作废（标签作废、预约量释放），这张送货单可以重新打码。': 'Voiding this material-label record cancels the labels and releases the reservation, so this delivery note can be printed again.',
+    '查看这张采购订单': 'View this purchase order',
+    '查看这个物料的采购订单': 'View the purchase order of this item',
+    '这一行没有关联采购订单': 'This line has no linked purchase order',
   },
 
 }

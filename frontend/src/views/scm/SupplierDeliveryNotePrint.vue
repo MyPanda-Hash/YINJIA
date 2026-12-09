@@ -66,7 +66,14 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="orderNo" :label="tt('采购订单号')" min-width="116" show-overflow-tooltip />
+      <el-table-column :label="tt('采购订单号')" min-width="126">
+        <template #default="{ row }">
+          <!-- 点单号进那张采购订单(2026-12-15 用户口径「点击后要进入对应界面的,能够查看对应的物料采购订单信息」) -->
+          <el-link v-if="row.orderNo" type="primary" :underline="false" class="sdn-link"
+            :title="tt('查看这张采购订单')" @click.stop="openOrder(row.orderNo)">{{ row.orderNo }}</el-link>
+          <span v-else>—</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="supplier" :label="tt('供应商')" min-width="104" show-overflow-tooltip />
       <el-table-column prop="docDate" :label="tt('单据日期')" width="92" />
       <el-table-column prop="lineCount" :label="tt('行数')" width="52" align="center" />
@@ -81,8 +88,21 @@
       </el-table-column>
       <!-- 以下为物料行(一行一个物料) -->
       <el-table-column prop="行号" :label="tt('行号')" width="46" align="center" />
-      <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="100" show-overflow-tooltip />
-      <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="112" show-overflow-tooltip />
+      <el-table-column :label="tt('物料编码')" min-width="110">
+        <template #default="{ row }">
+          <!-- 点物料编码(或下面的名称)进它所属的采购订单,看这个物料的订单信息 -->
+          <el-link v-if="orderNoOf(row)" type="primary" :underline="false" class="sdn-link"
+            :title="tt('查看这个物料的采购订单')" @click.stop="openOrder(orderNoOf(row))">{{ row['物料编码'] }}</el-link>
+          <span v-else>{{ row['物料编码'] }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column :label="tt('物料名称')" min-width="118" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-link v-if="orderNoOf(row)" type="primary" :underline="false" class="sdn-link"
+            :title="tt('查看这个物料的采购订单')" @click.stop="openOrder(orderNoOf(row))">{{ row['物料名称'] }}</el-link>
+          <span v-else>{{ row['物料名称'] }}</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="单位" :label="tt('单位')" width="46" align="center" />
       <el-table-column :label="tt('送货数量')" width="76" align="right">
         <template #default="{ row }">{{ fmtQty(row['送货数量']) }}</template>
@@ -277,8 +297,24 @@ function onPage(p) {
   load()
 }
 
-function cardsOfRow(row) {
-  if (!row.gkey || !printable(row.gkey)) return '—'
+/** 这一行所属的采购订单号:行上有(合单里不同订单)就用行上的,否则用单头的 */
+function orderNoOf(row) {
+  return String(row['采购订单号'] || row.orderNo || '').trim()
+}
+/**
+ * 点单号 / 点物料编码 → 进那张采购订单,看这个物料的订单信息
+ * (2026-12-15 用户口径「点击后要进入对应界面的,能够查看对应的物料采购订单信息」)。
+ * 用 `?docNo=` 直接定位那张单(`?focus=` 只在本页已加载的行里找,跨面板定位不到,见 panelxDocNoJump.test.js)。
+ */
+function openOrder(docNo) {
+  const no = String(docNo || '').trim()
+  if (!no) {
+    ElMessage.warning(tt('这一行没有关联采购订单'))
+    return
+  }
+  router.push({ path: '/panelx/list/PU_ORDER', query: { docNo: no } })
+}
+function cardsOfRow(row) {  if (!row.gkey || !printable(row.gkey)) return '—'
   const qty = Number(row['送货数量'] || 0)
   const box = Number(boxOf[row.__key] || 0)
   if (!(box > 0)) return '—'
