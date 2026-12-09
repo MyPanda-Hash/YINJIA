@@ -192,6 +192,10 @@ public class QueryService {
      * 返回列与 Excel《记录查询界面》一致：主批次 / 子批次 / 流程卡 / 配料表 / 异常情况描述 /
      * 录入人 / **录入日期**（用户补充要求显示这一列）。
      *
+     * <p>2026-12-09（用户口径）：「增加填写数量子批次后面」「二维码格式为材料名#主批次#总数量」
+     * ⇒ 每行多回 `数量`（该子批次填的数量）与 `总数量`（**整张单**所有子批次数量之和，
+     * 用相关子查询汇总，不受本页筛选影响；二维码第三段取它）。
+     *
      * <p>2026-12-04（用户口径）：「**正面图片就是对应流程卡，反面就是对应配料表，不用额外增加**」
      * ⇒ 手机「自制料制程拍照」给每一件拍的**正面**并列到「流程卡」这一格、**反面**并列到「配料表」这一格
      * （锚点 `正面照片-&lt;行id&gt;` / `反面照片-&lt;行id&gt;`；与电脑端上传的 `流程卡-&lt;行id&gt;` /
@@ -201,10 +205,15 @@ public class QueryService {
     public List<java.util.Map<String, Object>> selfmadeRows(String name, String batchFrom, String batchTo, String field, String keyword) {
         StringBuilder sql = new StringBuilder(
                 "SELECT ISNULL(CAST(d.id AS varchar(20)), '') AS 明细id, ISNULL(d.[序号], N'') AS 序号, h.[单据编号], ISNULL(h.[材料名], N'') AS 材料名, ISNULL(h.[主批次], N'') AS 主批次, "
-              + "ISNULL(d.[子批次], N'') AS 子批次, ISNULL(d.[流程卡], N'') AS 流程卡, "
+              + "ISNULL(d.[子批次], N'') AS 子批次, d.[数量] AS 数量, ISNULL(d.[流程卡], N'') AS 流程卡, "
               + "ISNULL(d.[配料表], N'') AS 配料表, ISNULL(d.[正面照片], N'') AS 正面照片, "
               + "ISNULL(d.[反面照片], N'') AS 反面照片, ISNULL(d.[异常情况描述], N'') AS 异常情况描述, "
-              + "ISNULL(h.[录入人], N'') AS 录入人, ISNULL(CONVERT(varchar(10), h.[单据日期], 23), '') AS 录入日期 "
+              + "ISNULL(h.[录入人], N'') AS 录入人, ISNULL(CONVERT(varchar(10), h.[单据日期], 23), '') AS 录入日期, "
+              // 2026-12-09 用户口径：二维码 = 材料名#主批次#总数量（总数量 = 所有子批次填写数量之和）。
+              //   用相关子查询按**整张单**汇总，而不是窗口函数 —— 本查询会按关键字/批次过滤，
+              //   窗口函数只能看见过滤后的行，筛了子批次就能把合计算少（仓库扫到的数量会不对）。
+              + "(SELECT SUM(ISNULL(x.[数量], 0)) FROM rd_selfmade_detail x "
+              + " WHERE x.[单据编号] = h.[单据编号] AND ISNULL(x.asp_cancel, 'N') <> 'Y') AS 总数量 "
               + "FROM rd_selfmade_head h JOIN rd_selfmade_detail d ON d.[单据编号] = h.[单据编号] "
               + "WHERE ISNULL(h.asp_cancel, 'N') <> 'Y' AND ISNULL(d.asp_cancel, 'N') <> 'Y'");
         java.util.List<Object> args = new java.util.ArrayList<>();
@@ -234,6 +243,8 @@ public class QueryService {
             row.put("材料名", rs.getString("材料名"));
             row.put("主批次", rs.getString("主批次"));
             row.put("子批次", rs.getString("子批次"));
+            row.put("数量", rs.getBigDecimal("数量"));
+            row.put("总数量", rs.getBigDecimal("总数量"));
             row.put("流程卡", rs.getString("流程卡"));
             row.put("配料表", rs.getString("配料表"));
             row.put("正面照片", rs.getString("正面照片"));

@@ -2,7 +2,8 @@
  * 研发管理·自制料（2026-11-19 用户口径，《新建 XLS 工作表.xls》）：
  *   录入面板：材料名/主批次手填，子批次自动 `主批次-N`（1~10 行），流程卡/配料表为附件格，
  *             录入人默认练庆文；无审批。
- *   查询页：材料名 + 批次起止，结果含录入日期；导出 Excel + 打印二维码（材料名+主批次）。
+ *   查询页：材料名 + 批次起止，结果含录入日期；导出 Excel + 打印二维码。
+ *   2026-12-09 用户口径：子批次后加「数量」，二维码 = `材料名#主批次#总数量`（各子批次数量之和）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -13,9 +14,11 @@ import { applyDocDefaults } from '../panel/docDefaults.js'
 const sheet = readFileSync(new URL('./RecordSheetPanels.vue', import.meta.url), 'utf8')
 const page = readFileSync(new URL('../../views/rd/SelfmadeQuery.vue', import.meta.url), 'utf8')
 const entry = readFileSync(new URL('../../views/rd/SelfmadeEntry.vue', import.meta.url), 'utf8')
+const qty = readFileSync(new URL('../../business/selfmadeQty.js', import.meta.url), 'utf8')
 const attachCell = readFileSync(new URL('./FileAttachCell.vue', import.meta.url), 'utf8')
 const querySvc = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/QueryService.java', import.meta.url), 'utf8')
 const mig = readFileSync(new URL('../../../../tools/migrate-selfmade-20261119.sql', import.meta.url), 'utf8')
+const migQty = readFileSync(new URL('../../../../tools/migrate-selfmade-qty-20261209.sql', import.meta.url), 'utf8')
 
 test('录入面板：两格手填 + 附件格 + 子批次自动编号(1~10)', () => {
   const cfg = recordSheetConfigs.RD_SELFMADE
@@ -27,6 +30,9 @@ test('录入面板：两格手填 + 附件格 + 子批次自动编号(1~10)', ()
   const fileCols = dt.cols.filter((c) => c.type === 'file').map((c) => c.key)
   assert.deepEqual(fileCols, ['流程卡', '配料表'], '两格都是附件格（图片或文件）')
   assert.equal(dt.blankRows, 1, '默认 1 行（最少一个子批次）')
+  // 2026-12-09：子批次后面紧跟「数量」
+  const keys = dt.cols.map((c) => c.key)
+  assert.equal(keys.indexOf('数量'), keys.indexOf('子批次') + 1, '数量必须紧跟子批次')
 })
 
 test('录入人默认练庆文（可改）', () => {
@@ -43,23 +49,23 @@ test('子批次由行序推导：上限拦截 + 增删行重排，不让人手�
   assert.match(sheet, /for \(const dt of \(cfg\.value\?\.dataTables \|\| \[\]\)\) if \(dt && dt\.subBatch\) applySubBatch\(dt\)/, '删行后重排')
 })
 
-test('查询页：材料名+批次区间、录入日期列、导出 Excel、二维码=材料名+主批次', () => {
+test('查询页：材料名+批次区间、录入日期列、导出 Excel、二维码=材料名#主批次#总数量', () => {
   assert.match(page, /\/px\/selfmadeQuery/, '走查询端点')
   assert.match(page, /batchFrom/, '有批次起')
   assert.match(page, /batchTo/, '有批次止')
   assert.match(page, /tt\('录入日期'\)/, '结果要显示录入日期')
   assert.match(page, /xlsx/, '导出 Excel')
-  assert.match(page, /const text = `\$\{row\['材料名'\] \|\| ''\} \$\{row\['主批次'\] \|\| ''\}`\.trim\(\)/, '二维码内容 = 材料名 + 主批次')
+  assert.match(page, /selfmadeQrText\(row\['材料名'\], row\['主批次'\], row\['总数量'\]\)/,
+    '二维码内容 = 材料名#主批次#总数量（总数量取后端整单汇总）')
+  assert.match(qty, /return `\$\{m\}#\$\{b\}#\$\{fmtQty\(total\)\}`/, '二维码三段用 # 分隔')
 })
 
 test('查询页附件列：只读 FileAttachCell + 后端附件清单，点击走预览', () => {
   assert.ok(page.includes('<FileAttachCell'), '流程卡/配料表必须用附件组件渲染，否则只是不可点文本')
   assert.ok(page.includes(':can-edit="false"'), '查询页只读：不能上传/删除，但必须能点开看')
-  assert.ok(page.includes(':attachments="attachList(row, \'流程卡\')"'), '流程卡用后端返回的附件清单渲染')
-  assert.ok(page.includes(':attachments="attachList(row, \'配料表\')"'), '配料表用后端返回的附件清单渲染')
+  assert.ok(page.includes(':attachments="attachList(row, c.key)"'), '流程卡/配料表用后端返回的附件清单渲染（两格共用一段模板）')
   assert.ok(page.includes('function attachList(row, field)'), '缺附件清单取值函数')
-  assert.ok(page.includes('`流程卡-${row[\'明细id\']}`'), '锚点与录入页一致：流程卡-明细行id')
-  assert.ok(page.includes('`配料表-${row[\'明细id\']}`'), '锚点与录入页一致：配料表-明细行id')
+  assert.ok(page.includes('`${c.key}-${row[\'明细id\']}`'), '锚点与录入页一致：字段-明细行id（两格共用一段模板）')
   // 点击 chip 由 FileAttachCell 内部调 openAttachmentPreview（预览/下载复用现成实现）
   assert.ok(attachCell.includes('openAttachmentPreview(a, {'), '附件点击必须进预览，不是纯文本')
 })
@@ -67,8 +73,7 @@ test('查询页附件列：只读 FileAttachCell + 后端附件清单，点击�
 test('查询页附件 legacy 分支：清单为空但列里有文件名时保留文本，不再藏成「—」', () => {
   // 2026-11-20 用户报障：附件行在库、查询拼错单号 ⇒ 后端回空数组，前端把**列里已有的文件名**也藏了。
   assert.ok(page.includes('function legacyText(row, field)'), '缺「列内文件名」取值函数')
-  assert.ok(page.includes("v-else-if=\"legacyText(row, '流程卡')\""), '流程卡：无附件清单但有文件名时要显示文本')
-  assert.ok(page.includes("v-else-if=\"legacyText(row, '配料表')\""), '配料表：无附件清单但有文件名时要显示文本')
+  assert.ok(page.includes('v-else-if="legacyText(row, c.key)"'), '附件格：无附件清单但有文件名时要显示文本（两格共用一段模板）')
   assert.ok(page.includes('class="smq-file smq-legacy"'), 'legacy 文本要可点（样式钩子）')
   assert.ok(page.includes('仅记录文件名，原文件未入库'), '点击 legacy 文本要提示原文件未入库')
   assert.ok(page.includes('ElMessageBox.alert'), '提示要弹窗，不是静默')
@@ -110,10 +115,43 @@ test('录入页保存必须带 编号：否则后端每次保存都新建单号�
     '保存载荷缺 编号 ⇒ 后端 save() 只读 编号、以为新建单，把明细行挪到新单号')
 })
 
+test('录入页：子批次后面有「数量」输入格，保存载荷带上 数量', () => {
+  assert.ok(entry.includes('<th>{{ tt(\'数量\') }}</th>'), '表头要有数量列')
+  const th = entry.indexOf("<th>{{ tt('子批次') }}</th>")
+  assert.ok(th > 0 && entry.indexOf("<th>{{ tt('数量') }}</th>") > th, '数量列要在子批次后面')
+  assert.ok(entry.includes("v-model=\"row['数量']\""), '每行一个数量输入框')
+  assert.ok(entry.includes('数量: String(r[\'数量\'] ?? \'\').trim()'), '保存明细要带 数量')
+  assert.ok(entry.includes('const newRow = () => ({ __k: ++seq, id: null, 序号: \'\', 子批次: \'\', 数量: \'\''),
+    '新增行要有 数量 键（传 save 时才不会被丢）')
+})
+
+test('录入页：二维码 = 材料名#主批次#总数量（所有子批次之和）', () => {
+  assert.ok(entry.includes('totalQtyOf(rows.value)'), '总数量 = 本单所有子批次数量之和')
+  assert.ok(entry.includes('selfmadeQrText(head[\'材料名\'], head[\'主批次\'], totalQty.value)'),
+    '二维码文本走共用的 selfmadeQrText')
+})
+
+test('查询接口：回 数量 与 整单 总数量（二维码第三段，不受筛选影响）', () => {
+  assert.ok(querySvc.includes('d.[数量] AS 数量'), '每行要回该子批次的数量')
+  assert.ok(querySvc.includes('AS 总数量'), '要回整张单的总数量')
+  assert.ok(querySvc.includes('SELECT SUM(ISNULL(x.[数量], 0)) FROM rd_selfmade_detail x'),
+    '总数量按整张单汇总（相关子查询，不能用会被 WHERE 过滤的窗口函数）')
+  assert.ok(querySvc.includes('row.put("数量", rs.getBigDecimal("数量"))'), '数量要带进行对象')
+  assert.ok(querySvc.includes('row.put("总数量", rs.getBigDecimal("总数量"))'), '总数量要带进行对象')
+})
+
 test('迁移：头/明细表 + 面板 + 附件字段 + 权限骨架', () => {
   assert.match(mig, /CREATE TABLE dbo\.rd_selfmade_head/)
   assert.match(mig, /CREATE TABLE dbo\.rd_selfmade_detail/)
   assert.match(mig, /RD_SELFMADE/)
   assert.match(mig, /N'流程卡',\s*N'流程卡',\s*N'附件'/, '流程卡必须是附件类型')
   assert.match(mig, /INSERT INTO yj_role_panel/)
+})
+
+test('迁移(数量)：明细表加 decimal(18,4) 数量列 + yj_field 登记在子批次后面', () => {
+  assert.match(migQty, /ALTER TABLE dbo\.rd_selfmade_detail ADD \[数量\] decimal\(18,4\) NULL/,
+    '数量必须是正式 decimal 列（规范：数值型不走文本列）')
+  assert.match(migQty, /N'RD_SELFMADE', N'数量', N'数量', N'小数', 'detail', 25/,
+    'yj_field：数量，明细，seq=25（子批次 20 与流程卡 30 之间）')
+  assert.match(migQty, /MS_Description/, '数量列要写中文注明')
 })

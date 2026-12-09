@@ -1,7 +1,7 @@
 <template>
   <!-- 自制料制程记录查询（2026-11-19 用户口径，《记录查询界面》）：
-       条件 = 材料名 + 批次起止；结果列 = 主批次/子批次/流程卡/配料表/异常情况描述/录入人/录入日期。
-       支持导出 Excel 与打印；每行可打印二维码（内容 = 材料名 + 主批次，交仓库入库用）。 -->
+       条件 = 材料名 + 批次起止；结果列 = 主批次/子批次/数量/流程卡/配料表/异常情况描述/录入人/录入日期。
+       支持导出 Excel 与打印；每行可打印二维码（内容 = 材料名#主批次#总数量，交仓库入库用）。 -->
   <div class="smq-page">
     <header class="smq-head">
       <h1 class="smq-title">{{ tt('自制功能料制程记录查询') }}</h1>
@@ -33,6 +33,10 @@
              两个锚点并进这两份清单），这张表**不再多开「正面照片 / 反面照片」两列**。 -->
         <el-table-column prop="主批次" :label="tt('主批次')" width="130" />
         <el-table-column prop="子批次" :label="tt('子批次')" width="140" />
+        <!-- 2026-12-09：子批次后面加「数量」（一行 = 一个子批次填的数量；二维码用它们的合计） -->
+        <el-table-column :label="tt('数量')" width="100" align="right">
+          <template #default="{ row }">{{ qtyText(row['数量']) }}</template>
+        </el-table-column>
         <!-- 附件格可点开预览（2026-11-19 用户口径）：只读 FileAttachCell。
              两格共用同一段模板（避免各写一套分叉）；清单由后端 selfmadeRows 统一解析
              （行 id 本单/跨单 → 序号 → 文件名 → 字段名单行兜底），前端不再自己猜锚点 ——
@@ -86,6 +90,7 @@ import { tt } from '@/i18n'
 import request from '@/core/request'
 import QRCode from 'qrcode'
 import FileAttachCell from '@/core/views/FileAttachCell.vue'
+import { qtyText, selfmadeQrText } from '@/business/selfmadeQty'
 
 const rows = ref([])
 const loading = ref(false)
@@ -130,10 +135,10 @@ function fileNamesOf(row, field) {
 }
 
 /**
- * 合并列（索引按当前列序）：0 主批次 / 5 录入人 / 6 材料名 / 8 二维码。
- * 列序 = 0 主批次 | 1 子批次 | 2 流程卡 | 3 配料表 | 4 异常情况描述 | 5 录入人 | 6 材料名 | 7 录入日期 | 8 二维码
+ * 合并列（索引按当前列序）：0 主批次 / 6 录入人 / 7 材料名 / 9 二维码。
+ * 列序 = 0 主批次 | 1 子批次 | 2 数量 | 3 流程卡 | 4 配料表 | 5 异常情况描述 | 6 录入人 | 7 材料名 | 8 录入日期 | 9 二维码
  */
-const MERGE_COLS = [0, 5, 6, 8]
+const MERGE_COLS = [0, 6, 7, 9]
 /** 按「单据编号」把行分组（一张单 = 一个主批次），得到每组的首行下标 → 行数 */
 const groupSpans = computed(() => {
   const map = {}
@@ -171,9 +176,9 @@ async function load() {
 
 async function exportExcel() {
   const XLSX = await import('xlsx')
-  const aoa = [[tt('主批次'), tt('子批次'), tt('材料名'), tt('流程卡'), tt('配料表'), tt('异常情况描述'), tt('录入人'), tt('录入日期')]]
+  const aoa = [[tt('主批次'), tt('子批次'), tt('数量'), tt('材料名'), tt('流程卡'), tt('配料表'), tt('异常情况描述'), tt('录入人'), tt('录入日期')]]
   for (const r of rows.value) {
-    aoa.push([r['主批次'] || '', r['子批次'] || '', r['材料名'] || '', fileNamesOf(r, '流程卡'), fileNamesOf(r, '配料表'), r['异常情况描述'] || '', r['录入人'] || '', r['录入日期'] || ''])
+    aoa.push([r['主批次'] || '', r['子批次'] || '', qtyText(r['数量']), r['材料名'] || '', fileNamesOf(r, '流程卡'), fileNamesOf(r, '配料表'), r['异常情况描述'] || '', r['录入人'] || '', r['录入日期'] || ''])
   }
   const ws = XLSX.utils.aoa_to_sheet(aoa)
   const wb = XLSX.utils.book_new()
@@ -181,9 +186,12 @@ async function exportExcel() {
   XLSX.writeFile(wb, `自制料制程记录-${new Date().toISOString().slice(0, 10)}.xlsx`)
 }
 
-/** 二维码内容 = 材料名 + 主批次（用户口径：「二维码是由材料名和主批次号生成」） */
+/**
+ * 二维码内容 = `材料名#主批次#总数量`（2026-12-09 用户口径：总数量 = 所有子批次填写数量之和）。
+ * 总数量由后端按整张单汇总（`/px/selfmadeQuery` 的 `总数量`），不受本页筛选影响。
+ */
 async function showQr(row) {
-  const text = `${row['材料名'] || ''} ${row['主批次'] || ''}`.trim()
+  const text = selfmadeQrText(row['材料名'], row['主批次'], row['总数量'])
   qr.text = text
   qr.dataUrl = await QRCode.toDataURL(text, { width: 240, margin: 1 })
   qr.open = true

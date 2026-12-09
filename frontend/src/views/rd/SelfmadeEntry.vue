@@ -2,8 +2,9 @@
   <!-- 自制料·制程记录录入（2026-11-19 用户口径：版式照 Excel —— **横行表**）：
        一行 = 一个子批次；材料名 / 主批次 / 录入人 三列在左侧**纵向合并**（rowspan），
        与《新建 XLS 工作表.xls》的「制程记录录入」页签一致。
-       子批次自动 = 主批次-N（1~10 行）；流程卡/配料表为附件格（图片或文件，可点开）；
-       无审批、可修改。保存后可用「打印二维码」（内容 = 材料名 + 主批次）。 -->
+       子批次自动 = 主批次-N（1~10 行）；**子批次后面填「数量」**（2026-12-09 用户口径）；
+       流程卡/配料表为附件格（图片或文件，可点开）；无审批、可修改。
+       二维码内容 = `材料名#主批次#总数量`（总数量 = 本单所有子批次数量之和）。 -->
   <div class="sme-page">
     <div class="sme-bar">
       <el-input v-model="head['单据编号']" class="sme-no" readonly size="small" placeholder="单据编号" />
@@ -50,16 +51,18 @@
 
     <table class="sme-table">
       <colgroup>
-        <col style="width:150px"><col style="width:120px"><col style="width:130px">
+        <col style="width:150px"><col style="width:120px"><col style="width:130px"><col style="width:100px">
         <col style="width:220px"><col style="width:200px"><col><col style="width:110px"><col style="width:150px"><col style="width:34px">
       </colgroup>
       <thead>
         <tr>
           <th>{{ tt('材料名') }}</th><th>{{ tt('主批次') }}</th><th>{{ tt('子批次') }}</th>
+          <!-- 2026-12-09 用户口径：「为当前的自制料增加填写数量子批次后面」 -->
+          <th>{{ tt('数量') }}</th>
           <th>{{ tt('流程卡') }}</th><th>{{ tt('配料表') }}</th><th>{{ tt('异常情况描述') }}</th><th>{{ tt('录入人') }}</th>
           <!-- 2026-11-19 用户口径：「录入的二维码就加在录入人后边」 -->
           <th class="sme-qrth">{{ tt('二维码') }}</th>
-          <!-- 第 8 列 = 删行按钮位（Excel 没有这一列，但录入需要；留窄列让表头与表体对齐） -->
+          <!-- 删行按钮位（Excel 没有这一列，但录入需要；留窄列让表头与表体对齐） -->
           <th class="sme-op"></th>
         </tr>
       </thead>
@@ -73,6 +76,13 @@
             <el-input v-model="head['主批次']" size="small" :placeholder="tt('如 261025')" @input="renumber" />
           </td>
           <td class="sme-sub">{{ row['子批次'] }}</td>
+          <!-- 数量：一行一个子批次的实收/产出数量；总数量 = 本列所有行之和（二维码第三段） -->
+          <td class="sme-qty">
+            <el-input
+              v-model="row['数量']" size="small" inputmode="decimal" :placeholder="tt('如 25.5')"
+              @input="onQtyInput(row)" @blur="normalizeQty(row)"
+            />
+          </td>
           <td class="sme-file-cell" @click="triggerUpload($event, row, '流程卡')">
             <FileAttachCell
               v-if="row.id && head['单据编号']" :panel-code="'RD_SELFMADE'" :doc-no="head['单据编号']"
@@ -93,7 +103,7 @@
           <td v-if="i === 0" :rowspan="rows.length" class="sme-merge">
             <el-input v-model="head['录入人']" size="small" />
           </td>
-          <!-- 二维码（材料名+主批次）：放在「录入人」后边，跨整张单合并显示 -->
+          <!-- 二维码（材料名#主批次#总数量）：放在「录入人」后边，跨整张单合并显示 -->
           <td v-if="i === 0" :rowspan="rows.length" class="sme-merge sme-qr-cell">
             <img v-if="qr.dataUrl" :src="qr.dataUrl" class="sme-qr-img" alt="QR" />
             <div v-else class="sme-qr-empty">{{ tt('填材料名和主批次后自动生成') }}</div>
@@ -119,6 +129,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@/core/request'
 import FileAttachCell from '@/core/views/FileAttachCell.vue'
+import { fmtQty, selfmadeQrText, totalQtyOf } from '@/business/selfmadeQty'
 import QRCode from 'qrcode'
 
 const route = useRoute()
@@ -130,7 +141,7 @@ const openNo = ref('')
 const saving = ref(false)
 const qr = reactive({ dataUrl: '', text: '' })
 let seq = 0
-const newRow = () => ({ __k: ++seq, id: null, 序号: '', 子批次: '', 流程卡: '', 配料表: '', 异常情况描述: '' })
+const newRow = () => ({ __k: ++seq, id: null, 序号: '', 子批次: '', 数量: '', 流程卡: '', 配料表: '', 异常情况描述: '' })
 
 /** 子批次由行序推导：主批次-N（用户口径：自动生成，不手填） */
 function renumber() {
@@ -157,6 +168,23 @@ function addRow() {
   rows.value.push(newRow()); renumber()
 }
 function removeRow(i) { rows.value.splice(i, 1); if (!rows.value.length) addRow(); renumber() }
+
+/** 总数量 = 本单所有子批次「数量」之和（二维码第三段；空行按 0） */
+const totalQty = computed(() => totalQtyOf(rows.value))
+
+/** 数量格只收数字与一个小数点（输入时就挡住字母/第二个点，光标不会跳到末尾） */
+function onQtyInput(row) {
+  let v = String(row['数量'] ?? '').replace(/[^\d.]/g, '')
+  const i = v.indexOf('.')
+  if (i >= 0) v = v.slice(0, i + 1) + v.slice(i + 1).replace(/\./g, '')
+  row['数量'] = v
+}
+
+/** 失焦时按 4 位小数收敛并去尾零（12.5000 → 12.5），与二维码/数据库口径一致 */
+function normalizeQty(row) {
+  const raw = String(row['数量'] ?? '').trim()
+  row['数量'] = raw === '' ? '' : fmtQty(raw)
+}
 
 async function load(no) {
   const res = await request.post('/px/queryFormDataList', { panelCode: 'RD_SELFMADE', keyword: no || '', pageNo: 1, pageSize: 1 })
@@ -191,7 +219,7 @@ async function save() {
     // ⚠ 必须带「编号」：后端 save() 只把 编号 当存量单号（单据编号 是表头数据键），
     //   缺了它就当新建单 ⇒ 每次保存另开一张头表单号，并把带 id 的明细行改挂到新单号，
     //   而附件还留在旧单号下（2026-11-20 生产库实测：ZL-…-0001 有 14 个附件、明细却在 0002）。
-    const payload = { ...head, 编号: head['单据编号'], detail: { items: rows.value.map((r) => ({ id: r.id ?? undefined, 序号: r['序号'], 子批次: r['子批次'], 流程卡: r['流程卡'] || '', 配料表: r['配料表'] || '', 异常情况描述: r['异常情况描述'] || '' })) } }
+    const payload = { ...head, 编号: head['单据编号'], detail: { items: rows.value.map((r) => ({ id: r.id ?? undefined, 序号: r['序号'], 子批次: r['子批次'], 数量: String(r['数量'] ?? '').trim(), 流程卡: r['流程卡'] || '', 配料表: r['配料表'] || '', 异常情况描述: r['异常情况描述'] || '' })) } }
     const res = await request.post('/px/callButton', { panelCode: 'RD_SELFMADE', buttonName: '保存', formData: payload, buttonParam: {} })
     const no = res?.data?.编号 || head['单据编号']
     await load(no)   // 重新拉取拿回行 id（附件格要靠 id 做锚点）
@@ -210,8 +238,11 @@ async function removeDoc() {
   } catch (e) { ElMessage.error(tt('删除失败：') + (e?.response?.data?.message || e?.message || '')) }
 }
 
-/** 二维码文本 = 材料名 + 主批次（用户口径） */
-const qrText = computed(() => `${head['材料名'] || ''} ${head['主批次'] || ''}`.trim())
+/**
+ * 二维码文本 = `材料名#主批次#总数量`（2026-12-09 用户口径）。
+ * 总数量 = 本单所有子批次填写的数量之和；材料名/主批次没填全就不生成。
+ */
+const qrText = computed(() => selfmadeQrText(head['材料名'], head['主批次'], totalQty.value))
 
 /** 生成/刷新二维码（材料名 + 主批次都填了才有意义） */
 async function makeQr() {
@@ -221,7 +252,7 @@ async function makeQr() {
   qr.dataUrl = await QRCode.toDataURL(text, { width: 240, margin: 1 })
 }
 
-// 材料名/主批次一变就自动重生成（用户要求"生成二维码的功能"，这里做到不用手点也对）
+// 材料名/主批次/任一行数量一变就自动重生成（用户要求"生成二维码的功能"，不用手点也对）
 watch(qrText, () => { makeQr() })
 function printQr() {
   const w = window.open('', '_blank', 'width=420,height=520'); if (!w) return
@@ -345,6 +376,8 @@ watch(
 .sme-table :deep(.el-textarea__inner) { resize: none; line-height: 20px; }
 .sme-table :deep(.el-input__inner) { height: 22px; line-height: 22px; }
 .sme-sub { text-align: center; color: #222; }
+.sme-qty { text-align: right; }
+.sme-qty :deep(.el-input__inner) { text-align: right; font-variant-numeric: tabular-nums; }
 .sme-hint { font-size: 12px; color: #bfbfbf; }
 .sme-file-cell { cursor: pointer; }
 .sme-file-cell:hover { background: #fafafa; }
