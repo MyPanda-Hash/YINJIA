@@ -99,9 +99,8 @@
                 :title="tt('双击行添加备注')">{{ row['备注'] || tt('双击添加备注') }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="tt('交期要求')" width="104">
-            <template #default="{ row }">{{ row['预计到货日期'] || '' }}</template>
-          </el-table-column>
+          <!-- 交期要求列已删(2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,
+               有金额那一行保持不变」):本弹窗只出**无金额送货单**,纸面已无这一列,弹窗跟着收起。 -->
         </el-table>
       </div>
 
@@ -330,7 +329,6 @@ function linesOf(raw, quotaById) {
       本次数量: Number(it['数量'] ?? 0),
       赠品数量: 0,
       备注: '',
-      预计到货日期: String(it['预计到货日期'] || it['交期要求'] || raw['交货日期'] || ''),
     })
   }
   return out
