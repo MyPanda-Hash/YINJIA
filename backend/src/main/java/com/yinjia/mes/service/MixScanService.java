@@ -767,8 +767,9 @@ public class MixScanService {
      * 会把实际用量记成两倍;现在同一物料再确认一次 = 以最后一次秤值为准
      * (要改回来就重扫该物料再确认,界面上还有「撤回本项」)。
      *
-     * <p>同一「工单行 + 物料」只保留一行(标记 {@code N} 未保存),这样明细页/纸面/混料记录
-     * 都是一料一行,不会有老系统那 6 行重复物料的毛病。
+     * <p>2026-12-09 口径:同一「工单行 + 物料」一锅只保留**一个物料批次**的一行;扫到第二个批次
+     * 直接拒绝,要求先把本锅投完提交、再为另一个批次开新锅(一张混料单只有一个配料批次号)。
+     * 同批次再次确认仍是覆盖写入(不累加),这样明细页/纸面/混料记录都是一料一批次一行。
      *
      * @param body {工单号, 工单行id?, 工单行号?, 产品编码?, 产品名称?, 物料编号, 物料名称?,
      *             物料批次?, 计划用量?, 实际用量, 单位?, 秤值?, 秤设备?, 秤时间?}
@@ -787,18 +788,25 @@ public class MixScanService {
                 "实际用量要大于 0:请确认电子秤已连接并有稳定读数(页面不支持手动填写数量)");
         String batch = trim(body.get("物料批次"));
 
-        // 2026-12-09 起同一物料**按物料批次分行**:同一物料换了批次就是另一行(混料记录逐行显示批号),
-        // 同批次再次确认仍是覆盖(不累加)。计划用量在**提交**时按本批应投统一分配,这里先写 0。
-        Map<String, Object> exists = first(jdbc.queryForList(
-                "SELECT TOP 1 id, 实际用量 FROM dbo.wo_mixing_list"
+        // 2026-12-09 口径:同一物料**一锅只能有一个物料批次**;批次不同必须分开编号(两张混料单)。
+        // 一张混料单只有一个「配料批次号」,一锅两批次时号没法跟着批次变 ⇒ 扫第二个批次直接拦,
+        // 让现场先把本锅投完提交,再为另一个批次开新锅;两个号都会进混料记录。
+        List<Map<String, Object>> sameMaterial = jdbc.queryForList(
+                "SELECT id, 实际用量, ISNULL(物料批次,'') AS 物料批次 FROM dbo.wo_mixing_list"
                         + " WHERE 工单号 = ? AND 工单行号 = ? AND 物料编号 = ? AND 标记 = ?"
-                        + "   AND ISNULL(物料批次,'') = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id DESC",
-                woNo, woLine, materialCode, MARK_DRAFT, batch));
+                        + " AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id DESC",
+                woNo, woLine, materialCode, MARK_DRAFT);
+        String conflict = batchConflict(materialCode, sameMaterial, batch);
+        if (!conflict.isEmpty()) {
+            throw new IllegalStateException("同一物料本锅只能有一个物料批次:" + conflict
+                    + "。批次不同必须分开编号 —— 请先把本锅的料投完并提交,再为另一个批次开新锅扫描;"
+                    + "如果只是扫错批次,请先在明细里撤回该物料的已投行,再重扫正确的批次");
+        }
+        Map<String, Object> exists = sameMaterial.isEmpty() ? null : sameMaterial.get(0);
 
         if (exists != null) {
             long id = longOf(exists.get("id"));
-            // 物料批次随最新一次扫码走(同一料换了批次,纸面印最后一次扫到的那个);
-            // 本次码里没带批号 ⇒ 保留原来的,别把已扫到的批次清空
+            // 同批次再次确认 = 覆盖(不累加);本次码里没带批号 ⇒ 保留原来的,别把已扫到的批次清空
             jdbc.update("UPDATE dbo.wo_mixing_list SET 实际用量 = ?, 计划用量 = 0, 物料名称 = ?,"
                             + " 物料批次 = COALESCE(NULLIF(?, ''), 物料批次),"
                             + " asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?",
@@ -811,7 +819,7 @@ public class MixScanService {
                         + " AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, woNo, woLine, MARK_DRAFT));
 
         // 单支物料含量/配料比/设计添加量 本版不写(官方口径走混料物料清单,不挂成型配方)
-        // 计划用量先写 0:2026-12-09 起按「本批应投」在提交时统一分配(同一物料多批次时按实投分摊)
+        // 计划用量先写 0:2026-12-09 起按「本批应投」在提交时统一分配
         jdbc.update("INSERT INTO dbo.wo_mixing_list ("
                         + "工单号, 工单行id, 工单行号, 序号, 物料编号, 物料名称, 计划用量, 实际用量, 物料批次, 标记,"
                         + "asp_user1, asp_time1, asp_cancel) VALUES (?,?,?,?,?,?,?,?,?,?,?,GETDATE(),'N')",
@@ -827,6 +835,52 @@ public class MixScanService {
     /** 空串用兜底值(物料名称为空时用编码,纸面才不会印出空名字) */
     private static String nonEmptyOr(String v, String fallback) {
         return v == null || v.trim().isEmpty() ? fallback : v;
+    }
+
+    /**
+     * 同一物料在本锅是否已有冲突批次(2026-12-09 口径:一锅一个物料批次,批次不同必须分锅编号)。
+     *
+     * <p>为什么不允许一锅两批次:一张混料单只有一个「配料批次号」,而用户口径是
+     * 「物料批次一变,混料批次号就要变」——一锅两批次时这个号没法跟着行变。拆成两张单
+     * (先提交本锅、再为另一个批次开新锅)后,两个批次各有一个号,且都会进混料记录。
+     *
+     * @param materialCode 物料编号
+     * @param sameMaterial 本工单行、本物料、未提交({@code 标记=N})的行
+     * @param newBatch     本次扫到的物料批次(可空)
+     * @return 空串 = 可以继续;非空 = 冲突说明
+     */
+    private static String batchConflict(String materialCode, List<Map<String, Object>> sameMaterial, String newBatch) {
+        if (sameMaterial.size() > 1) {
+            java.util.TreeSet<String> batches = new java.util.TreeSet<>();
+            for (Map<String, Object> r : sameMaterial) {
+                String b = trim(r.get("物料批次"));
+                batches.add(b.isEmpty() ? "(未带批号)" : b);
+            }
+            return materialCode + " 在本锅已有多条批次记录(" + String.join(" / ", batches) + ")";
+        }
+        if (sameMaterial.isEmpty()) return "";
+        String old = trim(sameMaterial.get(0).get("物料批次"));
+        String now = trim(newBatch);
+        if (!old.isEmpty() && !now.isEmpty() && !old.equals(now)) {
+            return materialCode + " 已投批次 " + old + ",本次扫到 " + now;
+        }
+        return "";
+    }
+
+    /**
+     * 本锅草稿里是否有同一物料占了多条批次行(提交前的兜底闸门,防旧草稿绕过扫码拦截)。
+     *
+     * @return 冲突的物料编号;没有返回空串
+     */
+    private static String multiBatchMaterial(List<Map<String, Object>> draft) {
+        Map<String, Integer> count = new LinkedHashMap<>();
+        for (Map<String, Object> d : draft) {
+            count.merge(trim(d.get("物料编号")), 1, Integer::sum);
+        }
+        for (Map.Entry<String, Integer> e : count.entrySet()) {
+            if (e.getValue() > 1) return e.getKey();
+        }
+        return "";
     }
 
     private Map<String, Object> rowResult(long id, String woNo, int woLine, String code, BigDecimal qty, String user) {
@@ -898,6 +952,12 @@ public class MixScanService {
         if (draft.isEmpty()) {
             throw new IllegalStateException("这张工单行还没有确认过的料,不能提交");
         }
+        // 2026-12-09 口径:一锅一个物料批次;旧草稿/绕过扫码的行若同一物料占了多行,提交前再挡一道
+        String dupMaterial = multiBatchMaterial(draft);
+        if (!dupMaterial.isEmpty()) {
+            throw new IllegalStateException("同一物料在本锅存在多条批次记录(" + dupMaterial
+                    + "):批次不同必须分开编号 —— 请撤回多出的批次、提交本锅,再为另一个批次开新锅");
+        }
         requireAllConfirmed(woNo, woLine, draft);
 
         // 本批口径由**服务端**重算(不信任界面传上来的数字):剩余多少就混多少,最后一锅自然收口。
@@ -921,7 +981,8 @@ public class MixScanService {
         // 配方版本号 ← 混料物料清单的版本号(取不到就留空,不因此拦提交:纸面那格留白好过整张单发不出去)
         String formulaVer = formulaVersionOf(woNo, woLine);
 
-        // 本批应投分配到草稿行:同一物料若扫了多个物料批次(多行),按各自实投占比分摊,尾差给最后一行
+        // 本批应投分配到草稿行:同一物料一锅一行(上面的闸门已保证),直接给该物料本批应投;
+        // 保留按行分组的写法作旧数据兜底(真出现多行时按实投占比分摊,尾差给最后一行)
         Map<String, List<Map<String, Object>>> byMaterial = new LinkedHashMap<>();
         for (Map<String, Object> d : draft) {
             byMaterial.computeIfAbsent(trim(d.get("物料编号")), k -> new ArrayList<>()).add(d);
