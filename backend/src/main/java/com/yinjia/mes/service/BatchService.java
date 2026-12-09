@@ -897,8 +897,14 @@ public class BatchService {
         } catch (Exception e) {
             log.warn("[退货回冲] 读 MES 暂收退回单失败(按 0 处理): 订单={} 原因={}", srcNo, e.getMessage());
         }
-        // 金蝶采购退货单(erp_pur_ret_line):只算已审核(C)+ 已解出采购订单行的;
+        // 金蝶采购退货单(erp_pur_ret_line):只算已解出采购订单行的;
         // 表不存在(未跑迁移)⇒ 跳过,不让"没跑迁移"变成"生不了单"。
+        // 【2026-12-09 口径】金蝶单据状态**不再只认 C** —— 用户口径:「只要金蝶那边有退货单就返回已退回,
+        //   不管审核没有,不要影响生单」。依据:金蝶对采购退货单是**保存即回冲订单执行量**(订单行 in_qty 归 0、
+        //   un_out_qty 回原数量),审核才动库存(实测同单三行对照 CGRK-20261206-03980:没退货的两行 in_qty 超收、
+        //   被退货那行 in_qty=0 而退货单是 Z,现存量却仍是 1204;取证 tools/archive/_po-send-close-20261209/)。
+        //   只认 C 会让 MES 停在一个金蝶已不存在的事实上(已退回 0 / 剩余 0),据此生单要么送不出去、
+        //   要么只剩超送额度。回冲只**放大剩余与可送上限**,不卡生单。
         try {
             // 去重(2026-12-08):MES 暂收退回单自己也能转ERP(QC_RETURN 在 ERP_PANELS 里),
             // 那种退货在金蝶侧会另生成一张 pur_ret,若两边都算 ⇒ 同一笔退货被回冲两次
@@ -907,7 +913,7 @@ public class BatchService {
                             + " SUM(COALESCE(TRY_CAST(e.退货数量 AS decimal(18,4)),0))"
                             + " FROM erp_pur_ret_line e"
                             + " WHERE LTRIM(RTRIM(ISNULL(e.采购订单号, N''))) = ?"
-                            + "   AND LTRIM(RTRIM(ISNULL(e.金蝶单据状态, N''))) = N'C'"
+                            + "   AND LTRIM(RTRIM(ISNULL(e.金蝶单据状态, N'C'))) IN (N'C', N'Z')"
                             + "   AND ISNULL(e.asp_cancel,'N')<>'Y'"
                             + "   AND NOT EXISTS (SELECT 1 FROM qc_return q"
                             + "                    WHERE LTRIM(RTRIM(ISNULL(q.ERP单号, N''))) = LTRIM(RTRIM(e.退货单号)))"

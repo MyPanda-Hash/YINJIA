@@ -15,10 +15,12 @@
 //   所以必须中转:退货行 → 源入库单 → 该入库行的 src_bill_no/src_seq(= 采购订单号 + 订单行号)。
 //   实测可解率:有源单的行 93.2%(41/44);其余是**金蝶里手工开的退货单**(没有源单,挂不上订单)。
 //
-// 【为什么按「全量 C 列表」重建,而不是增量 by modify_time】
+// 【为什么按「全量列表」重建,而不是增量 by modify_time】
 //   实测 pur_ret 传 modify_start_time/modify_end_time 直接 HTTP 500(端点不支持)⇒ 无法增量。
-//   已审核退货单总量很小(2026-12-08 实测 118 张 / 376 行),全量重扫 + 整表重建是简单且正确的做法:
-//   弃审/作废的退货单会从 C 列表消失 ⇒ 重建后该行自动消失 ⇒ 回冲自动撤销(不需要单独的"撤销"逻辑)。
+//   退货单总量很小(2026-12-09 实测 已审核 119 张 + 未审核 2 张),全量重扫 + 整表重建是简单且正确的做法:
+//   作废/删除的退货单会从列表消失 ⇒ 重建后该行自动消失 ⇒ 回冲自动撤销(不需要单独的"撤销"逻辑)。
+//   ⚠ 2026-12-09 起未审核(Z)也拉(用户口径见 pullReturns 注释);因为金蝶「保存即回冲订单执行量」,
+//   只拉 C 会让 MES 看不到已经生效的那笔回冲,界面自相矛盾。
 //
 // 【不写 MES 业务单据,只写镜像表】
 //   不往 qc_return 里塞行 —— 那是 MES 自己的审批流单据,塞进去会让现场看到"我没开过的退回单",
@@ -57,16 +59,28 @@ function loadConfig() {
   return JSON.parse(readFileSync(p, 'utf8').replace(/^\uFEFF/, ''));
 }
 
-/** 拉全部已审核采购退货单(分页) */
-async function pullReturns(cfg, token, pageSize = 100, maxPages = 40) {
+/**
+ * 拉采购退货单(分页)。
+ *
+ * 【2026-12-09 口径变更:未审核(Z)也要拉】
+ *   用户口径:「我们这边也一样,只要金蝶那边有退货单就返回已退回,不管审核没有,不要影响生单」。
+ *   实测依据(同单三行对照 CGRK-20261206-03980,取证 tools/archive/_po-send-close-20261209/):
+ *   金蝶对采购退货单是**保存即回冲订单执行量**(订单行 in_qty 归 0、un_out_qty 回原数量),
+ *   **审核才动库存**(该物料现存量仍是 1204)。⇒ 只拉 C 的话,MES 会看不到金蝶已经生效的那笔回冲,
+ *   出现「金蝶未入库 1000 / MES 已退回 0 / 剩余 0 / 可送上限只剩超送额度」的自相矛盾。
+ *   故改为按状态逐个拉(默认 C + Z),金蝶单据状态原样落库,由 BatchService 决定要不要算。
+ */
+async function pullReturns(cfg, token, pageSize = 100, maxPages = 40, statuses = ['C', 'Z']) {
   const out = [];
-  for (let page = 1; page <= maxPages; page++) {
-    const r = await kingdeeGet(cfg, token, '/jdy/v2/scm/pur_ret',
-      { bill_status: 'C', page: String(page), page_size: String(pageSize) });
-    const rows = r.rows || [];
-    out.push(...rows);
-    if (rows.length < pageSize || page >= Number(r.total_page || 1)) break;
-    await sleep(120);
+  for (const st of statuses) {
+    for (let page = 1; page <= maxPages; page++) {
+      const r = await kingdeeGet(cfg, token, '/jdy/v2/scm/pur_ret',
+        { bill_status: st, page: String(page), page_size: String(pageSize) });
+      const rows = r.rows || [];
+      out.push(...rows.map((x) => ({ ...x, __status: st })));
+      if (rows.length < pageSize || page >= Number(r.total_page || 1)) break;
+      await sleep(120);
+    }
   }
   return out;
 }
@@ -115,7 +129,8 @@ export async function runPurRetSync(opt = {}) {
 
   const t0 = Date.now();
   const heads = await pullReturns(cfg, token);
-  log(`拉取已审核采购退货单 ${heads.length} 张`);
+  const stC = heads.filter((h) => h.__status === 'C').length;
+  log(`拉取采购退货单 ${heads.length} 张(已审核 ${stC} / 未审核 ${heads.length - stC})`);
 
   const resolveInbound = makeInboundResolver(cfg, token);
   const rows = [];
@@ -161,7 +176,7 @@ export async function runPurRetSync(opt = {}) {
         采购订单号: poNo,
         采购订单行号: poSeq,
         解析状态: state,
-        金蝶单据状态: 'C',
+        金蝶单据状态: n(h.__status) || 'C',
         审核时间: auditAt,
         备注: n(h.remark).slice(0, 500) || null,
       });
