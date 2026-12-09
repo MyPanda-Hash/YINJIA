@@ -268,6 +268,157 @@ public class BatchService {
     public void bind(int batchId, String targetPanel, String targetFormNo, double qty) {
         jdbc.update("UPDATE yj_doc_batch SET target_panel_code=?, target_form_no=?, batch_qty=? WHERE id=?",
                 targetPanel, targetFormNo, qty, batchId);
+        // 2026-12-09 用户口径「**需要每一行都要登记台账**」——合单生单/一单多行不再只登记首行:
+        // 生单时台账先按「整单一行」建出来(表头批次键要用它的 id),链接写完、bind 到目标单之后
+        // 在这里**按来源明细行补登记**:原行留给第一行,其余行各插一行(同批号/同去向单),链接指回各自的行。
+        // ⚠ 失败只 warn,绝不抛:台账是登记簿,不能因为它把生单卡死。
+        try {
+            splitByLines(batchId);
+        } catch (Exception e) {
+            log.warn("[批次台账] 按明细行补登记失败(不影响生单): 批次键={} 目标={} {} 原因={}",
+                    batchId, targetPanel, targetFormNo, e.getMessage());
+        }
+    }
+
+    /**
+     * 把一张生单的台账从「整单一行」拆成「每个来源明细行一行」(2026-12-09)。
+     *
+     * <p><b>为什么</b>:合单生单把多张采购订单并进一张暂收单,台账却只写了 1 行、{@code source_form_no}
+     * 记的是第一张订单 ⇒ 其它订单去查台账**一行都查不到**,前端只好用 {@code appendOrphanRows} 合成一行
+     * 标「未登记台账」(实例 {@code SL-2026-12-0077} 三条行只登记了 {@code YJ-20261127-02})。
+     *
+     * <p><b>怎么拆</b>:按 {@code form_flow_link} 的 {@code (source_form_no, source_line_key)} 分组;
+     * 第一组沿用原行(id 不能变 —— 单据表头「批次键」存的就是它),其余组复用/新插一行,
+     * 再把该组的链接 {@code batch_id} 指过去。第二遍进来时各组已一一对应,不会再动(幂等)。
+     *
+     * <p><b>数量</b> = 该行占用合计 + 该行赠品数量(赠品不占额度,所以不在 link 里,按目标行上的
+     * 「赠品数量」补回来,否则拆完合计会比单据少)。
+     */
+    private void splitByLines(int batchId) {
+        List<Map<String, Object>> grp = jdbc.queryForList(
+                "SELECT f.source_form_no AS src, ISNULL(f.source_line_key, N'') AS lk,"
+                        + " CONVERT(decimal(18,4), SUM(COALESCE(f.linked_quantity, 0))) AS qty,"
+                        + " MIN(f.id) AS minLink, MIN(f.target_line_key) AS tlk"
+                        + " FROM form_flow_link f WHERE f.batch_id = ?"
+                        + " GROUP BY f.source_form_no, ISNULL(f.source_line_key, N'')"
+                        + " ORDER BY MIN(f.id)", batchId);
+        if (grp.isEmpty()) return;
+
+        List<Map<String, Object>> hdr = jdbc.queryForList(
+                "SELECT TOP 1 id, source_panel_code AS panel, batch_no AS bno, status AS st,"
+                        + " target_panel_code AS tgtP, target_form_no AS tgtNo, create_by AS cby,"
+                        + " create_time AS ct FROM yj_doc_batch WHERE id = ?", batchId);
+        if (hdr.isEmpty()) return;
+        Map<String, Object> h = hdr.get(0);
+        String panel = str(h.get("panel"));
+        String tgtP = str(h.get("tgtP"));
+        String tgtNo = str(h.get("tgtNo"));
+        String bno = str(h.get("bno"));
+
+        int i = 0;
+        for (Map<String, Object> g : grp) {
+            String src = str(g.get("src"));
+            String lk = str(g.get("lk"));
+            double q = doubleOf(g.get("qty")) + giftOf(tgtP, str(g.get("tlk")));
+            if (i == 0) {
+                jdbc.update("UPDATE yj_doc_batch SET source_form_no=?, batch_seq=?, source_line_key=?, batch_qty=?"
+                                + " WHERE id=?",
+                        src, freeSeq(panel, src, batchId), lk.isEmpty() ? null : lk, q, batchId);
+            } else {
+                Integer reuse = firstInt("SELECT TOP 1 id FROM yj_doc_batch"
+                                + " WHERE source_panel_code=? AND source_form_no=? AND ISNULL(source_line_key, N'')=?"
+                                + "   AND ISNULL(batch_no, N'')=ISNULL(?, N'')"
+                                + "   AND ISNULL(target_form_no, N'')=ISNULL(?, N'')"
+                                + " ORDER BY id",
+                        panel, src, lk, bno, tgtNo);
+                int rowId = reuse != null ? reuse : insertLineRow(panel, src, lk, bno, q, h, tgtP, tgtNo);
+                jdbc.update("UPDATE form_flow_link SET batch_id=? WHERE batch_id=? AND source_form_no=?"
+                        + " AND ISNULL(source_line_key, N'')=?", rowId, batchId, src, lk);
+            }
+            i++;
+        }
+    }
+
+    /** 该 (来源单) 下一个空闲 batch_seq(唯一索引 UX_yj_doc_batch_active 只约束 ACTIVE) */
+    private int freeSeq(String panel, String src, Integer excludeId) {
+        // ⚠ 不要写成 `(? IS NULL OR id<>?)` 再传 null:SQL Server 推断不出参数类型会直接报错
+        Integer max = excludeId == null
+                ? jdbc.queryForObject("SELECT ISNULL(MAX(batch_seq), 0) FROM yj_doc_batch WITH (UPDLOCK, HOLDLOCK)"
+                                + " WHERE source_panel_code=? AND source_form_no=?",
+                        Integer.class, panel, src)
+                : jdbc.queryForObject("SELECT ISNULL(MAX(batch_seq), 0) FROM yj_doc_batch WITH (UPDLOCK, HOLDLOCK)"
+                                + " WHERE source_panel_code=? AND source_form_no=? AND id<>?",
+                        Integer.class, panel, src, excludeId);
+        int seq = (max == null ? 0 : max) + 1;
+        while (true) {
+            Integer clash = jdbc.queryForObject("SELECT COUNT(*) FROM yj_doc_batch"
+                            + " WHERE source_panel_code=? AND source_form_no=? AND batch_seq=? AND status='ACTIVE'",
+                    Integer.class, panel, src, seq);
+            if (clash == null || clash == 0) return seq;
+            seq++;
+        }
+    }
+
+    /** 补一行按明细行登记的台账(同批号/同去向单/同状态),返回新行 id */
+    private int insertLineRow(String panel, String src, String lk, String bno, double qty,
+                              Map<String, Object> hdr, String tgtP, String tgtNo) {
+        String sql = "INSERT INTO yj_doc_batch (source_panel_code, source_form_no, batch_seq, batch_no, batch_qty,"
+                + " status, target_panel_code, target_form_no, create_by, create_time, remark, source_line_key)"
+                + " VALUES (?,?,?,?,?,?,?,?,?,ISNULL(?,SYSDATETIME()),N'按明细行登记(2026-12-09)',?)";
+        String st = str(hdr.get("st"));
+        org.springframework.jdbc.support.GeneratedKeyHolder kh = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        jdbc.update(con -> {
+            java.sql.PreparedStatement ps = con.prepareStatement(sql, java.sql.Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, panel);
+            ps.setString(2, src);
+            ps.setInt(3, freeSeq(panel, src, null));
+            ps.setString(4, bno);
+            ps.setBigDecimal(5, java.math.BigDecimal.valueOf(qty));
+            ps.setString(6, st.isEmpty() ? "ACTIVE" : st);
+            ps.setString(7, tgtP);
+            ps.setString(8, tgtNo);
+            ps.setString(9, str(hdr.get("cby")));
+            ps.setTimestamp(10, toTs(hdr.get("ct")));
+            ps.setString(11, lk.isEmpty() ? null : lk);
+            return ps;
+        }, kh);
+        for (Map<String, Object> keys : kh.getKeyList()) {
+            for (Object v : keys.values()) if (v instanceof Number n) return n.intValue();
+        }
+        throw new IllegalStateException("按明细行登记台账失败:" + panel + " " + src + " " + lk);
+    }
+
+    /**
+     * 该目标行上的「赠品数量」(没有该字段/查不到按 0)。
+     * 赠品不建占用链接(不占可送额度),所以按明细行拆台账时要从目标行补回来。
+     */
+    private double giftOf(String tgtPanel, String targetLineKey) {
+        if (tgtPanel.isEmpty() || targetLineKey.isEmpty() || !targetLineKey.contains("#")) return 0d;
+        String idPart = targetLineKey.substring(targetLineKey.lastIndexOf('#') + 1).trim();
+        int id;
+        try { id = Integer.parseInt(idPart); } catch (NumberFormatException e) { return 0d; }
+        String lineTable = firstStr("SELECT line_table FROM yj_panel WHERE panel_code=?", tgtPanel);
+        if (lineTable == null || lineTable.isBlank()) return 0d;
+        String col = firstStr("SELECT col_name FROM yj_field WHERE panel_code=? AND label=N'赠品数量'", tgtPanel);
+        if (col == null || col.isBlank()) return 0d;
+        try {
+            Double v = jdbc.queryForObject("SELECT COALESCE(TRY_CAST([" + col + "] AS decimal(18,4)), 0)"
+                    + " FROM " + lineTable + " WHERE id=?", Double.class, id);
+            return v == null ? 0d : v;
+        } catch (Exception e) {
+            return 0d;
+        }
+    }
+
+    private static double doubleOf(Object o) {
+        if (o instanceof Number n) return n.doubleValue();
+        try { return Double.parseDouble(String.valueOf(o)); } catch (Exception e) { return 0d; }
+    }
+
+    private static java.sql.Timestamp toTs(Object o) {
+        if (o instanceof java.sql.Timestamp ts) return ts;
+        if (o instanceof java.time.LocalDateTime dt) return java.sql.Timestamp.valueOf(dt);
+        return null;
     }
 
     // ==================== 批次号取号 / 自洽(2026-10-04 口径) ====================
@@ -655,6 +806,24 @@ public class BatchService {
     }
 
     private static String str(Object o) { return o == null ? "" : String.valueOf(o).trim(); }
+
+    private Integer firstInt(String sql, Object... args) {
+        try {
+            List<Integer> l = jdbc.queryForList(sql, Integer.class, args);
+            return l.isEmpty() ? null : l.get(0);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String firstStr(String sql, Object... args) {
+        try {
+            List<String> l = jdbc.queryForList(sql, String.class, args);
+            return l.isEmpty() ? null : l.get(0);
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     /** 反查:某批次号的台账行(历史格式号与同号留痕取最近一次使用) */
     public Map<String, Object> batchOf(String batchNo) {

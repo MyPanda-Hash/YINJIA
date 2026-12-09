@@ -5654,3 +5654,4 @@ migrate-asm-proc-name-not-required-20261208.sql
 #   按照当前的理论最高灌料重量*各个物料的比例得出的最终的单只比例重量,然后再乘订单数」。
 #   幂等;两账套(HSDZ_MES / HSDZ_MES_TEST)都执行。
 migrate-mix-bom-overage-20261208.sql
+migrate-doc-batch-per-line-20261209.sql
