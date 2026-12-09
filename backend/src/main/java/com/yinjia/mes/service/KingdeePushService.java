@@ -892,6 +892,32 @@ public class KingdeePushService {
             log.info("{}[{}]含 0 价行(赠品):本次推送带 ignore_warn=true,否则金蝶会静默吞掉该分录", docLabel, docNo);
         }
 
+        // ★★ 2026-12-09 真凶(第二轮实推定案):**一张单里同时有「挂完整源单的行」和「不挂源单的行」时,
+        //   金蝶会按源单下推重建分录 ⇒ 不挂源单那条(赠品)直接被丢掉**,接口照样 errcode=0、单号照给。
+        //   ignore_warn 只管"0 价操作确认",管不了这件事(实测:A 不挂源单→2 行都在;B 首行挂源单→只剩 1 行;
+        //   把两者顺序对调也一样丢)。现场 PI-2026-12-0134 的赠品行就是这么没的。
+        //   解法(已实推验证):**分两段推** —— 先建草稿(只带挂源单的行),再用 `id` update 把不挂源单的行补进去;
+        //   update 不走下推校验,补进来的赠品行落在 src_seq=0(既不占订单已入库、也不会被丢)。
+        //   取证:tools/archive/_pi-gift-erp-20261209/README.md(U1/U2 段)。
+        boolean anySrcRow = false, anyFreeRow = false;
+        for (JsonNode en : entities) {
+            if (en.hasNonNull("src_bill_type_id")) anySrcRow = true;
+            else anyFreeRow = true;
+        }
+        boolean needAppendPass = anySrcRow && anyFreeRow;
+        List<ObjectNode> appendRows = new ArrayList<>();
+        if (needAppendPass) {
+            ArrayNode keep = json.createArrayNode();
+            for (JsonNode en : entities) {
+                if (en.hasNonNull("src_bill_type_id")) keep.add(en);
+                else appendRows.add((ObjectNode) en);
+            }
+            body.set("material_entity", keep);
+            log.info("{}[{}]本单既有挂源单的行、也有不挂源单的行:先只推挂源单的 {} 行,"
+                            + "建好单再用 update 补进 {} 行(金蝶下推会丢弃不挂源单的行)",
+                    docLabel, docNo, keep.size(), appendRows.size());
+        }
+
         // ⑤ 推送(纯 Java HTTP)
         long tPrepared = System.currentTimeMillis();
         String apiPath = isOrder ? "/jdy/v2/scm/pur_order"
@@ -926,6 +952,12 @@ public class KingdeePushService {
         }
         if (erpBillNo.isBlank()) throw new RuntimeException("金蝶未返回单号");
 
+        // ⑤a 第二段:把不挂源单的行(赠品)用 update 补进刚建好的草稿(见上方 needAppendPass 那段说明)
+        String appendWarn = "";
+        if (needAppendPass && !appendRows.isEmpty()) {
+            appendWarn = appendRowsViaUpdate(apiPath, body, erpBillId, erpBillNo, appendRows, docLabel, docNo);
+        }
+
         // ⑤b 推送后核对分录数(2026-12-09):只对本单**含 0 价行**的情况查一次详情,平时零开销。
         //     金蝶的"操作确认"吞行是**静默的**(errcode=0、单号照给),不核对就永远发现不了。
         String entryLostWarn = "";
@@ -951,13 +983,89 @@ public class KingdeePushService {
             extraWarn += "；注意(超收风险):" + String.join("；", poQuotaNotes);
         }
         out.put("message", "已成功转入金蝶ERP，ERP单号: " + erpBillNo + "（请在金蝶界面审核）"
-                + linkWarning + soLinkWarning + qcReturnWhWarn + extraWarn + entryLostWarn);
+                + linkWarning + soLinkWarning + qcReturnWhWarn + extraWarn + appendWarn + entryLostWarn);
         if (!entryLostWarn.isEmpty()) out.put("分录缺失", entryLostWarn);
+        if (!appendWarn.isEmpty()) out.put("补行失败", appendWarn);
         // 耗时留痕(2026-11-12「转ERP 反应好慢」):拆成"准备(档案/源单解析)"与"金蝶保存"两段,
         // 下次再报慢,直接看日志就知道是本地缓存冷启动还是金蝶侧慢,不用再猜。
         log.info("转ERP[{}] 完成:总 {}ms(准备 {}ms,金蝶保存 {}ms)", docNo,
                 System.currentTimeMillis() - tBegin, tPrepared - tBegin, tPushed - tPrepared);
         return out;
+    }
+
+    // ══════════ 第二段推送:给已建好的金蝶单补「不挂源单的行」══════════
+
+    /** 补行失败时拼进返回 message 的现场提示(占位:金蝶单号 / 失败原因) */
+    private static final String APPEND_FAIL_NOTE =
+            "；⚠ 金蝶单 %s 已建好,但「不挂源单的行」(赠品)补进去失败:%s —— 请到金蝶核对该单是否缺行";
+
+    /**
+     * 把**不挂源单的行**(赠品行)补进刚建好的金蝶单。
+     *
+     * <p>为什么不能一次推完(2026-12-09 实推定案,见 {@code tools/archive/_pi-gift-erp-20261209/README.md}):
+     * 金蝶保存接口只要看到某行带完整 src 组(单据类型 + src_inter_id + src_entry_id),就会**按源单下推重建
+     * 分录**,把没挂源单的行整条丢掉 —— 无论它排在第几行、是不是 is_free。而带 `id` 的 update 走的是普通
+     * 更新路径,**不触发下推重建**,补进去的赠品行落在 {@code src_seq=0}(不占订单已入库,正是要的效果)。
+     *
+     * <p>做法:先按 seq 取回报文里已建分录的 entry id,把原分录(带 id、字段原样)整份回传,
+     * 后面追加不挂源单的行。任何一步失败都**不抛异常**(金蝶那张单已经建了,抛出去会让现场以为没转成、
+     * 再点一次就变成两张),只 warn + 返回提示拼进 message。
+     *
+     * @return 失败提示(成功返回空串)
+     */
+    private String appendRowsViaUpdate(String apiPath, ObjectNode body, String billId, String billNo,
+                                       List<ObjectNode> appendRows, String docLabel, String docNo) {
+        try {
+            Map<String, String> dp = new TreeMap<>();
+            dp.put("id", billId);
+            JsonNode entries = kingdeeGet(apiPath + "_detail", dp).path("material_entity");
+            Map<Integer, String> idBySeq = new HashMap<>();
+            int maxSeq = 0;
+            if (entries.isArray()) {
+                for (JsonNode e : entries) {
+                    int seq = e.path("seq").asInt(-1);
+                    String eid = e.path("id").asText("");
+                    if (seq > 0 && !eid.isEmpty()) {
+                        idBySeq.put(seq, eid);
+                        maxSeq = Math.max(maxSeq, seq);
+                    }
+                }
+            }
+            if (idBySeq.isEmpty()) {
+                log.warn("{}[{}] 补赠品行:回读金蝶单 {} 没有返回分录 id,本次未补(请到金蝶手工加赠品行)",
+                        docLabel, docNo, billNo);
+                return String.format(APPEND_FAIL_NOTE, billNo, "金蝶详情接口没有返回分录 id");
+            }
+            ObjectNode upd = body.deepCopy();
+            upd.put("id", billId);
+            ArrayNode arr = json.createArrayNode();
+            int seq = 0;
+            for (JsonNode en : upd.withArray("material_entity")) {
+                seq++;
+                ObjectNode copy = ((ObjectNode) en).deepCopy();
+                String eid = idBySeq.get(seq);
+                if (eid != null) copy.put("id", eid);   // 原分录必须带 id,否则会被当成"新增"
+                arr.add(copy);
+            }
+            for (ObjectNode extra : appendRows) {
+                extra.put("seq", ++seq);                 // 行号接在后面(金蝶 update 允许新增行)
+                arr.add(extra.deepCopy());
+            }
+            upd.set("material_entity", arr);
+            JsonNode res2 = postJson(apiPath, upd);
+            if (res2.path("errcode").asInt(-1) != 0) {
+                String err = res2.path("description_cn").asText(res2.path("description").asText(res2.toString()));
+                log.warn("{}[{}] 补赠品行失败:{} (金蝶单 {})", docLabel, docNo, err, billNo);
+                return String.format(APPEND_FAIL_NOTE, billNo, err);
+            }
+            log.info("{}[{}] 已用 update 把 {} 行不挂源单的行(赠品)补进金蝶单 {}",
+                    docLabel, docNo, appendRows.size(), billNo);
+            return "";
+        } catch (Exception e) {
+            log.warn("{}[{}] 补赠品行异常({}) :金蝶单 {} 已建好但可能缺行,请到金蝶核对",
+                    docLabel, docNo, e.getMessage(), billNo);
+            return String.format(APPEND_FAIL_NOTE, billNo, e.getMessage());
+        }
     }
 
     // ══════════ 推送后核对(2026-12-09:0 价赠品行被金蝶静默吞行)══════════
