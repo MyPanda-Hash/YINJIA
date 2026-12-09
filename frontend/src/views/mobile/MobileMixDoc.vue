@@ -147,7 +147,7 @@
       </div>
     </section>
 
-    <!-- 分锅混料(2026-12-09):最大混料重量**落库**在工单行上,关掉页面再进来还在;
+    <!-- 分锅混料(2026-12-09):最大混料重量**只在页面内缓存**(不写库,刷新/换单即丢);
          每锅按「剩余应投 × 本锅重量 ÷ 剩余合计」折算本批应投 -->
     <section v-if="!readOnly" class="mp-card">
       <div class="mp-sec">
@@ -241,9 +241,6 @@
           <el-button size="large" @click="cancelLock">{{ tt('取消') }}</el-button>
         </div>
         <div class="mp-qty-tip" :class="{ warn: !scaleOk }">{{ qtyTip }}</div>
-        <!-- 同一物料换了物料批次:允许继续确认(会新增一行、本批应投按实投分摊),
-             但现场多半应该先提交这一锅再开下一锅(配料批次号 +1) -->
-        <div v-if="batchWarn" class="mp-qty-tip warn">{{ batchWarn }}</div>
       </template>
 
       <div v-if="!cur" class="mp-hint">
@@ -477,8 +474,6 @@ let weightTimer = null
 const lastBatch = ref(null)
 /** 只读单:这一工单行还剩多少(决定要不要给「继续下一锅」) */
 const remainInfo = ref(null)
-/** 同一物料换了物料批次的提示(允许继续,但提醒会新增一行) */
-const batchWarn = ref('')
 
 const errText = ref('')
 const okText = ref('')
@@ -604,7 +599,6 @@ watch([woNo, lineNo, docNo], () => {
 function softReset() {
   matText.value = ''
   cur.value = null
-  batchWarn.value = ''
   lastBatch.value = null
   remainInfo.value = null
   // 换单/换模式时工艺参数跟着重来(下一张单的默认值由 load() 重新给)
@@ -748,13 +742,8 @@ async function scanMaterial() {
       待投: Number(d.待投) || 0,
       批号: String(d.物料批次 || p.batch || ''),
     }
-    // 同一物料换物料批次:允许(多行、按实投分摊本批应投),但提示一句 ——
-    // 现场通常应该先把这一锅提交了,下一锅的配料批次号会自动 +1(2026-12-09 口径)
-    const prev = rows.value.find((r) => r.编码 === cur.value.编码 && r.批号)
-    const nowBatch = String(cur.value.批号 || '').trim()
-    batchWarn.value = prev && nowBatch && prev.批号 !== nowBatch
-      ? `${tt('本锅已投过该物料的另一批次')}(${prev.批号});${tt('继续确认会新增一行,本锅应投按实投分摊;要分开记请先提交本锅')}`
-      : ''
+    // 同一物料换物料批次不在这里提示:后端 scanMaterial 直接拦(一锅一个物料批次,见
+    // MixScanService.batchConflict),批次不同的提示由那条错误文案负责,页面不再另说一套。
     // 不解锁数量、也不预填:数字由秤实时给,人只负责核对与确认
     if (scaleOk.value && scaleVal.value > 0) {
       okText.value = `${tt('电子秤当前读数')}: ${fmtQty(scaleVal.value)} ${cur.value.单位 || ''}`
@@ -889,7 +878,6 @@ async function submit() {
     }
     matText.value = ''
     cur.value = null
-    batchWarn.value = ''
     // 工艺参数换到下一锅:开始/结束时间重新默认(开始取新一批的首笔扫码时间、结束=现在);
     // **转速 / 物料水分沿用上一锅**(用户口径 2026-12-09:填过一次接着下一锅不用再填;
     // 只在本次页面内缓存,换单据/退出页面就没了,不落库)
@@ -1169,7 +1157,7 @@ function stopScalePolling() {
 .mp-q-scale { margin-top: 2px; font-size: 10px; font-weight: 400; color: var(--el-text-color-placeholder); text-align: right; }
 
 /* ── 分锅混料(2026-12-09)────────────────────────────────────────────────── */
-/* 最大混料重量:整行输入框 + 保存按钮(现场戴手套点,别做小) */
+/* 最大混料重量:整行输入框(现场戴手套点,别做小;输入即记住,没有保存按钮) */
 .mp-weight { margin-top: 10px; }
 .mp-weight :deep(.el-input) { flex: 1; min-width: 0; }
 .mp-weight :deep(.el-input__wrapper) { min-height: 44px; }

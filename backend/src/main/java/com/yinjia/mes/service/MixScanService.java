@@ -562,7 +562,7 @@ public class MixScanService {
             rowIdOf.put(code, longOf(d.get("行id")));
         }
 
-        // 分锅口径:整单应投 / 已混 / 剩余 / 本批应投(最大混料重量来自工单行,已落库)
+        // 分锅口径:整单应投 / 已混 / 剩余 / 本批应投(最大混料重量来自请求,页面内缓存、不落库)
         BatchPlan plan = batchPlanOf(woNo, useLine, maxWeight);
 
         List<Map<String, Object>> bom = bomRowsOf(product);
@@ -627,7 +627,7 @@ public class MixScanService {
         // 2026-12-08:超额数量随清单带回(应投已含它;页面可提示「含超额 3%」,不改计算)
         out.put("超额数量", bom.isEmpty() ? "" : trim(bom.get(0).get("超额数量")));
         out.put("应投合计", round4(requiredSum).doubleValue());
-        // ↓ 2026-12-09 分锅混料:最大混料重量已落库(plang.混料最大重量),关掉页面再进来不丢
+        // ↓ 2026-12-09 分锅混料:最大混料重量**只在页面内缓存**(不落库),这里原样回给页面
         out.put("最大混料重量", plan.maxWeight());
         out.put("整单应投合计", plan.requiredKg());
         out.put("已投合计", plan.doneKg());

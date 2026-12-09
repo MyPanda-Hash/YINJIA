@@ -7373,6 +7373,8 @@ export default {
     '这张单没有子批次:请回电脑端补子批次后再拍': 'This document has no sub batch: add sub batches on the PC first',
     '重拍': 'Retake',
     '子批次': 'Sub batch',
+    // ── 2026-12-09 自制料:子批次后面填「数量」(二维码第三段取总数量) ──
+    '如 25.5': 'e.g. 25.5',
     '自制料制程拍照': 'In-house Material Process Photos',
     // ── 2026-12-05 第二轮:标签码三种形态 + 标签样张 ──
     '三种标签码都认:物料编码 / 物料编码|批次号|数量 / 物料编码|批次号|重量(半成品打印出的就是这个);同一条码扫两次只记一件': 'All three label codes are accepted: item code / item code|batch|qty / item code|batch|weight (this is the one printed by Semi-finished Printing); scanning the same code twice records only one piece',
@@ -7514,8 +7516,6 @@ export default {
     '每锅最多': 'Max per batch',
     '填的重量比剩余还大,本锅按剩余': 'The weight is larger than the remaining amount; this batch uses the remaining',
     '混': 'mixed',
-    '本锅已投过该物料的另一批次': 'This batch already used another batch of this material',
-    '继续确认会新增一行,本锅应投按实投分摊;要分开记请先提交本锅': ' continuing adds a row and splits this batch\'s requirement by actual weight; to record them separately, submit this batch first',
     '配料批次号': 'Mixing batch no.',
     '已提交的混料单只能查看;这一工单行还有剩余时,底栏「继续下一锅」接着配下一锅;「去称重 / 打半成品标」接着做半成品':
       'A submitted mixing document is read-only; when this work-order line still has material left, use "Continue next batch" below to mix the next batch, or "Weigh & print semi-finished label" to continue with semi-finished pieces',

@@ -1599,7 +1599,8 @@ async function doSplit() {
 }
 
 /** 撤回切单:仅「切出来的子工单」可撤回;后端再校验无报工/入库/领料/结案/再切分 */
-async function onUnsplit() {  const r = splitTarget()
+async function onUnsplit() {
+  const r = splitTarget()
   if (!r) return
   if (!r.源工单号) { ElMessage.warning(tt('该工单不是切出的子工单,无需撤回')); return }
   try {
@@ -1645,7 +1646,6 @@ async function doReplenish() {
   // 与后端同一口径(可补门槛 + 整笔补),前端只做即时提示;真正拦截在后端
   const v = validateReplenishQty(info, q)
   if (!v.ok) { ElMessage.warning(v.message); return }
-  const gap = Number(info['待补产数量']) || 0
   try {
     await ElMessageBox.confirm(
       `${tt('确认为')} ${info['工单号']}#${info['工单行号']} ${tt('补建一张新工单，数量')} ${num(q)}?`,
