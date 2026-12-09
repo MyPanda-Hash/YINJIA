@@ -7529,6 +7529,8 @@ export default {
     '本工单行还没混完：点「继续下一锅」接着扫料(物料批次和上一锅一样就沿用同一个配料批次号,只换混料记录序号)；本锅的半成品可以先称重打标':
       'This work-order line is not finished yet: tap "Continue next batch" to scan more material (the same mixing batch no. is reused while the material batches stay the same; only the record sequence changes). You can weigh and label this batch first',
     '最大混料重量没记住,请检查网络后重试': 'The max mix weight was not saved: check the network and try again',
+    '最大混料重量只在本页记住(不写库、刷新或换单后需重填)：每锅按它折算各种料应投；不填 = 一锅把剩余全部混完。物料批次和上一锅完全一样时沿用同一个配料批次号,只换混料记录序号':
+      'The max mix weight is kept on this page only (not saved; re-enter it after a refresh or when switching documents): each batch splits the material requirement by it; leave empty to mix all remaining material in one batch. When the material batches are exactly the same as the previous batch, the same mixing batch no. is reused and only the record sequence changes',
   },
 
 }

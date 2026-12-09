@@ -269,7 +269,7 @@ test('mixProgress:空清单不算 ok(没有可确认的料也不能提交空单)
 test('buildScanPayload:字段名与后端 /px/mix/scan 一致,含 计划用量 与 实际用量', () => {
   const order = { 工单号: 'GD-2026-10-0089', 工单行号: 3, 工单行id: 88, 产品编码: 'A-32-01', 产品名称: '炭棒' }
   const line = { 编码: 'YJ-TJHZ-001', 名称: '雅可比CS', 单位: 'kg', 应投: 226.18 }
-  const body = buildScanPayload({ order, line, qty: 226.1849, batch: '20261118001' })
+  const body = buildScanPayload({ order, line, qty: 226.1849, batch: '20261118001', maxWeight: 12 })
   assert.equal(body.工单号, 'GD-2026-10-0089')
   assert.equal(body.工单行号, 3)
   assert.equal(body.工单行id, 88)
@@ -280,6 +280,8 @@ test('buildScanPayload:字段名与后端 /px/mix/scan 一致,含 计划用量 �
   assert.equal(body.实际用量, 226.1849)   // 4 位收敛
   assert.equal(body.物料批次, '20261118001')  // 物料码里的批号要落库(纸面「物料批次」列)
   assert.equal(body.单位, 'kg')
+  // 页面内缓存的最大混料重量随请求带上(服务端现算本批应投,不落库)
+  assert.equal(body.最大混料重量, 12)
 })
 
 test('buildScanPayload:没有行 id 时不下发该字段(后端 longOrNull 会兜底)', () => {
@@ -374,19 +376,23 @@ test('checkMixParams:转速/物料水分选填,空着也放行', () => {
   assert.deepEqual(r.values, { 开始时间: '2026-12-06 09:01', 结束时间: '2026-12-06 09:20', 转速: '', 物料水分: '' })
 })
 
-test('buildSaveDocPayload:提交体带工艺参数,字段名与后端 saveDoc 逐字对应', () => {
+test('buildSaveDocPayload:提交体带工艺参数 + 页面内缓存的最大混料重量,字段名与后端 saveDoc 逐字对应', () => {
   const body = buildSaveDocPayload({
     order: { 工单号: 'GD-2026-12-0001', 工单行号: 2, 工单行id: 9 },
     params: { 开始时间: '2026-12-06T09:01', 结束时间: '2026-12-06 09:20', 转速: ' 1200 ', 物料水分: '8.5%' },
+    maxWeight: 10,
   })
   assert.deepEqual(body, {
     工单号: 'GD-2026-12-0001',
     工单行号: 2,
+    最大混料重量: 10,
     开始时间: '2026-12-06 09:01',
     结束时间: '2026-12-06 09:20',
     转速: '1200',
     物料水分: '8.5%',
   })
+  // 不填最大混料重量 → 0(服务端按"一锅混完剩余"处理),字段仍然在场
+  assert.equal(buildSaveDocPayload({ order: { 工单号: 'GD-1' }, params: {} }).最大混料重量, 0)
   // 确认人由服务端按提交账号自动写(图1「扫码后根据账户自动填」)⇒ 前端不传
   assert.ok(!('确认人' in body))
 })
@@ -445,8 +451,8 @@ test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDoc
   assert.doesNotMatch(tplOnly, /allow-create/, 'el-select + allow-create 会吞输入,禁止再用')
   // 缺格不许提交,提交体必须由纯函数组装(字段名与后端 saveDoc 逐字对应,单测已钉)
   assert.match(vue, /checkMixParams\(/, '提交前必须过 checkMixParams 校验')
-  assert.match(vue, /buildSaveDocPayload\(\{ order: head\.value, params: params\.value \}\)/,
-    '提交体必须由 buildSaveDocPayload 组装(别在组件里手拼字段)')
+  assert.match(vue, /buildSaveDocPayload\(\{\s*order: head\.value, params: params\.value, maxWeight: Number\(maxWeightText\.value\) \|\| 0,?\s*\}\)/,
+    '提交体必须由 buildSaveDocPayload 组装,并带上页面内缓存的最大混料重量')
 })
 
 test('扫码混料明细页:手机端**不打混料报表**,提交后进半成品称重/打标(2026-12-06;2026-12-09 改为停在本页给结果卡)', () => {
@@ -467,14 +473,16 @@ test('扫码混料明细页:手机端**不打混料报表**,提交后进半成�
   assert.match(vue, /去称重 \/ 打半成品标/, '底栏文案')
 })
 
-test('扫码混料明细页:分锅混料 —— 最大混料重量落库 + 本批应投 + 提交本锅(2026-12-09)', () => {
+test('扫码混料明细页:分锅混料 —— 最大混料重量只在页面内缓存 + 本批应投 + 提交本锅(2026-12-09)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
   const tpl = vue.replace(/<!--[\s\S]*?-->/g, '')
-  // 用户口径:「需要填写最大混料重量…填写的最大重量需要…固定下来,保持不会被关闭后台清零」
-  // ⇒ 必须发请求落库(工单行级),不能只存页面变量
+  // 用户口径(2026-12-09 二次修正):「这个不需要写库,只需要在页面内缓存」
+  // ⇒ 不允许有 /px/mix/weight 这种落库动作,也不许回填库里的值;值只随 task/scan/save 带上去
   assert.match(tpl, /最大混料重量/, '页面上要有最大混料重量')
-  assert.match(vue, /request\.post\('\/px\/mix\/weight'/, '最大混料重量要落库(关掉页面再进来不丢)')
+  assert.doesNotMatch(vue, /\/px\/mix\/weight/, '最大混料重量不写库(只在页面内缓存)')
+  assert.doesNotMatch(vue, /最大混料重量: Number\(d\.最大混料重量\)/, '不从服务端回填最大混料重量(服务端不存)')
+  assert.match(vue, /maxWeight: Number\(maxWeightText\.value\) \|\| 0/, '取数(task)要带上页面内的最大混料重量')
   assert.match(tpl, /本批应投/, '明细主口径 = 本批应投(不是整单应投)')
   assert.match(tpl, /剩余应投合计/, '要显示还剩多少')
   assert.match(tpl, /本锅混料重量/, '要显示这一锅多重')

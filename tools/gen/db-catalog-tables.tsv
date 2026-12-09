@@ -231,7 +231,7 @@ TABLE	dbo	outh	出库流水(2026-09-30 由遗留纺织表 outh 重建为 MES 语
 TABLE	dbo	pack_confirm	封箱确认单据头(单据编号/装箱日期/状态/审核人;记录内容见 pack_confirm_detail)	1	32
 TABLE	dbo	pack_confirm_detail	封箱确认明细表(一行一条:产品编号/装箱数量/装箱人/确认人/主管签名)	1	32
 TABLE	dbo	permission	权限明细表(经典 HSDZ:USERID 账号 × MODULE1 模块 × RW 权限位 × GROP 分组;MES 权限走 yj_role/yj_role_panel,本表仅存档)	1550	18
-TABLE	dbo	plang	工单	514	95
+TABLE	dbo	plang	工单	514	97
 TABLE	dbo	plang_pc	工单排产	451	77
 TABLE	dbo	Porder	采购单	12	93
 TABLE	dbo	qc_asm_insp_detail	组装成品检验单行表(检验项目/标准/实测/判定;组装成品另有 数量+处理方式)	1360	28
@@ -332,7 +332,7 @@ TABLE	dbo	rd_sample_nondev_detail	（外部）非开发样品申请单-明细（
 TABLE	dbo	rd_sample_nondev_head	（外部）非开发样品申请单-头（研发管理·样品）。版式与「外部开发样品申请单」一致；销售录单、刘磊/王光珍审核、其他人只读。	0	24
 TABLE	dbo	rd_scale_detail	阻垢性能测试行表	0	38
 TABLE	dbo	rd_scale_head	阻垢性能测试头表	0	43
-TABLE	dbo	rd_selfmade_detail	自制料-制程记录录入-明细（研发管理·自制料）。一行=一个子批次，流程卡/配料表为附件格。	1	14
+TABLE	dbo	rd_selfmade_detail	自制料-制程记录录入-明细（研发管理·自制料）。一行=一个子批次，流程卡/配料表为附件格。	1	15
 TABLE	dbo	rd_selfmade_head	自制料-制程记录录入-头（研发管理·自制料）。一条=一个主批次。	1	12
 TABLE	dbo	rd_sinter_tolerance	烧结尺寸表:烧结车间模具对应的炭棒内外径与公差对照(配方计算按车间+型号带出尺寸)	60	38
 TABLE	dbo	rd_soak_detail	浸泡安全测试行表	0	33
@@ -390,7 +390,7 @@ TABLE	dbo	yj_doc_modify_log	归档单修改记录(修改前后差异快照与审
 TABLE	dbo	yj_doc_status	单据状态表(shr审核/canceled作废/stopped中止/pending审批中/archived归档/modify_state修改态)	6127	31
 TABLE	dbo	yj_erp_wh_map	金蝶(ERP)仓库编码 → MES 仓库编码 映射(条码/库存面板按此把外部仓归到 MES 仓;改口径只改数据)	2	7
 TABLE	dbo	yj_ext_bind_log	动态字段绑定审计(bind绑定/retire退绑/clear清空;备用列池操作留痕)	2	8
-TABLE	dbo	yj_field	面板字段注册表(列名/中文标签/类型/字典SQL/参照面板/位置query|header|detail/必填)	5599	21
+TABLE	dbo	yj_field	面板字段注册表(列名/中文标签/类型/字典SQL/参照面板/位置query|header|detail/必填)	5600	21
 TABLE	dbo	yj_field_view	角色字段视图(2026-11-13):同一面板在不同角色下"显示/隐藏哪些字段、按什么顺序"。行存在=该角色显式设定,行不存在=跟随系统整体(yj_field);只存显隐与角色内序号,栏名仍走系统整体	0	9
 TABLE	dbo	yj_form_approval	审批记录表（提交/通过/驳回/弃审全留痕）	5608	10
 TABLE	dbo	yj_locale	语言表(启用语言清单,插行即出现语言切换器)	10	5
@@ -403,7 +403,7 @@ TABLE	dbo	yj_print_task	自动打印·任务缓存(2026-11-16)。一行=一条�
 TABLE	dbo	yj_report_template	报表模板表(ADR-0002:DB 存储精细模板,上传即编译校验生效免重启;template_code 唯一,panel_code 绑定面板)	3	11
 TABLE	dbo	yj_role	角色表(角色编码/名称/is_admin)	20	5
 TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2049	5
-TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	957	3
+TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	962	3
 TABLE	dbo	yj_share_file	共享文件表(研发管理·全公司共享资料:标准/测试报告/认证报告;1行=1份文件,文件本体存yj_attachment,权限=指定人上传改删、其余仅查阅)	0	37
 TABLE	dbo	yj_share_file_cat	共享文件分类表(树形 parent_id,研发管理·共享文件模块;分类可增减,有文件或子分类时禁删)	13	8
 TABLE	dbo	yj_std_lib	标准库(lib_code+item_code 内容片段,供文书面板引用)	272	11

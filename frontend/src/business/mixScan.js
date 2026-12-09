@@ -318,6 +318,8 @@ export function buildScanPayload(p) {
     计划用量: round4(line.本批应投 != null ? line.本批应投 : line.应投),
     实际用量: round4(p?.qty),
     单位: String(line.单位 || '').trim(),
+    // 页面上的最大混料重量(kg):只在页面内缓存,**不落库**,带上来让服务端现算本批应投
+    最大混料重量: round4(p?.maxWeight),
   }
 }
 
@@ -395,8 +397,9 @@ export function checkMixParams(p) {
  * 字段名与后端 {@code MixScanService.saveDoc} 逐字对应(数据键中文,ADR-0001);
  * 确认人由服务端按**提交账号**自动写(图1「扫码后根据账户自动填」),前端不传。
  *
- * @param {{ order?: object, params?: object }} p
- * @returns {object} {工单号, 工单行号, 开始时间, 结束时间, 转速, 物料水分}
+ * @param {{ order?: object, params?: object, maxWeight?: number }} p
+ *   maxWeight = 页面上的最大混料重量(只在页面内缓存,不落库;带给服务端现算本批应投)
+ * @returns {object} {工单号, 工单行号, 最大混料重量, 开始时间, 结束时间, 转速, 物料水分}
  */
 export function buildSaveDocPayload(p) {
   const order = p?.order || {}
@@ -404,6 +407,7 @@ export function buildSaveDocPayload(p) {
   return {
     工单号: String(order.工单号 || '').trim(),
     工单行号: Number(order.工单行号) || 0,
+    最大混料重量: round4(p?.maxWeight),
     开始时间: values.开始时间,
     结束时间: values.结束时间,
     转速: values.转速,

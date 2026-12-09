@@ -5671,3 +5671,15 @@ migrate-wol-replenish-perm-20261209.sql
 # 2026-12-09 补工单:结案守卫触发器纳入「补产计划量」(否则欠产行按新口径结案会被触发器静默改回 N)
 #   幂等(CREATE OR ALTER);两账套都执行。
 migrate-plang-ja-guard-replenish-20261209.sql
+
+# 2026-12-09 自制料(RD_SELFMADE):明细加「数量」+ 二维码改 材料名#主批次#总数量
+#   用户口径:「为当前的自制料增加填写数量子批次后面,并修改当前的二维码格式为
+#   材料名#主批次#总数量(就是所有的子批次填写的数量之和)」。
+#   本脚本:rd_selfmade_detail 加 [数量] decimal(18,4) + 列注明 + yj_field(seq=25) + 译名。
+#   幂等;两账套(HSDZ_MES / HSDZ_MES_TEST)都执行。
+migrate-selfmade-qty-20261209.sql
+# ── 2026-12-09 撤掉「最大混料重量落库」:改成手机页面内缓存(不写库) ──────────────
+#   用户口径:「这个不需要写库,只需要在页面内缓存」⇒ plang 删掉当天上午加的 [混料最大重量];
+#   服务端改为每次 task/scanMaterial/save 随请求带上该值现算本批应投。
+#   ⚠ 先换 jar 再跑本脚本(旧 jar 还会 SELECT 这一列)。幂等;两账套都执行。
+migrate-drop-mix-max-weight-20261209.sql

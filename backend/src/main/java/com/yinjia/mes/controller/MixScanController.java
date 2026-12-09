@@ -101,39 +101,16 @@ public class MixScanController {
      *
      * <p>与 {@code GET /px/mobilePick/doc?id=} 同位:页面拿这一份就能画抬头、解锁区与明细。
      *
-     * @param orderNo 工单号
-     * @param lineNo  工单行号
+     * @param orderNo   工单号
+     * @param lineNo    工单行号
+     * @param maxWeight 页面上的最大混料重量(kg;只用于现算本批应投,**不落库**)
      */
     @GetMapping("/task")
     public ApiResult<Map<String, Object>> task(@RequestParam String orderNo,
-                                               @RequestParam(required = false, defaultValue = "0") int lineNo) {
+                                               @RequestParam(required = false, defaultValue = "0") int lineNo,
+                                               @RequestParam(required = false, defaultValue = "0") double maxWeight) {
         perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
-        return ApiResult.ok(mix.taskOf(orderNo, lineNo));
-    }
-
-    /**
-     * 保存「最大混料重量」(2026-12-09):工单行级设置,落 {@code plang.混料最大重量}。
-     *
-     * <p>用户口径:「需要填写最大混料重量,然后根据这个混料重量计算这一次混料需要的物料重量。
-     * 填写的最大重量需要在当前的这次工单混料能固定下来,保持不会被关闭后台清零」⇒
-     * 存库(不是页面内存),重新打开单据/换手机登录都还在;后面每一锅按它折算本批应投。
-     *
-     * @param body {工单号, 工单行号, 最大混料重量}
-     */
-    @PostMapping("/weight")
-    public ApiResult<Map<String, Object>> weight(@RequestBody Map<String, Object> body) {
-        perm.requireAnyPerm(PagePanelRegistry.MIX_SCAN, "混料重量", PERM_SAVE);
-        String woNo = body.get("工单号") == null ? "" : String.valueOf(body.get("工单号"));
-        Object rawLine = body.get("工单行号");
-        int lineNo = rawLine instanceof Number n ? n.intValue() : 0;
-        Object rawWeight = body.get("最大混料重量");
-        double weight;
-        try {
-            weight = rawWeight == null ? 0d : Double.parseDouble(String.valueOf(rawWeight).trim());
-        } catch (NumberFormatException e) {
-            throw new IllegalArgumentException("最大混料重量要填数字(kg)");
-        }
-        return ApiResult.ok(mix.saveWeight(woNo, lineNo, weight));
+        return ApiResult.ok(mix.taskOf(orderNo, lineNo, maxWeight));
     }
 
     /**
@@ -142,7 +119,7 @@ public class MixScanController {
      * <p>与 {@code POST /px/mobilePick/scanMaterial} 同位:命中才把数量框放出来,
      * 数量默认填电子秤读数,点「确认」才走 {@code /scan} 落库。
      *
-     * @param body {工单号, 工单行号, 物料编号}
+     * @param body {工单号, 工单行号, 物料编号, 最大混料重量?}
      */
     @PostMapping("/scanMaterial")
     public ApiResult<Map<String, Object>> scanMaterial(@RequestBody Map<String, Object> body) {
@@ -151,7 +128,17 @@ public class MixScanController {
         Object rawLine = body.get("工单行号");
         int lineNo = rawLine instanceof Number n ? n.intValue() : 0;
         String code = body.get("物料编号") == null ? "" : String.valueOf(body.get("物料编号"));
-        return ApiResult.ok(mix.scanMaterial(woNo, lineNo, code));
+        // 最大混料重量只是页面上的输入值(不落库):带上来现算本批应投
+        Object rawWeight = body.get("最大混料重量");
+        double maxWeight = 0d;
+        if (rawWeight != null) {
+            try {
+                maxWeight = Double.parseDouble(String.valueOf(rawWeight).trim());
+            } catch (NumberFormatException ignored) {
+                maxWeight = 0d;
+            }
+        }
+        return ApiResult.ok(mix.scanMaterial(woNo, lineNo, code, maxWeight));
     }
 
     /**

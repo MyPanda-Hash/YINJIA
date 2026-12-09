@@ -236,7 +236,7 @@ public class MixScanService {
      * 直接加原始数字会把 30000(g) 和 181(kg) 加成一个没有意义的数。
      * 已混量取**已提交单据的计划用量**(草稿行是还没混完的账,不算)。
      */
-    private BatchPlan batchPlanOf(String woNo, int lineNo) {
+    private BatchPlan batchPlanOf(String woNo, int lineNo, double maxWeight) {
         String wo = trim(woNo);
         Map<String, Double> required = new LinkedHashMap<>();
         Map<String, String> units = new LinkedHashMap<>();
@@ -285,7 +285,6 @@ public class MixScanService {
         requiredKg = round4(requiredKg).doubleValue();
         doneKg = round4(doneKg).doubleValue();
         remainKg = round4(remainKg).doubleValue();
-        double maxWeight = maxWeightOf(wo, lineNo);
         double batchKg = remainKg <= MIN_BATCH_KG ? 0d
                 : (maxWeight > MIN_BATCH_KG ? Math.min(maxWeight, remainKg) : remainKg);
         if (remainKg > MIN_BATCH_KG) {
@@ -312,56 +311,9 @@ public class MixScanService {
         return amount;
     }
 
-    /** 工单行填的「最大混料重量」(没填/缺列 = 0) */
-    private double maxWeightOf(String woNo, int lineNo) {
-        String wo = trim(woNo);
-        if (wo.isEmpty() || !maxWeightCol()) return 0d;
-        try {
-            List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(混料最大重量,0) AS w FROM dbo.plang"
-                            + " WHERE pl_no = ? AND pl_xc = ? AND ISNULL(asp_cancel,'N') <> 'Y'", wo, lineNo);
-            return rows.isEmpty() ? 0d : round4(rows.get(0).get("w")).doubleValue();
-        } catch (Exception e) {
-            log.warn("取工单行最大混料重量失败(按没填处理) 工单={} 行={} 原因={}", wo, lineNo, e.getMessage());
-            return 0d;
-        }
-    }
-
-    /**
-     * **保存最大混料重量**(手机端填一次就落库,关掉页面再进来还在)。
-     *
-     * <p>用户口径(2026-12-09):「填写的最大重量需要在当前的这次工单混料能固定下来,
-     * 保持不会被关闭后台清零」⇒ 存 {@code plang.混料最大重量}(工单行级),
-     * 不放在页面内存、也不随混料单提交清掉。
-     *
-     * @param woNo   工单号
-     * @param lineNo 工单行号
-     * @param weight 最大混料重量(kg,> 0)
-     * @return {工单号, 工单行号, 最大混料重量, 剩余应投合计, 本批混料重量, 已混批次}
-     */
-    @Transactional
-    public Map<String, Object> saveWeight(String woNo, int lineNo, double weight) {
-        String wo = trim(woNo);
-        if (wo.isEmpty()) throw new IllegalArgumentException("请先扫工单码");
-        if (!(weight > 0)) throw new IllegalArgumentException("最大混料重量要大于 0");
-        if (!maxWeightCol()) {
-            throw new IllegalStateException("库还没有「混料最大重量」列:请先执行"
-                    + " tools/migrate-mix-batch-no-20261209.sql");
-        }
-        int n = jdbc.update("UPDATE dbo.plang SET 混料最大重量 = ? WHERE pl_no = ? AND pl_xc = ?"
-                        + " AND ISNULL(asp_cancel,'N') <> 'Y'",
-                round4(weight), wo, lineNo);
-        if (n == 0) throw new IllegalArgumentException("没有找到工单行 " + wo + " #" + lineNo);
-        BatchPlan plan = batchPlanOf(wo, lineNo);
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("工单号", wo);
-        out.put("工单行号", lineNo);
-        out.put("最大混料重量", plan.maxWeight());
-        out.put("剩余应投合计", plan.remainKg());
-        out.put("本批混料重量", plan.batchKg());
-        out.put("已混批次", plan.batches());
-        return out;
-    }
+    // 2026-12-09 口径修正:最大混料重量**不写库**、也不存 plang ——
+    // 它只是手机页面的输入值,每次 task / scanMaterial / save 随请求带上来(见各方法的 maxWeight 参数),
+    // 服务端按它现算本锅应投;刷新/换单后页面自己就没了(用户口径「只需要在页面内缓存」)。
 
     /**
      * 这一锅该用哪个配料批次号(2026-12-09 口径修正)。
@@ -545,7 +497,7 @@ public class MixScanService {
      *          排产数量, 批号, 上次单号, 明细:[{行id, 物料编号, 物料名称, 规格型号, 单位,
      *          应投, 实投, 待投, 物料批次, 已确认}], 进度:{done,total,ok}}
      */
-    public Map<String, Object> taskOf(String orderNo, int lineNo) {
+    public Map<String, Object> taskOf(String orderNo, int lineNo, double maxWeight) {
         String woNo = trim(orderNo);
         if (woNo.isEmpty()) throw new IllegalArgumentException("请先扫工单码或输入工单号");
         Map<String, Object> wo = tail(workOrderLines(woNo, lineNo));
@@ -573,7 +525,7 @@ public class MixScanService {
         }
 
         // 分锅口径:整单应投 / 已混 / 剩余 / 本批应投(最大混料重量来自工单行,已落库)
-        BatchPlan plan = batchPlanOf(woNo, useLine);
+        BatchPlan plan = batchPlanOf(woNo, useLine, maxWeight);
 
         List<Map<String, Object>> bom = bomRowsOf(product);
         List<Map<String, Object>> lines = new ArrayList<>();
@@ -692,17 +644,18 @@ public class MixScanService {
      * <p>只做校验与取数,**不落库**:物料不在本工单行的《混料物料清单》里就明确拒绝并列出该投哪些料;
      * 命中则回该行的应投/已投/待投与单位,页面据此把数量框解锁(默认填电子秤读数)。
      *
-     * @param orderNo 工单号
-     * @param lineNo  工单行号
-     * @param code    物料编码(物料码 {@code 存货编码|批号} 的前半段)
+     * @param orderNo   工单号
+     * @param lineNo    工单行号
+     * @param code      物料编码(物料码 {@code 存货编码|批号} 的前半段)
+     * @param maxWeight 页面上的最大混料重量(kg;0 = 没填)—— 只用于现算本批应投,不落库
      * @return {物料编号, 物料名称, 规格型号, 单位, 应投, 实投, 待投, 物料批次, 行id, 排产数量}
      */
-    public Map<String, Object> scanMaterial(String orderNo, int lineNo, String code) {
+    public Map<String, Object> scanMaterial(String orderNo, int lineNo, String code, double maxWeight) {
         String woNo = trim(orderNo);
         String matCode = trim(code);
         if (woNo.isEmpty()) throw new IllegalArgumentException("请先扫工单码");
         if (matCode.isEmpty()) throw new IllegalArgumentException("请先扫描或输入物料编码");
-        Map<String, Object> task = taskOf(woNo, lineNo);
+        Map<String, Object> task = taskOf(woNo, lineNo, maxWeight);
         int useLine = intOf(task.get("工单行号"));
         double planQty = dbl(task.get("排产数量"));
         String product = trim(task.get("产品编码"));
@@ -909,8 +862,10 @@ public class MixScanService {
         }
         requireAllConfirmed(woNo, woLine, draft);
 
-        // 本批口径由**服务端**重算(不信任界面传上来的数字):剩余多少就混多少,最后一锅自然收口
-        BatchPlan plan = batchPlanOf(woNo, woLine);
+        // 本批口径由**服务端**重算(不信任界面传上来的数字):剩余多少就混多少,最后一锅自然收口。
+        // 最大混料重量从请求带上来(页面内缓存,不落库),没有就一锅混完剩余。
+        double maxWeight = dbl(body.get("最大混料重量"));
+        BatchPlan plan = batchPlanOf(woNo, woLine, maxWeight);
         if (plan.batchKg() <= MIN_BATCH_KG) {
             throw new IllegalStateException("本工单行已没有可混的料(剩余应投为 0):"
                     + "请检查《混料物料清单》或已经混完的数量;要加混请先在清单里补用量");
@@ -1918,29 +1873,9 @@ public class MixScanService {
         return ready;
     }
 
-    /** {@code plang.混料最大重量}(工单行级设置;缺列时手机端按"没填"处理,不拦作业) */
-    private volatile Boolean maxWeightColReady;
-
-    private boolean maxWeightCol() {
-        Boolean ready = maxWeightColReady;
-        if (ready != null) return ready;
-        try {
-            Integer n = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.plang')"
-                            + " AND name = N'混料最大重量'", Integer.class);
-            ready = n != null && n > 0;
-        } catch (Exception e) {
-            ready = false;
-        }
-        if (!ready) {
-            log.warn("plang 缺「混料最大重量」列:请先执行 tools/migrate-mix-batch-no-20261209.sql;"
-                    + "本次按'没有设置最大混料重量'处理(一锅 = 剩余全部)");
-        }
-        maxWeightColReady = ready;
-        return ready;
-    }
-
-    /** 记录/纸面查询里「分批」三列的 SELECT 片段(缺列时给常量,查询不 500) */
+    /**
+     * 记录/纸面查询里「分批」三列的 SELECT 片段(缺列时给常量,查询不 500)
+     */
     private String batchSelectCols(String alias) {
         if (!batchCols()) return ", N'' AS 配料批次号, 0 AS 混料重量, 0 AS 混料批次";
         String a = alias == null || alias.isEmpty() ? "" : alias + ".";
