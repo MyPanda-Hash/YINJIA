@@ -363,6 +363,74 @@ public class MixScanService {
         return out;
     }
 
+    /**
+     * 这一锅该用哪个配料批次号(2026-12-09 口径修正)。
+     *
+     * <p>用户原话:「物料批次完全一样就一直用同一个配料批次号,只变换这个混料记录序号。」
+     * ⇒ 号的身份是**物料批次组合**,不是锅次:
+     * <ul>
+     *   <li>本锅每行 (物料编号, 物料批次) 的集合与**上一锅**(同工单行最近一张已提交单)完全一样
+     *       ⇒ 沿用上一锅的配料批次号,只把「混料批次」(第几锅/记录序号)+1;</li>
+     *   <li>集合不同(换了任何一个物料批次)⇒ 取下一个号({@link #nextBatchNo()})。</li>
+     * </ul>
+     * 比较用排序后的 `物料编号|物料批次` 串,行序/重复不影响判断。
+     */
+    private String batchNoFor(String woNo, int lineNo, List<Map<String, Object>> draft) {
+        if (!batchCols()) return nextBatchNo();
+        String sig = batchSignature(draft);
+        try {
+            String lastDoc = first(jdbc.queryForList(
+                    "SELECT TOP 1 单据编号 FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ?"
+                            + " AND 标记 = ? AND 单据编号 IS NOT NULL AND LTRIM(RTRIM(单据编号)) <> ''"
+                            + " ORDER BY id DESC", String.class, woNo, lineNo, MARK_SAVED));
+            if (lastDoc != null && !lastDoc.trim().isEmpty()) {
+                List<Map<String, Object>> prev = jdbc.queryForList(
+                        "SELECT ISNULL(物料编号,N'') AS 物料编号, ISNULL(物料批次,N'') AS 物料批次"
+                                + " FROM dbo.wo_mixing_list WHERE 单据编号 = ? AND 标记 = ?"
+                                + " AND ISNULL(asp_cancel,'N') <> 'Y'", lastDoc.trim(), MARK_SAVED);
+                if (sig.equals(batchSignature(prev))) {
+                    String no = first(jdbc.queryForList(
+                            "SELECT TOP 1 配料批次号 FROM dbo.wo_mixing_list WHERE 单据编号 = ?",
+                            String.class, lastDoc.trim()));
+                    if (no != null && !no.trim().isEmpty()) {
+                        log.info("[扫码混料] 物料批次与上一锅一致,沿用配料批次号 {} 工单={} 行={}",
+                                no.trim(), woNo, lineNo);
+                        return no.trim();
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("配料批次号沿用判断失败(本次取新号) 工单={} 行={} 原因={}", woNo, lineNo, e.getMessage());
+        }
+        return nextBatchNo();
+    }
+
+    /** 一锅的「物料批次组合」指纹:排序去重后的 `物料编号|物料批次` 串 */
+    private static String batchSignature(List<Map<String, Object>> rows) {
+        java.util.TreeSet<String> set = new java.util.TreeSet<>();
+        for (Map<String, Object> r : rows) {
+            String code = trim(r.get("物料编号"));
+            if (code.isEmpty()) continue;
+            set.add(code + "|" + trim(r.get("物料批次")));
+        }
+        return String.join(";", set);
+    }
+
+    /** 这一工单行**上一锅**的配料批次号(没有/缺列给空串);下一锅是否沿用取决于扫到的物料批次 */
+    private String lastBatchNoOf(String woNo, int lineNo) {
+        String wo = trim(woNo);
+        if (wo.isEmpty() || !batchCols()) return "";
+        try {
+            String no = first(jdbc.queryForList(
+                    "SELECT TOP 1 配料批次号 FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ?"
+                            + " AND 标记 = ? AND 单据编号 IS NOT NULL AND LTRIM(RTRIM(单据编号)) <> ''"
+                            + " ORDER BY id DESC", String.class, wo, lineNo, MARK_SAVED));
+            return no == null ? "" : no.trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     /** 取一个配料批次号:{@code yyyyMMdd} + 2 位当日流水(一天超过 99 锅就自动变 3 位) */
     private String nextBatchNo() {
         String day = LocalDate.now().format(BATCH_DAY_FMT);
@@ -576,8 +644,10 @@ public class MixScanService {
         out.put("剩余应投合计", plan.remainKg());
         out.put("本批混料重量", plan.batchKg());
         out.put("已混批次", plan.batches());
-        // 下一批的配料批次号只做**提示**(真正取号在提交时,两台手机同时提交时以服务端为准)
-        out.put("下一配料批次号", plan.remainKg() > MIN_BATCH_KG ? nextBatchNo() : "");
+        // 2026-12-09(口径修正):配料批次号 = **按物料批次组合**的号 ——
+        // 上一锅的物料批次完全一样就沿用同一个号,只换「混料记录序号」(第几锅);
+        // 物料批次一变才取新号。这里只回**上一锅**的号给页面参考(下一锅是否沿用取决于扫到的批次)。
+        out.put("上次配料批次号", lastBatchNoOf(woNo, useLine));
         out.put("明细", lines);
         Map<String, Object> prog = new LinkedHashMap<>();
         prog.put("done", done);
@@ -847,7 +917,8 @@ public class MixScanService {
         }
 
         String docNo = nextDocNo();
-        String batchNo = nextBatchNo();
+        // 2026-12-09 口径修正:物料批次与上一锅完全一样 ⇒ 沿用同一个配料批次号,只换混料批次(记录序号)
+        String batchNo = batchNoFor(woNo, woLine, draft);
         int batchSeq = plan.batches() + 1;
         // 工艺参数(图1:开始/结束时间、转速、物料水分 = 手动输入)
         java.sql.Timestamp startAt = parseTs(body.get("开始时间"), "开始时间");

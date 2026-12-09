@@ -36,12 +36,15 @@
   「手机扫码混料需要能够将当前的料多次混料,需要填写最大混料重量,然后根据这个混料重量
     计算这一次混料需要的物料重量。填写的最大重量需要在当前的这次工单混料能固定下来,
     保持不会被关闭后台清零。」
-  ⇒ ① 页面顶部加「分锅混料」卡:**最大混料重量填一次落库**(plang.混料最大重量,重进不丢),
-       显示 整单应投 / 已投 / 剩余 / 本锅混料重量 / 下一配料批次号;
+  ⇒ ① 页面顶部加「分锅混料」卡:**最大混料重量输入即落库**(plang.混料最大重量,重进不丢;
+       2026-12-09 口径修正:不再点「保存」,输入自动记住),
+       显示 整单应投 / 已投 / 剩余 / 本锅混料重量 / 上一锅配料批次号;
      ② 明细行主口径从「应投」改成 **本批应投**(= 剩余应投 × 本锅重量 ÷ 剩余合计);
-     ③ 提交按钮改「提交本锅」:落一张混料单(配料批次号 = yyyyMMdd+当日流水,换一锅 +1),
+     ③ 提交按钮改「提交本锅」:落一张混料单(**配料批次号按物料批次组合取号** ——
+        与上一锅完全一样就沿用同一个号、只换混料记录序号/第几锅;批次一变才 +1),
         **停在本页**给结果卡 —— 「去称重 / 打半成品标」与「继续下一锅」由现场点;
-     ④ 已提交的单(只读)底栏也给「继续下一锅」(还有剩余时),不用重新扫工单码。
+     ④ 已提交的单(只读)底栏也给「继续下一锅」(还有剩余时),不用重新扫工单码;
+     ⑤ 转速/物料水分**填一次接着下一锅沿用**(只在页面内缓存;换单据/退出页面不保留、不落库)。
 
   【与生产领料的三点小区别(其余一模一样)】
   ① **数量来自电子秤实时读数(只读)**:扫物料解锁 → 数字自己跳 → 核对无误点「确认」;
@@ -140,7 +143,7 @@
       <div class="mp-hint">
         {{ lastBatch.是否混完
           ? tt('本工单行的料已经全部混完：去称这一锅的半成品、打标识卡即可')
-          : tt('本工单行还没混完：点「继续下一锅」接着扫料(配料批次号会自动 +1)；本锅的半成品可以先称重打标') }}
+          : tt('本工单行还没混完：点「继续下一锅」接着扫料(物料批次和上一锅一样就沿用同一个配料批次号,只换混料记录序号)；本锅的半成品可以先称重打标') }}
       </div>
     </section>
 
@@ -162,16 +165,21 @@
           clearable
           inputmode="decimal"
           :placeholder="tt('如 50（kg）')"
-          @input="weightEditing = true"
+          @input="onWeightInput"
         />
-        <el-button size="large" :loading="savingWeight" @click="saveWeight">{{ tt('保存') }}</el-button>
+        <!-- 2026-12-09 口径:不再点「保存」—— 输入即自动记住(落库在工单行,关掉页面再进来还在) -->
+        <span class="mp-weight-state" :class="{ busy: savingWeight }">
+          {{ savingWeight ? tt('记住中…') : weightSaved ? tt('已记住') : '' }}
+        </span>
       </div>
       <div class="mp-batch-info">
         <span>{{ tt('本锅混料重量') }} <b>{{ fmtQty(head.本批混料重量) }} kg</b></span>
-        <span>{{ tt('下一配料批次号') }} <b class="mono">{{ head.下一配料批次号 || '—' }}</b></span>
+        <span>
+          {{ tt('上一锅配料批次号') }} <b class="mono">{{ head.上次配料批次号 || '—' }}</b>
+        </span>
       </div>
       <div class="mp-hint">
-        {{ tt('最大混料重量填一次就固定在本工单行(关掉页面再进来还在)：每锅按它折算各种料应投；不填 = 一锅把剩余全部混完') }}
+        {{ tt('最大混料重量输入即记住(不用点保存)：每锅按它折算各种料应投；不填 = 一锅把剩余全部混完。物料批次和上一锅完全一样时沿用同一个配料批次号,只换混料记录序号') }}
       </div>
     </section>
 
@@ -459,9 +467,13 @@ const matLoading = ref(false)
 const saving = ref(false)
 const submitting = ref(false)
 
-/** 2026-12-09 分锅混料:最大混料重量(落库在工单行,关掉页面再进来还在) */
+/** 2026-12-09 分锅混料:最大混料重量(落库在工单行;**输入即记住**,不需要点保存) */
 const maxWeightText = ref('')
 const savingWeight = ref(false)
+/** 自动记住成功后短暂显示「已记住」 */
+const weightSaved = ref(false)
+let weightSavedTimer = null
+let weightSaveTimer = null
 /** 用户正在改重量输入框时,load() 不要用库里的值覆盖他(否则打字打到一半被回填) */
 const weightEditing = ref(false)
 /** 本锅提交结果(提交后停在页面上,"继续下一锅 / 去称重"由现场点) */
@@ -600,6 +612,9 @@ function softReset() {
   // 最大混料重量是新单的设置,先清空,load() 再把库里的值带回来
   maxWeightText.value = ''
   weightEditing.value = false
+  weightSaved.value = false
+  if (weightSaveTimer) { clearTimeout(weightSaveTimer); weightSaveTimer = null }
+  if (weightSavedTimer) { clearTimeout(weightSavedTimer); weightSavedTimer = null }
   clearMsg()
 }
 
@@ -680,7 +695,8 @@ async function load() {
       剩余应投合计: Number(d.剩余应投合计) || 0,
       本批混料重量: Number(d.本批混料重量) || 0,
       已混批次: Number(d.已混批次) || 0,
-      下一配料批次号: String(d.下一配料批次号 || ''),
+      // 上一锅的配料批次号(2026-12-09 口径:物料批次一样就沿用它,只换混料记录序号)
+      上次配料批次号: String(d.上次配料批次号 || ''),
     }
     // 最大混料重量:库里有的值回填到输入框(用户正在改就不打断)
     if (!weightEditing.value) {
@@ -873,8 +889,10 @@ async function submit() {
     matText.value = ''
     cur.value = null
     batchWarn.value = ''
-    // 工艺参数换到下一锅重新默认(开始时间取新一批的首笔扫码时间,结束时间=现在)
-    params.value = { 开始时间: '', 结束时间: '', 转速: '', 物料水分: '' }
+    // 工艺参数换到下一锅:开始/结束时间重新默认(开始取新一批的首笔扫码时间、结束=现在);
+    // **转速 / 物料水分沿用上一锅**(用户口径 2026-12-09:填过一次接着下一锅不用再填;
+    // 只在本次页面内缓存,换单据/退出页面就没了,不落库)
+    params.value = { 开始时间: '', 结束时间: '', 转速: params.value.转速, 物料水分: params.value.物料水分 }
     // 服务端为准:重拉(剩余/本批应投/已混锅数全跟着库走)
     weightEditing.value = false
     await load()
@@ -889,31 +907,38 @@ async function submit() {
 }
 
 /**
- * 保存「最大混料重量」:落库到工单行({@code plang.混料最大重量}),关掉页面再进来还在。
+ * 最大混料重量:**输入即自动记住**(2026-12-09 口径修正,不再点「保存」)。
  *
- * <p>用户口径(2026-12-09):「填写的最大重量需要在当前的这次工单混料能固定下来,
- * 保持不会被关闭后台清零」—— 所以这里必须发请求落库,不能只存在页面上。
+ * <p>防抖 800ms 落库到工单行({@code plang.混料最大重量});清空 = 取消上限(一锅混完剩余)。
+ * 落库后重拉一次单据,让「本锅混料重量 / 本批应投」立刻按新上限折算。
+ * 不弹成功提示(输入过程反复提示很吵),只把「已记住」显示 1.5 秒。
  */
-async function saveWeight() {
-  const v = Number(maxWeightText.value)
-  if (!(v > 0)) {
-    errText.value = tt('最大混料重量要大于 0(kg)')
-    return
-  }
+function onWeightInput() {
+  weightEditing.value = true
+  weightSaved.value = false
+  if (weightSaveTimer) clearTimeout(weightSaveTimer)
+  weightSaveTimer = setTimeout(() => { weightSaveTimer = null; autoSaveWeight() }, 800)
+}
+
+async function autoSaveWeight() {
+  const raw = String(maxWeightText.value == null ? '' : maxWeightText.value).trim()
+  const v = Number(raw)
+  // 清空:不发请求(保留库里的值,下次进来还在);填了才落库
+  if (!raw || !(v > 0)) return
+  if (Math.abs(v - Number(head.value.最大混料重量 || 0)) < 1e-9) { weightSaved.value = true; return }
   savingWeight.value = true
-  clearMsg()
   try {
-    const remain = Number(head.value.剩余应投合计) || 0
     await request.post('/px/mix/weight', {
       工单号: woNo.value, 工单行号: lineNo.value, 最大混料重量: v,
     })
     weightEditing.value = false
+    weightSaved.value = true
+    if (weightSavedTimer) clearTimeout(weightSavedTimer)
+    weightSavedTimer = setTimeout(() => { weightSaved.value = false }, 1500)
+    // 重拉:本锅重量 / 本批应投按新上限折算(load 会清提示,所以不写 okText)
     await load()
-    okText.value = remain > 0 && v > remain
-      ? `${tt('已保存')}:${tt('填的重量比剩余还大,本锅按剩余')} ${fmtQty(remain)} kg ${tt('混')}`
-      : `${tt('已保存')}:${tt('每锅最多')} ${fmtQty(v)} kg`
   } catch (e) {
-    errText.value = errMsgOf(e) || tt('保存失败')
+    errText.value = errMsgOf(e) || tt('最大混料重量没记住,请检查网络后重试')
   } finally {
     savingWeight.value = false
   }
@@ -1181,6 +1206,9 @@ function stopScalePolling() {
   font-size: 12px; color: var(--el-text-color-secondary);
 }
 .mp-batch-info b { font-weight: 600; color: var(--el-text-color-regular); font-variant-numeric: tabular-nums; }
+/* 自动记住的轻提示(输入即落库;不点保存) */
+.mp-weight-state { flex: none; min-width: 40px; font-size: 11px; color: var(--el-color-success); }
+.mp-weight-state.busy { color: var(--el-text-color-secondary); }
 /* 本锅提交结果卡:绿边强调「这一锅已经落库」 */
 .mp-batch-done { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
 .mp-done-actions { margin-top: 10px; }

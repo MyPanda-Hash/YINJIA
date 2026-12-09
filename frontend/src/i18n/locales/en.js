@@ -7520,6 +7520,15 @@ export default {
     '已提交的混料单只能查看;这一工单行还有剩余时,底栏「继续下一锅」接着配下一锅;「去称重 / 打半成品标」接着做半成品':
       'A submitted mixing document is read-only; when this work-order line still has material left, use "Continue next batch" below to mix the next batch, or "Weigh & print semi-finished label" to continue with semi-finished pieces',
     '本锅投料': 'This batch feeding',
+    // ── 2026-12-09(口径修正):配料批次号按物料批次组合复用 + 最大混料重量输入即记住 ──
+    '上一锅配料批次号': 'Previous mixing batch no.',
+    '记住中…': 'Saving…',
+    '已记住': 'Saved',
+    '最大混料重量输入即记住(不用点保存)：每锅按它折算各种料应投；不填 = 一锅把剩余全部混完。物料批次和上一锅完全一样时沿用同一个配料批次号,只换混料记录序号':
+      'The max mix weight is remembered as you type (no Save button): each batch splits the material requirement by it; leave empty to mix all remaining material in one batch. When the material batches are exactly the same as the previous batch, the same mixing batch no. is reused and only the record sequence changes',
+    '本工单行还没混完：点「继续下一锅」接着扫料(物料批次和上一锅一样就沿用同一个配料批次号,只换混料记录序号)；本锅的半成品可以先称重打标':
+      'This work-order line is not finished yet: tap "Continue next batch" to scan more material (the same mixing batch no. is reused while the material batches stay the same; only the record sequence changes). You can weigh and label this batch first',
+    '最大混料重量没记住,请检查网络后重试': 'The max mix weight was not saved: check the network and try again',
   },
 
 }
