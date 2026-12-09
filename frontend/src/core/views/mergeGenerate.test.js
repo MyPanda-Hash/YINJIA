@@ -429,7 +429,7 @@ test('⑧ 退货回冲按归一化行号匹配(否则 1 与 1.0000 对不上 ⇒
 test('⑨ 金蝶采购退货单(erp_pur_ret_line)并入退货回冲,且防重复计算', () => {
   const batch = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/BatchService.java', import.meta.url), 'utf8')
   assert.match(batch, /FROM erp_pur_ret_line/, '要读金蝶采购退货镜像表')
-  assert.match(batch, /金蝶单据状态[^=]*\) = N'C'/, '只认已审核(C)的退货单')
+  // 2026-12-09 口径已放宽(用户口径「只要金蝶那边有退货单就返回已退回」)⇒ C 与 Z 都算,断言跟着改\n  assert.match(batch, /金蝶单据状态[^=]*\)\s*IN \(N'C', N'Z'\)/, '认已审核(C)与已作废/暂存(Z)的退货单')
   // 去重:MES 自己的暂收退回单也能转ERP,同一笔退货不能算两次
   assert.match(batch, /NOT EXISTS \(SELECT 1 FROM qc_return q/, '要与 MES 已推金蝶的退回单去重')
   // 缺表要降级 + 留痕,不许静默失败
