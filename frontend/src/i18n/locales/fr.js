@@ -2503,6 +2503,8 @@ export default {
     '有效': 'Actif',
     '已释放': 'Libéré',
     '批次号': 'N° de lot',
+    '批次号按物料自动取号,整张单统一一个;改了所有行都按这个号打': 'Le numéro de lot est généré automatiquement par article, un seul par document ; la modification s\'applique à toutes les lignes',
+    '请填写批次号(必填)': 'Veuillez saisir le numéro de lot (obligatoire)',
     '送料批次台账': 'Registre des lots de livraison',
     '台账': 'Registre',
     '本批送料数量': 'Qté livrée (lot)',

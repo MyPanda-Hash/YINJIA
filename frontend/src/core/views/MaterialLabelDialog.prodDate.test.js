@@ -29,8 +29,8 @@ const cardsOfBody = src.slice(cardsOfStart, src.indexOf('\n}', cardsOfStart) + 2
 
 test('① 界面:日期框在批次号 chip 之后(同一条 mlq-bar 里,顺序在后)', () => {
   assert.ok(barIdx > 0, '应找到 .mlq-bar')
-  // 2026-12-15 口径:批次号改成「按物料逐行取号」后,**整单不再有输入框**(号在明细行),
-  // 这里只剩一枚说明 chip(.mlq-batch-note);生产日期仍必须排在它**之后**(用户口径:批次号后面加)。
+  // 2026-12-09 口径:批次号是**整单一个、预填可改**的输入框(仍包在 .mlq-batch-note 这枚 chip 里),
+  // 生产日期必须排在它**之后**(用户口径:批次号后面加)。
   const batchAt = barBlock.indexOf('mlq-batch-note')
   const dateAt = barBlock.indexOf('mlq-prod-inp')
   assert.ok(batchAt > 0, '批次号说明 chip(.mlq-batch-note)应在 mlq-bar 里')

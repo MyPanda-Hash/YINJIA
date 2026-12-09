@@ -2507,6 +2507,8 @@ export default {
     '有效': 'Hiệu lực',
     '已释放': 'Đã giải phóng',
     '批次号': 'Số lô',
+    '批次号按物料自动取号,整张单统一一个;改了所有行都按这个号打': 'Số lô được cấp tự động theo vật tư, một số cho mỗi chứng từ; sửa sẽ áp dụng cho tất cả dòng',
+    '请填写批次号(必填)': 'Vui lòng nhập số lô (bắt buộc)',
     '送料批次台账': 'Sổ lô giao hàng',
     '台账': 'Sổ',
     '本批送料数量': 'SL giao (lô này)',

@@ -4570,6 +4570,7 @@ export default {
     '有效': 'Active',
     '已释放': 'Released',
     '批次号': 'Batch No.',
+    '批次号按物料自动取号,整张单统一一个;改了所有行都按这个号打': 'Batch No. is auto-numbered per material, one per document; editing it applies to every line',
     '送料批次台账': 'Batch Delivery Ledger',
     '台账': 'Ledger',
     '本批送料数量': 'Qty Delivered (this batch)',
