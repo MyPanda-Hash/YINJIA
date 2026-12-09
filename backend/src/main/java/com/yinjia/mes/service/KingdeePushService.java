@@ -558,11 +558,16 @@ public class KingdeePushService {
         String qtyKey = isPur || isFinIn ? "实收数量" : isQcReturn ? "退货数量" : "数量";
         String priceKey = isPur || isOrder || isMatOut || isQcReturn || isPickRet ? "单价" : "售价";
         String unitKey = isOrder ? "单位" : "计量单位";
+        /** 销售出库单 = 上面所有族都不是时的兜底支(挂销售订单也走这支) */
+        boolean isSaleOut = !isOrder && !isPur && !isMatOut && !isFinIn && !isOtherIn && !isOtherOut
+                && !isQcReturn && !isSaleRet && !isPickRet;
         // 支持金蝶 is_free(赠品标记)的单据族:采购入库 + 销售出库/销售退货(2026-12-04 用户口径
         //   「销售出库也要」)。生产领料/退料、产品入库、其他出入库、暂收退料(采购退货单)都不带 ——
         //   那些接口的行字段表里没有 is_free,带了只会多一个未知键。
-        boolean giftCapable = isPur || isSaleRet
-                || (!isOrder && !isMatOut && !isFinIn && !isOtherIn && !isOtherOut && !isQcReturn && !isPickRet);
+        boolean giftCapable = isPur || isSaleRet || isSaleOut;
+        // 支持金蝶 ignore_warn(忽略"单价为 0"的操作确认)的单据族 = 采购入库 / 暂收退料(采购退货单) /
+        //   销售退货 / 销售出库(官方字段表里带 ignore_warn 的就这四族,2026-12-09 实测)。
+        boolean ignoreWarnCapable = isPur || isQcReturn || isSaleRet || isSaleOut;
         // 行仓库编号 → 金蝶仓库id(采购订单不推仓库,不必拉)
         Map<String, String> storeIds = isOrder ? Map.of() : safeIdMap(STORE_LIST_PATH, "仓库");
         // 暂收退料单的行上**没有**仓库列,仓库只在单头且存的是**名称** ⇒ 这里先按 bs_wh 把名称换成编码,
@@ -575,6 +580,13 @@ public class KingdeePushService {
         List<String> poQuotaNotes = new ArrayList<>();
         /** 本次各行挂的采购订单分录在金蝶的完成度(**金蝶报错时**拼进人话,别让现场猜哪一行) */
         List<String> poQuotaSummary = new ArrayList<>();
+        /**
+         * 本单是否含 **0 价行**(赠品)。2026-12-09 实锤:金蝶对 price=0 的分录会先起"操作确认提示",
+         * 保存接口不带 {@code ignore_warn=true} 时**不报错、照给单号,但那一条分录直接不落库**
+         * (实例 PI-2026-12-0134:本单 2 行 550+赠品 3,金蝶 CGRK-20261209-04019 只剩 1 行 550)。
+         * 见 {@link #ENTRY_LOST_NOTE} 与推送后核对 {@link #verifyPushedEntries}。
+         */
+        boolean hasZeroPriceLine = false;
         int rowNo = 0;
         for (Map<String, Object> line : lines) {
             rowNo++;
@@ -615,8 +627,11 @@ public class KingdeePushService {
                     String unitCost = str(line.get("单位成本")); if (!unitCost.isEmpty()) e.put("unit_cost", unitCost);
                 }
             } else {
+                double linePrice = num(line, priceKey);
                 e.put("qty", num(line, qtyKey));
-                e.put("price", num(line, priceKey));
+                e.put("price", linePrice);
+                // 0 价行标记 —— 金蝶对 price=0 的分录会起「操作确认」,必须配 ignore_warn(见 ⑤ 之前)
+                if (Math.abs(linePrice) < 1e-9) hasZeroPriceLine = true;
                 // 生产领料单(生产领料单)无税金族:金蝶 inv_pick 头/行**没有** cess/tax_price/tax_amount/
                 // amount/all_amount 键(真实账套实测),MES 行表也没有 税率% 列 —— 不推税金(2026-09-28 用户口径)。
                 if (!isMatOut) { double cess = num(line, "税率%"); if (cess != 0) e.put("cess", cess); }
@@ -863,6 +878,20 @@ public class KingdeePushService {
             }
         }
 
+        // ★ 0 价行(赠品)必须显式 ignore_warn=true(2026-12-09 实锤根因):
+        //   金蝶官方字段说明(采购入库单保存 /v2/scm/pur_inbound,同族 pur_ret / sal_out_bound / sal_in_bound):
+        //     ignore_warn  boolean  "忽略操作确认提示,当price不传或等于0时ignorewarn需要为true"
+        //     (销售出库那份写得更白:「是否忽略告警信息(如:单价为0)保存,true:忽略,默认false」)
+        //   ⇒ 只发 is_free=1 是不够的:接口照样回 errcode=0、单号照给,**但 0 价那条分录不落库**。
+        //   现场实例 PI-2026-12-0134:MES 2 行(550 有价 + 赠品 3 零价),金蝶 CGRK-20261209-04019 只有
+        //   1 行 550、总金额 1265,赠品凭空消失,MES 却显示已转ERP;同族旧单(金蝶界面里手工确认过提示的)
+        //   CGRK-20260912-03190 里 0 价 is_free=true 行是在的 ⇒ 说明 金蝶 存得下,只是 API 这条要 ignore_warn。
+        //   取证:tools/archive/_pi-gift-erp-20261209/。
+        if (hasZeroPriceLine && ignoreWarnCapable) {
+            body.put("ignore_warn", true);
+            log.info("{}[{}]含 0 价行(赠品):本次推送带 ignore_warn=true,否则金蝶会静默吞掉该分录", docLabel, docNo);
+        }
+
         // ⑤ 推送(纯 Java HTTP)
         long tPrepared = System.currentTimeMillis();
         String apiPath = isOrder ? "/jdy/v2/scm/pur_order"
@@ -884,12 +913,25 @@ public class KingdeePushService {
             throw new RuntimeException(erpHumanHint(err, poQuotaSummary, poQuotaNotes));
         }
         String erpBillNo = "";
+        String erpBillId = "";
         JsonNode map = res.path("data").path("id_number_map");
         if (map.isObject()) {
-            Iterator<JsonNode> it = map.elements();
-            if (it.hasNext()) erpBillNo = it.next().asText("");
+            // id_number_map = {金蝶单据id: 金蝶单号} —— 键是 id,推送后核对分录要用它
+            Iterator<Map.Entry<String, JsonNode>> it = map.fields();
+            if (it.hasNext()) {
+                Map.Entry<String, JsonNode> first = it.next();
+                erpBillId = first.getKey();
+                erpBillNo = first.getValue().asText("");
+            }
         }
         if (erpBillNo.isBlank()) throw new RuntimeException("金蝶未返回单号");
+
+        // ⑤b 推送后核对分录数(2026-12-09):只对本单**含 0 价行**的情况查一次详情,平时零开销。
+        //     金蝶的"操作确认"吞行是**静默的**(errcode=0、单号照给),不核对就永远发现不了。
+        String entryLostWarn = "";
+        if (hasZeroPriceLine && ignoreWarnCapable) {
+            entryLostWarn = verifyPushedEntries(panelCode, docNo, erpBillId, erpBillNo, rowNo);
+        }
 
         // ⑥ 回写 MES(是否已转ERP=是 + 金蝶生成的ERP单号 + 操作人 + 时间)
         String now = LocalDateTime.now().format(FMT);
@@ -909,12 +951,64 @@ public class KingdeePushService {
             extraWarn += "；注意(超收风险):" + String.join("；", poQuotaNotes);
         }
         out.put("message", "已成功转入金蝶ERP，ERP单号: " + erpBillNo + "（请在金蝶界面审核）"
-                + linkWarning + soLinkWarning + qcReturnWhWarn + extraWarn);
+                + linkWarning + soLinkWarning + qcReturnWhWarn + extraWarn + entryLostWarn);
+        if (!entryLostWarn.isEmpty()) out.put("分录缺失", entryLostWarn);
         // 耗时留痕(2026-11-12「转ERP 反应好慢」):拆成"准备(档案/源单解析)"与"金蝶保存"两段,
         // 下次再报慢,直接看日志就知道是本地缓存冷启动还是金蝶侧慢,不用再猜。
         log.info("转ERP[{}] 完成:总 {}ms(准备 {}ms,金蝶保存 {}ms)", docNo,
                 System.currentTimeMillis() - tBegin, tPrepared - tBegin, tPushed - tPrepared);
         return out;
+    }
+
+    // ══════════ 推送后核对(2026-12-09:0 价赠品行被金蝶静默吞行)══════════
+
+    /** 金蝶实际分录少于本单时的现场提示(占位:实际行数 / 本单行数 / 金蝶单号) */
+    private static final String ENTRY_LOST_NOTE =
+            "；⚠ 金蝶该单实际分录 %d 行 < 本单 %d 行:少的那行没有存进金蝶(最常见原因 = 单价为 0 的行需要"
+                    + "「忽略操作确认」,接口照样回成功),请打开金蝶 %s 核对并手工补行后再审核";
+
+    /**
+     * 推送后核对:金蝶那张单**实际落了几条分录**,与本单推送行数是否一致。
+     *
+     * <p>为什么必须有(2026-12-09 现场事故 PI-2026-12-0134):金蝶对 {@code price=0} 的分录会先起
+     * 「操作确认提示」;保存接口不带 {@code ignore_warn=true} 时它**不报错、单号照给、那一条分录却不落库**
+     * ⇒ MES 显示"已转ERP",金蝶只有付款行(550),赠品 3 支凭空消失,对账时才发现。
+     * 上面已按官方字段说明补了 {@code ignore_warn};这里再做一次**结果核对**,把"吞行"从静默变成明示。
+     *
+     * <p>只对 4 个带 {@code is_free} 的单据族(采购入库/暂收退料/销售退货/销售出库)且本单含 0 价行时调用,
+     * 平时不增加任何请求;核对失败(网络/接口变更)**绝不影响**转ERP 结论,只留 warn。
+     *
+     * @param expected 本单推送的分录行数(= 明细行数)
+     * @return 分录少了时的现场提示(直接拼进返回 message);核对通过返回空串
+     */
+    private String verifyPushedEntries(String panelCode, String docNo, String billId, String billNo, int expected) {
+        if (billId == null || billId.isBlank() || expected <= 0) return "";
+        String detailPath = "PURCHASE_IN".equals(panelCode) ? "/jdy/v2/scm/pur_inbound_detail"
+                : "QC_RETURN".equals(panelCode) ? "/jdy/v2/scm/pur_ret_detail"
+                : "SALE_IN".equals(panelCode) ? "/jdy/v2/scm/sal_in_bound_detail"
+                : "SALE_OUT".equals(panelCode) ? "/jdy/v2/scm/sal_out_bound_detail"
+                : "";
+        if (detailPath.isEmpty()) return "";
+        try {
+            Map<String, String> dp = new TreeMap<>();
+            dp.put("id", billId);
+            JsonNode entries = kingdeeGet(detailPath, dp).path("material_entity");
+            if (!entries.isArray()) {
+                log.warn("单据[{}] 推送后核对:金蝶详情接口未返回 material_entity,跳过核对(ERP {})", docNo, billNo);
+                return "";
+            }
+            int actual = entries.size();
+            if (actual < expected) {
+                log.warn("单据[{}] 推送后核对:金蝶实际分录 {} 行 < 本单 {} 行 —— 少的分录没进金蝶"
+                        + "(0 价行需 ignore_warn),ERP单号 {}", docNo, actual, expected, billNo);
+                return String.format(ENTRY_LOST_NOTE, actual, expected, billNo);
+            }
+            log.info("单据[{}] 推送后核对:金蝶分录 {} 行,与本单一致(ERP {})", docNo, actual, billNo);
+        } catch (Exception e) {
+            log.warn("单据[{}] 推送后核对分录数失败({}):不影响转ERP 结论,请到金蝶界面核对 ERP单号 {}",
+                    docNo, e.getMessage(), billNo);
+        }
+        return "";
     }
 
     // ══════════ 计量单位解析(按当前账套动态拉取) ══════════
