@@ -51,6 +51,25 @@ public class DbSync {
     static final String USER = "yinjia";
     static final String PASS = System.getenv().getOrDefault("YINJIA_SQL_PASS", "Yinjia@2026");
 
+    /**
+     * 批量重放闸门(2026-12-09 事故后加)。
+     *
+     * <p>sync 模式对「记账哈希≠当前文件」的脚本会**逐条重放**。本仓库存量有 680 条这样的脚本
+     * (历史脚本在跑过之后又被改过字节),其中 16 个含 `DROP TABLE` 在册表 —— 裸跑一次 sync
+     * 等于把整条历史迁移链重放一遍。2026-12-09 13:32 就是这么出了事:生产服务器上有人跑了一次裸
+     * sync,重放到 `migrate-approval-flow.sql` 时它的**无条件 `DROP TABLE yj_form_approval`**
+     * 把正式库 5608 行 / 测试库 5611 行审批留痕删光,重建出来的表还是旧结构(没有 `self_audit`),
+     * 后端所有审批动作直接 207 报错。
+     *
+     * <p>闸门口径:**一次要跑超过 BULK_LIMIT 条就默认拒绝**(真实增量一般只有几条到十几条)。
+     * 部署链 `deploy-incremental.bat` 是「先 run 榜单脚本 → 再 baseline → 最后裸 sync 必须空转」,
+     * baseline 之后本闸门天然不触发,所以它只拦"手工整链重放"这一种误操作。
+     * 确实要整体重放时显式设 {@code YINJIA_DBSYNC_ALLOW_BULK=1}。
+     */
+    static final int BULK_LIMIT = Integer.getInteger("dbsync.bulk.limit",
+            Integer.parseInt(System.getenv().getOrDefault("YINJIA_DBSYNC_BULK_LIMIT", "20")));
+    static final boolean ALLOW_BULK = "1".equals(System.getenv().getOrDefault("YINJIA_DBSYNC_ALLOW_BULK", "0"));
+
     public static void main(String[] args) throws Exception {
         String mode = args.length > 0 ? args[0] : "sync";
         Path base = Path.of(System.getProperty("user.dir"));
@@ -89,6 +108,30 @@ public class DbSync {
             }
 
             if (!mode.equals("sync")) { System.err.println("[FATAL] 未知模式: " + mode); System.exit(2); }
+
+            // ---- 批量重放闸门(见 BULK_LIMIT 注释):先算清「这次要动几条」再决定跑不跑 ----
+            List<String> todo = new ArrayList<>();
+            int aligned = 0;
+            for (String s : scripts) {
+                Path f = base.resolve(s);
+                if (!Files.exists(f)) continue;              // 缺文件由下面主循环报 [缺失] 并中止
+                String logged = loggedHash(c, s);
+                if (logged != null && logged.equals(sha256(f))) { aligned++; continue; }
+                todo.add(logged == null ? "[新增] " + s : "[变更] " + s);
+            }
+            System.out.println("=== 计划执行 " + todo.size() + " 条,已对齐跳过 " + aligned + " 条 ===");
+            if (todo.size() > BULK_LIMIT && !ALLOW_BULK) {
+                System.err.println("[拒绝] 这次 sync 要重放 " + todo.size() + " 条脚本,超过上限 " + BULK_LIMIT + " 条。");
+                System.err.println("       链上脚本跑过之后被改过字节就会记成「变更」而重放;其中 16 个脚本含");
+                System.err.println("       DROP TABLE 在册表(审批留痕/检验单/出入库/工艺路线…),整链重放 = 删业务数据。");
+                System.err.println("       2026-12-09 事故即此:见 tools/archive/_approval-trail-recover-20261209/README.md");
+                for (int i = 0; i < Math.min(30, todo.size()); i++) System.err.println("         " + todo.get(i));
+                if (todo.size() > 30) System.err.println("         …共 " + todo.size() + " 条");
+                System.err.println("       正确做法:① 只跑要跑的那几条 → `DbSync.java run <脚本名>`;");
+                System.err.println("                 ② 只想把哈希对齐、不动数据 → `DbSync.java baseline`;");
+                System.err.println("                 ③ 确要认真整体重放 → 设 YINJIA_DBSYNC_ALLOW_BULK=1 再跑(先备份)。");
+                System.exit(4);
+            }
 
             int ran = 0, skipped = 0, failed = 0;
             for (String s : scripts) {

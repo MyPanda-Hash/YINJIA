@@ -1,0 +1,101 @@
+# 2026-12-09 · 审批留痕表被整链重放删掉（`self_audit` 207）+ 补救与闸门
+
+> 报障原话：界面上保存/审批「检验数据记录」弹
+> `服务异常: PreparedStatementCallback; uncategorized SQLException for SQL [INSERT INTO
+> yj_form_approval (panel_code, form_no, action, result, node_no, operator, opinion, self_audit,
+> create_time) ...]; SQL state [S0001]; error code [207]; 列名 'self_audit' 无效。`
+
+## 一、结论（一句话）
+
+**生产服务器今天 13:32 被跑了一次「裸 `DbSync` sync」（整条迁移链重放）**，重放到
+`migrate-approval-flow.sql` 时它里面那句**无条件 `DROP TABLE yj_form_approval`** 把
+审批留痕表**连数据一起删了**，再按旧结构重建 —— 于是表里没有 `self_audit` 列，
+而后端（10-28 起）所有「提交/审批/弃审/审核」都要写这一列 ⇒ 全线 207。
+
+不是代码 bug，是**库被迁回了旧结构 + 历史数据被删**。
+
+## 二、证据（全部实测，可复跑）
+
+| # | 事实 | 取证方式 |
+|---|---|---|
+| 1 | 两个账套的 `yj_form_approval` **今天 13:32 被重建**（此前是 11-09 就有的带 `self_audit` 版本） | `sys.tables.create_date`：正式库 `2026-12-09 13:32:21.740`、测试库 `13:32:28.147` |
+| 2 | 重建后的表 **9 列、0 行、无 `self_audit`、无表注释** | `sys.columns` / `COUNT(*)` |
+| 3 | `yj_schema_log` 在 **13:32:21.65 ~ 25.70（正式）/ 28.06 ~ 31.39（测试）** 连续登记了 **16 条**脚本，正好是 `tools/db-migrations.txt` 的**第 6~21 行**（`setup-db.sql` → `_bs_part2_meta.sql`） | 按 `applied_at` 查 `yj_schema_log`，用 `content_hash` 反查本机同名脚本 |
+| 4 | 这 16 条里第 4 条是 `migrate-approval-flow.sql`，**内容与当前文件逐字节一致**，而它当时是「记账哈希≠文件哈希」⇒ 被判「变更」重放 | 同 3 |
+| 5 | 重放**在第 22 条 `_bs_part3_data.sql` 处失败中止**（链上再往后还有 680 条「变更」脚本） | 13:32 之后无新的整链记账，15:17 那批是另一条工作线的定向脚本 |
+| 6 | 重放前该迁移**早就执行并登记过**（`applied_at=2026-11-09 23:12:46`，哈希 `2b8ca2bc…`）⇒ 记账正确、结构正确，是这次重放把结构打回旧版 | `yj_schema_log` |
+| 7 | 报障单号在**正式账套**：`qc_insp_rec.来料检验单号='IJ-2026-12-0013'` → 记录单号 **`JYSJ-2026-12-0022`**（英克瑞斯X5（60-250），检验日期 2026-12-05，表单审核人 冯敏），与截图一致 | 两账套×两台机逐一查，只有生产库有这张单 |
+| 8 | `setup-db.sql` **没造成二次伤害**：它的防误伤守卫（`yj_panel` 已存在即 `SET NOEXEC ON`）生效，`yj_panel`/`yj_field`/`yj_user`/`yj_doc_status` 的 `create_date` 仍是 2026-09-01 | `sys.tables.create_date` |
+| 9 | 同批被**新建**（原本不存在）的还有 `dm_gx`/`dm_ywy`/`bs_bom` —— 是 `legacy-hsdz-compat.sql` / `_bs_part1_tables.sql` 的 `IF NOT EXISTS` 分支，空表，无数据损失 | `sys.tables.create_date` |
+
+**丢了什么**：两个账套的审批留痕行（提交/通过/驳回/直审/弃审/会签…）。生产库现在 0 行；
+本地同结构副本是 5608 行、本地测试库 5611 行，可作量级参考。**00:21~13:32 这段新增的留痕无法从备份找回。**
+
+**没丢什么**：业务单据本身（`qc_insp_rec`、`plang`、`kucun`、`yj_doc_status` 等都还在，`yj_doc_status` 19212 行）、
+面板/字段元数据（`yj_panel` 175 / `yj_field` 5830）。
+
+## 三、当场处置（已完成，两账套都做了）
+
+1. 跑 `tools/migrate-form-approval-self-audit-20261028.sql`（幂等：只加 `self_audit char(1)` + 中英文注明）
+   → 正式库、测试库各一次。**SQL 执行器是 `tools/SqlRunner.java`（JDBC 直连 1433）**，
+   因为本机→服务器的 WinRM 仍在 502。
+2. 冒烟（事务内按后端同样列顺序 `INSERT … self_audit='Y'`，读完 `ROLLBACK`）：两库各 1 行成功、0 残留。
+3. 端到端只读验证：`POST /api/px/callButton {panelCode:QC_INSP_REC, buttonName:'审批情况', formData:{编号:JYSJ-2026-12-0022}}`
+   → **200**（修前是同一条 SQL 报 207 的 `SELECT … self_audit …`）。
+4. `migrate-approval-flow.sql` 改**幂等建表**（`IF OBJECT_ID(...) IS NULL` 才建，不再无条件 DROP），
+   两库各重跑一次把哈希对齐（`content_hash=6055a996…`），`applied_at` 已更新。
+
+> ⚠ 修前证据：两库 `yj_form_approval` 只有 9 列、0 行；`self_audit` 缺失；表注释缺失。
+
+## 四、怎么把审批留痕找回来（需要**服务器上 sysadmin**，`yinjia` 账号无 `CREATE DATABASE`/`RESTORE` 权限）
+
+备份里有：`msdb.dbo.backupset` 显示 `C:\yinjia\backup\pre-deploy-20261209-002120.bak`
+（**2026-12-09 00:21，删表之前**）、以及 12-08、12-07 等更早的全备。
+
+在服务器本机（SSMS 或 sqlcmd，`sa`/sysadmin）：
+
+```sql
+-- 1) 把删表前的备份还原成一个临时库（不要覆盖 HSDZ_MES）
+RESTORE DATABASE HSDZ_MES_RECOVER FROM DISK = N'C:\yinjia\backup\pre-deploy-20261209-002120.bak'
+  WITH MOVE N'HSDZ_MES'      TO N'C:\ProgramData\...\HSDZ_MES_RECOVER.mdf',
+       MOVE N'HSDZ_MES_log'  TO N'C:\ProgramData\...\HSDZ_MES_RECOVER_log.ldf',
+       REPLACE, RECOVERY;
+
+-- 2) 回灌（不覆盖现有行、不指定 id，按业务键 + 时间防重；顺序按原 id 保持时间线）
+INSERT INTO dbo.yj_form_approval (panel_code, form_no, action, result, node_no, operator, opinion, create_time, self_audit)
+SELECT r.panel_code, r.form_no, r.action, r.result, r.node_no, r.operator, r.opinion, r.create_time, r.self_audit
+  FROM HSDZ_MES_RECOVER.dbo.yj_form_approval r
+ WHERE NOT EXISTS (SELECT 1 FROM dbo.yj_form_approval t
+                    WHERE t.panel_code = r.panel_code AND t.form_no = r.form_no AND t.action = r.action
+                      AND t.create_time = r.create_time AND ISNULL(t.operator,N'') = ISNULL(r.operator,N''))
+ ORDER BY r.id;
+
+-- 3) 自检：两边行数 / 每面板行数对齐，再删临时库
+SELECT COUNT(*) FROM dbo.yj_form_approval;
+SELECT COUNT(*) FROM HSDZ_MES_RECOVER.dbo.yj_form_approval;
+DROP DATABASE HSDZ_MES_RECOVER;
+```
+
+> 可执行版本见本目录 `recover-approval-trail.sql`（自带库名闸门、只读临时库、防重、末尾自检）。
+
+**代价**：00:21 之后到 13:32 删表之间产生的审批留痕仍然找不回（这段里审批动作会连着 207 一起失败，
+实测用户在 16:xx 才报障，量不会大，但**必须如实记下来**）。
+
+## 五、防复发（已改代码）
+
+1. **`tools/migrate-approval-flow.sql` 不再无条件 DROP** —— 改成 `IF OBJECT_ID(...) IS NULL` 才建表。
+   审批留痕是只增不改的业务事实，任何迁移都不许删它。
+2. **`tools/DbSync.java` 加「批量重放闸门」**：sync 模式若一次要跑 **>20 条**（真实增量通常几条~十几条），
+   直接 `exit 4` 并列出前 30 条，提示改走 `run <脚本>` / `baseline`；
+   确需整体重放要显式 `YINJIA_DBSYNC_ALLOW_BULK=1`（先备份）。
+   **为什么必须拦**：本仓库存量 680 条「变更」脚本，其中 **16 个脚本含 `DROP TABLE` 在册表**
+   （`qc_insp`/`qc_insp_detail`/`qc_return*`/`inh`/`outh`/`wo_process_line`/`yj_supplier_account`/
+   `erp_stock_snapshot`/`yj_form_approval`/`yj_user` …），整链重放 = 连删多张业务表。
+3. `deploy-incremental.bat` 的「run 榜单 → baseline → 裸 sync 必须空转」顺序**保持不变**：
+   baseline 之后闸门天然不触发，它只拦手工整链重放。
+
+## 六、现场怎么复核（用户侧）
+
+1. 打开那张检验数据记录（`JYSJ-2026-12-0022`）→ 点「审批情况」不再是 500；
+2. 再点一次之前失败的动作（提交/审批/审核）→ 应当成功，`yj_form_approval` 会新增 1 行；
+3. 审批留痕历史是空的，等 §四 的回灌做完才会回来 —— **不是没执行成功**。

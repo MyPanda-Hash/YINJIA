@@ -22,7 +22,7 @@ YINJIA-MES = light-mes 面板引擎(Vue3) + Spring Boot + SQL Server `HSDZ_MES`,
 | 部署、换 jar、跑迁移 | §2.6 部署与台账 |
 | 提交代码 | §2.7 Git |
 | 改界面、看效果 | §3 环境与服务 + §4 界面验证 |
-| 报错、行为诡异、"上次好好的" | §5 高频错误铁律(10 条) |
+| 报错、行为诡异、"上次好好的" | §5 高频错误铁律(12 条;库被"迁回旧版"看 ⑫) |
 
 ---
 
@@ -375,6 +375,26 @@ YINJIA-MES = light-mes 面板引擎(Vue3) + Spring Boot + SQL Server `HSDZ_MES`,
 - 现场实例(2026-12-01):2026-11-23 09:41 保存快照(226 行),把 `QC_TC_IN` 钉在
   智能供应链>采购管理>单据、名「特采单」;迁移早跑过(`yj_panel` 已是 不合格品处理单(来料)/品质管理)。
   同批还残留 生产领料单→材料出库单 等 6 处。取证/复跑:`tools/archive/_menu-override-audit-20261201/`。
+
+### ⑫ 生产库不许跑「裸 `DbSync` sync」= 整链重放,会删业务数据(2026-12-09 实发)
+
+`DbSync` sync 对「记账哈希 ≠ 当前文件」的脚本**逐条重放**;本仓库存量 680 条这种脚本,
+其中 **16 个含 `DROP TABLE` 在册表**(`yj_form_approval`/`qc_insp*`/`qc_return*`/`inh`/`outh`/
+`wo_process_line`/`yj_supplier_account`/`erp_stock_snapshot` …)。链条**中途失败会停**,但停之前
+跑过的已经生效。
+
+- 事故:2026-12-09 13:32 生产服务器两个账套各跑了一次裸 sync → 重放 16 条(链首到 `_bs_part2_meta.sql`)
+  → `migrate-approval-flow.sql` 那句**无条件 `DROP TABLE yj_form_approval`** 把审批留痕连数据删了
+  并重建为**旧结构(无 `self_audit`)** ⇒ 之后所有审批动作 `207 列名 'self_audit' 无效`;
+  重放到 `_bs_part3_data.sql` 才失败中止,否则会一路删到 `qc_insp`/`inh`/`outh`。
+- 现状判断:`yj_schema_log` 里同一秒连着十几条 `applied_at` + 关键表 `sys.tables.create_date` = 今天 ⇒
+  有人整链重放并把结构打回旧版(**记账说"已执行"不算数**,要拿 `sys.columns` / `sys.tables.create_date` 复核)。
+- 正确做法:**只跑要跑的那几条** `DbSync.java run <脚本名>`;只想对齐哈希 → `DbSync.java baseline`;
+  真要整体重放 → 先备份 + 显式 `YINJIA_DBSYNC_ALLOW_BULK=1`。
+- 已加的闸门:`tools/DbSync.java` sync 模式一次要跑 **>20 条**直接 `exit 4` 并列出清单
+  (部署链 `run 榜单 → baseline → 裸 sync 空转` 的顺序不受影响);
+  `tools/migrate-approval-flow.sql` 已改成幂等建表(`IF OBJECT_ID(...) IS NULL`),不再无条件 DROP。
+- 事故全过程 / 取证 / 审批留痕回灌脚本:`tools/archive/_approval-trail-recover-20261209/`。
 
 ---
 
