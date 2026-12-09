@@ -1,0 +1,60 @@
+﻿服务器 36.140.66.163 / HSDZ_MES:yj_schema_log 952 条
+
+链上 923 条:一致(含换行归一口径)=870,未记账=5,内容不同=48
+
+--- 未记账(服务器从没跑过) ---
+  migrate-org-from-server-20261111.sql
+  migrate-batch-no-item-seq-20261215.sql
+  migrate-qc-insp-skip-audit-20261209.sql
+  migrate-pu-print-merge-batch-20261215.sql
+  migrate-pu-print-merge-batch-backfill-20261215.sql
+
+--- 内容不同(跑过之后又改过;幂等重跑可对齐,但勿整批重放) ---
+  migrate-status-align.sql
+  migrate-rd-record-sheets.sql
+  migrate-rd-lab-sheets.sql
+  migrate-rd-prod-sheets.sql
+  migrate-rd-prod2.sql
+  migrate-stdlib.sql
+  migrate-prod-info-seed.sql
+  migrate-rd-2026-design.sql
+  migrate-fourdoc-baseline-restore-20261008.sql
+  migrate-whloc-newplant-20261008.sql
+  migrate-asm-bom-maintainable-20261104.sql
+  migrate-purchase-in-source-20261111.sql
+  migrate-erp-stock-sync-20261110.sql
+  migrate-rd-prod-doclist-shell-reseed-20261110.sql
+  migrate-pu-label-box-qty-20261111.sql
+  i18n-pu-label-box-qty-20261111.sql
+  i18n-pu-label-box-qty2-20261111.sql
+  migrate-qc-insp-rec-result5-20261111.sql
+  migrate-pu-print-buyer-contact-20261111.sql
+  i18n-pu-print-buyer-contact-20261111.sql
+  migrate-qc-insp-rec-approval-notify-20261111.sql
+  migrate-qc-insp-rec-foot-required-20261111.sql
+  migrate-qc-insp-rec-verdict-stdlib-20261111.sql
+  migrate-purchase-in-source-hint-20261111.sql
+  migrate-purchase-in-source-backfill-20261111.sql
+  migrate-qc-insp-disposal-clear-20261111.sql
+  migrate-qc-insp-req-trim-fixed-cols-20261111.sql
+  migrate-qc-pending-detail-20261111.sql
+  migrate-qc-pending-detail-config-20261111.sql
+  migrate-qc-insp-rec-orphan-cleanup-20261111.sql
+  migrate-qc-insp-rec-method-col-20261111.sql
+  migrate-qc-insp-rec-detail-cols-20261111.sql
+  migrate-sample-view-all-20261111.sql
+  migrate-sample-progress-desc-20261111.sql
+  migrate-insp-plan-revision-page-20261111.sql
+  migrate-prodinfo-approver-cells-20261111.sql
+  migrate-mold-density-stdlib-20261111.sql
+  migrate-mold-recipe-design-unit-20261111.sql
+  migrate-rd-change-approval-sign-20261111.sql
+  migrate-prodinfo-l1-approver-backfill-20261111.sql
+  migrate-qc-insp-rec-detail-rowsplit-20261112.sql
+  migrate-qc-insp-rec-detail-tail-20261112.sql
+  migrate-qc-flow-monitor-20261112.sql
+  migrate-po-stock-fullchain-20261112.sql
+  migrate-qc-recv-stock-visible-20261112.sql
+  migrate-prodinfo-required-20261112.sql
+  migrate-pu-order-price-wh-not-required-20261113.sql
+  migrate-erp-linekey-repair-20261116.sql

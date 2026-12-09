@@ -1,0 +1,28 @@
+﻿# 服务器(36.140.66.163,两账套一致)缺列清单 —— 2026-12-15 审计快照
+# 来源:sys.columns 服务器 ↔ 开发机 diff,已排除 legacy(VIEW_*/View_*/dm_*/s_*/order_*/Porder/mate 等)、
+#      下架面板(qc_cut_insp_*/qc_fin_spec_*/qc_mold_insp_*/bs_line_capacity)、本地一次性改名列。
+# 结论:真缺口 3 列,全部来自同一条未执行的迁移 migrate-qc-insp-skip-audit-20261209.sql。
+
+[真缺口]  qc_insp_detail.不合格率          ← migrate-qc-insp-skip-audit-20261209.sql
+[真缺口]  qc_insp_detail.是否全部入库      ← 同上(ButtonService.skipInspectionAudit 无列守卫 ⇒ 点按钮 500)
+[真缺口]  bl_purchase_in.不合格率          ← 同上(代码侧有 hasColumn 守卫,缺列时静默不落值)
+
+[不加处理的"缺"] —— 本地残留,服务器已下架(补了反而是错的):
+  qc_cut_insp_head / qc_cut_insp_detail       面板 QC_CUT_INSP 于 2026-10-16 下架
+  qc_fin_spec_head / qc_fin_spec_detail       面板 QC_FIN_SPEC 于 2026-10-16 下架
+  qc_mold_insp_head / qc_mold_insp_detail     面板 QC_MOLD_INSP 于 2026-10-16 下架
+  bs_line_capacity + 面板 LINE_CAP            收编进 bs_prod_line 后下线(migrate-schedule-board.sql)
+
+[不加处理的"缺"] —— 本地一次性改名(_q20.sql,不在迁移链),服务器仍用英文原名:
+  bd_sale_out.开票状态      ↔ 服务器 ivc_status(注意列名带尾空格)
+  bd_sale_out.发货人2       ↔ 服务器 发货人_dispatcher_linkman
+  bd_sale_out.审核人2/部门2 ↔ 服务器 审核人_auditor_name / 部门_dept_name
+  bl_sale_out.仓位名称      ↔ 服务器 仓库名称_sp_name(实测 13864 行中 986 行有值)
+  bl_sale_out.折扣金额2     ↔ 服务器 折扣金额_dis_amount(0 行有值)
+  sync-core.mjs 写库前有物理列白名单 ⇒ 同步不报错,只是这些键被丢弃。
+
+[不加处理的"缺"] —— 服务器那份更新(本地旧):
+  v_manu_schedule(服务器有 成型计划/混料计划/切炭计划/组装计划/装箱计划 等,本地没有)
+
+[已在本轮修掉]
+  yj_batch_no_seq(部署台账 #131,两账套已建表)
