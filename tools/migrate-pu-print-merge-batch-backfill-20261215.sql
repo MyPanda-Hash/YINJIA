@@ -34,12 +34,16 @@ BEGIN
 END
 GO
 
-/* ① 找出"同供应商 + 同一秒打印 + 至少 2 张"的空批次分组 */
-IF OBJECT_ID(N'tempdb..#grp') IS NOT NULL DROP TABLE #grp;
+/* ① 找出"同供应商 + 同一秒打印 + 至少 2 张"的空批次分组
+   ⚠ 临时表**必须用本脚本专属名**:DbSync/run_migrations 是**一条连接跑完整个迁移链**,
+     前一条 migrate-doc-batch-per-line-20261209.sql 起的 `#grp`(bid/src/lk…)跑完不删,
+     本批在编译期拿到的就是那张旧 #grp(没有 sup 列)⇒ 2026-12-15 实测
+     「Invalid column name 'sup'」整脚本判失败(§5⑤-1 批编译期列名,换名最省事)。 */
+IF OBJECT_ID(N'tempdb..#pu_merge_grp') IS NOT NULL DROP TABLE #pu_merge_grp;
 SELECT h.[供应商编码] AS sup,
        CONVERT(varchar(19), h.[打印时间], 120) AS sec,
        COUNT(*) AS cnt
-INTO #grp
+INTO #pu_merge_grp
 FROM bd_pu_print h
 WHERE h.[打印版式] = N'无金额'
   AND ISNULL(h.asp_cancel, 'N') <> 'Y'
@@ -48,12 +52,12 @@ WHERE h.[打印版式] = N'无金额'
 GROUP BY h.[供应商编码], CONVERT(varchar(19), h.[打印时间], 120)
 HAVING COUNT(*) >= 2;
 
-DECLARE @groups int = (SELECT COUNT(*) FROM #grp);
+DECLARE @groups int = (SELECT COUNT(*) FROM #pu_merge_grp);
 PRINT N'[INFO] 可补的历史合单分组数:' + CAST(@groups AS nvarchar(20));
 
 /* ② 逐组回填(批次号 = MB-LEGACY-<毫秒级不可得,用秒 + 组序号> 保证唯一) */
 DECLARE @sup nvarchar(50), @sec varchar(19), @i int = 0, @batch nvarchar(40), @n int;
-DECLARE cur CURSOR LOCAL FAST_FORWARD FOR SELECT sup, sec FROM #grp ORDER BY sec, sup;
+DECLARE cur CURSOR LOCAL FAST_FORWARD FOR SELECT sup, sec FROM #pu_merge_grp ORDER BY sec, sup;
 OPEN cur;
 FETCH NEXT FROM cur INTO @sup, @sec;
 WHILE @@FETCH_STATUS = 0
