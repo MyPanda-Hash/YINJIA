@@ -6563,6 +6563,12 @@ export default {
     '带入打印数量': 'qty loaded',
     '（超出剩余可打的已按上限收口）': ' (items above the remaining printable were capped)',
     '打印版式': 'Report format',
+    /* 纸型/方向(2026-12-09):浏览器读不到打印机纸型,由用户在打印弹窗里选一次并记在本机 */
+    '纸型': 'Paper size',
+    '自动(跟随打印机)': 'Auto (use printer default)',
+    'A4 纵向': 'A4 portrait',
+    'A4 横向': 'A4 landscape',
+    '241×140 联单(针式机)': '241×140 continuous (dot matrix)',
     '有金额': 'With amounts',
     '无金额': 'Without amounts',
     '小计': 'Subtotal',

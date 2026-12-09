@@ -176,7 +176,7 @@ export async function printWorkTaskSheet(title, rows) {
     + '.hd{text-align:center;margin-bottom:6px}'
     + '.hd .t{font-size:20px;font-weight:700;letter-spacing:6px}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-    + 'th,td{border:1px solid #444;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
+    + 'th,td{border:1.5px solid #000;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
     + 'th{background:#f2f2f2;font-weight:600}'
     + 'td.no{white-space:nowrap;overflow:hidden}'
     + 'td.qr{text-align:center;padding:2px}td.qr img{width:64px;height:64px}'
@@ -651,7 +651,7 @@ export async function printProductionTask(rows) {
     + '.hd{text-align:center;margin-bottom:6px}'
     + '.hd .t{font-size:20px;font-weight:700;letter-spacing:6px}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-    + 'th,td{border:1px solid #444;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
+    + 'th,td{border:1.5px solid #000;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
     + 'th{background:#f2f2f2;font-weight:600}'
     + 'td.qr{text-align:center;padding:2px}td.qr img{width:64px;height:64px}'
     + '</style>'
@@ -1338,7 +1338,7 @@ export async function schedPlanSheetHtml(rows, dates, opts = {}) {
     + '.hd{text-align:center;margin:0 0 6px}'
     + '.hd .t{font-size:20px;font-weight:700;letter-spacing:5px}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed;border:1.5px solid #222}'
-    + `th,td{border:1px solid #666;padding:${pad};font-size:${fs};line-height:1.3;word-break:break-all;vertical-align:middle}`
+    + `th,td{border:1px solid #000;padding:${pad};font-size:${fs};line-height:1.3;word-break:break-all;vertical-align:middle}`
     + `th{background:#f2f2f2;font-weight:600;text-align:center;font-size:${thFs};line-height:1.25;border-bottom:1.5px solid #222}`
     + `th.dt{white-space:nowrap;padding:3px 0;font-size:${dateHeadFs};line-height:1.15;letter-spacing:0}`
     + 'td.r{text-align:right;white-space:nowrap;padding-right:4px}'

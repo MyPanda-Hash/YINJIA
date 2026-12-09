@@ -85,3 +85,29 @@ test('空内容也能走通(不抛错);title 为空时不改标题', () => {
   assert.equal(state.title, before, 'title 传空 = 不改页面标题')
   fireAfterPrint()
 })
+
+/**
+ * 纸型/方向(2026-12-09):用户口径「要能适应打印机自动调节横着打还是竖着打」。
+ * 浏览器读不到打印机纸型 ⇒ 由 `opts.paper` 显式声明;注入位置**必须在打印层内部**,
+ * 挂 head 会被模板自带的 `@page{size:A4…}` 盖掉(同级规则后写者胜)。
+ */
+test('纸型:opts.paper 把 @page 注入打印层内部,不进 head', () => {
+  const tpl = '<style>@page{size:A4 portrait;margin:10mm}</style><div>单</div>'
+  printInPage('送货单', tpl, { paper: 'A4L' })
+  const ps = byId(PRINT_HOST_ID).children.find((c) => c.id === 'yj-print-paper')
+  assert.ok(ps, '打印层里要有纸型样式')
+  assert.match(ps.textContent, /size:A4 landscape/, 'A4 横向')
+  assert.equal(byId('yj-print-paper'), null, '纸型样式不能挂 head(否则被模板 @page 盖掉)')
+  fireAfterPrint()
+})
+
+test('纸型:auto = size:auto(跟随打印机默认纸);基线样式对所有版式生效', () => {
+  printInPage('送货单', '<div>单</div>', { paper: 'auto' })
+  const ps = byId(PRINT_HOST_ID).children.find((c) => c.id === 'yj-print-paper')
+  // 模板自己声明了 A4,不写 size:auto 盖不掉 ⇒ "自动"会退化成 A4
+  assert.match(ps.textContent, /size:auto/, '自动 = 不跟打印机抢纸型')
+  const css = byId('yj-print-host-css').textContent
+  assert.match(css, /border-color:#000!important/, '表格线一律纯黑(浅灰在低分辨率机上会糊成灰)')
+  assert.match(css, /print-color-adjust:exact/, '背景色强制打印(否则表头灰底全丢)')
+  fireAfterPrint()
+})
