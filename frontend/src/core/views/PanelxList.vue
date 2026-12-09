@@ -24,6 +24,14 @@
         <el-icon><Plus /></el-icon>
         <span>{{ tt('新增库存') }}</span>
       </button>
+      <!-- 历史送货单打印(2026-12-15 第二轮用户口径「做成一个按钮跳转的形式」):
+           入口只放在「供应商采购打印」面板的工具栏 —— 按送货单查历史、勾一批一起打材料码。
+           路由 /scm/supplierDeliveryNotes;供应商与内部账号同一个地址(供应商守卫已放行)。 -->
+      <button v-if="panelCode === 'SUPPLIER_PU_ORDER'" type="button" class="toolbar-query-btn"
+        :title="tt('按历史送货单给一批单打材料码')" @click.stop="gotoSupplierDeliveryNotes">
+        <el-icon><Tickets /></el-icon>
+        <span>{{ tt('历史送货单打印') }}</span>
+      </button>
       <div class="tb-group" v-for="(g, gi) in toolbarGroups" :key="'g' + gi">
         <span class="tb-main" :class="{ disabled: isDisabled(btnName(g)) }" @click="onButton(btnName(g))">
           <span class="act-name">{{ tt(g.name) }}</span>
@@ -2971,7 +2979,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted, onDeactivated, onActivated, watch, nextTick, markRaw, shallowRef, toRaw, provide } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Filter, Plus, Search, WarningFilled, ArrowDown } from '@element-plus/icons-vue'
+import { Filter, Plus, Search, WarningFilled, ArrowDown, Tickets } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
 import { useAppContext, usePanelRuntime } from '@core/panel-runtime'
 import { ensureScanFillAction } from '@core/button-groups'
@@ -5059,6 +5067,14 @@ async function loadMcDetail(row) {
 const stockAddVisible = ref(false)
 const stockAdding = ref(false)
 const stockAddForm = reactive({ 存货编码: '', 仓库: '', 批号: '', 入库日期: '', 现存量: 0, 预警数量: null })
+/**
+ * 历史送货单打印(2026-12-15 第二轮用户口径「做成一个按钮跳转的形式」):
+ * 「供应商采购打印」工具栏那颗按钮 → 跳到独立页 /scm/supplierDeliveryNotes
+ * (按送货单查历史、勾一批一起打材料码)。不是新面板,所以直接用 router.push。
+ */
+function gotoSupplierDeliveryNotes() {
+  router.push('/scm/supplierDeliveryNotes')
+}
 function openStockAdd() {
   stockAddForm['存货编码'] = ''
   stockAddForm['仓库'] = ''

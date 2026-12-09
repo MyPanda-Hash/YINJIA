@@ -144,7 +144,7 @@ test('采购管理 = 采购订单 → 明细表 → 统计表(与销售管理同
   // QC_TC_IN 从 采购管理 > 单据 **迁回** 品质管理,并正名为不合格品处理单(来料)。
   // 2026-12-08 用户口径「帮我将当前的不合格处理单移动到质量单据中」⇒ 再迁到 品质管理 > 质量单据。
   assert.deepEqual(codesOf(purchase),
-    ['PU_ORDER', 'PU_ORDER_DETAIL', 'PU_ORDER_STATS', 'SUPPLIER_PU_ORDER', 'SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'])
+    ['PU_ORDER', 'PU_ORDER_DETAIL', 'PU_ORDER_STATS', 'SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'])
   // 只能有一个入口:挂在 品质管理 > 质量单据,采购管理下不能再有
   const qc = menuTree.find((n) => n.code === 'qc')
   const qcCodes = JSON.stringify(qc)
@@ -191,20 +191,15 @@ test('采购管理 = 单据 / 明细表 / 统计表 / 供应商门户(采购打�
   const group = purchase.children.find((c) => c.code === 'supplier')
   assert.equal(group.title, '供应商门户')
   // 2026-12-15 用户口径「供应商打印的时候,对应有个历史送货单打印」⇒ 组里多一页(同一个面板权限 SUPPLIER_PU_ORDER)
-  assert.deepEqual((group.children || []).map((c) => c.panelCode), ['SUPPLIER_PU_ORDER', 'SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'])
-  const noteLeaf = group.children[1]
-  assert.equal(noteLeaf.title, '历史送货单打印')
-  assert.equal(noteLeaf.path, '/scm/supplierDeliveryNotes')
-  assert.equal(noteLeaf.panelCode, 'SUPPLIER_PU_ORDER', '与采购打印同一面板权限(供应商天然有)')
-  assert.ok(!noteLeaf.permKey, '不需要额外授权 —— 供应商自己就要用它')
-
+  // 2026-12-15 第二轮:历史送货单打印改成「供应商采购打印」工具栏按钮跳转 ⇒ 菜单仍是两叶
+  assert.deepEqual((group.children || []).map((c) => c.panelCode), ['SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'])
   const printLeaf = group.children[0]
   assert.equal(printLeaf.title, '供应商采购打印')
   assert.equal(printLeaf.panelCode, 'SUPPLIER_PU_ORDER', '它是独立面板(采购订单的只读副本)')
   assert.equal(printLeaf.path, '/scm/supplierPrint')
   assert.ok(!printLeaf.adminOnly, '供应商采购打印不能是管理员专属 —— 供应商自己就要用它')
 
-  const accountLeaf = group.children[2]
+  const accountLeaf = group.children[1]
   assert.equal(accountLeaf.title, '供应商权限配置')
   assert.equal(accountLeaf.path, '/scm/supplierAccount')
   assert.ok(!accountLeaf.adminOnly, '供应商权限配置不再是管理员专属')
@@ -221,15 +216,15 @@ test('采购管理 = 单据 / 明细表 / 统计表 / 供应商门户(采购打�
   const walk = (n) => { if (Array.isArray(n)) return n.forEach(walk); if (!n || typeof n !== 'object') return; if (n.panelCode) leaves.push(n.panelCode); (n.children || []).forEach(walk) }
   walk(supplierTree)
   // 2026-12-15:门户两页(采购打印 + 历史送货单打印),两页共用同一面板权限
-  assert.deepEqual(leaves, ['SUPPLIER_PU_ORDER', 'SUPPLIER_PU_ORDER'], '供应商账号只应看得到门户那两页')
+  assert.deepEqual(leaves, ['SUPPLIER_PU_ORDER'], '供应商账号登录后菜单只剩「供应商采购打印」(历史送货单打印走工具栏按钮)')
   // ④ 没有 permKey 授权 ⇒ 权限配置不显示;授权后出现
   const noPerm = filterMenuTree([scm], ['SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'], false, { canConfigSupplierAccount: false })
   const np = noPerm[0].children.find((c) => c.code === 'purchase').children.find((c) => c.code === 'supplier')
-  assert.deepEqual((np?.children || []).map((c) => c.panelCode), ['SUPPLIER_PU_ORDER', 'SUPPLIER_PU_ORDER'],
+  assert.deepEqual((np?.children || []).map((c) => c.panelCode), ['SUPPLIER_PU_ORDER'],
     '未授权时供应商门户下只有采购打印')
   const authorized = filterMenuTree([scm], ['SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'], false, { canConfigSupplierAccount: true })
   const ag = authorized[0].children.find((c) => c.code === 'purchase').children.find((c) => c.code === 'supplier')
-  assert.deepEqual((ag?.children || []).map((c) => c.panelCode), ['SUPPLIER_PU_ORDER', 'SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'],
+  assert.deepEqual((ag?.children || []).map((c) => c.panelCode), ['SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'],
     '被授权「配置供应商账号」的角色,菜单里应出现「供应商权限配置」')
 })
 

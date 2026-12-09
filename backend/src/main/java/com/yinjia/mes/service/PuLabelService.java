@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -610,7 +611,7 @@ public class PuLabelService {
      * </ol>
      *
      * @param deliveryNo 送货单号(MP-…)
-     * @param prodDate   生产日期(yyyy-MM-dd,可空)
+     * @param rows       [{送货单号?, 采购订单行id, 每箱数量}](空 = 该送货单全部行;建单张只是 printFromDeliveries 的一元特例)
      * @param rows       [{采购订单行id, 每箱数量}](空 = 该送货单全部行)
      */
     @Transactional
@@ -618,61 +619,115 @@ public class PuLabelService {
                                                  List<Map<String, Object>> rows, String user) {
         String no = str(deliveryNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
-        Map<String, Object> head = firstRow("SELECT [采购订单号] AS orderNo, ISNULL([供应商编码],N'') AS supplierCode,"
-                + " [打印版式] AS fmt FROM bd_pu_print WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
-        if (head == null) throw new IllegalArgumentException("送货单不存在或已作废:" + no);
-        if (!"无金额".equals(str(head.get("fmt")))) throw new IllegalArgumentException("只有送货单(无金额)可以按单打材料码:" + no);
-        Integer used = jdbc.queryForObject("SELECT COUNT(*) FROM bd_pu_label"
-                + " WHERE [来源打印单号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
-        if (used != null && used > 0) {
-            throw new IllegalArgumentException("该送货单已经打过材料码,不能重复打印(要重来请先作废那张材料码打印单):" + no);
+        return printFromDeliveries(List.of(no), prodDate, rows, user);
+    }
+
+    /**
+     * 从**一批历史送货单**给它们的行打材料码(2026-12-15 第二轮用户口径「合单后的一批单要可以一起打印材料码」)。
+     *
+     * <p>「合单送货单」一次落 N 张 MP 记录(每张采购订单一份)、纸上却是一张纸 ⇒ 打码也必须能整批一次出。
+     * 口径与单张完全一致,只是多了"一批"这一层:
+     * <ol>
+     *   <li>**每一张送货单各自只许打一次**(按 {@code bd_pu_label.[来源打印单号]} 判重,存活记录存在即拒);</li>
+     *   <li>整批一个事务:**任一单不合法/超量 ⇒ 整批回滚**,不会出现"前三张打了、第四张失败";</li>
+     *   <li>数量仍取该单行的送货数量({@code bl_pu_print.[打印数量]}),前端只传"行 + 每箱数量";</li>
+     *   <li>行归属:前端可带 {@code 送货单号},不带就按行 id 在所选单里就近匹配(同一行被两张单各送一次时以带 docNo 的为准)。</li>
+     * </ol>
+     *
+     * @param deliveryNos 送货单号列表(MP-…)
+     * @param prodDate    生产日期(yyyy-MM-dd,可空)
+     * @param rows        [{送货单号?, 采购订单行id, 每箱数量}](空 = 所选每张单的全部行)
+     */
+    @Transactional
+    public Map<String, Object> printFromDeliveries(List<String> deliveryNos, String prodDate,
+                                                   List<Map<String, Object>> rows, String user) {
+        // 去重 + 去空
+        List<String> docs = new ArrayList<>();
+        for (String d : deliveryNos == null ? List.<String>of() : deliveryNos) {
+            String no = str(d);
+            if (!no.isEmpty() && !docs.contains(no)) docs.add(no);
+        }
+        if (docs.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
+        // ① 逐单校验(存在 / 无金额 / 未打过料码) —— 任一条不合法整批拒
+        Map<String, Map<String, Object>> heads = new LinkedHashMap<>();
+        for (String no : docs) {
+            Map<String, Object> head = firstRow("SELECT [采购订单号] AS orderNo, ISNULL([供应商编码],N'') AS supplierCode,"
+                    + " [打印版式] AS fmt FROM bd_pu_print WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+            if (head == null) throw new IllegalArgumentException("送货单不存在或已作废:" + no);
+            if (!"无金额".equals(str(head.get("fmt")))) throw new IllegalArgumentException("只有送货单(无金额)可以按单打材料码:" + no);
+            Integer used = jdbc.queryForObject("SELECT COUNT(*) FROM bd_pu_label"
+                    + " WHERE [来源打印单号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
+            if (used != null && used > 0) {
+                throw new IllegalArgumentException("该送货单已经打过材料码,不能重复打印(要重来请先作废那张材料码打印单):" + no);
+            }
+            heads.put(no, head);
         }
         LocalDate prod = parseDate(prodDate);
+        // ② 取所选单的全部行(键 = 送货单号 + 行id —— 同一订单行可能被两张送货单各送一次)
+        String in = String.join(",", java.util.Collections.nCopies(docs.size(), "?"));
         List<Map<String, Object>> lines = jdbc.queryForList(
-                "SELECT [采购订单行id] AS lineId, [行号] AS 行号, [物料编码] AS 物料编码, [物料名称] AS 物料名称,"
-                        + " [规格型号] AS 规格型号, [单位] AS 计量单位, ISNULL([打印数量],0) AS 送货数量"
-                        + " FROM bl_pu_print WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", no);
-        if (lines.isEmpty()) throw new IllegalArgumentException("这张送货单没有明细行:" + no);
-        Map<Integer, Map<String, Object>> byId = new LinkedHashMap<>();
-        for (Map<String, Object> l : lines) byId.put((int) num(l.get("lineId")), l);
-        // 前端没指定行 = 整张送货单全打
+                "SELECT [单据编号] AS docNo, [采购订单行id] AS lineId, [行号] AS 行号, [物料编码] AS 物料编码,"
+                        + " [物料名称] AS 物料名称, [规格型号] AS 规格型号, [单位] AS 计量单位,"
+                        + " ISNULL([打印数量],0) AS 送货数量"
+                        + " FROM bl_pu_print WHERE [单据编号] IN (" + in + ") AND ISNULL(asp_cancel,'N') <> 'Y'"
+                        + " ORDER BY [单据编号], id", docs.toArray());
+        if (lines.isEmpty()) throw new IllegalArgumentException("所选送货单没有明细行");
+        Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
+        Map<Integer, String> firstDocOfLine = new HashMap<>();
+        for (Map<String, Object> l : lines) {
+            byKey.put(str(l.get("docNo")) + "|" + (int) num(l.get("lineId")), l);
+            firstDocOfLine.putIfAbsent((int) num(l.get("lineId")), str(l.get("docNo")));
+        }
+        // ③ 攒 pick:未指定行 = 全部行;指定了就以带 docNo 的为准,没带就就近匹配
         List<Map<String, Object>> picks = new ArrayList<>();
         if (rows == null || rows.isEmpty()) {
-            for (Integer id : byId.keySet()) picks.add(Map.of("采购订单行id", id));
+            for (Map<String, Object> l : lines) {
+                Map<String, Object> p = new LinkedHashMap<>();
+                p.put("送货单号", l.get("docNo"));
+                p.put("采购订单行id", (int) num(l.get("lineId")));
+                picks.add(p);
+            }
         } else {
             picks.addAll(rows);
         }
         List<String> over = new ArrayList<>();
+        // ④ 逐行落库(每行一张材料码打印单;单头带来源送货单号)
         List<Map<String, Object>> outRows = new ArrayList<>();
         List<String> docNos = new ArrayList<>();
+        java.util.Set<String> orderNos = new java.util.LinkedHashSet<>();
         for (Map<String, Object> r : picks) {
             int lineId = (int) num(r.get("采购订单行id"));
-            Map<String, Object> line = byId.get(lineId);
-            if (line == null) { over.add("行 id " + lineId + " 不在这张送货单里"); continue; }
+            String docNo = str(r.get("送货单号"));
+            if (docNo.isEmpty()) docNo = firstDocOfLine.getOrDefault(lineId, "");
+            Map<String, Object> line = byKey.get(docNo + "|" + lineId);
+            if (line == null) { over.add("行 id " + lineId + " 不在所选的送货单里"); continue; }
+            Map<String, Object> head = heads.get(docNo);
             double qty = num(line.get("送货数量"));
             double boxQty = num(r.get("每箱数量"));
             String lineNo = str(line.get("行号"));
-            if (!(qty > 0)) { over.add("第 " + lineNo + " 行:送货数量为 0,不需要打码"); continue; }
-            if (!(boxQty > 0)) { over.add("第 " + lineNo + " 行:请填写每箱数量(必填)"); continue; }
+            if (!(qty > 0)) { over.add("送货单 " + docNo + " 第 " + lineNo + " 行:送货数量为 0,不需要打码"); continue; }
+            if (!(boxQty > 0)) { over.add("送货单 " + docNo + " 第 " + lineNo + " 行:请填写每箱数量(必填)"); continue; }
             if (boxQty > qty + 0.000001) {
-                over.add("第 " + lineNo + " 行:每箱数量 " + trim(boxQty) + " 大于送货数量 " + trim(qty));
+                over.add("送货单 " + docNo + " 第 " + lineNo + " 行:每箱数量 " + trim(boxQty) + " 大于送货数量 " + trim(qty));
                 continue;
             }
             String batch = batchService.nextBatchNo(str(line.get("物料编码")));
-            String docNo = formNoService.next(PREFIX, user);
+            String labelDoc = formNoService.next(PREFIX, user);
             jdbc.update("INSERT INTO bd_pu_label ([单据编号],[单据日期],[采购订单号],[供应商编码],[批次号],[生产日期],"
                             + " [来源打印单号],[打印人],[打印时间],[打印次数],asp_user1,asp_time1,asp_cancel)"
                             + " VALUES (?,?,?,?,?,?,?,?,SYSDATETIME(),1,?,SYSDATETIME(),'N')",
-                    docNo, LocalDate.now(), str(head.get("orderNo")), str(head.get("supplierCode")), batch,
-                    prod == null ? null : java.sql.Date.valueOf(prod), no, user, user);
+                    labelDoc, LocalDate.now(), str(head.get("orderNo")), str(head.get("supplierCode")), batch,
+                    prod == null ? null : java.sql.Date.valueOf(prod), docNo, user, user);
             jdbc.update("INSERT INTO bl_pu_label ([单据编号],[采购订单行号],[采购订单行id],[物料编码],[物料名称],"
                             + " [规格型号],[计量单位],[打印数量],[每箱数量],[补登],asp_user1,asp_time1,asp_cancel)"
                             + " VALUES (?,?,?,?,?,?,?,?,?,?,?,SYSDATETIME(),'N')",
-                    docNo, line.get("行号"), lineId, line.get("物料编码"), line.get("物料名称"),
+                    labelDoc, line.get("行号"), lineId, line.get("物料编码"), line.get("物料名称"),
                     line.get("规格型号"), line.get("计量单位"), qty, boxQty, "N", user);
-            docNos.add(docNo);
+            docNos.add(labelDoc);
+            orderNos.add(str(head.get("orderNo")));
             Map<String, Object> o = new LinkedHashMap<>();
-            o.put("单据编号", docNo);
+            o.put("单据编号", labelDoc);
+            o.put("来源送货单号", docNo);
             o.put("采购订单行id", lineId);
             o.put("行号", line.get("行号"));
             o.put("物料编码", line.get("物料编码"));
@@ -695,9 +750,11 @@ public class PuLabelService {
         out.put("批次号", rowNos.size() == 1 ? rowNos.iterator().next() : "");
         out.put("批次号列表", new ArrayList<>(rowNos));
         out.put("生产日期", prod == null ? "" : prod.toString());
-        out.put("采购订单号", str(head.get("orderNo")));
-        out.put("供应商编码", str(head.get("supplierCode")));
-        out.put("来源送货单号", no);
+        out.put("采购订单号", String.join("、", orderNos));
+        Map<String, Object> h0 = heads.get(docs.get(0));
+        out.put("供应商编码", str(h0.get("supplierCode")));
+        out.put("来源送货单号", docs.size() == 1 ? docs.get(0) : String.join("、", docs));
+        out.put("配送单数", docs.size());
         out.put("打印次数", 1);
         out.put("lines", outRows);
         return out;

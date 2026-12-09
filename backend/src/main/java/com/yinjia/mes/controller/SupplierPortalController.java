@@ -129,14 +129,20 @@ public class SupplierPortalController {
     @SuppressWarnings("unchecked")
     public ApiResult<Map<String, Object>> deliveryNoteLabels(@RequestBody Map<String, Object> body) {
         requireDeliveryNoteView();
-        String docNo = body.get("docNo") == null ? "" : String.valueOf(body.get("docNo")).trim();
-        if (docNo.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
+        // 2026-12-15 第二轮:支持**整批**(合单送货单一次落 N 张 MP 记录)—— docNos 数组优先,兼容单个 docNo
+        List<String> docNos = new java.util.ArrayList<>();
+        if (body.get("docNos") instanceof List<?> l) {
+            for (Object o : l) if (o != null) docNos.add(String.valueOf(o).trim());
+        }
+        String single = body.get("docNo") == null ? "" : String.valueOf(body.get("docNo")).trim();
+        if (docNos.isEmpty() && !single.isEmpty()) docNos.add(single);
+        if (docNos.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
         String prodDate = body.get("prodDate") == null ? "" : String.valueOf(body.get("prodDate"));
         List<Map<String, Object>> lines = new java.util.ArrayList<>();
         if (body.get("lines") instanceof List<?> l) {
             for (Object o : l) if (o instanceof Map<?, ?> m) lines.add(new java.util.LinkedHashMap<>((Map<String, Object>) m));
         }
-        return ApiResult.ok(puLabel.printFromDelivery(docNo, prodDate, lines,
+        return ApiResult.ok(puLabel.printFromDeliveries(docNos, prodDate, lines,
                 SupplierPortalService.currentUserName()));
     }
 

@@ -23,9 +23,14 @@ export async function getDeliveryNote(docNo) {
 }
 
 /**
- * 按送货单打材料码(**只能打一次**;服务端按送货单行数量出码,前端只传每箱数量)。
- * @param {{docNo:string, prodDate?:string, lines:Array<{采购订单行id:number, 每箱数量:number}>}} p
+ * 按送货单(**可一批**)打材料码(2026-12-15 第二轮:合单后的一批单一起打)。
+ *
+ * <p>每张送货单各自只许打一次,整批一个事务(任一张不合法整批回滚);
+ * 服务端按送货单行数量出码,前端只传「送货单号 + 行id + 每箱数量」。
+ *
+ * @param {{docNos:string[], prodDate?:string, lines:Array<{送货单号?:string, 采购订单行id:number, 每箱数量:number}>}} p
  */
-export async function printDeliveryLabels({ docNo, prodDate = '', lines = [] }) {
-  return unwrapStrict(await request.post('/supplier/portal/deliveryNote/labels', { docNo, prodDate, lines }))
+export async function printDeliveryLabels({ docNos, docNo, prodDate = '', lines = [] }) {
+  const docs = Array.isArray(docNos) && docNos.length ? docNos : (docNo ? [docNo] : [])
+  return unwrapStrict(await request.post('/supplier/portal/deliveryNote/labels', { docNos: docs, prodDate, lines }))
 }

@@ -2667,6 +2667,22 @@ export default {
     '备注会印在这张单据该行': 'The remark will be printed on this line of this document',
     /* ── 历史送货单打印(2026-12-15):供应商门户第二页 ── */
     '历史送货单打印': 'Historical Delivery Notes',
+    /* ── 历史送货单打印 · 按钮跳转 + 一批单一起打码(2026-12-15 第二轮) ── */
+    '返回供应商采购打印': 'Back to Supplier Purchase Printing',
+    '按历史送货单给一批单打材料码': 'Print material labels from historical delivery notes (a whole batch at once)',
+    '按送货单查历史、选中一批一起打材料码（每张送货单只打一次，可作废后重打）': 'Look up historical delivery notes and print material labels for a selected batch (each note prints once; void to redo)',
+    '已选送货单': 'Selected delivery notes',
+    '合并批次': 'Merge batch',
+    '本批': 'Batch',
+    '选中这一批的全部送货单': 'Select every delivery note in this merge batch',
+    '左侧勾选一张或一批送货单': 'Tick one delivery note, or a whole batch, on the left',
+    '所选送货单没有明细行': 'The selected delivery notes have no lines',
+    '所选送货单已打印材料码': 'Material labels printed for the selected delivery notes',
+    '所选的送货单还没打过材料码': 'No material labels printed for the selected delivery notes yet',
+    '所选送货单都已打过材料码': 'All selected delivery notes already have material labels',
+    '数量 = 送货单上的送货数量；每箱数量必填，标签张数 = 数量 ÷ 每箱数量（零头单独一张）。多张送货单一次提交，整批一起出纸。':
+      'Qty = delivered qty on the note; qty per box is required; labels = qty ÷ qty per box (one extra for the remainder). Several notes are submitted together and printed as one batch.',
+    '每张送货单只打一次；打错了在下面作废后可重来': 'Each delivery note prints once; void the record below to redo',
     '搜索送货单号 / 采购订单号': 'Search delivery-note or purchase-order no.',
     '只看未打材料码': 'Only delivery notes without material labels',
     '没有符合条件的送货单': 'No delivery notes match',

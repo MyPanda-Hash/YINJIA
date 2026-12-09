@@ -342,6 +342,7 @@ public class SupplierPortalService {
                         + " ISNULL(h.[供应商编码],N'') AS supplierCode, ISNULL(sup.[供应商],N'') AS supplier,"
                         + " ISNULL(h.[行数],0) AS lineCount, ISNULL(h.[数量合计],0) AS totalQty,"
                         + " CONVERT(varchar(19),h.[打印时间],120) AS printTime, ISNULL(h.[打印人],N'') AS printUser,"
+                        + " ISNULL(h.[合并批次],N'') AS mergeBatch,"
                         + " lbl.docs AS labelDocs, lbl.qty AS labelQty"
                         + " FROM " + DELIVERY_HEAD + " h"
                         + " OUTER APPLY (SELECT TOP 1 o.[供应商] FROM bd_pu_order o"

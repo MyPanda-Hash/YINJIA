@@ -18,12 +18,7 @@
            少一个可点的入口,就少一次"点进去吃 403"的困惑。 -->
       <div class="portal-supplier-bar">
         <span class="psb-brand">YINJIA-MES</span>
-        <!-- 2026-12-15:供应商门户从一页变两页(供应商采购打印 / 历史送货单打印),顶栏给两个互跳按钮;
-             原来那颗静态 el-tag 只写着"供应商采购打印",没有第 2 页就没法进 -->
-        <el-button link size="small" :class="['psb-nav', { on: onSupplierPrintPage }]"
-          @click="goSupplierPage(SUPPLIER_HOME)">{{ tt('供应商采购打印') }}</el-button>
-        <el-button link size="small" :class="['psb-nav', { on: !onSupplierPrintPage }]"
-          @click="goSupplierPage(SUPPLIER_DELIVERY_HOME)">{{ tt('历史送货单打印') }}</el-button>
+        <el-tag size="small" type="warning" class="psb-tag">{{ tt('供应商采购打印') }}</el-tag>
         <span class="psb-supplier">{{ supplierLabel }}</span>
         <span class="psb-spacer"></span>
         <!-- 自助改密入口(2026-12-08):用户口径「供应商打印需要供应商可以自己登录修改密码」。
@@ -139,16 +134,10 @@ const router = useRouter()
  * 供应商会话(2026-10-24):后端在登录/会话还原时下发 supplierCode —— 该账号**只有**供应商采购打印一页。
  * 此时整个桌面壳(顶栏/侧栏/页签)都不渲染,只留一条极简条 + 内容区。
  *
- * <p>2026-12-15:用户口径「供应商打印的时候,对应有个历史送货单打印」⇒ 门户变**两页**,
- * 顶栏两颗互跳按钮(供应商采购打印 / 历史送货单打印),路由守卫同时放行这两个地址。
+ * <p>2026-12-15 第二轮:历史送货单打印改成「供应商采购打印」工具栏**按钮跳转**(不占菜单、顶栏也不加页签),
+ * 供应商守卫仍放行 /scm/supplierDeliveryNotes(供应商与内部账号同一地址)。
  */
 const isSupplier = computed(() => !!user.supplierCode)
-const SUPPLIER_HOME = '/scm/supplierPrint'
-const SUPPLIER_DELIVERY_HOME = '/scm/supplierDeliveryNotes'
-const onSupplierPrintPage = computed(() => route.path !== SUPPLIER_DELIVERY_HOME)
-function goSupplierPage(path) {
-  if (route.path !== path) router.replace(path)
-}
 const supplierLabel = computed(() => {
   const code = user.supplierCode || ''
   const name = user.supplierName || ''
@@ -266,10 +255,6 @@ watch(
   flex: none;
 }
 .psb-brand { font-weight: 700; color: #1c4f8a; letter-spacing: 0.5px; }
-/* 供应商门户两页的互跳按钮(2026-12-15):未选中的灰、当前页描蓝 + 下划线,像页签 */
-.psb-nav { font-size: 13px; color: #909399; padding: 0 2px; }
-.psb-nav.on { color: #1c4f8a; font-weight: 600; box-shadow: inset 0 -2px 0 #1c4f8a; }
-.psb-supplier { font-size: 13px; color: #606266; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .psb-spacer { flex: 1; }
 .psb-user {
   display: inline-flex;
