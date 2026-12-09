@@ -1,13 +1,9 @@
-﻿服务器 36.140.66.163 / HSDZ_MES:yj_schema_log 952 条
+﻿服务器 36.140.66.163 / HSDZ_MES:yj_schema_log 962 条
 
-链上 923 条:一致(含换行归一口径)=870,未记账=5,内容不同=48
+链上 923 条:一致(含换行归一口径)=873,未记账=1,内容不同=49
 
 --- 未记账(服务器从没跑过) ---
   migrate-org-from-server-20261111.sql
-  migrate-batch-no-item-seq-20261215.sql
-  migrate-qc-insp-skip-audit-20261209.sql
-  migrate-pu-print-merge-batch-20261215.sql
-  migrate-pu-print-merge-batch-backfill-20261215.sql
 
 --- 内容不同(跑过之后又改过;幂等重跑可对齐,但勿整批重放) ---
   migrate-status-align.sql
@@ -58,3 +54,4 @@
   migrate-prodinfo-required-20261112.sql
   migrate-pu-order-price-wh-not-required-20261113.sql
   migrate-erp-linekey-repair-20261116.sql
+  migrate-pu-print-merge-batch-backfill-20261215.sql
