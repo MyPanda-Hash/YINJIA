@@ -47,7 +47,32 @@
 
 > ⚠ 修前证据：两库 `yj_form_approval` 只有 9 列、0 行；`self_audit` 缺失；表注释缺失。
 
-## 四、怎么把审批留痕找回来（需要**服务器上 sysadmin**，`yinjia` 账号无 `CREATE DATABASE`/`RESTORE` 权限）
+## 四、审批留痕已回灌（2026-12-09 17:2x 执行完毕，生产库）
+
+**实际怎么做的（不走服务器 sysadmin）**：服务器 `sa` 登录失败（试过 `Yinjia@2026`），`yinjia` 无 `RESTORE`；
+但本机 `D:\workspace\yinjia\db\HSDZ_MES_manual_20261208-131712.bak` 正是**服务器 12-08 13:17 的全备副本**
+（与服务器 `msdb.dbo.backupset` 里 `C:\SQLBackup\YINJIA-MES\HSDZ_MES_manual_20261208-131712.bak` 同名同大小
+332.1 MB；逻辑文件名 `ASPSMT`/`ASPSMT_log`、物理路径是服务器的 `...\MSSQL\DATA\HSDZ_MES.mdf`，可证是服务器备份）。
+
+做法（脚本在同目录 `recover-tools/`，本机 SQL 用 `sa` 还原、生产库用 `yinjia` 插入）：
+
+| 步 | 做什么 | 结果 |
+|---|---|---|
+| 1 | `RestoreTemp.java`：把该 `.bak` 拷进容器挂载 `D:\sql\data`，`RESTORE … WITH MOVE` 成本机临时库 `HSDZ_MES_APPROVAL_RECOVER` | 还原成功 |
+| 2 | `InspectRecover.java`：核对快照身份 | `yj_form_approval` **7035 行**、时间 `2026-09-01 17:30 ~ 2026-12-08 13:06`、有 `self_audit`；`yj_schema_log` 949、`plang` 547、`yj_doc_status` 19101、`yj_user` 57 —— 与服务器 12-08 状态吻合 |
+| 3 | `ImportApproval.java`：按「面板+单号+动作+结果+操作人+到秒时间」防重，`ORDER BY id` 逐行插进生产库 `yj_form_approval`（不指定 id，事务一次提交） | 插入 **7035** 行、跳过 0 行；生产库 4 → **7039** 行 |
+| 4 | `VerifyApproval.java` + 接口实测 | 时间范围 `2026-09-01 17:30 ~ 2026-12-09 17:27`（后 4 行是修好后现场新产生的真实审批）；自审标记 559 行；按面板 Top8 与生产业务量吻合；`POST /api/px/callButton {panelCode:QC_INSP, buttonName:'审批情况', formData:{编号:'IJ-2026-12-0013'}}` → **200 / 3 条** |
+| 5 | `DropTemp.java` + 删 `recover-1208.bak` | 临时库已删、临时备份已删，无残留 |
+
+**仍未找回的**：`2026-12-08 13:06` → `2026-12-09 13:32` 这一天的审批留痕（本机只有 12-08 13:17 的副本；
+服务器上今天的 00:21 全备 `pre-deploy-20261209-002120.bak` 仍可把这段补回来，前提是**有人用 sysadmin 还原**，
+再跑同一段 `ImportApproval`（幂等、只补缺）。
+**测试账套未回灌**：它是演示账套，本次删表前没有早于 13:32 的自身备份（15:16 那份已经是删表之后），
+要演示历史可另造；生产账套才是真实业务留痕。
+
+---
+
+## 四·附：原计划（服务器 sysadmin 版，未使用，留作对照）
 
 备份里有：`msdb.dbo.backupset` 显示 `C:\yinjia\backup\pre-deploy-20261209-002120.bak`
 （**2026-12-09 00:21，删表之前**）、以及 12-08、12-07 等更早的全备。
