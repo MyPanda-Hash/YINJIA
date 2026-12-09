@@ -81,8 +81,16 @@ IF COL_LENGTH('yj_user', 'dept_id') IS NULL ALTER TABLE yj_user ADD dept_id int 
 IF COL_LENGTH('yj_user', 'role_id') IS NULL ALTER TABLE yj_user ADD role_id int NULL;
 IF COL_LENGTH('yj_user', 'enabled') IS NULL ALTER TABLE yj_user ADD enabled char(1) NOT NULL CONSTRAINT df_yju_en DEFAULT ('1');
 GO
-UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='admin' AND is_admin='Y') WHERE is_admin='Y';
-UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='user' AND is_admin='N') WHERE ISNULL(is_admin,'N')<>'Y';
+/* 🔴 只许「补空」不许覆盖(2026-12-09 事故):
+   原写法是**无条件**把所有人的 role_id 刷成 admin/user 两个内置角色。
+   2026-12-09 13:32 生产上整链重放本脚本,把 54 个账号的真实角色
+   (销售 / 采购 / 仓库管理 / 工序报工 / 质量检测 …)全部冲成「普通用户」,
+   界面表现「所有人都变成普通用户」。
+   role_id 是管理员在组织架构里分配的业务数据,迁移只在**没分配过**(NULL/0)时兜底。 */
+UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='admin' AND is_admin='Y')
+ WHERE is_admin='Y' AND ISNULL(role_id, 0) = 0;
+UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='user' AND is_admin='N')
+ WHERE ISNULL(is_admin,'N')<>'Y' AND ISNULL(role_id, 0) = 0;
 GO
 IF USER_NAME() <> 'yinjia' GRANT SELECT, INSERT, UPDATE, DELETE ON yj_dept TO yinjia;
 IF USER_NAME() <> 'yinjia' GRANT SELECT, INSERT, UPDATE, DELETE ON yj_role TO yinjia;
