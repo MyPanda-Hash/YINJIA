@@ -48,50 +48,56 @@ test('① 入口:供应商采购打印工具栏的**按钮跳转**(不占菜单,
     '供应商守卫放行 采购打印 + 历史送货单打印 两页')
 })
 
-test('② 查单:模糊 + 日期段 + 「只看未打材料码」', () => {
-  assert.match(page, /tt\('搜索送货单号 \/ 采购订单号'\)/, '按送货单号/采购订单号搜')
+test('② 查单:模糊 + 日期段 + 「只看未打材料码」(按整张送货单判)', () => {
+  assert.match(page, /tt\('关键字：送货单号\/采购订单号'\)/, '按送货单号/采购订单号搜')
   assert.match(page, /tt\('只看未打材料码'\)/, '勾选「只看未打材料码」(勾上 = 只看还没打过的)')
   assert.match(api, /onlyUnlabeled/, '过滤参数传到后端')
-  assert.match(portal, /if \(onlyUnlabeled\) \{[\s\S]*?NOT EXISTS \(SELECT 1 FROM bd_pu_label b WHERE b\.\[来源打印单号\] = h\.\[单据编号\]/,
-    '「未打」判据 = 该送货单没有存活的材料码记录(来源打印单号)')
   assert.match(portal, /h\.\[打印版式\] = N'无金额'/, '只列送货单(无金额打印记录)')
   assert.match(portal, /ISNULL\(h\.\[供应商编码\],N''\) = \?/, '供应商会话按登录态编码收口')
+  // 未打口径:成组后按整张单过滤("组内任何 MP 有存活材料码 ⇒ 算已打")
+  assert.match(portal, /if \(onlyUnlabeled && !Boolean\.TRUE\.equals\(g\.get\("canPrint"\)\)\) continue/,
+    '「只看未打」在成组之后按整张单过滤')
+  assert.match(portal, /b\.\[来源打印单号\] IN \(/, '材料码记录按这一组的所有 MP 一次取回')
 })
 
-test('③ 选中(可多张):头 + 行 + 已打材料码记录,canPrint 决定按钮', () => {
-  assert.match(api, /getDeliveryNote\(docNo\)[\s\S]*?\/supplier\/portal\/deliveryNote'/, '详情接口')
-  assert.match(portal, /out\.put\("canPrint", labels\.isEmpty\(\)\)/, 'canPrint = 还没打过材料码')
-  // 多选后:按钮的可用性看"所选里还有几张没打过"(打过的那几张连行输入都禁用)
-  assert.match(page, /const printableNotes = computed\(\(\) => notes\.value\.filter\(\(n\) => n\.canPrint\)\)/,
-    '所选里可打的 = canPrint 的那几张')
-  assert.match(page, /:disabled="!printableNotes\.length"/, '全都打过就置灰')
-  assert.match(page, /printableNotes\.length \? tt\('打印材料码'\) : tt\('已打过材料码'\)/, '按钮文字改成"已打过材料码"')
+test('③ 选单式:一张送货单占一组行、组内一行一个物料、只能选一张', () => {
+  // 用户口径「跳转后的界面也和合单生单的选单界面一样,并且只能选一张」
+  assert.match(page, /:span-method="spanOf"/, '单据级列纵向合并(合单生单选单同一读法)')
+  assert.match(page, /function spanOf\(\{ row, columnIndex \}\) \{[\s\S]*?if \(columnIndex <= 7\)/, '前 8 列(单据级)按组合并')
+  assert.match(page, /<el-radio v-if="row\.__first" v-model="selectedKey"/, '单选(radio),不是多选')
+  assert.ok(!/type="selection"/.test(page), '页面上不得再多选列')
+  assert.match(page, /const selected = ref\(null\)/, '只存一张选中的送货单')
+  assert.match(page, /canPrint \? tt\('打印材料码'\) : tt\('已打过材料码'\)/, '打过就置灰并改文案')
+  // 成组逻辑在后端:一张送货单 = 合并批次(没有就自己)
+  assert.match(portal, /String gkey = batch\.isEmpty\(\) \? "D\|" \+ str\(h\.get\("docNo"\)\) : "M\|" \+ batch/,
+    '按「合并批次」把合单落下的 N 张 MP 并成一张送货单')
+  assert.match(portal, /g\.put\("paperNos", paperNos\)/, '组内 MP 单号一起下发(打印时整组一次出)')
+  assert.match(portal, /g\.put\("lines", lines\)/, '组内物料行一起下发(页面一行一个物料)')
 })
 
 test('④ 打码:数量取送货数量、只填每箱数量、落库带来源打印单号', () => {
-  assert.match(page, /lines\.push\(\{ 送货单号: l\['来源送货单号'\], 采购订单行id: l\.lineId, 每箱数量: box \}\)/,
+  assert.match(page, /lines\.push\(\{ 送货单号: l\['送货单号'\] \|\| g\.docNo, 采购订单行id: l\.lineId, 每箱数量: box \}\)/,
     '只传 送货单号 + 行 id + 每箱数量(数量不让前端改)')
-  assert.match(page, /printDeliveryLabels\(\{[\s\S]{0,200}?docNos: todo\.map\(\(n\) => n\.docNo\)/,
-    '一批送货单一次提交(docNos)')
+  assert.match(page, /printDeliveryLabels\(\{ docNos: g\.paperNos/, '这一张(合并就是整组)一次提交')
   assert.match(label, /ISNULL\(\[打印数量\],0\) AS 送货数量[\s\S]*?FROM bl_pu_print WHERE \[单据编号\] IN/,
-    '数量真源 = 送货单行(可多张:IN 一批单号)')
+    '数量真源 = 送货单行')
   assert.match(label, /\[来源打印单号\]/, '落库带来源打印单号(打印材料码那边才看得见这回占位)')
   assert.match(label, /String batch = batchService\.nextBatchNo\(str\(line\.get\("物料编码"\)\)\)/,
     '批次号按物料现取(与生单共用号池)')
   assert.match(label, /请填写每箱数量\(必填\)/, '每箱数量必填')
 })
 
-test('⑤ 一批送货单:各自只许打一次(整批一个事务,作废后可重来)', () => {
-  // 2026-12-15 第二轮「合单后的一批单要可以一起打印材料码」⇒ 服务端 printFromDeliveries 整批入口
+test('⑤ 打印记录:选中已打印的送货单才显示,且各自只许打一次', () => {
+  assert.match(page, /v-if="selected && selected\.labelDocs > 0"/, '打印记录只对**已打印**的送货单出现')
+  assert.match(page, /this\.送货单的材料码打印记录|这张送货单的材料码打印记录/, '标题写明是这张单的记录')
   assert.match(label, /public Map<String, Object> printFromDeliveries\(List<String> deliveryNos/,
-    '整批入口:printFromDeliveries(一批送货单)')
+    '整批入口:printFromDeliveries(一组的 MP 一起)')
   assert.match(label, /WHERE \[来源打印单号\] = \? AND ISNULL\(asp_cancel,'N'\) <> 'Y'/,
     '每张单各自判重(按来源打印单号,只算存活)')
   assert.match(label, /该送货单已经打过材料码,不能重复打印/, '重复打直接拒')
   assert.match(label, /if \(!"无金额"\.equals\(str\(head\.get\("fmt"\)\)\)\)/, '只认送货单(无金额)')
-  // 作废:走同一个 /px/puLabel/void(供应商会话已放行),作废后 canPrint 会回到 true
   assert.match(page, /request\.post\('\/px\/puLabel\/void', \{ docNo: row\['单据编号'\] \}\)/, '作废按钮走既有材料码作废接口')
-  assert.match(page, /await refreshNotes\(\)/, '作废后重新取所选单据(canPrint 复位)')
+  assert.match(page, /await load\(\)/, '作废后重新加载(canPrint 复位、记录消失)')
 })
 
 test('⑥ 权限:内部账号要 SUPPLIER_PU_ORDER 查看权;供应商只看自己的单', () => {

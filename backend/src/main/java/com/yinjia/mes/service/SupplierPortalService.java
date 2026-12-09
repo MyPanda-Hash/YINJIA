@@ -300,17 +300,6 @@ public class SupplierPortalService {
     /** 报表打印记录行表(送货单行快照:数量 = 本次送货数量) */
     static final String DELIVERY_LINE = "bl_pu_print";
 
-    /**
-     * 历史送货单列表(2026-12-15)。
-     *
-     * <p>范围:供应商会话**只出自己的单**(登录态编码覆盖一切);内部账号看全部 ——
-     * 权限闸门在控制器({@code SUPPLIER_PU_ORDER} 查看权)。
-     *
-     * @param keyword       模糊搜 送货单号 / 采购订单号(留空不筛)
-     * @param start/end     单据日期段(yyyy-MM-dd,可空)
-     * @param onlyUnlabeled true = 只看**还没打过材料码**的送货单(用户口径「勾选已打印材料码的过滤」
-     *                      取"勾上 = 只看还没打过材料码的")
-     */
     public Map<String, Object> deliveries(String keyword, String start, String end,
                                           boolean onlyUnlabeled, int pageNo, int pageSize) {
         String code = currentSupplierCode();          // null = 内部账号(看全部)
@@ -328,36 +317,124 @@ public class SupplierPortalService {
             String like = "%" + kw + "%";
             args.add(like); args.add(like);
         }
-        // 「只看未打材料码」:来源打印单号 = 这张送货单的**存活**材料码打印单一条都没有
-        if (onlyUnlabeled) {
-            where.append(" AND NOT EXISTS (SELECT 1 FROM bd_pu_label b WHERE b.[来源打印单号] = h.[单据编号]"
-                    + " AND ISNULL(b.asp_cancel,'N') <> 'Y')");
-        }
-        Integer total = jdbc.queryForObject("SELECT COUNT(*) FROM " + DELIVERY_HEAD + " h" + where,
-                Integer.class, args.toArray());
-        int skip = (page - 1) * size;
-        List<Map<String, Object>> rows = jdbc.queryForList(
+        // 2026-12-15 第三轮用户口径「跳转后的界面也和合单生单的选单界面一样,并且只能选一张,
+        //   因为我们是对着一张送货单打印的(之前就有合并送货单了)」:
+        //   ⇒ 列表**按「一张送货单」成组**(合单落下的 N 张 MP 共用「合并批次」= 纸上那一张),
+        //     一张单占一组行、组内一行一个物料(与 MergePickDocsDialog 同一套读法),单选。
+        //   「只看未打材料码」仍按整张单判:组内**任何** MP 有存活材料码记录就算"已打"。
+        List<Map<String, Object>> heads = jdbc.queryForList(
                 "SELECT h.[单据编号] AS docNo, ISNULL(h.[采购订单号],N'') AS orderNo,"
                         + " CONVERT(varchar(10),h.[单据日期],120) AS docDate,"
                         + " ISNULL(h.[供应商编码],N'') AS supplierCode, ISNULL(sup.[供应商],N'') AS supplier,"
                         + " ISNULL(h.[行数],0) AS lineCount, ISNULL(h.[数量合计],0) AS totalQty,"
                         + " CONVERT(varchar(19),h.[打印时间],120) AS printTime, ISNULL(h.[打印人],N'') AS printUser,"
-                        + " ISNULL(h.[合并批次],N'') AS mergeBatch,"
-                        + " lbl.docs AS labelDocs, lbl.qty AS labelQty"
+                        + " ISNULL(h.[合并批次],N'') AS mergeBatch"
                         + " FROM " + DELIVERY_HEAD + " h"
                         + " OUTER APPLY (SELECT TOP 1 o.[供应商] FROM bd_pu_order o"
                         + "   WHERE o.[单据编号] = h.[采购订单号] AND ISNULL(o.asp_cancel,'N') <> 'Y') sup"
-                        + " OUTER APPLY (SELECT COUNT(DISTINCT b.[单据编号]) AS docs,"
-                        + "   ISNULL(SUM(l.[打印数量]),0) AS qty"
-                        + "   FROM bd_pu_label b LEFT JOIN bl_pu_label l ON l.[单据编号] = b.[单据编号]"
-                        + "   WHERE b.[来源打印单号] = h.[单据编号] AND ISNULL(b.asp_cancel,'N') <> 'Y') lbl"
                         + where
-                        + " ORDER BY h.[单据日期] DESC, h.[单据编号] DESC"
-                        + " OFFSET " + skip + " ROWS FETCH NEXT " + size + " ROWS ONLY",
+                        + " ORDER BY h.[单据日期] DESC, h.[单据编号] DESC",
                 args.toArray());
+
+        // ① 按「合并批次(没有就自己一张)」成组,保持日期倒序
+        Map<String, List<Map<String, Object>>> groups = new LinkedHashMap<>();
+        for (Map<String, Object> h : heads) {
+            String batch = str(h.get("mergeBatch"));
+            String gkey = batch.isEmpty() ? "D|" + str(h.get("docNo")) : "M|" + batch;
+            groups.computeIfAbsent(gkey, k -> new ArrayList<>()).add(h);
+        }
+        // ② 这一批单的 行 / 材料码记录 一次取回(IN 一批单号)
+        List<String> allDocNos = new ArrayList<>();
+        for (Map<String, Object> h : heads) allDocNos.add(str(h.get("docNo")));
+        Map<String, List<Map<String, Object>>> linesByDoc = new LinkedHashMap<>();
+        Map<String, List<Map<String, Object>>> labelsByDoc = new LinkedHashMap<>();
+        if (!allDocNos.isEmpty()) {
+            String in = String.join(",", java.util.Collections.nCopies(allDocNos.size(), "?"));
+            for (Map<String, Object> l : jdbc.queryForList(
+                    "SELECT l.[单据编号] AS docNo, ISNULL(l.[采购订单行id],0) AS [lineId], ISNULL(l.[行号],N'') AS [行号],"
+                            + " ISNULL(l.[物料编码],N'') AS [物料编码], ISNULL(l.[物料名称],N'') AS [物料名称],"
+                            + " ISNULL(l.[规格型号],N'') AS [规格型号], ISNULL(l.[单位],N'') AS [单位],"
+                            + " ISNULL(l.[打印数量],0) AS [送货数量], ISNULL(l.[赠品数量],0) AS [赠品数量]"
+                            + " FROM " + DELIVERY_LINE + " l WHERE l.[单据编号] IN (" + in + ")"
+                            + " AND ISNULL(l.asp_cancel,'N') <> 'Y' ORDER BY l.[单据编号], l.id",
+                    allDocNos.toArray())) {
+                linesByDoc.computeIfAbsent(str(l.get("docNo")), k -> new ArrayList<>()).add(l);
+            }
+            for (Map<String, Object> b : jdbc.queryForList(
+                    "SELECT b.[单据编号] AS [单据编号], b.[来源打印单号] AS srcDoc, ISNULL(b.[批次号],N'') AS [批次号],"
+                            + " ISNULL(b.[打印次数],0) AS [打印次数],"
+                            + " CONVERT(varchar(19),b.[打印时间],120) AS [打印时间], ISNULL(b.[打印人],N'') AS [打印人],"
+                            + " (SELECT COUNT(*) FROM bl_pu_label x WHERE x.[单据编号] = b.[单据编号]"
+                            + "    AND ISNULL(x.asp_cancel,'N') <> 'Y') AS [行数],"
+                            + " (SELECT ISNULL(SUM(x.[打印数量]),0) FROM bl_pu_label x WHERE x.[单据编号] = b.[单据编号]"
+                            + "    AND ISNULL(x.asp_cancel,'N') <> 'Y') AS [数量合计]"
+                            + " FROM bd_pu_label b WHERE b.[来源打印单号] IN (" + in + ")"
+                            + " AND ISNULL(b.asp_cancel,'N') <> 'Y' ORDER BY b.[单据编号]",
+                    allDocNos.toArray())) {
+                labelsByDoc.computeIfAbsent(str(b.get("srcDoc")), k -> new ArrayList<>()).add(b);
+            }
+        }
+        // ③ 攒成"一张送货单一组",并把组内的行摊平(组内一行一个物料,供货单号带在行上)
+        List<Map<String, Object>> all = new ArrayList<>();
+        for (Map.Entry<String, List<Map<String, Object>>> e : groups.entrySet()) {
+            List<Map<String, Object>> hs = e.getValue();
+            Map<String, Object> first = hs.get(0);
+            List<String> paperNos = new ArrayList<>();
+            List<String> orderNos = new ArrayList<>();
+            List<Map<String, Object>> lines = new ArrayList<>();
+            List<Map<String, Object>> labels = new ArrayList<>();
+            double qty = 0;
+            String date = "";
+            String supplier = "";
+            String supplierCode = "";
+            for (Map<String, Object> h : hs) {
+                String docNo = str(h.get("docNo"));
+                paperNos.add(docNo);
+                String on = str(h.get("orderNo"));
+                if (!on.isEmpty()) orderNos.add(on);
+                if (date.isEmpty()) date = str(h.get("docDate"));
+                if (supplier.isEmpty()) supplier = str(h.get("supplier"));
+                if (supplierCode.isEmpty()) supplierCode = str(h.get("supplierCode"));
+                qty += toNum(h.get("totalQty"));
+                for (Map<String, Object> l : linesByDoc.getOrDefault(docNo, List.of())) {
+                    Map<String, Object> one = new LinkedHashMap<>(l);
+                    one.put("送货单号", docNo);
+                    lines.add(one);
+                }
+                labels.addAll(labelsByDoc.getOrDefault(docNo, List.of()));
+            }
+            Map<String, Object> g = new LinkedHashMap<>();
+            g.put("gkey", e.getKey());
+            g.put("docNo", str(first.get("docNo")));
+            g.put("paperNos", paperNos);
+            g.put("orderNo", String.join("、", orderNos));
+            g.put("docDate", date);
+            g.put("supplierCode", supplierCode);
+            g.put("supplier", supplier);
+            g.put("lineCount", lines.size());
+            g.put("totalQty", qty);
+            g.put("mergeBatch", str(first.get("mergeBatch")));
+            g.put("isMerged", hs.size() > 1);
+            g.put("printTime", str(first.get("printTime")));
+            g.put("lines", lines);
+            g.put("labels", labels);
+            g.put("labelDocs", labels.size());
+            g.put("canPrint", labels.isEmpty());
+            all.add(g);
+        }
+        // ④ 「只看未打材料码」按整张单过滤(勾上 = 只看还没打过的)
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Map<String, Object> g : all) {
+            if (onlyUnlabeled && !Boolean.TRUE.equals(g.get("canPrint"))) continue;
+            rows.add(g);
+        }
+        int total = rows.size();
+        int from = Math.min((page - 1) * size, total);
+        int to = Math.min(from + size, total);
+        List<Map<String, Object>> pageRows = new ArrayList<>(rows.subList(from, to));
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("rows", rows);
-        out.put("total", total == null ? 0 : total);
+        out.put("rows", pageRows);
+        out.put("total", total);
         out.put("page", page);
         out.put("size", size);
         out.put("supplierCode", code == null ? "" : code);
@@ -884,6 +961,12 @@ public class SupplierPortalService {
         }
     }
 
+    /** 数字兜底(BigDecimal/Double/String 都可能来,空 → 0) */
+    private static double toNum(Object v) {
+        if (v == null) return 0d;
+        if (v instanceof Number n) return n.doubleValue();
+        try { return Double.parseDouble(String.valueOf(v).trim()); } catch (Exception e) { return 0d; }
+    }
     private static String str(Object v) {
         return v == null ? "" : String.valueOf(v).trim();
     }
