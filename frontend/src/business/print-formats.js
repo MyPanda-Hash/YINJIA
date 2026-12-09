@@ -202,28 +202,42 @@ export async function printWorkTaskSheet(title, rows) {
  * CSS 与 品牌/注意事项/供/需签章框 两版式逐字相同——抽常量防复制粘贴,纸面事实文案不入 tt()(ADR-0001)。
  */
 const PU_SHEET_CSS = '<style>'
-  + '.brand{font-size:11px;color:#333;margin-bottom:2px}'
-  + '.brand b{font-size:14px;color:#1e6fb8;margin-right:8px}'
-  + 'h1{font-size:20px;text-align:center;margin:2px 0 10px;letter-spacing:4px;font-weight:700}'
-  + '.info{display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;margin:0 0 10px;font-size:12px}'
+  // ── 2026-12-09 打样加固(用户口径「所有打印要加强像素,每个打印机都可能不一样」)──────────
+  // ① **补 @page 钉死纸型/方向**:这两张单此前是全系统**唯一没有 @page** 的版式(其余模板早就写了
+  //    @page{size:…}),纸型与方向完全跟随打印机驱动的默认值 —— 供应商那台针式机的默认纸是横向
+  //    联单,于是 A4 纵向版式被**整张转了 90°**打出来(现场照片见 _scratch/print-diag-*)。声明
+  //    纸型后浏览器按 A4 纵向排版/预览,驱动再想转也有明确意图可依。
+  // ② **线宽 1px→1.5px、颜色 #444→#000**:1px = 0.26mm,在 180~200dpi 的针式/热敏机上只有 1~2 个
+  //    点,必然被打成断续虚线;1.5px ≈ 0.4mm ≈ 3 个点才连得住(与「材料码/生产任务单」既有的
+  //    1.5px solid #222 口径一致)。
+  // ③ **字号 11px→12px、字重 600→700**:11px 中文在 180dpi 上只剩二十来个点,笔画会粘连;
+  //    备注/说明一起提到 12px,行高 1.55→1.6。
+  // ④ **去掉 dotted 填写线**(`.info .v`):点线在低分辨率机上直接碎成散点,改 1px 实线黑。
+  // ⑤ **表头/总计底色加 print-color-adjust:exact**:否则浏览器默认不印背景色,表头与数据行分不开。
+  // ⚠ 纸型仍按 A4 纵向**声明意图**;针式联单机(241×140 连续纸)要另配一套联单版式,见打印适配方案。
+  + '@page{size:A4 portrait;margin:10mm}'
+  + '.brand{font-size:12px;color:#000;margin-bottom:2px}'
+  + '.brand b{font-size:15px;color:#1e6fb8;margin-right:8px}'
+  + 'h1{font-size:21px;text-align:center;margin:4px 0 12px;letter-spacing:4px;font-weight:700}'
+  + '.info{display:grid;grid-template-columns:1fr 1fr;gap:8px 40px;margin:0 0 10px;font-size:12.5px}'
   + '.info .f{white-space:nowrap}.info .f b{font-weight:400}'
-  + '.info .v{display:inline-block;min-width:180px;border-bottom:1px dotted #666;padding:0 6px 1px}'
+  + '.info .v{display:inline-block;min-width:180px;border-bottom:1px solid #000;padding:0 6px 1px}'
   + '.info .v.s{min-width:80px}'
   // 合单送货单抬头「订单编号」是多个单号串:整格换行,别被 inline-block 的最小宽撑出纸边
   + '.info .v.w{display:block;min-width:0;white-space:normal;word-break:break-all}'
   + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-  + 'th,td{border:1px solid #444;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
-  + 'th{background:#f2f2f2;font-weight:600}'
+  + 'th,td{border:1.5px solid #000;padding:5px;font-size:12px;word-break:break-all;vertical-align:middle}'
+  + 'th{background:#f2f2f2;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
   + 'td.r{text-align:right}td.c{text-align:center}'
-  + '.sum td{background:#fafafa;font-weight:600}'
-  + '.notes{margin:10px 0 8px;font-size:11px;line-height:1.55}'
-  + '.notes .t{font-weight:700;font-size:12px;margin-bottom:2px}'
+  + '.sum td{background:#fafafa;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+  + '.notes{margin:10px 0 8px;font-size:12px;line-height:1.6}'
+  + '.notes .t{font-weight:700;font-size:13px;margin-bottom:2px}'
   // 页头行:信息区占满整宽(2026-12-15 送货单去二维码后,右上角不再有 26mm 的码位)
   + '.head{display:flex;gap:6mm;align-items:flex-start;margin:0 0 10px}'
   + '.head .info{flex:1;min-width:0;margin:0}'
   + '.sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:8px}'
-  + '.sign .box{border:1px solid #444;min-height:110px;padding:6px 10px;font-size:12px;line-height:1.9}'
-  + '.sign .box .t{text-align:center;font-weight:600;letter-spacing:8px;margin-bottom:4px}'
+  + '.sign .box{border:1.5px solid #000;min-height:110px;padding:6px 10px;font-size:12px;line-height:1.9}'
+  + '.sign .box .t{text-align:center;font-weight:700;letter-spacing:8px;margin-bottom:4px}'
   + '</style>'
 const PU_BRAND_HTML = `<div class="brand"><b>${esc(COMPANY.brand)}</b>${esc(COMPANY.en)}　${esc(COMPANY.name)}</div>`
 const PU_NOTES_HTML = `<div class="notes"><div class="t">注意事项：</div>${COMPANY.notes.map((n) => `<div>${esc(n)}</div>`).join('')}</div>`
@@ -432,21 +446,24 @@ export function printQcReturn(doc, lines) {
     + `<td>${esc(l['不良原因'])}</td><td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')
   const body = '<style>'
+    // 与采购订单/送货单同批打样加固(2026-12-09):补 @page 钉死纸型方向、线 1px→1.5px 且转纯黑、
+    // 字号 11px→12px;同样是无 @page 的两张纸面之一,不声明纸型就跟随驱动默认方向。
+    + '@page{size:A4 portrait;margin:10mm}'
     + '.hd{text-align:center}'
     + '.hd .cn{font-size:22px;font-weight:700;letter-spacing:2px}'
     + '.hd .en{font-size:13px;margin:2px 0}'
     + '.hd .tel{font-size:12px;margin-bottom:8px}'
     + 'h1{font-size:20px;text-align:center;margin:4px 0 12px;letter-spacing:16px;font-weight:700}'
-    + '.top{display:flex;align-items:flex-end;gap:24px;margin-bottom:8px;font-size:12px}'
+    + '.top{display:flex;align-items:flex-end;gap:24px;margin-bottom:8px;font-size:12.5px}'
     + '.top .f{white-space:nowrap}.top .f b{font-weight:400}'
-    + '.top .v{display:inline-block;border-bottom:1px solid #444;padding:0 30px 1px 4px}'
+    + '.top .v{display:inline-block;border-bottom:1px solid #000;padding:0 30px 1px 4px}'
     + '.top .grow{flex:1}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-    + 'th,td{border:1px solid #444;padding:5px;font-size:11px;word-break:break-all;vertical-align:middle}'
-    + 'th{background:#f2f2f2;font-weight:600}'
+    + 'th,td{border:1.5px solid #000;padding:5px;font-size:12px;word-break:break-all;vertical-align:middle}'
+    + 'th{background:#f2f2f2;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
     + 'td.r{text-align:right}td.c{text-align:center}'
-    + '.memo{border:1px solid #444;border-top:none;padding:6px 8px;font-size:12px}'
-    + '.sign{display:flex;border:1px solid #444;border-top:none;padding:8px;font-size:12px}'
+    + '.memo{border:1.5px solid #000;border-top:none;padding:6px 8px;font-size:12px}'
+    + '.sign{display:flex;border:1.5px solid #000;border-top:none;padding:8px;font-size:12px}'
     + '.sign span{flex:1}'
     + '</style>'
     + '<div class="hd"><div class="cn">' + esc(COMPANY.name) + '</div>'
