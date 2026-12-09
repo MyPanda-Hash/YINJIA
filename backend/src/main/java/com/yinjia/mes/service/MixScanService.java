@@ -316,19 +316,26 @@ public class MixScanService {
     // 服务端按它现算本锅应投;刷新/换单后页面自己就没了(用户口径「只需要在页面内缓存」)。
 
     /**
-     * 这一锅该用哪个配料批次号(2026-12-09 口径修正)。
+     * 这一锅该用哪个配料批次号(2026-12-09 口径,含「同一天」补充)。
      *
-     * <p>用户原话:「物料批次完全一样就一直用同一个配料批次号,只变换这个混料记录序号。」
-     * ⇒ 号的身份是**物料批次组合**,不是锅次:
+     * <p>用户口径:「物料批次完全一样就一直用同一个配料批次号,只变换这个混料记录序号」+
+     * 「当这个投料的物料批次无变化,**且当前日期不变化**,这个批次号就不改变」。
+     * ⇒ 号的身份是**物料批次组合 + 当天**:
      * <ul>
-     *   <li>本锅每行 (物料编号, 物料批次) 的集合与**上一锅**(同工单行最近一张已提交单)完全一样
-     *       ⇒ 沿用上一锅的配料批次号,只把「混料批次」(第几锅/记录序号)+1;</li>
-     *   <li>集合不同(换了任何一个物料批次)⇒ 取下一个号({@link #nextBatchNo()})。</li>
+     *   <li>本锅每行 (物料编号, 物料批次) 的集合与**上一锅**(同工单行最近一张已提交单)完全一样,
+     *       且上一锅的号就是**今天**取的号 ⇒ 沿用上一锅的配料批次号,
+     *       只把「混料批次」(第几锅/记录序号)+1;</li>
+     *   <li>集合不同,或上一锅是**昨天/更早**的号(跨天)⇒ 取下一个号
+     *       ({@link #nextBatchNo(LocalDate)})。</li>
      * </ul>
      * 比较用排序后的 `物料编号|物料批次` 串,行序/重复不影响判断。
+     *
+     * <p>为什么跨天也必须换号:号里带 {@code yyyyMMdd},沿用昨天的号会把今天这一锅记成昨天的批次;
+     * 历史回填成 {@code PL…} 的行不是纯数字号,同样不沿用(见 {@link #reusableSameDay})。
      */
     private String batchNoFor(String woNo, int lineNo, List<Map<String, Object>> draft) {
-        if (!batchCols()) return nextBatchNo();
+        LocalDate today = LocalDate.now();
+        if (!batchCols()) return nextBatchNo(today);
         String sig = batchSignature(draft);
         try {
             String lastDoc = first(jdbc.queryForList(
@@ -344,17 +351,39 @@ public class MixScanService {
                     String no = first(jdbc.queryForList(
                             "SELECT TOP 1 配料批次号 FROM dbo.wo_mixing_list WHERE 单据编号 = ?",
                             String.class, lastDoc.trim()));
-                    if (no != null && !no.trim().isEmpty()) {
-                        log.info("[扫码混料] 物料批次与上一锅一致,沿用配料批次号 {} 工单={} 行={}",
+                    if (reusableSameDay(no, today)) {
+                        log.info("[扫码混料] 物料批次与上一锅一致且是今天的号,沿用配料批次号 {} 工单={} 行={}",
                                 no.trim(), woNo, lineNo);
                         return no.trim();
                     }
+                    log.info("[扫码混料] 物料批次与上一锅一致,但上一锅的号 {} 不是今天的(跨天/历史号),取新号 工单={} 行={}",
+                            trim(no), woNo, lineNo);
                 }
             }
         } catch (Exception e) {
             log.warn("配料批次号沿用判断失败(本次取新号) 工单={} 行={} 原因={}", woNo, lineNo, e.getMessage());
         }
-        return nextBatchNo();
+        return nextBatchNo(today);
+    }
+
+    /**
+     * 上一锅的配料批次号能否在本锅沿用:**必须是今天取的号**({@code yyyyMMdd} + 流水)。
+     *
+     * <p>2026-12-09 补充口径:「当这个投料的物料批次无变化,且当前日期不变化,这个批次号就不改变」
+     * ⇒ 跨天即使物料批次完全一样也要换号,否则今天这一锅会顶着昨天的日期号。
+     * 纯数字校验顺带挡住历史单回填的 {@code PL…}(正式库当前没有混料记录,这是兜底)。
+     *
+     * @param batchNo 上一锅的配料批次号
+     * @param today   当前日期(服务端)
+     * @return true = 可以沿用
+     */
+    private static boolean reusableSameDay(String batchNo, LocalDate today) {
+        String v = trim(batchNo);
+        if (v.length() < 10) return false; // yyyyMMdd + 至少 2 位流水
+        for (int i = 0; i < v.length(); i++) {
+            if (!Character.isDigit(v.charAt(i))) return false;
+        }
+        return v.startsWith(today.format(BATCH_DAY_FMT));
     }
 
     /** 一锅的「物料批次组合」指纹:排序去重后的 `物料编号|物料批次` 串 */
@@ -383,21 +412,30 @@ public class MixScanService {
         }
     }
 
-    /** 取一个配料批次号:{@code yyyyMMdd} + 2 位当日流水(一天超过 99 锅就自动变 3 位) */
-    private String nextBatchNo() {
-        String day = LocalDate.now().format(BATCH_DAY_FMT);
+    /**
+     * 取一个配料批次号:{@code yyyyMMdd} + 当日流水。
+     *
+     * <p>流水**至少 2 位**,超过 99 自动变 3 位、再往上继续加位({@code %02d} 只是最小宽度)。
+     * 计数必须把 3 位及以上的号也算进来:旧写法按 {@code LEN=10} + {@code RIGHT(…,2)} 只认 2 位,
+     * 第 100 锅生成 {@code 20261209100} 后不在统计范围,下一锅仍算出 100(重号)。
+     * 现在按「前缀 = 今天 + 第 9 位起转 int」取最大值,位数随流水自然增加。
+     *
+     * @param today 当前日期(与 {@link #batchNoFor} 用同一个,避免跨零点时两处日期不一致)
+     */
+    private String nextBatchNo(LocalDate today) {
+        String day = today.format(BATCH_DAY_FMT);
         int max = 0;
         try {
             Integer m = jdbc.queryForObject(
-                    "SELECT MAX(TRY_CAST(RIGHT(RTRIM(配料批次号), 2) AS int)) FROM dbo.wo_mixing_list"
-                            + " WHERE LEN(RTRIM(配料批次号)) = 10 AND RTRIM(配料批次号) LIKE ?",
-                    Integer.class, day + "[0-9][0-9]");
+                    "SELECT MAX(TRY_CAST(SUBSTRING(RTRIM(配料批次号), 9, 10) AS int)) FROM dbo.wo_mixing_list"
+                            + " WHERE LEN(RTRIM(配料批次号)) >= 10 AND RTRIM(配料批次号) LIKE ?",
+                    Integer.class, day + "[0-9]%");
             max = m == null ? 0 : Math.max(m, 0);
         } catch (Exception e) {
             log.warn("配料批次号取当日流水失败(本轮从 01 起) 前缀={} 原因={}", day, e.getMessage());
         }
         int seq = max + 1;
-        return day + (seq > 99 ? String.format("%03d", seq) : String.format("%02d", seq));
+        return day + String.format("%02d", seq);
     }
 
     /** 这一工单行已提交几锅(= 几张混料单) */
