@@ -134,6 +134,10 @@ public class PanelPermissionService {
         // 此前归 audit 的后果:普通员工根本提交不了,只能由主管代编代提;而主管提交后又因
         // 「编制与审批分离」不能自己批 ⇒ 单人部门直接死路(2026-10-28 报障)。
         m.put("提交审批", new String[]{"add", "modify"});
+        // 跳检审核(来料检验单,2026-12-09):它是**审核动作的一个变体**(草稿 → 已审核,只是不校验
+        //   合格数量、按送检数量全部进采购入库)⇒ 与「审核」同一把尺子:要 audit 词(或本人自审)。
+        //   没这一条会落进「未映射 = 放行」,等于把审核权白送。
+        m.put("跳检审核", new String[]{"audit"});
         BUTTON_PERMS = Map.copyOf(m);
     }
 
@@ -270,7 +274,7 @@ public class PanelPermissionService {
      * 三条都在 ButtonService 里另有 {@code canSelfAudit} 判据(编制与审批分离的豁免),
      * 所以接口层放行不等于越权;不在此列的动作照旧要 audit 词。
      */
-    private static final Set<String> SELF_AUDIT_ACTIONS = Set.of("审核", "审批通过", "审批驳回");
+    private static final Set<String> SELF_AUDIT_ACTIONS = Set.of("审核", "审批通过", "审批驳回", "跳检审核");
 
     /**
      * 按钮权限校验(**跨面板任一命中**)—— 2026-10-16 页面级面板用:

@@ -77,9 +77,11 @@ test('审核:自审权只替代「本人制的单」的审批权,别人的单仍
     'selfGranted 只能是「本人制的单 + 有自审词」')
 })
 
-test('接口层:只有「审核/审批通过/审批驳回」允许 selfaudit 放行,别扩大到弃审/中止', () => {
-  assert.match(permSvc, /SELF_AUDIT_ACTIONS = Set\.of\("审核", "审批通过", "审批驳回"\)/,
-    '白名单必须是这三颗 —— 服务层只有它们带 canSelfAudit 判据')
+test('接口层:只有「审核/审批通过/审批驳回/跳检审核」允许 selfaudit 放行,别扩大到弃审/中止', () => {
+  // 2026-12-09:跳检审核是「审核」的变体(同样走 ButtonService.audit),服务层自带 canSelfAudit 判据,
+  // 所以同批加进白名单 —— 否则只授了「本人自审」的角色点跳检审核会先被接口 403。
+  assert.match(permSvc, /SELF_AUDIT_ACTIONS = Set\.of\("审核", "审批通过", "审批驳回", "跳检审核"\)/,
+    '白名单必须是这四颗 —— 服务层只有它们带 canSelfAudit 判据')
   assert.match(permSvc, /if \(perms\.contains\("selfaudit"\) && SELF_AUDIT_ACTIONS\.contains\(buttonName\)\) return;/,
     'requireButton 里要有这条放行,否则接口先 403,按钮点了必报错')
 })

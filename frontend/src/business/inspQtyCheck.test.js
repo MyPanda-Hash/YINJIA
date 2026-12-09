@@ -72,3 +72,10 @@ test('三个状态推进点与后端同口径;确认标志键与后端 optionalT
   assert.deepEqual(INSP_QTY_ACTIONS, ['提交审批', '审核', '审批通过'])
   assert.equal(INSP_QTY_CONFIRM_KEY, '确认数量差异')
 })
+
+test('「是否全部入库=是」的行不弹(2026-12-09:该行按送检数量全量入库,没有"未判定差额")', () => {
+  assert.equal(inspQtyDiffs([row({ 送检数量: 100, 合格数量: 80, 是否全部入库: '是' })]).length, 0)
+  // 同一条数据,选「否」时照旧要弹 —— 证明上面不是把规则整体关掉
+  assert.equal(inspQtyDiffs([row({ 送检数量: 100, 合格数量: 80, 是否全部入库: '否' })]).length, 1)
+  assert.equal(inspQtyDiffs([row({ 送检数量: 100, 合格数量: 80 })]).length, 1)
+})

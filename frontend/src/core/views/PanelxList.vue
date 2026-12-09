@@ -2992,6 +2992,9 @@ import { detailRailColumn } from '@core/panel/docRailDetail'
 import { poRailColumn } from '@core/panel/docRailPoNo'
 // 来料检验单「合格+不合格 ≠ 送检数量」软确认(2026-12-04):判定/文案是纯函数,见 business/inspQtyCheck.js
 import { inspQtyDiffs, inspQtyText, hasInspQtyGrid, INSP_QTY_ACTIONS, INSP_QTY_CONFIRM_KEY, INSP_QTY_PANEL, INSP_QTY_MSG_PREFIX } from '@/business/inspQtyCheck.js'
+// 来料检验明细「不合格率」自动算(2026-12-09 用户口径):与「不合格品处理单·不合格品比例」
+// 共用同一份百分比格式化(一位小数、去尾零),后端 ButtonService.inspNgRateText 逐字对齐。
+import { ratioPercentText } from '@core/views/sheetAutoRatio'
 import { useUnsavedStore } from '@/stores/unsaved'
 
 import QrLabelDialog from './QrLabelDialog.vue'
@@ -4631,6 +4634,15 @@ const hiddenGenerateActions = computed(() => GENERATE_HIDDEN[String(panelCode.va
 //   单独成一颗工具栏按钮(见 hoistDirectAudit);2026-09-22 那版「仅管理员」的收权就此作废
 //   (后端 ButtonService.audit 同批改口径)。
 const DIRECT_AUDIT_ACTION = '审核'
+/**
+ * 「跳检审核」= 来料检验单的**加急审核**(2026-12-09 用户口径):
+ *   「来料检验单加一个跳检审核按钮,可以不输入来料检验的合格数量,直接审核全部到采购入库单里面去。
+ *     但是不影响后面的检验记录等,他们可以补检验但是已经不影响下面流程了。为了处理生产加急的问题」
+ * ⇒ 不校验「合格数量」;整单所有明细行改成「是否全部入库=是」→ 按**送检数量**全量进采购入库,
+ *   不生成暂收退回单。检验数据记录之后照常补,补完不再改下游(入库单已出)。
+ * 动作名是数据键(ADR-0001),后端 ButtonService.callButton 同名 case;PanelConfigService 下发这颗按钮。
+ */
+const SKIP_INSPECT_ACTION = '跳检审核'
 /**
  * 只走两级审批、**不允许直审**的面板(与后端 ButtonService.ADMIN_L2_PANELS / TWO_LEVEL_PANELS 同口径,
  * 后端改了这里必须同步改):9 张质量单据(固定超级管理员作二级)+ 2 张一级选人的研发单。
@@ -9272,7 +9284,9 @@ function filterGroups(raw) {
       let actions = g.actions || g.items || []
       // 2026-11-13:直审「审核」不再仅管理员 —— 与「审批通过/驳回」同一条显隐规则:
       // 有该面板审批权(∪管理员)才出现;没审批权的人连"可以点但会被拒"的死入口都不给。
-      if (!canApprove) actions = actions.filter((a) => a !== DIRECT_AUDIT_ACTION && !APPROVE_ACTIONS.includes(a))
+      // 2026-12-09:跳检审核同属审核权动作(后端 PanelPermissionService 映射 audit),同一条显隐规则。
+      if (!canApprove) actions = actions.filter((a) => a !== DIRECT_AUDIT_ACTION
+        && a !== SKIP_INSPECT_ACTION && !APPROVE_ACTIONS.includes(a))
       return { ...g, actions }
     })
     .filter((g) => (g.actions || []).length > 0)
@@ -11860,6 +11874,22 @@ async function onInlineDetailChange(tabKey, row, field) {
   //   (以免打断输入),故本行只影响选择器/日期/开关三类。
   archVersion.value++
   calculateDetailRow(tabKey, row)
+  // 来料检验明细「不合格率」自动算(2026-12-09 用户口径:「加一个不合格率,带到采购入库单那边过去」):
+  //   不合格数量 ÷ 送检数量 → 百分比文本('20%');与后端 ButtonService.inspNgRateText 同一份口径。
+  //   算不出(送检空/0)就留空 —— 不写 '0%',免得"没检验"看起来像"全合格"。
+  //   列不存在(迁移没跑)时该键本来就不在行上,这里也不会凭空造字段(只在已有该键时写)。
+  if (panelCode.value === 'QC_INSP' && row && Object.prototype.hasOwnProperty.call(row, '不合格率')) {
+    const changedInsp = field?.dataName || field?.label
+    if (changedInsp === '不合格数量' || changedInsp === '送检数量') {
+      const rate = ratioPercentText(row['不合格数量'], row['送检数量'])
+      if (row['不合格率'] !== rate) {
+        row['不合格率'] = rate
+        if (activeCell.value && activeCell.value.row === row && activeCell.value.prop === '不合格率') {
+          activeCellEcho.value = rate
+        }
+      }
+    }
+  }
   // 2026-11-24 用户口径「当前产成品入库填写的不合格数量没有影响实收数量」:
   //   产成品入库明细的「实收数量」= 生产数量 − 不合格数量,改任一格都**即时**重算(后端保存时还会再算一次)。
   //   生产数量为空的老行(金蝶同步/历史单)不动,保持手工填写。
@@ -12210,6 +12240,11 @@ function validateInlineDraft() {
       nonEmpty++
       for (const field of tab.fields || []) {
         if (field.isRequired && emptyFieldValue(row[field.dataName])) {
+          // 2026-12-09:来料检验行「是否全部入库=是」时合格数量允许留空 —— 该行按送检数量全量进
+          //   采购入库(与后端 ButtonService.ensureInspOkQtyPresent / ensureDocRequiredFilled 同口径),
+          //   跳检审核/让步全收都会落到这里。其它面板/字段的必填一座不放松。
+          if (String(panelCode.value) === 'QC_INSP' && field.dataName === '合格数量'
+            && String(row['是否全部入库'] || '') === '是') continue
           // tabKey + row 让高亮能精确落到「第几行的哪一格」,而不是只报一个字段名
           missing.push({ key: field.dataName, tabKey: tab.key, row, text: `${tabName}第 ${index + 1} 行${field.dataName}不能为空` })
           rowMissing = true
@@ -12970,6 +13005,9 @@ function isDisabled(action) {
     新增: false, // 单单据面板新增按钮不置灰
     删除: !current.value,
     审核: !current.value || !['草稿', '修改中'].includes(st) || isDirectAuditBlocked.value,
+    // 跳检审核(2026-12-09):与直审同一状态口径(草稿/修改中),另要求面板是来料检验单。
+    跳检审核: !current.value || String(panelCode.value) !== 'QC_INSP'
+      || !['草稿', '修改中'].includes(st) || isDirectAuditBlocked.value,
     // 反审核(弃审):后端 ButtonService.unaudit 接受「已审核/已归档」(变更单另接受「已生效」),
     // 前端置灰口径必须与之一致 —— 否则文书归档面板归档后按钮永远点不动(用户口径 2026-10-16)
     弃审: !current.value || !['已审核', '已归档', '已生效'].includes(st),
@@ -13078,6 +13116,13 @@ function disabledReason(action) {
     if (IN_APPROVAL.includes(st)) return tt('该单已提交审批：请用「审批通过」完成审批，不能再点「审核」')
     if (iAmDraftAuthor.value) return tt('本单由你填写：按「编制与审批分离」不能自己审核（未授「本人自审」），请用「提交审批」→「审批通过」由他人审批')
     return tt('单据状态') + '：' + stText + '，' + tt('仅草稿可审核')
+  }
+  // 跳检审核(2026-12-09):状态口径与直审一致,把原因翻成同款人话
+  if (action === SKIP_INSPECT_ACTION) {
+    if (isDirectAuditBlocked.value) return tt('该单走两级审批：请用「提交审批」→「审批通过」逐级签核，不能跳检审核')
+    if (IN_APPROVAL.includes(st)) return tt('该单已提交审批：请用「审批通过」完成审批，不能再跳检审核')
+    if (iAmDraftAuthor.value) return tt('本单由你填写：按「编制与审批分离」不能自己审核（未授「本人自审」），请用「提交审批」→「审批通过」由他人审批')
+    return tt('单据状态') + '：' + stText + '，' + tt('仅草稿可跳检审核')
   }
   // 产品变更申请表「待批准」：最终批准/驳回只有 admin
   if (action === '审批通过' && changeFinalStage.value && user.isAdmin !== true) {
@@ -13500,6 +13545,54 @@ if (typeof window !== 'undefined') {
 }
 
 /**
+ * **跳检审核**(2026-12-09 用户口径,只用来料检验单)。
+ *
+ * <p>用户原话:「来料检验单加一个跳检审核按钮,可以不输入来料检验的合格数量,直接审核全部到采购入库单
+ * 里面去。但是不影响后面的检验记录等,他们可以补检验但是已经不影响下面流程了。为了处理生产加急的问题」。
+ *
+ * <p>三件事:
+ * <ol>
+ *   <li>确认弹窗把后果说全(按送检数量全量入库、不生暂收退回单、之后补检验不改下游);</li>
+ *   <li>界面上的改动先按**草稿口径**存一次(跳检审核不要求合格数量必填 —— 走「保存」会被必填拦下);</li>
+ *   <li>调后端 `跳检审核`(它把整单所有行改成「是否全部入库=是」,再走普通审核)。</li>
+ * </ol>
+ */
+async function doSkipInspectAudit() {
+  if (!current.value) return ElMessage.warning(tt('请先选择一张单据'))
+  const no = current.value['编号'] || current.value['单据编号'] || ''
+  if (!no) return ElMessage.warning(tt('请先选择一张单据'))
+  try {
+    await ElMessageBox.confirm(
+      tt('跳检审核：不校验「合格数量」，整单所有明细按「送检数量」全部生成采购入库单，不生成暂收退回单。')
+        + '\n' + tt('之后的检验数据记录仍可照常补填、审批，补填不会再影响已生成的入库单。')
+        + '\n' + tt('确认按跳检审核把这批料全部入库吗？'),
+      tt('跳检审核确认'),
+      { confirmButtonText: tt('确认跳检审核'), cancelButtonText: tt('取消'), type: 'warning' },
+    )
+  } catch (e) {
+    return
+  }
+  // 先把界面改动落库(草稿口径:不做必填校验,合格数量留空也能存)
+  if (draftEditable.value) {
+    const saved = await saveInlineDraft('保存为草稿', { silent: true, skipValidation: true })
+    if (!saved) return
+  }
+  try {
+    await engine.callButton({
+      panelCode: panelCode.value,
+      buttonName: SKIP_INSPECT_ACTION,
+      formData: { 编号: no },
+      buttonParam: {},
+    })
+    ElMessage.success(tt('已跳检审核，全部按送检数量生成采购入库单'))
+    // 审完是"已审核",与「审核」同款收尾:切到已完成页签并精确定位这张单
+    await focusDocAfterApprove(no)
+  } catch (e) {
+    ElMessage.error(engine.errMsg(e) || tt('跳检审核失败'))
+  }
+}
+
+/**
  * 审批通过/审核后的「当前单据保持」。
  *
  * <p>用户 2026-11-30 口径：从「审批中」完成审批后，单据会进入左栏「已完成」页签；
@@ -13544,6 +13637,14 @@ async function onButton(action) {
   }
   if (action === '扫描填单') {
     scanVisible.value = true
+    return
+  }
+  // 跳检审核(2026-12-09 用户口径):不校验合格数量,整单按送检数量全量进采购入库。
+  //   ① 先确认(说清"之后补检验不影响下游");
+  //   ② 界面有改动先按**草稿口径**落库(跳检审核不要求合格数量必填);
+  //   ③ 调后端(它把整单改成 是否全部入库=是 再走普通审核)。
+  if (action === SKIP_INSPECT_ACTION) {
+    await doSkipInspectAudit()
     return
   }
   // 多仓库入库(2026-11-17 用户口径):工具栏按钮 → 和生单一样的界面(整单明细 + 每行 ▾ 展开仓库子行)。
@@ -13762,7 +13863,7 @@ async function onButton(action) {
       // 头单号键随面板而异(PU_ORDER=单据编号,QC_RETURN=单号/编号,见 PxController 纸张右上角注释)
       if (!doc['单据编号'] && !doc['单号'] && !doc['编号']) return ElMessage.warning(tt('未取到单据数据'))
       if (action === '打印采购订单') printPuOrder(doc, lines)
-      // 无金额版 = 送货单:2026-11-24 起页头要带二维码(现算 qrcode,异步)⇒ 必须 await
+      // 无金额版 = 送货单(2026-12-15 起不再带二维码;出纸函数仍是 async ⇒ await)
       else if (action === '打印订单无金额') await printPuOrderNoAmount(doc, lines)
       else printQcReturn(doc, lines)
     } catch (e) {

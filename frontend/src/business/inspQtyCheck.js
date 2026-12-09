@@ -68,6 +68,9 @@ export function inspQtyDiffs(rows) {
   const list = Array.isArray(rows) ? rows : []
   list.forEach((r, i) => {
     if (!r) return
+    // 2026-12-09:「是否全部入库=是」的行按送检数量全量入库(合格+不合格一起收),
+    //   没有"未判定差额"这回事 —— 与后端 ButtonService.ensureInspOkQtyFilledForAudit 同口径。
+    if (String(r['是否全部入库'] || '') === '是') return
     const sent = num(r['送检数量'])
     if (sent <= EPS) return
     const okRaw = r['合格数量']
