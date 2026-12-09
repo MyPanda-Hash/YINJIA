@@ -593,8 +593,13 @@ public class MobilePickController {
                     // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
                     double base = round4(woQty * num(b.get("用量")));
                     String mixNo = mixBom.docNo();
+                    // 2026-12-08:清单表头的「超额数量%」已由 MixBomService 乘进 标准用量,
+                    // 这里只在明细备注里写明是"含超额",免得现场拿纸面反算时以为系统多领了。
+                    String overage = mixBom.lines().isEmpty() ? "" : str(mixBom.lines().get(0).get("超额数量"));
+                    String mixLabel = "生产领料·混料物料清单 " + mixNo
+                            + (overage.isEmpty() || "0".equals(overage) ? "" : "（含超额" + overage + "%）");
                     mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
-                            "生产领料·混料物料清单 " + mixNo, mixNo, mixLines, KIND_MIX, base, wantPrint, user);
+                            mixLabel, mixNo, mixLines, KIND_MIX, base, wantPrint, user);
                     made.add(mix);
                     break;   // 一个工单行目前只有一个半成品;多的话唯一约束会撞,取第一个即可
                 }
@@ -649,8 +654,10 @@ public class MobilePickController {
      *
      * <p>2026-11-18 拆出来:混料单的 BOM 已从「半成品的组装物料清单」换成《混料物料清单》,
      * 行的键不同({@code 物料编号/物料名称/单位/标准用量} 而不是 {@code 子件编码/子件名称/计量单位}),
-     * 不能复用 {@link #toPickLines}。{@code 标准用量} 已是「单支含量g → 存货单位」换算后的单件用量
-     * ({@link com.yinjia.mes.service.MixBomService}),这里只做改名,**不再乘/除任何单位**。
+     * 不能复用 {@link #toPickLines}。{@code 标准用量} 已是
+     * 「单支含量g × (1+超额数量%) → 存货单位」换算后的单件用量
+     * ({@link com.yinjia.mes.service.MixBomService}),这里只做改名,**不再乘/除任何单位、
+     * 也不再乘超额**(超额已在标准用量里)。
      */
     private static List<Map<String, Object>> mixToPickLines(List<Map<String, Object>> mixLines) {
         List<Map<String, Object>> out = new ArrayList<>();

@@ -387,8 +387,19 @@ function jumpTitle(c, row) {
 }
 
 /**
- * 点状态 → 跳该文件面板查看(带 ?focus=单据号 直接定位到那张单)。
+ * 点状态 → 跳该文件面板查看(带 ?docNo=单据号 按单号打开那张单)。
  * 权限预检走 core/auth/panelAccess(与导航/桌面入口同一口径),不放行就提示,不跳。
+ *
+ * ⚠ 2026-12-09 用户报障：「点 B-34-04 的规格书，跳过去的不是对应的规格书文档」。
+ *   原因不是链接取错(格子上的单号是对的),而是**深链用了 ?focus=**：
+ *   规格书/工艺清单这类页签**已经开着**时(keep-alive 复用,onMounted 不会再跑),
+ *   切到该页签那趟 `search()` 会把 curIdx 归零,而 `?focus=` 已在别的时机被消费/摘掉
+ *   ⇒ 页签停在上一次打开的那张单(线上实测：停在 C-78-01 草稿,地址里的 focus 没了)。
+ *   页签没开(新挂载)时同一条链接是好的,所以这个问题只在"先去看了别的单、再回来点"时复现。
+ *
+ * ⇒ 改用 `?docNo=`：走 applyDocNoQuery → condition._docNo 的"按单号打开"深链
+ *   (列表先按单号过滤再显示那张单,不受页签/分页影响),实测同场景能正确定位。
+ *   注意别改回 focus —— 那是"列表内定位",在 keep-alive 复用路径上会丢。
  */
 function onStatusClick(c, row) {
   if (!canView(c.panelCode)) {
@@ -396,7 +407,7 @@ function onStatusClick(c, row) {
     return
   }
   const no = docNoOf(row, c.panelCode)
-  router.push({ path: `/panelx/list/${c.panelCode}`, query: no ? { focus: no } : {} })
+  router.push({ path: `/panelx/list/${c.panelCode}`, query: no ? { docNo: no } : {} })
 }
 
 async function load() {

@@ -286,20 +286,24 @@ public class WorkReportController {
         if (no.isEmpty()) throw new IllegalStateException("报工单保存后没有取到单据编号:" + saved);
 
         // ② 生效:工序进度/当前工序只在**审核**那一步推进(钩子 ButtonService.runWoAuditHooks)。
-        //   · 管理员:直接「审核」⇒ 当场生效;
-        //   · 其他角色:直审是收权的(ButtonService.audit 只给管理员) ⇒ 走「提交审批」,
+        //   · 管理员 ∪ 本面板授了「本人自审」的人:直接「审核」⇒ 当场生效;
+        //   · 其他角色:直审是收权的(ButtonService.audit 只认管理员/本人自审) ⇒ 走「提交审批」,
         //     由有审批权的角色「审批通过」后才生效。
+        //   🔴 2026-12-08 用户口径(原话):「能不能让当前工序报工存在这个本人自审的人员就可以
+        //     直接报工后就是已审批的工序报工单」⇒ 原先这里写死 `isAdmin()`,有「本人自审」的
+        //     车间账号也只能提交审批;现在判据收到 {@link ButtonService#canSelfAuditOwnDoc}
+        //     (管理员 ∪ 显式 selfaudit 词,与「审核」按钮的门禁同一份),没有这个词的账号不变。
         //   ⚠ 2026-10-21 实测教训:这里**不能吞异常** —— 首版用 try/catch 兜住"提交审批"失败,
         //     结果单据建出来了(pending=N 的孤儿单),页面却只报一句泛泛的错,状态卡在草稿。
         //     现在失败时把「单号 + 原因」一起抛给前端,页面提示去「工序报工单」里审核那张单。
         Map<String, Object> auditBody = new LinkedHashMap<>();
         auditBody.put("编号", no);
-        boolean admin = isAdmin();
+        boolean direct = buttons.canSelfAuditOwnDoc("WO_REPORT");
         Map<String, Object> effect;
         String mode;
         try {
-            effect = buttons.callButton("WO_REPORT", admin ? "审核" : "提交审批", auditBody, Map.of());
-            mode = admin ? "已审核" : "待审核";
+            effect = buttons.callButton("WO_REPORT", direct ? "审核" : "提交审批", auditBody, Map.of());
+            mode = direct ? "已审核" : "待审核";
         } catch (Exception e) {
             // callButton 是 @Transactional ⇒ 同一事务里抛异常会把"保存"一起回滚,
             // 所以这里可以放心说"没有保存",不会留下孤儿草稿单。
@@ -316,22 +320,6 @@ public class WorkReportController {
         out.put("工序", op);
         out.put("数量", qty);
         return ApiResult.ok(out);
-    }
-
-    /**
-     * 当前登录人是否管理员 —— 与 ButtonService.isAdminUser 同口径(yj_user.is_admin='Y'),
-     * 不要用 Spring 的 authority 猜:实测 admin 的 authority 里并没有 ADMIN 字样。
-     */
-    private boolean isAdmin() {
-        try {
-            var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-            if (auth == null || auth.getName() == null) return false;
-            List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT is_admin FROM yj_user WHERE username=?", auth.getName());
-            return !rows.isEmpty() && "Y".equals(String.valueOf(rows.get(0).get("is_admin")));
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     private static String str(Object v) { return v == null ? "" : String.valueOf(v).trim(); }

@@ -41,6 +41,19 @@
         <div>{{ rateDiffText }}</div>
       </el-alert>
 
+      <div v-if="unscheduledSteps.length" class="sbd-line sbd-init-line">
+        <span class="sbd-lb">{{ tt('初始排产线') }}</span>
+        <span class="sbd-dim">{{ tt('不参与排产的工序：只报工、不排计划日期；整批共用这条线') }}</span>
+        <span v-for="s in unscheduledSteps" :key="'init-' + s.工序" class="sbd-init">
+          <b>{{ s.工序 }}</b>
+          <el-select v-model="s.生产线" filterable size="small" style="width: 160px"
+                     :placeholder="tt('请选择初始排产线')">
+            <el-option v-for="l in optionsOf(s).lines" :key="l.生产线" :value="l.生产线"
+                       :label="`${l.生产线} · ${tt('负荷')}${num(l['今日负荷'])}/${tt('日产能')}${num(l['日产能'])}`" />
+          </el-select>
+        </span>
+      </div>
+
       <div class="sbd-line sbd-head">
         <span class="sbd-lb">{{ tt('每道工序的生产线（整批共用）') }}</span>
         <span class="sbd-team">{{ tt('排产班组') }}
@@ -51,7 +64,7 @@
         <span class="sbd-dim">{{ tt('计划开工/完工按「上一道完工 = 下一道开工」自动带出，可逐道改') }}</span>
       </div>
 
-      <el-table :data="steps" size="small" border max-height="260" empty-text="">
+      <el-table :data="tableSteps" size="small" border max-height="260" empty-text="">
         <el-table-column type="index" :label="tt('序')" width="50" />
         <el-table-column :label="tt('工序')" prop="工序" width="100" />
         <el-table-column :label="tt('生产车间')" width="120">
@@ -69,10 +82,10 @@
           </template>
         </el-table-column>
         <el-table-column :label="tt('换算率')" width="130" align="right">
-          <template #default="{ $index }">{{ ratesText($index) }}</template>
+          <template #default="{ row }">{{ ratesText(row.__idx) }}</template>
         </el-table-column>
         <el-table-column :label="tt('本批计划量')" width="110" align="right">
-          <template #default="{ $index }">{{ num(stepTotal(included, $index)) }}</template>
+          <template #default="{ row }">{{ num(stepTotal(included, row.__idx)) }}</template>
         </el-table-column>
         <!-- 计划开工/完工(2026-10-30 与单行排线弹窗同口径):上一道的计划完工 = 下一道的计划开工;
              日期链逻辑在 business/planChain.js(单行/批量共用),改任一日期沿链下传 -->
@@ -139,8 +152,8 @@
 
       <div class="sbd-total">
         {{ tt('合计') }}：{{ tt('排产数量') }} {{ num(totalQty) }}
-        <template v-for="(s, i) in steps" :key="s['工序'] + i">
-          　{{ s['工序'] }} {{ tt('计划量') }} {{ num(stepTotal(included, i)) }}
+        <template v-for="s in tableSteps" :key="s['工序'] + s.__idx">
+          　{{ s['工序'] }} {{ tt('计划量') }} {{ num(stepTotal(included, s.__idx)) }}
         </template>
       </div>
     </div>
@@ -160,6 +173,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { applyLineDefaults, lineOptions } from '@/business/routeDefaults'
+import { splitRows, missingInitialLines, toSubmitSteps } from '@/business/opSchedule'
 import { cascadeDue, cascadeStart, normalizePlanChain } from '@/business/planChain'
 import { planFixMessages, planProblemMessages } from '@/business/planChainNotice'
 import {
@@ -186,6 +200,9 @@ const team = ref('')
 const chosenChain = ref('')
 /** 本批共用的工序行(每道一条线) */
 const steps = ref([])
+/** 不排产工序(投料,2026-12-08):只报工 + 整批共用初始排产线,不进排产路线表 */
+const tableSteps = computed(() => splitRows(steps.value).scheduled)
+const unscheduledSteps = computed(() => splitRows(steps.value).unscheduled)
 
 const groups = computed(() => groupByChain(dataRows.value).groups)
 const split = computed(() => splitBatch(dataRows.value, chosenChain.value))
@@ -217,7 +234,7 @@ function isRateDiff(row) { return included.value.length > 1 && rateDiffFromFirst
 function syncSteps() {
   const first = included.value[0]
   if (!first) { steps.value = []; return }
-  steps.value = (first['工序步骤'] || []).map((s) => {
+  steps.value = (first['工序步骤'] || []).map((s, i) => {
     const rate = num(s['换算率'])
     return {
       工序: s['工序'],
@@ -225,6 +242,10 @@ function syncSteps() {
       限定车间: s['限定车间'] === true,
       换算率: rate > 0 ? rate : 1,
       工序序: s['工序序'],
+      // 2026-12-08:不排产标识(投料)——投料只报工 + 整批共用初始排产线,不进路线表
+      不排产: s['不排产'] === true,
+      // 全量索引:表格只渲染参与排产的工序,换算率/本批计划量仍按**整条路线**的索引取数
+      __idx: i,
       生产线: '',
       // 计划开工/完工 + 实际开工/完工(2026-10-30 与单行排线弹窗同口径):
       //   计划日期优先用 routeSteps 给的链默认(首道=今天、后续=上一道完工),打开后统一规整成一条链;
@@ -236,18 +257,19 @@ function syncSteps() {
     }
   })
   applyLineDefaults(steps.value, first['上次产线'] || [], first['上次首道'] || {}, lines.value, {})
-  // 计划链规整(与单行排线弹窗同一份纯逻辑 business/planChain.js):第 2 道起开工=上一道完工、保留原时长
-  normalizePlanChain(steps.value)
+  // 计划链规整(与单行排线弹窗同一份纯逻辑 business/planChain.js):第 2 道起开工=上一道完工、保留原时长。
+  // 2026-12-08:只规整参与排产的工序(不排产工序不排日期,也不占下一道的开工日)。
+  normalizePlanChain(tableSteps.value)
 }
 /** 计划完工日变化 → 本道不得早于上道完工、本道开工不得晚于本道完工,下一道开工日跟着变并沿链下传
  *  (与单行排线弹窗同一份 planChain 逻辑;话术见 business/planChainNotice.js) */
 function onDueChange(index, v) {
-  const msgs = planFixMessages(cascadeDue(steps.value, index, v), 'due')
+  const msgs = planFixMessages(cascadeDue(tableSteps.value, index, v), 'due')
   if (msgs.length) ElMessage.warning(msgs.join('; '))
 }
 /** 计划开工日早于上道完工 ⇒ 夹到上道完工日;晚于本道完工 ⇒ 完工拉到开工日,并继续沿链下传 */
 function onStartChange(index, v) {
-  const msgs = planFixMessages(cascadeStart(steps.value, index, v), 'start')
+  const msgs = planFixMessages(cascadeStart(tableSteps.value, index, v), 'start')
   if (msgs.length) ElMessage.warning(msgs.join('; '))
 }
 watch(chosenChain, () => syncSteps())
@@ -296,14 +318,21 @@ async function load() {
 }
 
 async function submit() {
-  const miss = steps.value.filter((s) => !s['生产线'])
+  // 不排产工序(投料)必须有初始排产线(2026-12-08);它不进路线表,单独点名
+  const missInit = missingInitialLines(unscheduledSteps.value)
+  if (missInit.length) {
+    ElMessage.warning(`${tt('还有初始排产线未选')}：${missInit.join('、')}`)
+    return
+  }
+  const miss = tableSteps.value.filter((s) => !s['生产线'])
   if (miss.length) {
     ElMessage.warning(`${tt('还有工序未选生产线')}：${miss.map((s) => s['工序']).join('、')}`)
     return
   }
   // 计划日期硬校验(2026-11-09「开工不得晚于完工」+ 2026-11-11「下方的工序不能比上方的工序小」):
   //   改日期时已自动调平,这里再兜一道 —— 任何路径(粘贴/程序改值)留下的问题都不许提交。
-  const badMsg = planProblemMessages(steps.value)
+  //   投料不排日期、不参与校验。
+  const badMsg = planProblemMessages(tableSteps.value)
   if (badMsg) { ElMessage.warning(badMsg); return }
   const bad = validateQty(included.value)
   if (bad.length) {
@@ -318,13 +347,8 @@ async function submit() {
   saving.value = true
   const ok = []
   const fail = []
-  const bodySteps = steps.value.map((s) => ({
-    工序: s['工序'],
-    生产线: s['生产线'],
-    // 计划时间(2026-10-30):与单行排产同一口径 —— 上一道计划完工日 = 下一道计划开工日
-    计划开工日期: s['计划开工日期'] || undefined,
-    计划完工日期: s['计划完工日期'] || undefined,
-  }))
+  // 全部工序都带线(后端按工序逐道对齐);不排产工序不带计划日期(2026-12-08)
+  const bodySteps = toSubmitSteps(steps.value)
   for (const row of included.value.slice()) {
     try {
       await request.post('/px/scheduleBoard/preplan', {
@@ -369,6 +393,9 @@ watch(() => props.modelValue, (v) => { if (v) load() })
 .sbd-alert { margin-bottom: 8px; }
 .sbd-ex { font-size: 12px; line-height: 1.7; }
 .sbd-tag { margin-left: 4px; }
+/* 2026-12-08:不排产工序(投料)的「初始排产线」——整批共用一条,不进路线表 */
+.sbd-init-line { margin-top: 4px; }
+.sbd-init { display: inline-flex; align-items: center; gap: 6px; }
 .sbd-actual { font-size: 12px; color: #909399; }
 .sbd-note { margin-top: 8px; font-size: 12px; color: #909399; line-height: 1.6; }
 .sbd-total { margin-top: 8px; font-size: 12px; color: #606266; }

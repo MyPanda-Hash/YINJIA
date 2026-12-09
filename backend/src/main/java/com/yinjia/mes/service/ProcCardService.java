@@ -248,8 +248,8 @@ public class ProcCardService {
                             + " 计划数量, 计划生产线, 实际生产线, asp_user1, asp_time1, asp_cancel)"
                             + " VALUES (?,?,?,?,?,?,?,?,?,?,SYSDATETIME(),N'N')",
                     cardId, 卡号, l.get("工序序"), op, blankToNull(opCodes.get(op)),
-                    // 归口车间与排产/工序任务同一口径(装箱归组装,见 ProcessShop)
-                    blankToNull(ProcessShop.resolve(op, "")),
+                    // 归口车间与排产/工序任务同一口径(装箱归组装;2026-12-08 起还认工序档案「默认车间」)
+                    blankToNull(processTask.shopOf(op, "")),
                     l.get("计划数量"), blankToNull(l.get("计划生产线")), blankToNull(l.get("实际生产线")), user);
         }
         return buildDetail(cardByNo(卡号));

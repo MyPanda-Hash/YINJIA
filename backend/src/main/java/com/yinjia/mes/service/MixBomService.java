@@ -42,8 +42,17 @@ import java.util.Map;
  * 取最新那张,**不把多张的行合并**(合并会把同一物料算两遍)。
  *
  * <h3>用量口径(与领料/称重两端共用)</h3>
- * 混料清单里的「单支含量g」是**每 1 支成品的克数**,而生产领料单/电子秤按**存货档案的计量单位**记账
- * (粉料多是 kg)。所以标准用量 = 单支含量g 按单位换算:
+ * 混料清单里的「单支含量g」是**每 1 支成品的克数**(2026-12-08 起 = 烧结单表头「理论最高灌料重量g」
+ * × 该行「添加比例」,归档时算好,见 {@link ProcBomArchiveSyncService#contentOf}),
+ * 而生产领料单/电子秤按**存货档案的计量单位**记账(粉料多是 kg)。
+ * 清单表头还有「超额数量%」(默认 3,可现场调整)作为领料余量 —— 用户口径
+ * 「增加一个可以调整超额数量默认为百分之3」,所以:
+ * <pre>
+ *   单支需求g = 单支含量g × (1 + 超额数量%/100)
+ *   标准用量  = 单支需求g 按存货单位换算
+ *   应投/需求 = 标准用量 × 订单数量(工单排产数量 × 半成品单件用量)
+ * </pre>
+ * 单位换算:
  * <ul>
  *   <li>单位 kg / 千克 / 公斤 ⇒ ÷1000</li>
  *   <li>单位 t / 吨 ⇒ ÷1,000,000</li>
@@ -53,6 +62,9 @@ import java.util.Map;
  * (单支约 190~200 g,kg 料按 /1000 记账)。
  *
  * <p>清单里的「添加比例 / 设计添加量」是配方口径(百分比),**不参与**领料量计算,只随行带回供展示。
+ * <p><b>为什么超额数量在读取端乘、不写进单支含量g</b>:单支含量g 是物料的物理含量(160.3 × 39% = 62.52),
+ * 超额是领料余量;读时乘才能让现场在清单表头把 3% 改成 5% 后,领料/扫码**立刻**按新比例出量,
+ * 不必重新归档。超额数量只用于混料侧,不影响组装领料。
  */
 @Service
 public class MixBomService {
@@ -60,8 +72,14 @@ public class MixBomService {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MixBomService.class);
     /** 面板码(与 {@link ProcBomArchiveSyncService#PANEL_MIX_BOM} 同一张面板) */
     public static final String PANEL = ProcBomArchiveSyncService.PANEL_MIX_BOM;
+    /** 超额数量默认值(百分比;2026-12-08 用户口径「默认为百分之3」) */
+    static final double DEFAULT_OVERAGE_PCT = 3d;
+    /** 超额数量的文本默认值(与迁移/面板 headDefaults 一致,避免读取时显示 3.0) */
+    static final String DEFAULT_OVERAGE_TEXT = "3";
 
     private final JdbcTemplate jdbc;
+    /** 迁移是否已加「超额数量」列(缺列时按默认 3% 算,不让扫码/领料 500) */
+    private volatile Boolean overageColumn;
 
     public MixBomService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -175,8 +193,8 @@ public class MixBomService {
      * <p>键与既有物料清单口径保持一致,调用方(明细页/扫料解锁/整单校验/生单)不必分辨来源:
      * <pre>
      *   物料编号 / 物料名称 / 规格型号 / 单位
-     *   标准用量(单件用量,已按存货单位换算) / 损耗量(混料清单没有该列 ⇒ 恒 0) / 备注
-     *   单支含量g / 添加比例 / 设计添加量 / 物料种类 / 行序   ← 展示与追溯用
+     *   标准用量(单件用量,已按存货单位换算;**已含超额数量%**) / 损耗量(混料清单没有该列 ⇒ 恒 0) / 备注
+     *   单支含量g / 单支需求g(单支含量g × (1+超额%)) / 超额数量 / 添加比例 / 设计添加量 / 物料种类 / 行序
      * </pre>
      * 同一物料在清单里出现多行时**只认第一行**(不累加,免得把重复录入算成两倍;与旧口径一致);
      * 没有物料编号的行跳过(扫不了码、也领不了料)。
@@ -191,11 +209,15 @@ public class MixBomService {
     public List<Map<String, Object>> linesOf(String docNo) {
         String no = str(docNo);
         if (no.isEmpty()) return List.of();
+        // 迁移没跑时(缺「超额数量」列)读不到现场调过的比例,按默认 3% 算 ——
+        // 不能让扫码/领料因为少一列整段 500(代价是现场改的 5% 暂时不生效,日志会点名)。
+        String overExpr = hasOverageColumn() ? "ISNULL(b.[超额数量], N'3')" : "N'3'";
         List<Map<String, Object>> raw = jdbc.queryForList(
                 "SELECT ISNULL(b.[行序],0) AS seq, ISNULL(b.[物料种类],N'') AS kind,"
                         + " ISNULL(b.[物料编号],N'') AS code, ISNULL(b.[物料名称],N'') AS name,"
                         + " ISNULL(b.[添加比例],N'') AS ratio, ISNULL(b.[单支含量g],N'') AS content,"
                         + " ISNULL(b.[设计添加量],N'') AS design, ISNULL(b.[行备注],N'') AS memo,"
+                        + " " + overExpr + " AS overage,"
                         + " ISNULL(i.[存货名称],N'') AS invName, ISNULL(i.[规格型号],N'') AS invSpec,"
                         + " ISNULL(i.[计量单位],N'') AS invUnit"
                         + " FROM dbo.bs_mix_bom b"
@@ -209,17 +231,24 @@ public class MixBomService {
             if (code.isEmpty() || !seen.add(code)) continue;
             String unit = str(r.get("invUnit"));
             double grams = num(r.get("content"));
-            double usage = toStockQty(grams, unit);
+            String overText = str(r.get("overage"));
+            double overPct = overagePercent(overText);
+            // 2026-12-08:单支需求 = 单支含量 × (1 + 超额数量% / 100);标准用量按它换算。
+            // 领料端与扫码端都按「本值 × 订单数量」算需求,别再各乘一次。
+            double needGrams = grams * (1d + overPct / 100d);
+            double usage = toStockQty(needGrams, unit);
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("物料编号", code);
             v.put("物料名称", firstNonBlank(str(r.get("name")), str(r.get("invName")), code));
             v.put("规格型号", str(r.get("invSpec")));
             v.put("单位", unit);
-            // 单件用量(存货单位)。领料端与扫码端都按「本值 × 数量」算需求,别再各乘一次
+            // 单件用量(存货单位,**已含超额**)。领料端与扫码端都按「本值 × 数量」算需求,别再各乘一次
             v.put("标准用量", round6(usage));
             v.put("损耗量", 0d);
             v.put("备注", str(r.get("memo")));
             v.put("单支含量g", round6(grams));
+            v.put("单支需求g", round6(needGrams));
+            v.put("超额数量", overText.isEmpty() ? DEFAULT_OVERAGE_TEXT : overText);
             v.put("添加比例", str(r.get("ratio")));
             v.put("设计添加量", str(r.get("design")));
             v.put("物料种类", str(r.get("kind")));
@@ -227,6 +256,44 @@ public class MixBomService {
             out.add(v);
         }
         return out;
+    }
+
+    /**
+     * 超额数量文本 → 百分数(3 表示 3%)。
+     *
+     * <p>空/认不出/负数一律按默认 3%(迁移前的老清单、手输脏值);`3%` / `3.0` 都能读。
+     * 上限不设 —— 现场真要 200% 余量也该照算(数量大不是系统该拦的事)。
+     */
+    static double overagePercent(Object raw) {
+        String s = str(raw).replace("%", "").replace("％", "").replace(",", "").trim();
+        if (s.isEmpty()) return DEFAULT_OVERAGE_PCT;
+        try {
+            double v = Double.parseDouble(s);
+            return Double.isFinite(v) ? Math.max(0d, v) : DEFAULT_OVERAGE_PCT;
+        } catch (NumberFormatException e) {
+            return DEFAULT_OVERAGE_PCT;
+        }
+    }
+
+    /** 迁移是否已加「超额数量」列(结果缓存;迁移后需重启才生效 —— 重启本来就在部署流程里) */
+    private boolean hasOverageColumn() {
+        Boolean cached = overageColumn;
+        if (cached != null) return cached;
+        boolean ready;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID('dbo.bs_mix_bom') AND name = N'超额数量'",
+                    Integer.class);
+            ready = n != null && n > 0;
+        } catch (RuntimeException e) {
+            ready = false;
+        }
+        overageColumn = ready;
+        if (!ready) {
+            log.warn("[混料物料清单] bs_mix_bom 缺「超额数量」列,按默认 {}% 计算;请执行 "
+                    + "migrate-mix-bom-overage-20261208.sql 后重启", DEFAULT_OVERAGE_PCT);
+        }
+        return ready;
     }
 
     // ═══════════════════════════ 归一化 / 换算 ═══════════════════════════

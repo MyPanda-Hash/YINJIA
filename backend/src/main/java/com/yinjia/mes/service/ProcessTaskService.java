@@ -43,6 +43,8 @@ public class ProcessTaskService {
     private final JdbcTemplate jdbc;
     /** 工单级排产(工序—产线预排:首道线要写 plang.scx + plang_pc,复用现有排产口径) */
     private final ScheduleBoardService scheduleBoard;
+    /** 工序档案「参与排产」列是否已就绪(迁移未跑时按旧口径:全部工序参与排产) */
+    private Boolean opScheduleCol;
 
     public ProcessTaskService(JdbcTemplate jdbc, ScheduleBoardService scheduleBoard) {
         this.jdbc = jdbc;
@@ -60,18 +62,109 @@ public class ProcessTaskService {
     //   ③ 只有 ① 与 ② 都不成立(成型/切炭/组装/装箱 且车间真的有线)才要求线的车间一致
     //      —— 2026-10-21「装箱归组装」的口径照旧生效。
     // 返回 null = 不设限;返回车间名 = 必须进该车间。调用点不要再各写一套 if。
+    //
+    // 2026-12-08 追加(用户报障原话「这个工序填写车间在哪里?没有办法处理这个默认车间,
+    //   导致当前的投料无法维护」):工序档案的「默认车间」此前是**死字段** —— 排产/派工/转序
+    //   全都不读它,判据只认本类硬编码的 成型/切炭/组装/装箱 + 路线上的自由文本。于是
+    //   「投料」这类工序永远只能"全部产线",在工序档案里填车间对排产毫无作用(现场 2026-12-08
+    //   新建了「投料1/投料2」产线、车间=投料,却怎么填都不生效)。
+    //   现在改成三层:**① 固定映射优先 → ② 工序档案默认车间(该车间确有启用线)→ ③ 不设限**。
+    //   没填默认车间的工序行为与 2026-10-28 完全一致(不猜、不拦)。
 
     /**
-     * 这道工序**必须**进哪个车间(2026-10-28);{@code null} = 不设限(全部启用产线都可选)。
+     * 这道工序**必须**进哪个车间(2026-10-28 / 2026-12-08);{@code null} = 不设限(全部启用产线都可选)。
      *
      * @param op        工序名(路线/任务上的原始值)
      * @param routeShop 路线上登记的车间(自由文本,可为空)
      */
     private String requiredShop(String op, String routeShop) {
-        if (!ProcessShop.hasFixedShop(op)) return null;
-        String want = ProcessShop.resolve(op, routeShop);
-        if (want.isEmpty()) return null;
-        return hasEnabledLine(want) ? want : null;
+        String p = op == null ? "" : op.trim();
+        // ① 硬归属(成型/切炭/组装/装箱)—— 压过路线上的自由文本
+        if (ProcessShop.hasFixedShop(p)) {
+            String want = ProcessShop.resolve(p, routeShop);
+            if (!want.isEmpty() && hasEnabledLine(want)) return want;
+        }
+        // ② 工序档案的「默认车间」(2026-12-08 —— 让这个字段真正可维护)
+        String opShop = usableOpShop(p);
+        return opShop.isEmpty() ? null : opShop;
+    }
+
+    /**
+     * 工序档案「默认车间」是否可当排产判据(2026-12-08)。
+     *
+     * <p>只认**产线档案里确有启用线**的车间名 —— 和下拉候选(产线档案真实车间)同一口径;
+     * 填了「熔铸车间」这种产线档案里没有的车间、或该车间没有启用线,一律返回空串(不设限),
+     * 不会把工序锁死。
+     *
+     * @param op 工序名
+     * @return 可用的车间名;不可用返回空串
+     */
+    private String usableOpShop(String op) {
+        String raw = opShopOf(op);
+        if (raw.isEmpty() || !hasEnabledLine(raw)) return "";
+        return raw;
+    }
+
+    /** 工序档案登记的「默认车间」(按工序名称取启用行;没有该工序/没填返回空串) */
+    private String opShopOf(String op) {
+        if (op == null || op.isBlank()) return "";
+        List<String> v = jdbc.queryForList(
+                "SELECT TOP 1 ISNULL(默认车间,N'') FROM dbo.bs_op"
+                        + " WHERE 工序名称=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(是否停用,0)=0"
+                        + " ORDER BY id DESC", String.class, op.trim());
+        return v.isEmpty() || v.get(0) == null ? "" : v.get(0).trim();
+    }
+
+    // ──────────────── 工序「参与排产」标识(2026-12-08 用户口径) ────────────────
+    // 「这个工序不需要排产,只需要实现报工和选择初始的排产线,不会实际出现在工单排产的排产路线中」
+    // (投料)。标识落在 bs_op.参与排产(迁移 migrate-op-schedule-flag-20261208.sql);
+    // 迁移未跑时按旧口径(全部参与排产)走,不报错 —— 与 ScheduleBoardService.notUnscheduled 同口径。
+    // 本类里的含义:
+    //   · routeSteps 给每道工序带「不排产」,前端排产弹窗据此把该道从路线表里拿掉;
+    //   · preplanManual 对不排产工序:仍写台账(计划线=初始排产线、状态=已落实、不排计划日期),
+    //     但首道线 / 排产产线 / 预排道数只认**第一道参与排产的工序**(投料不进工单排产线);
+    //   · applyNextProcess 转序时不把 scx 改到不排产工序的线上(投料报工后工单仍显示在成型线)。
+
+    /** bs_op.参与排产 列是否已就绪(懒加载一次;列不存在 = 迁移未跑 ⇒ 全部参与排产) */
+    private boolean hasOpScheduleColumn() {
+        if (opScheduleCol == null) {
+            Integer n = jdbc.queryForObject(
+                    "SELECT ISNULL(COL_LENGTH('dbo.bs_op', N'参与排产'), 0)", Integer.class);
+            opScheduleCol = n != null && n > 0;
+        }
+        return opScheduleCol;
+    }
+
+    /**
+     * 这道工序是否**不参与排产**(= 工序档案「参与排产」= 否)。
+     *
+     * <p>只认工序名称、启用且未作废的档案行;查不到该工序 / 没填 ⇒ false(继续按普通工序排产),
+     * 不会因为档案缺一行就把工序误判成"不排产"。
+     *
+     * @param op 工序名(路线上的原始值)
+     */
+    public boolean isUnscheduled(String op) {
+        if (op == null || op.isBlank() || !hasOpScheduleColumn()) return false;
+        List<Integer> v = jdbc.queryForList(
+                "SELECT TOP 1 ISNULL(参与排产,1) FROM dbo.bs_op"
+                        + " WHERE 工序名称=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(是否停用,0)=0"
+                        + " ORDER BY id DESC", Integer.class, op.trim());
+        return !v.isEmpty() && v.get(0) != null && v.get(0) == 0;
+    }
+
+    /**
+     * 这道工序的**归口车间**(展示 / 候选线 / 派工校验共用同一处):
+     * 固定映射(成型/切炭/组装/装箱)> 工序档案默认车间 > 路线车间。
+     *
+     * <p>判不出来返回空串 —— 调用方据此列全部启用线(2026-10-28 口径不变)。
+     * 2026-12-08 起 ProcCardService 也走这里,避免"工序卡片上的车间"与排产弹窗各写一套。
+     *
+     * @param op        工序名
+     * @param routeShop 路线车间(可空)
+     */
+    public String shopOf(String op, String routeShop) {
+        String need = requiredShop(op, routeShop);
+        return need != null ? need : ProcessShop.resolve(op, routeShop);
     }
 
     /** 该车间在产线档案里有没有**启用**线(停用/作废不算) */
@@ -113,8 +206,9 @@ public class ProcessTaskService {
                             + " FROM dbo.bs_route WHERE 工艺路线编码=? AND ISNULL(asp_cancel,'N')<>'Y'"
                             + " ORDER BY 加工顺序", route);
             for (Map<String, Object> op : ops) {
-                // 归口车间(2026-10-21):装箱归组装,路线上的车间空着/写成工序名也照样能判(见 ProcessShop)
-                String opShop = ProcessShop.resolve(str(op.get("工序")), str(op.get("生产车间")));
+                // 归口车间(2026-10-21):装箱归组装,路线上的车间空着/写成工序名也照样能判(见 ProcessShop);
+                // 2026-12-08 起还会认工序档案的「默认车间」(投料→投料车间),与排产弹窗同一口径(shopOf)
+                String opShop = shopOf(str(op.get("工序")), str(op.get("生产车间")));
                 Integer dup = jdbc.queryForObject(
                         "SELECT COUNT(*) FROM dbo.wo_progress WHERE 单据编号=? AND 工单行id=? AND 工序=?"
                                 + " AND ISNULL(asp_cancel,'N')<>'Y'",
@@ -376,9 +470,7 @@ public class ProcessTaskService {
                 // 工序↔产线软判据(2026-10-28):requiredShop 返回 null = 这道工序没固定车间/该车间没线
                 // ⇒ 不拦(新工序也能派工);只有 成型/切炭/组装/装箱 且车间有线时才要求一致。
                 String needShop = requiredShop(op, String.valueOf(rows.get(0).get("生产车间")));
-                String taskShop = needShop == null
-                        ? ProcessShop.resolve(op, String.valueOf(rows.get(0).get("生产车间")))
-                        : needShop;
+                String taskShop = shopOf(op, String.valueOf(rows.get(0).get("生产车间")));
                 if (needShop != null && !needShop.equals(lineShop == null ? "" : lineShop.trim())) {
                     throw new IllegalStateException("生产线「" + line.trim() + "」属于「" + lineShop + "」,"
                             + "与任务的工序「" + op + "」(应进「" + taskShop + "」车间)不一致");
@@ -557,7 +649,7 @@ public class ProcessTaskService {
             //   不再返回空列表(原先空列表 ⇒ 前端下拉一条都看不到,新工序无法调拨/排线)。
             String op = str(r.get("下一道工序"));
             String needShop = requiredShop(op, str(r.get("生产车间")));
-            String shop = needShop != null ? needShop : ProcessShop.resolve(op, str(r.get("生产车间")));
+            String shop = shopOf(op, str(r.get("生产车间")));
             String rt = String.valueOf(r.get("工艺路线"));
             r.put("生产车间", shop);
             r.put("候选产线", needShop == null ? allEnabledLines().stream()
@@ -994,11 +1086,13 @@ public class ProcessTaskService {
                 //   只有 requiredShop 非 null(工序登记过固定车间 **且** 该车间真有启用线)才限定;
                 //   否则 弹窗列**全部启用产线**(前端按「限定车间」这个开关决定,别在前端再猜)。
                 String needShop = requiredShop(str(r.get("工序")), str(r.get("生产车间")));
-                s.put("生产车间", needShop != null ? needShop
-                        : ProcessShop.resolve(str(r.get("工序")), str(r.get("生产车间"))));
+                // 展示的车间与筛选口径同一处:硬归属 > 工序档案默认车间 > 路线 (2026-12-08)
+                s.put("生产车间", shopOf(str(r.get("工序")), str(r.get("生产车间"))));
                 s.put("限定车间", needShop != null);
                 s.put("计划数量", round(baseQty * rate));
                 s.put("计划完工日期", head.get("交期"));
+                // 参与排产标识(2026-12-08):false 的工序(投料)不进工单排产路线表,只报工 + 选初始排产线
+                s.put("不排产", isUnscheduled(str(r.get("工序"))));
                 steps.add(s);
             }
         }
@@ -1010,6 +1104,16 @@ public class ProcessTaskService {
         String todayText = java.time.LocalDate.now().toString();
         String prevDue = null;
         for (Map<String, Object> s : steps) {
+            s.put("实际完工", doneTimeText(no, rowId, str(s.get("工序"))));
+            // 2026-11-18 第二轮:每道也带「实际开工」(首次报工时间),前端据此推导下一道的预计开工
+            s.put("实际开工", startTimeText(no, rowId, str(s.get("工序"))));
+            // 不排产工序(投料,2026-12-08):不排计划日期、不参与下一道的日期链
+            //   —— 前端弹窗只显示参与排产的工序,投料的值只用于"初始排产线"区块。
+            if (Boolean.TRUE.equals(s.get("不排产"))) {
+                s.put("计划开工日期", null);
+                s.put("计划完工日期", null);
+                continue;
+            }
             String start = prevDue == null ? todayText : prevDue;
             String due = str(s.get("计划完工日期"));
             // 逾期工单(交期已过)不能给「开工今天、完工昨天」这种自相矛盾的默认值 ⇒ 完工日拉到开工日
@@ -1017,9 +1121,6 @@ public class ProcessTaskService {
             s.put("计划开工日期", start);
             if (due != null) s.put("计划完工日期", due);
             prevDue = due == null ? start : due;
-            s.put("实际完工", doneTimeText(no, rowId, str(s.get("工序"))));
-            // 2026-11-18 第二轮:每道也带「实际开工」(首次报工时间),前端据此推导下一道的预计开工
-            s.put("实际开工", startTimeText(no, rowId, str(s.get("工序"))));
         }
         // 已有台账(未作废):改线时回填
         // 「实际开工」= **该道已审核报工的最早时间**(2026-10-30 用户口径「只有真报工才显示」),
@@ -1162,12 +1263,22 @@ public class ProcessTaskService {
             p.put("工序", op);
             p.put("工序序", rt.get("工序序"));
             p.put("生产线", line);
+            boolean unsched = isUnscheduled(op);
+            p.put("不排产", unsched);
             // 计划数量 = **本次排产数量** × 该工序自己的换算率(各道分开算,不累乘)
             //   ⚠ 2026-10-16:基数改用本次排产数量(排产员在弹窗里给的那个),不再是 routeSteps 里按**旧** pl_sl
             //     算出来的值 —— 否则「排产数量 100 + 计划数量还是按 160 算」两边自相矛盾。
             double stepRate = num(rt.get("换算率"));
             if (stepRate <= 0) stepRate = 1;
             p.put("计划数量", round(qty * stepRate));
+            // 不排产工序(投料,2026-12-08 用户口径):只报工 + 选初始排产线,不排计划日期,
+            //   也不占下一道的日期链(下一道参与排产的工序从今天/上一道排产工序的完工日算)。
+            if (unsched) {
+                p.put("计划开工日期", null);
+                p.put("计划完工日期", null);
+                plan.add(p);
+                continue;
+            }
             // 计划开工/完工(2026-11-18 第二轮用户口径;口径定义见 frontend/src/business/planChain.js 文件头):
             //   ① 计划开工 = **客户端给的开工日**(前端已按「本道实际开工 > 上一道实际开工 > 上一道计划完工」推导);
             //      没给才回落到上一道计划完工(老调用方兼容),再没有就是今天;
@@ -1193,7 +1304,14 @@ public class ProcessTaskService {
                     throw new IllegalArgumentException("工序「" + op + "」计划开工日期不能晚于计划完工日期("
                             + givenStart + " → " + givenDue + ")");
             }
-            String prevDue = plan.isEmpty() ? null : str(plan.get(plan.size() - 1).get("计划完工日期"));
+            // 上一道**参与排产**工序的计划完工(不排产工序不在日期链上,2026-12-08)
+            String prevDue = null;
+            for (int k = plan.size() - 1; k >= 0; k--) {
+                if (!Boolean.TRUE.equals(plan.get(k).get("不排产"))) {
+                    prevDue = str(plan.get(k).get("计划完工日期"));
+                    break;
+                }
+            }
             String start = givenStart != null ? givenStart : prevDue;
             if (start == null) start = java.time.LocalDate.now().toString();
             String due = givenDue != null ? givenDue : str(rt.get("计划完工日期"));
@@ -1207,9 +1325,31 @@ public class ProcessTaskService {
         // ① 工单级排产:首道线(复用现有排产口径;该行未排产才可排;该行已排产=改线,首道线必须仍是该行当前线)
         //   ⚠ 唯一键 = **工单号 + 工单行号**(2026-10-07 用户口径):排产/改线/转序都只作用这一行,
         //     同一工单其它行不受影响(实测踩过:用 DISTINCT scx 判整单 ⇒ 部分行已排产时误拦)。
+        //   2026-12-08:首道线 = **第一道参与排产的工序**(投料不排产 ⇒ 首道线是成型线),
+        //     投料自己的线只写投料台账行(供投料报工),不写 plang.scx / plang_pc。
         Object rowId = head.get("id");
         String curLine = head.get("当前线") == null ? "" : String.valueOf(head.get("当前线")).trim();
-        String firstPlan = String.valueOf(plan.get(0).get("生产线"));
+        Map<String, Object> firstSched = plan.stream()
+                .filter(x -> !Boolean.TRUE.equals(x.get("不排产")))
+                .findFirst().orElse(plan.get(0));
+        String firstPlan = String.valueOf(firstSched.get("生产线"));
+        // 不排产工序的初始排产线:已有报工后不允许改(报工记录按原线落,改线会对不上)
+        if (!curLine.isEmpty() && rowId != null) {
+            long rid = ((Number) rowId).longValue();
+            for (Map<String, Object> p : plan) {
+                if (!Boolean.TRUE.equals(p.get("不排产"))) continue;
+                String op = String.valueOf(p.get("工序"));
+                List<String> curLedger = jdbc.queryForList(
+                        "SELECT TOP 1 ISNULL(计划生产线,N'') FROM dbo.wo_process_line"
+                                + " WHERE ISNULL(asp_cancel,'N')<>'Y' AND 工单行id=? AND 工序=?"
+                                + " ORDER BY id DESC", String.class, rid, op);
+                String oldLine = curLedger.isEmpty() || curLedger.get(0) == null ? "" : curLedger.get(0).trim();
+                double reported = WoInspGate.reportedQty(jdbc, no, rid, op);
+                if (reported > 0.0001 && !oldLine.isEmpty() && !oldLine.equals(str(p.get("生产线"))))
+                    throw new IllegalStateException("工序「" + op + "」已有报工 " + trimQty(reported)
+                            + ",不能改它的初始排产线(原线「" + oldLine + "」);请先处理报工单");
+            }
+        }
         if (curLine.isEmpty()) {
             Map<String, Object> assignRow = new LinkedHashMap<>();
             assignRow.put("加工单号", no);
@@ -1217,9 +1357,9 @@ public class ProcessTaskService {
             assignRow.put("生产线", firstPlan);
             assignRow.put("排产数量", qty);        // 2026-10-16:人工给定的排产数量(assign 写 plang.pl_sl + plang_pc 镜像)
             if (str(team) != null) assignRow.put("排产班组", str(team));
-            // 计划开工/完工(2026-10-29):首道的计划开工日写 plang.st_date / plang_pc.st_date(看板「开工日期」同源)
-            if (plan.get(0).get("计划开工日期") != null) assignRow.put("预开工日", plan.get(0).get("计划开工日期"));
-            if (plan.get(0).get("计划完工日期") != null) assignRow.put("预完工日", plan.get(0).get("计划完工日期"));
+            // 计划开工/完工(2026-10-29):首道(第一道参与排产的工序)的计划开工日写 plang.st_date / plang_pc.st_date
+            if (firstSched.get("计划开工日期") != null) assignRow.put("预开工日", firstSched.get("计划开工日期"));
+            if (firstSched.get("计划完工日期") != null) assignRow.put("预完工日", firstSched.get("计划完工日期"));
             Map<String, Object> assigned = scheduleBoard.assign(List.of(assignRow), user);
             List<String> headFailed = castList(assigned.get("失败行"));
             if (!headFailed.isEmpty()) throw new IllegalStateException("工单排产失败:" + String.join("; ", headFailed));
@@ -1257,10 +1397,12 @@ public class ProcessTaskService {
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("工单号", no);
-        out.put("排产产线", plan.get(0).get("生产线"));
+        out.put("排产产线", firstSched.get("生产线"));
         out.put("排产数量", qty);
-        out.put("预排道数", plan.size());
-        out.put("计划线", plan.stream().map(x -> x.get("工序") + ":" + x.get("生产线")).toList());
+        // 预排道数 / 计划线只算参与排产的工序(投料不排产,2026-12-08)
+        out.put("预排道数", plan.stream().filter(x -> !Boolean.TRUE.equals(x.get("不排产"))).count());
+        out.put("计划线", plan.stream().filter(x -> !Boolean.TRUE.equals(x.get("不排产")))
+                .map(x -> x.get("工序") + ":" + x.get("生产线")).toList());
         return out;
     }
 
@@ -1448,7 +1590,10 @@ public class ProcessTaskService {
             String toLine = lg == null ? "" : (nz(lg.get("实际生产线")).isEmpty()
                     ? nz(lg.get("计划生产线")) : nz(lg.get("实际生产线")));
             // 当前线跟随当前工序(调拨/日计划/打印/负荷仍按单值 scx)
-            if (!toLine.isEmpty() && !toLine.equals(curLine)) {
+            // ⚠ 2026-12-08:不排产工序(投料)的线**不写** scx —— 投料自己的线只用于报工记录;
+            //   工单排产线/看板归集仍按第一道参与排产的工序(成型)。否则投料报工一推进,
+            //   看板上的工单会被 scx 拽回投料线,与用户口径「看板里直接就是成型」冲突。
+            if (!toLine.isEmpty() && !toLine.equals(curLine) && !isUnscheduled(curOp)) {
                 jdbc.update("UPDATE dbo.plang SET scx=?, asp_user2=?, asp_time2=GETDATE() WHERE id=?", toLine, user, row);
                 jdbc.update("UPDATE dbo.plang_pc SET scx=?, asp_user2=?, asp_time2=GETDATE() WHERE plang_id=?", toLine, user, row);
                 try {
