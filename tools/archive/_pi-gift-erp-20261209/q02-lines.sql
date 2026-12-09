@@ -1,0 +1,3 @@
+SET NOCOUNT ON;
+SELECT CONCAT('LINE|id=', CAST(id AS nvarchar(20)), '|行号=', ISNULL(CAST(行号 AS nvarchar(20)),'NULL'), '|存货=', ISNULL(存货编码,''), '|实收=', ISNULL(CAST(实收数量 AS nvarchar(50)),'NULL'), '|赠品数量=', ISNULL(CAST(赠品数量 AS nvarchar(50)),'NULL'), '|单价=', ISNULL(CAST(单价 AS nvarchar(50)),'NULL'), '|金额=', ISNULL(CAST(金额 AS nvarchar(50)),'NULL'), '|源单行号=', ISNULL(CAST(源单行号 AS nvarchar(20)),'NULL'), '|源单编号=', ISNULL(源单编号,'NULL'), '|是否赠品=', ISNULL(CAST(是否赠品 AS nvarchar(20)),'NULL'), '|批次号=', ISNULL(批次号,''), '|仓=', ISNULL(仓库编码,''), '|cancel=', ISNULL(asp_cancel,'')) AS r
+FROM bl_purchase_in WHERE 单据编号='PI-2026-12-0134' ORDER BY 行号, id;
