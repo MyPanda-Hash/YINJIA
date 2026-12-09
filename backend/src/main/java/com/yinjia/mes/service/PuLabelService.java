@@ -655,11 +655,8 @@ public class PuLabelService {
                     + " [打印版式] AS fmt FROM bd_pu_print WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
             if (head == null) throw new IllegalArgumentException("送货单不存在或已作废:" + no);
             if (!"无金额".equals(str(head.get("fmt")))) throw new IllegalArgumentException("只有送货单(无金额)可以按单打材料码:" + no);
-            Integer used = jdbc.queryForObject("SELECT COUNT(*) FROM bd_pu_label"
-                    + " WHERE [来源打印单号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
-            if (used != null && used > 0) {
-                throw new IllegalArgumentException("该送货单已经打过材料码,不能重复打印(要重来请先作废那张材料码打印单):" + no);
-            }
+                        // 2026-12-15 第四轮:整单「只能打一次」取消 ⇒ 改成按行判断(支持部分补打;整单每行都打过才拒),
+            // 逐行校验见下面 picks 循环里的 lineUsed。
             heads.put(no, head);
         }
         LocalDate prod = parseDate(prodDate);
@@ -711,8 +708,21 @@ public class PuLabelService {
                 over.add("送货单 " + docNo + " 第 " + lineNo + " 行:每箱数量 " + trim(boxQty) + " 大于送货数量 " + trim(qty));
                 continue;
             }
-            String batch = batchService.nextBatchNo(str(line.get("物料编码")));
-            String labelDoc = formNoService.next(PREFIX, user);
+            // 批次号:弹窗里预填 + 必填,用户可改 ⇒ 传了就用传的,没传才自动取号(2026-12-15)
+            String batchIn = str(r.get("批次号"));
+            if (!batchIn.isEmpty() && batchIn.length() > BATCH_NO_MAX) {
+                over.add("送货单 " + docNo + " 第 " + lineNo + " 行:批次号超过 " + BATCH_NO_MAX + " 字");
+                continue;
+            }
+            String batch = batchIn.isEmpty() ? batchService.nextBatchNo(str(line.get("物料编码"))) : batchIn;
+            // 这一行已经打过材料码 ⇒ 跳过并报出来(部分补打时只打没打过的行)
+            Integer lineUsed = jdbc.queryForObject("SELECT COUNT(*) FROM bl_pu_label l"
+                    + " JOIN bd_pu_label h ON h.[单据编号] = l.[单据编号] AND ISNULL(h.asp_cancel,'N') <> 'Y'"
+                    + " WHERE l.[采购订单行id] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'", Integer.class, lineId);
+            if (lineUsed != null && lineUsed > 0) {
+                over.add("送货单 " + docNo + " 第 " + lineNo + " 行已打过材料码(要重打请先作废那张打印单)");
+                continue;
+            }            String labelDoc = formNoService.next(PREFIX, user);
             jdbc.update("INSERT INTO bd_pu_label ([单据编号],[单据日期],[采购订单号],[供应商编码],[批次号],[生产日期],"
                             + " [来源打印单号],[打印人],[打印时间],[打印次数],asp_user1,asp_time1,asp_cancel)"
                             + " VALUES (?,?,?,?,?,?,?,?,SYSDATETIME(),1,?,SYSDATETIME(),'N')",

@@ -60,46 +60,41 @@ test('② 查单:模糊 + 日期段 + 「只看未打材料码」(按整张送�
   assert.match(portal, /b\.\[来源打印单号\] IN \(/, '材料码记录按这一组的所有 MP 一次取回')
 })
 
-test('③ 选单式:一张送货单占一组行、组内一行一个物料、只能选一张', () => {
-  // 用户口径「跳转后的界面也和合单生单的选单界面一样,并且只能选一张」
-  assert.match(page, /:span-method="spanOf"/, '单据级列纵向合并(合单生单选单同一读法)')
-  assert.match(page, /function spanOf\(\{ row, columnIndex \}\) \{[\s\S]*?if \(columnIndex <= 7\)/, '前 8 列(单据级)按组合并')
-  assert.match(page, /<el-radio v-if="row\.__first" v-model="selectedKey"/, '单选(radio),不是多选')
-  assert.ok(!/type="selection"/.test(page), '页面上不得再多选列')
-  assert.match(page, /const selected = ref\(null\)/, '只存一张选中的送货单')
-  assert.match(page, /canPrint \? tt\('打印材料码'\) : tt\('已打过材料码'\)/, '打过就置灰并改文案')
-  // 成组逻辑在后端:一张送货单 = 合并批次(没有就自己)
-  assert.match(portal, /String gkey = batch\.isEmpty\(\) \? "D\|" \+ str\(h\.get\("docNo"\)\) : "M\|" \+ batch/,
-    '按「合并批次」把合单落下的 N 张 MP 并成一张送货单')
-  assert.match(portal, /g\.put\("paperNos", paperNos\)/, '组内 MP 单号一起下发(打印时整组一次出)')
-  assert.match(portal, /g\.put\("lines", lines\)/, '组内物料行一起下发(页面一行一个物料)')
+test('③ 选单式:一张送货单占一组行、组内一行一个物料、只能选一张(2026-12-15 第四轮:弹窗里填数)', () => {
+  const page = readFileSync(new URL('../../views/scm/SupplierDeliveryNotePrint.vue', import.meta.url), 'utf8')
+  assert.match(page, /<el-radio v-if="row\.__first"/, '单选 radio 只在组第一行')
+  assert.match(page, /function spanOf\(\{ row, columnIndex \}\)/, '单据级列纵向合并')
+  assert.match(page, /if \(columnIndex <= 7\)/, '前 8 列(0..7)合并')
+  // 列表不再放每箱数量/张数输入(第四轮挪进弹窗)
+  assert.ok(!/el-input-number v-model="boxOf/.test(page), '列表里不该再有每箱数量输入框')
+  // 选中一张单 → 打开弹窗
+  assert.match(page, /<DeliveryNoteLabelDialog v-model="dialogOpen"/, '弹窗挂在页面上')
+  assert.match(page, /function openDialog\(\)/, '有打开弹窗的函数')
 })
 
-test('④ 打码:数量取送货数量、只填每箱数量、落库带来源打印单号', () => {
-  assert.match(page, /lines\.push\(\{ 送货单号: l\['送货单号'\] \|\| g\.docNo, 采购订单行id: l\.lineId, 每箱数量: box \}\)/,
-    '只传 送货单号 + 行 id + 每箱数量(数量不让前端改)')
-  assert.match(page, /printDeliveryLabels\(\{ docNos: g\.paperNos/, '这一张(合并就是整组)一次提交')
-  assert.match(label, /ISNULL\(\[打印数量\],0\) AS 送货数量[\s\S]*?FROM bl_pu_print WHERE \[单据编号\] IN/,
-    '数量真源 = 送货单行')
-  assert.match(label, /\[来源打印单号\]/, '落库带来源打印单号(打印材料码那边才看得见这回占位)')
-  assert.match(label, /String batch = batchService\.nextBatchNo\(str\(line\.get\("物料编码"\)\)\)/,
-    '批次号按物料现取(与生单共用号池)')
-  assert.match(label, /请填写每箱数量\(必填\)/, '每箱数量必填')
+test('④ 打码弹窗:批次号自动取号且必填、每箱数量必填、生产日期选填(2026-12-15 第四轮)', () => {
+  const dlg = readFileSync(new URL('../../views/scm/DeliveryNoteLabelDialog.vue', import.meta.url), 'utf8')
+  assert.match(dlg, /__batch: l\['批次号'\] \|\| ''/, '批次号用后端预填的号')
+  assert.match(dlg, /请填写批次号\(必填\)/, '批次号必填校验')
+  assert.match(dlg, /请填写每箱数量\(必填\)/, '每箱数量必填校验')
+  assert.match(dlg, /prodDate/, '生产日期存在且选填(无必填校验)')
+  assert.match(dlg, /批次号: String\(r\.__batch\)\.trim\(\)/, '打印时把批次号传给后端')
+  assert.match(dlg, /每箱数量: Number\(r\.__box\)/, '每箱数量传给后端')
+  // 服务端按行判断是否已打(支持部分补打)
+  const svc = readFileSync(
+    new URL('../../../../backend/src/main/java/com/yinjia/mes/service/PuLabelService.java', import.meta.url), 'utf8')
+  assert.match(svc, /String batchIn = str\(r\.get\("批次号"\)\)/, '后端认客户端传的批次号')
+  assert.match(svc, /JOIN bd_pu_label h ON h\.\[单据编号\] = l\.\[单据编号\]/, '按行判重(支持部分补打)')
 })
 
-test('⑤ 打印记录:选中已打印的送货单才显示,且各自只许打一次', () => {
-  assert.match(page, /v-if="selected && selected\.labelDocs > 0"/, '打印记录只对**已打印**的送货单出现')
-  assert.match(page, /this\.送货单的材料码打印记录|这张送货单的材料码打印记录/, '标题写明是这张单的记录')
-  assert.match(label, /public Map<String, Object> printFromDeliveries\(List<String> deliveryNos/,
-    '整批入口:printFromDeliveries(一组的 MP 一起)')
-  assert.match(label, /WHERE \[来源打印单号\] = \? AND ISNULL\(asp_cancel,'N'\) <> 'Y'/,
-    '每张单各自判重(按来源打印单号,只算存活)')
-  assert.match(label, /该送货单已经打过材料码,不能重复打印/, '重复打直接拒')
-  assert.match(label, /if \(!"无金额"\.equals\(str\(head\.get\("fmt"\)\)\)\)/, '只认送货单(无金额)')
-  assert.match(page, /request\.post\('\/px\/puLabel\/void', \{ docNo: row\['单据编号'\] \}\)/, '作废按钮走既有材料码作废接口')
-  assert.match(page, /await load\(\)/, '作废后重新加载(canPrint 复位、记录消失)')
+test('⑤ 打印记录:弹窗下面单独一块,重打/作废可点(已打印的才有)', () => {
+  const dlg = readFileSync(new URL('../../views/scm/DeliveryNoteLabelDialog.vue', import.meta.url), 'utf8')
+  assert.match(dlg, /这张送货单的材料码打印记录/, '记录区标题')
+  assert.match(dlg, /note\.labels \|\| \[\]/, '记录来自后端 labels')
+  assert.match(dlg, /async function reprint/, '重打')
+  assert.match(dlg, /async function voidLabel/, '作废')
+  assert.match(dlg, /已打印的行需要先作废那张打印单才能再打/, '部分补打口径写清楚')
 })
-
 test('⑥ 权限:内部账号要 SUPPLIER_PU_ORDER 查看权;供应商只看自己的单', () => {
   assert.match(controller, /private void requireDeliveryNoteView\(\)/, '控制器有统一闸门')
   assert.match(controller, /perm\.requirePanelView\(com\.yinjia\.mes\.service\.QueryService\.SUPPLIER_PANEL_CODE\)/,

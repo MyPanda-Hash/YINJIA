@@ -55,6 +55,8 @@ public class SupplierPortalService {
 
     private final JdbcTemplate jdbc;
     private final PasswordEncoder encoder;
+    /** 批次号预览/取号(与材料码打印、采购订单生单共用一个号池) */
+    private final BatchService batchService;
     /**
      * 查不到归属表时的兜底结论({@code null} 或 {@code "Y"} ⇒ 内部账号照常放行)。
      *
@@ -65,9 +67,10 @@ public class SupplierPortalService {
      */
     private volatile String unavailable = null;
 
-    public SupplierPortalService(JdbcTemplate jdbc, PasswordEncoder encoder) {
+    public SupplierPortalService(JdbcTemplate jdbc, PasswordEncoder encoder, BatchService batchService) {
         this.jdbc = jdbc;
         this.encoder = encoder;
+        this.batchService = batchService;
     }
 
     // ==================== 会话身份 ====================
@@ -416,6 +419,11 @@ public class SupplierPortalService {
             g.put("docDate", date);
             g.put("supplierCode", supplierCode);
             g.put("supplier", supplier);
+            // 行级打印状态 + 预填批次号(2026-12-15:弹窗里要按行勾选、填每箱数量与批次号、支持部分补打)
+            markLinePrintState(lines, labels);
+            boolean anyLineLeft = false;
+            for (Map<String, Object> l : lines) if (!Boolean.TRUE.equals(l.get("已打印"))) anyLineLeft = true;
+            g.put("anyLineLeft", anyLineLeft);
             g.put("lineCount", lines.size());
             g.put("totalQty", qty);
             g.put("mergeBatch", str(first.get("mergeBatch")));
@@ -424,7 +432,8 @@ public class SupplierPortalService {
             g.put("lines", lines);
             g.put("labels", labels);
             g.put("labelDocs", labels.size());
-            g.put("canPrint", labels.isEmpty());
+            g.put("canPrint", anyLineLeft);
+            // 2026-12-15:可以**部分补打** ⇒ 只要还有没打过的行就算可打(整单每行都打过才置灰)
             all.add(g);
         }
         // ④ 「只看未打材料码」按整张单过滤(勾上 = 只看还没打过的)
@@ -446,6 +455,38 @@ public class SupplierPortalService {
         return out;
     }
 
+    /**
+     * 给一组送货单的**每个物料行**补三样东西(2026-12-15 第四轮):
+     * ① 批次号 = 按该行物料取的下一个 yyyyMMdd-NN(与材料码打印/生单共用一个号池),弹窗里预填且必填、可改;
+     * ② 已打印 / 已打印数量 / 已打印单号:按 bl_pu_label.[采购订单行id] 判断这一行是否出过材料码(作废的不算);
+     * ③ 剩余可打数量 = 送货数量 - 已打印数量。
+     */
+    private void markLinePrintState(List<Map<String, Object>> lines, List<Map<String, Object>> labels) {
+        if (lines == null || lines.isEmpty()) return;
+        Map<Integer, Map<String, Object>> printed = new LinkedHashMap<>();
+        for (Map<String, Object> lb : labels == null ? List.<Map<String, Object>>of() : labels) {
+            String labelDoc = str(lb.get("单据编号"));
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT ISNULL([采购订单行id],0) AS lineId, ISNULL([打印数量],0) AS qty FROM bl_pu_label"
+                            + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", labelDoc);
+            for (Map<String, Object> r : rows) {
+                int lineId = (int) toNum(r.get("lineId"));
+                if (lineId <= 0) continue;
+                Map<String, Object> acc = printed.computeIfAbsent(lineId, k -> new LinkedHashMap<>());
+                acc.put("qty", toNum(acc.getOrDefault("qty", 0)) + toNum(r.get("qty")));
+                acc.putIfAbsent("labelDoc", labelDoc);
+            }
+        }
+        for (Map<String, Object> l : lines) {
+            if (str(l.get("批次号")).isEmpty()) l.put("批次号", batchService.peekBatchNo(str(l.get("物料编码"))));
+            Map<String, Object> hit = printed.get((int) toNum(l.get("lineId")));
+            double done = hit == null ? 0 : toNum(hit.get("qty"));
+            l.put("已打印数量", done);
+            l.put("已打印", done > 0);
+            l.put("已打印单号", hit == null ? "" : str(hit.get("labelDoc")));
+            l.put("剩余可打数量", Math.max(0, toNum(l.get("送货数量")) - done));
+        }
+    }
     /**
      * 一张送货单的头 + 行 + 已打材料码记录(2026-12-15)。
      * 供应商会话按「送货单号 + 当前供应商编码」双重过滤:猜中别人的单号也取不到。

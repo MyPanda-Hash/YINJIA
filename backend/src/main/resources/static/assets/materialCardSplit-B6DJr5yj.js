@@ -1,0 +1,1 @@
+function u(n,r){return r>0?Math.floor(n/r+1e-9):0}function c(n,r){const t=u(n,r);return Math.round((n-t*r)*1e4)/1e4}function f(n,r){const t=u(n,r),e=c(n,r);return{full:t,rem:e,cards:t+(e>0?1:0)}}export{f as c,c as r};

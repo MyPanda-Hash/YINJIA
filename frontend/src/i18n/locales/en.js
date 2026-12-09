@@ -7521,6 +7521,18 @@ export default {
     '查看这张采购订单': 'View this purchase order',
     '查看这个物料的采购订单': 'View the purchase order of this item',
     '这一行没有关联采购订单': 'This line has no linked purchase order',
+    '打印 / 补打': 'Print / reprint',
+    '查看打印记录': 'View print records',
+    '点按钮进去填每箱数量与批次号；已打印的行需先作废那张打印单才能补打': 'Click to fill box qty and batch no; to reprint a printed line, void that label print first',
+    '勾选要打码的明细行并填写每箱数量(必填)、批次号(必填,已按物料自动取号可改);未勾选的行不会出新标签': 'Tick the lines to label, fill box qty (required) and batch no (required, auto-numbered per item, editable); unticked lines produce no labels',
+    '已打印的行需要先作废那张打印单才能再打(支持只补打其中几行)': 'Printed lines need that label print voided before reprinting (partial reprint supported)',
+    '请填写每箱数量(必填)': 'Please fill box qty (required)',
+    '请填写批次号(必填)': 'Please fill batch no (required)',
+    '已生成材料码打印单': 'Label print created',
+    '已安排重打': 'Reprint queued',
+    '作废后这张打印单的标签全部失效,可以重新打(支持只补打其中几行)': 'Voiding invalidates all labels of this print; you can print again (partial reprint supported)',
+    '作废材料码打印单': 'Void label print',
+    '每张送货单只打一次；打错了在下面记录里作废后可重来': 'One print per delivery note; void it in the records to start over',
   },
 
 }

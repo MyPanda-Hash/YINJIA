@@ -107,14 +107,12 @@
       <el-table-column :label="tt('送货数量')" width="76" align="right">
         <template #default="{ row }">{{ fmtQty(row['送货数量']) }}</template>
       </el-table-column>
-      <el-table-column :label="tt('每箱数量')" width="104">
+      <!-- 每箱数量 / 批次号 / 张数都挪到弹窗里填(2026-12-15 第四轮),列表只负责选单 -->
+      <el-table-column :label="tt('材料码')" width="80" align="center">
         <template #default="{ row }">
-          <el-input-number v-model="boxOf[row.__key]" :min="0" :max="Number(row['送货数量'] || 0)"
-            :controls="false" :disabled="!printable(row.gkey)" size="small" style="width: 94px" />
+          <el-tag v-if="row.已打印" size="small" type="success">{{ tt('已打') }}</el-tag>
+          <span v-else class="sdn-hint">—</span>
         </template>
-      </el-table-column>
-      <el-table-column :label="tt('张数')" width="52" align="center">
-        <template #default="{ row }">{{ cardsOfRow(row) }}</template>
       </el-table-column>
       <template #empty>{{ tt('没有符合条件的送货单') }}</template>
     </el-table>
@@ -123,47 +121,24 @@
       <el-pagination layout="prev, pager, next, total" :total="total" :page-size="filter.pageSize"
         :current-page="filter.pageNo" small @current-change="onPage" />
     </div>
-
-    <!-- 选中这张单:打材料码(一张送货单一次) -->
+    <!-- 选中这张单 → 打开「打材料码」弹窗(填每箱数量/批次号、看打印记录、补打) -->
     <div class="sdn-printbar">
       <template v-if="selected">
         <span class="sdn-chip">{{ tt('已选送货单') }}：<b>{{ selected.docNo }}</b>
           <template v-if="selected.isMerged">（{{ tt('合并') }} {{ selected.paperNos.length }} {{ tt('张单') }}）</template>
         </span>
         <span class="sdn-chip">{{ tt('数量合计') }}：<b>{{ fmtQty(selected.totalQty) }}</b></span>
-        <span class="sdn-chip">{{ tt('生产日期') }}：</span>
-        <el-date-picker v-model="prodDate" type="date" size="small" value-format="YYYY-MM-DD"
-          :placeholder="tt('可不填')" clearable style="width: 148px" />
-        <span class="sdn-chip">{{ tt('合计张数') }}：<b>{{ totalCards }}</b></span>
-        <el-button type="primary" size="small" :loading="busy" :disabled="!selected.canPrint"
-          @click="printLabels">{{ selected.canPrint ? tt('打印材料码') : tt('已打过材料码') }}</el-button>
-        <span class="sdn-hint">{{ tt('每张送货单只打一次；打错了在下面记录里作废后可重来') }}</span>
+        <span class="sdn-chip">{{ tt('行数') }}：<b>{{ selected.lineCount }}</b></span>
+        <el-button type="primary" size="small" @click="openDialog">
+          {{ dialogReadOnly ? tt('查看打印记录') : (selected.labelDocs > 0 ? tt('打印 / 补打') : tt('打印材料码')) }}
+        </el-button>
+        <span class="sdn-hint">{{ tt('点按钮进去填每箱数量与批次号；已打印的行需先作废那张打印单才能补打') }}
+        </span>
       </template>
       <span v-else class="sdn-hint">{{ tt('请在上表选中一张送货单（只能选一张）') }}</span>
     </div>
 
-    <!-- 这张送货单的材料码打印记录(已打印的才有) -->
-    <div v-if="selected && selected.labelDocs > 0" class="sdn-rec">
-      <div class="sdn-rec-title">
-        {{ tt('这张送货单的材料码打印记录') }}
-        <span class="sdn-rec-sub">{{ selected.docNo }} · {{ tt('共') }} {{ selected.labelDocs }} {{ tt('张打印单') }}</span>
-      </div>
-      <el-table :data="selected.labels || []" border size="small" max-height="210">
-        <el-table-column prop="单据编号" :label="tt('打印单号')" min-width="126" />
-        <el-table-column prop="批次号" :label="tt('批次号')" min-width="112" />
-        <el-table-column prop="行数" :label="tt('行数')" width="60" align="center" />
-        <el-table-column prop="数量合计" :label="tt('数量合计')" width="84" align="right" />
-        <el-table-column prop="打印时间" :label="tt('打印时间')" width="146" />
-        <el-table-column prop="打印人" :label="tt('打印人')" width="92" show-overflow-tooltip />
-        <el-table-column prop="打印次数" :label="tt('打印次数')" width="78" align="center" />
-        <el-table-column :label="tt('操作')" width="126" align="center">
-          <template #default="{ row }">
-            <el-button link type="primary" :disabled="busy" @click="reprint(row)">{{ tt('重打') }}</el-button>
-            <el-button link type="danger" :disabled="busy" @click="voidLabel(row)">{{ tt('作废') }}</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
+    <DeliveryNoteLabelDialog v-model="dialogOpen" :note="selected" @printed="onPrinted" />
   </div>
 </template>
 
@@ -181,13 +156,10 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import { listDeliveryNotes, printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
-import { cardsOfQty, deliveryLabelCards } from '@/business/materialCardSplit'
-import { printProductCards } from '@/business/print-formats'
-import request from '@core/request'
-import { errMsg, unwrapStrict } from '@core/panel-engine'
+import DeliveryNoteLabelDialog from './DeliveryNoteLabelDialog.vue'
 
 const router = useRouter()
 const loading = ref(false)
@@ -195,10 +167,8 @@ const busy = ref(false)
 const notes = ref([])          // 后端返回的"一张送货单一组"
 const total = ref(0)
 const selected = ref(null)
-const prodDate = ref('')
 const tableRef = ref(null)
-/** 行键(送货单号|行id)→ 每箱数量 */
-const boxOf = reactive({})
+/** 弹窗开关(每箱数量/批次号/打印记录都在弹窗里) */
 
 const filter = reactive({ keyword: '', start: '', end: '', onlyUnlabeled: false, pageNo: 1, pageSize: 20 })
 
@@ -253,8 +223,6 @@ function selectByKey(gkey) {
   if (!g) return
   selected.value = g
   selectedKey.value = gkey
-  prodDate.value = ''
-  Object.keys(boxOf).forEach((k) => delete boxOf[k])
   tableRef.value?.setCurrentRow(flatRows.value.find((r) => r.gkey === gkey && r.__first))
 }
 function pick(row) {
@@ -314,98 +282,15 @@ function openOrder(docNo) {
   }
   router.push({ path: '/panelx/list/PU_ORDER', query: { docNo: no } })
 }
-function cardsOfRow(row) {  if (!row.gkey || !printable(row.gkey)) return '—'
-  const qty = Number(row['送货数量'] || 0)
-  const box = Number(boxOf[row.__key] || 0)
-  if (!(box > 0)) return '—'
-  return cardsOfQty(qty, box).cards
+/** 打开「打材料码」弹窗:填每箱数量/批次号、看打印记录、补打(2026-12-15 第四轮) */
+const dialogOpen = ref(false)
+const dialogReadOnly = ref(false)
+function openDialog() {
+  if (!selected.value) return ElMessage.warning(tt('请先选中一张送货单'))
+  dialogOpen.value = true
 }
-const totalCards = computed(() => {
-  const g = selected.value
-  if (!g || !g.canPrint) return 0
-  let n = 0
-  for (const l of g.lines || []) {
-    const box = Number(boxOf[`${l['送货单号'] || g.docNo}|${l.lineId || 0}|${(g.lines || []).indexOf(l)}`] || 0)
-    if (!(box > 0)) continue
-    n += cardsOfQty(Number(l['送货数量'] || 0), box).cards
-  }
-  return n
-})
-
-/** 打印材料码:这一张送货单(合并的就是它那一组)一次提交;服务端整批一个事务、各自只许一次 */
-async function printLabels() {
-  const g = selected.value
-  if (!g) return ElMessage.warning(tt('请先选中一张送货单'))
-  if (!g.canPrint) return ElMessage.warning(tt('这张送货单已经打过材料码'))
-  const lines = []
-  const missing = []
-  g.lines.forEach((l, i) => {
-    const key = `${l['送货单号'] || g.docNo}|${l.lineId || 0}|${i}`
-    const box = Number(boxOf[key] || 0)
-    if (!(box > 0)) { missing.push(`${l['送货单号'] || g.docNo} ${tt('行号')} ${l['行号']}`); return }
-    lines.push({ 送货单号: l['送货单号'] || g.docNo, 采购订单行id: l.lineId, 每箱数量: box })
-  })
-  if (missing.length) return ElMessage.warning(`${tt('请填写每箱数量（必填）')} —— ${missing.join('；')}`)
-  const cards = totalCards.value
-  if (!cards) return ElMessage.warning(tt('算出来的标签张数为 0，请核对每箱数量'))
-  if (cards > 1000) return ElMessage.warning(tt('按每箱数量算出的标签张数过多，请核对每箱数量'))
-  busy.value = true
-  try {
-    const res = await printDeliveryLabels({ docNos: g.paperNos, prodDate: prodDate.value || '', lines })
-    const head = {
-      采购订单号: res?.['采购订单号'] || g.orderNo,
-      供应商: g.supplier || '',
-      生产日期: res?.['生产日期'] || '',
-    }
-    await printProductCards(deliveryLabelCards(res?.lines || [], head))
-    const nos = [...new Set((res?.['批次号列表'] || []).filter(Boolean))]
-    ElMessage.success(`${tt('已登记并打印')} ${(res?.['单据编号列表'] || []).join('、')}`
-      + `（${tt('批次号')} ${nos.join('、')}${res?.['生产日期'] ? ` · ${tt('生产日期')} ${res['生产日期']}` : ''}）`)
-    await load()
-  } catch (e) {
-    ElMessage.error(errMsg(e) || tt('打印登记失败'))
-  } finally {
-    busy.value = false
-  }
-}
-
-async function reprint(row) {
-  busy.value = true
-  try {
-    const res = await unwrapStrict(await request.post('/px/puLabel/reprint', { docNo: row['单据编号'] }))
-    if (!res || !res['单据编号']) throw new Error('重打未返回打印单数据')
-    const g = selected.value
-    const head = {
-      采购订单号: res['采购订单号'] || (g ? g.orderNo : ''),
-      供应商: g ? (g.supplier || '') : '',
-      生产日期: res['生产日期'] || '',
-    }
-    await printProductCards(deliveryLabelCards(res.lines || [], head))
-    ElMessage.success(`${tt('已重打（第 {n} 次）').replace('{n}', res['打印次数'] ?? '')} ${res['单据编号']}`)
-    await load()
-  } catch (e) {
-    ElMessage.error(errMsg(e) || tt('重打失败'))
-  } finally {
-    busy.value = false
-  }
-}
-
-async function voidLabel(row) {
-  try {
-    await ElMessageBox.confirm(
-      `${tt('作废后这张材料码打印单选作废（标签作废、预约量释放），这张送货单可以重新打码。')}\n${tt('打印单号')} ${row['单据编号']}`,
-      tt('作废打印记录'), { type: 'warning' })
-  } catch { return }
-  busy.value = true
-  try {
-    await unwrapStrict(await request.post('/px/puLabel/void', { docNo: row['单据编号'] }))
-    ElMessage.success(tt('已作废，预约量已释放'))
-    await load()
-  } catch (e) {
-    ElMessage.error(errMsg(e) || tt('作废失败'))
-  } finally {
-    busy.value = false
-  }
+async function onPrinted() {
+  await load()
 }
 
 onMounted(load)
