@@ -44,8 +44,27 @@ public final class PlangClose {
      */
     public static String closed(String a) {
         return "(ISNULL(" + a + ".ja,'N') IN (N'T',N'Y')"
-                + " AND ((ISNULL(" + a + ".pl_sl,0) > 0 AND ISNULL(" + a + ".rk_sl,0) >= ISNULL(" + a + ".pl_sl,0))"
+                + " AND ((ISNULL(" + a + ".pl_sl,0) > 0"
+                // 2026-12-09:入库 + 补产计划量 ≥ 排产 —— 欠产行由补工单承接后,原单也算闭环(见 replenishedQty)
+                + "      AND ISNULL(" + a + ".rk_sl,0) + " + replenishedQty(a) + " >= ISNULL(" + a + ".pl_sl,0))"
                 + "      OR " + a + ".pl_no LIKE N'" + LEGACY_PREFIX + "%'))";
+    }
+
+    /**
+     * **补产数量子查询**(2026-12-09,生产工单「补工单」)。
+     *
+     * <p>口径:该行未作废补工单的排产数量合计。补工单是**独立新工单**(新 GD 号),
+     * 不核减原单需求/排产;原单结案时把补产计划量算进闭环 —— 否则欠产单(入库 900 / 排产 919)
+     * 永远结不了案(手工结案会拦、自动结案要求入库≥排产、结案自愈还会把 ja=Y 回正)。
+     *
+     * <p>锚点 = {@code plang.id}(= 补工单.补工单来源行id),不按单号/批次猜;
+     * 补工单行数极少,走过滤索引 {@code ix_plang_replenish_src}。
+     */
+    public static String replenishedQty(String a) {
+        return "(SELECT ISNULL(SUM(rc.pl_sl),0) FROM dbo.plang rc"
+                + " WHERE ISNULL(rc.[是否补工单],N'N') = N'Y'"
+                + "   AND rc.[补工单来源行id] = " + a + ".id"
+                + "   AND ISNULL(rc.asp_cancel,'N') <> 'Y')";
     }
 
     /** 「未结案」布尔表达式 = NOT {@link #closed} */
@@ -98,17 +117,32 @@ public final class PlangClose {
      * @param plNo 工单号(参考库时代号段 GD2608* 一律算"真结案")
      */
     public static boolean isClosed(String ja, double plSl, double rkSl, String plNo) {
+        return isClosed(ja, plSl, rkSl, plNo, 0d);
+    }
+
+    /**
+     * 同上,但把**补产计划量**算进闭环(2026-12-09 补工单):
+     * 欠产行建了补工单之后,原单「入库 + 补产 ≥ 排产」即算结案。
+     *
+     * @param replenishQty 该行未作废补工单的排产数量合计(没有补工单传 0)
+     */
+    public static boolean isClosed(String ja, double plSl, double rkSl, String plNo, double replenishQty) {
         String v = ja == null ? "" : ja.trim();
         boolean closed = "T".equals(v) || "Y".equals(v);
         if (!closed) return false;
         if (plNo != null && plNo.trim().startsWith(LEGACY_PREFIX)) return true;
-        return plSl > 0 && rkSl + 0.0001 >= plSl;
+        return plSl > 0 && rkSl + replenishQty + 0.0001 >= plSl;
     }
 
     /** Java 侧「结案异常」= 写着结案但按口径没结案(与 SQL {@link #anomaly} 同义) */
     public static boolean isAnomaly(String ja, double plSl, double rkSl, String plNo) {
+        return isAnomaly(ja, plSl, rkSl, plNo, 0d);
+    }
+
+    /** 同上,补产计划量参与闭环(2026-12-09 补工单) */
+    public static boolean isAnomaly(String ja, double plSl, double rkSl, String plNo, double replenishQty) {
         String v = ja == null ? "" : ja.trim();
         boolean closed = "T".equals(v) || "Y".equals(v);
-        return closed && !isClosed(ja, plSl, rkSl, plNo);
+        return closed && !isClosed(ja, plSl, rkSl, plNo, replenishQty);
     }
 }

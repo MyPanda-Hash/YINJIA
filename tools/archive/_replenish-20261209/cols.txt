@@ -1,0 +1,159 @@
+== bd_finish_in
+id | int(4) NOT NULL IDENTITY
+单据日期 | date(3) NOT NULL
+单据编号 | nvarchar(400) NOT NULL
+业务类型 | nvarchar(200) NOT NULL
+入库类别 | nvarchar(200) NULL
+生产车间 | nvarchar(200) NULL
+加工单号 | nvarchar(400) NULL
+经手人 | nvarchar(400) NULL
+项目 | nvarchar(400) NULL
+仓库 | nvarchar(400) NULL
+销售订单号 | nvarchar(400) NULL
+匹配来源单号 | nvarchar(400) NULL
+凭证字号 | nvarchar(400) NULL
+备注 | nvarchar(1000) NULL
+单据状态 | nvarchar(20) NOT NULL
+审核人 | nvarchar(100) NULL
+审核时间 | datetime2(8) NULL
+审批人 | nvarchar(100) NULL
+审批时间 | datetime2(8) NULL
+asp_user1 | nvarchar(100) NULL
+asp_time1 | datetime2(8) NULL
+asp_user2 | nvarchar(100) NULL
+asp_time2 | datetime2(8) NULL
+asp_cancel | char(1) NULL
+备用1 | nvarchar(1000) NULL
+备用2 | nvarchar(1000) NULL
+备用3 | nvarchar(1000) NULL
+备用4 | nvarchar(1000) NULL
+备用5 | nvarchar(1000) NULL
+备用6 | nvarchar(1000) NULL
+备用7 | nvarchar(1000) NULL
+备用8 | nvarchar(1000) NULL
+备用9 | nvarchar(1000) NULL
+备用10 | nvarchar(1000) NULL
+备用11 | nvarchar(1000) NULL
+备用12 | nvarchar(1000) NULL
+备用13 | nvarchar(1000) NULL
+备用14 | nvarchar(1000) NULL
+备用15 | nvarchar(1000) NULL
+备用16 | nvarchar(1000) NULL
+备用17 | nvarchar(1000) NULL
+备用18 | nvarchar(1000) NULL
+备用19 | nvarchar(1000) NULL
+备用20 | nvarchar(1000) NULL
+批次号 | nvarchar(24) NULL
+工单行号 | int(4) NULL
+单据类型 | nvarchar(100) NULL
+部门 | nvarchar(100) NULL
+部门编码 | nvarchar(100) NULL
+经手人编码 | nvarchar(100) NULL
+创建人 | nvarchar(100) NULL
+创建时间 | datetime2(8) NULL
+修改人 | nvarchar(100) NULL
+修改时间 | datetime2(8) NULL
+外部数据ID | nvarchar(100) NULL
+外部单据号 | nvarchar(100) NULL
+外部指纹 | nvarchar(400) NULL
+是否已转ERP | nvarchar(20) NULL
+ERP单号 | nvarchar(100) NULL
+转ERP操作人 | nvarchar(100) NULL
+转ERP时间 | datetime2(8) NULL
+金蝶单据状态 | nvarchar(40) NULL
+金蝶审核人 | nvarchar(100) NULL
+金蝶审核时间 | datetime2(8) NULL
+出货检验功能单号 | nvarchar(120) NULL
+出货检验表观单号 | nvarchar(120) NULL
+== bl_finish_in
+id | int(4) NOT NULL IDENTITY
+单据编号 | nvarchar(200) NOT NULL
+产品名称 | nvarchar(400) NOT NULL
+仓库 | nvarchar(400) NOT NULL
+存货图片 | nvarchar(1000) NULL
+规格型号 | nvarchar(400) NULL
+智能选单 | nvarchar(400) NULL
+计量单位 | nvarchar(200) NOT NULL
+金额 | decimal(9) NULL
+单价 | decimal(9) NULL
+实收数量 | decimal(9) NOT NULL
+现存量 | decimal(9) NULL
+现存量说明 | nvarchar(400) NULL
+图号 | nvarchar(400) NULL
+备注 | nvarchar(1000) NULL
+asp_user1 | nvarchar(100) NULL
+asp_time1 | datetime2(8) NULL
+asp_cancel | char(1) NULL
+asp_user2 | nvarchar(100) NULL
+asp_time2 | datetime2(8) NULL
+产品编码 | nvarchar(200) NULL
+批号 | nvarchar(60) NULL
+备用1 | nvarchar(1000) NULL
+备用2 | nvarchar(1000) NULL
+备用3 | nvarchar(1000) NULL
+备用4 | nvarchar(1000) NULL
+备用5 | nvarchar(1000) NULL
+备用6 | nvarchar(1000) NULL
+备用7 | nvarchar(1000) NULL
+备用8 | nvarchar(1000) NULL
+备用9 | nvarchar(1000) NULL
+备用10 | nvarchar(1000) NULL
+备用11 | nvarchar(1000) NULL
+备用12 | nvarchar(1000) NULL
+备用13 | nvarchar(1000) NULL
+备用14 | nvarchar(1000) NULL
+备用15 | nvarchar(1000) NULL
+备用16 | nvarchar(1000) NULL
+备用17 | nvarchar(1000) NULL
+备用18 | nvarchar(1000) NULL
+备用19 | nvarchar(1000) NULL
+备用20 | nvarchar(1000) NULL
+序号 | int(4) NULL
+基本单位名称 | nvarchar(100) NULL
+基本单位编码 | nvarchar(100) NULL
+基本单位id | nvarchar(100) NULL
+辅助单位名称 | nvarchar(100) NULL
+辅助单位编码 | nvarchar(100) NULL
+辅助单位id | nvarchar(100) NULL
+换算率 | nvarchar(100) NULL
+换算系数 | nvarchar(100) NULL
+辅助换算系数 | nvarchar(100) NULL
+库存数量 | nvarchar(100) NULL
+检验方式 | nvarchar(20) NULL
+不合格数量 | decimal(9) NULL
+生产数量 | decimal(9) NULL
+仓位编码 | nvarchar(1000) NULL
+仓位id | nvarchar(1000) NULL
+仓位名称 | nvarchar(400) NULL
+== yj_doc_status
+id | int(4) NOT NULL IDENTITY
+panel_code | varchar(40) NOT NULL
+doc_no | nvarchar(120) NOT NULL
+shr | nvarchar(80) NULL
+shsj | datetime(8) NULL
+canceled | char(1) NOT NULL
+cancel_by | nvarchar(80) NULL
+cancel_at | datetime(8) NULL
+pending | char(1) NULL
+pending_by | nvarchar(80) NULL
+pending_at | datetime(8) NULL
+update_at | datetime(8) NOT NULL
+stopped | char(1) NULL
+stop_by | nvarchar(100) NULL
+stop_at | datetime2(8) NULL
+saved | char(1) NOT NULL
+archived | char(1) NULL
+deleting | char(1) NULL
+delete_req_by | nvarchar(100) NULL
+delete_req_at | datetime2(8) NULL
+modify_state | char(1) NULL
+modify_req_by | nvarchar(100) NULL
+modify_req_at | datetime2(8) NULL
+modify_appr_by | nvarchar(100) NULL
+modify_appr_at | datetime2(8) NULL
+archived_at | datetime2(8) NULL
+erp_close_state | nvarchar(2) NULL
+approve_node | tinyint(1) NULL
+l2_approver | nvarchar(100) NULL
+effective | char(1) NULL
+modify_reason | nvarchar(1000) NULL

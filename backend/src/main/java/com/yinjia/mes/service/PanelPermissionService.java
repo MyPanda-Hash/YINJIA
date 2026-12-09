@@ -194,6 +194,9 @@ public class PanelPermissionService {
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|取消结案", new String[]{"close"});
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|切单", new String[]{"split"});
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|撤回切单", new String[]{"split"});
+        // 补工单(2026-12-09):顶部「补工单」按钮 + POST /px/workOrderList/replenish 共用 replenish 词。
+        //   与切单同属计划动作,但**独立授权**(不给切单也能只补产;授权按 split 下放见迁移脚本)。
+        m.put(PagePanelRegistry.WORK_ORDER_LIST + "|补工单", new String[]{"replenish"});
         // 2026-11-05:本映射**保留**(端点闸门 = 二道闸;后端 toPicking 实现不删)。
         //   前端按钮已删、矩阵已不出现「转领料单」列 ⇒ 新勾选授不出该词,历史库里残留的 picking 词
         //   已由 migrate-drop-wol-picking-perm-20261105.sql 清掉(此后该端点只有管理员恒过)。

@@ -1,0 +1,61 @@
+=== ���ݿ�淶��� @ HSDZ_MES ===
+(����Ǽ�:table 53, panel 2, col 67, dupkey 100, count 3, skiplabel 27)
+
+[PASS] 01 �������Ϲ�(��������)
+[FAIL] 02 ��������ע��(��������) ���� 1 ��
+        rd_sample_int_detail
+[PASS] 03 ƴ��/Ӣ����������ע��(�� 0 ��;��������)
+[PASS] 04 ҵ�������������ļ���
+[PASS] 05 Ԫ����Ư��(�ֶβ��������ڶ�����)
+[PASS] 06 ���ָ�򲻴��ڵı�/��ͼ
+[PASS] 07 ��ȫ�ظ����ֶεǼ���
+[WARN] 08 ͬһ�ж��ǩ(���ݼ���Ψһ;�ѵǼ� 91 ��) ���� 16 ��
+        FINISH_IN.��ע
+        PU_ORDER.��ע
+        PURCHASE_IN.��λ����
+        QC_CATALOG.����ͺ�
+        RD_X_SINTER.��ע
+        SUPPLIER_PU_ORDER.��ע
+        WO_SCHEDULE.��Ʒ����
+        WO_SCHEDULE.��Ʒ����
+        WO_SCHEDULE.������
+        WO_SCHEDULE.����״̬
+        WO_SCHEDULE.����
+        WO_SCHEDULE.���ڽ��ȶ�
+        ��(���� 4 ��)
+[FAIL] 09 ȱ en ����(��� 17 / �ֶα�ǩ 198) ���� ʵ�� 215,������������ 0(����:ֻ����������)
+        ���ȱ: 17 ��;�ֶα�ǩȱ: 198 ��
+        Z-G-C����
+        Z-HP-C����
+        ��װ����
+        ��������
+        �������
+        ������
+        ����������
+        ��������
+        ��������(��)
+        ���ν����λ��
+        ���ڳ�����
+        ���ڳ�������
+        ��(���� 186 ��)
+        ����:tools/scripts/trigger-mt.ps1;�����ǩ�ǼǼ� ��5
+[PASS] 10 ����/��ʱ��(Ӧ����)
+[PASS] 11 ��10 �������޷Ǿۼ������ı�(�ִ� 0 �Ŵ��)
+[FAIL] 12 Ǩ�����嵥 ? �ļ�һ��(�嵥 921 / �ļ� 961) ���� 18 ��
+        δ�ǼǵĽű�: add-bom-B-70-04-20261101.sql
+        δ�ǼǵĽű�: check-mobile-write-20261020.sql
+        δ�ǼǵĽű�: cleanup-rd-prod-20261029.sql
+        δ�ǼǵĽű�: fix-pick-qty-generated-20261101.sql
+        δ�ǼǵĽű�: migrate-enable-rcsi-20261018.sql
+        δ�ǼǵĽű�: migrate-free-pick-rid-20261020.sql
+        δ�ǼǵĽű�: migrate-record-group-20261028.sql
+        δ�ǼǵĽű�: reset-mobile-pick-seed-20261030.sql
+        δ�ǼǵĽű�: rollback-finish-in-wo-backfill-20261022.sql
+        δ�ǼǵĽű�: rollback-prod-pick-outh-20261022.sql
+        δ�ǼǵĽű�: rollback-test-convert-20261030.sql
+        δ�ǼǵĽű�: rollback-wo-mixing-list.sql
+        ��(���� 6 ��)
+[PASS] 13 ������ö���ȱ pk_col / asp_cancel(�򿪼� 500)
+
+=== ����: FAIL 3 / WARN 1 ===
+RESULT: FAIL-3

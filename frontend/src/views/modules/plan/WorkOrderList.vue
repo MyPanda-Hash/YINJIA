@@ -69,6 +69,10 @@
       <!-- 切单(9.29 生产管理批次①,2026-10-05):勾选一张在产工单 → 输入切出数量 → 子工单(新工单号);
            撤回切单 = 子单无报工/入库/领料时可还原父单数量(WorkOrderSplitService.split/unsplit) -->
       <el-button v-if="canDo('split')" size="small" type="warning" plain @click="openSplit" :disabled="!checked.length && !currentRow">{{ tt('切单') }}</el-button>
+      <!-- 补工单(2026-12-09 用户口径):最后一道工序完成、产成品入库与工单需求量不对应(入库 < 需求)时,
+           新建一张**独立新工单**补这个缺口;原单数量不动,原单结案按「入库 + 补产 ≥ 排产」闭环。
+           权限 = 页面动作词 replenish(「补工单」),与切单同一族计划动作但独立授权。 -->
+      <el-button v-if="canDo('replenish')" size="small" type="warning" plain @click="openReplenish" :disabled="!checked.length && !currentRow">{{ tt('补工单') }}</el-button>
       <!-- 工单排产(2026-10-30 用户口径):勾 1 行 = 原内嵌快速排产单行流程;勾 N 行 = 仍打开内嵌
            快速排产页(①池收敛成勾选的行并默认全选)→「批量排产」= 多个工单排入同一组产线、数量逐行算。
            已排产/已结案/已完工的行先点名跳过。
@@ -200,6 +204,11 @@
         <template #default="{ row }">
           <span v-if="col.prop === '源工单号'">{{ row.源工单号 || '-' }}</span>
           <span v-else-if="col.prop === '拆分序号'">{{ row.拆分序号 ?? '-' }}</span>
+          <!-- 补工单(2026-12-09):Y = 该行是欠产另建的补产工单;来源列显示被补的原工单号 -->
+          <span v-else-if="col.prop === '是否补工单'">
+            <el-tag v-if="row.是否补工单 === 'Y'" size="small" type="warning" effect="plain">{{ tt('补产') }}</el-tag>
+            <span v-else>-</span>
+          </span>
           <span v-else-if="col.prop === '成型配方'">{{ row['成型配方单号'] || '-' }}{{ row['成型配方版本'] ? ` / ${row['成型配方版本']}` : '' }}</span>
           <!-- 当前工序(2026-11-14):悬停 = 该行逐道工序的计划量/已审完工/可加工量/待流入量
                (原「工序流转明细」展开区的内容收在这里,平时看不见;▶ = 当前工序) -->
@@ -351,6 +360,43 @@
       </template>
     </el-dialog>
 
+    <!-- 补工单(2026-12-09):欠产缺口另建**独立新工单**(新 GD 号 + 来源三列);原单数量不动、
+         不占销售订单;原单结案按「入库 + 补产 ≥ 排产」闭环(见 PlangClose / syncCloseState)。 -->
+    <el-dialog v-model="replenishVisible" :title="tt('补工单')" width="480px" append-to-body>
+      <div v-if="replenishInfo" class="wol-split">
+        <div class="wol-split-row"><span>{{ tt('工单号') }}</span><b>{{ replenishInfo['工单号'] }}#{{ replenishInfo['工单行号'] }}</b></div>
+        <div class="wol-split-row"><span>{{ tt('产品名称') }}</span><span>{{ replenishInfo['产品名称'] }} {{ replenishInfo['规格型号'] }}</span></div>
+        <div class="wol-split-row"><span>{{ tt('需求数量') }}</span><b>{{ num(replenishInfo['需求数量']) }}</b></div>
+        <div class="wol-split-row"><span>{{ tt('入库数量') }}</span><span>{{ num(replenishInfo['入库数量']) }}</span></div>
+        <div class="wol-split-row hl"><span>{{ tt('缺口数量') }}</span><b>{{ num(replenishInfo['缺口数量']) }}</b></div>
+        <div class="wol-split-row"><span>{{ tt('已补产') }}</span><span>{{ num(replenishInfo['已补产数量']) }}</span></div>
+        <div class="wol-split-row"><span>{{ tt('待补产数量') }}</span><b>{{ num(replenishInfo['待补产数量']) }}</b></div>
+        <div class="wol-split-row"><span>{{ tt('产成品入库单') }}</span>
+          <span>{{ tt('已审核') }} {{ replenishInfo['已审核入库单'] }} / {{ tt('未审核') }} {{ replenishInfo['未审核入库单'] }}</span>
+        </div>
+        <div class="wol-split-row"><span>{{ tt('补产数量') }}</span>
+          <el-input-number v-model="replenishQty" :min="0" :max="Number(replenishInfo['待补产数量']) || 0"
+                           :controls="false" size="small" style="width: 140px" />
+        </div>
+        <div class="wol-split-row"><span>{{ tt('交期') }}</span>
+          <el-date-picker v-model="replenishDue" type="date" size="small" value-format="YYYY-MM-DD"
+                          style="width: 160px" :clearable="true" />
+        </div>
+        <div class="wol-split-row"><span>{{ tt('备注') }}</span>
+          <el-input v-model="replenishMemo" size="small" style="width: 260px" :placeholder="tt('可选，写欠产原因')" />
+        </div>
+        <el-checkbox v-model="replenishCloseParent">{{ tt('建单后同时结案原工单') }}</el-checkbox>
+        <div v-if="replenishInfo['不可补原因']" class="wol-split-err">{{ replenishInfo['不可补原因'] }}</div>
+        <div v-else class="wol-split-tip">{{ tt('补工单取新工单号,按原单产品/工艺路线独立排产、报工、入库;原单数量不变,只把补产量计入原单结案口径') }}</div>
+      </div>
+      <template #footer>
+        <el-button @click="replenishVisible = false">{{ tt('取消') }}</el-button>
+        <el-button type="primary" :loading="replenishLoading" :disabled="!replenishInfo?.['可补']" @click="doReplenish">
+          {{ tt('确认补工单') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- 新增生产工单(2026-11-13 方案 A):改为**整页编制**(WorkOrderCreatePage,路由 /prod/plan/workOrderCreate),
          本页不再挂新增弹窗;这里挂「草稿箱」:列表可继续编辑/删除/提交,提交成功刷新列表与角标。 -->
     <WorkOrderDraftBoxDialog v-model="draftBoxVisible" @edit="onEditDraft"
@@ -416,6 +462,8 @@ import ScheduleBoard from './ScheduleBoard.vue'
 import WorkOrderDraftBoxDialog from './WorkOrderDraftBoxDialog.vue'
 import { qtyText, dayColState, isToday, isPast, dayCellView, historyShortfalls, shortfallTotals, isOutOfPlanRange, isDayPlanLocked } from '@/business/dayPlan'
 import { toggleRowOnRowClick } from '@/business/rowSelect'
+// 补工单(2026-12-09)纯逻辑:缺口/待补/数量校验(与后端 WorkOrderReplenishService 同一份口径)
+import { replenishRemaining, validateReplenishQty } from '@/business/workOrderReplenish'
 import { fetchDayPlan, saveDayPlan } from '@/business/dayPlanApi'
 import { useUserStore } from '@/stores/user'
 import { canDo as canDoPerm, canDoAny } from '@core/auth/panelAccess'
@@ -563,6 +611,14 @@ const splitLoading = ref(false)
 const splitInfo = ref(null)
 const splitQty = ref(0)
 const splitInherit = ref(true)
+// 补工单(2026-12-09):弹窗状态 + 预览(缺口/已补/待补/门槛)
+const replenishVisible = ref(false)
+const replenishLoading = ref(false)
+const replenishInfo = ref(null)
+const replenishQty = ref(0)
+const replenishDue = ref('')
+const replenishMemo = ref('')
+const replenishCloseParent = ref(false)
 /** 草稿箱(2026-11-13 方案 A:保存草稿 + 整页编制):弹窗开关 + 草稿态数量角标 */
 const draftBoxVisible = ref(false)
 const draftCount = ref(0)
@@ -657,6 +713,9 @@ const MID_COLUMNS = [
   { prop: '批次号', width: 100, sortable: true },
   { prop: '源工单号', width: 140, showOverflow: true },
   { prop: '拆分序号', width: 85, align: 'right' },
+  // 补工单(2026-12-09):是否补产单 + 被补的原工单号(精确锚点是隐藏的 补工单来源行id)
+  { prop: '是否补工单', width: 88, align: 'center' },
+  { prop: '补工单来源', width: 130, showOverflow: true },
   { prop: '工单日期', key: '单据日期', width: 100, sortable: true },
   { prop: '转单时间', width: 140, sortable: true, showOverflow: true },
   { prop: '物料编码', width: 130, showOverflow: true },
@@ -1540,8 +1599,7 @@ async function doSplit() {
 }
 
 /** 撤回切单:仅「切出来的子工单」可撤回;后端再校验无报工/入库/领料/结案/再切分 */
-async function onUnsplit() {
-  const r = splitTarget()
+async function onUnsplit() {  const r = splitTarget()
   if (!r) return
   if (!r.源工单号) { ElMessage.warning(tt('该工单不是切出的子工单,无需撤回')); return }
   try {
@@ -1556,6 +1614,55 @@ async function onUnsplit() {
     ElMessage.success(`${tt('已撤回')} ${d['子工单号']}，${tt('父工单')} ${d['父工单号']} ${tt('还原')} ${num(d['还原数量'])}`)
     load()
   } catch (e) { err(e, '撤回切单失败') }
+}
+
+/**
+ * 补工单(2026-12-09):勾选/当前行恰为一张工单 → 后端预览缺口 → 弹窗确认。
+ *
+ * <p>缺口 = 需求数量 − 已审核入库数量;门槛(已审入库单存在、无未审核入库单、无存活补工单)
+ * 由后端 `WorkOrderReplenishService.blockReason` 统一判定,前端只显示「不可补原因」并禁用确认。
+ */
+async function openReplenish() {
+  const r = splitTarget()
+  if (!r) return
+  try {
+    const res = await request.post('/px/workOrderList/replenishPreview', {
+      行id: r.行id, 工单号: r.工单号, 工单行号: r.工单行号,
+    })
+    replenishInfo.value = res.data || {}
+    replenishQty.value = replenishRemaining(replenishInfo.value)
+    replenishDue.value = ''
+    replenishMemo.value = ''
+    replenishCloseParent.value = false
+    replenishVisible.value = true
+  } catch (e) { err(e, '补工单读取失败') }
+}
+
+async function doReplenish() {
+  const info = replenishInfo.value
+  if (!info) return
+  const q = Number(replenishQty.value) || 0
+  // 与后端同一口径(可补门槛 + 整笔补),前端只做即时提示;真正拦截在后端
+  const v = validateReplenishQty(info, q)
+  if (!v.ok) { ElMessage.warning(v.message); return }
+  const gap = Number(info['待补产数量']) || 0
+  try {
+    await ElMessageBox.confirm(
+      `${tt('确认为')} ${info['工单号']}#${info['工单行号']} ${tt('补建一张新工单，数量')} ${num(q)}?`,
+      tt('补工单'), { confirmButtonText: tt('确认'), cancelButtonText: tt('取消') })
+  } catch { return }
+  replenishLoading.value = true
+  try {
+    const res = await request.post('/px/workOrderList/replenish', {
+      行id: info['行id'], 工单号: info['工单号'], 工单行号: info['工单行号'],
+      补产数量: q, 交期: replenishDue.value || '', 备注: replenishMemo.value || '',
+      结案原单: replenishCloseParent.value,
+    })
+    const d = res.data || {}
+    replenishVisible.value = false
+    ElMessage.success(d['提示'] || `${tt('已生成补工单')} ${d['新工单号'] || ''}`)
+    load()
+  } catch (e) { err(e, '补工单失败') } finally { replenishLoading.value = false }
 }
 
 function openTrace(row) {

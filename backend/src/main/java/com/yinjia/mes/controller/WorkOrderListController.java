@@ -9,6 +9,7 @@ import com.yinjia.mes.service.WorkOrderDeleteService;
 import com.yinjia.mes.service.WorkOrderDraftService;
 import com.yinjia.mes.service.WorkOrderPickingService;
 import com.yinjia.mes.service.WorkOrderRecipeService;
+import com.yinjia.mes.service.WorkOrderReplenishService;
 import com.yinjia.mes.service.WorkOrderSplitService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -75,12 +76,15 @@ public class WorkOrderListController {
     private final WorkOrderDraftService draftService;
     /** 工单删除(2026-11-13 用户口径第二条:可删除;订单结转来的释放占用回订单结转;已排产/有报工不能删) */
     private final WorkOrderDeleteService deleteService;
+    /** 补工单(2026-12-09):欠产缺口另建独立新工单,原单数量不动、结案口径纳入补产(见 WorkOrderReplenishService) */
+    private final WorkOrderReplenishService replenishService;
 
     public WorkOrderListController(JdbcTemplate jdbc, PanelPermissionService perm, WorkOrderSplitService splitService,
                                    WorkOrderPickingService pickingService, WorkOrderRecipeService recipeService,
                                    com.yinjia.mes.service.WorkOrderCloseGuard closeGuard,
                                    WorkOrderCreateService createService, WorkOrderBomService bomService,
-                                   WorkOrderDraftService draftService, WorkOrderDeleteService deleteService) {
+                                   WorkOrderDraftService draftService, WorkOrderDeleteService deleteService,
+                                   WorkOrderReplenishService replenishService) {
         this.jdbc = jdbc;
         this.perm = perm;
         this.splitService = splitService;
@@ -91,6 +95,7 @@ public class WorkOrderListController {
         this.bomService = bomService;
         this.draftService = draftService;
         this.deleteService = deleteService;
+        this.replenishService = replenishService;
     }
 
     /** 工单行键:公司代码+工单号+工单行号+批次号(plang 行键;批次号=转单日期 yyyyMMdd,同日同批累加) */
@@ -186,6 +191,10 @@ public class WorkOrderListController {
                         + " ISNULL(p.[源工单行id], 0) AS 源工单行id,"
                         // 血缘(会议口径第二版):根工单号(多级按根聚合)+ 是否切单(一眼区分原单/子单)
                         + " ISNULL(p.[根工单号], N'') AS 根工单号, ISNULL(p.[是否切单], N'N') AS 是否切单,"
+                        // 补工单(2026-12-09):Y=该行是欠产另建的补产工单;来源=被补的原工单号(展示用;
+                        //   精确锚点是 补工单来源行id,结案口径按它统计补产数量,见 PlangClose.replenishedQty)
+                        + " ISNULL(p.[是否补工单], N'N') AS 是否补工单,"
+                        + " ISNULL(p.[补工单来源工单号], N'') AS 补工单来源,"
                         // 结案(2026-10-18 改判据):plang.ja 手机端/参考库也能直写 ⇒ 不再裸信 ja,
                         //   统一用 PlangClose:ja=Y **且** 入库≥排产(或参考库时代号段)。只读判定,不写任何数据。
                         + " " + com.yinjia.mes.service.PlangClose.closedFlag("p") + " AS 结案,"
@@ -344,17 +353,24 @@ public class WorkOrderListController {
             try {
                 if (close) {
                     // 结案口径(2026-10-05 用户口径「入库了才是结案,没入库只是完工」):
-                    // 结案必须**入库完成**(入库量 ≥ 排产量);未入库点结案直接被拦并说明差额
-                    Map<String, Object> q = jdbc.queryForMap("SELECT ISNULL(pl_sl,0) AS pl_sl, ISNULL(rk_sl,0) AS rk_sl"
-                                    + " FROM dbo.plang WHERE comm=? AND pl_no=? AND pl_xc=?"
-                                    + " AND ((? = N'' AND [批次号] IS NULL) OR [批次号] = ?)"
-                                    + " AND ISNULL(asp_cancel,'N')<>'Y'",
+                    // 结案必须**入库完成**(入库量 ≥ 排产量);未入库点结案直接被拦并说明差额。
+                    // 2026-12-09 补工单:欠产行由**补工单**承接后,「入库 + 补产计划量 ≥ 排产」也算闭环
+                    //   (与 PlangClose.closed / syncCloseState 同一口径,三处不许各写一份)。
+                    Map<String, Object> q = jdbc.queryForMap("SELECT ISNULL(p.pl_sl,0) AS pl_sl, ISNULL(p.rk_sl,0) AS rk_sl,"
+                                    + " (SELECT ISNULL(SUM(rc.pl_sl),0) FROM dbo.plang rc"
+                                    + "   WHERE ISNULL(rc.[是否补工单],N'N')=N'Y' AND rc.[补工单来源行id]=p.id"
+                                    + "     AND ISNULL(rc.asp_cancel,'N')<>'Y') AS rep_qty"
+                                    + " FROM dbo.plang p WHERE p.comm=? AND p.pl_no=? AND p.pl_xc=?"
+                                    + " AND ((? = N'' AND p.[批次号] IS NULL) OR p.[批次号] = ?)"
+                                    + " AND ISNULL(p.asp_cancel,'N')<>'Y'",
                             k.comm(), k.no(), k.xc(), k.batch(), k.batch());
                     double plQty = ((Number) q.get("pl_sl")).doubleValue();
                     double rkQty = ((Number) q.get("rk_sl")).doubleValue();
-                    if (rkQty + 0.0001 < plQty) {
-                        throw new IllegalStateException("未入库完成,不能结案(入库 " + rkQty + " / 排产 " + plQty
-                                + ";入库完成后系统自动/手工结案)");
+                    double repQty = ((Number) q.get("rep_qty")).doubleValue();
+                    if (rkQty + repQty + 0.0001 < plQty) {
+                        throw new IllegalStateException("未入库完成,不能结案(入库 " + rkQty
+                                + (repQty > 0.0001 ? " + 补产 " + repQty : "")
+                                + " / 排产 " + plQty + ";入库完成后系统自动/手工结案,欠产请先建补工单)");
                     }
                 }
                 // 2026-10-19:结案/取消结案**同时盖 asp_user2/asp_time2** ‑‑ 此前只写 yj_usage_log,
@@ -451,6 +467,27 @@ public class WorkOrderListController {
         perm.requirePanelView(PagePanelRegistry.WORK_ORDER_LIST);
         perm.requireButton(PagePanelRegistry.WORK_ORDER_LIST, "撤回切单");
         return ApiResult.ok(splitService.unsplit(body == null ? Map.of() : body, currentUser()));
+    }
+
+    // ══════════ 补工单(2026-12-09):欠产缺口另建独立新工单 ══════════
+    // 用户口径:最后一道工序完成、产成品入库与工单需求量不对应(入库 < 需求)时,新建一张工单补这个量。
+    // 口径:缺口 = 需求数量 − 已审核入库数量;补工单 = 新 GD 号 + 来源三列,不改原单、不占订单;
+    //   原单结案把「补产计划量」算进闭环(PlangClose / syncCloseState / close 三处同源)。
+    // 权限 = 页面动作词 replenish(「补工单」)。
+
+    /** 补工单预览:缺口/已补/待补 + 门槛(已审入库、无未审入库单) + 原单信息,供弹窗确认 */
+    @PostMapping("/workOrderList/replenishPreview")
+    public ApiResult<Map<String, Object>> replenishPreview(@RequestBody Map<String, Object> body) {
+        perm.requirePanelView(PagePanelRegistry.WORK_ORDER_LIST);
+        return ApiResult.ok(replenishService.preview(body == null ? Map.of() : body));
+    }
+
+    /** 补工单:建一张独立新工单承接欠产数量(可同时结案原单) */
+    @PostMapping("/workOrderList/replenish")
+    public ApiResult<Map<String, Object>> replenish(@RequestBody Map<String, Object> body) {
+        perm.requirePanelView(PagePanelRegistry.WORK_ORDER_LIST);
+        perm.requireButton(PagePanelRegistry.WORK_ORDER_LIST, "补工单");
+        return ApiResult.ok(replenishService.create(body == null ? Map.of() : body, currentUser()));
     }
 
     // ══════════ 转领料单(2026-10-07:列表按钮由「打印领料单」改来)══════════

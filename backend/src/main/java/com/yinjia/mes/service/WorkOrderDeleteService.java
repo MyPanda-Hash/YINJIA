@@ -124,6 +124,18 @@ public class WorkOrderDeleteService {
         // 建单时预建的检验单草稿随工单作废(已审核/审批中的上面已挡下)
         inspDrafts.cancelDrafts(plNo, xcSafe, user);
 
+        // 补工单(2026-12-09):删掉补工单 ⇒ 原单的补产闭环消失;若原单仍欠产,把结案当场退回 N
+        //   (与 PlangClose.closed / 结案守卫同一口径;自愈也会做,这里即时收回更及时)
+        if ("Y".equalsIgnoreCase(str(row.get("是否补工单"))) && num(row.get("补工单来源行id")) > 0) {
+            long srcId = (long) num(row.get("补工单来源行id"));
+            jdbc.update("UPDATE p SET p.ja = N'N', p.asp_user2 = ?, p.asp_time2 = GETDATE()"
+                    + " FROM dbo.plang p WHERE p.id = ? AND ISNULL(p.ja,'N') IN (N'T',N'Y')"
+                    + " AND NOT (ISNULL(p.pl_sl,0) > 0 AND ISNULL(p.rk_sl,0) + (SELECT ISNULL(SUM(rc.pl_sl),0)"
+                    + "   FROM dbo.plang rc WHERE ISNULL(rc.[是否补工单],N'N') = N'Y'"
+                    + "     AND rc.[补工单来源行id] = p.id AND ISNULL(rc.asp_cancel,'N') <> 'Y')"
+                    + "   >= ISNULL(p.pl_sl,0))", user, srcId);
+        }
+
         log.info("[删除工单] {} 删除工单行 {} (来源订单={}, 释放占用链={} 条) by {}",
                 plNo, lineKey, odNo.isEmpty() ? "手工新增" : odNo, released, user);
         Map<String, Object> out = new LinkedHashMap<>();
@@ -142,7 +154,8 @@ public class WorkOrderDeleteService {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT p.id, p.pl_no, p.pl_xc, ISNULL(p.[批次号],N'') AS 批次号, ISNULL(p.scx,N'') AS scx,"
                         + " ISNULL(p.rk_sl,0) AS rk_sl, ISNULL(p.ll_no2,N'') AS ll_no2, ISNULL(p.ja,N'N') AS ja,"
-                        + " ISNULL(p.[源工单号],N'') AS 源工单号, ISNULL(p.od_no,N'') AS od_no"
+                        + " ISNULL(p.[源工单号],N'') AS 源工单号, ISNULL(p.od_no,N'') AS od_no,"
+                        + " ISNULL(p.[是否补工单],N'N') AS 是否补工单, ISNULL(p.[补工单来源行id],0) AS 补工单来源行id"
                         + " FROM dbo.plang p WHERE p.id=? AND ISNULL(p.asp_cancel,'N')<>'Y'", id);
         if (rows.isEmpty()) throw new IllegalArgumentException("该工单行不存在或已删除,请刷新列表");
         return rows.get(0);

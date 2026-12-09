@@ -1920,8 +1920,14 @@ public class ProcessTaskService {
     @Transactional
     public String syncCloseState(long rowId, String user) {
         List<Map<String, Object>> rs = jdbc.queryForList(
-                "SELECT id, pl_no, ISNULL(pl_xc,0) AS xc, ISNULL(pl_sl,0) AS pl_sl, ISNULL(rk_sl,0) AS rk_sl,"
-                        + " ISNULL([批次号],N'') AS 批次号 FROM dbo.plang WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'",
+                // 2026-12-09 补工单:补产计划量也算进结案闭环(见 PlangClose.replenishedQty)——
+                //   欠产行(入库 900 / 排产 919)建了补工单后,原单才允许自动结案。
+                "SELECT p.id, p.pl_no, ISNULL(p.pl_xc,0) AS xc, ISNULL(p.pl_sl,0) AS pl_sl, ISNULL(p.rk_sl,0) AS rk_sl,"
+                        + " ISNULL(p.[批次号],N'') AS 批次号,"
+                        + " (SELECT ISNULL(SUM(rc.pl_sl),0) FROM dbo.plang rc"
+                        + "   WHERE ISNULL(rc.[是否补工单],N'N')=N'Y' AND rc.[补工单来源行id]=p.id"
+                        + "     AND ISNULL(rc.asp_cancel,'N')<>'Y') AS 补产数量"
+                        + " FROM dbo.plang p WHERE p.id=? AND ISNULL(p.asp_cancel,'N')<>'Y'",
                 rowId);
         if (rs.isEmpty()) return null;
         Map<String, Object> r = rs.get(0);
@@ -1929,8 +1935,9 @@ public class ProcessTaskService {
         int xc = ((Number) r.get("xc")).intValue();
         double plan = num(r.get("pl_sl"));
         double inQty = num(r.get("rk_sl"));
+        double replenishQty = num(r.get("补产数量"));
         String batch = String.valueOf(r.get("批次号"));
-        boolean inOk = plan > 0 && inQty >= plan - 0.0001;
+        boolean inOk = plan > 0 && inQty + replenishQty >= plan - 0.0001;
         // 组装成品检验:存活 + 已审核(shr 非空)+ 未作废/中止
         Integer asm = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM dbo.qc_asm_insp_head h"

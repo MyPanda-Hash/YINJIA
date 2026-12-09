@@ -5661,3 +5661,13 @@ migrate-mix-bom-overage-20261208.sql
 #   历史已提交行回填配料批次号=原单据编号、混料批次按单据编号排号。
 #   幂等;两账套(HSDZ_MES / HSDZ_MES_TEST)都执行。
 migrate-mix-batch-no-20261209.sql
+# ── 2026-12-09 生产工单「补工单」:plang 来源三列 + 过滤索引 + 页面动作词 replenish 授权 ──
+#   用户口径:「产成品入库单和当前生产工单需求量不对应时,增加补工单(新建工单补充这个工单量)」。
+#   补工单=独立新工单(新 GD 号)+ 来源三列;原单数量不动,原单结案按「入库 + 补产 ≥ 排产」。
+#   幂等;两账套(HSDZ_MES / HSDZ_MES_TEST)都执行。
+migrate-plang-replenish-cols-20261209.sql
+migrate-wol-replenish-perm-20261209.sql
+
+# 2026-12-09 补工单:结案守卫触发器纳入「补产计划量」(否则欠产行按新口径结案会被触发器静默改回 N)
+#   幂等(CREATE OR ALTER);两账套都执行。
+migrate-plang-ja-guard-replenish-20261209.sql

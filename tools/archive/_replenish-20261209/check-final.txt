@@ -1,0 +1,4 @@
+== HSDZ_MES_TEST
+id=5232 GD-2026-12-0017#1 xq=100.0 pl=100.0 rk=0.0 ja=N rep=N src= srcid=0 route=GY-2026-11-0002
+补产合计 = 0.0
+新单工序台账 = 0 道

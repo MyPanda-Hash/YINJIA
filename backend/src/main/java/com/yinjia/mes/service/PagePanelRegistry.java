@@ -388,6 +388,9 @@ public final class PagePanelRegistry {
             {"print",   "打印"},
             {"close",   "结案"},
             {"split",   "切单"},
+            // 2026-12-09:补工单(欠产缺口另建独立新工单;用户口径「产成品入库和工单需求量不对应时补这个量」)。
+            //   与切单同属「调整工单数量」的计划动作,授权按 split 下放(见 migrate-wol-replenish-perm-20261209.sql)。
+            {"replenish", "补工单"},
             // 2026-11-05:{"picking","转领料单"} 已移除(前端按钮下架,矩阵不再下发该词);
             //   后端 /px/workOrderList/toPicking + WorkOrderPickingService 保留,端点闸门仍认 picking。
             // 2026-12-03:recipe / 获取混料配方 已移除(用户口径「删除生产工单中的这个按钮」)——
