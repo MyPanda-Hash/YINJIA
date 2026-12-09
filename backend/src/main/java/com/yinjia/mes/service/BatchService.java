@@ -19,21 +19,19 @@ import java.util.Set;
 /**
  * 采购订单分批送料:批次台账 / 送料量统计 / **批次号取号与自洽**(P0,2026-09-20)。
  *
- * 口径(2026-10-19 用户定稿,**取代 2026-10-04 的"供应商编码 + 日期"**):
- * - 批次号 = **纯日期 yyyyMMdd**(如 生单日 2026-10-19 ⇒ `20261019`)——
- *   用户口径「批次号改回采用日期的方式,不再是供应商+日期,就是 `WR-` 后面的数据」(WR = 供应商编码
- *   `YJ-WR` 去前缀后的那段,改版前印在材料码上是 `WR-20261019`,改版后只留日期段);
- *   不带序号、不看供应商,同一天的所有批次**共号**(与 2026-09-21 的纯日期口径一致);
- * - **取号时机 = 生单那一刻**(采购订单 → 送料暂收单,见 PushGenerateHandler.generateBatch):
- *   跳过整条「暂收 → 检验 → 入库/退回」链,各站单据带的是同一个号(下游继承,不重新取号);
- * - **不再有回填机制**:批次号在链路头一跳就写进单头 + 全部明细行,下游照搬,
- *   因此没有"入库审核时逆流回填上游"这一说(旧 assignNoAndBackfill 已删除);
- * - **可编辑窗口**:只有送料暂收单草稿态的**单头**批次号可人工改(元数据 editable=1);
- *   「送料暂收单审核」之后整链一律只读(下游四单的批次号元数据 editable=0,
- *   整单编辑闸门另按单据状态把非草稿单锁死,见 PanelxList.draftEditable / ButtonService.saveDoc);
- * - **头行一致**:任何一次保存/审核都调 {@link #syncBatchNo} 把单头值同步到全部明细行,
- *   并把台账补齐 —— 界面改单头就够了,行上的号永远跟着走;
- * - 历史批次号(YJ-…. / 20260921 / 10 位旧号)原样保留,只对新单生效。
+ * 口径(2026-12-15 用户定稿,**取代 2026-10-19 的"纯日期共号"**):
+ * - 批次号 = **`yyyyMMdd-NN`**,序号按 **(物料编码, 日期)** 各算各的(如 20261215-01、20261215-02):
+ *   用户原话「采购订单生单和打印的批次号改为:日期-01。根据不同物料编码来识别,不同物料可以是相同的
+ *   批次号。如果一个料早上来一次第一次就是 -01,第二次就是 -02 以此类推」;
+ *   所以**同一天不同物料可以是同一个号**,同一物料不会重号;
+ * - 号**落在明细行**(用户口径「明细行带批次号,单头不带」):多物料单的单头留空,
+ *   单物料单仍把同一个号写回单头(老观感不变);
+ * - **取号时机** = 两个入口共用一个号池(表 `yj_batch_no_seq`):①材料码打印(标签先印,号即事实);
+ *   ②采购订单生单(未打印的行现取号;已打印的行沿用标签上的号)。下游各站(暂收→检验→入库/退回)
+ *   **逐行继承**,不重新取号;
+ * - **不再有回填机制**:批次号在链路头一跳就写进明细行,下游照搬;
+ * - **头行一致已废止**(2026-12-15):`syncBatchNo` 只补空行、绝不拿单头盖全行 —— 那是多物料串号的根源;
+ * - 历史批次号(YJ-…. / 20260921 / WR-20261019)原样保留,只对新单生效。
  *
  * 台账生命周期:
  *   createBatch(链路头一跳生单时插一行 **ACTIVE 且已带批次号** 的台账,返回行 id 作「批次键」)
@@ -51,9 +49,12 @@ public class BatchService {
     public static final String KEY_OVER_RATIO = "receive_over_ratio";
 
     /**
-     * 作废/弃审是否回收批次号:**否**(2026-09-21 用户口径,2026-10-04 口径下依然成立)。
+     * 作废/弃审是否回收**台账批次号**:否(2026-09-21 用户口径,2026-10-04 口径下依然成立)。
      * 批次号在**生单**那一刻就定了,回收会让"已编号批次"重号(用户口径:作废不回收,会跳号但绝不重号)。
      * 保留开关(而非直接删旧 SQL)是为了口径需要回退时一处可切。
+     *
+        log.info("[batch-no] 作废回收号池:物料={} 号={} ⇒ 当前流水回到 {}", code, no, seq - 1);
+     * 退回(见 {@link #reclaimBatchNo}),台账行与已发出的号一律不动。
      */
     public static final boolean RECYCLE_ON_RELEASE = false;
 
@@ -268,25 +269,332 @@ public class BatchService {
     public void bind(int batchId, String targetPanel, String targetFormNo, double qty) {
         jdbc.update("UPDATE yj_doc_batch SET target_panel_code=?, target_form_no=?, batch_qty=? WHERE id=?",
                 targetPanel, targetFormNo, qty, batchId);
+        // 2026-12-09 用户口径「**需要每一行都要登记台账**」——合单生单/一单多行不再只登记首行:
+        // 生单时台账先按「整单一行」建出来(表头批次键要用它的 id),链接写完、bind 到目标单之后
+        // 在这里**按来源明细行补登记**:原行留给第一行,其余行各插一行(同批号/同去向单),链接指回各自的行。
+        // ⚠ 失败只 warn,绝不抛:台账是登记簿,不能因为它把生单卡死。
+        try {
+            splitByLines(batchId);
+        } catch (Exception e) {
+            log.warn("[批次台账] 按明细行补登记失败(不影响生单): 批次键={} 目标={} {} 原因={}",
+                    batchId, targetPanel, targetFormNo, e.getMessage());
+        }
     }
 
-    // ==================== 批次号取号 / 自洽(2026-10-04 口径) ====================
+    /**
+     * 把一张生单的台账从「整单一行」拆成「每个来源明细行一行」(2026-12-09)。
+     *
+     * <p><b>为什么</b>:合单生单把多张采购订单并进一张暂收单,台账却只写了 1 行、{@code source_form_no}
+     * 记的是第一张订单 ⇒ 其它订单去查台账**一行都查不到**,前端只好用 {@code appendOrphanRows} 合成一行
+     * 标「未登记台账」(实例 {@code SL-2026-12-0077} 三条行只登记了 {@code YJ-20261127-02})。
+     *
+     * <p><b>怎么拆</b>:按 {@code form_flow_link} 的 {@code (source_form_no, source_line_key)} 分组;
+     * 第一组沿用原行(id 不能变 —— 单据表头「批次键」存的就是它),其余组复用/新插一行,
+     * 再把该组的链接 {@code batch_id} 指过去。第二遍进来时各组已一一对应,不会再动(幂等)。
+     *
+     * <p><b>数量</b> = 该行占用合计 + 该行赠品数量(赠品不占额度,所以不在 link 里,按目标行上的
+     * 「赠品数量」补回来,否则拆完合计会比单据少)。
+     */
+    private void splitByLines(int batchId) {
+        List<Map<String, Object>> grp = jdbc.queryForList(
+                "SELECT f.source_form_no AS src, ISNULL(f.source_line_key, N'') AS lk,"
+                        + " CONVERT(decimal(18,4), SUM(COALESCE(f.linked_quantity, 0))) AS qty,"
+                        + " MIN(f.id) AS minLink, MIN(f.target_line_key) AS tlk"
+                        + " FROM form_flow_link f WHERE f.batch_id = ?"
+                        + " GROUP BY f.source_form_no, ISNULL(f.source_line_key, N'')"
+                        + " ORDER BY MIN(f.id)", batchId);
+        if (grp.isEmpty()) return;
+
+        List<Map<String, Object>> hdr = jdbc.queryForList(
+                "SELECT TOP 1 id, source_panel_code AS panel, batch_no AS bno, status AS st,"
+                        + " target_panel_code AS tgtP, target_form_no AS tgtNo, create_by AS cby,"
+                        + " create_time AS ct FROM yj_doc_batch WHERE id = ?", batchId);
+        if (hdr.isEmpty()) return;
+        Map<String, Object> h = hdr.get(0);
+        String panel = str(h.get("panel"));
+        String tgtP = str(h.get("tgtP"));
+        String tgtNo = str(h.get("tgtNo"));
+        String bno = str(h.get("bno"));
+
+        int i = 0;
+        for (Map<String, Object> g : grp) {
+            String src = str(g.get("src"));
+            String lk = str(g.get("lk"));
+            double q = doubleOf(g.get("qty")) + giftOf(tgtP, str(g.get("tlk")));
+            if (i == 0) {
+                jdbc.update("UPDATE yj_doc_batch SET source_form_no=?, batch_seq=?, source_line_key=?, batch_qty=?"
+                                + " WHERE id=?",
+                        src, freeSeq(panel, src, batchId), lk.isEmpty() ? null : lk, q, batchId);
+            } else {
+                Integer reuse = firstInt("SELECT TOP 1 id FROM yj_doc_batch"
+                                + " WHERE source_panel_code=? AND source_form_no=? AND ISNULL(source_line_key, N'')=?"
+                                + "   AND ISNULL(batch_no, N'')=ISNULL(?, N'')"
+                                + "   AND ISNULL(target_form_no, N'')=ISNULL(?, N'')"
+                                + " ORDER BY id",
+                        panel, src, lk, bno, tgtNo);
+                int rowId = reuse != null ? reuse : insertLineRow(panel, src, lk, bno, q, h, tgtP, tgtNo);
+                jdbc.update("UPDATE form_flow_link SET batch_id=? WHERE batch_id=? AND source_form_no=?"
+                        + " AND ISNULL(source_line_key, N'')=?", rowId, batchId, src, lk);
+            }
+            i++;
+        }
+    }
+
+    /** 该 (来源单) 下一个空闲 batch_seq(唯一索引 UX_yj_doc_batch_active 只约束 ACTIVE) */
+    private int freeSeq(String panel, String src, Integer excludeId) {
+        // ⚠ 不要写成 `(? IS NULL OR id<>?)` 再传 null:SQL Server 推断不出参数类型会直接报错
+        Integer max = excludeId == null
+                ? jdbc.queryForObject("SELECT ISNULL(MAX(batch_seq), 0) FROM yj_doc_batch WITH (UPDLOCK, HOLDLOCK)"
+                                + " WHERE source_panel_code=? AND source_form_no=?",
+                        Integer.class, panel, src)
+                : jdbc.queryForObject("SELECT ISNULL(MAX(batch_seq), 0) FROM yj_doc_batch WITH (UPDLOCK, HOLDLOCK)"
+                                + " WHERE source_panel_code=? AND source_form_no=? AND id<>?",
+                        Integer.class, panel, src, excludeId);
+        int seq = (max == null ? 0 : max) + 1;
+        while (true) {
+            Integer clash = jdbc.queryForObject("SELECT COUNT(*) FROM yj_doc_batch"
+                            + " WHERE source_panel_code=? AND source_form_no=? AND batch_seq=? AND status='ACTIVE'",
+                    Integer.class, panel, src, seq);
+            if (clash == null || clash == 0) return seq;
+            seq++;
+        }
+    }
+
+    /** 补一行按明细行登记的台账(同批号/同去向单/同状态),返回新行 id */
+    private int insertLineRow(String panel, String src, String lk, String bno, double qty,
+                              Map<String, Object> hdr, String tgtP, String tgtNo) {
+        String sql = "INSERT INTO yj_doc_batch (source_panel_code, source_form_no, batch_seq, batch_no, batch_qty,"
+                + " status, target_panel_code, target_form_no, create_by, create_time, remark, source_line_key)"
+                + " VALUES (?,?,?,?,?,?,?,?,?,ISNULL(?,SYSDATETIME()),N'按明细行登记(2026-12-09)',?)";
+        String st = str(hdr.get("st"));
+        org.springframework.jdbc.support.GeneratedKeyHolder kh = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        jdbc.update(con -> {
+            java.sql.PreparedStatement ps = con.prepareStatement(sql, java.sql.Statement.RETURN_GENERATED_KEYS);
+            ps.setString(1, panel);
+            ps.setString(2, src);
+            ps.setInt(3, freeSeq(panel, src, null));
+            ps.setString(4, bno);
+            ps.setBigDecimal(5, java.math.BigDecimal.valueOf(qty));
+            ps.setString(6, st.isEmpty() ? "ACTIVE" : st);
+            ps.setString(7, tgtP);
+            ps.setString(8, tgtNo);
+            ps.setString(9, str(hdr.get("cby")));
+            ps.setTimestamp(10, toTs(hdr.get("ct")));
+            ps.setString(11, lk.isEmpty() ? null : lk);
+            return ps;
+        }, kh);
+        for (Map<String, Object> keys : kh.getKeyList()) {
+            for (Object v : keys.values()) if (v instanceof Number n) return n.intValue();
+        }
+        throw new IllegalStateException("按明细行登记台账失败:" + panel + " " + src + " " + lk);
+    }
 
     /**
-     * 取号:批次号 = **纯日期 yyyyMMdd**(2026-10-19 用户口径,取代 2026-10-04 的"供应商编码 + 日期")。
-     * 例:生单日 2026-10-19 ⇒ `20261019`(改版前同一个供应商 `YJ-WR` 会印成 `WR-20261019`)。
-     *
-     * 用户口径(2026-10-19):「批次号改回采用日期的方式,不再是供应商+日期,就是 `WR-` 后面的数据,
-     * 需要引号里面的日期数据」⇒ **供应商编码不参与取号**,号里只有日期段:
-     * - 同一天的所有批次共号(不唯一、不带序号)—— 与 2026-09-21 的纯日期口径一致;
-     * - 不因供应商不同而分号:批次号只是"哪天到的货",来源供应商在单据上另有一列;
-     * - 人工仍可在生单对话框 / 材料码打印弹窗里改号(改完以人工值为准,见 generateBatch)。
-     *
-     * @param date 取号日期(生单当天;null 按今天)
+     * 该目标行上的「赠品数量」(没有该字段/查不到按 0)。
+     * 赠品不建占用链接(不占可送额度),所以按明细行拆台账时要从目标行补回来。
      */
-    public static String buildBatchNo(java.time.LocalDate date) {
-        return (date == null ? java.time.LocalDate.now() : date)
-                .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+    private double giftOf(String tgtPanel, String targetLineKey) {
+        if (tgtPanel.isEmpty() || targetLineKey.isEmpty() || !targetLineKey.contains("#")) return 0d;
+        String idPart = targetLineKey.substring(targetLineKey.lastIndexOf('#') + 1).trim();
+        int id;
+        try { id = Integer.parseInt(idPart); } catch (NumberFormatException e) { return 0d; }
+        String lineTable = firstStr("SELECT line_table FROM yj_panel WHERE panel_code=?", tgtPanel);
+        if (lineTable == null || lineTable.isBlank()) return 0d;
+        String col = firstStr("SELECT col_name FROM yj_field WHERE panel_code=? AND label=N'赠品数量'", tgtPanel);
+        if (col == null || col.isBlank()) return 0d;
+        try {
+            Double v = jdbc.queryForObject("SELECT COALESCE(TRY_CAST([" + col + "] AS decimal(18,4)), 0)"
+                    + " FROM " + lineTable + " WHERE id=?", Double.class, id);
+            return v == null ? 0d : v;
+        } catch (Exception e) {
+            return 0d;
+        }
+    }
+
+    private static double doubleOf(Object o) {
+        if (o instanceof Number n) return n.doubleValue();
+        try { return Double.parseDouble(String.valueOf(o)); } catch (Exception e) { return 0d; }
+    }
+
+    private static java.sql.Timestamp toTs(Object o) {
+        if (o instanceof java.sql.Timestamp ts) return ts;
+        if (o instanceof java.time.LocalDateTime dt) return java.sql.Timestamp.valueOf(dt);
+        return null;
+    }
+
+    // ==================== 批次号取号 / 自洽 ====================
+
+    /** 批次号的日期段格式:8 位 `yyyyMMdd`(与 20261019 同族,不改成带横线的日期) */
+    private static final java.time.format.DateTimeFormatter BATCH_DAY =
+            java.time.format.DateTimeFormatter.BASIC_ISO_DATE;
+
+    /**
+     * 拼号:批次号 = **`yyyyMMdd-NN`**(2026-12-15 用户口径,取代 2026-10-19 的"纯日期共号")。
+     *
+     * <p>用户原话:「采购订单生单和打印的批次号改为:**日期-01**。根据**不同物料编码**来识别,
+     * 不同物料可以是相同的批次号。如果一个料早上来一次第一次就是 -01,第二次就是 -02 以此类推」。
+     * 例:2026-12-15 该物料当天第一车 ⇒ {@code 20261215-01},第二车 ⇒ {@code 20261215-02};
+     * 同一天另一种物料的第一车**也是** {@code 20261215-01}(流水按物料各算各的)。
+     *
+     * @param day 取号日期(null 按今天)
+     * @param seq 该物料当天的第几个(从 1 起;两位起,过 99 自然扩位)
+     */
+    public static String formatBatchNo(java.time.LocalDate day, int seq) {
+        java.time.LocalDate d = day == null ? java.time.LocalDate.now() : day;
+        return d.format(BATCH_DAY) + "-" + String.format("%02d", Math.max(1, seq));
+    }
+
+    /**
+     * 取号(按物料):该物料当天下一个批次号 {@code yyyyMMdd-NN}。
+     *
+     * <p>号池 = 表 {@code yj_batch_no_seq(物料编码, 日期, 当前流水)}(2026-12-15 新增),原子自增:
+     * {@code UPDATE … OUTPUT} 拿号,并发首插由主键兜底 —— 与 {@link LotSeqService} 同一套写法,
+     * 差别只在**键含物料编码**(那是入库批号 3 位流水的按日池,两者互不影响)。
+     *
+     * <p>为什么号池必须落表、不能按已有单据推:批次号在**两个地方**产生 ——
+     * 「材料码打印」(标签先印)和「采购订单生单」(未打印的量现取号),两条路径共用同一池才不会撞号;
+     * 作废/弃审**不回收**号(2026-09-21 口径延续:会跳号,但绝不重号)。
+     *
+     * @param itemCode 物料编码(空值按空串作键;不影响取号,只是这类行的流水会归到一起)
+     */
+    @Transactional
+    public String nextBatchNo(String itemCode) {
+        return nextBatchNo(itemCode, java.time.LocalDate.now());
+    }
+
+    /**
+     * 取号(指定日期);补录历史日期时用 {@link #formatBatchNo} 同一天段。见 {@link #nextBatchNo(String)}
+     */
+    @Transactional
+    public String nextBatchNo(String itemCode, java.time.LocalDate day0) {
+        java.time.LocalDate day = day0 == null ? java.time.LocalDate.now() : day0;
+        String code = itemCode == null ? "" : itemCode.trim();
+        String dayKey = day.toString();
+        try {
+            jdbc.update("IF NOT EXISTS (SELECT 1 FROM yj_batch_no_seq WHERE 物料编码 = ? AND 日期 = ?)"
+                    + " INSERT INTO yj_batch_no_seq (物料编码, 日期, 当前流水) VALUES (?, ?, 0)",
+                    code, dayKey, code, dayKey);
+        } catch (org.springframework.dao.DuplicateKeyException race) {
+            // 并发首插:另一事务已插,忽略(接着自增即可)
+        }
+        Integer fromPool = jdbc.queryForObject(
+                "UPDATE yj_batch_no_seq SET 当前流水 = 当前流水 + 1 OUTPUT INSERTED.当前流水"
+                        + " WHERE 物料编码 = ? AND 日期 = ?", Integer.class, code, dayKey);
+        int seq = fromPool == null ? 1 : fromPool;
+        // 2026-12-15 第二轮用户口径:「作废后编号回收,但是如果有更后置位的编号,如回收了03,但已经有04了,
+        //   批次号只能在04上增加」⇒ 取号**永远不低于该物料当天已发出的最大号**:
+        //   号池被回收(或被人手改)到 3、而标签/单据上已经出现过 4 ⇒ 本次发 5,并把池对齐到 5。
+        //   这是一道无条件的兜底(正常路径下 pool 单调,查到的 maxIssued 恒等于 pool-1,不会改动任何东西)。
+        int maxIssued = maxIssuedSeq(code, day);
+        if (seq <= maxIssued) {
+            seq = maxIssued + 1;
+            jdbc.update("UPDATE yj_batch_no_seq SET 当前流水 = ? WHERE 物料编码 = ? AND 日期 = ?"
+                    + " AND 当前流水 < ?", seq, code, dayKey, seq);
+            log.warn("[batch-no] 号池流水落后于已发出的号:物料={} 日期={} 已发出最大={} ⇒ 本次发 {}"
+                    + "(2026-12-15 口径:回收不得压到已有号之下)", code, dayKey, maxIssued, seq);
+        }
+        return formatBatchNo(day, seq);
+    }
+
+    /**
+     * 该物料当天**仍在使用**的最大流水(2026-12-15 第二轮口径的兜底依据)。
+     *
+     * <p>取数口径 = 材料码打印单:号在**单头** `bd_pu_label.[批次号]`,物料在**行** `bl_pu_label.[物料编码]`,
+     * 两者按单据编号关联。
+     *
+     * <p>⚠ **作废的行不算**(2026-12-15 实操校对后的收口):用户口径是「作废后编号回收」——
+     * 若把作废行也算"发出过",回收就永远不生效(号池退回去、取号又被最大值顶回来)。
+     * 所以这里只数**存活**的材料码打印单;作废的号由 {@link #reclaimBatchNo} 按"是否最后一个号"决定回收,
+     * 取号这道兜底只保证**不压到别人还在用的号之下**(作废 03 但 04 还在 ⇒ 下一个 05)。
+     *
+     * @return 没有存活的号时返回 0
+     */
+    private int maxIssuedSeq(String itemCode, java.time.LocalDate day) {
+        String prefix = day.format(BATCH_DAY) + "-%";
+        try {
+            Integer v = jdbc.queryForObject(
+                    "SELECT ISNULL(MAX(TRY_CAST(RIGHT(h.[批次号], CHARINDEX('-', REVERSE(h.[批次号])) - 1) AS int)), 0)"
+                            + " FROM bd_pu_label h JOIN bl_pu_label l ON l.[单据编号] = h.[单据编号]"
+                            + " WHERE ISNULL(l.[物料编码], N'') = ? AND h.[批次号] LIKE ?"
+                            + "   AND ISNULL(h.asp_cancel,'N') <> 'Y' AND ISNULL(l.asp_cancel,'N') <> 'Y'",
+                    Integer.class, itemCode == null ? "" : itemCode.trim(), prefix);
+            return v == null ? 0 : Math.max(0, v);
+        } catch (Exception e) {
+            // 表未建/异常时退回 0(不影响正常发号;兜底失效也只是回到"号池单调"的老行为)
+            log.warn("[batch-no] 查已发出最大号失败(按 0 处理):物料={} 日期={} 原因={}",
+                    itemCode, day, e.getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * 作废材料码打印单时**回收号池**(2026-12-15 第二轮用户口径:「作废后编号回收,但是如果有更后置位的
+     * 编号…批次号只能在04上增加」)。
+     *
+     * <p>规则(只退"最后一个号"):
+     * <ol>
+     *   <li>解析号 `yyyyMMdd-NN`,拿到物料 + 日期;</li>
+     *   <li>号池里该 (物料, 日期) 的当前流水**必须正好等于 NN** —— 说明它就是最后一个发出去的号 ⇒ 退 1,
+     *       下一个号可以复用;</li>
+     *   <li>号池比 NN 大(已经有 04 了,作废的是 03)⇒ **不退**,回 false:03 这个号作废掉,
+     *       下一个号只能从 04 往上加(取号时另有"不得低于已发出最大号"的兜底,见 {@link #nextBatchNo})。</li>
+     * </ol>
+     *
+     * @return true = 真的退池了(下一个号会复用它);false = 没退(号已作废、下一个号顺延)
+     */
+    @Transactional
+    public boolean reclaimBatchNo(String itemCode, String batchNo) {
+        String no = batchNo == null ? "" : batchNo.trim();
+        int dash = no.lastIndexOf('-');
+        if (dash <= 0) return false;
+        java.time.LocalDate day;
+        int seq;
+        try {
+            day = java.time.LocalDate.parse(no.substring(0, dash), BATCH_DAY);
+            seq = Integer.parseInt(no.substring(dash + 1));
+        } catch (Exception bad) {
+            return false;   // 老号(20260921 / WR-…)不参与回收
+        }
+        String code = itemCode == null ? "" : itemCode.trim();
+        Integer pool = null;
+        try {
+            pool = jdbc.queryForObject("SELECT 当前流水 FROM yj_batch_no_seq WHERE 物料编码 = ? AND 日期 = ?",
+                    Integer.class, code, day.toString());
+        } catch (org.springframework.dao.EmptyResultDataAccessException none) {
+            return false;
+        } catch (Exception ignore) {
+            return false;
+        }
+        if (pool == null || seq <= 0 || seq != pool) return false;   // 不是最后一个号 ⇒ 不退池
+        jdbc.update("UPDATE yj_batch_no_seq SET 当前流水 = 当前流水 - 1"
+                + " WHERE 物料编码 = ? AND 日期 = ? AND 当前流水 = ?", code, day.toString(), seq);
+        log.info("[batch-no] 作废回收号池:物料={} 号={} ⇒ 当前流水回到 {}(", code, no, seq - 1);
+        return true;
+    }
+
+    /**
+     * 预告下一个号(**不占用**):生单/打印对话框在出纸/落库前先把"本行将得到什么号"显示给用户。
+     *
+     * <p>只是预览 —— 并发下可能被别人抢先(最终号以 {@link #nextBatchNo} 落库那一刻为准),
+     * 因此对话框一定要在生成结果里回显**真号**,不能拿预览值当事实。
+     */
+    public String peekBatchNo(String itemCode) {
+        return peekBatchNo(itemCode, java.time.LocalDate.now());
+    }
+
+    public String peekBatchNo(String itemCode, java.time.LocalDate day0) {
+        java.time.LocalDate day = day0 == null ? java.time.LocalDate.now() : day0;
+        String code = itemCode == null ? "" : itemCode.trim();
+        Integer cur = null;
+        try {
+            cur = jdbc.queryForObject("SELECT 当前流水 FROM yj_batch_no_seq WHERE 物料编码 = ? AND 日期 = ?",
+                    Integer.class, code, day.toString());
+        } catch (org.springframework.dao.EmptyResultDataAccessException none) {
+            cur = null;
+        } catch (Exception ignore) {
+            cur = null;   // 表未建/其它异常:预览退回 01,不阻断界面
+        }
+        return formatBatchNo(day, (cur == null ? 0 : cur) + 1);
     }
 
     /**
@@ -302,19 +610,23 @@ public class BatchService {
     }
 
     /**
-     * 批次号自洽(保存/审核收尾,**取代旧的入库审核回填**):
+     * 批次号自洽(保存/审核收尾):**只补空、不覆盖,号落在明细行**(2026-12-15 用户口径
+     * 「明细行带批次号,单头不带」)。
+     *
      * <ol>
-     *   <li><b>空则取号</b>:单头批次号为空(手工新建的链路单、口径上线前的老单)时,
-     *       按**当天日期**取号写回 —— 与生单同一条公式(2026-10-19 起不看供应商);</li>
-     *   <li><b>头行一致</b>:把单头批次号**覆盖写进全部明细行** —— 用户口径
-     *       「一旦审批,包括下面的明细项目也需要做到批次号一致」。明细列元数据为只读
-     *       (migrate-batch-no-on-generate.sql),行上的值只由这一处维护;</li>
+     *   <li><b>空则取号(逐行)</b>:明细行批次号为空(手工新建的链路单、口径上线前的老单)时,
+     *       按该行**物料编码 + 当天**取 {@code yyyyMMdd-NN} 写回 —— 号由
+     *       {@link #nextBatchNo(String)} 统一发,与材料码打印共用一个号池;</li>
+     *   <li><b>已有号一律不动</b>:行上的号是生单/打印那一刻定的(标签可能已经贴在实物上),
+     *       本方法**不再**像 2026-10-04 那样"拿单头盖全行" —— 那样多物料单会被盖成同一个号;</li>
+     *   <li><b>单头</b>:仅当**全单只有一个号**且单头还空着时补上(单物料单保持老观感);
+     *       多物料单的单头**留空**,界面上没有"一个号代表全单"这回事;(老单已有的头号不删不改);</li>
      *   <li><b>台账补齐</b>:该单挂的批次键(yj_doc_batch.id)若还没号(口径上线前的 PENDING 行),
-     *       补上同一个号并置 ACTIVE —— 老单顺链自愈,不必跑历史数据订正。</li>
+     *       用本单第一个号补上并置 ACTIVE —— 老单顺链自愈,不必跑历史数据订正。</li>
      * </ol>
      * 非批次链路面板 / 无单头表 / 单头无「批次号」列的,直接返回,不做任何写入。
      *
-     * @return 该单最终生效的批次号(未接管时返回空串)
+     * @return 该单最终生效的**单头**批次号(多物料留空;未接管时返回空串)
      */
     @Transactional
     public String syncBatchNo(PanelRegistry.PanelDef def, String docNo, String user) {
@@ -329,27 +641,72 @@ public class BatchService {
         //     于是这两张单一保存就 500(列名 '批次键' 无效。实测:JJF-2026-10-0003 / TH-2026-10-0001)。
         //   本方法自述的契约是"缺列跳过、不抛错不阻断保存",这两处以它为准。
         boolean chainMember = !colMissing(head, BATCH_KEY_COL);
-        String no = str(firstValue("SELECT TOP 1 [" + BATCH_COL + "] FROM " + head + " WHERE [" + gc + "] = ?", docNo));
-        if (no.isEmpty() && chainMember) {
-            no = buildBatchNo(java.time.LocalDate.now());
-            jdbc.update("UPDATE " + head + " SET [" + BATCH_COL + "] = ? WHERE [" + gc + "] = ?", no, docNo);
-        }
-        // ② 头行一致:明细行一律随单头
+        String headNo = str(firstValue("SELECT TOP 1 [" + BATCH_COL + "] FROM " + head + " WHERE [" + gc + "] = ?", docNo));
+
+        // ① 明细行:空号按「物料 + 当天」各自取号;已有号不动(逐行号码是生单/打印定的,不能覆盖)
         String line = def.lineTable();
         if (line != null && !line.isBlank() && !colMissing(line, BATCH_COL) && !colMissing(line, gc)) {
-            jdbc.update("UPDATE " + line + " SET [" + BATCH_COL + "] = ? WHERE [" + gc + "] = ?", no, docNo);
+            String codeCol = itemCodeCol(def);
+            List<Map<String, Object>> blanks = jdbc.queryForList("SELECT id, " + (codeCol == null ? "NULL" : "[" + codeCol + "]")
+                    + " AS code FROM " + line + " WHERE [" + gc + "] = ? AND ISNULL([" + BATCH_COL + "], N'') = N''"
+                    + " AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", docNo);
+            for (Map<String, Object> b : blanks) {
+                String no = nextBatchNo(str(b.get("code")));
+                jdbc.update("UPDATE " + line + " SET [" + BATCH_COL + "] = ? WHERE id = ?", no, b.get("id"));
+            }
+            // ② 单头:**单物料单**且号唯一、头还空着才写(多物料 = 头留空)
+            //    判据看"物料只有一个"而不只是"号只有一个" —— 用户口径「不同物料可以是相同的批次号」,
+            //    两种料撞成同一个号时,单头照样不能带(否则单头替整单认了一个批)。
+            if (headNo.isEmpty()) {
+                List<String> nos = jdbc.queryForList("SELECT DISTINCT ISNULL([" + BATCH_COL + "], N'') FROM " + line
+                        + " WHERE [" + gc + "] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", String.class, docNo);
+                int materials = 1;
+                if (codeCol != null) {
+                    Integer m = jdbc.queryForObject("SELECT COUNT(DISTINCT [" + codeCol + "]) FROM " + line
+                            + " WHERE [" + gc + "] = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                            + " AND ISNULL([" + codeCol + "], N'') <> N''", Integer.class, docNo);
+                    materials = m == null ? 0 : m;
+                }
+                if (nos.size() == 1 && materials <= 1 && !str(nos.get(0)).isEmpty()) {
+                    headNo = str(nos.get(0));
+                    jdbc.update("UPDATE " + head + " SET [" + BATCH_COL + "] = ? WHERE [" + gc + "] = ?", headNo, docNo);
+                }
+            }
         }
         // ③ 台账补齐(顺批次键;只补没号的行,不动已有号)
         Integer key = chainMember
                 ? intValue(firstValue("SELECT TOP 1 [" + BATCH_KEY_COL + "] FROM " + head + " WHERE [" + gc + "] = ?", docNo))
                 : null;
         if (key != null && key > 0) {
-            jdbc.update("UPDATE yj_doc_batch SET batch_no = ?, status = 'ACTIVE', release_time = NULL,"
-                            + " remark = N'分批送料 · 批次号自洽(' + ISNULL(?, N'system') + N')'"
-                            + " WHERE id = ? AND ISNULL(batch_no, N'') = N''",
-                    no, user, key);
+            String fill = !headNo.isEmpty() ? headNo : firstLineBatchNo(def, docNo);
+            if (!fill.isEmpty()) {
+                jdbc.update("UPDATE yj_doc_batch SET batch_no = ?, status = 'ACTIVE', release_time = NULL,"
+                                + " remark = N'分批送料 · 批次号自洽(' + ISNULL(?, N'system') + N')'"
+                                + " WHERE id = ? AND ISNULL(batch_no, N'') = N''",
+                        fill, user, key);
+            }
         }
-        return no;
+        return headNo;
+    }
+
+    /** 明细行表里代表「物料编码」的列(标签可能是 物料编码/存货编码/产品编码/材料编码;取不到返回 null) */
+    private static String itemCodeCol(PanelRegistry.PanelDef def) {
+        for (String label : new String[]{"物料编码", "存货编码", "产品编码", "材料编码"}) {
+            for (PanelRegistry.FieldDef f : def.fieldsAt("detail")) {
+                if (label.equals(f.label()) && f.col() != null && !f.col().isBlank()) return f.col();
+            }
+        }
+        return null;
+    }
+
+    /** 该单第一个非空明细批次号(台账补齐用;没有返回空串) */
+    private String firstLineBatchNo(PanelRegistry.PanelDef def, String docNo) {
+        String line = def.lineTable(), gc = def.groupCol();
+        if (line == null || line.isBlank() || gc == null || colMissing(line, BATCH_COL)) return "";
+        try {
+            return str(firstValue("SELECT TOP 1 [" + BATCH_COL + "] FROM " + line
+                    + " WHERE [" + gc + "] = ? AND ISNULL([" + BATCH_COL + "], N'') <> N'' ORDER BY id", docNo));
+        } catch (Exception ignore) { return ""; }
     }
 
     /** 表/列存在性(缺失返回 true = 当"没有该列"处理,调用方跳过;不抛错不阻断保存) */
@@ -656,6 +1013,24 @@ public class BatchService {
 
     private static String str(Object o) { return o == null ? "" : String.valueOf(o).trim(); }
 
+    private Integer firstInt(String sql, Object... args) {
+        try {
+            List<Integer> l = jdbc.queryForList(sql, Integer.class, args);
+            return l.isEmpty() ? null : l.get(0);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String firstStr(String sql, Object... args) {
+        try {
+            List<String> l = jdbc.queryForList(sql, String.class, args);
+            return l.isEmpty() ? null : l.get(0);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** 反查:某批次号的台账行(历史格式号与同号留痕取最近一次使用) */
     public Map<String, Object> batchOf(String batchNo) {
         List<Map<String, Object>> rows = jdbc.queryForList(
@@ -897,8 +1272,14 @@ public class BatchService {
         } catch (Exception e) {
             log.warn("[退货回冲] 读 MES 暂收退回单失败(按 0 处理): 订单={} 原因={}", srcNo, e.getMessage());
         }
-        // 金蝶采购退货单(erp_pur_ret_line):只算已审核(C)+ 已解出采购订单行的;
+        // 金蝶采购退货单(erp_pur_ret_line):只算已解出采购订单行的;
         // 表不存在(未跑迁移)⇒ 跳过,不让"没跑迁移"变成"生不了单"。
+        // 【2026-12-09 口径】金蝶单据状态**不再只认 C** —— 用户口径:「只要金蝶那边有退货单就返回已退回,
+        //   不管审核没有,不要影响生单」。依据:金蝶对采购退货单是**保存即回冲订单执行量**(订单行 in_qty 归 0、
+        //   un_out_qty 回原数量),审核才动库存(实测同单三行对照 CGRK-20261206-03980:没退货的两行 in_qty 超收、
+        //   被退货那行 in_qty=0 而退货单是 Z,现存量却仍是 1204;取证 tools/archive/_po-send-close-20261209/)。
+        //   只认 C 会让 MES 停在一个金蝶已不存在的事实上(已退回 0 / 剩余 0),据此生单要么送不出去、
+        //   要么只剩超送额度。回冲只**放大剩余与可送上限**,不卡生单。
         try {
             // 去重(2026-12-08):MES 暂收退回单自己也能转ERP(QC_RETURN 在 ERP_PANELS 里),
             // 那种退货在金蝶侧会另生成一张 pur_ret,若两边都算 ⇒ 同一笔退货被回冲两次
@@ -907,7 +1288,7 @@ public class BatchService {
                             + " SUM(COALESCE(TRY_CAST(e.退货数量 AS decimal(18,4)),0))"
                             + " FROM erp_pur_ret_line e"
                             + " WHERE LTRIM(RTRIM(ISNULL(e.采购订单号, N''))) = ?"
-                            + "   AND LTRIM(RTRIM(ISNULL(e.金蝶单据状态, N''))) = N'C'"
+                            + "   AND LTRIM(RTRIM(ISNULL(e.金蝶单据状态, N'C'))) IN (N'C', N'Z')"
                             + "   AND ISNULL(e.asp_cancel,'N')<>'Y'"
                             + "   AND NOT EXISTS (SELECT 1 FROM qc_return q"
                             + "                    WHERE LTRIM(RTRIM(ISNULL(q.ERP单号, N''))) = LTRIM(RTRIM(e.退货单号)))"

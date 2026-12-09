@@ -230,18 +230,26 @@ public class VoucherFlowService {
                           String batchNo, Integer batchId, List<BatchLine> lines) {
         String user = currentUser();
         for (BatchLine l : lines) {
+            // 2026-12-15:批次号**逐行**落 link(一条明细行一个号);行上没带号时才退回调用方给的整单号
+            String rowBatch = l.batchNo() == null || l.batchNo().isBlank() ? batchNo : l.batchNo();
             jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
                             + " target_panel_code, target_form_no, target_line_key, inventory_code,"
                             + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
                             + " VALUES (?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',?)",
                     sourcePanel, sourceNo, l.sourceLineKey(), targetPanel, targetNo, l.targetLineKey(),
-                    l.inventoryCode(), l.sourceQty(), l.qty(), batchNo, batchId, user);
+                    l.inventoryCode(), l.sourceQty(), l.qty(), rowBatch, batchId, user);
         }
     }
 
-    /** 分批占用的一行:来源行键 / 目标行键 / 存货编码 / 来源行订单量 / 本次送料量 */
+    /** 分批占用的一行:来源行键 / 目标行键 / 存货编码 / 来源行订单量 / 本次送料量 / 该行的批次号(可空) */
     public record BatchLine(String sourceLineKey, String targetLineKey, String inventoryCode,
-                            double sourceQty, double qty) { }
+                            double sourceQty, double qty, String batchNo) {
+        /** 老调用方(整单一个号)的兼容构造:号由 linkBatch 的 batchNo 兜 */
+        public BatchLine(String sourceLineKey, String targetLineKey, String inventoryCode,
+                         double sourceQty, double qty) {
+            this(sourceLineKey, targetLineKey, inventoryCode, sourceQty, qty, null);
+        }
+    }
 
     /**
      * 行级占用:来源单据的**某一条明细行** → 目标单据(单行)。

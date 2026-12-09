@@ -212,6 +212,8 @@ COL	sl_recv_detail	仓位名称	nvarchar(800)	null	送料暂收行的仓位名�
 COL	sl_recv_detail	仓位id	nvarchar(2000)	null	送料暂收行的仓位id(隐藏辅助列,参照回写/反查用)。
 
 ===== QC_INSP =====
+FIELD	detail	106	是否全部入库	是否全部入库	下拉框	110	E--V						SELECT v FROM (VALUES (N'是'),(N'否')) AS t(v)	Receive All		16113
+FIELD	detail	105	不合格率	不合格率	文本	90	---V							Defect Rate		16112
 FIELD	detail	85	赠品数量	赠品数量	小数	100	E--V							Gift Qty		15584
 -- yj_field (place, seq)
 FIELD	detail	20	物料名称	物料名称	参照	160	E--V		INV	存货名称	存货名称			Material Name		12854
@@ -542,6 +544,7 @@ COL	qc_return_detail	现存量	decimal(9)	null	现存量(采购链透传字段,2
 COL	qc_return_detail	采购单号	nvarchar(400)	null	暂收退回行的来源采购订单号(行级),口径同来料检验行。
 
 ===== PURCHASE_IN =====
+FIELD	detail	155	不合格率	不合格率	文本	90	---V							Defect Rate		16114
 FIELD	detail	50	赠品数量	赠品数量	小数	100	E--V							Gift Qty		15585
 -- yj_field (place, seq)
 FIELD	detail	20	存货名称	存货名称	参照	140	ER-V		INV	存货名称	存货名称			Inventory Name		13015

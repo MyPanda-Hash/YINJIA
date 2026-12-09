@@ -2,8 +2,8 @@
  * print-formats.js — 固定版式纸质单据打印(2026-09-23)
  * 现有版式:
  *   ① 银嘉采购订单(用户截图,PU_ORDER 打印):头部信息+物料行表+总计+注意事项+供/需方签章框;
- *      ⚠ 无金额版 = **送货单**,2026-11-24 起页头右上角带**一个二维码**,内容 = 全部行的
- *      `订单编号@物料编码@数量` 用 `;` 串联(见 deliveryNoteQrText);
+ *      ⚠ 无金额版 = **送货单**:~~2026-11-24 起页头右上角带一个二维码~~ ——
+ *      **2026-12-15 用户口径「现在打印无金额不需要带二维码了」⇒ 送货单(单张 + 合单)不再出二维码**;
  *   ② 退货单(用户截图,QC_RETURN 暂收退料单 打印):公司抬头+供应商/退货日期+行表+说明+签章行;
  *   ③ 二维码标签(2026-09-24,INV 勾选即打):75×100mm 七字段标签;
  *     ③b 仓位标识卡(2026-09-28 建为「库位标识卡」,2026-10-08 正名):同款 75×100mm,
@@ -176,7 +176,7 @@ export async function printWorkTaskSheet(title, rows) {
     + '.hd{text-align:center;margin-bottom:6px}'
     + '.hd .t{font-size:20px;font-weight:700;letter-spacing:6px}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-    + 'th,td{border:1px solid #444;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
+    + 'th,td{border:1.5px solid #000;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
     + 'th{background:#f2f2f2;font-weight:600}'
     + 'td.no{white-space:nowrap;overflow:hidden}'
     + 'td.qr{text-align:center;padding:2px}td.qr img{width:64px;height:64px}'
@@ -202,31 +202,42 @@ export async function printWorkTaskSheet(title, rows) {
  * CSS 与 品牌/注意事项/供/需签章框 两版式逐字相同——抽常量防复制粘贴,纸面事实文案不入 tt()(ADR-0001)。
  */
 const PU_SHEET_CSS = '<style>'
-  + '.brand{font-size:11px;color:#333;margin-bottom:2px}'
-  + '.brand b{font-size:14px;color:#1e6fb8;margin-right:8px}'
-  + 'h1{font-size:20px;text-align:center;margin:2px 0 10px;letter-spacing:4px;font-weight:700}'
-  + '.info{display:grid;grid-template-columns:1fr 1fr;gap:6px 40px;margin:0 0 10px;font-size:12px}'
+  // ── 2026-12-09 打样加固(用户口径「所有打印要加强像素,每个打印机都可能不一样」)──────────
+  // ① **补 @page 钉死纸型/方向**:这两张单此前是全系统**唯一没有 @page** 的版式(其余模板早就写了
+  //    @page{size:…}),纸型与方向完全跟随打印机驱动的默认值 —— 供应商那台针式机的默认纸是横向
+  //    联单,于是 A4 纵向版式被**整张转了 90°**打出来(现场照片见 _scratch/print-diag-*)。声明
+  //    纸型后浏览器按 A4 纵向排版/预览,驱动再想转也有明确意图可依。
+  // ② **线宽 1px→1.5px、颜色 #444→#000**:1px = 0.26mm,在 180~200dpi 的针式/热敏机上只有 1~2 个
+  //    点,必然被打成断续虚线;1.5px ≈ 0.4mm ≈ 3 个点才连得住(与「材料码/生产任务单」既有的
+  //    1.5px solid #222 口径一致)。
+  // ③ **字号 11px→12px、字重 600→700**:11px 中文在 180dpi 上只剩二十来个点,笔画会粘连;
+  //    备注/说明一起提到 12px,行高 1.55→1.6。
+  // ④ **去掉 dotted 填写线**(`.info .v`):点线在低分辨率机上直接碎成散点,改 1px 实线黑。
+  // ⑤ **表头/总计底色加 print-color-adjust:exact**:否则浏览器默认不印背景色,表头与数据行分不开。
+  // ⚠ 纸型仍按 A4 纵向**声明意图**;针式联单机(241×140 连续纸)要另配一套联单版式,见打印适配方案。
+  + '@page{size:A4 portrait;margin:10mm}'
+  + '.brand{font-size:12px;color:#000;margin-bottom:2px}'
+  + '.brand b{font-size:15px;color:#1e6fb8;margin-right:8px}'
+  + 'h1{font-size:21px;text-align:center;margin:4px 0 12px;letter-spacing:4px;font-weight:700}'
+  + '.info{display:grid;grid-template-columns:1fr 1fr;gap:8px 40px;margin:0 0 10px;font-size:12.5px}'
   + '.info .f{white-space:nowrap}.info .f b{font-weight:400}'
-  + '.info .v{display:inline-block;min-width:180px;border-bottom:1px dotted #666;padding:0 6px 1px}'
+  + '.info .v{display:inline-block;min-width:180px;border-bottom:1px solid #000;padding:0 6px 1px}'
   + '.info .v.s{min-width:80px}'
   // 合单送货单抬头「订单编号」是多个单号串:整格换行,别被 inline-block 的最小宽撑出纸边
   + '.info .v.w{display:block;min-width:0;white-space:normal;word-break:break-all}'
   + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-  + 'th,td{border:1px solid #444;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
-  + 'th{background:#f2f2f2;font-weight:600}'
+  + 'th,td{border:1.5px solid #000;padding:5px;font-size:12px;word-break:break-all;vertical-align:middle}'
+  + 'th{background:#f2f2f2;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
   + 'td.r{text-align:right}td.c{text-align:center}'
-  + '.sum td{background:#fafafa;font-weight:600}'
-  + '.notes{margin:10px 0 8px;font-size:11px;line-height:1.55}'
-  + '.notes .t{font-weight:700;font-size:12px;margin-bottom:2px}'
-  // 页头行(2026-11-24 送货单二维码):信息区左、二维码右上 —— 二维码按物理尺寸出纸(A4 纵向 26mm),
-  //   信息区占剩余宽度、允许收缩(.info 的值 .v 里 min-width 180px 仍在,整体不够就靠 word-break 兜底)
+  + '.sum td{background:#fafafa;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+  + '.notes{margin:10px 0 8px;font-size:12px;line-height:1.6}'
+  + '.notes .t{font-weight:700;font-size:13px;margin-bottom:2px}'
+  // 页头行:信息区占满整宽(2026-12-15 送货单去二维码后,右上角不再有 26mm 的码位)
   + '.head{display:flex;gap:6mm;align-items:flex-start;margin:0 0 10px}'
   + '.head .info{flex:1;min-width:0;margin:0}'
-  + '.head .hdqr{flex:none;width:26mm;text-align:center}'
-  + '.head .hdqr img{width:26mm;height:26mm;display:block}'
   + '.sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:8px}'
-  + '.sign .box{border:1px solid #444;min-height:110px;padding:6px 10px;font-size:12px;line-height:1.9}'
-  + '.sign .box .t{text-align:center;font-weight:600;letter-spacing:8px;margin-bottom:4px}'
+  + '.sign .box{border:1.5px solid #000;min-height:110px;padding:6px 10px;font-size:12px;line-height:1.9}'
+  + '.sign .box .t{text-align:center;font-weight:700;letter-spacing:8px;margin-bottom:4px}'
   + '</style>'
 const PU_BRAND_HTML = `<div class="brand"><b>${esc(COMPANY.brand)}</b>${esc(COMPANY.en)}　${esc(COMPANY.name)}</div>`
 const PU_NOTES_HTML = `<div class="notes"><div class="t">注意事项：</div>${COMPANY.notes.map((n) => `<div>${esc(n)}</div>`).join('')}</div>`
@@ -294,38 +305,15 @@ export function printPuOrder(doc, lines, opts) {
 }
 
 /**
- * 送货单二维码内容(2026-11-24 用户口径):
- *   「图片的送货单要带二维码」+ 扫码口径 **订单编号+物料编码+物料数量**,且「一个二维码显示全部行」。
- *
- * 形态:**一行物料一条记录** `订单编号@物料编码@数量`,多条记录用 `;` 串起来,整张单只印一个码。
- *   例(2 行):`YJ-20261116-03@YJ-KBL-028@1440;YJ-20261116-03@YJ-KBL-029@200`
- *
- * ⚠ 为什么记录间用 `;` 而不是换行:现场扫码枪是**键盘仿真**,码里的换行等于敲回车,
- *   一串记录会被拆成多次输入(收货端只拿到第一行);`@` 沿用标识卡/工单码既有分段口径。
- * ⚠ 数量取**本张纸上的数量**(送货单打印的是「本次送货数量」快照行,不是订单原始数量)。
- *
- * @param {object} doc   头数据(单据编号/单号/编号)
- * @param {any[]}  lines 行数据(物料编码/数量)
- * @returns {string} 空串 = 没有带编码/数量的行(此时不出二维码)
- */
-export function deliveryNoteQrText(doc, lines) {
-  const no = String(doc?.['单据编号'] ?? doc?.['单号'] ?? doc?.['编号'] ?? '').trim()
-  return (Array.isArray(lines) ? lines : [])
-    .filter((l) => l && (l['物料编码'] || l['物料名称']))
-    .map((l) => [no, String(l['物料编码'] ?? '').trim(), fmtNum(l['数量'])].join('@'))
-    .filter((rec) => rec.replace(/@/g, '') !== '')
-    .join(';')
-}
-
-/**
  * 采购订单·无金额版 = **送货单**(2026-09-28 是"采购订单另一种版式",2026-11-11 用户改名):
  *   「打印无金额的采购订单报表名字改为送货单。送货单下方不需要写供方和需方。」
  *   ⇒ ① 纸面标题 `送货单`(打印层文档名也改);② **不印供方/需方签章框**;
  *   其余与采购订单同款:品牌行、信息区(付款方式/是否含税)、注意事项;行表无 单价/小计,
  *   总计行只留数量合计。
- *   2026-11-24:「图片的送货单要带二维码」⇒ 页头右上角一个二维码,内容见 {@link deliveryNoteQrText}
- *   (全部行的 订单编号@物料编码@数量)。二维码要现算(qrcode 异步出图)⇒ 本函数改成 **async**,
- *   调用方一律 `await`(与 printProductionTask 同款)。
+ *   **2026-12-15 用户口径「现在打印无金额不需要带二维码了」**:2026-11-24 加在页头右上角的那个
+ *   二维码(全部行 `订单编号@物料编码@数量`)已去掉,单张与合单({@link printPuDeliveryNoteMerged})
+ *   都不再出码;要恢复只把 `qr` 那段加回来(取数口径见 git 历史 / 该口径文档)。
+ *   函数签名仍是 async(调用方一律 `await`,与 printProductionTask 同款),改动只删二维码。
  * @param doc  头数据(同 printPuOrder)
  * @param lines 行数据(同 printPuOrder:物料编码/物料名称/规格型号/单价/单位/数量/金额/预计到货日期/备注)
  * @param {{onDone?:Function}} [opts] 打印层摘掉后回调一次(同 printPuOrder)
@@ -354,16 +342,6 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => '<tr>' + Array.from({ length: 7 },
         (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>').join('')
-  // 二维码(2026-11-24):出图失败不挡出纸 —— 纸面其余内容照打,控制台留 warn
-  const qrText = deliveryNoteQrText(doc, printRows)
-  let qr = ''
-  if (qrText) {
-    try {
-      const lib = qrLib()
-      if (!lib) throw new Error('qrcode lib unavailable')
-      qr = await lib.toDataURL(qrText, { margin: 1, errorCorrectionLevel: 'M' })
-    } catch (e) { console.warn('[print-formats] 送货单二维码生成失败:', e?.message || e) }
-  }
   const body = PU_SHEET_CSS
     + PU_BRAND_HTML
     + '<h1>送货单</h1>'
@@ -375,7 +353,6 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<span class="f">付款方式：<span class="v s">${esc(doc['付款方式'])}</span></span>`
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
-    + (qr ? `<div class="hdqr"><img src="${qr}" alt=""/></div>` : '')
     + '</div>'
     + '<table><thead><tr>'
     + ['物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '交期要求', '备注']
@@ -395,13 +372,13 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
 /**
  * 采购订单·送货单·**合单版**(2026-12-07 用户口径「无金额打印(送货单)也需要有和合单生单一样的功能」)
  *
- * <p>与单张送货单同一套版面(CSS/品牌/注意事项),差别只有三处:
+ * <p>与单张送货单同一套版面(CSS/品牌/注意事项),差别只有两处:
  * <ol>
  *   <li>抬头「订单编号」= 本次合单的**全部订单号**(`、` 连接),并注明张数;</li>
- *   <li>行表多一列 **订单编号** —— 合单后只靠单号才知道这行原来属于哪张订单;</li>
- *   <li>二维码按行出 `来源订单号@物料编码@数量`,不拿表头第一个单号冒充(与出货单同一坑)。</li>
+ *   <li>行表多一列 **订单编号** —— 合单后只靠单号才知道这行原来属于哪张订单。</li>
  * </ol>
  * 赠品数量列 = 有赠品才印(手填值随行传入;不计价、只进合计)。
+ * **2026-12-15 与单张送货单同批去掉了二维码**(用户口径「打印无金额不需要带二维码了」)。
  */
 export async function printPuDeliveryNoteMerged(doc, lines, opts) {
   const rows = (Array.isArray(lines) ? lines : []).filter((l) => l && (l['物料编码'] || l['物料名称']))
@@ -420,11 +397,6 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
   const pad = Math.max(0, 4 - printRows.length)
   const totalQty = sumKeepScale(printRows.map((l) => l['数量'])) ?? 0
   const orderNos = [...new Set(printRows.map((l) => String(l['来源订单号'] || '').trim()).filter(Boolean))]
-  const qrText = printRows.map((l) => [
-    String(l['来源订单号'] || doc['单据编号'] || '').trim(),
-    String(l['物料编码'] ?? '').trim(),
-    fmtNum(l['数量']),
-  ].join('@')).filter((rec) => rec.replace(/@/g, '') !== '').join(';')
   const padRow = '<tr>' + Array.from({ length: 8 }, (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>'
   const trs = printRows.map((l) => '<tr>'
     + `<td class="no">${esc(l['来源订单号'])}</td>`
@@ -433,14 +405,6 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<td>${esc(fmtDate(l['预计到货日期']) || fmtDate(doc['交货日期']))}</td>`
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => padRow).join('')
-  let qr = ''
-  if (qrText) {
-    try {
-      const lib = qrLib()
-      if (!lib) throw new Error('qrcode lib unavailable')
-      qr = await lib.toDataURL(qrText, { margin: 1, errorCorrectionLevel: 'M' })
-    } catch (e) { console.warn('[print-formats] 合单送货单二维码生成失败:', e?.message || e) }
-  }
   const headNo = orderNos.length ? orderNos.join('、') : String(doc['单据编号'] || '')
   const body = PU_SHEET_CSS
     + PU_BRAND_HTML
@@ -453,7 +417,6 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'])}</span></span>`
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
-    + (qr ? `<div class="hdqr"><img src="${qr}" alt=""/></div>` : '')
     + '</div>'
     + '<table><thead><tr>'
     + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '交期要求', '备注']
@@ -483,21 +446,24 @@ export function printQcReturn(doc, lines) {
     + `<td>${esc(l['不良原因'])}</td><td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')
   const body = '<style>'
+    // 与采购订单/送货单同批打样加固(2026-12-09):补 @page 钉死纸型方向、线 1px→1.5px 且转纯黑、
+    // 字号 11px→12px;同样是无 @page 的两张纸面之一,不声明纸型就跟随驱动默认方向。
+    + '@page{size:A4 portrait;margin:10mm}'
     + '.hd{text-align:center}'
     + '.hd .cn{font-size:22px;font-weight:700;letter-spacing:2px}'
     + '.hd .en{font-size:13px;margin:2px 0}'
     + '.hd .tel{font-size:12px;margin-bottom:8px}'
     + 'h1{font-size:20px;text-align:center;margin:4px 0 12px;letter-spacing:16px;font-weight:700}'
-    + '.top{display:flex;align-items:flex-end;gap:24px;margin-bottom:8px;font-size:12px}'
+    + '.top{display:flex;align-items:flex-end;gap:24px;margin-bottom:8px;font-size:12.5px}'
     + '.top .f{white-space:nowrap}.top .f b{font-weight:400}'
-    + '.top .v{display:inline-block;border-bottom:1px solid #444;padding:0 30px 1px 4px}'
+    + '.top .v{display:inline-block;border-bottom:1px solid #000;padding:0 30px 1px 4px}'
     + '.top .grow{flex:1}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-    + 'th,td{border:1px solid #444;padding:5px;font-size:11px;word-break:break-all;vertical-align:middle}'
-    + 'th{background:#f2f2f2;font-weight:600}'
+    + 'th,td{border:1.5px solid #000;padding:5px;font-size:12px;word-break:break-all;vertical-align:middle}'
+    + 'th{background:#f2f2f2;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
     + 'td.r{text-align:right}td.c{text-align:center}'
-    + '.memo{border:1px solid #444;border-top:none;padding:6px 8px;font-size:12px}'
-    + '.sign{display:flex;border:1px solid #444;border-top:none;padding:8px;font-size:12px}'
+    + '.memo{border:1.5px solid #000;border-top:none;padding:6px 8px;font-size:12px}'
+    + '.sign{display:flex;border:1.5px solid #000;border-top:none;padding:8px;font-size:12px}'
     + '.sign span{flex:1}'
     + '</style>'
     + '<div class="hd"><div class="cn">' + esc(COMPANY.name) + '</div>'
@@ -685,7 +651,7 @@ export async function printProductionTask(rows) {
     + '.hd{text-align:center;margin-bottom:6px}'
     + '.hd .t{font-size:20px;font-weight:700;letter-spacing:6px}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-    + 'th,td{border:1px solid #444;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
+    + 'th,td{border:1.5px solid #000;padding:4px 5px;font-size:11px;word-break:break-all;vertical-align:middle}'
     + 'th{background:#f2f2f2;font-weight:600}'
     + 'td.qr{text-align:center;padding:2px}td.qr img{width:64px;height:64px}'
     + '</style>'
@@ -1372,7 +1338,7 @@ export async function schedPlanSheetHtml(rows, dates, opts = {}) {
     + '.hd{text-align:center;margin:0 0 6px}'
     + '.hd .t{font-size:20px;font-weight:700;letter-spacing:5px}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed;border:1.5px solid #222}'
-    + `th,td{border:1px solid #666;padding:${pad};font-size:${fs};line-height:1.3;word-break:break-all;vertical-align:middle}`
+    + `th,td{border:1px solid #000;padding:${pad};font-size:${fs};line-height:1.3;word-break:break-all;vertical-align:middle}`
     + `th{background:#f2f2f2;font-weight:600;text-align:center;font-size:${thFs};line-height:1.25;border-bottom:1.5px solid #222}`
     + `th.dt{white-space:nowrap;padding:3px 0;font-size:${dateHeadFs};line-height:1.15;letter-spacing:0}`
     + 'td.r{text-align:right;white-space:nowrap;padding-right:4px}'

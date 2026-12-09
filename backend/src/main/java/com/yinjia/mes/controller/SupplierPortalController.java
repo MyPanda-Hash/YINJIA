@@ -43,9 +43,17 @@ import java.util.Map;
 public class SupplierPortalController {
 
     private final SupplierPortalService portal;
+    /** 内部账号看「历史送货单打印」页要面板查看权(与菜单入口同源,2026-12-15) */
+    private final com.yinjia.mes.service.PanelPermissionService perm;
+    /** 按送货单打材料码:登记逻辑在 PuLabelService(与「打印材料码」同一个服务) */
+    private final com.yinjia.mes.service.PuLabelService puLabel;
 
-    public SupplierPortalController(SupplierPortalService portal) {
+    public SupplierPortalController(SupplierPortalService portal,
+                                    com.yinjia.mes.service.PanelPermissionService perm,
+                                    com.yinjia.mes.service.PuLabelService puLabel) {
         this.portal = portal;
+        this.perm = perm;
+        this.puLabel = puLabel;
     }
 
     // ============ 供应商端 ============
@@ -83,6 +91,78 @@ public class SupplierPortalController {
     @GetMapping("/order")
     public ApiResult<Map<String, Object>> order(@RequestParam String docNo) {
         return ApiResult.ok(portal.orderDetail(docNo));
+    }
+
+    // ============ 历史送货单打印(2026-12-15) ============
+    // 用户口径:「供应商打印的时候,对应有个历史送货单打印……根据对应的送货单查找历史的送货单,
+    //   然后选择对应送货单,进去可以打印对应的材料码,然后也有记录。并且这个历史送货单页面
+    //   可以加一个勾选已打印材料码的过滤。」
+    //   · GET  /deliveryNotes        送货单清单(供应商只出自己的;内部账号看全部,要 SUPPLIER_PU_ORDER 查看权)
+    //   · GET  /deliveryNote?docNo=  一张送货单(头 + 行 + 已打材料码记录;canPrint = 还没打过)
+    //   · POST /deliveryNote/labels  按这张送货单打材料码(**只能打一次**,每行填每箱数量)
+
+    /** 历史送货单清单(onlyUnlabeled = 只看还没打过材料码的) */
+    @GetMapping("/deliveryNotes")
+    public ApiResult<Map<String, Object>> deliveryNotes(@RequestParam(required = false) String keyword,
+                                                        @RequestParam(required = false) String start,
+                                                        @RequestParam(required = false) String end,
+                                                        @RequestParam(defaultValue = "false") boolean onlyUnlabeled,
+                                                        @RequestParam(defaultValue = "1") int pageNo,
+                                                        @RequestParam(defaultValue = "20") int pageSize) {
+        requireDeliveryNoteView();
+        return ApiResult.ok(portal.deliveries(keyword, start, end, onlyUnlabeled, pageNo, pageSize));
+    }
+
+    /** 一张历史送货单(头 + 行 + 已打材料码记录) */
+    @GetMapping("/deliveryNote")
+    public ApiResult<Map<String, Object>> deliveryNote(@RequestParam String docNo) {
+        requireDeliveryNoteView();
+        return ApiResult.ok(portal.deliveryDetail(docNo));
+    }
+
+    /**
+     * 按这张送货单打材料码(2026-12-15 用户口径「只能打印一次,填写每箱数量后就能打印出来,
+     * 并且可以正常作废。在打印材料码那里也有占位记录」)。
+     * body = { docNo, prodDate?, lines: [{采购订单行id, 每箱数量}] }
+     */
+    @PostMapping("/deliveryNote/labels")
+    @SuppressWarnings("unchecked")
+    public ApiResult<Map<String, Object>> deliveryNoteLabels(@RequestBody Map<String, Object> body) {
+        requireDeliveryNoteView();
+        // 2026-12-15 第二轮:支持**整批**(合单送货单一次落 N 张 MP 记录)—— docNos 数组优先,兼容单个 docNo
+        List<String> docNos = new java.util.ArrayList<>();
+        if (body.get("docNos") instanceof List<?> l) {
+            for (Object o : l) if (o != null) docNos.add(String.valueOf(o).trim());
+        }
+        String single = body.get("docNo") == null ? "" : String.valueOf(body.get("docNo")).trim();
+        if (docNos.isEmpty() && !single.isEmpty()) docNos.add(single);
+        if (docNos.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
+        String prodDate = body.get("prodDate") == null ? "" : String.valueOf(body.get("prodDate"));
+        List<Map<String, Object>> lines = new java.util.ArrayList<>();
+        if (body.get("lines") instanceof List<?> l) {
+            for (Object o : l) if (o instanceof Map<?, ?> m) lines.add(new java.util.LinkedHashMap<>((Map<String, Object>) m));
+        }
+        return ApiResult.ok(puLabel.printFromDeliveries(docNos, prodDate, lines,
+                SupplierPortalService.currentUserName()));
+    }
+
+    /**
+     * 历史送货单打印页的查看/打码闸门(2026-12-15):
+     * <ul>
+     *   <li>供应商会话:数据范围由 {@link SupplierPortalService} 按登录态编码强制过滤(猜别人的单号也取不到);</li>
+     *   <li>内部账号:要「供应商采购打印」面板的查看权(与菜单入口同源);</li>
+     *   <li>停用中的供应商账号:直接拒(与门户其它接口一致)。</li>
+     * </ul>
+     */
+    private void requireDeliveryNoteView() {
+        String code = portal.currentSupplierCode();
+        if (code == null) {
+            perm.requirePanelView(com.yinjia.mes.service.QueryService.SUPPLIER_PANEL_CODE);
+            return;
+        }
+        if (code.isEmpty()) {
+            throw new org.springframework.security.access.AccessDeniedException("供应商账号已停用,请联系采购部");
+        }
     }
 
     /** 打印留痕(谁、何时、打了哪张单) */

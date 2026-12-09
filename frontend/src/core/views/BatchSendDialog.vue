@@ -22,26 +22,11 @@
     <div v-loading="loading" class="bsd">
       <div class="bsd-bar">
         <span class="bsd-chip">{{ tt('采购订单') }}: {{ sourceNo }}</span>
-        <!-- 批次号(2026-10-04 用户口径「在生单时批次号就可以修改」):按「**当天 yyyyMMdd**」
-             预填(服务端 batchFlowLines 的 nextBatchNo,与生单同源),**这里就能改**,确定后按此号落库;
-             清空则后端按公式重新取号;「恢复默认」把人工值退回预填值。 -->
-        <span class="bsd-chip bsd-batch">
-          {{ tt('批次号') }}:
-          <el-input
-            v-model="batchNo"
-            size="small"
-            class="bsd-batch-inp"
-            :disabled="batchLocked"
-            :placeholder="tt('生单时按当天日期生成')"
-            maxlength="100"
-            clearable
-          />
-          <el-button
-            v-if="!batchLocked && batchNo !== nextBatchNo"
-            link type="primary" size="small" class="bsd-batch-reset"
-            @click="batchNo = nextBatchNo"
-          >{{ tt('恢复默认') }}</el-button>
-          <span v-if="batchLocked" class="bsd-batch-lock">{{ tt('已按材料码批次号锁定') }}</span>
+        <!-- 批次号(2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01。根据不同物料编码来
+             识别,不同物料可以是相同的批次号」):号在**明细行**,每行按「物料 + 当天」自动取号
+             (`yyyyMMdd-NN`);整单不再有一个输入框 —— 行上的号见表格「批次号」列(生单结果里回显真号)。 -->
+        <span class="bsd-chip bsd-batch-note">
+          {{ tt('批次号') }}: <b>{{ tt('按物料自动取号（日期-01）') }}</b>
         </span>
         <span class="bsd-chip bsd-ratio">
           {{ tt('超送比例') }}:
@@ -70,6 +55,9 @@
                 @cell-dblclick="onRowDblclick">
         <el-table-column type="selection" width="38" :selectable="rowSelectable" />
         <el-table-column prop="行号" :label="tt('行号')" width="44" />
+        <!-- 批次号(2026-12-15):本行**将得到**的号(服务端按「物料 + 当天」预告,生单结果里回显真号)。
+             上下两层都有这一列 —— 已打印层的号是材料码带来的(标签上的事实),上层是自动取号。 -->
+        <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
         <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
         <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="100" show-overflow-tooltip />
         <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="82" show-overflow-tooltip />
@@ -174,7 +162,7 @@
       <div v-if="printedRows.length" class="bsd-printed">
         <div class="bsd-printed-title">
           {{ tt('已打印待生单') }}
-          <span class="bsd-tip">{{ tt('勾选即按该批次号生单；勾到多个批次号会按号分成多张单据') }}</span>
+          <span class="bsd-tip">{{ tt('勾选即按该行自己的批次号生单（标签上的号原样沿用，同一张单可以带多个号）') }}</span>
         </div>
         <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
           :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked"
@@ -277,8 +265,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onUnmounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, nextTick, onUnmounted, reactive, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 // 生单行构造:勾选是权威(未勾选的行不生成)—— 纯函数,见 core/selection/batchSendLines.js
@@ -313,9 +301,6 @@ const picked = ref([])         // 上层(原行)勾选 —— el-table 当前勾
 const overRatio = ref(0)       // 系统默认比例(0~1)
 const overRatioPct = ref(5)    // 本次生效比例(%):可调,生单时随请求带给后端
 const batches = ref([])
-/** 本批批次号:服务端按「供应商编码去 YJ- 前缀 + 当天」预填(与生单同源),**可人工改** */
-const nextBatchNo = ref('')
-const batchNo = ref('')
 /** 两层共用一个「本次送料数量」映射:行键唯一(隔离行是 `...#行id@打印行id`),不会撞 */
 const qtyOf = reactive({})
 /** 赠品数量(2026-12-04 用户口径「生单上加入赠品数量」):与本次送料数量并列的第二个量。
@@ -370,13 +355,6 @@ const rows = computed(() => allRows.value.filter((r) => r.rowKind !== 'printed')
 /** 下层:已打印的隔离行 */
 const printedRows = computed(() => allRows.value.filter((r) => r.rowKind === 'printed'))
 const printedPicked = ref([])
-/** 下层勾选行涉及的批次号(1 个 ⇒ 顶部批次号锁死为该号;>1 个 ⇒ 按号分组各出一张单) */
-const printedBatches = computed(() => [...new Set(
-  printedPicked.value.filter((r) => r['批次号']).map((r) => r['批次号']),
-)])
-const batchLocked = computed(() => printedBatches.value.length === 1)
-// 勾了已打印行 ⇒ 批次号以材料码为准(标签已印在实物上,系统只能服从)
-watch(printedBatches, (bs) => { if (bs.length === 1) batchNo.value = bs[0] })
 /** 已生单的隔离行(剩余=0)不允许再勾;其余行照旧 */
 function rowSelectable(row) {
   return capOf(row) > 0
@@ -498,8 +476,6 @@ async function load() {
     overRatio.value = Number(res?.overRatio || 0)
     overRatioPct.value = Math.round(overRatio.value * 100)
     batches.value = res?.batches || []
-    nextBatchNo.value = String(res?.nextBatchNo || '')
-    batchNo.value = nextBatchNo.value      // 预填 = 公式算出来的号;用户可在对话框里改
     Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
     for (const r of allRows.value) qtyOf[r.lineKey] = Number(r.剩余数量) > 0 ? Number(r.剩余数量) : 0
     // 仓库/仓位档案(采购订单这一跳才需要):取一次,失败也不阻断生单
@@ -611,55 +587,26 @@ async function confirm() {
       if (g > 0) l.giftQty = g
     }
   }
-  const rowOf = (lineKey) => allRows.value.find((r) => r.lineKey === lineKey) || {}
-  const isPrinted = (l) => rowOf(l.lineKey).rowKind === 'printed'
-  const resvKeys = [...new Set(lines.filter(isPrinted).map((l) => String(rowOf(l.lineKey)['批次号'] || '')).filter(Boolean))]
-  if (resvKeys.length > 1 && lines.some((l) => !isPrinted(l))) {
-    ElMessage.warning(tt('勾选了多个已打印批次号时不能同时送未打印量：请先按已打印行生单，或把未打印量分开操作'))
-    return
-  }
-  if (resvKeys.length > 1) {
-    try {
-      await ElMessageBox.confirm(
-        `${tt('已打印隔离行涉及多个批次号，将按批次号分成多张单据生成：')}\n${resvKeys.join('、')}`,
-        tt('分批生单'), { type: 'info' })
-    } catch { return }
-  }
-  // 目标批次号分组:隔离行取**它自己的号**;原行取顶部输入框的号 ——
-  // 勾了隔离行时顶部已被锁定为该号,于是"未打印量"自然并进同一张单(整单同一个号)。
-  const byBatch = new Map()
-  for (const l of lines) {
-    const target = (isPrinted(l) ? String(rowOf(l.lineKey)['批次号'] || '') : '') || String(batchNo.value || '').trim()
-    if (!byBatch.has(target)) byBatch.set(target, [])
-    byBatch.get(target).push(l)
-  }
   saving.value = true
   try {
-    const post = (payload) => engine.batchFlowGenerate({
+    // 2026-12-15:号在**明细行**(后端按「物料 + 当天」逐行取号,已打印行沿用标签上的号),
+    // 一张单可以带多个号 ⇒ 不再按号分组拆单,也不传整单 batchNo。
+    const res = await engine.batchFlowGenerate({
       sourcePanel: props.sourcePanel, targetPanel: props.targetPanel, sourceNo: props.sourceNo,
-      overRatio: ratio.value, ...payload,
+      overRatio: ratio.value, lines,
     })
-    const made = []
-    for (const [target, g] of byBatch) {
-      made.push(await post({ lines: g, batchNo: target }))
-    }
-    // 批次号已在生单这一刻定稿 —— 提示里回显**真号**(res['批次号']),不再是"以后再取"
-    if (made.length === 1) {
-      const res = made[0]
-      const no = String(res?.['批次号'] || batchNo.value || nextBatchNo.value || '')
-      ElMessage.success(no
-        ? `${tt('已生成')} ${res['编号']}（${tt('批次号')} ${no}）`
-        : `${tt('已生成')} ${res['编号']}`)
-    } else {
-      ElMessage.success(`${tt('已按批次号生成')} ${made.length} ${tt('张单据')}：`
-        + made.map((r) => `${r['编号']}(${r['批次号']})`).join('、'))
-    }
-    const first = made[0] || {}
+    // 批次号已在生单这一刻定稿 —— 提示里回显**真号**:全单唯一一个号就报它,
+    // 多物料单报"共 N 个号"(单头没有号,见后端 out.批次号列表)
+    const nos = (Array.isArray(res?.['批次号列表']) ? res['批次号列表'] : []).filter(Boolean)
+    const one = String(res?.['批次号'] || '')
+    const tail = one ? `${tt('批次号')} ${one}`
+      : (nos.length ? `${tt('批次号')} ${nos.length} ${tt('个')}：${nos.join('、')}` : '')
+    ElMessage.success(`${tt('已生成')} ${res['编号']}${tail ? `（${tail}）` : ''}`)
     emit('generated', {
-      panel: first.gotoPanel || props.targetPanel,
-      no: first['编号'],
-      batchNo: String(first['批次号'] || ''),
-      count: made.length,
+      panel: res?.gotoPanel || props.targetPanel,
+      no: res?.['编号'],
+      batchNo: one,
+      count: 1,
       silent: true,      // 本对话框已把"生成了几张"说清了,列表页不用再说一遍
     })
     emit('update:modelValue', false)
@@ -675,12 +622,9 @@ async function confirm() {
 .bsd { display: flex; flex-direction: column; gap: 8px; }
 .bsd-bar { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12.5px; color: #46586e; }
 .bsd-chip { background: #f2f6fa; border: 1px solid #e1e8f0; border-radius: 4px; padding: 2px 8px; }
-/* 批次号(可在生单时改):输入框与 chip 同高,宽 190 够放 「KBL-20261003」 这类号 */
-.bsd-batch { display: inline-flex; align-items: center; gap: 4px; }
-.bsd-batch-inp { width: 190px; }
-.bsd-batch-reset { padding: 0 2px; }
-/* 勾了已打印行 ⇒ 批次号以材料码为准(输入框禁用 + 说明) */
-.bsd-batch-lock { color: #b88230; }
+/* 批次号(2026-12-15):整单不再有输入框 —— 号按物料逐行取,这里只作口径说明 */
+.bsd-batch-note { color: #46586e; }
+.bsd-batch-note b { color: #1e6fb8; font-weight: 600; }
 /* 上下两层:上层原行明细 / 下层已打印隔离行(2026-10-04) */
 .bsd-printed { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
 .bsd-printed-title { font-size: 12.5px; color: #46586e; display: flex; gap: 8px; align-items: baseline; }

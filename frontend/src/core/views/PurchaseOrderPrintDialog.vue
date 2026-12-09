@@ -27,10 +27,25 @@
             <el-radio-button value="noamount">{{ tt('无金额') }}</el-radio-button>
           </el-radio-group>
         </span>
+        <!-- 纸型/方向(2026-12-09 用户口径「要能适应打印机自动调节横着打还是竖着打」):
+             浏览器拿不到打印机的纸型,所以把选择权交给用户一次、并记在本机。
+             「自动」= 不改纸型,按打印机默认纸排版(驱动默认纸配对了就印得对)。 -->
+        <span class="pup-chip pup-fmt">
+          {{ tt('纸型') }}：
+          <el-select v-model="paper" size="small" style="width:170px" @change="onPaperChange">
+            <el-option v-for="p in PRINT_PAPERS" :key="p.id" :label="tt(p.label)" :value="p.id" />
+          </el-select>
+        </span>
       </div>
       <!-- 这句话是口径本身,别删:用户最容易误解的就是"是不是改了订单数量";
            末句是 2026-11-17 客户口径(未勾选的行置灰且不可填)的说明 -->
-      <div class="pup-tip">{{ tt('勾选要打印的明细行，并填写本次打印数量；只影响这张报表，不改动订单数据') }} · {{ tt('未勾选的明细行置灰、不能填写') }}</div>
+      <div class="pup-tip">
+        {{ tt('勾选要打印的明细行，并填写本次打印数量；只影响这张报表，不改动订单数据') }}
+        · {{ tt('未勾选的明细行置灰、不能填写') }}
+        · {{ tt('双击行添加备注') }}
+        <!-- 赠品行只有无金额(送货单)有:这一句只在那个版式下挂出来 -->
+        <template v-if="!showAmount"> · {{ tt('赠品在纸上单独占一行') }}</template>
+      </div>
       <!-- 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
            已送/已打印/剩余可打只作参考列,不再卡打印数量。 -->
       <div class="pup-quota-tip">
@@ -81,7 +96,7 @@
       <!-- 未勾选的行置灰 + 行内不可填(2026-11-17 客户口径「没有勾选为灰色而且不能有输入」):
            灰类见 core/selection/pickRowStyle.js,样式在 styles/index.css -->
       <el-table ref="tableRef" :data="rows" row-key="__key" border size="small" :height="mainTableHeight"
-        :row-class-name="rowClassOf" @selection-change="onPicked">
+        :row-class-name="rowClassOf" @selection-change="onPicked" @row-dblclick="onRowDblclick">
         <el-table-column type="selection" width="42" />
         <el-table-column prop="行号" :label="tt('行号')" width="64" />
         <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="120" show-overflow-tooltip />
@@ -119,6 +134,18 @@
         <el-table-column v-if="showAmount" :label="tt('小计')" width="104" align="right">
           <template #default="{ row }">{{ amountText(row) }}</template>
         </el-table-column>
+        <!-- 备注(2026-12-15 用户口径「直接打印无金额和打印合单生单有区别(缺少备注)」+
+             同日第二轮「备注应该是双击增加的,有金额也需要。不是带入采购订单的行备注。
+             和合单生单一样手动加」):
+             **两个版式都有这一列**,默认空,只能**双击行手动填**;不再带出订单行备注
+             (bl_pu_order.备注)—— 纸面只印这里填的东西,与合单送货单(MergedDeliveryNoteDialog)
+             同一套交互与提示词。有金额的纸面(银嘉采购订单)本来也有「备注」列,所以两版都补齐。 -->
+        <el-table-column :label="tt('备注')" min-width="150">
+          <template #default="{ row }">
+            <span class="pup-remark" :class="{ 'pup-remark-empty': !remarkOf[row.__key] }"
+              :title="tt('双击行添加备注')">{{ remarkOf[row.__key] || tt('双击添加备注') }}</span>
+          </template>
+        </el-table-column>
         <el-table-column :label="tt('交期要求')" width="104">
           <template #default="{ row }">{{ row['预计到货日期'] || head['交货日期'] || '' }}</template>
         </el-table-column>
@@ -129,6 +156,7 @@
         <span>
           {{ tt('已选') }} <b>{{ picked.length }}</b> / {{ rows.length }} {{ tt('行') }} ·
           {{ tt('数量合计') }}：<b>{{ qtyText(totalQty) }}</b>
+          <span v-if="!showAmount"> · {{ tt('赠品合计') }}：<b>{{ qtyText(totalGift) }}</b></span>
           <span v-if="showAmount"> · {{ tt('金额合计') }}：<b>{{ moneyText(totalAmount) }}</b></span>
         </span>
       </div>
@@ -309,6 +337,9 @@ import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 import { sumKeepScale } from '@core/panel/sumTotals'
 import { puOrderLineAmount } from '@core/panel/puPrintAmount'
+// 打印纸型/方向(2026-12-09):「自动」= 不改纸型、跟随打印机默认;其余显式钉死横竖。
+// 选择按**本机**记忆(同一台电脑的同一台打印机),换机器/换纸时改一次即可。
+import { PRINT_PAPERS, loadPaperPref, savePaperPref } from '@core/panel/printProfile'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
 
@@ -334,6 +365,9 @@ const lines = ref([])
 /** 版式:amount=有金额,noamount=无金额(两个报表同一张弹窗) */
 const fmt = ref('amount')
 const showAmount = computed(() => fmt.value === 'amount')
+/** 纸型/方向(2026-12-09):默认 `auto` = 跟随打印机;改了即记本机,下次自动回填 */
+const paper = ref(loadPaperPref())
+function onPaperChange(v) { savePaperPref(null, v) }
 /** 宽表(带金额 13 列,含 已送/已打印/剩余可打)按 1460px 排;小屏退回 96vw */
 const dlgWidth = 'min(1460px, 96vw)'
 const tableRef = ref(null)
@@ -344,6 +378,8 @@ const openRecPanels = ref(['own'])
 const qtyOf = reactive({})
 /** 行键 → 赠品数量(2026-12-07:只在无金额/送货单版式手填,不填 = 0) */
 const giftOf = reactive({})
+/** 行键 → 备注(2026-12-15:只在无金额/送货单版式可填;默认 = 订单行备注,双击行修改) */
+const remarkOf = reactive({})
 /** 采购订单行id → { 可打印上限, 小数位数 }(2026-11-09:打印数量按超送+单位精度封顶) */
 const quotaOf = ref({})
 /** 超送比例(百分数,来自系统参数 receive_over_ratio;取不到时 null) */
@@ -538,9 +574,39 @@ function onQtyChange(row) {
 function amountText(row) {
   return moneyText(amountOf(row))
 }
+/**
+ * 双击行添加备注(2026-12-15:与合单送货单 MergedDeliveryNoteDialog 同一套交互)。
+ * **两个版式都能填**(2026-12-15 第二轮用户口径「有金额也需要」);默认空、只认手动填的值。
+ * @param {object} row   表格行(带 __key)
+ * @param {object} column 列(未用)
+ * @param {Event}  event  双击事件:点在输入框/勾选框上不弹窗(与合单同一条守卫)
+ */
+async function onRowDblclick(row, column, event) {
+  if (!row) return
+  const t = event?.target
+  if (t && typeof t.closest === 'function'
+      && t.closest('input,button,textarea,.el-input,.el-checkbox,.el-select')) return
+  try {
+    // 说明文字用中性口径:本弹窗既出送货单(无金额)也出采购订单(有金额),两边都有「备注」列
+    const { value } = await ElMessageBox.prompt(tt('备注会印在这张单据该行'), tt('添加备注'), {
+      inputValue: remarkOf[row.__key] || '',
+      confirmButtonText: tt('确定'),
+      cancelButtonText: tt('取消'),
+      inputPlaceholder: tt('可选，最多 200 字'),
+      inputValidator: (v) => String(v || '').length <= 200 || tt('最多 200 字'),
+    })
+    remarkOf[row.__key] = String(value || '').trim()
+  } catch { /* 取消 */ }
+}
 const totalQty = computed(() => {
   const vals = []
   for (const r of rows.value) if (pickedKeys.value.has(r.__key)) vals.push(qtyOf[r.__key])
+  return sumKeepScale(vals) ?? 0
+})
+/** 赠品合计(2026-12-15:与合单送货单弹窗同口径 —— 只合计**勾选行**的赠品数量) */
+const totalGift = computed(() => {
+  const vals = []
+  for (const r of rows.value) if (pickedKeys.value.has(r.__key)) vals.push(giftOf[r.__key])
   return sumKeepScale(vals) ?? 0
 })
 const totalAmount = computed(() => {
@@ -566,6 +632,7 @@ async function load() {
   quotaOf.value = {}
   Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
   Object.keys(giftOf).forEach((k) => delete giftOf[k])
+  Object.keys(remarkOf).forEach((k) => delete remarkOf[k])
   // 需方联系人:候选名单每次开窗重取(别人刚加过的人这里也能看到);默认选第一条
   loadBuyerContacts()
   try {
@@ -600,6 +667,8 @@ async function load() {
       qtyOf[keyOf(l, i)] = Number.isFinite(v) ? v : undefined
       // 赠品数量默认 0(只在无金额版式可填;留空/0 = 没有赠品)
       giftOf[keyOf(l, i)] = 0
+      // 备注默认空(2026-12-15 第二轮用户口径:不是带入订单行备注,和合单生单一样手动加;双击行可补)
+      remarkOf[keyOf(l, i)] = ''
     })
     // 打印额度已在上面的 Promise.all 里取到并先行落地(见注释:precision 要赶在首渲染前)
     // 默认全选(与材料码弹窗同款便利):大部分打印就是整单打,勾选仍是权威
@@ -691,6 +760,10 @@ async function confirm() {
     打印数量: Number(qtyOf[r.__key]),
     // 赠品数量(2026-12-07):只在无金额版式有意义;有金额时不带,后端按 0 处理
     赠品数量: showAmount.value ? 0 : Number(giftOf[r.__key] || 0),
+    // 备注(2026-12-15 第二轮用户口径「有金额也需要…和合单生单一样手动加」):
+    // 两个版式都带,**空串也显式传** —— 后端只有 remarkIn == null 时才回落订单行备注,
+    // 传 '' 才算"本行没备注"(否则会偷偷把订单行备注印上去)。
+    备注: String(remarkOf[r.__key] || ''),
   }))
   busy.value = true
   try {
@@ -706,10 +779,11 @@ async function confirm() {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false   // onDone 可能比下面的赋值先到(打印被拒/层摘得快)
-    // await:无金额版(送货单)要现算二维码(2026-11-24 送货单带码)⇒ 已改成 async;有金额版返回布尔,await 同样成立
+    // await:两个版式的出纸函数签名都是 async(2026-12-15 送货单去二维码后仍保持 async,调用点不必区分)
     const ok = await printFn(doc.value, printRows, {
       // 需方联系人/联系方式 = 弹窗里选的那一组(2026-11-11);无金额(送货单)不印签章框,给了也不用
       buyer: buyerOf(),
+      paper: paper.value,
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },
     })
     if (!ok) {
@@ -762,6 +836,7 @@ async function doReprint(row) {
     let printDone = false
     await printFn(doc.value, printRows, {
       buyer: buyerOf(),   // 重打也用当前选中的需方联系人(2026-11-11)
+      paper: paper.value,
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },
     })
     ElMessage.success(`${tt('已重打（第 {n} 次）').replace('{n}', res['打印次数'] ?? '')} ${res['单据编号']}`)
@@ -789,9 +864,10 @@ async function doTwin(row) {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false
-    // await:无金额版(送货单)要现算二维码(2026-11-24 送货单带码)⇒ 已改成 async;有金额版返回布尔,await 同样成立
+    // await:两个版式的出纸函数签名都是 async(2026-12-15 送货单去二维码后仍保持 async,调用点不必区分)
     const ok = await printFn(doc.value, printRows, {
       buyer: buyerOf(),
+      paper: paper.value,
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },
     })
     if (!ok) {
@@ -841,6 +917,9 @@ async function doVoid(row) {
 .pup-fmt { display: inline-flex; align-items: center; gap: 6px; }
 .pup-tip { font-size: 12.5px; color: #8a6d3b; background: #fdf6e3; border: 1px solid #f5e3b3; border-radius: 4px; padding: 3px 8px; }
 .pup-quota-tip { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #8a6d3b; background: #fdf6e3; border: 1px dashed #f5e3b3; border-radius: 4px; padding: 3px 8px; }
+/* 备注格(2026-12-15):与合单送货单同款 —— 有值正常色,空值灰斜体提示「双击添加备注」 */
+.pup-remark { display: block; min-height: 18px; color: #46586e; cursor: text; }
+.pup-remark-empty { color: #a8b3bf; font-style: italic; }
 /* 需方联系人/联系方式(2026-11-11):与上方单据信息同排,窄屏自动换行 */
 .pup-buyer { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12.5px; color: #46586e; }
 .pup-buyer-item { display: inline-flex; align-items: center; gap: 4px; }

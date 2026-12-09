@@ -18,8 +18,12 @@
  *   要先确认全局没有同名样式),或直接用 `#yj-print-host` 前缀收窄——本工程全局 CSS 里
  *   `.card/.f/.lb/.v/.qr` 等只在 scoped 样式里出现(`src/styles/index.css` 无这些类),故可直接用。
  */
+import { PRINT_BASE_CSS, paperCss } from './printProfile.js'
+
 export const PRINT_HOST_ID = 'yj-print-host'
 const PRINT_CSS_ID = 'yj-print-host-css'
+/** 纸型覆盖样式(@page)的 id:挂在**打印层内部**,不进 head —— 见 doPrint 前的注入处 */
+const PRINT_PAPER_ID = 'yj-print-paper'
 /** 兜底清理:某些浏览器不触发 afterprint(定时器挂 3 分钟后自己摘层;打印对话框停得久也不至于被提前摘掉) */
 const PRINT_GUARD_MS = 180000
 
@@ -31,6 +35,8 @@ let pendingCleanup = null
  * @param {string} title 打印期间的 document.title(打印页眉/另存 PDF 的默认文件名)
  * @param {string} bodyHtml 待打印内容(可带 <style>);建议自带 `@page{size:…}` 控制纸张
  * @param {Object} [opts] 可选项
+ * @param {string} [opts.paper] 纸型/方向覆盖:`auto|A4|A4L|ROLL241`(见 `printProfile.PRINT_PAPERS`)。
+ *   不传 = 不改纸型,按模板自带的 `@page`/打印机默认走。
  * @param {Function} [opts.onDone] **打印结束**(afterprint / 兜底清理)后回调一次。
  *   用途:调用方原来在 `window.print()` 之后**紧接着**刷新数据/重绘 —— 而打印对话框打开期间
  *   渲染进程被浏览器占着,这时再发请求 + 重绘,界面看起来就是"卡死"(2026-10-29 供应商现场)。
@@ -60,6 +66,18 @@ export function printInPage(title, bodyHtml, opts) {
     host.id = PRINT_HOST_ID
     host.innerHTML = bodyHtml
     document.body.appendChild(host)
+    // 纸型/方向(2026-12-09):`opts.paper` 显式指定 @page(取值见 printProfile.PRINT_PAPERS)。
+    // ⚠ 必须挂在**打印层内部**(body 里、模板 <style> **之后**):同级 @page 规则**后写者胜**,
+    //   挂在 head 里会被模板自带的 `@page{size:…}` 盖掉,横竖怎么调都没反应。
+    //   不传 = 不改纸型(按模板自带 @page 走);`auto` = 注入 `size:auto` 覆盖模板的 A4,
+    //   让浏览器跟随打印机默认纸 —— 这才是真正的"自动横竖"。
+    const paperRule = paperCss(opts?.paper)
+    if (paperRule) {
+      const ps = document.createElement('style')
+      ps.id = PRINT_PAPER_ID
+      ps.textContent = paperRule
+      host.appendChild(ps)
+    }
     const style = document.createElement('style')
     style.id = PRINT_CSS_ID
     // 屏幕上完全看不到这一层;打印时只留它,并把 html/body 的高度/溢出复位
@@ -75,6 +93,9 @@ export function printInPage(title, bodyHtml, opts) {
       + 'background:#fff!important;margin:0!important;padding:0!important}'
       + '#yj-print-host{display:block!important;height:auto!important;overflow:visible!important;'
       + 'position:static!important;left:auto!important;opacity:1!important;width:auto!important;z-index:auto!important}}'
+      // 打印基线(2026-12-09,见 printProfile.js 头):线一律纯黑 + 背景色强制打印。
+      // 放在这里 = 一次覆盖**所有**版式,不用去 15 个模板里各改一遍。
+      + PRINT_BASE_CSS
     document.head.appendChild(style)
     window.addEventListener?.('afterprint', cleanup)
     pendingCleanup = cleanup

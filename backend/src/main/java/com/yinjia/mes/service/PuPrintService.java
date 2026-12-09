@@ -5,6 +5,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -45,6 +47,8 @@ public class PuPrintService {
 
     /** 单号前缀:报表打印记录 → MP-yyyy-MM-nnnn(走 s_allno 号池;FormNoService 已登记本表) */
     private static final String PREFIX = "MP";
+    /** 合并批次号的日期段(2026-12-15):MB-yyyyMMddHHmmss-NNNN,合单一次 N 张记录共用一个 */
+    private static final DateTimeFormatter MERGE_BATCH_FMT = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     /** 采购订单面板码 / 订单头表 / 订单行表 */
     private static final String PANEL = "PU_ORDER";
     private static final String ORDER_HEAD = "bd_pu_order";
@@ -235,7 +239,7 @@ public class PuPrintService {
      */
     @Transactional
     public Map<String, Object> print(String orderNo, String format, List<Map<String, Object>> rows, String user) {
-        return printInternal(orderNo, format, rows, user, true);
+        return printInternal(orderNo, format, rows, user, true, null);
     }
 
     /**
@@ -243,9 +247,10 @@ public class PuPrintService {
      *
      * @param linkTwin 是否做「有金额 ↔ 无金额」互相对应(单张打印要;合单送货单不要 ——
      *                 合单是几张订单各落一份无金额记录,不该跟别的纸配成一对)
+     * @param mergeBatch 合单批次号(2026-12-15:合单一次落 N 张记录写同一个号;单张打印传 null)
      */
     private Map<String, Object> printInternal(String orderNo, String format, List<Map<String, Object>> rows,
-                                              String user, boolean linkTwin) {
+                                              String user, boolean linkTwin, String mergeBatch) {
         String no = str(orderNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少采购订单号");
         String fmt = FMT_NO_AMOUNT.equals(str(format)) ? FMT_NO_AMOUNT : FMT_AMOUNT;
@@ -329,10 +334,10 @@ public class PuPrintService {
         double qtySum = round4(qtyTotal);
         Double amtSum = (FMT_AMOUNT.equals(fmt) && hasAmt) ? round4(amtTotal) : null;
         jdbc.update("INSERT INTO " + HEAD + " ([单据编号],[单据日期],[采购订单号],[供应商编码],[打印版式],"
-                        + " [打印人],[打印时间],[打印次数],[行数],[数量合计],[金额合计],asp_user1,asp_time1,asp_cancel)"
-                        + " VALUES (?,?,?,?,?,?,SYSDATETIME(),1,?,?,?,?,SYSDATETIME(),'N')",
+                        + " [打印人],[打印时间],[打印次数],[行数],[数量合计],[金额合计],[合并批次],asp_user1,asp_time1,asp_cancel)"
+                        + " VALUES (?,?,?,?,?,?,SYSDATETIME(),1,?,?,?,?,?,SYSDATETIME(),'N')",
                 docNo, LocalDate.now(), no, str(order.get("supplierCode")), fmt, user,
-                outLines.size(), qtySum, amtSum, user);
+                outLines.size(), qtySum, amtSum, mergeBatch, user);
         for (Map<String, Object> l : outLines) {
             jdbc.update("INSERT INTO " + LINE + " ([单据编号],[采购订单行id],[行号],[物料编码],[物料名称],"
                             + " [规格型号],[单位],[订单数量],[打印数量],[赠品数量],[单价],[小计],[税率%],[交期要求],[备注],"
@@ -402,6 +407,10 @@ public class PuPrintService {
         if (orders == null || orders.isEmpty()) throw new IllegalArgumentException("请至少选择一张采购订单");
         List<Map<String, Object>> combined = new ArrayList<>();
         List<String> heads = new ArrayList<>();
+        // 合并批次(2026-12-15 用户口径「合单后的一批单要可以一起打印材料码」):
+        //   这一批 N 张 MP 记录写同一个号,历史送货单打印页据此成组多选、一次出整批标签
+        String mergeBatch = "MB-" + LocalDateTime.now().format(MERGE_BATCH_FMT)
+                + "-" + String.format("%04d", java.util.concurrent.ThreadLocalRandom.current().nextInt(10000));
         String supplierCode = "";
         String supplierName = "";
         double qtyTotal = 0d;
@@ -432,7 +441,7 @@ public class PuPrintService {
             } else if (!supplierCode.equals(str(head.get("c")))) {
                 throw new IllegalArgumentException("合单送货单只能选同一供应商的采购订单:" + orderNo);
             }
-            Map<String, Object> one = printInternal(orderNo, FMT_NO_AMOUNT, lines, user, false);
+            Map<String, Object> one = printInternal(orderNo, FMT_NO_AMOUNT, lines, user, false, mergeBatch);
             heads.add(str(one.get("单据编号")));
             for (Object o : (List<?>) one.get("lines")) {
                 @SuppressWarnings("unchecked")

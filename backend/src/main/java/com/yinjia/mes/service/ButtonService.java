@@ -216,6 +216,10 @@ public class ButtonService {
             //   (见 COPY_DOC_PANELS 与 PanelConfigService 的注入)。
             case "复制单据" -> copyDocToDraft(def, formData);
             case "审核" -> audit(def, formData);
+            // 跳检审核(2026-12-09 用户口径,只服务来料检验单):**不填合格数量**也能把整单审掉,
+            //   全部按「送检数量」进采购入库单、不生成暂收退回单 —— 生产加急绕开检验等待;
+            //   之后的检验数据记录照常补,补完不再影响下游(入库单已出)。见 skipInspectionAudit。
+            case "跳检审核" -> skipInspectionAudit(def, formData);
             case "弃审" -> unaudit(def, formData);
             // 审批流(照搬 light-mes:草稿→提交审批→审批中→通过/驳回;弃审全留痕)
             case "提交审批" -> submitApproval(def, formData);
@@ -1462,6 +1466,9 @@ public class ButtonService {
         // 明细列在 yj_field 里是 editable=0(见 tools/migrate-batch-no-on-generate.sql),
         // 行上的号只由这一处维护;非批次面板/无该列时内部直接返回,不做任何写入。
         batchService.syncBatchNo(def, no, user);
+        // 来料检验单「不合格率」= 派生列,落库后由服务端按库里数量重算(2026-12-09 用户口径):
+        //   不信前端传值,也不要求用户手填 —— 与「不合格品处理单·不合格品比例」同一份格式化口径。
+        if ("QC_INSP".equals(def.code())) refreshInspNgRate(no);
         // 分批送料**占用自洽**(2026-11-24 客户报障「生单 4000、这里只有 200」):
         // 占用 form_flow_link.linked_quantity 与批次台账 batch_qty 原先只在生单那一刻写一次,
         // 之后在草稿里改暂收单行的「数量」不回写 ⇒ 该订单行的「已送」虚高、「剩余」被吃光,
@@ -2439,6 +2446,10 @@ public class ButtonService {
             Map<String, Object> row = rows.get(i);
             if (row == null) continue;
             for (PanelRegistry.FieldDef f : required) {
+                // 2026-12-09 跳检审核/让步全收:来料检验行「是否全部入库=是」时合格数量允许留空
+                //   (该行按送检数量全量进采购入库,见 inspAutoPurchaseIn);其它面板/字段口径不动。
+                if ("QC_INSP".equals(def.code()) && "合格数量".equals(f.label())
+                        && "是".equals(nz(row.get("是否全部入库")))) continue;
                 Object v = row.get(f.col());
                 if (v == null || String.valueOf(v).isBlank()) {
                     throw new IllegalStateException("明细第 " + (i + 1) + " 行「" + f.displayName()
@@ -2450,10 +2461,21 @@ public class ButtonService {
 
     /** 行表是否有软删列 asp_cancel(老表可能没有 —— 没有就不加过滤条件,别让整条校验抛"列名无效") */
     private boolean hasSoftDeleteCol(String table) {
+        return hasColumn(table, "asp_cancel");
+    }
+
+    /**
+     * 表里有没有这一列(2026-12-09 抽出来给「凡新列都要能降级」的校验用)。
+     *
+     * <p>为什么不用 {@code IF COL_LENGTH(...)}:那是迁移脚本的写法;运行期要让**没跑迁移**的库
+     * 走"没有这一列"的分支(而不是整条链路报「列名无效」),只能先查 sys.columns 再拼串。
+     */
+    private boolean hasColumn(String table, String column) {
+        if (table == null || table.isBlank() || column == null || column.isBlank()) return false;
         try {
             Integer n = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = 'asp_cancel'",
-                    Integer.class, table);
+                    "SELECT COUNT(*) FROM sys.columns WHERE object_id = OBJECT_ID(?) AND name = ?",
+                    Integer.class, table, column);
             return n != null && n > 0;
         } catch (Exception e) {
             return false;
@@ -2474,9 +2496,13 @@ public class ButtonService {
     private void ensureInspOkQtyPresent(List<Map<String, Object>> items) {
         for (int i = 0; i < items.size(); i++) {
             Map<String, Object> it = items.get(i);
+            // 2026-12-09:「是否全部入库=是」的行不要求合格数量(按送检数量全量入库,见 inspAutoPurchaseIn);
+            //   空值/否照旧必填 —— 那些行审核后按 合格数量 分流入库、按 不合格数量 走退料。
+            if (it != null && "是".equals(nz(it.get("是否全部入库")))) continue;
             Object v = it == null ? null : it.get("合格数量");
             if (v == null || String.valueOf(v).isBlank()) {
-                throw new IllegalStateException("明细第 " + (i + 1) + " 行合格数量不能为空");
+                throw new IllegalStateException("明细第 " + (i + 1) + " 行合格数量不能为空"
+                        + "（整批入库请在行上把「是否全部入库」选为「是」）");
             }
         }
     }
@@ -2499,8 +2525,14 @@ public class ButtonService {
         if (def.lineTable() == null || def.lineTable().isBlank()) return;
         // ⚠ 必须排除软删行(asp_cancel='Y'):保存会"软删旧行 + 插新行",界面看不到旧行(getFormDescriptor 滤掉),
         //   但不过滤的话旧行(合格数量还是 NULL)会先撞上这道闸门 —— 实测"补了合格数量还是审不过"。
+        // 2026-12-09:「是否全部入库=是」的行**不要求合格数量、也不报数量差异** ——
+        //   该行按送检数量全量进采购入库(见 inspAutoPurchaseIn),合格数量本来就允许留空
+        //   (跳检审核/让步全收)。其它行口径一字不改。
+        //   列不存在(= 迁移还没跑)时按"没有该列"降级,不让审核直接报「列名无效」。
+        String allInSel = hasColumn(def.lineTable(), "是否全部入库")
+                ? ", [是否全部入库]" : ", CAST(NULL AS nvarchar(10)) AS [是否全部入库]";
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT [物料编码], [合格数量], [不合格数量], [送检数量] FROM " + def.lineTable()
+                "SELECT [物料编码], [合格数量], [不合格数量], [送检数量]" + allInSel + " FROM " + def.lineTable()
                         + " WHERE [单据编号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y' ORDER BY id", no);
         List<String> shortfalls = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
@@ -2511,18 +2543,20 @@ public class ButtonService {
                 throw new IllegalStateException("明细第 " + line + " 行送检数量必须大于 0，请先补全"
                         + "（没有送检数量的行不参与检验，请直接删掉）");
             }
+            boolean allIn = "是".equals(nz(row.get("是否全部入库")));
             Object ok = row.get("合格数量");
-            if (ok == null || String.valueOf(ok).isBlank()) {
+            if (!allIn && (ok == null || String.valueOf(ok).isBlank())) {
                 throw new IllegalStateException("明细第 " + line + " 行合格数量不能为空，请先补全"
-                        + "（审核后按 合格数量 / 不合格数量 分流入库与退料）");
+                        + "（审核后按 合格数量 / 不合格数量 分流入库与退料；若要整批入库请在行上把「是否全部入库」选为「是」）");
             }
-            double okQty = numOf(ok);
+            double okQty = allIn && (ok == null || String.valueOf(ok).isBlank()) ? 0d : numOf(ok);
             double badQty = numOf(row.get("不合格数量"));
             double sentQty = numOf(sent);
             if (okQty + badQty > sentQty + 1e-9) {
                 throw new IllegalStateException("明细第 " + line + " 行 合格数量(" + trimZero(okQty)
                         + ")+不合格数量(" + trimZero(badQty) + ") 超过送检数量(" + trimZero(sentQty) + ")，请核对后再审核");
             }
+            if (allIn) continue;   // 全收行没有"未判定差额"这回事
             double gap = sentQty - okQty - badQty;
             if (gap > 1e-9) {
                 shortfalls.add("第" + line + "行 " + str(row.get("物料编码"))
@@ -3993,6 +4027,73 @@ public class ButtonService {
             throw new IllegalStateException("「" + label + "」" + docNo + " 当前是「" + status + "」,必须已审核才能入库");
     }
 
+
+    /**
+     * **跳检审核**(2026-12-09 用户口径,只服务来料检验单 QC_INSP)。
+     *
+     * <p>用户原话:「来料检验单加一个跳检审核按钮,可以不输入来料检验的合格数量,直接审核全部到
+     *   采购入库单里面去。但是不影响后面的检验记录等,他们可以补检验但是已经不影响下面流程了。
+     *   为了处理生产加急的问题」。
+     *
+     * <p><b>做法</b>:把整单所有未作废明细行写成「是否全部入库=是」——分流逻辑只认这一列
+     * (单点真源,见 {@link #inspAutoPurchaseIn} / {@link #inspAutoReturn}),再走**普通审核**:
+     * <ul>
+     *   <li>「合格数量」不再必填(是 的行由 {@link #ensureInspOkQtyFilledForAudit} 放行);</li>
+     *   <li>采购入库按**送检数量**全量生成(合格+不合格一起收),**不生成暂收退回单**;</li>
+     *   <li>单据照常变「已审核」,检验数据记录(QC_INSP_REC)之后照常填写/审批 ——
+     *       那条链只影响内部流程与品质监控,不会再改已生成的入库单(用户口径「已经不影响下面流程了」)。</li>
+     * </ul>
+     *
+     * <p><b>为什么先"释放"合格数量</b>:不把合格数量硬补成送检数量 —— 用户明确要「按送检数量全部入库,
+     * **合格数量留空**」,留空才看得出这一批没真正检验过;而入库实收由 是否全部入库=是 决定,不依赖合格数量。
+     *
+     * <p>权限与「审核」完全同一把尺子(走 {@link #audit}):无审批权 / 编制审批分离 / 已提交审批 / 两级审批
+     * 面板的拒绝口径一字不改。备注里留一行「跳检审核」痕迹(单据上可见,本单无打印模板 ⇒ 不上纸)。
+     */
+    private Map<String, Object> skipInspectionAudit(PanelRegistry.PanelDef def, Map<String, Object> formData) {
+        if (!"QC_INSP".equals(def.code()))
+            throw new IllegalStateException("「跳检审核」只用于来料检验单:" + def.code());
+        String no = requireNo(formData);
+        ensureDocExists(def, no);
+        // 只服务草稿/修改中(与直审同一口径)。已审核/审批中的提示交给 audit 兜底,这里先给一句更准的。
+        String st = String.valueOf(docStatusOf(def.code(), no).get("status"));
+        if ("已审核".equals(st)) throw new IllegalStateException("单据已是已审核状态,无需再跳检审核");
+        if ("审批中".equals(st) || "待二级审批".equals(st))
+            throw new IllegalStateException("该单已提交审批:请用「审批通过」完成审批,不能跳检审核");
+        if ("已作废".equals(st) || "已中止".equals(st))
+            throw new IllegalStateException("已作废/已中止单据不可跳检审核");
+        int n = jdbc.update("UPDATE qc_insp_detail SET 是否全部入库 = N'是', asp_user2 = ?, asp_time2 = GETDATE()"
+                + " WHERE 单据编号 = ? AND ISNULL(asp_cancel, 'N') <> 'Y'", currentUserName(), no);
+        if (n == 0) throw new IllegalStateException("本单没有明细行,无法跳检审核(请先补明细或删除本单)");
+        // 不合格率按数量重算一遍(与保存路径同一份实现);跳检行没有不合格数量 ⇒ 留空。
+        refreshInspNgRate(no);
+        writeSkipInspectRemark(def, no);
+        log.info("[QC_INSP] 跳检审核 {}:{} 行全部按送检数量进采购入库(不检验、不生退料)", no, n);
+        Map<String, Object> out = new LinkedHashMap<>(audit(def, formData));
+        out.put("跳检行数", n);
+        return out;
+    }
+
+    /** 跳检审核留痕:写进表头「备注」(用户口径同 2026-12-04 的数量差异确认:单上可见、不上纸) */
+    private void writeSkipInspectRemark(PanelRegistry.PanelDef def, String no) {
+        try {
+            PanelRegistry.FieldDef f = def.byLabel("备注");
+            if (f == null || def.headTable() == null || def.headTable().isBlank()) return;
+            String col = f.col();
+            String stamp = java.time.LocalDateTime.now()
+                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            String line = "【跳检审核】未做来料检验,全部按送检数量进采购入库(不生成退料单)("
+                    + currentUserName() + " " + stamp + ")";
+            if (line.length() > 400) line = line.substring(0, 400) + "…";
+            jdbc.update("UPDATE " + def.headTable() + " SET [" + col + "] = LEFT(CASE WHEN ISNULL([" + col
+                            + "], N'') = N'' THEN ? ELSE [" + col + "] + N'；' + ? END, 500) WHERE ["
+                            + def.codeCol() + "] = ?",
+                    line, line, no);
+        } catch (RuntimeException e) {
+            // 备注列缺失/超长不该把审核干掉(留痕失败只告警,§5①)
+            log.warn("[QC_INSP] 跳检审核写备注失败 panel={} no={} : {}", def.code(), no, e.getMessage());
+        }
+    }
 
     /**
      * 直接「审核」:草稿(或修改中)→ 已审核,**一步到位**。
@@ -7315,6 +7416,59 @@ public class ButtonService {
         });
     }
 
+    // ══════════════════════════════════════════════════════════════════════════
+    // 来料检验单·明细「不合格率」(2026-12-09 用户口径)
+    //   「来料检验单加一个不合格率,带到采购入库单那边过去,不合格率不是为了退货,可能只有几个料
+    //     不合格没有问题。客户这边不用直接就退,基本上是全部入库的」
+    //   ⇒ 口径 = 不合格数量 ÷ 送检数量 × 100,百分比文本(如 20%),**只记录、不参与退货判定**;
+    //     检验行算一遍、随链带到采购入库明细行(仓库看得到这批货的不良比例)。
+    //   格式与「不合格品处理单·不合格品比例」逐字一致(一位小数、去尾零),前端同一份
+    //   frontend/src/core/views/sheetAutoRatio.js#ratioPercentText。
+    // ══════════════════════════════════════════════════════════════════════════
+
+    /** 不合格率文本:算不出(送检 ≤ 0)返回空串 —— 调用方据此留空,不写 '0%' 混淆"没检验"与"全合格"。 */
+    static String inspNgRateText(double bad, double sent) {
+        if (!(sent > 1e-9)) return "";
+        return trimZero(Math.round(bad / sent * 1000.0) / 10.0) + "%";
+    }
+
+    /**
+     * 该检验行要进采购入库的数量(2026-12-09):
+     * 「是否全部入库=是」⇒ **送检数量**(合格+不合格全收);否/空 ⇒ 合格数量(既有口径)。
+     * 与 {@link #inspAutoReturn} 的分流判据同一列,两处必须一致。
+     */
+    private static double inboundQtyOf(Map<String, Object> r) {
+        if (r == null) return 0d;
+        if ("是".equals(nz(r.get("是否全部入库")))) return numOr(r.get("送检数量"));
+        return numOr(r.get("合格数量"));
+    }
+
+    /** 该行是否「整批入库」(是) —— 为空按否(保持既有"合格入库 / 不良退料"口径) */
+    private static boolean receiveAllOf(Map<String, Object> r) {
+        return r != null && "是".equals(nz(r.get("是否全部入库")));
+    }
+
+    /**
+     * 按库里的行重算来料检验明细「不合格率」(保存后与审核前各调一次)。
+     * 列不存在(迁移没跑)只告警,不影响保存/审核。
+     */
+    private void refreshInspNgRate(String no) {
+        if (no == null || no.isBlank()) return;
+        if (!hasColumn("qc_insp_detail", "不合格率")) return;
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT id, 不合格数量, 送检数量 FROM qc_insp_detail"
+                            + " WHERE 单据编号 = ? AND ISNULL(asp_cancel, 'N') <> 'Y'", no);
+            for (Map<String, Object> r : rows) {
+                String rate = inspNgRateText(numOr(r.get("不合格数量")), numOr(r.get("送检数量")));
+                jdbc.update("UPDATE qc_insp_detail SET 不合格率 = ? WHERE id = ?",
+                        rate.isEmpty() ? null : rate, r.get("id"));
+            }
+        } catch (RuntimeException e) {
+            log.warn("[QC_INSP] 重算不合格率失败 no={} : {}", no, e.getMessage());
+        }
+    }
+
     /**
      * 来料检验单(QC_INSP)审核后,把 合格数量>0 的明细行自动生成采购入库单(PURCHASE_IN)草稿:
      * 实收数量=合格数量;存货编码/存货名称/规格型号 ← 物料编码/物料名称/型号;行仓库 ← 仓库代码;
@@ -7329,6 +7483,9 @@ public class ButtonService {
      */
     private void inspAutoPurchaseIn(String panelCode, String no, String user) {
         if (!"QC_INSP".equals(panelCode)) return;
+        // 派生列先把「不合格率」按库里数量重算一遍(用户口径「加一个不合格率,带到采购入库单那边过去」):
+        // 老单/未保存过的新列都能在下游落值,不依赖前端传值。
+        refreshInspNgRate(no);
         Integer linked = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code='QC_INSP' AND source_form_no=?"
                         + " AND target_panel_code='PURCHASE_IN' AND link_status='ACTIVE'", Integer.class, no);
@@ -7344,6 +7501,14 @@ public class ButtonService {
             throw new IllegalStateException("本检验单已有一张**已审核**的采购入库单,不能再重复生成。"
                     + "请先弃审那张入库单(或直接改它),再回来审核检验单");
         }
+        // 2026-12-09:多取「是否全部入库 / 不合格数量 / 不合格率」——
+        //   · 是 ⇒ 该行按**送检数量**全量进采购入库(不生成暂收退回单);
+        //   · 不合格率随链带到入库行(用户口径「带到采购入库单那边过去」)。
+        //   列不存在(迁移没跑)时按"没有该列"降级,不让审核直接报「列名无效」。
+        String allInSel = hasColumn("qc_insp_detail", "是否全部入库")
+                ? ", 是否全部入库" : ", CAST(NULL AS nvarchar(10)) AS 是否全部入库";
+        String rateSel = hasColumn("qc_insp_detail", "不合格率")
+                ? ", 不合格率" : ", CAST(NULL AS nvarchar(50)) AS 不合格率";
         List<Map<String, Object>> rows = jdbc.queryForList(
                 // 2026-10-15:原先 SELECT 里没有「单位」,而下面 line.put("单位", ...) 恒拿 NULL 被守卫挡掉
                 //   (注释写着"退回行另有单位列,原先只写计量单位 → 单位全空"却没把列取回来)⇒ 补进 SELECT。
@@ -7354,13 +7519,17 @@ public class ButtonService {
                         // ⚠ 仓位:标签叫「仓位」、物理列叫 **仓位编码**(AGENTS §5① label ≠ 列名);
                         //   下面 r.get("仓位") 取的是别名 —— 2026-11-28 之前漏取,「先吃上游仓位」那段恒走预设。
                         + " 采购单号," + " 仓位编码 AS 仓位,"
-                        + " 送检数量, 赠品数量, 部门名称, 生产日期, 备注, 现存量"
+                        + " 批次号,"
+                        + " 送检数量, 赠品数量, 部门名称, 生产日期, 备注, 现存量, 不合格数量"
+                        + allInSel + rateSel
                         + " FROM qc_insp_detail"
                         // 2026-10-04:特采判定已移到「暂收退料单」按钮 —— 检验行不再分流,
                         // 合格数量>0 一律进采购入库单(特采与否由退料单→特采单那条链表达)
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", no);
+        // 入库口径(2026-12-09):「是否全部入库=是」⇒ 送检数量全量入库;否则按合格数量(既有口径)。
+        //   两种都只收**实收 > 0**的行 —— 0 数量行会在入库单上留一条空行,没有意义。
         List<Map<String, Object>> pass = rows.stream()
-                .filter(r -> numOr(r.get("合格数量")) > 0).toList();
+                .filter(r -> inboundQtyOf(r) > 1e-9).toList();
         if (pass.isEmpty()) return;
         List<Map<String, Object>> heads = jdbc.queryForList(
                 "SELECT 供应商代码, 供应商, 采购订单号, 批次号, 批次键"
@@ -7369,6 +7538,9 @@ public class ButtonService {
         if (heads.isEmpty()) throw new IllegalStateException("检验单头不存在:" + no);
         Map<String, Object> h = heads.get(0);
         List<Map<String, Object>> items = new ArrayList<>();
+        // 每行产出几条入库明细(正常行 + 可能的赠品行)—— 下面写链路 target_line_key 时按它跳号,
+        // 否则"第 1 行带赠品"会把后续行全错位到别人的目标行上。
+        List<Integer> madePerPass = new ArrayList<>();
         for (Map<String, Object> r : pass) {
             Map<String, Object> line = new LinkedHashMap<>();
             line.put("存货编码", r.get("物料编码"));
@@ -7380,11 +7552,17 @@ public class ButtonService {
             //   算术全在 GiftSplit.pickQty;赠品数量为 0 的老数据走原路径(实收 = 合格数量)。
             double sentQty = numOr(r.get("送检数量"));
             double giftQty = numOr(r.get("赠品数量"));
-            double passedQty = numOr(r.get("合格数量"));
+            // 2026-12-09:「是否全部入库=是」⇒ 实收基数是**送检数量**(合格+不合格全收),
+            //   否则仍是合格数量(既有口径)。合格数量留空(跳检审核)时是 0,只有全收行能走通。
+            double passedQty = inboundQtyOf(r);
             double[] split = giftQty > GiftSplit.EPS
                     ? GiftSplit.pickQty(sentQty, giftQty, passedQty)
                     : new double[]{passedQty, 0d};
             line.put("实收数量", split[0]);
+            // 不合格率随链带入(用户口径「带到采购入库单那边过去」):只记录,不参与任何退货判定。
+            String ngRate = nz(r.get("不合格率"));
+            if (ngRate.isEmpty()) ngRate = inspNgRateText(numOr(r.get("不合格数量")), sentQty);
+            if (!ngRate.isEmpty()) line.put("不合格率", ngRate);
             line.put("计量单位", r.get("计量单位"));
             if (r.get("单位") != null) line.put("单位", r.get("单位")); // 退回行另有「单位」列(2026-09-21 补齐,原先只写计量单位 → 单位全空)
             line.put("单价", r.get("单价"));
@@ -7408,8 +7586,11 @@ public class ButtonService {
             if (r.get("采购单号") != null) line.put("源单编号", r.get("采购单号"));
             // 现存量(2026-11-12 用户口径):采购链透传字段,检验行 → 采购入库行,隐藏但全流程都在
             if (r.get("现存量") != null) line.put("现存量", r.get("现存量"));
-            // 批次号随链带入采购入库行(2026-09-20 分批送料:同一批次可反查四单)
-            if (h.get("批次号") != null && !String.valueOf(h.get("批次号")).isBlank()) line.put("批次号", h.get("批次号"));
+            // 批次号逐行随链带入采购入库行(2026-12-15:号在明细行,按该行自己的号继承;
+            // 检验单头只在全单唯一时才有号,不能再拿头部那个号盖全行 —— 那会把多物料单串成同一个号)
+            String rowBatch = nz(r.get("批次号"));
+            if (rowBatch.isEmpty()) rowBatch = nz(h.get("批次号"));   // 老单(行上没号)退回单头号
+            if (!rowBatch.isEmpty()) line.put("批次号", rowBatch);
             // 行仓库(2026-09-23 正名):检验行「仓库代码」的值(名称形)落入库行「仓库」——
             // 单据选仓库字段已全局统一叫「仓库」(migrate-wh-field-rename),参照/必填/推送兜底同列
             Object wh = r.get("仓库代码");
@@ -7425,6 +7606,7 @@ public class ButtonService {
                 if (binA != null) line.put("仓位", binA);
             }
             items.add(line);
+            int made = 1;
             // ★ 赠品行(2026-12-04):同一物料再落一行 —— 0 价 0 金额、采购订单行号 0、是否赠品=是。
             //   数量 = max(0, 合格 − 正常) 且不超过申报赠品(GiftSplit.pickQty);短装时赠品先被扣,
             //   所以「正常 1000 + 赠 100、合格 800」在这里落成 正常 800 + **没有赠品行**。
@@ -7439,7 +7621,9 @@ public class ButtonService {
                 gl.put("是否赠品", "是");
                 gl.put("采购订单行号", "0");
                 items.add(gl);
+                made++;
             }
+            madePerPass.add(made);
         }
         Map<String, Object> head = new LinkedHashMap<>();
         head.put("单据日期", LocalDate.now().toString()); // 创建当日,不继承检验单日期(2026-09-17 口径)
@@ -7449,9 +7633,11 @@ public class ButtonService {
         if (h.get("采购订单号") != null && !String.valueOf(h.get("采购订单号")).isBlank()) {
             head.put("采购订单号", h.get("采购订单号"));
         }
-        // 批次号随链带入(2026-10-04 口径:号在生单那一刻就写好了,逐站继承,不再有"审核时回填");
-        // 老单(口径上线前)此处仍可能是空 —— 由 saveDoc→BatchService.syncBatchNo 兜底取号,不会留空。
-        if (h.get("批次号") != null && !String.valueOf(h.get("批次号")).isBlank()) head.put("批次号", h.get("批次号"));
+        // 单头批次号(2026-12-15 用户口径「明细行带批次号,单头不带」):**全单只有一个号**才写,
+        // 多物料单留空;老单(检验行全部没号)仍退回检验单头那个号,保持历史行为。
+        String headBatch = uniformBatchOf(items);
+        if (headBatch.isEmpty()) headBatch = nz(h.get("批次号"));
+        if (!headBatch.isEmpty()) head.put("批次号", headBatch);
         // 批次键随链带入:链路身份(按批次反查/链路终点解析用),与批次号各司其职。
         if (h.get("批次键") != null) head.put("批次键", h.get("批次键"));
         head.put("外部单据号", no);
@@ -7470,18 +7656,28 @@ public class ButtonService {
         head.put("detail", Map.of("items", items));
         Map<String, Object> saved = save(piDef, head, false);
         String piNo = String.valueOf(saved.get("编号"));
-        // 行级占用 + 入库单号回填(目标行按保存顺序取 id,与 pass 一一对应)
+        // 行级占用 + 入库单号回填(目标行按保存顺序取 id;每行可能产出 1~2 条目标行 ⇒ 按 madePerPass 跳号)
         List<Integer> tgtIds = jdbc.queryForList(
                 "SELECT id FROM bl_purchase_in WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id",
                 Integer.class, piNo);
-        for (int i = 0; i < pass.size() && i < tgtIds.size(); i++) {
+        int tgtIdx = 0;
+        for (int i = 0; i < pass.size(); i++) {
             Map<String, Object> r = pass.get(i);
-            jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
-                            + " target_panel_code, target_form_no, target_line_key, inventory_code,"
-                            + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
-                            + " VALUES ('QC_INSP', ?, ?, 'PURCHASE_IN', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)",
-                    no, no + "#" + r.get("id"), piNo, piNo + "#" + tgtIds.get(i), r.get("物料编码"),
-                    r.get("送检数量"), r.get("合格数量"), h.get("批次号"), h.get("批次键"), user);
+            // 2026-12-09:占用数量 = 该行**实际进入库单**的数量(全收行 = 送检数量,否则合格数量),
+            //   与上面实收口径同源;写合格数量会让"全收行"的占用看起来缺了不合格那部分。
+            double linkedQty = inboundQtyOf(r);
+            Integer tgtId = tgtIdx < tgtIds.size() ? tgtIds.get(tgtIdx) : null;
+            tgtIdx += i < madePerPass.size() ? madePerPass.get(i) : 1;
+            if (tgtId != null) {
+                jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
+                                + " target_panel_code, target_form_no, target_line_key, inventory_code,"
+                                + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
+                                + " VALUES ('QC_INSP', ?, ?, 'PURCHASE_IN', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)",
+                        no, no + "#" + r.get("id"), piNo, piNo + "#" + tgtId, r.get("物料编码"),
+                        r.get("送检数量"), linkedQty,
+                        // 2026-12-15:占用链上的批号逐行落(该行自己的号;老单退回单头号)
+                        nz(r.get("批次号")).isEmpty() ? headBatch : nz(r.get("批次号")), h.get("批次键"), user);
+            }
             jdbc.update("UPDATE qc_insp_detail SET 入库单号 = ?, asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?",
                     piNo, user, r.get("id"));
         }
@@ -7511,8 +7707,32 @@ public class ButtonService {
      *   TH-2026-09-0002~0004 行数量全空。教训:生单写入的标签必须**按目标面板注册动态解析**,不能写死单侧血统
      *   的字面量——同因顺手补了 头「检验单号」(rebuild 血统缺字段行,溯源断链,配套 migrate-qcreturn-srcfix)。
      */
-    /** 目标面板明细字段标签解析:按候选顺序取第一个已注册的标签(多血统字段名兼容,如 退货数量/数量) */
-    private static String pickDetailLabel(PanelRegistry.PanelDef def, String... candidates) {
+    /**
+     * 目标明细行们的**单头批次号**(2026-12-15):只有「**整单只有一个物料、且号也只有一个**」才返回它,
+     * 否则返回空串。
+     *
+     * <p>用途:单头「批次号」只在单物料单上写(用户口径「明细行带批次号,单头不带」)。
+     * ⚠ 判据是**物料只有一个**,不是"号只有一个" —— 用户明确「不同物料可以是同一个批次号」,
+     * 两张不同物料的号撞在一起时,单头照样不能带(带了就等于指着两种料说"这是同一批")。
+     * 老单(检验行全部没号)由调用方再退回检验单头那个号,保持历史行为。
+     */
+    private static String uniformBatchOf(List<Map<String, Object>> items) {
+        String found = "";
+        java.util.Set<String> materials = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> it : items) {
+            for (String k : new String[]{"物料编码", "存货编码", "产品编码", "材料编码"}) {
+                String mc = nz(it.get(k));
+                if (!mc.isEmpty()) { materials.add(mc); break; }
+            }
+            String b = nz(it.get("批次号"));
+            if (b.isEmpty()) continue;
+            if (found.isEmpty()) found = b;
+            else if (!found.equals(b)) return "";
+        }
+        return materials.size() <= 1 ? found : "";
+    }
+
+    /** 目标面板明细字段标签解析:按候选顺序取第一个已注册的标签(多血统字段名兼容,如 退货数量/数量) */    private static String pickDetailLabel(PanelRegistry.PanelDef def, String... candidates) {
         java.util.Set<String> labels = new java.util.HashSet<>();
         for (PanelRegistry.FieldDef f : def.fieldsAt("detail")) labels.add(f.label());
         for (String c : candidates) if (labels.contains(c)) return c;
@@ -7545,14 +7765,18 @@ public class ButtonService {
                 "SELECT id, 物料编码, 物料名称, ISNULL(NULLIF(规格型号, N''), 型号) AS 规格型号,"
                         + " ISNULL(NULLIF(送检数量,0), 数量) AS 送检数量,"
                         + " ISNULL(NULLIF(不合格数量,0), 不良数量) AS 不合格数量,"
-                        + " 备注, 单位, 计量单位, 单价, 采购订单行号, 采购单号, 现存量"
+                        + (hasColumn("qc_insp_detail", "是否全部入库")
+                            ? " 是否全部入库," : " CAST(NULL AS nvarchar(10)) AS 是否全部入库,")
+                        + " 备注, 单位, 计量单位, 单价, 采购订单行号, 采购单号, 现存量, 批次号"
                         + " FROM qc_insp_detail"
                         // 2026-12-02 客户口径:让步接收不再由系统判定 —— 客户把数量填进「合格数量」即可,
                         //   故这里只认「不合格数量」:有不合格就生成暂收退回单,没有再谈特采。
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", no);
-        // 逐行筛:① 没有不合格数量 ② 已分流过(幂等)
+        // 逐行筛:① 没有不合格数量 ② 已分流过(幂等) ③「是否全部入库=是」不下推退料
+        //   (2026-12-09 用户口径:整批入库 ⇒ 不合格数量也进了采购入库,再退料就重复了)
         List<Map<String, Object>> defect = new ArrayList<>();
         for (Map<String, Object> r : rows) {
+            if (receiveAllOf(r)) continue;
             if (numOr(r.get("不合格数量")) <= 0.000001) continue;
             if (defectRouted(no, r.get("id"))) continue;
             defect.add(r);
@@ -7593,8 +7817,10 @@ public class ButtonService {
             if (r.get("采购单号") != null) line.put("采购单号", r.get("采购单号"));
             // 现存量(2026-11-12 用户口径):检验行 → 暂收退回行(隐藏字段,退料链也留痕)
             if (r.get("现存量") != null) line.put("现存量", r.get("现存量"));
-            // 批次号随链带入退回行(2026-09-20 分批送料:退回不回冲送货量,但批次号要能追到同一批)
-            if (h.get("批次号") != null && !String.valueOf(h.get("批次号")).isBlank()) line.put("批次号", h.get("批次号"));
+            // 批次号逐行随链带入退回行(2026-12-15:号在明细行,该行自己的号;老单退回单头号)
+            String rowBatchTh = nz(r.get("批次号"));
+            if (rowBatchTh.isEmpty()) rowBatchTh = nz(h.get("批次号"));
+            if (!rowBatchTh.isEmpty()) line.put("批次号", rowBatchTh);
             Object m = r.get("备注");
             if (m != null && !String.valueOf(m).isBlank()) line.put("备注", String.valueOf(m));
             items.add(line);
@@ -7610,7 +7836,10 @@ public class ButtonService {
         if (h.get("采购订单号") != null && !String.valueOf(h.get("采购订单号")).isBlank()) {
             head.put("采购订单号", h.get("采购订单号"));
         }
-        if (h.get("批次号") != null && !String.valueOf(h.get("批次号")).isBlank()) head.put("批次号", h.get("批次号"));
+        // 单头批次号(2026-12-15):全单唯一才写,多物料留空(见 uniformBatchOf 注释);老单退回检验单头号
+        String headBatchTh = uniformBatchOf(items);
+        if (headBatchTh.isEmpty()) headBatchTh = nz(h.get("批次号"));
+        if (!headBatchTh.isEmpty()) head.put("批次号", headBatchTh);
         // 头「检验单号」=来源检验单(参照字段存单号)。2026-09-30:按目标注册择标签写入——
         // rebuild 血统原无该字段行(写入被静默丢弃,溯源断链),配套迁移 migrate-qcreturn-srcfix 已补;
         // 此处守卫仅为再遇血统缺字段时显式跳过,不再静默碰运气。
@@ -7635,7 +7864,8 @@ public class ButtonService {
                             + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
                             + " VALUES ('QC_INSP', ?, ?, 'QC_RETURN', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)",
                     no, no + "#" + r.get("id"), thNo, thNo + "#" + tgtIds.get(i), r.get("物料编码"),
-                    r.get("送检数量"), r.get("不合格数量"), h.get("批次号"), h.get("批次键"), user);
+                    r.get("送检数量"), r.get("不合格数量"),
+                    nz(r.get("批次号")).isEmpty() ? headBatchTh : nz(r.get("批次号")), h.get("批次键"), user);
         }
         // 消息(2026-11-17 第二轮同口径):自动生成的**草稿**暂收退料单 →
         // 仓库审核「请补充完善后再审核」+ 生产销售「知会」两条(生产销售只对这张单知情)
@@ -7822,7 +8052,8 @@ public class ButtonService {
         head.put("总数量", trimZero(totQty) + unit);              // 数量+单位拼合(与原特采单同口径)
         head.put("不合格品数量", badQty);
         if (totQty > 0.000001) {
-            head.put("不合格品比例", trimZero(Math.round(badQty / totQty * 1000.0) / 10.0) + "%");
+            // 与来料检验明细「不合格率」同一份格式化(2026-12-09 抽成 inspNgRateText,别再各写一遍)
+            head.put("不合格品比例", inspNgRateText(badQty, totQty));
         }
         String disposal = nz(rec.get("处理意见"));
         if (!disposal.isEmpty()) head.put("不良说明", disposal);   // 品质在检验报告上写的处理意见

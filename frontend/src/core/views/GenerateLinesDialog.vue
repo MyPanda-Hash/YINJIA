@@ -58,11 +58,9 @@
           <el-tag v-if="doc.status" size="small" :type="doc.status === '已审核' ? 'success' : 'info'">{{ tt(doc.status) }}</el-tag>
           <span class="gl-doc-sum">{{ docSummary(doc.header) }}</span>
           <span v-if="doc.batchFlow" class="gl-batch">
-            {{ tt('批次号') }}:
-            <el-input v-model="batchNoOf[doc.sourceNo]" size="small" style="width: 150px" maxlength="100"
-                      :disabled="doc.batchInherited"
-                      :title="doc.batchInherited ? tt('批次号随来源单继承，不能在这里改') : tt('生单时按当天日期生成，可改')" />
-            <span v-if="doc.batchInherited" class="gl-lock">{{ tt('继承来源单') }}</span>
+            <!-- 2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01,根据不同物料编码来识别」:
+                 批次号在**明细行**(每行一个号,见下面「批次号」列),这里不再给整单一个输入框 -->
+            {{ tt('批次号') }}: <span class="gl-lock">{{ tt('按物料自动取号（日期-01），逐行见明细') }}</span>
           </span>
           <span class="gl-doc-pick">
             <!-- 「全选 / 取消全选」这对文字链已由**表头那颗全选框**取代(2026-11-18 用户口径:
@@ -245,7 +243,7 @@ import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 import {
   buildDocsPayload, capOf, defaultPickKeys, docSummary, hasKingdeeQty, isPrintedRow,
-  kingdeeShort, kingdeeUnrecvOf, mixedBatchBlocked, picksOf, sumPicked,
+  kingdeeShort, kingdeeUnrecvOf, picksOf, sumPicked,
 } from '@core/selection/pushGenerateLines'
 // 生单时的「仓库 / 仓位」预填(2026-11-13 用户口径):取数、级联候选、提交键都在这一份纯函数里
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
@@ -284,7 +282,7 @@ const docs = ref([])
 /** 本次超送比例(百分数;改了只影响本次上限,不写系统参数 —— 写系统参数在分批送料对话框里) */
 const ratioPct = ref(0)
 /** 每张来源单的批次号输入(分批链路) */
-const batchNoOf = reactive({})
+
 /** 勾选:{ sourceNo: [lineKey] } —— 用数组而不是 Set,赋值即触发更新,少一类响应式坑 */
 const pickedByDoc = reactive({})
 /** 本次数量:{ lineKey: number }(行键全库唯一:`...#{行id}` / `...#{行id}@{打印行id}`) */
@@ -475,11 +473,10 @@ function initLineRow(row) {
   binOf[row.lineKey] = bin || (wh ? defaultBinOf(whSrc.bins, wh) : '')
 }
 
-/** 把一条来源单整段纳入本对话框(新单据:行 + 批次号 + 默认勾选) */
+/** 把一条来源单整段纳入本对话框(新单据:行 + 默认勾选) */
 function adoptDoc(src) {
   for (const row of src.lines || []) initLineRow(row)
   docs.value.push(src)
-  batchNoOf[src.sourceNo] = String(src.nextBatchNo || '')
   // 默认勾选:只勾有剩余的**订单行**;已打印隔离行必须显式勾(用户口径)
   pickedByDoc[src.sourceNo] = defaultPickKeys(src.lines || [])
 }
@@ -504,7 +501,6 @@ async function load() {
     ratioPct.value = showOverRatio.value ? Math.round(meta.overRatio * 100) : 0
     for (const k of Object.keys(qtyOf)) delete qtyOf[k]
     for (const k of Object.keys(pickedByDoc)) delete pickedByDoc[k]
-    for (const k of Object.keys(batchNoOf)) delete batchNoOf[k]
     for (const k of Object.keys(whOf)) delete whOf[k]
     for (const k of Object.keys(binOf)) delete binOf[k]
     docs.value = []
@@ -583,13 +579,12 @@ async function onDocsPicked({ nos }) {
   }
 }
 
-/** 清掉某张单据在对话框里的全部临时状态(勾选/数量/仓库/批次号) */
+/** 清掉某张单据在对话框里的全部临时状态(勾选/数量/仓库) */
 function dropDocState(no) {
   for (const key of Object.keys(qtyOf)) if (String(key).startsWith(`${no}#`)) delete qtyOf[key]
   for (const key of Object.keys(whOf)) if (String(key).startsWith(`${no}#`)) delete whOf[key]
   for (const key of Object.keys(binOf)) if (String(key).startsWith(`${no}#`)) delete binOf[key]
   delete pickedByDoc[no]
-  delete batchNoOf[no]
 }
 
 /** 删除整单(用户口径「可以删除掉不需要单据的明细」)—— 点错可再点「选择单据」把它选回来 */
@@ -625,8 +620,6 @@ async function confirm() {
       if (Number(qtyOf[row.lineKey] || 0) > cap) qtyOf[row.lineKey] = cap
     }
   }
-  const blocked = mixedBatchBlocked(docs.value, pickedByDoc, qtyOf)
-  if (blocked) { ElMessage.warning(tt(blocked)); return }
   const payloadDocs = buildDocsPayload(docs.value, pickedByDoc, qtyOf)
   if (!payloadDocs.length) { ElMessage.warning(tt('请至少勾选一行并填写本次生单数量')); return }
   // 仓库 / 仓位随行提交(2026-11-13):空值不写键 —— 后端据此判"没选",走来源映射/默认仓位那套
@@ -654,11 +647,11 @@ async function confirm() {
   failed.value = []
   try {
     // 合单生单(2026-11-13):N 张来源单的行 → **一张**目标单(后端 /px/push/merge)。
-    // 批次号取第一张来源单预告的那个号(同一批货一个号;后端仍可现场覆盖)。
+    // 2026-12-15:batchNo 不再传 —— 号在明细行,后端按「物料 + 当天」逐行取号;
+    // 需要人工指定时后端仍认 batchNo(显式整单覆盖),这里不再从界面拼。
     const res = props.merge
       ? await engine.pushFlowMerge({
         panelCode: props.sourcePanel, action: props.action, docs: payloadDocs,
-        batchNo: String(batchNoOf[docs.value[0]?.sourceNo] || ''),
       })
       : await engine.pushFlowGenerate({
         panelCode: props.sourcePanel, action: props.action, docs: payloadDocs,

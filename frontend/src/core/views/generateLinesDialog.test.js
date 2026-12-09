@@ -52,12 +52,11 @@ test('对话框 + 左栏 + 列表页新增文案在 en.js 都有词条', () => {
   assert.deepEqual(missing, [], 'en.js 缺词条:\n' + missing.join('\n'))
 })
 
-test('纯函数里的提示文案(拦截原因)也在 en.js 有词条', () => {
-  // 只有 mixedBatchBlocked 会回一句用户可见的话(其余返回的都是空串)——
-  // 这句话在原分批对话框里已有译名,这里要求两处同一条,别各说各的。
-  const msg = '勾选了多个已打印批次号时不能同时送未打印量：请先按已打印行生单，或把未打印量分开操作'
-  assert.ok(helper.includes(msg), '纯函数里的拦截文案要与原分批对话框保持同一条')
-  assert.ok(en.includes("'" + msg + "'"), 'en.js 缺这条提示的译名')
+test('纯函数不再有"按批次号拆单"的拦截(2026-12-15 号在明细行)', () => {
+  // 批号改成「日期-01」并按物料取号后,一张单可以带多个号 ⇒ 原先的 mixedBatchBlocked 闸门已下线。
+  // 这里钉住"别再长回来":helper 里不许再出现按号拆单/拦截的写法。
+  assert.ok(!helper.includes('mixedBatchBlocked'), '按批次号拆单的闸门已下线')
+  assert.ok(!helper.includes('printedBatchesOf'), '按批次号拆单的分组已下线')
 })
 
 test('「批量生单」是生单组的下拉项,且没有勾选时先提示而不是弹窗', () => {

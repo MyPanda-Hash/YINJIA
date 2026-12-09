@@ -7,8 +7,9 @@
  *      (print-formats.productCardQrText;第 4 段=每箱数量,2026-11-24 用户口径,只有材料码打印会带);
  *   ② 生产任务单/工单码             = 公司代码@工单号@(1000+工单行号)(print-formats.woQrText);
  *   ③ 材料仓条码管理标签(2026-10-21)= 公司代码@存货编码@批号(barcodeLabel.barcodeQrText)。
- * 送货单(采购订单无金额版)2026-11-24 起页头带一个二维码 = `订单编号@物料编码@数量;…`
- *   (print-formats.deliveryNoteQrText)**不以公司代码开头**,扫码端按首段判定即可区分。
+ * 送货单(采购订单无金额版)**2026-12-15 起不再带二维码**(用户口径「现在打印无金额不需要带二维码了」,
+ *   单张与合单同批去掉);历史上那个码是 `订单编号@物料编码@数量;…`、不以公司代码开头。
+ *   要恢复见 print-formats.printPuOrderNoAmount 的注释与 git 历史。
  *
  * ⚠ 放 core/panel 而不是 business:core 层禁止 import business(见 docs/development/代码规范与防臃肿.md A1),
  *   而二维码映射 barcodeLabel.js 在 core、条码登记在 business —— 常量只能下沉到 core 供两边共用。

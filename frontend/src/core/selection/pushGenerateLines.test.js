@@ -9,10 +9,8 @@ import {
   isPrintedRow,
   kingdeeShort,
   kingdeeUnrecvOf,
-  mixedBatchBlocked,
   pickedCount,
   picksOf,
-  printedBatchesOf,
   rowSelectable,
   sumPicked,
 } from './pushGenerateLines.js'
@@ -23,7 +21,7 @@ import {
  * 覆盖用户口径(2026-10-31):
  *   ① 生单要能**勾选**、能**选数量**(未勾选/数量 0 的行不进新单);
  *   ② 批量生单 = 多张来源单一起挑行 → 每张单各自生成一条提交体;
- *   ③ 分批链路按批次号拆分;已打印隔离行必须显式勾、且不能与未打印量混在多个批次号里;
+ *   ③ 已打印隔离行必须显式勾;2026-12-15 起号在明细行 ⇒ 一张单可以带多个号,**不再按号拆单**;
  *   ④ 可生单上限与后端同公式(超送比例),隔离行按服务端上限(不可超)。
  */
 
@@ -104,33 +102,20 @@ test('buildDocsPayload:批量生单 = 每张来源单一条(多张单各自生�
   ])
 })
 
-test('buildDocsPayload:分批链路带批次号;多个已打印批次号按号拆成多张单', () => {
+test('buildDocsPayload:分批链路也**不再按批次号拆单**(2026-12-15 号在明细行)', () => {
   const docs = [{
-    sourceNo: 'PO1', batchFlow: true, batchNo: '20261031',
+    sourceNo: 'PO1', batchFlow: true,
     lines: [
       orderRow('PO1#1', 100),
-      printedRow('PO1#1@7', 40, 0, '20261020'),
-      printedRow('PO1#1@8', 30, 0, '20261021'),
+      printedRow('PO1#1@7', 40, 0, '20261215-01'),
+      printedRow('PO1#1@8', 30, 0, '20261215-02'),
     ],
   }]
   const payload = buildDocsPayload(docs, { PO1: ['PO1#1', 'PO1#1@7', 'PO1#1@8'] }, { 'PO1#1': 10, 'PO1#1@7': 40, 'PO1#1@8': 30 })
-  assert.equal(payload.length, 3)
-  assert.deepEqual(payload.map((p) => p.batchNo).sort(), ['20261020', '20261021', '20261031'])
-  assert.deepEqual(payload.find((p) => p.batchNo === '20261031').lines, [{ lineKey: 'PO1#1', qty: 10 }])
-})
-
-test('printedBatchesOf / mixedBatchBlocked:多批次 + 未打印量必须拦下', () => {
-  const doc = {
-    sourceNo: 'PO1', batchFlow: true, batchNo: '20261031',
-    lines: [orderRow('PO1#1', 100), printedRow('PO1#1@7', 40, 0, 'B1'), printedRow('PO1#1@8', 30, 0, 'B2')],
-  }
-  const all = ['PO1#1', 'PO1#1@7', 'PO1#1@8']
-  assert.deepEqual(printedBatchesOf(doc, all.map((k) => ({ lineKey: k }))), ['B1', 'B2'])
-  assert.match(mixedBatchBlocked([doc], { PO1: all }, { 'PO1#1': 1, 'PO1#1@7': 40, 'PO1#1@8': 30 }), /多个已打印批次号/)
-  // 只勾已有打印行(不含未打印量):放行,由 buildDocsPayload 拆单
-  assert.equal(mixedBatchBlocked([doc], { PO1: ['PO1#1@7', 'PO1#1@8'] }, { 'PO1#1@7': 40, 'PO1#1@8': 30 }), '')
-  // 普通链路不受这条限制
-  assert.equal(mixedBatchBlocked([{ sourceNo: 'A', lines: [orderRow('A#1', 1)] }], { A: ['A#1'] }, { 'A#1': 1 }), '')
+  // 一张来源单 → **一条**提交体:单里可以带多个批次号(号由服务端按物料逐行取/沿用标签号)
+  assert.equal(payload.length, 1)
+  assert.equal(payload[0].batchNo, undefined, '不再往请求里塞整单 batchNo')
+  assert.deepEqual(payload[0].lines.map((l) => l.lineKey), ['PO1#1', 'PO1#1@7', 'PO1#1@8'])
 })
 
 test('sumPicked / pickedCount:合计只算已勾选并填了量的行', () => {

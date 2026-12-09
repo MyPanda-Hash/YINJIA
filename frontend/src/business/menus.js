@@ -243,6 +243,9 @@ export const menuTree = [
           {
             code: 'supplier', title: '供应商门户', icon: 'User', children: [
               { code: 'supplierPrint', title: '供应商采购打印', path: '/scm/supplierPrint', icon: 'Printer', panelCode: 'SUPPLIER_PU_ORDER' },
+              // 历史送货单打印(2026-12-15 第二轮用户口径「做成一个按钮跳转的形式」):**不占菜单** ——
+              //   入口 = 「供应商采购打印」工具栏那颗「历史送货单打印」按钮(PanelxList → router.push)。
+              //   路由 /scm/supplierDeliveryNotes 保留,供应商守卫放行这两页。
               { code: 'supplierAccount', title: '供应商权限配置', path: '/scm/supplierAccount', panelCode: 'SUPPLIER_ACCOUNT', icon: 'Key', permKey: 'canConfigSupplierAccount' },
             ],
           },

@@ -283,7 +283,7 @@ export function shipNoteHtml(doc, lines) {
     + '.top .v{display:inline-block;border-bottom:1px solid #333;padding:0 6px 1px;min-width:70px}'
     + '.top .grow{flex:1}'
     + 'table{width:100%;border-collapse:collapse;table-layout:fixed}'
-    + 'th,td{border:1px solid #333;padding:2px 4px;font-size:12px;word-break:break-all;vertical-align:middle}'
+    + 'th,td{border:1.5px solid #000;padding:2px 4px;font-size:12px;word-break:break-all;vertical-align:middle}'
     + 'th{background:#f4f4f4;font-weight:600;text-align:center}'
     + 'td.r{text-align:right}td.c{text-align:center}'
     // 一行明细尽量不跨页断开(长产品种类会折行,折行的一半留在上一张纸上最难看)

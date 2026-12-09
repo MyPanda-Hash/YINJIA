@@ -133,6 +133,9 @@ const router = useRouter()
 /**
  * 供应商会话(2026-10-24):后端在登录/会话还原时下发 supplierCode —— 该账号**只有**供应商采购打印一页。
  * 此时整个桌面壳(顶栏/侧栏/页签)都不渲染,只留一条极简条 + 内容区。
+ *
+ * <p>2026-12-15 第二轮:历史送货单打印改成「供应商采购打印」工具栏**按钮跳转**(不占菜单、顶栏也不加页签),
+ * 供应商守卫仍放行 /scm/supplierDeliveryNotes(供应商与内部账号同一地址)。
  */
 const isSupplier = computed(() => !!user.supplierCode)
 const supplierLabel = computed(() => {
@@ -252,7 +255,6 @@ watch(
   flex: none;
 }
 .psb-brand { font-weight: 700; color: #1c4f8a; letter-spacing: 0.5px; }
-.psb-supplier { font-size: 13px; color: #606266; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .psb-spacer { flex: 1; }
 .psb-user {
   display: inline-flex;

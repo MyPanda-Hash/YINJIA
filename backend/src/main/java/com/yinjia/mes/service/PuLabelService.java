@@ -3,9 +3,12 @@ package com.yinjia.mes.service;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,15 +18,15 @@ import java.util.Map;
  * 方案见 docs/plans/2026-10-04-采购订单材料码批次号方案.md)。
  *
  * <h3>为什么有这张表</h3>
- * 批次号原本只在**生单那一刻**产生(见 {@link BatchService#buildBatchNo}),而供应商自己贴码时,
+ * 批次号原本是**生单那一刻**取的(见 {@link BatchService#nextBatchNo}),而供应商自己贴码时,
  * 标签上必须印批次号 —— 打印发生在生单之前,于是"打印时还没有号"。本服务把批次号**前移**到打印时:
  * 打印记录即该采购订单上批次号的**权威登记处**,生单只是**消费**它,不再按公式重算
  * (标签已贴在实物上,系统只能服从)。
  *
  * <h3>口径(用户 2026-10-04 拍板,含当日追加的「一次可多行、但一行一张单」修订)</h3>
  * <ul>
- *   <li>批次号默认 = {@link BatchService#buildBatchNo}(当天) 即 **纯日期 yyyyMMdd**(2026-10-19 口径),
- *       **可人工改**;</li>
+ *   <li>批次号 = **按该行物料取号** `yyyyMMdd-NN`(2026-12-15 口径,与生单共用号池;不同物料可以是
+ *       同一个号),一行一张单 ⇒ 一个号只属于一个物料,
  *   <li><b>生产日期</b>(2026-10-23 用户口径「在批次号后面加个生产日期,填写后打印的材料码会加上生产日期」):
  *       弹窗在批次号右边填,**打印时与批次号一起登记在单头** {@code bd_pu_label.[生产日期]},
  *       标识卡卡面「生产日期」栏印这个值;重打按单头读数原样带出(与批次号同一条路径);</li>
@@ -51,6 +54,8 @@ import java.util.Map;
  */
 @Service
 public class PuLabelService {
+    private static final Logger log = LoggerFactory.getLogger(PuLabelService.class);
+
 
     /** 单号前缀:材料码 → MQ-yyyy-MM-nnnn(走 s_allno 号池,零面板成本) */
     private static final String PREFIX = "MQ";
@@ -135,6 +140,9 @@ public class PuLabelService {
             row.put("每箱数量", lastBox.getOrDefault(lineId, 0d));
             // 可补登 = 该行**已收(已生单)但还没打码**的量 = 已送 − 已补登(不按批次拆的口径,仅用于概览)
             row.put("可补登数量", UnitPrecision.roundTo(Math.max(0d, used - marked), nd));
+            // 本行**将得到**的批次号(2026-12-15,只预告不占用):按该行物料取下一个 `yyyyMMdd-NN`。
+            // 同一次打印里同一物料只出现一次(一行一张单),所以各行的号互不相同。
+            row.put("批次号", batchService.peekBatchNo(str(it.get("物料编码"))));
             rows.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -143,8 +151,10 @@ public class PuLabelService {
         out.put("供应商", head.get("supplier"));
         out.put("单据日期", head.get("docDate"));
         out.put("overRatio", ratio);
-        // 预填批次号:与生单同一公式(**纯日期 yyyyMMdd**,2026-10-19 用户口径:不再拼供应商编码)
-        out.put("prefBatchNo", BatchService.buildBatchNo(LocalDate.now()));
+        // 预填批次号(2026-12-15):号**按物料**取(`yyyyMMdd-NN`,与生单同一号池)—— 整单不再有"一个号",
+        // 每行的号见 lines[].批次号(预览值,真号在登记那一刻由 nextBatchNo 落库)。
+        // 保留 prefBatchNo 键给旧前端:多物料时为空,前端已改成读行上的号。
+        out.put("prefBatchNo", "");
         // 预填生产日期(2026-10-23):**不猜**,默认空由人工填 —— 生产日期是事实,不能由系统编,
         // 缺值时卡面该栏留空白手填线(与原行为一致)。前端只认 yyyy-MM-dd 字符串。
         out.put("生产日期", "");
@@ -425,7 +435,13 @@ public class PuLabelService {
                 throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + rowBatch);
             }
             Map<String, Object> line = orderLines.stream().filter(x -> (int) num(x.get("id")) == lineId).findFirst().orElse(null);
-            if (line == null) throw new IllegalArgumentException("采购订单行不存在或已作废:行id " + lineId);
+            if (line == null) throw new IllegalArgumentException("采购订单行不存在或已作废:行 id " + lineId);
+            // 2026-12-15:没带号的行按**该行物料**现取号 `yyyyMMdd-NN`(号池与生单共用,打印即占用)——
+            // 用户口径「根据不同的物料编码来识别,不同物料可以是相同的批次号」。
+            // 补登行例外:它必须自带号(要跟已生单单据上的号一致),绝不在这里发新号。
+            if (rowBatch.isEmpty() && !supplement) {
+                rowBatch = batchService.nextBatchNo(str(line.get("物料编码")));
+            }
             if (rowBatch.isEmpty()) {
                 throw new IllegalArgumentException((supplement ? "「已生单补打」行必须带批次号(取该批货单据上的号)"
                         : "批次号不能为空") + ":行 " + str(line.get("行号")));
@@ -523,7 +539,12 @@ public class PuLabelService {
         out.put("单据编号", docNos.get(0));       // 兼容单行调用:就是它
         out.put("单据编号列表", docNos);
         out.put("张数", docNos.size());
-        out.put("批次号", no);
+        // 批次号(2026-12-15):号在**明细行**,每行一张单 ⇒ 各行一个号。整单唯一的那个才回在顶层键上,
+        // 多行(多号)时顶层为空、逐号看 lines[].批次号 —— 前端成功提示据此列出真号。
+        java.util.Set<String> rowNos = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> o : outRows) if (o.get("批次号") != null) rowNos.add(String.valueOf(o.get("批次号")));
+        out.put("批次号", rowNos.size() == 1 ? rowNos.iterator().next() : "");
+        out.put("批次号列表", new ArrayList<>(rowNos));
         out.put("生产日期", prod == null ? "" : prod.toString());   // 出纸卡面直接印它(空=留手填线)
         out.put("采购订单号", orderNo);
         out.put("供应商编码", str(head.get("supplierCode")));
@@ -568,12 +589,198 @@ public class PuLabelService {
         return out;
     }
 
+    // ==================== ②-2 从「历史送货单」打材料码(2026-12-15) ====================
+
+    /**
+     * 从一张**历史送货单**(「打印订单无金额 / 合单送货单」落下的报表打印记录 MP-…)给它的行打材料码。
+     *
+     * <p>用户口径(2026-12-15):
+     *   「供应商打印的时候,对应有个历史送货单打印……选择对应送货单,进去可以打印对应的材料码,
+     *     然后也有记录」+「只能打印一次,填写每箱数量后就能打印出来,并且可以正常作废。
+     *     在打印材料码那里也有占位记录」。
+     *
+     * <p>口径:
+     * <ol>
+     *   <li>**一张送货单只许打一次**:按 {@code bd_pu_label.[来源打印单号]} 判重(存活记录存在即拒),
+     *       作废后可以重来 —— 与 2026-11-09「有金额记录只能打一次」同一条规则;</li>
+     *   <li>数量 = 送货单行上的**本次送货数量**({@code bl_pu_print.[打印数量]}),不接受前端改数,
+     *       前端只传「每箱数量」(必填、≤ 送货数量),张数由它算;</li>
+     *   <li>批次号 = 按该行**物料**现取 {@code yyyyMMdd-NN}(与生单/打码共用一个号池,打印即占用);</li>
+     *   <li>落库带 {@code [来源打印单号] = 送货单号} ⇒ 在「打印材料码」的占位记录里也看得见
+     *       (它照样占用订单行余量,不许重复打)。</li>
+     * </ol>
+     *
+     * @param deliveryNo 送货单号(MP-…)
+     * @param rows       [{送货单号?, 采购订单行id, 每箱数量}](空 = 该送货单全部行;建单张只是 printFromDeliveries 的一元特例)
+     * @param rows       [{采购订单行id, 每箱数量}](空 = 该送货单全部行)
+     */
+    @Transactional
+    public Map<String, Object> printFromDelivery(String deliveryNo, String prodDate,
+                                                 List<Map<String, Object>> rows, String user) {
+        String no = str(deliveryNo);
+        if (no.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
+        return printFromDeliveries(List.of(no), prodDate, rows, user);
+    }
+
+    /**
+     * 从**一批历史送货单**给它们的行打材料码(2026-12-15 第二轮用户口径「合单后的一批单要可以一起打印材料码」)。
+     *
+     * <p>「合单送货单」一次落 N 张 MP 记录(每张采购订单一份)、纸上却是一张纸 ⇒ 打码也必须能整批一次出。
+     * 口径与单张完全一致,只是多了"一批"这一层:
+     * <ol>
+     *   <li>**每一张送货单各自只许打一次**(按 {@code bd_pu_label.[来源打印单号]} 判重,存活记录存在即拒);</li>
+     *   <li>整批一个事务:**任一单不合法/超量 ⇒ 整批回滚**,不会出现"前三张打了、第四张失败";</li>
+     *   <li>数量仍取该单行的送货数量({@code bl_pu_print.[打印数量]}),前端只传"行 + 每箱数量";</li>
+     *   <li>行归属:前端可带 {@code 送货单号},不带就按行 id 在所选单里就近匹配(同一行被两张单各送一次时以带 docNo 的为准)。</li>
+     * </ol>
+     *
+     * @param deliveryNos 送货单号列表(MP-…)
+     * @param prodDate    生产日期(yyyy-MM-dd,可空)
+     * @param rows        [{送货单号?, 采购订单行id, 每箱数量}](空 = 所选每张单的全部行)
+     */
+    @Transactional
+    public Map<String, Object> printFromDeliveries(List<String> deliveryNos, String prodDate,
+                                                   List<Map<String, Object>> rows, String user) {
+        // 去重 + 去空
+        List<String> docs = new ArrayList<>();
+        for (String d : deliveryNos == null ? List.<String>of() : deliveryNos) {
+            String no = str(d);
+            if (!no.isEmpty() && !docs.contains(no)) docs.add(no);
+        }
+        if (docs.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
+        // ① 逐单校验(存在 / 无金额 / 未打过料码) —— 任一条不合法整批拒
+        Map<String, Map<String, Object>> heads = new LinkedHashMap<>();
+        for (String no : docs) {
+            Map<String, Object> head = firstRow("SELECT [采购订单号] AS orderNo, ISNULL([供应商编码],N'') AS supplierCode,"
+                    + " [打印版式] AS fmt FROM bd_pu_print WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+            if (head == null) throw new IllegalArgumentException("送货单不存在或已作废:" + no);
+            if (!"无金额".equals(str(head.get("fmt")))) throw new IllegalArgumentException("只有送货单(无金额)可以按单打材料码:" + no);
+                        // 2026-12-15 第四轮:整单「只能打一次」取消 ⇒ 改成按行判断(支持部分补打;整单每行都打过才拒),
+            // 逐行校验见下面 picks 循环里的 lineUsed。
+            heads.put(no, head);
+        }
+        LocalDate prod = parseDate(prodDate);
+        // ② 取所选单的全部行(键 = 送货单号 + 行id —— 同一订单行可能被两张送货单各送一次)
+        String in = String.join(",", java.util.Collections.nCopies(docs.size(), "?"));
+        List<Map<String, Object>> lines = jdbc.queryForList(
+                "SELECT [单据编号] AS docNo, [采购订单行id] AS lineId, [行号] AS 行号, [物料编码] AS 物料编码,"
+                        + " [物料名称] AS 物料名称, [规格型号] AS 规格型号, [单位] AS 计量单位,"
+                        + " ISNULL([打印数量],0) AS 送货数量"
+                        + " FROM bl_pu_print WHERE [单据编号] IN (" + in + ") AND ISNULL(asp_cancel,'N') <> 'Y'"
+                        + " ORDER BY [单据编号], id", docs.toArray());
+        if (lines.isEmpty()) throw new IllegalArgumentException("所选送货单没有明细行");
+        Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
+        Map<Integer, String> firstDocOfLine = new HashMap<>();
+        for (Map<String, Object> l : lines) {
+            byKey.put(str(l.get("docNo")) + "|" + (int) num(l.get("lineId")), l);
+            firstDocOfLine.putIfAbsent((int) num(l.get("lineId")), str(l.get("docNo")));
+        }
+        // ③ 攒 pick:未指定行 = 全部行;指定了就以带 docNo 的为准,没带就就近匹配
+        List<Map<String, Object>> picks = new ArrayList<>();
+        if (rows == null || rows.isEmpty()) {
+            for (Map<String, Object> l : lines) {
+                Map<String, Object> p = new LinkedHashMap<>();
+                p.put("送货单号", l.get("docNo"));
+                p.put("采购订单行id", (int) num(l.get("lineId")));
+                picks.add(p);
+            }
+        } else {
+            picks.addAll(rows);
+        }
+        List<String> over = new ArrayList<>();
+        // ④ 逐行落库(每行一张材料码打印单;单头带来源送货单号)
+        List<Map<String, Object>> outRows = new ArrayList<>();
+        List<String> docNos = new ArrayList<>();
+        java.util.Set<String> orderNos = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> r : picks) {
+            int lineId = (int) num(r.get("采购订单行id"));
+            String docNo = str(r.get("送货单号"));
+            if (docNo.isEmpty()) docNo = firstDocOfLine.getOrDefault(lineId, "");
+            Map<String, Object> line = byKey.get(docNo + "|" + lineId);
+            if (line == null) { over.add("行 id " + lineId + " 不在所选的送货单里"); continue; }
+            Map<String, Object> head = heads.get(docNo);
+            double qty = num(line.get("送货数量"));
+            double boxQty = num(r.get("每箱数量"));
+            String lineNo = str(line.get("行号"));
+            if (!(qty > 0)) { over.add("送货单 " + docNo + " 第 " + lineNo + " 行:送货数量为 0,不需要打码"); continue; }
+            if (!(boxQty > 0)) { over.add("送货单 " + docNo + " 第 " + lineNo + " 行:请填写每箱数量(必填)"); continue; }
+            if (boxQty > qty + 0.000001) {
+                over.add("送货单 " + docNo + " 第 " + lineNo + " 行:每箱数量 " + trim(boxQty) + " 大于送货数量 " + trim(qty));
+                continue;
+            }
+            // 批次号:弹窗里预填 + 必填,用户可改 ⇒ 传了就用传的,没传才自动取号(2026-12-15)
+            String batchIn = str(r.get("批次号"));
+            if (!batchIn.isEmpty() && batchIn.length() > BATCH_NO_MAX) {
+                over.add("送货单 " + docNo + " 第 " + lineNo + " 行:批次号超过 " + BATCH_NO_MAX + " 字");
+                continue;
+            }
+            String batch = batchIn.isEmpty() ? batchService.nextBatchNo(str(line.get("物料编码"))) : batchIn;
+            // 这一行已经打过材料码 ⇒ 跳过并报出来(部分补打时只打没打过的行)
+            Integer lineUsed = jdbc.queryForObject("SELECT COUNT(*) FROM bl_pu_label l"
+                    + " JOIN bd_pu_label h ON h.[单据编号] = l.[单据编号] AND ISNULL(h.asp_cancel,'N') <> 'Y'"
+                    + " WHERE l.[采购订单行id] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'", Integer.class, lineId);
+            if (lineUsed != null && lineUsed > 0) {
+                over.add("送货单 " + docNo + " 第 " + lineNo + " 行已打过材料码(要重打请先作废那张打印单)");
+                continue;
+            }            String labelDoc = formNoService.next(PREFIX, user);
+            jdbc.update("INSERT INTO bd_pu_label ([单据编号],[单据日期],[采购订单号],[供应商编码],[批次号],[生产日期],"
+                            + " [来源打印单号],[打印人],[打印时间],[打印次数],asp_user1,asp_time1,asp_cancel)"
+                            + " VALUES (?,?,?,?,?,?,?,?,SYSDATETIME(),1,?,SYSDATETIME(),'N')",
+                    labelDoc, LocalDate.now(), str(head.get("orderNo")), str(head.get("supplierCode")), batch,
+                    prod == null ? null : java.sql.Date.valueOf(prod), docNo, user, user);
+            jdbc.update("INSERT INTO bl_pu_label ([单据编号],[采购订单行号],[采购订单行id],[物料编码],[物料名称],"
+                            + " [规格型号],[计量单位],[打印数量],[每箱数量],[补登],asp_user1,asp_time1,asp_cancel)"
+                            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,SYSDATETIME(),'N')",
+                    labelDoc, line.get("行号"), lineId, line.get("物料编码"), line.get("物料名称"),
+                    line.get("规格型号"), line.get("计量单位"), qty, boxQty, "N", user);
+            docNos.add(labelDoc);
+            orderNos.add(str(head.get("orderNo")));
+            Map<String, Object> o = new LinkedHashMap<>();
+            o.put("单据编号", labelDoc);
+            o.put("来源送货单号", docNo);
+            o.put("采购订单行id", lineId);
+            o.put("行号", line.get("行号"));
+            o.put("物料编码", line.get("物料编码"));
+            o.put("物料名称", line.get("物料名称"));
+            o.put("规格型号", line.get("规格型号"));
+            o.put("计量单位", line.get("计量单位"));
+            o.put("打印数量", qty);
+            o.put("每箱数量", boxQty);
+            o.put("批次号", batch);
+            outRows.add(o);
+        }
+        if (!over.isEmpty()) throw new IllegalStateException(String.join(";", over));
+        if (outRows.isEmpty()) throw new IllegalStateException("本次没有可打印的数量");
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("单据编号", docNos.get(0));
+        out.put("单据编号列表", docNos);
+        out.put("张数", docNos.size());
+        java.util.Set<String> rowNos = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> o : outRows) rowNos.add(String.valueOf(o.get("批次号")));
+        out.put("批次号", rowNos.size() == 1 ? rowNos.iterator().next() : "");
+        out.put("批次号列表", new ArrayList<>(rowNos));
+        out.put("生产日期", prod == null ? "" : prod.toString());
+        out.put("采购订单号", String.join("、", orderNos));
+        Map<String, Object> h0 = heads.get(docs.get(0));
+        out.put("供应商编码", str(h0.get("supplierCode")));
+        out.put("来源送货单号", docs.size() == 1 ? docs.get(0) : String.join("、", docs));
+        out.put("配送单数", docs.size());
+        out.put("打印次数", 1);
+        out.put("lines", outRows);
+        return out;
+    }
+
     // ==================== ③ 作废(软删,预约自动释放) ====================
 
     /**
      * 作废一张材料码打印单:头 + 行一并软删(asp_cancel='Y')。
      * 预约量因此立刻从余量里**释放**(预约是"存活打印行"派生出来的,软删即消失)——
      * 这是方案里"打印即占用"必须配的释放出口:打错了、货不来了都能回到可送状态。
+     *
+     * <p>**号池回收(2026-12-15 第二轮用户口径)**:作废时若该号正是该物料当天的**最后一个号**,
+     * 号池退 1(下一个号复用它);若该料当天已经发出过更大的号(如作废 03 但 04 已在),
+     * **不退**(见 {@link BatchService#reclaimBatchNo})—— 下一个号只能从 04 往上加。
+     * 台账/已发出的号一律不动(与 {@link BatchService#RECYCLE_ON_RELEASE} 是两件事)。
      */
     @Transactional
     public Map<String, Object> voidDoc(String docNo, String user) {
@@ -582,14 +789,27 @@ public class PuLabelService {
         Map<String, Object> row = firstRow("SELECT TOP 1 [采购订单号] AS orderNo, [批次号] AS batchNo FROM bd_pu_label"
                 + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (row == null) throw new IllegalStateException("打印记录不存在或已作废:" + no);
+        // 号池回收要按「物料」认(批次号是按物料各算各的):取这张单第一行的物料编码
+        Map<String, Object> firstLine = firstRow("SELECT TOP 1 [物料编码] FROM bl_pu_label WHERE [单据编号] = ?"
+                + " ORDER BY id", no);
+        String itemCode = firstLine == null ? "" : str(firstLine.get("物料编码"));
         int n = jdbc.update("UPDATE bl_pu_label SET asp_cancel='Y', asp_user2=?, asp_time2=SYSDATETIME()"
                 + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", user, no);
         jdbc.update("UPDATE bd_pu_label SET asp_cancel='Y', asp_user2=?, asp_time2=SYSDATETIME() WHERE [单据编号] = ?", user, no);
+        boolean reclaimed = false;
+        try {
+            reclaimed = batchService.reclaimBatchNo(itemCode, str(row.get("batchNo")));
+        } catch (Exception e) {
+            // 回收失败不影响作废本身(单已作废、预约已释放);号池最多保持"不复用",不会发重号
+            log.warn("[pu-label] 号池回收失败(不影响作废):单号={} 批次号={} 物料={} 原因={}",
+                    no, row.get("batchNo"), itemCode, e.getMessage());
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", no);
         out.put("采购订单号", row.get("orderNo"));
         out.put("批次号", row.get("batchNo"));
         out.put("作废行数", n);
+        out.put("号已回收", reclaimed);
         return out;
     }
 

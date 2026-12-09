@@ -190,8 +190,9 @@ test('采购管理 = 单据 / 明细表 / 统计表 / 供应商门户(采购打�
   // ① 供应商门户组:采购打印 + 权限配置(都在这一组下,用户口径「放在供应商门户下面」)
   const group = purchase.children.find((c) => c.code === 'supplier')
   assert.equal(group.title, '供应商门户')
+  // 2026-12-15 用户口径「供应商打印的时候,对应有个历史送货单打印」⇒ 组里多一页(同一个面板权限 SUPPLIER_PU_ORDER)
+  // 2026-12-15 第二轮:历史送货单打印改成「供应商采购打印」工具栏按钮跳转 ⇒ 菜单仍是两叶
   assert.deepEqual((group.children || []).map((c) => c.panelCode), ['SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'])
-
   const printLeaf = group.children[0]
   assert.equal(printLeaf.title, '供应商采购打印')
   assert.equal(printLeaf.panelCode, 'SUPPLIER_PU_ORDER', '它是独立面板(采购订单的只读副本)')
@@ -214,8 +215,8 @@ test('采购管理 = 单据 / 明细表 / 统计表 / 供应商门户(采购打�
   const leaves = []
   const walk = (n) => { if (Array.isArray(n)) return n.forEach(walk); if (!n || typeof n !== 'object') return; if (n.panelCode) leaves.push(n.panelCode); (n.children || []).forEach(walk) }
   walk(supplierTree)
-  assert.deepEqual(leaves, ['SUPPLIER_PU_ORDER'], '供应商账号登录后全站只应看得到「供应商采购打印」这一个入口')
-
+  // 2026-12-15:门户两页(采购打印 + 历史送货单打印),两页共用同一面板权限
+  assert.deepEqual(leaves, ['SUPPLIER_PU_ORDER'], '供应商账号登录后菜单只剩「供应商采购打印」(历史送货单打印走工具栏按钮)')
   // ④ 没有 permKey 授权 ⇒ 权限配置不显示;授权后出现
   const noPerm = filterMenuTree([scm], ['SUPPLIER_PU_ORDER', 'SUPPLIER_ACCOUNT'], false, { canConfigSupplierAccount: false })
   const np = noPerm[0].children.find((c) => c.code === 'purchase').children.find((c) => c.code === 'supplier')
