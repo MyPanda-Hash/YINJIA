@@ -40,3 +40,20 @@
 # 需要能直连服务器 1433(服务器未开放 WinRM 时的唯一通道)
 powershell -ExecutionPolicy Bypass -File tools/archive/_deploy-gap-audit-20261215/AuditMigrationChain.ps1 -SqlHost 36.140.66.163 -Db HSDZ_MES
 ```
+
+---
+
+## 五、本轮处置结果(2026-12-15)
+
+| 缺口 | 结果 |
+|---|---|
+| #1 `migrate-qc-insp-skip-audit-20261209.sql` | ✅ **已补跑**(服务器两账套)。正式库回填 `不合格率` 43/83 检验行、24/1467 入库行;测试库 21/35、3/1220;两库复核:新列 3、字段 3、译名 18 全齐 |
+| #2 jar/前端落后 3 个提交 | ❌ **未能部署**:`git push` 成功(`035cac908`),但本机 `deploy_src.py --check` 连续 25 次 `WinRM 502`(5985 通、8090 通、1433 通)⇒ 需换能连 5985 的通道 |
+| #3 开发机专用 org 脚本 | ✅ 按计划不跑 |
+
+**并发提醒**:探测期间(服务器 `applied_at` 2026-12-09 15:17)另一条工作线在服务器两库跑了 DbSync,新增 10 条记账,
+其中 6 个脚本(`migrate-{mix-batch-no,plang-replenish-cols,wol-replenish-perm,plang-ja-guard-replenish,selfmade-qty,drop-mix-max-weight}-20261209`)
+**本仓库没有**。⇒ 下次部署前先核 `yj_schema_log` 与 `tools/db-migrations.txt` 的差集,别默认"服务器只跟 main";
+也**不要**在服务器跑 `DbSync sync`(会重放 49 条字节不同的历史脚本,四单基线风险),补记账只用 `DbSync baseline`。
+
+`deploy/` 目录 = 本轮 WinRM 探测脚本与日志(25 次全 502 的原始输出)。

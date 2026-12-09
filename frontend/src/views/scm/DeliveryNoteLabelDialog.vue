@@ -21,18 +21,29 @@
         <span class="sdl-meta">{{ tt('采购订单号') }} {{ note.orderNo || '—' }}</span>
       </div>
       <div class="sdl-tip">
-        {{ tt('勾选要打码的明细行并填写每箱数量(必填)、批次号(必填,已按物料自动取号可改);未勾选的行不会出新标签') }}
+        {{ tt('勾选要打码的明细行并填写每箱数量(必填);批次号与生产日期在上面统一填,改一处全部行都跟着变') }}
         <span class="sdl-tip-2">{{ tt('已打印的行需要先作废那张打印单才能再打(支持只补打其中几行)') }}</span>
+      </div>
+      <!-- 批次号 / 生产日期:整张单统一一个,不按行(2026-12-15 用户口径「可以统一修改的」) -->
+      <div class="sdl-unify">
+        <span class="sdl-unify-item">
+          <label>{{ tt('批次号') }}<i>*</i></label>
+          <el-input v-model="batchNo" size="small" style="width: 168px" placeholder="yyyyMMdd-NN" />
+        </span>
+        <span class="sdl-unify-item">
+          <label>{{ tt('生产日期') }}</label>
+          <el-date-picker v-model="prodDate" type="date" value-format="YYYY-MM-DD"
+            :placeholder="tt('选择日期')" size="small" style="width: 160px" />
+        </span>
+        <span class="sdl-unify-hint">{{ tt('批次号按物料自动取号,整张单统一一个;改了所有行都按这个号打') }}</span>
       </div>
 
       <el-table :data="rows" border size="small" max-height="330" class="sdl-table"
         @selection-change="onPick">
         <el-table-column type="selection" width="40" :selectable="selectable" />
         <el-table-column prop="行号" :label="tt('行号')" width="52" align="center" />
-        <el-table-column :label="tt('批次号')" width="132">
-          <template #default="{ row }">
-            <el-input v-model="row.__batch" size="small" :disabled="row.已打印" placeholder="yyyyMMdd-NN" />
-          </template>
+        <el-table-column :label="tt('批次号')" width="126">
+          <template #default="{ row }">{{ row.已打印 ? (row['已打印批次号'] || batchNo || '—') : (batchNo || '—') }}</template>
         </el-table-column>
         <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="104" show-overflow-tooltip />
         <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="112" show-overflow-tooltip />
@@ -65,11 +76,6 @@
         <span class="sdl-sum">
           {{ tt('已选') }} {{ picked.length }} {{ tt('行') }} ·
           {{ tt('合计张数') }} <b>{{ totalCards }}</b>
-        </span>
-        <span class="sdl-prod">
-          <span>{{ tt('生产日期') }}</span>
-          <el-date-picker v-model="prodDate" type="date" value-format="YYYY-MM-DD"
-            :placeholder="tt('可不填')" size="small" style="width: 150px" />
         </span>
         <el-button :disabled="busy" @click="open = false">{{ tt('取消') }}</el-button>
         <el-button type="primary" :loading="busy" :disabled="!picked.length" @click="doPrint">
@@ -132,6 +138,8 @@ const open = computed({
 const rows = ref([])
 const picked = ref([])
 const prodDate = ref('')
+/** 整张单统一的批次号(默认取后端按物料预取的那个号,可改) */
+const batchNo = ref('')
 const busy = ref(false)
 const fmt = (v) => {
   const n = Number(v)
@@ -140,10 +148,10 @@ const fmt = (v) => {
 const selectable = (row) => !row.已打印
 function reset() {
   prodDate.value = ''
+  batchNo.value = String(props.note?.lines?.[0]?.['批次号'] || '')
   picked.value = []
   rows.value = (props.note?.lines || []).map((l) => ({
     ...l,
-    __batch: l['批次号'] || '',
     __box: 0,
   }))
 }
@@ -160,13 +168,13 @@ const totalCards = computed(() =>
 
 async function doPrint() {
   if (!picked.value.length) return
+  if (!String(batchNo.value || '').trim()) {
+    ElMessage.warning(tt('请填写批次号(必填)'))
+    return
+  }
   for (const r of picked.value) {
     if (!(Number(r.__box) > 0)) {
       ElMessage.warning(tt('请填写每箱数量(必填)') + `:${r['物料编码']}`)
-      return
-    }
-    if (!String(r.__batch || '').trim()) {
-      ElMessage.warning(tt('请填写批次号(必填)') + `:${r['物料编码']}`)
       return
     }
   }
@@ -179,7 +187,7 @@ async function doPrint() {
         送货单号: r['送货单号'] || props.note.docNo,
         采购订单行id: r.lineId,
         每箱数量: Number(r.__box),
-        批次号: String(r.__batch).trim(),
+        批次号: String(batchNo.value).trim(),
       })),
     })
     const no = res?.['单据编号'] || ''
@@ -234,6 +242,10 @@ async function voidLabel(row) {
 .sdl-tip { font-size: 12px; color: #606266; margin-bottom: 8px; }
 .sdl-tip-2 { color: #e6a23c; margin-left: 6px; }
 .sdl-table { width: 100%; }
+.sdl-unify { display: flex; align-items: center; gap: 18px; margin: 0 0 10px; padding: 8px 10px; background: #f6f8fa; border: 1px solid #ebeef5; border-radius: 4px; }
+.sdl-unify-item { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #303133; }
+.sdl-unify-item i { color: #f56c6c; font-style: normal; margin-left: 2px; }
+.sdl-unify-hint { font-size: 12px; color: #909399; }
 .sdl-foot { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
 .sdl-sum { font-size: 13px; color: #303133; }
 .sdl-prod { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #606266; margin-left: auto; }
