@@ -72,19 +72,19 @@ test('③ 选单式:一张送货单占一组行、组内一行一个物料、只
   assert.match(page, /function openDialog\(\)/, '有打开弹窗的函数')
 })
 
-test('④ 打码弹窗:批次号自动取号且必填、每箱数量必填、生产日期选填(2026-12-15 第四轮)', () => {
+test('④ 打码弹窗:批次号/生产日期整单统一、每箱数量必填(2026-12-15)', () => {
   const dlg = readFileSync(new URL('../../views/scm/DeliveryNoteLabelDialog.vue', import.meta.url), 'utf8')
-  assert.match(dlg, /__batch: l\['批次号'\] \|\| ''/, '批次号用后端预填的号')
-  assert.match(dlg, /请填写批次号\(必填\)/, '批次号必填校验')
-  assert.match(dlg, /请填写每箱数量\(必填\)/, '每箱数量必填校验')
-  assert.match(dlg, /prodDate/, '生产日期存在且选填(无必填校验)')
-  assert.match(dlg, /批次号: String\(r\.__batch\)\.trim\(\)/, '打印时把批次号传给后端')
-  assert.match(dlg, /每箱数量: Number\(r\.__box\)/, '每箱数量传给后端')
-  // 服务端按行判断是否已打(支持部分补打)
+  assert.match(dlg, /const batchNo = ref\(''\)/, 'batch no is one unified input')
+  assert.ok(!/row\.__batch/.test(dlg), 'no per-row batch input')
+  assert.ok(!/可不填/.test(dlg), 'no "optional" placeholder text')
+  assert.match(dlg, /请填写每箱数量\(必填\)/, 'box qty required')
+  assert.match(dlg, /请填写批次号\(必填\)/, 'batch no required')
+  assert.match(dlg, /批次号: String\(batchNo\.value\)\.trim\(\),/, 'sends unified batch no')
+  assert.match(dlg, /每箱数量: Number\(r\.__box\)/, 'sends box qty')
   const svc = readFileSync(
     new URL('../../../../backend/src/main/java/com/yinjia/mes/service/PuLabelService.java', import.meta.url), 'utf8')
-  assert.match(svc, /String batchIn = str\(r\.get\("批次号"\)\)/, '后端认客户端传的批次号')
-  assert.match(svc, /JOIN bd_pu_label h ON h\.\[单据编号\] = l\.\[单据编号\]/, '按行判重(支持部分补打)')
+  assert.match(svc, /String batchIn = str\(r\.get\("批次号"\)\)/, 'backend accepts client batch no')
+  assert.match(svc, /JOIN bd_pu_label h ON h\.\[单据编号\] = l\.\[单据编号\]/, 'per-line dup check (partial reprint)')
 })
 
 test('⑤ 打印记录:弹窗下面单独一块,重打/作废可点(已打印的才有)', () => {
