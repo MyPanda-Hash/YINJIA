@@ -43,7 +43,7 @@ UPDATE yj_user SET role_id = (SELECT id FROM yj_role WHERE role_code='user' AND 
   sqlcmd -S 36.140.66.163,1433 -U yinjia -P *** -d HSDZ_MES_TEST -C -f 65001 -b -i tools\archive\_user-roles-restore-20261209\restore-user-roles-after-replay.sql
   ```
 
-### 第二批（需服务器访问）：25 个新账号
+## 第二批（需服务器访问）：25 个新账号
 
 首选精确来源：`C:\yinjia\backup\pre-deploy-20261209-002120.bak`（**00:21 打的，早于 13:32 重放**）。
 做法（需要 SQL sysadmin，服务器本机 `sqlcmd -E` 即是）：
@@ -64,3 +64,21 @@ SMB 445 也不通。等 WinRM 恢复，或由现场 RDP 上机执行。
    `migrate-panel-modules.sql`（覆盖 `module_group`）。以后**不要再对生产跑 `DbSync sync`**，补哈希用 `baseline`。
 3. 事故后建议：给 `yj_user` 加一张变更留痕表（或至少在 `SysAdminService.userBatchRole/saveUser` 写一条日志），
    否则下次"谁把角色改了/什么时候改的"仍然查不到。
+
+## 追加：同一次重放的其他损失（2026-12-09 二轮盘点）
+
+| # | 对象 | 损失 | 判据 / 证据 | 能否回退 |
+|---|---|---|---|---|
+| 1 | yj_user.role_id | 55 个非管理员账号角色→普通用户 | 见上 | 32 人现在能；25 人需 00:21 备份 |
+| 2 | 16 张 s_* 基础设置表 | **208 行演示数据**（_bs_part3_data.sql 是"基础设置数据迁移"，INSERT 无守卫、未包事务 ⇒ 逐条提交后又因 bs_op 唯一键 PX001 中止，但前面已落库） | 每张表都有 sp_user1='migration' AND asp_time1 = 2026-12-09 13:32:25 的行 | **现在就能精确删**（cleanup-replay-demo-rows.sql，正式库事务内试跑 208 行、重复编码清零后已 ROLLBACK） |
+| 3 | yj_translation | i18n-fix-refkey.sql 是 DELETE FROM yj_translation 后重建 ⇒ 全表被清，只回填 en(486) + 8 语言各 91（i18n-seed-languages）；**zh-TW 现在 0 行**（yj_locale 里还开着）；source='mt' 0 行 | 现场 1214 行 / 9 语言；本机 2363+ 行 / 10 语言 | 机翻部分会按需重生成（TranslationService miss 时调阿里云并写回 source='mt'）；**人工词条与 zh-TW 需 00:21 备份** |
+| 4 | yj_panel.module_group | 8 个面板被打回旧分组：CGD/KHDD→订单管理、KHDA/GFDA/ZDGL→基础资料、STOCK_STATUS→仓库管理、WLBOM→生产管理（另 PROD_PICK_LIST=WMS管理系统、BOM=基础设置 待确认） | migrate-panel-modules.sql 的 5 条 UPDATE | 按代码基线改回（本机应为 智能供应链/数据建模/WMS管理/数据建模）；**精确值需备份** |
+| 5 | yj_field.place | KHDA/GFDA/YWYDA/CKDA/ZDGL 的全部字段被 UPDATE ... SET place='detail' ⇒ 客户/供应商/数据字典 现在 **0 个查询字段** | migrate-arch-single-doc.sql L15 | 待确认（本机这 5 张各有 6 个 query,detail）；精确值需备份 |
+
+演示数据明细（208 行）：bs_bom 26 / bs_dept 20 / bs_emp 16 / bs_equip 12 / bs_inv 20 / bs_inv_price 10 / bs_op 4 /
+bs_partner 12 / bs_proj 6 / bs_region 8 / bs_reject 10 / bs_route 20 / bs_team 10 / bs_uom 16 / bs_wc 8 / bs_wh 10。
+其中 **bs_wh 5 个仓库编码重复、bs_inv 10 个物料编码重复、bs_dept 10 个部门名重复、bs_route 的 GY-001 出现 3 次** ——
+不改会给下拉框和档案列表带来重影。
+
+> 顺带确认没被破坏的：yj_role_panel（2097 行、无空 perms、844 个 can_approve）、yj_user 表结构（fix-yj-user-id 因 id 列已存在未重建）、
+> 业务单据（窗口扫描只命中 13:32 的正常业务写入：bd/bl_pu_print 3、bl_so_order 4、s_allno 3，不是重放造成的）。
