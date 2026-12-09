@@ -346,13 +346,17 @@ public class BatchService {
     }
 
     /**
-     * 该物料当天**已经发出过**的最大流水(2026-12-15 第二轮口径的兜底依据)。
+     * 该物料当天**仍在使用**的最大流水(2026-12-15 第二轮口径的兜底依据)。
      *
-     * <p>取数口径 = 材料码打印单:号在**单头** `bd_pu_label.[批次号]`,物料在**行** `bl_pu_label.[物料编码]`,两者按单据编号关联。
-     * 所以按 头.供应商… 不对 —— 这里按 {@code bd_pu_label.批次号} × `bl_pu_label.物料编码` 关联。
-     * **作废的行也算"(发出过)**:标签已经贴在实物上,那个号不能因为作废就发给别人。
+     * <p>取数口径 = 材料码打印单:号在**单头** `bd_pu_label.[批次号]`,物料在**行** `bl_pu_label.[物料编码]`,
+     * 两者按单据编号关联。
      *
-     * @return 没有出现过任何号时返回 0
+     * <p>⚠ **作废的行不算**(2026-12-15 实操校对后的收口):用户口径是「作废后编号回收」——
+     * 若把作废行也算"发出过",回收就永远不生效(号池退回去、取号又被最大值顶回来)。
+     * 所以这里只数**存活**的材料码打印单;作废的号由 {@link #reclaimBatchNo} 按"是否最后一个号"决定回收,
+     * 取号这道兜底只保证**不压到别人还在用的号之下**(作废 03 但 04 还在 ⇒ 下一个 05)。
+     *
+     * @return 没有存活的号时返回 0
      */
     private int maxIssuedSeq(String itemCode, java.time.LocalDate day) {
         String prefix = day.format(BATCH_DAY) + "-%";
@@ -360,7 +364,8 @@ public class BatchService {
             Integer v = jdbc.queryForObject(
                     "SELECT ISNULL(MAX(TRY_CAST(RIGHT(h.[批次号], CHARINDEX('-', REVERSE(h.[批次号])) - 1) AS int)), 0)"
                             + " FROM bd_pu_label h JOIN bl_pu_label l ON l.[单据编号] = h.[单据编号]"
-                            + " WHERE ISNULL(l.[物料编码], N'') = ? AND h.[批次号] LIKE ?",
+                            + " WHERE ISNULL(l.[物料编码], N'') = ? AND h.[批次号] LIKE ?"
+                            + "   AND ISNULL(h.asp_cancel,'N') <> 'Y' AND ISNULL(l.asp_cancel,'N') <> 'Y'",
                     Integer.class, itemCode == null ? "" : itemCode.trim(), prefix);
             return v == null ? 0 : Math.max(0, v);
         } catch (Exception e) {

@@ -46,7 +46,8 @@ test('② 取号永远不低于该物料当天已发出的最大号(回收03但�
   const hb = batch.slice(helper, helper + 1600)
   assert.match(hb, /FROM bd_pu_label h JOIN bl_pu_label l ON l\.\[单据编号\] = h\.\[单据编号\]/, '号在头、物料在行')
   assert.match(hb, /ISNULL\(l\.\[物料编码\], N''\) = \? AND h\.\[批次号\] LIKE \?/, '按物料 + yyyyMMdd-% 取最大')
-  assert.ok(!/asp_cancel/.test(hb), '作废行也算发出过(标签已贴,号不能发给别人)')
+  assert.match(hb, /AND ISNULL\(h\.asp_cancel,'N'\) <> 'Y' AND ISNULL\(l\.asp_cancel,'N'\) <> 'Y'/,
+    '只数存活行 —— 作废行算进去的话「作废回收」永远不生效')
 })
 
 test('③ 材料码作废接上回收:整张软删 → reclaimBatchNo,且失败不挡作废', () => {
