@@ -6,80 +6,80 @@ PANEL	QC_RETURN	暂收退回单	null	采购管理	doc	qc_return	qc_return_detail
 
 ===== QC_RECV =====
 -- yj_field (place, seq)
-FIELD	detail	10	单号	单据编号	文本	150	---V		GFDA	mc	mc					14425
-FIELD	detail	30	采购单号	采购单号	参照	140	E--V		PU_ORDER	单据编号	单据编号					14429
-FIELD	detail	40	采购订单行号	采购订单行号	文本	110	E--V		GFDA	mc	mc					14431
-FIELD	detail	50	物料名称	物料名称	参照	160	E--V		INV	存货名称	存货名称					14433
-FIELD	detail	60	规格型号	规格型号	文本	140	E--V		GFDA	mc	mc					14434
-FIELD	detail	70	批次号	批次号	文本	150	---V									14437
-FIELD	detail	80	物料描述	物料描述	文本	200	E--V		GFDA	mc	mc					14438
-FIELD	detail	90	单价	单价	小数	90	E--V		GFDA	mc	mc					14440
-FIELD	detail	100	数量	数量	小数	100	E--V		GFDA	mc	mc					14443
-FIELD	detail	110	计量单位	计量单位	文本	90	E--V		GFDA	mc	mc					14445
-FIELD	detail	110	赠品数量	赠品数量	小数	100	E--V									15583
-FIELD	detail	120	数量2	数量2	小数	90	E--V		GFDA	mc	mc					14447
-FIELD	detail	130	计量单位2	计量单位2	文本	90	E--V		GFDA	mc	mc					14448
-FIELD	detail	140	金额	金额	小数	100	E--V		GFDA	mc	mc					14451
-FIELD	detail	150	日期	日期	日期	110	E--V		GFDA	mc	mc					14453
-FIELD	detail	160	税率%	税率%	小数	80	E--V		GFDA	mc	mc					14455
-FIELD	detail	170	含税单价	含税单价	小数	100	E--V		GFDA	mc	mc					14457
-FIELD	detail	180	税额	税额	小数	90	E--V		GFDA	mc	mc					14459
-FIELD	detail	190	含税金额	含税金额	小数	100	E--V		GFDA	mc	mc					14461
-FIELD	detail	200	折扣	折扣	小数	80	E-H-		GFDA	mc	mc					14463
-FIELD	detail	210	供应商	供应商	参照	160	E-H-		GFDA	mc	mc					14464
-FIELD	detail	220	入库数量	入库数量	小数	100	E-H-		GFDA	mc	mc					14466
-FIELD	detail	230	入库单号	入库单号	文本	130	E-H-		GFDA	mc	mc					14468
-FIELD	detail	240	领料单号	领料单号	文本	130	E-H-		GFDA	mc	mc					14470
-FIELD	detail	250	结案	结案	下拉框	80	E-H-		GFDA	mc	mc		SELECT v FROM (VALUES (N'是'),(N'否')) AS t(v)			14472
-FIELD	detail	260	税别代码	税别代码	文本	100	E-H-		GFDA	mc	mc					14473
-FIELD	detail	270	税别说明	税别说明	文本	120	E-H-		GFDA	mc	mc					14474
-FIELD	detail	280	总金额	总金额	小数	100	E-H-		GFDA	mc	mc					14475
-FIELD	detail	290	订单号	订单号	参照	140	E-H-		SO_ORDER	单据编号	单据编号					14476
-FIELD	detail	300	箱数	箱数	小数	80	E-H-		GFDA	mc	mc					14477
-FIELD	detail	310	部门	部门	参照	100	E-H-		DEPT	部门名称	部门名称					14478
-FIELD	detail	320	部门名称	部门名称	文本	100	E-H-		GFDA	mc	mc					14479
-FIELD	detail	330	折扣%	折扣%	小数	80	E--V		GFDA	mc	mc					14480
-FIELD	detail	340	预计到货日期	预计到货日期	日期	120	E--V		GFDA	mc	mc					14481
-FIELD	detail	350	备注	备注	文本	200	E--V		GFDA	mc	mc					14482
-FIELD	detail	360	现存量	现存量	小数	90	---V		GFDA	mc	mc			Current inventory		14483
-FIELD	detail	370	仓库	仓库	文本	120	E--V		GFDA	mc	mc					14484
-FIELD	detail	375	仓位	仓位编码	参照	120	E--V		WHLOC	仓位编码	仓位编码	仓库=$仓库		Bin		14504
-FIELD	detail	376	仓位名称	仓位名称	文本	120	E-H-									14505
-FIELD	detail	377	仓位id	仓位id	文本	120	E-H-									14506
-FIELD	detail	380	折扣金额	折扣金额	小数	100	E-H-		GFDA	mc	mc					14485
-FIELD	detail	400	发货数量	发货数量	小数	100	E-H-		GFDA	mc	mc					14487
-FIELD	detail	410	剩余数量	剩余数量	小数	100	E-H-		GFDA	mc	mc					14488
-FIELD	detail	420	退料数量	退料数量	小数	100	E-H-		GFDA	mc	mc					14489
-FIELD	detail	430	报废数量	报废数量	小数	100	E-H-		GFDA	mc	mc					14490
-FIELD	detail	440	制单号	制单号	文本	130	E-H-		GFDA	mc	mc					14491
-FIELD	detail	450	品质复核人	品质复核人	参照	100	E-H-		EMP	员工名称	员工名称					14492
-FIELD	detail	460	品质复核时间	品质复核时间	文本	140	E-H-		GFDA	mc	mc					14493
-FIELD	header	60	金额	金额	小数	100	E-H-		GFDA	mc	mc					14435
-FIELD	header	70	税额	税额	小数	100	E-H-		GFDA	mc	mc					14436
-FIELD	header	80	总金额	总金额	小数	100	E-H-		GFDA	mc	mc					14439
-FIELD	header	100	部门	部门	参照	120	E--V		DEPT	部门名称	部门名称					14442
-FIELD	header	120	部门名称	部门名称	文本	120	E-H-		GFDA	mc	mc					14446
-FIELD	header	140	数量	数量	小数	100	E-H-		GFDA	mc	mc					14450
-FIELD	header	150	附件1	附件1	附件	220	E--V		GFDA	mc	mc					14452
-FIELD	header	160	附件2	附件2	附件	220	E--V		GFDA	mc	mc					14454
-FIELD	header	170	附件3	附件3	附件	220	E--V		GFDA	mc	mc					14456
-FIELD	header	180	附件4	附件4	附件	220	E--V		GFDA	mc	mc					14458
-FIELD	header	190	附件5	附件5	附件	220	E--V		GFDA	mc	mc					14460
-FIELD	header	200	附件6	附件6	附件	220	E--V		GFDA	mc	mc					14462
-FIELD	header	220	审核人	审核人	参照	100	---V		EMP	员工名称	员工名称					14467
-FIELD	header	230	审核时间	审核时间	文本	140	---V		GFDA	mc	mc					14469
-FIELD	header	240	批次键	批次键	整数	80	--H-		GFDA	mc	mc					14471
-FIELD	query,detail	20	物料编码	物料编码	参照	130	ER-V		INV	存货编码	存货名称					14427
-FIELD	query,detail	390	条码	条码	文本	140	E-H-		GFDA	mc	mc					14486
-FIELD	query,header	10	单号	单据编号	文本	140	-R-V		GFDA	mc	mc					14424
-FIELD	query,header	20	单据日期	单据日期	日期	120	ER-V		GFDA	mc	mc					14426
-FIELD	query,header	30	业务员	业务员	参照	100	E--V		EMP	员工名称	员工名称					14428
-FIELD	query,header	40	供应商代码	供应商代码	参照	130	E--V		GFDA	dm	mc					14430
-FIELD	query,header	50	供应商	供应商	参照	180	E--V		GFDA	mc	mc					14432
-FIELD	query,header	90	来料性质	来料性质	文本	110	E--V		GFDA	mc	mc					14441
-FIELD	query,header	110	仓库	仓库	参照	150	E-H-		WH	仓库名称	仓库名称					14444
-FIELD	query,header	130	批次号	批次号	文本	160	E--V									14449
-FIELD	query,header	210	采购订单号	采购订单号	文本	150	E--V		GFDA	mc	mc					14465
+FIELD	detail	10	单号	单据编号	文本	150	---V		GFDA	mc	mc					15813
+FIELD	detail	30	采购单号	采购单号	参照	140	E--V		PU_ORDER	单据编号	单据编号					15817
+FIELD	detail	40	采购订单行号	采购订单行号	文本	110	E--V		GFDA	mc	mc					15819
+FIELD	detail	50	物料名称	物料名称	参照	160	E--V		INV	存货名称	存货名称					15821
+FIELD	detail	60	规格型号	规格型号	文本	140	E--V		GFDA	mc	mc					15822
+FIELD	detail	70	批次号	批次号	文本	150	---V									15825
+FIELD	detail	80	物料描述	物料描述	文本	200	E--V		GFDA	mc	mc					15826
+FIELD	detail	90	单价	单价	小数	90	E--V		GFDA	mc	mc					15828
+FIELD	detail	100	数量	数量	小数	100	E--V		GFDA	mc	mc					15831
+FIELD	detail	110	计量单位	计量单位	文本	90	E--V		GFDA	mc	mc					15833
+FIELD	detail	110	赠品数量	赠品数量	小数	100	E--V							Gift Qty		15834
+FIELD	detail	120	数量2	数量2	小数	90	E--V		GFDA	mc	mc					15836
+FIELD	detail	130	计量单位2	计量单位2	文本	90	E--V		GFDA	mc	mc					15837
+FIELD	detail	140	金额	金额	小数	100	E--V		GFDA	mc	mc					15840
+FIELD	detail	150	日期	日期	日期	110	E--V		GFDA	mc	mc					15842
+FIELD	detail	160	税率%	税率%	小数	80	E--V		GFDA	mc	mc					15844
+FIELD	detail	170	含税单价	含税单价	小数	100	E--V		GFDA	mc	mc					15846
+FIELD	detail	180	税额	税额	小数	90	E--V		GFDA	mc	mc					15848
+FIELD	detail	190	含税金额	含税金额	小数	100	E--V		GFDA	mc	mc					15850
+FIELD	detail	200	折扣	折扣	小数	80	E-H-		GFDA	mc	mc					15852
+FIELD	detail	210	供应商	供应商	参照	160	E-H-		GFDA	mc	mc					15853
+FIELD	detail	220	入库数量	入库数量	小数	100	E-H-		GFDA	mc	mc					15855
+FIELD	detail	230	入库单号	入库单号	文本	130	E-H-		GFDA	mc	mc					15857
+FIELD	detail	240	领料单号	领料单号	文本	130	E-H-		GFDA	mc	mc					15859
+FIELD	detail	250	结案	结案	下拉框	80	E-H-		GFDA	mc	mc		SELECT v FROM (VALUES (N'是'),(N'否')) AS t(v)			15861
+FIELD	detail	260	税别代码	税别代码	文本	100	E-H-		GFDA	mc	mc					15862
+FIELD	detail	270	税别说明	税别说明	文本	120	E-H-		GFDA	mc	mc					15863
+FIELD	detail	280	总金额	总金额	小数	100	E-H-		GFDA	mc	mc					15864
+FIELD	detail	290	订单号	订单号	参照	140	E-H-		SO_ORDER	单据编号	单据编号					15865
+FIELD	detail	300	箱数	箱数	小数	80	E-H-		GFDA	mc	mc					15866
+FIELD	detail	310	部门	部门	参照	100	E-H-		DEPT	部门名称	部门名称					15867
+FIELD	detail	320	部门名称	部门名称	文本	100	E-H-		GFDA	mc	mc					15868
+FIELD	detail	330	折扣%	折扣%	小数	80	E--V		GFDA	mc	mc					15869
+FIELD	detail	340	预计到货日期	预计到货日期	日期	120	E--V		GFDA	mc	mc					15870
+FIELD	detail	350	备注	备注	文本	200	E--V		GFDA	mc	mc					15871
+FIELD	detail	360	现存量	现存量	小数	90	---V		GFDA	mc	mc			Current inventory		15872
+FIELD	detail	370	仓库	仓库	文本	120	E--V		GFDA	mc	mc					15873
+FIELD	detail	375	仓位	仓位编码	参照	120	E--V		WHLOC	仓位编码	仓位编码	仓库=$仓库		Bin		15874
+FIELD	detail	376	仓位名称	仓位名称	文本	120	E-H-									15875
+FIELD	detail	377	仓位id	仓位id	文本	120	E-H-									15876
+FIELD	detail	380	折扣金额	折扣金额	小数	100	E-H-		GFDA	mc	mc					15877
+FIELD	detail	400	发货数量	发货数量	小数	100	E-H-		GFDA	mc	mc					15879
+FIELD	detail	410	剩余数量	剩余数量	小数	100	E-H-		GFDA	mc	mc					15880
+FIELD	detail	420	退料数量	退料数量	小数	100	E-H-		GFDA	mc	mc					15881
+FIELD	detail	430	报废数量	报废数量	小数	100	E-H-		GFDA	mc	mc					15882
+FIELD	detail	440	制单号	制单号	文本	130	E-H-		GFDA	mc	mc					15883
+FIELD	detail	450	品质复核人	品质复核人	参照	100	E-H-		EMP	员工名称	员工名称					15884
+FIELD	detail	460	品质复核时间	品质复核时间	文本	140	E-H-		GFDA	mc	mc					15885
+FIELD	header	60	金额	金额	小数	100	E-H-		GFDA	mc	mc					15823
+FIELD	header	70	税额	税额	小数	100	E-H-		GFDA	mc	mc					15824
+FIELD	header	80	总金额	总金额	小数	100	E-H-		GFDA	mc	mc					15827
+FIELD	header	100	部门	部门	参照	120	E--V		DEPT	部门名称	部门名称					15830
+FIELD	header	120	部门名称	部门名称	文本	120	E-H-		GFDA	mc	mc					15835
+FIELD	header	140	数量	数量	小数	100	E-H-		GFDA	mc	mc					15839
+FIELD	header	150	附件1	附件1	附件	220	E--V		GFDA	mc	mc					15841
+FIELD	header	160	附件2	附件2	附件	220	E--V		GFDA	mc	mc					15843
+FIELD	header	170	附件3	附件3	附件	220	E--V		GFDA	mc	mc					15845
+FIELD	header	180	附件4	附件4	附件	220	E--V		GFDA	mc	mc					15847
+FIELD	header	190	附件5	附件5	附件	220	E--V		GFDA	mc	mc					15849
+FIELD	header	200	附件6	附件6	附件	220	E--V		GFDA	mc	mc					15851
+FIELD	header	220	审核人	审核人	参照	100	---V		EMP	员工名称	员工名称					15856
+FIELD	header	230	审核时间	审核时间	文本	140	---V		GFDA	mc	mc					15858
+FIELD	header	240	批次键	批次键	整数	80	--H-		GFDA	mc	mc					15860
+FIELD	query,detail	20	物料编码	物料编码	参照	130	ER-V		INV	存货编码	存货名称					15815
+FIELD	query,detail	390	条码	条码	文本	140	E-H-		GFDA	mc	mc					15878
+FIELD	query,header	10	单号	单据编号	文本	140	-R-V		GFDA	mc	mc					15812
+FIELD	query,header	20	单据日期	单据日期	日期	120	ER-V		GFDA	mc	mc					15814
+FIELD	query,header	30	业务员	业务员	参照	100	E--V		EMP	员工名称	员工名称					15816
+FIELD	query,header	40	供应商代码	供应商代码	参照	130	E--V		GFDA	dm	mc					15818
+FIELD	query,header	50	供应商	供应商	参照	180	E--V		GFDA	mc	mc					15820
+FIELD	query,header	90	来料性质	来料性质	文本	110	E--V		GFDA	mc	mc					15829
+FIELD	query,header	110	仓库	仓库	参照	150	E-H-		WH	仓库名称	仓库名称					15832
+FIELD	query,header	130	批次号	批次号	文本	160	E--V									15838
+FIELD	query,header	210	采购订单号	采购订单号	文本	150	E--V		GFDA	mc	mc					15854
 -- config.json -> (空;运行时配置由 PanelConfigService 现算)
 COL	sl_recv	id	int(4)	NOT NULL	
 COL	sl_recv	单据编号	nvarchar(120)	NOT NULL	
@@ -214,66 +214,68 @@ COL	sl_recv_detail	赠品数量	decimal(9)	null	赠品数量:该行数量里属�
 
 ===== QC_INSP =====
 -- yj_field (place, seq)
-FIELD	detail	20	物料名称	物料名称	参照	160	E--V		INV	存货名称	存货名称			Material Name		12854
-FIELD	detail	30	规格型号	规格型号	文本	140	E--V		GFDA	mc	mc			Specification		12855
-FIELD	detail	40	采购订单行号	采购订单行号	文本	110	E--V		GFDA	mc	mc					12858
-FIELD	detail	41	采购单号	采购单号	文本	140	---V							Src PO No.		14510
-FIELD	detail	50	单位	单位	参照	70	E-H-		UOM	计量单位名称	计量单位名称			UOM		12859
-FIELD	detail	60	单价	单价	小数	100	E--V		GFDA	mc	mc			Unit Price		12861
-FIELD	detail	70	计量单位	计量单位	参照	90	E--V		UOM	计量单位名称	计量单位名称			Unit of measurement		12864
-FIELD	detail	80	送检数量	送检数量	小数	100	E--V		GFDA	mc	mc					12865
-FIELD	detail	85	赠品数量	赠品数量	小数	100	E--V									15584
-FIELD	detail	90	合格数量	合格数量	小数	100	ER-V		GFDA	mc	mc					12867
-FIELD	detail	100	不合格数量	不合格数量	小数	100	E--V		GFDA	mc	mc					12869
-FIELD	detail	110	报废数量	报废数量	小数	100	E-H-		GFDA	mc	mc					12872
-FIELD	detail	120	损耗	损耗	小数	90	E--V		GFDA	mc	mc					12874
-FIELD	detail	130	损耗率	损耗率	小数	90	E--V		GFDA	mc	mc					12876
-FIELD	detail	140	生产日期	生产日期	日期	120	E--V		GFDA	mc	mc					12878
-FIELD	detail	150	批次号	批次号	文本	150	---V									12880
-FIELD	detail	160	处置方式	处置方式	下拉框	100	E-H-		GFDA	mc	mc		SELECT v FROM (VALUES (N'入库'),(N'退货'),(N'让步入库')) AS t(v)			12881
-FIELD	detail	180	成品编号	成品编号	文本	130	E-H-		GFDA	mc	mc					12885
-FIELD	detail	190	物料描述	物料描述	文本	160	E-H-		GFDA	mc	mc					12887
-FIELD	detail	200	箱数	箱数	小数	80	E-H-		GFDA	mc	mc					12889
-FIELD	detail	210	日期	日期	文本	100	E-H-		GFDA	mc	mc			Date		12891
-FIELD	detail	220	结案	结案	文本	80	E-H-		GFDA	mc	mc					12893
-FIELD	detail	230	部门	部门	参照	100	E-H-		DEPT	部门名称	部门名称			Department		12895
-FIELD	detail	250	部门名称	部门名称	文本	100	E-H-		GFDA	mc	mc			Department Name		12899
-FIELD	detail	260	入库单号	入库单号	文本	130	---V		GFDA	mc	mc			Receipt No.		12901
-FIELD	detail	265	现存量	现存量	小数	100	--H-							Current inventory		14421
-FIELD	detail	270	仓库代码	仓库代码	文本	120	E--V		GFDA	mc	mc			Warehouse Code		12903
-FIELD	detail	275	仓位	仓位编码	参照	120	E--V		WHLOC	仓位编码	仓位编码	仓库=$仓库代码		Bin		14507
-FIELD	detail	276	仓位名称	仓位名称	文本	120	E-H-									14508
-FIELD	detail	277	仓位id	仓位id	文本	120	E-H-									14509
-FIELD	header	30	业务员	业务员	参照	100	E--V		EMP	员工名称	员工名称			Salesperson		12856
-FIELD	header	90	部门	部门	参照	140	E--V		DEPT	部门名称	部门名称					12868
-FIELD	header	100	部门编码	部门编码	参照	140	E--V		DEPT	部门编码	部门名称					12870
-FIELD	header	110	检验员	检验员	参照	100	E--V		EMP	员工名称	员工名称					12871
-FIELD	header	120	检验日期	检验日期	日期	120	E--V		GFDA	mc	mc					12873
-FIELD	header	140	检验方案	检验方案	参照	140	E--V		QC_PLAN	方案名称	方案名称			Inspection Plan		12877
-FIELD	header	160	检验类型	检验类型	下拉框	100	E--V		GFDA	mc	mc		SELECT v FROM (VALUES (N'全检'),(N'抽检'),(N'免检')) AS t(v)			12882
-FIELD	header	180	附件1	附件1	附件	220	E--V		GFDA	mc	mc					12886
-FIELD	header	190	附件2	附件2	附件	220	E--V		GFDA	mc	mc					12888
-FIELD	header	200	附件3	附件3	附件	220	E--V		GFDA	mc	mc					12890
-FIELD	header	210	附件4	附件4	附件	220	E--V		GFDA	mc	mc					12892
-FIELD	header	220	附件5	附件5	附件	220	E--V		GFDA	mc	mc					12894
-FIELD	header	230	附件6	附件6	附件	220	E--V		GFDA	mc	mc					12896
-FIELD	header	240	备注	备注	文本	220	E--V		GFDA	mc	mc			Remark		12897
-FIELD	header	260	审核人	审核人	参照	90	---V		EMP	员工名称	员工名称			Approved by		12900
-FIELD	header	270	审核时间	审核时间	文本	140	---V		GFDA	mc	mc			Approved at		12902
-FIELD	header	280	批次键	批次键	整数	80	--H-		GFDA	mc	mc					12904
-FIELD	query,detail	10	物料编码	物料编码	参照	120	ER-V		INV	存货编码	存货名称			Material Code		12852
-FIELD	query,detail	170	条码	条码	文本	140	E-H-		GFDA	mc	mc					12884
-FIELD	query,header	10	单据编号	单据编号	文本	140	-R-V		GFDA	mc	mc			Document Number		12851
-FIELD	query,header	20	单据日期	单据日期	日期	120	ER-V		GFDA	mc	mc			Document Date		12853
-FIELD	query,header	40	暂收单号	暂收单号	参照	140	E--V		QC_RECV	单号	单号					12857
-FIELD	query,header	50	采购订单号	采购订单号	文本	150	E--V		GFDA	mc	mc			Purchase Order Number		12860
-FIELD	query,header	60	批次号	批次号	文本	160	---V									12862
-FIELD	query,header	70	供应商	供应商	参照	180	E--V		GFDA	mc	mc			Vendor		12863
-FIELD	query,header	80	供应商代码	供应商代码	文本	130	E--V		GFDA	dm	mc					12866
-FIELD	query,header	130	检验编号	检验编号	文本	130	E--V		GFDA	mc	mc					12875
-FIELD	query,header	150	执行标准	执行标准	文本	180	E--V		GFDA	mc	mc					12879
-FIELD	query,header	170	总结论	总结论	下拉框	100	E--V		GFDA	mc	mc		SELECT v FROM (VALUES (N'合格'),(N'不合格'),(N'让步接收')) AS t(v)			12883
-FIELD	query,header	240	单据状态	单据状态	文本	90	--H-		GFDA	mc	mc			Doc status		12898
+FIELD	detail	20	物料名称	物料名称	参照	160	E--V		INV	存货名称	存货名称			Material Name		15755
+FIELD	detail	30	规格型号	规格型号	文本	140	E--V		GFDA	mc	mc			Specification		15756
+FIELD	detail	40	采购订单行号	采购订单行号	文本	110	E--V		GFDA	mc	mc					15759
+FIELD	detail	41	采购单号	采购单号	文本	140	---V							Src PO No.		15760
+FIELD	detail	50	单位	单位	参照	70	E-H-		UOM	计量单位名称	计量单位名称			UOM		15761
+FIELD	detail	60	单价	单价	小数	100	E--V		GFDA	mc	mc			Unit Price		15763
+FIELD	detail	70	计量单位	计量单位	参照	90	E--V		UOM	计量单位名称	计量单位名称			Unit of measurement		15766
+FIELD	detail	80	送检数量	送检数量	小数	100	E--V		GFDA	mc	mc					15767
+FIELD	detail	85	赠品数量	赠品数量	小数	100	E--V							Gift Qty		15769
+FIELD	detail	90	合格数量	合格数量	小数	100	ER-V		GFDA	mc	mc					15770
+FIELD	detail	100	不合格数量	不合格数量	小数	100	E--V		GFDA	mc	mc					15772
+FIELD	detail	105	不合格率	不合格率	文本	90	---V							Defect Rate		16112
+FIELD	detail	106	是否全部入库	是否全部入库	下拉框	110	E--V						SELECT v FROM (VALUES (N'是'),(N'否')) AS t(v)	Receive All		16113
+FIELD	detail	110	报废数量	报废数量	小数	100	E-H-		GFDA	mc	mc					15775
+FIELD	detail	120	损耗	损耗	小数	90	E--V		GFDA	mc	mc					15777
+FIELD	detail	130	损耗率	损耗率	小数	90	E--V		GFDA	mc	mc					15779
+FIELD	detail	140	生产日期	生产日期	日期	120	E--V		GFDA	mc	mc					15781
+FIELD	detail	150	批次号	批次号	文本	150	---V									15783
+FIELD	detail	160	处置方式	处置方式	下拉框	100	E-H-		GFDA	mc	mc		SELECT v FROM (VALUES (N'入库'),(N'退货'),(N'让步入库')) AS t(v)			15784
+FIELD	detail	180	成品编号	成品编号	文本	130	E-H-		GFDA	mc	mc					15788
+FIELD	detail	190	物料描述	物料描述	文本	160	E-H-		GFDA	mc	mc					15790
+FIELD	detail	200	箱数	箱数	小数	80	E-H-		GFDA	mc	mc					15792
+FIELD	detail	210	日期	日期	文本	100	E-H-		GFDA	mc	mc			Date		15794
+FIELD	detail	220	结案	结案	文本	80	E-H-		GFDA	mc	mc					15796
+FIELD	detail	230	部门	部门	参照	100	E-H-		DEPT	部门名称	部门名称			Department		15798
+FIELD	detail	250	部门名称	部门名称	文本	100	E-H-		GFDA	mc	mc			Department Name		15802
+FIELD	detail	260	入库单号	入库单号	文本	130	---V		GFDA	mc	mc			Receipt No.		15804
+FIELD	detail	265	现存量	现存量	小数	100	--H-							Current inventory		15805
+FIELD	detail	270	仓库代码	仓库代码	文本	120	E--V		GFDA	mc	mc			Warehouse Code		15807
+FIELD	detail	275	仓位	仓位编码	参照	120	E--V		WHLOC	仓位编码	仓位编码	仓库=$仓库代码		Bin		15808
+FIELD	detail	276	仓位名称	仓位名称	文本	120	E-H-									15809
+FIELD	detail	277	仓位id	仓位id	文本	120	E-H-									15810
+FIELD	header	30	业务员	业务员	参照	100	E--V		EMP	员工名称	员工名称			Salesperson		15757
+FIELD	header	90	部门	部门	参照	140	E--V		DEPT	部门名称	部门名称					15771
+FIELD	header	100	部门编码	部门编码	参照	140	E--V		DEPT	部门编码	部门名称					15773
+FIELD	header	110	检验员	检验员	参照	100	E--V		EMP	员工名称	员工名称					15774
+FIELD	header	120	检验日期	检验日期	日期	120	E--V		GFDA	mc	mc					15776
+FIELD	header	140	检验方案	检验方案	参照	140	E--V		QC_PLAN	方案名称	方案名称			Inspection Plan		15780
+FIELD	header	160	检验类型	检验类型	下拉框	100	E--V		GFDA	mc	mc		SELECT v FROM (VALUES (N'全检'),(N'抽检'),(N'免检')) AS t(v)			15785
+FIELD	header	180	附件1	附件1	附件	220	E--V		GFDA	mc	mc					15789
+FIELD	header	190	附件2	附件2	附件	220	E--V		GFDA	mc	mc					15791
+FIELD	header	200	附件3	附件3	附件	220	E--V		GFDA	mc	mc					15793
+FIELD	header	210	附件4	附件4	附件	220	E--V		GFDA	mc	mc					15795
+FIELD	header	220	附件5	附件5	附件	220	E--V		GFDA	mc	mc					15797
+FIELD	header	230	附件6	附件6	附件	220	E--V		GFDA	mc	mc					15799
+FIELD	header	240	备注	备注	文本	220	E--V		GFDA	mc	mc			Remark		15800
+FIELD	header	260	审核人	审核人	参照	90	---V		EMP	员工名称	员工名称			Approved by		15803
+FIELD	header	270	审核时间	审核时间	文本	140	---V		GFDA	mc	mc			Approved at		15806
+FIELD	header	280	批次键	批次键	整数	80	--H-		GFDA	mc	mc					15811
+FIELD	query,detail	10	物料编码	物料编码	参照	120	ER-V		INV	存货编码	存货名称			Material Code		15753
+FIELD	query,detail	170	条码	条码	文本	140	E-H-		GFDA	mc	mc					15787
+FIELD	query,header	10	单据编号	单据编号	文本	140	-R-V		GFDA	mc	mc			Document Number		15752
+FIELD	query,header	20	单据日期	单据日期	日期	120	ER-V		GFDA	mc	mc			Document Date		15754
+FIELD	query,header	40	暂收单号	暂收单号	参照	140	E--V		QC_RECV	单号	单号					15758
+FIELD	query,header	50	采购订单号	采购订单号	文本	150	E--V		GFDA	mc	mc			Purchase Order Number		15762
+FIELD	query,header	60	批次号	批次号	文本	160	---V									15764
+FIELD	query,header	70	供应商	供应商	参照	180	E--V		GFDA	mc	mc			Vendor		15765
+FIELD	query,header	80	供应商代码	供应商代码	文本	130	E--V		GFDA	dm	mc					15768
+FIELD	query,header	130	检验编号	检验编号	文本	130	E--V		GFDA	mc	mc					15778
+FIELD	query,header	150	执行标准	执行标准	文本	180	E--V		GFDA	mc	mc					15782
+FIELD	query,header	170	总结论	总结论	下拉框	100	E--V		GFDA	mc	mc		SELECT v FROM (VALUES (N'合格'),(N'不合格'),(N'让步接收')) AS t(v)			15786
+FIELD	query,header	240	单据状态	单据状态	文本	90	--H-		GFDA	mc	mc			Doc status		15801
 -- config.json -> (空;运行时配置由 PanelConfigService 现算)
 COL	qc_insp	id	int(4)	NOT NULL	
 COL	qc_insp	单据编号	nvarchar(120)	NOT NULL	单号(面板字段列)
@@ -402,6 +404,8 @@ COL	qc_insp_detail	仓位名称	nvarchar(800)	null	来料检验行的仓位名�
 COL	qc_insp_detail	仓位id	nvarchar(2000)	null	来料检验行的仓位id(隐藏辅助列,参照回写/反查用)。
 COL	qc_insp_detail	采购单号	nvarchar(400)	null	来料检验行的来源采购订单号(行级)。合单生单后一张暂收单可能跨多张采购订单,靠它与「采购订单行号」一起认出本行原属哪张订单的哪一行。
 COL	qc_insp_detail	赠品数量	decimal(9)	null	赠品数量:该行数量里属于赠品的份额(赠品不计价,单价与金额恒为 0)。判定口径 = 有采购订单号 + 采购订单行号 0 + 单价 0,与销售出库同一口径。
+COL	qc_insp_detail	不合格率	nvarchar(100)	null	不合格率(2026-12-09 用户口径:明细行自动算 = 不合格数量 ÷ 送检数量,百分比文本如 20%;不是为了退货,只作记录并随链带到采购入库单):保存/审核时由 ButtonService 重算,界面只读
+COL	qc_insp_detail	是否全部入库	nvarchar(20)	null	是否全部入库(2026-12-09 用户口径):是 ⇒ 该行 送检数量 全部进采购入库单(合格+不合格),不生成暂收退回单;否/空 ⇒ 合格数量进采购入库、不合格数量走暂收退料(既有口径)。跳检审核会把整单所有行写成「是」
 
 ===== QC_RETURN =====
 -- yj_field (place, seq)
@@ -545,172 +549,173 @@ COL	qc_return_detail	采购单号	nvarchar(400)	null	暂收退回行的来源采
 
 ===== PURCHASE_IN =====
 -- yj_field (place, seq)
-FIELD	detail	20	存货名称	存货名称	参照	140	ER-V		INV	存货名称	存货名称			Inventory Name		13015
-FIELD	detail	30	规格型号	规格型号	文本	140	E--V							Specification		13016
-FIELD	detail	40	实收数量	实收数量	小数	110	ER-V							Actual received quantity		13019
-FIELD	detail	50	计量单位	计量单位	下拉框	140	ER-V						SELECT v FROM (VALUES (N'件'),(N'kg'),(N'套'),(N'升')) AS t(v)	Unit of measurement		13021
-FIELD	detail	50	赠品数量	赠品数量	小数	100	E--V									15585
-FIELD	detail	60	实收数量2	实收数量2	小数	110	E--V							Paid-in quantity 2		13023
-FIELD	detail	70	计量单位2	计量单位2	下拉框	140	E--V						SELECT v FROM (VALUES (N'件'),(N'kg'),(N'套'),(N'升')) AS t(v)	Unit of measurement 2		13024
-FIELD	detail	80	单价	单价	小数	110	E--V							Unit Price		13027
-FIELD	detail	90	金额	金额	小数	110	E--V							Amount		13028
-FIELD	detail	100	税率%	税率%	小数	110	E--V						SELECT v FROM (VALUES (N'0'),(N'3'),(N'6'),(N'9'),(N'13')) AS t(v)	Tax rate%		13030
-FIELD	detail	110	含税单价	含税单价	小数	110	E--V							Unit price including tax		13032
-FIELD	detail	120	含税金额	含税金额	小数	110	E--V							Incl. tax amt		13034
-FIELD	detail	130	批号	批号	文本	120	E-H-							Lot No.		13036
-FIELD	detail	140	是否来料检验	是否来料检验	下拉框	90	---V						SELECT v FROM (VALUES (N'是'),(N'否')) AS t(v)			13038
-FIELD	detail	150	特采	特采	下拉框	90	---V						SELECT v FROM (VALUES (N'是'),(N'否')) AS t(v)			13040
-FIELD	detail	160	行号	行号	文本	120	E-H-							Line No.		13042
-FIELD	detail	170	现存量	现存量	小数	110	E--V							Current inventory		13044
-FIELD	detail	180	商品id	商品id	文本	120	E-H-									13047
-FIELD	detail	190	仓库	仓库	参照	140	ER-V		WH	仓库名称	仓库名称					13049
-FIELD	detail	195	仓位	仓位编码	参照	120	E--V		WHLOC	仓位编码	仓位编码	仓库=$仓库		Bin		13050
-FIELD	detail	200	商品是否多单位	商品是否多单位	文本	120	E-H-									13052
-FIELD	detail	210	商品是否序列号	商品是否序列号	文本	120	E-H-									13053
-FIELD	detail	220	商品是否辅助属性	商品是否辅助属性	文本	120	E-H-									13056
-FIELD	detail	230	商品是否保质期	商品是否保质期	文本	120	E-H-									13058
-FIELD	detail	240	商品是否批次	商品是否批次	文本	120	E-H-									13060
-FIELD	detail	250	仓库id	仓库id	文本	120	E-H-									13062
-FIELD	detail	260	仓库启用仓位管理	仓库启用仓位管理	文本	120	E-H-									13064
-FIELD	detail	270	仓位id	仓位id	文本	120	E-H-									13066
-FIELD	detail	290	采购订单行号	源单行号	文本	110	E--V									13068
-FIELD	detail	300	辅助属性id	辅助属性id	文本	120	E-H-									13070
-FIELD	detail	310	批次号	批次号	文本	150	---V									13073
-FIELD	detail	320	辅助属性名称	辅助属性名称	文本	120	E-H-									13074
-FIELD	detail	330	辅助属性编码	辅助属性编码	文本	120	E-H-									13076
-FIELD	detail	340	辅助属性1id	辅助属性1id	文本	120	E-H-									13079
-FIELD	detail	350	辅助属性1名称	辅助属性1名称	文本	120	E-H-									13081
-FIELD	detail	360	辅助属性1编码	辅助属性1编码	文本	120	E-H-									13083
-FIELD	detail	370	辅助属性2id	辅助属性2id	文本	120	E-H-									13085
-FIELD	detail	380	辅助属性2名称	辅助属性2名称	文本	120	E-H-									13087
-FIELD	detail	390	辅助属性2编码	辅助属性2编码	文本	120	E-H-									13089
-FIELD	detail	400	辅助属性3id	辅助属性3id	文本	120	E-H-									13091
-FIELD	detail	410	辅助属性3名称	辅助属性3名称	文本	120	E-H-									13093
-FIELD	detail	420	辅助属性3编码	辅助属性3编码	文本	120	E-H-									13095
-FIELD	detail	430	条形码	条形码	文本	120	E-H-									13097
-FIELD	detail	440	产地	产地	文本	120	E-H-									13099
-FIELD	detail	450	注册证号	注册证号	文本	120	E-H-									13101
-FIELD	detail	460	生产许可证	生产许可证	文本	120	E-H-									13103
-FIELD	detail	470	保质期到期日	保质期到期日	日期	120	E-H-									13105
-FIELD	detail	480	有效期至	有效期至	文本	120	E-H-									13107
-FIELD	detail	490	保质期类型	保质期类型	文本	120	E-H-									13109
-FIELD	detail	500	保质期	保质期	文本	120	E-H-									13111
-FIELD	detail	510	序列号清单	序列号清单	文本	120	E-H-									13113
-FIELD	detail	520	序列号流转ID	序列号流转ID	文本	120	E-H-									13115
-FIELD	detail	530	基本单位id	基本单位id	文本	120	E-H-									13117
-FIELD	detail	540	基本单位名称	基本单位名称	文本	120	E-H-									13119
-FIELD	detail	550	基本单位编码	基本单位编码	文本	120	E-H-									13121
-FIELD	detail	560	单位id	单位id	文本	120	E-H-									13123
-FIELD	detail	570	单位编码	单位编码	文本	120	E-H-									13125
-FIELD	detail	580	辅助单位id	辅助单位id	文本	120	E-H-									13127
-FIELD	detail	590	辅助单位编码	辅助单位编码	文本	120	E-H-									13129
-FIELD	detail	600	换算率2	换算率2	文本	120	E-H-									13131
-FIELD	detail	610	基本数量	基本数量	文本	120	E-H-									13133
-FIELD	detail	620	库存基本数量	库存基本数量	文本	120	E-H-									13135
-FIELD	detail	630	默认浮动数量	默认浮动数量	文本	120	E-H-									13137
-FIELD	detail	640	辅助换算系数	辅助换算系数	文本	120	E-H-									13139
-FIELD	detail	650	换算系数	换算系数	文本	120	E-H-									13141
-FIELD	detail	660	折扣额	折扣额	文本	120	E-H-									13143
-FIELD	detail	670	源单编号	源单编号	文本	120	---V									13145
-FIELD	detail	680	源单类型id	源单类型id	文本	120	E-H-									13147
-FIELD	detail	690	源单类型名称	源单类型名称	文本	120	E-H-									13148
-FIELD	detail	700	源单类型编码	源单类型编码	文本	120	E-H-									13150
-FIELD	detail	710	源单内部id	源单内部id	文本	120	E-H-									13152
-FIELD	detail	720	源单日期	源单日期	日期	120	E-H-									13154
-FIELD	detail	730	源单分录id	源单分录id	文本	120	E-H-									13156
-FIELD	detail	740	分录结算状态	分录结算状态	文本	120	E-H-									13158
-FIELD	detail	750	折扣率%	折扣率%	文本	120	E-H-									13160
-FIELD	detail	760	成本视图	成本视图	文本	120	E-H-									13162
-FIELD	detail	770	单位成本视图	单位成本视图	文本	120	E-H-									13164
-FIELD	detail	780	退货数量	退货数量	文本	120	E-H-									13166
-FIELD	detail	790	价税合计本位币	价税合计本位币	文本	120	E-H-									13168
-FIELD	detail	800	是否赠品	是否赠品	文本	120	E-H-									13170
-FIELD	detail	810	送检数量	送检数量	小数	100	--H-									13172
-FIELD	detail	820	部门名称	部门名称	文本	120	--H-							Department Name		13174
-FIELD	detail	830	生产日期	生产日期	日期	110	--H-									13176
-FIELD	detail	840	仓库名称_sp_name	仓库名称_sp_name	文本	120	E-H-									13179
-FIELD	detail	850	换算率_conversion_rate	换算率_conversion_rate	文本	120	E-H-									13180
-FIELD	detail	860	本次结算金额本位币	本次结算金额本位币	文本	120	E-H-									13181
-FIELD	detail	870	备注	备注	文本	200	---V									13182
-FIELD	header	40	汇率	汇率	小数	110	E--V							Exchange rate		13018
-FIELD	header	90	附件1	附件1	附件	220	E--V									13029
-FIELD	header	100	附件2	附件2	附件	220	E--V									13031
-FIELD	header	110	附件3	附件3	附件	220	E--V									13033
-FIELD	header	120	附件4	附件4	附件	220	E--V									13035
-FIELD	header	130	附件5	附件5	附件	220	E--V									13037
-FIELD	header	140	附件6	附件6	附件	220	E--V									13039
-FIELD	header	160	采购订单号	采购订单号	文本	140	E--V							Purchase Order Number		13043
-FIELD	header	180	创建时间	创建时间	日期	130	E--V							Created at		13046
-FIELD	header	200	单据关闭状态	单据关闭状态	文本	130	E-H-									13051
-FIELD	header	220	经手人编码	经手人编码	文本	130	E-H-							Handler code		13055
-FIELD	header	230	交货方式	交货方式	文本	130	E--V									13057
-FIELD	header	240	交货方式编码	交货方式编码	文本	130	E-H-									13059
-FIELD	header	250	结算状态	结算状态	文本	130	E--V									13061
-FIELD	header	260	修改时间	修改时间	日期	130	E-H-									13063
-FIELD	header	270	创建人	创建人	文本	130	E-H-									13065
-FIELD	header	280	修改人	修改人	文本	130	E-H-									13067
-FIELD	header	300	ERP单号	ERP单号	文本	120	---V									13071
-FIELD	header	310	转ERP操作人	转ERP操作人	文本	100	---V									13072
-FIELD	header	320	转ERP时间	转ERP时间	日期	130	---V									13075
-FIELD	header	330	是否已转ERP	是否已转ERP	文本	80	--H-									13077
-FIELD	header	340	部门	部门	参照	130	E-H-		DEPT	部门名称	部门名称			Department		13078
-FIELD	header	350	部门编码	部门编码	参照	130	E-H-		DEPT	部门编码	部门名称			Department Code		13080
-FIELD	header	360	客户	客户	文本	130	E-H-							Customer		13082
-FIELD	header	370	客户编码	客户编码	文本	130	E-H-							Customer Code		13084
-FIELD	header	380	联系人电话	联系人电话	文本	130	E--V									13086
-FIELD	header	390	联系人国家名称	联系人国家名称	文本	130	E-H-									13088
-FIELD	header	400	联系人国家编码	联系人国家编码	文本	130	E-H-									13090
-FIELD	header	410	联系人省份名称	联系人省份名称	文本	130	E-H-									13092
-FIELD	header	420	联系人省份编码	联系人省份编码	文本	130	E-H-									13094
-FIELD	header	430	联系人市区名称	联系人市区名称	文本	130	E-H-									13096
-FIELD	header	440	联系人市区编码	联系人市区编码	文本	130	E-H-									13098
-FIELD	header	450	联系人区县名称	联系人区县名称	文本	130	E-H-									13100
-FIELD	header	460	联系人区县编码	联系人区县编码	文本	130	E-H-									13102
-FIELD	header	470	联系地址	联系地址	文本	130	E-H-									13104
-FIELD	header	480	付款方式	付款方式	文本	130	E-H-							Payment Method		13106
-FIELD	header	490	预付金额	预付金额	文本	130	E-H-									13108
-FIELD	header	500	付款账户	付款账户	文本	130	E-H-									13110
-FIELD	header	510	保险金额	保险金额	文本	130	E-H-									13112
-FIELD	header	520	到期日	到期日	日期	130	E--V									13114
-FIELD	header	530	结算期限编码	结算期限编码	文本	130	E-H-									13116
-FIELD	header	540	结算期限	结算期限	文本	130	E-H-									13118
-FIELD	header	550	发货人	发货人	文本	130	E-H-							Shipper		13120
-FIELD	header	560	发货电话	发货电话	文本	130	E-H-									13122
-FIELD	header	570	发货地址	发货地址	文本	130	E-H-									13124
-FIELD	header	580	发货国家名称	发货国家名称	文本	130	E-H-									13126
-FIELD	header	590	发货国家编码	发货国家编码	文本	130	E-H-									13128
-FIELD	header	600	发货省份名称	发货省份名称	文本	130	E-H-									13130
-FIELD	header	610	发货省份编码	发货省份编码	文本	130	E-H-									13132
-FIELD	header	620	发货市区名称	发货市区名称	文本	130	E-H-									13134
-FIELD	header	630	发货市区编码	发货市区编码	文本	130	E-H-									13136
-FIELD	header	640	发货区县名称	发货区县名称	文本	130	E-H-									13138
-FIELD	header	650	发货区县编码	发货区县编码	文本	130	E-H-									13140
-FIELD	header	660	仓库编码	仓库编码	参照	130	E-H-		WH	仓库编码	仓库名称			Warehouse Code		13142
-FIELD	header	670	仓位	仓位	文本	130	E-H-									13144
-FIELD	header	680	仓位编码	仓位编码	文本	130	E-H-									13146
-FIELD	header	690	批次键	批次键	整数	80	--H-									13149
-FIELD	header	700	单据状态_bill_status	单据状态_bill_status	文本	130	E-H-									13151
-FIELD	header	710	审核时间_audit_time	审核时间_audit_time	日期	130	E-H-									13153
-FIELD	header	730	创建人编码	创建人编码	文本	130	E-H-									13155
-FIELD	header	750	修改人编码	修改人编码	文本	130	E-H-									13159
-FIELD	header	760	审核人_auditor_name	审核人_auditor_name	文本	130	E-H-									13163
-FIELD	header	780	审核人编码	审核人编码	文本	130	E-H-									13165
-FIELD	header	800	未结算金额本位币	未结算金额本位币	文本	130	E-H-									13169
-FIELD	header	820	付款方式编码	付款方式编码	文本	130	E-H-									13173
-FIELD	header	840	付款账户编码	付款账户编码	文本	130	E-H-									13177
-FIELD	header	900	来源	来源单据	文本	130	--H-							Source		13045
-FIELD	header	910	来源单号	来源单号	文本	150	--H-							Source no.		13048
-FIELD	query,detail	10	存货编码	存货编码	参照	120	ER-V		INV	存货编码	存货名称			Inventory Code		13012
-FIELD	query,header	10	单据日期	单据日期	日期	140	ER-V							Document Date		13013
-FIELD	query,header	20	单据编号	单据编号	文本	140	ER-V							Document Number		13014
-FIELD	query,header	30	入库类别	入库类别	下拉框	110	E--V						SELECT v FROM (VALUES (N'采购入库'),(N'其他入库')) AS t(v)	In type		13017
-FIELD	query,header	50	供应商编码	供应商编码	参照	140	E--V		GFDA	dm	mc			Vendor code		13020
-FIELD	query,header	60	供应商	供应商	参照	140	ER-V		GFDA	mc	mc			Vendor		13022
-FIELD	query,header	70	匹配来源单号	匹配来源单号	文本	130	E-H-							Matched source no.		13025
-FIELD	query,header	80	经手人	经手人	参照	140	E--V		EMP	员工名称	员工名称			Person in charge		13026
-FIELD	query,header	150	验货人	验货人	参照	100	E-H-		EMP	员工名称	员工名称			Inspector		13041
-FIELD	query,header	210	销售订单号	销售订单号	文本	130	E-H-							Sales order no.		13054
-FIELD	query,header	290	批次号	批次号	文本	160	---V									13069
+FIELD	detail	20	存货名称	存货名称	参照	140	ER-V		INV	存货名称	存货名称			Inventory Name		15589
+FIELD	detail	30	规格型号	规格型号	文本	140	E--V							Specification		15590
+FIELD	detail	40	实收数量	实收数量	小数	110	ER-V							Actual received quantity		15593
+FIELD	detail	50	计量单位	计量单位	下拉框	140	ER-V						SELECT v FROM (VALUES (N'件'),(N'kg'),(N'套'),(N'升')) AS t(v)	Unit of measurement		15595
+FIELD	detail	50	赠品数量	赠品数量	小数	100	E--V							Gift Qty		15596
+FIELD	detail	60	实收数量2	实收数量2	小数	110	E--V							Paid-in quantity 2		15598
+FIELD	detail	70	计量单位2	计量单位2	下拉框	140	E--V						SELECT v FROM (VALUES (N'件'),(N'kg'),(N'套'),(N'升')) AS t(v)	Unit of measurement 2		15599
+FIELD	detail	80	单价	单价	小数	110	E--V							Unit Price		15602
+FIELD	detail	90	金额	金额	小数	110	E--V							Amount		15603
+FIELD	detail	100	税率%	税率%	小数	110	E--V						SELECT v FROM (VALUES (N'0'),(N'3'),(N'6'),(N'9'),(N'13')) AS t(v)	Tax rate%		15605
+FIELD	detail	110	含税单价	含税单价	小数	110	E--V							Unit price including tax		15607
+FIELD	detail	120	含税金额	含税金额	小数	110	E--V							Incl. tax amt		15609
+FIELD	detail	130	批号	批号	文本	120	E-H-							Lot No.		15611
+FIELD	detail	140	是否来料检验	是否来料检验	下拉框	90	---V						SELECT v FROM (VALUES (N'是'),(N'否')) AS t(v)			15613
+FIELD	detail	150	特采	特采	下拉框	90	---V						SELECT v FROM (VALUES (N'是'),(N'否')) AS t(v)			15615
+FIELD	detail	155	不合格率	不合格率	文本	90	---V							Defect Rate		16114
+FIELD	detail	160	行号	行号	文本	120	E-H-							Line No.		15617
+FIELD	detail	170	现存量	现存量	小数	110	E--V							Current inventory		15619
+FIELD	detail	180	商品id	商品id	文本	120	E-H-									15621
+FIELD	detail	190	仓库	仓库	参照	140	ER-V		WH	仓库名称	仓库名称					15622
+FIELD	detail	195	仓位	仓位编码	参照	120	E--V		WHLOC	仓位编码	仓位编码	仓库=$仓库		Bin		15623
+FIELD	detail	200	商品是否多单位	商品是否多单位	文本	120	E-H-									15625
+FIELD	detail	210	商品是否序列号	商品是否序列号	文本	120	E-H-									15626
+FIELD	detail	220	商品是否辅助属性	商品是否辅助属性	文本	120	E-H-									15629
+FIELD	detail	230	商品是否保质期	商品是否保质期	文本	120	E-H-									15631
+FIELD	detail	240	商品是否批次	商品是否批次	文本	120	E-H-									15633
+FIELD	detail	250	仓库id	仓库id	文本	120	E-H-									15635
+FIELD	detail	260	仓库启用仓位管理	仓库启用仓位管理	文本	120	E-H-									15637
+FIELD	detail	270	仓位id	仓位id	文本	120	E-H-									15639
+FIELD	detail	290	采购订单行号	源单行号	文本	110	E--V									15641
+FIELD	detail	300	辅助属性id	辅助属性id	文本	120	E-H-									15643
+FIELD	detail	310	批次号	批次号	文本	150	---V									15646
+FIELD	detail	320	辅助属性名称	辅助属性名称	文本	120	E-H-									15647
+FIELD	detail	330	辅助属性编码	辅助属性编码	文本	120	E-H-									15649
+FIELD	detail	340	辅助属性1id	辅助属性1id	文本	120	E-H-									15652
+FIELD	detail	350	辅助属性1名称	辅助属性1名称	文本	120	E-H-									15654
+FIELD	detail	360	辅助属性1编码	辅助属性1编码	文本	120	E-H-									15656
+FIELD	detail	370	辅助属性2id	辅助属性2id	文本	120	E-H-									15658
+FIELD	detail	380	辅助属性2名称	辅助属性2名称	文本	120	E-H-									15660
+FIELD	detail	390	辅助属性2编码	辅助属性2编码	文本	120	E-H-									15662
+FIELD	detail	400	辅助属性3id	辅助属性3id	文本	120	E-H-									15664
+FIELD	detail	410	辅助属性3名称	辅助属性3名称	文本	120	E-H-									15666
+FIELD	detail	420	辅助属性3编码	辅助属性3编码	文本	120	E-H-									15668
+FIELD	detail	430	条形码	条形码	文本	120	E-H-									15670
+FIELD	detail	440	产地	产地	文本	120	E-H-									15672
+FIELD	detail	450	注册证号	注册证号	文本	120	E-H-									15674
+FIELD	detail	460	生产许可证	生产许可证	文本	120	E-H-									15676
+FIELD	detail	470	保质期到期日	保质期到期日	日期	120	E-H-									15678
+FIELD	detail	480	有效期至	有效期至	文本	120	E-H-									15680
+FIELD	detail	490	保质期类型	保质期类型	文本	120	E-H-									15682
+FIELD	detail	500	保质期	保质期	文本	120	E-H-									15684
+FIELD	detail	510	序列号清单	序列号清单	文本	120	E-H-									15686
+FIELD	detail	520	序列号流转ID	序列号流转ID	文本	120	E-H-									15688
+FIELD	detail	530	基本单位id	基本单位id	文本	120	E-H-									15690
+FIELD	detail	540	基本单位名称	基本单位名称	文本	120	E-H-									15692
+FIELD	detail	550	基本单位编码	基本单位编码	文本	120	E-H-									15694
+FIELD	detail	560	单位id	单位id	文本	120	E-H-									15696
+FIELD	detail	570	单位编码	单位编码	文本	120	E-H-									15698
+FIELD	detail	580	辅助单位id	辅助单位id	文本	120	E-H-									15700
+FIELD	detail	590	辅助单位编码	辅助单位编码	文本	120	E-H-									15702
+FIELD	detail	600	换算率2	换算率2	文本	120	E-H-									15704
+FIELD	detail	610	基本数量	基本数量	文本	120	E-H-									15706
+FIELD	detail	620	库存基本数量	库存基本数量	文本	120	E-H-									15708
+FIELD	detail	630	默认浮动数量	默认浮动数量	文本	120	E-H-									15710
+FIELD	detail	640	辅助换算系数	辅助换算系数	文本	120	E-H-									15712
+FIELD	detail	650	换算系数	换算系数	文本	120	E-H-									15714
+FIELD	detail	660	折扣额	折扣额	文本	120	E-H-									15716
+FIELD	detail	670	源单编号	源单编号	文本	120	---V									15718
+FIELD	detail	680	源单类型id	源单类型id	文本	120	E-H-									15720
+FIELD	detail	690	源单类型名称	源单类型名称	文本	120	E-H-									15721
+FIELD	detail	700	源单类型编码	源单类型编码	文本	120	E-H-									15723
+FIELD	detail	710	源单内部id	源单内部id	文本	120	E-H-									15725
+FIELD	detail	720	源单日期	源单日期	日期	120	E-H-									15727
+FIELD	detail	730	源单分录id	源单分录id	文本	120	E-H-									15729
+FIELD	detail	740	分录结算状态	分录结算状态	文本	120	E-H-									15730
+FIELD	detail	750	折扣率%	折扣率%	文本	120	E-H-									15732
+FIELD	detail	760	成本视图	成本视图	文本	120	E-H-									15733
+FIELD	detail	770	单位成本视图	单位成本视图	文本	120	E-H-									15735
+FIELD	detail	780	退货数量	退货数量	文本	120	E-H-									15737
+FIELD	detail	790	价税合计本位币	价税合计本位币	文本	120	E-H-									15738
+FIELD	detail	800	是否赠品	是否赠品	文本	120	E-H-									15740
+FIELD	detail	810	送检数量	送检数量	小数	100	--H-									15741
+FIELD	detail	820	部门名称	部门名称	文本	120	--H-							Department Name		15743
+FIELD	detail	830	生产日期	生产日期	日期	110	--H-									15744
+FIELD	detail	840	仓库名称_sp_name	仓库名称_sp_name	文本	120	E-H-									15746
+FIELD	detail	850	换算率_conversion_rate	换算率_conversion_rate	文本	120	E-H-									15747
+FIELD	detail	860	本次结算金额本位币	本次结算金额本位币	文本	120	E-H-									15748
+FIELD	detail	870	备注	备注	文本	200	---V									15749
+FIELD	header	40	汇率	汇率	小数	110	E--V							Exchange rate		15592
+FIELD	header	90	附件1	附件1	附件	220	E--V									15604
+FIELD	header	100	附件2	附件2	附件	220	E--V									15606
+FIELD	header	110	附件3	附件3	附件	220	E--V									15608
+FIELD	header	120	附件4	附件4	附件	220	E--V									15610
+FIELD	header	130	附件5	附件5	附件	220	E--V									15612
+FIELD	header	140	附件6	附件6	附件	220	E--V									15614
+FIELD	header	160	采购订单号	采购订单号	文本	140	E--V							Purchase Order Number		15618
+FIELD	header	180	创建时间	创建时间	日期	130	E--V							Created at		15620
+FIELD	header	200	单据关闭状态	单据关闭状态	文本	130	E-H-									15624
+FIELD	header	220	经手人编码	经手人编码	文本	130	E-H-							Handler code		15628
+FIELD	header	230	交货方式	交货方式	文本	130	E--V									15630
+FIELD	header	240	交货方式编码	交货方式编码	文本	130	E-H-									15632
+FIELD	header	250	结算状态	结算状态	文本	130	E--V									15634
+FIELD	header	260	修改时间	修改时间	日期	130	E-H-									15636
+FIELD	header	270	创建人	创建人	文本	130	E-H-									15638
+FIELD	header	280	修改人	修改人	文本	130	E-H-									15640
+FIELD	header	300	ERP单号	ERP单号	文本	120	---V									15644
+FIELD	header	310	转ERP操作人	转ERP操作人	文本	100	---V									15645
+FIELD	header	320	转ERP时间	转ERP时间	日期	130	---V									15648
+FIELD	header	330	是否已转ERP	是否已转ERP	文本	80	--H-									15650
+FIELD	header	340	部门	部门	参照	130	E-H-		DEPT	部门名称	部门名称			Department		15651
+FIELD	header	350	部门编码	部门编码	参照	130	E-H-		DEPT	部门编码	部门名称			Department Code		15653
+FIELD	header	360	客户	客户	文本	130	E-H-							Customer		15655
+FIELD	header	370	客户编码	客户编码	文本	130	E-H-							Customer Code		15657
+FIELD	header	380	联系人电话	联系人电话	文本	130	E--V									15659
+FIELD	header	390	联系人国家名称	联系人国家名称	文本	130	E-H-									15661
+FIELD	header	400	联系人国家编码	联系人国家编码	文本	130	E-H-									15663
+FIELD	header	410	联系人省份名称	联系人省份名称	文本	130	E-H-									15665
+FIELD	header	420	联系人省份编码	联系人省份编码	文本	130	E-H-									15667
+FIELD	header	430	联系人市区名称	联系人市区名称	文本	130	E-H-									15669
+FIELD	header	440	联系人市区编码	联系人市区编码	文本	130	E-H-									15671
+FIELD	header	450	联系人区县名称	联系人区县名称	文本	130	E-H-									15673
+FIELD	header	460	联系人区县编码	联系人区县编码	文本	130	E-H-									15675
+FIELD	header	470	联系地址	联系地址	文本	130	E-H-									15677
+FIELD	header	480	付款方式	付款方式	文本	130	E-H-							Payment Method		15679
+FIELD	header	490	预付金额	预付金额	文本	130	E-H-									15681
+FIELD	header	500	付款账户	付款账户	文本	130	E-H-									15683
+FIELD	header	510	保险金额	保险金额	文本	130	E-H-									15685
+FIELD	header	520	到期日	到期日	日期	130	E--V									15687
+FIELD	header	530	结算期限编码	结算期限编码	文本	130	E-H-									15689
+FIELD	header	540	结算期限	结算期限	文本	130	E-H-									15691
+FIELD	header	550	发货人	发货人	文本	130	E-H-							Shipper		15693
+FIELD	header	560	发货电话	发货电话	文本	130	E-H-									15695
+FIELD	header	570	发货地址	发货地址	文本	130	E-H-									15697
+FIELD	header	580	发货国家名称	发货国家名称	文本	130	E-H-									15699
+FIELD	header	590	发货国家编码	发货国家编码	文本	130	E-H-									15701
+FIELD	header	600	发货省份名称	发货省份名称	文本	130	E-H-									15703
+FIELD	header	610	发货省份编码	发货省份编码	文本	130	E-H-									15705
+FIELD	header	620	发货市区名称	发货市区名称	文本	130	E-H-									15707
+FIELD	header	630	发货市区编码	发货市区编码	文本	130	E-H-									15709
+FIELD	header	640	发货区县名称	发货区县名称	文本	130	E-H-									15711
+FIELD	header	650	发货区县编码	发货区县编码	文本	130	E-H-									15713
+FIELD	header	660	仓库编码	仓库编码	参照	130	E-H-		WH	仓库编码	仓库名称			Warehouse Code		15715
+FIELD	header	670	仓位	仓位	文本	130	E-H-									15717
+FIELD	header	680	仓位编码	仓位编码	文本	130	E-H-									15719
+FIELD	header	690	批次键	批次键	整数	80	--H-									15722
+FIELD	header	700	单据状态_bill_status	单据状态_bill_status	文本	130	E-H-									15724
+FIELD	header	710	审核时间_audit_time	审核时间_audit_time	日期	130	E-H-									15726
+FIELD	header	730	创建人编码	创建人编码	文本	130	E-H-									15728
+FIELD	header	750	修改人编码	修改人编码	文本	130	E-H-									15731
+FIELD	header	760	审核人_auditor_name	审核人_auditor_name	文本	130	E-H-									15734
+FIELD	header	780	审核人编码	审核人编码	文本	130	E-H-									15736
+FIELD	header	800	未结算金额本位币	未结算金额本位币	文本	130	E-H-									15739
+FIELD	header	820	付款方式编码	付款方式编码	文本	130	E-H-									15742
+FIELD	header	840	付款账户编码	付款账户编码	文本	130	E-H-									15745
+FIELD	header	900	来源	来源单据	文本	130	--H-							Source		15750
+FIELD	header	910	来源单号	来源单号	文本	150	--H-							Source no.		15751
+FIELD	query,detail	10	存货编码	存货编码	参照	120	ER-V		INV	存货编码	存货名称			Inventory Code		15586
+FIELD	query,header	10	单据日期	单据日期	日期	140	ER-V							Document Date		15587
+FIELD	query,header	20	单据编号	单据编号	文本	140	ER-V							Document Number		15588
+FIELD	query,header	30	入库类别	入库类别	下拉框	110	E--V						SELECT v FROM (VALUES (N'采购入库'),(N'其他入库')) AS t(v)	In type		15591
+FIELD	query,header	50	供应商编码	供应商编码	参照	140	E--V		GFDA	dm	mc			Vendor code		15594
+FIELD	query,header	60	供应商	供应商	参照	140	ER-V		GFDA	mc	mc			Vendor		15597
+FIELD	query,header	70	匹配来源单号	匹配来源单号	文本	130	E-H-							Matched source no.		15600
+FIELD	query,header	80	经手人	经手人	参照	140	E--V		EMP	员工名称	员工名称			Person in charge		15601
+FIELD	query,header	150	验货人	验货人	参照	100	E-H-		EMP	员工名称	员工名称			Inspector		15616
+FIELD	query,header	210	销售订单号	销售订单号	文本	130	E-H-							Sales order no.		15627
+FIELD	query,header	290	批次号	批次号	文本	160	---V									15642
 -- config.json -> (空;运行时配置由 PanelConfigService 现算)
 COL	bd_purchase_in	id	int(4)	NOT NULL	
 COL	bd_purchase_in	单据日期	date(3)	null	
@@ -1023,3 +1028,4 @@ COL	bl_purchase_in	备用19	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	bl_purchase_in	备用20	nvarchar(1000)	null	预留扩展字段(未绑定)
 COL	bl_purchase_in	源行id	int(4)	null	多仓库入库的拆分组锚点:组内所有行(含原行)都记原始行 id,原行 id=源行id 的那行是父行;空=没拆过(2026-11-17)
 COL	bl_purchase_in	赠品数量	decimal(9)	null	赠品数量:该行数量里属于赠品的份额(赠品不计价,单价与金额恒为 0)。判定口径 = 有采购订单号 + 采购订单行号 0 + 单价 0,与销售出库同一口径。
+COL	bl_purchase_in	不合格率	nvarchar(100)	null	不合格率(2026-12-09 用户口径:由来料检验单明细随链带入,仓库看这批货的不良比例;不参与退货判定):来料检验审核/生单时写,免检直达行为空
