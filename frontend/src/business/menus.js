@@ -243,6 +243,9 @@ export const menuTree = [
           {
             code: 'supplier', title: '供应商门户', icon: 'User', children: [
               { code: 'supplierPrint', title: '供应商采购打印', path: '/scm/supplierPrint', icon: 'Printer', panelCode: 'SUPPLIER_PU_ORDER' },
+              // 2026-12-15 用户口径「供应商打印的时候,对应有个历史送货单打印」:同组第二页 ——
+              // 按送货单查历史 → 选中 → 给这张送货单打材料码(只打一次,可作废)。供应商只看自己的单。
+              { code: 'supplierDeliveryNotes', title: '历史送货单打印', path: '/scm/supplierDeliveryNotes', icon: 'List', panelCode: 'SUPPLIER_PU_ORDER' },
               { code: 'supplierAccount', title: '供应商权限配置', path: '/scm/supplierAccount', panelCode: 'SUPPLIER_ACCOUNT', icon: 'Key', permKey: 'canConfigSupplierAccount' },
             ],
           },

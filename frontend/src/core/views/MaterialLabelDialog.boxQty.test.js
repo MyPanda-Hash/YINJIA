@@ -64,13 +64,19 @@ test('② 提交:每箱数量随行带给接口(必填 ⇒ 不去条件)', () =>
 })
 
 test('③ 出纸:张数 = ⌈本次打印数量 ÷ 每箱数量⌉,零头自动多出一张卡', () => {
-  assert.ok(/function cardsOfQty\(/.test(src), '应有"张数/零头"计算函数')
-  assert.ok(/Math\.floor\(qty \/ box \+ 1e-9\)/.test(src), '整箱数向下取整(不满一箱算零头)')
-  assert.ok(/for \(let i = 0; i < full; i\+\+\) out\.push\(\{ \.\.\.base, 数量: box \}\)/.test(cardsOfBody),
+  // 2026-12-15:张数/零头口径抽到 business/materialCardSplit.js(「打印材料码」与「历史送货单打印」共用),
+  // 弹窗只 import 使用 —— 断言改成"引用那份唯一实现",再逐条钉那份实现的算法。
+  const split = readFileSync(new URL('../../business/materialCardSplit.js', import.meta.url), 'utf8')
+  assert.ok(/import \{ fullBoxes, remainderQty, cardsOfQty \} from '@\/business\/materialCardSplit'/.test(src),
+    '弹窗必须复用 business/materialCardSplit.js(不许再各写一份)')
+  assert.ok(!/function cardsOfQty\(/.test(src), '弹窗里不应再有本地实现')
+  assert.ok(/export function cardsOfQty\(/.test(split), '应有"张数/零头"计算函数')
+  assert.ok(/Math\.floor\(qty \/ box \+ 1e-9\)/.test(split), '整箱数向下取整(不满一箱算零头)')
+  assert.ok(/for \(let i = 0; i < full; i\+\+\) out\.push\(\{ \.\.\.base, 数量: box \}\)/.test(split),
     '整箱逐张展开,每张印每箱数量')
-  assert.ok(/if \(rem > 0\) out\.push\(\{ \.\.\.base, 数量: rem \}\)/.test(cardsOfBody),
+  assert.ok(/if \(rem > 0\) out\.push\(\{ \.\.\.base, 数量: rem \}\)/.test(split),
     '零头箱单独一张,印零头数量')
-  assert.ok(/if \(!\(box > 0\)\) \{ out\.push\(\{ \.\.\.base, 数量: qty \}\); continue \}/.test(cardsOfBody),
+  assert.ok(/if \(!\(box > 0\)\) \{ out\.push\(\{ \.\.\.base, 数量: qty \}\); continue \}/.test(split),
     '历史单(没填每箱数量)回退"一张卡印整批",不让老记录打不出纸')
 })
 

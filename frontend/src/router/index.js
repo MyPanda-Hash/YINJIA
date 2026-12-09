@@ -13,6 +13,8 @@ const PanelxForm = () => import('@core/views/PanelxForm.vue')
  * 与 menus.js 里 supplierPrint 的 path、以及后端 PagePanelRegistry.SUPPLIER_PRINT 一一对应。
  */
 export const SUPPLIER_HOME = '/scm/supplierPrint'
+/** 供应商门户第二页:历史送货单打印(2026-12-15) */
+export const SUPPLIER_DELIVERY_HOME = '/scm/supplierDeliveryNotes'
 
 const routes = [
   { path: '/login', component: () => import('@/views/login/index.vue'), meta: { title: '登录' } },
@@ -99,6 +101,11 @@ const routes = [
       },
       // 兼容老地址/书签:直接落到标准面板地址
       { path: 'scm/supplierPrint/:panelCode', redirect: '/panelx/list/SUPPLIER_PU_ORDER' },
+      // 历史送货单打印(2026-12-15 用户口径「供应商打印的时候,对应有个历史送货单打印……根据对应的
+      //   送货单查找历史的送货单,然后选择对应送货单,进去可以打印对应的材料码,然后也有记录」):
+      //   独立页(不是面板)—— 左查送货单(MP-…)、右打材料码;供应商只看自己的单,
+      //   内部账号要「供应商采购打印」面板的查看权(与菜单入口、后端 requireDeliveryNoteView 同源)。
+      { path: 'scm/supplierDeliveryNotes', component: () => import('@/views/scm/SupplierDeliveryNotePrint.vue'), meta: { title: '历史送货单打印', code: 'supplierDeliveryNotes', panelCode: 'SUPPLIER_PU_ORDER' } },
       // ══════════ 2026-11-18:条码管理三个扫码入口已删除 ══════════
       // 用户口径:「把 wms 管理-条码管理里面的扫码领料和扫码领料记录和工单扫码领料删除」。
       // 路由 /scm/scanPick、/scm/workOrderPick、/scm/pickScanLog 连同页面组件一起撤掉
@@ -421,7 +428,9 @@ router.beforeEach((to) => {
   //   敲 URL 进任何别的页面(含 /dashboard)一律送回 供应商采购打印。真正的闸门在后端
   //   SupplierPortalGuardFilter(供应商会话的 /api 请求只放行门户接口),本守卫只负责"别把人带进死路"。
   if (user.isLogin && user.supplierCode) {
-    return to.path === SUPPLIER_HOME ? true : SUPPLIER_HOME
+    // 2026-12-15 用户口径「供应商打印的时候,对应有个历史送货单打印」⇒ 供应商门户从此有**两页**,
+    // 两页互相直达,别的地址一律送回采购打印。
+    return [SUPPLIER_HOME, SUPPLIER_DELIVERY_HOME].includes(to.path) ? true : SUPPLIER_HOME
   }
   if (to.path !== '/login' && !user.isLogin) return '/login'
   if (to.meta.requireAdmin && !user.isAdmin) return HOME

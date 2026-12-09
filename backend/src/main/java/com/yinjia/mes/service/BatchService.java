@@ -49,9 +49,12 @@ public class BatchService {
     public static final String KEY_OVER_RATIO = "receive_over_ratio";
 
     /**
-     * 作废/弃审是否回收批次号:**否**(2026-09-21 用户口径,2026-10-04 口径下依然成立)。
+     * 作废/弃审是否回收**台账批次号**:否(2026-09-21 用户口径,2026-10-04 口径下依然成立)。
      * 批次号在**生单**那一刻就定了,回收会让"已编号批次"重号(用户口径:作废不回收,会跳号但绝不重号)。
      * 保留开关(而非直接删旧 SQL)是为了口径需要回退时一处可切。
+     *
+        log.info("[batch-no] 作废回收号池:物料={} 号={} ⇒ 当前流水回到 {}", code, no, seq - 1);
+     * 退回(见 {@link #reclaimBatchNo}),台账行与已发出的号一律不动。
      */
     public static final boolean RECYCLE_ON_RELEASE = false;
 
@@ -308,7 +311,9 @@ public class BatchService {
         return nextBatchNo(itemCode, java.time.LocalDate.now());
     }
 
-    /** 取号(指定日期);补录历史日期时用 {@link #formatBatchNo} 同一天段。见 {@link #nextBatchNo(String)} */
+    /**
+     * 取号(指定日期);补录历史日期时用 {@link #formatBatchNo} 同一天段。见 {@link #nextBatchNo(String)}
+     */
     @Transactional
     public String nextBatchNo(String itemCode, java.time.LocalDate day0) {
         java.time.LocalDate day = day0 == null ? java.time.LocalDate.now() : day0;
@@ -321,10 +326,94 @@ public class BatchService {
         } catch (org.springframework.dao.DuplicateKeyException race) {
             // 并发首插:另一事务已插,忽略(接着自增即可)
         }
-        Integer seq = jdbc.queryForObject(
+        Integer fromPool = jdbc.queryForObject(
                 "UPDATE yj_batch_no_seq SET 当前流水 = 当前流水 + 1 OUTPUT INSERTED.当前流水"
                         + " WHERE 物料编码 = ? AND 日期 = ?", Integer.class, code, dayKey);
-        return formatBatchNo(day, seq == null ? 1 : seq);
+        int seq = fromPool == null ? 1 : fromPool;
+        // 2026-12-15 第二轮用户口径:「作废后编号回收,但是如果有更后置位的编号,如回收了03,但已经有04了,
+        //   批次号只能在04上增加」⇒ 取号**永远不低于该物料当天已发出的最大号**:
+        //   号池被回收(或被人手改)到 3、而标签/单据上已经出现过 4 ⇒ 本次发 5,并把池对齐到 5。
+        //   这是一道无条件的兜底(正常路径下 pool 单调,查到的 maxIssued 恒等于 pool-1,不会改动任何东西)。
+        int maxIssued = maxIssuedSeq(code, day);
+        if (seq <= maxIssued) {
+            seq = maxIssued + 1;
+            jdbc.update("UPDATE yj_batch_no_seq SET 当前流水 = ? WHERE 物料编码 = ? AND 日期 = ?"
+                    + " AND 当前流水 < ?", seq, code, dayKey, seq);
+            log.warn("[batch-no] 号池流水落后于已发出的号:物料={} 日期={} 已发出最大={} ⇒ 本次发 {}"
+                    + "(2026-12-15 口径:回收不得压到已有号之下)", code, dayKey, maxIssued, seq);
+        }
+        return formatBatchNo(day, seq);
+    }
+
+    /**
+     * 该物料当天**已经发出过**的最大流水(2026-12-15 第二轮口径的兜底依据)。
+     *
+     * <p>取数口径 = 材料码打印单:号在**单头** `bd_pu_label.[批次号]`,物料在**行** `bl_pu_label.[物料编码]`,两者按单据编号关联。
+     * 所以按 头.供应商… 不对 —— 这里按 {@code bd_pu_label.批次号} × `bl_pu_label.物料编码` 关联。
+     * **作废的行也算"(发出过)**:标签已经贴在实物上,那个号不能因为作废就发给别人。
+     *
+     * @return 没有出现过任何号时返回 0
+     */
+    private int maxIssuedSeq(String itemCode, java.time.LocalDate day) {
+        String prefix = day.format(BATCH_DAY) + "-%";
+        try {
+            Integer v = jdbc.queryForObject(
+                    "SELECT ISNULL(MAX(TRY_CAST(RIGHT(h.[批次号], CHARINDEX('-', REVERSE(h.[批次号])) - 1) AS int)), 0)"
+                            + " FROM bd_pu_label h JOIN bl_pu_label l ON l.[单据编号] = h.[单据编号]"
+                            + " WHERE ISNULL(l.[物料编码], N'') = ? AND h.[批次号] LIKE ?",
+                    Integer.class, itemCode == null ? "" : itemCode.trim(), prefix);
+            return v == null ? 0 : Math.max(0, v);
+        } catch (Exception e) {
+            // 表未建/异常时退回 0(不影响正常发号;兜底失效也只是回到"号池单调"的老行为)
+            log.warn("[batch-no] 查已发出最大号失败(按 0 处理):物料={} 日期={} 原因={}",
+                    itemCode, day, e.getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * 作废材料码打印单时**回收号池**(2026-12-15 第二轮用户口径:「作废后编号回收,但是如果有更后置位的
+     * 编号…批次号只能在04上增加」)。
+     *
+     * <p>规则(只退"最后一个号"):
+     * <ol>
+     *   <li>解析号 `yyyyMMdd-NN`,拿到物料 + 日期;</li>
+     *   <li>号池里该 (物料, 日期) 的当前流水**必须正好等于 NN** —— 说明它就是最后一个发出去的号 ⇒ 退 1,
+     *       下一个号可以复用;</li>
+     *   <li>号池比 NN 大(已经有 04 了,作废的是 03)⇒ **不退**,回 false:03 这个号作废掉,
+     *       下一个号只能从 04 往上加(取号时另有"不得低于已发出最大号"的兜底,见 {@link #nextBatchNo})。</li>
+     * </ol>
+     *
+     * @return true = 真的退池了(下一个号会复用它);false = 没退(号已作废、下一个号顺延)
+     */
+    @Transactional
+    public boolean reclaimBatchNo(String itemCode, String batchNo) {
+        String no = batchNo == null ? "" : batchNo.trim();
+        int dash = no.lastIndexOf('-');
+        if (dash <= 0) return false;
+        java.time.LocalDate day;
+        int seq;
+        try {
+            day = java.time.LocalDate.parse(no.substring(0, dash), BATCH_DAY);
+            seq = Integer.parseInt(no.substring(dash + 1));
+        } catch (Exception bad) {
+            return false;   // 老号(20260921 / WR-…)不参与回收
+        }
+        String code = itemCode == null ? "" : itemCode.trim();
+        Integer pool = null;
+        try {
+            pool = jdbc.queryForObject("SELECT 当前流水 FROM yj_batch_no_seq WHERE 物料编码 = ? AND 日期 = ?",
+                    Integer.class, code, day.toString());
+        } catch (org.springframework.dao.EmptyResultDataAccessException none) {
+            return false;
+        } catch (Exception ignore) {
+            return false;
+        }
+        if (pool == null || seq <= 0 || seq != pool) return false;   // 不是最后一个号 ⇒ 不退池
+        jdbc.update("UPDATE yj_batch_no_seq SET 当前流水 = 当前流水 - 1"
+                + " WHERE 物料编码 = ? AND 日期 = ? AND 当前流水 = ?", code, day.toString(), seq);
+        log.info("[batch-no] 作废回收号池:物料={} 号={} ⇒ 当前流水回到 {}(", code, no, seq - 1);
+        return true;
     }
 
     /**

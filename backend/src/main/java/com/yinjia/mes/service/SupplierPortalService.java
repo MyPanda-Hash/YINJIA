@@ -288,6 +288,133 @@ public class SupplierPortalService {
         return out;
     }
 
+    // ==================== 供应商端:历史送货单打印(2026-12-15) ====================
+    // 用户口径:「供应商打印的时候,对应有个历史送货单打印。进入这个页面可以根据对应的送货单查找
+    //   历史的送货单,然后选择对应送货单,进去可以打印对应的材料码,然后也有记录。并且这个历史送货单
+    //   页面可以加一个勾选已打印材料码的过滤。」
+    // 送货单 = 「打印订单无金额 / 合单送货单」落下的报表打印记录(bd_pu_print,版式=无金额,单号 MP-…);
+    // 材料码 = 这些送货单的行现打标签(来源打印单号 = 送货单号,见 PuLabelService.printFromDelivery)。
+
+    /** 报表打印记录(送货单)头表 */
+    static final String DELIVERY_HEAD = "bd_pu_print";
+    /** 报表打印记录行表(送货单行快照:数量 = 本次送货数量) */
+    static final String DELIVERY_LINE = "bl_pu_print";
+
+    /**
+     * 历史送货单列表(2026-12-15)。
+     *
+     * <p>范围:供应商会话**只出自己的单**(登录态编码覆盖一切);内部账号看全部 ——
+     * 权限闸门在控制器({@code SUPPLIER_PU_ORDER} 查看权)。
+     *
+     * @param keyword       模糊搜 送货单号 / 采购订单号(留空不筛)
+     * @param start/end     单据日期段(yyyy-MM-dd,可空)
+     * @param onlyUnlabeled true = 只看**还没打过材料码**的送货单(用户口径「勾选已打印材料码的过滤」
+     *                      取"勾上 = 只看还没打过材料码的")
+     */
+    public Map<String, Object> deliveries(String keyword, String start, String end,
+                                          boolean onlyUnlabeled, int pageNo, int pageSize) {
+        String code = currentSupplierCode();          // null = 内部账号(看全部)
+        int size = Math.max(1, Math.min(pageSize <= 0 ? 20 : pageSize, 200));
+        int page = Math.max(1, pageNo);
+        List<Object> args = new ArrayList<>();
+        StringBuilder where = new StringBuilder(
+                " WHERE h.[打印版式] = N'无金额' AND ISNULL(h.asp_cancel,'N') <> 'Y'");
+        if (code != null) { where.append(" AND ISNULL(h.[供应商编码],N'') = ?"); args.add(code); }
+        if (start != null && !start.isBlank()) { where.append(" AND h.[单据日期] >= ?"); args.add(start.trim()); }
+        if (end != null && !end.isBlank()) { where.append(" AND h.[单据日期] <= ?"); args.add(end.trim()); }
+        String kw = keyword == null ? "" : keyword.trim();
+        if (!kw.isEmpty()) {
+            where.append(" AND (h.[单据编号] LIKE ? OR ISNULL(h.[采购订单号],N'') LIKE ?)");
+            String like = "%" + kw + "%";
+            args.add(like); args.add(like);
+        }
+        // 「只看未打材料码」:来源打印单号 = 这张送货单的**存活**材料码打印单一条都没有
+        if (onlyUnlabeled) {
+            where.append(" AND NOT EXISTS (SELECT 1 FROM bd_pu_label b WHERE b.[来源打印单号] = h.[单据编号]"
+                    + " AND ISNULL(b.asp_cancel,'N') <> 'Y')");
+        }
+        Integer total = jdbc.queryForObject("SELECT COUNT(*) FROM " + DELIVERY_HEAD + " h" + where,
+                Integer.class, args.toArray());
+        int skip = (page - 1) * size;
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT h.[单据编号] AS docNo, ISNULL(h.[采购订单号],N'') AS orderNo,"
+                        + " CONVERT(varchar(10),h.[单据日期],120) AS docDate,"
+                        + " ISNULL(h.[供应商编码],N'') AS supplierCode, ISNULL(sup.[供应商],N'') AS supplier,"
+                        + " ISNULL(h.[行数],0) AS lineCount, ISNULL(h.[数量合计],0) AS totalQty,"
+                        + " CONVERT(varchar(19),h.[打印时间],120) AS printTime, ISNULL(h.[打印人],N'') AS printUser,"
+                        + " lbl.docs AS labelDocs, lbl.qty AS labelQty"
+                        + " FROM " + DELIVERY_HEAD + " h"
+                        + " OUTER APPLY (SELECT TOP 1 o.[供应商] FROM bd_pu_order o"
+                        + "   WHERE o.[单据编号] = h.[采购订单号] AND ISNULL(o.asp_cancel,'N') <> 'Y') sup"
+                        + " OUTER APPLY (SELECT COUNT(DISTINCT b.[单据编号]) AS docs,"
+                        + "   ISNULL(SUM(l.[打印数量]),0) AS qty"
+                        + "   FROM bd_pu_label b LEFT JOIN bl_pu_label l ON l.[单据编号] = b.[单据编号]"
+                        + "   WHERE b.[来源打印单号] = h.[单据编号] AND ISNULL(b.asp_cancel,'N') <> 'Y') lbl"
+                        + where
+                        + " ORDER BY h.[单据日期] DESC, h.[单据编号] DESC"
+                        + " OFFSET " + skip + " ROWS FETCH NEXT " + size + " ROWS ONLY",
+                args.toArray());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("rows", rows);
+        out.put("total", total == null ? 0 : total);
+        out.put("page", page);
+        out.put("size", size);
+        out.put("supplierCode", code == null ? "" : code);
+        return out;
+    }
+
+    /**
+     * 一张送货单的头 + 行 + 已打材料码记录(2026-12-15)。
+     * 供应商会话按「送货单号 + 当前供应商编码」双重过滤:猜中别人的单号也取不到。
+     */
+    public Map<String, Object> deliveryDetail(String docNo) {
+        if (docNo == null || docNo.isBlank()) throw new IllegalArgumentException("缺少送货单号");
+        String code = currentSupplierCode();
+        StringBuilder sql = new StringBuilder(
+                "SELECT h.[单据编号] AS docNo, ISNULL(h.[采购订单号],N'') AS orderNo,"
+                        + " CONVERT(varchar(10),h.[单据日期],120) AS docDate,"
+                        + " ISNULL(h.[供应商编码],N'') AS supplierCode, ISNULL(sup.[供应商],N'') AS supplier,"
+                        + " ISNULL(h.[行数],0) AS lineCount, ISNULL(h.[数量合计],0) AS totalQty,"
+                        + " CONVERT(varchar(19),h.[打印时间],120) AS printTime, ISNULL(h.[打印人],N'') AS printUser"
+                        + " FROM " + DELIVERY_HEAD + " h"
+                        + " OUTER APPLY (SELECT TOP 1 o.[供应商] FROM bd_pu_order o"
+                        + "   WHERE o.[单据编号] = h.[采购订单号] AND ISNULL(o.asp_cancel,'N') <> 'Y') sup"
+                        + " WHERE h.[单据编号] = ? AND h.[打印版式] = N'无金额' AND ISNULL(h.asp_cancel,'N') <> 'Y'");
+        List<Object> args = new ArrayList<>();
+        args.add(docNo.trim());
+        if (code != null) { sql.append(" AND ISNULL(h.[供应商编码],N'') = ?"); args.add(code); }
+        List<Map<String, Object>> heads = jdbc.queryForList(sql.toString(), args.toArray());
+        if (heads.isEmpty()) throw new AccessDeniedException("该送货单不存在,或不属于当前供应商:" + docNo);
+
+        List<Map<String, Object>> lines = jdbc.queryForList(
+                "SELECT ISNULL(l.[采购订单行id],0) AS [lineId], ISNULL(l.[行号],N'') AS [行号],"
+                        + " ISNULL(l.[物料编码],N'') AS [物料编码], ISNULL(l.[物料名称],N'') AS [物料名称],"
+                        + " ISNULL(l.[规格型号],N'') AS [规格型号], ISNULL(l.[单位],N'') AS [单位],"
+                        + " ISNULL(l.[打印数量],0) AS [送货数量], ISNULL(l.[赠品数量],0) AS [赠品数量],"
+                        + " ISNULL(l.[备注],N'') AS [备注]"
+                        + " FROM " + DELIVERY_LINE + " l WHERE l.[单据编号] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                        + " ORDER BY l.id", docNo.trim());
+        // 已打材料码(存活):一张送货单只许打一次 ⇒ 有记录就把「打印材料码」置灰
+        List<Map<String, Object>> labels = jdbc.queryForList(
+                "SELECT b.[单据编号] AS [单据编号], ISNULL(b.[批次号],N'') AS [批次号],"
+                        + " ISNULL(b.[打印次数],0) AS [打印次数],"
+                        + " CONVERT(varchar(19),b.[打印时间],120) AS [打印时间], ISNULL(b.[打印人],N'') AS [打印人],"
+                        + " (SELECT COUNT(*) FROM bl_pu_label x WHERE x.[单据编号] = b.[单据编号]"
+                        + "    AND ISNULL(x.asp_cancel,'N') <> 'Y') AS [行数],"
+                        + " (SELECT ISNULL(SUM(x.[打印数量]),0) FROM bl_pu_label x WHERE x.[单据编号] = b.[单据编号]"
+                        + "    AND ISNULL(x.asp_cancel,'N') <> 'Y') AS [数量合计]"
+                        + " FROM bd_pu_label b WHERE b.[来源打印单号] = ? AND ISNULL(b.asp_cancel,'N') <> 'Y'"
+                        + " ORDER BY b.[单据编号]", docNo.trim());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("head", heads.get(0));
+        out.put("lines", lines);
+        out.put("labels", labels);
+        // 只能打一次(2026-12-15 用户口径):有存活材料码记录 ⇒ 不能再打
+        out.put("canPrint", labels.isEmpty());
+        return out;
+    }
+
+
     /**
      * 打印留痕:供应商每落一次纸记一行(bd_ 单据不能用 usage log 的语义,故走用记 yj_usage_log 的 action 事件,
      * 面板名列写「供应商采购打印」)。失败静默 —— 留痕不是业务前提(与 UsageLogService 同口径)。

@@ -2,8 +2,8 @@
  * print-formats.js — 固定版式纸质单据打印(2026-09-23)
  * 现有版式:
  *   ① 银嘉采购订单(用户截图,PU_ORDER 打印):头部信息+物料行表+总计+注意事项+供/需方签章框;
- *      ⚠ 无金额版 = **送货单**,2026-11-24 起页头右上角带**一个二维码**,内容 = 全部行的
- *      `订单编号@物料编码@数量` 用 `;` 串联(见 deliveryNoteQrText);
+ *      ⚠ 无金额版 = **送货单**:~~2026-11-24 起页头右上角带一个二维码~~ ——
+ *      **2026-12-15 用户口径「现在打印无金额不需要带二维码了」⇒ 送货单(单张 + 合单)不再出二维码**;
  *   ② 退货单(用户截图,QC_RETURN 暂收退料单 打印):公司抬头+供应商/退货日期+行表+说明+签章行;
  *   ③ 二维码标签(2026-09-24,INV 勾选即打):75×100mm 七字段标签;
  *     ③b 仓位标识卡(2026-09-28 建为「库位标识卡」,2026-10-08 正名):同款 75×100mm,
@@ -218,12 +218,9 @@ const PU_SHEET_CSS = '<style>'
   + '.sum td{background:#fafafa;font-weight:600}'
   + '.notes{margin:10px 0 8px;font-size:11px;line-height:1.55}'
   + '.notes .t{font-weight:700;font-size:12px;margin-bottom:2px}'
-  // 页头行(2026-11-24 送货单二维码):信息区左、二维码右上 —— 二维码按物理尺寸出纸(A4 纵向 26mm),
-  //   信息区占剩余宽度、允许收缩(.info 的值 .v 里 min-width 180px 仍在,整体不够就靠 word-break 兜底)
+  // 页头行:信息区占满整宽(2026-12-15 送货单去二维码后,右上角不再有 26mm 的码位)
   + '.head{display:flex;gap:6mm;align-items:flex-start;margin:0 0 10px}'
   + '.head .info{flex:1;min-width:0;margin:0}'
-  + '.head .hdqr{flex:none;width:26mm;text-align:center}'
-  + '.head .hdqr img{width:26mm;height:26mm;display:block}'
   + '.sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:8px}'
   + '.sign .box{border:1px solid #444;min-height:110px;padding:6px 10px;font-size:12px;line-height:1.9}'
   + '.sign .box .t{text-align:center;font-weight:600;letter-spacing:8px;margin-bottom:4px}'
@@ -294,38 +291,15 @@ export function printPuOrder(doc, lines, opts) {
 }
 
 /**
- * 送货单二维码内容(2026-11-24 用户口径):
- *   「图片的送货单要带二维码」+ 扫码口径 **订单编号+物料编码+物料数量**,且「一个二维码显示全部行」。
- *
- * 形态:**一行物料一条记录** `订单编号@物料编码@数量`,多条记录用 `;` 串起来,整张单只印一个码。
- *   例(2 行):`YJ-20261116-03@YJ-KBL-028@1440;YJ-20261116-03@YJ-KBL-029@200`
- *
- * ⚠ 为什么记录间用 `;` 而不是换行:现场扫码枪是**键盘仿真**,码里的换行等于敲回车,
- *   一串记录会被拆成多次输入(收货端只拿到第一行);`@` 沿用标识卡/工单码既有分段口径。
- * ⚠ 数量取**本张纸上的数量**(送货单打印的是「本次送货数量」快照行,不是订单原始数量)。
- *
- * @param {object} doc   头数据(单据编号/单号/编号)
- * @param {any[]}  lines 行数据(物料编码/数量)
- * @returns {string} 空串 = 没有带编码/数量的行(此时不出二维码)
- */
-export function deliveryNoteQrText(doc, lines) {
-  const no = String(doc?.['单据编号'] ?? doc?.['单号'] ?? doc?.['编号'] ?? '').trim()
-  return (Array.isArray(lines) ? lines : [])
-    .filter((l) => l && (l['物料编码'] || l['物料名称']))
-    .map((l) => [no, String(l['物料编码'] ?? '').trim(), fmtNum(l['数量'])].join('@'))
-    .filter((rec) => rec.replace(/@/g, '') !== '')
-    .join(';')
-}
-
-/**
  * 采购订单·无金额版 = **送货单**(2026-09-28 是"采购订单另一种版式",2026-11-11 用户改名):
  *   「打印无金额的采购订单报表名字改为送货单。送货单下方不需要写供方和需方。」
  *   ⇒ ① 纸面标题 `送货单`(打印层文档名也改);② **不印供方/需方签章框**;
  *   其余与采购订单同款:品牌行、信息区(付款方式/是否含税)、注意事项;行表无 单价/小计,
  *   总计行只留数量合计。
- *   2026-11-24:「图片的送货单要带二维码」⇒ 页头右上角一个二维码,内容见 {@link deliveryNoteQrText}
- *   (全部行的 订单编号@物料编码@数量)。二维码要现算(qrcode 异步出图)⇒ 本函数改成 **async**,
- *   调用方一律 `await`(与 printProductionTask 同款)。
+ *   **2026-12-15 用户口径「现在打印无金额不需要带二维码了」**:2026-11-24 加在页头右上角的那个
+ *   二维码(全部行 `订单编号@物料编码@数量`)已去掉,单张与合单({@link printPuDeliveryNoteMerged})
+ *   都不再出码;要恢复只把 `qr` 那段加回来(取数口径见 git 历史 / 该口径文档)。
+ *   函数签名仍是 async(调用方一律 `await`,与 printProductionTask 同款),改动只删二维码。
  * @param doc  头数据(同 printPuOrder)
  * @param lines 行数据(同 printPuOrder:物料编码/物料名称/规格型号/单价/单位/数量/金额/预计到货日期/备注)
  * @param {{onDone?:Function}} [opts] 打印层摘掉后回调一次(同 printPuOrder)
@@ -354,16 +328,6 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => '<tr>' + Array.from({ length: 7 },
         (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>').join('')
-  // 二维码(2026-11-24):出图失败不挡出纸 —— 纸面其余内容照打,控制台留 warn
-  const qrText = deliveryNoteQrText(doc, printRows)
-  let qr = ''
-  if (qrText) {
-    try {
-      const lib = qrLib()
-      if (!lib) throw new Error('qrcode lib unavailable')
-      qr = await lib.toDataURL(qrText, { margin: 1, errorCorrectionLevel: 'M' })
-    } catch (e) { console.warn('[print-formats] 送货单二维码生成失败:', e?.message || e) }
-  }
   const body = PU_SHEET_CSS
     + PU_BRAND_HTML
     + '<h1>送货单</h1>'
@@ -375,7 +339,6 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<span class="f">付款方式：<span class="v s">${esc(doc['付款方式'])}</span></span>`
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
-    + (qr ? `<div class="hdqr"><img src="${qr}" alt=""/></div>` : '')
     + '</div>'
     + '<table><thead><tr>'
     + ['物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '交期要求', '备注']
@@ -395,13 +358,13 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
 /**
  * 采购订单·送货单·**合单版**(2026-12-07 用户口径「无金额打印(送货单)也需要有和合单生单一样的功能」)
  *
- * <p>与单张送货单同一套版面(CSS/品牌/注意事项),差别只有三处:
+ * <p>与单张送货单同一套版面(CSS/品牌/注意事项),差别只有两处:
  * <ol>
  *   <li>抬头「订单编号」= 本次合单的**全部订单号**(`、` 连接),并注明张数;</li>
- *   <li>行表多一列 **订单编号** —— 合单后只靠单号才知道这行原来属于哪张订单;</li>
- *   <li>二维码按行出 `来源订单号@物料编码@数量`,不拿表头第一个单号冒充(与出货单同一坑)。</li>
+ *   <li>行表多一列 **订单编号** —— 合单后只靠单号才知道这行原来属于哪张订单。</li>
  * </ol>
  * 赠品数量列 = 有赠品才印(手填值随行传入;不计价、只进合计)。
+ * **2026-12-15 与单张送货单同批去掉了二维码**(用户口径「打印无金额不需要带二维码了」)。
  */
 export async function printPuDeliveryNoteMerged(doc, lines, opts) {
   const rows = (Array.isArray(lines) ? lines : []).filter((l) => l && (l['物料编码'] || l['物料名称']))
@@ -420,11 +383,6 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
   const pad = Math.max(0, 4 - printRows.length)
   const totalQty = sumKeepScale(printRows.map((l) => l['数量'])) ?? 0
   const orderNos = [...new Set(printRows.map((l) => String(l['来源订单号'] || '').trim()).filter(Boolean))]
-  const qrText = printRows.map((l) => [
-    String(l['来源订单号'] || doc['单据编号'] || '').trim(),
-    String(l['物料编码'] ?? '').trim(),
-    fmtNum(l['数量']),
-  ].join('@')).filter((rec) => rec.replace(/@/g, '') !== '').join(';')
   const padRow = '<tr>' + Array.from({ length: 8 }, (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>'
   const trs = printRows.map((l) => '<tr>'
     + `<td class="no">${esc(l['来源订单号'])}</td>`
@@ -433,14 +391,6 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<td>${esc(fmtDate(l['预计到货日期']) || fmtDate(doc['交货日期']))}</td>`
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => padRow).join('')
-  let qr = ''
-  if (qrText) {
-    try {
-      const lib = qrLib()
-      if (!lib) throw new Error('qrcode lib unavailable')
-      qr = await lib.toDataURL(qrText, { margin: 1, errorCorrectionLevel: 'M' })
-    } catch (e) { console.warn('[print-formats] 合单送货单二维码生成失败:', e?.message || e) }
-  }
   const headNo = orderNos.length ? orderNos.join('、') : String(doc['单据编号'] || '')
   const body = PU_SHEET_CSS
     + PU_BRAND_HTML
@@ -453,7 +403,6 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'])}</span></span>`
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
-    + (qr ? `<div class="hdqr"><img src="${qr}" alt=""/></div>` : '')
     + '</div>'
     + '<table><thead><tr>'
     + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '交期要求', '备注']

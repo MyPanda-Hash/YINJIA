@@ -33,8 +33,9 @@
       <div class="pup-tip">
         {{ tt('勾选要打印的明细行，并填写本次打印数量；只影响这张报表，不改动订单数据') }}
         · {{ tt('未勾选的明细行置灰、不能填写') }}
-        <!-- 无金额(送货单)才有「备注」列与赠品行:这两句只在那个版式下挂出来 -->
-        <template v-if="!showAmount"> · {{ tt('双击行添加备注') }} · {{ tt('赠品在纸上单独占一行') }}</template>
+        · {{ tt('双击行添加备注') }}
+        <!-- 赠品行只有无金额(送货单)有:这一句只在那个版式下挂出来 -->
+        <template v-if="!showAmount"> · {{ tt('赠品在纸上单独占一行') }}</template>
       </div>
       <!-- 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
            已送/已打印/剩余可打只作参考列,不再卡打印数量。 -->
@@ -124,14 +125,13 @@
         <el-table-column v-if="showAmount" :label="tt('小计')" width="104" align="right">
           <template #default="{ row }">{{ amountText(row) }}</template>
         </el-table-column>
-        <!-- 备注(2026-12-15 用户口径「直接打印无金额和打印合单生单有区别(缺少备注)」):
-             无金额(送货单)纸面本来就有一列「备注」,这里补上同一列 —— **双击行填写**,
-             与合单送货单(MergedDeliveryNoteDialog)同一套交互与提示词。
-             默认带出**订单行备注**(bl_pu_order.备注;2026-12-10 起才在明细里可见,
-             在此之前它只出现在纸上)⇒ 不改就与今天的纸面完全一致,改了按改的印。
-             ⚠ 合单送货单刻意「不使用订单行备注」(2026-12-07 用户口径),两边默认值不同是有意的:
-              别为了"看起来一致"把它清空 —— 那会让今天纸上已有的行备注凭空消失。 -->
-        <el-table-column v-if="!showAmount" :label="tt('备注')" min-width="160">
+        <!-- 备注(2026-12-15 用户口径「直接打印无金额和打印合单生单有区别(缺少备注)」+
+             同日第二轮「备注应该是双击增加的,有金额也需要。不是带入采购订单的行备注。
+             和合单生单一样手动加」):
+             **两个版式都有这一列**,默认空,只能**双击行手动填**;不再带出订单行备注
+             (bl_pu_order.备注)—— 纸面只印这里填的东西,与合单送货单(MergedDeliveryNoteDialog)
+             同一套交互与提示词。有金额的纸面(银嘉采购订单)本来也有「备注」列,所以两版都补齐。 -->
+        <el-table-column :label="tt('备注')" min-width="150">
           <template #default="{ row }">
             <span class="pup-remark" :class="{ 'pup-remark-empty': !remarkOf[row.__key] }"
               :title="tt('双击行添加备注')">{{ remarkOf[row.__key] || tt('双击添加备注') }}</span>
@@ -561,18 +561,19 @@ function amountText(row) {
 }
 /**
  * 双击行添加备注(2026-12-15:与合单送货单 MergedDeliveryNoteDialog 同一套交互)。
- * 只对**无金额(送货单)**生效 —— 有金额弹窗没有备注列(纸面备注仍取订单行备注,一个字节不变)。
+ * **两个版式都能填**(2026-12-15 第二轮用户口径「有金额也需要」);默认空、只认手动填的值。
  * @param {object} row   表格行(带 __key)
  * @param {object} column 列(未用)
  * @param {Event}  event  双击事件:点在输入框/勾选框上不弹窗(与合单同一条守卫)
  */
 async function onRowDblclick(row, column, event) {
-  if (showAmount.value || !row) return
+  if (!row) return
   const t = event?.target
   if (t && typeof t.closest === 'function'
       && t.closest('input,button,textarea,.el-input,.el-checkbox,.el-select')) return
   try {
-    const { value } = await ElMessageBox.prompt(tt('备注会印在送货单该行'), tt('添加备注'), {
+    // 说明文字用中性口径:本弹窗既出送货单(无金额)也出采购订单(有金额),两边都有「备注」列
+    const { value } = await ElMessageBox.prompt(tt('备注会印在这张单据该行'), tt('添加备注'), {
       inputValue: remarkOf[row.__key] || '',
       confirmButtonText: tt('确定'),
       cancelButtonText: tt('取消'),
@@ -651,8 +652,8 @@ async function load() {
       qtyOf[keyOf(l, i)] = Number.isFinite(v) ? v : undefined
       // 赠品数量默认 0(只在无金额版式可填;留空/0 = 没有赠品)
       giftOf[keyOf(l, i)] = 0
-      // 备注默认 = 订单行备注(2026-12-10 起明细才有这个键;没有就是空,双击行可补)
-      remarkOf[keyOf(l, i)] = String(l['备注'] ?? '')
+      // 备注默认空(2026-12-15 第二轮用户口径:不是带入订单行备注,和合单生单一样手动加;双击行可补)
+      remarkOf[keyOf(l, i)] = ''
     })
     // 打印额度已在上面的 Promise.all 里取到并先行落地(见注释:precision 要赶在首渲染前)
     // 默认全选(与材料码弹窗同款便利):大部分打印就是整单打,勾选仍是权威
@@ -744,9 +745,10 @@ async function confirm() {
     打印数量: Number(qtyOf[r.__key]),
     // 赠品数量(2026-12-07):只在无金额版式有意义;有金额时不带,后端按 0 处理
     赠品数量: showAmount.value ? 0 : Number(giftOf[r.__key] || 0),
-    // 备注(2026-12-15):无金额(送货单)才带 —— 没改过时值 = 订单行备注,纸面与以前一致。
-    // 有金额不带(后端 remarkIn == null 时回落订单行备注),纸面一个字节不变。
-    ...(showAmount.value ? {} : { 备注: String(remarkOf[r.__key] || '') }),
+    // 备注(2026-12-15 第二轮用户口径「有金额也需要…和合单生单一样手动加」):
+    // 两个版式都带,**空串也显式传** —— 后端只有 remarkIn == null 时才回落订单行备注,
+    // 传 '' 才算"本行没备注"(否则会偷偷把订单行备注印上去)。
+    备注: String(remarkOf[r.__key] || ''),
   }))
   busy.value = true
   try {
@@ -762,7 +764,7 @@ async function confirm() {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false   // onDone 可能比下面的赋值先到(打印被拒/层摘得快)
-    // await:无金额版(送货单)要现算二维码(2026-11-24 送货单带码)⇒ 已改成 async;有金额版返回布尔,await 同样成立
+    // await:两个版式的出纸函数签名都是 async(2026-12-15 送货单去二维码后仍保持 async,调用点不必区分)
     const ok = await printFn(doc.value, printRows, {
       // 需方联系人/联系方式 = 弹窗里选的那一组(2026-11-11);无金额(送货单)不印签章框,给了也不用
       buyer: buyerOf(),
@@ -845,7 +847,7 @@ async function doTwin(row) {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false
-    // await:无金额版(送货单)要现算二维码(2026-11-24 送货单带码)⇒ 已改成 async;有金额版返回布尔,await 同样成立
+    // await:两个版式的出纸函数签名都是 async(2026-12-15 送货单去二维码后仍保持 async,调用点不必区分)
     const ok = await printFn(doc.value, printRows, {
       buyer: buyerOf(),
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },

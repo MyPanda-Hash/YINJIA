@@ -264,6 +264,7 @@ import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
+import { fullBoxes, remainderQty, cardsOfQty } from '@/business/materialCardSplit'
 
 const engine = usePanelRuntime()
 /** 纸质单据打印(与其让本组件直接依赖 atom print-formats,不如统一<｜hy_place▁holder▁no▁813｜>面板 runtime 下发) */
@@ -360,26 +361,8 @@ function lineNoOf(lineId) {
   const hit = rows.value.find((r) => Number(r.id) === Number(lineId))
   return hit ? hit['行号'] : ''
 }
-/** 整箱数 = ⌊本次打印 ÷ 每箱⌋(**向下**取整:不满一箱的算零头,不四舍五入) */
-function fullBoxes(qty, box) {
-  if (!(box > 0)) return 0
-  return Math.floor(qty / box + 1e-9)
-}
-/** 零头箱里的数量(不足一箱的余数;0 = 正好整箱) */
-function remainderQty(qty, box) {
-  const b = fullBoxes(qty, box)
-  return Math.round((qty - b * box) * 10000) / 10000
-}
-/**
- * 这一行要出几张卡 / 零头多少(2026-11-11 用户口径「打印份数还是通过 打印数量/每箱数量 计算出来,
- * 零头箱也根据计算带出」):
- *   张数 = ⌊qty ÷ box⌋ + (零头 > 0 ? 1 : 0);最后那张印零头数量。
- */
-function cardsOfQty(qty, box) {
-  const full = fullBoxes(qty, box)
-  const rem = remainderQty(qty, box)
-  return { full, rem, cards: full + (rem > 0 ? 1 : 0) }
-}
+/* 张数/零头口径(2026-12-15 抽出):fullBoxes / remainderQty / cardsOfQty 统一在
+   business/materialCardSplit.js —— 「打印材料码」与「历史送货单打印」共用同一份,别再各写一遍 */
 /**
  * 弹窗底部提示:逐行给「每箱 X ⇒ 全箱 N 张 + 零头箱 M(单独一张)」。
  * 2026-11-11 第二轮:零头箱不再是"让用户自己再打一张",而是**由张数计算自动带出**一张零头卡
