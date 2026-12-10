@@ -39,13 +39,16 @@ test('产品信息表:第一节字段行序（客户料号成对、应用场景�
   const rows = sec.rows.map(pairsOf)
   // 2026-11-18 用户口径：行1 显示名改为 **立项编号 | 立项名称**（数据键随 label 同步改）
   assert.deepEqual(rows[0], ['立项编号', '立项名称'], '第 1 行 = 立项编号 | 立项名称')
-  assert.deepEqual(rows[1], ['产品编号', '客户名称'], '第 2 行 = 产品编号 | 客户名称')
+  // 2026-12-10 用户口径「产品信息表需要能增加产品名称」：补一整行（2026-11-19 大标题固定后无输入口）
+  assert.deepEqual(rows[1], ['产品名称'], '第 2 行 = 产品名称（独占一行）')
+  assert.equal(sec.rows[1].pairs[0].vspan, 3, '产品名称整行值区 vspan:3')
+  assert.deepEqual(rows[2], ['产品编号', '客户名称'], '第 3 行 = 产品编号 | 客户名称')
   // 2026-11-19 客户编码下纸面；2026-11-20 客户料号不再单独占一行，与产品管控等级配对
-  assert.deepEqual(rows[2], ['客户料号', '产品管控等级'], '第 3 行 = 客户料号 | 产品管控等级')
-  assert.deepEqual(rows[3], ['产品功能类别', '产品形态'], '第 4 行 = 产品功能类别 | 产品形态')
+  assert.deepEqual(rows[3], ['客户料号', '产品管控等级'], '第 4 行 = 客户料号 | 产品管控等级')
+  assert.deepEqual(rows[4], ['产品功能类别', '产品形态'], '第 5 行 = 产品功能类别 | 产品形态')
   // 2026-11-20 用户口径「应用场景单独一行」（2026-11-06 曾与产品形态并排）
-  assert.deepEqual(rows[4], ['应用场景'], '第 5 行 = 应用场景（独占一行）')
-  assert.equal(sec.rows[4].pairs[0].vspan, 3, '应用场景整行值区 vspan:3')
+  assert.deepEqual(rows[5], ['应用场景'], '第 6 行 = 应用场景（独占一行）')
+  assert.equal(sec.rows[5].pairs[0].vspan, 3, '应用场景整行值区 vspan:3')
   // 旧字段不再上纸面(库里的列与历史值保留,只是这张纸面不画)
   const flat = rows.flat()
   assert.ok(!flat.includes('立项文档编号'), '「立项文档编号」不再上纸面(项目进度查询还要用它的列)')

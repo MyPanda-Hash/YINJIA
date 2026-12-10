@@ -30,11 +30,12 @@ test('基本信息区行序与目标版式一致（应用场景独占一行、�
       else flat.push(pair.key)
     }
   }
-  // 2026-11-20 用户口径（截图三处问题之三）：
-  //   「应用场景单独一行」「客户料号不要单独占一行」——目标版式 = 4 行双列 + 1 行整行。
-  assert.deepEqual(flat, ['立项编号', '立项名称', '产品编号', '客户名称',
+  // 2026-12-10 用户口径：「产品信息表这里需要能增加产品名称」——
+  //   2026-11-19 大标题固定成「产品信息表」后纸面没有产品名称输入口，这里补一整行。
+  //   目标版式 = 4 行双列 + 2 行整行（产品名称 / 应用场景）。
+  assert.deepEqual(flat, ['立项编号', '立项名称', '产品名称', '产品编号', '客户名称',
     '客户料号', '产品管控等级', '产品功能类别', '产品形态', '应用场景'],
-  '行序 = 立项编号|立项名称 / 产品编号|客户名称 / 客户料号|产品管控等级 / 产品功能类别|产品形态 / 应用场景')
+  '行序 = 立项编号|立项名称 / 产品名称 / 产品编号|客户名称 / 客户料号|产品管控等级 / 产品功能类别|产品形态 / 应用场景')
   assert.ok(!flat.includes('客户编码'), '客户编码 2026-11-19 起不再上纸面')
 
   // 每行的列占位必须正好等于面板网格列数（grid = 130+260+130+260 = 4 列），
@@ -46,7 +47,12 @@ test('基本信息区行序与目标版式一致（应用场景独占一行、�
     const value = p.cells ? (p.cells.length - 1) + (p.vspan || 1) : (p.vspan || 1)
     return sum + label + value
   }, 0))
-  assert.deepEqual(spans, [4, 4, 4, 4, 4], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
+  assert.deepEqual(spans, [4, 4, 4, 4, 4, 4], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
+
+  const nameRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '产品名称'))
+  assert.ok(nameRow, '缺产品名称行')
+  assert.equal((nameRow.pairs || []).length, 1, '产品名称必须独占一行（长名称不能挤半行）')
+  assert.equal(nameRow.pairs[0].vspan, 3, '产品名称整行值区 vspan:3（标签 1 + 值 3 = 4）')
 
   const sceneRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '应用场景'))
   assert.equal((sceneRow.pairs || []).length, 1, '应用场景必须独占一行')

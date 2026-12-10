@@ -5725,3 +5725,12 @@ migrate-pu-print-merge-batch-20261215.sql
 #   用户口径「之前就有合并送货单了」⇒ 同一供应商 + 同一秒打印 + 至少 2 张无金额记录判为一次合单,
 #   回填 MB-LEGACY-…,历史送货单打印页才能按「一张送货单」成组。只补空,幂等,两账套都执行。
 migrate-pu-print-merge-batch-backfill-20261215.sql
+
+# ── 2026-12-10 产品信息表「产品名称」上纸面 + 规格书带入口径修正（存量回填）──
+#   用户口径：①产品信息表要能填产品名称，规格书创建时自动带入；②规格书「产品类别」=
+#   产品信息表「产品功能类别」，客户名称带入时顺带客户编码。
+#   本脚本只补空值：产品信息表 客户编码 ← 客户档案；规格书 产品类别 ← 产品功能类别
+#   （回落产品类别）、客户编码 ← 产品信息表、名称 ← 产品名称；幂等，两账套都执行。
+#   纸面/代码同批：recordSheetConfigs.RD_PROD_INFO 加「产品名称」整行；
+#   ButtonService.createSpecDraftFromProduct 改产品类别来源 + 补客户编码。
+migrate-prodinfo-name-and-spec-carry-20261210.sql

@@ -1681,6 +1681,18 @@ export const recordSheetConfigs = {
           { label: '立项编号', key: '立项编号', type: 'text' },
           { label: '立项名称', key: '立项名称', type: 'text' },
         ]},
+        // 2026-12-10 用户口径：「产品信息表这里需要能增加产品名称，这个产品名称能自动填入到
+        //   对应的规格书中（当规格书创建的时候）」。
+        //   2026-11-19 把左上角大标题固定为「产品信息表」后，产品名称在纸面上**没有任何输入口**
+        //   （元数据里的字段与历史值一直都在，列表/参照/下游带回也一直照用），
+        //   新单因此永远填不了产品名称 ⇒ 规格书封面那格只能是空的。
+        //   ⇒ 本节补一整行输入框（值区 vspan:3，与「应用场景」同一整行写法）。
+        //   落库/带回不用另加逻辑：数据键就是 yj_field.label「产品名称」，
+        //     ① 规格书「引用产品信息表」走 RD_SPEC_DOC.prodPick.map 的 `产品名称 → 名称`；
+        //     ② 分发责任人自动建规格书草稿走 ButtonService.createSpecDraftFromProduct 的 `名称 ← 产品名称`。
+        { pairs: [
+          { label: '产品名称', key: '产品名称', type: 'text', vspan: 3 },
+        ]},
         { pairs: [
           { label: '产品编号', key: '产品编号', type: 'text' },
           { label: '客户名称', key: '客户名称', type: 'text' },

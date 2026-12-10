@@ -46,16 +46,21 @@ test('① 纸面不画必填红星：面板级 hideRequiredMark，只影响 RD_P
   assert.match(list, /promptMissingRequired\(pre, validation\)/, '必填缺失弹窗必须保留')
 })
 
-test('③ 版式：应用场景独占一行，客户料号与产品管控等级配对，每行占满 4 列', () => {
+test('③ 版式：产品名称/应用场景各占一行，客户料号与产品管控等级配对，每行占满 4 列', () => {
   assert.ok(basic, '缺「一、产品基本信息」')
   const rows = basic.rows.map((r) => (r.pairs || []).map((p) => p.key))
   assert.deepEqual(rows, [
     ['立项编号', '立项名称'],
+    ['产品名称'],
     ['产品编号', '客户名称'],
     ['客户料号', '产品管控等级'],
     ['产品功能类别', '产品形态'],
     ['应用场景'],
-  ], '行序/配对必须符合 2026-11-20 版式')
+  ], '行序/配对必须符合 2026-12-10 版式（2026-11-20 版式 + 产品名称整行）')
+
+  const nameRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '产品名称'))
+  assert.equal((nameRow.pairs || []).length, 1, '产品名称必须独占一行')
+  assert.equal(nameRow.pairs[0].vspan, 3, '产品名称整行：标签 1 + 值 3 = 4 列')
 
   const sceneRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '应用场景'))
   assert.equal((sceneRow.pairs || []).length, 1, '应用场景必须独占一行')
@@ -73,7 +78,7 @@ test('③ 版式：应用场景独占一行，客户料号与产品管控等级�
     const value = p.cells ? (p.cells.length - 1) + (p.vspan || 1) : (p.vspan || 1)
     return sum + label + value
   }, 0))
-  assert.deepEqual(spans, [nCols, nCols, nCols, nCols, nCols], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
+  assert.deepEqual(spans, [nCols, nCols, nCols, nCols, nCols, nCols], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
 })
 
 test('② 审批人纸面门禁：未审批不显示，一级/二级分别到点才显示', () => {

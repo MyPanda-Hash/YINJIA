@@ -11000,14 +11000,22 @@ public class ButtonService {
      *       <pre>
      *       产品编号     ← 产品编号        (关联键,下游按它认产品)
      *       名称         ← 产品名称        (规格书封面那一格)
-     *       产品类别     ← 产品类别
+     *       产品类别     ← 产品功能类别     (回落 产品类别;2026-12-10)
      *       客户项目名称 ← 客户项目名称
      *       客户料号     ← 客户料号
+     *       客户编码     ← 客户编码        (源表没填则按客户名称回查 KHDA;2026-12-10)
      *       产品主要性能 ← 主要性能描述    (列名 特殊性能描述,数据键永不改)
      *       整体规格参数 ← 产品整体尺寸 + 炭棒尺寸(外径/内径/长度) 合成说明文本
      *       </pre>
      *       不带 备注/责任人/审核人/日期 —— 那些是各自单据自己的口径,搬过去只会错。</li>
      * </ol>
+     *
+     * <p>2026-12-10 用户口径：「规格书中产品类别带入的就是当前的产品信息表中的产品功能类别的信息，
+     *   同样当前客户名称能带入的时候顺带把客户编码也带入了」。规格书没有「产品功能类别」这个字段，
+     *   落到封面那格叫「产品类别」；产品信息表真填的是「产品功能类别」（生产库 `产品类别` 42 行全空），
+     *   故先取前者、空才回落同名列 —— 与前端 {@code RD_SPEC_DOC.prodPick.map} 的口径保持一致
+     *   （手工引用产品编号时那份 map 早就按这个顺序取，只有本自动建草稿的分支漏了）。
+     *   客户编码同理：先取产品信息表同名列；老数据只有客户名称、编码列没落值时按名称回查客户档案。</p>
      *
      * @return 新建的规格书单据编号;未建(已存在 / 无来源 / 异常)一律回空串 ——
      *         建不出来不该让"分发责任人"整个失败(消息与任务照常发)。
@@ -11031,9 +11039,21 @@ public class ButtonService {
             Map<String, Object> draft = new LinkedHashMap<>();
             putIfVal(draft, "产品编号", src.get("产品编号"));
             putIfVal(draft, "名称", src.get("产品名称"));
-            putIfVal(draft, "产品类别", src.get("产品类别"));
+            // 2026-12-10 用户口径：规格书「产品类别」= 产品信息表「产品功能类别」。
+            //   规格书没有「产品功能类别」字段（yj_field 里没有），封面那格叫「产品类别」；
+            //   生产库实测产品信息表 产品类别 42 行全空、真填的是 产品功能类别 ⇒ 先取后者，空才回落同名。
+            //   与前端 RD_SPEC_DOC.prodPick.map 的 `from:['产品功能类别','产品类别']` 逐字同序。
+            putIfVal(draft, "产品类别", firstNonBlank(src.get("产品功能类别"), src.get("产品类别")));
             putIfVal(draft, "客户项目名称", src.get("客户项目名称"));
             putIfVal(draft, "客户料号", src.get("客户料号"));
+            // 2026-12-10 用户口径：「客户名称能带入的时候顺带把客户编码也带入了」。
+            //   先取产品信息表同名列；老数据里只有客户名称、编码列没落值（该列 2026-11-06 才加），
+            //   这时按客户名称回查客户档案(KHDA/dm_kh)，查不到就不写（空值不覆盖，规则同 putIfVal）。
+            putIfVal(draft, "客户编码", src.get("客户编码"));
+            if (!draft.containsKey("客户编码")) {
+                String custCode = customerCodeOf(nz(src.get("客户名称")));
+                if (!custCode.isEmpty()) draft.put("客户编码", custCode);
+            }
             // 2026-10-30 用户报障「应用场景没有导过来，看看还有没有没有导过来的字段」：
             //   产品信息表 → 规格书这张草稿的映射原先只覆盖 7 个字段，漏了两个**两边都有**的：
             //     · 应用场景（规格书 RD_SPEC_DOC.应用场景 / col=应用场景）—— 实测 PI-2026-10-0064 该格有值「台面机」却没带；
@@ -11076,6 +11096,38 @@ public class ButtonService {
         if (v == null) return;
         String s = String.valueOf(v).trim();
         if (!s.isEmpty()) m.put(key, s);
+    }
+
+    /**
+     * 按顺序取第一个非空白值（2026-12-10 产品信息表 → 规格书草稿的「产品类别」用）：
+     * 「产品功能类别」是真填的那一列，为空才回落同名列「产品类别」。
+     */
+    private static Object firstNonBlank(Object... values) {
+        if (values != null) {
+            for (Object v : values) {
+                if (v != null && !String.valueOf(v).trim().isEmpty()) return v;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 客户名称 → 客户编码（客户档案 KHDA / dm_kh）。
+     * <p>为什么需要回查：产品信息表的「客户编码」列 2026-11-06 才加，之前的老单只有「客户名称」；
+     * 自动建规格书草稿要把它一起带过去，不能因为源列是空的就丢掉。</p>
+     * <p>查不到/档案表异常一律回空串（不带该键），不让"客户档案里没有这个人"拖垮建草稿。</p>
+     */
+    private String customerCodeOf(String customerName) {
+        String name = nz(customerName);
+        if (name.isEmpty()) return "";
+        try {
+            List<String> codes = jdbc.queryForList(
+                    "SELECT TOP 1 dm FROM dm_kh WHERE mc = ? AND ISNULL(dm,'') <> ''", String.class, name);
+            return codes.isEmpty() ? "" : nz(codes.get(0));
+        } catch (Exception e) {
+            log.warn("[自动建规格书草稿] 按客户名称回查客户编码失败 name={}: {}", name, e.getMessage());
+            return "";
+        }
     }
 
     /**
