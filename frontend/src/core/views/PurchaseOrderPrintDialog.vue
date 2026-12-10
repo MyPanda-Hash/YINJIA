@@ -146,7 +146,10 @@
               :title="tt('双击行添加备注')">{{ remarkOf[row.__key] || tt('双击添加备注') }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="tt('交期要求')" width="104">
+        <!-- 交期要求(2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,
+             有金额那一行保持不变」):**只属于有金额版式** —— 送货单纸面已去掉这一列,
+             弹窗跟着收起(与 单价/小计 同一处理),有金额(采购订单)照旧显示。 -->
+        <el-table-column v-if="showAmount" :label="tt('交期要求')" width="104">
           <template #default="{ row }">{{ row['预计到货日期'] || head['交货日期'] || '' }}</template>
         </el-table-column>
         <template #empty>{{ tt('当前单据没有可打印的明细行') }}</template>

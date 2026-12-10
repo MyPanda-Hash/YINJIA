@@ -824,4 +824,120 @@ public class PuPrintService {
 
     /** 本服务引用的面板码(权限闸门复用,PxController 里只写一处) */
     public static String panel() { return PANEL; }
+
+    // ==================== 合单生单:『选择送货单』取数(2026-12-15) ====================
+
+    /**
+     * 「选择送货单」列表:按送货单(MP-…,无金额)分组,行上带**采购订单号/行号、本次送货数量、赠品数量,
+     * 以及材料码打印记录里的批次号与生产日期**。
+     *
+     * <p>口径(用户 2026-12-15 原话):
+     * <ul>
+     *   <li>「生成过送料暂收单的就算(已生单),只是带入但没生成的不算」⇒ 已生单 = 该行沿
+     *       {@code form_flow_link}(source_line_key = 订单号#行id,ACTIVE)有下游链接;</li>
+     *   <li>「显示已打材料码」⇒ 默认只列**打过材料码**的送货单({@code hideUnlabeled=true});</li>
+     *   <li>「没打印材料码的要给提醒,批次号/生产日期留空可手动补」⇒ 行上 {@code 未打料码=true} 时
+     *       批次号与生产日期返回空串,由前端提醒;</li>
+     *   <li>{@code hideOrdered=true}(默认)时整张单里**任一行**已生单就整张不出现(勾掉过滤才会出现)。</li>
+     * </ul>
+     */
+    public Map<String, Object> deliverySources(String keyword, String supplier, String dateFrom,
+                                               String dateTo, boolean hideOrdered, boolean hideUnlabeled,
+                                               int pageNo, int pageSize) {
+        StringBuilder where = new StringBuilder(
+                " FROM bd_pu_print h WHERE h.[打印版式] = N'无金额' AND ISNULL(h.asp_cancel,'N') <> 'Y'");
+        List<Object> args = new ArrayList<>();
+        String kw = str(keyword);
+        if (!kw.isEmpty()) {
+            where.append(" AND (h.[单据编号] LIKE ? OR ISNULL(h.[采购订单号],N'') LIKE ?)");
+            args.add("%" + kw + "%");
+            args.add("%" + kw + "%");
+        }
+        String sp = str(supplier);
+        if (!sp.isEmpty()) {
+            where.append(" AND EXISTS (SELECT 1 FROM bd_pu_order o WHERE o.[单据编号] = h.[采购订单号]"
+                    + " AND ISNULL(o.asp_cancel,'N') <> 'Y' AND o.[供应商] LIKE ?)");
+            args.add("%" + sp + "%");
+        }
+        String df = str(dateFrom);
+        if (!df.isEmpty()) { where.append(" AND h.[单据日期] >= ?"); args.add(df); }
+        String dt = str(dateTo);
+        if (!dt.isEmpty()) { where.append(" AND h.[单据日期] <= ?"); args.add(dt); }
+        if (hideUnlabeled) {
+            where.append(" AND EXISTS (SELECT 1 FROM bd_pu_label b WHERE b.[来源打印单号] = h.[单据编号]"
+                    + " AND ISNULL(b.asp_cancel,'N') <> 'Y')");
+        }
+        if (hideOrdered) {
+            where.append(" AND NOT EXISTS (SELECT 1 FROM bl_pu_print l"
+                    + "  JOIN bl_pu_order o2 ON o2.id = l.[采购订单行id]"
+                    + "  JOIN form_flow_link f ON f.source_line_key = CONCAT(o2.[单据编号], '#', l.[采购订单行id])"
+                    + "   AND f.link_status = 'ACTIVE'"
+                    + " WHERE l.[单据编号] = h.[单据编号] AND ISNULL(l.asp_cancel,'N') <> 'Y')");
+        }
+        int size = Math.max(1, Math.min(200, pageSize));
+        int page = Math.max(1, pageNo);
+        Integer total = jdbc.queryForObject("SELECT COUNT(*)" + where, Integer.class, args.toArray());
+        int totalSize = total == null ? 0 : total;
+        List<Map<String, Object>> heads = jdbc.queryForList(
+                "SELECT h.[单据编号] AS docNo, ISNULL(h.[采购订单号],N'') AS orderNo,"
+                        + " CONVERT(varchar(10),h.[单据日期],120) AS docDate,"
+                        + " ISNULL((SELECT TOP 1 o.[供应商] FROM bd_pu_order o WHERE o.[单据编号] = h.[采购订单号]"
+                        + "   AND ISNULL(o.asp_cancel,'N') <> 'Y'),N'') AS supplier,"
+                        + " ISNULL(h.[行数],0) AS lineCount, ISNULL(h.[数量合计],0) AS totalQty,"
+                        + " (SELECT COUNT(*) FROM bd_pu_label b WHERE b.[来源打印单号] = h.[单据编号]"
+                        + "   AND ISNULL(b.asp_cancel,'N') <> 'Y') AS labelDocs"
+                        + where + " ORDER BY h.[单据编号] DESC"
+                        + " OFFSET " + ((page - 1) * size) + " ROWS FETCH NEXT " + size + " ROWS ONLY",
+                args.toArray());
+        if (!heads.isEmpty()) {
+            List<String> nos = new ArrayList<>();
+            for (Map<String, Object> h : heads) nos.add(str(h.get("docNo")));
+            String in = String.join(",", java.util.Collections.nCopies(nos.size(), "?"));
+            List<Map<String, Object>> lines = jdbc.queryForList(
+                    "SELECT l.[单据编号] AS docNo, ISNULL(l.[采购订单行id],0) AS lineId,"
+                            + " ISNULL(l.[行号],N'') AS 行号, ISNULL(l.[物料编码],N'') AS 物料编码,"
+                            + " ISNULL(l.[物料名称],N'') AS 物料名称, ISNULL(l.[规格型号],N'') AS 规格型号,"
+                            + " ISNULL(l.[单位],N'') AS 计量单位, ISNULL(l.[打印数量],0) AS 送货数量,"
+                            + " ISNULL(l.[赠品数量],0) AS 赠品数量,"
+                            + " ISNULL(o.[单据编号],N'') AS 采购订单号, ISNULL(o.[行号],N'') AS 订单行号,"
+                            + " ISNULL(lb.[批次号],N'') AS 批次号,"
+                            + " ISNULL(CONVERT(varchar(10),lb.[生产日期],120),N'') AS 生产日期,"
+                            + " CASE WHEN lb.[单据编号] IS NULL THEN 1 ELSE 0 END AS 未打料码"
+                            + " FROM bl_pu_print l"
+                            + " LEFT JOIN bl_pu_order o ON o.id = l.[采购订单行id]"
+                            + " OUTER APPLY (SELECT TOP 1 b.[单据编号], b.[批次号], b.[生产日期]"
+                            + "   FROM bd_pu_label b JOIN bl_pu_label bl ON bl.[单据编号] = b.[单据编号]"
+                            + "   WHERE b.[来源打印单号] = l.[单据编号] AND ISNULL(b.asp_cancel,'N') <> 'Y'"
+                            + "     AND ISNULL(bl.asp_cancel,'N') <> 'Y' AND bl.[采购订单行id] = l.[采购订单行id]"
+                            + "   ORDER BY b.id DESC) lb"
+                            + " WHERE l.[单据编号] IN (" + in + ") AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                            + " ORDER BY l.[单据编号], l.id", nos.toArray());
+            Map<String, List<Map<String, Object>>> byDoc = new LinkedHashMap<>();
+            for (Map<String, Object> l : lines) {
+                byDoc.computeIfAbsent(str(l.get("docNo")), k -> new ArrayList<>()).add(l);
+            }
+            for (Map<String, Object> h : heads) {
+                List<Map<String, Object>> ls = byDoc.getOrDefault(str(h.get("docNo")), List.of());
+                h.put("lines", ls);
+                boolean anyOrdered = false;
+                for (Map<String, Object> l : ls) {
+                    Object ordered = jdbc.queryForObject(
+                            "SELECT CASE WHEN EXISTS (SELECT 1 FROM form_flow_link f"
+                                    + " WHERE f.source_line_key = CONCAT(?, '#', ?) AND f.link_status = 'ACTIVE')"
+                                    + " THEN 1 ELSE 0 END", Integer.class,
+                            str(l.get("采购订单号")), l.get("lineId"));
+                    l.put("已生单", ordered != null && ((Number) ordered).intValue() == 1);
+                    if (Boolean.TRUE.equals(l.get("已生单"))) anyOrdered = true;
+                }
+                h.put("anyOrdered", anyOrdered);
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("rows", heads);
+        out.put("total", totalSize);
+        out.put("page", page);
+        out.put("size", size);
+        return out;
+    }
+
 }

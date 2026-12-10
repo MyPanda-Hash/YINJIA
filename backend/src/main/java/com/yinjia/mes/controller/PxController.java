@@ -381,6 +381,25 @@ public class PxController {
      * <p>body = {@code { orders: [{ orderNo, lines: [{采购订单行id, 打印数量, 赠品数量}] }] }}。
      * 权限与单张打印同源:逐单 requirePrintRecordAccess(供应商只能合自己供应商的订单)。
      */
+    /**
+     * 合单生单 → 送料暂收单:『选择送货单』的候选列表(2026-12-15)。
+     * 默认只列**打过材料码**、且**没有生成过送料暂收单**的送货单。
+     */
+    @GetMapping("/puPrint/deliverySources")
+    public ApiResult<Map<String, Object>> deliverySources(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String supplier,
+            @RequestParam(required = false) String dateFrom,
+            @RequestParam(required = false) String dateTo,
+            @RequestParam(defaultValue = "true") boolean hideOrdered,
+            @RequestParam(defaultValue = "true") boolean hideUnlabeled,
+            @RequestParam(defaultValue = "1") int pageNo,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        // 只读取数(按钮只出现在『合单生单』弹窗里,面板权限已由入口把关)
+        return ApiResult.ok(puPrint.deliverySources(keyword, supplier, dateFrom, dateTo,
+                hideOrdered, hideUnlabeled, pageNo, pageSize));
+    }
+
     @PostMapping("/puPrint/merge")
     @SuppressWarnings("unchecked")
     public ApiResult<Map<String, Object>> puPrintMerge(@RequestBody Map<String, Object> body) {

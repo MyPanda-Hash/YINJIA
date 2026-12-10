@@ -217,9 +217,10 @@ test('打印订单无金额 = 送货单(2026-11-11 用户口径:报表名改送�
   // ③ 其余与采购订单同款
   assert.ok(html.includes('付款方式') && html.includes('是否含税'), '信息区保留')
   assert.ok(html.includes('注意事项：'), '注意事项块保留')
-  assert.ok(html.includes('<th>交期要求</th>'), '交期要求列保留')
+  // 2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,有金额那一行保持不变」
+  assert.ok(!html.includes('<th>交期要求</th>'), '送货单行表不再有「交期要求」列(2026-12-16)')
   assert.ok(html.includes('加急'), '备注列')
-  assert.ok(/总　计<\/td><td class="r">15<\/td><td><\/td><td><\/td>/.test(html), '总计=仅数量合计(15),无金额单元格')
+  assert.ok(/总　计<\/td><td class="r">15<\/td><td><\/td>/.test(html), '总计=仅数量合计(15),无金额单元格')
 })
 
 test('打印订单无金额:仍不带金额列(单价/小计不出现)', async () => {
@@ -250,6 +251,42 @@ test('送货单(单张 + 合单)不再带二维码(2026-12-15 用户口径)', as
   assert.equal(typeof deliveryNoteQrText, 'undefined', 'deliveryNoteQrText 已删除')
 })
 
+// ── 2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,有金额那一行保持不变」──
+//   送货单(单张 + 合单)行表去掉「交期要求」列(原来印 行.预计到货日期 / 单头交货日期);
+//   有金额版(printPuOrder = 银嘉采购订单)一字不动。
+//   ⚠ 不能用 `html.includes('交期要求')` 判空:注意事项第 1 条本来就写着「视为同意我方交期要求」,
+//      两个版式都有那段固定条款 ⇒ 一律按**表头单元格** `<th>交期要求</th>` 断言。
+test('送货单(单张 + 合单)去掉「交期要求」列;有金额的采购订单保持不变(2026-12-16)', async () => {
+  await printPuOrderNoAmount(PU_DOC, PU_LINES)
+  let html = captured.html
+  assert.ok(!html.includes('<th>交期要求</th>'), '单张送货单表头没有「交期要求」列')
+  assert.ok(!html.includes('2026-10-01'), '行上的预计到货日期也不再印(不只是删标题)')
+  assert.equal((html.match(/<th>/g) || []).length, 6,
+    '表头 6 列 = 物料编码/物料名称/粉料规格及要求/单位/数量/备注')
+  assert.ok(/<tr class="sum"><td colspan="4" class="c">总　计<\/td><td class="r">15<\/td><td><\/td><\/tr>/.test(html),
+    '合计行 6 格与表头对齐(少一列后不能还留两格空)')
+  // 补空行也要跟着减:还按老的 7 格补,纸上会多出一格边框
+  assert.ok((html.match(/<tr><td>&nbsp;<\/td>(?:<td><\/td>){5}<\/tr>/g) || []).length >= 1,
+    '补空行 6 格')
+
+  await printPuDeliveryNoteMerged(PU_DOC, [{ ...PU_LINES[0], 来源订单号: 'PO-2026-09-0001' }])
+  html = captured.html
+  assert.ok(!html.includes('<th>交期要求</th>'), '合单送货单同样没有「交期要求」列')
+  assert.equal((html.match(/<th>/g) || []).length, 7,
+    '合单表头 7 列 = 订单编号 + 单张那 6 列')
+  assert.ok(/<tr class="sum"><td colspan="5" class="c">总　计<\/td><td class="r">10<\/td><td><\/td><\/tr>/.test(html),
+    '合单合计行 7 格与表头对齐')
+  assert.ok((html.match(/<tr><td>&nbsp;<\/td>(?:<td><\/td>){6}<\/tr>/g) || []).length >= 1,
+    '合单补空行 7 格')
+
+  // 有金额版(银嘉采购订单)**保持不变**:列还在、日期照印、合计行格数不变
+  printPuOrder(PU_DOC, PU_LINES)
+  html = captured.html
+  assert.ok(html.includes('<th>交期要求</th>'), '有金额版仍保留「交期要求」列')
+  assert.ok(html.includes('2026-10-01'), '有金额版仍印行上的预计到货日期')
+  assert.equal((html.match(/<th>/g) || []).length, 9, '有金额版仍是 9 列')
+})
+
 // ── 2026-12-07 用户口径「赠品单独占一行」:赠品不占列,同物料拆成独立一行(备注带「赠品」) ──
 test('送货单:赠品单独占一行(不再多一列),合计只并入数量;没有赠品老纸面一字不变', async () => {
   await printPuOrderNoAmount(PU_DOC, [
@@ -259,13 +296,13 @@ test('送货单:赠品单独占一行(不再多一列),合计只并入数量;没
   let html = captured.html
   assert.ok(!html.includes('<th>赠品数量</th>'), '赠品不再占一列')
   assert.ok(html.includes('<td>赠品</td>'), '赠品行独立一行,备注带「赠品」')
-  assert.ok(/总　计<\/td><td class="r">17<\/td><td><\/td><td><\/td>/.test(html), '总计 = 数量 15 + 赠品 2（并入数量）')
+  assert.ok(/总　计<\/td><td class="r">17<\/td><td><\/td>/.test(html), '总计 = 数量 15 + 赠品 2（并入数量）')
   assert.ok(!html.includes('<th>小计</th>'), '送货单仍无金额列')
 
   await printPuOrderNoAmount(PU_DOC, PU_LINES)
   html = captured.html
   assert.ok(!html.includes('赠品'), '没有赠品 ⇒ 纸面不出现「赠品」')
-  assert.ok(/总　计<\/td><td class="r">15<\/td><td><\/td><td><\/td>/.test(html), '合计行与改动前一致')
+  assert.ok(/总　计<\/td><td class="r">15<\/td><td><\/td>/.test(html), '合计行与改动前一致')
 })
 
 // ── 2026-12-07 用户口径「无金额打印(送货单)也要有和合单生单一样的功能」:N 张单出**一张**纸 ──
@@ -286,7 +323,7 @@ test('合单送货单:N 张订单合成一张纸,行带来源订单号 + 赠品�
   assert.ok(html.includes('<td>赠品</td>'), '赠品单独占一行,备注带「赠品」')
   assert.ok(html.includes('PO-A') && html.includes('PO-B'), '两个来源单号都印在行上')
   assert.ok(html.includes('合单张数'), '抬头注明合单张数')
-  assert.ok(/总　计<\/td><td class="r">17<\/td><td><\/td><td><\/td>/.test(html), '合计 = 数量 15 + 赠品 2')
+  assert.ok(/总　计<\/td><td class="r">17<\/td><td><\/td>/.test(html), '合计 = 数量 15 + 赠品 2')
   // 2026-12-15 用户口径「现在打印无金额不需要带二维码了」:合单纸面同样不再出码
   assert.ok(!html.includes('class="hdqr"'), '合单送货单不再有二维码位')
   assert.ok(!html.includes('data:image/png;base64'), '合单纸面不含二维码图片')

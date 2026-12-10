@@ -36,6 +36,9 @@
         <el-button v-if="merge" type="primary" size="small" @click="pickVisible = true">
           {{ tt('选择单据') }}
         </el-button>
+        <el-button size="small" type="primary" plain @click="deliveryPickOpen = true">
+          {{ tt('选择送货单') }}
+        </el-button>
         <span v-if="merge" class="gl-tip">{{ tt('选单加入合单：已加入的明细只补还没进来的行，不会重复') }}</span>
         <!-- 超送比例**只有采购订单这一跳有**(用户口径 2026-10-31:「除了采购订单,别的生单没有超送比例」)——
              送料暂收→检验/入库、销售订单→销售出库单 等一律不显示,上限就是剩余量 -->
@@ -231,6 +234,8 @@
       :supplier="mergeSupplier"
       @confirm="onDocsPicked"
     />
+    <!-- 从送货单带入(2026-12-15 用户口径:图一红框 → 选送货单 → 带入批次号/本次送货/赠品数量) -->
+    <DeliverySourcePickDialog v-model="deliveryPickOpen" @picked="onDeliveryPicked" />
     <!-- 占用单据(双击行打开):与「分批送料」对话框同一个组件;@jump ⇒ 本窗也关掉(否则盖住目标单) -->
     <OccupiedDocsDialog v-model="occOpen" :docs="occDocs" :subtitle="occSubtitle" @jump="closeSelf" />
   </el-dialog>
@@ -254,6 +259,7 @@ import { pendingOf, occupiedTip, occupiedQtyOf, occupiedQtyText, occupiedDocsOf 
 import OccupiedDocsDialog from '@core/selection/OccupiedDocsDialog.vue'
 // 合单的「选单」弹窗(2026-11-24 用户口径:合单生单不再靠左栏勾选,改成金蝶式选单窗口)
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
+import DeliverySourcePickDialog from './DeliverySourcePickDialog.vue'
 
 const engine = usePanelRuntime()
 
@@ -576,6 +582,52 @@ async function onDocsPicked({ nos }) {
     ElMessage.error(engine.errMsg(e) || tt('选单明细加载失败'))
   } finally {
     loading.value = false
+  }
+}
+
+/** 选择送货单后打开:记录「订单号#行id → 送货单带来的值」,等选单通道加载完再盖上去 */
+const deliveryPickOpen = ref(false)
+const deliveryOverrides = ref({})
+
+/**
+ * 从送货单带入(2026-12-15 用户口径「选择其中一张送货单带入后,和合单选单操作后一样;
+ * 并且带入的时候要带入批次号,本次送货,赠品数量」)。
+ * 做法:先走**和选单完全相同**的通道(按采购订单号拉标准明细 → adoptDoc/去重/供应商校验),
+ * 再把送货单上的三样盖到对应行:本次送货数量、赠品数量、批次号(没打料码时为空,可手填)。
+ */
+async function onDeliveryPicked({ doc, lines, orderNos }) {
+  if (!orderNos?.length) return
+  const map = {}
+  for (const l of lines || []) {
+    const key = `${String(l['采购订单号'] || '').trim()}#${l.lineId || 0}`
+    map[key] = {
+      qty: Number(l['送货数量'] || 0),
+      gift: Number(l['赠品数量'] || 0),
+      batch: String(l['批次号'] || ''),
+      prodDate: String(l['生产日期'] || ''),
+      blankLabel: !!l['未打料码'],
+    }
+  }
+  deliveryOverrides.value = map
+  await onDocsPicked({ nos: orderNos })
+  applyOverrides()
+  if (doc) ElMessage.info(`${tt('已从送货单带入')} ${doc.docNo}`)
+}
+
+/** 把送货单带来的值盖到已加载的行上(行键 = 订单号#行id,与 lineKey 同源) */
+function applyOverrides() {
+  const map = deliveryOverrides.value || {}
+  for (const d of docs.value || []) {
+    for (const row of d.lines || []) {
+      const hit = map[row.lineKey]
+      if (!hit) continue
+      if (hit.qty > 0) qtyOf[row.lineKey] = hit.qty
+      if (hit.gift > 0) giftOf[row.lineKey] = hit.gift
+      // 批次号/生产日期:有就带上,没有(没打材料码)就留空由用户手填
+      row['批次号'] = hit.batch
+      row['生产日期'] = hit.prodDate
+      if (hit.blankLabel) row['未打料码'] = true
+    }
   }
 }
 
