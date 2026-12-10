@@ -1976,6 +1976,8 @@ import { signoffPaperText } from '@core/panel/paperSignoff.js'
 import { productCodeWithSuffix, rawProductCode } from '@core/panel/productCodeSuffix.js'
 import { sectionLibText } from './sectionLibText'
 import { toCanonical, toSpecSub, toInspRow, toContentJson, emptyEntry, orderSpecGroups, clusterSpecGroups, SPEC_MOTHERS } from '@/core/panel/testItemLib'
+// 「从标准库勾选」的行落位(纯函数 + 单测;2026-12-10 从本文件抽出,修「落点是空白行时第二个勾选项飞表头」)
+import { placePickedRows } from '@/core/panel/libPlacement'
 import { docNoKeyOf, docNoKeyFor, docnoPrefixOf } from '@/core/panel/sheetDocNo'
 import { parseLayout } from '@/core/panel/spikeWaterLayout.js'
 import StdLibTemplateManager from './StdLibTemplateManager.vue'
@@ -3898,36 +3900,18 @@ function confirmLib() {
  *   「我可以直接选到这个位置，然后再从标准库引用……它就可以弹出在这个位置，
  *     就是先填充上边的新增空白栏」。
  *
- * 三步：
- *   ① 从用户点的那一行**往上**收集「空白行」（检验项目/子项/要求都空），按行序排；
- *   ② 勾出来的行先**就地填**进这些空行（保住原有的 表区 等列，不新起一行）；
- *   ③ 剩下的行插到落点那一行**之前**；没点过行（libInsertAt<0）就照旧追加到末尾。
+ * 算法本体在 `core/panel/libPlacement.js`（纯函数 + 单测，2026-12-10 从本文件抽出）：
+ *   ① 从用户点的那一行**往上**收集「空白行」，按行序**原地**填掉（保住 表区 等列）；
+ *   ② 剩下的行插到落点那一行**之前**；没点过行（libInsertAt<0）就照旧追加到末尾。
+ *
+ * ⚠ 2026-12-10 修（用户截图）：落点定在空白行、一次勾两项时，第二个勾选项飞到**表格最上面**，
+ *   把「重量」劈成两个组。旧实现在这里就地实现，两处致命写法：填空行用 `arr[i] = {...}` **换了元素对象**
+ *   ⇒ 锚点 `rows[at]` 已不在数组里；插入位又把 indexOf 的 -1 **夹成 0** 塞到第 0 行之前。
+ *   现已抽到纯函数并修掉（锚点先取好 + 原地合并 + 找不到锚点退回末尾），回归见 `libPlacement.test.js`。
  */
 function placeLibRows(arr, dt, newRows) {
   if (!newRows.length) return
-  const rows = rowsOf(dt)
-  const at = Number(libInsertAt.value)
-  const validAt = Number.isFinite(at) && at >= 0 && at < rows.length
-  const blankRow = (r) => !String(r['检验项目'] ?? '').trim()
-    && !String(r['检验子项'] ?? '').trim()
-    && !String(r['检验要求'] ?? '').trim()
-  const slots = []
-  if (validAt) {
-    for (let i = at; i >= 0; i--) {
-      const idx = arr.indexOf(rows[i])
-      if (idx >= 0 && blankRow(rows[i])) slots.push(idx)
-    }
-    slots.reverse()          // 按行序从前到后填
-  }
-  let k = 0
-  for (; k < newRows.length && k < slots.length; k++) {
-    arr[slots[k]] = { ...arr[slots[k]], ...newRows[k] }
-  }
-  const rest = newRows.slice(k)
-  if (rest.length) {
-    const pos = validAt ? Math.max(0, arr.indexOf(rows[at])) : arr.length
-    arr.splice(pos < 0 ? arr.length : pos, 0, ...rest)
-  }
+  placePickedRows(arr, rowsOf(dt), Number(libInsertAt.value), newRows)
   libInsertAt.value = -1     // 落位用完复位，下次不会粘在上一张表
 }
 
