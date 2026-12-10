@@ -7537,6 +7537,9 @@ export default {
     '最大混料重量没记住,请检查网络后重试': 'The max mix weight was not saved: check the network and try again',
     '最大混料重量只在本页记住(不写库、刷新或换单后需重填)：每锅按它折算各种料应投；不填 = 一锅把剩余全部混完。物料批次和上一锅完全一样时沿用同一个配料批次号,只换混料记录序号':
       'The max mix weight is kept on this page only (not saved; re-enter it after a refresh or when switching documents): each batch splits the material requirement by it; leave empty to mix all remaining material in one batch. When the material batches are exactly the same as the previous batch, the same mixing batch no. is reused and only the record sequence changes',
+    // ── 2026-12-10:「已投 / 剩余」按前面各锅的实投(电子秤)计算,不按填写的最大混料重量 ──
+    '已投合计 / 剩余应投合计按前面各锅的实投(电子秤)计算,不按填写的最大混料重量':
+      'Already mixed and remaining amounts use the actual scale weights of previous batches, not the max mix weight entered',
     '按物料自动取号（日期-01）': 'Auto-numbered per material (date-01)',
     '按物料自动取号（日期-01），逐行见明细': 'Auto-numbered per material (date-01); see each line',
     '勾选即按该行自己的批次号生单（标签上的号原样沿用，同一张单可以带多个号）': 'Checking a line generates it with that line\'s own batch No. (the label number is reused; one document may carry several numbers)',

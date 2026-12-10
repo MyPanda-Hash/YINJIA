@@ -512,6 +512,18 @@ test('toSavedRows:已提交单据的「应投重量」就是这一锅 ⇒ 只读
 })
 
 
+test('扫码混料明细页:已投/剩余按前面各锅的实投计算(2026-12-10 用户口径)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
+  const tpl = vue.replace(/<!--[\s\S]*?-->/g, '')
+  // 用户原话:「这个计算的剩余投料重量是根据当前的最大投料重量来的,但是实际投的重量会存在些许偏差值,
+  //   这个剩余应投合计重量需要实现是按照前面实际投的重量计算,而不是填写的理论当前锅数最大投料重量计算。」
+  // ⇒ 算法全在服务端(取实投),页面只负责展示 + 把口径讲清楚,不许自己拿最大混料重量去推剩余
+  assert.match(tpl, /不按填写的最大混料重量/, '页面要讲清「已投/剩余按实投算」')
+  assert.match(vue, /已投合计: Number\(d\.已投合计\) \|\| 0/, '已投合计取服务端回包(不本地推算)')
+  assert.match(vue, /剩余应投合计: Number\(d\.剩余应投合计\) \|\| 0/, '剩余应投合计取服务端回包(不本地推算)')
+})
+
 test('扫码混料列表页:没有独立的「半成品称重 · 打标」入口卡,称重挂在单据行内(2026-12-08 用户口径)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const vue = readFileSync(join(here, '../views/mobile/MobileMixScan.vue'), 'utf8')
