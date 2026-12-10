@@ -13,6 +13,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { menuTree } from '../../business/menus.js'
 
 const page = readFileSync(new URL('../../views/modules/rd/EquipSummary.vue', import.meta.url), 'utf8')
 const router = readFileSync(new URL('../../router/index.js', import.meta.url), 'utf8')
@@ -37,12 +38,18 @@ test('页面/路由/菜单三处都指向同一面板码 EQUIP_SUMMARY', () => {
   assert.match(router, /views\/modules\/rd\/EquipSummary\.vue/, '路由要指向新页面')
   const routeLine = router.slice(router.indexOf("path: 'rd/equipSummary'"))
   assert.match(routeLine.slice(0, 400), /panelCode: 'EQUIP_SUMMARY'/, '路由必须带 panelCode(守卫据此拦无权限)')
-  // 菜单挂在 研发管理 › 测试记录 › 实验室使用记录表 下,紧跟「设备使用登记表」
+  // 2026-12-10 用户口径:「不是加分类列…是增加一个(数据记录表和实验室使用记录表)这种分类」
+  //   ⇒ 设备使用汇总表不再挂在「实验室使用记录表」里,而是与另两张汇总页同属
+  //   「试验记录汇总表」分类(顺序:测试申请 / 设备使用 / 仪器使用)。
   assert.match(menus, /code: 'rdEquipSummary'[^\n]*path: '\/rd\/equipSummary'[^\n]*panelCode: 'EQUIP_SUMMARY'/)
-  assert.ok(menus.indexOf("code: 'rdEquipSummary'") > menus.indexOf("code: 'rdEquipUse'"),
-    '菜单顺序:设备使用汇总表要排在设备使用登记表之后')
-  assert.ok(menus.indexOf("code: 'rdEquipSummary'") < menus.indexOf("code: 'rdInstrUse'"),
-    '设备使用汇总表应留在实验室使用记录表组内(设备登记与仪器记录之间)')
+  const rd = menuTree.find((n) => n.code === 'rd')
+  const summary = rd.children.find((c) => c.code === 'rdTest').children.find((c) => c.code === 'rdSummary')
+  assert.equal(summary?.title, '试验记录汇总表', '要有「试验记录汇总表」分类')
+  assert.deepEqual((summary.children || []).map((c) => c.code),
+    ['rdTestApplySummary', 'rdEquipSummary', 'rdInstrSummary'], '设备使用汇总表排在分类第 2 位')
+  const lab = rd.children.find((c) => c.code === 'rdTest').children.find((c) => c.code === 'rdLab')
+  assert.ok(!(lab.children || []).some((c) => c.code === 'rdEquipSummary'),
+    '设备使用汇总表不应再留在实验室使用记录表组内')
 })
 
 test('表格列 = 12 列且顺序一致(含用户红框的状态内容)', () => {

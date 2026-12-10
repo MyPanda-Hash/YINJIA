@@ -110,16 +110,22 @@ test('⑤ 点单号跳转:/panelx/list/RD_DOM_TEST?focus=<单号>(无查看权�
   assert.match(routeLine, /panelCode: 'RD_DOM_TEST'/, 'meta.panelCode 用测试申请单面板码')
 })
 
-test('⑥ 菜单:紧贴「测试申请单」,不新造重复分组(品质管理下没有测试申请分组)', () => {
+test('⑥ 菜单:归入「试验记录汇总表」分类(不改页面/路由/权限)', () => {
+  // 2026-12-10 用户口径:「不是加分类列…是增加一个(数据记录表和实验室使用记录表)这种分类」
+  //   ⇒ 三张汇总页单独成组,测试申请汇总表排在第一位。
   const rd = menuTree.find((n) => n.code === 'rd')
-  const lab = rd.children.find((c) => c.code === 'rdTest').children.find((c) => c.code === 'rdLab')
-  const titles = (lab.children || []).map((c) => c.title)
-  const i = titles.indexOf('测试申请单')
-  assert.ok(i >= 0, '「测试申请单」必须还在实验室使用记录表组里')
-  assert.equal(titles[i + 1], '测试申请汇总表', '汇总表紧跟「测试申请单」(同一数据源,同一面板码)')
-  const leaf = lab.children[i + 1]
+  const testNode = rd.children.find((c) => c.code === 'rdTest')
+  const summary = testNode.children.find((c) => c.code === 'rdSummary')
+  assert.equal(summary?.title, '试验记录汇总表', '要新增「试验记录汇总表」分类')
+  const titles = (summary.children || []).map((c) => c.title)
+  assert.equal(titles[0], '测试申请汇总表', '测试申请汇总表是这张分类里的第一项')
+  const leaf = summary.children[0]
   assert.equal(leaf.path, '/qc/testApplySummary', '页面级视图走专用路由,不是 /panelx/list')
   assert.equal(leaf.panelCode, 'RD_DOM_TEST', '权限复用测试申请单(看得到那张单的人才看得到汇总)')
+  // 旧分类里不得再挂汇总页(否则侧栏出现两个入口)
+  const lab = testNode.children.find((c) => c.code === 'rdLab')
+  assert.ok(!(lab.children || []).some((c) => c.path === '/qc/testApplySummary'),
+    '实验室使用记录表组里不应再挂测试申请汇总表')
   // 品质管理下不得另挂一个同名入口(否则侧栏两个「测试申请汇总表」)
   const qcJson = JSON.stringify(menuTree.find((n) => n.code === 'qc'))
   assert.ok(!qcJson.includes('测试申请汇总表'), '品质管理下不应重复挂入口')

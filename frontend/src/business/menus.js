@@ -90,24 +90,21 @@ export const menuTree = [
               //   (页签 = 内部委托-测试申请单 / 销售端-测试/检测申请表 / 委托测试汇总表,
               //    按《3.实验室使用记录表\测试申请单.xlsx》3 个 sheet 复刻);面板编码 RD_DOM_TEST 不变。
               { code: 'rdDomTest', title: '测试申请单', path: '/panelx/list/RD_DOM_TEST', panelCode: 'RD_DOM_TEST', icon: 'DocumentAdd' },
-              // 测试申请汇总表(2026-11-19 用户口径:「做一个类似于样品检验汇总单一样的按照人员进行一个汇总分类的
-              //   有关测试申请单的测试申请汇总面板,还可以点击跳转到对应的测试申请单」)。
-              // 位置:紧贴「测试申请单」—— 数据源就是这张单的两个页签(内部委托-测试申请单 / 销售端-测试/检测申请表),
-              //   **不新造分组**:品质管理下没有测试申请分组(测试申请单历来在研发管理 › 测试记录 › 实验室使用记录表);
-              //   与「样品检验汇总表紧跟检验委托单」同一摆法。
-              // 权限:复用 RD_DOM_TEST 的查看权(菜单 panelCode / 路由 meta.panelCode / 后端 requirePanelView 同源),
-              //   不新造页面级虚拟面板码、不加 yj_role_panel 行。
-              { code: 'rdTestApplySummary', title: '测试申请汇总表', path: '/qc/testApplySummary', panelCode: 'RD_DOM_TEST', icon: 'DataAnalysis' },
               { code: 'rdEquipUse', title: '设备使用登记表', path: '/panelx/list/RD_EQUIP_USE', panelCode: 'RD_EQUIP_USE', icon: 'Monitor' },
-              // 2026-12-10 用户口径:「为当前的设备使用增加汇总表,需要包含上述状态内容,再增加单据编号、
-              //   单据日期、单据状态。菜单放在当前的实验使用记录表中。」⇒ 紧跟设备使用登记表的独立汇总页,
-              //   页面级虚拟面板 EQUIP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /rd/equipSummary。
-              { code: 'rdEquipSummary', title: '设备使用汇总表', path: '/rd/equipSummary', panelCode: 'EQUIP_SUMMARY', icon: 'DataAnalysis' },
               { code: 'rdInstrUse', title: '仪器使用记录表', path: '/panelx/list/RD_INSTR_USE', panelCode: 'RD_INSTR_USE', icon: 'Odometer' },
-              // 2026-11-20 用户口径:「为当前的试验仪器记录表创建一个汇总表,汇总表需要查看的内容如图1所示。
-              //   汇总表实现可以参考样品检验汇总表」。仪器使用记录表面板内的「使用记录汇总」页签同日撤除
-              //   (用户「不要这个页签」)⇒ 汇总只在这里:独立汇总页,可筛选/勾选/导出 Excel。
-              //   页面级虚拟面板 INSTR_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /rd/instrSummary。
+            ],
+          },
+          {
+            // 2026-12-10 用户口径:「为当前的三个试验记录汇总表增加一个分类(数据记录表和实验室使用记录表
+            //   这种分类),不是为这三个汇总表增加列」⇒ 三张汇总页从「实验室使用记录表」里抽出,
+            //   单独成一列卡片「试验记录汇总表」。
+            // 只动**菜单分组**:页面/路由/面板码一个字节没改 ——
+            //   · 测试申请汇总表复用 RD_DOM_TEST 的查看权(与测试申请单同一行授权);
+            //   · 设备使用汇总表 = 页面级虚拟面板 EQUIP_SUMMARY;
+            //   · 仪器使用汇总表 = 页面级虚拟面板 INSTR_SUMMARY。
+            code: 'rdSummary', title: '试验记录汇总表', icon: 'DataAnalysis', children: [
+              { code: 'rdTestApplySummary', title: '测试申请汇总表', path: '/qc/testApplySummary', panelCode: 'RD_DOM_TEST', icon: 'DataAnalysis' },
+              { code: 'rdEquipSummary', title: '设备使用汇总表', path: '/rd/equipSummary', panelCode: 'EQUIP_SUMMARY', icon: 'DataAnalysis' },
               { code: 'rdInstrSummary', title: '仪器使用汇总表', path: '/rd/instrSummary', panelCode: 'INSTR_SUMMARY', icon: 'DataAnalysis' },
             ],
           },
