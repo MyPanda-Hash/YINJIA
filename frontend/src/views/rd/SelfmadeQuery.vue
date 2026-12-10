@@ -70,14 +70,23 @@
       <p v-if="!loading && !rows.length" class="smq-empty">{{ tt('没有符合条件的记录') }}</p>
     </section>
 
-    <el-dialog v-model="qr.open" :title="tt('二维码')" width="320px">
-      <div class="smq-qr">
-        <img v-if="qr.dataUrl" :src="qr.dataUrl" alt="QR" class="smq-qr-img" />
-        <p class="smq-qr-text">{{ qr.text }}</p>
+    <el-dialog v-model="qr.open" :title="tt('标识卡')" width="440px">
+      <!-- 标识卡预览（2026-12-10 用户口径：「物料编码：，物料批次：，物料重量：，还有二维码在旁边」）：
+           左边三行、二维码在右边；与「打印标识卡」出纸是同一份卡面定义。 -->
+      <div class="smq-lblcard">
+        <div class="smq-lblcard-rows">
+          <div v-for="r in qr.rows" :key="r.k" class="smq-lblcard-row">
+            <span class="k">{{ tt(r.k) }}：</span><span class="v">{{ r.v }}</span>
+          </div>
+        </div>
+        <div class="smq-lblcard-qr">
+          <img v-if="qr.dataUrl" :src="qr.dataUrl" alt="QR" />
+        </div>
       </div>
+      <p class="smq-lblcard-text">{{ qr.text }}</p>
       <template #footer>
         <el-button size="small" @click="qr.open = false">{{ tt('关闭') }}</el-button>
-        <el-button size="small" type="primary" @click="printQr">{{ tt('打印') }}</el-button>
+        <el-button size="small" type="primary" :disabled="!qr.dataUrl" @click="printQr">{{ tt('打印标识卡') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -85,12 +94,14 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@/core/request'
 import QRCode from 'qrcode'
 import FileAttachCell from '@/core/views/FileAttachCell.vue'
-import { qtyText, selfmadeQrText } from '@/business/selfmadeQty'
+import { qtyText } from '@/business/selfmadeQty'
+import { labelRows, selfmadeLabelOf } from '@/business/selfmadeLabel'
+import { printSelfmadeLabel } from '@/business/selfmadeLabelPrint'
 
 const rows = ref([])
 const loading = ref(false)
@@ -100,7 +111,8 @@ const FIELDS = ['主批次', '材料名', '子批次', '异常情况描述', '�
  *  所以这里永远只有这两格 —— 后端 `selfmadeRows` 已经把 `正面照片-/反面照片-` 两个锚点并进这两份清单。 */
 const ATT_COLS = [{ key: '流程卡' }, { key: '配料表' }]
 const q = reactive({ name: '', batchFrom: '', batchTo: '', field: '主批次', keyword: '' })
-const qr = reactive({ open: false, dataUrl: '', text: '' })
+/** 标识卡弹窗：card = 卡面数据（物料编码/物料批次/物料重量/二维码内容），rows = 卡面三行 */
+const qr = reactive({ open: false, dataUrl: '', text: '', no: '', card: null, rows: [] })
 
 /**
  * 查询页附件清单（后端 selfmadeRows 已按「行 id 本单/跨单 → 序号 → 文件名 → 字段名」解析好）。
@@ -187,25 +199,24 @@ async function exportExcel() {
 }
 
 /**
- * 二维码内容 = `材料名#主批次#总数量`（2026-12-09 用户口径：总数量 = 所有子批次填写数量之和）。
- * 总数量由后端按整张单汇总（`/px/selfmadeQuery` 的 `总数量`），不受本页筛选影响。
+ * 标识卡内容（2026-12-10 用户口径）：
+ * 物料编码 ← 材料名、物料批次 ← 主批次、物料重量 ← 整单总数量（后端 `/px/selfmadeQuery` 的 `总数量`），
+ * 二维码内容仍由 `selfmadeQrText` 决定 = `材料名#主批次#总数量`（2026-12-09 口径不变）。
  */
 async function showQr(row) {
-  const text = selfmadeQrText(row['材料名'], row['主批次'], row['总数量'])
-  qr.text = text
-  qr.dataUrl = await QRCode.toDataURL(text, { width: 240, margin: 1 })
+  const card = selfmadeLabelOf(row)
+  qr.card = card
+  qr.no = row['单据编号'] || ''
+  qr.rows = labelRows(card).map(([k, v]) => ({ k, v }))
+  qr.text = card.二维码内容
+  qr.dataUrl = card.二维码内容 ? await QRCode.toDataURL(card.二维码内容, { width: 240, margin: 1 }) : ''
   qr.open = true
 }
 
-function printQr() {
-  const w = window.open('', '_blank', 'width=420,height=520')
-  if (!w) return
-  w.document.write(`<html><head><title>QR</title></head><body style="text-align:center;font-family:sans-serif">
-    <img src="${qr.dataUrl}" style="width:240px"/><div style="margin-top:8px;font-size:14px">${qr.text}</div>
-    </body></html>`)
-  w.document.close()
-  w.focus()
-  w.print()
+/** 打印标识卡：出纸走共用模块（与录入页同一张卡，不各写一套） */
+async function printQr() {
+  const ok = await printSelfmadeLabel(qr.card, { no: qr.no, qrImage: qr.dataUrl })
+  if (!ok) ElMessage.warning(tt('材料名和主批次填全后才能打印标识卡'))
 }
 
 onMounted(load)
@@ -227,7 +238,13 @@ onMounted(load)
 /* legacy 文件名：可点，但只给提示（原文件没入库，不能假装可预览） */
 .smq-legacy { color: #1d6fd1; cursor: pointer; text-decoration: underline dotted; word-break: break-all; }
 .smq-legacy:hover { color: #0a58ca; }
-.smq-qr { text-align: center; }
-.smq-qr-img { width: 200px; height: 200px; }
-.smq-qr-text { margin: 8px 0 0; font-size: 13px; color: #222; }
+/* 标识卡预览（2026-12-10）：与出纸同构 —— 三行在上、二维码在右下（纸型 75×100 竖版） */
+.smq-lblcard { display: flex; flex-direction: column; gap: 8px; align-items: stretch; border: 1px solid #333; border-radius: 2px; padding: 10px 12px; }
+.smq-lblcard-rows { flex: 1; min-width: 0; }
+.smq-lblcard-row { display: flex; align-items: flex-start; font-size: 13px; line-height: 1.9; }
+.smq-lblcard-row .k { flex: none; color: #606266; white-space: pre; line-height: 1.9; }
+.smq-lblcard-row .v { flex: 1; min-width: 0; border-bottom: 1px solid #999; color: #222; font-weight: 600; word-break: break-all; }
+.smq-lblcard-qr { flex: none; align-self: flex-end; width: 110px; height: 110px; }
+.smq-lblcard-qr img { width: 110px; height: 110px; display: block; }
+.smq-lblcard-text { margin: 8px 0 0; font-size: 12px; color: #8c8c8c; word-break: break-all; }
 </style>

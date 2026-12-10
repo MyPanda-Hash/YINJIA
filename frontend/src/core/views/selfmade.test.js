@@ -55,8 +55,9 @@ test('查询页：材料名+批次区间、录入日期列、导出 Excel、二�
   assert.match(page, /batchTo/, '有批次止')
   assert.match(page, /tt\('录入日期'\)/, '结果要显示录入日期')
   assert.match(page, /xlsx/, '导出 Excel')
-  assert.match(page, /selfmadeQrText\(row\['材料名'\], row\['主批次'\], row\['总数量'\]\)/,
-    '二维码内容 = 材料名#主批次#总数量（总数量取后端整单汇总）')
+  // 2026-12-10：码内容改由共用卡面模块算（selfmadeLabelOf → selfmadeQrText），
+  //   口径不变，仍钉住"材料名#主批次#总数量"。
+  assert.match(page, /selfmadeLabelOf\(row\)/, '二维码/标识卡走共用卡面 selfmadeLabelOf')
   assert.match(qty, /return `\$\{m\}#\$\{b\}#\$\{fmtQty\(total\)\}`/, '二维码三段用 # 分隔')
 })
 
@@ -129,6 +130,30 @@ test('录入页：二维码 = 材料名#主批次#总数量（所有子批次之
   assert.ok(entry.includes('totalQtyOf(rows.value)'), '总数量 = 本单所有子批次数量之和')
   assert.ok(entry.includes('selfmadeQrText(head[\'材料名\'], head[\'主批次\'], totalQty.value)'),
     '二维码文本走共用的 selfmadeQrText')
+})
+
+test('标识卡(2026-12-10)：录入页与查询页同一张卡 = 物料编码/物料批次/物料重量 + 二维码在旁边', () => {
+  const label = readFileSync(new URL('../../business/selfmadeLabel.js', import.meta.url), 'utf8')
+  const printMod = readFileSync(new URL('../../business/selfmadeLabelPrint.js', import.meta.url), 'utf8')
+  // ① 录入页：二维码格改成「左边三行、右边二维码」的卡面预览
+  assert.ok(entry.includes('class="sme-card"'), '录入页要显示标识卡框(不是裸二维码)')
+  assert.ok(entry.includes('v-for="r in cardRows"'), '录入页要渲染卡面三行')
+  assert.ok(entry.includes("selfmadeLabelOf({ 材料名: head['材料名'], 主批次: head['主批次'], 总数量: totalQty.value })"),
+    '录入页卡面三行取 材料名/主批次/总数量')
+  // ② 查询页：弹窗同版式 + 同一份取数
+  assert.ok(page.includes('class="smq-lblcard"'), '查询页弹窗也是标识卡版式(类名不与工具栏 smq-label 撞)')
+  assert.ok(page.includes('labelRows(card)'), '查询页卡面三行同源(selfmadeLabel.labelRows)')
+  // ③ 出纸只有一个实现，两页共用；不许再各写一套 window.open 弹窗打印
+  assert.ok(entry.includes('printSelfmadeLabel(card.value'), '录入页打印走共用出纸模块')
+  assert.ok(page.includes('printSelfmadeLabel(qr.card'), '查询页打印走同一个模块')
+  assert.ok(!entry.includes('window.open'), '标识卡不许再用 window.open 弹窗打印')
+  assert.ok(!page.includes('window.open'), '标识卡不许再用 window.open 弹窗打印')
+  // ④ 模块本身：三行标签 & 二维码并排 & 码内容仍走 selfmadeQrText
+  assert.ok(label.includes("LABEL_ROW_KEYS = Object.freeze(['物料编码', '物料批次', '物料重量'])"),
+    '卡面三行固定为 物料编码/物料批次/物料重量')
+  assert.ok(label.includes('flex'), '卡盒用 flex 排上下两段(75×100 竖版)')
+  assert.ok(label.includes('selfmadeQrText(code, batch, weight)'), '码内容仍由 selfmadeQrText 决定')
+  assert.ok(printMod.includes("from '../core/panel/printChannel.js'"), '出纸走全系统唯一的页面内打印层')
 })
 
 test('查询接口：回 数量 与 整单 总数量（二维码第三段，不受筛选影响）', () => {

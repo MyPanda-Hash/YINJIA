@@ -1541,6 +1541,9 @@ export default {
     '已转': 'Pushed',
     '未转': 'Not pushed',
     '二维码标签': 'QR code labels',
+    // 自制料·标识卡(2026-12-10 用户口径:物料编码/物料批次/物料重量 + 二维码在旁)
+    '标识卡': 'ID Card',
+    '物料重量': 'Material Weight',
     // 采购入库单·明细行打印(2026-09-28):复用商品二维码标签的 75×100mm 产品标识卡版式
     '打印标识卡': 'Print ID Cards',
     '当前单据没有可打印的明细行': 'No printable detail lines on the current document',
