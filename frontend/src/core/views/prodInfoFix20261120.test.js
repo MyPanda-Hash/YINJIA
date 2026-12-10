@@ -11,7 +11,7 @@
  * 【本测试守的四条】
  *   1. 必填红星：只对 RD_PROD_INFO 关掉（面板级 hideRequiredMark），其它面板照旧；
  *      保存/提交的必填校验（PanelxList.validateInlineDraft + 后端 ensureRequiredFilled）不动。
- *   2. 版式：应用场景独占一行（vspan:3）、客户料号与产品管控等级配对、每行占满 4 列。
+ *   2. 版式：2026-12-10 起产品名称上纸面、产品形态与应用场景并排（本文件只守既有条款，版式行序见 prodInfoLayout.test.js）。
  *   3. 审批人显示门禁：未审批（草稿/审批中）**不显示**，一级通过后显示一级、二级通过后显示二级。
  *   4. 值来源：docDefaults 空 + 迁移清 yj_panel.config.headDefaults + 清未审批存量签名；
  *      审批动作写回（writeBackL1Approver / writeBackL2Approver），保存剥离入参防回写。
@@ -46,24 +46,22 @@ test('① 纸面不画必填红星：面板级 hideRequiredMark，只影响 RD_P
   assert.match(list, /promptMissingRequired\(pre, validation\)/, '必填缺失弹窗必须保留')
 })
 
-test('③ 版式：应用场景独占一行，客户料号与产品管控等级配对，每行占满 4 列', () => {
+test('③ 版式：每行成对、每行占满 4 列（2026-12-10 版式见 prodInfoLayout.test.js）', () => {
   assert.ok(basic, '缺「一、产品基本信息」')
   const rows = basic.rows.map((r) => (r.pairs || []).map((p) => p.key))
   assert.deepEqual(rows, [
     ['立项编号', '立项名称'],
-    ['产品编号', '客户名称'],
-    ['客户料号', '产品管控等级'],
-    ['产品功能类别', '产品形态'],
-    ['应用场景'],
-  ], '行序/配对必须符合 2026-11-20 版式')
+    ['产品编号', '产品名称'],
+    ['客户名称', '客户料号'],
+    ['产品管控等级', '产品功能类别'],
+    ['产品形态', '应用场景'],
+  ], '行序/配对必须符合 2026-12-10 版式')
 
-  const sceneRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '应用场景'))
-  assert.equal((sceneRow.pairs || []).length, 1, '应用场景必须独占一行')
-  assert.equal(sceneRow.pairs[0].vspan, 3, '应用场景整行：标签 1 + 值 3 = 4 列')
+  for (const row of rows) assert.equal(row.length, 2, '每行都要成对（标签+值 ×2）')
 
   const partRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '客户料号'))
   assert.equal((partRow.pairs || []).length, 2, '客户料号不得单独占一行')
-  assert.deepEqual(partRow.pairs.map((p) => p.key), ['客户料号', '产品管控等级'])
+  assert.deepEqual(partRow.pairs.map((p) => p.key), ['客户名称', '客户料号'])
 
   // 网格合计宽度 + 每行列数：130+260+130+260 = 780；列占位 1+1+1+1（整行则 1+3）
   assert.equal((cfg.grid || []).reduce((s, w) => s + w, 0), 780, '纸面网格宽度必须 = 780px')

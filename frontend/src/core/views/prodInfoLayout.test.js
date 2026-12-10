@@ -21,7 +21,7 @@ const mig = readFileSync(
 
 const basic = (cfg.sections || []).find((s) => s.bar === '一、产品基本信息')
 
-test('基本信息区行序与目标版式一致（应用场景独占一行、客户料号成对）', () => {
+test('基本信息区行序与目标版式一致（2026-12-10：插入产品名称、产品形态与应用场景并排）', () => {
   assert.ok(basic, '缺「一、产品基本信息」')
   const flat = []
   for (const row of basic.rows) {
@@ -30,11 +30,11 @@ test('基本信息区行序与目标版式一致（应用场景独占一行、�
       else flat.push(pair.key)
     }
   }
-  // 2026-11-20 用户口径（截图三处问题之三）：
-  //   「应用场景单独一行」「客户料号不要单独占一行」——目标版式 = 4 行双列 + 1 行整行。
-  assert.deepEqual(flat, ['立项编号', '立项名称', '产品编号', '客户名称',
-    '客户料号', '产品管控等级', '产品功能类别', '产品形态', '应用场景'],
-  '行序 = 立项编号|立项名称 / 产品编号|客户名称 / 客户料号|产品管控等级 / 产品功能类别|产品形态 / 应用场景')
+  // 2026-12-10 用户口径：「立项名称和客户名称中间加一个产品名称，排版就向下对齐」，
+  //   并选定版式 C：产品编号|产品名称、客户名称|客户料号、产品形态|应用场景 各成一对。
+  assert.deepEqual(flat, ['立项编号', '立项名称', '产品编号', '产品名称', '客户名称', '客户料号',
+    '产品管控等级', '产品功能类别', '产品形态', '应用场景'],
+  '行序 = 立项编号|立项名称 / 产品编号|产品名称 / 客户名称|客户料号 / 产品管控等级|产品功能类别 / 产品形态|应用场景')
   assert.ok(!flat.includes('客户编码'), '客户编码 2026-11-19 起不再上纸面')
 
   // 每行的列占位必须正好等于面板网格列数（grid = 130+260+130+260 = 4 列），
@@ -48,13 +48,14 @@ test('基本信息区行序与目标版式一致（应用场景独占一行、�
   }, 0))
   assert.deepEqual(spans, [4, 4, 4, 4, 4], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
 
+  // 2026-12-10：应用场景不再独占整行（与产品形态并排），所以 vspan 必须撤掉
   const sceneRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '应用场景'))
-  assert.equal((sceneRow.pairs || []).length, 1, '应用场景必须独占一行')
-  assert.equal(sceneRow.pairs[0].vspan, 3, '应用场景整行值区 vspan:3（标签 1 + 值 3 = 4）')
+  assert.equal((sceneRow.pairs || []).length, 2, '应用场景要与产品形态成对')
+  assert.ok(!sceneRow.pairs.find((p) => p.key === '应用场景').vspan, '应用场景不再整行，不能留 vspan')
 
   const partRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '客户料号'))
   assert.equal((partRow.pairs || []).length, 2, '客户料号必须与另一格配对，不能单独占一行')
-  assert.deepEqual(partRow.pairs.map((p) => p.key), ['客户料号', '产品管控等级'],
+  assert.deepEqual(partRow.pairs.map((p) => p.key), ['客户名称', '客户料号'],
     '客户料号与产品管控等级配对（不破坏设计纸面线框）')
 })
 
