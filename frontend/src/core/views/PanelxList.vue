@@ -13401,10 +13401,29 @@ async function selectDataSheet(r) {
     ElMessage.error(engine.errMsg(e) || tt('查询失败'))
   }
 }
-/** 字段编辑保存后刷新面板配置(yj_field 别名随配置接口重新下发) */
+/**
+ * 字段编辑 / 标准库维护 后刷新面板配置(yj_field 别名、标准库下拉候选随配置接口重新下发)。
+ *
+ * ⚠ 2026-12-10 修（用户报障「产品信息表填着填着内容自己清空」；测试账套已复现）：
+ *   原实现是 `cfgCache = null; await load()` —— **连列表一起重拉**。而"未保存的填写"就长在
+ *   列表行对象上（本文件的 `cur = list[curIdx]`，子组件按引用直接往这一行里写），
+ *   重拉时 `list.value = res.list` 把整行换成服务端数据 ⇒ 表头各格 + 明细行同时变空；
+ *   重载末尾 `markSavedSnapshot()` 又把"已保存基线"重置成刚取回的数据 ⇒ **连"未保存"提示都不弹**。
+ *   实测（RD_PROD_INFO）：填 立项编号 + BOM 明细「尺寸规格」→ 在「⧉ 标准库维护」里加入一条条目
+ *   → 两处同时变空，单号与页码都不变（还是同一张单）。
+ *
+ *   这些动作**只改"下拉候选 / 字段别名"，不碰单据数据** ⇒ 只需重拉配置，列表一行都不用动：
+ *   `headerFields` / `sheetAllFields` 都是 cfgCache 派生的 computed，配置一换，下拉候选照样立刻刷新。
+ *   ⚠ 别改回 `load()`：四条 `@refresh-config` 接线（RecordSheetPanels / QcInspRecSheet /
+ *   DataRecordSheet / QcInspReqSheet）传的都是"配置变了"，没有一条需要重取单据列表。
+ */
 async function onFieldEditRefresh() {
   cfgCache.value = null
-  await load()
+  try {
+    await loadCrg() // 只重拉配置（下拉候选/字段别名），不重拉列表 = 不动正在填的内容
+  } catch (e) {
+    // 配置拉不到不弹错：面板下次进入/下一轮 load() 还会再拉一次
+  }
 }
 
 /** 记录"已保存"基线快照（load 完成/保存成功后调用） */
