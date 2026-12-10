@@ -1,4 +1,4 @@
-# 一键回退 2026-12-09 13:32「DbSync 全链重放」的损失（正式库 + 测试库）
+﻿# 一键回退 2026-12-09 13:32「DbSync 全链重放」的损失（正式库 + 测试库）
 #
 # 用法：
 #   $env:YINJIA_SQL_PASS = '***'
@@ -37,3 +37,4 @@ foreach ($db in $Databases) {
   }
 }
 Write-Host "`n全部脚本执行完毕。" -ForegroundColor Cyan
+

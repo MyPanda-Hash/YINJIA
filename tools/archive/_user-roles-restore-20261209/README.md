@@ -82,3 +82,22 @@ bs_partner 12 / bs_proj 6 / bs_region 8 / bs_reject 10 / bs_route 20 / bs_team 1
 
 > 顺带确认没被破坏的：yj_role_panel（2097 行、无空 perms、844 个 can_approve）、yj_user 表结构（fix-yj-user-id 因 id 列已存在未重建）、
 > 业务单据（窗口扫描只命中 13:32 的正常业务写入：bd/bl_pu_print 3、bl_so_order 4、s_allno 3，不是重放造成的）。
+
+## 已执行（2026-12-10 09:2x，两账套）
+
+跑 un-all-restores.ps1（正式库 → 测试库），结果：
+
+| 项 | 正式库 HSDZ_MES | 测试库 HSDZ_MES_TEST |
+|---|---|---|
+| 恢复角色 | 0 行（执行前已被人工补齐，57 人分布正常） | 0 行（37 人正常） |
+| 删演示数据 | **208 行** | **106 行** |
+| 重复编码自检 | bs_wh 0 / bs_inv 0 / bs_dept 0 | 同 |
+| module_group 修正 | 0 行（执行前已是正确分组） | 0 行 |
+| 翻译表 | 10 语言齐全（en 2323 / ja 879 / zh-TW 389 …） | 同 |
+| 档案面板 place | KHDA/GFDA/ZDGL 各有 6 个 query,detail | 同 |
+
+删后各表回到记账前：s_bom 0 / bs_dept 26 / bs_wh 14 / bs_inv 4020 / bs_op 16 / bs_route 48 / bs_uom 42 …；
+13:32 时间窗内的残留 = **0**。
+
+> 说明：角色、面板分组、翻译表、字段摆放这 4 项在我执行前**已被人工修好**（不是本次脚本的功劳），
+> 本次脚本真正动手的只有 208/106 行演示数据；三条脚本都跑过一遍，因此也都验证为幂等（0 行变更）。
