@@ -44,6 +44,9 @@ tools/
 | 场景 | 命令(在 tools/ 目录下) |
 |---|---|
 | 拉取代码 + 增量同步数据库 | `pull-sync.bat`(内部 `java -cp lib\mssql-jdbc.jar DbSync.java`) |
+| 只读体检:哪些脚本新增/变更/一致 | `java -cp lib\mssql-jdbc.jar DbSync.java status` |
+| 预演(不动库) | `java -cp lib\mssql-jdbc.jar DbSync.java --dry-run` |
+| **重放"内容变了"的历史脚本**(危险,默认关闭) | `java -cp lib\mssql-jdbc.jar DbSync.java --replay-changed`(生产库还要 `--force-prod`) |
 | 全量初始化 | `java -cp lib\mssql-jdbc.jar DbInit.java`(按同一清单) |
 | 临时查询 | `java -cp lib\mssql-jdbc.jar SqlProbe.java` / `SqlRunner.java` |
 | API 全链路回归 | `powershell -File scripts\verify-api.ps1`(需后端已启动) |

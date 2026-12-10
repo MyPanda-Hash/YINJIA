@@ -91,7 +91,13 @@ YINJIA-MES = light-mes 面板引擎(Vue3) + Spring Boot + SQL Server `HSDZ_MES`,
 2. **迁移链唯一权威 = `tools/db-migrations.txt`**;执行用 `tools/` 下
    `YINJIA_SQL_DB=HSDZ_MES_TEST java -cp lib/mssql-jdbc.jar DbSync.java`
    (`lib\mssql-jdbc.jar` 为 Windows 开发机写法,macOS 用 `lib/mssql-jdbc.jar` 相对路径即可)。
-   `DbSync` 三模式:`sync`(默认增量) / `baseline`(只登记不执行) / `run <脚本>`(强制跑一条)。
+   `DbSync` 四模式:`sync`(默认增量,**只跑新增;内容变了的默认跳过、不重跑**) / `status`(只读体检:新增/变更/一致) /
+   `baseline`(只登记不执行) / `run <脚本>`(强制跑一条)。另有 `--dry-run`(只报告不动库)。
+   **部署限制(2026-12-09 事故后加,见 `deploy/部署台账.md` #129/#135)**:要重放"内容变了"的历史脚本必须显式
+   `--replay-changed`,**生产库还要再加 `--force-prod`**,否则 `DbSync` 直接 `exit 4` 拒绝。
+   因为 2026-12-09 13:32 裸跑 `sync` 把 16 条基础脚本重放:`migrate-org-admin.sql` 两行无条件 UPDATE 把 55 个
+   账号角色刷成「普通用户」、`_bs_part3_data.sql` 灌了 208 行演示数据、`i18n-fix-refkey.sql` 清空翻译表。
+   **铁律:`sync` 不要在生产上用来"补哈希"** —— 补哈希用 `baseline`,或单条 `run <脚本>`。
    **判断能不能 baseline 要先有证据**:用 `tools/archive/_verify-migration-claims.mjs` 逐条核对脚本
    声明的对象(表/列/视图/面板/字段)是否已存在。
 3. **`yj_schema_log` 按内容哈希记账** ⇒ 改动任何 `tools/*.sql` 的字节,下次就会被判"未执行"而重跑
