@@ -104,6 +104,16 @@ test('采购标识卡:卡高留安全余量,分页只加在非末张(偶数页�
   assert.match(html, /@page\{size:75mm 100mm/, '纸型不变')
 })
 
+// 2026-12-10 用户口径「这个二维码往里面调整,不要贴在右下角」:距右/底边 6mm → **12mm**。
+//   卡面 75×99.6mm、码 20mm ⇒ 码右 12mm / 码底 12mm / 码顶 67.6mm,仍在底部 26mm 留白内,不压字段行。
+test('标识卡:二维码内缩到距右/底边 12mm(不贴角,裁切/折角先伤不到码)', async () => {
+  await printProductCards([{ 编码: 'YJ-TS-004', 规格: '44.1*28.7*215.5' }])
+  const html = captured.html
+  assert.match(html, /\.card \.qr\{[^}]*right:12mm;bottom:12mm/, '二维码距右/底边 12mm')
+  assert.ok(!/\.card \.qr\{[^}]*right:6mm/.test(html), '不许再贴回 6mm 的角上')
+  assert.match(html, /\.card \.qr\{[^}]*width:20mm;height:20mm/, '码尺寸仍 20×20mm')
+})
+
 test('商品档案旧调用(仅 编码/规格):可选键留空手填,行为不变', async () => {
   const sent = await printProductCards([{ 编码: 'YJ-TS-004', 规格: '44.1*28.7*215.5' }])
   assert.equal(sent, true)

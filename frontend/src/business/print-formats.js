@@ -495,7 +495,8 @@ export function printQcReturn(doc, lines) {
  * 二维码标签·新版式(2026-09-24 用户拍板,替代 80×80 旧版式):商品界面「二维码标签」勾选即打。
  * 75×100mm 标签纸,一品一卡,一卡一页;字段=订单编号/供应商名称/物料编码/物料规格/数量/批次/生产日期
  * ——编码·规格取商品行,其余留横线手填;二维码=公司代码@物料编码[@批号](2026-09-28 口径,见下),
- * 置于右下角,距边框 ≥5mm 不重合。旧服务端版式 /report/qr-label(inv-qr-label.jrxml)暂留可回滚。
+ * 置于**右下但内缩**(2026-12-10 用户口径「往里面调整,不要贴在右下角」:距右/底边 **12mm**,
+ * 原先 6mm;20mm 码 → 码顶 68mm,不压「生产日期」行)。旧服务端版式 /report/qr-label(inv-qr-label.jrxml)暂留可回滚。
  * 2026-09-28 采购入库单「打印标识卡」复用本版式:同一卡面,但行对象可多带可选键
  * (订单编号/供应商名称/数量/批次/生产日期)——单据上有事实值即打印填充,缺键行为与商品档案完全一致(留空手填)。
  * 2026-09-28 二次修正(用户实打反馈):供应商名称过长时 nowrap 溢出卡边 → 改 flex 版式——
@@ -549,7 +550,10 @@ export async function printProductCards(rows, opts) {
     + '.card .f{display:flex;align-items:flex-end;margin:2.2mm 0;line-height:1.3;font-size:10pt}'
     + '.card .f .lb{flex:none;white-space:nowrap}'
     + '.card .f .v{flex:0 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:9.5pt;word-break:break-all;overflow-wrap:anywhere}'
-    + '.card .qr{position:absolute;right:6mm;bottom:6mm;width:20mm;height:20mm}'
+    // 二维码位置(2026-12-10 用户口径「这个二维码往里面调整,不要贴在右下角」):距右/底边 6mm → **12mm**。
+    // 20mm 码留在底部 26mm 留白里(码底 12mm、码顶 68mm),字段区最高到 ~56.5mm ⇒ 不会压到「生产日期」那行;
+    // 离纸边多出 6mm 余量,裁切/打印不吃边/标签角被折时不容易先伤到码。
+    + '.card .qr{position:absolute;right:12mm;bottom:12mm;width:20mm;height:20mm}'
     + '.card .qr img{width:20mm;height:20mm;display:block}'
     + 'body{margin:0;background:#fff}'
   const trs = []
