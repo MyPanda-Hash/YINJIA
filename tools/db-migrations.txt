@@ -5734,3 +5734,11 @@ migrate-pu-print-merge-batch-backfill-20261215.sql
 #   纸面/代码同批：recordSheetConfigs.RD_PROD_INFO 加「产品名称」整行；
 #   ButtonService.createSpecDraftFromProduct 改产品类别来源 + 补客户编码。
 migrate-prodinfo-name-and-spec-carry-20261210.sql
+
+# ── 2026-12-10 设备使用汇总表(页面级面板 EQUIP_SUMMARY,页面 /rd/equipSummary)──
+#   用户口径:「为当前的设备使用增加汇总表,需要包含上述状态内容,内容至少包含上述内容,
+#   再增加单据编号、单据日期、单据状态。菜单放在当前的实验使用记录表中。」
+#   ⇒ 设备使用登记表(RD_EQUIP_USE)旁的独立汇总页;本脚本只补授权
+#   (能看 RD_EQUIP_USE 的角色 + 管理员 → view,query,export)+ 面板名 10 语种译名;
+#   不建表、不碰单据数据。幂等;两账套均执行。
+migrate-equip-summary-page-20261210.sql

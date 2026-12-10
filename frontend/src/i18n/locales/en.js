@@ -3577,6 +3577,17 @@ export default {
     //   「仪器使用汇总表」(views/modules/rd/InstrSummary.vue,页面级面板 INSTR_SUMMARY),
     //   与样品检验汇总表同构:时间区间 + 统计条 + 记录表(可勾选)+ 导出 Excel。
     '仪器使用汇总表': 'Instrument Usage Summary',
+    // 2026-12-10 设备使用汇总表(views/modules/rd/EquipSummary.vue,页面级面板 EQUIP_SUMMARY):
+    //   与仪器使用汇总表同构;设备使用登记表的全部使用记录按时间范围/设备/使用人/单据状态汇总。
+    '设备使用汇总表': 'Equipment Usage Summary',
+    '涉及设备': 'Equipment',
+    '使用日期': 'Usage Date',
+    '使用工位': 'Workstation',
+    '设备状态': 'Equipment Status',
+    '（检查管路、阀门、启动是否正常）': '(check pipes, valves and startup are normal)',
+    '实验室设备使用记录表': 'Lab Equipment Usage Log',
+    '单号 / 设备 / 项目 / 备注': 'Doc no. / equipment / item / remark',
+    '统计口径：设备使用记录的「使用日期」（为空时用单据日期）；默认不含已作废/已中止的单': 'Basis: the record\'s "usage date" (falls back to document date when empty); voided / stopped documents are excluded',
     '暂无使用记录': 'No usage records',
     '记录条数': 'Records',
     '涉及仪器': 'Instruments',

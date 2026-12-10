@@ -1,0 +1,10 @@
+SET NOCOUNT ON;
+PRINT '--- counts ---';
+SELECT COUNT(*) AS heads FROM dbo.rd_equip_use_head;
+SELECT COUNT(*) AS details FROM dbo.rd_equip_use_detail;
+PRINT '--- heads ---';
+SELECT TOP 10 单据编号, 单据日期, 设备名称, 备注, asp_cancel FROM dbo.rd_equip_use_head ORDER BY id DESC;
+PRINT '--- details ---';
+SELECT TOP 12 单据编号, 使用日期, 测试项目, 测试标准, 使用工位, 设备状态, 使用人, 备注, 手机照片 FROM dbo.rd_equip_use_detail ORDER BY id DESC;
+PRINT '--- status rows ---';
+SELECT TOP 10 panel_code, doc_no, shr, canceled, stopped, pending FROM dbo.yj_doc_status WHERE panel_code='RD_EQUIP_USE' ORDER BY id DESC;

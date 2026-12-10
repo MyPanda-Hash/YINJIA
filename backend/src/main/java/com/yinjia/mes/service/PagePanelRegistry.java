@@ -107,6 +107,21 @@ public final class PagePanelRegistry {
      */
     public static final String INSTR_SUMMARY = "INSTR_SUMMARY";
     /**
+     * 设备使用汇总表(2026-12-10,用户口径:「为当前的设备使用增加汇总表,需要包含上述状态内容,
+     *   再增加单据编号、单据日期、单据状态。菜单放在当前的实验使用记录表中。」)。
+     *
+     * <p>一行 = 一条设备使用记录(跨全部单据/设备),列按用户表样先补 单据编号 / 单据日期 / 单据状态,
+     * 再列 设备名称 | 使用日期 | 测试项目 | 测试标准 | 使用工位 | 设备状态 | 使用人 | 备注 | 手机照片。
+     * 取数 = {@code rd_equip_use_detail × rd_equip_use_head} 现算,状态真源 {@code yj_doc_status},
+     * 见 {@link EquipSummaryService}。
+     *
+     * <p>页面 = {@code views/modules/rd/EquipSummary.vue},**不是** yj_panel 单据面板
+     * ⇒ 页面级虚拟面板,授权落 {@code yj_role_panel};动作 = 可见 / 查询 / 导出
+     * (导出由后端 POI 生成「实验室设备使用记录表」,支持只导勾选行)。
+     * 迁移:{@code tools/migrate-equip-summary-page-20261210.sql}(授权 + 面板名译名)。
+     */
+    public static final String EQUIP_SUMMARY = "EQUIP_SUMMARY";
+    /**
      * ERP 集成配置清单(2026-10-18):导入 / 转出两向 × 分类的接口、设备、字段映射统一配置页。
      * 数据源是三张配置表(erp_integ_api / _field / _device),**不是** yj_panel 单据面板,
      * 故同样按页面级虚拟面板登记 —— 授权落 yj_role_panel,页面菜单按 panelCode 显隐。
@@ -446,6 +461,18 @@ public final class PagePanelRegistry {
     };
 
     /**
+     * 设备使用汇总表(2026-12-10):与仪器使用汇总表同构的**只读**汇总页 —— 按时间范围看
+     * 每台设备在什么日期、被谁、做了什么项目的使用登记,并把表样导出 Excel。
+     *
+     * <p>动作同样只有三个:可见 / 查询 / 导出。本页不写任何业务数据(要登记/改记录回设备使用登记表面板)。
+     */
+    private static final String[][] EQUIP_SUMMARY_ACTIONS = {
+            {"view",   "可见"},
+            {"query",  "查询"},
+            {"export", "导出"},
+    };
+
+    /**
      * ERP 集成配置清单:只有「可见」一个授权词。
      *
      * <p>2026-10-18 用户口径「保证这个面板除管理员只可看不可编辑」——
@@ -706,7 +733,9 @@ public final class PagePanelRegistry {
             new PagePanelDef(INSP_SUMMARY, "样品检验汇总表", "样品检验", INSP_SUMMARY_ACTIONS),
             // 2026-11-20 仪器使用汇总表:实验室仪器的使用记录总表(与样品检验汇总表同构的独立页面),
             //   归「研发管理」组 —— 菜单挂在 研发管理 › 测试记录 › 实验室使用记录表 下,与之一致
-            new PagePanelDef(INSTR_SUMMARY, "仪器使用汇总表", "研发管理", INSTR_SUMMARY_ACTIONS));
+            new PagePanelDef(INSTR_SUMMARY, "仪器使用汇总表", "研发管理", INSTR_SUMMARY_ACTIONS),
+            // 2026-12-10 设备使用汇总表:实验室设备的使用记录总表(同上,菜单紧跟设备使用登记表)
+            new PagePanelDef(EQUIP_SUMMARY, "设备使用汇总表", "研发管理", EQUIP_SUMMARY_ACTIONS));
 
     private static final Map<String, PagePanelDef> BY_CODE = buildIndex();
 

@@ -58,7 +58,7 @@ test('项目管理组:立项申请 → 项目实施计划 → 项目控制列表
   assert.ok(!group('rdProject').children.some((c) => c.code === 'rdProductFlow'), '不挂菜单项')
 })
 
-test('测试记录组下挂数据记录表 9 张（8 张记录表 + 特殊数据记录表）与实验室使用记录表 6 张（含两个汇总表）', () => {
+test('测试记录组下挂数据记录表 9 张（8 张记录表 + 特殊数据记录表）与实验室使用记录表 7 张（含两个汇总表）', () => {
   const test1 = group('rdTest')
   assert.deepEqual((test1.children || []).map((c) => c.code), ['rdData', 'rdLab'])
   const data = test1.children.find((c) => c.code === 'rdData')
@@ -73,13 +73,17 @@ test('测试记录组下挂数据记录表 9 张（8 张记录表 + 特殊数据
   //   页面级虚拟面板 INSTR_SUMMARY；仪器使用记录表内的「使用记录汇总」页签同日撤除）。
   // 2026-11-19:实验室使用记录表组 +1 = 「测试申请汇总表」(页面级视图,权限复用 RD_DOM_TEST)
   //   ⇒ 合并后共 6 张：测试申请汇总表紧跟测试申请单、仪器使用汇总表跟在仪器使用记录表后面。
-  assert.equal((lab.children || []).length, 6)
+  // 2026-12-10:再 +1 = 「设备使用汇总表」(页面级虚拟面板 EQUIP_SUMMARY),紧跟设备使用登记表 ⇒ 共 7 张。
+  assert.equal((lab.children || []).length, 7)
   // 2026-09-30:RD_DOM_TEST 由「内部委托测试申请单」升级为**一张单三个页签**的「测试申请单」
   // (面板编码不变 ⇒ 权限行/单据表/单据编号前缀全沿用);菜单名必须跟着改,否则用户找不到。
   // 2026-11-19:汇总表紧跟测试申请单(与「样品检验汇总表紧跟检验委托单」同一摆法)
   assert.deepEqual((lab.children || []).map((c) => c.title), [
-    '加标水配置记录表', '测试申请单', '测试申请汇总表', '设备使用登记表', '仪器使用记录表', '仪器使用汇总表',
+    '加标水配置记录表', '测试申请单', '测试申请汇总表', '设备使用登记表', '设备使用汇总表', '仪器使用记录表', '仪器使用汇总表',
   ])
+  // 2026-12-10:设备使用汇总表紧跟设备使用登记表,且是页面级视图(专用路由,不是 /panelx/list)
+  assert.equal(lab.children[4].path, '/rd/equipSummary', '设备使用汇总表是页面级视图')
+  assert.equal(lab.children[4].panelCode, 'EQUIP_SUMMARY', '设备使用汇总表登记页面级面板码')
   assert.equal(lab.children[2].path, '/qc/testApplySummary', '汇总表是页面级视图,不是 /panelx/list')
   assert.equal(lab.children[2].panelCode, 'RD_DOM_TEST', '权限复用测试申请单面板码')
   assert.ok(!JSON.stringify(menuTree).includes('内部委托测试申请单'), '旧菜单名不应残留')
@@ -280,8 +284,10 @@ test('研发管理 26 个面板一个不少(含新增 项目流程管控 与两�
   //   与样品检验汇总表同构）⇒ 叶子项 30 → 31…累计到 33，去重面板 29 → 30。
   // 2026-11-19:叶子项 32 → 33（新增「测试申请汇总表」页面入口，panelCode 复用 RD_DOM_TEST）
   //   ⇒ 合并两侧后：叶子项 34、去重面板仍 30（INSTR_SUMMARY 新码 +1，测试申请汇总表复用不增）。
-  assert.equal(codes.length, 34, '叶子项 34 个（+ 自制料：录入 + 查询 + 两个汇总表）')
-  assert.equal(new Set(codes).size, 30, '去重后 30 张面板（+ RD_SELFMADE + INSTR_SUMMARY）')
+  // 2026-12-10：实验室使用记录表下新增「设备使用汇总表」EQUIP_SUMMARY（页面级虚拟面板）
+  //   ⇒ 叶子项 35、去重面板 31。
+  assert.equal(codes.length, 35, '叶子项 35 个（+ 自制料：录入 + 查询 + 三个汇总表）')
+  assert.equal(new Set(codes).size, 31, '去重后 31 张面板（+ RD_SELFMADE + INSTR_SUMMARY + EQUIP_SUMMARY）')
   assert.ok(codes.includes('RD_SELFMADE'), '自制料面板必须登记面板码（权限矩阵同源）')
   assert.ok(codes.includes('RD_SAMPLE_EXT'), '样品进度跟踪复用 RD_SAMPLE_EXT 的权限')
   assert.ok(codes.includes('RD_EXTRA_REC_FILE'), '特殊数据记录表必须登记面板码（权限矩阵同源）')
@@ -406,10 +412,13 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   // 2026-11-20:仪器使用汇总表(INSTR_SUMMARY)紧跟仪器使用记录表挂在本组,手机端不含它(手机只做登记)
   // 2026-11-19:汇总表复用 RD_DOM_TEST(同一个码出现两次:单据入口 + 汇总入口,权限同一行)
   //   ⇒ 合并两侧后 6 个叶子：测试申请汇总表在第 3 位、仪器使用汇总表在末位。
+  // 2026-12-10:设备使用汇总表(EQUIP_SUMMARY)紧跟设备使用登记表,本组 7 个叶子。
   assert.deepEqual(leafCodes(rdLab),
-    ['RD_SPIKE_WATER', 'RD_DOM_TEST', 'RD_DOM_TEST', 'RD_EQUIP_USE', 'RD_INSTR_USE', 'INSTR_SUMMARY'])
+    ['RD_SPIKE_WATER', 'RD_DOM_TEST', 'RD_DOM_TEST', 'RD_EQUIP_USE', 'EQUIP_SUMMARY', 'RD_INSTR_USE', 'INSTR_SUMMARY'])
   assert.ok(!(lab.children || []).some((c) => c.panelCode === 'INSTR_SUMMARY'),
     '手机端「实验室记录手机登记」只做登记,不放汇总页')
+  assert.ok(!(lab.children || []).some((c) => c.panelCode === 'EQUIP_SUMMARY'),
+    '手机端「实验室记录手机登记」只做登记,不放设备使用汇总页')
 
   // ⑤ 自制料制程拍照(2026-12-05):一个分组一张叶子,面板码**复用 RD_SELFMADE**
   //   (能看这张单的人才看得到拍照页 —— 不另造页面码,省一套授权与译名)

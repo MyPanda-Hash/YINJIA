@@ -171,6 +171,11 @@ const routes = [
       //   页面级虚拟面板 INSTR_SUMMARY(定义见后端 PagePanelRegistry)⇒ 不进 flatMenus 自动路由,显式注册。
       //   同日撤除 RD_INSTR_USE 面板内的「使用记录汇总」页签(用户「不要这个页签」),汇总只留本页。
       { path: 'rd/instrSummary', component: () => import('@/views/modules/rd/InstrSummary.vue'), meta: { title: '仪器使用汇总表', code: 'rdInstrSummary', panelCode: 'INSTR_SUMMARY' } },
+      // 设备使用汇总表(2026-12-10 用户口径:「为当前的设备使用增加汇总表,需要包含上述状态内容,
+      //   再增加单据编号、单据日期、单据状态。菜单放在当前的实验使用记录表中。」):
+      //   时间区间筛选 + 设备/使用人/单据状态 + 记录表(**可勾选**)+ 导出「实验室设备使用记录表」。
+      //   页面级虚拟面板 EQUIP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 不进 flatMenus 自动路由,显式注册。
+      { path: 'rd/equipSummary', component: () => import('@/views/modules/rd/EquipSummary.vue'), meta: { title: '设备使用汇总表', code: 'rdEquipSummary', panelCode: 'EQUIP_SUMMARY' } },
       // 测试申请汇总表(2026-11-19 用户口径:「做一个类似于样品检验汇总单一样的按照人员进行一个汇总分类的
       //   有关测试申请单的测试申请汇总面板,还可以点击跳转到对应的测试申请单」):
       //   按申请人 / 按单据两个视角 + 今日/本周/本月快捷区间 + 导出 Excel;点单号跳 RD_DOM_TEST 并 focus 该单。

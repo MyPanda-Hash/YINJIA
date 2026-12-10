@@ -99,6 +99,10 @@ export const menuTree = [
               //   不新造页面级虚拟面板码、不加 yj_role_panel 行。
               { code: 'rdTestApplySummary', title: '测试申请汇总表', path: '/qc/testApplySummary', panelCode: 'RD_DOM_TEST', icon: 'DataAnalysis' },
               { code: 'rdEquipUse', title: '设备使用登记表', path: '/panelx/list/RD_EQUIP_USE', panelCode: 'RD_EQUIP_USE', icon: 'Monitor' },
+              // 2026-12-10 用户口径:「为当前的设备使用增加汇总表,需要包含上述状态内容,再增加单据编号、
+              //   单据日期、单据状态。菜单放在当前的实验使用记录表中。」⇒ 紧跟设备使用登记表的独立汇总页,
+              //   页面级虚拟面板 EQUIP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /rd/equipSummary。
+              { code: 'rdEquipSummary', title: '设备使用汇总表', path: '/rd/equipSummary', panelCode: 'EQUIP_SUMMARY', icon: 'DataAnalysis' },
               { code: 'rdInstrUse', title: '仪器使用记录表', path: '/panelx/list/RD_INSTR_USE', panelCode: 'RD_INSTR_USE', icon: 'Odometer' },
               // 2026-11-20 用户口径:「为当前的试验仪器记录表创建一个汇总表,汇总表需要查看的内容如图1所示。
               //   汇总表实现可以参考样品检验汇总表」。仪器使用记录表面板内的「使用记录汇总」页签同日撤除
