@@ -58,10 +58,10 @@ test('项目管理组:立项申请 → 项目实施计划 → 项目控制列表
   assert.ok(!group('rdProject').children.some((c) => c.code === 'rdProductFlow'), '不挂菜单项')
 })
 
-test('测试记录组 = 数据记录表 9 张 + 实验室使用记录表 4 张 + 试验记录汇总表 3 张', () => {
+test('测试记录组 = 数据记录表 9 张 + 实验室使用记录表 4 张 + 使用记录汇总表 3 张', () => {
   const test1 = group('rdTest')
   // 2026-12-10 用户口径:「为当前的三个试验记录汇总表增加一个分类(数据记录表和实验室使用记录表
-  //   这种分类)」⇒ 三张汇总页从「实验室使用记录表」抽出,单独成一组「试验记录汇总表」。
+  //   这种分类)」⇒ 三张汇总页从「实验室使用记录表」抽出,单独成一组(名称按后续口径=「使用记录汇总表」)。
   assert.deepEqual((test1.children || []).map((c) => c.code), ['rdData', 'rdLab', 'rdSummary'])
   const data = test1.children.find((c) => c.code === 'rdData')
   const lab = test1.children.find((c) => c.code === 'rdLab')
@@ -79,7 +79,7 @@ test('测试记录组 = 数据记录表 9 张 + 实验室使用记录表 4 张 +
     '加标水配置记录表', '测试申请单', '设备使用登记表', '仪器使用记录表',
   ])
   // 新分类里三张汇总页的顺序 = 用户红框自上而下:测试申请 / 设备使用 / 仪器使用
-  assert.equal(summary.title, '试验记录汇总表')
+  assert.equal(summary.title, '使用记录汇总表')
   assert.deepEqual((summary.children || []).map((c) => c.title), [
     '测试申请汇总表', '设备使用汇总表', '仪器使用汇总表',
   ])
@@ -414,7 +414,7 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   const rdTest = (rd.children || []).find((c) => c.code === 'rdTest')
   const rdLab = rdTest.children.find((c) => c.code === 'rdLab')
   const rdSummary = rdTest.children.find((c) => c.code === 'rdSummary')
-  // 2026-12-10:汇总页从「实验室使用记录表」抽出成「试验记录汇总表」分组
+  // 2026-12-10:汇总页从「实验室使用记录表」抽出成「使用记录汇总表」分组
   //   ⇒ 实验室使用记录表恢复 4 张登记表;汇总三页在 rdSummary,手机端只做登记、不含汇总页。
   assert.deepEqual(leafCodes(rdLab),
     ['RD_SPIKE_WATER', 'RD_DOM_TEST', 'RD_EQUIP_USE', 'RD_INSTR_USE'])

@@ -1,4 +1,4 @@
-# `_rd-summary-group-20261210` — 菜单新分类「试验记录汇总表」取证
+# `_rd-summary-group-20261210` — 菜单新分类「使用记录汇总表」取证
 
 ## 用户口径
 
@@ -7,18 +7,18 @@
 > 追问后澄清：「不是加分类列是增加一个，数据记录表和实验室记录表这种分类，不是为这三个汇总表增加列。」
 
 ⇒ **不是给三张汇总表加字段**，而是给它们在左栏加一个**分类（卡片列）**：
-研发管理 › 测试记录 ›「数据记录表」「实验室使用记录表」旁边，新增一列「试验记录汇总表」，
+研发管理 › 测试记录 ›「数据记录表」「实验室使用记录表」旁边，新增一列「使用记录汇总表」，
 收拢 `测试申请汇总表` / `设备使用汇总表` / `仪器使用汇总表`。
 
 ## 改了什么
 
 | 文件 | 改动 |
 |---|---|
-| `frontend/src/business/menus.js` | `rdLab` 回到 4 张登记表；新增分组 `rdSummary`（标题「试验记录汇总表」），三张汇总页按 测试申请 → 设备使用 → 仪器使用 排列 |
+| `frontend/src/business/menus.js` | `rdLab` 回到 4 张登记表；新增分组 `rdSummary`（标题「使用记录汇总表」，2026-12-10 追加改名），三张汇总页按 测试申请 → 设备使用 → 仪器使用 排列 |
 | `frontend/src/business/menus.test.js` | 钉住 `rdTest.children = [rdData, rdLab, rdSummary]`、实验室 4 项、汇总 3 项及顺序 |
-| `frontend/src/views/modules/qc/testApplySummary.test.js` | 菜单契约改为「归入试验记录汇总表分类」 |
+| `frontend/src/views/modules/qc/testApplySummary.test.js` | 菜单契约改为「归入使用记录汇总表分类」 |
 | `frontend/src/core/views/equipSummaryPage.test.js` / `instrSummaryPage.test.js` | 菜单断言改为新分组，顺带断言旧组里不再残留 |
-| `frontend/src/i18n/locales/en.js` | `试验记录汇总表` → `Test Record Summaries` |
+| `frontend/src/i18n/locales/en.js` | `使用记录汇总表` → `Usage Record Summaries` |
 | `docs/design/仪器使用汇总表.md` / `设备使用汇总表.md` | 菜单路径改为新分类 |
 | `tools/migrate-menu-summary-group-20261210.sql` | 只对齐菜单覆盖层 `yj_menu_node`：若三张汇总页有覆盖行，`parent_code` 改到 `rdSummary`；无覆盖行/表不存在 ⇒ SKIP（两账套均已执行，本机均 SKIP） |
 
@@ -33,7 +33,7 @@
 
 | 证据 | 结果 |
 |---|---|
-| `round-03.png` | 「测试记录」浮层三列：数据记录表 / 实验室使用记录表（4 项）/ **试验记录汇总表（3 项）** |
+| `round-03.png` | 「测试记录」浮层三列：数据记录表 / 实验室使用记录表（4 项）/ **使用记录汇总表（3 项）** |
 | `round-05-testApply.png` | 点「测试申请汇总表」→ `#/qc/testApplySummary`，标题「测试申请汇总表」，无 403 |
 | `round-05-equip.png` | 点「设备使用汇总表」→ `#/rd/equipSummary`，标题「设备使用汇总表」，无 403 |
 | `round-05-instr.png` | 点「仪器使用汇总表」→ `#/rd/instrSummary`，标题「仪器使用汇总表」，无 403 |

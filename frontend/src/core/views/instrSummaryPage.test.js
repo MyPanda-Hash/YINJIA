@@ -36,11 +36,11 @@ test('页面/路由/菜单三处都指向同一面板码 INSTR_SUMMARY', () => {
   const routeLine = router.slice(router.indexOf("path: 'rd/instrSummary'"))
   assert.match(routeLine.slice(0, 400), /panelCode: 'INSTR_SUMMARY'/, '路由必须带 panelCode(守卫据此拦无权限)')
   // 2026-12-10 用户口径:「不是加分类列…是增加一个(数据记录表和实验室使用记录表)这种分类」
-  //   ⇒ 仪器使用汇总表归入「试验记录汇总表」分类(排在分类末位),不再挂在实验室使用记录表组内。
+  //   ⇒ 仪器使用汇总表归入「使用记录汇总表」分类(排在分类末位),不再挂在实验室使用记录表组内。
   assert.match(menus, /code: 'rdInstrSummary'[^\n]*path: '\/rd\/instrSummary'[^\n]*panelCode: 'INSTR_SUMMARY'/)
   const rd = menuTree.find((n) => n.code === 'rd')
   const summary = rd.children.find((c) => c.code === 'rdTest').children.find((c) => c.code === 'rdSummary')
-  assert.equal(summary?.title, '试验记录汇总表', '要有「试验记录汇总表」分类')
+  assert.equal(summary?.title, '使用记录汇总表', '要有「使用记录汇总表」分类')
   assert.deepEqual((summary.children || []).map((c) => c.code),
     ['rdTestApplySummary', 'rdEquipSummary', 'rdInstrSummary'], '仪器使用汇总表排在分类末位')
   const lab = rd.children.find((c) => c.code === 'rdTest').children.find((c) => c.code === 'rdLab')
