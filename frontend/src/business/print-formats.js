@@ -495,8 +495,9 @@ export function printQcReturn(doc, lines) {
  * 二维码标签·新版式(2026-09-24 用户拍板,替代 80×80 旧版式):商品界面「二维码标签」勾选即打。
  * 75×100mm 标签纸,一品一卡,一卡一页;字段=订单编号/供应商名称/物料编码/物料规格/数量/批次/生产日期
  * ——编码·规格取商品行,其余留横线手填;二维码=公司代码@物料编码[@批号](2026-09-28 口径,见下),
- * 置于**右下但内缩**(2026-12-10 用户口径「往里面调整,不要贴在右下角」:距右/底边 **12mm**,
- * 原先 6mm;20mm 码 → 码顶 68mm,不压「生产日期」行)。旧服务端版式 /report/qr-label(inv-qr-label.jrxml)暂留可回滚。
+ * **整张单竖向排列**(2026-12-10 用户口径「就先将整个单向下排列,而不是现在这样的情况」):
+ * 七行字段在上、二维码在它们正下方且**水平居中**(不再是右下角 absolute;20mm 码 + 7mm 间距)。
+ * 旧服务端版式 /report/qr-label(inv-qr-label.jrxml)暂留可回滚。
  * 2026-09-28 采购入库单「打印标识卡」复用本版式:同一卡面,但行对象可多带可选键
  * (订单编号/供应商名称/数量/批次/生产日期)——单据上有事实值即打印填充,缺键行为与商品档案完全一致(留空手填)。
  * 2026-09-28 二次修正(用户实打反馈):供应商名称过长时 nowrap 溢出卡边 → 改 flex 版式——
@@ -542,18 +543,22 @@ export async function printProductCards(rows, opts) {
   //     不许被劈开。0.4mm 在 100mm 的卡上肉眼不可见,但足以吃掉取整误差。
   //     ⚠ 卡面**内容**仍按原比例排(内边距/字号/二维码尺寸一个都没改),只是卡框矮了 0.4mm。
   const cardCss = '.card{width:75mm;height:99.6mm;max-height:99.6mm;box-sizing:border-box;border:0.35mm solid #000;'
-    + 'padding:5mm 5mm 26mm 5mm;position:relative;overflow:hidden;'
+    + 'padding:5mm;overflow:hidden;'
+    // 2026-12-10 用户口径「就先将整个单向下排列,而不是现在这样的情况」:
+    //   卡面改成**一条竖列**(字段行在上、二维码在它们正下方),二维码**水平居中**,
+    //   不再贴右下角 —— 底部左边那一大片空白也一起消掉。
+    //   纵向布局用 flex 列 + align-items:center 实现(行 `.f` 宽 100% 仍靠左,只有 `.qr` 居中)。
+    + 'display:flex;flex-direction:column;align-items:center;'
     + 'break-inside:avoid;page-break-inside:avoid;'
     + 'background:#fff;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#111}'
     // 分页只加在"后面还有卡"的那张上;最后一张不分页(否则末尾必多一张白纸)
     + '.card:not(:last-child){page-break-after:always;break-after:page}'
-    + '.card .f{display:flex;align-items:flex-end;margin:2.2mm 0;line-height:1.3;font-size:10pt}'
+    + '.card .f{display:flex;align-items:flex-end;width:100%;margin:2.2mm 0;line-height:1.3;font-size:10pt}'
     + '.card .f .lb{flex:none;white-space:nowrap}'
-    + '.card .f .v{flex:0 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:9.5pt;word-break:break-all;overflow-wrap:anywhere}'
-    // 二维码位置(2026-12-10 用户口径「这个二维码往里面调整,不要贴在右下角」):距右/底边 6mm → **12mm**。
-    // 20mm 码留在底部 26mm 留白里(码底 12mm、码顶 68mm),字段区最高到 ~56.5mm ⇒ 不会压到「生产日期」那行;
-    // 离纸边多出 6mm 余量,裁切/打印不吃边/标签角被折时不容易先伤到码。
-    + '.card .qr{position:absolute;right:12mm;bottom:12mm;width:20mm;height:20mm}'
+    + '.card .f .v{flex:1 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:9.5pt;word-break:break-all;overflow-wrap:anywhere}'
+    // 二维码(2026-12-10 第二轮):从「右下角 absolute」改成**字段下方、水平居中**的一列尾部;
+    //   20mm 码 + 4mm 间距:字段区实测到 66.3mm,码 73.5~93.5mm,卡内底边 94.6mm ⇒ 完整落在卡里(留 1.1mm)。
+    + '.card .qr{margin-top:4mm;width:20mm;height:20mm;flex:none}'
     + '.card .qr img{width:20mm;height:20mm;display:block}'
     + 'body{margin:0;background:#fff}'
   const trs = []
@@ -1397,3 +1402,5 @@ export async function printSchedPlanSheet(rows, dates, opts = {}) {
   }
   return true
 }
+
+

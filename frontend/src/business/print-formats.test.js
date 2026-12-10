@@ -104,14 +104,18 @@ test('采购标识卡:卡高留安全余量,分页只加在非末张(偶数页�
   assert.match(html, /@page\{size:75mm 100mm/, '纸型不变')
 })
 
-// 2026-12-10 用户口径「这个二维码往里面调整,不要贴在右下角」:距右/底边 6mm → **12mm**。
-//   卡面 75×99.6mm、码 20mm ⇒ 码右 12mm / 码底 12mm / 码顶 67.6mm,仍在底部 26mm 留白内,不压字段行。
-test('标识卡:二维码内缩到距右/底边 12mm(不贴角,裁切/折角先伤不到码)', async () => {
+// 2026-12-10 用户口径「就先将整个单向下排列,而不是现在这样的情况」:
+//   卡面 = 一条竖列(字段行在上、二维码在它们正下方、水平居中),不再是「右下角 absolute」。
+test('标识卡:整张单竖向排列,二维码在字段下方并水平居中(不贴右下角)', async () => {
   await printProductCards([{ 编码: 'YJ-TS-004', 规格: '44.1*28.7*215.5' }])
   const html = captured.html
-  assert.match(html, /\.card \.qr\{[^}]*right:12mm;bottom:12mm/, '二维码距右/底边 12mm')
-  assert.ok(!/\.card \.qr\{[^}]*right:6mm/.test(html), '不许再贴回 6mm 的角上')
+  assert.match(html, /\.card\{[^}]*display:flex/, '卡面试竖列(flex column)')
+  assert.match(html, /\.card\{[^}]*flex-direction:column/, '字段在上、二维码在下')
+  assert.match(html, /\.card\{[^}]*align-items:center/, '竖列整体居中(二维码水平居中)')
+  assert.match(html, /\.card \.qr\{[^}]*margin-top:4mm/, '二维码在字段下方 4mm')
   assert.match(html, /\.card \.qr\{[^}]*width:20mm;height:20mm/, '码尺寸仍 20×20mm')
+  assert.ok(!/\.card \.qr\{[^}]*position:absolute/.test(html), '不再绝对定位到右下角')
+  assert.ok(!/\.card \.qr\{[^}]*right:/.test(html), '不再按右边距定位')
 })
 
 test('商品档案旧调用(仅 编码/规格):可选键留空手填,行为不变', async () => {
@@ -978,3 +982,4 @@ test('mixSheetHtml:明细超过 8 行自动续页,一行都不丢也不补白', 
   assert.equal((cards[0].match(/<tr>/g) || []).length, 1 + 8, '第 1 页 = 表头 + 8 行')
   assert.equal((cards[1].match(/<tr>/g) || []).length, 1 + 3, '第 2 页 = 表头 + 3 行')
 })
+
