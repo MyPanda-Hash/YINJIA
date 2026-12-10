@@ -542,23 +542,28 @@ export async function printProductCards(rows, opts) {
   //     (≈1.5px)的安全余量,让卡底**永远不可能**压到页边界;同时加 `break-inside:avoid`
   //     不许被劈开。0.4mm 在 100mm 的卡上肉眼不可见,但足以吃掉取整误差。
   //     ⚠ 卡面**内容**仍按原比例排(内边距/字号/二维码尺寸一个都没改),只是卡框矮了 0.4mm。
+  // 2026-12-10 第三轮用户口径:「字也要往下调整……现在只有横板能打出完整的二维码、能让物料编码正确显示就可以了」。
+  //
+  // 现场实测(横版打印):页面顶部约 **25mm** 落在纸外(75×100 的纸、对话框布局给的是横向),
+  //   卡片内容整体被上移 —— 订单编号/供应商名称整行丢失、物料编码只剩下半截,二维码掉到纸中间。
+  //   ⇒ 卡面**整块下移 27mm**(25mm + 2mm 余量)后,字段落在 27~67mm、二维码 71~91mm,
+  //     正好落进「横版可见带 25~100mm」里 ⇒ 横版一次打全。
+  //   ⚠ 竖版打印时顶部会多出 27mm 空白(内容仍在纸内、一样完整);要"顶格"就把本常量改回 5。
+  const CARD_TOP_MM = 27
   const cardCss = '.card{width:75mm;height:99.6mm;max-height:99.6mm;box-sizing:border-box;border:0.35mm solid #000;'
-    + 'padding:5mm;overflow:hidden;'
-    // 2026-12-10 用户口径「就先将整个单向下排列,而不是现在这样的情况」:
-    //   卡面改成**一条竖列**(字段行在上、二维码在它们正下方),二维码**水平居中**,
-    //   不再贴右下角 —— 底部左边那一大片空白也一起消掉。
-    //   纵向布局用 flex 列 + align-items:center 实现(行 `.f` 宽 100% 仍靠左,只有 `.qr` 居中)。
-    + 'display:flex;flex-direction:column;align-items:center;'
+    + `padding:${CARD_TOP_MM}mm 5mm 5mm 5mm;overflow:hidden;`
+    // 竖列:字段行在上、二维码在最后一行右下方(靠右,不再居中)
+    + 'display:flex;flex-direction:column;'
     + 'break-inside:avoid;page-break-inside:avoid;'
     + 'background:#fff;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#111}'
     // 分页只加在"后面还有卡"的那张上;最后一张不分页(否则末尾必多一张白纸)
     + '.card:not(:last-child){page-break-after:always;break-after:page}'
-    + '.card .f{display:flex;align-items:flex-end;width:100%;margin:2.2mm 0;line-height:1.3;font-size:10pt}'
+    // 行距收紧(2026-12-10 第三轮):7 行 + 20mm 码要塞进「下移后的 67mm 可用高」
+    + '.card .f{display:flex;align-items:flex-end;width:100%;margin:0.8mm 0;line-height:1.15;font-size:10pt}'
     + '.card .f .lb{flex:none;white-space:nowrap}'
     + '.card .f .v{flex:1 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:9.5pt;word-break:break-all;overflow-wrap:anywhere}'
-    // 二维码(2026-12-10 第二轮):从「右下角 absolute」改成**字段下方、水平居中**的一列尾部;
-    //   20mm 码 + 4mm 间距:字段区实测到 66.3mm,码 73.5~93.5mm,卡内底边 94.6mm ⇒ 完整落在卡里(留 1.1mm)。
-    + '.card .qr{margin-top:4mm;width:20mm;height:20mm;flex:none}'
+    // 二维码:最后一行下方 4mm、靠右内缩 8mm(用户口径「而不是把这个二维码放在正中间」)
+    + '.card .qr{align-self:flex-end;margin:4mm 8mm 0 0;width:20mm;height:20mm;flex:none}'
     + '.card .qr img{width:20mm;height:20mm;display:block}'
     + 'body{margin:0;background:#fff}'
   const trs = []
