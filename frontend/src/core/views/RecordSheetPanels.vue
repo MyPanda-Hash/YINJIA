@@ -951,7 +951,14 @@
               </td>
               <td v-if="editable && !dt.fixedRows" class="rs-td-op"><span class="rs-op-add" :title="tt('在本行下方插入一行')" @click="addRow(dt, row)">＋</span><span class="rs-op-del" @click="removeRow(row)">×</span></td>
             </tr>
-            <tr v-if="!rowsOf(dt).length">
+            <!-- 只读态补齐「预铺行数」(dt.blankRows):单据提交/归档后整页转只读,blankRows watch
+                 不再铺行,修订记录页就只剩一行「—」,打印出来不是 A4 那张 18 行空表
+                 (2026-12-10 用户口径「这个修订记录默认增加 18 行」)。
+                 这里只画空行、不写 head.detail ⇒ 不影响保存/对账;可编辑态仍由下面的 watch 真铺行。 -->
+            <tr v-for="(_, bi) in blankFillerRows(dt)" :key="'blank' + di + '-' + bi" :class="{ 'rsp-design': dt.design }" :style="dt.rowH ? { height: dt.rowH + 'px' } : null">
+              <td v-for="c in visCols(dt)" :key="c.key" class="rs-td" :style="designTdStyle(dt)" :colspan="(c.span || 1) > 1 ? c.span : undefined">{{ blankFillerCell(dt, bi, c) }}</td>
+            </tr>
+            <tr v-if="!rowsOf(dt).length && !blankFillerRows(dt).length">
               <td :colspan="totalSpan(dt)" class="rs-empty">—</td>
               <td v-if="editable && !dt.fixedRows" class="rsp-op-pad"></td>
             </tr>
@@ -4774,6 +4781,27 @@ function rowsOf(dt) {
   const g = groupBy.value
   if (g?.detailKey) list = groupRows(list, g.detailKey, currentGroupValue())
   return list
+}
+/**
+ * 只读态补齐「预铺行数」(dt.blankRows) —— 纯显示，不写 head.detail、不参与保存。
+ *
+ * <p>为什么需要：预铺空行是下面 blankRows 那个 watch 干的，它只认 `editable`。
+ * 单据一提交/归档整页转只读，修订记录表就只剩一行「—」，打印出来不是 A4 那张固定行数的空表
+ * （2026-12-10 用户口径：「这个修订记录默认增加 18 列/行」）。
+ * 可编辑态不在这里补：那条路要真把行写进明细并落库，两套同时补会变成 36 行。</p>
+ */
+function blankFillerRows(dt) {
+  const want = Number(dt?.blankRows) || 0
+  if (want <= 0 || props.editable) return []
+  const have = rowsOf(dt).length
+  if (have >= want) return []
+  return Array.from({ length: want - have }, (_, i) => have + i + 1)
+}
+/** 只读空行里除「序号」外一律留空（序号口径与可编辑态预铺一致：只有 autoSeqBar 表才编） */
+function blankFillerCell(dt, bi, c) {
+  if (c.key !== '序号') return ''
+  if (!(dt.autoSeqBar || cfg.value?.autoSeq)) return ''
+  return String(bi + rowsOf(dt).length + 1)
 }
 /**
  * 整表共用一格(dt.footerField,2026-11-17 出货检验计划表的「不合格应对措施」)。
