@@ -21,7 +21,7 @@ const mig = readFileSync(
 
 const basic = (cfg.sections || []).find((s) => s.bar === '一、产品基本信息')
 
-test('基本信息区行序与目标版式一致（应用场景独占一行、客户料号成对）', () => {
+test('基本信息区行序与目标版式一致（一律双列，不再有整行插入）', () => {
   assert.ok(basic, '缺「一、产品基本信息」')
   const flat = []
   for (const row of basic.rows) {
@@ -30,12 +30,12 @@ test('基本信息区行序与目标版式一致（应用场景独占一行、�
       else flat.push(pair.key)
     }
   }
-  // 2026-12-10 用户口径：「产品信息表这里需要能增加产品名称」——
-  //   2026-11-19 大标题固定成「产品信息表」后纸面没有产品名称输入口，这里补一整行。
-  //   目标版式 = 4 行双列 + 2 行整行（产品名称 / 应用场景）。
-  assert.deepEqual(flat, ['立项编号', '立项名称', '产品名称', '产品编号', '客户名称',
-    '客户料号', '产品管控等级', '产品功能类别', '产品形态', '应用场景'],
-  '行序 = 立项编号|立项名称 / 产品名称 / 产品编号|客户名称 / 客户料号|产品管控等级 / 产品功能类别|产品形态 / 应用场景')
+  // 2026-12-10 用户口径（截图红框）：「修改当前的格式让整体规范而不是插进来一条的样式」——
+  //   产品名称不再单独整行，与产品编号配对；应用场景也不再单独整行，与产品形态配对。
+  //   目标版式 = 5 行 × 2 列。
+  assert.deepEqual(flat, ['立项编号', '立项名称', '产品编号', '产品名称',
+    '客户名称', '客户料号', '产品管控等级', '产品功能类别', '产品形态', '应用场景'],
+  '行序 = 立项编号|立项名称 / 产品编号|产品名称 / 客户名称|客户料号 / 产品管控等级|产品功能类别 / 产品形态|应用场景')
   assert.ok(!flat.includes('客户编码'), '客户编码 2026-11-19 起不再上纸面')
 
   // 每行的列占位必须正好等于面板网格列数（grid = 130+260+130+260 = 4 列），
@@ -47,21 +47,22 @@ test('基本信息区行序与目标版式一致（应用场景独占一行、�
     const value = p.cells ? (p.cells.length - 1) + (p.vspan || 1) : (p.vspan || 1)
     return sum + label + value
   }, 0))
-  assert.deepEqual(spans, [4, 4, 4, 4, 4, 4], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
+  assert.deepEqual(spans, [4, 4, 4, 4, 4], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
 
-  const nameRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '产品名称'))
-  assert.ok(nameRow, '缺产品名称行')
-  assert.equal((nameRow.pairs || []).length, 1, '产品名称必须独占一行（长名称不能挤半行）')
-  assert.equal(nameRow.pairs[0].vspan, 3, '产品名称整行值区 vspan:3（标签 1 + 值 3 = 4）')
-
-  const sceneRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '应用场景'))
-  assert.equal((sceneRow.pairs || []).length, 1, '应用场景必须独占一行')
-  assert.equal(sceneRow.pairs[0].vspan, 3, '应用场景整行值区 vspan:3（标签 1 + 值 3 = 4）')
+  // 「整体规范」的判据：每一行都是两格，没有任何 vspan 整行（否则又回到"插进来一条"）
+  for (const row of basic.rows) {
+    assert.equal((row.pairs || []).length, 2, `每行必须两格：${JSON.stringify((row.pairs || []).map((p) => p.key))}`)
+    assert.ok((row.pairs || []).every((p) => !p.vspan), '本节不得再出现整行 vspan')
+  }
 
   const partRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '客户料号'))
-  assert.equal((partRow.pairs || []).length, 2, '客户料号必须与另一格配对，不能单独占一行')
-  assert.deepEqual(partRow.pairs.map((p) => p.key), ['客户料号', '产品管控等级'],
-    '客户料号与产品管控等级配对（不破坏设计纸面线框）')
+  assert.deepEqual(partRow.pairs.map((p) => p.key), ['客户名称', '客户料号'],
+    '客户名称与客户料号配对（客户维度两格相邻）')
+
+  const sceneRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '应用场景'))
+  assert.deepEqual(sceneRow.pairs.map((p) => p.key), ['产品形态', '应用场景'],
+    '应用场景与产品形态配对（不再单独占整行）')
+  assert.equal(sceneRow.pairs[1].type, 'select', '应用场景仍按标准库下拉渲染')
 })
 
 test('RD_PROD_INFO 纸面不画必填红星（保存校验不受影响）', () => {

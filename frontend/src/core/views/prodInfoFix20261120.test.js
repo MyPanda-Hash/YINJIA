@@ -6,12 +6,14 @@
  *   ② 「审核人（一级审核）」格仍显示陈秀丽（老单据/草稿也显示），
  *      用户口径「审批之后才有对应审批人的名字」（2026-11-19 原话）；
  *   ③ 版式：「客户料号」单独占一行、「应用场景」与「产品形态」同一行；
- *      用户要求「应用场景单独一行」、客户料号不要独占一行。
+ *      2026-11-20 用户要求「应用场景单独一行」、客户料号不要独占一行；
+ *      2026-12-10 用户又按截图要求「整体规范而不是插进来一条」⇒ 本节统一成双列行
+ *      （产品名称并入产品编号行、应用场景并入产品形态行，不再有整行 vspan）。
  *
  * 【本测试守的四条】
  *   1. 必填红星：只对 RD_PROD_INFO 关掉（面板级 hideRequiredMark），其它面板照旧；
  *      保存/提交的必填校验（PanelxList.validateInlineDraft + 后端 ensureRequiredFilled）不动。
- *   2. 版式：应用场景独占一行（vspan:3）、客户料号与产品管控等级配对、每行占满 4 列。
+ *   2. 版式：一律双列行（产品名称并入产品编号行、应用场景并入产品形态行），每行占满 4 列。
  *   3. 审批人显示门禁：未审批（草稿/审批中）**不显示**，一级通过后显示一级、二级通过后显示二级。
  *   4. 值来源：docDefaults 空 + 迁移清 yj_panel.config.headDefaults + 清未审批存量签名；
  *      审批动作写回（writeBackL1Approver / writeBackL2Approver），保存剥离入参防回写。
@@ -46,31 +48,26 @@ test('① 纸面不画必填红星：面板级 hideRequiredMark，只影响 RD_P
   assert.match(list, /promptMissingRequired\(pre, validation\)/, '必填缺失弹窗必须保留')
 })
 
-test('③ 版式：产品名称/应用场景各占一行，客户料号与产品管控等级配对，每行占满 4 列', () => {
+test('③ 版式：一律双列（产品名称/应用场景不再整行），每行占满 4 列', () => {
   assert.ok(basic, '缺「一、产品基本信息」')
   const rows = basic.rows.map((r) => (r.pairs || []).map((p) => p.key))
   assert.deepEqual(rows, [
     ['立项编号', '立项名称'],
-    ['产品名称'],
-    ['产品编号', '客户名称'],
-    ['客户料号', '产品管控等级'],
-    ['产品功能类别', '产品形态'],
-    ['应用场景'],
-  ], '行序/配对必须符合 2026-12-10 版式（2026-11-20 版式 + 产品名称整行）')
+    ['产品编号', '产品名称'],
+    ['客户名称', '客户料号'],
+    ['产品管控等级', '产品功能类别'],
+    ['产品形态', '应用场景'],
+  ], '行序/配对必须符合 2026-12-10 版式（统一双列，不再插整行）')
 
-  const nameRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '产品名称'))
-  assert.equal((nameRow.pairs || []).length, 1, '产品名称必须独占一行')
-  assert.equal(nameRow.pairs[0].vspan, 3, '产品名称整行：标签 1 + 值 3 = 4 列')
-
-  const sceneRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '应用场景'))
-  assert.equal((sceneRow.pairs || []).length, 1, '应用场景必须独占一行')
-  assert.equal(sceneRow.pairs[0].vspan, 3, '应用场景整行：标签 1 + 值 3 = 4 列')
+  for (const row of basic.rows) {
+    assert.equal((row.pairs || []).length, 2, `每行必须两格：${JSON.stringify((row.pairs || []).map((p) => p.key))}`)
+    assert.ok((row.pairs || []).every((p) => !p.vspan), '不得再出现整行 vspan')
+  }
 
   const partRow = basic.rows.find((r) => (r.pairs || []).some((p) => p.key === '客户料号'))
-  assert.equal((partRow.pairs || []).length, 2, '客户料号不得单独占一行')
-  assert.deepEqual(partRow.pairs.map((p) => p.key), ['客户料号', '产品管控等级'])
+  assert.deepEqual(partRow.pairs.map((p) => p.key), ['客户名称', '客户料号'])
 
-  // 网格合计宽度 + 每行列数：130+260+130+260 = 780；列占位 1+1+1+1（整行则 1+3）
+  // 网格合计宽度 + 每行列数：130+260+130+260 = 780；列占位 1+1+1+1
   assert.equal((cfg.grid || []).reduce((s, w) => s + w, 0), 780, '纸面网格宽度必须 = 780px')
   const nCols = cfg.grid.length
   const spans = basic.rows.map((row) => (row.pairs || []).reduce((sum, p) => {
@@ -78,7 +75,7 @@ test('③ 版式：产品名称/应用场景各占一行，客户料号与产品
     const value = p.cells ? (p.cells.length - 1) + (p.vspan || 1) : (p.vspan || 1)
     return sum + label + value
   }, 0))
-  assert.deepEqual(spans, [nCols, nCols, nCols, nCols, nCols, nCols], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
+  assert.deepEqual(spans, [nCols, nCols, nCols, nCols, nCols], `每行列占位必须 = ${nCols}（实测 ${spans.join('/')}）`)
 })
 
 test('② 审批人纸面门禁：未审批不显示，一级/二级分别到点才显示', () => {
