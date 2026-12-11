@@ -156,6 +156,12 @@ public class PrintStationController {
         //   · 改成 **SEMI_LABEL 半成品标识卡** —— 一件一页,版式见 business/semiLabel.js,
         //     代理端按任务里的 `标签` 数组逐张画(每张自带 二维码图)。
         PRINT_TYPES.put("SEMI_LABEL", "半成品标识卡");
+        // 2026-12-11 用户口径(方案 `docs/plans/2026-12-11-工单物料表扫码与打印-实施方案.md` §4):
+        //   「分别注册 WO_MIX_BOM_SHEET 和 WO_ASM_BOM_SHEET。两类可以配置到同一台打印电脑,也可分别配置。」
+        // 两种纸面共用**同一个**绘制分支(`纸面.版式 = A4_TABLE` ⇒ 代理走 Send-TableSheetToPrinter),
+        // 只是标题/列/抬头不同(由服务端 `纸面` 载荷决定),故这里只登记派单键。
+        PRINT_TYPES.put("WO_ASM_BOM_SHEET", "组装物料表");
+        PRINT_TYPES.put("WO_MIX_BOM_SHEET", "混料物料表");
     }
     /**
      * **纸上不打二维码**的打印类型(2026-11-16 用户口径:「二维码也不用打了」)。
@@ -171,7 +177,10 @@ public class PrintStationController {
      * 而且一张任务里有多张标签、每张各带自己的码(见 {@code 标签} 透传)。
      */
     private static final Set<String> NO_QR_TYPES = Set.of(
-            "OTHER_PICK_SLIP", "OTHER_RET_SLIP", "MAT_RET_SLIP");
+            "OTHER_PICK_SLIP", "OTHER_RET_SLIP", "MAT_RET_SLIP",
+            // 2026-12-11:工单物料表(A4 纵向表格)纸上只有抬头 + 明细,本来就没有码;
+            // 它们也不是"以工单码为身份"的现场扫码单(领料单那种),补一个码反而会让纸面多一块黑。
+            "WO_ASM_BOM_SHEET", "WO_MIX_BOM_SHEET");
 
     /** 手机端没带 {@code 类型} 时的默认值(旧调用方兼容;现役只有领料单会入队) */
     private static final String DEFAULT_TYPE = "PICK_SLIP";
@@ -296,6 +305,25 @@ public class PrintStationController {
     @PostMapping("/enqueue")
     public ApiResult<Map<String, Object>> enqueue(@RequestBody Map<String, Object> body) {
         perm.requirePanelView(PANEL_SELF);
+        return ApiResult.ok(enqueueFor(body));
+    }
+
+    /**
+     * 入队主体(**不含权限校验** —— 由调用方按自己的页面验权)。
+     *
+     * <p>2026-12-11 从 {@code /enqueue} 里抽出来,给「工单物料表」这类**有自己的页面权限**的报表复用:
+     * 手机端只有物料表的 {@code view/print} 词、没有「自动打印」({@code PRINT_STATION})的查看权,
+     * 若强制走 {@code /enqueue} 就会被 403 挡在门外。现在:
+     * <ul>
+     *   <li>{@code /enqueue} = {@code requirePanelView(PRINT_STATION)} + 本方法(老调用方行为一个字节不变);</li>
+     *   <li>{@code WoBomSheetController#print} = 验自己的 {@code print} 词 + 本方法。</li>
+     * </ul>
+     * 站点本身的**配置**权(开关/类型勾选/纸型)仍在 {@code /station} 上按 {@code PRINT_STATION} 校验。
+     *
+     * @param body 与 {@code /enqueue} 完全同构(键全中文)
+     * @return 同一份结果(目标站点为空时不抛错,返回 {@code online:false} + 人话原因)
+     */
+    public Map<String, Object> enqueueFor(Map<String, Object> body) {
         sweep();
 
         String type = typeOf(body.get("类型"));
@@ -320,7 +348,7 @@ public class PrintStationController {
                             + "把该电脑的开关打开并勾上「" + typeLabel(type) + "」"
                     : "打印电脑「" + names(subscribed) + "」的自动打印开关是关着的:请在「自动打印」页上打开");
             m.put("类型", type);
-            return ApiResult.ok(m);
+            return m;
         }
 
         String woNo = str(body.get("工单号"));
@@ -415,7 +443,7 @@ public class PrintStationController {
                     + "」;「" + names(offTargets) + "」离线,已缓存等它回来补打");
         }
         m.put("cached", offTargets.size());
-        return ApiResult.ok(m);
+        return m;
     }
 
     // ══════════════════════════ 打印电脑:取任务 / 回报 ══════════════════════════

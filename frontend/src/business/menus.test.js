@@ -368,19 +368,20 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
     ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet',
-      'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileSemiPick', 'mobileReport', 'printStation'])
+      'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileSemiPick', 'mobileWoBomSheet', 'mobileReport', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
     ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET',
-      'MIX_SCAN', 'MIX_SCAN', 'MIX_SCAN', 'SEMI_PICK', 'MOBILE_REPORT', 'PRINT_STATION'])
+      'MIX_SCAN', 'MIX_SCAN', 'MIX_SCAN', 'SEMI_PICK', 'WO_BOM_SHEET', 'MOBILE_REPORT', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
     ['生成工单领料/退料单', '生产领料', '生产退料', '其他领料', '其他退料',
-      '扫码混料', '混料完成确认', '混料记录扫码', '半成品领料', '工序报工', '自动打印'])
+      '扫码混料', '混料完成确认', '混料记录扫码', '半成品领料', '工单物料表', '工序报工', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
     '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
     '/panelx/list/MOBILE_MIX_SCAN',
     '/panelx/list/MOBILE_MIX_CONFIRM', '/panelx/list/MOBILE_MIX_QUERY',
     '/panelx/list/MOBILE_SEMI_PICK',
+    '/panelx/list/MOBILE_WO_BOM_SHEET',
     '/panelx/list/MOBILE_REPORT', '/sys/printStation',
   ])
   // 2026-11-16:其他领料 = 其他出库单(扣库存);其他退料 = 生产退料单(业务类型仍写「生产退料」)
@@ -531,7 +532,7 @@ test('生产计划(2026-10-20 起为一级目录)的明细/统计表挂在所属
   // 2026-10-29 补(合并远端):工序流程追踪卡 PROC_FLOW_CARD 仍留在「生产计划」组,紧跟工单排产。
   // 2026-11-08 补:生产工序进度看板 WORK_ORDER_PROGRESS 紧跟「生产工单」,只读,动作 view/query。
   assert.deepEqual((group().children || []).map((c) => c.panelCode).filter(Boolean),
-    ['ORDER_CONVERT', 'WORK_ORDER_LIST', 'WORK_ORDER_PROGRESS', 'SCHEDULE_BOARD', 'WORK_ORDER_BOARD', 'PROC_FLOW_CARD', 'LINE_LOAD'])
+    ['ORDER_CONVERT', 'WORK_ORDER_LIST', 'WO_BOM_SHEET', 'WORK_ORDER_PROGRESS', 'SCHEDULE_BOARD', 'WORK_ORDER_BOARD', 'PROC_FLOW_CARD', 'LINE_LOAD'])
   // 下架后不该再出现在菜单树里:防"删了数据库却漏删菜单",反之亦然
   const all = JSON.stringify(plan)
   for (const p of ['MANU_ORDER_DETAIL', 'MANU_ORDER_STATS']) {

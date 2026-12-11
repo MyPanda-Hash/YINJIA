@@ -366,6 +366,34 @@ public final class PagePanelRegistry {
      */
     public static final String PROC_FLOW_CARD = "PROC_FLOW_CARD";
 
+    /**
+     * 工单物料表(2026-12-11,新增)—— 一个工单行出两张 **A4 纵向** 物料表:
+     * 「组装物料表」= 该产品在页面显示的直属组装用料;「混料物料表」= `**TB` 半成品的《混料物料清单》。
+     *
+     * <p>方案:`docs/plans/2026-12-11-工单物料表扫码与打印-实施方案.md`;
+     * 实现契约:`docs/development/工单物料表扫码与打印-20261211.md`。
+     *
+     * <p>用户口径(方案 §1/§3):手机端「手机扫码 → 工单物料表」扫工单码预览打印,
+     * 电脑端「生产计划 → 工单物料表」查工单行、切「组装」「混料」页签预览打印。
+     * 两处是**同一个页面级虚拟面板**(不是 yj_panel 单据面板):查询只读工单与清单,
+     * 入队只写打印记录 ⇒ 数据侧零新表,授权照旧落 {@code yj_role_panel}。
+     *
+     * <p>动作按页面真实能力裁剪:
+     * <ul>
+     *   <li>{@code view}  —— 能看到这个菜单 / 打开页面(读接口也按它放行);</li>
+     *   <li>{@code query} —— 查工单行、取预览(与 view 同一条读取判定,矩阵里单独列出便于分岗);</li>
+     *   <li>{@code print} —— 打印:手机入打印站点队列 / 电脑本机出纸(**唯一写动作**,只写打印任务)。</li>
+     * </ul>
+     * 站点配置(开关/勾选打印类型/纸型)仍归 {@link #PRINT_STATION} 的 config 词,本页不碰。
+     */
+    public static final String WO_BOM_SHEET = "WO_BOM_SHEET";
+
+    private static final String[][] WO_BOM_SHEET_ACTIONS = {
+            {"view",  "可见"},
+            {"query", "查询"},
+            {"print", "打印"},
+    };
+
     private static final String[][] ORDER_CONVERT_ACTIONS = {
             {"view",    "可见"},
             {"query",   "查询"},
@@ -691,6 +719,9 @@ public final class PagePanelRegistry {
             new PagePanelDef(WORK_ORDER_LIST, "生产工单", "生产计划", WORK_ORDER_LIST_ACTIONS),
             // 2026-11-08:生产工序进度看板(工单行 × 各道工序进度,点行跳生产工单定位)
             new PagePanelDef(WORK_ORDER_PROGRESS, "生产工序进度看板", "生产计划", WORK_ORDER_PROGRESS_ACTIONS),
+            // 2026-12-11:工单物料表(组装 / 混料两张 A4 纵向纸面)。电脑端挂在「生产计划」,
+            //   手机端入口在「手机扫码」—— 同一张页面面板、同一份权限(手机在车间打纸,电脑在办公室打纸)。
+            new PagePanelDef(WO_BOM_SHEET, "工单物料表", "生产计划", WO_BOM_SHEET_ACTIONS),
             // ══════════ 2026-10-30 新一级目录「手机扫码」(与「生产计划」平级)══════════
             // 生产领料(2026-10-20 首建 → 2026-10-30 重写并迁入本组)、工序报工(2026-10-21 → 迁入本组)
             // 与「自动打印」站点页同属一个一级目录,故 module 一律写「手机扫码」
