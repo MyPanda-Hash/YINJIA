@@ -7,6 +7,9 @@
  *   ⇒ 二维码不再裸印:配一张标识卡,卡面三行 = 物料编码 / 物料批次 / 物料重量,
  *     二维码在**右侧**(与三行并排),一单一卡。
  *
+ * 【2026-12-11 追加】用户口径:「在这个物料重量这里增加对应的单位kg」⇒ 卡面第三行印成
+ *   `物料重量：175 kg`(`labelRows` 里统一补单位,预览与出纸同一份);**二维码第三段仍是纯数字**。
+ *
  * 【卡面三行怎么取(录入页只有 材料名 / 主批次 / 各子批次数量 三样东西)】
  *   物料编码 ← 材料名(现场常直接填物料编码,如 `BK1-D/10`、`Y-S-Z`,见
  *              `docs/development/自制物料检验与入库-20261204.md` §1 第 9 条);
@@ -41,6 +44,31 @@ export const LABEL_SIZE = Object.freeze({ w: 75, h: 100 })
 /** 卡面三行(顺序 = 用户口径的顺序,值不带冒号;冒号由渲染层加) */
 export const LABEL_ROW_KEYS = Object.freeze(['物料编码', '物料批次', '物料重量'])
 
+/**
+ * 物料重量的单位(2026-12-11 用户口径:「在这个物料重量这里增加对应的单位kg」)。
+ *
+ * <p>自制料的「数量」本来就按 kg 记(见 `docs/development/自制物料检验与入库-20261204.md`
+ * §6 第 6 条:入库单 `计量单位 = kg`),所以卡面上直接跟固定单位,不再读档案单位(录入页根本没有单位格)。
+ * 以后若某类自制料不是 kg,再改成从行数据取单位,这一行就是唯一的开关。</p>
+ */
+export const LABEL_WEIGHT_UNIT = 'kg'
+
+/**
+ * 重量 **显示文案** = 数值 + 单位(`175 kg`)。
+ *
+ * <p>⚠ 只管显示,**不参与二维码**:码内容仍是 `材料名#主批次#总数量`(第三段必须是纯数字,
+ * 仓库扫码按段解析、`business/scanPick.js#parseBarcode` 用 `Number()` 取数,带上 `kg` 会解析失败)。</p>
+ *
+ * <p>空值保持空(没称过的单不能印成 `kg` / `0 kg`,现场会以为称过);
+ * 已经手带单位(`90kg` / `90 公斤`)的不再重复补,免得卡面出现 `90kg kg`。</p>
+ */
+export function weightWithUnit(v) {
+  const s = String(v ?? '').trim()
+  if (!s) return ''
+  if (/(?:kg|公斤|千克)$/i.test(s)) return s
+  return s + ' ' + LABEL_WEIGHT_UNIT
+}
+
 /** 取第一个非空值(录入页的键与查询页的键不同名,统一在这里兼容) */
 function pick(...vals) {
   for (const v of vals) {
@@ -67,6 +95,7 @@ function weightText(v) {
  *
  * @param {object} src 见上
  * @returns {{标题:string,物料编码:string,物料批次:string,物料重量:string,二维码内容:string,二维码图:string}}
+ *          ⚠ `物料重量` 是**纯数字**(二维码第三段要用它),`kg` 由 {@link labelRows} 显示时补。
  */
 export function selfmadeLabelOf(src) {
   const s = src || {}
@@ -84,10 +113,15 @@ export function selfmadeLabelOf(src) {
   }
 }
 
-/** 卡面三行(值空就留空,让人手工补;行本身不许消失 —— 少一行现场就不知道那格填什么) */
+/**
+ * 卡面三行(值空就留空,让人手工补;行本身不许消失 —— 少一行现场就不知道那格填什么)。
+ *
+ * <p>「物料重量」这一行**带单位**(`175 kg`,见 {@link weightWithUnit}):预览页/查询页弹窗/出纸
+ * 都读这一个函数,所以三处一次改齐,不会出现"屏幕有 kg、纸上没有"。</p>
+ */
 export function labelRows(label) {
   const l = label || {}
-  return LABEL_ROW_KEYS.map((k) => [k, String(l[k] ?? '').trim()])
+  return LABEL_ROW_KEYS.map((k) => [k, k === '物料重量' ? weightWithUnit(l[k]) : String(l[k] ?? '').trim()])
 }
 
 /** HTML 转义(编码/批次都来自现场数据,不转义会被 `<` 这类字符打断排版) */

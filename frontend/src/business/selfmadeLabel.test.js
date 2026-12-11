@@ -9,12 +9,14 @@
  *  ① 卡面三行 = 物料编码 / 物料批次 / 物料重量(顺序固定,值与录入页字段的映射固定);
  *  ② 物料重量 = 整单总数量,空着就留空(没填过不能印成 0);
  *  ③ 二维码内容仍是 `材料名#主批次#总数量`(2026-12-09 口径,不被卡面改动带跑);
- *  ④ 打印 HTML:一卡一页(分页只加在还有下一张时)、二维码在右侧与三行并排、转义、盒高按毫米写死。
+ *  ④ 打印 HTML:一卡一页(分页只加在还有下一张时)、二维码在右侧与三行并排、转义、盒高按毫米写死;
+ *  ⑤ 2026-12-11 追加:物料重量行带单位 `kg`,但**数据层与二维码仍纯数字**(扫码解析靠纯数字)。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  LABEL_ROW_KEYS, LABEL_SIZE, LABEL_TITLE, labelRows, selfmadeLabelHtml, selfmadeLabelOf,
+  LABEL_ROW_KEYS, LABEL_SIZE, LABEL_TITLE, LABEL_WEIGHT_UNIT, labelRows, selfmadeLabelHtml,
+  selfmadeLabelOf, weightWithUnit,
 } from './selfmadeLabel.js'
 
 test('卡面三行:物料编码 / 物料批次 / 物料重量(顺序 = 用户口径)', () => {
@@ -47,7 +49,31 @@ test('物料重量:没填过的子批次不印成 0;编码/批次没填全就不
 
 test('卡面三行:值空也保留这一行(少一行现场就不知道那格填什么)', () => {
   const rows = labelRows({ 物料编码: 'A', 物料批次: '', 物料重量: '1' })
-  assert.deepEqual(rows, [['物料编码', 'A'], ['物料批次', ''], ['物料重量', '1']])
+  assert.deepEqual(rows, [['物料编码', 'A'], ['物料批次', ''], ['物料重量', '1 kg']])
+})
+
+// 2026-12-11 用户口径:「在这个物料重量这里增加对应的单位kg」
+test('物料重量带单位 kg:值 + 单位、空值不留单位、手带单位不重复补、二维码仍纯数字', () => {
+  assert.equal(LABEL_WEIGHT_UNIT, 'kg')
+  assert.equal(weightWithUnit('175'), '175 kg')
+  assert.equal(weightWithUnit(12.5), '12.5 kg')
+  assert.equal(weightWithUnit(''), '', '空重量不许只剩一个 kg')
+  assert.equal(weightWithUnit(null), '')
+  assert.equal(weightWithUnit('90kg'), '90kg', '已经带单位就不重复补(不做成 90kg kg)')
+  assert.equal(weightWithUnit('90 公斤'), '90 公斤')
+  // 三行里只有物料重量带单位,编码/批次不许被污染
+  const rows = labelRows(selfmadeLabelOf({ 材料名: 'A', 主批次: 'B', 总数量: 175 }))
+  assert.deepEqual(rows, [['物料编码', 'A'], ['物料批次', 'B'], ['物料重量', '175 kg']])
+  // 🔴 二维码内容不许带上单位:仓库扫码按段解析第三段,`Number('175 kg') = NaN` 会扫不动
+  const l = selfmadeLabelOf({ 材料名: 'A', 主批次: 'B', 总数量: 175 })
+  assert.equal(l.物料重量, '175', '卡面数据层仍是纯数字')
+  assert.equal(l.二维码内容, 'A#B#175')
+})
+
+test('打印 HTML:物料重量行印出 175 kg(与预览同一份 labelRows)', () => {
+  const html = selfmadeLabelHtml([selfmadeLabelOf({ 材料名: 'A', 主批次: 'B', 总数量: 175 })])
+  assert.match(html, /物料重量：<\/span><span class="v">175 kg<\/span>/, '第三行 = 175 kg')
+  assert.equal((html.match(/<\/span><span class="v">/g) || []).length, 3, '一张卡仍是三行')
 })
 
 test('打印 HTML:三行 + 二维码在右下 + 转义 + 盒高毫米写死', () => {
