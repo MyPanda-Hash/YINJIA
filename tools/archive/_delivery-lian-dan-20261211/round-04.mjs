@@ -1,7 +1,7 @@
 // 12 行 + 超长供应商名:联单档续页情况、抬头长值是否换行(不许截断/溢出)
 const task = await taskSpace('print-narrow-probe')
 const page = await task.newPage()
-await page.goto('file:///D:/workspace/yinjia/_scratch/print-narrow-probe/dn-roll-many.html', { timeout: 30000 })
+await page.goto('file:///D:/workspace/yinjia/tools/archive/_delivery-lian-dan-20261211/dn-roll-many.html', { timeout: 30000 })
 await page.waitForTimeout(400)
 await page.cdp('Emulation.setEmulatedMedia', { media: 'print' })
 await page.cdp('Emulation.setDeviceMetricsOverride', { width: 881, height: 3000, deviceScaleFactor: 1, mobile: false })

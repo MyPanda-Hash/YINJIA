@@ -328,10 +328,13 @@ test('窄纸兜底:只对窄版面放开抬头的硬最小宽,A4 口径原样保
 test('241×140 联单:纸型选联单才追加压缩档;不选一个字节不进纸面', async () => {
   await printPuOrderNoAmount(PU_DOC, PU_LINES)
   assert.ok(!captured.html.includes('size:241mm 140mm'), '默认(自动/A4)不出现联单纸型')
+  assert.ok(!captured.html.includes('class="lian"'), 'A4 档行表不带 lian 类(纸面 HTML 与加固前逐字一致)')
 
   await printPuOrderNoAmount(PU_DOC, PU_LINES, { paper: 'ROLL241' })
   let html = captured.html
   assert.ok(html.includes('@page{size:241mm 140mm;margin:4mm}'), '联单纸型 = 241×140、边距 4mm')
+  assert.ok(html.includes('<table class="lian">'), '联单行表带 lian 类 ⇒ table-layout:auto(规格列按内容吃宽)')
+  assert.ok(html.includes('table.lian{table-layout:auto}'), '确实声明了自动列宽(等分会把规格串挤成两行)')
   assert.ok(html.indexOf('size:A4 portrait') < html.indexOf('size:241mm 140mm'),
     '联单档必须排在 A4 段之后(同级 @page 后写者胜,否则还是 A4)')
   assert.ok(html.includes('.info .v,.info .v.s{display:inline;min-width:0'), '抬头填写位内联化(省高度且不撑纸边)')

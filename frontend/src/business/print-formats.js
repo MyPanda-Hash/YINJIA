@@ -281,6 +281,9 @@ const PU_SHEET_LIAN_DAN_CSS = '<style>'
   + '.info .v.w{display:block;min-width:0}'
   + '.head{gap:4mm;margin:0 0 4px}'
   + 'th,td{padding:3px 4px;font-size:12px}'
+  // 列宽按内容走(等分会把「粉料规格及要求」这种长串挤成两行),换行只在词边界,实在放不下才断
+  + 'table.lian{table-layout:auto}'
+  + 'table.lian th,table.lian td{word-break:normal;overflow-wrap:break-word}'
   // 联单一页装不下时自然续第 2 张,但**一行不许被劈成两半**(针式机上等于那行数据丢失)
   + 'th,td,tr{break-inside:avoid;page-break-inside:avoid}'
   + 'thead{display:table-header-group}'
@@ -294,6 +297,13 @@ const PU_SHEET_LIAN_DAN_CSS = '<style>'
 const wantsLianDan = (opts) => !!opts && opts.paper === 'ROLL241'
 /** 纸面 CSS 组合:公共块 + (联单档) —— 顺序不能反,同级 @page 后写者胜 */
 const puSheetCss = (opts) => PU_SHEET_CSS + (wantsLianDan(opts) ? PU_SHEET_LIAN_DAN_CSS : '')
+/**
+ * 行表开标签:联单档多一个 `class="lian"`(宽纸不带,纸面 HTML 与加固前逐字一致)。
+ * 为什么要这个类:联单纸 233mm 上 6~9 列若还按 `table-layout:fixed` **等分**,
+ * 「粉料规格及要求」这种长串(`63.1*69*149/44.5*49*149`)会被挤成两行;
+ * 联单档改用 `table-layout:auto`,让规格列按内容吃宽(实测一行放得下)。
+ */
+const puTableOpen = (opts) => (wantsLianDan(opts) ? '<table class="lian"' : '<table') + '><thead><tr>'
 /**
  * 供方/需方签章框(2026-11-11 用户口径):
  *   · **供方「单位名称」带入供应商名称**(以前恒留空让供应商手写);
@@ -340,7 +350,7 @@ export function printPuOrder(doc, lines, opts) {
     + `<span class="f">付款方式：<span class="v s">${esc(doc['付款方式'])}</span></span>`
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
-    + '<table><thead><tr>'
+    + puTableOpen(opts)
     + ['物料编码', '物料名称', '粉料规格及要求', '单价', '单位', '数量', '小计', '交期要求', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
@@ -412,7 +422,7 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
     + '</div>'
-    + '<table><thead><tr>'
+    + puTableOpen(opts)
     + ['物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
@@ -479,7 +489,7 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
     + '</div>'
-    + '<table><thead><tr>'
+    + puTableOpen(opts)
     + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs

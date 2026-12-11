@@ -1,7 +1,13 @@
-// 生成「送货单 / 采购订单 / 合单送货单」打印层 HTML(A4 档 + 241×140 联单档),
-// 供 CDP printToPDF 量页数与版面高度。桩最小 document,把 printInPage 要挂的 innerHTML 截下来。
+/**
+ * gen.mjs —— 用 document 桩 + **仓库真模块**生成 4 份纸面 HTML(2026-12-11)
+ * 产出写入本脚本所在目录:dn-a4.html / dn-roll.html / po-a4.html / po-roll.html / merged-roll.html
+ * 跑法:node D:\workspace\yinjia\tools\archive\_delivery-lian-dan-20261211\gen.mjs
+ */
 import fs from 'node:fs'
 import path from 'node:path'
+
+const REPO = 'D:/workspace/yinjia'
+const OUT = import.meta.dirname // 产物就落在本目录(measure.mjs 从这里读)
 
 const captured = { html: '' }
 function el(tag = 'div') {
@@ -28,7 +34,7 @@ globalThis.window = { addEventListener() {}, removeEventListener() {}, print() {
 globalThis.requestAnimationFrame = (fn) => fn()
 globalThis.alert = (m) => console.error('[alert]', m)
 
-const mod = await import('../../frontend/src/business/print-formats.js')
+const mod = await import('file:///' + REPO + '/frontend/src/business/print-formats.js')
 
 const doc = {
   单据编号: 'YJ-20261203-02', 单据日期: '2026-12-03', 供应商编码: 'YJ-AJ',
@@ -42,7 +48,6 @@ const merged = [
   { 来源订单号: 'YJ-20261203-02', 物料编码: 'YJ-AJ-007', 物料名称: 'PP棉(加长)', 规格型号: '70*80*160', 单位: '套', 数量: 4636, 备注: '含赠品 36' },
 ]
 
-const out = path.join(import.meta.dirname)
 const cases = [
   ['dn-a4.html', () => mod.printPuOrderNoAmount(doc, lines, {})],
   ['dn-roll.html', () => mod.printPuOrderNoAmount(doc, lines, { paper: 'ROLL241' })],
@@ -54,6 +59,6 @@ for (const [name, fn] of cases) {
   captured.html = ''
   await fn()
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>${name}</title></head><body>${captured.html}</body></html>`
-  fs.writeFileSync(path.join(out, name), html, 'utf8')
-  console.log(name, html.length, 'bytes', /size:241mm 140mm/.test(html) ? '[联单档]' : '[A4 档]')
+  fs.writeFileSync(path.join(OUT, name), html, 'utf8')
+  console.log(name, html.length, 'chars', /size:241mm 140mm/.test(html) ? '[联单档]' : '[A4 档]')
 }
