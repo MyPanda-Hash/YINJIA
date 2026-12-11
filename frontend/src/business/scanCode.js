@@ -54,9 +54,14 @@ export function splitScan(raw) {
  * 例:`0@GD-2026-10-0221@1001@M` ⇒ { wo:'GD-2026-10-0221', line:1, kind:'混料' }。
  * 老的三段码(打印工单/任务单上的)没有这一段,{@code kind} 记空串,行为与以前完全一致。
  *
- * @param {string} raw `0@GD-2026-10-0221@1001` 或 `0@GD-2026-10-0221@1001@M`
- * @returns {{ ok: boolean, wo: string, line: number, kind?: '组装'|'混料'|'', reason?: 'empty'|'no-wo' }}
- *          line=0 表示码里没带行号(只有两段)
+ * <p>2026-12-11:**混料每轮一张材料出库单,二维码再加第 5 段 = 本轮单号**
+ * (`0@GD-2026-10-0221@1001@M@LL-2026-12-0007`,方案 §4.1 第 4 条 / §11.2「扫码解析」)。
+ * 多一段不破坏老码:没有第 5 段时 {@code docNo} 记空串。
+ *
+ * @param {string} raw `0@GD-2026-10-0221@1001` / `…@1001@M` / `…@1001@M@LL-2026-12-0007`
+ * @returns {{ ok: boolean, wo: string, line: number, kind?: '组装'|'混料'|'', docNo?: string,
+ *            reason?: 'empty'|'no-wo' }}
+ *          line=0 表示码里没带行号(只有两段);docNo='' 表示码里没带轮次单号
  */
 export function parseWorkOrderCode(raw) {
   const segs = splitScan(raw)
@@ -70,7 +75,22 @@ export function parseWorkOrderCode(raw) {
     // 1000+行号:减去固定前缀;万一厂商换了前缀,退化为「原样当行号」也不会崩
     line = n >= 1000 ? n - 1000 : n
   }
-  return { ok: true, wo, line, kind: kindOf(segs[2]) }
+  return { ok: true, wo, line, kind: kindOf(segs[2]), docNo: docNoOf(segs[3]) }
+}
+
+/**
+ * 工单码第 5 段的「本轮单号」(`''` = 老码,没有这一位)。
+ *
+ * <p>只认**像单据号**的形态(字母-…),防止把「每箱数量」之类纯数字段误当单号 ——
+ * 纯数字一律返回空串(那种码不该在这一层被当成轮次单号)。
+ *
+ * @param {any} seg 第 5 段原文
+ * @returns {string}
+ */
+export function docNoOf(seg) {
+  const s = String(seg == null ? '' : seg).trim()
+  if (!s) return ''
+  return /^[A-Za-z][A-Za-z0-9]*-\S+$/.test(s) ? s : ''
 }
 
 /**

@@ -73,6 +73,16 @@
         {{ tt('扫领料单纸面二维码 → 直接打开对应那张(混料/组装);扫工单码 → 弹窗选混料还是组装。') }}
         {{ tt('已完成和未完成的单据都能打开;括号里带上工单行号(如 0@GD-…@1001)可精确定位') }}
       </div>
+      <!-- 类型筛选(2026-12-11 方案 §4.1):混料没结单前会长期停在「未完成」,
+           和组装的分批单混在一起会越堆越多 —— 只加筛选、不拆页,扫工单码的动线不断。 -->
+      <div class="mp-row mp-row-gap mp-filter">
+        <span class="mp-filter-lab">{{ tt('类型') }}</span>
+        <el-radio-group v-model="kindFilter" size="small" @change="loadList">
+          <el-radio-button label="">{{ tt('全部') }}</el-radio-button>
+          <el-radio-button label="组装">{{ tt('组装') }}</el-radio-button>
+          <el-radio-button label="混料">{{ tt('混料') }}</el-radio-button>
+        </el-radio-group>
+      </div>
     </section>
 
     <!-- ③ 未完成 -->
@@ -93,11 +103,13 @@
           <div class="mp-doc-l1">
             <span class="mp-doc-no mono">{{ d.领料单号 || tt('未生成') }}</span>
             <span class="mp-doc-kind">{{ tt(d.领料类型 || '组装') }}</span>
+            <!-- 2026-12-11(方案 §4.1 第 1 条):组装分批后同类型会出现多行,必须标「第 N 批」 -->
+            <span v-if="Number(d.批次号) > 1" class="mp-doc-batch">{{ tt('第{n}批').replace('{n}', String(d.批次号 || 1)) }}</span>
             <span class="mp-doc-state">{{ d.状态 }}</span>
           </div>
           <div class="mp-doc-l2">
             <span class="mp-doc-wo">{{ d.工单号 }}<i v-if="d.工单行号"> #{{ d.工单行号 }}</i></span>
-            <span class="mp-doc-prog">{{ tt('已领') }} {{ d.已领项数 || 0 }}/{{ d.物料项数 || 0 }}</span>
+            <span class="mp-doc-prog">{{ progText(d) }}</span>
           </div>
           <div class="mp-doc-l3">
             <span class="mp-doc-p">{{ d.产品名称 || d.产品编号 || '—' }}</span>
@@ -133,13 +145,14 @@
           <div class="mp-doc-l1">
             <span class="mp-doc-no mono">{{ d.领料单号 || '—' }}</span>
             <span class="mp-doc-kind">{{ tt(d.领料类型 || '组装') }}</span>
+            <span v-if="Number(d.批次号) > 1" class="mp-doc-batch">{{ tt('第{n}批').replace('{n}', String(d.批次号 || 1)) }}</span>
             <!-- 退料标志(2026-10-30 第三轮):退过料的单在列表里就能认出来 -->
             <span v-if="hasReturn(d)" class="mp-flag" :title="d.退料单号">{{ tt('含退料') }}</span>
             <span class="mp-doc-state is-done">{{ d.状态 }}</span>
           </div>
           <div class="mp-doc-l2">
             <span class="mp-doc-wo">{{ d.工单号 }}<i v-if="d.工单行号"> #{{ d.工单行号 }}</i></span>
-            <span class="mp-doc-prog">{{ tt('已领') }} {{ d.已领项数 || 0 }}/{{ d.物料项数 || 0 }}</span>
+            <span class="mp-doc-prog">{{ progText(d) }}</span>
           </div>
           <div class="mp-doc-l3">
             <span class="mp-doc-p">{{ d.产品名称 || d.产品编号 || '—' }}</span>
@@ -172,6 +185,11 @@ import PickKindDialog from './PickKindDialog.vue'
 const router = useRouter()
 
 const keyword = ref('')
+/**
+ * 类型筛选(2026-12-11,方案 §4.1):'' = 全部 / '组装' / '混料'。
+ * 混料没结单前会长期停在「未完成」,只加筛选、不拆页。
+ */
+const kindFilter = ref('')
 const listLoading = ref(false)
 const locateText = ref('')
 const locateLoading = ref(false)
@@ -352,7 +370,11 @@ async function loadList() {
   clearMsg()
   try {
     const res = await request.get('/px/mobilePick/list', {
-      params: { keyword: String(keyword.value || '').trim() || undefined },
+      params: {
+        keyword: String(keyword.value || '').trim() || undefined,
+        // 2026-12-11:类型筛选(空 = 全部)
+        kind: String(kindFilter.value || '').trim() || undefined,
+      },
     })
     const d = res.data?.data || res.data || {}
     list.open = Array.isArray(d.open) ? d.open : []
@@ -364,6 +386,24 @@ async function loadList() {
   } finally {
     listLoading.value = false
   }
+}
+
+/**
+ * 卡片上的进度文案(2026-12-11,方案 §4.1 第 2 条)。
+ *
+ * <p>🔴 混料为什么不能再用「已领 x/4 项」:`LL-2026-12-0003` 那张单 4 项**都填了 1 kg**
+ * ⇒ 项数 4/4 看着"领完了",实际只领了 1/583 kg —— 项数完全失真。
+ * ⇒ 混料改「已领/需求(数量)」+「已提交 N 次」;组装仍用项数(每批各行是一次性领完)。
+ */
+function progText(d) {
+  const isMix = String(d.领料类型 || '') === '混料'
+  if (!isMix) return `${tt('已领')} ${d.已领项数 || 0}/${d.物料项数 || 0}`
+  const got = fmtQty(d.已领数量合计)
+  const need = fmtQty(d.需求数量合计)
+  const times = Number(d.已提交次数 || 0)
+  // 一次都没提交过、也没有数量快照(老混料单)⇒ 退回项数,别显示 "0/0"
+  if (!(Number(d.需求数量合计) > 0)) return `${tt('已领')} ${d.已领项数 || 0}/${d.物料项数 || 0}`
+  return `${tt('已领')} ${got}/${need}${times > 0 ? ' · ' + tt('已提交{n}次').replace('{n}', String(times)) : ''}`
 }
 
 /**
@@ -380,17 +420,21 @@ async function loadList() {
 async function openByCode(raw) {
   const q = locateQueryOf(raw)
   clearMsg()
-  if (!q.wo) { showErr(tt('请先扫描或输入工单号')); return }
+  if (!q.wo && !q.docNo) { showErr(tt('请先扫描或输入工单号')); return }
   locateLoading.value = true
   try {
     const params = { woNo: q.wo }
     if (q.line > 0) params.line = q.line
     if (q.kind) params.kind = q.kind
+    // 2026-12-11(方案 §4.1 第 4 条):混料每轮一张单,纸面二维码第 5 段是本轮单号 ——
+    //   带上它后端才能定位到**那一轮**所在的台账。
+    if (q.docNo) params.docNo = q.docNo
     const res = await request.get('/px/mobilePick/locate', { params })
     const d = res.data?.data || res.data || {}
-    locateText.value = q.wo
-    // ⚠ 先看「单据[]」再判 found:后端命中整组时 found=true 且带 2 张单(组装在前),
-    //   以前在这里直接 openDoc(d.id) ⇒ 扫工单码永远跳组装、弹窗永远出不来(2026-11-18 实测)。
+    locateText.value = q.wo || q.docNo
+    // ⚠ 先看「单据[]」再判 found:后端命中整组时 found=true 且带多张单(组装各批 + 混料),
+    //   以前在这里直接 openDoc(d.id) ⇒ 扫工单码永远跳组装、弹窗永远出不来(2026-11-18 实测);
+    //   2026-12-11 起同类型还可能有第 2/3 批 ⇒ 一张以上就弹窗让人选。
     const docs = Array.isArray(d.单据) ? d.单据 : []
     if (docs.length > 1) {
       kindDocs.value = docs
@@ -530,16 +574,26 @@ function openDoc(id) {
 .mp-doc.is-done { opacity: .82; }
 .mp-doc-l1 { display: flex; align-items: center; gap: 8px; }
 .mp-doc-no { font-size: 14px; font-weight: 600; }
+/* 领料类型标(2026-11-18 / 2026-12-02):卡片上区分组装 / 混料 */
+.mp-doc-kind { padding: 0 6px; border-radius: 8px; font-size: 11px; background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
 /* 退料标志(2026-10-30 第三轮):含退料的单在列表里一眼可辨 */
 .mp-flag {
   padding: 0 6px; border-radius: 4px; font-size: 11px; white-space: nowrap;
   background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
 }
 .mp-doc-state {
-.mp-doc-kind { padding: 0 6px; border-radius: 8px; font-size: 11px; background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
   margin-left: auto; padding: 0 6px; border-radius: 4px; font-size: 11px;
   background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
 }
+/* 批次标(2026-12-11 方案 §4.1 第 1 条):组装分批后同类型多行,必须标「第 N 批」 */
+.mp-doc-batch {
+  padding: 0 6px; border-radius: 4px; font-size: 11px; white-space: nowrap;
+  background: var(--el-color-primary-light-9); color: var(--el-color-primary);
+}
+/* 类型筛选(2026-12-11 方案 §4.1):只加筛选、不拆页 */
+.mp-filter { flex-wrap: wrap; }
+.mp-filter-lab { flex: none; font-size: 12px; color: var(--el-text-color-secondary); }
+.mp-filter :deep(.el-radio-group) { flex: 1; min-width: 0; }
 .mp-doc-state.is-done { background: var(--el-color-success-light-8); color: var(--el-color-success-dark-2); }
 .mp-doc-l2 { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; font-size: 12px; }
 .mp-doc-wo { color: var(--el-text-color-regular); }

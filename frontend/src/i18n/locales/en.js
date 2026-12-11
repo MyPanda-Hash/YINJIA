@@ -45,7 +45,45 @@ export default {
     logout: 'Sign out',
   },
   biz: {
-    // 2026-12-05 列表页「删除」的勾选删除:剩 0 行不许提交(否则单据变成没有明细的空单)
+    // 2026-12-11 扫码领料:用料表可编辑 + 分批生单 + 混料多轮领料(方案 v4.4)
+    // 2026-12-11 扫码领料分批/多轮:{n} 是占位符,组件里 .replace('{n}', n)
+    //   (与 ErpIntegConfig / OrgAdmin 的既有写法一致,不新增插值机制)
+    '第{n}批': 'Batch {n}',
+    '第{n}轮': 'Round {n}',
+    '已提交{n}次': 'Submitted {n} time(s)',    '用料表': 'Material sheet',
+    '本批生产数量': 'Production qty for this batch',
+    '本批生产数量必须大于 0': 'Production qty for this batch must be greater than 0',
+    '已排定': 'Planned',
+    '已超总计划': 'Over the total plan',
+    '超产只提示,不拦': 'Over-production only warns, never blocks',
+    '历史批次': 'Legacy batch',
+    '历史批次按整单计;如确需再开一批,请手工填写本批生产数量':
+      'Legacy batches count as the whole plan; if you really need another batch, enter the production qty manually',
+    '第几批': 'Batch ',
+    '本批需求': 'Demand for this batch',
+    '本次合计': 'Total this batch',
+    '超需求': 'Over demand',
+    '不勾或填空 = 本批不发(不是删需求);超过需求只提示,不拦':
+      'Unchecked or blank = not issued in this batch (demand is not deleted); exceeding demand only warns, never blocks',
+    '请至少勾选一行物料并填写本次数量': 'Please check at least one material line and fill in a quantity',
+    '生成本批领料单': 'Create picking for this batch',
+    '半成品·不领料': 'Semi-finished · not issued',
+    '这个产品在组装物料清单里没有可用明细': 'No usable lines in the assembly material list for this product',
+    '加载用料表失败': 'Failed to load the material sheet',
+    '用默认': 'Use default',
+    '第几轮': 'Round ',
+    '提交本批': 'Submit this batch',
+    '本批已提交,可以接着领': 'This batch is submitted; you can keep picking',
+    '提交后生成一张本轮的生产领料单(草稿),这张领料单**不封单**,可以接着领下一轮。确定提交?':
+      'A material issue (draft) will be created for this round and the picking document stays open, so you can keep picking. Submit?',
+    '结单': 'Close',
+    '确定结单': 'Close it',
+    '已结单': 'Closed',
+    '结单失败': 'Failed to close',
+    '结单后这张领料单不再继续领料(未领的部分视为不再领)。确定结单?':
+      'After closing, this picking document will not be used for further picking (unpicked demand is abandoned). Close it?',
+    '超领': 'Over-picked',
+    '次': 'times',    // 2026-12-05 列表页「删除」的勾选删除:剩 0 行不许提交(否则单据变成没有明细的空单)
     '这是最后一行明细：删掉会让整张单据没有明细，如要作废整张单据请用「删除单据」':
       'This is the last detail line. Deleting it would leave the document with no details at all; if you want to void the whole document, use "Delete document" instead.',
     // 2026-12-04 来料检验单「合格+不合格 ≠ 送检数量」软确认(提交审批/审核/审批通过前的弹窗)

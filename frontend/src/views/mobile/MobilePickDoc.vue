@@ -55,6 +55,36 @@
       <div class="mp-kv"><span>{{ tt('计量单位') }}</span><b>{{ wo.计量单位 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('生产线') }}</span><b>{{ wo.生产线 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('领料单号') }}</span><b class="mono">{{ doc.领料单号 || '—' }}</b></div>
+      <!-- 2026-12-11 分批(方案 §4.1):组装标「第 N 批」;混料标「已提交 N 次」+ 每轮单号 -->
+      <div v-if="isMix" class="mp-kv">
+        <span>{{ tt('已提交') }}</span>
+        <b class="num">{{ tt('已提交{n}次').replace('{n}', String(rounds.length ? rounds.filter((r) => !r.作废).length : 0)) }}</b>
+      </div>
+      <div v-else class="mp-kv">
+        <span>{{ tt('批次号') }}</span>
+        <b class="num">
+          {{ doc.批次号 || 1 }}
+          <span v-if="doc.历史批次" class="mp-flag">{{ tt('历史批次') }}</span>
+        </b>
+      </div>
+      <div v-if="!isMix && Number(doc.生产数量) > 0" class="mp-kv">
+        <span>{{ tt('本批生产数量') }}</span><b class="num">{{ fmtQty(doc.生产数量) }}</b>
+      </div>
+      <!-- 混料每一轮的单号/时间/合计(方案 §3.3.1):点开能跳到那一轮的生产领料单 -->
+      <div v-if="isMix && rounds.length" class="mp-rounds">
+        <div
+          v-for="r in rounds"
+          :key="r.轮次"
+          class="mp-round"
+          :class="{ 'is-void': r.作废 }"
+        >
+          <span class="mp-round-seq">{{ tt('第{n}轮').replace('{n}', String(r.轮次 || 1)) }}</span>
+          <span class="mono">{{ r.领料单号 }}</span>
+          <span class="num">{{ fmtQty(r.数量合计) }}</span>
+          <span class="mp-round-t">{{ r.提交时间 || '' }}</span>
+          <span v-if="r.作废" class="mp-flag">{{ tt('已作废') }}</span>
+        </div>
+      </div>
       <!-- 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
            2026-11-30 追加:「领料部门默认是账号的所在部门,**可以修改**,部门的下拉带入组织架构里面的部门就可以」)
            ⇒ 未完成的单给下拉(候选 = 组织架构 bs_dept,与「系统功能 → 组织架构 → 部门」同一份档案),
@@ -97,7 +127,12 @@
       </div>
       <div class="mp-kv">
         <span>{{ tt('领料进度') }}</span>
-        <b class="num" :class="{ ok: progress.ok }">{{ progress.done }} / {{ progress.total }}</b>
+        <!-- 2026-12-11:混料按**数量**给进度(项数 4/4 可能只领了 1/583 kg,项数完全失真) -->
+        <b v-if="isMix && Number(doc.需求数量合计) > 0" class="num" :class="{ ok: mixDone }">
+          {{ fmtQty(doc.已领数量合计) }} / {{ fmtQty(doc.需求数量合计) }}
+          <span v-if="doc.超领" class="mp-flag">{{ tt('超领') }}</span>
+        </b>
+        <b v-else class="num" :class="{ ok: progress.ok }">{{ progress.done }} / {{ progress.total }}</b>
       </div>
     </section>
 
@@ -326,12 +361,26 @@
       </template>
       <template v-else>
         <el-button size="large" :loading="printing" @click="reprint">{{ tt('打印二维码') }}</el-button>
+        <!-- 2026-12-11(方案 §3.3 第 6 条):混料「一张单反复领」⇒ 按钮是「提交本批」+「结单」;
+             组装仍是「提交转生产领料单」(一批一次,提交即完成)。 -->
+        <template v-if="!isDone && isMix">
+          <el-button
+            type="primary"
+            size="large"
+            :loading="submitting"
+            :disabled="mixRoundQty <= 0"
+            @click="submit"
+          >
+            {{ tt('提交本批') }}{{ mixRoundQty > 0 ? ' (' + fmtQty(mixRoundQty) + ')' : '' }}
+          </el-button>
+          <el-button size="large" :loading="closing" @click="closeRound">{{ tt('结单') }}</el-button>
+        </template>
         <el-button
-          v-if="!isDone"
+          v-else-if="!isDone"
           type="primary"
           size="large"
           :loading="submitting"
-          :disabled="!progress.ok"
+          :disabled="!progress.ok && !(rows.some((r) => Number(r.数量) > 0 && !r.半成品))"
           @click="submit"
         >
           {{ tt('提交转生产领料单') }}
@@ -509,6 +558,20 @@ async function changeDept(id) {
 }
 
 const isDone = computed(() => String(doc.value.状态 || '') === '已完成')
+
+/** 领料类型(2026-12-11):混料 = 一张单反复领;组装 = 每批一张、提交即完成 */
+const isMix = computed(() => String(doc.value.领料类型 || '') === '混料')
+/** 混料的轮次列表(每轮一张材料出库单;方案 §3.3.1) */
+const rounds = computed(() => (Array.isArray(doc.value.轮次) ? doc.value.轮次 : []))
+/** 本轮已填数量合计(混料「提交本批 (N)」用) */
+const mixRoundQty = computed(() => round4(rows.value
+  .filter((r) => !r.半成品)
+  .reduce((s, r) => s + (Number(r.数量) || 0), 0)))
+/** 混料是否已领满(按数量) */
+const mixDone = computed(() => Number(doc.value.需求数量合计) > 0
+  && Number(doc.value.已领数量合计) + 0.0001 >= Number(doc.value.需求数量合计))
+/** 结单中(混料「结单」按钮的 loading,与「提交本批」分开) */
+const closing = ref(false)
 
 /**
  * 生产领料单是否已被仓管审批(2026-11-01)。
@@ -1103,23 +1166,38 @@ async function reprint() {  printing.value = true
   }
 }
 
-/** 提交领料:全部领完 → 审核 → 生产领料单过账 */
+/**
+ * 提交(2026-12-11:组装与混料**两条语义**,方案 §3.3)。
+ *
+ * <ul>
+ *   <li><b>组装</b>:本批有数量的行 → 一张材料出库单 → 台账置已完成(提交即完成);</li>
+ *   <li><b>混料</b>:本次差额 → 一张材料出库单 + 一条轮次,**不封单**;领满或「结单」才算完成。
+ *       每次提交带 {@code roundToken}(台账id + uuid)做**幂等** —— 连点/断网重发不会建两张单
+ *       (方案 §3.3.2:不能只靠前端防连点)。</li>
+ * </ul>
+ */
 async function submit() {
-  if (!progress.value.ok || isDone.value) return
+  if (isDone.value) return
+  if (!isMix.value && !progress.value.ok && !rows.value.some((r) => Number(r.数量) > 0 && !r.半成品)) return
   try {
     await ElMessageBox.confirm(
-      tt('提交后领料单会审核过账成生产领料单。确定提交?'),
-      tt('提交确认'),
+      isMix.value
+        ? tt('提交后生成一张本轮的生产领料单(草稿),这张领料单**不封单**,可以接着领下一轮。确定提交?')
+        : tt('提交后领料单会审核过账成生产领料单。确定提交?'),
+      isMix.value ? tt('提交本批') : tt('提交确认'),
       { confirmButtonText: tt('确定提交'), cancelButtonText: tt('取消'), type: 'warning' },
     )
   } catch { return }
   submitting.value = true
   clearMsg()
   try {
-    const res = await request.post('/px/mobilePick/submit', { id: docId.value })
+    // 幂等键:同一轮连点两次 / 断网重发 ⇒ 后端返回已建的那一轮,不重复建单(方案 §3.3.2)
+    const body = { id: docId.value }
+    if (isMix.value) body.roundToken = newRoundToken()
+    const res = await request.post('/px/mobilePick/submit', body)
     const d = res.data?.data || res.data || {}
     doc.value = { ...doc.value, 状态: d.状态 || '已完成' }
-    ElMessage.success(tt('已提交:生产领料单已生成'))
+    ElMessage.success(isMix.value && !d.完成 ? tt('本批已提交,可以接着领') : tt('已提交:生产领料单已生成'))
     okText.value = d.说明 || tt('已提交')
     await loadDoc()
   } catch (e) {
@@ -1127,6 +1205,49 @@ async function submit() {
   } finally {
     submitting.value = false
   }
+}
+
+/**
+ * 混料「结单」(方案 §3.3 第 4 条):就是只领这些、不再领了 ⇒ 台账置已完成(完成方式=结单)。
+ *
+ * <p>为什么不希望它被自动重开:手工结单是现场的明确决定,出库单弃审时**不**自动回到未完成
+ * (与「领满」自动完成区分开,靠 {@code 完成方式},方案 §2.4.2)。
+ */
+async function closeRound() {
+  if (isDone.value || closing.value) return
+  try {
+    await ElMessageBox.confirm(
+      tt('结单后这张领料单不再继续领料(未领的部分视为不再领)。确定结单?'),
+      tt('结单'),
+      { confirmButtonText: tt('确定结单'), cancelButtonText: tt('取消'), type: 'warning' },
+    )
+  } catch { return }
+  closing.value = true
+  clearMsg()
+  try {
+    const res = await request.post('/px/mobilePick/close', { id: docId.value })
+    const d = res.data?.data || res.data || {}
+    okText.value = d.说明 || tt('已结单')
+    ElMessage.success(tt('已结单'))
+    await loadDoc()
+  } catch (e) {
+    errText.value = errMsgOf(e) || tt('结单失败')
+  } finally {
+    closing.value = false
+  }
+}
+
+/**
+ * 生成一个**轮次幂等键**(台账id + uuid)。
+ *
+ * <p>为什么放前端:后端每次请求都可能是"同一次点击的重发"(连点、断网重试),
+ * 只有客户端知道"这是不是同一个动作"。后端用 `(台账id, 幂等键)` 的唯一索引兜底(方案 §3.3.2)。
+ */
+function newRoundToken() {
+  const uuid = (typeof crypto !== 'undefined' && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  return `${docId.value}-${uuid}`
 }
 </script>
 
@@ -1286,6 +1407,14 @@ async function submit() {
 .mp-q-lab { font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
 .mp-sep { margin: 0 1px; color: var(--el-text-color-placeholder); font-weight: 400; }
 .mp-line-qty i { font-style: normal; font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
+
+/* 混料轮次列表(2026-12-11 方案 §3.3.1):一轮一行,单号/合计/时间,作废的置灰 */
+.mp-rounds { margin-top: 6px; border-top: 1px dashed var(--el-border-color-lighter); padding-top: 6px; }
+.mp-round { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 12px; }
+.mp-round.is-void { opacity: .55; text-decoration: line-through; }
+.mp-round-seq { flex: none; color: var(--el-text-color-secondary); }
+.mp-round-t { margin-left: auto; color: var(--el-text-color-placeholder); font-size: 11px; }
+.mp-round .num { font-variant-numeric: tabular-nums; }
 
 /* 已完成单的退料引导 */
 .mp-retire-cta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

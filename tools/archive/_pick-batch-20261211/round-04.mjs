@@ -1,0 +1,21 @@
+// round-04:登录(填账号+口令,校验值)→ 等路由离开 /login → 进开单工作台
+const task = await taskSpace(21)
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:8091/#/login', { timeout: 60000 })
+await page.waitForSelector('input[placeholder="请输入登录账号"]', { state: 'visible' })
+await page.fill('css=input[placeholder="请输入登录账号"]', 'admin')
+await page.fill('css=input[placeholder="请输入登录密码"]', '123456')
+await page.waitForTimeout(300)
+const vals = await page.evaluate(() => {
+  const a = document.querySelector('input[placeholder="请输入登录账号"]')
+  const p = document.querySelector('input[placeholder="请输入登录密码"]')
+  return { user: a && a.value, passLen: p ? p.value.length : -1 }
+})
+console.log(vals)
+await page.click('css=button:has-text("进入系统")')
+await page.waitForFunction(() => !location.hash.includes('login'), undefined, { timeout: 20000 })
+console.log({ url: await page.url() })
+await page.goto('http://127.0.0.1:8091/#/panelx/list/MOBILE_PICK_CREATE', { timeout: 60000 })
+await page.waitForTimeout(3000)
+console.log({ url2: await page.url() })
+console.log((await page.snapshot({ scope: 'full_page' })).slice(0, 4000))

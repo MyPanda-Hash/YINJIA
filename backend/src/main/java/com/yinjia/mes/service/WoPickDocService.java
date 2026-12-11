@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 「手机扫码 · 生产领料」配对台账服务(2026-10-30)。
+ * 「手机扫码 · 生产领料」配对台账服务(2026-10-30;2026-12-11 分批 + 混料多轮改造)。
  *
  * <p>用户口径(2026-10-30):「把生产领料和工序报工这两个 app 的面版重新放在一个新的『手机扫码』
  * (和生产计划平级)导航下。工序报工不变。生产领料重写。……先做一个『生成工单领料/退料单』,
@@ -29,19 +29,24 @@ import java.util.Map;
  * 按 {@code kucun(物料,仓库,批号)} 写入。台账只记单号与进度,不碰数量与批次
  * (所以它不改变 `docs/development/上线前必验-库存批次追溯.md` §五 的任何验收口径)。
  *
- * <h3>为什么这张表必须有(而不是靠单号反查)</h3>
- * <ol>
- *   <li>领料单({@code bd_material_out})与退料单({@code bd_other_in})是两张**不同面板**的单据,
- *       库里没有任何互相指向的列 ⇒ 不记台账就分不清哪张单配哪张;</li>
- *   <li>2026-10-18 起容许多张领料单挂同一工单行 ⇒ 按「加工单号 + 工单行号」反查一次会捞出一堆;</li>
- *   <li>用户要求列表页分「未完成 / 已完成」两组 ⇒ 需要地方记录"这一对领满了没有"。</li>
- * </ol>
+ * <h3>2026-12-11 两类「多张」的区别(方案 v4.4 §3.3,必须分清)</h3>
+ * <pre>
+ *   组装领料:每批一张台账(批次号 1/2/3),索引 (工单号,工单行号,领料类型,批次号) WHERE 状态&lt;&gt;'已作废'
+ *   混料领料:始终一张台账(需求是完整的),同一张单**反复领** —— 每次提交出一张材料出库单,
+ *            轮次逐条落 {@code wo_pick_round}(见 {@link WoPickRoundService}),台账不封单
+ * </pre>
+ * 所以 {@link #listActive} 对一个工单行可能返回 2 张以上(组装第 1/2 批 + 混料),
+ * 界面上**必须全都列出来** —— 用户 2026-12-11 报障「两张单没法被同时查看到,
+ * 只能显示第一次生成的领料单种类」正是这里被 {@code TOP 1} 掐掉的。
  *
- * <h3>唯一约束 = 防连扫两下</h3>
- * {@code UX_wo_pick_doc_wo(工单号,工单行号,领料类型) WHERE 状态 <> '已作废'} ——
- * 同一工单行的**同一种领料**(组装 / 混料)只能有一张有效单;
- * 但组装与混料是两张**不同的**单,各占一行(2026-11-18 起,索引已加「领料类型」)。
- * 作废后允许重新生单(现场"开错了,作废重开"是常规操作),所以过滤条件里排除已作废。
+ * <h3>数量口径(方案 §2.4.1,唯一口径)</h3>
+ * <ul>
+ *   <li>本次录入 = {@code wo_pick_line.实领数量}(本轮现场填、还没提交);</li>
+ *   <li>已提交待审核 = 已生成生产领料单、仓管还没审核({@code bl_material_out} 明细,单据为草稿);</li>
+ *   <li>已审核过账 = 仓管已审核({@code yj_doc_status.shr} 非空);</li>
+ *   <li><b>已领 = 已提交待审核 + 已审核过账</b>,未提交的实领**不计入**;
+ *       汇总在 {@code MobilePickController.pickedQtyByCode} 里按领料类型分开算。</li>
+ * </ul>
  */
 @Service
 public class WoPickDocService {
@@ -50,6 +55,14 @@ public class WoPickDocService {
     public static final String STATE_OPEN = "未完成";
     public static final String STATE_DONE = "已完成";
     public static final String STATE_VOID = "已作废";
+
+    // ── 完成方式(2026-12-11,方案 §2.4.2;数据键不翻译)──────────────────────────
+    /** 组装批次 / 迁移前的老混料单:提交即完成 */
+    public static final String FINISH_SUBMIT = "提交";
+    /** 混料领满自动完成 —— 出库单弃审时可**自动重开** */
+    public static final String FINISH_FULL = "领满";
+    /** 混料手工结单 —— 现场明确"就领这些、不再领了",**不自动重开** */
+    public static final String FINISH_CLOSE = "结单";
 
     // ── 领料类型(2026-11-18,数据键不翻译)──────────────────────────────────────
     /**
@@ -77,17 +90,29 @@ public class WoPickDocService {
      * 台账一行(领域对象;给调用方用,避免到处 Map 取值)。
      *
      * <p>{@code pickKind} = 领料类型({@link #KIND_ASSEMBLY} / {@link #KIND_MIX}):
-     * 同一工单行可以有**两张**有效单,靠它区分(唯一索引也是 工单号+工单行号+领料类型)。
+     * 同一工单行可以有**两张以上**有效单,靠它 + {@code batchNo} 区分。
      *
      * <p>{@code deptCode / deptName} = 领料部门(2026-11-30 新增):生成时默认取**创建人账号
      * 所属部门**({@code yj_user.dept_id → bs_dept}),手机端单据页可改;
      * 《生产领料单》纸面抬头「领料部门」与提交生成的生产领料单头都用这一份。
+     *
+     * <p>2026-12-11 新增(分批 / 快照 / 回退;方案 §3.5、§2.4.2):
+     * <ul>
+     *   <li>{@code batchNo} —— 组装"第 N 批";混料恒 1;</li>
+     *   <li>{@code prodQty} —— **本批生产数量**。可为 <b>null</b>:迁移前的旧组装台账没有这一列,
+     *       而且无法可靠反推(老单只存了需求数量,当时用哪个 pl_sl 算的没留痕)。
+     *       运行时按 {@code COALESCE(生产数量, pl_sl)} 计 = "整单占满",见
+     *       {@link #sumBatchProdQty};</li>
+     *   <li>{@code bomNo / bomVer} —— 本批依据的 BOM 快照(可追溯"这批按哪版领的");</li>
+     *   <li>{@code finishMode} —— 提交 / 领满 / 结单(回退时区分自动完成与手工结单)。</li>
+     * </ul>
      */
     public record PickDoc(long id, String woNo, int woLine, String productCode, String productName,
                           String outNo, String backNo, String pickKind, String state,
                           int itemCount, int doneCount,
                           int printCount, String creator, Timestamp createAt, String submitter, Timestamp submitAt,
-                          String deptCode, String deptName) { }
+                          String deptCode, String deptName,
+                          int batchNo, Double prodQty, String bomNo, String bomVer, String finishMode) { }
 
     /** 台账表在不在(测试库可能还没跑迁移;不在时调用方要给出可读提示而不是 500) */
     public boolean tableReady() {
@@ -99,17 +124,15 @@ public class WoPickDocService {
     /**
      * 查该工单行**当前有效**的那一对单据。
      *
-     * <p>⚠ 2026-11-18 起一个工单行最多有**两张**单(组装 / 混料)⇒ 本方法只返回**组装**那张
-     * (旧调用方的语义保持不变);要取混料那张用 {@link #findActive(String, int, String)}。
-     *
-     * @return 没有则 null(已作废的不算 —— 作废后现场可以重新生单)
+     * <p>⚠ 2026-11-18 起一个工单行最多有**两张**单(组装 / 混料),2026-12-11 起组装还能有多批
+     * ⇒ 本方法只返回**组装**那张(旧调用方的语义保持不变);要取全部用 {@link #listActive}。
      */
     public PickDoc findActive(String woNo, int woLine) {
         return findActive(woNo, woLine, KIND_ASSEMBLY);
     }
 
     /**
-     * 查该工单行 + 该领料类型下**当前有效**的单据。
+     * 查该工单行 + 该领料类型下**当前有效**的单据(多批时取"未完成优先、批号最大"的那张)。
      *
      * @param kind {@link #KIND_ASSEMBLY} / {@link #KIND_MIX}
      * @return 没有则 null
@@ -118,9 +141,22 @@ public class WoPickDocService {
         if (woNo == null || woNo.isBlank() || !tableReady()) return null;
         List<PickDoc> rows = jdbc.query(
                 SQL_SELECT + " WHERE 工单号 = ? AND 工单行号 = ? AND ISNULL(领料类型,N'"
-                        + KIND_ASSEMBLY + "') = ? AND 状态 <> ?",
+                        + KIND_ASSEMBLY + "') = ? AND 状态 <> ?"
+                        + " ORDER BY CASE WHEN 状态 = N'" + STATE_OPEN + "' THEN 0 ELSE 1 END, 批次号 DESC, id DESC",
                 ROW_MAPPER,
                 woNo.trim(), woLine, kind == null || kind.isBlank() ? KIND_ASSEMBLY : kind.trim(), STATE_VOID);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 同类型下**未完成**的那一批(组装"还有一批在途"判据;混料同理) */
+    public PickDoc findOpen(String woNo, int woLine, String kind) {
+        if (woNo == null || woNo.isBlank() || !tableReady()) return null;
+        List<PickDoc> rows = jdbc.query(
+                SQL_SELECT + " WHERE 工单号 = ? AND 工单行号 = ? AND ISNULL(领料类型,N'"
+                        + KIND_ASSEMBLY + "') = ? AND 状态 = ?"
+                        + " ORDER BY 批次号 DESC, id DESC",
+                ROW_MAPPER,
+                woNo.trim(), woLine, kind == null || kind.isBlank() ? KIND_ASSEMBLY : kind.trim(), STATE_OPEN);
         return rows.isEmpty() ? null : rows.get(0);
     }
 
@@ -132,16 +168,17 @@ public class WoPickDocService {
     }
 
     /**
-     * 该工单行下**所有**有效单(组装 + 混料),按创建先后。
+     * 该工单行下**所有**有效单(组装各批 + 混料),按 类型(组装在前)→ 批次 → 创建先后。
      *
-     * <p>生产领料列表/扫码定位要一次看到两张单 —— 用户口径(2026-11-18):
-     * 「一个工单行会同时出现两张单时都能列出、都能点进去」。
+     * <p>生产领料列表/扫码定位要一次看到全部单 —— 用户口径(2026-11-18):
+     * 「一个工单行会同时出现两张单时都能列出、都能点进去」;
+     * 2026-12-11 追加「分批之后同一类型会有第 2、3 批,弹窗选不到具体那张」⇒ 带批次一起列。
      */
     public List<PickDoc> listActive(String woNo, int woLine) {
         if (woNo == null || woNo.isBlank() || !tableReady()) return List.of();
         String sql = SQL_SELECT + " WHERE 工单号 = ? AND 工单行号 = ? AND 状态 <> ?"
                 + " ORDER BY CASE ISNULL(领料类型,N'" + KIND_ASSEMBLY + "')"
-                + "   WHEN N'" + KIND_ASSEMBLY + "' THEN 0 ELSE 1 END, id";
+                + "   WHEN N'" + KIND_ASSEMBLY + "' THEN 0 ELSE 1 END, 批次号, id";
         return jdbc.query(sql, ROW_MAPPER, woNo.trim(), woLine, STATE_VOID);
     }
 
@@ -150,7 +187,9 @@ public class WoPickDocService {
             "SELECT id, 工单号, 工单行号, 产品编号, 产品名称, 领料单号, 退料单号,"
                     + " ISNULL(领料类型,N'" + KIND_ASSEMBLY + "') AS 领料类型, 状态,"
                     + " 物料项数, 已领项数, 打印次数, 创建人, 创建时间, 提交人, 提交时间,"
-                    + " ISNULL(领料部门编码,N'') AS 领料部门编码, ISNULL(领料部门名称,N'') AS 领料部门名称"
+                    + " ISNULL(领料部门编码,N'') AS 领料部门编码, ISNULL(领料部门名称,N'') AS 领料部门名称,"
+                    + " ISNULL(批次号,1) AS 批次号, 生产数量, ISNULL(BOM单据编号,N'') AS BOM单据编号,"
+                    + " ISNULL(BOM版本号,N'') AS BOM版本号, ISNULL(完成方式,N'') AS 完成方式"
                     + " FROM dbo.wo_pick_doc";
 
     private static final org.springframework.jdbc.core.RowMapper<PickDoc> ROW_MAPPER =
@@ -161,14 +200,22 @@ public class WoPickDocService {
                     rs.getInt("物料项数"), rs.getInt("已领项数"), rs.getInt("打印次数"),
                     rs.getString("创建人"), rs.getTimestamp("创建时间"),
                     rs.getString("提交人"), rs.getTimestamp("提交时间"),
-                    rs.getString("领料部门编码"), rs.getString("领料部门名称"));
+                    rs.getString("领料部门编码"), rs.getString("领料部门名称"),
+                    rs.getInt("批次号"), decimalOrNull(rs, "生产数量"),
+                    rs.getString("BOM单据编号"), rs.getString("BOM版本号"), rs.getString("完成方式"));
+
+    /** DECIMAL 列 → Double(空值保留 null;方案 §3.5:历史批次的 生产数量 必须能区分"没记"与"记了 0") */
+    private static Double decimalOrNull(java.sql.ResultSet rs, String col) throws java.sql.SQLException {
+        java.math.BigDecimal v = rs.getBigDecimal(col);
+        return v == null ? null : v.doubleValue();
+    }
 
     /**
      * 新建一对单据的台账行(生单成功后调用)。
      *
-     * <p>⚠ 并发:同一工单行在两个手机同时扫时,唯一约束会让后到的那条抛 {@link DuplicateKeyException}。
-     * 调用方必须捕获它并给出「该工单行已经开过单了」—— **不要**吞掉当成成功,
-     * 否则会出现"库里一对单、台账一对单、界面却说生成了两对"。
+     * <p>⚠ 并发:同一工单行 + 同类型 + 同批次在两台手机同时扫时,唯一约束会让后到的那条抛
+     * {@link DuplicateKeyException}。调用方必须捕获它并给出「该工单行已经开过这一批了」——
+     * **不要**吞掉当成成功,否则会出现"库里一对单、台账一对单、界面却说生成了两对"。
      *
      * @param itemCount 按 BOM 表展开的物料项数(只数需要真领料的行,半成品不算)
      * @param pickKind  领料类型({@link #KIND_ASSEMBLY} / {@link #KIND_MIX})
@@ -179,13 +226,27 @@ public class WoPickDocService {
     }
 
     /**
-     * 新建台账行(带领料类型;2026-11-18「一张工单行两张领料单」)。
+     * 新建台账行(带领料类型;2026-11-18「一张工单行两张领料单」)—— 默认批次 1、无生产数量快照。
      *
-     * <p>⚠ 并发与唯一约束:索引是 (工单号, 工单行号, 领料类型),**同类型**再开一次才会撞;
-     * 组装与混料各占一行,互不影响。
+     * <p>⚠ 并发与唯一约束:索引是 (工单号, 工单行号, 领料类型, 批次号) WHERE 状态&lt;&gt;'已作废',
+     * **同类型同批次**再开一次才会撞;组装各批与混料各占一行,互不影响。
      */
     public long insert(String woNo, int woLine, String productCode, String productName,
                        String outNo, String backNo, int itemCount, String user, String pickKind) {
+        return insert(woNo, woLine, productCode, productName, outNo, backNo, itemCount, user, pickKind, 1, null, "", "");
+    }
+
+    /**
+     * 新建台账行(**带批次号 + 生产数量 + BOM 快照**;2026-12-11 分批生单用)。
+     *
+     * @param batchNo 批次号(组装"第 N 批";混料传 1)
+     * @param prodQty 本批生产数量(null = 不记快照;混料不需要)
+     * @param bomNo   BOM 单据编号快照(临时工单用料为空)
+     * @param bomVer  BOM 版本号快照
+     */
+    public long insert(String woNo, int woLine, String productCode, String productName,
+                       String outNo, String backNo, int itemCount, String user, String pickKind,
+                       int batchNo, Double prodQty, String bomNo, String bomVer) {
         KeyHolder kh = new GeneratedKeyHolder();
         LocalDateTime now = LocalDateTime.now();
         jdbc.update(con -> {
@@ -193,8 +254,9 @@ public class WoPickDocService {
                     "INSERT INTO dbo.wo_pick_doc"
                             + " (工单号, 工单行号, 产品编号, 产品名称, 领料单号, 退料单号, 状态,"
                             + "  物料项数, 已领项数, 打印次数, 创建人, 创建时间, 领料类型,"
+                            + "  批次号, 生产数量, BOM单据编号, BOM版本号,"
                             + "  asp_user1, asp_time1, asp_user2, asp_time2, asp_cancel)"
-                            + " VALUES (?,?,?,?,?,?,?,?,0,0,?,?,?,?,?,?,?,'N')",
+                            + " VALUES (?,?,?,?,?,?,?,?,0,0,?,?,?,?,?,?,?,?,?,?,?,'N')",
                     Statement.RETURN_GENERATED_KEYS);
             ps.setString(1, woNo.trim());
             ps.setInt(2, woLine);
@@ -207,10 +269,14 @@ public class WoPickDocService {
             ps.setString(9, user);
             ps.setTimestamp(10, Timestamp.valueOf(now));
             ps.setString(11, pickKind == null || pickKind.isBlank() ? KIND_ASSEMBLY : pickKind.trim());
-            ps.setString(12, user);
-            ps.setTimestamp(13, Timestamp.valueOf(now));
-            ps.setString(14, user);
-            ps.setTimestamp(15, Timestamp.valueOf(now));
+            ps.setInt(12, Math.max(1, batchNo));
+            if (prodQty == null) ps.setNull(13, java.sql.Types.DECIMAL); else ps.setDouble(13, prodQty);
+            ps.setString(14, blankToNull(bomNo));
+            ps.setString(15, blankToNull(bomVer));
+            ps.setString(16, user);
+            ps.setTimestamp(17, Timestamp.valueOf(now));
+            ps.setString(18, user);
+            ps.setTimestamp(19, Timestamp.valueOf(now));
             return ps;
         }, kh);
         Number k = kh.getKey();
@@ -219,12 +285,67 @@ public class WoPickDocService {
     }
 
     /**
+     * 该工单行 + 该领料类型下**下一个批次号** = 现有最大 + 1(2026-12-11 分批)。
+     *
+     * <p>⚠ 并发(方案 §13.1):调用方必须把本方法与 {@link #insert} 放在**同一个事务**里,
+     * 且对工单行加锁({@code WITH (UPDLOCK, ROWLOCK)});撞唯一键就回退重取。
+     * 这里只给"当前值",不做加锁。
+     */
+    public int nextBatchNo(String woNo, int woLine, String kind) {
+        if (woNo == null || woNo.isBlank() || !tableReady()) return 1;
+        Integer n = jdbc.queryForObject(
+                "SELECT ISNULL(MAX(批次号),0) + 1 FROM dbo.wo_pick_doc"
+                        + " WHERE 工单号 = ? AND 工单行号 = ? AND ISNULL(领料类型,N'" + KIND_ASSEMBLY + "') = ?",
+                Integer.class, woNo.trim(), woLine, kind == null || kind.isBlank() ? KIND_ASSEMBLY : kind.trim());
+        return n == null || n < 1 ? 1 : n;
+    }
+
+    /**
+     * 该工单行**已排定的生产数量合计**(方案 §3.5 的 Σ)。
+     *
+     * <pre>
+     *   Σ = Σ(该工单行 状态 &lt;&gt; '已作废' 的 wo_pick_doc.生产数量,空的按 Q 计)
+     * </pre>
+     *
+     * <p>口径三条(逐条对应方案 §3.5 的表):
+     * <ol>
+     *   <li>未完成 / 已完成 的批次**都计入**(生产量已排定,不能再排给下一批);</li>
+     *   <li>**已作废**的不计入 —— 没生产,剩余量要放回去,重新生单时自动回补;</li>
+     *   <li>只统计 **组装**:混料台账不记生产数量(它的一张单吃整单需求),把它算进来会把
+     *       组装的默认本批生产数量吃成 0。</li>
+     * </ol>
+     *
+     * <p>历史批次没有生产数量(迁移前的老组装台账,见 {@link PickDoc#prodQty})⇒ 按
+     * {@code fallbackQty}(= pl_sl)计,即"整单占满":默认本批 = 0,不会重复给整单量。
+     *
+     * @param fallbackQty 工单行排产数量 pl_sl
+     */
+    public double sumBatchProdQty(String woNo, int woLine, double fallbackQty) {
+        if (woNo == null || woNo.isBlank() || !tableReady()) return 0;
+        Double n = jdbc.queryForObject(
+                "SELECT ISNULL(SUM(COALESCE(生产数量, ?)),0) FROM dbo.wo_pick_doc"
+                        + " WHERE 工单号 = ? AND 工单行号 = ? AND ISNULL(领料类型,N'" + KIND_ASSEMBLY + "') = ?"
+                        + "   AND 状态 <> ?",
+                Double.class, fallbackQty, woNo.trim(), woLine,
+                kindOf(KIND_ASSEMBLY), STATE_VOID);
+        return n == null ? 0 : n;
+    }
+
+    /** 该工单行是否已有**未作废的组装批次**(用于"BOM 已变更"提示与重复扫判定) */
+    public PickDoc firstAssemblyBatch(String woNo, int woLine) {
+        if (woNo == null || woNo.isBlank() || !tableReady()) return null;
+        List<PickDoc> rows = jdbc.query(
+                SQL_SELECT + " WHERE 工单号 = ? AND 工单行号 = ? AND ISNULL(领料类型,N'"
+                        + KIND_ASSEMBLY + "') = ? AND 状态 <> ? ORDER BY 批次号, id",
+                ROW_MAPPER, woNo.trim(), woLine, KIND_ASSEMBLY, STATE_VOID);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /**
      * 刷新领料进度(每次扫码核销 / 打开单据时调用)。
      *
      * @param done  已领到数量的物料项数
      * @param total 按 BOM 展开的物料项数
-     * @return 更新后的状态(仍由 {@link #STATE_OPEN} 保持 —— **领满不等于完成**,
-     *         用户口径是「全部领料完成后才可以提交转成生产领料单」,完成态由提交那一刻置)
      */
     public void updateProgress(long id, int done, int total, String user) {
         jdbc.update("UPDATE dbo.wo_pick_doc SET 已领项数 = ?, 物料项数 = ?,"
@@ -260,14 +381,70 @@ public class WoPickDocService {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    /** 提交成功 → 已完成(记提交人/时间)。调用方负责在此之前真正过账。 */
-    public void markDone(long id, String user) {
-        jdbc.update("UPDATE dbo.wo_pick_doc SET 状态 = ?, 提交人 = ?, 提交时间 = SYSDATETIME(),"
-                        + " asp_user2 = ?, asp_time2 = SYSDATETIME() WHERE id = ?",
-                STATE_DONE, user, user, id);
+    /**
+     * 写回台账的**领料单号**(2026-12-11)。
+     *
+     * <p>两种情形会用到:
+     * <ol>
+     *   <li>上一张出库单作废 ⇒ 预留号被释放(清空),重新提交时另取新号 ⇒ 把新号写回台账;</li>
+     *   <li>混料每一轮的首轮/后续轮号变化时,台账始终显示**首轮**的号(其余在 wo_pick_round)。</li>
+     * </ol>
+     *
+     * @param outNo 新单号(空串 = 清空)
+     */
+    public boolean setOutNo(long id, String outNo, String user) {
+        if (id <= 0 || !tableReady()) return false;
+        return jdbc.update("UPDATE dbo.wo_pick_doc SET 领料单号 = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                        + " WHERE id = ? AND 状态 <> ?",
+                blankToNull(outNo), user, id, STATE_VOID) > 0;
     }
 
-    /** 作废(空单整单作废:退料没做、领料也放弃时)。作废后该工单行可重新生单。 */
+    /**
+     * 提交成功 → 已完成(记提交人/时间 + **完成方式**)。调用方负责在此之前真正建单。
+     *
+     * @param finishMode {@link #FINISH_SUBMIT} / {@link #FINISH_FULL} / {@link #FINISH_CLOSE}
+     */
+    public void markDone(long id, String finishMode, String user) {
+        jdbc.update("UPDATE dbo.wo_pick_doc SET 状态 = ?, 提交人 = ?, 提交时间 = SYSDATETIME(),"
+                        + " 完成方式 = ?, asp_user2 = ?, asp_time2 = SYSDATETIME() WHERE id = ?",
+                STATE_DONE, user, finishMode == null || finishMode.isBlank() ? FINISH_SUBMIT : finishMode,
+                user, id);
+    }
+
+    /** 兼容旧调用(不关心完成方式时按「提交」记) */
+    public void markDone(long id, String user) {
+        markDone(id, FINISH_SUBMIT, user);
+    }
+
+    /**
+     * 出库单作废/弃审后**重开**台账(方案 §2.4.2)。
+     *
+     * <p>只有**自动完成**的才自动重开:
+     * <ul>
+     *   <li>{@code 领满} ⇒ 置回未完成(领不满是因为那一轮的账被作废了);</li>
+     *   <li>{@code 结单} ⇒ **不重开** —— 手工结单是现场明确"就领这些",要重开得走「撤销结单」;</li>
+     *   <li>{@code 提交}(组装批次 / 迁移前的老混料单)⇒ 置回未完成(该批可重新提交)。</li>
+     * </ul>
+     *
+     * @return 是否真的重开了
+     */
+    public boolean reopen(long id, String user) {
+        if (id <= 0 || !tableReady()) return false;
+        int n = jdbc.update("UPDATE dbo.wo_pick_doc SET 状态 = ?, 完成方式 = NULL,"
+                        + " 提交人 = NULL, 提交时间 = NULL,"
+                        + " asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                        + " WHERE id = ? AND 状态 = ? AND ISNULL(完成方式, N'') <> ?",
+                STATE_OPEN, user, id, STATE_DONE, FINISH_CLOSE);
+        if (n > 0) return true;
+        // 完成方式为空的老数据(迁移前就已完成、且回填没覆盖到的)也允许按「提交」重开
+        return jdbc.update("UPDATE dbo.wo_pick_doc SET 状态 = ?, 完成方式 = NULL,"
+                        + " 提交人 = NULL, 提交时间 = NULL,"
+                        + " asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                        + " WHERE id = ? AND 状态 = ? AND ISNULL(完成方式, N'') = N''",
+                STATE_OPEN, user, id, STATE_DONE) > 0;
+    }
+
+    /** 作废(空单整单作废:退料没做、领料也放弃时)。作废后该工单行可重新生单(索引已带作废过滤)。 */
     public void markVoid(long id, String user) {
         jdbc.update("UPDATE dbo.wo_pick_doc SET 状态 = ?, asp_user2 = ?, asp_time2 = SYSDATETIME(),"
                         + " asp_cancel = 'Y' WHERE id = ?",
@@ -302,7 +479,8 @@ public class WoPickDocService {
                 + " WHERE id = ?", String.join(",", parts), user, id);
     }
 
-    /** 打印留痕:生单时自动打一次、单据里重打,每次 +1(用户口径「生成生产领料单的时候自动打印一次」) */    public void bumpPrint(long id, String user) {
+    /** 打印留痕:生单时自动打一次、单据里重打,每次 +1(用户口径「生成生产领料单的时候自动打印一次」) */
+    public void bumpPrint(long id, String user) {
         jdbc.update("UPDATE dbo.wo_pick_doc SET 打印次数 = ISNULL(打印次数,0) + 1,"
                         + " 打印时间 = SYSDATETIME(), asp_user2 = ?, asp_time2 = SYSDATETIME() WHERE id = ?",
                 user, id);
@@ -315,21 +493,39 @@ public class WoPickDocService {
      * <p>两组**分别来一条 SQL**,而不是一次全捞回来在前端分:一个车间跑久了未完成组会很长,
      * 已完成的更多 —— 一次捞回来前端分组等于把整表搬到手机上。
      *
-     * @param state     未完成 / 已完成
-     * @param keyword   工单号 / 领料单号 / 退料单号 / 产品名称 的模糊匹配(空=不过滤)
+     * <p>2026-12-11(方案 §4.1)卡片要能分清"同类型一行变多行(组装)、一单跑多轮(混料)":
+     * 补 {@code 批次号} 与 {@code 已提交次数},并让 keyword **兼容任意一轮的领料单号**
+     * (以前只查 {@code wo_pick_doc.领料单号},而它只存首轮 —— 第 2 轮的单号搜不到)。
+     *
+     * @param state     未完成 / 已完成(空 = 两组都算,仅内部使用)
+     * @param keyword   工单号 / 领料单号(含轮次) / 退料单号 / 产品名称 的模糊匹配(空=不过滤)
      * @param pageSize  每组最多取多少行
+     * @param kind      领料类型筛选(空 = 全部;方案 §4.1 "另建议加一个类型筛选")
      */
     public List<Map<String, Object>> list(String state, String keyword, int pageSize) {
+        return list(state, keyword, pageSize, "");
+    }
+
+    public List<Map<String, Object>> list(String state, String keyword, int pageSize, String kind) {
         if (!tableReady()) return List.of();
+        boolean hasRound = jdbc.queryForObject(
+                "SELECT CASE WHEN OBJECT_ID('dbo.wo_pick_round','U') IS NULL THEN 0 ELSE 1 END", Integer.class) == 1;
         // 🔴 2026-11-04 用户口径:「生产领料也要更新」——
         //   列表卡片原来只有 产品名称,规格型号与计量单位要回物料档案 bs_inv 取。
         //   用 LEFT JOIN:台账里存的是开单当时的编号快照,物料档案被删/改名也不该让单据消失。
         StringBuilder sql = new StringBuilder(
                 "SELECT TOP (?) d.id, d.工单号, d.工单行号, d.产品编号, d.产品名称, d.领料单号, d.退料单号, d.状态,"
                         + " ISNULL(d.领料类型,N'" + KIND_ASSEMBLY + "') AS 领料类型,"
+                        + " ISNULL(d.批次号,1) AS 批次号, d.生产数量,"
                         + " d.物料项数, d.已领项数, d.打印次数, d.创建人,"
                         + " CONVERT(varchar(19), d.创建时间, 120) AS 创建时间,"
                         + " d.提交人, CONVERT(varchar(19), d.提交时间, 120) AS 提交时间,"
+                        + " ISNULL(d.完成方式,N'') AS 完成方式,"
+                        // 已提交次数 = 该台账的**有效轮次**数(混料"已提交 N 次");没有轮次表时恒 0
+                        + (hasRound
+                            ? " (SELECT COUNT(*) FROM dbo.wo_pick_round r WHERE r.台账id = d.id"
+                              + " AND ISNULL(r.asp_cancel,'N') <> 'Y') AS 已提交次数,"
+                            : " 0 AS 已提交次数,")
                         + " ISNULL(i.规格型号,N'') AS 产品规格, ISNULL(i.计量单位,N'') AS 产品单位"
                         + " FROM dbo.wo_pick_doc d"
                         + " LEFT JOIN dbo.bs_inv i ON i.存货编码 = d.产品编号"
@@ -338,11 +534,25 @@ public class WoPickDocService {
         args.add(Math.max(1, Math.min(pageSize, 500)));
         args.add(state);
         String kw = keyword == null ? "" : keyword.trim();
+        String k = kind == null ? "" : kind.trim();
+        if (!k.isEmpty()) {
+            sql.append(" AND ISNULL(d.领料类型,N'").append(KIND_ASSEMBLY).append("') = ?");
+            args.add(k);
+        }
         if (!kw.isEmpty()) {
-            sql.append(" AND (工单号 LIKE ? OR 领料单号 LIKE ? OR 退料单号 LIKE ?"
-                    + "      OR ISNULL(产品名称,'') LIKE ? OR ISNULL(产品编号,'') LIKE ?)");
             String like = "%" + kw + "%";
-            for (int i = 0; i < 5; i++) args.add(like);
+            if (hasRound) {
+                // 任意一轮的单号都要能搜到(方案 §4.1 第 3 条)
+                sql.append(" AND (d.工单号 LIKE ? OR d.领料单号 LIKE ? OR d.退料单号 LIKE ?"
+                        + "      OR ISNULL(d.产品名称,'') LIKE ? OR ISNULL(d.产品编号,'') LIKE ?"
+                        + "      OR EXISTS (SELECT 1 FROM dbo.wo_pick_round r2 WHERE r2.台账id = d.id"
+                        + "                  AND r2.领料单号 LIKE ?))");
+                for (int i = 0; i < 6; i++) args.add(like);
+            } else {
+                sql.append(" AND (d.工单号 LIKE ? OR d.领料单号 LIKE ? OR d.退料单号 LIKE ?"
+                        + "      OR ISNULL(d.产品名称,'') LIKE ? OR ISNULL(d.产品编号,'') LIKE ?)");
+                for (int i = 0; i < 5; i++) args.add(like);
+            }
         }
         // 🔴 2026-11-01 用户口径:「不管是生成的领料单还是已经完成的领料单,
         //   ……都要按生成单据的最新时间排序」⇒ 一律**最新的在上**。
@@ -368,6 +578,11 @@ public class WoPickDocService {
             m.put("领料单号", r.get("领料单号"));
             m.put("退料单号", r.get("退料单号"));
             m.put("领料类型", r.get("领料类型"));
+            // 2026-12-11:分批/多轮的可见性(方案 §4.1 第 1、2 条)
+            m.put("批次号", r.get("批次号"));
+            m.put("生产数量", r.get("生产数量"));
+            m.put("已提交次数", r.get("已提交次数"));
+            m.put("完成方式", r.get("完成方式"));
             m.put("状态", r.get("状态"));
             m.put("物料项数", r.get("物料项数"));
             m.put("已领项数", r.get("已领项数"));
@@ -390,6 +605,10 @@ public class WoPickDocService {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM dbo.wo_pick_doc WHERE 状态 = ?",
                 Integer.class, state);
         return n == null ? 0 : n;
+    }
+
+    private static String kindOf(String kind) {
+        return kind == null || kind.isBlank() ? KIND_ASSEMBLY : kind.trim();
     }
 
     private static String blankToNull(String s) {

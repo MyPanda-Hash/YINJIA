@@ -117,6 +117,24 @@ public class ButtonService {
      */
     private final PanelPermissionService panelPermissionService;
 
+    /**
+     * 扫码领料**轮次台账**与**作废/弃审回退**(2026-12-11,方案 §2.4.2 / §3.6 两处连带风险)。
+     *
+     * <p>为什么要在 ButtonService 里挂它:生产领料单(MATERIAL_OUT)的作废/弃审是本文件处理的,
+     * 而"这一轮领料还算不算"只有领料台账知道 ——
+     * <ul>
+     *   <li><b>作废</b>(草稿删除/整单作废)⇒ 该轮作废 + 数量回退 + 台账可重开;</li>
+     *   <li><b>弃审</b>(已审核 → 草稿)⇒ 台账按完成方式重开,轮次与已提交数量**保留**
+     *       (那张单还在、仍是"已提交待审核",仍占额度;否则现场能再领一遍同一批量,
+     *        而草稿被仓管再审核时会第二次扣库存);</li>
+     *   <li><b>作废/弃审前置</b>⇒ 该单已有**有效退料**就 409 拒绝(退料单不在 form_flow_link 上,
+     *       {@link #ensureNoLiveDownstream} 抓不到)。</li>
+     * </ul>
+     */
+    private final WoPickRoundService pickRounds;
+    /** 领料台账(重开/按单号反查);只依赖 JdbcTemplate,与 ButtonService 无循环依赖 */
+    private final WoPickDocService pickDocs;
+
     public ButtonService(PanelRegistry registry, QueryService queryService,
                          FormNoService formNoService, JdbcTemplate jdbc,
                          DevTaskService devTaskService, MessageService messageService,
@@ -128,7 +146,9 @@ public class ButtonService {
                          ProcessTaskService processTask, StockMonthCloseService monthCloseService,
                          QcInspAutoService qcInspAuto, UnitQtyNormalizer unitQty,
                          ProcBomArchiveSyncService procBomSync,
-                         PanelPermissionService panelPermissionService) {
+                         PanelPermissionService panelPermissionService,
+                         WoPickRoundService pickRounds,
+                         WoPickDocService pickDocs) {
         this.registry = registry;
         this.queryService = queryService;
         this.formNoService = formNoService;
@@ -150,6 +170,8 @@ public class ButtonService {
         this.unitQty = unitQty;
         this.procBomSync = procBomSync;
         this.panelPermissionService = panelPermissionService;
+        this.pickRounds = pickRounds;
+        this.pickDocs = pickDocs;
     }
 
     /** 发送业务事件消息(失败不影响业务操作) */
@@ -4308,6 +4330,10 @@ public class ButtonService {
         //   放在**库存冲回之前**:被拦时一笔都没动,不用靠事务回滚兜。
         //   草稿/修改中不拦(由各面板的级联负责作废并释放占用),已作废/已中止不拦(链已 RELEASED)。
         assertNoAuditedDownstream(def.code(), no);
+        // 扫码领料(2026-12-11,方案 §3.6 两处连带风险 1):生产领料单**已有有效退料**时不许弃审。
+        //   理由同 {@link #voidDoc}:退料单不在 form_flow_link 上,靠 ensureNoLiveDownstream 抓不到。
+        //   放在**库存冲回之前**:被拦时一笔都没动。
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.ensureNoActiveReturn(no);
         // 检验目录守卫(2026-09-22 用户口径):挂靠单据在检验目录中已「已完成检验」时不许反审核 ——
         // 需先在检验目录点「修改」把状态回弹为「正在检验中」,再回来反审核修改
         qcCatalog.assertLinkedRowNotCompleted(def.code(), no);
@@ -4450,6 +4476,18 @@ public class ButtonService {
             if (!prodNoOfDoc.isBlank()) markMaterialListDraft(prodNoOfDoc, currentUserName());
         }
         Map<String, Object> out = result(no, "草稿");
+        // 扫码领料回退(2026-12-11,方案 §2.4.2「已审核弃审」):这张生产领料单被弃审 ⇒
+        //   台账按完成方式**重开**(领满/提交 ⇒ 回未完成;手工结单保持已完成)。
+        //   ⚠ **不**作废轮次、**不**回退已提交数量 —— 与"作废"刻意不同(见
+        //   {@link WoPickRoundService#onUnaudit} 的说明:弃审后单仍在、按口径仍占额度,
+        //   回退会让现场重复领料、且草稿被再审核时二次扣库存)。
+        if ("MATERIAL_OUT".equals(def.code())) {
+            try {
+                pickRounds.onUnaudit(no, pickDocs, currentUserName());
+            } catch (Exception e) {
+                log.warn("[领料弃审回退] {} 重开领料台账失败(请人工核对台账状态):{}", no, e.getMessage());
+            }
+        }
         // 2026-12-04 用户口径「弃审后下游还有单据就要通知」:把"留单待覆盖"的草稿下游单带回去,
         // 前端弹窗提醒现场"必须重新生单才会覆盖成新数据"(提示只走弹窗,不写单据备注)。
         if (!keptDraftDownstream.isEmpty()) {
@@ -6718,6 +6756,11 @@ public class ButtonService {
         // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):作废 = 把路线从在用工单底下抽走
         //   (报工/台账会退回 DEFAULT_OPS 五道),在用就不许作废/删除。
         if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "作废/删除");
+        // 扫码领料(2026-12-11,方案 §3.6 两处连带风险 1):生产领料单**已有有效退料**时不许作废。
+        //   为什么必须补:退料单**不在** form_flow_link 链上,下面的 ensureNoLiveDownstream 抓不到 ——
+        //   可以作废一张已退过料的领料单,留下"料退回去了、领料单却不在了"的悬空台账。
+        //   分批后单数变多,更容易踩。
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.ensureNoActiveReturn(no);
         // 下游守卫(2026-12-05 用户口径「删除订单要加上这个下游检验,要查到最下游」):
         // 原先作废只看自身状态 —— 下游单据(暂收→检验→入库→退回/特采…)整串原地悬空。
         // 实测遗留:SL-2026-11-0031 → PI-2026-11-0037 / SL-2026-11-0037 → PI-2026-11-0051 /
@@ -6769,6 +6812,19 @@ public class ButtonService {
         if ("RD_APPROVAL".equals(def.code()) || "RD_PLAN".equals(def.code())) {
             try { syncAllPlansToProgress(); } catch (Exception e) {
                 log.warn("[研发作废联动] 清理进度行失败(不影响作废):{}", e.getMessage());
+            }
+        }
+        // 扫码领料回退(2026-12-11,方案 §2.4.2):这张生产领料单作废 ⇒ 它对应的那一轮领料**不算了**
+        //   —— 轮次置 asp_cancel='Y'、已提交数量回退、台账按完成方式重开(领满/提交回未完成;
+        //   手工结单的不自动重开),之后现场可以重新领这一批。
+        //   ⚠ 必须在状态写完之后做:重开判据读的是台账状态与完成方式。
+        if ("MATERIAL_OUT".equals(def.code())) {
+            try {
+                boolean reopened = pickRounds.onVoid(no, pickDocs, user);
+                if (reopened) log.info("[领料作废回退] {} 作废 → 领料台账已重开(可重新提交/领料)", no);
+            } catch (Exception e) {
+                // 回退失败不该让作废变成 500(单据状态已经写成作废了,回滚信息反而更乱),只留痕
+                log.warn("[领料作废回退] {} 回退领料台账失败(请人工核对台账状态):{}", no, e.getMessage());
             }
         }
         return result(no, "已作废");

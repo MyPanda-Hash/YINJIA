@@ -233,10 +233,13 @@
  *
  * 纯逻辑(行模型 / 确认覆盖 / 提交闸门)在 {@code business/mobileReturn.js}。
  * 接口全部复用既有退料链路(不新增后端端点):
- *   GET  /px/mobilePick/doc?id=           抬头 + 领料明细(带 已退数量)
+ *   GET  /px/mobilePick/returnDoc?id=      抬头 + **该工单行**的已审核领料明细(带 已退数量)
  *   GET  /px/mobilePick/locate?woNo=LL-…  按领料单号反查台账 id(从生产领料跳过来时用)
  *   POST /px/mobilePick/returnScan        扫物料码 → 本次可退量(只校验、不落库)
  *   POST /px/mobilePick/submitReturn      提交 → 生成**生产退料单(草稿)**,等仓管审核才入账
+ *
+ * ⚠ 2026-12-11:退料改成按**工单行**聚合(方案 §3.6)。入参仍传 {@code id}(兼容),
+ *   后端会把它解析成 `(工单号, 行号)`;跨批次/跨类型的分摊都在后端完成。
  */
 import { computed, nextTick, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -398,7 +401,10 @@ async function load() {
   }
   clearMsg()
   try {
-    const res = await request.get('/px/mobilePick/doc', { params: { id: docId.value } })
+    // 2026-12-11(方案 §3.6):退料对象从「一张领料单」改成「**一个工单行**」——
+    //   分批/多轮后同一工单行会有好几张单,按单看会漏掉别的批次(现场以为"这批没领过")。
+    //   `/returnDoc` 按 工单行 聚合返回,行结构与原 `/doc` 的 领料明细 对齐(所以下面的 toReturnRows 不变)。
+    const res = await request.get('/px/mobilePick/returnDoc', { params: { id: docId.value } })
     const d = res.data?.data || res.data || {}
     doc.value = d
     wo.value = d.工单 || {}

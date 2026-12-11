@@ -309,18 +309,24 @@ test('locateQueryOf:领料单纸面码 @M/@A → 带出工单行号与领料类�
   // 2026-11-18 用户报障「扫混料和扫组装的二维码,都跳到组装的单据界面」——
   // 前端必须把第 4 段的标记一起传给后端,否则后端只能按第一张(组装)打开。
   assert.deepEqual(locateQueryOf('0@GD-2026-11-0007@1004@M'),
-    { wo: 'GD-2026-11-0007', line: 4, kind: '混料' })
+    { wo: 'GD-2026-11-0007', line: 4, kind: '混料', docNo: '' })
   assert.deepEqual(locateQueryOf('0@GD-2026-11-0007@1004@A'),
-    { wo: 'GD-2026-11-0007', line: 4, kind: '组装' })
+    { wo: 'GD-2026-11-0007', line: 4, kind: '组装', docNo: '' })
 })
 
-test('locateQueryOf:老的三段工单码 → kind 为空(行为照旧)', () => {
+test('locateQueryOf:混料每轮码(第 5 段单号)→ 带出 docNo(2026-12-11)', () => {
+  // 方案 §4.1 第 4 条:每轮一张单、二维码追加第 5 段;扫出来要打开**那一轮**所在的单。
+  assert.deepEqual(locateQueryOf('0@GD-2026-11-0007@1004@M@LL-2026-12-0007'),
+    { wo: 'GD-2026-11-0007', line: 4, kind: '混料', docNo: 'LL-2026-12-0007' })
+})
+
+test('locateQueryOf:老的三段工单码 → kind / docNo 都为空(行为照旧)', () => {
   assert.deepEqual(locateQueryOf('0@GD-2026-11-0007@1004'),
-    { wo: 'GD-2026-11-0007', line: 4, kind: '' })
+    { wo: 'GD-2026-11-0007', line: 4, kind: '', docNo: '' })
 })
 
 test('locateQueryOf:纯工单号 / 领料单号 / 空串', () => {
-  assert.deepEqual(locateQueryOf('GD-2026-11-0007'), { wo: 'GD-2026-11-0007', line: 0, kind: '' })
-  assert.deepEqual(locateQueryOf('LL-2026-11-0044'), { wo: 'LL-2026-11-0044', line: 0, kind: '' })
-  assert.deepEqual(locateQueryOf('   '), { wo: '', line: 0, kind: '' })
+  assert.deepEqual(locateQueryOf('GD-2026-11-0007'), { wo: 'GD-2026-11-0007', line: 0, kind: '', docNo: '' })
+  assert.deepEqual(locateQueryOf('LL-2026-11-0044'), { wo: 'LL-2026-11-0044', line: 0, kind: '', docNo: '' })
+  assert.deepEqual(locateQueryOf('   '), { wo: '', line: 0, kind: '', docNo: '' })
 })

@@ -95,6 +95,132 @@
       </div>
     </section>
 
+    <!-- ①-B 用料表(2026-12-11,方案 §2 / §3 / §5)
+         用户口径②「生成领料单的时候能够看到这个,然后可以修改当前本批次的内容」
+            ⑤「分批……相当于增加了一个领料台账」
+         ⇒ 扫工单码选「组装领料」后**就地出这张表**:勾选行 / 改本次数量 / 清零(本批不发)
+           → 「生成本批领料单」(第 1/2/3 张)。落点就在本页(方案 §5),生产领料页不重复放生成入口。 -->
+    <section v-if="sheet || sheetLoading" class="mp-card mp-sheet-card">
+      <div class="mp-sec">
+        <span>{{ tt('用料表') }}</span>
+        <span v-if="sheetLoading" class="mp-sec-note">{{ tt('加载中') }}</span>
+        <span v-else class="mp-sec-note">{{ sheetWo.woNo }}<template v-if="sheetWo.line"> #{{ sheetWo.line }}</template></span>
+        <span class="mp-sec-close" @click="closeSheet">{{ tt('收起') }}</span>
+      </div>
+
+      <template v-if="!sheetLoading && sheet">
+        <!-- 工单卡:产品 / 排产 / BOM 来源 / 本批生产数量(方案 §5 线框顶部) -->
+        <div class="mp-sh-head">
+          <div class="mp-sh-p">{{ wo.产品名称 || wo.物料编码 || '—' }}</div>
+          <div class="mp-sh-meta">
+            <span><i>{{ tt('物料编码') }}</i>{{ wo.物料编码 || '—' }}</span>
+            <span><i>{{ tt('规格型号') }}</i>{{ wo.规格型号 || '—' }}</span>
+            <span><i>{{ tt('计量单位') }}</i>{{ wo.计量单位 || '—' }}</span>
+          </div>
+          <div class="mp-sh-meta">
+            <span><i>{{ tt('排产数量') }}</i>{{ fmtQty(sheet.总计划生产数量) }}</span>
+            <span><i>{{ tt('已排定') }}</i>{{ fmtQty(sheet.已排定生产数量) }}</span>
+            <span><i>BOM</i>{{ bomLabel }}</span>
+            <span><i>{{ tt('第{n}批').replace('{n}', String(sheet.下一批次号 || 1)) }}</i></span>
+          </div>
+        </div>
+
+        <div class="mp-sh-prodqty">
+          <span class="mp-sh-lab">{{ tt('本批生产数量') }}</span>
+          <el-input-number
+            v-model="prodQty"
+            :min="0"
+            :step="1"
+            size="large"
+            controls-position="right"
+            @change="onProdQtyChange"
+          />
+          <span class="mp-sh-unit">{{ wo.计量单位 || '' }}</span>
+          <el-button text size="small" @click="resetProdQty">{{ tt('用默认') }}</el-button>
+        </div>
+        <div v-if="overPlan" class="mp-warn">
+          {{ tt('已超总计划') }} {{ fmtQty(sheet.总计划生产数量) }}
+          · {{ tt('超产只提示,不拦') }}
+        </div>
+        <div v-if="sheet.生产数量 === 0" class="mp-warn">
+          {{ tt('历史批次按整单计;如确需再开一批,请手工填写本批生产数量') }}
+        </div>
+
+        <!-- BOM 中途变更(方案 §3.5):要现场确认,不静默沿用旧快照、也不静默换料 -->
+        <div v-if="bomChanged" class="mp-warn mp-warn-bom">{{ bomChanged }}</div>
+
+        <!-- 已生成的批次(方案 §4.1:同类型一行变多行必须标「第 N 批」) -->
+        <div v-if="batches.length" class="mp-sh-batches">
+          <span v-for="b in batches" :key="b.id" class="mp-sh-batch" :class="{ done: b.状态 === '已完成' }">
+            {{ tt('第{n}批').replace('{n}', String(b.批次号 || 1)) }}
+            <em>{{ tt(b.状态 === '已完成' ? '已完成' : '未完成') }}</em>
+            <template v-if="b.历史批次"><em class="is-hist">{{ tt('历史批次') }}</em></template>
+          </span>
+        </div>
+
+        <!-- 用料表:勾选 / 改数量 / 清零(本批不发) -->
+        <div class="mp-sh-head-row">
+          <span class="mp-sh-c">
+            <el-checkbox :model-value="allChecked" :indeterminate="someChecked" @change="onCheckAll" />
+          </span>
+          <span class="mp-sh-name">{{ tt('物料') }}</span>
+          <span class="mp-sh-need">{{ tt('需求') }}</span>
+          <span class="mp-sh-got">{{ tt('已领') }}</span>
+          <span class="mp-sh-qty">{{ tt('本次') }}</span>
+        </div>
+        <div
+          v-for="(r, i) in rows"
+          :key="r.编码 + '-' + i"
+          class="mp-sh-row"
+          :class="{ 'is-semi': r.半成品, 'is-off': !r.勾 && !r.半成品, 'is-over': overRows.includes(r.编码) }"
+        >
+          <span class="mp-sh-c">
+            <el-checkbox v-if="!r.半成品" :model-value="r.勾" @change="(v) => onRowCheck(i, v)" />
+            <span v-else class="mp-sh-dash">—</span>
+          </span>
+          <span class="mp-sh-name">
+            <b>{{ r.名称 || r.编码 }}</b>
+            <i class="mono">{{ r.编码 }}</i>
+            <i v-if="r.规格">{{ r.规格 }}</i>
+            <i v-if="r.半成品" class="mp-sh-semi">{{ tt('半成品·不领料') }}</i>
+          </span>
+          <span class="mp-sh-need num">{{ fmtQty(r.需求) }}</span>
+          <span class="mp-sh-got num">{{ r.已领 > 0 ? fmtQty(r.已领) : '—' }}</span>
+          <span class="mp-sh-qty">
+            <el-input-number
+              v-if="!r.半成品"
+              :model-value="r.本次"
+              :min="0"
+              :step="1"
+              size="small"
+              controls-position="right"
+              @update:model-value="(v) => onRowQty(i, v)"
+            />
+            <span v-else class="mp-sh-dash">—</span>
+          </span>
+        </div>
+
+        <div class="mp-sh-total">
+          <span>{{ tt('本次合计') }} <b class="num">{{ fmtQty(totals.qtySum) }}</b> · {{ totals.chosen }} {{ tt('项') }}</span>
+          <span v-if="overRows.length" class="is-over">{{ tt('超需求') }}:{{ overRows.join('、') }}</span>
+        </div>
+        <div class="mp-hint">{{ tt('不勾或填空 = 本批不发(不是删需求);超过需求只提示,不拦') }}</div>
+
+        <div class="mp-row mp-gen">
+          <el-checkbox v-model="autoPrint" size="large">{{ tt('生成后自动打印领料单（含二维码）') }}</el-checkbox>
+          <el-button
+            type="primary"
+            size="large"
+            :loading="sheetGenLoading"
+            :disabled="!sheetCanGenerate"
+            @click="generateFromSheet"
+          >
+            {{ tt('生成本批领料单') }}
+          </el-button>
+        </div>
+      </template>
+    </section>
+
     <!-- ② 本次生成结果 -->
     <section v-if="results.length || failures.length" class="mp-card">
       <div class="mp-sec">
@@ -106,6 +232,8 @@
       <div v-for="r in results" :key="'ok' + r.工单号 + r.工单行号" class="mp-res is-ok">
         <div class="mp-res-l1">
           <span class="mp-res-wo">{{ r.工单号 }}<i v-if="r.工单行号"> #{{ r.工单行号 }}</i></span>
+          <!-- 2026-12-11 分批:同一工单行会有第 1/2/3 批,生成结果里必须标出是第几批 -->
+          <span v-if="r.批次号" class="mp-res-batch">{{ tt('第{n}批').replace('{n}', String(r.批次号 || 1)) }}</span>
           <!-- 2026-11-06:已存在的单不再"跳过不打印",而是**按原单重打一次** -->
           <span class="mp-res-tag">{{ r.重复 ? tt('已存在·已打印') : tt('已生成') }}</span>
         </div>
@@ -204,7 +332,25 @@
             <span><i>{{ tt('规格型号') }}</i>{{ w.产品规格 || '—' }}</span>
             <span><i>{{ tt('计量单位') }}</i>{{ w.产品单位 || '—' }}</span>
           </div>
-          <div class="mp-wo-l3">
+          <!-- 2026-12-11(方案 §4.2,用户报障「两张单没法被同时查看到,只能显示第一次生成的
+               领料单种类」):工单视角**平铺列出全部单**(组装各批 + 混料),点哪张开哪张;
+               老前端/老后端没有 `单据` 数组时退回单行显示不变。 -->
+          <div v-if="(w.单据 || []).length" class="mp-wo-docs">
+            <span
+              v-for="doc in w.单据"
+              :key="doc.id"
+              class="mp-wo-doc"
+              :class="String(doc.领料类型) === '混料' ? 'is-mix' : 'is-asm'"
+              @click.stop="openDoc({ 台账id: doc.id })"
+            >
+              {{ tt(doc.领料类型 || '组装') }}
+              <em v-if="Number(doc.批次号) > 1">{{ tt('第{n}批').replace('{n}', String(doc.批次号)) }}</em>
+              <b class="mono">{{ doc.领料单号 }}</b>
+              <i>{{ tt(doc.状态 === '已完成' ? '已完成' : '未完成') }}</i>
+              <i v-if="Number(doc.已提交次数) > 1">· {{ tt('已提交{n}次').replace('{n}', String(doc.已提交次数)) }}</i>
+            </span>
+          </div>
+          <div v-else class="mp-wo-l3">
             <span class="mp-wo-kind" :class="String(w.领料类型) === '混料' ? 'is-mix' : 'is-asm'">
               {{ tt(w.领料类型 || '组装') }}<template v-if="Number(w.已开单数) > 1"> +{{ Number(w.已开单数) - 1 }}</template>
             </span>
@@ -303,6 +449,10 @@ import { focusScanNow } from '@/business/scanFocus'
 import { printWoQr } from '@/business/print-formats'
 import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStation'
 import { printJobsOf } from '@/business/mobilePick'
+import {
+  toSheetRows, recalcNeed, sheetTotals, canGenerate as canGenSheet,
+  buildGeneratePayload, checkAllRows, bomChangedText,
+} from '@/business/pickSheet'
 import PickCreateKindDialog from './PickCreateKindDialog.vue'
 
 const router = useRouter()
@@ -340,14 +490,169 @@ const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref({})
 
-/**
- * 抽屉抬头用的工单行信息(2026-11-04)。
+/* ── 用料表(2026-12-11,方案 §2/§3/§5)───────────────────────────────────────
+   扫工单码选「组装领料」→ 请求只读 `/pickSheet`(**不建单、不占号**)→ 出这张表;
+   现场勾选/改数量/清零 → `/generateBatch` 建**这一批**的台账。
+   纯逻辑全在 business/pickSheet.js(可 node --test),这里只管交互与请求。 */
+const sheet = ref(null)          // 后端原始返回
+const sheetRows = ref([])        // 页面行模型(含勾/本次)
+const sheetWo = ref({ woNo: '', line: 0 })
+const sheetLoading = ref(false)
+const sheetGenLoading = ref(false)
+const prodQty = ref(0)
+
+/** 抽屉抬头用的工单行信息(2026-11-04)。
  *
  * <p>`/px/mobilePick/doc` 除了台账字段,还下发一个 `工单` 子对象(plang 那一行的
  * 产品名称 / 规格型号 / 计量单位 / 生产线 / 排产数量)。主物料的规格型号与计量单位
  * 就在这个子对象里 —— 抬头要显示它们,数据源不能换成明细行(明细是子件)。
  */
 const detailWo = computed(() => detail.value.工单 || {})
+
+/** 用料表的工单行(后端 `/pickSheet` 的 `工单`) */
+const wo = computed(() => sheet.value?.工单 || {})
+const bomLabel = computed(() => {
+  const b = sheet.value?.BOM || {}
+  const no = String(b.单据编号 || '')
+  if (!no) return b.来源 || '—'
+  return no + (b.版本号 ? ' v' + b.版本号 : '')
+})
+const batches = computed(() => (Array.isArray(sheet.value?.批次) ? sheet.value.批次 : []))
+const rows = computed(() => sheetRows.value)
+const totals = computed(() => sheetTotals(sheetRows.value))
+const overRows = computed(() => totals.value.overRows)
+const allChecked = computed(() => {
+  const list = sheetRows.value.filter((r) => !r.半成品)
+  return list.length > 0 && list.every((r) => r.勾)
+})
+const someChecked = computed(() => {
+  const list = sheetRows.value.filter((r) => !r.半成品)
+  return !allChecked.value && list.some((r) => r.勾)
+})
+/** 超总计划:Σ Qb > pl_sl 只提示不拦(方案 §3.5「超产允许」) */
+const overPlan = computed(() => {
+  const s = sheet.value
+  if (!s) return false
+  return Number(s.已排定生产数量 || 0) + Number(prodQty.value || 0) > Number(s.总计划生产数量 || 0) + 0.0001
+})
+const bomChanged = computed(() => bomChangedText(sheet.value))
+const sheetCanGenerate = computed(() => canGenSheet(sheetRows.value, prodQty.value).ok)
+
+/**
+ * 打开用料表(只读端点)。
+ *
+ * <p>⚠ 为什么不再用 `/generate` 来看用料:那个端点会**顺手建台账、占 LL 单号** ——
+ * 现场"只想看看这张工单要用什么料"就会凭空多出一张空单,还得手工作废(方案 §2.1)。
+ */
+async function loadSheet(target) {
+  if (!target || !target.woNo) return
+  sheetLoading.value = true
+  sheet.value = null
+  sheetRows.value = []
+  clearMsg()
+  try {
+    const res = await request.get('/px/mobilePick/pickSheet', {
+      params: { woNo: target.woNo, line: Number(target.line) || 0 },
+    })
+    const d = res.data?.data || res.data || {}
+    sheet.value = d
+    sheetWo.value = { woNo: String(d.工单?.工单号 || target.woNo), line: Number(d.工单?.工单行号) || 0 }
+    prodQty.value = Number(d.生产数量) || 0
+    sheetRows.value = toSheetRows(d)
+    if (!sheetRows.value.length) errText.value = tt('这个产品在组装物料清单里没有可用明细')
+  } catch (e) {
+    errText.value = errMsgOf(e) || tt('加载用料表失败')
+    sheet.value = null
+  } finally {
+    sheetLoading.value = false
+  }
+}
+
+function closeSheet() {
+  sheet.value = null
+  sheetRows.value = []
+  prodQty.value = 0
+}
+
+/** 改本批生产数量 → **本地**按 单件用量 × Qb 重算需求(方案 §2.1:不重复请求) */
+function onProdQtyChange(v) {
+  prodQty.value = Number(v) || 0
+  sheetRows.value = recalcNeed(sheetRows.value, prodQty.value)
+}
+
+function resetProdQty() {
+  prodQty.value = Number(sheet.value?.默认生产数量) || 0
+  sheetRows.value = recalcNeed(sheetRows.value, prodQty.value)
+}
+
+function onRowCheck(i, on) {
+  const next = sheetRows.value.slice()
+  if (!next[i]) return
+  next[i] = { ...next[i], 勾: !!on, 本次: !!on ? (next[i].可领 > 0 ? next[i].可领 : 0) : 0 }
+  sheetRows.value = next
+}
+
+function onRowQty(i, v) {
+  const next = sheetRows.value.slice()
+  if (!next[i]) return
+  const q = Math.max(0, Number(v) || 0)
+  next[i] = { ...next[i], 本次: q, 勾: q > 0 ? true : next[i].勾 }
+  sheetRows.value = next
+}
+
+function onCheckAll(on) {
+  sheetRows.value = checkAllRows(sheetRows.value, !!on)
+}
+
+/**
+ * 生成本批领料单(`/generateBatch`,方案 §3.2)。
+ *
+ * <p>只带勾了且数量 > 0 的行 —— 服务端「没传的行不写」= 本批不发(不是删需求)。
+ * 生成成功后回到「去扫批次 / 打开单据」的既有动线(生单 → 确认仓库/批次 → 提交两段不省)。
+ */
+async function generateFromSheet() {
+  if (!sheetCanGenerate.value || sheetGenLoading.value) return
+  const check = canGenSheet(sheetRows.value, prodQty.value)
+  if (!check.ok) {
+    errText.value = check.reason === 'no-prod'
+      ? tt('本批生产数量必须大于 0')
+      : tt('请至少勾选一行物料并填写本次数量')
+    return
+  }
+  const payload = buildGeneratePayload(sheetRows.value, {
+    woNo: sheetWo.value.woNo, line: sheetWo.value.line, prodQty: prodQty.value,
+  })
+  sheetGenLoading.value = true
+  clearMsg()
+  results.value = []
+  failures.value = []
+  try {
+    const res = await request.post('/px/mobilePick/generateBatch', {
+      ...payload,
+      打印: autoPrint.value,
+    })
+    const d = res.data?.data || res.data || {}
+    results.value = [{
+      工单号: payload.woNo,
+      工单行号: payload.line,
+      领料单号: d.领料单号,
+      领料类型: '组装',
+      批次号: d.批次号,
+      重复: !!d.重复,
+      打印: d.打印,
+    }]
+    okText.value = `${tt('已生成')} ${d.领料单号 || ''} · ${tt('第{n}批').replace('{n}', String(d.批次号 || 1))}`
+    if (autoPrint.value) await autoPrintAll()
+    closeSheet()
+    await loadWoStatus()
+  } catch (e) {
+    errText.value = errMsgOf(e) || tt('生成失败')
+  } finally {
+    sheetGenLoading.value = false
+    focusScanNow(() => woInput.value, { delay: 200 })
+  }
+}
+
 
 /**
  * 看明细抽屉的宽度(2026-11-04)。
@@ -581,18 +886,37 @@ function askKind(targets) {
   kindVisible.value = true
 }
 
-/** 选定类型 → 按这个类型进队列(队列行上带 kind,生成时一起发) */
+/**
+ * 选定类型 → 按这个类型进队列(队列行上带 kind,生成时一起发)。
+ *
+ * <p>2026-12-11(方案 §5「落点:开单工作台承载这张用料表」):**扫到 1 张工单 + 选「组装领料」**
+ * 直接出**用料表**(可勾选/改本批数量/分批生成),不再先入队 —— 用户口径②要的就是
+ * 「生成领料单的时候能够看到这个,然后可以修改当前本批次的内容」。
+ * <ul>
+ *   <li>选了「混料」⇒ 仍走老路:入队 → `/create/batch` 生成那张**完整**混料单
+ *       (混料是一张单多轮领,不分批,方案 §3.3);</li>
+ *   <li>多张工单一起扫(批量开单)⇒ 仍走队列:逐张按**默认本批生产数量**建第 N 批,
+ *       批号与需求由服务端按同一算式定,和用料表生单口径一致。</li>
+ * </ul>
+ */
 function onKindPicked(kind) {
   const k = kind === '混料' ? '混料' : '组装'
+  const targets = (kindTargets.value || []).filter((t) => t && t.woNo)
+  kindTargets.value = []
+  // 单张 + 组装 ⇒ 用料表(可编辑本批内容)
+  if (k === '组装' && targets.length === 1) {
+    loadSheet(targets[0])
+    nextTick(() => woInput.value?.focus?.())
+    return
+  }
   let added = 0
   let dup = 0
-  for (const t of kindTargets.value || []) {
+  for (const t of targets) {
     const hit = queue.value.some((q) => q.woNo === t.woNo && q.line === t.line && (q.kind || '组装') === k)
     if (hit) { dup++; continue }
     queue.value.push({ woNo: t.woNo, line: t.line, kind: k })
     added++
   }
-  kindTargets.value = []
   if (added) {
     okText.value = `${tt('已加入')} ${added} ${tt('张工单')} · ${tt(k)}`
   } else if (dup) {
@@ -778,6 +1102,7 @@ async function loadWoStatus() {
 .mp-res-wo { font-size: 14px; font-weight: 600; }
 .mp-res-wo i { font-style: normal; color: var(--el-text-color-secondary); font-weight: 400; }
 .mp-res-tag { padding: 0 6px; border-radius: 4px; font-size: 11px; background: var(--el-color-success-light-8); color: var(--el-color-success-dark-2); }
+.mp-res-batch { padding: 0 6px; border-radius: 4px; font-size: 11px; background: var(--el-color-primary-light-9); color: var(--el-color-primary); }
 .mp-res-tag.is-bad { background: var(--el-color-danger-light-9); color: var(--el-color-danger); }
 .mp-res-l2 { font-size: 12px; color: var(--el-text-color-secondary); word-break: break-all; grid-column: 1; }
 .mp-res.is-bad .mp-res-l2 { color: var(--el-color-danger); }
@@ -837,6 +1162,17 @@ async function loadWoStatus() {
 .mp-wo-l3 .mono { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .mp-wo-prog { flex: none; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
 .mp-wo-more { flex: none; margin-left: auto; color: var(--el-color-primary); font-size: 12px; }
+/* 工单视角平铺全部单(2026-12-11 方案 §4.2):一张单一个小片,点哪张开哪张 */
+.mp-wo-docs { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
+.mp-wo-doc {
+  display: inline-flex; align-items: baseline; gap: 3px; padding: 1px 6px; border-radius: 10px;
+  font-size: 11px; background: var(--el-color-primary-light-9); color: var(--el-color-primary);
+  cursor: pointer; max-width: 100%;
+}
+.mp-wo-doc.is-mix { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
+.mp-wo-doc em { font-style: normal; color: var(--el-text-color-secondary); }
+.mp-wo-doc b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.mp-wo-doc i { font-style: normal; color: var(--el-text-color-placeholder); }
 
 /* 明细抽屉(就地查看,不跳页) */
 .mp-dv-head { margin-bottom: 12px; }
@@ -877,6 +1213,62 @@ async function loadWoStatus() {
 
 .mp-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace; }
+
+/* ── 用料表(2026-12-11,方案 §5 线框)─────────────────────────────────────
+   手机 375 宽为基准:不横向滚动 —— 一行用 grid:「勾选框 24 + 物料 1fr + 三个数字列」,
+   物料列内部再纵向排 名称/编码/规格(与「生产领料」明细同一写法),数字列右对齐等宽。 */
+.mp-sheet-card { border-color: var(--el-color-primary-light-5); }
+.mp-sec-close { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--el-color-primary); cursor: pointer; }
+.mp-sh-head { padding: 2px 0 8px; border-bottom: 1px dashed var(--el-border-color-lighter); }
+.mp-sh-p { font-size: 15px; font-weight: 600; }
+.mp-sh-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 3px; font-size: 11px; color: var(--el-text-color-secondary); }
+.mp-sh-meta > span { display: inline-flex; align-items: baseline; gap: 3px; min-width: 0; max-width: 100%; }
+.mp-sh-meta i { font-style: normal; flex: none; color: var(--el-text-color-placeholder); }
+.mp-sh-prodqty { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.mp-sh-lab { flex: none; font-size: 13px; }
+.mp-sh-prodqty :deep(.el-input-number) { flex: none; width: 132px; }
+.mp-sh-unit { flex: none; font-size: 12px; color: var(--el-text-color-secondary); }
+.mp-sh-batches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.mp-sh-batch {
+  display: inline-flex; align-items: baseline; gap: 4px; padding: 1px 8px; border-radius: 10px;
+  font-size: 11px; background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2);
+}
+.mp-sh-batch.done { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
+.mp-sh-batch em { font-style: normal; color: var(--el-text-color-secondary); }
+.mp-sh-batch em.is-hist { color: var(--el-color-info-dark-2); }
+.mp-sh-head-row, .mp-sh-row {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) 62px 52px 76px;
+  align-items: center; gap: 4px; padding: 6px 0;
+}
+.mp-sh-head-row {
+  margin-top: 8px; border-bottom: 1px solid var(--el-border-color-lighter);
+  font-size: 11px; color: var(--el-text-color-secondary);
+}
+.mp-sh-row { border-bottom: 1px dashed var(--el-border-color-lighter); min-height: 44px; }
+.mp-sh-row:last-of-type { border-bottom: 0; }
+.mp-sh-row.is-semi { opacity: .6; }
+.mp-sh-row.is-off .mp-sh-name { color: var(--el-text-color-secondary); }
+.mp-sh-row.is-over { background: var(--el-color-warning-light-9); border-radius: 6px; }
+.mp-sh-c { display: flex; align-items: center; justify-content: center; }
+.mp-sh-c :deep(.el-checkbox) { height: auto; margin-right: 0; }
+.mp-sh-name { display: flex; flex-direction: column; min-width: 0; font-size: 13px; line-height: 1.35; }
+.mp-sh-name b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.mp-sh-name i { font-style: normal; font-size: 11px; color: var(--el-text-color-secondary); word-break: break-all; }
+.mp-sh-semi { color: var(--el-color-warning) !important; }
+.mp-sh-need, .mp-sh-got { text-align: right; font-size: 12px; color: var(--el-text-color-regular); }
+.mp-sh-qty { display: flex; justify-content: flex-end; }
+.mp-sh-qty :deep(.el-input-number) { width: 76px; }
+.mp-sh-qty :deep(.el-input__inner) { text-align: right; }
+.mp-sh-dash { font-size: 12px; color: var(--el-text-color-placeholder); }
+.mp-sh-total {
+  display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--el-border-color-lighter); font-size: 13px;
+}
+.mp-sh-total b { font-variant-numeric: tabular-nums; }
+.mp-sh-total .is-over { color: var(--el-color-warning-dark-2); }
+.mp-warn { margin-top: 8px; padding: 6px 8px; border-radius: 4px; font-size: 12px;
+  color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); }
+.mp-warn-bom { border-left: 3px solid var(--el-color-warning); }
 
 .mp-err, .mp-ok { margin: 10px 12px 0; padding: 10px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5; }
 .mp-err { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
