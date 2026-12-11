@@ -178,7 +178,11 @@ import { onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref }
 import { useRouter } from 'vue-router'
 import request from '@core/request'
 import { tt } from '@/i18n'
-import { locateQueryOf } from '@/business/mobilePick'
+// ⚠ 2026-12-11 修:混料卡片的「已领/需求(数量)」进度用了 fmtQty,而这里**只 import 了
+//   locateQueryOf** —— 一旦渲染到混料卡片就 `ReferenceError: fmtQty is not defined`,
+//   Vue 渲染中断 ⇒ 整页只剩外壳(用户报障「点已完成变成空白页」就是这个)。
+//   凡是模板/脚本里用到的纯函数,一律在这里显式 import,别指望"编辑器不报错就没事"。
+import { fmtQty, locateQueryOf } from '@/business/mobilePick'
 import { focusScanNow } from '@/business/scanFocus'
 import PickKindDialog from './PickKindDialog.vue'
 
