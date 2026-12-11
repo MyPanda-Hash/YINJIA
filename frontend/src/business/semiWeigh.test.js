@@ -44,9 +44,11 @@ test('单据页:没有手填重量的口子(用户口径「不能手动填数」
 
 test('单据页:点一下「称重提交」= 直接拿电子秤稳定读数落库', () => {
   const tpl = codeOnly(DOC_VUE)
-  // 按钮只在有稳定读数时可点(而不是等输入框有值)
+  // 按钮只在有稳定读数时可点(而不是等输入框有值)。
+  // 2026-12-11 用户口径「这个水分是混完料才能填的」+「水分应该是必填了」⇒ 判据多了**物料水分必填**这一条:
+  // 没有秤读数 或 没填水分,都不许点(重量依旧只认秤,水分是必填格,不是重量输入口)。
   assert.match(tpl, /@click="submitWeight"/, '提交按钮绑 submitWeight')
-  assert.match(tpl, /:disabled="!\(liveQty > 0\)"/, '没有稳定读数时按钮不可点(而不是让人手填)')
+  assert.match(tpl, /:disabled="!\(liveQty > 0\) \|\| !moistureOk"/, '没有稳定读数 / 没填水分时按钮不可点')
   assert.match(tpl, /liveQty > 0 \?/, '按钮上直接把秤值写出来,现场点前能核对')
   // 落库取的就是 liveQty,不许出现别的来源
   assert.match(DOC_VUE, /const w = Number\(liveQty\.value\)/, '提交的重量必须取自电子秤实时读数')

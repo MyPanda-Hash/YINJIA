@@ -31,6 +31,9 @@ import java.util.Set;
  *       只有一件就是混料bom表头的成品」⇒ {@link #weigh} 挡第二件,要重称先撤回;</li>
  *   <li>落库 = {@code wo_semi_print}(见 {@code tools/migrate-semi-print-pick-selfmade-photo-20261205.sql}),
  *       **报表型 flat 表**,不挂 yj_panel 单据头/审批链(与 {@code wo_mixing_list} 同一种形态);</li>
+ *   <li><b>物料水分</b>(2026-12-11 起):一锅料一个水分值,在**称重提交**时必填,写回
+ *       {@code wo_mixing_list.物料水分} —— 现场口径「这个水分是混完料才能填的」⇒ 它属于"混完料过秤"这一步,
+ *       不属于「提交本锅」(2026-12-06 那版把它放在提交前,已挪走);</li>
  *   <li>标签二维码 = {@code 存货编码|批次号} —— 与现役半成品条码
  *       ({@code v_barcode_wip} / {@link com.yinjia.mes.business} 的 {@code 存货编码|批号} 形态)
  *       **同构**,所以下一道「半成品领料」拿同一个扫码组件就能扫得动,不必发明新码制;</li>
@@ -63,6 +66,34 @@ public class SemiPrintService {
 
     public SemiPrintService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    /**
+     * 「物料水分」列是否已在库里(2026-12-06 迁移 {@code migrate-mix-record-params-20261206.sql})。
+     *
+     * <p>🔴 2026-12-11 用户口径:「这个水分是混完料才能填的」⇒ 这一格从「提交本锅」的工艺参数卡
+     * 挪到**本页称重提交**时填,而且改成**必填**;落库仍写 {@code wo_mixing_list.物料水分}
+     * (《成型配料记录》纸面与电脑端「混料记录」都读那一列,不另起炉灶)。
+     * 缺列时不能"用户填了却静默丢掉",直接拒绝并给出迁移脚本名(与 {@code MixScanService.confirmDoc} 同口径)。
+     */
+    private volatile Boolean moistureColReady;
+
+    private boolean moistureCol() {
+        Boolean ready = moistureColReady;
+        if (ready != null) return ready;
+        try {
+            Integer n = jdbc.queryForObject(
+                    "SELECT COL_LENGTH(N'dbo.wo_mixing_list', N'物料水分')", Integer.class);
+            ready = n != null;
+        } catch (Exception e) {
+            ready = false;
+        }
+        if (!ready) {
+            log.warn("wo_mixing_list 缺「物料水分」列:称重提交无法落水分,请先执行 "
+                    + "tools/migrate-mix-record-params-20261206.sql");
+        }
+        moistureColReady = ready;
+        return ready;
     }
 
     // ═══════════════════════ 列表:未打印 / 已打印 ═══════════════════════
@@ -180,17 +211,22 @@ public class SemiPrintService {
      *
      * @param docNo 混料单号(PL…)
      * @return {混料单号, 工单号, 工单行号, 产品编码, 产品名称, 规格型号, 计量单位, 生产线, 批次号,
-     *          投料合计, 件数, 件重合计, 已打印件数, 件:[{行id, 序号, 重量, 二维码内容, 打印次数,
+     *          物料水分, 投料合计, 件数, 件重合计, 已打印件数, 件:[{行id, 序号, 重量, 二维码内容, 打印次数,
      *          打印时间, 领料单号, 操作人, 创建时间}]}
      */
     public Map<String, Object> docOf(String docNo) {
         String no = trim(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("请提供混料单号");
+        // 物料水分(2026-12-11 起在本页称重提交时填):库里有这一列才查,缺列照常开单据(称重时会明确报缺列)
+        boolean hasMoisture = moistureCol();
         List<Map<String, Object>> heads = jdbc.queryForList(
-                "SELECT TOP 1 工单号, 工单行号 FROM dbo.wo_mixing_list"
+                "SELECT TOP 1 工单号, 工单行号"
+                        + (hasMoisture ? ", ISNULL(物料水分,N'') AS moisture" : "")
+                        + " FROM dbo.wo_mixing_list"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", no);
         if (heads.isEmpty()) throw new IllegalArgumentException("没有找到混料单 " + no + "(半成品打印按混料单号归档)");
         String woNo = trim(heads.get(0).get("工单号"));
+        String moisture = hasMoisture ? trim(heads.get(0).get("moisture")) : "";
         int woLine = intOf(heads.get(0).get("工单行号"));
         Map<String, Object> woRow = new LinkedHashMap<>();
         woRow.put("工单号", woNo);
@@ -247,6 +283,8 @@ public class SemiPrintService {
         out.put("生产线", trim(wo.get("scx")));
         // 批次号 = 称重当天生成的批次(还没称过任何一件时为空 —— 不冒充工单批号)
         out.put("批次号", batchOfDoc);
+        // 物料水分 = 称重提交时填的那一格(还没填就空着,页面据此决定要不要回填)
+        out.put("物料水分", moisture);
         out.put("投料合计", round4(jdbc.queryForObject(
                 "SELECT ISNULL(SUM(ISNULL(实际用量,0)),0) FROM dbo.wo_mixing_list"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Double.class, no)).doubleValue());
@@ -272,12 +310,15 @@ public class SemiPrintService {
      *       不再像 2026-12-05 那版一样"称一次加一行";</li>
      *   <li><b>重量必须由电子秤给</b> —— 前端页面已无输入框(手填的口子删掉了),
      *       这里仍然只校验 &gt; 0:0 只有"没读到秤"这一种含义,不该落成一件 0 克的货;</li>
-     *   <li>序号恒为 1(历史数据里若已有多件,新称重照样被挡,导出/列表照旧按行读)。</li>
+     *   <li>序号恒为 1(历史数据里若已有多件,新称重照样被挡,导出/列表照旧按行读);</li>
+     *   <li><b>物料水分必填</b>(2026-12-11 用户口径「这个水分是混完料才能填的」):混完料过秤这一刻才测得出来,
+     *       所以从前一页的「提交本锅」挪到这里,填了就写回 {@code wo_mixing_list.物料水分}
+     *       (纸面《成型配料记录》与电脑端「混料记录」都读那一列)。</li>
      * </ol>
      *
-     * @param body {混料单号, 重量, 来源?}
+     * @param body {混料单号, 重量, 物料水分, 来源?}
      * @param user 操作人
-     * @return {行id, 序号, 重量, 二维码内容, 件数, 件重合计}
+     * @return {行id, 序号, 重量, 物料水分, 二维码内容, 件数, 件重合计}
      */
     @Transactional
     public synchronized Map<String, Object> weigh(Map<String, Object> body, String user) {
@@ -287,8 +328,24 @@ public class SemiPrintService {
         if (weight.signum() <= 0) {
             throw new IllegalArgumentException("重量要大于 0:请确认电子秤有稳定读数(本页不接受手工填写重量)");
         }
+        if (!moistureCol()) {
+            throw new IllegalStateException("库还没有「物料水分」列:请先执行"
+                    + " tools/migrate-mix-record-params-20261206.sql(这一格现在必填,不能不落库)");
+        }
 
         Map<String, Object> doc = docOf(docNo);
+        // 🔴 2026-12-11 用户口径:「这个水分是混完料才能填的」⇒ 物料水分从「提交本锅」挪到**这一页**,
+        // 并且改成**必填**(混完料的成品就在秤上,测了水分随称重一起落库)。
+        // 兼容:老版本 App 仍是在「提交本锅」时填的(单据上已有值)⇒ 没带就用库里那个,不逼人重填。
+        String moisture = trim(body.get("物料水分"));
+        if (moisture.isEmpty()) moisture = trim(doc.get("物料水分"));
+        if (moisture.isEmpty()) {
+            throw new IllegalArgumentException("请先填写物料水分:混完料才能测,这一格必填"
+                    + "(纸面《成型配料记录》要印它)");
+        }
+        if (moisture.length() > 30) {
+            throw new IllegalArgumentException("物料水分最多 30 个字符(例如 8.5%)");
+        }
         int existing = nullToInt(jdbc.queryForObject(
                 "SELECT COUNT(*) FROM dbo.wo_semi_print WHERE 混料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                 Integer.class, docNo));
@@ -310,12 +367,16 @@ public class SemiPrintService {
                 trim(body.get("来源")).isEmpty() ? "MANUAL" : trim(body.get("来源")), user);
         Long id = jdbc.queryForObject("SELECT MAX(id) FROM dbo.wo_semi_print WHERE 混料单号 = ?"
                 + " AND 序号 = ?", Long.class, docNo, seq);
+        // 物料水分写回混料单:一锅料就一个水分值 ⇒ 整单所有行同值(纸面《成型配料记录》只有一格)
+        jdbc.update("UPDATE dbo.wo_mixing_list SET 物料水分 = ?"
+                + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", moisture, docNo);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("行id", id == null ? 0L : id);
         out.put("混料单号", docNo);
         out.put("序号", seq);
         out.put("重量", weight.doubleValue());
+        out.put("物料水分", moisture);
         out.put("批次号", batch);
         out.put("生产日期", LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE));
         out.put("二维码内容", qr);

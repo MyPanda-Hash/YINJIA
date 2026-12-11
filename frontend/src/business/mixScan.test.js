@@ -10,7 +10,9 @@
  *   · scaleReadingOf    → /dc/monitor 扁平 points 的形状归一(重量点位 / 状态 / 设备码)
  *   · mixProgress       → 「全部物料确认完毕才能提交」的判据
  *   · buildScanPayload  → 确认写入 POST /px/mix/scan 的字段名(与后端正文字段逐一对应)
- *   · checkMixParams / buildSaveDocPayload → 提交前工艺参数(图1:开始/结束时间、转速、物料水分手填)
+ *   · checkMixParams / buildSaveDocPayload → 提交前工艺参数(图1:开始/结束时间、转速手填;
+ *                                           2026-12-11 起物料水分不在这一组,见 checkMoisture)
+ *   · checkMoisture      → 称重提交时的物料水分(必填,2026-12-11 用户口径「混完料才能填」)
  *   · buildMixSlipPayload → 混料单纸面载荷(《成型配料记录》横板 A4)
  *   · 页面静态检查       → 两个页面的文案都有英文译名;原生扫码只走 window.YjNative
  */
@@ -31,8 +33,10 @@ import {
   buildMixSlipPayload,
   checkMixParams,
   buildSaveDocPayload,
+  checkMoisture,
   normDateTime,
   MIX_PARAMS,
+  MIX_MOISTURE,
   MIX_PAPER,
 } from './mixScan.js'
 
@@ -341,12 +345,33 @@ test('MIX_PAPER:纸样口径固定(标题/文件编码/横板 A4)', () => {
   assert.equal(MIX_PAPER.纸张.h, '210mm')
 })
 
-/* ── 工艺参数(2026-12-06 图1「配料记录格式要求」:开始/结束时间、转速、物料水分 = 手动输入) ── */
+/* ── 工艺参数(2026-12-06 图1「配料记录格式要求」;2026-12-11 物料水分挪到称重提交) ── */
 
-test('MIX_PARAMS:四个手填格 = 开始时间 / 结束时间 / 转速 / 物料水分', () => {
-  assert.deepEqual(MIX_PARAMS.map((p) => p.key), ['开始时间', '结束时间', '转速', '物料水分'])
+test('MIX_PARAMS:提交前三个手填格 = 开始时间 / 结束时间 / 转速(物料水分不在此)', () => {
+  assert.deepEqual(MIX_PARAMS.map((p) => p.key), ['开始时间', '结束时间', '转速'])
   assert.deepEqual(MIX_PARAMS.filter((p) => p.required).map((p) => p.key), ['开始时间', '结束时间'],
-    '开始/结束时间必填(有扫码时间兜底,填了才能出纸);转速与水分选填')
+    '开始/结束时间必填(有扫码时间兜底,填了才能出纸);转速选填')
+  // 用户口径 2026-12-11「这个水分是混完料才能填的,需要修改一下填写位置」
+  // ⇒ 物料水分必须离开「提交本锅」这一组,改由称重提交时填(见下面 MIX_MOISTURE / 称重页守卫)
+  assert.equal(MIX_PARAMS.some((p) => p.key === '物料水分'), false, '物料水分不许留在提交前工艺参数里')
+})
+
+test('MIX_MOISTURE:物料水分在称重提交时填,且必填(2026-12-11 用户口径)', () => {
+  assert.equal(MIX_MOISTURE.key, '物料水分')
+  assert.equal(MIX_MOISTURE.required, true, '用户确认过「水分应该是必填了」')
+  assert.equal(MIX_MOISTURE.placeholder, '如 8.5%（必填）')
+})
+
+test('checkMoisture:必填 + 去空格 + 30 字上限(列宽 nvarchar(30))', () => {
+  assert.deepEqual(checkMoisture(''), { ok: false, value: '', reason: 'missing' })
+  assert.deepEqual(checkMoisture('   '), { ok: false, value: '', reason: 'missing' })
+  assert.deepEqual(checkMoisture(null), { ok: false, value: '', reason: 'missing' })
+  assert.deepEqual(checkMoisture(' 8.5% '), { ok: true, value: '8.5%', reason: '' })
+  assert.deepEqual(checkMoisture('8.5'), { ok: true, value: '8.5', reason: '' })
+  const long = '8'.repeat(31)
+  assert.equal(checkMoisture(long).ok, false, '超 30 字当场拦(别让库报 8152 截断)')
+  assert.equal(checkMoisture(long).reason, 'too-long')
+  assert.equal(checkMoisture('8'.repeat(30)).ok, true, '正好 30 字放行')
 })
 
 test('normDateTime:时间控件的 T/斜杠/只有日期 都归一成 yyyy-MM-dd HH:mm(与后端 parseTs 同口径)', () => {
@@ -370,16 +395,16 @@ test('checkMixParams:结束早于开始 当场拒绝', () => {
   assert.equal(r.reason, 'end-before-start')
 })
 
-test('checkMixParams:转速/物料水分选填,空着也放行', () => {
+test('checkMixParams:转速选填,空着也放行(水分不在这组,2026-12-11)', () => {
   const r = checkMixParams({ 开始时间: '2026-12-06 09:01', 结束时间: '2026-12-06 09:20' })
   assert.equal(r.ok, true)
-  assert.deepEqual(r.values, { 开始时间: '2026-12-06 09:01', 结束时间: '2026-12-06 09:20', 转速: '', 物料水分: '' })
+  assert.deepEqual(r.values, { 开始时间: '2026-12-06 09:01', 结束时间: '2026-12-06 09:20', 转速: '' })
 })
 
 test('buildSaveDocPayload:提交体带工艺参数 + 页面内缓存的最大混料重量,字段名与后端 saveDoc 逐字对应', () => {
   const body = buildSaveDocPayload({
     order: { 工单号: 'GD-2026-12-0001', 工单行号: 2, 工单行id: 9 },
-    params: { 开始时间: '2026-12-06T09:01', 结束时间: '2026-12-06 09:20', 转速: ' 1200 ', 物料水分: '8.5%' },
+    params: { 开始时间: '2026-12-06T09:01', 结束时间: '2026-12-06 09:20', 转速: ' 1200 ' },
     maxWeight: 10,
   })
   assert.deepEqual(body, {
@@ -389,11 +414,12 @@ test('buildSaveDocPayload:提交体带工艺参数 + 页面内缓存的最大混
     开始时间: '2026-12-06 09:01',
     结束时间: '2026-12-06 09:20',
     转速: '1200',
-    物料水分: '8.5%',
   })
+  // 物料水分 2026-12-11 起改在称重提交时填 ⇒ 提交体**不许**再带(服务端 COALESCE 保旧值,老 App 带也不丢)
+  assert.ok(!('物料水分' in body), '提交本锅不再带物料水分')
   // 不填最大混料重量 → 0(服务端按"一锅混完剩余"处理),字段仍然在场
   assert.equal(buildSaveDocPayload({ order: { 工单号: 'GD-1' }, params: {} }).最大混料重量, 0)
-  // 确认人由服务端按提交账号自动写(图1「扫码后根据账户自动填」)⇒ 前端不传
+  // 确认人由服务端按提交账号自动写(图1「扫码后按账户自动填」)⇒ 前端不传
   assert.ok(!('确认人' in body))
 })
 
@@ -432,15 +458,18 @@ test('扫码混料明细页:扫物料码只解锁(走 scanMaterial),确认才走
   assert.match(vue, /scaleReadingOf/, '电子秤读数必须参与取数')
 })
 
-test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDocPayload(图1 口径)' +
-  '', () => {
+test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDocPayload(图1 口径;2026-12-11 水分搬走)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
   const vue = readFileSync(join(here, '../views/mobile/MobileMixDoc.vue'), 'utf8')
-  // 2026-12-06 图1「开始/结束时间、转速、物料水分 = 手动输入」⇒ 页面上必须有这 4 个输入点
+  // 2026-12-06 图1「开始/结束时间、转速 = 手动输入」⇒ 页面上必须有这三个输入点
   assert.match(vue, /v-model="params\.开始时间"/, '开始时间手填')
   assert.match(vue, /v-model="params\.结束时间"/, '结束时间手填')
   assert.match(vue, /v-model="params\.转速"/, '转速(2026-12-06 起是「可选可输」的下拉)')
-  assert.match(vue, /v-model="params\.物料水分"/, '物料水分手填')
+  // 🔴 2026-12-11 用户口径「这个水分是混完料才能填的」⇒ 提交页不许再有物料水分输入框
+  assert.doesNotMatch(vue, /v-model="params\.物料水分"/, '物料水分已从「提交本锅」搬走')
+  assert.doesNotMatch(vue.replace(/<!--[\s\S]*?-->/g, ''), /如 8\.5%（选填）/, '选填水分的输入框/占位符一并删掉')
+  // 但只读页仍要摆出这一格(它由称重提交那一步填,提交时为空是正常的)
+  assert.match(vue, /head\.物料水分/, '只读页仍显示落库的物料水分')
   // 转速做成选项:候选取服务端历史值(转速选项),且允许手输新的
   assert.match(vue, /speedOptions/, '转速候选要取自 /px/mix/task 的 转速选项')
   // 用 el-autocomplete(不是 el-select 的 allow-create):后者实测会吞掉"输入后直接提交"的值。
@@ -563,6 +592,27 @@ test('半成品标识卡出纸:单据页与列表页共用同一份实现(禁止
   assert.match(docVue, /printPieceLabels/, '「半成品称重 · 打标」单据页走共用模块')
   assert.doesNotMatch(docVue, /printInPage/, '页面里不许再自己调打印层(版式/口径会分叉)')
   assert.doesNotMatch(docVue, /semiLabelHtml/, '标签 HTML 由共用模块拼')
+})
+
+test('半成品称重页:物料水分改到这里填且必填(2026-12-11 用户口径「混完料才能填」)', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileSemiPrintDoc.vue'), 'utf8')
+  assert.match(vue, /v-model="moisture"/, '称重提交这一页要有物料水分输入框')
+  assert.match(vue, /moistureOk/, '必填判据')
+  assert.match(vue, /:disabled="!\(liveQty > 0\) \|\| !moistureOk"/, '没填水分不能点「称重提交」')
+  assert.match(vue, /checkMoisture\(/, '走共用校验(去空格 / 30 字上限)')
+  assert.match(vue, /物料水分: m\.value/, '称重提交的请求体要带物料水分')
+  assert.match(vue, /if \(m\) moisture\.value = m/, '已落库的水分回填(重新过秤/补打不用重敲)')
+  assert.match(vue, /head\.物料水分|d\.物料水分/, '从 /px/semi/print/doc 读回已填的水分')
+})
+
+test('半成品称重页:每个 tt() 文案都有英文译名', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const vue = readFileSync(join(here, '../views/mobile/MobileSemiPrintDoc.vue'), 'utf8')
+  const en = readFileSync(join(here, '../i18n/locales/en.js'), 'utf8')
+  const keys = [...vue.matchAll(/tt\('([^']+)'\)/g)].map((m) => m[1])
+  const missing = [...new Set(keys)].filter((k) => !en.includes(`'${k}'`) && !en.includes(`"${k}"`))
+  assert.deepEqual(missing, [], '半成品称重页这些文案缺英文译名: ' + missing.join(' / '))
 })
 
 test('扫码混料扫码:只走 YjNative 桥,不再用 @capacitor-mlkit(手搓壳没装这个原生插件)', () => {

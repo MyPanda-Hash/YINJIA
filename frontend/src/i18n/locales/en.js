@@ -7425,6 +7425,11 @@ export default {
     '配料结束时间': 'Mixing end time',
     '如 1200（选填）': 'e.g. 1200 (optional)',
     '如 8.5%（选填）': 'e.g. 8.5% (optional)',
+    // ── 2026-12-11:物料水分从「提交本锅」挪到「称重提交」,并改必填(用户口径「混完料才能填」)──
+    '如 8.5%（必填）': 'e.g. 8.5% (required)',
+    '物料水分必填：混完料才能测，测完填在这里（不填不能称重提交）': 'Material moisture is required: it can only be measured after the material is mixed — enter it here (weighing cannot be submitted without it)',
+    '物料水分最多 30 个字符': 'Material moisture can be at most 30 characters',
+    '开始/结束时间必填（已按扫码时间预填，可改）；转速选填，填了就会印到纸面上；物料水分在「称重提交」时填（混完料才测）': 'Start/end time are required (pre-filled from scanning time, editable); speed is optional and printed when filled; material moisture is entered at "Submit weighing" (it can only be measured after mixing)',
     '开始/结束时间必填（已按扫码时间预填，可改）；转速与物料水分选填，填了就会印到纸面上': 'Start/end time are required (pre-filled from scanning time, editable); speed and material moisture are optional and printed when filled',
     '请先填写': 'Please fill in',
     '结束时间不能早于开始时间': 'End time cannot be earlier than start time',
