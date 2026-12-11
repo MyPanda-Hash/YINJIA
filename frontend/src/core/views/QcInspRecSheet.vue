@@ -30,6 +30,16 @@
       </div>
     </div>
 
+    <!-- 关联来料检验单已作废(2026-12-11 用户口径「检验数据记录需要存在提示,说明是什么原因」):
+         记录**不删、照常可看/可打印/可审批**,只在纸面上常驻一句原因 —— 否则现场只看到
+         「待检验目录里这行永远完不成」,不知道是上游检验单被删了。自制变体没有这条链,不显示。 -->
+    <div v-if="linkedInspCanceled" class="qr-dead-note no-print">
+      ⚠ {{ tt('关联的来料检验单已作废') }}：{{ linkedInspCanceled.no }}
+      <template v-if="linkedInspCanceled.at"> · {{ linkedInspCanceled.at }}</template>
+      <template v-if="linkedInspCanceled.by"> · {{ linkedInspCanceled.by }}</template>
+      —— {{ tt('本记录保留，不影响查看/打印；该批在待检验目录中无法完成检验。') }}
+    </div>
+
     <!-- ② 抬头(标签/值 两对一行;来料 4 行 / 自制 5 行,行集见 headRows):
          来料 incoming = QC_INSP_REC_HEAD_ROWS,自制 self = QC_SELF_INSP_REC_HEAD_ROWS
          (2026-12-04:两面板共用本纸面,抬头行集按 variant 取,版式本身一字不改) -->
@@ -486,6 +496,7 @@ import QcInspReqViewDialog from './QcInspReqViewDialog.vue'
 import RefPickDialog from './RefPickDialog.vue'
 import { applyRefCarry, refConfigOf } from '@core/ref/refCarry'
 import { fetchReqRows, fetchExtOverview, QC_INSP_REQ_PANEL, QC_INSP_REQ_SERIES_PANEL } from '@core/qc/qcInspReqApi'
+import { fetchQcDocStatus } from '@core/qc/qcCatalogApi'
 import { carryPlan } from '@core/qc/qcInspReqCarry'
 import { selfInspQtyIssue, selfInspQtyIssueText } from '@core/qc/qcSelfInspQty'
 import { qcInspReqTabs, tabsOfPanel } from './qcInspReqConfig'
@@ -703,6 +714,27 @@ function gotoInsp() {
   if (!inspNo.value) return
   router.push({ path: '/panelx/list/QC_INSP', query: { docNo: inspNo.value } })
 }
+
+/* ── 关联来料检验单已作废(2026-12-11)──
+   用户口径:「检验数据记录需要存在提示,说明是什么原因」⇒ **记录不删**,纸面常驻一句原因,
+   让人看懂"为什么这张记录在待检验目录里完不成检验"(作废单不进列表,再没有别的地方看得到)。
+   取不到接口 / 自制变体(没有来料检验单这条链)⇒ 整条不显示,绝不阻塞纸面。 */
+const linkedInspCanceled = ref(null)
+watch(
+  () => [isSelf.value, inspNo.value],
+  async ([self, no]) => {
+    linkedInspCanceled.value = null
+    if (self || !no) return
+    const st = await fetchQcDocStatus('QC_INSP', no)
+    if (!st || !st.canceled) return
+    linkedInspCanceled.value = {
+      no: String(st.no || no),
+      at: String(st.cancelAt || '').trim(),
+      by: String(st.cancelBy || '').trim(),
+    }
+  },
+  { immediate: true },
+)
 
 /* ── 「检验数据记录（自制）」的两条源头链接(2026-12-04)──
    · 制程记录:来源单号 = 生成这张记录的「自制料-制程记录」单号(后端 SelfmadeInspService 写 来源单号),
@@ -1366,6 +1398,15 @@ watch(
 .qr-qty-err-ico {
   flex: none;
   font-size: 13px;
+}
+/* 关联来料检验单已作废(2026-12-11):常驻提示条,样式与上面的数量红字同族但不抢眼(不挡填写) */
+.qr-dead-note {
+  border-bottom: 1px solid #f0c9a5;
+  background: #fff8f2;
+  color: #b2652a;
+  font-size: 12.5px;
+  line-height: 1.6;
+  padding: 3px 8px;
 }
 .qr-cell-text {
   display: inline-block;
