@@ -214,7 +214,8 @@ const PU_SHEET_CSS = '<style>'
   //    备注/说明一起提到 12px,行高 1.55→1.6。
   // ④ **去掉 dotted 填写线**(`.info .v`):点线在低分辨率机上直接碎成散点,改 1px 实线黑。
   // ⑤ **表头/总计底色加 print-color-adjust:exact**:否则浏览器默认不印背景色,表头与数据行分不开。
-  // ⚠ 纸型仍按 A4 纵向**声明意图**;针式联单机(241×140 连续纸)要另配一套联单版式,见打印适配方案。
+  // ⚠ 纸型仍按 A4 纵向**声明意图**;针式联单机(241×140 连续纸)另有一套压缩档 —— 见下方
+  //   {@link PU_SHEET_LIAN_DAN_CSS}(2026-12-11 补齐待办第 4 条,打印弹窗「纸型」选 241×140 联单时追加)。
   + '@page{size:A4 portrait;margin:10mm}'
   + '.brand{font-size:12px;color:#000;margin-bottom:2px}'
   + '.brand b{font-size:15px;color:#1e6fb8;margin-right:8px}'
@@ -238,9 +239,61 @@ const PU_SHEET_CSS = '<style>'
   + '.sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:8px}'
   + '.sign .box{border:1.5px solid #000;min-height:110px;padding:6px 10px;font-size:12px;line-height:1.9}'
   + '.sign .box .t{text-align:center;font-weight:700;letter-spacing:8px;margin-bottom:4px}'
+  // ── 2026-12-11 窄纸兜底(待办「适配所有打印机」的收口)────────────────────────────
+  // 症状:纸比 A4 窄的机器(联单纸、可打印区被驱动吃掉几十毫米)上,**右边整块没有**、也不翻页。
+  // 原因(实测):抬头两列 grid 的填写位写死 `.info .v{min-width:180px}` ⇒ 整张单的**最小版面宽
+  //   582px ≈ 154mm**;纸宽 <174mm(154 + 左右各 10mm 边距)时抬头横向溢出,浏览器在纸边直接裁掉
+  //   (打印不会把它折行,也不会加第 2 页)。逐档实测见 docs/development/送货单联单版式与窄纸兜底-20261211.md。
+  // 修法:只在**窄纸**下(版面 < 700px ≈ 185mm)把填写位放开收缩,宽纸(A4 = 794px / 可打印 718px)一字不动。
+  + '@media print and (max-width:700px){'
+  + '.info{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px}'
+  + '.info .f{white-space:normal}'
+  + '.info .v,.info .v.s{display:inline;min-width:0;padding:0 2px}'
+  + '}'
   + '</style>'
 const PU_BRAND_HTML = `<div class="brand"><b>${esc(COMPANY.brand)}</b>${esc(COMPANY.en)}　${esc(COMPANY.name)}</div>`
 const PU_NOTES_HTML = `<div class="notes"><div class="t">注意事项：</div>${COMPANY.notes.map((n) => `<div>${esc(n)}</div>`).join('')}</div>`
+/**
+ * 241×140 联单压缩档(2026-12-11,`打印加固与多打印机适配-20261209.md` §六 待办第 4 条)。
+ *
+ * <p>给**针式联单机**(241×140 连续纸,带跑孔)用:纸比 A4 **宽 31mm、矮 157mm**,所以不是"把 A4 缩小",
+ * 而是**横过来重排** —— 增加横向可用宽(190mm→233mm,7 列表格每列更宽、不再挤成两行),
+ * 同时把纵向所有间距压紧(标题 21→15px、信信息区 3 行单行化、签章框 110px→20mm、注意事项 12→9.5px),
+ * 让「抬头 + 行表 + 注意事项(采购订单还有供/需签章框)」**一张联单出完**,不再续第 2 张。
+ *
+ * <p>怎么用:调用方 `printPuOrder / printPuOrderNoAmount / printPuDeliveryNoteMerged` 的 `opts.paper === 'ROLL241'`
+ * 时,把它**追加在 {@link PU_SHEET_CSS} 之后**(同级 @page 后写者胜;纸张选项由打印弹窗的「纸型」下拉传入,
+ * 见 `core/panel/printProfile.js`)。不选联单则一个字节都不进纸面 —— A4 / 自动两种纸型行为完全不变。
+ *
+ * <p>⚠ 字号没有再往下压:正文仍是 **12px**(与 2026-12-09 加固同档,11px 在 180dpi 针式机上必糊),
+ * 省高度靠**间距与行数**而不是缩字;正文密度校验见同批测量(联单档送货单 1 页 / 采购订单 1 页)。
+ */
+const PU_SHEET_LIAN_DAN_CSS = '<style>'
+  + '@page{size:241mm 140mm;margin:4mm}'
+  + '.brand{font-size:11px;margin-bottom:0}'
+  + '.brand b{font-size:13px;margin-right:6px}'
+  + 'h1{font-size:16px;margin:1px 0 4px;letter-spacing:3px}'
+  // 抬头 6 个字段挤成 3 行 × 2 列,填写位改成**内联下划线**(块级/最小宽会把行撑高、也会撑出纸边)。
+  // ⚠ 不许用 `text-overflow:ellipsis` 截断:供应商名称/单号是业务事实,纸上少一个字比换行更糟。
+  + '.info{font-size:11.5px;gap:2px 16px;margin:0 0 4px}'
+  + '.info .f{white-space:normal;word-break:break-all}'
+  + '.info .v,.info .v.s{display:inline;min-width:0;padding:0 3px;border-bottom:1px solid #000}'
+  + '.info .v.w{display:block;min-width:0}'
+  + '.head{gap:4mm;margin:0 0 4px}'
+  + 'th,td{padding:3px 4px;font-size:12px}'
+  // 联单一页装不下时自然续第 2 张,但**一行不许被劈成两半**(针式机上等于那行数据丢失)
+  + 'th,td,tr{break-inside:avoid;page-break-inside:avoid}'
+  + 'thead{display:table-header-group}'
+  + '.notes{margin:4px 0 0;font-size:10px;line-height:1.35}'
+  + '.notes .t{font-size:11px;margin-bottom:1px}'
+  + '.sign{gap:16px;margin-top:4px}'
+  + '.sign .box{min-height:20mm;padding:3px 6px;font-size:10px;line-height:1.5}'
+  + '.sign .box .t{letter-spacing:5px;margin-bottom:2px}'
+  + '</style>'
+/** 联单档是否生效(只有打印弹窗选「241×140 联单」才进纸面,其余纸型行为不变) */
+const wantsLianDan = (opts) => !!opts && opts.paper === 'ROLL241'
+/** 纸面 CSS 组合:公共块 + (联单档) —— 顺序不能反,同级 @page 后写者胜 */
+const puSheetCss = (opts) => PU_SHEET_CSS + (wantsLianDan(opts) ? PU_SHEET_LIAN_DAN_CSS : '')
 /**
  * 供方/需方签章框(2026-11-11 用户口径):
  *   · **供方「单位名称」带入供应商名称**(以前恒留空让供应商手写);
@@ -276,7 +329,7 @@ export function printPuOrder(doc, lines, opts) {
     + `<td class="r">${esc(fmtNum(l['金额']))}</td><td>${esc(fmtDate(l['预计到货日期']) || fmtDate(doc['交货日期']))}</td>`
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')
-  const body = PU_SHEET_CSS
+  const body = puSheetCss(opts)
     + PU_BRAND_HTML
     + '<h1>银嘉采购订单</h1>'
     + '<div class="info">'
@@ -347,7 +400,7 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => '<tr>' + Array.from({ length: 6 },
         (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>').join('')
-  const body = PU_SHEET_CSS
+  const body = puSheetCss(opts)
     + PU_BRAND_HTML
     + '<h1>送货单</h1>'
     + '<div class="head"><div class="info">'
@@ -414,7 +467,7 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => padRow).join('')
   const headNo = orderNos.length ? orderNos.join('、') : String(doc['单据编号'] || '')
-  const body = PU_SHEET_CSS
+  const body = puSheetCss(opts)
     + PU_BRAND_HTML
     + '<h1>送货单</h1>'
     + '<div class="head"><div class="info">'
