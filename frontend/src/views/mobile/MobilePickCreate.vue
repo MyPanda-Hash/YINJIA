@@ -8,8 +8,13 @@
     ② 职责 = **只管生单**,生完引导到「生产领料」去领;
     ③ 菜单顺序 = 本页排在「生产领料」**之前**。
 
-  ⇒ 本页不做领料:只做「扫工单 → 一对领料/退料单 → 自动打二维码」,
+  ⇒ 本页不做领料:只做「扫工单 → 生成领料单(可勾选自动打印整张领料单)」,
     领料核销与提交都在 /panelx/list/MOBILE_PICK。
+
+  【打印口径】(2026-12-11 用户口径)
+  「修改为默认不勾选,同时修改这个文案内容,这个打印的不是工单二维码」——
+  默认**不**自动打印;勾了打的是**整张生产领料单**(纸面左上角带二维码 + 物料明细),
+  不是一张工单二维码标签。文案里不再写「工单二维码」。
 
   【批量口径】(为什么不是"整批成功或整批失败")
   现场是一沓工单码挨个扫。中间难免有一张 BOM 没维护、或行号对不上 ——
@@ -25,7 +30,7 @@
         <span class="mp-title">{{ tt('生成工单领料/退料单') }}</span>
         <span v-if="baseUrl" class="mp-base" :title="baseUrl">{{ baseUrl }}</span>
       </div>
-      <span class="mp-sub">{{ tt('扫工单生单 → 自动打印工单二维码') }}</span>
+      <span class="mp-sub">{{ tt('扫工单生单 → 可自动打印领料单') }}</span>
       <!-- 刷新(2026-11-01):keep-alive 下"已开单/未开单"不会自己更新,靠它拉最新 -->
       <el-button class="mp-refresh" size="small" :loading="listLoading" @click="refreshAll">
         {{ tt('刷新') }}
@@ -54,7 +59,7 @@
         <el-button v-if="nativeScan" size="large" @click="scanInto">{{ tt('扫码') }}</el-button>
       </div>
       <div class="mp-hint">
-        {{ tt('按工单行的产品取《组装物料清单》,生成**一张**领料单(组装 / 混料由扫码后选定),并自动打印一次工单二维码') }}
+        {{ tt('按工单行的产品取《组装物料清单》,生成一张领料单(组装 / 混料由扫码后选定)') }}
       </div>
       <!-- 2026-11-05 用户口径:「只要扫码一个按钮,然后扫码界面变成勾选确认就可以了,因为生成保持批量生成」。
            ⇒ 不再单独放「扫多张」:扫码按钮直接进**多选确认**界面(勾选 → 确定 → 一起进待生成队列)。 -->
@@ -77,7 +82,7 @@
       </div>
 
       <div class="mp-row mp-gen">
-        <el-checkbox v-model="autoPrint" size="large">{{ tt('生成后自动打印工单二维码') }}</el-checkbox>
+        <el-checkbox v-model="autoPrint" size="large">{{ tt('生成后自动打印领料单（含二维码）') }}</el-checkbox>
         <el-button
           type="primary"
           size="large"
@@ -314,7 +319,8 @@ const woText = ref('')
 const queue = ref([])
 const kindVisible = ref(false)
 const kindTargets = ref([])
-const autoPrint = ref(true)
+// 2026-12-11 用户口径「修改为默认不勾选」:默认**不**自动出纸(要纸时现场自己勾,或在单据页补打)
+const autoPrint = ref(false)
 const genLoading = ref(false)
 const results = ref([])
 const failures = ref([])
@@ -606,7 +612,7 @@ async function generateBatch() {
     const res = await request.post('/px/mobilePick/create/batch', {
       // 2026-12-02:kind = 现场选定的领料类型(组装/混料)—— 后端只建这一种,不再一次两张
       items: queue.value.map((q) => ({ woNo: q.woNo, line: q.line, kind: q.kind || '组装' })),
-      // 打印载荷由后端给;这里传 true 表示"要自动打印"
+      // 打印载荷由后端给;这里传**当前勾选值**(2026-12-11 起默认不勾 = 不打印)
       打印: autoPrint.value,
     })
     const d = res.data?.data || res.data || {}
@@ -635,7 +641,10 @@ async function generateBatch() {
 }
 
 /**
- * 生单后自动打印(用户口径「在生成生产领料单的时候自动打印一次」)。
+ * 生单后自动打印**整张生产领料单**(纸面左上角带二维码 + 物料明细;2026-12-11 用户口径
+ * 「这个打印的不是工单二维码」,故不再称"工单二维码")。
+ *
+ * 2026-12-11:默认**不勾选** —— 只有现场主动勾上才会走这里。
  *
  * 优先发给「自动打印」站点电脑;没有在线站点就退回本机打印层。
  * **逐张打印、失败不阻断** —— 单已经建好了,现场可以在单据里重打。
@@ -658,7 +667,7 @@ async function autoPrintAll() {
         if (!(queued && queued.queued)) await printWoQr(payload)
       } catch {
         // 打印失败只在控制台账:生单本身已成功
-        console.warn('工单二维码自动打印失败(单据已生成,可在单据里重打)')
+        console.warn('领料单自动打印失败(单据已生成,可在单据里重打)')
       }
     }
   }
