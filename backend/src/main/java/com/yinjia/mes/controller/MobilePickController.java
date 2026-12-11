@@ -852,13 +852,16 @@ public class MobilePickController {
             item.put("需求数量", need);
             item.put("仓库", lineWh[0]);
             if (!lineWh[1].isEmpty()) item.put("仓库编码", lineWh[1]);
-            // 备注留痕:**单件用量、需求基数、需求合计**都写清楚 —— 现场看到 2000 时能自己算出
-            // 「2/支 × 1000 支 = 2000」。bomUsageOf 取的是「需求 N」里的 N(合计),不是单件用量。
-            // 2026-11-16 合并:来源名由调用方算好传进来(组装 = 「生产领料·组装工艺清单 <单号>」/
-            //   临时工单 = 「生产领料·临时工单用料」;混料 = 「生产领料·混料物料清单 <单号>」)——
-            //   远端把 BOM 来源收口成 WorkOrderBomService.Bom 之后,方法里已经拿不到 bomHead 了。
-            item.put("明细备注", bomLabel
-                    + "(用量 " + fmtQty(unit) + " × 基数 " + fmtQty(qtyBase) + " = 需求 " + fmtQty(need) + ")");
+            // 备注留痕:**来源 + 需求怎么来的 + 需求合计**。
+            // 2026-11-16:来源名由调用方算好传进来(组装 = 「生产领料·组装工艺清单 <单号>」/
+            //   临时工单 = 「生产领料·临时工单用料」;混料 = 「生产领料·混料物料清单 <单号>」)。
+            // 2026-12-11 二期:分批生单的「需求」是**现场填的请领数**,不再等于 用量×基数 ——
+            //   这时写「用量 X × 基数 Y = 需求 Z」就是假算式;改由调用方给 {@code 需求说明}
+            //   (「本批请领」),保留结尾的「需求 Z)」让 bomUsageOf 仍能解析。
+            String needText = str(b.get("需求说明")).isEmpty()
+                    ? "用量 " + fmtQty(unit) + " × 基数 " + fmtQty(qtyBase) + " = 需求 " + fmtQty(need)
+                    : str(b.get("需求说明")) + ": 需求 " + fmtQty(need) + " (用量 " + fmtQty(unit) + ")";
+            item.put("明细备注", bomLabel + "(" + needText + ")");
             outItems.add(item);
             // 单头仓库:第一行有仓就记第一行的(全部同仓时才是"这单从哪个仓出")
             if (wh.isEmpty() && !lineWh[0].isEmpty()) { wh = lineWh[0]; whCode = lineWh[1]; }
@@ -1211,11 +1214,14 @@ public class MobilePickController {
                         + "这一行只作展示,请在用料表上取消勾选");
             }
             if (str(b.get("计量单位")).isEmpty()) noUnit.add(code);
-            double unit = num(b.get("用量"));
             Map<String, Object> row = new LinkedHashMap<>(b);
-            // 本批需求快照 = 单件用量 × 本批生产数量(与 pickSheet 的算式逐字一致)
-            row.put("需求数量", round4(unit * qb));
-            row.put("本次数量", c.get("数量"));
+            // 🔴 2026-12-11 二期(用户口径「生成组装领料单是需要能够填写当前提交的领料单的**需求数量**
+            //   而不是领取数量」):用料表上填的那个数 = **本批请领数量** ⇒ 落 `wo_pick_line.需求数量`
+            //   (纸面「请领数量」就是它)。**实发(实领数量)一律从 0 起**,由现场在单据页
+            //   扫物料码 + 勾批次后再填 —— 库存账是 (物料,仓库,批号) 三级,生单时没有批次依据。
+            //   ⇒ 这里**不**传 `本次数量` 键,createPickDoc 会给 实领 = 0。
+            row.put("需求数量", round4(num(c.get("数量"))));
+            row.put("需求说明", "本批请领");
             use.add(row);
         }
         if (!unknown.isEmpty()) {
@@ -1257,7 +1263,8 @@ public class MobilePickController {
             m.put("总需求数量", totalNeed);
             m.put("已领数量", round4(picked.getOrDefault(code, 0d)));
             Map<String, Object> c = chosen.get(code);
-            m.put("本次数量", c == null ? 0d : c.get("数量"));
+            // 本批请领数量(现场在用料表上填的那个数)—— 它就是这张单的「请领数量」
+            m.put("请领数量", c == null ? 0d : c.get("数量"));
             m.put("本批发放", c != null);
             detail.add(m);
         }

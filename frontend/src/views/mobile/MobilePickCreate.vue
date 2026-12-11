@@ -98,7 +98,7 @@
     <!-- ①-B 用料表(2026-12-11,方案 §2 / §3 / §5)
          用户口径②「生成领料单的时候能够看到这个,然后可以修改当前本批次的内容」
             ⑤「分批……相当于增加了一个领料台账」
-         ⇒ 扫工单码选「组装领料」后**就地出这张表**:勾选行 / 改本次数量 / 清零(本批不发)
+         ⇒ 扫工单码选「组装领料」后**就地出这张表**:勾选行 / 改本批请领数量 / 清零(本批不发)
            → 「生成本批领料单」(第 1/2/3 张)。落点就在本页(方案 §5),生产领料页不重复放生成入口。 -->
     <section v-if="sheet || sheetLoading" class="mp-card mp-sheet-card">
       <div class="mp-sec">
@@ -164,9 +164,11 @@
             <el-checkbox :model-value="allChecked" :indeterminate="someChecked" @change="onCheckAll" />
           </span>
           <span class="mp-sh-name">{{ tt('物料') }}</span>
-          <span class="mp-sh-need">{{ tt('需求') }}</span>
+          <!-- 2026-12-11 二期:这一列是「单件用量 × 本批生产数量」的**参考值**,
+               不是请领数 —— 别和右边那个输入框混。 -->
+          <span class="mp-sh-need">{{ tt('参考用量') }}</span>
           <span class="mp-sh-got">{{ tt('已领') }}</span>
-          <span class="mp-sh-qty">{{ tt('本次') }}</span>
+          <span class="mp-sh-qty">{{ tt('需求数量') }}</span>
         </div>
         <div
           v-for="(r, i) in rows"
@@ -189,7 +191,7 @@
           <span class="mp-sh-qty">
             <el-input-number
               v-if="!r.半成品"
-              :model-value="r.本次"
+              :model-value="r.请领"
               :min="0"
               :step="1"
               size="small"
@@ -201,10 +203,11 @@
         </div>
 
         <div class="mp-sh-total">
-          <span>{{ tt('本次合计') }} <b class="num">{{ fmtQty(totals.qtySum) }}</b> · {{ totals.chosen }} {{ tt('项') }}</span>
+          <span>{{ tt('需求合计') }} <b class="num">{{ fmtQty(totals.qtySum) }}</b> · {{ totals.chosen }} {{ tt('项') }}</span>
           <span v-if="overRows.length" class="is-over">{{ tt('超需求') }}:{{ overRows.join('、') }}</span>
         </div>
-        <div class="mp-hint">{{ tt('不勾或填空 = 本批不发(不是删需求);超过需求只提示,不拦') }}</div>
+        <div class="mp-hint">{{ tt('填的是本批「需求数量」（= 领料单上的请领数量）；实发要等单据页扫物料码、勾批次后再填') }}</div>
+        <div class="mp-hint">{{ tt('不勾或填 0 = 本批不领这一项（不是删需求）；超过需求只提示，不拦') }}</div>
 
         <div class="mp-row mp-gen">
           <el-checkbox v-model="autoPrint" size="large">{{ tt('生成后自动打印领料单（含二维码）') }}</el-checkbox>
@@ -495,7 +498,7 @@ const detail = ref({})
    现场勾选/改数量/清零 → `/generateBatch` 建**这一批**的台账。
    纯逻辑全在 business/pickSheet.js(可 node --test),这里只管交互与请求。 */
 const sheet = ref(null)          // 后端原始返回
-const sheetRows = ref([])        // 页面行模型(含勾/本次)
+const sheetRows = ref([])        // 页面行模型(含勾/请领)
 const sheetWo = ref({ woNo: '', line: 0 })
 const sheetLoading = ref(false)
 const sheetGenLoading = ref(false)
@@ -588,7 +591,7 @@ function resetProdQty() {
 function onRowCheck(i, on) {
   const next = sheetRows.value.slice()
   if (!next[i]) return
-  next[i] = { ...next[i], 勾: !!on, 本次: !!on ? (next[i].可领 > 0 ? next[i].可领 : 0) : 0 }
+  next[i] = { ...next[i], 勾: !!on, 请领: !!on ? (next[i].可领 > 0 ? next[i].可领 : 0) : 0 }
   sheetRows.value = next
 }
 
@@ -596,7 +599,7 @@ function onRowQty(i, v) {
   const next = sheetRows.value.slice()
   if (!next[i]) return
   const q = Math.max(0, Number(v) || 0)
-  next[i] = { ...next[i], 本次: q, 勾: q > 0 ? true : next[i].勾 }
+  next[i] = { ...next[i], 请领: q, 勾: q > 0 ? true : next[i].勾 }
   sheetRows.value = next
 }
 
@@ -616,7 +619,7 @@ async function generateFromSheet() {
   if (!check.ok) {
     errText.value = check.reason === 'no-prod'
       ? tt('本批生产数量必须大于 0')
-      : tt('请至少勾选一行物料并填写本次数量')
+      : tt('请至少勾选一行物料并填写本批请领数量')
     return
   }
   const payload = buildGeneratePayload(sheetRows.value, {

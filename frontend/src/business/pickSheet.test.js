@@ -32,12 +32,12 @@ function sheet(over) {
   }
 }
 
-test('toSheetRows:非半成品默认勾上、本次 = 可领(方案 §3.1「默认全勾,本次=可领」)', () => {
+test('toSheetRows:非半成品默认勾上、请领 = 可领(方案 §3.1「默认全勾,请领=可领」)', () => {
   const rows = toSheetRows(sheet())
   assert.equal(rows[0].勾, true)
-  assert.equal(rows[0].本次, 80)
+  assert.equal(rows[0].请领, 80)
   assert.equal(rows[2].勾, true)
-  assert.equal(rows[2].本次, 5)
+  assert.equal(rows[2].请领, 5)
 })
 
 test('toSheetRows:半成品只显示不领料 —— 不勾、数量 0(方案 §2.2)', () => {
@@ -45,7 +45,7 @@ test('toSheetRows:半成品只显示不领料 —— 不勾、数量 0(方案 §
   const semi = rows.find((r) => r.编码 === 'B-1**TB')
   assert.equal(semi.半成品, true)
   assert.equal(semi.勾, false)
-  assert.equal(semi.本次, 0)
+  assert.equal(semi.请领, 0)
 })
 
 test('toSheetRows:可领 ≤ 0 的行默认不勾(勾着 0 等于本批不发,反而误导)', () => {
@@ -53,7 +53,7 @@ test('toSheetRows:可领 ≤ 0 的行默认不勾(勾着 0 等于本批不发,�
     行: [{ 行序: 1, 物料编码: 'X', 单件用量: 1, 需求数量: 10, 已领数量: 10, 可领数量: 0, 是否半成品: false }],
   })
   assert.equal(rows[0].勾, false)
-  assert.equal(rows[0].本次, 0)
+  assert.equal(rows[0].请领, 0)
 })
 
 test('recalcNeed:改本批生产数量 → 本地按 单件用量 × Qb 重算需求(方案 §2.1)', () => {
@@ -64,9 +64,9 @@ test('recalcNeed:改本批生产数量 → 本地按 单件用量 × Qb 重算�
   assert.equal(next[2].需求, 1)            // 0.05 × 20
 })
 
-test('recalcNeed:不冲掉现场已经填的「本次」数量', () => {
-  const rows = toSheetRows(sheet()).map((r) => (r.编码 === 'YJ-A' ? { ...r, 本次: 33 } : r))
-  assert.equal(recalcNeed(rows, 10)[0].本次, 33)
+test('recalcNeed:不冲掉现场已经填的「请领」数量', () => {
+  const rows = toSheetRows(sheet()).map((r) => (r.编码 === 'YJ-A' ? { ...r, 请领: 33 } : r))
+  assert.equal(recalcNeed(rows, 10)[0].请领, 33)
 })
 
 test('sheetTotals:只统计勾了且数量>0 的行;半成品不计入分母', () => {
@@ -78,7 +78,7 @@ test('sheetTotals:只统计勾了且数量>0 的行;半成品不计入分母', (
 })
 
 test('sheetTotals:超领只进 overRows(**不拦** —— 方案 §3.1 / §2.4.3)', () => {
-  const rows = toSheetRows(sheet()).map((r) => (r.编码 === 'YJ-A' ? { ...r, 本次: 200 } : r))
+  const rows = toSheetRows(sheet()).map((r) => (r.编码 === 'YJ-A' ? { ...r, 请领: 200 } : r))
   const t = sheetTotals(rows)
   assert.deepEqual(t.overRows, ['YJ-A'])
   assert.equal(canGenerate(rows, 100).ok, true)
@@ -91,12 +91,12 @@ test('canGenerate:本批生产数量必须 > 0(方案 §3.5)', () => {
 })
 
 test('canGenerate:一行都没勾/都是 0 ⇒ 不能生单(不发空单)', () => {
-  const rows = toSheetRows(sheet()).map((r) => ({ ...r, 勾: false, 本次: 0 }))
+  const rows = toSheetRows(sheet()).map((r) => ({ ...r, 勾: false, 请领: 0 }))
   assert.deepEqual(canGenerate(rows, 100), { ok: false, reason: 'no-qty' })
 })
 
 test('buildGeneratePayload:只带勾了且数量>0 的行;没传的行不写(方案 §3.2 / §3.4)', () => {
-  const rows = toSheetRows(sheet()).map((r) => (r.编码 === 'YJ-B' ? { ...r, 勾: false, 本次: 0 } : r))
+  const rows = toSheetRows(sheet()).map((r) => (r.编码 === 'YJ-B' ? { ...r, 勾: false, 请领: 0 } : r))
   const p = buildGeneratePayload(rows, { woNo: 'GD-2026-12-0001', line: 2, prodQty: 100 })
   assert.equal(p.woNo, 'GD-2026-12-0001')
   assert.equal(p.line, 2)
@@ -105,17 +105,17 @@ test('buildGeneratePayload:只带勾了且数量>0 的行;没传的行不写(方
 })
 
 test('buildGeneratePayload:半成品永远不进生单入参', () => {
-  const rows = toSheetRows(sheet()).map((r) => (r.半成品 ? { ...r, 勾: true, 本次: 10 } : r))
+  const rows = toSheetRows(sheet()).map((r) => (r.半成品 ? { ...r, 勾: true, 请领: 10 } : r))
   const p = buildGeneratePayload(rows, { woNo: 'W', line: 1, prodQty: 10 })
   assert.equal(p.行.some((x) => x.物料编码.includes('**TB')), false)
 })
 
-test('checkAllRows:全选把「本次」填成可领(0 的才补),全不选清零', () => {
+test('checkAllRows:全选把「请领」填成可领(0 的才补),全不选清零', () => {
   const rows = checkAllRows(toSheetRows(sheet()), true)
-  assert.equal(rows[0].本次, 80)
+  assert.equal(rows[0].请领, 80)
   const off = checkAllRows(rows, false)
   assert.equal(off[0].勾, false)
-  assert.equal(off[0].本次, 0)
+  assert.equal(off[0].请领, 0)
   assert.equal(off[1].半成品, true)     // 半成品不被全选打开
   assert.equal(off[1].勾, false)
 })
