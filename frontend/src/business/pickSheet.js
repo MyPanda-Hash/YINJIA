@@ -43,9 +43,17 @@ export function toSheetRows(sheet) {
   const list = Array.isArray(sheet?.行) ? sheet.行 : []
   return list.map((r) => {
     const semi = !!r?.是否半成品
-    const need = round4(r?.需求数量)
+    const need = round4(r?.需求数量)          // 本批计划数量对应的**参考用量**(用量 × 本批计划数量)
     const got = round4(r?.已领数量)
-    const can = round4(r?.可领数量)
+    const asked = round4(r?.已请领数量)
+    const remain = round4(r?.剩余数量)        // 总需求 − max(已请领, 已领);可为负 = 已超总需求
+    // 建议值:后端按 min(参考用量, 剩余) 给;后端没给(老包)时本地兜一份。
+    // 参考用量为 0(本批计划数量为 0)⇒ 按**剩余**:否则「没达到总需求就要能一直扣减」会扣不动。
+    const suggest = r?.建议数量 != null
+      ? round4(r.建议数量)
+      : (need > 0
+          ? round4(Math.max(0, Math.min(need, Math.max(0, remain))))
+          : round4(Math.max(0, remain)))
     return {
       行序: Number(r?.行序) || 0,
       编码: String(r?.物料编码 ?? '').trim(),
@@ -53,52 +61,62 @@ export function toSheetRows(sheet) {
       规格: String(r?.规格型号 ?? '').trim(),
       单位: String(r?.计量单位 ?? '').trim(),
       单件用量: round4(r?.单件用量),
-      需求: need,
-      总需求: round4(r?.总需求数量),
-      已领: got,
-      可领: can,
+      需求: need,                              // 参考用量(改「本批计划数量」时本地重算)
+      总需求: round4(r?.总需求数量),            // 总需求 D = 用量 × 排产数量
+      已请领: asked,                            // 已开单批次的请领合计(一开单就扣总需求)
+      已领: got,                                // 已提交待审核 + 已审核过账
+      剩余: remain,                             // 还能请领多少(没达到总需求就还能接着扣)
+      可领: remain,                             // 兼容旧键
+      建议: suggest,
       半成品: semi,
-      // 默认:BOM 行全勾、请领 = 可领(方案 §3.1)。两处例外,都写在这里免得页面各写一套:
+      // 默认:BOM 行按**建议值**勾着(方案 §3.1「默认全勾,默认值 = 还能领的量」)。两处例外:
       //   ① 半成品 —— 只显示不领料;
-      //   ② 可领 ≤ 0(这一批之前已经领满 / 超领)—— 勾着但数量 0 等于"本批不发",反而误导,
-      //      故默认不勾(现场要超领时自己勾上再填)。
-      勾: !semi && can > 0,
-      请领: !semi && can > 0 ? can : 0,
+      //   ② 建议 ≤ 0(这一行总需求已经请满了)—— 勾着 0 等于"本批不领",反而误导,
+      //      故默认不勾(现场要超需求时自己勾上再填)。
+      勾: !semi && suggest > 0,
+      请领: !semi && suggest > 0 ? suggest : 0,
     }
   })
 }
 
 /**
- * 本批生产数量变化 → **本地**重算每行的「本批需求」(方案 §2.1 末段:不重复请求后端)。
+ * 本批**计划数量**变化 → **本地**重算每行的「参考用量」(方案 §2.1 末段:不重复请求后端)。
  *
- * <p>只重算**需求**与**可领**;「请领」按下面两条处理 —— 既不悄悄冲掉现场填的数,也不让
- * 默认值停在旧量上:
+ * <p>参考用量 = 单件用量 × 本批计划数量;行上「需求数量」按下面两条处理 ——
+ * 既不悄悄冲掉现场填的数,也不让默认值停在旧量上:
  * <ol>
- *   <li>「请领」原本就等于**旧可领**(= 页面给的默认值,没动过)⇒ 跟着新可领走;</li>
- *   <li>现场**自己改过**(不等旧可领)⇒ 原样保留,超需求时由页面标红提示(方案 §3.1「不拦」)。</li>
+ *   <li>「需求数量」原本就等于**旧建议值**(= 页面给的默认,没动过)⇒ 跟着新建议值走
+ *       (新建议值 = min(新参考用量, 剩余));</li>
+ *   <li>现场**自己改过**⇒ 原样保留,超总需求时由页面标红提示(方案 §3.1「不拦」)。</li>
  * </ol>
  *
  * @param {any[]} rows {@link toSheetRows} 的结果
- * @param {number} prodQty 本批生产数量 Qb
+ * @param {number} prodQty 本批计划数量
  * @returns {any[]} 新数组(不改入参)
  */
 export function recalcNeed(rows, prodQty) {
   const qb = round4(prodQty)
   return (Array.isArray(rows) ? rows : []).map((r) => {
-    if (r.半成品) return { ...r, 需求: 0, 可领: 0 }
+    if (r.半成品) return { ...r, 需求: 0, 剩余: r.剩余, 建议: 0 }
     const need = round4(round4(r.单件用量) * qb)
-    const can = round4(need - round4(r.已领))
-    const wasDefault = Math.abs(round4(r.请领) - round4(r.可领)) < 0.0001
-    return { ...r, 需求: need, 可领: can, 请领: wasDefault ? Math.max(0, can) : r.请领 }
+    const remain = round4(r.剩余)
+    // 建议值:计划 > 0 ⇒ min(参考, 剩余);计划 = 0(排产量已排满/没填)⇒ 按**剩余**,
+    //   否则「没达到总需求就要能一直扣减」会在计划归零时扣不动(2026-12-11 三期用户口径)。
+    const suggest = need > 0
+      ? round4(Math.max(0, Math.min(need, Math.max(0, remain))))
+      : round4(Math.max(0, remain))
+    const wasDefault = Math.abs(round4(r.请领) - round4(r.建议)) < 0.0001
+    return { ...r, 需求: need, 建议: suggest, 请领: wasDefault ? suggest : r.请领 }
   })
 }
 
 /**
- * 合计(底部「合计:请领 N 项 …」与提交闸门共用)。
+ * 合计(底部「需求合计 N 项 …」与提交闸门共用)。
  *
  * @param {any[]} rows {@link toSheetRows} 的结果
  * @returns {{ chosen: number, qtySum: number, needSum: number, overRows: string[], emptyRows: string[] }}
- *          chosen=勾了且数量>0 的行数;overRows=请领数量 > 可领的物料编码(超领**只提示**)
+ *          chosen=勾了且数量>0 的行数;overRows=请领 > **剩余**(即超出总需求)的物料编码 —— **只提示**,
+ *          现场仍可以超需求领(方案 §3.1 / §2.4.3 的口径),只是不再算"扣减得刚刚好"。
  */
 export function sheetTotals(rows) {
   const list = Array.isArray(rows) ? rows : []
@@ -115,8 +133,8 @@ export function sheetTotals(rows) {
     if (q <= 0) { emptyRows.push(String(r?.编码 || '')); continue }
     chosen++
     qtySum += q
-    // 超需求:请领 > 参考需求(可领可为负)⇒ 只提示,不拦(方案 §3.1 / §2.4.3)
-    if (q > round4(r?.可领) + 0.0001) overRows.push(String(r?.编码 || ''))
+    // 超总需求:请领 > 剩余(剩余可为负)⇒ 只提示,不拦
+    if (q > round4(r?.剩余) + 0.0001) overRows.push(String(r?.编码 || ''))
   }
   return { chosen, qtySum: round4(qtySum), needSum: round4(needSum), overRows, emptyRows }
 }
@@ -175,8 +193,9 @@ export function checkAllRows(rows, on) {
   return (Array.isArray(rows) ? rows : []).map((r) => {
     if (r.半成品) return r
     if (on) {
-      const can = round4(r.可领)
-      return { ...r, 勾: true, 请领: round4(r.请领) > 0 ? r.请领 : (can > 0 ? can : 0) }
+      // 全选:没有数量的行补成**建议值**(= min(参考用量, 剩余)),不再拿"剩余"一把填满
+      const sug = round4(r.建议) > 0 ? round4(r.建议) : round4(Math.max(0, Math.min(round4(r.需求), round4(r.剩余))))
+      return { ...r, 勾: true, 请领: round4(r.请领) > 0 ? r.请领 : sug }
     }
     return { ...r, 勾: false, 请领: 0 }
   })

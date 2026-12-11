@@ -1029,9 +1029,11 @@ public class MobilePickController {
 
         // 已领(只算组装;§12-16「同码物料隔离」—— 结构上必须按类型分开,不能把混料量混进来)
         Map<String, Double> picked = pickedQtyByCode(lineWoNo, lineNo, KIND_ASSEMBLY);
+        // 已请领 = Σ 未作废批次的 wo_pick_line.需求数量(2026-12-11 三期:请领即扣总需求)
+        Map<String, Double> requested = requestedQtyByCode(lineWoNo, lineNo);
 
         List<Map<String, Object>> rows = new ArrayList<>();
-        double needSum = 0, qtySum = 0, pickedSum = 0, unpaidTotal = 0;
+        double needSum = 0, qtySum = 0, pickedSum = 0, unpaidTotal = 0, askedSum = 0, remainSum = 0;
         int idx = 0;
         for (Map<String, Object> b : pickLines) {
             String code = str(b.get("物料编号"));
@@ -1039,9 +1041,26 @@ public class MobilePickController {
             boolean semi = isSemiFinished(code);
             double unit = num(b.get("用量"));
             double totalNeed = round4(unit * plSl);        // 总需求 D(展示)
-            double batchNeed = round4(unit * qb);          // 本批需求 Db
-            double got = round4(picked.getOrDefault(code, 0d));
-            double can = round4(batchNeed - got);
+            double batchNeed = round4(unit * qb);          // 本批计划对应的参考用量
+            double got = round4(picked.getOrDefault(code, 0d));     // 已领 = 已提交待审核 + 已审核过账
+            // 🔴 2026-12-11 三期(用户口径「各行的需求数量要能改,并**扣减当前原先的总需求数量**;
+            //   没达到总需求就要能一直扣减」):
+            //   已请领 = Σ(该工单行**未作废**批次的 `wo_pick_line.需求数量`)——
+            //   请领一开单就占住总需求额度(不必等实发),否则第 2 批还能把同一份总需求再请一遍。
+            //   已扣减取 max(已请领, 已领):实发可能大于请领(现场超领),两边都不能重复算。
+            double asked = round4(requested.getOrDefault(code, 0d));
+            double deducted = semi ? 0 : round4(Math.max(asked, got));
+            double remain = semi ? 0 : round4(totalNeed - deducted);   // 剩余可请领(可为负=超总需求)
+            // 本批「需求数量」的**建议值**:
+            //   · 本批计划数量 > 0 ⇒ min(本批计划对应的参考用量, 剩余) —— 计划做少量就按参考,
+            //     剩余不多就按剩余(免得一点就超);
+            //   · 本批计划数量 = 0(上一批已把排产量排满,或现场没填)⇒ 直接按**剩余**:
+            //     用户口径「没达到总需求数量就要能一直扣减」—— 不能因为计划数量是 0 就扣不动了。
+            //   两种情况现场都能再手工改(超剩余只提示,不拦)。
+            double suggest = semi ? 0
+                    : (batchNeed > 0
+                        ? round4(Math.max(0, Math.min(batchNeed, remain)))
+                        : round4(Math.max(0, remain)));
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("行序", idx);
             m.put("物料编码", code);
@@ -1051,18 +1070,24 @@ public class MobilePickController {
             m.put("单件用量", unit);
             // 损耗量不参与计算(方案 §2.3 用户口径「不管有没有损耗量,他现在能不能超额领取,能就不管」)
             m.put("损耗量", 0);
-            // 需求:半成品**只显示不领料**(方案 §2.2 / §5 线框里那一行是「—」)⇒ 需求/可领都给 0,
+            // 需求:半成品**只显示不领料**(方案 §2.2 / §5 线框里那一行是「—」)⇒ 全部给 0,
             //   页面才不会出现"半成品也要领 100 支"的错觉。
-            m.put("需求数量", semi ? 0 : batchNeed);       // 本批需求(生单落它)
-            m.put("总需求数量", semi ? 0 : totalNeed);      // 只展示
-            m.put("已领数量", got);
-            m.put("可领数量", semi ? 0 : can);             // 可为负(超领只提示)
+            m.put("需求数量", semi ? 0 : batchNeed);        // 本批计划对应的参考用量(改计划数量时前端本地重算)
+            m.put("总需求数量", semi ? 0 : totalNeed);       // 总需求 D = 用量 × 排产数量
+            m.put("已请领数量", asked);                      // Σ 未作废批次的请领
+            m.put("已领数量", got);                          // Σ 已提交待审核 + 已审核过账
+            m.put("已扣减数量", deducted);                   // max(已请领, 已领)
+            m.put("剩余数量", remain);                       // 总需求 − 已扣减(可为负)
+            m.put("建议数量", suggest);                      // 行上输入框的默认值
+            m.put("可领数量", remain);                       // 兼容旧键(= 剩余;前端超需求判断用它)
             m.put("是否半成品", semi);
             rows.add(m);
             if (semi) continue;
             needSum += batchNeed;
             pickedSum += got;
             unpaidTotal += totalNeed;
+            askedSum += asked;
+            remainSum += remain;
         }
 
         // 批次卡片(组装各批;方案 §4.1「同类型一行变多行必须标第 N 批」)
@@ -1108,15 +1133,16 @@ public class MobilePickController {
         bomView.put("版本号", curVer);
         out.put("BOM", bomView);
         out.put("行", rows);
-        out.put("生产数量", qb);                 // 本批生产数量(前端可改)
+        out.put("生产数量", qb);                 // 本批**计划**数量(前端可改;字段名沿用旧键)
         out.put("默认生产数量", defaultQb);
         out.put("总计划生产数量", plSl);
         out.put("已排定生产数量", round4(usedQty));  // Σ(未作废批次)
         out.put("超计划", round4(usedQty + qb) > plSl + 0.0001);
         out.put("总需求合计", round4(unpaidTotal));
-        out.put("本批需求合计", round4(needSum));
+        out.put("本批需求合计", round4(needSum));      // 本批计划对应的参考用量合计
+        out.put("已请领合计", round4(askedSum));       // Σ 未作废批次的请领(= 已扣减掉的总需求)
         out.put("已领合计", round4(pickedSum));
-        out.put("剩余总需求", round4(unpaidTotal - pickedSum));
+        out.put("剩余总需求", round4(remainSum));      // Σ(总需求 − max(已请领, 已领)),可为负
         out.put("批次", batches);
         out.put("下一批次号", docs.nextBatchNo(lineWoNo, lineNo, KIND_ASSEMBLY));
         out.put("BOM已变更", bomChanged);
@@ -1386,6 +1412,45 @@ public class MobilePickController {
         } catch (RuntimeException e) {
             // 出库表不可用(极端)时退化为"没有已领":宁可显示可领多一点,也不要让用料表打不开
             log.warn("[用料表] 汇总已领失败,按 0 计:{}/{} {} {}", wo, line, k, e.getMessage());
+        }
+        return out;
+    }
+
+    /**
+     * 按物料汇总该工单行的**已请领数量**(2026-12-11 三期)。
+     *
+     * <p>用户口径:「各行的需求数量…**扣减当前原先的总需求数量**。没达到总需求数量就要能一直扣减。」
+     * ⇒ 请领(用料表上填的需求数量)**一开单就占住总需求额度**,不必等实发:
+     * <pre>
+     *   已请领 = Σ(状态 &lt;&gt; '已作废' 的批次 里 wo_pick_line.需求数量)
+     *   剩余   = 总需求 D − max(已请领, 已领)     // 见 pickSheetOf
+     * </pre>
+     *
+     * <p>为什么必须算"未作废批次"而不是"已提交的单":批次已开但还没提交(现场先开一批、明天再领)
+     * 时若不计入,第 2 批还能把同一份总需求再请一遍 —— 那正是用户说的"一直扣减"要防的重复。
+     * 作废的批次不计入(额度自动回补),与方案 §3.5 的 Σ 生产数量同一口径。
+     *
+     * @return 物料编码 → 已请领数量
+     */
+    private Map<String, Double> requestedQtyByCode(String woNo, int line) {
+        Map<String, Double> out = new LinkedHashMap<>();
+        String wo = str(woNo);
+        if (wo.isEmpty()) return out;
+        try {
+            for (Map<String, Object> r : jdbc.queryForList(
+                    "SELECT ISNULL(x.物料编码,N'') AS 编码, SUM(ISNULL(x.需求数量,0)) AS qty"
+                            + " FROM dbo.wo_pick_line x"
+                            + " JOIN dbo.wo_pick_doc d ON d.id = x.单头id"
+                            + " WHERE d.工单号 = ? AND d.工单行号 = ?"
+                            + "   AND ISNULL(d.领料类型,N'" + KIND_ASSEMBLY + "') = ?"
+                            + "   AND d.状态 <> ? AND ISNULL(x.asp_cancel,'N') <> 'Y'"
+                            + " GROUP BY ISNULL(x.物料编码,N'')",
+                    wo, line, KIND_ASSEMBLY, WoPickDocService.STATE_VOID)) {
+                out.put(str(r.get("编码")), round4(num(r.get("qty"))));
+            }
+        } catch (RuntimeException e) {
+            // 台账不可用时退化为 0(宁可显示可请领多一点,也不要让用料表打不开)
+            log.warn("[用料表] 汇总已请领失败,按 0 计:{}/{} {}", wo, line, e.getMessage());
         }
         return out;
     }

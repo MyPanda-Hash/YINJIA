@@ -109,7 +109,7 @@
       </div>
 
       <template v-if="!sheetLoading && sheet">
-        <!-- 工单卡:产品 / 排产 / BOM 来源 / 本批生产数量(方案 §5 线框顶部) -->
+        <!-- 工单卡:产品 / 排产 / BOM 来源 / 本批计划数量(方案 §5 线框顶部) -->
         <div class="mp-sh-head">
           <div class="mp-sh-p">{{ wo.产品名称 || wo.物料编码 || '—' }}</div>
           <div class="mp-sh-meta">
@@ -123,10 +123,17 @@
             <span><i>BOM</i>{{ bomLabel }}</span>
             <span><i>{{ tt('第{n}批').replace('{n}', String(sheet.下一批次号 || 1)) }}</i></span>
           </div>
+          <!-- 总需求 / 已请领 / 剩余:2026-12-11 三期(用户口径「扣减当前原先的总需求数量;
+               没达到总需求数量就要能一直扣减」)⇒ 顶部先给三行总账,行上再给每项的剩余。 -->
+          <div class="mp-sh-meta mp-sh-sum">
+            <span><i>{{ tt('总需求') }}</i>{{ fmtQty(sheet.总需求合计) }}</span>
+            <span><i>{{ tt('已请领') }}</i>{{ fmtQty(sheet.已请领合计) }}</span>
+            <span><i>{{ tt('剩余') }}</i>{{ fmtQty(sheet.剩余总需求) }}</span>
+          </div>
         </div>
 
         <div class="mp-sh-prodqty">
-          <span class="mp-sh-lab">{{ tt('本批生产数量') }}</span>
+          <span class="mp-sh-lab">{{ tt('本批计划数量') }}</span>
           <el-input-number
             v-model="prodQty"
             :min="0"
@@ -143,7 +150,7 @@
           · {{ tt('超产只提示,不拦') }}
         </div>
         <div v-if="sheet.生产数量 === 0" class="mp-warn">
-          {{ tt('历史批次按整单计;如确需再开一批,请手工填写本批生产数量') }}
+          {{ tt('历史批次按整单计;如确需再开一批,请手工填写本批计划数量') }}
         </div>
 
         <!-- BOM 中途变更(方案 §3.5):要现场确认,不静默沿用旧快照、也不静默换料 -->
@@ -164,10 +171,10 @@
             <el-checkbox :model-value="allChecked" :indeterminate="someChecked" @change="onCheckAll" />
           </span>
           <span class="mp-sh-name">{{ tt('物料') }}</span>
-          <!-- 2026-12-11 二期:这一列是「单件用量 × 本批生产数量」的**参考值**,
-               不是请领数 —— 别和右边那个输入框混。 -->
-          <span class="mp-sh-need">{{ tt('参考用量') }}</span>
-          <span class="mp-sh-got">{{ tt('已领') }}</span>
+          <!-- 2026-12-11 三期:列改为「剩余 / 需求数量」——
+               「剩余」= 总需求 − max(已请领, 已领)(这一项还能请领多少);
+               行内小字给出 总需求 / 已请领 / 已领,避免再挤两列(手机 375 宽放不下 5 个数字列)。 -->
+          <span class="mp-sh-need">{{ tt('剩余') }}</span>
           <span class="mp-sh-qty">{{ tt('需求数量') }}</span>
         </div>
         <div
@@ -184,10 +191,14 @@
             <b>{{ r.名称 || r.编码 }}</b>
             <i class="mono">{{ r.编码 }}</i>
             <i v-if="r.规格">{{ r.规格 }}</i>
+            <!-- 每项的总账(三期):总需求 / 已请领 / 已领 —— 小字一行,数字宽屏也不挤 -->
+            <i v-if="!r.半成品" class="mp-sh-line">
+              {{ tt('总需求') }} {{ fmtQty(r.总需求) }} · {{ tt('已请领') }} {{ fmtQty(r.已请领) }}
+              · {{ tt('已领') }} {{ fmtQty(r.已领) }}
+            </i>
             <i v-if="r.半成品" class="mp-sh-semi">{{ tt('半成品·不领料') }}</i>
           </span>
-          <span class="mp-sh-need num">{{ fmtQty(r.需求) }}</span>
-          <span class="mp-sh-got num">{{ r.已领 > 0 ? fmtQty(r.已领) : '—' }}</span>
+          <span class="mp-sh-need num" :class="{ 'is-over': r.剩余 < 0 }">{{ r.半成品 ? '—' : fmtQty(r.剩余) }}</span>
           <span class="mp-sh-qty">
             <el-input-number
               v-if="!r.半成品"
@@ -204,10 +215,10 @@
 
         <div class="mp-sh-total">
           <span>{{ tt('需求合计') }} <b class="num">{{ fmtQty(totals.qtySum) }}</b> · {{ totals.chosen }} {{ tt('项') }}</span>
-          <span v-if="overRows.length" class="is-over">{{ tt('超需求') }}:{{ overRows.join('、') }}</span>
+          <span v-if="overRows.length" class="is-over">{{ tt('超总需求') }}:{{ overRows.join('、') }}</span>
         </div>
         <div class="mp-hint">{{ tt('填的是本批「需求数量」（= 领料单上的请领数量）；实发要等单据页扫物料码、勾批次后再填') }}</div>
-        <div class="mp-hint">{{ tt('不勾或填 0 = 本批不领这一项（不是删需求）；超过需求只提示，不拦') }}</div>
+        <div class="mp-hint">{{ tt('每开一批就扣减总需求：剩余没到 0 就能一直开下一批；超过剩余只提示，不拦') }}</div>
 
         <div class="mp-row mp-gen">
           <el-checkbox v-model="autoPrint" size="large">{{ tt('生成后自动打印领料单（含二维码）') }}</el-checkbox>
@@ -1240,7 +1251,8 @@ async function loadWoStatus() {
 .mp-sh-batch em { font-style: normal; color: var(--el-text-color-secondary); }
 .mp-sh-batch em.is-hist { color: var(--el-color-info-dark-2); }
 .mp-sh-head-row, .mp-sh-row {
-  display: grid; grid-template-columns: 26px minmax(0, 1fr) 62px 52px 76px;
+  /* 2026-12-11 三期:列改成「勾选 + 物料 + 剩余 + 需求数量」(已领/已请领/总需求收进行内小字) */
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) 66px 82px;
   align-items: center; gap: 4px; padding: 6px 0;
 }
 .mp-sh-head-row {
@@ -1257,10 +1269,13 @@ async function loadWoStatus() {
 .mp-sh-name { display: flex; flex-direction: column; min-width: 0; font-size: 13px; line-height: 1.35; }
 .mp-sh-name b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .mp-sh-name i { font-style: normal; font-size: 11px; color: var(--el-text-color-secondary); word-break: break-all; }
+/* 每项总账那一行(总需求 / 已请领 / 已领):比普通 i 再淡一点,不抢主信息的注意力 */
+.mp-sh-line { color: var(--el-text-color-placeholder) !important; }
 .mp-sh-semi { color: var(--el-color-warning) !important; }
-.mp-sh-need, .mp-sh-got { text-align: right; font-size: 12px; color: var(--el-text-color-regular); }
+.mp-sh-need { text-align: right; font-size: 12px; color: var(--el-text-color-regular); }
+.mp-sh-need.is-over { color: var(--el-color-warning-dark-2); font-weight: 600; }
 .mp-sh-qty { display: flex; justify-content: flex-end; }
-.mp-sh-qty :deep(.el-input-number) { width: 76px; }
+.mp-sh-qty :deep(.el-input-number) { width: 82px; }
 .mp-sh-qty :deep(.el-input__inner) { text-align: right; }
 .mp-sh-dash { font-size: 12px; color: var(--el-text-color-placeholder); }
 .mp-sh-total {

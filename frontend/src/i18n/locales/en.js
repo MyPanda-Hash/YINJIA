@@ -46,7 +46,19 @@ export default {
   },
   biz: {
     // 2026-12-11 扫码领料:用料表可编辑 + 分批生单 + 混料多轮领料(方案 v4.4)
-    // 2026-12-11 扫码领料分批/多轮:{n} 是占位符,组件里 .replace('{n}', n)
+    // 2026-12-11 三期:本批计划数量 + 各行需求扣减总需求
+    '本批计划数量': 'Planned qty for this batch',
+    '总需求': 'Total demand',
+    '已请领': 'Requested',
+    '需求合计': 'Total demand qty',
+    '超总需求': 'Over total demand',
+    '历史批次按整单计;如确需再开一批,请手工填写本批计划数量':
+      'Legacy batches count as the whole plan; if you really need another batch, enter the planned qty for this batch manually',
+    '每开一批就扣减总需求：剩余没到 0 就能一直开下一批；超过剩余只提示，不拦':
+      'Each batch deducts from the total demand: keep creating batches until the remainder reaches 0; exceeding the remainder only warns, never blocks',
+    '请至少勾选一行物料并填写本批请领数量': 'Please check at least one material line and fill in the requested qty',
+    '填的是本批「需求数量」（= 领料单上的请领数量）；实发要等单据页扫物料码、勾批次后再填':
+      'This is the requested qty for this batch (the demand on the picking document); the issued qty is filled on the document page after scanning materials and lots',    // 2026-12-11 扫码领料分批/多轮:{n} 是占位符,组件里 .replace('{n}', n)
     //   (与 ErpIntegConfig / OrgAdmin 的既有写法一致,不新增插值机制)
     '第{n}批': 'Batch {n}',
     '第{n}轮': 'Round {n}',
