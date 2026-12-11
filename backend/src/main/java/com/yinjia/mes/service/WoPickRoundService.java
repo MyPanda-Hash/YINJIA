@@ -288,6 +288,10 @@ public class WoPickRoundService {
         }
         if (targetId <= 0) return false;
         boolean reopened = docs.reopen(targetId, user);
+        // 2026-12-11 二期(用户报障):作废/删除回退要把「本次(实领数量)」一起清零 ——
+        //   只重开状态不清数量,手机端会继续显示「已领 50」,而且不用重新扫码就能再提交一次。
+        //   只在**真的重开**了才清(重开 = 这张单原本已完成,行上的数量是提交前填的那份)。
+        if (reopened) docs.clearPickedQty(targetId, user);
         releaseReservedNo(targetId, no, user);
         return reopened;
     }

@@ -288,7 +288,7 @@
         :class="{ 'is-cur': (cur && cur.编码 === r.编码) || (curRow && curRow.编码 === r.编码), 'is-ret': returnMode && qtyOf(r.编码) > 0, 'is-ro': rowLocked }"
         @click="!rowLocked && pickRow(r)"
       >
-        <span class="mp-line-dot" :class="{ on: r.数量 > 0 }"></span>
+        <span class="mp-line-dot" :class="{ on: pickedShownQty(r, isMix) > 0 }"></span>
         <div class="mp-line-main">
           <div class="mp-line-name">
             {{ r.名称 || r.编码 }}
@@ -336,9 +336,11 @@
             <span class="mp-q-lab">{{ tt('已领') }}</span>
             <b>{{ tt('免领') }}</b>
           </div>
-          <div v-else class="mp-q-row" :class="{ ok: r.BOM用量 > 0 && r.数量 >= r.BOM用量, zero: !(r.数量 > 0) }">
+          <!-- 混料「已领」= 历轮累计(已提交数量)+ 本次;组装的「本次」就是这批要发的量
+               (2026-12-11 二期:混料提交后「本次」会被清零,只看它会把整张单显示成「已领 0») -->
+          <div v-else class="mp-q-row" :class="{ ok: r.BOM用量 > 0 && pickedShownQty(r, isMix) >= r.BOM用量, zero: !(pickedShownQty(r, isMix) > 0) }">
             <span class="mp-q-lab">{{ tt('已领') }}</span>
-            <b class="num">{{ fmtQty(r.数量) }}</b>
+            <b class="num">{{ fmtQty(pickedShownQty(r, isMix)) }}</b>
             <i>{{ r.单位 }}</i>
           </div>
         </div>
@@ -404,7 +406,7 @@ import request from '@core/request'
 import { tt } from '@/i18n'
 import { parseMaterialCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
-import { makeBatchRows, allocateScannedFirst, reallocate, pickProgress, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
+import { makeBatchRows, allocateScannedFirst, reallocate, pickProgress, pickedShownQty, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
 import { isDefaultLot, checkAll, allCheckedState, skippedScanned } from '@/business/batchAlloc'
 import ScanCodeInfo from './ScanCodeInfo.vue'
 import { printWoQr } from '@/business/print-formats'
@@ -785,6 +787,9 @@ function normalize(l) {
     仓库: String(l?.仓库 ?? '').trim(),
     仓库编码: String(l?.仓库编码 ?? '').trim(),
     数量: round4(q),
+    // 混料多轮的**累计已提交**(后端按有效轮次重算;组装恒 0)——
+    // 行上「已领」要 已提交 + 本次,否则报工后「本次」被清零,整张单会显示成「已领 0」
+    已提交数量: round4(l?.已提交数量 || 0),
     批号: String(l?.批号 ?? '').trim(),
     明细备注: String(l?.明细备注 ?? '').trim(),
     BOM用量: Number(l?.BOM用量) || 0,

@@ -5765,3 +5765,8 @@ migrate-qc-catalog-deadlink-20261211.sql
 #   UX_wo_pick_doc_wo 重建为 (工单号,工单行号,领料类型,批次号) WHERE 状态<>'已作废'。
 #   存量回填混料旧单轮次/已提交数量/完成方式;旧组装台账生产数量**不回填**(§3.5)。
 migrate-pick-batch-rounds-20261211.sql
+# ── 2026-12-11 二期 扫码领料两个报障 ──
+#   ① 电脑「删除」生产领料单后台账重开,但行上「本次(实领数量)」没清 ⇒ 手机仍显示已领、可重复提交;
+#      代码侧已修(WoPickRoundService.onVoid → WoPickDocService.clearPickedQty),本脚本清存量残留。
+#   ② 混料多轮报工后手机行上「已领」显示 0 —— 纯显示口径(已提交数量 + 本次),不动库。
+migrate-wo-pick-stale-qty-20261211.sql

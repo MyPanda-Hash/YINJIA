@@ -444,6 +444,26 @@ public class WoPickDocService {
                 STATE_OPEN, user, id, STATE_DONE) > 0;
     }
 
+    /**
+     * 把台账各行的「本次(实领数量)」清零 —— **作废/删除回退时必做**(2026-12-11)。
+     *
+     * <p>🔴 用户报障:「电脑删除这张领料单后,手机端仍显示这项已经领了 50,刷新后可以再次提交,
+     * 那个数量也没被刷掉」。根因是 {@link #reopen} 只把台账状态改回「未完成」,
+     * 行上的 {@code 实领数量}(= 单据页的「本次」)仍是作废前填的那个数 ⇒
+     * <ul>
+     *   <li>手机端照样显示「已领 50」,而那张出库单已经不存在了(账实不符);</li>
+     *   <li>「提交转生产领料单」按钮直接可点,不用重新扫码就能把同一批量再发一次。</li>
+     * </ul>
+     *
+     * <p>出库单被作废/删除 = 这批料**根本没发出去** ⇒ 台账重开后必须重新扫码填数量。
+     * 混料多轮不受影响:它的「本次」在提交时就已清零,累计量在 {@code 已提交数量} 上(不在这里)。
+     */
+    public void clearPickedQty(long id, String user) {
+        if (id <= 0 || !tableReady()) return;
+        jdbc.update("UPDATE dbo.wo_pick_line SET 实领数量 = 0, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                + " WHERE 单头id = ? AND ISNULL(asp_cancel,'N') <> 'Y'", user, id);
+    }
+
     /** 作废(空单整单作废:退料没做、领料也放弃时)。作废后该工单行可重新生单(索引已带作废过滤)。 */
     public void markVoid(long id, String user) {
         jdbc.update("UPDATE dbo.wo_pick_doc SET 状态 = ?, asp_user2 = ?, asp_time2 = SYSDATETIME(),"
