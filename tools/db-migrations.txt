@@ -5765,3 +5765,8 @@ migrate-qc-catalog-deadlink-20261211.sql
 #   UX_wo_pick_doc_wo 重建为 (工单号,工单行号,领料类型,批次号) WHERE 状态<>'已作废'。
 #   存量回填混料旧单轮次/已提交数量/完成方式;旧组装台账生产数量**不回填**(§3.5)。
 migrate-pick-batch-rounds-20261211.sql
+
+# ── 2026-12-12 立项申请表新增「项目名称」栏 ──
+#   用户口径：「在客户名和立项背景之间加一栏：项目名称」，并让项目进度查询引用它（原取实施计划名称/机型），
+#   同时单列「客户名」。本脚本只加 rd_approval.项目名称 列 + yj_field 一行（seq 35，选填）。幂等；两账套都执行。
+migrate-approval-project-name-20261212.sql

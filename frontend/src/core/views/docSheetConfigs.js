@@ -88,21 +88,25 @@ export const approvalSheetCfg = {
     // 行高 = 设计磅值 × 4/3(96dpi),来源「立项申请表.xlsx」行高
     // [33,24,18.75,20.25,33.75,38.25,33,null,null,41.25,75.75,157.5,70.5,41.25,41.25,33]
     { num: '一', label: '客户名', key: '客户名', max: 0, h: 45, kind: 'input' },
+    // 2026-12-12 用户口径：「在客户名和立项背景之间加一栏：项目名称」。
+    //   选填；「项目进度查询」的「项目名称」列改为引用这一格（此前取实施计划名称/机型，见
+    //   RdProjectFlowService 的注释），因此关键字检索也要能按它命中。
+    { num: '二', label: '项目名称', key: '项目名称', max: 200, h: 45, kind: 'input' },
     // 2026-11-23 用户口径：「立项申请表的这两个红框的空间可以适当小一点，把空间留给项目开发目标」
-    //   —— 二「立项背景」133→100、六「项目输出」94→70，腾出的 33+24 全部给五「项目开发目标」210→267。
+    //   —— 「立项背景」133→100、「项目输出」94→70，腾出的 33+24 全部给「项目开发目标」210→267。
     //   三者之和保持不变(133+94+210 = 100+70+267)，整张纸的总高不因这次调整而变。
-    { num: '二', label: '立项背景', key: '立项背景', max: 1000, h: 100, kind: 'textarea' },
-    { num: '三', label: '机型及应用位置', key: '机型及应用位置', max: 200, h: 55, kind: 'textarea' },
+    { num: '三', label: '立项背景', key: '立项背景', max: 1000, h: 100, kind: 'textarea' },
+    { num: '四', label: '机型及应用位置', key: '机型及应用位置', max: 200, h: 55, kind: 'textarea' },
     // 2026-10-16 用户口径:「把尺寸格式示例：33*12*110 写进去背景提示词」——
     // 这一格是**唯一手输规格的入口**,格式统一了产品的「产品整体尺寸」与「炭棒外径/内径/长度」
     // 才能被「开发产品」按 外径*内径*长度 自动拆出来(见 @core/progress/devProduct.parseCarbonSize)。
     // DocSheet 的 input/textarea 分支本批补上了 row.hint 占位词(此前只有 select 分支认 hint)。
-    { num: '四', label: '滤芯/炭棒规格或结构', key: '滤芯/炭棒规格或结构', max: 400, h: 101, kind: 'textarea',
+    { num: '五', label: '滤芯/炭棒规格或结构', key: '滤芯/炭棒规格或结构', max: 400, h: 101, kind: 'textarea',
       hint: '例：33*12*110（外径*内径*长度）' },
-    { num: '五', label: '项目开发目标', key: '项目开发目标', max: 1000, h: 267, kind: 'textarea' },
-    { num: '六', label: '项目输出', key: '项目输出', max: 400, h: 70, kind: 'textarea' },
-    { num: '七', label: '开发周期要求', key: '开发周期要求', max: 200, h: 55, kind: 'textarea' },
-    { num: '八', label: '其它要求', key: '其它要求', max: 1000, h: 55, kind: 'textarea' },
+    { num: '六', label: '项目开发目标', key: '项目开发目标', max: 1000, h: 267, kind: 'textarea' },
+    { num: '七', label: '项目输出', key: '项目输出', max: 400, h: 70, kind: 'textarea' },
+    { num: '八', label: '开发周期要求', key: '开发周期要求', max: 200, h: 55, kind: 'textarea' },
+    { num: '九', label: '其它要求', key: '其它要求', max: 1000, h: 55, kind: 'textarea' },
   ],
   signCells: [
     { label: '申请立项人', key: '申请立项人', w: 202, type: 'text', flex: 53 },

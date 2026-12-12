@@ -78,10 +78,16 @@
             <span class="pf-no">{{ row.approvalDocNo || row.approvalNo }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="tt('项目名称')" min-width="160">
+        <!-- 2026-12-12 用户口径：项目名称改为引用「立项申请表.项目名称」（不再拼机型/客户名），空显示「/」；
+             客户名单独成列（同样引用立项申请表.客户名）。 -->
+        <el-table-column :label="tt('项目名称')" min-width="200">
           <template #default="{ row }">
-            <span class="pf-name">{{ row.projectName || '-' }}</span>
-            <span v-if="row.customer" class="pf-muted"> {{ row.customer }}</span>
+            <span class="pf-name">{{ row.projectName || '/' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="tt('客户名')" min-width="180">
+          <template #default="{ row }">
+            <span class="pf-cust">{{ row.customer || '/' }}</span>
           </template>
         </el-table-column>
         <el-table-column v-if="wide" :label="tt('项目定级')" width="90">
