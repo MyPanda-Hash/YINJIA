@@ -723,27 +723,31 @@ public class DevTaskService {
      *   再没有就空串 —— 不让这一列因为分发缺失而整片空白。
      */
     /**
-     * 产品信息表的「填写人」—— 该产品那条产品信息表单据的**制单人**（asp_user1 → 姓名，
-     * 取不到姓名退回账号）。
+     * 产品信息表的「填写人」—— 该产品那条产品信息表的**编辑人**（2026-12-12 用户口径）。
      *
-     * 2026-11-11 用户口径：「给产品文件列表前面加上对应的产品信息表信息，填写人这些」
-     *   —— 4 列文件之前先给出来源单据的基本信息，填写人就是"这张产品信息表是谁填的"。
-     * 为什么查 rd_prod_info_head 而不是 rd_dev_task：rd_dev_task 记的是**下发**动作
-     *   （下发人/下发时间），而"填写人"是单据本身的制单人，两者不是一回事（同一个人下发
-     *   别人填的产品也会发生）。同产品多条（历史作废）取最新一条、跳过已作废。
+     * <p>2026-11-11 首版取的是**制单人** asp_user1（"这张单是谁建的"）；2026-12-12 用户报障
+     * 「产品文件列表的填写人应该是对应的产品信息表的编辑人，第一行的 B-97-02 错了」⇒ 改为取
+     * 纸面那格「编辑人」（ButtonService 每次保存都会把当前操作人姓名写进 rd_prod_info_head.编辑人）。
+     * 两者语义不同：制单人是**建单人**，编辑人是**最后保存这张单的人** —— 用户要看的是后者。</p>
+     *
+     * <p>兜底顺序：编辑人（存的就是姓名）→ 制单人账号转姓名 → 制单人账号本身。
+     * 历史单据若 编辑人 为空（早期批量导入），退回制单人，不让这一列空着 —— 空着会被误读成"没人填"。
+     * 同产品多条（历史作废）取最新一条、跳过已作废。</p>
      */
     private String prodInfoFillerOf(String productCode) {
         if (productCode == null || productCode.isBlank()) return "";
         try {
-            String acc = jdbc.queryForObject(
-                    "SELECT TOP 1 h.asp_user1 FROM rd_prod_info_head h"
+            Map<String, Object> row = jdbc.queryForMap(
+                    "SELECT TOP 1 ISNULL(h.编辑人,N'') AS editor, ISNULL(h.asp_user1,N'') AS creator"
+                            + " FROM rd_prod_info_head h"
                             + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y'"
                             + "   AND LTRIM(RTRIM(ISNULL(h.产品编号, N''))) = LTRIM(RTRIM(?))"
                             + " ORDER BY h.id DESC",
-                    String.class, productCode);
-            if (acc != null && !acc.isBlank()) {
-                // 姓名取不到(历史单据的制单账号已不在 yj_user 里,如 'migration')就退回账号本身,
-                // 不让这一列空着 —— 空着会被误读成"没人填"。
+                    productCode);
+            String editor = row.get("editor") == null ? "" : String.valueOf(row.get("editor")).trim();
+            if (!editor.isEmpty()) return editor;
+            String acc = row.get("creator") == null ? "" : String.valueOf(row.get("creator")).trim();
+            if (!acc.isEmpty()) {
                 String name = realNameOf(acc);
                 return (name == null || name.isBlank()) ? acc : name;
             }
