@@ -317,6 +317,7 @@
         <DataRecordSheet
           v-else-if="panelCode === 'RD_FILTER_EFF'"
           ref="approvalSheetRef"
+          :panel-code="panelCode"
           :head="cur" :fields="sheetAllFields" :editable="draftEditable && !annOn"
           :metadata="cfgCache?.metadata || {}"
           :detail-fields="sheetDetailFields"
