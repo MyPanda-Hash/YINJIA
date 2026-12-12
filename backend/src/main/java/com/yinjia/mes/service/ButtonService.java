@@ -6712,13 +6712,21 @@ public class ButtonService {
         // 按**时间**排序而不是 id(2026-10-17):历史补录(migrate-qc-proc-insp-audit-trail-20261017.sql)
         // 是后插的行,id 比当时的弃审行大 —— 按 id 排会把"审核 → 弃审"显示成"弃审 → 审核"(时间倒挂)。
         // 同一秒内多行用 id 兜底定序。
-        return jdbc.query("SELECT action, result, node_no, operator, opinion, self_audit, create_time FROM yj_form_approval"
-                        + " WHERE panel_code = ? AND form_no = ? ORDER BY create_time ASC, id ASC",
+        // 2026-12-12 用户报障「填写人是李梓维，为什么这里显示是 lily」：
+        //   operator 存的是**登录账号**（Lily），而账号 Lily 的真实姓名是「张莉」—— 弹窗只显示账号，
+        //   用户自然认不出是谁、还以为是别人。这里顺带把 real_name 查出来，前端显示「姓名（账号）」。
+        //   取不到姓名（账号已删/历史迁移账号）时前端退回账号本身，不影响历史记录显示。
+        return jdbc.query("SELECT a.action, a.result, a.node_no, a.operator,"
+                        + " ISNULL(u.real_name, N'') AS operator_name,"
+                        + " a.opinion, a.self_audit, a.create_time"
+                        + " FROM yj_form_approval a LEFT JOIN yj_user u ON u.username = a.operator"
+                        + " WHERE a.panel_code = ? AND a.form_no = ? ORDER BY a.create_time ASC, a.id ASC",
                 (rs, i) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("action", rs.getString("action"));
                     m.put("result", rs.getString("result"));
                     m.put("operator", rs.getString("operator"));
+                    m.put("operatorName", rs.getString("operator_name"));
                     m.put("opinion", rs.getString("opinion"));
                     // 自审标记(2026-10-28):前端「审批情况」据此显示「自审」—— 编制人=审批人的单据
                     // 必须一眼可辨,不能与正常他人审批长得一样。
