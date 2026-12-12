@@ -5870,6 +5870,7 @@ export default {
     '没有查看该面板的权限': 'No permission to view that panel',
     /* ── 研发管理·项目管理 → 产品文件流程管控 /rd/productFlow(2026-11-11 新增) ── */
     '产品文件流程管控': 'Product File Flow Control',
+    '产品进度查询': 'Product Progress Query',
     '按产品看这份开发包走到哪一步：产品信息表 + 4 张受控文件，哪一步还没建单、哪一步卡在开发中':
       'Track a product development package by product: product info sheet + four controlled files — which step has no document yet and which one is still in progress',
     '数据来源：产品信息表与 4 个文件面板的实时单据状态，本页只读不改单':
