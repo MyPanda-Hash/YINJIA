@@ -146,7 +146,10 @@ export const menuTree = [
           //   这里补一条菜单项，与「项目管理 → 项目流程管控」平级对应（一个是项目流程、一个是产品文件流程）。
           //   panelCode 复用 RD_PROD_DOCLIST：本页的数据源就是产品文件列表的同一份派生数据
           //   （GET /px/rdDevOverview），看得到产品文件列表的人才该看到它，不必新造一套授权。
-          { code: 'rdProductFlow', title: '产品文件流程管控', path: '/rd/productFlow', panelCode: 'RD_PROD_DOCLIST', icon: 'Connection' },
+          // 2026-12-12 用户口径：「研发管理模块的产品文件流程管控的名字改为产品进度查询」
+          //   ⇒ 只改**显示名**（菜单/页签标题）；路由 path、code、panelCode 一律不动，
+          //     历史链接、权限与埋点都不受影响。
+          { code: 'rdProductFlow', title: '产品进度查询', path: '/rd/productFlow', panelCode: 'RD_PROD_DOCLIST', icon: 'Connection' },
           // 2026-09-21 新增:产品变更申请单(RD_CHANGE,YJ-QR-130《KPC变更申请通知单》)——
           // 产品变更**走单**的载体:发起人建单 → 各受控文件勾选 → 部门按账号填本部门栏 →(需会签时)会签
           // → 冯总(admin)审批 → 生效即按勾选文件建下一版草稿并通知责任人重走受控审核。
