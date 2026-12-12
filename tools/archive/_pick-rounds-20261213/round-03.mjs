@@ -1,0 +1,5 @@
+const task = await createTaskSpace('pick-main-material-20261104')
+const page=task.page('p1')
+await page.goto('http://localhost:5173/#/login')
+await page.waitForTimeout(3000)
+console.log(await page.evaluate(()=>[location.hash,document.body.innerText.slice(0,280),[...document.querySelectorAll('input')].map(i=>i.placeholder)]))

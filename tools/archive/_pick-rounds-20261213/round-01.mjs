@@ -1,0 +1,5 @@
+const task = await createTaskSpace('pick-main-material-20261104')
+const page=task.page('p1')
+await page.goto('http://127.0.0.1:8096/#/login')
+await page.waitForTimeout(1300)
+console.log((await page.snapshot()).slice(-1250))

@@ -46,7 +46,7 @@ export function toSheetRows(sheet) {
     const need = round4(r?.需求数量)          // 本批计划数量对应的**参考用量**(用量 × 本批计划数量)
     const got = round4(r?.已领数量)
     const asked = round4(r?.已请领数量)
-    const remain = round4(r?.剩余数量)        // 总需求 − max(已请领, 已领);可为负 = 已超总需求
+    const remain = round4(r?.剩余数量)        // 总需求 − 已领 − 未完成批次待领;可为负 = 已超总需求
     // 建议值:后端按 min(参考用量, 剩余) 给;后端没给(老包)时本地兜一份。
     // 参考用量为 0(本批计划数量为 0)⇒ 按**剩余**:否则「没达到总需求就要能一直扣减」会扣不动。
     const suggest = r?.建议数量 != null
@@ -146,11 +146,12 @@ export function sheetTotals(rows) {
  * 这一批不发的料就是**不勾/清零**,拿"每行都要有"去卡等于把分批做回了全量。
  *
  * @param {any[]} rows
- * @param {number} prodQty 本批生产数量(必须 > 0,方案 §3.5)
+ * @param {number} prodQty 本批计划数量，计划已排满且所选物料有剩余时可为 0
  * @returns {{ ok: boolean, reason?: 'no-qty'|'no-prod' }}
  */
-export function canGenerate(rows, prodQty) {
-  if (!(round4(prodQty) > 0)) return { ok: false, reason: 'no-prod' }
+export function canGenerate(rows, prodQty, planned = false) {
+  const allowZero = planned && round4(prodQty) === 0 && rows.some(r => !r.半成品 && r.勾 && r.请领 > 0 && r.剩余 > 0)
+  if (!allowZero && !(round4(prodQty) > 0)) return { ok: false, reason: 'no-prod' }
   const t = sheetTotals(rows)
   if (t.chosen <= 0) return { ok: false, reason: 'no-qty' }
   return { ok: true }

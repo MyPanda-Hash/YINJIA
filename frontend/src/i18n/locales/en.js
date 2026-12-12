@@ -45,6 +45,20 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    // 分轮领料
+    '部分领取': 'Partially issued',
+    '累计已领': 'Issued',
+    '待领': 'Remaining',
+    '领满项数': 'Items fulfilled',
+    '扫码后可分次领料。库存不足时，确认发料仓库后可继续。': 'Scan to issue in multiple rounds. If stock is short, confirm the warehouse to continue.',
+    '提交本次领料': 'Submit issue',
+    '撤销结单': 'Reopen',
+    '继续领料': 'Resume issue',
+    '请先选择发料仓库或批次': 'Select an issue warehouse or lot first',
+    '可用量不足，差额仍从以下仓库发出': 'Insufficient stock. Issue the shortfall from',
+    '计划已排满，仍可按剩余物料需求开单': 'Production fully planned. You can still request unallocated materials.',
+    '本次生成一张待审核的生产领料单，未领满可继续领料。确定提交？': 'Create a draft for approval? Unfulfilled items remain open.',
+    '重新打开后，未领部分将重新占用需求额度。': 'Reopening reserves the outstanding quantities again.',
     // 2026-12-11 扫码领料:用料表可编辑 + 分批生单 + 混料多轮领料(方案 v4.4)
     // 2026-12-11 三期:本批计划数量 + 各行需求扣减总需求
     '本批计划数量': 'Planned qty for this batch',

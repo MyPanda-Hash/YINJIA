@@ -174,25 +174,32 @@ export function pickProgress(pickRows) {
   return { ok: total > 0 && missing.length === 0, total, done, missing }
 }
 
-/**
- * 行上「已领」该显示多少(2026-12-11 二期,用户报障)。
- *
- * <p>🔴 组装与混料的「本次」语义不同,不能都用 {@code 数量}:
- * <ul>
- *   <li><b>组装</b>:一批一次、提交即封单 ⇒ 行上的 {@code 数量} 就是这批要发多少,
- *       直接显示它(它同时也是这张单的「已领」)。</li>
- *   <li><b>混料</b>:一张单多轮 ⇒ 提交时后端把「本次(实领数量)」**清零**(防下一轮重复提交同一批),
- *       累计量记在 {@code 已提交数量} 上。只显示 {@code 数量} 的话,现场报工后整张单会变成
- *       「已领 0」(用户原话:「手机上只显示了领料数量,那个物料领取了多少全都清零了」)。</li>
- * </ul>
- *
- * @param {any} row 明细行(含 数量 / 已提交数量)
- * @param {boolean} isMix 是否混料
- */
-export function pickedShownQty(row, isMix) {
-  const now = round4(row?.数量)
-  if (!isMix) return now
-  return round4((Number(row?.已提交数量) || 0) + now)
+/** 台账累计只含有效出库单，扫码暂存单独显示。 */
+export function pickedShownQty(row) {
+  return round4(row?.已提交数量 || 0)
+}
+
+export function remainingPick(row) {
+  return Math.max(0, round4(Number(row?.BOM用量 || 0) - pickedShownQty(row)))
+}
+
+export function suggestedPick(row) {
+  return Number(row?.当前数量) > 0 ? round4(row.当前数量) : remainingPick(row)
+}
+
+// 【上线前改写】见 docs/development/上线前必验-库存批次追溯.md。
+// 只在操作员确认后使用所选仓库，保留已分摊的批号，不自动选回已取消的批次。
+export function issueParts(rows, qty, fallback) {
+  const parts = rows.filter(r => r.checked && r.qty > 0)
+    .map(r => ({ 批号: r.lot, 仓库: r.warehouse, 仓库编码: r.warehouseCode, 数量: round4(r.qty) }))
+  const gap = round4(qty - parts.reduce((n,p) => n+p.数量,0))
+  if (gap > 0) {
+    const target = rows.find(r => r.checked && r.scanned) || rows.find(r => r.checked)
+    const wh = target?.warehouse || (!rows.length && fallback?.仓库)
+    if (!wh) return null
+    parts.push({ 批号: target?.lot || '', 仓库: wh, 仓库编码: target?.warehouseCode || fallback?.仓库编码 || '', 数量: gap })
+  }
+  return parts
 }
 
 /**

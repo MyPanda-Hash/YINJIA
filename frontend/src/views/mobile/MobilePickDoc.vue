@@ -1,24 +1,4 @@
-<!--
-  MobilePickDoc.vue — 手机扫码 · 生产领料单据详情(2026-10-30 第三轮改版)
-
-  【两种状态,两套动作】
-  · **未完成**(还没领完/没提交):扫物料码 → 填领料数量 → 全部领完才能「提交转生产领料单」;
-  · **已完成**(已审核过账):这张单变成"可退料"的凭据 —— 扫物料码 → 填**退料**数量 → 提交退料,
-    每次退料生成一张**生产退料单**(MATERIAL_RET;2026-11-13 起由「其他入库单」改为生产退料单,库存加回来),可分多次退。
-
-  【用户口径】
-  第三轮(本轮):「退料直接在生产领料界面。可以点开已完成的生产领料数据再次进行扫码。
-    这样就可以来退料了。然后退料的单据做一个退料的标志。」
-    确认:① 只有**已完成**能退;② 累计可退 = 已领 − 已退,可分多次;③ 单据头加「退料」标志列;
-    ④ 领料单**保持已完成**(写着含退料即可)。
-  第一轮(领料部分):「扫的是物料码,如果对应的物料码存在,就可以填写领料数量
-    (数量可以随意填写,只要仓库数量足够,多少都可以),批次处理也保留之前的」
-
-  【为什么不再有「退料页签」】
-  上一版生单时就预建一张 0 数量的退料单草稿,所以页面要两个页签并排看。
-  现在退料是**按需产生**的(退多少生多少),没有"待填的退料单"要看 ——
-  页签取消,退料直接在"已完成"的同一张明细上做(勾选要退的行 → 填数量 → 提交退料)。
--->
+<!-- 一张领料台账可分轮提交。退料按工单行跳转独立生产退料页。 -->
 <template>
   <div class="mp" :class="{ 'is-readonly': readOnly }">
     <div class="mp-top">
@@ -27,7 +7,7 @@
         <span class="mp-title">{{ doc.领料单号 || tt('领料单据') }}</span>
         <span class="mp-sub2">{{ doc.工单号 }}<i v-if="doc.工单行号"> #{{ doc.工单行号 }}</i></span>
       </div>
-      <span class="mp-state" :class="{ done: isDone }">{{ doc.状态 }}</span>
+      <span class="mp-state" :class="{ done: isDone }">{{ tt(!isDone && doc.已领数量合计 > 0 ? '部分领取' : doc.状态 || '未完成') }}</span>
       <!-- 刷新(2026-11-01):仓管审批、别处退料之后,这张单的状态要靠它拉最新 -->
       <el-button class="mp-refresh" size="small" :loading="loading" @click="refreshDoc">
         {{ tt('刷新') }}
@@ -56,22 +36,22 @@
       <div class="mp-kv"><span>{{ tt('生产线') }}</span><b>{{ wo.生产线 || '—' }}</b></div>
       <div class="mp-kv"><span>{{ tt('领料单号') }}</span><b class="mono">{{ doc.领料单号 || '—' }}</b></div>
       <!-- 2026-12-11 分批(方案 §4.1):组装标「第 N 批」;混料标「已提交 N 次」+ 每轮单号 -->
-      <div v-if="isMix" class="mp-kv">
+      <div class="mp-kv">
         <span>{{ tt('已提交') }}</span>
         <b class="num">{{ tt('已提交{n}次').replace('{n}', String(rounds.length ? rounds.filter((r) => !r.作废).length : 0)) }}</b>
       </div>
-      <div v-else class="mp-kv">
+      <div v-if="!isMix" class="mp-kv">
         <span>{{ tt('批次号') }}</span>
         <b class="num">
           {{ doc.批次号 || 1 }}
           <span v-if="doc.历史批次" class="mp-flag">{{ tt('历史批次') }}</span>
         </b>
       </div>
-      <div v-if="!isMix && Number(doc.生产数量) > 0" class="mp-kv">
-        <span>{{ tt('本批生产数量') }}</span><b class="num">{{ fmtQty(doc.生产数量) }}</b>
+      <div v-if="!isMix && doc.生产数量 != null" class="mp-kv">
+        <span>{{ tt('本批计划数量') }}</span><b class="num">{{ fmtQty(doc.生产数量) }}</b>
       </div>
-      <!-- 混料每一轮的单号/时间/合计(方案 §3.3.1):点开能跳到那一轮的生产领料单 -->
-      <div v-if="isMix && rounds.length" class="mp-rounds">
+      <!-- 组装、混料每一轮的单号/时间/合计(方案 §3.3.1):点开能跳到那一轮的生产领料单 -->
+      <div v-if="rounds.length" class="mp-rounds">
         <div
           v-for="r in rounds"
           :key="r.轮次"
@@ -83,6 +63,7 @@
           <span class="num">{{ fmtQty(r.数量合计) }}</span>
           <span class="mp-round-t">{{ r.提交时间 || '' }}</span>
           <span v-if="r.作废" class="mp-flag">{{ tt('已作废') }}</span>
+          <span v-else>{{ tt(r.已审批 ? '已审核' : '待审核') }}</span>
         </div>
       </div>
       <!-- 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
@@ -132,31 +113,15 @@
           {{ fmtQty(doc.已领数量合计) }} / {{ fmtQty(doc.需求数量合计) }}
           <span v-if="doc.超领" class="mp-flag">{{ tt('超领') }}</span>
         </b>
-        <b v-else class="num" :class="{ ok: progress.ok }">{{ progress.done }} / {{ progress.total }}</b>
+        <b v-else class="num">{{ tt('领满项数') }} {{ doc.领满项数 || 0 }} / {{ doc.需求项数 || doc.物料项数 || 0 }}</b>
       </div>
     </section>
 
-    <!-- 扫码区:**只在未完成时**出现(扫料领料)。已完成 = 已过账,本页不再进退料模式
-         (2026-11-18 退料独立到「生产退料」面板;底部给跳转)。只读模式下整块不渲染。 -->
     <section v-if="!readOnly && !isDone" class="mp-card">
       <div class="mp-sec">
-        <!-- 已完成 = 退料(生成生产退料单);未完成 = 领料。标题跟着状态走,不让人误会 -->
-        <span>{{ isDone ? (outAudited ? tt('扫物料码 · 退料') : tt('扫物料码')) : tt('扫物料码 · 领料') }}</span>
+        <span>{{ tt('扫物料码 · 领料') }}</span>
         <span v-if="cur" class="mp-sec-ok">{{ cur.编码 }}</span>
-        <span v-if="isDone && outAudited" class="mp-sec-note">{{ tt('这张单已完成:扫码即退料,提交后生成生产退料单') }}</span>
-        <span v-if="isDone && !outAudited" class="mp-sec-note">{{ tt('待仓管审批生产领料单,审批通过后才能退料') }}</span>
       </div>
-
-      <!-- 已完成但生产领料单还没审批:还没扣库存,这时不能扫码退料 -->
-      <div v-if="isDone && !outAudited" class="mp-hint">
-        {{ tt('这张单已提交,生产领料单正在等仓管审批。审批通过(库存扣减)之后,再来这里扫码退料。') }}
-      </div>
-
-        <!-- 已完成的单**直接进退料模式**(loadDoc 里按状态设 returnMode=true)——
-             用户口径「已完成的进去扫码应该是其他入库才对」,不再需要先点一次「开始退料」。
-             扫物料码解锁:数量框只有扫到物料后才出现,写入/取消后重新锁定。
-             ⚠ 2026-11-01:扫码区**始终显示**,未审批时"扫了再提示为什么不能退"
-               (上一版整块隐藏,用户报障「扫码…没有了」)。 -->
         <div class="mp-row">
           <el-input
             ref="matInput"
@@ -192,19 +157,23 @@
 
         <!-- 解锁区(2026-10-30):扫到物料才出现;「写入」或「取消」后**重新锁定**回到扫码 -->
         <template v-if="cur">
+          <div class="mp-hint" v-if="!returnMode">
+            {{ tt('待领') }} {{ fmtQty(cur.待领数量) }} {{ cur.单位 }}
+            <span v-if="curQty > cur.待领数量" class="mp-flag">{{ tt('超领') }} {{ fmtQty(round4(curQty - cur.待领数量)) }}</span>
+          </div>
           <div class="mp-row mp-qty">
             <span class="mp-qty-label">{{ returnMode ? tt('退料数量') : tt('领用数量') }}</span>
             <el-input-number
               v-model="curQty"
               :min="0"
-              :max="cur.上限"
+              :max="returnMode ? cur.上限 : Infinity"
               :step="1"
               size="large"
               controls-position="right"
               @change="onQtyChange"
             />
             <span class="mp-qty-unit">{{ cur.单位 || '' }}</span>
-            <el-button type="primary" size="large" :loading="saving" :disabled="!(curQty > 0)" @click="saveQty">
+            <el-button type="primary" size="large" :loading="saving" :disabled="!(curQty > 0 || (!returnMode && cur.当前数量 > 0))" @click="saveQty">
               {{ tt('写入') }}
             </el-button>
             <el-button size="large" @click="cancelLock">{{ tt('取消') }}</el-button>
@@ -268,7 +237,7 @@
       <div v-if="!cur" class="mp-hint">
         {{ isDone
           ? tt('扫物料码:只有这张单里有的物料才能退,数量按「已领 − 已退」限制')
-          : tt('扫物料码:物料存在才能填数量;数量可随意填,只要仓库数量足够') }}
+          : tt('扫码后可分次领料。库存不足时，确认发料仓库后可继续。') }}
       </div>
     </section>
 
@@ -288,7 +257,7 @@
         :class="{ 'is-cur': (cur && cur.编码 === r.编码) || (curRow && curRow.编码 === r.编码), 'is-ret': returnMode && qtyOf(r.编码) > 0, 'is-ro': rowLocked }"
         @click="!rowLocked && pickRow(r)"
       >
-        <span class="mp-line-dot" :class="{ on: pickedShownQty(r, isMix) > 0 }"></span>
+        <span class="mp-line-dot" :class="{ on: pickedShownQty(r) > 0 }"></span>
         <div class="mp-line-main">
           <div class="mp-line-name">
             {{ r.名称 || r.编码 }}
@@ -336,63 +305,40 @@
             <span class="mp-q-lab">{{ tt('已领') }}</span>
             <b>{{ tt('免领') }}</b>
           </div>
-          <!-- 混料「已领」= 历轮累计(已提交数量)+ 本次;组装的「本次」就是这批要发的量
-               (2026-12-11 二期:混料提交后「本次」会被清零,只看它会把整张单显示成「已领 0») -->
-          <div v-else class="mp-q-row" :class="{ ok: r.BOM用量 > 0 && pickedShownQty(r, isMix) >= r.BOM用量, zero: !(pickedShownQty(r, isMix) > 0) }">
-            <span class="mp-q-lab">{{ tt('已领') }}</span>
-            <b class="num">{{ fmtQty(pickedShownQty(r, isMix)) }}</b>
-            <i>{{ r.单位 }}</i>
-          </div>
+          <template v-else>
+            <div class="mp-q-row" :class="{ ok: remainingPick(r) === 0 }">
+              <span class="mp-q-lab">{{ tt('累计已领') }}</span>
+              <b class="num">{{ fmtQty(pickedShownQty(r)) }}</b><i>{{ r.单位 }}</i>
+            </div>
+            <div class="mp-q-row">
+              <span class="mp-q-lab">{{ tt(pickedShownQty(r) > r.BOM用量 ? '超领' : '待领') }}</span>
+              <b class="num">{{ fmtQty(Math.abs(round4(r.BOM用量 - pickedShownQty(r)))) }}</b><i>{{ r.单位 }}</i>
+            </div>
+            <div v-if="!isDone" class="mp-q-row" :class="{ zero: !r.数量 }">
+              <span class="mp-q-lab">{{ tt('本次') }}</span>
+              <b class="num">{{ fmtQty(r.数量) }}</b><i>{{ r.单位 }}</i>
+            </div>
+          </template>
         </div>
       </div>
     </section>
 
     <!-- 底栏(只读模式下不渲染:这里没有可操作的东西) -->
     <div v-if="!readOnly" class="mp-foot">
-      <template v-if="returnMode">
-        <el-button size="large" @click="cancelReturn">{{ tt('退出退料') }}</el-button>
-        <el-button
-          type="warning"
-          size="large"
-          :loading="submittingReturn"
-          :disabled="returnTotal <= 0"
-          @click="submitReturn"
-        >
-          {{ tt('提交退料') }}{{ returnTotal > 0 ? ' (' + fmtQty(returnTotal) + ')' : '' }}
-        </el-button>
-      </template>
-      <template v-else>
+      <template v-if="doc.id">
         <el-button size="large" :loading="printing" @click="reprint">{{ tt('打印二维码') }}</el-button>
-        <!-- 2026-12-11(方案 §3.3 第 6 条):混料「一张单反复领」⇒ 按钮是「提交本批」+「结单」;
-             组装仍是「提交转生产领料单」(一批一次,提交即完成)。 -->
-        <template v-if="!isDone && isMix">
-          <el-button
-            type="primary"
-            size="large"
-            :loading="submitting"
-            :disabled="mixRoundQty <= 0"
-            @click="submit"
-          >
-            {{ tt('提交本批') }}{{ mixRoundQty > 0 ? ' (' + fmtQty(mixRoundQty) + ')' : '' }}
-          </el-button>
-          <el-button size="large" :loading="closing" @click="closeRound">{{ tt('结单') }}</el-button>
+        <template v-if="!isDone">
+          <el-button type="primary" size="large" :loading="submitting"
+            :disabled="roundQty <= 0 || saving || closing" @click="submit">{{ tt('提交本次领料') }}</el-button>
+          <el-button size="large" :loading="closing" :disabled="roundQty > 0 || submitting" @click="closeRound">{{ tt('结单') }}</el-button>
         </template>
-        <el-button
-          v-else-if="!isDone"
-          type="primary"
-          size="large"
-          :loading="submitting"
-          :disabled="!progress.ok && !(rows.some((r) => Number(r.数量) > 0 && !r.半成品))"
-          @click="submit"
-        >
-          {{ tt('提交转生产领料单') }}
-        </el-button>
+        <el-button v-else-if="doc.可重开" :loading="closing" @click="reopenRound">{{ tt(doc.完成方式 === '结单' ? '撤销结单' : '继续领料') }}</el-button>
         <!-- 已完成单:生产领料单还没审批 ⇒ 还没扣库存,不能退(退了等于凭空把料退进仓库)。
              已审批 ⇒ 退料统一到「生产退料」面板做(2026-11-18 独立成面板,本页不再承担退料)。 -->
-        <el-button v-else-if="!outAudited" type="info" size="large" disabled>
+        <el-button v-if="isDone && !outAudited && !doc.可重开" type="info" size="large" disabled>
           {{ tt('待仓管审批生产领料单') }}
         </el-button>
-        <el-button v-else type="primary" size="large" @click="goReturn">{{ tt('去生产退料') }}</el-button>
+        <el-button v-if="isDone && outAudited" type="primary" size="large" @click="goReturn">{{ tt('去生产退料') }}</el-button>
       </template>
     </div>
   </div>
@@ -406,7 +352,7 @@ import request from '@core/request'
 import { tt } from '@/i18n'
 import { parseMaterialCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
-import { makeBatchRows, allocateScannedFirst, reallocate, pickProgress, pickedShownQty, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
+import { makeBatchRows, allocateScannedFirst, reallocate, pickedShownQty, remainingPick, suggestedPick, issueParts, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
 import { isDefaultLot, checkAll, allCheckedState, skippedScanned } from '@/business/batchAlloc'
 import ScanCodeInfo from './ScanCodeInfo.vue'
 import { printWoQr } from '@/business/print-formats'
@@ -426,7 +372,7 @@ const router = useRouter()
  *   不再先落在列表页再让人找一遍。
  */
 function goReturn() {
-  router.push({ path: '/panelx/list/MOBILE_RETURN/doc', query: { no: String(doc.value?.领料单号 || '').trim() } })
+  router.push({ path: '/panelx/list/MOBILE_RETURN/doc', query: { id: docId.value } })
 }
 
 /**
@@ -561,17 +507,17 @@ async function changeDept(id) {
 
 const isDone = computed(() => String(doc.value.状态 || '') === '已完成')
 
-/** 领料类型(2026-12-11):混料 = 一张单反复领;组装 = 每批一张、提交即完成 */
+/** 领料类型(2026-12-11):混料 = 一张单反复领;组装 = 每批一张、每张分轮领 */
 const isMix = computed(() => String(doc.value.领料类型 || '') === '混料')
-/** 混料的轮次列表(每轮一张材料出库单;方案 §3.3.1) */
+/** 领料轮次列表(每轮一张材料出库单;方案 §3.3.1) */
 const rounds = computed(() => (Array.isArray(doc.value.轮次) ? doc.value.轮次 : []))
-/** 本轮已填数量合计(混料「提交本批 (N)」用) */
-const mixRoundQty = computed(() => round4(rows.value
+/** 本轮已填数量合计，已提交的轮次不参与 */
+const roundQty = computed(() => round4(rows.value
   .filter((r) => !r.半成品)
   .reduce((s, r) => s + (Number(r.数量) || 0), 0)))
 /** 混料是否已领满(按数量) */
 const mixDone = computed(() => Number(doc.value.需求数量合计) > 0
-  && Number(doc.value.已领数量合计) + 0.0001 >= Number(doc.value.需求数量合计))
+  && Number(doc.value.可领数量合计) === 0)
 /** 结单中(混料「结单」按钮的 loading,与「提交本批」分开) */
 const closing = ref(false)
 
@@ -599,7 +545,6 @@ const outAudited = computed(() => doc.value.出库已审批 === true)
  */
 const hasReturn = computed(() => isDone.value
   && !!(doc.value.退料单号 && String(doc.value.退料单号).trim()))
-const progress = computed(() => pickProgress(pickRows.value))
 const rows = computed(() => pickRows.value)
 const shortage = computed(() => round4((Number(curQty.value) || 0) - batchRows.value.reduce((s, b) => s + round4(b.qty), 0)))
 /** 表头「全选批次」勾选框状态:全勾 true / 全不勾 false / 一半 indeterminate */
@@ -675,6 +620,7 @@ onActivated(() => {
  * 提示条 —— 否则会把这些属于"上一张单"的东西带进新单据,比数据没刷新更危险。
  */
 watch(docId, () => {
+  pendingToken = ''
   doc.value = {}
   wo.value = {}
   pickRows.value = []
@@ -753,6 +699,9 @@ async function loadDoc() {
     const res = await request.get('/px/mobilePick/doc', { params: { id: docId.value } })
     const d = res.data?.data || res.data || {}
     doc.value = d
+    cur.value = null
+    batchRows.value = []
+    curQty.value = 0
     wo.value = d.工单 || {}
     pickRows.value = (d.领料明细 || []).map(normalize)
     // 领料部门:单据上那份(生成时=账号部门,可能已被改过)+ 组织架构候选;
@@ -787,8 +736,6 @@ function normalize(l) {
     仓库: String(l?.仓库 ?? '').trim(),
     仓库编码: String(l?.仓库编码 ?? '').trim(),
     数量: round4(q),
-    // 混料多轮的**累计已提交**(后端按有效轮次重算;组装恒 0)——
-    // 行上「已领」要 已提交 + 本次,否则报工后「本次」被清零,整张单会显示成「已领 0」
     已提交数量: round4(l?.已提交数量 || 0),
     批号: String(l?.批号 ?? '').trim(),
     明细备注: String(l?.明细备注 ?? '').trim(),
@@ -887,6 +834,8 @@ async function scanMaterial(rawArg) {
     const d = res.data?.data || res.data || {}
     cur.value = {
       编码: d.编码, 名称: d.名称, 规格: d.规格, 单位: d.单位,
+      仓库: d.仓库, 仓库编码: d.仓库编码,
+      待领数量: remainingPick(d),
       上限: Number(d.允许上限) || 0,
       BOM用量: Number(d.BOM用量) || 0,
       当前数量: Number(d.当前数量) || 0,
@@ -905,14 +854,7 @@ async function scanMaterial(rawArg) {
       unit: cur.value.单位 || '',
       notFound: !!scanBatch && !hit,
     }
-    // 默认领用数量(2026-10-30 用户口径:「默认数量根据领料单需要的数量来」):
-    //   ① 这一行已经填过数量 ⇒ 沿用(续领时不要把已填的冲掉);
-    //   ② 否则取 **BOM 需求用量**(生单时写在明细备注里,后端解析成 BOM用量 下发);
-    //   ③ 需求为 0(历史单/备注里没写)⇒ 退回库存上限,至少不是 0。
-    // 都按上限夹住 —— 需求超过库存时只能领到库存那么多。
-    const need = cur.value.BOM用量 > 0 ? cur.value.BOM用量 : cur.value.上限
-    const preset = cur.value.当前数量 > 0 ? cur.value.当前数量 : need
-    curQty.value = round4(Math.min(Math.max(0, preset), cur.value.上限))
+    curQty.value = suggestedPick(d)
     // 扫完物料先按规则**默认勾选**(够本次数量为止;码里带批号 ⇒ 那一批最先),再按顺序填数量
     autoSelectBatches()
   } catch (e) {
@@ -984,7 +926,7 @@ function onBatchCheckAll(on) {
 
 /** 写入(领料:落库;退料:只是记在本次退料表里,提交时才落库) */
 async function saveQty() {
-  if (!cur.value || !(curQty.value > 0)) return
+  if (!cur.value || curQty.value == null || curQty.value < 0) return
   if (returnMode.value) {
     okText.value = `${tt('已记下')} ${cur.value.编码} · ${tt('退料')} ${fmtQty(curQty.value)} ${cur.value.单位}`
     matText.value = ''
@@ -996,16 +938,15 @@ async function saveQty() {
   saving.value = true
   clearMsg()
   try {
-    const batches = batchRows.value
-      .filter((b) => round4(b.qty) > 0)
-      .map((b) => ({ 批号: b.lot, 仓库: b.warehouse, 仓库编码: b.warehouseCode, 数量: round4(b.qty) }))
-    // 2026-11-24:数量必须被批次/仓库分摊**全额覆盖** —— 后端按分摊逐批拆出库明细行,
-    // 分摊不够就没法记账(以前只记第一条批号,别的批次根本没扣)。不够就让现场先改数量。
-    const allocated = round4(batches.reduce((s, b) => s + b.数量, 0))
-    if (round4(curQty.value) - allocated > 0.0001) {
-      errText.value = `${tt('库存不够')}:${tt('还差')} ${fmtQty(round4(round4(curQty.value) - allocated))} ${cur.value.单位 || ''}`
-        + ` · ${tt('请减少数量,或先补货后再领')}`
-      return
+    const batches = issueParts(batchRows.value, curQty.value, cur.value)
+    if (!batches) { errText.value = tt('请先选择发料仓库或批次'); return }
+    if (shortage.value > 0) {
+      const last = batches.at(-1)
+      try {
+        await ElMessageBox.confirm(
+          tt('可用量不足，差额仍从以下仓库发出') + ' ' + last.仓库 + ' ' + last.批号 + ' · ' + fmtQty(last.数量),
+          tt('库存不够'), { type: 'warning' })
+      } catch { return }
     }
     const res = await request.post('/px/mobilePick/setQty', {
       id: docId.value, side: 'pick', code: cur.value.编码, qty: round4(curQty.value), batches,
@@ -1013,9 +954,8 @@ async function saveQty() {
     const d = res.data?.data || res.data || {}
     pickRows.value = (d.领料明细 || []).map(normalize)
     doc.value = { ...doc.value, 物料项数: d.物料项数, 已领项数: d.已领项数 }
-    okText.value = progress.value.ok
-      ? tt('全部明细已领完,可以提交')
-      : `${tt('已写入')} ${cur.value.编码} · ${tt('还剩')} ${progress.value.missing.length} ${tt('项未领')}`
+    pendingToken = ''
+    okText.value = tt('已写入') + ' ' + cur.value.编码
     matText.value = ''
     cur.value = null
     batchRows.value = []
@@ -1051,66 +991,6 @@ function cancelLock() {
   curQty.value = 0
   clearMsg()
   nextTick(() => matInput.value?.focus?.())
-}
-
-/** 进入退料模式 */
-function startReturn() {
-  if (!isDone.value) { errText.value = tt('这张单还没提交完成,不能退料'); return }
-  // 生产领料单还没被仓管审批 ⇒ 库存没扣,不能退(后端 requireReturnable 同样拦)
-  if (!outAudited.value) { errText.value = tt('生产领料单还没审批,不能退料:请先让仓管审核'); return }
-  returnMode.value = true
-  returnQty.value = {}
-  clearMsg()
-  nextTick(() => matInput.value?.focus?.())
-}
-
-function cancelReturn() {
-  returnMode.value = false
-  returnQty.value = {}
-  cur.value = null
-  matText.value = ''
-  curQty.value = 0
-  clearMsg()
-}
-
-/**
- * 提交退料:本次选中的所有物料一次生成**一张**生产退料单(MATERIAL_RET),状态为**草稿**
- * (2026-11-18 用户口径「生成的单都要是草稿状态」;仓管在「生产退料单」面板审核时才入账)。
- */
-async function submitReturn() {
-  const items = Object.entries(returnQty.value)
-    .map(([code, qty]) => ({ code, qty: round4(qty) }))
-    .filter((x) => x.qty > 0)
-  if (!items.length) return
-  try {
-    await ElMessageBox.confirm(
-      `${tt('将退')} ${items.length} ${tt('项物料,合计')} ${fmtQty(returnTotal.value)}。`
-      + tt('提交后生成一张生产退料单并入库,库存会增加。确定提交?'),
-      tt('退料确认'),
-      { confirmButtonText: tt('确定退料'), cancelButtonText: tt('取消'), type: 'warning' },
-    )
-  } catch { return }
-  submittingReturn.value = true
-  clearMsg()
-  try {
-    const res = await request.post('/px/mobilePick/submitReturn', { id: docId.value, items })
-    const d = res.data?.data || res.data || {}
-    okText.value = d.说明 || `${tt('退料成功')}:${d.退料单号}`
-    ElMessage.success(tt('退料成功'))
-    returnMode.value = false
-    returnQty.value = {}
-    cur.value = null
-    matText.value = ''
-    await loadDoc()
-    // 🔴 提交即打印(2026-11-16 用户口径「生产退料也要打印报表,提交的时候打印」):
-    //   纸面 = 生产退料单,与「其他领料/其他退料」同一套版式,只是标题不同
-    const backNo = String(d.退料单号 || '').trim()
-    if (backNo) await printBackSlip(backNo)
-  } catch (e) {
-    errText.value = errMsgOf(e) || tt('退料失败')
-  } finally {
-    submittingReturn.value = false
-  }
 }
 
 /**
@@ -1171,25 +1051,14 @@ async function reprint() {  printing.value = true
   }
 }
 
-/**
- * 提交(2026-12-11:组装与混料**两条语义**,方案 §3.3)。
- *
- * <ul>
- *   <li><b>组装</b>:本批有数量的行 → 一张材料出库单 → 台账置已完成(提交即完成);</li>
- *   <li><b>混料</b>:本次差额 → 一张材料出库单 + 一条轮次,**不封单**;领满或「结单」才算完成。
- *       每次提交带 {@code roundToken}(台账id + uuid)做**幂等** —— 连点/断网重发不会建两张单
- *       (方案 §3.3.2:不能只靠前端防连点)。</li>
- * </ul>
- */
+// 请求失败沿用轮次键，切单、改量或确认成功后再更换。
+let pendingToken = ''
 async function submit() {
-  if (isDone.value) return
-  if (!isMix.value && !progress.value.ok && !rows.value.some((r) => Number(r.数量) > 0 && !r.半成品)) return
+  if (isDone.value || submitting.value || roundQty.value <= 0 || saving.value) return
   try {
     await ElMessageBox.confirm(
-      isMix.value
-        ? tt('提交后生成一张本轮的生产领料单(草稿),这张领料单**不封单**,可以接着领下一轮。确定提交?')
-        : tt('提交后领料单会审核过账成生产领料单。确定提交?'),
-      isMix.value ? tt('提交本批') : tt('提交确认'),
+      tt('本次生成一张待审核的生产领料单，未领满可继续领料。确定提交？'),
+      tt('提交本次领料'),
       { confirmButtonText: tt('确定提交'), cancelButtonText: tt('取消'), type: 'warning' },
     )
   } catch { return }
@@ -1198,13 +1067,15 @@ async function submit() {
   try {
     // 幂等键:同一轮连点两次 / 断网重发 ⇒ 后端返回已建的那一轮,不重复建单(方案 §3.3.2)
     const body = { id: docId.value }
-    if (isMix.value) body.roundToken = newRoundToken()
+    pendingToken ||= newRoundToken()
+    body.roundToken = pendingToken
     const res = await request.post('/px/mobilePick/submit', body)
     const d = res.data?.data || res.data || {}
     doc.value = { ...doc.value, 状态: d.状态 || '已完成' }
-    ElMessage.success(isMix.value && !d.完成 ? tt('本批已提交,可以接着领') : tt('已提交:生产领料单已生成'))
-    okText.value = d.说明 || tt('已提交')
+    pendingToken = ''
+    ElMessage.success(d.状态 !== '已完成' ? tt('本批已提交,可以接着领') : tt('已提交:生产领料单已生成'))
     await loadDoc()
+    okText.value = tt('已提交') + ' ' + (d.领料单号 || '')
   } catch (e) {
     errText.value = errMsgOf(e) || tt('提交失败')
   } finally {
@@ -1213,11 +1084,22 @@ async function submit() {
 }
 
 /**
- * 混料「结单」(方案 §3.3 第 4 条):就是只领这些、不再领了 ⇒ 台账置已完成(完成方式=结单)。
+ * 组装、混料手工「结单」:就是只领这些、不再领了 ⇒ 台账置已完成(完成方式=结单)。
  *
  * <p>为什么不希望它被自动重开:手工结单是现场的明确决定,出库单弃审时**不**自动回到未完成
  * (与「领满」自动完成区分开,靠 {@code 完成方式},方案 §2.4.2)。
  */
+async function reopenRound() {
+  if (closing.value) return
+  try { await ElMessageBox.confirm(tt('重新打开后，未领部分将重新占用需求额度。'), tt('继续领料')) } catch { return }
+  closing.value = true
+  try {
+    await request.post('/px/mobilePick/reopen', { id: docId.value })
+    await loadDoc()
+  } catch (e) { errText.value = errMsgOf(e) || tt('操作失败') }
+  finally { closing.value = false }
+}
+
 async function closeRound() {
   if (isDone.value || closing.value) return
   try {
@@ -1256,213 +1138,4 @@ function newRoundToken() {
 }
 </script>
 
-<style scoped>
-.mp {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 0 0 16px;
-  background: var(--el-bg-color-page);
-  min-height: calc(100vh - 130px);
-}
-.mp * { box-sizing: border-box; }
-
-.mp-top {
-  position: sticky; top: 0; z-index: 10;
-  display: flex; align-items: center; gap: 8px;
-  height: 48px; padding: 0 12px;
-  background: var(--el-bg-color); border-bottom: 1px solid var(--el-border-color-lighter);
-}
-.mp-back {
-  flex: none; width: 28px; font-size: 24px; line-height: 1;
-  color: var(--el-text-color-regular); cursor: pointer; user-select: none;
-}
-.mp-head { display: flex; flex-direction: column; min-width: 0; }
-.mp-title { font-size: 16px; font-weight: 600; }
-.mp-sub2 { font-size: 11px; color: var(--el-text-color-secondary); }
-.mp-sub2 i { font-style: normal; color: var(--el-text-color-placeholder); }
-.mp-state {
-  margin-left: auto; padding: 0 8px; border-radius: 4px; font-size: 12px;
-  background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
-}
-.mp-state.done { background: var(--el-color-success-light-8); color: var(--el-color-success-dark-2); }
-/* 刷新按钮:右上角固定,不参与挤压 */
-.mp-refresh { flex: none; margin-left: 6px; }
-
-.mp-card {
-  margin: 10px 12px 0; padding: 12px;
-  background: var(--el-bg-color); border-radius: 8px; border: 1px solid var(--el-border-color-lighter);
-}
-.mp-card.dim { opacity: .6; }
-.mp-sec { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 8px; flex-wrap: wrap; }
-.mp-sec-ok { font-size: 11px; font-weight: 400; color: var(--el-color-success); }
-.mp-sec-note { font-size: 11px; font-weight: 400; color: var(--el-color-warning-dark-2); }
-.mp-sec-num {
-  min-width: 20px; padding: 0 6px; border-radius: 10px; text-align: center;
-  background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-size: 12px; font-weight: 400;
-}
-
-.mp-row { display: flex; align-items: center; gap: 8px; }
-.mp-row :deep(.el-input), .mp-row :deep(.el-input-number) { flex: 1; min-width: 0; }
-.mp-row :deep(.el-button) { height: 44px; min-width: 64px; margin-left: 0; }
-.mp-row :deep(.el-input__wrapper) { min-height: 44px; }
-.mp-row :deep(.el-input__inner) { font-size: 16px; }
-
-.mp-qty { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.mp-qty-label { flex: none; font-size: 13px; color: var(--el-text-color-regular); }
-.mp-qty :deep(.el-input-number) { flex: none; width: 130px; }
-.mp-qty-unit { flex: none; min-width: 24px; font-size: 13px; color: var(--el-text-color-secondary); }
-.mp-qty :deep(.el-button) { flex: 1 1 96px; }
-
-.mp-kv { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 13px; }
-.mp-kv > span { width: 76px; flex: none; color: var(--el-text-color-secondary); }
-.mp-kv > b { font-weight: 500; min-width: 0; word-break: break-all; }
-.mp-kv > b.ok { color: var(--el-color-success); }
-.mp-kv > b.is-back { color: var(--el-color-warning-dark-2); }
-.mp-kv > b i { font-style: normal; color: var(--el-text-color-secondary); }
-
-/* 退料标志(2026-10-30 第三轮):抬头「退料单号」后面的小徽标 */
-.mp-flag {
-  margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 400;
-  background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
-}
-
-.mp-mat {
-  display: flex; align-items: center; gap: 10px;
-  margin-top: 10px; padding: 10px; border-radius: 6px; background: var(--el-fill-color-lighter);
-}
-.mp-mat-main { flex: 1; min-width: 0; }
-.mp-mat-name { font-size: 14px; font-weight: 600; }
-.mp-mat-meta { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); word-break: break-all; }
-.mp-mat-stock { flex: none; text-align: right; }
-.mp-mat-stock b { display: block; font-size: 20px; color: var(--el-color-primary); }
-.mp-mat-stock span { font-size: 11px; color: var(--el-text-color-secondary); }
-
-.mp-batches { margin-top: 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; overflow: hidden; }
-.mp-batches-head, .mp-batch-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; font-size: 12px; }
-.mp-batches-head { background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
-.mp-batch-row { border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; }
-.mp-batch-row.is-checked { background: var(--el-color-primary-light-9); }
-.mp-batch-row.is-scanned { box-shadow: inset 3px 0 0 var(--el-color-warning); }
-/* 扫到的那一批这次不领(2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」):
-   整行淡黄 + 左侧黄条加粗 —— 只提醒,不拦提交、不改数量逻辑 */
-.mp-batch-row.is-skip {
-  background: var(--el-color-warning-light-9);
-  box-shadow: inset 3px 0 0 var(--el-color-warning);
-}
-.mp-batch-row.is-skip .mp-batch-lot { color: var(--el-color-warning-dark-2); font-weight: 600; }
-.mp-bh-lot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
-.mp-bh-lot :deep(.el-checkbox) { height: auto; margin-right: 2px; }
-.mp-batch-lot { min-width: 0; word-break: break-all; }
-.mp-batch-scan {
-  flex: none; padding: 0 4px; border-radius: 3px; font-size: 10px;
-  background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
-}
-/* 默认批号 PC0000(2026-11-28):金蝶不分批商品统一用它,固定排最上面,给个淡标签让人一眼认出 */
-.mp-batch-default {
-  flex: none; padding: 0 4px; border-radius: 3px; font-size: 10px;
-  background: var(--el-color-primary-light-9); color: var(--el-color-primary);
-}
-.mp-bh-wh { flex: none; width: 62px; color: var(--el-text-color-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mp-bh-avail { flex: none; width: 52px; text-align: right; }
-.mp-bh-qty { flex: none; width: 62px; text-align: right; font-weight: 600; }
-
-.mp-line {
-  display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 0;
-  border-bottom: 1px dashed var(--el-border-color-lighter); cursor: pointer;
-}
-.mp-line:last-child { border-bottom: 0; }
-.mp-line.is-cur { background: var(--el-color-primary-light-9); border-radius: 6px; }
-.mp-line.is-ret { background: var(--el-color-warning-light-9); border-radius: 6px; }
-.mp-line.is-ro { cursor: default; }   /* 只读模式:明细行不可点 */
-.mp-line-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--el-border-color); }
-.mp-line-dot.on { background: var(--el-color-success); }
-.mp-line-main { flex: 1; min-width: 0; }
-.mp-line-name { font-size: 14px; }
-/* 半成品标记(2026-11-16):编码含 **TB 的行只显示不领料,给个醒目标签免得现场找它扫码 */
-.mp-semi { margin-left: 6px; padding: 0 5px; border-radius: 8px; font-size: 11px; font-weight: 400;
-  color: var(--el-color-warning); background: var(--el-color-warning-light-9); border: 1px solid var(--el-color-warning-light-5); }
-.mp-q-semi b { color: var(--el-color-warning); font-weight: 500; }
-/* 明细行的字段对(2026-11-04):编码/规格型号/单位各占一行,标签灰、值黑。
-   手机屏窄,用 grid 两列(标签 68px 固定 + 值自适应),值过长自动换行不溢出。 */
-.mp-line-fields { margin: 4px 0 0; padding: 0; }
-.mp-line-fields > div { display: grid; grid-template-columns: 68px 1fr; gap: 6px; line-height: 1.5; }
-.mp-line-fields dt { margin: 0; font-size: 11px; color: var(--el-text-color-secondary); }
-.mp-line-fields dd { margin: 0; font-size: 12px; color: var(--el-text-color-regular); word-break: break-all; }
-/* 明细行的批次分摊(2026-11-24):一批一个灰底小片,数量加粗 */
-.mp-line-batches { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-.mp-line-batch {
-  display: inline-flex; align-items: baseline; gap: 2px; padding: 1px 6px; border-radius: 10px;
-  font-size: 11px; color: var(--el-text-color-regular); background: var(--el-fill-color-light);
-}
-.mp-line-batch i { font-style: normal; color: var(--el-text-color-secondary); }
-.mp-line-batch em { font-style: normal; color: var(--el-text-color-placeholder); }
-.mp-line-batch b { font-weight: 600; color: var(--el-color-primary); }
-/* 需求 / 已领 两行(2026-11-04):每行自带标签 + 数字右对齐等宽,单位小字。
-   桌面端明细行右侧就是一个"两项对齐"的小表,手机端也不会挤成一串看不懂的数字。 */
-.mp-line-qty { flex: none; min-width: 104px; display: grid; gap: 1px; font-size: 14px; font-weight: 600; }
-.mp-line-qty.is-ret { color: var(--el-color-warning-dark-2); }
-.mp-q-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 4px; line-height: 1.35; }
-.mp-q-row > b { font-weight: 600; font-variant-numeric: tabular-nums; }
-.mp-q-row.ok > b { color: var(--el-color-success); }
-.mp-q-row.zero > b { color: var(--el-text-color-placeholder); }
-.mp-q-lab { font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
-.mp-sep { margin: 0 1px; color: var(--el-text-color-placeholder); font-weight: 400; }
-.mp-line-qty i { font-style: normal; font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
-
-/* 混料轮次列表(2026-12-11 方案 §3.3.1):一轮一行,单号/合计/时间,作废的置灰 */
-.mp-rounds { margin-top: 6px; border-top: 1px dashed var(--el-border-color-lighter); padding-top: 6px; }
-.mp-round { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 12px; }
-.mp-round.is-void { opacity: .55; text-decoration: line-through; }
-.mp-round-seq { flex: none; color: var(--el-text-color-secondary); }
-.mp-round-t { margin-left: auto; color: var(--el-text-color-placeholder); font-size: 11px; }
-.mp-round .num { font-variant-numeric: tabular-nums; }
-
-/* 已完成单的退料引导 */
-.mp-retire-cta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.mp-retire-cta span { flex: 1 1 200px; min-width: 0; font-size: 13px; color: var(--el-text-color-secondary); line-height: 1.5; }
-.mp-retire-cta :deep(.el-button) { flex: 0 0 auto; height: 44px; }
-
-.mp-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
-.mp-hint { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
-.mp-warn { margin-top: 6px; padding: 6px 8px; font-size: 12px; color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); border-radius: 4px; }
-/* 「扫到的这一批这次不领」提示(2026-12-02):比普通提示再多一条左黄条,和批次行的标黄呼应 */
-.mp-warn-skip { border-left: 3px solid var(--el-color-warning); }
-
-.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace; }
-.num { font-variant-numeric: tabular-nums; }
-
-/* 只读提示条(2026-10-30) */
-.mp-ro {
-  margin: 10px 12px 0; padding: 10px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5;
-  background: var(--el-color-info-light-9); color: var(--el-color-info-dark-2);
-}
-.mp-err, .mp-ok { margin: 10px 12px 0; padding: 10px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5; }
-.mp-err { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
-.mp-ok { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
-
-.mp-foot {
-  display: flex; gap: 10px; margin: 12px 12px 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-  margin-top: auto;
-  background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
-}
-.mp-foot :deep(.el-button) { flex: 1; height: 46px; margin: 0; }
-
-@media (min-width: 900px) {
-  .mp { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 12px; align-items: start; }
-  .mp-top, .mp-err, .mp-ok, .mp-foot { grid-column: 1 / -1; }
-  .mp-card { margin: 0 0 12px; }
-
-  /* 只读模式(2026-10-30):从开单工作台点进来时**没有扫码区**,
-     两栏布局会把左栏整块留空(用户报障「排版有问题」)⇒ 改单栏、收窄居中,
-     抬头与明细上下排,和一张单据的阅读顺序一致。 */
-  .mp.is-readonly { grid-template-columns: minmax(0, 1fr); max-width: 860px; }
-  .mp.is-readonly .mp-top,
-  .mp.is-readonly .mp-ro,
-  .mp.is-readonly .mp-err,
-  .mp.is-readonly .mp-ok { grid-column: 1 / -1; }
-}
-</style>
+<style scoped src="./MobilePickDoc.css"></style>

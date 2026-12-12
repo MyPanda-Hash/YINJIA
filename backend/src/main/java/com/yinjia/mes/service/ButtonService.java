@@ -4476,18 +4476,7 @@ public class ButtonService {
             if (!prodNoOfDoc.isBlank()) markMaterialListDraft(prodNoOfDoc, currentUserName());
         }
         Map<String, Object> out = result(no, "草稿");
-        // 扫码领料回退(2026-12-11,方案 §2.4.2「已审核弃审」):这张生产领料单被弃审 ⇒
-        //   台账按完成方式**重开**(领满/提交 ⇒ 回未完成;手工结单保持已完成)。
-        //   ⚠ **不**作废轮次、**不**回退已提交数量 —— 与"作废"刻意不同(见
-        //   {@link WoPickRoundService#onUnaudit} 的说明:弃审后单仍在、按口径仍占额度,
-        //   回退会让现场重复领料、且草稿被再审核时二次扣库存)。
-        if ("MATERIAL_OUT".equals(def.code())) {
-            try {
-                pickRounds.onUnaudit(no, pickDocs, currentUserName());
-            } catch (Exception e) {
-                log.warn("[领料弃审回退] {} 重开领料台账失败(请人工核对台账状态):{}", no, e.getMessage());
-            }
-        }
+        // 弃审后草稿仍然占用领料额度，只有作废才回退轮次。
         // 2026-12-04 用户口径「弃审后下游还有单据就要通知」:把"留单待覆盖"的草稿下游单带回去,
         // 前端弹窗提醒现场"必须重新生单才会覆盖成新数据"(提示只走弹窗,不写单据备注)。
         if (!keptDraftDownstream.isEmpty()) {
@@ -6823,8 +6812,7 @@ public class ButtonService {
                 boolean reopened = pickRounds.onVoid(no, pickDocs, user);
                 if (reopened) log.info("[领料作废回退] {} 作废 → 领料台账已重开(可重新提交/领料)", no);
             } catch (Exception e) {
-                // 回退失败不该让作废变成 500(单据状态已经写成作废了,回滚信息反而更乱),只留痕
-                log.warn("[领料作废回退] {} 回退领料台账失败(请人工核对台账状态):{}", no, e.getMessage());
+                throw new IllegalStateException("生产领料单回退失败 " + no,e);
             }
         }
         return result(no, "已作废");

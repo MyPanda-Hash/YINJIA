@@ -150,7 +150,7 @@
           · {{ tt('超产只提示,不拦') }}
         </div>
         <div v-if="sheet.生产数量 === 0" class="mp-warn">
-          {{ tt('历史批次按整单计;如确需再开一批,请手工填写本批计划数量') }}
+          {{ tt('计划已排满，仍可按剩余物料需求开单') }}
         </div>
 
         <!-- BOM 中途变更(方案 §3.5):要现场确认,不静默沿用旧快照、也不静默换料 -->
@@ -172,7 +172,7 @@
           </span>
           <span class="mp-sh-name">{{ tt('物料') }}</span>
           <!-- 2026-12-11 三期:列改为「剩余 / 需求数量」——
-               「剩余」= 总需求 − max(已请领, 已领)(这一项还能请领多少);
+               「剩余」= 总需求 − 已领 − 未完成批次待领(这一项还能请领多少);
                行内小字给出 总需求 / 已请领 / 已领,避免再挤两列(手机 375 宽放不下 5 个数字列)。 -->
           <span class="mp-sh-need">{{ tt('剩余') }}</span>
           <span class="mp-sh-qty">{{ tt('需求数量') }}</span>
@@ -436,9 +436,9 @@
               <b class="num">{{ r.BOM用量 > 0 ? fmtQty(r.BOM用量) : '—' }}</b>
               <i>{{ r.单位 }}</i>
             </div>
-            <div class="mp-q-row" :class="{ ok: r.BOM用量 > 0 && Number(r.数量) >= Number(r.BOM用量) }">
+            <div class="mp-q-row" :class="{ ok: r.BOM用量 > 0 && Number(r.已提交数量) >= Number(r.BOM用量) }">
               <span class="mp-q-lab">{{ tt('已领') }}</span>
-              <b class="num">{{ fmtQty(r.数量) }}</b>
+              <b class="num">{{ fmtQty(r.已提交数量) }}</b>
               <i>{{ r.单位 }}</i>
             </div>
           </div>
@@ -550,7 +550,7 @@ const overPlan = computed(() => {
   return Number(s.已排定生产数量 || 0) + Number(prodQty.value || 0) > Number(s.总计划生产数量 || 0) + 0.0001
 })
 const bomChanged = computed(() => bomChangedText(sheet.value))
-const sheetCanGenerate = computed(() => canGenSheet(sheetRows.value, prodQty.value).ok)
+const sheetCanGenerate = computed(() => canGenSheet(sheetRows.value, prodQty.value, sheet.value?.默认生产数量 === 0).ok)
 
 /**
  * 打开用料表(只读端点)。
@@ -626,7 +626,7 @@ function onCheckAll(on) {
  */
 async function generateFromSheet() {
   if (!sheetCanGenerate.value || sheetGenLoading.value) return
-  const check = canGenSheet(sheetRows.value, prodQty.value)
+  const check = canGenSheet(sheetRows.value, prodQty.value, sheet.value?.默认生产数量 === 0)
   if (!check.ok) {
     errText.value = check.reason === 'no-prod'
       ? tt('本批生产数量必须大于 0')

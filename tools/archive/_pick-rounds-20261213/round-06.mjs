@@ -1,0 +1,15 @@
+const task = await useTaskSpace('pick-main-material-20261104')
+const page=task.page('p1')
+if (!await page.evaluate(()=>location.hostname==='localhost' && location.hash.endsWith('id=3013') && document.querySelector('.mp')?.innerText.includes('GD-2026-12-0017') && document.querySelector('.mp')?.innerText.includes('LL-2026-12-0010'))) throw Error('Unexpected test ledger')
+async function shot(file) {
+ const w=await page.cdp('Browser.getWindowForTarget',{})
+ await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+ await page.waitForTimeout(500)
+ await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-pick-20261212-2235/'+file+'.png'})
+}
+await shot('rounds')
+await page.fill('.mp input[placeholder="扫物料码或输入物料编码"]','YJ-SX-005-2')
+await page.click('.mp button:text-is("查询")')
+await page.waitForSelector('.mp-qty input',{timeout:5000})
+console.log(await page.evaluate(()=>[document.querySelectorAll('.mp-qty input').length,document.querySelector('.mp-qty input').value,document.querySelector('.mp-qty input').outerHTML.slice(0,120),document.querySelector('.mp-batches')?.innerText.slice(0,100)]))
+await shot('suggested')

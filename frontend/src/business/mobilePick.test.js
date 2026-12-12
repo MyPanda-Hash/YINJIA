@@ -14,7 +14,7 @@ import assert from 'node:assert/strict'
 
 import {
   parseUsage, toRows, maxQtyOf, allocateForQty, allocateScannedFirst,
-  pickProgress, backIsEmpty, round4, printJobsOf, locateQueryOf, pickedShownQty,
+  pickProgress, backIsEmpty, round4, printJobsOf, locateQueryOf, pickedShownQty, suggestedPick, remainingPick, issueParts,
 } from './mobilePick.js'
 import { reallocate } from './mobilePick.js'
 import { checkAll, checkByNeed } from './batchAlloc.js'
@@ -330,19 +330,23 @@ test('locateQueryOf:纯工单号 / 领料单号 / 空串', () => {
   assert.deepEqual(locateQueryOf('LL-2026-11-0044'), { wo: 'LL-2026-11-0044', line: 0, kind: '', docNo: '' })
   assert.deepEqual(locateQueryOf('   '), { wo: '', line: 0, kind: '', docNo: '' })
 })
-// ─── 行上「已领」显示口径(2026-12-11 二期) ───────────────────────
 
-test('pickedShownQty:组装显示本次数量(一批一次,提交即封单)', () => {
-  assert.equal(pickedShownQty({ 数量: 50, 已提交数量: 0 }, false), 50)
-  assert.equal(pickedShownQty({ 数量: 0, 已提交数量: 0 }, false), 0)
+test('组装和混料均只累计有效提交，暂存不影响已领和待领', () => {
+  const row = { BOM用量: 100, 已提交数量: 32.936, 数量: 10 }
+  assert.equal(pickedShownQty(row), 32.936)
+  assert.equal(remainingPick(row), 67.064)
+  assert.equal(suggestedPick(row), 67.064)
+  assert.equal(suggestedPick({ ...row, 当前数量: 10 }), 10)
+  assert.equal(suggestedPick({ BOM用量: 50, 允许上限: 12000 }), 50)
+  assert.equal(suggestedPick({ BOM用量: 30, 已提交数量: 35 }), 0)
 })
 
-test('pickedShownQty:混料显示 已提交(历轮累计) + 本次(还没提交的)', () => {
-  // 报工提交后后端把「本次」清零 ⇒ 只显示 数量 会变成 0(用户报障「领取了多少全清零了」)
-  assert.equal(pickedShownQty({ 数量: 0, 已提交数量: 32.936 }, true), 32.936)
-  // 下一轮边填边看:累计 + 本次
-  assert.equal(pickedShownQty({ 数量: 10, 已提交数量: 32.936 }, true), 42.936)
-  // 缺字段不炸
-  assert.equal(pickedShownQty({}, true), 0)
-  assert.equal(pickedShownQty(null, true), 0)
+test('缺料确认后按所选批号补差，取消的批次不参与，清零不产生分摊', () => {
+  const rows = [{ warehouse: 'A', lot: '1', checked: false, qty: 5 },
+    { warehouse: 'B', lot: '2', checked: true, qty: 3 }]
+  const parts = issueParts(rows, 5)
+  assert.deepEqual(parts.map(p => [p.仓库, p.批号, p.数量]), [['B','2',3],['B','2',2]])
+  assert.equal(issueParts([], 5), null)
+  assert.deepEqual(issueParts([], 0), [])
+  assert.equal(issueParts([], 5, { 仓库: 'A' })[0].数量,5)
 })

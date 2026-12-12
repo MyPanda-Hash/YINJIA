@@ -105,7 +105,7 @@
             <span class="mp-doc-kind">{{ tt(d.领料类型 || '组装') }}</span>
             <!-- 2026-12-11(方案 §4.1 第 1 条):组装分批后同类型会出现多行,必须标「第 N 批」 -->
             <span v-if="Number(d.批次号) > 1" class="mp-doc-batch">{{ tt('第{n}批').replace('{n}', String(d.批次号 || 1)) }}</span>
-            <span class="mp-doc-state">{{ d.状态 }}</span>
+            <span class="mp-doc-state">{{ tt(d.状态 === '未完成' && d.已领数量合计 > 0 ? '部分领取' : d.状态) }}</span>
           </div>
           <div class="mp-doc-l2">
             <span class="mp-doc-wo">{{ d.工单号 }}<i v-if="d.工单行号"> #{{ d.工单行号 }}</i></span>
@@ -148,7 +148,7 @@
             <span v-if="Number(d.批次号) > 1" class="mp-doc-batch">{{ tt('第{n}批').replace('{n}', String(d.批次号 || 1)) }}</span>
             <!-- 退料标志(2026-10-30 第三轮):退过料的单在列表里就能认出来 -->
             <span v-if="hasReturn(d)" class="mp-flag" :title="d.退料单号">{{ tt('含退料') }}</span>
-            <span class="mp-doc-state is-done">{{ d.状态 }}</span>
+            <span class="mp-doc-state is-done">{{ tt(d.状态 === '未完成' && d.已领数量合计 > 0 ? '部分领取' : d.状态) }}</span>
           </div>
           <div class="mp-doc-l2">
             <span class="mp-doc-wo">{{ d.工单号 }}<i v-if="d.工单行号"> #{{ d.工单行号 }}</i></span>
@@ -401,7 +401,7 @@ async function loadList() {
  */
 function progText(d) {
   const isMix = String(d.领料类型 || '') === '混料'
-  if (!isMix) return `${tt('已领')} ${d.已领项数 || 0}/${d.物料项数 || 0}`
+  if (!isMix && d.需求项数) return tt('领满项数') + ' ' + (d.领满项数 || 0) + '/' + d.需求项数 + ' · ' + tt('已提交{n}次').replace('{n}', String(d.已提交次数 || 0))
   const got = fmtQty(d.已领数量合计)
   const need = fmtQty(d.需求数量合计)
   const times = Number(d.已提交次数 || 0)

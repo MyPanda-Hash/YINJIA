@@ -1,0 +1,5 @@
+const task = await useTaskSpace('pick-main-material-20261104')
+const page=task.page('p1')
+console.log(await page.evaluate(()=>[location.hash,document.body.innerText.slice(-500),document.querySelector('#app')?.outerHTML.slice(0,200)]))
+await page.cdp('Runtime.enable')
+console.log(JSON.stringify(await page.events()).slice(-1200))

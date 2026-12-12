@@ -200,8 +200,7 @@ public class WoPickRoundService {
                             + "  FROM dbo.wo_pick_line x WHERE x.单头id = ? AND ISNULL(x.asp_cancel,'N') <> 'Y'",
                     docId);
         } catch (RuntimeException e) {
-            log.warn("[混料轮次] 重算已提交数量失败(台账 {}):{}", docId, e.getMessage());
-            return 0;
+            throw new IllegalStateException("重算领料累计失败，台账 " + docId,e);
         }
     }
 
@@ -234,38 +233,6 @@ public class WoPickRoundService {
     }
 
     /**
-     * 出库单**弃审**(已审核 → 草稿)时的处理。
-     *
-     * <p>🔴 **与"作废"刻意不同**(方案 §2.4.2 只写了"轮次作废",实现时按数据一致性收敛,见实施记录):
-     * 弃审后这张单仍然存在、只是回到**草稿**,按 {@link WoPickDocService} 的数量口径
-     * 「已领 = 已提交待审核 + 已审核过账」它**依旧占额度**。若此时把轮次作废、数量回退,会出现:
-     * <ul>
-     *   <li>额度凭空多出来 ⇒ 现场能再领一遍同一批量(重复领料);</li>
-     *   <li>而那张草稿还挂在「生产领料单」里,仓管一审核就**第二次扣库存**。</li>
-     * </ul>
-     * ⇒ 弃审只把台账按完成方式**重开**(领满/提交 ⇒ 回未完成;结单 ⇒ 保持已完成),
-     * 轮次与已提交数量原地不动(这笔量仍算"已提交待审核")。
-     *
-     * @return 是否重开了台账
-     */
-    public boolean onUnaudit(String outNo, WoPickDocService docs, String user) {
-        String no = outNo == null ? "" : outNo.trim();
-        if (no.isEmpty()) return false;
-        if (tableReady()) {
-            Round r = byOutNo(no);
-            if (r != null) {
-                boolean reopened = docs.reopen(r.docId(), user);
-                if (reopened) log.info("[混料轮次弃审] 出库单 {} 弃审 → 台账 {} 已重开(轮次保留,数量仍占额度)",
-                        no, r.docId());
-                return reopened;
-            }
-        }
-        // 组装:没有轮次行,按台账的领料单号直接重开该批
-        WoPickDocService.PickDoc d = docs.findByOutNo(no);
-        return d != null && docs.reopen(d.id(), user);
-    }
-
-    /**
      * 作废时把台账**重开**(组装回未完成 / 混料回未完成,除非是手工结单)。
      *
      * <p>调用顺序:先 {@link #cancelByOutNo} 回退轮次,再本方法重开台账 —— 一个事务内做完,
@@ -293,6 +260,10 @@ public class WoPickRoundService {
         //   只在**真的重开**了才清(重开 = 这张单原本已完成,行上的数量是提交前填的那份)。
         if (reopened) docs.clearPickedQty(targetId, user);
         releaseReservedNo(targetId, no, user);
+        if (docId>0) {
+            var latest = ofDoc(docId).stream().filter(r -> !r.canceled()).reduce((a,b) -> b);
+            if (latest.isPresent()) docs.setOutNo(docId,latest.get().outNo(),user);
+        }
         return reopened;
     }
 

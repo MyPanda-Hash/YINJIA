@@ -1,0 +1,208 @@
+.mp {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 0 16px;
+  background: var(--el-bg-color-page);
+  min-height: calc(100vh - 130px);
+}
+.mp * { box-sizing: border-box; }
+
+.mp-top {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 8px;
+  height: 48px; padding: 0 12px;
+  background: var(--el-bg-color); border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.mp-back {
+  flex: none; width: 28px; font-size: 24px; line-height: 1;
+  color: var(--el-text-color-regular); cursor: pointer; user-select: none;
+}
+.mp-head { display: flex; flex-direction: column; min-width: 0; }
+.mp-title { font-size: 16px; font-weight: 600; }
+.mp-sub2 { font-size: 11px; color: var(--el-text-color-secondary); }
+.mp-sub2 i { font-style: normal; color: var(--el-text-color-placeholder); }
+.mp-state {
+  margin-left: auto; padding: 0 8px; border-radius: 4px; font-size: 12px;
+  background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
+}
+.mp-state.done { background: var(--el-color-success-light-8); color: var(--el-color-success-dark-2); }
+/* 刷新按钮:右上角固定,不参与挤压 */
+.mp-refresh { flex: none; margin-left: 6px; }
+
+.mp-card {
+  margin: 10px 12px 0; padding: 12px;
+  background: var(--el-bg-color); border-radius: 8px; border: 1px solid var(--el-border-color-lighter);
+}
+.mp-card.dim { opacity: .6; }
+.mp-sec { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; margin-bottom: 8px; flex-wrap: wrap; }
+.mp-sec-ok { font-size: 11px; font-weight: 400; color: var(--el-color-success); }
+.mp-sec-note { font-size: 11px; font-weight: 400; color: var(--el-color-warning-dark-2); }
+.mp-sec-num {
+  min-width: 20px; padding: 0 6px; border-radius: 10px; text-align: center;
+  background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-size: 12px; font-weight: 400;
+}
+
+.mp-row { display: flex; align-items: center; gap: 8px; }
+.mp-row :deep(.el-input), .mp-row :deep(.el-input-number) { flex: 1; min-width: 0; }
+.mp-row :deep(.el-button) { height: 44px; min-width: 64px; margin-left: 0; }
+.mp-row :deep(.el-input__wrapper) { min-height: 44px; }
+.mp-row :deep(.el-input__inner) { font-size: 16px; }
+
+.mp-qty { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mp-qty-label { flex: none; font-size: 13px; color: var(--el-text-color-regular); }
+.mp-qty :deep(.el-input-number) { flex: none; width: 130px; }
+.mp-qty-unit { flex: none; min-width: 24px; font-size: 13px; color: var(--el-text-color-secondary); }
+.mp-qty :deep(.el-button) { flex: 1 1 96px; }
+
+.mp-kv { display: flex; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 13px; }
+.mp-kv > span { width: 82px; flex: none; color: var(--el-text-color-secondary); }
+.mp-kv > b { font-weight: 500; min-width: 0; word-break: break-all; }
+.mp-kv > b.ok { color: var(--el-color-success); }
+.mp-kv > b.is-back { color: var(--el-color-warning-dark-2); }
+.mp-kv > b i { font-style: normal; color: var(--el-text-color-secondary); }
+
+/* 退料标志(2026-10-30 第三轮):抬头「退料单号」后面的小徽标 */
+.mp-flag {
+  margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 400;
+  background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
+}
+
+.mp-mat {
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 10px; padding: 10px; border-radius: 6px; background: var(--el-fill-color-lighter);
+}
+.mp-mat-main { flex: 1; min-width: 0; }
+.mp-mat-name { font-size: 14px; font-weight: 600; }
+.mp-mat-meta { margin-top: 2px; font-size: 12px; color: var(--el-text-color-secondary); word-break: break-all; }
+.mp-mat-stock { flex: none; text-align: right; }
+.mp-mat-stock b { display: block; font-size: 20px; color: var(--el-color-primary); }
+.mp-mat-stock span { font-size: 11px; color: var(--el-text-color-secondary); }
+
+.mp-batches { margin-top: 10px; border: 1px solid var(--el-border-color-lighter); border-radius: 6px; overflow: hidden; }
+.mp-batches-head, .mp-batch-row { display: flex; align-items: center; gap: 6px; padding: 6px 8px; font-size: 12px; }
+.mp-batches-head { background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
+.mp-batch-row { border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; }
+.mp-batch-row.is-checked { background: var(--el-color-primary-light-9); }
+.mp-batch-row.is-scanned { box-shadow: inset 3px 0 0 var(--el-color-warning); }
+/* 扫到的那一批这次不领(2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」):
+   整行淡黄 + 左侧黄条加粗 —— 只提醒,不拦提交、不改数量逻辑 */
+.mp-batch-row.is-skip {
+  background: var(--el-color-warning-light-9);
+  box-shadow: inset 3px 0 0 var(--el-color-warning);
+}
+.mp-batch-row.is-skip .mp-batch-lot { color: var(--el-color-warning-dark-2); font-weight: 600; }
+.mp-bh-lot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.mp-bh-lot :deep(.el-checkbox) { height: auto; margin-right: 2px; }
+.mp-batch-lot { min-width: 0; word-break: break-all; }
+.mp-batch-scan {
+  flex: none; padding: 0 4px; border-radius: 3px; font-size: 10px;
+  background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
+}
+/* 默认批号 PC0000(2026-11-28):金蝶不分批商品统一用它,固定排最上面,给个淡标签让人一眼认出 */
+.mp-batch-default {
+  flex: none; padding: 0 4px; border-radius: 3px; font-size: 10px;
+  background: var(--el-color-primary-light-9); color: var(--el-color-primary);
+}
+.mp-bh-wh { flex: none; width: 62px; color: var(--el-text-color-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-bh-avail { flex: none; width: 52px; text-align: right; }
+.mp-bh-qty { flex: none; width: 62px; text-align: right; font-weight: 600; }
+
+.mp-line {
+  display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 0;
+  border-bottom: 1px dashed var(--el-border-color-lighter); cursor: pointer;
+}
+.mp-line:last-child { border-bottom: 0; }
+.mp-line.is-cur { background: var(--el-color-primary-light-9); border-radius: 6px; }
+.mp-line.is-ret { background: var(--el-color-warning-light-9); border-radius: 6px; }
+.mp-line.is-ro { cursor: default; }   /* 只读模式:明细行不可点 */
+.mp-line-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--el-border-color); }
+.mp-line-dot.on { background: var(--el-color-success); }
+.mp-line-main { flex: 1; min-width: 0; }
+.mp-line-name { font-size: 14px; }
+/* 半成品标记(2026-11-16):编码含 **TB 的行只显示不领料,给个醒目标签免得现场找它扫码 */
+.mp-semi { margin-left: 6px; padding: 0 5px; border-radius: 8px; font-size: 11px; font-weight: 400;
+  color: var(--el-color-warning); background: var(--el-color-warning-light-9); border: 1px solid var(--el-color-warning-light-5); }
+.mp-q-semi b { color: var(--el-color-warning); font-weight: 500; }
+/* 明细行的字段对(2026-11-04):编码/规格型号/单位各占一行,标签灰、值黑。
+   手机屏窄,用 grid 两列(标签 68px 固定 + 值自适应),值过长自动换行不溢出。 */
+.mp-line-fields { margin: 4px 0 0; padding: 0; }
+.mp-line-fields > div { display: grid; grid-template-columns: 68px 1fr; gap: 6px; line-height: 1.5; }
+.mp-line-fields dt { margin: 0; font-size: 11px; color: var(--el-text-color-secondary); }
+.mp-line-fields dd { margin: 0; font-size: 12px; color: var(--el-text-color-regular); word-break: break-all; }
+/* 明细行的批次分摊(2026-11-24):一批一个灰底小片,数量加粗 */
+.mp-line-batches { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.mp-line-batch {
+  display: inline-flex; align-items: baseline; gap: 2px; padding: 1px 6px; border-radius: 10px;
+  font-size: 11px; color: var(--el-text-color-regular); background: var(--el-fill-color-light);
+}
+.mp-line-batch i { font-style: normal; color: var(--el-text-color-secondary); }
+.mp-line-batch em { font-style: normal; color: var(--el-text-color-placeholder); }
+.mp-line-batch b { font-weight: 600; color: var(--el-color-primary); }
+/* 需求 / 已领 两行(2026-11-04):每行自带标签 + 数字右对齐等宽,单位小字。
+   桌面端明细行右侧就是一个"两项对齐"的小表,手机端也不会挤成一串看不懂的数字。 */
+.mp-line-qty { flex: none; min-width: 104px; display: grid; gap: 1px; font-size: 14px; font-weight: 600; }
+.mp-line-qty.is-ret { color: var(--el-color-warning-dark-2); }
+.mp-q-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 4px; line-height: 1.35; }
+.mp-q-row > b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.mp-q-row.ok > b { color: var(--el-color-success); }
+.mp-q-row.zero > b { color: var(--el-text-color-placeholder); }
+.mp-q-lab { font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
+.mp-sep { margin: 0 1px; color: var(--el-text-color-placeholder); font-weight: 400; }
+.mp-line-qty i { font-style: normal; font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
+
+/* 混料轮次列表(2026-12-11 方案 §3.3.1):一轮一行,单号/合计/时间,作废的置灰 */
+.mp-rounds { margin-top: 6px; border-top: 1px dashed var(--el-border-color-lighter); padding-top: 6px; }
+.mp-round { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 2px 0; font-size: 12px; }
+.mp-round.is-void { opacity: .55; text-decoration: line-through; }
+.mp-round-seq { flex: none; color: var(--el-text-color-secondary); }
+.mp-round-t { margin-left: auto; color: var(--el-text-color-placeholder); font-size: 11px; }
+.mp-round .num { font-variant-numeric: tabular-nums; }
+
+/* 已完成单的退料引导 */
+.mp-retire-cta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mp-retire-cta span { flex: 1 1 200px; min-width: 0; font-size: 13px; color: var(--el-text-color-secondary); line-height: 1.5; }
+.mp-retire-cta :deep(.el-button) { flex: 0 0 auto; height: 44px; }
+
+.mp-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
+.mp-hint { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
+.mp-warn { margin-top: 6px; padding: 6px 8px; font-size: 12px; color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); border-radius: 4px; }
+/* 「扫到的这一批这次不领」提示(2026-12-02):比普通提示再多一条左黄条,和批次行的标黄呼应 */
+.mp-warn-skip { border-left: 3px solid var(--el-color-warning); }
+
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* 只读提示条(2026-10-30) */
+.mp-ro {
+  margin: 10px 12px 0; padding: 10px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5;
+  background: var(--el-color-info-light-9); color: var(--el-color-info-dark-2);
+}
+.mp-err, .mp-ok { margin: 10px 12px 0; padding: 10px 12px; border-radius: 6px; font-size: 13px; line-height: 1.5; }
+.mp-err { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
+.mp-ok { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
+
+.mp-foot {
+  flex-wrap: wrap; display: flex; gap: 10px; margin: 12px 12px 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+  margin-top: auto;
+  background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
+}
+.mp-foot :deep(.el-button) { flex: 1 0 auto; height: 46px; margin: 0; }
+
+@media (min-width: 900px) {
+  .mp { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 12px; align-items: start; }
+  .mp-top, .mp-err, .mp-ok, .mp-foot { grid-column: 1 / -1; }
+  .mp-card { margin: 0 0 12px; }
+
+  /* 只读模式(2026-10-30):从开单工作台点进来时**没有扫码区**,
+     两栏布局会把左栏整块留空(用户报障「排版有问题」)⇒ 改单栏、收窄居中,
+     抬头与明细上下排,和一张单据的阅读顺序一致。 */
+  .mp.is-readonly { grid-template-columns: minmax(0, 1fr); max-width: 860px; }
+  .mp.is-readonly .mp-top,
+  .mp.is-readonly .mp-ro,
+  .mp.is-readonly .mp-err,
+  .mp.is-readonly .mp-ok { grid-column: 1 / -1; }
+}

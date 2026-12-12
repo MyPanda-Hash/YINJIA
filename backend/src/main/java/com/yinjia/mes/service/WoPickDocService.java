@@ -460,8 +460,10 @@ public class WoPickDocService {
      */
     public void clearPickedQty(long id, String user) {
         if (id <= 0 || !tableReady()) return;
-        jdbc.update("UPDATE dbo.wo_pick_line SET 实领数量 = 0, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+        jdbc.update("UPDATE dbo.wo_pick_line SET 实领数量 = 0, 批号=N'', asp_user2 = ?, asp_time2 = SYSDATETIME()"
                 + " WHERE 单头id = ? AND ISNULL(asp_cancel,'N') <> 'Y'", user, id);
+        jdbc.update("UPDATE dbo.wo_pick_batch SET asp_cancel='Y',asp_user2=?,asp_time2=SYSDATETIME()"
+                + " WHERE 单头id=? AND ISNULL(asp_cancel,'N')<>'Y'", user,id);
     }
 
     /** 作废(空单整单作废:退料没做、领料也放弃时)。作废后该工单行可重新生单(索引已带作废过滤)。 */

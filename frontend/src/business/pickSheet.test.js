@@ -112,7 +112,7 @@ test('sheetTotals:超过**剩余**只进 overRows(**不拦** —— 方案 §3.1
   assert.equal(canGenerate(rows, 100).ok, true)
 })
 
-test('canGenerate:本批计划数量必须 > 0(方案 §3.5)', () => {
+test('canGenerate:未排满时计划数必须为正', () => {
   const rows = toSheetRows(sheet())
   assert.deepEqual(canGenerate(rows, 0), { ok: false, reason: 'no-prod' })
   assert.deepEqual(canGenerate(rows, -5), { ok: false, reason: 'no-prod' })
@@ -156,4 +156,12 @@ test('bomChangedText:首批与当前不同才提示;没变返回空串', () => {
   })
   assert.match(t, /AP-1 v3/)
   assert.match(t, /AP-2 v4/)
+})
+
+test('排满时可以不增加计划，只请领有剩余的物料', () => {
+  const rows = toSheetRows({行:[{物料编码:'A',需求数量:0,剩余数量:40}]})
+  assert.equal(canGenerate(rows,0,true).ok,true)
+  assert.equal(canGenerate(rows,0,false).ok,false)
+  rows[0].剩余=0
+  assert.equal(canGenerate(rows,0,true).ok,false)
 })
