@@ -27,9 +27,13 @@ test('A 自动建实施计划：项目名称不再取「机型及应用位置」
   assert.match(fn, /form\.put\("项目名称", name\)/)
 })
 
-test('A2 项目流程管控的项目名称优先取实施计划，不再直接拿机型', () => {
-  assert.match(flow, /SELECT TOP 1 p\.\[项目名称\] FROM rd_plan p/, '要先取计划的项目名称')
+test('A2 项目流程管控的项目名称直接取「立项申请表.项目名称」（2026-12-12 口径）', () => {
+  // 2026-12-12 用户口径：「现在立项申请表加了一栏项目名称，后续项目名称就是对应引用」
+  //   ⇒ 不再从实施计划/机型兜底；空就是空，前端显示「/」。
+  assert.match(flow, /ISNULL\(\[项目名称\],N''\) AS projectName/, '要直接取立项的项目名称')
+  assert.ok(!flow.includes('SELECT TOP 1 p.[项目名称] FROM rd_plan p'), '不再用实施计划名称兜底')
   assert.ok(!/ISNULL\(\[机型及应用位置\],N''\) AS projectName/.test(flow), '不得再裸取机型当项目名')
+  assert.ok(/OR ISNULL\(\[项目名称\],N''\) LIKE \?/.test(flow), '关键字要能按项目名称命中')
 })
 
 test('B1 复制单据：客户编号缺失时按客户名解析，文档编号不再永久空白', () => {
