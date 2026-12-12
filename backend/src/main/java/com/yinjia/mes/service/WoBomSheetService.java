@@ -5,7 +5,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -13,36 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 工单物料表(组装 / 混料)的**唯一取数口径**(2026-12-11)。
- *
- * <p>方案:`docs/plans/2026-12-11-工单物料表扫码与打印-实施方案.md`;
- * 实现契约(接口/纸面载荷/数量口径):`docs/development/工单物料表扫码与打印-20261211.md`。
- *
- * <h3>一张工单行 = 一个产品,两张纸</h3>
- * <ul>
- *   <li><b>组装物料表</b>:直接复用 {@link WorkOrderBomService#ofRow} ——
- *       **临时工单 {@code wo_bom} 优先 → 产品标准组装 BOM 兜底**,行顺序也用它,
- *       与「物料清单」弹窗、生产领料、报工三处**同一份取数**(不要另写一套 SQL);</li>
- *   <li><b>混料物料表</b>:先在同一份组装 BOM 里找标记 {@code **TB} 的**直属半成品**,再按该半成品编码
- *       走 {@link MixBomService#of} 取《混料物料清单》。一个工单行可能有多个半成品 ⇒ 由调用方
- *       用 {@code semiCode} 指定一个,服务端校验它确实属于本工单行的组装 BOM(方案 §3)。</li>
- * </ul>
- *
- * <h3>混料数量口径(只在这里算一遍)</h3>
- * <pre>
- *   半成品需求基数 = 工单排产数量(plang.pl_sl) × 该半成品在组装 BOM 里的标准用量
- *   原料应配量     = 半成品需求基数 × 混料清单行的「标准用量」
- * </pre>
- * ⚠ 混料清单的 {@code 标准用量} **已经**乘过 {@code 1 + 超额数量%/100} 并按存货单位(kg/t)换算过
- * (见 {@link MixBomService} 类注释)。**不要再乘一次超额比例**,也不要把「添加比例」当用量 ——
- * 方案 §2 的算例(排产 100 × 每件 2 支 × 单支 0.0644kg = 12.88kg)就是按这个口径得出的。
- *
- * <h3>纸面数据为什么由服务端拼</h3>
- * 方案 §2 末段要求「手机和电脑打印同一工单行、同一清单类型时,物料、列值和顺序一致」。
- * 三条出纸链路(手机站点 / 电脑本机 / 打印代理)如果各自格式化数字、各自排它那一版的列,
- * 迟早会不一致 ⇒ 这里一次性产出
- * {@code 纸面}(标题 + 抬头 + 列定义 + 续页文案)与 {@code 明细}(**值一律字符串**),
- * 前端浏览器纸面与 PowerShell 代理都只是"照着画",不再做任何取数/换算/四舍五入。
+ * 电脑端物料表。按工单行读取直属组装用料，混料按所选半成品子件行计算。
  */
 @Service
 public class WoBomSheetService {
@@ -55,7 +26,7 @@ public class WoBomSheetService {
     /** 半成品标记的**唯一判据**:子件编码以 {@code **TB} 结尾(大小写不敏感) */
     private static final String SEMI_MARK = "**TB";
 
-    /** 纸面版式:代理端据此选 `Send-TableSheetToPrinter`(A4 纵向通用表格) */
+    private static final ObjectMapper JSON = new ObjectMapper();
     private static final String LAYOUT_A4_TABLE = "A4_TABLE";
 
     private final JdbcTemplate jdbc;
@@ -81,19 +52,9 @@ public class WoBomSheetService {
 
     // ═══════════════════════════ 取数:工单行 ═══════════════════════════
 
-    /**
-     * 按工单号(+可选行号)取**有效**工单行。
-     *
-     * <p>作废行({@code asp_cancel='Y'})不返回 —— 二维码指向作废行时由调用方提示「核对二维码」,
-     * 不能把作废行的 BOM 当成现役打出去。
-     *
-     * @param orderNo 工单号;空 ⇒ 抛 400
-     * @param lineNo  工单行号;{@code <=0} = 全部行
-     * @return 按行号升序;查不到返回空列表(不抛错,列表页据此给"没找到这张工单")
-     */
     public List<Line> lines(String orderNo, int lineNo) {
         String no = trim(orderNo);
-        if (no.isEmpty()) throw new IllegalArgumentException("请先扫描或输入工单号");
+        if (no.isEmpty()) throw new IllegalArgumentException("请输入工单号");
         StringBuilder sql = new StringBuilder(
                 "SELECT id, pl_no, pl_xc, dm, mc, gg, pl_sl FROM dbo.plang"
                         + " WHERE pl_no = ? AND ISNULL(asp_cancel,'N') <> 'Y'");
@@ -129,44 +90,31 @@ public class WoBomSheetService {
         return out;
     }
 
-    /**
-     * 按工单号 + 行号定位**唯一**一行。
-     *
-     * <p>行号缺省({@code <=0})时:只有一行就直接用它(手机扫到没有行号的老工单码也能直达),
-     * 多行则要求先选 —— **绝不替现场猜第一行**(猜错就把料打到别的产品上,与扫码混料同一口径)。
-     */
-    public Line lineOf(String orderNo, int lineNo) {
-        String no = trim(orderNo);
-        List<Line> rows = lines(no, lineNo);
-        if (rows.isEmpty()) {
-            throw new IllegalArgumentException("没有找到这张工单的有效行:" + no
-                    + (lineNo > 0 ? " #" + lineNo : "") + "(可能已作废,请核对二维码)");
+    public Map<String, Object> preview(String orderNo, int lineNo, long rowId, String kind, String semiId) {
+        List<Line> rows = lines(orderNo, lineNo).stream().filter(r -> r.id() == rowId).toList();
+        if (rows.size() != 1 || rows.getFirst().lineNo() != lineNo) {
+            throw new IllegalArgumentException("工单行已变更或作废，请重新查询");
         }
-        if (lineNo > 0) return rows.get(0);
-        if (rows.size() > 1) {
-            throw new IllegalArgumentException("这张工单有 " + rows.size() + " 行,请先选一行再预览");
-        }
-        return rows.get(0);
+        Line line = rows.getFirst();
+        Map<String, Object> out = switch (kind) {
+            case KIND_ASM -> asmPreview(line);
+            case KIND_MIX -> mixPreview(line, semiId);
+            default -> throw new IllegalArgumentException("请选择物料表类型");
+        };
+        out.put("预览标识", signature(out));
+        return out;
     }
 
-    // ═══════════════════════════ 预览(纸面 + 明细) ═══════════════════════════
-
-    /**
-     * 生成一张物料表的**预览**(= 出纸内容的唯一真源)。
-     *
-     * @param line     工单行
-     * @param kind     {@link #KIND_ASM} / {@link #KIND_MIX};其它值按组装处理(空串 = 组装,与页面默认页签一致)
-     * @param semiCode 混料表要打的半成品编码(空 = 自动:本行只有一个半成品时直接用它,多个则要求先选)
-     * @return 见实现文件 §二 的接口契约;{@code 可打印=false} 时 {@code 提示} 是给人看的原因
-     */
-    public Map<String, Object> preview(Line line, String kind, String semiCode) {
-        String k = mixKind(kind) ? KIND_MIX : KIND_ASM;
-        return mixKind(kind) ? mixPreview(line, semiCode) : asmPreview(line);
-    }
-
-    private static boolean mixKind(String kind) {
-        String k = trim(kind);
-        return KIND_MIX.equals(k) || "MIX".equalsIgnoreCase(k) || "混料物料表".equals(k);
+    public Map<String, Object> forPrint(String orderNo, int lineNo, long rowId, String kind,
+                                        String semiId, String token) {
+        if (token == null || token.isBlank() || kind == null) {
+            throw new IllegalArgumentException("请重新预览物料表");
+        }
+        Map<String, Object> now = preview(orderNo, lineNo, rowId, kind, semiId);
+        if (!Boolean.TRUE.equals(now.get("可打印")) || !token.equals(now.get("预览标识"))) {
+            throw new IllegalStateException("物料表已变更，请核对新预览后再打印");
+        }
+        return now;
     }
 
     /** 组装物料表:整份组装 BOM 直接出(临时工单 = 它自己的 BOM) */
@@ -202,37 +150,35 @@ public class WoBomSheetService {
             out.put("可打印", true);
             out.put("提示", "");
         }
-        out.put("预览标识", signature(line, KIND_ASM, bom, null, 0d, rows));
         return out;
     }
 
     /** 混料物料表:组装 BOM → `**TB` 半成品 → 该半成品的《混料物料清单》 */
-    private Map<String, Object> mixPreview(Line line, String semiCode) {
+    private Map<String, Object> mixPreview(Line line, String semiId) {
         WorkOrderBomService.Bom asm = asmBom.ofRow(line.id(), line.productCode());
         List<Map<String, Object>> semis = semisOf(asm);
         Map<String, Object> out = base(line, KIND_MIX);
         out.put("BOM", bomView(asm));
         out.put("半成品可选", semiViews(semis));
 
-        String want = trim(semiCode);
+        String want = trim(semiId);
         Map<String, Object> semi = null;
         String stop = "";
         if (asm.isEmpty()) {
             stop = "当前产品未维护组装物料清单";
         } else if (semis.isEmpty()) {
-            stop = "当前产品的组装物料清单里没有半成品(**TB)子件";
+            stop = "当前组装清单没有混料半成品";
         } else if (!want.isEmpty()) {
             for (Map<String, Object> s : semis) {
-                if (trim(s.get("子件编码")).equalsIgnoreCase(want)) { semi = s; break; }
+                if (trim(s.get("子件行id")).equals(want)) { semi = s; break; }
             }
             if (semi == null) {
-                // 方案 §3:有多个混料半成品时,服务端必须校验所选目标属于该工单行的组装 BOM
-                throw new IllegalArgumentException("所选半成品「" + want + "」不属于这张工单行的组装物料清单");
+                throw new IllegalStateException("半成品已变更，请重新选择");
             }
         } else if (semis.size() == 1) {
             semi = semis.get(0);
         } else {
-            stop = "这个工单行有 " + semis.size() + " 个混料半成品,请先选一个再打印";
+            stop = "请选择混料半成品";
         }
 
         MixBomService.Doc mix = null;
@@ -250,17 +196,16 @@ public class WoBomSheetService {
                 mix = mixBom.of(semiNo);
             } catch (IllegalStateException e) {
                 mix = new MixBomService.Doc("", "", "", "", "", "", List.of());
-                mixErr = trim(e.getMessage());
-                if (mixErr.isEmpty()) mixErr = "半成品「" + semiNo + "」的混料物料清单已被删除,不能再取料";
+                mixErr = "混料物料清单已作废";
             }
             if (stop.isEmpty()) {
                 if (!mixErr.isEmpty()) {
                     stop = mixErr;
                 } else if (mix.isEmpty()) {
-                    stop = "半成品「" + semiNo + "」没有维护混料物料清单";
+                    stop = "未维护混料物料清单";
                 } else if (mix.lines().isEmpty()) {
                     // 清单本身在(不是"没维护"),但一行明细都没有 ⇒ 说清楚,别让人以为系统坏了
-                    stop = "半成品「" + semiNo + "」的混料物料清单(" + mix.docNo() + ")没有明细行";
+                    stop = "混料物料清单没有明细";
                 } else {
                     for (Map<String, Object> m : mix.lines()) {
                         double unitUse = dbl(m.get("标准用量"));
@@ -291,12 +236,11 @@ public class WoBomSheetService {
             out.put("提示", stop);
         } else if (rows.isEmpty()) {
             out.put("可打印", false);
-            out.put("提示", "这个半成品的混料物料清单没有明细行");
+            out.put("提示", "混料物料清单没有明细");
         } else {
             out.put("可打印", true);
             out.put("提示", "");
         }
-        out.put("预览标识", signature(line, KIND_MIX, asm, semiView, base, rows));
         return out;
     }
 
@@ -320,6 +264,8 @@ public class WoBomSheetService {
 
     private static Map<String, Object> semiView(Map<String, Object> s) {
         Map<String, Object> v = new LinkedHashMap<>();
+        v.put("子件行id", trim(s.get("子件行id")));
+        v.put("行序", intOf(s.get("行序")));
         v.put("编码", trim(s.get("子件编码")));
         v.put("名称", trim(s.get("子件名称")));
         v.put("规格", trim(s.get("子件规格")));
@@ -407,7 +353,7 @@ public class WoBomSheetService {
         return bom.temporary() ? "临时工单用料" : "标准组装物料清单";
     }
 
-    /** 组装表 8 列(与「物料清单」弹窗同序;宽 = 相对权重,代理/浏览器各自按可用宽分) */
+    /** 组装表 8 列(与「物料清单」弹窗同序;宽 = 相对权重,浏览器按可用宽分) */
     private static final List<Map<String, Object>> ASM_COLUMNS = List.of(
             col("行序", "行序", 5, "center"),
             col("子件编码", "子件编码", 13, "left"),
@@ -447,43 +393,13 @@ public class WoBomSheetService {
 
     // ═══════════════════════════ 预览标识(打印前的"清单没变"凭据) ═══════════════════════════
 
-    /**
-     * 预览标识 = 预览内容的 sha256(前 32 位十六进制)。
-     *
-     * <p>用途(方案 §3「打印时校验当前预览标识」):现场预览完到点打印之间,清单可能被人改了
-     * (混料清单重新归档 / 组装 BOM 换版本 / 排产数量调整)⇒ 打印时服务端**重算**一遍再比,
-     * 不一致就让人重新确认,避免打出一张与屏幕不一样的纸。
-     *
-     * <p>参与计算的只有**会印在纸上的东西**:工单行身份 + 清单类型 + 清单来源/单号/版本 +
-     * 半成品 + 需求基数 + 每一行明细的全部值。不含时间戳/操作人(否则同一个预览每次都变)。
-     */
-    private static String signature(Line line, String kind, WorkOrderBomService.Bom bom,
-                                    Map<String, Object> semi, double base,
-                                    List<Map<String, Object>> rows) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(line.id()).append('|').append(line.woNo()).append('|').append(line.lineNo())
-                .append('|').append(line.productCode()).append('|').append(fmt(line.planQty()))
-                .append('|').append(kind)
-                .append('|').append(bom == null ? "" : bom.source())
-                .append('|').append(bom == null ? "" : bom.docNo())
-                .append('|').append(bom == null ? "" : bom.version())
-                .append('|').append(semi == null ? "" : str(semi.get("编码")))
-                .append('|').append(semi == null ? "" : str(semi.get("单件用量")))
-                .append('|').append(fmt(base));
-        for (Map<String, Object> r : rows) {
-            sb.append('\n');
-            for (Map.Entry<String, Object> e : r.entrySet()) {
-                sb.append(e.getKey()).append('=').append(str(e.getValue())).append(';');
-            }
-        }
+    /** 直接签入有序的预览数据，包含完整抬头、版本、子件行、用量和所有明细。 */
+    static String signature(Map<String, Object> preview) {
         try {
-            byte[] d = MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder();
-            for (byte b : d) hex.append(String.format("%02x", b));
-            return hex.substring(0, 32);
-        } catch (Exception e) {
-            // 理论上不会发生(SHA-256 是 JDK 内置);真发生了也不能让预览挂掉,退回内容摘要
-            return Integer.toHexString(sb.toString().hashCode());
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(JSON.writeValueAsBytes(preview));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException | com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("无法生成物料表预览标识", e);
         }
     }
 

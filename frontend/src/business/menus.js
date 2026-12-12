@@ -479,12 +479,6 @@ export const menuTree = [
           //     扫码混料就行」):混料提交后自动进那一单的称重/打标页,补打从「扫码混料」页里的入口进
           //     (路由 /panelx/list/MOBILE_SEMI_PRINT|MOBILE_SEMI_PRINT/doc 仍然在,只是不在左栏菜单里)。
           { code: 'mobileSemiPick', title: '半成品领料', path: '/panelx/list/MOBILE_SEMI_PICK', panelCode: 'SEMI_PICK', icon: 'Box' },
-          // 工单物料表(手机,2026-12-11)。方案 §1:扫工单二维码 → 确认产品行 → 选「混料物料表」或
-          //   「组装物料表」→ 预览 → 打印;出纸由启用了对应打印类型的车间打印电脑出。
-          //   · 与电脑端「生产计划 → 工单物料表」是**同一张页面面板**(WO_BOM_SHEET)、同一份纸面数据;
-          //   · 放在「半成品领料」之后、「工序报工」之前:都属于"拿到工单后在现场要做的动作",
-          //     打物料表是开产前最后一步(料/配方确认完才开工)。
-          { code: 'mobileWoBomSheet', title: '工单物料表', path: '/panelx/list/MOBILE_WO_BOM_SHEET', panelCode: 'WO_BOM_SHEET', icon: 'Printer' },
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。
           { code: 'mobileReport', title: '工序报工', path: '/panelx/list/MOBILE_REPORT', panelCode: 'MOBILE_REPORT', icon: 'Memo' },
@@ -571,7 +565,7 @@ export const menuTree = [
           // 工单物料表(2026-12-11,方案 docs/plans/2026-12-11-工单物料表扫码与打印-实施方案.md):
           //   按工单号查行 → 选一行 → 「组装」「混料」两页签预览 → 打印(A4 纵向,电脑本机出纸)。
           //   放在「生产工单」之后:身份就是工单行,现场先找到工单、再打这张工单的物料表。
-          //   页面级虚拟面板 WO_BOM_SHEET(后端 PagePanelRegistry),手机端同一张面板另有一个入口。
+          //   页面级虚拟面板 WO_BOM_SHEET(后端 PagePanelRegistry)。
           { code: 'woBomSheet', title: '工单物料表', path: '/prod/plan/woBomSheet', panelCode: 'WO_BOM_SHEET', icon: 'Printer' },
           // 生产工序进度看板(2026-11-08 用户口径:「生产工单进度需要做一个看板,方便直观查看工单各工序进度,
           //   如图所示……新增当前的这个看板视图查看,增加这个看板可以点击其中订单行转跳到这个工单」):

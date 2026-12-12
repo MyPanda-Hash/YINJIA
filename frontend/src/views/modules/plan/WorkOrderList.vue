@@ -402,44 +402,46 @@
     <WorkOrderDraftBoxDialog v-model="draftBoxVisible" @edit="onEditDraft"
                              @submitted="onDraftSubmitted" @changed="refreshDraftCount" />
 
-    <!-- 工单物料清单(只读):临时工单=本工单用料(wo_bom);常规工单=产品标准组装 BOM。
-         用户提问「只填主物料、没写子物料会不会导致 BOM 查不到」的现场答案 —— 这里直接标出
-         「来源」与取到的行;两者都没有时提示去维护。 -->
-    <el-dialog v-model="bomVisible" :title="tt('物料清单')" width="820px" append-to-body>
-      <div v-if="bomTarget" class="wol-split">
-        <div class="wol-split-row">
-          <span>{{ tt('工单号') }} / {{ tt('工单行号') }}</span>
-          <b>{{ bomTarget['工单号'] }} #{{ bomTarget['工单行号'] ?? 1 }}</b>
+    <el-dialog v-model="bomVisible" :title="tt('物料清单')" width="min(1040px, 94vw)"
+               top="5vh" append-to-body destroy-on-close>
+      <WoBomPreview embedded v-if="canViewSheet && bomVisible && bomTarget" :row="bomTarget" @close="bomVisible = false" />
+      <!-- 只获生产工单查看权的角色仍可按原权限查看直属用料。 -->
+      <template v-if="!canViewSheet">
+        <div v-if="bomTarget" class="wol-split">
+          <div class="wol-split-row">
+            <span>{{ tt('工单号') }} / {{ tt('工单行号') }}</span>
+            <b>{{ bomTarget['工单号'] }} #{{ bomTarget['工单行号'] ?? 1 }}</b>
+          </div>
+          <div class="wol-split-row">
+            <span>{{ tt('产品名称') }}</span>
+            <span>{{ bomTarget['产品名称'] }}（{{ bomTarget['物料编码'] }}）</span>
+          </div>
+          <div class="wol-split-row">
+            <span>{{ tt('来源') }}</span>
+            <span>
+              <el-tag size="small" :type="bomData?.来源 === '临时工单' ? 'warning' : 'success'">
+                {{ bomData?.来源 ? tt(bomData.来源) : '-' }}
+              </el-tag>
+              <template v-if="bomData?.单据编号"> · {{ bomData.单据编号 }}</template>
+              <template v-if="bomData?.版本号"> · {{ bomData.版本号 }}</template>
+            </span>
+          </div>
         </div>
-        <div class="wol-split-row">
-          <span>{{ tt('产品名称') }}</span>
-          <span>{{ bomTarget['产品名称'] }}（{{ bomTarget['物料编码'] }}）</span>
+        <el-table :data="bomData?.行 || []" size="small" border max-height="380" v-loading="bomLoading">
+          <el-table-column prop="行序" :label="tt('行序')" width="62" align="center" />
+          <el-table-column prop="子件编码" :label="tt('子件编码')" width="130" show-overflow-tooltip />
+          <el-table-column prop="子件名称" :label="tt('子件名称')" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="子件规格" :label="tt('子件规格')" min-width="120" show-overflow-tooltip />
+          <el-table-column prop="计量单位" :label="tt('计量单位')" width="80" />
+          <el-table-column prop="标准用量" :label="tt('标准用量')" width="100" align="right" />
+          <el-table-column prop="损耗量" :label="tt('损耗量')" width="90" align="right" />
+          <el-table-column prop="备注" :label="tt('备注')" min-width="120" show-overflow-tooltip />
+        </el-table>
+        <div v-if="bomData && !(bomData.行 || []).length" class="wol-split-tip">
+          {{ tt('该工单行没有维护物料清单') }}
         </div>
-        <div class="wol-split-row">
-          <span>{{ tt('来源') }}</span>
-          <span>
-            <el-tag size="small" :type="bomData?.来源 === '临时工单' ? 'warning' : 'success'">
-              {{ bomData?.来源 ? tt(bomData.来源) : '-' }}
-            </el-tag>
-            <template v-if="bomData?.单据编号"> · {{ bomData.单据编号 }}</template>
-            <template v-if="bomData?.版本号"> · {{ bomData.版本号 }}</template>
-          </span>
-        </div>
-      </div>
-      <el-table :data="bomData?.行 || []" size="small" border max-height="380" v-loading="bomLoading">
-        <el-table-column prop="行序" :label="tt('行序')" width="62" align="center" />
-        <el-table-column prop="子件编码" :label="tt('子件编码')" width="130" show-overflow-tooltip />
-        <el-table-column prop="子件名称" :label="tt('子件名称')" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="子件规格" :label="tt('子件规格')" min-width="120" show-overflow-tooltip />
-        <el-table-column prop="计量单位" :label="tt('计量单位')" width="80" />
-        <el-table-column prop="标准用量" :label="tt('标准用量')" width="100" align="right" />
-        <el-table-column prop="损耗量" :label="tt('损耗量')" width="90" align="right" />
-        <el-table-column prop="备注" :label="tt('备注')" min-width="120" show-overflow-tooltip />
-      </el-table>
-      <div v-if="bomData && !(bomData.行 || []).length" class="wol-split-tip">
-        {{ tt('该工单行没有维护物料清单') }}
-      </div>
-      <template #footer>
+      </template>
+      <template v-if="!canViewSheet" #footer>
         <el-button @click="bomVisible = false">{{ tt('关闭') }}</el-button>
       </template>
     </el-dialog>
@@ -456,6 +458,8 @@ import DateRangeQuery from '@core/ui/DateRangeQuery.vue'
 import { printWorkTaskSheet, moldPlanQty } from '@/business/print-formats'
 // 逐道工序的悬停提示文本(2026-11-14:原「工序流转明细」展开区删除后,数字收到「当前工序」格)
 import { flowChainTip } from '@/business/woFlowChain'
+import WoBomPreview from './WoBomPreview.vue'
+import { isMobileMode } from '@/business/mobileMode'
 import WorkOrderTraceDialog from './WorkOrderTraceDialog.vue'
 import ScheduleQuickEditDialog from './ScheduleQuickEditDialog.vue'
 import ScheduleBoard from './ScheduleBoard.vue'
@@ -623,6 +627,7 @@ const replenishCloseParent = ref(false)
 const draftBoxVisible = ref(false)
 const draftCount = ref(0)
 /** 物料清单弹窗(2026-11-13,只读):临时工单=本工单用料;常规工单=产品标准组装 BOM */
+const canViewSheet = computed(() => !isMobileMode() && canDoPerm(permUser, 'WO_BOM_SHEET', 'view'))
 const bomVisible = ref(false)
 const bomLoading = ref(false)
 const bomTarget = ref(null)
@@ -1536,26 +1541,21 @@ async function refreshDraftCount() {
   } catch { /* 角标非关键路径,失败保留旧值 */ }
 }
 
-/**
- * 物料清单(2026-11-13,只读):取当前勾选/当前行(单行)的 BOM。
- *
- * <p>口径见 {@code WorkOrderBomService}:临时工单 → 本工单用料(wo_bom);常规工单 → 产品标准组装 BOM
- * (bs_asm_bom,按产品编码取最新一版)。这也是"只填主物料会不会查不到 BOM"的现场答案:
- * 常规工单即使没填子件,这里照样能查到产品的标准用料。
- */
 async function openBom() {
   const alive = (checked.value || []).filter((x) => rows.value.some((r) => String(r.行id) === String(x.行id)))
   const cur = currentRow.value && rows.value.some((r) => String(r.行id) === String(currentRow.value.行id)) ? currentRow.value : null
   const list = alive.length ? alive : (cur ? [cur] : [])
   if (!list.length) { ElMessage.warning(tt('请先勾选一张工单')); return }
+  if (list.length !== 1) { ElMessage.warning(tt('请只选择一条工单行')); return }
   const row = list[0]
   bomTarget.value = row
   bomData.value = null
   bomVisible.value = true
+  if (canViewSheet.value) return
   bomLoading.value = true
   try {
     const res = await request.post('/px/workOrderList/bom', { 行id: row['行id'], 物料编码: row['物料编码'] })
-    bomData.value = res.data || res || null
+    if (bomTarget.value === row) bomData.value = res.data || res || null
   } catch (e) {
     err(e, '物料清单读取失败')
   } finally {

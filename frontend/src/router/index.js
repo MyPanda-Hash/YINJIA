@@ -159,8 +159,6 @@ const routes = [
       { path: 'prod/plan/workOrderProgress', component: () => import('@/views/modules/plan/WorkOrderProgressBoard.vue'), meta: { title: '生产工序进度看板', code: 'workOrderProgress', panelCode: 'WORK_ORDER_PROGRESS' } },
       // 工单物料表(2026-12-11,方案 docs/plans/2026-12-11-工单物料表扫码与打印-实施方案.md §1):
       //   按工单号查行 → 单选一行 → 「组装」「混料」两页签预览 → 打印(**电脑本机**出纸:A4 纵向)。
-      //   页面级虚拟面板 WO_BOM_SHEET(动作 view/query/print);手机端同一张面板在
-      //   /panelx/list/MOBILE_WO_BOM_SHEET(出纸通道 = 车间打印电脑)。
       { path: 'prod/plan/woBomSheet', component: () => import('@/views/modules/plan/WoBomSheet.vue'), meta: { title: '工单物料表', code: 'woBomSheet', panelCode: 'WO_BOM_SHEET' } },
       // 来料品质流程监控(2026-11-12 建,原名「品质流程监控」;2026-11-20 用户口径改名):
       //   一行=一个来料批次(送料暂收单的一条物料行),右侧 送料 →(来料检验单 ∥ 检验数据记录)→ 入库,
@@ -330,13 +328,6 @@ const routes = [
         path: 'panelx/list/MOBILE_SEMI_PICK', component: () => import('@/views/mobile/MobileSemiPick.vue'),
         meta: { title: '半成品领料', code: 'mobileSemiPick', panelCode: 'SEMI_PICK' },
       },
-      // 工单物料表(手机,2026-12-11):扫工单码 → 选产品行 → 选「组装物料表 / 混料物料表」→ 预览 → 打印。
-      // 出纸 = **车间打印电脑**(按类型派单,发到订阅了「组装物料表 / 混料物料表」的那台),手机不自己出 A4。
-      // 与电脑端 /prod/plan/woBomSheet 是**同一个页面级虚拟面板** WO_BOM_SHEET(同一份权限与纸面数据)。
-      {
-        path: 'panelx/list/MOBILE_WO_BOM_SHEET', component: () => import('@/views/mobile/MobileWoBomSheet.vue'),
-        meta: { title: '工单物料表', code: 'mobileWoBomSheet', panelCode: 'WO_BOM_SHEET' },
-      },
       // 自制料制程拍照(?no=单据编号):权限复用 RD_SELFMADE(就是那张单本身):
       //   能看这张单的人才看得到它的拍照页,不另开页面码(理由见后端 SelfmadePhotoController)。
       {
@@ -450,6 +441,8 @@ router.beforeEach((to) => {
     return [SUPPLIER_HOME, SUPPLIER_DELIVERY_HOME].includes(to.path) ? true : SUPPLIER_HOME
   }
   if (to.path !== '/login' && !user.isLogin) return '/login'
+  // 旧手机链接不能落到通用 PanelxList，电脑物料表也不在移动模式开放。
+  if (to.params.panelCode === 'MOBILE_WO_BOM_SHEET' || (MOBILE && to.meta.panelCode === 'WO_BOM_SHEET')) return HOME
   if (to.meta.requireAdmin && !user.isAdmin) return HOME
   // 按登录用户身上的布尔位守卫(2026-10-25):组织架构授权的页面(供应商权限配置)不是 adminOnly,
   // 判定读 user[meta.permKey](canConfigSupplierAccount),与菜单项 permKey 同源。

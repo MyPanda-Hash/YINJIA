@@ -1,49 +1,10 @@
-/**
- * woBomSheet.js — 工单物料表(组装 / 混料)的纸面与纯逻辑(2026-12-11)
- *
- * 【方案】`docs/plans/2026-12-11-工单物料表扫码与打印-实施方案.md`
- * 【契约】`docs/development/工单物料表扫码与打印-20261211.md` §二
- *
- * 三件事,一处实现、两端共用(电脑端 `views/modules/plan/WoBomSheet.vue` /
- * 手机端 `views/mobile/MobileWoBomSheet.vue` / 打印代理 `print-agent.ps1` 的
- * `Send-TableSheetToPrinter`):
- *   ① 打印类型常量(站点订阅键,必须与后端 `PrintStationController.PRINT_TYPES` 逐字一致);
- *   ② {@link sheetHtml} —— 把服务端下发的 `纸面` + `明细` 渲染成 A4 纵向纸面(每页重复单据身份与明细表头);
- *   ③ {@link semiChoices} / {@link colPercents} / {@link stationMessage} 等纯逻辑。
- *
- * 🔴 **不要在页面里自己取数/换算/四舍五入**:列定义、抬头、每一行的值全部由服务端
- * `WoBomSheetService` 拼好后下发(值一律字符串)⇒ 手机、电脑、打印代理三处画出来的字**一模一样**。
- * 本模块只负责"排版",不负责"算数"。
- *
- * ⚠ **本文件不 import `@/i18n`**:它要被 `node --test` 直接跑(纯逻辑 + 纸面 HTML),而测试环境
- * 没有 vite 的 `@` 别名。显示层翻译由调用方以 `t` 参数注入(页面传 `tt`);
- * 不传就原样中文 = 源语言,与后端下发的 `纸面` 文案一致,不会缺字。
- */
-
-/** 清单类型(数据键,永远中文 —— ADR-0001;不许翻成 assembly/mix) */
+// 生产工单弹窗和电脑独立页共用同一套纸面。
 export const KIND_ASM = '组装'
 export const KIND_MIX = '混料'
-
-/**
- * 打印类型 = 站点订阅键(「自动打印」页按类型勾选:哪台电脑出组装表、哪台出混料表)。
- * ⚠ 必须与后端 `PrintStationController.PRINT_TYPES` 的键逐字一致,否则任务派不出去。
- */
-export const PRINT_TYPE_ASM = 'WO_ASM_BOM_SHEET'
-export const PRINT_TYPE_MIX = 'WO_MIX_BOM_SHEET'
 
 /** 显示层翻译器:默认**恒等**(= 中文原文,即源语言) */
 function tr(t, s) {
   return typeof t === 'function' ? t(s) : String(s == null ? '' : s)
-}
-
-/**
- * 清单类型 → 站点订阅键。
- *
- * 服务端最终按 `清单类型` 自己定(见 `WoBomSheetController.print`),这里给前端/文档一个**同源映射**:
- * 要按类型显隐、要显示"这张纸发到哪台电脑"时用它,不要各写一份字符串。
- */
-export function printTypeOf(kind) {
-  return String(kind || '') === KIND_MIX ? PRINT_TYPE_MIX : PRINT_TYPE_ASM
 }
 
 /**
@@ -56,6 +17,8 @@ export function semiChoices(preview) {
   const list = preview && Array.isArray(preview['半成品可选']) ? preview['半成品可选'] : []
   return list
     .map((s) => ({
+      子件行id: String(s?.子件行id ?? ''),
+      行序: s?.行序,
       编码: String(s?.['编码'] || '').trim(),
       名称: String(s?.['名称'] || '').trim(),
       规格: String(s?.['规格'] || '').trim(),
@@ -118,10 +81,9 @@ function alignCls(align) {
  *
  * 续页:`thead` 里第一行是**单据身份行**(工单号 #行号 · 产品/清单),
  * 浏览器打印时 `thead` 每页自动重复 ⇒ **每一页**都自带身份 + 明细表头(方案 §2
- * 「续页重复工单身份和明细表头」);打印代理 `Send-TableSheetToPrinter` 也每页先画这一行,两端一致。
+ * 「续页重复工单身份和明细表头」)。
  */
 const SHEET_CSS = '<style>'
-  + '@page{size:A4 portrait;margin:10mm}'
   + '.wbs{color:#000;font-family:"Microsoft YaHei","微软雅黑",SimSun,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
   + '.wbs-t{font-size:19px;font-weight:700;text-align:center;letter-spacing:6px;margin:0 0 10px}'
   + '.wbs-head{display:grid;grid-template-columns:1fr 1fr;gap:3px 18px;font-size:12px;margin:0 0 8px}'
@@ -169,7 +131,7 @@ export function sheetHtml(sheet, rows, opts = {}) {
   const cols = Array.isArray(s['列']) ? s['列'] : []
   const head = Array.isArray(s['抬头']) ? s['抬头'] : []
   const cont = s['续页'] && typeof s['续页'] === 'object' ? s['续页'] : {}
-  // 标题是**纸面名**(系统文案,可以翻);服务端那份中文同时给打印代理用(纸质单据保持中文)
+  // 标题是**纸面名**(系统文案,可以翻)
   const title = tr(t, String(s['标题'] || '物料表'))
   const list = (Array.isArray(rows) ? rows : []).filter((r) => !rowIsBlank(r, cols))
   const pct = colPercents(cols)
@@ -179,7 +141,7 @@ export function sheetHtml(sheet, rows, opts = {}) {
       const label = tr(t, String(h?.['标签'] || ''))
       const raw = String(h?.['值'] == null ? '' : h['值'])
       // 只翻"系统生成的标签型取值"(BOM 来源那格);业务事实(单号/品名/规格/数量)原样
-      const val = SYSTEM_LABELS.has(raw) ? tr(t, raw) : raw
+      const val = h?.标签 === 'BOM来源' && SYSTEM_LABELS.has(raw) ? tr(t, raw) : raw
       return `<div class="f"><span class="lb">${esc(label)}：</span><span class="vl">${esc(val)}</span></div>`
     }).join('') + '</div>'
     : ''
@@ -218,31 +180,6 @@ export function sheetHtml(sheet, rows, opts = {}) {
     + '<table class="wbs-tb">' + colHtml + '<thead>' + capHtml + thHtml + '</thead><tbody>' + bodyHtml + '</tbody></table>'
     + '</div>'
 
-  if (opts && opts.preview) return PREVIEW_CSS + '<div class="wbs-wrap">' + inner + '</div>'
-  return SHEET_CSS + inner
-}
-
-/**
- * 入队结果 → 一句给现场看的话(方案 §4「已入队显示「已发送」…无可用站点时提示可到电脑端出纸」)。
- *
- * @param {{queued?:boolean, online?:boolean, message?:string, cached?:number}} r `/print` 的返回
- * @param {Function} [t] 显示层翻译器(页面传 `tt`)
- * @returns {{ok:boolean, text:string}}
- */
-export function stationMessage(r, t) {
-  const res = r || {}
-  if (res.queued) {
-    const cached = Number(res.cached) || 0
-    return {
-      ok: true,
-      text: cached > 0
-        ? tr(t, '已排队,打印电脑恢复后补打')
-        : (String(res.message || '') || tr(t, '已发送')),
-    }
-  }
-  // 方案 §4「无可用站点时提示可到电脑端出纸」:服务端给的是"为什么没站点"(该去自动打印页勾类型),
-  // 这里再补一句现场马上能做的替代路径 —— 电脑端「工单物料表」是本机打印。
-  const why = String(res.message || '') || tr(t, '没有可用的打印电脑')
-  const tail = why.includes('电脑端') ? '' : ';' + tr(t, '也可到电脑端「工单物料表」出纸')
-  return { ok: false, text: why + tail }
+  if (opts && opts.preview) return SHEET_CSS + PREVIEW_CSS + '<div class="wbs-wrap">' + inner + '</div>'
+  return '<style>@page{size:A4 portrait;margin:10mm}</style>' + SHEET_CSS + inner
 }

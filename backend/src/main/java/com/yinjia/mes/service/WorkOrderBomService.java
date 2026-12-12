@@ -70,7 +70,7 @@ public class WorkOrderBomService {
         long id = longOf(rowId);
         if (id <= 0) return new Bom("", "", "", "", List.of());
         List<Map<String, Object>> lines = jdbc.queryForList(
-                "SELECT ISNULL(b.行序,0) AS 行序, ISNULL(b.子件编码,N'') AS 子件编码,"
+                "SELECT b.id AS 子件行id, ISNULL(b.行序,0) AS 行序, ISNULL(b.子件编码,N'') AS 子件编码,"
                         + " ISNULL(b.子件名称,N'') AS 子件名称,"
                         // 规格/单位:BOM 上优先,没填时回落到存货档案(与标准 BOM 同口径)
                         + " ISNULL(NULLIF(ISNULL(b.子件规格,N''),N''), ISNULL(i.规格型号,N'')) AS 子件规格,"
@@ -113,7 +113,7 @@ public class WorkOrderBomService {
         Map<String, Object> doc = docs.get(0);
         String bomNo = str(doc.get("单据编号"));
         List<Map<String, Object>> lines = jdbc.queryForList(
-                "SELECT ISNULL(d.行序,0) AS 行序, ISNULL(d.子件编码,N'') AS 子件编码,"
+                "SELECT d.id AS 子件行id, ISNULL(d.行序,0) AS 行序, ISNULL(d.子件编码,N'') AS 子件编码,"
                         + " ISNULL(d.子件名称,N'') AS 子件名称,"
                         + " ISNULL(NULLIF(ISNULL(d.子件规格,N''),N''), ISNULL(i.规格型号,N'')) AS 子件规格,"
                         + " ISNULL(NULLIF(ISNULL(d.计量单位,N''),N''), ISNULL(i.计量单位,N'')) AS 计量单位,"

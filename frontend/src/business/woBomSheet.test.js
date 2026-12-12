@@ -1,25 +1,10 @@
-/**
- * woBomSheet.test.js —— 工单物料表纸面/纯逻辑的护栏(2026-12-11)
- *
- * 钉死三件容易回归的事:
- *   ① 列宽按权重折算后**正好铺满 100%**(少一列/多一列都会让 A4 版面错位);
- *   ② 纸面 HTML 里出现的是**服务端下发的值原文**(前端不许自己格式化/换算);
- *   ③ 打印类型 code 与后端 `PrintStationController.PRINT_TYPES` 逐字一致(改名 = 派单失败)。
- * 另外覆盖:抬头 / 明细表头 / 单据身份行(续页重复)/ 空明细兜底 / 转义 / 入队结果文案。
- */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  KIND_ASM,
-  KIND_MIX,
-  PRINT_TYPE_ASM,
-  PRINT_TYPE_MIX,
   colPercents,
-  printTypeOf,
   semiChoices,
   sheetHtml,
-  stationMessage,
 } from './woBomSheet.js'
 
 /** 服务端真实形状的组装纸面(8 列,与 WoBomSheetService.ASM_COLUMNS 同序) */
@@ -80,16 +65,6 @@ function mixSheet() {
     ],
   }
 }
-
-test('打印类型 code 必须与后端 PRINT_TYPES 逐字一致', () => {
-  assert.equal(PRINT_TYPE_ASM, 'WO_ASM_BOM_SHEET')
-  assert.equal(PRINT_TYPE_MIX, 'WO_MIX_BOM_SHEET')
-  assert.equal(printTypeOf(KIND_ASM), PRINT_TYPE_ASM)
-  assert.equal(printTypeOf(KIND_MIX), PRINT_TYPE_MIX)
-  // 认不出(空/脏值)按组装 —— 与页面默认页签一致,不会因为少传一个字段就报错
-  assert.equal(printTypeOf(''), PRINT_TYPE_ASM)
-  assert.equal(printTypeOf('ASSEMBLY'), PRINT_TYPE_ASM)
-})
 
 test('colPercents:折算成百分比且正好铺满 100(最后一列吃余数)', () => {
   const pct = colPercents(asmSheet().列)
@@ -199,23 +174,9 @@ test('semiChoices:混料半成品候选(去空、编码必填、用量转数字)
 })
 
 
-test('stationMessage:已入队/离线进缓存/一台都没订阅 三种口径', () => {
-  // 已发送
-  assert.deepEqual(stationMessage({ queued: true, online: true, message: '' }), { ok: true, text: '已发送' })
-  // 目标电脑离线但缓存开着 ⇒ 已排队,恢复后补打(不能报失败,否则现场会再点一次)
-  const cached = stationMessage({ queued: true, online: false, cached: 1, message: '' })
-  assert.equal(cached.ok, true)
-  assert.ok(cached.text.includes('补打'))
-  // 没有可用站点 ⇒ 明确提示到电脑端出纸(方案 §4)
-  const none = stationMessage({ queued: false, online: false, message: '' })
-  assert.equal(none.ok, false)
-  assert.ok(none.text.includes('电脑端'))
-  // 服务端给了原因就原样显示(不吞掉),但补一句"也能到电脑端打"(现场马上有替代路径)
-  const why = stationMessage({ queued: false, message: '没有可用的打印电脑:请打开自动打印' })
-  assert.equal(why.ok, false)
-  assert.ok(why.text.startsWith('没有可用的打印电脑:请打开自动打印'))
-  assert.ok(why.text.includes('电脑端「工单物料表」'))
-  // 服务端已经说了电脑端 ⇒ 不重复追加
-  const already = stationMessage({ queued: false, message: '没有可用的打印电脑:可到电脑端「工单物料表」出纸' })
-  assert.equal(already.text, '没有可用的打印电脑:可到电脑端「工单物料表」出纸')
+test('同编码半成品按子件行区分', () => {
+  const options = semiChoices({ 半成品可选: [1, 2].map(n => ({
+    子件行id: 100 + n, 行序: n, 编码: 'X**TB', 单件用量: n,
+  })) })
+  assert.deepEqual(options.map(s => [s.子件行id, s.行序, s.单件用量]), [['101', 1, 1], ['102', 2, 2]])
 })

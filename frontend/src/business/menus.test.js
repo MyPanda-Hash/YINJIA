@@ -368,20 +368,19 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
     ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet',
-      'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileSemiPick', 'mobileWoBomSheet', 'mobileReport', 'printStation'])
+      'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileSemiPick', 'mobileReport', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
     ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET',
-      'MIX_SCAN', 'MIX_SCAN', 'MIX_SCAN', 'SEMI_PICK', 'WO_BOM_SHEET', 'MOBILE_REPORT', 'PRINT_STATION'])
+      'MIX_SCAN', 'MIX_SCAN', 'MIX_SCAN', 'SEMI_PICK', 'MOBILE_REPORT', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
     ['生成工单领料/退料单', '生产领料', '生产退料', '其他领料', '其他退料',
-      '扫码混料', '混料完成确认', '混料记录扫码', '半成品领料', '工单物料表', '工序报工', '自动打印'])
+      '扫码混料', '混料完成确认', '混料记录扫码', '半成品领料', '工序报工', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
     '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
     '/panelx/list/MOBILE_MIX_SCAN',
     '/panelx/list/MOBILE_MIX_CONFIRM', '/panelx/list/MOBILE_MIX_QUERY',
     '/panelx/list/MOBILE_SEMI_PICK',
-    '/panelx/list/MOBILE_WO_BOM_SHEET',
     '/panelx/list/MOBILE_REPORT', '/sys/printStation',
   ])
   // 2026-11-16:其他领料 = 其他出库单(扣库存);其他退料 = 生产退料单(业务类型仍写「生产退料」)
@@ -997,4 +996,3 @@ test('手机扫码:生产扫码登记里有「扫码混料」入口(MIX_SCAN)', 
   assert.equal(codes.indexOf('mobileMixScan'), codes.indexOf('mobileOtherRet') + 1,
     '扫码混料应紧跟其他退料')
 })
-

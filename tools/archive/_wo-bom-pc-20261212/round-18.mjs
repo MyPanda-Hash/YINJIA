@@ -1,0 +1,10 @@
+// 本机已登录 YJ 的电脑会话，定位样本工单。仅对本地开发服务使用。
+const task = await createTaskSpace("工单物料表电脑打印验证-20261212")
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:8090/#/prod/plan/workOrderList?keyword=GD-2026-10-0229')
+await page.waitForFunction(()=>document.querySelectorAll('.wol-table tbody tr').length===3)
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('物料清单')))
+await page.click('.wol-table tbody tr:first-child label.el-checkbox')
+await page.click('loc=role:button[name="物料清单"]')
+await page.waitForSelector('.bom-preview .wbs-t')
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('物料表')||l.includes('打印"')))

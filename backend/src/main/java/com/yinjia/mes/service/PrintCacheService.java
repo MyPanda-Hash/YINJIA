@@ -60,6 +60,8 @@ import java.util.Set;
 public class PrintCacheService {
 
     private static final Logger log = LoggerFactory.getLogger(PrintCacheService.class);
+    // 已下线的物料表只保留历史记录，旧任务不再下发或补打。
+    private static final String ACTIVE_TASK = " AND task_type NOT IN ('WO_ASM_BOM_SHEET','WO_MIX_BOM_SHEET')";
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -166,7 +168,7 @@ public class PrintCacheService {
         String n = station.trim();
         List<Map<String, Object>> rows = jdbc.query(
                 "SELECT TOP 1 id, payload_json, targets, delivered FROM yj_print_task"
-                        + " WHERE state = ? AND expires_at > SYSDATETIME()"
+                        + " WHERE state = ? AND expires_at > SYSDATETIME()" + ACTIVE_TASK
                         + "   AND CHARINDEX(',' + ? + ',', ',' + targets + ',') > 0"
                         + "   AND CHARINDEX(',' + ? + ',', ',' + ISNULL(delivered,'') + ',') = 0"
                         + " ORDER BY id",
@@ -311,7 +313,7 @@ public class PrintCacheService {
         try {
             return jdbc.update("UPDATE yj_print_task SET delivered = '', state = ?, fail_reason = NULL,"
                             + " expires_at = DATEADD(hour, ?, SYSDATETIME()), asp_time2 = SYSDATETIME()"
-                            + " WHERE id = ? AND state IN (?, ?, ?, ?)",
+                            + " WHERE id = ? AND state IN (?, ?, ?, ?)" + ACTIVE_TASK,
                     PENDING, Math.max(1, ttlHours), id, PENDING, SENT, DONE, FAILED);
         } catch (RuntimeException e) {
             log.warn("补打打印缓存 {} 失败:{}", id, e.toString());
