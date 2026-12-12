@@ -19,6 +19,11 @@ logs*.txt
 .dsh-tool-vision/
 .env
 .env.local
+# 工作区密码库及其本地副本（Windows DPAPI 加密文件也不入库）
+CodexWorkspaceVault/
+.workspace-vault
+.workspace-vault.*
+*.dpapi
 *.local
 .vite/
 .vite-temp/
