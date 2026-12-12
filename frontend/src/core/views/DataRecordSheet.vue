@@ -421,6 +421,13 @@ const props = defineProps({
    * 口径与配置驱动那套同源 —— 见 @core/panel/extCols.pickExtFields（含单测）。
    */
   detailFields: { type: Array, default: () => [] },
+  /**
+   * 本纸面所属面板码（2026-12-12）。
+   *   原先「字段编辑」保存与「原水水质条件」行标签保存都把 panelCode **写死** RD_FILTER_EFF ——
+   *   本组件当前只被功能性滤效用到，但写死意味着：一旦给别的数据记录表复用，用户在字段编辑里改的
+   *   别名会全部存到 RD_FILTER_EFF 名下，看起来就是「改了没效果」。改成由调用方传入。
+   */
+  panelCode: { type: String, default: 'RD_FILTER_EFF' },
 })
 const emit = defineEmits(['dirty'])
 
@@ -631,7 +638,7 @@ async function saveWaterLabels() {
   const cols = waterCols.value.map((w) => ({ key: w.key, name: String(w.draft || '').trim() }))
   try {
     const res = await request.post('/px/saveRowLabels', {
-      panelCode: 'RD_FILTER_EFF',
+      panelCode: props.panelCode,
       rowLabel: String(waterRowDraft.value || '').trim(),
       cols,
     })
@@ -712,7 +719,7 @@ async function saveFieldEdit() {
   }
   try {
     // 该组件只服务功能性滤效面板;接口与其余 7 张数据记录表一致
-    const res = await request.post('/px/saveColumnPrefs', { panelCode: 'RD_FILTER_EFF', columns: changed })
+    const res = await request.post('/px/saveColumnPrefs', { panelCode: props.panelCode, columns: changed })
     if (res && res.code && res.code !== 200) {
       ElMessage.error(res.message || tt('保存失败'))
       return
