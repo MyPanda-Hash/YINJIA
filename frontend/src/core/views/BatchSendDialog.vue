@@ -22,12 +22,16 @@
     <div v-loading="loading" class="bsd">
       <div class="bsd-bar">
         <span class="bsd-chip">{{ tt('采购订单') }}: {{ sourceNo }}</span>
-        <!-- 批次号(2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01。根据不同物料编码来
-             识别,不同物料可以是相同的批次号」):号在**明细行**,每行按「物料 + 当天」自动取号
-             (`yyyyMMdd-NN`);整单不再有一个输入框 —— 行上的号见表格「批次号」列(生单结果里回显真号)。 -->
+        <!-- 批次号(2026-12-16 用户口径「先预填这次生单的批次号是多少,可以修改打印生单都一样」):
+             **预填 + 可改**。预填 = 本次生单将得到的号(服务端按「物料 + 当天」预告,只预告不占号);
+             改了就按改的号落库 —— 但它**只管未打印量**:勾了某物料的已打印行时,该物料的未打印量
+             一律沿用**标签上的号**(用户口径「批次号是取已打印批次号」)。 -->
         <span class="bsd-chip bsd-batch-note">
-          {{ tt('批次号') }}: <b>{{ tt('按物料自动取号（日期-01）') }}</b>
+          {{ tt('批次号') }}<i class="bsd-star">*</i>:
+          <el-input v-model="batchNo" size="small" class="bsd-batch-inp" clearable
+            placeholder="yyyyMMdd-NN" :disabled="!(hasUnprintedPicked)" />
         </span>
+        <span class="bsd-chip bsd-batch-tip">{{ tt('预填本次生单的号，可改；已有已打印批次的物料仍用标签上的号') }}</span>
         <span class="bsd-chip bsd-ratio">
           {{ tt('超送比例') }}:
           <!-- 改完**自动保存**(用户 2026-10-04 口径):落 yj_app_setting.receive_over_ratio,
@@ -158,12 +162,14 @@
            没有作废之前是不会与生单有关联的」)—— 这些量已从上层原行**切走**并**多出一行**放这里:
            批次号 = 材料码上的号、数量 = 打印数量、已送 = 已生单量、剩余 = 未生单量;
            用它生单后该行**仍留在列表里**但标「已生单」、剩余归 0、勾选框禁用。
-           ⚠ 默认**不勾**它(隔离 ⇒ 要用户显式勾才与生单发生关系);勾到多个批次号时**各出一条明细行**
-           (2026-12-16:批号在明细行上,同一张单可以带多个号,不再要求分开生单)。 -->
+           ⚠ 默认**不勾**它(隔离 ⇒ 要用户显式勾才与生单发生关系)。
+           2026-12-16 口径:**同一物料只能带一个批号** —— 勾到同一物料的多个已打印号,后端会拒绝并让分开生单;
+           同一物料只有一个号时,该物料的**未打印量可以一起送**(并入这一批、用标签上的号);
+           不同物料各自一个号 ⇒ 可以一起送,未打印量各取**自己物料**的号。 -->
       <div v-if="printedRows.length" class="bsd-printed">
         <div class="bsd-printed-title">
           {{ tt('已打印待生单') }}
-          <span class="bsd-tip">{{ tt('勾选即按该行自己的批次号生单（标签上的号原样沿用，同一张单可以带多个号）') }}</span>
+          <span class="bsd-tip">{{ tt('勾选即按该行自己的批次号生单（标签上的号原样沿用；同一物料只能带一个批号）') }}</span>
         </div>
         <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
           :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked"
@@ -273,9 +279,6 @@ import { usePanelRuntime } from '@core/panel-runtime'
 // 生单行构造:勾选是权威(未勾选的行不生成)—— 纯函数,见 core/selection/batchSendLines.js
 // 可送上限同源纯函数 overAllowance(2026-09-22 口径:按订单全部数量算,超送最高 50%)
 import { buildBatchSendLines, defaultPickKeys, sumPickedQty, overAllowance } from '@core/selection/batchSendLines'
-// 未打印量「合并 还是 另取新号」(2026-12-16 用户口径「询问合并还是重新取号」):检测是纯函数(有单测),
-// 弹窗问话与统一生单对话框共用一份
-import { askUnprintedMerge } from '@core/selection/askUnprintedMerge'
 // 金蝶行级执行量(2026-11-27 客户口径):与合单生单共用同一份纯函数(有单测)
 // 生单时的「仓库 / 仓位」预填(2026-11-13 用户口径):取数/级联候选/提交键都在这一份纯函数里
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
@@ -305,6 +308,12 @@ const picked = ref([])         // 上层(原行)勾选 —— el-table 当前勾
 const overRatio = ref(0)       // 系统默认比例(0~1)
 const overRatioPct = ref(5)    // 本次生效比例(%):可调,生单时随请求带给后端
 const batches = ref([])
+/**
+ * 本次生单的批次号(2026-12-16 用户口径「先预填这次生单的批次号是多少,可以修改打印生单都一样」):
+ * **预填 + 可改**。只对**未打印量**生效 —— 已打印行永远沿用标签上的号(纸上已经印了,系统只能服从),
+ * 混着送也在后端被拦(见 confirm() 的混单校验与 PushGenerateHandler.assertNoMixedUnprinted)。
+ */
+const batchNo = ref('')
 /** 两层共用一个「本次送料数量」映射:行键唯一(隔离行是 `...#行id@打印行id`),不会撞 */
 const qtyOf = reactive({})
 /** 赠品数量(2026-12-04 用户口径「生单上加入赠品数量」):与本次送料数量并列的第二个量。
@@ -367,6 +376,13 @@ function rowSelectable(row) {
 const pickedKeys = computed(() => new Set(picked.value.map((r) => r.lineKey)))
 /** 下层(已打印行)勾选的键 */
 const printedKeys = computed(() => new Set(printedPicked.value.map((r) => r.lineKey)))
+/**
+ * 本次是否有**未打印量**要送(上层原行,勾了且数量 > 0)。
+ * 只有这种情况才用得上顶部那个「批次号」输入框 —— 全是已打印行时号由标签决定(2026-12-16 口径)。
+ */
+const hasUnprintedPicked = computed(() => rows.value.some(
+  (r) => pickedKeys.value.has(r.lineKey) && Number(qtyOf[r.lineKey] || 0) > 0,
+))
 /** 未勾选的行置灰(2026-11-17 客户口径):上下两层各按自己的勾选集合判定。
  *  置灰只解决"看着一样",禁填由模板里的 pickRowLocked() 负责 —— 两件事必须成对,缺一个就是本条反馈。 */
 const rowClassRows = computed(() => pickRowClass(pickedKeys.value))
@@ -480,6 +496,10 @@ async function load() {
     overRatio.value = Number(res?.overRatio || 0)
     overRatioPct.value = Math.round(overRatio.value * 100)
     batches.value = res?.batches || []
+    // 批次号预填(2026-12-16「先预填这次生单的批次号是多少,可以修改」):
+    // 取**未打印量那一层**首行的服务端预告号(按「物料 + 当天」的下一个号,只预告不占号);全是已打印行则留空。
+    const freeRow = allRows.value.find((r) => r.rowKind !== 'printed' && String(r['批次号'] || '').trim())
+    batchNo.value = String(freeRow ? freeRow['批次号'] : '')
     Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
     for (const r of allRows.value) qtyOf[r.lineKey] = Number(r.剩余数量) > 0 ? Number(r.剩余数量) : 0
     // 仓库/仓位档案(采购订单这一跳才需要):取一次,失败也不阻断生单
@@ -566,26 +586,21 @@ function clearAll() {
   printedPicked.value = []
 }
 
-/** 未打印量「合并 / 另取新号」:问用户(与统一生单对话框共用一份,见 core/selection/askUnprintedMerge.js) */
-async function askUnprintedMergeChoice() {
-  return askUnprintedMerge({
-    lines: [...rows.value, ...printedRows.value],
-    picked: new Set([...pickedKeys.value, ...printedKeys.value]),
-    qtyOf,
-  })
-}
 async function confirm() {
   // 只有"已勾选 且 数量 > 0"的行才生单(2026-09-21 修复:此前只按数量过滤、勾选形同虚设)
-  // **两层各自取勾选**:上层原行 + 下层已打印行;行键自带身份(`...#行id@打印行id` 就是隔离行),
-  // 批次号由后端按行自取,前端**不需要**逐行传 batchNo —— 少一处口径就少一处能对不上的地方。
+  // **两层各自取勾选**:上层原行 + 下层已打印行;行键自带身份(`...#行id@打印行id` 就是隔离行)。
+  // 批次号(2026-12-16):顶部那个号**只管未打印量**;勾了某物料的已打印行 ⇒ 该物料的未打印量沿用标签号
+  // (后端 applyMaterialBatchGroups 统一处理);同一物料出现多个已打印号 ⇒ 后端直接拒。
   const lines = [
     ...buildBatchSendLines(rows.value, pickedKeys.value, qtyOf),
     ...buildBatchSendLines(printedRows.value, printedKeys.value, qtyOf),
   ]
   if (!lines.length) { ElMessage.warning(tt('请至少勾选一行并填写本次送料数量')); return }
-  // 未打印量与已打印批号撞在同一订单行时,**先问用户**(合并 / 另取新号),系统不替他决定
-  const mergeUnprintedKeys = await askUnprintedMergeChoice()
-  if (mergeUnprintedKeys === null) return
+  const manualBatch = String(batchNo.value || '').trim()
+  if (hasUnprintedPicked.value && !manualBatch) {
+    ElMessage.warning(tt('请填写批次号：这次送料的未打印数量要用它生单'))
+    return
+  }
   // 仓库 / 仓位随行提交(2026-11-13):空值不写键 —— 后端据此判"没选",走来源映射/默认仓位那套
   if (showWhBin.value) {
     for (const l of lines) {
@@ -604,13 +619,12 @@ async function confirm() {
   }
   saving.value = true
   try {
-    // 2026-12-15:号在**明细行**(后端按「物料 + 当天」逐行取号,已打印行沿用标签上的号),
-    // 一张单可以带多个号 ⇒ 不再按号分组拆单,也不传整单 batchNo。
-    // 2026-12-16:mergeUnprintedKeys = 用户在弹窗里选了「合并」的未打印行(空 = 全部另取新号)。
+    // 2026-12-16:batchNo = 顶部那个**预填可改**的号,后端只给未打印量用
+    // (勾了某物料的已打印行 ⇒ 该物料用标签号;同一物料多个已打印号 ⇒ 后端拒)。
     const res = await engine.batchFlowGenerate({
       sourcePanel: props.sourcePanel, targetPanel: props.targetPanel, sourceNo: props.sourceNo,
       overRatio: ratio.value, lines,
-      mergeUnprintedKeys: mergeUnprintedKeys.length ? mergeUnprintedKeys : undefined,
+      batchNo: manualBatch || undefined,
     })
     // 批次号已在生单这一刻定稿 —— 提示里回显**真号**:全单唯一一个号就报它,
     // 多物料单报"共 N 个号"(单头没有号,见后端 out.批次号列表)
@@ -640,8 +654,12 @@ async function confirm() {
 .bsd-bar { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12.5px; color: #46586e; }
 .bsd-chip { background: #f2f6fa; border: 1px solid #e1e8f0; border-radius: 4px; padding: 2px 8px; }
 /* 批次号(2026-12-15):整单不再有输入框 —— 号按物料逐行取,这里只作口径说明 */
-.bsd-batch-note { color: #46586e; }
+.bsd-batch-note { color: #46586e; display: inline-flex; align-items: center; gap: 4px; }
 .bsd-batch-note b { color: #1e6fb8; font-weight: 600; }
+/* 批次号输入(2026-12-16):预填 + 可改,只管未打印量 */
+.bsd-batch-inp { width: 132px; }
+.bsd-star { color: #d9534f; font-style: normal; margin-left: 1px; }
+.bsd-batch-tip { color: #8b9893; }
 /* 上下两层:上层原行明细 / 下层已打印隔离行(2026-10-04) */
 .bsd-printed { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
 .bsd-printed-title { font-size: 12.5px; color: #46586e; display: flex; gap: 8px; align-items: baseline; }

@@ -1097,9 +1097,8 @@ public class PxController {
                 if (!wb.isEmpty()) whBinByLine.put(String.valueOf(key), wb);
             }
         }
-        // 材料码隔离行(行键 `...#行id@打印行id`)的批次号由后端按行自取,前端不需要另传;
-        // 唯一例外是**未打印量**的落行选择(2026-12-16 用户口径「询问合并还是重新取号」):
-        // mergeUnprintedKeys = 用户选了「合并」的未打印行(行键 = 订单行键);空 = 全部另取新号。
+        // 材料码隔离行(行键 `...#行id@打印行id`)的批次号由后端按行自取(标签上的号),前端不另传;
+        // 未打印量用对话框里预填/改过的 batchNo(只对这一部分生效,见 PushGenerateHandler.batchNoOfGroup)。
         Map<String, Object> res = pushGenerateHandler.generateBatch(sourcePanel, targetPanel, sourceNo,
                 currentUser(),
                 qtyByLine,
@@ -1107,8 +1106,7 @@ public class PxController {
                         : Double.parseDouble(String.valueOf(body.get("overRatio"))),
                 body.get("batchNo") == null ? null : String.valueOf(body.get("batchNo")),
                 whBinByLine.isEmpty() ? null : whBinByLine,
-                giftByLine.isEmpty() ? null : giftByLine,
-                stringListOf(body.get("mergeUnprintedKeys")));
+                giftByLine.isEmpty() ? null : giftByLine);
         return ApiResult.ok(res);
     }
 
@@ -1193,8 +1191,7 @@ public class PxController {
                             qtyByLine.isEmpty() ? null : qtyByLine,
                             m.get("batchNo") == null ? null : String.valueOf(m.get("batchNo")),
                             whBinByLine.isEmpty() ? null : whBinByLine,
-                            giftByLine.isEmpty() ? null : giftByLine,
-                            stringListOf(m.get("mergeUnprintedKeys")));
+                            giftByLine.isEmpty() ? null : giftByLine);
                     row.put("编号", res.get("编号"));
                     row.put("面板", res.getOrDefault("gotoPanel", target));
                     row.put("批次号", res.get("批次号"));
@@ -1285,26 +1282,13 @@ public class PxController {
     private Map<String, Object> generateByAction(String sourcePanel, String action, String sourceNo, String user,
                                                  Map<String, Double> qtyByLine, String batchNo,
                                                  Map<String, Map<String, Object>> whBinByLine,
-                                                 Map<String, Double> giftByLine,
-                                                 java.util.Collection<String> mergeUnprintedKeys) {
+                                                 Map<String, Double> giftByLine) {
         if (com.yinjia.mes.panel.QcRecvGenerateHandler.PANEL.equals(sourcePanel)
                 && com.yinjia.mes.panel.QcRecvGenerateHandler.ACTION.equals(action)) {
             return qcRecvGenerate.generateSelected(sourceNo, user, qtyByLine);
         }
         return pushGenerateHandler.generateOne(sourcePanel, action, sourceNo, user, qtyByLine, batchNo, whBinByLine,
-                giftByLine, mergeUnprintedKeys);
-    }
-
-    /** 请求体里的字符串数组(如 mergeUnprintedKeys):非数组/空 ⇒ null(等于「没选」) */
-    private static java.util.List<String> stringListOf(Object raw) {
-        if (!(raw instanceof java.util.List<?> list) || list.isEmpty()) return null;
-        java.util.List<String> out = new java.util.ArrayList<>();
-        for (Object o : list) {
-            if (o == null) continue;
-            String s = String.valueOf(o).trim();
-            if (!s.isEmpty()) out.add(s);
-        }
-        return out.isEmpty() ? null : out;
+                giftByLine);
     }
 
     /**

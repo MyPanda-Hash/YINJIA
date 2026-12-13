@@ -4,8 +4,9 @@
 
      两条链路共用一套界面(后端 /px/push/lines 下发同一份行契约):
        · 分批链路(目标面板配了表头「批次号」,如 采购订单→送料暂收单):行 = 订单行(数量已切走已打印量)
-         + 已打印隔离行(自带批次号,必须显式勾);批次号逐行见「批次号」列,**勾到多个已打印批号时
-         各出一条明细行**(2026-12-16:同一张单可以带多个号,不再要求分开生单);
+         + 已打印隔离行(自带批次号,必须显式勾);**同一物料只能带一个批号** ——
+         勾到同一物料的多个已打印号时后端拒绝(请按批次号分开生单);同一物料只有一个号时,
+         该物料的未打印量可以一起送(用标签号);不同物料各自一个号 ⇒ 可一起送,未打印量各取自己物料的号;
        · 普通推式生单(销售订单→销售出库单 / 生产工单→产成品入库单):剩余量 = 数量 − 行级已生单量,
          于是"先送一部分、剩下的以后再生"成立 —— 这就是"可以勾选和选择数量"的落点。
 
@@ -62,9 +63,13 @@
           <el-tag v-if="doc.status" size="small" :type="doc.status === '已审核' ? 'success' : 'info'">{{ tt(doc.status) }}</el-tag>
           <span class="gl-doc-sum">{{ docSummary(doc.header) }}</span>
           <span v-if="doc.batchFlow" class="gl-batch">
-            <!-- 2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01,根据不同物料编码来识别」:
-                 批次号在**明细行**(每行一个号,见下面「批次号」列),这里不再给整单一个输入框 -->
-            {{ tt('批次号') }}: <span class="gl-lock">{{ tt('按物料自动取号（日期-01），逐行见明细') }}</span>
+            <!-- 批次号(2026-12-16 用户口径「先预填这次生单的批次号是多少,可以修改打印生单都一样」):
+                 每张来源单一个「预填 + 可改」的号,只给**未打印量**用 —— 勾了某物料的已打印行时,
+                 该物料一律沿用**标签上的号**(后端 applyMaterialBatchGroups 处理);
+                 同一物料出现多个已打印号 ⇒ 后端直接拒(请分开生单)。 -->
+            {{ tt('批次号') }}:
+            <el-input v-model="batchNoOf[doc.sourceNo]" size="small" class="gl-batch-inp" clearable
+              placeholder="yyyyMMdd-NN" />
           </span>
           <span class="gl-doc-pick">
             <!-- 「全选 / 取消全选」这对文字链已由**表头那颗全选框**取代(2026-11-18 用户口径:
@@ -246,8 +251,6 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
-// 未打印量「合并 还是 另取新号」(2026-12-16 用户口径「询问合并还是重新取号」):与分批送料对话框共用一份
-import { askUnprintedMerge } from '@core/selection/askUnprintedMerge'
 import { usePanelRuntime } from '@core/panel-runtime'
 import {
   buildDocsPayload, capOf, defaultPickKeys, docSummary, hasKingdeeQty, isPrintedRow,
@@ -290,7 +293,8 @@ const meta = reactive({ targetPanel: '', targetName: '', sourceName: '', batchFl
 const docs = ref([])
 /** 本次超送比例(百分数;改了只影响本次上限,不写系统参数 —— 写系统参数在分批送料对话框里) */
 const ratioPct = ref(0)
-/** 每张来源单的批次号输入(分批链路) */
+/** 每张来源单的批次号输入(分批链路):2026-12-16 「预填 + 可改」,只给未打印量用 */
+const batchNoOf = reactive({})
 
 /** 勾选:{ sourceNo: [lineKey] } —— 用数组而不是 Set,赋值即触发更新,少一类响应式坑 */
 const pickedByDoc = reactive({})
@@ -488,6 +492,9 @@ function adoptDoc(src) {
   docs.value.push(src)
   // 默认勾选:只勾有剩余的**订单行**;已打印隔离行必须显式勾(用户口径)
   pickedByDoc[src.sourceNo] = defaultPickKeys(src.lines || [])
+  // 批次号预填(2026-12-16「先预填这次生单的批次号是多少,可以修改」):取本单**未打印量**首行的预告号
+  const freeRow = (src.lines || []).find((r) => !String(r.lineKey || '').includes('@') && String(r['批次号'] || '').trim())
+  batchNoOf[src.sourceNo] = String(freeRow ? freeRow['批次号'] : '')
 }
 
 async function load() {
@@ -677,23 +684,18 @@ async function confirm() {
   }
   const payloadDocs = buildDocsPayload(docs.value, pickedByDoc, qtyOf)
   if (!payloadDocs.length) { ElMessage.warning(tt('请至少勾选一行并填写本次生单数量')); return }
-  // 未打印量「合并 / 另取新号」(2026-12-16 用户口径「未打印量不是自动生号提示与打印的不一样,
-  // 而是**询问合并还是重新取号**」):分批链路里同一订单行既有已打印量又有未打印量时**先问用户**,
-  // 按单问、答案随该单的 lines 一起提交(后端 mergeUnprintedKeys);用户放弃 ⇒ 整批不生单。
-  // ⚠ 合单生单(props.merge)不问:那条路是「一行一个勾选」,已打印与未打印本来就各占一行(不存在合并选项),
-  //   未打印量走默认的「当天新取号」= 安全的那一侧。
+  // 批次号(2026-12-16 用户口径「先预填这次生单的批次号是多少,可以修改打印生单都一样」):
+  // 分批链路按单带一个「预填可改」的号,**只对未打印量生效**(已打印行一律沿用标签号,由后端兜住);
+  // 该单有未打印量却没填号 ⇒ 当场拦住。合单生单(props.merge)没有这个入口,沿用后端「按物料现取」。
   if (meta.batchFlow && !props.merge) {
-    for (const doc of docs.value) {
-      const pd = payloadDocs.find((d) => d.sourceNo === doc.sourceNo)
-      if (!pd) continue
-      const keys = await askUnprintedMerge({
-        lines: doc.lines || [],
-        picked: pickedByDoc[doc.sourceNo] || [],
-        qtyOf,
-        where: `${tt('单据')} ${doc.sourceNo}`,
-      })
-      if (keys === null) return
-      if (keys.length) pd.mergeUnprintedKeys = keys
+    for (const d of payloadDocs) {
+      const manual = String(batchNoOf[d.sourceNo] || '').trim()
+      const freePicked = d.lines.some((l) => !String(l.lineKey || '').includes('@'))
+      if (freePicked && !manual) {
+        ElMessage.warning(`${d.sourceNo} ${tt('请填写批次号：这次送料的未打印数量要用它生单')}`)
+        return
+      }
+      if (manual) d.batchNo = manual
     }
   }
   // 仓库 / 仓位随行提交(2026-11-13):空值不写键 —— 后端据此判"没选",走来源映射/默认仓位那套
@@ -804,6 +806,8 @@ async function confirm() {
 .gl-doc-no { font-weight: 600; color: #1e6fb8; }
 .gl-doc-sum { color: #5d6c67; font-size: 12.5px; }
 .gl-batch { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: #46586e; }
+/* 批次号输入(2026-12-16):按单预填 + 可改,只管未打印量 */
+.gl-batch-inp { width: 128px; }
 .gl-lock { color: #b88230; font-size: 12px; }
 .gl-doc-pick { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 /* 表头全选框(本单全选):宽度只有 42px 的格子里居中 —— el-checkbox 默认 margin-right:30px,
