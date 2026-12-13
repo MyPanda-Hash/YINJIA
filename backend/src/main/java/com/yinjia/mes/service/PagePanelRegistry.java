@@ -160,49 +160,10 @@ public final class PagePanelRegistry {
      */
     public static final String PROD_REPORT = "PROD_REPORT";
 
-    /**
-     * 手机扫码 · 生产领料(2026-10-30 重写)。
-     *
-     * <p>用户口径:「把生产领料和工序报工这两个 app 的面版重新放在一个新的『手机扫码』
-     * (和生产计划平级)导航下。工序报工不变。生产领料重写。」
-     *
-     * <p>作业链路(与 2026-10-20 旧版的区别:旧版一次扫到底直接生成生产领料单草稿;
-     * 新版拆成「生单 → 领料 → 提交」三段,单子本身是车间可查可续领的凭据):
-     * <ol>
-     *   <li><b>生成工单领料/退料单</b> —— 扫工单码,按该工单行的产品的《组装BOM表》
-     *       ({@code rd_asm_bom_head} → {@code rd_asm_bom_detail} 的 物料编号/用量)展开用料,
-     *       同时生成**一张领料单 + 一张退料单**草稿(数量全 0),并自动打印一次工单二维码;</li>
-     *   <li><b>生产领料(列表)</b> —— 未完成 / 已完成两组,可展开收起;扫码框直接定位单据;</li>
-     *   <li><b>单据详情</b> —— 逐项扫物料码解锁数量(批次沿用既有先进先出逻辑),**
-     *       全部行都领到数量才可以提交**,提交走生产领料单审核过账;退料默认 0、不操作即整单作废。</li>
-     * </ol>
-     *
-     * <p>配对台账 = {@code wo_pick_doc}(工单号+行号唯一),见
-     * {@code tools/migrate-wo-pick-doc-20261030.sql}。
-     */
+    /** 仓库发料，保留既有页面编码和扫码、提交权限。 */
     public static final String MOBILE_PICK = "MOBILE_PICK";
 
-    /**
-     * 手机扫码 · 生成工单领料/退料单(2026-10-30,**独立面板**,与 {@link #MOBILE_PICK} 分工)。
-     *
-     * <p>用户口径(2026-10-30 第二轮纠正):「还有少了一个『生成工单领料/退料单』这个面版,
-     *   这个面版的功能和生成领料是有区别的(不是一个面版),重新分析需求」,
-     *   三问确认:① 定位 = **电脑上的开单工作台**(可扫多张工单**批量生成**、列表看已生成的单);
-     *   ② 职责 = **只管生单**,生完引导到「生产领料」去领;③ 菜单顺序 = 本面板排在「生产领料」**之前**。
-     *
-     * <p>为什么必须独立成一个面板(而不是塞在领料列表页顶部):
-     * <ul>
-     *   <li>**岗位与地点不同**:开单是生管/计划员在办公室用电脑批量开;领料是车间在手机上逐项扫。
-     *       混在一页,两个岗位谁都不好用;</li>
-     *   <li>**批量 vs 单张**:开单工作台要能一次扫多张工单连续生成(现场把一沓工单码挨个扫过去),
-     *       领料页只需要"进到某一对单据里干活"。</li>
-     * </ul>
-     *
-     * <p>本面板**复用** {@link #MOBILE_PICK} 同一套生单逻辑(一个工单行 ⇒ 一对领料/退料单),
-     * 不重复实现 BOM 展开与单据生成 —— 两个面板只是"入口不同、职责不同"。
-     *
-     * <p>动作:view(可见) + query(查已生成列表) + create(生单) + print(生单后自动打二维码)。
-     */
+    /** 生产领料申请，按工单行选择物料和请领数量。 */
     public static final String MOBILE_PICK_CREATE = "MOBILE_PICK_CREATE";
 
     /**
@@ -584,40 +545,20 @@ public final class PagePanelRegistry {
             {"pick",  "扫码退料"},
     };
 
-    /**
-     * 手机扫码 · 生产领料(2026-10-30 重写):扫工单生单 → 逐项扫码核销 → 提交转生产领料单。
-     *
-     * <p>动作按页面真实能力给:
-     * <ul>
-     *   <li>{@code view}   —— 能看到这个菜单与列表;</li>
-     *   <li>{@code query}  —— 列表查询 + 打开单据详情;</li>
-     *   <li>{@code create} —— 生成工单领料/退料单(扫工单开单);</li>
-     *   <li>{@code pick}   —— 单据里扫物料码核销数量;</li>
-     *   <li>{@code submit} —— 全部领完提交转生产领料单(会真正过账、动库存);</li>
-     *   <li>{@code print}  —— 打/重打工单二维码。</li>
-     * </ul>
-     * ⚠ {@code submit} 是这一页**唯一动库存**的词 —— 真正的写入与过账仍受 MATERIAL_OUT 面板权限约束
-     * (审核钩子那条链不变),本词只是页面入口的显隐与二道闸。
-     */
+    /** 仓库只发放现有申请，提交生成待审出库单，单据审核独立授权。 */
     private static final String[][] MOBILE_PICK_ACTIONS = {
             {"view",   "可见"},
             {"query",  "查询"},
-            {"create", "生成领料/退料单"},
             {"pick",   "扫码核销"},
-            {"submit", "提交转生产领料单"},
+            {"submit", "提交本轮发料"},
             {"print",  "打印"},
     };
 
-    /**
-     * 生成工单领料/退料单(2026-10-30,独立开单工作台)。
-     *
-     * <p>动作集刻意**只到 create 为止**:这一页不开单后的核销与过账,
-     * 那些都在 {@link #MOBILE_PICK} 上。这样权限可以分岗:计划员给 create、车间给 pick/submit。
-     */
+    /** 生产申请与仓库发料分岗。 */
     private static final String[][] MOBILE_PICK_CREATE_ACTIONS = {
             {"view",   "可见"},
             {"query",  "查询"},
-            {"create", "生成领料/退料单"},
+            {"create", "提交请领"},
             {"print",  "打印工单二维码"},
     };
 
@@ -716,8 +657,8 @@ public final class PagePanelRegistry {
             // 与「自动打印」站点页同属一个一级目录,故 module 一律写「手机扫码」
             // (ReportService.NAV_GROUP / NAV_GROUP_ORDER 已同步登记,权限矩阵按此分组展示)。
             // 2026-10-30 第二轮:「生成工单领料/退料单」是**独立面板**(开单工作台),排在领料之前
-            new PagePanelDef(MOBILE_PICK_CREATE, "生成工单领料/退料单", "手机扫码", MOBILE_PICK_CREATE_ACTIONS),
-            new PagePanelDef(MOBILE_PICK, "生产领料", "手机扫码", MOBILE_PICK_ACTIONS),
+            new PagePanelDef(MOBILE_PICK_CREATE, "生产领料申请", "手机扫码", MOBILE_PICK_CREATE_ACTIONS),
+            new PagePanelDef(MOBILE_PICK, "仓库发料", "手机扫码", MOBILE_PICK_ACTIONS),
             // 2026-11-18:生产退料从「生产领料」独立出来(只做"已完成 + 已审核"单的扫码退料)
             new PagePanelDef(MOBILE_RETURN, "生产退料", "手机扫码", MOBILE_RETURN_ACTIONS),
             // 2026-11-18:扫码混料(替代已下架的 WMS管理·条码管理 三张扫码页)

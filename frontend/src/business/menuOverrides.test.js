@@ -222,3 +222,15 @@ test('flatten 给新建分组标 isNew,基线节点不标', () => {
   assert.equal(rows.find((r) => r.menuCode === 'gNew').isNew, true)
   assert.equal(rows.find((r) => r.menuCode === 'a').isNew, false)
 })
+
+test('旧默认标题随领料发料分岗升级，自定义标题和位置保留', () => {
+  const base = [{ code: 'mobilePick', title: '仓库发料' }, { code: 'mobilePickCreate', title: '生产领料申请' }]
+  const old = applyMenuOverrides(base, [
+    { menuCode: 'mobilePickCreate', title: '生成工单领料/退料单', seq: 1 },
+    { menuCode: 'mobilePick', title: '生产领料', seq: 2, hidden: true },
+  ])
+  assert.deepEqual(old.map(r => r.title), ['生产领料申请', '仓库发料'])
+  assert.equal(old[1].hidden, true)
+  const custom = applyMenuOverrides(base, [{ menuCode: 'mobilePick', title: '一库扫码' }])
+  assert.equal(custom.find(r => r.code === 'mobilePick').title, '一库扫码')
+})

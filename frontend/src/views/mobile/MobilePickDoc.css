@@ -23,7 +23,7 @@
 }
 .mp-head { display: flex; flex-direction: column; min-width: 0; }
 .mp-title { font-size: 16px; font-weight: 600; }
-.mp-sub2 { font-size: 11px; color: var(--el-text-color-secondary); }
+.mp-sub2 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; color: var(--el-text-color-secondary); }
 .mp-sub2 i { font-style: normal; color: var(--el-text-color-placeholder); }
 .mp-state {
   margin-left: auto; padding: 0 8px; border-radius: 4px; font-size: 12px;
@@ -62,10 +62,10 @@
 .mp-kv > span { width: 82px; flex: none; color: var(--el-text-color-secondary); }
 .mp-kv > b { font-weight: 500; min-width: 0; word-break: break-all; }
 .mp-kv > b.ok { color: var(--el-color-success); }
-.mp-kv > b.is-back { color: var(--el-color-warning-dark-2); }
+.mp-kv > .mp-times { margin-left: auto; width: auto; flex-shrink: 1; font-size: 12px; }
 .mp-kv > b i { font-style: normal; color: var(--el-text-color-secondary); }
 
-/* 退料标志(2026-10-30 第三轮):抬头「退料单号」后面的小徽标 */
+/* 历史批次、已作废等标记 */
 .mp-flag {
   margin-left: 6px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 400;
   background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
@@ -117,16 +117,14 @@
 }
 .mp-line:last-child { border-bottom: 0; }
 .mp-line.is-cur { background: var(--el-color-primary-light-9); border-radius: 6px; }
-.mp-line.is-ret { background: var(--el-color-warning-light-9); border-radius: 6px; }
 .mp-line.is-ro { cursor: default; }   /* 只读模式:明细行不可点 */
 .mp-line-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--el-border-color); }
 .mp-line-dot.on { background: var(--el-color-success); }
 .mp-line-main { flex: 1; min-width: 0; }
-.mp-line-name { font-size: 14px; }
+.mp-line-name { font-size: 14px; overflow-wrap: anywhere; }
 /* 半成品标记(2026-11-16):编码含 **TB 的行只显示不领料,给个醒目标签免得现场找它扫码 */
 .mp-semi { margin-left: 6px; padding: 0 5px; border-radius: 8px; font-size: 11px; font-weight: 400;
   color: var(--el-color-warning); background: var(--el-color-warning-light-9); border: 1px solid var(--el-color-warning-light-5); }
-.mp-q-semi b { color: var(--el-color-warning); font-weight: 500; }
 /* 明细行的字段对(2026-11-04):编码/规格型号/单位各占一行,标签灰、值黑。
    手机屏窄,用 grid 两列(标签 68px 固定 + 值自适应),值过长自动换行不溢出。 */
 .mp-line-fields { margin: 4px 0 0; padding: 0; }
@@ -142,17 +140,18 @@
 .mp-line-batch i { font-style: normal; color: var(--el-text-color-secondary); }
 .mp-line-batch em { font-style: normal; color: var(--el-text-color-placeholder); }
 .mp-line-batch b { font-weight: 600; color: var(--el-color-primary); }
-/* 需求 / 已领 两行(2026-11-04):每行自带标签 + 数字右对齐等宽,单位小字。
-   桌面端明细行右侧就是一个"两项对齐"的小表,手机端也不会挤成一串看不懂的数字。 */
-.mp-line-qty { flex: none; min-width: 104px; display: grid; gap: 1px; font-size: 14px; font-weight: 600; }
-.mp-line-qty.is-ret { color: var(--el-color-warning-dark-2); }
-.mp-q-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 4px; line-height: 1.35; }
+/* 发料明细按物料并排展示请领、已发、待发和本轮实发。小屏换到物料信息下方。 */
+.mp-line-qty {
+  flex: 1 1 52%; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px; font-size: 14px; font-weight: 600;
+}
+.mp-q-row { min-width: 0; text-align: right; line-height: 1.5; overflow-wrap: anywhere; }
+.mp-q-row.excess > b { color: var(--el-color-danger); }
 .mp-q-row > b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .mp-q-row.ok > b { color: var(--el-color-success); }
 .mp-q-row.zero > b { color: var(--el-text-color-placeholder); }
-.mp-q-lab { font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
-.mp-sep { margin: 0 1px; color: var(--el-text-color-placeholder); font-weight: 400; }
-.mp-line-qty i { font-style: normal; font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
+.mp-q-lab { display: block; font-size: 12px; font-weight: 400; color: var(--el-text-color-secondary); }
+.mp-line-qty i { margin-left: 3px; font-style: normal; font-size: 11px; font-weight: 400; color: var(--el-text-color-secondary); }
 
 /* 混料轮次列表(2026-12-11 方案 §3.3.1):一轮一行,单号/合计/时间,作废的置灰 */
 .mp-rounds { margin-top: 6px; border-top: 1px dashed var(--el-border-color-lighter); padding-top: 6px; }
@@ -161,11 +160,6 @@
 .mp-round-seq { flex: none; color: var(--el-text-color-secondary); }
 .mp-round-t { margin-left: auto; color: var(--el-text-color-placeholder); font-size: 11px; }
 .mp-round .num { font-variant-numeric: tabular-nums; }
-
-/* 已完成单的退料引导 */
-.mp-retire-cta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.mp-retire-cta span { flex: 1 1 200px; min-width: 0; font-size: 13px; color: var(--el-text-color-secondary); line-height: 1.5; }
-.mp-retire-cta :deep(.el-button) { flex: 0 0 auto; height: 44px; }
 
 .mp-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
 .mp-hint { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; }
@@ -191,11 +185,22 @@
   background: var(--el-bg-color); border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
 }
 .mp-foot :deep(.el-button) { flex: 1 0 auto; height: 46px; margin: 0; }
+.mp-foot > .mp-warn, .mp-foot > .mp-hint { flex-basis: 100%; margin-top: 0; }
+
+@media (max-width: 760px) {
+  .mp-line { flex-wrap: wrap; padding: 10px 0; }
+  .mp-line-qty { flex-basis: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+  .mp-q-row { display: flex; align-items: baseline; flex-wrap: wrap; }
+  .mp-q-lab { margin-right: auto; padding-right: 4px; }
+  .mp-bh-lot { flex-wrap: wrap; }
+  .mp-bh-qty, .mp-bh-avail { overflow-wrap: anywhere; }
+}
 
 @media (min-width: 900px) {
   .mp { display: grid; grid-template-columns: minmax(0, 460px) minmax(0, 1fr); gap: 12px; align-items: start; }
-  .mp-top, .mp-err, .mp-ok, .mp-foot { grid-column: 1 / -1; }
+  .mp-top, .mp-err, .mp-ok, .mp-foot, .mp-lines { grid-column: 1 / -1; }
   .mp-card { margin: 0 0 12px; }
+  .mp-card:not(.mp-lines) .mp-line-qty { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
   /* 只读模式(2026-10-30):从开单工作台点进来时**没有扫码区**,
      两栏布局会把左栏整块留空(用户报障「排版有问题」)⇒ 改单栏、收窄居中,

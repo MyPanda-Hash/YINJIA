@@ -1,7 +1,7 @@
 /**
  * mobilePick.test.js — 「手机扫码 · 生产领料」纯逻辑单测(2026-10-30)
  *
- * 钉住用户明确给过的四条口径:
+ * 保留旧版辅助函数的四条边界，分轮发料由末尾的 issueDraft / exceedsRequest 等测试覆盖。
  *   ① 组装BOM表的「用量」是 nvarchar,写成 `1`/`2.5`/`1/支` 都要能读出数字,读不出就 0(**不猜**);
  *   ② 领料数量上限 = **该物料库存总量(跨批次合计)**,超出**自动拆到下一批**;
  *   ③ 「全部领料完成」= **每行都有领料数量(>0)**,不要求等于 BOM 用量;
@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import {
   parseUsage, toRows, maxQtyOf, allocateForQty, allocateScannedFirst,
   pickProgress, backIsEmpty, round4, printJobsOf, locateQueryOf, pickedShownQty, suggestedPick, remainingPick, issueParts,
+  exceedsRequest, issueDraft, issueState,
 } from './mobilePick.js'
 import { reallocate } from './mobilePick.js'
 import { checkAll, checkByNeed } from './batchAlloc.js'
@@ -349,4 +350,38 @@ test('缺料确认后按所选批号补差，取消的批次不参与，清零�
   assert.equal(issueParts([], 5), null)
   assert.deepEqual(issueParts([], 0), [])
   assert.equal(issueParts([], 5, { 仓库: 'A' })[0].数量,5)
+  assert.deepEqual(issueParts(rows, 0), [])
+})
+
+test('仓库按单逐料分轮发放，已发含待审，临时填写只影响本轮', () => {
+  const shell = { 编码: 'A', BOM用量: 1000, 数量: 350, 已提交数量: 0, 允许上限: 0 }
+  const ring = { 编码: 'B', BOM用量: 2000, 数量: 0, 已提交数量: 0 }
+  const skip = { 编码: '**TB', 半成品: true, 数量: 9999 }
+  assert.deepEqual(issueDraft([shell, ring, skip], false), { count: 1, excess: undefined })
+  assert.equal(remainingPick(shell), 1000)
+  const second = { ...shell, 已提交数量: 350, 数量: 0 }
+  assert.equal(suggestedPick(second), 650)
+  assert.equal(remainingPick(ring), 2000)
+  assert.equal(issueDraft([second, ring, skip], false).count, 0)
+  assert.equal(exceedsRequest(second, 650, false), false)
+  assert.equal(exceedsRequest(second, 650.0001, false), true)
+  assert.equal(exceedsRequest({ ...second, 已提交数量: 1000 }, 0.0001, false), true)
+  assert.equal(exceedsRequest({ ...second, 已提交数量: 1050 }, 0, false), false)
+})
+
+test('组装超出请领的旧暂存不能提交，混料沿用超发提醒', () => {
+  const row = { 编码: 'A', BOM用量: 23.3333, 已提交数量: 3.3333, 数量: 20.0001 }
+  assert.equal(issueDraft([row], false).excess, row)
+  assert.equal(issueDraft([row], true).excess, undefined)
+  assert.equal(issueDraft([{ ...row, 数量: 20 }], false).excess, undefined)
+  assert.equal(exceedsRequest({ BOM用量: 0, 允许上限: 12000 }, 1, false), true)
+})
+
+test('待发、部分发料、发齐、手工结单区分显示，纸面组装单号定位到具体批次', () => {
+  assert.equal(issueState({ 状态: '未完成' }), '待发料')
+  assert.equal(issueState({ 状态: '未完成', 已领数量合计: 0.01 }), '部分发料')
+  assert.equal(issueState({ 状态: '已完成', 完成方式: '领满' }), '已完成')
+  assert.equal(issueState({ 状态: '已完成', 完成方式: '结单' }), '已结单')
+  assert.deepEqual(locateQueryOf('0@GD-1@1004@A@LL-2026-12-0012'),
+    { wo: 'GD-1', line: 4, kind: '组装', docNo: 'LL-2026-12-0012' })
 })

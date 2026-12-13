@@ -1,36 +1,12 @@
-<!--
-  MobilePickList.vue — 手机扫码 · 生产领料(列表页 + 生单入口,2026-10-30 重写)
-
-  【为什么是这一页】(用户 2026-10-30 口径原文)
-  「现在是先做一个『生成工单领料/退料单』,先扫工单号,然后根据这个工单的物料,去查询组织工艺清单的
-    组织bom表。对应生成一条生产领料单和生产退料单的数据。
-    然后进入『生产领料』的界面,这个界面上面是查询框和查询按钮。下面是列着每个单据的表头数据。
-    如果点进去对应单据里面可以看到对应的领料单明细。并且中间还可以扫描工单号(直接查看对应的领料单据)。
-    ……并且将已完成的单据,在生产领料的界面放到下面的已完成区(并且已完成和未完成都可以展开和收缩)。」
-
-  ⇒ 一页两个动作:
-    ① 生成:扫工单(顶部的生成区)→ 建一对领料/退料单 → 自动打印一次工单二维码;
-    ② 查单:顶部查询框 + 查询按钮;中间扫码框扫工单号**直接打开**那张单;
-       下面两组(未完成 / 已完成)各自可展开收起,点行进单据详情。
-
-  【规范】(照 MobilePick.vue 的既有约定,别另起一套)
-  · 375 宽不横向滚动;命中区 ≥44px;数量右对齐等宽数字;
-  · 文案全部走 tt(),译名进 src/i18n/locales/*.js;
-  · 安静密集:无装饰动画,空态/失败用中性业务文案;
-  · 手机上也要留顶栏 + 页签(2026-10-21 用户口径),故本页**不是**沉浸页。
-
-  【与旧版 MobilePick.vue 的关系】
-  旧版是"扫工单 → 逐件扫料 → 直接生成生产领料单草稿"一步到底;
-  新版拆成「生单 → 单据里逐项核销 → 全部领完提交」,旧组件保留在仓库里但不再挂菜单/路由。
--->
+<!-- 仓库发料只处理生产已提交的请领单。扫码定位台账后进入明细，分轮登记实发。 -->
 <template>
   <div class="mp">
     <div class="mp-top">
       <div class="mp-head">
-        <span class="mp-title">{{ tt('生产领料') }}</span>
+        <span class="mp-title">{{ tt('仓库发料') }}</span>
         <span v-if="baseUrl" class="mp-base" :title="baseUrl">{{ baseUrl }}</span>
       </div>
-      <span class="mp-sub">{{ tt('查询单据 → 扫码定位 → 扫码核销 → 全部领完提交') }}</span>
+      <span class="mp-sub">{{ tt('扫码定位 → 扫物料 → 分次发料') }}</span>
       <!-- 刷新(2026-11-01):keep-alive 会保留旧实例,别处改了状态后本页要靠它拉最新 -->
       <el-button class="mp-refresh" size="small" :loading="listLoading" @click="refreshAll">
         {{ tt('刷新') }}
@@ -40,11 +16,6 @@
     <div v-if="errText" class="mp-err mp-err-top">{{ errText }}</div>
     <div v-if="okText" class="mp-ok mp-err-top">{{ okText }}</div>
 
-    <!-- 查询 + 扫码定位(2026-10-30 第三轮:本面板**只看单据**)
-         用户口径:「生成工单领料/退料单和生产领料功能都重叠了,给我区分开来」+
-         确认「彻底切干净:生单只看工单、领料只看单据」。
-         ⇒ 原来那块「去生成领料/退料单」的跳转入口**整个删掉**:生单是另一个面板的事,
-           本页只做"查单 + 领料 + 退料",一个按钮都不留(菜单上两个面板各进各的)。 -->
     <section class="mp-card">
       <div class="mp-sec">{{ tt('查询单据') }}</div>
       <div class="mp-row">
@@ -105,7 +76,7 @@
             <span class="mp-doc-kind">{{ tt(d.领料类型 || '组装') }}</span>
             <!-- 2026-12-11(方案 §4.1 第 1 条):组装分批后同类型会出现多行,必须标「第 N 批」 -->
             <span v-if="Number(d.批次号) > 1" class="mp-doc-batch">{{ tt('第{n}批').replace('{n}', String(d.批次号 || 1)) }}</span>
-            <span class="mp-doc-state">{{ tt(d.状态 === '未完成' && d.已领数量合计 > 0 ? '部分领取' : d.状态) }}</span>
+            <span class="mp-doc-state">{{ tt(issueState(d)) }}</span>
           </div>
           <div class="mp-doc-l2">
             <span class="mp-doc-wo">{{ d.工单号 }}<i v-if="d.工单行号"> #{{ d.工单行号 }}</i></span>
@@ -148,7 +119,7 @@
             <span v-if="Number(d.批次号) > 1" class="mp-doc-batch">{{ tt('第{n}批').replace('{n}', String(d.批次号 || 1)) }}</span>
             <!-- 退料标志(2026-10-30 第三轮):退过料的单在列表里就能认出来 -->
             <span v-if="hasReturn(d)" class="mp-flag" :title="d.退料单号">{{ tt('含退料') }}</span>
-            <span class="mp-doc-state is-done">{{ tt(d.状态 === '未完成' && d.已领数量合计 > 0 ? '部分领取' : d.状态) }}</span>
+            <span class="mp-doc-state is-done">{{ tt(issueState(d)) }}</span>
           </div>
           <div class="mp-doc-l2">
             <span class="mp-doc-wo">{{ d.工单号 }}<i v-if="d.工单行号"> #{{ d.工单行号 }}</i></span>
@@ -182,7 +153,7 @@ import { tt } from '@/i18n'
 //   locateQueryOf** —— 一旦渲染到混料卡片就 `ReferenceError: fmtQty is not defined`,
 //   Vue 渲染中断 ⇒ 整页只剩外壳(用户报障「点已完成变成空白页」就是这个)。
 //   凡是模板/脚本里用到的纯函数,一律在这里显式 import,别指望"编辑器不报错就没事"。
-import { fmtQty, locateQueryOf } from '@/business/mobilePick'
+import { fmtQty, locateQueryOf, issueState } from '@/business/mobilePick'
 import { focusScanNow } from '@/business/scanFocus'
 import PickKindDialog from './PickKindDialog.vue'
 
@@ -283,7 +254,7 @@ function clearOk() { okText.value = '' }
 async function refreshAll() {
   clearMsg()
   await loadList()
-  okText.value = tt('已刷新')
+  if (!errText.value) okText.value = tt('已刷新')
 }
 
 onMounted(() => {
@@ -369,7 +340,9 @@ function hasReturn(d) {
     && d.退料单号 && String(d.退料单号).trim())
 }
 
+let listVersion = 0
 async function loadList() {
+  const version = ++listVersion
   listLoading.value = true
   clearMsg()
   try {
@@ -381,33 +354,26 @@ async function loadList() {
       },
     })
     const d = res.data?.data || res.data || {}
+    if (version !== listVersion) return
     list.open = Array.isArray(d.open) ? d.open : []
     list.done = Array.isArray(d.done) ? d.done : []
     list.openTotal = Number(d.openTotal) || list.open.length
     list.doneTotal = Number(d.doneTotal) || list.done.length
   } catch (e) {
-    errText.value = errMsgOf(e) || tt('查询失败')
+    if (version === listVersion) errText.value = errMsgOf(e) || tt('查询失败')
   } finally {
-    listLoading.value = false
+    if (version === listVersion) listLoading.value = false
   }
 }
 
-/**
- * 卡片上的进度文案(2026-12-11,方案 §4.1 第 2 条)。
- *
- * <p>🔴 混料为什么不能再用「已领 x/4 项」:`LL-2026-12-0003` 那张单 4 项**都填了 1 kg**
- * ⇒ 项数 4/4 看着"领完了",实际只领了 1/583 kg —— 项数完全失真。
- * ⇒ 混料改「已领/需求(数量)」+「已提交 N 次」;组装仍用项数(每批各行是一次性领完)。
- */
+/** 组装物料可能异单位，按发齐项数显示。混料保留按数量的进度。 */
 function progText(d) {
-  const isMix = String(d.领料类型 || '') === '混料'
-  if (!isMix && d.需求项数) return tt('领满项数') + ' ' + (d.领满项数 || 0) + '/' + d.需求项数 + ' · ' + tt('已提交{n}次').replace('{n}', String(d.已提交次数 || 0))
-  const got = fmtQty(d.已领数量合计)
-  const need = fmtQty(d.需求数量合计)
-  const times = Number(d.已提交次数 || 0)
-  // 一次都没提交过、也没有数量快照(老混料单)⇒ 退回项数,别显示 "0/0"
-  if (!(Number(d.需求数量合计) > 0)) return `${tt('已领')} ${d.已领项数 || 0}/${d.物料项数 || 0}`
-  return `${tt('已领')} ${got}/${need}${times > 0 ? ' · ' + tt('已提交{n}次').replace('{n}', String(times)) : ''}`
+  const times = tt('已提交{n}次').replace('{n}', String(d.已提交次数 || 0))
+  if (d.领料类型 === '混料' && Number(d.需求数量合计) > 0) {
+    return `${tt('已发')} ${fmtQty(d.已领数量合计)}/${fmtQty(d.需求数量合计)} · ${times}`
+  }
+  const done = d.领满项数 ?? d.已领项数 ?? 0
+  return `${tt('发齐项数')} ${done}/${d.需求项数 || d.物料项数 || 0} · ${times}`
 }
 
 /**
@@ -422,6 +388,7 @@ function progText(d) {
  *   后端只回那一张 ⇒ **直接跳转**;工单码没有标记、同一工单行又开了两张 ⇒ **弹窗选**。
  */
 async function openByCode(raw) {
+  if (locateLoading.value) return
   const q = locateQueryOf(raw)
   clearMsg()
   if (!q.wo && !q.docNo) { showErr(tt('请先扫描或输入工单号')); return }
@@ -435,7 +402,7 @@ async function openByCode(raw) {
     if (q.docNo) params.docNo = q.docNo
     const res = await request.get('/px/mobilePick/locate', { params })
     const d = res.data?.data || res.data || {}
-    locateText.value = q.wo || q.docNo
+    locateText.value = String(raw || '').trim()
     // ⚠ 先看「单据[]」再判 found:后端命中整组时 found=true 且带多张单(组装各批 + 混料),
     //   以前在这里直接 openDoc(d.id) ⇒ 扫工单码永远跳组装、弹窗永远出不来(2026-11-18 实测);
     //   2026-12-11 起同类型还可能有第 2/3 批 ⇒ 一张以上就弹窗让人选。
@@ -450,14 +417,14 @@ async function openByCode(raw) {
       return
     }
     if (d.hint === 'no-doc-kind') {
-      showErr(`${tt('没有找到这个工单/单据')} · ${q.kind} (${q.wo})`)
+      showErr(`${tt('没有找到这个工单/单据')} · ${tt(q.kind)} (${q.wo})`)
       return
     }
     if (d.hint === 'multi-line' && Array.isArray(d.candidates) && d.candidates.length) {
       // 工单号下有多行,且都开过单 ⇒ 让用户选一行(不替他猜)
       showErr(`${tt('该工单有多个工单行已开单,请点下面任意一行打开')}`)
       list.open = d.candidates.map((c) => ({
-        id: c.id, 工单号: q.wo, 工单行号: c.工单行号, 领料单号: '', 状态: tt('未完成'),
+        id: c.id, 工单号: q.wo, 工单行号: c.工单行号, 领料单号: '', 状态: '未完成',
         已领项数: 0, 物料项数: 0, 产品名称: '', 创建人: '', 创建时间: '',
       }))
       openOpen.value = true
@@ -576,7 +543,7 @@ function openDoc(id) {
 }
 .mp-doc:active { background: var(--el-fill-color-lighter); }
 .mp-doc.is-done { opacity: .82; }
-.mp-doc-l1 { display: flex; align-items: center; gap: 8px; }
+.mp-doc-l1 { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .mp-doc-no { font-size: 14px; font-weight: 600; }
 /* 领料类型标(2026-11-18 / 2026-12-02):卡片上区分组装 / 混料 */
 .mp-doc-kind { padding: 0 6px; border-radius: 8px; font-size: 11px; background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
@@ -599,8 +566,8 @@ function openDoc(id) {
 .mp-filter-lab { flex: none; font-size: 12px; color: var(--el-text-color-secondary); }
 .mp-filter :deep(.el-radio-group) { flex: 1; min-width: 0; }
 .mp-doc-state.is-done { background: var(--el-color-success-light-8); color: var(--el-color-success-dark-2); }
-.mp-doc-l2 { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; font-size: 12px; }
-.mp-doc-wo { color: var(--el-text-color-regular); }
+.mp-doc-l2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; margin-top: 2px; font-size: 12px; }
+.mp-doc-wo { overflow-wrap: anywhere; color: var(--el-text-color-regular); }
 .mp-doc-wo i { font-style: normal; color: var(--el-text-color-secondary); }
 .mp-doc-prog { margin-left: auto; color: var(--el-text-color-secondary); font-variant-numeric: tabular-nums; }
 .mp-doc-l3 { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; font-size: 12px; }
@@ -629,11 +596,12 @@ function openDoc(id) {
 }
 .mp-foot :deep(.el-button) { flex: 1; height: 46px; margin: 0; }
 
-/* ── 电脑端:窄屏单列;≥900px 两列(左:生单+查询,右:两组单据) ── */
+/* 桌面左侧查询，右侧依次显示未完成和已完成。 */
 @media (min-width: 900px) {
   .mp { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 12px; align-items: start; }
   .mp-top, .mp-err, .mp-ok, .mp-foot { grid-column: 1 / -1; }
-  .mp-card { margin: 0 0 12px; }
+  .mp-card { margin: 0 0 12px; grid-column: 2; }
+  .mp-card:first-of-type { grid-column: 1; grid-row: span 2; }
   .mp-top { margin-bottom: 0; }
 }
 </style>

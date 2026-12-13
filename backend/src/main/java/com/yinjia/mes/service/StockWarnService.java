@@ -15,7 +15,7 @@ import java.util.Map;
  * <ol>
  *   <li><b>拦截条件</b>:出库审批后 <b>该批次余额 &lt; 预警数量</b> ⇒ 审批失败并提示;</li>
  *   <li><b>粒度</b>:(仓库编码, 存货编码, <b>批次号</b>);</li>
- *   <li><b>默认值 0</b>:没设置预警的批次按 0 算 ⇒ 出成负库存也拦。</li>
+ *   <li><b>默认值 0</b>:没设置预警的批次按 0 算。生产领料是否允许缺货由 mes.stock.guard.issue 控制。</li>
  * </ol>
  *
  * <h3>存储</h3>
@@ -129,7 +129,7 @@ public class StockWarnService {
     }
 
     /**
-     * **出库审批闸门**:出库后该批次余额 &lt; 预警数量 ⇒ 抛异常(事务回滚、审批失败并提示)。
+     * 出库审批预警。生产领料在默认零预警下沿用金蝶数量策略，显式预警不变。
      *
      * <p>⚠ <b>2026-10-18 修口径不一致</b>:{@code StockLedgerService} 加了 {@code LOT_STRICT=false}
      * (验收期不按批次核销,扣减按 (物料,仓库) 汇总),**但本闸门仍按批号查余额** ⇒
@@ -143,7 +143,7 @@ public class StockWarnService {
      *            必须**累计**后再比,否则每行都按"当前余额 − 本行数量"算会漏判。
      */
     public void checkOutbound(String no, String wzdm, String ckdm, String lot, BigDecimal qty,
-                              Map<String, BigDecimal> acc) {
+                              Map<String, BigDecimal> acc, boolean materialIssue) {
         if (wzdm == null || wzdm.isBlank() || ckdm == null || ckdm.isBlank()) return;   // 没解析出仓库 = 不过账的行(见 apply 跳过分支)
         BigDecimal q = qty == null ? BigDecimal.ZERO : qty;
         if (q.signum() == 0) return;
@@ -176,8 +176,13 @@ public class StockWarnService {
         //     · 只要「该批次出了之后还剩一点、但剩余量 < 本行数量」就必踩 —— 一次领料按批号/仓库
         //       拆成多行后几乎必然命中(2026-11-24 拆行改造时实测踩到)。
         //   ⇒ 判据改成直接比 bal(真正的出库后余额);done 只留在提示文案里说明"本单该批次已出多少"。
-        //   ⚠ 库存不会因此变负:不足时 {@code applyOutAggregated} 自己的守卫(汇总余额 < 本次出库)先抛错。
         if (!HIST_BACKFILL && after.compareTo(warn) < 0) {
+            // 生产领料在库存扣减后才记流水。默认零值不能把已按金蝶口径放行的缺货再次拦下。
+            // 见 docs/development/金蝶库存同步-以金蝶为准.md「2026-11-26 口径修订」。
+            if (materialIssue && warn.signum() == 0 && !StockLedgerService.GUARD_ISSUE) {
+                log.warn("[生产领料] 库存不足，按金蝶口径放行：单据 {} 物料 {} 仓库 {} 批号 {} 余额 {}", no, wzdm, ckdm, l, after);
+                return;
+            }
             throw new IllegalStateException("单据 " + no + " 出库审批失败:存货 " + wzdm + " / 仓库 " + ckdm
                     + " / 批次号 " + (l.isEmpty() ? "(无批次号)" : l)
                     + " 出库后余额 " + plain(after) + " 低于预警数量 " + plain(warn)

@@ -24,9 +24,9 @@ const routes = [
   // ⚠ 2026-10-30:正式地址已迁到「手机扫码」一级目录下的 /panelx/list/MOBILE_PICK(见下方该条路由)。
   //   PROD_PICK / PROD_REPORT 连同这三条旧路径一律**重定向**到新地址 ——
   //   老 App 内置链接、手机收藏、已发出去的二维码都不用重发。
-  { path: '/m/pick', redirect: '/panelx/list/MOBILE_PICK', meta: { title: '生产领料' } },
-  { path: '/prod/plan/prodPick', redirect: '/panelx/list/MOBILE_PICK', meta: { title: '生产领料' } },
-  { path: '/panelx/list/PROD_PICK', redirect: '/panelx/list/MOBILE_PICK', meta: { title: '生产领料' } },
+  { path: '/m/pick', redirect: '/panelx/list/MOBILE_PICK', meta: { title: '仓库发料' } },
+  { path: '/prod/plan/prodPick', redirect: '/panelx/list/MOBILE_PICK', meta: { title: '仓库发料' } },
+  { path: '/panelx/list/PROD_PICK', redirect: '/panelx/list/MOBILE_PICK', meta: { title: '仓库发料' } },
   { path: '/panelx/list/PROD_REPORT', redirect: '/panelx/list/MOBILE_REPORT', meta: { title: '工序报工' } },
   {
     path: '/',
@@ -198,21 +198,18 @@ const routes = [
       // 生产领料(2026-10-30 重写):列表页 = 未完成/已完成两组单据 + 中间扫码定位;生单在下面那张独立面板。
       {
         path: 'panelx/list/MOBILE_PICK', component: () => import('@/views/mobile/MobilePickList.vue'),
-        meta: { title: '生产领料', code: 'mobilePick', panelCode: 'MOBILE_PICK' },
+        meta: { title: '仓库发料', code: 'mobilePick', panelCode: 'MOBILE_PICK' },
       },
-      // 生成工单领料/退料单(2026-10-30 第二轮用户口径:「还有少了一个『生成工单领料/退料单』这个面版,
-      //   这个面版的功能和生成领料是有区别的(不是一个面版),重新分析需求」+ 三问确认:
-      //   电脑上的**开单工作台**(可扫多张工单批量生成、列表看已生成的单),**只管生单**,生完引导去领料。
-      //   必须排在 `panelx/list/:panelCode` 之前,理由同上。
+      // 生产按工单和物料请领。
       {
         path: 'panelx/list/MOBILE_PICK_CREATE', component: () => import('@/views/mobile/MobilePickCreate.vue'),
-        meta: { title: '生成工单领料/退料单', code: 'mobilePickCreate', panelCode: 'MOBILE_PICK_CREATE' },
+        meta: { title: '生产领料申请', code: 'mobilePickCreate', panelCode: 'MOBILE_PICK_CREATE' },
       },
       // 单据详情(领料 / 退料两页签):扫物料码核销、批次沿用旧逻辑、全部领完才能提交。
       // 必须排在 `panelx/list/:panelCode` 之前,理由同上。
       {
         path: 'panelx/list/MOBILE_PICK/doc', component: () => import('@/views/mobile/MobilePickDoc.vue'),
-        meta: { title: '生产领料单', code: 'mobilePickDoc', panelCode: 'MOBILE_PICK' },
+        meta: { title: '发料明细', code: 'mobilePickDoc', panelCode: 'MOBILE_PICK' },
       },
       // 手机扫码 · 其他领料 / 其他退料(2026-11-16,用户口径「手机端再做一个其他领料和其他退料……
       //   都是直接扫物料二维码进行的。扫完几个二维码后,可以点提交。就生成了,之后重新扫就是另一个单据了」)。

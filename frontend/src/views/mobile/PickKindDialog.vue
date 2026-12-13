@@ -19,7 +19,7 @@
     class="pk-dlg"
     @update:model-value="(v) => emit('update:modelValue', v)"
   >
-    <div class="pk-hint">{{ tt('这张工单开了两张领料单；扫领料单上的二维码可直接打开对应那张') }}</div>
+    <div class="pk-hint">{{ tt('请选择本次操作的单据') }}</div>
     <div class="pk-list">
       <button
         v-for="d in docs"

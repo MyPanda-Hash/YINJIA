@@ -103,7 +103,10 @@ export function applyMenuOverrides(baseTree, rows) {
 
     const baseTitle = info.node.title ?? code
     const t = r && r.title != null ? String(r.title).trim() : ''
-    titleOf.set(code, t || (info.isNew ? code : baseTitle))
+    // 只更新菜单设计器固化的旧默认名，保留自定义标题、顺序、父级和显隐。
+    const oldPickTitle = (code === 'mobilePick' && t === '生产领料') ||
+      (code === 'mobilePickCreate' && t === '生成工单领料/退料单')
+    titleOf.set(code, oldPickTitle ? baseTitle : t || (info.isNew ? code : baseTitle))
     hiddenOf.set(code, !!(r && r.hidden))
     const s = r ? normSeq(r.seq) : null
     seqOf.set(code, s == null ? 1e9 + info.order : s)

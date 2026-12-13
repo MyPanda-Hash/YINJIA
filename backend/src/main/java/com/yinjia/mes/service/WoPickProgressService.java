@@ -69,7 +69,7 @@ public class WoPickProgressService {
     }
 
     public Map<String,Reservation> reservations(String wo, int line) {
-        Map<String,Reservation> sums = new HashMap<>();
+        Map<String,Reservation> sums = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         jdbc.query(BALANCES.formatted("工单号=? AND 工单行号=? AND ISNULL(领料类型,N'组装')=N'组装' AND 状态<>N'已作废'"),
                 rs -> {
                     Balance b = new Balance(rs.getDouble(4),rs.getDouble(5));
@@ -77,7 +77,7 @@ public class WoPickProgressService {
                     // 手工结单释放未领部分，保留原需求快照供重开和追溯。
                     var value = open ? new Reservation(b.need(),b.remaining())
                             : new Reservation(Math.min(b.need(), b.got()),0);
-                    sums.merge(rs.getString(3), value, Reservation::plus);
+                    sums.merge(rs.getString(3).trim(), value, Reservation::plus);
                 }, wo,line);
         return sums;
     }

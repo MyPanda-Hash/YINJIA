@@ -1,18 +1,7 @@
 /**
- * mobilePick.js — 「手机扫码 · 生产领料」的纯逻辑(2026-10-30 重写)
- *
- * 为什么单独一个模块:领料完成判定、BOM 用量解析、批次拆批上限这些规则要能被
- * `node --test` 钉死边界;页面(MobilePickList.vue / MobilePickDoc.vue)只负责交互与请求。
- *
- * 用户口径(2026-10-30):
- *   「然后进入到那个单据……可以扫码(扫的是物料码,如果对应的物料码存在,就可以填写领料数量
- *    (数量可以随意填写,只要仓库数量足够,多少都可以),批次处理也保留之前的)……
- *    全部领料完成后才可以提交转成生产领料单」
- *   二次确认:① 领料数量上限 = 该物料库存总量(跨批次合计),超出自动拆到下一批;
- *            ② 「全部领料完成」= 每行都有领料数量(>0),不要求等于 BOM 用量。
- *
- * ⚠ 批次处理**沿用**已有实现(`scanCode.js` 的 makeBatchRows / autoAllocateFifo / isNonFifo),
- *   本文件不重复实现,只做"按上限夹住 + 拆到下一批"的编排。
+ * 生产领料与仓库发料共用的扫码、分摊及纸面解析。
+ * 发料端的 BOM用量 是生产申请的物料数量快照，不重复按成品件数换算。
+ * 每轮只需一种物料有实发数量即可提交，混料保留超发提醒。
  */
 
 import {
@@ -156,7 +145,7 @@ export function allocateScannedFirst(batchRows, need) {
 }
 
 /**
- * 「全部领料完成」判定 —— 提交闸门的唯一判据。
+ * 旧版逐项填写进度。分轮发料请用 issueDraft。
  *
  * 用户口径:二次确认「每行都有领料数量(>0)就算完成」。
  * 注意:是**领料侧**每行都有数量;退料侧全是 0 完全正常(不做退料)。
@@ -187,9 +176,30 @@ export function suggestedPick(row) {
   return Number(row?.当前数量) > 0 ? round4(row.当前数量) : remainingPick(row)
 }
 
+/** 组装受本张请领单约束；混料按原规则提示超发。库存不足另行确认。 */
+export function exceedsRequest(row, qty, isMix) {
+  return !isMix && round4(qty) > remainingPick(row)
+}
+
+/** 仓库按有效暂存的物料种数决定能否提交，不能跨计量单位相加。 */
+export function issueDraft(rows, isMix) {
+  const items = rows.filter(r => !r.半成品 && round4(r.数量) > 0)
+  return {
+    count: items.length,
+    excess: items.find(r => exceedsRequest(r, r.数量, isMix)),
+  }
+}
+
+/** 字段值仍按后台原始中文状态，发料页面仅变更显示。 */
+export function issueState(doc) {
+  if (doc.状态 === '已完成') return doc.完成方式 === '结单' ? '已结单' : '已完成'
+  return Number(doc.已领数量合计) > 0 ? '部分发料' : '待发料'
+}
+
 // 【上线前改写】见 docs/development/上线前必验-库存批次追溯.md。
 // 只在操作员确认后使用所选仓库，保留已分摊的批号，不自动选回已取消的批次。
 export function issueParts(rows, qty, fallback) {
+  if (round4(qty) === 0) return []
   const parts = rows.filter(r => r.checked && r.qty > 0)
     .map(r => ({ 批号: r.lot, 仓库: r.warehouse, 仓库编码: r.warehouseCode, 数量: round4(r.qty) }))
   const gap = round4(qty - parts.reduce((n,p) => n+p.数量,0))

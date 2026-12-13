@@ -1,0 +1,189 @@
+import com.yinjia.mes.controller.MobilePickController;
+import com.yinjia.mes.service.*;
+import com.yinjia.mes.config.DataSourceRouter;
+import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.context.annotation.*;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.*;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.TransactionTemplate;
+import javax.sql.DataSource;
+import java.util.*;
+
+/** 仅连接本机测试账套。直接运行真实服务，不启定时任务、ERP、Web 或种子程序。整次试运行回滚。 */
+@Configuration
+@EnableTransactionManagement
+@ComponentScan(basePackages={"com.yinjia.mes.service","com.yinjia.mes.panel"},lazyInit=true)
+@Import(MobilePickController.class)
+@SuppressWarnings("unchecked")
+public class WoPickRollbackTest {
+    @Bean DataSource dataSource() {
+        var yaml=new YamlPropertiesFactoryBean();
+        yaml.setResources(new ClassPathResource("application.yml"));
+        var cfg=yaml.getObject();
+        String url=cfg.getProperty("yinjia.test-datasource.url");
+        if (!url.startsWith("jdbc:sqlserver://localhost:1433;databaseName=HSDZ_MES_TEST;"))
+            throw new IllegalStateException("仅允许本机测试账套");
+        return new DriverManagerDataSource(url,cfg.getProperty("yinjia.test-datasource.username"),
+                cfg.getProperty("yinjia.test-datasource.password"));
+    }
+    @Bean JdbcTemplate jdbc(DataSource ds) { return new JdbcTemplate(ds); }
+    @Bean DataSourceTransactionManager transactionManager(DataSource ds) {return new DataSourceTransactionManager(ds);}
+    @Bean com.fasterxml.jackson.databind.ObjectMapper json(){return new com.fasterxml.jackson.databind.ObjectMapper();}
+
+    static int checks;
+    static void check(boolean ok,String msg){ if(!ok)throw new AssertionError(msg); checks++; }
+    static void reject(Runnable action,String expected) {
+        try { action.run(); throw new AssertionError("未拦截 "+expected); }
+        catch (IllegalArgumentException|IllegalStateException ex){check(ex.getMessage().contains(expected),ex.getMessage());}
+    }
+    static Map<String,Object> counts(JdbcTemplate jdbc) {
+        return jdbc.queryForMap("""
+              SELECT (SELECT COUNT(*) FROM dbo.kucun) stock_rows,(SELECT COUNT(*) FROM dbo.outh) out_flows,
+                (SELECT COUNT(*) FROM dbo.inh) in_flows, (SELECT COUNT(*) FROM dbo.wo_pick_doc) docs,(SELECT COUNT(*) FROM dbo.wo_pick_line) lines,
+                (SELECT COUNT(*) FROM dbo.wo_pick_round) rounds,(SELECT COUNT(*) FROM dbo.wo_pick_batch) batches,
+                (SELECT COUNT(*) FROM dbo.wo_pick_return) returns_count,(SELECT COUNT(*) FROM dbo.bd_material_out) outs,
+                (SELECT COUNT(*) FROM dbo.bl_material_out) out_lines,(SELECT COUNT(*) FROM dbo.bd_material_ret) returns_head,
+                (SELECT COUNT(*) FROM dbo.bl_material_ret) return_lines,(SELECT COUNT(*) FROM dbo.yj_doc_status) statuses,
+                (SELECT COUNT(*) FROM dbo.s_allno) numbers,(SELECT COUNT(*) FROM dbo.yj_form_approval) approvals
+                """);
+    }
+    public static void main(String[] args) {
+        System.setProperty("kingdee.push.warmup","false");
+        DataSourceRouter.use(DataSourceRouter.TEST);
+        SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("admin",null,List.of()));
+        try (var ctx=new AnnotationConfigApplicationContext(WoPickRollbackTest.class)) {
+            var jdbc=ctx.getBean(JdbcTemplate.class);
+            check("HSDZ_MES_TEST".equals(jdbc.queryForObject("SELECT DB_NAME()",String.class)),"禁止非测试账套");
+            var before=counts(jdbc);
+            var tx=new TransactionTemplate(ctx.getBean(DataSourceTransactionManager.class));
+            try {
+                tx.executeWithoutResult(status->{
+                    status.setRollbackOnly();
+                    check("HSDZ_MES_TEST".equals(jdbc.queryForObject("SELECT DB_NAME()",String.class)),"错误账套");
+                    exercise(ctx,jdbc);
+                });
+            } finally {
+                var after=counts(jdbc);
+                check(before.equals(after),"回滚前后不一致 "+before+" "+after);
+                System.out.println("ROLLBACK OK, unchanged counts: "+after);
+            }
+            System.out.println("PASS "+checks);
+        } finally { DataSourceRouter.clear();SecurityContextHolder.clearContext(); }
+    }
+
+    static Map<String,Object> row(Map<String,Object> sheet,String code){
+        return ((List<Map<String,Object>>)sheet.get("行")).stream().filter(r->code.equals(r.get("物料编码"))).findFirst().orElseThrow();
+    }
+    static double value(Map<String,Object> r,String key){return ((Number)r.get(key)).doubleValue();}
+    static void exercise(AnnotationConfigApplicationContext ctx,JdbcTemplate jdbc) {
+        var c=ctx.getBean(MobilePickController.class);
+        var buttons=ctx.getBean(ButtonService.class);
+        var wo=jdbc.queryForMap("""
+            SELECT TOP 1 p.pl_no wo,p.pl_xc line FROM dbo.plang p
+            WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND ISNULL(p.完工状态,N'')<>'Y' AND p.pl_sl>=100
+              AND EXISTS(SELECT 1 FROM dbo.bs_asm_bom b WHERE b.产品编码=p.dm AND b.工序=N'组装'
+                AND ISNULL(b.asp_cancel,'N')<>'Y' AND b.标准用量>=1 AND ISNULL(b.计量单位,N'')<>N'' AND b.子件编码 NOT LIKE '%**TB%')
+              AND NOT EXISTS (SELECT 1 FROM dbo.wo_pick_doc WHERE 工单号=p.pl_no)
+              AND NOT EXISTS (SELECT 1 FROM dbo.bd_material_out WHERE 加工单号=p.pl_no)
+            ORDER BY p.pl_no DESC,p.pl_xc
+            """);
+        String no=wo.get("wo").toString();
+        int line=((Number)wo.get("line")).intValue();
+        var sheet=c.pickSheet(no,line).getData();
+        var bom=(Map<String,Object>)sheet.get("BOM");
+        var material=((List<Map<String,Object>>)sheet.get("行")).stream().filter(r->value(r,"剩余数量")>=100
+                && !r.get("计量单位").toString().isBlank()).findFirst().orElseThrow();
+        String code=material.get("物料编码").toString();
+        double orig=value(material,"剩余数量");
+        System.out.println("BOM rows OK, available "+orig);
+        Map<String,Object> req=new LinkedHashMap<>(Map.of("woNo",no,"line",line,"BOM单据编号",bom.get("单据编号"),
+              "BOM版本号",bom.get("版本号"),"申请版本",sheet.get("申请版本"),"打印",true));
+        var item=Map.of("物料编码",code,"数量",50);
+        req.put("行",List.of(Map.of("物料编码",code,"数量",orig+1)));
+        reject(()->c.generateBatch(req),"超出可请领");
+        req.put("行",List.of(item,item));
+        reject(()->c.generateBatch(req),"重复");
+        req.put("行",List.of(item));
+        var made=c.generateBatch(req).getData();
+        long id=((Number)made.get("id")).longValue();
+        String first=(String)made.get("领料单号");
+        check(((Map<?,?>)made.get("打印")).get("二维码内容").toString().endsWith("@A@"+first),"纸面单号");
+        check(value(c.locate(no,line,"A",first).getData(),"id")==id,"二维码定位");
+        reject(()->c.generateBatch(req),"进度已变化");
+        var after=row(c.pickSheet(no,line).getData(),code);
+        check(value(after,"待发数量")==50 && value(after,"剩余数量")==orig-50,"待发占用");
+        check(jdbc.queryForObject("SELECT COUNT(*) FROM dbo.bd_material_out WHERE 单据编号=?",Integer.class,first)==0,"申请不产生出库单");
+        var wh=jdbc.queryForMap("SELECT TOP 1 仓库编码,仓库名称 AS 仓库 FROM dbo.bs_wh WHERE ISNULL(状态,N'启用')=N'启用' AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY 仓库编码");
+        List<String> outs=new ArrayList<>();
+        for(int qty : List.of(30,20)){
+            Object rev=c.doc(id).getData().get("revision");
+            check(value(c.scanMaterial(Map.of("id",id,"code",code)).getData(),"待领数量")== (qty==30?50:20),"待发量");
+            reject(()->c.setQty(Map.of("id",id,"code",code,"revision",rev,"qty",qty==30?51:21)),"超过待发");
+            var lot=new LinkedHashMap<String,Object>(wh);
+            lot.put("批号","TEST-LOT");lot.put("数量",qty);
+            Map<String,Object> set=Map.of("id",id,"code",code,"revision",rev,"qty",qty,"batches",List.of(lot));
+            reject(()->c.setQty(Map.of("id",id,"side","back","code",code,"qty",1)),"生产退料");
+            Object newRev=c.setQty(set).getData().get("revision");
+            reject(()->c.setQty(set),"发料明细已变化");
+            check(newRev.equals(c.doc(id).getData().get("revision")),"暂存版本不一致");
+            Map<String,Object> issue=Map.of("id",id,"revision",newRev,"roundToken",UUID.randomUUID().toString());
+            var out=c.submit(issue).getData();
+            check(Boolean.TRUE.equals(c.submit(issue).getData().get("幂等")),"重复发料");
+            check(Boolean.valueOf(qty==20).equals(out.get("完成")),"分轮结单");
+            outs.add(out.get("领料单号").toString());
+            var balance=row(c.pickSheet(no,line).getData(),code);
+            check(value(balance,"待审核数量")== (qty==30?30:50) && value(balance,"净已领数量")==0
+                    && value(balance,"待发数量")== (qty==30?20:0) && value(balance,"剩余数量")==orig-50,"错计草稿 "+balance);
+            System.out.println("ISSUE "+qty+" OK "+outs);
+        }
+        check(!outs.get(0).equals(outs.get(1))&&first.equals(outs.get(0)),"轮次单号重复");
+        for (String out:outs) buttons.callButton("MATERIAL_OUT","审核",new HashMap<>(Map.of("编号",out)),null);
+        var approved=row(c.pickSheet(no,line).getData(),code);
+        check(value(approved,"净已领数量")==50 && value(approved,"待审核数量")==0,"审核后净已领 "+approved);
+        System.out.println("OUT AUDIT OK");
+        var back=c.submitReturn(Map.of("id",id,"items",List.of(Map.of("code",code,"qty",5,"来源领料单号",first)))).getData();
+        String ret=back.get("退料单号").toString();
+        check(value(c.returnScan(Map.of("id",id,"code",code)).getData(),"可退数量")==45,"同批多轮退料重复核销");
+        check(value(row(c.pickSheet(no,line).getData(),code),"剩余数量")==orig-50,"退料草稿提前释放额度");
+        buttons.callButton("MATERIAL_RET","审核",new HashMap<>(Map.of("编号",ret)),null);
+        var net=row(c.pickSheet(no,line).getData(),code);
+        check(value(net,"净已领数量")==45 && value(net,"剩余数量")==orig-45,"已审退料未释放额度 "+net);
+        System.out.println("RETURN "+ret+" OK (30+20-5=45)");
+        check(value(c.returnScan(Map.of("id",id,"code",code)).getData(),"可退数量")==45,"退料审核后重复扣减");
+        var list=c.returnables(outs.get(1)).getData();
+        check(value(list,"total")==1,"退料列表漏掉第二轮");
+        req.put("申请版本",c.pickSheet(no,line).getData().get("申请版本"));
+        req.put("行",List.of(Map.of("物料编码",code,"数量",5)));
+        long next=((Number)c.generateBatch(req).getData().get("id")).longValue();
+        check(next!=id,"二次请领未生成独立申请");
+        var second=row(c.pickSheet(no,line).getData(),code);
+        check(value(second,"待发数量")==5 && value(second,"剩余数量")==orig-50,"退后补领失败");
+        c.close(Map.of("id",next,"revision",c.doc(next).getData().get("revision")));
+        check(value(row(c.pickSheet(no,line).getData(),code),"剩余数量")==orig-45,"手工结单未释放占用");
+        c.reopen(Map.of("id",next,"revision",c.doc(next).getData().get("revision")));
+        check(value(row(c.pickSheet(no,line).getData(),code),"剩余数量")==orig-50,"重开未恢复占用");
+        c.close(Map.of("id",next,"revision",c.doc(next).getData().get("revision")));
+        req.put("申请版本",c.pickSheet(no,line).getData().get("申请版本"));
+        req.put("行",List.of(Map.of("物料编码",code,"数量",orig-45)));
+        c.generateBatch(req);
+        reject(()->c.reopen(Map.of("id",next,"revision",c.doc(next).getData().get("revision"))),"超出工单");
+        check(value(row(c.pickSheet(no,line).getData(),code),"剩余数量")==0,"重复占用");
+        System.out.println("REAPPLY / CLOSE / REOPEN OK");
+        var guard=ctx.getBean(WoPickDraftGuard.class);
+        for (String panel:List.of("MATERIAL_OUT","MATERIAL_RET")){
+            boolean out=panel.equals("MATERIAL_OUT");
+            String number=out?first:ret;
+            var verify=guard.beforeSave(panel,number,List.of());
+            verify.run();
+            var table=out?"bl_material_out":"bl_material_ret";
+            jdbc.update("UPDATE dbo."+table+" SET 数量=数量+1 WHERE 单据编号=?",number);
+            reject(verify,"不可修改");
+            jdbc.update("UPDATE dbo."+table+" SET 数量=数量-1 WHERE 单据编号=?",number);
+        }
+        System.out.println("DRAFT GUARDS OK");
+    }
+}

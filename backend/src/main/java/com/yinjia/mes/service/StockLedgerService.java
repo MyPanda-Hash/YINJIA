@@ -67,7 +67,7 @@ public class StockLedgerService {
      * <p>默认**不拦**:不足时照常记账,余量记成负数(库存状况/负数在面板上一眼可见),
      * 下一轮同步按金蝶覆盖自动抹平。要恢复"不足就拒绝",加 JVM 参数 {@code -Dmes.stock.guard.issue=true}。
      */
-    private static final boolean GUARD_ISSUE = "true".equalsIgnoreCase(System.getProperty("mes.stock.guard.issue"));
+    static final boolean GUARD_ISSUE = "true".equalsIgnoreCase(System.getProperty("mes.stock.guard.issue"));
 
     /**
      * 库存数量守卫 —— <b>冲回方向</b>(弃审/作废后余额为负)。

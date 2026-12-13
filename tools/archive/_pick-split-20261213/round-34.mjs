@@ -1,0 +1,5 @@
+const task=await useTaskSpace('YINJIA 本机服务验证 1213')
+const page=task.page('p1')
+await page.goto('http://127.0.0.1:8090/')
+await page.waitForFunction(()=>document.title.includes('YINJIA')&&document.body.innerText.includes('登录工厂'),undefined,{timeout:6000})
+console.log(await page.evaluate(()=>[document.title,location.hash,Array.from(document.scripts,s=>s.src).find(s=>s.includes('assets/index-'))]))

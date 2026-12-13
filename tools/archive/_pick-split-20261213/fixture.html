@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>组装领料与仓库发料 · 本地内存验证</title>
+  <style>
+    html, body { margin: 0; min-height: 100%; overflow: auto !important; }
+    #fixture-nav { display: flex; align-items: center; flex-wrap: wrap; margin: auto; max-width: 1180px; gap: 8px; padding: 10px; }
+    #fixture-nav button { border: 1px solid #aacbc2; border-radius: 5px; color: #116a5b; background: white; padding: 6px 9px; cursor: pointer; }
+    #fixture-nav small { color: #8b541b; }
+    #pick-root { margin: 0 auto; max-width: 1180px; }
+  </style>
+</head>
+<body>
+  <nav id="fixture-nav">
+    <small>本地模拟 · 不写入 MES</small>
+    <button id="to-create">生产领料申请</button>
+    <button id="to-issue">仓库发料</button>
+    <button id="approve">模拟审核待审出库</button>
+    <select id="locale"><option value="zh-CN">中文</option><option value="en">English</option><option value="ja">日本語</option></select>
+  </nav>
+  <main id="pick-root"></main>
+  <script type="module">
+    import { createApp, h } from 'vue'
+    import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
+    import ElementPlus from 'element-plus'
+    import * as icons from '@element-plus/icons-vue'
+    import 'element-plus/dist/index.css'
+    import '/src/styles/index.css'
+    import '/src/styles/skins.css'
+    import axios from 'axios'
+    import request from '/src/core/request.js'
+    import { i18n, ensureLocalePack } from '/src/i18n/index.js'
+    import Create from '/src/views/mobile/MobilePickCreate.vue'
+    import List from '/src/views/mobile/MobilePickList.vue'
+    import Doc from '/src/views/mobile/MobilePickDoc.vue'
+
+    const wo = { 工单号: 'GD-TEST-001', 工单行号: 1, 排产数量: 1000, 产品名称: '组装件', 物料编码: 'FG-01', 规格型号: '标准型', 计量单位: '套', 生产线: '组装一线' }
+    const bom = { 单据编号: 'BOM-TEST-001', 版本号: '1', 来源: '组装物料清单' }
+    const materials = [
+      { 行序: 1, 物料编码: 'A', 物料名称: '外壳', 规格型号: '白色', 计量单位: '个', 单件用量: 1 },
+      { 行序: 2, 物料编码: 'B', 物料名称: '密封圈', 规格型号: '20 mm', 计量单位: '个', 单件用量: 2 },
+    ]
+    const warehouse = { 仓库: '原料仓', 仓库编码: 'CK-01' }
+    const docs = [], calls = []
+    let rev = 1
+    const version = () => 'test-' + rev
+    const sum = (list, key) => list.reduce((n, l) => n + l[key], 0)
+    function view(doc) {
+      const lines = doc.领料明细
+      const done = lines.filter(l => l.已提交数量 >= l.BOM用量).length
+      return {
+        ...doc, 工单: wo, 产品编号: wo.物料编码, 产品规格: wo.规格型号, 产品单位: wo.计量单位,
+        领料部门名称: '组装车间', 领料类型: '组装', 物料项数: lines.length, 需求项数: lines.length,
+        已领项数: lines.filter(l => l.已提交数量 > 0).length, 领满项数: done,
+        已领数量合计: sum(lines, '已提交数量'), 需求数量合计: sum(lines, 'BOM用量'),
+        已提交次数: doc.轮次.length, 状态: done === lines.length ? '已完成' : '未完成',
+      }
+    }
+    function sheet() {
+      const rows = materials.map(m => {
+        const lines = docs.flatMap(d => d.领料明细.filter(l => l.编码 === m.物料编码))
+        const requested = sum(lines, 'BOM用量'), issued = sum(lines, '已提交数量'), approved = sum(lines, '净已领数量')
+        const need = wo.排产数量 * m.单件用量
+        return { ...m, 总需求数量: need, 待发数量: requested - issued, 待审核数量: issued - approved,
+          净已领数量: approved, 剩余数量: need - requested, 是否半成品: false }
+      })
+      return { 工单: wo, BOM: bom, 总计划生产数量: wo.排产数量, 申请版本: version(), 行: rows, 批次: docs.map(view) }
+    }
+    function mock(url, p) {
+      if (url === '/px/mobilePick/create/woStatus') {
+        const cards = docs.map(view)
+        return { list: [{ ...wo, 产品编号: wo.物料编码, 产品规格: wo.规格型号, 产品单位: wo.计量单位,
+          已开单: !!docs.length, 台账id: docs[0]?.id, 单据: cards, 状态: cards[0]?.状态 }] }
+      }
+      if (url === '/px/mobilePick/pickSheet') return sheet()
+      if (url === '/px/mobilePick/generateBatch') {
+        const data = sheet()
+        if (p.申请版本 !== version() || p.BOM单据编号 !== bom.单据编号 || p.BOM版本号 !== bom.版本号
+            || p.woNo !== wo.工单号 || p.line !== wo.工单行号 || '生产数量' in p || !p.行?.length) throw Error('工单、BOM 或申请版本不匹配')
+        const lines = p.行.map(entry => {
+          const m = data.行.find(m => m.物料编码 === entry.物料编码)
+          if (!m || !(entry.数量 > 0 && entry.数量 <= m.剩余数量)) throw Error('请核对请领数量')
+          return { ...warehouse, 行号: m.行序, 明细id: m.行序, 编码: m.物料编码, 名称: m.物料名称, 单位: m.计量单位, 规格: m.规格型号,
+            BOM用量: entry.数量, 数量: 0, 已提交数量: 0, 净已领数量: 0, 批次明细: [] }
+        })
+        const id = docs.length + 1
+        const doc = { ...wo, id, revision: 'r' + (++rev), 领料单号: 'LL-TEST-00' + id, 批次号: id, 轮次: [], 领料明细: lines }
+        docs.push(doc)
+        return view(doc)
+      }
+      if (url === '/px/mobilePick/list') {
+        const list = docs.map(view)
+        return { open: list.filter(d => d.状态 !== '已完成'), done: list.filter(d => d.状态 === '已完成') }
+      }
+      if (url === '/px/mobilePick/locate') return { found: !!docs.length, id: docs[0]?.id, 单据: docs.map(view) }
+      const doc = docs.find(d => d.id === Number(p.id))
+      if (!doc) throw Error('模拟单据不存在')
+      if (url === '/px/mobilePick/doc') return view(doc)
+      const line = doc.领料明细.find(l => l.编码 === p.code)
+      if (url === '/px/mobilePick/scanMaterial') {
+        if (!line) throw Error('该物料不在本次申请单中')
+        return { ...line, 当前数量: line.数量, 可用总量: 5000,
+          批次: [{ ...warehouse, 批号: '20261201', 现存量: 500 }, { ...warehouse, 批号: '20261202', 现存量: 4500 }] }
+      }
+      if (p.revision !== doc.revision) throw Error('单据已变更，请刷新后重试')
+      if (url === '/px/mobilePick/setQty') {
+        if (!line || !(p.qty >= 0 && p.qty <= line.BOM用量 - line.已提交数量) || sum(p.batches, '数量') !== p.qty) throw Error('请核对本轮发料数量')
+        Object.assign(line, { 数量: p.qty, 批次明细: p.batches, 批号: p.batches[0]?.批号 })
+        doc.revision = 'r' + (++rev)
+        return view(doc)
+      }
+      if (url === '/px/mobilePick/submit') {
+        if (!p.roundToken || !doc.领料明细.some(l => l.数量 > 0)) throw Error('本轮无可发物料或缺少轮次标识')
+        const n = doc.轮次.length + 1, no = doc.领料单号 + '-' + n
+        doc.轮次.push({ 轮次: n, 领料单号: no, 已审批: false, 明细: structuredClone(doc.领料明细) })
+        for (const l of doc.领料明细) {
+          l.已提交数量 += l.数量
+          l.数量 = 0
+          l.批号 = ''
+          l.批次明细 = []
+        }
+        doc.revision = 'r' + (++rev)
+        return { 状态: view(doc).状态, 领料单号: no }
+      }
+      throw Error('本地夹具未实现此操作 ' + url)
+    }
+    // 未实现的请求直接报错，不回退到任何真实接口。仅记录业务参数，不记录请求头。
+    request.defaults.adapter = axios.defaults.adapter = async config => {
+      const p = config.data ? JSON.parse(config.data) : config.params || {}
+      calls.push({ url: config.url, body: structuredClone(p) })
+      const data = mock(config.url, p)
+      return { data: { data: structuredClone(data) }, status: 200, statusText: 'OK', config, headers: {} }
+    }
+    window.mockPick = { docs, calls, sheet }
+    const create = '/panelx/list/MOBILE_PICK_CREATE', issue = '/panelx/list/MOBILE_PICK'
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/', redirect: create }, { path: create, component: Create },
+      { path: issue, component: List }, { path: issue + '/doc', component: Doc },
+    ], scrollBehavior: () => ({ top: 0 }) })
+    document.querySelector('#to-create').onclick = () => router.push(create)
+    document.querySelector('#to-issue').onclick = () => router.push(issue)
+    document.querySelector('#approve').onclick = () => {
+      for (const doc of docs) {
+        for (const l of doc.领料明细) l.净已领数量 = l.已提交数量
+        for (const r of doc.轮次) r.已审批 = true
+        doc.revision = 'r' + (++rev)
+      }
+      router.push(create)
+    }
+    i18n.global.locale.value = 'zh-CN'
+    document.querySelector('#locale').onchange = async event => {
+      const lang = event.target.value
+      await ensureLocalePack(lang)
+      i18n.global.locale.value = lang
+    }
+    const app = createApp({ render: () => h(RouterView) })
+    for (const [key, component] of Object.entries(icons)) app.component(key, component)
+    app.use(i18n).use(ElementPlus).use(router).mount('#pick-root')
+  </script>
+</body>
+</html>

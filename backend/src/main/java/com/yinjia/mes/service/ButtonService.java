@@ -134,6 +134,7 @@ public class ButtonService {
     private final WoPickRoundService pickRounds;
     /** 领料台账(重开/按单号反查);只依赖 JdbcTemplate,与 ButtonService 无循环依赖 */
     private final WoPickDocService pickDocs;
+    private final WoPickDraftGuard pickDraftGuard;
 
     public ButtonService(PanelRegistry registry, QueryService queryService,
                          FormNoService formNoService, JdbcTemplate jdbc,
@@ -148,7 +149,7 @@ public class ButtonService {
                          ProcBomArchiveSyncService procBomSync,
                          PanelPermissionService panelPermissionService,
                          WoPickRoundService pickRounds,
-                         WoPickDocService pickDocs) {
+                         WoPickDocService pickDocs, WoPickDraftGuard pickDraftGuard) {
         this.registry = registry;
         this.queryService = queryService;
         this.formNoService = formNoService;
@@ -172,6 +173,7 @@ public class ButtonService {
         this.panelPermissionService = panelPermissionService;
         this.pickRounds = pickRounds;
         this.pickDocs = pickDocs;
+        this.pickDraftGuard = pickDraftGuard;
     }
 
     /** 发送业务事件消息(失败不影响业务操作) */
@@ -1451,6 +1453,7 @@ public class ButtonService {
         //   「缺席行=已删除」语义会把剩下的行全部软删(asp_cancel='Y')⇒ 单据变成空壳。
         // 需要作废整张单据请用「删除单据」;要删个别行请逐行删(删到 0 行会被本护栏拦住)。
         ensureDetailNotEmptied(def, items, no);
+        var checkPickDraft = pickDraftGuard.beforeSave(def.code(), no, items);
         // 紧急放行申请单:保存时补「责任人 / 责任部门」(仅空值,覆盖"带数据一次保存建单"这条路)
         putRespDept(def, head, user);
         if (split) {
@@ -1488,6 +1491,7 @@ public class ButtonService {
         // 明细列在 yj_field 里是 editable=0(见 tools/migrate-batch-no-on-generate.sql),
         // 行上的号只由这一处维护;非批次面板/无该列时内部直接返回,不做任何写入。
         batchService.syncBatchNo(def, no, user);
+        checkPickDraft.run();
         // 来料检验单「不合格率」= 派生列,落库后由服务端按库里数量重算(2026-12-09 用户口径):
         //   不信前端传值,也不要求用户手填 —— 与「不合格品处理单·不合格品比例」同一份格式化口径。
         if ("QC_INSP".equals(def.code())) refreshInspNgRate(no);

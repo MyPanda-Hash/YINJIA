@@ -9,6 +9,8 @@ import com.yinjia.mes.service.WoPickBatchService;
 import com.yinjia.mes.service.WoPickDocService;
 import com.yinjia.mes.service.WoPickRoundService;
 import com.yinjia.mes.service.WoPickProgressService;
+import com.yinjia.mes.service.WoPickDemandService;
+import com.yinjia.mes.service.WoPickReturnService;
 import com.yinjia.mes.service.WorkOrderBomService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,22 +30,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 手机扫码 · 生产领料(2026-10-30 重写)。
+ * 生产领料申请、仓库发料与生产退料分岗。组装申请只登记逐料需求，仓库可以多轮发放。
+ * 发料和退料均生成待审单据，审核由库存单据面板负责。
  *
- * <h3>用户口径(原话)</h3>
- * 「把生产领料和工序报工这两个 app 的面版重新放在一个新的『手机扫码』(和生产计划平级)导航下。
- *  工序报工不变。生产领料重写。
- *  现在是先做一个『生成工单领料/退料单』,先扫工单号,然后根据这个工单的物料,去查询组织工艺清单的
- *  组织bom表。对应生成一条生产领料单和生产退料单的数据。
- *  然后进入『生产领料』的界面,这个界面上面是查询框和查询按钮。下面是列着每个单据的表头数据。
- *  如果点进去对应单据里面可以看到对应的领料单明细。并且中间还可以扫描工单号(直接查看对应的领料单据)。
- *  然后进入到那个单据……可以扫码(扫的是物料码,如果对应的物料码存在,就可以填写领料数量
- *  (数量可以随意填写,只要仓库数量足够,多少都可以),批次处理也保留之前的)和打印
- *  (打印就先只是先打印工单二维码,在生成生产领料单的时候自动打印一次)。
- *  全部领料完成后才可以提交转成生产领料单,并且将已完成的单据,在生产领料的界面放到下面的已完成区
- *  (并且已完成和未完成都可以展开和收缩)。
- *  生产退料与领料一致,只是退料默认数量为0。可以不进行退料操作,退料生成的应该是其他入库单,并且写好备注。」
-
  * <h3>BOM 来源(2026-10-30 二次确认;2026-11-02 换表;2026-11-18 混料侧换《混料物料清单》)</h3>
  * 用户二次确认:「就是组装BOM表(RD_ASM_BOM),我去把数据录进去」。
  * ⚠ 2026-11-02 起数据源已迁到 {@code bs_asm_bom}(数据建模 → 生产 → 组装物料清单,面板 ASM_BOM,
@@ -97,7 +86,7 @@ public class MobilePickController {
      * 退料就该落自己的单据类型,否则金蝶侧一张「其他入库 QTRK-」、现场明明是「生产退料 SCTL-」,对账口径分裂。
      */
     private static final String PANEL_BACK = "MATERIAL_RET";
-    /** 本页自身的页面级虚拟面板码(权限词:create / pick / submit / print) */
+    /** 仓库发料页面的权限（pick / submit / print）。 */
     private static final String PANEL_SELF = PagePanelRegistry.MOBILE_PICK;
     /** 领料业务类型(数据键,不翻译) */
     private static final String BIZ_PICK = "生产领料";
@@ -227,6 +216,8 @@ public class MobilePickController {
      */
     private final WoPickRoundService rounds;
     private final WoPickProgressService progress;
+    private final WoPickDemandService demand;
+    private final WoPickReturnService pickReturns;
 
     public MobilePickController(JdbcTemplate jdbc, WoPickDocService docs,
                                 ButtonService buttons, PanelPermissionService perm,
@@ -234,7 +225,10 @@ public class MobilePickController {
                                 com.yinjia.mes.service.MixBomService mixBomService,
                                 WoPickBatchService pickBatches,
                                 com.yinjia.mes.service.UnitQtyNormalizer unitQty,
-                                WoPickRoundService rounds, WoPickProgressService progress) {
+                                WoPickRoundService rounds, WoPickProgressService progress,
+                                WoPickDemandService demand, WoPickReturnService pickReturns) {
+        this.demand = demand;
+        this.pickReturns = pickReturns;
         this.progress = progress;
         this.jdbc = jdbc;
         this.docs = docs;
@@ -269,7 +263,7 @@ public class MobilePickController {
     @PostMapping("/create/batch")
     public ApiResult<Map<String, Object>> createBatch(@RequestBody Map<String, Object> body) {
         perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
-        perm.requireAnyPerm(PagePanelRegistry.MOBILE_PICK_CREATE, "生成领料/退料单", "create");
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_PICK_CREATE, "提交请领", "create");
         requireLedger();
 
         @SuppressWarnings("unchecked")
@@ -283,8 +277,6 @@ public class MobilePickController {
         for (Map<String, Object> it : items) {
             String woNo = str(it.get("woNo"));
             int line = toInt(it.get("line"));
-            // 2026-12-02 用户口径「扫码生成生产领料单(组装和混料),不要同时生成,现在需要和生产领料
-            //   扫工单码一样做选择」⇒ 每张工单行只生成**现场选定的那一种**(kind 空 = 老行为,两张都生成)。
             String kind = normalizePickKind(str(it.get("kind")));
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("工单号", woNo);
@@ -482,25 +474,11 @@ public class MobilePickController {
         return out;
     }
 
-    // ══════════════════════════ ① 生成工单领料/退料单 ══════════════════════════
-
-    /**
-     * 扫工单 → 按组装BOM表展开用料 → 生成**一对**领料/退料单草稿。
-     *
-     * <p>用户口径:「先扫工单号,然后根据这个工单的物料,去查询组织工艺清单的组织bom表。
-     * 对应生成一条生产领料单和生产退料单的数据」+ 二次确认「我的工单二维码带有行号的,只生成那一行的就行」。
-     *
-     * <p>退料单数量**全部为 0**(用户口径「退料默认数量为0。可以不进行退料操作」)——
-     * 0 数量行不参与库存记账({@code StockLedgerService.apply} 对 qty=0 直接 continue),
-     * 所以这张草稿单挂着不会动库存;不做退料就整单作废、不产生退料单。
-     *
-     * @param body {woNo:工单号, line:工单行号(0=取该工单第一行), kind?:领料类型(组装/混料,空=两张都生成)}
-     * @return {id:台账主键, 领料单号, 退料单号, 工单:{...}, 领料明细:[...], 退料明细:[...], 打印:{...}}
-     */
+    /** 旧入口只保留混料，组装必须经逐项请领校验。 */
     @PostMapping("/generate")
     public ApiResult<Map<String, Object>> generate(@RequestBody Map<String, Object> body) {
-        perm.requirePanelView(PANEL_SELF);
-        perm.requireAnyPerm(PANEL_SELF, "生成领料/退料单", "create");
+        perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_PICK_CREATE, "提交请领", "create");
         requireLedger();
 
         String woNo = str(body.get("woNo"));
@@ -509,43 +487,10 @@ public class MobilePickController {
         return ApiResult.ok(generateOne(woNo, wantLine, true, normalizePickKind(str(body.get("kind")))));
     }
 
-    /**
-     * 生单核心(两个面板共用):一个工单行 ⇒ 一对领料/退料单 + 台账行。
-     *
-     * <p>由单张接口 {@code /generate} 与开单工作台 {@code /create/batch} 共用 ——
-     * 用户口径是"两个面板职能不同",但**生单口径必须完全一致**,所以这里只实现一次。
-     *
-     * @param woNo      工单号
-     * @param wantLine  工单行号(0 = 取该工单第一行)
-     * @param wantPrint 是否返回打印载荷(开单工作台可关掉自动打印)
-     * @return 生单结果(与 {@code /generate} 的 data 同结构)
-     */
-    private Map<String, Object> generateOne(String woNo, int wantLine, boolean wantPrint) {
-        // 兼容:不指定类型 = 「两张都生成」的旧行为(只给没有类型选择的老调用方用)
-        return generateOne(woNo, wantLine, wantPrint, "");
-    }
-
-    /**
-     * 生单核心(可指定领料类型)。
-     *
-     * <p>2026-12-02 用户口径:「扫码生成生产领料单(组装和混料),不要同时生成,
-     *   现在需要和生产领料扫工单码一样做选择。」⇒ 现场先选「组装领料 / 混料领料」,
-     *   这里**只生成选中的那一种**,不再一次吐两张单。
-     *
-     * <p>三种取值:
-     * <ul>
-     *   <li>{@code 组装} —— 只生成组装领料那一张;</li>
-     *   <li>{@code 混料} —— 只生成混料领料那一张(仍按组装 BOM 找半成品,再读《混料物料清单》);
-     *       找不到半成品/清单没维护 ⇒ 明确报错,**不悄悄退化成组装单**;</li>
-     *   <li>空 —— 老行为:组装 + 混料都生成。</li>
-     * </ul>
-     *
-     * @param wantKind 见上の三种取值(空/组装/混料,其他值直接拒)
-     */
     private Map<String, Object> generateOne(String woNo, int wantLine, boolean wantPrint, String wantKind) {
         String kind = normalizePickKind(wantKind);
-        boolean onlyAsm = KIND_ASSEMBLY.equals(kind);
-        boolean onlyMix = KIND_MIX.equals(kind);
+        if (!KIND_MIX.equals(kind))
+            throw new IllegalArgumentException("组装请使用生产领料申请，逐项填写本次请领数量");
         Map<String, Object> wo = resolveWoLine(woNo, wantLine);
         String lineWoNo = str(wo.get("工单号"));
         int line = toInt(wo.get("工单行号"));
@@ -567,14 +512,7 @@ public class MobilePickController {
             throw new IllegalStateException("工单 " + lineWoNo + " 第 " + line + " 行已结案,不能再开领料单");
         }
 
-        // 已开过**同一种**单就不重开 —— 用户第二次扫同一行时应当"进到那张单",而不是再开一张空单。
-        // 2026-12-02:按现场选定的类型判(选混料就只看混料那张),不再一律拿组装单挡。
-        // 2026-12-11(分批):组装**只看"未完成"的那一批** —— 第 1 批提交完成后再扫,
-        //   应当开**第 2 批**(默认生产数量 = 剩余),而不是又打开第 1 批;
-        //   混料是一张单多轮领,只要还有有效台账就复用(它自己会随轮次推进,不新建)。
-        WoPickDocService.PickDoc exist = onlyMix
-                ? docs.findActive(lineWoNo, line, KIND_MIX)
-                : docs.findOpen(lineWoNo, line, KIND_ASSEMBLY);
+        WoPickDocService.PickDoc exist = docs.findActive(lineWoNo, line, KIND_MIX);
         if (exist != null) {
             return existingResult(exist, lineWoNo, line, wo, wantPrint, kind);
         }
@@ -598,8 +536,6 @@ public class MobilePickController {
             throw new IllegalStateException("「" + ("临时工单".equals(bom.source()) ? "临时工单用料" : "组装物料清单 " + bom.docNo())
                     + "」没有可用的明细行(物料编码为空),无法生成领料单");
         }
-        // BOM 抬头文案:临时工单没有独立单号,备注里写「临时工单用料」;标准 BOM 沿用原「组装工艺清单 <单号>」
-        final String bomLabel = "临时工单".equals(bom.source()) ? "临时工单用料" : "组装工艺清单 " + bom.docNo();
         // 单位缺失时**在生单前**就给出点名提示(而不是让 ButtonService 抛"明细第 N 行计量单位不能为空")
         List<String> noUnit = new ArrayList<>();
         for (Map<String, Object> b : bomLines) {
@@ -617,104 +553,61 @@ public class MobilePickController {
         //   bom 组成个数 × 工单需求数量」,且 BOM 的「用量」是**每 1 个成品的用量**。
         double woQty = num(wo.get("排产数量"));
 
-        // ① 组装领料单(每批一张;2026-12-11 分批)
-        //   BOM 来源文案/单号由这里算好传进去(远端把 BOM 收口成 WorkOrderBomService.Bom 之后,
-        //   方法里已经没有 bomHead 了):临时工单没有独立单号,备注写「临时工单用料」。
-        String asmBomNo = "临时工单".equals(bom.source()) ? "" : bom.docNo();
-        /** BOM 版本号快照(方案 §3.5:台账记下"这批按哪版领的";临时工单没有版次) */
-        String bomVers = str(bom.version());
-        Map<String, Object> asm = null;
-        List<Map<String, Object>> made = new ArrayList<>();
-        // 2026-12-02:选了「混料」就**不建组装单**(用户口径「不要同时生成」)
-        if (!onlyMix) {
-            // 本批生产数量默认 = 排产数量 − Σ(未作废批次的生产数量)(方案 §3.5)。
-            // 旧组装台账的生产数量是 NULL ⇒ sumBatchProdQty 按"整单占满"计 ⇒ 默认 0,
-            // 不会出现"下一批默认又是完整排产量"导致重复领(页面会提示手工填写)。
-            double usedQty = docs.sumBatchProdQty(lineWoNo, line, woQty);
-            double batchQty = round4(Math.max(0, round4(woQty - usedQty)));
-            int batchNo = docs.nextBatchNo(lineWoNo, line, KIND_ASSEMBLY);
-            asm = createPickDoc(wo, productCode, str(wo.get("产品名称")),
-                    "生产领料·" + bomLabel, asmBomNo, bomVers, bomLines, KIND_ASSEMBLY, batchQty,
-                    new PickOpts(batchNo, batchQty), wantPrint, user);
-            made.add(asm);
-        }
         Map<String, Object> mix = null;
-
-        // ② 混料领料单(2026-11-18 用户口径,同日二次改口径)——
-        //   「一种是混料领料(根据半成品的物料清单)」+ 三问确认「**有明细才生成**,
-        //    半成品清单为空就不产生空单」;
-        //   🔴 2026-11-18:「生成工单领料的时候…从根据物料清单领料改为根据混料物料清单生成」
-        //   ⇒ 半成品 = 组装清单里编码含 **TB 的那一行(与"只显示不领料"同一判定);
-        //     它自己的清单 = 《混料物料清单》(bs_mix_bom,面板 MIX_BOM)里 产品编号 = 半成品编码
-        //     (归一后)的那一张 —— 与手机扫码「扫码混料」同源,不再读半成品的组装物料清单。
-        // 2026-12-02:选了「组装」就整段跳过;选了「混料」时若找不到可出的混料单要明确报错。
-        if (!onlyAsm) {
-            // 2026-12-08:报错要能指出**到底是哪一种**没成 —— 老文案把"没有半成品行"与
-            //   "半成品没维护混料清单"合成一句,现场只能猜(GD-2026-12-0001 的真实原因其实是
-            //   组装清单把半成品写成了成品编码 B-34-04,根本没有 `**TB` 行)。
-            List<String> semiCodes = new ArrayList<>();      // 组装清单里找到的半成品
-            List<String> noMixBom = new ArrayList<>();       // 有半成品、但《混料物料清单》没明细
-            try {
-                for (Map<String, Object> b : bomLines) {
-                    String semiCode = str(b.get("物料编号"));
-                    if (!isSemiFinished(semiCode)) continue;
-                    semiCodes.add(semiCode);
-                    // 半成品自己的混料配方:MixBomService 负责候选归一(**TB / -tb)与清单定位
-                    com.yinjia.mes.service.MixBomService.Doc mixBom = mixBomService.of(semiCode);
-                    if (mixBom.isEmpty()) {                               // 半成品没维护混料清单 ⇒ 不出单
-                        noMixBom.add(semiCode);
-                        log.info("工单 {} 第 {} 行的半成品 {} 在《混料物料清单》里没有明细,不生成混料领料单",
-                                lineWoNo, line, semiCode);
-                        continue;
-                    }
-                    List<Map<String, Object>> mixLines = mixToPickLines(mixBom.lines());
-                    if (mixLines.isEmpty()) {                             // 清单行都没有物料编号 ⇒ 不出空单
-                        noMixBom.add(semiCode);
-                        continue;
-                    }
-                    // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
-                    double base = round4(woQty * num(b.get("用量")));
-                    String mixNo = mixBom.docNo();
-                    // 2026-12-08:清单表头的「超额数量%」已由 MixBomService 乘进 标准用量,
-                    // 这里只在明细备注里写明是"含超额",免得现场拿纸面反算时以为系统多领了。
-                    String overage = mixBom.lines().isEmpty() ? "" : str(mixBom.lines().get(0).get("超额数量"));
-                    String mixLabel = "生产领料·混料物料清单 " + mixNo
-                            + (overage.isEmpty() || "0".equals(overage) ? "" : "（含超额" + overage + "%）");
-                    mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
-                            mixLabel, mixNo, "", mixLines, KIND_MIX, base,
-                            new PickOpts(1, null), wantPrint, user);
-                    made.add(mix);
-                    break;   // 一个工单行目前只有一个半成品;多的话唯一约束会撞,取第一个即可
-                }
-            } catch (RuntimeException e) {
-                // 混料单失败**不回滚组装单**:组装那张已经建好、号也占了,
-                // 整体报错只会让现场以为"什么都没生成"。原因带回前端提示,组装单照常可用。
-                log.warn("混料领料单生成失败(组装单已生成):{}/{} - {}", lineWoNo, line, e.getMessage(), e);
-                // 2026-12-02:现场只要混料这一张时,失败就是失败 —— 不能"报成功却什么都没建"
-                if (onlyMix) throw e;
+        // 2026-12-08:报错要能指出**到底是哪一种**没成 —— 老文案把"没有半成品行"与
+        //   "半成品没维护混料清单"合成一句,现场只能猜(GD-2026-12-0001 的真实原因其实是
+        //   组装清单把半成品写成了成品编码 B-34-04,根本没有 `**TB` 行)。
+        List<String> semiCodes = new ArrayList<>();      // 组装清单里找到的半成品
+        List<String> noMixBom = new ArrayList<>();       // 有半成品、但《混料物料清单》没明细
+        for (Map<String, Object> b : bomLines) {
+            String semiCode = str(b.get("物料编号"));
+            if (!isSemiFinished(semiCode)) continue;
+            semiCodes.add(semiCode);
+            // 半成品自己的混料配方:MixBomService 负责候选归一(**TB / -tb)与清单定位
+            com.yinjia.mes.service.MixBomService.Doc mixBom = mixBomService.of(semiCode);
+            if (mixBom.isEmpty()) {                               // 半成品没维护混料清单 ⇒ 不出单
+                noMixBom.add(semiCode);
+                log.info("工单 {} 第 {} 行的半成品 {} 在《混料物料清单》里没有明细,不生成混料领料单",
+                        lineWoNo, line, semiCode);
+                continue;
             }
-            if (mix == null && onlyMix) {
-                if (semiCodes.isEmpty()) {
-                    // 组装清单里一行 `**TB` 都没有:九成是工艺/BOM 把半成品写成了成品编码
-                    // (成品不可能由它自己组成)。点名产品、给出该有的编码,别让人去翻 BOM。
-                    throw new IllegalStateException("这一行生成不了混料领料单:工单产品 " + productCode
-                            + " 的组装物料清单里没有半成品行 —— 半成品的「子件编码」必须带 **TB(如 "
-                            + productCode + "**TB)。工单 " + lineWoNo + " 第 " + line + " 行 —— "
-                            + "请到 数据建模 → 生产 → 组装物料清单 核对半成品那行(来源写「组装工艺清单 …」的,"
-                            + "先改工艺清单再重新归档),或改选「组装领料」");
-                }
-                throw new IllegalStateException("这一行生成不了混料领料单:半成品 " + String.join("、", noMixBom)
-                        + " 在《混料物料清单》里没有明细。工单 " + lineWoNo + " 第 " + line + " 行 —— "
-                        + "请先在 数据建模 → 生产 → 混料物料清单 维护(或归档对应的烧结工艺清单),或改选「组装领料」");
+            List<Map<String, Object>> mixLines = mixToPickLines(mixBom.lines());
+            if (mixLines.isEmpty()) {                             // 清单行都没有物料编号 ⇒ 不出空单
+                noMixBom.add(semiCode);
+                continue;
             }
+            // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
+            double base = round4(woQty * num(b.get("用量")));
+            String mixNo = mixBom.docNo();
+            // 2026-12-08:清单表头的「超额数量%」已由 MixBomService 乘进 标准用量,
+            // 这里只在明细备注里写明是"含超额",免得现场拿纸面反算时以为系统多领了。
+            String overage = mixBom.lines().isEmpty() ? "" : str(mixBom.lines().get(0).get("超额数量"));
+            String mixLabel = "生产领料·混料物料清单 " + mixNo
+                    + (overage.isEmpty() || "0".equals(overage) ? "" : "（含超额" + overage + "%）");
+            mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
+                    mixLabel, mixNo, "", mixLines, KIND_MIX, base,
+                    new PickOpts(1, null), wantPrint, user);
+            break;   // 一个工单行目前只有一个半成品;多的话唯一约束会撞,取第一个即可
+        }
+        if (mix == null) {
+            if (semiCodes.isEmpty()) {
+                // 组装清单里一行 `**TB` 都没有:九成是工艺/BOM 把半成品写成了成品编码
+                // (成品不可能由它自己组成)。点名产品、给出该有的编码,别让人去翻 BOM。
+                throw new IllegalStateException("这一行生成不了混料领料单:工单产品 " + productCode
+                        + " 的组装物料清单里没有半成品行 —— 半成品的「子件编码」必须带 **TB(如 "
+                        + productCode + "**TB)。工单 " + lineWoNo + " 第 " + line + " 行 —— "
+                        + "请到 数据建模 → 生产 → 组装物料清单 核对半成品那行(来源写「组装工艺清单 …」的,"
+                        + "先改工艺清单再重新归档),或改选「组装领料」");
+            }
+            throw new IllegalStateException("这一行生成不了混料领料单:半成品 " + String.join("、", noMixBom)
+                    + " 在《混料物料清单》里没有明细。工单 " + lineWoNo + " 第 " + line + " 行 —— "
+                    + "请先在 数据建模 → 生产 → 混料物料清单 维护(或归档对应的烧结工艺清单),或改选「组装领料」");
         }
 
-        // 顶层字段以"这次真正生成的那张单"为准:选了混料就取混料那张(单号/明细/打印载荷都对得上)
-        Map<String, Object> out = new LinkedHashMap<>(asm != null ? asm : mix);
+        Map<String, Object> out = new LinkedHashMap<>(mix);
         out.put("工单", wo);
-        // 新结构:数组里是**这次生成/复用的单**(选了类型就只有一张)
-        out.put("单据", made);
-        if (mix != null) out.put("混料单", mix);
+        out.put("单据", List.of(mix));
+        out.put("混料单", mix);
         return out;
     }
 
@@ -891,11 +784,9 @@ public class MobilePickController {
             id = docs.insert(lineWoNo, line, productCode, productName,
                     outNo, null, pickable, user, kind, o.batchNo(), o.prodQty(), bomNo, bomVer);
         } catch (RuntimeException e) {
-            // 并发:另一个手机刚给同一工单行 + 同一类型(+同一批次)建了单。把已存在的还给调用方,
-            // 不要留半截数据(2026-12-11:撞键回落按**批次**取 —— 找未完成的那批)
-            WoPickDocService.PickDoc raced = KIND_MIX.equals(kind)
-                    ? docs.findActive(lineWoNo, line, kind)
-                    : docs.findOpen(lineWoNo, line, kind);
+            // 组装申请的行和数量由用户逐项确认，绝不能把另一张申请当作本次成功。
+            if (!KIND_MIX.equals(kind)) throw e;
+            WoPickDocService.PickDoc raced = docs.findActive(lineWoNo, line, kind);
             if (raced != null) {
                 log.warn("手机扫码生单并发撞唯一约束:{}/{} [{}] 批次{};已回落到既有台账 {}",
                         lineWoNo, line, kind, o.batchNo(), raced.id(), e);
@@ -906,14 +797,6 @@ public class MobilePickController {
 
         // 领料明细落到 wo_pick_line(生产领料单要等提交才生成,见 submit)
         insertPickLines(id, outItems, qtyBase, user);
-        // 2026-12-11 分批生单:用料表上已经填了本次数量 ⇒ 进度当场就把它算作"已填"
-        // (否则刚生成的第 2 批在列表上显示 0/2,现场以为没填进去)
-        int filled = 0;
-        for (Map<String, Object> it : outItems) {
-            if (isSemiFinished(it.get("材料编码"))) continue;
-            if (num(it.get("数量")) > 0) filled++;
-        }
-        if (filled > 0) docs.updateProgress(id, filled, pickable, user);
 
         // 领料部门(2026-11-30 用户口径「没有带领料部门,需要带入领料部门,领料部门默认是
         //   账号的所在部门,可以修改」):生成即把**当前账号所属部门**记到台账上,
@@ -962,48 +845,16 @@ public class MobilePickController {
         static final PickOpts LEGACY = new PickOpts(1, null);
     }
 
-    // ══════════════════════════ ① B 用料表(只读,分批生单的入口) ══════════════════════════
-
-    /**
-     * **组装用料表**(2026-12-11,方案 §2.1;用户口径②「生成领料单的时候能够看到这个,
-     * 然后可以修改当前本批次的内容」)。
-     *
-     * <h3>为什么必须是只读端点</h3>
-     * 原来的 `/generate` **顺手建台账、占 LL 单号** —— 现场"只想看看这张工单要用什么料"就会
-     * 凭空多出一张空单,还得手工作废。所以这里只出数据:不建单、不占号、不写任何表。
-     *
-     * <h3>需求算式与生单逐字一致(方案 §2.1 末段 / §3.5)</h3>
-     * <pre>
-     *   总需求 D   = 单件用量 × 排产数量 pl_sl      (只做展示,不落库)
-     *   本批生产数量 Qb 默认 = pl_sl − Σ(未作废批次的生产数量;历史批次为空按 pl_sl 计)
-     *   本批需求 Db = 单件用量 × Qb                (生单时落 wo_pick_line.需求数量 快照)
-     *   已领      = 已提交待审核 + 已审核过账      (只有组装,按类型隔离;§2.4.1)
-     *   可领      = Db − 已领                      (可为负:超领只提示不拦)
-     * </pre>
-     *
-     * <p>⚠ 前端改「本次生产数量」时**本地**按 `单件用量 × Qb` 重算本批需求,不重复请求;
-     * 传了 {@code prodQty} 就按它算(页面刷新后也能对上)。
-     *
-     * <p>权限:`MOBILE_PICK` 的 view(车间账号就能看,不要求 MOBILE_PICK_CREATE;方案 §2.1)。
-     *
-     * @param woNo    工单号
-     * @param line    工单行号(0 = 取该工单第一行)
-     * @param prodQty 本批生产数量(可空 = 用默认 Qb)
-     */
+    /** 只展示整张工单的物料需求，不占号，也不把请领数量作为成品计划。 */
     @GetMapping("/pickSheet")
     public ApiResult<Map<String, Object>> pickSheet(@RequestParam String woNo,
-                                                    @RequestParam(required = false) Integer line,
-                                                    @RequestParam(required = false) String prodQty) {
-        perm.requirePanelView(PANEL_SELF);
-        return ApiResult.ok(pickSheetOf(woNo, line == null ? 0 : line, prodQty));
+                                                    @RequestParam(required = false) Integer line) {
+        perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
+        requireLedger();
+        return ApiResult.ok(pickSheetOf(woNo, line == null ? 0 : line));
     }
 
-    /**
-     * 用料表的实际取数(生单时也用它,保证"看到的"与"生出来的"同源 —— 方案 §2.1 末段)。
-     *
-     * @param prodQtyArg 本批生产数量原文(空 = 默认)
-     */
-    private Map<String, Object> pickSheetOf(String woNo, int line, String prodQtyArg) {
+    private Map<String, Object> pickSheetOf(String woNo, int line) {
         String lineWoNo = str(woNo);
         if (lineWoNo.isEmpty()) throw new IllegalArgumentException("请先扫描或输入工单号");
         Map<String, Object> wo = resolveWoLine(lineWoNo, line);
@@ -1013,71 +864,7 @@ public class MobilePickController {
         double plSl = num(wo.get("排产数量"));
 
         WorkOrderBomService.Bom bom = bomService.ofRow(wo.get("行id"), productCode);
-        List<Map<String, Object>> pickLines = toPickLines(bom.lines());
-
-        // 本批生产数量:默认 = Q − Σ(未作废批次),允许超产(只提示)
-        double usedQty = docs.sumBatchProdQty(lineWoNo, lineNo, plSl);
-        double defaultQb = round4(Math.max(0, round4(plSl - usedQty)));
-        double qb = str(prodQtyArg).isEmpty() ? defaultQb : round4(num(prodQtyArg));
-
-        // 已领(只算组装;§12-16「同码物料隔离」—— 结构上必须按类型分开,不能把混料量混进来)
-        Map<String, Double> picked = pickedQtyByCode(lineWoNo, lineNo, KIND_ASSEMBLY);
-        var reserved = progress.reservations(lineWoNo, lineNo);
-
-        List<Map<String, Object>> rows = new ArrayList<>();
-        double needSum = 0, qtySum = 0, pickedSum = 0, unpaidTotal = 0, askedSum = 0, remainSum = 0;
-        int idx = 0;
-        for (Map<String, Object> b : pickLines) {
-            String code = str(b.get("物料编号"));
-            idx++;
-            boolean semi = isSemiFinished(code);
-            double unit = num(b.get("用量"));
-            double totalNeed = round4(unit * plSl);        // 总需求 D(展示)
-            double batchNeed = round4(unit * qb);          // 本批计划对应的参考用量
-            double got = round4(picked.getOrDefault(code, 0d));     // 已领 = 已提交待审核 + 已审核过账
-            var pending = reserved.get(code);
-            double outstanding = pending == null ? 0 : pending.remaining();
-            double deducted = semi ? 0 : round4(got + outstanding);
-            double asked = pending == null ? 0 : pending.asked();
-            double remain = semi ? 0 : round4(totalNeed - deducted);
-            // 本批「需求数量」的**建议值**:
-            //   · 本批计划数量 > 0 ⇒ min(本批计划对应的参考用量, 剩余) —— 计划做少量就按参考,
-            //     剩余不多就按剩余(免得一点就超);
-            //   · 本批计划数量 = 0(上一批已把排产量排满,或现场没填)⇒ 直接按**剩余**:
-            //     用户口径「没达到总需求数量就要能一直扣减」—— 不能因为计划数量是 0 就扣不动了。
-            //   两种情况现场都能再手工改(超剩余只提示,不拦)。
-            double suggest = semi ? 0
-                    : (batchNeed > 0
-                        ? round4(Math.max(0, Math.min(batchNeed, remain)))
-                        : round4(Math.max(0, remain)));
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("行序", idx);
-            m.put("物料编码", code);
-            m.put("物料名称", str(b.get("物料名")));
-            m.put("规格型号", str(b.get("物料规格")));
-            m.put("计量单位", str(b.get("计量单位")));
-            m.put("单件用量", unit);
-            // 损耗量不参与计算(方案 §2.3 用户口径「不管有没有损耗量,他现在能不能超额领取,能就不管」)
-            m.put("损耗量", 0);
-            // 需求:半成品**只显示不领料**(方案 §2.2 / §5 线框里那一行是「—」)⇒ 全部给 0,
-            //   页面才不会出现"半成品也要领 100 支"的错觉。
-            m.put("需求数量", semi ? 0 : batchNeed);        // 本批计划对应的参考用量(改计划数量时前端本地重算)
-            m.put("总需求数量", semi ? 0 : totalNeed);       // 总需求 D = 用量 × 排产数量
-            m.put("已请领数量", asked);                      // 有效请领（手工结单释放待领）
-            m.put("已领数量", got);                          // Σ 已提交待审核 + 已审核过账
-            m.put("已扣减数量", deducted);                   // 已领 + 各未完成批次的待领之和
-            m.put("剩余数量", remain);                       // 总需求 − 已扣减(可为负)
-            m.put("建议数量", suggest);                      // 行上输入框的默认值
-            m.put("可领数量", remain);                       // 兼容旧键(= 剩余;前端超需求判断用它)
-            m.put("是否半成品", semi);
-            rows.add(m);
-            if (semi) continue;
-            needSum += batchNeed;
-            pickedSum += got;
-            unpaidTotal += totalNeed;
-            askedSum += asked;
-            remainSum += remain;
-        }
+        var rows = demand.rows(lineWoNo, lineNo, plSl, toPickLines(bom.lines()));
 
         // 批次卡片(组装各批;方案 §4.1「同类型一行变多行必须标第 N 批」)
         List<Map<String, Object>> batches = new ArrayList<>();
@@ -1088,8 +875,6 @@ public class MobilePickController {
             m.put("批次号", d.batchNo());
             m.put("状态", d.state());
             m.put("领料单号", d.outNo());
-            m.put("生产数量", d.prodQty());          // null = 历史批次未记录(页面标「历史批次」)
-            m.put("历史批次", d.prodQty() == null);
             m.put("完成方式", d.finishMode());
             m.put("物料项数", d.itemCount());
             m.put("已领项数", d.doneCount());
@@ -1101,9 +886,9 @@ public class MobilePickController {
         WoPickDocService.PickDoc firstBatch = docs.firstAssemblyBatch(lineWoNo, lineNo);
         Map<String, Object> bomChanged = null;
         String curVer = str(bom.version());
-        String curNo = "临时工单".equals(bom.source()) ? "" : bom.docNo();
-        if (firstBatch != null && !str(firstBatch.bomNo()).isEmpty() && !curNo.isEmpty()
-                && !curNo.equals(str(firstBatch.bomNo()))) {
+        String curNo = bom.temporary() ? "" : str(bom.docNo());
+        if (firstBatch != null && (!str(firstBatch.bomNo()).equals(curNo)
+                || !str(firstBatch.bomVer()).equals(curVer))) {
             bomChanged = new LinkedHashMap<>();
             bomChanged.put("首批单据编号", firstBatch.bomNo());
             bomChanged.put("首批版本号", firstBatch.bomVer());
@@ -1122,178 +907,56 @@ public class MobilePickController {
         bomView.put("版本号", curVer);
         out.put("BOM", bomView);
         out.put("行", rows);
-        out.put("生产数量", qb);                 // 本批**计划**数量(前端可改;字段名沿用旧键)
-        out.put("默认生产数量", defaultQb);
+        int next = docs.nextBatchNo(lineWoNo, lineNo, KIND_ASSEMBLY);
         out.put("总计划生产数量", plSl);
-        out.put("已排定生产数量", round4(usedQty));  // Σ(未作废批次)
-        out.put("超计划", round4(usedQty + qb) > plSl + 0.0001);
-        out.put("总需求合计", round4(unpaidTotal));
-        out.put("本批需求合计", round4(needSum));      // 本批计划对应的参考用量合计
-        out.put("已请领合计", round4(askedSum));       // 有效请领（手工结单释放待领）(= 已扣减掉的总需求)
-        out.put("已领合计", round4(pickedSum));
-        out.put("剩余总需求", round4(remainSum));      // Σ(总需求 − 已领 + 各未完成批次的待领之和),可为负
         out.put("批次", batches);
-        out.put("下一批次号", docs.nextBatchNo(lineWoNo, lineNo, KIND_ASSEMBLY));
+        out.put("下一批次号", next);
+        out.put("申请版本", WoPickDemandService.revision(lineWoNo, lineNo, wo.get("行id"), productCode,
+                plSl, bomView, next, rows));
         out.put("BOM已变更", bomChanged);
         return out;
     }
 
-    /**
-     * 组装**分批生单**(2026-12-11,方案 §3.2)。
-     *
-     * <p>用户口径②「生成领料单的时候能够看到这个,然后可以修改当前本批次的内容」+
-     * ⑤「分批……相当于增加了一个领料台账」⇒ 每批一张台账(批次号 1/2/3),
-     * 只登记正数需求，实际发放在扫码环节逐轮确认。
-     *
-     * @param body {woNo, line, 生产数量?, 行:[{物料编码, 数量, 行序?}], 打印?}
-     * @return {id, 批次号, 领料单号, 工单, 本批明细, 已领合计, 剩余需求, 打印}
-     */
+    /** 同一工单行串行申请。以锁内重新取到的 BOM 和占用量为准，重复提交旧版本不会再占用。 */
     @PostMapping("/generateBatch")
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
+    @SuppressWarnings("unchecked")
     public ApiResult<Map<String, Object>> generateBatch(@RequestBody Map<String, Object> body) {
-        perm.requirePanelView(PANEL_SELF);
-        perm.requireAnyPerm(PANEL_SELF, "生成领料/退料单", "create");
+        perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_PICK_CREATE, "提交请领", "create");
         requireLedger();
-
         String woNo = str(body.get("woNo"));
-        int wantLine = toInt(body.get("line"));
-        if (woNo.isEmpty()) throw new IllegalArgumentException("请先扫描或输入工单号");
-        boolean wantPrint = !Boolean.FALSE.equals(body.get("打印"));
-
-        // 现场勾选/改过的行:{物料编码 → {数量, 行序}}
-        Map<String, Map<String, Object>> chosen = new LinkedHashMap<>();
-        if (body.get("行") instanceof List<?> list) {
-            for (Object o : list) {
-                if (!(o instanceof Map<?, ?> m)) continue;
-                String code = str(m.get("物料编码"));
-                if (code.isEmpty()) continue;
-                double q = round4(num(m.get("数量")));
-                if (q <= 0) continue;      // 数量 0 = 本批不发(方案 §3.1「100 清零 = 本批不发」)
-                Map<String, Object> c = new LinkedHashMap<>();
-                c.put("数量", q);
-                c.put("行序", toInt(m.get("行序")));
-                chosen.put(code, c);
-            }
-        }
-        if (chosen.isEmpty()) {
-            throw new IllegalArgumentException("请至少勾选一行物料并填写本次数量(全部为 0 = 本批不发,无需生单)");
-        }
-
-        Map<String, Object> wo = resolveWoLine(woNo, wantLine);
-        String lineWoNo = str(wo.get("工单号"));
-        int line = toInt(wo.get("工单行号"));
-        double plSl = num(wo.get("排产数量"));
-        if (plSl <= 0) {
-            throw new IllegalStateException("工单 " + lineWoNo + " 第 " + line + " 行未排产(排产数量为 0),不能开领料单");
-        }
-        if ("Y".equalsIgnoreCase(str(wo.get("完工状态")))) {
-            throw new IllegalStateException("工单 " + lineWoNo + " 第 " + line + " 行已结案,不能再开领料单");
-        }
-
-        lockWorkOrderLine(lineWoNo, line);
-        double left = round4(Math.max(0, plSl - docs.sumBatchProdQty(lineWoNo, line, plSl)));
-        double qb = str(body.get("生产数量")).isEmpty() ? left : round4(num(body.get("生产数量")));
-        if (qb < 0 || (qb == 0 && left > 0)) throw new IllegalStateException("本批计划数量必须大于 0");
-        // BOM(与 pickSheet 同源)
-        WorkOrderBomService.Bom bom = bomService.ofRow(wo.get("行id"), str(wo.get("物料编码")));
-        if (bom.isEmpty()) {
-            throw new IllegalStateException("该工单行没有任何可用物料清单,无法生成领料单:工单 " + lineWoNo
-                    + " 第 " + line + " 行;请先维护《组装物料清单》或用「临时工单」录入所需物料");
-        }
-        List<Map<String, Object>> pickLines = toPickLines(bom.lines());
-        if (qb == 0) {
-            var pending = progress.reservations(lineWoNo,line);
-            var issued = pickedQtyByCode(lineWoNo,line,KIND_ASSEMBLY);
-            boolean hasRemaining = pickLines
-                    .stream().anyMatch(b -> {
-                        String code = str(b.get("物料编号"));
-                        return chosen.containsKey(code) && round4(num(b.get("用量"))*plSl - issued.getOrDefault(code,0d)
-                                - (pending.containsKey(code) ? pending.get(code).remaining() : 0)) > 0;
-                    });
-            if (!hasRemaining) throw new IllegalStateException("请勾选仍有剩余需求的物料");
-        }
-
-        List<Map<String, Object>> use = new ArrayList<>();
-        List<String> noUnit = new ArrayList<>();
-        List<String> unknown = new ArrayList<>(chosen.keySet());
-        for (Map<String, Object> b : pickLines) {
-            String code = str(b.get("物料编号"));
-            Map<String, Object> c = chosen.get(code);
-            if (c == null) continue;
-            unknown.remove(code);
-            if (isSemiFinished(code)) {
-                throw new IllegalStateException("物料 " + code + " 是半成品(编码含 **TB),本厂不入库、不需要领料:"
-                        + "这一行只作展示,请在用料表上取消勾选");
-            }
-            if (str(b.get("计量单位")).isEmpty()) noUnit.add(code);
-            Map<String, Object> row = new LinkedHashMap<>(b);
-            // 🔴 2026-12-11 二期(用户口径「生成组装领料单是需要能够填写当前提交的领料单的**需求数量**
-            //   而不是领取数量」):用料表上填的那个数 = **本批请领数量** ⇒ 落 `wo_pick_line.需求数量`
-            //   (纸面「请领数量」就是它)。**实发(实领数量)一律从 0 起**,由现场在单据页
-            //   扫物料码 + 勾批次后再填 —— 库存账是 (物料,仓库,批号) 三级,生单时没有批次依据。
-            //   ⇒ 这里**不**传 `本次数量` 键,createPickDoc 会给 实领 = 0。
-            row.put("需求数量", round4(num(c.get("数量"))));
-            row.put("需求说明", "本批请领");
-            use.add(row);
-        }
-        if (!unknown.isEmpty()) {
-            throw new IllegalStateException("下列物料不在这张工单行的 BOM 里,不能在生产领料里发:"
-                    + String.join("、", unknown) + "(非 BOM 物料请走「其他领料」)");
-        }
-        if (use.isEmpty()) throw new IllegalStateException("勾选的行在这张 BOM 里一个都没对上,请刷新用料表后重试");
-        if (!noUnit.isEmpty()) {
-            throw new IllegalStateException("下列物料在存货档案里没有计量单位,无法生成领料单:"
-                    + String.join("、", noUnit) + ";请先到 基础资料 → 存货档案 补上单位");
-        }
-
-        String user = currentUserName();
-        String bomLabel = "临时工单".equals(bom.source()) ? "临时工单用料" : "组装工艺清单 " + bom.docNo();
-        String bomNo = "临时工单".equals(bom.source()) ? "" : bom.docNo();
-        String bomVer = str(bom.version());
-
-        int batchNo = docs.nextBatchNo(lineWoNo, line, KIND_ASSEMBLY);
-        Map<String, Object> made = createPickDoc(wo, str(wo.get("物料编码")), str(wo.get("产品名称")),
-                "生产领料·" + bomLabel, bomNo, bomVer, use, KIND_ASSEMBLY, qb,
-                new PickOpts(batchNo, qb), wantPrint, user);
-
-        // 回执:本批明细 + 已领合计 + 剩余需求(方案 §3.2 的返回形状)
-        Map<String, Double> picked = pickedQtyByCode(lineWoNo, line, KIND_ASSEMBLY);
-        List<Map<String, Object>> detail = new ArrayList<>();
-        var pendingByCode = progress.reservations(lineWoNo,line);
-        double pickedSum = 0, remaining = 0;
-        for (Map<String, Object> b : pickLines) {
-            String code = str(b.get("物料编号"));
-            if (isSemiFinished(code)) continue;
-            double totalNeed = round4(num(b.get("用量")) * plSl);
-            var reservation = pendingByCode.get(code);
-            remaining += totalNeed - picked.getOrDefault(code,0d) - (reservation == null ? 0 : reservation.remaining());
-            pickedSum += picked.getOrDefault(code, 0d);
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("物料编码", code);
-            m.put("物料名称", str(b.get("物料名")));
-            m.put("计量单位", str(b.get("计量单位")));
-            m.put("总需求数量", totalNeed);
-            m.put("已领数量", round4(picked.getOrDefault(code, 0d)));
-            Map<String, Object> c = chosen.get(code);
-            // 本批请领数量(现场在用料表上填的那个数)—— 它就是这张单的「请领数量」
-            m.put("请领数量", c == null ? 0d : c.get("数量"));
-            m.put("本批发放", c != null);
-            detail.add(m);
-        }
-        Map<String, Object> out = new LinkedHashMap<>(made);
-        out.put("本批明细", detail);
-        out.put("已领合计", round4(pickedSum));
-        out.put("剩余需求", round4(remaining));
-        out.put("生产数量", qb);
-        return ApiResult.ok(out);
+        int line = toInt(body.get("line"));
+        if (woNo.isEmpty() || !body.containsKey("line")) throw new IllegalArgumentException("请先选择工单行");
+        if (body.containsKey("生产数量") || str(body.get("申请版本")).isEmpty())
+            throw new IllegalArgumentException("请更新客户端，按物料填写请领数量");
+        demand.lockOrder(woNo, line);
+        var sheet = pickSheetOf(woNo, line);
+        var wo = (Map<String,Object>) sheet.get("工单");
+        var bom = (Map<String,Object>) sheet.get("BOM");
+        String no = str(bom.get("单据编号"));
+        String version = str(bom.get("版本号"));
+        if (line != toInt(wo.get("工单行号")) || num(wo.get("排产数量")) <= 0
+                || "Y".equalsIgnoreCase(str(wo.get("完工状态"))))
+            throw new IllegalStateException("工单行未排产或已结案，不能再请领");
+        if (!no.equals(str(body.get("BOM单据编号"))) || !version.equals(str(body.get("BOM版本号")))
+                || !sheet.get("申请版本").equals(body.get("申请版本")))
+            throw new IllegalStateException("工单用料或申请进度已变化，请刷新并核对后重新申请");
+        var selected = demand.select((List<Map<String,Object>>) sheet.get("行"), body.get("行"));
+        String label = "临时工单".equals(bom.get("来源")) ? "临时工单用料" : "组装工艺清单 " + no;
+        return ApiResult.ok(createPickDoc(wo, str(wo.get("物料编码")), str(wo.get("产品名称")),
+                "生产领料·" + label, no, version, selected, KIND_ASSEMBLY, 0d,
+                new PickOpts(toInt(sheet.get("下一批次号")), 0d), !Boolean.FALSE.equals(body.get("打印")), currentUserName()));
     }
 
     @PostMapping("/close")
     @org.springframework.transaction.annotation.Transactional
     public ApiResult<Map<String,Object>> close(@RequestBody Map<String,Object> body) {
         perm.requirePanelView(PANEL_SELF);
-        perm.requireAnyPerm(PANEL_SELF,"提交转生产领料单","submit");
+        perm.requireAnyPerm(PANEL_SELF,"提交本轮发料","submit");
         long id = toLong(body.get("id"));
+        var doc = lockIssue(id);
+        WoPickDemandService.checkVersion(body, doc, pickLinesOf(doc));
         progress.close(id,currentUserName());
         return ApiResult.ok(Map.of("id",id,"已结单",true,"状态",WoPickDocService.STATE_DONE));
     }
@@ -1302,87 +965,31 @@ public class MobilePickController {
     @org.springframework.transaction.annotation.Transactional
     public ApiResult<Map<String,Object>> reopen(@RequestBody Map<String,Object> body) {
         perm.requirePanelView(PANEL_SELF);
-        perm.requireAnyPerm(PANEL_SELF,"提交转生产领料单","submit");
+        perm.requireAnyPerm(PANEL_SELF,"提交本轮发料","submit");
         long id = toLong(body.get("id"));
+        var doc = lockIssue(id);
+        WoPickDemandService.checkVersion(body, doc, pickLinesOf(doc));
+        checkOrder(doc,true);
         progress.reopen(id,currentUserName());
         return ApiResult.ok(Map.of("id",id,"状态",WoPickDocService.STATE_OPEN));
     }
 
-    /**
-     * 对**工单行**加锁(方案 §13.1):并发生单时把「取批次号 MAX+1 → 建台账」串行化。
-     *
-     * <p>为什么要锁在 {@code plang} 那一行而不是台账:台账行在"还没有这一批"时**不存在**,
-     * 锁不住;而工单行一定存在,且正是并发的公共键。
-     *
-     * <p>⚠ 锁的生效依赖**事务**:本方法在 {@code generateBatch} 里被直接调用而没有外层事务时,
-     * UPDLOCK 会随语句结束释放。真正的兜底是唯一索引 {@code UX_wo_pick_doc_wo}
-     * (撞键后回落到"未完成的那批"),见 {@link #createPickDoc} 的 catch。
-     */
-    private void lockWorkOrderLine(String woNo, int line) {
-        try {
-            jdbc.queryForList("SELECT id FROM dbo.plang WITH (UPDLOCK, ROWLOCK) WHERE pl_no = ? AND pl_xc = ?",
-                    woNo, line);
-        } catch (RuntimeException e) {
-            log.warn("[分批生单] 工单行加锁失败(继续,靠唯一索引兜底):{}/{} {}", woNo, line, e.getMessage());
-        }
+    private WoPickDocService.PickDoc lockIssue(long id) {
+        var d = docs.byId(id);
+        if (d == null) throw new IllegalArgumentException("没有找到这张申请，请刷新后重试");
+        if (!KIND_MIX.equals(d.pickKind())) demand.lockOrder(d.woNo(),d.woLine());
+        return progress.lock(id);
     }
 
-    /**
-     * 按**领料类型**汇总该工单行的「已领」(方案 §2.4.1,唯一口径)。
-     *
-     * <pre>
-     *   已领 = 已提交待审核(草稿材料出库单) + 已审核过账(shr 非空)
-     *        —— 两者都是"活着的出库单",一份 SQL 就能同时算上
-     *   未提交的 wo_pick_line.实领数量 **不计入**(它只在本页「本次」列显示)
-     * </pre>
-     *
-     * <p>🔴 必须**按类型分开**(方案 §12-16「同码物料隔离」):组装表只算组装批次的量,
-     * 混料进度只算混料。虽然实测当前两个清单没有同编码(`INTERSECT` = 0),但结构上不保证,
-     * 一旦 BOM 改出同码就会串账。
-     *
-     * <p>领料类型的判定顺序:`bd_material_out.领料类型` → 轮次表 → 台账
-     * (老单没写这一列时靠后两者兜底,`COALESCE` 依次取)。
-     *
-     * @param kind 空 = 不按类型过滤(退料按工单行跨类型汇总时用)
-     * @return 物料编码 → 已领数量
-     */
-    private Map<String, Double> pickedQtyByCode(String woNo, int line, String kind) {
-        Map<String, Double> out = new LinkedHashMap<>();
-        String wo = str(woNo);
-        if (wo.isEmpty()) return out;
-        boolean hasRound = rounds.tableReady();
-        String k = kind == null ? "" : kind.trim();
-        String sql = "SELECT ISNULL(l.材料编码,N'') AS 编码, SUM(ISNULL(l.数量,0)) AS qty"
-                + " FROM dbo.bl_material_out l"
-                + " JOIN dbo.bd_material_out h ON h.单据编号 = l.单据编号"
-                + (hasRound
-                    ? " LEFT JOIN dbo.wo_pick_round r ON r.领料单号 = h.单据编号 AND ISNULL(r.asp_cancel,'N') <> 'Y'"
-                      + " LEFT JOIN dbo.wo_pick_doc dr ON dr.id = r.台账id"
-                    : "")
-                + " LEFT JOIN dbo.wo_pick_doc dl ON dl.领料单号 = h.单据编号 AND ISNULL(dl.asp_cancel,'N') <> 'Y'"
-                + " LEFT JOIN dbo.yj_doc_status s ON s.panel_code = N'MATERIAL_OUT' AND s.doc_no = h.单据编号"
-                + " WHERE h.加工单号 = ? AND h.工单行号 = ?"
-                + "   AND ISNULL(l.asp_cancel,'N') <> 'Y' AND ISNULL(h.asp_cancel,'N') <> 'Y'"
-                + "   AND ISNULL(s.canceled,'N') <> 'Y'";
-        List<Object> args = new ArrayList<>();
-        args.add(wo);
-        args.add(line);
-        if (!k.isEmpty()) {
-            // COALESCE 顺序:单据头上的类型 → 轮次所属台账 → 单号所属台账 → 默认组装
-            sql += " AND COALESCE(NULLIF(ISNULL(h.领料类型,N''),N''),"
-                    + (hasRound ? " dr.领料类型," : "")
-                    + " dl.领料类型, N'" + KIND_ASSEMBLY + "') = ?";
-            args.add(k);
-        }
-        sql += " GROUP BY ISNULL(l.材料编码,N'')";
-        try {
-            for (Map<String, Object> r : jdbc.queryForList(sql, args.toArray())) {
-                out.put(str(r.get("编码")), round4(num(r.get("qty"))));
-            }
-        } catch (RuntimeException e) {
-            throw new IllegalStateException("读取已领数量失败，请刷新后重试",e);
-        }
-        return out;
+    private void checkOrder(WoPickDocService.PickDoc doc, boolean reopen) {
+        if (KIND_MIX.equals(doc.pickKind())) return;
+        var wo = resolveWoLine(doc.woNo(), doc.woLine());
+        double plan = num(wo.get("排产数量"));
+        if (plan <= 0 || "Y".equalsIgnoreCase(str(wo.get("完工状态"))))
+            throw new IllegalStateException("工单行未排产或已结案，不能发料");
+        var bom = bomService.ofRow(wo.get("行id"), str(wo.get("物料编码")));
+        var rows = demand.rows(doc.woNo(), doc.woLine(), plan, toPickLines(bom.lines()));
+        WoPickDemandService.checkOrder(rows,progress.balances(doc.id()),reopen);
     }
 
     /**
@@ -1490,9 +1097,7 @@ public class MobilePickController {
             double need = it.get("需求数量") != null
                     ? num(it.get("需求数量"))
                     : bomUsageOf(str(it.get("明细备注")));
-            // 实领数量:2026-12-11 分批生单时现场在**用料表上就填了本次数量**(item 的「数量」),
-            //   它落库就是"本批要发的量";老的整单生单流程不带这个数(恒 0,等现场扫码)。
-            double qty = it.get("数量") != null ? num(it.get("数量")) : 0d;
+            double qty = 0d; // 申请不预填实发，只有仓库扫码后才写实领数量。
             jdbc.update("INSERT INTO dbo.wo_pick_line"
                             + " (单头id, 行号, 物料编码, 物料名称, 规格型号, 计量单位,"
                             + "  需求数量, 实领数量, 仓库, 仓库编码, 批号, 明细备注,"
@@ -1558,22 +1163,24 @@ public class MobilePickController {
                                                  @RequestParam(required = false) Integer line,
                                                  @RequestParam(required = false) String kind,
                                                  @RequestParam(required = false) String docNo) {
-        perm.requirePanelView(PANEL_SELF);
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_RETURN);
         String no = str(woNo);
         String wantDocNo = str(docNo);
         // 2026-12-11:码的第 5 段(本轮单号)优先 —— 混料每轮一张单,扫出来要打开**那一轮**
         //   所在的那张台账(方案 §11.2「定位」:先查 wo_pick_round.领料单号 → 回台账 → 打开该轮明细;
-        //   查不到再退回按工单定位)。
+        //   指定单号未命中时提示核对纸面码)。
         if (!wantDocNo.isEmpty()) {
             Map<String, Object> hit = locateByDocNo(wantDocNo);
-            if (hit != null) return ApiResult.ok(hit);
-            if (no.isEmpty()) {
-                Map<String, Object> miss = new LinkedHashMap<>();
-                miss.put("found", false);
-                miss.put("candidates", List.of());
-                miss.put("hint", "no-doc");
-                return ApiResult.ok(miss);
+            if (hit != null) {
+                var d = docs.byId(toLong(hit.get("id")));
+                String expectedKind = pickKindOf(kind);
+                if (d != null && (no.isEmpty() || no.equalsIgnoreCase(d.woNo()))
+                        && (line == null || line <= 0 || line == d.woLine())
+                        && (expectedKind.isEmpty() || expectedKind.equals(d.pickKind())))
+                    return ApiResult.ok(hit);
             }
+            // 纸面码已指定申请，不能退回到同工单的另一张申请。
+            return ApiResult.ok(Map.of("found",false,"candidates",List.of(),"hint","no-doc"));
         }
         if (no.isEmpty()) throw new IllegalArgumentException("请先扫描或输入工单号");
         String wantKind = pickKindOf(kind);
@@ -1662,6 +1269,7 @@ public class MobilePickController {
         // ① 先查**轮次表**(混料第 2 轮起的号只在这里)
         WoPickRoundService.Round r = rounds.byOutNo(no);
         if (r != null) {
+            if (r.canceled()) return null;
             WoPickDocService.PickDoc d = docs.byId(r.docId());
             if (d != null && !WoPickDocService.STATE_VOID.equals(str(d.state()))) {
                 Map<String, Object> out = locateResult(List.of(d), "轮次单号", no);
@@ -1769,7 +1377,7 @@ public class MobilePickController {
      */
     @GetMapping("/doc")
     public ApiResult<Map<String, Object>> doc(@RequestParam long id) {
-        perm.requirePanelView(PANEL_SELF);
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE);
         requireLedger();
         WoPickDocService.PickDoc d = docs.byId(id);
         if (d == null) throw new IllegalArgumentException("没有找到这张单据(可能已作废)");
@@ -1811,6 +1419,7 @@ public class MobilePickController {
         out.put("轮次",history);
         out.put("已提交次数", (int) roundList.stream().filter(r -> !r.canceled()).count());
         List<Map<String,Object>> pickLines = pickLinesOf(d);
+        out.put("revision", WoPickDemandService.issueVersion(d,pickLines));
         progress.enrich(List.of(out));
         out.put("可重开", WoPickDocService.STATE_DONE.equals(d.state()) &&
                 (WoPickDocService.FINISH_CLOSE.equals(d.finishMode()) ||
@@ -1839,13 +1448,8 @@ public class MobilePickController {
             it.put("可退数量", round4(Math.max(0,num(it.get("已提交数量"))-ret)));
         }
         out.put("领料明细", pickLines);
-        // 领料部门(2026-11-24 用户口径「扫码填表关联领料部门,领料部门根据账号所属部门来填入」;
-        //   2026-11-30 追加「默认是**组织结构里**账号的部门,之后才是下拉可改」)⇒ 取值顺序:
-        //   ① 台账上那份(生成时已按组织架构写入账号部门,手机端改的也是它);
-        //   ② 已提交的单读它自己那张生产领料单头的部门编码(别人可能代填过);
-        //   ③ 都没有 ⇒ 当前账号在组织架构里的部门。
-        //   名称与编码分开取:组织架构(yj_dept)只有名称,金蝶编码(bm)按同名尽力匹配、可能为空。
-        Dept cur = deptOf(currentUserName());
+        // 老单没有台账部门时取申请人所属部门，不取仓管员部门。
+        Dept cur = deptOf(d.creator());
         String deptCode = str(d.deptCode());
         String deptName = str(d.deptName());
         if (deptCode.isEmpty() && deptName.isEmpty()) { deptCode = cur.code(); deptName = cur.name(); }
@@ -1881,7 +1485,7 @@ public class MobilePickController {
      */
     @GetMapping("/myDept")
     public ApiResult<Map<String, Object>> myDept() {
-        perm.requirePanelView(PANEL_SELF);
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET");
         Dept d = deptOf(currentUserName());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", d.id());
@@ -1901,7 +1505,7 @@ public class MobilePickController {
      */
     @GetMapping("/depts")
     public ApiResult<List<Map<String, Object>>> depts() {
-        perm.requirePanelView(PANEL_SELF);
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET");
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             for (Map<String, Object> r : jdbc.queryForList(
@@ -1939,14 +1543,18 @@ public class MobilePickController {
      * @return {领料部门, 领料部门名称}(落库后的值)
      */
     @PostMapping("/dept")
+    @org.springframework.transaction.annotation.Transactional
     public ApiResult<Map<String, Object>> setDept(@RequestBody Map<String, Object> body) {
-        perm.requirePanelView(PANEL_SELF);
+        perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_PICK_CREATE, "提交请领", "create");
         requireLedger();
         long id = toLong(body.get("id"));
         String outNo = str(body.get("outNo"));
         WoPickDocService.PickDoc d = id > 0 ? docs.byId(id)
                 : (outNo.isEmpty() ? null : docs.findByOutNo(outNo));
         if (d == null) throw new IllegalArgumentException("没有找到这张领料单(可能已作废)");
+        d = progress.lock(d.id());
+        if (!rounds.ofDoc(d.id()).isEmpty()) throw new IllegalStateException("已开始发料，不能修改领料部门");
         if (!WoPickDocService.STATE_OPEN.equals(str(d.state()))) {
             throw new IllegalStateException("这张单已经提交(状态:" + d.state() + "),部门不能再改");
         }
@@ -1980,7 +1588,7 @@ public class MobilePickController {
     /**
      * 扫本单物料，返回本轮数量、累计已领、待领以及分批出库可用量。
      * 领料的「允许上限」保留给旧端，新端按库存提示并允许确认后继续。
-     * @param body {id:台账主键, code:物料编码, batch:码里带的批次(可空), side:pick|back}
+     * @param body {id:台账主键, code:物料编码, batch:码里带的批次(可空), side:pick}
      */
     @PostMapping("/scanMaterial")
     public ApiResult<Map<String, Object>> scanMaterial(@RequestBody Map<String, Object> body) {
@@ -1989,7 +1597,7 @@ public class MobilePickController {
         requireLedger();
         long id = toLong(body.get("id"));
         String raw = str(body.get("code"));
-        String side = "back".equals(str(body.get("side"))) ? "back" : "pick";
+        if ("back".equals(str(body.get("side")))) throw new IllegalArgumentException("退料请使用生产退料页面");
         if (id <= 0) throw new IllegalArgumentException("单据标识缺失,请重新打开单据");
         if (raw.isEmpty()) throw new IllegalArgumentException("请先扫描或输入物料编码");
 
@@ -2021,12 +1629,10 @@ public class MobilePickController {
             // 之前这里只笼统报"已经提交,不能再改数量";现在把"该走哪条路"直接告诉调用方 ——
             // 用户报障「已完成的进去扫码应该是其他入库才对」,根因之一就是界面在完成态仍走领料分支。
             throw new IllegalStateException("这张领料台账已完成，不能再改领料数量。"
-                    + "如需退料，请在出库审批后使用「开始退料」。");
+                    + "如需退料，请在出库审批后使用「生产退料」。");
         }
 
-        // ① 这个物料码必须在**本单的明细里**(领料/退料各自的明细) —— 「对应的物料码存在」的第一个含义
-        String no = "back".equals(side) ? d.backNo() : d.outNo();
-        List<Map<String, Object>> items = "back".equals(side) ? linesOf(no, side) : pickLinesOf(d);
+        List<Map<String, Object>> items = pickLinesOf(d);
         Map<String, Object> hit = null;
         for (Map<String, Object> it : items) {
             if (code.equals(str(it.get("编码")))) { hit = it; break; }
@@ -2047,11 +1653,11 @@ public class MobilePickController {
                 // 提示不出来不影响主流程
             }
             throw new IllegalStateException("物料 " + code + " 不在本单的"
-                    + ("back".equals(side) ? "退料" : "领料") + "明细里:请核对是否扫错了料(本单只含"
+                    + "发料明细里:请核对是否扫错了料(本单只含"
                     + (KIND_MIX.equals(str(d.pickKind())) ? "混料" : "组装") + "BOM表里的用料)" + hint);
         }
         // 半成品:只显示、不领料、可跳过(2026-11-16 用户口径)
-        if (!"back".equals(side) && isSemiLine(hit)) {
+        if (isSemiLine(hit)) {
             throw new IllegalStateException("物料 " + code + " 是半成品(编码含 **TB),本厂不入库、不需要领料:"
                     + "这一行只作展示,直接跳过即可");
         }
@@ -2076,10 +1682,8 @@ public class MobilePickController {
         out.put("已提交数量", num(hit.get("已提交数量")));
         out.put("待领数量", Math.max(0, round4(num(hit.get("BOM用量")) - num(hit.get("已提交数量")))));
         out.put("当前数量", num(hit.get("数量")));
-        // 允许上限:领料看库房有多少;退料看这单领了多少(退料不能退得比领的多)
-        double cap = "back".equals(side) ? num(hit.get("数量")) : total;
         out.put("可用总量", total);
-        out.put("允许上限", round4(Math.max(0, cap)));
+        out.put("允许上限", out.get("待领数量"));
         out.put("批次", stock.isEmpty() ? progress.warehouseChoices() : stock);
         out.put("扫到批次", batchOfCode);
         return ApiResult.ok(out);
@@ -2089,7 +1693,7 @@ public class MobilePickController {
      * 扫物料后保存这一行的数量(可多次调用:扫一次填一次)。
      *
      * 领料超出库存时记录警告，退料仍受已领数量限制。
-     * @param body {id, side:pick|back, code, qty, batches:[{批号,仓库,仓库编码,数量}]}
+     * @param body {id, side:pick, code, qty, batches:[{批号,仓库,仓库编码,数量}]}
      */
     @PostMapping("/setQty")
     @org.springframework.transaction.annotation.Transactional
@@ -2098,9 +1702,9 @@ public class MobilePickController {
         perm.requireAnyPerm(PANEL_SELF, "扫码核销", "pick");
         requireLedger();
         long id = toLong(body.get("id"));
-        String side = "back".equals(str(body.get("side"))) ? "back" : "pick";
+        if ("back".equals(str(body.get("side")))) throw new IllegalArgumentException("退料请使用生产退料页面");
         String code = str(body.get("code"));
-        double qty = round4(num(body.get("qty")));
+        double qty = WoPickDemandService.quantity(body.get("qty"));
         WoPickDocService.PickDoc d = progress.lock(id);
         if (d == null) throw new IllegalArgumentException("没有找到这张单据(可能已作废)");
         // 结单后禁止继续扫码，审批状态另查。不能再改领料数量。
@@ -2108,27 +1712,22 @@ public class MobilePickController {
         //   实测仍报旧文案才发现 —— 后端两个入口必须同口径)。
         if (WoPickDocService.STATE_DONE.equals(d.state())) {
             throw new IllegalStateException("这张领料台账已完成，不能再改领料数量。"
-                    + "如需退料，请在出库审批后使用「开始退料」。");
+                    + "如需退料，请在出库审批后使用「生产退料」。");
         }
         if (code.isEmpty()) throw new IllegalArgumentException("物料编码不能为空");
-        if (qty < 0) throw new IllegalArgumentException("数量不能为负数");
-
-        String no = "back".equals(side) ? d.backNo() : d.outNo();
-        String panel = "back".equals(side) ? PANEL_BACK : PANEL_OUT;
-        List<Map<String, Object>> items = "back".equals(side) ? linesOf(no, side) : pickLinesOf(d);
+        List<Map<String, Object>> items = pickLinesOf(d);
+        WoPickDemandService.checkVersion(body,d,items);
         Map<String, Object> hit = null;
         for (Map<String, Object> it : items) if (code.equals(str(it.get("编码")))) { hit = it; break; }
         if (hit == null) throw new IllegalStateException("物料 " + code + " 不在本单的明细里");
         // 半成品不许填数量(2026-11-16):它不入库,填了会凭空扣库存;只显示、可跳过
-        if (!"back".equals(side) && isSemiLine(hit) && qty > 0) {
+        if (isSemiLine(hit) && qty > 0) {
             throw new IllegalStateException("物料 " + code + " 是半成品(编码含 **TB),不需要领料:数量请留 0 直接跳到下一项");
         }
 
-        // 库存「警示放行」(方案 §2.4.3 / AGENTS §2.4(5)):
-        // 改造前这里**硬拦**库存不足,而前端 checkPickQty 早已改成只提示 ⇒ 两层口径打架。
-        // 真实库存以金蝶为准,同步会把 kucun.yl 抹成 0;硬闸会把「已审核但未转ERP」的单焊死。
-        // ⇒ 录入层只 log.warn 留痕,不拒绝提交。硬约束只剩两条:仓库档案必须存在、整笔事务回滚。
-        if (!"back".equals(side) && qty > 0) {
+        if (!KIND_MIX.equals(d.pickKind())) demand.checkIssue(hit,qty);
+        // 申请量是业务上限。库存仍以金蝶为准，库存不足只告警。
+        if (qty > 0) {
             double avail = 0;
             for (Map<String, Object> r : stockRows(code, str(hit.get("仓库")))) avail += num(r.get("现存量"));
             if (round4(qty) > round4(avail)) {
@@ -2137,18 +1736,7 @@ public class MobilePickController {
                         d.woNo(), d.woLine(), code, fmtQty(qty), fmtQty(avail));
             }
         }
-        // 退料守卫:不能退得比领的多
-        if ("back".equals(side) && qty > 0) {
-            List<Map<String, Object>> pickItems = linesOf(d.outNo(), "pick");
-            double picked = 0;
-            for (Map<String, Object> it : pickItems) if (code.equals(str(it.get("编码")))) picked = num(it.get("数量"));
-            if (qty > picked) {
-                throw new IllegalStateException("退料数量不能超过已领数量(该物料已领 " + round4(picked) + ")");
-            }
-        }
-
-        // 直接改明细行的数量(草稿单可改)。批次留痕由 batches 写进明细备注。
-        writeQty(id, panel, no, str(hit.get("行号")), str(hit.get("原始行号")), qty, body, side, code);
+        writeQty(id, str(hit.get("行号")), qty, body, code);
 
         // 进度的分母/分子都**不算半成品**(2026-11-16:半成品只显示不领,算进去就永远差一项)
         List<Map<String, Object>> pickNow = pickLinesOf(d);
@@ -2158,9 +1746,10 @@ public class MobilePickController {
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("领料明细", pickNow);
-        out.put("退料明细", linesOf(d.backNo(), "back"));
+        out.put("id",id);
         out.put("物料项数", totalItems);
-        progress.enrich(List.of(out));
+        out.put("已领项数", d.doneCount());
+        out.put("revision", WoPickDemandService.issueVersion(d,pickNow));
         out.put("可以提交", pending > 0);
         return ApiResult.ok(out);
     }
@@ -2170,11 +1759,12 @@ public class MobilePickController {
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public ApiResult<Map<String, Object>> submit(@RequestBody Map<String, Object> body) {
         perm.requirePanelView(PANEL_SELF);
-        perm.requireAnyPerm(PANEL_SELF, "提交转生产领料单", "submit");
+        perm.requireAnyPerm(PANEL_SELF, "提交本轮发料", "submit");
         requireLedger();
         long id = toLong(body.get("id"));
-        WoPickDocService.PickDoc d = progress.lock(id);
+        WoPickDocService.PickDoc d = lockIssue(id);
         String token = str(body.get("roundToken"));
+        if (token.isEmpty()) throw new IllegalArgumentException("缺少发料轮次标识，请刷新后重试");
         WoPickRoundService.Round dup = rounds.byToken(d.id(), token);
         if (dup != null) {
             if (dup.canceled()) throw new IllegalStateException("本轮领料已作废，请刷新后重新扫码");
@@ -2189,21 +1779,17 @@ public class MobilePickController {
             return ApiResult.ok(again);
         }
 
-        if (WoPickDocService.STATE_DONE.equals(d.state())) {
-            Map<String, Object> again = new LinkedHashMap<>();
-            again.put("已提交", true);
-            again.put("领料单号", d.outNo());
-            again.put("状态", d.state());
-            again.put("完成方式", d.finishMode());
-            return ApiResult.ok(again);
-        }
+        if (WoPickDocService.STATE_DONE.equals(d.state())) throw new IllegalStateException("本申请已结单，请刷新");
         List<Map<String, Object>> items = pickLinesOf(d);
+        WoPickDemandService.checkVersion(body,d,items);
+        checkOrder(d,false);
         if (items.isEmpty()) throw new IllegalStateException("这张领料单没有明细行,无法提交(请作废后重新生成)");
         double qtySum = 0;
         List<Map<String, Object>> picked = new ArrayList<>();
         for (Map<String, Object> it : items) {
             if (isSemiLine(it)) continue;
-            if (num(it.get("数量")) <= 0) continue;      // 本轮不领这一项
+            if (num(it.get("数量")) <= 0) continue;
+            if (!KIND_MIX.equals(d.pickKind())) demand.checkIssue(it,num(it.get("数量")));
             qtySum += num(it.get("数量"));
             picked.add(it);
         }
@@ -2221,7 +1807,9 @@ public class MobilePickController {
         OutDoc made = createMaterialOut(d, picked, outNo, user);
         // 号可能被另取(预留号已随上一张作废单释放)⇒ 以实际落库的号写轮次
         String usedNo = made.no().isEmpty() ? outNo : made.no();
-        if (!usedNo.equals(str(d.outNo()))) docs.setOutNo(d.id(), usedNo, user);
+        // 申请保留首个单号，后续轮次均可通过 wo_pick_round 反查。
+        if ((firstRound || str(d.outNo()).isEmpty()) && !usedNo.equals(str(d.outNo())))
+            docs.setOutNo(d.id(), usedNo, user);
         int seq = rounds.nextSeq(d.id());
         if (rounds.append(d.id(), seq, usedNo, qtySum, token, user) <= 0) throw new IllegalStateException("领料轮次写入失败");
 
@@ -2238,11 +1826,14 @@ public class MobilePickController {
             if (isSemiLine(it)) continue;
             var b = balances.get(str(it.get("编码")));
             if (b == null) throw new IllegalStateException("物料明细变更，请刷新");
+            if (round4(num(it.get("已提交数量")) + num(it.get("数量"))) != round4(b.got()))
+                throw new IllegalStateException("出库明细合计与本轮实发不符，请核对物料 " + it.get("编码"));
             needTotal += b.need();
             gotTotal += b.got();
             if (b.remaining()>0) full = false;
             else filled++;
-            if (b.got()>b.need()) log.warn("[超领] 台账 {} 物料 {} 累计 {} 需求 {}",id,it.get("编码"),b.got(),b.need());
+            if (b.got()>b.need() && !KIND_MIX.equals(d.pickKind()))
+                throw new IllegalStateException("累计实发超出请领数量 " + it.get("编码"));
         }
         docs.updateProgress(id,filled,pickableCount(items),user);
         boolean done = false;
@@ -2392,8 +1983,13 @@ public class MobilePickController {
             }
             if (round4(parts.stream().mapToDouble(p -> num(p.get("数量"))).sum()) != round4(num(it.get("数量"))))
                 throw new IllegalStateException("分摊数量与本次领料不符，请重新扫码 " + it.get("编码"));
-            // 拆行后按单位精度补零头(见 keepQtyOnSplit):明细合计必须等于该物料实领数量
-            keepQtyOnSplit(parts);
+            // 不允许保存时静默截断数量或把尾差从一个批次挪到另一个批次。
+            if (KIND_MIX.equals(d.pickKind())) keepQtyOnSplit(parts);
+            else for (var part : parts) {
+                double qty = num(part.get("数量"));
+                if (unitQty.floorQty(qty,part) != qty)
+                    throw new IllegalStateException("批次实发数量不符合计量单位精度 " + it.get("编码"));
+            }
             for (Map<String, Object> p : parts) {
                 p.put("行号", String.valueOf(outItems.size() + 1));
                 outItems.add(p);
@@ -2424,16 +2020,11 @@ public class MobilePickController {
         form.put("工单行号", d.woLine());
         // 2026-12-11:单头记「领料类型」(面板字段 label=领料类型,物理列同名)。
         // 为什么必须写:用料表的「已领」要**按类型分开**汇总(方案 §12-16 同码物料隔离),
-        // 而判定类型的首选依据就是这一列;老单没这一列时靠轮次表/台账兜底(见 pickedQtyByCode)。
+        // 而判定类型的首选依据就是这一列;老单没这一列时靠轮次表/台账兜底(见 WoPickDemandService)。
         form.put("领料类型", str(d.pickKind()).isEmpty() ? KIND_ASSEMBLY : str(d.pickKind()));
-        // 2026-12-01:领用人存**姓名**(与「其他退料」那条链路对齐),账号只用于查档案
-        form.put("领用人", realNameOf(user));
-        // 领料部门 = **台账上那份**(2026-11-30 用户口径「领料部门默认是账号的所在部门,可以修改」):
-        //   生成时已把账号部门写进台账,手机端可能又改过 ⇒ 提交时优先用台账的值;
-        //   台账没有(老单/账号没配部门)才回落到当前账号所属部门。
-        //   ⚠ 写的是面板标签「领料部门」(物理列仍是 部门编码,参照 DEPT)——
-        //   转ERP 时 KingdeePushService 直接读这一列当金蝶的部门编码(BM000xx)。
-        Dept pickDept = deptOf(user);
+        // 领用人和部门属于生产申请；仓管员作为本轮提交人独立留痕。
+        form.put("领用人", realNameOf(d.creator()));
+        Dept pickDept = deptOf(d.creator());
         String deptCode = d.deptCode() == null ? "" : d.deptCode().trim();
         if (!deptCode.isEmpty()) {
             form.put("领料部门", deptCode);
@@ -2453,8 +2044,7 @@ public class MobilePickController {
                 + ";明细按 仓库+批号 分行(" + outItems.size() + " 行);数量为现场扫码确认的实领量,待仓管审批");
         form.put("detail", Map.of("items", outItems));
 
-        buttons.callButton(PANEL_OUT, "保存", form, null);
-        return new OutDoc(finalNo, outItems.size());
+        return new OutDoc(saveDoc(PANEL_OUT, form), outItems.size());
     }
 
     /**
@@ -2540,8 +2130,8 @@ public class MobilePickController {
      */
     @GetMapping("/returnables")
     public ApiResult<Map<String, Object>> returnables(@RequestParam(required = false) String keyword) {
-        // 新面板有独立面板码 MOBILE_RETURN;老用户仍在「生产领料」里 -> 两个码任一可见即放行
-        perm.requirePanelViewAny(PagePanelRegistry.MOBILE_RETURN, PANEL_SELF);
+        perm.requirePanelView(PagePanelRegistry.MOBILE_RETURN);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_RETURN, "查询", "query", "pick");
         requireLedger();
 
         String kw = keyword == null ? "" : keyword.trim();
@@ -2557,9 +2147,9 @@ public class MobilePickController {
                         + "   AND ISNULL(l.数量,0) > 0");
         List<Object> args = new ArrayList<>();
         if (!kw.isEmpty()) {
-            sql.append(" AND (h.加工单号 LIKE ? OR ISNULL(h.加工单号,N'') LIKE ?)");
-            args.add("%" + kw + "%");
-            args.add("%" + kw + "%");
+            sql.append(" AND (h.加工单号 LIKE ? OR h.单据编号 LIKE ? OR EXISTS (SELECT 1 FROM dbo.plang p"
+                    + " WHERE p.pl_no=h.加工单号 AND p.pl_xc=h.工单行号 AND (p.dm LIKE ? OR p.mc LIKE ?)))");
+            args.addAll(java.util.Collections.nCopies(4, "%" + kw + "%"));
         }
         sql.append(" GROUP BY h.加工单号, h.工单行号 ORDER BY h.加工单号 DESC, h.工单行号");
 
@@ -2568,11 +2158,11 @@ public class MobilePickController {
         for (Map<String, Object> r : jdbc.queryForList(sql.toString(), args.toArray())) {
             String woNo = str(r.get("工单号"));
             int line = toInt(r.get("工单行号"));
-            Map<String, Object> m = returnTargetView(woNo, line, kw);
+            Map<String, Object> m = returnTargetView(woNo, line, pickReturns.load(woNo, line, ""));
             if (m == null) continue;
             double can = num(m.get("可退数量"));
             // 没有可退的(已退完)不列 —— 列表是"待办",不是历史
-            if (can <= 0.0001) continue;
+            if (can <= 0) continue;
             out.add(m);
             sumCan += can;
         }
@@ -2592,11 +2182,10 @@ public class MobilePickController {
      *
      * @return 没有该工单行 / 无可退出库行时返回 null
      */
-    private Map<String, Object> returnTargetView(String woNo, int line, String kw) {
+    private Map<String, Object> returnTargetView(String woNo, int line, List<Map<String, Object>> outLines) {
         List<WoPickDocService.PickDoc> disks = docs.listActive(woNo, line);
         // 台账抬头信息(产品/单号/类型):无台账(手工在面板建的出库单)也允许退,但信息只能从工单取
         WoPickDocService.PickDoc head = disks.isEmpty() ? null : disks.get(0);
-        List<Map<String, Object>> outLines = auditedOutLines(woNo, line, "");
         if (outLines.isEmpty()) return null;
 
         double picked = 0, returned = 0, canTotal = 0;
@@ -2604,10 +2193,9 @@ public class MobilePickController {
         Map<String, Boolean> counted = new LinkedHashMap<>();
         for (Map<String, Object> l : outLines) {
             picked += num(l.get("数量"));
-            double r = returnedQtyOfTarget(woNo, line, str(l.get("编码")), str(l.get("仓库")), str(l.get("批号")));
-            returned += r;
-            double c = round4(Math.max(0, num(l.get("数量")) - r));
-            if (c > 0.0001) canItems++;
+            returned += num(l.get("已退数量"));
+            double c = num(l.get("可退数量"));
+            if (c > 0) canItems++;
             canTotal += c;
             counted.put(str(l.get("领料单号")), true);
         }
@@ -2622,9 +2210,6 @@ public class MobilePickController {
         if (!woRows.isEmpty()) {
             if (productCode.isEmpty()) productCode = str(woRows.get(0).get("产品编号"));
             if (productName.isEmpty()) productName = str(woRows.get(0).get("产品名称"));
-        }
-        if (!kw.isEmpty() && !productName.contains(kw) && !woNo.contains(kw) && !productCode.contains(kw)) {
-            return null;
         }
         // 领料单号(可能多个:各批 + 各轮) —— 列表卡片给"首张 +N"
         List<String> noList = new ArrayList<>(counted.keySet());
@@ -2667,69 +2252,6 @@ public class MobilePickController {
     }
 
     /**
-     * 该工单行的**已审核出库明细**(退料分摊与可退量的唯一真源;2026-12-11 方案 §3.6「实现要点 1」)。
-     *
-     * <p>口径:跨**所有批次、所有类型**(组装各批 + 混料各轮)—— 用户口径「退料还是根据工单行唯一确定」。
-     * 每一行 = 一个 `(领料单号, 仓库, 批号)`;同一物料多批会出多行,退料按行核销。
-     *
-     * @param code 物料编码(空 = 全部物料)
-     */
-    private List<Map<String, Object>> auditedOutLines(String woNo, int line, String code) {
-        StringBuilder sql = new StringBuilder(
-                "SELECT ISNULL(l.材料编码,N'') AS 编码, ISNULL(l.材料名称,N'') AS 名称,"
-                        + " ISNULL(l.规格型号,N'') AS 规格, ISNULL(l.计量单位,N'') AS 单位,"
-                        + " ISNULL(l.仓库,N'') AS 仓库, ISNULL(l.仓库编码,N'') AS 仓库编码,"
-                        + " ISNULL(l.批号,N'') AS 批号, ISNULL(l.数量,0) AS 数量, ISNULL(l.单价,0) AS 单价,"
-                        + " h.单据编号 AS 领料单号, ISNULL(h.领料类型,N'') AS 领料类型,"
-                        + " ISNULL(l.行号,N'') AS 行号"
-                        + " FROM dbo.bl_material_out l"
-                        + " JOIN dbo.bd_material_out h ON h.单据编号 = l.单据编号"
-                        + " JOIN dbo.yj_doc_status s ON s.panel_code = N'MATERIAL_OUT' AND s.doc_no = h.单据编号"
-                        + " WHERE h.加工单号 = ? AND h.工单行号 = ?"
-                        + "   AND ISNULL(l.asp_cancel,'N') <> 'Y' AND ISNULL(h.asp_cancel,'N') <> 'Y'"
-                        + "   AND ISNULL(s.canceled,'N') <> 'Y' AND ISNULL(s.shr,N'') <> N''"
-                        + "   AND ISNULL(l.数量,0) > 0");
-        List<Object> args = new ArrayList<>();
-        args.add(woNo);
-        args.add(line);
-        String c = str(code);
-        if (!c.isEmpty()) {
-            sql.append(" AND ISNULL(l.材料编码,N'') = ?");
-            args.add(c);
-        }
-        sql.append(" ORDER BY h.单据编号, TRY_CAST(l.行号 AS int), l.id");
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, Object> r : jdbc.queryForList(sql.toString(), args.toArray())) {
-            Map<String, Object> m = new LinkedHashMap<>(r);
-            out.add(m);
-        }
-        return out;
-    }
-
-    /**
-     * 该工单行某物料在某 (仓库, 批号) 上**已退多少**(累计)。
-     *
-     * <p>2026-12-11:核销键从 `(领料单号, 物料, 仓库, 批号)` 改成
-     * **`(工单号, 工单行号, 物料, 仓库, 批号)`** —— 因为退料现在按工单行分摊,
-     * 退回的料可能来自该工单行的**另一张**单;若仍按领料单号核,同一批料会被看成"没退过"从而多退。
-     */
-    private double returnedQtyOfTarget(String woNo, int line, String code, String wh, String lot) {
-        if (code == null || code.isBlank()) return 0;
-        try {
-            Double n = jdbc.queryForObject(
-                    "SELECT ISNULL(SUM(退料数量),0) FROM dbo.wo_pick_return"
-                            + " WHERE 工单号 = ? AND 工单行号 = ? AND 物料编码 = ?"
-                            + "   AND ISNULL(仓库,N'') = ? AND ISNULL(批号,N'') = ?"
-                            + "   AND ISNULL(asp_cancel,'N') <> 'Y'",
-                    Double.class, woNo, line, code, wh == null ? "" : wh, lot == null ? "" : lot);
-            return round4(n == null ? 0 : n);
-        } catch (RuntimeException e) {
-            log.debug("退料台账不可用(迁移未执行?)已退数量按 0 计:{}", e.getMessage());
-            return 0;
-        }
-    }
-
-    /**
      * 退料对象的解析(2026-12-11 方案 §11.2):入参由 `{id}` 改成 `{woNo, line}`,
      * **兼容**老的 `{id}`(按那张台账的工单行)。
      */
@@ -2762,7 +2284,8 @@ public class MobilePickController {
     public ApiResult<Map<String, Object>> returnDoc(@RequestParam(required = false) Long id,
                                                     @RequestParam(required = false) String woNo,
                                                     @RequestParam(required = false) Integer line) {
-        perm.requirePanelViewAny(PagePanelRegistry.MOBILE_RETURN, PANEL_SELF);
+        perm.requirePanelView(PagePanelRegistry.MOBILE_RETURN);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_RETURN, "查询", "query", "pick");
         requireLedger();
         Map<String, Object> body = new LinkedHashMap<>();
         if (id != null && id > 0) body.put("id", id);
@@ -2771,7 +2294,7 @@ public class MobilePickController {
         ReturnTarget t = resolveReturnTarget(body);
         if (t.woNo().isEmpty()) throw new IllegalArgumentException("没有指定工单行:请从「生产退料」列表点进来");
 
-        List<Map<String, Object>> lines = auditedOutLines(t.woNo(), t.line(), "");
+        List<Map<String, Object>> lines = pickReturns.load(t.woNo(), t.line(), "");
         if (lines.isEmpty()) {
             throw new IllegalStateException("工单 " + t.woNo() + " 第 " + t.line()
                     + " 行还没有**已审核**的生产领料单,不能退料:请先让仓管在「生产领料单」里审核通过(审核才扣库存)");
@@ -2782,11 +2305,12 @@ public class MobilePickController {
         for (Map<String, Object> l : lines) {
             idx++;
             double q = num(l.get("数量"));
-            double r = returnedQtyOfTarget(t.woNo(), t.line(), str(l.get("编码")), str(l.get("仓库")), str(l.get("批号")));
-            double can = round4(Math.max(0, q - r));
+            double r = num(l.get("已退数量"));
+            double can = num(l.get("可退数量"));
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("行号", String.valueOf(idx));
             row.put("原始行号", str(l.get("行号")));
+            row.put("来源行id", str(l.get("来源行id")));
             row.put("编码", str(l.get("编码")));
             row.put("名称", str(l.get("名称")));
             row.put("规格", str(l.get("规格")));
@@ -2805,7 +2329,7 @@ public class MobilePickController {
             canSum += can;
         }
 
-        Map<String, Object> view = returnTargetView(t.woNo(), t.line(), "");
+        Map<String, Object> view = returnTargetView(t.woNo(), t.line(), lines);
         Map<String, Object> out = new LinkedHashMap<>();
         if (view != null) out.putAll(view);
         out.put("工单号", t.woNo());
@@ -2836,16 +2360,14 @@ public class MobilePickController {
      */
     @PostMapping("/returnScan")
     public ApiResult<Map<String, Object>> returnScan(@RequestBody Map<String, Object> body) {
-        // 2026-11-18:退料独立成面板(MOBILE_RETURN)后,只授了新面板、没授「生产领料」的角色
-        //   也必须能用这两个端点 ⇒ 两个面板码任一可见即放行(动作词仍是 pick)。
-        perm.requirePanelViewAny(PagePanelRegistry.MOBILE_RETURN, PANEL_SELF);
-        perm.requireAnyPerm(PANEL_SELF, "扫码核销", "pick");
+        perm.requirePanelView(PagePanelRegistry.MOBILE_RETURN);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_RETURN, "扫码退料", "pick");
         requireLedger();
         String code = str(body.get("code"));
         if (code.isEmpty()) throw new IllegalArgumentException("请先扫描或输入物料编码");
         ReturnTarget t = resolveReturnTarget(body);
 
-        List<Map<String, Object>> outLines = auditedOutLines(t.woNo(), t.line(), code);
+        List<Map<String, Object>> outLines = pickReturns.load(t.woNo(), t.line(), code);
         if (outLines.isEmpty()) {
             throw new IllegalStateException("物料 " + code + " 不在工单 " + t.woNo() + " 第 " + t.line()
                     + " 行的已审核领料里:请核对是否扫错了料");
@@ -2856,8 +2378,8 @@ public class MobilePickController {
         List<Map<String, Object>> batchView = new ArrayList<>();
         for (Map<String, Object> line : outLines) {
             double q = num(line.get("数量"));
-            double r = returnedQtyOfTarget(t.woNo(), t.line(), code, str(line.get("仓库")), str(line.get("批号")));
-            double c = round4(Math.max(0, q - r));
+            double r = num(line.get("已退数量"));
+            double c = num(line.get("可退数量"));
             picked += q;
             returned += r;
             canReturn += c;
@@ -2866,6 +2388,7 @@ public class MobilePickController {
             b.put("仓库编码", str(line.get("仓库编码")));
             b.put("批号", str(line.get("批号")));
             b.put("领料单号", str(line.get("领料单号")));
+            b.put("来源行id", str(line.get("来源行id")));
             b.put("已领数量", round4(q));
             b.put("已退数量", round4(r));
             b.put("可退数量", c);
@@ -2877,7 +2400,7 @@ public class MobilePickController {
         Map<String, Object> first = outLines.get(0);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("编码", code);
+        out.put("编码", str(first.get("编码")));
         out.put("名称", str(first.get("名称")));
         out.put("规格", str(first.get("规格")));
         out.put("单位", str(first.get("单位")));
@@ -2912,13 +2435,14 @@ public class MobilePickController {
      * 单头写 **工单号(物理列 加工单号)+ 工单行号**,并把来源领料单号写进备注,
      * 这样在金蝶侧(生产退料单 inv_pick_ret)与 MES 侧都能按工单追溯。
      *
-     * @param body {woNo, line, items:[{code, qty, 批号?, 仓库?}]}(兼容老的 {id, items})
+     * @param body {woNo, line, items:[{code, qty, 批号, 仓库, 仓库编码, 来源领料单号, 来源行id}]}(兼容老的 {id, items})
      * @return {退料单号, 明细:[{code,qty}], 合计数量}
      */
     @PostMapping("/submitReturn")
+    @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
     public ApiResult<Map<String, Object>> submitReturn(@RequestBody Map<String, Object> body) {
-        perm.requirePanelViewAny(PagePanelRegistry.MOBILE_RETURN, PANEL_SELF);
-        perm.requireAnyPerm(PANEL_SELF, "扫码核销", "pick");
+        perm.requirePanelView(PagePanelRegistry.MOBILE_RETURN);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_RETURN, "扫码退料", "pick");
         requireLedger();
 
         @SuppressWarnings("unchecked")
@@ -2929,86 +2453,20 @@ public class MobilePickController {
         // 2026-12-11:退料对象 = **一个工单行**(方案 §3.6);老调用传 {id} 时按那张台账的工单行
         ReturnTarget t = resolveReturnTarget(body);
         // 硬闸门:该工单行必须有**已审核**的出库明细(库存是审核那一刻才扣的,没审核就退 = 凭空加库存)
-        if (auditedOutLines(t.woNo(), t.line(), "").isEmpty()) {
+        // 与请领、发料按相同顺序锁工单行，等上一笔提交完成后再核对可退额度。
+        demand.lockOrder(t.woNo(), t.line());
+        var balances = pickReturns.load(t.woNo(), t.line(), "");
+        if (balances.isEmpty()) {
             throw new IllegalStateException("工单 " + t.woNo() + " 第 " + t.line()
                     + " 行还没有已审核的生产领料单,不能退料:请先让仓管在「生产领料单」里审核通过(审核才扣库存)");
         }
         String user = currentUserName();
 
-        // ① 逐项校验 + **按出库行(仓库+批号)分摊**(2026-11-24)
-        //
-        // 用户口径:「出库单和入库单要做到不同批次号和仓库是分开记录明细的」——
-        // 退料单是入库方向的那张单,同样必须逐批逐仓出行。
-        // 现场一次退 5 件,这 5 件可能就是 A 批 3 件 + B 批 2 件:分摊按出库行的**可退余量**
-        // 依次取(扫到的码带批号时,那一批排最前),每一笔落一行明细、一笔退料台账。
-        // 🔴 2026-12-11:分摊范围 = 该**工单行**的全部已审核出库行(跨批次、跨类型,方案 §3.6 要点 2/4)。
-        List<Map<String, Object>> lines = new ArrayList<>();
-        double total = 0;
-        for (Map<String, Object> it : items) {
-            String code = str(it.get("code"));
-            double qty = round4(num(it.get("qty")));
-            if (code.isEmpty() || qty <= 0) continue;
-            List<Map<String, Object>> outLines = auditedOutLines(t.woNo(), t.line(), code);
-            if (outLines.isEmpty()) throw new IllegalStateException("物料 " + code + " 不在这个工单行的已审核领料里");
+        // ① 重新核对每笔来源及其余额。返回的余额已扣除本次申请，供提交回执复用。
+        var lines = pickReturns.prepare(balances, items);
+        double total = round4(lines.stream().mapToDouble(row -> num(row.get("数量"))).sum());
 
-            // 每行还能退多少
-            Map<Map<String, Object>, Double> canOf = new LinkedHashMap<>();
-            double canAll = 0;
-            for (Map<String, Object> line : outLines) {
-                double q = num(line.get("数量"));
-                double r = returnedQtyOfTarget(t.woNo(), t.line(), code, str(line.get("仓库")), str(line.get("批号")));
-                double c = round4(Math.max(0, q - r));
-                canOf.put(line, c);
-                canAll = round4(canAll + c);
-            }
-            if (qty > canAll + 0.0001) {
-                throw new IllegalStateException("物料 " + code + " 可退只剩 " + fmtQty(canAll)
-                        + "(已领 " + fmtQty(sumOf(outLines, "数量")) + " − 已退 "
-                        + fmtQty(round4(sumOf(outLines, "数量") - canAll)) + "),本次要退 " + fmtQty(qty));
-            }
-
-            // 分配顺序:扫到的码带批号/仓库 ⇒ 那一批排最前;其余按出库行序(先进先出)
-            String preferLot = str(it.get("批号"));
-            String preferWh = str(it.get("仓库"));
-            List<Map<String, Object>> order = new ArrayList<>(outLines);
-            if (!preferLot.isEmpty() || !preferWh.isEmpty()) {
-                order.sort((a, b) -> {
-                    int ra = rankOf(a, preferLot, preferWh), rb = rankOf(b, preferLot, preferWh);
-                    return Integer.compare(ra, rb);
-                });
-            }
-            double left = qty;
-            for (Map<String, Object> line : order) {
-                if (left <= 0.00005) break;
-                double c = canOf.getOrDefault(line, 0d);
-                if (c <= 0.00005) continue;
-                double take = round4(Math.min(c, left));
-                Map<String, Object> row = new LinkedHashMap<>();
-                row.put("编码", code);
-                row.put("名称", str(line.get("名称")));
-                row.put("规格", str(line.get("规格")));
-                row.put("单位", str(line.get("单位")));
-                row.put("仓库", str(line.get("仓库")));
-                row.put("仓库编码", str(line.get("仓库编码")));
-                row.put("批号", str(line.get("批号")));
-                // 这一笔是从**哪张领料单**的哪一批退出来的 —— 退料台账要按它记(方案 §3.6 要点 5)
-                row.put("来源领料单号", str(line.get("领料单号")));
-                row.put("数量", take);
-                // 2026-11-13:退料单要带**领料行的出库单价**(金蝶 inv_pick_ret 行有 price/cost)。
-                //   ⚠ 必须从出库行 line 取 —— ② 段读 l.get("单价") 才不会是 0。
-                row.put("单价", num(line.get("单价")));
-                lines.add(row);
-                total = round4(total + take);
-                left = round4(left - take);
-            }
-            if (left > 0.00005) {
-                throw new IllegalStateException("物料 " + code + " 还有 " + fmtQty(left)
-                        + " 没分摊到批号上(可能被别人同时退了),请刷新后重试");
-            }
-        }
-        if (lines.isEmpty()) throw new IllegalArgumentException("退料数量必须大于 0");
-
-        // 这批退料涉及的来源单号(可能多个 —— 跨批次/跨类型退款,方案 §3.6 表格最后一行)
+        // 这批退料涉及的来源单号(可能多个 —— 跨批次/跨类型退料,方案 §3.6 表格最后一行)
         List<String> srcNos = new ArrayList<>();
         for (Map<String, Object> l : lines) {
             String no = str(l.get("来源领料单号"));
@@ -3091,17 +2549,7 @@ public class MobilePickController {
         //   ⚠ 写在这里(而不是审核时):手机端"可退量 = 已领 − 已退"必须**提交即扣**,
         //     否则两个操作员能先后把同一批料各退一遍。仓管作废这张草稿时台账会被放回。
         //   领料单号 = **该笔实际退自哪张单**(跨批次/多轮时可能各不同;方案 §3.6 要点 5)。
-        for (Map<String, Object> l : lines) {
-            jdbc.update("INSERT INTO dbo.wo_pick_return"
-                            + " (领料单号, 工单号, 工单行号, 物料编码, 物料名称, 计量单位, 仓库, 批号,"
-                            + "  退料数量, 退料单号, 退料人, 退料时间, 备注,"
-                            + "  asp_user1, asp_time1, asp_user2, asp_time2, asp_cancel)"
-                            + " VALUES (?,?,?,?,?,?,?,?,?,?,?,SYSDATETIME(),?,?,SYSDATETIME(),?,SYSDATETIME(),'N')",
-                    str(l.get("来源领料单号")), t.woNo(), t.line(), str(l.get("编码")), str(l.get("名称")),
-                    str(l.get("单位")), str(l.get("仓库")), str(l.get("批号")),
-                    num(l.get("数量")), backNo, user,
-                    "退自领料单 " + str(l.get("来源领料单号")), user, user);
-        }
+        pickReturns.reserve(t.woNo(), t.line(), backNo, user, lines);
 
         // ⑤ 单据上挂个退料单号,让人从这张领料单能看到"退过料了"
         //    (台账 wo_pick_doc 的退料单号:多次退料就追加,用逗号分隔)。
@@ -3118,10 +2566,10 @@ public class MobilePickController {
             if (done.containsKey(code)) continue;
             done.put(code, true);
             double picked = 0, returned = 0;
-            for (Map<String, Object> x : auditedOutLines(t.woNo(), t.line(), code)) {
+            for (Map<String, Object> x : balances) {
+                if (!code.equals(str(x.get("编码")))) continue;
                 picked += num(x.get("数量"));
-                returned += returnedQtyOfTarget(t.woNo(), t.line(), code,
-                        str(x.get("仓库")), str(x.get("批号")));
+                returned += num(x.get("已退数量"));
             }
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("编码", code);
@@ -3149,7 +2597,7 @@ public class MobilePickController {
      * <p>判据取 {@code yj_doc_status.shr}(审核人)非空 —— 那是全系统审核的唯一留痕口径;
      * 不能只看单据存不存在:提交后单子就存在了,但还没审批。
      *
-     * <p>2026-12-11 起退料改为按**工单行**判定(见 {@link #auditedOutLines}),
+     * <p>2026-12-11 起退料改为按**工单行**判定(见 {@link WoPickReturnService#load}),
      * 「一单已审核」这个单点判据只剩退料校验的底层与 {@code /doc} 的「出库已审批」在用。
      */
     private boolean isMaterialOutAudited(String outNo) {
@@ -3180,7 +2628,7 @@ public class MobilePickController {
      * 那是物料的账面流水,按 (领料单, 物料) 去数它既慢又容易被手改的单据带偏。
      *
      * <p>⚠ 2026-12-11:退料改为按**工单行**核销后,权威判据是
-     * {@link #returnedQtyOfTarget}(工单号+行号+物料+仓库+批号);本方法只用于**领料详情页**按单显示,
+     * {@link WoPickReturnService#load}(工单号+行号+物料+仓库+批号);本方法只用于**领料详情页**按单显示,
      * 退料页与可退量一律走 target 口径 —— 两处口径不能混(按单核会漏算从别的批次退回来的同一批料)。
      */
     private double returnedQtyOf(String outNo, String code) {
@@ -3239,19 +2687,6 @@ public class MobilePickController {
         return last;
     }
 
-    /** 分配优先级:码里带了批号/仓库 ⇒ 匹配的排最前(0),其余原序(1) */
-    private static int rankOf(Map<String, Object> line, String preferLot, String preferWh) {
-        boolean lotOk = preferLot.isEmpty() || preferLot.equals(str(line.get("批号")));
-        boolean whOk = preferWh.isEmpty() || preferWh.equals(str(line.get("仓库")));
-        return lotOk && whOk ? 0 : 1;
-    }
-
-    /** 一组明细里某键的合计(只用于提示文案) */
-    private static double sumOf(List<Map<String, Object>> list, String key) {
-        double t = 0;
-        for (Map<String, Object> r : list) t += num(r.get(key));
-        return round4(t);
-    }
     /**
      * 把「批次串」并进原有的明细备注,而不是覆盖它。
      *
@@ -3277,24 +2712,24 @@ public class MobilePickController {
      * 于是审核过账时只有第一个批次的账被扣、其它批次/仓库的货纹丝不动(现场表现:
      * "料领了但库存没扣"或"另一个仓的货被算少了")。现在分摊逐笔存表,提交时逐笔行。
      *
-     * @param outNo      领料单号(wo_pick_doc.领料单号)
+     * @param ledgerId   申请台账主键
      * @param line       行号
      * @param qty        实领数量(分摊合计必须等于它)
      * @param note       批次串(写进明细备注留痕,人看的)
      * @param allocs     本次分摊 [{仓库,仓库编码,批号,数量}];空 = 按本行仓库一整笔
-     * @param code       物料编码(兜底定位:行号对不上时按物料找)
+     * @param code       物料编码
      */
     private void writeQtyToPickLine(long ledgerId, String line, double qty, String note,
                                     List<Map<String, Object>> allocs, String code) {
-        // 先定位这一行(行号优先;老数据行号可能不规范,退回按物料编码)
+        // 台账、行号和物料必须同时命中，避免把暂存量记到另一行。
         List<Map<String, Object>> hit = jdbc.queryForList(
                 "SELECT TOP 1 x.id, ISNULL(x.单头id,0) AS 单头id, ISNULL(x.明细备注,N'') AS 备注,"
                         + " ISNULL(x.仓库,N'') AS 仓库, ISNULL(x.仓库编码,N'') AS 仓库编码"
                         + " FROM dbo.wo_pick_line x JOIN dbo.wo_pick_doc d ON d.id = x.单头id"
                         + " WHERE d.id = ? AND ISNULL(x.asp_cancel,'N') <> 'Y'"
-                        + "   AND (x.行号 = ? OR x.物料编码 = ?)"
-                        + " ORDER BY CASE WHEN x.行号 = ? THEN 0 ELSE 1 END, x.id",
-                ledgerId, line, code, line);
+                        + "   AND x.行号 = ? AND x.物料编码 = ?"
+                        + " ORDER BY x.id",
+                ledgerId, line, code);
         if (hit.isEmpty()) throw new IllegalStateException("领料行已变更，请刷新");
         Map<String, Object> row = hit.get(0);
         long lineId = toLong(row.get("id"));
@@ -3350,12 +2785,12 @@ public class MobilePickController {
             if (!(o instanceof Map)) continue;
             @SuppressWarnings("unchecked")
             Map<String, Object> b = (Map<String, Object>) o;
-            double q = num(b.get("数量"));
-            if (q <= 0) continue;
+            double q = WoPickDemandService.quantity(b.get("数量"));
+            if (q == 0) continue;
             String wh = str(b.get("仓库"));
             String whCode = str(b.get("仓库编码"));
             String lot = str(b.get("批号"));
-            String key = wh + "\u0001" + lot;
+            String key = (whCode.isEmpty() ? wh : whCode) + "\u0001" + lot;
             Map<String, Object> exist = byKey.get(key);
             if (exist == null) {
                 byKey.put(key, allocOf(wh, whCode, lot, q));
@@ -3366,7 +2801,7 @@ public class MobilePickController {
         out.addAll(byKey.values());
         double sum = 0;
         for (Map<String, Object> a : out) sum += num(a.get("数量"));
-        if (!out.isEmpty() && Math.abs(round4(sum) - round4(qty)) > 0.0001) {
+        if (round4(sum) != round4(qty)) {
             throw new IllegalStateException("物料 " + code + " 的批次分摊合计 " + fmtQty(sum)
                     + " 与本次领料数量 " + fmtQty(qty) + " 不一致:请重新扫码(批次可能已被别人占用),再填数量");
         }
@@ -3410,7 +2845,7 @@ public class MobilePickController {
     /** 工单二维码内容(与 print-formats.woQrText 同一口径:公司代码@工单号@1000+行号) */
     @PostMapping("/printAck")
     public ApiResult<Void> printAck(@RequestBody Map<String, Object> body) {
-        perm.requirePanelView(PANEL_SELF);
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE);
         requireLedger();
         long id = toLong(body.get("id"));
         if (id > 0) docs.bumpPrint(id, currentUserName());
@@ -3526,7 +2961,6 @@ public class MobilePickController {
      * {@code result(no, status)} → {@code {编号, 单据状态}}(实测字段,不是「单据编号」)。
      * 三个键都兜一下,免得以后有人改了 result() 这里静默取不到单号。
      */
-    @SuppressWarnings("unchecked")
     private String saveDoc(String panelCode, Map<String, Object> form) {
         Map<String, Object> res = buttons.callButton(panelCode, "保存", form, null);
         Object no = null;
@@ -3770,65 +3204,17 @@ public class MobilePickController {
      * <p>批次留痕写进明细备注(用户口径「批次处理也保留之前的」:沿用先进先出拆批,
      * 具体扣了哪些批次写在备注里,过账时按 (物料,仓库,批号) 核销)。
      */
-    @SuppressWarnings("unchecked")
-    private void writeQty(long docId, String panel, String no, String line, String rawLine,
-                          double qty, Map<String, Object> body, String side, String code) {
-        String note = "";
-        Object batchesRaw = body.get("batches");
-        if (batchesRaw instanceof List<?> list && !list.isEmpty()) {
-            List<String> parts = new ArrayList<>();
-            for (Object o : list) {
-                if (!(o instanceof Map)) continue;
-                Map<String, Object> b = (Map<String, Object>) o;
-                double q = num(b.get("数量"));
-                if (q <= 0) continue;
-                parts.add((str(b.get("批号")).isEmpty() ? "无批次" : str(b.get("批号"))) + "=" + q);
-            }
-            if (!parts.isEmpty()) note = ("back".equals(side) ? "退料批次:" : "领料批次:") + String.join(", ", parts);
+    private void writeQty(long docId, String line, double qty, Map<String, Object> body, String code) {
+        var allocs = parseAllocs(body.get("batches"), qty, code);
+        List<String> parts = new ArrayList<>();
+        for (var a : allocs) {
+            String lot = str(a.get("批号"));
+            parts.add((lot.isEmpty() ? "无批次" : lot) + "=" + a.get("数量"));
         }
-
-        // 🔴 2026-11-01:未完成的领料单,数量写进 **wo_pick_line.实领数量**
-        //   (此时还没有生产领料单,不能写 bl_material_out —— 那张单要等提交才生成)。
-        // 2026-11-24:本次的 仓库+批号 分摊一并逐笔落 wo_pick_batch,提交时按它拆明细行。
-        if (!"back".equals(side)) {
-            writeQtyToPickLine(docId, line, qty, note, parseAllocs(batchesRaw, qty, code), code);
-            return;
-        }
-
-        // 2026-11-13:退料单已是「生产退料单」(bl_material_ret),行号列同领料单叫「行号」
-        String table = "back".equals(side) ? "bl_material_ret" : "bl_material_out";
-        String lineCol = "行号";
-        if (note.isEmpty()) {
-            jdbc.update("UPDATE dbo." + table + " SET 数量 = ? WHERE 单据编号 = ? AND " + lineCol + " = ?",
-                    qty, no, line);
-        } else {
-            // 🔴 2026-10-30 修:**必须在原备注后面追加,不能整块覆盖**。
-            //   生单时把「BOM 需求」写进了明细备注(如「生产领料·组装工艺清单 AP-STG-03(需求 3)」),
-            //   而这里原来 `SET 明细备注 = ?` 直接盖成「领料批次:…」⇒ **需求被冲掉**,
-            //   之后 bomUsageOf 解析不到,前端默认数量退化成库存上限
-            //   (实测:需求 3 的 OPP袋,扫码后数量框默认 12000)。改为读原备注再拼接。
-            List<String> curNotes = jdbc.queryForList(
-                    "SELECT ISNULL(明细备注,N'') FROM dbo." + table + " WHERE 单据编号 = ? AND " + lineCol + " = ?",
-                    String.class, no, line);
-            String old = curNotes.isEmpty() ? "" : curNotes.get(0);
-            jdbc.update("UPDATE dbo." + table + " SET 数量 = ?, 明细备注 = ? WHERE 单据编号 = ? AND " + lineCol + " = ?",
-                    qty, mergeNote(old, note), no, line);
-        }
-        // 批号列:拆批后本行只记第一条批号(多批次在明细备注里),保持"单据上能看见批号"
-        if (batchesRaw instanceof List<?> list && !list.isEmpty()) {
-            for (Object o : list) {
-                if (!(o instanceof Map)) continue;
-                String lot = str(((Map<String, Object>) o).get("批号"));
-                if (!lot.isEmpty()) {
-                    jdbc.update("UPDATE dbo." + table + " SET 批号 = ? WHERE 单据编号 = ? AND " + lineCol + " = ?",
-                            lot, no, line);
-                    break;
-                }
-            }
-        }
+        String note = parts.isEmpty() ? "" : "领料批次:" + String.join(", ", parts);
+        writeQtyToPickLine(docId, line, qty, note, allocs, code);
     }
 
-    /** 打印载荷:工单二维码内容 + 抬头信息(前端按这个渲染标签/走打印站点) */
     /**
      * 打印载荷(纸面「领料单」用的全量数据)。
      *
@@ -3871,9 +3257,10 @@ public class MobilePickController {
         //   「混料和组装的二维码是一样的,需要在二维码上多一位作为混料领料还是组装领料的标记」)
         //   ⇒ 第 4 段 **A = 组装领料 / M = 混料领料**。前 3 段口径不变(工单码解析照旧能用):
         //   scanCode.splitScan 只取工单号+行号,parseWorkOrderQr 只读前 3 段,多一段不影响。
-        // 2026-12-11:混料每轮一张单 ⇒ 追加**第 5 段单号**,扫出来定位到那一轮(方案 §4.1 第 4 条)。
+        // 第五段带上申请或轮次单号，避免同一工单行多次请领时误开另一张。
         StringBuilder qr = new StringBuilder("0@" + woNo + "@" + (1000 + Math.max(1, line)) + "@" + (mix ? "M" : "A"));
-        if (!roundNo.isEmpty()) qr.append("@").append(roundNo);
+        String qrNo = !roundNo.isEmpty() ? roundNo : (d == null ? "" : str(d.outNo()));
+        if (!qrNo.isEmpty()) qr.append("@").append(qrNo);
         m.put("二维码内容", qr.toString());
         m.put("领料标记", mix ? "M" : "A");
         m.put("轮次单号", roundNo);
@@ -3907,7 +3294,7 @@ public class MobilePickController {
                     deptName = deptNameOf(str(h.get(0).get("编码")));
                 }
             }
-            if (deptName.isEmpty()) deptName = deptOf(currentUserName()).name();
+            if (deptName.isEmpty()) deptName = deptOf(d.creator()).name();
             m.put("领料部门", deptName);
             // 明细:按本轮出库单打(混料) / 与页面同源(未完成读 wo_pick_line,已完成读生产领料单)
             List<Map<String, Object>> src = roundNo.isEmpty()

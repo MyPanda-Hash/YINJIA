@@ -228,7 +228,7 @@ public class StockFlowService {
             //   顺带合并了原文件里**同一段被贴了两遍**的重复代码(两次调用会把 warnAcc 重复累计,见 warnAcc.merge)。
             if (forward && !inbound && checkWarn) {
                 warn.checkOutbound(no, str(r.get("code")), str(r.get("仓库编码")), str(r.get("lot")),
-                        java.math.BigDecimal.valueOf(num(r.get("qty"))), warnAcc);
+                        java.math.BigDecimal.valueOf(num(r.get("qty"))), warnAcc, src == outSrc("MATERIAL_OUT"));
             }
             // 幂等:先查**(src, rid, 物料编码)**是否已记过(索引是同粒度的 4 键超集,兜底),再决定 插 / 复活 / 红冲。
             //   必须带上物料:rid 在 MES 与扫码领料小程序之间语义不统一(单据行 id vs 工单 id),

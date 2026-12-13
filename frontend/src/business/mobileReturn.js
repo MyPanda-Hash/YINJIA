@@ -29,17 +29,22 @@ export function round4(n) {
 /**
  * 领料单明细 → 退料页的行模型。
  *
- * @param {any[]} lines `GET /px/mobilePick/doc` 的 `领料明细`(带 已退数量)
+ * @param {any[]} lines `GET /px/mobilePick/returnDoc` 的 `领料明细`(带 已退数量)
+ * @param {any[]} previous 刷新时按实际出库来源保留未提交的退料量，页面序号可能随出库增减而变化
  * @returns {any[]} 每行 { 行号, 编码, 名称, 规格, 单位, 批号, 已领, 已退, 可退, 本次退 }
  */
-export function toReturnRows(lines) {
+export function toReturnRows(lines, previous = []) {
+  const pending = new Map(previous.filter((r) => r.来源行id && r.本次退 > 0)
+    .map((r) => [returnSourceKey(r), r.本次退]))
   return (Array.isArray(lines) ? lines : []).map((l, i) => {
     const picked = round4(l?.数量)
     const returned = round4(l?.已退数量)
     const can = round4(Math.max(0, picked - returned))
-    return {
+    const row = {
       // 行号是**行标识**:2026-11-24 起同一物料可能有多行(不同 仓库/批号),不能再用物料编码当键
       行号: String(l?.行号 ?? i + 1),
+      来源行id: String(l?.来源行id ?? '').trim(),
+      领料单号: String(l?.领料单号 ?? '').trim(),
       编码: String(l?.编码 ?? '').trim(),
       名称: String(l?.名称 ?? '').trim(),
       规格: String(l?.规格 ?? '').trim(),
@@ -53,7 +58,15 @@ export function toReturnRows(lines) {
       // 本次要退多少(扫到料解锁后填,「确认」写进来)
       本次退: 0,
     }
+    const old = pending.get(returnSourceKey(row))
+    if (old > 0 && old <= can) row.本次退 = old
+    return row
   })
+}
+
+/** 行号只用于显示，刷新、扫码和提交均以原始出库来源匹配。 */
+export function returnSourceKey(row) {
+  return JSON.stringify([row.领料单号, row.来源行id, row.编码, row.仓库编码, row.仓库, row.批号])
 }
 
 /**
@@ -64,11 +77,10 @@ export function toReturnRows(lines) {
  *
  * <p>🔴 2026-11-24 用户口径「出库单和入库单要做到不同批次号和仓库是分开记录明细的」:
  * 领料单明细拆行后,**同一物料可能有多行**(每行一个 仓库+批号)。这里按行序(批号先进先出)
- * 把数量分摊到各行上 —— 与后端 {@code submitReturn} 的分摊顺序一致,所以页面上看到
- * "哪一批退多少"就是提交后真落库的那些行。扫到的码带批号时,那一批排最前。
+ * 把数量分摊到选定的来源上。只替换本次选定行的数量，保留其它批次已确认的退料。
  *
  * @param {any[]} rows {@link toReturnRows} 的结果(就地更新 本次退)
- * @param {{ code: string, qty: number, batch?: string, warehouse?: string }} p
+ * @param {{ code: string, qty: number, batch?: string, warehouse?: string, sources?: Set<string> }} p
  * @returns {{ ok: boolean, reason?: 'miss'|'no-qty'|'over', row?: any, index?: number }}
  */
 export function applyReturn(rows, p) {
@@ -77,30 +89,24 @@ export function applyReturn(rows, p) {
   if (!code) return { ok: false, reason: 'miss' }
   if (!(qty > 0)) return { ok: false, reason: 'no-qty' }
   const list = Array.isArray(rows) ? rows : []
-  // 该物料的全部明细行(可能有多批)
-  const targets = list.filter((r) => String(r?.编码 || '').trim() === code)
+  const batch = String(p?.batch || '').trim()
+  const warehouse = String(p?.warehouse || '').trim()
+  const targets = list.filter((r) => String(r?.编码 || '').trim() === code
+    && (!batch || r.批号 === batch) && (!warehouse || r.仓库 === warehouse)
+    && (!p.sources || p.sources.has(returnSourceKey(r))))
   if (!targets.length) return { ok: false, reason: 'miss' }
   const canAll = round4(targets.reduce((s, r) => s + round4(r.可退), 0))
   if (qty > round4(canAll)) return { ok: false, reason: 'over', row: targets[0], index: list.indexOf(targets[0]) }
 
-  // 扫到的码带批号/仓库 ⇒ 那一行排最前(其余保持先进先出)
-  const batch = String(p?.batch || '').trim()
-  const warehouse = String(p?.warehouse || '').trim()
-  const order = targets.slice()
-  if (batch || warehouse) {
-    const rank = (r) => ((!batch || r.批号 === batch) && (!warehouse || r.仓库 === warehouse) ? 0 : 1)
-    order.sort((a, b) => rank(a) - rank(b))
-  }
-
   for (const r of targets) r.本次退 = 0
   let left = qty
-  for (const r of order) {
+  for (const r of targets) {
     if (left <= 0) break
     const take = round4(Math.min(left, round4(r.可退)))
     r.本次退 = take
     left = round4(left - take)
   }
-  return { ok: true, row: order[0], index: list.indexOf(order[0]) }
+  return { ok: true, row: targets[0], index: list.indexOf(targets[0]) }
 }
 
 /** 清空本次退料(全部行归 0) */
@@ -119,21 +125,20 @@ export function clearReturnQty(rows) {
  */
 export function returnProgress(rows) {
   const arr = Array.isArray(rows) ? rows : []
-  // 同一物料可能有多行(不同 仓库/批号)⇒ 提交项按**物料编码聚合**,数量为各批之和
-  // (后端 submitReturn 再按出库行先进先出分摊,顺序与本页 applyReturn 一致)
-  const byCode = new Map()
+  // 页面仍按物料计项，提交必须保留每笔实际选定的出库来源。空仓库或空批号也属于匹配条件。
+  const items = []
   for (const r of arr) {
     const q = round4(r.本次退)
     if (q <= 0) continue
     const code = String(r.编码 || '').trim()
-    byCode.set(code, round4((byCode.get(code) || 0) + q))
+    items.push({ code, qty: q, 仓库: r.仓库, 仓库编码: r.仓库编码, 批号: r.批号,
+      来源领料单号: r.领料单号, 来源行id: r.来源行id })
   }
-  const items = [...byCode].map(([code, qty]) => ({ code, qty }))
   const totalQty = round4(items.reduce((s, x) => s + x.qty, 0))
   const canTotal = round4(arr.reduce((s, r) => s + round4(r.可退), 0))
   return {
     total: arr.length,
-    done: items.length,
+    done: new Set(items.map((x) => x.code)).size,
     totalQty,
     canTotal,
     ok: items.length > 0 && totalQty > 0,

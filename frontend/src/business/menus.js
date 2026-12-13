@@ -417,8 +417,7 @@ export const menuTree = [
   //     既有 yj_role_panel 授权行与译名继续有效(不会因为改名把已授权账号挡在门外);
   //   · 旧地址 /panelx/list/PROD_PICK、/panelx/list/PROD_REPORT 在 router 里保留为重定向。
   // 生产领料三页(生成 → 列表 → 单据)同属本页面的内部步骤,不进菜单:
-  //   /panelx/list/MOBILE_PICK → 生成工单领料/退料单 + 生产领料列表(同一组件按 tab 切换);
-  //   /panelx/list/MOBILE_PICK/doc → 单据详情(领料/退料两页签)。
+  //   生产领料申请与仓库分次发料为两个独立页面。
   {
     code: 'mobileScan',
     title: '手机扫码',
@@ -433,19 +432,10 @@ export const menuTree = [
         title: '生产扫码登记',
         icon: 'Memo',
         children: [
-          // 生成工单领料/退料单(2026-10-30 第二轮用户口径:「还有少了一个『生成工单领料/退料单』这个面版,
-          //   这个面版的功能和生成领料是有区别的(不是一个面版),重新分析需求」)。
-          //   **电脑上的开单工作台**:扫多张工单批量生成一对领料/退料单 + 列表看已生成的单;
-          //   只管生单,生完引导去下面的「生产领料」领料 —— 故排在「生产领料」**之前**。
-          { code: 'mobilePickCreate', title: '生成工单领料/退料单', path: '/panelx/list/MOBILE_PICK_CREATE', panelCode: 'MOBILE_PICK_CREATE', icon: 'DocumentAdd' },
-          // 生产领料(2026-10-30 重写):未完成/已完成两组单据 + 扫码定位 + 单据内扫码核销 → 全部领完提交。
-          //   ⚠ **生单不在这一页**(见上面那张),本页只负责"领"。
-          { code: 'mobilePick', title: '生产领料', path: '/panelx/list/MOBILE_PICK', panelCode: 'MOBILE_PICK', icon: 'ShoppingCart' },
-          // 生产退料(2026-11-18 独立成面板)。用户口径:「我还想生产退料独立出来,就是已经领料且审核的
-          //   领料单据,来扫码退料。其实就是独立出来一个面版,让生产领料不用负责那么多功能,操作也方便。」
-          //   ⇒ 生产领料单据页里的退料入口**已删掉**,退料只在这里做:
-          //     列出「已完成 + 生产领料单已审核」的领料单 → 扫物料码 → 填退料数量 → 提交(生成生产退料单)。
-          //   放在「生产领料」之后:先领后退,现场按作业顺序找菜单。
+          // 生产申请、仓库发料、生产退料独立授权，各自保留原地址和单据数据键。
+          { code: 'mobilePickCreate', title: '生产领料申请', path: '/panelx/list/MOBILE_PICK_CREATE', panelCode: 'MOBILE_PICK_CREATE', icon: 'DocumentAdd' },
+          { code: 'mobilePick', title: '仓库发料', path: '/panelx/list/MOBILE_PICK', panelCode: 'MOBILE_PICK', icon: 'ShoppingCart' },
+          // 生产退料按已审核出库行核销。
           { code: 'mobileReturn', title: '生产退料', path: '/panelx/list/MOBILE_RETURN', panelCode: 'MOBILE_RETURN', icon: 'RefreshLeft' },
           // 其他领料 / 其他退料(2026-11-16 新增)。用户口径:「手机端再做一个其他领料和其他退料……
           //   都是直接扫物料二维码进行的。扫完几个二维码后,可以点提交。就生成了,之后重新扫就是另一个单据了」。

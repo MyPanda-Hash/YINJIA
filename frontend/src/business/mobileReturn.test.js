@@ -17,6 +17,7 @@ import {
   applyReturn,
   clearReturnQty,
   returnProgress,
+  returnSourceKey,
 } from './mobileReturn.js'
 
 /** 后端 /px/mobilePick/doc 的 领料明细 形状(已退数量由服务端按 wo_pick_return 算好) */
@@ -91,7 +92,8 @@ test('returnProgress:部分退也算数(不要求每行都退)', () => {
   assert.equal(p.ok, true)            // 只退一项也允许提交
   assert.equal(p.done, 1)
   assert.equal(p.totalQty, 11)
-  assert.deepEqual(p.items, [{ code: 'YJ-YKRS-005', qty: 11 }])
+  assert.deepEqual(p.items, [{ code: 'YJ-YKRS-005', qty: 11, 仓库: '', 仓库编码: '', 批号: '20261118002',
+    来源领料单号: '', 来源行id: '' }])
 })
 
 test('returnProgress:合计 = 各项之和(4 位小数)', () => {
@@ -152,13 +154,39 @@ test('applyReturn:扫到的码带批号时那一批排最前(按批退)', () => 
   assert.equal(rows[1].本次退, 2, '扫到的那一批优先')
 })
 
-test('returnProgress:多批的同一物料按物料编码聚合成一项', () => {
-  const rows = toReturnRows(multiBatchLines())
+test('returnProgress:多批的同一物料按编码计项，提交按来源行拆开', () => {
+  const rows = toReturnRows(multiBatchLines().map((l, i) => ({ ...l, 领料单号: 'LL' + i, 来源行id: 10 + i })))
   applyReturn(rows, { code: 'YJ-OPP-001', qty: 7 })
   const p = returnProgress(rows)
   assert.equal(p.done, 1, '退的是同一个物料 ⇒ 算一项')
   assert.equal(p.totalQty, 7)
-  assert.deepEqual(p.items, [{ code: 'YJ-OPP-001', qty: 7 }])
+  assert.deepEqual(p.items, [
+    { code: 'YJ-OPP-001', qty: 5, 仓库: '恒亿仓', 仓库编码: 'WH01', 批号: '20261101001', 来源领料单号: 'LL0', 来源行id: '10' },
+    { code: 'YJ-OPP-001', qty: 2, 仓库: '博辰仓', 仓库编码: 'WH02', 批号: '20261110002', 来源领料单号: 'LL1', 来源行id: '11' },
+  ])
+})
+
+test('分别扫两批不相互覆盖，所选批次不足时不向其他批次挪量', () => {
+  const rows = toReturnRows(multiBatchLines())
+  const code = rows[0].编码
+  assert.equal(applyReturn(rows, { code, qty: 2, batch: rows[1].批号 }).ok, true)
+  assert.equal(applyReturn(rows, { code, qty: 1, batch: rows[0].批号 }).ok, true)
+  assert.equal(applyReturn(rows, { code, qty: 4, batch: rows[1].批号 }).reason, 'over')
+  assert.equal(applyReturn(rows, { code, qty: 1, warehouse: rows[0].仓库, batch: rows[1].批号 }).reason, 'miss')
+  assert.deepEqual(rows.map((r) => r.本次退), [1, 2])
+})
+
+test('同仓同批多轮退料保留所选出库行，刷新重排时不会串行', () => {
+  const lines = [1, 2].map((id) => ({ ...multiBatchLines()[0], 领料单号: 'LL' + id, 来源行id: id }))
+  const rows = toReturnRows(lines)
+  const sources = new Set([returnSourceKey(rows[1])])
+  assert.equal(applyReturn(rows, { code: rows[0].编码, qty: 3, sources }).ok, true)
+  assert.deepEqual(rows.map((r) => r.本次退), [0, 3])
+  const next = toReturnRows([{ ...lines[1], 行号: '1' }, { ...lines[0], 行号: '2' }], rows)
+  assert.deepEqual(next.map((r) => r.本次退), [3, 0])
+  assert.equal(returnProgress(next).items[0].来源领料单号, 'LL2')
+  assert.equal(toReturnRows([{ ...lines[1], 已退数量: 4 }], rows)[0].本次退, 0)
+  assert.equal(toReturnRows([{ ...lines[1], 批号: '变更' }], rows)[0].本次退, 0)
 })
 
 test('生产退料明细页:文案都有英文译名 + 扫料解锁/提交走对接口', () => {

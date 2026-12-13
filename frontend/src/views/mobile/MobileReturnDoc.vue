@@ -101,7 +101,7 @@
             </div>
           </div>
           <div class="mp-mat-stock">
-            <b class="num">{{ fmtQty(cur.可退数量) }}</b>
+            <b class="num">{{ fmtQty(selectedAvailable) }}</b>
             <span>{{ tt('本次可退') }}</span>
           </div>
         </div>
@@ -115,13 +115,13 @@
           <el-input-number
             v-model="curQty"
             :min="0"
-            :max="Number(cur.可退数量) || 0"
+            :max="selectedAvailable"
             :step="1"
             size="large"
             controls-position="right"
           />
           <span class="mp-qty-unit">{{ cur.单位 || '' }}</span>
-          <el-button type="warning" size="large" :disabled="!(curQty > 0)" @click="confirmLine">
+          <el-button type="warning" size="large" :disabled="!(curQty > 0 && curQty <= selectedAvailable)" @click="confirmLine">
             {{ tt('确认') }}
           </el-button>
           <el-button size="large" @click="cancelLock">{{ tt('取消') }}</el-button>
@@ -129,26 +129,29 @@
 
         <!-- 批次明细(2026-11-24):这料当初是从哪些 仓库/批号 出的、各还能退多少。
              提交时按 仓库+批号 分开记明细行,一次退多批就出多行。 -->
-        <div v-if="(cur.批次明细 || []).length > 1" class="mp-batches">
+        <div v-if="cur.批次明细.length" class="mp-batches">
           <div class="mp-batches-head">
-            <span class="mp-bh-lot">{{ tt('批号') }}</span>
+            <span class="mp-bh-lot">{{ tt('批号') }} / {{ tt('领料单号') }}</span>
             <span class="mp-bh-wh">{{ tt('仓库') }}</span>
             <span class="mp-bh-avail">{{ tt('可退') }}</span>
             <span class="mp-bh-qty">{{ tt('本次') }}</span>
           </div>
           <div
-            v-for="(b, i) in cur.批次明细"
-            :key="i"
+            v-for="b in cur.批次明细"
+            :key="returnSourceKey(b)"
             class="mp-batch-row"
             :class="{
-              'is-checked': b.本次 > 0,
-              'is-skip': b.批号 === cur.扫到批号 && !(b.本次 > 0) && curQty > 0,
+              'is-checked': b.选中,
+              'is-skip': cur.扫到批号 && b.批号 === cur.扫到批号 && !b.选中,
             }"
           >
-            <span class="mp-bh-lot"><span class="mp-batch-lot" :class="{ mono: !!b.批号 }">{{ b.批号 || tt('无批次') }}</span></span>
+            <span class="mp-bh-lot">
+              <el-checkbox v-model="b.选中" :disabled="b.可退 <= 0" :aria-label="[b.领料单号,b.仓库,b.批号].join(' ')" @change="curQty = 0" />
+              <span class="mp-batch-lot mono">{{ b.批号 || tt('无批次') }}<br>{{ b.领料单号 }}</span>
+            </span>
             <span class="mp-bh-wh">{{ b.仓库 || '—' }}</span>
-            <span class="mp-bh-avail num">{{ fmtQty(b.可退数量) }}</span>
-            <span class="mp-bh-qty num">{{ b.本次 > 0 ? fmtQty(b.本次) : '—' }}</span>
+            <span class="mp-bh-avail num">{{ fmtQty(b.可退) }}</span>
+            <span class="mp-bh-qty num">{{ b.本次退 > 0 ? fmtQty(b.本次退) : '—' }}</span>
           </div>
         </div>
       </template>
@@ -182,6 +185,7 @@
             <div><dt>{{ tt('物料编码') }}</dt><dd>{{ r.编码 || '—' }}</dd></div>
             <div><dt>{{ tt('规格型号') }}</dt><dd>{{ r.规格 || '—' }}</dd></div>
             <div><dt>{{ tt('计量单位') }}</dt><dd>{{ r.单位 || '—' }}</dd></div>
+            <div v-if="r.领料单号"><dt>{{ tt('领料单号') }}</dt><dd>{{ r.领料单号 }}</dd></div>
             <template v-if="r.批号"><div><dt>{{ tt('批号') }}</dt><dd>{{ r.批号 }}</dd></div></template>
             <template v-if="r.仓库"><div><dt>{{ tt('仓库') }}</dt><dd>{{ r.仓库 }}</dd></div></template>
           </dl>
@@ -249,7 +253,7 @@ import { tt } from '@/i18n'
 import { errMsg } from '@/business/engine'
 import { parseBarcode } from '@/business/scanPick'
 import { fmtQty } from '@/business/mobilePick'
-import { toReturnRows, applyReturn, clearReturnQty, returnProgress, round4 } from '@/business/mobileReturn'
+import { toReturnRows, applyReturn, clearReturnQty, returnProgress, returnSourceKey, round4 } from '@/business/mobileReturn'
 import { printSlip } from '@/business/slipPrintFlow'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
@@ -295,6 +299,12 @@ const rows = ref([])
 /** 解锁中的物料 */
 const cur = ref(null)
 const curQty = ref(0)
+const selected = computed(() => (cur.value?.批次明细 || []).filter((b) => b.选中))
+const selectedAvailable = computed(() => round4(selected.value.reduce((sum, b) => sum + b.可退, 0)))
+const selection = computed(() => ({
+  code: cur.value?.编码, qty: curQty.value,
+  sources: new Set(selected.value.map(returnSourceKey)),
+}))
 /**
  * 这次扫的物料码里带的信息(2026-12-02):批号 / 数量 / 连带出来的仓库与该批可退量。
  * **只做展示**(用户口径「不影响实际逻辑」)—— 退多少仍由现场填,上限仍是「本次可退」。
@@ -350,6 +360,9 @@ onActivated(() => {
 watch(docId, () => { softReset(); load() })
 
 function softReset() {
+  rows.value = []
+  doc.value = {}
+  wo.value = {}
   matText.value = ''
   cur.value = null
   curQty.value = 0
@@ -404,14 +417,16 @@ async function load() {
     // 2026-12-11(方案 §3.6):退料对象从「一张领料单」改成「**一个工单行**」——
     //   分批/多轮后同一工单行会有好几张单,按单看会漏掉别的批次(现场以为"这批没领过")。
     //   `/returnDoc` 按 工单行 聚合返回,行结构与原 `/doc` 的 领料明细 对齐(所以下面的 toReturnRows 不变)。
-    const res = await request.get('/px/mobilePick/returnDoc', { params: { id: docId.value } })
+    const id = docId.value
+    const res = await request.get('/px/mobilePick/returnDoc', { params: { id } })
+    if (id !== docId.value) return
     const d = res.data?.data || res.data || {}
     doc.value = d
     wo.value = d.工单 || {}
-    // 本次退料在重新取数后要保留(提交前反复刷新的场景),按**行号**回填
-    // (2026-11-24:同一物料可能多行(不同批次),按物料编码回填会把数量写到错的行上)
-    const prev = new Map(rows.value.map((r) => [String(r.行号), r.本次退]))
-    rows.value = toReturnRows(d.领料明细).map((r) => ({ ...r, 本次退: prev.get(String(r.行号)) || 0 }))
+    cur.value = null
+    const pending = progress.value.totalQty
+    rows.value = toReturnRows(d.领料明细, rows.value)
+    if (progress.value.totalQty !== pending) errText.value = tt('可退数量已变化，请刷新后重新扫码')
     if (carriedMsg) { okText.value = carriedMsg; carriedMsg = '' }
   } catch (e) {
     errText.value = errMsgOf(e) || tt('加载单据失败')
@@ -422,7 +437,7 @@ async function load() {
  * 扫物料码 → **解锁**该项(与生产领料的 scanMaterial、混料的 scanMaterial 同位)。
  *
  * <p>后端 `/returnScan` 校验:物料必须在这张领料单里(扫错料直接拒绝)、并回本次可退量;
- * 解锁后数量默认填可退(现场多半整项退),可改。
+ * 解锁后数量默认 0，扫码带批号时默认勾选相应来源，可手工改选。
  */
 async function scanMaterial() {
   const raw = String(matText.value || '').trim()
@@ -434,43 +449,43 @@ async function scanMaterial() {
   if (!p.ok) { errText.value = tt('这个码里没有物料编码'); return }
   matLoading.value = true
   try {
-    const res = await request.post('/px/mobilePick/returnScan', { id: docId.value, code: p.code })
+    const id = docId.value
+    const res = await request.post('/px/mobilePick/returnScan', { id, code: p.code })
+    if (id !== docId.value) return
     const d = res.data?.data || res.data || {}
+    const code = String(d.编码 || p.code).trim()
+    const scanBatch = String(p.batch || '').trim()
+    const batches = toReturnRows((d.批次明细 || []).map((b) => ({ ...b, 编码: code, 数量: b.已领数量 })))
+    const loaded = rows.value.filter((r) => r.编码 === code)
+    if (batches.length !== loaded.length || !batches.length || batches.some((b, i) =>
+      !b.来源行id || returnSourceKey(b) !== returnSourceKey(loaded[i]) || b.可退 !== loaded[i].可退)) {
+      errText.value = tt('可退数量已变化，请刷新后重新扫码')
+      return
+    }
+    const hits = batches.filter((b) => b.批号 === scanBatch)
     cur.value = {
-      编码: String(d.编码 || p.code),
+      编码: code,
       名称: String(d.名称 || ''),
       规格: String(d.规格 || ''),
       单位: String(d.单位 || ''),
       已领数量: Number(d.已领数量) || 0,
       已退数量: Number(d.已退数量) || 0,
-      可退数量: Number(d.可退数量) || 0,
-      // 扫到的码带批号 ⇒ 退料优先记到那一批上(现场按批退)
-      扫到批号: String(p.batch || '').trim(),
-      // 批次明细:每行一个 仓库+批号,提交时按它拆退料单的明细行
-      批次明细: (Array.isArray(d.批次明细) ? d.批次明细 : []).map((b) => ({
-        仓库: String(b.仓库 || '').trim(),
-        仓库编码: String(b.仓库编码 || '').trim(),
-        批号: String(b.批号 || '').trim(),
-        可退数量: Number(b.可退数量) || 0,
-        本次: 0,
-      })),
+      扫到批号: scanBatch,
+      批次明细: batches.map((b) => ({ ...b, 选中: b.可退 > 0 && (!scanBatch || b.批号 === scanBatch) })),
     }
     // 2026-12-02 用户口径「生产退料扫物料码后默认直接是 0」⇒ 不再预填可退数量(以前整项预填),
     //   现场按实际退了几个填;「本次可退」那一格仍显示上限,填超了确认时会拦。
     curQty.value = 0
-    markBatches(cur.value, curQty.value)
     // 码里信息条(2026-12-02):批号/数量照实显示,并按「批号」在本单的批次明细里连带出仓库与可退量。
     //   码里那一批在这张单里没有 ⇒ notFound(黄条提示),但**不拦**退料(可退的仍是其它批)。
-    const scanBatch = String(p.batch || '').trim()
-    const bHit = scanBatch ? cur.value.批次明细.find((b) => b.批号 === scanBatch) : null
     scanInfo.value = {
       code: cur.value.编码,
       batch: scanBatch,
       qty: Number(p.boxQty) > 0 ? Number(p.boxQty) : null,
-      warehouse: scanBatch ? String(bHit?.仓库 || bHit?.仓库编码 || '') : '',
-      avail: scanBatch && bHit ? Number(bHit.可退数量) || 0 : null,
+      warehouse: scanBatch ? [...new Set(hits.map((b) => b.仓库 || b.仓库编码))].join(' / ') : '',
+      avail: scanBatch && hits.length ? round4(hits.reduce((s, b) => s + b.可退, 0)) : null,
       unit: cur.value.单位,
-      notFound: !!scanBatch && !bHit,
+      notFound: !!scanBatch && !hits.length,
     }
   } catch (e) {
     errText.value = errMsgOf(e) || tt('查询可退数量失败')
@@ -494,14 +509,10 @@ async function scanInto() {
 /** 确认:把数量记到该明细行(覆盖),然后重新锁回扫码状态 */
 function confirmLine() {
   if (!cur.value) return
-  const r = applyReturn(rows.value, {
-    code: cur.value.编码,
-    qty: curQty.value,
-    batch: cur.value.扫到批号,
-  })
+  const r = applyReturn(rows.value, selection.value)
   if (!r.ok) {
     errText.value = r.reason === 'over'
-      ? `${tt('超过可退数量')}:${tt('这次可退')} ${fmtQty(cur.value.可退数量)}`
+      ? `${tt('超过可退数量')}:${tt('这次可退')} ${fmtQty(selectedAvailable.value)}`
       : tt('退料数量必须大于 0')
     return
   }
@@ -512,32 +523,13 @@ function confirmLine() {
   focusScanNow(() => matInput.value, { delay: 80 })
 }
 
-/**
- * 把本次退料数量摊到「批次明细」上(只为界面看得懂:哪一批退多少)。
- *
- * <p>分摊顺序与 {@link applyReturn} / 后端 {@code submitReturn} **同一套**
- * (扫到的批号优先,其余按行序先进先出),所以这张小表显示的就是提交后落库的那几行。
- */
-function markBatches(c, qty) {
-  if (!c || !Array.isArray(c.批次明细)) return
-  const want = round4(Number(qty) || 0)
-  const list = c.批次明细
-  const order = list.slice()
-  if (c.扫到批号) {
-    order.sort((a, b) => (a.批号 === c.扫到批号 ? 0 : 1) - (b.批号 === c.扫到批号 ? 0 : 1))
-  }
-  for (const b of list) b.本次 = 0
-  let left = want
-  for (const b of order) {
-    if (left <= 0) break
-    const take = round4(Math.min(left, round4(b.可退数量)))
-    b.本次 = take
-    left = round4(left - take)
-  }
-}
-
-/** 退料数量变化 → 重算批次小表 */
-watch(curQty, (v) => markBatches(cur.value, v))
+/** 扫码预览与确认共用同一套分摊逻辑，预览只写临时行。 */
+watch(selection, (p) => {
+  if (!cur.value) return
+  const batches = cur.value.批次明细
+  clearReturnQty(batches)
+  if (p.qty > 0) applyReturn(batches, p)
+})
 
 /** 取消本次解锁并重新锁定 */
 function cancelLock() {
