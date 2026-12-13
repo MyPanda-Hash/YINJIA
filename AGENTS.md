@@ -382,6 +382,16 @@ YINJIA-MES = light-mes 面板引擎(Vue3) + Spring Boot + SQL Server `HSDZ_MES`,
   智能供应链>采购管理>单据、名「特采单」;迁移早跑过(`yj_panel` 已是 不合格品处理单(来料)/品质管理)。
   同批还残留 生产领料单→材料出库单 等 6 处。取证/复跑:`tools/archive/_menu-override-audit-20261201/`。
 
+### ⑫ 手编 class 打补丁(没 maven 时)**:`javac` 必须带 `-parameters`**
+
+现场无 maven、只能 `javac` 单文件 + `jar uf` 补丁时,**漏 `-parameters` 会让所有 `@RequestParam` 接口 400**:
+`{"code":400,"message":"Name for argument of type [java.lang.String] not specified…Ensure that the compiler
+uses the '-parameters' flag."}`。症状极像"面板没数据 / 前端没生效"(左栏 0 条、控制台只有一条 400),
+实际是编译参数问题。判据:`curl /api/px/getPanelConfig?panelCode=PU_ORDER` 直接 400 且正文要 `-parameters`。
+⇒ 补丁命令固定写 `javac -parameters -encoding UTF-8 -cp "target/classes;<BOOT-INF/lib 里解出来的 jar>"`;
+且 **`jar uf` 前必须先停 8090**(jar 被占用 ⇒ `FileSystemException …另一个程序正在使用此文件`)。
+
+
 ---
 
 ## 6. 文档索引(唯一一份)
