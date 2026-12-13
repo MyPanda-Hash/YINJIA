@@ -7541,7 +7541,7 @@ export default {
       'The max mix weight is kept on this page only (not saved; re-enter it after a refresh or when switching documents): each batch splits the material requirement by it; leave empty to mix all remaining material in one batch. When the material batches are exactly the same as the previous batch, the same mixing batch no. is reused and only the record sequence changes',
     '按物料自动取号（日期-01）': 'Auto-numbered per material (date-01)',
     '按物料自动取号（日期-01），逐行见明细': 'Auto-numbered per material (date-01); see each line',
-    '勾选即按该行自己的批次号生单（标签上的号原样沿用；同一物料只能带一个批号）': 'Checking a line generates it with that line\'s own batch No. (the label number is reused; one material may carry only one number per document)',
+    '勾选即按该行自己的批次号生单（标签上的号原样沿用；同一物料多批号可各出一行，但不能同时带未打印量）': 'Checking a line generates it with that line\'s own batch No. (the label number is reused; several batch Nos. of one material each get their own line, but the unprinted qty of that line cannot join them)',
     '已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期': 'Loaded from the purchase-order print record: the print qty and lines are locked; the qty per box is still editable, as is the production date above',
     '跳检审核': 'Skip Inspection & Approve',
     '跳检审核确认': 'Confirm skip inspection',

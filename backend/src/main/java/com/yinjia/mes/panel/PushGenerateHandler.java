@@ -1128,43 +1128,50 @@ public class PushGenerateHandler implements PanelActionHandler {
     private static Map<String, Object> castMap(Map<?, ?> m) { return (Map<String, Object>) m; }
 
     /**
-     * 本次生单的**批号分账**(2026-12-16 用户口径):
+     * 本次生单的**批号分账**(2026-12-16 用户口径,最终版):
      * <blockquote>
-     *   「改成**同一物料多个批次号不能一起生单**,但是**同一物料单个批次号可以未打印和已打印生单
-     *   (批次号是取已打印批次号)**。不同物料不同批次号(没有同一物料多批次号的情况)**已打印和未打印
-     *   可以一起生单**(相当于未打印取各自对应的物料的批次号)」
+     *   「同物料不同批次号是已打印生单的情况下**不能带上未打印的**,**都是已打印是可以生单的**。
+     *   如勾选三个已打印的同物料不同批次号可以生单,分 3 个明细。但是在这个基础上加上未打印的就不行。
+     *   如果只是一个物料和一个批次号,就可以未打印取已打印的批次号合并到一个明细里面取」
      * </blockquote>
      *
-     * <p>逐条落实:
+     * <p>逐条落实(判据只看「同一物料 + 这一行有没有未打印量」):
      * <ol>
-     *   <li>把本次勾到的**已打印号按物料归集**;某物料出现 **≥2 个号** ⇒ 直接拒(提示按批次号分开生单);</li>
-     *   <li>某物料**恰好 1 个号** ⇒ 该物料的**未打印量并入这一批**,`resvBatch` 置成那个号 ——
-     *       于是它与已打印行落进同一分组({@link #groupKeyOf}),数量相加、一行、沿用标签号
-     *       (老口径「400 = 350 + 50」);</li>
-     *   <li>某物料**没有**已打印行 ⇒ 未打印量保持无号,后面按「物料 + 当天」现取(或用对话框里人工填的号)。</li>
+     *   <li>同一物料勾了 **N 个已打印号、且没有未打印量** ⇒ **放行**:N 个号各出一条明细行
+     *       ({@link #groupKeyOf} 按「订单行 + 批号」分组),N=3 就是 3 行;</li>
+     *   <li>同一物料勾了 **≥2 个已打印号、又带未打印量** ⇒ **拒**:提示先按批号把已打印的送掉,
+     *       未打印量另起一张单;</li>
+     *   <li>同一物料 **只有 1 个已打印号、带未打印量** ⇒ **合并**:未打印量 `resvBatch` 置成那个号,
+     *       与已打印行落进同一分组,数量相加、一行、沿用标签号(老口径「400 = 350 + 50」);</li>
+     *   <li>某物料**没有**已打印行 ⇒ 未打印量保持无号,按「物料 + 当天」现取(或用对话框里人工填的号)。</li>
      * </ol>
      *
-     * <p>「物料」= 物料编码(采购订单行上的 `物料编码`);同一物料跨多个订单行也按同一物料算 ——
-     * 一张送货单里同一物料出现两个批号,现场要求的就是分开生单。数量/上限口径完全不变(校验在调用之前)。
+     * <p>「物料」= 物料编码(采购订单行上的 `物料编码`);同一物料跨多个订单行也按同一物料算。
+     * 数量/上限口径完全不变(校验发生在调用之前)。
      */
     private static void applyMaterialBatchGroups(List<Map<String, Object>> picked) {
         Map<String, java.util.Set<String>> printedByMaterial = new LinkedHashMap<>();
+        java.util.Set<String> freeMaterials = new java.util.LinkedHashSet<>();
         for (Map<String, Object> p : picked) {
+            String material = materialOf(p);
             String batch = str(p.get("resvBatch"));
-            if (batch.isEmpty()) continue;
+            if (batch.isEmpty()) {
+                freeMaterials.add(material);
+                continue;
+            }
             printedByMaterial
-                    .computeIfAbsent(materialOf(p), k -> new java.util.LinkedHashSet<>())
+                    .computeIfAbsent(material, k -> new java.util.LinkedHashSet<>())
                     .add(batch);
         }
-        // ① 同一物料多个号 ⇒ 拒
+        // ① 同一物料多个已打印号 + 未打印量 ⇒ 拒(单纯多个已打印号是允许的,各出一行)
         for (Map.Entry<String, java.util.Set<String>> e : printedByMaterial.entrySet()) {
-            if (e.getValue().size() <= 1) continue;
-            throw new IllegalStateException("物料 " + e.getKey() + " 本次勾到了多个已打印批次号("
-                    + String.join("、", e.getValue()) + "),不能一起生单:请按批次号分开生单"
-                    + "(同一物料一张单只留一个批号)");
+            if (e.getValue().size() <= 1 || !freeMaterials.contains(e.getKey())) continue;
+            throw new IllegalStateException("物料 " + e.getKey() + " 本次既勾了多个已打印批次号("
+                    + String.join("、", e.getValue()) + "),又填了未打印数量,不能一起生单:"
+                    + "请先把已打印的数按批次号送掉(可分多行),未打印数量另起一张单");
         }
         if (printedByMaterial.isEmpty()) return;
-        // ② 同一物料单个号 ⇒ 未打印量并入该批(号取已打印号)
+        // ② 同一物料只有一个已打印号 ⇒ 该物料的未打印量并入这一批(号取已打印号)
         for (Map<String, Object> p : picked) {
             if (!str(p.get("resvBatch")).isEmpty()) continue;
             java.util.Set<String> printed = printedByMaterial.get(materialOf(p));
@@ -1770,24 +1777,34 @@ public class PushGenerateHandler implements PanelActionHandler {
             }
         }
         if (picks.size() < 1) throw new IllegalStateException("合单生单没有可送的行");
-        // 批号分账(2026-12-16,与 generateBatch 同一条口径):同一物料多个已打印号 ⇒ 拒;同一物料单号 ⇒
-        // 该物料的未打印量**用这个号**(合单路径一行一个勾选,不做行合并,只统一号)。
+        // 批号分账(2026-12-16,与 generateBatch 同一条口径):
+        //   · 同一物料多个已打印号 + 未打印量 ⇒ 拒(纯多个已打印号是允许的,各出一行);
+        //   · 同一物料只有一个已打印号 ⇒ 该物料的未打印量**用这个号**(合单一行一个勾选,不并行,只统一号)。
         Map<String, java.util.Set<String>> printedByMaterial = new LinkedHashMap<>();
+        java.util.Set<String> freeMaterials = new java.util.LinkedHashSet<>();
         for (Pick p : picks) {
-            if (p.qty() <= 0 || !isIsolatedKey(p.lineKey()) || p.row() == null) continue;
+            if (p.qty() <= 0) continue;
+            String material = str(firstOf(p.item(), SRC_CODE_FIELDS));
+            if (!isIsolatedKey(p.lineKey())) {
+                freeMaterials.add(material);
+                continue;
+            }
+            if (p.row() == null) continue;
             String b = str(p.row().get("批次号"));
             if (b.isEmpty()) continue;
             printedByMaterial
-                    .computeIfAbsent(str(firstOf(p.item(), SRC_CODE_FIELDS)), k -> new java.util.LinkedHashSet<>())
+                    .computeIfAbsent(material, k -> new java.util.LinkedHashSet<>())
                     .add(b);
         }
         for (Map.Entry<String, java.util.Set<String>> e : printedByMaterial.entrySet()) {
-            if (e.getValue().size() <= 1) continue;
-            throw new IllegalStateException("物料 " + e.getKey() + " 本次勾到了多个已打印批次号("
-                    + String.join("、", e.getValue()) + "),不能一起生单:请按批次号分开生单");
+            if (e.getValue().size() <= 1 || !freeMaterials.contains(e.getKey())) continue;
+            throw new IllegalStateException("物料 " + e.getKey() + " 本次既勾了多个已打印批次号("
+                    + String.join("、", e.getValue()) + "),又填了未打印数量,不能一起生单:"
+                    + "请先把已打印的数按批次号送掉(可分多行),未打印数量另起一张单");
         }
         Map<String, String> mergedBatchOfMaterial = new LinkedHashMap<>();
         for (Map.Entry<String, java.util.Set<String>> e : printedByMaterial.entrySet()) {
+            if (e.getValue().size() != 1) continue;
             mergedBatchOfMaterial.put(e.getKey(), e.getValue().iterator().next());
         }
         if (supplier.isEmpty() && supplierCode.isEmpty()) {

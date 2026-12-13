@@ -7,11 +7,11 @@ import java.util.Map;
 /**
  * GroupKeyProbe —— 生单「批号分账 / 分组键」的只读探针(不连库、不生单、不改任何数据)。
  *
- * <p>覆盖 2026-12-16 用户口径:
+ * <p>覆盖 2026-12-16 用户口径(最终版):
  * <blockquote>
- *   「同一物料多个批次号不能一起生单,但是同一物料单个批次号可以未打印和已打印生单(批次号是取已打印批次号)。
- *   不同物料不同批次号(没有同一物料多批次号的情况)已打印和未打印可以一起生单
- *   (相当于未打印取各自对应的物料的批次号)」
+ *   「同物料不同批次号是已打印生单的情况下**不能带上未打印的**,**都是已打印是可以生单的**。
+ *   如勾选三个已打印的同物料不同批次号可以生单,分 3 个明细。但是在这个基础上加上未打印的就不行。
+ *   如果只是一个物料和一个批次号,就可以未打印取已打印的批次号合并到一个明细里面取」
  * </blockquote>
  *
  * <p>编译/运行(仓库根目录;类路径 = 已编译的 target/classes + 依赖 jar,
@@ -34,39 +34,56 @@ public class GroupKeyProbe {
         applyGroups = c.getDeclaredMethod("applyMaterialBatchGroups", List.class);
         applyGroups.setAccessible(true);
 
-        // ── 一、分组键:批号在明细行,同一订单行勾了几批已打印就各占一行 ──
-        String k1 = key("YJ-1#2@901", "20261213-01", "YJ-AJ-009", false);
-        String k2 = key("YJ-1#2@902", "20261213-02", "YJ-AJ-009", false);
-        check("已打印行组键带批号且互不相同",
-                k1.endsWith("|20261213-01") && k2.endsWith("|20261213-02") && !k1.equals(k2));
-        check("未打印量组键 = 订单行键(未合并前)", key("YJ-1#2", "", "YJ-AJ-009", false).equals("YJ-1#2"));
+        // ── 一、分组键:批号在明细行 —— 同一订单行勾了几批已打印就各占一行 ──
+        String k1 = key("YJ-1#2@901", "20261213-01", "YJ-AJ-009");
+        String k2 = key("YJ-1#2@902", "20261213-02", "YJ-AJ-009");
+        String k3 = key("YJ-1#2@903", "20261213-03", "YJ-AJ-009");
+        check("三个已打印号各成一组(可分 3 个明细)",
+                !k1.equals(k2) && !k2.equals(k3) && !k1.equals(k3));
+        check("未打印量单号合并后与已打印同组",
+                key("YJ-1#2", "20261213-01", "YJ-AJ-009").equals(k1));
         check("暂收→检验按「物料 + 批号」合并",
                 key("SL-1#7", "", "YJ-AJ-009", true, "20261213-01")
                         .equals(key("SL-1#8", "", "YJ-AJ-009", true, "20261213-01")));
         check("暂收→检验不同批号不合并",
                 !key("SL-1#7", "", "YJ-AJ-009", true, "20261213-01")
                         .equals(key("SL-1#9", "", "YJ-AJ-009", true, "20261213-02")));
-        check("检验→入库组键不变(无隔离行)", key("IJ-1#3", "", "YJ-AJ-009", false).equals("IJ-1#3"));
+        check("检验→入库组键不变(无隔离行)", key("IJ-1#3", "", "YJ-AJ-009").equals("IJ-1#3"));
 
-        // ── 二、批号分账:同一物料单号 ⇒ 未打印并入该批;同物料多号 ⇒ 拒;不同物料各一号 ⇒ 各用各的号 ──
+        // ── 二、批号分账 ──
+        // ① 纯三个已打印号(同物料)⇒ 放行
+        List<Map<String, Object>> onlyPrinted = new ArrayList<>(List.of(
+                pick("YJ-1#2@901", "YJ-AJ-009", "20261213-01"),
+                pick("YJ-1#2@902", "YJ-AJ-009", "20261213-02"),
+                pick("YJ-1#2@903", "YJ-AJ-009", "20261213-03")));
+        check("同物料三个已打印号(无未打印)⇒ 放行,各取自己的号",
+                !throwsOn(onlyPrinted)
+                        && "20261213-01".equals(onlyPrinted.get(0).get("resvBatch"))
+                        && "20261213-03".equals(onlyPrinted.get(2).get("resvBatch")));
+
+        // ② 同物料三个已打印号 + 未打印量 ⇒ 拒
+        List<Map<String, Object>> mixed = new ArrayList<>(List.of(
+                pick("YJ-1#2@901", "YJ-AJ-009", "20261213-01"),
+                pick("YJ-1#2@902", "YJ-AJ-009", "20261213-02"),
+                pick("YJ-1#2@903", "YJ-AJ-009", "20261213-03"),
+                pick("YJ-1#2", "YJ-AJ-009", "")));
+        check("同物料三个已打印号 + 未打印量 ⇒ 直接拒", throwsOn(mixed));
+
+        // ③ 同物料一个已打印号 + 未打印量 ⇒ 合并(号取已打印号)
         List<Map<String, Object>> one = new ArrayList<>(List.of(
                 pick("YJ-1#2@901", "YJ-AJ-009", "20261213-01"),
                 pick("YJ-1#2", "YJ-AJ-009", "")));
         applyGroups.invoke(null, one);
-        check("同一物料单个批号:未打印量沿用标签号", "20261213-01".equals(one.get(1).get("resvBatch")));
-        check("同一物料单个批号:与已打印行落进同一组",
-                groupOf(one.get(1), "YJ-AJ-009").equals(groupOf(one.get(0), "YJ-AJ-009")));
+        check("单号 + 未打印量:沿用标签号并落进同一组",
+                "20261213-01".equals(one.get(1).get("resvBatch"))
+                        && groupOf(one.get(1)).equals(groupOf(one.get(0))));
 
-        List<Map<String, Object>> two = new ArrayList<>(List.of(
-                pick("YJ-1#2@901", "YJ-AJ-009", "20261213-01"),
-                pick("YJ-1#2@902", "YJ-AJ-009", "20261213-02"),
-                pick("YJ-1#2", "YJ-AJ-009", "")));
-        check("同一物料多个批号:直接拒(不能一起生单)", throwsOn(two));
-
+        // ④ 没有已打印行 ⇒ 未打印量保持无号(现取/人工号)
         List<Map<String, Object>> none = new ArrayList<>(List.of(pick("YJ-1#2", "YJ-AJ-009", "")));
         applyGroups.invoke(null, none);
-        check("该物料没有已打印行:未打印量保持无号(现取/人工号)", String.valueOf(none.get(0).get("resvBatch")).isEmpty());
+        check("该物料没有已打印行:未打印量保持无号", String.valueOf(none.get(0).get("resvBatch")).isEmpty());
 
+        // ⑤ 两个物料各一个号 + 各自未打印 ⇒ 各取自己物料的号
         List<Map<String, Object>> multi = new ArrayList<>(List.of(
                 pick("YJ-1#2@901", "YJ-AJ-009", "20261213-01"),
                 pick("YJ-1#2", "YJ-AJ-009", ""),
@@ -92,8 +109,8 @@ public class GroupKeyProbe {
         }
     }
 
-    static String key(String lineKey, String resvBatch, String material, boolean mergeByMaterial) throws Exception {
-        return key(lineKey, resvBatch, material, mergeByMaterial, null);
+    static String key(String lineKey, String resvBatch, String material) throws Exception {
+        return key(lineKey, resvBatch, material, false, null);
     }
 
     static String key(String lineKey, String resvBatch, String material, boolean mergeByMaterial,
@@ -118,7 +135,7 @@ public class GroupKeyProbe {
         return p;
     }
 
-    static String groupOf(Map<String, Object> picked, String material) throws Exception {
+    static String groupOf(Map<String, Object> picked) throws Exception {
         return String.valueOf(groupKeyOf.invoke(null, picked, false));
     }
 
