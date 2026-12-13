@@ -221,7 +221,22 @@ try {
     Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
     $names = @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters)
     if ($names.Count -eq 0) { Out2 '  [没有] 一台打印机都没装(任务会存成 PDF)' }
-    foreach ($n in $names) { Out2 ('  - ' + $n) }
+    foreach ($n in $names) {
+        Out2 ('  - ' + $n)
+        try {
+            $settings = New-Object System.Drawing.Printing.PrinterSettings
+            $settings.PrinterName = $n
+            $page = $settings.DefaultPageSettings
+            $size = $page.PaperSize
+            $direction = if ($page.Landscape) { '横向' } else { '竖向' }
+            Out2 ('    驱动默认纸型 {0}，{1:F1}×{2:F1} mm，{3}' -f $size.PaperName, ($size.Width * 0.254), ($size.Height * 0.254), $direction)
+            $matched = @($settings.PaperSizes | Where-Object {
+                [Math]::Abs($_.Width - 75 / 0.254) -le 2 -and [Math]::Abs($_.Height - 100 / 0.254) -le 2
+            } | ForEach-Object { $_.PaperName })
+            if ($matched.Count) { Out2 ('    75×100 mm 可选纸型 ' + ($matched -join ' / ')) }
+            else { Out2 '    未列出 75×100 mm。若用于标签打印，请在打印首选项建立该纸型。' }
+        } catch { Out2 ('    读取驱动纸型失败 ' + $_.Exception.Message) }
+    }
 } catch { Out2 ('  列打印机失败:' + $_.Exception.Message) }
 
 # ── 9 日志 ───────────────────────────────────────────────────────

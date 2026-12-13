@@ -27,6 +27,8 @@ test('一框一标，补打仍用首次确认日期和碳棒批次，不沿用�
     assert.equal(label.重量, 0)
   }
   const html = semiLabelHtml(labels)
+  assert.match(html, /@page\{size:75mm 100mm;margin:0\}/)
+  assert.match(html, /width:75mm;height:99\.6mm;max-height:99\.6mm/)
   assert.equal(html.match(/<img /g).length, 3)
   assert.equal(html.match(/2026-12-14/g).length, 3)
   assert.ok(!html.includes(doc.配料批次号))

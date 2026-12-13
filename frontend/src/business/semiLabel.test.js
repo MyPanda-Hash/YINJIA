@@ -117,8 +117,8 @@ test('打印 HTML:一件一页 + 七行(混料编号在前) + 二维码右下 + 
       混料单号: 'PL1', 产品编码: 'CB2', 产品名称: 'n2', 批次号: 'B1',
     }),
   ])
-  assert.match(html, /@page\{size:100mm 120mm/, '默认竖版单张贴纸(改 LABEL_SIZE 一行即可换纸)')
-  assert.equal(LABEL_SIZE.w, 100)
+  assert.match(html, /@page\{size:75mm 100mm;margin:0\}/, '默认竖版单张贴纸(改 LABEL_SIZE 一行即可换纸)')
+  assert.deepEqual(LABEL_SIZE, { w: 75, h: 100 })
   assert.equal((html.match(/class="lbl"/g) || []).length, 1, '两件 = 两张标签(第一张无 is-last 后缀)')
   assert.equal((html.match(/class="lbl is-last"/g) || []).length, 1, '两件 = 两张标签(第二张带 is-last)')
   // 🔴 2026-12-08 用户报障「偶数页出现空页」的回归闸:
@@ -127,9 +127,9 @@ test('打印 HTML:一件一页 + 七行(混料编号在前) + 二维码右下 + 
   //   ③ 一张标签不许被劈成两页(`break-inside:avoid`)。
   assert.match(html, /\.lbl:not\(:last-child\)\{break-after:page/, '只在还有下一张时分页')
   assert.ok(!/\.lbl\{[^}]*break-after:\s*always/.test(html), '分页不许无条件加在每张上(偶数页空页的根源)')
-  assert.match(html, /\.lbl\{[^}]*height:120mm/, '盒高按毫米写死(height:100% 会把标签压扁)')
+  assert.match(html, /\.lbl\{[^}]*height:99\.6mm/, '盒高按毫米写死(height:100% 会把标签压扁)')
   assert.ok(!/\.lbl\{[^}]*height:100%/.test(html), '不许用 height:100%(父级无高度,标签会被压扁)')
-  assert.match(html, /\.lbl\{[^}]*max-height:120mm/, 'max-height 兜底,物理上不超出一页')
+  assert.match(html, /\.lbl\{[^}]*max-height:99\.6mm/, 'max-height 兜底,物理上不超出一页')
   assert.match(html, /break-inside:avoid/, '一张标签不许被劈成两页')
   assert.match(html, /\*\s*\{box-sizing:border-box\}/, 'border-box 让边框/内边距算在纸高里面')
   // 七行齐、且没有供应商行;2026-12-07 用户口径:第一行混料编号、第二行工单号#行号

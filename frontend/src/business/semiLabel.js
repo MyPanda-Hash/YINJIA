@@ -4,7 +4,7 @@
  * 【用户口径 2026-12-05 第二轮】
  *   「半成品打印的标签长这样,不用供应商,数量改为重量。
  *    打印的二维码信息是物料编码+批次号+重量。」
- *   ⇒ 版式照样张:细边框 + 六行「标签:值(带下划线)」+ 右下角二维码;
+ *   ⇒ 版式照样张:细边框 + 七行「标签:值(带下划线)」+ 右下角二维码;
  *     **去掉「供应商名称」**、**「数  量」改成「重  量」**;
  *     二维码内容 = `物料编码|批次号|重量`。
  *
@@ -26,7 +26,7 @@ export const LABEL_TITLE = '半成品标签'
  * 用户给的是**竖版单张贴纸**(内容占上半、二维码在右下)。纸型随现场标签机有差异,
  * 换纸只改这一行:`@page` 与标签盒都用它,内容按比例自适应。
  */
-export const LABEL_SIZE = Object.freeze({ w: 100, h: 120 })
+export const LABEL_SIZE = Object.freeze({ w: 75, h: 100 })
 
 /**
  * 标签二维码内容 = `物料编码|批次号|重量`。
@@ -81,7 +81,7 @@ function dateOnly(v) {
 /**
  * 一件半成品 → 一张标签的数据(键名中文 —— 与全项目数据键一致,ADR-0001)。
  *
- * 六行与用户样张逐行对应(去掉「供应商名称」那行):
+ * 七行与用户样张逐行对应(去掉「供应商名称」那行):
  * <pre>
  *   订单编号 / 物料编码 / 物料规格 / 重  量 / 批  次 / 生产日期
  * </pre>
@@ -142,7 +142,7 @@ function esc(v) {
 }
 
 /**
- * 一张/多张半成品标签的打印 HTML(照用户样张:细边框 + 六行带下划线的值 + 右下角二维码)。
+ * 一张/多张半成品标签的打印 HTML(照用户样张:细边框 + 七行带下划线的值 + 右下角二维码)。
  *
  * <p>一件一页:`page-break-after` 拆页,热敏标签机「出一页 = 出一张」。
  *
@@ -154,46 +154,31 @@ export function semiLabelHtml(labels, size = {}) {
   const list = (Array.isArray(labels) ? labels : []).filter((l) => l && (l.物料编码 || l.物料名称))
   const w = Number(size.w) > 0 ? Number(size.w) : LABEL_SIZE.w
   const h = Number(size.h) > 0 ? Number(size.h) : LABEL_SIZE.h
-  // 🔴🔴 2026-12-08 用户报障:「标识卡打印,**偶数页会出现空页**」—— 浏览器这条通道的根因在这里。
-  //
-  //   改之前的写法是 `.lbl{width:100mm;height:120mm;border:0.35mm solid;padding:…;page-break-after:always}`。
-  //   看着对,实际叠了三个坑:
-  //     ① **每张无条件强制分页**(`page-break-after:always`)+ 末尾内容:最后一张后面被 `:last-child`
-  //        改成 auto 只是"不分页",但打印层(`#yj-print-host`)是个普通块,强制 break 之后那一页
-  //        仍会被算进去 ⇒ 一张标签 = 2 页,**空页全在偶数位**;
-  //     ② **盒高 = 纸高**:`height:120mm` 再叠 `border`/`padding`,只要 `box-sizing` 没兜住,
-  //        盒子的外边尺寸就超过 120mm ⇒ 引擎把一张标签断成两页,第二页空白;
-  //     ③ 纵向 `flex` 容器里的强制分页在 Blink 上会额外生成分页点。
-  //
-  //   ⇒ 现在(三条一起才成立,实测见 tools/archive/_semi-label-blank-page-20261208/):
-  //     ① 分页**只加在"后面还有标签"的那张上**(`.lbl:not(:last-child)`),最后一张不分页 ⇒ 末尾不多纸;
-  //     ② 盒高**仍写死毫米**(`height:120mm`)—— ⚠ 不能用 `height:100%`:父级没有确定高度,
-  //        实测标签会被压成 189px(纸高 453px),整个版面塌掉;
-  //     ③ `box-sizing:border-box`(文件顶部 `*` 规则已给)保证边框/内边距算在 120mm **里面**,
-  //        再加 `max-height` 兜一层,物理上不可能超出一页;`break-inside:avoid` 不许被劈开。
-  //   ⚠ 纸型仍是 `@page{size:100mm 120mm;margin:0}`;真实标签机的纸不一样就改 `LABEL_SIZE` 那一行。
+  // 灌料框标和混料称重标共用 75×100 mm 竖版。盒高预留 0.4 mm 消化设备像素取整，
+  // 跟自制料标签一致。纸型仍是整张 75×100，末张不分页。
+  const cardH = Math.round((h - 0.4) * 100) / 100
   const style = ''
     + `@page{size:${w}mm ${h}mm;margin:0}`
     + '*{box-sizing:border-box}'
     + 'html,body{margin:0;padding:0}'
     + 'body{font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif;color:#000}'
     // 整张贴纸:细边框 + 内容自上而下排,二维码贴右下
-    + `.lbl{position:relative;width:${w}mm;height:${h}mm;max-height:${h}mm;`
-    + 'border:0.35mm solid #000;padding:9mm 8mm 6mm;overflow:hidden;'
+    + `.lbl{position:relative;width:${w}mm;height:${cardH}mm;max-height:${cardH}mm;`
+    + 'border:0.35mm solid #000;padding:4mm;overflow:hidden;'
     + 'break-inside:avoid;page-break-inside:avoid;'
     + 'display:flex;flex-direction:column}'
     // 只在"后面还有标签"时分页;最后一张不分页(否则末尾必多一张白纸)
     + '.lbl:not(:last-child){break-after:page;page-break-after:always}'
-    + '.rows{display:flex;flex-direction:column;gap:3.4mm}'
+    + '.lbl .rows{display:flex;flex-direction:column;justify-content:space-between;height:65mm;gap:0.55mm}'
     // 一行 = 「标签:值」,标签 4 字宽(与样张「数  量」对齐感一致),值带下划线
-    + '.row{display:flex;align-items:flex-end;gap:1.5mm;font-size:3.6mm;line-height:1.15}'
-    + '.row .k{flex:none;width:22mm;white-space:pre;letter-spacing:0.2mm}'
-    + '.row .v{flex:1;min-width:0;padding:0 1mm 0.6mm;border-bottom:0.3mm solid #000;'
+    + '.lbl .row{display:flex;align-items:flex-end;gap:1mm;font-size:3.4mm;line-height:1.15}'
+    + '.lbl .row .k{flex:none;width:17mm;white-space:pre}'
+    + '.lbl .row .v{flex:1;min-width:0;padding:0 0.5mm 0.5mm;border-bottom:0.3mm solid #000;'
     + 'font-weight:600;word-break:break-all}'
-    + '.row .v.empty{font-weight:400}'
-    + '.qr{position:absolute;right:8mm;bottom:8mm;display:flex;align-items:center;justify-content:center}'
-    + '.qr img{width:24mm;height:24mm;display:block}'
-    + '.qr .none{width:24mm;height:24mm;border:0.3mm dashed #999}';
+    + '.lbl .row .v.empty{font-weight:400}.lbl .row .long{font-size:2.8mm}'
+    + '.lbl .qr{position:absolute;right:4mm;bottom:4mm;display:flex;align-items:center;justify-content:center}'
+    + '.lbl .qr img{width:23mm;height:23mm;display:block}'
+    + '.lbl .qr .none{width:23mm;height:23mm;border:0.3mm dashed #999}';
 
   // 七行文案(2026-12-07 用户口径:「第一个是混料编号,第二个才是工单号#行号,剩下的信息不变」)。
   // 「重　　量」用全角空格对齐(与样张「数　　量」同一写法)。
@@ -212,7 +197,7 @@ export function semiLabelHtml(labels, size = {}) {
       .map(([k, v]) => {
         const val = String(v ?? '').trim()
         return '      <div class="row"><span class="k">' + esc(k) + ':</span>'
-          + '<span class="v' + (val ? '' : ' empty') + '">' + esc(val) + '</span></div>'
+          + '<span class="v' + (!val ? ' empty' : val.length > 24 ? ' long' : '') + '">' + esc(val) + '</span></div>'
       })
       .join('')
     const qr = String(l.二维码图 || '')
