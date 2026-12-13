@@ -1,0 +1,3 @@
+const task=await useTaskSpace('YINJIA 手机组装与成品标签 1214')
+const page=task.page('p1')
+console.log(await page.evaluate(()=>{const btn=[...document.querySelectorAll('button')].filter(b=>b.innerText.trim()==='打印标签');const lists=[...document.querySelectorAll('table')].filter(t=>t.getBoundingClientRect().width>0).map(t=>({cls:t.className,headers:[...t.querySelectorAll('th')].map(h=>h.innerText.trim()).slice(0,18),barcode:[...t.querySelectorAll('tbody tr:first-child td')].map((td,i)=>td.innerText.includes('批次码')?i+1:0).filter(Boolean),rows:t.rows.length}));return {buttons:btn.map(b=>({disabled:b.disabled,display:b.getBoundingClientRect().width,html:b.outerHTML.slice(0,148)})),lists:lists.slice(0,5)}}))

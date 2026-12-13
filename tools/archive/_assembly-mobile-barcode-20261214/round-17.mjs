@@ -1,0 +1,11 @@
+const task=await useTaskSpace('YINJIA 手机组装与成品标签 1214')
+const page=task.page('p1')
+const shot=async name=>{const w=await page.cdp('Browser.getWindowForTarget',{});if(w?.windowId)await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}});await page.screenshot({path:decodeURIComponent(new URL(name+'.png',import.meta.url).pathname.slice(1))})}
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+await page.cdp('Emulation.setUserAgentOverride',{userAgent:'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'})
+const snap=await page.snapshot({scope:'full_page'})
+if(!(await page.url()).startsWith('http://localhost:5173/')||!snap.includes('YINJIA-MES·测试库'))throw new Error('仅核对本机测试库')
+await page.evaluate(()=>{const b=[...document.querySelectorAll('button')].find(o=>o.innerText.trim().startsWith('组装领料'));if(!b)throw new Error('请检查组装选项');b.click()})
+await page.waitForFunction(()=>document.querySelector('.mp-sh-row,.mp-err,.el-message,.mp-sh-empty')||document.body.innerText.includes('没有找到工单'),undefined,{timeout:2700}).catch(()=>{})
+console.log((await page.snapshot()).split('\n').filter(x=>/组装领料|请先|请收起|没有找到|暂时|不能|已存在|非生产|排产数量|单件用量|总需求|当前申请/.test(x)).slice(0,10))
+console.log(await page.evaluate(()=>({err:document.querySelector('.mp-err,.el-message')?.innerText,screen:[innerWidth,document.body.scrollWidth],rows:[...document.querySelectorAll('.mp-sh-row')].map(r=>({ratio:r.querySelector('.mp-sh-name span:last-child')?.innerText,count:r.querySelector('dl')?.innerText,overflow:r.scrollWidth>r.clientWidth,edit:r.querySelector('input')?.value}))})))

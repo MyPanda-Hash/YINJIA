@@ -1,0 +1,12 @@
+const task=await useTaskSpace('YINJIA 手机组装与成品标签 1214')
+const page=task.page('p1')
+const shot=async name=>{const w=await page.cdp('Browser.getWindowForTarget',{});if(w?.windowId)await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}});await page.screenshot({path:decodeURIComponent(new URL(name+'.png',import.meta.url).pathname.slice(1))})}
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+await page.cdp('Emulation.setUserAgentOverride',{userAgent:'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'})
+const snap=await page.snapshot({scope:'full_page'})
+if(!(await page.url()).startsWith('http://localhost:5173/')||!snap.includes('YINJIA-MES·测试库'))throw new Error('仅核对本机测试库')
+await page.fill('input[placeholder="扫工单码或输入工单号"]','GD-2026-11-0018')
+await page.press('input[placeholder="扫工单码或输入工单号"]','Enter')
+await page.waitForFunction(()=>document.body.innerText.includes('完工状态')||document.querySelector('.el-message'))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/排产数量|组装|标准用量|本次需求|完工状态|spinbutton|待审|可报|提示|error/.test(x)).slice(-25))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.mp-op')].map(o=>[o.className,o.innerText.slice(0,50)])))

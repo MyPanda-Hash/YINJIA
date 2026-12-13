@@ -1,0 +1,12 @@
+const task=await useTaskSpace('YINJIA 手机组装与成品标签 1214')
+const page=task.page('p1')
+const shot=async name=>{const w=await page.cdp('Browser.getWindowForTarget',{});if(w?.windowId)await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}});await page.screenshot({path:decodeURIComponent(new URL(name+'.png',import.meta.url).pathname.slice(1))})}
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+await page.cdp('Emulation.setUserAgentOverride',{userAgent:'Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36'})
+const snap=await page.snapshot({scope:'full_page'})
+if(!(await page.url()).startsWith('http://localhost:5173/')||!snap.includes('YINJIA-MES·测试库'))throw new Error('仅核对本机测试库')
+console.log((await page.snapshot()).split('\n').filter(x=>x.includes('收起')||x.includes('添加')||x.includes('扫工单码')))
+await page.fill('input[placeholder="扫工单码或输入工单号"]','GD-2026-11-0018')
+await page.press('input[placeholder="扫工单码或输入工单号"]','Enter')
+await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.innerText.trim().startsWith('组装领料'))||!!document.querySelector('.el-message'),undefined,{timeout:2500}).catch(()=>{})
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/组装领料|请先|添加工单|不支持|请收起|已存在/.test(x)).slice(-7))
