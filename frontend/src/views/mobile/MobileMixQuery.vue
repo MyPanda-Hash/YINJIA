@@ -60,9 +60,11 @@
 
       <section v-for="d in docs" :key="d['单据编号']" class="mq-card">
         <div class="mq-sec">
-          <span class="mono">{{ d['单据编号'] }}</span>
-          <span class="mq-sec-num">{{ tt('这一锅') }}</span>
+          <span class="mono">{{ tt('混料记录号') }} {{ d['单据编号'] }}</span>
+          <span v-if="d.混料批次" class="mq-sec-num">{{ tt('第') }} {{ d.混料批次 }} {{ tt('锅') }}</span>
         </div>
+        <div class="mq-kv"><span>{{ tt('混料主单号') }}</span><b>{{ d.混料主单号 || '—' }}</b></div>
+        <div class="mq-kv"><span>{{ tt('配料批次号') }}</span><b>{{ d.配料批次号 || '—' }}</b></div>
         <div class="mq-kv"><span>{{ tt('工单号') }}</span>
           <b>{{ d['工单号'] }}<i v-if="d['工单行号']"> #{{ d['工单行号'] }}</i></b></div>
         <div class="mq-kv"><span>{{ tt('产品') }}</span><b>{{ d['产品名称'] || '—' }}</b></div>
@@ -99,11 +101,14 @@
             <span v-if="l['规格型号']" class="mq-l-spec">{{ l['规格型号'] }}</span>
           </div>
           <div class="mq-l-fields">
-            <span class="mq-f"><i>{{ tt('添加比例') }}</i><b class="num">{{ l['添加比例'] || '—' }}</b></span>
+            <span class="mq-f"><i>{{ tt('配方比例') }}</i><b class="num">{{ l.配方比例 || '—' }}</b></span>
+            <span class="mq-f"><i>{{ tt('本锅应投比例') }}</i><b class="num">{{ l.本锅应投比例 || l.添加比例 || '—' }}</b></span>
+            <span class="mq-f"><i>{{ tt('实际投料比例') }}</i><b class="num">{{ l.实际投料比例 || '—' }}</b></span>
             <span class="mq-f"><i>{{ tt('应投重量') }}</i><b class="num">{{ fmtQty(l['应投重量']) }} {{ l['单位'] || '' }}</b></span>
             <span class="mq-f"><i>{{ tt('实投重量') }}</i><b class="num mq-line-real">{{ fmtQty(l['实投重量']) }} {{ l['单位'] || '' }}</b></span>
             <span class="mq-f"><i>{{ tt('物料批次') }}</i><b class="mono">{{ l['物料批次'] || '—' }}</b></span>
           </div>
+          <MixWeighHistory :items="l.称量明细" :unit="l.单位" />
         </div>
         <div v-if="!(d['明细'] || []).length" class="mq-empty">{{ tt('这一锅没有投料明细') }}</div>
         <div v-if="(d['明细'] || []).length" class="mq-lsum">
@@ -123,6 +128,7 @@
  */
 import { computed, nextTick, onActivated, onMounted, ref } from 'vue'
 import { tt } from '@/i18n'
+import MixWeighHistory from '@core/components/MixWeighHistory.vue'
 import { lookupBySemi, parseSemiQr } from '@/business/mobileMixApi'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'

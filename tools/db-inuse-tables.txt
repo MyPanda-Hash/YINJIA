@@ -353,3 +353,9 @@ view:v_qc_self_insp_rec_detail   # 检验数据记录明细表（自制）只读
 
 # ── 2026-12-11 扫码领料分批 + 混料多轮领料 ──
 table:wo_pick_round   # 手机扫码·生产领料 混料领料轮次台账(一行=混料台账的一次提交;轮次/领料单号/数量合计/幂等键/提交人时间;混料"一张单反复领"靠它,每轮一张材料出库单;2026-12-11 migrate-pick-batch-rounds-20261211.sql 新建)
+
+# 2026-12-14 扫码混料主单、逐锅记录、逐秤追溯
+table:wo_mixing_list   # 既有混料记录物料行，按单据编号关联每锅，补登记
+table:wo_mix_job_head   # 每工单行一张混料主单
+table:wo_mix_job_detail   # 主单下的混料记录，每锅关联一个兼容 PL 号
+table:wo_mix_weigh   # 按混料物料行记录每次电子秤确认及撤回

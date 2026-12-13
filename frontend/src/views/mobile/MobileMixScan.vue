@@ -46,7 +46,7 @@
       <div class="mm-row">
         <el-input
           v-model="keyword"
-          :placeholder="tt('工单号 / 混料单号 / 产品名称')"
+          :placeholder="tt('主单号 / 记录号 / 配料批次号 / 工单 / 产品')"
           size="large"
           clearable
           @keyup.enter="loadList"
@@ -57,7 +57,7 @@
         <el-input
           ref="scanInput"
           v-model="locateText"
-          :placeholder="tt('扫工单码 / 输入工单号或混料单号')"
+          :placeholder="tt('扫工单码或输入工单号、主单号、记录号')"
           size="large"
           clearable
           @keyup.enter="openByCode(locateText)"
@@ -66,7 +66,7 @@
         <el-button v-if="nativeScan" size="large" @click="scanInto">{{ tt('扫码') }}</el-button>
       </div>
       <div class="mm-hint">
-        {{ tt('扫工单码 → 进该工单行的混料单明细;扫/输入混料单号(PL…)→ 打开已保存的单据') }}
+        {{ tt('输入主单号 HL 查询各锅，输入记录号 PL 查看单锅。') }}
         {{ tt('工单有多行时会列出候选让你选,不替你先猜一行') }}
       </div>
     </section>
@@ -107,7 +107,7 @@
           @click="openDoc(d.工单号, d.工单行号)"
         >
           <div class="mm-doc-l1">
-            <span class="mm-doc-no mono">{{ d.单据编号 || tt('未生成') }}</span>
+            <span class="mm-doc-no mono">{{ d.混料主单号 || d.单据编号 || tt('未生成') }}</span>
             <span class="mm-doc-state">{{ tt('未完成') }}</span>
           </div>
           <div class="mm-doc-l2">
@@ -158,7 +158,8 @@
             <span class="mm-doc-t">{{ d.操作人 || '' }} {{ d.保存时间 || '' }}</span>
           </div>
           <div class="mm-doc-l4">
-            <span><i>{{ tt('混料单号') }}</i>{{ d.单据编号 }}</span>
+            <span v-if="d.混料主单号"><i>{{ tt('混料主单号') }}</i>{{ d.混料主单号 }}</span>
+            <span><i>{{ tt('混料记录号') }}</i>{{ d.单据编号 }}</span>
             <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实际用量合计) }}</span>
             <span><i>{{ tt('打印次数') }}</i>{{ d.打印次数 || 0 }}</span>
           </div>
@@ -283,6 +284,7 @@ async function loadList() {
     ])
     list.open = (openRes && (openRes.data?.list || openRes.list)) || []
     list.done = (doneRes && (doneRes.data?.list || doneRes.list)) || []
+    if (kw && list.done.length) openDone.value = true
   } catch (e) {
     errText.value = errMsgOf(e) || tt('查询失败')
   } finally {
@@ -315,7 +317,12 @@ async function openByCode(raw) {
   candidates.value = []
   if (!text) { showErr(tt('请先扫描或输入工单号')); return }
 
-  // ② 混料单号
+  if (/^HL\d+$/i.test(text)) {
+    keyword.value = text
+    await loadList()
+    return
+  }
+  // ② 混料记录号
   if (/^PL\d/i.test(text)) { openSaved(text); return }
 
   let orderNo = text

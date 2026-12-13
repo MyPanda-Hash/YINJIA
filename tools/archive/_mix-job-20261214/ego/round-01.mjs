@@ -1,0 +1,5 @@
+const task = await createTaskSpace('mix-job-20261214')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:18091/#/panelx/list/MOBILE_MIX_SCAN/doc?wo=GD-2026-12-0017&line=1')
+await page.waitForSelector('css=input')
+console.log((await page.snapshot()).slice(-1450))

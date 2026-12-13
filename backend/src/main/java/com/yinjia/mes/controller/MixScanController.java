@@ -36,7 +36,7 @@ import java.util.Map;
  *   GET  /api/px/mix/task    ★   单据明细页取数(抬头 + 明细应投/实投) 〔对应 /mobilePick/doc〕
  *   POST /api/px/mix/scanMaterial ★ 扫物料码**解锁**(只校验不落库)  〔对应 /mobilePick/scanMaterial〕
  *   POST /api/px/mix/scan        确认:把秤值**写入**该物料行        〔对应 /mobilePick/setQty〕
- *   POST /api/px/mix/undo        撤回本项(只删未提交的行)
+ *   POST /api/px/mix/undo        撤回本人对未提交物料的最后一秤
  *   POST /api/px/mix/save        提交(全部确认后才允许)→ 取混料单号〔对应 /mobilePick/submit〕
  *   GET  /api/px/mix/doc         一张混料单的抬头 + 明细(纸面 / 只读明细页)
  *   POST /api/px/mix/printed     记一次打印(补打印也算)
@@ -138,7 +138,8 @@ public class MixScanController {
                 maxWeight = 0d;
             }
         }
-        return ApiResult.ok(mix.scanMaterial(woNo, lineNo, code, maxWeight));
+        String batch = java.util.Objects.toString(body.get("物料批次"), "");
+        return ApiResult.ok(mix.scanMaterial(woNo, lineNo, code, maxWeight, batch));
     }
 
     /**
@@ -294,7 +295,7 @@ public class MixScanController {
     }
 
     /**
-     * **提交保存一笔**:扫一次物料 + 电子秤实际用量 → 落一行混料记录(标记 N)。
+     * **提交保存一笔**:电子秤净重写称量流水，并更新本锅物料草稿行。
      *
      * @param body {工单号, 工单行id?, 工单行号?, 物料编号, 物料名称?, 计划用量?, 实际用量}
      */
@@ -305,7 +306,7 @@ public class MixScanController {
     }
 
     /**
-     * 撤回一笔(扫错料/秤取错):只删**未保存**的行。
+     * 按称量 id 撤回本人最后一秤。最后一笔撤销后取消该草稿行。
      *
      * @param body {行id}
      */
@@ -316,12 +317,13 @@ public class MixScanController {
         long id = raw instanceof Number n ? n.longValue() : 0L;
         if (id <= 0) throw new IllegalArgumentException("请提供要撤回的记录行");
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("删除行数", mix.undoScan(id, currentUser()));
+        long expected = body.get("称量id") instanceof Number n ? n.longValue() : 0L;
+        out.put("删除行数", mix.undoScan(id, expected, currentUser()));
         return ApiResult.ok(out);
     }
 
     /**
-     * **整单保存**:取混料单号 + 本单各行标记置 Y。
+     * 提交本锅。生成 PL 记录号并关联工单行的混料主单。
      *
      * @param body {工单号, 工单行号}
      */

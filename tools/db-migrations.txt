@@ -5780,5 +5780,8 @@ migrate-wo-pick-stale-qty-20261211.sql
 #   本脚本 = 授权(能看生产工单的角色补授 view,query,print)+ 面板名 10 语言译名。
 migrate-wo-bom-sheet-20261211.sql
 
+# 2026-12-14 扫码混料一行一主单、分锅记录、逐秤追加与比例快照，保留原 PL 号
+migrate-mix-job-weigh-20261214.sql
+
 # 2026-12-14 手机灌料打标，按打印日生成碳棒批次
 migrate-wo-frame-label-20261214.sql

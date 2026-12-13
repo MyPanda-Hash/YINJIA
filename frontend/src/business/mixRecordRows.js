@@ -91,8 +91,15 @@ export function qtyText(v) {
   return String(Math.round(n * 10000) / 10000)
 }
 
+/** 沿用纸面 17 列。新记录按表头从上到下展示三种比例，旧接口仍可显示原值。 */
+export function mixRatioText(line) {
+  if (line?.本锅应投比例 == null) return qtyText(line?.添加比例)
+  return [line.配方比例, line.本锅应投比例, line.实际投料比例].map((x) => x || '—').join('\n')
+}
+
 /** 单个单元格的显示文本(空值统一给空串;数字列按 {@link qtyText} 收尾差) */
 function cellOf(src, key) {
+  if (key === '添加比例') return mixRatioText(src)
   const raw = src ? src[key] : ''
   if (raw === null || raw === undefined) return ''
   if (NUM_KEYS.has(key)) return qtyText(raw)
@@ -137,7 +144,8 @@ export function toSheetView(sheet, labelOf) {
   return {
     title: String(s['标题'] || '成型配料记录'),
     code: String(s['文件编码'] || 'YJ-QR-147'),
-    heads: MIX_SHEET_COLUMNS.map((c) => label(c.key)),
+    heads: MIX_SHEET_COLUMNS.map((c) => label(c.key === '添加比例' && lines[0]?.本锅应投比例 != null
+      ? '配方 / 应投 / 实投' : c.key)),
     columns: MIX_SHEET_PCT,
     docCells,
     rowspan: rows.length,

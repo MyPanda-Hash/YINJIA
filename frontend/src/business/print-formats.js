@@ -17,6 +17,7 @@
  * 明细 decimal(18,4) 的 4 位不再被 2 位截断,也不出现 0.30000000000000004 这类浮点尾巴。
  */
 import * as QRCodeMod from 'qrcode'
+import { mixRatioText } from './mixRecordRows.js'
 // ⚠ 这里写**相对路径**而不是 Vite 别名 `@core/panel/sumTotals`(2026-10-07):
 //   本文件被 `node --test` 直接加载(print-formats.test.js / wo-qr.test.js),
 //   而 node 不认 Vite 的 resolve.alias ⇒ 用别名会 ERR_MODULE_NOT_FOUND 把两条测试打挂。
@@ -940,7 +941,7 @@ export function pickSlipHtml(payload, qr = '') {
  * @param {object} payload buildMixSlipPayload 的返回(含 纸面 与 明细)
  * @returns {string} 可直接塞进打印层的 HTML(含 <style>)
  */
-export function mixSheetHtml(payload) {
+export function mixSheetHtml(payload, label = (key) => key) {
   const p = payload || {}
   const sheet = (p['纸面'] && typeof p['纸面'] === 'object') ? p['纸面'] : {}
   const rows = Array.isArray(p['明细']) ? p['明细'] : []
@@ -954,6 +955,9 @@ export function mixSheetHtml(payload) {
   const heads = ['序号', '车间', '产品编号', '配方版本号', '物料编号', '物料名', '添加比例',
     '应投重量', '实投重量', '物料批次', '开始时间', '结束时间', '转速', '配料批次号',
     '物料水分', '配料人', '确认人']
+  if (rows[0]?.本锅应投比例 != null) heads[6] = '配方 / 应投 / 实投'
+  const ids = ['混料主单号', '混料记录号'].filter((k) => sheet[k])
+    .map((k) => esc(label(k)) + ' ' + esc(val(sheet[k]))).join(' · ')
   // 与代理同一套列宽(单位:1/1088),按百分比落到 table-layout:fixed 上
   const colW = [40, 55, 72, 56, 84, 110, 55, 58, 58, 70, 88, 88, 40, 78, 48, 45, 45]
   const colTotal = colW.reduce((a, b) => a + b, 0)
@@ -975,7 +979,10 @@ export function mixSheetHtml(payload) {
         // 左四列 / 右七列:纵向合并整段(纸样就是"整张单只有一格")
         for (const v of leftVals) tr += `<td rowspan="${n}" class="mg">${esc(v)}</td>`
       }
-      for (const k of rowKeys) tr += `<td>${esc(val(r[k]))}</td>`
+      for (const k of rowKeys) {
+        const v = k === '添加比例' ? mixRatioText(r) : val(r[k])
+        tr += '<td>' + esc(v).replaceAll('\n', '<br>') + '</td>'
+      }
       if (i === 0) {
         for (const v of rightVals) tr += `<td rowspan="${n}" class="mg">${esc(v)}</td>`
       }
@@ -983,10 +990,11 @@ export function mixSheetHtml(payload) {
     }
     cards.push('<div class="card">'
       + `<div class="cap"><span class="t">${esc(val(sheet['标题']) || '成型配料记录')}</span>`
-      + `<span class="code">文件编码 ${esc(val(sheet['文件编码']) || 'YJ-QR-147')}</span></div>`
+      + (ids ? '<span class="code">' + ids + '</span>' : '')
+      + `<span class="code">${esc(label('文件编码'))} ${esc(val(sheet['文件编码']) || 'YJ-QR-147')}</span></div>`
       + '<table>'
       + '<colgroup>' + colW.map((w) => `<col style="width:${((w / colTotal) * 100).toFixed(3)}%">`).join('') + '</colgroup>'
-      + `<thead><tr>${heads.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead>`
+      + `<thead><tr>${heads.map((h) => `<th>${esc(label(h))}</th>`).join('')}</tr></thead>`
       + `<tbody>${body.join('')}</tbody>`
       + '</table>'
       + (pageCount > 1 ? `<div class="pg">第 ${pg + 1}/${pageCount} 页</div>` : '')

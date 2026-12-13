@@ -5,7 +5,7 @@
  *   · parseWorkOrderQr   → 工单码 `公司代码@工单号@(1000+行号)` 的解析与减 1000
  *   · toMixRows         → 后端 /px/mix/task 的明细 → 页面行(应投/实投/待投/已确认)
  *   · toSavedRows       → 已保存单据(/px/mix/doc,纸面口径字符串)→ 只读明细行
- *   · applyConfirm      → **覆盖写入**(不是累加)、只按编码匹配、超投标记
+ *   · applyConfirm      → 同批追加、换批拦截、超投标记
  *   · checkScaleReading → 脏值(-1)/过期/跳动 的拦截
  *   · scaleReadingOf    → /dc/monitor 扁平 points 的形状归一(重量点位 / 状态 / 设备码)
  *   · mixProgress       → 「全部物料确认完毕才能提交」的判据
@@ -28,6 +28,7 @@ import {
   applyConfirm,
   checkScaleReading,
   scaleReadingOf,
+  scaleQty,
   mixProgress,
   buildScanPayload,
   buildMixSlipPayload,
@@ -143,16 +144,36 @@ test('toSavedRows:纸面口径的字符串重量 → 只读明细的数字行', 
   assert.equal(rows[0].单位, 'kg')
 })
 
-test('applyConfirm:确认 = **覆盖**写入(不是累加 —— 2026-11-18 第四轮口径)', () => {
+test('applyConfirm:同料同批追加，重试取服务端累计，换批不改原行', () => {
   const rows = toMixRows(taskLines())
-  applyConfirm(rows, { code: 'YJ-TJHZ-001', qty: 86.172 })
+  const code = 'YJ-TJHZ-001'
+  applyConfirm(rows, { code, qty: 80, batch: 'A' })
+  applyConfirm(rows, { code, qty: 6.172, batch: 'A' })
   assert.equal(rows[0].实投, 86.172)
   assert.equal(rows[0].待投, 0)
-  assert.equal(rows[0].已确认, true)
-  // 再确认一次同样的料 ⇒ 以最后一次秤值为准(如果累加这里会是 172.344)
-  applyConfirm(rows, { code: 'YJ-TJHZ-001', qty: 80 })
-  assert.equal(rows[0].实投, 80)
-  assert.equal(rows[0].待投, 6.172)
+  assert.ok(rows[0].已确认)
+  applyConfirm(rows, { code, qty: 6.172, batch: 'A', total: 86.172 })
+  assert.equal(applyConfirm(rows, { code, qty: 1, batch: 'B' }).reason, 'batch')
+  assert.equal(rows[0].实投, 86.172)
+  assert.equal(rows[0].批号, 'A')
+})
+
+test('尾锅只补缺料，全部投足后不能再提交', () => {
+  const lines = toMixRows([{ 物料编号: '满', 本批应投: 0 }, { 物料编号: '补', 本批应投: .02 }])
+  assert.deepEqual(mixProgress(lines), { ok: false, total: 1, done: 0, missing: ['补'] })
+  applyConfirm(lines, { code: '补', qty: .02 })
+  assert.equal(mixProgress(lines).ok, true)
+  assert.equal(mixProgress(lines.slice(0, 1)).ok, false)
+})
+
+test('称量带上扫码批次、当锅序号及防重请求号，提交也要核对锅次', () => {
+  const order = { 已混批次: 3 }
+  const body = buildScanPayload({ order, requestId: 'weigh-1', batch: 'L07', qty: 2, maxWeight: 10 })
+  assert.equal(body.请求号, 'weigh-1')
+  assert.equal(body.物料批次, 'L07')
+  assert.equal(body.本次锅次, 4)
+  assert.equal(body.最大混料重量, 10)
+  assert.equal(buildSaveDocPayload({ order }).本次锅次, 4)
 })
 
 test('applyConfirm:只按编码匹配 —— 码里的批号不参与过滤,但会记到行上', () => {
@@ -239,6 +260,14 @@ test('scaleReadingOf:扁平 points 里取「重量」点位(2026-10-21 的踩坑
   assert.equal(r.value, 0.39)
   assert.equal(r.stable, true)
   assert.equal(r.deviceCode, 'DZ-001')
+})
+
+test('电子秤换算为 kg 后再按物料单位记实投，同一重量不受单位影响', () => {
+  const reading = scaleReadingOf({ points: [{ name: '重量', valueNum: 390, unit: 'g' }] })
+  assert.equal(reading.value, 0.39)
+  assert.equal(scaleQty(reading.value, 'g'), 390)
+  assert.equal(scaleQty(reading.value, '公斤'), .39)
+  assert.equal(scaleQty(10, '吨'), .01)
 })
 
 test('scaleReadingOf:没有点位/没有重量列 → null(页面显示「等待称重」)', () => {
@@ -453,7 +482,7 @@ test('扫码混料明细页:扫物料码只解锁(走 scanMaterial),确认才走
   assert.match(vue, /\/px\/mix\/scan`|'\/px\/mix\/scan'/, '「确认」才走 /px/mix/scan 写入')
   assert.match(vue, /\/px\/mix\/save/, '提交走 /px/mix/save')
   // 全部确认完毕才能提交:按钮按 progress.ok 置灰
-  assert.match(vue, /:disabled="!progress\.ok"/, '提交按钮必须按「全部确认完毕」置灰')
+  assert.match(vue, /:disabled="!progress\.ok \|\| saving \|\| matLoading \|\| !!cur"/, '提交按钮必须按「全部确认完毕」置灰')
   // 秤值要真的被读(不是只显示)
   assert.match(vue, /scaleReadingOf/, '电子秤读数必须参与取数')
 })

@@ -1042,3 +1042,13 @@ test('mixSheetHtml:明细超过 8 行自动续页,一行都不丢也不补白', 
   assert.equal((cards[1].match(/<tr>/g) || []).length, 1 + 3, '第 2 页 = 表头 + 3 行')
 })
 
+
+test('mixSheetHtml:主单、记录号及配料批次分列，配方/应投/实投按表头顺序显示', () => {
+  const p = mixSheetPayload(1)
+  Object.assign(p.纸面, { 混料主单号: 'HL14', 混料记录号: 'PL001', 配料批次号: '2026121401' })
+  Object.assign(p.明细[0], { 配方比例: '50%', 本锅应投比例: '48.70%', 实际投料比例: '49.10%' })
+  const html = mixSheetHtml(p)
+  assert.match(html, /混料主单号 HL14 · 混料记录号 PL001/)
+  assert.match(html, /50%<br>48.70%<br>49.10%/)
+  assert.match(html, /2026121401/)
+})

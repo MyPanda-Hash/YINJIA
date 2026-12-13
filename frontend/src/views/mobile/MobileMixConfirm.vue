@@ -34,7 +34,7 @@
       </div>
       <div class="mc-row">
         <el-input v-model="keyword" size="large" clearable
-                  :placeholder="tt('混料单号 / 工单号 / 产品编码 / 产品名称')"
+                  :placeholder="tt('主单号 / 记录号 / 配料批次号 / 工单 / 产品')"
                   @keyup.enter="load" />
         <el-button type="primary" size="large" :loading="loading" @click="load">{{ tt('查询') }}</el-button>
       </div>
@@ -52,8 +52,12 @@
       </div>
       <div v-for="d in rows" :key="d['单据编号']" class="mc-doc">
         <div class="mc-doc-l1">
-          <span class="mc-doc-no mono">{{ d['单据编号'] }}</span>
+          <span class="mc-doc-no mono">{{ tt('混料记录号') }} {{ d['单据编号'] }}</span>
           <span class="mc-doc-state">{{ tt('待确认') }}</span>
+        </div>
+        <div v-if="d.混料主单号" class="mc-doc-l2">
+          <span>{{ tt('混料主单号') }} {{ d.混料主单号 }}</span>
+          <span>{{ tt('第') }} {{ d.混料批次 }} {{ tt('锅') }} · {{ d.配料批次号 }}</span>
         </div>
         <div class="mc-doc-l2">
           <span class="mc-doc-wo">{{ d['工单号'] }}<i v-if="d['工单行号']"> #{{ d['工单行号'] }}</i></span>

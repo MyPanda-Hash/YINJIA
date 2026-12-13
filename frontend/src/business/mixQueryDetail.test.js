@@ -23,16 +23,15 @@ import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const VUE = readFileSync(join(here, '../views/mobile/MobileMixQuery.vue'), 'utf8')
 const SERVICE = readFileSync(
-  join(here, '../../../backend/src/main/java/com/yinjia/mes/service/MixScanService.java'), 'utf8')
+  join(here, '../../../backend/src/main/java/com/yinjia/mes/service/MixRecords.java'), 'utf8')
 
 /** 只看模板与代码,不看注释(注释里正解释"以前漏了哪些",直接匹配整文件会假红) */
 const tpl = VUE.replace(/<!--[\s\S]*?-->/g, '')
 const docRows = SERVICE.slice(SERVICE.indexOf('public Map<String, Object> docRows'))
-const lookup = SERVICE.slice(SERVICE.indexOf('public Map<String, Object> semiLookup'),
-  SERVICE.indexOf('public List<Map<String, Object>> draftRows'))
+const lookup = SERVICE.slice(SERVICE.indexOf('public Map<String, Object> semiLookup'))
 
 test('投料明细:比例 / 规格 / 单位 / 合计 都要显示(用户报「如比例那些」)', () => {
-  for (const k of ['添加比例', '应投重量', '实投重量', '物料批次', '规格型号']) {
+  for (const k of ['配方比例', '本锅应投比例', '实际投料比例', '应投重量', '实投重量', '物料批次', '规格型号']) {
     assert.ok(tpl.includes(`'${k}'`) || tpl.includes(k), `明细里必须出现「${k}」`)
   }
   // 合计(后端算好、原来被 semiLookup 丢掉)
@@ -43,7 +42,7 @@ test('投料明细:比例 / 规格 / 单位 / 合计 都要显示(用户报「�
 })
 
 test('投料明细:文案走 tt(),不许裸中文', () => {
-  const heads = ['添加比例', '应投重量', '实投重量', '物料批次', '应投合计', '实投合计']
+  const heads = ['配方比例', '本锅应投比例', '实际投料比例', '应投重量', '实投重量', '物料批次', '应投合计', '实投合计']
   for (const h of heads) {
     assert.ok(tpl.includes(`tt('${h}')`), `「${h}」必须走 tt()`)
   }
@@ -68,9 +67,9 @@ test('后端 semiLookup:合计算好了就要带出去(原来只挑了抬头字�
 })
 
 test('后端 docRows 的明细键与手机页取的一致', () => {
-  for (const k of ['物料编号', '物料名', '添加比例', '应投重量', '实投重量', '物料批次', '规格型号', '单位']) {
+  for (const k of ['物料编号', '物料名', '配方比例', '本锅应投比例', '实际投料比例', '应投重量', '实投重量', '物料批次', '规格型号', '单位']) {
     assert.ok(docRows.includes(`v.put("${k}"`), `docRows 必须产出「${k}」`)
   }
   // 添加比例必须是百分比文案(18.67%),不是 0.1867
-  assert.match(docRows, /pct\(plan \/ planSum\)/, '添加比例按百分比输出')
+  assert.match(docRows, /pct\(kgOf\(plan,unit\) \/ planSum\)/, '添加比例按百分比输出')
 })

@@ -16,9 +16,7 @@
  * · 列表页 {@code MobileMixScan.vue}(= 生产领料的 MobilePickList)
  * · 明细页 {@code MobileMixDoc.vue} (= 生产领料的 MobilePickDoc,差别只在数量来自电子秤)
  *
- * <h3>「确认」是覆盖写入,不是累加(2026-11-18 第四轮改口径)</h3>
- * 与生产领料「写入数量」同一语义:同一物料再确认一次 = 以最后一次秤值为准。
- * 上一版扫一次加一次,现场"扫了看一眼再确认"会把实际用量记成两倍。
+ * 每次解锁只确认一秤，同料同批可继续扫码追加，网络重试沿用请求号。
  *
  * <h3>码格式(沿用既有约定,不新造)</h3>
  * · 工单码 = `公司代码@工单号@(1000+工单行号)`,行号 3 位补零(见 print-formats.js 的 woQrText);
@@ -81,9 +79,23 @@ export function pickKindOf(seg) {
 
 /** 四位小数取整(与后端 decimal(18,8) 落库、界面显示同口径) */
 export function round4(n) {
+  // 与混料重量列相同，最多保留四位小数。
   const v = Number(n)
   if (!Number.isFinite(v)) return 0
   return Math.round(v * 10000) / 10000
+}
+
+// 电子秤显示统一为 kg。明细沿用物料档案单位，避免把 1 kg 直接记成 1 g。
+function kgPerUnit(unit) {
+  const u = String(unit || '').trim().toLowerCase()
+  if (['g', '克'].includes(u)) return 0.001
+  if (['mg', '毫克'].includes(u)) return 0.000001
+  if (['t', '吨'].includes(u)) return 1000
+  return 1
+}
+
+export function scaleQty(kg, unit) {
+  return round4(kg / kgPerUnit(unit))
 }
 
 /**
@@ -119,6 +131,7 @@ export function toMixRows(lines) {
       待投: round4(need - actual),
       行id: Number(l?.['行id']) || 0,
       批号: String(l?.['物料批次'] ?? '').trim(),
+      称量明细: l?.称量明细 || [],
       // 已确认 = 该行已有实投(>0);与后端的提交闸门、mixProgress 同一判据
       已确认: actual > 0,
     }
@@ -147,14 +160,17 @@ export function toSavedRows(lines) {
     本批应投: round4(l?.['应投重量']),
     实投: round4(l?.['实投重量']),
     批号: String(l?.['物料批次'] ?? '').trim(),
-    比例: String(l?.['添加比例'] ?? '').trim(),
+    比例: String(l?.本锅应投比例 ?? l?.添加比例 ?? '').trim(),
+    配方比例: String(l?.配方比例 ?? '').trim(),
+    实际投料比例: String(l?.实际投料比例 ?? '').trim(),
+    称量明细: l?.称量明细 || [],
   }))
 }
 
 /**
  * 「全部物料都确认完毕了吗」—— 提交闸门的唯一判据。
  *
- * <p>与「生产领料」的 {@code pickProgress} 完全同口径:**每一行都要有数量(>0)**,
+ * 本锅有需求的物料均需确认。已投足且本锅无需补料的项目不占进度。
  * 不要求等于应投量(现场多投/少投由纸上体现,系统不在这里拦)。
  * 后端 {@code saveDoc} 会按混料物料清单再校一遍,两边判据一致。
  *
@@ -162,23 +178,14 @@ export function toSavedRows(lines) {
  * @returns {{ ok: boolean, total: number, done: number, missing: string[] }}
  */
 export function mixProgress(rows) {
-  const arr = (Array.isArray(rows) ? rows : [])
+  const arr = (Array.isArray(rows) ? rows : []).filter((r) => r?.本批应投 == null || round4(r.本批应投) > 0 || round4(r.实投) > 0)
   const missing = arr.filter((r) => round4(r?.实投) <= 0).map((r) => String(r?.编码 || r?.名称 || ''))
   const total = arr.length
   const done = total - missing.length
   return { ok: total > 0 && missing.length === 0, total, done, missing }
 }
 
-/**
- * 确认一项:**覆盖**该行的实投量(不是累加 —— 见文件头「确认是覆盖写入」)。
- *
- * <p>匹配口径**只按物料编码**(与混料物料清单同一键):条码里的批号是采购入库派生的,
- * 拿它和清单做全等匹配实测 0 命中。
- *
- * @param {any[]} rows {@link toMixRows} 的结果(会被就地更新 实投/待投/已确认/批号)
- * @param {{ code: string, qty: number, batch?: string }} p
- * @returns {{ ok: boolean, reason?: 'miss'|'no-qty', line?: any, index?: number, exceed?: boolean }}
- */
+/** 同批追加一秤。重试成功后使用服务端累计值，避免重复相加。 */
 export function applyConfirm(rows, p) {
   const code = String(p?.code || '').trim()
   if (!code) return { ok: false, reason: 'miss' }
@@ -188,12 +195,13 @@ export function applyConfirm(rows, p) {
   const idx = list.findIndex((r) => String(r?.编码 || '').trim() === code)
   if (idx < 0) return { ok: false, reason: 'miss' }
   const line = list[idx]
-  line.实投 = qty
+  const batch = String(p?.batch || '').trim()
+  if (line.实投 > 0 && line.批号 && batch && batch !== line.批号) return { ok: false, reason: 'batch' }
+  line.实投 = round4(p?.total ?? (round4(line.实投) + qty))
   // 2026-12-09:待投按**本批应投**算(分锅混料;老后端没有该字段就退回整单应投)
   const need = round4(line.本批应投 != null ? line.本批应投 : line.应投)
-  line.待投 = round4(need - qty)
+  line.待投 = round4(need - line.实投)
   line.已确认 = true
-  const batch = String(p?.batch || '').trim()
   if (batch) line.批号 = batch
   // 超投不拦死(现场常有多投一点),只把超出量标出来由页面提示
   return { ok: true, line, index: idx, exceed: line.待投 < 0 }
@@ -223,7 +231,7 @@ export function scaleReadingOf(payload) {
   if (!w) return null
   const v = w.valueNum != null ? Number(w.valueNum) : Number(w.valueText)
   return {
-    value: Number.isFinite(v) ? v : NaN,
+    value: Number.isFinite(v) ? v * kgPerUnit(w.unit) : NaN,
     at: w.at || w.collectAt || '',
     // 数采侧给 status='normal' 才算稳定;报警/超限一律不算
     stable: String(w.status || '') === 'normal',
@@ -317,9 +325,11 @@ export function buildScanPayload(p) {
     // 计划用量:分锅混料时是**本批应投**(服务端提交时会按本批口径重算并分配到行,这里只作留痕)
     计划用量: round4(line.本批应投 != null ? line.本批应投 : line.应投),
     实际用量: round4(p?.qty),
+    ...(p?.requestId ? { 请求号: p.requestId } : {}),
     单位: String(line.单位 || '').trim(),
     // 页面上的最大混料重量(kg):只在页面内缓存,**不落库**,带上来让服务端现算本批应投
     最大混料重量: round4(p?.maxWeight),
+    ...(order.已混批次 != null ? { 本次锅次: Number(order.已混批次) + 1 } : {}),
   }
 }
 
@@ -444,6 +454,7 @@ export function buildSaveDocPayload(p) {
     工单号: String(order.工单号 || '').trim(),
     工单行号: Number(order.工单行号) || 0,
     最大混料重量: round4(p?.maxWeight),
+    ...(order.已混批次 != null ? { 本次锅次: Number(order.已混批次) + 1 } : {}),
     开始时间: values.开始时间,
     结束时间: values.结束时间,
     转速: values.转速,
@@ -476,6 +487,8 @@ export function buildMixSlipPayload({ docNo, data } = {}) {
       开始时间: String(d['开始时间'] || '').trim(),
       结束时间: String(d['结束时间'] || '').trim(),
       转速: String(d['转速'] || '').trim(),
+      混料主单号: String(d.混料主单号 || ''),
+      混料记录号: no,
       配料批次号: String(d['配料批次号'] || no),
       物料水分: String(d['物料水分'] || '').trim(),
       配料人: String(d['配料人'] || d['创建人'] || '').trim(),

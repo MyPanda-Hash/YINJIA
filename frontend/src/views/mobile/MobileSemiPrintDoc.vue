@@ -48,7 +48,7 @@
     </div>
 
     <section class="sd-card">
-      <div class="sd-kv"><span>{{ tt('混料单号') }}</span><b class="mono">{{ head.混料单号 || '—' }}</b></div>
+      <div class="sd-kv"><span>{{ tt('混料记录号') }}</span><b class="mono">{{ head.混料单号 || '—' }}</b></div>
       <div class="sd-kv"><span>{{ tt('工单号') }}</span><b>{{ head.工单号 || '—' }}<i v-if="head.工单行号"> #{{ head.工单行号 }}</i></b></div>
       <div class="sd-kv"><span>{{ tt('产品') }}</span><b>{{ head.产品名称 || '—' }}</b></div>
       <div class="sd-kv"><span>{{ tt('物料编码') }}</span><b class="mono">{{ head.产品编码 || '—' }}</b></div>

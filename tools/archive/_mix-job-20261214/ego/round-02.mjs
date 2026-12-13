@@ -1,0 +1,5 @@
+const task = await useTaskSpace('mix-job-20261214')
+const page = task.page('p1')
+await page.click('@7')
+await page.waitForSelector('text=测试库')
+console.log((await page.snapshot()).slice(-460))
