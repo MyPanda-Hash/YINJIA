@@ -802,7 +802,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             }
         }
         // 一张单可以带多个批次号(2026-12-15 用户口径「明细行带批次号,单头不带」) —— 不再按单据掐号;
-        // 只有**同一明细行**勾到多个已打印批次号时才拒绝(合并成一行会丢号,见 batchNoOfGroup)。
+        // 同一采购订单行勾了几批已打印,就按批号**各出一条明细行**(见 groupKeyOf),不再逼现场分开生单。
         if (picked.isEmpty()) {
             throw new IllegalStateException("该单据已无剩余可送(各明细行均已送满)");
         }
@@ -848,17 +848,22 @@ public class PushGenerateHandler implements PanelActionHandler {
         boolean rowHasBatch = tgtDef.fieldsAt("detail").stream().anyMatch(f -> "批次号".equals(f.label()));
         // 行级「采购单号」(2026-11-13 用户口径「明细行都要带采购订单号,不能只有表头有」)
         boolean rowHasPoNo = detailHas(tgtDef, "采购单号");
-        // ★ 合并成一行明细(2026-10-04 用户口径「与打印的明细组合生单是需要合并的」):
-        //   同一个采购订单行上,"已打印那一行(隔离行)"与"原行未打印量"如果被一起勾上,
-        //   生成的单据里**只出现一行、数量相加**(400 = 350 + 50),不再出现同一物料两行。
-        //   但**占用(link)仍按各自的行键各记一笔** —— 已生单量/已送量分账不变(见下面 links 那段),
-        //   所以隔离行照样能显示"已生单 50",原行的已送也照样只算 350。
-        //   分组键 = 行键去掉 `@...` 的订单行键(同一订单行的所有勾选合并;只勾一行时分组里就一条,行为不变)。
+        // ★ 合并/拆行的口径(2026-12-16 修订,取代 2026-10-04 的"同一订单行一律合并成一行"):
+        //   ① 同一采购订单行的**同一批**(未打印量 + 该批已打印量 / 只勾一行)⇒ 合并成一行、数量相加
+        //      (400 = 350 + 50),不再出现同一物料两行;
+        //   ② 同一采购订单行勾了**多个已打印批号** ⇒ 按批号**各出一条明细行**(批号在明细行上,
+        //      合并成一行只能留一个号 —— 用户口径「录入不同明细就不就好了吗」,不该逼人分开生单);
+        //   ③ 未打印量另取一个新号,与已打印的几批天然是不同行(不同到货批次本来就该分开)。
+        //   分组键 = 订单行键 + 已打印批号(见 groupKeyOf)。
+        //   **占用(link)仍按各自的行键各记一笔** —— 已生单量/已送量分账不变(见下面 links 那段),
+        //   多行指向同一行时也一样(按分组首行的下标取目标行 id)。
         Map<String, List<Map<String, Object>>> groups = new LinkedHashMap<>();
         Map<String, Integer> groupIndex = new LinkedHashMap<>();
         List<String> groupKeys = new ArrayList<>();
-        // ★ 暂收 → 检验**按物料合并**(2026-12-04 用户口径「在来料检验单合并显示」):
-        //   暂收那两行(正常 + 赠品)到了检验只要一行 —— 物资本来就是同一批货,检验员不需要按"送"和"赠"分两行判。
+        // ★ 暂收 → 检验**按「物料 + 批号」合并**(2026-12-04 用户口径「在来料检验单合并显示」,
+        //   2026-12-16 补批号维度):暂收那两行(正常 + 赠品,同一批)到了检验只要一行 ——
+        //   物资本来就是同一批货,检验员不需要按"送"和"赠"分两行判;但**不同批号不合并**,
+        //   否则检验这一跳就把几个号并成一个,下游入库只能继承到其中一个。
         //   合并后 数量 = N + G、赠品数量 = G、单价取正常行、金额只算 N×单价(见 GiftSplit)。
         //   占用链仍是**两条 source_line_key 指向同一个目标行**,暂收侧的已送/剩余照旧各记各的。
         boolean mergeByMaterial = "QC_RECV".equals(sourcePanel) && "QC_INSP".equals(targetPanel);
@@ -1083,11 +1088,32 @@ public class PushGenerateHandler implements PanelActionHandler {
         }
     }
 
-    /** 分组键(与合并成一行那段同一口径):普通链路 = 订单行键;暂收→检验按物料合并 */
+    /**
+     * 分组键(= 「哪些勾选并进同一条明细行」)。
+     *
+     * <p><b>普通链路 = 订单行键 + 已打印批号</b>:批号落在**明细行**上
+     * (2026-12-15 口径「一张单可以带多个号」),同一采购订单行下勾了几批已打印,
+     * 就各自占一行(2026-12-16 用户口径「录入不同明细不就好了吗」)—— 以前按订单行合并成一行,
+     * 只能留一个号,于是只能报错让现场分开生单。未打印量(`resvBatch` 空)仍归订单行这一组。
+     *
+     * <p><b>暂收→检验 = 物料 + 批号</b>:2026-12-04 的「按物料合并」只为把赠品行并回正常行,
+     * 不同批号必须分开 —— 否则检验这一跳就把几个号并成一个,下游入库只能继承到其中一个。
+     *
+     * <p>⚠ 这个键同时决定「占用链各条 link 指向哪一行」(见下方 links),两处必须同一口径。
+     */
     private static String groupKeyOf(Map<String, Object> p, boolean mergeByMaterial) {
-        if (!mergeByMaterial) return orderKeyOf(str(p.get("lineKey")));
+        String lineKey = str(p.get("lineKey"));
+        String resvBatch = str(p.get("resvBatch"));
+        if (!mergeByMaterial) {
+            String gk = orderKeyOf(lineKey);
+            return resvBatch.isEmpty() ? gk : gk + "|" + resvBatch;
+        }
         Object it = p.get("item");
-        return "M|" + (it instanceof Map<?, ?> m ? str(firstOf(castMap(m), SRC_CODE_FIELDS)) : "");
+        Map<String, Object> im = it instanceof Map<?, ?> m ? castMap(m) : null;
+        String code = im == null ? "" : str(firstOf(im, SRC_CODE_FIELDS));
+        String itemBatch = im == null ? "" : str(im.get("批次号"));
+        String batch = itemBatch.isEmpty() ? resvBatch : itemBatch;
+        return "M|" + code + (batch.isEmpty() ? "" : "|" + batch);
     }
 
     @SuppressWarnings("unchecked")
@@ -1099,7 +1125,7 @@ public class PushGenerateHandler implements PanelActionHandler {
      * <ol>
      *   <li><b>人工整单覆盖</b>(生单对话框里显式填了号):所有行都用这个号 —— 逃生口,不再逐行发号;</li>
      *   <li><b>已打印行</b>(材料码隔离行):用**标签上的号**(纸已经贴在实物上,系统只能服从);
-     *       同一行勾到多个已打印号 ⇒ 合并成一行会丢号,直接拒;</li>
+     *       同一组混进多个已打印号说明分组键没按批号拆(见 {@link #groupKeyOf})—— 只作防御,正常不会到;</li>
      *   <li><b>下游各站</b>(暂收→检验/入库、检验→入库/退回):**继承来源明细行上的号**,不重新取号 —
      *       ⚠ 只对**非采购订单**来源生效:采购订单行表 `bl_pu_order.批次号` 同时被登记成
      *       「商品是否开启批次」(同一物理列、隐藏字段),金蝶若把「是/否」同步进来,
@@ -1118,8 +1144,10 @@ public class PushGenerateHandler implements PanelActionHandler {
             if (!b.isEmpty()) printed.add(b);
         }
         if (printed.size() > 1) {
-            throw new IllegalStateException("同一行勾到了多个已打印批次号(" + String.join("、", printed)
-                    + "):合并成一行会丢掉其中一个号,请按批次号分开生单");
+            // 防御:分组键已按批号拆行(groupKeyOf),正常走不到这里。真到了说明有别的路径把几批并进一组,
+            // 报出来比悄悄丢号好 —— 但不该再让现场"分开生单"(一张单本来就允许带多个号)。
+            throw new IllegalStateException("同一明细行混进了多个已打印批次号(" + String.join("、", printed)
+                    + "):请关闭本窗口重新打开再生单(系统会按批号各出一行)");
         }
         if (printed.size() == 1) return printed.iterator().next();
         Object it = members.get(0).get("item");
