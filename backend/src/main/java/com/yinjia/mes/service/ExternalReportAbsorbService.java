@@ -33,8 +33,7 @@ import java.util.Map;
  * 扫描 {@code scjl} 里「外部直写」的完工行 → <b>不做审核、不校验封顶</b>(数据已是既成事实,
  * 超产也照收)→ ① 定位工单行(三级锚)② 补镜像(**只补空值**,不覆盖手机端已写内容)→
  * ③ 推进 {@code plang.当前工序/完工状态} → ④ 走与报工审核**完全相同**的转序派线 →
- * ⑤ **按报工量出检验单**(2026-10-18):该工序累计已报工 ≥ 该道计划量即生成对应检验单草稿
- * (成型 → 首件 + 制程;组装 → 组装成品),见 {@link QcInspAutoService}。
+ * ⑤ 吸收提交后按工单行补缺失首件，另按末道工序判定出货检验（表观），见 {@link QcInspAutoService}。
  *
  * <h3>幂等</h3>
  * 无需标记表:补镜像只补空值;状态推进是重算;转序按台账状态机(计划→已落实)推进,
@@ -65,7 +64,7 @@ public class ExternalReportAbsorbService {
 
     private final JdbcTemplate jdbc;
     private final ProcessTaskService processTask;
-    /** 检验单数据驱动出单(成型/组装累计报工达计划量即出草稿;2026-10-18) */
+    /** 与报工审核共用检验单判定和保存路径。 */
     private final ButtonService buttonService;
     /** 逐行事务(REQUIRES_NEW):一行一个事务,避免长事务跨行持锁,见 {@link #absorb(Integer, String, boolean)} */
     private final org.springframework.transaction.support.TransactionTemplate rowTx;

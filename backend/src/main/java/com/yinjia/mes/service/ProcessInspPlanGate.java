@@ -2,6 +2,8 @@ package com.yinjia.mes.service;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.List;
+
 /**
  * 「这个产品要不要做过程检验」的**唯一判据**(2026-11-24 用户口径,取代商品档案
  * {@code bs_inv.是否过程检验} 开关)。
@@ -80,8 +82,18 @@ public final class ProcessInspPlanGate {
      * 原值、原值+{@code -tb};入参本身带后缀时另加去后缀的原值。</p>
      */
     public static boolean hasMoldProc(JdbcTemplate jdbc, String productCode) {
+        List<String> codes = moldCodes(productCode);
+        if (codes.isEmpty()) return false;
+        Integer yes = jdbc.queryForObject(
+                "SELECT CASE WHEN EXISTS (SELECT 1" + liveMoldSource(codes.size()) + ") THEN 1 ELSE 0 END",
+                Integer.class, codes.toArray());
+        return yes != null && yes == 1;
+    }
+
+    /** 判定和实际带入标准共用编码与有效性条件，避免命中清单却铺出空标准。 */
+    static List<String> moldCodes(String productCode) {
         String raw = productCode == null ? "" : productCode.trim();
-        if (raw.isEmpty()) return false;
+        if (raw.isEmpty()) return List.of();
         String base = raw.replaceAll("(?i)-tb$", "").trim();
         java.util.LinkedHashSet<String> codes = new java.util.LinkedHashSet<>();
         if (!base.isEmpty()) {
@@ -89,13 +101,16 @@ public final class ProcessInspPlanGate {
             codes.add(base + "-tb");
         }
         codes.add(raw);
-        String in = String.join(",", java.util.Collections.nCopies(codes.size(), "?"));
-        Integer yes = jdbc.queryForObject(
-                "SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.rd_mold_proc_head h"
-                        + "   WHERE LTRIM(RTRIM(ISNULL(h.[产品编号],N''))) IN (" + in + ")"
-                        + "   AND ISNULL(h.asp_cancel,'N')<>'Y') THEN 1 ELSE 0 END",
-                Integer.class, codes.toArray());
-        return yes != null && yes == 1;
+        return List.copyOf(codes);
+    }
+
+    static String liveMoldSource(int codeCount) {
+        String in = String.join(",", java.util.Collections.nCopies(codeCount, "?"));
+        return " FROM dbo.rd_mold_proc_head h"
+                + " WHERE LTRIM(RTRIM(ISNULL(h.[产品编号],N''))) IN (" + in + ")"
+                + " AND ISNULL(h.asp_cancel,'N')<>'Y'"
+                + " AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code=N'RD_MOLD_PROC'"
+                + " AND s.doc_no=h.单据编号 AND s.canceled='Y')";
     }
 
     /**

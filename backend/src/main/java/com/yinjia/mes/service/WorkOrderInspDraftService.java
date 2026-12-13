@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,8 +28,8 @@ import java.util.Map;
  * <ul>
  *   <li><b>判定 / 单头组装</b> 不在这里 —— 全在 {@link QcInspAutoService#buildForWorkOrder(long)}
  *       (判据 {@link ProcessInspPlanGate}:烧结工艺清单 / 出货检验计划 1PCS);</li>
- *   <li>本类只做**保存草稿**(复用 {@code ButtonService.save},与手工/自动出单同一条落库路径,
- *       单号/明细/状态口径完全一致)和**工单删除时的清理**;</li>
+ *   <li>建单与报工补首件共用 {@link ButtonService#saveWorkOrderInspDraft}，检验员留给品质填写。
+ *       本类另负责工单删除时的清理;</li>
  *   <li>不写 {@code form_flow_link}:这两张单挂在**工单行**(工单号 + 工单行号)上,
  *       不是报工占用链 ⇒ 弃审报工不会级联作废它们(它们本来就不属于某一条报工)。</li>
  * </ul>
@@ -74,27 +75,14 @@ public class WorkOrderInspDraftService {
      * @param plangRowId 工单行 id({@code plang.id})
      * @return 「面板代号 单号」清单(没出单 = 空);失败向上抛 → 与建单同事务回滚
      */
+    @Transactional
     public List<String> prepare(long plangRowId) {
         QcInspAutoService.Result r = qcInspAuto.buildForWorkOrder(plangRowId);
         if (r.empty()) {
             if (!r.reason().isBlank()) log.info("[建单出检验单] 工单行 id={} 不出单:{}", plangRowId, r.reason());
             return List.of();
         }
-        List<String> nos = new ArrayList<>();
-        for (QcInspAutoService.Draft d : r.drafts()) {
-            String table = registry.panel(d.panelCode()).headTable();
-            Map<String, Object> saved = buttonService.save(registry.panel(d.panelCode()), d.head(), false);
-            String no = str(saved.get("编号"));
-            // 检验员/编制格留空(2026-12-03):ButtonService.defaultQcInspector 保存时会把**当前登录人**
-            //   填进「检验员」,但建工单的人是计划/业务,不是做检验的人 —— 预建草稿的签名格必须是空的,
-            //   等品质打开草稿时由前端带出(见 core/qc/qcInspector.js「空值才带出」)、保存时再落库。
-            //   只清本方法刚建出的这一张(单号唯一),不动任何历史单。
-            jdbc.update("UPDATE dbo." + table + " SET 检验员=NULL WHERE 单据编号=?", no);
-            nos.add(d.panelCode() + " " + no);
-            log.info("[建单出检验单] 工单 {} #{} ⇒ 生成 {} {} 草稿",
-                    str(d.head().get("工单号")), str(d.head().get("工单行号")), d.panelCode(), no);
-        }
-        return nos;
+        return r.drafts().stream().map(buttonService::saveWorkOrderInspDraft).toList();
     }
 
     /**

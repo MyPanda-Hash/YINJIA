@@ -12,7 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
  * <p><b>链路</b>(与用户口径一字不差地照做):
  * <ol>
  *   <li>首件检验单**绑工单号**(+工单行号)——建生产工单时按工单行出草稿,见
- *       {@code QcInspAutoService#buildForWorkOrder}(2026-12-04 起报工触发已下线);</li>
+ *       {@link QcInspAutoService#buildForWorkOrder}。报工补建时若已完工，单头直接取完工日和批号;</li>
  *   <li>生产批号是**完工那一刻**定下来的 —— 见 {@link ProcessTaskService} 的
  *       {@code assignProductionBatch}(工单行首次进入 {@code 完工状态='生产完工'} 时
  *       写 {@code plang.批次号}(空则取当天 yyyyMMdd),并同步到排产行/工序任务/报工行);</li>

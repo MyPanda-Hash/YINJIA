@@ -1,0 +1,178 @@
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yinjia.mes.config.DataSourceRouter;
+import com.yinjia.mes.controller.WorkReportController;
+import com.yinjia.mes.service.ButtonService;
+import com.yinjia.mes.service.WorkOrderInspDraftService;
+import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
+import org.springframework.context.annotation.*;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import javax.sql.DataSource;
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/** 仅限本机测试库。调用真实报工及检验单服务，测试数据和单号均在同一事务内回滚。 */
+@Configuration
+@EnableTransactionManagement
+@ComponentScan(basePackages = {"com.yinjia.mes.service", "com.yinjia.mes.panel"}, lazyInit = true)
+@Import(WorkReportController.class)
+public class FirstInspReportRollbackTest {
+    @Bean DataSource dataSource() {
+        var yaml = new YamlPropertiesFactoryBean();
+        yaml.setResources(new ClassPathResource("application.yml"));
+        var props = yaml.getObject();
+        String key = "yinjia.test-datasource.";
+        String url = props.getProperty(key + "url");
+        if (!url.startsWith("jdbc:sqlserver://localhost:1433;databaseName=HSDZ_MES_TEST;"))
+            throw new IllegalStateException("只允许使用本机测试库");
+        return new DriverManagerDataSource(url, props.getProperty(key + "username"), props.getProperty(key + "password"));
+    }
+    @Bean JdbcTemplate jdbc(DataSource source) { return new JdbcTemplate(source); }
+    @Bean DataSourceTransactionManager txManager(DataSource source) { return new DataSourceTransactionManager(source); }
+    @Bean ObjectMapper json() { return new ObjectMapper(); }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+        System.out.println("PASS " + message);
+    }
+
+    public static void main(String[] args) {
+        System.setProperty("kingdee.push.warmup", "false");
+        DataSourceRouter.use(DataSourceRouter.TEST);
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated("admin", null, List.of()));
+        try (var ctx = new AnnotationConfigApplicationContext(FirstInspReportRollbackTest.class)) {
+            var jdbc = ctx.getBean(JdbcTemplate.class);
+            var tx = new TransactionTemplate(ctx.getBean(DataSourceTransactionManager.class));
+            var counts = """
+                    SELECT (SELECT COUNT(*) FROM plang) wo, (SELECT COUNT(*) FROM plang_pc) pc,
+                           (SELECT COUNT(*) FROM scjl) reports, (SELECT COUNT(*) FROM rd_mold_proc_head) mold,
+                           (SELECT COUNT(*) FROM rd_insp_plan_head) plans, (SELECT COUNT(*) FROM rd_insp_plan_detail) items,
+                           (SELECT COUNT(*) FROM qc_first_insp_head) firstHead, (SELECT COUNT(*) FROM qc_first_insp_detail) firstRows,
+                           (SELECT COUNT(*) FROM qc_proc_insp_head) func, (SELECT COUNT(*) FROM qc_asm_insp_head) appearance,
+                           (SELECT COUNT(*) FROM yj_doc_status) statuses, (SELECT COUNT(*) FROM yj_form_approval) approvals,
+                           (SELECT COUNT(*) FROM s_allno) numbers, (SELECT COUNT(*) FROM form_flow_link) links
+                    """;
+            var before = jdbc.queryForMap(counts);
+            try {
+                tx.executeWithoutResult(status -> {
+                    status.setRollbackOnly();
+                    check("HSDZ_MES_TEST".equals(jdbc.queryForObject("SELECT DB_NAME()", String.class)), "测试账套");
+                    exercise(jdbc, ctx.getBean(WorkOrderInspDraftService.class),
+                            ctx.getBean(WorkReportController.class), ctx.getBean(ButtonService.class));
+                });
+            } finally {
+                var after = jdbc.queryForMap(counts);
+                check(before.equals(after), "回滚后行数与测试前一致 " + after);
+            }
+        } finally {
+            SecurityContextHolder.clearContext();
+            DataSourceRouter.clear();
+        }
+    }
+
+    private static void exercise(JdbcTemplate jdbc, WorkOrderInspDraftService drafts,
+                                 WorkReportController reports, ButtonService buttons) {
+        String code = "T" + UUID.randomUUID().toString().substring(0, 8);
+        String wo = "GD-" + code;
+        String mold = "MP-" + code;
+        LocalDate day = LocalDate.now().minusDays(3);
+        for (int line : List.of(1, 2, 3)) {
+            jdbc.update("""
+                    INSERT INTO plang(comm,pl_no,pl_xc,pl_date,dm,mc,pl_sl,scx,工艺路线,asp_cancel)
+                    VALUES ('0',?,?,?,?,N'首件回归',100,N'成型1线',N'GY-CB-STD','N')
+                    """, wo, line, day, code);
+            jdbc.update("""
+                    INSERT INTO plang_pc(comm,pl_no,pl_xc,plang_id,dm,scx,asp_cancel)
+                    SELECT comm,pl_no,pl_xc,id,dm,scx,'N' FROM plang WHERE pl_no=? AND pl_xc=?
+                    """, wo, line);
+        }
+        String rowId = "SELECT id FROM plang WHERE pl_no=? AND pl_xc=?";
+        String firstCount = "SELECT COUNT(*) FROM qc_first_insp_head WHERE 工单号=?";
+        check(drafts.prepare(jdbc.queryForObject(rowId, Long.class, wo, 1)).isEmpty(), "建工单时未维护清单，不出单");
+        var input = Map.<String, Object>of("woNo", wo, "工单行号", 1, "工序", "成型", "数量", 1, "报工人", "admin");
+        var early = reports.submit(input).getData();
+        check("已审核".equals(early.get("生效方式")) && jdbc.queryForObject(firstCount, Integer.class, wo) == 0,
+                "缺清单不阻断报工，不生成空首件");
+
+        jdbc.update("INSERT INTO rd_mold_proc_head(单据编号,产品编号,长度要求,asp_cancel) VALUES (?,?,N'213mm','N')",
+                mold, " " + code + "-tb");
+        jdbc.update("INSERT INTO rd_mold_proc_head(单据编号,产品编号,长度要求,asp_cancel) VALUES (?,?,N'作废标准','N')",
+                mold + "-X", code);
+        jdbc.update("INSERT INTO yj_doc_status(panel_code,doc_no,canceled) VALUES ('RD_MOLD_PROC',?,'Y')", mold + "-X");
+        jdbc.update("INSERT INTO rd_insp_plan_head(单据编号,文档编号,产品编号,asp_cancel) VALUES (?,?,?,'N')", code, code, code);
+        jdbc.update("INSERT INTO rd_insp_plan_detail(单据编号,控制项目,检测频率,asp_cancel)"
+                + " VALUES (?,N'功能',N'1PCS','N'),(?,N'外观',N'1%','N')", code, code);
+        var reportNo = reports.submit(input).getData().get("报工单号");
+        var head = jdbc.queryForMap("SELECT * FROM qc_first_insp_head WHERE 工单号=? AND 工单行号=1", wo);
+        String sj = head.get("单据编号").toString();
+        check(mold.equals(head.get("工艺清单单号")) && code.equals(head.get("产品编码"))
+                && "成型".equals(head.get("工序")), "清单晚于首次报工，忽略作废版本，按产品匹配 -tb 并补首件 " + sj);
+        check(day.toString().equals(head.get("单据日期").toString()) && day.toString().equals(head.get("检验日期").toString())
+                && head.get("检验员") == null && head.get("生产日期") == null && head.get("报工单号") == null,
+                "沿用工单日期，检验员、未完工的生产日期和报工单号留空");
+        check(jdbc.queryForObject("SELECT COUNT(*) FROM qc_first_insp_detail WHERE 单据编号=?", Integer.class, sj) == 90
+                && jdbc.queryForObject("SELECT COUNT(*) FROM qc_first_insp_detail WHERE 单据编号=? AND 标准 LIKE '%213mm%'",
+                        Integer.class, sj) == 1, "带入清单标准和全部样品行");
+        check(jdbc.queryForObject("SELECT COUNT(*) FROM form_flow_link WHERE target_panel_code='QC_FIRST_INSP'"
+                + " AND target_form_no=?", Integer.class, sj) == 0, "工单行首件不占用报工");
+        check(jdbc.queryForObject("SELECT COUNT(*) FROM qc_proc_insp_head WHERE 工单号=?", Integer.class, wo) == 0
+                && jdbc.queryForObject("SELECT COUNT(*) FROM qc_asm_insp_head WHERE 工单号=?", Integer.class, wo) == 0,
+                "报工不补功能，不提前出表观");
+        buttons.callButton("WO_REPORT", "弃审", Map.of("编号", reportNo), Map.of());
+        buttons.callButton("WO_REPORT", "审核", Map.of("编号", reportNo), Map.of());
+        check(jdbc.queryForObject(firstCount, Integer.class, wo) == 1 && jdbc.queryForObject(
+                "SELECT COUNT(*) FROM qc_first_insp_head WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'",
+                Integer.class, sj) == 1, "弃审再审保留原首件，不按报工日期重复建单");
+
+        jdbc.update("UPDATE plang SET 完工状态=N'生产完工',完工时间=?,批次号=N'LOT2' WHERE pl_no=? AND pl_xc=2",
+                day.plusDays(1), wo);
+        jdbc.update("""
+                INSERT INTO scjl(comm,sc_no,gldh,gd_id,gxdm,sl,wgzt,asp_cancel)
+                SELECT comm,pl_no,pl_no,id,N'组装',1,'Y','N' FROM plang_pc WHERE pl_no=? AND pl_xc=2
+                """, wo);
+        long id = jdbc.queryForObject("SELECT id FROM scjl WHERE sc_no=? AND gxdm=N'组装'", Long.class, wo);
+        var receipt = buttons.generateInspFromReportRow(id, "system");
+        check(((List<?>) receipt.get("已出单")).size() == 2 && jdbc.queryForObject("""
+                SELECT COUNT(*) FROM qc_first_insp_head WHERE 工单号=? AND 工单行号=2 AND 工序=N'成型'
+                  AND 生产日期=? AND 批次号=N'LOT2' AND 检验员 IS NULL
+                """, Integer.class, wo, day.plusDays(1).toString()) == 1, "手机报工按排产行定位，末道补首件带完工日和批号");
+        check(jdbc.queryForObject("SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code='ASM_ENTRY'"
+                + " AND source_form_no=? AND target_panel_code='QC_ASM_INSP'", Integer.class, wo) == 1, "表观单保留末道追溯");
+        check(((List<?>) buttons.generateInspFromReportRow(id, "system").get("已出单")).isEmpty(), "重复吸收不重复生成");
+
+        check(drafts.prepare(jdbc.queryForObject(rowId, Long.class, wo, 3)).size() == 2, "有清单和 1PCS 时建工单仍预建两张");
+        jdbc.update("UPDATE qc_first_insp_head SET 检验员=N'品质甲' WHERE 工单号=? AND 工单行号=3", wo);
+        reports.submit(Map.of("woNo", wo, "工单行号", 3, "工序", "成型", "数量", 1, "报工人", "admin"));
+        check(jdbc.queryForObject(firstCount, Integer.class, wo) == 3 && "品质甲".equals(jdbc.queryForObject(
+                "SELECT 检验员 FROM qc_first_insp_head WHERE 工单号=? AND 工单行号=3", String.class, wo)),
+                "同行已有首件不重建、不覆盖签名，同单其他行互不影响");
+        buttons.callButton("QC_FIRST_INSP", "删除单据", Map.of("编号", sj), Map.of());
+        var line = new LinkedHashMap<String, Object>(Map.of("工单号", wo, "工单行号", 1,
+                "工序", "成型", "报工数量", 1, "报工人", "admin"));
+        var saved = buttons.callButton("WO_REPORT", "保存", Map.of("单据日期", LocalDate.now().toString(),
+                "detail", Map.of("items", List.of(line))), Map.of());
+        var pending = Map.of("编号", saved.get("编号"));
+        buttons.callButton("WO_REPORT", "提交审批", pending, Map.of());
+        check(jdbc.queryForObject(firstCount, Integer.class, wo) == 3, "报工待审批时不提前补首件");
+        buttons.callButton("WO_REPORT", "审批通过", pending, Map.of());
+        check(jdbc.queryForObject(firstCount, Integer.class, wo) == 4, "首件在面板作废后，报工审批通过补建");
+        jdbc.update("UPDATE qc_first_insp_head SET asp_cancel='Y' WHERE 工单号=? AND 工单行号=2", wo);
+        jdbc.update("UPDATE rd_mold_proc_head SET asp_cancel='Y' WHERE 单据编号=?", mold);
+        check(((List<?>) buttons.generateInspFromReportRow(id, "system").get("已出单")).isEmpty(),
+                "只有已作废的烧结工艺清单时不生成");
+        jdbc.update("UPDATE rd_mold_proc_head SET asp_cancel='N' WHERE 单据编号=?", mold);
+        check(((List<?>) buttons.generateInspFromReportRow(id, "system").get("已出单")).size() == 1
+                && jdbc.queryForObject(firstCount, Integer.class, wo) == 5, "软删后只补首件");
+    }
+}

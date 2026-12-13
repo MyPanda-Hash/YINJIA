@@ -95,7 +95,7 @@ public class ButtonService {
     private final CalcRuleService calcRuleService;
     /** 库存月结引擎(库存明细面板三按钮:上月月结/取消上月月结/重新月结) */
     private final StockMonthCloseService monthCloseService;
-    /** 工序检验单的数据驱动出单(报工量达计划量即出单;报工审核与手机端吸收共用同一份判定) */
+    /** 工序检验单自动生成，报工审核与手机端吸收共用同一份判定。 */
     private final QcInspAutoService qcInspAuto;
     /**
      * 工艺清单归档 → 基础数据清单的同步(2026-11-18):组装工艺清单 → 组装物料清单、
@@ -4520,10 +4520,7 @@ public class ButtonService {
                 }
             }
         }
-        // 工序检验单(判定统一在 QcInspAutoService,手机端吸收走同一份):
-        //   🔴 2026-12-04 起报工**只产表观** QC_ASM_INSP(进入组装/装箱环节即出,判据 AsmInspEntry);
-        //   首件 QC_FIRST_INSP + 出货检验(功能)QC_PROC_INSP 已改为**建工单时出草稿**
-        //   (WorkOrderInspDraftService),报工不再补单。
+        // 任一工序报工复查首件，进入末道时另判表观。功能单仍只随建工单自动出。
         woInspGenerate(def.code(), no, user);
         // 最后一道工序报工审核 → 按日期批次自动生成产成品入库单草稿(2026-11-12 phase2b)
         finishInDraftFromReport(def.code(), no, user);
@@ -7264,11 +7261,7 @@ public class ButtonService {
      * ⇒ 手机端/外部直写走 {@link ExternalReportAbsorbService} 调
      * {@link #generateInspFromReportRow(long, String)},与报工审核共用同一份判定。</p>
      *
-     * <p>🔴 2026-12-04 口径:首件 {@code QC_FIRST_INSP} 与出货检验(功能){@code QC_PROC_INSP}
-     * **报工触发已下线**(用户口径「检验实际上是在这个生产之前的」)—— 这两张单在建生产工单时
-     * 就出草稿(见 {@code WorkOrderInspDraftService}),报工既不补单也不再造;
-     * 本方法现在**只产出「出货检验表观」**{@code QC_ASM_INSP}(仍由「进入组装/装箱环节即出单」,
-     * 判据 {@code AsmInspEntry})。</p>
+     * <p>首件缺单按工单行补草稿，表观单沿用 {@link AsmInspEntry} 的进入末道工序判据。</p>
      */
     private void woInspGenerate(String panelCode, String repNo, String user) {
         if (!"WO_REPORT".equals(panelCode)) return;
@@ -7278,8 +7271,7 @@ public class ButtonService {
         for (Long scjlId : ids) {
             // 与旧实现同事务:出单失败会让本次审核回滚(旧 firstInspGenerate 也是这个语义)。
             // 手机端那条路在吸收事务**提交后**才出单,不受影响。
-            saveDrafts(qcInspAuto.build(scjlId, repNo),
-                    "WO_REPORT", repNo, repNo + "#" + scjlId, user);
+            saveDrafts(qcInspAuto.build(scjlId, repNo), user);
         }
     }
 
@@ -7295,7 +7287,7 @@ public class ButtonService {
     @Transactional
     public Map<String, Object> generateInspFromReportRow(long scjlId, String user) {
         QcInspAutoService.Result r = qcInspAuto.build(scjlId, "");
-        List<String> nos = saveDrafts(r, "SCJL", String.valueOf(scjlId), "SCJL#" + scjlId, user);
+        List<String> nos = saveDrafts(r, user);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("工序", r.op());
         out.put("已报工", r.done());
@@ -7305,47 +7297,40 @@ public class ButtonService {
         return out;
     }
 
-    /** 保存草稿 + 写占用链({@code form_flow_link});单头由 {@link QcInspAutoService} 组装 */
-    private List<String> saveDrafts(QcInspAutoService.Result r, String sourcePanel, String sourceNo,
-                                    String lineKey, String user) {
+    /** 预建和报工补建共用。工单行草稿不挂报工占用链，弃审报工不能作废它。 */
+    String saveWorkOrderInspDraft(QcInspAutoService.Draft draft) {
+        var def = registry.panel(draft.panelCode());
+        String no = str(save(def, draft.head(), false).get("编号"));
+        // save 默认带入当前登录人。建单人、报工人都不能代签，仅清本次生成的草稿。
+        String inspector = def.byLabel("检验员").col();
+        jdbc.update("UPDATE dbo." + def.headTable() + " SET [" + inspector + "]=NULL WHERE "
+                + def.groupCol() + "=?", no);
+        log.info("[工单检验] 工单 {} #{} ⇒ 生成 {} {} 草稿",
+                draft.head().get("工单号"), draft.head().get("工单行号"), draft.panelCode(), no);
+        return draft.panelCode() + " " + no;
+    }
+
+    private List<String> saveDrafts(QcInspAutoService.Result r, String user) {
         List<String> nos = new ArrayList<>();
         for (QcInspAutoService.Draft d : r.drafts()) {
+            if (!d.entryTriggered()) {
+                nos.add(saveWorkOrderInspDraft(d));
+                continue;
+            }
+            // 进入末道触发的表观单只记 ASM_ENTRY，保留原有追溯。
             Map<String, Object> saved = save(registry.panel(d.panelCode()), d.head(), false);
             String no = str(saved.get("编号"));
-            // 占用链的来源分两类(2026-11-12):
-            //  · 按报工工序触发的单(首件/制程)=> 挂到"那张报工单"上,弃审报工要能级联作废它们
-            //    (见 woInspUnauditCascade 只认 source_panel_code='WO_REPORT');
-            //  · 出货检验表观是**进入组装/装箱**触发的(常见于切炭报工把量流进组装那一刻)=> 不能挂到
-            //    那条切炭报工上:否则弃审切炭报工会被"表观单已审核"挡住(业务上弃审切炭与表观单无关)。
-            //    故来源记 ASM_ENTRY + 工单号,只作追溯,不进任何级联。
-            boolean entry = d.entryTriggered();
-            String srcPanel = entry ? "ASM_ENTRY" : sourcePanel;
-            String srcNo = entry ? str(d.head().get("工单号")) : sourceNo;
-            String srcLine = entry
-                    ? str(d.head().get("工单号")) + "#" + str(d.head().get("工单行号"))
-                    : lineKey;
+            String srcNo = str(d.head().get("工单号"));
+            String srcLine = srcNo + "#" + str(d.head().get("工单行号"));
             jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
                             + " target_panel_code, target_form_no, link_status, create_by, create_time)"
                             + " VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, GETDATE())",
-                    srcPanel, srcNo, srcLine, d.panelCode(), no, user);
+                    "ASM_ENTRY", srcNo, srcLine, d.panelCode(), no, user);
             nos.add(d.panelCode() + " " + no);
-            log.info("[工序检验] {} {} ⇒ 生成 {} {} 草稿", triggerOf(r, d, entry, srcNo), r.op(), d.panelCode(), no);
+            log.info("[工序检验] 进入组装/装箱 {} {} ⇒ 生成 {} {} 草稿", srcLine, r.op(), d.panelCode(), no);
         }
         return nos;
     }
-
-    /** 自动出单日志里的「触发口径」一句话(2026-12-04 起报工只剩表观:进入组装/装箱) */
-    private static String triggerOf(QcInspAutoService.Result r, QcInspAutoService.Draft d,
-                                    boolean entry, String srcNo) {
-        if (entry) return "进入组装/装箱 " + srcNo;
-        if (QcInspAutoService.FIRST_PANEL.equals(d.panelCode())) return "建工单即出(首件)";
-        return "建工单即出(功能)";
-    }
-
-    // 【已迁移】firstInspGenerate(报工审核 → 首件检验单草稿)——
-    //   2026-10-18 起判据与单头组装统一收到 {@link QcInspAutoService}(手机端吸收与报工审核共用同一份实现),
-    //   本类不再保留第二份。2026-11-12 起首件改「成型当天首笔报工即出、一天一张」,
-    //   幂等键 = 工单号 + 工单行号 + 单据日期(制程仍是 工单号 + 工单行号)。
 
     // 【已删除】finSpecGenerate(组装报工审核 → 生成「成品检验规范 QC_FIN_SPEC」空格式草稿)——
     //   2026-10-16 用户口径「删除…以及成品检验规范」,面板与 qc_fin_spec_head/_detail 已随

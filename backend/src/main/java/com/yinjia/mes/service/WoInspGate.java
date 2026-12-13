@@ -58,7 +58,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p><b>🔴 2026-11-12 / 2026-12-04</b>:自动出单侧的**首件**不经过本门禁,且**不再等成型达计划量**;
  * 2026-12-04 起首件与出货检验(功能)都改为**建工单即出**({@code QcInspAutoService.buildForWorkOrder}),
- * 报工触发已下线。本类继续管**手工建单**准入(制程检验单 / 出货检验表观的门禁档位、强制开单、留痕不变)。</p>
+ * 报工时只补缺失的首件。本类继续管**手工建单**准入(制程检验单 / 出货检验表观的门禁档位、强制开单、留痕不变)。</p>
  */
 public final class WoInspGate {
 
