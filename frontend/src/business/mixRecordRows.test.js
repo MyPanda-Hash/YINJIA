@@ -93,6 +93,20 @@ test('toSheetView:物料行按「物料编号/物料名/添加比例/应投/实�
   assert.deepEqual(v.rows[1].values, ['YJ-ZX-003', 'M2-D胶粉', '33.38%', '53.4', '53', '20261118002'])
 })
 
+test('toSheetView:新记录的主单号、额外比例和逐秤数据不改变原版纸面', () => {
+  const original = toSheetView(SHEET)
+  const current = toSheetView({
+    ...SHEET,
+    混料主单号: 'HL14',
+    明细: SHEET.明细.map((r) => ({
+      ...r, 配方比例: '50%', 本锅应投比例: r.添加比例, 实际投料比例: '49.10%',
+      称量明细: [{ 重量: 30 }, { 重量: 49 }],
+    })),
+  })
+  assert.deepEqual(current.heads, original.heads)
+  assert.deepEqual(current.rowCells, original.rowCells)
+})
+
 test('toSheetView.rowCells:按 17 列原序渲染,单据级列只在第一行出格子(带 rowspan)', () => {
   const v = toSheetView(SHEET)
   const r0 = v.rowCells[0].filter(Boolean)
@@ -184,6 +198,7 @@ test('页面 MixRecordList.vue 走「左侧单据选择 + 右侧 17 列纸面」
   const page = readFileSync(new URL('../core/views/MixRecordList.vue', import.meta.url), 'utf8')
   assert.match(page, /toSheetView\(/, '纸面视图必须走纯函数(不在组件里另写一份 17 列)')
   assert.match(page, /:rowspan="cell\.rowspan"/, '左四 + 右七列必须靠 rowspan 整单合并(与纸面一致)')
+  assert.doesNotMatch(page, /mr-pots|mr-weights|MixWeighHistory/)
   assert.match(page, /view\.rowCells/, '按 17 列原序逐格渲染(单据级格子夹在中间六列两侧)')
   assert.match(page, /\/px\/mix\/records/, '左侧列表走按**单据**分页的窄接口')
   assert.match(page, /\/px\/mix\/doc/, '选中单据后取纸面抬头 + 明细')

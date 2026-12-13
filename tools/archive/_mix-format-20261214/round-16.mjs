@@ -1,0 +1,16 @@
+const task = await useTaskSpace('mix-job-20261214')
+const page = task.page('p1')
+const w = await page.cdp('Browser.getWindowForTarget', {})
+if (w?.windowId) await task.cdp('Browser.setWindowBounds', { windowId: w.windowId, bounds: { windowState: 'normal' } })
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+await page.goto('http://127.0.0.1:18091/assets/mix-record-CTxtywpI.html#/panelx/list/MOBILE_MIX_SCAN/doc?docNo=PL2610210002')
+await page.reload()
+await page.waitForFunction(()=>document.querySelectorAll('.mp-line.is-ro').length===5,undefined,{timeout:8500})
+await page.waitForFunction(()=>!document.getAnimations().some(a=>a.playState==='running' && a.effect?.getTiming().iterations!==Infinity),undefined,{timeout:4500}).catch(()=>{})
+console.log(await page.evaluate(()=>{
+  const row=document.querySelector('.mp-line.is-ro')
+  const rect=row.getBoundingClientRect()
+  return {width:innerWidth,rows:document.querySelectorAll('.mp-line.is-ro').length,x:rect.x,end:rect.right,first:row.innerText}
+}))
+await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-mix-format-20261214/mobile-390.png'})
+console.log((await page.snapshot()).slice(-255))

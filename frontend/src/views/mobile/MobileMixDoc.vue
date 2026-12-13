@@ -33,12 +33,12 @@
       <div class="mp-kv"><span>{{ tt('配方版本号') }}</span><b class="mono">{{ head.配方版本号 || '—' }}</b></div>
       <div v-if="!readOnly" class="mp-kv"><span>{{ tt('排产数量') }}</span><b class="num">{{ fmtQty(head.排产数量) }}</b></div>
       <!-- 未完成时还没有本锅单号(提交才生成),这里显示的是**这张工单行上一锅**已保存的号 -->
-      <div class="mp-kv">
+      <div v-if="!readOnly" class="mp-kv">
         <span>{{ tt('混料主单号') }}</span>
         <b class="mono">{{ head.混料主单号 || tt('未生成') }}</b>
       </div>
       <div class="mp-kv">
-        <span>{{ readOnly ? tt('混料记录号') : tt('上锅记录号') }}</span>
+        <span>{{ readOnly ? tt('混料单号') : tt('上锅记录号') }}</span>
         <b class="mono">{{ head.单号 || (readOnly ? '—' : tt('未生成')) }}</b>
       </div>
       <div class="mp-kv">
@@ -49,12 +49,8 @@
       <template v-if="readOnly">
         <div class="mp-kv"><span>{{ tt('配料批次号') }}</span><b class="mono">{{ head.配料批次号 || '—' }}</b></div>
         <div class="mp-kv">
-          <span>{{ tt('本锅计划重量') }}</span>
+          <span>{{ tt('本锅混料重量') }}</span>
           <b class="num">{{ head.混料重量 > 0 ? fmtQty(head.混料重量) + ' kg' : '—' }}</b>
-        </div>
-        <div class="mp-kv">
-          <span>{{ tt('本锅实投重量') }}</span>
-          <b class="num">{{ fmtQty(head.实际用量合计) }} kg</b>
         </div>
         <div class="mp-kv">
           <span>{{ tt('混料批次') }}</span>
@@ -233,13 +229,9 @@
             <div><dt>{{ tt('规格型号') }}</dt><dd>{{ r.规格 || '—' }}</dd></div>
             <div><dt>{{ tt('计量单位') }}</dt><dd>{{ r.单位 || '—' }}</dd></div>
             <template v-if="r.批号"><div><dt>{{ tt('批号') }}</dt><dd>{{ r.批号 }}</dd></div></template>
-            <template v-if="readOnly">
-              <div><dt>{{ tt('配方比例') }}</dt><dd>{{ r.配方比例 || '—' }}</dd></div>
-              <div><dt>{{ tt('本锅应投比例') }}</dt><dd>{{ r.比例 || '—' }}</dd></div>
-              <div><dt>{{ tt('实际投料比例') }}</dt><dd>{{ r.实际投料比例 || '—' }}</dd></div>
-            </template>
+            <template v-if="readOnly && r.比例"><div><dt>{{ tt('添加比例') }}</dt><dd>{{ r.比例 }}</dd></div></template>
           </dl>
-          <MixWeighHistory :items="r.称量明细" :unit="r.单位" />
+          <MixWeighHistory v-if="!readOnly" :items="r.称量明细" :unit="r.单位" />
           <el-button v-if="!readOnly && r.实投 > 0 && r.行id" link type="danger"
                      :disabled="saving || submitting" @click.stop="undoLast(r)">{{ tt('撤回上一秤') }}</el-button>
           <span v-else-if="!readOnly && !r.本批应投 && !r.实投" class="mp-qty-tip">{{ tt('本锅无需投料') }}</span>
@@ -591,7 +583,6 @@ async function load() {
       const res = await request.get('/px/mix/doc', { params: { docNo: docNo.value } })
       const d = res.data?.data || res.data || {}
       head.value = {
-        混料主单号: String(d.混料主单号 || ''),
         单号: String(d.单据编号 || docNo.value),
         工单号: String(d.工单号 || ''),
         工单行号: Number(d.工单行号) || 0,
@@ -610,7 +601,6 @@ async function load() {
         // 2026-12-09:这一锅的身份(配料批次号/混料重量/第几锅)
         配料批次号: String(d.配料批次号 || ''),
         混料重量: Number(d.混料重量) || 0,
-        实际用量合计: Number(d.实际用量合计) || 0,
         混料批次: Number(d.混料批次) || 0,
       }
       rows.value = toSavedRows(d.明细)

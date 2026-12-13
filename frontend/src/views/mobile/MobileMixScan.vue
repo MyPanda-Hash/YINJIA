@@ -158,8 +158,7 @@
             <span class="mm-doc-t">{{ d.操作人 || '' }} {{ d.保存时间 || '' }}</span>
           </div>
           <div class="mm-doc-l4">
-            <span v-if="d.混料主单号"><i>{{ tt('混料主单号') }}</i>{{ d.混料主单号 }}</span>
-            <span><i>{{ tt('混料记录号') }}</i>{{ d.单据编号 }}</span>
+            <span><i>{{ tt('混料单号') }}</i>{{ d.单据编号 }}</span>
             <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实际用量合计) }}</span>
             <span><i>{{ tt('打印次数') }}</i>{{ d.打印次数 || 0 }}</span>
           </div>

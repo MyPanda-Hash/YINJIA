@@ -160,10 +160,7 @@ export function toSavedRows(lines) {
     本批应投: round4(l?.['应投重量']),
     实投: round4(l?.['实投重量']),
     批号: String(l?.['物料批次'] ?? '').trim(),
-    比例: String(l?.本锅应投比例 ?? l?.添加比例 ?? '').trim(),
-    配方比例: String(l?.配方比例 ?? '').trim(),
-    实际投料比例: String(l?.实际投料比例 ?? '').trim(),
-    称量明细: l?.称量明细 || [],
+    比例: String(l?.['添加比例'] ?? '').trim(),
   }))
 }
 
@@ -479,7 +476,7 @@ export function buildMixSlipPayload({ docNo, data } = {}) {
     纸面: {
       标题: String(d['标题'] || MIX_PAPER.标题),
       文件编码: String(d['文件编码'] || MIX_PAPER.文件编码),
-      // 序号 = 自动生(服务端按「当天第几张混料单」给;拿不到就按 1)
+      // 序号沿用服务端返回的锅次，旧记录没有序号时按 1 显示
       序号: Number(d['序号']) > 0 ? Number(d['序号']) : 1,
       车间: String(d['车间'] || '').trim(),
       产品编号: String(d['产品编号'] || '').trim(),
@@ -487,8 +484,6 @@ export function buildMixSlipPayload({ docNo, data } = {}) {
       开始时间: String(d['开始时间'] || '').trim(),
       结束时间: String(d['结束时间'] || '').trim(),
       转速: String(d['转速'] || '').trim(),
-      混料主单号: String(d.混料主单号 || ''),
-      混料记录号: no,
       配料批次号: String(d['配料批次号'] || no),
       物料水分: String(d['物料水分'] || '').trim(),
       配料人: String(d['配料人'] || d['创建人'] || '').trim(),

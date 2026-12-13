@@ -1,0 +1,6 @@
+const task = await useTaskSpace('mix-job-20261214')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:18091/assets/mix-record-CTxtywpI.html#/panelx/list/WO_MIXING_LIST')
+await page.waitForFunction(() => !!document.querySelector('.mr-doc,input[type=password],.mr-side-empty') || document.body.innerText.includes('Error'),undefined,{timeout:9000})
+console.log(await page.evaluate(()=>({entry:document.querySelector('script[type=module]')?.src, card:document.querySelector('.mr-doc')?.innerText,factory:document.body.innerText.includes('测试库')})))
+console.log((await page.snapshot()).slice(-1110))

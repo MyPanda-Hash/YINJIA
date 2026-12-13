@@ -144,6 +144,14 @@ test('toSavedRows:纸面口径的字符串重量 → 只读明细的数字行', 
   assert.equal(rows[0].单位, 'kg')
 })
 
+test('toSavedRows:手机只读记录保留原版比例和物料行，额外称量不另起行', () => {
+  const line = { 物料编号: 'A', 添加比例: '40.00%', 应投重量: '4', 实投重量: '4.02', 物料批次: 'B1' }
+  assert.deepEqual(toSavedRows([{
+    ...line, 配方比例: '45%', 本锅应投比例: '40.00%', 实际投料比例: '40.20%',
+    称量明细: [{ 重量: 2 }, { 重量: 2.02 }],
+  }]), toSavedRows([line]))
+})
+
 test('applyConfirm:同料同批追加，重试取服务端累计，换批不改原行', () => {
   const rows = toMixRows(taskLines())
   const code = 'YJ-TJHZ-001'
@@ -339,7 +347,8 @@ test('buildMixSlipPayload:专用纸表 = 《成型配料记录》横板 A4 的�
       配方版本号: '',
       开始时间: '2026-11-18 09:01:02',
       结束时间: '2026-11-18 09:20:00',
-      配料批次号: 'PL2611180001',
+      混料主单号: 'HL14',
+      配料批次号: '2026111801',
       配料人: 'admin',
       单据日期: '2026-11-18 09:01:02',
       明细: [{ 物料编号: 'YJ-TJHZ-001', 物料名: '雅可比CS', 添加比例: '18.67%', 应投重量: '86.172', 实投重量: '86.172', 物料批次: '20261118001' }],
@@ -350,7 +359,8 @@ test('buildMixSlipPayload:专用纸表 = 《成型配料记录》横板 A4 的�
   assert.equal(payload.打印日期, '2026-11-18')
   assert.equal(payload.纸面.车间, '成型1线')
   assert.equal(payload.纸面.产品编号, 'A-45-01')
-  assert.equal(payload.纸面.配料批次号, 'PL2611180001')
+  assert.equal(payload.纸面.配料批次号, '2026111801')
+  assert.ok(!('混料主单号' in payload.纸面) && !('混料记录号' in payload.纸面))
   assert.equal(payload.纸面.文件编码, 'YJ-QR-147')
   assert.equal(payload.纸面.序号, 1)
   assert.equal(payload.明细.length, 1)
@@ -452,7 +462,7 @@ test('buildSaveDocPayload:提交体带工艺参数 + 页面内缓存的最大混
   assert.ok(!('确认人' in body))
 })
 
-test('buildMixSlipPayload:序号按服务端给的「当天第几张」印,缺省才是 1', () => {
+test('buildMixSlipPayload:序号按服务端给的锅次印,缺省才是 1', () => {
   const p1 = buildMixSlipPayload({ docNo: 'PL1', data: { 序号: 3 } })
   assert.equal(p1.纸面.序号, 3)
   const p2 = buildMixSlipPayload({ docNo: 'PL1', data: {} })

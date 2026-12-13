@@ -51,7 +51,7 @@
       <div class="mr-side-filter">
         <!-- 搜索:单据编号 / 工单号 / 产品 / 物料(回车即查,清空自动回到全部) -->
         <el-input v-model="keyword" size="small" clearable :prefix-icon="Search"
-                  :placeholder="tt('主单号 / 记录号 / 配料批次号 / 工单 / 产品')"
+                  :placeholder="tt('单据编号 / 工单号 / 产品 / 物料')"
                   @keyup.enter="search" @clear="search" />
         <!-- 日期:两个单日期框(区间控件 350px 起步,塞不进 268px 的窄栏,会顶出栏外) -->
         <div class="mr-side-dates">
@@ -85,7 +85,6 @@
               {{ tt(d['单据状态'] || '') }}
             </el-tag>
           </div>
-          <div class="mr-doc-sub" v-if="d.混料主单号">{{ d.混料主单号 }} · {{ d.单据编号 }}</div>
           <div class="mr-doc-sub">{{ docSubtitle(d) }}</div>
           <div class="mr-doc-meta">
             <span>{{ d['单据日期'] || '—' }}</span>
@@ -111,7 +110,7 @@
         </div>
         <div class="mr-controls">
           <span v-if="sheet" class="mr-picked">
-            {{ tt('配料批次号') }} <b>{{ sheet['配料批次号'] || sheet['单据编号'] }}</b>
+            {{ tt('当前单据') }} <b>{{ sheet['配料批次号'] || sheet['单据编号'] }}</b>
             <i v-if="sheet['单据编号'] && sheet['配料批次号'] !== sheet['单据编号']" class="mr-picked-no">
               {{ sheet['单据编号'] }}</i>
             · {{ tt('打印次数') }} {{ Number(sheet['打印次数'] || 0) }}
@@ -137,14 +136,6 @@
           {{ tt('在左侧选一张混料单，这里就是它的《成型配料记录》纸面') }}
         </div>
         <div v-else-if="sheet" class="mr-paper">
-          <div v-if="sheet.混料主单号" class="mr-pots">
-            <b>{{ tt('混料主单号') }} {{ sheet.混料主单号 }}</b>
-            <el-button v-for="pot in sheet.同单锅次" :key="pot.混料记录号" size="small"
-                       :type="pot.混料记录号 === sheet.单据编号 ? 'primary' : 'default'"
-                       :disabled="sheetLoading" @click="selectDoc({ 单据编号: pot.混料记录号 })">
-              {{ tt('第') }} {{ pot.锅次 }} {{ tt('锅') }} · {{ pot.混料记录号 }}
-            </el-button>
-          </div>
           <div class="mr-paper-head">
             <span class="mr-paper-title">{{ tt(view.title) }}</span>
             <span class="mr-paper-code">{{ tt('文件编码') }} {{ view.code }}</span>
@@ -172,12 +163,6 @@
               </tr>
             </tbody>
           </table>
-          <div v-if="sheet.明细?.some(row => row.称量明细?.length)" class="mr-weights">
-            <div v-for="row in sheet.明细" :key="row.物料编号">
-              <b>{{ row.物料名 }} · {{ row.物料编号 }}</b>
-              <MixWeighHistory :items="row.称量明细" :unit="row.单位" />
-            </div>
-          </div>
         </div>
       </div>
     </section>
@@ -196,7 +181,6 @@ import { computed, onActivated, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Expand, Fold, Printer, Search } from '@element-plus/icons-vue'
 import request from '@core/request'
-import MixWeighHistory from '@core/components/MixWeighHistory.vue'
 import { canViewPanel } from '@core/auth/panelAccess'
 // 浏览器打印层(全系统唯一的出纸通道):把待打印 HTML 挂进页面隐藏层 + window.print,
 // 打完自动摘层 —— 不弹子窗口(2026-10-18 现场「打印后整页卡死」的教训,见该文件注释)。
@@ -320,7 +304,7 @@ async function load(page = 1) {
 /** 选中一张单 → 取它的纸面 */
 async function selectDoc(d) {
   const no = String(d['单据编号'] || '').trim()
-  pickedKey.value = String(d['分组键'] || (no ? 'N|' + no : ''))
+  pickedKey.value = String(d['分组键'] || no || '')
   sheetError.value = ''
   if (!no) {
     // 兜底:2026-12-04 起后端 `GET /px/mix/records` **只返回已提交单据**(草稿不进混料记录),
@@ -554,12 +538,7 @@ onActivated(() => {
   height: 24px;
 }
 .mr-sheet th { background: #f2f4f7; font-weight: 600; font-size: 10.5px; text-align: center; }
-.mr-pots, .mr-weights { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; }
-.mr-pots { margin-bottom: 16px; }
-.mr-pots .el-button { margin: 0; }
-.mr-weights { margin-top: 16px; align-items: start; gap: 16px; }
-.mr-weights > div { flex: 1 1 180px; padding: 10px; background: var(--el-fill-color-light); }
-.mr-sheet .align-right { text-align: right; white-space: pre-line; }
+.mr-sheet .align-right { text-align: right; }
 .mr-sheet .align-center { text-align: center; }
 .mr-sheet .align-left { text-align: left; }
 .mr-doc-cell { text-align: center; font-weight: 600; }
