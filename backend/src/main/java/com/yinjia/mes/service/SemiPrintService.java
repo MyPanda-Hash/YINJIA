@@ -53,12 +53,7 @@ public class SemiPrintService {
 
     /** 混料记录里「已保存」的标记(与 {@link MixScanService} 同一口径:保存前 N / 保存后 Y) */
     private static final String MARK_SAVED = "Y";
-    /**
-     * 半成品批次号的日期格式:{@code yyyyMMdd}(与客户样张上「批次 20261202」同构)。
-     *
-     * <p>2026-12-06 用户口径:「批次号和生产日期按对半成品秤重的那天算」—— 批次按**称重当天**
-     * 生成,不再取工单批号 {@code plang.lot_no}(现场工单常常没有批号,取它会得到空值)。
-     */
+    /** 仅缺配料批次的历史单沿用称重日期。 */
     private static final DateTimeFormatter BATCH_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
@@ -160,7 +155,7 @@ public class SemiPrintService {
                 + "     SUM(CASE WHEN ISNULL(s2.asp_print,0) = 0 THEN 1 ELSE 0 END) AS 未打印件数,"
                 + "     SUM(ISNULL(s2.重量,0)) AS 件重合计,"
                 + "     SUM(CASE WHEN ISNULL(s2.领料单号,N'') <> N'' THEN 1 ELSE 0 END) AS 已领件数,"
-                // 批次号 = 称重当天生成的那个(首件的),不再取工单批号
+                // 以件上已印的批次为准。
                 + "     MAX(ISNULL(s2.批次号,N'')) AS 批次号"
                 + "   FROM dbo.wo_semi_print s2"
                 + "   WHERE s2.混料单号 = g.混料单号 AND ISNULL(s2.asp_cancel,'N') <> 'Y') s"
@@ -185,7 +180,6 @@ public class SemiPrintService {
             v.put("产品编码", trim(wo.get("dm")));
             v.put("产品名称", trim(wo.get("mc")));
             v.put("生产线", trim(wo.get("scx")));
-            // 批次号 = 称重当天生成的那个(还没称重时为空)
             v.put("批次号", trim(r.get("批次号")));
             v.put("件数", pieces);
             v.put("未打印件数", pending);
@@ -205,9 +199,7 @@ public class SemiPrintService {
     /**
      * 一张**半成品打印单**的全部内容(单据页一次取齐):混料单抬头 + 已称的件。
      *
-     * <p>抬头里给的 {@code 批次号} 取自工单批号({@code plang.lot_no});它是标签二维码的后半段,
-     * 也是「半成品领料」扫回来时的匹配键之一 ⇒ **空批次也要照打**,只是码变成单段
-     * (与现役半成品条码「编码|批号」允许批号为空一致)。
+     * <p>新件取混料单配料批次，历史件补打保留件上的原码。
      *
      * @param docNo 混料单号(PL…)
      * @return {混料单号, 工单号, 工单行号, 产品编码, 产品名称, 规格型号, 计量单位, 生产线, 批次号,
@@ -220,7 +212,7 @@ public class SemiPrintService {
         // 物料水分(2026-12-11 起在本页称重提交时填):库里有这一列才查,缺列照常开单据(称重时会明确报缺列)
         boolean hasMoisture = moistureCol();
         List<Map<String, Object>> heads = jdbc.queryForList(
-                "SELECT TOP 1 工单号, 工单行号"
+                "SELECT TOP 1 工单号, 工单行号, 配料批次号"
                         + (hasMoisture ? ", ISNULL(物料水分,N'') AS moisture" : "")
                         + " FROM dbo.wo_mixing_list"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", no);
@@ -245,14 +237,13 @@ public class SemiPrintService {
         List<Map<String, Object>> pieces = new ArrayList<>();
         double sum = 0;
         int printed = 0;
-        String batchOfDoc = "";
+        String batchOfDoc = trim(heads.get(0).get("配料批次号"));
         for (Map<String, Object> r : rows) {
             double w = round4(r.get("重量")).doubleValue();
             sum += w;
             int times = intOf(r.get("打印次数"));
             if (times > 0) printed += 1;
             String batch = trim(r.get("批次号"));
-            // 单据抬头显示首件的批次(= 第一次称重那天生成的批次)
             if (batchOfDoc.isEmpty()) batchOfDoc = batch;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("行id", longOf(r.get("id")));
@@ -281,7 +272,6 @@ public class SemiPrintService {
         out.put("规格型号", trim(inv.get("规格型号")));
         out.put("计量单位", trim(inv.get("计量单位")));
         out.put("生产线", trim(wo.get("scx")));
-        // 批次号 = 称重当天生成的批次(还没称过任何一件时为空 —— 不冒充工单批号)
         out.put("批次号", batchOfDoc);
         // 物料水分 = 称重提交时填的那一格(还没填就空着,页面据此决定要不要回填)
         out.put("物料水分", moisture);
@@ -354,9 +344,11 @@ public class SemiPrintService {
                     + "要重新过秤请先点「重新过秤」撤回那一件");
         }
         int seq = 1;
-        // 批次号 = 称重当天(用户口径:「批次号和生产日期按对半成品秤重的那天算」);
-        // 生产日期 = 同一天(落 asp_time1,标签读它而不是读打印当天)⇒ 补打印永远是第一次那一套
-        String batch = LocalDate.now().format(BATCH_FMT);
+        String batch = trim(doc.get("批次号"));
+        if (batch.isEmpty() || batch.startsWith("PL")) {
+            log.warn("SEMI_PRINT 混料单 {} 缺有效配料批次号，保留称重日标", docNo);
+            batch = LocalDate.now().format(BATCH_FMT);
+        }
         String qr = qrTextOf(trim(doc.get("产品编码")), batch, weight.doubleValue());
         jdbc.update("INSERT INTO dbo.wo_semi_print (混料单号, 工单号, 工单行号, 序号, 产品编码, 产品名称,"
                         + " 规格型号, 计量单位, 批次号, 重量, 二维码内容, 来源, asp_user1, asp_time1, asp_cancel, asp_print)"
@@ -397,8 +389,11 @@ public class SemiPrintService {
     @Transactional
     public int undoPiece(long id) {
         if (id <= 0) return 0;
-        return jdbc.update("DELETE FROM dbo.wo_semi_print WHERE id = ?"
-                + " AND ISNULL(asp_cancel,'N') <> 'Y' AND ISNULL(领料单号,N'') = N''", id);
+        int deleted = jdbc.update("DELETE FROM dbo.wo_semi_print WHERE id = ?"
+                + " AND ISNULL(asp_cancel,'N') <> 'Y' AND ISNULL(领料单号,N'') = N''"
+                + " AND NOT EXISTS (SELECT 1 FROM dbo.wo_frame_label WHERE 半成品件id=?)", id,id);
+        if (deleted == 0) throw new IllegalStateException("该件已领走、已灌料或不存在，不能重新过秤");
+        return deleted;
     }
 
     /**

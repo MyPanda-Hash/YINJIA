@@ -48,14 +48,14 @@ test('mobileSections:面板清单 = 菜单真源(不缺、不多、顺序不变)
   const secs = mobileSections(mobileNavTree(menuTree))
   const flat = secs.flatMap((s) => s.items)
   // 与 menus.js 里「手机扫码」这一支的叶子逐项对齐
-  // 生产扫码 11 项、实验室登记 3 项、自制料制程拍照 1 项
+  // 生产扫码 12 项、实验室登记 3 项、自制料制程拍照 1 项
   assert.ok(!flat.some(m => m.panelCode === 'WO_BOM_SHEET' || m.code === 'mobileWoBomSheet'))
   const expected = []
   for (const g of mobileRoot.children || []) {
     for (const leaf of g.children || []) expected.push(leaf.code)
   }
   assert.deepEqual(flat.map((m) => m.code), expected)
-  assert.equal(flat.length, 15)
+  assert.equal(flat.length, 16)
   assert.ok(flat.every((m) => m.path && m.path.startsWith('/')), '每块都得能跳转')
 })
 

@@ -269,6 +269,9 @@ table:s_commdata   # 通讯数据表(经典 HSDZ:短信/语音外呼队列,JSZ=�
 table:s_sys   # 系统表(经典 HSDZ:界面元素/菜单的字段级元数据;MES 面板元数据走 yj_panel/yj_field)
 table:s_xtcs   # 系统参数表(经典 HSDZ:工单二维码长度/超交百分比等;MES 运行期参数走 yj_app_setting)
 
+table:wo_carb_batch   # 灌料碳棒批次与配料批次的绑定
+table:wo_frame_label   # 灌料逐框打印流水
+
 # ---- 例外保留(3 张;未用但按上列理由不删) ----
 table:yj_schema_log   # 数据库结构脚本执行日志(script_name+content_hash 幂等记录)
 table:erp_imp_row   # ERP导入行明细(逐行导入结果)

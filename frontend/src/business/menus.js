@@ -460,6 +460,7 @@ export const menuTree = [
           //   · 混料记录扫码:扫半成品标识卡二维码(物料编码|批次号|重量)→ 反查混料记录详情。
           { code: 'mobileMixConfirm', title: '混料完成确认', path: '/panelx/list/MOBILE_MIX_CONFIRM', panelCode: 'MIX_SCAN', icon: 'Select' },
           { code: 'mobileMixQuery', title: '混料记录扫码', path: '/panelx/list/MOBILE_MIX_QUERY', panelCode: 'MIX_SCAN', icon: 'Search' },
+          { code: 'mobileFrameLabel', title: '灌料打标', path: '/panelx/list/MOBILE_FRAME_LABEL', panelCode: 'SEMI_PRINT', icon: 'Printer' },
           // 半成品领料(2026-12-05 新增)。用户口径:
           //   「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
           //    就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」

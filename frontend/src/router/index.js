@@ -295,6 +295,10 @@ const routes = [
         path: 'panelx/list/MOBILE_MIX_QUERY', component: () => import('@/views/mobile/MobileMixQuery.vue'),
         meta: { title: '混料记录扫码', code: 'mobileMixQuery', panelCode: 'MIX_SCAN' },
       },
+      {
+        path: 'panelx/list/MOBILE_FRAME_LABEL', component: () => import('@/views/mobile/MobileFrameLabel.vue'),
+        meta: { title: '灌料打标', code: 'mobileFrameLabel', panelCode: 'SEMI_PRINT' },
+      },
       // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单 → 选工序 → 填完工数量 → 提交。
       {
         path: 'panelx/list/MOBILE_REPORT', component: () => import('@/views/mobile/MobileReport.vue'),

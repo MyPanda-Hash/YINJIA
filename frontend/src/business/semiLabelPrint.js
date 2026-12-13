@@ -72,6 +72,13 @@ export async function printPieceLabels({ docNo, head, pieces } = {}) {
     labels.push(buildLabel({ ...p, 二维码内容: qrText }, h, { qrImage, at }))
   }
   const no = String(docNo || h.混料单号 || '').trim()
+  const result = await sendLabels(h, no, labels)
+  if (result.ok) markPrinted(items)
+  return result
+}
+
+/** 框标和称重标共用打印通道，各自登记打印次数。 */
+export async function sendLabels(h, no, labels, frame = false) {
 
   // ① 打印电脑(车间标签机):任务里带每张标签的全文与二维码图
   const stationRes = await queueToPrintStation({
@@ -95,18 +102,20 @@ export async function printPieceLabels({ docNo, head, pieces } = {}) {
       二维码内容: l.二维码内容,
       二维码图: l.二维码图,
     })),
-    来源: 'semiLabel',
+    来源: frame ? 'frameLabel' : 'semiLabel',
   })
-  if (stationRes && (stationRes.queued || stationRes.online)) {
-    markPrinted(items)
-    return { ok: true, count: items.length, mode: 'station' }
+  if (stationRes?.queued || (!frame && stationRes?.online)) {
+    return { ok: true, count: labels.length, mode: 'station' }
+  }
+  // 超时无法判断服务端是否已入队，避免再从浏览器打一遍。
+  if (frame && !['no-subscriber', 'station-off'].includes(stationRes?.reason)) {
+    return { ok: false, count: 0, mode: 'unknown' }
   }
 
   // ② 本机打印层
   const ok = printInPage(`${LABEL_TITLE} ${no}`, semiLabelHtml(labels))
   if (!ok) return { ok: false, count: 0 }
-  markPrinted(items)
-  return { ok: true, count: items.length, mode: 'page' }
+  return { ok: true, count: labels.length, mode: 'page' }
 }
 
 /** 出纸后逐件累加打印次数(失败不影响出纸,只影响"待打/已打"的判据) */

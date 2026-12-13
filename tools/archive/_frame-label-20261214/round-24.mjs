@@ -1,0 +1,40 @@
+const task = await useTaskSpace('frame-label-20261214')
+const page = task.page('p1')
+const shot=async name=>{const w = await page.cdp('Browser.getWindowForTarget', {})
+await task.cdp('Browser.setWindowBounds', {windowId:w.windowId,bounds:{windowState:'normal'}})
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-frame-20261214/'+name+'.png'})}
+const click=async (sel,txt)=>page.evaluate(([sel,txt])=>{const el=[...document.querySelectorAll('.frame-page '+sel)].find(b=>b.textContent.includes(txt)); if(!el||el.disabled)throw Error('disabled '+txt);el.click()},[sel,txt])
+const w = await page.cdp('Browser.getWindowForTarget', {})
+await task.cdp('Browser.setWindowBounds', {windowId:w.windowId,bounds:{windowState:'normal'}})
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+await page.cdp('Emulation.setUserAgentOverride',{userAgent:'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 Chrome/125.0 Mobile Safari/537.36'})
+await page.goto('http://127.0.0.1:8096/assets/frame-preview.html?mobile=1&frame=3#/m')
+await page.waitForFunction(()=>document.body.innerText.includes('灌料打标'))
+await shot('mobile')
+await page.evaluate(()=>{
+if(JSON.parse(localStorage.mes_user).factory!=='YJ_TEST')throw Error('wrong factory')
+const day=new Date(Date.now()-16*3600000).toISOString().slice(0,10).replaceAll('-','')
+window.codes=['0@GD-2026-12-0017@1001','A-32-32|'+day+'92|12.5']
+window.YjNative={scan(){window.__yjScanResult(window.codes.shift(),true)}}
+window.print=()=>{window.output=Array.from(document.images).filter(i=>i.src.startsWith('data:image/png')).map(i=>[i.naturalWidth,i.parentElement.parentElement.textContent.trim().slice(-150)])}
+;[...document.querySelectorAll('.mh-tile')].find(b=>b.textContent.trim()==='灌料打标').click()
+})
+await page.waitForFunction(()=>document.querySelector('.frame-page .row button:enabled'))
+console.log((await page.snapshot()).slice(-650))
+await click('section:nth-of-type(1) button','扫码')
+await page.waitForFunction(()=>document.querySelector('.frame-page .summary'))
+await click('section:nth-of-type(2) button','扫码')
+await page.waitForFunction(()=>document.querySelector('.frame-page dl'))
+await page.fill('.frame-page input[role=spinbutton]','3')
+await page.press('.frame-page input[role=spinbutton]','Tab')
+await shot('scan')
+console.log(await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth,[...document.querySelectorAll('.frame-page input')].map(e=>e.value)]))
+if(await page.evaluate(()=>document.querySelector('.frame-page .submit').innerText.includes('3'))){
+await click('.submit','确认打印')
+await page.waitForFunction(()=>document.querySelector('.frame-page [role=status]'))
+console.log((await page.snapshot({scope:'full_page'})).slice(-960))
+await page.waitForFunction(()=>window.output?.length>=3)
+console.log(await page.evaluate(()=>window.output?.slice(-3)))
+await shot('printed')
+await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))}

@@ -5779,3 +5779,6 @@ migrate-wo-pick-stale-qty-20261211.sql
 #   取数只读 plang + bs_asm_bom / wo_bom / bs_mix_bom,入队只写打印任务(yj_print_task)。
 #   本脚本 = 授权(能看生产工单的角色补授 view,query,print)+ 面板名 10 语言译名。
 migrate-wo-bom-sheet-20261211.sql
+
+# 2026-12-14 手机灌料打标，按打印日生成碳棒批次
+migrate-wo-frame-label-20261214.sql

@@ -1,0 +1,142 @@
+package com.yinjia.mes.service;
+
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** 灌料扫码只预览。确认时重新核对称重件，在同一事务内取碳棒批次、逐框登记。 */
+@Service
+public class FrameLabelService {
+    private final JdbcTemplate jdbc;
+    private static final ZoneId FACTORY = ZoneId.of("Asia/Shanghai");
+
+    public FrameLabelService(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    public record Scan(String 工单号, int 工单行号, String 二维码内容, long 半成品件id,
+                       String 张数, String 请求号) {}
+
+    public List<Map<String,Object>> orders(String wo, int line) {
+        var rows = jdbc.queryForList("""
+                SELECT pl_no 工单号, pl_xc 工单行号, dm 产品编码, mc 产品名称, scx 生产线
+                FROM dbo.plang WHERE pl_no=? AND (?=0 OR pl_xc=?) AND ISNULL(asp_cancel,'N')<>'Y'
+                ORDER BY pl_xc
+                """,wo.trim(),line,line);
+        if (rows.isEmpty()) throw new IllegalArgumentException("未找到有效工单行");
+        return rows;
+    }
+
+    public Map<String,Object> scan(Scan input) {
+        return Map.of("候选", matches(input,false), "生产日期",LocalDateTime.now(FACTORY).toLocalDate().toString());
+    }
+
+    private List<Map<String,Object>> matches(Scan input, boolean printing) {
+        String qr = input.二维码内容() == null ? "" : input.二维码内容().trim();
+        if (input.工单号() == null || input.工单号().isBlank() || input.工单行号() <= 0
+                || qr.length() > 120 || !qr.matches("[^|]+\\|[^|]+\\|[0-9]+(?:\\.[0-9]+)?"))
+            throw new IllegalArgumentException("请扫混料称重标识卡");
+        // 旧标的第二段是称重日，沿原件反查真实配料批次。同批同重量可能对应多锅，交给现场选印在卡上的 PL 号。
+        var rows = jdbc.queryForList("""
+                SELECT s.id 半成品件id,s.混料单号,s.工单号,s.工单行号,s.产品编码,s.产品名称,s.规格型号,
+                       s.重量,s.领料单号,m.配料批次号
+                FROM dbo.wo_semi_print s %s
+                JOIN dbo.plang p ON p.pl_no=s.工单号 AND p.pl_xc=s.工单行号 AND p.dm=s.产品编码
+                CROSS APPLY (
+                    SELECT MIN(NULLIF(TRIM(l.配料批次号),N'')) 配料批次号
+                    FROM dbo.wo_mixing_list l
+                    WHERE l.单据编号=s.混料单号 AND l.工单号=s.工单号 AND l.工单行号=s.工单行号
+                      AND l.标记='Y' AND ISNULL(l.asp_cancel,'N')<>'Y'
+                    HAVING COUNT(DISTINCT NULLIF(TRIM(l.配料批次号),N''))=1
+                ) m
+                WHERE s.工单号=? AND s.工单行号=? AND s.二维码内容=? AND s.重量>0
+                  AND ISNULL(p.asp_cancel,'N')<>'Y' AND ISNULL(s.asp_cancel,'N')<>'Y'
+                  AND (?=0 OR s.id=?) ORDER BY s.id DESC
+                """.formatted(printing ? "WITH (UPDLOCK,HOLDLOCK)" : ""),
+                input.工单号().trim(),input.工单行号(),qr,input.半成品件id(),input.半成品件id());
+        if (rows.isEmpty()) throw new IllegalArgumentException("标识卡与工单行不符或没有有效的混料批次");
+        return rows;
+    }
+
+    @Transactional
+    public Map<String,Object> print(Scan input, String user) {
+        if (input.张数()==null || !input.张数().matches("[1-9][0-9]?|100"))
+            throw new IllegalArgumentException("打印张数须为 1 到 100 的整数");
+        int count = Integer.parseInt(input.张数());
+        if (input.半成品件id()<=0 || input.请求号()==null || !input.请求号().matches("[a-zA-Z0-9-]{12,80}"))
+            throw new IllegalArgumentException("请重新扫描混料标识卡");
+        // 数据库事务锁覆盖跨实例并发，提交或回滚自动释放。所有工单共用当日流水。
+        // 直接在去重查询中取写锁，SQL Server 隐式事务也能在首次读表时建立事务。
+        if (!jdbc.queryForList("SELECT TOP 1 id FROM dbo.wo_frame_label WITH (TABLOCKX,HOLDLOCK)"
+                + " WHERE 请求号=?",input.请求号()).isEmpty())
+            throw new IllegalStateException("已登记，请在最近打印中核对");
+        var piece = matches(input,true).getFirst();
+        LocalDateTime now = LocalDateTime.now(FACTORY);
+        String batch = allocate(piece,now,user);
+        String day = now.format(DateTimeFormatter.ofPattern("yyMMdd"));
+        int seq = jdbc.queryForObject("SELECT ISNULL(MAX(CAST(SUBSTRING(单据编号,9,12) AS int)),0)+1"
+                + " FROM dbo.wo_frame_label WHERE 单据编号 LIKE ?",Integer.class,"FL"+day+"%");
+        String no = "FL"+day+String.format(Locale.ROOT,"%04d",seq);
+        String qr = piece.get("产品编码").toString().trim()+"|"+batch;
+        jdbc.batchUpdate("""
+                INSERT dbo.wo_frame_label (单据编号,框序号,请求号,批次号,混料单号,半成品件id,
+                    物料名称,规格型号,生产日期,二维码内容,asp_user1,asp_time1)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+                """,java.util.stream.IntStream.rangeClosed(1,count).mapToObj(i -> new Object[]{
+                no,i,input.请求号(),batch,piece.get("混料单号"),input.半成品件id(),piece.get("产品名称"),
+                piece.get("规格型号"),now.toLocalDate(),qr,user,now}).toList());
+        return document(no);
+    }
+
+    private String allocate(Map<String,Object> piece, LocalDateTime now, String user) {
+        var wo = piece.get("工单号");
+        var line = piece.get("工单行号");
+        var mix = piece.get("配料批次号");
+        var day = now.toLocalDate();
+        var last = jdbc.queryForList("""
+                SELECT TOP 1 批次号,配料批次号,CONVERT(char(10),灌料日期,23) 日期
+                FROM dbo.wo_carb_batch WHERE 工单号=? AND 工单行号=? AND asp_cancel='N' ORDER BY id DESC
+                """,wo,line);
+        if (!last.isEmpty() && day.toString().equals(last.getFirst().get("日期"))
+                && mix.equals(last.getFirst().get("配料批次号")))
+            return last.getFirst().get("批次号").toString();
+        int seq = jdbc.queryForObject("SELECT ISNULL(MAX(流水序号),0)+1 FROM dbo.wo_carb_batch WHERE 灌料日期=?",
+                Integer.class,day);
+        String batch = day.format(DateTimeFormatter.BASIC_ISO_DATE)+String.format(Locale.ROOT,"-%02d",seq);
+        jdbc.update("""
+                INSERT dbo.wo_carb_batch(批次号,灌料日期,流水序号,工单号,工单行号,配料批次号,产品编码,asp_user1,asp_time1)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                """,batch,day,seq,wo,line,mix,piece.get("产品编码"),user,now);
+        return batch;
+    }
+
+    public Map<String,Object> document(String no) {
+        var rows = documents(no);
+        if (no==null || no.isBlank() || rows.isEmpty()) throw new IllegalArgumentException("未找到打印记录");
+        return rows.getFirst();
+    }
+
+    public List<Map<String,Object>> documents(String no) {
+        return jdbc.queryForList("""
+                SELECT TOP 20 f.单据编号,f.批次号,b.配料批次号,b.工单号,b.工单行号,b.产品编码,
+                    f.物料名称 产品名称,f.规格型号,f.混料单号,f.二维码内容,CONVERT(char(10),f.生产日期,23) 生产日期,
+                    CONVERT(char(19),f.asp_time1,120) 打印时间,f.打印次数,
+                    (SELECT COUNT(*) FROM dbo.wo_frame_label x WHERE x.单据编号=f.单据编号) 张数
+                FROM dbo.wo_frame_label f JOIN dbo.wo_carb_batch b ON b.批次号=f.批次号
+                WHERE f.框序号=1 AND f.asp_cancel='N'
+                """ + (no==null ? "" : " AND f.单据编号=?") + " ORDER BY f.id DESC",
+                no==null ? new Object[0] : new Object[]{no});
+    }
+
+    public int printed(String no, String user) {
+        return jdbc.update("UPDATE dbo.wo_frame_label SET 打印次数=打印次数+1,asp_user2=?,asp_time2=?"
+                +" WHERE 单据编号=? AND asp_cancel='N'",user,LocalDateTime.now(FACTORY),no);
+    }
+}

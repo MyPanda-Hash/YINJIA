@@ -358,9 +358,11 @@ TABLE	dbo	sl_recv_detail	送料暂收单行表——面板 QC_RECV 明细;计量
 TABLE	dbo	wh_record	无黑处理登记单据头(单据编号/单据日期/状态/审核人;记录内容见 wh_record_detail)	2	32
 TABLE	dbo	wh_record_detail	无黑处理登记明细表(一行一条:成型日期/产品编号/尺寸/加湿前后重量/无黑时间/取样时间)	1	34
 TABLE	dbo	wo_bom	工单物料清单(临时工单用料):一行=工单行×一个子件;2026-11-13 新增。常规工单的用料仍取产品标准组装物料清单 bs_asm_bom;本表只在「新增生产工单→临时工单」时写入,领料/报工取 BOM 时优先本表、查不到回落 bs_asm_bom	6	19
+TABLE	dbo	wo_carb_batch	灌料碳棒生产批次，按工单行绑定配料批次	0	13
 TABLE	dbo	wo_day_plan	工单日排产(生产工单/工单排产两页表格内的日期列):工单行×工序×计划日期的计划数量;实际完成量仍取报工 scjl(已审核 wgzt=Y,含手机端吸收),两账不合一	66	14
 TABLE	dbo	wo_draft_head	生产工单编制草稿·头表(2026-11-13 方案 A):保存草稿用,草稿不写 plang(避免进入待排产/报工/领料);提交时调用 WorkOrderCreateService 生成正式工单并回填 正式工单号。一行=一张编制中的工单	3	23
 TABLE	dbo	wo_draft_line	生产工单编制草稿·临时工单用料行表(2026-11-13 方案 A):一行=草稿单头×一个子件;草稿期允许不完整,提交时按提交口径校验并写入正式临时用料 wo_bom	4	15
+TABLE	dbo	wo_frame_label	手机灌料打标流水，每框一行，补打沿用原批次和生产日期	0	17
 TABLE	dbo	wo_mixing_detail	生产工单混料配方快照行表(配方物料、配料比、计划用量)	0	21
 TABLE	dbo	wo_mixing_head	生产工单混料配方快照头表(一行=一个工单行的一次有效混料获取)	0	17
 TABLE	dbo	wo_mixing_list	混料时通过电子称自动获取的实际用量	8	36
