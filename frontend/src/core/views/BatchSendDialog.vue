@@ -273,6 +273,9 @@ import { usePanelRuntime } from '@core/panel-runtime'
 // 生单行构造:勾选是权威(未勾选的行不生成)—— 纯函数,见 core/selection/batchSendLines.js
 // 可送上限同源纯函数 overAllowance(2026-09-22 口径:按订单全部数量算,超送最高 50%)
 import { buildBatchSendLines, defaultPickKeys, sumPickedQty, overAllowance } from '@core/selection/batchSendLines'
+// 未打印量「合并 还是 另取新号」(2026-12-16 用户口径「询问合并还是重新取号」):检测是纯函数(有单测),
+// 弹窗问话与统一生单对话框共用一份
+import { askUnprintedMerge } from '@core/selection/askUnprintedMerge'
 // 金蝶行级执行量(2026-11-27 客户口径):与合单生单共用同一份纯函数(有单测)
 // 生单时的「仓库 / 仓位」预填(2026-11-13 用户口径):取数/级联候选/提交键都在这一份纯函数里
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
@@ -563,6 +566,14 @@ function clearAll() {
   printedPicked.value = []
 }
 
+/** 未打印量「合并 / 另取新号」:问用户(与统一生单对话框共用一份,见 core/selection/askUnprintedMerge.js) */
+async function askUnprintedMergeChoice() {
+  return askUnprintedMerge({
+    lines: [...rows.value, ...printedRows.value],
+    picked: new Set([...pickedKeys.value, ...printedKeys.value]),
+    qtyOf,
+  })
+}
 async function confirm() {
   // 只有"已勾选 且 数量 > 0"的行才生单(2026-09-21 修复:此前只按数量过滤、勾选形同虚设)
   // **两层各自取勾选**:上层原行 + 下层已打印行;行键自带身份(`...#行id@打印行id` 就是隔离行),
@@ -572,6 +583,9 @@ async function confirm() {
     ...buildBatchSendLines(printedRows.value, printedKeys.value, qtyOf),
   ]
   if (!lines.length) { ElMessage.warning(tt('请至少勾选一行并填写本次送料数量')); return }
+  // 未打印量与已打印批号撞在同一订单行时,**先问用户**(合并 / 另取新号),系统不替他决定
+  const mergeUnprintedKeys = await askUnprintedMergeChoice()
+  if (mergeUnprintedKeys === null) return
   // 仓库 / 仓位随行提交(2026-11-13):空值不写键 —— 后端据此判"没选",走来源映射/默认仓位那套
   if (showWhBin.value) {
     for (const l of lines) {
@@ -592,9 +606,11 @@ async function confirm() {
   try {
     // 2026-12-15:号在**明细行**(后端按「物料 + 当天」逐行取号,已打印行沿用标签上的号),
     // 一张单可以带多个号 ⇒ 不再按号分组拆单,也不传整单 batchNo。
+    // 2026-12-16:mergeUnprintedKeys = 用户在弹窗里选了「合并」的未打印行(空 = 全部另取新号)。
     const res = await engine.batchFlowGenerate({
       sourcePanel: props.sourcePanel, targetPanel: props.targetPanel, sourceNo: props.sourceNo,
       overRatio: ratio.value, lines,
+      mergeUnprintedKeys: mergeUnprintedKeys.length ? mergeUnprintedKeys : undefined,
     })
     // 批次号已在生单这一刻定稿 —— 提示里回显**真号**:全单唯一一个号就报它,
     // 多物料单报"共 N 个号"(单头没有号,见后端 out.批次号列表)

@@ -706,6 +706,26 @@ public class PushGenerateHandler implements PanelActionHandler {
                                              Double overRatioOverride, String batchNoOverride,
                                              Map<String, Map<String, Object>> whBinByLine,
                                              Map<String, Double> giftQtyByLine) {
+        return generateBatch(sourcePanel, targetPanel, sourceNo, user, qtyByLineKey, overRatioOverride,
+                batchNoOverride, whBinByLine, giftQtyByLine, null);
+    }
+
+    /**
+     * 分批生单(带**未打印量的落行选择**):mergeUnprintedLineKeys = 用户选择「合并」的那几个**未打印行**
+     * (行键 = 订单行键,不含 `@`;空 = 全部按「另取新号」处理)。
+     *
+     * <p>2026-12-16 用户口径:「未打印量不是自动生号提示与打印的不一样,而是**询问合并还是重新取号**」
+     * —— 界面问过之后把选择带过来,这里只负责落实(见 {@link #applyUnprintedMerge});没选的行保持
+     * 默认行为:按「物料 + 当天」现取一个新号、**单独一行**。
+     */
+    @Transactional
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> generateBatch(String sourcePanel, String targetPanel, String sourceNo,
+                                             String user, Map<String, Double> qtyByLineKey,
+                                             Double overRatioOverride, String batchNoOverride,
+                                             Map<String, Map<String, Object>> whBinByLine,
+                                             Map<String, Double> giftQtyByLine,
+                                             java.util.Collection<String> mergeUnprintedLineKeys) {
         PanelRegistry.PanelDef srcDef = registry.panel(sourcePanel);
         PanelRegistry.PanelDef tgtDef = registry.panel(targetPanel);
         if (!isBatchTarget(targetPanel)) throw new IllegalStateException("目标面板未启用分批送料:" + targetPanel);
@@ -806,6 +826,9 @@ public class PushGenerateHandler implements PanelActionHandler {
         if (picked.isEmpty()) {
             throw new IllegalStateException("该单据已无剩余可送(各明细行均已送满)");
         }
+        // 未打印量「合并 / 另取新号」(2026-12-16):界面问过用户,这里按选择落实 —— 选「合并」的行
+        // 用同一订单行已勾到的那个已打印号(数量相加、一行);没选/无从合并的保持默认(现取新号、单独一行)。
+        applyUnprintedMerge(picked, mergeUnprintedLineKeys);
 
         // 4) 头/行映射(与选单共用 buildSelectConfig),再覆盖 本次数量 + 批次键
         Map<String, Object> maps = configService.flowMaps(sourcePanel, targetPanel);
@@ -1120,6 +1143,37 @@ public class PushGenerateHandler implements PanelActionHandler {
     private static Map<String, Object> castMap(Map<?, ?> m) { return (Map<String, Object>) m; }
 
     /**
+     * 「未打印量」按用户选择落到哪一批(2026-12-16 用户口径:
+     * 「未打印量不是自动生号提示与打印的不一样,而是**询问合并还是重新取号**」)。
+     *
+     * <p>做法:把选「合并」的那几行(行键 = 订单行键,不含 `@`)、且该订单行**本次勾到的已打印号恰好一个**
+     * 的,`resvBatch` 直接置成那个号 —— 于是它跟已打印行落进同一个分组({@link #groupKeyOf}),
+     * 数量相加、沿用标签上的号(老口径 2026-10-04「400 = 350 + 50」就是这么合的)。
+     *
+     * <p>其余情况**一律不动**:没选合并的、该行勾了多个已打印号的(没法合)、该行压根没勾已打印行的,
+     * 都走默认 —— 按「物料 + 当天」现取新号、单独一行。数量/上限口径完全不变(校验发生在调用之前)。
+     */
+    private static void applyUnprintedMerge(List<Map<String, Object>> picked, java.util.Collection<String> mergeKeys) {
+        if (mergeKeys == null || mergeKeys.isEmpty()) return;
+        java.util.Set<String> want = new java.util.HashSet<>(mergeKeys);
+        Map<String, java.util.Set<String>> printedByOrder = new LinkedHashMap<>();
+        for (Map<String, Object> p : picked) {
+            String b = str(p.get("resvBatch"));
+            if (b.isEmpty()) continue;
+            printedByOrder
+                    .computeIfAbsent(orderKeyOf(str(p.get("lineKey"))), k -> new java.util.LinkedHashSet<>())
+                    .add(b);
+        }
+        for (Map<String, Object> p : picked) {
+            String lk = str(p.get("lineKey"));
+            if (!want.contains(lk) || !str(p.get("resvBatch")).isEmpty()) continue;
+            java.util.Set<String> printed = printedByOrder.get(orderKeyOf(lk));
+            if (printed == null || printed.size() != 1) continue;     // 没得合 / 多个号无从合并 ⇒ 走默认
+            p.put("resvBatch", printed.iterator().next());
+        }
+    }
+
+    /**
      * 本组(一条目标明细行)的批次号 —— 2026-12-15 口径「号在明细行,按物料取号」。
      *
      * <ol>
@@ -1364,11 +1418,24 @@ public class PushGenerateHandler implements PanelActionHandler {
                                            Map<String, Double> qtyByLineKey, String batchNo,
                                            Map<String, Map<String, Object>> whBinByLine,
                                            Map<String, Double> giftQtyByLine) {
+        return generateOne(sourcePanel, action, sourceNo, user, qtyByLineKey, batchNo, whBinByLine, giftQtyByLine,
+                null);
+    }
+
+    /**
+     * 生单(带**未打印量落行选择**):mergeUnprintedLineKeys 只在分批链路(采购订单→送料暂收)有意义,
+     * 原样转给 {@link #generateBatch} 的十参版本;普通推式链路不涉及批次号,忽略即可。
+     */
+    public Map<String, Object> generateOne(String sourcePanel, String action, String sourceNo, String user,
+                                           Map<String, Double> qtyByLineKey, String batchNo,
+                                           Map<String, Map<String, Object>> whBinByLine,
+                                           Map<String, Double> giftQtyByLine,
+                                           java.util.Collection<String> mergeUnprintedLineKeys) {
         String target = pushTarget(sourcePanel, action);
         if (target == null) throw new IllegalStateException("该动作没有可用的生单目标:" + action);
         if (isBatchTarget(target)) {
             return generateBatch(sourcePanel, target, sourceNo, user, qtyByLineKey, null, batchNo, whBinByLine,
-                    giftQtyByLine);
+                    giftQtyByLine, mergeUnprintedLineKeys);
         }
         return generateLines(sourcePanel, action, target, sourceNo, user, qtyByLineKey, whBinByLine);
     }
@@ -1756,10 +1823,15 @@ public class PushGenerateHandler implements PanelActionHandler {
             }
             row.put(tgtQtyLabel, round2(p.qty()));
             // 2026-12-15:本行批次号 —— 人工整单覆盖优先,否则按物料取号(本次合单内同物料共用一个号)
-            String rowBatch = manual.isEmpty()
-                    ? allocByMaterial.computeIfAbsent(str(firstOf(p.item(), SRC_CODE_FIELDS)),
-                            k -> batchService.nextBatchNo(k))
-                    : manual;
+            // 2026-12-16:已打印隔离行**用标签上的号**(纸已经贴在实物上,系统只能服从;合单也是一样,
+            //   否则会把印在标签上的号换成新号 ⇒ 实物与系统对不上)。
+            String rowBatch = !manual.isEmpty()
+                    ? manual
+                    : (isIsolatedKey(p.lineKey()) && p.row() != null
+                            && !str(p.row().get("批次号")).isEmpty()
+                        ? str(p.row().get("批次号"))
+                        : allocByMaterial.computeIfAbsent(str(firstOf(p.item(), SRC_CODE_FIELDS)),
+                                k -> batchService.nextBatchNo(k)));
             if (rowHasBatch) row.put("批次号", rowBatch);
             batchByLine.put(p.lineKey(), rowBatch);
             // ★ 合单**前**的订单号(行级):合单后一行一个号,不能靠表头

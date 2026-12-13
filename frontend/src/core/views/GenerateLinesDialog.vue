@@ -246,6 +246,8 @@
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
+// 未打印量「合并 还是 另取新号」(2026-12-16 用户口径「询问合并还是重新取号」):与分批送料对话框共用一份
+import { askUnprintedMerge } from '@core/selection/askUnprintedMerge'
 import { usePanelRuntime } from '@core/panel-runtime'
 import {
   buildDocsPayload, capOf, defaultPickKeys, docSummary, hasKingdeeQty, isPrintedRow,
@@ -675,6 +677,25 @@ async function confirm() {
   }
   const payloadDocs = buildDocsPayload(docs.value, pickedByDoc, qtyOf)
   if (!payloadDocs.length) { ElMessage.warning(tt('请至少勾选一行并填写本次生单数量')); return }
+  // 未打印量「合并 / 另取新号」(2026-12-16 用户口径「未打印量不是自动生号提示与打印的不一样,
+  // 而是**询问合并还是重新取号**」):分批链路里同一订单行既有已打印量又有未打印量时**先问用户**,
+  // 按单问、答案随该单的 lines 一起提交(后端 mergeUnprintedKeys);用户放弃 ⇒ 整批不生单。
+  // ⚠ 合单生单(props.merge)不问:那条路是「一行一个勾选」,已打印与未打印本来就各占一行(不存在合并选项),
+  //   未打印量走默认的「当天新取号」= 安全的那一侧。
+  if (meta.batchFlow && !props.merge) {
+    for (const doc of docs.value) {
+      const pd = payloadDocs.find((d) => d.sourceNo === doc.sourceNo)
+      if (!pd) continue
+      const keys = await askUnprintedMerge({
+        lines: doc.lines || [],
+        picked: pickedByDoc[doc.sourceNo] || [],
+        qtyOf,
+        where: `${tt('单据')} ${doc.sourceNo}`,
+      })
+      if (keys === null) return
+      if (keys.length) pd.mergeUnprintedKeys = keys
+    }
+  }
   // 仓库 / 仓位随行提交(2026-11-13):空值不写键 —— 后端据此判"没选",走来源映射/默认仓位那套
   if (showWhBin.value) {
     for (const d of payloadDocs) {

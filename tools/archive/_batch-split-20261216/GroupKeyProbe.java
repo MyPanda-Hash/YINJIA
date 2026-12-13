@@ -17,12 +17,15 @@ import java.util.Map;
 public class GroupKeyProbe {
 
     static Method groupKeyOf;
+    static Method applyMerge;
     static int fail = 0;
 
     public static void main(String[] args) throws Exception {
         Class<?> c = Class.forName("com.yinjia.mes.panel.PushGenerateHandler");
         groupKeyOf = c.getDeclaredMethod("groupKeyOf", Map.class, boolean.class);
         groupKeyOf.setAccessible(true);
+        applyMerge = c.getDeclaredMethod("applyUnprintedMerge", java.util.List.class, java.util.Collection.class);
+        applyMerge.setAccessible(true);
 
         // ① 同一采购订单行(行 id 12)的三批已打印:各出一条明细行 ⇒ 三个不同的组键
         String k1 = key("PO#YJ-20261120-08#12@901", "20261211-01", "YJ-CYCX-008", false);
@@ -54,8 +57,52 @@ public class GroupKeyProbe {
         // ⑤ 普通链路(检验→入库)没有已打印隔离行,组键仍是行键 —— 行为不变
         check("检验→入库组键不变", key("IJ-1#3", "", "YJ-CYCX-008", false).equals("IJ-1#3"));
 
-        System.out.println(fail == 0 ? "[PASS] groupKeyOf 口径全部符合预期" : "[FAIL] " + fail + " 项不符");
+        // ⑥ 未打印量「合并 / 另取新号」(2026-12-16 用户口径「询问合并还是重新取号」)
+        //    选了合并、且该订单行只勾到一批已打印 ⇒ 未打印行的 resvBatch 挂上那个号 ⇒ 与已打印同组
+        java.util.List<Map<String, Object>> picked = java.util.List.of(
+                pick("YJ-1#2@901", "20261211-01"),
+                pick("YJ-1#2", ""),
+                pick("YJ-1#3@905", "20261211-07"),
+                pick("YJ-1#3", ""));
+        applyMerge.invoke(null, picked, java.util.List.of("YJ-1#2"));
+        check("合并:未打印行挂上该订单行唯一的已打印号", "20261211-01".equals(picked.get(1).get("resvBatch")));
+        check("合并:选中的行与已打印行落进同一组",
+                key("YJ-1#2", "20261211-01", "M", false).equals(groupOf(picked.get(1))));
+        check("合并:没选的行保持另取新号", String.valueOf(picked.get(3).get("resvBatch")).isEmpty());
+        check("合并:已打印行自己的号一字不改",
+                "20261211-01".equals(picked.get(0).get("resvBatch"))
+                        && "20261211-07".equals(picked.get(2).get("resvBatch")));
+
+        // ⑦ 该订单行勾了**多个**已打印号 ⇒ 无从合并,保持"另取新号"
+        java.util.List<Map<String, Object>> two = java.util.List.of(
+                pick("YJ-1#2@901", "20261211-01"),
+                pick("YJ-1#2@902", "20261211-02"),
+                pick("YJ-1#2", ""));
+        applyMerge.invoke(null, two, java.util.List.of("YJ-1#2"));
+        check("多号:拒绝合并(未打印行仍无号)", String.valueOf(two.get(2).get("resvBatch")).isEmpty());
+
+        // ⑧ 该订单行压根没勾已打印行 ⇒ 选合并也不生效(没有可沿用的号)
+        java.util.List<Map<String, Object>> none = java.util.List.of(pick("YJ-1#2", ""));
+        applyMerge.invoke(null, none, java.util.List.of("YJ-1#2"));
+        check("无已打印行:不生效", String.valueOf(none.get(0).get("resvBatch")).isEmpty());
+
+        System.out.println(fail == 0 ? "[PASS] groupKeyOf / applyUnprintedMerge 口径全部符合预期"
+                : "[FAIL] " + fail + " 项不符");
         if (fail != 0) System.exit(1);
+    }
+
+    static Map<String, Object> pick(String lineKey, String resvBatch) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("lineKey", lineKey);
+        p.put("resvBatch", resvBatch);
+        return p;
+    }
+
+    static String groupOf(Map<String, Object> p) throws Exception {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("物料编码", "M");
+        p.put("item", item);
+        return String.valueOf(groupKeyOf.invoke(null, p, false));
     }
 
     static String key(String lineKey, String resvBatch, String material, boolean mergeByMaterial) throws Exception {
