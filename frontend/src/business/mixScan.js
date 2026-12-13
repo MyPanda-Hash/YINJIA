@@ -349,18 +349,50 @@ export const MIX_PAPER = {
  *
  * ```
  *   开始时间  手动输入      结束时间  手动输入
- *   转速      手动输入      物料水分  手动输入
+ *   转速      手动输入
  * ```
- * ⇒ 手机扫码混料明细页在「提交并打印」之前填这四个格子,`/px/mix/save` 随提交一起写库;
- * 纸面《成型配料记录》右七列直接印这四个值。改造前这四个格子:开始/结束取首笔扫码时间与保存时间、
- * 转速/物料水分**永远空白**(服务端写死 "")。
+ * ⇒ 手机扫码混料明细页在「提交本锅」之前填这三格,`/px/mix/save` 随提交一起写库;
+ * 纸面《成型配料记录》直接印这些值。
+ *
+ * 🔴 2026-12-11 用户口径「这个水分是混完料才能填的」⇒ **物料水分不在这一组**:
+ * 它挪到「半成品称重 · 打标」页(`MobileSemiPrintDoc.vue`)的「称重提交」时填,见 {@link MIX_MOISTURE}。
  */
 export const MIX_PARAMS = [
   { key: '开始时间', type: 'datetime', required: true },
   { key: '结束时间', type: 'datetime', required: true },
   { key: '转速', type: 'text', required: false },
-  { key: '物料水分', type: 'text', required: false },
 ]
+
+/**
+ * **物料水分**(2026-12-11 挪位置 + 改必填)。
+ *
+ * <p>用户口径:「这个水分是混完料才能填的,需要修改一下填写位置。」⇒ 混完料那一刻是
+ * 「半成品称重 · 打标」页(混料提交后过秤),水分就在那一步测、那一步填;而且**必填**
+ * (纸面《成型配料记录》要印这一格,以前选填、空着也能提交)。
+ * 落库仍是 `wo_mixing_list.物料水分`(电脑端混料记录 / 纸面读同一列),不另存一份。
+ */
+export const MIX_MOISTURE = {
+  key: '物料水分',
+  label: '物料水分',
+  required: true,
+  placeholder: '如 8.5%（必填）',
+  /** 必填提示(页面与校验共用一句话,避免两处口径不一致) */
+  requiredHint: '物料水分必填：混完料才能测，测完填在这里（不填不能称重提交）',
+}
+
+/**
+ * 称重提交时的「物料水分」校验 + 归一(纯函数,页面与单测共用)。
+ *
+ * @param {string} v 页面输入值
+ * @returns {{ ok: boolean, value: string, reason: string }} ok=false 时 reason='missing'
+ */
+export function checkMoisture(v) {
+  const value = String(v ?? '').trim()
+  if (!value) return { ok: false, value, reason: 'missing' }
+  // 列的宽度是 nvarchar(30):超长当场拦下,别让它到库里变成截断/8152
+  if (value.length > 30) return { ok: false, value, reason: 'too-long' }
+  return { ok: true, value, reason: '' }
+}
 
 /** `YYYY-MM-DDTHH:mm` / `YYYY-MM-DD HH:mm(:ss)` / `YYYY-MM-DD` → `YYYY-MM-DD HH:mm`(给后端与纸面同一口径) */
 export function normDateTime(v) {
@@ -373,15 +405,16 @@ export function normDateTime(v) {
 /**
  * 提交前的工艺参数校验 + 归一(纯函数,页面与单测共用)。
  *
- * @param {{开始时间?:string,结束时间?:string,转速?:string,物料水分?:string}} p
- * @returns {{ ok: boolean, missing: string[], values: {开始时间:string,结束时间:string,转速:string,物料水分:string} }}
+ * <p>2026-12-11 起只校验 开始/结束时间;物料水分不在这里(已挪到称重提交,见 {@link checkMoisture})。
+ *
+ * @param {{开始时间?:string,结束时间?:string,转速?:string}} p
+ * @returns {{ ok: boolean, missing: string[], values: {开始时间:string,结束时间:string,转速:string} }}
  */
 export function checkMixParams(p) {
   const values = {
     开始时间: normDateTime(p?.开始时间),
     结束时间: normDateTime(p?.结束时间),
     转速: String(p?.转速 ?? '').trim(),
-    物料水分: String(p?.物料水分 ?? '').trim(),
   }
   const missing = []
   if (!values.开始时间) missing.push('开始时间')
@@ -397,9 +430,12 @@ export function checkMixParams(p) {
  * 字段名与后端 {@code MixScanService.saveDoc} 逐字对应(数据键中文,ADR-0001);
  * 确认人由服务端按**提交账号**自动写(图1「扫码后根据账户自动填」),前端不传。
  *
+ * <p>2026-12-11:**不再带物料水分**(它改在称重提交时填,见 {@link MIX_MOISTURE});
+ * 服务端那句 `COALESCE(NULLIF(?,''), 物料水分)` 仍留着,老版本 App 带了也不会丢。
+ *
  * @param {{ order?: object, params?: object, maxWeight?: number }} p
  *   maxWeight = 页面上的最大混料重量(只在页面内缓存,不落库;带给服务端现算本批应投)
- * @returns {object} {工单号, 工单行号, 最大混料重量, 开始时间, 结束时间, 转速, 物料水分}
+ * @returns {object} {工单号, 工单行号, 最大混料重量, 开始时间, 结束时间, 转速}
  */
 export function buildSaveDocPayload(p) {
   const order = p?.order || {}
@@ -411,7 +447,6 @@ export function buildSaveDocPayload(p) {
     开始时间: values.开始时间,
     结束时间: values.结束时间,
     转速: values.转速,
-    物料水分: values.物料水分,
   }
 }
 

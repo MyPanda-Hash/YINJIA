@@ -1,0 +1,4 @@
+chore: 前端静态产物同步（生单页领料单打印默认不勾选 + 文案）
+
+npm run build 后镜像 dist → backend/src/main/resources/static（robocopy /MIR）。
+本次源码改动见 37c481ee6；仅换前端产物，无后端/数据库变更。

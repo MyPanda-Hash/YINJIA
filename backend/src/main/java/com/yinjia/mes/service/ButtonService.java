@@ -117,6 +117,24 @@ public class ButtonService {
      */
     private final PanelPermissionService panelPermissionService;
 
+    /**
+     * 扫码领料**轮次台账**与**作废/弃审回退**(2026-12-11,方案 §2.4.2 / §3.6 两处连带风险)。
+     *
+     * <p>为什么要在 ButtonService 里挂它:生产领料单(MATERIAL_OUT)的作废/弃审是本文件处理的,
+     * 而"这一轮领料还算不算"只有领料台账知道 ——
+     * <ul>
+     *   <li><b>作废</b>(草稿删除/整单作废)⇒ 该轮作废 + 数量回退 + 台账可重开;</li>
+     *   <li><b>弃审</b>(已审核 → 草稿)⇒ 台账按完成方式重开,轮次与已提交数量**保留**
+     *       (那张单还在、仍是"已提交待审核",仍占额度;否则现场能再领一遍同一批量,
+     *        而草稿被仓管再审核时会第二次扣库存);</li>
+     *   <li><b>作废/弃审前置</b>⇒ 该单已有**有效退料**就 409 拒绝(退料单不在 form_flow_link 上,
+     *       {@link #ensureNoLiveDownstream} 抓不到)。</li>
+     * </ul>
+     */
+    private final WoPickRoundService pickRounds;
+    /** 领料台账(重开/按单号反查);只依赖 JdbcTemplate,与 ButtonService 无循环依赖 */
+    private final WoPickDocService pickDocs;
+
     public ButtonService(PanelRegistry registry, QueryService queryService,
                          FormNoService formNoService, JdbcTemplate jdbc,
                          DevTaskService devTaskService, MessageService messageService,
@@ -128,7 +146,9 @@ public class ButtonService {
                          ProcessTaskService processTask, StockMonthCloseService monthCloseService,
                          QcInspAutoService qcInspAuto, UnitQtyNormalizer unitQty,
                          ProcBomArchiveSyncService procBomSync,
-                         PanelPermissionService panelPermissionService) {
+                         PanelPermissionService panelPermissionService,
+                         WoPickRoundService pickRounds,
+                         WoPickDocService pickDocs) {
         this.registry = registry;
         this.queryService = queryService;
         this.formNoService = formNoService;
@@ -150,6 +170,8 @@ public class ButtonService {
         this.unitQty = unitQty;
         this.procBomSync = procBomSync;
         this.panelPermissionService = panelPermissionService;
+        this.pickRounds = pickRounds;
+        this.pickDocs = pickDocs;
     }
 
     /** 发送业务事件消息(失败不影响业务操作) */
@@ -4308,6 +4330,10 @@ public class ButtonService {
         //   放在**库存冲回之前**:被拦时一笔都没动,不用靠事务回滚兜。
         //   草稿/修改中不拦(由各面板的级联负责作废并释放占用),已作废/已中止不拦(链已 RELEASED)。
         assertNoAuditedDownstream(def.code(), no);
+        // 扫码领料(2026-12-11,方案 §3.6 两处连带风险 1):生产领料单**已有有效退料**时不许弃审。
+        //   理由同 {@link #voidDoc}:退料单不在 form_flow_link 上,靠 ensureNoLiveDownstream 抓不到。
+        //   放在**库存冲回之前**:被拦时一笔都没动。
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.ensureNoActiveReturn(no);
         // 检验目录守卫(2026-09-22 用户口径):挂靠单据在检验目录中已「已完成检验」时不许反审核 ——
         // 需先在检验目录点「修改」把状态回弹为「正在检验中」,再回来反审核修改
         qcCatalog.assertLinkedRowNotCompleted(def.code(), no);
@@ -4450,6 +4476,18 @@ public class ButtonService {
             if (!prodNoOfDoc.isBlank()) markMaterialListDraft(prodNoOfDoc, currentUserName());
         }
         Map<String, Object> out = result(no, "草稿");
+        // 扫码领料回退(2026-12-11,方案 §2.4.2「已审核弃审」):这张生产领料单被弃审 ⇒
+        //   台账按完成方式**重开**(领满/提交 ⇒ 回未完成;手工结单保持已完成)。
+        //   ⚠ **不**作废轮次、**不**回退已提交数量 —— 与"作废"刻意不同(见
+        //   {@link WoPickRoundService#onUnaudit} 的说明:弃审后单仍在、按口径仍占额度,
+        //   回退会让现场重复领料、且草稿被再审核时二次扣库存)。
+        if ("MATERIAL_OUT".equals(def.code())) {
+            try {
+                pickRounds.onUnaudit(no, pickDocs, currentUserName());
+            } catch (Exception e) {
+                log.warn("[领料弃审回退] {} 重开领料台账失败(请人工核对台账状态):{}", no, e.getMessage());
+            }
+        }
         // 2026-12-04 用户口径「弃审后下游还有单据就要通知」:把"留单待覆盖"的草稿下游单带回去,
         // 前端弹窗提醒现场"必须重新生单才会覆盖成新数据"(提示只走弹窗,不写单据备注)。
         if (!keptDraftDownstream.isEmpty()) {
@@ -6674,13 +6712,21 @@ public class ButtonService {
         // 按**时间**排序而不是 id(2026-10-17):历史补录(migrate-qc-proc-insp-audit-trail-20261017.sql)
         // 是后插的行,id 比当时的弃审行大 —— 按 id 排会把"审核 → 弃审"显示成"弃审 → 审核"(时间倒挂)。
         // 同一秒内多行用 id 兜底定序。
-        return jdbc.query("SELECT action, result, node_no, operator, opinion, self_audit, create_time FROM yj_form_approval"
-                        + " WHERE panel_code = ? AND form_no = ? ORDER BY create_time ASC, id ASC",
+        // 2026-12-12 用户报障「填写人是李梓维，为什么这里显示是 lily」：
+        //   operator 存的是**登录账号**（Lily），而账号 Lily 的真实姓名是「张莉」—— 弹窗只显示账号，
+        //   用户自然认不出是谁、还以为是别人。这里顺带把 real_name 查出来，前端显示「姓名（账号）」。
+        //   取不到姓名（账号已删/历史迁移账号）时前端退回账号本身，不影响历史记录显示。
+        return jdbc.query("SELECT a.action, a.result, a.node_no, a.operator,"
+                        + " ISNULL(u.real_name, N'') AS operator_name,"
+                        + " a.opinion, a.self_audit, a.create_time"
+                        + " FROM yj_form_approval a LEFT JOIN yj_user u ON u.username = a.operator"
+                        + " WHERE a.panel_code = ? AND a.form_no = ? ORDER BY a.create_time ASC, a.id ASC",
                 (rs, i) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("action", rs.getString("action"));
                     m.put("result", rs.getString("result"));
                     m.put("operator", rs.getString("operator"));
+                    m.put("operatorName", rs.getString("operator_name"));
                     m.put("opinion", rs.getString("opinion"));
                     // 自审标记(2026-10-28):前端「审批情况」据此显示「自审」—— 编制人=审批人的单据
                     // 必须一眼可辨,不能与正常他人审批长得一样。
@@ -6718,6 +6764,11 @@ public class ButtonService {
         // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):作废 = 把路线从在用工单底下抽走
         //   (报工/台账会退回 DEFAULT_OPS 五道),在用就不许作废/删除。
         if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "作废/删除");
+        // 扫码领料(2026-12-11,方案 §3.6 两处连带风险 1):生产领料单**已有有效退料**时不许作废。
+        //   为什么必须补:退料单**不在** form_flow_link 链上,下面的 ensureNoLiveDownstream 抓不到 ——
+        //   可以作废一张已退过料的领料单,留下"料退回去了、领料单却不在了"的悬空台账。
+        //   分批后单数变多,更容易踩。
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.ensureNoActiveReturn(no);
         // 下游守卫(2026-12-05 用户口径「删除订单要加上这个下游检验,要查到最下游」):
         // 原先作废只看自身状态 —— 下游单据(暂收→检验→入库→退回/特采…)整串原地悬空。
         // 实测遗留:SL-2026-11-0031 → PI-2026-11-0037 / SL-2026-11-0037 → PI-2026-11-0051 /
@@ -6769,6 +6820,19 @@ public class ButtonService {
         if ("RD_APPROVAL".equals(def.code()) || "RD_PLAN".equals(def.code())) {
             try { syncAllPlansToProgress(); } catch (Exception e) {
                 log.warn("[研发作废联动] 清理进度行失败(不影响作废):{}", e.getMessage());
+            }
+        }
+        // 扫码领料回退(2026-12-11,方案 §2.4.2):这张生产领料单作废 ⇒ 它对应的那一轮领料**不算了**
+        //   —— 轮次置 asp_cancel='Y'、已提交数量回退、台账按完成方式重开(领满/提交回未完成;
+        //   手工结单的不自动重开),之后现场可以重新领这一批。
+        //   ⚠ 必须在状态写完之后做:重开判据读的是台账状态与完成方式。
+        if ("MATERIAL_OUT".equals(def.code())) {
+            try {
+                boolean reopened = pickRounds.onVoid(no, pickDocs, user);
+                if (reopened) log.info("[领料作废回退] {} 作废 → 领料台账已重开(可重新提交/领料)", no);
+            } catch (Exception e) {
+                // 回退失败不该让作废变成 500(单据状态已经写成作废了,回滚信息反而更乱),只留痕
+                log.warn("[领料作废回退] {} 回退领料台账失败(请人工核对台账状态):{}", no, e.getMessage());
             }
         }
         return result(no, "已作废");
@@ -11000,14 +11064,22 @@ public class ButtonService {
      *       <pre>
      *       产品编号     ← 产品编号        (关联键,下游按它认产品)
      *       名称         ← 产品名称        (规格书封面那一格)
-     *       产品类别     ← 产品类别
+     *       产品类别     ← 产品功能类别     (回落 产品类别;2026-12-10)
      *       客户项目名称 ← 客户项目名称
      *       客户料号     ← 客户料号
+     *       客户编码     ← 客户编码        (源表没填则按客户名称回查 KHDA;2026-12-10)
      *       产品主要性能 ← 主要性能描述    (列名 特殊性能描述,数据键永不改)
      *       整体规格参数 ← 产品整体尺寸 + 炭棒尺寸(外径/内径/长度) 合成说明文本
      *       </pre>
      *       不带 备注/责任人/审核人/日期 —— 那些是各自单据自己的口径,搬过去只会错。</li>
      * </ol>
+     *
+     * <p>2026-12-10 用户口径：「规格书中产品类别带入的就是当前的产品信息表中的产品功能类别的信息，
+     *   同样当前客户名称能带入的时候顺带把客户编码也带入了」。规格书没有「产品功能类别」这个字段，
+     *   落到封面那格叫「产品类别」；产品信息表真填的是「产品功能类别」（生产库 `产品类别` 42 行全空），
+     *   故先取前者、空才回落同名列 —— 与前端 {@code RD_SPEC_DOC.prodPick.map} 的口径保持一致
+     *   （手工引用产品编号时那份 map 早就按这个顺序取，只有本自动建草稿的分支漏了）。
+     *   客户编码同理：先取产品信息表同名列；老数据只有客户名称、编码列没落值时按名称回查客户档案。</p>
      *
      * @return 新建的规格书单据编号;未建(已存在 / 无来源 / 异常)一律回空串 ——
      *         建不出来不该让"分发责任人"整个失败(消息与任务照常发)。
@@ -11031,9 +11103,21 @@ public class ButtonService {
             Map<String, Object> draft = new LinkedHashMap<>();
             putIfVal(draft, "产品编号", src.get("产品编号"));
             putIfVal(draft, "名称", src.get("产品名称"));
-            putIfVal(draft, "产品类别", src.get("产品类别"));
+            // 2026-12-10 用户口径：规格书「产品类别」= 产品信息表「产品功能类别」。
+            //   规格书没有「产品功能类别」字段（yj_field 里没有），封面那格叫「产品类别」；
+            //   生产库实测产品信息表 产品类别 42 行全空、真填的是 产品功能类别 ⇒ 先取后者，空才回落同名。
+            //   与前端 RD_SPEC_DOC.prodPick.map 的 `from:['产品功能类别','产品类别']` 逐字同序。
+            putIfVal(draft, "产品类别", firstNonBlank(src.get("产品功能类别"), src.get("产品类别")));
             putIfVal(draft, "客户项目名称", src.get("客户项目名称"));
             putIfVal(draft, "客户料号", src.get("客户料号"));
+            // 2026-12-10 用户口径：「客户名称能带入的时候顺带把客户编码也带入了」。
+            //   先取产品信息表同名列；老数据里只有客户名称、编码列没落值（该列 2026-11-06 才加），
+            //   这时按客户名称回查客户档案(KHDA/dm_kh)，查不到就不写（空值不覆盖，规则同 putIfVal）。
+            putIfVal(draft, "客户编码", src.get("客户编码"));
+            if (!draft.containsKey("客户编码")) {
+                String custCode = customerCodeOf(nz(src.get("客户名称")));
+                if (!custCode.isEmpty()) draft.put("客户编码", custCode);
+            }
             // 2026-10-30 用户报障「应用场景没有导过来，看看还有没有没有导过来的字段」：
             //   产品信息表 → 规格书这张草稿的映射原先只覆盖 7 个字段，漏了两个**两边都有**的：
             //     · 应用场景（规格书 RD_SPEC_DOC.应用场景 / col=应用场景）—— 实测 PI-2026-10-0064 该格有值「台面机」却没带；
@@ -11076,6 +11160,38 @@ public class ButtonService {
         if (v == null) return;
         String s = String.valueOf(v).trim();
         if (!s.isEmpty()) m.put(key, s);
+    }
+
+    /**
+     * 按顺序取第一个非空白值（2026-12-10 产品信息表 → 规格书草稿的「产品类别」用）：
+     * 「产品功能类别」是真填的那一列，为空才回落同名列「产品类别」。
+     */
+    private static Object firstNonBlank(Object... values) {
+        if (values != null) {
+            for (Object v : values) {
+                if (v != null && !String.valueOf(v).trim().isEmpty()) return v;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 客户名称 → 客户编码（客户档案 KHDA / dm_kh）。
+     * <p>为什么需要回查：产品信息表的「客户编码」列 2026-11-06 才加，之前的老单只有「客户名称」；
+     * 自动建规格书草稿要把它一起带过去，不能因为源列是空的就丢掉。</p>
+     * <p>查不到/档案表异常一律回空串（不带该键），不让"客户档案里没有这个人"拖垮建草稿。</p>
+     */
+    private String customerCodeOf(String customerName) {
+        String name = nz(customerName);
+        if (name.isEmpty()) return "";
+        try {
+            List<String> codes = jdbc.queryForList(
+                    "SELECT TOP 1 dm FROM dm_kh WHERE mc = ? AND ISNULL(dm,'') <> ''", String.class, name);
+            return codes.isEmpty() ? "" : nz(codes.get(0));
+        } catch (Exception e) {
+            log.warn("[自动建规格书草稿] 按客户名称回查客户编码失败 name={}: {}", name, e.getMessage());
+            return "";
+        }
     }
 
     /**

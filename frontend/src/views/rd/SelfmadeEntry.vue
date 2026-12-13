@@ -52,7 +52,7 @@
     <table class="sme-table">
       <colgroup>
         <col style="width:150px"><col style="width:120px"><col style="width:130px"><col style="width:100px">
-        <col style="width:220px"><col style="width:200px"><col><col style="width:110px"><col style="width:150px"><col style="width:34px">
+        <col style="width:220px"><col style="width:200px"><col><col style="width:110px"><col style="width:260px"><col style="width:34px">
       </colgroup>
       <thead>
         <tr>
@@ -103,14 +103,25 @@
           <td v-if="i === 0" :rowspan="rows.length" class="sme-merge">
             <el-input v-model="head['录入人']" size="small" />
           </td>
-          <!-- 二维码（材料名#主批次#总数量）：放在「录入人」后边，跨整张单合并显示 -->
+          <!-- 标识卡（2026-12-10 用户口径：「当前自制物料的二维码得一个标识卡，实现物料编码：，
+               物料批次：，物料重量：，还有二维码在旁边」）：
+               放在「录入人」后边，跨整张单合并；版式与出纸同一份 —— 左边三行、二维码在右边。 -->
           <td v-if="i === 0" :rowspan="rows.length" class="sme-merge sme-qr-cell">
-            <img v-if="qr.dataUrl" :src="qr.dataUrl" class="sme-qr-img" alt="QR" />
-            <div v-else class="sme-qr-empty">{{ tt('填材料名和主批次后自动生成') }}</div>
+            <div class="sme-card">
+              <div class="sme-card-rows">
+                <div v-for="r in cardRows" :key="r.k" class="sme-card-row">
+                  <span class="k">{{ tt(r.k) }}：</span><span class="v">{{ r.v }}</span>
+                </div>
+              </div>
+              <div class="sme-card-qr">
+                <img v-if="qr.dataUrl" :src="qr.dataUrl" class="sme-qr-img" alt="QR" />
+                <div v-else class="sme-qr-empty">{{ tt('填材料名和主批次后自动生成') }}</div>
+              </div>
+            </div>
             <div class="sme-qr-text">{{ qrText || '—' }}</div>
             <div class="sme-qr-ops">
               <el-button size="small" link type="primary" @click="makeQr">{{ tt('生成二维码') }}</el-button>
-              <el-button size="small" link type="primary" :disabled="!qr.dataUrl" @click="printQr">{{ tt('打印') }}</el-button>
+              <el-button size="small" link type="primary" :disabled="!qr.dataUrl" @click="printQr">{{ tt('打印标识卡') }}</el-button>
             </div>
           </td>
           <td v-if="rows.length > 1" class="sme-op"><span class="sme-del no-print" @click="removeRow(i)">✕</span></td>
@@ -130,6 +141,8 @@ import { tt } from '@/i18n'
 import request from '@/core/request'
 import FileAttachCell from '@/core/views/FileAttachCell.vue'
 import { fmtQty, selfmadeQrText, totalQtyOf } from '@/business/selfmadeQty'
+import { labelRows, selfmadeLabelOf } from '@/business/selfmadeLabel'
+import { printSelfmadeLabel } from '@/business/selfmadeLabelPrint'
 import QRCode from 'qrcode'
 
 const route = useRoute()
@@ -244,6 +257,14 @@ async function removeDoc() {
  */
 const qrText = computed(() => selfmadeQrText(head['材料名'], head['主批次'], totalQty.value))
 
+/**
+ * 标识卡数据 + 卡面三行（2026-12-10 用户口径）：
+ * 物料编码 ← 材料名、物料批次 ← 主批次、物料重量 ← 总数量；三行与二维码**同一份**卡面定义
+ * (`business/selfmadeLabel.js`)，页面上看到的和打出来的是同一张卡。
+ */
+const card = computed(() => selfmadeLabelOf({ 材料名: head['材料名'], 主批次: head['主批次'], 总数量: totalQty.value }))
+const cardRows = computed(() => labelRows(card.value).map(([k, v]) => ({ k, v })))
+
 /** 生成/刷新二维码（材料名 + 主批次都填了才有意义） */
 async function makeQr() {
   const text = qrText.value
@@ -254,10 +275,11 @@ async function makeQr() {
 
 // 材料名/主批次/任一行数量一变就自动重生成（用户要求"生成二维码的功能"，不用手点也对）
 watch(qrText, () => { makeQr() })
-function printQr() {
-  const w = window.open('', '_blank', 'width=420,height=520'); if (!w) return
-  w.document.write(`<html><body style="text-align:center;font-family:sans-serif"><img src="${qr.dataUrl}" style="width:240px"/><div style="margin-top:8px">${qr.text}</div></body></html>`)
-  w.document.close(); w.focus(); w.print()
+
+/** 打印标识卡（2026-12-10 用户口径）：出纸走共用模块，与查询页同一张卡 */
+async function printQr() {
+  const ok = await printSelfmadeLabel(card.value, { no: head['单据编号'], qrImage: qr.dataUrl })
+  if (!ok) ElMessage.warning(tt('材料名和主批次填全后才能打印标识卡'))
 }
 
 /* ── 打开已有单据：右侧抽屉（模糊搜索 + 分页）── */
@@ -325,9 +347,18 @@ watch(
 
 .sme-qr-title { font-size: 11px; color: #606266; margin-bottom: 3px; }
 .sme-qr-cell { text-align: center; }
-.sme-qr-cell .sme-qr-img { width: 96px; height: 96px; }
-.sme-qr-empty { width: 96px; height: 96px; margin: 0 auto; display: flex; align-items: center; justify-content: center; border: 1px dashed #dcdfe6; border-radius: 4px; color: #bfbfbf; font-size: 11px; padding: 6px; }
-.sme-qrth { width: 150px; }
+/* 标识卡预览（2026-12-10）：与出纸同构 —— 三行在上、二维码在右下（纸型 75×100 竖版）。
+   ⚠ 行内用 flex-start 而不是 flex-end：材料名很长时会折行，值折成两行时标签仍贴第一行
+   （用 flex-end 会把标签顶到第二行下面，看着像"值跑到标签上面去了"，2026-12-10 实测踩到）。 */
+.sme-card { display: flex; flex-direction: column; gap: 6px; align-items: stretch; border: 1px solid #333; border-radius: 2px; padding: 6px 8px; background: #fff; text-align: left; }
+.sme-card-rows { flex: 1; min-width: 0; }
+.sme-card-row { display: flex; align-items: flex-start; font-size: 11px; line-height: 1.6; }
+.sme-card-row .k { flex: none; color: #606266; white-space: pre; line-height: 1.6; }
+.sme-card-row .v { flex: 1; min-width: 0; border-bottom: 1px solid #999; color: #222; font-weight: 600; word-break: break-all; line-height: 1.6; }
+.sme-card-qr { flex: none; align-self: flex-end; }
+.sme-qr-cell .sme-qr-img { width: 80px; height: 80px; }
+.sme-qr-empty { width: 80px; height: 80px; margin: 0 auto; display: flex; align-items: center; justify-content: center; border: 1px dashed #dcdfe6; border-radius: 4px; color: #bfbfbf; font-size: 11px; padding: 6px; }
+.sme-qrth { width: 260px; }
 .sme-qr-text { font-size: 12px; color: #222; margin-top: 4px; word-break: break-all; }
 .sme-qr-ops { margin-top: 2px; }
 .sme-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }

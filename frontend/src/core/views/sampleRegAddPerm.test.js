@@ -97,7 +97,10 @@ test('ButtonService 必须注入 PanelPermissionService', () => {
   assert.match(buttonService, /private final PanelPermissionService panelPermissionService;/,
     '缺字段')
   const ctor = sliceFrom(buttonService, 'public ButtonService(', 2000)
-  assert.match(ctor, /PanelPermissionService panelPermissionService\)/, '构造器要有该参数')
+  // ⚠ 断言不能写死「该参数后面紧跟右括号」:构造器后面还会继续加依赖
+  //   (2026-12-11 加了扫码领料的 WoPickRoundService / WoPickDocService)——
+  //   写死 `)` 会让这条守卫在"正常扩参"时假红。
+  assert.match(ctor, /PanelPermissionService panelPermissionService/, '构造器要有该参数')
   assert.match(ctor, /this\.panelPermissionService = panelPermissionService;/, '构造器要赋值')
 })
 

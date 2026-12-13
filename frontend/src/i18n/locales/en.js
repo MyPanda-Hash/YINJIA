@@ -45,7 +45,45 @@ export default {
     logout: 'Sign out',
   },
   biz: {
-    // 2026-12-05 列表页「删除」的勾选删除:剩 0 行不许提交(否则单据变成没有明细的空单)
+    // 2026-12-11 扫码领料:用料表可编辑 + 分批生单 + 混料多轮领料(方案 v4.4)
+    // 2026-12-11 扫码领料分批/多轮:{n} 是占位符,组件里 .replace('{n}', n)
+    //   (与 ErpIntegConfig / OrgAdmin 的既有写法一致,不新增插值机制)
+    '第{n}批': 'Batch {n}',
+    '第{n}轮': 'Round {n}',
+    '已提交{n}次': 'Submitted {n} time(s)',    '用料表': 'Material sheet',
+    '本批生产数量': 'Production qty for this batch',
+    '本批生产数量必须大于 0': 'Production qty for this batch must be greater than 0',
+    '已排定': 'Planned',
+    '已超总计划': 'Over the total plan',
+    '超产只提示,不拦': 'Over-production only warns, never blocks',
+    '历史批次': 'Legacy batch',
+    '历史批次按整单计;如确需再开一批,请手工填写本批生产数量':
+      'Legacy batches count as the whole plan; if you really need another batch, enter the production qty manually',
+    '第几批': 'Batch ',
+    '本批需求': 'Demand for this batch',
+    '本次合计': 'Total this batch',
+    '超需求': 'Over demand',
+    '不勾或填空 = 本批不发(不是删需求);超过需求只提示,不拦':
+      'Unchecked or blank = not issued in this batch (demand is not deleted); exceeding demand only warns, never blocks',
+    '请至少勾选一行物料并填写本次数量': 'Please check at least one material line and fill in a quantity',
+    '生成本批领料单': 'Create picking for this batch',
+    '半成品·不领料': 'Semi-finished · not issued',
+    '这个产品在组装物料清单里没有可用明细': 'No usable lines in the assembly material list for this product',
+    '加载用料表失败': 'Failed to load the material sheet',
+    '用默认': 'Use default',
+    '第几轮': 'Round ',
+    '提交本批': 'Submit this batch',
+    '本批已提交,可以接着领': 'This batch is submitted; you can keep picking',
+    '提交后生成一张本轮的生产领料单(草稿),这张领料单**不封单**,可以接着领下一轮。确定提交?':
+      'A material issue (draft) will be created for this round and the picking document stays open, so you can keep picking. Submit?',
+    '结单': 'Close',
+    '确定结单': 'Close it',
+    '已结单': 'Closed',
+    '结单失败': 'Failed to close',
+    '结单后这张领料单不再继续领料(未领的部分视为不再领)。确定结单?':
+      'After closing, this picking document will not be used for further picking (unpicked demand is abandoned). Close it?',
+    '超领': 'Over-picked',
+    '次': 'times',    // 2026-12-05 列表页「删除」的勾选删除:剩 0 行不许提交(否则单据变成没有明细的空单)
     '这是最后一行明细：删掉会让整张单据没有明细，如要作废整张单据请用「删除单据」':
       'This is the last detail line. Deleting it would leave the document with no details at all; if you want to void the whole document, use "Delete document" instead.',
     // 2026-12-04 来料检验单「合格+不合格 ≠ 送检数量」软确认(提交审批/审核/审批通过前的弹窗)
@@ -1542,6 +1580,9 @@ export default {
     '已转': 'Pushed',
     '未转': 'Not pushed',
     '二维码标签': 'QR code labels',
+    // 自制料·标识卡(2026-12-10 用户口径:物料编码/物料批次/物料重量 + 二维码在旁)
+    '标识卡': 'ID Card',
+    '物料重量': 'Material Weight',
     // 采购入库单·明细行打印(2026-09-28):复用商品二维码标签的 75×100mm 产品标识卡版式
     '打印标识卡': 'Print ID Cards',
     '当前单据没有可打印的明细行': 'No printable detail lines on the current document',
@@ -1823,6 +1864,14 @@ export default {
     '跳转到该检验单': 'Open the inspection sheet',
     '跳转到该检验数据记录': 'Open the inspection data record',
     '跳转到该单据': 'Open this document',
+    // ---- 挂靠单据已作废(2026-12-11):记录保留 + 人话原因,不再"删不掉又完不成" ----
+    '挂靠单据已作废，无法完成': 'Linked document is voided — cannot complete',
+    '挂靠的检验单或检验数据记录已作废，本行无法完成检验': 'The linked inspection sheet or inspection data record has been voided — this row cannot be completed',
+    '该行无法完成检验': 'This row cannot be completed',
+    '知道了': 'Got it',
+    '该行挂靠的单据已作废，删除本目录记录不会影响已保留的检验单/检验数据记录。确定删除吗？': 'A linked document of this row has been voided. Deleting this catalog record will not affect the retained inspection sheet / inspection data record. Delete?',
+    '关联的来料检验单已作废': 'The linked incoming inspection sheet is voided',
+    '本记录保留，不影响查看/打印；该批在待检验目录中无法完成检验。': 'This record is kept and can still be viewed/printed, but that batch cannot be completed in the Pending Inspection Catalog.',
     '目录记录由检验单生单自动生成、不可手工修改；状态变更走行上的「完成 / 修改」。': 'Catalog records are generated automatically when the inspection sheet is created and cannot be edited by hand; state changes go through “Complete / Modify” on the row.',
     '暂无检验记录，暂收单生单生成检验单后自动带入': 'No inspection record yet — rows are added automatically when a temporary receipt generates an inspection sheet',
     '物料': 'Material',
@@ -3578,6 +3627,21 @@ export default {
     //   「仪器使用汇总表」(views/modules/rd/InstrSummary.vue,页面级面板 INSTR_SUMMARY),
     //   与样品检验汇总表同构:时间区间 + 统计条 + 记录表(可勾选)+ 导出 Excel。
     '仪器使用汇总表': 'Instrument Usage Summary',
+    // 2026-12-10 设备使用汇总表(views/modules/rd/EquipSummary.vue,页面级面板 EQUIP_SUMMARY):
+    //   与仪器使用汇总表同构;设备使用登记表的全部使用记录按时间范围/设备/使用人/单据状态汇总。
+    '设备使用汇总表': 'Equipment Usage Summary',
+    // 2026-12-10 菜单新分类「使用记录汇总表」(研发管理 › 测试记录 下的第三列卡片):
+    //   收拢测试申请汇总表 / 设备使用汇总表 / 仪器使用汇总表三张汇总页(原名「试验记录汇总表」,
+    //   同日按用户口径改名)。
+    '使用记录汇总表': 'Usage Record Summaries',
+    '涉及设备': 'Equipment',
+    '使用日期': 'Usage Date',
+    '使用工位': 'Workstation',
+    '设备状态': 'Equipment Status',
+    '（检查管路、阀门、启动是否正常）': '(check pipes, valves and startup are normal)',
+    '实验室设备使用记录表': 'Lab Equipment Usage Log',
+    '单号 / 设备 / 项目 / 备注': 'Doc no. / equipment / item / remark',
+    '统计口径：设备使用记录的「使用日期」（为空时用单据日期）；默认不含已作废/已中止的单': 'Basis: the record\'s "usage date" (falls back to document date when empty); voided / stopped documents are excluded',
     '暂无使用记录': 'No usage records',
     '记录条数': 'Records',
     '涉及仪器': 'Instruments',
@@ -5808,6 +5872,7 @@ export default {
     '没有查看该面板的权限': 'No permission to view that panel',
     /* ── 研发管理·项目管理 → 产品文件流程管控 /rd/productFlow(2026-11-11 新增) ── */
     '产品文件流程管控': 'Product File Flow Control',
+    '产品进度查询': 'Product Progress Query',
     '按产品看这份开发包走到哪一步：产品信息表 + 4 张受控文件，哪一步还没建单、哪一步卡在开发中':
       'Track a product development package by product: product info sheet + four controlled files — which step has no document yet and which one is still in progress',
     '数据来源：产品信息表与 4 个文件面板的实时单据状态，本页只读不改单':
@@ -6228,6 +6293,9 @@ export default {
     '生单在独立的工作台里做:可连续扫多张工单批量生成': 'Slips are created in a separate workbench: scan several work orders and create them in batch',
     '查询单据 → 扫码定位 → 扫码核销 → 全部领完提交': 'Query → scan to locate → scan to issue → submit when complete',
     '生成后自动打印工单二维码': 'Auto-print the work-order QR after creating',
+    '生成后自动打印领料单（含二维码）': 'Auto-print the picking slip (with QR) after creating',
+    '扫工单生单 → 可自动打印领料单': 'Scan work order → create slip → optional auto-print',
+    '按工单行的产品取《组装物料清单》,生成一张领料单(组装 / 混料由扫码后选定)': 'Uses the Assembly Material List of the work-order product to create one picking slip (assembly or mixing, chosen after scanning)',
     '全部行': 'All lines',
     '含退料': 'Has return',
     '开始退料': 'Start return',
@@ -7401,6 +7469,11 @@ export default {
     '配料结束时间': 'Mixing end time',
     '如 1200（选填）': 'e.g. 1200 (optional)',
     '如 8.5%（选填）': 'e.g. 8.5% (optional)',
+    // ── 2026-12-11:物料水分从「提交本锅」挪到「称重提交」,并改必填(用户口径「混完料才能填」)──
+    '如 8.5%（必填）': 'e.g. 8.5% (required)',
+    '物料水分必填：混完料才能测，测完填在这里（不填不能称重提交）': 'Material moisture is required: it can only be measured after the material is mixed — enter it here (weighing cannot be submitted without it)',
+    '物料水分最多 30 个字符': 'Material moisture can be at most 30 characters',
+    '开始/结束时间必填（已按扫码时间预填，可改）；转速选填，填了就会印到纸面上；物料水分在「称重提交」时填（混完料才测）': 'Start/end time are required (pre-filled from scanning time, editable); speed is optional and printed when filled; material moisture is entered at "Submit weighing" (it can only be measured after mixing)',
     '开始/结束时间必填（已按扫码时间预填，可改）；转速与物料水分选填，填了就会印到纸面上': 'Start/end time are required (pre-filled from scanning time, editable); speed and material moisture are optional and printed when filled',
     '请先填写': 'Please fill in',
     '结束时间不能早于开始时间': 'End time cannot be earlier than start time',
@@ -7539,6 +7612,9 @@ export default {
     '最大混料重量没记住,请检查网络后重试': 'The max mix weight was not saved: check the network and try again',
     '最大混料重量只在本页记住(不写库、刷新或换单后需重填)：每锅按它折算各种料应投；不填 = 一锅把剩余全部混完。物料批次和上一锅完全一样时沿用同一个配料批次号,只换混料记录序号':
       'The max mix weight is kept on this page only (not saved; re-enter it after a refresh or when switching documents): each batch splits the material requirement by it; leave empty to mix all remaining material in one batch. When the material batches are exactly the same as the previous batch, the same mixing batch no. is reused and only the record sequence changes',
+    // ── 2026-12-10:「已投 / 剩余」按前面各锅的实投(电子秤)计算,不按填写的最大混料重量 ──
+    '已投合计 / 剩余应投合计按前面各锅的实投(电子秤)计算,不按填写的最大混料重量':
+      'Already mixed and remaining amounts use the actual scale weights of previous batches, not the max mix weight entered',
     '按物料自动取号（日期-01）': 'Auto-numbered per material (date-01)',
     '按物料自动取号（日期-01），逐行见明细': 'Auto-numbered per material (date-01); see each line',
     '勾选即按该行自己的批次号生单（标签上的号原样沿用；同一物料多批号可各出一行，但不能同时带未打印量）': 'Checking a line generates it with that line\'s own batch No. (the label number is reused; several batch Nos. of one material each get their own line, but the unprinted qty of that line cannot join them)',

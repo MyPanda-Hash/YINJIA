@@ -104,6 +104,21 @@ test('采购标识卡:卡高留安全余量,分页只加在非末张(偶数页�
   assert.match(html, /@page\{size:75mm 100mm/, '纸型不变')
 })
 
+// 2026-12-10 第三轮用户口径「字也要往下调整……现在只有横板能打出完整的二维码、能让物料编码正确显示
+//   就可以了,而不是把这个二维码放在正中间」:卡面整块下移 27mm(横版可见带 25~100mm),二维码靠右下。
+test('标识卡:内容整体下移 27mm(横版才不被切)+ 二维码靠右不居中', async () => {
+  await printProductCards([{ 编码: 'YJ-TS-004', 规格: '44.1*28.7*215.5' }])
+  const html = captured.html
+  assert.match(html, /\.card\{[^}]*padding:27mm 5mm 5mm 5mm/, '顶部留 27mm:横版时页面顶部 25mm 会落在纸外')
+  assert.match(html, /\.card\{[^}]*display:flex/, '卡面用 flex 竖列')
+  assert.match(html, /\.card\{[^}]*flex-direction:column/, '字段在上、二维码在下')
+  assert.ok(!/\.card\{[^}]*align-items:center/.test(html), '不再整体居中(用户不要二维码在正中)')
+  assert.match(html, /\.card \.qr\{[^}]*align-self:flex-end/, '二维码靠右')
+  assert.match(html, /\.card \.qr\{[^}]*margin:4mm 8mm 0 0/, '距最后一行 4mm、右边内缩 8mm')
+  assert.match(html, /\.card \.qr\{[^}]*width:20mm;height:20mm/, '码尺寸仍 20×20mm')
+  assert.ok(!/\.card \.qr\{[^}]*position:absolute/.test(html), '不再绝对定位')
+})
+
 test('商品档案旧调用(仅 编码/规格):可选键留空手填,行为不变', async () => {
   const sent = await printProductCards([{ 编码: 'YJ-TS-004', 规格: '44.1*28.7*215.5' }])
   assert.equal(sent, true)
@@ -285,6 +300,64 @@ test('送货单(单张 + 合单)去掉「交期要求」列;有金额的采购�
   assert.ok(html.includes('<th>交期要求</th>'), '有金额版仍保留「交期要求」列')
   assert.ok(html.includes('2026-10-01'), '有金额版仍印行上的预计到货日期')
   assert.equal((html.match(/<th>/g) || []).length, 9, '有金额版仍是 9 列')
+})
+
+// ── 2026-12-11 用户口径「把待办完成」= `打印加固与多打印机适配-20261209.md` §六 的两条 ──
+//   ① **右侧打不全**:纸比 A4 窄(联单纸 / 驱动吃掉几十毫米)时,抬头两列 grid 的填写位写死
+//      `.info .v{min-width:180px}` 把整张单的最小版面撑到 **582px ≈ 154mm**,纸边直接把右边裁掉
+//      (打印不会折行、也不会加第 2 页)。⇒ 窄纸下把这些硬最小宽放开(宽纸/A4 一字不动)。
+//   ② **241×140 联单版式**:纸型选项早就有,但只换页框没排版面 ⇒ 选联单等于把 A4 版式塞进 140mm 高的纸,
+//      一单要出 2~3 张。⇒ 新增压缩档(`@page{size:241mm 140mm;margin:4mm}` + 抬头单行化 + 行表紧排),
+//      「抬头 + 行表 + 注意事项(+供/需签章框)」一张联单出完。
+//   实测(printToPDF,preferCSSPageSize):送货单/合单/采购订单联单档都 **1 页 241×140mm**;
+//   内容高 89.2 / 93.4 / 112.2mm(可印 132mm);窄纸 140mm 时横向溢出 53px → **0**。
+//   数据与复跑脚本见 docs/development/送货单联单版式与窄纸兜底-20261211.md。
+test('窄纸兜底:只对窄版面放开抬头的硬最小宽,A4 口径原样保留', async () => {
+  await printPuOrderNoAmount(PU_DOC, PU_LINES)
+  const html = captured.html
+  assert.ok(html.includes('@media print and (max-width:700px)'), '兜底样式只挂在窄纸媒体查询里')
+  const block = html.slice(html.indexOf('@media print and (max-width:700px)'))
+  assert.ok(block.includes('grid-template-columns:repeat(2,minmax(0,1fr))'), '抬头两列可收缩(minmax(0,1fr))')
+  assert.ok(block.includes('.info .v,.info .v.s{display:inline;min-width:0'), '填写位在窄纸上不再有 180px 硬最小宽')
+  // 宽纸必须一字不动:原规则还在,兜底只是在窄纸里覆盖它
+  assert.ok(html.includes('.info .v{display:inline-block;min-width:180px'), 'A4 的填写位口径保留(180px 下划线)')
+  assert.ok(html.indexOf('@media print and (max-width:700px)') > html.indexOf('.info .v{display:inline-block'),
+    '兜底写在原规则之后(同级后写者胜)')
+})
+
+test('241×140 联单:纸型选联单才追加压缩档;不选一个字节不进纸面', async () => {
+  await printPuOrderNoAmount(PU_DOC, PU_LINES)
+  assert.ok(!captured.html.includes('size:241mm 140mm'), '默认(自动/A4)不出现联单纸型')
+  assert.ok(!captured.html.includes('class="lian"'), 'A4 档行表不带 lian 类(纸面 HTML 与加固前逐字一致)')
+
+  await printPuOrderNoAmount(PU_DOC, PU_LINES, { paper: 'ROLL241' })
+  let html = captured.html
+  assert.ok(html.includes('@page{size:241mm 140mm;margin:4mm}'), '联单纸型 = 241×140、边距 4mm')
+  assert.ok(html.includes('<table class="lian">'), '联单行表带 lian 类 ⇒ table-layout:auto(规格列按内容吃宽)')
+  assert.ok(html.includes('table.lian{table-layout:auto}'), '确实声明了自动列宽(等分会把规格串挤成两行)')
+  assert.ok(html.indexOf('size:A4 portrait') < html.indexOf('size:241mm 140mm'),
+    '联单档必须排在 A4 段之后(同级 @page 后写者胜,否则还是 A4)')
+  assert.ok(html.includes('.info .v,.info .v.s{display:inline;min-width:0'), '抬头填写位内联化(省高度且不撑纸边)')
+  assert.ok(!html.includes('text-overflow'), '抬头长值不许省略号截断(供应商名称/单号是业务事实)')
+  assert.ok(html.includes('.notes{') && html.includes('font-size:10px'), '注意事项 10px(12px 会溢出 132mm)')
+  assert.ok(/th,td\{padding:3px 4px;font-size:12px\}/.test(html), '正文仍是 12px —— 不许为了塞下联单又退回 11px')
+  assert.ok(html.includes('page-break-inside:avoid'), '续页时一行不许被劈成两半')
+  // 结构/列数不因换纸型而变
+  assert.equal((html.match(/<th>/g) || []).length, 6, '联单仍是 6 列')
+
+  // 采购订单(有签章框)= 同一套压缩档,签章框压到 20mm 才装得进 140mm
+  printPuOrder(PU_DOC, PU_LINES, { paper: 'ROLL241' })
+  html = captured.html
+  assert.ok(html.includes('@page{size:241mm 140mm;margin:4mm}'), '采购订单联单同样 241×140')
+  assert.ok(html.includes('.sign .box{min-height:20mm'), '签章框压到 20mm(不删,签字位还留着)')
+  assert.equal((html.match(/<th>/g) || []).length, 9, '采购订单仍是 9 列')
+
+  // 合单送货单(7 列 + 抬头「订单编号」整串):同样的纸型与压缩档
+  await printPuDeliveryNoteMerged(PU_DOC, [{ ...PU_LINES[0], 来源订单号: 'PO-2026-09-0001' }], { paper: 'ROLL241' })
+  html = captured.html
+  assert.ok(html.includes('@page{size:241mm 140mm;margin:4mm}'), '合单送货单联单同样 241×140')
+  assert.ok(html.includes('.info .v.w{display:block;min-width:0'), '合单抬头多单号仍整格换行(不被撑出纸边)')
+  assert.equal((html.match(/<th>/g) || []).length, 7, '合单仍是 7 列')
 })
 
 // ── 2026-12-07 用户口径「赠品单独占一行」:赠品不占列,同物料拆成独立一行(备注带「赠品」) ──
@@ -968,3 +1041,4 @@ test('mixSheetHtml:明细超过 8 行自动续页,一行都不丢也不补白', 
   assert.equal((cards[0].match(/<tr>/g) || []).length, 1 + 8, '第 1 页 = 表头 + 8 行')
   assert.equal((cards[1].match(/<tr>/g) || []).length, 1 + 3, '第 2 页 = 表头 + 3 行')
 })
+

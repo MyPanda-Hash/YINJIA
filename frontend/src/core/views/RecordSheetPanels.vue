@@ -951,7 +951,14 @@
               </td>
               <td v-if="editable && !dt.fixedRows" class="rs-td-op"><span class="rs-op-add" :title="tt('在本行下方插入一行')" @click="addRow(dt, row)">＋</span><span class="rs-op-del" @click="removeRow(row)">×</span></td>
             </tr>
-            <tr v-if="!rowsOf(dt).length">
+            <!-- 只读态补齐「预铺行数」(dt.blankRows):单据提交/归档后整页转只读,blankRows watch
+                 不再铺行,修订记录页就只剩一行「—」,打印出来不是 A4 那张 18 行空表
+                 (2026-12-10 用户口径「这个修订记录默认增加 18 行」)。
+                 这里只画空行、不写 head.detail ⇒ 不影响保存/对账;可编辑态仍由下面的 watch 真铺行。 -->
+            <tr v-for="(_, bi) in blankFillerRows(dt)" :key="'blank' + di + '-' + bi" :class="{ 'rsp-design': dt.design }" :style="dt.rowH ? { height: dt.rowH + 'px' } : null">
+              <td v-for="c in visCols(dt)" :key="c.key" class="rs-td" :style="designTdStyle(dt)" :colspan="(c.span || 1) > 1 ? c.span : undefined">{{ blankFillerCell(dt, bi, c) }}</td>
+            </tr>
+            <tr v-if="!rowsOf(dt).length && !blankFillerRows(dt).length">
               <td :colspan="totalSpan(dt)" class="rs-empty">—</td>
               <td v-if="editable && !dt.fixedRows" class="rsp-op-pad"></td>
             </tr>
@@ -1861,7 +1868,9 @@
             clearable
             class="fe-alias"
           />
-          <el-checkbox :model-value="row.visible" @update:model-value="(v) => { row.visible = v }" class="fe-vis" />
+          <!-- 动态样品列(样品N)的显隐开关禁用：列数只跟「样品数」走，不许被字段编辑隐藏（与功能性滤效那套同口径） -->
+          <el-checkbox :model-value="row.visible" :disabled="row.dynamic" @update:model-value="(v) => { row.visible = v }" class="fe-vis"
+            :title="row.dynamic ? tt('动态样品列随「样品数」增删，不可隐藏；可改显示别名') : tt('不勾选=该列不显示/不导出')" />
         </div>
       </div>
       <div style="margin-top:8px;color:#909399;font-size:12px">{{ tt('留空=沿用原名;修改全局生效(所有用户共享)') }}</div>
@@ -1968,7 +1977,11 @@ import { pageOfKeyIn, pageOfLabelIn } from './recordSheetFocus'
 import { signoffPaperText } from '@core/panel/paperSignoff.js'
 import { productCodeWithSuffix, rawProductCode } from '@core/panel/productCodeSuffix.js'
 import { sectionLibText } from './sectionLibText'
+// 动态样品列判定（样品N 由「样品数」驱动）：字段编辑里只允许改别名、不许隐藏
+import { isDynamicSampleKey } from '@core/sheet/sampleCols.js'
 import { toCanonical, toSpecSub, toInspRow, toContentJson, emptyEntry, orderSpecGroups, clusterSpecGroups, SPEC_MOTHERS } from '@/core/panel/testItemLib'
+// 「从标准库勾选」的行落位(纯函数 + 单测;2026-12-10 从本文件抽出,修「落点是空白行时第二个勾选项飞表头」)
+import { placePickedRows } from '@/core/panel/libPlacement'
 import { docNoKeyOf, docNoKeyFor, docnoPrefixOf } from '@/core/panel/sheetDocNo'
 import { parseLayout } from '@/core/panel/spikeWaterLayout.js'
 import StdLibTemplateManager from './StdLibTemplateManager.vue'
@@ -3891,36 +3904,18 @@ function confirmLib() {
  *   「我可以直接选到这个位置，然后再从标准库引用……它就可以弹出在这个位置，
  *     就是先填充上边的新增空白栏」。
  *
- * 三步：
- *   ① 从用户点的那一行**往上**收集「空白行」（检验项目/子项/要求都空），按行序排；
- *   ② 勾出来的行先**就地填**进这些空行（保住原有的 表区 等列，不新起一行）；
- *   ③ 剩下的行插到落点那一行**之前**；没点过行（libInsertAt<0）就照旧追加到末尾。
+ * 算法本体在 `core/panel/libPlacement.js`（纯函数 + 单测，2026-12-10 从本文件抽出）：
+ *   ① 从用户点的那一行**往上**收集「空白行」，按行序**原地**填掉（保住 表区 等列）；
+ *   ② 剩下的行插到落点那一行**之前**；没点过行（libInsertAt<0）就照旧追加到末尾。
+ *
+ * ⚠ 2026-12-10 修（用户截图）：落点定在空白行、一次勾两项时，第二个勾选项飞到**表格最上面**，
+ *   把「重量」劈成两个组。旧实现在这里就地实现，两处致命写法：填空行用 `arr[i] = {...}` **换了元素对象**
+ *   ⇒ 锚点 `rows[at]` 已不在数组里；插入位又把 indexOf 的 -1 **夹成 0** 塞到第 0 行之前。
+ *   现已抽到纯函数并修掉（锚点先取好 + 原地合并 + 找不到锚点退回末尾），回归见 `libPlacement.test.js`。
  */
 function placeLibRows(arr, dt, newRows) {
   if (!newRows.length) return
-  const rows = rowsOf(dt)
-  const at = Number(libInsertAt.value)
-  const validAt = Number.isFinite(at) && at >= 0 && at < rows.length
-  const blankRow = (r) => !String(r['检验项目'] ?? '').trim()
-    && !String(r['检验子项'] ?? '').trim()
-    && !String(r['检验要求'] ?? '').trim()
-  const slots = []
-  if (validAt) {
-    for (let i = at; i >= 0; i--) {
-      const idx = arr.indexOf(rows[i])
-      if (idx >= 0 && blankRow(rows[i])) slots.push(idx)
-    }
-    slots.reverse()          // 按行序从前到后填
-  }
-  let k = 0
-  for (; k < newRows.length && k < slots.length; k++) {
-    arr[slots[k]] = { ...arr[slots[k]], ...newRows[k] }
-  }
-  const rest = newRows.slice(k)
-  if (rest.length) {
-    const pos = validAt ? Math.max(0, arr.indexOf(rows[at])) : arr.length
-    arr.splice(pos < 0 ? arr.length : pos, 0, ...rest)
-  }
+  placePickedRows(arr, rowsOf(dt), Number(libInsertAt.value), newRows)
   libInsertAt.value = -1     // 落位用完复位，下次不会粘在上一张表
 }
 
@@ -4590,6 +4585,9 @@ function openFieldEdit() {
       alias: f?.displayName || '',
       originalAlias: f?.displayName || '',
       visible: f ? !f.hidden : true,
+      // 2026-12-12：动态样品列（样品1..N）只允许改别名，显隐锁死 —— 列数由「样品数」驱动，
+      //   隐藏一列会让"样品1/2 有列、3 没了"这类脏状态重现（2026-11-20 事故同源）。
+      dynamic: isDynamicSampleKey(key),
     })
   }
   // 数据表列
@@ -4774,6 +4772,27 @@ function rowsOf(dt) {
   const g = groupBy.value
   if (g?.detailKey) list = groupRows(list, g.detailKey, currentGroupValue())
   return list
+}
+/**
+ * 只读态补齐「预铺行数」(dt.blankRows) —— 纯显示，不写 head.detail、不参与保存。
+ *
+ * <p>为什么需要：预铺空行是下面 blankRows 那个 watch 干的，它只认 `editable`。
+ * 单据一提交/归档整页转只读，修订记录表就只剩一行「—」，打印出来不是 A4 那张固定行数的空表
+ * （2026-12-10 用户口径：「这个修订记录默认增加 18 列/行」）。
+ * 可编辑态不在这里补：那条路要真把行写进明细并落库，两套同时补会变成 36 行。</p>
+ */
+function blankFillerRows(dt) {
+  const want = Number(dt?.blankRows) || 0
+  if (want <= 0 || props.editable) return []
+  const have = rowsOf(dt).length
+  if (have >= want) return []
+  return Array.from({ length: want - have }, (_, i) => have + i + 1)
+}
+/** 只读空行里除「序号」外一律留空（序号口径与可编辑态预铺一致：只有 autoSeqBar 表才编） */
+function blankFillerCell(dt, bi, c) {
+  if (c.key !== '序号') return ''
+  if (!(dt.autoSeqBar || cfg.value?.autoSeq)) return ''
+  return String(bi + rowsOf(dt).length + 1)
 }
 /**
  * 整表共用一格(dt.footerField,2026-11-17 出货检验计划表的「不合格应对措施」)。

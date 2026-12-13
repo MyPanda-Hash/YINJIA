@@ -214,7 +214,8 @@ const PU_SHEET_CSS = '<style>'
   //    备注/说明一起提到 12px,行高 1.55→1.6。
   // ④ **去掉 dotted 填写线**(`.info .v`):点线在低分辨率机上直接碎成散点,改 1px 实线黑。
   // ⑤ **表头/总计底色加 print-color-adjust:exact**:否则浏览器默认不印背景色,表头与数据行分不开。
-  // ⚠ 纸型仍按 A4 纵向**声明意图**;针式联单机(241×140 连续纸)要另配一套联单版式,见打印适配方案。
+  // ⚠ 纸型仍按 A4 纵向**声明意图**;针式联单机(241×140 连续纸)另有一套压缩档 —— 见下方
+  //   {@link PU_SHEET_LIAN_DAN_CSS}(2026-12-11 补齐待办第 4 条,打印弹窗「纸型」选 241×140 联单时追加)。
   + '@page{size:A4 portrait;margin:10mm}'
   + '.brand{font-size:12px;color:#000;margin-bottom:2px}'
   + '.brand b{font-size:15px;color:#1e6fb8;margin-right:8px}'
@@ -238,9 +239,71 @@ const PU_SHEET_CSS = '<style>'
   + '.sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:8px}'
   + '.sign .box{border:1.5px solid #000;min-height:110px;padding:6px 10px;font-size:12px;line-height:1.9}'
   + '.sign .box .t{text-align:center;font-weight:700;letter-spacing:8px;margin-bottom:4px}'
+  // ── 2026-12-11 窄纸兜底(待办「适配所有打印机」的收口)────────────────────────────
+  // 症状:纸比 A4 窄的机器(联单纸、可打印区被驱动吃掉几十毫米)上,**右边整块没有**、也不翻页。
+  // 原因(实测):抬头两列 grid 的填写位写死 `.info .v{min-width:180px}` ⇒ 整张单的**最小版面宽
+  //   582px ≈ 154mm**;纸宽 <174mm(154 + 左右各 10mm 边距)时抬头横向溢出,浏览器在纸边直接裁掉
+  //   (打印不会把它折行,也不会加第 2 页)。逐档实测见 docs/development/送货单联单版式与窄纸兜底-20261211.md。
+  // 修法:只在**窄纸**下(版面 < 700px ≈ 185mm)把填写位放开收缩,宽纸(A4 = 794px / 可打印 718px)一字不动。
+  + '@media print and (max-width:700px){'
+  + '.info{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px}'
+  + '.info .f{white-space:normal}'
+  + '.info .v,.info .v.s{display:inline;min-width:0;padding:0 2px}'
+  + '}'
   + '</style>'
 const PU_BRAND_HTML = `<div class="brand"><b>${esc(COMPANY.brand)}</b>${esc(COMPANY.en)}　${esc(COMPANY.name)}</div>`
 const PU_NOTES_HTML = `<div class="notes"><div class="t">注意事项：</div>${COMPANY.notes.map((n) => `<div>${esc(n)}</div>`).join('')}</div>`
+/**
+ * 241×140 联单压缩档(2026-12-11,`打印加固与多打印机适配-20261209.md` §六 待办第 4 条)。
+ *
+ * <p>给**针式联单机**(241×140 连续纸,带跑孔)用:纸比 A4 **宽 31mm、矮 157mm**,所以不是"把 A4 缩小",
+ * 而是**横过来重排** —— 增加横向可用宽(190mm→233mm,7 列表格每列更宽、不再挤成两行),
+ * 同时把纵向所有间距压紧(标题 21→15px、信信息区 3 行单行化、签章框 110px→20mm、注意事项 12→9.5px),
+ * 让「抬头 + 行表 + 注意事项(采购订单还有供/需签章框)」**一张联单出完**,不再续第 2 张。
+ *
+ * <p>怎么用:调用方 `printPuOrder / printPuOrderNoAmount / printPuDeliveryNoteMerged` 的 `opts.paper === 'ROLL241'`
+ * 时,把它**追加在 {@link PU_SHEET_CSS} 之后**(同级 @page 后写者胜;纸张选项由打印弹窗的「纸型」下拉传入,
+ * 见 `core/panel/printProfile.js`)。不选联单则一个字节都不进纸面 —— A4 / 自动两种纸型行为完全不变。
+ *
+ * <p>⚠ 字号没有再往下压:正文仍是 **12px**(与 2026-12-09 加固同档,11px 在 180dpi 针式机上必糊),
+ * 省高度靠**间距与行数**而不是缩字;正文密度校验见同批测量(联单档送货单 1 页 / 采购订单 1 页)。
+ */
+const PU_SHEET_LIAN_DAN_CSS = '<style>'
+  + '@page{size:241mm 140mm;margin:4mm}'
+  + '.brand{font-size:11px;margin-bottom:0}'
+  + '.brand b{font-size:13px;margin-right:6px}'
+  + 'h1{font-size:16px;margin:1px 0 4px;letter-spacing:3px}'
+  // 抬头 6 个字段挤成 3 行 × 2 列,填写位改成**内联下划线**(块级/最小宽会把行撑高、也会撑出纸边)。
+  // ⚠ 不许用 `text-overflow:ellipsis` 截断:供应商名称/单号是业务事实,纸上少一个字比换行更糟。
+  + '.info{font-size:11.5px;gap:2px 16px;margin:0 0 4px}'
+  + '.info .f{white-space:normal;word-break:break-all}'
+  + '.info .v,.info .v.s{display:inline;min-width:0;padding:0 3px;border-bottom:1px solid #000}'
+  + '.info .v.w{display:block;min-width:0}'
+  + '.head{gap:4mm;margin:0 0 4px}'
+  + 'th,td{padding:3px 4px;font-size:12px}'
+  // 列宽按内容走(等分会把「粉料规格及要求」这种长串挤成两行),换行只在词边界,实在放不下才断
+  + 'table.lian{table-layout:auto}'
+  + 'table.lian th,table.lian td{word-break:normal;overflow-wrap:break-word}'
+  // 联单一页装不下时自然续第 2 张,但**一行不许被劈成两半**(针式机上等于那行数据丢失)
+  + 'th,td,tr{break-inside:avoid;page-break-inside:avoid}'
+  + 'thead{display:table-header-group}'
+  + '.notes{margin:4px 0 0;font-size:10px;line-height:1.35}'
+  + '.notes .t{font-size:11px;margin-bottom:1px}'
+  + '.sign{gap:16px;margin-top:4px}'
+  + '.sign .box{min-height:20mm;padding:3px 6px;font-size:10px;line-height:1.5}'
+  + '.sign .box .t{letter-spacing:5px;margin-bottom:2px}'
+  + '</style>'
+/** 联单档是否生效(只有打印弹窗选「241×140 联单」才进纸面,其余纸型行为不变) */
+const wantsLianDan = (opts) => !!opts && opts.paper === 'ROLL241'
+/** 纸面 CSS 组合:公共块 + (联单档) —— 顺序不能反,同级 @page 后写者胜 */
+const puSheetCss = (opts) => PU_SHEET_CSS + (wantsLianDan(opts) ? PU_SHEET_LIAN_DAN_CSS : '')
+/**
+ * 行表开标签:联单档多一个 `class="lian"`(宽纸不带,纸面 HTML 与加固前逐字一致)。
+ * 为什么要这个类:联单纸 233mm 上 6~9 列若还按 `table-layout:fixed` **等分**,
+ * 「粉料规格及要求」这种长串(`63.1*69*149/44.5*49*149`)会被挤成两行;
+ * 联单档改用 `table-layout:auto`,让规格列按内容吃宽(实测一行放得下)。
+ */
+const puTableOpen = (opts) => (wantsLianDan(opts) ? '<table class="lian"' : '<table') + '><thead><tr>'
 /**
  * 供方/需方签章框(2026-11-11 用户口径):
  *   · **供方「单位名称」带入供应商名称**(以前恒留空让供应商手写);
@@ -276,7 +339,7 @@ export function printPuOrder(doc, lines, opts) {
     + `<td class="r">${esc(fmtNum(l['金额']))}</td><td>${esc(fmtDate(l['预计到货日期']) || fmtDate(doc['交货日期']))}</td>`
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => '<tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('')
-  const body = PU_SHEET_CSS
+  const body = puSheetCss(opts)
     + PU_BRAND_HTML
     + '<h1>银嘉采购订单</h1>'
     + '<div class="info">'
@@ -287,7 +350,7 @@ export function printPuOrder(doc, lines, opts) {
     + `<span class="f">付款方式：<span class="v s">${esc(doc['付款方式'])}</span></span>`
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
-    + '<table><thead><tr>'
+    + puTableOpen(opts)
     + ['物料编码', '物料名称', '粉料规格及要求', '单价', '单位', '数量', '小计', '交期要求', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
@@ -347,7 +410,7 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => '<tr>' + Array.from({ length: 6 },
         (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>').join('')
-  const body = PU_SHEET_CSS
+  const body = puSheetCss(opts)
     + PU_BRAND_HTML
     + '<h1>送货单</h1>'
     + '<div class="head"><div class="info">'
@@ -359,7 +422,7 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
     + '</div>'
-    + '<table><thead><tr>'
+    + puTableOpen(opts)
     + ['物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
@@ -414,7 +477,7 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<td>${esc(l['备注'])}</td></tr>`).join('')
     + Array.from({ length: pad }, () => padRow).join('')
   const headNo = orderNos.length ? orderNos.join('、') : String(doc['单据编号'] || '')
-  const body = PU_SHEET_CSS
+  const body = puSheetCss(opts)
     + PU_BRAND_HTML
     + '<h1>送货单</h1>'
     + '<div class="head"><div class="info">'
@@ -426,7 +489,7 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
     + '</div>'
     + '</div>'
-    + '<table><thead><tr>'
+    + puTableOpen(opts)
     + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
@@ -495,7 +558,9 @@ export function printQcReturn(doc, lines) {
  * 二维码标签·新版式(2026-09-24 用户拍板,替代 80×80 旧版式):商品界面「二维码标签」勾选即打。
  * 75×100mm 标签纸,一品一卡,一卡一页;字段=订单编号/供应商名称/物料编码/物料规格/数量/批次/生产日期
  * ——编码·规格取商品行,其余留横线手填;二维码=公司代码@物料编码[@批号](2026-09-28 口径,见下),
- * 置于右下角,距边框 ≥5mm 不重合。旧服务端版式 /report/qr-label(inv-qr-label.jrxml)暂留可回滚。
+ * **整张单竖向排列**(2026-12-10 用户口径「就先将整个单向下排列,而不是现在这样的情况」):
+ * 七行字段在上、二维码在它们正下方且**水平居中**(不再是右下角 absolute;20mm 码 + 7mm 间距)。
+ * 旧服务端版式 /report/qr-label(inv-qr-label.jrxml)暂留可回滚。
  * 2026-09-28 采购入库单「打印标识卡」复用本版式:同一卡面,但行对象可多带可选键
  * (订单编号/供应商名称/数量/批次/生产日期)——单据上有事实值即打印填充,缺键行为与商品档案完全一致(留空手填)。
  * 2026-09-28 二次修正(用户实打反馈):供应商名称过长时 nowrap 溢出卡边 → 改 flex 版式——
@@ -540,16 +605,28 @@ export async function printProductCards(rows, opts) {
   //     (≈1.5px)的安全余量,让卡底**永远不可能**压到页边界;同时加 `break-inside:avoid`
   //     不许被劈开。0.4mm 在 100mm 的卡上肉眼不可见,但足以吃掉取整误差。
   //     ⚠ 卡面**内容**仍按原比例排(内边距/字号/二维码尺寸一个都没改),只是卡框矮了 0.4mm。
+  // 2026-12-10 第三轮用户口径:「字也要往下调整……现在只有横板能打出完整的二维码、能让物料编码正确显示就可以了」。
+  //
+  // 现场实测(横版打印):页面顶部约 **25mm** 落在纸外(75×100 的纸、对话框布局给的是横向),
+  //   卡片内容整体被上移 —— 订单编号/供应商名称整行丢失、物料编码只剩下半截,二维码掉到纸中间。
+  //   ⇒ 卡面**整块下移 27mm**(25mm + 2mm 余量)后,字段落在 27~67mm、二维码 71~91mm,
+  //     正好落进「横版可见带 25~100mm」里 ⇒ 横版一次打全。
+  //   ⚠ 竖版打印时顶部会多出 27mm 空白(内容仍在纸内、一样完整);要"顶格"就把本常量改回 5。
+  const CARD_TOP_MM = 27
   const cardCss = '.card{width:75mm;height:99.6mm;max-height:99.6mm;box-sizing:border-box;border:0.35mm solid #000;'
-    + 'padding:5mm 5mm 26mm 5mm;position:relative;overflow:hidden;'
+    + `padding:${CARD_TOP_MM}mm 5mm 5mm 5mm;overflow:hidden;`
+    // 竖列:字段行在上、二维码在最后一行右下方(靠右,不再居中)
+    + 'display:flex;flex-direction:column;'
     + 'break-inside:avoid;page-break-inside:avoid;'
     + 'background:#fff;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#111}'
     // 分页只加在"后面还有卡"的那张上;最后一张不分页(否则末尾必多一张白纸)
     + '.card:not(:last-child){page-break-after:always;break-after:page}'
-    + '.card .f{display:flex;align-items:flex-end;margin:2.2mm 0;line-height:1.3;font-size:10pt}'
+    // 行距收紧(2026-12-10 第三轮):7 行 + 20mm 码要塞进「下移后的 67mm 可用高」
+    + '.card .f{display:flex;align-items:flex-end;width:100%;margin:0.8mm 0;line-height:1.15;font-size:10pt}'
     + '.card .f .lb{flex:none;white-space:nowrap}'
-    + '.card .f .v{flex:0 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:9.5pt;word-break:break-all;overflow-wrap:anywhere}'
-    + '.card .qr{position:absolute;right:6mm;bottom:6mm;width:20mm;height:20mm}'
+    + '.card .f .v{flex:1 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:9.5pt;word-break:break-all;overflow-wrap:anywhere}'
+    // 二维码:最后一行下方 4mm、靠右内缩 8mm(用户口径「而不是把这个二维码放在正中间」)
+    + '.card .qr{align-self:flex-end;margin:4mm 8mm 0 0;width:20mm;height:20mm;flex:none}'
     + '.card .qr img{width:20mm;height:20mm;display:block}'
     + 'body{margin:0;background:#fff}'
   const trs = []
@@ -1393,3 +1470,5 @@ export async function printSchedPlanSheet(rows, dates, opts = {}) {
   }
   return true
 }
+
+

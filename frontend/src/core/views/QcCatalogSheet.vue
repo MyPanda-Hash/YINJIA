@@ -75,20 +75,22 @@
               </span>
             </td>
             <td class="c-ok">{{ row[K.OK] || '' }}</td>
-            <!-- 检验单号:查看详情 + 跳转 -->
+            <!-- 检验单号:查看详情 + 跳转;挂靠单据已作废(2026-12-11)⇒ 旁边挂红标,悬停/点「完成检验」给原因 -->
             <td class="c-no">
               <span v-if="row[K.INSP]" class="cs-no-cell">
                 <span class="cs-no-text">{{ row[K.INSP] }}</span>
-                <span class="cs-link no-print" :title="tt('查看该检验单详情')" @click.stop="openDoc(row[K.INSP], 'QC_INSP')">📄</span>
+                <span v-if="isDeadInsp(row)" class="cs-dead-tag" :title="deadReason(row)">{{ tt('已作废') }}</span>
+                <span class="cs-link no-print" :title="tt('查看该检验单详情')" @click.stop="openDoc(row[K.INSP], 'QC_INSP', row)">📄</span>
                 <span class="cs-link no-print" :title="tt('跳转到该检验单')" @click.stop="gotoDoc(row[K.INSP], 'QC_INSP')">↗</span>
               </span>
               <span v-else class="cs-cell-text">—</span>
             </td>
-            <!-- 检验数据记录单号(数据挂靠键):查看详情 + 跳转 -->
+            <!-- 检验数据记录单号(数据挂靠键):查看详情 + 跳转;记录本身不删,作废时同样给红标与原因 -->
             <td class="c-no">
               <span v-if="row[K.REC]" class="cs-no-cell">
                 <span class="cs-no-text">{{ row[K.REC] }}</span>
-                <span class="cs-link no-print" :title="tt('查看该检验数据记录详情')" @click.stop="openDoc(row[K.REC], 'QC_INSP_REC')">📄</span>
+                <span v-if="isDeadRec(row)" class="cs-dead-tag" :title="deadReason(row)">{{ tt('已作废') }}</span>
+                <span class="cs-link no-print" :title="tt('查看该检验数据记录详情')" @click.stop="openDoc(row[K.REC], 'QC_INSP_REC', row)">📄</span>
                 <span class="cs-link no-print" :title="tt('跳转到该检验数据记录')" @click.stop="gotoDoc(row[K.REC], 'QC_INSP_REC')">↗</span>
               </span>
               <span v-else class="cs-cell-text">—</span>
@@ -97,13 +99,17 @@
             <td class="c-op no-print">
               <span
                 class="cs-act"
-                :class="{ disabled: row[K.STATUS] === QC_STATUS_DONE || !row[K.INSP] || !row[K.REC] }"
+                :class="{ disabled: row[K.STATUS] === QC_STATUS_DONE || !row[K.INSP] || !row[K.REC] || !!deadOfRow(row) }"
                 :title="row[K.STATUS] === QC_STATUS_DONE
                   ? tt('该行已完成检验')
-                  : tt('完成检验（需关联的检验单与检验数据记录都已审批）')"
+                  : (deadOfRow(row) ? deadReason(row) : tt('完成检验（需关联的检验单与检验数据记录都已审批）'))"
                 @click.stop="openComplete(row)"
               >{{ tt('完成检验') }}</span>
               <span class="cs-act danger" :title="tt('删除该目录记录（需先删除挂靠的检验单与检验数据记录）')" @click.stop="doDelete(row)">✕</span>
+              <!-- 挂靠单据已作废:行上常驻一句原因(不只藏 tooltip),点它看完整说明 -->
+              <div v-if="deadOfRow(row)" class="cs-dead-note" :title="deadReason(row)" @click.stop="showDeadReason(row)">
+                ⚠ {{ tt('挂靠单据已作废，无法完成') }}
+              </div>
             </td>
           </tr>
           <tr v-if="!displayRows.length">
@@ -166,6 +172,10 @@
 
     <!-- 查看关联单据详情(只读渲染) -->
     <el-dialog v-model="docVisible" :title="docTitle" width="920px" append-to-body>
+      <!-- 挂靠单据已作废(2026-12-11):详情弹窗里同样给一句人话原因,不只藏在 tooltip -->
+      <div v-if="!docLoading && docRow && deadOfRow(docRow)" class="csd-dead-warn">
+        ⚠ {{ deadReason(docRow) }}
+      </div>
       <div v-if="docLoading" class="csd-empty">{{ tt('查询中…') }}</div>
       <template v-else-if="docDetail">
         <el-table :data="docDetail.head" size="small" border max-height="320" class="csd-kv">
@@ -189,13 +199,15 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@/core/request'
 import { usePanelRuntime } from '@core/panel-runtime'
 import StdLibManager from './StdLibManager.vue'
+import { fetchCatalogDeadLinks } from '@core/qc/qcCatalogApi'
+import { deadOf, deadReasonOf, indexDeadLinks } from '@core/qc/qcCatalogDeadLinks'
 import {
   QC_CATALOG_COLUMNS,
   QC_STATUS_DONE,
@@ -410,7 +422,37 @@ const completeVisible = ref(false)
 const completeRow = ref(null)
 const completeQualified = ref('')
 
+/* ══════════ 挂靠单据已作废(2026-12-11)══════════
+ * 用户口径:「检验数据记录需要存在提示,说明是什么原因」。
+ *   · 单据一张都不连坐作废(检验单 / 检验数据记录仍可分别删除);
+ *   · 本目录行**保留**,由后端 deadLinks 接口取回"哪张单、何时、被谁作废的";
+ *   · 行上挂红标 + 常驻一句原因,「完成检验」点下去弹完整说明而不是"尚未审批";
+ *   · 「删除记录」放行(后端守卫同步放宽)。
+ * 取不到(接口失败/没权限)⇒ 一切按原样,不阻塞纸面。 */
+const deadMap = ref(new Map())
+function deadOfRow(row) { return deadOf(deadMap.value, row) }
+function isDeadInsp(row) { return !!deadOfRow(row)?.['检验单作废'] }
+function isDeadRec(row) { return !!deadOfRow(row)?.['记录作废'] }
+function deadReason(row) {
+  return deadReasonOf(deadOfRow(row)) || tt('挂靠的检验单或检验数据记录已作废，本行无法完成检验')
+}
+async function loadDeadLinks() {
+  try {
+    deadMap.value = indexDeadLinks(await fetchCatalogDeadLinks(props.head?.['单据编号']))
+  } catch {
+    deadMap.value = new Map()
+  }
+}
+function showDeadReason(row) {
+  ElMessageBox.alert(deadReason(row), tt('该行无法完成检验'),
+    { type: 'warning', confirmButtonText: tt('知道了') }).catch(() => {})
+}
+onMounted(loadDeadLinks)
+watch(() => props.head?.['单据编号'], (v, old) => { if (v && v !== old) loadDeadLinks() })
+
 function openComplete(row) {
+  // 挂靠单据已作废 ⇒ 先给原因(别再走"操作已完成"的老弹窗:它只会报"尚未审批")
+  if (deadOfRow(row)) return showDeadReason(row)
   if (!row?.[K.INSP] || !row?.[K.REC]) {
     return ElMessage.warning(tt('该目录行缺少关联的检验单或检验数据记录，无法完成'))
   }
@@ -455,9 +497,12 @@ async function doComplete() {
 }
 
 async function doDelete(row) {
+  const dead = deadOfRow(row)
   try {
     await ElMessageBox.confirm(
-      tt('删除该目录记录前，需先删除挂靠的检验单与检验数据记录。确定删除吗？'),
+      dead
+        ? tt('该行挂靠的单据已作废，删除本目录记录不会影响已保留的检验单/检验数据记录。确定删除吗？')
+        : tt('删除该目录记录前，需先删除挂靠的检验单与检验数据记录。确定删除吗？'),
       tt('删除目录记录'),
       { confirmButtonText: tt('确定'), cancelButtonText: tt('取消'), type: 'warning' },
     )
@@ -474,11 +519,14 @@ const docDetail = ref(null)
 const docTitle = ref('')
 const docNo = ref('')
 const docPanel = ref('')
+/** 被点开的那一行(用于在详情弹窗里带出"挂靠单据已作废"的原因) */
+const docRow = ref(null)
 
-async function openDoc(no, panel) {
+async function openDoc(no, panel, row) {
   if (!no) return
   docNo.value = no
   docPanel.value = panel
+  docRow.value = row || null
   docTitle.value = (panel === 'QC_INSP_REC' ? tt('检验数据记录') : tt('来料检验单')) + ' ' + no
   docDetail.value = null
   docVisible.value = true
@@ -524,6 +572,7 @@ async function reloadDoc() {
     if (props.head.detail && Array.isArray(props.head.detail.items)) props.head.detail.items = rows
     else props.head.detail = { items: rows }
   } catch { /* 重取失败保持现状 */ }
+  await loadDeadLinks()   // 挂靠单据状态可能刚变(删了检验单/记录)⇒ 提示跟着刷新
 }
 
 /** 导出 Excel:标题 + 列头 + 全部待检验行(与 qcCatalogColumns 同源) */
@@ -644,6 +693,19 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
 .cs-act:hover { background: #e8f2ff; }
 .cs-act.danger { color: #c0392b; background: #fff5f5; border-color: #f0b4ae; }
 .cs-act.disabled { opacity: 0.45; cursor: not-allowed; }
+/* 挂靠单据已作废(2026-12-11):行上红标 + 常驻一句原因(见用户口径「需要存在提示,说明是什么原因」) */
+.cs-dead-tag {
+  flex: none; padding: 0 4px; border-radius: 3px; font-size: 11px; line-height: 16px; white-space: nowrap;
+  color: #c0392b; background: #fdecea; border: 1px solid #f0b4ae;
+}
+.cs-dead-note {
+  margin-top: 2px; font-size: 11px; line-height: 14px; color: #c0392b; cursor: help; word-break: break-all;
+}
+.cs-dead-note:hover { text-decoration: underline; }
+.csd-dead-warn {
+  margin: 0 0 10px; padding: 6px 10px; font-size: 12.5px; line-height: 1.6;
+  color: #c0392b; background: #fdf3f2; border: 1px solid #f0b4ae; border-radius: 4px;
+}
 .c-op .cs-act { margin: 1px 1px; padding: 0 4px; font-size: 11.5px; }
 /* ═══ 脚注(原表第16行 + 只读说明) ═══ */
 .cs-note {

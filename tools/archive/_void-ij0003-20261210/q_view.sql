@@ -1,0 +1,2 @@
+SET NOCOUNT ON;
+SELECT OBJECT_DEFINITION(OBJECT_ID('v_qc_insp_rec_detail')) AS ddl;

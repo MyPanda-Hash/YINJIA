@@ -206,7 +206,7 @@ public class MixScanService {
      * 一个工单行**当前这一锅**的应投口径(整单 / 已混 / 剩余 / 本批)。
      *
      * @param required   整单应投(混料物料清单 × 排产数量,零件单位)
-     * @param done       已混(已提交单据的计划用量合计,按物料)
+     * @param done       已投(已提交单据的**实投**合计,按物料 —— 2026-12-10 口径,见 {@link #DONE_QTY_SQL})
      * @param remain     剩余应投(= required − done,不小于 0)
      * @param batchNeed  本批应投(= remain × 本批混料重量 ÷ 剩余合计)
      * @param units      物料计量单位(kg/g/t;用于把不同单位的剩余量折成 kg 再加总)
@@ -224,17 +224,41 @@ public class MixScanService {
     }
 
     /**
+     * 「已投」的取数口径:**前面各锅实际投进去的量**(电子秤实投),不是计划量。
+     *
+     * <p>2026-12-10 用户口径(原话):「这个计算的剩余投料重量是根据当前的最大投料重量来的,
+     * 但是实际投的重量会存在些许偏差值,这个剩余应投合计重量需要实现是按照前面实际投的重量计算,
+     * 而不是填写的理论当前锅数最大投料重量计算。」
+     * ⇒ 计划 100kg 一锅、秤上实际投了 110.13kg,后面每一锅的剩余都必须按 110.13kg 扣;
+     * 仍按计划量扣的话剩余会一直偏大,越到后面越对不上(实测:整单 401.135kg、已投计划 100kg、
+     * 实投 110.13kg ⇒ 剩余应是 291.005kg,不是 301.135kg)。
+     *
+     * <p>取 {@code 实际用量}(电子秤读数);该行为空/0 的老数据退回 {@code 计划用量}
+     * (改造前的老单可能只写了应投)—— 否则历史单会被当成"没投过",剩余又变回整单。
+     * 只算**已提交**的行({@code 标记='Y'} 且已有单据编号):草稿行是本锅正在投的,不算已投。
+     */
+    static final String DONE_QTY_SQL =
+            "SELECT ISNULL(物料编号,N'') AS code,"
+            + " SUM(CASE WHEN ISNULL(实际用量,0) > 0 THEN 实际用量 ELSE ISNULL(计划用量,0) END) AS q"
+            + " FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ?"
+            + "   AND ISNULL(asp_cancel,'N') <> 'Y'"
+            + "   AND 单据编号 IS NOT NULL AND LTRIM(RTRIM(单据编号)) <> ''"
+            + " GROUP BY 物料编号";
+
+    /**
      * 算这一锅能混多少、每种料该投多少。
      *
      * <p>用户口径(2026-12-09):「需要填写最大混料重量,然后根据这个混料重量计算这一次混料需要的物料重量」
      * + 口径确认「按投料总重换算」⇒
      * <pre>
-     *   本批混料重量 W = min(最大混料重量, 剩余应投合计kg)      (没填最大重量 ⇒ W = 剩余合计)
+     *   已投(物料)      = 前面各锅的**实际用量**合计(2026-12-10 口径;老数据无实投才退回计划用量)
+     *   剩余应投(物料)  = max(0, 整单应投 − 已投)
+     *   本批混料重量 W  = min(最大混料重量, 剩余应投合计kg)      (没填最大重量 ⇒ W = 剩余合计)
      *   本批每种料应投 = 剩余应投 × (W ÷ 剩余应投合计kg)
      * </pre>
      * 剩余量按**单位折 kg 后**加总:各物料计量单位可能不同(kg / g / t),
      * 直接加原始数字会把 30000(g) 和 181(kg) 加成一个没有意义的数。
-     * 已混量取**已提交单据的计划用量**(草稿行是还没混完的账,不算)。
+     * 已投量取**已提交单据的实投**(草稿行是还没混完的账,不算)。
      */
     private BatchPlan batchPlanOf(String woNo, int lineNo, double maxWeight) {
         String wo = trim(woNo);
@@ -255,12 +279,7 @@ public class MixScanService {
         Map<String, Double> done = new LinkedHashMap<>();
         if (!wo.isEmpty()) {
             try {
-                for (Map<String, Object> d : jdbc.queryForList(
-                        "SELECT ISNULL(物料编号,N'') AS code, SUM(ISNULL(计划用量,0)) AS q"
-                                + " FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ?"
-                                + "   AND ISNULL(asp_cancel,'N') <> 'Y'"
-                                + "   AND 单据编号 IS NOT NULL AND LTRIM(RTRIM(单据编号)) <> ''"
-                                + " GROUP BY 物料编号", wo, lineNo, MARK_SAVED)) {
+                for (Map<String, Object> d : jdbc.queryForList(DONE_QTY_SQL, wo, lineNo, MARK_SAVED)) {
                     String code = trim(d.get("code"));
                     if (!code.isEmpty()) done.put(code, dbl(d.get("q")));
                 }
@@ -268,7 +287,24 @@ public class MixScanService {
                 log.warn("混料已投量取数失败(按 0 处理) 工单={} 行={} 原因={}", wo, lineNo, e.getMessage());
             }
         }
+        return computePlan(required, units, done, maxWeight, batchCountOf(wo, lineNo));
+    }
 
+    /**
+     * 分锅口径的**纯计算**(取数在 {@link #batchPlanOf})。
+     *
+     * <p>单独拆出来是为了能脱离数据库做规则级验证(见
+     * {@code tools/archive/_mix-actual-remain-20261210/}) —— 这里决定"剩余按实投扣"的核心算术,
+     * 与 SQL 取数分开后,算术本身可被逐条断言。
+     *
+     * @param required  整单应投(物料 → 数量,零件单位)
+     * @param units     物料计量单位(kg/g/t;认不出的按原值)
+     * @param done      已投(物料 → 前面各锅**实投**合计,零件单位)
+     * @param maxWeight 页面上的最大混料重量(0 = 没填)
+     * @param batches   这一工单行已经提交了几锅
+     */
+    static BatchPlan computePlan(Map<String, Double> required, Map<String, String> units,
+                                 Map<String, Double> done, double maxWeight, int batches) {
         Map<String, Double> remain = new LinkedHashMap<>();
         Map<String, Double> need = new LinkedHashMap<>();
         double requiredKg = 0;
@@ -293,7 +329,7 @@ public class MixScanService {
             }
         }
         return new BatchPlan(required, done, remain, need, units, requiredKg, doneKg, remainKg,
-                maxWeight, round4(batchKg).doubleValue(), batchCountOf(wo, lineNo));
+                maxWeight, round4(batchKg).doubleValue(), batches);
     }
 
     /**
@@ -1037,7 +1073,16 @@ public class MixScanService {
                     batchNo, plan.batchKg(), batchSeq, docNo, MARK_SAVED);
         }
 
-        double remainAfter = Math.max(round4(plan.remainKg() - plan.batchKg()).doubleValue(), 0d);
+        // 2026-12-10 口径:剩余按**实投**重算 —— 本锅刚落的行已经带上电子秤实投(计划用量只是分摊值),
+        // 所以这里重新取一次(不能再用"剩余 − 本锅计划重量":计划 100kg、实投 110.13kg 时会算多 10.13kg)
+        double remainAfter;
+        try {
+            remainAfter = Math.max(batchPlanOf(woNo, woLine, 0d).remainKg(), 0d);
+        } catch (Exception e) {
+            log.warn("提交后剩余量重算失败(退回按计划量估算) 工单={} 行={} 单号={} 原因={}",
+                    woNo, woLine, docNo, e.getMessage());
+            remainAfter = Math.max(round4(plan.remainKg() - plan.batchKg()).doubleValue(), 0d);
+        }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", docNo);
         out.put("工单号", woNo);

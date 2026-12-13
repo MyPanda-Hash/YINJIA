@@ -8,7 +8,7 @@
        ④ 底部签名:signCells(蓝格标签 + 值区)
        数据键全部为字段 label;保存/审批/导出复用引擎既有逻辑,本组件只负责呈现与置脏。
        ═══════════════════════════════════════════════════════════════════ -->
-  <div ref="sheetRef" class="approval-sheet" :style="sheetStyle">
+  <div ref="sheetRef" class="approval-sheet" :class="'as-panel-' + panelCode" :style="sheetStyle">
     <!-- ⛔ 终止审批横幅(项目实施计划:申请终止(阶段处)二级审批 立项人→管理员→落实;打印隐藏) -->
     <div v-if="panelCode === 'RD_PLAN' && term" class="as-term-banner no-print-term" :class="'term-' + term.state">
       <template v-if="term.state === 'T'">
@@ -3500,6 +3500,25 @@ defineExpose({ focusField })
   @page {
     margin: 8mm;
   }
+}
+
+/* ═══ 2026-12-12 用户口径：立项申请表草稿态正文「字体颜色太淡」 ═══
+ *   根因：可编辑格是 Element 输入框，文字沿用它的默认色 #606266；而纸面其它文字（标签、只读态
+ *   的 .as-fill、信息表值）都是 #222 ⇒ 草稿态一填就比周围浅一档，看着像"没填进去"。
+ *   这里把本面板**可编辑文字**统一到纸面墨色 #222（占位提示色不动，仍是浅灰 —— 那是"没填"的信号）。
+ *   只挂 .as-panel-RD_APPROVAL，其它 DocSheet 面板（项目实施计划等）一个像素都不动。
+ */
+/* 两类输入容器都要覆盖（实测 2026-12-12）：
+ *   · 单行/参照格 = .as-cell-input；
+ *   · 大段正文格（立项背景/项目开发目标…）= .as-fill-input + .as-fill-area，
+ *     漏掉这一类时"背景/目标"两块仍然发灰 —— 那正是用户截图里最显眼的两块。 */
+.as-panel-RD_APPROVAL .as-cell-input .el-input__inner,
+.as-panel-RD_APPROVAL .as-cell-input .el-textarea__inner,
+.as-panel-RD_APPROVAL .as-fill-input .el-input__inner,
+.as-panel-RD_APPROVAL .as-fill-input .el-textarea__inner,
+.as-panel-RD_APPROVAL .as-cell-input .el-select__selected-item,
+.as-panel-RD_APPROVAL .as-cell-input .el-select__placeholder.is-transparent {
+  color: #222;
 }
 </style>
 

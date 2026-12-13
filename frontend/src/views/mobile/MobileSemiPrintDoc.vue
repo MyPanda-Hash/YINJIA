@@ -18,6 +18,14 @@
   【入口】
   · 扫码混料提交成功后自动跳到 `?docNo=<混料单号>`(见 MobileMixDoc.submit);
   · 也可以从「扫码混料 → 已完成」这张单的「去称重 / 打半成品标」点进来。
+
+  【2026-12-11 改口径:物料水分在「称重提交」时填(必填)】
+  「这个水分是混完料才能填的,需要修改一下填写位置。」
+  ⇒ ① 混完料才测得出水分 ⇒ 这一格从「扫码混料 → 提交本锅」的工艺参数卡搬到本页,
+        摆在过秤区(称重提交按钮上方);
+     ② **必填**:不填不能称重提交(纸面《成型配料记录》要印这一格,以前选填、空着也放行);
+     ③ 落库仍写 `wo_mixing_list.物料水分`(电脑端混料记录 / 纸面读同一列);
+     ④ 已落库的值会回填(重新过秤、补打时不用再敲),服务端见不到新值就沿用库里那个。
 -->
 <template>
   <div class="sd">
@@ -68,13 +76,29 @@
       </div>
 
       <!-- 没有输入框:点一下 = 拿秤上当前稳定读数落库并打这一件的标识卡 -->
+      <!-- 2026-12-11 用户口径「这个水分是混完料才能填的」⇒ 物料水分从前一页(提交本锅)搬到这里:
+           混完料过秤这一刻才测;必填(纸面《成型配料记录》要印这一格) -->
+      <div class="sd-moist">
+        <span class="sd-moist-lab"><i>*</i>{{ tt('物料水分') }}</span>
+        <el-input
+          v-model="moisture"
+          size="large"
+          clearable
+          :disabled="!!piece"
+          :placeholder="tt('如 8.5%（必填）')"
+        />
+      </div>
+      <div v-if="!piece && !moistureOk" class="sd-qty-tip is-warn">
+        {{ tt('物料水分必填：混完料才能测，测完填在这里（不填不能称重提交）') }}
+      </div>
+
       <el-button
         v-if="!piece"
         class="sd-submit"
         type="primary"
         size="large"
         :loading="submitting"
-        :disabled="!(liveQty > 0)"
+        :disabled="!(liveQty > 0) || !moistureOk"
         @click="submitWeight"
       >
         {{ liveQty > 0 ? `${tt('称重提交')} ${fmtQty(liveQty)} ${head.计量单位 || 'kg'}` : tt('称重提交') }}
@@ -152,7 +176,7 @@ import { errMsg } from '@/business/engine'
 import { pieceSummary } from '@/business/semiLabel'
 // 出纸逻辑与「扫码混料 → 已完成单据 → 补打标识卡」共用一份(见 business/semiLabelPrint.js)
 import { printPieceLabels } from '@/business/semiLabelPrint'
-import { scaleReadingOf, checkScaleReading, scaleDeviceIdOf } from '@/business/mixScan'
+import { scaleReadingOf, checkScaleReading, scaleDeviceIdOf, checkMoisture } from '@/business/mixScan'
 
 const route = useRoute()
 const router = useRouter()
@@ -169,6 +193,14 @@ const errText = ref('')
 const okText = ref('')
 const head = ref({})
 const pieces = ref([])
+/**
+ * **物料水分**(2026-12-11 用户口径「这个水分是混完料才能填的」⇒ 从「提交本锅」搬到这一页)。
+ *
+ * <p>混完料的成品就在秤上,这一刻才测得出来;**必填** —— 不填「称重提交」点不亮
+ * (纸面《成型配料记录》要印这一格)。落库由服务端写回 `wo_mixing_list.物料水分`。
+ */
+const moisture = ref('')
+const moistureOk = computed(() => checkMoisture(moisture.value).ok)
 
 const sum = computed(() => pieceSummary(pieces.value))
 /** 这一单的成品(只有一件;还没称就是 null) */
@@ -207,7 +239,7 @@ onActivated(() => {
 })
 onDeactivated(() => stopScalePolling())
 onBeforeUnmount(() => stopScalePolling())
-watch(docNo, () => { head.value = {}; pieces.value = []; errText.value = ''; okText.value = ''; load() })
+watch(docNo, () => { head.value = {}; pieces.value = []; moisture.value = ''; errText.value = ''; okText.value = ''; load() })
 
 async function load() {
   if (!docNo.value) { errText.value = tt('没有指定单据:请从「扫码混料 → 半成品称重 · 打标」列表点进来'); return }
@@ -217,6 +249,9 @@ async function load() {
     const d = res.data?.data || res.data || {}
     head.value = d
     pieces.value = Array.isArray(d.明细) ? d.明细 : []
+    // 已落库的物料水分带回来(重新过秤/补打时不用再敲一遍);还没填过就留空等人填
+    const m = String(d.物料水分 || '').trim()
+    if (m) moisture.value = m
   } catch (e) {
     errText.value = errTextOf(e) || tt('加载单据失败')
   } finally {
@@ -244,6 +279,14 @@ async function refresh() {
 async function submitWeight() {
   const w = Number(liveQty.value)
   if (!(w > 0)) { errText.value = tt('电子秤还没有稳定读数'); return }
+  // 2026-12-11:物料水分**必填**(用户口径「混完料才能填」⇒ 混完料过秤这一刻才测得到)
+  const m = checkMoisture(moisture.value)
+  if (!m.ok) {
+    errText.value = m.reason === 'too-long'
+      ? tt('物料水分最多 30 个字符')
+      : tt('物料水分必填：混完料才能测，测完填在这里（不填不能称重提交）')
+    return
+  }
   submitting.value = true
   errText.value = ''
   okText.value = ''
@@ -251,11 +294,13 @@ async function submitWeight() {
     const res = await request.post('/px/semi/print/weigh', {
       混料单号: docNo.value,
       重量: w,
+      物料水分: m.value,
       来源: 'MIX',
     })
     const saved = res.data?.data || res.data || {}
     await load()
     okText.value = `${tt('已称重提交')} · ${fmtQty(saved.重量)} ${head.value.计量单位 || 'kg'}`
+      + ` · ${tt('物料水分')} ${saved.物料水分 || m.value}`
     const one = pieces.value.find((p) => Number(p.行id) === Number(saved.行id)) || piece.value
     if (one) {
       const r = await printPieceLabels({ docNo: docNo.value, head: head.value, pieces: [one] })
@@ -414,6 +459,12 @@ function stopScalePolling() {
 .sd-scale-label { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; }
 .sd-scale-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sd-scale-hint { font-size: 11px; color: var(--el-text-color-secondary); white-space: nowrap; }
+
+/* 物料水分(2026-12-11 从「提交本锅」搬来,必填):与工艺参数行的写法一致 —— 左标签右控件 */
+.sd-moist { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.sd-moist-lab { flex: none; width: 76px; font-size: 13px; color: var(--el-text-color-secondary); }
+.sd-moist-lab i { font-style: normal; color: var(--el-color-danger); margin-right: 2px; }
+.sd-moist :deep(.el-input) { flex: 1; min-width: 0; }
 
 /* 称重提交:整宽大按钮 —— 现场戴手套点,别靠小按钮 */
 .sd-submit { width: 100%; height: 52px; font-size: 17px; font-weight: 600; }

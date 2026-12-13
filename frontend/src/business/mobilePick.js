@@ -230,28 +230,32 @@ export function printJobsOf(result) {
 }
 
 /**
- * 「生产领料」扫码/输入框 → 定位查询参数(工单号 + 行号 + 领料类型)。
+ * 「生产领料」扫码/输入框 → 定位查询参数(工单号 + 行号 + 领料类型 + **本轮单号**)。
  *
  * 🔴 2026-11-18 用户报障:「生产领料扫混料和扫组装的二维码,都是跳到组装的单据界面,这个不对」。
  * 根因:页面拿到码只解析了「工单号 + 行号」,**第 4 段的领料标记(A=组装 / M=混料)被丢掉**,
  * 后端 locate 就按"命中整组、默认第一张=组装"打开。
  * 现在把标记一起带给后端(`kind`),扫哪张标签就打开哪张单。
  *
+ * <p>🔴 2026-12-11(方案 §11.2):混料每轮一张材料出库单,纸面二维码**第 5 段是本轮单号**。
+ * 扫出来要打开**那一轮**所在的单 ⇒ 这里把 {@code docNo} 一起送给后端
+ * (后端先查 `wo_pick_round.领料单号` → 回台账)。**生产领料页与退料页共用这一份解析**。
+ *
  * 口径:
  *   · 整段是**领料单号**(LL-…,不是 @ 码)⇒ 原样当 wo 传,后端按单号打开;
- *   · 工单码 / 领料单纸面码 ⇒ 拆出 wo / line / kind(标记认不出或老码没有 ⇒ kind='');
+ *   · 工单码 / 领料单纸面码 ⇒ 拆出 wo / line / kind / docNo(认不出或老码没有 ⇒ 空串);
  *   · 空串 ⇒ 全空,调用方照常提示"请先扫描或输入工单号"。
  *
  * @param {string} raw 扫码枪 / 手输 / 壳里回传的原串
- * @returns {{ wo: string, line: number, kind: '组装'|'混料'|'' }}
+ * @returns {{ wo: string, line: number, kind: '组装'|'混料'|'', docNo: string }}
  */
 export function locateQueryOf(raw) {
   const text = String(raw == null ? '' : raw).trim()
-  if (!text) return { wo: '', line: 0, kind: '' }
-  if (!text.includes('@')) return { wo: text, line: 0, kind: '' }   // 纯工单号/领料单号
+  if (!text) return { wo: '', line: 0, kind: '', docNo: '' }
+  if (!text.includes('@')) return { wo: text, line: 0, kind: '', docNo: '' }   // 纯工单号/领料单号
   const p = parseWorkOrderCode(text)
-  if (!p.ok) return { wo: text, line: 0, kind: '' }
-  return { wo: p.wo, line: Number(p.line) || 0, kind: p.kind || '' }
+  if (!p.ok) return { wo: text, line: 0, kind: '', docNo: '' }
+  return { wo: p.wo, line: Number(p.line) || 0, kind: p.kind || '', docNo: p.docNo || '' }
 }
 
 export { makeBatchRows, autoAllocateFifo, isNonFifo, selectedBatchRows }

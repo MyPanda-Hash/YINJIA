@@ -173,6 +173,8 @@ test('生产退料明细页:文案都有英文译名 + 扫料解锁/提交走对
   // 扫物料码只解锁(/returnScan),提交才落库(/submitReturn)—— 与生产领料、扫码混料同一套
   assert.match(vue, /\/px\/mobilePick\/returnScan/, '扫物料码必须走 /returnScan(只取可退量)')
   assert.match(vue, /\/px\/mobilePick\/submitReturn/, '提交必须走 /submitReturn')
-  assert.match(vue, /\/px\/mobilePick\/doc/, '明细页取数必须走 /doc(抬头 + 领料明细)')
+  // 2026-12-11(方案 §3.6):退料对象从「一张领料单」改成「一个工单行」——
+  //   分批/多轮后同一工单行有好几张单,按单取数会漏批次 ⇒ 取数改走 /returnDoc(按工单行聚合)。
+  assert.match(vue, /\/px\/mobilePick\/returnDoc/, '明细页取数必须走 /returnDoc(按工单行聚合的抬头 + 领料明细)')
   assert.match(vue, /:disabled="!progress\.ok"/, '提交按钮必须按「本次退料合计>0」置灰')
 })

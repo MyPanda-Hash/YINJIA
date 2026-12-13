@@ -1,0 +1,5 @@
+chore: 前端静态产物同步(扫码领料用料表/分批/混料多轮)
+
+backend/src/main/resources/static 是部署包的前端来源,与 frontend/dist 同步。
+本次含:MobilePickCreate 用料表、MobilePickList 类型筛选与批次标、MobilePickDoc 提交本批/结单/轮次、
+MobileReturnDoc 走 /returnDoc,以及 en/ja 新增文案。

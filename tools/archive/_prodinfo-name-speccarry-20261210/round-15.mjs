@@ -1,0 +1,10 @@
+const task = await taskSpace("prodinfo-name-spec-carry-20261210");
+const page = task.page('p2');
+await page.click('text="YINJIA-MES"');
+await page.waitForTimeout(500);
+await page.fill('input[placeholder="请输入登录账号"]', 'admin');
+await page.fill('input[placeholder="请输入登录密码"]', '123456');
+await page.click('text="进入系统"');
+await page.waitForTimeout(4000);
+console.log(await page.evaluate(() => ({ hash: location.hash, title: document.title, body: document.body.innerText.slice(0, 160) })));
+console.log(await page.screenshot({ path: 'C:/Users/vigna/ego/prodinfo-name-spec-carry-20261210/round-15-loggedin.png' }));

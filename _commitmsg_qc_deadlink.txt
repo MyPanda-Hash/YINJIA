@@ -1,0 +1,19 @@
+fix: 待检验目录「挂靠单据已作废」给出原因提示并允许关闭死行
+
+现场 IJ-2026-12-0003:检验单被删后,自动生成的检验数据记录仍活着,目录行
+「完成检验」永远报"尚未审批(已作废)"、「删除记录」又被守卫拒绝 ⇒ 死行,
+而作废单不进列表,用户看不到任何原因。
+
+口径(用户确认「检验数据记录需要存在提示,说明是什么原因」):
+· 检验单 / 检验数据记录互不连坐,两张都保留(记录里有已审核数据,删它是人的决定);
+· 目录行保留:行上红标 + 常驻原因(哪张单、何时、被谁作废),完成检验先弹原因;
+· 删除记录:任一侧已作废即放行(后端守卫同步放宽),两侧都活仍拦;
+· 检验报告纸面:关联来料检验单已作废时常驻提示条(记录保留,不影响查看/打印)。
+
+实现:
+· 后端 QcCatalogService.completeRow 专属文案 + assertNoLinkedDocs 放宽 +
+  deadLinksOf/docStatusOf;新增只读 QcCatalogController(/api/px/qc/catalog/deadLinks、/docStatus);
+· 前端 qcCatalogApi.js / qcCatalogDeadLinks.js + QcCatalogSheet/QcInspRecSheet 接线;
+· en.js 7 条译名;新增 qcCatalogDeadLink.test.js(7 条全绿);
+· 迁移 migrate-qc-catalog-deadlink-20261211.sql:只关「同物料+同批次已另有完成检验行」
+  的重复死行(正式库 85/86),两账套已执行并记账(SHA-256 99477af1…bebfb8)。

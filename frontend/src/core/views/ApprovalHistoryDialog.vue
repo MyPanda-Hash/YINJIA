@@ -13,7 +13,13 @@
           <el-tag v-if="row.selfAudit" size="small" type="warning" style="margin-left:4px">{{ tt('自审') }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作人" prop="operator" width="110" />
+      <!-- 2026-12-12 用户报障「填写人是李梓维，为什么显示 lily」：operator 是**登录账号**，
+           这里显示「姓名（账号）」；取不到姓名就退回账号本身（历史迁移账号可能已不在 yj_user）。 -->
+      <el-table-column label="操作人" width="170">
+        <template #default="{ row }">
+          <span class="op-name">{{ operatorText(row) }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="结果" width="90">
         <template #default="{ row }">{{ resultLabel(row) }}</template>
       </el-table-column>
@@ -38,6 +44,16 @@ const props = defineProps({
   formNo: String,
 })
 const emit = defineEmits(['update:modelValue'])
+
+/** 操作人显示：姓名（账号）；姓名缺失时只显示账号，账号也为空显示「-」。 */
+function operatorText(row) {
+  const acc = String(row?.operator || '').trim()
+  const name = String(row?.operatorName || '').trim()
+  if (!acc && !name) return '-'
+  if (!name) return acc
+  if (!acc) return name
+  return name + '（' + acc + '）'
+}
 
 const records = ref([])
 const loading = ref(false)

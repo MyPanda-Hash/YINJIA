@@ -33,6 +33,10 @@ import java.util.Map;
  *       并写一条修改记录(复用 yj_doc_modify_log,由既有「修改记录」按钮展示)。</li>
  *   <li><b>守卫</b>:挂靠单据反审核时若目录行已完成 → 拒绝并提示先在目录点「修改」;
  *       删除目录行时若两个挂靠单据仍在 → 拒绝并提示先删除它们。</li>
+ *   <li><b>挂靠单据已作废(2026-12-11)</b>:检验单 / 检验数据记录**互不连坐**,可分别删除;
+ *       任一侧作废后目录行<b>保留</b>并给出人话原因(哪张单、何时、谁作废的),「完成检验」明确拒绝,
+ *       「删除记录」放行 —— 不再出现"删不掉又完不成"的死行。原因通过
+ *       {@link #deadLinksOf(String)} 下发给纸面 / {@link #docStatusOf(String, String)} 下发给报告纸面。</li>
  * </ol>
  *
  * <p>依赖刻意保持极轻(JdbcTemplate + FormNoService),不反向依赖 ButtonService,
@@ -266,10 +270,20 @@ public class QcCatalogService {
         }
         String inspNo = str(row.get("检验单号")), recNo = str(row.get("检验数据记录单号"));
         if (inspNo.isBlank()) throw new IllegalStateException("该目录行没有关联检验单,无法完成");
+        // 2026-12-11:挂靠单据"已作废"要给**专属提示**,不能再说"尚未审批"——
+        // 作废单不进列表、也没有复活入口,再说"请先完成检验单审核"等于让人去点一个不存在的东西。
+        if ("已作废".equals(inspStatus)) {
+            throw new IllegalStateException(deadReason("关联检验单", inspNo, INSP_PANEL)
+                    + "，本行无法完成检验：请删除本目录行（该批要重新检验时，从送料暂收单重新生单会生成新的检验单与目录行；原记录保留不动）");
+        }
         if (!"已审核".equals(inspStatus)) {
             throw new IllegalStateException("关联检验单 " + inspNo + " 尚未审批(当前:" + inspStatus + "),请先完成检验单审核");
         }
         if (recNo.isBlank()) throw new IllegalStateException("该目录行没有关联检验数据记录,无法完成");
+        if ("已作废".equals(recStatus)) {
+            throw new IllegalStateException(deadReason("关联检验数据记录", recNo, REC_PANEL)
+                    + "，本行无法完成检验：请删除本目录行，或补建检验数据记录后再完成");
+        }
         if (!("已归档".equals(recStatus) || "已审核".equals(recStatus))) {
             throw new IllegalStateException("关联检验数据记录 " + recNo + " 尚未审批(当前:" + recStatus + "),请先完成报告审批/归档");
         }
@@ -336,22 +350,27 @@ public class QcCatalogService {
     }
 
     /**
-     * 删除守卫(单向,用户口径):删除目录行时,若挂靠的检验单 / 检验数据记录**还活着** → 拒绝,
-     * 提示先删除这两个挂靠单据。
+     * 删除守卫(用户口径,2026-12-11 修订):
+     * 挂靠的检验单 / 检验数据记录**两侧都还活着**才拒绝删除本目录行;
+     * **任一侧已作废(或已不存在)** ⇒ 本行已失去挂靠,放行删除 —— 且**不连带作废另一侧**
+     * (检验数据记录里有已审核的质量数据,删它是人的决定,不是删目录行的副产品)。
      *
-     * <p><b>2026-12-07 修正「已作废也算仍在」</b>:判活原先只看业务表 {@code asp_cancel}(作废单据
-     * 走的是 {@code yj_doc_status.canceled='Y'},业务表一字节不动)⇒ 两张单据都已作废,这里仍判"活着"
-     * 拒绝删除;而作废单又不出现在列表里、没有删除入口 ⇒ 目录行永久删不掉(现场报障)。
-     * 现在与全库状态机同口径:业务行还在 **且** 状态表未作废,才算活着。</p>
+     * <p>为什么改:2026-12-07 的判活只按"业务行还在 且 状态表未作废",于是出现
+     * 「检验单已作废、记录还活着 ⇒ 目录行永远删不掉、又永远无法完成」的死锁
+     * (现场实例 IJ-2026-12-0003 / IJ-2026-12-0001 / IJ-2026-11-0004)。
+     * 现在:死锁行可以删;两侧都活的仍然拦住,提示先删单据。</p>
      */
     public void assertNoLinkedDocs(Long rowId) {
         Map<String, Object> row = rowOf(rowId);
-        List<String> alive = new ArrayList<>();
         String inspNo = str(row.get("检验单号")), recNo = str(row.get("检验数据记录单号"));
-        if (!inspNo.isBlank() && docAlive("qc_insp", INSP_PANEL, inspNo)) alive.add("检验单 " + inspNo);
-        if (!recNo.isBlank() && docAlive("qc_insp_rec", REC_PANEL, recNo)) alive.add("检验数据记录 " + recNo);
-        if (!alive.isEmpty()) {
-            throw new IllegalStateException("该目录行仍挂靠 " + String.join("、", alive) + ",请先删除仍挂靠的单据后再删除目录记录");
+        boolean inspAlive = !inspNo.isBlank() && docAlive("qc_insp", INSP_PANEL, inspNo);
+        boolean recAlive = !recNo.isBlank() && docAlive("qc_insp_rec", REC_PANEL, recNo);
+        // 是否"明确失去挂靠"(有单号但对不上活单据);空单号不算失去挂靠(老数据没填,保持原判定)
+        boolean inspDead = !inspNo.isBlank() && !inspAlive;
+        boolean recDead = !recNo.isBlank() && !recAlive;
+        if ((inspAlive || recAlive) && !inspDead && !recDead) {
+            throw new IllegalStateException("该目录行仍挂靠 检验单 " + inspNo + "、检验数据记录 " + recNo
+                    + ",请先删除仍挂靠的单据后再删除目录记录");
         }
     }
 
@@ -401,6 +420,82 @@ public class QcCatalogService {
         assertNoLinkedDocs(rowId);
         return jdbc.update("UPDATE qc_catalog_detail SET asp_cancel='Y', asp_user2=?, asp_time2=GETDATE() WHERE id=?",
                 user, rowId);
+    }
+
+    // ==================== ④ 「挂靠单据已作废」的说明(2026-12-11) ====================
+
+    /**
+     * 某张目录单里**失去挂靠**的行(未完成检验,且检验单/检验数据记录有一侧已作废)。
+     *
+     * <p>用途:待检验目录纸面在行上标出「已作废」并给出人话原因 —— 用户口径
+     * 「检验数据记录需要存在提示,说明是什么原因」:记录不删、目录行不静默消失,
+     * 但必须让人看见"这张行为什么完不成、是哪张单在什么时候被谁作废的"。</p>
+     *
+     * @return 每行 {id, 物料名称, 物料编码, 批次号, 检验单号, 检验单作废, 检验数据记录单号, 记录作废, 提示}
+     */
+    public List<Map<String, Object>> deadLinksOf(String catalogDocNo) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (catalogDocNo == null || catalogDocNo.isBlank()) return out;
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, 物料名称, 物料编码, 批次号, 检验单号, 检验数据记录单号"
+                        + " FROM qc_catalog_detail WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'"
+                        + " AND ISNULL(检验状态,N'')<>? ORDER BY id",
+                catalogDocNo, ST_DONE);
+        for (Map<String, Object> r : rows) {
+            String inspNo = str(r.get("检验单号")), recNo = str(r.get("检验数据记录单号"));
+            boolean inspAlive = !inspNo.isBlank() && docAlive("qc_insp", INSP_PANEL, inspNo);
+            boolean recAlive = !recNo.isBlank() && docAlive("qc_insp_rec", REC_PANEL, recNo);
+            boolean inspDead = !inspNo.isBlank() && !inspAlive;
+            boolean recDead = !recNo.isBlank() && !recAlive;
+            if (!inspDead && !recDead) continue;
+            List<String> msg = new ArrayList<>();
+            if (inspDead) msg.add(deadReason("检验单", inspNo, INSP_PANEL));
+            if (recDead) msg.add(deadReason("检验数据记录", recNo, REC_PANEL));
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", r.get("id"));
+            m.put("物料名称", str(r.get("物料名称")));
+            m.put("物料编码", str(r.get("物料编码")));
+            m.put("批次号", str(r.get("批次号")));
+            m.put("检验单号", inspNo);
+            m.put("检验单作废", inspDead);
+            m.put("检验数据记录单号", recNo);
+            m.put("记录作废", recDead);
+            m.put("提示", String.join("；", msg));
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** 单张单据的作废信息(只读):{panel, no, canceled, cancelBy, cancelAt} —— 检验报告纸面提示用 */
+    public Map<String, Object> docStatusOf(String panel, String no) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("panel", panel);
+        out.put("no", no);
+        Map<String, Object> st = statusRow(panel, no);
+        out.put("canceled", "Y".equalsIgnoreCase(str(st.get("canceled"))));
+        out.put("cancelBy", str(st.get("cancel_by")));
+        out.put("cancelAt", str(st.get("cancel_at")));
+        return out;
+    }
+
+    /** 人话原因:「检验单 IJ-… 已于 2026-12-03 13:45 被 JXG 作废(删除单据)」 */
+    private String deadReason(String label, String no, String panel) {
+        Map<String, Object> st = statusRow(panel, no);
+        if (!"Y".equalsIgnoreCase(str(st.get("canceled")))) {
+            return label + " " + no + " 已不存在";
+        }
+        String by = str(st.get("cancel_by")), at = str(st.get("cancel_at"));
+        return label + " " + no + (at.isBlank() ? "" : " 已于 " + at)
+                + " 被 " + (by.isBlank() ? "操作人" : by) + " 作废(删除单据)";
+    }
+
+    /** yj_doc_status 一行(只取作废三列;取不到回空 Map) */
+    private Map<String, Object> statusRow(String panel, String no) {
+        if (panel == null || no == null || no.isBlank()) return Map.of();
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT TOP 1 canceled, cancel_by,"
+                        + " CONVERT(nvarchar(19), cancel_at, 120) AS cancel_at FROM yj_doc_status"
+                        + " WHERE panel_code=? AND doc_no=? ORDER BY CASE WHEN ISNULL(canceled,'N')='Y' THEN 0 ELSE 1 END, id DESC",
+                panel, no);
+        return rows.isEmpty() ? Map.of() : rows.get(0);
     }
 
     // ==================== 小工具 ====================

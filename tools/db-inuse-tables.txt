@@ -347,3 +347,6 @@ table:qc_bhc_cp_detail   # 不合格品处理单(成品)行表——面板 QC_BH
 table:qc_self_catalog   # 自制物料待检验目录头表(单单据身份,只有 1 行 ZJML-…;明细由只读视图 v_qc_self_catalog 从 qc_self_insp_rec 实时派生,不自存业务数据;2026-12-05 migrate-selfmade-insp-catalog-doc-20261205.sql 新建)
 view:v_qc_self_catalog   # 待检验目录（自制）只读视图(一行=一张仍在检验中的自制检验数据记录;单据式纸张目录 QC_SELF_CATALOG 取数,含 单据编号/检测物料类别/主批次/送检数量/检验状态/是否合格/检验数据记录单号/来源单号;2026-12-05 改写)
 view:v_qc_self_insp_rec_detail   # 检验数据记录明细表（自制）只读视图(一行=一条 ZZJY 记录;摊平 来源制程记录+子批次/主批次/三数量/检验结论/入库单/不合格品处理单;派生 检测物料类别/检验状态/是否合格/单据状态;QC_SELF_INSP_REC_DETAIL 取数;2026-12-05 新建)
+
+# ── 2026-12-11 扫码领料分批 + 混料多轮领料 ──
+table:wo_pick_round   # 手机扫码·生产领料 混料领料轮次台账(一行=混料台账的一次提交;轮次/领料单号/数量合计/幂等键/提交人时间;混料"一张单反复领"靠它,每轮一张材料出库单;2026-12-11 migrate-pick-batch-rounds-20261211.sql 新建)
