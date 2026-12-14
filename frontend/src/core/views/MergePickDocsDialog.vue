@@ -116,7 +116,7 @@
                      @change="load(1)">{{ tt('过滤已完成单据') }}</el-checkbox>
         <el-button size="small" type="primary" :loading="loading" @click="load(1)">{{ tt('查询') }}</el-button>
         <!-- 2026-12-15 用户口径:这个弹窗右上角要能切到「选择送货单」(图一红框位置) -->
-        <el-button size="small" plain @click="emit('pickDelivery')">{{ tt('选择送货单') }}</el-button>
+        <el-button size="small" plain @click="deliveryOpen = true">{{ tt('选择送货单') }}</el-button>
       </div>
 
       <!-- 表:一张单据占一组行,组内**一行一个物料**(2026-11-28 客户口径「和金蝶一样,一个单据,多个物料分行」) -->
@@ -262,10 +262,13 @@
       <el-button @click="close">{{ tt('取消') }}</el-button>
       <el-button type="primary" :disabled="!pickedNos.length" @click="confirm">{{ isDelivery ? tt('确定') : tt('加入合单') }}</el-button>
     </template>
+    <DeliverySourcePickDialog v-model="deliveryOpen"
+    @picked="(p) => emit('deliveryPicked', p)" />
   </el-dialog>
 </template>
 
 <script setup>
+import DeliverySourcePickDialog from './DeliverySourcePickDialog.vue'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
@@ -326,7 +329,10 @@ const props = defineProps({
   defaultDateFrom: { type: String, default: '' },
   defaultDateTo: { type: String, default: '' },
 })
-const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery'])
+
+/** 送货单选择弹窗(2026-12-15 用户口径:这个弹窗右上角直接进) */
+const deliveryOpen = ref(false)
+const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery', 'deliveryPicked'])
 
 /** 是否「合单送货单」模式:只改文案与"已添加"判定,选单/翻页/勾选逻辑与合单生单共用一份 */
 const isDelivery = computed(() => String(props.mode || 'merge') === 'delivery')
