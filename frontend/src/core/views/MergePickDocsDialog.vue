@@ -342,7 +342,8 @@ const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery', 'deliv
 function onDeliveryPickedUp(payload) {
   emit('deliveryPicked', payload)
   deliveryOpen.value = false
-  emit('closePick')
+  // 关掉**自己这个**「选择采购订单」弹窗(v-model),不要再发 close(那会把合单生单一起关掉)
+  emit('update:modelValue', false)
 }
 
 /** 是否「合单送货单」模式:只改文案与"已添加"判定,选单/翻页/勾选逻辑与合单生单共用一份 */
