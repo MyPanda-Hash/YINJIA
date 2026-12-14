@@ -115,6 +115,8 @@
                      :title="tt('勾选时隐藏整单已全部完成的单据；单行已完成不影响')"
                      @change="load(1)">{{ tt('过滤已完成单据') }}</el-checkbox>
         <el-button size="small" type="primary" :loading="loading" @click="load(1)">{{ tt('查询') }}</el-button>
+        <!-- 2026-12-15 用户口径:这个弹窗右上角要能切到「选择送货单」(图一红框位置) -->
+        <el-button size="small" plain @click="emit('pickDelivery')">{{ tt('选择送货单') }}</el-button>
       </div>
 
       <!-- 表:一张单据占一组行,组内**一行一个物料**(2026-11-28 客户口径「和金蝶一样,一个单据,多个物料分行」) -->
@@ -324,7 +326,7 @@ const props = defineProps({
   defaultDateFrom: { type: String, default: '' },
   defaultDateTo: { type: String, default: '' },
 })
-const emit = defineEmits(['update:modelValue', 'confirm'])
+const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery'])
 
 /** 是否「合单送货单」模式:只改文案与"已添加"判定,选单/翻页/勾选逻辑与合单生单共用一份 */
 const isDelivery = computed(() => String(props.mode || 'merge') === 'delivery')
