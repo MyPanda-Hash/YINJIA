@@ -45,6 +45,11 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    '单据编号过长': 'Document number is too long',
+    '已有审批记录的单据编号不能更改或复用': 'Document numbers with approval history cannot be changed or reused.',
+    '只有草稿可以修改单据编号': 'Only drafts can be renumbered.',
+    '单据编号已被占用，请换一个编号': 'This document number is in use. Choose another number.',
+    '改号已保存，未能重新打开单据，请按新编号查询': 'The new number was saved. Search for it to reopen the document.',
     // 生产全流程追溯
     '生产全流程追溯': 'Production traceability',
     '扫标签或输入工单号、产品编码、物料批次、混料单号、入库单号或箱码': 'Scan a label or enter a work order, product, lot, mix, receipt or carton code',

@@ -1,0 +1,22 @@
+// 外部两种样品纸面共用 DocSheet。空白行会自动带申请人，但申请人不是样品内容。
+export function stripBlankSampleRows(panel, detail) {
+  if (!['RD_SAMPLE_EXT', 'RD_SAMPLE_ND'].includes(panel) || !Array.isArray(detail?.items)) return detail
+  const items = detail.items.filter(row => row && (row.id != null ||
+    Object.entries(row).some(([k, v]) => !['申请人', '单据编号'].includes(k) && String(v ?? '').trim())))
+  return { ...detail, items }
+}
+
+// 深链和「查询单据」可能仍按旧号过滤。只在改号时跟随服务端的最终编号。
+export function followSavedNumber(oldNo, result, condition) {
+  const saved = String(result?.['编号'] ?? '').trim()
+  if (!saved || !oldNo || saved === String(oldNo)) return null
+  if (condition._docNo) condition._docNo = saved
+  return saved
+}
+
+// 仅翻译固定提示，其他错误可能带有业务数据。
+const numberErrors = new Set([
+  '请输入编号', '单据编号过长', '只有草稿可以修改单据编号', '来源已变化，请刷新后重试',
+  '已有审批记录的单据编号不能更改或复用', '单据编号已被占用，请换一个编号',
+])
+export const draftError = (message, tt) => numberErrors.has(message) ? tt(message) : message
