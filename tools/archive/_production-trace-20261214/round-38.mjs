@@ -1,0 +1,7 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+await page.click('text=B-46-09-1 · 折叠复合阻垢炭棒/滤芯')
+await page.waitForFunction(()=>document.querySelector('main strong')?.innerText.endsWith(' #1'))
+await page.click('text=只看有记录的环节')
+await page.waitForFunction(()=>!document.querySelector('main').innerText.includes('灌料记录'))
+console.log(await page.evaluate(()=>[document.querySelector('main strong').innerText,document.querySelector('main .active')?.innerText,document.querySelectorAll('main tbody tr').length]))

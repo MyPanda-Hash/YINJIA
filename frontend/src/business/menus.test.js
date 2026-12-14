@@ -465,15 +465,15 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
  *   所以这里钉「菜单树里不得再有这 7 张面板的入口/标题」,不是「面板已删」——
  *   恢复 = 放开 menus.js 里那 7 行 `【2026-12-01 隐藏】` 注释,届时本用例改回 11 项。
  */
-test('生产过程组 = 工序报工单/报工记录/完工明细/混料记录/半成品领料记录(2026-12-01 云端摘除七项记录类菜单入口)', () => {
+test('生产过程组保留五项原有记录，新增只读全流程追溯并复用生产工单权限', () => {
   const proc = menuTree.find((n) => n.code === 'prodProcess')
   // 2026-12-01 云端把 7 张记录类面板摘出菜单(PROD_ABN/DAY_REPORT/FEED_CONFIRM/MIX_RECORD/GRAN_RECORD/WH_RECORD/PACK_CONFIRM),
   // 合并 origin/main 时保留该决定;本地 2026-12-05 新增的「半成品领料记录」SEMI_PICK_LIST 照旧紧跟混料记录之后。
   assert.deepEqual((proc.children || []).map((c) => c.panelCode), [
-    'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'WO_MIXING_LIST', 'SEMI_PICK_LIST',
+    'WO_REPORT', 'WO_REPORT_LIST', 'WO_COMPLETION_LIST', 'WO_MIXING_LIST', 'SEMI_PICK_LIST', 'WORK_ORDER_LIST',
   ])
   assert.deepEqual((proc.children || []).map((c) => c.title), [
-    '工序报工单', '报工记录', '完工明细', '混料记录', '半成品领料记录',
+    '工序报工单', '报工记录', '完工明细', '混料记录', '半成品领料记录', '生产全流程追溯',
   ])
   // 摘的是菜单入口,不是面板 ⇒ 全树范围内都不得再出现这 7 个面板码/标题
   const all = JSON.stringify(menuTree)

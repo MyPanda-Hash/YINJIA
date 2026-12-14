@@ -1,0 +1,6 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+await page.click('@261')
+await page.waitForFunction(()=>document.body.innerText.includes("Production traceability"),undefined,{timeout:5000}).catch(()=>{})
+console.log(await page.evaluate(()=>[document.querySelector('main')?.innerText.slice(0,800),document.querySelector('form input')?.placeholder]))
+console.log((await page.snapshot()).slice(420,740))

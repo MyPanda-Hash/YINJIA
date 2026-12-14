@@ -1,0 +1,8 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+await page.fill('form input','FI-2026-11-0010')
+await page.press('form input','Enter')
+await page.waitForFunction(()=>document.querySelector('main .matched button')?.innerText==='FI-2026-11-0010')
+await page.click("loc=role:button[name='FI-2026-11-0010'] >> nth=0")
+await page.waitForFunction(()=>location.hash.includes('/FINISH_IN'))
+console.log(await page.url())

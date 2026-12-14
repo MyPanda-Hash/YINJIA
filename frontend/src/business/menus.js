@@ -651,6 +651,7 @@ export const menuTree = [
       //   和混料记录一样的记录表在电脑端。」⇒ 与「混料记录」同一个位置、同一种形态(只读报表,flat 直连
       //   wo_semi_pick,面板码 SEMI_PICK_LIST);手机端「半成品领料」提交的记录就落在这张表里。
       { code: 'semiPickList', title: '半成品领料记录', path: '/panelx/list/SEMI_PICK_LIST', panelCode: 'SEMI_PICK_LIST', icon: 'List' },
+      { code: 'productionTrace', title: '生产全流程追溯', path: '/prod/plan/productionTrace', panelCode: 'WORK_ORDER_LIST', icon: 'Connection' },
       // 【2026-12-01 云端隐藏(合并 origin/main 时保留其决定)】下列三项记录类面板不再占左栏菜单:
       //   { code: 'granRecord', title: '造粒记录', path: '/panelx/list/GRAN_RECORD', panelCode: 'GRAN_RECORD', operationName: '新增流程' },
       //   { code: 'whRecord', title: '无黑处理登记', path: '/panelx/list/WH_RECORD', panelCode: 'WH_RECORD', operationName: '新增流程' },

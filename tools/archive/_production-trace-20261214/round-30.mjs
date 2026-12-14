@@ -1,0 +1,10 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+const shot=async (name)=>{
+const w=await page.cdp('Browser.getWindowForTarget',{})
+await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-prod-trace-20261214-1441/'+name+'.png'})
+}; await shot('semi')
+await page.click("loc=role:button[name='PL2612080001']")
+await page.waitForFunction(()=>location.hash.includes("WO_MIXING_LIST"))
+console.log(await page.url())

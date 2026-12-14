@@ -1,0 +1,5 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+await page.goto('http://127.0.0.1:5186/#/prod/plan/productionTrace')
+await page.waitForFunction(()=>document.body.innerText.includes('最近工单行'),undefined,{timeout:6000}).catch(()=>{})
+console.log((await page.snapshot()).slice(-1300))

@@ -147,6 +147,7 @@ const routes = [
       { path: 'prod/plan/workOrderBoard', component: () => import('@/views/modules/plan/WorkOrderBoard.vue'), meta: { title: '工单排产', code: 'workOrderBoard', panelCode: 'WORK_ORDER_BOARD' } },
       // 工单排产·列表(2026-09-24,参考旧系统 ProSchedulingController 报表式列表页)
       { path: 'prod/plan/workOrderList', component: () => import('@/views/modules/plan/WorkOrderList.vue'), meta: { title: '工单排产·列表', code: 'workOrderList', panelCode: 'WORK_ORDER_LIST' } },
+      { path: 'prod/plan/productionTrace', component: () => import('@/views/modules/plan/ProductionTrace.vue'), meta: { title: '生产全流程追溯', code: 'productionTrace', panelCode: 'WORK_ORDER_LIST' } },
       // 新增生产工单·**整页编制**(2026-11-13 方案 A:替换原 WorkOrderCreateDialog 弹窗 + 保存草稿;
       //   用户口径「是否用页面形式更好?」→ 整页)。?draftId=<草稿id> = 草稿箱「继续编辑」回填;
       //   ?kind=临时 = 直接落在临时工单页签。页面级动作权限沿用 WORK_ORDER_LIST 的 create 词,

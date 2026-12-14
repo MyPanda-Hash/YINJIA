@@ -1,0 +1,5 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+await page.click('@102')
+await page.waitForURL('**/panelx/list/FINISH_IN?docNo=FI-2026-11-0010',{timeout:3000}).catch(()=>{})
+console.log(await page.url(),(await page.snapshot()).slice(420,1250))

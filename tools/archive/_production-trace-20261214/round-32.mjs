@@ -1,0 +1,5 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+await page.goto('http://127.0.0.1:18147/#/prod/plan/productionTrace')
+await page.waitForFunction(()=>document.querySelector('form input'))
+console.log((await page.snapshot()).split('\n').filter(s=>/登录账号|登录密码|进入系统|生产全流程/.test(s)))

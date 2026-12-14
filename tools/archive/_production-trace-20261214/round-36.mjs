@@ -1,0 +1,5 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+await page.click('text="GD-2026-10-0228 #1"')
+await page.waitForFunction(()=>document.querySelector('main strong')?.innerText.includes('0228 #1'),undefined,{timeout:4500})
+console.log(await page.evaluate(()=>document.querySelector('main').innerText.slice(0,270)))

@@ -1,0 +1,5 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+console.log((await page.snapshot()).split('\n').filter(s=>s.includes('切换语言')))
+await page.click("loc=role:button[name='切换语言']")
+console.log((await page.snapshot()).slice(-490))

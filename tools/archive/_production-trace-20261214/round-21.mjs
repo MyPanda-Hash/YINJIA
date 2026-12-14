@@ -1,0 +1,12 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+const shot=async (name)=>{
+const w=await page.cdp('Browser.getWindowForTarget',{})
+await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-prod-trace-20261214-1441/'+name+'.png'})
+};await shot('en')
+await page.click("loc=role:button[name='Switch language']")
+await page.click('text=日本語 (ja)')
+await page.waitForFunction(()=>document.body.innerText.includes('生産全工程'))
+console.log(await page.evaluate(()=>document.querySelector('main')?.innerText.slice(0,710)))
+console.log((await page.snapshot()).slice(432,652))

@@ -177,7 +177,8 @@
  * 出纸:工具栏「打印」→ `business/print-formats.js#mixSheetHtml`(A4 横向)。
  * 纯逻辑(列契约 / rowspan / 单元格取值)在 `business/mixRecordRows.js`。
  */
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Expand, Fold, Printer, Search } from '@element-plus/icons-vue'
 import request from '@core/request'
@@ -386,7 +387,21 @@ async function recordPrinted(no) {
   }
 }
 
-onMounted(() => load(1))
+// 追溯按原锅单号打开，避免切到同一主单的另一锅。
+const route = useRoute()
+async function loadSelection(page) {
+  const no = String(route.query.docNo || '').trim()
+  if (!no) return load(page)
+  keyword.value = no
+  dateFrom.value = dateTo.value = ''
+  sheet.value = null
+  await load(1)
+  if (canView.value && route.query.docNo === no) await selectDoc({ 单据编号: no })
+}
+onMounted(() => loadSelection(1))
+watch(() => route.query.docNo, (no, prev) => {
+  if (route.meta.panelCode === PANEL && no && prev) loadSelection(1)
+})
 
 /**
  * keep-alive 下切回本页签时**重拉当前页**(与手机端列表页 onActivated 同一条理由):
@@ -396,7 +411,7 @@ onMounted(() => load(1))
 let activatedOnce = false
 onActivated(() => {
   if (!activatedOnce) { activatedOnce = true; return }
-  load(pageNo.value)
+  loadSelection(pageNo.value)
 })
 </script>
 

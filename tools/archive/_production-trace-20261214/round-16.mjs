@@ -1,0 +1,8 @@
+const task = await useTaskSpace('production-trace-1441')
+const page=task.page('p1')
+await page.goto('http://127.0.0.1:5186/#/prod/plan/productionTrace')
+await page.waitForFunction(()=>document.querySelector('main strong'))
+await page.fill('form input','GD-2026-10-0228#1')
+await page.press('form input','Enter')
+await page.waitForFunction(()=>document.querySelector('main strong')?.innerText.includes('0228'))
+console.log((await page.snapshot()).split('\n').filter(s=>s.includes('记录的环节')||s.includes('切换语言')))
