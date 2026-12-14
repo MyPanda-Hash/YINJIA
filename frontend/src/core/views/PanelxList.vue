@@ -13933,7 +13933,7 @@ async function onButton(action) {
       // 头单号键随面板而异(PU_ORDER=单据编号,QC_RETURN=单号/编号,见 PxController 纸张右上角注释)
       if (!doc['单据编号'] && !doc['单号'] && !doc['编号']) return ElMessage.warning(tt('未取到单据数据'))
       if (action === '打印采购订单') printPuOrder(doc, lines)
-      // 无金额版 = 送货单(2026-12-15 起不再带二维码;出纸函数仍是 async ⇒ await)
+      // 无金额版 = 送货单，等待页头二维码生成。
       else if (action === '打印订单无金额') await printPuOrderNoAmount(doc, lines)
       else printQcReturn(doc, lines)
     } catch (e) {

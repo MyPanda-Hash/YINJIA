@@ -7,10 +7,10 @@
  * 浏览器**没有**任何 API 能读到打印机的纸型/方向(Chrome 的打印预览也不把设置暴露给页面),
  * 所以"自动识别打印机是横纸还是竖纸"在技术上做不到。能做到的是把选择权显式化:
  * <ol>
- *   <li>`auto`(默认)—— **不跟打印机抢**:让浏览器按打印机默认纸排版,我们在纸面上只声明边距。
+ *   <li>`auto`(默认)跟随打印机纸型和方向，`autoP` / `autoL` 只指定方向。
  *       驱动默认纸配对了(联单机默认 241×140 横向),印出来就是横的正的;</li>
  *   <li>`A4` / `A4L` —— 明确声明横竖,给"驱动默认纸是 A4、但实际纸不一样"的机器用;</li>
- *   <li>`ROLL241` —— 针式联单机(241×140 连续纸)专用。</li>
+ *   <li>`ROLL241` / `ROLL241P` —— 针式联单机(241×140 连续纸)，默认横向。</li>
  * </ol>
  * 选择按账号记忆(`localStorage`),下一次打开同一账号的打印弹窗自动回填 —— 这就是"自动"的落点:
  * **选一次,以后自动**。真正换机器/换纸时改一次即可。
@@ -24,24 +24,36 @@
  * 的"低/中/高密度单"分级),由各模板自己决定,免得 17 列的混料记录被加字号挤爆。
  */
 
-/**
- * 可选纸型。`id` 存进 localStorage,`css` 是塞进 `@page` 的内容(空 = 不动纸型)。
- * @type {{id:string,label:string,css:string}[]}
- */
+/** 纸型 id 同时是切换纸型时的默认档。旧版存储值保持原方向，无需迁移。 */
+export const PAPER_SIZES = [
+  { id: 'auto', label: '自动(跟随打印机)' },
+  { id: 'A4', label: 'A4' },
+  { id: 'ROLL241', label: '241×140 联单(针式机)' },
+]
+
+/** 每个档位对应一个纸型和方向，打印、回填都使用同一个 id。 */
 export const PRINT_PAPERS = [
   // `auto` 也**显式写一条** `@page{size:auto}`:模板自己大多声明了 A4,不写这条就盖不掉
   // ⇒ "跟随打印机"变成"还是 A4"。`size:auto` = 用打印机默认纸,这才是真的自动。
   // (margins 不在 auto 里声明,模板自己的 `margin:…` 仍然生效 —— @page 是**逐描述符**级联的)
-  { id: 'auto',    label: '自动(跟随打印机)', css: 'size:auto' },
-  { id: 'A4',      label: 'A4 纵向',          css: 'size:A4 portrait;margin:10mm' },
-  { id: 'A4L',     label: 'A4 横向',          css: 'size:A4 landscape;margin:8mm' },
-  { id: 'ROLL241', label: '241×140 联单(针式机)', css: 'size:241mm 140mm;margin:4mm' },
+  { id: 'auto',     size: 'auto',    direction: '自动', css: 'size:auto' },
+  { id: 'autoP',    size: 'auto',    direction: '纵向', css: 'size:portrait' },
+  { id: 'autoL',    size: 'auto',    direction: '横向', css: 'size:landscape' },
+  { id: 'A4',       size: 'A4',      direction: '纵向', css: 'size:A4 portrait;margin:10mm' },
+  { id: 'A4L',      size: 'A4',      direction: '横向', css: 'size:A4 landscape;margin:8mm' },
+  { id: 'ROLL241P', size: 'ROLL241', direction: '纵向', css: 'size:140mm 241mm;margin:4mm' },
+  { id: 'ROLL241',  size: 'ROLL241', direction: '横向', css: 'size:241mm 140mm;margin:4mm' },
 ]
+
+export function paperSize(id) {
+  return PRINT_PAPERS.find((p) => p.id === id)?.size ?? 'auto'
+}
 
 /** 纸型标签(弹窗/提示用) */
 export function paperLabel(id) {
-  const p = PRINT_PAPERS.find((x) => x.id === id)
-  return p ? p.label : PRINT_PAPERS[0].label
+  const profile = PRINT_PAPERS.find((p) => p.id === id) ?? PRINT_PAPERS[0]
+  const label = PAPER_SIZES.find((p) => p.id === profile.size).label
+  return profile.id === 'auto' || profile.id === 'ROLL241' ? label : label + ' ' + profile.direction
 }
 
 /**

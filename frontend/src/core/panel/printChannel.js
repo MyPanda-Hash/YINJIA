@@ -35,7 +35,7 @@ let pendingCleanup = null
  * @param {string} title 打印期间的 document.title(打印页眉/另存 PDF 的默认文件名)
  * @param {string} bodyHtml 待打印内容(可带 <style>);建议自带 `@page{size:…}` 控制纸张
  * @param {Object} [opts] 可选项
- * @param {string} [opts.paper] 纸型/方向覆盖:`auto|A4|A4L|ROLL241`(见 `printProfile.PRINT_PAPERS`)。
+ * @param {string} [opts.paper] 纸型及打印方向档位(见 `printProfile.PRINT_PAPERS`)。
  *   不传 = 不改纸型,按模板自带的 `@page`/打印机默认走。
  * @param {Function} [opts.onDone] **打印结束**(afterprint / 兜底清理)后回调一次。
  *   用途:调用方原来在 `window.print()` 之后**紧接着**刷新数据/重绘 —— 而打印对话框打开期间

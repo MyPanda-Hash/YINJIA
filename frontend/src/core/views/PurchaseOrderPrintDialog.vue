@@ -27,15 +27,7 @@
             <el-radio-button value="noamount">{{ tt('无金额') }}</el-radio-button>
           </el-radio-group>
         </span>
-        <!-- 纸型/方向(2026-12-09 用户口径「要能适应打印机自动调节横着打还是竖着打」):
-             浏览器拿不到打印机的纸型,所以把选择权交给用户一次、并记在本机。
-             「自动」= 不改纸型,按打印机默认纸排版(驱动默认纸配对了就印得对)。 -->
-        <span class="pup-chip pup-fmt">
-          {{ tt('纸型') }}：
-          <el-select v-model="paper" size="small" style="width:170px" @change="onPaperChange">
-            <el-option v-for="p in PRINT_PAPERS" :key="p.id" :label="tt(p.label)" :value="p.id" />
-          </el-select>
-        </span>
+        <PrintPaperSelect v-model="paper" class="pup-chip" />
       </div>
       <!-- 这句话是口径本身,别删:用户最容易误解的就是"是不是改了订单数量";
            末句是 2026-11-17 客户口径(未勾选的行置灰且不可填)的说明 -->
@@ -342,7 +334,8 @@ import { sumKeepScale } from '@core/panel/sumTotals'
 import { puOrderLineAmount } from '@core/panel/puPrintAmount'
 // 打印纸型/方向(2026-12-09):「自动」= 不改纸型、跟随打印机默认;其余显式钉死横竖。
 // 选择按**本机**记忆(同一台电脑的同一台打印机),换机器/换纸时改一次即可。
-import { PRINT_PAPERS, loadPaperPref, savePaperPref } from '@core/panel/printProfile'
+import { loadPaperPref } from '@core/panel/printProfile'
+import PrintPaperSelect from './PrintPaperSelect.vue'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
 
@@ -369,8 +362,7 @@ const lines = ref([])
 const fmt = ref('amount')
 const showAmount = computed(() => fmt.value === 'amount')
 /** 纸型/方向(2026-12-09):默认 `auto` = 跟随打印机;改了即记本机,下次自动回填 */
-const paper = ref(loadPaperPref())
-function onPaperChange(v) { savePaperPref(null, v) }
+const paper = ref('auto')
 /** 宽表(带金额 13 列,含 已送/已打印/剩余可打)按 1460px 排;小屏退回 96vw */
 const dlgWidth = 'min(1460px, 96vw)'
 const tableRef = ref(null)
@@ -620,6 +612,7 @@ const totalAmount = computed(() => {
 
 /** 开窗:版式回到「入口动作」的默认值,再取数 */
 async function onOpen() {
+  paper.value = loadPaperPref() // 合单弹窗可能刚改过本机纸型
   fmt.value = props.withAmount ? 'amount' : 'noamount'
   await load()
 }
@@ -782,7 +775,7 @@ async function confirm() {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false   // onDone 可能比下面的赋值先到(打印被拒/层摘得快)
-    // await:两个版式的出纸函数签名都是 async(2026-12-15 送货单去二维码后仍保持 async,调用点不必区分)
+    // 无金额送货单需等待页头二维码生成。
     const ok = await printFn(doc.value, printRows, {
       // 需方联系人/联系方式 = 弹窗里选的那一组(2026-11-11);无金额(送货单)不印签章框,给了也不用
       buyer: buyerOf(),
@@ -837,11 +830,12 @@ async function doReprint(row) {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false
-    await printFn(doc.value, printRows, {
+    const ok = await printFn(doc.value, printRows, {
       buyer: buyerOf(),   // 重打也用当前选中的需方联系人(2026-11-11)
       paper: paper.value,
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },
     })
+    if (!ok) return ElMessage.error(tt('重打失败'))
     ElMessage.success(`${tt('已重打（第 {n} 次）').replace('{n}', res['打印次数'] ?? '')} ${res['单据编号']}`)
     afterPrint = () => { loadRecords() }
     if (printDone || !document.getElementById('yj-print-host')) afterPrint()
@@ -867,7 +861,7 @@ async function doTwin(row) {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false
-    // await:两个版式的出纸函数签名都是 async(2026-12-15 送货单去二维码后仍保持 async,调用点不必区分)
+    // 无金额送货单需等待页头二维码生成。
     const ok = await printFn(doc.value, printRows, {
       buyer: buyerOf(),
       paper: paper.value,

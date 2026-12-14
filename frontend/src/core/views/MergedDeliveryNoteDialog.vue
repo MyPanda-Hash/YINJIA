@@ -32,6 +32,7 @@
         <span class="mdn-chip">{{ tt('供应商') }}：{{ supplier || '—' }}</span>
         <span class="mdn-chip">{{ tt('合单张数') }}：{{ docs.length }}</span>
         <span class="mdn-chip">{{ tt('明细行数') }}：{{ rowCount }}</span>
+        <PrintPaperSelect v-model="paper" class="mdn-chip" />
         <el-button type="primary" size="small" :disabled="!supplier" @click="pickVisible = true">
           {{ tt('选择单据') }}
         </el-button>
@@ -153,6 +154,8 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 import { sumKeepScale } from '@core/panel/sumTotals'
+import { loadPaperPref } from '@core/panel/printProfile'
+import PrintPaperSelect from './PrintPaperSelect.vue'
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
 
 const engine = usePanelRuntime()
@@ -174,6 +177,7 @@ const emit = defineEmits(['update:modelValue', 'printed'])
 const loading = ref(false)
 const busy = ref(false)
 const pickVisible = ref(false)
+const paper = ref('auto')
 /** 按订单分组:[{ sourceNo, status, header, lines: [...] }] */
 const docs = ref([])
 /** 勾选:{ 订单号: [行键] }(与合单生单同款存法,赋值即触发) */
@@ -275,6 +279,7 @@ async function onRowDblclick(row, column, event) {
 }
 
 async function onOpen() {
+  paper.value = loadPaperPref() // 沿用普通打印已保存的本机纸型，未设置时跟随打印机
   await load()
 }
 
@@ -458,6 +463,7 @@ async function confirm() {
     let afterPrint = null
     let printDone = false
     const ok = await engine.printPuDeliveryNoteMerged(doc, printRows, {
+      paper: paper.value,
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },
     })
     if (!ok) {
