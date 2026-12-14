@@ -22,30 +22,47 @@
       <span class="dsp-total">{{ tt('共') }} {{ total }} {{ tt('张送货单') }}</span>
     </div>
 
-    <el-table :data="rows" border size="small" height="420" highlight-current-row
-      @row-click="pick" @current-change="onCurrent">
+    <el-table :data="flatRows" border size="small" height="430" highlight-current-row
+      :span-method="spanOf" @row-click="pick" @current-change="onCurrent">
       <el-table-column width="44" align="center">
         <template #default="{ row }">
-          <el-radio v-model="pickedDocNo" :value="row.docNo" @change="pick(row)">&nbsp;</el-radio>
+          <el-radio v-if="row.__first" v-model="pickedDocNo" :value="row.docNo" @change="pick(row)">&nbsp;</el-radio>
         </template>
       </el-table-column>
       <el-table-column prop="docNo" :label="tt('送货单号')" min-width="140" />
-      <el-table-column prop="orderNo" :label="tt('采购订单号')" min-width="140" show-overflow-tooltip />
+      <el-table-column prop="orderNo" :label="tt('采购订单号')" min-width="136" show-overflow-tooltip />
       <el-table-column prop="supplier" :label="tt('供应商')" min-width="150" show-overflow-tooltip />
       <el-table-column prop="docDate" :label="tt('单据日期')" width="100" />
       <el-table-column prop="lineCount" :label="tt('行数')" width="56" align="center" />
       <el-table-column :label="tt('数量合计')" width="90" align="right">
         <template #default="{ row }">{{ num(row.totalQty) }}</template>
       </el-table-column>
-      <el-table-column :label="tt('材料码')" width="84" align="center">
+      <el-table-column :label="tt('材料码')" width="80" align="center">
         <template #default="{ row }">
           <el-tag v-if="row.labelDocs > 0" size="small" type="success">{{ tt('已打') }}</el-tag>
           <el-tag v-else size="small" type="info">{{ tt('未打') }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column :label="tt('操作')" width="96" align="center">
+      <el-table-column prop="行号" :label="tt('行号')" width="52" align="center" />
+      <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="104" show-overflow-tooltip />
+      <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="118" show-overflow-tooltip />
+      <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="104" show-overflow-tooltip />
+      <el-table-column prop="计量单位" :label="tt('单位')" width="50" align="center" />
+      <el-table-column :label="tt('本次送货数量')" width="106" align="right">
+        <template #default="{ row }">{{ num(row['送货数量']) }}</template>
+      </el-table-column>
+      <el-table-column :label="tt('赠品数量')" width="86" align="right">
+        <template #default="{ row }">{{ num(row['赠品数量']) }}</template>
+      </el-table-column>
+      <el-table-column :label="tt('批次号')" width="112">
+        <template #default="{ row }">{{ row['批次号'] || '—' }}</template>
+      </el-table-column>
+      <el-table-column :label="tt('生产日期')" width="104">
+        <template #default="{ row }">{{ row['生产日期'] || '—' }}</template>
+      </el-table-column>
+      <el-table-column :label="tt('操作')" width="86" align="center">
         <template #default="{ row }">
-          <el-button link type="primary" @click.stop="take(row)">{{ tt('带入') }}</el-button>
+          <el-button v-if="row.__first" link type="primary" @click.stop="take(row)">{{ tt('带入') }}</el-button>
         </template>
       </el-table-column>
       <template #empty>{{ tt('没有符合条件的送货单') }}</template>
@@ -57,7 +74,7 @@
     </div>
 
     <div class="dsp-foot">
-      <span class="dsp-hint">{{ tt('默认只列还没生成送料暂收单、且已打材料码的送货单') }}</span>
+      <span class="dsp-hint">{{ tt('默认只列还没生成送料暂收单、且已打材料码的送货单；一张单占一组行，组内一行一个物料') }}</span>
       <el-button @click="open = false">{{ tt('取消') }}</el-button>
       <el-button type="primary" :disabled="!current" @click="take(current)">{{ tt('带入到合单生单') }}</el-button>
     </div>
@@ -96,6 +113,30 @@ const hideUnlabeled = ref(true)
 const loading = ref(false)
 const current = ref(null)
 const pickedDocNo = ref('')
+/** 拍平成「一行 = 一个物料」,首行打 __first 供 spanOf 合并单据级列 */
+const flatRows = computed(() => {
+  const out = []
+  for (const g of rows.value) {
+    const ls = (g.lines && g.lines.length) ? g.lines : [{}]
+    ls.forEach((l, i) => {
+      out.push({
+        ...g, ...l, docNo: g.docNo, orderNo: g.orderNo, supplier: g.supplier,
+        docDate: g.docDate, lineCount: g.lineCount, totalQty: g.totalQty,
+        labelDocs: g.labelDocs, __first: i === 0,
+      })
+    })
+  }
+  return out
+})
+/** 前 8 列(0..7)单据级纵向合并,其余一行一份 */
+function spanOf({ row, columnIndex }) {
+  if (columnIndex <= 7) {
+    if (!row.__first) return [0, 0]
+    const g = rows.value.find((x) => x.docNo === row.docNo)
+    return [(g?.lines || []).length || 1, 1]
+  }
+  return [1, 1]
+}
 const num = (v) => {
   const n = Number(v)
   return Number.isFinite(n) ? String(Math.round(n * 10000) / 10000) : ''
@@ -147,8 +188,9 @@ function take(row) {
     ElMessage.warning(tt('这张送货单还没打材料码：批次号/生产日期已留空，带入后请手动补'))
   }
   const orderNos = []
+  const docOrder = String(row.orderNo || '').trim()
   for (const l of lines) {
-    const no = String(l['采购订单号'] || '').trim()
+    const no = String(l['采购订单号'] || docOrder || '').trim()
     if (no && !orderNos.includes(no)) orderNos.push(no)
   }
   if (!orderNos.length) {
