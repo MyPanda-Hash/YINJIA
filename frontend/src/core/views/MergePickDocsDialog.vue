@@ -263,7 +263,7 @@
       <el-button type="primary" :disabled="!pickedNos.length" @click="confirm">{{ isDelivery ? tt('确定') : tt('加入合单') }}</el-button>
     </template>
     <DeliverySourcePickDialog v-model="deliveryOpen"
-    @picked="(p) => emit('deliveryPicked', p)" />
+    @picked="onDeliveryPickedUp" />
   </el-dialog>
 </template>
 
@@ -332,7 +332,17 @@ const props = defineProps({
 
 /** 送货单选择弹窗(2026-12-15 用户口径:这个弹窗右上角直接进) */
 const deliveryOpen = ref(false)
-const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery', 'deliveryPicked'])
+/**
+ * 送货单选中后:把数据抛给「合单生单」,并**关掉自己这个「选择采购订单」弹窗**
+ * (2026-12-15 用户口径「选择送货单加入后,应该是跳转到合单生送料暂收这个界面」)
+ */
+function onDeliveryPickedUp(payload) {
+  emit('deliveryPicked', payload)
+  deliveryOpen.value = false
+  emit('update:modelValue', false)
+  emit('close')
+}
+const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery', 'deliveryPicked', 'close'])
 
 /** 是否「合单送货单」模式:只改文案与"已添加"判定,选单/翻页/勾选逻辑与合单生单共用一份 */
 const isDelivery = computed(() => String(props.mode || 'merge') === 'delivery')
