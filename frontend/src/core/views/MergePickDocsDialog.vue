@@ -115,8 +115,9 @@
                      :title="tt('勾选时隐藏整单已全部完成的单据；单行已完成不影响')"
                      @change="load(1)">{{ tt('过滤已完成单据') }}</el-checkbox>
         <el-button size="small" type="primary" :loading="loading" @click="onQuery">{{ tt('查询') }}</el-button>
-        <!-- 2026-12-15 用户口径:这个弹窗右上角要能切到「选择送货单」(图一红框位置) -->
-        <el-radio-group v-model="srcTab" size="small" style="margin-left: 8px">
+        <!-- 采购订单/送货单 分页**只给我们自己的系统用**;供应商侧(mode=delivery 的合单送货单、
+             或供应商会话锁定)不显示也切不过去(2026-12-15 用户口径) -->
+        <el-radio-group v-if="!isDelivery && !supplierLocked" v-model="srcTab" size="small" style="margin-left: 8px">
           <el-radio-button value="po">{{ tt('采购订单') }}</el-radio-button>
           <el-radio-button value="delivery">{{ tt('送货单') }}</el-radio-button>
         </el-radio-group>
@@ -761,7 +762,8 @@ function onQuery() {
 }
 
 function confirm() {
-  if (srcTab.value === 'delivery') {
+  // 送货单分页只对我们内部开放(供应商侧 mode=delivery / 供应商会话锁定 一律走采购订单逻辑)
+  if (srcTab.value === 'delivery' && !isDelivery.value && !props.supplierLocked) {
     const got = delTable.value?.take?.()
     if (!got) {
       ElMessage.warning(tt('请先勾选一张送货单'))
