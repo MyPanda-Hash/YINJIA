@@ -38,9 +38,6 @@
         <el-button v-if="merge" type="primary" size="small" @click="pickVisible = true">
           {{ tt('选择单据') }}
         </el-button>
-        <el-button size="small" type="primary" plain @click="deliveryPickOpen = true">
-          {{ tt('选择送货单') }}
-        </el-button>
         <span v-if="merge" class="gl-tip">{{ tt('选单加入合单：已加入的明细只补还没进来的行，不会重复') }}</span>
         <!-- 超送比例**只有采购订单这一跳有**(用户口径 2026-10-31:「除了采购订单,别的生单没有超送比例」)——
              送料暂收→检验/入库、销售订单→销售出库单 等一律不显示,上限就是剩余量 -->
