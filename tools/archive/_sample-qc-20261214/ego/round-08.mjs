@@ -1,0 +1,7 @@
+const task = await useTaskSpace('pick-main-material-20261104')
+const page = task.page('p1')
+console.log(await page.evaluate(()=>[location.hash,JSON.parse(localStorage.getItem('mes_factory')||'null')?.code]))
+await page.goto('http://localhost:5173/#/panelx/list/RD_SAMPLE_EXT')
+await page.waitForFunction(()=>document.querySelector('.sg-table')||location.hash.startsWith('#/login'),undefined,{timeout:8000}).catch(()=>{})
+console.log(await page.evaluate(()=>[location.hash,JSON.parse(localStorage.getItem('mes_factory')||'null')?.code]))
+console.log((await page.snapshot()).split('\n').filter(r=>r.includes('新增')||r.includes('为草稿')||r.includes('登录')||r.includes('管理员')||r.includes('测试库')||r.includes('YINJIA')).slice(0,18))

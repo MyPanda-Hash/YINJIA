@@ -5805,3 +5805,6 @@ migrate-finish-bin-20261214.sql
 
 # 来料不合格品处理单，规格型号右侧显示检验报告物料编码
 migrate-qc-tc-in-material-20261214.sql
+
+# 2026-12-14 外部样品单改号后重联原始明细，依据操作日志恢复来料检验单待审记录
+migrate-sample-qcinsp-recover-20261214.sql
