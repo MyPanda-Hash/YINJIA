@@ -1,10 +1,5 @@
-<!-- WorkOrderBoard.vue — 工单排产(2026-09-23 纠偏,替代「生产排产」平铺看板,参考旧系统工单排产页)
-     产线骨架:左侧=生产线档案**全部线**(与基础资料对应,停用线标记可查看);选中线 → 右侧正在运行的工单明细
-     (未完工/已完工/全部);勾选已排 → 批量调线(启用线)/转领料(默认 BOM×排产数量 生成领料单草稿,2026-10-14)。
-     无班别维度(用户拍板)。开线管理已按用户拍板去除(2026-09-24):本页只做 按线查看+调线+转领料,不含待排产池(排产入口单一=排产工作台)。
-     2026-11-12(用户报障「左侧边栏显示的数量和…本线排产数量…当前工序报工数量没有任何关联」):
-     左侧每线主数字从**成品口径** 未交量(排产−入库)改为**本线排产数量**,并加「已报 · 未完工」次行;
-     顶部统计三项同步改工序口径 —— 三处与右侧「未完工」页签明细同源(详见左栏注释)。
+<!-- WorkOrderBoard.vue — 工单排产。按工单号和行号只展示当前产线的未完工任务。
+     统计、日期格和排单计划与明细同源。历史记录从生产工单和追溯查看。
      2026-11-13(用户口径「增加一个原计划量/报工数,当天结束后未完成会进行提示」):
      日期格从「一个数」改成**原计划/报工**两数(例 715/15);日期 < 今天且报工 < 原计划 ⇒ 该格标红,
      页面顶部再给一行红色汇总(处数 + 合计欠产,悬停看明细),不弹窗。未完成的量由后端
@@ -48,14 +43,7 @@
          ⇒ 红条内容并进下面 .wb-unf 框(处数 + 原计划 − 报工 = 欠产 的算式照旧,明细在 :title 里)。 -->
 
     <div class="wb-body">
-      <!-- 左:各线「本线排产数量」+「已报/未完工」次行(2026-11-12 用户报障)───────────────────────
-           原话:「左侧边栏显示的数量和当前的生产线排产数量(本线排产数量)和当前工序报工数量没有任何关联」。
-           原因:主数字原先是**成品口径** 未交量(= 排产 − 入库),与右侧明细的工序口径毫无关系 ⇒
-           出现「左侧该线 0、右侧明细 5421 / 报工 1100」这种自相矛盾的现场。
-           现改为与右侧「未完工」页签明细**同一批行**的合计(接口 linesSummary 新增 3 个数字字段):
-             主数字 = 本线排产数量(字段暂缺 ⇒ 回退成品口径 未交量,不显示空白/NaN)
-             次行   = 已报完工量 · 本线未完工量(两个字段都缺 ⇒ 整行隐藏,不占高度)
-           左侧是产线骨架,口径固定按「未完工」页签,不随右侧页签切换(右侧切「已完工/全部」时只有顶部统计变)。 -->
+      <!-- 产线主数字、已报和未完工量均来自当前线未完工行。 -->
       <div class="wb-left">
         <div class="wb-left-head">{{ tt('工序/工艺') }} / {{ tt('生产线') }}</div>
         <!-- 按工序/工艺分组(2026-10-05,依《新系统产线命名.xlsx》):分发维度=生产线,功能分组=成型/切炭/组装 -->
@@ -76,7 +64,7 @@
               <span v-if="l.停用" class="wb-tag off-line">{{ tt('停用') }}</span>
             </div>
             <div class="wb-line-row">
-              <span class="wb-qty" :title="tt('本线排产数量(该线「未完工」页签明细合计,与右侧顶部统计同源)')">{{ num(lineQty(l)) }}</span>
+              <span class="wb-qty" :title="tt('本线未完工任务的计划数量合计')">{{ num(lineQty(l)) }}</span>
               <!-- 今日已排/日产能(2026-10-31):只显示、不拦截;未配产能的线明确写"未配",不显示 0 -->
               <span v-if="Number(l.日产能 || 0) > 0" class="wb-daycap"
                     :class="{ over: l.今日余量 != null && Number(l.今日余量) < 0 }"
@@ -87,7 +75,7 @@
             </div>
             <!-- 次行(2026-11-12):本线已报完工量 · 本线未完工量,与主数字同一批行(11px 灰字,210px 栏内单行省略) -->
             <div v-if="lineFlowText(l)" class="wb-line-sub"
-                 :title="tt('已报完工量·本线未完工量(本线排产−已报,按「未完工」页签口径)')">{{ lineFlowText(l) }}</div>
+                 :title="tt('已报完工量和剩余量仅统计当前线的未完工任务')">{{ lineFlowText(l) }}</div>
           </div>
         </template>
       </div>
@@ -100,9 +88,9 @@
           </span>
           <!-- 深链定位提示(2026-11-13,契约 CONTRACT.md §3.1):从「生产工序进度看板」点某道工序跳来时
                显示「已定位:工单号#行号 · 工序」,让用户知道为什么停在这一行;参数用完即摘,
-               提示只留到切产线/切片签/刷新(那些动作会 clearFocus) -->
+               提示只留到切产线/刷新(那些动作会 clearFocus) -->
           <span v-if="focusTip" class="wb-focus-tip" :title="focusTip">{{ focusTip }}</span>
-          <!-- 顶部统计(2026-11-12 改口径):三项全是**工序口径** = 右侧「未完工」页签明细行合计,
+          <!-- 顶部统计(2026-11-12 改口径):三项全是**工序口径** = 右侧未完工明细行合计,
                与左侧每线数字同源(选中哪条线,左侧该线主数字 = 这里的「本线排产数量」)。
                成品口径的未交量(排产−入库)不再冒充「未完工量」,只在 tooltip 里报合计供对账。 -->
           <span class="wb-ctx-stats" :title="ctxStatsTitle">
@@ -113,11 +101,6 @@
         <div class="wb-block">
           <div class="wb-head">
             <span class="wb-block-title">{{ tt('排产明细') }}——{{ sel.line || '-' }}</span>
-            <el-radio-group v-model="scope" size="small" @change="onScope">
-              <el-radio-button value="未完工">{{ tt('未完工') }}</el-radio-button>
-              <el-radio-button value="已完工">{{ tt('已完工') }}</el-radio-button>
-              <el-radio-button value="全部">{{ tt('全部') }}</el-radio-button>
-            </el-radio-group>
             <!-- 列设置(2026-11-18 用户口径「增加列设置,让用户可以调整当前查看的列和不查看的列」):
                  勾选决定这张明细表显示哪些列、拖动/▲▼ 调整列顺序;与订单结转、生产工单·列表共用系统级实现
                  (useReportColumns + /px/reportColumnSettings,panelCode=WORK_ORDER_BOARD),保存后刷新仍生效。
@@ -136,9 +119,6 @@
               <!-- 日排产(2026-10-29):日期列由后端按数据生成。
                    2026-10-31 用户口径「**当前不需要手填,能自动算就可以了**」⇒ 「保存日排产」按钮已撤,
                    日期格改**只读**:计划 = 工序计划量按「开工日→交期」自动均摊(DayPlanSpread)。 -->
-              <el-button v-if="canDo('unclose')" size="small" type="danger" plain :disabled="!checkedSched.length" @click="unclose">
-                {{ tt('取消结案') }}（{{ checkedSched.length }}）
-              </el-button>
               <el-button size="small" type="primary" plain :disabled="checkedSched.length !== 1" @click="openTrace">
                 {{ tt('追溯') }}
               </el-button>
@@ -214,7 +194,7 @@
                  点弹窗「保存」才落库,panelCode=WORK_ORDER_BOARD,与订单结转/生产工单列表同一套持久化)。
                  列定义(宽/对齐/排序/溢出省略/表头 tooltip/冻结)集中在 business/woBoardColumns.js,
                  本模板只负责"这一列的格子怎么画"(按 col.prop 分支)与日期列(数据驱动)的整组渲染。
-                 锁定列:选择框 / 工单号 / 生产状态(两端固定)—— 它们是行身份与页签判据,隐藏后按钮点不了、
+                 锁定列:选择框 / 工单号 / 生产状态(两端固定)—— 它们是行身份与生产状态,隐藏后按钮点不了、
                  也看不出为什么不能操作,故不进列设置。
                  冻结区(产品编码/产品规格/订单数量/客户)= 2026-11-08 用户口径「显示在前面冻结,方便看」,
                  顺序锁定、只能显隐(WO_BOARD_COLUMNS 的 frozen,弹窗里带锁)。 -->
@@ -281,7 +261,9 @@
                 <span v-else>{{ row[col.key || col.prop] }}</span>
               </template>
             </el-table-column>
-            <el-table-column :label="tt('生产状态')" prop="生产状态" width="90" fixed="right" />
+            <el-table-column :label="tt('生产状态')" prop="生产状态" width="90" fixed="right">
+              <template #default="{ row }">{{ row.生产状态 ? tt(row.生产状态) : '-' }}</template>
+            </el-table-column>
           </el-table>
 
         <!-- 合计框(2026-12-03 用户口径:「未完成数量在下方放入合计框内,参考模式为当前的这个
@@ -418,7 +400,7 @@ import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
 
 /**
  * 页面级动作权限(2026-10-16):页面面板 WORK_ORDER_BOARD
- * (可见/查询/调拨/撤回调拨/取消结案/打印;词表见后端 PagePanelRegistry)。
+ * (可见/查询/调拨/撤回调拨/打印;词表见后端 PagePanelRegistry)。
  * 未授权的按钮不渲染;「追溯」是只读查看,归「可见」不另设动作。
  */
 const permUser = useUserStore()
@@ -427,7 +409,6 @@ const canDo = (word) => canDoPerm(permUser, 'WORK_ORDER_BOARD', word)
 const day = ref(new Date().toISOString().slice(0, 10))
 const lineSummary = ref([])
 const sel = reactive({ line: '' })
-const scope = ref('未完工')
 const schedRows = ref([])
 const checkedSched = ref([])
 const s = ref({})
@@ -478,7 +459,7 @@ function num(v) { const n = Number(v || 0); return n ? n.toFixed(2).replace(/\.?
 /** 按量流转字段展示(2026-11-12):没数显示 '-'，0 照显示(缺口 0 有意义) */
 function flowNum(v) { return (v === null || v === undefined || v === '') ? '-' : num(v) }
 /**
- * 左侧每线**主数字**(2026-11-12):= 接口新字段「本线排产数量」(该线「未完工」页签明细行的计划量合计)。
+ * 左侧每线**主数字**(2026-11-12):= 接口新字段「本线排产数量」(该线未完工明细行的计划量合计)。
  * 字段暂缺(后端未升级/联调中)⇒ 回退成品口径「未交量」,绝不渲染空白或 NaN。
  */
 function lineQty(l) {
@@ -505,7 +486,7 @@ function err(e, f) { ElMessage.error(e?.response?.data?.message || tt(f)) }
 //   2026-11-12:它同时是左侧每线主数字的口径(接口 linesSummary 的 本线排产数量 = 同一批行合计),
 //   ⇒ 选中线时「左侧该线数字 = 顶部这里」;成品口径(Σ 未交量)见 selOutstanding(只进 tooltip)。
 const selQty = computed(() => schedRows.value.reduce((a, r) => a + Number((r.本线排产数量 ?? r.当前工序计划量) || 0), 0))
-/** 本线已报完工量合计(2026-11-12):与左侧次行同源 = 同一批「未完工」页签行,Σ 当前工序完工量 */
+/** 本线已报完工量合计(2026-11-12):与左侧次行同源 = 同一批未完工行,Σ 当前工序完工量 */
 const selDone = computed(() => schedRows.value.reduce((a, r) => a + Number(r['当前工序完工量'] || 0), 0))
 /** 本线未完工量合计(2026-11-12):**逐行** max(本线排产 − 已报, 0) 再相加 ——
  *  先加后减会把"某行超报"的富余抵掉别行的缺口,与左侧按行汇总的数字对不上。 */
@@ -602,7 +583,7 @@ function toggleLine(name, checked) {
 const selOutstanding = computed(() => schedRows.value.reduce((a, r) => a + (r.未交量 !== undefined ? Number(r.未交量 || 0) : Number(r.余量 || 0)), 0))
 /** 顶部统计 tooltip(2026-11-12):说清这是**工序口径**(与右侧明细表格同源),并交代成品口径未交量合计 */
 const ctxStatsTitle = computed(() => [
-  tt('工序口径:与右侧明细表格同源(当前页签下选中线的行合计;「未完工」页签时与左侧每线数字一致)'),
+  tt('按当前工序合计，与左侧所选产线及下方明细一致'),
   tt('本线已报完工量') + ' = Σ' + tt('当前工序完工量') + '；'
     + tt('本线未完工量') + ' = Σmax(' + tt('本线排产数量') + '−' + tt('当前工序完工量') + ',0)',
   tt('成品口径的未交量合计') + ' = ' + num(selOutstanding.value),
@@ -618,7 +599,7 @@ const overQty = computed(() => Number(s.value['今日超额合计'] || 0))
 function select(l) {
   clearFocus()
   sel.line = l.生产线
-  return loadScheduled().then(() => loadDayPlan())
+  return loadScheduled()
 }
 
 async function loadSummary() {
@@ -634,13 +615,24 @@ async function loadSummary() {
   } catch (e) { err(e, '查询失败') }
 }
 
+// 切线时先清掉旧行和欠产，迟到的请求不能把旧线任务画到新线。
+let scheduleSeq = 0
 async function loadScheduled() {
-  if (!sel.line) { schedRows.value = []; return }
+  const seq = ++scheduleSeq
+  const line = sel.line
+  schedRows.value = []
+  checkedSched.value = []
+  planDates.value = []
+  planToday.value = ''
+  lineCap.value = 0
+  dayTotal.value = {}
+  if (!line) return
   try {
-    const res = await request.post('/px/scheduleBoard/scheduled', { 生产线: sel.line, scope: scope.value })
-    // 日期列(2026-10-29):先给每行挂上空的日计划/日报工,模板里的 v-model 才有可写路径
+    const res = await request.post('/px/scheduleBoard/scheduled', { 生产线: line })
+    if (seq !== scheduleSeq || line !== sel.line) return
     schedRows.value = (res.data || []).map((r) => ({ ...r, 日计划: {}, 日报工: {} }))
-  } catch (e) { err(e, '查询失败') }
+    if (schedRows.value.length) await loadDayPlan()
+  } catch (e) { if (seq === scheduleSeq) err(e, '查询失败') }
 }
 
 async function loadStats() {
@@ -748,7 +740,7 @@ async function saveColumns() {
 const canDayPlan = computed(() => canDoAny(permUser, ['WORK_ORDER_LIST', 'WORK_ORDER_BOARD'], 'dayplan'))
 // ── 历史欠产汇总(2026-11-13 用户口径「当天结束后未完成会进行提示」)──────────────────
 //   判定全部在 business/dayPlan.js(historyShortfalls 只数 日期 < 今天 的格子,与格内 short 同口径);
-//   这里只做「当前页签明细行」的合计与 tooltip 文案。
+//   这里只做「本线未完工明细行」的合计与 tooltip 文案。
 //   ⚠ 后端没返回 row.原计划(老 jar/该日不在原计划区间)⇒ items 为空 ⇒ 汇总条 v-if 自然不渲染。
 //   2026-12-03(用户口径「未完成量和未提交量不应该一样吗」):汇总数改用 historyNet ——
 //   把今天以前**全部**日计划/日报工相减(超报抵扣),与「未完成数量」同口径;逐格明细仍用
@@ -782,7 +774,7 @@ const outCellFillTitle = computed(() =>
   tt('不在本行排产区间(开工日~计划完工日)内;点此填写当天数量,保存后会把预计完工日期改到这一天'))
 // ── 产能可见(2026-10-31,用户口径「产能只显示、不拦截;不影响实际排产量」)──────────────
 //   lineCap  = 产线档案 bs_prod_line.日产能(0/空 = 未配产能 ⇒ 不判超载);
-//   dayTotal = 该线每天已排合计(后端按 plang.scx 当前归属算,不分页签;含人工指定);
+//   dayTotal = 该线每天已排合计(后端按 plang.scx 当前归属算;含人工指定);
 //   超产能**只标红列头** —— 不弹窗、不改数、不禁填。
 const lineCap = ref(0)
 const dayTotal = ref({})
@@ -796,7 +788,7 @@ function openQuick(row, d) {
   quickVisible.value = true
 }
 /** 弹窗保存后:重拉排产明细 + 日计划(数量/日期/产线都可能变) */
-function afterQuickSaved() { loadScheduled().then(() => loadDayPlan()) }
+function afterQuickSaved() { loadAll() }
 
 function isManual(row, d) { return ((row.人工指定 || {})[d] ?? null) != null }
 /** 2026-12-03:历史日期 + 有已审报工 ⇒ 只读(判定在 business/dayPlan.js,两页共用) */
@@ -925,9 +917,12 @@ async function commitQty(row, d) {
 function isOverDay(d) { return isOverCapacity(dayTotal.value[d], lineCap.value) }
 
 async function loadDayPlan() {
-  if (!sel.line) { planDates.value = []; planToday.value = ''; lineCap.value = 0; dayTotal.value = {}; return }
+  const seq = scheduleSeq
+  const line = sel.line
+  if (!line) return
   try {
-    const data = await fetchDayPlan({ 生产线: sel.line, scope: scope.value })
+    const data = await fetchDayPlan({ 生产线: line })
+    if (seq !== scheduleSeq || line !== sel.line) return
     planDates.value = data['日期'] || []
     planToday.value = data['今天'] || ''
     lineCap.value = Number(data['产线产能'] || 0)
@@ -960,12 +955,6 @@ async function loadDayPlan() {
 // ⚠ 2026-10-31 最终口径:日计划默认由系统自动均摊,只允许「就地改某一天」(其余天按剩余量重摊);
 //   不再有「全量手填 + 保存日排产」那套入口。
 
-/** 页签(未完工/已完工/全部)变化:排产明细 + 日排产一起换(顺带清掉深链定位痕迹:换了页签行集就变了) */
-function onScope() {
-  clearFocus()
-  loadScheduled().then(() => loadDayPlan())
-}
-
 // ───────── 深链定位(2026-11-13,契约 CONTRACT.md §3.1)──────────────────────────────
 // 来源:「生产工序进度看板」点某道工序跳过来 ——
 //   /prod/plan/workOrderBoard?line=<生产线>&wo=<工单号>&rowid=<行id>&op=<工序>
@@ -979,8 +968,6 @@ function onScope() {
 //   ④ 参数**用完即摘**(router.replace 只删这 4 个 key),避免 keep-alive 回到本页被旧参数反复复写;
 //      同一页面再次从看板点别的工序进来(只变 query 不重新挂载)⇒ watch(route.query) 重新定位。
 //   ⚠ 找不到行 / 该线不在 linesSummary:ElMessage.warning + 摘参数后照常可用(不白屏、不死循环);
-//     其中「行在别处页签」(看板切了已完工/全部才点的工序)会先切本页既有的「全部」页签再找一次,
-//     真正不存在才 warning(见 consumeFocus 里第 ② 步的注释)。
 const route = useRoute()
 const router = useRouter()
 /** 深链 query 键(契约 §3.1 只这四个) */
@@ -1034,7 +1021,7 @@ function rowClassName({ row }) {
 function flowTip(row) {
   return flowChainTip(row && row.工序流转明细, { t: tt, fmt: flowNum, focusOp: focusOp.value })
 }
-/** 清掉定位痕迹(切产线/切片签/重新定位前调用) */
+/** 清掉定位痕迹(切产线/重新定位前调用) */
 function clearFocus() {
   focusKey.value = ''
   focusOp.value = ''
@@ -1073,18 +1060,12 @@ function stripFocusQuery() {
 /** 在已取到的 schedRows 里定位目标行:rowid 精确优先,其次 加工单号(+行号) */
 function findFocusRow(q) {
   const rows = schedRows.value || []
-  if (q.rowid !== undefined) {
-    const hit = rows.find((r) => String(r.行id) === String(q.rowid))
-    if (hit) return hit
-  }
+  if (q.rowid !== undefined) return rows.find((r) => String(r.行id) === String(q.rowid)) || null
   if (q.wo !== undefined) {
-    const same = rows.filter((r) => String(r.加工单号 ?? r.工单号 ?? '') === String(q.wo))
-    if (same.length === 1) return same[0]
     const ln = q['行号'] ?? q['rowno']
-    if (same.length > 1 && ln !== undefined) {
-      const hit = same.find((r) => String(r.工单行号 ?? '') === String(ln))
-      if (hit) return hit
-    }
+    const same = rows.filter((r) => String(r.加工单号 ?? r.工单号 ?? '') === String(q.wo)
+      && (ln === undefined || String(r.工单行号) === String(ln)))
+    if (same.length === 1) return same[0]
   }
   return null
 }
@@ -1140,29 +1121,19 @@ async function consumeFocus() {
     // ② 选中该线(既有 select:loadScheduled + loadDayPlan),等明细落地再找行
     await select(target)
     if (seq !== focusSeq) return
-    let row = findFocusRow(q)
-    // 页签口径差异(2026-11-13):生产工序进度看板自己也有「未完工/已完工/全部」筛选,从它的「已完工/全部」
-    //   点工序跳来时会指到**已完工**的工单行,而本页默认停在「未完工」页签 ⇒ 明细里根本没有那一行。
-    //   这时不给 warning(那会像"功能坏了"),先切到**既有「全部」页签**(纯查看动作,不改任何数据)再找一次;
-    //   仍未命中才 warning。契约 §3.1 的 happy path 不受影响(未完工页签里能命中就不会走这里)。
-    if (!row && scope.value !== '全部') {
-      scope.value = '全部'
-      await select(target)
-      if (seq !== focusSeq) return
-      row = findFocusRow(q)
-    }
+    const row = findFocusRow(q)
     if (!row) {
       ElMessage.warning(tt('未在工单排产中找到该工单行'))
       return
     }
     // ③ 高亮 + 上下文提示 + 滚到中间(2026-11-14:不再展开「工序流转明细」;
-    //    q.op 只用于提示文案与「当前工序」悬停提示里的 ★ 标记)
+    //    q.op 只在工序流转明细标 ★。定位提示显示工单当前所在的工序。)
     focusKey.value = rowKeyOf(row)
     focusOp.value = q.op || ''
     const no = row.加工单号 ?? row.工单号 ?? q.wo ?? ''
     const ln = row.工单行号
     let tip = tt('已定位') + '：' + no + (ln !== undefined && ln !== null && ln !== '' ? '#' + ln : '')
-    if (q.op) tip += ' · ' + tt(q.op)
+    if (row.当前工序) tip += ' · ' + tt(row.当前工序)
     focusTip.value = tip
     scheduleScroll()
   } finally {
@@ -1176,7 +1147,6 @@ async function loadAll() {
   loading.value = true
   try {
     await Promise.all([loadSummary(), loadScheduled(), loadStats()])
-    await loadDayPlan()
   } finally { loading.value = false }
 }
 
@@ -1205,35 +1175,6 @@ async function openReassign() {
     raCan.value = false
     raTip.value = e?.response?.data?.message || '调拨候选加载失败'
   }
-}
-
-// ── 取消结案(旧系统 ProSchedList 同名按钮):回退到已审核、不锁死;走 MANU_ORDER「取消结案」按钮(ManuCloseHandler) ──
-async function unclose() {
-  const rows = checkedSched.value.filter((r) => r.结案 === 'Y')
-  if (!rows.length) { ElMessage.warning(tt('选中工单中没有已结案的')); return }
-  try {
-    await ElMessageBox.confirm(`${tt('确认取消选中的')} ${rows.length} ${tt('张工单的结案')}？(${tt('取消后回到已审核,可继续排产/报工')})`,
-      tt('取消结案'), { confirmButtonText: tt('确认'), cancelButtonText: tt('取消') })
-  } catch { return }
-  const failed = []
-  let done = 0
-  for (const r of rows) {
-    try {
-      // ⚠ 行级(2026-10-15):本页的行来自 plang(参考库),取消结案必须落 plang 的**那一行** ——
-      //   原来走 MANU_ORDER 按钮 → ManuCloseHandler → bd_manu_order,而 plang 单轨后该表已无本单
-      //   (实测只剩 13 行历史 MO 单)⇒ 点了没反应/改错表。改调 /px/workOrderList/close(与生产工单
-      //   列表页同一落点同一行键:公司代码+工单号+工单行号+批次号)。
-      await request.post('/px/workOrderList/close', {
-        结案: false,
-        rows: [{ 公司代码: r.公司代码, 工单号: r.加工单号, 工单行号: r.工单行号, 批次号: r.批次号 }],
-      })
-      done++
-    } catch (e) { failed.push(`${r.加工单号}${r.工单行号 != null ? ' 行' + r.工单行号 : ''}:${e?.response?.data?.message || e?.message || tt('操作失败')}`) }
-  }
-  if (done) ElMessage.success(`${tt('已取消结案')} ${done} ${tt('张')}` + (failed.length ? `（${tt('跳过')} ${failed.length}：${failed[0]}）` : ''))
-  if (failed.length && !done) ElMessage.error(failed[0])
-  loadScheduled()
-  loadSummary()
 }
 
 // ── 追溯(= 工单详情,2026-10-05):**弹窗抽成共用组件 WorkOrderTraceDialog**(生产工单页也原地挂同一个,
@@ -1284,8 +1225,7 @@ function openInspLink(it) {
 //   2026-11-04 口径「**当前在不同的工序产线显示的这个工序名称也要不同**」⇒ 纸表标题与车间列头
 //     跟着本次所打产线的 生产车间 走(成型车间排单计划 / 切炭车间排单计划 / 组装车间排单计划…),
 //     不再写死「成型」。取不到唯一车间(未选线且混打多工序)时由 print-formats 退回通用「排单计划」。
-//   ⚠ 过滤放在前端做:接口仍按 (scope, 产线) 取数,不新增入参 —— 这是纯出纸选择交互,
-//     不值得为它改后端 jar(8090 现役实例不重启也能在 5173 上验到)。
+//   服务端只返回当前产线未完工行，前端按勾选的行 id 选取。
 async function printPlanSheet() {
   const picked = checkedSched.value
   if (!picked.length) { ElMessage.warning(tt('请先勾选要打印的工单')); return }
@@ -1293,7 +1233,7 @@ async function printPlanSheet() {
     // 2026-11-01 用户口径「一个产线打印的排单计划只存在当前的产线东西内容」:
     //   带了产线 ⇒ 只取这条线;没选线(左侧未点)⇒ 退回全部产线(不让人打出一张空表)
     const res = await request.post('/px/scheduleBoard/planSheet',
-      { scope: scope.value, 生产线: sel.line || undefined })
+      { 生产线: sel.line || undefined })
     const d = res.data || {}
     // 2026-11-03:只出勾选行(勾几张打几张);过滤是纯函数,单测在 print-formats.test.js
     const rows = pickPlanSheetRows(d['行'], picked.map((r) => r.行id))
@@ -1338,7 +1278,7 @@ async function printTask(mode) {
     成型折算后数量: moldQty[r['行id']] ?? moldPlanQty(r, null),
     计划完工日期: r.计划完工日期 || '',
     批号: r.批号 || '', 物料编码: r.物料编码 || '',
-    排产数量: r.行来源 === '本线工序' ? (r.本线排产数量 ?? r.排产数量) : r.排产数量, 生产线: r.生产线 || sel.line || '',
+    排产数量: r.排产数量, 生产线: r.生产线 || sel.line || '',
     工序: r.当前工序 || '',
   }))
   // 纸面不印打印日期/制单人/线体(2026-10-21 用户口径)⇒ 无选项要传
@@ -1378,8 +1318,7 @@ async function doTransfer() {
     ElMessage.success(`${tt('已调拨')} ${d['调拨张数']} ${tt('张')} → ${d['目标']}`
       + (failed.length ? `（${tt('跳过')} ${failed.length}：${failed[0]}）` : ''))
     raVisible.value = false
-    loadScheduled()
-    loadSummary()
+    loadAll()
   } catch (e) { err(e, '调拨失败') }
 }
 
@@ -1398,8 +1337,7 @@ async function doTransferRevoke() {
     const failed = d['失败行'] || []
     ElMessage.success(`${tt('已撤回')} ${d['撤回张数']} ${tt('张')}`
       + (failed.length ? `（${tt('跳过')} ${failed.length}：${failed[0]}）` : ''))
-    loadScheduled()
-    loadSummary()
+    loadAll()
   } catch (e) { err(e, '撤回调拨失败') }
 }
 
@@ -1436,7 +1374,8 @@ onMounted(async () => {
 
 onActivated(() => {
   if (firstActivated) { firstActivated = false; return }
-  consumeFocus()
+  if (hasFocusQuery(route.query)) consumeFocus()
+  else loadAll()
 })
 
 watch(() => route.query, () => {

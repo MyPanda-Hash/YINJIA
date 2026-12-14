@@ -178,7 +178,7 @@ const tipText = computed(() => {
 })
 
 /** 整环悬停 title:进度信息 + 可点提示(2026-11-13 契约 §5 词条) */
-const stepTip = computed(() => `${tipText.value} · ${tt('点击工序跳转到该工序排产')}`)
+const stepTip = computed(() => `${tipText.value} · ${tt('点击工序查看当前排产或完工追溯')}`)
 
 /* ===== 检验徽标(2026-11-08 第4轮新增;接口未给「检验」时全部静默不显示) ===== */
 const inspect = computed(() => {

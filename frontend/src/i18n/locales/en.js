@@ -1051,17 +1051,11 @@ export default {
     '标签张数': 'Labels',
     '日产能': 'Daily Capacity',
     // 左侧每线主数字 + 次行 / 顶部三项统计(2026-11-12 口径纠偏:全部改「本线」工序口径,
-    //   与右侧「未完工」页签明细同源;成品口径的未交量只留在 tooltip 里对账)
+    //   与右侧未完工任务明细同源;成品口径的未交量只留在 tooltip 里对账)
     '已报': 'Reported',
     '已报完工量': 'Reported completed qty',
     '本线已报完工量': 'Line reported completed qty',
     '本线未完工量': 'Line open qty',
-    '本线排产数量(该线「未完工」页签明细合计,与右侧顶部统计同源)':
-      'Line scheduled qty (sum of rows under this line\'s "Unfinished" tab; same source as the stats at the top right)',
-    '已报完工量·本线未完工量(本线排产−已报,按「未完工」页签口径)':
-      'Reported completed qty · line open qty (line scheduled − reported, per the "Unfinished" tab)',
-    '工序口径:与右侧明细表格同源(当前页签下选中线的行合计;「未完工」页签时与左侧每线数字一致)':
-      'Operation basis: same source as the detail table on the right (sum of the selected line\'s rows under the current tab; on the "Unfinished" tab it matches the per-line figures on the left)',
     '成品口径的未交量合计': 'Finished-goods-basis backlog total',
 
     // 工单排产·明细列+取消结案/追溯/打印工单(2026-09-23,旧系统 ProSchedList 对齐)
@@ -6802,11 +6796,14 @@ export default {
     '该工单未进行排产': 'This work order has not been scheduled',
     '该工序未到达': 'This process has not been reached',
     '该工序暂无检验单': 'No inspection sheet for this process',
+    '本线未完工任务的计划数量合计': 'Total planned quantity for open tasks on this line',
+    '已报完工量和剩余量仅统计当前线的未完工任务': 'Reported and remaining quantities for open tasks on this line',
+    '按当前工序合计，与左侧所选产线及下方明细一致': 'Totals for the current operation match the selected line and its details.',
+    '点击工单号查看生产工单，点击工序查看当前排产或完工追溯，点击检验标记打开检验单': 'Click a work order number to view the order, an operation to see its current schedule or completed history, or an inspection badge to open the inspection record.',
+    '点击工序查看当前排产或完工追溯': 'Click to view the current schedule or trace the completed work order',
     '未在工单排产中找到该工单行': 'Work order row not found in work order scheduling',
-    '点击工序跳转到该工序排产': 'Click a process to open it in work order scheduling',
     '点击查看检验单': 'Click to view the inspection sheet',
     '已定位': 'Located',
-    '点击工单号可跳转到生产工单并定位该工单；点击工序跳转到该工序排产，点击检验标记打开检验单': 'Click the WO no. to open the work order and locate that line; click a process to open its scheduling; click the inspection badge to open the inspection sheet',
     '点击行可跳转到生产工单并定位该工单；点击工序跳转到该工序排产，点击检验标记打开检验单': 'Click a row to open the work order; click a process to open its scheduling; click the inspection badge to open the inspection sheet',
     // ---- 订单结转·备品超订单(2026-11-08:本次转单数量允许超过订单数量) ----
     '超订单': 'Over order',

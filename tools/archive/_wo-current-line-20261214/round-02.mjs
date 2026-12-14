@@ -1,0 +1,5 @@
+const task = await useTaskSpace('wo-current-line-20261214')
+const page = task.page('p1')
+const snapshot=await page.snapshot()
+console.log(snapshot.slice(-1050))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('input')].map(i=>i.placeholder)))

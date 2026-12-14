@@ -34,7 +34,7 @@ import java.util.TreeSet;
  * <p><b>口径</b>:
  * <ul>
  *   <li>行键 = {@code plang.id};</li>
- *   <li>工序:生产工单页 = 该行 {@code plang.[当前工序]}(空则回落台账当前道);工单排产页 = 所选产线车间的工序;</li>
+ *   <li>工序:生产工单页 = 该行 {@code plang.[当前工序]}(空则回落台账当前道);工单排产页 = 明细行当前参与排产的工序;</li>
  *   <li>报工锚 {@code scjl.gd_id → plang_pc.plang_id},老数据 {@code gd_id=0} 按(工单号+批次号)
  *       唯一命中兜底;只认 {@code wgzt='Y'}(草稿/待审核不算完成);</li>
  *   <li>两账不合一:计划是派生值(算出来的),完成量永远是报工事实,互不覆盖;</li>
@@ -73,18 +73,22 @@ public class WorkOrderDayPlanService {
      *
      * @param ids        生产工单页:当前表格里的行 id(空 = 走产线模式)
      * @param line       工单排产页:选中产线
-     * @param scope      未完工/已完工/全部(产线模式,与排产明细页签同口径)
      * @param futureDays 未来最少列数(默认 14):今天一定出列,并把「今天→最早计划日」的空档补齐
      *                   (最多这么天);实际窗口仍按各行「计划完工日期」自动延长到最晚那天
      *                   (用户口径「28 号往后的表格显示不全」⇒ 不再按固定天数截断)
      * @param workshop   登录账号车间(可空)
      */
-    public Map<String, Object> data(List<Long> ids, String line, String scope, Integer futureDays, String workshop) {
+    public Map<String, Object> data(List<Long> ids, String line, Integer futureDays, String workshop) {
+        if (ids != null && !ids.isEmpty()) return dayData(rowsById(ids), "", futureDays);
+        String ln = str(line);
+        return dayData(ln.isEmpty() ? List.of() : scheduledRefs(board.scheduled(ln, workshop)), ln, futureDays);
+    }
+
+    private Map<String, Object> dayData(List<RowRef> refs, String line, Integer futureDays) {
         LocalDate today = LocalDate.now();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("今天", today.toString());
 
-        List<RowRef> refs = resolveRows(ids, line, scope, workshop);
         if (refs.isEmpty()) {
             out.put("日期", List.of());
             out.put("行", List.of());
@@ -115,9 +119,9 @@ public class WorkOrderDayPlanService {
         //   · 每日已排 = 该线**未完工且未结案**的行(plang.scx,不分页签)的日计划按日合计
         //     (2026-11-04:完工/结案行不算负荷 —— 与左侧「未交量」同口径,见 lineDailyPlan);
         //   只对「工单排产页」(按产线)出这两项;生产工单页(按行 id)返回结构不变(前端不用即忽略)。
-        boolean lineMode = (ids == null || ids.isEmpty()) && !str(line).isEmpty();
-        out.put("产线产能", lineMode ? dayCapacity(str(line)) : 0d);
-        out.put("每日已排", lineMode ? lineDailyPlan(str(line), dates, today) : Map.of());
+        boolean lineMode = !line.isEmpty();
+        out.put("产线产能", lineMode ? dayCapacity(line) : 0d);
+        out.put("每日已排", lineMode ? lineDailyPlan(line, dates, today) : Map.of());
         LocalDate d7 = today.plusDays(7);
         LocalDate d15 = today.plusDays(15);
 
@@ -228,26 +232,17 @@ public class WorkOrderDayPlanService {
      * **成型车间排单计划**(2026-10-31 用户口径:「需要能打出这样的报表形式,就在当前工单排产处实现即可,
      * 这样就不需要根据那个产线进行处理了」)。
      *
-     * <p>= **全部在册排产行**(`board.scheduled("")` —— 不分产线) + 每行的日计划
+     * <p>= **当前产线未完工行**（未选线时取有权限的所有产线） + 每行的日计划
      * (与页面上格子同一把尺:人工指定 ∪ 自动摊剩余)。只读、不落表,供前端按纸表版式打印。
      *
-     * @param scope    未完工/已完工/全部(与页面页签同口径)
      * @param line     **选中的产线**(空 = 全部产线)。2026-11-01 用户口径「一个产线打印的排单计划
      *                 只存在当前的产线东西内容」⇒ 传了就只取这条线的行
      * @param workshop 登录账号车间(空 = 全部)
      */
-    public Map<String, Object> planSheet(String scope, String line, String workshop) {
+    public Map<String, Object> planSheet(String line, String workshop) {
         Map<String, Object> out = new LinkedHashMap<>();
-        List<Map<String, Object>> rows = board.scheduled(str(line), scope, workshop);
-        List<Long> ids = new ArrayList<>();
-        for (Map<String, Object> r : rows) if (r.get("行id") instanceof Number n) ids.add(n.longValue());
-        if (ids.isEmpty()) {
-            out.put("日期", List.of());
-            out.put("今天", LocalDate.now().toString());
-            out.put("行", List.of());
-            return out;
-        }
-        Map<String, Object> day = data(ids, null, scope, null, workshop);
+        List<Map<String, Object>> rows = board.scheduled(line, workshop);
+        Map<String, Object> day = dayData(scheduledRefs(rows), "", null);
         out.put("日期", day.getOrDefault("日期", List.of()));
         out.put("今天", day.getOrDefault("今天", LocalDate.now().toString()));
         // 行id → 日计划/汇总(与页面同一份算法)
@@ -404,8 +399,7 @@ public class WorkOrderDayPlanService {
         // wo_day_plan 是不够的 —— 区间不跟着扩,看板/列表读回来那天仍在区间外,下次刷新格子又变回「/」。
         // 故按 **(工单行id, 工序)** 把本次填数格子的最早/最晚日期 + 当时的产线交给
         // ScheduleBoardService#extendRowDates:
-        //   · 工单排产页「本线工序」行(如 装箱2(新厂) 上的 装箱)显示的是台账那道工序的区间,
-        //     日排产的工序键可能是产线工序(组装)⇒ 服务端会按工序、再按产线回落找到**看板真正显示的那道**;
+        //   · 排产页按行传当前工序，旧客户端传车间名称时仍按产线回落。
         //   · 只有填的是当前工序时才同步 plang(真源)+ plang_pc(镜像),避免改别的工序行却把当前工序交期推后。
         // 口径「只扩不缩」:往早处填 ⇒ 开工日前移;往晚处填 ⇒ 预计完工改到那天(已在区间内不动)。
         // 该方法在 已结案 / 行不存在 / 区间无变化 时返回空 Map ⇒ 这里直接跳过,不抛错、不影响本次保存;
@@ -655,62 +649,37 @@ public class WorkOrderDayPlanService {
     private record RowRef(long id, String op, LocalDate due, LocalDate start,
                           double demand, double planQty, String route) { }
 
-    /** 行集:生产工单页按 id 列表(工序取各行当前工序;当前工序空时回落台账当前道);工单排产页按选中产线 */
-    private List<RowRef> resolveRows(List<Long> ids, String line, String scope, String workshop) {
+    /** 生产工单页按行 id 读取，保留完工历史。 */
+    private List<RowRef> rowsById(List<Long> ids) {
         List<RowRef> out = new ArrayList<>();
-        if (ids != null && !ids.isEmpty()) {
-            Map<Long, String> fallback = ledgerCurrentOp(jdbc, ids);
-            for (Map<String, Object> r : jdbc.queryForList(
-                    "SELECT id, ISNULL([当前工序],N'') AS op, CONVERT(varchar(10), cp_date, 120) AS due,"
-                            + " ISNULL(xq_sl,0) AS demand, ISNULL(pl_sl,0) AS plan_qty,"
-                            + " ISNULL([工艺路线],N'') AS route, CONVERT(varchar(10), st_date, 120) AS st"
-                            + " FROM dbo.plang"
-                            + " WHERE id IN (" + qs(ids.size()) + ") AND ISNULL(asp_cancel,'N')<>'Y'",
-                    ids.toArray())) {
-                long id = ((Number) r.get("id")).longValue();
-                String op = str(r.get("op"));
-                // plang.[当前工序] 可能为空(老数据/未回写)⇒ 用台账"当前道"兜底,否则日计划/日期列会查不到
-                if (op.isEmpty()) op = fallback.getOrDefault(id, "");
-                out.add(new RowRef(id, op, parseDate(str(r.get("due"))), parseDate(str(r.get("st"))),
-                        num(r.get("demand")), num(r.get("plan_qty")), str(r.get("route"))));
-            }
-            return out;
-        }
-        String ln = str(line);
-        if (ln.isEmpty()) return out;
-        String op = processOfLine(ln, workshop);
-        List<RowRef> refs = new ArrayList<>();
-        Map<Long, Boolean> seen = new LinkedHashMap<>();
-        for (Map<String, Object> r : board.scheduled(ln, scope, workshop)) {
-            Object ido = r.get("行id");
-            if (!(ido instanceof Number n)) continue;
-            long id = n.longValue();
-            if (seen.putIfAbsent(id, Boolean.TRUE) != null) continue;
-            refs.add(new RowRef(id, op, parseDate(str(r.get("计划完工日期"))),
-                    parseDate(str(r.get("开工日期"))),
-                    num(r.get("需求数量")), num(r.get("排产数量")), ""));
-        }
-        // 工艺路线是**行级属性**,看板明细 SQL 不返回它 ⇒ 一次批量补齐(别在循环里按行 N+1 查)
-        Map<Long, String> routes = routesByIds(refs);
-        for (RowRef r : refs) {
-            out.add(new RowRef(r.id(), r.op(), r.due(), r.start(), r.demand(), r.planQty(),
-                    routes.getOrDefault(r.id(), "")));
+        Map<Long, String> fallback = ledgerCurrentOp(jdbc, ids);
+        for (Map<String, Object> r : jdbc.queryForList(
+                "SELECT id, ISNULL([当前工序],N'') AS op, CONVERT(varchar(10), cp_date, 120) AS due,"
+                        + " ISNULL(xq_sl,0) AS demand, ISNULL(pl_sl,0) AS plan_qty,"
+                        + " ISNULL([工艺路线],N'') AS route, CONVERT(varchar(10), st_date, 120) AS st"
+                        + " FROM dbo.plang"
+                        + " WHERE id IN (" + qs(ids.size()) + ") AND ISNULL(asp_cancel,'N')<>'Y'",
+                ids.toArray())) {
+            long id = ((Number) r.get("id")).longValue();
+            String op = str(r.get("op"));
+            // plang.[当前工序] 可能为空(老数据/未回写)⇒ 用台账"当前道"兜底,否则日计划/日期列会查不到
+            if (op.isEmpty()) op = fallback.getOrDefault(id, "");
+            out.add(new RowRef(id, op, parseDate(str(r.get("due"))), parseDate(str(r.get("st"))),
+                    num(r.get("demand")), num(r.get("plan_qty")), str(r.get("route"))));
         }
         return out;
     }
 
-    /** 行 id → 工艺路线编码(空 = 没绑路线);只查一次,供「工序计划量」按换算率折算 */
-    private Map<Long, String> routesByIds(List<RowRef> refs) {
-        Map<Long, String> out = new HashMap<>();
-        if (refs.isEmpty()) return out;
-        List<Long> ids = new ArrayList<>();
-        for (RowRef r : refs) if (!ids.contains(r.id())) ids.add(r.id());
-        for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT id, ISNULL([工艺路线],N'') AS route FROM dbo.plang WHERE id IN (" + qs(ids.size()) + ")",
-                ids.toArray())) {
-            if (r.get("id") instanceof Number n) out.put(n.longValue(), str(r.get("route")));
+    /** 排产日期格和排单计划直接取同一行的工序与路线，避免车间名与工序名不一致时串道。 */
+    private static List<RowRef> scheduledRefs(List<Map<String, Object>> rows) {
+        List<RowRef> refs = new ArrayList<>();
+        for (Map<String, Object> r : rows) {
+            if (!(r.get("行id") instanceof Number n)) continue;
+            refs.add(new RowRef(n.longValue(), str(r.get("当前工序")), parseDate(str(r.get("计划完工日期"))),
+                    parseDate(str(r.get("开工日期"))), num(r.get("需求数量")), num(r.get("排产数量")),
+                    str(r.get("工艺路线"))));
         }
-        return out;
+        return refs;
     }
 
     /**
@@ -743,18 +712,6 @@ public class WorkOrderDayPlanService {
             }
         }
         return out;
-    }
-
-    /** 产线 → 工序(成型/切炭/组装;产线档案车间唯一决定,判不出留空) */
-    private String processOfLine(String line, String workshop) {
-        String shop = str(workshop);
-        if (shop.isEmpty()) {
-            List<String> s = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(生产车间,N'') FROM dbo.bs_prod_line WHERE 生产线=?", String.class, line);
-            shop = s.isEmpty() ? "" : str(s.get(0));
-        }
-        if ("成型".equals(shop) || "切炭".equals(shop) || "组装".equals(shop)) return shop;
-        return "";
     }
 
     // ── 计划 / 报工 ────────────────────────────────────────────────────

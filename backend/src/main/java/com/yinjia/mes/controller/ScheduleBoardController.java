@@ -179,20 +179,19 @@ public class ScheduleBoardController {
         return ApiResult.ok(service.linesSummary(str(body == null ? null : body.get("开工日期")), workshop()));
     }
 
-    /** 选中线 的排产明细(scope=未完工/已完工/全部);9.29 批次③:车间账号只认本车间的产线 */
+    /** 选中产线的未完工明细，旧客户端传入的 scope 忽略，车间权限照常生效 */
     @PostMapping("/scheduled")
     public ApiResult<List<Map<String, Object>>> scheduled(@RequestBody(required = false) Map<String, Object> body) {
         // 调用方只有工单排产看板(选中线的排产明细);快速排产页不调它 ⇒ 不放行 SCHEDULE_BOARD
         perm.requirePanelView(PagePanelRegistry.WORK_ORDER_BOARD);
         String line = str(body == null ? null : body.get("生产线"));
-        String scope = str(body == null ? null : body.get("scope"));
-        List<Map<String, Object>> rows = service.scheduled(line, scope, workshop());
+        List<Map<String, Object>> rows = service.scheduled(line, workshop());
         // 🔴 2026-10-17 用户口径「不能做到当前数据满足就进入下一个工序吗?……让当前数据满足就进入,
         //   而不是完成审核才进入」:明细里凡是「当前工序完工量 ≥ 当前工序计划量」的行,说明这一道已经做够,
         //   当场按数据推进到下一道(判据 = 报工审核钩子**同一个方法**,见 ProcessTaskService.advanceSatisfied)。
         //   推进过就重取一次明细 ⇒ 界面直接显示推进后的当前工序/产线,不用刷新两次。
         if (processTask.advanceSatisfied(rows, currentUser())) {
-            rows = service.scheduled(line, scope, workshop());
+            rows = service.scheduled(line, workshop());
         }
         return ApiResult.ok(rows);
     }
@@ -204,7 +203,7 @@ public class ScheduleBoardController {
      * 工单排产中都要实现」⇒ 不加任何新表格/块,两页各自在现有明细表里追加列,共用本接口:
      * <ul>
      *   <li>生产工单页:传 {@code 行id}(当前表格行),工序取各行「当前工序」;</li>
-     *   <li>工单排产页:传 {@code 生产线}+{@code scope},工序取所选产线的车间工序。</li>
+     *   <li>工单排产页:传 {@code 生产线}，工序取该工单行当前排产工序。</li>
      * </ul>
      * 返回窗口内每行的「日计划」(2026-10-31 起为**自动均摊的派生值**,见 DayPlanSpread,
      * 不再读/写 wo_day_plan)与「日报工」(scjl 已审核,含手机端吸收);
@@ -217,7 +216,7 @@ public class ScheduleBoardController {
         Object d = b.get("未来天数");
         Integer future = d instanceof Number n ? n.intValue() : null;
         return ApiResult.ok(dayPlanService.data(longList(b.get("行id列表")), str(b.get("生产线")),
-                str(b.get("scope")), future, workshop()));
+                future, workshop()));
     }
 
     /**
@@ -263,7 +262,7 @@ public class ScheduleBoardController {
     /**
      * **成型车间排单计划**(2026-10-31 用户口径「需要能打出这样的报表形式,就在当前工单排产处实现,
      * 不需要根据产线处理」):全产线一张报表的取数 —— 全部在册排产行 + 各行日计划(只读)。
-     * body: {@code { scope, 生产线? }};传产线则只打这条线(2026-11-01 用户口径);动作词 打印(两页任一授予即可)。
+     * body: {@code { 生产线? }};传产线则只打这条线(2026-11-01 用户口径);动作词 打印(两页任一授予即可)。
      */
     @PostMapping("/planSheet")
     public ApiResult<Map<String, Object>> planSheet(@RequestBody(required = false) Map<String, Object> body) {
@@ -271,7 +270,7 @@ public class ScheduleBoardController {
         perm.requireButtonAny(new String[]{PagePanelRegistry.WORK_ORDER_BOARD, PagePanelRegistry.WORK_ORDER_LIST},
                 "打印");
         Map<String, Object> b = body == null ? Map.of() : body;
-        return ApiResult.ok(dayPlanService.planSheet(str(b.get("scope")), str(b.get("生产线")), workshop()));
+        return ApiResult.ok(dayPlanService.planSheet(str(b.get("生产线")), workshop()));
     }
 
     private static List<Long> longList(Object o) {

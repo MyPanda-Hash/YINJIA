@@ -24,6 +24,19 @@ const read = (path) => readFileSync(resolve(root, path), 'utf8')
 const board = read('frontend/src/views/modules/plan/WorkOrderBoard.vue')
 const list = read('frontend/src/views/modules/plan/WorkOrderList.vue')
 
+test('排产只看当前线，打印、日期格和定位不能切回历史任务', () => {
+  assert.doesNotMatch(board, /<el-radio-button|scope\.value|onScope\(|行来源 === '本线工序'/)
+  assert.match(board, /fetchDayPlan\(\{ 生产线: line \}\)/)
+  assert.match(board, /seq !== scheduleSeq \|\| line !== sel\.line/, '切线时丢弃上一条线迟到的响应')
+  assert.match(board, /if \(q\.rowid !== undefined\) return rows\.find/, '有行 id 时不可定位到同号其他行')
+  const progress = read('frontend/src/views/modules/plan/WorkOrderProgressBoard.vue')
+  const action = progress.slice(progress.indexOf('function onStepClick('), progress.indexOf('/** 点检验徽标'))
+  assert.match(action, /if \(isFinishedRow\(row\)\) return openRow\(row\)/)
+  assert.match(action, /line: rowLine/)
+  const finished = progress.slice(progress.indexOf('function isFinishedRow('), progress.indexOf('function metaOf('))
+  assert.match(finished, /\['完工', '已完工', '已结案'\]\.includes\(st\)/, '未完工不能被当作完工')
+})
+
 test('未完成数量已放进表格底部合计框:勾左侧每条车间=合计,不勾=当前车间,口径是当前工序', () => {
   // 2026-12-03 用户口径:「未完成数量在下方放入合计框内,参考标准单据的合计框」⇒ 蓝框已撤,改 .wb-total
   assert.match(board, /<div class="wb-total"/, '必须有表格底部的合计框 .wb-total')

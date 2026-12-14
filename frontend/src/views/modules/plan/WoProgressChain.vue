@@ -113,7 +113,7 @@ function tipOf(s) {
     parts.push(tt('点击查看检验单'))
   }
   // 2026-11-13(契约 §5):圆点可点 → 跳到该工序排产
-  parts.push(tt('点击工序跳转到该工序排产'))
+  parts.push(tt('点击工序查看当前排产或完工追溯'))
   return parts.join(' · ')
 }
 </script>

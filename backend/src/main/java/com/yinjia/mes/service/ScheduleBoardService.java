@@ -51,7 +51,7 @@ public class ScheduleBoardService {
      * 「不参与排产」工序的 SQL 排除片段(2026-12-08 用户口径)。
      *
      * <p>投料这类工序(工序档案 参与排产=否)仍然留在工艺路线/预排台账里供报工与按量流转,
-     * 但**不进工单排产看板**:当前工序/本线排产数量/本线工序任务都跳过它们,
+     * 但**不进工单排产看板**:当前工序/本线排产数量都跳过它们,
      * 工单直接显示在第一道参与排产的工序(成型)上。生产工单列表/工序进度仍按
      * {@code plang.当前工序} 显示投料,两套口径互不影响。
      *
@@ -112,7 +112,7 @@ public class ScheduleBoardService {
             + " THEN 0 ELSE ISNULL(p.xq_sl,0) - ISNULL(" + ROW_USED + ",0) END";
 
     /**
-     * **生产状态唯一定义**(2026-10-16 收口):显示列与「未完工 / 已完工」页签筛选**必须同源**。
+     * 生产状态（快速排产及工单排产共用，完工与结案判据见下）。
      * <ol>
      *   <li>{@link #CLOSED} ⇒ 已结案;</li>
      *   <li>{@link #DONE_ROW} ⇒ 完工(全部报工达标即完工,**不等入库**);</li>
@@ -684,11 +684,7 @@ public class ScheduleBoardService {
      * <p>背景(用户 2026-11-18,附「工单排产」截图):日期列里落在排产区间之外的格子原来是「/」不可填;
      * 用户要求**这些列也可以填**,填完保存后那块行的「预计完工时间」要改到**填写的那一天**。
      *
-     * <p>🔴 <b>2026-11-18 用户复测报障「修改当前的日期后第二行的计划完工日并不会改变」的根因</b>:
-     * 工单排产页的「本线工序」行(例:装箱2(新厂) 上的 装箱)显示的是 {@code wo_process_line} 那道工序的
-     * 计划区间,而日排产里的工序键是**产线工序**({@code processOfLine},可能是 组装),与台账工序(装箱)
-     * 不是同一个名字 ⇒ 原实现只改 {@code plang}(当前工序=成型)和**当前工序台账**,装箱那道的台账纹丝不动,
-     * 用户填完刷新看到的还是 11-17。现改为:
+     * 工单排产按行传当前工序。旧客户端可能传车间名（如组装），需要定位到对应的台账工序（如装箱）。
      * <ol>
      *   <li>先按 {@code (工单行id, 工序)} 找台账行;找不到(工序名与台账不同)再按**产线**找
      *       ({@code 实际生产线=line} 或 计划生产线=line)—— 这才是看板上那一行真正显示的区间;</li>
@@ -750,7 +746,7 @@ public class ScheduleBoardService {
                             + " ORDER BY ISNULL(工序序,999), id", rowId, ln, ln);
             led = l.isEmpty() ? null : l.get(0);
         }
-        // ② 只扩不缩地改那道台账(看板「本线工序」行显示的就是它)
+        // ② 只扩不缩地修改对应工序的计划区间
         boolean ledChanged = false;
         String ledOp = op0;
         java.time.LocalDate ledSt = null;
@@ -1036,9 +1032,9 @@ public class ScheduleBoardService {
     }
 
     /**
-     * 左侧骨架(2026-09-27 切 plang_pc×plang):生产线档案**全部线**(含停用)的 未交量汇总。
-     * 未交量 = 该线已排工单的 Σ(排产−max(入库,已报工))(未结案未作废)——排产行=plang_pc(薄记录),
-     * 数量/状态=plang 活数据;已报工=wo_progress 按工单号完成数最大值。
+     * 左侧列出生产线档案的全部线（含停用），按当前线的未完工行汇总。
+     * 未交量按成品计算，逐行取排产减入库，不足零记零。
+     * 本线未完工量按当前工序计算，逐行取工序计划减已审报工，不足零记零。
      *
      * <p><b>2026-10-16(用户口径「完工后组装内没有当前生产工单」)</b>:已完工({@link #DONE_ROW})的行
      * **不再计入任何线的未交量** —— 末道(组装)完工后无处转序,scx 会一直停在组装线,旧口径把这条已做完的
@@ -1053,26 +1049,6 @@ public class ScheduleBoardService {
     public List<Map<String, Object>> linesSummary(String date, String workshop) {
         String d = (date == null || date.isBlank()) ? java.time.LocalDate.now().toString() : date.trim();
         String ws = (workshop == null || workshop.isBlank()) ? "" : workshop.trim();
-        // 未交量 = **成品口径**:排产数量 − 入库数量(不足 0 记 0)。
-        //   ⚠ 2026-10-07 修:原来拿"报工合计"(跨工序相加、工序口径)去减排产(成品口径),
-        //     首道换算率 >1 时会算出负数(实测 GD-2026-10-0002 成型×7 ⇒ 8000−56000 = -48000)。
-        List<Map<String, Object>> backlog = jdbc.queryForList(
-                "SELECT ISNULL(pc.scx,N'') AS 生产线,"
-                        + " SUM(CASE WHEN ISNULL(p.rk_sl,0) >= ISNULL(p.pl_sl,0) THEN 0"
-                        + "          ELSE ISNULL(p.pl_sl,0) - ISNULL(p.rk_sl,0) END) AS 未交量,"
-                        + " COUNT(DISTINCT pc.pl_no) AS 单数"
-                        + " FROM dbo.plang_pc pc"
-                        + " JOIN dbo.plang p ON p.comm = pc.comm AND p.pl_no = pc.pl_no AND p.pl_xc = pc.pl_xc"
-                        + "   AND pc.plang_id = p.id AND ISNULL(p.asp_cancel,'N')<>'Y'"
-                        + " WHERE ISNULL(pc.asp_cancel,'N')<>'Y' AND ISNULL(pc.scx,N'')<>N''"
-                        + "   AND " + NOT_CLOSED + ""
-                        // 已完工 ⇒ 这条线没活了(末道组装完工后无处转序,否则永久挂账)
-                        + "   AND NOT (" + DONE_ROW + ")"
-                        + " GROUP BY pc.scx");
-        Map<String, Double> bk = new LinkedHashMap<>();
-        for (Map<String, Object> b : backlog) {
-            bk.put(String.valueOf(b.get("生产线")), Num.of(b.get("未交量")));
-        }
         List<Map<String, Object>> lines = jdbc.queryForList(
                 "SELECT [生产线] AS 生产线, ISNULL([生产车间],N'') AS 生产车间,"
                         + " ISNULL([产线分组],N'') AS 产线分组,"   // 第 2 级分类(成型→烧结/X烧结;依《新系统产线命名.xlsx》)
@@ -1081,10 +1057,6 @@ public class ScheduleBoardService {
                         + " FROM bs_prod_line"
                         + " WHERE ISNULL([asp_cancel],'N') <> 'Y' AND (? = N'' OR ISNULL([生产车间],N'') = ?)"
                         + " ORDER BY ISNULL([排序],999), [生产线]", ws, ws);
-        // 本线任务量(2026-11-12 用户口径「左侧边栏数量和本线排产数量/当前工序报工数量要关联起来」):
-        //   每行 = 选中该线后右侧「未完工」明细里那批行的合计,口径与 {@link #scheduled} **逐行同源** ——
-        //   前者(A 类)取出就来自 scheduled 主查询,后者(B 类)来自 {@link #lineProcessRows} 的同一批过滤条件;
-        //   计划量/已报量表达式复用 {@link #planQtyExpr}/{@link #reportedQtyExpr},不另写一套公式。
         Map<String, Map<String, Object>> taskStats = lineTaskStats(ws);
         // 产能可见(2026-10-31):每条线「今天已排 / 日产能 / 今日余量」——只显示、不拦截;
         //   未配产能(日产能 0/空)时 今日余量 = null ⇒ 前端显示"未配",不显示 0/超载。
@@ -1100,12 +1072,8 @@ public class ScheduleBoardService {
             m.put("生产线", ln);
             m.put("生产车间", line.get("生产车间"));
             m.put("停用", Integer.valueOf(1).equals(line.get("停用")));
-            double v = bk.getOrDefault(ln, 0d);
-            m.put("未交量", Math.round(v * 10000d) / 10000d);
-            // 本线任务量(2026-11-12):与右侧「未完工」明细同一批行、同一口径 ——
-            //   本线排产数量 = Σ该行当前工序计划量;本线已报完工量 = Σ该行当前工序已审报工;
-            //   本线未完工量 = Σmax(计划−已报,0)(逐行截断,不做总量相减)。
             Map<String, Object> ts = taskStats.getOrDefault(ln, Map.of());
+            m.put("未交量", r4(Num.of(ts.get("未交量"))));
             m.put("本线排产数量", r4(Num.of(ts.get("本线排产数量"))));
             m.put("本线已报完工量", r4(Num.of(ts.get("本线已报完工量"))));
             m.put("本线未完工量", r4(Num.of(ts.get("本线未完工量"))));
@@ -1121,118 +1089,46 @@ public class ScheduleBoardService {
     }
 
     /**
-     * **左侧产线骨架的「本线任务量」**(2026-11-12 用户口径)。
-     *
-     * <p>用户报障(原话)：「左侧边栏显示的数量和当前的生产线排产数量(本线排产数量)和当前工序报工数量
-     * 没有任何关联」—— 原来左栏只有**成品口径**的未交量(排产−入库),对后道线(装箱/组装)几乎恒为 0,
-     * 而右侧明细按「工单行 × 该线工序」算出来是 5421/1100,两处自说自话。
-     *
-     * <p>现口径 = 选中该线后右侧「未完工」明细那批行的合计,与 {@link #scheduled} 逐行同源:
-     * <ul>
-     *   <li><b>A 类</b>:工单**当前线**在本线的行({@code plang_pc.scx=本线})—— 与 scheduled 主查询同样的
-     *       未结案 + 未完工过滤,当前工序/计划量/已报量复用 {@link #curOpExpr()}/{@link #planQtyExpr}/
-     *       {@link #reportedQtyExpr};</li>
-     *   <li><b>B 类</b>:台账归到本线、但工单当前线不在本线的「本线工序任务」—— 与 {@link #lineProcessRows}
-     *       同一批过滤(状态=已落实、工单行未完工未结案、按 (工单行, 工序) 去重);</li>
-     *   <li>{@code 本线未完工量 = Σ max(本线计划 − 本线已报, 0)}(逐行截断,不做总量相减,避免负值抵消)。</li>
-     * </ul>
-     *
-     * <p>两段都是**一次分组查询**(不是逐线 N+1),20~40 条产线也是常数级取数。
-     *
-     * @param ws 车间(空=不限;与 linesSummary 同一收敛口径)
-     * @return 生产线 → {行数, 本线排产数量, 本线已报完工量, 本线未完工量}
+     * 工单排产只列当前线的未完工行。先按工单号、行号选一次，再按车间和产线筛选。
+     * 历史分批排产可能有多条镜像，优先取工单当前线的最新一条，不改原始报工关联。
+     * 工序台账仍用于取计划量和进度，不再按各道工序的计划线展开。
      */
+    private static final String ACTIVE_SCHEDULE =
+            " FROM (SELECT p.*, pc.asp_time1 AS 排入时间, pc.st_date AS 排产开工日, pc.cp_date AS 排产完工日,"
+            + " pc.[批次号] AS 排产批次, pc.lot_no AS 排产批号, pc.pl_man AS 排产操作员,"
+            + " ROW_NUMBER() OVER (PARTITION BY p.pl_no, p.pl_xc"
+            + " ORDER BY CASE WHEN pc.scx=p.scx THEN 0 ELSE 1 END, pc.id DESC) AS 排产序号"
+            + " FROM dbo.plang p JOIN dbo.plang_pc pc ON pc.plang_id=p.id AND pc.comm=p.comm"
+            + " AND pc.pl_no=p.pl_no AND pc.pl_xc=p.pl_xc"
+            + " WHERE ISNULL(pc.asp_cancel,'N')<>'Y' AND ISNULL(p.asp_cancel,'N')<>'Y'"
+            + " AND ISNULL(p.scx,N'')<>N'' AND " + NOT_CLOSED + " AND NOT (" + DONE_ROW + ")) p";
+
+    private static final String ACTIVE_IN_WORKSHOP =
+            " WHERE p.排产序号=1 AND (?=N'' OR EXISTS (SELECT 1 FROM dbo.bs_prod_line pl"
+            + " WHERE pl.生产线=p.scx AND ISNULL(pl.asp_cancel,'N')<>'Y' AND ISNULL(pl.生产车间,N'')=?))";
+
+    /** 按明细的当前工序汇总。未完工量逐行截断，超报不能抵消其他行的缺口。 */
     private Map<String, Map<String, Object>> lineTaskStats(String ws) {
-        // 车间收敛:A 类按 plang_pc.scx、B 类按「台账归线」判本车间的线
-        String wsCondA = ws.isEmpty() ? ""
-                : " AND EXISTS (SELECT 1 FROM bs_prod_line pl WHERE pl.生产线 = pc.scx"
-                + "   AND ISNULL(pl.asp_cancel,'N')<>'Y' AND ISNULL(pl.生产车间,N'') = ?)";
-        String wsCondB = ws.isEmpty() ? ""
-                : " AND EXISTS (SELECT 1 FROM bs_prod_line pl"
-                + "   WHERE pl.生产线 = COALESCE(NULLIF(w.实际生产线,N''),NULLIF(w.计划生产线,N''))"
-                + "     AND ISNULL(pl.asp_cancel,'N')<>'Y' AND ISNULL(pl.生产车间,N'') = ?)";
-        List<Object> argsA = new ArrayList<>();
-        if (!ws.isEmpty()) argsA.add(ws);
         String curOp = curOpExpr();
-        // ── A 类:工单当前线在本线(与 scheduled() 主查询同一批行) ─────────────────────
-        String sqlA = "SELECT 生产线, COUNT(*) AS 行数,"
+        String sql = "SELECT 生产线, COUNT(*) AS 行数, SUM(未交) AS 未交量,"
                 + " SUM(本线计划) AS 本线排产数量, SUM(本线已报) AS 本线已报完工量,"
                 + " SUM(CASE WHEN 本线计划 > 本线已报 THEN 本线计划 - 本线已报 ELSE 0 END) AS 本线未完工量"
-                + " FROM (SELECT ISNULL(pc.scx,N'') AS 生产线,"
-                + "        " + planQtyExpr(curOp) + " AS 本线计划,"
-                + "        " + reportedQtyExpr(curOp) + " AS 本线已报"
-                + "   FROM dbo.plang_pc pc"
-                + "   JOIN dbo.plang p ON p.comm = pc.comm AND p.pl_no = pc.pl_no AND p.pl_xc = pc.pl_xc"
-                + "     AND pc.plang_id = p.id AND ISNULL(p.asp_cancel,'N')<>'Y'"
-                + "   WHERE ISNULL(pc.asp_cancel,'N')<>'Y' AND ISNULL(pc.scx,N'')<>N''"
-                + "     AND " + NOT_CLOSED + " AND NOT (" + DONE_ROW + ")" + wsCondA
-                + " ) t GROUP BY 生产线";
-        // ── B 类:台账归本线的「本线工序任务」(与 lineProcessRows 同一批过滤/去重) ────────
-        List<Object> argsB = new ArrayList<>();
-        if (!ws.isEmpty()) argsB.add(ws);
-        String lineExpr = "COALESCE(NULLIF(w.实际生产线,N''),NULLIF(w.计划生产线,N''))";
-        String sqlB = "SELECT t.生产线, COUNT(*) AS 行数,"
-                + " SUM(t.本线计划) AS 本线排产数量, SUM(t.本线已报) AS 本线已报完工量,"
-                + " SUM(CASE WHEN t.本线计划 > t.本线已报 THEN t.本线计划 - t.本线已报 ELSE 0 END) AS 本线未完工量"
-                + " FROM (SELECT " + lineExpr + " AS 生产线,"
-                + "        ISNULL(w.计划数量,0) AS 本线计划,"
-                + "        " + reportedQtyExpr("w.工序") + " AS 本线已报,"
-                + "        ROW_NUMBER() OVER (PARTITION BY p.id, w.工序, " + lineExpr
-                + "           ORDER BY CASE WHEN ISNULL(w.实际生产线,N'')<>N'' THEN 0 ELSE 1 END, w.id) AS rn"
-                + "   FROM dbo.wo_process_line w"
-                + "   JOIN dbo.plang p ON p.id = w.工单行id AND ISNULL(p.asp_cancel,'N')<>'Y'"
-                + "   JOIN dbo.plang_pc pp ON pp.plang_id = p.id AND ISNULL(pp.asp_cancel,'N')<>'Y'"
-                + "   WHERE ISNULL(w.asp_cancel,'N')<>'Y' AND ISNULL(w.状态,N'')=N'已落实'"
-                + notUnscheduled("w.工序")
-                + "     AND " + NOT_CLOSED + " AND NOT (" + DONE_ROW + ")"
-                + "     AND ISNULL(pp.scx,N'') <> " + lineExpr + wsCondB
-                + " ) t WHERE t.rn = 1 GROUP BY t.生产线";
+                + " FROM (SELECT p.scx AS 生产线,"
+                + " CASE WHEN ISNULL(p.pl_sl,0)>ISNULL(p.rk_sl,0) THEN ISNULL(p.pl_sl,0)-ISNULL(p.rk_sl,0) ELSE 0 END AS 未交,"
+                + planQtyExpr(curOp) + " AS 本线计划,"
+                + reportedQtyExpr(curOp) + " AS 本线已报"
+                + ACTIVE_SCHEDULE + ACTIVE_IN_WORKSHOP + ") t GROUP BY 生产线";
         Map<String, Map<String, Object>> out = new LinkedHashMap<>();
-        for (List<Map<String, Object>> part : List.of(
-                jdbc.queryForList(sqlA, argsA.toArray()),
-                jdbc.queryForList(sqlB, argsB.toArray()))) {
-            for (Map<String, Object> r : part) {
-                String ln = String.valueOf(r.get("生产线"));
-                if (ln.isEmpty() || "null".equals(ln)) continue;
-                Map<String, Object> m = out.computeIfAbsent(ln, k -> new LinkedHashMap<>());
-                m.merge("行数", Num.of(r.get("行数")), (a, b) -> Num.of(a) + Num.of(b));
-                m.merge("本线排产数量", Num.of(r.get("本线排产数量")), (a, b) -> Num.of(a) + Num.of(b));
-                m.merge("本线已报完工量", Num.of(r.get("本线已报完工量")), (a, b) -> Num.of(a) + Num.of(b));
-                m.merge("本线未完工量", Num.of(r.get("本线未完工量")), (a, b) -> Num.of(a) + Num.of(b));
-            }
+        for (Map<String, Object> r : jdbc.queryForList(sql, ws, ws)) {
+            out.put(String.valueOf(r.get("生产线")), r);
         }
         return out;
     }
 
-    /**
-     * 选中线 的排产明细(scope=未完工/已完工/全部)——2026-09-27 切 plang_pc×plang:
-     * 排产字段(scx/lb/st_date/cp_date/pl_man/排产日期)取 plang_pc 薄记录,
-     * 数量/结案/打印等活数据取 plang(与生产工单列表页一致);列口径对齐 WorkOrderBoard 表格。
-     */
-    public List<Map<String, Object>> scheduled(String line, String scope) {
-        return scheduled(line, scope, null);
-    }
-
-    /** 选中线 的排产明细(按车间收敛版:workshop 非空时只认本车间的产线,跨车间查询返回空) */
-    public List<Map<String, Object>> scheduled(String line, String scope, String workshop) {
-        String ws = (workshop == null || workshop.isBlank()) ? "" : workshop.trim();
-        // 页签筛选 = {@link #ST_EXPR}(与「生产状态」列**同源**,2026-10-16 收口):
-        //   完工的行从「未完工」里去掉、并真正出现在「已完工」里(此前两边用的是两套口径)。
-        String complete;
-        if ("已完工".equals(scope)) complete = " AND st.[生产状态] IN (N'完工', N'已结案')";
-        else if ("全部".equals(scope)) complete = "";
-        else complete = " AND st.[生产状态] NOT IN (N'完工', N'已结案')";
-        // ── 「当前工序」/「上道工序」表达式(2026-10-07 用户口径)──────────────────────────
-        //   当前工序 = 预排台账里最后一道「已落实」(转到切炭线后就显示切炭);缺台账回落**本行** p.当前工序
-        // 🔴 2026-10-15 修(用户口径「工单号+工单行号确定当前唯一工单,各个工单的进程、流程追溯都这样实现」):
-        //   回落值原取 wpp.当前工序 —— 视图 v_wo_process_progress 是**按单号聚合**的整单派生值
-        //   ⇒ 同工单所有行显示同一个工序(与行级口径冲突)。现回落 p.[当前工序](本行状态列)。
-        //   ⚠ 不跨 CROSS APPLY 引用别名(T-SQL 实测「Invalid column name」)⇒ 拼成局部变量复用
-        // 当前工序 = 预排台账里**最前一道「已落实」**。2026-11-11 按量流转后可能**多道同时在制**
-        //   (成型在做、切炭也在做已流入的那批)⇒ 取最前面还没做完的那道(工序序 ASC),与
-        //   ProcessFlow.currentOp 同口径;已完工道由状态过滤自动跳过,缺台账回落本行 p.[当前工序]。
-        //   ⚠ 2026-11-12 起表达式收口到 {@link #curOpExpr()}:左侧产线汇总/顶部合计用**同一个**表达式,
-        //     否则「左栏 0、右侧明细 5421」这种自相矛盾还会复发。
+    /** 选中线的在制排产明细。空产线用于跨线打印，仍按登录车间收敛。 */
+    public List<Map<String, Object>> scheduled(String line, String workshop) {
+        String ws = workshop == null ? "" : workshop.trim();
+        String ln = line == null ? "" : line.trim();
         final String curOp = curOpExpr();
         final String prevOp = "(SELECT TOP 1 r4.工序名称 FROM dbo.bs_route r4"
                 + " WHERE r4.工艺路线编码 = ISNULL(p.[工艺路线],N'') AND ISNULL(r4.asp_cancel,'N')<>'Y'"
@@ -1248,24 +1144,23 @@ public class ScheduleBoardService {
                 // 行id = **工单行身份**(plang.id),行级键的第一段(2026-10-15「能按行的都按行」):
                 //   下游(打印留痕/取消结案/调拨/追溯)一律拿它定位,不再只靠(工单号+批次号)反查 ——
                 //   同天多笔转单批次号相同,只有 plang.id 才唯一。
-                "SELECT p.id AS 行id, pc.pl_no AS 加工单号, pc.pl_xc AS 工单行号, ISNULL(p.comm,N'') AS 公司代码, ISNULL(dk.mc, p.khdm) AS 客户,"
+                "SELECT p.id AS 行id, p.pl_no AS 加工单号, p.pl_xc AS 工单行号, ISNULL(p.comm,N'') AS 公司代码, ISNULL(dk.mc, p.khdm) AS 客户,"
                         // 排单计划(2026-10-31):纸表要「成型车间」「客户等级」两列,随行一起带出来
-                        + " ISNULL(dk.khjb,N'') AS 客户等级, ISNULL(pc.scx,N'') AS 生产线,"
-                        // 排产日期=实际排入时间(plang_pc.asp_time1,排入即写);asp_time2 仅调线/改动时才有
-                        + " CONVERT(varchar(10), pc.asp_time1, 120) AS 排产日期,"
+                        + " ISNULL(dk.khjb,N'') AS 客户等级, ISNULL(p.scx,N'') AS 生产线,"
+                        // 排产日期=实际排入时间(plang_p.排入时间,排入即写);asp_time2 仅调线/改动时才有
+                        + " CONVERT(varchar(10), p.排入时间, 120) AS 排产日期,"
                         + " ISNULL(p.od_no,N'') AS 客户PO, p.dm AS 物料编码,"
-                        + " CONVERT(varchar(10), pc.st_date, 120) AS 开工日期,"
-                        + " CONVERT(varchar(10), pc.cp_date, 120) AS 计划完工日期,"
+                        + " CONVERT(varchar(10), p.排产开工日, 120) AS 开工日期,"
+                        + " CONVERT(varchar(10), p.排产完工日, 120) AS 计划完工日期,"
                         + " CONVERT(varchar(10), p.cp_date2, 120) AS 实际完工日期,"
                         + " ISNULL(p.mc,N'') AS 产品名称, ISNULL(p.gg,N'') AS 规格型号,"
                         + " ISNULL(p.jldw,N'') AS 单位,"
-                        // 生产状态 = {@link #ST_EXPR}(唯一定义;页签筛选用同一个表达式,见上面 complete)
                         + " " + ST_EXPR + " AS 生产状态,"
                         + " ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.xq_sl,0) AS 需求数量,"
                         + " ISNULL(p.rk_sl,0) AS 入库数量, " + ROW_YL + " AS 余量,"
                         // 批号=转单批次号(与生产工单页「批次号」对应;legacy 旧行无批次号回退产品批号 lot_no)
-                        + " ISNULL(NULLIF(pc.[批次号],N''), ISNULL(pc.lot_no,N'')) AS 批号, ISNULL(管控.重点管控, N'否') AS 重点管控,"
-                        + " ISNULL(pc.pl_man,N'') AS 操作员, CAST(ISNULL(CAST(p.bz AS nvarchar(500)), N'') AS nvarchar(500)) AS 备注,"
+                        + " ISNULL(NULLIF(p.排产批次,N''), ISNULL(p.排产批号,N'')) AS 批号, ISNULL(管控.重点管控, N'否') AS 重点管控,"
+                        + " ISNULL(p.排产操作员,N'') AS 操作员, CAST(ISNULL(CAST(p.bz AS nvarchar(500)), N'') AS nvarchar(500)) AS 备注,"
                         + " ISNULL(p.ll_no2,N'') AS 领料单号, ISNULL(p.rk_no,N'') AS 入库单号,"
                         // 计划线(各工序)(2026-10-07 预排全程线):排产时人工逐道选定的线,按工序序箭头串联
                         + " (SELECT STUFF((SELECT N' → ' + x.工序 + N':' + ISNULL(NULLIF(x.计划生产线,N''),N'待定')"
@@ -1301,150 +1196,20 @@ public class ScheduleBoardService {
                         + "      ELSE ISNULL(p.pl_sl,0) - ISNULL(p.rk_sl,0) END AS 未交量,"
                         // 按量流转展示(2026-11-12 方案A,只读):enrichRowFlow 需要本行路线编码
                         + " ISNULL(p.[工艺路线],N'') AS 工艺路线,"
-                        + " ISNULL(pc.[批次号],N'') AS 批次号"
-                        + " FROM dbo.plang_pc pc"
-                        + " JOIN dbo.plang p ON p.comm = pc.comm AND p.pl_no = pc.pl_no AND p.pl_xc = pc.pl_xc"
-                        + "   AND pc.plang_id = p.id AND ISNULL(p.asp_cancel,'N')<>'Y'"
+                        + " ISNULL(p.排产批次,N'') AS 批次号"
+                        + ACTIVE_SCHEDULE
                         + " LEFT JOIN dbo.dm_kh dk ON dk.dm = p.khdm"
                         + " LEFT JOIN (SELECT iv.存货编码, MAX(CASE WHEN iv.商品标签 LIKE N'%重点%' THEN N'是' ELSE N'否' END) AS 重点管控"
                         + "            FROM bs_inv iv GROUP BY iv.存货编码) 管控 ON 管控.存货编码 = p.dm"
-                        // ⚠ 2026-10-15 移除 `LEFT JOIN v_wo_process_progress wpp`(整单聚合视图,与行级口径冲突;
-                        //   其唯一用处 wpp.当前工序 已改为回落本行 p.[当前工序],见上方 curOp)
-                        + " CROSS APPLY (SELECT " + ST_EXPR + " AS [生产状态]) st"
-                        + " WHERE ISNULL(pc.asp_cancel,'N')<>'Y' AND (? = N'' OR ISNULL(pc.scx,N'') = ?)"
-                        + "   AND (? = N'' OR EXISTS (SELECT 1 FROM bs_prod_line pl WHERE pl.生产线 = pc.scx"
-                        + "        AND ISNULL(pl.asp_cancel,'N')<>'Y' AND ISNULL(pl.生产车间,N'') = ?))" + complete
-                        // 行顺序(2026-10-31 用户口径「工单的开工日/完工日/交期只是查询与显示,不参与排产」):
-                        //   原 `ORDER BY pc.cp_date, ...` 是按**计划完工日期**排 —— 等于让交期决定"从上到下的优先度",
-                        //   与口径冲突。改为稳定的业务键:工单号 + 工单行号(可预期、可复现,不随交期跳)。
-                        + " ORDER BY pc.pl_no, pc.pl_xc",
-                line == null ? "" : line, line == null ? "" : line, ws, ws);
-        // 本线排产数量(2026-11-11 用户口径):本页一行 = 一张工单行在**当前产线**做**当前工序**,
-        //   页面「排产数量」列要显示的是**本线要排/要做的量** = 排产数量 × 该道换算率 ——
-        //   同一次查询里已经有「当前工序计划量」(台账计划数量优先、缺失回落 pl_sl×换算率),
-        //   这里补一个同值别名,让「工单排产 / 快速排产②已排产」两页统一读 `本线排产数量`。
-        //   ⚠ 只读别名:不改 pl_sl、不写库;成品口径的 排产数量(pl_sl) 照旧返回,
-        //     供打印/切单/未交量/领料/结案等既有判据使用。
+                        + ACTIVE_IN_WORKSHOP + " AND (?=N'' OR p.scx=?)"
+                        + " ORDER BY p.pl_no, p.pl_xc",
+                ws, ws, ln, ln);
         for (Map<String, Object> r : out) {
             r.put("本线排产数量", r.get("当前工序计划量"));
             r.put("行来源", "当前线");
         }
-        // 🔴 2026-11-12 用户口径(报障:「怎么没有看到这个单据在装箱线的存在呢?组装里面没有这个单,
-        //   我要打工单和排产计划啊」):**本线工序任务** —— 后道车间必须能在自己的线上看到"等我的那批",
-        //   并且能打印工单/排产计划。
-        //   为什么原来看不到:行来源只有 `plang_pc.scx = 选中线`(工单**当前**线,单值);
-        //   而台账里后道工序的「计划生产线」早就排好了(例:GD-2026-11-0012 的装箱 → 装箱2(新厂),
-        //   状态已落实、可加工 1000),只是工单当前线还停在 1号车间(成型)。
-        //   ⇒ 这里再取一遍「该线有工序台账、但工单当前不在该线」的行:当前工序 = **本线那道工序**,
-        //     本线排产数量 = 该道台账计划数量;其余(可加工/待报/待流入)由 enrichRowFlow 按该道算。
-        //   ⚠ 只读:不改 pc.scx、不写库、不影响报工/转序(转序仍由 applyNextProcess 按量推进)。
-        if (line != null && !line.isBlank()) {
-            out.addAll(lineProcessRows(line.trim(), scope, ws));
-        }
-        // 左侧产线汇总的「本线排产数量 / 本线已报完工量 / 本线未完工量」= 本方法这批行的合计
-        //   ({@link #lineTaskStats}):两边共用 curOpExpr / planQtyExpr / reportedQtyExpr 三个表达式 +
-        //   同一批 A/B 类行过滤,所以「左栏线数字 = 选中线后顶部合计」是构造上成立的,不靠人肉对账。
-        // 按量流转展示(2026-11-12 用户口径「方案A = 只做显示」):补
-        //   上道完工(折成品) / 本工序可加工量 / 待报量 / 待流入量 —— **只读**,不写库、不影响报工。
-        //   口径与报工页/追溯同源(ProcessFlow);取数 3 条批量查询,不随行数放大。
         ProcessFlow.enrichRowFlow(jdbc, out);
         return out;
-    }
-
-    /**
-     * **本线工序任务**:该产线在台账里负责、但工单**当前线不在本线**的工序行(2026-11-12)。
-     *
-     * <p>用途:后道车间(切炭/组装/装箱)在自己的线看板上能看到"等我的那批",并能勾选打印工单/排单计划。
-     * 行口径与 {@link #scheduled} 完全一致(同列名),区别只有:
-     * <ul>
-     *   <li>{@code 当前工序} = **本线那道工序**(不是工单当前工序);</li>
-     *   <li>{@code 当前工序计划量}/{@code 本线排产数量} = 该道台账计划数量;</li>
-     *   <li>{@code 当前工序完工量} = 该道已审报工量(行级锚定);</li>
-     *   <li>{@code 行来源} = {@code 本线工序}(前端据此打标记、打印取该道数量)。</li>
-     * </ul>
-     * 状态筛选:页签「已完工」→ 该道台账状态=已完工;其它页签 → 该道未完工(含"计划"=还没流入)。
-     * 「未完工/全部」另加**整张工单行未完工/未结案**过滤(做完了的行不该再挂"等我的活",2026-11-12)。
-     * 去重:同一工单行同一道工序有多条台账时只取一条(优先有实际线的)。只读,不写库。
-     */
-    private List<Map<String, Object>> lineProcessRows(String line, String scope, String ws) {
-        StringBuilder stCond = new StringBuilder();
-        // 2026-11-12 用户口径(第二轮):「当前只要流入到下面存在有数据的才要显示,没有流入到工序的不进行显示」
-        //   ⇒ 未完工侧只列「已落实」(= 上一道已审报工折成品 > 0,真的有量流下来);
-        //     「计划」= 还没流入,一律不显示(不再是"提前打印排产计划"的口径)。
-        if ("已完工".equals(scope)) stCond.append(" AND ISNULL(w.状态,N'')=N'已完工'");
-        else stCond.append(" AND ISNULL(w.状态,N'')=N'已落实'");
-        // 🔴 2026-11-12(用户报障「左侧数量与本线排产/报工数量没有关联」的根因之一):
-        //   **整张工单行已完工/已结案的行不该再挂成"等我的活"** —— 与 2026-10-16 用户口径
-        //   (「完工后组装内没有当前生产工单」)同一条原则。只在「未完工/全部」页签生效;
-        //   「已完工」页签本来就是看做完的历史,不加这道过滤(否则整页恒空)。
-        //   实测踩到的:历史台账行(id=16/17/18,工单行id=123 → GD-2026-09-0049 行5)在 2026-10-10
-        //   建账时存了错误的工单号,状态被旧代码冻在「已落实」;该行其实 生产完工、入库=排产=996。
-        //   于是 装箱2(新厂) 凭空多出「组装 421/已报 996」一行,顶部合计被顶到 5421、左栏却是 0。
-        //   台账按工单行id 收口 + 状态重算见 {@code migrate-wo-ledger-rowid-align-20261112.sql};
-        //   这里再加一道**看板侧兜底**,即使台账状态又漂了也不会把已完工的单当成待做活。
-        final String notDone = "已完工".equals(scope) ? ""
-                : " AND NOT (" + CLOSED + ") AND NOT (" + DONE_ROW + ")";
-        // 车间过滤:选中线属于哪个车间,只取该车间的线(与既有 workshop 收敛同口径)
-        StringBuilder wsCond = new StringBuilder();
-        List<Object> args = new ArrayList<>();
-        args.add(line);
-        args.add(line);
-        args.add(line);
-        args.add(line);   // 第 4 个:ISNULL(pp.scx,N'') <> ?(工单当前不在本线)
-        if (!ws.isEmpty()) {
-            wsCond.append(" AND EXISTS (SELECT 1 FROM bs_prod_line pl WHERE pl.生产线 = ?")
-                    .append(" AND ISNULL(pl.asp_cancel,'N')<>'Y' AND ISNULL(pl.生产车间,N'') = ?)");
-            args.add(line);
-            args.add(ws);
-        }
-        return jdbc.queryForList(
-                "SELECT * FROM ("
-                        + " SELECT p.id AS 行id, pp.pl_no AS 加工单号, pp.pl_xc AS 工单行号, ISNULL(p.comm,N'') AS 公司代码,"
-                        + "        ISNULL(dk.mc, p.khdm) AS 客户, ISNULL(dk.khjb,N'') AS 客户等级,"
-                        + "        ? AS 生产线,"
-                        + "        CONVERT(varchar(10), w.计划开工日期, 120) AS 开工日期,"
-                        + "        CONVERT(varchar(10), COALESCE(w.计划完工日期, pp.cp_date), 120) AS 计划完工日期,"
-                        + "        CONVERT(varchar(10), p.cp_date2, 120) AS 实际完工日期,"
-                        + "        ISNULL(p.od_no,N'') AS 客户PO, p.dm AS 物料编码,"
-                        + "        ISNULL(p.mc,N'') AS 产品名称, ISNULL(p.gg,N'') AS 规格型号, ISNULL(p.jldw,N'') AS 单位,"
-                        + "        " + ST_EXPR + " AS 生产状态,"   // 与页签筛选同源(未完工/在产);完工/结案的行已被下面 WHERE 剔除
-                        + "        ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.xq_sl,0) AS 需求数量, ISNULL(p.rk_sl,0) AS 入库数量,"
-                        + "        " + ROW_YL + " AS 余量,"
-                        + "        ISNULL(pp.[批次号],N'') AS 批号, ISNULL(管控.重点管控, N'否') AS 重点管控,"
-                        + "        ISNULL(pp.pl_man,N'') AS 操作员,"
-                        + "        CAST(ISNULL(CAST(p.bz AS nvarchar(500)), N'') AS nvarchar(500)) AS 备注,"
-                        + "        ISNULL(p.ll_no2,N'') AS 领料单号, ISNULL(p.rk_no,N'') AS 入库单号,"
-                        + "        N'' AS 计划线,"
-                        + "        " + PlangClose.closedFlag("p") + " AS 结案, N'' AS 结案人, CAST(NULL AS datetime) AS 结案时间,"
-                        + "        ISNULL(p.[打印人],N'') AS 打印人, CONVERT(varchar(16), p.[打印时间], 120) AS 打印时间,"
-                        + "        ISNULL(p.asp_print,0) AS 打印次数,"
-                        + "        w.工序 AS 当前工序, ISNULL(w.工序序,0) AS 当前工序序,"
-                        + "        ISNULL(w.计划数量,0) AS 当前工序计划量,"
-                        // 该道已审报工量 = {@link #reportedQtyExpr}(与当前线行/左侧汇总同一表达式)
-                        + "        " + reportedQtyExpr("w.工序") + " AS 当前工序完工量,"
-                        + "        N'' AS 上道工序, 0 AS 上道完工量,"    // 上道工序/上道完工量由 enrichRowFlow 按 ProcessFlow 补
-                        + "        CASE WHEN ISNULL(p.rk_sl,0) >= ISNULL(p.pl_sl,0) THEN 0"
-                        + "             ELSE ISNULL(p.pl_sl,0) - ISNULL(p.rk_sl,0) END AS 未交量,"
-                        + "        ISNULL(p.[工艺路线],N'') AS 工艺路线,"
-                        + "        ISNULL(pp.[批次号],N'') AS 批次号,"
-                        + "        ISNULL(w.计划数量,0) AS 本线排产数量,"
-                        + "        N'本线工序' AS 行来源,"
-                        + "        ROW_NUMBER() OVER (PARTITION BY p.id, w.工序"
-                        + "           ORDER BY CASE WHEN ISNULL(w.实际生产线,N'')<>N'' THEN 0 ELSE 1 END, w.id) AS rn"
-                        + " FROM dbo.wo_process_line w"
-                        + " JOIN dbo.plang p ON p.id = w.工单行id AND ISNULL(p.asp_cancel,'N')<>'Y'"
-                        + " JOIN dbo.plang_pc pp ON pp.plang_id = p.id AND ISNULL(pp.asp_cancel,'N')<>'Y'"
-                        + " LEFT JOIN dbo.dm_kh dk ON dk.dm = p.khdm"
-                        + " LEFT JOIN (SELECT iv.存货编码, MAX(CASE WHEN iv.商品标签 LIKE N'%重点%' THEN N'是' ELSE N'否' END) AS 重点管控"
-                        + "            FROM bs_inv iv GROUP BY iv.存货编码) 管控 ON 管控.存货编码 = p.dm"
-                        + " WHERE ISNULL(w.asp_cancel,'N')<>'Y'"
-                        + notUnscheduled("w.工序")
-                        + "   AND (ISNULL(w.实际生产线,N'') = ? OR (ISNULL(w.实际生产线,N'')=N'' AND ISNULL(w.计划生产线,N'') = ?))"
-                        + "   AND ISNULL(pp.scx,N'') <> ?"          // 工单当前**不在**本线(在本线的由上面的查询出)
-                        + notDone
-                        + wsCond + stCond
-                        + ") t WHERE t.rn = 1 ORDER BY t.加工单号, t.工单行号, t.当前工序序",
-                args.toArray());
     }
 
     /**
@@ -1516,9 +1281,11 @@ public class ScheduleBoardService {
                         + " ISNULL(SUM(ISNULL(xq_sl,0)),0) AS 需求数量, ISNULL(SUM(ISNULL(rk_sl,0)),0) AS 入库数量,"
                         + " COUNT(DISTINCT NULLIF(ISNULL(scx,N''), N'')) AS 产线数,"
                         + " MAX(NULLIF(ISNULL(scx,N''), N'')) AS 任一产线,"
-                        // 2026-10-19 收口:结案行数改走 CLOSED(与列表「结案」列同源),不再裸读 ja
-                        + " SUM(CASE WHEN " + CLOSED + " THEN 1 ELSE 0 END) AS 结案行数"
-                        + " FROM dbo.plang p WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'", doc);
+                        // CLOSED 包含补工单数量子查询。先按行判断，再汇总，避免 SQL Server 130。
+                        + " SUM(已结案) AS 结案行数"
+                        + " FROM (SELECT p.pl_sl,p.xq_sl,p.rk_sl,p.scx, CASE WHEN " + CLOSED
+                        + " THEN 1 ELSE 0 END AS 已结案 FROM dbo.plang p"
+                        + " WHERE p.pl_no=? AND ISNULL(p.asp_cancel,'N')<>'Y') lines", doc);
         head.put("行数", agg.get("行数"));
         head.put("排产数量", agg.get("排产数量"));
         head.put("需求数量", agg.get("需求数量"));

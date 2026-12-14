@@ -1,0 +1,8 @@
+const task = await createTaskSpace('wo-current-line-20261214')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/prod/plan/workOrderBoard', {timeout:30000})
+await page.waitForFunction(()=>document.querySelector('.wb-head, input[type=password]')!==null)
+console.log((await page.snapshot()).split('\n').filter(l=>/工单排产|进入系统|排产明细|未完工|已完工|列设置/.test(l)).slice(0,8))
+await page.goto('http://127.0.0.1:8092/#/prod/plan/workOrderBoard', {timeout:30000})
+await page.waitForFunction(()=>document.querySelector('.wb-head, input[type=password]')!==null)
+console.log((await page.snapshot()).slice(0,1100))

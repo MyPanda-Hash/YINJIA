@@ -1,0 +1,15 @@
+const task = await useTaskSpace('wo-current-line-20261214')
+const page = task.page('p1')
+if ((await page.snapshot()).includes('进入系统')) {
+  const {readFile} = await import('node:fs/promises')
+  const instructions = await readFile('D:/workspace/yinjia/.dsh/skills/ego-browser-default/SKILL.md','utf8')
+  const [, user, pass] = instructions.match(/账号 \x60([^\x60]+)\x60 \/ \x60([^\x60]+)\x60/)
+  await page.fill('input[placeholder="请输入登录账号"]',user)
+  await page.fill('input[placeholder="请输入登录密码"]',pass)
+  await page.click('loc=role:button[name="进入系统"]')
+  await page.waitForSelector('input[type=password]',{state:'hidden',timeout:8000})
+}
+await page.goto('http://127.0.0.1:8092/#/prod/plan/workOrderBoard', {timeout:30000})
+await page.waitForFunction(()=>document.querySelectorAll('.wb-line').length>0,undefined,{timeout:12000})
+console.log((await page.snapshot()).split('\n').filter(l=>/2号车间|切炭2|未完工 10700|排产明细|列设置|已完工/.test(l)).slice(0,12))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.wb-line')].filter(el=>el.innerText.includes('2号车间')||el.innerText.includes('切炭2(')).map(el=>el.innerText)))

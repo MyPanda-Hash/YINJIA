@@ -102,7 +102,7 @@
         <i class="lg lg-idle">{{ tt('灰=未开始') }}</i>
       </span>
       <!-- 2026-11-13(契约 §5):汇总条右侧提示改成「行 / 工序 / 检验标记」三处可点的完整说明 -->
-      <span class="wpb-tip">{{ tt('点击工单号可跳转到生产工单并定位该工单；点击工序跳转到该工序排产，点击检验标记打开检验单') }}</span>
+      <span class="wpb-tip">{{ tt('点击工单号查看生产工单，点击工序查看当前排产或完工追溯，点击检验标记打开检验单') }}</span>
     </div>
 
     <!-- 刷新失败但仍有旧数据:保留数据,顶部给一条可读提示(既有数据不清空) -->
@@ -475,10 +475,9 @@ const lineOptions = computed(() => {
 const stat = computed(() => {
   const s = summary.value || {}
   const list = rows.value || []
-  const isDone = (r) => String(r?.['生产状态'] || '').includes('完工')
   const total = Number(s['行数'] ?? list.length) || 0
-  const undone = Number(s['未完工行数'] ?? list.filter((r) => !isDone(r)).length) || 0
-  const done = Number(s['已完工行数'] ?? list.filter(isDone).length) || 0
+  const undone = Number(s['未完工行数'] ?? list.filter((r) => !isFinishedRow(r)).length) || 0
+  const done = Number(s['已完工行数'] ?? list.filter(isFinishedRow).length) || 0
   const avg = Number(s['平均进度'] ?? 0) || 0
   // 2026-11-08 第4轮:待品质检验行数(旧接口无 待检验行数 字段时按行内 待检验工序 兜底)
   const qcWaiting = Number(s['待检验行数'] ?? list.filter((r) => pendingOps(r).length).length) || 0
@@ -530,7 +529,7 @@ function qcTagType(row) {
 /** 已完工 / 已结案的行(用户口径:这类行的状态色按质检结果走 合格绿 / 不合格红 / 待检验橙) */
 function isFinishedRow(row) {
   const st = String(row?.['生产状态'] || '')
-  return st.includes('完工') || st.includes('结案') || row?.['结案'] === 'Y'
+  return ['完工', '已完工', '已结案'].includes(st) || row?.['结案'] === 'Y'
 }
 
 function metaOf(row) {
@@ -612,9 +611,9 @@ function openRow(row) {
 
 /* ===== 工序 / 检验单点击跳转(2026-11-13,契约 CONTRACT.md §3.1/§3.2/§4) =====
    子组件只发事件(step-click / insp-click),判定与提示全部在这里做:
-     · 点工序 → 未排产/未到达就只提示;否则跳工单排产页并定位该工单行的该道工序;
+     · 点工序 → 完工行打开生产工单追溯，在制行定位当前产线。
      · 点检验徽标/待检验提示 → 选一张检验单跳面板引擎列表(applyDocNoQuery 定位到该单)。
-   全部字段按「缺失即静默降级」处理:step.生产线 空就回退 row.生产线,不抛错、不显示 undefined。 */
+*/
 
 /** 待处理(优先跳这张)的检验单据状态 */
 const INSP_PENDING_STATES = ['草稿', '审批中']
@@ -692,30 +691,24 @@ function openInspDoc(step, badge) {
   router.push(`/panelx/list/${panelCode}?docNo=${encodeURIComponent(no)}`)
 }
 
-/**
- * 点工序(看板环 / 列表圆点):按契约 §4 判定
- *   ① 未排产 或 行.生产线 为空 → 该工单未进行排产
- *   ② 完工量<=0 且 待审量<=0(进度 0% 且没有草稿报工) → 该工序未到达
- *   ③ 否则跳 /prod/plan/workOrderBoard?line&wo&rowid&op
- */
+/** 工序的历史线或预排线可能已无此行。排产定位只跟工单行的当前线走。 */
 function onStepClick(row, step) {
   if (!step || typeof step !== 'object') return
+  if (isFinishedRow(row)) return openRow(row)
   const prodStatus = String(row?.['生产状态'] || '').trim()
   const rowLine = String(row?.['生产线'] || '').trim()
   if (prodStatus === '未排产' || !rowLine) {
     ElMessage.warning(tt('该工单未进行排产'))
     return
   }
-  if (Number(step['完工量'] || 0) <= 0 && Number(step['待审量'] || 0) <= 0) {
+  if (step['工序'] !== row?.['当前工序'] && Number(step['完工量'] || 0) <= 0 && Number(step['待审量'] || 0) <= 0) {
     ElMessage.warning(tt('该工序未到达'))
     return
   }
-  // step.生产线 由后端新增,暂未就绪或为空时回退 行.生产线(静默降级,不出现 undefined)
-  const line = String(step['生产线'] || '').trim() || rowLine
   router.push({
     path: '/prod/plan/workOrderBoard',
     query: {
-      line,
+      line: rowLine,
       wo: String(row?.['工单号'] ?? ''),
       rowid: String(row?.['行id'] ?? ''),
       op: String(step['工序'] ?? ''),
