@@ -70,8 +70,9 @@ if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin\javac.exe'))) {
 }
 if (-not $javaHome) { throw '找不到 JDK 25(设 JAVA_HOME)' }
 
-$version = '1.0.47'
+$version = '1.0.48'
 # ── 版本 —— versionName / versionCode 的**唯一真源**(Manifest 里不写,见 README §0)──
+# 1.0.48 = 49 外部样品草稿改号后保留明细、按新编号回显，保留成品仓位与标签功能
 # 1.0.47 = 48 成品仓位分单、扫码拣货与调拨、超量确认、撤销权限和历史标签预览
 # 1.0.46 = 47(2026-12-14，本地源码 1a96dbb98，领料分岗、工单物料表、分锅称量、灌料框标及成品打码)
 # 1.0.45 = 46(2026-12-11 第二次出包:整站前端重打,原生壳未改 —— 1.0.44 之后只有 1 个前端修复):
@@ -223,7 +224,7 @@ $version = '1.0.47'
 # 1.0.12 = 13 / 1.0.11 = 12 / 1.0.10 = 11 / 1.0.9 = 10 / 1.0.8 = 9 / 1.0.7 = 8(更早)。
 # 本项目每次出包必须升版本名和 versionCode，签名必须与上一版同一把钥匙
 # (debug.keystore 随仓库保留,丢了就只能卸载重装)。
-$versionCode = 48
+$versionCode = 49
 
 # 在删除中间文件、构建前端或签名前拦截。即使本机没有旧 APK，也不能复用已登记的版本。
 $releases = Join-Path $proj 'releases'
