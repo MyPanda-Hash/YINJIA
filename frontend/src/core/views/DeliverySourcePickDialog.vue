@@ -4,7 +4,7 @@
       「图一点击红框 → 进入送货单选择(默认勾选过滤已生单)→ 选中带入,和合单选单操作后一样;
         带入时要带批次号、本次送货、赠品数量;没打材料码的给提醒、批次号与生产日期留空可手动补」
   -->
-  <el-dialog v-model="open" :title="tt('选择送货单')" width="1060px" top="6vh" destroy-on-close
+  <el-dialog v-model="open" :title="tt('选择送货单')" width="min(1500px, 96vw)" top="6vh" destroy-on-close
     class="dsp-dialog" @open="reload">
     <div class="dsp-filter">
       <span class="dsp-chip">{{ tt('来源单据') }}: {{ tt('送货单（无金额）') }}</span>
@@ -22,17 +22,17 @@
       <span class="dsp-total">{{ tt('共') }} {{ total }} {{ tt('张送货单') }}</span>
     </div>
 
-    <el-table :data="flatRows" border size="small" height="430" table-layout="fixed" highlight-current-row
+    <el-table :data="flatRows" border size="small" height="470" table-layout="fixed" highlight-current-row
       :span-method="spanOf" @row-click="pick" @current-change="onCurrent">
       <el-table-column width="40" align="center">
         <template #default="{ row }">
           <el-checkbox v-if="row.__first" :model-value="pickedDocNo === row.docNo" @change="pickDoc(row)" />
         </template>
       </el-table-column>
-      <el-table-column prop="docNo" :label="tt('送货单号')" min-width="126" />
-      <el-table-column prop="orderNo" :label="tt('采购订单号')" min-width="126" show-overflow-tooltip />
-      <el-table-column prop="supplier" :label="tt('供应商')" min-width="120" show-overflow-tooltip />
-      <el-table-column prop="docDate" :label="tt('单据日期')" width="96" />
+      <el-table-column prop="docNo" :label="tt('送货单号')" min-width="118" />
+      <el-table-column prop="orderNo" :label="tt('采购订单号')" min-width="118" show-overflow-tooltip />
+      <el-table-column prop="supplier" :label="tt('供应商')" min-width="110" show-overflow-tooltip />
+      <el-table-column prop="docDate" :label="tt('单据日期')" width="92" />
       <el-table-column prop="lineCount" :label="tt('行数')" width="50" align="center" />
       <el-table-column :label="tt('数量合计')" width="84" align="right">
         <template #default="{ row }">{{ num(row.totalQty) }}</template>
@@ -45,9 +45,9 @@
       </el-table-column>
       <el-table-column prop="行号" :label="tt('行号')" width="52" align="center" />
       <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
-      <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="98" show-overflow-tooltip />
+      <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="104" show-overflow-tooltip />
       <el-table-column prop="计量单位" :label="tt('单位')" width="50" align="center" />
-      <el-table-column :label="tt('本次送货数量')" width="98" align="right">
+      <el-table-column :label="tt('本次送货数量')" width="94" align="right">
         <template #default="{ row }">{{ num(row['送货数量']) }}</template>
       </el-table-column>
       <el-table-column :label="tt('赠品数量')" width="76" align="right">
