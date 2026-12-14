@@ -8,7 +8,7 @@
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1            # 出包
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1 -Install   # 出包并 adb 安装到已连的手机
 #
-# -WebDist:前端产物目录(默认 frontend\dist)。为什么要这个参数(2026-12-02):
+# 不传 -WebDist 时先重建 frontend\dist。显式指定目录时直接使用该目录的产物。
 #   本仓库常有**别的任务没提交的前端改动**(多会话并行),直接打 frontend\dist 会把别人的
 #   半成品烘进工人手机的 APK。要出「只含已提交状态」的包时,先建一个指向 HEAD 的临时工作树:
 #     git worktree add --detach .tmp/apk-head HEAD
@@ -70,8 +70,26 @@ if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin\javac.exe'))) {
 }
 if (-not $javaHome) { throw '找不到 JDK 25(设 JAVA_HOME)' }
 
-$version = '1.0.43'
+$version = '1.0.46'
 # ── 版本 —— versionName / versionCode 的**唯一真源**(Manifest 里不写,见 README §0)──
+# 1.0.46 = 47(2026-12-14，本地源码 1a96dbb98，领料分岗、工单物料表、分锅称量、灌料框标及成品打码)
+# 1.0.45 = 46(2026-12-11 第二次出包:整站前端重打,原生壳未改 —— 1.0.44 之后只有 1 个前端修复):
+#           ① **手机端「生产领料」列表混料卡片白屏**修复(847928707):MobilePickList.progText() 调 fmtQty
+#              却没 import ⇒ 渲染到混料卡片 ReferenceError、整片白;补 import + 新增护栏
+#              `business/mobileViewImports.test.js`(手机 5 页静态扫描:调用的纯函数必须 import 或本地定义);
+#           ② 847928707 的手机包入口为 index-Bi6hUtdc.js。部署台账 #146 已记录网页端修复及验收。
+# 1.0.44 = 45(2026-12-11:整站前端重打,原生壳未改 —— 1.0.43 之后 23 个前端提交):
+#           ① **扫码领料「用料表」可编辑 + 分批生单**(提交本批 / 结单,一工单多轮领料)+ **混料多轮领料**;
+#           ② **送货单打印**:窄纸(<=700px)右边不再整块裁掉、新增 241×140 联单版式、联单行表按内容列宽;
+#           ③ 扫码混料「物料水分」改到**半成品称重提交**且必填;「已投 / 剩余应投」按前面各锅实投计算;
+#           ④ **合单生单加「选择送货单」**(按送货单带入批次号/本次送货/赠品数量)、送货单(无金额)去交期列、
+#              打材料码弹窗批次号/生产日期改整单统一填、生单页「领料单」打印默认不勾选;
+#           ⑤ **标识卡**:商品标识卡改竖排、二维码内缩、内容整体下移 27mm(横版一次打全);新增自制料标识卡(75×100);
+#           ⑥ **菜单**:「试验记录汇总表」改名「使用记录汇总表」+ 新增「设备使用汇总表」独立页(导出/权限);
+#           ⑦ 产品信息表双列版式 + 产品名称输入带入规格书;标准库维护改完只刷配置、不再冲掉填写;
+#           ⑧ 待检验目录「挂靠单据已作废」给原因并可关掉死行;规格书标准库勾选落点修复、修订记录只读补 18 行;
+#           ⑨ 扫码混料「已投/剩余应投」按前几锅实投重算。
+#           ✅ 服务器 jar 已到 bc0cbb742(部署台账 #145),本包接口全在 —— 只装 APK 即与线上口径一致。
 # 1.0.43 = 44(2026-12-09:整站前端重打,原生壳未改 —— 1.0.42 之后对齐 origin/main 的 47 个提交):
 #           ① **批次号改「日期-序号」**(yyyyMMdd-NN),按**不同物料编码**取号(不同物料可同号),
 #              生单/打印逐行带、号落明细行(单头只在整单一个物料时带);作废号回收只数存活行;
@@ -202,28 +220,47 @@ $version = '1.0.43'
 # 1.0.16 = 17(组装+混料两张单都自动出纸 / 标题带(组装)(混料) / 二维码带 @A@M)。
 # 1.0.15 = 16(整站前端重打 —— 采购入库单多仓库/多仓拆分等)。
 # 1.0.12 = 13 / 1.0.11 = 12 / 1.0.10 = 11 / 1.0.9 = 10 / 1.0.8 = 9 / 1.0.7 = 8(更早)。
-# versionCode 必须**单调递增**:安卓只在它变大时才允许「覆盖安装」;签名还必须与上一版同一把钥匙
+# 本项目每次出包必须升版本名和 versionCode，签名必须与上一版同一把钥匙
 # (debug.keystore 随仓库保留,丢了就只能卸载重装)。
-$versionCode = 44
+$versionCode = 47
+
+# 在删除中间文件、构建前端或签名前拦截。即使本机没有旧 APK，也不能复用已登记的版本。
+$releases = Join-Path $proj 'releases'
+$manifest = Join-Path $releases "$version.json"
+$out = Join-Path $dist ("yinjia-mes-{0}.apk" -f $version)
+if ((Test-Path -LiteralPath $out) -or (Test-Path -LiteralPath "$out.idsig") -or (Test-Path -LiteralPath $manifest)) {
+  throw "版本 $version 已出包或已登记，禁止覆盖。请同时递增 version 和 versionCode。"
+}
+foreach ($file in Get-ChildItem -LiteralPath $releases -Filter '*.json' -File) {
+  $prior = Get-Content -Raw -Encoding UTF8 -LiteralPath $file.FullName | ConvertFrom-Json
+  if ([version]$version -le [version]$prior.version -or $versionCode -le [int]$prior.versionCode) {
+    throw "版本名和 versionCode 须分别大于 $($prior.version) 和 $($prior.versionCode)。"
+  }
+}
 $zxing = Join-Path $proj 'libs\zxing-core-3.5.3.jar'
 if (-not (Test-Path $zxing)) { throw "缺少 ZXing:$zxing(可从 Maven Central 下 core-3.5.3.jar)" }
 
-# ① 整个前端打进 APK(2026-10-20 第二轮,用户口径「需要你将整个系统打包过去」)
-#    assets/www = frontend/dist 的完整镜像;aapt2 link 时用 -A 打进去,WebView 从
-#    file:///android_asset/www/index.html 加载 ⇒ 断网/服务器没开也能开界面。
-$webDist = if ($WebDist) { (Resolve-Path $WebDist -ErrorAction Stop).Path } else { Join-Path $root 'frontend\dist' }
-$www = Join-Path $app 'assets\www'
-if (-not (Test-Path $webDist)) { throw "没有前端产物:$webDist —— 先 cd frontend; npm run build" }
-Write-Host '[1/7] 收进前端产物(assets\www)'
-if (Test-Path $www) { Remove-Item $www -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $www | Out-Null
-Copy-Item (Join-Path $webDist '*') $www -Recurse -Force
-$wwwFiles = (Get-ChildItem $www -Recurse -File).Count
-$wwwKb = [Math]::Round(((Get-ChildItem $www -Recurse -File | Measure-Object Length -Sum).Sum) / 1KB, 0)
-Write-Host ("      {0} 个文件 / {1} KB" -f $wwwFiles, $wwwKb)
+Write-Host '[1/7] 准备前端产物(assets/www)'
+if ($WebDist) {
+  $www = (Resolve-Path -LiteralPath $WebDist).Path
+} else {
+  $frontend = Join-Path $root 'frontend'
+  & npm.cmd --prefix $frontend run build
+  if ($LASTEXITCODE -ne 0) { throw '前端构建失败，停止出包' }
+  $www = Join-Path $frontend 'dist'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $www 'index.html') -PathType Leaf)) {
+  throw "前端目录缺少 index.html：$www"
+}
+if (Test-Path -LiteralPath $build) {
+  $dir = Get-Item -LiteralPath $build -Force
+  if ($dir.FullName -ne [IO.Path]::GetFullPath($build) -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "拒绝清理异常构建路径 $build"
+  }
+  Remove-Item -LiteralPath $dir.FullName -Recurse -Force
+}
 
 Write-Host '[2/7] 清理 + 资源编译(aapt2 compile)'
-if (Test-Path $build) { Remove-Item $build -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $build, (Join-Path $build 'gen'), (Join-Path $build 'classes'), (Join-Path $build 'dex') | Out-Null
 & "$bt\aapt2.exe" compile --dir (Join-Path $app 'res') -o (Join-Path $build 'res.zip')
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 compile 失败' }
@@ -279,19 +316,30 @@ if ($LASTEXITCODE -ne 0) { throw 'zipalign 失败' }
 
 Write-Host '[7/7] 签名(apksigner + debug keystore)'
 $ks = Join-Path $proj 'debug.keystore'
-if (-not (Test-Path $ks)) {
-  & "$javaHome\bin\keytool.exe" -genkeypair -v -keystore $ks -storepass android -keypass android `
-    -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 `
-    -dname "CN=Yinjia MES Debug,O=Yinjia,C=CN" | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'keytool 生成 keystore 失败' }
-}
+if (-not (Test-Path -LiteralPath $ks -PathType Leaf)) { throw '缺少原签名文件，禁止生成不同证书的安装包' }
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
-$out = Join-Path $dist ("yinjia-mes-{0}.apk" -f $version)
-if (Test-Path $out) { Remove-Item $out -Force }
+$signed = Join-Path $build 'signed.apk'
+$receipt = Join-Path $build 'release.json'
 & "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:android --key-pass pass:android `
-  --out $out (Join-Path $build 'aligned.apk')
+  --out $signed (Join-Path $build 'aligned.apk')
 if ($LASTEXITCODE -ne 0) { throw 'apksigner 签名失败' }
-& "$bt\apksigner.bat" verify --print-certs $out | Select-Object -First 3
+$cert = & "$bt\apksigner.bat" verify --print-certs $signed
+if ($LASTEXITCODE -ne 0 -or -not ($cert -match 'SHA-256 digest: b455080b69046052887e6c5d5afe8dd2472b2d5f873f91479d75cd5d97159cbc$')) {
+  throw '签名校验失败或证书与已发布版本不同'
+}
+& "$bt\zipalign.exe" -c 4 $signed
+if ($LASTEXITCODE -ne 0) { throw '签名包对齐校验失败' }
+$info = & "$bt\aapt2.exe" dump badging $signed
+if ($LASTEXITCODE -ne 0 -or -not $info[0].Contains("name='com.yinjia.mes.app' versionCode='$versionCode' versionName='$version'")) {
+  throw 'APK 包名或版本不符'
+}
+& node (Join-Path $proj 'apk-release.mjs') $version $versionCode $signed $www $receipt
+if ($LASTEXITCODE -ne 0) { throw '资源比对或生成清单失败' }
+
+# File.Move 的双参数重载拒绝覆盖，防止检查之后同名文件被其他进程创建。
+[IO.File]::Move($signed, $out)
+if (Test-Path -LiteralPath "$signed.idsig") { [IO.File]::Move("$signed.idsig", "$out.idsig") }
+[IO.File]::Move($receipt, $manifest)
 
 $size = [Math]::Round((Get-Item $out).Length / 1KB, 1)
 Write-Host ""
