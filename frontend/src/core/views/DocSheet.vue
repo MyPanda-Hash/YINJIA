@@ -2873,6 +2873,20 @@ defineExpose({ focusField })
 .q-vrows .as-row:last-child {
   border-bottom: none;
 }
+/* 来料处理单两侧栏同时展开时，一组可能比 130px 的标签还窄。 */
+@media screen {
+  @container (max-width: 799px) {
+    .q-vrows .q-pairs:has(.q-pair + .q-pair) > .q-pair {
+      flex-direction: column;
+    }
+    .q-vrows .q-pairs:has(.q-pair + .q-pair) .q-label {
+      width: auto !important;
+      justify-content: center;
+      border-right: 0;
+      border-bottom: 1px solid #c9c9c9;
+    }
+  }
+}
 .q-value {
   flex: 1;
   min-width: 0;

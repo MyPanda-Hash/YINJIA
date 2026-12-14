@@ -1,0 +1,5 @@
+const task = await createTaskSpace('qc-tci-code-20261214')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/panelx/list/QC_TC_IN?docNo=TCI-2026-11-0001')
+await page.waitForFunction(() => document.querySelector('.q-vrows, input[type=password]') !== null, undefined, {timeout: 12000}).catch(()=>{})
+console.log((await page.snapshot()).slice(-1650))

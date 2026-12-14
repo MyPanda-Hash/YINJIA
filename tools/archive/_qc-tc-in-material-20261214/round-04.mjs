@@ -1,0 +1,6 @@
+const task = await useTaskSpace('qc-tci-code-20261214')
+const page = task.page('p1')
+console.log((await page.snapshot()).split('\n').filter(l=>/»|展开|切换语言|切换語言/.test(l)))
+await page.click('loc=role:button[name="切换语言"]')
+await page.waitForFunction(()=>document.body.innerText.includes('English'))
+console.log((await page.snapshot()).split('\n').filter(l=>/English|日本語|简体/.test(l)))

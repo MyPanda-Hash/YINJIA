@@ -8082,6 +8082,7 @@ public class ButtonService {
         if (poNo == null || nz(poNo).isEmpty()) poNo = ih.get("采购订单号");
         if (poNo != null && !nz(poNo).isEmpty()) head.put("采购单号", poNo);
         head.put("产品名称", matName);
+        if (!matCode.isEmpty()) head.put("物料编码", matCode);
         // 规格型号(2026-12-08 用户口径「不合格品处理单也得加上这个规格」):
         //   优先取检验数据记录上的规格(检验员可在报告上修正);老记录没有就回落来源检验行。
         String spec = nz(rec.get("规格型号"));

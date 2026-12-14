@@ -5791,3 +5791,6 @@ migrate-wo-finish-label-20261214.sql
 
 # 成品分仓、扫码出库及移位
 migrate-finish-bin-20261214.sql
+
+# 来料不合格品处理单，规格型号右侧显示检验报告物料编码
+migrate-qc-tc-in-material-20261214.sql
