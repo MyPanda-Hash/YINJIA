@@ -1,0 +1,5 @@
+const task = await useTaskSpace('pick-main-material-20261104')
+const page = task.page('p1')
+const lines=(await page.snapshot({scope:'full_page'})).split('\n')
+console.log(lines.filter(l=>l.includes('IJ-2026-12-0028')||l.includes('审批')||l.includes('审核')||l.includes('更多')).slice(0,16).map(l=>l.slice(0,110)))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('span,div,td')].filter(e=>e.childElementCount===0&&e.innerText.includes('IJ-2026-12-0028')).slice(0,5).map(e=>[e.className,e.innerText.slice(0,40)])))
