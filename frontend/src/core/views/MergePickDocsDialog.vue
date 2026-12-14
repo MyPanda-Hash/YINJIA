@@ -111,10 +111,10 @@
         <!-- 过滤口径(2026-12-07 用户口径「整单完成才需要过滤。是行明细的已完成不需要显示，也不做行过滤」):
              只按**整单**过滤(服务端 includeDone=false 剔除"没有一行还能加"的单);
              单行已完成既不显示、也不剔除,能不能打印由合单送货单里的「剩余可打」判断。 -->
-        <el-checkbox v-model="filterDone" size="small"
+        <el-checkbox v-if="srcTab === 'po'" v-model="filterDone" size="small"
                      :title="tt('勾选时隐藏整单已全部完成的单据；单行已完成不影响')"
                      @change="load(1)">{{ tt('过滤已完成单据') }}</el-checkbox>
-        <el-button size="small" type="primary" :loading="loading" @click="load(1)">{{ tt('查询') }}</el-button>
+        <el-button size="small" type="primary" :loading="loading" @click="onQuery">{{ tt('查询') }}</el-button>
         <!-- 2026-12-15 用户口径:这个弹窗右上角要能切到「选择送货单」(图一红框位置) -->
         <el-radio-group v-model="srcTab" size="small" style="margin-left: 8px">
           <el-radio-button value="po">{{ tt('采购订单') }}</el-radio-button>
@@ -260,7 +260,10 @@
 
     <template #footer>
             <div v-show="srcTab === 'delivery'" style="margin-top: 6px">
-        <DeliverySourceTable ref="delTable" />
+        <DeliverySourceTable ref="delTable"
+          :keyword="keyword" :supplier="supplierKw"
+          :date-from="dateFrom" :date-to="dateTo"
+          :query-seq="delSeq" />
       </div>
       <span class="mpd-picked">
         {{ tt('已选') }} <b>{{ pickedNos.length }}</b> {{ tt('张单据') }}
@@ -341,6 +344,8 @@ const props = defineProps({
 const deliveryOpen = ref(false)
 /** 来源分页:po = 采购订单(默认) / delivery = 送货单(2026-12-15 用户口径) */
 const srcTab = ref('po')
+/** 送货单分页的查询序号:点顶部「查询」时 +1,子组件据此重查 */
+const delSeq = ref(0)
 const delTable = ref(null)
 /**
  * 送货单选中后:把数据抛给「合单生单」,并**关掉自己这个「选择采购订单」弹窗**
@@ -748,6 +753,12 @@ function onOpen() {
 }
 
 function close() { emit('update:modelValue', false) }
+
+/** 顶部「查询」:采购订单分页走原来的 load(1),送货单分页触发子组件重查 */
+function onQuery() {
+  load(1)
+  delSeq.value += 1
+}
 
 function confirm() {
   if (srcTab.value === 'delivery') {
