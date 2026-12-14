@@ -6665,6 +6665,8 @@ function openDeliveryPick() {
   deliveryPickVisible.value = true
 }
 function onDeliveryDocsPicked(payload) {
+  // 送货单分页「加入合单」(2026-12-15):走合单生单通道,不当作合并打印送货单
+  if (payload && payload.fromDelivery) { openGenerateDialog(mergePickAction.value, (payload.nos || []).filter(Boolean), true); return }
   const rows = payload?.rows || []
   if (!rows.length) return
   deliveryPickDocs.value = rows
