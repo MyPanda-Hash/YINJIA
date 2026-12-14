@@ -1060,7 +1060,15 @@ function Send-SemiLabelsToPrinter {
             Say ("[打印机] 配置的「{0}」不在系统里,改用「{1}」" -f $PrinterName, $picked) 'Yellow'
         }
     }
-    $doc.DocumentName = 'YINJIA-MES 半成品标识卡'
+    $script:finishCards = [bool]$Labels[0].'成品卡图'
+    if ($script:finishCards) {
+        $LabelW = [int]$Labels[0].'纸宽'
+        $LabelH = [int]$Labels[0].'纸高'
+        if (@('70x50','75x100') -notcontains ("$LabelW" + 'x' + "$LabelH")) { throw '未知成品标签纸型' }
+        $doc.DocumentName = 'YINJIA-MES 产品标示卡'
+    } else {
+        $doc.DocumentName = 'YINJIA-MES 半成品标识卡'
+    }
     $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
     # 混料称重标和灌料框标共用 75×100 mm。驱动未登记纸型时请求相同尺寸的自定义纸。
@@ -1118,6 +1126,29 @@ function Send-SemiLabelsToPrinter {
             if ($idx -ge $all.Count) { $e.HasMorePages = $false; return }
             $l = $all[$idx]
             $script:semiPage = $idx + 1
+            if ($script:finishCards) {
+                # 成品图由服务端按纸宽和走纸方向绘制，代理不重新排版，也不生成新箱码。
+                try {
+                    $e.HasMorePages = $false
+                    $uri = [string]$l.'成品卡图'
+                    if (-not $uri.StartsWith('data:image/png;base64,')) { throw '成品卡图片无效' }
+                    $raw = [Convert]::FromBase64String($uri.Substring(22))
+                    $ms = New-Object IO.MemoryStream(,$raw)
+                    try {
+                        $pic = [Drawing.Image]::FromStream($ms)
+                        try {
+                            $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
+                            $g.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::Half
+                            $wide = [double]$l.'纸宽' * 100.0 / 25.4
+                            $high = [double]$l.'纸高' * 100.0 / 25.4
+                            if (($pw + 5) -lt $wide -or ($ph + 5) -lt $high) { throw '打印机纸张小于成品标签' }
+                            $g.DrawImage($pic, [single](-$ox), [single](-$oy), [single]$wide, [single]$high)
+                        } finally { $pic.Dispose() }
+                    } finally { $ms.Dispose() }
+                    $e.HasMorePages = (($idx + 1) -lt $all.Count)
+                } finally { $pen.Dispose() }
+                return
+            }
 
             # 打印图形的原点已在可打印区左上，不能再向右/下偏移一次物理边距。
             $g.DrawRectangle($pen, [single]1, [single]1, [single]($W - 2), [single]($H - 2))
@@ -1629,6 +1660,9 @@ function Invoke-PrintJob {
     $labels = @()
     if ($Job.'标签') { $labels = @($Job.'标签') }
     if ($labels.Count -gt 0) {
+        if (([string]$Job.'类型' -eq 'FINISH_LABEL') -ne [bool]$labels[0].'成品卡图') {
+            throw '成品标签类型和图片不匹配'
+        }
         if (-not $printerN) { $printerN = $Printer }
         $doSemi = {
             param([string]$pdfOut)
@@ -1871,7 +1905,7 @@ if (-not $UseSysProxy) {
                     } catch { }
                 }
                 $hd = @{ Authorization = "Bearer $token" }
-                $pend = Api-Get "$base/px/print/pending?station=$st" $hd
+                $pend = Api-Get "$base/px/print/pending?station=$st&finishCard=1" $hd
                 # 令牌失效时服务器在 Security 层就 403 了(不带 data)⇒ 必须显式判一次,
                 # 否则 Win7/PS2 上会被当成"没有任务"一直空转(见 Assert-HttpOk 上方注释)
                 if ($null -eq $pend -or $null -eq $pend.PSObject.Properties['data']) {

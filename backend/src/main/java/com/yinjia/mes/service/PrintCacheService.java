@@ -163,12 +163,14 @@ public class PrintCacheService {
      *
      * @return 任务载荷(可直接下发代理；纸张由调用方按站点塞)；没有就 null
      */
-    public Map<String, Object> takeFor(String station) {
+    // 旧代理会把成品卡套进半成品版式。只让声明支持成品卡的代理领取这类任务。
+    public Map<String, Object> takeFor(String station, boolean finishCard) {
         if (station == null || station.isBlank()) return null;
         String n = station.trim();
         List<Map<String, Object>> rows = jdbc.query(
                 "SELECT TOP 1 id, payload_json, targets, delivered FROM yj_print_task"
                         + " WHERE state = ? AND expires_at > SYSDATETIME()" + ACTIVE_TASK
+                        + (finishCard ? "" : " AND task_type<>'FINISH_LABEL'")
                         + "   AND CHARINDEX(',' + ? + ',', ',' + targets + ',') > 0"
                         + "   AND CHARINDEX(',' + ? + ',', ',' + ISNULL(delivered,'') + ',') = 0"
                         + " ORDER BY id",

@@ -1373,6 +1373,7 @@ public class PanelConfigService {
             // 产成品入库单:选单=生产工单;生单灰(PANDA:生成产成品入库单（自制退库）)
             java.util.Map.entry("FINISH_IN", List.of(
                     new String[]{"新增", "新增"},
+                    new String[]{"成品打码", "成品打码"},
                     new String[]{"选单", "选单", "选生产工单"},
                     new String[]{"保存", "保存", "保存新增", "保存为草稿"},
                     new String[]{"删除", "删除", "删除单据"},

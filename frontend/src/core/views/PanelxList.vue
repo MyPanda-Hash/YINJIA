@@ -2670,6 +2670,11 @@
       </template>
     </el-dialog>
     <SelectVoucherDialog v-model="selVisible" :panelCode="panelCode" :config="selCfg" @generated="onSelGenerated" />
+    <el-dialog v-if="finishLabelNo" :model-value="true" append-to-body destroy-on-close
+      :title="tt('成品打码') + ' · ' + finishLabelNo" width="min(860px, 96vw)" top="4vh"
+      :close-on-click-modal="false" @close="finishLabelNo = ''">
+      <component :is="engine.FinishLabelView" :receipt="finishLabelNo" />
+    </el-dialog>
     <QrLabelDialog v-model="qrVisible" :labels="qrLabels" :title="qrDialogTitle" :tip="qrDialogTip" />
     <!-- 单号弹窗(条码三面板):复制编号 / 查看对应单据 —— 后者受**面板查看权限**限制,无权限置灰不跳 -->
     <el-dialog v-model="docNoDlg.visible" :title="tt('单据编号')" width="420px" append-to-body>
@@ -6798,6 +6803,7 @@ const puPrintAmount = ref(true)
  * 取数与版式完全一致 ⇒ 必须走同一个弹窗,否则供应商点「打印」又退回老的无编辑直接出纸。
  */
 const PU_PRINT_PANELS = ['PU_ORDER', 'SUPPLIER_PU_ORDER']
+const finishLabelNo = ref('')
 const qrLabels = ref([])
 
 function openQrLabels() {
@@ -13729,6 +13735,11 @@ async function onButton(action) {
   // 批量转ERP:弹窗显示已审核+未转的单据,勾选后批量推送
   if (action === '批量转ERP') {
     openBatchErp()
+    return
+  }
+  if (action === '成品打码' && panelCode.value === 'FINISH_IN') {
+    if (!curDocNo.value || hasUnsavedChanges()) return ElMessage.warning(tt('请先保存并选择产成品入库单'))
+    finishLabelNo.value = curDocNo.value
     return
   }
   // 打印标签:条码管理三面板(flat 报表)走 barcode 分支;其余(暂收单)仍是材料码标签

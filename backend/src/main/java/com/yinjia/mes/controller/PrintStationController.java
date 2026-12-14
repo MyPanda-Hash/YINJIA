@@ -3,6 +3,7 @@ package com.yinjia.mes.controller;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.PagePanelRegistry;
+import com.yinjia.mes.service.FinishLabelService;
 import com.yinjia.mes.service.PrintCacheService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,7 +93,7 @@ import java.util.concurrent.ConcurrentLinkedDeque;
  */
 @RestController
 @RequestMapping("/api/px/print")
-public class PrintStationController {
+public class PrintStationController implements FinishLabelService.Dispatcher {
 
     private static final Logger log = LoggerFactory.getLogger(PrintStationController.class);
     private static final String PANEL_SELF = PagePanelRegistry.PRINT_STATION;
@@ -155,6 +156,7 @@ public class PrintStationController {
         //   · 混料单(MIX_SLIP)《成型配料记录》不再由打印电脑代打(手机端已不出这张报表);
         //   · 改成 **SEMI_LABEL 半成品标识卡** —— 一件一页,版式见 business/semiLabel.js,
         //     代理端按任务里的 `标签` 数组逐张画(每张自带 二维码图)。
+        PRINT_TYPES.put(FinishLabelService.TYPE, "成品打码");
         PRINT_TYPES.put("SEMI_LABEL", "半成品标识卡");
     }
     /**
@@ -297,11 +299,21 @@ public class PrintStationController {
         perm.requirePanelView(PANEL_SELF);
         // 旧物料表类型不能落到 typeOf 的默认领料单分支。
         String requested = str(body.get("类型")).toUpperCase(Locale.ROOT);
+        if (FinishLabelService.TYPE.equals(requested)
+                || (body.get("标签") instanceof List<?> labels && labels.stream()
+                    .anyMatch(o -> o instanceof Map<?,?> l && l.containsKey("成品卡图"))))
+            throw new IllegalArgumentException("成品标示卡请从成品打码页面打印");
         if (Set.of("WO_ASM_BOM_SHEET", "WO_MIX_BOM_SHEET").contains(requested)
                 || "woBomSheet".equalsIgnoreCase(str(body.get("来源")))) {
             throw new IllegalArgumentException("工单物料表请在电脑端打印");
         }
         return ApiResult.ok(enqueueFor(body));
+    }
+
+    /** 成品任务只接受服务端核算并渲染的箱码，不能从通用入队接口自行拼装。 */
+    @Override
+    public Map<String,Object> sendFinishLabels(Map<String,Object> job) {
+        return enqueueFor(job);
     }
 
     private Map<String, Object> enqueueFor(Map<String, Object> body) {
@@ -338,7 +350,9 @@ public class PrintStationController {
         String qrImg = str(body.get("二维码图"));
         // 半成品标识卡:一张任务里是**多张标签**,每张自带 二维码内容/二维码图(见 标签 透传)。
         // 所以这类任务不校验"单据级"二维码 —— 它本来就没有整单一个码。
-        boolean semiLabels = "SEMI_LABEL".equals(type);
+        if (FinishLabelService.TYPE.equals(type) && targets.size()>1)
+            throw new IllegalStateException("多台打印站同时订阅成品打码，请只启用一台");
+        boolean semiLabels = "SEMI_LABEL".equals(type) || FinishLabelService.TYPE.equals(type);
         if (semiLabels) {
             qr = "";
             qrImg = "";
@@ -452,7 +466,7 @@ public class PrintStationController {
 
         Station me = heartbeat(station, source, clientIp(req));
         // 从**库里的缓存**取一条还没投给本站点的任务(代理掉线期间攒下的也在这里)
-        Map<String, Object> taskJson = (me == null || !me.enabled()) ? null : cache.takeFor(me.name());
+        Map<String, Object> taskJson = (me == null || !me.enabled()) ? null : cache.takeFor(me.name(), "1".equals(req.getParameter("finishCard")));
 
         Map<String, Object> out = new LinkedHashMap<>();
         // 纸张(2026-11-05)是**按站点**的配置,不是任务属性(同一张单可能派给多台电脑、纸不一样),

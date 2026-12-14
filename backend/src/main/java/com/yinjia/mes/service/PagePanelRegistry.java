@@ -243,6 +243,7 @@ public final class PagePanelRegistry {
      * print(打标签并累加该件打印次数)。
      */
     public static final String SEMI_PRINT = "SEMI_PRINT";
+    public static final String FINISH_LABEL = "FINISH_LABEL";
 
     /**
      * 手机扫码 · **半成品领料**(2026-12-05,新增)。
@@ -666,6 +667,8 @@ public final class PagePanelRegistry {
             // 2026-12-05:混料提交后的下一道 —— 半成品打印与半成品领料(两个独立页面码,可分岗授权)
             new PagePanelDef(SEMI_PRINT, "半成品打印", "手机扫码", SEMI_PRINT_ACTIONS),
             new PagePanelDef(SEMI_PICK, "半成品领料", "手机扫码", SEMI_PICK_ACTIONS),
+            new PagePanelDef(FINISH_LABEL, "成品打码", "手机扫码", new String[][]{
+                    {"view","可见"}, {"print","打印标签"}}),
             new PagePanelDef(MOBILE_REPORT, "工序报工", "手机扫码", PROD_REPORT_ACTIONS),
             new PagePanelDef(PRINT_STATION, "自动打印", "手机扫码", PRINT_STATION_ACTIONS),
             // 2026-10-29:工序流程追踪卡(批次 → 小批次 → 工序照片 → 追溯)。

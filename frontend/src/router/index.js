@@ -304,6 +304,10 @@ const routes = [
         path: 'panelx/list/MOBILE_REPORT', component: () => import('@/views/mobile/MobileReport.vue'),
         meta: { title: '工序报工', code: 'mobileReport', panelCode: 'MOBILE_REPORT' },
       },
+      {
+        path: 'panelx/list/MOBILE_FINISH_LABEL', component: () => import('@/views/mobile/MobileFinishLabel.vue'),
+        meta: { title: '成品打码', code: 'mobileFinishLabel', panelCode: 'FINISH_LABEL' },
+      },
       // ══════════ 2026-12-05:半成品打印 / 半成品领料 / 自制料制程拍照 ══════════
       // 用户口径:①「半成品打印:在混料提交后,要根据混料单据号保存,就跳转到半成品打印对应单据的
       //   界面。也可以后面进入到半成品打未印单据进行,进入对应单据,进行称重后打印。」

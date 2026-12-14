@@ -359,3 +359,6 @@ table:wo_mixing_list   # 既有混料记录物料行，按单据编号关联每�
 table:wo_mix_job_head   # 每工单行一张混料主单
 table:wo_mix_job_detail   # 主单下的混料记录，每锅关联一个兼容 PL 号
 table:wo_mix_weigh   # 按混料物料行记录每次电子秤确认及撤回
+
+table:wo_finish_label_head   # 成品标示卡打印批次及日期快照
+table:wo_finish_label_detail   # 成品外箱唯一箱码与装箱数量

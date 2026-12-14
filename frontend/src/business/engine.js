@@ -1,3 +1,7 @@
+import { defineAsyncComponent } from 'vue'
+
+// 手机页面和入库单中的弹窗共用同一个组件。面板引擎只挂载注入的视图。
+export const FinishLabelView = defineAsyncComponent(() => import('@/views/mobile/MobileFinishLabel.vue'))
 import request from '@core/request'
 import { unwrap, unwrapStrict, errMsg } from '@core/panel-engine'
 import { fetchAllRows } from './pagedQuery.js'

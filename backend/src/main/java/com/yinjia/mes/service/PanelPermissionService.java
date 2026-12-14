@@ -88,6 +88,7 @@ public class PanelPermissionService {
         for (String b : new String[]{"刷新", "查找", "审批情况", "同步进度", "终止审批通过", "终止审批驳回",
                 "完成", "修改", "删除记录"})
             m.put(b, new String[]{"view"});
+        m.put("FINISH_IN|成品打码", new String[]{"export", "print"});
         m.put("修改记录", new String[]{"view", "modlog"});
         // 编辑类(新增保存/申请修改 词表语义)
         String[] edit = {"add", "modify"};

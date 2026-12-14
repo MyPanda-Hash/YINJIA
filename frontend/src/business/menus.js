@@ -473,6 +473,7 @@ export const menuTree = [
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。
           { code: 'mobileReport', title: '工序报工', path: '/panelx/list/MOBILE_REPORT', panelCode: 'MOBILE_REPORT', icon: 'Memo' },
+          { code: 'mobileFinishLabel', title: '成品打码', path: '/panelx/list/MOBILE_FINISH_LABEL', panelCode: 'FINISH_LABEL', icon: 'PriceTag' },
           // 自动打印站点(2026-10-30,用户口径「单独配一个自动打印的面版(这个面版是电脑上的)。
           //   只要这个面版配置参数并且设置成打开,然后在手机打印的时候就可以关联这个打开了面版参数的
           //   电脑,这台电脑连接的打印机就会自动打印」):电脑上打开的一页,选打印机 + 开关自动打印 +
