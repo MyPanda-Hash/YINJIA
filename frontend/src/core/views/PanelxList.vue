@@ -3098,6 +3098,7 @@ import {
 // 列表按单号定位的公共口径（2026-11-20）：单号键序 编号→单据编号→锭号、预览下标换页码。
 // load() 的 ?focus= 深链与「预览点跳转」的 focus 消费共用，纯函数 + 单测见 docFocus.test.js
 import { docNoOf, findDocIndex, pageOfPreviewIndex, shouldRestoreAfterDocNo } from '@core/panel/docFocus.js'
+import { draftError, followSavedNumber, stripBlankSampleRows } from './sampleDraft.js'
 // 左栏列表排序方式「时间倒序 / 未处理优先」(2026-12-03):口径、记忆键、传参判据全在纯函数里 + 单测
 import {
   RAIL_SORT_OPTIONS, RAIL_SORT_TIME, normalizeRailSort, railSortParam, railSortStorageKey, railSortVisible,
@@ -8137,27 +8138,6 @@ function stripBlankAutoRows(detail) {
   return out
 }
 
-/**
- * 样品申请单（RD_SAMPLE_EXT 子表，2026-11-06）：**没填内容的新增行不落库**。
- *
- * 为什么需要：纸面进入编辑态会自动补 1 行空行（方便直接开填），用户加了行又没写东西时，
- * 空行会照样进 upsert（INSERT 一行只有单据编号的脏行）。校验只管"全空 ⇒ 报至少一行"，
- * 不会把空行剔掉；这里在提交前一刀切掉：**有 id 的老行永远保留**（它可能只是被清空，语义是"清空"），
- * 无 id 且除单据编号外全空 ⇒ 视为没加过这一行。
- */
-const SAMPLE_DETAIL_PANELS = new Set(['RD_SAMPLE_EXT'])
-function stripBlankSampleRows(detail) {
-  if (!SAMPLE_DETAIL_PANELS.has(String(panelCode.value))) return detail
-  const out = {}
-  for (const [k, arr] of Object.entries(detail || {})) {
-    if (!Array.isArray(arr)) { out[k] = arr; continue }
-    out[k] = arr.filter((r) => {
-      if (!r || r.id != null) return true
-      return Object.entries(r).some(([key, v]) => key !== '单据编号' && v != null && String(v).trim() !== '')
-    })
-  }
-  return out
-}
 
 // ═══ 档案大表分页渲染(2026-09-16):数据全量驻留内存(保存语义"缺席行=已删除"不变),
 // DOM 只渲染当前页 —— 商品等几千行×几十列的档案页全量渲染会把 DOM 撑到十几万格导致整页卡死;
@@ -12381,14 +12361,16 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
       payload = currentFormData(detail)
     } else {
       // 检验单族:提交前把"自动补的固定项行里仍全空"的行剔除(用户 2026-10-15 口径:不预铺脏数据)
-      payload = currentFormData(stripBlankAutoRows(stripBlankSampleRows({ ...(cur.value.detail || {}) })))
+      payload = currentFormData(stripBlankAutoRows(stripBlankSampleRows(panelCode.value, { ...cur.value.detail })))
     }
     const res = await engine.callButton({
       panelCode: panelCode.value,
       buttonName,
       formData: payload,
       buttonParam: archiveSaveParam(),
-    })    // 旧客户端口径的兜底提示:后端在"既没声明改动行、也没声明整档"时会跳过缺席行软删
+    })
+    if (res?.code != null && res.code !== 200) throw new Error(res.message || tt('保存失败'))
+    // 旧客户端口径的兜底提示:后端在"既没声明改动行、也没声明整档"时会跳过缺席行软删
     if (res && Number(res['未全量跳过软删']) > 0) {
       ElMessage.warning(tt('当前列表带筛选，本次保存只更新已加载的行，未显示的行不会被删除'))
     }
@@ -12397,21 +12379,32 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
     if (String(panelCode.value) === 'QC_OQC_REPORT') {
       await saveOqcHygieneResults(documentNo, cur.value)
     }
-    await load()
-    const index = list.value.findIndex((item) => item['编号'] === documentNo)
-    if (index >= 0) curIdx.value = index
-    if (!silent) ElMessage.success(`「${buttonName}」成功`)
+    const renamed = !singleDocMode.value && followSavedNumber(documentNo, res, condition)
+    if (renamed) {
+      if (condition._docNo) docQueryNo.value = renamed
+      await openDocByNo(renamed)
+    } else {
+      await load()
+      const index = list.value.findIndex((item) => item['编号'] === documentNo)
+      if (index >= 0) curIdx.value = index
+    }
     inlineDirtyFlag.value = false
     freshAdded.value = false
     freshAddedNo.value = ''
     clearFreshDraft(documentNo)
+    // 保存成功但筛选或网络使新号不可见时，绝不能把后续审批发到列表第一张。
+    if (renamed && docNoOf(cur.value) !== renamed) {
+      ElMessage.warning(tt('改号已保存，未能重新打开单据，请按新编号查询') + ' ' + renamed)
+      return false
+    }
+    if (!silent) ElMessage.success(`「${buttonName}」成功`)
     return true
   } catch (error) {
     const msg = engine.errMsg(error) || '保存失败'
     // 后端拒绝也要跳(ButtonService「X不能为空」/「X、Y不能为空」/「明细第 N 行X不能为空」):
     // 用户可能根本没走到前端校验(页面刚载入就点保存、或字段由服务端二次判定)
     focusMissingField(missingKeyFromMessage(msg))
-    ElMessage.error(pre + msg)
+    ElMessage.error(pre + draftError(msg, tt))
     return false
   } finally {
     inlineSaving.value = false
@@ -14653,7 +14646,7 @@ async function onButton(action) {
         return
       }
     }
-    const actionDocumentNo = current.value?.['编号'] || current.value?.['单据编号'] || ''
+    let actionDocumentNo = current.value?.['编号'] || current.value?.['单据编号'] || ''
     // 列表页草稿是前端内联编辑态；审核/提交审批前必须先落库，否则状态刷新后会显示数据库中的旧空明细。
     // (提交会签同此:需会签/会签人 是头字段,刚填的必须先生效,否则后端按库里的旧值判"没填会签人")
     // 2026-10-17 用户报障「未保存可以直接审核,出现错误」:保存没过必填校验时,提示必须**归因到这次审批动作**
@@ -14665,6 +14658,7 @@ async function onButton(action) {
     if (needsSaveBefore) {
       const saved = await saveInlineDraft('保存', { silent: true, reason: action })
       if (!saved) return
+      actionDocumentNo = docNoOf(current.value)
     }
     // 转ERP 推送期间置"进行中":按钮随即置灰(见 isDisabled/disabledReason),连点不会发第二次请求
     // ── 来料检验单数量差异**软确认**(2026-12-04 用户口径:「合格数量与不合格数量总和不等于送料数量,

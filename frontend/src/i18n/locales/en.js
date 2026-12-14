@@ -45,6 +45,11 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    '单据编号过长': 'Document number is too long',
+    '已有审批记录的单据编号不能更改或复用': 'Document numbers with approval history cannot be changed or reused.',
+    '只有草稿可以修改单据编号': 'Only drafts can be renumbered.',
+    '单据编号已被占用，请换一个编号': 'This document number is in use. Choose another number.',
+    '改号已保存，未能重新打开单据，请按新编号查询': 'The new number was saved. Search for it to reopen the document.',
     // 2026-12-11 扫码领料:用料表可编辑 + 分批生单 + 混料多轮领料(方案 v4.4)
     // 2026-12-11 扫码领料分批/多轮:{n} 是占位符,组件里 .replace('{n}', n)
     //   (与 ErpIntegConfig / OrgAdmin 的既有写法一致,不新增插值机制)

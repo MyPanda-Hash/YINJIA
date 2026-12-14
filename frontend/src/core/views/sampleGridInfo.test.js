@@ -19,7 +19,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { compile } from '@vue/compiler-dom'
 import { createSSRApp, defineComponent, h } from 'vue'
-import { renderToString } from '@vue/server-renderer'
+// 从同一份 Vue 解析 SSR，避免 npm 与 pnpm 共存时拿到两个 runtime-core。
+import { renderToString } from 'vue/server-renderer'
 import { sampleExtSheetCfg, sampleIntSheetCfg, sampleNdSheetCfg } from './docSheetConfigs.js'
 
 const vue = readFileSync(new URL('./DocSheet.vue', import.meta.url), 'utf8')
