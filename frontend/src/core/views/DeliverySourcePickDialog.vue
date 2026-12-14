@@ -4,7 +4,7 @@
       「图一点击红框 → 进入送货单选择(默认勾选过滤已生单)→ 选中带入,和合单选单操作后一样;
         带入时要带批次号、本次送货、赠品数量;没打材料码的给提醒、批次号与生产日期留空可手动补」
   -->
-  <el-dialog v-model="open" :title="tt('选择送货单')" width="1080px" top="6vh" destroy-on-close
+  <el-dialog v-model="open" :title="tt('选择送货单')" width="1060px" top="6vh" destroy-on-close
     class="dsp-dialog" @open="reload">
     <div class="dsp-filter">
       <span class="dsp-chip">{{ tt('来源单据') }}: {{ tt('送货单（无金额）') }}</span>
@@ -22,48 +22,39 @@
       <span class="dsp-total">{{ tt('共') }} {{ total }} {{ tt('张送货单') }}</span>
     </div>
 
-    <el-table :data="flatRows" border size="small" height="430" highlight-current-row
+    <el-table :data="flatRows" border size="small" height="430" table-layout="fixed" highlight-current-row
       :span-method="spanOf" @row-click="pick" @current-change="onCurrent">
-      <el-table-column width="44" align="center">
+      <el-table-column width="40" align="center">
         <template #default="{ row }">
-          <el-radio v-model="pickedLineKey" :value="row.__key" @change="pick(row)">&nbsp;</el-radio>
+          <el-checkbox v-if="row.__first" :model-value="pickedDocNo === row.docNo" @change="pickDoc(row)" />
         </template>
       </el-table-column>
-      <el-table-column prop="docNo" :label="tt('送货单号')" min-width="140" />
-      <el-table-column prop="orderNo" :label="tt('采购订单号')" min-width="136" show-overflow-tooltip />
-      <el-table-column prop="supplier" :label="tt('供应商')" min-width="150" show-overflow-tooltip />
-      <el-table-column prop="docDate" :label="tt('单据日期')" width="100" />
-      <el-table-column prop="lineCount" :label="tt('行数')" width="56" align="center" />
-      <el-table-column :label="tt('数量合计')" width="90" align="right">
+      <el-table-column prop="docNo" :label="tt('送货单号')" min-width="126" />
+      <el-table-column prop="orderNo" :label="tt('采购订单号')" min-width="126" show-overflow-tooltip />
+      <el-table-column prop="supplier" :label="tt('供应商')" min-width="120" show-overflow-tooltip />
+      <el-table-column prop="docDate" :label="tt('单据日期')" width="96" />
+      <el-table-column prop="lineCount" :label="tt('行数')" width="50" align="center" />
+      <el-table-column :label="tt('数量合计')" width="84" align="right">
         <template #default="{ row }">{{ num(row.totalQty) }}</template>
       </el-table-column>
-      <el-table-column :label="tt('材料码')" width="80" align="center">
+      <el-table-column :label="tt('材料码')" width="68" align="center">
         <template #default="{ row }">
           <el-tag v-if="row.labelDocs > 0" size="small" type="success">{{ tt('已打') }}</el-tag>
           <el-tag v-else size="small" type="info">{{ tt('未打') }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="行号" :label="tt('行号')" width="52" align="center" />
-      <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="104" show-overflow-tooltip />
-      <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="118" show-overflow-tooltip />
-      <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="104" show-overflow-tooltip />
+      <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
+      <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="98" show-overflow-tooltip />
       <el-table-column prop="计量单位" :label="tt('单位')" width="50" align="center" />
-      <el-table-column :label="tt('本次送货数量')" width="106" align="right">
+      <el-table-column :label="tt('本次送货数量')" width="98" align="right">
         <template #default="{ row }">{{ num(row['送货数量']) }}</template>
       </el-table-column>
-      <el-table-column :label="tt('赠品数量')" width="86" align="right">
+      <el-table-column :label="tt('赠品数量')" width="76" align="right">
         <template #default="{ row }">{{ num(row['赠品数量']) }}</template>
       </el-table-column>
-      <el-table-column :label="tt('批次号')" width="112">
+      <el-table-column :label="tt('批次号')" width="106">
         <template #default="{ row }">{{ row['批次号'] || '—' }}</template>
-      </el-table-column>
-      <el-table-column :label="tt('生产日期')" width="104">
-        <template #default="{ row }">{{ row['生产日期'] || '—' }}</template>
-      </el-table-column>
-      <el-table-column :label="tt('操作')" width="86" align="center">
-        <template #default="{ row }">
-          <el-button link type="primary" @click.stop="take(row)">{{ tt('带入') }}</el-button>
-        </template>
       </el-table-column>
       <template #empty>{{ tt('没有符合条件的送货单') }}</template>
     </el-table>
@@ -74,9 +65,9 @@
     </div>
 
     <div class="dsp-foot">
-      <span class="dsp-hint">{{ tt('默认只列还没生成送料暂收单、且已打材料码的送货单;一张单占一组行,组内一行一个物料,只能选一行') }}</span>
+      <span class="dsp-hint">{{ tt('默认只列还没生成送料暂收单、且已打材料码的送货单；一张单占一组行，组内一行一个物料；一次只能勾选一张单') }}</span>
       <el-button @click="open = false">{{ tt('取消') }}</el-button>
-      <el-button type="primary" :disabled="!current" @click="take(current)">{{ tt('带入到合单生单') }}</el-button>
+      <el-button type="primary" :disabled="!pickedDocNo" @click="take(current)">{{ tt('带入到合单生单') }}</el-button>
     </div>
   </el-dialog>
 </template>
@@ -178,23 +169,42 @@ function onCurrent(row) {
   if (row) current.value = row
 }
 function pick(row) {
+  if (!row) return
   current.value = row
-  pickedDocNo.value = row?.docNo || ''
-  pickedLineKey.value = row?.__key || ''
+  pickedDocNo.value = row.docNo || ''
+}
+/** 勾选 = 选这张单(单选:勾另一张会切过去) */
+function pickDoc(row) {
+  if (!row) return
+  current.value = row
+  pickedDocNo.value = row.docNo || ''
 }
 function take(row) {
-  if (!row) return
-  const line = row.__line || row
-  const docOrder = String(row.orderNo || '').trim()
-  const orderNo = String(line['采购订单号'] || docOrder || '').trim()
-  if (!orderNo) {
-    ElMessage.warning(tt('这一行没有关联采购订单，无法带入合单生单'))
+  const docNo = row?.docNo || pickedDocNo.value
+  const g = rows.value.find((x) => x.docNo === docNo)
+  if (!g) {
+    ElMessage.warning(tt('请先勾选一张送货单'))
     return
   }
-  if (line['未打料码']) {
+  const lines = g.lines || []
+  if (!lines.length) {
+    ElMessage.warning(tt('这张送货单没有明细行'))
+    return
+  }
+  if (lines.some((l) => l['未打料码'])) {
     ElMessage.warning(tt('这张送货单还没打材料码：批次号/生产日期已留空，带入后请手动补'))
   }
-  emit('picked', { doc: { docNo: row.docNo }, lines: [line], orderNos: [orderNo] })
+  const orderNos = []
+  const docOrder = String(g.orderNo || '').trim()
+  for (const l of lines) {
+    const no = String(l['采购订单号'] || docOrder || '').trim()
+    if (no && !orderNos.includes(no)) orderNos.push(no)
+  }
+  if (!orderNos.length) {
+    ElMessage.warning(tt('这张送货单的明细没有关联采购订单，无法带入合单生单'))
+    return
+  }
+  emit('picked', { doc: g, lines, orderNos })
   open.value = false
 }
 </script>
