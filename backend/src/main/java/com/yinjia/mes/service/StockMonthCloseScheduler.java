@@ -41,12 +41,10 @@ public class StockMonthCloseScheduler {
         try {
             var res = monthClose.close(period, "system(自动月结)");
             log.info("[月结·自动] {} 完成:{}", period, res);
-            System.out.println("[YINJIA-MES][月结·自动] " + period + " 完成:" + res);
         } catch (IllegalStateException e) {
             log.info("[月结·自动] {} 跳过:{}", period, e.getMessage());
         } catch (Exception e) {
             log.error("[月结·自动] {} 失败:{}", period, e.getMessage(), e);
-            System.err.println("[YINJIA-MES][月结·自动] " + period + " 失败:" + e.getMessage());
         }
     }
 }

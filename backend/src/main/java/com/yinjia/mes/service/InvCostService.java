@@ -234,10 +234,10 @@ public class InvCostService {
                     && num(r.get("mv_sum")).compareTo(num(r.get("c_sum"))) == 0;
             if (same) return;
             int n = recalcAll();
-            System.out.println("[YINJIA-MES] 库存成本物化表与流水不一致，已全量重算 " + n + " 行");
+            log.info("库存成本物化表与流水不一致，已全量重算 {} 行", n);
         } catch (Exception e) {
             // 自检失败不阻断启动:报表会显示成本为 0,用户可点「重算成本」恢复
-            System.err.println("[YINJIA-MES] 库存成本自检失败(不影响启动): " + e.getMessage());
+            log.warn("库存成本自检失败(不影响启动)", e);
         }
     }
 

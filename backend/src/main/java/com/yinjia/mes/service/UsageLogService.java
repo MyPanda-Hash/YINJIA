@@ -1,5 +1,8 @@
 package com.yinjia.mes.service;
 
+import com.yinjia.mes.config.DiagnosticLog;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -12,11 +15,12 @@ import java.util.Map;
  * 使用记录服务(CONTEXT.md「使用权限查看」决策):
  * - 登录成功 + 面板业务动作(按钮/删除)统一写入 yj_usage_log,event_type 区分 login/action;
  * - 查询/刷新/表格调整等纯浏览动作不记录;
- * - 写入失败静默(日志是旁路事实,不影响业务主流程);
+ * - 写入失败告警，不影响业务主流程;
  * - 查询接口仅管理员可调(调用方校验 is_admin)。
  */
 @Service
 public class UsageLogService {
+    private static final Logger log = LoggerFactory.getLogger(UsageLogService.class);
 
     private final JdbcTemplate jdbc;
 
@@ -61,7 +65,8 @@ public class UsageLogService {
                             + "VALUES (?,?,?,?,?,?,?)",
                     userName, realName, eventType, panelName, actionName, docNo, ip);
         } catch (Exception e) {
-            // 记录失败不影响业务
+            log.warn("使用记录写入失败 event={} panel={} doc={} table=yj_usage_log {}",
+                    eventType, panelName, docNo, DiagnosticLog.trace(e));
         }
     }
 

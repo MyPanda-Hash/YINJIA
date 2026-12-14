@@ -151,6 +151,7 @@ public class SupplierPortalGuardFilter extends OncePerRequestFilter {
      * request.js 据此提示而不是整页登出(登出会让供应商以为"账号坏了")。
      */
     private static void deny(HttpServletResponse response, String message) throws IOException {
+        ApiLogFilter.result(403);
         response.setStatus(HttpServletResponse.SC_OK);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json;charset=UTF-8");

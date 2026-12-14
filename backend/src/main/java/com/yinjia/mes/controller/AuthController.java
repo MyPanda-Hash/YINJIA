@@ -1,5 +1,6 @@
 package com.yinjia.mes.controller;
 
+import com.yinjia.mes.config.ApiLogFilter;
 import com.yinjia.mes.config.DataSourceRouter;
 import com.yinjia.mes.config.JwtUtil;
 import com.yinjia.mes.dto.ApiResult;
@@ -54,6 +55,7 @@ public class AuthController {
     public ApiResult<Map<String, Object>> login(@RequestBody Map<String, String> body, HttpServletRequest request) {
         String username = body.getOrDefault("userName", "");
         String password = body.getOrDefault("password", "");
+        ApiLogFilter.identity(body.get("factory"), null);
         if (username.isBlank() || password.isBlank()) {
             throw new IllegalArgumentException("用户名和密码不能为空");
         }
@@ -79,6 +81,7 @@ public class AuthController {
                 Map<String, Object> s = supplierPortal.authenticate(username, password);
                 if (s == null) throw new IllegalStateException("用户名或密码错误");
                 String supName = String.valueOf(s.get("username"));
+                ApiLogFilter.identity(factory, supName);
                 usageLog.recordLogin(supName, String.valueOf(s.get("real_name")), clientIp(request));
                 Map<String, Object> out = new HashMap<>();
                 out.put("token", jwtUtil.generate(supName, factory));
@@ -95,6 +98,7 @@ public class AuthController {
             // 2026-10-24:用户名按库里存的原文对齐(SQL Server 库排序规则不区分大小写,`WHERE username = ?`
             // 可能命中大小写不同的行;下游 SupplierPortalService 按 username 查归属表,必须用原文)
             final String loginName = String.valueOf(u.get("username"));
+            ApiLogFilter.identity(factory, loginName);
             boolean admin = "Y".equals(u.get("is_admin"));
             // 使用记录:登录成功事件(失败不记);按所选账套记入对应库
             usageLog.recordLogin(username, String.valueOf(u.get("real_name")), clientIp(request));
@@ -507,7 +511,8 @@ public class AuthController {
             String upgraded = encoder.encode(rawPassword);
             jdbc.update("UPDATE yj_user SET password_hash = ? WHERE username = ?", upgraded, username);
         } catch (RuntimeException e) {
-            System.err.println("[login] 存量口令哈希升级失败(不影响本次登录): " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(AuthController.class)
+                    .warn("存量口令哈希升级失败(不影响本次登录) {}", com.yinjia.mes.config.DiagnosticLog.trace(e));
         }
     }
 

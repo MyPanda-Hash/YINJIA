@@ -41,7 +41,7 @@ public class MesApplication {
             if (count == null || count == 0) {
                 jdbc.update("INSERT INTO yj_user (username, password_hash, real_name, is_admin) VALUES (?,?,?,?)",
                         "admin", encoder.encode("123456"), "系统管理员", "Y");
-                System.out.println("[YINJIA-MES] 已种子初始账号 admin/123456");
+                org.slf4j.LoggerFactory.getLogger(MesApplication.class).info("已创建初始管理员账号");
             }
         };
     }

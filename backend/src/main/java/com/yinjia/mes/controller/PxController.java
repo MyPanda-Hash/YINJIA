@@ -1,5 +1,7 @@
 package com.yinjia.mes.controller;
 
+import com.yinjia.mes.config.ApiLogFilter;
+import com.yinjia.mes.config.DiagnosticLog;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.panel.PanelRuntimeService;
 import com.yinjia.mes.service.ButtonService;
@@ -1504,6 +1506,7 @@ public class PxController {
     @SuppressWarnings("unchecked")
     public ApiResult<Map<String, Object>> queryFormDataList(@RequestBody Map<String, Object> body) {
         String panelCode = String.valueOf(body.getOrDefault("panelCode", ""));
+        ApiLogFilter.panel(panelCode, "查询");
         perm.requirePanelView(panelCode);
         String keyword = body.get("keyword") == null ? null : String.valueOf(body.get("keyword"));
         int pageNo = body.get("pageNo") == null ? 1 : Integer.parseInt(String.valueOf(body.get("pageNo")));
@@ -1595,6 +1598,7 @@ public class PxController {
     public ApiResult<Map<String, Object>> callButton(@RequestBody Map<String, Object> body, HttpServletRequest request) {
         String panelCode = String.valueOf(body.getOrDefault("panelCode", ""));
         String buttonName = String.valueOf(body.getOrDefault("buttonName", ""));
+        ApiLogFilter.panel(panelCode, buttonName);
         // 服务端按钮权限(2026-09-12):按 yj_role_panel.perms 词表映射校验,管理员恒过;
         // 此前仅审批类动作在 ButtonService 内校验,保存/删除/提交等对任何登录用户开放
         // 2026-09-20 例外:产品信息表的二级节点——被一级选定的二级审核人即使没有 audit 词
@@ -1651,6 +1655,7 @@ public class PxController {
     @SuppressWarnings("unchecked")
     public ApiResult<Void> deleteForms(@RequestBody Map<String, Object> body, HttpServletRequest request) {
         String panelCode = String.valueOf(body.getOrDefault("panelCode", ""));
+        ApiLogFilter.panel(panelCode, "删除");
         perm.requireButton(panelCode, "删除");
         List<String> rowCodes = (List<String>) body.getOrDefault("rowCodes", List.of());
         service.deleteForms(panelCode, rowCodes);
@@ -1676,7 +1681,9 @@ public class PxController {
                 if (def != null) panelName = def.name();
             } catch (Exception ignored) { /* 面板名取不到时回退 panelCode */ }
             usageLog.recordAction(username, realName, panelName, buttonName, docNo, clientIp(request));
-        } catch (Exception ignored) { /* 埋点失败不影响业务 */ }
+        } catch (Exception e) {
+            log.warn("收集使用记录失败 panel={} doc={} table=yj_usage_log {}", panelCode, docNo, DiagnosticLog.trace(e));
+        }
     }
 
     /** 单据号:优先前端审批动作传的「编号」键,其次面板单号字段(自动编号列)在当前表单数据中的值;取不到返回 null。 */

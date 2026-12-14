@@ -3,6 +3,8 @@ package com.yinjia.mes.config;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.ocr.OcrRateLimitException;
 import com.yinjia.mes.ocr.OcrServiceException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
@@ -19,6 +21,7 @@ import org.springframework.web.multipart.support.MissingServletRequestPartExcept
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(AccessDeniedException.class)
     public ApiResult<Void> handleAccessDenied(AccessDeniedException e) {
@@ -49,6 +52,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(OcrServiceException.class)
     public ApiResult<Void> handleOcrService(OcrServiceException e) {
+        DiagnosticLog.failure(log, "OCR 服务不可用", e);
         return ApiResult.fail(503, e.getMessage());
     }
 
@@ -83,6 +87,7 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(org.springframework.jdbc.CannotGetJdbcConnectionException.class)
     public ResponseEntity<ApiResult<Object>> noDb(org.springframework.jdbc.CannotGetJdbcConnectionException e) {
+        DiagnosticLog.failure(log, "获取数据库连接失败", e);
         return ResponseEntity.status(503).body(ApiResult.error(503,
                 "数据库连接失败：当前账套的数据库不可用。若显示的是「测试库」账套，说明本服务器没有部署该账套 —— "
                         + "请改用正式账套登录，或让运维在服务端打开 yinjia.enable-test-ledger"));
@@ -106,6 +111,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({org.springframework.dao.CannotAcquireLockException.class,
             org.springframework.dao.PessimisticLockingFailureException.class})
     public ResponseEntity<ApiResult<Object>> lockTimeout(Exception e) {
+        DiagnosticLog.failure(log, "[锁等待] 数据库锁等待超时或死锁", e);
         return lockTimeoutBody();
     }
 
@@ -136,7 +142,8 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiResult<Object>> serverError(Exception e) {
         // 锁等待超时/死锁:JdbcTemplate 对 SQL Server 1222/1205 不一定能翻成 CannotAcquireLockException
         // (实测是 UncategorizedSQLException) ⇒ 这里按错误码/文案兜一层,别让现场看到"服务异常"的原始 SQL。
-        if (isLockTimeout(e)) return lockTimeoutBody();
+        if (isLockTimeout(e)) return lockTimeout(e);
+        DiagnosticLog.failure(log, "未预期的服务异常", e);
         String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
         return ResponseEntity.status(500).body(ApiResult.error(500, "服务异常：" + msg));
     }

@@ -54,12 +54,9 @@ public class ExternalReportAbsorbScheduler {
             if (done > 0 || fail > 0) {
                 log.info("[手机端报工吸收] 候选={} 已吸收={} 跳过={} 失败={}", n,
                         res.get("已吸收"), res.get("跳过"), res.get("失败"));
-                System.out.println("[YINJIA-MES][手机端报工吸收] 候选=" + n + " 已吸收=" + res.get("已吸收")
-                        + " 跳过=" + res.get("跳过") + " 失败=" + res.get("失败") + " 明细=" + res.get("明细"));
             }
         } catch (Exception e) {
             log.error("[手机端报工吸收] 执行失败:{}", e.getMessage(), e);
-            System.err.println("[YINJIA-MES][手机端报工吸收] 执行失败:" + e.getMessage());
         }
     }
 }

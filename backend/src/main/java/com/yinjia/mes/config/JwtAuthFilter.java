@@ -34,6 +34,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                 // ADR-0003:按令牌里的工厂声明把**本次请求线程**切到对应库(YJ=正式 / YJ_TEST=测试)。
                 // 必须在拿到连接之前切:AbstractRoutingDataSource 是在 getConnection() 时取当前上下文。
                 DataSourceRouter.use(t.factory());
+                ApiLogFilter.identity(DataSourceRouter.current(), t.username());
                 routed = true;
                 UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(
                         t.username(), null, List.of(new SimpleGrantedAuthority("ROLE_USER")));

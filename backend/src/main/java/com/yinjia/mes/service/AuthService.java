@@ -117,7 +117,8 @@ public class AuthService {
             String upgraded = encoder.encode(rawPassword);
             jdbc.update("UPDATE yj_user SET password_hash = ? WHERE username = ?", upgraded, username);
         } catch (RuntimeException e) {
-            System.err.println("[login] 存量口令哈希升级失败(不影响本次登录): " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(AuthService.class)
+                    .warn("存量口令哈希升级失败(不影响本次登录) {}", com.yinjia.mes.config.DiagnosticLog.trace(e));
         }
     }
 }

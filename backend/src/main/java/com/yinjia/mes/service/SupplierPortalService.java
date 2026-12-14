@@ -100,8 +100,8 @@ public class SupplierPortalService {
             return code.isEmpty() ? null : code;
         } catch (RuntimeException e) {
             unavailable = "Y";
-            System.err.println("[supplier-portal] 供应商账号表不可用,本次进程内不启用供应商会话收口(请先执行 "
-                    + "tools/migrate-supplier-portal-20261024.sql): " + e.getMessage());
+            org.slf4j.LoggerFactory.getLogger(SupplierPortalService.class)
+                    .error("供应商账号表不可用，本次进程内不启用供应商会话收口，请核查供应商门户迁移", e);
             return null;
         }
     }
