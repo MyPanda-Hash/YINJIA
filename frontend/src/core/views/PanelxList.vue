@@ -6631,12 +6631,14 @@ const mergePickAction = ref('')
  * 选单确定 → 打开合单页面。
  * 少于两张不放到合单页面里(后端 generateMerged 同口径要求 ≥2):当场说清,别让用户填完才被拒。
  */
-function onMergeDocsPicked({ nos }) {
+function onMergeDocsPicked({ nos, fromDelivery }) {
   const list = (nos || []).filter(Boolean)
-  if (list.length < 2) {
+  // 送货单带入(2026-12-15):一张送货单通常只对应一张采购订单,不再套「至少两张」的闸
+  if (!fromDelivery && list.length < 2) {
     ElMessage.warning(`${tt('合单生单至少要两张采购订单，当前只有')} ${list.length} ${tt('张单据')}`)
     return
   }
+  if (fromDelivery && !list.length) return
   openGenerateDialog(mergePickAction.value, list, true)
 }
 

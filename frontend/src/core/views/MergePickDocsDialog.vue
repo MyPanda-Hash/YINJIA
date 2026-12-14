@@ -775,7 +775,7 @@ function confirm() {
       ElMessage.warning(tt('这张送货单还没打材料码：批次号/生产日期已留空，带入后请手动补'))
     }
     emit('deliveryPicked', got)
-    emit('confirm', { nos: got.orderNos })
+    emit('confirm', { nos: got.orderNos, fromDelivery: true })
     return
   }
 
