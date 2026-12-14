@@ -1868,7 +1868,9 @@
             clearable
             class="fe-alias"
           />
-          <el-checkbox :model-value="row.visible" @update:model-value="(v) => { row.visible = v }" class="fe-vis" />
+          <!-- 动态样品列(样品N)的显隐开关禁用：列数只跟「样品数」走，不许被字段编辑隐藏（与功能性滤效那套同口径） -->
+          <el-checkbox :model-value="row.visible" :disabled="row.dynamic" @update:model-value="(v) => { row.visible = v }" class="fe-vis"
+            :title="row.dynamic ? tt('动态样品列随「样品数」增删，不可隐藏；可改显示别名') : tt('不勾选=该列不显示/不导出')" />
         </div>
       </div>
       <div style="margin-top:8px;color:#909399;font-size:12px">{{ tt('留空=沿用原名;修改全局生效(所有用户共享)') }}</div>
@@ -1975,6 +1977,8 @@ import { pageOfKeyIn, pageOfLabelIn } from './recordSheetFocus'
 import { signoffPaperText } from '@core/panel/paperSignoff.js'
 import { productCodeWithSuffix, rawProductCode } from '@core/panel/productCodeSuffix.js'
 import { sectionLibText } from './sectionLibText'
+// 动态样品列判定（样品N 由「样品数」驱动）：字段编辑里只允许改别名、不许隐藏
+import { isDynamicSampleKey } from '@core/sheet/sampleCols.js'
 import { toCanonical, toSpecSub, toInspRow, toContentJson, emptyEntry, orderSpecGroups, clusterSpecGroups, SPEC_MOTHERS } from '@/core/panel/testItemLib'
 // 「从标准库勾选」的行落位(纯函数 + 单测;2026-12-10 从本文件抽出,修「落点是空白行时第二个勾选项飞表头」)
 import { placePickedRows } from '@/core/panel/libPlacement'
@@ -4581,6 +4585,9 @@ function openFieldEdit() {
       alias: f?.displayName || '',
       originalAlias: f?.displayName || '',
       visible: f ? !f.hidden : true,
+      // 2026-12-12：动态样品列（样品1..N）只允许改别名，显隐锁死 —— 列数由「样品数」驱动，
+      //   隐藏一列会让"样品1/2 有列、3 没了"这类脏状态重现（2026-11-20 事故同源）。
+      dynamic: isDynamicSampleKey(key),
     })
   }
   // 数据表列

@@ -2502,6 +2502,8 @@ export default {
     '有效': 'Aktiv',
     '已释放': 'Freigegeben',
     '批次号': 'Chargennummer',
+    '批次号按物料自动取号,整张单统一一个;改了所有行都按这个号打': 'Chargennummer wird je Material automatisch vergeben, eine pro Beleg; Änderung gilt für alle Zeilen',
+    '请填写批次号(必填)': 'Bitte Chargennummer eingeben (Pflichtfeld)',
     '送料批次台账': 'Lieferchargen-Journal',
     '台账': 'Journal',
     '本批送料数量': 'Gelieferte Menge (Charge)',

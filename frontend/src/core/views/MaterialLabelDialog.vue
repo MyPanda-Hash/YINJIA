@@ -1,12 +1,11 @@
 <template>
   <!-- 打印材料码(2026-10-04 用户口径「在打印材料的时候弹出一个弹窗,可以填写打印的批次号(按之前的格式预填)
        与勾选需要打印的行号和他的数量」):
-        批次号(2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01。根据不同物料编码来识别,
-        不同物料可以是相同的批次号」)= **按该行物料当天第几次到货取号** `yyyyMMdd-NN`:
-        行上预告、登记时由服务端发号(一行一张打印单 ⇒ 每行一个号,不再有整单一个输入框);
+        批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」+「整单一个号、预填可改」)
+        = **整张单共用一个** `yyyyMMdd-NN`:顶部预填(后端 prefBatchNo,按单内首个物料、打印当天取下一个号;
+        只预告不占号)、**必填可改**,确定时整单所有常规行都用这个号 ⇒ 与「送货单打印材料码」同一口径;
         勾行 + 填本次打印数量(上限 = 该行头寸 − 其它打印记录已预约的量);
-        ⚠ **一次只打一行**(追加口径「打印需要是每次一行,不能多行否则作废就全部作废了」):
-        选行用**单选**、一次一张打印单 ⇒ 作废只影响这一行;要打第二行就再打开一次弹窗。
+        ⚠ 一次可以勾**多行**、每行各出一张打印单(作废因此不连坐),但**号是整单一个**(不是一行一个);
         确定后**先落库登记**再出纸 —— 这张纸上的批次号从此成为该订单上批次号的权威值,
         生单对话框里它会是**独立的一行**（数量已从原行切走），勾它即按这个号生单。
        底部「已打印记录」是反查入口(用户不要新加面板,故放在这张弹窗里),可就地**作废**或**重打**。 -->
@@ -24,11 +23,18 @@
     <div v-loading="loading" class="mlq">
       <div class="mlq-bar">
         <span class="mlq-chip">{{ tt('供应商') }}: {{ head['供应商'] || head['供应商编码'] || '—' }}</span>
-        <!-- 批次号(2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01。根据不同物料编码来
-             识别,不同物料可以是相同的批次号」):号在**明细行**,每行按「物料 + 当天」自动取号
-             (`yyyyMMdd-NN`)—— 整单不再有输入框,行上的号见表格「批次号」列 -->
-        <span class="mlq-chip mlq-batch-note">
-          {{ tt('批次号') }}: <b>{{ tt('按物料自动取号（日期-01）') }}</b>
+        <!-- 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」+「整单一个号、
+             预填可改」):**整张单共用一个号**,与「送货单打印材料码」同一口径 ——
+             预填值 = 后端 `prefBatchNo`(按该单首个物料、打印当天取下一个 `yyyyMMdd-NN`,只预告不占号),
+             **必填、可改**;改了所有行都按这个号打(行上没有输入框,只有一列显示)。
+             ⚠ 2026-12-09 之前的「行上逐行取号」已下线:一张单=一次送货=一个批次号 -->
+        <span class="mlq-chip mlq-batch-note mlq-batch">
+          {{ tt('批次号') }}<i class="mlq-star">*</i>:
+          <el-input v-model="batchNo" size="small" class="mlq-batch-inp" clearable
+            placeholder="yyyyMMdd-NN" />
+        </span>
+        <span class="mlq-chip mlq-tip mlq-batch-hint">
+          {{ tt('批次号按物料自动取号,整张单统一一个;改了所有行都按这个号打') }}
         </span>
         <!-- 生产日期(2026-10-23 用户口径「在批次号后面加个生产日期,进行填写,填写后可以打印的材料码会加上生产日期」):
              紧跟在批次号右边;填了就会登记到这张打印单上,出纸时印到材料码「生产日期」栏(不填则该栏留空白手填) -->
@@ -62,9 +68,10 @@
                 :row-class-name="rowClassMain" @selection-change="onPicked">
         <el-table-column type="selection" width="42" :selectable="rowSelectable" />
         <el-table-column prop="行号" :label="tt('行号')" width="70" />
-        <!-- 批次号(2026-12-15):本行**将得到**的号 —— 服务端按「物料 + 当天」预告 `yyyyMMdd-NN`,
-             登记时由后端真正发号(结果里回显真号);一行一张打印单 ⇒ 每行一个号、互不相同 -->
-        <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
+        <!-- 批次号:整单一个号(跟着上面那个输入框走,改一处全表都变);补登行才各有各的号,见下层那两张表 -->
+        <el-table-column :label="tt('批次号')" min-width="110" show-overflow-tooltip>
+          <template #default>{{ batchNo || '—' }}</template>
+        </el-table-column>
         <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="130" show-overflow-tooltip />
         <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="130" show-overflow-tooltip />
         <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="110" show-overflow-tooltip />
@@ -306,7 +313,9 @@ const busy = ref(false)
 const data = ref({})
 const head = computed(() => data.value || {})
 const rows = computed(() => data.value.lines || [])
-// 2026-12-15:整单批次号输入框已下线(号在明细行,按物料取) —— 不再有 batchNo 状态
+// 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」):**整单共用一个号**,
+// 弹窗顶部预填(后端 prefBatchNo)、**可改**;离开弹窗前都以它为准(出纸取落库后的真号)
+const batchNo = ref('')
 /** 生产日期(2026-10-23):批次号旁边填,`YYYY-MM-DD`(**不是** Date 对象,el-date-picker 用 value-format 直接给串);
  *  默认空 —— 生产日期是事实,系统不猜;空则卡面该栏留空白手填线(与原行为一致) */
 const prodDate = ref('')
@@ -435,6 +444,8 @@ async function load() {
     usedLocal.value = []
     // 生产日期:取服务端回的可选预填(目前恒空,不猜),每次开窗重置,避免沿用上次的值
     prodDate.value = String(data.value?.['生产日期'] || '')
+    // 批次号(整单一个):预填服务端按物料预告的号,可改;老接口没有 prefBatchNo 时退回行上的号
+    batchNo.value = String(data.value?.['prefBatchNo'] || (data.value?.lines || [])[0]?.['批次号'] || '')
     Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
     Object.keys(boxOf).forEach((k) => delete boxOf[k])
     for (const r of rows.value) {
@@ -566,7 +577,9 @@ function cardsOf(res) {
     const base = {
       编码: l['物料编码'],
       规格: l['规格型号'] || '',
-      批次: res['批次号'],
+      // 批次号(2026-12-09):**逐行取真号** —— 整单一个号时 top 与 line 相同;补登/混合场景各行不同,
+      //   只取单头会印出空白批次(多行打印时单头号为空)⇒ 卡面与二维码都丢批号段
+      批次: l['批次号'] || res['批次号'] || '',
       订单编号: props.orderNo,
       供应商名称: head.value['供应商'] || '',
       生产日期: date,
@@ -610,7 +623,9 @@ async function confirm() {
     ElMessage.warning(`${tt('请填写每箱数量（必填）')} —— ${missing.map((l) => `${tt('行号')} ${lineNoOf(l['采购订单行id'])}`).join('；')}`)
     return
   }
-  // 2026-12-15:上层(未生单的码)不再需要顶部批次号 —— 服务端按该行物料自动取号 yyyyMMdd-NN
+  // 批次号(2026-12-09 用户口径「一张送货单就算一个批次号」):整单一个号、必填、可改
+  const batch = String(batchNo.value || '').trim()
+  if (!batch) { ElMessage.warning(tt('请填写批次号(必填)')); return }
   // 张数守卫(每箱数量填错会出上千张纸)
   const totalCards = all.reduce((n, l) => n + cardsOfQty(Number(l['打印数量']) || 0, Number(l['每箱数量']) || 0).cards, 0)
   if (totalCards > MAX_CARDS) {
@@ -634,7 +649,7 @@ async function confirm() {
   try {
     // 可以一次勾多行:服务端**每行各出一张打印单**(作废因此只影响对应那一行)
     const res = await engine.puLabelPrint({
-      orderNo: props.orderNo, batchNo: '',   // 空 = 服务端按各行物料自动取号(2026-12-15)
+      orderNo: props.orderNo, batchNo: batch,   // 整单一个号(预填可改;服务端只在为空时才按物料现取)
       // 生产日期(2026-10-23):与批次号一起登记在单头,出纸时印到卡面「生产日期」栏;空串 = 不登记
       prodDate: String(prodDate.value || '').trim(), lines: all,
       // 来源打印记录(2026-11-09):按「有金额」采购订单打印记录打码时带上,服务端防重复 + 界面置灰
@@ -649,7 +664,7 @@ async function confirm() {
     const refreshOnce = () => { if (refreshed) return; refreshed = true; load() }
     await printProductCards(cardsOf(res), { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
     const docs = res['单据编号列表'] || [res['单据编号']]
-    // 批次号(2026-12-15):号在明细行 —— 全单唯一时顶层给一个,多行时逐行列出真号
+    // 批次号(2026-12-09):整单一个号 —— 顶层给的就是真号;批次号列表仍保留(服务端逐行下发,兜底用)
     const nos = [...new Set((Array.isArray(res['批次号列表']) ? res['批次号列表'] : []).filter(Boolean))]
     const batchTxt = res['批次号'] ? String(res['批次号']) : nos.join('、')
     const tail = `（${tt('批次号')} ${batchTxt}${res['生产日期'] ? ` · ${tt('生产日期')} ${res['生产日期']}` : ''}）`
@@ -723,6 +738,9 @@ async function doVoid(row) {
 .mlq-chip { background: #f2f6fa; border: 1px solid #e1e8f0; border-radius: 4px; padding: 2px 8px; }
 .mlq-batch { display: inline-flex; align-items: center; gap: 4px; }
 .mlq-batch-inp { width: 190px; }
+/* 批次号必填星 + 整单统一提示(2026-12-09:整单一个号、可改) */
+.mlq-star { color: #f56c6c; font-style: normal; margin: 0 2px 0 1px; }
+.mlq-batch-hint { color: #8b9893; }
 /* 生产日期日期框:与批次号框同高同宽,保证两枚 chip 并排不跳行 */
 .mlq-prod-inp { width: 150px; }
 .mlq-tip { color: #8b9893; }

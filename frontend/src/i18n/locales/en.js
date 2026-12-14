@@ -769,7 +769,8 @@ export default {
     '作废': 'Void',
     '行数': 'Rows',
     '已打印隔离行涉及多个批次号，将按批次号分成多张单据生成：': 'The checked printed lines span several batch Nos.; they will be generated as separate documents:',
-    '勾选了多个已打印批次号时不能同时送未打印量：请先按已打印行生单，或把未打印量分开操作': 'Unprinted qty cannot be combined when printed lines from several batch Nos. are checked: generate the printed lines first, or handle the unprinted qty separately',
+    '预填本次生单的号，可改；已有已打印批次的物料仍用标签上的号': 'Prefilled with the batch No. this generation will use; editable. Materials that already have a printed batch keep the No. on the label.',
+    '请填写批次号：这次送料的未打印数量要用它生单': 'Please fill in the batch No.: the unprinted qty uses it when generating',
     '该批数量已从订单数量隔离出来，生单时在明细里直接勾选它': 'This qty has been isolated from the ordered qty; check it directly in the line list when generating',
     '已打印待生单': 'Printed, awaiting receipt',
     '勾选即按该批次号生单；勾到多个批次号会按号分成多张单据': 'Checking a line generates the document with that batch No.; multiple batch Nos. are split into separate documents',
@@ -4926,6 +4927,7 @@ export default {
     '有效': 'Active',
     '已释放': 'Released',
     '批次号': 'Batch No.',
+    '批次号按物料自动取号,整张单统一一个;改了所有行都按这个号打': 'Batch No. is auto-numbered per material, one per document; editing it applies to every line',
     '送料批次台账': 'Batch Delivery Ledger',
     '台账': 'Ledger',
     '本批送料数量': 'Qty Delivered (this batch)',
@@ -6162,6 +6164,7 @@ export default {
     '没有查看该面板的权限': 'No permission to view that panel',
     /* ── 研发管理·项目管理 → 产品文件流程管控 /rd/productFlow(2026-11-11 新增) ── */
     '产品文件流程管控': 'Product File Flow Control',
+    '产品进度查询': 'Product Progress Query',
     '按产品看这份开发包走到哪一步：产品信息表 + 4 张受控文件，哪一步还没建单、哪一步卡在开发中':
       'Track a product development package by product: product info sheet + four controlled files — which step has no document yet and which one is still in progress',
     '数据来源：产品信息表与 4 个文件面板的实时单据状态，本页只读不改单':
@@ -7912,7 +7915,7 @@ export default {
       'Already mixed and remaining amounts use the actual scale weights of previous batches, not the max mix weight entered',
     '按物料自动取号（日期-01）': 'Auto-numbered per material (date-01)',
     '按物料自动取号（日期-01），逐行见明细': 'Auto-numbered per material (date-01); see each line',
-    '勾选即按该行自己的批次号生单（标签上的号原样沿用，同一张单可以带多个号）': 'Checking a line generates it with that line\'s own batch No. (the label number is reused; one document may carry several numbers)',
+    '勾选即按该行自己的批次号生单（标签上的号原样沿用；同一物料多批号可各出一行，但不能同时带未打印量）': 'Checking a line generates it with that line\'s own batch No. (the label number is reused; several batch Nos. of one material each get their own line, but the unprinted qty of that line cannot join them)',
     '已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期': 'Loaded from the purchase-order print record: the print qty and lines are locked; the qty per box is still editable, as is the production date above',
     '跳检审核': 'Skip Inspection & Approve',
     '跳检审核确认': 'Confirm skip inspection',

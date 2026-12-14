@@ -1099,7 +1099,8 @@ public class PxController {
                 if (!wb.isEmpty()) whBinByLine.put(String.valueOf(key), wb);
             }
         }
-        // 材料码隔离行(行键 `...#行id@打印行id`)的批次号由后端按行自取,前端不需要另传
+        // 材料码隔离行(行键 `...#行id@打印行id`)的批次号由后端按行自取(标签上的号),前端不另传;
+        // 未打印量用对话框里预填/改过的 batchNo(只对这一部分生效,见 PushGenerateHandler.batchNoOfGroup)。
         Map<String, Object> res = pushGenerateHandler.generateBatch(sourcePanel, targetPanel, sourceNo,
                 currentUser(),
                 qtyByLine,

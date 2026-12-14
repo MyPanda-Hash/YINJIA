@@ -2502,6 +2502,8 @@ export default {
     '有效': 'Vigente',
     '已释放': 'Liberado',
     '批次号': 'N.º de lote',
+    '批次号按物料自动取号,整张单统一一个;改了所有行都按这个号打': 'El número de lote se genera automáticamente por artículo, uno por documento; el cambio se aplica a todas las líneas',
+    '请填写批次号(必填)': 'Introduzca el número de lote (obligatorio)',
     '送料批次台账': 'Libro de lotes de entrega',
     '台账': 'Libro',
     '本批送料数量': 'Cantidad entregada (lote)',

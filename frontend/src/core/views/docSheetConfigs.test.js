@@ -143,6 +143,8 @@ test('DocSheet 对 row.second 的行必须切成横向(.as-fill-split + flex-dir
 test('立项申请表行高：设计磅值换算 + 2026-11-23 三行重分配（总和守恒）', () => {
   const want = {
     客户名: px(33.75),
+    // 2026-12-12 用户口径：「在客户名和立项背景之间加一栏：项目名称」⇒ 单行 45px（同客户名）
+    项目名称: 45,
     立项背景: 100,
     '机型及应用位置': px(41.25),
     '滤芯/炭棒规格或结构': px(75.75),
@@ -154,7 +156,7 @@ test('立项申请表行高：设计磅值换算 + 2026-11-23 三行重分配（
   for (const row of approvalSheetCfg.rows) {
     assert.equal(row.h, want[row.label], `${row.label} 行高应为 ${JSON.stringify(want[row.label])}px`)
   }
-  assert.equal(approvalSheetCfg.rows.length, Object.keys(want).length, '行数应与设计 8 节一致')
+  assert.equal(approvalSheetCfg.rows.length, Object.keys(want).length, '行数 = 设计 8 节 + 2026-12-12 新增的项目名称 = 9')
   // 守恒：重分配只是把高度从「背景/输出」挪到「目标」，总高不变
   assert.equal(want.立项背景 + want.项目输出 + want.项目开发目标,
     px(38.25 + 33 + 14.25 + 14.25) + px(70.5) + px(157.5), '三行之和必须等于设计原始总和')

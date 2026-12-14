@@ -111,18 +111,24 @@
         <!-- 过滤口径(2026-12-07 用户口径「整单完成才需要过滤。是行明细的已完成不需要显示，也不做行过滤」):
              只按**整单**过滤(服务端 includeDone=false 剔除"没有一行还能加"的单);
              单行已完成既不显示、也不剔除,能不能打印由合单送货单里的「剩余可打」判断。 -->
-        <el-checkbox v-model="filterDone" size="small"
+        <el-checkbox v-if="srcTab === 'po'" v-model="filterDone" size="small"
                      :title="tt('勾选时隐藏整单已全部完成的单据；单行已完成不影响')"
                      @change="load(1)">{{ tt('过滤已完成单据') }}</el-checkbox>
-        <el-button size="small" type="primary" :loading="loading" @click="load(1)">{{ tt('查询') }}</el-button>
+        <el-button size="small" type="primary" :loading="loading" @click="onQuery">{{ tt('查询') }}</el-button>
+        <!-- 采购订单/送货单 分页**只给我们自己的系统用**;供应商侧(mode=delivery 的合单送货单、
+             或供应商会话锁定)不显示也切不过去(2026-12-15 用户口径) -->
+        <el-radio-group v-if="!isDelivery && !supplierLocked" v-model="srcTab" size="small" style="margin-left: 8px">
+          <el-radio-button value="po">{{ tt('采购订单') }}</el-radio-button>
+          <el-radio-button value="delivery">{{ tt('送货单') }}</el-radio-button>
+        </el-radio-group>
       </div>
 
       <!-- 表:一张单据占一组行,组内**一行一个物料**(2026-11-28 客户口径「和金蝶一样,一个单据,多个物料分行」) -->
-      <div class="mpd-hint">
+      <div v-show="srcTab === 'po'" class="mpd-hint">
         <template v-if="isDelivery">{{ tt('勾选要合单打印的采购订单：整单完成才默认过滤，单行已完成不显示也不影响；同一供应商才能合在一张送货单上') }}</template>
         <template v-else>{{ tt('选单加入合单：已加入的明细只补还没进来的行，不会重复') }} · {{ tt('灰显的明细行已经在合单页面里') }}</template>
       </div>
-      <el-table ref="tableRef" v-loading="loading" :data="flatRows" row-key="__key" size="small" border height="470"
+      <el-table v-show="srcTab === 'po'" ref="tableRef" v-loading="loading" :data="flatRows" row-key="__key" size="small" border height="470"
                 :empty-text="tt('没有可加入的已审核采购订单')" :span-method="spanMethod"
                 :row-class-name="rowClassName" @row-click="onRowClick">
         <!-- 勾选按**单据**合并成一格(勾它 = 这张单的全部明细);表头那颗是本页全选 -->
@@ -236,7 +242,7 @@
            判下一页 ⇒ 第一页 15 张就把「下一页」焊死,后面 2000+ 张已审核订单再也选不到。
            现在页数一律按服务端回的 `rawTotalSize`(过滤前的候选总张数)算,并换成带页码/跳页的分页条
            —— 一页不满时也能直接跳后面。 -->
-      <div class="mpd-pager">
+      <div v-show="srcTab === 'po'" class="mpd-pager">
         <span class="mpd-sum">{{ tt('本页') }} <b>{{ rows.length }}</b> {{ tt('张单据') }} ·
           <b>{{ flatRows.length }}</b> {{ tt('明细行') }}</span>
         <el-pagination
@@ -254,16 +260,26 @@
     </div>
 
     <template #footer>
+            <div v-show="srcTab === 'delivery'" style="margin-top: 6px">
+        <DeliverySourceTable ref="delTable"
+          :keyword="keyword" :supplier="supplierKw"
+          :date-from="dateFrom" :date-to="dateTo"
+          :query-seq="delSeq" />
+      </div>
       <span class="mpd-picked">
         {{ tt('已选') }} <b>{{ pickedNos.length }}</b> {{ tt('张单据') }}
       </span>
       <el-button @click="close">{{ tt('取消') }}</el-button>
-      <el-button type="primary" :disabled="!pickedNos.length" @click="confirm">{{ isDelivery ? tt('确定') : tt('加入合单') }}</el-button>
+      <el-button type="primary" :disabled="srcTab === 'delivery' ? false : !pickedNos.length" @click="confirm">{{ isDelivery ? tt('确定') : tt('加入合单') }}</el-button>
     </template>
+    <DeliverySourcePickDialog v-model="deliveryOpen"
+    @picked="onDeliveryPickedUp" />
   </el-dialog>
 </template>
 
 <script setup>
+import DeliverySourcePickDialog from './DeliverySourcePickDialog.vue'
+import DeliverySourceTable from './DeliverySourceTable.vue'
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
@@ -324,7 +340,27 @@ const props = defineProps({
   defaultDateFrom: { type: String, default: '' },
   defaultDateTo: { type: String, default: '' },
 })
-const emit = defineEmits(['update:modelValue', 'confirm'])
+
+/** 送货单选择弹窗(2026-12-15 用户口径:这个弹窗右上角直接进) */
+const deliveryOpen = ref(false)
+/** 来源分页:po = 采购订单(默认) / delivery = 送货单(2026-12-15 用户口径) */
+const srcTab = ref('po')
+/** 送货单分页的查询序号:点顶部「查询」时 +1,子组件据此重查 */
+const delSeq = ref(0)
+const delTable = ref(null)
+/**
+ * 送货单选中后:把数据抛给「合单生单」,并**关掉自己这个「选择采购订单」弹窗**
+ * (2026-12-15 用户口径「选择送货单加入后,应该是跳转到合单生送料暂收这个界面」)
+ */
+
+const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery', 'deliveryPicked', 'closePick'])
+
+function onDeliveryPickedUp(payload) {
+  // 明细(批次号/本次送货/赠品数量)交给合单生单
+  emit('deliveryPicked', payload)
+  // 只关掉「选择送货单」自己;「选择采购订单」保持打开,由用户点「加入合单」进入生单界面
+  deliveryOpen.value = false
+}
 
 /** 是否「合单送货单」模式:只改文案与"已添加"判定,选单/翻页/勾选逻辑与合单生单共用一份 */
 const isDelivery = computed(() => String(props.mode || 'merge') === 'delivery')
@@ -719,7 +755,32 @@ function onOpen() {
 
 function close() { emit('update:modelValue', false) }
 
+/** 顶部「查询」:采购订单分页走原来的 load(1),送货单分页触发子组件重查 */
+function onQuery() {
+  load(1)
+  delSeq.value += 1
+}
+
 function confirm() {
+  // 送货单分页只对我们内部开放(供应商侧 mode=delivery / 供应商会话锁定 一律走采购订单逻辑)
+  if (srcTab.value === 'delivery' && !isDelivery.value && !props.supplierLocked) {
+    const got = delTable.value?.take?.()
+    if (!got) {
+      ElMessage.warning(tt('请先勾选一张送货单'))
+      return
+    }
+    if (!got.orderNos || !got.orderNos.length) {
+      ElMessage.warning(tt('这张送货单的明细没有关联采购订单，无法带入合单生单'))
+      return
+    }
+    if (got.blankLabel) {
+      ElMessage.warning(tt('这张送货单还没打材料码：批次号/生产日期已留空，带入后请手动补'))
+    }
+    emit('deliveryPicked', got)
+    emit('confirm', { nos: got.orderNos, fromDelivery: true })
+    return
+  }
+
   // 已加入合单的单据**也允许再选**(用户口径「也可以重新添加……已有的明细只补没有的」):
   // 具体补哪些行由合单页面按 lineKey 去重,这里只做"至少勾了一张 / 同一供应商"两道闸。
   // ⚠ 用 `pickedDocs` 的快照,不是按本页 `rows` 反查 —— 跨页勾的单据不在本页列表里,反查会直接丢掉。

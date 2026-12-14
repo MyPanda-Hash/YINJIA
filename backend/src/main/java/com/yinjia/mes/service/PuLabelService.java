@@ -140,21 +140,24 @@ public class PuLabelService {
             row.put("每箱数量", lastBox.getOrDefault(lineId, 0d));
             // 可补登 = 该行**已收(已生单)但还没打码**的量 = 已送 − 已补登(不按批次拆的口径,仅用于概览)
             row.put("可补登数量", UnitPrecision.roundTo(Math.max(0d, used - marked), nd));
-            // 本行**将得到**的批次号(2026-12-15,只预告不占用):按该行物料取下一个 `yyyyMMdd-NN`。
-            // 同一次打印里同一物料只出现一次(一行一张单),所以各行的号互不相同。
-            row.put("批次号", batchService.peekBatchNo(str(it.get("物料编码"))));
+            // 本行批次号在**循环后统一填**(整单一个号,见下面 prefBatchNo)
             rows.add(row);
         }
+        // 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」):**整单共用一个号** ——
+        // 预览按单内**首个物料**在号池里取下一个 `yyyyMMdd-NN`(只预告不占号),
+        // 弹窗顶部用它预填、可改;真号在 print() 落库那一刻定。
+        // 保留 prefBatchNo 键(前端预填用);lines[].批次号 也填这个号,便于老前端/表格直接显示。
+        String pref = rows.isEmpty() ? "" : batchService.peekBatchNo(str(rows.get(0).get("物料编码")));
+        for (Map<String, Object> r : rows) r.put("批次号", pref);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("采购订单号", orderNo);
         out.put("供应商编码", supplierCode);
         out.put("供应商", head.get("supplier"));
         out.put("单据日期", head.get("docDate"));
         out.put("overRatio", ratio);
-        // 预填批次号(2026-12-15):号**按物料**取(`yyyyMMdd-NN`,与生单同一号池)—— 整单不再有"一个号",
-        // 每行的号见 lines[].批次号(预览值,真号在登记那一刻由 nextBatchNo 落库)。
-        // 保留 prefBatchNo 键给旧前端:多物料时为空,前端已改成读行上的号。
-        out.put("prefBatchNo", "");
+        // 预填批次号(2026-12-09):**整单一个号** —— 弹窗顶部预填它、可改(号池按「物料 + 当天」,
+        // 与生单同一号池);真号在登记那一刻落库(print()),并把真号回在 批次号/批次号列表。
+        out.put("prefBatchNo", pref);
         // 预填生产日期(2026-10-23):**不猜**,默认空由人工填 —— 生产日期是事实,不能由系统编,
         // 缺值时卡面该栏留空白手填线(与原行为一致)。前端只认 yyyy-MM-dd 字符串。
         out.put("生产日期", "");
@@ -392,6 +395,17 @@ public class PuLabelService {
         // 顶部批次号可以为空 —— 只要**每一行都自带批次号**(补登行必须自带:它要跟已生单单据同号)。
         // 逐行的空值在下面的循环里判,避免"只勾补登行"被顶部的空号误伤。
         if (no.length() > BATCH_NO_MAX) throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + no);
+        // 整单一个号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」):弹窗**预填可改** ⇒
+        // 改出来的号必须是**没被别的存活打印单用掉**的,否则两批货共用一个批次号,下游按批追溯就分不开了。
+        // 判据只认单头 bd_pu_label.[批次号];补登行自带的老号(已生单批次)不走这条闸,它在循环里另有口径。
+        if (!no.isEmpty()) {
+            Map<String, Object> dup = firstRow("SELECT TOP 1 [单据编号] AS docNo FROM " + HEAD_TABLE
+                    + " WHERE [批次号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+            if (dup != null) {
+                throw new IllegalArgumentException("批次号 " + no + " 已经被打印单 " + str(dup.get("docNo"))
+                        + " 用掉了(一张送货单一个批次号,请换一个)");
+            }
+        }
         if (rows == null || rows.isEmpty()) throw new IllegalArgumentException("请至少勾选一行并填写本次打印数量");
         java.util.Set<Integer> seen = new java.util.HashSet<>();
         for (Map<String, Object> r : rows) {

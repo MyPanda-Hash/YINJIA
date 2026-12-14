@@ -512,8 +512,13 @@ public class BatchService {
     private int maxIssuedSeq(String itemCode, java.time.LocalDate day) {
         String prefix = day.format(BATCH_DAY) + "-%";
         try {
+            // ⚠ CASE 不能省(2026-12-09):老号是 8 位纯日期(`20261130`,没有 '-'),
+            //   `RIGHT(x, CHARINDEX('-', REVERSE(x)) - 1)` 在无 '-' 时长度是 **-1** ⇒ SQL Server 直接报
+            //   「传递给 RIGHT 函数的长度参数无效」。LIKE 过滤看着能挡住,但执行计划可能先把表达式算出来。
+            //   现在 peekBatchNo 也会走这里(每开一次材料码弹窗一次),所以用 CASE 显式短路。
             Integer v = jdbc.queryForObject(
-                    "SELECT ISNULL(MAX(TRY_CAST(RIGHT(h.[批次号], CHARINDEX('-', REVERSE(h.[批次号])) - 1) AS int)), 0)"
+                    "SELECT ISNULL(MAX(CASE WHEN CHARINDEX('-', h.[批次号]) > 0"
+                            + "  THEN TRY_CAST(RIGHT(h.[批次号], CHARINDEX('-', REVERSE(h.[批次号])) - 1) AS int) END), 0)"
                             + " FROM bd_pu_label h JOIN bl_pu_label l ON l.[单据编号] = h.[单据编号]"
                             + " WHERE ISNULL(l.[物料编码], N'') = ? AND h.[批次号] LIKE ?"
                             + "   AND ISNULL(h.asp_cancel,'N') <> 'Y' AND ISNULL(l.asp_cancel,'N') <> 'Y'",
@@ -573,10 +578,14 @@ public class BatchService {
     }
 
     /**
-     * 预告下一个号(**不占用**):生单/打印对话框在出纸/落库前先把"本行将得到什么号"显示给用户。
+     * 预告下一个号(**不占用**):生单/打印对话框在出纸/落库前先把"将得到什么号"显示给用户。
      *
      * <p>只是预览 —— 并发下可能被别人抢先(最终号以 {@link #nextBatchNo} 落库那一刻为准),
      * 因此对话框一定要在生成结果里回显**真号**,不能拿预览值当事实。
+     *
+     * <p>2026-12-09:号**可手改**(材料码弹窗整单一个号、预填可改)⇒ 池里可能落后于"已经发出去的号"
+     * (有人手填了 -05,池还在 3)。预览也走 {@link #maxIssuedSeq} 兜底,免得预填出一个已经用过的号、
+     * 用户一提交就撞"该号已被占"。
      */
     public String peekBatchNo(String itemCode) {
         return peekBatchNo(itemCode, java.time.LocalDate.now());
@@ -594,7 +603,9 @@ public class BatchService {
         } catch (Exception ignore) {
             cur = null;   // 表未建/其它异常:预览退回 01,不阻断界面
         }
-        return formatBatchNo(day, (cur == null ? 0 : cur) + 1);
+        // 不低于该物料当天**仍在使用**的最大号(手填号/回收都可能让池落后)
+        int issued = maxIssuedSeq(code, day);
+        return formatBatchNo(day, Math.max(cur == null ? 0 : cur, issued) + 1);
     }
 
     /**
