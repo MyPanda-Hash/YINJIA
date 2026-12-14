@@ -336,13 +336,14 @@ const deliveryOpen = ref(false)
  * 送货单选中后:把数据抛给「合单生单」,并**关掉自己这个「选择采购订单」弹窗**
  * (2026-12-15 用户口径「选择送货单加入后,应该是跳转到合单生送料暂收这个界面」)
  */
+
+const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery', 'deliveryPicked', 'closePick'])
+
 function onDeliveryPickedUp(payload) {
   emit('deliveryPicked', payload)
   deliveryOpen.value = false
-  emit('update:modelValue', false)
-  emit('close')
+  emit('closePick')
 }
-const emit = defineEmits(['update:modelValue', 'confirm', 'pickDelivery', 'deliveryPicked', 'close'])
 
 /** 是否「合单送货单」模式:只改文案与"已添加"判定,选单/翻页/勾选逻辑与合单生单共用一份 */
 const isDelivery = computed(() => String(props.mode || 'merge') === 'delivery')

@@ -238,6 +238,7 @@
       @confirm="onDocsPicked"
           @pickDelivery="deliveryPickOpen = true"
       @deliveryPicked="onDeliveryPicked"
+      @closePick="pickVisible = false"
     />
     <!-- 从送货单带入(2026-12-15 用户口径:图一红框 → 选送货单 → 带入批次号/本次送货/赠品数量) -->
     <DeliverySourcePickDialog v-model="deliveryPickOpen" @picked="onDeliveryPicked" />
