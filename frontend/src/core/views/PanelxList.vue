@@ -901,6 +901,7 @@
       <el-table
         class="report-table"
         :data="reportList"
+        :row-class-name="finishStockRow"
         border
         stripe
         size="small"
@@ -3059,7 +3060,7 @@ import { applyCodes, applyFuzzy, applyPicked, clearField, normalizeCodeList } fr
 // 产品文件列表的矩阵行筛选(单一口径,与 ProdDocListSheet 共用;纯函数 + 单测)
 import { PROD_DOC_FIELD_OPTIONS, buildProdDocFilter, filterProdDocRows } from '@core/prod/prodDocSearch'
 import { nextSortState, sortRows } from '@core/sort/rowSort'
-import { canConfigFields, canConfigWarn, canPanelDo, canViewPanel } from '@core/auth/panelAccess'
+import { canConfigFields, canConfigWarn, canPanelDo, canViewPanel, canReverseFinish } from '@core/auth/panelAccess'
 // 出货检验明细表(QC_PROC_INSP_DETAIL / QC_ASM_INSP_DETAIL)的单号跳转契约(2026-11-23):
 // 单据编号 → 出货检验单、工单号 → 生产工单页;只有这两列算链接,权限闸门也在同一份纯函数里。
 import {
@@ -8921,6 +8922,9 @@ function sumMethod({ columns, data }) {
 // 两值都认;禁止各处再手写单值比较(口径见 CONTEXT.md「已审批判据」;常量见上方表头送料摘要块)。
 const isApproved = computed(() => cur.value && APPROVED_STATUS_VALUES.includes(cur.value['审批状态']))
 
+function finishStockRow({ row }) {
+  return panelCode.value === 'FINISH_STOCK' && row.仓位 !== '备货仓' && Number(row.现存量) < 0 ? 'stock-short' : ''
+}
 function rowCls({ row }, b) {
   if (row._placeholder) return 'ph-row'
   // 缺必填的行整行描边(2026-11-17):用户口径「没高亮提示是那个数据行」——
@@ -9312,6 +9316,8 @@ function filterGroups(raw) {
   return (raw || [])
     .map((g) => {
       let actions = g.actions || g.items || []
+      if (actions.includes('撤销作业') && !canReverseFinish(user, panelCode.value))
+        actions = actions.filter((a) => a !== '撤销作业')
       // 2026-11-13:直审「审核」不再仅管理员 —— 与「审批通过/驳回」同一条显隐规则:
       // 有该面板审批权(∪管理员)才出现;没审批权的人连"可以点但会被拒"的死入口都不给。
       // 2026-12-09:跳检审核同属审核权动作(后端 PanelPermissionService 映射 audit),同一条显隐规则。
@@ -13750,12 +13756,21 @@ async function onButton(action) {
   if (action === '批次仓位') return router.push('/panelx/list/FINISH_STOCK')
   if (action === '撤销作业') {
     const kind = { FINISH_BIN: 'allocate', FINISH_PICK_LOG: 'pick', FINISH_MOVE_LOG: 'move' }[panelCode.value]
-    if (!kind) return
+    if (!kind || !canReverseFinish(user, panelCode.value)) return
     const original = await ElMessageBox.prompt(tt('请输入要撤销的作业单号'), tt('撤销作业'),
       { inputValue: curDocNo.value || '', inputPattern: /^FB-[0-9A-F]{32}$/, inputErrorMessage: tt('请核对单据编号') }).catch(() => null)
     if (!original) return
+    const picking = kind === 'pick'
+    const reason = await ElMessageBox.prompt(
+      picking ? tt('撤销将恢复货架库存并重新挂账。已发货请走退货或纠错流程。') : original.value,
+      tt('撤销作业'), {
+        type: 'warning', inputPlaceholder: tt('请填写撤销原因（最多32字）'),
+        inputValidator: (v) => (!!v?.trim() && v.trim().length <= 32) || tt('请填写撤销原因（最多32字）'),
+        confirmButtonText: picking ? tt('确认未发货并撤销') : tt('撤销作业'),
+      }).catch(() => null)
+    if (!reason) return
     try {
-      const result = await engine.reverseFinishBin(kind, original.value)
+      const result = await engine.reverseFinishBin(kind, original.value, reason.value.trim(), picking)
       ElMessage.success(tt('已撤销') + ' · ' + result.单据编号)
       await load()
     } catch (e) { ElMessage.error(tt(engine.errMsg(e))) }
@@ -13939,7 +13954,9 @@ async function onButton(action) {
       if (!doc['单据编号'] && !doc['单号'] && !doc['编号']) return ElMessage.warning(tt('未取到单据数据'))
       if (action === '打印采购订单') printPuOrder(doc, lines)
       // 无金额版 = 送货单，等待页头二维码生成。
-      else if (action === '打印订单无金额') await printPuOrderNoAmount(doc, lines)
+      else if (action === '打印订单无金额') {
+        if (!await printPuOrderNoAmount(doc, lines)) ElMessage.error(tt('打印失败'))
+      }
       else printQcReturn(doc, lines)
     } catch (e) {
       ElMessage.error(engine.errMsg(e) || tt('打印失败'))
@@ -16986,6 +17003,10 @@ onUnmounted(() => {
   flex: 1;
   min-height: 360px;
   background: #fff;
+}
+:deep(.report-table .stock-short td.el-table__cell .cell) {
+  color: var(--el-color-danger);
+  font-weight: 600;
 }
 :deep(.report-table th.el-table__cell) {
   background: #f3f6fa;

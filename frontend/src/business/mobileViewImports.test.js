@@ -7,7 +7,7 @@
  * (现场报障:「手机端点已完成变成空白页」)。构建工具**不做未定义标识符检查**,
  * `npm run build` 照样成功 —— 只有真的渲染到那一行才会炸。
  *
- * ⇒ 这里对手机扫码的 5 个页面做静态扫描:凡是模板/脚本里以「名字(」形式调用的已知纯函数,
+ * ⇒ 这里对手机扫码的页面做静态扫描:凡是模板/脚本里以「名字(」形式调用的已知纯函数,
  * 必须在该文件里**被 import** 或**本地定义**(`function x(` / `const x =`)。新增页面时把文件名加进来即可。
  *
  * 运行:`cd frontend && npm test`
@@ -23,6 +23,7 @@ const viewsDir = join(here, '..', 'views', 'mobile')
 
 /** 手机扫码这一族的页面(新增页面加这里) */
 const FILES = [
+  'FinishBin.vue',
   'MobilePickCreate.vue',
   'MobilePickList.vue',
   'MobilePickDoc.vue',
@@ -37,6 +38,7 @@ const FILES = [
  */
 const HELPERS = [
   'tt',
+  'finishRequestId', 'scanOnce', 'hasNativeScan', 'canDo', 'unwrapStrict', 'errMsg',
   'fmtQty',
   'round4',
   'locateQueryOf',

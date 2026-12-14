@@ -1,0 +1,18 @@
+const task=await useTaskSpace("成品复核1214")
+const page=task.page("p1")
+const shot=async(name)=>{
+ const w=await page.cdp('Browser.getWindowForTarget',{})
+ if(w?.windowId) await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+ await page.screenshot({path:decodeURIComponent(new URL(name+'.png',import.meta.url).pathname.slice(1))})
+}
+await page.click('text="撤销作业"')
+await page.waitForFunction(()=>document.querySelector('.el-message-box input'))
+const snap=await page.snapshot()
+if(!snap.includes('请输入要撤销的作业单号')) throw Error('unexpected dialog')
+await page.fill('.el-message-box input','FB-'+'0'.repeat(32))
+await page.click('loc=role:button[name="确定"]')
+await page.waitForFunction(()=>document.body.innerText.includes('确认未发货并撤销'))
+await page.waitForFunction(()=>document.querySelectorAll('.el-message-box input').length===1)
+console.log((await page.snapshot()).slice(-530))
+await shot('pick')
+await page.click('loc=role:button[name="取消"]')

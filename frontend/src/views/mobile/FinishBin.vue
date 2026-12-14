@@ -49,7 +49,7 @@
               <el-checkbox v-model="r.checked" :disabled="disabled(r)" @change="suggest(r)">
                 <b>{{ r.仓位 }}</b> · {{ r.仓库 }}
               </el-checkbox>
-              <strong>{{ r.现存量 }} {{ r.计量单位 }}</strong>
+              <strong :class="{ shortage: Number(r.现存量) < 0 }">{{ r.现存量 }} {{ r.计量单位 }}</strong>
             </div>
             <span>{{ tt('批次号') }} {{ r.批次号 }} <b v-if="same(r)"> · {{ tt('同批') }}</b></span>
             <div v-if="r.checked" class="fg-part">
@@ -168,7 +168,16 @@ async function save() {
     await ElMessageBox.confirm(summary,sale.value?.销售出库单号 || tt('确认提交'),{type:'info'})
     const key=JSON.stringify(body)
     if (previous!==key) { previous=key; requestId=finishRequestId() }
-    const res=unwrapStrict(await request.post('/px/finishBin/'+props.mode,{ ...body,请求号:requestId }))
+    const send=已确认差额=>request.post('/px/finishBin/'+props.mode,{ ...body,请求号:requestId,已确认差额 })
+    let answer=await send()
+    while (answer.code===409 && answer.data?.待确认差额?.length) {
+      const gaps=answer.data.待确认差额
+      await ElMessageBox.confirm([tt('仓库 · 仓位 · 批次 · 超出数量'),...gaps].join('\n'),
+        tt('仓位库存不足，请核对差额'),{type:'warning',confirmButtonText:tt('确认负库存并提交'),
+          customStyle:{whiteSpace:'pre-line'},closeOnClickModal:false})
+      answer=await send(gaps)
+    }
+    const res=unwrapStrict(answer)
     const remaining=pick.value ? ' · '+tt('待拣数量')+' '+Number((sale.value.待拣数量-total.value).toFixed(4)) : ''
     reset()
     q.value=''
@@ -192,6 +201,7 @@ onMounted(()=>{ if (allocate.value) load() })
 .fg-bin article{border:1px solid var(--el-border-color);background:var(--el-bg-color);padding:4px 14px 12px;border-radius:10px;margin:12px 0}
 .fg-bin article.match{background:#fff4c4;color:#684608;border-color:#efc34c;--el-text-color-regular:#684608}
 .fg-bin article.selected{border-color:var(--el-color-primary);box-shadow:inset 4px 0 var(--el-color-primary)}
+.fg-bin .shortage{color:var(--el-color-danger)}
 .fg-bin p{line-height:1.6;margin:8px 0}
 .fg-part .el-input{max-width:170px;min-width:88px;flex:1}
 .fg-part .el-select{flex:1.5;min-width:116px}

@@ -1,0 +1,5 @@
+const task=await useTaskSpace("成品复核1214")
+const page=task.page("p1")
+await page.click('@121')
+await page.waitForFunction(()=>document.body.innerText.includes('Reverse job'),undefined,{timeout:6500}).catch(()=>{})
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/Reverse job|撤销作业|anguage|切换语言|text "EN"/.test(x)).slice(-8))

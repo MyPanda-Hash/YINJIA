@@ -149,10 +149,12 @@ async function search(number = 1, lookup = traceLookup(text.value)) {
     const { data, message } = await request.post('/px/productionTrace/search', { ...lookup, page: number })
     if (!data) throw new Error(message || tt('查询失败'))
     if (ticket !== serial) return
+    const last = Math.max(1, Math.ceil(data.total / 30))
+    if (!data.rows.length && number > last) return search(last, lookup)
     rows.value = data.rows
     total.value = data.total
     loading.value = false
-    if (data.total === 1 || (!lookup.key && data.rows.length)) select(data.rows[0])
+    if (data.rows.length && (data.total === 1 || !lookup.key)) select(data.rows[0])
   } catch (e) {
     if (ticket === serial) error.value = e.response?.data?.message || e.message || tt('查询失败')
   } finally {

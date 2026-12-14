@@ -1,0 +1,5 @@
+const task=await createTaskSpace("成品复核1214")
+const page=task.page("p1")
+await page.goto('http://localhost:5173/#/panelx/list/FINISH_BIN')
+await page.waitForFunction(()=>document.body.innerText.trim().length>10)
+console.log((await page.snapshot()).slice(-920))

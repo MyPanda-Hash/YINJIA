@@ -20,7 +20,25 @@ public class FinishBinService {
 
     public record Line(long 入库行id,String 仓库编码,String 批次号,String 调出仓位,String 调入仓位,
                        String 计量单位,BigDecimal 数量) {}
-    public record Job(String 请求号,String 入库单号,String 扫码,long 销售行id,String 原作业单号,List<Line> 明细) {}
+    public record Job(String 请求号,String 入库单号,String 扫码,long 销售行id,String 原作业单号,List<Line> 明细,
+                      String 撤销原因,boolean 确认未发货,List<String> 已确认差额) {
+        public Job(String id,String receipt,String scan,long sale,String original,List<Line> lines) {
+            this(id,receipt,scan,sale,original,lines,null,false,null);
+        }
+
+        // 二次确认和网络重试共用原请求号；保留旧版摘要，避免响应丢失后重记。
+        String identity() {
+            String base="Job[请求号="+请求号+", 入库单号="+入库单号+", 扫码="+扫码+", 销售行id="+销售行id
+                    +", 原作业单号="+原作业单号+", 明细="+明细+"]";
+            return s(原作业单号).isEmpty() ? base : base+"|"+确认未发货+"|"+s(撤销原因);
+        }
+    }
+
+    public static final class Shortage extends RuntimeException {
+        private final List<String> details;
+        Shortage(List<String> details) { this.details=List.copyOf(details); }
+        public List<String> details() { return details; }
+    }
 
     private static String s(Object v) { return v==null?"":v.toString().trim(); }
     private static BigDecimal n(Object v) { return v==null?BigDecimal.ZERO:new BigDecimal(s(v)); }
@@ -105,7 +123,7 @@ public class FinishBinService {
         String hash;
         try {
             hash=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest((type+"|"+user+"|"+job).getBytes(StandardCharsets.UTF_8)));
+                    .digest((type+"|"+user+"|"+job.identity()).getBytes(StandardCharsets.UTF_8)));
         } catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
         var prior=db.queryForList("SELECT 单据编号,请求摘要 FROM dbo.bd_finish_bin WHERE 请求号=?",job.请求号());
         if (!prior.isEmpty()) {
@@ -117,6 +135,8 @@ public class FinishBinService {
         String receipt=type.equals("分仓")?s(job.入库单号()):"";
         String erp="";
         if (reverse) {
+            check(!s(job.撤销原因()).isBlank() && s(job.撤销原因()).length()<=32,"请填写撤销原因（最多32字）");
+            if ("拣货".equals(type)) check(job.确认未发货(),"请确认货物尚未发走");
             var h=one(db.queryForList("SELECT * FROM dbo.bd_finish_bin WHERE 单据编号=? AND 操作类型=?",job.原作业单号(),type));
             receipt=s(h.get("入库单号"));
             erp=s(h.get("ERP单号"));
@@ -128,8 +148,21 @@ public class FinishBinService {
             INSERT dbo.bd_finish_bin(单据编号,操作类型,请求号,请求摘要,入库单号,ERP单号,原作业单号,asp_user1)
             VALUES(?,?,?,?,?,?,?,?)
             """,no,reverse?"撤销"+type:type,job.请求号(),hash,receipt,erp,job.原作业单号(),user);
-        if (reverse) reverse(job.原作业单号(),no,user);
-        else {
+        if (reverse) {
+            reverse(job.原作业单号(),no,user);
+            String panel=switch (type) {
+                case "拣货" -> "成品扫码出库记录";
+                case "移位" -> "扫码调拨仓位记录";
+                default -> "成品单分仓";
+            };
+            // 原因与反向作业同事务入账，记录通过反向作业单号关联原单。
+            String action="撤销"+type+("拣货".equals(type)?"（确认未发货）":"")+" "+s(job.撤销原因());
+            db.update("""
+                INSERT dbo.yj_usage_log(user_name,real_name,event_type,panel_name,action_name,doc_no)
+                VALUES(?,COALESCE((SELECT real_name FROM dbo.yj_user WHERE username=?),?),'action',?,?,?)
+                """,user,user,user,panel,action,no);
+        } else {
+            var shortages=new ArrayList<String>();
             check(job.明细()!=null && !job.明细().isEmpty() && job.明细().size()<=200,"请选择仓位并填写数量");
             var valid=bins();
             if (type.equals("移位")) {
@@ -146,9 +179,11 @@ public class FinishBinService {
                 if (type.equals("分仓")) allocate(no,receipt,line,user);
                 else {
                     validateBin(valid,line.仓库编码(),line.调出仓位());
-                    move(no,line,job,type.equals("拣货"),user);
+                    move(no,line,job,type.equals("拣货"),user,shortages);
                 }
             }
+            // 未确认或提交期间库存变化，整单回滚。确认后重新加锁计算，不信任页面缓存值。
+            if (!shortages.isEmpty() && !shortages.equals(job.已确认差额())) throw new Shortage(shortages);
         }
         if (type.equals("分仓")) {
             // 专用接口提交即生效，由通用只读单据面板展示，不能默认为草稿或伪造审核人。
@@ -178,7 +213,7 @@ public class FinishBinService {
         post(no,r,null,l.调入仓位(),l.数量(),Map.of(),null,user);
     }
 
-    private void move(String no,Line l,Job job,boolean pick,String user) {
+    private void move(String no,Line l,Job job,boolean pick,String user,List<String> shortages) {
         var box=resolve(job.扫码());
         String dest=pick?"备货仓":l.调入仓位();
         check(!dest.equals(l.调出仓位()),"调入和调出仓位不能相同");
@@ -202,6 +237,13 @@ public class FinishBinService {
             """,box.get("产品编码"),l.仓库编码(),l.批次号(),l.调出仓位(),l.计量单位(),
                 s(box.get("入库单号")),s(box.get("入库单号")));
         check(!sources.isEmpty(),"来源已变化，请刷新后重试");
+        BigDecimal available=sources.stream().map(r->n(r.get("现存量"))).reduce(BigDecimal.ZERO,BigDecimal::add);
+        if (available.compareTo(l.数量())<0) {
+            BigDecimal gap=l.数量().subtract(available);
+            String detail=String.join(" · ",l.仓库编码(),l.调出仓位(),l.批次号(),gap.stripTrailingZeros().toPlainString()+" "+l.计量单位());
+            shortages.add(detail);
+            log.warn("成品仓位不足 单号={} 物料={} 仓库/仓位/批次/差额={}",no,box.get("产品编码"),detail);
+        }
         BigDecimal left=l.数量();
         for (var r:sources) {
             BigDecimal amount=n(r.get("现存量")).min(left);
@@ -211,8 +253,6 @@ public class FinishBinService {
         }
         // 与仓库总账的验收口径一致：现存量不足只告警。不得跨批次、跨销售行补差。
         if (left.signum()>0) {
-            log.warn("成品仓位不足 单号={} 物料={} 仓库={} 仓位={} 批次={} 差额={}",no,box.get("产品编码"),
-                    l.仓库编码(),l.调出仓位(),l.批次号(),left);
             post(no,sources.getLast(),l.调出仓位(),dest,left,sale,box.get("箱码"),user);
         }
     }
@@ -224,7 +264,22 @@ public class FinishBinService {
         check(!lines.isEmpty(),"来源已变化，请刷新后重试");
         for (var row:lines) {
             String from=s(row.get("调入仓位"));
-            if (!"备货仓".equals(from)) {
+            if ("备货仓".equals(from)) {
+                // 金蝶审核是挂账起点，不能据此判定已经发货。来源关闭、作废或已被替换时禁止普通撤销。
+                var sale=db.queryForList("""
+                    SELECT h.发货状态,h.发货日期 FROM dbo.bl_sale_out d WITH(UPDLOCK,HOLDLOCK)
+                    JOIN dbo.bd_sale_out h WITH(UPDLOCK,HOLDLOCK) ON h.单据编号=d.单据编号
+                    JOIN dbo.v_finish_demand v ON v.销售行id=d.id
+                    WHERE d.id=? AND v.销售出库单号=? AND v.出库行号=? AND v.仓库编码=? AND v.产品编码=?
+                      AND v.计量单位=? AND (v.指定批次 IS NULL OR v.指定批次=?)
+                    """,row.get("销售行id"),row.get("销售出库单号"),row.get("出库行号"),row.get("仓库编码"),
+                          row.get("产品编码"),row.get("计量单位"),row.get("批次号"));
+                check(sale.size()==1,"销售出库来源已失效或变化，请核对后处理");
+                // 本机同步行目前多为空，此时必须由操作人明确确认。部分发货及未知状态走人工核对。
+                var header=sale.getFirst();
+                check(header.get("发货日期")==null && Set.of("","未发货").contains(s(header.get("发货状态"))),
+                        "已有发货信息或状态不明，请核对后走退货或纠错流程");
+            } else {
                 // 已被下游使用的来源必须先撤销后续作业，不能靠撤销制造负数。
                 BigDecimal left=db.queryForObject("""
                     SELECT ISNULL(SUM(现存量),0) FROM dbo.v_finish_position WHERE 入库行id=? AND 仓位=?

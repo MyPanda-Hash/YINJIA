@@ -8,9 +8,9 @@ import java.util.regex.Pattern;
 /** 对已有日志文本和异常堆栈做最后一道脱敏。业务代码仍需避免输出原始请求和凭据。 */
 public final class SafeLogLayout extends PatternLayout {
     private static final Pattern SECRET = Pattern.compile(
-            "(?i)(\\b(?:password(?:_hash)?|passwd|pwd|(?:app|client)?[_-]?secret|"
+            "(?i)((?:\\b(?:password(?:_hash)?|passwd|pwd|(?:app|client)?[_-]?secret|"
             + "(?:access|refresh|app|id)?[_-]?token|access[_-]?key(?:id|secret)?|api[_-]?key|"
-            + "authorization|x-dc-key|cookie|set-cookie|密码|口令)\\b[\"']?\\s*[:=]\\s*"
+            + "authorization|x-dc-key|cookie|set-cookie)\\b|密码|口令)[\"']?\\s*[:：=]\\s*"
             + "|\\bBearer\\s+|Using generated security password:\\s*)"
             + "(?:\"(?:[^\"\\\\]++|\\\\.)*+\"|'[^']*+'|[^,;\\r\\n&}]+)");
     private static final Pattern JWT = Pattern.compile("\\beyJ[\\w-]+\\.[\\w-]+\\.[\\w-]+");

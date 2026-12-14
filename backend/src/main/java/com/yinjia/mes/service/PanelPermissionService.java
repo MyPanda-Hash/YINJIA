@@ -90,7 +90,7 @@ public class PanelPermissionService {
             m.put(b, new String[]{"view"});
         m.put("FINISH_IN|仓位分单",new String[]{"add","modify"});
         m.put("批次仓位",new String[]{"view"});
-        m.put("撤销作业",new String[]{"view"});
+        m.put("撤销作业",new String[]{"del"});
         m.put("FINISH_IN|成品打码", new String[]{"export", "print"});
         m.put("修改记录", new String[]{"view", "modlog"});
         // 编辑类(新增保存/申请修改 词表语义)

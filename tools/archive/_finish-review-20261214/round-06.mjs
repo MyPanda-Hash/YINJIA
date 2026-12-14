@@ -1,0 +1,6 @@
+const task=await useTaskSpace("成品复核1214")
+const page=task.page("p1")
+console.log((await page.snapshot()).slice(0,600))
+await page.goto('http://localhost:5173/#/panelx/list/FINISH_MOVE_LOG')
+await page.waitForFunction(()=>document.body.innerText.includes('扫码调拨仓位记录')&&document.body.innerText.includes('撤销作业'))
+console.log((await page.snapshot({scope:'full_page'})).split("\n").filter(x=>x.includes("撤销作业")||x.includes("调拨仓位记录")).slice(-4))

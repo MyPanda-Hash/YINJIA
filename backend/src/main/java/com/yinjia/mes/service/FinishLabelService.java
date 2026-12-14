@@ -39,9 +39,15 @@ public class FinishLabelService {
         return str(v).replace("%","%25").replace("@","%40").replace("#","%23");
     }
 
+    private static boolean complete(Map<String,Object> g) {
+        String batch=str(g.get("批号"));
+        return !str(g.get("工单号")).isBlank() && str(g.get("工单行号")).matches("[1-9][0-9]*")
+                && !batch.isBlank() && !"PC0000".equalsIgnoreCase(batch);
+    }
+
     static String carton(Map<String,Object> g,int qty,String id) {
         String wo=segment(g.get("工单号")), line=segment(g.get("工单行号")), batch=segment(g.get("批号"));
-        if (wo.isBlank() || !line.matches("[1-9][0-9]*") || batch.isBlank() || "PC0000".equalsIgnoreCase(batch))
+        if (!complete(g))
             throw new IllegalArgumentException("请核对工单号、工单行号和实际批次号");
         return wo+"#"+line+"@"+segment(g.get("产品编码"))+"@"+batch+"@"+qty+"@FG2:"+id;
     }
@@ -98,17 +104,23 @@ public class FinishLabelService {
                 || !str(g.get("批号")).equals(str(f.批号()))) throw FinishLabelSource.changed();
         if (new BigDecimal(str(g.get("可打数量"))).signum()<0)
             throw new IllegalStateException("已打数量超过当前实收数量，请先核对入库单");
+        if (!preview && !reprint && !complete(g))
+            throw new IllegalArgumentException("请核对工单号、工单行号和实际批次号");
         Batch batch=reprint ? existing(f,g,user) : prepare(f,g,preview,user);
         var images=new ArrayList<Map<String,Object>>();
+        boolean incomplete=preview && !complete(g);
         for (Box box:batch.boxes()) {
-            String code=preview ? "PREVIEW:"+carton(g,box.qty(),"00000000000000000000000000000000") : box.code();
+            String code=box.code();
+            if (preview && qr && !incomplete)
+                code="PREVIEW:"+carton(g,box.qty(),"00000000000000000000000000000000");
             images.add(Map.of("箱序号",box.seq(),"装箱数量",box.qty(),"箱码",preview ? "" : code,
                     "纸宽",paper.width,"纸高",paper.height,
-                    "成品卡图",FinishCardRenderer.image(batch.card(),box.qty(),paper,qr ? code : null)));
+                    "成品卡图",FinishCardRenderer.image(batch.card(),box.qty(),paper,qr && !incomplete ? code : null)));
         }
         Map<String,Object> result=new LinkedHashMap<>();
         result.put("打码单号",batch.no());
         result.put("张数",images.size());
+        if (incomplete) result.put("预览提示","请核对工单号、工单行号和实际批次号");
         if (!queued || preview) {
             result.put("标签",images);
         } else {

@@ -160,3 +160,10 @@ export function canDoAny(user, panelCodes, word) {
   const list = Array.isArray(panelCodes) ? panelCodes : []
   return list.some((code) => canDo(user, code, word))
 }
+
+export function canReverseFinish(user, panel) {
+  if (!canViewPanel(user, panel)) return false
+  if (panel === 'FINISH_BIN') return canPanelDo(user, panel, 'del')
+  const page = { FINISH_PICK_LOG: 'FINISH_PICK', FINISH_MOVE_LOG: 'FINISH_MOVE' }[panel]
+  return !!page && canViewPanel(user, page) && canDo(user, page, 'del')
+}

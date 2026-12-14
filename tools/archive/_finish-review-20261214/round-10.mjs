@@ -1,0 +1,27 @@
+const task=await useTaskSpace("成品复核1214")
+const page=task.page("p1")
+const shot=async(name)=>{
+ const w=await page.cdp('Browser.getWindowForTarget',{})
+ if(w?.windowId) await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+ await page.screenshot({path:decodeURIComponent(new URL(name+'.png',import.meta.url).pathname.slice(1))})
+}
+const check=async (action,placeholder,file)=>{
+ await page.click('text="'+action+'"')
+ await page.waitForFunction(()=>document.querySelector('.el-message-box input'))
+ const before=await page.snapshot()
+ if(!before.includes('textbox'))throw Error('dialog missing')
+ await page.fill('.el-message-box input','FB-'+'0'.repeat(32))
+ await page.press('.el-message-box input','Enter')
+ await page.waitForFunction(s=>[...document.querySelectorAll('.el-message-box input')].some(el=>el.placeholder.includes(s)),placeholder,{timeout:3500})
+ await page.waitForFunction(()=>document.querySelectorAll('.el-message-box input').length===1)
+ console.log(await page.evaluate(()=>document.querySelector('.el-message-box input').placeholder))
+ await shot(file)
+ await page.press('.el-message-box input','Escape')
+ await page.waitForFunction(()=>!document.querySelector('.el-message-box input'))
+}
+await check("Reverse job","reason","en")
+await page.click('loc=role:button[name="Switch language"]')
+await page.waitForSelector('loc=role:menuitem[name="日本語 (ja)"]')
+await page.click('loc=role:menuitem[name="日本語 (ja)"]')
+await page.waitForFunction(()=>document.body.innerText.includes("作業取消"),undefined,{timeout:5000})
+console.log((await page.snapshot()).split('\n').filter(x=>/言語|作業取消/.test(x)))

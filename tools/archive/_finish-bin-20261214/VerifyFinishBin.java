@@ -63,14 +63,44 @@ public class VerifyFinishBin {
             var move=new Job(id(),null,"T201",0,null,List.of(line(a,c,4),line(b,c,2)));
             var moved=bins.commit("移位",move,user);
             check(db.queryForObject("SELECT SUM(现存量) FROM v_finish_position WHERE 入库行id=1267 AND 仓位=?",BigDecimal.class,c).intValueExact()==6,"move");
-            bins.commit("移位",new Job(id(),null,null,0,(String)moved.get("单据编号"),null),user);
+            bins.commit("移位",new Job(id(),null,null,0,(String)moved.get("单据编号"),null,"测试移位",false,null),user);
             db.update("UPDATE bl_sale_out SET 基本数量='35',数量=35 WHERE id=?",sid);
             stage(db,sid,5);
-            bins.commit("拣货",new Job(id(),null,null,0,(String)result.get("单据编号"),null),user);
+            String orig=(String)result.get("单据编号");
+            rejected(()->bins.commit("拣货",new Job(id(),null,null,0,orig,null,"",true,null),user));
+            rejected(()->bins.commit("拣货",new Job(id(),null,null,0,orig,null,"核对",false,null),user));
+            var undo=new Job(id(),null,null,0,orig,null,"拣货纠错",true,null);
+            Object sp=status.createSavepoint();
+            db.update("UPDATE bl_sale_out SET 仓位编码='OTHER' WHERE id=?",sid);
+            rejected(()->bins.commit("拣货",undo,user));
+            status.rollbackToSavepoint(sp);
+            Object shipped=status.createSavepoint();
+            db.update("UPDATE bd_sale_out SET 发货状态=N'已发货' WHERE 单据编号=(SELECT 单据编号 FROM bl_sale_out WHERE id=?)",sid);
+            rejected(()->bins.commit("拣货",undo,user));
+            status.rollbackToSavepoint(shipped);
+            var reversed=bins.commit("拣货",undo,user);
+            check(db.queryForObject("SELECT COUNT(*) FROM yj_usage_log WHERE doc_no=? AND action_name LIKE N'%拣货纠错'",
+                    Integer.class,reversed.get("单据编号"))==1,"reverse audit");
             stage(db,sid,23);
             rejected(()->bins.commit("拣货",new Job(id(),null,"T201",sid,null,List.of(line(a,null,24))),user));
             rejected(()->bins.commit("移位",new Job(id(),null,"T201",0,null,List.of(line(a,a,1))),user));
             rejected(()->bins.commit("分仓",new Job(id(),receipt,null,0,null,List.of(line(null,a,999999999))),user));
+            var excess=new Job(id(),null,"T201",0,null,List.of(line(a,c,31)));
+            Object beforeExcess=status.createSavepoint();
+            List<String> gaps;
+            try {
+                bins.commit("移位",excess,user);
+                throw new AssertionError("missing confirmation");
+            } catch (FinishBinService.Shortage e) {
+                gaps=e.details();
+                check(gaps.size()==1 && gaps.getFirst().endsWith("3 支"),"shortage "+gaps);
+                status.rollbackToSavepoint(beforeExcess);
+            }
+            var accepted=new Job(excess.请求号(),null,"T201",0,null,excess.明细(),null,false,gaps);
+            var done=bins.commit("移位",accepted,user);
+            check(done.equals(bins.commit("移位",excess,user)),"retry after confirm");
+            check(db.queryForObject("SELECT SUM(现存量) FROM v_finish_position WHERE 入库行id=1267 AND 仓位=?",BigDecimal.class,a).intValueExact()==-3,"negative stock");
+            System.out.println("PASS confirmation, reason, closed source, negative bin and retry");
             System.out.println("PASS duplicate, split, stage -30/-18/0, two bins, sales link, move and undo, changed demand, unpick");
         });
         check(db.queryForObject("SELECT COUNT(*) FROM bd_finish_bin",Integer.class)==before,"rollback");

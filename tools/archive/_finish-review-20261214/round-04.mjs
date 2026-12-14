@@ -1,0 +1,16 @@
+const task=await useTaskSpace("成品复核1214")
+const page=task.page("p1")
+const shot=async(name)=>{
+ const w=await page.cdp('Browser.getWindowForTarget',{})
+ if(w?.windowId) await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+ await page.screenshot({path:decodeURIComponent(new URL(name+'.png',import.meta.url).pathname.slice(1))})
+}
+await page.fill('@17','FB-'+'0'.repeat(32))
+await page.click('@19')
+await page.waitForFunction(()=>document.querySelector('.el-message-box input[placeholder*="撤销原因"]'),undefined,{timeout:4500})
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.el-message-box input')].map(el=>[el.placeholder,el.value])))
+await shot('reason')
+await page.click('loc=role:button[name="取消"]')
+await page.goto('http://localhost:5173/#/panelx/list/FINISH_PICK_LOG')
+await page.waitForFunction(()=>document.body.innerText.includes("成品扫码出库记录")&&document.body.innerText.includes("撤销作业"))
+console.log((await page.snapshot({scope:'full_page'})).split("\n").filter(x=>x.includes("撤销作业")))

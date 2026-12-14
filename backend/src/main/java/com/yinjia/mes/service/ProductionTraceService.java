@@ -114,16 +114,20 @@ public class ProductionTraceService {
                 """ + String.join("\n UNION ALL\n", sources) + """
                 ) hits WHERE hits.wo=p.pl_no AND (hits.xc=p.pl_xc OR (hits.allowWhole=1 AND hits.xc=0))))
                 """;
+        String from = " FROM dbo.plang p WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND (:line=0 OR p.pl_xc=:line) " + where;
         String sql = """
                 WITH matches AS (
                    SELECT p.id 行id,p.pl_no 工单号,p.pl_xc 工单行号,p.dm 产品编码,p.mc 产品名称,
                           p.当前工序,p.完工状态,CONVERT(char(10),p.pl_date,23) 工单日期,
                           ROW_NUMBER() OVER(ORDER BY p.pl_date DESC,p.pl_no DESC,p.pl_xc,p.id) rn,
                           COUNT(*) OVER() 总行数
-                   FROM dbo.plang p WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND (:line=0 OR p.pl_xc=:line)
-                """ + where + ") SELECT * FROM matches WHERE rn>:start AND rn<=:end ORDER BY rn";
-        var rows = new NamedParameterJdbcTemplate(db).queryForList(sql, params);
-        return Map.of("rows", rows, "total", rows.isEmpty() ? 0 : rows.getFirst().get("总行数"), "access", access);
+                """ + from + ") SELECT * FROM matches WHERE rn>:start AND rn<=:end ORDER BY rn";
+        var jdbc = new NamedParameterJdbcTemplate(db);
+        var rows = jdbc.queryForList(sql, params);
+        // 只有非首页越界时才补查，同一过滤条件、同一追溯权限。
+        int total = !rows.isEmpty() ? ((Number) rows.getFirst().get("总行数")).intValue()
+                : page == 1 ? 0 : jdbc.queryForObject("SELECT COUNT(*)" + from, params, Integer.class);
+        return Map.of("rows", rows, "total", total, "access", access);
     }
 
     public Map<String, Object> detail(long id) {

@@ -1,0 +1,5 @@
+const task=await useTaskSpace("成品复核1214")
+const page=task.page("p1")
+await page.click('text="撤销作业"')
+await page.waitForFunction(()=>document.querySelector('.el-message-box input'))
+console.log((await page.snapshot()).slice(-570))

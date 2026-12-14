@@ -129,7 +129,8 @@
           <br>{{ tt('组装日期') }} {{ repeat.组装日期 }} · {{ tt('炭棒日期') }} {{ repeat.炭棒日期 }}
           <br>{{ repeat.box ? '#' + repeat.box.箱序号 + ' · ' + repeat.box.装箱数量 + ' PCS/CTN' : copies(repeat.boxes.length) }}</p>
         <template v-else>
-          <p>{{ tt('样张不占数量，确认后每箱生成独立箱码') }}</p>
+          <el-alert v-if="previewHint" type="warning" :closable="false" :title="tt(previewHint)" />
+          <p v-else>{{ tt('样张不占数量，确认后每箱生成独立箱码') }}</p>
           <div v-for="l in samples" :key="l.箱序号">
             <b>{{ tt(l.装箱数量 < Number(perBox) ? '尾箱' : '整箱') }} · {{ l.装箱数量 }} PCS/CTN</b>
             <div :class="['fg-sample',{ tall: l.纸高 > l.纸宽 }]">
@@ -142,7 +143,7 @@
         <div class="fg-confirm">
           <small>{{ paper }} mm · {{ tt(withQr ? '每箱唯一码' : '原版无二维码') }} · {{ tt(channel==='page' ? '本机打印' : '车间打印站') }}</small>
           <el-button :disabled="busy" @click="confirming=false">{{ tt('取消') }}</el-button>
-          <el-button type="primary" :loading="busy" :disabled="!allowPrint || busy" @click="print">
+          <el-button type="primary" :loading="busy" :disabled="!allowPrint || busy || !!previewHint" @click="print">
             {{ repeat ? tt('确认补打') : tt('确认打印') + ' · ' + copies(plan.count) }}
           </el-button>
         </div>
@@ -173,6 +174,7 @@ const busy = ref(false), problem = ref(false), notice = ref(''), noticeEl = ref(
 const today = ref(''), days = ref([]), spec = ref(''), carbon = ref(''), assembly = ref('')
 const perBox = ref(''), qty = ref(''), paper = ref('70x50'), withQr = ref(true)
 const channel = ref(props.receipt ? 'page' : 'station')
+const previewHint = ref('')
 const confirming = ref(false), repeat = ref(null), samples = ref([])
 const plan = computed(() => packPlan(qty.value,perBox.value,current.value?.可打数量))
 const validation = computed(() => {
@@ -263,16 +265,19 @@ function preview() {
   if (validation.value) return
   return run(async () => {
     repeat.value=null
-    samples.value=(await post('preview',payload())).标签
+    const result=await post('preview',payload())
+    previewHint.value=result.预览提示 || ''
+    samples.value=result.标签
     confirming.value=true
   })
 }
 function askReprint(group,box) {
+  previewHint.value=''
   repeat.value={...group,box}
   confirming.value=true
 }
 function print() {
-  if (!allowPrint.value || !confirming.value) return
+  if (!allowPrint.value || !confirming.value || previewHint.value) return
   return run(async () => {
     const old=repeat.value
     const data=payload()

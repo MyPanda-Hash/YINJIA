@@ -58,6 +58,8 @@ public class BackendLogAudit {
             Thread.sleep(90);
             LoggerFactory.getLogger(Endpoints.class).info("脱敏验证 password={}, \"access_token\":\"{}\", Bearer {}",
                     CANARY, CANARY, CANARY);
+            LoggerFactory.getLogger(Endpoints.class).info("脱敏验证 密码={}, \"口令\":\"{}\", 用户密码：{}, 系统口令={}",
+                    CANARY, CANARY, CANARY, CANARY);
             new UsageLogService(new JdbcTemplate() {
                 @Override public int update(String sql, Object... args) { throw new RuntimeException(CANARY); }
             }).recordLogin("demo", "demo", "127.0.0.1");
