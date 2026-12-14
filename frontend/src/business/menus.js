@@ -279,6 +279,7 @@ export const menuTree = [
               { code: 'slRecv', title: '送料暂收单', path: '/panelx/list/QC_RECV', icon: 'Download', panelCode: 'QC_RECV', operationName: '新增流程' },
               { code: 'qcReturn', title: '暂收退料单', path: '/panelx/list/QC_RETURN', icon: 'RefreshLeft', panelCode: 'QC_RETURN', operationName: '新增流程' },
               { code: 'purchaseIn', title: '采购入库单', path: '/panelx/list/PURCHASE_IN', icon: 'Download', panelCode: 'PURCHASE_IN', operationName: '新增流程' },
+              { code: 'finishBin', title: '成品单分仓', path: '/panelx/list/FINISH_BIN', icon: 'Box', panelCode: 'FINISH_BIN' },
               { code: 'finishIn', title: '产成品入库单', path: '/panelx/list/FINISH_IN', icon: 'Download', panelCode: 'FINISH_IN', operationName: '新增流程' },
               // 2026-10-14 恢复:其他入库单(OTHER_IN)—— 面板/表/视图按金蝶字段重建 + 接入转ERP
               // (migrate-other-docs-rebuild-20261014.sql);委外入库单(OUTSOURCE_IN)仍保持 2026-10-08 下架状态。
@@ -314,6 +315,9 @@ export const menuTree = [
         icon: 'List',
         children: [
           { code: 'purchaseInDetail', title: '采购入库单明细表', path: '/panelx/list/PURCHASE_IN_DETAIL', panelCode: 'PURCHASE_IN_DETAIL', icon: 'List' },
+          { code: 'finishStock', title: '成品批次仓位明细', path: '/panelx/list/FINISH_STOCK', panelCode: 'FINISH_STOCK', icon: 'List' },
+          { code: 'finishPickLog', title: '成品扫码出库记录', path: '/panelx/list/FINISH_PICK_LOG', panelCode: 'FINISH_PICK_LOG', icon: 'List' },
+          { code: 'finishMoveLog', title: '扫码调拨仓位记录', path: '/panelx/list/FINISH_MOVE_LOG', panelCode: 'FINISH_MOVE_LOG', icon: 'List' },
           { code: 'finishInDetail', title: '产成品入库单明细表', path: '/panelx/list/FINISH_IN_DETAIL', panelCode: 'FINISH_IN_DETAIL', icon: 'List' },
           // 2026-10-14 恢复:其他入库单/其他出库单 明细表(视图已随 migrate-other-docs-rebuild-20261014.sql 重建)
           { code: 'otherInDetail', title: '其他入库单明细表', path: '/panelx/list/OTHER_IN_DETAIL', panelCode: 'OTHER_IN_DETAIL', icon: 'List' },
@@ -473,6 +477,8 @@ export const menuTree = [
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。
           { code: 'mobileReport', title: '工序报工', path: '/panelx/list/MOBILE_REPORT', panelCode: 'MOBILE_REPORT', icon: 'Memo' },
+          { code: 'mobileFinishPick', title: '成品扫码出库', path: '/panelx/list/MOBILE_FINISH_PICK', panelCode: 'FINISH_PICK', icon: 'Upload' },
+          { code: 'mobileFinishMove', title: '扫码调拨仓位', path: '/panelx/list/MOBILE_FINISH_MOVE', panelCode: 'FINISH_MOVE', icon: 'Switch' },
           { code: 'mobileFinishLabel', title: '成品打码', path: '/panelx/list/MOBILE_FINISH_LABEL', panelCode: 'FINISH_LABEL', icon: 'PriceTag' },
           // 自动打印站点(2026-10-30,用户口径「单独配一个自动打印的面版(这个面版是电脑上的)。
           //   只要这个面版配置参数并且设置成打开,然后在手机打印的时候就可以关联这个打开了面版参数的

@@ -2670,6 +2670,8 @@
       </template>
     </el-dialog>
     <SelectVoucherDialog v-model="selVisible" :panelCode="panelCode" :config="selCfg" @generated="onSelGenerated" />
+    <component v-if="finishBinNo" :is="engine.FinishBinView" mode="allocate" :receipt="finishBinNo"
+      @close="finishBinNo = ''" />
     <el-dialog v-if="finishLabelNo" :model-value="true" append-to-body destroy-on-close
       :title="tt('成品打码') + ' · ' + finishLabelNo" width="min(860px, 96vw)" top="4vh"
       :close-on-click-modal="false" @close="finishLabelNo = ''">
@@ -6471,7 +6473,7 @@ const READONLY_ACTIONS = ['刷新', '查找', '查询', '导出', '打印', '导
 const SUPPLIER_SCOPE_KEY = '__supplierScope'
 
 const draftEditable = computed(() => {
-  if (reportMode.value) return false
+  if (reportMode.value || panelCode.value === 'FINISH_BIN') return false
   // 供应商门户(2026-10-25):供应商账号看采购订单时**一律只读**,先于其它判定(连草稿也不给编辑)
   if (supplierReadonly.value) return false
   // ERP集成只读(2026-10-18 用户口径「不可以进行任何人为操作,不可以新增保存删除」):
@@ -6803,6 +6805,7 @@ const puPrintAmount = ref(true)
  * 取数与版式完全一致 ⇒ 必须走同一个弹窗,否则供应商点「打印」又退回老的无编辑直接出纸。
  */
 const PU_PRINT_PANELS = ['PU_ORDER', 'SUPPLIER_PU_ORDER']
+const finishBinNo = ref('')
 const finishLabelNo = ref('')
 const qrLabels = ref([])
 
@@ -13065,6 +13068,8 @@ function isDisabled(action) {
     扫描填单: reportMode.value,
     // 多仓库入库(2026-11-17 用户口径:工具栏一颗按钮 → 和生单一样的界面,每行 ▾ 展开仓库子行):
     // 只有"已保存的草稿"可拆 —— 拆行按行 id 动库,未保存的修改会让界面与库不一致
+    仓位分单: !current.value || !['已审核','已归档','已生效'].includes(st) ||
+      String(current.value['是否已转ERP'] || '') !== '是' || !current.value['ERP单号'],
     多仓库入库: !current.value || st !== '草稿' || !draftEditable.value || inlineSaving.value,
     // PANDA 工具栏动作(列表页语义)
     复制: !current.value,            // 整单复制=另存为一张新草稿
@@ -13735,6 +13740,25 @@ async function onButton(action) {
   // 批量转ERP:弹窗显示已审核+未转的单据,勾选后批量推送
   if (action === '批量转ERP') {
     openBatchErp()
+    return
+  }
+  if (action === '批次仓位') return router.push('/panelx/list/FINISH_STOCK')
+  if (action === '撤销作业') {
+    const kind = { FINISH_BIN: 'allocate', FINISH_PICK_LOG: 'pick', FINISH_MOVE_LOG: 'move' }[panelCode.value]
+    if (!kind) return
+    const original = await ElMessageBox.prompt(tt('请输入要撤销的作业单号'), tt('撤销作业'),
+      { inputValue: curDocNo.value || '', inputPattern: /^FB-[0-9A-F]{32}$/, inputErrorMessage: tt('请核对单据编号') }).catch(() => null)
+    if (!original) return
+    try {
+      const result = await engine.reverseFinishBin(kind, original.value)
+      ElMessage.success(tt('已撤销') + ' · ' + result.单据编号)
+      await load()
+    } catch (e) { ElMessage.error(tt(engine.errMsg(e))) }
+    return
+  }
+  if (action === '仓位分单' && panelCode.value === 'FINISH_IN') {
+    if (!curDocNo.value || hasUnsavedChanges()) return ElMessage.warning(tt('请先保存并选择产成品入库单'))
+    finishBinNo.value = curDocNo.value
     return
   }
   if (action === '成品打码' && panelCode.value === 'FINISH_IN') {

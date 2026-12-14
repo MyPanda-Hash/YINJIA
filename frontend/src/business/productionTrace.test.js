@@ -20,6 +20,8 @@ test('原料同批不同物料不能混入，称重、框标、箱码保留原�
     assert.ok(matchesRecord({ 二维码内容:key },traceLookup(key)))
   }
   assert.ok(matchesRecord({箱码:'FG1:EXAMPLE:4'},traceLookup('FG1:EXAMPLE:4')))
+  const carton = 'FG2:' + 'A'.repeat(32)
+  assert.deepEqual(traceLookup('GD-01#1@T201@20261214@15@' + carton), { key: carton })
   assert.ok(matchesRecord({混料主单号:'HL5'},traceLookup('hl5')))
 })
 

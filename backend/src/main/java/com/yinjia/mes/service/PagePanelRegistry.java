@@ -667,6 +667,10 @@ public final class PagePanelRegistry {
             // 2026-12-05:混料提交后的下一道 —— 半成品打印与半成品领料(两个独立页面码,可分岗授权)
             new PagePanelDef(SEMI_PRINT, "半成品打印", "手机扫码", SEMI_PRINT_ACTIONS),
             new PagePanelDef(SEMI_PICK, "半成品领料", "手机扫码", SEMI_PICK_ACTIONS),
+            new PagePanelDef("FINISH_PICK","成品扫码出库","手机扫码",new String[][]{
+                    {"view","可见"},{"add","提交"},{"del","撤销作业"}}),
+            new PagePanelDef("FINISH_MOVE","扫码调拨仓位","手机扫码",new String[][]{
+                    {"view","可见"},{"add","提交"},{"del","撤销作业"}}),
             new PagePanelDef(FINISH_LABEL, "成品打码", "手机扫码", new String[][]{
                     {"view","可见"}, {"print","打印标签"}}),
             new PagePanelDef(MOBILE_REPORT, "工序报工", "手机扫码", PROD_REPORT_ACTIONS),

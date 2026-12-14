@@ -55,7 +55,7 @@ test('mobileSections:面板清单 = 菜单真源(不缺、不多、顺序不变)
     for (const leaf of g.children || []) expected.push(leaf.code)
   }
   assert.deepEqual(flat.map((m) => m.code), expected)
-  assert.equal(flat.length, 17)
+  assert.equal(flat.length, 19)
   assert.ok(flat.every((m) => m.path && m.path.startsWith('/')), '每块都得能跳转')
 })
 

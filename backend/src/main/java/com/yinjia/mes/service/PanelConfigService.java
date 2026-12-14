@@ -330,7 +330,10 @@ public class PanelConfigService {
             buttonGroups.add(group("查询", List.of("查询", "刷新")));
             // 库存明细的月结按钮(2026-10-15 用户口径「放出来,不要在更多里面」):
             // **一个动作一个组** —— 前端按组渲染,单动作组就是一颗可见按钮;塞进「更多」会变成下拉项。
+            if (java.util.Set.of("FINISH_PICK_LOG","FINISH_MOVE_LOG").contains(def.code()))
+                buttonGroups.add(group("撤销作业", List.of("撤销作业")));
             if (MONTH_CLOSE_PANELS.contains(def.code())) {
+                buttonGroups.add(group("批次仓位", List.of("批次仓位")));
                 buttonGroups.add(group("上月月结", List.of("上月月结")));
                 buttonGroups.add(group("取消月结", List.of("取消月结")));
                 // 「统一预警」(用户 2026-10-15 当日改口径:「统一预警是对所有数据的,要放在按钮栏那里,
@@ -1371,9 +1374,13 @@ public class PanelConfigService {
                     new String[]{"打印", "打印", "预览", "导出"},
                     new String[]{"更多", "复制", "放弃", "草稿", "表格调整", "刷新"})),
             // 产成品入库单:选单=生产工单;生单灰(PANDA:生成产成品入库单（自制退库）)
+            java.util.Map.entry("FINISH_BIN", List.of(
+                    new String[]{"查找","查找","刷新"},new String[]{"打印","打印","预览","导出"},
+                    new String[]{"撤销作业","撤销作业"})),
             java.util.Map.entry("FINISH_IN", List.of(
                     new String[]{"新增", "新增"},
                     new String[]{"成品打码", "成品打码"},
+                    new String[]{"仓位分单","仓位分单"},
                     new String[]{"选单", "选单", "选生产工单"},
                     new String[]{"保存", "保存", "保存新增", "保存为草稿"},
                     new String[]{"删除", "删除", "删除单据"},

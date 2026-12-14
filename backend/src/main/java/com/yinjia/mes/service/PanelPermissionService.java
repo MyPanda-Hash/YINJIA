@@ -88,6 +88,9 @@ public class PanelPermissionService {
         for (String b : new String[]{"刷新", "查找", "审批情况", "同步进度", "终止审批通过", "终止审批驳回",
                 "完成", "修改", "删除记录"})
             m.put(b, new String[]{"view"});
+        m.put("FINISH_IN|仓位分单",new String[]{"add","modify"});
+        m.put("批次仓位",new String[]{"view"});
+        m.put("撤销作业",new String[]{"view"});
         m.put("FINISH_IN|成品打码", new String[]{"export", "print"});
         m.put("修改记录", new String[]{"view", "modlog"});
         // 编辑类(新增保存/申请修改 词表语义)
@@ -535,6 +538,7 @@ public class PanelPermissionService {
      * </ul>
      */
     public static final Set<String> READONLY_PANELS = Set.of(
+            "FINISH_BIN", "FINISH_PICK_LOG", "FINISH_MOVE_LOG", "FINISH_STOCK",
             "ERPLG", "ERPLG_ROW", "RD_PROGRESS", "QC_SELF_CATALOG", "QC_SELF_INSP_REC_DETAIL");
 
     /** 只读面板里**允许**的按钮 = 纯浏览动作(查询/刷新/导出打印/表格调整这类只看不改的)。

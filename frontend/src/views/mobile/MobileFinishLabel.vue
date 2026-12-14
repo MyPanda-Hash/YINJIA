@@ -241,7 +241,7 @@ function search() {
     rows.value=[]
     const params=finishQuery(keyword.value, props.receipt)
     rows.value=await get('list',params)
-    if (params.q?.startsWith('FG1:')) scanned.value=params.q
+    if (params.q?.startsWith('FG1:') || params.q?.includes('@FG2:')) scanned.value=params.q
     if (rows.value.length===1) await loadRow(rows.value[0])
   })
 }

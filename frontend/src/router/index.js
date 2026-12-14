@@ -306,6 +306,14 @@ const routes = [
         meta: { title: '工序报工', code: 'mobileReport', panelCode: 'MOBILE_REPORT' },
       },
       {
+        path: 'panelx/list/MOBILE_FINISH_PICK', component: () => import('@/views/mobile/FinishBin.vue'),
+        props: { mode: 'pick' }, meta: { title: '成品扫码出库', code: 'mobileFinishPick', panelCode: 'FINISH_PICK' },
+      },
+      {
+        path: 'panelx/list/MOBILE_FINISH_MOVE', component: () => import('@/views/mobile/FinishBin.vue'),
+        props: { mode: 'move' }, meta: { title: '扫码调拨仓位', code: 'mobileFinishMove', panelCode: 'FINISH_MOVE' },
+      },
+      {
         path: 'panelx/list/MOBILE_FINISH_LABEL', component: () => import('@/views/mobile/MobileFinishLabel.vue'),
         meta: { title: '成品打码', code: 'mobileFinishLabel', panelCode: 'FINISH_LABEL' },
       },

@@ -77,7 +77,7 @@ public final class FinishCardRenderer {
             g.drawLine(qrX,top+3*row,qrX,bottom);
             int size=3*row-6;
             var matrix = new QRCodeWriter().encode(qr,BarcodeFormat.QR_CODE,size,size,
-                    Map.of(EncodeHintType.MARGIN,4,EncodeHintType.ERROR_CORRECTION,ErrorCorrectionLevel.M));
+                    Map.of(EncodeHintType.CHARACTER_SET,"UTF-8",EncodeHintType.MARGIN,4,EncodeHintType.ERROR_CORRECTION,ErrorCorrectionLevel.M));
             for (int y=0;y<size;y++) for (int x=0;x<size;x++)
                 if (matrix.get(x,y)) g.fillRect(qrX+3+x,top+row*3+3+y,1,1);
         }

@@ -5788,3 +5788,6 @@ migrate-wo-frame-label-20261214.sql
 
 # 2026-12-14 成品装箱打码、补打和手机页译名
 migrate-wo-finish-label-20261214.sql
+
+# 成品分仓、扫码出库及移位
+migrate-finish-bin-20261214.sql

@@ -3,6 +3,7 @@ import { parseWorkOrderCode } from './scanCode.js'
 export function finishQuery(input, receipt = '') {
   if (receipt) return { receipt }
   const q = String(input || '').trim()
+  if (q.includes('@FG2:')) return { q }
   if (q.includes('@') || q.includes('|')) {
     const scan = parseWorkOrderCode(q)
     if (scan.ok) return { q: scan.wo, line: scan.line }

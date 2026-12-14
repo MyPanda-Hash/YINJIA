@@ -1,6 +1,11 @@
 import { defineAsyncComponent } from 'vue'
 
 // 手机页面和入库单中的弹窗共用同一个组件。面板引擎只挂载注入的视图。
+import { finishRequestId } from './finishLabel.js'
+export async function reverseFinishBin(kind, original) {
+  return unwrapStrict(await request.post('/px/finishBin/' + kind, { 请求号: finishRequestId(), 原作业单号: original }))
+}
+export const FinishBinView = defineAsyncComponent(() => import('@/views/mobile/FinishBin.vue'))
 export const FinishLabelView = defineAsyncComponent(() => import('@/views/mobile/MobileFinishLabel.vue'))
 import request from '@core/request'
 import { unwrap, unwrapStrict, errMsg } from '@core/panel-engine'

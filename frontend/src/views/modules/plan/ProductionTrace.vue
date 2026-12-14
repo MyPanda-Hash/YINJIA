@@ -2,7 +2,7 @@
   <div class="pt">
     <form class="tools" @submit.prevent="search()">
       <b>{{ tt('生产全流程追溯') }}</b>
-      <el-input v-model="text" maxlength="300" clearable :prefix-icon="Search"
+      <el-input v-model="text" maxlength="1200" clearable :prefix-icon="Search"
         :placeholder="tt('扫标签或输入工单号、产品编码、物料批次、混料单号、入库单号或箱码')" @clear="search()" />
       <el-button type="primary" native-type="submit" :loading="loading">{{ tt('查询') }}</el-button>
       <el-button @click="reset">{{ tt('重置') }}</el-button>

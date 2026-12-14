@@ -3,6 +3,9 @@ import { parseWorkOrderCode, splitScan } from './scanCode.js'
 // 保留称重标、框标和箱码原文。仅工单码解 1000 行号前缀，物料码必须同时匹配编码和批次。
 export function traceLookup(raw) {
   const key = String(raw ?? '').trim()
+  // 新成品标签首段也是工单，先提取末段唯一箱码，避免误走工单查询。
+  const carton = key.match(/@(FG2:[0-9A-F]{32})$/)
+  if (carton) return { key: carton[1] }
   const short = key.match(/^([^#@|]+)#([1-9]\d*)$/)
   if (short) return { key: short[1].trim(), line: Number(short[2]) }
   if (key.includes('@') || key.includes('|')) {

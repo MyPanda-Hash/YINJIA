@@ -227,6 +227,8 @@ public class ButtonService {
     public Map<String, Object> callButton(String panelCode, String buttonName,
                                           Map<String, Object> formData, Map<String, Object> buttonParam) {
         PanelRegistry.PanelDef def = registry.panel(panelCode);
+        if ("FINISH_BIN".equals(def.code()) && !"刷新".equals(buttonName))
+            throw new IllegalArgumentException("成品作业记录只读");
         return switch (buttonName == null ? "" : buttonName) {
             case "刷新" -> new HashMap<>();
             // buttonParam 透传:档案面板保存需客户端声明「本次提交是否覆盖整档」——
@@ -413,6 +415,7 @@ public class ButtonService {
     public Map<String, Object> save(PanelRegistry.PanelDef def, Map<String, Object> formData, boolean markSaved,
                                     Map<String, Object> buttonParam) {
         String user = currentUserName();
+        if ("FINISH_BIN".equals(def.code())) throw new IllegalArgumentException("成品作业记录只读");
         Map<String, Object> body = new LinkedHashMap<>(formData == null ? Map.of() : formData);
         Object detailObj = body.remove("detail");
         Object noObj = body.remove("编号");
@@ -1916,7 +1919,7 @@ public class ButtonService {
                 throw new IllegalArgumentException("明细第 " + (i + 1) + " 行" + f.displayName() + "不能为空");
             }
         }
-        ensureBinRequiredFilled(def, items);
+        if (!"FINISH_IN".equals(def.code())) ensureBinRequiredFilled(def, items);
     }
 
     /**
@@ -4299,6 +4302,7 @@ public class ButtonService {
         //   {@link #ensureDevFileEditable} 完全同源(能改这张单的人就该能把它退回来改,
         //   不必走「申请修改→管理员审批→改→再审批」两轮)。其余面板一字不动,仍是 requireApprover。
         String no = requireNo(formData);
+        if ("FINISH_IN".equals(def.code())) FinishBinService.guardReceipt(jdbc,no);
         if (DevTaskService.isDevFilePanel(def.code())) requireApproverOrDevFileOwner(def, no);
         else requireApprover(def.code());
         Map<String, Object> st = docStatusOf(def.code(), no);
@@ -6743,6 +6747,7 @@ public class ButtonService {
 
     /** 单据作废(软删):yj_doc_status.canceled='Y' + 选单占用释放(文件类面板无流转,语义一致) */
     private Map<String, Object> voidDoc(PanelRegistry.PanelDef def, String no, String user) {
+        if ("FINISH_IN".equals(def.code())) FinishBinService.guardReceipt(jdbc,no);
         // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):作废 = 把路线从在用工单底下抽走
         //   (报工/台账会退回 DEFAULT_OPS 五道),在用就不许作废/删除。
         if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "作废/删除");

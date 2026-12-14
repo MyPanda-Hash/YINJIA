@@ -759,7 +759,7 @@ public class KingdeePushService {
             //     ⇒ sp_id 只能两路取:①本行 仓位id 列(金蝶同步进来的历史单反写)②{@link #spIdOf} 从已同步单据反查;
             //   · 取不到 id 时**仍带 sp_number**(未知键被静默忽略,不报错)并 warn 一次 —— 宁可留痕,不要静默丢。
             //   · 采购订单不推(订单无出入库语义,与仓库同口径,见上一个 if)。
-            if (!isOrder) {
+            if (!isOrder && !isFinIn) {
                 String binNo = str(line.get("仓位编码"));
                 if (binNo.isEmpty()) binNo = str(line.get("仓位"));   // 个别面板 label 叫「仓位」(STOCKTAKE 族)
                 if (!binNo.isEmpty()) {
@@ -792,10 +792,8 @@ public class KingdeePushService {
                     batch = mesBatch;
                 }
             }
-            // 产品入库单:行上批号为空时退回**表头批次号**(生产链按「工单号+工单行号」收敛时,
-            // 批次号写在表头;金蝶 inv_product 的 batch_no 是行级键,实测仅批次管理商品才落库)
-            if (isFinIn && batch.isEmpty()) batch = str(head.get("批次号"));
-            if (!batch.isEmpty() && !isOrder) e.put("batch_no", batch);
+            // 成品批次和仓位仅在 MES 分仓，金蝶只收实际仓库及数量。
+            if (!batch.isEmpty() && !isOrder && !isFinIn) e.put("batch_no", batch);
             // 来源单:行级 src_bill_no=**本行**的采购订单号(2026-11-13 合单生单起,行级优先),
             // 行上没有才退回表头;src_seq=该行对应的采购订单行号(订单→暂收→检验→入库 逐站带下来)
             // 仅当订单在金蝶解析到(linkSrc)才推整组;src_seq 必须在订单确有该分录时才推,

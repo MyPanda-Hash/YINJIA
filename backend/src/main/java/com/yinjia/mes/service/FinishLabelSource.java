@@ -45,17 +45,17 @@ public class FinishLabelSource {
 
     public List<Map<String,Object>> search(String term,int line,String receipt) {
         String q=term.trim();
-        if (q.length()>120 || receipt.length()>80 || line<0) throw new IllegalArgumentException("请核对查询内容");
+        if (q.length()>1200 || receipt.length()>80 || line<0) throw new IllegalArgumentException("请核对查询内容");
         if (!receipt.isBlank()) {
             // 电脑端从当前单据进入，禁止模糊匹配其它单号。
             return db.queryForList(GROUPS.formatted("AND h.单据编号=?","",""),receipt.trim());
         }
-        if (q.startsWith("FG1:")) {
+        if (q.startsWith("FG1:") || q.contains("@FG2:")) {
             return db.queryForList(GROUPS.formatted("","","""
                  AND EXISTS(SELECT 1 FROM dbo.wo_finish_label_head l
                     JOIN dbo.wo_finish_label_detail x ON x.单据编号=l.单据编号
                     WHERE l.入库单号=g.入库单号 AND l.产品编码=g.产品编码 AND l.批号=g.批号
-                      AND x.箱码=? AND l.asp_cancel='N' AND x.asp_cancel='N')
+                      AND COALESCE(x.码文,x.箱码)=? AND l.asp_cancel='N' AND x.asp_cancel='N')
                  """),q);
         }
         if (line>0) return db.queryForList(GROUPS.formatted("AND h.加工单号=? AND h.工单行号=?","",""),q,line);
@@ -108,10 +108,10 @@ public class FinishLabelSource {
         return db.queryForList("""
             SELECT h.单据编号,h.产品编码,h.产品名称,h.炭棒尺寸,h.每箱数量,h.本次数量,h.纸张,h.带二维码,
                    CONVERT(char(10),h.炭棒日期,23) 炭棒日期,CONVERT(char(10),h.组装日期,23) 组装日期,
-                   CONVERT(char(16),h.asp_time1,120) 打码时间,d.箱码,d.箱序号,d.装箱数量,d.打印次数
+                   CONVERT(char(16),h.asp_time1,120) 打码时间,COALESCE(d.码文,d.箱码) 箱码,d.箱序号,d.装箱数量,d.打印次数
               FROM dbo.wo_finish_label_head h JOIN dbo.wo_finish_label_detail d ON d.单据编号=h.单据编号
              WHERE h.入库单号=? AND h.产品编码=? AND h.批号=? AND h.asp_cancel='N' AND d.asp_cancel='N'
-               AND (?=N'' OR h.单据编号=?) AND (?=N'' OR d.箱码=?)
+               AND (?=N'' OR h.单据编号=?) AND (?=N'' OR COALESCE(d.码文,d.箱码)=?)
              ORDER BY h.id DESC,d.箱序号
             """,g.get("入库单号"),g.get("产品编码"),g.get("批号"),no,no,code,code);
     }

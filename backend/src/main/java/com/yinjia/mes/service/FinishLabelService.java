@@ -35,6 +35,17 @@ public class FinishLabelService {
     }
 
     private record Box(int seq,int qty,String code) {}
+    private static String segment(Object v) {
+        return str(v).replace("%","%25").replace("@","%40").replace("#","%23");
+    }
+
+    static String carton(Map<String,Object> g,int qty,String id) {
+        String wo=segment(g.get("工单号")), line=segment(g.get("工单行号")), batch=segment(g.get("批号"));
+        if (wo.isBlank() || !line.matches("[1-9][0-9]*") || batch.isBlank() || "PC0000".equalsIgnoreCase(batch))
+            throw new IllegalArgumentException("请核对工单号、工单行号和实际批次号");
+        return wo+"#"+line+"@"+segment(g.get("产品编码"))+"@"+batch+"@"+qty+"@FG2:"+id;
+    }
+
     private record Batch(String no,Card card,List<Box> boxes) {}
 
     private static String str(Object o) { return o==null ? "" : o.toString().trim(); }
@@ -90,7 +101,7 @@ public class FinishLabelService {
         Batch batch=reprint ? existing(f,g,user) : prepare(f,g,preview,user);
         var images=new ArrayList<Map<String,Object>>();
         for (Box box:batch.boxes()) {
-            String code=preview ? "PREVIEW:0000000000000000000000000000:" + box.qty() : box.code();
+            String code=preview ? "PREVIEW:"+carton(g,box.qty(),"00000000000000000000000000000000") : box.code();
             images.add(Map.of("箱序号",box.seq(),"装箱数量",box.qty(),"箱码",preview ? "" : code,
                     "纸宽",paper.width,"纸高",paper.height,
                     "成品卡图",FinishCardRenderer.image(batch.card(),box.qty(),paper,qr ? code : null)));
@@ -149,12 +160,12 @@ public class FinishLabelService {
         var boxes=new ArrayList<Box>();
         for (int count:counts) {
             String id=UUID.randomUUID().toString().replace("-","").toUpperCase(Locale.ROOT);
-            boxes.add(new Box(previous+boxes.size()+1,count,"FG1:"+id+":"+count));
+            boxes.add(new Box(previous+boxes.size()+1,count,carton(g,count,id)));
         }
         db.batchUpdate("""
-            INSERT dbo.wo_finish_label_detail(单据编号,箱序号,箱码,装箱数量,asp_user1,asp_time1)
-            VALUES(?,?,?,?,?,?)
-            """,boxes.stream().map(b -> new Object[]{no,b.seq(),b.code(),b.qty(),user,now}).toList());
+            INSERT dbo.wo_finish_label_detail(单据编号,箱序号,箱码,码文,装箱数量,asp_user1,asp_time1)
+            VALUES(?,?,?,?,?,?,?)
+            """,boxes.stream().map(b -> new Object[]{no,b.seq(),b.code().substring(b.code().lastIndexOf('@')+1),b.code(),b.qty(),user,now}).toList());
         return new Batch(no,card,boxes);
     }
 
@@ -169,7 +180,7 @@ public class FinishLabelService {
         var boxes=rows.stream().map(x -> new Box((int)x.get("箱序号"),(int)x.get("装箱数量"),str(x.get("箱码")))).toList();
         db.batchUpdate("""
                 UPDATE dbo.wo_finish_label_detail SET 打印次数=打印次数+1,asp_user2=?,asp_time2=SYSDATETIME()
-                WHERE 单据编号=? AND 箱码=? AND asp_cancel='N'
+                WHERE 单据编号=? AND COALESCE(码文,箱码)=? AND asp_cancel='N'
                 """,boxes.stream().map(b -> new Object[]{user,no,b.code()}).toList());
         return new Batch(no,card,boxes);
     }

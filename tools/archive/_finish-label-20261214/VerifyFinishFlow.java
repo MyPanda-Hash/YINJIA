@@ -31,7 +31,7 @@ public final class VerifyFinishFlow {
     private static String verify(Map<String,Object> r,int index,int qty,boolean qr) {
         var label=(Map<?,?>)boxes(r).get(index);
         String key=label.get("箱码").toString();
-        check(key.matches("FG1:[0-9A-F]{32}:"+qty),"box ID");
+        check(key.matches(".+#[0-9]+@[^@]+@[^@]+@"+qty+"@FG2:[0-9A-F]{32}"),"box ID");
         check(label.get("装箱数量").equals(qty),"quantity");
         try {
             var im=VerifyFinishCard.png(label.get("成品卡图").toString());
@@ -54,22 +54,24 @@ public final class VerifyFinishFlow {
             job=payload;
             return Map.of("queued",true,"online",false,"taskId",1,"station","QA");
         });
-        row=src.search("FI-2026-11-0005",0,"").getFirst();
-        check(((Number)row.get("可打数量")).intValue()==40,"fixture changed");
-        check(src.search("",0,"FI-2026-11-0005").equals(List.of(row)),"PC receipt");
+        String receipt="FI-2026-10-0124";
+        row=src.search(receipt,0,"").getFirst();
+        int available=((Number)row.get("可打数量")).intValue();
+        check(available>=40 && available<999999999,"fixture changed");
+        check(src.search("",0,receipt).equals(List.of(row)),"PC receipt");
         check(src.search(row.get("工单号").toString(),((Number)row.get("工单行号")).intValue(),"").contains(row),"work order line");
         request=UUID.randomUUID().toString();
         tx.executeWithoutResult(status->{
             status.setRollbackOnly();
             var preview=labels.preview(first(40));
             check(boxes(preview).size()==2 && count(db)==0,"preview");
-            rejected(()->labels.print(first(41),false,"QA"),"超过");
+            rejected(()->labels.print(first(available+1),false,"QA"),"超过");
             rejected(()->labels.print(first(0),false,"QA"),"正整数");
             rejected(()->labels.print(form(0,40,0,true,"page","",""),false,"QA"),"正整数");
             var result=labels.print(first(40),false,"QA");
             String a=verify(result,0,25,true),b=verify(result,1,15,true);
             check(!a.equals(b) && count(db)==3,"2 boxes");
-            check(src.search(b,0,"").getFirst().get("可打数量").toString().matches("0(\\.0+)?"),"scan");
+            check(((Number)src.search(b,0,"").getFirst().get("可打数量")).intValue()==available-40,"scan");
             rejected(()->labels.print(first(40),false,"QA"),"刷新");
             String no=result.get("打码单号").toString();
             var single=labels.print(form(40,1,1,false,"page",no,b),true,"QA");
@@ -102,7 +104,7 @@ public final class VerifyFinishFlow {
             status.setRollbackOnly();
             unavailable.print(form(0,3,25,true,"station","",""),false,"QA");
         }),"未找到可用");
-        check(count(db)==0 && src.search("FI-2026-11-0005",0,"").getFirst().equals(row),"rollback 3");
+        check(count(db)==0 && src.search(receipt,0,"").getFirst().equals(row),"rollback 3");
         System.out.println("PASS station error, all transactions rolled back, heads + details = 0, receipt unchanged");
     }
 }

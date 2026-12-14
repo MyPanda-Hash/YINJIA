@@ -21,9 +21,13 @@ FIELDMGR	字段管理	数据建模	archive	yj_field			id	panel_code		id	50	items
 FIN_ACC	会计科目	基础档案	archive	bd_account			id				50	fin_acc	数据建模			
 FIN_EXP	费用类别	基础档案	archive	bd_expense_type			id				50	fin_exp	数据建模			
 FIN_TAX	税别资料	基础档案	archive	bd_tax_type			id				50	fin_tax	数据建模			
+FINISH_BIN	成品单分仓	库存核算	doc	v_finish_bin_detail	v_finish_bin_head	单据编号	id	单据编号	FB	单据日期	50	items	WMS管理			Finished goods putaway
 FINISH_IN	产成品入库单	库存核算	doc	bl_finish_in	bd_finish_in	单据编号	id	单据编号	FI	单据日期	50	items	WMS管理			Finished Goods Receipt Form
 FINISH_IN_DETAIL	产成品入库单明细表	报表	flat	v_finish_in_detail			id				50	items	WMS管理			Details of Finished Goods Warehouse-in Doc
 FINISH_IN_STATS	产成品入库单统计表	报表	flat	v_finish_in_stats			id				50	items	WMS管理			Finished Goods Receipt Statistics Table
+FINISH_MOVE_LOG	扫码调拨仓位记录	报表	flat	v_finish_move_log			id			单据日期	50	items	WMS管理			Bin transfer log
+FINISH_PICK_LOG	成品扫码出库记录	报表	flat	v_finish_pick_log			id			单据日期	50	items	WMS管理			Finished goods picking log
+FINISH_STOCK	成品批次仓位明细	报表	flat	v_finish_stock			id				50	items	WMS管理			Finished stock by lot and bin
 GFDA	供应商	基础档案	archive	dm_gf			id	dm			50	gfda	数据建模			Vendor Archive
 GRAN_RECORD	造粒记录	生产管理	doc	gran_record_detail	gran_record	单据编号	id	单据编号	LZ	单据日期	20	items	生产过程			
 INSP_COMMISSION	检验委托单	品质管理	doc	qc_insp_commission_detail	qc_insp_commission_head	单据编号	id	单据编号	WT	单据日期	20	items	样品检验	{"headDefaults":{"判定规则":"无需判定"}}		

@@ -342,6 +342,8 @@
       </el-dialog>
     </div>
     <RefPickDialog v-model="refVisible" :field="refPick?.field" :row="refPick?.row" :mode="refPick?.mode" @confirm="onRefConfirm" />
+    <component v-if="finishBinNo" :is="engine.FinishBinView" mode="allocate" :receipt="finishBinNo"
+      @close="finishBinNo = ''" />
     <!-- 采购入库单:工具栏「多仓库入库」弹窗(每行 ▾ 加一行仓库子行,合计不超过可入库数量) -->
     <PurInMultiWhDialog v-model="purInMultiWhVisible" :doc-no="form['单据编号'] || ''" :rows="purInDetailRows"
                         @saved="onPurInMultiWhSaved" />
@@ -851,6 +853,7 @@ function isDisabled(action) {
     审批驳回: !['审批中', '待二级审批'].includes(s) || !isEdit.value,
     扫描填单: false,
     // 多仓库入库(2026-11-17):只在"已保存的草稿"上可用 —— 拆行按行 id 动库,新单还没 id
+    仓位分单: !['已审核','已归档','已生效'].includes(s) || form['是否已转ERP'] !== '是' || !form['ERP单号'],
     多仓库入库: s !== '草稿' || !isEdit.value || !editable.value,
   }
   // 2026-08-25：所有「生成XX」生单按钮统一仅已审核可用（对齐 T+：已审核才能选择生单）
@@ -935,6 +938,7 @@ const refPick = ref(null)
    现在入口只有这一颗工具栏按钮,明细拆分全在弹窗里做(PurInMultiWhDialog)。 */
 const purInMultiWhVisible = ref(false)
 
+const finishBinNo = ref('')
 function openPurInMultiWh() {
   if (!editable.value || !isEdit.value) {
     ElMessage.warning(tt('请先保存单据，再拆分仓库'))
@@ -1347,6 +1351,10 @@ async function onButton(action) {
     return ElMessage.warning('当前角色无审批权限')
   }
   // 多仓库入库(2026-11-17 用户口径):工具栏按钮 → 整单明细 + 每行 ▾ 展开仓库子行的分配界面
+  if (action === '仓位分单' && panelCode.value === 'FINISH_IN') {
+    finishBinNo.value = form['单据编号'] || form['编号']
+    return
+  }
   if (action === '多仓库入库') {
     openPurInMultiWh()
     return

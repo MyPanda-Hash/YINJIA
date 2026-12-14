@@ -368,13 +368,13 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
     ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet',
-      'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileFrameLabel', 'mobileSemiPick', 'mobileReport', 'mobileFinishLabel', 'printStation'])
+      'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileFrameLabel', 'mobileSemiPick', 'mobileReport', 'mobileFinishPick', 'mobileFinishMove', 'mobileFinishLabel', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
     ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET',
-      'MIX_SCAN', 'MIX_SCAN', 'MIX_SCAN', 'SEMI_PRINT', 'SEMI_PICK', 'MOBILE_REPORT', 'FINISH_LABEL', 'PRINT_STATION'])
+      'MIX_SCAN', 'MIX_SCAN', 'MIX_SCAN', 'SEMI_PRINT', 'SEMI_PICK', 'MOBILE_REPORT', 'FINISH_PICK', 'FINISH_MOVE', 'FINISH_LABEL', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
     ['生产领料申请', '仓库发料', '生产退料', '其他领料', '其他退料',
-      '扫码混料', '混料完成确认', '混料记录扫码', '灌料打标', '半成品领料', '工序报工', '成品打码', '自动打印'])
+      '扫码混料', '混料完成确认', '混料记录扫码', '灌料打标', '半成品领料', '工序报工', '成品扫码出库', '扫码调拨仓位', '成品打码', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
     '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
@@ -382,7 +382,7 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
     '/panelx/list/MOBILE_MIX_CONFIRM', '/panelx/list/MOBILE_MIX_QUERY',
     '/panelx/list/MOBILE_FRAME_LABEL',
     '/panelx/list/MOBILE_SEMI_PICK',
-    '/panelx/list/MOBILE_REPORT', '/panelx/list/MOBILE_FINISH_LABEL', '/sys/printStation',
+    '/panelx/list/MOBILE_REPORT', '/panelx/list/MOBILE_FINISH_PICK', '/panelx/list/MOBILE_FINISH_MOVE', '/panelx/list/MOBILE_FINISH_LABEL', '/sys/printStation',
   ])
   // 2026-11-16:其他领料 = 其他出库单(扣库存);其他退料 = 生产退料单(业务类型仍写「生产退料」)
   const OTHER = prod.children.find((c) => c.code === 'mobileOtherPick')
@@ -673,8 +673,8 @@ test('WMS管理 = 与智能供应链同级的一级目录,含 库存核算/库�
   // 2026-11-18 用户口径「把 wms 管理-条码管理里面的扫码领料和扫码领料记录和工单扫码领料删除」:
   //   三个挂点一并撤除(BARCODE_SCAN_PICK 1 + WORK_ORDER_PICK 2)⇒ 挂点 44-3=41、唯一 43-2=41
   //   (撤掉那对重复挂点后,挂点数与唯一数相等)。
-  assert.equal(invCodes.length, 41, `WMS管理应有 41 个面板码挂点,实际 ${invCodes.length}`)
-  assert.equal(new Set(invCodes).size, 41, 'WMS管理内唯一面板码应为 41(下架三个扫码入口后不再有共用面板码)')
+  assert.equal(invCodes.length, 45, `WMS管理应有 45 个面板码挂点,实际 ${invCodes.length}`)
+  assert.equal(new Set(invCodes).size, 45, 'WMS管理内唯一面板码应为 45（含成品分仓、仓位明细及两张记录）')
   // 生产领料明细表 / 生产退料明细表:2026-11-17 用户口径「图二红框的两个明细表要放在库存明细里面」
   //   ⇒ 由「库存核算 > 单据」移到「库存明细」组(只换导航位置,面板码/路径/权限都不动),
   //   位置紧挨 生产领料单明细表 / 生产退料单明细表(领料↔材料出库、退料↔退料单,本是一体两面)。
