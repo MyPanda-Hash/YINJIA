@@ -1,7 +1,7 @@
 /**
  * 生产领料与仓库发料共用的扫码、分摊及纸面解析。
  * 发料端的 BOM用量 是生产申请的物料数量快照，不重复按成品件数换算。
- * 每轮只需一种物料有实发数量即可提交，混料保留超发提醒。
+ * 每轮只需一种物料有实发数量即可提交，组装和混料均允许超发并提示。
  */
 
 import {
@@ -176,17 +176,17 @@ export function suggestedPick(row) {
   return Number(row?.当前数量) > 0 ? round4(row.当前数量) : remainingPick(row)
 }
 
-/** 组装受本张请领单约束；混料按原规则提示超发。库存不足另行确认。 */
-export function exceedsRequest(row, qty, isMix) {
-  return !isMix && round4(qty) > remainingPick(row)
+/** 超发只提示，不限制仓库实发。库存不足另行确认。 */
+export function exceedsRequest(row, qty) {
+  return round4(qty) > remainingPick(row)
 }
 
 /** 仓库按有效暂存的物料种数决定能否提交，不能跨计量单位相加。 */
-export function issueDraft(rows, isMix) {
+export function issueDraft(rows) {
   const items = rows.filter(r => !r.半成品 && round4(r.数量) > 0)
   return {
     count: items.length,
-    excess: items.find(r => exceedsRequest(r, r.数量, isMix)),
+    excess: items.find(r => exceedsRequest(r, r.数量)),
   }
 }
 

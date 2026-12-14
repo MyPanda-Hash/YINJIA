@@ -1,0 +1,6 @@
+const task = await useTaskSpace('仓库超发验证-1214')
+const page = task.page('p1')
+await page.fill('input[placeholder="扫物料码或输入物料编码"]','A')
+await page.click('loc=role:button[name="查询"]')
+console.log((await page.snapshot()).split('\n').filter(l=>/button|实发|待发|spinbutton|写入|请领/.test(l)))
+console.log(await page.evaluate(()=>Array.from(document.querySelectorAll('input'),x=>[x.type,x.value])))

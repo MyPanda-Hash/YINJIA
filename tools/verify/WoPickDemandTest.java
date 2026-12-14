@@ -29,6 +29,15 @@ public class WoPickDemandTest {
         for (String n:List.of("-1","0.00001","NaN","Infinity","1e25","abc")) blocked(()->WoPickDemandService.quantity(n));
         check(WoPickDemandService.quantity("1.0001")==1.0001);
 
+        // 同料另一张申请已超发，不阻断在途申请。重开和 BOM 有效性仍须校验。
+        var pending = Map.of("A",new WoPickProgressService.Balance(50,30));
+        var over = List.of(Map.<String,Object>of("物料编码","A","剩余数量",0,"超额数量",5));
+        WoPickDemandService.checkOrder(over,pending,false);
+        blocked(()->WoPickDemandService.checkOrder(over,pending,true));
+        blocked(()->WoPickDemandService.checkOrder(List.of(),pending,false));
+        var excess = new WoPickProgressService.Balance(45,50);
+        check(excess.got()==50 && excess.remaining()==0);
+
         // 两类角色即便分别拥有自己入口的全部权限，也不能操作另一岗或提交退料。
         for (String role:List.of(PagePanelRegistry.MOBILE_PICK_CREATE,PagePanelRegistry.MOBILE_PICK)) {
             var permission=new PanelPermissionService(null,null) {

@@ -304,7 +304,6 @@ export default {
     '未发': 'Not issued',
     '本轮实发': 'Issue this round',
     '超发': 'Overissued',
-    '本轮实发不能超过待发数量': 'Cannot issue more than the outstanding quantity',
     '提交本轮发料': 'Submit issue',
     '本轮将生成一张待审核的生产领料单，剩余数量可分次发料。确定提交？': 'Create a production issue for approval? The balance can be issued later.',
     '本轮已提交，可继续发料': 'Submitted. You can issue the balance later',

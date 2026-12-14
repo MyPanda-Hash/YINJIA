@@ -158,14 +158,13 @@ public class WoPickDemandService {
                 value(row,"剩余数量") - value(row,"超额数量"));
         balances.forEach((code,b) -> {
             if (code.toUpperCase(Locale.ROOT).contains("**TB") || b.remaining()<=0) return;
-            if (capacities.getOrDefault(code,-1d) < (reopen ? b.remaining() : 0d))
+            // 其他批次超发后，仓库仍可按已开申请发料。重开才需要重新占额。
+            if (!capacities.containsKey(code) || (reopen && capacities.get(code) < b.remaining()))
                 throw new IllegalStateException("物料 " + code + " 已超出工单可请领量或 BOM 已变更，请核对申请");
         });
     }
 
     public void checkIssue(Map<String,Object> item, double qty) {
-        double left = Math.max(0,round(value(item,"BOM用量") - value(item,"已提交数量")));
-        if (qty > left) throw new IllegalStateException("物料 " + item.get("编码") + " 本轮实发不能超过待发数量 " + left);
         if (qty > 0) checkPrecision(qty,item);
     }
 

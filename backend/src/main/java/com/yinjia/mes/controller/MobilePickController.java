@@ -1726,7 +1726,7 @@ public class MobilePickController {
         }
 
         if (!KIND_MIX.equals(d.pickKind())) demand.checkIssue(hit,qty);
-        // 申请量是业务上限。库存仍以金蝶为准，库存不足只告警。
+        // 请领量仅供参考，实发由仓库确定。库存仍以金蝶为准，库存不足只告警。
         if (qty > 0) {
             double avail = 0;
             for (Map<String, Object> r : stockRows(code, str(hit.get("仓库")))) avail += num(r.get("现存量"));
@@ -1832,8 +1832,6 @@ public class MobilePickController {
             gotTotal += b.got();
             if (b.remaining()>0) full = false;
             else filled++;
-            if (b.got()>b.need() && !KIND_MIX.equals(d.pickKind()))
-                throw new IllegalStateException("累计实发超出请领数量 " + it.get("编码"));
         }
         docs.updateProgress(id,filled,pickableCount(items),user);
         boolean done = false;

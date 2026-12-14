@@ -116,8 +116,7 @@
             {{ tt('请领') }} {{ fmtQty(cur.BOM用量) }} · {{ tt('已发（含待审）') }} {{ fmtQty(pickedShownQty(cur)) }}
             · {{ tt('待发') }} {{ fmtQty(remainingPick(cur)) }} {{ cur.单位 }}
           </div>
-          <div v-if="overRequest" class="mp-warn">{{ tt('本轮实发不能超过待发数量') }}</div>
-          <div v-else-if="isMix && curQty > remainingPick(cur)" class="mp-warn">
+          <div v-if="exceedsRequest(cur, curQty)" class="mp-warn">
             {{ tt('超发') }} {{ fmtQty(round4(curQty - remainingPick(cur))) }} {{ cur.单位 }}
           </div>
           <div class="mp-row mp-qty">
@@ -259,7 +258,7 @@
               <span class="mp-q-lab">{{ tt(isDone && remainingPick(r) > 0 ? '未发' : '待发') }}</span>
               <b class="num">{{ fmtQty(remainingPick(r)) }}</b><i>{{ r.单位 }}</i>
             </div>
-            <div v-if="!isDone" class="mp-q-row" :class="{ zero: !r.数量, excess: exceedsRequest(r, r.数量, isMix) }">
+            <div v-if="!isDone" class="mp-q-row" :class="{ zero: !r.数量, excess: exceedsRequest(r, r.数量) }">
               <span class="mp-q-lab">{{ tt('本轮实发') }}</span>
               <b class="num">{{ fmtQty(r.数量) }}</b><i>{{ r.单位 }}</i>
             </div>
@@ -269,10 +268,11 @@
     </section>
 
     <div v-if="doc.id && !readOnly" class="mp-foot">
-      <div v-if="draft.excess && !isDone" class="mp-warn">
-        {{ draft.excess.编码 }} · {{ tt('本轮实发不能超过待发数量') }}
+      <div v-if="cur" class="mp-hint">{{ tt('请先写入或取消本轮实发数量') }}</div>
+      <div v-else-if="draft.excess && !isDone" class="mp-warn">
+        {{ draft.excess.编码 }} · {{ tt('超发') }}
+        {{ fmtQty(round4(draft.excess.数量 - remainingPick(draft.excess))) }} {{ draft.excess.单位 }}
       </div>
-      <div v-else-if="cur" class="mp-hint">{{ tt('请先写入或取消本轮实发数量') }}</div>
       <el-button size="large" :loading="printing" @click="reprint">{{ tt('打印二维码') }}</el-button>
       <template v-if="!isDone">
         <el-button type="primary" size="large" :loading="submitting"
@@ -347,11 +347,10 @@ const closing = ref(false)
 
 const busy = computed(() => loading.value || matLoading.value || saving.value || submitting.value || closing.value)
 const rowLocked = computed(() => busy.value || !doc.value.id || !doc.value.revision || readOnly.value || isDone.value)
-const draft = computed(() => issueDraft(rows.value, isMix.value))
-const overRequest = computed(() => !!cur.value && exceedsRequest(cur.value, curQty.value, isMix.value))
-const canSave = computed(() => cur.value && Number.isFinite(curQty.value) && !overRequest.value
+const draft = computed(() => issueDraft(rows.value))
+const canSave = computed(() => cur.value && Number.isFinite(curQty.value)
   && (curQty.value > 0 || (curQty.value === 0 && cur.value.当前数量 > 0)))
-const canSubmit = computed(() => !rowLocked.value && !cur.value && !draft.value.excess && draft.value.count > 0)
+const canSubmit = computed(() => !rowLocked.value && !cur.value && draft.value.count > 0)
 const canClose = computed(() => !rowLocked.value && !cur.value && !draft.value.count)
 const shortage = computed(() => round4((Number(curQty.value) || 0) - batchRows.value.reduce((s, b) => s + round4(b.qty), 0)))
 /** 表头「全选批次」勾选框状态:全勾 true / 全不勾 false / 一半 indeterminate */

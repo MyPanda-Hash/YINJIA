@@ -357,24 +357,24 @@ test('仓库按单逐料分轮发放，已发含待审，临时填写只影响�
   const shell = { 编码: 'A', BOM用量: 1000, 数量: 350, 已提交数量: 0, 允许上限: 0 }
   const ring = { 编码: 'B', BOM用量: 2000, 数量: 0, 已提交数量: 0 }
   const skip = { 编码: '**TB', 半成品: true, 数量: 9999 }
-  assert.deepEqual(issueDraft([shell, ring, skip], false), { count: 1, excess: undefined })
+  assert.deepEqual(issueDraft([shell, ring, skip]), { count: 1, excess: undefined })
   assert.equal(remainingPick(shell), 1000)
   const second = { ...shell, 已提交数量: 350, 数量: 0 }
   assert.equal(suggestedPick(second), 650)
   assert.equal(remainingPick(ring), 2000)
-  assert.equal(issueDraft([second, ring, skip], false).count, 0)
-  assert.equal(exceedsRequest(second, 650, false), false)
-  assert.equal(exceedsRequest(second, 650.0001, false), true)
-  assert.equal(exceedsRequest({ ...second, 已提交数量: 1000 }, 0.0001, false), true)
-  assert.equal(exceedsRequest({ ...second, 已提交数量: 1050 }, 0, false), false)
+  assert.equal(issueDraft([second, ring, skip]).count, 0)
+  assert.equal(exceedsRequest(second, 650), false)
+  assert.equal(exceedsRequest(second, 650.0001), true)
+  assert.equal(exceedsRequest({ ...second, 已提交数量: 1000 }, 0.0001), true)
+  assert.equal(exceedsRequest({ ...second, 已提交数量: 1050 }, 0), false)
 })
 
-test('组装超出请领的旧暂存不能提交，混料沿用超发提醒', () => {
+test('组装和混料均允许超发，保留提示和有效暂存项数', () => {
   const row = { 编码: 'A', BOM用量: 23.3333, 已提交数量: 3.3333, 数量: 20.0001 }
-  assert.equal(issueDraft([row], false).excess, row)
-  assert.equal(issueDraft([row], true).excess, undefined)
-  assert.equal(issueDraft([{ ...row, 数量: 20 }], false).excess, undefined)
-  assert.equal(exceedsRequest({ BOM用量: 0, 允许上限: 12000 }, 1, false), true)
+  assert.deepEqual(issueDraft([row]), { count: 1, excess: row })
+  assert.equal(remainingPick({ ...row, 已提交数量: 25 }), 0)
+  assert.equal(issueDraft([{ ...row, 数量: 20 }]).excess, undefined)
+  assert.equal(exceedsRequest({ BOM用量: 0, 允许上限: 12000 }, 1), true)
 })
 
 test('待发、部分发料、发齐、手工结单区分显示，纸面组装单号定位到具体批次', () => {
