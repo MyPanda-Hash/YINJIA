@@ -2,7 +2,8 @@
  * print-formats.js — 固定版式纸质单据打印(2026-09-23)
  * 现有版式:
  *   ① 银嘉采购订单(用户截图,PU_ORDER 打印):头部信息+物料行表+总计+注意事项+供/需方签章框;
- *      无金额版 = **送货单**，单张及合单在页头右侧印一个包含全部明细的二维码。
+ *      ⚠ 无金额版 = **送货单**,单张 + 合单**不再带二维码**(2026-12-15 用户口径:
+ *      供应商打印的送货单不要二维码;历史上 2026-11-24 加过、2026-12-14 曾恢复,现已撤掉)。
  *   ② 退货单(用户截图,QC_RETURN 暂收退料单 打印):公司抬头+供应商/退货日期+行表+说明+签章行;
  *   ③ 二维码标签(2026-09-24,INV 勾选即打):75×100mm 七字段标签;
  *     ③b 仓位标识卡(2026-09-28 建为「库位标识卡」,2026-10-08 正名):同款 75×100mm,
@@ -233,12 +234,11 @@ const PU_SHEET_CSS = '<style>'
   + '.sum td{background:#fafafa;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
   + '.notes{margin:10px 0 8px;font-size:12px;line-height:1.6}'
   + '.notes .t{font-weight:700;font-size:13px;margin-bottom:2px}'
-  // 送货单给二维码独立留位，订单号、供应商名称过长时在信息区内换行。
+  // 页头行:信息区占整宽,订单号、供应商名称过长时在信息区内换行(送货单不带二维码,右侧不再有码位)
   + '.head{display:flex;gap:6mm;align-items:flex-start;margin:0 0 10px}'
   + '.head .info{flex:1;min-width:0;margin:0;grid-template-columns:repeat(2,minmax(0,1fr))}'
   + '.head .info .f{white-space:normal;overflow-wrap:anywhere}'
   + '.head .info .v{min-width:0;max-width:100%;box-sizing:border-box}'
-  + '.head .hdqr{flex:none;width:26mm;height:26mm;image-rendering:pixelated}'
   + '.sign{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:8px}'
   + '.sign .box{border:1.5px solid #000;min-height:110px;padding:6px 10px;font-size:12px;line-height:1.9}'
   + '.sign .box .t{text-align:center;font-weight:700;letter-spacing:8px;margin-bottom:4px}'
@@ -370,16 +370,8 @@ export function printPuOrder(doc, lines, opts) {
   return ok
 }
 
-/** 送货单按实际落纸行编码。扫码枪会把换行当回车，所以记录间用分号。 */
-function deliveryNoteQrText(doc, printRows) {
-  const no = doc['单据编号'] || doc['单号'] || doc['编号'] || ''
-  return printRows.map((l) => [
-    String(l['来源订单号'] || no).trim(), String(l['物料编码'] ?? '').trim(), fmtNum(l['数量']),
-  ].join('@')).join(';')
-}
-
-/** 单张、合单共用。赠品也要按纸面拆行，二维码、合计与明细始终取同一份数量。 */
-async function deliveryNoteData(doc, lines) {
+/** 单张、合单共用。赠品也要按纸面拆行，合计与明细始终取同一份数量(送货单不带二维码)。 */
+function deliveryNoteData(lines) {
   const printRows = []
   for (const l of Array.isArray(lines) ? lines : []) {
     if (!l || !(l['物料编码'] || l['物料名称'])) continue
@@ -387,19 +379,8 @@ async function deliveryNoteData(doc, lines) {
     const gift = Number(l['赠品数量']) || 0
     if (gift > 0) printRows.push({ ...l, 数量: gift, 备注: [l['备注'], '赠品'].filter(Boolean).join('；') })
   }
-  let qr = ''
-  if (printRows.length) {
-    try {
-      const src = await qrLib().toDataURL(deliveryNoteQrText(doc, printRows), { margin: 4, errorCorrectionLevel: 'M' })
-      qr = `<img class="hdqr" src="${src}" alt=""/>`
-    } catch (e) {
-      // 不能静默印出无码送货单。交给弹窗按打印失败撤销本次登记。
-      console.warn('[print-formats] 送货单二维码生成失败:', doc['单据编号'], printRows.length, e?.message || e)
-      return null
-    }
-  }
   return {
-    printRows, qr,
+    printRows,
     tax: printRows.some((l) => Number(l['税率%']) > 0) ? '是' : '否',
     pad: Math.max(0, 4 - printRows.length),
     totalQty: sumKeepScale(printRows.map((l) => l['数量'])) ?? 0,
@@ -412,7 +393,8 @@ async function deliveryNoteData(doc, lines) {
  *   ⇒ ① 纸面标题 `送货单`(打印层文档名也改);② **不印供方/需方签章框**;
  *   其余与采购订单同款:品牌行、信息区(付款方式/是否含税)、注意事项;行表无 单价/小计,
  *   总计行只留数量合计。
- *   页头右上角一个二维码，内容见 {@link deliveryNoteQrText}。
+ *   **2026-12-15 用户口径「供应商打印的送货单不要带二维码」**:单张与合单都不再出页头二维码
+ *   (配送单原本也没有二维码,只有物料标识卡/材料码等其它版式按各自口径出码)。
  *   **2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,有金额那一行保持不变」**:
  *   送货单行表**去掉「交期要求」列**(原来印 行.预计到货日期,缺省回落单头交货日期);
  *   有金额版({@link printPuOrder})保持不变。行表 = 物料编码/物料名称/粉料规格及要求/单位/数量/备注。
@@ -422,9 +404,7 @@ async function deliveryNoteData(doc, lines) {
  * @return {Promise<boolean>} true=已交给打印层
  */
 export async function printPuOrderNoAmount(doc, lines, opts) {
-  const data = await deliveryNoteData(doc, lines)
-  if (!data) return false
-  const { printRows, qr, tax, pad, totalQty } = data
+  const { printRows, tax, pad, totalQty } = deliveryNoteData(lines)
   // 2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,有金额那一行保持不变」:
   //   送货单(单张 + 合单)行表**不再印「交期要求」列**(原来取 行.预计到货日期,缺省回落单头交货日期);
   //   有金额版(printPuOrder)原样保留。列从 7 → 6,补空行/合计行同步减一格。
@@ -444,7 +424,7 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
     + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'])}</span></span>`
     + `<span class="f">付款方式：<span class="v s">${esc(doc['付款方式'])}</span></span>`
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
-    + '</div>' + qr + '</div>'
+    + '</div></div>'
     + puTableOpen(opts)
     + ['物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')
@@ -468,15 +448,14 @@ export async function printPuOrderNoAmount(doc, lines, opts) {
  *   <li>抬头「订单编号」= 本次合单的**全部订单号**(`、` 连接),并注明张数;</li>
  *   <li>行表多一列 **订单编号** —— 合单后只靠单号才知道这行原来属于哪张订单。</li>
  * </ol>
- * 二维码逐行使用来源订单号，赠品独立一行。
+ * 赠品独立一行。
+ * **2026-12-15 与单张送货单同批去二维码**(供应商打印的送货单不要二维码)。
  * **2026-12-16 与单张送货单同批去掉「交期要求」列**(用户口径「供应商打印无金额送货单的时候
- * 不要交期要求那一行,有金额那一行保持不变」)⇒ 行表 8 列 = 订单编号/物料编码/物料名称/
+ * 不要交期要求那一行,有金额那一行保持不变」)⇒ 行表 7 列 = 订单编号/物料编码/物料名称/
  * 粉料规格及要求/单位/数量/备注。
  */
 export async function printPuDeliveryNoteMerged(doc, lines, opts) {
-  const data = await deliveryNoteData(doc, lines)
-  if (!data) return false
-  const { printRows, qr, tax, pad, totalQty } = data
+  const { printRows, tax, pad, totalQty } = deliveryNoteData(lines)
   const orderNos = [...new Set(printRows.map((l) => String(l['来源订单号'] || '').trim()).filter(Boolean))]
   const padRow = '<tr>' + Array.from({ length: 7 }, (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>'
   // 2026-12-16 与单张送货单同批:合单纸面也不再印「交期要求」列(有金额版不动) ⇒ 8 → 7 列
@@ -497,7 +476,7 @@ export async function printPuDeliveryNoteMerged(doc, lines, opts) {
     + `<span class="f">供应商编号：<span class="v">${esc(doc['供应商编码'])}</span></span>`
     + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'])}</span></span>`
     + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
-    + '</div>' + qr + '</div>'
+    + '</div></div>'
     + puTableOpen(opts)
     + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '备注']
         .map((h) => `<th>${esc(h)}</th>`).join('')

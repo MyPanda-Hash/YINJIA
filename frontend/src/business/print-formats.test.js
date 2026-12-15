@@ -16,7 +16,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import QRCode from 'qrcode'
 
 const captured = { html: '', printed: 0 }
 function makeEl(tag) {
@@ -244,28 +243,25 @@ test('打印订单无金额:仍不带金额列(单价/小计不出现)', async (
   assert.ok(!html.includes('<th>小计</th>'), '不得有小计列')
 })
 
-async function checkDeliveryQr(html, text) {
-  const expected = await QRCode.toDataURL(text, { margin: 4, errorCorrectionLevel: 'M' })
-  assert.equal(html.match(/class="hdqr"/g)?.length, 1)
-  assert.ok(html.includes(`</div><img class="hdqr" src="${expected}" alt=""/></div><table`), '全部落纸行编码为一个页头码')
-}
+// ── 2026-12-15 用户口径「供应商打印的送货单不要带二维码」──
+//   单张送货单与合单送货单都不再出页头二维码(12-14 曾恢复过,现已按供应商打印口径撤掉);
+//   有金额版(银嘉采购订单)不涉及二维码。同时钉住 deliveryNoteQrText 不再导出(删干净,不留死代码)。
+test('送货单(单张 + 合单)不再带二维码(2026-12-15 供应商打印口径)', async () => {
+  await printPuOrderNoAmount(PU_DOC, PU_LINES)
+  let html = captured.html
+  assert.ok(!html.includes('class="hdqr"'), '单张送货单页头不再有二维码位')
+  assert.ok(!html.includes('<img'), '整张送货单不含任何二维码图片')
+  assert.ok(/class="head"><div class="info">[\s\S]*<\/div><\/div><table/.test(html), '页头 = 信息区直连行表')
 
-test('送货单页头按实际明细出码，空行和有金额采购订单不出码', async () => {
-  await printPuOrderNoAmount(PU_DOC, [...PU_LINES, null, { 备注: '空行' }])
-  await checkDeliveryQr(captured.html, 'PO-2026-09-0001@M-001@10;PO-2026-09-0001@M-002@5')
-  await printPuOrderNoAmount({ 单号: 'A' }, [{ 物料编码: 'M', 数量: '1.2500', 赠品数量: 2 }], { paper: 'ROLL241' })
-  await checkDeliveryQr(captured.html, 'A@M@1.25;A@M@2')
-  await printPuOrderNoAmount(PU_DOC, [])
-  assert.ok(!captured.html.includes('<img'))
-  printPuOrder(PU_DOC, PU_LINES)
-  assert.ok(!captured.html.includes('<img'))
-})
+  await printPuDeliveryNoteMerged(PU_DOC, [{ ...PU_LINES[0], 来源订单号: 'PO-2026-09-0001' }])
+  html = captured.html
+  assert.ok(!html.includes('class="hdqr"'), '合单送货单页头同样不再有二维码位')
+  assert.ok(!html.includes('<img'), '合单送货单也不含任何二维码图片')
+  assert.ok(html.includes('合单张数'), '合单抬头仍在')
+  assert.ok(html.includes('<th>订单编号</th>'), '合单行表仍带来源订单号列')
 
-test('送货单超出单码容量时返回打印失败，避免静默打印无码单据', async () => {
-  const before = captured.printed
-  const rows = [{ 物料编码: 'x'.repeat(3100), 数量: 1 }]
-  assert.equal(await printPuDeliveryNoteMerged(PU_DOC, rows), false)
-  assert.equal(captured.printed, before)
+  const mod = await import('./print-formats.js')
+  assert.equal(typeof mod.deliveryNoteQrText, 'undefined', 'deliveryNoteQrText 已删除')
 })
 
 // ── 2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,有金额那一行保持不变」──
@@ -385,7 +381,7 @@ test('送货单:赠品单独占一行(不再多一列),合计只并入数量;没
 })
 
 // ── 2026-12-07 用户口径「无金额打印(送货单)也要有和合单生单一样的功能」:N 张单出**一张**纸 ──
-test('合单送货单:N 张订单合成一张纸,二维码逐行使用来源订单号，赠品独立编码', async () => {
+test('合单送货单:N 张订单合成一张纸,带来源订单号与赠品行(不带二维码)', async () => {
   const before = captured.printed
   const doc = { 单据编号: 'PO-A、PO-B', 单据日期: '2026-12-07', 供应商编码: 'YJ-XH', 供应商: '福建鑫恒碳业有限公司' }
   const lines = [
@@ -403,7 +399,7 @@ test('合单送货单:N 张订单合成一张纸,二维码逐行使用来源订�
   assert.ok(html.includes('PO-A') && html.includes('PO-B'), '两个来源单号都印在行上')
   assert.ok(html.includes('合单张数'), '抬头注明合单张数')
   assert.ok(/总　计<\/td><td class="r">17<\/td><td><\/td>/.test(html), '合计 = 数量 15 + 赠品 2')
-  await checkDeliveryQr(html, 'PO-A@A-1@5;PO-A@A-1@2;PO-B@B-1@10')
+  assert.ok(!html.includes('class="hdqr"') && !html.includes('<img'), '合单送货单不再带二维码')
   assert.ok(!html.includes('undefined'), '不得漏出 undefined')
 })
 
@@ -452,7 +448,7 @@ const PU_EDIT_LINES = [
 test('打印采购订单/无金额版:返回 true = 已交给页面内打印层(弹窗据此决定保留/撤销打印记录)', async () => {
   const doc = { 单据编号: 'PO-EDIT-1', 供应商: '某供应商' }
   assert.equal(printPuOrder(doc, PU_EDIT_LINES), true, '有金额版返回 true')
-  assert.equal(await printPuOrderNoAmount(doc, PU_EDIT_LINES), true, '无金额版返回 true(异步:要先算二维码)')
+  assert.equal(await printPuOrderNoAmount(doc, PU_EDIT_LINES), true, '无金额版返回 true')
   const html = captured.html
   assert.ok(html.includes('M-001') && html.includes('M-002'), '两行都在纸面上')
 })
