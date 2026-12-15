@@ -395,17 +395,13 @@ public class PuLabelService {
         // 顶部批次号可以为空 —— 只要**每一行都自带批次号**(补登行必须自带:它要跟已生单单据同号)。
         // 逐行的空值在下面的循环里判,避免"只勾补登行"被顶部的空号误伤。
         if (no.length() > BATCH_NO_MAX) throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + no);
-        // 整单一个号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」):弹窗**预填可改** ⇒
-        // 改出来的号必须是**没被别的存活打印单用掉**的,否则两批货共用一个批次号,下游按批追溯就分不开了。
-        // 判据只认单头 bd_pu_label.[批次号];补登行自带的老号(已生单批次)不走这条闸,它在循环里另有口径。
-        if (!no.isEmpty()) {
-            Map<String, Object> dup = firstRow("SELECT TOP 1 [单据编号] AS docNo FROM " + HEAD_TABLE
-                    + " WHERE [批次号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
-            if (dup != null) {
-                throw new IllegalArgumentException("批次号 " + no + " 已经被打印单 " + str(dup.get("docNo"))
-                        + " 用掉了(一张送货单一个批次号,请换一个)");
-            }
-        }
+        // 撞号闸(2026-12-09 预填可改;2026-12-15 按物料口径修正):
+        //   · 批次号按「物料 + 当天」流水,不同物料**可以**有相同批次号(用户口径「根据不同的物料编码来识别」),
+        //     所以不能再拿批次号全表查重(旧实现还误用了采购订单头表 bd_pu_order,该表没有「批次号」列 ⇒
+        //     每次打印材料码都 500「列名 '批次号' 无效」);
+        //   · 判据改为:**同一物料**的存活打印单里已有这个号 ⇒ 拒;不同物料共用同号 ⇒ 放行;
+        //   · 补登行自带已生单的号(本就是要复用),不走这条闸。
+        // 校验落在循环内、拿到本行解析后的 rowBatch + 物料编码之后(见下面「每行一张单」之前)。
         if (rows == null || rows.isEmpty()) throw new IllegalArgumentException("请至少勾选一行并填写本次打印数量");
         java.util.Set<Integer> seen = new java.util.HashSet<>();
         for (Map<String, Object> r : rows) {
@@ -438,6 +434,8 @@ public class PuLabelService {
         List<Map<String, Object>> outRows = new ArrayList<>();
         List<String> docNos = new ArrayList<>();
         List<String> over = new ArrayList<>();
+        // 本次请求里已经放行的「批次号 + 物料」组合:同一物料多个订单行共用同一个号时不再互撞
+        java.util.Set<String> seenBatchMaterial = new java.util.HashSet<>();
         for (Map<String, Object> r : rows) {
             int lineId = (int) num(r.get("采购订单行id"));
             double qty = num(r.get("打印数量"));
@@ -511,6 +509,26 @@ public class PuLabelService {
                             + trim(used) + " + 已退回 " + trim(ret) + " − 其它打印记录已预约 "
                             + trim(others) + ")");
                     continue;
+                }
+            }
+            // ★ 撞号闸(2026-12-15 按物料):同一物料的存活打印单已有这个批次号 ⇒ 拒;
+            //   不同物料允许共用同号;补登行自带老号不查(它本来就是给已生单那批补打)。
+            //   同一请求里同一物料多行共用同一个号时只查第一次(否则刚插的那张会把自己拦下)。
+            if (!supplement) {
+                String itemCode = str(line.get("物料编码"));
+                String pair = rowBatch + "\u0001" + itemCode;
+                if (seenBatchMaterial.add(pair)) {
+                    List<Map<String, Object>> dups = jdbc.queryForList(
+                            "SELECT TOP 1 h.[单据编号] AS docNo FROM bd_pu_label h"
+                                    + " JOIN bl_pu_label l ON l.[单据编号] = h.[单据编号]"
+                                    + "   AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                                    + " WHERE h.[批次号] = ? AND ISNULL(h.asp_cancel,'N') <> 'Y'"
+                                    + "   AND l.[物料编码] = ?", rowBatch, itemCode);
+                    if (!dups.isEmpty()) {
+                        throw new IllegalArgumentException("批次号 " + rowBatch + " 已经被物料 " + itemCode
+                                + " 的打印单 " + str(dups.get(0).get("docNo"))
+                                + " 用掉了(同一物料同一批次号不能重复打印,不同物料可以共用,请换一个)");
+                    }
                 }
             }
             // ★ 每行一张单:各自取号、各自建头(作废时才互不牵连)

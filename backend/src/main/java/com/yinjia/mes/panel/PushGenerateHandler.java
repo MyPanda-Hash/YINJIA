@@ -1836,9 +1836,22 @@ public class PushGenerateHandler implements PanelActionHandler {
 
         // —— 批次号:2026-12-15 起**按明细行(物料)**取号,合单也是每行一个号 ——
         //   (合单 = N 张采购订单的行并进同一张;货是同一个物料的多张订单一起到,同物料仍共用一个号)
+        // 2026-12-15 修复:合单生单界面每张来源单各有一个「预填可改」的批次号输入框,
+        // 前端随 docs[].batchNo 提交;这里按**来源单**认人工号(此前只认整单一个 batchNoOverride,
+        // 合单时前端又没传 ⇒ 改号等于白改,暂收单落的是自动号)。顶层 batchNoOverride 仍作兜底。
         String manual = str(batchNoOverride);
         if (manual.length() > BATCH_NO_MAX) {
             throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + manual);
+        }
+        Map<String, String> manualBySource = new LinkedHashMap<>();
+        for (Map<String, Object> doc : docs) {
+            String srcNo = str(doc.get("sourceNo"));
+            String bn = str(doc.get("batchNo"));
+            if (bn.isEmpty()) continue;
+            if (bn.length() > BATCH_NO_MAX) {
+                throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + bn);
+            }
+            manualBySource.put(srcNo, bn);
         }
         Map<String, String> allocByMaterial = new LinkedHashMap<>();
 
@@ -1861,10 +1874,12 @@ public class PushGenerateHandler implements PanelActionHandler {
             String code = str(firstOf(p.item(), SRC_CODE_FIELDS));
             String printedBatch = isIsolatedKey(p.lineKey()) && p.row() != null
                     ? str(p.row().get("批次号")) : "";
+            // 人工号按**来源单**取(每张来源单顶部的「预填可改」输入框);整单兜底 batchNoOverride 兼容老调用方
+            String rowManual = manualBySource.getOrDefault(p.sourceNo(), manual);
             String rowBatch;
             if (!printedBatch.isEmpty()) rowBatch = printedBatch;
             else if (mergedBatchOfMaterial.containsKey(code)) rowBatch = mergedBatchOfMaterial.get(code);
-            else if (!manual.isEmpty()) rowBatch = manual;
+            else if (!rowManual.isEmpty()) rowBatch = rowManual;
             else rowBatch = allocByMaterial.computeIfAbsent(code, k -> batchService.nextBatchNo(k));
             if (rowHasBatch) row.put("批次号", rowBatch);
             batchByLine.put(p.lineKey(), rowBatch);

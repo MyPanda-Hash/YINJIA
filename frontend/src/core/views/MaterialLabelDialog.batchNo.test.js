@@ -74,10 +74,17 @@ test('⑥ 后端:对话预填 = 按首个物料 peek,且整单所有行共用这
   assert.ok(/out\.put\("prefBatchNo", pref\)/.test(svc), 'dialog 回包带 prefBatchNo 给前端预填')
 })
 
-test('⑦ 后端:改出来的号不许和别的存活打印单撞', () => {
-  assert.ok(/SELECT TOP 1 \[单据编号\] AS docNo FROM " \+ HEAD_TABLE/.test(svc), '按单头批次号查重')
-  assert.ok(/一张送货单一个批次号,请换一个/.test(svc), '撞号要有能看懂的中文提示')
-  assert.ok(/ISNULL\(asp_cancel,'N'\) <> 'Y'/.test(svc), '作废的单不参与查重(作废后可复用)')
+test('⑦ 后端:改出来的号按「批次号 + 物料」不许和同物料的存活打印单撞(2026-12-15 修)', () => {
+  // 旧实现误用采购订单头表 HEAD_TABLE(bd_pu_order 根本没有「批次号」列)⇒ 每次打印材料码都 500;
+  // 且按全表查重会把「不同物料可以同批次号」一起拦掉。现改为查打印单头 bd_pu_label + 行表物料。
+  assert.ok(/FROM bd_pu_label h/.test(svc), '查重必须查打印单头 bd_pu_label(不是采购订单表)')
+  assert.ok(!/SELECT TOP 1 \[单据编号\] AS docNo FROM " \+ HEAD_TABLE/.test(svc),
+    '不许再拿 HEAD_TABLE(bd_pu_order) 查批次号')
+  assert.ok(/l\.\[物料编码\] = \?/.test(svc), '撞号按物料判定(不同物料可共用同号)')
+  assert.ok(/同一物料同一批次号不能重复打印,不同物料可以共用/.test(svc), '撞号要有能看懂的中文提示')
+  assert.ok(/ISNULL\(h\.asp_cancel,'N'\) <> 'Y'/.test(svc), '作废的打印单不参与查重(作废后可复用)')
+  assert.ok(/if \(!supplement\) \{[\s\S]{0,300}?String itemCode = str\(line\.get\("物料编码"\)\)/.test(svc),
+    '补登行自带已生单号,不走撞号闸')
 })
 
 test('⑧ 号池:预告号不得低于当天已发出的最大号(手填号会让池落后)', () => {

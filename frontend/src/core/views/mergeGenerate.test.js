@@ -62,7 +62,8 @@ test('① 入口:只有采购订单的「生单 ▼」多出「合单生单」,�
   assert.match(branch, /mergePickVisible\.value = true/, '点它就弹选单窗口(金蝶 ERP 选单口径)')
   assert.ok(!/railChecked/.test(branch), '合单不再依赖左栏勾选(那条只服务「批量生单」)')
   // 选单窗确定 → 才打开合单页面(第三参 merge=true)
-  assert.match(panelx, /function onMergeDocsPicked\(\{ nos \}\)/, '选单窗要回一个单据号清单')
+  assert.match(panelx, /function onMergeDocsPicked\(\{ nos, fromDelivery \}\)/,
+    '选单窗要回一个单据号清单(2026-12-15 起还带 fromDelivery 标记,送货单带入也走这一入口)')
   assert.match(panelx, /openGenerateDialog\(mergePickAction\.value, list, true\)/,
     '选单确定后走 merge=true 的对话框(第三参)')
   // 少于两张当场说清,不要等填完才被后端拒
@@ -289,6 +290,26 @@ test('③ 出单:合单只出**一张**目标单(docs 全部并进去),走 /px/p
   assert.match(confirmBody, /props\.merge\s*\n?\s*\? await engine\.pushFlowMerge/, '合单走 pushFlowMerge')
   assert.match(confirmBody, /已合单生成/, '提示要说清是合单出的单')
   assert.match(confirmBody, /合单来源/, '提示里带上"哪几张订单合的"')
+})
+
+test('③-B 合单生单改批次号要生效:按来源单透传 batchNo,后端按来源单认人工号(2026-12-15 修)', () => {
+  // 现场:合单页面每张单顶部都有「预填可改」批次号,但 confirm 只在非合单分支写 d.batchNo、
+  // pushFlowMerge 也没带 ⇒ 改了等于白改,暂收单落的是自动号(数量却正常)。
+  const confirmBody = glDialog.slice(glDialog.indexOf('async function confirm('))
+  assert.match(confirmBody, /if \(meta\.batchFlow\) \{/, '合单与单张都要处理批次号输入(不再 !props.merge 跳过)')
+  assert.match(confirmBody, /if \(manual\) d\.batchNo = manual/, '每张来源单的批次号要随 payload 提交')
+  assert.match(confirmBody, /props\.merge\s*\n?\s*\? await engine\.pushFlowMerge\(\{[\s\S]{0,120}?docs: payloadDocs/,
+    '合单调用仍把带 batchNo 的 docs 交给后端')
+  // 后端 generateMerged:按 docs[].batchNo 建「来源单 → 人工号」表,逐行选号时优先于自动取号;
+  // 已打印行仍取标签号、该物料只有一个已打印号时未打印量仍用该号(不破坏 12-16 批号分账口径)。
+  const merged = pushHandler.slice(pushHandler.indexOf('public Map<String, Object> generateMerged'))
+  assert.match(merged, /Map<String, String> manualBySource = new LinkedHashMap<>\(\)/, '要有按来源单的人工号表')
+  assert.match(merged, /manualBySource\.put\(srcNo, bn\)/, '把每张来源单的 batchNo 收进表')
+  assert.match(merged, /manualBySource\.getOrDefault\(p\.sourceNo\(\), manual\)/, '逐行按来源单取人工号(顶层兜底)')
+  assert.match(merged, /else if \(!rowManual\.isEmpty\(\)\) rowBatch = rowManual/, '未打印量用人工号(标签号/单已打印号优先)')
+  // 送货单带入的批次号也要回填到顶部输入框(否则行上显示新号、生单还是自动号)
+  assert.match(glDialog, /if \(mapped > 0 && allHaveBatch && batches\.size === 1\) batchNoOf\[d\.sourceNo\] = \[\.\.\.batches\]\[0\]/,
+    '送货单带入批次号时同步到该单的批次号输入框')
 })
 
 test('④ 行号:行级「采购单号」= 合单前的订单号;占用仍用合单后的暂收行 id', () => {
