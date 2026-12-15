@@ -45,20 +45,38 @@ public class AttachmentService {
     public Map<String, Object> upload(String panelCode, String docNo, String fieldKey,
                                       MultipartFile file, String username) throws IOException {
         requireAnchor(panelCode, docNo, fieldKey);
+        StoredFile stored = store(file);
+        register(panelCode, docNo, fieldKey, stored, username);
+        syncHeadField(panelCode, docNo, fieldKey, username);
+        return payload(panelCode, docNo, fieldKey);
+    }
+
+    /** 先写入独立文件，再由调用方决定何时关联到单据。 */
+    record StoredFile(String name, String storedName, long size, String contentType) {}
+
+    StoredFile store(MultipartFile file) throws IOException {
         if (file == null || file.isEmpty()) throw new IllegalArgumentException("请选择要上传的文件");
         if (file.getSize() > maxBytes)
             throw new IllegalArgumentException("附件不能超过 " + (maxBytes / 1024 / 1024) + "MB");
-        String fileName = sanitizeFileName(file.getOriginalFilename());
-        String stored = UUID.randomUUID().toString().replace("-", "") + safeExt(fileName);
+        String name = sanitizeFileName(file.getOriginalFilename());
+        String stored = UUID.randomUUID().toString().replace("-", "") + safeExt(name);
+        StoredFile result = new StoredFile(name, stored, file.getSize(), trimTo(file.getContentType(), 200));
         Files.createDirectories(dir);
         Path target = resolveStored(stored);
-        file.transferTo(target.toFile());
+        try {
+            file.transferTo(target.toFile());
+        } catch (IOException | RuntimeException e) {
+            try { Files.deleteIfExists(target); } catch (IOException cleanup) { e.addSuppressed(cleanup); }
+            throw e;
+        }
+        return result;
+    }
+
+    void register(String panelCode, String docNo, String fieldKey, StoredFile file, String username) {
+        requireAnchor(panelCode, docNo, fieldKey);
         jdbc.update("INSERT INTO yj_attachment (panel_code, doc_no, field_key, file_name, stored_name, "
                         + "file_size, content_type, asp_user1, asp_time1) VALUES (?,?,?,?,?,?,?,?,SYSDATETIME())",
-                panelCode, docNo, fieldKey, fileName, stored, file.getSize(),
-                trimTo(file.getContentType(), 200), username);
-        syncHeadField(panelCode, docNo, fieldKey, username);
-        return payload(panelCode, docNo, fieldKey);
+                panelCode, docNo, fieldKey, file.name(), file.storedName(), file.size(), file.contentType(), username);
     }
 
     /** 某字段的全部附件(原文件名/大小/类型/上传人/上传时间)。 */
@@ -89,7 +107,7 @@ public class AttachmentService {
      *  (用户口径 2026-10-16:「有查看这个面板权限的人就可以查看上传的附件」)。 */
     public Map<String, Object> loadForDownload(long id) {
         Map<String, Object> row = jdbc.queryForMap(
-                "SELECT panel_code AS panelCode, file_name AS fileName, stored_name AS storedName, "
+                "SELECT panel_code AS panelCode, field_key AS fieldKey, file_name AS fileName, stored_name AS storedName, "
                         + "content_type AS contentType FROM yj_attachment WHERE id=?", id);
         Path path = resolveStored(String.valueOf(row.get("storedName")));
         if (!Files.isReadable(path)) throw new IllegalArgumentException("附件文件不存在或已被删除");
@@ -223,7 +241,7 @@ public class AttachmentService {
     }
 
     /** 存储名只由服务端生成(UUID+安全扩展);解析后必须仍位于附件目录内(双保险)。 */
-    private Path resolveStored(String storedName) {
+    Path resolveStored(String storedName) {
         Path p = dir.resolve(storedName).normalize();
         if (!p.startsWith(dir)) throw new IllegalArgumentException("附件路径非法");
         return p;

@@ -2,12 +2,21 @@ package com.yinjia.mes.controller;
 
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.PanelPermissionService;
+import com.yinjia.mes.service.SelfmadePhotoFiles;
 import com.yinjia.mes.service.SelfmadePhotoService;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,12 +29,7 @@ import java.util.Map;
  *  (需要在电脑上新增并且已经保存,登录手机后才可以看到,一个子批次号有正反两面要照,然后再到下一个。
  *  并且要方便拍错修改)。」
  *
- * <h3>只有两个读端点,上传走既有附件服务 —— 这是刻意的</h3>
- * 「和已有开放的开发模板里的一样」= 实验室记录手机登记那套形态:手机端存的就是电脑端同一张单。
- * 所以照片**不经过本控制器**:前端直接调 {@code /api/attachment/upload}
- * (panelCode={@code RD_SELFMADE},docNo=单据编号,field={@code 正面照片-<行id>} / {@code 反面照片-<行id>}),
- * 由 {@link com.yinjia.mes.service.AttachmentService} 把文件名串回填到**那一行**的附件列。
- * 这样:① 重拍 = 删掉旧附件再传一张(同一套接口);② 电脑端同一面板里直接看得到照片,无需同步。
+ * 重拍在一个事务内按子批次、面和旧附件 ID 替换。沿用现有附件存储和字段，电脑可读。
  *
  * <pre>
  *   GET /api/px/selfmade/docs?keyword=   电脑上已保存的单据清单(手机只看得见这些)
@@ -41,10 +45,12 @@ public class SelfmadePhotoController {
 
     private final SelfmadePhotoService service;
     private final PanelPermissionService perm;
+    private final SelfmadePhotoFiles files;
 
-    public SelfmadePhotoController(SelfmadePhotoService service, PanelPermissionService perm) {
+    public SelfmadePhotoController(SelfmadePhotoService service, PanelPermissionService perm, SelfmadePhotoFiles files) {
         this.service = service;
         this.perm = perm;
+        this.files = files;
     }
 
     /**
@@ -72,5 +78,29 @@ public class SelfmadePhotoController {
     public ApiResult<Map<String, Object>> doc(@RequestParam("no") String no) {
         perm.requirePanelView(SelfmadePhotoService.PANEL);
         return ApiResult.ok(service.docOf(no));
+    }
+
+    @PostMapping(value = "/photo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ApiResult<Map<String, Object>> upload(@RequestParam String docNo, @RequestParam long rowId,
+            @RequestParam String face, @RequestParam String expectedIds, @RequestPart("file") MultipartFile file,
+            Authentication authentication) throws IOException {
+        perm.requirePanelView(SelfmadePhotoService.PANEL);
+        return ApiResult.ok(files.upload(new SelfmadePhotoFiles.Target(docNo, rowId, face, expectedIds),
+                file, authentication.getName()));
+    }
+
+    @PostMapping("/photo/delete")
+    public ApiResult<Map<String, Object>> delete(@RequestParam String docNo, @RequestParam long rowId,
+            @RequestParam String face, @RequestParam String expectedIds, Authentication authentication) {
+        perm.requirePanelView(SelfmadePhotoService.PANEL);
+        return ApiResult.ok(files.delete(new SelfmadePhotoFiles.Target(docNo, rowId, face, expectedIds),
+                authentication.getName()));
+    }
+
+    @GetMapping(value = "/photo/{id}/thumbnail", produces = MediaType.IMAGE_JPEG_VALUE)
+    public ResponseEntity<byte[]> thumbnail(@PathVariable long id) throws IOException {
+        perm.requirePanelView(SelfmadePhotoService.PANEL);
+        return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
+                .header("Cache-Control", "private, no-store").body(files.thumbnail(id));
     }
 }

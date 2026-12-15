@@ -24,9 +24,8 @@ import java.util.Set;
  * <ul>
  *   <li>数据**就是电脑端同一张单**({@code RD_SELFMADE} 面板的 {@code rd_selfmade_head/detail}),
  *       不另建表、不做同步链 —— 手机存的东西电脑端同一面板里直接看到;</li>
- *   <li>照片走**既有附件服务** {@code /api/attachment/upload},锚点 = 面板码 + 单据编号 +
- *       {@code 正面照片-<明细行id>}(与实验室记录页的 {@code 手机照片-<行id>} 同一套按行锚点),
- *       服务端 {@link AttachmentService#syncHeadField} 会把文件名串**只回填那一行**;</li>
+ *   <li>照片由 {@link SelfmadePhotoFiles} 单独处理，复用附件存储和既有锚点，
+ *       只回填同一单号下这一行的这一面。</li>
  *   <li>所以本类只负责两件事:① 列出「电脑上新增并且已经保存」的单据;② 给出每张单的子批次行
  *       与两面的照片现状(哪一面还没拍、能不能重拍)。</li>
  * </ul>
@@ -150,7 +149,7 @@ public class SelfmadePhotoService {
      * @param docNo 单据编号
      * @return {单据编号, 材料名, 主批次, 录入人, 单据日期, 行数, 完成行数,
      *          明细:[{行id, 序号, 子批次, 正面照片, 反面照片, 有正面, 有反面, 已拍完,
-     *                 异常情况描述, 正面锚点, 反面锚点}]}
+     *                 异常情况描述, 正面锚点, 反面锚点, 正面附件ID, 反面附件ID}]}
      */
     public Map<String, Object> docOf(String docNo) {
         String no = trim(docNo);
@@ -167,6 +166,14 @@ public class SelfmadePhotoService {
                         + " ISNULL(异常情况描述,N'') AS 异常情况描述"
                         + " FROM dbo.rd_selfmade_detail WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
                         + " ORDER BY TRY_CAST(序号 AS int), id", no);
+        // 一次按单号取回所有手机照片的 ID。电脑端“流程卡/配料表”是独立附件，不用于手机重拍。
+        Map<String, List<Long>> ids = new LinkedHashMap<>();
+        for (Map<String, Object> photo : jdbc.queryForList(
+                "SELECT field_key, id FROM dbo.yj_attachment WHERE panel_code=? AND doc_no=? "
+                        + "AND (field_key LIKE N'正面照片-%' OR field_key LIKE N'反面照片-%') ORDER BY id",
+                PANEL, no)) {
+            ids.computeIfAbsent(trim(photo.get("field_key")), k -> new ArrayList<>()).add(longOf(photo.get("id")));
+        }
         List<Map<String, Object>> lines = new ArrayList<>();
         int done = 0;
         for (Map<String, Object> r : rows) {
@@ -181,11 +188,13 @@ public class SelfmadePhotoService {
             v.put("子批次", trim(r.get("子批次")));
             v.put("正面照片", front);
             v.put("反面照片", back);
+            v.put("正面附件ID", ids.getOrDefault(FACE_FRONT + "-" + id, List.of()));
+            v.put("反面附件ID", ids.getOrDefault(FACE_BACK + "-" + id, List.of()));
             v.put("有正面", !front.isEmpty());
             v.put("有反面", !back.isEmpty());
             v.put("已拍完", ok);
             v.put("异常情况描述", trim(r.get("异常情况描述")));
-            // 附件锚点(前端 upload/list/delete 直接用;与 labMobile.rowPhotoKey 同一套写法)
+            // 保留原有附件锚点，兼容旧客户端。
             v.put("正面锚点", id > 0 ? FACE_FRONT + "-" + id : "");
             v.put("反面锚点", id > 0 ? FACE_BACK + "-" + id : "");
             lines.add(v);

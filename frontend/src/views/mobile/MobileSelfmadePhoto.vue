@@ -13,7 +13,7 @@
   【和「实验室记录手机登记」是同一套骨架】
   · 数据就是电脑端同一张单(RD_SELFMADE),不另建表 —— 手机拍的电脑端同一面板直接看到;
   · 照片走既有附件服务,锚点 `正面照片-<行id>` / `反面照片-<行id>`(与 `手机照片-<行id>` 同构);
-  · 拍错修改 = 删掉那一面的附件再拍一张(同一行同一面,不会串行)。
+  · 拍错修改 = 保留旧照直到新图保存成功(同一行同一面,不会串行)。
 
   【为什么"当前一件"单独一大块】
   车间是"手里拿着一件货"在拍的:屏幕正中只放**这一件要拍的那一面**,
@@ -30,11 +30,22 @@
       <span v-if="docMode" class="sm-state" :class="{ done: progress.done === progress.total && progress.total > 0 }">
         {{ progress.done }}/{{ progress.total }}
       </span>
-      <el-button class="sm-refresh" size="small" :loading="loading" @click="reload">{{ tt('刷新') }}</el-button>
+      <el-button class="sm-refresh" size="small" :loading="loading" :disabled="uploading" @click="reload">{{ tt('刷新') }}</el-button>
     </div>
 
-    <div v-if="errText" class="sm-err">{{ errText }}</div>
+    <div v-if="errText && !pending" class="sm-err">{{ errText }}</div>
     <div v-if="okText" class="sm-ok">{{ okText }}</div>
+
+    <div v-if="pending" class="sm-pending">
+      <img :src="pending.url" :alt="tt(pending.target.label)">
+      <span>{{ pending.target.row.子批次 }} · {{ tt(pending.target.label) }}</span>
+      <span v-if="uploading">{{ tt('上传中…') }}</span>
+      <template v-else>
+        <span class="sm-err">{{ errText }}</span>
+        <el-button type="primary" @click="saveShot">{{ tt('重试上传') }}</el-button>
+        <el-button @click="discardShot">{{ tt('取消') }}</el-button>
+      </template>
+    </div>
 
     <!-- ══════ 列表模式 ══════ -->
     <template v-if="!docMode">
@@ -142,23 +153,17 @@
         <div class="sm-task-prev">
           <div v-for="f in FACES" :key="f.key" class="sm-face-slot" :class="{ on: hasPhoto(task.row, f.key), cur: task.face === f.key }">
             <span class="sm-face-lab">{{ tt(f.label) }}</span>
-            <!-- 2026-12-07:点照片看大图(用户口径「拍完照后能不能实现点击照片可以看效果」) -->
-            <img
-              v-if="thumbOf(task.row, f.key)"
-              :src="thumbOf(task.row, f.key)"
-              alt=""
-              class="sm-face-img sm-zoomable"
-              @click.stop="openPhoto(task.row, f.key, task.rowIndex)"
-            />
-            <span v-else class="sm-face-empty">{{ tt('未拍') }}</span>
+            <SelfmadePhotoThumb :session="photos" :row="task.row" :face="f"
+                                @open="openPhoto(task.row, f, task.rowIndex)" />
           </div>
         </div>
         <div class="sm-task-btns">
-          <el-button type="primary" size="large" :loading="uploading" @click="shoot">
+          <el-button type="primary" size="large" :loading="uploading" :disabled="locked" @click="shootFace(task.row, task.face)">
             {{ tt('拍照') }}
           </el-button>
-          <el-button size="large" class="sm-btn-retake" :disabled="!canClear" :loading="uploading" @click="clearFace">
-            {{ tt('重拍') }}
+          <el-button v-if="hasPhoto(task.row, 'front')" size="large" class="sm-btn-retake"
+                     :disabled="locked" @click="shootFace(task.row, 'front')">
+            {{ tt('重拍流程卡') }}
           </el-button>
         </div>
         <div class="sm-hint">
@@ -166,7 +171,7 @@
           <span v-if="progress.shot > 0" class="sm-hint-zoom"> · {{ tt('点照片可放大看效果') }}</span>
         </div>
       </section>
-      <section v-else class="sm-card sm-all-done">
+      <section v-else-if="!loading && !errText" class="sm-card sm-all-done">
         {{ progress.total > 0 ? tt('这张单的子批次已经全部拍完,可回列表看下一张') : tt('这张单没有子批次:请回电脑端补子批次后再拍') }}
       </section>
 
@@ -182,22 +187,17 @@
             </div>
             <div class="sm-line-faces">
               <div v-for="f in FACES" :key="f.key" class="sm-mini" :class="{ on: hasPhoto(r, f.key) }">
-                <img
-                  v-if="thumbOf(r, f.key)"
-                  :src="thumbOf(r, f.key)"
-                  alt=""
-                  class="sm-mini-img sm-zoomable"
-                  @click.stop="openPhoto(r, f.key, i)"
-                />
-                <span v-else class="sm-mini-empty">{{ tt(f.short) }}</span>
+                <SelfmadePhotoThumb compact :session="photos" :row="r" :face="f" @open="openPhoto(r, f, i)" />
                 <div class="sm-mini-btns">
                   <el-button
                     size="default"
                     :type="hasPhoto(r, f.key) ? 'warning' : 'primary'"
                     plain
-                    @click.stop="shootFace(i, f.key)"
+                    :disabled="locked"
+                    @click.stop="shootFace(r, f.key)"
                   >{{ hasPhoto(r, f.key) ? tt('重拍') : tt('拍') }}</el-button>
-                  <el-button v-if="hasPhoto(r, f.key)" size="default" text @click.stop="clearFaceOf(i, f.key)">✕</el-button>
+                  <el-button v-if="hasPhoto(r, f.key)" size="default" text :aria-label="tt('删除照片')"
+                             :disabled="locked" @click.stop="clearFaceOf(i, f.key)">✕</el-button>
                 </div>
               </div>
             </div>
@@ -207,14 +207,16 @@
     </template>
 
     <!-- 点照片看大图(2026-12-07):全屏黑色遮罩,点任意处关闭 —— 车间光线强,黑底比白底看得清 -->
-    <div v-if="viewer.src" class="sm-viewer" @click="closeViewer">
-      <img :src="viewer.src" alt="" class="sm-viewer-img" />
+    <div v-if="viewer" class="sm-viewer" @click="photos.close">
+      <el-button v-if="viewer.failed" @click.stop="photos.open(viewer.id, viewer.caption)">{{ tt('重试预览') }}</el-button>
+      <img v-else-if="viewer.src" :src="viewer.src" :alt="viewer.caption" class="sm-viewer-img" @error="viewer.failed = true" />
+      <span v-else>{{ tt('加载中…') }}</span>
       <div class="sm-viewer-cap">{{ viewer.caption }}</div>
       <div class="sm-viewer-close">✕</div>
     </div>
 
     <!-- 隐藏的 file input(浏览器/手机网页:capture 直接拉相机) -->
-    <input ref="fileEl" type="file" accept="image/*" capture="environment" hidden @change="onFilesPicked" />
+    <input :key="pickerKey" ref="fileEl" @cancel="shootTarget = null" type="file" accept="image/*" capture="environment" hidden @change="onFilesPicked" />
   </div>
 </template>
 
@@ -222,26 +224,24 @@
 /**
  * 自制料制程拍照页(2026-12-05)。
  *
- * 纯逻辑在 business/selfmadePhoto.js(顺序/锚点/进度),接口与照片上传在
- * business/labMobileApi.js(与实验室记录手机登记**完全同一套**端点),
+ * 顺序与进度在 business/selfmadePhoto.js，上传和预览在 business/selfmadePhotoSession.js。
  * 原生相机在 business/nativeCamera.js(APK 壳内走 YkNative,网页退化为 file input)。
  */
-import { computed, onActivated, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
 import { tt } from '@/i18n'
-import { errMsg } from '@/business/engine'
-import {
-  uploadPhoto, listPhotos, deletePhoto, loadAttachmentBlob, PHOTO_MAX_MB,
-} from '@/business/labMobileApi'
+import { errMsg, unwrapStrict } from '@/business/engine'
+import { loadAttachmentBlob, PHOTO_MAX_MB } from '@/business/labMobileApi'
+import { createPhotoSession } from '@/business/selfmadePhotoSession'
+import SelfmadePhotoThumb from './SelfmadePhotoThumb.vue'
 import { hasNativeCamera, takeNativePhoto } from '@/business/nativeCamera'
 import {
-  FACES, hasPhoto, anchorOf, rowProgress, photoProgress, nextPhotoTask, docShootable,
+  FACES, hasPhoto, rowProgress, photoProgress, nextPhotoTask, docShootable,
   docComplete, groupDocs, isSavedDoc,
 } from '@/business/selfmadePhoto'
 
-const PANEL = 'RD_SELFMADE'
 const route = useRoute()
 const router = useRouter()
 
@@ -249,7 +249,12 @@ const docNo = computed(() => String(route.query.no || '').trim())
 const docMode = computed(() => !!docNo.value)
 
 const loading = ref(false)
-const uploading = ref(false)
+const photos = createPhotoSession({ request, original: loadAttachmentBlob })
+const pending = computed(() => photos.state.pending)
+const uploading = computed(() => photos.state.busy)
+const viewer = computed(() => photos.state.viewer)
+const locked = computed(() => uploading.value || loading.value || !!pending.value)
+const pickerKey = ref(0)
 const errText = ref('')
 const okText = ref('')
 const keyword = ref('')
@@ -265,13 +270,8 @@ const head = ref({})
 const rows = ref([])
 /** 当前要拍的那一面:子批次行 + face(顺序由 nextPhotoTask 算) */
 const task = ref(null)
-/** 附件清单缓存:key = 锚点(如 正面照片-12) → [{id,fileName}] */
-const filesByAnchor = reactive({})
-/** 缩略图 dataURL 缓存:key = 附件 id */
-const thumbById = reactive({})
 
 const progress = computed(() => photoProgress(rows.value))
-const canClear = computed(() => !!task.value && hasPhoto(task.value.row, task.value.face))
 
 /**
  * 列表口径(2026-12-08 用户口径「单据显示只显示已保存的单据(现在显示的垃圾单据太多了)」):
@@ -301,133 +301,67 @@ function toggleGroup(key) {
 }
 
 const fileEl = ref(null)
-/** 这一次选文件是给哪一面(没有 = 走"当前要拍的那一面") */
 let shootTarget = null
 
 function errTextOf(e) { return errMsg(e) || e?.response?.data?.message || e?.message || '' }
 function goList() { router.push('/panelx/list/MOBILE_SELFMADE_PHOTO') }
 
+let active = true
 onMounted(reload)
-let activatedOnce = false
 onActivated(() => {
-  if (!activatedOnce) { activatedOnce = true; return }
+  if (active) return
+  active = true
   reload()
 })
-watch(docNo, () => { filesByAnchorClear(); thumbClear(); head.value = {}; rows.value = []; task.value = null; reload() })
-
-async function reload() {
-  if (docMode.value) await loadDoc()
-  else await loadList()
+function invalidate() {
+  photos.reset()
+  pickerKey.value++
+  shootTarget = null
+  head.value = {}
+  rows.value = []
+  task.value = null
+  errText.value = okText.value = ''
 }
+function leave() {
+  active = false
+  invalidate()
+}
+onBeforeUnmount(leave)
+onDeactivated(leave)
+watch(docNo, () => { if (active) reload() }, { flush: 'sync' })
 
-async function loadList() {
+function loadList() { if (!docMode.value) reload() }
+async function reload() {
+  invalidate()
+  const generation = pickerKey.value
   loading.value = true
-  errText.value = ''
   try {
-    const res = await request.get('/px/selfmade/docs', { params: { keyword: keyword.value } })
-    // 拦截器 `return res.data` ⇒ 这个接口直接返回 {list, 条数, 照片字段}
-    docs.value = (res && (res.list || res.data?.list)) || []
+    if (docMode.value) {
+      const res = await request.get('/px/selfmade/doc', { params: { no: docNo.value } })
+      if (generation !== pickerKey.value) return
+      const d = unwrapStrict(res) || {}
+      head.value = d
+      rows.value = Array.isArray(d.明细) ? d.明细 : []
+      task.value = nextPhotoTask(rows.value, 0)
+    } else {
+      const res = await request.get('/px/selfmade/docs', { params: { keyword: keyword.value } })
+      if (generation === pickerKey.value) docs.value = unwrapStrict(res)?.list || []
+    }
   } catch (e) {
-    errText.value = errTextOf(e) || tt('加载单据失败')
+    if (generation === pickerKey.value) errText.value = errTextOf(e) || tt('加载单据失败')
   } finally {
-    loading.value = false
+    if (generation === pickerKey.value) loading.value = false
   }
 }
 
 function openDoc(no) {
-  errText.value = ''
   router.push({ path: '/panelx/list/MOBILE_SELFMADE_PHOTO', query: { no } })
 }
 
-async function loadDoc() {
-  if (!docNo.value) return
-  loading.value = true
-  errText.value = ''
-  try {
-    const res = await request.get('/px/selfmade/doc', { params: { no: docNo.value } })
-    const d = res.data?.data || res.data || {}
-    head.value = d
-    rows.value = Array.isArray(d.明细) ? d.明细 : []
-    task.value = nextPhotoTask(rows.value, 0)
-    await loadAllAttachments()
-  } catch (e) {
-    errText.value = errTextOf(e) || tt('加载单据失败')
-  } finally {
-    loading.value = false
-  }
-}
-
-/** 把这张单每一行两面的附件清单 + 缩略图拉一遍(行数 ≤10,数量可控) */
-async function loadAllAttachments() {
-  for (const r of rows.value) {
-    for (const f of FACES) {
-      const anchor = anchorOf(f.key, r.行id)
-      if (!anchor) continue
-      try {
-        const list = await listPhotos(PANEL, docNo.value, anchor)
-        filesByAnchor[anchor] = list
-        const first = list[0]
-        if (first && !thumbById[first.id]) {
-          const blob = await loadAttachmentBlob(first.id)
-          thumbById[first.id] = URL.createObjectURL(blob)
-        }
-      } catch {
-        filesByAnchor[anchor] = []
-      }
-    }
-  }
-}
-
-function filesByAnchorClear() {
-  for (const k of Object.keys(filesByAnchor)) delete filesByAnchor[k]
-}
-function thumbClear() {
-  // 大图用的就是缩略图那个 objectURL:先关查看器再 revoke,否则遮罩里会变成裂图
-  closeViewer()
-  for (const k of Object.keys(thumbById)) {
-    try { URL.revokeObjectURL(thumbById[k]) } catch { /* ignore */ }
-    delete thumbById[k]
-  }
-}
-
-/** 某一面的缩略图(取该面第一张附件) */
-function thumbOf(row, faceKey) {
-  const anchor = anchorOf(faceKey, row?.行id)
-  if (!anchor) return ''
-  const first = (filesByAnchor[anchor] || [])[0]
-  return first ? (thumbById[first.id] || '') : ''
-}
-
-/**
- * 点照片看大图(2026-12-07 用户口径「拍完照后能不能实现点击照片可以看效果」)。
- *
- * <p>为什么不用 el-image / el-image-viewer:车间是手机 APK 壳(WebView)在拍,
- * 那个组件的全屏层要接管滚动与手势,实测在壳里会把整页顶动;这里一个 fixed 遮罩最简单也最稳。
- *
- * <p>**不额外发请求**:缩略图用的就是 `loadAttachmentBlob` 取回的**原图字节**
- * (只是 CSS 缩到 44×120px 显示),所以放大直接复用同一个 objectURL —— 点开是瞬时的。
- * 代价是 URL 只在 `thumbClear()` 之前有效,所以那边要顺手关掉查看器(见 thumbClear)。
- */
-const viewer = reactive({ src: '', caption: '' })
-
-/**
- * 打开大图。
- * @param {object} row 明细行
- * @param {string} faceKey 'front' | 'back'
- * @param {number} rowIndex 行下标(行没有序号时用来显示"第几件")
- */
-function openPhoto(row, faceKey, rowIndex) {
-  const src = thumbOf(row, faceKey)
-  if (!src) return
-  const face = FACES.find((f) => f.key === faceKey)
-  const seq = row?.序号 || Number(rowIndex) + 1
-  viewer.src = src
-  viewer.caption = `${tt('第')} ${seq} ${tt('件')} · ${row?.子批次 || tt('未填子批次')} · ${tt(face?.label || '')}`
-}
-
-function closeViewer() {
-  viewer.src = ''
-  viewer.caption = ''
+function openPhoto(row, face, rowIndex) {
+  const seq = row.序号 || rowIndex + 1
+  const caption = `${tt('第')} ${seq} ${tt('件')} · ${row.子批次 || tt('未填子批次')} · ${tt(face.label)}`
+  photos.open(photos.remote(row, face.key), caption)
 }
 
 function rowTagText(r) {
@@ -457,139 +391,97 @@ function shootableTip(d) {
   return tt('这张单还没录子批次:请回电脑端补子批次后再拍')
 }
 
-/** 拍当前这件的那一面 */
-async function shoot() {
-  if (!task.value) return
-  shootTarget = { rowIndex: task.value.rowIndex, face: task.value.face }
-  await pickPhoto()
+function getTarget(row, key) {
+  if (locked.value) return null
+  errText.value = okText.value = ''
+  const target = photos.target(docNo.value, row, key)
+  if (!target) errText.value = tt('照片信息不完整，请刷新后重试')
+  return target
 }
 
-/** 拍指定行的指定面(列表里单面重拍) */
-async function shootFace(rowIndex, face) {
-  shootTarget = { rowIndex, face }
-  await pickPhoto()
-}
-
-/** 调相机:APK 壳走原生相机,网页/手机浏览器走 file input(capture=environment) */
-async function pickPhoto() {
-  if (hasNativeCamera()) {
-    try {
-      const f = await takeNativePhoto()
-      if (f) await uploadShot(f)
-    } catch (e) {
-      errText.value = String(e?.message || tt('拍照失败'))
-    }
+async function shootFace(row, key) {
+  const target = getTarget(row, key)
+  if (!target) return
+  if (!hasNativeCamera()) {
+    shootTarget = target
+    fileEl.value?.click()
     return
   }
-  fileEl.value?.click?.()
+  try {
+    uploadShot(target, await takeNativePhoto())
+  } catch (e) {
+    if (photos.active(target)) errText.value = e?.message || tt('拍照失败')
+  }
 }
 
-async function onFilesPicked(ev) {
-  const files = Array.from(ev?.target?.files || [])
-  if (ev?.target) ev.target.value = ''
-  const f = files[0]
-  if (!f) return
-  await uploadShot(f)
-}
-
-/**
- * 上传这一面:**同一面已有照片时先删掉再传**(一张标签面只该有一张 —— 重拍就是替换)。
- * 删除走 /attachment/delete(服务端会把该行该列的文件名串重新同步)。
- */
-async function uploadShot(file) {
+function onFilesPicked(ev) {
+  if (ev.target !== fileEl.value) return
+  const file = ev.target.files?.[0]
+  ev.target.value = ''
   const target = shootTarget
   shootTarget = null
-  if (!target) return
-  const row = rows.value[target.rowIndex]
-  if (!row) return
-  const face = FACES.find((f) => f.key === target.face)
-  const anchor = anchorOf(target.face, row.行id)
-  if (!anchor) { errText.value = tt('这一行没有行 id:请先在电脑端保存单据'); return }
+  uploadShot(target, file)
+}
+
+function uploadShot(target, file) {
+  if (!file || !photos.active(target)) return
   if (file.size > PHOTO_MAX_MB * 1024 * 1024) {
     errText.value = `${tt('照片超过')} ${PHOTO_MAX_MB}MB`
     return
   }
-  uploading.value = true
+  if (photos.stage(target, file)) saveShot()
+}
+
+function discardShot() {
+  photos.discard()
   errText.value = ''
-  okText.value = ''
-  closeViewer() // 这一面的旧图马上要被替换掉,先收起大图
+}
+
+async function saveShot() {
+  const target = pending.value?.target
+  if (!target || uploading.value) return
+  errText.value = ''
   try {
-    // 重拍 = 替换:先清掉这一面已有的附件(只影响这一行这一面)
-    for (const old of (filesByAnchor[anchor] || [])) {
-      try { await deletePhoto(old.id) } catch { /* 删不掉也继续传新的 */ }
-      if (thumbById[old.id]) {
-        try { URL.revokeObjectURL(thumbById[old.id]) } catch { /* ignore */ }
-      }
-      delete thumbById[old.id]
-    }
-    const res = await uploadPhoto({ panelCode: PANEL, docNo: docNo.value, fieldKey: anchor, file })
-    row[face.field] = String(res?.names || '')
-    filesByAnchor[anchor] = Array.isArray(res?.files) ? res.files : []
-    const first = filesByAnchor[anchor][0]
-    if (first) {
-      const blob = await loadAttachmentBlob(first.id)
-      thumbById[first.id] = URL.createObjectURL(blob)
-    }
-    okText.value = `${tt('已拍')} ${tt('第')} ${row.序号 || target.rowIndex + 1} ${tt('件')} · ${tt(face.label)}`
-    // 顺序推进:这一件两面都齐了 → 下一件;否则同一件的另一面
-    const after = rowProgress(row)
-    task.value = after.done
-      ? nextPhotoTask(rows.value, target.rowIndex + 1)
-      : nextPhotoTask(rows.value, target.rowIndex)
-    if (!task.value) okText.value = tt('这张单的子批次已经全部拍完')
+    const row = await photos.save()
+    if (!row) return
+    const index = rows.value.indexOf(row)
+    if (index < 0) return
+    task.value = nextPhotoTask(rows.value, rowProgress(row).done ? index + 1 : index)
+    okText.value = task.value
+      ? `${tt('已拍')} ${tt('第')} ${row.序号 || index + 1} ${tt('件')} · ${tt(target.label)}`
+      : tt('这张单的子批次已经全部拍完')
   } catch (e) {
-    errText.value = errTextOf(e) || tt('照片上传失败')
-  } finally {
-    uploading.value = false
+    if (photos.active(target)) errText.value = tt(errTextOf(e) || '照片上传失败')
   }
 }
 
-/** 「重拍」按钮的另一种用法:清空当前这一面(拍了但还没拍新的) */
-async function clearFace() {
-  if (!task.value) return
-  await clearFaceOf(task.value.rowIndex, task.value.face)
-}
-
-/** 删掉某行某面的照片(带确认;拍错修改的主要入口) */
-async function clearFaceOf(rowIndex, faceKey) {
+/** 只有点删除并二次确认才清空照片。重拍只在新图保存成功后替换原图。 */
+async function clearFaceOf(rowIndex, key) {
   const row = rows.value[rowIndex]
-  if (!row) return
-  const face = FACES.find((f) => f.key === faceKey)
-  const anchor = anchorOf(faceKey, row.行id)
-  if (!anchor) return
-  const list = filesByAnchor[anchor] || []
-  if (!list.length) { errText.value = tt('这一面还没有照片'); return }
+  const target = getTarget(row, key)
+  if (!target) return
   try {
     await ElMessageBox.confirm(
-      `${tt('删掉')} ${tt('第')} ${row.序号 || rowIndex + 1} ${tt('件')} · ${tt(face.label)} ${tt('的照片?删掉后可以重拍。')}`,
-      tt('重拍'),
+      `${tt('删掉')} ${tt('第')} ${row.序号 || rowIndex + 1} ${tt('件')} · ${tt(target.label)} ${tt('的照片?删掉后可以重拍。')}`,
+      tt('删除照片'),
       { type: 'warning', confirmButtonText: tt('删掉'), cancelButtonText: tt('取消') },
     )
   } catch { return }
-  uploading.value = true
-  closeViewer() // 要删的那张可能正开着大图
   try {
-    for (const old of list) {
-      try { await deletePhoto(old.id) } catch { /* ignore */ }
-      if (thumbById[old.id]) {
-        try { URL.revokeObjectURL(thumbById[old.id]) } catch { /* ignore */ }
-      }
-      delete thumbById[old.id]
-    }
-    filesByAnchor[anchor] = []
-    row[face.field] = ''
+    if (!await photos.save(target)) return
     task.value = nextPhotoTask(rows.value, rowIndex)
     okText.value = tt('已删除,可以重拍')
     ElMessage.success(tt('已删除'))
   } catch (e) {
-    errText.value = errTextOf(e) || tt('删除失败')
-  } finally {
-    uploading.value = false
+    if (photos.active(target)) errText.value = tt(errTextOf(e) || '删除失败')
   }
 }
 </script>
 
 <style scoped>
+.sm-pending { position: sticky; top: 48px; z-index: 8; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; background: var(--el-color-primary-light-9); }
+.sm-pending img { width: 44px; height: 44px; object-fit: contain; }
+.sm-pending span { overflow-wrap: anywhere; font-size: 13px; }
 .sm { box-sizing: border-box; display: flex; flex-direction: column; width: 100%; max-width: 1180px; margin: 0 auto; padding: 0 0 16px; background: var(--el-bg-color-page); min-height: calc(100vh - 130px); }
 .sm * { box-sizing: border-box; }
 .sm-top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 12px; background: var(--el-bg-color); border-bottom: 1px solid var(--el-border-color-lighter); }
@@ -672,8 +564,6 @@ async function clearFaceOf(rowIndex, faceKey) {
 .sm-face-slot.on { border-style: solid; border-color: var(--el-color-success); background: var(--el-color-success-light-9); }
 .sm-face-slot.cur { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
 .sm-face-lab { font-size: 11px; color: var(--el-text-color-secondary); }
-.sm-face-img { width: 100%; max-height: 120px; object-fit: cover; border-radius: 4px; }
-.sm-face-empty { font-size: 12px; color: var(--el-text-color-placeholder); padding: 22px 0; }
 .sm-task-btns { margin-top: 10px; display: flex; gap: 8px; }
 .sm-task-btns :deep(.el-button) { flex: 1; height: 52px; margin: 0; font-size: 16px; }
 /* 重拍:车间单手戴手套按,比「拍照」再大一号、给醒目的橙色描边(2026-12-07 用户口径「重拍按钮大一点」) */
@@ -685,13 +575,11 @@ async function clearFaceOf(rowIndex, faceKey) {
   background: var(--el-color-warning-light-9); border-color: var(--el-color-warning);
 }
 /* 点照片看大图:可点的图给放大手势,配合下面那句「点照片可放大看效果」 */
-.sm-zoomable { cursor: zoom-in; }
-.sm-zoomable:active { opacity: .82; }
 .sm-hint-zoom { color: var(--el-color-primary); }
 
 /* 大图遮罩(点任意处关闭):黑底、图片居中铺满但不裁切 */
 .sm-viewer { position: fixed; inset: 0; z-index: 3000; display: flex; align-items: center; justify-content: center;
-  padding: 24px 16px; background: rgba(0, 0, 0, .93); }
+  padding: 24px 16px; color: #fff; background: rgba(0, 0, 0, .93); }
 .sm-viewer-img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .sm-viewer-cap { position: absolute; left: 0; right: 0; bottom: 20px; padding: 0 56px; text-align: center;
   font-size: 13px; line-height: 1.5; color: #fff; opacity: .92; word-break: break-all; }
@@ -712,8 +600,6 @@ async function clearFaceOf(rowIndex, faceKey) {
 .sm-line-faces { margin-top: 6px; display: flex; gap: 10px; }
 .sm-mini { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 4px; background: var(--el-fill-color-lighter); }
 .sm-mini.on { background: var(--el-color-success-light-9); }
-.sm-mini-img { width: 44px; height: 44px; object-fit: cover; border-radius: 3px; flex: none; }
-.sm-mini-empty { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 3px; background: var(--el-fill-color); font-size: 12px; color: var(--el-text-color-placeholder); }
 /* 逐行「拍 / 重拍」:原来是 text + small(字小到现场按不准),2026-12-07 改成实体按钮并放大 */
 .sm-mini-btns { display: flex; flex-direction: column; gap: 4px; margin-left: auto; flex: none; }
 .sm-mini-btns :deep(.el-button) { margin: 0; min-height: 36px; min-width: 62px; padding: 0 12px; font-size: 13px; }

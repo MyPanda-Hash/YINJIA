@@ -1,6 +1,8 @@
 /** 自动合并(ours+theirs 词条并集) */
+import { ja as selfmadePhoto } from '../selfmadePhoto.js'
 export default {
   biz: {
+    ...selfmadePhoto,
     '请输入编号': '番号を入力してください',
     '单据编号过长': '伝票番号が長すぎます',
     '已有审批记录的单据编号不能更改或复用': '承認履歴がある伝票の番号は変更・再利用できません。',
