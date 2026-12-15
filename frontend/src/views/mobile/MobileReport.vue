@@ -254,6 +254,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, nextTick, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { reportRetry } from '@/business/workReportRetry'
+import { canDo } from '@/core/auth/panelAccess'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { parseWorkOrderCode } from '@/business/scanCode'
@@ -330,7 +332,8 @@ const bomRows = computed(() => {
     本次需求: Math.round((Number(r.标准用量) || 0) * q * 10000) / 10000,
   }))
 })
-const canSubmit = computed(() => !!wo.value && !!picked.value && Number(qty.value) > 0 && !saving.value)
+const canSubmit = computed(() => canDo(userStore, 'MOBILE_REPORT', 'report') &&
+  !!wo.value && !!picked.value && Number(qty.value) > 0 && !saving.value)
 /**
  * 提交按钮下方的一行提示(2026-11-13 简化文案;真正提交超量时弹窗说明):
  * 优先口径 = `可报 = 上一道已审完工 − 本道已报`(按量流转,见 business/reportCap.js)。
@@ -490,7 +493,7 @@ async function submit() {
   saving.value = true
   errText.value = ''
   try {
-    const res = await request.post('/px/workReport/submit', {
+    const payload = {
       woNo: wo.value.工单号,
       工单行号: wo.value.工单行号,
       工序: pickedOp.value,
@@ -498,16 +501,13 @@ async function submit() {
       报工人: reporterName.value,
       批次号: wo.value.批号 || '',
       生产线: wo.value.生产线 || '',
-    })
-    const no = res.data?.data?.报工单号 || ''
-    const mode = res.data?.data?.生效方式 || ''
-    if (mode === '已审核') {
-      ElMessage.success(tt('报工已提交并生效') + (no ? ':' + no : ''))
-    } else if (mode === '待审核') {
-      ElMessage.warning(tt('报工已提交,待审核后工序进度才更新') + (no ? ':' + no : ''))
-    } else {
-      ElMessage.warning(tt('报工单已建,请到「工序报工单」审核') + (no ? ':' + no : ''))
     }
+    const submission = reportRetry(userStore, payload)
+    const res = await request.post('/px/workReport/submit', { ...payload, requestId: submission.requestId })
+    if (res.code !== 200) throw new Error(res.message || tt('提交报工失败'))
+    submission.done()
+    const no = res.data?.报工单号 || ''
+    ElMessage.success(tt('报工已提交并生效') + (no ? ':' + no : ''))
     await loadWo(wo.value.工单行号)   // 重新拉一次:工序进度/当前工序会变
   } catch (e) {
     // ② 后端兜底(并发/别人先报了):超量类错误同样走弹窗;其它错误只弹一句人话,不挂长横幅

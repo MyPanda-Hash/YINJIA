@@ -256,66 +256,24 @@ public class WorkReportController {
     public ApiResult<Map<String, Object>> submit(@RequestBody Map<String, Object> body) {
         String woNo = str(body.get("woNo"));
         String op = str(body.get("工序"));
-        String user = str(body.get("报工人"));
         double qty = num(body.get("数量"));
         if (woNo.isEmpty()) throw new IllegalArgumentException("工单号不能为空");
         if (op.isEmpty()) throw new IllegalArgumentException("请先选择工序");
-        if (qty <= 0) throw new IllegalArgumentException("报工数量必须大于 0");
+        if (!Double.isFinite(qty) || qty <= 0) throw new IllegalArgumentException("报工数量必须大于 0");
 
         Map<String, Object> line = new LinkedHashMap<>();
         line.put("工单号", woNo);
         line.put("工序", op);
         line.put("报工数量", qty);
-        if (!user.isEmpty()) line.put("报工人", user);
         if (!str(body.get("批次号")).isEmpty()) line.put("批次号", str(body.get("批次号")));
         if (!str(body.get("生产线")).isEmpty()) line.put("生产线", str(body.get("生产线")));
         Object lineNo = body.get("工单行号");
         if (lineNo != null && !String.valueOf(lineNo).isBlank()) line.put("工单行号", lineNo);
 
-        Map<String, Object> head = new LinkedHashMap<>();
-        head.put("单据日期", LocalDate.now().toString());
-        head.put("单据编号", "");                 // 由 FormNoService 生成(BG 前缀)
-        head.put("detail", Map.of("items", List.of(line)));
-
-        // ① 保存(草稿 → 正式保存),与手工建单同一条路径
-        Map<String, Object> saved = buttons.callButton("WO_REPORT", "保存", head, Map.of());
-        // ⚠ ButtonService.result() 的返回键是 **编号**(不是 单据编号/单号)——
-        //   2026-10-21 现场报错「报工单保存后没有取到单据编号」就是这里读错键。
-        //   三个都试一遍,兼容 result() 未来改名。
-        String no = firstNonEmpty(saved.get("编号"), saved.get("单据编号"), saved.get("单号"));
-        if (no.isEmpty()) throw new IllegalStateException("报工单保存后没有取到单据编号:" + saved);
-
-        // ② 生效:工序进度/当前工序只在**审核**那一步推进(钩子 ButtonService.runWoAuditHooks)。
-        //   · 管理员 ∪ 本面板授了「本人自审」的人:直接「审核」⇒ 当场生效;
-        //   · 其他角色:直审是收权的(ButtonService.audit 只认管理员/本人自审) ⇒ 走「提交审批」,
-        //     由有审批权的角色「审批通过」后才生效。
-        //   🔴 2026-12-08 用户口径(原话):「能不能让当前工序报工存在这个本人自审的人员就可以
-        //     直接报工后就是已审批的工序报工单」⇒ 原先这里写死 `isAdmin()`,有「本人自审」的
-        //     车间账号也只能提交审批;现在判据收到 {@link ButtonService#canSelfAuditOwnDoc}
-        //     (管理员 ∪ 显式 selfaudit 词,与「审核」按钮的门禁同一份),没有这个词的账号不变。
-        //   ⚠ 2026-10-21 实测教训:这里**不能吞异常** —— 首版用 try/catch 兜住"提交审批"失败,
-        //     结果单据建出来了(pending=N 的孤儿单),页面却只报一句泛泛的错,状态卡在草稿。
-        //     现在失败时把「单号 + 原因」一起抛给前端,页面提示去「工序报工单」里审核那张单。
-        Map<String, Object> auditBody = new LinkedHashMap<>();
-        auditBody.put("编号", no);
-        boolean direct = buttons.canSelfAuditOwnDoc("WO_REPORT");
-        Map<String, Object> effect;
-        String mode;
-        try {
-            effect = buttons.callButton("WO_REPORT", direct ? "审核" : "提交审批", auditBody, Map.of());
-            mode = direct ? "已审核" : "待审核";
-        } catch (Exception e) {
-            // callButton 是 @Transactional ⇒ 同一事务里抛异常会把"保存"一起回滚,
-            // 所以这里可以放心说"没有保存",不会留下孤儿草稿单。
-            // 2026-11-13 用户口径「报工提示文案要简洁明了」:原来这里又包了一层"请稍后重试,或直接到…手工建单",
-            //   叠加后端原文后手机上是一大段。现只保留「报工提交失败: <真正原因>」,
-            //   前端弹窗再按情况给一句统一建议(见 MobileReport.vue 的超量/失败弹窗)。
-            throw new IllegalStateException("报工提交失败:" + e.getMessage());
-        }
-
+        Map<String, Object> effect = buttons.saveMobileWorkReport(line, str(body.get("requestId")));
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("报工单号", no);
-        out.put("生效方式", mode);          // 已审核 = 当场影响工序进度;待审核 = 等审批
+        out.put("报工单号", effect.get("编号"));
+        out.put("生效方式", "已审核");
         out.put("审核结果", effect);
         out.put("工序", op);
         out.put("数量", qty);
@@ -323,15 +281,6 @@ public class WorkReportController {
     }
 
     private static String str(Object v) { return v == null ? "" : String.valueOf(v).trim(); }
-
-    /** 取第一个非空值(ButtonService 的返回键历史上换过名字,别吊死在一个键上) */
-    private static String firstNonEmpty(Object... vals) {
-        for (Object v : vals) {
-            String s = str(v);
-            if (!s.isEmpty() && !"null".equalsIgnoreCase(s)) return s;
-        }
-        return "";
-    }
 
     private static double num(Object v) {
         if (v == null) return 0;

@@ -54,9 +54,14 @@ public class FirstInspReportRollbackTest {
         try (var ctx = new AnnotationConfigApplicationContext(FirstInspReportRollbackTest.class)) {
             var jdbc = ctx.getBean(JdbcTemplate.class);
             var tx = new TransactionTemplate(ctx.getBean(DataSourceTransactionManager.class));
+            String code = "T" + UUID.randomUUID().toString().substring(0, 8);
+            String wo = "GD-" + code;
+            var requests = List.of(UUID.randomUUID().toString(), UUID.randomUUID().toString(), UUID.randomUUID().toString());
             var counts = """
                     SELECT (SELECT COUNT(*) FROM plang) wo, (SELECT COUNT(*) FROM plang_pc) pc,
                            (SELECT COUNT(*) FROM scjl) reports, (SELECT COUNT(*) FROM rd_mold_proc_head) mold,
+                           (SELECT COUNT(*) FROM wo_report_request) receipts, (SELECT COUNT(*) FROM wo_process_line) operations,
+                           (SELECT COUNT(*) FROM wo_day_plan) dayPlans,
                            (SELECT COUNT(*) FROM rd_insp_plan_head) plans, (SELECT COUNT(*) FROM rd_insp_plan_detail) items,
                            (SELECT COUNT(*) FROM qc_first_insp_head) firstHead, (SELECT COUNT(*) FROM qc_first_insp_detail) firstRows,
                            (SELECT COUNT(*) FROM qc_proc_insp_head) func, (SELECT COUNT(*) FROM qc_asm_insp_head) appearance,
@@ -68,12 +73,22 @@ public class FirstInspReportRollbackTest {
                 tx.executeWithoutResult(status -> {
                     status.setRollbackOnly();
                     check("HSDZ_MES_TEST".equals(jdbc.queryForObject("SELECT DB_NAME()", String.class)), "测试账套");
-                    exercise(jdbc, ctx.getBean(WorkOrderInspDraftService.class),
+                    exercise(jdbc, code, requests, ctx.getBean(WorkOrderInspDraftService.class),
                             ctx.getBean(WorkReportController.class), ctx.getBean(ButtonService.class));
                 });
             } finally {
                 var after = jdbc.queryForMap(counts);
                 check(before.equals(after), "回滚后行数与测试前一致 " + after);
+                check(0 == jdbc.queryForObject("""
+                        SELECT (SELECT COUNT(*) FROM plang WHERE pl_no=?)
+                             + (SELECT COUNT(*) FROM plang_pc WHERE pl_no=?)
+                             + (SELECT COUNT(*) FROM wo_process_line WHERE 工单号=?)
+                             + (SELECT COUNT(*) FROM wo_day_plan WHERE 工单号=?)
+                             + (SELECT COUNT(*) FROM scjl WHERE gldh=?)
+                             + (SELECT COUNT(*) FROM qc_first_insp_head WHERE 工单号=?)
+                             + (SELECT COUNT(*) FROM wo_report_request WHERE request_id IN (?,?,?))
+                        """, Integer.class, wo, wo, wo, wo, wo, wo, requests.get(0), requests.get(1), requests.get(2)),
+                        "本次工单、工序、日计划、报工、首件及请求回执残留 0");
             }
         } finally {
             SecurityContextHolder.clearContext();
@@ -81,9 +96,17 @@ public class FirstInspReportRollbackTest {
         }
     }
 
-    private static void exercise(JdbcTemplate jdbc, WorkOrderInspDraftService drafts,
+    private static void expectRejection(WorkReportController reports, Map<String, Object> input, String phrase) {
+        try {
+            reports.submit(input);
+            throw new AssertionError("应拒绝 " + phrase);
+        } catch (IllegalArgumentException | IllegalStateException rejected) {
+            check(rejected.getMessage().contains(phrase), "拒绝 " + phrase);
+        }
+    }
+
+    private static void exercise(JdbcTemplate jdbc, String code, List<String> requests, WorkOrderInspDraftService drafts,
                                  WorkReportController reports, ButtonService buttons) {
-        String code = "T" + UUID.randomUUID().toString().substring(0, 8);
         String wo = "GD-" + code;
         String mold = "MP-" + code;
         LocalDate day = LocalDate.now().minusDays(3);
@@ -100,7 +123,10 @@ public class FirstInspReportRollbackTest {
         String rowId = "SELECT id FROM plang WHERE pl_no=? AND pl_xc=?";
         String firstCount = "SELECT COUNT(*) FROM qc_first_insp_head WHERE 工单号=?";
         check(drafts.prepare(jdbc.queryForObject(rowId, Long.class, wo, 1)).isEmpty(), "建工单时未维护清单，不出单");
-        var input = Map.<String, Object>of("woNo", wo, "工单行号", 1, "工序", "成型", "数量", 1, "报工人", "admin");
+        var input = new LinkedHashMap<String, Object>(Map.of("woNo", wo, "工单行号", 1, "工序", "成型", "数量", 1,
+                "报工人", "请求中的伪造姓名"));
+        expectRejection(reports, input, "缺少报工请求号");
+        input.put("requestId", requests.getFirst());
         var early = reports.submit(input).getData();
         check("已审核".equals(early.get("生效方式")) && jdbc.queryForObject(firstCount, Integer.class, wo) == 0,
                 "缺清单不阻断报工，不生成空首件");
@@ -113,7 +139,27 @@ public class FirstInspReportRollbackTest {
         jdbc.update("INSERT INTO rd_insp_plan_head(单据编号,文档编号,产品编号,asp_cancel) VALUES (?,?,?,'N')", code, code, code);
         jdbc.update("INSERT INTO rd_insp_plan_detail(单据编号,控制项目,检测频率,asp_cancel)"
                 + " VALUES (?,N'功能',N'1PCS','N'),(?,N'外观',N'1%','N')", code, code);
+        input.put("requestId", requests.get(1));
         var reportNo = reports.submit(input).getData().get("报工单号");
+        check(!reportNo.equals(early.get("报工单号")), "不同请求号允许同一工序连续报相同数量");
+        var retry = reports.submit(new LinkedHashMap<>(input)).getData();
+        check(reportNo.equals(retry.get("报工单号")) && "已审核".equals(retry.get("生效方式"))
+                && jdbc.queryForObject("SELECT COUNT(*) FROM wo_report_request WHERE username='admin' AND request_id=?"
+                + " AND doc_no=? AND LEN(payload_hash)=64", Integer.class, requests.get(1), reportNo) == 1,
+                "断网重试命中本账号原单和唯一回执 " + reportNo);
+        var altered = new LinkedHashMap<>(input);
+        altered.put("数量", 2);
+        expectRejection(reports, altered, "报工请求与原回执不一致");
+        check(jdbc.queryForObject("SELECT COUNT(*) FROM scjl WHERE gldh=?", Integer.class, wo) == 2
+                && jdbc.queryForObject("SELECT SUM(sl) FROM scjl WHERE gldh=? AND wgzt='Y'", Integer.class, wo) == 2
+                && jdbc.queryForObject("SELECT COUNT(*) FROM yj_form_approval WHERE panel_code='WO_REPORT'"
+                        + " AND form_no=? AND action='SUBMIT' AND result='APPROVED'", Integer.class, reportNo) == 1,
+                "两次真实报工合计两件，重试不增加数量和审批留痕");
+        // 2026-12-16 核对 WO_REPORT 的 yj_field，报工人对应 scjl.ywman。
+        check(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM scjl s JOIN yj_user u ON u.username=s.asp_user1
+                WHERE s.gldh=? AND s.asp_user1=N'admin' AND s.ywman=COALESCE(NULLIF(u.real_name,N''),u.username)
+                """, Integer.class, wo) == 2, "两次报工均使用登录人真实姓名，忽略客户端伪造姓名");
         var head = jdbc.queryForMap("SELECT * FROM qc_first_insp_head WHERE 工单号=? AND 工单行号=1", wo);
         String sj = head.get("单据编号").toString();
         check(mold.equals(head.get("工艺清单单号")) && code.equals(head.get("产品编码"))
@@ -130,6 +176,7 @@ public class FirstInspReportRollbackTest {
                 && jdbc.queryForObject("SELECT COUNT(*) FROM qc_asm_insp_head WHERE 工单号=?", Integer.class, wo) == 0,
                 "报工不补功能，不提前出表观");
         buttons.callButton("WO_REPORT", "弃审", Map.of("编号", reportNo), Map.of());
+        expectRejection(reports, input, "原报工单已撤回");
         buttons.callButton("WO_REPORT", "审核", Map.of("编号", reportNo), Map.of());
         check(jdbc.queryForObject(firstCount, Integer.class, wo) == 1 && jdbc.queryForObject(
                 "SELECT COUNT(*) FROM qc_first_insp_head WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'",
@@ -153,7 +200,7 @@ public class FirstInspReportRollbackTest {
 
         check(drafts.prepare(jdbc.queryForObject(rowId, Long.class, wo, 3)).size() == 2, "有清单和 1PCS 时建工单仍预建两张");
         jdbc.update("UPDATE qc_first_insp_head SET 检验员=N'品质甲' WHERE 工单号=? AND 工单行号=3", wo);
-        reports.submit(Map.of("woNo", wo, "工单行号", 3, "工序", "成型", "数量", 1, "报工人", "admin"));
+        reports.submit(Map.of("woNo", wo, "工单行号", 3, "工序", "成型", "数量", 1, "requestId", requests.get(2)));
         check(jdbc.queryForObject(firstCount, Integer.class, wo) == 3 && "品质甲".equals(jdbc.queryForObject(
                 "SELECT 检验员 FROM qc_first_insp_head WHERE 工单号=? AND 工单行号=3", String.class, wo)),
                 "同行已有首件不重建、不覆盖签名，同单其他行互不影响");
@@ -162,11 +209,10 @@ public class FirstInspReportRollbackTest {
                 "工序", "成型", "报工数量", 1, "报工人", "admin"));
         var saved = buttons.callButton("WO_REPORT", "保存", Map.of("单据日期", LocalDate.now().toString(),
                 "detail", Map.of("items", List.of(line))), Map.of());
-        var pending = Map.of("编号", saved.get("编号"));
-        buttons.callButton("WO_REPORT", "提交审批", pending, Map.of());
-        check(jdbc.queryForObject(firstCount, Integer.class, wo) == 3, "报工待审批时不提前补首件");
-        buttons.callButton("WO_REPORT", "审批通过", pending, Map.of());
-        check(jdbc.queryForObject(firstCount, Integer.class, wo) == 4, "首件在面板作废后，报工审批通过补建");
+        check(jdbc.queryForObject(firstCount, Integer.class, wo) == 3, "电脑草稿保存不提前补首件");
+        var posted = buttons.callButton("WO_REPORT", "提交审批", Map.of("编号", saved.get("编号")), Map.of());
+        check("已审核".equals(posted.get("单据状态")) && jdbc.queryForObject(firstCount, Integer.class, wo) == 4,
+                "首件作废后，电脑提交报工直接生效并补建首件");
         jdbc.update("UPDATE qc_first_insp_head SET asp_cancel='Y' WHERE 工单号=? AND 工单行号=2", wo);
         jdbc.update("UPDATE rd_mold_proc_head SET asp_cancel='Y' WHERE 单据编号=?", mold);
         check(((List<?>) buttons.generateInspFromReportRow(id, "system").get("已出单")).isEmpty(),

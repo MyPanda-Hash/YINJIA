@@ -4,13 +4,13 @@
       <!-- 工具栏（T+ 分组形态） -->
       <div class="tools">
         <span v-for="g in groups" :key="g.name" class="tb-group">
-          <span class="tb-main" :class="{ disabled: isDisabled(g.actions[0]) }" @click="onButton(g.actions[0])">{{ tt(g.name) }}</span>
+          <span class="tb-main" :class="{ disabled: isDisabled(g.actions[0]) }" @click="onButton(g.actions[0])">{{ tt(actionCaption(panelCode, g.name)) }}</span>
           <el-dropdown v-if="g.actions.length > 1" @command="(a) => onButton(a)" trigger="click">
             <span class="tb-caret"><el-icon><ArrowDown /></el-icon></span>
             <template #dropdown>
               <el-dropdown-menu>
                 <el-dropdown-item v-for="a in g.actions.slice(1)" :key="a" :command="a" :disabled="isDisabled(a)">
-                  <span class="act-name">{{ tt(a) }}</span><span v-if="SHORTCUTS[a]" class="act-sc">{{ SHORTCUTS[a] }}</span>
+                  <span class="act-name">{{ tt(actionCaption(panelCode, a)) }}</span><span v-if="SHORTCUTS[a]" class="act-sc">{{ SHORTCUTS[a] }}</span>
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -393,6 +393,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['saved'])
 import { tt } from '@/i18n'
+import { actionCaption } from '@core/panel/actionCaption.js'
 import request from '@core/request'
 import { sourceHintOf, sourceHintText as sourceHintTextOf, sourceHintTitle as sourceHintTitleOf, hasHiddenSourceColumn } from '@core/panel/sourceHint'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -1480,8 +1481,8 @@ async function onButton(action) {
     try {
       const { value } = await ElMessageBox.prompt(
         tt('单据：{no}（当前状态：{st}）').replace('{no}', no).replace('{st}', status.value),
-        tt('{action}确认').replace('{action}', tt(action)),
-        { confirmButtonText: tt('确认{n}').replace('{n}', tt(action)), cancelButtonText: tt('取消'), inputType: 'textarea', inputPlaceholder: tt(action === '审批通过' ? '审批意见（选填）' : '提交说明（选填）') }
+        tt('{action}确认').replace('{action}', tt(actionCaption(panelCode.value, action))),
+        { confirmButtonText: tt('确认{n}').replace('{n}', tt(actionCaption(panelCode.value, action))), cancelButtonText: tt('取消'), inputType: 'textarea', inputPlaceholder: tt(action === '审批通过' ? '审批意见（选填）' : '提交说明（选填）') }
       )
       approvalOpinion = value || ''
     } catch (e) {
@@ -1564,9 +1565,9 @@ async function onButton(action) {
       // 只回一句「该单据已转入ERP」,这里原来无条件报成功 ⇒ 要按 core/views/erpOutcome.js 的口径提示。
       const o = erpOutcome(res)
       if (o.already) ElMessage.warning(erpOutcomeText(o, tt))
-      else ElMessage.success(`「${action}」成功`)
+      else ElMessage.success(panelCode.value === 'WO_REPORT' && action === '提交审批' ? tt('报工已提交并生效') : `「${action}」成功`)
     } else {
-      ElMessage.success(`「${action}」成功`)
+      ElMessage.success(panelCode.value === 'WO_REPORT' && action === '提交审批' ? tt('报工已提交并生效') : `「${action}」成功`)
     }
     if (action === '新增流程' && !isEdit.value) {
       back()

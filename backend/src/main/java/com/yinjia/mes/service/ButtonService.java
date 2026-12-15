@@ -250,7 +250,11 @@ public class ButtonService {
             case "跳检审核" -> skipInspectionAudit(def, formData);
             case "弃审" -> unaudit(def, formData);
             // 审批流(照搬 light-mes:草稿→提交审批→审批中→通过/驳回;弃审全留痕)
-            case "提交审批" -> submitApproval(def, formData);
+            case "提交审批" -> {
+                if (!"WO_REPORT".equals(def.code())) yield submitApproval(def, formData);
+                panelPermissionService.requireButton("WO_REPORT", "提交审批");
+                yield postWorkReport(requireNo(formData));
+            }
             case "审批通过" -> approveApproval(def, formData);
             case "审批驳回" -> rejectApproval(def, formData);
             case "审批情况" -> approvalHistory(def, formData);
@@ -5040,6 +5044,50 @@ public class ButtonService {
     // ---- 审批流(照搬 light-mes PxService):提交/通过/驳回全留痕,防伪校验 ----
 
     /** 提交审批(对外动作:仅草稿/修改中 → 审批中;变更单另有发起人身份与会签前置校验) */
+    /** Mobile entry owns its report permission. Desktop keeps the document submit permission. */
+    @Transactional
+    public Map<String, Object> saveMobileWorkReport(Map<String, Object> line, String token) {
+        panelPermissionService.requireAnyPerm(PagePanelRegistry.MOBILE_REPORT, "报工", "report");
+        String actor = currentUserName();
+        WorkReportReceipt receipt = WorkReportReceipt.of(actor, token, line);
+        String previous = receipt.previous(jdbc);
+        if (previous != null) {
+            var def = registry.panel("WO_REPORT");
+            ensureDocExists(def, previous);
+            if (!"已审核".equals(docStatusOf("WO_REPORT", previous).get("status")))
+                throw new IllegalStateException("原报工单已撤回或状态发生变化，请核对原单 " + previous);
+            return result(def, previous, "已审核");
+        }
+        line.put("报工人", realNameOf(actor));
+        Map<String,Object> head = Map.of("单据日期", LocalDate.now().toString(), "detail", Map.of("items", List.of(line)));
+        Map<String,Object> saved = callButton("WO_REPORT", "保存", head, Map.of());
+        String no = requireNo(saved);
+        Map<String,Object> posted = postWorkReport(no);
+        receipt.recordSuccess(jdbc, no);
+        return posted;
+    }
+
+    private Map<String, Object> postWorkReport(String no) {
+        PanelRegistry.PanelDef def = registry.panel("WO_REPORT");
+        ensureDocExists(def, no);
+        String actor = currentUserName();
+        // Consume the draft once. Validation or downstream errors roll this back with the report.
+        jdbc.queryForList("SELECT doc_no FROM yj_doc_status WITH (UPDLOCK,HOLDLOCK)"
+                + " WHERE panel_code='WO_REPORT' AND doc_no=?", String.class, no);
+        if (!"草稿".equals(docStatusOf(def.code(), no).get("status")))
+            throw new IllegalStateException("仅草稿报工单可提交");
+        ensureDocRequiredFilled(def, no, "提交报工");
+        woReport.validateBeforeSubmit(def.code(), no);
+        int changed = jdbc.update("UPDATE yj_doc_status SET shr=?, shsj=GETDATE(), saved='Y', update_at=GETDATE()"
+                + " WHERE panel_code='WO_REPORT' AND doc_no=? AND NULLIF(shr,N'') IS NULL"
+                + " AND ISNULL(pending,'N')='N' AND ISNULL(canceled,'N')='N'", actor, no);
+        if (changed != 1) throw new IllegalStateException("报工单状态已变化，请刷新");
+        woReport.stampSubmitDate(def.code(), no);
+        runWoAuditHooks(def, no, actor);
+        recordApproval(def.code(), no, "SUBMIT", "APPROVED", "报工提交生效");
+        return result(def, no, "已审核");
+    }
+
     private Map<String, Object> submitApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
         ensureDocExists(def, no);
