@@ -3,6 +3,7 @@ package com.yinjia.mes.service;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -65,67 +66,94 @@ public class WorkOrderBomService {
         return standardOf(productCode);
     }
 
-    /** 临时工单用料(wo_bom):该工单行的子件行;没有返回空 Bom */
-    public Bom tempOfRow(Object rowId) {
-        long id = longOf(rowId);
-        if (id <= 0) return new Bom("", "", "", "", List.of());
-        List<Map<String, Object>> lines = jdbc.queryForList(
-                "SELECT b.id AS 子件行id, ISNULL(b.行序,0) AS 行序, ISNULL(b.子件编码,N'') AS 子件编码,"
-                        + " ISNULL(b.子件名称,N'') AS 子件名称,"
-                        // 规格/单位:BOM 上优先,没填时回落到存货档案(与标准 BOM 同口径)
-                        + " ISNULL(NULLIF(ISNULL(b.子件规格,N''),N''), ISNULL(i.规格型号,N'')) AS 子件规格,"
-                        + " ISNULL(NULLIF(ISNULL(b.计量单位,N''),N''), ISNULL(i.计量单位,N'')) AS 计量单位,"
-                        + " ISNULL(b.标准用量,0) AS 标准用量, ISNULL(b.损耗量,0) AS 损耗量,"
-                        + " ISNULL(b.行备注,N'') AS 备注"
-                        + " FROM dbo.wo_bom b"
-                        + " LEFT JOIN dbo.bs_inv i ON i.存货编码 = b.子件编码 AND ISNULL(i.asp_cancel,'N') <> 'Y'"
-                        + " WHERE b.工单行id = ? AND ISNULL(b.asp_cancel,'N') <> 'Y'"
-                        + "   AND ISNULL(b.子件编码,N'') <> N''"
-                        + " ORDER BY ISNULL(b.行序,999), b.id", id);
-        return lines.isEmpty()
-                ? new Bom("", "", "", "", List.of())
-                : new Bom("临时工单", "", "", "", lines);
+    /** 一次查出所有指定工单行的临时子件，缺少临时子件的产品再成批读取标准版。 */
+    public Map<Long, Bom> ofRows(Map<Long, String> products) {
+        var temporary = temporaryBoms(products.keySet().stream().map(Object::toString).toList());
+        var codes = products.entrySet().stream()
+                .filter(e -> !temporary.containsKey(e.getKey().toString()))
+                .map(e -> str(e.getValue())).toList();
+        var standard = standardBoms(codes);
+        var result = new LinkedHashMap<Long, Bom>();
+        products.forEach((id, product) -> result.put(id, temporary.getOrDefault(id.toString(),
+                standard.getOrDefault(str(product), empty()))));
+        return result;
     }
 
-    /**
-     * 产品标准组装物料清单(bs_asm_bom,工序=组装)。
-     *
-     * <p>排序与报工端/领料端既有口径**逐字一致**:默认BOM='是' → 版本号 DESC → 单据编号 DESC
-     * (见 {@code MobilePickController.latestAsmBom} 历史注释:补单号兜底是因为同产品可能同日建两版、
-     * 版本号相同,只按版本号排两端会取到不同的一张)。只认 工序='组装' + 未作废 + 状态≠停用。
-     */
+    public Bom tempOfRow(Object rowId) {
+        long id = longOf(rowId);
+        if (id <= 0) return empty();
+        String key = Long.toString(id);
+        return temporaryBoms(List.of(key)).getOrDefault(key, empty());
+    }
+
+    private static Bom empty() {
+        return new Bom("", "", "", "", List.of());
+    }
+
+    // 单行、汇总同用一份取数口径。存货档案中同码历史重复行不得把 BOM 用量翻倍。
+    private static final String DETAIL = """
+            d.id AS 子件行id, ISNULL(d.行序,0) AS 行序, ISNULL(d.子件编码,N'') AS 子件编码,
+            ISNULL(d.子件名称,N'') AS 子件名称,
+            ISNULL(NULLIF(d.子件规格,N''), ISNULL(i.规格型号,N'')) AS 子件规格,
+            ISNULL(NULLIF(d.计量单位,N''), ISNULL(i.计量单位,N'')) AS 计量单位,
+            ISNULL(d.标准用量,0) AS 标准用量, ISNULL(d.损耗量,0) AS 损耗量,
+            ISNULL(d.行备注,N'') AS 备注
+            """;
+    private static final String INVENTORY = """
+            OUTER APPLY (
+              SELECT TOP 1 inv.规格型号, inv.计量单位 FROM dbo.bs_inv inv
+              WHERE inv.存货编码 = d.子件编码 AND ISNULL(inv.asp_cancel,'N') <> 'Y'
+              ORDER BY inv.id
+            ) i
+            WHERE ISNULL(d.asp_cancel,'N') <> 'Y' AND ISNULL(d.子件编码,N'') <> N''
+            ORDER BY q.requestKey, ISNULL(d.行序,999), d.id
+            """;
+
+    private Map<String,Bom> temporaryBoms(Collection<String> ids) {
+        var rows = BomBatch.query(jdbc, ids, List::of, "(CAST(? AS bigint))",
+                "SELECT q.requestKey, " + DETAIL + """
+                FROM (VALUES {keys}) q(requestKey)
+                JOIN dbo.wo_bom d ON d.工单行id = q.requestKey
+                """ + INVENTORY);
+        var result = new LinkedHashMap<String,Bom>();
+        rows.forEach((id, lines) -> result.put(id, new Bom("临时工单", "", "", "", lines)));
+        return result;
+    }
+
     public Bom standardOf(String productCode) {
-        String code = productCode == null ? "" : productCode.trim();
-        if (code.isEmpty()) return new Bom("", "", "", "", List.of());
-        List<Map<String, Object>> docs = jdbc.queryForList(
-                "SELECT TOP 1 b.单据编号, ISNULL(b.版本号,N'') AS 版本号, ISNULL(b.来源,N'') AS 来源"
-                        + " FROM dbo.bs_asm_bom b"
-                        + " WHERE b.产品编码 = ? AND b.工序 = N'组装' AND ISNULL(b.asp_cancel,'N') <> 'Y'"
-                        + "   AND ISNULL(b.状态,N'启用') <> N'停用'"
-                        // 2026-11-18:整张清单被「删除单据」作废(yj_doc_status.canceled='Y')后不能再参与领料/报工取数。
-                        // 行还在表里(作废只写状态,不删行),只看 asp_cancel 会把废单当有效 BOM 取走。
-                        + "   AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code = 'ASM_BOM'"
-                        + "       AND s.doc_no = b.单据编号 AND s.canceled = 'Y')"
-                        + " GROUP BY b.单据编号, b.版本号, b.默认BOM, b.来源"
-                        + " ORDER BY CASE WHEN ISNULL(b.默认BOM,N'') = N'是' THEN 0 ELSE 1 END,"
-                        + " b.版本号 DESC, b.单据编号 DESC", code);
-        if (docs.isEmpty()) return new Bom("", "", "", "", List.of());
-        Map<String, Object> doc = docs.get(0);
-        String bomNo = str(doc.get("单据编号"));
-        List<Map<String, Object>> lines = jdbc.queryForList(
-                "SELECT d.id AS 子件行id, ISNULL(d.行序,0) AS 行序, ISNULL(d.子件编码,N'') AS 子件编码,"
-                        + " ISNULL(d.子件名称,N'') AS 子件名称,"
-                        + " ISNULL(NULLIF(ISNULL(d.子件规格,N''),N''), ISNULL(i.规格型号,N'')) AS 子件规格,"
-                        + " ISNULL(NULLIF(ISNULL(d.计量单位,N''),N''), ISNULL(i.计量单位,N'')) AS 计量单位,"
-                        + " ISNULL(d.标准用量,0) AS 标准用量, ISNULL(d.损耗量,0) AS 损耗量,"
-                        + " ISNULL(d.行备注,N'') AS 备注"
-                        + " FROM dbo.bs_asm_bom d"
-                        + " LEFT JOIN dbo.bs_inv i ON i.存货编码 = d.子件编码 AND ISNULL(i.asp_cancel,'N') <> 'Y'"
-                        + " WHERE d.单据编号 = ? AND ISNULL(d.asp_cancel,'N') <> 'Y'"
-                        + "   AND ISNULL(d.子件编码,N'') <> N''"
-                        + " ORDER BY ISNULL(d.行序,999), d.id", bomNo);
-        if (lines.isEmpty()) return new Bom("", "", "", "", List.of());
-        return new Bom("标准BOM", bomNo, str(doc.get("版本号")), str(doc.get("来源")), lines);
+        String code = str(productCode);
+        return standardBoms(List.of(code)).getOrDefault(code, empty());
+    }
+
+    /** 标准组装 BOM 按默认、版本号、单号排序，排除整单作废、行作废与停用。 */
+    private Map<String,Bom> standardBoms(Collection<String> codes) {
+        var rows = BomBatch.query(jdbc, codes, List::of, "(CAST(? AS nvarchar(4000)))",
+                "SELECT q.requestKey, h.单据编号, h.版本号, h.来源, " + DETAIL + """
+                FROM (VALUES {keys}) q(requestKey)
+                CROSS APPLY (
+                   SELECT TOP 1 b.单据编号, b.版本号, b.来源
+                   FROM dbo.bs_asm_bom b
+                   WHERE b.产品编码 = q.requestKey AND b.工序 = N'组装' AND ISNULL(b.asp_cancel,'N') <> 'Y'
+                     AND ISNULL(b.状态,N'启用') <> N'停用'
+                     AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code = 'ASM_BOM'
+                                     AND s.doc_no = b.单据编号 AND s.canceled = 'Y')
+                   ORDER BY CASE WHEN ISNULL(b.默认BOM,N'') = N'是' THEN 0 ELSE 1 END,
+                            b.版本号 DESC, b.单据编号 DESC
+                ) h
+                JOIN dbo.bs_asm_bom d ON d.单据编号 = h.单据编号
+                """ + INVENTORY);
+        var result = new LinkedHashMap<String,Bom>();
+        rows.forEach((code, lines) -> {
+            var head = lines.getFirst();
+            var bom = new Bom("标准BOM", str(head.get("单据编号")), str(head.get("版本号")), str(head.get("来源")), lines);
+            lines.forEach(line -> {
+                line.remove("单据编号");
+                line.remove("版本号");
+                line.remove("来源");
+            });
+            result.put(code, bom);
+        });
+        return result;
     }
 
     /** 只读端点/弹窗用的 JSON 结构(键名与前端约定一致;行结构与两个 BOM 来源统一) */

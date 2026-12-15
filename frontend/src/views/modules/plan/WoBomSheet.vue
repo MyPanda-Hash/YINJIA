@@ -1,6 +1,11 @@
 <template>
   <div class="wbs-page">
-    <section class="wbs-card">
+    <el-radio-group v-if="allowSummary" v-model="tab" class="wbs-tabs">
+      <el-radio-button value="summary">{{ tt('已排产汇总') }}</el-radio-button>
+      <el-radio-button value="single">{{ tt('按工单查看') }}</el-radio-button>
+    </el-radio-group>
+    <ScheduledBom v-if="allowSummary && tab === 'summary'" />
+    <section v-else class="wbs-card">
       <form class="wbs-row" @submit.prevent="reload">
         <strong>{{ tt('工单物料表') }}</strong>
         <el-input v-model="keyword" class="wbs-kw" autofocus clearable
@@ -35,17 +40,29 @@
         </el-table-column>
       </el-table>
     </section>
-    <WoBomPreview v-if="selected" :key="selected.行id" :row="selected" />
+    <WoBomPreview v-if="selected && (!allowSummary || tab === 'single')" :key="selected.行id" :row="selected" />
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { useUserStore } from '@/stores/user'
+import { canQueryScheduled } from '@/business/scheduledBom'
+import ScheduledBom from './ScheduledBom.vue'
 import { Select } from '@element-plus/icons-vue'
 import request from '@core/request'
 import { errMsg, unwrapStrict } from '@/business/engine'
 import { tt } from '@/i18n'
 import WoBomPreview from './WoBomPreview.vue'
+
+const user = useUserStore()
+const route = useRoute()
+const allowSummary = computed(() => canQueryScheduled(user))
+const tab = ref('summary')
+watch(() => route.fullPath, () => {
+  if (route.meta.code === 'woBomSheet' && route.query.summary) tab.value = 'summary'
+})
 
 const keyword = ref('')
 const selected = ref(null)
@@ -89,6 +106,7 @@ async function reload() {
 
 <style scoped>
 .wbs-page { padding: 14px; }
+.wbs-tabs { margin-bottom: 12px; }
 .wbs-card { padding: 16px; background: white; border: 1px solid #e4e7ed; border-radius: 6px; margin-bottom: 12px; }
 .wbs-row { display: flex; gap: 12px; align-items: center; }
 .wbs-kw { max-width: 360px; }

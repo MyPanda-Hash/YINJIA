@@ -343,6 +343,7 @@ public final class PagePanelRegistry {
             {"view",  "可见"},
             {"query", "查询"},
             {"print", "打印"},
+            {"export", "导出"},
     };
 
     private static final String[][] ORDER_CONVERT_ACTIONS = {

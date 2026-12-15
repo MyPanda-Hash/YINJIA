@@ -78,6 +78,11 @@
       <div class="sb-head">
         <span class="sb-block-title">② {{ mode === 'today' ? tt('今日已排产') : tt('全部已排产') }}</span>
         <el-switch v-model="allMode" :active-text="tt('全部')" @change="loadToday" />
+        <el-button v-if="allMode && !embedded && canQueryScheduled(user)" type="primary" size="small" plain
+                   @click="$router.push({ path: '/prod/plan/woBomSheet', query: {
+                     summary: '1', keyword: todayKw, line: todayLine, status: todayStatus } })">
+          {{ tt('已排产汇总') }}
+        </el-button>
         <div class="sb-actions">
           <!-- 改线(2026-10-07):已排产工单重开排线弹窗改后续各道的预排线(首道线锁定) -->
           <el-button v-if="canAssign" size="small" type="primary" plain :disabled="checkedToday.length !== 1" @click="openPlan(checkedToday[0], true)">
@@ -165,6 +170,7 @@ import { canDo, canDoAny } from '@core/auth/panelAccess'
 import ProcessRoutePlanDialog from './ProcessRoutePlanDialog.vue'
 import ScheduleBatchDialog from './ScheduleBatchDialog.vue'
 import { filterScheduled, isFiltering } from '@/business/scheduleFilter'
+import { canQueryScheduled } from '@/business/scheduledBom'
 import { toggleRowOnRowClick } from '@/business/rowSelect'
 
 /**

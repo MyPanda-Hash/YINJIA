@@ -1,0 +1,43 @@
+import { canDo, canViewPanel } from '../core/auth/panelAccess.js'
+
+const panel = 'WO_BOM_SHEET'
+export const canQueryScheduled = user => canViewPanel(user, panel) && canDo(user, panel, 'query')
+export const canExportScheduled = user => canQueryScheduled(user) && canDo(user, panel, 'export')
+
+export function scheduledFilters(query = {}) {
+  return { 关键字: query.keyword || '', 生产线: query.line || '', 生产状态: query.status || '',
+    生产车间: '', 开始日期: '', 结束日期: '' }
+}
+
+export const summaryFields = ['物料编码', '物料名称', '规格型号', '单位', '总计划用量', '来源工单行数']
+const orderFields = ['工单号', '工单行号', '批次号', '产品编码', '产品名称', '排产数量']
+const sourceFields = ['清单来源', '组装清单号', '组装版本', '组装行序', '混料清单号', '混料版本', '清单行序']
+const otherFields = ['生产车间', '生产线', '预开工日', '生产状态', '行id']
+export const detailFields = [...orderFields, '半成品编码', '半成品单耗', '单耗', '原单位',
+  '行需求', '单位', '损耗量', ...sourceFields, ...otherFields]
+export const issueFields = ['异常原因', '类别', ...orderFields, '半成品编码', '物料编码', '物料名称',
+  '单耗', '原单位', ...sourceFields, ...otherFields]
+
+const translatable = new Set(['清单来源', '类别', '生产状态', '异常原因'])
+export function displayField(row, key, tt) {
+  const value = row[key] ?? ''
+  return translatable.has(key) && value ? tt(value) : value
+}
+
+// 三张工作表始终从同一份完整结果生成，数字保留为数值，编码、批号、版本保留原文。
+export function scheduledWorkbook({ 汇总, 异常 }, xlsx, tt) {
+  const { utils } = xlsx
+  const book = utils.book_new()
+  function sheet(title, fields, rows) {
+    const cells = [fields.map(key => tt(key)), ...rows.map(r => fields.map(key => displayField(r, key, tt)))]
+    const ws = utils.aoa_to_sheet(cells)
+    ws['!cols'] = fields.map(key => ({ wch: Math.max(18, tt(key).length + 4,
+      ['物料名称', '产品名称', '规格型号', '异常原因'].includes(key) ? 40 : 22) }))
+    ws['!autofilter'] = { ref: ws['!ref'] }
+    utils.book_append_sheet(book, ws, tt(title))
+  }
+  sheet('已排产汇总', ['类别', ...summaryFields], 汇总)
+  sheet('来源明细', ['类别', '物料编码', '物料名称', '规格型号', ...detailFields], 汇总.flatMap(r => r.明细))
+  sheet('异常明细', issueFields, 异常)
+  return book
+}

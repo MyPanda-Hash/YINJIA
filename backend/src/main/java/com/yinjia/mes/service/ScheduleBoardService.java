@@ -993,6 +993,8 @@ public class ScheduleBoardService {
         final String lineQtyToday = planQtyExpr(curOpToday);
         return jdbc.queryForList(
                 "SELECT ISNULL(p.scx,N'') AS 生产线, p.pl_no AS 加工单号, p.id AS 行id, p.pl_xc AS 工单行号,"
+                        + " ISNULL((SELECT MAX(ws.生产车间) FROM dbo.bs_prod_line ws"
+                        + "         WHERE ws.生产线=p.scx AND ISNULL(ws.asp_cancel,'N')<>'Y'),N'') AS 生产车间,"
                         + " ISNULL(p.[批次号],N'') AS 批次号, ISNULL(p.lb,N'') AS 排产班组,"
                         // 产品 / 品名 / 型号(2026-10-21 用户口径「快速排产看不到已排单的型号,需要增加对应的产品
                         // 还有规格型号」):已排产列表此前只有单号+数量,看不出排的是哪个产品、什么规格 ——

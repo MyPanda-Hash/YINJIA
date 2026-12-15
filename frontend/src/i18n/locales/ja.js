@@ -1,7 +1,9 @@
 /** 自动合并(ours+theirs 词条并集) */
+import { ja as scheduledBom } from '../scheduledBom.js'
 import { ja as selfmadePhoto } from '../selfmadePhoto.js'
 export default {
   biz: {
+    ...scheduledBom,
     ...selfmadePhoto,
     '请输入编号': '番号を入力してください',
     '单据编号过长': '伝票番号が長すぎます',

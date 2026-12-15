@@ -88,7 +88,7 @@ test('③ 存量回填每产品只取「最新那张配方」,不逐张贪最后
 
 test('④ 取数端(MixBomService)不再按烧结类型优先,同产品多张时取最新', () => {
   assert.ok(!/烧结类型\],N''\) = N'烧结工艺清单'/.test(mixBom), '取数排序里不许再「烧结工艺清单优先」')
-  const body = methodBody(mixBom, 'public Doc of(')
+  const body = methodBody(mixBom, 'public Map<String,Doc> ofProducts(')
   assert.match(body, /ORDER BY MAX\(ISNULL\(b\.\[版本号\]/, '遗留多张时按版本号倒序 = 取最新那张')
   // 有效清单口径不变:未作废 + 未停用 + 没被「删除单据」作废
   assert.match(body, /状态\],N'启用'\) <> N'停用'/, '停用的清单不参与取数')

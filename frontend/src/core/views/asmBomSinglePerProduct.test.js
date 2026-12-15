@@ -73,7 +73,7 @@ test('③ 存量回填组装侧也按「每产品最近归档那张」,不逐张
 })
 
 test('④ 扫码领料取数排序不动:仍按 未停用 → 默认BOM=是 → 版本号 → 单号', () => {
-  const body = methodBody(bomSvc, 'public Bom standardOf(')
+  const body = methodBody(bomSvc, 'private Map<String,Bom> standardBoms(')
   assert.match(body, /默认BOM,N''\) = N'是' THEN 0 ELSE 1 END/, '默认BOM 仍是第一判据(单张化保留的就是它)')
   assert.match(body, /b\.版本号 DESC/, '其次版本号倒序 = 取最新版本')
   assert.match(body, /b\.单据编号 DESC/, '同版本再按单号倒序,保证确定性')

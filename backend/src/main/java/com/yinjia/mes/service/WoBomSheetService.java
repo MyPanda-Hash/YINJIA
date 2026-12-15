@@ -245,12 +245,16 @@ public class WoBomSheetService {
     }
 
     /** 组装 BOM 里的直属半成品(编码以 `**TB` 结尾) */
+    static boolean isSemi(String code) {
+        return trim(code).toUpperCase(java.util.Locale.ROOT).endsWith(SEMI_MARK);
+    }
+
     private static List<Map<String, Object>> semisOf(WorkOrderBomService.Bom bom) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (bom == null || bom.isEmpty()) return out;
         for (Map<String, Object> b : bom.lines()) {
             String code = trim(b.get("子件编码"));
-            if (!code.toUpperCase(java.util.Locale.ROOT).endsWith(SEMI_MARK)) continue;
+            if (!isSemi(code)) continue;
             out.add(b);
         }
         return out;

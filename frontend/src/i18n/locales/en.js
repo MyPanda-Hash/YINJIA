@@ -1,4 +1,5 @@
 /** 自动合并(ours+theirs 词条并集) */
+import { en as scheduledBom } from '../scheduledBom.js'
 import { en as selfmadePhoto } from '../selfmadePhoto.js'
 export default {
   locale: {
@@ -46,6 +47,7 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    ...scheduledBom,
     ...selfmadePhoto,
     '单据编号过长': 'Document number is too long',
     '已有审批记录的单据编号不能更改或复用': 'Document numbers with approval history cannot be changed or reused.',

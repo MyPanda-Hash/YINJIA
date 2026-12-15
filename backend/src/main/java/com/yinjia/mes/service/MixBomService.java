@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -107,27 +108,12 @@ public class MixBomService {
      * @return 永远非 null;没维护时 {@link Doc#isEmpty()} = true(调用方据此给"没有维护用料"的提示)
      */
     public Doc of(String productCode) {
-        List<String> codes = candidates(productCode);
-        if (codes.isEmpty()) return emptyDoc();
-        String in = String.join(",", java.util.Collections.nCopies(codes.size(), "?"));
-        // 有效清单 = 未作废(行) + 未停用 + 没被「删除单据」作废(yj_doc_status.canceled='Y',
-         // 作废只写状态不删行,只看 asp_cancel 会把废单当有效清单取走 —— 与 WorkOrderBomService 同口径)。
-        List<Map<String, Object>> docs = jdbc.queryForList(
-                "SELECT TOP 1 b.[单据编号] AS no, b.[产品编号] AS prod, ISNULL(b.[产品名称],N'') AS pname,"
-                        + " ISNULL(b.[烧结类型],N'') AS stype, ISNULL(b.[来源单号],N'') AS src,"
-                        + " MAX(ISNULL(b.[版本号],N'')) AS ver"
-                        + " FROM dbo.bs_mix_bom b"
-                        + " WHERE b.[产品编号] IN (" + in + ")"
-                        + "   AND ISNULL(b.asp_cancel,'N') <> 'Y'"
-                        + "   AND ISNULL(b.[状态],N'启用') <> N'停用'"
-                        + "   AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code = 'MIX_BOM'"
-                        + "       AND s.doc_no = b.[单据编号] AND s.canceled = 'Y')"
-                        + " GROUP BY b.[单据编号], b.[产品编号], b.[产品名称], b.[烧结类型], b.[来源单号]"
-                        // 一个产品只该有一张(2026-12-04 口径);真出现多张时按「最新那张」取:
-                        // 版本号(源配方单的版本,V+日期,倒序即最新)→ 单据编号倒序。
-                        + " ORDER BY MAX(ISNULL(b.[版本号],N'')) DESC, b.[单据编号] DESC",
-                codes.toArray());
-        if (docs.isEmpty()) {
+        String code = str(productCode);
+        Doc doc = ofProducts(List.of(code)).get(code);
+        if (doc != null) return doc;
+        List<String> codes = candidates(code);
+        if (!codes.isEmpty()) {
+            String in = String.join(",", java.util.Collections.nCopies(codes.size(), "?"));
             List<Map<String, Object>> orphans = jdbc.queryForList(
                     "SELECT TOP 1 b.[单据编号] AS no FROM dbo.bs_mix_bom b"
                             + " WHERE b.[产品编号] IN (" + in + ")"
@@ -135,25 +121,49 @@ public class MixBomService {
                             + "   AND ISNULL(b.[状态],N'启用') <> N'停用'",
                     codes.toArray());
             if (!orphans.isEmpty()) {
-                // 有清单但被「删除单据」作废了:把原因说清楚,别让人以为是"没维护"
-                throw new IllegalStateException("该产品的混料物料清单「" + str(orphans.get(0).get("no"))
+                throw new IllegalStateException("该产品的混料物料清单「" + str(orphans.getFirst().get("no"))
                         + "」已被删除,不能再取料:请到 数据建模 → 物料及价格 → 混料物料清单 重新维护"
                         + "(或重新归档对应烧结工艺清单)");
             }
-            return emptyDoc();
         }
-        Map<String, Object> doc = docs.get(0);
-        // 表头「版本号」= 产生这张清单的烧结工艺清单的版本号(2026-12-06 用户口径「混料物料清单要把烧结
-        // 工艺清单的版本号也带入表头」)。历史清单(2026-12-06 之前同步的)这一格可能是空的 ——
-        // 那时 INSERT 里还没带版本号,或源单当时没填:这里按「来源单号」回查源烧结单补出,
-        // 否则扫码混料纸面的「配方版本号」会永远空着(用户要的正是它)。
-        // 存量数据由 tools/migrate-mix-bom-version-20261206.sql 一次性覆盖补齐,这里只是兜底。
-        String ver = str(doc.get("ver"));
-        if (ver.isEmpty()) ver = sourceVersionOf(str(doc.get("src")));
-        Doc head = new Doc(str(doc.get("no")), str(doc.get("prod")), str(doc.get("pname")),
-                str(doc.get("stype")), str(doc.get("src")), ver, List.of());
-        return new Doc(head.docNo(), head.productCode(), head.productName(), head.sinterType(),
-                head.sourceNo(), head.version(), linesOf(head.docNo()));
+        return emptyDoc();
+    }
+
+    /** 批量读取与单行共用最新有效版本。无有效版本的半成品留给汇总页逐行标异常。 */
+    public Map<String,Doc> ofProducts(Collection<String> products) {
+        String col = "CAST(? AS nvarchar(4000))";
+        var heads = BomBatch.query(jdbc, products, code -> {
+            var keys = new ArrayList<>(candidates(code));
+            while (keys.size() < 3) keys.add(code);
+            return keys;
+        }, "(" + col + "," + col + "," + col + ")", """
+                SELECT q.requestKey, h.* FROM (VALUES {keys}) q(requestKey,baseCode,plainCode)
+                CROSS APPLY (
+                  SELECT TOP 1 b.[单据编号] AS no, b.[产品编号] AS prod, ISNULL(b.[产品名称],N'') AS pname,
+                    ISNULL(b.[烧结类型],N'') AS stype, ISNULL(b.[来源单号],N'') AS src,
+                    MAX(ISNULL(b.[版本号],N'')) AS ver
+                  FROM dbo.bs_mix_bom b
+                  WHERE b.[产品编号] IN (q.requestKey,q.baseCode,q.plainCode)
+                    AND ISNULL(b.asp_cancel,'N') <> 'Y' AND ISNULL(b.[状态],N'启用') <> N'停用'
+                    AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code = 'MIX_BOM'
+                                    AND s.doc_no = b.[单据编号] AND s.canceled = 'Y')
+                  GROUP BY b.[单据编号], b.[产品编号], b.[产品名称], b.[烧结类型], b.[来源单号]
+                  ORDER BY MAX(ISNULL(b.[版本号],N'')) DESC, b.[单据编号] DESC
+                ) h
+                """);
+        var byNo = linesByDoc(heads.values().stream().map(rows -> str(rows.getFirst().get("no"))).toList());
+        var result = new LinkedHashMap<String,Doc>();
+        var versions = new java.util.HashMap<String,String>();
+        heads.forEach((code, rows) -> {
+            var doc = rows.getFirst();
+            String no = str(doc.get("no"));
+            String src = str(doc.get("src"));
+            String ver = str(doc.get("ver"));
+            if (ver.isEmpty()) ver = versions.computeIfAbsent(src, this::sourceVersionOf);
+            result.put(code, new Doc(no, str(doc.get("prod")), str(doc.get("pname")),
+                    str(doc.get("stype")), src, ver, byNo.getOrDefault(no, List.of())));
+        });
+        return result;
     }
 
     /**
@@ -208,22 +218,30 @@ public class MixBomService {
     /** 按清单单据编号取明细行(供 {@link #of(String)} 内部使用;也便于回填/自检直接按号取) */
     public List<Map<String, Object>> linesOf(String docNo) {
         String no = str(docNo);
-        if (no.isEmpty()) return List.of();
-        // 迁移没跑时(缺「超额数量」列)读不到现场调过的比例,按默认 3% 算 ——
-        // 不能让扫码/领料因为少一列整段 500(代价是现场改的 5% 暂时不生效,日志会点名)。
+        return linesByDoc(List.of(no)).getOrDefault(no, List.of());
+    }
+
+    private Map<String,List<Map<String,Object>>> linesByDoc(List<String> docs) {
+        if (docs.isEmpty()) return Map.of();
         String overExpr = hasOverageColumn() ? "ISNULL(b.[超额数量], N'3')" : "N'3'";
-        List<Map<String, Object>> raw = jdbc.queryForList(
-                "SELECT ISNULL(b.[行序],0) AS seq, ISNULL(b.[物料种类],N'') AS kind,"
-                        + " ISNULL(b.[物料编号],N'') AS code, ISNULL(b.[物料名称],N'') AS name,"
-                        + " ISNULL(b.[添加比例],N'') AS ratio, ISNULL(b.[单支含量g],N'') AS content,"
-                        + " ISNULL(b.[设计添加量],N'') AS design, ISNULL(b.[行备注],N'') AS memo,"
-                        + " " + overExpr + " AS overage,"
-                        + " ISNULL(i.[存货名称],N'') AS invName, ISNULL(i.[规格型号],N'') AS invSpec,"
-                        + " ISNULL(i.[计量单位],N'') AS invUnit"
-                        + " FROM dbo.bs_mix_bom b"
-                        + " LEFT JOIN dbo.bs_inv i ON i.[存货编码] = b.[物料编号] AND ISNULL(i.asp_cancel,'N') <> 'Y'"
-                        + " WHERE b.[单据编号] = ? AND ISNULL(b.asp_cancel,'N') <> 'Y'"
-                        + " ORDER BY ISNULL(b.[行序],999), b.id", no);
+        var raw = BomBatch.query(jdbc, docs, List::of, "(CAST(? AS nvarchar(4000)))",
+                "SELECT q.requestKey, " + overExpr + " AS overage, " + """
+                ISNULL(b.[行序],0) AS seq, ISNULL(b.[物料种类],N'') AS kind,
+                ISNULL(b.[物料编号],N'') AS code, ISNULL(b.[物料名称],N'') AS name,
+                ISNULL(b.[添加比例],N'') AS ratio, ISNULL(b.[单支含量g],N'') AS content,
+                ISNULL(b.[设计添加量],N'') AS design, ISNULL(b.[行备注],N'') AS memo,
+                ISNULL(i.[存货名称],N'') AS invName, ISNULL(i.[规格型号],N'') AS invSpec,
+                ISNULL(i.[计量单位],N'') AS invUnit
+                FROM (VALUES {keys}) q(requestKey)
+                JOIN dbo.bs_mix_bom b ON b.[单据编号] = q.requestKey AND ISNULL(b.asp_cancel,'N') <> 'Y'
+                LEFT JOIN dbo.bs_inv i ON i.[存货编码] = b.[物料编号] AND ISNULL(i.asp_cancel,'N') <> 'Y'
+                ORDER BY q.requestKey, ISNULL(b.[行序],999), b.id, i.id
+                """);
+        raw.replaceAll((no, rows) -> normalizeLines(rows));
+        return raw;
+    }
+
+    private static List<Map<String,Object>> normalizeLines(List<Map<String,Object>> raw) {
         List<Map<String, Object>> out = new ArrayList<>();
         java.util.Set<String> seen = new LinkedHashSet<>();
         for (Map<String, Object> r : raw) {
