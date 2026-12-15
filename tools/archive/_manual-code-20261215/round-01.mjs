@@ -1,0 +1,5 @@
+const task = await createTaskSpace('yinjia-manual-code-20261215')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:54239/manual')
+await page.waitForFunction(()=>document.body.innerText.includes('其他领料'), undefined, {timeout:15000})
+console.log(await page.snapshot())

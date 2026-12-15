@@ -1,0 +1,5 @@
+const task = await useTaskSpace('yinjia-manual-code-20261215')
+const page = task.page('p1')
+await page.reload()
+console.log(await page.evaluate(async()=>{try {await import('/@id/virtual:manual-code');return 'loaded'} catch(e){return e.message}}))
+console.log(await page.snapshot())
