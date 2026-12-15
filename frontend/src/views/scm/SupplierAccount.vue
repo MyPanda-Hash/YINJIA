@@ -41,15 +41,16 @@
       <span class="sa-defaults-sep">~</span>
       <el-date-picker v-model="defaults.dateTo" type="date" size="small" value-format="YYYY-MM-DD"
         :placeholder="tt('至今')" clearable style="width: 140px" />
-      <!-- 供应商打印最高超额比例(2026-12-15 用户口径「供应商采购订单打印送货单和材料码(在供应商权限配置里面设置)只能超额打20%」):
-           默认 20%;供应商打印送货单/材料码时最多按订单数量超额这个比例;每家账号可单独覆盖 -->
+      <!-- 打印最高超额比例(2026-12-15 用户口径「供应商采购订单打印送货单和材料码(在供应商权限配置里面设置)只能超额打20%」
+           + 同日第二轮「内部账号也做限制」):默认 20%;所有账号打印送货单/材料码时最多按订单数量超额这个比例;
+           每家供应商账号可单独覆盖,内部账号用全局默认 -->
       <span class="sa-defaults-l">{{ tt('最高超额比例') }}</span>
       <el-input-number v-model="defaults.overRatioPct" size="small" :min="0" :max="50" :step="1"
         :controls="false" style="width: 96px" />
       <span class="sa-defaults-sep">%</span>
       <el-button size="small" type="primary" :loading="defaultsSaving" @click="saveDefaults">{{ tt('保存默认配置') }}</el-button>
       <span class="sa-hint">{{ tt('全局默认：供应商采购打印只显示这个时间段的单据；每家供应商可在自己的账号上单独覆盖（供应商改完会自动保存）。') }}</span>
-      <span class="sa-hint sa-hint-full">{{ tt('供应商打印最高超额比例（0~50%，默认 20%）；打印送货单和材料码时最多可按订单数量超额这个比例，每家供应商可单独覆盖。') }}</span>
+      <span class="sa-hint sa-hint-full">{{ tt('打印最高超额比例（0~50%，默认 20%）；所有账号打印送货单和材料码时最多可按订单数量超额这个比例，每家供应商可单独覆盖。') }}</span>
     </div>
 
     <!-- 顶部统计 -->

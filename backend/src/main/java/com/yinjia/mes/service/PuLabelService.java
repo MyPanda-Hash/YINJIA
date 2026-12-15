@@ -70,8 +70,9 @@ public class PuLabelService {
     private final FormNoService formNoService;
     private final BatchService batchService;
     /**
-     * 供应商会话识别 + 供应商权限配置里的「最高超额比例」(2026-12-15)。
-     * 供应商打印材料码按它封顶(不再吃内部账号的 receive_over_ratio);内部账号口径不变。
+     * 供应商权限配置里的「最高超额比例」(2026-12-15)。
+     * 材料码打印按它封顶:供应商账号用账号覆盖→全局默认,内部账号用全局默认
+     * (同日第二轮用户口径「内部账号也做限制」;不再吃 receive_over_ratio)。
      */
     private final SupplierPortalService supplierPortal;
 
@@ -83,9 +84,9 @@ public class PuLabelService {
         this.supplierPortal = supplierPortal;
     }
 
-    /** 本次会话若为供应商账号,返回其生效的最高超额比例;内部账号返回 null */
-    private Double supplierLimitRatio() {
-        return supplierPortal.currentSupplierPrintRatio();
+    /** 当前会话生效的最高超额比例(所有账号都有;供应商账号可被账号覆盖) */
+    private double printOverRatio() {
+        return supplierPortal.currentPrintOverRatio();
     }
 
     // ==================== ① 打印弹窗取数 ====================
@@ -103,8 +104,7 @@ public class PuLabelService {
         if (head == null) throw new IllegalArgumentException("采购订单不存在:" + orderNo);
         String supplierCode = str(head.get("supplierCode"));
 
-        Double supplierRatio = supplierLimitRatio();
-        double ratio = supplierRatio != null ? supplierRatio : batchService.overRatio();
+        double ratio = printOverRatio();
         Map<String, Double> sentByKey = batchService.sentByLineKey(PANEL, orderNo);
         Map<String, Double> returnedByLine = batchService.returnedByOrderLine(orderNo);
         List<Map<String, Object>> labels = labelRows(orderNo);
@@ -168,8 +168,8 @@ public class PuLabelService {
         out.put("供应商", head.get("supplier"));
         out.put("单据日期", head.get("docDate"));
         out.put("overRatio", ratio);
-        // 供应商会话:材料码上限已改用「供应商权限配置」里的最高超额比例(2026-12-15)
-        out.put("供应商限额", supplierRatio != null);
+        // 材料码上限用「供应商权限配置」里的最高超额比例(2026-12-15;所有账号都限额)
+        out.put("限额", true);
         // 预填批次号(2026-12-09):**整单一个号** —— 弹窗顶部预填它、可改(号池按「物料 + 当天」,
         // 与生单同一号池);真号在登记那一刻落库(print()),并把真号回在 批次号/批次号列表。
         out.put("prefBatchNo", pref);
@@ -432,8 +432,7 @@ public class PuLabelService {
 
         Map<String, Double> sentByKey = batchService.sentByLineKey(PANEL, orderNo);
         Map<String, Double> returnedByLine = batchService.returnedByOrderLine(orderNo);
-        Double supplierRatio = supplierLimitRatio();
-        double ratio = supplierRatio != null ? supplierRatio : batchService.overRatio();
+        double ratio = printOverRatio();
         List<Map<String, Object>> orderLines = jdbc.queryForList(
                 "SELECT id, [行号] AS 行号, [物料编码] AS 物料编码, [物料名称] AS 物料名称, [规格型号] AS 规格型号,"
                         + " [单位] AS 计量单位, ISNULL([数量],0) AS 数量"
@@ -705,9 +704,9 @@ public class PuLabelService {
             // 逐行校验见下面 picks 循环里的 lineUsed。
             heads.put(no, head);
         }
-        // 供应商会话:① 只能给自己供应商的送货单打码(防猜单号越权);
-        // ② 材料码数量按「供应商权限配置」里的最高超额比例封顶(2026-12-15);
-        // 内部账号仍按原口径(不按供应商比例封顶)。
+        // ① 供应商会话:只能给自己供应商的送货单打码(防猜单号越权);
+        // ② 材料码数量按「供应商权限配置」里的最高超额比例封顶(2026-12-15;
+        //    同日第二轮「内部账号也做限制」⇒ 所有账号都按该比例封顶)。
         String sessionSupplier = supplierPortal.currentSupplierCode();
         if (sessionSupplier != null && sessionSupplier.isEmpty()) {
             throw new org.springframework.security.access.AccessDeniedException("供应商账号已停用,请联系采购部");
@@ -719,8 +718,7 @@ public class PuLabelService {
                 }
             }
         }
-        boolean supplierLimited = sessionSupplier != null;
-        double supplierRatio = supplierLimited ? supplierPortal.printOverRatioOf(user) : 0d;
+        double limitRatio = printOverRatio();
         LocalDate prod = parseDate(prodDate);
         // ② 取所选单的全部行(键 = 送货单号 + 行id —— 同一订单行可能被两张送货单各送一次)
         String in = String.join(",", java.util.Collections.nCopies(docs.size(), "?"));
@@ -750,7 +748,7 @@ public class PuLabelService {
             picks.addAll(rows);
         }
         List<String> over = new ArrayList<>();
-        // 供应商限额用的缓存(按订单取一次):对应采购订单行、已送量、已退回量
+        // 限额用的缓存(按订单取一次):对应采购订单行、已送量、已退回量
         Map<String, Map<String, Object>> orderLineCache = new HashMap<>();
         Map<String, Map<String, Double>> limitSentCache = new HashMap<>();
         Map<String, Map<String, Double>> limitRetCache = new HashMap<>();
@@ -789,7 +787,7 @@ public class PuLabelService {
                 over.add("送货单 " + docNo + " 第 " + lineNo + " 行已打过材料码(要重打请先作废那张打印单)");
                 continue;
             }
-            if (supplierLimited) {
+            {
                 String orderNo = str(head.get("orderNo"));
                 String orderLineKey = orderNo + "|" + lineId;
                 Map<String, Object> ol = orderLineCache.get(orderLineKey);
@@ -810,12 +808,12 @@ public class PuLabelService {
                 double used = sent.getOrDefault(orderNo + "#" + lineId, 0d);
                 double ret = rets.getOrDefault(BatchService.normLineNo(str(ol.get("lineNo"))), 0d);
                 double orderQty = num(ol.get("qty"));
-                double allowed = BatchService.overAllowance(orderQty, used, ret, supplierRatio, nd);
+                double allowed = BatchService.overAllowance(orderQty, used, ret, limitRatio, nd);
                 // lineUsed == 0(上面刚核对)⇒ 这一行还没有任何存活材料码,累计可打量就是 allowed
                 if (qty > allowed + 0.000001) {
                     over.add("送货单 " + docNo + " 第 " + lineNo + " 行:送货数量 " + trim(qty)
                             + " 超出可打印材料码数量 " + trim(allowed) + "(订单数量 " + trim(orderQty)
-                            + " ×(1+最高超额比例 " + Math.round(supplierRatio * 100) + "%)− 已送 "
+                            + " ×(1+最高超额比例 " + Math.round(limitRatio * 100) + "%)− 已送 "
                             + trim(used) + " + 已退回 " + trim(ret) + ")");
                     continue;
                 }

@@ -42,7 +42,7 @@
         {{ tt('勾选要打印的明细行，填写本次送货数量与赠品数量；只影响这张送货单，不改动订单数据') }}
         · {{ tt('赠品不计价，只并入数量') }} · {{ tt('赠品在纸上单独占一行') }}
         · {{ tt('双击行添加备注（不使用订单行备注）') }}
-        <template v-if="supplierLimited"> · {{ limitTip }}</template>
+        <template v-if="printLimited"> · {{ limitTip }}</template>
         <template v-else> · {{ tt('打印数量不设上限（已打印仅作参考）') }}</template>
       </div>
 
@@ -256,21 +256,21 @@ function clearAll() {
   for (const d of docs.value) syncPicks(d, [])
   for (const d of docs.value) for (const r of d.lines) r['本次数量'] = 0
 }
-/** 该行默认数量:内部账号 = 订单数量;供应商限额 = min(订单数量, 剩余可打) */
+/** 该行默认数量:不限额版式 = 订单数量;送货单限额 = min(订单数量, 剩余可打) */
 function defaultQtyOf(row) {
   const orderQty = Number(row?.['订单数量'] || 0)
   if (!row?.['限额']) return orderQty
   const cap = Number(row?.['剩余可打'] || 0)
   return Math.min(orderQty, Number.isFinite(cap) ? cap : 0)
 }
-/** 供应商限额状态(2026-12-15):后端 /puPrint/quotas 的 限额;内部账号恒 false */
-const supplierLimited = computed(() => docs.value.some((d) => d.limit === true))
+/** 打印限额状态(2026-12-15):后端 /puPrint/quotas 的 限额;送货单(无金额)对所有账号限额 */
+const printLimited = computed(() => docs.value.some((d) => d.limit === true))
 const limitTip = computed(() => {
   const ratio = docs.value.find((d) => Number(d.ratio) > 0)?.ratio || docs.value.find((d) => d.limit)?.ratio || 0
   const pct = Math.round(Number(ratio) * 10000) / 100
-  return tt('供应商打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」').replace('{n}', pct)
+  return tt('打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」').replace('{n}', pct)
 })
-/** 数量改完:按行精度向下取整;供应商限额时再夹到剩余可打(内部账号仍不设额度) */
+/** 数量改完:按行精度向下取整;限额时再夹到剩余可打 */
 function onQtyChange(row) {
   const v = Number(row['本次数量'])
   if (!Number.isFinite(v)) return
@@ -303,7 +303,7 @@ async function onOpen() {
   await load()
 }
 
-/** 取某张订单的打印额度(行 id → 额度行 + 是否供应商限额);取不到就退化成空表,不挡打印 */
+/** 取某张订单的打印额度(行 id → 额度行 + 是否限额);取不到就退化成空表,不挡打印 */
 async function quotaInfoOf(orderNo) {
   try {
     const quota = await engine.puPrintQuotas(orderNo, '无金额')
@@ -324,7 +324,7 @@ async function quotaInfoOf(orderNo) {
  * 一张订单的打印行。
  * 【2026-12-07 用户口径「整单完成才需要过滤；行明细的已完成不需要显示，也不做行过滤」】
  * 行全部列出;默认数量 = 订单数量。`剩余可打` 只作参考,不再卡打印数量。
- * 2026-12-15:供应商会话(限额=true)时默认数量 = min(订单数量, 剩余可打),并允许按剩余可打封顶。
+ * 2026-12-15:送货单(限额=true,所有账号)默认数量 = min(订单数量, 剩余可打),并允许按剩余可打封顶。
  */
 function linesOf(raw, info) {
   const orderNo = docNoOf(raw)
@@ -465,7 +465,7 @@ async function confirm() {
   if (!pickedRows.value.length) return ElMessage.warning(tt('请至少勾选一行明细'))
   const bad = pickedRows.value.filter((r) => !(Number(r['本次数量']) > 0))
   if (bad.length) return ElMessage.warning(tt('本次送货数量必须大于 0（不打印的行请取消勾选）'))
-  // 2026-12-15:供应商会话的送货单按供应商权限配置的最高超额比例封顶
+  // 2026-12-15:送货单按供应商权限配置的最高超额比例封顶(所有账号)
   const over = pickedRows.value.filter(
     (r) => r['限额'] && Number(r['本次数量']) > Number(r['剩余可打']) + 1e-6)
   if (over.length) return ElMessage.warning(`${tt('本次数量超出该行可打印余量')} · ${tt('行号')} ${over[0]['行号']}`)

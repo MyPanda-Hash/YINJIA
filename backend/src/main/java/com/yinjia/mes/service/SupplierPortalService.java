@@ -907,8 +907,11 @@ public class SupplierPortalService {
     //   ① 该供应商账号在 yj_supplier_account.print_over_ratio 上的覆盖(空 = 跟随全局默认);
     //   ② 全局默认 yj_app_setting.supplier_portal.print_over_ratio(默认 0.2 = 20%);
     //   ③ 代码兜底 20%。
-    // 只对**供应商会话**生效 —— 内部账号的采购订单打印仍按 2026-12-07 口径(不设额度),
-    // 材料码仍按系统参数 receive_over_ratio。比例上限沿用 BatchService.MAX_OVER_RATIO(50%)。
+    // 2026-12-15 第二轮用户口径「内部账号也做限制」:
+    //   · 供应商账号:账号覆盖 → 全局默认;
+    //   · 内部账号:没有账号覆盖 ⇒ 直接跟随全局默认(送货单/材料码同样按它封顶,
+    //     不再沿用 receive_over_ratio,也不再对送货单不设额度)。
+    // 比例上限沿用 BatchService.MAX_OVER_RATIO(50%)。
 
     /** 全局默认最高超额比例参数键(与迁移脚本同一个键) */
     private static final String PRINT_OVER_RATIO_SETTING = "supplier_portal.print_over_ratio";
@@ -937,16 +940,16 @@ public class SupplierPortalService {
     }
 
     /**
-     * 当前会话若为供应商账号,返回生效的最高超额比例;内部账号返回 {@code null}。
+     * 当前会话生效的最高超额比例(所有账号都返回一个比例)。
      *
-     * <p>三个打印服务(PuPrintService / PuLabelService)据此区分:
-     * 非 null ⇒ 供应商会话,送货单/材料码按该比例封顶;null ⇒ 内部账号,沿用各自原口径。
+     * <ul>
+     *   <li>供应商账号:该账号的 print_over_ratio 覆盖(空) ⇒ 全局默认;</li>
+     *   <li>内部账号:没有账号覆盖 ⇒ 全局默认(2026-12-15「内部账号也做限制」)。</li>
+     * </ul>
+     * 送货单(无金额)与材料码(含历史送货单打码)都按它封顶。
      */
-    public Double currentSupplierPrintRatio() {
-        String user = currentUserName();
-        String code = supplierCodeOf(user);
-        if (code == null) return null;
-        return printOverRatioOf(user);
+    public double currentPrintOverRatio() {
+        return printOverRatioOf(currentUserName());
     }
 
     /** 比例钳制到 0~BatchService.MAX_OVER_RATIO;NaN/负数归 0 */

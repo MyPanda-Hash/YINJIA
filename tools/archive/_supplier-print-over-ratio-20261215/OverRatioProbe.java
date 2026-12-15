@@ -19,11 +19,11 @@ import java.util.Map;
  *
  * <p>不启 Spring,直接在 HSDZ_MES_TEST 上手动开一个事务,用真实服务对象跑:
  * <ul>
- *   <li>供应商账号比例:账号覆盖 → 全局默认(0.2);内部账号 null;</li>
- *   <li>送货单(无金额)供应商限额:超出可打印量被拒,允许范围内成功;</li>
- *   <li>材料码弹窗/打印按供应商比例;超出被拒;</li>
+ *   <li>供应商账号比例:账号覆盖 → 全局默认(0.2);内部账号也取全局默认;</li>
+ *   <li>送货单(无金额)限额:超出可打印量被拒,允许范围内成功(所有账号);</li>
+ *   <li>材料码弹窗/打印按配置比例;超出被拒(所有账号);</li>
  *   <li>按历史送货单打材料码:超出被拒、正常成功、别人的送货单被拒;</li>
- *   <li>内部账号的采购订单打印不受供应商限额影响(仍不设上限)。</li>
+ *   <li>内部账号:送货单与材料码同样按全局默认比例封顶(2026-12-15 第二轮口径)。</li>
  * </ul>
  * 全部写入在最后 rollback —— 测试库不留任何数据。
  *
@@ -93,12 +93,12 @@ public class OverRatioProbe {
                     user, "YJ-KBL", "探针", "probe", "probe");
 
             System.out.println("== 1. 比例真源 ==");
-            check("供应商账号默认 20%", Math.abs(portal.currentSupplierPrintRatio() - 0.2) < 1e-9,
-                    String.valueOf(portal.currentSupplierPrintRatio()));
+            check("供应商账号默认 20%", Math.abs(portal.currentPrintOverRatio() - 0.2) < 1e-9,
+                    String.valueOf(portal.currentPrintOverRatio()));
             check("全局默认 20%", Math.abs(portal.globalPrintOverRatio() - 0.2) < 1e-9,
                     String.valueOf(portal.globalPrintOverRatio()));
 
-            System.out.println("== 2. 送货单(无金额)供应商限额 ==");
+            System.out.println("== 2. 送货单(无金额)限额 ==");
             Map<String, Object> q = print.quotas(orderNo, "无金额");
             check("quotas 限额=true", Boolean.TRUE.equals(q.get("限额")), String.valueOf(q.get("限额")));
             check("quotas 超送比例=0.2", Math.abs(((Number) q.get("超送比例")).doubleValue() - 0.2) < 1e-9,
@@ -124,9 +124,9 @@ public class OverRatioProbe {
             check("已打印量计入下一次剩余可打", Math.abs(qRemainAfter - (qRemain - 1)) < 1e-6,
                     qRemain + " → " + qRemainAfter);
 
-            System.out.println("== 3. 材料码供应商限额 ==");
+            System.out.println("== 3. 材料码限额 ==");
             Map<String, Object> dlg = label.dialog(orderNo);
-            check("材料码弹窗标记供应商限额", Boolean.TRUE.equals(dlg.get("供应商限额")), String.valueOf(dlg.get("供应商限额")));
+            check("材料码弹窗标记限额", Boolean.TRUE.equals(dlg.get("限额")), String.valueOf(dlg.get("限额")));
             check("材料码弹窗比例=0.2", Math.abs(((Number) dlg.get("overRatio")).doubleValue() - 0.2) < 1e-9,
                     String.valueOf(dlg.get("overRatio")));
             @SuppressWarnings("unchecked")
@@ -166,25 +166,39 @@ public class OverRatioProbe {
 
             System.out.println("== 5. 账号覆盖 / 全局默认 / 内部账号 ==");
             jdbc.update("UPDATE yj_supplier_account SET print_over_ratio = 0.1 WHERE username = ?", user);
-            check("账号覆盖 10% 生效", Math.abs(portal.currentSupplierPrintRatio() - 0.1) < 1e-9,
-                    String.valueOf(portal.currentSupplierPrintRatio()));
+            check("账号覆盖 10% 生效", Math.abs(portal.currentPrintOverRatio() - 0.1) < 1e-9,
+                    String.valueOf(portal.currentPrintOverRatio()));
             Map<String, Object> q10 = print.quotas(orderNo, "无金额");
             check("quotas 跟随账号覆盖 0.1", Math.abs(((Number) q10.get("超送比例")).doubleValue() - 0.1) < 1e-9,
                     String.valueOf(q10.get("超送比例")));
             jdbc.update("UPDATE yj_supplier_account SET print_over_ratio = NULL WHERE username = ?", user);
             jdbc.update("UPDATE yj_app_setting SET setting_value = N'0.3' WHERE setting_key = N'supplier_portal.print_over_ratio'");
-            check("全局默认改 30% 生效", Math.abs(portal.currentSupplierPrintRatio() - 0.3) < 1e-9,
-                    String.valueOf(portal.currentSupplierPrintRatio()));
+            check("全局默认改 30% 生效", Math.abs(portal.currentPrintOverRatio() - 0.3) < 1e-9,
+                    String.valueOf(portal.currentPrintOverRatio()));
             jdbc.update("UPDATE yj_app_setting SET setting_value = N'0.2' WHERE setting_key = N'supplier_portal.print_over_ratio'");
-            check("恢复全局默认 20%", Math.abs(portal.currentSupplierPrintRatio() - 0.2) < 1e-9,
-                    String.valueOf(portal.currentSupplierPrintRatio()));
+            check("恢复全局默认 20%", Math.abs(portal.currentPrintOverRatio() - 0.2) < 1e-9,
+                    String.valueOf(portal.currentPrintOverRatio()));
 
             SecurityContextHolder.getContext().setAuthentication(
                     new UsernamePasswordAuthenticationToken("admin", null, List.of()));
-            Double internalRatio = portal.currentSupplierPrintRatio();
-            check("内部账号不返回供应商限额比例", internalRatio == null, String.valueOf(internalRatio));
+            check("内部账号同样取得全局比例 20%", Math.abs(portal.currentPrintOverRatio() - 0.2) < 1e-9,
+                    String.valueOf(portal.currentPrintOverRatio()));
             Map<String, Object> qInternal = print.quotas(orderNo, "无金额");
-            check("内部账号送货单不限额", Boolean.FALSE.equals(qInternal.get("限额")), String.valueOf(qInternal.get("限额")));
+            check("内部账号送货单同样限额", Boolean.TRUE.equals(qInternal.get("限额")), String.valueOf(qInternal.get("限额")));
+            @SuppressWarnings("unchecked")
+            Map<String, Object> qInternalRow = lineOf((List<Map<String, Object>>) qInternal.get("lines"), lineMain, "采购订单行id", "剩余可打");
+            double internalRemain = qInternalRow == null ? -1 : ((Number) qInternalRow.get("剩余可打")).doubleValue();
+            expectThrow("内部账号送货单超出可打印量同样被拒",
+                    () -> {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        row.put("采购订单行id", lineMain);
+                        row.put("打印数量", internalRemain + 1);
+                        print.print(orderNo, "无金额", List.of(row), "admin");
+                    }, "超出可打印量");
+            Map<String, Object> internalDlg = label.dialog(orderNo);
+            check("内部账号材料码弹窗同样限额", Boolean.TRUE.equals(internalDlg.get("限额"))
+                    && Math.abs(((Number) internalDlg.get("overRatio")).doubleValue() - 0.2) < 1e-9,
+                    "限额=" + internalDlg.get("限额") + " 比例=" + internalDlg.get("overRatio"));
 
             System.out.println("== 结果: PASS=" + pass + " FAIL=" + fail + " ==");
             c.rollback();

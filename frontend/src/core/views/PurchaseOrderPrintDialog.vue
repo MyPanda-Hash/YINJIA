@@ -40,8 +40,8 @@
       </div>
       <!-- 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
            已送/已打印/剩余可打只作参考列,不再卡打印数量。
-           2026-12-15:供应商会话的送货单(无金额)改按供应商权限配置的最高超额比例封顶。 -->
-      <div v-if="supplierLimited" class="pup-quota-tip">
+           2026-12-15:送货单(无金额)对所有账号按供应商权限配置的最高超额比例封顶;有金额版式不设上限。 -->
+      <div v-if="printLimited" class="pup-quota-tip">
         {{ limitTip }}
       </div>
       <div v-else class="pup-quota-tip">
@@ -381,12 +381,12 @@ const giftOf = reactive({})
 const remarkOf = reactive({})
 /** 采购订单行id → { 可打印上限, 小数位数 }(2026-11-09:打印数量按超送+单位精度封顶) */
 const quotaOf = ref({})
-/** 供应商限额状态(2026-12-15):后端 /puPrint/quotas 的 限额 + 生效比例;内部账号限额恒 false */
+/** 打印限额状态(2026-12-15):后端 /puPrint/quotas 的 限额 + 生效比例;无金额版式对所有账号限额 */
 const quotaMeta = ref({ limit: false, ratio: 0 })
-const supplierLimited = computed(() => quotaMeta.value.limit === true)
+const printLimited = computed(() => quotaMeta.value.limit === true)
 const limitTip = computed(() => {
   const pct = Math.round(Number(quotaMeta.value.ratio || 0) * 10000) / 100
-  return tt('供应商打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」').replace('{n}', pct)
+  return tt('打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」').replace('{n}', pct)
 })
 /** 超送比例(百分数,来自系统参数 receive_over_ratio;取不到时 null) */
 /** 本订单的打印记录(服务端落库快照;弹窗底部两个独立框) */
@@ -567,20 +567,20 @@ function precisionOf(row) {
   const n = Number(q?.['小数位数'])
   return Number.isFinite(n) ? Math.max(0, Math.min(4, Math.trunc(n))) : 2
 }
-/** 供应商限额下该行最多可打(= 服务端给的剩余可打);内部账号无上限返回 Infinity */
+/** 限额下该行最多可打(= 服务端给的剩余可打);不限额版式返回 Infinity */
 function limitMaxOf(row) {
-  if (!supplierLimited.value) return Infinity
+  if (!printLimited.value) return Infinity
   const q = quotaOf.value[String(row?.id)]
   const n = Number(q?.['剩余可打'])
   return Number.isFinite(n) ? Math.max(0, n) : 0
 }
-/** 本次打印数量默认值:内部账号 = 订单数量;供应商送货单 = min(订单数量, 剩余可打) */
+/** 本次打印数量默认值:不限额版式(有金额) = 订单数量;送货单限额 = min(订单数量, 剩余可打) */
 function defaultQtyOf(row) {
   const v = Number(row?.['数量'])
   if (!Number.isFinite(v)) return undefined
-  return supplierLimited.value ? Math.min(v, limitMaxOf(row)) : v
+  return printLimited.value ? Math.min(v, limitMaxOf(row)) : v
 }
-/** 数量改完:按单位精度向下取整;供应商送货单再夹到「剩余可打」上限(内部账号仍不设额度) */
+/** 数量改完:按单位精度向下取整;限额版式再夹到「剩余可打」上限 */
 function onQtyChange(row) {
   const key = row?.__key
   const v = Number(qtyOf[key])
@@ -588,7 +588,7 @@ function onQtyChange(row) {
   const nd = precisionOf(row)
   const p = Math.pow(10, nd)
   let f = Math.floor(v * p + 1e-9) / p
-  if (supplierLimited.value) {
+  if (printLimited.value) {
     const m = limitMaxOf(row)
     if (Number.isFinite(m) && f > m) f = m
   }
@@ -691,7 +691,7 @@ async function load() {
     lines.value.forEach((l, i) => {
       // 2026-12-07 用户口径「打印不要有额度限制」:默认按**订单数量**填,不再用「剩余可打」;
       // 已送/已打印/剩余可打仍显示,仅供参考。
-      // 2026-12-15:供应商送货单(限额=true)按 min(订单数量, 剩余可打) 预填。
+      // 2026-12-15:送货单(限额=true)按 min(订单数量, 剩余可打) 预填;有金额版式仍按订单数量。
       const v = defaultQtyOf(l)
       qtyOf[keyOf(l, i)] = Number.isFinite(v) ? v : undefined
       // 赠品数量默认 0(只在无金额版式可填;留空/0 = 没有赠品)
@@ -786,8 +786,8 @@ async function confirm() {
   if (bad.length) {
     return ElMessage.warning(tt('本次打印数量必须大于 0（不打印的行请取消勾选）'))
   }
-  // 2026-12-15:供应商会话的送货单(无金额)按「剩余可打」封顶;内部账号仍不设额度。
-  if (supplierLimited.value) {
+  // 2026-12-15:送货单(无金额)对所有账号按「剩余可打」封顶;有金额版式不设额度。
+  if (printLimited.value) {
     const over = picked.value.find((r) => Number(qtyOf[r.__key]) > limitMaxOf(r) + 1e-6)
     if (over) {
       return ElMessage.warning(`${tt('本次数量超出该行可打印余量')} · ${tt('行号')} ${over['行号']}`)
@@ -795,7 +795,7 @@ async function confirm() {
   }
   // 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
   // 不再校验「剩余可打」上限,后端也已去掉同一道闸门;数量只要求 > 0。
-  // (2026-12-15 起仅供应商会话 + 无金额版式由后端再按供应商最高超额比例校验一遍)
+  // (2026-12-15 起无金额版式由后端再按最高超额比例校验一遍,所有账号都限额)
   const picks = picked.value.map((r) => ({
     采购订单行id: Number(r.id),
     打印数量: Number(qtyOf[r.__key]),
