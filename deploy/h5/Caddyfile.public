@@ -1,0 +1,15 @@
+{
+	admin off
+	persist_config off
+	storage file_system {
+		root "C:/Program Files/YinjiaMesH5/state/public"
+	}
+	servers {
+		protocols h1 h2
+	}
+}
+
+# 仅供以后单独切换。标准端口可用且 443 绑定冲突消除后才可启用。
+https://h5.yinjia.soooner.cn {
+	import mes.caddy
+}

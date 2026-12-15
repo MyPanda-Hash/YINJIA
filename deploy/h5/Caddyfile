@@ -1,0 +1,19 @@
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+	skip_install_trust
+	storage file_system {
+		root "C:/Program Files/YinjiaMesH5/state/preview"
+	}
+	servers {
+		protocols h1 h2
+	}
+}
+
+# 预备阶段只服务本机。测试根证书不加入任何系统信任库。
+https://h5.yinjia.soooner.cn:18443 {
+	bind 127.0.0.1
+	tls internal
+	import mes.caddy
+}
