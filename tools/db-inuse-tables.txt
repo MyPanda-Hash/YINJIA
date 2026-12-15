@@ -365,3 +365,4 @@ table:bd_finish_bin   # 成品分仓及扫码作业单
 table:bl_finish_bin   # 成品仓位作业行
 table:wo_finish_label_head   # 成品标示卡打印批次及日期快照
 table:wo_finish_label_detail   # 成品外箱唯一箱码与装箱数量
+table:wo_report_request   # 手机工序报工请求防重及原单回执

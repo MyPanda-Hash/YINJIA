@@ -5808,3 +5808,9 @@ migrate-qc-tc-in-material-20261214.sql
 
 # 2026-12-14 外部样品单改号后重联原始明细，依据操作日志恢复来料检验单待审记录
 migrate-sample-qcinsp-recover-20261214.sql
+
+# 2026-12-16 手机工序报工防重与回执校验
+migrate-wo-report-request.sql
+
+# 2026-12-16 成型巡线手机首存重试
+migrate-qc-line-patrol-retry-20261216.sql
