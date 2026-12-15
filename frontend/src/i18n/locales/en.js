@@ -2140,6 +2140,8 @@ export default {
     '账号登录人自动生成': 'Auto-filled from the signed-in user',
     // 2026-11-06 用户口径「只把说明文字说清」:空值提示改成描述真实规则(新增那刻按登录账号写一次)
     '新增时按登录人生成': 'Filled from the signed-in user when created',
+    // 2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」:空值格的悬停说明
+    '提交审批时按提交人填入': 'Filled in from the submitter when submitted for approval',
     '新增时按登录账号填入，之后不再随保存变更': 'Filled from the signed-in account when the document is created; later saves do not change it',
     '这格在「新增」那一刻按登录账号填入，之后不再随保存/编辑变更；不是从新增建出的草稿会一直为空':
       'This cell is filled from the signed-in account when the document is created and never changes afterwards; drafts not created via "New" stay empty',

@@ -232,21 +232,23 @@ test('QcInspRecSheet:self 专属接线(链接/联动/带入/校验),来料分支
 
 /* ══════════════════ ⑤ 默认值 / 直达 / 多语言 ══════════════════ */
 
-test('docDefaults:检验人锁定 + 文件编码/检验依据/表单审核人/检验日期 默认值', () => {
-  assert.equal(lockedPersonLabel('QC_SELF_INSP_REC'), '检验人', '新增时检验人=登录人(锁定字段)')
-  assert.equal(lockedPersonLabel('QC_INSP_REC'), '检验人', '来料同口径(未变)')
+test('docDefaults:检验人默认留空(提交审批时按提交人回填) + 文件编码/检验依据/表单审核人/检验日期 默认值', () => {
+  // 2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」——两张检验报告都不再新增即预填
+  assert.equal(lockedPersonLabel('QC_SELF_INSP_REC'), null, '检验人不再是锁定预填字段')
+  assert.equal(lockedPersonLabel('QC_INSP_REC'), null, '来料同口径')
   const form = {}
   applyDocDefaults('QC_SELF_INSP_REC', form, { realName: '张三', userName: 'zs' }, { isNew: true, today: '2026-12-04' })
   assert.equal(form['文件编码'], 'YJ-QR-96')
   assert.equal(form['检验依据'], 'YJ-Q-30')
   assert.equal(form['表单审核人'], '冯敏')
   assert.equal(form['检验日期'], '2026-12-04', '检验日期 = 当天(仅空值时带出)')
-  assert.equal(form['检验人'], '张三', '锁定字段 = 当前用户姓名')
+  assert.equal(form['检验人'], undefined, '检验人默认留空,等提交审批由后端回填')
   // 已填值不被默认值抢回(打开既有单据不改当时的值)
   const old = { 文件编码: 'YJ-QR-01', 检验日期: '2026-11-30' }
   applyDocDefaults('QC_SELF_INSP_REC', old, { realName: '李四' }, { isNew: false, today: '2026-12-04' })
   assert.equal(old['文件编码'], 'YJ-QR-01')
   assert.equal(old['检验日期'], '2026-11-30')
+  assert.equal(old['检验人'], undefined)
 })
 
 test('SelfmadeEntry:支持 ?docNo= 直接打开(无 docNo 仍是空白新单)', () => {

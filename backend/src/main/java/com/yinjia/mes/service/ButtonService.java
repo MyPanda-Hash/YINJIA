@@ -470,6 +470,10 @@ public class ButtonService {
         //   所以这两张单的「责任人」不再是编制格,上面这条 remove 不再碰它、也不会再预填它。
         //   2026-12-01:QC_JJF/QC_SCP 的编制格已拆成独立「编制人」列(纯落款),
         //   它们的「责任人」不再是编制格 —— 由下面的 remove(编制人) 之外自然收下(见 RESP_OWNER_PREFILL)。
+        // 检验报告(来料/自制)的「检验人」:(2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」)
+        //   建单/保存不预填,保存入参一律剥离(字段 yj_field.editable=0,服务端也不收),
+        //   唯一写入点 = 提交审批时按提交人回填(见 doSubmitApproval → writeInspectorOnSubmit)。
+        if (INSPECTOR_BY_SUBMITTER_PANELS.contains(def.code())) body.remove("检验人");
         String prepCol = preparerColOf(def.code());
         if (!prepCol.isBlank() && preparerEditableColOf(def.code()).isBlank()) {
             body.remove(prepCol);
@@ -5101,6 +5105,9 @@ public class ButtonService {
             jdbc.update("UPDATE rd_approval SET 申请立项人 = ? WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                     realNameOf(operator), no);
         }
+        // 检验报告(来料 QC_INSP_REC / 自制 QC_SELF_INSP_REC):「检验人」= 提交审批的人
+        // (2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」;换人重提也随之刷新)。
+        writeInspectorOnSubmit(def, no, operator);
         // 质量单据:纸面「编制」格 = **提交审批的人**(2026-10-04 用户口径;
         // 2026-11-04 出厂检验报告加入,它的编制格列名是「检验员」;2026-11-06 首件/制程检验单加入,
         //   编制格同样是「检验员」,但那是检验人业务值 ⇒ 归 PREPARER_EDITABLE_PANELS,仅空值兜底)。
@@ -5938,6 +5945,41 @@ public class ButtonService {
             return SINGLE_LEVEL_PREPARER.getOrDefault(panelCode, "");
         return panelCode != null && PREPARER_EDITABLE_PANELS.contains(panelCode)
                 ? QC_DOC_PREPARER.getOrDefault(panelCode, "") : "";
+    }
+
+    /**
+     * 检验报告(QC_INSP_REC 来料 / QC_SELF_INSP_REC 自制)的「检验人」落值口径。
+     *
+     * <p>用户口径(2026-12-15):「谁提交审核谁是检验人，默认留空」。</p>
+     * <ul>
+     *   <li>建单/保存**不预填**(两张报告都不再写 检验人;save() 也剥离该键);</li>
+     *   <li>提交审批(doSubmitApproval)时写 = 提交人姓名;换人重新提交随之刷新;</li>
+     *   <li>弃审/驳回不清(与「编制格」同口径,谁编的单没变;再次提交时按新提交人覆盖)。</li>
+     * </ul>
+     * <p>⚠ 这两张不走 {@link #QC_DOC_PREPARER} 的「编制=提交人」:它们不是两级审批面板,
+     *   也不在 {@link #SINGLE_LEVEL_INSP_PANELS}(那是检验员业务值的工序检验单)。</p>
+     */
+    private static final java.util.Set<String> INSPECTOR_BY_SUBMITTER_PANELS =
+            java.util.Set.of("QC_INSP_REC", "QC_SELF_INSP_REC");
+
+    /**
+     * 提交审批 → 检验报告「检验人」= 提交人姓名(列名走 yj_field 元数据,不拼 label)。
+     * 表/列缺失时 log.warn 四件事,不阻断审批(与编制格回填同口径)。
+     */
+    private void writeInspectorOnSubmit(PanelRegistry.PanelDef def, String no, String operator) {
+        if (def == null || no == null || no.isBlank() || !INSPECTOR_BY_SUBMITTER_PANELS.contains(def.code())) return;
+        PanelRegistry.FieldDef f = def.byLabel("检验人");
+        if (f == null || f.col() == null || f.col().isBlank()) {
+            log.warn("[检验人] 回填跳过 panel={} no={}: 面板未登记「检验人」字段", def.code(), no);
+            return;
+        }
+        try {
+            jdbc.update("UPDATE " + def.headTable() + " SET [" + f.col() + "] = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                            + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    signNameOf(operator), currentUserName(), no);
+        } catch (Exception e) {
+            log.warn("[检验人] 回填失败 panel={} no={} col={}: {}", def.code(), no, f.col(), e.getMessage());
+        }
     }
 
     /**

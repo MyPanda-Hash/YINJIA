@@ -119,7 +119,7 @@ test('表尾按模板排成两行两对:检验人|检验结论 / 审核人|处�
   const labels = QC_INSP_REC_FOOT_ROWS.map((pair) => pair.map((c) => c.label))
   assert.deepEqual(labels, [['检验人', '检验结论'], ['审核人', '处理意见']])
   for (const pair of QC_INSP_REC_FOOT_ROWS) assert.equal(pair.length, 2, '每行两对(左签名 / 右结论)')
-  // 检验人=新增时按登录人生成 → 锁定只读
+  // 检验人=提交审批时后端按提交人回填(2026-12-15 起默认留空) → 锁定只读
   assert.equal(QC_INSP_REC_FOOT_ROWS[0][0].locked, true)
   // 落库键必须是专属列「表单审核人」:叫「审核人」会被 ButtonService 保存时显式丢弃
   const reviewer = QC_INSP_REC_FOOT_ROWS[1][0]
