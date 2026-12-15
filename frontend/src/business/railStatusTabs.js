@@ -34,6 +34,18 @@ const ORDER_TABS = Object.freeze([
   { key: 'all', label: '全部' },
 ])
 
+/**
+ * 检验数据记录(QC_INSP_REC,2026-12-16 用户口径)两段页签:
+ *   · 待处理 = **未提交(草稿)与待审批(审批中/待二级审批…)** = 还没审完的单;
+ *   · 全部   = **已审核与待处理** = 一切非作废单据(与「未完成/全部」同一套 done/todo 过滤)。
+ * 与订单族的两段差别只在**文案**与语义侧重:后端都走 `STATUS_TAB_PANELS` 的 todo = NOT done
+ * (shr 为空且未归档/生效/关单),故这里只登记文案,不改后端 done/todo 判据。
+ */
+const PENDING_TABS = Object.freeze([
+  { key: 'todo', label: '待处理' },
+  { key: 'all', label: '全部' },
+])
+
 export const RAIL_STATUS_TABS = Object.freeze({
   // 出货检验单功能(2026-11-10 首开)+ 出货检验表观(2026-11-12 用户口径「这个页签也为当前的出货检验表观增加」)
   QC_PROC_INSP: INSPECTION_TABS,
@@ -44,6 +56,8 @@ export const RAIL_STATUS_TABS = Object.freeze({
   PU_ORDER: ORDER_TABS,
   SO_ORDER: ORDER_TABS,
   SUPPLIER_PU_ORDER: ORDER_TABS,
+  // 检验数据记录(2026-12-16):待处理(未提交与待审批) / 全部(已审核与待处理)
+  QC_INSP_REC: PENDING_TABS,
 })
 
 /** 本面板要画的页签(未登记 = 空数组 ⇒ DocSelectRail 不渲染页签条,与改动前完全一致)。 */
@@ -62,3 +76,6 @@ export const ORDER_TAB_PANELS = ['PU_ORDER', 'SO_ORDER', 'SUPPLIER_PU_ORDER']
 
 /** 检验单族(后端 STATUS_TAB_PANELS 同一份名单) */
 export const INSPECTION_TAB_PANELS = ['QC_PROC_INSP', 'QC_ASM_INSP', 'QC_FIRST_INSP']
+
+/** 待处理/全部族(后端 STATUS_TAB_PANELS 同一份名单;2026-12-16 检验数据记录) */
+export const PENDING_TAB_PANELS = ['QC_INSP_REC']

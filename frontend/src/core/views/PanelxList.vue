@@ -7124,6 +7124,12 @@ const DOC_RAIL_PANELS = {
     poRailColumn(),
     '批次号',
   ],
+  // 检验数据记录(QC_INSP_REC,2026-12-16 用户口径「检验数据记录单据做分页,待处理(未提交与待审批)/全部(已审核与待处理)」):
+  //   原面板没有左栏,只能靠顶部 ◀ ▶ 一张张翻;补齐与来料检验单同款的「检验数据记录选择」栏
+  //   (单号 | 日期 | 物料名称 | 物料批次 | 审核状态),后端分页 50 条/页、点行即切单。
+  //   两段页签(待处理/全部)登记在 @/business/railStatusTabs.js;中间列只取表头真实有值的短字段
+  //   (物料名称/物料批次都是 qc_insp_rec 的 header 字段,随列表行下发;规格型号太长不进左栏)。
+  QC_INSP_REC: ['物料名称', '物料批次'],
   // 暂收退料单(2026-10-19 接入转ERP ⇒ 左栏补「ERP单」派生列,与其余五张出入库单同款):
   // ERP单号/是否已转ERP 两列由本批迁移给 qc_return 加上并登记 yj_field,随行下发 ⇒ 直接派生。
   QC_RETURN: ['供应商', '检验单号', '批次号', ERP_TAG_COL],
@@ -13656,8 +13662,14 @@ async function focusDocAfterApprove(docNo) {
   const no = String(docNo || '').trim()
   if (!no) { await load(); return }
   const tabs = railStatusTabs.value
-  if (tabs.length && tabs.some((t) => t.key === 'done') && railStatusTab.value !== 'all') {
-    railStatusTab.value = 'done'
+  if (tabs.length && railStatusTab.value !== 'all') {
+    // 有三段页签的(工序检验单)切「已完成」;只有「待处理 / 全部」两段的(检验数据记录,2026-12-16)
+    //   审核通过后单据已离开「待处理」,切「全部」继续显示刚审完的这张 —— 否则纸面会跳到别的单。
+    if (tabs.some((t) => t.key === 'done')) {
+      railStatusTab.value = 'done'
+    } else {
+      railStatusTab.value = 'all'
+    }
   }
   query.pageNo = 1
   await load()
