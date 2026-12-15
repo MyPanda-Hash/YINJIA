@@ -671,6 +671,9 @@ async function confirm() {
     ElMessage.success(docs.length > 1
       ? `${tt('已登记并打印 {n} 张打印单').replace('{n}', docs.length)}${docs.join('、')}${tail}`
       : `${tt('已登记并打印')} ${res['单据编号']}${tail}`)
+    // 同一物料重复使用旧批次号:后端只提示、不拦截 —— 这里把提示亮出来,纸照常打
+    const batchTips = Array.isArray(res?.['提示']) ? res['提示'].filter(Boolean) : []
+    if (batchTips.length) ElMessage({ type: 'warning', duration: 8000, message: batchTips.join('；') })
     emit('printed', {
       orderNo: props.orderNo, docNo: res['单据编号'], batchNo: res['批次号'] || nos[0] || '', count: docs.length,
     })

@@ -750,6 +750,9 @@ async function confirm() {
       const batch = String(res?.['批次号'] || '')
       ElMessage.success(`${tt('已合单生成')} ${no}${batch ? `（${tt('批次号')} ${batch}）` : ''}`
         + `：${(res?.['合单来源'] || []).length || docs.value.length} ${tt('张采购订单合成一张')}`)
+      // 同一物料重复使用旧批次号:后端只提示、不拦截 —— 提示亮出来,生单照常完成
+      const mergeTips = Array.isArray(res?.['提示']) ? res['提示'].filter(Boolean) : []
+      if (mergeTips.length) ElMessage({ type: 'warning', duration: 8000, message: mergeTips.join('；') })
       emit('generated', {
         panel: res?.gotoPanel || meta.targetPanel,
         no,
@@ -769,10 +772,14 @@ async function confirm() {
       ? m['生成清单'].map((x) => ({ 编号: x['编号'], 面板: x['面板'], 批次号: x['批次号'], 面板名称: x['面板名称'] }))
       : [{ 编号: m['编号'], 面板: m['面板'], 批次号: m['批次号'] }]))
     const missing = made.flatMap((m) => (Array.isArray(m['未登记商品']) ? m['未登记商品'] : []))
+    const batchTips = made.flatMap((m) => (Array.isArray(m['提示']) ? m['提示'] : []))
     if (created.length) {
       const list = created.map((m) => (m['批次号'] ? `${m['编号']}(${m['批次号']})` : m['编号'])).join('、')
       ElMessage.success(`${tt('已生成')} ${created.length} ${tt('张单据')}：${list}`
         + (failed.value.length ? `（${tt('失败')} ${failed.value.length}）` : ''))
+      if (batchTips.length) {
+        ElMessage({ type: 'warning', duration: 8000, message: [...new Set(batchTips)].join('；') })
+      }
       if (missing.length) {
         ElMessage.warning(`${tt('商品档案未登记的商品按免检（否）处理')}：${[...new Set(missing)].join('、')}`)
       }

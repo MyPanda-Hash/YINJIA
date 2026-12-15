@@ -1202,6 +1202,7 @@ public class PxController {
                     if (res.get("生成清单") instanceof List<?> made2) row.put("生成清单", made2);
                     if (res.get("未登记商品") instanceof List<?> missing) row.put("未登记商品", missing);
                     if (res.get("编号清单") instanceof List<?> nos) row.put("编号清单", nos);
+                    if (res.get("提示") instanceof List<?> tips) row.put("提示", tips);
                     made.add(row);
                 } catch (Exception e) {
                     row.put("原因", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());

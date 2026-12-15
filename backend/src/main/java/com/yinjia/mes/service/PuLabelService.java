@@ -434,7 +434,9 @@ public class PuLabelService {
         List<Map<String, Object>> outRows = new ArrayList<>();
         List<String> docNos = new ArrayList<>();
         List<String> over = new ArrayList<>();
-        // 本次请求里已经放行的「批次号 + 物料」组合:同一物料多个订单行共用同一个号时不再互撞
+        // 同一物料重复使用旧批次号:只提示、不拦截(用户口径 2026-12-15「可以重复生同一个批次号」)
+        List<String> batchTips = new ArrayList<>();
+        // 本次请求里已经提示过的「批次号 + 物料」组合:同一物料多个订单行共用同一个号时只提示一次
         java.util.Set<String> seenBatchMaterial = new java.util.HashSet<>();
         for (Map<String, Object> r : rows) {
             int lineId = (int) num(r.get("采购订单行id"));
@@ -511,23 +513,18 @@ public class PuLabelService {
                     continue;
                 }
             }
-            // ★ 撞号闸(2026-12-15 按物料):同一物料的存活打印单已有这个批次号 ⇒ 拒;
-            //   不同物料允许共用同号;补登行自带老号不查(它本来就是给已生单那批补打)。
-            //   同一请求里同一物料多行共用同一个号时只查第一次(否则刚插的那张会把自己拦下)。
+            // ★ 批次号复用提示(2026-12-15 按物料):同一物料以前用过这个号 ⇒ **只提示、不拦截**,
+            //   本次仍按该号继续打印(用户口径「可以重复生同一个批次号」);不同物料共用同号提示不误伤;
+            //   补登行自带老号不查(它本来就是给已生单那批补打);
+            //   同一请求里同一物料多行共用同一个号时只提示一次。
             if (!supplement) {
                 String itemCode = str(line.get("物料编码"));
                 String pair = rowBatch + "\u0001" + itemCode;
                 if (seenBatchMaterial.add(pair)) {
-                    List<Map<String, Object>> dups = jdbc.queryForList(
-                            "SELECT TOP 1 h.[单据编号] AS docNo FROM bd_pu_label h"
-                                    + " JOIN bl_pu_label l ON l.[单据编号] = h.[单据编号]"
-                                    + "   AND ISNULL(l.asp_cancel,'N') <> 'Y'"
-                                    + " WHERE h.[批次号] = ? AND ISNULL(h.asp_cancel,'N') <> 'Y'"
-                                    + "   AND l.[物料编码] = ?", rowBatch, itemCode);
-                    if (!dups.isEmpty()) {
-                        throw new IllegalArgumentException("批次号 " + rowBatch + " 已经被物料 " + itemCode
-                                + " 的打印单 " + str(dups.get(0).get("docNo"))
-                                + " 用掉了(同一物料同一批次号不能重复打印,不同物料可以共用,请换一个)");
+                    String prior = batchService.priorBatchDoc(itemCode, rowBatch);
+                    if (!prior.isEmpty()) {
+                        batchTips.add("批次号 " + rowBatch + " 已被物料 " + itemCode + " 的 " + prior
+                                + " 用过，本次仍按该批次号继续打印（同一批次号允许重复使用）");
                     }
                 }
             }
@@ -577,6 +574,7 @@ public class PuLabelService {
         for (Map<String, Object> o : outRows) if (o.get("批次号") != null) rowNos.add(String.valueOf(o.get("批次号")));
         out.put("批次号", rowNos.size() == 1 ? rowNos.iterator().next() : "");
         out.put("批次号列表", new ArrayList<>(rowNos));
+        if (!batchTips.isEmpty()) out.put("提示", new ArrayList<>(batchTips));
         out.put("生产日期", prod == null ? "" : prod.toString());   // 出纸卡面直接印它(空=留手填线)
         out.put("采购订单号", orderNo);
         out.put("供应商编码", str(head.get("supplierCode")));

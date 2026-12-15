@@ -307,6 +307,10 @@ test('③-B 合单生单改批次号要生效:按来源单透传 batchNo,后端�
   assert.match(merged, /manualBySource\.put\(srcNo, bn\)/, '把每张来源单的 batchNo 收进表')
   assert.match(merged, /manualBySource\.getOrDefault\(p\.sourceNo\(\), manual\)/, '逐行按来源单取人工号(顶层兜底)')
   assert.match(merged, /else if \(!rowManual\.isEmpty\(\)\) rowBatch = rowManual/, '未打印量用人工号(标签号/单已打印号优先)')
+  // 同一物料重复使用旧批次号:只提示、不拦截(用户口径 2026-12-15)
+  assert.match(merged, /batchService\.priorBatchDoc\(code, rowBatch\)/, '合单复用旧号走统一历史查询')
+  assert.match(merged, /本次仍按该批次号继续生单/, '提示要说清继续生单')
+  assert.match(merged, /out\.put\("提示"/, '提示随生单结果返回')
   // 送货单带入的批次号也要回填到顶部输入框(否则行上显示新号、生单还是自动号)
   assert.match(glDialog, /if \(mapped > 0 && allHaveBatch && batches\.size === 1\) batchNoOf\[d\.sourceNo\] = \[\.\.\.batches\]\[0\]/,
     '送货单带入批次号时同步到该单的批次号输入框')

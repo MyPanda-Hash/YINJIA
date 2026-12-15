@@ -887,6 +887,9 @@ public class PushGenerateHandler implements PanelActionHandler {
         Map<String, String> batchByGroup = new LinkedHashMap<>();
         // 本次生单内「物料 → 号」缓存:同一物料在一次生单里共用一个号(= 一次到货)
         Map<String, String> allocByMaterial = new LinkedHashMap<>();
+        // 同一物料重复使用旧批次号:只提示、不拦截(用户口径 2026-12-15「可以重复生同一个批次号」)
+        List<String> batchTips = new ArrayList<>();
+        java.util.Set<String> seenBatchTip = new java.util.HashSet<>();
         double giftSum = 0d;
         for (String gk : groupKeys) {
             List<Map<String, Object>> members = groups.get(gk);
@@ -896,6 +899,19 @@ public class PushGenerateHandler implements PanelActionHandler {
             //   「商品是否开启批次」(同列隐藏字段),金蝶可能存「是/否」,照抄等于把「是」当批次号。
             String rowBatchNo = batchNoOfGroup(members, manualBatch, allocByMaterial, !isOrderSource(sourcePanel), tgtDef);
             batchByGroup.put(gk, rowBatchNo);
+            // 只有**采购订单头一跳 + 未打印行 + 人工填了号**才说"重复使用";标签号/自动号不提示
+            boolean manualUsed = isOrderSource(sourcePanel) && !manualBatch.isEmpty()
+                    && members.stream().allMatch(p -> str(p.get("resvBatch")).isEmpty());
+            if (manualUsed) {
+                String material = str(firstOf(item, SRC_CODE_FIELDS));
+                if (!material.isEmpty() && seenBatchTip.add(rowBatchNo + "\u0001" + material)) {
+                    String prior = batchService.priorBatchDoc(material, rowBatchNo);
+                    if (!prior.isEmpty()) {
+                        batchTips.add("批次号 " + rowBatchNo + " 已被物料 " + material + " 的 " + prior
+                                + " 用过，本次仍按该批次号继续生单（同一批次号允许重复使用）");
+                    }
+                }
+            }
             double qty = 0d;
             for (Map<String, Object> p : members) qty += (double) p.get("qty");
             Map<String, Object> row = new LinkedHashMap<>();
@@ -1074,6 +1090,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         out.put("编号", newNo);
         out.put("批次号", headBatchNo);          // 全单唯一才有值;多物料单为空,见「批次号列表」
         out.put("批次号列表", new ArrayList<>(rowBatches));   // 本单实际用到的号(前端提示用)
+        if (!batchTips.isEmpty()) out.put("提示", new ArrayList<>(batchTips));
         out.put("批次键", batchId);
         out.put("单据状态", "草稿");
         out.put("gotoPanel", targetPanel);
@@ -1854,6 +1871,9 @@ public class PushGenerateHandler implements PanelActionHandler {
             manualBySource.put(srcNo, bn);
         }
         Map<String, String> allocByMaterial = new LinkedHashMap<>();
+        // 同一物料重复使用旧批次号:只提示、不拦截(用户口径 2026-12-15「可以重复生同一个批次号」)
+        List<String> batchTips = new ArrayList<>();
+        java.util.Set<String> seenBatchTip = new java.util.HashSet<>();
 
         // —— 目标行:N 张单的行并进同一张,逐行记住「采购单号(合单前订单号)」——
         List<Map<String, Object>> targetItems = new ArrayList<>();
@@ -1881,6 +1901,15 @@ public class PushGenerateHandler implements PanelActionHandler {
             else if (mergedBatchOfMaterial.containsKey(code)) rowBatch = mergedBatchOfMaterial.get(code);
             else if (!rowManual.isEmpty()) rowBatch = rowManual;
             else rowBatch = allocByMaterial.computeIfAbsent(code, k -> batchService.nextBatchNo(k));
+            boolean manualUsed = printedBatch.isEmpty() && !mergedBatchOfMaterial.containsKey(code)
+                    && !rowManual.isEmpty();
+            if (manualUsed && !code.isEmpty() && seenBatchTip.add(rowBatch + "\u0001" + code)) {
+                String prior = batchService.priorBatchDoc(code, rowBatch);
+                if (!prior.isEmpty()) {
+                    batchTips.add("批次号 " + rowBatch + " 已被物料 " + code + " 的 " + prior
+                            + " 用过，本次仍按该批次号继续生单（同一批次号允许重复使用）");
+                }
+            }
             if (rowHasBatch) row.put("批次号", rowBatch);
             batchByLine.put(p.lineKey(), rowBatch);
             // ★ 合单**前**的订单号(行级):合单后一行一个号,不能靠表头
@@ -1958,6 +1987,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         out.put("编号", newNo);
         out.put("批次号", batchNo);
         out.put("批次号列表", new ArrayList<>(rowBatches));
+        if (!batchTips.isEmpty()) out.put("提示", new ArrayList<>(batchTips));
         out.put("批次键", batchId);
         out.put("单据状态", "草稿");
         out.put("gotoPanel", target);
