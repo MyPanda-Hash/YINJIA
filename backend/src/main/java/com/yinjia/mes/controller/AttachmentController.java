@@ -3,7 +3,9 @@ package com.yinjia.mes.controller;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.AttachmentService;
 import com.yinjia.mes.service.DocPreviewService;
+import com.yinjia.mes.service.PagePanelRegistry;
 import com.yinjia.mes.service.PanelPermissionService;
+import com.yinjia.mes.service.SelfmadePhotoService;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -65,7 +67,7 @@ public class AttachmentController {
     public ApiResult<List<Map<String, Object>>> list(@RequestParam String panelCode,
                                                      @RequestParam String docNo,
                                                      @RequestParam String field) {
-        perms.requirePanelView(panelCode);
+        requireAttachmentView(panelCode);
         return ApiResult.ok(service.list(panelCode, docNo, field));
     }
 
@@ -84,7 +86,7 @@ public class AttachmentController {
     @GetMapping("/{id}/download")
     public ResponseEntity<FileSystemResource> download(@PathVariable long id) {
         Map<String, Object> row = service.loadForDownload(id);
-        perms.requirePanelView(String.valueOf(row.get("panelCode")));
+        requireAttachmentView(String.valueOf(row.get("panelCode")));
         String fileName = String.valueOf(row.get("fileName"));
         String contentType = row.get("contentType") == null
                 ? MediaType.APPLICATION_OCTET_STREAM_VALUE : String.valueOf(row.get("contentType"));
@@ -111,12 +113,24 @@ public class AttachmentController {
     @GetMapping(value = "/{id}/preview-doc", produces = MediaType.TEXT_HTML_VALUE + ";charset=UTF-8")
     public ResponseEntity<String> previewDoc(@PathVariable long id) {
         Map<String, Object> row = service.loadForDownload(id);
-        perms.requirePanelView(String.valueOf(row.get("panelCode")));
+        requireAttachmentView(String.valueOf(row.get("panelCode")));
         String html = docPreview.docToHtml((Path) row.get("path"), String.valueOf(row.get("fileName")));
         return ResponseEntity.ok()
                 .contentType(new MediaType(MediaType.TEXT_HTML, StandardCharsets.UTF_8))
                 .header("Cache-Control", "no-store")
                 .body(html);
+    }
+
+    /**
+     * 附件查看权:通常按附件所属面板;自制料两张照片额外认手机拍照页的独立授权
+     * (2026-12-17:只授了「手机扫码 → 自制料制程拍照」的角色也要能看/下照片)。
+     */
+    private void requireAttachmentView(String panelCode) {
+        if (SelfmadePhotoService.PANEL.equals(panelCode)) {
+            perms.requirePanelViewAny(panelCode, PagePanelRegistry.MOBILE_SELFMADE_PHOTO);
+        } else {
+            perms.requirePanelView(panelCode);
+        }
     }
 
     private static String currentUsername(Authentication authentication) {

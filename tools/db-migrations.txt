@@ -5814,3 +5814,15 @@ migrate-sample-qcinsp-recover-20261214.sql
 #   yj_supplier_account 加 print_over_ratio(每家可覆盖,空=跟随默认)+
 #   yj_app_setting.supplier_portal.print_over_ratio 默认 0.2。幂等;两账套都执行。
 migrate-supplier-print-over-ratio-20261215.sql
+
+# ── 2026-12-15 质量单据「部门会签 签名/年月日」填写不了 ──
+#   用户报障:试产申请单(QC_SCP)红框里三个部门意见的「签名 / 年 月 日」打不了字。
+#   排查发现同一渲染分支的 QC_BHC / QC_BHCP / QC_BHZ / QC_JJF 也是装饰文本 ⇒ 一并改可填:
+#   每个会签子区各绑独立签名列 + 日期列(28 列 + 28 个 yj_field 字段 + en/zh-TW 译名)。幂等;两账套都跑。
+migrate-qc-dept-sign-20261215.sql
+
+# ── 2026-12-17 组织架构「手机扫码」补「自制料制程拍照」权限项 ──
+#   用户报障:角色与面板权限 → 手机扫码 里没有自制料制程拍照(原复用 RD_SELFMADE,
+#   只在研发管理组出现)。新增页面级虚拟面板码 MOBILE_SELFMADE_PHOTO(代码 PagePanelRegistry),
+#   本脚本给已有 RD_SELFMADE 查看权的角色补授 view,query + en 译名。幂等;两账套都跑。
+migrate-mobile-selfmade-photo-perm-20261217.sql

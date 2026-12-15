@@ -426,11 +426,11 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   assert.ok(!(lab.children || []).some((c) => c.panelCode === 'EQUIP_SUMMARY'),
     '手机端「实验室记录手机登记」只做登记,不放设备使用汇总页')
 
-  // ⑤ 自制料制程拍照(2026-12-05):一个分组一张叶子,面板码**复用 RD_SELFMADE**
-  //   (能看这张单的人才看得到拍照页 —— 不另造页面码,省一套授权与译名)
+  // ⑤ 自制料制程拍照(2026-12-05):一个分组一张叶子;
+  //   2026-12-17 改为**独立页面码 MOBILE_SELFMADE_PHOTO**(组织架构「手机扫码」里才有这一项)
   const smp = scan.children.find((c) => c.code === 'selfmadePhoto')
   assert.equal(smp.title, '自制料制程拍照')
-  assert.deepEqual((smp.children || []).map((c) => c.panelCode), ['RD_SELFMADE'])
+  assert.deepEqual((smp.children || []).map((c) => c.panelCode), ['MOBILE_SELFMADE_PHOTO'])
   assert.deepEqual((smp.children || []).map((c) => c.path), ['/panelx/list/MOBILE_SELFMADE_PHOTO'])
 
   // 旧位置不得再残留(生产计划组里) —— 否则侧栏两个「生产领料」入口

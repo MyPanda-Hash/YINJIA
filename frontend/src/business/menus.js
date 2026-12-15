@@ -517,13 +517,14 @@ export const menuTree = [
       //   一个子批次号有正反两面要照,然后再到下一个。并且要方便拍错修改)。」
       //   · 与「实验室记录手机登记」**同一套骨架**(照片按明细行挂、数据回填电脑端同一面板);
       //   · 但**单开一个分组**:对象是研发管理·自制料的制程记录(RD_SELFMADE),不是实验室三张记录表;
-      //   · 权限复用 RD_SELFMADE 面板码(能看这张单的人才看得到拍照页,不另造页面码)。
+      //   · 2026-12-17 起权限用**独立页面码** MOBILE_SELFMADE_PHOTO(定义见后端 PagePanelRegistry),
+      //     这样组织架构「角色与面板权限 → 手机扫码」里才与手机功能一一对应;数据/附件仍落 RD_SELFMADE。
       {
         code: 'selfmadePhoto',
         title: '自制料制程拍照',
         icon: 'Camera',
         children: [
-          { code: 'mobileSelfmadePhoto', title: '自制料制程拍照', path: '/panelx/list/MOBILE_SELFMADE_PHOTO', panelCode: 'RD_SELFMADE', icon: 'Camera' },
+          { code: 'mobileSelfmadePhoto', title: '自制料制程拍照', path: '/panelx/list/MOBILE_SELFMADE_PHOTO', panelCode: 'MOBILE_SELFMADE_PHOTO', icon: 'Camera' },
         ],
       },
     ],
