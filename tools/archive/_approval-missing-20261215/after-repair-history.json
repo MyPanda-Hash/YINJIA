@@ -1,0 +1,66 @@
+{
+ "JYSJ-2026-12-0048": {
+  "code": 200,
+  "message": "success",
+  "data": [
+   {
+    "action": "SUBMIT",
+    "result": "PENDING",
+    "operator": "cyx",
+    "operatorName": "陈艺心",
+    "opinion": "系统补录原提交记录（2026-12-09 审批留痕表被重放删表，按单据状态补齐）",
+    "selfAudit": false,
+    "nodeNo": 1,
+    "createTime": "2026-12-09 09:59:53"
+   }
+  ]
+ },
+ "JYSJ-2026-12-0049": {
+  "code": 200,
+  "message": "success",
+  "data": [
+   {
+    "action": "SUBMIT",
+    "result": "PENDING",
+    "operator": "cyx",
+    "operatorName": "陈艺心",
+    "opinion": "系统补录原提交记录（2026-12-09 审批留痕表被重放删表，按单据状态补齐）",
+    "selfAudit": false,
+    "nodeNo": 1,
+    "createTime": "2026-12-09 10:05:43"
+   }
+  ]
+ },
+ "EU-2026-12-0002": {
+  "code": 200,
+  "message": "success",
+  "data": [
+   {
+    "action": "SUBMIT",
+    "result": "PENDING",
+    "operator": "qinwenjing",
+    "operatorName": "秦文静",
+    "opinion": "系统补录原提交记录（2026-12-09 审批留痕表被重放删表，按单据状态补齐）",
+    "selfAudit": false,
+    "nodeNo": 1,
+    "createTime": "2026-12-09 11:23:52"
+   }
+  ]
+ },
+ "EU-2026-11-0008": {
+  "code": 200,
+  "message": "success",
+  "data": [
+   {
+    "action": "SUBMIT",
+    "result": "PENDING",
+    "operator": "qinwenjing",
+    "operatorName": "秦文静",
+    "opinion": "系统补录原提交记录（2026-12-09 审批留痕表被重放删表，按单据状态补齐）",
+    "selfAudit": false,
+    "nodeNo": 1,
+    "createTime": "2026-12-09 11:21:59"
+   }
+  ]
+ }
+}
