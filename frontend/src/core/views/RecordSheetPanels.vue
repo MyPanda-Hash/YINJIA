@@ -4169,7 +4169,7 @@ function onDocNoPickConfirm(value) {
   props.head[key] = v
   emit('dirty')
 }
-function onProdRefConfirm(rows) {
+async function onProdRefConfirm(rows) {
   const f = prodRefField.value
   const source = rows?.[0]
   if (!f || !source) return
@@ -4189,17 +4189,32 @@ function onProdRefConfirm(rows) {
   // ⚠ 必须显式判 `prodRefKey === '产品编号'`:本面板还有别的**参照**格(生产车间→DEPT 等),
   //   2026-10-27 起 产品管控类型/外观要求(产品形态)也改成参照 RD_PROD_INFO ——
   //   不判就会把 `-tb` 拼到「重点产品」「包布」这种值后面,直接写坏数据。
+  const isRod = props.panelCode === 'RD_MOLD_PROC' && prodRefKey.value === '产品编号'
+  const slots = ['炭棒规格1','炭棒规格2','炭棒规格3']
+  const nextCode = prodRefKey.value === '产品编号' ? productCodeWithSuffix(source[refField], props.panelCode) : ''
+  const switching = isRod && !!props.head.产品编号 && props.head.产品编号 !== nextCode
+  const selectedHead = props.head
+  if (switching && slots.some(k => selectedHead[k])) {
+    try {
+      await ElMessageBox.confirm(tt('切换产品将重新带入炭棒尺寸，缺失尺寸会留空。确认继续？'), tt('切换产品'))
+    } catch { return }
+    if (selectedHead !== props.head) return
+  }
   props.head[prodRefKey.value] = prodRefKey.value === '产品编号'
-    ? productCodeWithSuffix(source[refField], props.panelCode)
+    ? nextCode
     : (source[refField] ?? '')
   for (const m of f.refMap || []) {
+    if (props.panelCode === 'RD_MOLD_PROC' && slots.includes(m?.to || m?.from)) continue
     if (m && source[m.from] !== undefined) props.head[m.to || m.from] = source[m.from]
   }
   // 炭棒规格回填:成型面板 炭棒规格1/2/3 三窄格(外：/内：/长： 前缀区分数值)。
   // 取值口径见 core/panel/carbonSpec.js(三个独立字段优先,「炭棒尺寸」整串逐格回退;
   // 空的不写 —— 半截的 `外：` 不许落格)。只在有这三个格的成型工艺面板上动手。
-  for (const [k, v] of Object.entries(carbonSpecFrom(source, fieldMap.value.has('炭棒规格1')))) {
-    props.head[k] = v
+  if (isRod && fieldMap.value.has('炭棒规格1')) {
+    const spec = carbonSpecFrom(source)
+    for (const key of slots) {
+      if (switching || !String(props.head[key] ?? '').trim()) props.head[key] = spec[key] || ''
+    }
   }
   // X烧结工艺清单(RD_X_SINTER):refMap 只带「参照行里存在的键」，长度那格常缺
   //（用户 2026-10-30 报障「炭棒规格没带全」：33/12 有、长度空）⇒ 三层兜底

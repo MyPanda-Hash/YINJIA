@@ -40,6 +40,16 @@ const SPEC_SLOTS = [
 
 const textOf = (v) => (v === null || v === undefined ? '' : String(v).trim())
 
+// 只接受明确标称尺寸及可识别的公差，范围、成品型号和拼接规格不能猜。
+export function nominalRodSize(value) {
+  const raw = textOf(value).replace(/\s+/g, '').replace(/[＋]/g, '+').replace(/[−－]/g, '-')
+  const match = raw.match(/^(?:[φΦØ])?(\d+(?:\.\d+)?)(?:mm)?(?:(?:±|\+\/-)\d+(?:\.\d+)?|[+-]\d+(?:\.\d+)?(?:\/?[+-]\d+(?:\.\d+)?)?)?(?:mm)?$/i)
+  if (!match || Number(match[1]) <= 0) return ''
+  // 单侧负偏差与范围共用减号，右值不小于标称尺寸时不能当公差。
+  const range = raw.match(/^[φΦØ]?(\d+(?:\.\d+)?)-(\d+(?:\.\d+)?)(?:mm)?$/i)
+  return range && Number(range[2]) >= Number(range[1]) ? '' : match[1]
+}
+
 /**
  * 产品信息表的参照行 → 炭棒规格三格的值。
  *
@@ -53,15 +63,9 @@ export function carbonSpecFrom(source, enabled = true) {
   if (!enabled || !source) return out
   const sizeStr = textOf(source['炭棒尺寸'])
   for (const s of SPEC_SLOTS) {
-    // ① 独立字段优先(裸数字,trim 后照原样落格 —— 不拼前缀)
     const own = textOf(source[s.own])
-    if (own) {
-      out[s.key] = own
-      continue
-    }
-    // ② 该格独立字段为空 ⇒ 逐格回退整串(关键词 + 数字,允许尾随 mm)
-    if (!sizeStr) continue
-    const v = (sizeStr.match(new RegExp(s.kw + '\\s*([0-9.]+)\\s*(?:mm)?')) || [])[1]
+    const segment = sizeStr.match(new RegExp(s.kw + '[:：]?\\s*(.*?)(?=外径|内径|长度|[,，、;；]|$)'))
+    const v = nominalRodSize(own || segment?.[1])
     if (v) out[s.key] = v
   }
   return out

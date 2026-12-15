@@ -34,12 +34,12 @@
       </button>
       <div class="tb-group" v-for="(g, gi) in toolbarGroups" :key="'g' + gi">
         <span class="tb-main" :class="{ disabled: isDisabled(btnName(g)) }" @click="onButton(btnName(g))">
-          <span class="act-name">{{ tt(g.name) }}</span>
+          <span class="act-name">{{ tt(actionCaption(panelCode, g.name)) }}</span>
         </span>
         <span v-if="actsOf(g).length > 1" class="tb-caret" @click.stop="toggleGroup(gi)">▼</span>
         <div v-if="openGroup === gi" class="tb-menu">
           <!-- 下拉排除主按钮（组按钮=第一个 action，下拉只列其余动作，避免「审核」重复） -->
-          <div class="ctx-item" :class="{ disabled: isDisabled(a) }" v-for="a in dropItems(g)" :key="a" @click="onGroupAction(a)">{{ tt(a) }}</div>
+          <div class="ctx-item" :class="{ disabled: isDisabled(a) }" v-for="a in dropItems(g)" :key="a" @click="onGroupAction(a)">{{ tt(actionCaption(panelCode, a)) }}</div>
         </div>
       </div>
       <!-- 对外正式报表:后端 JasperReports 模板(IT 维护版式:公司抬头+页眉页脚+页码)。
@@ -544,14 +544,14 @@
                   :class="{ primary: btnName(g) === '保存' && curDocStatus === '草稿', disabled: isDisabled(btnName(g)) }"
                   :title="btnName(g) === '修改' ? tt('修改：退回草稿后可以继续修改，改完保存即重新归档') : ''"
                   @click="onSideAction(btnName(g))"
-                >{{ tt(btnName(g)) }}</div>
+                >{{ tt(actionCaption(panelCode, btnName(g))) }}</div>
                 <div
                   v-for="a in dropItems(g)"
                   :key="a"
                   class="as-side-btn sub"
                   :class="{ disabled: isDisabled(a) }"
                   @click="onSideAction(a)"
-                >{{ tt(a) }}</div>
+                >{{ tt(actionCaption(panelCode, a)) }}</div>
               </template>
               <!-- 四个受控文件:非该文件责任人只读时,把"责任人是谁"写在侧栏(否则用户只会觉得点不动)。
                    2026-10-16 用户报障「一填写保存规格书就提示报错」——真正卡点是本单的**产品编号**
@@ -2990,6 +2990,7 @@ import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Filter, Plus, Search, WarningFilled, ArrowDown, Tickets } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
+import { actionCaption } from '@core/panel/actionCaption.js'
 import { useAppContext, usePanelRuntime } from '@core/panel-runtime'
 import { ensureScanFillAction } from '@core/button-groups'
 import { PROGRESS_COLUMNS } from '@core/progress/progressColumns'
@@ -3032,6 +3033,7 @@ import QcLinePatrolSheet from '@core/qc/QcLinePatrolSheet.vue'
 import InspCommissionSheet from '@core/qc/InspCommissionSheet.vue'
 // 首件检验单的列模型(「取成型工艺清单」按列合并时用:已有列只刷标准、保留已填数据)
 import { mergeFetchedColumns } from '@core/qc/firstInspCols.js'
+import { mergeMoldHead } from '@core/qc/moldStandards.js'
 import QcProcInspWoPicker from '@core/qc/QcProcInspWoPicker.vue'
 import ZonePickDialog from './ZonePickDialog.vue'
 import request from '@core/request'
@@ -14209,7 +14211,9 @@ async function onButton(action) {
     const code = String(cur.value?.['产品编码'] || '').trim()
     if (!code) return ElMessage.warning(tt('请先填写产品编码'))
     try {
-      const res = await request.get('/qc/firstInsp/fromMoldProc', { params: { productCode: code } })
+      const target = cur.value
+      const res = await request.get('/qc/firstInsp/fromMoldProc', { params: { productCode: code, moldProcNo: target.工艺清单单号 || undefined } })
+      if (target !== cur.value || code !== String(target.产品编码 || '').trim()) return
       const data = res.data || {}
       const rows = data.rows || []
       if (!data.moldProcNo) {
@@ -14219,6 +14223,7 @@ async function onButton(action) {
       const tabKey = b ? activeTab(b).key : 'items'
       if (!cur.value.detail) cur.value.detail = {}
       const detail = cur.value.detail[tabKey] || (cur.value.detail[tabKey] = [])
+      if (!mergeMoldHead(target, { ...data.head, 工艺清单单号:data.moldProcNo })) return ElMessage.warning(tt('工艺清单版本已变化，请重新核对'))
       const r = mergeFetchedColumns({ detail: { items: detail } }, rows)
       markInlineDirty()
       ElMessage.success(tt('已按成型工艺清单 {a}：新增 {b} 列、刷新标准 {c} 列、保留已填数据 {d} 格')
@@ -14620,8 +14625,8 @@ async function onButton(action) {
       try {
         const { value } = await ElMessageBox.prompt(
           tt('单据：{no}（当前状态：{st}）').replace('{no}', no).replace('{st}', current.value['单据状态'] || ''),
-          action + '确认',
-          { confirmButtonText: '确认' + action, cancelButtonText: '取消', inputType: 'textarea', inputPlaceholder: action === '审批通过' ? '审批意见（选填）' : '提交说明（选填）' }
+          tt('{action}确认').replace('{action}', tt(actionCaption(panelCode.value, action))),
+          { confirmButtonText: tt('确认{n}').replace('{n}', tt(actionCaption(panelCode.value, action))), cancelButtonText: tt('取消'), inputType: 'textarea', inputPlaceholder: tt(action === '审批通过' ? '审批意见（选填）' : '提交说明（选填）') }
         )
         approvalOpinion = value || ''
       } catch (e) {
@@ -14842,9 +14847,9 @@ async function onButton(action) {
     if (action === '转ERP') {
       const o = erpOutcome(res)
       if (o.already) ElMessage.warning(erpOutcomeText(o, tt))
-      else ElMessage.success(`「${action}」执行成功`)
+      else ElMessage.success(panelCode.value === 'WO_REPORT' && action === '提交审批' ? tt('报工已提交并生效') : `「${action}」执行成功`)
     } else {
-      ElMessage.success(`「${action}」执行成功`)
+      ElMessage.success(panelCode.value === 'WO_REPORT' && action === '提交审批' ? tt('报工已提交并生效') : `「${action}」执行成功`)
     }
     // 2026-11-30 用户口径：审批通过/审核完成后，当前纸面必须还是**这张刚审完的单**，
     // 不能因为单据从「未完成」挪到「已完成」、当前页签被过滤掉就跳去另一张。

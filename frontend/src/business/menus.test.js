@@ -356,9 +356,9 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
 
   // ② 同级分组(2026-11-09:原 4 项包进「生产扫码登记」,与「实验室记录手机登记」同级)
   //   2026-12-05:再插入「自制料制程拍照」—— 与实验室记录同一套骨架,但对象是研发管理·自制料的制程记录
-  assert.deepEqual((scan.children || []).map((c) => c.code), ['prodScanReg', 'labMobile', 'selfmadePhoto'])
+  assert.deepEqual((scan.children || []).map((c) => c.code), ['prodScanReg', 'labMobile', 'selfmadePhoto', 'mobileMoldQuality'])
   assert.deepEqual((scan.children || []).map((c) => c.title),
-    ['生产扫码登记', '实验室记录手机登记', '自制料制程拍照'])
+    ['生产扫码登记', '实验室记录手机登记', '自制料制程拍照', '成型品质'])
 
   // ③ 生产扫码登记 = 原来那 4 项,面板码/标题/地址/顺序一律不变
   //   (2026-11-16:在「生产领料」后插入「其他领料 / 其他退料」两页,原有 4 项的相对顺序不变)

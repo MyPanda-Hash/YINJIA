@@ -316,7 +316,7 @@ const RD_MOLD_PROC_SEC0 = [
           { key: '理论最高灌料重量g', span: 4 },
         ]},
         { grid: [
-          { label: '理论水分', span: 2 },
+          { label: '理论水分（%）', span: 2 },
           { key: '理论水分', span: 8 },
         ]},
         { grid: [

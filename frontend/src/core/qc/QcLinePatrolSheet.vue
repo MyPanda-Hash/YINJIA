@@ -7,7 +7,7 @@
          纸头   : 左「日期：<单据日期>」· 中「大标题」· 右「审核人：<审核人>」(审核人由审批回填,只读)
          主表   : **12 列**(列序照纸样)
                   巡线时间 | 车间 | 产品信息确认（重点产品标注★） | 炭棒长度范围mm |
-                  内径检查mm | 重量范围g | 两液密度（伊玛印品耐水煮要求测试） |
+                  内径检查mm | 重量范围g | 两端密度（伊可普产品需要测试） |
                   表面状态 | 跌落强度 | 抗压强度 | 结果判定 | 巡线人员
          记录块 : **一个巡线时间 = 一个产品**,故每块 = **2 个子行**(1 组编号/型号):
                   子行1 编号 + 长度标准 + 内径标准 + 重量标准
@@ -108,15 +108,17 @@
               >
                 <div class="lp-prod-cell">
                   <span class="lp-prefix">{{ tt(cellDef.prefix) }}：</span>
+                  <button v-if="editable && cellDef.field === '编号1'" class="lp-pick" type="button"
+                    @click="openPicker(row)">{{ cell(row, cellDef.field) || tt('选择在产产品') }}</button>
                   <el-input
-                    v-if="editable"
+                    v-else-if="editable"
                     :model-value="cell(row, cellDef.field)"
                     size="small"
                     class="lp-cell"
                     maxlength="50"
                     @update:model-value="(v) => setCell(row, cellDef.field, v)"
                   />
-                  <span v-else class="lp-text">{{ cell(row, cellDef.field) }}</span>
+                  <span v-else class="lp-text">{{ cellDef.field.endsWith('标准1') ? rangeText(row[cellDef.field], tt) : cell(row, cellDef.field) }}</span>
                 </div>
               </td>
 
@@ -161,11 +163,18 @@
         </tbody>
       </table>
     </div>
+    <el-dialog v-model="picking" :title="tt('选择在产产品')" width="min(540px,95vw)" append-to-body destroy-on-close>
+      <MoldProductPicker panel-code="QC_LINE_PATROL" :date="head.单据日期" :workshop="targetRow?.车间"
+        @select="useProduct" />
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
+import { ElMessageBox } from 'element-plus'
+import MoldProductPicker from './MoldProductPicker.vue'
+import { applyPatrolStandard, needsMeasurementReview, rangeText } from './moldStandards.js'
 import { tt } from '@/i18n'
 
 const props = defineProps({
@@ -216,9 +225,8 @@ const COLUMNS = [
   { key: 'wt', label: '重量范围g', width: '10%', prod: true },
   // ⚠ key = **物理列名**（qc_line_patrol_detail.[两液密度]），不可改 —— 改了就读不到值、
   //   保存也写不进库（2026-11-17 首次改版踩过：把 key 一起改成「两端密度」，线上直接空列）。
-  //   用户口径（Excel #13 → 2026-11-20 第 4 条）：「两端密度（伊可普高品质炭棒需要测试）」
-  //   **改回**「两液密度（伊玛印品耐水煮要求测试）」⇒ 只动 label，数据键按 ADR-0001 保持中文原样。
-  { key: '两液密度', label: '两液密度（伊玛印品耐水煮要求测试）', width: '11%', block: true },
+  // 2026-12-16 纸面改为两端密度，仍读写原列。
+  { key: '两液密度', label: '两端密度（伊可普产品需要测试）', width: '11%', block: true },
   { key: '表面状态', label: '表面状态', width: '6%', block: true },
   { key: '跌落强度', label: '跌落强度', width: '6%', block: true },
   { key: '抗压强度', label: '抗压强度', width: '6%', block: true },
@@ -332,6 +340,30 @@ function cell(row, key) {
  * 老单据第一次打开时:型号已有值 ⇒ 视为人工填的,不覆盖;型号为空 ⇒ 允许跟随。
  */
 const modelAuto = new WeakMap()
+const picking = ref(false)
+const targetRow = shallowRef(null)
+function openPicker(row) {
+  targetRow.value = row
+  picking.value = true
+}
+async function useProduct(product) {
+  const row = targetRow.value
+  if (needsMeasurementReview(row, product)) {
+    try {
+      await ElMessageBox.confirm(tt('当前行已有实测值，另起一行登记新产品？'), tt('保留原记录'))
+    } catch { return }
+    if (!props.editable || !items.value.includes(row)) return
+    const pos = items.value.indexOf(row)
+    addBlockAfter(pos)
+    targetRow.value = items.value[pos + 1]
+  }
+  if (!props.editable || !items.value.includes(targetRow.value)) return
+  applyPatrolStandard(targetRow.value, product)
+  modelAuto.set(targetRow.value, false)
+  bump.value++
+  emit('dirty')
+  picking.value = false
+}
 
 /** 该行的「型号」是否还跟着「编号」走(懒初始化,见上) */
 function modelFollows(row) {
@@ -381,6 +413,8 @@ const gridMinWidth = computed(() => `${COLUMNS.length * COL_MIN_WIDTH + (props.e
 </script>
 
 <style scoped>
+.lp-pick{font:inherit;min-height:28px;flex:1;min-width:0;border:0;background:transparent;color:var(--el-color-primary);cursor:pointer;overflow-wrap:anywhere}
+@media print{.lp-pick{color:inherit}}
 /* ── 纸张本体:白色卡片 + 细灰框(屏上象一张纸;打印时由文件末尾的 @media print 收回纸宽) ── */
 .lp-sheet {
   background: #fff;

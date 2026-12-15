@@ -40,8 +40,8 @@ test('mobileNavTree:树里没有这一支时返回空数组,不回落整棵树',
 test('mobileSections:三个分组,顺序与菜单一致', () => {
   const secs = mobileSections(mobileNavTree(menuTree))
   // 2026-12-05:第三组「自制料制程拍照」(与实验室记录同一套骨架,对象是 RD_SELFMADE 制程记录)
-  assert.deepEqual(secs.map((s) => s.title), ['生产扫码登记', '实验室记录手机登记', '自制料制程拍照'])
-  assert.deepEqual(secs.map((s) => s.code), ['prodScanReg', 'labMobile', 'selfmadePhoto'])
+  assert.deepEqual(secs.map((s) => s.title), ['生产扫码登记', '实验室记录手机登记', '自制料制程拍照', '成型品质'])
+  assert.deepEqual(secs.map((s) => s.code), ['prodScanReg', 'labMobile', 'selfmadePhoto', 'mobileMoldQuality'])
 })
 
 test('mobileSections:面板清单 = 菜单真源(不缺、不多、顺序不变)', () => {
@@ -55,7 +55,9 @@ test('mobileSections:面板清单 = 菜单真源(不缺、不多、顺序不变)
     for (const leaf of g.children || []) expected.push(leaf.code)
   }
   assert.deepEqual(flat.map((m) => m.code), expected)
-  assert.equal(flat.length, 19)
+  assert.equal(flat.length, 21)
+  assert.deepEqual(flat.filter(m => m.code === 'mobileFirstInsp' || m.code === 'mobileLinePatrol')
+    .map(m => m.panelCode), ['QC_FIRST_INSP', 'QC_LINE_PATROL'])
   assert.ok(flat.every((m) => m.path && m.path.startsWith('/')), '每块都得能跳转')
 })
 

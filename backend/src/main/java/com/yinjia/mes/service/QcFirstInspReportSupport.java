@@ -598,10 +598,7 @@ public final class QcFirstInspReportSupport {
             }
             return "";
         }
-        if ("规格型号".equals(key)) {
-            String v = text(head.get("规格型号"));
-            return v.isEmpty() ? text(head.get("产品名称")) : v;
-        }
+        if ("产品编码".equals(key)) return MoldStandards.rodCode(head.get(key));
         return text(head.get(key));
     }
 

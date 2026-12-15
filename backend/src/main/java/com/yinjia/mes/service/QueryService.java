@@ -609,7 +609,8 @@ public class QueryService {
      * 选单窗里的日期选择器会被静默忽略(2026-12-07 之前用 开始日期/结束日期 作键,doc 模式本来就不认)。
      */
     private static final java.util.Set<String> DATE_RANGE_PANELS =
-            java.util.Set.of("PU_ORDER", "SO_ORDER", "SUPPLIER_PU_ORDER");
+            java.util.Set.of("PU_ORDER", "SO_ORDER", "SUPPLIER_PU_ORDER",
+                    "QC_FIRST_INSP", "QC_LINE_PATROL"); // 手机质检按单据日期查看当天记录
 
     /**
      * 认 {@link #STATUS_TAB_KEY} 的面板 —— 目前**只有出货检验单 QC_PROC_INSP**(用户明确要求

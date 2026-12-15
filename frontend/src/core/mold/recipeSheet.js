@@ -1,3 +1,5 @@
+import { carbonSpecFrom } from '../panel/carbonSpec.js'
+
 /**
  * 配方表 ⇄ 计算引擎的接线逻辑(纯函数,不碰 Vue)。
  *
@@ -428,8 +430,8 @@ export function specCarryFrom(product, history, head) {
     patch[key] = v
   }
 
-  const specs = [['炭棒规格1', p['炭棒外径']], ['炭棒规格2', p['炭棒内径']], ['炭棒规格3', p['炭棒长度']]]
-  if (specs.some(([, v]) => String(v ?? '').trim())) specs.forEach(([k, v]) => put(k, v))
+  const specs = Object.entries(carbonSpecFrom(p))
+  if (specs.length) specs.forEach(([k, v]) => put(k, v))
   else missing.push('炭棒规格')
 
   const dens = densityOf(history)

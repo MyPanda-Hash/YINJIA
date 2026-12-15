@@ -526,6 +526,13 @@ export const menuTree = [
           { code: 'mobileSelfmadePhoto', title: '自制料制程拍照', path: '/panelx/list/MOBILE_SELFMADE_PHOTO', panelCode: 'RD_SELFMADE', icon: 'Camera' },
         ],
       },
+      {
+        code: 'mobileMoldQuality', title: '成型品质', icon: 'DocumentChecked',
+        children: [
+          { code: 'mobileFirstInsp', title: '首件确认', path: '/panelx/list/MOBILE_FIRST_INSP', panelCode: 'QC_FIRST_INSP', icon: 'DocumentChecked' },
+          { code: 'mobileLinePatrol', title: '成型巡线', path: '/panelx/list/MOBILE_LINE_PATROL', panelCode: 'QC_LINE_PATROL', icon: 'Memo' },
+        ],
+      },
     ],
   },
   // 2026-10-20 用户口径:「把生产制造的生产计划和生产过程提成一级目录,生产制造这个一级目录不要了;

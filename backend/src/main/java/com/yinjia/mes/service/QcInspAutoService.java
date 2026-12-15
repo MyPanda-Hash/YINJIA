@@ -298,7 +298,7 @@ public class QcInspAutoService {
             skipped.add(FIRST_PANEL);
             return;
         }
-        FirstInspItems.Result items = FirstInspItems.load(jdbc, str(p.get("dm")));
+        FirstInspItems.Result items = FirstInspItems.load(jdbc, str(p.get("dm")), str(p.get("成型配方单号")));
         // 判定后清单可能被作废。手工入口允许空模板，自动生成必须有实际清单。
         if (items.docNo() != null) drafts.add(new Draft(FIRST_PANEL, firstInspHeadForRow(p, xc, items)));
     }
@@ -324,8 +324,7 @@ public class QcInspAutoService {
         if (!batch.isEmpty()) head.put("批次号", batch);
         head.put("产品编码", str(p.get("dm")));
         head.put("产品名称", str(p.get("mc")));
-        String spec = str(p.get("gg"));
-        if (!spec.isEmpty()) head.put("规格型号", spec);
+        head.putAll(items.head());
         String custCode = str(p.get("客户代码"));
         if (!custCode.isEmpty()) head.put("客户代码", custCode);
         String custName = str(p.get("客户名称"));
@@ -336,7 +335,6 @@ public class QcInspAutoService {
             String shop = lineShop(line);
             if (shop != null) head.put("生产车间", shop);
         }
-        head.put("工艺清单单号", items.docNo());
         head.put("detail", Map.of("items", items.rows()));
         return head;
     }
@@ -511,6 +509,7 @@ public class QcInspAutoService {
             + " ISNULL(p.gg,N'') AS gg, ISNULL(p.scx,N'') AS scx, ISNULL(p.khdm,N'') AS 客户代码,"
             + " ISNULL(dk.mc,N'') AS 客户名称, ISNULL(p.[工艺路线],N'') AS 工艺路线,"
             + " ISNULL(p.pl_sl,0) AS pl_sl, ISNULL(p.[批次号],N'') AS 批次号,"
+            + " p.[成型配方单号] AS 成型配方单号,"
             // 工单日期(2026-12-03 建工单即出的检验单用它当单据日期;工单列表显示的就是这个日期)
             + " CONVERT(varchar(10), p.pl_date, 120) AS 工单日期,"
             + " CASE WHEN p.完工状态=N'生产完工' THEN CONVERT(varchar(10), p.完工时间, 120) END AS 完工日期"

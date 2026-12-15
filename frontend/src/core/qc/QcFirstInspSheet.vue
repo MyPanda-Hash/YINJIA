@@ -111,7 +111,7 @@
             @change="emit('dirty')"
           />
           <el-input
-            v-else-if="editable && !isLocked(f.key)"
+            v-else-if="editable && !isLocked(f.key) && !['产品编码','规格型号'].includes(f.key)"
             v-model="head[f.key]"
             type="textarea"
             :autosize="{ minRows: 1, maxRows: 4 }"
@@ -203,7 +203,7 @@
               class="fi-cell"
               @update:model-value="v => setStandard(c, v)"
             />
-            <span v-else class="fi-stdtext">{{ c.standard || '/' }}</span>
+            <span v-else class="fi-stdtext">{{ rangeText(c.standard, tt) || (c.key === 'compress' ? '' : '/') }}</span>
             <span
               v-if="editable && !isCheckColumn(c)"
               class="fi-rowgrip no-print"
@@ -307,6 +307,7 @@
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
+import { rodCode, rangeText, checkOptions, stopOptions as STOP_OPTIONS } from './moldStandards.js'
 import {
   columnsOf, groupsOf, addColumn, removeColumn, updateColumn,
   columnHasContent, ensureItems, ROW_STANDARD, ROW_SAMPLE, GROUP_ORDER,
@@ -405,7 +406,6 @@ const READING_HINT = '按检测设备的实际读数记录'
  * ⇒ 这两个勾选项一旦记录:勾的当下弹一次红色警示,纸张顶部**常驻红色横幅**(只读态/打印件一样带),
  *   选项文字标红(见 .fi-check-txt.is-stop)。刻意**不代填**「检验结果」—— 结论由品质据实填。
  */
-const STOP_OPTIONS = ['严重粘模（脱皮）', '严重脱粉']
 const stopOption = (o) => STOP_OPTIONS.includes(o)
 const stopLineNotice = computed(() => {
   bump.value
@@ -521,7 +521,7 @@ const INFO_FIELDS = [
 /**
  * 抬头四对(图片上那一行)。**纸面标签 → 数据键**的映射:
  *   产品编号 → 产品编码(报工带出的产品编号就是它)
- *   产品型号 → 规格型号(报工带出的规格;没有再退回产品名称,纸面不空)
+ *   产品型号 → 规格型号(工艺单炭棒尺寸，不拼成品名和料号)
  *   生产日期 → 生产日期(第 J 段新加的独立字段;空则回落到检验日期/单据日期,见 headDates)
  *   组别     → 生产线(纸面「组别」= 产线/车间口径)
  */
@@ -549,7 +549,7 @@ function isLocked(key) {
 function headText(f) {
   const data = props.head || {}
   if (f.key === '生产日期') return data['生产日期'] || data['检验日期'] || data['单据日期'] || ''
-  if (f.key === '规格型号') return data['规格型号'] || data['产品名称'] || ''
+  if (f.key === '产品编码') return rodCode(data.产品编码)
   return data[f.key] || ''
 }
 
@@ -679,14 +679,6 @@ async function removeCol(c) {
 /* ── 表观及脱粉两列:勾选式(图片上是"无粘模(均匀)/轻微粘模(粗糙)/严重粘模(脱皮)"这类) ──
    ⚠ 「哪一列算勾选式」的判据不在这里 —— 它在 core/qc/firstInspCols.js 的 isCheckColumn,
      因为**可填范围**也依赖它(前两列只填 1#/2#),两处必须同源。 */
-const CHECK_OPTIONS = {
-  appearance: ['无粘模（均匀）', '轻微粘模（粗糙）', '严重粘模（脱皮）'],
-  depowder: ['无明显脱粉', '轻微脱粉', '严重脱粉'],
-}
-function checkOptions(c) {
-  if (/脱粉/.test(c.label) || c.key === 'depowder') return CHECK_OPTIONS.depowder
-  return CHECK_OPTIONS.appearance
-}
 function isChecked(sample, c, option) {
   return cellText(sample, c).split(/[、,，;；]/).map((s) => s.trim()).includes(option)
 }

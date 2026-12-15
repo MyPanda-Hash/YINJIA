@@ -19,30 +19,18 @@ public final class FirstInspItems {
     private FirstInspItems() {}
 
     public record Column(String key, String label, String group, String standard, String unit) {}
-    public record Result(String docNo, List<Column> columns, List<Map<String, Object>> rows) {}
+    public record Result(String docNo, List<Column> columns, List<Map<String, Object>> rows,
+                         Map<String, Object> head, List<Map<String, Object>> options) {}
 
     private static final int SAMPLE_COUNT = 8;
 
-    public static Result load(JdbcTemplate jdbc, String productCode) {
-        List<String> codes = ProcessInspPlanGate.moldCodes(productCode);
-        List<Map<String, Object>> found = codes.isEmpty() ? List.of() : jdbc.queryForList(
-                "SELECT TOP 1 [单据编号] AS docNo," +
-                        " ISNULL([外观要求],N'') AS appearance," +
-                        " ISNULL([长度要求],N'') AS lengthReq, ISNULL([重量要求],N'') AS weightReq," +
-                        " ISNULL([外径mm],N'') AS od, ISNULL([外径公差],N'') AS odt," +
-                        " ISNULL([内径mm],N'') AS idm, ISNULL([内径公差],N'') AS idt," +
-                        " ISNULL([密度管控要求],N'') AS density, ISNULL([实际密度管控下限],N'') AS densityLo," +
-                        " ISNULL([实际密度管控上限],N'') AS densityHi," +
-                        " ISNULL([跌落高度cm],N'') AS dropH, ISNULL([跌落次数],N'') AS dropN," +
-                        " ISNULL([跌落要求],N'') AS dropReq," +
-                        " ISNULL([测试间距mm],N'') AS span, ISNULL([压头下降速度],N'') AS speed," +
-                        " ISNULL([强度要求kgf],N'') AS kgf," +
-                        " ISNULL([压降标准kpa],N'') AS pressure," +
-                        " ISNULL([压降是否测试],N'') AS pressureTest" +
-                        ProcessInspPlanGate.liveMoldSource(codes.size()) + " ORDER BY h.id DESC", codes.toArray());
-        Map<String, Object> h = found.isEmpty() ? Map.of() : found.get(0);
-        String docNo = blankToNull(str(h.get("docNo")));
-        List<Column> columns = columns(h);
+    public static Result load(JdbcTemplate jdbc, String productCode, String moldProcNo) {
+        return fromSource(MoldInspectionSource.find(jdbc, productCode, moldProcNo), productCode);
+    }
+
+    static Result fromSource(MoldInspectionSource.Choice choice, String productCode) {
+        MoldStandards mold = choice.selected();
+        List<Column> columns = columns(mold);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Column c : columns) {
             rows.add(row("标准", "标准", 0, c));
@@ -50,7 +38,8 @@ public final class FirstInspItems {
                 rows.add(row("样品", sample + "#", sample, c));
             }
         }
-        return new Result(docNo, columns, rows);
+        return new Result(mold.number().isEmpty() ? null : mold.number(), columns, rows,
+                mold.firstHead(), choice.alternatives(productCode));
     }
 
     /**
@@ -75,26 +64,19 @@ public final class FirstInspItems {
             new Def("turbidity", "浊度NTU", "浊度及压降", "NTU"),
             new Def("pressure", "压降kPa", "浊度及压降", "kPa"));
 
-    private static List<Column> columns(Map<String, Object> h) {
-        // 标准取值:按数据键给;取不到给空串(列照铺,标准格留白由品质填/后补工艺清单再带入)
+    private static List<Column> columns(MoldStandards mold) {
         Map<String, String> std = new LinkedHashMap<>();
-        // 表观/脱粉/浊度在 RD_MOLD_PROC 里没有独立数值标准(图纸标准行也是"/"),固定给"/"
         std.put("appearance", "/");
         std.put("depowder", "/");
         std.put("turbidity", "/");
-        // 「标签：取值」逐段拼,只拼有值的段;一段都没有 ⇒ 空串(整格留白,列照铺)
-        std.put("outer", segs("外径", str(h.get("od")), "公差", str(h.get("odt"))));
-        std.put("inner", segs("内径", str(h.get("idm")), "公差", str(h.get("idt"))));
-        std.put("length", segs("长度要求", str(h.get("lengthReq"))));
-        std.put("weight", segs("重量要求", str(h.get("weightReq"))));
-        std.put("drop", segs("跌落高度", unit(str(h.get("dropH")), "cm"),
-                "跌落次数", unit(str(h.get("dropN")), "次"),
-                "跌落要求", str(h.get("dropReq"))));
-        std.put("compress", segs("测试间距", unit(str(h.get("span")), "mm"),
-                "压头下降速度", unit(str(h.get("speed")), "mm/min"),
-                "强度要求", unit(str(h.get("kgf")), "kgf")));
-        std.put("pressure", segs("压降标准", unit(str(h.get("pressure")), "kPa"),
-                "是否测试", str(h.get("pressureTest"))));
+        std.put("outer", mold.diameter("外径"));
+        std.put("inner", mold.diameter("内径"));
+        std.put("length", mold.length());
+        std.put("weight", mold.weight());
+        std.put("drop", mold.drop());
+        std.put("compress", mold.compression());
+        std.put("pressure", segs("压降标准", mold.pressure(),
+                "是否测试", str(mold.fields().get("压降是否测试"))));
 
         List<Column> out = new ArrayList<>();
         for (Def d : DEFS) {
@@ -137,7 +119,5 @@ public final class FirstInspItems {
         return sb.toString();
     }
 
-    private static String unit(String value, String unit) { return value.isBlank() ? "" : value + unit; }
     private static String str(Object value) { return value == null ? "" : String.valueOf(value).trim(); }
-    private static String blankToNull(String value) { return value.isBlank() ? null : value; }
 }

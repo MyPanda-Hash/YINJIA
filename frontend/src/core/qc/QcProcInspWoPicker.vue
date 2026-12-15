@@ -73,6 +73,13 @@
       <el-table-column :label="tt('工单号')" prop="工单号" width="150" />
       <el-table-column :label="tt('工单行号')" prop="工单行号" width="80" align="right" />
       <el-table-column :label="tt('产品编码')" prop="产品编码" width="110" />
+      <el-table-column v-if="isFirst" :label="tt('工艺清单单号')" prop="工艺清单单号" min-width="165" show-overflow-tooltip>
+        <template #default="{ row }">
+          <el-tag v-if="row.绑定工艺失效" type="danger" size="small">{{ tt('关联工艺失效') }}</el-tag>
+          <span v-else>{{ row.工艺清单单号 || tt('未匹配工艺清单') }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="isFirst" :label="tt('工艺版本')" prop="工艺版本" width="110" show-overflow-tooltip />
       <el-table-column :label="tt('产品名称')" prop="产品名称" min-width="180" show-overflow-tooltip />
       <el-table-column :label="tt('规格型号')" prop="规格型号" min-width="140" show-overflow-tooltip />
       <el-table-column :label="tt('批次号')" prop="批次号" width="100" />
@@ -146,6 +153,7 @@ import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
 import { tt } from '@/i18n'
+import { productionOptions } from './moldStandards.js'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -173,9 +181,11 @@ const cur = ref(null)
 const gateMeta = ref({})
 
 /** 选中行的拦截原因(门禁不通过时显示在表格下方);tt() 走词典/机翻,后端中文话术同样能出英文 */
-const blockedReason = computed(() => (cur.value && !cur.value['可开单'] ? tt(String(cur.value['不能开单原因'] || '')) : ''))
+const expired = computed(() => isFirst.value && cur.value?.绑定工艺失效)
+const blockedReason = computed(() => expired.value ? tt('工艺清单版本已变化，请重新核对')
+  : (cur.value && !cur.value['可开单'] ? tt(String(cur.value['不能开单原因'] || '')) : ''))
 /** 只有后端说「可开单」的行才允许确定(后端 fromWoLine 还会再硬校验一次,返回 422) */
-const canConfirm = computed(() => !!(cur.value && cur.value['可开单']))
+const canConfirm = computed(() => !expired.value && !loading.value && !!cur.value?.可开单)
 /** 拦截行 + 当前用户有「强制开单」权限(管理员恒过) ⇒ 出人工通道按钮 */
 const canForce = computed(() => !!(cur.value && cur.value['可开单'] === false && gateMeta.value['可强制开单']))
 
@@ -200,21 +210,26 @@ function onCurrent(r) {
   }
 }
 
+let loadSeq = 0
 async function load(page) {
+  const seq = ++loadSeq
   pageNo.value = page || 1
   loading.value = true
   cur.value = null
+  rows.value = []
   try {
     const res = await request.get(`${base.value}/woLines`, {
       params: { keyword: keyword.value, pageNo: pageNo.value, pageSize },
     })
-    rows.value = res.data?.list || []
+    if (seq !== loadSeq) return
+    // 展开未锁定版本的候选，但仍按服务端工单行数分页。其它检验面板保持原有的一行一单。
+    rows.value = isFirst.value ? productionOptions(res.data) : (res.data?.list || [])
     total.value = res.data?.totalSize || 0
     gateMeta.value = res.data?.gate || {}
   } catch (error) {
-    ElMessage.error(error?.message || tt('生产工单行加载失败'))
+    if (seq === loadSeq) ElMessage.error(error?.message || tt('生产工单行加载失败'))
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -222,7 +237,7 @@ async function load(page) {
 async function confirm() {
   if (!cur.value) return
   if (!canConfirm.value) {
-    return ElMessage.warning(tt(String(cur.value['不能开单原因'] || '该工单行暂不能生成检验单')))
+    return ElMessage.warning(blockedReason.value || tt('该工单行暂不能生成检验单'))
   }
   if (cur.value['预警放行']) {
     try {
@@ -255,12 +270,13 @@ async function forceCreate() {
 }
 
 async function submit(extra) {
-  if (!cur.value) return
+  if (!cur.value || saving.value || loading.value || expired.value) return
   saving.value = true
   try {
     const res = await request.post(`${base.value}/fromWoLine`, {
       工单号: cur.value['工单号'],
       工单行号: cur.value['工单行号'],
+      ...(isFirst.value ? { 工艺清单单号: cur.value.工艺清单单号 || '' } : {}),
       ...extra,
     })
     emit('update:modelValue', false)
