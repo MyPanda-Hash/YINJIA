@@ -366,11 +366,18 @@ export const qcSheetCfgs = {
       { kind: 'dept', label: '产品开发部意见', h: 130, subs: [
         // 2026-12-01 用户口径「这些内容都要可以勾选」:部门意见的「同意使用/不同意使用」由纸面装饰
         //   改成真控件 —— checksKey 指向独立的结论列(各落一列,不覆盖意见正文)。
-        { label: '性能', key: '产品开发部性能意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部性能意见结论', max: 500 },
-        { label: '工艺', key: '产品开发部工艺意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部工艺意见结论', max: 500 },
+        // 2026-12-15 用户报障「试产申请单(姓名、年月日填写不了),查看其他单据是否有这个问题」:
+        //   部门会签区的「签名 / 年 月 日」原先只是装饰文本 —— QC_BHC(及展开继承的 QC_BHCP)、
+        //   QC_BHZ、QC_JJF、QC_SCP 都有同样问题。现每个子区各绑独立签名/日期列(可手填),
+        //   物理列 + yj_field 见 tools/migrate-qc-dept-sign-20261215.sql。
+        { label: '性能', key: '产品开发部性能意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部性能意见结论', max: 500,
+          signKey: '产品开发部性能签名', dateKey: '产品开发部性能日期' },
+        { label: '工艺', key: '产品开发部工艺意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部工艺意见结论', max: 500,
+          signKey: '产品开发部工艺签名', dateKey: '产品开发部工艺日期' },
       ] },
       { kind: 'dept', label: '销售部意见', h: 80, subs: [
-        { key: '销售部意见', checks: ['同意使用', '不同意使用'], checksKey: '销售部意见结论', max: 500 },
+        { key: '销售部意见', checks: ['同意使用', '不同意使用'], checksKey: '销售部意见结论', max: 500,
+          signKey: '销售部签名', dateKey: '销售部日期' },
       ] },
       { kind: 'section', label: '六、改善效果验证（如有返工处理需填写）', key: '改善效果验证', h: 90, max: 1000, dateKey: '单据日期', sign: '责任人', signKey: '改善效果验证责任人' },
       { kind: 'section', label: '七．损失成本', h: 46 },
@@ -511,8 +518,12 @@ export const qcSheetCfgs = {
       { kind: 'section', label: '四．不合格品处理意见', key: '处理意见', h: 70, dateKey: '单据日期', sign: '品质部', signKey: '处理意见责任人',
         checks: ['返工达到规定要求', '让步使用', '报废', '筛选合格品留用'] },
       { kind: 'section', label: '五．相关部门处理意见', h: 34 },
-      { kind: 'dept', label: '研发部意见', h: 85, subs: [{ key: '研发部意见', checks: ['同意使用', '不同意使用'], checksKey: '研发部意见结论', max: 500 }] },
-      { kind: 'dept', label: '产品开发部意见', h: 85, subs: [{ key: '产品开发部意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部意见结论', max: 500 }] },
+      // 2026-12-15:部门会签「签名 / 年 月 日」从装饰文本改成可手填(同 QC_SCP 报障,见迁移
+      //   tools/migrate-qc-dept-sign-20261215.sql;两部门各落独立签名/日期列,互不影响)。
+      { kind: 'dept', label: '研发部意见', h: 85, subs: [{ key: '研发部意见', checks: ['同意使用', '不同意使用'], checksKey: '研发部意见结论', max: 500,
+        signKey: '研发部签名', dateKey: '研发部日期' }] },
+      { kind: 'dept', label: '产品开发部意见', h: 85, subs: [{ key: '产品开发部意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部意见结论', max: 500,
+        signKey: '产品开发部签名', dateKey: '产品开发部日期' }] },
       { kind: 'section', label: '六、改善效果验证（如有返工处理需填写）', key: '改善效果验证', h: 90, max: 1000, dateKey: '单据日期', sign: '责任人', signKey: '改善效果验证责任人' },
       { kind: 'section', label: '七．成本损失', h: 46 },
       { kind: 'pairs', cells: [
@@ -559,10 +570,14 @@ export const qcSheetCfgs = {
       { kind: 'dept', label: '产品开发部意见', h: 130, subs: [
         // 2026-12-01 用户口径(截图红框「这些内容都要可以勾选」):同意/不同意由装饰改真控件
         //   (checksKey = 独立结论列,不覆盖意见正文)。
-        { label: '性能', key: '产品开发部性能意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部性能意见结论', max: 500 },
-        { label: '工艺', key: '产品开发部工艺意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部工艺意见结论', max: 500 },
+        // 2026-12-15:每个子区补各自的可填签名/日期(原先是纸面装饰文本,填不了)。
+        { label: '性能', key: '产品开发部性能意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部性能意见结论', max: 500,
+          signKey: '产品开发部性能签名', dateKey: '产品开发部性能日期' },
+        { label: '工艺', key: '产品开发部工艺意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部工艺意见结论', max: 500,
+          signKey: '产品开发部工艺签名', dateKey: '产品开发部工艺日期' },
       ] },
-      { kind: 'dept', label: '品质部意见', h: 80, subs: [{ key: '品质部意见', checks: ['同意使用', '不同意使用'], checksKey: '品质部意见结论', max: 500 }] },
+      { kind: 'dept', label: '品质部意见', h: 80, subs: [{ key: '品质部意见', checks: ['同意使用', '不同意使用'], checksKey: '品质部意见结论', max: 500,
+        signKey: '品质部签名', dateKey: '品质部日期' }] },
       // 2026-11-17 用户口径(截图红框「三．检测结果 → 这一行删除」):该行整行下线;
       //   qc_jjf.[检测结果] 物理列保留(历史值不丢),yj_field 登记已随迁移删除。
     ],
@@ -597,9 +612,14 @@ export const qcSheetCfgs = {
       { kind: 'section', label: '一．材料来源描述（可附图片，必要时另附问题品）', key: '材料来源描述', h: 110, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '材料来源描述责任人', attach: '附件' },
       { kind: 'section', label: '二．测试结果', key: '测试结果', h: 110, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '测试结果责任人' },
       { kind: 'section', label: '三．相关部门处理意见', h: 34 },
-      { kind: 'dept', label: '研发部意见', h: 80, subs: [{ key: '研发部意见', checks: ['同意使用', '不同意使用'], checksKey: '研发部意见结论', max: 500 }] },
-      { kind: 'dept', label: '产品开发部意见', h: 80, subs: [{ key: '产品开发部意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部意见结论', max: 500 }] },
-      { kind: 'dept', label: '品质部意见', h: 80, subs: [{ key: '品质部意见', checks: ['同意使用', '不同意使用'], checksKey: '品质部意见结论', max: 500 }] },
+      // 2026-12-15 用户报障(红框「签名 / 年 月 日」填写不了):三个部门会签区各绑独立签名/日期列,
+      //   不再是纸面装饰文本;物理列 + yj_field 见 tools/migrate-qc-dept-sign-20261215.sql。
+      { kind: 'dept', label: '研发部意见', h: 80, subs: [{ key: '研发部意见', checks: ['同意使用', '不同意使用'], checksKey: '研发部意见结论', max: 500,
+        signKey: '研发部签名', dateKey: '研发部日期' }] },
+      { kind: 'dept', label: '产品开发部意见', h: 80, subs: [{ key: '产品开发部意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部意见结论', max: 500,
+        signKey: '产品开发部签名', dateKey: '产品开发部日期' }] },
+      { kind: 'dept', label: '品质部意见', h: 80, subs: [{ key: '品质部意见', checks: ['同意使用', '不同意使用'], checksKey: '品质部意见结论', max: 500,
+        signKey: '品质部签名', dateKey: '品质部日期' }] },
     ],
     signKind: 'plain',
     // 编制 = 独立只读列「编制人」(2026-12-01 用户口径「编制为当前账号姓名」):

@@ -1,0 +1,2 @@
+﻿SELECT 单据编号, 单据状态, 产品开发部性能签名, 产品开发部性能日期, 产品开发部工艺签名, 产品开发部工艺日期, 品质部签名, 品质部日期, 产品开发部性能意见, 产品开发部工艺意见, 品质部意见, asp_user1, CONVERT(varchar(19), asp_time1, 120), asp_user2, CONVERT(varchar(19), asp_time2, 120) FROM qc_jjf WHERE 单据编号='JJF-2026-12-0001';
+SELECT panel_code, col_name, editable, hidden, place, seq FROM yj_field WHERE panel_code='QC_JJF' AND (col_name LIKE N'%签名%' OR col_name LIKE N'%日期%') ORDER BY seq;

@@ -1,0 +1,6 @@
+const task = await useTaskSpace('qc-dept-sign-20261215')
+const page = task.page('p1')
+await page.click('loc=css:.login-page .el-select--large')
+await page.waitForSelector('.el-select-dropdown__item', { timeout: 5000 })
+const opts = await page.evaluate(() => [...document.querySelectorAll('.el-select-dropdown__item')].map(e => ({ text: (e.textContent || '').trim(), cls: e.className })))
+console.log(JSON.stringify(opts, null, 2))

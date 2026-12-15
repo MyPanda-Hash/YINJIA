@@ -678,7 +678,36 @@
                       :title="tt('跳转到该单据')" @click.stop="gotoLink(row)">
                   ⧉ {{ tt(row.link.label || '关联单据') }} {{ docLinkNo(row) }}
                 </span>
-                <span v-if="!config.deptSignBottom" class="q-dept-sign">{{ tt('签名') }}：　　　　{{ tt('年') }}　　{{ tt('月') }}　　{{ tt('日') }}</span>
+                <!-- 部门会签签名/日期(2026-12-15 用户报障「试产申请单姓名、年月日填写不了」):
+                     原先是纯印刷文本 ⇒ 所有未配 deptSignBottom 的面板(QC_SCP/QC_JJF/QC_BHC/QC_BHZ)
+                     纸面写着「签名 / 年 月 日」却一个字符也打不进去。现按子区 signKey/dateKey
+                     渲染可填控件(元数据 editable=0 仍只读回显);没配键的历史面板维持印刷文本。 -->
+                <span v-if="!config.deptSignBottom" class="q-dept-sign">
+                  <template v-if="deptSignKey(row, sub)">
+                    {{ tt('签名') }}：
+                    <el-input
+                      v-if="editable && !deptSignLocked(row, sub)" v-model="head[deptSignKey(row, sub)]" size="small"
+                      maxlength="50" class="as-cell-input q-sign-input q-sign-name" @input="emit('dirty')"
+                    />
+                    <span v-else class="q-sign-name">{{ head[deptSignKey(row, sub)] || '' }}</span>
+                  </template>
+                  <template v-else>{{ tt('签名') }}：　　　　</template>
+                  <span class="q-sign-date">
+                    <template v-if="deptDateKey(row, sub)">
+                      <template v-if="editable && !deptDateLocked(row, sub)">
+                        <el-input class="as-cell-input q-date-in q-dy" size="small" :model-value="datePart(deptDateKey(row, sub), 'y')" @update:model-value="v => setDatePart(deptDateKey(row, sub), 'y', v)" />
+                        {{ tt('年') }}
+                        <el-input class="as-cell-input q-date-in q-dm" size="small" :model-value="datePart(deptDateKey(row, sub), 'm')" @update:model-value="v => setDatePart(deptDateKey(row, sub), 'm', v)" />
+                        {{ tt('月') }}
+                        <el-input class="as-cell-input q-date-in q-dm" size="small" :model-value="datePart(deptDateKey(row, sub), 'd')" @update:model-value="v => setDatePart(deptDateKey(row, sub), 'd', v)" />
+                        {{ tt('日') }}
+                      </template>
+                      <template v-else-if="head[deptDateKey(row, sub)]">{{ datePart(deptDateKey(row, sub), 'y') }} {{ tt('年') }} {{ datePart(deptDateKey(row, sub), 'm') }} {{ tt('月') }} {{ datePart(deptDateKey(row, sub), 'd') }} {{ tt('日') }}</template>
+                      <template v-else>　　　　{{ tt('年') }}　　{{ tt('月') }}　　{{ tt('日') }}</template>
+                    </template>
+                    <template v-else>{{ tt('年') }}　　{{ tt('月') }}　　{{ tt('日') }}</template>
+                  </span>
+                </span>
               </div>
               <el-input
                 v-if="editable" v-model="head[sub.key]" type="textarea"
@@ -1714,6 +1743,31 @@ function dateKeyLocked(c) {
   if (!key) return false
   const f = fieldMap.value.get(key)
   return !!(f && f.readonly)
+}
+
+/**
+ * 部门会签子区的「签名 / 日期」数据键(2026-12-15)。
+ *
+ * 纸面表现:每个子区标题行右侧的「签名：____ 年 月 日」。
+ * 配置入口:子区 `sub.signKey/sub.dateKey` 优先(性能/工艺等多个子区各填各的),
+ * 否则回落到整行 `row.signKey/row.dateKey`(兼容 QC_TC_IN 的旧写法)。
+ * 空串 = 未登记字段 ⇒ 渲染层维持原印刷文本(不硬造输入框)。
+ */
+function deptSignKey(row, sub) {
+  return (sub && sub.signKey) || (row && row.signKey) || ''
+}
+function deptDateKey(row, sub) {
+  return (sub && sub.dateKey) || (row && row.dateKey) || ''
+}
+/** 部门会签签名格字段级只读(同 signKeyLocked 口径:元数据 editable=0 ⇒ 只显示值) */
+function deptSignLocked(row, sub) {
+  const key = deptSignKey(row, sub)
+  return !!key && !!(fieldMap.value.get(key) || {}).readonly
+}
+/** 部门会签日期格字段级只读(同 dateKeyLocked 口径) */
+function deptDateLocked(row, sub) {
+  const key = deptDateKey(row, sub)
+  return !!key && !!(fieldMap.value.get(key) || {}).readonly
 }
 
 /**
@@ -3193,6 +3247,16 @@ defineExpose({ focusField })
 .q-dept-sign {
   margin-left: auto;
   color: #333;
+  /* 2026-12-15:部门会签子区标题行右侧的签名/日期改成真控件 —— 行内 flex,日期段复用
+     .q-sign-date(不收缩不换行),签名输入框与只读 span 同宽 90px(同 .q-sign-val 口径)。 */
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.q-dept-sign .q-sign-name.el-input {
+  flex: none;
+  width: 90px;
 }
 /* 部门意见行里的关联单据链接(2026-10-19 task 5:品质部意见 → 检验数据记录单号):
    跟在子区标题后面,蓝色可点;打印默认隐藏(带 .no-print)。 */
