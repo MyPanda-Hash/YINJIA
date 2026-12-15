@@ -1,0 +1,5 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+const snap=await page.snapshot({scope:'full_page'})
+console.log(snap.split('\n').filter(x=>/取成型|SJ-2026-12-0002|A-54-08|219.5|157.7/.test(x)).slice(-10))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('input,textarea')].map(el=>el.value).filter(s=>s?.length>0).slice(0,16)))

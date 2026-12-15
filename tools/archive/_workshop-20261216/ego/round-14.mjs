@@ -1,0 +1,15 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+const {fileURLToPath}=await import('node:url')
+async function shot(name) {
+ const w=await page.cdp('Browser.getWindowForTarget',{})
+ if(w?.windowId) await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+ await page.screenshot({path:fileURLToPath(new URL('./'+name+'.png',import.meta.url))})
+}
+await page.click('loc=role:button[name="选用此产品"]')
+await page.waitForSelector('.mq fieldset')
+console.log((await page.snapshot()).slice(-550))
+await page.fill('.mq fieldset input >> nth=0','222.3')
+console.log(await page.evaluate(()=>[document.querySelector('.mq fieldset input').value,document.querySelector('.mq fieldset').innerText.slice(0,184)]))
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+await shot('patrol-form')

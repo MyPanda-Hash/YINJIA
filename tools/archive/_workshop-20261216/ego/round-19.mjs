@@ -1,0 +1,7 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.cdp('Emulation.clearDeviceMetricsOverride',{})
+await page.goto('http://localhost:5173/?mobile=0#/prod/plan/woBomSheet')
+await page.waitForFunction(()=>document.querySelector('.scheduled-bom .el-table__row,.scheduled-bom .el-alert,.el-message'),undefined,{timeout:8500})
+console.log(await page.evaluate(()=>[document.querySelector('.scheduled-bom')?.innerText.slice(0,290),document.querySelector('.el-message')?.innerText]))
+console.log((await page.snapshot()).match(/.{0,30}导出全部.{0,75}/g))

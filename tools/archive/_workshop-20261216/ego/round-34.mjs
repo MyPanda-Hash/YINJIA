@@ -1,0 +1,6 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.goto("http://127.0.0.1:8090/?mobile=1#/panelx/list/MOBILE_LINE_PATROL")
+await page.waitForFunction(()=>document.querySelector('.mq,input[placeholder="请输入登录账号"]'),undefined,{timeout:8000})
+console.log((await page.snapshot()).slice(-670))
+console.log(await page.evaluate(()=>[...document.scripts].map(s=>s.src.split('/').pop()).filter(x=>x.startsWith('index-'))))

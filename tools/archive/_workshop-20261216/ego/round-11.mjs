@@ -1,0 +1,7 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.cdp('Emulation.clearDeviceMetricsOverride',{})
+console.log(await page.evaluate(()=>[innerWidth,document.body.innerText.slice(0,80),localStorage.getItem('mes_mobile_mode')]))
+await page.reload()
+await page.waitForFunction(()=>document.querySelector('.mp-result'),undefined,{timeout:6500})
+console.log((await page.snapshot()).slice(-320))

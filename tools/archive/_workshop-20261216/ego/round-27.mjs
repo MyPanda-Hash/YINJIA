@@ -1,0 +1,6 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.goto('http://localhost:5173/#/panelx/list/MOBILE_LINE_PATROL')
+await page.waitForSelector('.mq-day input',{timeout:8000})
+console.log((await page.snapshot()).slice(-560))
+console.log(await page.evaluate(()=>[document.querySelector('.mq-day input').value,document.querySelector('.mq')?.innerText.slice(0,240)]))

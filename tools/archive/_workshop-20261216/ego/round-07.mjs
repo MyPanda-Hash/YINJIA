@@ -1,0 +1,7 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.cdp('Emulation.clearDeviceMetricsOverride',{})
+await page.goto('http://localhost:5173/#/panelx/list/MOBILE_FIRST_INSP')
+await page.waitForFunction(()=>document.querySelector('.mq .mp-result,.mq .mp-error,.mq .mp-muted'),undefined,{timeout:6000})
+console.log((await page.snapshot({scope:'full_page'})).slice(-600))
+console.log(await page.evaluate(()=>[location.hash,document.querySelector('.mq').innerText.slice(0,230)]))

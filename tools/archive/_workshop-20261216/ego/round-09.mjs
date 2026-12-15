@@ -1,0 +1,7 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.snapshot()
+console.log(await page.evaluate(()=>Array.from(document.querySelectorAll('.mp-result button')).map(b=>b.innerText)))
+await page.click('.mp-result .mp-actions button:not(.el-button--primary) >> nth=0')
+await page.waitForFunction(()=>document.querySelector('.mq fieldset,.el-message'),undefined,{timeout:5000})
+console.log(await page.evaluate(()=>[document.querySelector('.mq').innerText.slice(0,220),document.querySelector('.el-message')?.innerText]))

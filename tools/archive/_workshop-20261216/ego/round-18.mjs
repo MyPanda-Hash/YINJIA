@@ -1,0 +1,6 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.click('text="ZL-2026-12-0002"')
+await page.waitForFunction(()=>document.querySelector('.sm-mini,.el-message'),undefined,{timeout:4500})
+console.log((await page.snapshot()).slice(-560))
+console.log(await page.evaluate(()=>[document.querySelectorAll('.sm-mini').length,performance.getEntriesByType('resource').filter(e=>e.name.includes('/api/px/selfmade/')).slice(-10).map(e=>[new URL(e.name).pathname.split('/').pop(),e.responseStatus])]))

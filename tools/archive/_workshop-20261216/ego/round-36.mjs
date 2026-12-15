@@ -1,0 +1,8 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.goto("http://127.0.0.1:8090/?mobile=0#/prod/plan/woBomSheet")
+await page.waitForSelector('.scheduled-bom .el-table__row',{timeout:9000})
+console.log(await page.evaluate(()=>[document.querySelector('.scheduled-bom')?.innerText.slice(0,235),document.querySelector('.el-message')?.innerText]))
+await page.goto('http://127.0.0.1:8090/#/panelx/list/QC_FIRST_INSP')
+await page.waitForFunction(()=>document.body.innerText.includes('SJ-2026-12-0002'),undefined,{timeout:6000})
+console.log((await page.snapshot()).slice(-380))

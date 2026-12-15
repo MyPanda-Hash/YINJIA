@@ -1,0 +1,16 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+const {fileURLToPath}=await import('node:url')
+async function shot(name) {
+ const w=await page.cdp('Browser.getWindowForTarget',{})
+ if(w?.windowId) await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+ await page.screenshot({path:fileURLToPath(new URL('./'+name+'.png',import.meta.url))})
+}
+const s=await page.snapshot()
+if(!s.includes('取成型工艺清单')) throw Error('无刷新动作')
+await page.click('loc=role:button[name="取成型工艺清单"]')
+await page.waitForFunction(()=>document.querySelector('.mq')?.innerText.includes('222.0')||document.querySelector('.el-message'),undefined,{timeout:5000})
+console.log(await page.evaluate(()=>[document.querySelector('.mq').innerText.slice(240,470),document.querySelector('.el-message')?.innerText]))
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false})
+console.log(await page.evaluate(()=>[innerWidth,document.querySelector('.mq').clientWidth,document.querySelector('.mq').scrollWidth]))
+await shot('first-refresh')

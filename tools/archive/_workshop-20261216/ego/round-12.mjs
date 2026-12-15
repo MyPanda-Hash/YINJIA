@@ -1,0 +1,15 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+const {fileURLToPath}=await import('node:url')
+async function shot(name) {
+ const w=await page.cdp('Browser.getWindowForTarget',{})
+ if(w?.windowId) await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+ await page.screenshot({path:fileURLToPath(new URL('./'+name+'.png',import.meta.url))})
+}
+await page.goto('http://localhost:5173/#/panelx/list/MOBILE_LINE_PATROL')
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+await page.reload()
+await page.waitForFunction(()=>document.querySelector('.mq .mp-result,.mq .mp-error,.mq .mp-muted'),undefined,{timeout:8000})
+console.log((await page.snapshot()).slice(-620))
+console.log(await page.evaluate(()=>[innerWidth,document.querySelector('.mq').getBoundingClientRect().toJSON(),document.querySelector('.mq').innerText.slice(0,145)]))
+await shot('patrol-before')

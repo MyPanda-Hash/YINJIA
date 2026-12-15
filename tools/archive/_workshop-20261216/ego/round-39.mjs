@@ -1,0 +1,8 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+console.log((await page.snapshot()).slice(-120))
+await page.click('text="取成型工艺清单"')
+await page.waitForFunction(()=>[...document.querySelectorAll("input,textarea")].some(el=>el.value.includes('80kPa') && !el.value.includes('kpakPa'))||document.querySelector('.el-message,.el-message-box'),undefined,{timeout:7000})
+const values=await page.evaluate(()=>[...document.querySelectorAll('input,textarea')].map(el=>el.value).filter(s=>s?.length>0).slice(10,20))
+console.log(values)
+if (!values.some(s=>s.includes('80kPa')) || values.some(s=>s.includes('kpakPa'))) throw Error('压降单位次数不正确')

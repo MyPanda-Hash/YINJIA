@@ -1,0 +1,8 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+console.log((await page.snapshot()).slice(-260))
+await page.goto('http://localhost:5173/#/panelx/list/MOBILE_SELFMADE_PHOTO')
+await page.waitForFunction(()=>document.body.innerText.includes('已拍照完成'),undefined,{timeout:3800})
+await page.snapshot({scope:'full_page'})
+await page.click('text="已拍照完成"')
+console.log((await page.snapshot({scope:'full_page'})).slice(-520))

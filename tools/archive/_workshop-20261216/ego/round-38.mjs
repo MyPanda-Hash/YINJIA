@@ -1,0 +1,6 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.snapshot()
+await page.click('text="取成型工艺清单"')
+await page.waitForFunction(()=>[...document.querySelectorAll("input,textarea")].some(el=>el.value.includes('219.5'))||document.querySelector('.el-message,.el-message-box'),undefined,{timeout:7000})
+console.log(await page.evaluate(()=>[document.querySelector('.el-message,.el-message-box')?.innerText,[...document.querySelectorAll('input,textarea')].map(el=>el.value).filter(s=>s?.length>0).slice(8,23)]))

@@ -1,0 +1,6 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.click('loc=role:menuitem[name="English (en)"]')
+await page.waitForFunction(()=>document.querySelector('.scheduled-bom') && !document.querySelector('.scheduled-bom').innerText.includes('预开工日'),undefined,{timeout:5000})
+console.log(await page.evaluate(()=>document.querySelector('.scheduled-bom').innerText.slice(0,325)))
+console.log((await page.snapshot()).split('\n').filter(l=>l.toLowerCase().includes('language')).slice(0,4))

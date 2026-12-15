@@ -1,0 +1,5 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.goto('http://127.0.0.1:8090/#/panelx/list/QC_LINE_PATROL')
+await page.waitForFunction(()=>document.body.innerText.includes('两端密度') || document.querySelector('.el-message-box'),undefined,{timeout:6000})
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/巡线|密度|保存修改|确定离开|暂不保存/.test(x)).slice(-10))

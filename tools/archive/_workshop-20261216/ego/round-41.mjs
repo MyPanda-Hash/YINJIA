@@ -1,0 +1,6 @@
+const task = await useTaskSpace('yinjia-workshop-20261216')
+const page=task.page('p1')
+await page.goto('http://127.0.0.1:8090/#/panelx/list/RD_MOLD_PROC')
+await page.waitForFunction(()=>document.body.innerText.includes('理论水分') || document.querySelector('.el-message-box'),undefined,{timeout:8000})
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/理论水分|炭棒规格|炭棒型号|脱模长度/.test(x)).slice(-8))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('input,textarea')].filter(el=>el.closest('td')?.innerText.includes('理论水分')).map(e=>e.value)))
