@@ -41,7 +41,9 @@
       <div class="mdn-tip">
         {{ tt('勾选要打印的明细行，填写本次送货数量与赠品数量；只影响这张送货单，不改动订单数据') }}
         · {{ tt('赠品不计价，只并入数量') }} · {{ tt('赠品在纸上单独占一行') }}
-        · {{ tt('双击行添加备注（不使用订单行备注）') }} · {{ tt('打印数量不设上限（已打印仅作参考）') }}
+        · {{ tt('双击行添加备注（不使用订单行备注）') }}
+        <template v-if="supplierLimited"> · {{ limitTip }}</template>
+        <template v-else> · {{ tt('打印数量不设上限（已打印仅作参考）') }}</template>
       </div>
 
       <div v-for="doc in docs" :key="doc.sourceNo" class="mdn-doc">
@@ -238,13 +240,13 @@ function togglePick(doc, row, on) {
   const cur = pickedKeysOf(doc).filter((k) => k !== row.__key)
   if (on) {
     cur.push(row.__key)
-    if (!(Number(row['本次数量'] || 0) > 0)) row['本次数量'] = Number(row['订单数量'] || 0)
+    if (!(Number(row['本次数量'] || 0) > 0)) row['本次数量'] = defaultQtyOf(row)
   }
   syncPicks(doc, cur)
 }
 function selectAllDoc(doc) {
   for (const r of doc.lines) {
-    if (!(Number(r['本次数量'] || 0) > 0)) r['本次数量'] = Number(r['订单数量'] || 0)
+    if (!(Number(r['本次数量'] || 0) > 0)) r['本次数量'] = defaultQtyOf(r)
   }
   syncPicks(doc, doc.lines.map((r) => r.__key))
 }
@@ -254,11 +256,29 @@ function clearAll() {
   for (const d of docs.value) syncPicks(d, [])
   for (const d of docs.value) for (const r of d.lines) r['本次数量'] = 0
 }
-/** 数量改完:按行精度向下取整;不再夹「剩余可打」上限(2026-12-07 用户口径:打印不设额度) */
+/** 该行默认数量:内部账号 = 订单数量;供应商限额 = min(订单数量, 剩余可打) */
+function defaultQtyOf(row) {
+  const orderQty = Number(row?.['订单数量'] || 0)
+  if (!row?.['限额']) return orderQty
+  const cap = Number(row?.['剩余可打'] || 0)
+  return Math.min(orderQty, Number.isFinite(cap) ? cap : 0)
+}
+/** 供应商限额状态(2026-12-15):后端 /puPrint/quotas 的 限额;内部账号恒 false */
+const supplierLimited = computed(() => docs.value.some((d) => d.limit === true))
+const limitTip = computed(() => {
+  const ratio = docs.value.find((d) => Number(d.ratio) > 0)?.ratio || docs.value.find((d) => d.limit)?.ratio || 0
+  const pct = Math.round(Number(ratio) * 10000) / 100
+  return tt('供应商打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」').replace('{n}', pct)
+})
+/** 数量改完:按行精度向下取整;供应商限额时再夹到剩余可打(内部账号仍不设额度) */
 function onQtyChange(row) {
   const v = Number(row['本次数量'])
   if (!Number.isFinite(v)) return
-  const f = floorTo(v, row['小数位数'])
+  let f = floorTo(v, row['小数位数'])
+  if (row['限额']) {
+    const cap = Number(row['剩余可打'] || 0)
+    if (Number.isFinite(cap) && f > cap) f = cap
+  }
   if (f !== v) row['本次数量'] = f
 }
 
@@ -283,16 +303,20 @@ async function onOpen() {
   await load()
 }
 
-/** 取某张订单的打印额度(行 id → 额度行);取不到就退化成空表,不挡打印 */
-async function quotaMapOf(orderNo) {
+/** 取某张订单的打印额度(行 id → 额度行 + 是否供应商限额);取不到就退化成空表,不挡打印 */
+async function quotaInfoOf(orderNo) {
   try {
     const quota = await engine.puPrintQuotas(orderNo, '无金额')
-    const m = new Map()
-    for (const q of quota?.['lines'] || []) m.set(String(q['采购订单行id']), q)
-    return m
+    const byId = new Map()
+    for (const q of quota?.['lines'] || []) byId.set(String(q['采购订单行id']), q)
+    return {
+      byId,
+      limit: !!quota?.['限额'],
+      ratio: Number(quota?.['超送比例'] ?? 0),
+    }
   } catch (e) {
     console.warn('[merged-delivery] 打印额度加载失败:', orderNo, e?.message || e)
-    return new Map()
+    return { byId: new Map(), limit: false, ratio: 0 }
   }
 }
 
@@ -300,9 +324,11 @@ async function quotaMapOf(orderNo) {
  * 一张订单的打印行。
  * 【2026-12-07 用户口径「整单完成才需要过滤；行明细的已完成不需要显示，也不做行过滤」】
  * 行全部列出;默认数量 = 订单数量。`剩余可打` 只作参考,不再卡打印数量。
+ * 2026-12-15:供应商会话(限额=true)时默认数量 = min(订单数量, 剩余可打),并允许按剩余可打封顶。
  */
-function linesOf(raw, quotaById) {
+function linesOf(raw, info) {
   const orderNo = docNoOf(raw)
+  const quotaById = info.byId
   const out = []
   for (const it of itemsOf(raw)) {
     if (!it) continue
@@ -313,7 +339,7 @@ function linesOf(raw, quotaById) {
       ? Number(q['剩余可打'])
       : Number(it['可送上限'] ?? it['剩余数量'] ?? 0)
     const nd = Number(q?.['小数位数'] ?? it['小数位数'] ?? 2)
-    out.push({
+    const row = {
       __key: `${orderNo}#${lineId}`,
       来源订单号: orderNo,
       采购订单行id: lineId,
@@ -330,23 +356,28 @@ function linesOf(raw, quotaById) {
       已送: q ? Number(q['已送数量'] ?? 0) : Number(it['已生单数量'] ?? 0),
       已打印: q ? Number(q['已打印数量'] ?? 0) : 0,
       剩余可打: Math.max(0, cap),
+      限额: !!info.limit,
       小数位数: Number.isFinite(nd) ? Math.max(0, Math.min(4, nd)) : 2,
       本次数量: Number(it['数量'] ?? 0),
       赠品数量: 0,
       备注: '',
-    })
+    }
+    if (info.limit) row['本次数量'] = defaultQtyOf(row)
+    out.push(row)
   }
   return out
 }
 
 async function buildDoc(raw) {
   const orderNo = docNoOf(raw)
-  const quotaById = await quotaMapOf(orderNo)
+  const info = await quotaInfoOf(orderNo)
   return {
     sourceNo: orderNo,
     status: String(raw['单据状态'] || raw['状态'] || '已审核'),
     header: raw,
-    lines: linesOf(raw, quotaById),
+    limit: info.limit,
+    ratio: info.ratio,
+    lines: linesOf(raw, info),
   }
 }
 
@@ -361,9 +392,12 @@ async function appendRaw(raw) {
     syncPicks(doc, doc.lines.map((r) => r.__key))
     return doc.lines.length
   }
-  const quotaById = await quotaMapOf(orderNo)
+  const info = await quotaInfoOf(orderNo)
+  // 续选同一张单时以最新额度为准(可能上次取完额度后又打印过)
+  exist.limit = info.limit
+  exist.ratio = info.ratio
   const have = new Set(exist.lines.map((r) => r.__key))
-  const add = linesOf(raw, quotaById).filter((r) => !have.has(r.__key))
+  const add = linesOf(raw, info).filter((r) => !have.has(r.__key))
   for (const r of add) {
     exist.lines.push(r)
     pickedByDoc[orderNo] = [...(pickedByDoc[orderNo] || []), r.__key]
@@ -431,6 +465,10 @@ async function confirm() {
   if (!pickedRows.value.length) return ElMessage.warning(tt('请至少勾选一行明细'))
   const bad = pickedRows.value.filter((r) => !(Number(r['本次数量']) > 0))
   if (bad.length) return ElMessage.warning(tt('本次送货数量必须大于 0（不打印的行请取消勾选）'))
+  // 2026-12-15:供应商会话的送货单按供应商权限配置的最高超额比例封顶
+  const over = pickedRows.value.filter(
+    (r) => r['限额'] && Number(r['本次数量']) > Number(r['剩余可打']) + 1e-6)
+  if (over.length) return ElMessage.warning(`${tt('本次数量超出该行可打印余量')} · ${tt('行号')} ${over[0]['行号']}`)
   const byOrder = new Map()
   for (const r of pickedRows.value) {
     const no = r['来源订单号']

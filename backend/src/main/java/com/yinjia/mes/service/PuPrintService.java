@@ -72,11 +72,23 @@ public class PuPrintService {
      * 超送量按该行单位精度向下取整(个/卷=整数、kg/米=3 位),与材料码「剩余可打」同一套取整函数。
      */
     private final BatchService batchService;
+    /**
+     * 供应商会话识别 + 供应商权限配置里的「最高超额比例」(2026-12-15)。
+     * 供应商打印送货单(无金额)时按它封顶;内部账号仍按 2026-12-07 口径不设额度。
+     */
+    private final SupplierPortalService supplierPortal;
 
-    public PuPrintService(JdbcTemplate jdbc, FormNoService formNoService, BatchService batchService) {
+    public PuPrintService(JdbcTemplate jdbc, FormNoService formNoService, BatchService batchService,
+                          SupplierPortalService supplierPortal) {
         this.jdbc = jdbc;
         this.formNoService = formNoService;
         this.batchService = batchService;
+        this.supplierPortal = supplierPortal;
+    }
+
+    /** 本次会话若为供应商账号,返回其生效的最高超额比例;内部账号返回 null(不限额) */
+    private Double supplierLimitRatio() {
+        return supplierPortal.currentSupplierPrintRatio();
     }
 
     // ==================== ① 已打印记录(弹窗反查) ====================
@@ -126,10 +138,16 @@ public class PuPrintService {
         String no = str(orderNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少采购订单号");
         String fmt = normalizeFormat(format);
+        Double supplierRatio = supplierLimitRatio();
+        double ratio = supplierRatio != null ? supplierRatio : batchService.overRatio();
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("超送比例", batchService.overRatio());
+        out.put("超送比例", ratio);
         out.put("打印版式", fmt);
-        out.put("lines", quotaRows(no, fmt));
+        // 限额:只有供应商会话 + 送货单(无金额)才封顶(2026-12-15 用户口径)。
+        // 内部账号/有金额版式保持 2026-12-07「不设额度」。
+        out.put("限额", supplierRatio != null && FMT_NO_AMOUNT.equals(fmt));
+        out.put("供应商超额比例", supplierRatio);   // 非供应商会话 = null(前端不用)
+        out.put("lines", quotaRows(no, fmt, ratio));
         return out;
     }
 
@@ -170,9 +188,17 @@ public class PuPrintService {
      * @param format 只统计该打印版式的已打印量;null = 全部版式合计
      */
     public List<Map<String, Object>> quotaRows(String orderNo, String format) {
+        Double supplierRatio = supplierLimitRatio();
+        double ratio = supplierRatio != null ? supplierRatio : batchService.overRatio();
+        return quotaRows(orderNo, format, ratio);
+    }
+
+    /**
+     * 额度行(带指定比例):供应商会话传供应商配置的比例,内部账号传系统参数 receive_over_ratio。
+     */
+    private List<Map<String, Object>> quotaRows(String orderNo, String format, double ratio) {
         String no = str(orderNo);
         String fmt = normalizeFormat(format);
-        double ratio = batchService.overRatio();
         Map<String, Double> sentByKey = batchService.sentByLineKey("PU_ORDER", no);
         Map<String, Double> returnedByLine = batchService.returnedByOrderLine(no);
         Map<Integer, Double> printedByLine = new HashMap<>();
@@ -270,6 +296,21 @@ public class PuPrintService {
         Map<Integer, Map<String, Object>> byId = new LinkedHashMap<>();
         for (Map<String, Object> l : orderLines) byId.put((int) num(l.get("id")), l);
 
+        // 供应商打印送货单(无金额)最高超额比例(2026-12-15 用户口径):
+        // 「供应商采购订单打印送货单和材料码(在供应商权限配置里面设置)只能超额打20%」。
+        // 仅供应商会话 + 无金额版式封顶;内部账号仍按 2026-12-07「不设额度」。
+        Double supplierRatio = supplierLimitRatio();
+        boolean supplierLimit = supplierRatio != null && FMT_NO_AMOUNT.equals(fmt);
+        double ratio = supplierRatio != null ? supplierRatio : batchService.overRatio();
+        Map<String, Double> limitSent = null;
+        Map<String, Double> limitReturned = null;
+        Map<Integer, Double> limitPrinted = null;
+        if (supplierLimit) {
+            limitSent = batchService.sentByLineKey(PANEL, no);
+            limitReturned = batchService.returnedByOrderLine(no);
+            limitPrinted = printedByLine(no, fmt);
+        }
+
         Set<Integer> seen = new LinkedHashSet<>();
         List<Map<String, Object>> outLines = new ArrayList<>();
         double qtyTotal = 0d;
@@ -295,6 +336,22 @@ public class PuPrintService {
             // 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
             // 打印数量不再按「剩余可打」封顶(仍必须 > 0);已送/已打印/剩余可打仅作弹窗参考列。
             double orderQty = num(line.get("数量"));
+            if (supplierLimit) {
+                // 供应商送货单:累计打印量(同版式存活记录)不得超「订单数量 ×(1+最高超额比例) − 已送 + 已退回」。
+                int nd = batchService.unitDecimals(str(line.get("单位")));
+                String lno = str(line.get("行号"));
+                double used = limitSent.getOrDefault(no + "#" + lineId, 0d);
+                double ret = limitReturned.getOrDefault(lno, 0d);
+                double allowed = BatchService.overAllowance(orderQty, used, ret, ratio, nd);
+                double printedQty = limitPrinted.getOrDefault(lineId, 0d);
+                double remain = UnitPrecision.floorTo(Math.max(0d, allowed - printedQty), nd);
+                if (qty > remain + 0.000001) {
+                    throw new IllegalArgumentException("第 " + lno + " 行:本次送货数量 " + fmtNum(qty)
+                            + " 超出可打印量 " + fmtNum(remain) + "(订单数量 " + fmtNum(orderQty)
+                            + " ×(1+最高超额比例 " + Math.round(ratio * 100) + "%)− 已送 " + fmtNum(used)
+                            + " + 已退回 " + fmtNum(ret) + " − 已打印 " + fmtNum(printedQty) + ")");
+                }
+            }
             boolean changed = Math.abs(qty - orderQty) > 1e-9;
             Double subtotal = null;
             if (changed) {

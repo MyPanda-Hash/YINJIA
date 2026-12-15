@@ -41,8 +41,15 @@
       <span class="sa-defaults-sep">~</span>
       <el-date-picker v-model="defaults.dateTo" type="date" size="small" value-format="YYYY-MM-DD"
         :placeholder="tt('至今')" clearable style="width: 140px" />
+      <!-- 供应商打印最高超额比例(2026-12-15 用户口径「供应商采购订单打印送货单和材料码(在供应商权限配置里面设置)只能超额打20%」):
+           默认 20%;供应商打印送货单/材料码时最多按订单数量超额这个比例;每家账号可单独覆盖 -->
+      <span class="sa-defaults-l">{{ tt('最高超额比例') }}</span>
+      <el-input-number v-model="defaults.overRatioPct" size="small" :min="0" :max="50" :step="1"
+        :controls="false" style="width: 96px" />
+      <span class="sa-defaults-sep">%</span>
       <el-button size="small" type="primary" :loading="defaultsSaving" @click="saveDefaults">{{ tt('保存默认配置') }}</el-button>
       <span class="sa-hint">{{ tt('全局默认：供应商采购打印只显示这个时间段的单据；每家供应商可在自己的账号上单独覆盖（供应商改完会自动保存）。') }}</span>
+      <span class="sa-hint sa-hint-full">{{ tt('供应商打印最高超额比例（0~50%，默认 20%）；打印送货单和材料码时最多可按订单数量超额这个比例，每家供应商可单独覆盖。') }}</span>
     </div>
 
     <!-- 顶部统计 -->
@@ -73,6 +80,12 @@
       <el-table-column :label="tt('打印日期范围')" width="190">
         <template #default="{ row }">
           <span :class="{ 'sa-date-inherit': !row.printDateFrom && !row.printDateTo }">{{ rangeText(row) }}</span>
+        </template>
+      </el-table-column>
+      <!-- 最高超额比例(2026-12-15):没设过 = 跟随全局默认(灰显) -->
+      <el-table-column :label="tt('最高超额比例')" width="150">
+        <template #default="{ row }">
+          <span :class="{ 'sa-date-inherit': row.printOverRatio == null }">{{ ratioText(row) }}</span>
         </template>
       </el-table-column>
       <el-table-column :label="tt('姓名')" prop="realName" width="110" show-overflow-tooltip />
@@ -140,6 +153,12 @@
           </div>
           <div class="sa-hint">{{ tt('留空 = 跟随全局默认；填了 = 这家供应商单独使用这个范围。') }}</div>
         </el-form-item>
+        <el-form-item :label="tt('最高超额比例')">
+          <el-input v-model="dlg.form.printOverRatioPct" size="small" clearable style="width: 150px"
+            :placeholder="tt('留空跟随默认')" />
+          <span class="sa-defaults-sep sa-pct">%</span>
+          <div class="sa-hint">{{ tt('留空 = 跟随全局默认；填了 = 这家供应商单独使用这个比例（0~50）。') }}</div>
+        </el-form-item>
         <el-form-item :label="tt('登录密码')" :required="!dlg.id">
           <el-input v-model="dlg.form.password" type="password" show-password maxlength="40" autocomplete="new-password"
             :placeholder="dlg.id ? tt('留空则不修改') : tt('至少 6 位')" />
@@ -199,11 +218,11 @@ const selectedSupplierLabel = computed(() => {
 const dlg = reactive({
   visible: false,
   id: null,
-  form: { userName: '', supplierCode: '', realName: '', phone: '', password: '', enabled: true, remark: '', printDateFrom: '', printDateTo: '' },
+  form: { userName: '', supplierCode: '', realName: '', phone: '', password: '', enabled: true, remark: '', printDateFrom: '', printDateTo: '', printOverRatioPct: '' },
 })
 
 /** 全局默认打印日期范围(2026-12-07):供应商采购打印左栏的初值;每家账号可单独覆盖 */
-const defaults = reactive({ dateFrom: '2026-01-01', dateTo: '' })
+const defaults = reactive({ dateFrom: '2026-01-01', dateTo: '', overRatioPct: 20 })
 const defaultsSaving = ref(false)
 
 /**
@@ -251,6 +270,8 @@ async function loadDefaults() {
     if (res?.code && res.code !== 200) return
     defaults.dateFrom = String(res?.data?.dateFrom || '')
     defaults.dateTo = String(res?.data?.dateTo || '')
+    const ratio = Number(res?.data?.overRatio)
+    defaults.overRatioPct = Number.isFinite(ratio) ? Math.round(ratio * 10000) / 100 : 20
   } catch (e) {
     // 静默:加载不到默认值不该让整页空着(账号列表仍可用)
   }
@@ -261,15 +282,22 @@ async function saveDefaults() {
   if (defaults.dateFrom && defaults.dateTo && defaults.dateFrom > defaults.dateTo) {
     return ElMessage.warning(tt('开始日期不能晚于截止日期'))
   }
+  const pct = Number(defaults.overRatioPct)
+  if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
+    return ElMessage.warning(tt('最高超额比例应在 0~50% 之间'))
+  }
   defaultsSaving.value = true
   try {
     const res = await request.post('/supplier/portal/defaults', {
       dateFrom: defaults.dateFrom || '',
       dateTo: defaults.dateTo || '',
+      overRatio: pct / 100,
     })
     if (res?.code && res.code !== 200) throw new Error(res.message || tt('保存失败'))
     defaults.dateFrom = String(res?.data?.dateFrom || defaults.dateFrom)
     defaults.dateTo = String(res?.data?.dateTo || '')
+    const ratio = Number(res?.data?.overRatio)
+    defaults.overRatioPct = Number.isFinite(ratio) ? Math.round(ratio * 10000) / 100 : pct
     ElMessage.success(tt('默认配置已保存'))
     await load() // 列表里的「跟随默认」列要跟着刷新
   } catch (e) {
@@ -277,6 +305,15 @@ async function saveDefaults() {
   } finally {
     defaultsSaving.value = false
   }
+}
+
+/** 某账号的最高超额比例展示:没设过 = 跟随全局默认(灰显),设过 = 自己的值 */
+function ratioText(row) {
+  if (row?.printOverRatio == null || row?.printOverRatio === '') {
+    return `${tt('跟随默认')}（${defaults.overRatioPct}%）`
+  }
+  const pct = Math.round(Number(row.printOverRatio) * 10000) / 100
+  return `${Number.isFinite(pct) ? pct : 0}%`
 }
 
 /** 某账号的日期范围展示:没设过 = 跟随全局默认(灰显),设过 = 自己的值(截止空 = 至今) */
@@ -313,7 +350,7 @@ function openCreate() {
   dlg.id = null
   autoFilledUser.value = ''
   supplierName.value = ''
-  dlg.form = { userName: '', supplierCode: '', realName: '', phone: '', password: '', enabled: true, remark: '', printDateFrom: '', printDateTo: '' }
+  dlg.form = { userName: '', supplierCode: '', realName: '', phone: '', password: '', enabled: true, remark: '', printDateFrom: '', printDateTo: '', printOverRatioPct: '' }
   dlg.visible = true
 }
 
@@ -331,6 +368,8 @@ function openEdit(row) {
     remark: row.remark || '',
     printDateFrom: row.printDateFrom || '',
     printDateTo: row.printDateTo || '',
+    printOverRatioPct: row.printOverRatio == null || row.printOverRatio === ''
+      ? '' : String(Math.round(Number(row.printOverRatio) * 10000) / 100),
   }
   dlg.visible = true
 }
@@ -340,6 +379,15 @@ async function save() {
   if (!f.userName || !f.supplierCode) return ElMessage.warning(tt('请填写账号与供应商'))
   if (!dlg.id && !f.password) return ElMessage.warning(tt('请设置登录密码'))
   if (f.password && f.password.length < 6) return ElMessage.warning(tt('新密码至少 6 位'))
+  let printOverRatio = ''
+  const pctRaw = String(f.printOverRatioPct ?? '').trim()
+  if (pctRaw !== '') {
+    const pct = Number(pctRaw)
+    if (!Number.isFinite(pct) || pct < 0 || pct > 50) {
+      return ElMessage.warning(tt('最高超额比例应在 0~50% 之间'))
+    }
+    printOverRatio = Math.round(pct * 100) / 10000
+  }
   saving.value = true
   try {
     await request.post('/supplier/portal/accounts/save', {
@@ -353,6 +401,7 @@ async function save() {
       remark: f.remark,
       printDateFrom: f.printDateFrom || '',
       printDateTo: f.printDateTo || '',
+      printOverRatio,
     })
     ElMessage.success(tt('已保存'))
     dlg.visible = false
@@ -456,6 +505,8 @@ onMounted(() => {
 .sa-kw { width: 320px; }
 .sa-sel { width: 100%; }
 .sa-hint { font-size: 12px; color: #909399; line-height: 1.6; }
+.sa-hint-full { flex-basis: 100%; }
+.sa-pct { margin-left: 6px; }
 .sa-inline { margin-left: 10px; }
 .sa-perm { font-size: 13px; color: #303133; }
 /* 默认配置条(2026-12-07):与账号列表同一张卡片风格,一行放得下(窄屏自动换行) */

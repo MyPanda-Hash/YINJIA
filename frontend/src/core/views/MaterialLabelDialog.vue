@@ -44,6 +44,10 @@
             value-format="YYYY-MM-DD" :placeholder="tt('选择日期')" />
         </span>
         <span class="mlq-chip mlq-tip">{{ tt('打印上限 = 订单数量 ×（1 + 超送比例）− 已送 + 已退回 − 已打印未生单（超送量按计量单位取整）') }}</span>
+        <!-- 供应商会话(2026-12-15):上限比例来自「供应商权限配置」,默认 20% -->
+        <span v-if="supplierLimited" class="mlq-chip mlq-tip">
+          {{ tt('供应商最高超额比例') }}: {{ Math.round(Number(data.overRatio || 0) * 10000) / 100 }}%
+        </span>
       </div>
 
       <!-- 一次可以勾**多行**,但服务端会**每行各出一张打印单**(用户口径「作废不希望连坐」+
@@ -311,6 +315,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', onWinResize))
 const loading = ref(false)
 const busy = ref(false)
 const data = ref({})
+/** 供应商会话:材料码上限按「供应商权限配置」的最高超额比例(2026-12-15) */
+const supplierLimited = computed(() => !!data.value?.['供应商限额'])
 const head = computed(() => data.value || {})
 const rows = computed(() => data.value.lines || [])
 // 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」):**整单共用一个号**,
