@@ -18,6 +18,7 @@ import { pickSlipHtml, mixSheetHtml } from './print-formats'
 import { queueToPrintStation } from './printStation'
 import { buildSlipPayload, typeOfKind, panelOfKind, isSlipKind } from './slipPrint'
 import { buildMixSlipPayload } from './mixScan'
+import { tt } from '@/i18n'
 
 /**
  * 取一张单据的纸面数据。
@@ -85,7 +86,7 @@ export async function printSlip({ kind, docNo, source, opts } = {}) {
   // 2026-11-18 第二轮:混料单是**专用纸表**(《成型配料记录》横板 A4),载荷口径与三张领料/退料单不同
   //   —— 它带 `纸面`(整张单的抬头),代理据此走 Send-MixSheetToPrinter,浏览器兜底走 mixSheetHtml。
   const payload = kind === 'MIX'
-    ? buildMixSlipPayload({ docNo: no, data })
+    ? buildMixSlipPayload({ docNo: no, data, label: tt })
     : buildSlipPayload({ kind, docNo: no, data })
   const type = typeOfKind(kind)
   const queued = await queueToPrintStation({ ...payload, 类型: type, 来源: source || 'mobileOther' })

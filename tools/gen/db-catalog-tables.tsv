@@ -156,7 +156,7 @@ TABLE	dbo	bd_transfer	调拨单头表(仓库间移库:审核=调出仓出库+调
 TABLE	dbo	bl_dispatch	工序派工单行表(中文列,服务器口径;含生产车间列供统计视图分组)	0	49
 TABLE	dbo	bl_finish_bin	成品仓位作业明细，保留批次和源单行快照	0	27
 TABLE	dbo	bl_finish_in	产成品入库单行表(负数量=红字冲回) (禁用)	1238	59
-TABLE	dbo	bl_material_out	材料出库单(领料)行表(BOM展开生成) (禁用)	3348	110
+TABLE	dbo	bl_material_out	材料出库单(领料)行表(BOM展开生成) (禁用)	3348	113
 TABLE	dbo	bl_material_ret	生产退料单明细表(2026-11-13 按金蝶 金蝶「生产退料单」inv_pick_ret(头 27 键 / 行 73 键,真实账套 953 张) 与 MES 材料出库单 结构克隆)	0	110
 TABLE	dbo	bl_other_in	其他入库单明细(金蝶 inv_other_in 分录镜像)	573	56
 TABLE	dbo	bl_other_out	其他出库单明细(金蝶 inv_other_out 分录镜像)	114	53
@@ -190,6 +190,7 @@ TABLE	dbo	bs_inv	存货档案(物料/产品主数据,含是否检验标志)	3901
 TABLE	dbo	bs_inv_price	存货价格本	35	52
 TABLE	dbo	bs_material_group	商品分类档案(金蝶云·星辰 material_group 同步目标表;编码=匹配列,外部数据ID=同步幂等锚点)	62	41
 TABLE	dbo	bs_mix_bom	混料物料清单(烧结侧基础数据;单表 doc 模式按 单据编号 分组,一行=某产品某条混料物料;由「烧结工艺清单 RD_MOLD_PROC / X烧结工艺清单 RD_X_SINTER」归档时从各自配方表同步进来;**一个产品只有一张清单**,最新归档的配方覆盖它,烧结类型 只记来源;migrate-mix-bom-20261118.sql 新建,migrate-mix-bom-single-per-product-20261207.sql 改为单张)	5	44
+TABLE	dbo	bs_mix_substitute	成型配方物料替代表，混料与生产领料共用的有向等量替代规则	0	14
 TABLE	dbo	bs_op	工序档案(五道工序:混料/成型/切炭/组装/装箱)	16	44
 TABLE	dbo	bs_partner	往来单位档案	27	49
 TABLE	dbo	bs_prod_line	生产线档案(基础资料·生产组;排产指派对象,产能为属性:日产能=负荷/超载基准,小时产能与工序工时口径互补)	30	35
@@ -383,11 +384,11 @@ TABLE	dbo	wo_mix_job_head	混料主单，每个工单行唯一，跨日续锅沿
 TABLE	dbo	wo_mix_weigh	扫码混料逐秤流水，保留撤回记录	0	11
 TABLE	dbo	wo_mixing_detail	生产工单混料配方快照行表(配方物料、配料比、计划用量)	0	21
 TABLE	dbo	wo_mixing_head	生产工单混料配方快照头表(一行=一个工单行的一次有效混料获取)	0	17
-TABLE	dbo	wo_mixing_list	混料时通过电子称自动获取的实际用量	8	38
+TABLE	dbo	wo_mixing_list	混料时通过电子称自动获取的实际用量	8	41
 TABLE	dbo	wo_order	生产工单(五工序计划预填,产品批号取号)	7	49
 TABLE	dbo	wo_pick_batch	生产领料批次分摊台账（手机扫码一次领料跨多仓库/多批号时逐笔留痕；提交生成生产领料单时按 仓库+批号 拆明细行）	5	13
 TABLE	dbo	wo_pick_doc	手机扫码·生产领料 配对台账:一行 = 一个工单行的一对「生产领料单 + 生产退料单」;记录单号/状态/已领项数,不参与库存增减	12	29
-TABLE	dbo	wo_pick_line	生产领料明细(手机扫码);一行 = 一张领料单的一项用料。需求数量=BOM单件用量×工单数量,实领数量=现场扫码确认后才写。提交后才据此生成材料出库单。	50	19
+TABLE	dbo	wo_pick_line	生产领料明细(手机扫码);一行 = 一张领料单的一项用料。需求数量=BOM单件用量×工单数量,实领数量=现场扫码确认后才写。提交后才据此生成材料出库单。	50	22
 TABLE	dbo	wo_pick_return	手机扫码·生产领料 退料台账:一行 = 一次退料(领料单 + 物料 + 本次退多少 + 生成的退料单号);是「已退数量」的唯一真源,不参与库存增减	0	19
 TABLE	dbo	wo_pick_round	手机扫码·生产领料 混料领料轮次台账:一行 = 混料台账的一次提交(轮次/单号/数量/幂等键);混料"一张单反复领"靠它,不参与库存增减	0	13
 TABLE	dbo	wo_proc_card_detail	工序流程追踪卡·工序行:一张卡的各道工序(来源=工单工序台账 wo_process_line,按工艺路线生成);完成数量/状态/完成时间不落库,查询时按已审核报工 scjl 现算	24	16
@@ -413,24 +414,24 @@ TABLE	dbo	yj_doc_modify_log	归档单修改记录(修改前后差异快照与审
 TABLE	dbo	yj_doc_status	单据状态表(shr审核/canceled作废/stopped中止/pending审批中/archived归档/modify_state修改态)	6129	31
 TABLE	dbo	yj_erp_wh_map	金蝶(ERP)仓库编码 → MES 仓库编码 映射(条码/库存面板按此把外部仓归到 MES 仓;改口径只改数据)	2	7
 TABLE	dbo	yj_ext_bind_log	动态字段绑定审计(bind绑定/retire退绑/clear清空;备用列池操作留痕)	2	8
-TABLE	dbo	yj_field	面板字段注册表(列名/中文标签/类型/字典SQL/参照面板/位置query|header|detail/必填)	5848	21
+TABLE	dbo	yj_field	面板字段注册表(列名/中文标签/类型/字典SQL/参照面板/位置query|header|detail/必填)	5856	21
 TABLE	dbo	yj_field_view	角色字段视图(2026-11-13):同一面板在不同角色下"显示/隐藏哪些字段、按什么顺序"。行存在=该角色显式设定,行不存在=跟随系统整体(yj_field);只存显隐与角色内序号,栏名仍走系统整体	0	9
 TABLE	dbo	yj_form_approval	审批记录表（提交/通过/驳回/弃审全留痕）	5608	10
 TABLE	dbo	yj_locale	语言表(启用语言清单,插行即出现语言切换器)	10	5
 TABLE	dbo	yj_lot_seq	批号流水表(批号=yyyymmdd+3位流水,材料/产品批号统一取号)	6	2
 TABLE	dbo	yj_menu_node	菜单覆盖表(系统管理平台·菜单设计):只存人能改的名称/上级/排序/隐藏,导航基线与数据键仍在代码 menus.js	0	14
 TABLE	dbo	yj_message	站内消息表(收件人/消息码/关联面板与单据/已读)	4063	14
-TABLE	dbo	yj_panel	面板注册表(元数据核心:面板编码/模式doc|flat|archive/头行表/前缀/日期列/模块分组)	176	17
+TABLE	dbo	yj_panel	面板注册表(元数据核心:面板编码/模式doc|flat|archive/头行表/前缀/日期列/模块分组)	177	17
 TABLE	dbo	yj_plan_term	计划条款表(阶段中止/恢复申请:stage/reason/state)	0	16
 TABLE	dbo	yj_print_task	自动打印·任务缓存(2026-11-16)。一行=一条手机端发起的打印任务：代理掉线时留在这里，代理回来第一次轮询即按 id 顺序补打；目标站点按"开关开+勾了该类型"算，不看在线与否。状态机 PENDING→SENT→DONE/FAILED，超保留时长(默认 3 天) EXPIRED。	2	16
 TABLE	dbo	yj_report_template	报表模板表(ADR-0002:DB 存储精细模板,上传即编译校验生效免重启;template_code 唯一,panel_code 绑定面板)	3	11
-TABLE	dbo	yj_role	角色表(角色编码/名称/is_admin)	20	5
-TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2086	5
-TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	994	3
+TABLE	dbo	yj_role	角色表(角色编码/名称/is_admin)	21	5
+TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2089	5
+TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	995	3
 TABLE	dbo	yj_share_file	共享文件表(研发管理·全公司共享资料:标准/测试报告/认证报告;1行=1份文件,文件本体存yj_attachment,权限=指定人上传改删、其余仅查阅)	0	37
 TABLE	dbo	yj_share_file_cat	共享文件分类表(树形 parent_id,研发管理·共享文件模块;分类可增减,有文件或子分类时禁删)	15	8
 TABLE	dbo	yj_std_lib	标准库(lib_code+item_code 内容片段,供文书面板引用)	272	11
 TABLE	dbo	yj_supplier_account	☆供应商门户账号(2026-10-24 用户口径「供应商可以通过登录供应商配置的账号登录进来,只能看到供应商采购打印面版(和对应供应商编码的数据)」):一行 = 一个供应商登录账号的供应商归属;登录凭据仍在 yj_user(口令同 PasswordEncoder 口径),本表按 username 一对一给出「这个账号属于哪个供应商」;登录命中本表即整体降权为供应商会话(只剩 供应商采购打印 一个页面、一份数据)。维护入口:采购管理 → 供应商权限配置(管理员专属)。	0	19
-TABLE	dbo	yj_translation	多语言翻译表(scope=panel|field,ref_key=中文键,source=mt机翻|manual人工)	8367	8
+TABLE	dbo	yj_translation	多语言翻译表(scope=panel|field,ref_key=中文键,source=mt机翻|manual人工)	8383	8
 TABLE	dbo	yj_usage_log	使用日志(登录与面板操作留痕,使用权限查看页面数据源)	11286	10
 TABLE	dbo	yj_user	用户表(登录名/口令哈希/姓名/部门dept_id/角色role_id/管理员标志is_admin)	32	28

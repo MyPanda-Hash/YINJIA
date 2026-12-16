@@ -1531,6 +1531,7 @@ public class ScheduleBoardService {
                         + " CASE WHEN ISNULL(s.canceled,'N')='Y' THEN N'已作废'"
                         + "      WHEN s.shr IS NOT NULL THEN N'已审核' ELSE N'草稿' END AS 单据状态,"
                         + " ISNULL(m.[材料编码],N'') AS 材料编码, ISNULL(m.[材料名称],N'') AS 材料名称,"
+                        + " m.[原物料编号],m.[原物料名称],m.[替代规则ID],"
                         + " ISNULL(m.[规格型号],N'') AS 规格型号, ISNULL(m.[计量单位],N'') AS 单位,"
                         + " ISNULL(m.[数量],0) AS 数量, ISNULL(m.[批号],N'') AS 批号, ISNULL(m.[明细备注],N'') AS 备注"
                         + " FROM dbo.bd_material_out h"

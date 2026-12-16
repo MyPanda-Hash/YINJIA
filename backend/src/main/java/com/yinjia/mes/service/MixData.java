@@ -19,6 +19,21 @@ abstract class MixData {
             + " OR NULLIF(LTRIM(RTRIM(物料名称)),N'') IS NOT NULL)";
     static final String JOB_JOIN = " LEFT JOIN dbo.wo_mix_job_head j ON j.工单号=l.工单号 AND j.工单行号=l.工单行号";
     static final String POT_JOIN = JOB_JOIN + " LEFT JOIN dbo.wo_mix_job_detail pot ON pot.混料记录号=l.单据编号";
+    // 物料编号始终指实物，原物料编号用于配方抵扣。历史记录按实物直投兼容。
+    static final String ORIGINAL_CODE_SQL = "COALESCE(NULLIF(原物料编号,N''),物料编号)";
+
+    static String originalOf(Map<String,Object> row) {
+        String original = trim(row.get("原物料编号"));
+        return original.isEmpty() ? trim(row.get("物料编号")) : original;
+    }
+
+    static void copyOriginal(Map<String,Object> row, Map<String,Object> out) {
+        out.put("原物料编号", originalOf(row));
+        out.put("原物料名称", trim(row.get("原物料编号")).isEmpty()
+                ? trim(row.get("物料名称")) : trim(row.get("原物料名称")));
+        out.put("替代规则ID", longOf(row.get("替代规则ID")));
+    }
+
     // 数据库主机可能使用 UTC。称量、提交与批次号统一按工厂本地时间。
     static java.time.LocalDateTime factoryNow() {
         return java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai"));

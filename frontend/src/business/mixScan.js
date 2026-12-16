@@ -1,3 +1,5 @@
+import { mixSheetLine } from './materialSubstitution.js'
+
 /**
  * mixScan.js — 手机扫码 · **扫码混料**的纯逻辑(2026-11-18;第四轮随「两页结构」改版)
  *
@@ -121,6 +123,9 @@ export function toMixRows(lines) {
       行号: String(l?.['行id'] ?? i + 1),
       编码: String(l?.['物料编号'] ?? '').trim(),
       名称: String(l?.['物料名称'] ?? '').trim(),
+      可替代料: Array.isArray(l?.可替代料) ? l.可替代料 : [],
+      实投物料编号: String(l?.实投物料编号 || '').trim(),
+      实投物料名称: String(l?.实投物料名称 || '').trim(),
       规格: String(l?.['规格型号'] ?? '').trim(),
       单位: String(l?.['单位'] ?? '').trim(),
       应投: required,
@@ -152,6 +157,8 @@ export function toSavedRows(lines) {
     行号: String(l?.['序号'] ?? i + 1),
     编码: String(l?.['物料编号'] ?? '').trim(),
     名称: String(l?.['物料名'] ?? l?.['物料名称'] ?? '').trim(),
+    原物料编号: String(l?.原物料编号 || '').trim(),
+    原物料名称: String(l?.原物料名称 || '').trim(),
     规格: String(l?.['规格型号'] ?? '').trim(),
     单位: String(l?.['单位'] ?? '').trim(),
     应投: round4(l?.['应投重量']),
@@ -189,12 +196,17 @@ export function applyConfirm(rows, p) {
   const qty = round4(p?.qty)
   if (!(qty > 0)) return { ok: false, reason: 'no-qty' }
   const list = Array.isArray(rows) ? rows : []
-  const idx = list.findIndex((r) => String(r?.编码 || '').trim() === code)
+  // 扫码和保存已由后端核实。回填命中配方行，实投另记，避免额外增加一项需求。
+  const original = String(p?.original || code).trim()
+  const idx = list.findIndex((r) => String(r?.编码 || '').trim() === original)
   if (idx < 0) return { ok: false, reason: 'miss' }
   const line = list[idx]
+  if (line.实投 > 0 && (line.实投物料编号 || line.编码) !== code) return { ok: false, reason: 'material' }
   const batch = String(p?.batch || '').trim()
   if (line.实投 > 0 && line.批号 && batch && batch !== line.批号) return { ok: false, reason: 'batch' }
   line.实投 = round4(p?.total ?? (round4(line.实投) + qty))
+  line.实投物料编号 = code
+  line.实投物料名称 = p?.name || (line.编码 === code ? line.名称 : '')
   // 2026-12-09:待投按**本批应投**算(分锅混料;老后端没有该字段就退回整单应投)
   const need = round4(line.本批应投 != null ? line.本批应投 : line.应投)
   line.待投 = round4(need - line.实投)
@@ -317,6 +329,7 @@ export function buildScanPayload(p) {
     产品名称: String(order.产品名称 || '').trim(),
     物料编号: String(line.编码 || '').trim(),
     物料名称: String(line.名称 || '').trim(),
+    ...(line.原物料编号 ? { 原物料编号: line.原物料编号 } : {}),
     // 物料批次:物料码是 `存货编码|批号`,批号随码带下来 —— 纸面《成型配料记录》有「物料批次」一列
     物料批次: String(p?.batch || '').trim(),
     // 计划用量:分锅混料时是**本批应投**(服务端提交时会按本批口径重算并分配到行,这里只作留痕)
@@ -464,7 +477,7 @@ export function buildSaveDocPayload(p) {
  * @param {{ docNo: string, data?: object }} p
  * @returns {object} { 标题, 领料单号, 打印日期, 纸面:{…整单抬头…}, 明细:[{物料编号,物料名,添加比例,应投重量,实投重量,物料批次}] }
  */
-export function buildMixSlipPayload({ docNo, data } = {}) {
+export function buildMixSlipPayload({ docNo, data, label } = {}) {
   const d = data || {}
   const no = String(docNo || d['单据编号'] || '').trim()
   return {
@@ -489,6 +502,6 @@ export function buildMixSlipPayload({ docNo, data } = {}) {
       配料人: String(d['配料人'] || d['创建人'] || '').trim(),
       确认人: String(d['确认人'] || '').trim(),
     },
-    明细: Array.isArray(d['明细']) ? d['明细'] : [],
+    明细: Array.isArray(d['明细']) ? d['明细'].map(row => mixSheetLine(row, label)) : [],
   }
 }

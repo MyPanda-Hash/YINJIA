@@ -121,7 +121,7 @@ public class PanelConfigService {
         String declaredTabLabel = def.detailTabLabel();
         String tabLabel = declaredTabLabel != null
                 ? declaredTabLabel
-                : panelDisplay + (foreign ? " Details" : "明细");
+                : panelDisplay + ("ja".equals(localeKey()) ? " 明細" : foreign ? " Details" : "明细");
         String tabKey = def.tabKey();
 
         List<Map<String, Object>> detailFields = new ArrayList<>();
@@ -228,6 +228,37 @@ public class PanelConfigService {
         metadata.put("panelName", panelDisplay);
         metadata.put("panelCategory", def.category());
         metadata.put("singleDoc", true);
+        if (def.config() != null && (def.config().contains("\"showRowNumber\"") || def.config().contains("\"detailRefs\"")
+                || def.config().contains("\"archiveHint\"") || def.config().contains("\"gridOnly\""))) {
+            try {
+                var config = JSON.readTree(def.config());
+                if (config.path("showRowNumber").asBoolean()) metadata.put("showRowNumber", true);
+                if (config.path("gridOnly").asBoolean()) metadata.put("gridOnly", true);
+                if (config.hasNonNull("archiveHint")) metadata.put("archiveHint", config.path("archiveHint").asText());
+                // 同一档案多次引用同一参照时，只带回声明的名称列，防止串写另一格或备注。
+                var targets = new java.util.HashSet<String>();
+                for (var spec : detailFields) {
+                    if (!spec.containsKey("refField")) continue;
+                    var option = config.path("detailRefs").path(String.valueOf(spec.get("dataName")));
+                    if (option.isObject() && config.path("refColumns").isArray())
+                        spec.put("refColumns", config.path("refColumns"));
+                    String target = option.path("carryTo").asText("");
+                    if (option.path("joinCodes").asBoolean()) {
+                        spec.put("joinCodes", true);
+                        spec.remove("refMap");
+                    } else if (def.byLabel(target) != null && spec.get("displayField") != null) {
+                        spec.put("singleRef", true);
+                        spec.put("refMap", List.of(Map.of("from", spec.get("displayField"), "to", target)));
+                        targets.add(target);
+                    }
+                }
+                for (var spec : detailFields)
+                    if (targets.contains(spec.get("dataName")) && Boolean.TRUE.equals(spec.get("readonly")))
+                        spec.put("computed", true);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+                LOG.warn("档案 {} 列配置无效", def.code(), ex);
+            }
+        }
         metadata.put("panelState", Map.of(
                 "dataName", "状态",
                 "dataType", "STRING",

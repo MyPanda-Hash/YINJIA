@@ -5840,3 +5840,6 @@ migrate-qc-field-review-20261216.sql
 migrate-pu-delivery-header-20261216.sql
 migrate-spike-water-group-owner-20261216.sql
 migrate-qc-shared-specs-20261216.sql
+
+# 成型配方物料替代表，混料和生产领料按原需求核对、实物追溯
+migrate-mix-substitute-20261216.sql

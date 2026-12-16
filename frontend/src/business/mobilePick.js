@@ -190,6 +190,15 @@ export function issueDraft(rows) {
   }
 }
 
+// 领用时以实物查批次并出库。清零按需求行撤回，即使刚刚停用了替代规则也可操作。
+export function issueDraftPayload(doc, actual, original, qty, batches) {
+  const code = qty > 0 ? actual : original
+  return {
+    id: doc.id, revision: doc.revision, side: 'pick', code, qty, batches: qty > 0 ? batches : [],
+    ...(doc.领料类型 === '混料' ? { 原物料编号: original } : {}),
+  }
+}
+
 /** 字段值仍按后台原始中文状态，发料页面仅变更显示。 */
 export function issueState(doc) {
   if (doc.状态 === '已完成') return doc.完成方式 === '结单' ? '已结单' : '已完成'

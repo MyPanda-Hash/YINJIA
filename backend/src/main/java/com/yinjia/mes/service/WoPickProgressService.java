@@ -34,13 +34,13 @@ public class WoPickProgressService {
                 SELECT d.id,d.领料单号 FROM docs d
                 WHERE NOT EXISTS (SELECT 1 FROM dbo.wo_pick_round r WHERE r.台账id=d.id)
             ), issued AS (
-                SELECT a.id,l.材料编码,SUM(l.数量) qty FROM sources a
+                SELECT a.id,COALESCE(NULLIF(l.原物料编号,N''),l.材料编码) AS 材料编码,SUM(l.数量) qty FROM sources a
                 JOIN dbo.bd_material_out h ON h.单据编号=a.领料单号
                 JOIN dbo.bl_material_out l ON l.单据编号=h.单据编号
                 LEFT JOIN dbo.yj_doc_status st ON st.panel_code=N'MATERIAL_OUT' AND st.doc_no=h.单据编号
                 WHERE ISNULL(h.asp_cancel,'N')<>'Y' AND ISNULL(l.asp_cancel,'N')<>'Y'
                   AND ISNULL(st.canceled,'N')<>'Y'
-                GROUP BY a.id,l.材料编码
+                GROUP BY a.id,COALESCE(NULLIF(l.原物料编号,N''),l.材料编码)
             )
             SELECT d.id,d.状态,x.物料编码,ISNULL(x.需求数量,0) need,ISNULL(i.qty,0) got
             FROM docs d JOIN dbo.wo_pick_line x ON x.单头id=d.id

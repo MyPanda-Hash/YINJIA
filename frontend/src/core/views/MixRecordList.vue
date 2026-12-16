@@ -352,7 +352,7 @@ async function printSheet() {
   const no = String(s['单据编号'] || '').trim()
   printing.value = true
   try {
-    const payload = buildMixSlipPayload({ docNo: no, data: s })
+    const payload = buildMixSlipPayload({ docNo: no, data: s, label: tt })
     // 打印期间的 document.title = 打印页眉/另存 PDF 的默认文件名,用「纸名_单号」
     const ok = printInPage(`${String(s['标题'] || '成型配料记录')}_${no}`, mixSheetHtml(payload, (key) => tt(key)))
     if (!ok) {

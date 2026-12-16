@@ -65,7 +65,8 @@
           <span class="page-btn" :title="tt('末页')" @click="reportPage(reportPageCount)">▷</span>
         </template>
         <template v-else>
-          <span class="doc-chip">{{ tt('单据：') }}{{ cur['编号'] || cur['单据编号'] || '-' }}</span>
+          <span v-if="cfgCache?.metadata?.gridOnly" class="doc-chip">{{ panelName }}</span>
+          <span v-else class="doc-chip">{{ tt('单据：') }}{{ cur['编号'] || cur['单据编号'] || '-' }}</span>
           <span v-if="cur['批次号']" class="doc-batch" :title="tt('批次号')">{{ tt('批次号') }}: {{ cur['批次号'] }}</span>
           <span v-if="cur['类别']" class="doc-cat">{{ tt(cur['类别']) }}</span>
           <span v-if="cur['单据状态']" class="doc-status" :class="cur['单据状态']">{{ tt(cur['单据状态']) }}</span>
@@ -1177,7 +1178,7 @@
           @date-change="onRailDateRange"
         />
         <div class="doc-rail-main">
-          <div class="fields header-fields udl-fields" :class="{ 'is-draft': draftEditable }">
+          <div v-if="!cfgCache?.metadata?.gridOnly" class="fields header-fields udl-fields" :class="{ 'is-draft': draftEditable }">
       <!-- data-code + field-blink:保存时缺必填的表头字段由本组件自己点亮(2026-11-17 用户报障
            「点击保存后并没高亮提示是那个数据行」—— 本布局没有纸面 sheet 组件,原来只有 sheet 才有高亮) -->
       <div
@@ -1451,6 +1452,7 @@
             <span class="dt-ic" v-for="ic in b.isMain ? iconA : iconB" :key="ic" @click="onIcon(ic, b)">{{ tt(ic) }}</span>
           </span>
         </div>
+        <div v-if="b.isMain && cfgCache?.metadata?.archiveHint" class="arch-hint">{{ tt(cfgCache.metadata.archiveHint) }}</div>
         <!-- 档案大表分页器:数据全量在内存(保存语义不变),DOM 只渲染当前页;
              形态=总数+每页条数(默认100)+左右箭头+输入跳页,不带数字页码按钮 -->
         <div v-if="singleDocMode && archTotal(b) > ARCH_SIZE_OPTS[0]" class="arch-pager">
@@ -1595,6 +1597,9 @@
               />
             </template>
           </el-table-column>
+          <el-table-column v-if="cfgCache?.metadata?.showRowNumber" :label="tt('序号')" width="62" align="center">
+            <template #default="{ row, $index }">{{ row._placeholder ? '' : (archCurPage(b) - 1) * archPageSize + $index + 1 }}</template>
+          </el-table-column>
           <template v-for="c in archGridCols(b)" :key="c.spacer ? 'lazy-' + c.spacer : c.prop">
             <!-- 列级虚拟化(2026-09-28):视口外的列整列不渲染,以左右占位列撑住总宽 —— 表格总宽、
                  滚动条、列位置与整列渲染完全一致;滚动时窗口移动,列按需进出。
@@ -1676,7 +1681,7 @@
                 <span v-else-if="isZonePickField(c.field)" class="cell-lazy zone-pick-cell" :title="tt('点击选择分区')" @click="openZonePick(row, b, c.field)">{{ formatFieldValue(c.field, row[c.prop], row) }}</span>
                 <!-- 编辑器懒渲染:仅激活单元格挂载编辑控件,其余单元格显示纯文本,
                      避免大数据量面板(如数据字典 210 行)每格常驻编辑器导致 DOM 膨胀 -->
-                <template v-else-if="isActiveCell(row, b, c.prop)">
+                <template v-else-if="isActiveCell(row, b, c.prop) || (cfgCache?.metadata?.gridOnly && isBooleanField(c.field))">
                   <el-select
                     v-if="isSelectField(c.field)"
                     v-model="row[c.prop]"
@@ -8509,7 +8514,7 @@ const archColsMap = computed(() => {
     const cols = blockCols(b)
     const widths = new Map()
     if (cols.length <= ARCH_FIT_MAX_COLS && detailW.value) {
-      const avail = detailW.value - (delMode.value ? 47 : 0)
+      const avail = detailW.value - (delMode.value ? 47 : 0) - (cfgCache.value?.metadata?.showRowNumber ? 64 : 0)
       const sum = cols.reduce((a, x) => a + (Number(x.width) || 100), 0)
       const raw = cols.map((x) => Math.max(48, Math.round(((Number(x.width) || 100) / sum) * avail)))
       // 最小列宽钳制可能让合计偏离容器宽:差额多退少补全落到最宽列,保证恰好铺满
@@ -8853,6 +8858,7 @@ function blockCols(b) {
 }
 
 const showFooter = computed(() => {
+  if (cfgCache.value?.metadata?.gridOnly) return false
   // 文书式面板(立项申请):不按表头/表中/表尾三段式,页脚(备注+审核行)整体隐藏
   if (isApprovalDoc.value) return false
   // 来料检验要求(档案特例):整表 Excel 复刻面板,无备注/审核行
@@ -11304,7 +11310,7 @@ function qtyDecimals(field, row) {
 
 function formatFieldValue(field, value, row) {
   if (value === undefined || value === null || value === '') return ''
-  if (isBooleanField(field)) return toBool(value) ? '是' : '否'
+  if (isBooleanField(field)) return toBool(value) ? tt('是') : tt('否')
   // 2026-11-09:数量类字段按该行计量单位精度显示(计件不带小数、kg/米最多 3 位,去掉尾随 0)
   const nd = qtyDecimals(field, row)
   if (nd != null) return formatQtyByUnit(value, nd)
@@ -12459,7 +12465,7 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
 
 async function onDetailRefConfirm(selectedRows) {
   const pick = detailRefPick.value
-  if (!pick || !selectedRows?.length || detailRefSaving.value) return
+  if (!pick || !selectedRows || (!selectedRows.length && !pick.field?.joinCodes) || detailRefSaving.value) return
   // 草稿判定仅适用于单据式面板(有 单据状态=草稿 语义);
   // singleDoc 档案长表格面板(如 项目/基础档案)状态为 启用/停用,行始终可编辑,不做该判定。
   if (cfgCache.value?.metadata?.singleDoc !== true
@@ -12502,6 +12508,14 @@ async function onDetailRefConfirm(selectedRows) {
       ? cur.value.detail[pick.tabKey]
       : (cur.value.detail[pick.tabKey] = [])
     const targetIndex = pick.row ? targetRows.indexOf(pick.row) : -1
+    if (pick.field.joinCodes) {
+      if (targetIndex < 0) throw new Error(tt('请重新选择明细行'))
+      const key = pick.field.refField || pick.field.field
+      targetRows[targetIndex][pick.field.dataName] = [...new Set(selectedRows.map(r => r[key]).filter(Boolean))].join(',')
+      markInlineDirty()
+      detailRefVisible.value = false
+      return
+    }
     const changedRows = []
     let offset = 0
     if (targetIndex >= 0) {
@@ -15604,6 +15618,7 @@ onUnmounted(() => {
    ⚠ 别写 border:0 / background:transparent / box-shadow:none —— 会变成"没有框的纯文字格",
      用户直接反馈「我没看到修改」(2026-10-15 表单页踩过同一个坑)。
    `class` 落在 el-input 的外层 div 上,真正的 <textarea> 在里面,故要 :deep 下去改。 */
+.arch-hint { padding: 6px 12px; font-size: 12px; line-height: 1.5; color: var(--el-color-primary); background: var(--el-color-primary-light-9) }
 .multi-text :deep(.el-textarea__inner) {
   min-height: 32px !important;
   padding: 5px 11px;

@@ -27,6 +27,7 @@ public class WoPickReturnService {
     public List<Map<String, Object>> load(String woNo, int line, String code) {
         List<Map<String, Object>> issued = jdbc.queryForList("""
                 SELECT l.id AS 来源行id, l.行号, l.材料编码 AS 编码, l.材料名称 AS 名称,
+                       l.原物料编号, l.原物料名称, l.替代规则ID,
                        l.规格型号 AS 规格, l.计量单位 AS 单位, l.仓库, l.仓库编码,
                        l.批号, l.数量, l.单价, h.单据编号 AS 领料单号, h.领料类型
                   FROM dbo.bl_material_out l
@@ -47,6 +48,36 @@ public class WoPickReturnService {
                    AND (? = N'' OR 物料编码 = ?)
                 """, woNo, line, code, code);
         return balances(issued, returns);
+    }
+
+    /** 出库与退料按实物+批次核销，回到手机申请才按原料分组。多行可共用同一替代料。 */
+    public Map<String,Double> byOriginal(WoPickDocService.PickDoc doc, List<WoPickRoundService.Round> rounds,
+                                          List<Map<String,Object>> items) {
+        var totals = new HashMap<String,Double>();
+        var numbers = new java.util.HashSet<String>();
+        if (rounds.isEmpty()) {
+            if (doc.outNo() != null && !doc.outNo().isBlank()) numbers.add(doc.outNo());
+        } else {
+            for (var round : rounds) if (!round.canceled()) numbers.add(round.outNo());
+        }
+        if (numbers.isEmpty()) return totals;
+        boolean substituted = items.stream().anyMatch(row -> row.get("替代领料记录") instanceof List<?> list && !list.isEmpty());
+        if (substituted) {
+            for (var row : load(doc.woNo(), doc.woLine(), "")) {
+                if (!numbers.contains(text(row, "领料单号"))) continue;
+                var original = text(row, "原物料编号");
+                totals.merge(original.isEmpty() ? text(row, "编码") : original,
+                        amount(row, "已退数量").doubleValue(), Double::sum);
+            }
+        } else {
+            for (var no : numbers) {
+                jdbc.query("""
+                        SELECT 物料编码,SUM(退料数量) FROM dbo.wo_pick_return
+                        WHERE 领料单号=? AND ISNULL(asp_cancel,'N')<>'Y' GROUP BY 物料编码
+                        """, rs -> { totals.merge(rs.getString(1), rs.getDouble(2), Double::sum); }, no);
+            }
+        }
+        return totals;
     }
 
     private record Lot(String code, String warehouse, String batch) {
@@ -114,6 +145,8 @@ public class WoPickReturnService {
             if (matched.stream().map(Lot::of).distinct().count() > 1) {
                 throw new IllegalStateException("物料 " + code + " 有多个仓库或批号，请刷新后按批退料");
             }
+            if (matched.stream().map(r -> text(r, "原物料编号")).distinct().count() > 1)
+                throw new IllegalStateException("物料 " + code + " 对应多个原料，请选择来源行退料");
             for (var row : matched) {
                 var free = amount(row, "可退数量");
                 var take = free.min(left);

@@ -8,7 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 每次确认保留独立流水。wo_mixing_list 仍按本锅物料汇总，供旧称重、签名和标识卡使用。 */
+/** 每次确认保留独立流水。每锅按配方原料汇总，物料编号、批次始终记录实际称量的物料。 */
 final class MixWeigh extends MixData {
     MixWeigh(JdbcTemplate jdbc, MixBomService mixBom) {
         super(jdbc, mixBom);
@@ -19,15 +19,17 @@ final class MixWeigh extends MixData {
         String key = trim(body.get("请求号"));
         if (key.isEmpty()) return null;
         if (key.length() > 80) throw new IllegalArgumentException("称量请求号过长");
-        var old = first(jdbc.queryForList("SELECT l.id,l.工单号,l.工单行号,l.物料编号,l.实际用量,l.标记,"
+        var old = first(jdbc.queryForList("SELECT l.id,l.工单号,l.工单行号,l.物料编号,l.原物料编号,l.实际用量,l.标记,"
                 + "w.物料批次,w.称量重量,w.asp_user1,w.asp_cancel FROM dbo.wo_mix_weigh w"
                 + " JOIN dbo.wo_mixing_list l ON l.id=w.混料行id WHERE w.请求号=?", key));
         if (old == null) return null;
+        String original = trim(body.get("原物料编号"));
         if (!trim(old.get("asp_user1")).equals(user) || !"N".equals(old.get("asp_cancel"))
                 || !MARK_DRAFT.equals(old.get("标记"))
                 || intOf(old.get("工单行号")) != intOf(body.get("工单行号"))
                 || !trim(old.get("工单号")).equals(trim(body.get("工单号")))
                 || !trim(old.get("物料编号")).equals(trim(body.get("物料编号")))
+                || (!original.isEmpty() && !originalOf(old).equals(original))
                 || !trim(old.get("物料批次")).equals(trim(body.get("物料批次")))
                 || !round4(old.get("称量重量")).equals(round4(body.get("实际用量")))) {
             throw new IllegalStateException("这次称量已经处理，请刷新后核对");
@@ -45,24 +47,17 @@ final class MixWeigh extends MixData {
         if (batch.length() > 60) throw new IllegalArgumentException("物料批次超过 60 个字符");
         ensureJob(wo, line, user);
         var at = factoryNow();
-        var existing = jdbc.queryForList("SELECT id,实际用量,物料批次,asp_user1,asp_time1,重量单位"
-                + " FROM dbo.wo_mixing_list WHERE 工单号=? AND 工单行号=? AND 物料编号=? AND 标记='N'"
-                + " AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(单据编号,N'')=N''", wo,line,material);
-        String conflict = MixScanService.batchConflict(material, existing, batch);
-        if (!conflict.isEmpty()) throw new IllegalStateException(conflict + "。同一物料换批次请先提交本锅，扫错可撤回");
-        long id;
+        // 行号来自同一事务内加锁后重新校验的配方行，不能按实物编码把两行的称量合并。
+        long id = longOf(hit.get("行id"));
         String unit = trim(hit.get("单位"));
-        if (existing.isEmpty()) {
+        if (id == 0) {
             id = jdbc.queryForObject("INSERT dbo.wo_mixing_list (工单号,工单行id,工单行号,序号,物料编号,物料名称,"
-                    + "计划用量,实际用量,物料批次,重量单位,标记,asp_user1,asp_time1,asp_cancel)"
+                    + "原物料编号,原物料名称,替代规则ID,计划用量,实际用量,物料批次,重量单位,标记,asp_user1,asp_time1,asp_cancel)"
                     + " OUTPUT inserted.id SELECT ?,?,?,CONVERT(nvarchar(20),ISNULL(MAX(TRY_CAST(序号 AS int)),0)+1),"
-                    + "?,?,0,0,?,?,'N',?,?,'N' FROM dbo.wo_mixing_list WHERE 工单号=? AND 工单行号=? AND 标记='N'",
-                    Long.class, wo,hit.get("工单行id"),line,material,hit.get("物料名称"),batch,unit,user,at,wo,line);
+                    + "?,?,?,?,NULLIF(?,0),0,0,?,?,'N',?,?,'N' FROM dbo.wo_mixing_list WHERE 工单号=? AND 工单行号=? AND 标记='N'",
+                    Long.class, wo,hit.get("工单行id"),line,material,hit.get("物料名称"),hit.get("原物料编号"),
+                    hit.get("原物料名称"),hit.get("替代规则ID"),batch,unit,user,at,wo,line);
         } else {
-            var old = existing.get(0);
-            id = longOf(old.get("id"));
-            if (!trim(old.get("重量单位")).isEmpty() && !unit.equals(trim(old.get("重量单位"))))
-                throw new IllegalStateException("物料计量单位已变更，请核对原称量");
             // 升级前扫了一半的草稿只有累计量。首次续称时保留原值，不虚构每次重量。
             jdbc.update("INSERT dbo.wo_mix_weigh(混料行id,称量重量,物料批次,原有汇总,asp_user1,asp_time1)"
                     + " SELECT id,实际用量,物料批次,1,asp_user1,asp_time1 FROM dbo.wo_mixing_list WHERE id=?"
@@ -72,12 +67,12 @@ final class MixWeigh extends MixData {
                 + " VALUES(?,?,?,NULLIF(?,N''),?,?)",id,weight,batch,trim(body.get("请求号")),user,at);
         jdbc.update("UPDATE dbo.wo_mixing_list SET 物料批次=COALESCE(NULLIF(?,N''),物料批次),重量单位=?,"
                 + " 实际用量=ISNULL(实际用量,0)+?,asp_user2=?,asp_time2=? WHERE id=?",batch,unit,weight,user,at,id);
-        return result(jdbc.queryForMap("SELECT id,工单号,工单行号,物料编号,实际用量 FROM dbo.wo_mixing_list WHERE id=?", id),user);
+        return result(jdbc.queryForMap("SELECT id,工单号,工单行号,物料编号,原物料编号,实际用量 FROM dbo.wo_mixing_list WHERE id=?", id),user);
     }
 
     private Map<String,Object> result(Map<String,Object> row, String user) {
         return Map.of("行id",row.get("id"), "工单号",row.get("工单号"), "工单行号",row.get("工单行号"),
-                "物料编号",row.get("物料编号"), "实际用量",row.get("实际用量"), "操作人",user, "单据编号","");
+                "原物料编号",originalOf(row), "物料编号",row.get("物料编号"), "实际用量",row.get("实际用量"), "操作人",user, "单据编号","");
     }
 
     int undo(long id, long expected, String user) {

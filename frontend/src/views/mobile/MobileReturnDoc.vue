@@ -147,7 +147,10 @@
           >
             <span class="mp-bh-lot">
               <el-checkbox v-model="b.选中" :disabled="b.可退 <= 0" :aria-label="[b.领料单号,b.仓库,b.批号].join(' ')" @change="curQty = 0" />
-              <span class="mp-batch-lot mono">{{ b.批号 || tt('无批次') }}<br>{{ b.领料单号 }}</span>
+              <span class="mp-batch-lot mono">
+                {{ b.批号 || tt('无批次') }}<br>{{ b.领料单号 }}
+                <template v-if="b.原物料编号 && b.原物料编号 !== b.编码"><br>{{ tt('替代原料') }} {{ b.原物料编号 }}</template>
+              </span>
             </span>
             <span class="mp-bh-wh">{{ b.仓库 || '—' }}</span>
             <span class="mp-bh-avail num">{{ fmtQty(b.可退) }}</span>
@@ -189,6 +192,7 @@
             <template v-if="r.批号"><div><dt>{{ tt('批号') }}</dt><dd>{{ r.批号 }}</dd></div></template>
             <template v-if="r.仓库"><div><dt>{{ tt('仓库') }}</dt><dd>{{ r.仓库 }}</dd></div></template>
           </dl>
+          <SubstitutionInfo :row="r" closed />
         </div>
         <!-- 已领 / 已退 / 本次退:三行都带标签(与生产领料单的 需求 / 已领 同一写法) -->
         <div class="mp-line-qty">
@@ -253,6 +257,7 @@ import { tt } from '@/i18n'
 import { errMsg } from '@/business/engine'
 import { parseBarcode } from '@/business/scanPick'
 import { fmtQty } from '@/business/mobilePick'
+import SubstitutionInfo from './SubstitutionInfo.vue'
 import { toReturnRows, applyReturn, clearReturnQty, returnProgress, returnSourceKey, round4 } from '@/business/mobileReturn'
 import { printSlip } from '@/business/slipPrintFlow'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'

@@ -83,6 +83,7 @@
             ref="matInput"
             :disabled="busy"
             v-model="matText"
+            @input="pending = null; cur = null; scanInfo = null"
             :placeholder="tt('扫物料码或输入物料编码')"
             size="large"
             clearable
@@ -92,9 +93,11 @@
           <el-button v-if="nativeScan" size="large" :disabled="busy" @click="scanInto">{{ tt('扫码') }}</el-button>
         </div>
 
+        <SubstitutionTargets v-if="pending" :pending="pending" @choose="scanMaterial" @cancel="cancelLock" />
         <div v-if="cur" class="mp-mat">
           <div class="mp-mat-main">
             <div class="mp-mat-name">{{ cur.名称 || cur.编码 }}</div>
+            <SubstitutionInfo :row="cur" pick />
             <div class="mp-mat-meta">
               {{ cur.编码 }} · {{ cur.规格 || '—' }} · {{ cur.单位 || '—' }}
             </div>
@@ -193,7 +196,7 @@
           </div>
         </template>
 
-      <div v-if="!cur" class="mp-hint">
+      <div v-if="!cur && !pending" class="mp-hint">
         {{ tt('扫码后可分次发料。库存不足时，确认发料仓库后可继续。') }}
       </div>
     </section>
@@ -208,7 +211,7 @@
         v-for="r in rows"
         :key="r.行号"
         class="mp-line"
-        :class="{ 'is-cur': (cur && cur.编码 === r.编码) || (curRow && curRow.编码 === r.编码), 'is-ro': rowLocked }"
+        :class="{ 'is-cur': (cur && cur.原物料编号 === r.编码) || (curRow && curRow.编码 === r.编码), 'is-ro': rowLocked }"
         @click="!rowLocked && pickRow(r)"
       >
         <span class="mp-line-dot" :class="{ on: pickedShownQty(r) > 0 }"></span>
@@ -229,6 +232,10 @@
             <!-- 仓库(2026-11-24):明细已按 仓库+批号 分行,这一行到底从哪个仓出的必须看得见 -->
             <template v-if="r.仓库"><div><dt>{{ tt('仓库') }}</dt><dd>{{ r.仓库 }}</dd></div></template>
           </dl>
+          <SubstitutionInfo :row="r" pick :closed="isDone" />
+          <el-button v-if="isMix && !readOnly && !isDone && r.数量 > 0 && (r.可替代料.length || (r.实际物料编号 && r.实际物料编号 !== r.编码))"
+                     link type="danger" :disabled="rowLocked || !!cur || !!pending"
+                     @click.stop="clearDraft(r)">{{ tt('清除本轮暂存') }}</el-button>
           <!-- 批次分摊(2026-11-24):这一料从哪几个 仓库/批号 出的、各多少。
                提交后生产领料单按这份分摊**逐批拆明细行**(不同批次号和仓库分开记录),
                所以页面上必须先让人看得见"这批多少、那仓多少"。 -->
@@ -289,13 +296,17 @@ import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, nextT
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
+import { unwrapStrict } from '@core/panel-engine'
 import { tt } from '@/i18n'
 import { parseMaterialCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
 import { makeBatchRows, allocateScannedFirst, reallocate, pickedShownQty, remainingPick,
-  suggestedPick, exceedsRequest, issueDraft, issueState, issueParts, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
+  suggestedPick, exceedsRequest, issueDraft, issueDraftPayload, issueState, issueParts, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
 import { isDefaultLot, checkAll, allCheckedState, skippedScanned } from '@/business/batchAlloc'
 import ScanCodeInfo from './ScanCodeInfo.vue'
+import { substitutionError, substitutionScan } from '@/business/materialSubstitution'
+import SubstitutionInfo from './SubstitutionInfo.vue'
+import SubstitutionTargets from './SubstitutionTargets.vue'
 import { printWoQr } from '@/business/print-formats'
 import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStation'
 
@@ -316,6 +327,7 @@ const matLoading = ref(false)
 /** 整页加载态(刷新按钮用) */
 const loading = ref(false)
 const cur = ref(null)
+const pending = ref(null)
 const curQty = ref(0)
 /** 被点中的明细行(只用于高亮与提示,不解锁 —— 见 pickRow 注释) */
 const curRow = ref(null)
@@ -350,8 +362,8 @@ const rowLocked = computed(() => busy.value || !doc.value.id || !doc.value.revis
 const draft = computed(() => issueDraft(rows.value))
 const canSave = computed(() => cur.value && Number.isFinite(curQty.value)
   && (curQty.value > 0 || (curQty.value === 0 && cur.value.当前数量 > 0)))
-const canSubmit = computed(() => !rowLocked.value && !cur.value && draft.value.count > 0)
-const canClose = computed(() => !rowLocked.value && !cur.value && !draft.value.count)
+const canSubmit = computed(() => !rowLocked.value && !cur.value && !pending.value && draft.value.count > 0)
+const canClose = computed(() => !rowLocked.value && !cur.value && !pending.value && !draft.value.count)
 const shortage = computed(() => round4((Number(curQty.value) || 0) - batchRows.value.reduce((s, b) => s + round4(b.qty), 0)))
 /** 表头「全选批次」勾选框状态:全勾 true / 全不勾 false / 一半 indeterminate */
 const batchAllOn = computed(() => allCheckedState(batchRows.value))
@@ -368,7 +380,7 @@ const scannedLotText = computed(() => {
 })
 
 function clearMsg() { errText.value = ''; okText.value = '' }
-function errMsgOf(e) { return e?.response?.data?.message || e?.message || '' }
+function errMsgOf(e) { return substitutionError(e?.response?.data?.message || e?.message || '', tt) }
 
 function goBack() { router.push(readOnly.value ? '/panelx/list/MOBILE_PICK_CREATE' : '/panelx/list/MOBILE_PICK') }
 
@@ -414,6 +426,7 @@ watch([docId, readOnly], () => {
 /** 清掉扫码区与解锁态的临时状态(切单 / 提交后都用它) */
 function softReset() {
   matText.value = ''
+  pending.value = null
   cur.value = null
   curRow.value = null
   scanInfo.value = null
@@ -476,7 +489,7 @@ async function loadDoc() {
   try {
     const res = await request.get('/px/mobilePick/doc', { params: { id } })
     if (version !== loadVersion) return
-    const d = res.data?.data || res.data || {}
+    const d = unwrapStrict(res)
     if (doc.value.revision !== d.revision) pendingToken = ''
     doc.value = d
     wo.value = d.工单 || {}
@@ -506,6 +519,10 @@ function normalize(l) {
     明细id: l?.明细id ?? null,
     编码: String(l?.编码 ?? '').trim(),
     名称: String(l?.名称 ?? '').trim(),
+    可替代料: Array.isArray(l?.可替代料) ? l.可替代料 : [],
+    实际物料编号: String(l?.实际物料编号 || '').trim(),
+    实际物料名称: String(l?.实际物料名称 || '').trim(),
+    替代领料记录: Array.isArray(l?.替代领料记录) ? l.替代领料记录 : [],
     规格: String(l?.规格 ?? '').trim(),
     单位: String(l?.单位 ?? '').trim(),
     仓库: String(l?.仓库 ?? '').trim(),
@@ -545,7 +562,7 @@ function pickRow(r) {
     return
   }
   curRow.value = r
-  okText.value = `${tt('请扫物料码')}: ${r.编码}${r.名称 ? ' · ' + r.名称 : ''}`
+  okText.value = `${tt('请扫物料码')} ${r.实际物料编号 || r.编码} · ${r.实际物料名称 || r.名称}`
 }
 
 /**
@@ -557,7 +574,7 @@ function pickRow(r) {
  *
  * @param {string} [rawArg] 原始码(相机扫/壳回传会给);不传、或不是字符串(如回车事件对象)就用输入框里的
  */
-async function scanMaterial(rawArg) {
+async function scanMaterial(rawArg, selected) {
   if (rowLocked.value) return
   const base = doc.value
   const arg = typeof rawArg === 'string' ? rawArg.trim() : ''
@@ -568,20 +585,24 @@ async function scanMaterial(rawArg) {
   // 码里的数量(每箱数量):老码没有 ⇒ 0,信息条里那一格不显示
   const scanQty = parsed.ok ? Number(parsed.boxQty) || 0 : 0
   clearMsg()
+  pending.value = null
   cur.value = null
   curRow.value = null
   batchRows.value = []
   scanInfo.value = null
   if (!code) { errText.value = tt('请先扫描或输入物料编码'); return }
+  const match = isMix.value ? substitutionScan(rows.value, code, raw, selected) : {}
+  if (match.pending) { pending.value = match.pending; return }
   matLoading.value = true
   try {
     const res = await request.post('/px/mobilePick/scanMaterial', {
-      id: base.id, code, batch: scanBatch, side: 'pick',
+      id: base.id, code, batch: scanBatch, side: 'pick', 原物料编号: match.original,
     })
     if (!currentDoc(base)) return
-    const d = res.data?.data || res.data || {}
+    const d = unwrapStrict(res)
     cur.value = {
       编码: d.编码, 名称: d.名称, 规格: d.规格, 单位: d.单位,
+      原物料编号: d.原物料编号 || match.original || code, 原物料名称: d.原物料名称,
       仓库: d.仓库, 仓库编码: d.仓库编码,
       可用总量: Number(d.可用总量 ?? d.允许上限) || 0,
       BOM用量: Number(d.BOM用量) || 0,
@@ -666,7 +687,7 @@ function onBatchCheckAll(on) {
 async function saveQty() {
   if (rowLocked.value || !canSave.value) return
   const base = doc.value
-  const code = cur.value.编码
+  const material = cur.value
   const qty = round4(curQty.value)
   saving.value = true
   clearMsg()
@@ -682,24 +703,46 @@ async function saveQty() {
           tt('库存不够'), { type: 'warning' })
       } catch { return }
     }
-    if (!currentDoc(base)) return
-    const res = await request.post('/px/mobilePick/setQty', {
-      id: base.id, revision: base.revision, side: 'pick', code, qty, batches,
-    })
-    if (!currentDoc(base)) return
-    const d = res.data?.data || res.data || {}
-    pendingToken = ''
-    if (!d.revision) { await loadDoc(); return }
-    rows.value = (d.领料明细 || []).map(normalize)
-    doc.value = { ...base, revision: d.revision, 物料项数: d.物料项数, 已领项数: d.已领项数 }
-    softReset()
-    okText.value = tt('已写入') + ' ' + code
+    await writeDraft(base, material.编码, material.原物料编号, qty, batches)
   } catch (e) {
     if (currentDoc(base)) errText.value = errMsgOf(e) || tt('写入数量失败')
   } finally {
     saving.value = false
     nextTick(() => matInput.value?.focus?.())
   }
+}
+
+// 规则被停用后仍能按原料清除未提交的实物，不要求重扫已经不合规的替代料。
+async function clearDraft(row) {
+  if (rowLocked.value || cur.value || pending.value) return
+  const base = doc.value
+  const code = row.实际物料编号 || row.编码
+  saving.value = true
+  try {
+    try {
+      await ElMessageBox.confirm([code, fmtQty(row.数量), row.单位].join(' '), tt('清除本轮暂存'), {
+        type: 'warning', confirmButtonText: tt('确定'), cancelButtonText: tt('取消'),
+      })
+    } catch { return }
+    await writeDraft(base, code, row.编码, 0, [])
+  } catch (e) {
+    if (currentDoc(base)) errText.value = errMsgOf(e) || tt('写入数量失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function writeDraft(base, actual, original, qty, batches) {
+  if (!currentDoc(base)) return
+  const res = await request.post('/px/mobilePick/setQty', issueDraftPayload(base, actual, original, qty, batches))
+  if (!currentDoc(base)) return
+  const d = unwrapStrict(res)
+  pendingToken = ''
+  if (!d.revision) { await loadDoc(); return }
+  rows.value = (d.领料明细 || []).map(normalize)
+  doc.value = { ...base, revision: d.revision, 物料项数: d.物料项数, 已领项数: d.已领项数 }
+  softReset()
+  okText.value = [qty > 0 ? tt('已写入') : tt('已清除本轮暂存'), actual].join(' ')
 }
 
 function cancelLock() {
@@ -750,7 +793,7 @@ async function submit() {
       id: base.id, revision: base.revision, roundToken: pendingToken,
     })
     if (!currentDoc(base)) return
-    const d = res.data?.data || res.data || {}
+    const d = unwrapStrict(res)
     pendingToken = ''
     ElMessage.success(d.状态 !== '已完成' ? tt('本轮已提交，可继续发料') : tt('已提交:生产领料单已生成'))
     await loadDoc()

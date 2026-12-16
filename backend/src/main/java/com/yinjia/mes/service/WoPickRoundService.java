@@ -196,7 +196,7 @@ public class WoPickRoundService {
                             + "    JOIN dbo.bd_material_out h ON h.单据编号 = r.领料单号"
                             + "    JOIN dbo.bl_material_out l ON l.单据编号 = h.单据编号 AND ISNULL(l.asp_cancel,'N') <> 'Y'"
                             + "   WHERE r.台账id = x.单头id AND ISNULL(r.asp_cancel,'N') <> 'Y'"
-                            + "     AND ISNULL(l.材料编码,N'') = ISNULL(x.物料编码,N'')), 0)"
+                            + "     AND COALESCE(NULLIF(l.原物料编号,N''),l.材料编码,N'') = ISNULL(x.物料编码,N'')), 0)"
                             + "  FROM dbo.wo_pick_line x WHERE x.单头id = ? AND ISNULL(x.asp_cancel,'N') <> 'Y'",
                     docId);
         } catch (RuntimeException e) {

@@ -47,6 +47,8 @@ export function toReturnRows(lines, previous = []) {
       领料单号: String(l?.领料单号 ?? '').trim(),
       编码: String(l?.编码 ?? '').trim(),
       名称: String(l?.名称 ?? '').trim(),
+      原物料编号: String(l?.原物料编号 || '').trim(),
+      原物料名称: String(l?.原物料名称 || '').trim(),
       规格: String(l?.规格 ?? '').trim(),
       单位: String(l?.单位 ?? '').trim(),
       仓库: String(l?.仓库 ?? '').trim(),

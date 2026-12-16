@@ -137,6 +137,7 @@ public class ButtonService {
     private final WoPickDocService pickDocs;
     private final WoPickDraftGuard pickDraftGuard;
     private final QcAbnormalOrders abnormalOrders;
+    private final MaterialSubstituteService substitutes;
 
     public ButtonService(PanelRegistry registry, QueryService queryService,
                          FormNoService formNoService, DraftNumberService draftNumbers, JdbcTemplate jdbc,
@@ -152,7 +153,7 @@ public class ButtonService {
                          PanelPermissionService panelPermissionService,
                          WoPickRoundService pickRounds,
                          WoPickDocService pickDocs, WoPickDraftGuard pickDraftGuard,
-                         QcAbnormalOrders abnormalOrders) {
+                         QcAbnormalOrders abnormalOrders, MaterialSubstituteService substitutes) {
         this.registry = registry;
         this.queryService = queryService;
         this.formNoService = formNoService;
@@ -179,6 +180,7 @@ public class ButtonService {
         this.pickDocs = pickDocs;
         this.pickDraftGuard = pickDraftGuard;
         this.abnormalOrders = abnormalOrders;
+        this.substitutes = substitutes;
     }
 
     /** 发送业务事件消息(失败不影响业务操作) */
@@ -3346,6 +3348,13 @@ public class ButtonService {
         boolean patchMode = buttonParam != null && truthy(buttonParam.get("只提交改动行"));
         boolean archiveFullLoad = !patchMode && buttonParam != null && truthy(buttonParam.get("档案全量"));
         List<Object> removeIds = patchMode ? idListOf(formData == null ? null : formData.get("作废行id")) : List.of();
+        if (MaterialSubstituteService.PANEL.equals(def.code())) {
+            if (items.stream().anyMatch(row -> row.get("id") != null && !row.get("id").toString().isBlank()))
+                panelPermissionService.requireAnyPerm(def.code(), "修改", "modify");
+            if (!removeIds.isEmpty() || archiveFullLoad)
+                panelPermissionService.requireAnyPerm(def.code(), "删除", "del");
+            substitutes.prepare(items);
+        }
         // 数据量护栏(2026-09-16):只对"缺席即删除"的口径成立(全量提交被截断 ⇒ 会误删未加载行);
         // 改动行提交不做缺席推断,成千上万行的档案也能改一行存一行,故不设上限。
         if (archiveFullLoad) {

@@ -15,8 +15,13 @@ export function followSavedNumber(oldNo, result, condition) {
 }
 
 // 仅翻译固定提示，其他错误可能带有业务数据。
-const numberErrors = new Set([
+const fixedErrors = new Set([
+  '请选择原物料和替代物料', '替代物料不能与原物料相同', '半成品不能作为替代料发放',
+  '请选择有效且编码唯一的商品', '替代料须与原料计量单位一致，编码不超过60字，名称不超过100字',
   '请输入编号', '单据编号过长', '只有草稿可以修改单据编号', '来源已变化，请刷新后重试',
   '已有审批记录的单据编号不能更改或复用', '单据编号已被占用，请换一个编号',
 ])
-export const draftError = (message, tt) => numberErrors.has(message) ? tt(message) : message
+export const draftError = (message, tt) => {
+  if (String(message).startsWith('请检查产品编码')) return tt('请检查产品编码') + message.slice('请检查产品编码'.length)
+  return fixedErrors.has(message) ? tt(message) : message
+}

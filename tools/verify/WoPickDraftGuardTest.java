@@ -38,6 +38,8 @@ public class WoPickDraftGuardTest {
                 throw new AssertionError("快照范围错误");
             }
             for (String col : LINE.keySet()) if (!sql.contains(col)) throw new AssertionError("漏列 " + col);
+            for (var key : List.of("原物料编号", "原物料名称", "替代规则ID"))
+                if (sql.contains(key) != issue) throw new AssertionError("替代快照列范围错误 " + key);
             var copy = new ArrayList<Map<String, Object>>();
             for (var row : rows) {
                 var selected = new LinkedHashMap<>(row);
@@ -59,7 +61,12 @@ public class WoPickDraftGuardTest {
             db.linked = true;
             db.foreign = false;
             var original = new LinkedHashMap<>(LINE);
-            if (panel.equals("MATERIAL_OUT")) original.put("领料类型", "组装");
+            if (panel.equals("MATERIAL_OUT")) {
+                original.put("领料类型", "混料");
+                original.put("原物料编号", "C");
+                original.put("原物料名称", "原料 C");
+                original.put("替代规则ID", 123L);
+            }
             db.rows = List.of(original);
             var verify = guard.beforeSave(panel, "LL1", db.rows);
             original.put("备注", "正常补充说明");

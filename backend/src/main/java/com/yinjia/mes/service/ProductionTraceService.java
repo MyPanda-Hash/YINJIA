@@ -163,6 +163,9 @@ public class ProductionTraceService {
         if (a.mix()) data.put("混料记录", db.queryForList("""
                 SELECT j.混料主单号,COALESCE(pot.锅次,l.混料批次) 锅次,l.单据编号 混料记录号,l.配料批次号,
                        l.物料编号,l.物料名称,l.物料批次,l.计划用量,l.实际用量,l.重量单位,l.配方版本,
+                       COALESCE(NULLIF(l.原物料编号,N''),l.物料编号) 原物料编号,
+                       CASE WHEN NULLIF(l.原物料编号,N'') IS NULL THEN l.物料名称 ELSE l.原物料名称 END 原物料名称,
+                       ISNULL(l.替代规则ID,0) 替代规则ID,
                        l.转速,l.物料水分,l.asp_user1 操作人,l.确认人,
                        CONVERT(char(16),l.开始时间,120) 开始时间,CONVERT(char(16),l.结束时间,120) 结束时间
                 """ + MIX + " AND l.工单号=? AND l.工单行号=? ORDER BY l.单据编号,l.序号,l.id", no,line));

@@ -46,7 +46,7 @@ public class WoPickDemandTest {
                 }
                 @Override public void requireAnyPerm(String code,String label,String... words){requirePanelView(code);}
             };
-            var controller=new MobilePickController(null,null,null,permission,null,null,null,null,null,null,null,null,null);
+            var controller=new MobilePickController(null,null,null,permission,null,null,null,null,null,null,null,null,null,null);
             if (role.equals(PagePanelRegistry.MOBILE_PICK_CREATE)) {
                 denied(()->controller.setQty(Map.of()));
                 denied(()->controller.submit(Map.of()));

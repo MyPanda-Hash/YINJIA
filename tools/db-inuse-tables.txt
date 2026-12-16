@@ -356,6 +356,7 @@ table:wo_pick_round   # 手机扫码·生产领料 混料领料轮次台账(一�
 
 # 2026-12-14 扫码混料主单、逐锅记录、逐秤追溯
 table:wo_mixing_list   # 既有混料记录物料行，按单据编号关联每锅，补登记
+table:bs_mix_substitute   # 成型配方物料替代表，一行一个有向原料和替代料组合，按产品限制范围
 table:wo_mix_job_head   # 每工单行一张混料主单
 table:wo_mix_job_detail   # 主单下的混料记录，每锅关联一个兼容 PL 号
 table:wo_mix_weigh   # 按混料物料行记录每次电子秤确认及撤回

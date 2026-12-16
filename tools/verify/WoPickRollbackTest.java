@@ -48,10 +48,15 @@ public class WoPickRollbackTest {
                 (SELECT COUNT(*) FROM dbo.wo_pick_return) returns_count,(SELECT COUNT(*) FROM dbo.bd_material_out) outs,
                 (SELECT COUNT(*) FROM dbo.bl_material_out) out_lines,(SELECT COUNT(*) FROM dbo.bd_material_ret) returns_head,
                 (SELECT COUNT(*) FROM dbo.bl_material_ret) return_lines,(SELECT COUNT(*) FROM dbo.yj_doc_status) statuses,
-                (SELECT COUNT(*) FROM dbo.s_allno) numbers,(SELECT COUNT(*) FROM dbo.yj_form_approval) approvals
+                (SELECT COUNT(*) FROM dbo.s_allno) numbers,(SELECT COUNT(*) FROM dbo.yj_form_approval) approvals,
+                (SELECT COUNT(*) FROM dbo.bs_mix_substitute) substitutes
                 """);
     }
     public static void main(String[] args) {
+        run(WoPickRollbackTest::exercise);
+    }
+
+    static void run(java.util.function.BiConsumer<AnnotationConfigApplicationContext, JdbcTemplate> test) {
         System.setProperty("kingdee.push.warmup","false");
         DataSourceRouter.use(DataSourceRouter.TEST);
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated("admin",null,List.of()));
@@ -64,7 +69,7 @@ public class WoPickRollbackTest {
                 tx.executeWithoutResult(status->{
                     status.setRollbackOnly();
                     check("HSDZ_MES_TEST".equals(jdbc.queryForObject("SELECT DB_NAME()",String.class)),"错误账套");
-                    exercise(ctx,jdbc);
+                    test.accept(ctx,jdbc);
                 });
             } finally {
                 var after=counts(jdbc);

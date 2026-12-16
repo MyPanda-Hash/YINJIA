@@ -4,8 +4,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -24,9 +22,16 @@ public class MixScanService extends MixData {
 
     private final MixWeigh weigh;
     private final MixRecords records;
+    private final MaterialSubstituteService substitutes;
 
     public MixScanService(JdbcTemplate jdbc, MixBomService mixBom) {
+        this(jdbc, mixBom, new MaterialSubstituteService(jdbc));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MixScanService(JdbcTemplate jdbc, MixBomService mixBom, MaterialSubstituteService substitutes) {
         super(jdbc, mixBom);
+        this.substitutes = substitutes;
         this.weigh = new MixWeigh(jdbc,mixBom);
         this.records = new MixRecords(jdbc,mixBom,weigh);
     }
@@ -60,35 +65,40 @@ public class MixScanService extends MixData {
 
     // 只扣已提交实投，旧记录实投为空时才退回原计划量。读数失败不能按零处理。
     static final String DONE_QTY_SQL =
-            "SELECT ISNULL(物料编号,N'') AS code,"
+            "SELECT " + ORIGINAL_CODE_SQL + " AS code,"
             + " SUM(CASE WHEN ISNULL(实际用量,0) > 0 THEN 实际用量 ELSE ISNULL(计划用量,0) END) AS q"
             + " FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ?"
             + "   AND ISNULL(asp_cancel,'N') <> 'Y'"
             + "   AND 单据编号 IS NOT NULL AND LTRIM(RTRIM(单据编号)) <> ''"
-            + " GROUP BY 物料编号";
+            + " GROUP BY " + ORIGINAL_CODE_SQL;
 
-    private BatchPlan batchPlanOf(String woNo, int lineNo, double maxWeight) {
-        String wo = trim(woNo);
+    /** 每次操作只读取一次配方。应投、替代目标、比例和版本都来自这份配方。 */
+    private record Recipe(Map<String,Object> order, MixBomService.Doc doc, BatchPlan plan) {}
+
+    private Recipe recipeOf(String wo, int lineNo, double maxWeight) {
+        if (wo.isEmpty()) throw new IllegalArgumentException("请先扫工单码或输入工单号");
+        var order = tail(workOrderLines(wo, lineNo));
+        if (order == null) throw new IllegalArgumentException(lineNo > 0
+                ? "没有找到工单行 " + wo + " #" + lineNo : "没有找到工单 " + wo);
+        var doc = mixBom.of(trim(order.get("产品编码")));
+        return new Recipe(order, doc, batchPlanOf(wo, order, doc, maxWeight));
+    }
+
+    private BatchPlan batchPlanOf(String wo, Map<String,Object> order, MixBomService.Doc doc, double maxWeight) {
+        int lineNo = intOf(order.get("工单行号"));
+        double planQty = dbl(order.get("排产数量"));
         Map<String, Double> required = new LinkedHashMap<>();
         Map<String, String> units = new LinkedHashMap<>();
-        if (!wo.isEmpty()) {
-            Map<String, Object> row = tail(workOrderLines(wo, lineNo));
-            if (row != null) {
-                double planQty = dbl(row.get("排产数量"));
-                for (Map<String, Object> b : bomRowsOf(trim(row.get("产品编码")))) {
-                    String code = trim(b.get("物料编号"));
-                    if (code.isEmpty() || required.containsKey(code)) continue;
-                    required.put(code, requiredOf(dbl(b.get("标准用量")), dbl(b.get("损耗量")), planQty));
-                    units.put(code, trim(b.get("单位")));
-                }
-            }
+        for (var b : doc.lines()) {
+            String code = trim(b.get("物料编号"));
+            if (code.isEmpty() || required.containsKey(code)) continue;
+            required.put(code, requiredOf(dbl(b.get("标准用量")), dbl(b.get("损耗量")), planQty));
+            units.put(code, trim(b.get("单位")));
         }
         Map<String, Double> done = new LinkedHashMap<>();
-        if (!wo.isEmpty()) {
-            for (Map<String, Object> d : jdbc.queryForList(DONE_QTY_SQL, wo, lineNo, MARK_SAVED)) {
-                String code = trim(d.get("code"));
-                if (!code.isEmpty()) done.put(code, dbl(d.get("q")));
-            }
+        for (var d : jdbc.queryForList(DONE_QTY_SQL, wo, lineNo, MARK_SAVED)) {
+            String code = trim(d.get("code"));
+            if (!code.isEmpty()) done.put(code, dbl(d.get("q")));
         }
         return computePlan(required, units, done, maxWeight, nextPot(wo, lineNo) - 1);
     }
@@ -122,7 +132,7 @@ public class MixScanService extends MixData {
                 maxWeight, round4(batchKg).doubleValue(), batches);
     }
 
-    // 只与同工单行的上一锅比较。排序与重量不参与，原料批次组合及提交日必须完全一致。
+    // 只与同工单行的上一锅比较。排序与重量不参与，配方原料、实物、批次的对应关系及提交日须一致。
     private String batchNoFor(String woNo, int lineNo, List<Map<String, Object>> draft, LocalDate today) {
         String sig = batchSignature(draft);
         String lastDoc = first(jdbc.queryForList(
@@ -131,7 +141,7 @@ public class MixScanService extends MixData {
                         + " ORDER BY id DESC", String.class, woNo, lineNo, MARK_SAVED));
         if (lastDoc != null && !lastDoc.trim().isEmpty()) {
             List<Map<String, Object>> prev = jdbc.queryForList(
-                    "SELECT ISNULL(物料编号,N'') AS 物料编号, ISNULL(物料批次,N'') AS 物料批次"
+                    "SELECT 原物料编号, ISNULL(物料编号,N'') AS 物料编号, ISNULL(物料批次,N'') AS 物料批次"
                             + " FROM dbo.wo_mixing_list WHERE 单据编号 = ? AND 标记 = ?"
                             + " AND ISNULL(asp_cancel,'N') <> 'Y'", lastDoc.trim(), MARK_SAVED);
             if (sig.equals(batchSignature(prev))) {
@@ -165,8 +175,9 @@ public class MixScanService extends MixData {
         for (Map<String, Object> r : rows) {
             String code = trim(r.get("物料编号"));
             if (code.isEmpty()) continue;
+            String original = originalOf(r);
             String batch = trim(r.get("物料批次"));
-            set.add(code.length() + ":" + code + batch.length() + ":" + batch);
+            set.add(original.length() + ":" + original + code.length() + ":" + code + batch.length() + ":" + batch);
         }
         return String.join(";", set);
     }
@@ -209,55 +220,35 @@ public class MixScanService extends MixData {
 
     public Map<String, Object> taskOf(String orderNo, int lineNo, double maxWeight) {
         String woNo = trim(orderNo);
-        if (woNo.isEmpty()) throw new IllegalArgumentException("请先扫工单码或输入工单号");
-        Map<String, Object> wo = tail(workOrderLines(woNo, lineNo));
-        if (wo == null) {
-            throw new IllegalArgumentException(lineNo > 0
-                    ? "没有找到工单行 " + woNo + " #" + lineNo
-                    : "没有找到工单 " + woNo);
-        }
+        var recipe = recipeOf(woNo, lineNo, maxWeight);
+        var wo = recipe.order();
+        var plan = recipe.plan();
         int useLine = intOf(wo.get("工单行号"));
         String product = trim(wo.get("产品编码"));
         double planQty = dbl(wo.get("排产数量"));
 
-        Map<String, Double> actualOf = new LinkedHashMap<>();
-        Map<String, String> batchOf = new LinkedHashMap<>();
-        Map<String, Long> rowIdOf = new LinkedHashMap<>();
-        for (Map<String, Object> d : draftRows(woNo, useLine)) {
-            String code = trim(d.get("物料编号"));
-            if (code.isEmpty()) continue;
-            actualOf.merge(code, dbl(d.get("实际用量")), Double::sum);
-            String batch = trim(d.get("物料批次"));
-            if (!batch.isEmpty()) batchOf.put(code, batch);
-            rowIdOf.put(code, longOf(d.get("行id")));
-        }
-
-        BatchPlan plan = batchPlanOf(woNo, useLine, maxWeight);
-
-        List<Map<String, Object>> bom = bomRowsOf(product);
+        var draft = new LinkedHashMap<String, Map<String,Object>>();
+        for (var d : draftRows(woNo, useLine)) draft.put(originalOf(d), d);
+        var bom = recipe.doc().lines();
+        var options = substitutes.options(product, plan.required().keySet());
         List<Map<String, Object>> lines = new ArrayList<>();
-        java.util.Set<String> used = new java.util.HashSet<>();
         double requiredSum = 0;
-        for (Map<String, Object> b : bom) {
+        for (var b : bom) {
             String code = trim(b.get("物料编号"));
-            double required = requiredOf(dbl(b.get("标准用量")), dbl(b.get("损耗量")), planQty);
-            requiredSum += required;
-            used.add(code);
-            lines.add(lineRow(code, trim(b.get("物料名称")), trim(b.get("规格型号")), trim(b.get("单位")),
-                    required,
-                    plan.done().getOrDefault(code, 0d),
-                    plan.remain().getOrDefault(code, 0d),
-                    plan.batchNeed().getOrDefault(code, 0d),
-                    actualOf.getOrDefault(code, 0d),
-                    batchOf.get(code),
-                    rowIdOf.getOrDefault(code, 0L)));
+            requiredSum += plan.required().get(code);
+            var row = recipeLine(plan, b, draft.remove(code));
+            row.put("可替代料", options.getOrDefault(code, List.of()));
+            lines.add(row);
         }
 
-        for (Map.Entry<String, Double> e : actualOf.entrySet()) {
-            if (used.contains(e.getKey())) continue;
-            double actual = e.getValue();
-            lines.add(lineRow(e.getKey(), e.getKey(), "", "", actual, 0d, 0d, actual, actual,
-                    batchOf.get(e.getKey()), rowIdOf.getOrDefault(e.getKey(), 0L)));
+        // 已称后配方被更新的旧行仍可撤回，但不作为新的扫码 / 替代目标。
+        for (var d : draft.values()) {
+            double actual = dbl(d.get("实际用量"));
+            var row = lineRow(originalOf(d), trim(d.get("原物料名称")), "", trim(d.get("重量单位")),
+                    actual, 0d, 0d, actual, actual, trim(d.get("物料批次")), longOf(d.get("行id")));
+            putActual(row, d);
+            row.put("可替代料", List.of());
+            lines.add(row);
         }
 
         var history = weigh.history(woNo, useLine, "");
@@ -283,14 +274,14 @@ public class MixScanService extends MixData {
         out.put("工单行id", longOf(wo.get("行id")));
         out.put("产品编码", product);
         out.put("产品名称", trim(wo.get("产品名称")));
-        out.put("规格型号", specOf(product));
-        out.put("计量单位", uomOf(product));
+        out.put("规格型号", bom.isEmpty() ? "" : trim(bom.getFirst().get("规格型号")));
+        out.put("计量单位", bom.isEmpty() ? "" : trim(bom.getFirst().get("单位")));
         out.put("生产线", trim(wo.get("生产线")));
         out.put("排产数量", planQty);
         out.put("批号", trim(wo.get("批号")));
         out.put("上次单号", lastDocNo == null ? "" : lastDocNo);
 
-        out.put("配方版本号", formulaVersionOf(woNo, useLine));
+        out.put("配方版本号", trim(recipe.doc().version()));
         out.put("开始时间", fmtTs(first(jdbc.queryForList(
                 "SELECT MIN(asp_time1) FROM dbo.wo_mixing_list WHERE 工单号 = ? AND 工单行号 = ?"
                         + " AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
@@ -318,6 +309,22 @@ public class MixScanService extends MixData {
         return out;
     }
 
+    private static void putActual(Map<String,Object> row, Map<String,Object> d) {
+        row.put("实投物料编号", trim(d.get("物料编号")));
+        row.put("实投物料名称", trim(d.get("物料名称")));
+        row.put("替代规则ID", longOf(d.get("替代规则ID")));
+    }
+
+    private Map<String,Object> recipeLine(BatchPlan plan, Map<String,Object> b, Map<String,Object> draft) {
+        String code = trim(b.get("物料编号"));
+        var d = draft == null ? Map.<String,Object>of() : draft;
+        var row = lineRow(code, trim(b.get("物料名称")), trim(b.get("规格型号")), trim(b.get("单位")),
+                plan.required().get(code), plan.done().getOrDefault(code, 0d), plan.remain().getOrDefault(code, 0d),
+                plan.batchNeed().getOrDefault(code, 0d), dbl(d.get("实际用量")), trim(d.get("物料批次")), longOf(d.get("行id")));
+        putActual(row, d);
+        return row;
+    }
+
     private Map<String, Object> lineRow(String code, String name, String spec, String uom,
                                         double required, double done, double remain, double need,
                                         double actual, String batch, long rowId) {
@@ -342,70 +349,94 @@ public class MixScanService extends MixData {
     }
 
     public Map<String, Object> scanMaterial(String orderNo, int lineNo, String code, double maxWeight) {
+        return scanMaterial(orderNo, lineNo, code, maxWeight, "", "");
+    }
+
+    public Map<String,Object> scanMaterial(String wo, int line, String code, double max, String batch) {
+        return scanMaterial(wo, line, code, max, batch, "");
+    }
+
+    /** 扫码和每次称量保存共用。只以工单实际产品、在用清单和数据库规则判定，无客户端授权字段。 */
+    public Map<String,Object> scanMaterial(String orderNo, int lineNo, String code, double maxWeight,
+                                            String batch, String requestedOriginal) {
         String woNo = trim(orderNo);
         String matCode = trim(code);
         if (woNo.isEmpty()) throw new IllegalArgumentException("请先扫工单码");
         if (matCode.isEmpty()) throw new IllegalArgumentException("请先扫描或输入物料编码");
-        Map<String, Object> task = taskOf(woNo, lineNo, maxWeight);
-        int useLine = intOf(task.get("工单行号"));
-        double planQty = dbl(task.get("排产数量"));
-        String product = trim(task.get("产品编码"));
-
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> lines = (List<Map<String, Object>>) task.get("明细");
-        Map<String, Object> hit = null;
-        for (Map<String, Object> l : lines) {
-            if (matCode.equals(trim(l.get("物料编号")))) { hit = l; break; }
-        }
-        if (hit == null) {
-
-            StringBuilder names = new StringBuilder();
-            for (Map<String, Object> l : lines) {
-                if (names.length() > 0) names.append("、");
-                names.append(trim(l.get("物料编号")));
-            }
-            throw new IllegalArgumentException("该物料不在本工单行的混料物料清单里:" + matCode
-                    + (names.length() == 0
-                        ? "(该产品在《混料物料清单》里还没有维护用料,请先归档烧结工艺清单/X烧结工艺清单,"
-                            + "或到 数据建模 → 物料及价格 → 混料物料清单 维护)"
-                        : "(本单应投:" + names + ")"));
-        }
-        Map<String, Object> out = new LinkedHashMap<>(hit);
-        out.put("工单号", woNo);
-        out.put("工单行号", useLine);
-        out.put("工单行id", task.get("工单行id"));
-        out.put("产品编码", product);
-        out.put("排产数量", planQty);
-        out.put("应投合计", dbl(task.get("应投合计")));
-
-        out.put("本批混料重量", dbl(task.get("本批混料重量")));
-        out.put("剩余应投合计", dbl(task.get("剩余应投合计")));
-        out.put("已混批次", intOf(task.get("已混批次")));
-        double remain = dbl(task.get("剩余应投合计"));
-        if (remain <= MIN_BATCH_KG) {
+        var recipe = recipeOf(woNo, lineNo, maxWeight);
+        var wo = recipe.order();
+        var plan = recipe.plan();
+        int useLine = intOf(wo.get("工单行号"));
+        String product = trim(wo.get("产品编码"));
+        if (recipe.doc().isEmpty()) throw new IllegalArgumentException(
+                "该产品在《混料物料清单》里还没有维护用料，请先归档工艺清单或到数据建模 → 物料及价格 → 混料物料清单维护");
+        var match = substitutes.resolve(product, plan.required().keySet(), matCode, trim(requestedOriginal));
+        String original = trim(match.get("原物料编号"));
+        var b = recipe.doc().lines().stream().filter(r -> original.equals(trim(r.get("物料编号"))))
+                .findFirst().orElseThrow(() -> new IllegalStateException("配方已变动，请刷新后核对"));
+        if (plan.remainKg() <= MIN_BATCH_KG)
             throw new IllegalStateException("本工单行已经混完了(剩余应投为 0):"
                     + "要再配一锅请先核对《混料物料清单》或已混数量");
-        }
-        if (dbl(hit.get("本批应投")) <= 0)
+        if (plan.batchNeed().getOrDefault(original, 0d) <= 0)
             throw new IllegalStateException("此物料本锅无需再投");
+        var draft = checkDraft(draftRows(woNo, useLine), match, batch, plan.units().get(original));
+        var out = recipeLine(plan, b, draft);
+        out.put("原物料编号", original);
+        out.put("原物料名称", b.get("物料名称"));
+        out.put("替代规则ID", longOf(match.get("规则ID")));
+        if (!original.equals(trim(match.get("物料编号")))) {
+            out.put("物料编号", match.get("物料编号"));
+            out.put("物料名称", match.get("物料名称"));
+            out.put("规格型号", match.get("规格型号"));
+        }
+        out.put("工单号", woNo);
+        out.put("工单行号", useLine);
+        out.put("工单行id", wo.get("行id"));
+        out.put("产品编码", product);
+        out.put("排产数量", wo.get("排产数量"));
+        out.put("应投合计", round4(plan.required().values().stream().mapToDouble(Double::doubleValue).sum()));
+        out.put("本批混料重量", plan.batchKg());
+        out.put("剩余应投合计", plan.remainKg());
+        out.put("已混批次", plan.batches());
         return out;
     }
 
-    private String specOf(String product) {
-        List<Map<String, Object>> bom = bomRowsOf(product);
-        return bom.isEmpty() ? "" : trim(bom.get(0).get("规格型号"));
+    private static void checkSnapshot(Map<String,Object> row, Map<String,Object> match, String unit) {
+        if (!originalOf(row).equals(trim(match.get("原物料编号")))
+                || longOf(row.get("替代规则ID")) != longOf(match.get("规则ID")))
+            throw new IllegalStateException("替代规则已变更，请核对原称量");
+        if (!trim(row.get("重量单位")).isEmpty() && !trim(row.get("重量单位")).equals(unit))
+            throw new IllegalStateException("物料计量单位已变更，请核对原称量");
     }
 
-    private String uomOf(String product) {
-        List<Map<String, Object>> bom = bomRowsOf(product);
-        return bom.isEmpty() ? "" : trim(bom.get(0).get("单位"));
+    /** 一锅一个配方行只认一种实物。同一实物用于不同配方行时独立计量，批次仍须相同。 */
+    static Map<String,Object> checkDraft(List<Map<String,Object>> rows, Map<String,Object> match,
+                                          String batch, String unit) {
+        String original = trim(match.get("原物料编号"));
+        String material = trim(match.get("物料编号"));
+        var same = rows.stream().filter(r -> original.equals(originalOf(r))).toList();
+        var d = first(same);
+        if (d != null) {
+            if (!material.equals(trim(d.get("物料编号"))))
+                throw new IllegalStateException("本锅 " + original + " 已称 " + d.get("物料编号") + "，换料前请撤回该行全部称量");
+            checkSnapshot(d, match, unit);
+        }
+        String conflict = batchConflict(material, same, batch);
+        if (!conflict.isEmpty()) throw new IllegalStateException(conflict + "。换批次请先提交本锅，扫错可撤回");
+        String effectiveBatch = trim(batch).isEmpty() && d != null ? trim(d.get("物料批次")) : trim(batch);
+        for (var other : rows) {
+            if (material.equals(trim(other.get("物料编号"))) && !original.equals(originalOf(other))
+                    && !effectiveBatch.equals(trim(other.get("物料批次"))))
+                throw new IllegalStateException("同一物料本锅只能有一个物料批次，请核对 " + material);
+        }
+        return d;
     }
 
     public List<Map<String, Object>> draftRows(String orderNo, int lineNo) {
         String woNo = trim(orderNo);
         if (woNo.isEmpty()) return List.of();
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT id, 序号, 物料编号, 物料名称, 计划用量, 实际用量, 物料批次 FROM dbo.wo_mixing_list"
+                "SELECT id, 序号, 物料编号, 物料名称, 原物料编号, 原物料名称, 替代规则ID, 重量单位, 计划用量, 实际用量, 物料批次 FROM dbo.wo_mixing_list"
                         + " WHERE 工单号 = ? AND 工单行号 = ? AND 标记 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
                         + " AND ISNULL(单据编号,N'')=N'' ORDER BY id", woNo, lineNo, MARK_DRAFT);
         List<Map<String, Object>> out = new ArrayList<>();
@@ -416,6 +447,8 @@ public class MixScanService extends MixData {
             v.put("序号", trim(r.get("序号")));
             v.put("物料编号", trim(r.get("物料编号")));
             v.put("物料名称", trim(r.get("物料名称")));
+            copyOriginal(r, v);
+            v.put("重量单位", trim(r.get("重量单位")));
             v.put("计划用量", dbl(r.get("计划用量")));
             v.put("实际用量", dbl(r.get("实际用量")));
             out.add(v);
@@ -459,12 +492,13 @@ public class MixScanService extends MixData {
     }
 
     private static String multiBatchMaterial(List<Map<String, Object>> draft) {
-        Map<String, Integer> count = new LinkedHashMap<>();
-        for (Map<String, Object> d : draft) {
-            count.merge(trim(d.get("物料编号")), 1, Integer::sum);
-        }
-        for (Map.Entry<String, Integer> e : count.entrySet()) {
-            if (e.getValue() > 1) return e.getKey();
+        var originals = new java.util.HashSet<String>();
+        var batches = new LinkedHashMap<String,String>();
+        for (var d : draft) {
+            if (!originals.add(originalOf(d))) return originalOf(d);
+            String code = trim(d.get("物料编号")), batch = trim(d.get("物料批次"));
+            String prev = batches.putIfAbsent(code, batch);
+            if (prev != null && !prev.equals(batch)) return code;
         }
         return "";
     }
@@ -538,14 +572,6 @@ public class MixScanService extends MixData {
         return weigh.undo(id,expected,user);
     }
 
-    public Map<String,Object> scanMaterial(String wo,int line,String code,double max,String batch) {
-        var hit = scanMaterial(wo,line,code,max);
-        String old = trim(hit.get("物料批次"));
-        if (!old.isEmpty() && !trim(batch).isEmpty() && !old.equals(trim(batch)))
-            throw new IllegalStateException("本锅已投批次 " + old + "，换批次请先提交本锅，扫错可撤回");
-        return hit;
-    }
-
     private void checkPot(Map<String,Object> body, int next) {
         if (body.containsKey("本次锅次") && intOf(body.get("本次锅次")) != next)
             throw new IllegalStateException("本锅已变动，请刷新后再操作");
@@ -559,18 +585,23 @@ public class MixScanService extends MixData {
         lockLine(wo,line);
         var old = weigh.replay(body,user);
         if (old != null) return old;
-        var hit = scanMaterial(wo,line,trim(body.get("物料编号")),dbl(body.get("最大混料重量")),trim(body.get("物料批次")));
+        var hit = scanMaterial(wo,line,trim(body.get("物料编号")),dbl(body.get("最大混料重量")),
+                trim(body.get("物料批次")),trim(body.get("原物料编号")));
         checkPot(body,intOf(hit.get("已混批次")) + 1);
         return weigh.append(body,user,hit);
     }
 
     /** 尾锅中已经投足的原料保留在进度中供核对，不能要求再称一次。 */
-    private void requireAllConfirmed(BatchPlan plan, List<Map<String,Object>> draft) {
+    private void requireAllConfirmed(Recipe recipe, List<Map<String,Object>> draft) {
+        var plan = recipe.plan();
+        String product = trim(recipe.order().get("产品编码"));
         var confirmed = new java.util.HashSet<String>();
         for (var row : draft) {
-            String code = trim(row.get("物料编号"));
+            String code = originalOf(row);
             if (!plan.required().containsKey(code))
                 throw new IllegalStateException("物料清单已变化，请核对已称物料 " + code);
+            var match = substitutes.resolve(product, plan.required().keySet(), trim(row.get("物料编号")), code);
+            checkSnapshot(row, match, plan.units().get(code));
             if (dbl(row.get("实际用量")) > 0) confirmed.add(code);
         }
         var missing = new ArrayList<String>();
@@ -590,22 +621,22 @@ public class MixScanService extends MixData {
         if (draft.isEmpty()) throw new IllegalStateException("本锅还没有确认过的料");
         String dup = multiBatchMaterial(draft);
         if (!dup.isEmpty()) throw new IllegalStateException("同一物料本锅只能有一个物料批次，请撤回多余行：" + dup);
-        var plan = batchPlanOf(wo,line,dbl(body.get("最大混料重量")));
+        var recipe = recipeOf(wo,line,dbl(body.get("最大混料重量")));
+        var plan = recipe.plan();
         if (plan.batchKg() <= MIN_BATCH_KG) throw new IllegalStateException("本工单行已没有可混的料");
         int seq = plan.batches()+1;
         checkPot(body,seq);
-        requireAllConfirmed(plan,draft);
+        requireAllConfirmed(recipe,draft);
 
         var start = parseTs(body.get("开始时间"),"开始时间");
         var end = parseTs(body.get("结束时间"),"结束时间");
         if (start != null && end != null && end.before(start)) throw new IllegalArgumentException("结束时间不能早于开始时间");
         String speed = trim(body.get("转速"));
         String moisture = trim(body.get("物料水分")); // 兼容旧版。新版每锅在成品称重时填写。
-        var product = tail(workOrderLines(wo,line));
         var ratios = new LinkedHashMap<String,String>();
-        for (var b : bomRowsOf(trim(product.get("产品编码"))))
+        for (var b : recipe.doc().lines())
             ratios.put(trim(b.get("物料编号")),trim(b.get("添加比例")));
-        String version = formulaVersionOf(wo,line);
+        String version = trim(recipe.doc().version());
         String job = ensureJob(wo,line,user);
         lock("number");
         var at = factoryNow();
@@ -613,7 +644,7 @@ public class MixScanService extends MixData {
         String batch = batchNoFor(wo,line,draft,at.toLocalDate());
         attachPot(job,no,seq,user,at);
         for (var row : draft) {
-            String code = trim(row.get("物料编号"));
+            String code = originalOf(row);
             int changed = jdbc.update("UPDATE dbo.wo_mixing_list SET 单据编号=?, 标记='Y', 计划用量=?,"
                     + " asp_user2=?, asp_time2=?, 开始时间=?, 结束时间=?, 转速=?,"
                     + " 物料水分=COALESCE(NULLIF(?,N''),物料水分), 确认人=NULL, 配方版本=?,"
@@ -624,7 +655,7 @@ public class MixScanService extends MixData {
             if (changed != 1) throw new IllegalStateException("投料明细已变动，请刷新后再提交");
         }
 
-        double remain = batchPlanOf(wo,line,0d).remainKg();
+        double remain = batchPlanOf(wo,recipe.order(),recipe.doc(),0d).remainKg();
         Map<String,Object> out = new LinkedHashMap<>();
         out.put("混料主单号",job);
         out.put("单据编号",no);

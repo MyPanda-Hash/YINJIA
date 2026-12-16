@@ -6,13 +6,17 @@
     append-to-body
     destroy-on-close
     @update:model-value="(v) => emit('update:modelValue', v)"
-    @open="open"
+    @open="beginPick"
   >
     <div class="rpd">
       <div class="rpd-toolbar">
-        <el-input v-model="keyword" placeholder="输入关键字过滤…" clearable size="small" style="width: 240px" @keyup.enter="open" />
-        <el-button size="small" type="primary" :icon="Search" @click="open">查询</el-button>
-        <span class="rpd-tip">{{ tipText }} · 共 {{ total }} 条</span>
+        <el-input v-model="keyword" :placeholder="tt('输入关键字过滤…')" clearable size="small" style="width: 240px" @keyup.enter="open" @clear="open" />
+        <el-button size="small" type="primary" :icon="Search" @click="open">{{ tt('查询') }}</el-button>
+        <span class="rpd-tip">{{ tt(tipText) }} · {{ tt('共') }} {{ total }} {{ tt('条') }}</span>
+      </div>
+      <div v-if="field?.joinCodes && chosen.length" class="rpd-chosen">
+        <el-tag v-for="code in chosen" :key="code" closable @close="toggleCode(code)">{{ code }}</el-tag>
+        <el-button link @click="chosen = []">{{ tt('清空') }}</el-button>
       </div>
       <!-- 级联字段的空态说明(2026-10-09):仓位这类「按本行仓库收窄」的参照,候选为空时
            光一句「暂无数据」说不清是没选上级还是上级真的没有数据 —— 这里把原因讲明。 -->
@@ -34,8 +38,13 @@
         @selection-change="(r) => (selected = r)"
       >
         <!-- reserve-selection:跨页保留勾选(多选导入语义),row-key 用载入时分配的稳定 __rk -->
-        <el-table-column type="selection" width="45" reserve-selection />
-        <el-table-column v-for="c in displayColumns" :key="c" :prop="c" :label="c" min-width="110" show-overflow-tooltip>
+        <el-table-column v-if="field?.joinCodes" width="45">
+          <template #default="{ row }">
+            <el-checkbox :model-value="chosen.includes(row[field.refField])" @change="toggleCode(row[field.refField])" />
+          </template>
+        </el-table-column>
+        <el-table-column v-else type="selection" width="45" reserve-selection />
+        <el-table-column v-for="c in displayColumns" :key="c" :prop="c" :label="tt(c)" min-width="110" show-overflow-tooltip>
           <template v-if="c === '开发状态'" #default="{ row }">
             <span class="rpd-dev" :class="devTone(row['开发状态'])">{{ tt(row['开发状态']) }}</span>
           </template>
@@ -57,8 +66,10 @@
       </div>
     </div>
     <template #footer>
-      <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button type="primary" :disabled="!selected.length" @click="confirm">确定导入（{{ selected.length }} 行）</el-button>
+      <el-button @click="emit('update:modelValue', false)">{{ tt('取消') }}</el-button>
+      <el-button type="primary" :disabled="loading || (!field?.joinCodes && (!selected.length || (field?.singleRef && selected.length !== 1)))" @click="confirm">
+        {{ tt('确定导入') }}（{{ field?.joinCodes ? chosen.length : selected.length }} {{ tt('行') }}）
+      </el-button>
     </template>
   </el-dialog>
 </template>
@@ -95,6 +106,18 @@ const keyword = ref('')
 const rows = ref([])
 const columns = ref([])
 const selected = ref([])
+// 一格多码的选择独立于当次搜索结果，翻页、换关键词和重新打开均保留已选编码。
+const chosen = ref([])
+function toggleCode(code) {
+  if (!code) return
+  chosen.value = chosen.value.includes(code) ? chosen.value.filter(c => c !== code) : [...chosen.value, code]
+}
+function beginPick() {
+  keyword.value = ''
+  chosen.value = props.field?.joinCodes
+    ? String(props.row?.[props.field.dataName] || '').split(',').filter(Boolean) : []
+  return open()
+}
 const loading = ref(false)
 const total = ref(0)
 
@@ -122,6 +145,7 @@ function onRowClick(row, column, event) {
   const t = event?.target
   if (t && typeof t.closest === 'function' && t.closest('.el-checkbox, .el-checkbox__input')) return
   if (!row || row.__rk === undefined) return
+  if (props.field?.joinCodes) return toggleCode(row[props.field.refField])
   const isOn = selected.value.some((r) => r && r.__rk === row.__rk)
   tableRef.value?.toggleRowSelection(row, !isOn)
 }
@@ -160,6 +184,8 @@ const cascadeHint = computed(() => {
   return ''
 })
 const tipText = computed(() => {
+  if (props.field?.joinCodes) return '可多选，已选编码会保留在同一格'
+  if (props.field?.singleRef) return '请选择一项'
   if (props.mode === 'detail') return '可勾选多行，确定后每行生成一条明细'
   if (multi.value) return '可勾选多行，确定后一次导入（多值顿号连接）'
   return '单值字段，勾选多行时仅导入第一行'
@@ -167,7 +193,7 @@ const tipText = computed(() => {
 
 async function open() {
   if (!props.field) return
-  title.value = (await engine.refPanelName(props.field)) + ' · 参照选择'
+  title.value = tt(props.field.joinCodes || props.field.singleRef ? props.field.dataName : await engine.refPanelName(props.field)) + ' · ' + tt('参照选择')
   loading.value = true
   tableRef.value?.clearSelection() // 重新查询后旧勾选(含跨页保留)整体作废
   selected.value = []
@@ -200,6 +226,11 @@ async function open() {
 }
 
 function confirm() {
+  if (props.field?.joinCodes) {
+    emit('confirm', chosen.value.map(code => ({ [props.field.refField]: code })))
+    emit('update:modelValue', false)
+    return
+  }
   if (!selected.value.length) return
   emit('confirm', selected.value)
   emit('update:modelValue', false)
@@ -207,6 +238,7 @@ function confirm() {
 </script>
 
 <style scoped>
+.rpd-chosen { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; max-height:90px; overflow:auto }
 .rpd-toolbar {
   display: flex;
   align-items: center;

@@ -98,6 +98,7 @@
             <span class="mq-l-code mono">{{ l['物料编号'] || '—' }}</span>
             <span v-if="l['规格型号']" class="mq-l-spec">{{ l['规格型号'] }}</span>
           </div>
+          <SubstitutionInfo :row="l" closed />
           <div class="mq-l-fields">
             <span class="mq-f"><i>{{ tt('添加比例') }}</i><b class="num">{{ l['添加比例'] || '—' }}</b></span>
             <span class="mq-f"><i>{{ tt('应投重量') }}</i><b class="num">{{ fmtQty(l['应投重量']) }} {{ l['单位'] || '' }}</b></span>
@@ -126,6 +127,7 @@ import { tt } from '@/i18n'
 import { lookupBySemi, parseSemiQr } from '@/business/mobileMixApi'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
+import SubstitutionInfo from './SubstitutionInfo.vue'
 
 const nativeScan = hasNativeScan()
 const scanInput = ref(null)

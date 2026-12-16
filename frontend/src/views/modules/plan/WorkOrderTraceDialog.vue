@@ -230,6 +230,7 @@
           <el-table-column :label="tt('单据状态')" prop="单据状态" width="90" />
           <el-table-column :label="tt('材料编码')" prop="材料编码" width="120" show-overflow-tooltip />
           <el-table-column :label="tt('材料名称')" prop="材料名称" min-width="140" show-overflow-tooltip />
+          <el-table-column v-if="trace['领料数据']?.some(r => r.替代规则ID)" :label="tt('原物料编号')" prop="原物料编号" width="130" show-overflow-tooltip />
           <el-table-column :label="tt('规格型号')" prop="规格型号" width="110" show-overflow-tooltip />
           <el-table-column :label="tt('单位')" prop="单位" width="55" />
           <el-table-column :label="tt('数量')" prop="数量" width="90" align="right" />

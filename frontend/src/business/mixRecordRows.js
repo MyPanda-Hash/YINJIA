@@ -1,3 +1,5 @@
+import { mixSheetLine } from './materialSubstitution.js'
+
 /**
  * mixRecordRows.js — 混料记录「**纸面 17 列**」的纯逻辑(2026-12-06 改版)
  *
@@ -120,7 +122,10 @@ export function toSheetView(sheet, labelOf) {
   const s = sheet || {}
   const lines = Array.isArray(s['明细']) ? s['明细'] : []
   const rows = lines.length
-    ? lines.map((l) => ({ values: LINE_CELL_KEYS.map((k) => cellOf(l, k)), raw: l }))
+    ? lines.map((l) => {
+      const display = mixSheetLine(l, label)
+      return { values: LINE_CELL_KEYS.map((k) => cellOf(display, k)), raw: l }
+    })
     : [{ values: LINE_CELL_KEYS.map(() => ''), raw: null }]
   const docCells = DOC_CELL_KEYS.map((k) => ({ key: k, text: cellOf(s, k) }))
   const docText = Object.fromEntries(docCells.map((c) => [c.key, c.text]))

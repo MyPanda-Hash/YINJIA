@@ -944,6 +944,7 @@ export const menuTree = [
           //   面板本身也可手工维护;「烧结类型」区分两种烧结来源。
           //   位置:数据建模 → 物料及价格 → 存货价格本 之后(用户截图圈的就是这里)。
           { code: 'mixBom', title: '混料物料清单', path: '/panelx/list/MIX_BOM', icon: 'Files', panelCode: 'MIX_BOM', operationName: '新增流程' },
+          { code: 'mixSubstitute', title: '成型配方物料替代表', path: '/panelx/list/MIX_SUBSTITUTE', icon: 'Switch', panelCode: 'MIX_SUBSTITUTE', operationName: '新增流程' },
         ],
       },
       {

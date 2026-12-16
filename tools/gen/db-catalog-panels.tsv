@@ -46,6 +46,7 @@ MATERIAL_RET_STATS	生产退料单统计表	报表	flat	v_material_ret_stats			i
 MATGRP	商品分类	基础档案	archive	bs_material_group			id	编码			50	matgrp	数据建模			Material Group
 MIX_BOM	混料物料清单	基础档案	doc	bs_mix_bom		单据编号	id	单据编号	MIX		100	items	数据建模	{"headDefaults":{"状态":"启用","超额数量%":"3"}}		Mixing BOM
 MIX_RECORD	物料混合记录	生产管理	doc	mix_record_detail	mix_record	单据编号	id	单据编号	HH	单据日期	20	items	生产过程			
+MIX_SUBSTITUTE	成型配方物料替代表	基础档案	archive	bs_mix_substitute			id				50	items	数据建模	{"gridOnly":true,"archiveHint":"仅限原物料与替代物料单位相同。可替代产品留空表示不限，不可替代产品优先。","refColumns":["存货编码","存货名称","规格型号","计量单位","所属类别"],"showRowNumber":true,"uniqueKeys":[["原物料编号","替代物料编号"]],"detailRefs":{"原物料编号":{"carryTo":"原物料名"},"替代物料编号":{"carryTo":"替代物料名"},"可替代产品":{"joinCodes":true},"不可替代产品":{"joinCodes":true}}		Molding Formula Material Substitutes
 OP	工序	基础档案	archive	bs_op			id				50	op	数据建模	{"uniqueKeys":["工序编码"]}		Operation
 OP_TIME	工序工时	基础档案	archive	gxgs			id				50	op_time	数据建模			
 OTHER_IN	其他入库单	库存核算	doc	bl_other_in	bd_other_in	单据编号	id	单据编号	OI	单据日期	50	items	WMS管理			Other inbound delivery notes

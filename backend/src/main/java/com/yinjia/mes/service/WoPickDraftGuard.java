@@ -57,7 +57,8 @@ public class WoPickDraftGuard {
     }
 
     private List<Map<String, Object>> snapshot(Kind kind, String no) {
-        String type = kind == Kind.OUT ? ", ISNULL(h.领料类型,N'') AS 领料类型" : "";
+        String type = kind == Kind.OUT
+                ? ", ISNULL(h.领料类型,N'') AS 领料类型,l.原物料编号,l.原物料名称,l.替代规则ID" : "";
         return jdbc.queryForList("""
                 SELECT h.单据编号, h.加工单号, h.工单行号, ISNULL(h.仓库,N'') AS 表头仓库,
                        l.id, l.材料编码, l.计量单位, l.数量,

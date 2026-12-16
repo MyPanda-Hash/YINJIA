@@ -460,7 +460,8 @@ public class WoPickDocService {
      */
     public void clearPickedQty(long id, String user) {
         if (id <= 0 || !tableReady()) return;
-        jdbc.update("UPDATE dbo.wo_pick_line SET 实领数量 = 0, 批号=N'', asp_user2 = ?, asp_time2 = SYSDATETIME()"
+        jdbc.update("UPDATE dbo.wo_pick_line SET 实领数量 = 0, 批号=N'',实领物料编号=NULL,实领物料名称=NULL,"
+                + " 替代规则ID=NULL,asp_user2 = ?, asp_time2 = SYSDATETIME()"
                 + " WHERE 单头id = ? AND ISNULL(asp_cancel,'N') <> 'Y'", user, id);
         jdbc.update("UPDATE dbo.wo_pick_batch SET asp_cancel='Y',asp_user2=?,asp_time2=SYSDATETIME()"
                 + " WHERE 单头id=? AND ISNULL(asp_cancel,'N')<>'Y'", user,id);

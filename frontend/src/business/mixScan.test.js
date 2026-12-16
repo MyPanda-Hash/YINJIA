@@ -492,7 +492,7 @@ test('扫码混料明细页:扫物料码只解锁(走 scanMaterial),确认才走
   assert.match(vue, /\/px\/mix\/scan`|'\/px\/mix\/scan'/, '「确认」才走 /px/mix/scan 写入')
   assert.match(vue, /\/px\/mix\/save/, '提交走 /px/mix/save')
   // 全部确认完毕才能提交:按钮按 progress.ok 置灰
-  assert.match(vue, /:disabled="!progress\.ok \|\| saving \|\| matLoading \|\| !!cur"/, '提交按钮必须按「全部确认完毕」置灰')
+  assert.match(vue, /:disabled="!progress\.ok \|\| saving \|\| matLoading \|\| !!cur \|\| !!pending"/, '提交前必须确认完毕，且不能有尚未选择原料的扫码')
   // 秤值要真的被读(不是只显示)
   assert.match(vue, /scaleReadingOf/, '电子秤读数必须参与取数')
 })

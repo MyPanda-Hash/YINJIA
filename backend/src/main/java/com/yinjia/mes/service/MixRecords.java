@@ -33,13 +33,9 @@ final class MixRecords extends MixData {
         List<Object> args = new ArrayList<>();
         args.add(MARK_DRAFT);
         if (!kw.isEmpty()) {
-            sql.append(" AND (l.工单号 LIKE ? OR j.混料主单号 LIKE ? OR p.dm LIKE ? OR p.mc LIKE ? OR l.物料编号 LIKE ?)");
+            sql.append(" AND (l.工单号 LIKE ? OR j.混料主单号 LIKE ? OR p.dm LIKE ? OR p.mc LIKE ? OR l.物料编号 LIKE ? OR l.原物料编号 LIKE ?)");
             String like = "%" + kw + "%";
-            args.add(like);
-            args.add(like);
-            args.add(like);
-            args.add(like);
-            args.add(like);
+            for (int i = 0; i < 6; i++) args.add(like);
         }
         sql.append(" GROUP BY l.工单号, l.工单行号 ORDER BY MAX(ISNULL(l.asp_time2,l.asp_time1)) DESC");
         List<Map<String, Object>> groups = jdbc.queryForList(sql.toString(), args.toArray());
@@ -164,8 +160,8 @@ final class MixRecords extends MixData {
         if (!kw.isEmpty()) {
             String like = "%" + kw + "%";
             where.append(" AND (j.混料主单号 LIKE ? OR l.配料批次号 LIKE ? OR l.单据编号 LIKE ? OR l.工单号 LIKE ? OR l.物料编号 LIKE ? OR l.物料名称 LIKE ?"
-                    + " OR p.dm LIKE ? OR p.mc LIKE ?)");
-            for (int i = 0; i < 8; i++) args.add(like);
+                    + " OR l.原物料编号 LIKE ? OR l.原物料名称 LIKE ? OR p.dm LIKE ? OR p.mc LIKE ?)");
+            for (int i = 0; i < 10; i++) args.add(like);
         }
         String from = trim(dateFrom);
         if (!from.isEmpty()) {
@@ -210,6 +206,7 @@ final class MixRecords extends MixData {
                         + " ISNULL(l.工单号,N'') AS 工单号, ISNULL(l.工单行号,0) AS 工单行号,"
                         + " ISNULL(l.序号,N'') AS 序号, ISNULL(l.物料编号,N'') AS 物料编号,"
                         + " ISNULL(l.物料名称,N'') AS 物料名称, ISNULL(l.物料批次,N'') AS 物料批次,"
+                        + " l.原物料编号,l.原物料名称,l.替代规则ID,"
                         + " ISNULL(l.计划用量,0) AS 计划用量, ISNULL(l.实际用量,0) AS 实际用量,"
                         + " ISNULL(l.标记,N'') AS 标记, ISNULL(l.asp_user1,N'') AS 创建人,"
                         + " COALESCE(pot.asp_time1,l.asp_time1) AS asp_time1, l.asp_time2, ISNULL(l.asp_print,0) AS 打印次数"
@@ -276,6 +273,7 @@ final class MixRecords extends MixData {
             v.put("行号", no > 0 ? String.valueOf(no) : String.valueOf(seq));
             v.put("物料编号", trim(r.get("物料编号")));
             v.put("物料名称", trim(r.get("物料名称")));
+            copyOriginal(r, v);
             v.put("规格型号", trim(inv.get("规格型号")));
             v.put("单位", trim(r.get("重量单位")).isEmpty() ? trim(inv.get("计量单位")) : trim(r.get("重量单位")));
             v.put("应投数量", round4(r.get("计划用量")).doubleValue());
@@ -396,6 +394,7 @@ final class MixRecords extends MixData {
 
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, 配方比例快照,重量单位,序号, 物料编号, 物料名称, 计划用量, 实际用量, ISNULL(物料批次,'') AS 物料批次"
+                        + ",原物料编号,原物料名称,替代规则ID"
                         + " FROM dbo.wo_mixing_list WHERE 单据编号 = ? AND 标记='Y' AND ISNULL(asp_cancel,'N') <> 'Y'" + MATERIAL
                         + " ORDER BY TRY_CAST(序号 AS int), id", no);
 
@@ -407,19 +406,18 @@ final class MixRecords extends MixData {
             realSum += kgOf(dbl(r.get("实际用量")),trim(r.get("重量单位")));
         }
 
-        Map<String, Map<String, Object>> bomIndex = new LinkedHashMap<>();
-        for (Map<String, Object> b : bomRowsOf(wo == null ? "" : trim(wo.get("dm")))) {
-            bomIndex.put(trim(b.get("物料编号")), b);
-        }
+        // 已提交的实物可能从未列在配方里，也可能已停用替代规则。回显只查实物规格，不重算历史配方。
+        var inventory = invIndexOf(rows);
 
         List<Map<String, Object>> lines = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             double plan = dbl(r.get("计划用量"));
             double real = dbl(r.get("实际用量"));
-            Map<String, Object> bom = bomIndex.get(trim(r.get("物料编号")));
+            var inv = inventory.getOrDefault(trim(r.get("物料编号")), Map.of());
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("物料编号", trim(r.get("物料编号")));
             v.put("物料名", trim(r.get("物料名称")).isEmpty() ? trim(r.get("物料编号")) : trim(r.get("物料名称")));
+            copyOriginal(r, v);
 
             String unit = trim(r.get("重量单位"));
             String recipe = trim(r.get("配方比例快照"));
@@ -433,8 +431,8 @@ final class MixRecords extends MixData {
             v.put("应投重量", num(plan));
             v.put("实投重量", num(real));
             v.put("物料批次", trim(r.get("物料批次")));
-            v.put("规格型号", bom == null ? "" : trim(bom.get("规格型号")));
-            v.put("单位", !unit.isEmpty() ? unit : bom == null ? "" : trim(bom.get("单位")));
+            v.put("规格型号", trim(inv.get("规格型号")));
+            v.put("单位", !unit.isEmpty() ? unit : trim(inv.get("计量单位")));
 
             v.put("材料名称", v.get("物料名"));
             v.put("请领数量", plan);

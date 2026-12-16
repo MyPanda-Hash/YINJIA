@@ -119,7 +119,7 @@ public class MixScanController {
      * <p>与 {@code POST /px/mobilePick/scanMaterial} 同位:命中才把数量框放出来,
      * 数量默认填电子秤读数,点「确认」才走 {@code /scan} 落库。
      *
-     * @param body {工单号, 工单行号, 物料编号, 最大混料重量?}
+     * @param body {工单号, 工单行号, 物料编号(实物), 原物料编号?(指定配方行), 最大混料重量?}
      */
     @PostMapping("/scanMaterial")
     public ApiResult<Map<String, Object>> scanMaterial(@RequestBody Map<String, Object> body) {
@@ -139,7 +139,8 @@ public class MixScanController {
             }
         }
         String batch = java.util.Objects.toString(body.get("物料批次"), "");
-        return ApiResult.ok(mix.scanMaterial(woNo, lineNo, code, maxWeight, batch));
+        String original = java.util.Objects.toString(body.get("原物料编号"), "");
+        return ApiResult.ok(mix.scanMaterial(woNo, lineNo, code, maxWeight, batch, original));
     }
 
     /**

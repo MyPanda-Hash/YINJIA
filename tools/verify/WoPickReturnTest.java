@@ -58,6 +58,14 @@ public class WoPickReturnTest {
         var noBatch = WoPickReturnService.balances(issues, List.of());
         WoPickReturnService.allocate(noBatch, List.of(item(blank, 8)));
         expect(noBatch, 30, 20, 7, 8, 9, 2);
+        var c = new LinkedHashMap<>(second);
+        var d = new LinkedHashMap<>(sameDoc);
+        c.put("原物料编号","C");
+        d.put("原物料编号","D");
+        reject(List.of(c,d), List.of(Map.of("code", "M", "qty", 1)));
+        var substitutes = WoPickReturnService.balances(List.of(c,d),List.of());
+        WoPickReturnService.allocate(substitutes, List.of(item(d, 2)));
+        expect(substitutes, 20, 5);
         System.out.println("[PASS] WoPickReturnTest " + checks);
     }
 

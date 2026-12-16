@@ -755,6 +755,7 @@ test('系统管理平台(base)= 系统功能入口 + 设备维护(2026-10-20 从
  * 故 28 = 字段管理 + 数据字典 + 迁来的 25 张 + 组装物料清单(2026-10-30 新增,挂「生产」组)。
  * ⚠ 「ERP导入日志 ERPLG」已按 2026-10-18 后续口径迁到一级目录「ERP系统集成」,不再计入数据建模。
  * 2026-11-18:混料物料清单 MIX_BOM 挂「物料及价格」组(烧结侧基础数据)⇒ 28 → **29**。
+ * 2026-12-16:成型配方物料替代表 MIX_SUBSTITUTE 紧跟 MIX_BOM，合计 30 张。
  */
 test('数据建模(dm)接住系统管理平台迁来的四组面板(整树里每张只挂一次)', () => {
   const dm = menuTree.find((n) => n.code === 'dm')
@@ -771,8 +772,14 @@ test('数据建模(dm)接住系统管理平台迁来的四组面板(整树里每
   for (const code of moved) {
     assert.ok(dmCodes.includes(code), `系统管理平台迁来的面板 ${code} 应在数据建模下`)
   }
-  assert.equal(dmCodes.length, 29, `数据建模应有 29 张面板入口,实际 ${dmCodes.length}`)
-  assert.equal(new Set(dmCodes).size, 29, '数据建模内不应有重复面板')
+  assert.equal(dmCodes.length, 30, `数据建模应有 30 张面板入口,实际 ${dmCodes.length}`)
+  assert.equal(new Set(dmCodes).size, 30, '数据建模内不应有重复面板')
+  const material = dm.children.find(n => n.code === 'bmat')
+  const substitute = material.children.find(n => n.panelCode === 'MIX_SUBSTITUTE')
+  assert.equal(substitute.title, '成型配方物料替代表')
+  assert.equal(substitute.path, '/panelx/list/MIX_SUBSTITUTE')
+  assert.equal(material.children.indexOf(substitute), material.children.findIndex(n => n.panelCode === 'MIX_BOM') + 1)
+  assert.equal(codesOf(menuTree).filter(code => code === 'MIX_SUBSTITUTE').length, 1)
   // 2026-10-20:设备维护整组搬进系统管理平台 ⇒ base 下允许 EQUIP_CHECK / MAINT_PLAN 两张,
   //   基础资料那 32 张仍不许回来
   const baseCodes = codesOf(menuTree.find((n) => n.code === 'base'))

@@ -1,0 +1,18 @@
+const task = await useTaskSpace("mix-substitution-20261216-01")
+const page = task.page('p1')
+const root = decodeURIComponent(new URL('.',import.meta.url).pathname).replace(/^\/(?=[A-Z]:)/i,'')
+const shot = async filename => {
+  const {windowId} = await page.cdp('Browser.getWindowForTarget', {})
+  await task.cdp('Browser.setWindowBounds', {windowId,bounds:{windowState:'normal'}})
+  await page.screenshot({path:root+filename+'.png'})
+}
+await page.click('text="YINJIA-MES·测试库"')
+if (!await page.evaluate(()=>document.querySelector('form').innerText.includes('测试库'))) throw Error('请选择测试库')
+const guide = await (await import('node:fs/promises')).readFile('D:/workspace/yinjia/.dsh/skills/ego-browser-default/SKILL.md','utf8')
+const preset = guide.match(/账号`? `([^\x60]+)` \/ `([^\x60]+)`/)
+if (!preset) throw Error('缺少本机项目测试账号')
+await page.fill('input[placeholder="请输入登录账号"]',preset[1])
+await page.fill('input[placeholder="请输入登录密码"]',preset[2])
+await page.click('loc=role:button[name="进入系统"]')
+await page.waitForFunction(()=>!document.querySelector('input[type=password]'),undefined,{timeout:7000})
+console.log((await page.snapshot()).slice(-1000))

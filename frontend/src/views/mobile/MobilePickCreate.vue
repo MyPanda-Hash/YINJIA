@@ -343,6 +343,7 @@
               <div><dt>{{ tt('计量单位') }}</dt><dd>{{ r.单位 || '—' }}</dd></div>
               <div v-if="r.仓库"><dt>{{ tt('仓库') }}</dt><dd>{{ r.仓库 }}</dd></div>
             </dl>
+            <SubstitutionInfo :row="r" pick :closed="detail.状态 === '已完成'" />
           </div>
           <div class="mp-dv-qty">
             <div class="mp-q-row">
@@ -378,6 +379,7 @@ import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStati
 import { fmtQty, printJobsOf } from '@/business/mobilePick'
 import { toSheetRows, sheetTotals, buildGeneratePayload, appendWorkOrders } from '@/business/pickSheet'
 import PickCreateKindDialog from './PickCreateKindDialog.vue'
+import SubstitutionInfo from './SubstitutionInfo.vue'
 
 const woInput = ref(null)
 const woText = ref('')
