@@ -22,9 +22,12 @@ def sql(statement):
 service = next((root/'backend/src').rglob('ButtonService.java')).read_text('utf8')
 allocation = service.split('private String allocateApprovalNumber',1)[1].split('Integer.class',1)[0].split('jdbc.queryForObject(',1)[1]
 query = ''.join(re.findall(r'"([^"]*)"',allocation)).replace('?', '@prefix')
-sql("CREATE TABLE rd_approval(单据编号 int IDENTITY PRIMARY KEY,文档编号 nvarchar(100) NOT NULL);")
-lock_body=service.split('private void lockApprovalNumbers()',1)[1].split('\n    }',1)[0]
+sql("CREATE TABLE dbo.yj_panel(panel_code nvarchar(80) PRIMARY KEY);"
+    "CREATE TABLE rd_approval(单据编号 int IDENTITY PRIMARY KEY,文档编号 nvarchar(100) NOT NULL);")
+lock_body=service.split('private void lockApprovalNumbers()',1)[1].split('Integer.class',1)[0]
 lock_sql=''.join(re.findall(r'"([^"]*)"',lock_body))
+assert lock_sql.endswith(' SELECT @rc;') and 'sp_getapplock' in lock_sql
+lock_sql=lock_sql.removesuffix(' SELECT @rc;') + " IF @rc<0 THROW 51001,'approval lock failed',1;"
 def issue(prefix, draft=None):
     return sql(f"""BEGIN TRAN; {lock_sql} DECLARE @row nvarchar(100); DECLARE @prefix nvarchar(90)=N'{prefix}';
 {("SELECT @row=文档编号 FROM rd_approval WITH (UPDLOCK,HOLDLOCK) WHERE 单据编号=" + str(draft) + ";") if draft else ""}
