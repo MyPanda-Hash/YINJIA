@@ -47,7 +47,7 @@
       <el-input
         ref="scanInput"
         v-model="scanText"
-        :placeholder="tt('扫描或输入物料码（存货编码|批号）')"
+        :placeholder="tt(isReturn ? '扫描或输入物料码（存货编码|批号）' : '扫物料码或输入物料编码')"
         clearable
         size="large"
         @keyup.enter="onScan"
@@ -291,6 +291,7 @@ import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import { useUserStore } from '@/stores/user'
 import { queryFormDataList, callButton, errMsg } from '@/business/engine'
+import { fetchAllRows } from '@/business/pagedQuery'
 import { parseBarcode, matchPickRows } from '@/business/scanPick'
 import { makeBatchRows } from '@/business/scanCode'
 import { isDefaultLot, checkAll, allCheckedState, round4, skippedScanned } from '@/business/batchAlloc'
@@ -595,8 +596,12 @@ function codeInfoOf(parsed, rows) {
   }
 }
 
+// PDA 连扫时，上一条的分页响应不得覆盖新物料的批次或错误提示。
+let scanGeneration = 0
 /** 扫/回车:解析码 → 按存货编码查 STOCK_PICK(批号级可用量) */
 async function onScan() {
+  const generation = ++scanGeneration
+  probing.value = false
   errText.value = ''
   lastDoc.value = ''
   candidates.value = []
@@ -615,13 +620,14 @@ async function onScan() {
     if (isReturn.value && !warehouses.value.length) await loadWarehouses()
     // ⚠ 只按「存货编码」查,不带批号 —— 标签批号与 kucun 实际批号常常对不上,
     //   带批号会把可用行全查空(2026-10-18 实测 849 个材料码全空)。批号只用于排序优先。
-    const res = await queryFormDataList({
+    const stockRows = await fetchAllRows((pageNo, pageSize) => queryFormDataList({
       panelCode: 'STOCK_PICK',
-      condition: { 存货编码: parsed.code },
-      pageNo: 1,
-      pageSize: 50,
-    })
-    const hits = matchPickRows(res.list || [], parsed)
+      condition: { _itemCode: parsed.code },
+      pageNo,
+      pageSize,
+    }))
+    if (generation !== scanGeneration) return
+    const hits = matchPickRows(stockRows, parsed)
     if (hits.length) {
       candidates.value = hits
       candIndex.value = 0
@@ -658,6 +664,7 @@ async function onScan() {
       pageNo: 1,
       pageSize: 50,
     })
+    if (generation !== scanGeneration) return
     const invRows = archiveRows(inv, 'inv').filter((r) => String(r['存货编码'] || '').trim() === parsed.code)
     const hit = invRows[0]
     if (!hit) {
@@ -689,11 +696,12 @@ async function onScan() {
     }
     syncWarehouse()
   } catch (e) {
-    errText.value = errMsg(e) || tt('查询可用量失败')
+    if (generation === scanGeneration) errText.value = errMsg(e) || tt('查询可用量失败')
   } finally {
-    probing.value = false
-    // PDA 连扫(2026-11-16):扫完一条(命中/没命中都算)光标回到扫码框,好接着扫下一条
-    focusScanNow(() => scanInput.value, { delay: 120 })
+    if (generation === scanGeneration) {
+      probing.value = false
+      focusScanNow(() => scanInput.value, { delay: 120 })
+    }
   }
 }
 
