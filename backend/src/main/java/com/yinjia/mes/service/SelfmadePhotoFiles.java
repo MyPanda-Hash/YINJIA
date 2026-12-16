@@ -96,9 +96,7 @@ public class SelfmadePhotoFiles {
         }
         long id = 0;
         if (file != null) {
-            attachments.register(PANEL, t.docNo(), t.key(), file, user);
-            id = jdbc.queryForObject("SELECT id FROM dbo.yj_attachment WHERE stored_name=?",
-                    Long.class, file.storedName());
+            id = attachments.register(PANEL, t.docNo(), t.key(), file, user);
         }
         String names = file == null ? "" : file.name();
         if (jdbc.update("UPDATE dbo.rd_selfmade_detail SET " + col + "=?, asp_user2=?, asp_time2=SYSDATETIME()"

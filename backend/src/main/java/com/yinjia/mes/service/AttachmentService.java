@@ -46,9 +46,13 @@ public class AttachmentService {
                                       MultipartFile file, String username) throws IOException {
         requireAnchor(panelCode, docNo, fieldKey);
         StoredFile stored = store(file);
-        register(panelCode, docNo, fieldKey, stored, username);
+        long uploadedId = register(panelCode, docNo, fieldKey, stored, username);
         syncHeadField(panelCode, docNo, fieldKey, username);
-        return payload(panelCode, docNo, fieldKey);
+        Map<String, Object> result = payload(panelCode, docNo, fieldKey);
+        if ("PROC_FLOW_CARD".equals(panelCode)) {
+            result.put("uploadedId", uploadedId);
+        }
+        return result;
     }
 
     /** 先写入独立文件，再由调用方决定何时关联到单据。 */
@@ -72,10 +76,12 @@ public class AttachmentService {
         return result;
     }
 
-    void register(String panelCode, String docNo, String fieldKey, StoredFile file, String username) {
+    long register(String panelCode, String docNo, String fieldKey, StoredFile file, String username) {
         requireAnchor(panelCode, docNo, fieldKey);
-        jdbc.update("INSERT INTO yj_attachment (panel_code, doc_no, field_key, file_name, stored_name, "
-                        + "file_size, content_type, asp_user1, asp_time1) VALUES (?,?,?,?,?,?,?,?,SYSDATETIME())",
+        // 直接取本次 INSERT 的主键，并发上传同名文件时也能准确关联本地预览。
+        return jdbc.queryForObject("INSERT INTO yj_attachment (panel_code, doc_no, field_key, file_name, stored_name, "
+                        + "file_size, content_type, asp_user1, asp_time1) OUTPUT INSERTED.id "
+                        + "VALUES (?,?,?,?,?,?,?,?,SYSDATETIME())", Long.class,
                 panelCode, docNo, fieldKey, file.name(), file.storedName(), file.size(), file.contentType(), username);
     }
 

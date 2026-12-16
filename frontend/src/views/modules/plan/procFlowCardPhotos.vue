@@ -70,6 +70,7 @@ const busy = ref(false)
 const urls = reactive({})
 /** 已发起加载的 id,避免重复请求 */
 const loading = new Set()
+let mounted = true
 
 function pick() {
   if (!props.cardNo) {
@@ -86,7 +87,9 @@ async function ensureThumb(p) {
   loading.add(id)
   try {
     const blob = await loadAttachmentBlob(id)
-    if (blob) urls[id] = URL.createObjectURL(blob)
+    if (blob && mounted && !urls[id] && props.photos.some(photo => photo.id === id)) {
+      urls[id] = URL.createObjectURL(blob)
+    }
   } catch {
     /* 缩略图失败只影响该格,预览点击时会再试一次 */
   } finally {
@@ -111,6 +114,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  mounted = false
   for (const key of Object.keys(urls)) {
     try { URL.revokeObjectURL(urls[key]) } catch { /* ignore */ }
     delete urls[key]
@@ -145,10 +149,14 @@ async function onFiles(e) {
   }
   busy.value = true
   let ok = 0
+  const { cardNo, seq } = props
   try {
     for (const f of files) {
       try {
-        await uploadPhoto({ cardNo: props.cardNo, seq: props.seq, file: f })
+        const saved = await uploadPhoto({ cardNo, seq, file: f })
+        if (mounted && cardNo === props.cardNo && seq === props.seq && saved?.uploadedId && !urls[saved.uploadedId]) {
+          urls[saved.uploadedId] = URL.createObjectURL(f)
+        }
         ok++
       } catch (err) {
         ElMessage.error(`${tt('照片上传失败')}:${f.name}(${errText(err, '上传失败')})`)
@@ -157,7 +165,7 @@ async function onFiles(e) {
   } finally {
     busy.value = false
   }
-  if (ok > 0) {
+  if (ok > 0 && mounted && cardNo === props.cardNo && seq === props.seq) {
     ElMessage.success(`${tt('已上传')} ${ok} ${tt('张照片')}`)
     emit('changed')
   }
