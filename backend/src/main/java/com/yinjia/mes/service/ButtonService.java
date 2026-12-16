@@ -10844,9 +10844,17 @@ public class ButtonService {
     // Take the same transaction lock before touching either a draft row or the system document-number pool.
     // Otherwise two already-created drafts can each lock their own row then deadlock scanning for MAX.
     private void lockApprovalNumbers() {
-        jdbc.execute("DECLARE @rc int; EXEC @rc=sys.sp_getapplock @Resource=N'YINJIA.RD_APPROVAL.Number',"
+        // 面板缓存命中时这是首条 SQL。先读面板定义启动 JDBC 隐式事务，不能提前锁草稿或另开嵌套事务。
+        Integer rc = jdbc.queryForObject("DECLARE @rc int;"
+                + " IF @@TRANCOUNT=0 SELECT @rc=COUNT(*) FROM dbo.yj_panel WHERE panel_code=N'RD_APPROVAL';"
+                + " IF @@TRANCOUNT=0 SET @rc=-999;"
+                + " ELSE EXEC @rc=sys.sp_getapplock @Resource=N'YINJIA.RD_APPROVAL.Number',"
                 + " @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=15000;"
-                + " IF @rc<0 THROW 51001, N'立项编号分配繁忙，请重试', 1;");
+                + " SELECT @rc;", Integer.class);
+        if (rc == null || rc < 0) {
+            log.warn("RD_APPROVAL 立项编号事务锁获取失败 rc={}", rc);
+            throw new IllegalStateException("立项编号分配繁忙，请重试");
+        }
     }
 
     private String allocateApprovalNumber(String customer) {
