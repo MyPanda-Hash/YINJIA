@@ -1,0 +1,5 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('@32')
+await page.waitForFunction(()=>document.body.innerText.includes('全部已排产'))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(l=>/全部已排产|工单物料表|已排产汇总/.test(l)).slice(-7))

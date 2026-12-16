@@ -1,0 +1,8 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('loc=role:button[name="Switch language"]')
+await page.waitForSelector('text="日本語 (ja)"')
+await page.click('text="日本語 (ja)"')
+await page.waitForFunction(()=>document.querySelector('.wbs-filters')?.innerText.includes('絞り込み解除'),undefined,{timeout:4500}).catch(()=>{})
+console.log(await page.evaluate(()=>document.querySelector('.wbs-card')?.innerText.slice(0,200)))
+console.log((await page.snapshot()).split('\n').filter(l=>/言語|语言|JA"/.test(l)).slice(0,4))

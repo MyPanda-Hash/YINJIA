@@ -1,0 +1,13 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('text="清空筛选"')
+await page.waitForFunction(()=>document.querySelectorAll('.wbs-table tbody tr.el-table__row').length>1)
+console.log(await page.evaluate(()=>[location.hash,document.querySelector('.wbs-row').innerText,document.querySelectorAll('.wbs-tabs,.scheduled-bom').length]))
+await (async (name) => {
+const {windowId} = await page.cdp('Browser.getWindowForTarget')
+await page.cdp('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
+await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-wo-only-20261216-1141/'+name+'.png'})
+})('orders-5173')
+await page.goto('http://localhost:5173/?mobile=0#/prod/plan/scheduleBoard')
+await page.waitForFunction(()=>document.body.innerText.includes('今日已排产') || document.body.innerText.includes('全部已排产'))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(l=>/全部已排产|今日已排产|switch|工单物料表/.test(l)).slice(-6))

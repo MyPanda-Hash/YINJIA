@@ -1,0 +1,7 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:8090/#/prod/plan/woBomSheet?summary=1&line=2号车间&keyword=GD-2026-12-0007')
+await page.waitForFunction(()=>document.querySelector('.wbs-filters') && document.querySelector('.wbs-table tbody tr'))
+console.log(await page.evaluate(()=>[document.querySelector('.wbs-filters').innerText,document.querySelectorAll('.wbs-tabs,.scheduled-bom').length]))
+await page.click('loc=role:button[name="切换语言"]')
+console.log((await page.snapshot()).split('\n').filter(l=>/English|日本語|简体中文|中文/.test(l)).slice(-6))

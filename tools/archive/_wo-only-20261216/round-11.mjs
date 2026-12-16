@@ -1,0 +1,6 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('text="English (en)"')
+await page.waitForFunction(()=>document.querySelector('.wbs-filters')?.innerText.includes('Clear filters'),undefined,{timeout:5000}).catch(()=>{})
+console.log(await page.evaluate(()=>document.querySelector('.wbs-card')?.innerText.slice(0,340)))
+console.log((await page.snapshot()).split('\n').filter(l=>/anguage|语言|EN"/.test(l)).slice(0,4))

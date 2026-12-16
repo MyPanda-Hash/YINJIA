@@ -9,7 +9,6 @@ export function scheduledFilters(query = {}) {
     生产车间: '', 开始日期: '', 结束日期: '' }
 }
 
-export const summaryFields = ['物料编码', '物料名称', '规格型号', '单位', '总计划用量', '来源工单行数']
 const orderFields = ['工单号', '工单行号', '批次号', '产品编码', '产品名称', '排产数量']
 const sourceFields = ['清单来源', '组装清单号', '组装版本', '组装行序', '混料清单号', '混料版本', '清单行序']
 const otherFields = ['生产车间', '生产线', '预开工日', '生产状态', '行id']
@@ -31,7 +30,7 @@ export function scheduledOrders(payload) {
   }
   return [...orders.values()].sort((a, b) => b.工单号.localeCompare(a.工单号) || a.工单行号 - b.工单行号)
 }
-export const detailFields = [...orderFields, '半成品编码', '半成品单耗', '单耗', '原单位',
+export const detailFields = [...orderFields, '类别', '物料编码', '物料名称', '规格型号', '半成品编码', '半成品单耗', '单耗', '原单位',
   '行需求', '单位', '损耗量', ...sourceFields, ...otherFields]
 export const issueFields = ['异常原因', '类别', ...orderFields, '半成品编码', '物料编码', '物料名称',
   '单耗', '原单位', ...sourceFields, ...otherFields]
@@ -43,7 +42,11 @@ export function displayField(row, key, tt) {
 }
 
 // 三张工作表始终从同一份完整结果生成，数字保留为数值，编码、批号、版本保留原文。
-export function scheduledWorkbook({ 汇总, 异常 }, xlsx, tt, selection = null) {
+export function scheduledWorkbook(payload, xlsx, tt, selection = []) {
+  const identity = row => JSON.stringify([row.行id, row.工单号, row.工单行号])
+  const keys = new Set(selection.map(identity))
+  const orders = scheduledOrders(payload).filter(row => keys.has(identity(row)))
+  if (!orders.length || orders.length !== keys.size) throw new Error(tt('所选工单已变化，请刷新后重选'))
   const { utils } = xlsx
   const book = utils.book_new()
   function sheet(title, fields, rows) {
@@ -54,19 +57,8 @@ export function scheduledWorkbook({ 汇总, 异常 }, xlsx, tt, selection = null
     ws['!autofilter'] = { ref: ws['!ref'] }
     utils.book_append_sheet(book, ws, tt(title))
   }
-  if (selection) {
-    const keys = new Set(selection.map(row => JSON.stringify([row.行id, row.工单号, row.工单行号])))
-    const orders = scheduledOrders({ 汇总, 异常 }).filter(row =>
-      keys.has(JSON.stringify([row.行id, row.工单号, row.工单行号])))
-    if (!orders.length || orders.length !== keys.size) throw new Error(tt('所选工单已变化，请刷新后重选'))
-    sheet('按工单查看', [...orderFields, ...otherFields], orders)
-    sheet('BOM 明细', [...orderFields, '类别', '物料编码', '物料名称', '规格型号',
-      ...detailFields.slice(orderFields.length)], orders.flatMap(row => row.明细))
-    sheet('异常明细', issueFields, orders.flatMap(row => row.异常))
-    return book
-  }
-  sheet('已排产汇总', ['类别', ...summaryFields], 汇总)
-  sheet('来源明细', ['类别', '物料编码', '物料名称', '规格型号', ...detailFields], 汇总.flatMap(r => r.明细))
-  sheet('异常明细', issueFields, 异常)
+  sheet('按工单查看', [...orderFields, ...otherFields], orders)
+  sheet('BOM 明细', detailFields, orders.flatMap(row => row.明细))
+  sheet('异常明细', issueFields, orders.flatMap(row => row.异常))
   return book
 }

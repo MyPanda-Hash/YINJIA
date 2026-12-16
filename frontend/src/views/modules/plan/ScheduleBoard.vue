@@ -80,8 +80,8 @@
         <el-switch v-model="allMode" :active-text="tt('全部')" @change="loadToday" />
         <el-button v-if="allMode && !embedded && canQueryScheduled(user)" type="primary" size="small" plain
                    @click="$router.push({ path: '/prod/plan/woBomSheet', query: {
-                     summary: '1', keyword: todayKw, line: todayLine, status: todayStatus } })">
-          {{ tt('已排产汇总') }}
+                     keyword: todayKw, line: todayLine, status: todayStatus } })">
+          {{ tt('工单物料表') }}
         </el-button>
         <div class="sb-actions">
           <!-- 改线(2026-10-07):已排产工单重开排线弹窗改后续各道的预排线(首道线锁定) -->

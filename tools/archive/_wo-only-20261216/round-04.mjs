@@ -1,0 +1,5 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+console.log(await page.evaluate(()=>[document.querySelector('.sb-head .el-switch')?.outerHTML.slice(0,470),document.querySelectorAll('.sb-head .el-switch').length]))
+if(await page.evaluate(()=>document.querySelectorAll('.sb-head .el-switch').length===1)) await page.click('.sb-head .el-switch')
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(l=>/全部已排产|工单物料表|已排产汇总/.test(l)).slice(-7))

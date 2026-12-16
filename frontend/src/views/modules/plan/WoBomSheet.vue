@@ -1,21 +1,22 @@
 <template>
   <div class="wbs-page">
-    <el-radio-group v-if="allowSummary" v-model="tab" class="wbs-tabs">
-      <el-radio-button value="summary">{{ tt('已排产汇总') }}</el-radio-button>
-      <el-radio-button value="single">{{ tt('按工单查看') }}</el-radio-button>
-    </el-radio-group>
-    <ScheduledBom v-if="allowSummary && tab === 'summary'" />
-    <section v-else class="wbs-card">
+    <section class="wbs-card">
       <form class="wbs-row" @submit.prevent="reload()">
         <strong>{{ tt('工单物料表') }}</strong>
         <el-input v-model="keyword" class="wbs-kw" autofocus clearable
-                  :placeholder="allowSummary ? tt('工单号、批次或产品') : tt('工单号(如 GD-2026-10-0229)')" @input="reset" />
-        <el-button type="primary" native-type="submit" :loading="loading">{{ tt(allowSummary ? '按完整工单号查询' : '查询') }}</el-button>
-        <el-button v-if="allowSummary" @click="loadOrders">{{ tt('刷新') }}</el-button>
+                  :placeholder="canBrowse ? tt('工单号、批次或产品') : tt('工单号(如 GD-2026-10-0229)')" @input="reset" />
+        <el-button type="primary" native-type="submit" :loading="loading">{{ tt(canBrowse ? '按完整工单号查询' : '查询') }}</el-button>
+        <el-button v-if="canBrowse" @click="loadOrders">{{ tt('刷新') }}</el-button>
         <el-button v-if="canExportScheduled(user)" type="success" plain :disabled="!checked.length"
                    :loading="exporting" @click="exportOrders">{{ tt('导出所选工单') }} Excel ({{ checked.length }})</el-button>
         <span v-if="browsing">{{ tt('已排产工单行') }} {{ visible.length }} · {{ tt('展开工单查看 BOM 明细') }}</span>
       </form>
+      <div v-if="browsing && isFiltering(route.query)" class="wbs-row wbs-filters">
+        <el-tag v-if="filters.关键字">{{ tt('关键词') }} · {{ filters.关键字 }}</el-tag>
+        <el-tag v-if="filters.生产线">{{ tt('生产线') }} · {{ filters.生产线 }}</el-tag>
+        <el-tag v-if="filters.生产状态">{{ tt('生产状态') }} · {{ tt(filters.生产状态) }}</el-tag>
+        <el-button link type="primary" @click="$router.replace({ path: route.path })">{{ tt('清空筛选') }}</el-button>
+      </div>
       <div v-if="error" class="wbs-msg wbs-msg-err">{{ error }}</div>
       <p v-else-if="!browsing && lines.length > 1 && !expanded.length">{{ tt('点击工单行查看物料表') }}</p>
       <el-table
@@ -61,7 +62,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { canQueryScheduled, canExportScheduled, scheduledOrders, scheduledFilters, scheduledWorkbook } from '@/business/scheduledBom'
-import ScheduledBom from './ScheduledBom.vue'
+import { isFiltering } from '@/business/scheduleFilter'
 import OrderBomDetails from './OrderBomDetails.vue'
 import request from '@core/request'
 import { errMsg, unwrapStrict } from '@/business/engine'
@@ -70,11 +71,8 @@ import WoBomPreview from './WoBomPreview.vue'
 
 const user = useUserStore()
 const route = useRoute()
-const allowSummary = computed(() => canQueryScheduled(user))
-const tab = ref(route.query.summary ? 'summary' : 'single')
-watch(() => route.fullPath, () => {
-  if (route.meta.code === 'woBomSheet' && route.query.summary) tab.value = 'summary'
-})
+const canBrowse = computed(() => canQueryScheduled(user))
+const filters = computed(() => scheduledFilters(route.query))
 
 const keyword = ref('')
 const table = ref(null)
@@ -87,7 +85,7 @@ const error = ref('')
 let generation = 0
 const orders = shallowRef([])
 const pending = ref(false)
-const browsing = computed(() => allowSummary.value && !lines.value.length && !loading.value)
+const browsing = computed(() => canBrowse.value && !lines.value.length && !loading.value)
 const visible = computed(() => {
   if (!browsing.value) {
     const byId = new Map(orders.value.map(row => [String(row.行id), row]))
@@ -99,9 +97,10 @@ const visible = computed(() => {
 })
 
 let listId = 0
-watch(() => allowSummary.value && tab.value === 'single', active => {
-  if (active) loadOrders()
-  else { listId++; reset(); orders.value = [] }
+watch([canBrowse, () => route.fullPath], ([allowed]) => {
+  if (route.meta.code !== 'woBomSheet') return
+  if (allowed) loadOrders()
+  else { listId++; reset(); orders.value = []; pending.value = false }
 }, { immediate: true })
 
 async function loadOrders() {
@@ -111,7 +110,7 @@ async function loadOrders() {
   orders.value = []
   pending.value = true
   try {
-    const payload = unwrapStrict(await request.post('/px/woBomSheet/scheduled', scheduledFilters()))
+    const payload = unwrapStrict(await request.post('/px/woBomSheet/scheduled', filters.value))
     if (id === listId) orders.value = scheduledOrders(payload)
   } catch (e) {
     if (id === listId && browsing.value) error.value = tt(errMsg(e))
@@ -130,7 +129,7 @@ async function exportOrders() {
   exporting.value = true
   error.value = ''
   try {
-    const payload = unwrapStrict(await request.post('/px/woBomSheet/scheduled/export', scheduledFilters()))
+    const payload = unwrapStrict(await request.post('/px/woBomSheet/scheduled/export', filters.value))
     const xlsx = await import('xlsx')
     xlsx.writeFile(scheduledWorkbook(payload, xlsx, tt, selection), tt('导出所选工单') + '.xlsx')
   } catch (e) {
@@ -154,7 +153,7 @@ async function reload() {
   reset()
   const orderNo = keyword.value.trim()
   if (!orderNo) {
-    if (allowSummary.value) return loadOrders()
+    if (canBrowse.value) return loadOrders()
     error.value = tt('请输入工单号')
     return
   }
@@ -176,7 +175,7 @@ async function reload() {
 
 <style scoped>
 .wbs-page { padding: 14px; }
-.wbs-tabs { margin-bottom: 12px; }
+.wbs-filters { margin-top: 12px; }
 .wbs-card { padding: 16px; background: white; border: 1px solid #e4e7ed; border-radius: 6px; margin-bottom: 12px; }
 .wbs-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .wbs-row > span { font-size: 13px; color: var(--el-text-color-secondary); }
