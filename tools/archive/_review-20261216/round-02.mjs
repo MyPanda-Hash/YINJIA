@@ -1,0 +1,7 @@
+const task=await useTaskSpace('review-20261216-1241')
+const page=task.page('p1')
+console.log(await page.snapshot())
+console.log(await page.evaluate(()=>performance.getEntriesByType('resource').filter(x=>x.responseStatus>=400).map(x=>x.name).slice(0,5)))
+await page.reload()
+await page.waitForFunction(()=>document.body.innerText.trim().length>0,undefined,{timeout:4000}).catch(()=>{})
+console.log(await page.snapshot())

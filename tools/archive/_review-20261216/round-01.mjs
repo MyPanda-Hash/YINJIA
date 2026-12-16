@@ -1,0 +1,5 @@
+const task=await createTaskSpace('review-20261216-1241')
+const page=task.page('p1')
+await page.goto('http://127.0.0.1:54238/fixture#bom')
+await page.waitForFunction(()=>document.body.innerText.trim().length>0,undefined,{timeout:10000})
+console.log(await page.snapshot())

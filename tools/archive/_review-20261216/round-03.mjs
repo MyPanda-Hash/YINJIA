@@ -1,0 +1,6 @@
+const task=await useTaskSpace('review-20261216-1241')
+const page=task.page('p1')
+await page.fill('@2','GD-2026-10-0221')
+await page.click('@3')
+await page.waitForFunction(()=>document.body.innerText.includes('#2'),undefined,{timeout:3500}).catch(()=>{})
+console.log(await page.snapshot())
