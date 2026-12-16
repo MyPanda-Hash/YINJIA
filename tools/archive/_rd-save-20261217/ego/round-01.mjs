@@ -1,0 +1,6 @@
+const task=await createTaskSpace('rd-save-20261217-0050')
+const page=task.page('p1')
+await page.goto('http://36.140.66.163:8090/',{timeout:30000})
+await page.waitForFunction(()=>document.body.innerText.includes('YINJIA')||document.querySelector('input[type=password]'),undefined,{timeout:14000}).catch(()=>{})
+console.log(await page.evaluate(()=>({route:location.hash.split('?')[0],factory:JSON.parse(localStorage.getItem('mes_factory')||'{}')?.code,build:document.querySelector('script[type=module]')?.getAttribute('src')})))
+console.log((await page.snapshot()).split('\n').filter(l=>/YINJIA|测试库|工厂|登录账号|切换|登录$|立项申请/.test(l)).slice(0,12).join('\n'))

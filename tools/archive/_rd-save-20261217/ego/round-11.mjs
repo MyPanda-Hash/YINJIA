@@ -1,0 +1,18 @@
+const task=await useTaskSpace('rd-save-20261217-0050')
+const page=task.page('p1')
+const ok=await page.evaluate(()=>{
+  const u=JSON.parse(localStorage.getItem('mes_user')||'{}')
+  const f=JSON.parse(localStorage.getItem('mes_factory')||'{}')
+  return location.origin==='http://36.140.66.163:8090' && u.userName==='admin' && u.factory==='YJ_TEST' && f.code==='YJ_TEST' && [...document.querySelectorAll('[role=button].factory')].some(b=>b.innerText.trim()==='YINJIA-MES·测试库') && document.querySelector('script[type=module]')?.getAttribute('src')==='./assets/index-D8x_zdiM.js'
+})
+if(!ok)throw Error('测试工厂或现场入口不匹配')
+if(!await page.evaluate(()=>location.hash.split('?')[0]==='#/panelx/list/RD_APPROVAL')) throw Error('面板不符')
+await page.click('text="查询单据"')
+await page.waitForSelector('input[placeholder="单据编号/文档编号模糊匹配"]')
+const view=await page.snapshot({scope:'full_page'})
+if(!view.includes('单据编号/文档编号模糊匹配')||!view.includes('name="查询"')) throw Error('查询弹层不匹配')
+await page.fill('input[placeholder="单据编号/文档编号模糊匹配"]','LXA-2026-12-0001')
+await page.click('loc=role:button[name="查询"]')
+await page.waitForFunction(()=>[...document.querySelectorAll('.el-message')].some(e=>e.innerText.includes('已跳转到')),undefined,{timeout:5500}).catch(()=>{})
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.el-message')].map(e=>e.innerText)))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(l=>/立项申请|单据编号|立项编号|新增|查询|保存|项目名称|客户名|草稿|审批中|第 \d+\//.test(l)).slice(-23).join('\n'))
