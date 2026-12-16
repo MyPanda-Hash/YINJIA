@@ -19,6 +19,11 @@ def sql(statement):
     if run.returncode: raise RuntimeError(run.stdout.decode(errors='replace'))
     return run.stdout.decode().strip()
 
+sql("CREATE DATABASE workshop_approval COLLATE Chinese_PRC_CI_AS;")
+sql("ALTER DATABASE workshop_approval SET COMPATIBILITY_LEVEL=100;")
+command = command.replace('-d tempdb ', '-d workshop_approval ')
+assert sql("SELECT compatibility_level FROM sys.databases WHERE name=DB_NAME()") == '100'
+print("Disposable SQL Server, compatibility level 100")
 service = next((root/'backend/src').rglob('ButtonService.java')).read_text('utf8')
 allocation = service.split('private String allocateApprovalNumber',1)[1].split('Integer.class',1)[0].split('jdbc.queryForObject(',1)[1]
 query = ''.join(re.findall(r'"([^"]*)"',allocation)).replace('?', '@prefix')
