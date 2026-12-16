@@ -161,6 +161,7 @@ import {
   MAX_COLS,
   baseTemplateCols,
   appendColumn,
+  spikeWaterColumnKey,
   validateTemplate,
   layoutContent,
 } from '@/core/panel/spikeWaterTemplate.js'
@@ -182,6 +183,7 @@ const entryId = ref(null)
 const item = ref('')
 const rows = ref([])
 const pool = ref([])
+const headerKeys = ref([])
 const poolError = ref('')
 
 const adding = ref(false)
@@ -200,7 +202,10 @@ async function loadPool() {
     const res = await request.get('/px/getPanelConfig', { params: { panelCode: props.panelCode } })
     const cfg = res?.data ?? res
     const fields = (cfg?.detail?.tabs?.[0]?.fields || []).filter((f) => f && f.dataName)
-    pool.value = fields.map((f) => ({ label: f.dataName, dataType: f.dataType, width: f.width }))
+    // 项目归属为行分组标记，手机照片由附件控件单独承载，均不可复用为录入列。
+    pool.value = fields.filter((f) => f.dataName !== '项目归属' && f.dataType !== '附件')
+      .map((f) => ({ label: f.dataName, dataType: f.dataType, width: f.width }))
+    headerKeys.value = (cfg?.dataSchema?.fields || []).map((f) => f.dataName || f.code)
   } catch (e) {
     pool.value = []
     poolError.value = e?.response?.data?.message || e?.message || String(e)
@@ -226,6 +231,7 @@ const groupNames = computed(() => {
 
 /** 改已有模版：content 能解析就用它，否则按"还没设计"给一套 6 列基础表 */
 async function openEdit(entry) {
+  adding.value = false
   mode.value = 'edit'
   entryId.value = Number(entry?.id) || null
   item.value = str(entry?.item)
@@ -242,6 +248,7 @@ async function openEdit(entry) {
 
 /** 新增模版：名字由列表侧先问好；列先给 6 列基础表 */
 async function openCreate(name) {
+  adding.value = false
   mode.value = 'create'
   entryId.value = null
   item.value = str(name)
@@ -263,14 +270,11 @@ function startAdd() {
     return
   }
   adding.value = true
-  addMode.value = nextFreeFieldExists() ? 'new' : 'reuse'
+  addMode.value = 'new'
   addKey.value = freeFields.value[0]?.label || ''
   addLabel.value = ''
   addType.value = '文本'
   addDict.value = ''
-}
-function nextFreeFieldExists() {
-  return freeFields.value.length > 0
 }
 
 /** 加入一列：新建自定义列 = 先记 pending，保存时再登记成动态字段（不留下没用的字段行） */
@@ -284,14 +288,14 @@ function confirmAdd() {
   }
   const label = str(addLabel.value)
   if (!label) return ElMessage.warning(tt('列名不能为空'))
-  if (pool.value.some((f) => f.label === label) || rows.value.some((r) => r.key === label)) {
+  if (pool.value.some((f) => f.label === label) || rows.value.some((r) => str(r.label) === label)) {
     return ElMessage.warning(tt('这个名称已经有字段了，换个名字，或用「复用已登记字段」'))
   }
   if (addType.value === '下拉框' && !str(addDict.value)) return ElMessage.warning(tt('下拉框要给词表（逗号分隔）'))
   rows.value = [
     ...rows.value,
     {
-      key: label,
+      key: spikeWaterColumnKey(label, ['项目归属', '手机照片', ...headerKeys.value, ...pool.value.map((f) => f.label), ...rows.value.map((r) => r.key)]),
       label,
       w: addType.value === '日期' ? 110 : 90,
       pending: true,
@@ -368,7 +372,8 @@ async function registerField(row) {
 async function save() {
   if (!item.value) return ElMessage.warning(tt('模版名称不能为空'))
   const v = validateTemplate(rows.value, pool.value)
-  if (!v.ok) return ElMessage.warning(v.errors[0])
+  if (!v.ok) return ElMessage.warning(v.errors[0].startsWith('列名重复')
+    ? tt('这个名称已经有字段了，换个名字，或用「复用已登记字段」') : tt(v.errors[0]))
   saving.value = true
   try {
     // 1) 本次新建的列先登记成字段（这样列 key 才是能落库的字段名）

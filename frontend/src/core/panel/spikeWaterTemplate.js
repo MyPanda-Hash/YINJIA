@@ -15,7 +15,7 @@
  * 【两种列】
  *   · 已登记字段：key = 该字段在 yj_field 里的 label（后端按 label→列名映射落库），
  *     用户可另给一个显示名（label ≠ key 也安全：显示用 label，存值用 key）。
- *   · 自定义列：key = 用户起的名字，保存时先调 /px/extField/add 登记成动态字段
+ *   · 自定义列：创建时分配独立的合规 key，保存时先调 /px/extField/add 登记成动态字段
  *     （后端自动绑一个空闲「备用N」列）—— 所以保存前它带 pending:true，
  *     校验放行，但 layoutContent **不写** pending。
  */
@@ -37,6 +37,18 @@ export const PREFERRED_KEYS = [
 ]
 
 const str = (v) => (v === null || v === undefined ? '' : String(v).trim())
+const comparable = (v) => str(v).normalize('NFKC').toLowerCase()
+
+/** 表头允许 40%、mg/L、括号和空格。只在新增时分配数据键，之后改表头不再改键。 */
+export function spikeWaterColumnKey(label, occupied = []) {
+  const used = new Set(occupied.map(comparable))
+  const name = str(label)
+  if (/^[\u3400-\u9fff][\u3400-\u9fffA-Za-z0-9_]{0,59}$/.test(name) && !used.has(comparable(name))) return name
+  const stem = '加标水列' + name.normalize('NFKC').replace(/%/g, '百分比').replace(/[^\u3400-\u9fffA-Za-z0-9]/g, '').slice(0, 42)
+  let key = stem
+  for (let n = 2; used.has(comparable(key)); n++) key = stem + '_' + n
+  return key
+}
 const widthOf = (f) => {
   const w = Number(f?.width)
   return w > 0 ? w : 90
@@ -119,8 +131,8 @@ export function validateTemplate(cols = [], pool = []) {
       errors.push(`第 ${n} 列还没有绑定数据列（这一列的值存不进单据）`)
     }
     if (label) {
-      if (seenLabel.has(label)) errors.push(`列名重复：「${label}」`)
-      else seenLabel.set(label, n)
+      if (seenLabel.has(comparable(label))) errors.push(`列名重复：「${label}」`)
+      else seenLabel.set(comparable(label), n)
     }
     if (key) {
       if (seenKey.has(key)) errors.push(`数据列重复：「${key}」（两列抢同一列会互相覆盖）`)

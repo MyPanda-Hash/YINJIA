@@ -320,6 +320,7 @@
           :panel-code="panelCode"
           :head="cur" :fields="sheetAllFields" :editable="draftEditable && !annOn"
           :metadata="cfgCache?.metadata || {}"
+          :can-edit-groups="canConfigFields(user, panelCode)"
           :detail-fields="sheetDetailFields"
           @dirty="markInlineDirty"
           @refresh-config="onFieldEditRefresh"
@@ -351,6 +352,7 @@
           <RecordSheetPanels
             ref="approvalSheetRef"
             :head="cur" :fields="sheetAllFields" :detail-fields="sheetDetailFields" :editable="draftEditable && !annOn" :panel-code="panelCode"
+            :metadata="cfgCache?.metadata || {}" :can-edit-groups="canConfigFields(user, panelCode)"
             :my-dept-rows="changeDeptRows" :dept-lock-all="user.isAdmin === true && !changeSignoffFillOpen" :dept-fill-open="changeRowEditOpen"
             @dirty="markInlineDirty"
             @refresh-config="onFieldEditRefresh"
@@ -2092,12 +2094,13 @@
           <div class="ds-doc-wrap" v-loading="dsActive.loading">
             <DataRecordSheet
               v-if="dsActive.doc && dsActive.panelCode === 'RD_FILTER_EFF'"
-              :head="dsActive.doc" :fields="dsActive.headerFields" :editable="false"
-              :detail-fields="dsActive.detailFields || []"
+              :head="dsActive.doc" :fields="dsActive.allFields" :editable="false"
+              :detail-fields="dsActive.detailFields || []" :metadata="dsActive.metadata || {}"
             />
             <RecordSheetPanels
               v-else-if="dsActive.doc"
               :head="dsActive.doc" :fields="dsActive.allFields" :editable="false" :panel-code="dsActive.panelCode"
+              :detail-fields="dsActive.detailFields || []" :metadata="dsActive.metadata || {}"
             />
             <div v-else class="mod-log-empty">{{ tt('加载中…') }}</div>
           </div>
@@ -3102,6 +3105,7 @@ import ProdDocListSheet from './ProdDocListSheet.vue'
 import DataRecordSheet from './DataRecordSheet.vue'
 import RecordSheetPanels from './RecordSheetPanels.vue'
 import { recordSheetConfigs } from './recordSheetConfigs'
+import { groupTitle, recordExportHeaders } from '@core/sheet/recordGroupLabels.js'
 // 单据预览卡片的摘要口径（2026-11-11）：按面板挑「最主要的信息」，纯函数 + 单测
 import {
   isFullPreviewPanel, previewLineText, previewSummaryOf, resolvePreviewOwnerKey,
@@ -7197,7 +7201,7 @@ const DOC_RAIL_PANELS = {
   //   QC_JJF   → 物料编码 | 批次号   :紧急放行按物料批次放行;
   //   QC_SCP   → 物料编码 | 物料批次 :试产材料使用申请同族;
   //   QC_LYB   → 供应商   | 物料编码 :来料异常分析报告是供应商来料问题;
-  //   QC_SCY   → 产品/物料编码      :生产异常分析报告只按产品/物料定位(表头无客户/供应商)。
+  //   QC_SCY   → 工单号 | 工单行号 | 产品/物料编码，区分同工单的不同行。
   QC_TC_IN: ['供应商', '采购单号'],
   QC_BHG: ['客户名称', '产品名称'],
   QC_BHC: ['产品编码'],
@@ -7207,7 +7211,7 @@ const DOC_RAIL_PANELS = {
   QC_JJF: ['物料编码', '批次号'],
   QC_SCP: ['物料编码', '物料批次'],
   QC_LYB: ['供应商', '物料编码'],
-  QC_SCY: ['产品/物料编码'],
+  QC_SCY: ['工单号', '工单行号', '产品/物料编码'],
   // ── 2026-10-21 用户口径 ──
   // 「为当前的制程检验单、首件检验单,以及成品检验单增加目录。都添加在左侧部分。」
   // ⇒ 三张工序检验单补齐同款左「单据选择」栏(单号 | 日期 | 中间列 | 审核状态),点行即切单。
@@ -10471,8 +10475,16 @@ async function exportSheetExcel() {
       if (!Array.isArray(rows) || !rows.length) continue
       const cols = (t.fields || []).filter((f) => !f.hidden && (f.dataName || f.code))
       aoa.push([`${t.label || t.key}（${rows.length} ${tt('行')}）`])
-      aoa.push(cols.map((f) => f.displayName || f.dataName || f.code))
-      for (const r of rows) aoa.push(cols.map((f) => String(r[f.dataName || f.code] ?? '')))
+      const panel = panelCode.value
+      const meta = cfgCache.value?.metadata
+      aoa.push(EXT_COL_ADMIN_PANELS.has(panel)
+        ? recordExportHeaders(panel, recordSheetConfigs[panel]?.dataTables, cols, meta, tt)
+        : cols.map((f) => f.displayName || f.dataName || f.code))
+      for (const r of rows) aoa.push(cols.map((f) => {
+        const key = f.dataName || f.code
+        const value = String(r[key] ?? '')
+        return panel === 'RD_MINERAL' && key === '指标' ? groupTitle(meta, value, tt) : value
+      }))
       aoa.push([])
     }
     const ws = XLSX.utils.aoa_to_sheet(aoa)
@@ -12305,6 +12317,11 @@ function validateInlineDraft() {
 async function saveInlineDraft(buttonName = '保存', { silent = false, skipValidation = false, reason = '' } = {}) {
   // changeRowEditOpen：会签中 / 已生效后由会签人填本部门行，也要能走保存（服务端只写明细）
   if ((!draftEditable.value && !changeRowEditOpen.value) || inlineSaving.value) return false
+  // 输入产品编号后直接点保存，先等失焦查询和覆盖确认完成，避免旧物料跟着新编号落库。
+  if (panelCode.value === 'RD_PROD_INFO' && approvalSheetRef.value?.commitAssembly) {
+    const editing = cur.value
+    if (!await approvalSheetRef.value.commitAssembly() || editing !== cur.value || inlineSaving.value) return false
+  }
   // 归档单据「修改单据」后的保存 = 保存修改(2026-11-06 用户口径「修改完成点击保存回到归档状态」):
   //   后端 saveDirectModify 落库后立刻做 修改记录 diff 收尾并把状态拨回 已归档 —— 不能走普通「保存」,
   //   那样只会停在 修改中。
@@ -13419,8 +13436,9 @@ async function selectDataSheet(r) {
     const payload = d?.data || {}
     const doc = { ...(payload.data || {}), detail: payload.detailData || {} }
     const headerFields = cfg?.dataSchema?.fields || []
-    const allFields = [...headerFields, ...((cfg?.detail?.tabs?.[0]?.fields) || [])]
-    dsActive.value = { ...r, loading: false, doc, headerFields, allFields }
+    const detailFields = cfg?.detail?.tabs?.[0]?.fields || []
+    const allFields = [...headerFields, ...detailFields]
+    dsActive.value = { ...r, loading: false, doc, headerFields, detailFields, allFields, metadata: cfg.metadata }
   } catch (e) {
     dsActive.value = { ...r, loading: false, doc: null, headerFields: [], allFields: [] }
     ElMessage.error(engine.errMsg(e) || tt('查询失败'))

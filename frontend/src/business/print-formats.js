@@ -382,114 +382,53 @@ function deliveryNoteData(lines) {
   }
   return {
     printRows,
-    tax: printRows.some((l) => Number(l['税率%']) > 0) ? '是' : '否',
     pad: Math.max(0, 4 - printRows.length),
     totalQty: sumKeepScale(printRows.map((l) => l['数量'])) ?? 0,
   }
 }
 
-/**
- * 采购订单·无金额版 = **送货单**(2026-09-28 是"采购订单另一种版式",2026-11-11 用户改名):
- *   「打印无金额的采购订单报表名字改为送货单。送货单下方不需要写供方和需方。」
- *   ⇒ ① 纸面标题 `送货单`(打印层文档名也改);② **不印供方/需方签章框**;
- *   其余与采购订单同款:品牌行、信息区(付款方式/是否含税)、注意事项;行表无 单价/小计,
- *   总计行只留数量合计。
- *   **2026-12-15 用户口径「供应商打印的送货单不要带二维码」**:单张与合单都不再出页头二维码
- *   (配送单原本也没有二维码,只有物料标识卡/材料码等其它版式按各自口径出码)。
- *   **2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,有金额那一行保持不变」**:
- *   送货单行表**去掉「交期要求」列**(原来印 行.预计到货日期,缺省回落单头交货日期);
- *   有金额版({@link printPuOrder})保持不变。行表 = 物料编码/物料名称/粉料规格及要求/单位/数量/备注。
- * @param doc  头数据(同 printPuOrder)
- * @param lines 行数据(同 printPuOrder:物料编码/物料名称/规格型号/单价/单位/数量/金额/预计到货日期/备注)
- * @param {{onDone?:Function}} [opts] 打印层摘掉后回调一次(同 printPuOrder)
- * @return {Promise<boolean>} true=已交给打印层
- */
-export async function printPuOrderNoAmount(doc, lines, opts) {
-  const { printRows, tax, pad, totalQty } = deliveryNoteData(lines)
-  // 2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,有金额那一行保持不变」:
-  //   送货单(单张 + 合单)行表**不再印「交期要求」列**(原来取 行.预计到货日期,缺省回落单头交货日期);
-  //   有金额版(printPuOrder)原样保留。列从 7 → 6,补空行/合计行同步减一格。
-  const trs = printRows.map((l) => '<tr>'
+/** 无金额送货单。单张和合单共用八列，订单归属印在每一行，签收栏留给收货人。 */
+export function deliveryNoteHtml(doc, lines, opts) {
+  const { printRows, pad, totalQty } = deliveryNoteData(lines)
+  const headings = ['序号', '订单编号', '物料编码', '物料名称', '物料规格', '单位', '数量', '备注']
+  const trs = printRows.map((l, index) => '<tr>'
+    + `<td class="c">${index + 1}</td><td class="no">${esc(l['来源订单号'] || doc['单据编号'])}</td>`
     + `<td>${esc(l['物料编码'])}</td><td>${esc(l['物料名称'])}</td><td>${esc(l['规格型号'])}</td>`
-    + `<td>${esc(l['单位'])}</td><td class="r">${esc(fmtNum(l['数量']))}</td>`
-    + `<td>${esc(l['备注'])}</td></tr>`).join('')
-    + Array.from({ length: pad }, () => '<tr>' + Array.from({ length: 6 },
-        (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>').join('')
-  const body = puSheetCss(opts)
-    + PU_BRAND_HTML
+    + `<td>${esc(l['单位'])}</td><td class="r">${esc(fmtNum(l['数量']))}</td><td>${esc(l['备注'])}</td></tr>`
+  ).join('') + '<tr><td>&nbsp;</td>'.concat('<td></td>'.repeat(headings.length - 1), '</tr>').repeat(pad)
+  return puSheetCss(opts)
+    + '<style>.head .info .address{grid-column:1/-1}.receipt{margin:9px 0 0;font-size:13px;break-inside:avoid}'
+    + '.receipt span{display:inline-block;width:150px;border-bottom:1px solid;min-height:1em}'
+    + 'th:first-child{width:6%}th:nth-child(2){width:17%}th:nth-child(5){width:18%}th:nth-child(6){width:7%}'
+    + 'th:nth-child(7){width:10%}tr{break-inside:avoid}</style>'
     + '<h1>送货单</h1>'
     + '<div class="head"><div class="info">'
-    + `<span class="f">订单编号：<span class="v">${esc(doc['单据编号'])}</span></span>`
-    + `<span class="f">下单日期：<span class="v">${esc(fmtDate(doc['单据日期']))}</span></span>`
-    + `<span class="f">供应商编号：<span class="v">${esc(doc['供应商编码'])}</span></span>`
-    + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'])}</span></span>`
-    + `<span class="f">付款方式：<span class="v s">${esc(doc['付款方式'])}</span></span>`
-    + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
+    + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'] || doc['供应商名称'])}</span></span>`
+    + `<span class="f">送货日期：<span class="v">${esc(fmtDate(doc['送货日期']))}</span></span>`
+    + `<span class="f address">送货地址：<span class="v">${esc(doc['送货地址'])}</span></span>`
     + '</div></div>'
     + puTableOpen(opts)
-    + ['物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '备注']
-        .map((h) => `<th>${esc(h)}</th>`).join('')
+    + headings.map((h) => `<th>${esc(h)}</th>`).join('')
     + '</tr></thead><tbody>' + trs
-    + `<tr class="sum"><td colspan="4" class="c">总　计</td>`
-    + `<td class="r">${esc(fmtNum(totalQty))}</td>`
-    + '<td></td></tr>'
-    + '</tbody></table>'
+    + '<tr class="sum"><td colspan="6" class="c">总　计</td>'
+    + `<td class="r">${esc(fmtNum(totalQty))}</td><td></td></tr></tbody></table>`
+    + '<div class="receipt">签收人：<span></span></div>'
     + PU_NOTES_HTML
-    // ⚠ 无供方/需方签章框(2026-11-11 用户口径「送货单下方不需要写供方和需方」)
-  const ok = printInPage('送货单-' + (doc['单据编号'] || doc['单号'] || doc['编号'] || ''), body, opts)
+}
+
+function printDelivery(doc, lines, opts, prefix) {
+  const title = prefix + (doc['单据编号'] || doc['单号'] || doc['编号'] || '')
+  const ok = printInPage(title, deliveryNoteHtml(doc, lines, opts), opts)
   if (!ok) alert(PRINT_FAIL_MSG)
   return ok
 }
 
-/**
- * 采购订单·送货单·**合单版**(2026-12-07 用户口径「无金额打印(送货单)也需要有和合单生单一样的功能」)
- *
- * <p>与单张送货单同一套版面(CSS/品牌/注意事项),差别只有两处:
- * <ol>
- *   <li>抬头「订单编号」= 本次合单的**全部订单号**(`、` 连接),并注明张数;</li>
- *   <li>行表多一列 **订单编号** —— 合单后只靠单号才知道这行原来属于哪张订单。</li>
- * </ol>
- * 赠品独立一行。
- * **2026-12-15 与单张送货单同批去二维码**(供应商打印的送货单不要二维码)。
- * **2026-12-16 与单张送货单同批去掉「交期要求」列**(用户口径「供应商打印无金额送货单的时候
- * 不要交期要求那一行,有金额那一行保持不变」)⇒ 行表 7 列 = 订单编号/物料编码/物料名称/
- * 粉料规格及要求/单位/数量/备注。
- */
+export async function printPuOrderNoAmount(doc, lines, opts) {
+  return printDelivery(doc, lines, opts, '送货单-')
+}
+
 export async function printPuDeliveryNoteMerged(doc, lines, opts) {
-  const { printRows, tax, pad, totalQty } = deliveryNoteData(lines)
-  const orderNos = [...new Set(printRows.map((l) => String(l['来源订单号'] || '').trim()).filter(Boolean))]
-  const padRow = '<tr>' + Array.from({ length: 7 }, (_, i) => (i === 0 ? '<td>&nbsp;</td>' : '<td></td>')).join('') + '</tr>'
-  // 2026-12-16 与单张送货单同批:合单纸面也不再印「交期要求」列(有金额版不动) ⇒ 8 → 7 列
-  const trs = printRows.map((l) => '<tr>'
-    + `<td class="no">${esc(l['来源订单号'])}</td>`
-    + `<td>${esc(l['物料编码'])}</td><td>${esc(l['物料名称'])}</td><td>${esc(l['规格型号'])}</td>`
-    + `<td>${esc(l['单位'])}</td><td class="r">${esc(fmtNum(l['数量']))}</td>`
-    + `<td>${esc(l['备注'])}</td></tr>`).join('')
-    + Array.from({ length: pad }, () => padRow).join('')
-  const headNo = orderNos.length ? orderNos.join('、') : String(doc['单据编号'] || '')
-  const body = puSheetCss(opts)
-    + PU_BRAND_HTML
-    + '<h1>送货单</h1>'
-    + '<div class="head"><div class="info">'
-    + `<span class="f">订单编号：<span class="v w">${esc(headNo)}</span></span>`
-    + `<span class="f">合单张数：<span class="v s">${orderNos.length || 1}</span></span>`
-    + `<span class="f">下单日期：<span class="v">${esc(fmtDate(doc['单据日期']))}</span></span>`
-    + `<span class="f">供应商编号：<span class="v">${esc(doc['供应商编码'])}</span></span>`
-    + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'])}</span></span>`
-    + `<span class="f">是否含税：<span class="v s">${tax}</span></span>`
-    + '</div></div>'
-    + puTableOpen(opts)
-    + ['订单编号', '物料编码', '物料名称', '粉料规格及要求', '单位', '数量', '备注']
-        .map((h) => `<th>${esc(h)}</th>`).join('')
-    + '</tr></thead><tbody>' + trs
-    + `<tr class="sum"><td colspan="5" class="c">总　计</td>`
-    + `<td class="r">${esc(fmtNum(totalQty))}</td>`
-    + '<td></td></tr>'
-    + '</tbody></table>'
-    + PU_NOTES_HTML
-  const ok = printInPage('送货单-合单-' + (headNo || ''), body, opts)
-  if (!ok) alert(PRINT_FAIL_MSG)
-  return ok
+  return printDelivery(doc, lines, opts, '送货单-合单-')
 }
 
 /**

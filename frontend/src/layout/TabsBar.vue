@@ -156,7 +156,7 @@ async function closeAllGuarded() {
 
 function closeAll() {
   tabs.closeAll()
-  router.replace('/dashboard')
+  router.replace(tabs.active)
 }
 
 function onMore(cmd) {

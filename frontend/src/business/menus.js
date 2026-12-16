@@ -716,57 +716,30 @@ export const menuTree = [
     icon: 'CircleCheck',
     children: [
       {
-        // 来料品质(流程图·采购支线:检验;暂收入库单已下线,暂收角色由「库存核算·送料暂收单」承接)
-        // 不合格品处理单(来料)(2026-09-21 建为「特采单」,2026-10-19 曾迁到采购管理,2026-11-28 迁回本组并正名):
-        // 独立面板 QC_TC_IN / 独立表 qc_tc_in / 前缀 TCI,同一张 YJ-QR-60 表单 ——
-        // 用户口径「先将特采单改为不合格品处理单（来料），放在品质的来料检验里面」。
-        // 待检验目录(2026-09-22 建为「检验目录」,2026-11-11 改名):QC_CATALOG 单单据面板(方式对照 RD_PROGRESS),
-        // 《品质资料 2026.09.19.xlsx》检验目录页签一比一;改名后**只显示待检验(正在检验中)的行**,
-        // 已完成检验的记录到下面的「检验数据记录明细表」查(面板编码/路径/权限一个字节没动)。
-        code: 'incoming', title: '来料品质', children: [
-          // 来料品质流程监控(2026-11-12 建,原名「品质流程监控」;2026-11-20 用户口径改名 —— 它只管来料这一条
-          // 采购支线,叫「品质流程监控」会让人以为覆盖全部品质流程):
-          // 页面级虚拟面板 QC_FLOW(定义见后端 PagePanelRegistry)⇒ 不进 flatMenus 自动路由,菜单/路由显式注册。
-          // 一行 = 送料暂收单的一条物料行(= 一个来料批次),右侧 送料 →(来料检验单 ∥ 检验数据记录)→ 入库,
-          // 节点带单号/状态/日期;点节点跳对应面板定位该单,**没有该面板查看权时只提示不跳**。
-          { code: 'qcFlowMonitor', title: '来料品质流程监控', path: '/qc/flowMonitor', icon: 'DataLine', panelCode: 'QC_FLOW' },
-          { code: 'qcInsp', title: '来料检验单', path: '/panelx/list/QC_INSP', icon: 'Search', panelCode: 'QC_INSP', operationName: '新增流程' },
-          // 🔴 不合格品处理单(来料)曾挂在这里(2026-11-28 用户口径「放在品质的来料检验里面」);
-          //   2026-12-08 用户口径「帮我将当前的不合格处理单移动到质量单据中」⇒ 入口搬到
-          //   品质管理 > 质量单据 末尾(见下方 qcDoc 组)。面板 QC_TC_IN / 路径 / 表 qc_tc_in /
-          //   前缀 TCI / 权限行仍然一个字节没动,只改导航父节点。
-          { code: 'qcCatalog', title: '待检验目录', path: '/panelx/list/QC_CATALOG', icon: 'Notebook', panelCode: 'QC_CATALOG' },
-          // 检验数据记录(2026-09-22):纸张式检验报告 YJ-QR-96,版式对照《品质资料 2026.09.19.xlsx》「检验数据记录模版」;
-          // 待检验目录行上的批次号 📄 可按物料批次查阅本面板的报告。
-          { code: 'qcInspRec', title: '检验数据记录', path: '/panelx/list/QC_INSP_REC', icon: 'Document', panelCode: 'QC_INSP_REC', operationName: '新增流程' },
-          // 检验数据记录（自制）(2026-12-04 自制物料检验链路,SPEC §4.1):**紧跟来料那条**,同一张 YJ-QR-96
-          // 纸面(QcInspRecSheet 的 variant='self'),独立面板 QC_SELF_INSP_REC / 独立表 qc_self_insp_rec /
-          // 前缀 ZZJY。单子不是手工新建的 —— 保存「自制料-制程记录」时后端自动按主批次生成一张
-          // (SelfmadeInspService.ensureRecord),这里给检验人员一个入口去打开/填检验项/审批。
-          // 审批通过 → 产成品入库单(合格数量>0) / 不合格品处理单(自制物料)(检验结论=不合格)。
-          { code: 'qcSelfInspRec', title: '检验数据记录（自制）', path: '/panelx/list/QC_SELF_INSP_REC', icon: 'Document', panelCode: 'QC_SELF_INSP_REC', operationName: '新增流程' },
-          // 待检验目录（自制）(2026-12-04 用户口径:「检验数据记录（自制）也要增加一个待检验目录（自制）,
-          // 不使用原有的待检验目录防止冲突」):独立只读面板 QC_SELF_CATALOG / 视图 v_qc_self_catalog,
-          // 一行 = 一张仍在检验中的自制记录(草稿/审批中);已审核的到下面的「检验数据记录明细表（自制）」查。
-          // 2026-12-05 改成**单据式只读纸张目录**(参照来料 QC_CATALOG):纸张 + 类别归块 + 单号 📄/↗ + 整张打印。
-          { code: 'qcSelfCatalog', title: '待检验目录（自制）', path: '/panelx/list/QC_SELF_CATALOG', icon: 'Notebook', panelCode: 'QC_SELF_CATALOG' },
-          // 检验数据记录明细表（自制）(2026-12-05 用户口径:「这个增加后需要一个数据记录表列表(自制)，
-          // 同样参照当前的来料检验的列表实现」):平表只读报表,一行 = 一张 ZZJY 记录,
-          // 数据来自视图 v_qc_self_insp_rec_detail(见 tools/migrate-selfmade-insp-rec-detail-20261205.sql)。
-          { code: 'qcSelfInspRecDetail', title: '检验数据记录明细表（自制）', path: '/panelx/list/QC_SELF_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
-          // 检验数据记录明细表(2026-11-11 用户口径):检验数据记录的可查询明细表 —— 一行 = 一条检验数据记录,
-          // 带 来料检验单号+行号 / 检验数据记录单号 / 采购订单号+行号 / 送料暂收单号+行号 / 采购入库单号+行号;
-          // 前两个可点跳转,后三组只显示不跳(「只有上面两个才用」),50 行一页。
-          // 平表只读报表:视图 v_qc_insp_rec_detail,见 tools/migrate-qc-pending-detail-20261111.sql。
-          { code: 'qcInspRecDetail', title: '检验数据记录明细表', path: '/panelx/list/QC_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_INSP_REC_DETAIL' },
-          // 来料检验要求(2026-09-22):《品质资料 2026.09.19.xlsx》折叠棉~PP棉 7 张检验要求表,
-          // 档案式整表面板(规格书式页签+Excel 复刻表格,非翻页单据),行按物料类别分流 7 页签
+        // 原来料品质按用途分组。沿用各入口的权限、路由和操作，菜单快照由 20261216 迁移定向调整。
+        code: 'qcStandards', title: '检验规范', children: [
+          { code: 'qcAssemblySpec', title: '来料检验规范（组装）', path: '/qc/assemblySpec', icon: 'FolderOpened', panelCode: 'RD_SHARE_FILE' },
+          { code: 'qcMaterialSpec', title: '来料检验规范（材料）', path: '/qc/materialSpec', icon: 'FolderOpened', panelCode: 'RD_SHARE_FILE' },
           { code: 'qcInspReq', title: '来料检验要求', path: '/panelx/list/QC_INSP_REQ', icon: 'Grid', panelCode: 'QC_INSP_REQ' },
-          // 来料检验要求(系列)(2026-10-04 用户口径):表太多不再挤在一个面板 ⇒ 拆出 10 张**全自定义**表
-          // (阻垢系列/BK材料系列/除重金属系列/矿化(碱性)系列/抑菌系列/载银系列/炭粉/胶粉/矿化料/原料来料);
-          // 与「来料检验要求」同构:每张表各自加自定义列(每表 20 个扩展位)、可带父字段(分组表头)、
-          // 检验数据记录按物料编码一起带入(只带子字段)。页签集由 物料类别 词典决定,加页签只改词典。
-          { code: 'qcInspReqSeries', title: '来料检验要求(系列)', path: '/panelx/list/QC_INSP_REQ_SERIES', icon: 'Grid', panelCode: 'QC_INSP_REQ_SERIES' },
+          { code: 'qcInspReqSeries', title: '来料检验要求（系列）', path: '/panelx/list/QC_INSP_REQ_SERIES', icon: 'Grid', panelCode: 'QC_INSP_REQ_SERIES' },
+        ],
+      },
+      {
+        code: 'qcMonitoring', title: '流程监控及数据汇总', children: [
+          { code: 'qcFlowMonitor', title: '来料品质流程监控（外部来料）', path: '/qc/flowMonitor', icon: 'DataLine', panelCode: 'QC_FLOW' },
+          { code: 'qcInspRecDetail', title: '检验数据记录明细表', path: '/panelx/list/QC_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_INSP_REC_DETAIL' },
+          { code: 'qcSelfInspRecDetail', title: '检验数据记录明细表（自制）', path: '/panelx/list/QC_SELF_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
+          { code: 'qcIncomingSummary', title: '检验数据汇总表（外部来料）', path: '/qc/incomingSummary', icon: 'DataAnalysis', panelCode: 'QC_INSP_REC_DETAIL' },
+          { code: 'qcSelfSummary', title: '检验数据汇总表（自制）', path: '/qc/selfSummary', icon: 'DataAnalysis', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
+        ],
+      },
+      {
+        code: 'incoming', title: '检验数据', children: [
+          { code: 'qcInsp', title: '来料检验单（外部来料）', path: '/panelx/list/QC_INSP', icon: 'Search', panelCode: 'QC_INSP', operationName: '新增流程' },
+          { code: 'qcInspRec', title: '检验数据记录（外部来料）', path: '/panelx/list/QC_INSP_REC', icon: 'Document', panelCode: 'QC_INSP_REC', operationName: '新增流程' },
+          { code: 'qcCatalog', title: '待检验目录（外部来料）', path: '/panelx/list/QC_CATALOG', icon: 'Notebook', panelCode: 'QC_CATALOG' },
+          { code: 'qcSelfInspRec', title: '检验数据记录（自制）', path: '/panelx/list/QC_SELF_INSP_REC', icon: 'Document', panelCode: 'QC_SELF_INSP_REC', operationName: '新增流程' },
+          { code: 'qcSelfCatalog', title: '待检验目录（自制）', path: '/panelx/list/QC_SELF_CATALOG', icon: 'Notebook', panelCode: 'QC_SELF_CATALOG' },
         ],
       },
       {

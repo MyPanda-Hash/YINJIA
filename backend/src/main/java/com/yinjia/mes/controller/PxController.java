@@ -373,7 +373,7 @@ public class PxController {
         if (body.get("lines") instanceof List<?> l) {
             for (Object o : l) if (o instanceof Map<?, ?> m) lines.add(new LinkedHashMap<>((Map<String, Object>) m));
         }
-        return ApiResult.ok(puPrint.print(orderNo, format, lines, currentUser()));
+        return ApiResult.ok(puPrint.print(orderNo, format, lines, currentUser(), body));
     }
 
     /**
@@ -413,7 +413,7 @@ public class PxController {
         }
         if (orders.isEmpty()) throw new IllegalArgumentException("请至少选择一张采购订单");
         for (String no : puPrint.orderNosOf(orders)) requirePrintRecordAccess(no);
-        return ApiResult.ok(puPrint.printMerged(orders, currentUser()));
+        return ApiResult.ok(puPrint.printMerged(orders, currentUser(), body));
     }
 
     /**
@@ -424,7 +424,7 @@ public class PxController {
     public ApiResult<Map<String, Object>> puPrintTwin(@RequestBody Map<String, Object> body) {
         String docNo = String.valueOf(body.getOrDefault("docNo", ""));
         requirePrintRecordAccessByPrintDoc(docNo);
-        return ApiResult.ok(puPrint.twinPrint(docNo, currentUser()));
+        return ApiResult.ok(puPrint.twinPrint(docNo, currentUser(), body));
     }
 
     /** 重打:同一张打印记录原样再打一遍(只累加打印次数,不新增记录) */
@@ -1853,6 +1853,9 @@ public class PxController {
         perm.requirePanelRead(panelCode);
         String rowLabel = String.valueOf(body.getOrDefault("rowLabel", ""));
         List<Map<String, Object>> cols = (List<Map<String, Object>>) body.getOrDefault("cols", List.of());
+        if (cols.stream().anyMatch(c -> String.valueOf(c.get("key")).trim().startsWith("父表头："))) {
+            perm.requireFieldConfig(panelCode);
+        }
         configService.saveRowLabels(panelCode, rowLabel, cols);
         return ApiResult.ok(null);
     }

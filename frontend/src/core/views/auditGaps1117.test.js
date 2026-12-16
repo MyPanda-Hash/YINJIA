@@ -38,10 +38,16 @@ test('① 炭棒工艺管控清单有「审核人」格：纸面只读 + 库列 
   assert.match(qs, /"RD_MOLD_PROC"\.equals\(panelCode\)/, 'RD_MOLD_PROC 也要进"表内审核人为准"例外')
 })
 
-test('② 主要性能描述按标准库渲染 + 元数据迁移', () => {
+test('② 主要性能描述改回可增高文本域，保留旧标准库和规格书数据键', () => {
   const sec = recordSheetConfigs.RD_PROD_INFO.sections.find((s) => s.bar === '四、特殊性能描述')
   const row = sec.rows[0].pairs.find((p) => p.key === '主要性能描述')
-  assert.equal(row.type, 'select', '要按 select 渲染（否则标准库维护入口不出现）')
+  assert.equal(row.type, 'textarea')
+  assert.equal(row.autoGrow, true)
+  assert.equal(row.max, 1000)
+  const mig = readFileSync(new URL('../../../../tools/migrate-rd-sheet-order-20261216.sql', import.meta.url), 'utf8')
+  assert.match(mig, /SET data_type=N'多行文本', dict_sql=NULL/)
+  assert.match(mig, /col_name=N'特殊性能描述'/)
+  assert.doesNotMatch(mig, /DELETE FROM|DROP TABLE/)
 
   assert.match(perfMig, /SET data_type = N'标准库', dict_sql = N'prod\.perf'/, '字段改标准库')
   assert.match(perfMig, /EXEC sp_executesql @seed/, '种库必须动态 SQL（两账套 schema 不同步）')

@@ -35,9 +35,20 @@ export const useTabsStore = defineStore('tabs', {
     return {
       tabs: [{ ...home, affix: true }],
       active: home.path,
+      accountHome: null,
     }
   },
   actions: {
+    setAccountHome(entry) {
+      const previous = this.accountHome || homeTab()
+      this.accountHome = entry ? { path: entry.path, title: entry.title } : null
+      const next = this.accountHome || homeTab()
+      if (previous.path !== next.path) {
+        this.tabs = this.tabs.filter(t => t.path !== previous.path)
+        if (this.active === previous.path) this.active = next.path
+      }
+      this.ensureHome()
+    },
     /**
      * 首页页签是**不变量**(2026-11-30 用户报障:「明明已经到桌面了,上面还是显示是退料单」)。
      *
@@ -50,7 +61,7 @@ export const useTabsStore = defineStore('tabs', {
      * 所以每次开/关/激活页签都先跑这一道:缺了就补回第一位,标题与 affix 一律以 homeTab() 为准。
      */
     ensureHome() {
-      const home = homeTab()
+      const home = this.accountHome || homeTab()
       let t = this.tabs.find((x) => x.path === home.path)
       if (!t) {
         this.tabs.unshift({ ...home, affix: true })
@@ -62,7 +73,7 @@ export const useTabsStore = defineStore('tabs', {
     },
     open(menu) {
       const path = tabKey(menu.path)
-      const homePath = homeTab().path
+      const homePath = (this.accountHome || homeTab()).path
       // 首页:标题/affix 由 homeTab() 说了算,调用方传什么都不许改(见 ensureHome 注释 ①)
       if (path === homePath) {
         this.ensureHome()
@@ -105,7 +116,7 @@ export const useTabsStore = defineStore('tabs', {
       if (tab.affix) return
       this.tabs.splice(idx, 1)
       if (this.active === path) {
-        this.active = this.tabs[Math.min(idx, this.tabs.length - 1)]?.path || homeTab().path
+        this.active = this.tabs[Math.min(idx, this.tabs.length - 1)]?.path || this.ensureHome().path
       }
     },
     closeOthers(path) {
@@ -117,7 +128,7 @@ export const useTabsStore = defineStore('tabs', {
       this.tabs = this.tabs.filter((t) => t.affix)
       // 首页按当前端决定(手机端 = /m),不能硬写 /dashboard —— 那会把手机端送回一个不存在的桌面
       this.ensureHome()
-      const home = homeTab().path
+      const home = (this.accountHome || homeTab()).path
       this.active = this.tabs.some((t) => t.path === home) ? home : (this.tabs[0]?.path || home)
     },
   },

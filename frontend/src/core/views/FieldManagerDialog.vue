@@ -210,7 +210,9 @@ async function retire(f) {
       </div>
       <el-table :data="visibleFields" size="small" max-height="200">
         <el-table-column prop="label" :label="tt('字段名')" min-width="140" />
-        <el-table-column v-if="needTab()" prop="tab" :label="tt('所属页签')" width="130" />
+        <el-table-column v-if="needTab()" prop="tab" :label="tt('所属页签')" width="130">
+          <template #default="{ row }">{{ tt(tabs.find(t => t.value === row.tab)?.label || row.tab) }}</template>
+        </el-table-column>
         <el-table-column v-if="needTab()" prop="parent" :label="tt('父字段(分组)')" width="120" />
         <el-table-column prop="col" :label="tt('承载列')" width="90" />
         <el-table-column prop="dataType" :label="tt('类型')" width="80" />

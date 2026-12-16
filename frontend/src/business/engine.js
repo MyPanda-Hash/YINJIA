@@ -727,8 +727,8 @@ export async function puPrintQuotas(orderNo, format) {
 }
 
 /** 对着另一版式打印(2026-11-09):按现有记录的行/数量用另一版式再出一张,两张互写「对应单号」 */
-export async function puPrintTwin(docNo) {
-  return unwrapStrict(await request.post('/px/puPrint/twin', { docNo }))
+export async function puPrintTwin(docNo, delivery = {}) {
+  return unwrapStrict(await request.post('/px/puPrint/twin', { ...delivery, docNo }))
 }
 
 /** 登记一次打印:返回落纸行(服务端重算数量/小计,前端拿它出纸,保证「记录=纸」同源) */

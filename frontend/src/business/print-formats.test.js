@@ -209,7 +209,7 @@ test('打印订单无金额 = 送货单(2026-11-11 用户口径:报表名改送�
   assert.ok(!html.includes('需　方'), '送货单不印「需　方」框')
   assert.ok(!html.includes('class="sign"'), '签章框整块不出现')
   // ③ 其余与采购订单同款
-  assert.ok(html.includes('付款方式') && html.includes('是否含税'), '信息区保留')
+  assert.ok(html.includes('送货日期') && html.includes('送货地址') && html.includes('签收人'), '按新样张展示收货信息')
   assert.ok(html.includes('注意事项：'), '注意事项块保留')
   // 2026-12-16 用户口径「供应商打印无金额送货单的时候不要交期要求那一行,有金额那一行保持不变」
   assert.ok(!html.includes('<th>交期要求</th>'), '送货单行表不再有「交期要求」列(2026-12-16)')
@@ -238,7 +238,7 @@ test('送货单(单张 + 合单)不再带二维码(2026-12-15 供应商打印口
   html = captured.html
   assert.ok(!html.includes('class="hdqr"'), '合单送货单页头同样不再有二维码位')
   assert.ok(!html.includes('<img'), '合单送货单也不含任何二维码图片')
-  assert.ok(html.includes('合单张数'), '合单抬头仍在')
+  assert.ok(html.includes('送货地址') && !html.includes('下单日期'), '合单与单张使用相同抬头')
   assert.ok(html.includes('<th>订单编号</th>'), '合单行表仍带来源订单号列')
 
   const mod = await import('./print-formats.js')
@@ -255,23 +255,19 @@ test('送货单(单张 + 合单)去掉「交期要求」列;有金额的采购�
   let html = captured.html
   assert.ok(!html.includes('<th>交期要求</th>'), '单张送货单表头没有「交期要求」列')
   assert.ok(!html.includes('2026-10-01'), '行上的预计到货日期也不再印(不只是删标题)')
-  assert.equal((html.match(/<th>/g) || []).length, 6,
-    '表头 6 列 = 物料编码/物料名称/粉料规格及要求/单位/数量/备注')
-  assert.ok(/<tr class="sum"><td colspan="4" class="c">总　计<\/td><td class="r">15<\/td><td><\/td><\/tr>/.test(html),
-    '合计行 6 格与表头对齐(少一列后不能还留两格空)')
-  // 补空行也要跟着减:还按老的 7 格补,纸上会多出一格边框
-  assert.ok((html.match(/<tr><td>&nbsp;<\/td>(?:<td><\/td>){5}<\/tr>/g) || []).length >= 1,
-    '补空行 6 格')
-
-  await printPuDeliveryNoteMerged(PU_DOC, [{ ...PU_LINES[0], 来源订单号: 'PO-2026-09-0001' }])
-  html = captured.html
-  assert.ok(!html.includes('<th>交期要求</th>'), '合单送货单同样没有「交期要求」列')
-  assert.equal((html.match(/<th>/g) || []).length, 7,
-    '合单表头 7 列 = 订单编号 + 单张那 6 列')
-  assert.ok(/<tr class="sum"><td colspan="5" class="c">总　计<\/td><td class="r">10<\/td><td><\/td><\/tr>/.test(html),
-    '合单合计行 7 格与表头对齐')
-  assert.ok((html.match(/<tr><td>&nbsp;<\/td>(?:<td><\/td>){6}<\/tr>/g) || []).length >= 1,
-    '合单补空行 7 格')
+  for (const render of [printPuOrderNoAmount, printPuDeliveryNoteMerged]) {
+    await render({ ...PU_DOC, 送货日期: '2026-12-17', 送货地址: '仓库<&>' }, PU_LINES)
+    html = captured.html
+    assert.deepEqual([...html.matchAll(/<th>(.*?)<\/th>/g)].map(m => m[1]),
+      ['序号', '订单编号', '物料编码', '物料名称', '物料规格', '单位', '数量', '备注'])
+    assert.match(html, /<td colspan="6" class="c">总　计<\/td><td class="r">15<\/td><td><\/td>/)
+    assert.match(html, /<tr><td>&nbsp;<\/td>(?:<td><\/td>){7}<\/tr>/)
+    assert.ok(html.includes('2026-12-17') && html.includes('仓库&lt;&amp;&gt;'))
+    assert.ok(!html.includes('2026-10-01') && !html.includes('2026-09-28'))
+    assert.ok(html.includes('签收人：') && html.includes('5.验收标准'))
+    assert.ok(!html.includes('付款方式') && !html.includes('是否含税'))
+    assert.match(html, /<td class="c">1<\/td><td class="no">PO-2026-09-0001<\/td>/)
+  }
 
   // 有金额版(银嘉采购订单)**保持不变**:列还在、日期照印、合计行格数不变
   printPuOrder(PU_DOC, PU_LINES)
@@ -322,7 +318,7 @@ test('241×140 联单:纸型选联单才追加压缩档;不选一个字节不进
   assert.ok(/th,td\{padding:3px 4px;font-size:12px\}/.test(html), '正文仍是 12px —— 不许为了塞下联单又退回 11px')
   assert.ok(html.includes('page-break-inside:avoid'), '续页时一行不许被劈成两半')
   // 结构/列数不因换纸型而变
-  assert.equal((html.match(/<th>/g) || []).length, 6, '联单仍是 6 列')
+  assert.equal((html.match(/<th>/g) || []).length, 8, '联单仍是 8 列')
 
   // 采购订单(有签章框)= 同一套压缩档,签章框压到 20mm 才装得进 140mm
   printPuOrder(PU_DOC, PU_LINES, { paper: 'ROLL241' })
@@ -331,12 +327,12 @@ test('241×140 联单:纸型选联单才追加压缩档;不选一个字节不进
   assert.ok(html.includes('.sign .box{min-height:20mm'), '签章框压到 20mm(不删,签字位还留着)')
   assert.equal((html.match(/<th>/g) || []).length, 9, '采购订单仍是 9 列')
 
-  // 合单送货单(7 列 + 抬头「订单编号」整串):同样的纸型与压缩档
+  // 合单送货单(八列):同样的纸型与压缩档
   await printPuDeliveryNoteMerged(PU_DOC, [{ ...PU_LINES[0], 来源订单号: 'PO-2026-09-0001' }], { paper: 'ROLL241' })
   html = captured.html
   assert.ok(html.includes('@page{size:241mm 140mm;margin:4mm}'), '合单送货单联单同样 241×140')
   assert.ok(html.includes('.info .v.w{display:block;min-width:0'), '合单抬头多单号仍整格换行(不被撑出纸边)')
-  assert.equal((html.match(/<th>/g) || []).length, 7, '合单仍是 7 列')
+  assert.equal((html.match(/<th>/g) || []).length, 8, '合单仍是 8 列')
   await printPuDeliveryNoteMerged(PU_DOC, PU_LINES, { paper: 'ROLL241P' })
   assert.ok(captured.html.includes('@page{size:140mm 241mm;margin:4mm}'), '联单纵向交换宽高')
   assert.ok(captured.html.includes('<table class="lian">'), '纵向保留联单紧凑版式')
@@ -378,7 +374,7 @@ test('合单送货单:N 张订单合成一张纸,带来源订单号与赠品行(
   assert.ok(!html.includes('<th>赠品数量</th>'), '赠品不再占一列')
   assert.ok(html.includes('<td>赠品</td>'), '赠品单独占一行,备注带「赠品」')
   assert.ok(html.includes('PO-A') && html.includes('PO-B'), '两个来源单号都印在行上')
-  assert.ok(html.includes('合单张数'), '抬头注明合单张数')
+  assert.ok(html.includes('签收人：'), '抬头、签收栏与单张相同')
   assert.ok(/总　计<\/td><td class="r">17<\/td><td><\/td>/.test(html), '合计 = 数量 15 + 赠品 2')
   assert.ok(!html.includes('class="hdqr"') && !html.includes('<img'), '合单送货单不再带二维码')
   assert.ok(!html.includes('undefined'), '不得漏出 undefined')

@@ -5832,3 +5832,11 @@ migrate-wo-report-request.sql
 
 # 2026-12-16 成型巡线手机首存重试
 migrate-qc-line-patrol-retry-20261216.sql
+
+# 12 月 15 日现场反馈，研发纸面、测试模板、品质报告、送货单快照
+migrate-rd-sheet-order-20261216.sql
+migrate-rd-record-basics-20261216.sql
+migrate-qc-field-review-20261216.sql
+migrate-pu-delivery-header-20261216.sql
+migrate-spike-water-group-owner-20261216.sql
+migrate-qc-shared-specs-20261216.sql

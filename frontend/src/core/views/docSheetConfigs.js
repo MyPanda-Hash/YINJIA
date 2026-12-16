@@ -85,29 +85,24 @@ export const approvalSheetCfg = {
   // 不再是 deco 装饰虚线(2026-09-22 对齐设计;rd_approval.备注 列本就存在,只是没登记字段)
   remark: { label: '备注', key: '备注', max: 500 },
   rows: [
-    // 行高 = 设计磅值 × 4/3(96dpi),来源「立项申请表.xlsx」行高
-    // [33,24,18.75,20.25,33.75,38.25,33,null,null,41.25,75.75,157.5,70.5,41.25,41.25,33]
-    { num: '一', label: '客户名', key: '客户名', max: 0, h: 45, kind: 'input' },
+    { num: '一', label: '客户名', key: '客户名', max: 0, kind: 'input' },
     // 2026-12-12 用户口径：「在客户名和立项背景之间加一栏：项目名称」。
     //   选填；「项目进度查询」的「项目名称」列改为引用这一格（此前取实施计划名称/机型，见
     //   RdProjectFlowService 的注释），因此关键字检索也要能按它命中。
-    { num: '二', label: '项目名称', key: '项目名称', max: 200, h: 45, kind: 'input' },
-    // 2026-11-23 用户口径：「立项申请表的这两个红框的空间可以适当小一点，把空间留给项目开发目标」
-    //   —— 「立项背景」133→100、「项目输出」94→70，腾出的 33+24 全部给「项目开发目标」210→267。
-    //   三者之和保持不变(133+94+210 = 100+70+267)，整张纸的总高不因这次调整而变。
-    { num: '三', label: '立项背景', key: '立项背景', max: 1000, h: 100, kind: 'textarea' },
-    { num: '四', label: '机型及应用位置', key: '机型及应用位置', max: 200, h: 55, kind: 'textarea' },
+    { num: '二', label: '项目名称', key: '项目名称', max: 200, kind: 'textarea' },
+    { num: '三', label: '立项背景', key: '立项背景', max: 1000, kind: 'textarea' },
+    { num: '四', label: '机型及应用位置', key: '机型及应用位置', max: 200, kind: 'textarea' },
     // 2026-10-16 用户口径:「把尺寸格式示例：33*12*110 写进去背景提示词」——
     // 这一格是**唯一手输规格的入口**,格式统一了产品的「产品整体尺寸」与「炭棒外径/内径/长度」
     // 才能被「开发产品」按 外径*内径*长度 自动拆出来(见 @core/progress/devProduct.parseCarbonSize)。
     // DocSheet 的 input/textarea 分支本批补上了 row.hint 占位词(此前只有 select 分支认 hint)。
-    { num: '五', label: '滤芯/炭棒规格或结构', key: '滤芯/炭棒规格或结构', max: 400, h: 101, kind: 'textarea',
+    { num: '五', label: '滤芯/炭棒规格或结构', key: '滤芯/炭棒规格或结构', max: 400, kind: 'textarea',
       hint: '例：33*12*110（外径*内径*长度）' },
-    { num: '六', label: '项目开发目标', key: '项目开发目标', max: 1000, h: 267, kind: 'textarea' },
-    { num: '七', label: '项目输出', key: '项目输出', max: 400, h: 70, kind: 'textarea' },
-    { num: '八', label: '开发周期要求', key: '开发周期要求', max: 200, h: 55, kind: 'textarea' },
-    { num: '九', label: '其它要求', key: '其它要求', max: 1000, h: 55, kind: 'textarea' },
-  ],
+    { num: '六', label: '项目开发目标', key: '项目开发目标', max: 1000, kind: 'textarea' },
+    { num: '七', label: '项目输出', key: '项目输出', max: 400, kind: 'textarea' },
+    { num: '八', label: '开发周期要求', key: '开发周期要求', max: 200, kind: 'textarea' },
+    { num: '九', label: '其它要求', key: '其它要求', max: 1000, kind: 'textarea' },
+  ].map(row => ({ ...row, h: 60 })), // 正文统一预留两行，超出按实际内容增高
   signCells: [
     { label: '申请立项人', key: '申请立项人', w: 202, type: 'text', flex: 53 },
     { label: '申请立项日期', key: '申请立项日期', w: 150, type: 'date', flex: 47, white: true },
@@ -229,6 +224,14 @@ const qcSignStd = (bianzhi) => [
   { label: '批准', key: '审批人', flex: 1 },
 ]
 
+// 制程不合格与生产异常的五段落款各自独立，留白即未签。表头、底部编制和审批签名另走原流程。
+function qcAnalysisSections() {
+  return ['异常描述', '原因分析', '改善对策', '效果跟踪', '品质部意见'].map((key, i) => ({
+    kind: 'section', label: key, key, h: i < 3 ? 110 : 90, max: i < 3 ? 2000 : 1000,
+    sign: '签名', signKey: key + '签名', dateKey: key + '日期',
+  }))
+}
+
 export const qcSheetCfgs = {
   // YJ-QR-11 不合格报告(制程)
   QC_BHG: {
@@ -262,11 +265,7 @@ export const qcSheetCfgs = {
         { label: '不合格品数量', key: '不合格品数量', flex: 0.9 },
         { label: '异常等级', key: '异常等级', kind: 'checks', options: ['一般不合格', '严重不合格'], flex: 1.6 },
       ] },
-      { kind: 'section', label: '异常描述', key: '异常描述', h: 110, max: 2000, dateKey: '单据日期', sign: '签名' },
-      { kind: 'section', label: '原因分析（生产部）', key: '原因分析', h: 110, max: 2000, dateKey: '单据日期', sign: '签名' },
-      { kind: 'section', label: '改善对策（生产部/IPQC）', key: '改善对策', h: 110, max: 2000, dateKey: '单据日期', sign: '签名' },
-      { kind: 'section', label: '效果跟踪', key: '效果跟踪', h: 90, max: 1000, dateKey: '单据日期', sign: '签名' },
-      { kind: 'section', label: '品质部意见', key: '品质部意见', h: 90, max: 1000, dateKey: '单据日期', sign: '签名' },
+      ...qcAnalysisSections(),
     ],
     signKind: 'plain',
     signCells: qcSignStd('填写人'),
@@ -344,9 +343,9 @@ export const qcSheetCfgs = {
       //   提交审批也不再刷新它;底部落款第一格「责任人」改绑独立列「落款责任人」
       //   (迁移 tools/migrate-qc-bh-owner-opinion-20261202.sql)，建单预填当前账号姓名、可手改。
       //   两格彻底分开:改一个不影响另一个。
-      { kind: 'section', label: '一．问题描述（可附图片，必要时另附问题品）', key: '问题描述', h: 110, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '问题描述责任人', attach: '附件' },
-      { kind: 'section', label: '二．原因分析', key: '原因分析', h: 100, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '原因分析责任人' },
-      { kind: 'section', label: '三．性能验证', key: '性能验证', h: 90, max: 1000, dateKey: '单据日期', sign: '责任人', signKey: '性能验证责任人' },
+      { kind: 'section', label: '一．问题描述（可附图片，必要时另附问题品）', key: '问题描述', h: 110, max: 2000, dateKey: '问题描述日期', sign: '责任人', signKey: '问题描述责任人', attach: '附件' },
+      { kind: 'section', label: '二．原因分析', key: '原因分析', h: 100, max: 2000, dateKey: '原因分析日期', sign: '责任人', signKey: '原因分析责任人' },
+      { kind: 'section', label: '三．性能验证', key: '性能验证', h: 90, max: 1000, dateKey: '性能验证日期', sign: '责任人', signKey: '性能验证责任人' },
       // 2026-12-02 用户口径「处理意见要能填写;提交审批之后只显示勾选的那一条和后面填的文字」:
       //   · checksNote = 勾选项后面的**可填写说明**列(qc_bhc/qc_bhc_cp.处理意见说明 nvarchar(1000),
       //     迁移 tools/migrate-qc-bh-owner-opinion-20261202.sql);
@@ -358,7 +357,7 @@ export const qcSheetCfgs = {
       //   迁移 tools/migrate-qc-bh-free-opinion-20261204.sql)。两格分工:
       //   · 「处理意见说明」(checksNote)= 跟着勾选项走的补充,提交后只印已勾选项 + 这段文字;
       //   · 「其他意见」(freeNote)      = 独立的任意意见,勾不勾、勾哪一条都能写,只读态/打印都印。
-      { kind: 'section', label: '四．不合格品处理意见', key: '处理意见', h: 70, dateKey: '单据日期', sign: '品质部', signKey: '处理意见责任人',
+      { kind: 'section', label: '四．不合格品处理意见', key: '处理意见', h: 70, dateKey: '处理意见日期', sign: '品质部', signKey: '处理意见责任人',
         checks: ['返工达到规定要求', '让步使用', '报废', '筛选合格品留用'],
         checksNote: '处理意见说明', checksNoteMax: 1000, checksNoteRows: 2, checksRoOnly: true,
         freeNote: '其他意见', freeNoteLabel: '其他意见', freeNoteMax: 1000, freeNoteRows: 2 },
@@ -379,7 +378,7 @@ export const qcSheetCfgs = {
         { key: '销售部意见', checks: ['同意使用', '不同意使用'], checksKey: '销售部意见结论', max: 500,
           signKey: '销售部签名', dateKey: '销售部日期' },
       ] },
-      { kind: 'section', label: '六、改善效果验证（如有返工处理需填写）', key: '改善效果验证', h: 90, max: 1000, dateKey: '单据日期', sign: '责任人', signKey: '改善效果验证责任人' },
+      { kind: 'section', label: '六、改善效果验证（如有返工处理需填写）', key: '改善效果验证', h: 90, max: 1000, dateKey: '改善效果验证日期', sign: '责任人', signKey: '改善效果验证责任人' },
       { kind: 'section', label: '七．损失成本', h: 46 },
       { kind: 'pairs', cells: [
         { label: '材料费用', key: '材料费用', flex: 1 },
@@ -512,10 +511,10 @@ export const qcSheetCfgs = {
       //   五处落款原先共绑表头「责任人」一列 ⇒ 填一处五处一起变、而且是同一个名字。
       //   现各绑独立列(迁移 tools/migrate-qc-sign-per-section-20261201.sql),与制程单 2026-11-23 同口径;
       //   表头「责任人」列保留原语义(本单业务责任人,后端预填、可改)，底部「编制」仍绑它。
-      { kind: 'section', label: '一．问题描述（可附图片，必要时另附问题品）', key: '问题描述', h: 110, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '问题描述责任人', attach: '附件' },
-      { kind: 'section', label: '二．原因分析', key: '原因分析', h: 100, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '原因分析责任人' },
-      { kind: 'section', label: '三．性能验证', key: '性能验证', h: 90, max: 1000, dateKey: '单据日期', sign: '责任人', signKey: '性能验证责任人' },
-      { kind: 'section', label: '四．不合格品处理意见', key: '处理意见', h: 70, dateKey: '单据日期', sign: '品质部', signKey: '处理意见责任人',
+      { kind: 'section', label: '一．问题描述（可附图片，必要时另附问题品）', key: '问题描述', h: 110, max: 2000, dateKey: '问题描述日期', sign: '责任人', signKey: '问题描述责任人', attach: '附件' },
+      { kind: 'section', label: '二．原因分析', key: '原因分析', h: 100, max: 2000, dateKey: '原因分析日期', sign: '责任人', signKey: '原因分析责任人' },
+      { kind: 'section', label: '三．性能验证', key: '性能验证', h: 90, max: 1000, dateKey: '性能验证日期', sign: '责任人', signKey: '性能验证责任人' },
+      { kind: 'section', label: '四．不合格品处理意见', key: '处理意见', h: 70, dateKey: '处理意见日期', sign: '品质部', signKey: '处理意见责任人',
         checks: ['返工达到规定要求', '让步使用', '报废', '筛选合格品留用'] },
       { kind: 'section', label: '五．相关部门处理意见', h: 34 },
       // 2026-12-15:部门会签「签名 / 年 月 日」从装饰文本改成可手填(同 QC_SCP 报障,见迁移
@@ -524,7 +523,7 @@ export const qcSheetCfgs = {
         signKey: '研发部签名', dateKey: '研发部日期' }] },
       { kind: 'dept', label: '产品开发部意见', h: 85, subs: [{ key: '产品开发部意见', checks: ['同意使用', '不同意使用'], checksKey: '产品开发部意见结论', max: 500,
         signKey: '产品开发部签名', dateKey: '产品开发部日期' }] },
-      { kind: 'section', label: '六、改善效果验证（如有返工处理需填写）', key: '改善效果验证', h: 90, max: 1000, dateKey: '单据日期', sign: '责任人', signKey: '改善效果验证责任人' },
+      { kind: 'section', label: '六、改善效果验证（如有返工处理需填写）', key: '改善效果验证', h: 90, max: 1000, dateKey: '改善效果验证日期', sign: '责任人', signKey: '改善效果验证责任人' },
       { kind: 'section', label: '七．成本损失', h: 46 },
       { kind: 'pairs', cells: [
         { label: '材料费用', key: '材料费用', flex: 1 },
@@ -609,8 +608,8 @@ export const qcSheetCfgs = {
       //   两处落款原先共绑表头「责任人」一列 ⇒ 填一处两处一起变;
       //   现各绑独立列(迁移 tools/migrate-qc-sign-per-section-20261201.sql),
       //   表头「责任人」列保留(业务责任人,后端预填当前账号、可改)。
-      { kind: 'section', label: '一．材料来源描述（可附图片，必要时另附问题品）', key: '材料来源描述', h: 110, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '材料来源描述责任人', attach: '附件' },
-      { kind: 'section', label: '二．测试结果', key: '测试结果', h: 110, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '测试结果责任人' },
+      { kind: 'section', label: '一．材料来源描述（可附图片，必要时另附问题品）', key: '材料来源描述', h: 110, max: 2000, dateKey: '材料来源描述日期', sign: '责任人', signKey: '材料来源描述责任人', attach: '附件' },
+      { kind: 'section', label: '二．测试结果', key: '测试结果', h: 110, max: 2000, dateKey: '测试结果日期', sign: '责任人', signKey: '测试结果责任人' },
       { kind: 'section', label: '三．相关部门处理意见', h: 34 },
       // 2026-12-15 用户报障(红框「签名 / 年 月 日」填写不了):三个部门会签区各绑独立签名/日期列,
       //   不再是纸面装饰文本;物理列 + yj_field 见 tools/migrate-qc-dept-sign-20261215.sql。
@@ -646,12 +645,12 @@ export const qcSheetCfgs = {
         { label: '物料编码', key: '物料编码', flex: 1.2 },
         { label: '不良率', key: '不良率', flex: 1 },
       ] },
-      { kind: 'section', label: '一．异常描述（可附图片，必要时另附问题品）', key: '异常描述', h: 110, max: 2000, dateKey: '单据日期', sign: '责任人', signKey: '编制人', attach: '附件' },
+      { kind: 'section', label: '一．异常描述（可附图片，必要时另附问题品）', key: '异常描述', h: 110, max: 2000, dateKey: '异常描述日期', sign: '责任人', signKey: '编制人', attach: '附件' },
       { kind: 'section', label: '二、异常原因分析', h: 150, subs: [
         { label: '供应商原因', key: '供应商原因', max: 1000 },
         { label: '内部原因（无则填无）', key: '内部原因', max: 1000 },
       ] },
-      { kind: 'section', label: '三、处理方式（品质部）', key: '处理方式', h: 60, dateKey: '单据日期', sign: '签名', signKey: '编制人',
+      { kind: 'section', label: '三、处理方式（品质部）', key: '处理方式', h: 60, dateKey: '处理方式日期', sign: '签名', signKey: '编制人',
         checks: ['整批退货', '全检挑选', '让步接收'] },
       { kind: 'section', label: '四．改善追踪结果', key: '改善追踪结果', h: 100, max: 1000 },
     ],
@@ -666,21 +665,18 @@ export const qcSheetCfgs = {
     info: qcInfoRespDept(),   // 责任部门 = 责任人所属部门(2026-11-18)
     rows: [
       { kind: 'pairs', cells: [
-        { label: '产品/物料名称', key: '产品物料名称', flex: 1.2 },
-        { label: '产品/物料批次', key: '产品物料批次', flex: 1 },
+        { label: '产品/物料名称', key: '产品/物料名称', flex: 1.2 },
+        { label: '产品/物料批次', key: '产品/物料批次', flex: 1 },
       ] },
       { kind: 'pairs', cells: [
-        { label: '产品/物料编码', key: '产品物料编码', flex: 1.2 },
+        { label: '产品/物料编码', key: '产品/物料编码', flex: 1.2 },
         { label: '生产量', key: '生产量', flex: 1 },
       ] },
-      // 2026-12-01 用户口径(截图红框「签名需要修改」):五处「签名」原先共绑只读的「编制人」一列
-      //   ⇒ 五个签名永远同一个名字、一个字都改不了。现各绑独立列(可手填,迁移
-      //   tools/migrate-qc-sign-per-section-20261201.sql),底部「编制」仍绑编制人(自动落值)。
-      { kind: 'section', label: '异常描述', key: '异常描述', h: 110, max: 2000, dateKey: '单据日期', sign: '签名', signKey: '异常描述签名' },
-      { kind: 'section', label: '原因分析', key: '原因分析', h: 110, max: 2000, dateKey: '单据日期', sign: '签名', signKey: '原因分析签名' },
-      { kind: 'section', label: '改善对策', key: '改善对策', h: 110, max: 2000, dateKey: '单据日期', sign: '签名', signKey: '改善对策签名' },
-      { kind: 'section', label: '效果跟踪', key: '效果跟踪', h: 90, max: 1000, dateKey: '单据日期', sign: '签名', signKey: '效果跟踪签名' },
-      { kind: 'section', label: '品质部意见', key: '品质部意见', h: 90, max: 1000, dateKey: '单据日期', sign: '签名', signKey: '品质部意见签名' },
+      { kind: 'pairs', cells: [
+        { label: '工单号', key: '工单号', kind: 'workOrderLine', flex: 1.2 },
+        { label: '工单行号', key: '工单行号', kind: 'workOrderLine', flex: 1 },
+      ] },
+      ...qcAnalysisSections(),
     ],
     signKind: 'plain',
     signCells: qcSignStd('编制人'),

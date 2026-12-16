@@ -1,0 +1,5 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page=await task.newPage()
+console.log(page.label)
+await page.goto('http://127.0.0.1:5174/#/panelx/list/RD_FILTER_EFF')
+console.log((await page.snapshot()).slice(-1700))

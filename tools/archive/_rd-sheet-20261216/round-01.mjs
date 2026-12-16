@@ -1,0 +1,6 @@
+const task=await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page=await task.newPage()
+console.log(page.label)
+await page.goto('http://127.0.0.1:5174/#/panelx/list/RD_SPEC_DOC')
+console.log((await page.snapshot()).slice(0,500))
+console.log(await page.evaluate(()=>({url:location.hash,inputs:document.querySelectorAll('.rsp-cover-fields input').length, test:document.body.innerText.includes('测试库')})))

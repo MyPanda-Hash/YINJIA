@@ -41,7 +41,8 @@
 <template>
   <el-dialog :model-value="modelValue" :title="tt('选生产工单')" width="1080px" top="6vh" append-to-body
              destroy-on-close @update:model-value="(v) => emit('update:modelValue', v)" @open="load(1)">
-    <div class="wopick-tip">
+    <div v-if="isAbnormal" class="wopick-tip">{{ tt('选择一条工单行关联生产异常分析报告。') }}</div>
+    <div v-else class="wopick-tip">
       {{ isFirst
         ? tt('选择一条未完工的生产工单行（工单号 + 工单行号唯一确定）生成今天的首件检验单草稿（每天一张，明细按成型工艺清单预铺）。')
         : (isAsm
@@ -56,7 +57,7 @@
          服务端只回未完工、且**今天**还没有首件检验单的工单行,每行都可选。
          🔴 2026-11-12:首件检验单按「每天一个生产批次」出(**一天一张**),故准入按**天**判:
          昨天出过单不影响今天再建;今天已出过的行不再列出。 -->
-    <div class="wopick-gate">{{ isFirst
+    <div v-if="!isAbnormal" class="wopick-gate">{{ isFirst
       ? tt('只列未完工的工单行；已完工、已结案或今天已有首件检验单的工单行不再列出。')
       : (isAsm
         ? tt('只列末道工序是「组装/装箱」的工单行（组装、装箱、组装装箱都算）；尚未进入末道工序的行会置灰并写明原因。')
@@ -86,8 +87,8 @@
       <el-table-column :label="tt('生产线')" prop="生产线" width="100" />
       <el-table-column :label="tt('排产数量')" prop="排产数量" width="90" align="right" />
       <!-- 门禁三列只对制程检验单有意义(首件已退出成型报工门禁;表观单按「进入末道工序」判) -->
-      <el-table-column v-if="!isFirst && !isAsm" :label="tt('成型完工量')" prop="成型完工量" width="100" align="right" />
-      <el-table-column v-if="!isFirst && !isAsm" :label="tt('成型计划量')" prop="成型计划量" width="100" align="right" />
+      <el-table-column v-if="mode === 'proc'" :label="tt('成型完工量')" prop="成型完工量" width="100" align="right" />
+      <el-table-column v-if="mode === 'proc'" :label="tt('成型计划量')" prop="成型计划量" width="100" align="right" />
       <!-- 表观单专用三列(2026-11-12):进到哪道 / 流进来多少 / 那道自己报了多少 -->
       <el-table-column v-if="isAsm" :label="tt('进入环节')" prop="进入环节" width="110">
         <template #default="{ row }">
@@ -97,7 +98,7 @@
       </el-table-column>
       <el-table-column v-if="isAsm" :label="tt('进入量')" prop="进入量" width="90" align="right" />
       <el-table-column v-if="isAsm" :label="tt('已审报工量')" prop="已审报工量" width="100" align="right" />
-      <el-table-column v-if="!isFirst" :label="tt('可开单')" width="130">
+      <el-table-column v-if="!isFirst && !isAbnormal" :label="tt('可开单')" width="130">
         <template #default="{ row }">
           <el-tooltip v-if="row['预警放行']" :content="tt(row['不能开单原因'])" placement="top">
             <el-tag size="small" type="warning">{{ tt('预警放行') }}</el-tag>
@@ -121,9 +122,9 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column :label="tt('客户')" prop="客户" width="80" />
+      <el-table-column v-if="!isAbnormal" :label="tt('客户')" prop="客户" width="80" />
       <!-- 已建单号:制程仍按原样标出来;首件那边「已有首件单」的行后端直接不列(用户口径:不能再选取) -->
-      <el-table-column v-if="!isFirst" :label="tt('已建单号')" prop="已建单号" width="140">
+      <el-table-column v-if="!isFirst && !isAbnormal" :label="tt('已建单号')" prop="已建单号" width="140">
         <template #default="{ row }">
           <el-tag v-if="row['已建单号']" size="small" type="info">{{ row['已建单号'] }}</el-tag>
           <span v-else>{{ '-' }}</span>
@@ -163,7 +164,8 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'picked'])
 
 /** 接口基路径:三套后端入口字段完全对齐(QcProcInspController / QcFirstInspController / QcAsmInspController) */
-const base = computed(() => (props.mode === 'first' ? '/qc/firstInsp'
+const isAbnormal = computed(() => props.mode === 'abnormal')
+const base = computed(() => isAbnormal.value ? '/qc/abnormal' : (props.mode === 'first' ? '/qc/firstInsp'
   : (props.mode === 'asm' ? '/qc/asmInsp' : '/qc/procInsp')))
 const isFirst = computed(() => props.mode === 'first')
 /** 出货检验表观(2026-11-12):准入/列与制程单不同 —— 见文件头 */
@@ -185,7 +187,9 @@ const expired = computed(() => isFirst.value && cur.value?.绑定工艺失效)
 const blockedReason = computed(() => expired.value ? tt('工艺清单版本已变化，请重新核对')
   : (cur.value && !cur.value['可开单'] ? tt(String(cur.value['不能开单原因'] || '')) : ''))
 /** 只有后端说「可开单」的行才允许确定(后端 fromWoLine 还会再硬校验一次,返回 422) */
-const canConfirm = computed(() => !expired.value && !loading.value && !!cur.value?.可开单)
+const canConfirm = computed(() => !expired.value && !loading.value && (isAbnormal.value
+  ? !!cur.value?.工单号 && Number(cur.value.工单行号) > 0
+  : !!cur.value?.可开单))
 /** 拦截行 + 当前用户有「强制开单」权限(管理员恒过) ⇒ 出人工通道按钮 */
 const canForce = computed(() => !!(cur.value && cur.value['可开单'] === false && gateMeta.value['可强制开单']))
 
@@ -238,6 +242,12 @@ async function confirm() {
   if (!cur.value) return
   if (!canConfirm.value) {
     return ElMessage.warning(blockedReason.value || tt('该工单行暂不能生成检验单'))
+  }
+  // 生产异常只回传已选行，不能调用任何创建检验单的接口。
+  if (isAbnormal.value) {
+    emit('picked', cur.value)
+    emit('update:modelValue', false)
+    return
   }
   if (cur.value['预警放行']) {
     try {

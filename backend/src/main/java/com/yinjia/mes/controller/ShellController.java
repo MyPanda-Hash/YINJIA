@@ -135,6 +135,7 @@ public class ShellController {
     public ApiResult<Map<String, Object>> rdBoard(
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to) {
+        requireDashboard();
         DashboardStatsService.Range range = DashboardStatsService.Range.of(from, to);
         String f = range.fromStr(), t = range.toExclusive();
         Map<String, Object> out = new HashMap<>();
@@ -209,6 +210,7 @@ public class ShellController {
     public ApiResult<Map<String, Object>> moduleDocs(@RequestParam String module,
                                                      @RequestParam(defaultValue = "7") int limit,
                                                      @RequestParam(required = false) String panel) {
+        requireDashboard();
         String mod = module == null ? "" : module.trim();
         List<String> pinned = MODULE_PANELS.get(mod);
         String group = MODULE_GROUP.get(mod);
@@ -286,6 +288,7 @@ public class ShellController {
      */
     @GetMapping("/dashboard/prod-orders")
     public ApiResult<Map<String, Object>> prodOrders(@RequestParam(defaultValue = "7") int limit) {
+        requireDashboard();
         int n = Math.max(1, Math.min(limit, 50));
         List<String> visible = currentVisiblePanels();
         boolean all = visible.contains("*");
@@ -394,6 +397,7 @@ public class ShellController {
     public ApiResult<Map<String, Object>> dashboard(
             @RequestParam(required = false) String from,
             @RequestParam(required = false) String to) {
+        requireDashboard();
         // 2026-09-28 聚合下沉 DashboardStatsService(代码规范 A2:SQL 只在 service);
         // 各模块图表数据(生产/库存/销售/质量/研发)由 service 一次返回,Controller 只转发。
         // 2026-10-16:加时间区间 from/to(yyyy-MM-dd,闭区间;缺省=近 30 天),各模块单据口径按区间过滤。
@@ -410,6 +414,7 @@ public class ShellController {
     @GetMapping("/dashboard/capacity")
     public ApiResult<Map<String, Object>> dashboardCapacity(
             @RequestParam(name = "period", defaultValue = "day") String period) {
+        requireDashboard();
         return ApiResult.ok(dashboardStats.capacity(period));
     }
 
@@ -450,6 +455,12 @@ public class ShellController {
      */
     @GetMapping("/dashboard/flow")
     public ApiResult<Map<String, Object>> dashboardFlow() {
+        requireDashboard();
         return ApiResult.ok(flowBoard.flow());
+    }
+
+    // 与登录时下发的桌面查看权限一致。产线维护另按 PROD_LINE 校验。
+    private void requireDashboard() {
+        panelPermission.requireAnyPerm("DASHBOARD", "查看我的桌面", "view");
     }
 }

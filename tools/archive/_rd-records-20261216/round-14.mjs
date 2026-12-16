@@ -1,0 +1,5 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page=task.page('p3')
+await page.click('text="加标水配置记录表"')
+await page.waitForFunction(()=>document.querySelector('.el-message-box') || document.querySelector('.rsp-subtitle-row'))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').slice(-20))

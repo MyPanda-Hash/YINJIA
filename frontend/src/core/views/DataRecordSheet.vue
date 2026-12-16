@@ -112,81 +112,7 @@
       </tbody>
     </table>
 
-    <!-- ═══ 样品列控制(表格外,紧邻 1.基本信息 的 样品信息 行;打印隐藏;减列清空该列数据) ═══ -->
-    <div v-if="editable" class="rs-sample-ctl">
-      <span class="rs-sample-label">{{ tt('样品列') }}</span>
-      <span class="rs-sample-btn" :class="{ dim: sampleCount <= MIN_SAMPLES }" :title="tt('减少样品列(清空该列数据)')" @click="setSampleCount(sampleCount - 1)">－</span>
-      <span class="rs-sample-num">{{ sampleCount }}</span>
-      <span class="rs-sample-btn" :class="{ dim: sampleCount >= MAX_SAMPLES }" :title="tt('增加样品列')" @click="setSampleCount(sampleCount + 1)">＋</span>
-    </div>
-
-    <!-- ═══ 1.基本信息 ═══ -->
-    <table class="rs-t">
-      <colgroup><col style="width:170px" /><col v-for="n in sampleCount" :key="'bc' + n" style="width:auto" /></colgroup>
-      <tbody>
-        <tr><td :colspan="sampleCount + 1" class="rs-sectionbar">{{ tt('1.基本信息') }}</td></tr>
-        <tr>
-          <td class="rs-td rs-label">{{ tt('测试目的/背景') }}</td>
-          <td class="rs-td" :colspan="sampleCount">
-            <el-input v-if="editable" v-model="head['测试目的/背景']" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" size="small" class="rs-t-in" @input="emit('dirty')" />
-            <span v-else class="rs-txt">{{ head['测试目的/背景'] || '' }}</span>
-          </td>
-        </tr>
-        <tr>
-          <td class="rs-td rs-label">{{ tt('规格') }}</td>
-          <td class="rs-td" :colspan="sampleCount">
-            <el-input v-if="editable" v-model="head['规格']" size="small" maxlength="200" class="rs-t-in" @input="emit('dirty')" />
-            <span v-else class="rs-txt">{{ head['规格'] || '' }}</span>
-          </td>
-        </tr>
-        <tr class="rs-row-mid">
-          <td class="rs-td rs-label">{{ tt('样品配方') }}</td>
-          <!-- 样品配方**每样品一格**:设计原表第 10 行 merges C10:G10 + H10:L10,
-               与紧随其后的 样品信息(C11:G11 + H11:L11)分块一一对应。
-               原来这里是一格 :colspan="sampleCount"(整行连成一格),加列不分裂、减列不清空,
-               与设计不符(2026-09-30 用户口径:样品配方列数跟样品信息同步)。 -->
-          <td v-for="n in sampleCount" :key="'sf' + n" class="rs-td">
-            <el-input v-if="editable" v-model="head['样品配方' + n]" type="textarea" :autosize="{ minRows: 3, maxRows: 12 }" size="small" maxlength="300" class="rs-t-in" @input="emit('dirty')" />
-            <span v-else class="rs-txt">{{ head['样品配方' + n] || '' }}</span>
-          </td>
-        </tr>
-        <tr>
-          <td class="rs-td rs-label">{{ tt('样品信息') }}</td>
-          <td v-for="n in sampleCount" :key="'si' + n" class="rs-td">
-            <el-input v-if="editable" v-model="head['样品信息' + n]" type="textarea" :autosize="{ minRows: 3, maxRows: 12 }" size="small" class="rs-t-in" @input="emit('dirty')" />
-            <span v-else class="rs-txt">{{ head['样品信息' + n] || '' }}</span>
-          </td>
-        </tr>
-        <tr>
-          <td class="rs-td rs-label">{{ tt('测试要求') }}</td>
-          <td class="rs-td" :colspan="sampleCount">
-            <el-input v-if="editable" v-model="head['测试要求']" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" size="small" class="rs-t-in" @input="emit('dirty')" />
-            <span v-else class="rs-txt">{{ head['测试要求'] || '' }}</span>
-          </td>
-        </tr>
-        <tr>
-          <td class="rs-td rs-label">{{ tt('测试标准') }}</td>
-          <td class="rs-td" :colspan="sampleCount">
-            <el-input v-if="editable" v-model="head['测试标准']" size="small" maxlength="300" class="rs-t-in" @input="emit('dirty')" />
-            <span v-else class="rs-txt">{{ head['测试标准'] || '' }}</span>
-          </td>
-        </tr>
-        <tr>
-          <td class="rs-td rs-label">{{ tt('测试时间') }}</td>
-          <td class="rs-td" :colspan="sampleCount">
-            <el-input v-if="editable" v-model="head['测试时间']" size="small" maxlength="200" class="rs-t-in" @input="emit('dirty')" />
-            <span v-else class="rs-txt">{{ head['测试时间'] || '' }}</span>
-          </td>
-        </tr>
-        <tr>
-          <td class="rs-td rs-label">{{ tt('本次实验目的') }}</td>
-          <td class="rs-td" :colspan="sampleCount">
-            <el-input v-if="editable" v-model="head['本次实验目的']" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" size="small" class="rs-t-in" @input="emit('dirty')" />
-            <span v-else class="rs-txt">{{ head['本次实验目的'] || '' }}</span>
-          </td>
-        </tr>
-      </tbody>
-    </table>
+    <RecordBasicInfo :head="head" :panel-code="panelCode" :editable="editable" @dirty="emit('dirty')" />
 
     <!-- ═══ 2.测试条件 ═══ -->
     <table class="rs-t">
@@ -301,7 +227,7 @@
           <th v-if="dtGroupSpan('去除率')" class="rs-th" :colspan="dtGroupSpan('去除率')">{{ dtGroupLabel('去除率') }}</th>
           <th v-if="!dtHidden('测试时间')" class="rs-th" rowspan="2">{{ dtLabel('测试时间') }}</th>
           <template v-for="(h, hi) in extHeadCells" :key="'exh' + hi">
-            <th v-if="h.type === 'group'" class="rs-th" :colspan="h.span">{{ h.label }}</th>
+            <th v-if="h.type === 'group'" class="rs-th" :colspan="h.span">{{ groupTitle(metadata, h.label, tt) }}</th>
             <th v-else class="rs-th" rowspan="2">{{ h.label }}</th>
           </template>
           <th v-if="editable" class="rs-th rs-th-op" rowspan="2"></th>
@@ -370,6 +296,8 @@
     <!-- ═══ 字段编辑(3.数据记录表):列别名/显隐可改,应对复杂测试环境 ═══ -->
     <el-dialog v-model="fieldEditVisible" :title="tt('字段编辑')" width="620px" append-to-body>
       <div class="fe-list">
+        <RecordGroupFields v-if="canEditGroups && fieldEditVisible" ref="groupFields"
+          :panel-code="panelCode" :metadata="metadata" :detail-fields="detailFields" />
         <div v-for="(row, idx) in fieldEditRows" :key="idx" class="fe-row">
           <span class="fe-key" :title="row.key">{{ row.key }}</span>
           <span class="fe-label">{{ tt(row.label) }}</span>
@@ -397,16 +325,18 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import { tt } from '@/i18n'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
+import RecordBasicInfo from './RecordBasicInfo.vue'
+import RecordGroupFields from './RecordGroupFields.vue'
+import { groupTitle } from '@core/sheet/recordGroupLabels.js'
+import { MAX_SAMPLES, sampleCountOf } from '@core/sheet/recordBasics.js'
 import { Search } from '@element-plus/icons-vue'
 import request from '@/core/request'
 import RefPickDialog from './RefPickDialog.vue'
 import DocNoPickDialog from './DocNoPickDialog.vue'
 import { buildColumnPrefsPayload, isColumnHiddenFor, resolveColumnLabel } from '@core/sheet/columnPrefs'
 import { pickExtFields } from '@core/panel/extCols.js'
-// 按样品铺开的字段名单(样品信息/测试装置及编号/样品配方 + 明细三组)—— 减列清空走它,
-// 漏登记一处就只在"减列"时才暴露(2026-09-30 样品配方即因此漏掉),故集中成单一真源
-import { clearSampleColumn, isDynamicSampleKey, sampleDetailKeys, SAMPLE_SHEET_GROUPS } from '@core/sheet/sampleCols'
+import { isDynamicSampleKey, sampleDetailKeys, SAMPLE_SHEET_GROUPS } from '@core/sheet/sampleCols'
 
 const props = defineProps({
   head: { type: Object, required: true },
@@ -415,6 +345,7 @@ const props = defineProps({
   // 面板元数据(可选):原水水质条件的指标列清单/显示名覆盖从这里来(服务端 yj_panel.config 下发)。
   // 不传时退回内置 8 指标 —— 老调用点行为不变。
   metadata: { type: Object, default: () => ({}) },
+  canEditGroups: Boolean,
   /**
    * 明细字段清单(元数据下发的 fieldSpec)。用来识别**运行时新增的自定义列**：
    * 不在本组件硬编码列集里的那些字段，会追加到「3.数据记录表」最后一列之后。
@@ -429,7 +360,7 @@ const props = defineProps({
    */
   panelCode: { type: String, default: 'RD_FILTER_EFF' },
 })
-const emit = defineEmits(['dirty'])
+const emit = defineEmits(['dirty', 'refresh-config'])
 
 const fieldMap = computed(() => new Map(props.fields.map((f) => [f.dataName || f.code, f])))
 function selectOptions(key) {
@@ -484,36 +415,7 @@ function onProdRefConfirm(rows) {
 
 // ── 3.数据记录表:列名(别名)与显隐可配置,与其余 7 张同一接口(字段编辑) ──
 // 分组表头(取样前样品/出水含量/去除率)各管"样品数"列;隐藏一列时分组标题 colspan 自动收缩,全隐藏则整组不渲染。
-// ── 动态样品列(2026-09-11):默认 2 列,2~6 列可调 ──
-// 计数存头字段「样品数」(物理列 预置到 样品6,见 tools/migrate-filter-eff-samples.sql);
-// 加列即时生效;减列**清空被减列数据**(用户口径,确认弹窗);总表宽恒定——样品组总宽不变,列宽=组总宽÷列数。
-// 1.基本信息 里**按样品铺开**的行 = 样品信息 / 测试装置及编号 / 样品配方(三者列数恒等于 样品数;
-// 样品配方 2026-09-30 由"一格跨全部样品"改为每样品一格,与设计原表 C10:G10+H10:L10 分块一致)。
-// ⚠ 字段名单别在组件里手写:见 core/sheet/sampleCols.js(加/减列都按它走)
-const MIN_SAMPLES = 2
-const MAX_SAMPLES = 6
-const sampleCount = computed(() => {
-  const n = parseInt(props.head?.['样品数'], 10)
-  return Math.min(MAX_SAMPLES, Math.max(MIN_SAMPLES, Number.isFinite(n) ? n : MIN_SAMPLES))
-})
-async function setSampleCount(n) {
-  if (!props.editable) return
-  const cur = sampleCount.value
-  if (n === cur) return
-  if (n < MIN_SAMPLES) return ElMessage.warning(tt('已是最少列数'))
-  if (n > MAX_SAMPLES) return ElMessage.warning(tt('已是最大列数'))
-  if (n < cur) {
-    try {
-      await ElMessageBox.confirm(tt('减少样品列将清空该列已填数据，确定减少吗？'), tt('减少样品列'),
-        { type: 'warning', confirmButtonText: tt('确定'), cancelButtonText: tt('取消') })
-    } catch { return /* 取消 */ }
-    // 清空被减列:头字段(样品信息/测试装置及编号/样品配方)+ 每行明细(压力/流速/出水含量/去除率)
-    // —— 字段名单在 core/sheet/sampleCols.js(单一真源,单测钉住;别再往这里手写清单)
-    clearSampleColumn(props.head, cur)
-  }
-  props.head['样品数'] = String(n)
-  emit('dirty')
-}
+const sampleCount = computed(() => sampleCountOf(props.head))
 /**
  * 表格设计总宽(px) = 130+96+80+220+96+192+192+110+60。
  * 「3.数据记录表」原本是**总宽恒定**模型:样品组按 组总宽÷列数 分摊,整表始终等于这个数。
@@ -662,7 +564,7 @@ function dtGroupSpan(name) {
 }
 function dtGroupLabel(name) {
   const g = DT_GROUPS[name]
-  return g ? tt(g.label) : ''
+  return g ? groupTitle(props.metadata, g.label, tt) : ''
 }
 /* ── 运行时新增的自定义列（2026-11-11 用户口径）─────────────────────────────────
  * 本组件的列是照《04数据记录表.xlsx》**手写**的（每列一个 v-if + 一个 <th>/<td>），
@@ -699,6 +601,7 @@ const dtColSpan = computed(() => dtRenderedKeys.value.length + extCols.value.len
 /** 字段编辑弹窗:改列别名/显隐(存 yj_field.alias/visible,全用户共享) */
 const fieldEditVisible = ref(false)
 const fieldEditRows = ref([])
+const groupFields = ref(null)
 function openFieldEdit() {
   fieldEditRows.value = DT_COLUMNS.map((col) => {
     const f = dtFieldOf(col.key)
@@ -713,11 +616,16 @@ function openFieldEdit() {
 }
 async function saveFieldEdit() {
   const changed = buildColumnPrefsPayload(fieldEditRows.value)
-  if (!changed.length) {
-    fieldEditVisible.value = false
-    return
-  }
   try {
+    const groupsChanged = await groupFields.value?.save()
+    if (!changed.length) {
+      if (groupsChanged) {
+        emit('refresh-config')
+        ElMessage.success(tt('字段编辑已保存'))
+      }
+      fieldEditVisible.value = false
+      return
+    }
     // 该组件只服务功能性滤效面板;接口与其余 7 张数据记录表一致
     const res = await request.post('/px/saveColumnPrefs', { panelCode: props.panelCode, columns: changed })
     if (res && res.code && res.code !== 200) {
@@ -728,7 +636,7 @@ async function saveFieldEdit() {
     fieldEditVisible.value = false
     emit('refresh-config')
   } catch (e) {
-    ElMessage.error(tt('保存失败'))
+    ElMessage.error(e?.response?.data?.message || e?.message || tt('保存失败'))
   }
 }
 
@@ -1093,9 +1001,6 @@ body.approval-printing .rs-docno-line--pre * {
 .rs-water-zone {
   padding: 0 !important;
 }
-.rs-row-mid {
-  height: 130px;
-}
 .rs-water-label {
   vertical-align: middle;
 }
@@ -1116,32 +1021,6 @@ body.approval-printing .rs-docno-line--pre * {
   width: 64px;
 }
 
-/* ═══ 样品列控制(表格外,紧邻 样品信息 行;打印隐藏) ═══ */
-.rs-sample-ctl {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin: 0 0 6px;
-  user-select: none;
-}
-.rs-sample-label { font-size: 12.5px; color: #1c4f8a; }
-.rs-sample-btn {
-  width: 22px;
-  height: 22px;
-  line-height: 20px;
-  text-align: center;
-  border: 1px solid #8fb4e0;
-  border-radius: 3px;
-  color: #0d5bd3;
-  background: #f4f9ff;
-  cursor: pointer;
-  font-size: 14px;
-}
-.rs-sample-btn:hover { background: #e8f2ff; }
-.rs-sample-btn.dim { color: #b6c2d0; border-color: #d4dde6; background: #f7fafc; cursor: not-allowed; }
-.rs-sample-num { min-width: 18px; text-align: center; font-size: 13px; color: #333; font-weight: 600; }
-@media print { .rs-sample-ctl { display: none !important; } }
 
 /* ═══ 数据记录表 ═══ */
 .rs-th {

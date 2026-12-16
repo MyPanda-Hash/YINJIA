@@ -1,0 +1,5 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page=task.page('p3')
+await page.click('text="新增"')
+await page.waitForFunction(()=>document.querySelector('.record-basics .rs-sample-num') || document.querySelector('.el-message'),undefined,{timeout:4500}).catch(()=>{})
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/新增|样品|请输入|提示|选择|YINJIA-MES·/.test(x)).slice(-19));console.log(await page.evaluate(()=>[...document.querySelectorAll('.record-basics button')].map(x=>x.outerHTML)))

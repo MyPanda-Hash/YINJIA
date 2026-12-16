@@ -20,7 +20,7 @@ import assert from 'node:assert/strict'
 import {
   MAX_COLS, TEMPLATE_COLS, PREFERRED_KEYS,
   baseTemplateCols, blankCols, nextFreeField, appendColumn,
-  validateTemplate, layoutContent, summarizeTemplate,
+  validateTemplate, layoutContent, summarizeTemplate, spikeWaterColumnKey,
 } from './spikeWaterTemplate.js'
 import { parseLayout } from './spikeWaterLayout.js'
 import { recordSheetConfigs } from '../views/recordSheetConfigs.js'
@@ -40,6 +40,23 @@ const POOL = [
 test('上限口径：新建模版 6 列、新建/加列最多 15 列（用户明确要求）', () => {
   assert.equal(TEMPLATE_COLS, 6)
   assert.equal(MAX_COLS, 15)
+})
+
+test('40% 用合规独立字段存储，保存、读回和改表头都保留绑定', () => {
+  const key = spikeWaterColumnKey('40%', POOL.map(f => f.label))
+  assert.match(key, /^[\u4e00-\u9fa5][\u4e00-\u9fa5A-Za-z0-9_]{0,59}$/)
+  const cols = [...baseTemplateCols(POOL), { key, label: '40%', pending: true, w: 100 }]
+  assert.ok(validateTemplate(cols, POOL).ok)
+  const pool = [...POOL, { label: key }]
+  const loaded = parseLayout(layoutContent(cols)).cols
+  assert.ok(validateTemplate(loaded, pool).ok)
+  assert.equal(loaded.at(-1).label, '40%')
+  assert.equal(loaded.at(-1).pending, undefined)
+  loaded.at(-1).label = '40%（mg/L）'
+  assert.equal(parseLayout(layoutContent(loaded)).cols.at(-1).key, key)
+  assert.notEqual(spikeWaterColumnKey('40%', [key]), key)
+  assert.equal(spikeWaterColumnKey('原字段'), '原字段')
+  assert.equal(validateTemplate([...cols, { key: '别的列', label: '４０％', pending: true }], POOL).ok, false)
 })
 
 test('首选 6 列必须与真实配置里的键逐字一致（配水量那个键含字面量反斜杠+n）', () => {

@@ -1,0 +1,12 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page=task.page('p3')
+const shot=async(name)=>{const w=await page.cdp('Browser.getWindowForTarget',{});await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}});await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-rd-records-20261216-2135/'+name+'.png'})}
+await page.click('button[title="增加样品列"]')
+await page.waitForFunction(()=>document.querySelector('.rs-sample-num').textContent==='3')
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/样品配方|样品信息|取消|放弃|减少样品列/.test(x)).slice(-12))
+await page.fill('textarea[aria-label="样品配方 3"]','核验长文本布局，配方说明按内容撑高。'.repeat(12))
+await page.waitForFunction(()=>document.querySelector('textarea[aria-label="样品配方 3"]').clientHeight>120)
+console.log(await page.evaluate(()=>{const n=document.querySelector('textarea[aria-label="样品配方 3"]');return {len:n.value.length,client:n.clientHeight,scroll:n.scrollHeight,bottom:n.getBoundingClientRect().bottom,next:n.closest('tr').nextElementSibling.getBoundingClientRect().top}}))
+await shot('samples-long-text')
+await page.click('button[title="减少样品列(清空该列数据)"]')
+console.log((await page.snapshot({scope:'full_page'})).split('\n').slice(-16))

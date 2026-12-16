@@ -1,0 +1,6 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page = task.page('p1')
+console.log((await page.snapshot()).slice(-615))
+await page.click('text="YINJIA-MES"')
+await page.waitForFunction(()=>document.body.innerText.includes('测试库'))
+console.log((await page.snapshot()).slice(-440))

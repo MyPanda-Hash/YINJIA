@@ -1,7 +1,9 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import { useMenuStore } from '@/stores/menu'
 import { canViewPanel } from '@core/auth/panelAccess'
 import { flatMenus } from '@/business/menus'
+import { desktopHome, NO_MENU_PATH } from '@/business/desktopHome'
 import { isMobileMode, MOBILE_HOME } from '@/business/mobileMode'
 
 const ModuleView = () => import('@/views/modules/ModuleView.vue')
@@ -46,6 +48,7 @@ const routes = [
         meta: { title: '手机扫码', code: 'mobileHome' },
       },
       { path: 'dashboard', component: () => import('@/views/dashboard/index.vue'), meta: { title: '我的桌面' } },
+      { path: NO_MENU_PATH, component: () => import('@/views/error/NoMenu.vue'), meta: { title: '暂无可用菜单' } },
       // 2026-10-28:旧生产加工单 MANU_ORDER 下架,prod/manufacture/order(Form) 两条重定向一并移除
       { path: 'prod/manufacture/board', component: () => import('@/views/modules/board/ManufactureBoard.vue'), meta: { title: '生产看板', code: 'manufactureBoard' } },
       { path: 'prod/shop/reworkDesk', component: () => import('@/views/modules/rework/ReworkDesk.vue'), meta: { title: '返修工作台', code: 'reworkDesk' } },
@@ -116,6 +119,8 @@ const routes = [
       { path: 'erp/integConfig', component: () => import('@/views/erp/ErpIntegConfig.vue'), meta: { title: 'ERP集成配置清单', code: 'erpIntegCfg', panelCode: 'ERP_INTEG' } },
       // 共享文件库(研发管理·全公司共享资料):panelCode=RD_SHARE_FILE 带权限,故不进 flatMenus 自动路由,显式注册
       { path: 'rd/shareFile', component: () => import('@/views/rd/ShareFileCenter.vue'), meta: { title: '共享文件库', code: 'rdShareFile' } },
+      { path: 'qc/assemblySpec', component: () => import('@/views/rd/ShareFileCenter.vue'), props: { fixedCategory: '来料检验规范（组装）' }, meta: { title: '来料检验规范（组装）', code: 'qcAssemblySpec', panelCode: 'RD_SHARE_FILE' } },
+      { path: 'qc/materialSpec', component: () => import('@/views/rd/ShareFileCenter.vue'), props: { fixedCategory: '来料检验规范（材料）' }, meta: { title: '来料检验规范（材料）', code: 'qcMaterialSpec', panelCode: 'RD_SHARE_FILE' } },
       // 特殊数据记录表(2026-11-17 用户口径):「数据记录表」下的上传类面板 —— 上传/预览/删除审批。
       // 与共享文件库同一形态(页面级视图,非 PanelxList 引擎面板);权限走 panelCode RD_EXTRA_REC_FILE。
       { path: 'rd/extraRecFile', component: () => import('@/views/rd/ExtraRecFileCenter.vue'), meta: { title: '特殊数据记录表', code: 'rdExtraRecFile', panelCode: 'RD_EXTRA_REC_FILE' } },
@@ -165,7 +170,9 @@ const routes = [
       //   一行=一个来料批次(送料暂收单的一条物料行),右侧 送料 →(来料检验单 ∥ 检验数据记录)→ 入库,
       //   点节点跳对应面板并定位该单(没有该面板查看权时只提示不跳);数据由 QcFlowService 现算。
       //   页面级虚拟面板 QC_FLOW(定义见后端 PagePanelRegistry)⇒ 不进 flatMenus 自动路由。
-      { path: 'qc/flowMonitor', component: () => import('@/views/modules/qc/QcFlowMonitor.vue'), meta: { title: '来料品质流程监控', code: 'qcFlowMonitor', panelCode: 'QC_FLOW' } },
+      { path: 'qc/flowMonitor', component: () => import('@/views/modules/qc/QcFlowMonitor.vue'), meta: { title: '来料品质流程监控（外部来料）', code: 'qcFlowMonitor', panelCode: 'QC_FLOW' } },
+      { path: 'qc/incomingSummary', component: () => import('@/views/modules/qc/QcMaterialSummary.vue'), props: { self: false }, meta: { title: '检验数据汇总表（外部来料）', code: 'qcIncomingSummary', panelCode: 'QC_INSP_REC_DETAIL' } },
+      { path: 'qc/selfSummary', component: () => import('@/views/modules/qc/QcMaterialSummary.vue'), props: { self: true }, meta: { title: '检验数据汇总表（自制）', code: 'qcSelfSummary', panelCode: 'QC_SELF_INSP_REC_DETAIL' } },
       // 样品检验汇总表(2026-11-17 用户口径:「……按一个时间范围,去导出有多少人送了啥样品测试啥,安排检测工作。」):
       //   按送样人 / 按委托单两个视角 + 今日/本周/本月快捷区间 + 导出 Excel(前端 xlsx 现生成)。
       //   页面级虚拟面板 INSP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 不进 flatMenus 自动路由,显式注册。
@@ -451,7 +458,7 @@ router.onError((err) => {
   }
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   document.title = `${to.meta.title || ''} · YINJIA-MES`
   const user = useUserStore()
   // 手机端(2026-12-02):落地页 = 「手机扫码」首页,守卫里所有"送回我的桌面"的分支也一并改成 /m ——
@@ -481,11 +488,11 @@ router.beforeEach((to) => {
   // 订单结转/快速排产/工单排产/生产工单四个看板页面此前没有面板码,任何人都能直连。
   // 口径与菜单 LeftNav(filterMenuTree)、后端 requirePanelView 同源(visiblePanels)。
   if (to.meta.panelCode && user.isLogin && !canViewPanel(user, to.meta.panelCode)) return HOME
-  // 我的桌面权限化:无可见权限时落到第一个可见面板(直接敲 /dashboard 也跳走)
-  if (!MOBILE && to.path === '/dashboard' && user.isLogin && !user.isAdmin
-      && !(user.visiblePanels || []).includes('DASHBOARD')) {
-    const first = flatMenus().find((m) => m.panelCode && m.path && (user.visiblePanels || []).includes(m.panelCode))
-    if (first) return first.path
+  if (!MOBILE && to.path === '/dashboard' && user.isLogin && !canViewPanel(user, 'DASHBOARD')) {
+    const menus = useMenuStore()
+    await menus.load()
+    const home = desktopHome(user, menus.visibleTree)
+    if (home) return home.path
   }
   return true
 })

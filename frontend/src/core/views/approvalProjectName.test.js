@@ -24,7 +24,7 @@ test('① 立项申请表：客户名 → 项目名称 → 立项背景，序号
   assert.equal(labels[2], '立项背景')
   assert.deepEqual(sheet.rows.map((r) => r.num), ['一', '二', '三', '四', '五', '六', '七', '八', '九'])
   const cell = sheet.rows.find((r) => r.label === '项目名称')
-  assert.equal(cell.kind, 'input', '单行输入')
+  assert.equal(cell.kind, 'textarea', '项目名称超出一行后自动换行')
   assert.equal(cell.max, 200)
 })
 

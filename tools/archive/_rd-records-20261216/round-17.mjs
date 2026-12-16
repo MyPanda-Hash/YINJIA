@@ -1,0 +1,5 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page=task.page('p3')
+await page.click('.rs-lib-btn')
+await page.waitForFunction(()=>document.body.innerText.includes('新增模版'))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/模版|模板|标准库/.test(x)).slice(-20))

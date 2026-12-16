@@ -2,6 +2,8 @@
 import { en as scheduledBom } from '../scheduledBom.js'
 import { en as selfmadePhoto } from '../selfmadePhoto.js'
 import { en as moldQuality } from '../moldQuality.js'
+import { en as rdAssembly } from '../rdAssembly.js'
+import { en as qualityFieldReview } from '../qualityFieldReview.js'
 export default {
   locale: {
     switch: 'Switch language',
@@ -51,6 +53,12 @@ export default {
     ...scheduledBom,
     ...selfmadePhoto,
     ...moldQuality,
+    ...rdAssembly,
+    ...qualityFieldReview,
+    '父表头': 'Group headers',
+    '送货日期': 'Delivery date',
+    '请选择送货地址': 'Select a delivery address',
+    '请填写有效的送货日期': 'Enter a valid delivery date',
     '单据编号过长': 'Document number is too long',
     '已有审批记录的单据编号不能更改或复用': 'Document numbers with approval history cannot be changed or reused.',
     '只有草稿可以修改单据编号': 'Only drafts can be renumbered.',
@@ -913,6 +921,8 @@ export default {
     '暂无已下发的产品文件记录（先在产品信息表归档后点「产品开发」下发）': 'There is no distributed product document record (first file the product information table and then click "product development" to distribute)',
     /* 产品文件列表:点状态跳转 + 侧栏搜索改为筛矩阵行(2026-09-30) */
     '无查看该面板的权限': 'No permission to view this panel',
+    '暂无可用菜单': 'No menus available',
+    '当前账号暂无可用菜单，请联系管理员检查角色权限。': 'No menus are available for this account. Ask your administrator to check your role permissions.',
     '点击查看或复制编号': 'Click to view or copy the document no.',
     '复制编号': 'Copy no.',
     '查看单据': 'Open document',

@@ -1,7 +1,7 @@
 /**
  * 2026-11-23 用户批量七项（源码级守卫，加载真实配置文件断言）。
  *
- *   ① 立项申请表：二「立项背景」/ 六「项目输出」收窄，空间给五「项目开发目标」；
+ *   ① 立项申请表：12 月 15 日现场要求正文起始高度相同，长内容自动增高；
  *   ② 产品信息表：只读态空格也显示占位符（cfg.emptyMark）；
  *   ③ 产品文件流程管控：标题/副标题/数据来源三行字样删掉；
  *   ④ 项目/产品进度查询：新增的在最上面（按建单先后 id DESC）；
@@ -23,14 +23,14 @@ const devProductSvc = read('../../../../backend/src/main/java/com/yinjia/mes/ser
 
 const rowOf = (label) => approvalSheetCfg.rows.find((r) => r.label === label)
 
-test('① 立项申请表：背景/输出收窄，腾出的高度全部给「项目开发目标」，总高不变', () => {
-  const bg = rowOf('立项背景').h
-  const out = rowOf('项目输出').h
-  const goal = rowOf('项目开发目标').h
-  assert.ok(bg < 133, `立项背景应比原 133 小，实际 ${bg}`)
-  assert.ok(out < 94, `项目输出应比原 94 小，实际 ${out}`)
-  assert.ok(goal > 210, `项目开发目标应比原 210 大，实际 ${goal}`)
-  assert.equal(bg + out + goal, 133 + 94 + 210, '三者之和必须守恒（整张纸总高不变）')
+test('① 立项申请表：背景、输出、目标起始行高统一，长文本仍能录入', () => {
+  const h = rowOf('客户名').h
+  for (const [label, max] of [['立项背景', 1000], ['项目输出', 400], ['项目开发目标', 1000]]) {
+    const row = rowOf(label)
+    assert.equal(row.h, h, label)
+    assert.equal(row.kind, 'textarea')
+    assert.equal(row.max, max)
+  }
 })
 
 test('② 产品信息表：只读态空格补占位符（emptyMark 只在只读分支补，不写值）', () => {

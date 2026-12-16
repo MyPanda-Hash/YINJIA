@@ -5,12 +5,12 @@
 <template>
   <div class="sf-page">
     <div class="sf-head">
-      <div class="sf-title">{{ tt('共享文件库') }}</div>
-      <div class="sf-sub">{{ tt('标准、测试报告、认证报告，指定人上传维护，其余仅查阅') }}</div>
+      <div class="sf-title">{{ tt(fixedCategory || '共享文件库') }}</div>
+      <div v-if="!fixedCategory" class="sf-sub">{{ tt('标准、测试报告、认证报告，指定人上传维护，其余仅查阅') }}</div>
     </div>
     <div class="sf-body">
       <!-- ═══ 左:分类树 ═══ -->
-      <div class="sf-tree">
+      <div v-if="!fixedCategory" class="sf-tree">
         <div class="sf-tree-hd">
           <span>{{ tt('分类') }}</span>
           <span v-if="perm.canMaintain" class="sf-tree-ops">
@@ -46,7 +46,7 @@
       <!-- ═══ 右:工具栏 + 文件表 ═══ -->
       <div class="sf-main">
         <div class="sf-bar">
-          <el-button v-if="perm.canUpload" type="primary" size="small" :icon="UploadFilled" @click="openFileDialog()">{{ tt('上传') }}</el-button>
+          <el-button v-if="perm.canUpload && (!fixedCategory || catId)" type="primary" size="small" :icon="UploadFilled" @click="openFileDialog()">{{ tt('上传') }}</el-button>
           <el-input
             v-model="keyword" size="small" clearable style="width: 260px"
             :placeholder="tt('搜索：名称/关键词/备注')"
@@ -55,14 +55,16 @@
           <el-button size="small" :icon="Search" @click="reload">{{ tt('搜索') }}</el-button>
           <span class="sf-total">{{ tt('共') }} {{ total }} {{ tt('份文件') }}</span>
         </div>
-        <el-table :data="rows" v-loading="loading" border size="small" :empty-text="tt('暂无文件')">
+        <el-table :data="rows" v-loading="loading" border size="small" :empty-text="emptyMessage">
           <el-table-column prop="name" :label="tt('文件名称')" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.attachmentId" class="sf-file-link" :title="tt('预览')" @click="openFile(row)">{{ row.name }}</span>
               <span v-else>{{ row.name }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="catPath" :label="tt('分类')" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="catPath" :label="tt('分类')" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ fixedCategory && row.catId === catId ? tt(fixedCategory) : row.catPath }}</template>
+          </el-table-column>
           <el-table-column prop="version" :label="tt('版本号')" width="90" align="center" />
           <el-table-column prop="effectiveDate" :label="tt('生效日期')" width="100" align="center" />
           <el-table-column prop="expiryDate" :label="tt('失效日期')" width="100" align="center" />
@@ -116,7 +118,8 @@
     <el-dialog v-model="fileVisible" :title="fileForm.id ? tt('编辑') : tt('上传')" width="520px" append-to-body :close-on-click-modal="false">
       <el-form label-width="90px" size="small">
         <el-form-item :label="tt('分类')" required>
-          <el-tree-select
+          <span v-if="fixedCategory">{{ fileForm.catId === catId ? tt(fixedCategory) : cats.find(c => c.id === fileForm.catId)?.name }}</span>
+          <el-tree-select v-else
             v-model="fileForm.catId" :data="catPickOptions" check-strictly
             :render-after-expand="false" style="width: 100%" :placeholder="tt('请选择分类')"
           />
@@ -161,14 +164,20 @@ import request from '@/core/request'
 import { tt } from '@/i18n'
 import { openAttachmentPreview, triggerDownload } from '@core/panel/attachmentPreview'
 
+const props = defineProps({ fixedCategory: { type: String, default: '' } })
 const perm = reactive({ canUpload: false, canMaintain: false, canDelete: false })
 const cats = ref([])
 const rows = ref([])
-const loading = ref(false)
+const loading = ref(!!props.fixedCategory)
 const saving = ref(false)
 const total = ref(0)
 const totalAll = ref(0)
 const catId = ref(null)
+const emptyMessage = computed(() => {
+  if (!props.fixedCategory) return tt('暂无文件')
+  if (loading.value) return ' '
+  return catId.value ? tt('暂无检验规范文件') : tt('未找到唯一的规范分类，请检查共享文件库')
+})
 const selCat = ref(null)
 const keyword = ref('')
 const pageNo = ref(1)
@@ -223,14 +232,33 @@ async function loadCats() {
   try {
     const res = await request.get('/share-file/categories')
     cats.value = res?.data || []
+    if (props.fixedCategory) {
+      // 分类 ID 随账套变化。仅允许唯一同名的一级目录，不回退到全部文件。
+      const roots = cats.value.filter((c) => c.parentId == null && c.name === props.fixedCategory)
+      catId.value = roots.length === 1 ? roots[0].id : null
+      return
+    }
     // 全部文件数 = 一级分类含子孙数之和(根级 count 已含子孙)
     totalAll.value = cats.value.filter((c) => c.parentId == null).reduce((s, c) => s + (c.count || 0), 0)
   } catch (e) {
+    if (props.fixedCategory) catId.value = null
     fail(e, '加载分类失败')
   }
 }
 
+async function refreshFiles() {
+  if (!props.fixedCategory) return Promise.all([loadCats(), load()])
+  await loadCats()
+  await load()
+}
+
 async function load() {
+  if (props.fixedCategory && !catId.value) {
+    loading.value = false
+    rows.value = []
+    total.value = 0
+    return
+  }
   loading.value = true
   try {
     const res = await request.get('/share-file/list', {
@@ -345,6 +373,9 @@ function onPickFile(e) {
 }
 
 async function saveFile() {
+  if (props.fixedCategory && (!catId.value || (!fileForm.id && fileForm.catId !== catId.value))) {
+    return ElMessage.warning(tt('未找到唯一的规范分类，请检查共享文件库'))
+  }
   if (!fileForm.catId) return ElMessage.warning(tt('请选择分类'))
   if (!fileForm.name.trim()) return ElMessage.warning(tt('请输入文件名称'))
   if (!fileForm.id && !pickedFile.value) return ElMessage.warning(tt('请选择文件'))
@@ -379,7 +410,7 @@ async function saveFile() {
       ElMessage.success(tt('上传成功'))
     }
     fileVisible.value = false
-    await Promise.all([loadCats(), load()])
+    await refreshFiles()
   } catch (e) {
     fail(e, '上传失败')
   } finally {
@@ -395,7 +426,7 @@ async function onDeleteFile(row) {
     const res = await request.delete(`/share-file/${row.id}`)
     if (res?.code === 200) {
       ElMessage.success(tt('删除成功'))
-      await Promise.all([loadCats(), load()])
+      await refreshFiles()
     } else fail(res, '删除失败')
   } catch (e) {
     fail(e, '删除失败')
@@ -440,7 +471,7 @@ function fail(e, fallback) {
 
 onMounted(async () => {
   await loadPerm()
-  await Promise.all([loadCats(), load()])
+  await refreshFiles()
 })
 </script>
 

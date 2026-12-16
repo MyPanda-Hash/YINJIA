@@ -1,0 +1,6 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page=task.page('p3')
+await page.click('loc=role:button[name="确定"]')
+await page.waitForFunction(()=>document.querySelector('.rs-sample-num').textContent==='2')
+console.log(await page.evaluate(()=>({samples:document.querySelectorAll('textarea[aria-label^="样品配方 "]').length,values:[...document.querySelectorAll('.record-basics textarea')].map(n=>n.value.length)})))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').slice(-46))

@@ -603,12 +603,6 @@ export const recordSheetConfigs = {
     // 设计「碱性」第 2 行:B2:M2 公司名(12 列)+ N2 编号(1 列,裸值 " YJ-PD-01")
     head: { title: 11, infoLabel: 1, infoValue: 1, noSpan: 1, docnoPrefix: false },
     sections: [
-      { bar: '1.基本信息', rows: [
-        { label: '测试目的/背景', key: '测试目的/背景', type: 'area' },
-        { label: '测试时间', key: '测试时间', type: 'text' },
-        { label: '炭棒尺寸', key: '炭棒尺寸', type: 'text' },
-        { label: '本次实验目的', key: '本次实验目的', type: 'area' },
-      ]},
       { bar: '2.测试条件', rows: [
         { label: '测试仪器', key: '测试仪器', type: 'text' },
         { label: '测试装置及工位', key: '测试装置及工位', type: 'area' },
@@ -647,15 +641,9 @@ export const recordSheetConfigs = {
     // 设计「矿化」第 2 行:B2:E2 公司名(4 列)+ F2 编号(1 列,裸值 "YJ-PD-01")
     head: { title: 3, infoLabel: 1, infoValue: 1, noSpan: 1, docnoPrefix: false },
     sections: [
-      { bar: '1.基本信息', rows: [
-        { label: '测试目的/背景', key: '测试目的/背景', type: 'area' },
-        { label: '产品规格', key: '产品规格', type: 'text' },
-        { label: '本次试验目的', key: '本次试验目的', type: 'area' },
-      ]},
       { bar: '2.测试条件', rows: [
         { label: '测试仪器', key: '测试仪器', type: 'text' },
         { label: '测试装置', key: '测试装置', type: 'area' },
-        { label: '测试标准', key: '测试标准', type: 'text' },
         { label: '测试方法', key: '测试方法', type: 'area' },
       ]},
     ],
@@ -704,12 +692,6 @@ export const recordSheetConfigs = {
     grid: [117, 117, 117, 117, 117, 117, 93, 102],
     head: { title: 6, infoLabel: 1, infoValue: 1 },
     sections: [
-      { bar: '1.基本信息', rows: [
-        { label: '测试目的/背景', key: '测试目的/背景', type: 'area' },
-        { label: '测试标准', key: '测试标准', type: 'text' },
-        { label: '测试时间', key: '测试时间', type: 'text' },
-        { label: '本次实验目的', key: '本次实验目的', type: 'area' },
-      ]},
       { bar: '2.测试条件', rows: [
         { label: '试验用水', key: '试验用水', type: 'text' },
         { label: '测试装置/设备', key: '测试装置/设备', type: 'text' },
@@ -745,17 +727,12 @@ export const recordSheetConfigs = {
     // "惠州市银嘉环保科技有限公司……YJ-PD-01",第 11 列 K1 空 ⇒ noSpan:0(同格)+ 右侧留 1 空列
     head: { title: 6, infoLabel: 1, infoValue: 4, noSpan: 0, noGapSpan: 1, docnoPrefix: false },
     sections: [
-      { bar: '1.基本信息', rows: [
-        { label: '测试目的/背景', key: '测试目的/背景', type: 'area' },
-        { label: '炭棒尺寸', key: '炭棒尺寸', type: 'text' },
+      { bar: '2.测试条件', rows: [
         { label: '特殊配方', cells: [
           { key: '特殊配方1', ph: '1#HPφ0.8mm-8g(1:2)', span: 3 },
           { key: '特殊配方2', ph: '2#HPφ0.8mm-8g(1.1:1)', span: 3 },
           { key: '特殊配方3', ph: '3#HPφ1.2mm-12g(1.1:1)', span: 4 },
         ]},
-        { label: '本次实验目的', key: '本次实验目的', type: 'area' },
-      ]},
-      { bar: '2.测试条件', rows: [
         { label: '加标水配置', key: '加标水配置', type: 'area' },
         { label: '测试方法', key: '测试方法', type: 'area' },
       ]},
@@ -786,11 +763,6 @@ export const recordSheetConfigs = {
     // 设计「RO保护」第 2 行:B2:I2 公司名(8 列)/ J2 空 / K2 编号(1 列,裸值 "YJ-PD-01")
     head: { title: 6, infoLabel: 2, infoValue: 2, noSpan: 1, noGapSpan: 1, docnoPrefix: false },
     sections: [
-      { bar: '1.基本信息', rows: [
-        { label: '测试背景/目的', key: '测试背景/目的', type: 'area' },
-        { label: '项目名称', key: '项目名称', type: 'text' },
-        { label: '本次实验目的', key: '本次实验目的', type: 'area' },
-      ]},
       { bar: '2.测试条件', rows: [
         { label: '试验用水', key: '试验用水', type: 'text' },
         { label: '测试装置/设备', key: '测试装置/设备', type: 'area', tall: true },
@@ -798,7 +770,7 @@ export const recordSheetConfigs = {
         { label: '冲水方式', key: '冲水方式', type: 'area' },
       ]},
       { bar: '3.测试对象信息', rows: [
-        { label: '产品名/规格', key: '产品名/规格', type: 'text' },
+        { label: '项目名称', key: '项目名称', type: 'text' },
         { label: '配方/工艺', key: '配方/工艺', type: 'area' },
       ]},
     ],
@@ -829,12 +801,6 @@ export const recordSheetConfigs = {
     // (公司名 + 靠右的编号 "……YJ-D-01")⇒ noSpan:0 同格、无空列
     head: { title: 4, infoLabel: 1, infoValue: 1, noSpan: 0, docnoPrefix: false },
     sections: [
-      { bar: '1.基本信息', rows: [
-        { label: '测试目的/背景', key: '测试目的/背景', type: 'area' },
-        { label: '测试标准', key: '测试标准', type: 'area' },
-        { label: '测试时间', key: '测试时间', type: 'text' },
-        { label: '本次实验目的', key: '本次实验目的', type: 'area' },
-      ]},
       { bar: '2.测试条件', rows: [
         { label: '浸泡水配置', key: '浸泡水配置', type: 'area' },
         { label: '测试方法', key: '测试方法', type: 'area', tall: true },
@@ -883,11 +849,6 @@ export const recordSheetConfigs = {
     // 设计「压降、精度」第 2 行:B2:J2 公司名(9 列)/ K2 空 / L2 编号(1 列,裸值 " YJ-PD-01")
     head: { title: 9, infoLabel: 1, infoValue: 1, noSpan: 1, noGapSpan: 1, docnoPrefix: false },
     sections: [
-      { bar: '1.基本信息', rows: [
-        { label: '测试目的/背景', key: '测试目的/背景', type: 'area' },
-        { label: '炭棒尺寸', key: '炭棒尺寸', type: 'text' },
-        { label: '测试要求', key: '测试要求', type: 'area' },
-      ]},
       { bar: '2.测试条件', rows: [
         { label: '测试装置及编号', key: '测试装置及编号', type: 'text' },
         { label: '测试方法', key: '测试方法', type: 'area', tall: true },
@@ -1694,7 +1655,7 @@ export const recordSheetConfigs = {
         //   「应用场景」也回到双列表（2026-11-20 曾要求单独一行，本次按"整体规范"覆盖）；
         //   它仍是标准库下拉（元数据 data_type=标准库 / prod.scene，type 必须保持 select）。
         { pairs: [
-          { label: '产品编号', key: '产品编号', type: 'text' },
+          { label: '产品编号', key: '产品编号', type: 'text', assemblySource: true },
           { label: '产品名称', key: '产品名称', type: 'text' },
         ]},
         // 2026-11-06:「产品信息表的客户名称下边加上一个客户编码字段，可以通过客户编码下拉或者
@@ -1761,7 +1722,7 @@ export const recordSheetConfigs = {
       // (模板渲染次序是 sections → dataTables,靠 tablesAfterBar 把表夹在本节之后,
       //  与规格书第 4 页「1.关键物料列表」同一套机制 ⇒ 这里**故意不给表加 bar**,否则标题画两遍)。
       // 设计图右侧那句「直接导入采购物料清单」= 本节标题行上的引用按钮(materialPick + materialPickLabel)。
-      { bar: '三、产品BOM表', doc: true, rows: [] },
+      { bar: '三、产品BOM表', doc: true, assemblyPick: true, rows: [] },
       // 四、特殊性能描述 = 设计 B31「主要性能描述」。
       // ⚠⚠ 2026-10-16 修(用户报障「主要性能描述和审批人那些信息保存都不见了」):
       //   纸面里的 `key` **必须是 yj_field.label**(接口行契约就是 label —— QueryService.rowToLabels),
@@ -1773,10 +1734,8 @@ export const recordSheetConfigs = {
       //     纸面却读不到 ⇒ 用户看到的"审批人也不见了"是**读**的问题,同一个根因。
       { bar: '四、特殊性能描述', rows: [
         { pairs: [
-          // 2026-11-17（「产品信息表」表行22「主要性能描述：加标准库」）：
-          //   与本页其他四个下拉格一致，改标准库 + 维护入口。
-          //   元数据 data_type=标准库 / dict_sql=prod.perf，见 migrate-prod-info-perf-stdlib-20261117.sql。
-          { label: '主要性能描述', key: '主要性能描述', type: 'select', vspan: 3 },
+          // 产品资料与规格书引用共用 1000 字上限。长文本随内容增高，旧的标准库值直接显示。
+          { label: '主要性能描述', key: '主要性能描述', type: 'textarea', max: 1000, autoGrow: true, vspan: 3 },
         ]},
         // 2026-11-19 用户口径（对照《产品信息表（固定）》新版式）：
         //   客户图纸或规格书、备注 从「五、文件与签署」**上移到第四节**，
@@ -2091,7 +2050,7 @@ export const recordSheetConfigs = {
         // 这两格实测会写成多行/长句（「去除余氯、阻垢率　黑水量≤3」「外径 33mm ±0.5 / 内径 …」），
         // 单行 input 会横向溢出 ⇒ area 走多行域（2026-10-30 用户报障「数据长换不了行」）
         { label: '整体规格参数', key: '整体规格参数', area: true },
-        { label: '产品主要性能', key: '产品主要性能', area: true },
+        { label: '产品主要性能', key: '产品主要性能', area: true, max: 1000, autoGrow: true },
         { label: '版  本', key: '版本' },
       ],
       // 设计 B17/B18:三组「角色/日期」签订栏,姓名与日期**合写一格**(如 陈秀丽/2026/06/24)——

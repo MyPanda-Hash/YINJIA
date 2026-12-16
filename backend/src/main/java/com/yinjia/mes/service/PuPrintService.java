@@ -106,7 +106,7 @@ public class PuPrintService {
                 "SELECT [单据编号] AS 单据编号, [打印版式] AS 打印版式, ISNULL([打印人],N'') AS 打印人,"
                         + " CONVERT(varchar(19), [打印时间], 120) AS 打印时间, ISNULL([打印次数],0) AS 打印次数,"
                         + " ISNULL([行数],0) AS 行数, ISNULL([数量合计],0) AS 数量合计, [金额合计] AS 金额合计,"
-                        + " [对应单号] AS 对应单号"
+                        + " [对应单号] AS 对应单号, CONVERT(varchar(10),[送货日期],23) AS 送货日期, [送货地址] AS 送货地址"
                         + " FROM " + HEAD
                         + " WHERE [采购订单号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
                         + " ORDER BY ISNULL([打印时间], CAST('1900-01-01' AS datetime2)) DESC, id DESC", no);
@@ -263,7 +263,13 @@ public class PuPrintService {
      */
     @Transactional
     public Map<String, Object> print(String orderNo, String format, List<Map<String, Object>> rows, String user) {
-        return printInternal(orderNo, format, rows, user, true, null);
+        return print(orderNo, format, rows, user, Map.of());
+    }
+
+    @Transactional
+    public Map<String, Object> print(String orderNo, String format, List<Map<String, Object>> rows,
+                                     String user, Map<String, Object> body) {
+        return printInternal(orderNo, format, rows, user, true, null, DeliveryHeader.from(str(format), body));
     }
 
     /**
@@ -274,7 +280,7 @@ public class PuPrintService {
      * @param mergeBatch 合单批次号(2026-12-15:合单一次落 N 张记录写同一个号;单张打印传 null)
      */
     private Map<String, Object> printInternal(String orderNo, String format, List<Map<String, Object>> rows,
-                                              String user, boolean linkTwin, String mergeBatch) {
+                                              String user, boolean linkTwin, String mergeBatch, DeliveryHeader delivery) {
         String no = str(orderNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少采购订单号");
         String fmt = FMT_NO_AMOUNT.equals(str(format)) ? FMT_NO_AMOUNT : FMT_AMOUNT;
@@ -389,10 +395,10 @@ public class PuPrintService {
         double qtySum = round4(qtyTotal);
         Double amtSum = (FMT_AMOUNT.equals(fmt) && hasAmt) ? round4(amtTotal) : null;
         jdbc.update("INSERT INTO " + HEAD + " ([单据编号],[单据日期],[采购订单号],[供应商编码],[打印版式],"
-                        + " [打印人],[打印时间],[打印次数],[行数],[数量合计],[金额合计],[合并批次],asp_user1,asp_time1,asp_cancel)"
-                        + " VALUES (?,?,?,?,?,?,SYSDATETIME(),1,?,?,?,?,?,SYSDATETIME(),'N')",
+                        + " [打印人],[打印时间],[打印次数],[行数],[数量合计],[金额合计],[合并批次],[送货日期],[送货地址],asp_user1,asp_time1,asp_cancel)"
+                        + " VALUES (?,?,?,?,?,?,SYSDATETIME(),1,?,?,?,?,?,?,?,SYSDATETIME(),'N')",
                 docNo, LocalDate.now(), no, str(order.get("supplierCode")), fmt, user,
-                outLines.size(), qtySum, amtSum, mergeBatch, user);
+                outLines.size(), qtySum, amtSum, mergeBatch, delivery.date(), delivery.address(), user);
         for (Map<String, Object> l : outLines) {
             jdbc.update("INSERT INTO " + LINE + " ([单据编号],[采购订单行id],[行号],[物料编码],[物料名称],"
                             + " [规格型号],[单位],[订单数量],[打印数量],[赠品数量],[单价],[小计],[税率%],[交期要求],[备注],"
@@ -407,6 +413,7 @@ public class PuPrintService {
         out.put("单据编号", docNo);
         out.put("采购订单号", no);
         out.put("打印版式", fmt);
+        delivery.writeTo(out);
         // 相互记录(2026-11-09 用户口径「有各自份额,但是要互相记录对方的对应信息,可以相互对着打印」):
         // 取**另一版式最近一张存活记录**做对照,双向写「对应单号」。
         List<String> twins = jdbc.queryForList(
@@ -459,6 +466,12 @@ public class PuPrintService {
      */
     @Transactional
     public Map<String, Object> printMerged(List<Map<String, Object>> orders, String user) {
+        return printMerged(orders, user, Map.of());
+    }
+
+    @Transactional
+    public Map<String, Object> printMerged(List<Map<String, Object>> orders, String user, Map<String, Object> body) {
+        DeliveryHeader delivery = DeliveryHeader.from(FMT_NO_AMOUNT, body);
         if (orders == null || orders.isEmpty()) throw new IllegalArgumentException("请至少选择一张采购订单");
         List<Map<String, Object>> combined = new ArrayList<>();
         List<String> heads = new ArrayList<>();
@@ -496,7 +509,7 @@ public class PuPrintService {
             } else if (!supplierCode.equals(str(head.get("c")))) {
                 throw new IllegalArgumentException("合单送货单只能选同一供应商的采购订单:" + orderNo);
             }
-            Map<String, Object> one = printInternal(orderNo, FMT_NO_AMOUNT, lines, user, false, mergeBatch);
+            Map<String, Object> one = printInternal(orderNo, FMT_NO_AMOUNT, lines, user, false, mergeBatch, delivery);
             heads.add(str(one.get("单据编号")));
             for (Object o : (List<?>) one.get("lines")) {
                 @SuppressWarnings("unchecked")
@@ -510,6 +523,7 @@ public class PuPrintService {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("打印版式", FMT_NO_AMOUNT);
         out.put("单据编号s", heads);
+        delivery.writeTo(out);
         out.put("供应商编码", supplierCode);
         out.put("供应商", supplierName);
         out.put("单据日期", LocalDate.now().toString());
@@ -543,6 +557,11 @@ public class PuPrintService {
      */
     @Transactional
     public Map<String, Object> twinPrint(String printNo, String user) {
+        return twinPrint(printNo, user, Map.of());
+    }
+
+    @Transactional
+    public Map<String, Object> twinPrint(String printNo, String user, Map<String, Object> body) {
         String no = str(printNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少打印记录单号");
         Map<String, Object> head = firstRow(
@@ -561,7 +580,7 @@ public class PuPrintService {
             r.put("打印数量", num(l.get("数量")));
             req.add(r);
         }
-        Map<String, Object> out = print(orderNo, target, req, user);
+        Map<String, Object> out = print(orderNo, target, req, user, body);
         String newNo = str(out.get("单据编号"));
         // print() 会按「另一版式最近存活且未配对」自动找对照;这里按来源单**写死**,并清掉别的记录
         // 指向新单的悬空/抢占引用(保证一对一,不会出现两张无金额都写"已打印成"同一张有金额)
@@ -586,7 +605,8 @@ public class PuPrintService {
         String no = str(printNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少打印记录单号");
         Map<String, Object> head = firstRow(
-                "SELECT [采购订单号] AS 采购订单号, [打印版式] AS 打印版式, ISNULL([供应商编码],N'') AS 供应商编码"
+                "SELECT [采购订单号] AS 采购订单号, [打印版式] AS 打印版式, ISNULL([供应商编码],N'') AS 供应商编码,"
+                        + " CONVERT(varchar(10),[送货日期],23) AS 送货日期, [送货地址] AS 送货地址"
                         + " FROM " + HEAD + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (head == null) throw new IllegalStateException("打印记录不存在或已作废:" + no);
         List<Map<String, Object>> lines = linesOf(no);
@@ -598,6 +618,8 @@ public class PuPrintService {
         out.put("单据编号", no);
         out.put("采购订单号", head.get("采购订单号"));
         out.put("打印版式", head.get("打印版式"));
+        out.put("送货日期", head.get("送货日期"));
+        out.put("送货地址", head.get("送货地址"));
         Map<String, Object> counts = firstRow("SELECT ISNULL([打印次数],0) AS t, ISNULL([数量合计],0) AS q,"
                 + " [金额合计] AS a, ISNULL([行数],0) AS n FROM " + HEAD + " WHERE [单据编号] = ?", no);
         out.put("打印次数", counts == null ? 1 : (int) num(counts.get("t")));

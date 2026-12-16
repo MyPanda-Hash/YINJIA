@@ -1,0 +1,7 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:5174/#/qc/incomingSummary')
+await page.reload()
+await page.waitForFunction(()=>!!document.querySelector('.material-summary,.login-card,.login-box'),null,{timeout:8000}).catch(()=>{})
+console.log(await page.url(),(await page.snapshot()).slice(0,330))
+console.log(await page.evaluate(()=>({panel:document.querySelector('.material-summary')?.innerText.slice(0,174), err:document.querySelector('.el-message')?.innerText})))

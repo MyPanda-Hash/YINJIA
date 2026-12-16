@@ -58,12 +58,12 @@ test('① 责任部门 = 责任人所属部门(动态):5 张单右上信息表�
   assert.ok(!list.includes('QC_BHG'), 'QC_BHG 的责任部门是业务值,不得进自动写入名单')
 })
 
-test('① 各章节「责任人/日期」:日期段绑单据日期(自动生成,纸面只读)', () => {
-  for (const code of SIX) {
+test('① 各章节「责任人/日期」:按章节单独填日期，单头和审批仍用系统日期', () => {
+  for (const code of [...SIX, 'QC_BHCP']) {
     const sections = qcSheetCfgs[code].rows.filter((r) => r.kind === 'section' && r.sign)
     assert.ok(sections.length > 0, `${code} 应至少有一个带签名的章节`)
     for (const row of sections) {
-      assert.equal(row.dateKey, '单据日期', `${code}「${row.label}」的日期段必须绑单据日期`)
+      assert.equal(row.dateKey, row.key + '日期', `${code}「${row.label}」的签字日期应单独保存`)
     }
   }
   // 「责任人」签名必须绑到责任人列(2026-11-18 实测:sign 写了「责任人」但缺 signKey 时

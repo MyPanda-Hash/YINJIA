@@ -17,6 +17,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
 const sheet = readFileSync(new URL('./DataRecordSheet.vue', import.meta.url), 'utf8')
+const basics = readFileSync(new URL('./RecordBasicInfo.vue', import.meta.url), 'utf8')
 const panels = readFileSync(new URL('./RecordSheetPanels.vue', import.meta.url), 'utf8')
 const list = readFileSync(new URL('./PanelxList.vue', import.meta.url), 'utf8')
 
@@ -63,8 +64,10 @@ test('前缀只做展示：不写进 head、不碰取数与保存链路', () => 
 })
 
 test('打印态照常显示前缀（不被 @media print / display:none 隐藏）', () => {
-  const printRules = [...sheet.matchAll(/@media print\s*\{(.*)$/gm)].map((m) => m[1]).join('\n')
-  assert.ok(printRules.length > 0, '文件里应保留打印规则（样品列控件在打印时隐藏）')
+  const printRules = [...sheet.matchAll(/@media print\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => m[1]).join('\n')
+  assert.match(printRules, /\.rs-docno-line--pre\b[^{]*\{[^}]*white-space:\s*nowrap/, '打印时编号保持单行')
+  assert.match(sheet, /<RecordBasicInfo\b/, '样品列控件由基本信息组件展示')
+  assert.match(basics, /@media print\s*\{\s*\.rs-sample-ctl\s*\{\s*display:\s*none/, '样品列控件在打印时隐藏')
   assert.ok(!printRules.includes('rs-docno-pre'), '前缀不能出现在 @media print 里（打印要看得见）')
   assert.ok(!/rs-docno-pre[^}]*display\s*:\s*none/.test(sheet), '.rs-docno-pre 不允许被 display:none')
   assert.ok(!/display\s*:\s*none[^}]*rs-docno-pre/.test(sheet), '不允许用 display:none 藏前缀')

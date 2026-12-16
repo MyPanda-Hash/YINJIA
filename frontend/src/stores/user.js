@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { apiLogin, apiGetUserInfo } from '@/business/api'
 import { pickCurrentFactory } from '@core/auth/factory'
 import { useTabsStore } from '@/stores/tabs'
+import { useMenuStore } from '@/stores/menu'
 
 export const useUserStore = defineStore('user', {
   state: () => {
@@ -68,6 +69,8 @@ export const useUserStore = defineStore('user', {
   actions: {
     async login(payload) {
       const res = await apiLogin(payload)
+      // 换账号或账套后重新取得菜单覆盖，避免继承上一会话隐藏的入口。
+      useMenuStore().clear()
       this.token = res.token
       this.userInfo = res.user
       this.applyPerms(res.user)

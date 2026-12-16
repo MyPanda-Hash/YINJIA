@@ -77,7 +77,7 @@
           class="fuzzy-result-row"
           @click="openFuzzyResult(r)"
         >
-          <span class="fz-no">{{ tt(r.tabKey) }} · {{ r.no }}</span>
+          <span class="fz-no">{{ r.tabLabel }} · {{ r.no }}</span>
           <span class="fz-meta">{{ r.hit }}</span>
         </div>
         <div v-if="!fuzzyResults.length" class="fuzzy-empty">{{ tt('未找到匹配行') }}</div>
@@ -92,7 +92,7 @@
         class="rsp-page-tab"
         :class="{ active: activeTab === ti }"
         @click="activeTab = ti"
-      >{{ t.label || tt(t.key) }}</div>
+      >{{ t.label || tt(t.displayName || t.key) }}</div>
     </div>
     <!-- 页签集还没就绪(全自定义面板:物料类别词典未取回) -->
     <div v-else class="qc-tabs-loading">{{ tt('加载中…') }}</div>
@@ -287,7 +287,7 @@ function hasGroupRow(t) {
 /** 「自定义字段」弹窗的「所属页签」候选 = 本面板**配置**页签(不含未归类页签 ——
  *  未归类页签的类别本身不是合法取值,不能拿去建列) */
 const panelTabs = computed(() => tabsOfPanel(props.panelCode, apiTabs.value))
-const tabOptions = computed(() => panelTabs.value.map((t) => ({ value: t.key, label: t.key })))
+const tabOptions = computed(() => panelTabs.value.map((t) => ({ value: t.key, label: t.displayName || t.key })))
 /** 「自定义字段」弹窗的「父字段」候选:该页签固定列已有的分组 + 该页签已用的父 */
 function parentOptions(tabKey) {
   return parentOptionsOfTab(tabs.value.find((t) => t.key === tabKey) || null, extFields.value)
@@ -455,7 +455,7 @@ const fuzzySearched = ref(false)
 const fuzzyRows = ref([{ field: '', value: '' }])
 /** 条件字段下拉:按页签分组列全部叶子列(同一列出现在多个页签时各自成项,匹配跨页签生效) */
 const fuzzyFieldGroups = computed(() => tabs.value.map((t) => ({
-  label: t.key,
+  label: t.label || tt(t.displayName || t.key),
   options: colsOf(t).map((c) => ({ value: c.key, label: c.key })),
 })))
 function toggleFuzzy() {
@@ -496,7 +496,7 @@ const fuzzyResults = computed(() => {
       }
       // 行标识:首列(通常是 物料编号)取不到就退到 物料编号/行号 —— 自定义页签首列可能还没定义
       const no = row[colsOfTab[0]?.key] || row['物料编号'] || '#' + (row.id ?? '')
-      if (ok) out.push({ tabIndex: ti, tabKey: t.key, row, no, hit: hits.join('；') })
+      if (ok) out.push({ tabIndex: ti, tabLabel: t.label || tt(t.displayName || t.key), row, no, hit: hits.join('；') })
     }
   })
   return out

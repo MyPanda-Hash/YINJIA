@@ -1067,13 +1067,13 @@ public class DevTaskService {
                             + " ISNULL(d.物料名称, N'') AS 物料名称, ISNULL(d.规格参数, N'') AS 规格参数,"
                             + " ISNULL(d.数量, N'') AS 数量, ISNULL(d.备注, N'') AS 备注"
                             + " FROM rd_spec_doc_detail d"
-                            + " WHERE d.单据编号 = ? AND d.表区 = ? ORDER BY d.id", no, area);
+                            + " WHERE d.单据编号 = ? AND d.表区 = ?" + SpecDetailOrder.ACTIVE_AREA_ORDER, no, area);
         }
         return jdbc.queryForList(
-                "SELECT ISNULL(序号, N'') AS 序号, ISNULL(检验项目, N'') AS 检验项目,"
+                "SELECT ISNULL(序号, N'') AS 序号, ISNULL(检验项目, N'') AS 检验项目, ISNULL(检验子项, N'') AS 检验子项,"
                         + " ISNULL(检验要求, N'') AS 检验要求, ISNULL(检验方法, N'') AS 检验方法,"
                         + " ISNULL(检验依据, N'') AS 检验依据"
-                        + " FROM rd_spec_doc_detail WHERE 单据编号 = ? AND 表区 = ? ORDER BY id", no, area);
+                        + " FROM rd_spec_doc_detail WHERE 单据编号 = ? AND 表区 = ?" + SpecDetailOrder.ACTIVE_AREA_ORDER, no, area);
     }
 
     /** 规格书可用状态:填写并提交审批完(审批通过 ⇒ 已归档/已审核)。草稿/审批中/修改中/已作废一律不可用 */

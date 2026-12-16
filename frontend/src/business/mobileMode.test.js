@@ -5,7 +5,7 @@
  * 判错一次的两个后果都很贵:电脑端被锁成扫码机,或者 APK 里还是整套系统的菜单。
  *
  * 覆盖优先级(文件头有完整口径):
- *   `?mobile=1|0`(写盘,可现场救急)> localStorage 显式指定 > 原生壳 > 手机 UA
+ *   `?mobile=1|0`(当次救急)> 原生壳 > 浏览器保存的指定 > 手机 UA
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -53,6 +53,18 @@ test('上次的显式指定在刷新后仍然生效(URL 上没有参数时)', ()
   store.set(MOBILE_MODE_KEY, '1')
   __resetMobileModeCache()
   assert.equal(isMobileMode(), true)
+})
+
+test('APK 冷启动及换账号不继承之前的电脑模式，普通浏览器仍可记住', () => {
+  for (const win of [{ YjNative: {} }, { Capacitor: { isNativePlatform: () => true } }, {}]) {
+    const store = env({ window: win })
+    if (!win.YjNative && !win.Capacitor) location.protocol = 'file:'
+    store.set(MOBILE_MODE_KEY, '0')
+    assert.equal(isMobileMode(), true)
+  }
+  const store = env()
+  store.set(MOBILE_MODE_KEY, '0')
+  assert.equal(isMobileMode(), false)
 })
 
 test('setMobileMode(null) 清掉覆盖,回到自动判定', () => {

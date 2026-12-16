@@ -14,8 +14,8 @@
  *   ① URL 显式指定 —— `?mobile=1` / `?mobile=0`(写进 localStorage,后续刷新沿用)。
  *      现场"用手机浏览器打开网页版"、以及开发机 ego 浏览器验证,都靠它;
  *      要恢复电脑端:`?mobile=0`。
- *   ② localStorage 里上次的显式指定(`mes_mobile_mode`)。
- *   ③ 原生壳(APK)—— `window.YjNative` / Capacitor / file://,即 isNative()。
+ *   ② 原生壳(APK)始终以扫码首页冷启动，不继承上个账号留下的电脑模式。
+ *   ③ 浏览器保留上次的显式指定(`mes_mobile_mode`)。
  *   ④ 手机浏览器 UA(Android 手机 / iPhone / iPod)。**刻意不含 iPad**:
  *      平板常被当成小电脑看报表,不该被锁进扫码作业页。
  */
@@ -50,17 +50,17 @@ function detect() {
     const q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null
     const v = q ? q.get('mobile') : null
     if (v === '1' || v === '0') {
-      localStorage.setItem(MOBILE_MODE_KEY, v)
+      try { localStorage.setItem(MOBILE_MODE_KEY, v) } catch { /* 当次显式指定仍有效 */ }
       return v === '1'
     }
-    // ② 上次的显式指定
+  } catch { /* URL 不可用时按平台判定 */ }
+  // APK 与浏览器共享前端。保留当次 URL 救急入口，但不得因旧偏好永久错进电脑版。
+  if (isNative()) return true
+  try {
     const saved = localStorage.getItem(MOBILE_MODE_KEY)
     if (saved === '1') return true
     if (saved === '0') return false
   } catch { /* 无 localStorage(隐私模式等)⇒ 继续自动判定 */ }
-
-  // ③ 原生壳(App / file://)= 手机端
-  if (isNative()) return true
 
   // ④ 手机浏览器
   try {

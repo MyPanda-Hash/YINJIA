@@ -1,0 +1,5 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page=task.page('p3')
+await page.click('loc=role:button[name="＋ 加一列"]')
+await page.waitForSelector('.slv-add')
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/氟化钠|选择|绑定|自定义|加入|保存|取消|预览/.test(x)).slice(-15))

@@ -1455,7 +1455,8 @@ public class QueryService {
         List<PanelRegistry.FieldDef> lineCols = split ? def.fieldsAt("detail") : def.fields();
         String lineSql = "SELECT t.id AS __id, t.[" + g + "] AS __no, " + selectCols(def, lineCols, null)
                 + " FROM " + def.lineTable() + " t WHERE t.[" + g + "] IN (" + in + ")"
-                + " AND " + cancelFilter(def.lineTable()) + " ORDER BY t.[" + g + "], t.id";
+                + " AND " + cancelFilter(def.lineTable()) + " ORDER BY t.[" + g + "], "
+                + SpecDetailOrder.orderBy(def.code(), "t.");
         List<Map<String, Object>> lineRows = jdbc.queryForList(lineSql, docNos.toArray());
 
         Map<String, List<Map<String, Object>>> byDoc = new LinkedHashMap<>();

@@ -128,38 +128,14 @@ test('DocSheet 对 row.second 的行必须切成横向(.as-fill-split + flex-dir
   )
 })
 
-// ── 行高：按设计磅值 ×4/3 ──────────────────────────────────────────────────
-// 立项申请表.xlsx 行高: [33,24,18.75,20.25,33.75,38.25,33,null,null,41.25,75.75,157.5,70.5,41.25,41.25,33]
-//   客户名=row5(33.75) 立项背景=B6:B9合并(38.25+33+14.25+14.25) 机型=row10(41.25)
-//   滤芯=row11(75.75) 目标=row12(157.5) 输出=row13(70.5) 周期=row14(41.25) 其它=row15(41.25)
-/**
- * 立项申请表行高。
- *
- * <p>基准 = 设计「立项申请表.xlsx」的磅值 × 4/3（96dpi），但 2026-11-23 用户口径调整过三行：
- * 「立项申请表的这两个红框（二 立项背景 / 六 项目输出）的空间可以适当小一点，
- *  把空间留给项目开发目标」⇒ 背景 133→100、输出 94→70，腾出的 57px 全给目标 210→267，
- * 三者之和守恒（否则整张纸的总高会变，A4 分页与打印都会跟着动）。</p>
- */
-test('立项申请表行高：设计磅值换算 + 2026-11-23 三行重分配（总和守恒）', () => {
-  const want = {
-    客户名: px(33.75),
-    // 2026-12-12 用户口径：「在客户名和立项背景之间加一栏：项目名称」⇒ 单行 45px（同客户名）
-    项目名称: 45,
-    立项背景: 100,
-    '机型及应用位置': px(41.25),
-    '滤芯/炭棒规格或结构': px(75.75),
-    项目开发目标: 267,
-    项目输出: 70,
-    开发周期要求: px(41.25),
-    其它要求: px(41.25),
-  }
-  for (const row of approvalSheetCfg.rows) {
-    assert.equal(row.h, want[row.label], `${row.label} 行高应为 ${JSON.stringify(want[row.label])}px`)
-  }
-  assert.equal(approvalSheetCfg.rows.length, Object.keys(want).length, '行数 = 设计 8 节 + 2026-12-12 新增的项目名称 = 9')
-  // 守恒：重分配只是把高度从「背景/输出」挪到「目标」，总高不变
-  assert.equal(want.立项背景 + want.项目输出 + want.项目开发目标,
-    px(38.25 + 33 + 14.25 + 14.25) + px(70.5) + px(157.5), '三行之和必须等于设计原始总和')
+test('立项申请正文九行留同样的两行高度，并能按内容增高', () => {
+  assert.equal(approvalSheetCfg.rows.length, 9)
+  assert.deepEqual([...new Set(approvalSheetCfg.rows.map(row => row.h))], [60])
+  assert.equal(approvalSheetCfg.rows[0].kind, 'input', '客户名保留参照')
+  assert.ok(approvalSheetCfg.rows.slice(1).every(row => row.kind === 'textarea'))
+  const sheet = readFileSync(new URL('./DocSheet.vue', import.meta.url), 'utf8')
+  assert.ok(sheet.includes("minHeight: row.h + 'px'"))
+  assert.match(sheet, /\.as-panel-RD_APPROVAL \.as-name,[^{]+\{[^}]*background: #eef6fe;[^}]*color: #1f5fa8;/)
 })
 
 // 项目实施计划.xlsx 行高: [20.15,27.75,27.75,27.75,33.75,33.75,32.1,77.1,60.95,39.95,39.95,39.95,68.25,30]

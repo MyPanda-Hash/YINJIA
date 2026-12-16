@@ -2134,8 +2134,17 @@ public class PanelConfigService {
         if (def == null) throw new IllegalArgumentException("面板不存在：" + panelCode);
         // 只允许改**声明过**的块(否则任何面板都能被塞任意显示名,失去元数据闸门)
         boolean declaresIndicators = !def.waterIndicators().isEmpty();
-        boolean declaresRows = !def.editableRowLabels().isEmpty();
-        if (!declaresIndicators && !declaresRows) {
+        // 研发记录表的父表头沿用 rowLabels。只接受迁移登记的纸面组或该表已绑定的动态组。
+        List<String> rowNames = def.editableRowLabels().stream().filter(k -> !k.startsWith("父表头：")).toList();
+        boolean declaresRows = !rowNames.isEmpty();
+        java.util.Set<String> groups = new java.util.HashSet<>();
+        if (EXT_FIELD_CAP.containsKey(panelCode)) {
+            def.editableRowLabels().stream().filter(k -> k.startsWith("父表头：")).forEach(groups::add);
+            for (PanelRegistry.FieldDef f : def.fieldsAt("detail")) {
+                if (f.colGroup() != null && !f.colGroup().isBlank()) groups.add("父表头：" + f.colGroup().trim());
+            }
+        }
+        if (!declaresIndicators && !declaresRows && groups.isEmpty()) {
             throw new IllegalArgumentException("该面板没有可编辑的行标题/指标列:" + panelCode);
         }
         // 读出既有 config(可能是 null / 非法 JSON —— 非法时宁可报错也不能把它覆盖掉,
@@ -2166,7 +2175,7 @@ public class PanelConfigService {
             if (name.length() > 30) throw new IllegalArgumentException("行标题过长(≤30)");
             // 行标题本身也是"原字段名 → 新名";原名用第一个可编辑行标题字段(现役只有「原水水质条件」)
             if (declaresRows) {
-                String origin = def.editableRowLabels().get(0);
+                String origin = rowNames.getFirst();
                 // 与原值相同 ⇒ 不必写,但也不能当成"没改"而把整次保存跳掉(列名可能同时改了)
                 if (!name.equals(labels.get(origin))) {
                     labels.put(origin, name);
@@ -2177,6 +2186,13 @@ public class PanelConfigService {
         for (Map<String, Object> c : cols == null ? List.<Map<String, Object>>of() : cols) {
             String key = String.valueOf(c.getOrDefault("key", "")).trim();
             String name = String.valueOf(c.getOrDefault("name", "")).trim();
+            if (groups.contains(key)) {
+                if (name.length() > 60) throw new IllegalArgumentException("父表头过长(≤60)：" + name);
+                if (name.isEmpty() || key.equals("父表头：" + name)) labels.remove(key);
+                else labels.put(key, name);
+                changed++;
+                continue;
+            }
             if (key.isEmpty() || name.isEmpty()) continue;
             if (!validKeys.contains(key)) throw new IllegalArgumentException("指标列不属于该块:" + key);
             if (name.length() > 20) throw new IllegalArgumentException("列名过长(≤20)：" + name);

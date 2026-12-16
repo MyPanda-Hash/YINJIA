@@ -1,0 +1,21 @@
+PASS 本机测试账套
+PASS 同工单多行可选
+PASS 不接收半个工单键
+PASS 拒绝不存在的行
+PASS QC_BHG 新建表头有日期，五段签字日期及签名留空
+PASS QC_BHG 五段保存、重开互不覆盖，表头日期不变
+PASS QC_SCY 新建表头有日期，五段签字日期及签名留空
+PASS QC_SCY 五段保存、重开互不覆盖，表头日期不变
+PASS 重开工单号、行号及产品编码
+PASS 按工单和行号可检索异常报告
+PASS QC_SCY 五段保存、重开互不覆盖，表头日期不变
+PASS 重开工单号、行号及产品编码
+PASS 按工单和行号可检索异常报告
+PASS 可以清除关联
+PASS 拒绝无关面板
+PASS QC_INSP_REC_DETAIL 汇总合计与未作废明细总数一致
+PASS QC_INSP_REC_DETAIL 日期筛选
+PASS QC_SELF_INSP_REC_DETAIL 汇总合计与未作废明细总数一致
+PASS QC_SELF_INSP_REC_DETAIL 日期筛选
+PASS 第 5、8 页签保留独立扩展段
+PASS 回滚后头、行、状态、留痕和号池行数无差异

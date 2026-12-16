@@ -500,6 +500,16 @@
                 v-else-if="c.calc" class="q-calc"
                 :title="tt('按 不合格品数量 ÷ 生产量 自动计算')"
               >{{ calcCellText(c) }}</div>
+              <template v-else-if="c.kind === 'workOrderLine'">
+                <div v-if="editable" class="as-ref-ctl" :title="tt('选生产工单')" @click="woPickerOpen = true">
+                  <span class="as-ref-text">{{ head[c.key] }}</span>
+                  <span v-if="!head[c.key]" class="no-print">{{ tt('点击选择') }}</span>
+                  <el-icon class="as-ref-ico no-print"><Search /></el-icon>
+                </div>
+                <AnnotatedText v-else class="q-ro" :text="String(head[c.key] ?? '')" :field-key="c.key" />
+                <el-button v-if="editable && c.key === '工单行号' && head['工单号']"
+                           class="no-print" text size="small" @click="setWorkOrder(null)">{{ tt('清空') }}</el-button>
+              </template>
               <div v-else-if="editable && isRefKey(c.key)" class="as-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
                 <span v-if="custCodeOf(c.key)" class="as-ref-code is-prefix">{{ custCodeOf(c.key) }}</span>
                 <span class="as-ref-text">{{ head[c.key] || tt('点击选择') }}</span>
@@ -802,7 +812,7 @@
                 :maxlength="row.max || 2000"
                 class="as-fill-input as-fill-area"
                 resize="none"
-                :autosize="{ minRows: autoRowsOf(row), maxRows: 40 }"
+                :autosize="{ minRows: autoRowsOf(row), maxRows: panelCode === 'RD_APPROVAL' ? undefined : 40 }"
                 :placeholder="row.hint ? tt(row.hint) : ''"
                 @input="emit('dirty')"
               />
@@ -1070,6 +1080,8 @@
     </div>
     </template>
     <RefPickDialog v-model="prodRefVisible" :field="prodRefField" mode="header" :skip-audit-filter="prodRefSkipAudit" @confirm="onProdRefConfirm" />
+    <QcProcInspWoPicker v-if="editable && panelCode === 'QC_SCY'" v-model="woPickerOpen"
+                        mode="abnormal" @picked="setWorkOrder" />
   </div>
 </template>
 
@@ -1079,6 +1091,7 @@ import { ElMessage, ElButton, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import { Search } from '@element-plus/icons-vue'
 import RefPickDialog from './RefPickDialog.vue'
+import QcProcInspWoPicker from '@core/qc/QcProcInspWoPicker.vue'
 import AnnotatedText from './AnnotatedText.vue'
 import FileAttachCell from './FileAttachCell.vue'
 import { attachFieldOf } from '@core/panel/attachField.js'
@@ -1867,6 +1880,14 @@ function isRefKey(key) {
   return !!(f && f.refPanel)
 }
 const prodRefVisible = ref(false)
+const woPickerOpen = ref(false)
+watch(() => props.head, () => { woPickerOpen.value = false })
+function setWorkOrder(line) {
+  if (!props.editable || props.panelCode !== 'QC_SCY') return
+  props.head['工单号'] = line?.工单号 || ''
+  props.head['工单行号'] = line?.工单行号 || null
+  emit('dirty')
+}
 const prodRefKey = ref('')
 const prodRefSkipAudit = ref(false)
 const prodRefField = computed(() => fieldMap.value.get(prodRefKey.value) || null)
@@ -3343,6 +3364,21 @@ defineExpose({ focusField })
 .as-sign-cell.white-shell {
   background: #fff;
   color: #1f5fa8;
+}
+/* 立项申请与检验数据记录同一组浅蓝标签色。长正文、只读值和客户参照都按内容撑开。 */
+.as-panel-RD_APPROVAL .as-no,
+.as-panel-RD_APPROVAL .as-name,
+.as-panel-RD_APPROVAL .as-sign-cell {
+  background: #eef6fe;
+  color: #1f5fa8;
+  font-weight: 600;
+  align-items: center;
+  padding-block: 4px;
+}
+.as-panel-RD_APPROVAL .as-fill-main,
+.as-panel-RD_APPROVAL .as-fill-ref,
+.as-panel-RD_APPROVAL .as-ro-text {
+  flex: 1 0 auto;
 }
 .as-sign-val {
   /* 值区优先吃剩余宽度（grow 比标签格大很多），并在单行放得下时不换行 ——

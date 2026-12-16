@@ -136,6 +136,7 @@ public class ButtonService {
     /** 领料台账(重开/按单号反查);只依赖 JdbcTemplate,与 ButtonService 无循环依赖 */
     private final WoPickDocService pickDocs;
     private final WoPickDraftGuard pickDraftGuard;
+    private final QcAbnormalOrders abnormalOrders;
 
     public ButtonService(PanelRegistry registry, QueryService queryService,
                          FormNoService formNoService, DraftNumberService draftNumbers, JdbcTemplate jdbc,
@@ -150,7 +151,8 @@ public class ButtonService {
                          ProcBomArchiveSyncService procBomSync,
                          PanelPermissionService panelPermissionService,
                          WoPickRoundService pickRounds,
-                         WoPickDocService pickDocs, WoPickDraftGuard pickDraftGuard) {
+                         WoPickDocService pickDocs, WoPickDraftGuard pickDraftGuard,
+                         QcAbnormalOrders abnormalOrders) {
         this.registry = registry;
         this.queryService = queryService;
         this.formNoService = formNoService;
@@ -176,6 +178,7 @@ public class ButtonService {
         this.pickRounds = pickRounds;
         this.pickDocs = pickDocs;
         this.pickDraftGuard = pickDraftGuard;
+        this.abnormalOrders = abnormalOrders;
     }
 
     /** 发送业务事件消息(失败不影响业务操作) */
@@ -1130,6 +1133,7 @@ public class ButtonService {
                                         List<Map<String, Object>> items, String no, String user,
                                         boolean markSaved, boolean systemDraft) {
         if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
+        if ("QC_SCY".equals(def.code())) abnormalOrders.validate(head);
         no = draftNumbers.adopt(def, head, items, no, user,
                 key -> "草稿".equals(docStatusOf(def.code(), key).get("status")));
         if ("RD_APPROVAL".equals(def.code())) {
@@ -2020,12 +2024,13 @@ public class ButtonService {
     // ==================== 规格书检验项目变更 → 出货检验计划表核对提醒(2026-09-11) ====================
 
     /** 规格书「4.产品性能检验项目及检验标准」页明细快照(表区=检验要求;[检验项目] 内含 组·子项)。
-     *  行签名=检验项目◇要求◇方法◇依据,顺序按 id——增/删/改/调序任一变化都会使快照不同。 */
+     *  按纸面顺序比较有效行（含独立检验子项），增/删/改/调序均能触发核对提醒。 */
     private List<String> specTestRowsSnapshot(String no) {
         try {
-            return jdbc.queryForList("SELECT CONVERT(nvarchar(max), ISNULL([检验项目], N'')) + N'◇' + ISNULL([检验要求], N'') "
+            return jdbc.queryForList("SELECT CONVERT(nvarchar(max), ISNULL([检验项目], N'')) + N'◇' + ISNULL([检验子项], N'') + N'◇' + ISNULL([检验要求], N'') "
                             + "+ N'◇' + ISNULL([检验方法], N'') + N'◇' + ISNULL([检验依据], N'') "
-                            + "FROM rd_spec_doc_detail WHERE [单据编号] = ? AND [表区] = N'检验要求' ORDER BY id",
+                            + "FROM rd_spec_doc_detail WHERE [单据编号] = ? AND [表区] = N'检验要求'"
+                            + SpecDetailOrder.ACTIVE_AREA_ORDER,
                     String.class, no);
         } catch (Exception e) {
             return List.of();
@@ -3225,6 +3230,7 @@ public class ButtonService {
         // 写进去的都是源单原值或空值,库里长期存在"有量有价、金额为空"的行(2026-10-05 实测
         // bl_purchase_in 128/269 行)。规则与前端同一份(见 CalcRuleService)。
         List<CalcRuleService.Rule> calcRules = calcRuleService.rulesFor(def);
+        SpecDetailOrder specOrder = "RD_SPEC_DOC".equals(def.code()) ? new SpecDetailOrder() : null;
         for (Map<String, Object> item : items) {
             // 2026-11-09:数量先按**该行计量单位**向下取整(个/卷=整数、kg/米=3 位),
             // 再跑派生列(金额=数量×单价)—— 顺序反了会按未取整的数量算金额。
@@ -3236,6 +3242,7 @@ public class ButtonService {
             // 行表没有的列不参与行 upsert:参照带回按同名标签回填(如表头 place 的 数据来源 被
             // INV 存货行带入明细),拼进 INSERT/UPDATE 即 207;单表式列全在行表,此处为空操作
             cols.keySet().retainAll(tableCols(def.lineTable()));
+            if (specOrder != null) specOrder.assign(cols);
             cols.put(def.groupCol(), no);
             if (id != null && !String.valueOf(id).isBlank()) {
                 liveIds.add(id);
@@ -10962,7 +10969,8 @@ public class ButtonService {
         String lineTable = def.lineTable();
         if (lineTable != null && !lineTable.isBlank()) {
             List<Map<String, Object>> lines = jdbc.queryForList("SELECT * FROM " + lineTable
-                    + " WHERE " + def.groupCol() + " = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", srcNo);
+                    + " WHERE " + def.groupCol() + " = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY "
+                    + SpecDetailOrder.orderBy(def.code(), ""), srcNo);
             java.util.Set<String> linePhysical = tableCols(lineTable);
             // 2026-11-23 修正:原注释称「行序让 insertRow 侧重排」,而 insertRow 实际**不重排**
             //   ⇒ 复制出来的明细保留源单的行号(中间断号、或从中间开始)。这里显式从 1 连续编号,

@@ -2,11 +2,19 @@
 import { ja as scheduledBom } from '../scheduledBom.js'
 import { ja as selfmadePhoto } from '../selfmadePhoto.js'
 import { ja as moldQuality } from '../moldQuality.js'
+import { ja as rdAssembly } from '../rdAssembly.js'
+import { ja as qualityFieldReview } from '../qualityFieldReview.js'
 export default {
   biz: {
     ...scheduledBom,
     ...selfmadePhoto,
     ...moldQuality,
+    ...rdAssembly,
+    ...qualityFieldReview,
+    '父表头': 'グループ見出し',
+    '送货日期': '納品日',
+    '请选择送货地址': '納品先を選択してください',
+    '请填写有效的送货日期': '正しい納品日を入力してください',
     '待处理': '未処理',
     '立项编号以保存结果为准': '立項番号は保存時に採番されます',
     '请输入编号': '番号を入力してください',
@@ -512,6 +520,8 @@ export default {
     '橙=审批中': '橙=承認中',
     '红=作废/不合格': '赤=取消/不合格',
     '无查看该面板的权限': 'このパネルを表示する権限がありません',
+    '暂无可用菜单': '利用可能なメニューなし',
+    '当前账号暂无可用菜单，请联系管理员检查角色权限。': 'このアカウントで利用できるメニューはありません。管理者にロールの権限の確認を依頼してください。',
 
     // 库存口径提示(2026-11-10「库存数量以金蝶真实账套为准」;见 core/views/stockHint.js)
     '库存以金蝶为准：本单需「转ERP」并在金蝶审核后才会改变库存（最长 5 分钟同步）':

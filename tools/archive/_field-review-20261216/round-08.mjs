@@ -1,0 +1,5 @@
+const task = await useTaskSpace('12月15日现场清单本机验收-20261216-2130')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:5174/#/panelx/list/PU_ORDER')
+await page.waitForFunction(()=>document.body.innerText.includes('采购订单')&&document.body.innerText.includes('打印'))
+console.log((await page.snapshot()).split('\n').filter(s=>s.includes('打印')||s.includes('采购订单')||s.includes('测试库')).slice(-15))

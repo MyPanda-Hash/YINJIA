@@ -38,7 +38,7 @@
              公司左上 + 编号右上 | 大标题居中 | 9 行「标签列|值列」定宽表格 | 底部三栏签字 -->
         <template v-if="cfg.cover">
           <tr><td :colspan="nCols" class="rsp-cover-td">
-            <div class="rsp-cover-page" :style="{ height: coverPageH + 'px', '--cok': coverK, '--cvy': coverVy }">
+            <div class="rsp-cover-page" :style="{ minHeight: coverPageH + 'px', '--cok': coverK, '--cvy': coverVy }">
               <!-- 公司名与标题**分带**渲染(top 由常量给出):同带会因水平重叠而互相压字 -->
               <div class="rsp-cover-company"
                    :style="{ top: (COVER_COMPANY_TOP * coverVy) + 'px', height: (COVER_COMPANY_H * coverVy) + 'px' }">惠州市银嘉环保科技有限公司</div>
@@ -82,7 +82,7 @@
                      实测会把整块布局塌成空 —— 表格边框在、文字全部不渲染。
                      正解:外层只管居中;内层 display:inline-block 由内容撑开(表内单元格 nowrap),
                      签字表 width:100% 跟随内层 ⇒ 两表同宽、左右边界对齐。 -->
-              <div class="rsp-cover-block" :style="{ top: coverLineTop(0) }">
+              <div class="rsp-cover-block" :style="{ paddingTop: coverLineTop(0) }">
                 <div class="rsp-cover-blockin">
                   <!-- 9 行字段表:两列由浏览器按内容定宽(auto + nowrap),故不会"字比列宽、压到值格上" -->
                   <table class="rsp-cover-fields">
@@ -108,11 +108,11 @@
                                长了只能横向溢出(截图里「去除余氯、阻垢率 黑水量≤3」顶出右框)。
                                fd.area ⇒ 多行域,行高随内容长,封面其它行自然下移。 -->
                           <el-input v-else-if="editable && fd.area" v-model="head[fd.key]" type="textarea"
-                                    :autosize="{ minRows: 1, maxRows: 6 }" size="small"
-                                    class="rsp-cover-input rsp-cover-area" :class="{ 'rs-focus': isFocus(fd.key) }"
+                                    :autosize="{ minRows: 1, maxRows: fd.autoGrow ? undefined : 6 }" size="small"
+                                    class="rsp-cover-input rsp-cover-area" :class="{ 'rs-focus': isFocus(fd.key), 'rs-autogrow': fd.autoGrow }"
                                     :maxlength="fd.max || 2000" @input="emit('dirty')" />
                           <el-input v-else-if="editable" v-model="head[fd.key]" size="small" class="rsp-cover-input" :class="{ 'rs-focus': isFocus(fd.key) }" :maxlength="fd.max || 200" @input="emit('dirty')" />
-                          <span v-else class="rsp-cover-val">{{ head[fd.key] || '' }}</span>
+                          <span v-else class="rsp-cover-val" :class="{ 'rs-autogrow': fd.autoGrow }">{{ head[fd.key] || '' }}</span>
                         </td>
                       </tr>
                     </tbody>
@@ -276,6 +276,9 @@
       </tbody>
     </table>
 
+    <RecordBasicInfo v-if="EXT_COL_PANELS.has(panelCode)" :style="{ width: gridW + 'px' }"
+      :head="head" :panel-code="panelCode" :editable="editable" @dirty="emit('dirty')" />
+
     <!-- ═══ 条件区(共享网格:标签=第1列,值跨其余列;与数据表竖线对齐;按页归属渲染) ═══
          ⚠ 本循环只渲染**数据表锚点之前(含锚点)**的章节;锚点之后的章节由下面第二段循环渲染,
            目的是让数据表能夹在两者之间(设计第 4 页:物料表紧跟「1.关键物料列表」)。
@@ -286,6 +289,8 @@
         <tr v-if="sec.bar"><td :colspan="secCols(sec).length" class="rs-sectionbar">
           <span style="display:inline-flex;align-items:center;gap:12px;justify-content:center;width:100%">
             <span>{{ tt(sec.bar) }}</span>
+            <button v-if="sec.assemblyPick && editable" type="button" class="rs-tool no-print"
+                    @click.stop="assembly.commit(true)">{{ tt('带入组装清单') }}</button>
             <!-- 从商品引用:本节后面紧跟的表要它时挂在本节标题行上(2026-09-20 引入,
                  2026-10-21 起数据源由 WLBOM 物料清单改为**商品档案**)
                  —— 规格书第 4 页「1.关键物料列表」那张表**故意没有 bar 行**(标题由本节出),
@@ -366,8 +371,9 @@
                      ⚠ 此前 pairs 分支**完全没有读 ro** —— c.ro 只对 row.grid 分支生效,
                        所以只写配置里的 ro:true 界面照旧能改(实测 hasInput=true)。这里补齐两条输入分支的判断。
                      值仍照常渲染(落到下面的 AnnotatedText),只是不给输入框 ⇒ "只读但看得到回填值"。 -->
-                <el-input v-else-if="editable && !pair.ro && pair.type === 'text'" v-model="head[pair.key]" size="small" :maxlength="pair.max || 300" class="rs-t-in" :placeholder="pair.ph ? tt(pair.ph) : emptyMark" @input="emit('dirty')" />
-                <el-input v-else-if="editable && !pair.ro" v-model="head[pair.key]" type="textarea" :autosize="{ minRows: 1, maxRows: 8 }" size="small" :maxlength="pair.max || 2000" class="rs-t-in" @input="emit('dirty')" />
+                <el-input v-else-if="editable && !pair.ro && pair.type === 'text'" v-model="head[pair.key]" size="small" :maxlength="pair.max || 300" class="rs-t-in" :placeholder="pair.ph ? tt(pair.ph) : emptyMark"
+                          @input="pair.assemblySource ? assembly.typed() : emit('dirty')" @change="pair.assemblySource && assembly.commit()" />
+                <el-input v-else-if="editable && !pair.ro" v-model="head[pair.key]" type="textarea" :autosize="{ minRows: 1, maxRows: pair.autoGrow ? undefined : 8 }" size="small" :maxlength="pair.max || 2000" class="rs-t-in" :class="{ 'rs-autogrow': pair.autoGrow }" @input="emit('dirty')" />
                 <AnnotatedText v-else class="rs-txt" :text="paperCellText(pair.key, head[pair.key])" :field-key="String(pair.key || '')" />
               </td>
             </template>
@@ -649,7 +655,7 @@
                      否则重开单据时"当前组"被迫跟着改,而它本是用户保存时的编辑位置。 -->
                 <el-select
                   v-if="cfg.subtitle.type === 'select' && (editable || isGroupHead(cfg.subtitle.key))"
-                  :model-value="head[cfg.subtitle.key]"
+                  :model-value="isGroupHead(cfg.subtitle.key) ? currentGroupValue() : head[cfg.subtitle.key]"
                   size="small"
                   class="rsp-sub-ctl"
                   :clearable="false"
@@ -726,7 +732,7 @@
               <td v-if="editable" class="rsp-op-pad"></td>
             </tr>
             <tr v-if="subHeadsOf(dt).length">
-              <td v-for="(sh, shi) in spreadSubHeads(dt)" :key="'sh' + shi" :colspan="sh.span" class="rs-subhead">{{ tt(sh.label) }}</td>
+              <td v-for="(sh, shi) in spreadSubHeads(dt)" :key="'sh' + shi" :colspan="sh.span" class="rs-subhead">{{ groupTitle(metadata, sh.label, tt) }}</td>
               <td v-if="editable" class="rsp-op-pad"></td>
             </tr>
             <!-- 分组式设计表头(检验项目及标准:检验项目跨 组/子项目 两列,单行表头) -->
@@ -742,7 +748,7 @@
               <tr class="rs-grp" :class="{ 'rsp-design': dt.design }">
                 <template v-for="(g, gi) in headerRow1(dt)" :key="'h1' + gi">
                   <th v-if="g.kind === 'plain'" class="rs-th" :class="{ 'rs-req': isReq(g.key) }" :style="designThStyle(dt)" :rowspan="g.rowspan" :colspan="g.span > 1 ? g.span : undefined">{{ tt(effColLabel(g.key || g.label, g.label)) }}<span v-if="editable && libOfCol(g.key)" class="rs-lib-pick" :title="tt('维护该列的标准库下拉内容')" @click.stop="openStdLib(libOfCol(g.key))">⌄</span></th>
-                  <th v-else-if="g.kind === 'group'" class="rs-th" :style="designThStyle(dt)" :colspan="g.span">{{ tt(g.label) }}</th>
+                  <th v-else-if="g.kind === 'group'" class="rs-th" :style="designThStyle(dt)" :colspan="g.span">{{ groupTitle(metadata, g.label, tt) }}</th>
                 </template>
                 <th v-if="editable" class="rs-th-op" :rowspan="hasGroup(dt) ? 2 : 1"></th>
               </tr>
@@ -1110,7 +1116,7 @@
                        所以只写配置里的 ro:true 界面照旧能改(实测 hasInput=true)。这里补齐两条输入分支的判断。
                      值仍照常渲染(落到下面的 AnnotatedText),只是不给输入框 ⇒ "只读但看得到回填值"。 -->
                 <el-input v-else-if="editable && !pair.ro && pair.type === 'text'" v-model="head[pair.key]" size="small" :maxlength="pair.max || 300" class="rs-t-in" :placeholder="pair.ph ? tt(pair.ph) : ''" @input="emit('dirty')" />
-                <el-input v-else-if="editable && !pair.ro" v-model="head[pair.key]" type="textarea" :autosize="{ minRows: 1, maxRows: 8 }" size="small" :maxlength="pair.max || 2000" class="rs-t-in" @input="emit('dirty')" />
+                <el-input v-else-if="editable && !pair.ro" v-model="head[pair.key]" type="textarea" :autosize="{ minRows: 1, maxRows: pair.autoGrow ? undefined : 8 }" size="small" :maxlength="pair.max || 2000" class="rs-t-in" :class="{ 'rs-autogrow': pair.autoGrow }" @input="emit('dirty')" />
                 <AnnotatedText v-else class="rs-txt" :text="paperCellText(pair.key, head[pair.key])" :field-key="String(pair.key || '')" />
               </td>
             </template>
@@ -1857,6 +1863,8 @@
     <!-- ═══ 字段编辑(数据记录表/成型工艺):列名/显隐 可改,应对复杂测试环境 ═══ -->
     <el-dialog v-model="fieldEditVisible" :title="tt('字段编辑')" width="620px" append-to-body>
       <div class="fe-list">
+        <RecordGroupFields v-if="canEditGroups && fieldEditVisible && EXT_COL_PANELS.has(panelCode)" ref="groupFields"
+          :panel-code="panelCode" :metadata="metadata" :detail-fields="detailFields" />
         <div v-for="(row, idx) in fieldEditRows" :key="idx" class="fe-row">
           <span class="fe-key" :title="row.key">{{ row.key }}</span>
           <span class="fe-label">{{ row.label }}</span>
@@ -1973,6 +1981,7 @@ import { Search, Document } from '@element-plus/icons-vue'
 import request from '@/core/request'
 import { recordSheetConfigs } from './recordSheetConfigs'
 import { buildCoverPatch } from './prodPickCarry.js'
+import { useProductAssembly } from '@core/rd/useProductAssembly.js'
 import { pageOfKeyIn, pageOfLabelIn } from './recordSheetFocus'
 import { signoffPaperText } from '@core/panel/paperSignoff.js'
 import { productCodeWithSuffix, rawProductCode } from '@core/panel/productCodeSuffix.js'
@@ -1989,6 +1998,9 @@ import { sumKeepScale } from '@/core/panel/sumTotals'
 import { groupRows, stampGroup, groupValues } from '@/core/panel/recordGroup'
 import { specCarryFailure, specDrift, specCarryRequest, specNotApprovedTip, specDriftEnabled, headFromSpecDetail, specCarryRows, detailRowsOf, slashFillHead } from '@/core/insp/specCarry'
 import { mergeExtCols } from '@core/panel/extCols.js'
+import RecordBasicInfo from './RecordBasicInfo.vue'
+import RecordGroupFields from './RecordGroupFields.vue'
+import { groupTitle } from '@core/sheet/recordGroupLabels.js'
 import { matchKeyword } from '@core/panel/goodsPick.js'
 import { splitSigners, joinSigners, signerNames } from '@core/panel/signerText.js'
 import { deptRowsBySigners, parkRemovedRows, rebuildDeptRows } from './changeDeptRows.js'
@@ -2068,6 +2080,8 @@ const props = defineProps({
   /** **明细字段元数据**(yj_field place=detail):用来发现「明细里的附件字段」并自动补一列
    *  (2026-11-09 手机照片按下行存;见 rowAttachCols)。由 PanelxList 从 cfgCache.detail 传下来。 */
   detailFields: { type: Array, default: () => [] },
+  metadata: { type: Object, default: () => ({}) },
+  canEditGroups: Boolean,
   editable: { type: Boolean, default: false },
   panelCode: { type: String, required: true },
   // 行级编辑门禁(产品变更申请单「部门评审意见」):当前账号可填的纸面部门行清单 ——
@@ -2085,6 +2099,7 @@ const props = defineProps({
 // open-file:变更文件勾选项的跳转入口(2026-10-19)。本组件只管"查出该文件对应哪张单",
 // 真正开页签交给 PanelxList(它持有 tabs store 与面板元数据)。
 const emit = defineEmits(['dirty', 'refresh-config', 'open-file'])
+const assembly = useProductAssembly(props, emit)
 
 const cfg = computed(() => recordSheetConfigs[props.panelCode] || null)
 /** 本面板是不是加标水（表格结构由标准库条目决定，2026-11-06）。
@@ -3172,6 +3187,7 @@ async function focusFields(keys) {
   return true
 }
 defineExpose({
+  commitAssembly: assembly.commit,
   focusField,
   focusFields,
   pageOfKey,
@@ -3225,12 +3241,13 @@ function plainW(dt) {
  *
  * 非加标水面板恒返回 null（colsOf 走原路径，逐字不变）。
  */
-const spikeWaterLayout = ref(null)   // { cols, ok, reason }
-const spikeWaterCols = computed(() => (
-  String(props.panelCode || '') === 'RD_SPIKE_WATER' && spikeWaterLayout.value
-    ? spikeWaterLayout.value.cols
-    : null
-))
+// 每次读标准库已返回全部模板，切组（含打印与只读查看）时同步切列，不再竞速请求。
+const spikeWaterLayouts = ref(new Map())
+const spikeWaterCols = computed(() => {
+  if (!isSpikeWater.value) return null
+  const picked = currentGroupValue()
+  return picked ? (spikeWaterLayouts.value.get(picked)?.cols || parseLayout(null).cols) : null
+})
 
 /**
  * 模版存进标准库之后（2026-11-06 第二轮）：重取当前「测试项目」的列结构，纸面立刻用新表头；
@@ -3249,17 +3266,19 @@ async function onVariantChanged() {
 async function loadSpikeWaterLayout() {
   if (String(props.panelCode || '') !== 'RD_SPIKE_WATER') return
   const lib = stdLibOf('测试项目')
-  const picked = String(props.head?.['测试项目'] || '').trim()
-  if (!lib || !picked) { spikeWaterLayout.value = null; return }
+  if (!lib) { spikeWaterLayouts.value = new Map(); return }
   try {
     const res = await request.get('/stdlib/list', { params: { lib, all: 1 } })
-    const rows = (res?.data ?? res ?? []).filter((r) => r.enabled !== 0 && r.enabled !== false)
-    const hit = rows.find((r) => String(r.content || '').trim().startsWith('{') &&
-      String(r.item_code || r.item || '').trim() === picked)
-      || rows.find((r) => String(r.item_code || r.item || '').trim() === picked)
-    spikeWaterLayout.value = parseLayout(hit ? hit.content : null)
+    const layouts = new Map()
+    // 停用模板不进新增下拉，但老单仍需读回原列名。
+    for (const r of res?.data ?? res ?? []) {
+      const name = String(r.item_code || r.item || '').trim()
+      const layout = parseLayout(r.content)
+      if (name && (!layouts.has(name) || (layout.ok && Number(r.enabled) !== 0))) layouts.set(name, layout)
+    }
+    spikeWaterLayouts.value = layouts
   } catch (e) {
-    spikeWaterLayout.value = parseLayout(null)
+    ElMessage.error(e?.response?.data?.message || e?.message || tt('加载失败'))
   }
 }
 /**
@@ -4461,12 +4480,15 @@ const fieldsByLabel = computed(() => {
   return m
 })
 function effColLabel(key, fallback) {
+  // 加标水模板内的 label 可含单位、百分号等，必须优先于自动分配的数据键与字段别名。
+  if (spikeWaterCols.value && fallback && spikeWaterCols.value.some((c) => c.key === key)) return fallback
   const f = fieldMap.value.get(key) || fieldsByLabel.value.get(String(key || '').trim()) || null
   return f?.displayName || f?.alias || fallback || key
 }
 
 const fieldEditVisible = ref(false)
 const fieldEditRows = ref([])
+const groupFields = ref(null)
 /* ── 选人控件(会签人,2026-11-11) ─────────────────────────────────────────
  * 用户口径:「会签人字段改为下拉勾选对应的账号，就是人员姓名」。
  * 三个约束一起满足:
@@ -4634,11 +4656,16 @@ function openFieldEdit() {
 async function saveFieldEdit() {
   // 只发送有变更的行(避免空 alias 批量覆盖已有别名 + seq 重排副作用)
   const changed = fieldEditRows.value.filter((r) => r.alias !== (r.originalAlias || ''))
-  if (!changed.length) {
-    fieldEditVisible.value = false
-    return
-  }
   try {
+    const groupsChanged = await groupFields.value?.save()
+    if (!changed.length) {
+      if (groupsChanged) {
+        emit('refresh-config')
+        ElMessage.success(tt('字段编辑已保存'))
+      }
+      fieldEditVisible.value = false
+      return
+    }
     const res = await request.post('/px/saveColumnPrefs', {
       panelCode: props.panelCode,
       columns: changed.map((r) => ({
@@ -4655,7 +4682,7 @@ async function saveFieldEdit() {
     fieldEditVisible.value = false
     emit('refresh-config')
   } catch (e) {
-    ElMessage.error(tt('保存失败'))
+    ElMessage.error(e?.response?.data?.message || e?.message || tt('保存失败'))
   }
 }
 
@@ -4765,9 +4792,7 @@ watch(() => [props.panelCode, props.head?.['单据编号'], props.head?.['编号
 function currentGroupValue() {
   const g = groupBy.value
   if (!g?.headKey) return ''
-  const v = props.editable
-    ? props.head?.[g.headKey]
-    : (viewGroup.value ?? props.head?.[g.headKey])
+  const v = viewGroup.value ?? props.head?.[g.headKey]
   return v === undefined || v === null ? '' : String(v).trim()
 }
 /**
@@ -4947,7 +4972,7 @@ watch(() => [props.editable, props.head], ([v]) => {
   const rows = items.value
   if (!Array.isArray(rows) || !rows.length) return
   for (const row of rows) stampGroup(row, g.detailKey, cur)
-})
+}, { immediate: true })
 
 /**
  * 「按表预铺空行」的记账(`单据编号::表区键::表区值` → 已铺过)。
@@ -5613,7 +5638,9 @@ onMounted(() => {
   // 加标水：进面板就按当前「测试项目」条目取表结构（2026-11-06）
   if (isSpikeWater.value) loadSpikeWaterLayout()
 })
-watch(() => props.head?.['测试项目'], () => { if (isSpikeWater.value) loadSpikeWaterLayout() })
+watch(() => isSpikeWater.value ? stdLibOf('测试项目') : '', (lib) => {
+  if (lib) loadSpikeWaterLayout()
+})
 watch(() => props.editable, (v) => { if (v) loadMoldRows() })
 
 // ---------- 配方计算(成型工艺清单:弹窗里录配方表物料行 → 算 → 写回页 1 与页 2 配方表) ----------
@@ -7030,11 +7057,10 @@ body.approval-printing .rs-mold-pick { display: none !important; }
   line-height: 1;
   white-space: nowrap;
 }
-/* 字段表 + 签字栏的**居中定位层**:只负责水平居中,不管宽度 */
+/* 字段表与签字栏参与正常排版。引用长篇性能描述后封面自然增高，避免绝对定位剪掉签字栏。 */
 .rsp-cover-block {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  display: flex;
+  justify-content: center;
 }
 /* **按内容定宽层**:inline-block 由内容撑开(表内单元格 nowrap),
    签字表 width:100% 跟随它 ⇒ 两表同宽。
@@ -7170,6 +7196,7 @@ body.approval-printing .rs-mold-pick { display: none !important; }
   word-break: break-all;
   overflow-wrap: anywhere;
 }
+.rsp-cover-val.rs-autogrow { white-space: pre-wrap; }
 .rsp-cover-val.rsp-cv-1 { font-size: calc(20px * var(--cok)); }
 .rsp-cover-val.rsp-cv-2 { font-size: calc(15px * var(--cok)); }
 .rsp-cover-val.rsp-cv-3 { font-size: calc(11px * var(--cok)); }
@@ -7468,6 +7495,13 @@ body.approval-printing .rs-mold-pick { display: none !important; }
    「浏览器 Ctrl+P / 侧栏打印按钮(打印时会挂 body.approval-printing,由下面的规则集兜底)」;
    截图导出那条路(modern-screenshot)不认 CSS,由 PanelxList.snapSheetPage 里摘节点。 */
 @media print { .no-print, .rs-lib-btn, .rsp-lib-pick { display: none !important; } }
+@media print {
+  .rsp-sheet .rs-autogrow .el-textarea__inner {
+    field-sizing: content !important;
+    max-height: none !important;
+    white-space: pre-wrap !important;
+  }
+}
 
 /* ═══ 打印/导出：控件退化成**纯文本**（2026-11-18 用户报障）═══
    现象：打印预览里表格出现 select 的选择框痕迹（灰边框 + 下拉箭头），

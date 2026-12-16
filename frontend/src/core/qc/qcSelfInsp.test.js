@@ -4,7 +4,7 @@
  * 契约唯一真源:`_scratch/selfmade-insp-20261204/SPEC.md` §4(前端)。本文件钉住四件事:
  *   ① 纸面抬头 `QC_SELF_INSP_REC_HEAD_ROWS` = 5 行 × 2 对(来料那份 4 行一字不动);
  *   ② 数量校验 `validateSelfInspQty` 的规则(空值跳过 / 负数 / 合格>送检 / 合格+不合格>送检);
- *   ③ 菜单入口 `QC_SELF_INSP_REC` **紧跟** `QC_INSP_REC`(品质管理 → 来料品质);
+ *   ③ 菜单入口与来料、自制顺序见 business/qualityFieldReview.test.js;
  *   ④ 页面接线:`PanelxList` 按面板码复用同一份纸面并传 `variant`;`QcInspRecSheet` 有 self 分支
  *      (抬头行集 / 制程记录+入库单号链接 / 不合格品处理单跳 QC_BHZ / 主批次→物料批次 / 打开即带入 /
  *      三数量校验),且**来料 incoming 的既有实现一个字节没动**;
@@ -19,7 +19,6 @@ import {
   QC_SELF_INSP_REC_HEAD_ROWS,
 } from './qcInspRecColumns.js'
 import { SELF_INSP_QTY_MSG, qtyNum, validateSelfInspQty, selfInspQtyIssue, selfInspQtyIssueText } from './qcSelfInspQty.js'
-import { menuTree } from '../../business/menus.js'
 import { applyDocDefaults, lockedPersonLabel } from '../panel/docDefaults.js'
 
 const SHEET = readFileSync(new URL('../views/QcInspRecSheet.vue', import.meta.url), 'utf8')
@@ -126,29 +125,6 @@ test('数量校验:超送检 / 负数 报出对应文案(不改值,只给原因)
   // 送检为 0 时:合格/不合格都必须为 0(否则合计超 0)
   assert.equal(validateSelfInspQty({ send: 0, pass: 0, fail: 0 }).ok, true)
   assert.equal(validateSelfInspQty({ send: 0, pass: 1 }).message, SELF_INSP_QTY_MSG.PASS_GT_SEND)
-})
-
-/* ══════════════════ ③ 菜单 ══════════════════ */
-
-test('菜单:「检验数据记录（自制）」紧跟「检验数据记录」,挂在 品质管理 → 来料品质', () => {
-  const qc = menuTree.find((n) => n.code === 'qc')
-  assert.ok(qc, '应有品质管理一级目录')
-  const incoming = (qc.children || []).find((c) => c.code === 'incoming')
-  assert.ok(incoming, '应有 来料品质 分组')
-  const codes = (incoming.children || []).map((c) => c.code)
-  const at = codes.indexOf('qcInspRec')
-  assert.ok(at >= 0, '来料品质组里应有 检验数据记录')
-  assert.equal(codes[at + 1], 'qcSelfInspRec', '自制记录必须**紧跟**在检验数据记录之后')
-
-  const leaf = (incoming.children || []).find((c) => c.panelCode === 'QC_SELF_INSP_REC')
-  assert.ok(leaf, '来料品质组里应有 QC_SELF_INSP_REC 入口')
-  assert.equal(leaf.title, '检验数据记录（自制）')
-  assert.equal(leaf.path, '/panelx/list/QC_SELF_INSP_REC')
-  assert.equal(leaf.icon, 'Document', '与来料记录同一个图标(同一张纸)')
-  assert.equal(leaf.operationName, '新增流程', 'operationName 走新增流程')
-  // 全树只有一个入口
-  const hits = JSON.stringify(menuTree).split('"QC_SELF_INSP_REC"').length - 1
-  assert.equal(hits, 1, 'QC_SELF_INSP_REC 只能挂一个入口')
 })
 
 /* ══════════════════ ④ 页面接线 ══════════════════ */

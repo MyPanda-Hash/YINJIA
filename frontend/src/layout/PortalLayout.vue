@@ -121,12 +121,16 @@ import { useAppStore } from '@/stores/app'
 import { applySkin } from '@core/ui/skins.js'
 import { useUserStore } from '@/stores/user'
 import { useTabsStore } from '@/stores/tabs'
+import { useMenuStore } from '@/stores/menu'
 import { findMenuByPath } from '@/business/menus'
+import { desktopHome, NO_MENU_PATH } from '@/business/desktopHome'
+import { isMobileMode } from '@/business/mobileMode'
 import { tt } from '@/i18n'
 
 const app = useAppStore()
 const user = useUserStore()
 const tabs = useTabsStore()
+const menus = useMenuStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -198,6 +202,19 @@ onMounted(() => {
   // and permission changes replace stale localStorage values on the next load.
   Promise.allSettled([user.fetchUserInfo(), user.fetchFactories()])
 })
+
+watch(
+  () => isMobileMode() || !user.isLogin ? null : desktopHome(user, menus.visibleTree),
+  (entry, previous) => {
+    tabs.setAccountHome(entry)
+    if (!user.isLogin || user.supplierCode || isMobileMode()) return
+    const next = entry?.path || '/dashboard'
+    if (route.path !== next && ['/dashboard', NO_MENU_PATH, previous?.path].includes(route.path)) {
+      router.replace(next)
+    }
+  },
+  { immediate: true }
+)
 
 watch(
   () => route.path,

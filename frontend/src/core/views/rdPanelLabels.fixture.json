@@ -36,7 +36,22 @@
       "原水RO纯水": "原水RO纯水",
       "原水PH": "原水PH",
       "原水TDS": "原水TDS",
-      "备注": "备注"
+      "备注": "备注",
+      "样品数": "样品数",
+      "样品配方1": "样品配方1",
+      "样品配方2": "样品配方2",
+      "样品配方3": "样品配方3",
+      "样品配方4": "样品配方4",
+      "样品配方5": "样品配方5",
+      "样品配方6": "样品配方6",
+      "样品信息1": "样品信息1",
+      "样品信息2": "样品信息2",
+      "样品信息3": "样品信息3",
+      "样品信息4": "样品信息4",
+      "样品信息5": "样品信息5",
+      "样品信息6": "样品信息6",
+      "测试要求": "测试要求",
+      "测试标准": "测试标准"
     },
     "labels": [
       "测试时间",
@@ -75,7 +90,22 @@
       "原水PH",
       "原水TDS",
       "水温",
-      "备注"
+      "备注",
+      "样品数",
+      "样品配方1",
+      "样品配方2",
+      "样品配方3",
+      "样品配方4",
+      "样品配方5",
+      "样品配方6",
+      "样品信息1",
+      "样品信息2",
+      "样品信息3",
+      "样品信息4",
+      "样品信息5",
+      "样品信息6",
+      "测试要求",
+      "测试标准"
     ],
     "req": {
       "测试时间": {
@@ -262,6 +292,81 @@
         "required": false,
         "hidden": false,
         "visible": true
+      },
+      "样品数": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试要求": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试标准": {
+        "required": false,
+        "hidden": false,
+        "visible": true
       }
     }
   },
@@ -291,7 +396,22 @@
       "冲水方式": "冲水方式",
       "测试方法": "测试方法",
       "数据结论": "数据结论",
-      "备注": "备注"
+      "备注": "备注",
+      "样品数": "样品数",
+      "规格": "规格",
+      "样品配方1": "样品配方1",
+      "样品配方2": "样品配方2",
+      "样品配方3": "样品配方3",
+      "样品配方4": "样品配方4",
+      "样品配方5": "样品配方5",
+      "样品配方6": "样品配方6",
+      "样品信息1": "样品信息1",
+      "样品信息2": "样品信息2",
+      "样品信息3": "样品信息3",
+      "样品信息4": "样品信息4",
+      "样品信息5": "样品信息5",
+      "样品信息6": "样品信息6",
+      "测试要求": "测试要求"
     },
     "labels": [
       "测试日期",
@@ -318,7 +438,22 @@
       "冲水方式",
       "测试方法",
       "数据结论",
-      "备注"
+      "备注",
+      "样品数",
+      "规格",
+      "样品配方1",
+      "样品配方2",
+      "样品配方3",
+      "样品配方4",
+      "样品配方5",
+      "样品配方6",
+      "样品信息1",
+      "样品信息2",
+      "样品信息3",
+      "样品信息4",
+      "样品信息5",
+      "样品信息6",
+      "测试要求"
     ],
     "req": {
       "测试日期": {
@@ -442,6 +577,81 @@
         "visible": true
       },
       "备注": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品数": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "规格": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试要求": {
         "required": false,
         "hidden": false,
         "visible": true
@@ -1546,7 +1756,23 @@
       "测试装置及编号": "测试装置及编号",
       "测试方法": "测试方法",
       "测试用仪器/检出限": "测试用仪器/检出限",
-      "备用1": "表单审核人"
+      "备用1": "表单审核人",
+      "样品数": "样品数",
+      "样品配方1": "样品配方1",
+      "样品配方2": "样品配方2",
+      "样品配方3": "样品配方3",
+      "样品配方4": "样品配方4",
+      "样品配方5": "样品配方5",
+      "样品配方6": "样品配方6",
+      "样品信息1": "样品信息1",
+      "样品信息2": "样品信息2",
+      "样品信息3": "样品信息3",
+      "样品信息4": "样品信息4",
+      "样品信息5": "样品信息5",
+      "样品信息6": "样品信息6",
+      "测试标准": "测试标准",
+      "本次测试时间": "本次测试时间",
+      "本次实验目的": "本次实验目的"
     },
     "labels": [
       "测试时间",
@@ -1574,7 +1800,23 @@
       "测试装置及编号",
       "测试方法",
       "测试用仪器/检出限",
-      "表单审核人"
+      "表单审核人",
+      "样品数",
+      "样品配方1",
+      "样品配方2",
+      "样品配方3",
+      "样品配方4",
+      "样品配方5",
+      "样品配方6",
+      "样品信息1",
+      "样品信息2",
+      "样品信息3",
+      "样品信息4",
+      "样品信息5",
+      "样品信息6",
+      "测试标准",
+      "本次测试时间",
+      "本次实验目的"
     ],
     "req": {
       "测试时间": {
@@ -1705,6 +1947,86 @@
       "表单审核人": {
         "required": false,
         "hidden": true,
+        "visible": true
+      },
+      "样品数": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试标准": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "本次测试时间": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "本次实验目的": {
+        "required": false,
+        "hidden": false,
         "visible": true
       }
     }
@@ -2793,7 +3115,22 @@
       "测试标准": "测试标准",
       "备用1": "表单审核人",
       "测试方法": "测试方法",
-      "备注": "备注"
+      "备注": "备注",
+      "样品数": "样品数",
+      "样品配方1": "样品配方1",
+      "样品配方2": "样品配方2",
+      "样品配方3": "样品配方3",
+      "样品配方4": "样品配方4",
+      "样品配方5": "样品配方5",
+      "样品配方6": "样品配方6",
+      "样品信息1": "样品信息1",
+      "样品信息2": "样品信息2",
+      "样品信息3": "样品信息3",
+      "样品信息4": "样品信息4",
+      "样品信息5": "样品信息5",
+      "样品信息6": "样品信息6",
+      "测试要求": "测试要求",
+      "测试时间": "测试时间"
     },
     "labels": [
       "指标",
@@ -2818,7 +3155,22 @@
       "测试标准",
       "表单审核人",
       "测试方法",
-      "备注"
+      "备注",
+      "样品数",
+      "样品配方1",
+      "样品配方2",
+      "样品配方3",
+      "样品配方4",
+      "样品配方5",
+      "样品配方6",
+      "样品信息1",
+      "样品信息2",
+      "样品信息3",
+      "样品信息4",
+      "样品信息5",
+      "样品信息6",
+      "测试要求",
+      "测试时间"
     ],
     "req": {
       "指标": {
@@ -2932,6 +3284,81 @@
         "visible": true
       },
       "备注": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品数": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试要求": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试时间": {
         "required": false,
         "hidden": false,
         "visible": true
@@ -4902,7 +5329,23 @@
       "产品名/规格": "产品名/规格",
       "配方/工艺": "配方/工艺",
       "测试结论": "测试结论",
-      "备注": "备注"
+      "备注": "备注",
+      "样品数": "样品数",
+      "样品配方1": "样品配方1",
+      "样品配方2": "样品配方2",
+      "样品配方3": "样品配方3",
+      "样品配方4": "样品配方4",
+      "样品配方5": "样品配方5",
+      "样品配方6": "样品配方6",
+      "样品信息1": "样品信息1",
+      "样品信息2": "样品信息2",
+      "样品信息3": "样品信息3",
+      "样品信息4": "样品信息4",
+      "样品信息5": "样品信息5",
+      "样品信息6": "样品信息6",
+      "测试要求": "测试要求",
+      "测试标准": "测试标准",
+      "测试时间": "测试时间"
     },
     "labels": [
       "样品",
@@ -4934,7 +5377,23 @@
       "产品名/规格",
       "配方/工艺",
       "测试结论",
-      "备注"
+      "备注",
+      "样品数",
+      "样品配方1",
+      "样品配方2",
+      "样品配方3",
+      "样品配方4",
+      "样品配方5",
+      "样品配方6",
+      "样品信息1",
+      "样品信息2",
+      "样品信息3",
+      "样品信息4",
+      "样品信息5",
+      "样品信息6",
+      "测试要求",
+      "测试标准",
+      "测试时间"
     ],
     "req": {
       "样品": {
@@ -5083,6 +5542,86 @@
         "visible": true
       },
       "备注": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品数": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试要求": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试标准": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试时间": {
         "required": false,
         "hidden": false,
         "visible": true
@@ -5521,7 +6060,23 @@
       "备用1": "表单审核人",
       "加标水配置": "加标水配置",
       "测试方法": "测试方法",
-      "备注": "备注"
+      "备注": "备注",
+      "样品数": "样品数",
+      "样品配方1": "样品配方1",
+      "样品配方2": "样品配方2",
+      "样品配方3": "样品配方3",
+      "样品配方4": "样品配方4",
+      "样品配方5": "样品配方5",
+      "样品配方6": "样品配方6",
+      "样品信息1": "样品信息1",
+      "样品信息2": "样品信息2",
+      "样品信息3": "样品信息3",
+      "样品信息4": "样品信息4",
+      "样品信息5": "样品信息5",
+      "样品信息6": "样品信息6",
+      "测试要求": "测试要求",
+      "测试标准": "测试标准",
+      "测试时间": "测试时间"
     },
     "labels": [
       "测试日期",
@@ -5552,7 +6107,23 @@
       "表单审核人",
       "加标水配置",
       "测试方法",
-      "备注"
+      "备注",
+      "样品数",
+      "样品配方1",
+      "样品配方2",
+      "样品配方3",
+      "样品配方4",
+      "样品配方5",
+      "样品配方6",
+      "样品信息1",
+      "样品信息2",
+      "样品信息3",
+      "样品信息4",
+      "样品信息5",
+      "样品信息6",
+      "测试要求",
+      "测试标准",
+      "测试时间"
     ],
     "req": {
       "测试日期": {
@@ -5699,6 +6270,86 @@
         "required": false,
         "hidden": false,
         "visible": true
+      },
+      "样品数": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试要求": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试标准": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试时间": {
+        "required": false,
+        "hidden": false,
+        "visible": true
       }
     }
   },
@@ -5757,9 +6408,24 @@
       "检出限3": "检出限（浊度）",
       "仪器名称4": "仪器名称（重金属）",
       "品牌型号4": "品牌型号（重金属）",
+      "样品数": "样品数",
+      "规格": "规格",
       "检出限4": "检出限（重金属）",
       "实验结论": "实验结论",
-      "备注": "备注"
+      "样品配方1": "样品配方1",
+      "样品配方2": "样品配方2",
+      "样品配方3": "样品配方3",
+      "样品配方4": "样品配方4",
+      "样品配方5": "样品配方5",
+      "样品配方6": "样品配方6",
+      "备注": "备注",
+      "样品信息1": "样品信息1",
+      "样品信息2": "样品信息2",
+      "样品信息3": "样品信息3",
+      "样品信息4": "样品信息4",
+      "样品信息5": "样品信息5",
+      "样品信息6": "样品信息6",
+      "测试要求": "测试要求"
     },
     "labels": [
       "序号",
@@ -5800,9 +6466,24 @@
       "检出限（浊度）",
       "仪器名称（重金属）",
       "品牌型号（重金属）",
+      "样品数",
+      "规格",
       "检出限（重金属）",
       "实验结论",
-      "备注"
+      "样品配方1",
+      "样品配方2",
+      "样品配方3",
+      "样品配方4",
+      "样品配方5",
+      "样品配方6",
+      "备注",
+      "样品信息1",
+      "样品信息2",
+      "样品信息3",
+      "样品信息4",
+      "样品信息5",
+      "样品信息6",
+      "测试要求"
     ],
     "req": {
       "序号": {
@@ -5995,6 +6676,16 @@
         "hidden": false,
         "visible": true
       },
+      "样品数": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "规格": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
       "检出限（重金属）": {
         "required": false,
         "hidden": false,
@@ -6005,7 +6696,72 @@
         "hidden": false,
         "visible": true
       },
+      "样品配方1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品配方6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
       "备注": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息1": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息2": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息3": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息4": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息5": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品信息6": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试要求": {
         "required": false,
         "hidden": false,
         "visible": true
@@ -6345,6 +7101,7 @@
       "浊度值": "浊度值（NTU）\\n＜1NTU",
       "负责人": "负责人",
       "手机照片": "手机照片",
+      "项目归属": "项目归属",
       "单据编号": "单据编号",
       "单据日期": "单据日期",
       "测试项目": "测试项目",
@@ -6373,6 +7130,7 @@
       "浊度值（NTU）\\n＜1NTU",
       "负责人",
       "手机照片",
+      "项目归属",
       "单据编号",
       "单据日期",
       "测试项目",
@@ -6487,6 +7245,11 @@
       "手机照片": {
         "required": false,
         "hidden": false,
+        "visible": true
+      },
+      "项目归属": {
+        "required": false,
+        "hidden": true,
         "visible": true
       },
       "单据编号": {

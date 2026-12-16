@@ -29,6 +29,7 @@
         </span>
         <PrintPaperSelect v-model="paper" class="pup-chip" />
       </div>
+      <DeliveryHeaderFields v-if="!showAmount" v-model="delivery" />
       <!-- 这句话是口径本身,别删:用户最容易误解的就是"是不是改了订单数量";
            末句是 2026-11-17 客户口径(未勾选的行置灰且不可填)的说明 -->
       <div class="pup-tip">
@@ -213,6 +214,8 @@
             </template>
             <el-table :data="ownRows" border size="small" max-height="220" @row-click="openRecordDetail">
               <el-table-column prop="单据编号" :label="tt('打印单号')" min-width="132" />
+              <el-table-column v-if="!showAmount" prop="送货日期" :label="tt('送货日期')" width="104" />
+              <el-table-column v-if="!showAmount" prop="送货地址" :label="tt('送货地址')" min-width="180" show-overflow-tooltip />
               <el-table-column prop="对应单号" :label="tt('对应单号')" min-width="132" />
               <el-table-column :label="tt('金额合计')" width="88" align="right">
                 <template #default="{ row }">{{ row['金额合计'] == null ? '' : moneyText(row['金额合计']) }}</template>
@@ -340,6 +343,8 @@ import { puOrderLineAmount } from '@core/panel/puPrintAmount'
 // 选择按**本机**记忆(同一台电脑的同一台打印机),换机器/换纸时改一次即可。
 import { loadPaperPref } from '@core/panel/printProfile'
 import PrintPaperSelect from './PrintPaperSelect.vue'
+import DeliveryHeaderFields from './DeliveryHeaderFields.vue'
+import { newDeliveryHeader, printDocument } from '../panel/deliveryHeader.js'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
 
@@ -367,6 +372,7 @@ const fmt = ref('amount')
 const showAmount = computed(() => fmt.value === 'amount')
 /** 纸型/方向(2026-12-09):默认 `auto` = 跟随打印机;改了即记本机,下次自动回填 */
 const paper = ref('auto')
+const delivery = ref(newDeliveryHeader())
 /** 宽表(带金额 13 列,含 已送/已打印/剩余可打)按 1460px 排;小屏退回 96vw */
 const dlgWidth = 'min(1460px, 96vw)'
 const tableRef = ref(null)
@@ -640,6 +646,7 @@ const totalAmount = computed(() => {
 
 /** 开窗:版式回到「入口动作」的默认值,再取数 */
 async function onOpen() {
+  delivery.value = newDeliveryHeader()
   paper.value = loadPaperPref() // 合单弹窗可能刚改过本机纸型
   fmt.value = props.withAmount ? 'amount' : 'noamount'
   await load()
@@ -813,6 +820,7 @@ async function confirm() {
     const res = await engine.puPrintSave({
       orderNo: props.docNo,
       format: showAmount.value ? '有金额' : '无金额',
+      ...(showAmount.value ? {} : delivery.value),
       lines: picks,
     })
     const printRows = res?.['lines'] || []
@@ -820,8 +828,7 @@ async function confirm() {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false   // onDone 可能比下面的赋值先到(打印被拒/层摘得快)
-    // 无金额送货单需等待页头二维码生成。
-    const ok = await printFn(doc.value, printRows, {
+    const ok = await printFn(printDocument(doc.value, res), printRows, {
       // 需方联系人/联系方式 = 弹窗里选的那一组(2026-11-11);无金额(送货单)不印签章框,给了也不用
       buyer: buyerOf(),
       paper: paper.value,
@@ -875,7 +882,7 @@ async function doReprint(row) {
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false
-    const ok = await printFn(doc.value, printRows, {
+    const ok = await printFn(printDocument(doc.value, res), printRows, {
       buyer: buyerOf(),   // 重打也用当前选中的需方联系人(2026-11-11)
       paper: paper.value,
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },
@@ -900,14 +907,13 @@ async function doTwin(row) {
   busy.value = true
   try {
     await rememberBuyerContact()
-    const res = await engine.puPrintTwin(row['单据编号'])
+    const res = await engine.puPrintTwin(row['单据编号'], showAmount.value ? {} : delivery.value)
     if (!res || !res['单据编号']) throw new Error(tt('打印记录不存在或已作废'))
     const printRows = res['lines'] || []
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
     let afterPrint = null
     let printDone = false
-    // 无金额送货单需等待页头二维码生成。
-    const ok = await printFn(doc.value, printRows, {
+    const ok = await printFn(printDocument(doc.value, res), printRows, {
       buyer: buyerOf(),
       paper: paper.value,
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },

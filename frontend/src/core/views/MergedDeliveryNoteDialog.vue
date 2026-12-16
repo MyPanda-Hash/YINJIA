@@ -38,6 +38,7 @@
         </el-button>
         <span class="mdn-hint">{{ tt('选单加入：已加入的明细只补还没进来的行，不会重复') }}</span>
       </div>
+      <DeliveryHeaderFields v-model="delivery" />
       <div class="mdn-tip">
         {{ tt('勾选要打印的明细行，填写本次送货数量与赠品数量；只影响这张送货单，不改动订单数据') }}
         · {{ tt('赠品不计价，只并入数量') }} · {{ tt('赠品在纸上单独占一行') }}
@@ -158,6 +159,8 @@ import { usePanelRuntime } from '@core/panel-runtime'
 import { sumKeepScale } from '@core/panel/sumTotals'
 import { loadPaperPref } from '@core/panel/printProfile'
 import PrintPaperSelect from './PrintPaperSelect.vue'
+import DeliveryHeaderFields from './DeliveryHeaderFields.vue'
+import { newDeliveryHeader, printDocument } from '../panel/deliveryHeader.js'
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
 
 const engine = usePanelRuntime()
@@ -180,6 +183,7 @@ const loading = ref(false)
 const busy = ref(false)
 const pickVisible = ref(false)
 const paper = ref('auto')
+const delivery = ref(newDeliveryHeader())
 /** 按订单分组:[{ sourceNo, status, header, lines: [...] }] */
 const docs = ref([])
 /** 勾选:{ 订单号: [行键] }(与合单生单同款存法,赋值即触发) */
@@ -194,11 +198,6 @@ const qtyText = (v) => {
 function floorTo(v, nd) {
   const p = Math.pow(10, Math.max(0, Math.min(4, nd || 0)))
   return Math.floor(Number(v || 0) * p + 1e-9) / p
-}
-function today() {
-  const d = new Date()
-  const p = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 function docNoOf(doc) {
   return String(doc?.['编号'] || doc?.['单据编号'] || doc?.['单号'] || '').trim()
@@ -299,6 +298,7 @@ async function onRowDblclick(row, column, event) {
 }
 
 async function onOpen() {
+  delivery.value = newDeliveryHeader()
   paper.value = loadPaperPref() // 沿用普通打印已保存的本机纸型，未设置时跟随打印机
   await load()
 }
@@ -483,7 +483,7 @@ async function confirm() {
   const orders = [...byOrder.entries()].map(([orderNo, lines]) => ({ orderNo, lines }))
   busy.value = true
   try {
-    const res = await engine.puPrintMerge({ orders })
+    const res = await engine.puPrintMerge({ orders, ...delivery.value })
     // 纸面备注用本次双击填的，**不引用订单行备注**；按 来源订单号#采购订单行id 对齐
     const remarkByKey = new Map(pickedRows.value.map((r) => [`${r['来源订单号']}#${r['采购订单行id']}`, r['备注'] || '']))
     const printRows = (res?.['lines'] || []).map((l) => {
@@ -494,13 +494,12 @@ async function confirm() {
     const heads = res?.['单据编号s'] || []
     const doc = {
       单据编号: orders.map((o) => o.orderNo).join('、'),
-      单据日期: today(),
       供应商: props.supplier || res?.['供应商'] || '',
       供应商编码: props.supplierCode || res?.['供应商编码'] || '',
     }
     let afterPrint = null
     let printDone = false
-    const ok = await engine.printPuDeliveryNoteMerged(doc, printRows, {
+    const ok = await engine.printPuDeliveryNoteMerged(printDocument(doc, res), printRows, {
       paper: paper.value,
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },
     })
