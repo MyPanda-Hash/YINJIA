@@ -108,11 +108,48 @@ def inspect_db(s, db, log):
             WHERE panel_code IN ('QC_RECV','QC_INSP','QC_RETURN','PURCHASE_IN')""")
 
 
-def smoke(s, log, *, workshop=False):
+def smoke(s, log, *, workshop=False, approval=False):
     # 使用服务器回环地址，凭据不离开已加密的部署会话，只记录状态。
     srv = s.cfg["server"]
     user = srv["app_user"].replace("'", "''")
     pw = srv["app_pass"].replace("'", "''")
+    # WinRM 编码后的命令有长度上限，仅发送本次需要的专项检查。
+    approval_check = r"""
+        # 先预热元数据，再请求空表单。取锁后即由客户必填校验终止，未取单号、未写业务表。
+        $c=Invoke-RestMethod "$api/px/getPanelConfig?panelCode=RD_APPROVAL" -Headers $h -TimeoutSec 15
+        if ($c.code -ne 200 -or !$c.data.metadata) {exit 8}
+        $body=@{panelCode='RD_APPROVAL';buttonName='保存';formData=@{}}|ConvertTo-Json -Compress
+        $client=New-Object Net.WebClient
+        try {
+          $client.Headers['Authorization']=$h.Authorization
+          $client.Headers['Content-Type']='application/json; charset=utf-8'
+          $raw=$client.UploadData("$api/px/callButton",'POST',[Text.Encoding]::UTF8.GetBytes($body))
+          exit 9
+        } catch [Net.WebException] {
+          $resp=$_.Exception.Response
+          if (!$resp -or [int]$resp.StatusCode -ne 400) {exit 10}
+          $reader=[IO.StreamReader]::new($resp.GetResponseStream(), [Text.Encoding]::UTF8)
+          try { $v=$reader.ReadToEnd() | ConvertFrom-Json } finally {$reader.Dispose();$resp.Dispose()}
+          if ($v.code -ne 400 -or $v.message -ne '请先选择有客户编码的客户') {exit 11}
+          Write-Output "$f RD_APPROVAL LOCK-OK CUSTOMER-VALIDATION 400"
+        } finally {$client.Dispose()}
+    """ if approval else ""
+    workshop_check = r"""
+        foreach ($p in 'QC_FIRST_INSP','QC_LINE_PATROL') {
+          $q=Invoke-RestMethod "$api/qc/mold/woLines?panelCode=$p&pageSize=1" -Headers $h -TimeoutSec 30
+          if ($q.code -ne 200 -or $null -eq $q.data.totalSize) {exit 5}
+          Write-Output "$f $p OK"
+        }
+        $web=Invoke-WebRequest -UseBasicParsing "$api/px/woBomSheet/scheduled" -Method Post -ContentType 'application/json' -Body '{}' -Headers $h -TimeoutSec 45
+        $raw=[Text.Encoding]::UTF8.GetString($web.RawContentStream.ToArray())
+        $q=$raw | ConvertFrom-Json
+        Write-Output "$f SCHEDULED HTTP=$($web.StatusCode) CODE=$($q.code) DEFAULT_KEY=$($web.Content.Contains('工单行数')) UTF8_KEY=$($raw.Contains('工单行数'))"
+        if ($q.code -ne 200 -or $null -eq $q.data.'工单行数' -or $null -eq $q.data.'汇总') {exit 6}
+        Write-Output "$f SCHEDULED-BOM-OK"
+        $q=Invoke-RestMethod "$api/px/woBomSheet/lines?orderNo=CHECK-ONLY-160" -Headers $h -TimeoutSec 15
+        if ($q.code -ne 200 -or $null -eq $q.data.list) {exit 7}
+        Write-Output "$f BOM-LINES-OK"
+    """ if workshop else ""
     result = s.ps(rf"""$ErrorActionPreference='Stop'
     $api='http://127.0.0.1:8090/api'
     foreach ($f in 'YJ','YJ_TEST') {{
@@ -121,6 +158,7 @@ def smoke(s, log, *, workshop=False):
       if (!$r.data.token -or $r.data.user.factory -ne $f) {{exit 2}}
       $h=@{{Authorization=('Bearer '+$r.data.token)}}
       Write-Output "$f LOGIN-OK"
+      {approval_check}
       foreach ($p in 'QC_TC_IN','FINISH_STOCK','FINISH_BIN','PU_ORDER') {{
         $c=Invoke-RestMethod "$api/px/getPanelConfig?panelCode=$p" -Headers $h -TimeoutSec 15
         if ($c.code -ne 200 -or !$c.data.metadata) {{exit 3}}
@@ -130,25 +168,12 @@ def smoke(s, log, *, workshop=False):
       $t=Invoke-RestMethod "$api/px/productionTrace/search" -Headers $h -ContentType 'application/json' -Method Post -Body $b -TimeoutSec 30
       if ($t.code -ne 200 -or $null -eq $t.data.total) {{exit 4}}
       Write-Output "$f TRACE-OK"
-      if (${str(workshop).lower()}) {{
-        foreach ($p in 'QC_FIRST_INSP','QC_LINE_PATROL') {{
-          $q=Invoke-RestMethod "$api/qc/mold/woLines?panelCode=$p&pageSize=1" -Headers $h -TimeoutSec 30
-          if ($q.code -ne 200 -or $null -eq $q.data.totalSize) {{exit 5}}
-          Write-Output "$f $p OK"
-        }}
-        $web=Invoke-WebRequest -UseBasicParsing "$api/px/woBomSheet/scheduled" -Method Post -ContentType 'application/json' -Body '{{}}' -Headers $h -TimeoutSec 45
-        $raw=[Text.Encoding]::UTF8.GetString($web.RawContentStream.ToArray())
-        $q=$raw | ConvertFrom-Json
-        Write-Output "$f SCHEDULED HTTP=$($web.StatusCode) CODE=$($q.code) DEFAULT_KEY=$($web.Content.Contains('工单行数')) UTF8_KEY=$($raw.Contains('工单行数'))"
-        if ($q.code -ne 200 -or $null -eq $q.data.'工单行数' -or $null -eq $q.data.'汇总') {{exit 6}}
-        Write-Output "$f SCHEDULED-BOM-OK"
-        $q=Invoke-RestMethod "$api/px/woBomSheet/lines?orderNo=CHECK-ONLY-160" -Headers $h -TimeoutSec 15
-        if ($q.code -ne 200 -or $null -eq $q.data.list) {{exit 7}}
-        Write-Output "$f BOM-LINES-OK"
-      }}
+      {workshop_check}
     }}""")
     log(result[1])
     require(result[0] == 0 and result[1].count("TRACE-OK") == 2, "api-" + str(result[0]))
+    if approval:
+        require(result[1].count("RD_APPROVAL LOCK-OK") == 2, "approval-check")
 
 
 def pending(doc, sha):
