@@ -98,7 +98,7 @@ if ($PSVersionTable.PSVersion.Major -lt 3) {
     . $compatFile
 }
 
-$AgentVersion = '1.2.6'
+$AgentVersion = '1.2.7'
 $script:UseSystemProxy = $false   # 默认直连;配置 true 才走系统代理(2026-12-07)
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'

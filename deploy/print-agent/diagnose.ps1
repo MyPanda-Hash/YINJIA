@@ -230,11 +230,15 @@ try {
             $size = $page.PaperSize
             $direction = if ($page.Landscape) { '横向' } else { '竖向' }
             Out2 ('    驱动默认纸型 {0}，{1:F1}×{2:F1} mm，{3}' -f $size.PaperName, ($size.Width * 0.254), ($size.Height * 0.254), $direction)
-            $matched = @($settings.PaperSizes | Where-Object {
-                [Math]::Abs($_.Width - 75 / 0.254) -le 2 -and [Math]::Abs($_.Height - 100 / 0.254) -le 2
-            } | ForEach-Object { $_.PaperName })
-            if ($matched.Count) { Out2 ('    75×100 mm 可选纸型 ' + ($matched -join ' / ')) }
-            else { Out2 '    未列出 75×100 mm。若用于标签打印，请在打印首选项建立该纸型。' }
+            $papers = @($settings.PaperSizes)
+            foreach ($target in @(@{w=100; h=75}, @{w=75; h=100})) {
+                $label = '{0}×{1} mm' -f $target.w, $target.h
+                $matched = @($papers | Where-Object {
+                    [Math]::Abs($_.Width - $target.w / 0.254) -le 2 -and [Math]::Abs($_.Height - $target.h / 0.254) -le 2
+                } | ForEach-Object { $_.PaperName })
+                if ($matched.Count) { Out2 ('    ' + $label + ' 可选纸型 ' + ($matched -join ' / ')) }
+                else { Out2 ('    未列出 ' + $label + '。仅在使用该尺寸时需要在打印首选项中建立此纸型。') }
+            }
         } catch { Out2 ('    读取驱动纸型失败 ' + $_.Exception.Message) }
     }
 } catch { Out2 ('  列打印机失败:' + $_.Exception.Message) }
