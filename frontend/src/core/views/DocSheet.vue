@@ -251,10 +251,11 @@
                 class="as-fill-input sg-cell-area sg-progress" :placeholder="tt('填写实时进度')"
                 @blur="emit('progress-save', { row, text: row[c.key] })"
               />
-              <!-- 长文本列一律文本域:模板给的行高(150px)足够写多行,单行输入框会显得空 -->
+              <!-- 外部开发样品单按内容增高，表格行高只保留模板下限。 -->
               <el-input
                 v-else-if="editable && c.ro !== true && !cellLocked(row, c)" v-model="row[c.key]" type="textarea"
                 :maxlength="c.max || 500" :rows="gridTextRows" resize="none"
+                :autosize="panelCode === 'RD_SAMPLE_EXT' ? { minRows: gridTextRows } : false"
                 class="as-fill-input sg-cell-area" :placeholder="c.hint ? tt(c.hint) : ''" @input="emit('dirty')"
               />
               <!-- 样品状态底色（2026-11-17 用户口径，Excel #4）：
@@ -1982,7 +1983,7 @@ defineExpose({ focusField })
    · 标题按模板（sheet1 A1）= 宋体 24pt 粗体居中黑字（24pt×4/3 = 32px），不套文书式的蓝字；
    · 列宽：模板 Excel 的列宽 px 直接作列宽（1:1）；行高 = 磅值×4/3；
    · 线宽/底色：白底 + 1px 黑框（模板无填充、无蓝格）；
-   · 长文本单元格靠文本域自己滚动，不撑破行高。 */
+   · 外部开发样品单由最长的单元格撑开整行。 */
 .approval-sheet .as-title.sg-title {
   font-size: 32px;
   font-weight: 700;
@@ -2051,6 +2052,15 @@ defineExpose({ focusField })
   border: none;
   background: transparent;
   resize: none;
+}
+/* 纸面缩放会改变折行位置。支持原生自适应的浏览器按实际排版重算，旧内核沿用 autosize。 */
+@supports (field-sizing: content) {
+  .as-panel-RD_SAMPLE_EXT .sg-cell-area :deep(.el-textarea__inner) {
+    field-sizing: content;
+    height: auto !important;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 }
 .sg-table .sg-cell-input :deep(.el-input__wrapper) {
   box-shadow: none;
