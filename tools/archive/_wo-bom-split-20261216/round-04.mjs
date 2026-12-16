@@ -1,0 +1,6 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('text="GD-2026-12-0007"')
+console.log(await page.evaluate(()=>[document.querySelectorAll('.wbs-table tbody tr label.el-checkbox').length,document.querySelector('.wbs-table tbody tr label.el-checkbox')?.outerHTML.slice(0,120)]))
+for (const i of [1,2]) await page.click('.wbs-table tbody tr:nth-child('+i+') label.el-checkbox')
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('导出所选')||l.includes('切换语言')).slice(0,4))

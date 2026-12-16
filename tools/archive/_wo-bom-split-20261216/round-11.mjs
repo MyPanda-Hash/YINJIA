@@ -1,0 +1,10 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+const pending = page.waitForEvent('download', {timeout: 10000})
+await page.click('text="导出所选工单 Excel (2)"')
+const file = await pending
+await file.saveAs('D:/workspace/yinjia/_scratch/ego-bom-split-20261216-1150/split-8090.xlsx')
+console.log(file.suggestedFilename())
+await page.click('text="预览与打印"')
+await page.waitForFunction(()=>document.querySelector('.bom-preview .paper')?.innerText.includes('A-54-08'))
+console.log(await page.evaluate(()=>[document.querySelector('.bom-preview header').innerText,document.querySelector('.bom-preview .paper').innerText.slice(0,100)]))

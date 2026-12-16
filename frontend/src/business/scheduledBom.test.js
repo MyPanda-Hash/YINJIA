@@ -6,11 +6,11 @@ import en from '../i18n/locales/en.js'
 import ja from '../i18n/locales/ja.js'
 import {
   canQueryScheduled, canExportScheduled, scheduledFilters, scheduledOrders,
-  detailFields, issueFields, scheduledWorkbook,
+  materialTables, issueFields, scheduledWorkbook,
 } from './scheduledBom.js'
 
 test('工单列表按行去重，保留同单多行和只有异常的行，不带入子件规格', () => {
-  const a = { 行id: 1, 工单号: 'GD01', 工单行号: 2, 规格型号: '子件' }
+  const a = { 行id: 1, 工单号: 'GD01', 工单行号: 2, 规格型号: '子件', 类别: '组装子件' }
   const b = { ...a, 行id: 2, 工单行号: 1 }
   const c = { ...b, 行id: 3, 工单号: 'GD02' }
   const mix = { ...a, 类别: '混料原料', 行需求: 2 }
@@ -18,9 +18,10 @@ test('工单列表按行去重，保留同单多行和只有异常的行，不�
   const rows = scheduledOrders({ 汇总: [{ 明细: [mix, b, asm] }], 异常: [b, c].map(row => ({...row, 异常原因: '无清单'})) })
   assert.deepEqual(rows.map(row => row.行id), [3, 2, 1])
   assert.equal(rows[0].规格型号, undefined)
-  assert.deepEqual(rows[2].明细.map(row => row.行需求), [8, 2])
-  assert.equal(rows[1].明细.length, 1)
-  assert.equal(rows[0].明细.length, 0)
+  assert.deepEqual(rows[2].明细.组装子件, [asm])
+  assert.deepEqual(rows[2].明细.混料原料, [mix])
+  assert.deepEqual(rows[1].明细, { 组装子件: [b], 混料原料: [] })
+  assert.deepEqual(rows[0].明细, { 组装子件: [], 混料原料: [] })
   assert.equal(rows[0].异常.length, 1)
 })
 
@@ -68,16 +69,36 @@ test('只导出勾选行的物料和异常，同一工单另一行不混入，�
   const [a, b] = payload.汇总[0].明细.map((row, i) => ({...row, 工单号:'GD', 行id:i+1, 工单行号:i+1}))
   const c = {...payload.异常[0], 行id:3, 工单行号:1}
   const data = {汇总:[{明细:[a,b]}], 异常:[c]}
-  const [orders, details, issues] = readBook(data, {}, [a,c])
+  const [orders, details, mix, issues] = readBook(data, {}, [a,c])
   assert.equal(orders.length, 2)
   assert.deepEqual(details.map(row => row.行id), [1])
+  assert.deepEqual(mix, [])
   assert.deepEqual(issues.map(row => row.行id), [3])
   assert.throws(() => readBook(data, {}, [a,{...b,行id:4}]), /重选/)
   assert.throws(() => readBook(data, {}, []), /重选/)
 })
 
+test('同工单两类用料独立显示和导出，按半成品及清单行序排列，保留重复物料各自行需求', () => {
+  const [a, b] = payload.汇总[0].明细
+  const mix = { ...a, 类别:'混料原料', 半成品编码:'A', 半成品单耗:2, 混料清单号:'M01', 组装行序:1, 清单行序:2 }
+  const rows = [
+    {...mix, 组装行序:2, 半成品编码:'B', 行需求:5}, {...mix, 行id:b.行id, 工单号:b.工单号},
+    mix, {...a, 损耗量:1, 组装清单号:'A01'}, {...mix, 清单行序:1, 行需求:4},
+  ]
+  const data = { 汇总:[{明细:rows}], 异常:[] }
+  const book = scheduledWorkbook(data, xlsx, key => key, [a])
+  assert.deepEqual(book.SheetNames, ['按工单查看', '组装子件', '混料原料', '异常明细'])
+  const [, parts, ingredients] = readBook(data, {}, [a])
+  assert.deepEqual(parts.map(row => row.损耗量), [1])
+  assert.equal(parts[0].组装清单号, 'A01')
+  assert.deepEqual(ingredients.map(row => [row.半成品编码,row.行需求]), [['A',4],['A',20],['B',5]])
+  assert.equal(ingredients[0].混料清单号, 'M01')
+  assert.ok(!materialTables[0].columns.includes('混料清单号'))
+  assert.ok(!materialTables[1].columns.includes('损耗量'))
+})
+
 test('Excel 经实际读写仍保留数字、编码前导零、全部工单明细和异常来源', () => {
-  const [orders, sources, errors] = readBook(payload)
+  const [orders, sources, , errors] = readBook(payload)
   assert.equal(orders.length,3)
   assert.equal(sources[0].物料编码,code)
   assert.equal(typeof sources[0].行需求,'number')
@@ -92,17 +113,18 @@ test('Excel 经实际读写仍保留数字、编码前导零、全部工单明�
 
 test('同一工单跨多个物料组只列一次，只有异常时保留工单', () => {
   const many = { 汇总:Array.from({length:63}, (_, i) => ({ ...payload.汇总[0],物料编码:'M'+i })), 异常:[] }
-  assert.deepEqual(readBook(many).map(a => a.length), [2,126,0])
-  assert.deepEqual(readBook({ ...payload,汇总:[] }).map(a => a.length),[1,0,1])
+  assert.deepEqual(readBook(many).map(a => a.length), [2,126,0,0])
+  assert.deepEqual(readBook({ ...payload,汇总:[] }).map(a => a.length),[1,0,0,1])
 })
 
 for (const [lang, { biz: dict }] of Object.entries({ en, ja })) {
   test(lang + ' 界面、列头、异常和来源均翻译，物料名称不翻译', () => {
     const source = planSource('WoBomSheet') + planSource('OrderBomDetails')
+    const detailFields = materialTables.flatMap(({ kind, columns, trace }) => [kind, ...columns, ...trace])
     for (const key of [...detailFields,...issueFields,...Array.from(source.matchAll(/tt\('([^']+)'\)/g),m=>m[1])]) {
       assert.ok(dict[key],key)
     }
-    const [, sources, errors] = readBook(payload,dict)
+    const [, sources, , errors] = readBook(payload,dict)
     assert.equal(sources[0][dict.物料名称],'完工')
     assert.equal(sources[0][dict.清单来源],dict.临时工单)
     assert.equal(errors[0][dict.异常原因],dict.混料清单缺失或失效)

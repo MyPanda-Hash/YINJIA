@@ -1,0 +1,12 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('GD-2026-12-0007')).slice(0,1))
+if(!await page.evaluate(()=>!!document.querySelector('.order-bom-details'))) await page.click('text="GD-2026-12-0007"')
+await page.waitForFunction(()=>document.querySelectorAll('.order-bom-details .materials .el-table').length===2)
+console.log(await page.evaluate(()=>Array.from(document.querySelectorAll('.order-bom-details .materials'),section=>({heading:section.querySelector('h3')?.innerText,headers:section.querySelector('thead')?.innerText.replace(/\s+/g,' '),rows:[...section.querySelectorAll('tr.el-table__row')].map(row=>[row.cells[0].innerText,row.cells[5].innerText]),issues:section.querySelector('.issue')?.innerText,scroll:section.querySelector('.el-scrollbar__wrap')?.scrollWidth-section.querySelector('.el-scrollbar__wrap')?.clientWidth}))))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.wbs-table .el-scrollbar__wrap')].map(el=>[el.clientWidth,el.scrollWidth])))
+await (async (name) => {
+const {windowId} = await page.cdp('Browser.getWindowForTarget')
+await page.cdp('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
+await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-bom-split-20261216-1150/'+name+'.png'})
+})('split-final-5173')

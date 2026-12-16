@@ -35,20 +35,20 @@
         row-key="行id"
         @row-click="pickLine"
       >
-        <el-table-column v-if="canExportScheduled(user)" type="selection" :selectable="row => !!row.明细" width="46" />
-        <el-table-column type="expand">
+        <el-table-column v-if="canExportScheduled(user)" type="selection" :selectable="row => !!row.明细" width="40" />
+        <el-table-column type="expand" width="40">
           <template #default="{ row }">
             <OrderBomDetails v-if="row.明细" :row="row" />
             <WoBomPreview v-else :row="row" />
           </template>
         </el-table-column>
         <el-table-column prop="工单号" :label="tt('工单号')" min-width="130" />
-        <el-table-column prop="工单行号" :label="tt('行号')" width="70" align="center" />
-        <el-table-column prop="产品编码" :label="tt('产品编码')" min-width="110" />
-        <el-table-column prop="产品名称" :label="tt('产品名称')" min-width="170" show-overflow-tooltip />
+        <el-table-column prop="工单行号" :label="tt('行号')" width="52" align="center" />
+        <el-table-column prop="产品编码" :label="tt('产品编码')" min-width="96" />
+        <el-table-column prop="产品名称" :label="tt('产品名称')" min-width="140" show-overflow-tooltip />
         <el-table-column v-if="!browsing" prop="产品规格" :label="tt('产品规格')" min-width="120" show-overflow-tooltip />
         <el-table-column v-for="key in browsing ? ['批次号','生产车间','生产线','预开工日'] : []"
-                         :key="key" :prop="key" :label="tt(key)" min-width="110" show-overflow-tooltip />
+                         :key="key" :prop="key" :label="tt(key)" min-width="94" show-overflow-tooltip />
         <el-table-column :label="tt('排产数量')" width="100" align="right">
           <template #default="{ row }">{{ row.排产数量 }}</template>
         </el-table-column>

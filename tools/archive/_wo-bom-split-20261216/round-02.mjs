@@ -1,0 +1,10 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('text="GD-2026-12-0007"')
+await page.waitForFunction(()=>document.querySelectorAll('.order-bom-details .materials table.el-table__body').length===2)
+console.log(await page.evaluate(()=>Array.from(document.querySelectorAll('.order-bom-details .materials'),section=>({heading:section.querySelector('h3')?.innerText,headers:section.querySelector('thead')?.innerText.replace(/\s+/g,' '),rows:[...section.querySelectorAll('tbody tr')].map(row=>[row.cells[0].innerText,row.cells[5].innerText]),issues:section.querySelector('.issue')?.innerText,scroll:section.querySelector('.el-scrollbar__wrap')?.scrollWidth-section.querySelector('.el-scrollbar__wrap')?.clientWidth}))))
+await (async (name) => {
+const {windowId} = await page.cdp('Browser.getWindowForTarget')
+await page.cdp('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } })
+await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-bom-split-20261216-1150/'+name+'.png'})
+})('split-5173')

@@ -1,0 +1,8 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('loc=role:button[name="Switch language"]')
+await page.waitForSelector('text="日本語 (ja)"')
+await page.click('text="日本語 (ja)"')
+await page.waitForFunction(()=>document.querySelector('.materials h3')?.textContent.includes('組立'))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.materials h3')].map(el=>el.innerText)))
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('言語切替')).slice(0,1))

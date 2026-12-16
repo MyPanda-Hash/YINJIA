@@ -1,0 +1,11 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+const pending = page.waitForEvent('download', {timeout: 10000})
+await page.click('text="导出所选工单 Excel (2)"')
+const file = await pending
+await file.saveAs('D:/workspace/yinjia/_scratch/ego-bom-split-20261216-1150/split-5173.xlsx')
+console.log(file.suggestedFilename())
+await page.click('text="GD-2026-12-0007"')
+await page.click('loc=role:button[name="切换语言"]')
+await page.waitForSelector('text="English (en)"')
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('English (en)')||l.includes('日本語 (ja)')).slice(0,4))

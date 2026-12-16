@@ -12,26 +12,44 @@ export function scheduledFilters(query = {}) {
 const orderFields = ['工单号', '工单行号', '批次号', '产品编码', '产品名称', '排产数量']
 const sourceFields = ['清单来源', '组装清单号', '组装版本', '组装行序', '混料清单号', '混料版本', '清单行序']
 const otherFields = ['生产车间', '生产线', '预开工日', '生产状态', '行id']
+const materialFields = ['物料编码', '物料名称', '规格型号', '单耗', '原单位', '行需求', '单位']
+
+// 页面和 Excel 以同一类别拆表。导出额外保留版本、来源行序，便于从混料追溯到组装清单。
+export const materialTables = [
+  {
+    kind: '组装子件',
+    columns: [...materialFields, '损耗量', '清单来源', '组装清单号'],
+    trace: ['组装版本', '清单行序'],
+  },
+  {
+    kind: '混料原料',
+    columns: [...materialFields, '半成品编码', '半成品单耗', '混料清单号'],
+    trace: ['混料版本', '清单行序', '清单来源', '组装清单号', '组装版本', '组装行序'],
+  },
+]
+
 // 同一工单行可能同时出现在多条用料和异常中。只投影工单字段，避免把子件规格当成成品规格。
 export function scheduledOrders(payload) {
   const orders = new Map()
   function collect(row) {
     if (!orders.has(row.行id)) {
       const order = Object.fromEntries([...orderFields, ...otherFields].map(key => [key, row[key]]))
-      orders.set(row.行id, { ...order, 明细: [], 异常: [] })
+      const 明细 = Object.fromEntries(materialTables.map(({ kind }) => [kind, []]))
+      orders.set(row.行id, { ...order, 明细, 异常: [] })
     }
-    orders.get(row.行id)[row.异常原因 ? '异常' : '明细'].push(row)
+    const order = orders.get(row.行id)
+    if (row.异常原因) order.异常.push(row)
+    else order.明细[row.类别].push(row)
   }
   for (const group of payload.汇总) group.明细.forEach(collect)
   payload.异常.forEach(collect)
   for (const order of orders.values()) {
-    order.明细.sort((a, b) => (a.类别 !== b.类别 ? (a.类别 === '组装子件' ? -1 : 1)
-      : (a.组装行序 ?? 0) - (b.组装行序 ?? 0) || a.清单行序 - b.清单行序))
+    for (const rows of Object.values(order.明细)) {
+      rows.sort((a, b) => (a.组装行序 ?? 0) - (b.组装行序 ?? 0) || a.清单行序 - b.清单行序)
+    }
   }
   return [...orders.values()].sort((a, b) => b.工单号.localeCompare(a.工单号) || a.工单行号 - b.工单行号)
 }
-export const detailFields = [...orderFields, '类别', '物料编码', '物料名称', '规格型号', '半成品编码', '半成品单耗', '单耗', '原单位',
-  '行需求', '单位', '损耗量', ...sourceFields, ...otherFields]
 export const issueFields = ['异常原因', '类别', ...orderFields, '半成品编码', '物料编码', '物料名称',
   '单耗', '原单位', ...sourceFields, ...otherFields]
 
@@ -41,7 +59,7 @@ export function displayField(row, key, tt) {
   return translatable.has(key) && value ? tt(value) : value
 }
 
-// 三张工作表始终从同一份完整结果生成，数字保留为数值，编码、批号、版本保留原文。
+// 各工作表始终从同一份完整结果生成，数字保留为数值，编码、批号、版本保留原文。
 export function scheduledWorkbook(payload, xlsx, tt, selection = []) {
   const identity = row => JSON.stringify([row.行id, row.工单号, row.工单行号])
   const keys = new Set(selection.map(identity))
@@ -58,7 +76,9 @@ export function scheduledWorkbook(payload, xlsx, tt, selection = []) {
     utils.book_append_sheet(book, ws, tt(title))
   }
   sheet('按工单查看', [...orderFields, ...otherFields], orders)
-  sheet('BOM 明细', detailFields, orders.flatMap(row => row.明细))
+  for (const { kind, columns, trace } of materialTables) {
+    sheet(kind, [...orderFields, ...columns, ...trace, ...otherFields], orders.flatMap(row => row.明细[kind]))
+  }
   sheet('异常明细', issueFields, orders.flatMap(row => row.异常))
   return book
 }

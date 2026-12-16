@@ -1,0 +1,8 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('loc=role:button[name="言語切替"]')
+await page.waitForSelector('text="简体中文"')
+await page.click('text="简体中文"')
+await page.waitForFunction(()=>document.querySelector('.materials h3')?.textContent.includes('组装'))
+console.log(await page.evaluate(()=>document.querySelector('.wbs-row')?.innerText))
+await page.goto('http://localhost:5173/?mobile=1#/m')

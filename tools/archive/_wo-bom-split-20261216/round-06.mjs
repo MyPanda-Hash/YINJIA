@@ -1,0 +1,6 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('text="English (en)"')
+await page.waitForFunction(()=>document.querySelector('.materials h3')?.textContent.includes('Assembly')||document.body.innerText.includes('Export selected orders'))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.materials h3')].map(el=>el.innerText)))
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('Switch language')).slice(0,1))
