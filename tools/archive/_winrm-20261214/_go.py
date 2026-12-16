@@ -108,7 +108,7 @@ def inspect_db(s, db, log):
             WHERE panel_code IN ('QC_RECV','QC_INSP','QC_RETURN','PURCHASE_IN')""")
 
 
-def smoke(s, log, *, workshop=False, approval=False):
+def smoke(s, log, *, workshop=False, approval=False, materials=False):
     # 使用服务器回环地址，凭据不离开已加密的部署会话，只记录状态。
     srv = s.cfg["server"]
     user = srv["app_user"].replace("'", "''")
@@ -150,6 +150,18 @@ def smoke(s, log, *, workshop=False, approval=False):
         if ($q.code -ne 200 -or $null -eq $q.data.list) {exit 7}
         Write-Output "$f BOM-LINES-OK"
     """ if workshop else ""
+    material_check = r"""
+        foreach ($p in 'MIX_SUBSTITUTE','RD_PROD_INFO','RD_APPROVAL','QC_SCY','QC_INSP_REQ') {
+          $c=Invoke-RestMethod "$api/px/getPanelConfig?panelCode=$p" -Headers $h -TimeoutSec 20
+          if ($c.code -ne 200 -or !$c.data.metadata) {exit 12}
+          Write-Output "$f $p OK"
+        }
+        foreach ($p in 'QC_INSP_REC_DETAIL','QC_SELF_INSP_REC_DETAIL') {
+          $q=Invoke-RestMethod "$api/qc/materialSummary?panelCode=$p" -Headers $h -TimeoutSec 30
+          if ($q.code -ne 200 -or $null -eq $q.data) {exit 13}
+          Write-Output "$f $p SUMMARY-OK"
+        }
+    """ if materials else ""
     result = s.ps(rf"""$ErrorActionPreference='Stop'
     $api='http://127.0.0.1:8090/api'
     foreach ($f in 'YJ','YJ_TEST') {{
@@ -169,11 +181,14 @@ def smoke(s, log, *, workshop=False, approval=False):
       if ($t.code -ne 200 -or $null -eq $t.data.total) {{exit 4}}
       Write-Output "$f TRACE-OK"
       {workshop_check}
+      {material_check}
     }}""")
     log(result[1])
     require(result[0] == 0 and result[1].count("TRACE-OK") == 2, "api-" + str(result[0]))
     if approval:
         require(result[1].count("RD_APPROVAL LOCK-OK") == 2, "approval-check")
+    if materials:
+        require(result[1].count("SUMMARY-OK") == 4, "summary-check")
 
 
 def pending(doc, sha):
