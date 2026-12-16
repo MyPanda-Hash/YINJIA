@@ -1452,17 +1452,16 @@
             <span class="dt-ic" v-for="ic in b.isMain ? iconA : iconB" :key="ic" @click="onIcon(ic, b)">{{ tt(ic) }}</span>
           </span>
         </div>
-        <div v-if="b.isMain && cfgCache?.metadata?.archiveHint" class="arch-hint">{{ tt(cfgCache.metadata.archiveHint) }}</div>
-        <!-- 档案大表分页器:数据全量在内存(保存语义不变),DOM 只渲染当前页;
-             形态=总数+每页条数(默认100)+左右箭头+输入跳页,不带数字页码按钮 -->
-        <div v-if="singleDocMode && archTotal(b) > ARCH_SIZE_OPTS[0]" class="arch-pager">
-          <el-pagination
+        <!-- 提示和分页共用表头一行，空表保留总数、页容量和翻页控件。 -->
+        <div v-if="showArchiveBar(b)" class="arch-pager">
+          <span v-if="b.isMain && cfgCache?.metadata?.archiveHint" class="arch-hint">{{ tt(cfgCache.metadata.archiveHint) }}</span>
+          <el-pagination v-if="archPages[b.id]?.visible"
             small background
             v-model:page-size="archPageSize"
             layout="total, sizes, prev, next, jumper"
             :page-sizes="ARCH_SIZE_OPTS"
-            :total="archTotal(b)"
-            :current-page="archCurPage(b)"
+            :total="archPages[b.id].total"
+            :current-page="archPages[b.id].page"
             @size-change="onArchSizeChange"
             @current-change="(p) => (archPage = p)"
           />
@@ -1598,7 +1597,7 @@
             </template>
           </el-table-column>
           <el-table-column v-if="cfgCache?.metadata?.showRowNumber" :label="tt('序号')" width="62" align="center">
-            <template #default="{ row, $index }">{{ row._placeholder ? '' : (archCurPage(b) - 1) * archPageSize + $index + 1 }}</template>
+            <template #default="{ row, $index }">{{ row._placeholder ? '' : (archPages[b.id]?.offset ?? 0) + $index + 1 }}</template>
           </el-table-column>
           <template v-for="c in archGridCols(b)" :key="c.spacer ? 'lazy-' + c.spacer : c.prop">
             <!-- 列级虚拟化(2026-09-28):视口外的列整列不渲染,以左右占位列撑住总宽 —— 表格总宽、
@@ -3119,6 +3118,7 @@ import {
 // load() 的 ?focus= 深链与「预览点跳转」的 focus 消费共用，纯函数 + 单测见 docFocus.test.js
 import { docNoOf, findDocIndex, pageOfPreviewIndex, shouldRestoreAfterDocNo } from '@core/panel/docFocus.js'
 import { draftError, followSavedNumber, stripBlankSampleRows } from './sampleDraft.js'
+import { archivePage, ARCH_SIZE_OPTS } from './archivePage.js'
 // 左栏列表排序方式「时间倒序 / 未处理优先」(2026-12-03):口径、记忆键、传参判据全在纯函数里 + 单测
 import {
   RAIL_SORT_OPTIONS, RAIL_SORT_TIME, normalizeRailSort, railSortParam, railSortStorageKey, railSortVisible,
@@ -8174,10 +8174,8 @@ function stripBlankAutoRows(detail) {
 // ═══ 档案大表分页渲染(2026-09-16):数据全量驻留内存(保存语义"缺席行=已删除"不变),
 // DOM 只渲染当前页 —— 商品等几千行×几十列的档案页全量渲染会把 DOM 撑到十几万格导致整页卡死;
 // 全部 singleDoc 档案面板(INV/KHDA/GFDA/EMP/WH/PARTNER/DEPT/UOM/REGION/ZDGL…)走同一通道自动生效。
-// 分页器形态(用户口径):总数 + 每页条数下拉(默认100) + 左右箭头 + 输入跳页(不要数字页码按钮) ═══
+// 每页条数由面板配置提供，切换页容量后回到首页。
 const archPageSize = ref(20)
-// 2026-11-06 用户口径:「可以设置 10行/20行/50行 进行页面切换，防止一页数据太多了」
-const ARCH_SIZE_OPTS = [10, 20, 50, 100, 200, 500]
 const archPage = ref(1)
 function onArchSizeChange() { archPage.value = 1 } // 换每页条数后回首页
 
@@ -8492,7 +8490,7 @@ function markArchListRaw(docs) {
     for (const r of rows) if (r && typeof r === 'object') markRaw(r)
   }
 }
-/** 档案行计算缓存:一次响应式变更只过滤+排序一遍 —— 此前 archTotal/pagedBlockRows/sumMethodFor/
+/** 档案行计算缓存:一次响应式变更只过滤+排序一遍 —— 此前 pagedBlockRows/sumMethodFor/
  *  分页器/表格高度各自调 blockRows,每次渲染对几千行重复跑 4~5 遍过滤+排序,交互卡顿主因之一 */
 const archRowsMap = computed(() => {
   const m = {}
@@ -8504,7 +8502,6 @@ const archRowsMap = computed(() => {
   return m
 })
 function archRows(b) { return singleDocMode.value ? (archRowsMap.value[b.id] ?? blockRows(b)) : blockRows(b) }
-function archTotal(b) { return archRows(b).filter((r) => !r._placeholder).length }
 /** 档案列/列宽计算缓存(2026-09-16 三期):blockCols 内含 fieldDefOf 线性扫描,此前每次渲染
  *  被调 1(v-for)+N(archColW 逐列)次,商品 75 列 ≈ 5800 次字段扫描;缓存后一次变更只构建一遍 */
 const archColsMap = computed(() => {
@@ -8624,15 +8621,17 @@ function archGridCols(b) {
   if (rightW > 0) out.push({ spacer: 'R', width: Math.max(1, Math.round(rightW)) })
   return out
 }
-function archCurPage(b) { return Math.min(archPage.value, Math.max(1, Math.ceil(archTotal(b) / archPageSize.value))) }
-function pagedBlockRows(b) {
-  const rows = archRows(b)
-  if (!singleDocMode.value) return rows
-  const real = rows.filter((r) => !r._placeholder)
-  if (real.length <= archPageSize.value) return rows
-  const start = (archCurPage(b) - 1) * archPageSize.value
-  return real.slice(start, start + archPageSize.value)
-}
+// 分页栏、序号、表高和当前页共用一次切片，编辑和合计仍使用全量档案行。
+const archPages = computed(() => {
+  const pages = {}
+  if (singleDocMode.value) for (const b of blocks.value) {
+    const grid = b.isMain && cfgCache.value?.metadata?.gridOnly === true
+    pages[b.id] = archivePage(archRows(b), archPage.value, archPageSize.value, grid)
+  }
+  return pages
+})
+function pagedBlockRows(b) { return archPages.value[b.id]?.rows ?? archRows(b) }
+function showArchiveBar(b) { return archPages.value[b.id]?.visible || (b.isMain && cfgCache.value?.metadata?.archiveHint) }
 /** 档案分页时合计行仍按全量行计算,不随当前页截断;
  *  合计值走 archSums 缓存(全量行×数值列只算一遍)——此前每次翻页 el-table 重算合计,
  *  对 3850行×75列 做 ~28 万次 Number(),是翻页卡顿主因 */
@@ -8814,7 +8813,7 @@ function archColW(b, c) {
 function tableH(b) {
   const hasFooter = tabView(b, activeTab(b)) !== 'summary'
   const minH = HEAD_H + MIN_ROWS * ROW_H + (hasFooter ? FOOT_H : 0)
-  const pagerH = singleDocMode.value && archTotal(b) > ARCH_SIZE_OPTS[0] ? 40 : 0
+  const pagerH = showArchiveBar(b) ? 40 : 0
   // 档案页(2026-09-16):表格高度填充 .body 可用高度(到表尾备注区为止,不越过)——
   // 固定 5 行高在小数据时下方大片空白,大数据时又只有 5 行视口
   if (singleDocMode.value && bodyH.value) {
@@ -15618,7 +15617,7 @@ onUnmounted(() => {
    ⚠ 别写 border:0 / background:transparent / box-shadow:none —— 会变成"没有框的纯文字格",
      用户直接反馈「我没看到修改」(2026-10-15 表单页踩过同一个坑)。
    `class` 落在 el-input 的外层 div 上,真正的 <textarea> 在里面,故要 :deep 下去改。 */
-.arch-hint { padding: 6px 12px; font-size: 12px; line-height: 1.5; color: var(--el-color-primary); background: var(--el-color-primary-light-9) }
+.arch-hint { margin-right: auto; padding: 3px 4px; font-size: 12px; line-height: 1.5; color: var(--el-color-primary) }
 .multi-text :deep(.el-textarea__inner) {
   min-height: 32px !important;
   padding: 5px 11px;
@@ -17111,6 +17110,8 @@ onUnmounted(() => {
 /* 档案大表分页器:右对齐贴在明细表头上沿 */
 .arch-pager {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   padding: 3px 8px 5px;
   border-bottom: 1px solid var(--t-border-light, #edf1ef);
