@@ -108,7 +108,7 @@ def inspect_db(s, db, log):
             WHERE panel_code IN ('QC_RECV','QC_INSP','QC_RETURN','PURCHASE_IN')""")
 
 
-def smoke(s, log):
+def smoke(s, log, *, workshop=False):
     # 使用服务器回环地址，凭据不离开已加密的部署会话，只记录状态。
     srv = s.cfg["server"]
     user = srv["app_user"].replace("'", "''")
@@ -130,6 +130,22 @@ def smoke(s, log):
       $t=Invoke-RestMethod "$api/px/productionTrace/search" -Headers $h -ContentType 'application/json' -Method Post -Body $b -TimeoutSec 30
       if ($t.code -ne 200 -or $null -eq $t.data.total) {{exit 4}}
       Write-Output "$f TRACE-OK"
+      if (${str(workshop).lower()}) {{
+        foreach ($p in 'QC_FIRST_INSP','QC_LINE_PATROL') {{
+          $q=Invoke-RestMethod "$api/qc/mold/woLines?panelCode=$p&pageSize=1" -Headers $h -TimeoutSec 30
+          if ($q.code -ne 200 -or $null -eq $q.data.totalSize) {{exit 5}}
+          Write-Output "$f $p OK"
+        }}
+        $web=Invoke-WebRequest -UseBasicParsing "$api/px/woBomSheet/scheduled" -Method Post -ContentType 'application/json' -Body '{{}}' -Headers $h -TimeoutSec 45
+        $raw=[Text.Encoding]::UTF8.GetString($web.RawContentStream.ToArray())
+        $q=$raw | ConvertFrom-Json
+        Write-Output "$f SCHEDULED HTTP=$($web.StatusCode) CODE=$($q.code) DEFAULT_KEY=$($web.Content.Contains('工单行数')) UTF8_KEY=$($raw.Contains('工单行数'))"
+        if ($q.code -ne 200 -or $null -eq $q.data.'工单行数' -or $null -eq $q.data.'汇总') {{exit 6}}
+        Write-Output "$f SCHEDULED-BOM-OK"
+        $q=Invoke-RestMethod "$api/px/woBomSheet/lines?orderNo=CHECK-ONLY-160" -Headers $h -TimeoutSec 15
+        if ($q.code -ne 200 -or $null -eq $q.data.list) {{exit 7}}
+        Write-Output "$f BOM-LINES-OK"
+      }}
     }}""")
     log(result[1])
     require(result[0] == 0 and result[1].count("TRACE-OK") == 2, "api-" + str(result[0]))
