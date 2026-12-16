@@ -19,6 +19,8 @@
       <el-input v-model="q.batchTo" class="smq-in smq-in-sm" clearable :placeholder="tt('止')" />
       <el-button type="primary" :loading="loading" @click="load">{{ tt('查询') }}</el-button>
       <el-button :disabled="!rows.length" @click="exportExcel">{{ tt('导出 Excel') }}</el-button>
+      <el-button v-if="canDelete" type="danger" plain :disabled="loading || !selected.length" :loading="deleting"
+        @click="removeRows(selected)">{{ tt('删除选中行') }}（{{ selected.length }}）</el-button>
     </div>
 
     <section v-if="denied" class="smq-card smq-denied">{{ tt('没有自制料面板的查看权限') }}</section>
@@ -31,8 +33,21 @@
              2026-12-04 用户口径：「**正面图片就是对应流程卡，反面就是对应配料表，不用额外增加**」
              ⇒ 手机「自制料制程拍照」拍的两面并进 流程卡 / 配料表 这两格（后端已把 `正面照片-/反面照片-`
              两个锚点并进这两份清单），这张表**不再多开「正面照片 / 反面照片」两列**。 -->
-        <el-table-column prop="主批次" :label="tt('主批次')" width="130" />
-        <el-table-column prop="子批次" :label="tt('子批次')" width="140" />
+        <el-table-column prop="主批次" :label="tt('主批次') + ' / ' + tt('单据编号')" width="166">
+          <template #default="{ row }">
+            <strong>{{ row.主批次 }}</strong>
+            <div class="smq-doc">{{ row.单据编号 }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="子批次" :label="tt('子批次')" width="150">
+          <template #default="{ row }">
+            <el-checkbox v-if="canDelete" :model-value="checked.has(row.明细id)" :disabled="loading || deleting"
+              @change="(value) => value ? checked.add(row.明细id) : checked.delete(row.明细id)">
+              {{ row.子批次 || '—' }}
+            </el-checkbox>
+            <span v-else>{{ row.子批次 || '—' }}</span>
+          </template>
+        </el-table-column>
         <!-- 保留历史数量供查阅和导出，打印时单独称重。 -->
         <el-table-column :label="tt('数量')" width="100" align="right">
           <template #default="{ row }">{{ qtyText(row['数量']) }}</template>
@@ -66,6 +81,12 @@
             <el-button link type="primary" size="small" @click="labelDialog.open(row)">{{ tt('打印二维码') }}</el-button>
           </template>
         </el-table-column>
+        <el-table-column v-if="canDelete" fixed="right" :label="tt('操作')" width="80" align="center">
+          <template #default="{ row }">
+            <el-button link type="danger" size="small" :disabled="loading || deleting"
+              @click="removeRows([row])">{{ tt('删除') }}</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <p v-if="!loading && !rows.length" class="smq-empty">{{ tt('没有符合条件的记录') }}</p>
     </section>
@@ -75,8 +96,11 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { computed, h, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { useUserStore } from '@/stores/user'
+import { canPanelDo } from '@core/auth/panelAccess'
+import { deletionTargets } from '@/business/selfmadeRows'
 import { tt } from '@/i18n'
 import request from '@/core/request'
 import SelfmadeLabelDialog from './SelfmadeLabelDialog.vue'
@@ -92,6 +116,44 @@ const FIELDS = ['主批次', '材料名', '子批次', '异常情况描述', '�
 const ATT_COLS = [{ key: '流程卡' }, { key: '配料表' }]
 const q = reactive({ name: '', batchFrom: '', batchTo: '', field: '主批次', keyword: '' })
 const labelDialog = ref(null)
+const user = useUserStore()
+const canDelete = computed(() => ['add', 'modify', 'del'].some((word) => canPanelDo(user, 'RD_SELFMADE', word)))
+const checked = reactive(new Set())
+const selected = computed(() => rows.value.filter((r) => checked.has(r.明细id)))
+const deleting = ref(false)
+
+async function removeRows(list) {
+  if (!canDelete.value || deleting.value || loading.value || !list.length) return
+  if (list.some((r) => r.单据行数 == null)) return ElMessage.warning(tt('当前服务版本不支持按行删除，请更新后端'))
+  const targets = deletionTargets(list)
+  if (!targets.length) return ElMessage.warning(tt('制程记录已变化，请重新查询后再删除'))
+  const whole = [...new Set(targets.filter((r) => r.作废整单).map((r) => r.单据编号))]
+  const message = h('div', [
+    h('strong', tt('确认删除以下 {n} 行制程记录？').replace('{n}', targets.length)),
+    h('div', { style: 'max-height:220px;overflow:auto;margin:10px 0;overflow-wrap:anywhere' },
+      targets.map((r) => h('div', [r.单据编号, r.材料名, r.子批次].join(' · ')))),
+    whole.length ? h('strong', { style: 'color:var(--el-color-danger)' },
+      tt('以下单据的全部明细均已选中，将作废整单') + '：' + whole.join('、')) : null,
+    h('div', tt('不会删除关联的检验记录或附件文件')),
+  ])
+  try {
+    await ElMessageBox.confirm(message, tt('删除确认'), {
+      type: 'warning', confirmButtonClass: 'el-button--danger',
+      confirmButtonText: tt('确认删除'), cancelButtonText: tt('取消'),
+    })
+    deleting.value = true
+    const result = await request.post('/px/selfmadeQuery/deleteRows', targets)
+    if (result?.code !== 200 || result.data?.删除行数 !== targets.length) {
+      throw new Error(result?.message || tt('删除失败'))
+    }
+    ElMessage.success(tt('已删除'))
+    await load()
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(tt(e?.response?.data?.message || e?.message || '删除失败'))
+  } finally {
+    deleting.value = false
+  }
+}
 
 /**
  * 查询页附件清单（后端 selfmadeRows 已按「行 id 本单/跨单 → 序号 → 文件名 → 字段名」解析好）。
@@ -152,6 +214,7 @@ function mergeSpan({ rowIndex, columnIndex }) {
 }
 
 async function load() {
+  checked.clear()
   loading.value = true
   denied.value = false
   try {
@@ -185,6 +248,7 @@ onMounted(load)
 .smq-title { margin: 0 0 12px; font-size: 18px; font-weight: 600; color: #222; }
 .smq-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .smq-label { font-size: 13px; color: #606266; }
+.smq-doc { color: var(--el-text-color-secondary); font-size: 12px; }
 .smq-in { width: 200px; }
 .smq-in-sm { width: 110px; }
 .smq-in-sm2 { width: 130px; }

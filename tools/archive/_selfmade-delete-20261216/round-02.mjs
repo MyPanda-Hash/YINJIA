@@ -1,0 +1,6 @@
+const task = await useTaskSpace('selfmade-delete-20261216-1315')
+const page = task.page('p1')
+console.log(await page.evaluate(()=>[document.querySelectorAll('.smq-page .el-checkbox').length,document.querySelectorAll('.smq-page .el-button--danger').length]))
+await page.goto('http://127.0.0.1:18147/#/rd/selfmadeQuery')
+await page.waitForFunction(()=>document.body.innerText.trim().length>10)
+console.log((await page.snapshot()).slice(0,1200))

@@ -1,0 +1,16 @@
+const task = await useTaskSpace('selfmade-delete-20261216-1315')
+const page = task.page('p1')
+async function snap(name) {
+  const {windowId}=await page.cdp('Browser.getWindowForTarget',{})
+  await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}})
+  const {fileURLToPath}=await import('node:url')
+  await page.screenshot({path:fileURLToPath(new URL(name+'.png',import.meta.url))})
+}
+await snap('ja')
+await page.click('loc=role:button[name="キャンセル"]')
+await page.waitForSelector('.el-message-box',{state:'hidden'})
+await page.click('loc=role:button[name="言語切替"]')
+await page.waitForSelector('loc=role:menuitem[name="简体中文"]')
+await page.click('loc=role:menuitem[name="简体中文"]')
+await page.waitForFunction(()=>document.querySelector('.smq-bar')?.innerText.includes('删除选中行'))
+console.log(await page.evaluate(()=>document.querySelector('.smq-bar').innerText))

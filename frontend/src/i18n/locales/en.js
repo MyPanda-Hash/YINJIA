@@ -1900,6 +1900,17 @@ export default {
     // 采购入库单·明细行打印(2026-09-28):复用商品二维码标签的 75×100mm 产品标识卡版式
     '打印标识卡': 'Print ID Cards',
     '自制料标识卡': 'In-house material label',
+    '删除选中行': 'Delete selected rows',
+    '确认删除以下 {n} 行制程记录？': 'Delete the following process record rows ({n})?',
+    '当前服务版本不支持按行删除，请更新后端': 'Update the server to enable row deletion.',
+    '异常情况描述': 'Exception details',
+    '录入日期': 'Entry date',
+    '关键字（片段）': 'Keyword (partial match)',
+    '以下单据的全部明细均已选中，将作废整单': 'All rows are selected for these documents. They will be voided',
+    '不会删除关联的检验记录或附件文件': 'Linked inspection records and attachment files will be kept.',
+    '制程记录已变化，请重新查询后再删除': 'Records have changed. Refresh the results before deleting.',
+    '只能删除草稿状态的制程记录': 'Only draft process records can be deleted.',
+    '请选择要删除的子批次': 'Select the sub-batches to delete.',
     '本张数量': 'Quantity on this label',
     '纸宽 × 走纸长度，请与打印机纸张设置保持一致': 'Width × feed length. Match the paper size in the printer settings.',
     '材料名和主批次填全后才能打印标识卡': 'Enter the material and main batch before printing.',
@@ -2972,6 +2983,10 @@ export default {
     //     (不扣已审报工、历史日期也保留,与"今天起还要做多少"的日计划是两本账);
     //     **标红** = 当天已结束(日期 < 今天)且报工 < 原计划;页面顶部给一行红色汇总提示(处数 + 合计欠产)。
     '原计划': 'Planned',
+    '左侧 · 原计划量': 'Left · Original plan',
+    '右侧 · 实际报工量': 'Right · Reported qty',
+    '实际报工量': 'Reported qty',
+    '点击修改计划量，清空恢复自动排产': 'Click to edit the plan. Clear to resume automatic scheduling.',
     '报工数': 'Reported qty',
     '欠产': 'Shortfall',
     '当天未完成': 'Not completed that day',

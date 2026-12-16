@@ -209,13 +209,13 @@ public class QueryService {
               + "ISNULL(d.[配料表], N'') AS 配料表, ISNULL(d.[正面照片], N'') AS 正面照片, "
               + "ISNULL(d.[反面照片], N'') AS 反面照片, ISNULL(d.[异常情况描述], N'') AS 异常情况描述, "
               + "ISNULL(h.[录入人], N'') AS 录入人, ISNULL(CONVERT(varchar(10), h.[单据日期], 23), '') AS 录入日期, "
-              // 2026-12-09 用户口径：二维码 = 材料名#主批次#总数量（总数量 = 所有子批次填写数量之和）。
-              //   用相关子查询按**整张单**汇总，而不是窗口函数 —— 本查询会按关键字/批次过滤，
-              //   窗口函数只能看见过滤后的行，筛了子批次就能把合计算少（仓库扫到的数量会不对）。
+              // 删除确认按整单有效明细数判断，不能把筛选后的最后一行误当成整单。
+              + "(SELECT COUNT(*) FROM rd_selfmade_detail x WHERE x.[单据编号]=h.[单据编号] AND ISNULL(x.asp_cancel,'N')<>'Y') AS 单据行数, "
               + "(SELECT SUM(ISNULL(x.[数量], 0)) FROM rd_selfmade_detail x "
               + " WHERE x.[单据编号] = h.[单据编号] AND ISNULL(x.asp_cancel, 'N') <> 'Y') AS 总数量 "
               + "FROM rd_selfmade_head h JOIN rd_selfmade_detail d ON d.[单据编号] = h.[单据编号] "
-              + "WHERE ISNULL(h.asp_cancel, 'N') <> 'Y' AND ISNULL(d.asp_cancel, 'N') <> 'Y'");
+              + "WHERE ISNULL(h.asp_cancel, 'N') <> 'Y' AND ISNULL(d.asp_cancel, 'N') <> 'Y' "
+              + SelfmadeRowService.ACTIVE_DOC);
         java.util.List<Object> args = new java.util.ArrayList<>();
         if (name != null && !name.isBlank()) { sql.append(" AND h.[材料名] LIKE ?"); args.add("%" + name.trim() + "%"); }
         // 2026-11-19 用户口径：「查询可以根据字段内容进行查询，字段加入主批次、材料名」
@@ -238,6 +238,7 @@ public class QueryService {
         java.util.List<java.util.Map<String, Object>> rows = jdbc.query(sql.toString(), (rs, i) -> {
             java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
             row.put("明细id", rs.getString("明细id"));
+            row.put("单据行数", rs.getInt("单据行数"));
             row.put("序号", rs.getString("序号"));
             row.put("单据编号", rs.getString("单据编号"));
             row.put("材料名", rs.getString("材料名"));
@@ -281,12 +282,10 @@ public class QueryService {
     private void attachSelfmadeFiles(java.util.List<java.util.Map<String, Object>> rows) {
         if (rows.isEmpty()) return;
         java.util.LinkedHashSet<String> docNos = new java.util.LinkedHashSet<>();
-        java.util.Map<String, Integer> rowCountByDoc = new java.util.HashMap<>();
         for (java.util.Map<String, Object> row : rows) {
             String no = strOf(row.get("单据编号"));
             if (no.isEmpty()) continue;
             docNos.add(no);
-            rowCountByDoc.merge(no, 1, Integer::sum);
         }
         if (docNos.isEmpty()) return;
         String in = String.join(",", java.util.Collections.nCopies(docNos.size(), "?"));
@@ -307,7 +306,7 @@ public class QueryService {
             String no = strOf(row.get("单据编号"));
             // 「字段名本身」这级兜底只对**单行单**开放：多行单的旧数据整单挂在同一个键下，
             // 逐行复制会把同一份文件贴到每一行（错行比空着更糟）。
-            boolean singleRow = rowCountByDoc.getOrDefault(no, 0) == 1;
+            boolean singleRow = Integer.valueOf(1).equals(row.get("单据行数"));
             // 用户口径（2026-12-04）：「**正面图片就是对应流程卡，反面就是对应配料表，不用额外增加**」
             // ⇒ 手机「自制料制程拍照」拍的两面**并进这两格**，不再单开「正面照片/反面照片」列：
             //    流程卡 = 电脑端上传的 流程卡-<行id>  ∪ 手机拍的 正面照片-<行id>

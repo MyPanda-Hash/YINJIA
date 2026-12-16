@@ -1,0 +1,15 @@
+const task = await useTaskSpace('selfmade-delete-20261216-1315')
+const page = task.page('p1')
+async function snap(name) {
+  const {windowId}=await page.cdp('Browser.getWindowForTarget',{})
+  await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}})
+  const {fileURLToPath}=await import('node:url')
+  await page.screenshot({path:fileURLToPath(new URL(name+'.png',import.meta.url))})
+}
+await snap('row-confirm')
+await page.click('loc=role:button[name="取消"]')
+await page.waitForSelector('.el-message-box',{state:'hidden'})
+await page.click('loc=role:button[name="查询"]')
+await page.waitForFunction(()=>document.querySelectorAll('.smq-page .el-checkbox input:checked').length===0)
+await page.click('loc=role:button[name="切换语言"]')
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('English')||l.includes('日本語')))

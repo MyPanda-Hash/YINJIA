@@ -45,6 +45,7 @@ public class SelfmadePhotoFilesTest {
         }
         @Override public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
             check(sql.contains("UPDLOCK,HOLDLOCK") && sql.contains("[正面照片]")
+                    && sql.contains("s.canceled='Y'")
                     && List.of(args).equals(List.of("D", 9L)), "锁定单号 + 明细 + 面");
             return List.of(type.cast("old.jpg"));
         }
@@ -64,9 +65,6 @@ public class SelfmadePhotoFilesTest {
             writes++;
             if (sql.startsWith("DELETE")) {
                 check(List.of(args).equals(List.of("RD_SELFMADE", "D", "正面照片-9")), "只删同一面");
-            } else if (sql.startsWith("INSERT")) {
-                check(args[2].equals("正面照片-9"), "新照锚点");
-                stored = (String) args[4];
             } else {
                 check(sql.contains("SET [正面照片]=?") && args[2].equals("D") && args[3].equals(9L), "回填目标");
                 if (failSync) return 0;
@@ -74,7 +72,11 @@ public class SelfmadePhotoFilesTest {
             return 1;
         }
         @Override public <T> T queryForObject(String sql, Class<T> type, Object... args) {
-            check(stored.equals(args[0]), "按实际存储名取本次文件 ID");
+            check(sql.startsWith("INSERT INTO yj_attachment") && sql.contains("OUTPUT INSERTED.id"),
+                    "直接取新附件 ID");
+            check(args[2].equals("正面照片-9"), "新照锚点");
+            stored = (String) args[4];
+            writes++;
             return type.cast(21L);
         }
     }

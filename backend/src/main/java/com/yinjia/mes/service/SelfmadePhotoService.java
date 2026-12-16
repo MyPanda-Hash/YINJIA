@@ -95,7 +95,7 @@ public class SelfmadePhotoService {
                         + " FROM dbo.rd_selfmade_head h"
                         + " LEFT JOIN dbo.rd_selfmade_detail d ON d.单据编号 = h.单据编号"
                         + "   AND ISNULL(d.asp_cancel,'N') <> 'Y'"
-                        + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y'");
+                        + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y'" + SelfmadeRowService.ACTIVE_DOC);
         List<Object> args = new ArrayList<>();
         args.add(PANEL);
         if (!kw.isEmpty()) {
@@ -157,7 +157,8 @@ public class SelfmadePhotoService {
         List<Map<String, Object>> heads = jdbc.queryForList(
                 "SELECT 单据编号, CONVERT(nvarchar(10), 单据日期, 23) AS 单据日期, ISNULL(材料名,N'') AS 材料名,"
                         + " ISNULL(主批次,N'') AS 主批次, ISNULL(录入人,N'') AS 录入人"
-                        + " FROM dbo.rd_selfmade_head WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+                        + " FROM dbo.rd_selfmade_head h WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                        + SelfmadeRowService.ACTIVE_DOC, no);
         if (heads.isEmpty()) throw new IllegalArgumentException("没有找到自制料制程记录 " + no);
         Map<String, Object> h = heads.get(0);
         List<Map<String, Object>> rows = jdbc.queryForList(

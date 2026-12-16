@@ -79,7 +79,7 @@ public class SelfmadePhotoFiles {
                 + " FROM dbo.rd_selfmade_head h WITH (HOLDLOCK)"
                 + " JOIN dbo.rd_selfmade_detail d WITH (UPDLOCK,HOLDLOCK) ON h.单据编号=d.单据编号"
                 + " WHERE h.单据编号=? AND d.id=? AND ISNULL(d.asp_cancel,'N')<>'Y'"
-                + " AND ISNULL(h.asp_cancel,'N')<>'Y'", String.class, t.docNo(), t.rowId());
+                + " AND ISNULL(h.asp_cancel,'N')<>'Y'" + SelfmadeRowService.ACTIVE_DOC, String.class, t.docNo(), t.rowId());
         if (current.size() != 1) throw new IllegalStateException("子批次已变化，请刷新");
         List<Map<String, Object>> old = jdbc.queryForList("SELECT id, stored_name FROM dbo.yj_attachment"
                 + " WITH (UPDLOCK,HOLDLOCK) WHERE panel_code=? AND doc_no=? AND field_key=? ORDER BY id",

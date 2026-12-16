@@ -1,0 +1,7 @@
+const task = await useTaskSpace('selfmade-delete-20261216-1315')
+const page = task.page('p1')
+const count=await page.evaluate(()=>document.querySelector('.smq-doc').closest('td').rowSpan)
+for(let i=1;i<=count;i++) await page.click('.smq-page .el-table__body tr:nth-child('+i+') .el-checkbox')
+await page.click('.smq-bar .el-button--danger')
+await page.waitForSelector('.el-message-box')
+console.log((await page.snapshot()).slice(-640))

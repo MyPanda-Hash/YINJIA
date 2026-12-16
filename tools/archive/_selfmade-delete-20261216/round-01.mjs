@@ -1,0 +1,5 @@
+const task = await createTaskSpace('selfmade-delete-20261216-1315')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/rd/selfmadeQuery')
+await page.waitForFunction(()=>document.body.innerText.includes('删除选中行')||location.hash.includes('login'))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(s=>s.includes('删除')||s.includes('测试库')||s.includes('checkbox')).slice(0,8))

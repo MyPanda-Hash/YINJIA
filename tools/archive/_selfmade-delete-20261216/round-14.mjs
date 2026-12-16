@@ -1,0 +1,8 @@
+const task = await useTaskSpace('selfmade-delete-20261216-1315')
+const page = task.page('p1')
+await page.click('loc=role:menuitem[name="English (en)"]')
+await page.waitForFunction(()=>document.querySelector('.smq-bar')?.innerText.includes('Delete selected'))
+console.log(await page.evaluate(()=>[document.querySelector('.smq-bar').innerText,document.querySelector('.smq-page thead').innerText]))
+await page.click('.smq-page .el-table__body tr:nth-child(2) .el-button--danger')
+await page.waitForSelector('.el-message-box')
+console.log(await page.evaluate(()=>document.querySelector('.el-message-box').innerText))

@@ -116,6 +116,7 @@ import { tt } from '@/i18n'
 import request from '@/core/request'
 import FileAttachCell from '@/core/views/FileAttachCell.vue'
 import SelfmadeLabelDialog from './SelfmadeLabelDialog.vue'
+import { numberSubBatches } from '@/business/selfmadeRows'
 
 const route = useRoute()
 
@@ -130,8 +131,7 @@ const newRow = () => ({ __k: ++seq, id: null, 序号: '', 子批次: '', 流程�
 
 /** 子批次由行序推导：主批次-N（用户口径：自动生成，不手填） */
 function renumber() {
-  const base = String(head['主批次'] || '').trim()
-  rows.value.forEach((r, i) => { r['序号'] = String(i + 1); r['子批次'] = base ? `${base}-${i + 1}` : String(i + 1) })
+  numberSubBatches(rows.value, head.主批次)
 }
 
 /**

@@ -1,0 +1,26 @@
+const task = await useTaskSpace('selfmade-delete-20261216-1315')
+const page = task.page('p1')
+async function snap(name) {
+  const {windowId}=await page.cdp('Browser.getWindowForTarget',{})
+  await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}})
+  const {fileURLToPath}=await import('node:url')
+  await page.screenshot({path:fileURLToPath(new URL(name+'.png',import.meta.url))})
+}
+await snap('final-two')
+await page.click('loc=role:button[name="取消"]')
+await page.waitForSelector('.el-message-box',{state:'hidden'})
+await page.click('loc=role:button[name="查询"]')
+await page.waitForFunction(()=>document.querySelectorAll('.smq-page .el-checkbox input:checked').length===0)
+for(const [button,lang,word,name] of [['切换语言','English (en)','Delete selected','en'],['Switch language','日本語 (ja)','選択行を削除','ja'],['言語切替','简体中文','删除选中行','zh']]){
+  await page.click('loc=role:button[name="'+button+'"]')
+  await page.waitForSelector('loc=role:menuitem[name="'+lang+'"]')
+  await page.click('loc=role:menuitem[name="'+lang+'"]')
+  await page.waitForFunction(w=>document.querySelector('.smq-bar')?.innerText.includes(w),word)
+  await page.click('.smq-page .el-table__body tr:nth-child(2) .el-button--danger')
+  await page.waitForSelector('.el-message-box')
+  await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.target?.closest('.el-overlay')).map(a=>a.finished.catch(()=>{}))))
+  console.log(await page.evaluate(()=>document.querySelector('.el-message-box').innerText))
+  await snap('final-'+name)
+  await page.click('.el-message-box .el-button >> nth=0')
+  await page.waitForSelector('.el-message-box',{state:'hidden'})
+}
