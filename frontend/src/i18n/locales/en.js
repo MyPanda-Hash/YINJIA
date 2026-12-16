@@ -2153,6 +2153,8 @@ export default {
     '账号登录人自动生成': 'Auto-filled from the signed-in user',
     // 2026-11-06 用户口径「只把说明文字说清」:空值提示改成描述真实规则(新增那刻按登录账号写一次)
     '新增时按登录人生成': 'Filled from the signed-in user when created',
+    // 2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」:空值格的悬停说明
+    '提交审批时按提交人填入': 'Filled in from the submitter when submitted for approval',
     '新增时按登录账号填入，之后不再随保存变更': 'Filled from the signed-in account when the document is created; later saves do not change it',
     '这格在「新增」那一刻按登录账号填入，之后不再随保存/编辑变更；不是从新增建出的草稿会一直为空':
       'This cell is filled from the signed-in account when the document is created and never changes afterwards; drafts not created via "New" stay empty',
@@ -3104,6 +3106,15 @@ export default {
     '开始日期不能晚于截止日期': 'Start date cannot be later than the end date',
     '每家供应商可在此默认基础上单独修改；供应商在自己打印页改的日期范围会保存到该账号。': 'Each supplier can override this default; a change made on their print page is saved to their account.',
     '全局默认：供应商采购打印只显示这个时间段的单据；每家供应商可在自己的账号上单独覆盖（供应商改完会自动保存）。': 'Global default: Supplier Purchase Print only shows documents in this period; each supplier can override it on their own account (saved automatically).',
+    /* ── 供应商打印·最高超额比例(2026-12-15):送货单/材料码只能超额这个比例 ── */
+    '最高超额比例': 'Max over-print ratio',
+    '打印最高超额比例': 'Max over-print ratio',
+    '留空跟随默认': 'Leave blank to follow the default',
+    '最高超额比例应在 0~50% 之间': 'The max over-print ratio must be between 0 and 50%',
+    '打印最高超额比例（0~50%，默认 20%）；所有账号打印送货单和材料码时最多可按订单数量超额这个比例，每家供应商可单独覆盖。': 'Max over-print ratio (0–50%, default 20%). Every account printing delivery notes or material labels may exceed the ordered quantity by this ratio at most; each supplier can override it.',
+    '留空 = 跟随全局默认；填了 = 这家供应商单独使用这个比例（0~50）。': 'Leave blank to follow the global default; fill it in to give this supplier its own ratio (0–50).',
+    '打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」': 'Delivery notes may over-print by at most {n}%; this quantity cannot exceed the printable remainder',
+    '本次数量超出该行可打印余量': 'This quantity exceeds the printable remainder for this line',
     '等': 'etc.',
     '演示环境暂未实现': 'Not implemented in demo:',
     '来源单据加载失败': 'Failed to load source vouchers',

@@ -342,8 +342,9 @@ const routes = [
         path: 'panelx/list/MOBILE_SEMI_PICK', component: () => import('@/views/mobile/MobileSemiPick.vue'),
         meta: { title: '半成品领料', code: 'mobileSemiPick', panelCode: 'SEMI_PICK' },
       },
-      // 自制料制程拍照(?no=单据编号):权限复用 RD_SELFMADE(就是那张单本身):
-      //   能看这张单的人才看得到它的拍照页,不另开页面码(理由见后端 SelfmadePhotoController)。
+      // 自制料制程拍照(?no=单据编号):2026-12-17 起用独立页面码 MOBILE_SELFMADE_PHOTO
+      //   (定义见后端 PagePanelRegistry),组织架构「手机扫码」里才看得到并单独授权;
+      //   数据与照片仍归属 RD_SELFMADE 那张单,后端同时兼容原 RD_SELFMADE 查看权。
       {
         path: 'panelx/list/MOBILE_FIRST_INSP', component: () => import('@/views/mobile/MobileMoldQuality.vue'),
         meta: { title: '首件确认', code: 'mobileFirstInsp', panelCode: 'QC_FIRST_INSP' },
@@ -354,7 +355,7 @@ const routes = [
       },
       {
         path: 'panelx/list/MOBILE_SELFMADE_PHOTO', component: () => import('@/views/mobile/MobileSelfmadePhoto.vue'),
-        meta: { title: '自制料制程拍照', code: 'mobileSelfmadePhoto', panelCode: 'RD_SELFMADE' },
+        meta: { title: '自制料制程拍照', code: 'mobileSelfmadePhoto', panelCode: 'MOBILE_SELFMADE_PHOTO' },
       },
       // ══════════ 实验室记录手机登记(2026-11-09 用户口径)══════════
       // 「研发图片上的 3 个面版也要对应的做手机端,在手机扫码下面,叫实验室记录手机登记。

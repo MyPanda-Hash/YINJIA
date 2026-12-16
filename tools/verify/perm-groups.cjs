@@ -127,11 +127,14 @@ async function main() {
     rdCodes.length >= 25 && new Set(rdCodes).size === rdCodes.length,
     `实际 ${rdCodes.length} 张 / ${new Set(rdCodes).size} 唯一`)
 
-  // 7. 手机扫码(2026-10-30 新增一级目录):三张页面级面板必须都在这一组里
+  // 7. 手机扫码(2026-10-30 新增一级目录):页面级面板必须都在这一组里
+  // 2026-12-17:补「自制料制程拍照 MOBILE_SELFMADE_PHOTO」—— 原先复用 RD_SELFMADE,
+  //   只在研发管理组出现,手机扫码组缺这一行(现场报障)
   const scan = modules.find((m) => m.name === '手机扫码')
   const scanCodes = new Set((scan?.panels || []).map((p) => p.panelCode))
-  const scanMissing = ['MOBILE_PICK', 'MOBILE_REPORT', 'PRINT_STATION'].filter((c) => !scanCodes.has(c))
-  check('「手机扫码」含 生产领料/工序报工/自动打印', scanMissing.length === 0,
+  const scanMissing = ['MOBILE_PICK', 'MOBILE_REPORT', 'PRINT_STATION', 'MOBILE_SELFMADE_PHOTO']
+    .filter((c) => !scanCodes.has(c))
+  check('「手机扫码」含 生产领料/工序报工/自动打印/自制料制程拍照', scanMissing.length === 0,
     scanMissing.join(',') || '全部命中')
 
   const failed = results.filter((r) => !r.ok)

@@ -1183,6 +1183,34 @@ public class BatchService {
         }
     }
 
+    /**
+     * 查同一物料以前是否用过这个批次号(材料码打印单 / 送料暂收单)。
+     * 只用于「同一批次号可以重复使用」的**提示**(不拦截):返回之前那张单的单据编号,没有返回空串。
+     */
+    public String priorBatchDoc(String itemCode, String batchNo) {
+        String code = str(itemCode);
+        String batch = str(batchNo);
+        if (code.isEmpty() || batch.isEmpty()) return "";
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT TOP 1 docNo FROM ("
+                            + " SELECT h.[单据编号] AS docNo FROM bd_pu_label h"
+                            + " JOIN bl_pu_label l ON l.[单据编号] = h.[单据编号]"
+                            + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y' AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                            + "   AND l.[物料编码] = ? AND h.[批次号] = ?"
+                            + " UNION ALL"
+                            + " SELECT h.[单据编号] AS docNo FROM sl_recv h"
+                            + " JOIN sl_recv_detail l ON l.[单据编号] = h.[单据编号]"
+                            + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y' AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                            + "   AND l.[物料编码] = ? AND l.[批次号] = ?"
+                            + ") t", code, batch, code, batch);
+            return rows.isEmpty() ? "" : str(rows.get(0).get("docNo"));
+        } catch (Exception e) {
+            log.warn("[batch-reuse-tip] 查历史批次号失败 物料={} 批次号={} 原因={}", code, batch, e.getMessage());
+            return "";
+        }
+    }
+
     // ==================== 行级数量统计 ====================
     /** 该来源单各来源行的**已送量**:form_flow_link.source_line_key → Σlinked_quantity(仅 ACTIVE) */
     public Map<String, Double> sentByLineKey(String srcPanel, String srcNo) {

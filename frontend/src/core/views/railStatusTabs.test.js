@@ -54,32 +54,32 @@ function railStatusPanelCodes(block) {
   return [...block.matchAll(/^ {2}([A-Z][A-Z0-9_]*):\s*\[/gm)].map((m) => m[1])
 }
 
-test('PanelxList:RAIL_STATUS_TABS 只登记三张工序检验单(其他面板左栏必须零变化)', () => {
-  const codes = railStatusPanelCodes(railStatusTabsBlock(list))
-  // 2026-11-12 用户口径「这个页签也为当前的出货检验表观增加」⇒ 功能单 + 表观单,别的面板一律不开
-  assert.deepEqual(codes, ['QC_PROC_INSP', 'QC_ASM_INSP', 'QC_FIRST_INSP'],
-    '状态页签只对三张工序检验单开启(出货检验功能/出货检验表观/首件检验单)—— 其余面板不动')
-  // 三个键齐全且顺序固定:未完成 / 已完成 / 全部
-  // (2026-11-11 用户口径「把未完成放在最左侧」⇒ 顺序即渲染顺序,首项 = 默认页签,别随手挪)
-  const block = railStatusTabsBlock(list)
-  const keys = [...block.matchAll(/key:\s*'([a-z]+)'/g)].map((m) => m[1])
-  // 两个面板各一份、三键顺序相同(2026-11-12 表观单接入后共 6 个 key)
-  assert.deepEqual(keys, ['todo', 'done', 'all', 'todo', 'done', 'all', 'todo', 'done', 'all'],
-    '三个面板的页签顺序都必须是 未完成(todo) → 已完成(done) → 全部(all);后端 _statusTab 同名')
-  for (const label of ['全部', '已完成', '未完成']) {
-    assert.ok(block.includes(`label: '${label}'`), `页签 label 缺「${label}」`)
+test('PanelxList:页签登记表已抽到 business/railStatusTabs.js(旧内联对象不再保留)', () => {
+  const tabSrc = readFileSync(new URL('../../business/railStatusTabs.js', import.meta.url), 'utf8')
+  const block = tabSrc.slice(tabSrc.indexOf('export const RAIL_STATUS_TABS'), tabSrc.indexOf('/** 本面板要画的页签'))
+  const codes = [...block.matchAll(/^ {2}([A-Z][A-Z0-9_]*):\s*[A-Z_]+,/gm)].map((m) => m[1])
+  assert.deepEqual(codes,
+    ['QC_PROC_INSP', 'QC_ASM_INSP', 'QC_FIRST_INSP', 'PU_ORDER', 'SO_ORDER', 'SUPPLIER_PU_ORDER', 'QC_INSP_REC'],
+    '状态页签登记表必须只含这 7 个面板(三段检验单族 + 两段订单族 + 检验数据记录);其余面板左栏零变化')
+  // 三个键齐全且顺序固定:未完成 / 已完成 / 全部(2026-11-11 用户口径「把未完成放在最左侧」)
+  const keys = [...tabSrc.matchAll(/key:\s*'([a-z]+)'/g)].map((m) => m[1])
+  assert.deepEqual(keys, ['todo', 'done', 'all', 'todo', 'all', 'todo', 'all'],
+    '页签顺序:检验单族 未完成/已完成/全部;订单族与检验数据记录 待处理(未完成)/全部')
+  for (const label of ['全部', '已完成', '未完成', '待处理']) {
+    assert.ok(tabSrc.includes(`label: '${label}'`), `页签 label 缺「${label}」`)
   }
+  assert.ok(!/const RAIL_STATUS_TABS = \{/.test(list), 'PanelxList 不得再内联页签登记表(唯一真源在 business/railStatusTabs.js)')
 })
 
 test('PanelxList:页签接线(railBind + load 控制键 + 切面板复位 + 两处 @tab)', () => {
-  assert.match(list, /const railStatusTabs = computed\(\(\) => RAIL_STATUS_TABS\[panelCode\.value\] \|\| \[\]\)/,
+  assert.match(list, /const railStatusTabs = computed\(\(\) => railTabsOf\(panelCode\.value\)\)/,
     '页签集合要按当前面板派生(未登记的面板恒为 [])')
   assert.match(list, /const railStatusTab = ref\('all'\)/, '当前页签键必须是响应式真源')
   assert.match(list, /tabs: railStatusTabs\.value,/, 'railBind 要统一下发 tabs(两处渲染共用一份)')
   assert.match(list, /activeTab: railStatusTab\.value,/, 'railBind 要统一下发 activeTab(高亮跟随)')
   // 默认页签 = 登记表**首项**(未完成),不能硬写 'todo' —— 顺序即默认项(2026-11-11 用户口径)
   assert.match(list,
-    /const railStatusTabDefault = computed\(\(\) => \(railStatusTabs\.value\.length \? railStatusTabs\.value\[0\]\.key : 'all'\)\)/,
+    /const railStatusTabDefault = computed\(\(\) => railDefaultTab\(panelCode\.value\)\)/,
     '默认页签必须取登记表首项(未完成在最左 ⇒ 默认未完成);未登记页签的面板退 all')
   assert.match(list, /railStatusTab\.value = railStatusTabDefault\.value/,
     '切面板时要把页签复位成默认项(不是硬写 all,否则打开面板仍停在全部)')
@@ -151,11 +151,11 @@ test('审批通过/审核后:当前纸面保持刚审完的单(切已完成 + _d
     '审批通过/审核后要走 focusDocAfterApprove(其他动作保持原 load + 按单号定位)')
 })
 
-test('10 个语种都有「全部 / 已完成 / 未完成」词条(不新增词条,只钉住已有译名)', () => {
+test('10 个语种都有「全部 / 已完成 / 未完成 / 待处理」词条(不新增词条,只钉住已有译名)', () => {
   const missing = []
   for (const name of LOCALES) {
     const src = readLocale(name)
-    for (const key of ['全部', '已完成', '未完成']) {
+    for (const key of ['全部', '已完成', '未完成', '待处理']) {
       if (!src.includes(`'${key}'`)) missing.push(`${name}.js: ${key}`)
     }
   }
@@ -173,8 +173,8 @@ test('后端 QueryService.STATUS_TAB_PANELS 只认 QC_PROC_INSP', () => {
   const stmtEnd = backendSrc.indexOf(';', anchor)
   const decl = backendSrc.slice(anchor, stmtEnd === -1 ? anchor + 800 : stmtEnd)
   const codes = [...new Set([...decl.matchAll(/["']([A-Z][A-Z0-9_]+)["']/g)].map((m) => m[1]))]
-  assert.deepEqual([...codes].sort(), ['QC_ASM_INSP', 'QC_FIRST_INSP', 'QC_PROC_INSP'],
-    'STATUS_TAB_PANELS 只含三张工序检验单(其他面板收到 _statusTab 必须忽略,防串味成空列表)')
+  assert.deepEqual([...codes].sort(), ['QC_ASM_INSP', 'QC_FIRST_INSP', 'QC_INSP_REC', 'QC_PROC_INSP'],
+    'STATUS_TAB_PANELS 只含三张工序检验单 + 检验数据记录(其他面板收到 _statusTab 必须忽略,防串味成空列表)')
   // 键名对齐:前端 condition._statusTab ⇔ 后端 STATUS_TAB_KEY
   assert.match(backendSrc, /STATUS_TAB_KEY\s*=\s*"_statusTab"/, '后端控制键必须叫 _statusTab(与前端一致)')
 })

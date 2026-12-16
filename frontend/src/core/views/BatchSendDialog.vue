@@ -633,6 +633,9 @@ async function confirm() {
     const tail = one ? `${tt('批次号')} ${one}`
       : (nos.length ? `${tt('批次号')} ${nos.length} ${tt('个')}：${nos.join('、')}` : '')
     ElMessage.success(`${tt('已生成')} ${res['编号']}${tail ? `（${tail}）` : ''}`)
+    // 同一物料重复使用旧批次号:后端只提示、不拦截 —— 提示亮出来,生单照常完成
+    const batchTips = Array.isArray(res?.['提示']) ? res['提示'].filter(Boolean) : []
+    if (batchTips.length) ElMessage({ type: 'warning', duration: 8000, message: batchTips.join('；') })
     emit('generated', {
       panel: res?.gotoPanel || props.targetPanel,
       no: res?.['编号'],

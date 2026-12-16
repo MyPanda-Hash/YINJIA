@@ -218,13 +218,15 @@ public class QcCatalogService {
         String date = LocalDate.now().toString();
         // 来料数量 = 数量+单位拼合(用户口径:合在一起);计量单位列仅作链路(界面隐藏)
         // 列序:单据编号,单据日期,物料名称,物料编码,规格型号,物料批次,检验日期,来料数量,计量单位,
-        //      文件编码,检验依据,检验人,表单审核人,来料检验单号,asp_user1,asp_time1
-        // ⇒ 15 个 ? 对应 13 个业务参数 + user(asp_user1);原实现少一个 ? 致 "index 12 out of range"(2026-09-24 修)
+        //      文件编码,检验依据,表单审核人,来料检验单号,asp_user1,asp_time1
+        // ⚠ 2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」:建单**不再写 检验人**,
+        //   由 ButtonService.doSubmitApproval 在提交审批时按提交人回填(见 INSPECTOR_BY_SUBMITTER_PANELS)。
+        // ⇒ 14 个 ? 对应 13 个业务参数 + user(asp_user1);原实现少一个 ? 致 "index 12 out of range"(2026-09-24 修)。
         jdbc.update("INSERT INTO qc_insp_rec (单据编号, 单据日期, 物料名称, 物料编码, 规格型号, 物料批次, 检验日期, 来料数量, 计量单位,"
-                + " 文件编码, 检验依据, 检验人, 表单审核人, 来料检验单号, asp_user1, asp_time1)"
-                + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE())",
+                + " 文件编码, 检验依据, 表单审核人, 来料检验单号, asp_user1, asp_time1)"
+                + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE())",
                 no, date, nv(invName), nv(invCode), nv(spec), nv(batchNo), nv(inspDate.isBlank() ? date : inspDate), nv(qty), nv(unit),
-                REC_DOC_CODE, REC_BASIS, user, REC_REVIEWER, nv(inspNo), user);
+                REC_DOC_CODE, REC_BASIS, REC_REVIEWER, nv(inspNo), user);
         mergeStatus(REC_PANEL, no, user, true);
         return no;
     }

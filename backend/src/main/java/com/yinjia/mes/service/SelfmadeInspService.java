@@ -33,7 +33,8 @@ import java.util.Map;
  *
  * <p>依赖刻意保持极轻({@link JdbcTemplate} + {@link FormNoService})，**不依赖 ButtonService**，
  * 以免与 ButtonService 的调用形成循环依赖(与 {@link QcCatalogService} 同一约定)。
- * 记录建出来就是**已保存态**({@code yj_doc_status.saved='Y'})，检验人 = 触发保存的人。
+ * 记录建出来就是**已保存态**({@code yj_doc_status.saved='Y'})；检验人**留空**
+ * (2026-12-15 用户口径「谁提交审核谁是检验人，默认留空」：提交审批时由 ButtonService 按提交人回填)。
  */
 @Service
 public class SelfmadeInspService {
@@ -61,7 +62,7 @@ public class SelfmadeInspService {
      * 按自制料制程记录单号**幂等**建/跟新「检验数据记录（自制）」。
      *
      * @param selfmadeDocNo 制程记录单号(rd_selfmade_head.单据编号)
-     * @param user          触发保存的账号(记入检验人 / asp_user1)
+     * @param user          触发保存的账号(记入 asp_user1;检验人不再写,提交审批时按提交人回填)
      * @return {created, updated, skipped, 单号, 说明}；不建单时也会返回原因，便于调用方日志
      */
     @Transactional
@@ -159,11 +160,13 @@ public class SelfmadeInspService {
         // ⑤ 新建：取号 + 头表 + 状态行(建出来即已保存态)
         String recNo = formNoService.next(PREFIX, user);
         String today = LocalDate.now().toString();
+        // ⚠ 2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」:建单**不写 检验人**,
+        //   提交审批时由 ButtonService.doSubmitApproval 按提交人回填。
         jdbc.update("INSERT INTO qc_self_insp_rec (单据编号, 单据日期, 物料名称, 物料编码, 主批次, 物料批次,"
-                        + " 检验日期, 文件编码, 检验依据, 表单审核人, 检验人, 备注, 来源单号, 计量单位, asp_user1, asp_time1)"
-                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE())",
+                        + " 检验日期, 文件编码, 检验依据, 表单审核人, 备注, 来源单号, 计量单位, asp_user1, asp_time1)"
+                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE())",
                 recNo, today, nv(recName), nv(invCode), nv(mainBatch), nv(mainBatch),
-                today, DOC_CODE, BASIS, REVIEWER, nv(user), remark, nv(no), nv(unit), user);
+                today, DOC_CODE, BASIS, REVIEWER, remark, nv(no), nv(unit), user);
         mergeStatus(recNo, user);
         out.put("created", true);
         out.put("单号", recNo);

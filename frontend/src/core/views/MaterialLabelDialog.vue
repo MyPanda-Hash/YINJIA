@@ -44,6 +44,10 @@
             value-format="YYYY-MM-DD" :placeholder="tt('选择日期')" />
         </span>
         <span class="mlq-chip mlq-tip">{{ tt('打印上限 = 订单数量 ×（1 + 超送比例）− 已送 + 已退回 − 已打印未生单（超送量按计量单位取整）') }}</span>
+        <!-- 最高超额比例(2026-12-15):所有账号的材料码都按「供应商权限配置」的比例封顶,默认 20% -->
+        <span v-if="printLimited" class="mlq-chip mlq-tip">
+          {{ tt('最高超额比例') }}: {{ Math.round(Number(data.overRatio || 0) * 10000) / 100 }}%
+        </span>
       </div>
 
       <!-- 一次可以勾**多行**,但服务端会**每行各出一张打印单**(用户口径「作废不希望连坐」+
@@ -311,6 +315,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', onWinResize))
 const loading = ref(false)
 const busy = ref(false)
 const data = ref({})
+/** 材料码上限按「供应商权限配置」的最高超额比例(2026-12-15;所有账号都限额) */
+const printLimited = computed(() => !!data.value?.['限额'])
 const head = computed(() => data.value || {})
 const rows = computed(() => data.value.lines || [])
 // 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」):**整单共用一个号**,
@@ -671,6 +677,9 @@ async function confirm() {
     ElMessage.success(docs.length > 1
       ? `${tt('已登记并打印 {n} 张打印单').replace('{n}', docs.length)}${docs.join('、')}${tail}`
       : `${tt('已登记并打印')} ${res['单据编号']}${tail}`)
+    // 同一物料重复使用旧批次号:后端只提示、不拦截 —— 这里把提示亮出来,纸照常打
+    const batchTips = Array.isArray(res?.['提示']) ? res['提示'].filter(Boolean) : []
+    if (batchTips.length) ElMessage({ type: 'warning', duration: 8000, message: batchTips.join('；') })
     emit('printed', {
       orderNo: props.orderNo, docNo: res['单据编号'], batchNo: res['批次号'] || nos[0] || '', count: docs.length,
     })

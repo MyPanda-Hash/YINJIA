@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
 import {
   RAIL_STATUS_TABS, railTabsOf, railDefaultTab,
-  ORDER_TAB_PANELS, INSPECTION_TAB_PANELS,
+  ORDER_TAB_PANELS, INSPECTION_TAB_PANELS, PENDING_TAB_PANELS,
 } from './railStatusTabs.js'
 
 /**
@@ -35,6 +35,16 @@ test('订单族:只有两段 未完成/全部(已完成塞进全部,没有 done 
     assert.deepEqual(tabs.map((t) => t.label), ['未完成', '全部'])
     assert.ok(!tabs.some((t) => t.key === 'done'), `${code} 不许有「已完成」页签:已完成的单只在「全部」里`)
     assert.equal(railDefaultTab(code), 'todo', `${code} 默认停在未完成`)
+  }
+})
+
+test('检验数据记录(QC_INSP_REC):两段 待处理/全部,首项 = 待处理(2026-12-16)', () => {
+  for (const code of PENDING_TAB_PANELS) {
+    const tabs = railTabsOf(code)
+    assert.deepEqual(tabs.map((t) => t.key), ['todo', 'all'], `${code} 页签顺序`)
+    assert.deepEqual(tabs.map((t) => t.label), ['待处理', '全部'], `${code} 页签文案`)
+    assert.ok(!tabs.some((t) => t.key === 'done'), `${code} 只有「待处理 / 全部」两段`)
+    assert.equal(railDefaultTab(code), 'todo', `${code} 默认停在待处理`)
   }
 })
 
@@ -70,6 +80,6 @@ test('前端名单与后端 QueryService 的面板分档名单不许漂移', (t)
   }
   assert.deepEqual(grab('ORDER_TODO_PANELS'), [...ORDER_TAB_PANELS].sort(),
     '订单族名单漂移:前端 railStatusTabs.ORDER_TAB_PANELS 与后端 ORDER_TODO_PANELS 必须一致')
-  assert.deepEqual(grab('STATUS_TAB_PANELS'), [...INSPECTION_TAB_PANELS].sort(),
-    '检验单族名单漂移:前端 INSPECTION_TAB_PANELS 与后端 STATUS_TAB_PANELS 必须一致')
+  assert.deepEqual(grab('STATUS_TAB_PANELS'), [...INSPECTION_TAB_PANELS, ...PENDING_TAB_PANELS].sort(),
+    '状态页签名单漂移:前端 INSPECTION_TAB_PANELS + PENDING_TAB_PANELS 与后端 STATUS_TAB_PANELS 必须一致')
 })

@@ -474,6 +474,10 @@ public class ButtonService {
         //   所以这两张单的「责任人」不再是编制格,上面这条 remove 不再碰它、也不会再预填它。
         //   2026-12-01:QC_JJF/QC_SCP 的编制格已拆成独立「编制人」列(纯落款),
         //   它们的「责任人」不再是编制格 —— 由下面的 remove(编制人) 之外自然收下(见 RESP_OWNER_PREFILL)。
+        // 检验报告(来料/自制)的「检验人」:(2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」)
+        //   建单/保存不预填,保存入参一律剥离(字段 yj_field.editable=0,服务端也不收),
+        //   唯一写入点 = 提交审批时按提交人回填(见 doSubmitApproval → writeInspectorOnSubmit)。
+        if (INSPECTOR_BY_SUBMITTER_PANELS.contains(def.code())) body.remove("检验人");
         String prepCol = preparerColOf(def.code());
         if (!prepCol.isBlank() && preparerEditableColOf(def.code()).isBlank()) {
             body.remove(prepCol);
@@ -5149,6 +5153,9 @@ public class ButtonService {
             jdbc.update("UPDATE rd_approval SET 申请立项人 = ? WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                     realNameOf(operator), no);
         }
+        // 检验报告(来料 QC_INSP_REC / 自制 QC_SELF_INSP_REC):「检验人」= 提交审批的人
+        // (2026-12-15 用户口径「谁提交审核谁是检验人,默认留空」;换人重提也随之刷新)。
+        writeInspectorOnSubmit(def, no, operator);
         // 质量单据:纸面「编制」格 = **提交审批的人**(2026-10-04 用户口径;
         // 2026-11-04 出厂检验报告加入,它的编制格列名是「检验员」;2026-11-06 首件/制程检验单加入,
         //   编制格同样是「检验员」,但那是检验人业务值 ⇒ 归 PREPARER_EDITABLE_PANELS,仅空值兜底)。
@@ -5205,6 +5212,10 @@ public class ButtonService {
     private Map<String, Object> approveApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
+        // 2026-12-15:审批留痕表被整链重放删表(见 tools/archive/_approval-trail-recover-20261209/)后,
+        //   12-08 21:03 ~ 12-09 13:32 的在途单据可能只剩 yj_doc_status.pending='Y'、审批留痕 0 行。
+        //   不补这一行,requirePendingSubmission 会把合法的「审批中」误判成「尚未提交审批」。
+        ensureLostApprovalSubmitTrail(def.code(), no);
         String operator = currentUserName();
         int node = pendingNodeOf(def.code(), no);
         // 文档级必填(2026-11-17):一级/二级通过前都核一遍(库里数据可能被修改申请改过)
@@ -5493,6 +5504,8 @@ public class ButtonService {
      *    通知面扩为 提交人(编制人) + (二级驳回时)一级审核人 —— 两端都知道这张单被退了。 */
     private Map<String, Object> rejectApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
+        // 同一病根(见 approveApproval 顶部注释):审批中但留痕整条缺失的历史在途单,先补回原 SUBMIT。
+        ensureLostApprovalSubmitTrail(def.code(), no);
         int node = pendingNodeOf(def.code(), no);
         // 产品变更申请表(2026-11-19):待批准节点的驳回 = 管理员专属，与质量单据二级驳回分开走。
         if (node == 2 && CHANGE_PANEL.equals(def.code())) return rejectChangeFinal(def, no, formData);
@@ -5572,6 +5585,80 @@ public class ButtonService {
         out.put("编号", no);
         out.put("list", queryApprovalHistory(def.code(), no));
         return out;
+    }
+
+    /**
+     * 2026-12-15 · 审批留痕整条丢失的遗留在途单据自愈。
+     *
+     * <p>2026-12-09 13:32 生产库 {@code yj_form_approval} 被整链重放删表(见
+     * {@code tools/archive/_approval-trail-recover-20261209/README.md}),该表在
+     * 2026-12-08 21:03 ~ 2026-12-09 13:32 的留痕无法从备份找回,但 {@code yj_doc_status} 的
+     * pending/pending_by/pending_at 仍在。表现:界面显示「审批中」、审批情况空白,
+     * 点「审批通过/驳回」被 {@link #requirePendingSubmission} 判成「尚未提交审批」。</p>
+     *
+     * <p>只修这一类行:该单据**一条审批留痕都没有**,且状态行明确是审批中、有提交人和提交时间、
+     * 未作废。补一条 SUBMIT/PENDING(create_time=原 pending_at),审批得以继续、历史可见。
+     * 任何已有留痕的单据(哪怕只有一条)一律不动 —— 不掩盖正常状态机错误。</p>
+     */
+    private void ensureLostApprovalSubmitTrail(String panelCode, String formNo) {
+        Integer n = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM yj_form_approval WHERE panel_code = ? AND form_no = ?",
+                Integer.class, panelCode, formNo);
+        if (n != null && n > 0) return;
+        Map<String, Object> info = lostSubmitInfo(panelCode, formNo);
+        if (info == null) return;
+        String by = String.valueOf(info.get("by"));
+        Object at = info.get("at");
+        jdbc.update("INSERT INTO yj_form_approval (panel_code, form_no, action, result, node_no, operator, opinion, self_audit, create_time) "
+                        + "VALUES (?,?,?,?,?,?,?,?,?)",
+                panelCode, formNo, "SUBMIT", "PENDING", 1, by,
+                "系统补录原提交记录（审批留痕缺失，按单据状态补齐）", null, at);
+        log.warn("[审批留痕补录] panel={} form={} 审批中但无任何留痕，已按 pending_by/pending_at 补 SUBMIT（提交人 {} / {}）",
+                panelCode, formNo, by, at);
+    }
+
+    /**
+     * 从 yj_doc_status 取「审批中且未作废、提交人/提交时间齐全」的原始提交信息;
+     * 不适格(非审批中/已作废/缺提交人/缺时间)返回 null。
+     */
+    private Map<String, Object> lostSubmitInfo(String panelCode, String formNo) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT pending, pending_by, pending_at, canceled FROM yj_doc_status WHERE panel_code = ? AND doc_no = ?",
+                panelCode, formNo);
+        if (rows.isEmpty()) return null;
+        Map<String, Object> s = rows.get(0);
+        if (!"Y".equals(blankSafe(s.get("pending"))) || "Y".equals(blankSafe(s.get("canceled")))) return null;
+        String by = blankSafe(s.get("pending_by"));
+        Object at = s.get("pending_at");
+        if (by.isEmpty() || at == null) return null;
+        Map<String, Object> info = new HashMap<>();
+        info.put("by", by);
+        info.put("at", at);
+        return info;
+    }
+
+    /** 审批情况弹窗用:留痕整条缺失但状态仍是审批中时,把原提交人/原提交时间显示成一条 SUBMIT(只读、不落库)。 */
+    private Map<String, Object> syntheticLostSubmitRow(String panelCode, String formNo) {
+        Map<String, Object> info = lostSubmitInfo(panelCode, formNo);
+        if (info == null) return null;
+        String by = String.valueOf(info.get("by"));
+        Object at = info.get("at");
+        String when = "";
+        if (at instanceof java.sql.Timestamp ts) {
+            when = ts.toLocalDateTime().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+        } else if (at != null) {
+            when = String.valueOf(at);
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("action", "SUBMIT");
+        m.put("result", "PENDING");
+        m.put("operator", by);
+        m.put("operatorName", realNameOf(by));
+        m.put("opinion", "系统补录原提交记录（审批留痕缺失，按单据状态补齐）");
+        m.put("selfAudit", false);
+        m.put("nodeNo", 1);
+        m.put("createTime", when);
+        return m;
     }
 
     /** 审批通过/驳回必须紧跟一次有效提交,防止仅改状态后伪造审批结果(light-mes requirePendingSubmission) */
@@ -5986,6 +6073,41 @@ public class ButtonService {
             return SINGLE_LEVEL_PREPARER.getOrDefault(panelCode, "");
         return panelCode != null && PREPARER_EDITABLE_PANELS.contains(panelCode)
                 ? QC_DOC_PREPARER.getOrDefault(panelCode, "") : "";
+    }
+
+    /**
+     * 检验报告(QC_INSP_REC 来料 / QC_SELF_INSP_REC 自制)的「检验人」落值口径。
+     *
+     * <p>用户口径(2026-12-15):「谁提交审核谁是检验人，默认留空」。</p>
+     * <ul>
+     *   <li>建单/保存**不预填**(两张报告都不再写 检验人;save() 也剥离该键);</li>
+     *   <li>提交审批(doSubmitApproval)时写 = 提交人姓名;换人重新提交随之刷新;</li>
+     *   <li>弃审/驳回不清(与「编制格」同口径,谁编的单没变;再次提交时按新提交人覆盖)。</li>
+     * </ul>
+     * <p>⚠ 这两张不走 {@link #QC_DOC_PREPARER} 的「编制=提交人」:它们不是两级审批面板,
+     *   也不在 {@link #SINGLE_LEVEL_INSP_PANELS}(那是检验员业务值的工序检验单)。</p>
+     */
+    private static final java.util.Set<String> INSPECTOR_BY_SUBMITTER_PANELS =
+            java.util.Set.of("QC_INSP_REC", "QC_SELF_INSP_REC");
+
+    /**
+     * 提交审批 → 检验报告「检验人」= 提交人姓名(列名走 yj_field 元数据,不拼 label)。
+     * 表/列缺失时 log.warn 四件事,不阻断审批(与编制格回填同口径)。
+     */
+    private void writeInspectorOnSubmit(PanelRegistry.PanelDef def, String no, String operator) {
+        if (def == null || no == null || no.isBlank() || !INSPECTOR_BY_SUBMITTER_PANELS.contains(def.code())) return;
+        PanelRegistry.FieldDef f = def.byLabel("检验人");
+        if (f == null || f.col() == null || f.col().isBlank()) {
+            log.warn("[检验人] 回填跳过 panel={} no={}: 面板未登记「检验人」字段", def.code(), no);
+            return;
+        }
+        try {
+            jdbc.update("UPDATE " + def.headTable() + " SET [" + f.col() + "] = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                            + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
+                    signNameOf(operator), currentUserName(), no);
+        } catch (Exception e) {
+            log.warn("[检验人] 回填失败 panel={} no={} col={}: {}", def.code(), no, f.col(), e.getMessage());
+        }
     }
 
     /**
@@ -6684,7 +6806,7 @@ public class ButtonService {
         //   operator 存的是**登录账号**（Lily），而账号 Lily 的真实姓名是「张莉」—— 弹窗只显示账号，
         //   用户自然认不出是谁、还以为是别人。这里顺带把 real_name 查出来，前端显示「姓名（账号）」。
         //   取不到姓名（账号已删/历史迁移账号）时前端退回账号本身，不影响历史记录显示。
-        return jdbc.query("SELECT a.action, a.result, a.node_no, a.operator,"
+        List<Map<String, Object>> rows = jdbc.query("SELECT a.action, a.result, a.node_no, a.operator,"
                         + " ISNULL(u.real_name, N'') AS operator_name,"
                         + " a.opinion, a.self_audit, a.create_time"
                         + " FROM yj_form_approval a LEFT JOIN yj_user u ON u.username = a.operator"
@@ -6705,6 +6827,14 @@ public class ButtonService {
                             .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
                     return m;
                 }, panelCode, formNo);
+        // 2026-12-15:12-09 删表事故窗口内的在途单整条留痕丢失(见 ensureLostApprovalSubmitTrail),
+        // 审批情况弹窗不能一直显示「暂无审批记录」—— 按状态行把原提交人/原提交时间显示成一条 SUBMIT。
+        // 只在一条留痕都没有时兜底;有点击审批动作时该行会由 ensureLostApprovalSubmitTrail 真正落库。
+        if (rows.isEmpty()) {
+            Map<String, Object> lost = syntheticLostSubmitRow(panelCode, formNo);
+            if (lost != null) return List.of(lost);
+        }
+        return rows;
     }
 
     /** 删除:单据=作废(仅草稿可删,对齐 light-mes);档案=当前行软删 */

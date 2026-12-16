@@ -268,6 +268,21 @@ public final class PagePanelRegistry {
     public static final String SEMI_PICK = "SEMI_PICK";
 
     /**
+     * 手机扫码 · **自制料制程拍照**(2026-12-17 补登记为独立页面码)。
+     *
+     * <p>背景:这一页原来复用 {@code RD_SELFMADE} 的权限,导致组织架构 →
+     * 「角色与面板权限 → 手机扫码」里**没有这一项**(只在「研发管理」里出现 RD_SELFMADE),
+     * 与手机端「手机扫码 → 自制料制程拍照」的入口对不上。用户口径(2026-12-17):
+     * 「手机扫码的面板和我们的功能对不上,没有自制料制程拍照这一个」。
+     *
+     * <p>数据仍是电脑端同一张单({@code RD_SELFMADE} / {@code rd_selfmade_head|detail}),
+     * 照片仍挂在 RD_SELFMADE 的明细附件上;本码只作为**手机拍照入口**的独立授权
+     * (visible/query),与电脑端制程记录录入权限分开授。授权行落 {@code yj_role_panel},
+     * 迁移:{@code tools/migrate-mobile-selfmade-photo-perm-20261217.sql}。
+     */
+    public static final String MOBILE_SELFMADE_PHOTO = "MOBILE_SELFMADE_PHOTO";
+
+    /**
      * 手机扫码 · 自动打印(2026-10-30)。
      *
      * <p>用户口径:「(打印)要单独配一个自动打印的面版(这个面版是电脑上的)。只要这个面版配置参数
@@ -535,6 +550,16 @@ public final class PagePanelRegistry {
     };
 
     /**
+     * 自制料制程拍照(2026-12-17 补登):只做「看单据 + 按子批次逐面拍照」,
+     * 页面读写的是既有 {@code RD_SELFMADE} 单据与附件,故动作只保留可见/查询
+     * (与页面现有后端闸门一致,不再另造写词)。
+     */
+    private static final String[][] MOBILE_SELFMADE_PHOTO_ACTIONS = {
+            {"view",  "可见"},
+            {"query", "查询"},
+    };
+
+    /**
      * 生产退料(2026-11-18 独立面板):看可退单据 + 扫码退料。
      *
      * <p>动作按页面真实能力裁剪:只有「可见 / 查询 / 扫码退料」——
@@ -668,6 +693,9 @@ public final class PagePanelRegistry {
             // 2026-12-05:混料提交后的下一道 —— 半成品打印与半成品领料(两个独立页面码,可分岗授权)
             new PagePanelDef(SEMI_PRINT, "半成品打印", "手机扫码", SEMI_PRINT_ACTIONS),
             new PagePanelDef(SEMI_PICK, "半成品领料", "手机扫码", SEMI_PICK_ACTIONS),
+            // 2026-12-17:自制料制程拍照从 RD_SELFMADE 复用权限改为独立页面码
+            //   (否则「角色与面板权限 → 手机扫码」里看不到这一项,见常量注释)
+            new PagePanelDef(MOBILE_SELFMADE_PHOTO, "自制料制程拍照", "手机扫码", MOBILE_SELFMADE_PHOTO_ACTIONS),
             new PagePanelDef("FINISH_PICK","成品扫码出库","手机扫码",new String[][]{
                     {"view","可见"},{"add","提交"},{"del","撤销作业"}}),
             new PagePanelDef("FINISH_MOVE","扫码调拨仓位","手机扫码",new String[][]{

@@ -613,8 +613,8 @@ public class QueryService {
                     "QC_FIRST_INSP", "QC_LINE_PATROL"); // 手机质检按单据日期查看当天记录
 
     /**
-     * 认 {@link #STATUS_TAB_KEY} 的面板 —— 目前**只有出货检验单 QC_PROC_INSP**(用户明确要求
-     * 「不要修改其他页面的这个组件」)。
+     * 认 {@link #STATUS_TAB_KEY} 的面板 —— 工序检验单三张(未完成/已完成/全部)+ 检验数据记录
+     * QC_INSP_REC(待处理/全部,2026-12-16;前端文案「待处理」= todo = 未提交与待审批,同一套 NOT done 判据)。
      *
      * <p>为什么要有这道闸门:前端切换面板时若没把页签清干净(或别的客户端乱传),别的面板收到残留的
      * {@code _statusTab=done} 就会被静默筛掉一半数据,而界面上看不出任何提示 —— 与
@@ -625,7 +625,7 @@ public class QueryService {
      * SQL 一行都不用动。
      */
     private static final java.util.Set<String> STATUS_TAB_PANELS =
-            java.util.Set.of("QC_PROC_INSP", "QC_ASM_INSP", "QC_FIRST_INSP");
+            java.util.Set.of("QC_PROC_INSP", "QC_ASM_INSP", "QC_FIRST_INSP", "QC_INSP_REC");
 
     /**
      * 左栏页签「未完成」在**订单类面板**上的另一套口径(2026-12-04 用户口径)。

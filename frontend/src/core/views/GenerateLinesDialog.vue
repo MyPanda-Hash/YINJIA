@@ -628,16 +628,25 @@ async function onDeliveryPicked({ doc, lines, orderNos }) {
 function applyOverrides() {
   const map = deliveryOverrides.value || {}
   for (const d of docs.value || []) {
+    const batches = new Set()
+    let mapped = 0
+    let allHaveBatch = true
     for (const row of d.lines || []) {
       const hit = map[row.lineKey]
       if (!hit) continue
+      mapped++
       if (hit.qty > 0) qtyOf[row.lineKey] = hit.qty
       if (hit.gift > 0) giftOf[row.lineKey] = hit.gift
       // 批次号/生产日期:有就带上,没有(没打材料码)就留空由用户手填
       row['批次号'] = hit.batch
       row['生产日期'] = hit.prodDate
       if (hit.blankLabel) row['未打料码'] = true
+      if (hit.batch) batches.add(hit.batch)
+      else allHaveBatch = false
     }
+    // 送货单带来了批次号 ⇒ 同步到本单顶部的「预填可改」输入框,生单时才会真正用这个号
+    // (只有带入的行全都有号且同一个号时才回填;混了未打码/多个号就保留界面预填、让用户自己定)
+    if (mapped > 0 && allHaveBatch && batches.size === 1) batchNoOf[d.sourceNo] = [...batches][0]
   }
 }
 
@@ -685,9 +694,10 @@ async function confirm() {
   const payloadDocs = buildDocsPayload(docs.value, pickedByDoc, qtyOf)
   if (!payloadDocs.length) { ElMessage.warning(tt('请至少勾选一行并填写本次生单数量')); return }
   // 批次号(2026-12-16 用户口径「先预填这次生单的批次号是多少,可以修改打印生单都一样」):
-  // 分批链路按单带一个「预填可改」的号,**只对未打印量生效**(已打印行一律沿用标签号,由后端兜住);
-  // 该单有未打印量却没填号 ⇒ 当场拦住。合单生单(props.merge)没有这个入口,沿用后端「按物料现取」。
-  if (meta.batchFlow && !props.merge) {
+  // 分批链路**生单与合单生单同一口径** —— 每张来源单带一个「预填可改」的号,由各单自己的输入框提交;
+  // 后端只对未打印量用它(已打印行一律沿用标签号);该单有未打印量却没填号 ⇒ 当场拦住。
+  // (2026-12-15 修复:此前合单模式跳过这段且不传 per-doc batchNo ⇒ 输入框改了等于白改)
+  if (meta.batchFlow) {
     for (const d of payloadDocs) {
       const manual = String(batchNoOf[d.sourceNo] || '').trim()
       const freePicked = d.lines.some((l) => !String(l.lineKey || '').includes('@'))
@@ -723,8 +733,8 @@ async function confirm() {
   failed.value = []
   try {
     // 合单生单(2026-11-13):N 张来源单的行 → **一张**目标单(后端 /px/push/merge)。
-    // 2026-12-15:batchNo 不再传 —— 号在明细行,后端按「物料 + 当天」逐行取号;
-    // 需要人工指定时后端仍认 batchNo(显式整单覆盖),这里不再从界面拼。
+    // 2026-12-15:每张来源单的批次号随 docs[].batchNo 提交(合单与单张同口径);
+    // 后端 generateMerged 按「来源单」认人工号 —— 已打印行仍取标签号,未打印量没填才按物料现取。
     const res = props.merge
       ? await engine.pushFlowMerge({
         panelCode: props.sourcePanel, action: props.action, docs: payloadDocs,
@@ -740,6 +750,9 @@ async function confirm() {
       const batch = String(res?.['批次号'] || '')
       ElMessage.success(`${tt('已合单生成')} ${no}${batch ? `（${tt('批次号')} ${batch}）` : ''}`
         + `：${(res?.['合单来源'] || []).length || docs.value.length} ${tt('张采购订单合成一张')}`)
+      // 同一物料重复使用旧批次号:后端只提示、不拦截 —— 提示亮出来,生单照常完成
+      const mergeTips = Array.isArray(res?.['提示']) ? res['提示'].filter(Boolean) : []
+      if (mergeTips.length) ElMessage({ type: 'warning', duration: 8000, message: mergeTips.join('；') })
       emit('generated', {
         panel: res?.gotoPanel || meta.targetPanel,
         no,
@@ -759,10 +772,14 @@ async function confirm() {
       ? m['生成清单'].map((x) => ({ 编号: x['编号'], 面板: x['面板'], 批次号: x['批次号'], 面板名称: x['面板名称'] }))
       : [{ 编号: m['编号'], 面板: m['面板'], 批次号: m['批次号'] }]))
     const missing = made.flatMap((m) => (Array.isArray(m['未登记商品']) ? m['未登记商品'] : []))
+    const batchTips = made.flatMap((m) => (Array.isArray(m['提示']) ? m['提示'] : []))
     if (created.length) {
       const list = created.map((m) => (m['批次号'] ? `${m['编号']}(${m['批次号']})` : m['编号'])).join('、')
       ElMessage.success(`${tt('已生成')} ${created.length} ${tt('张单据')}：${list}`
         + (failed.value.length ? `（${tt('失败')} ${failed.value.length}）` : ''))
+      if (batchTips.length) {
+        ElMessage({ type: 'warning', duration: 8000, message: [...new Set(batchTips)].join('；') })
+      }
       if (missing.length) {
         ElMessage.warning(`${tt('商品档案未登记的商品按免检（否）处理')}：${[...new Set(missing)].join('、')}`)
       }

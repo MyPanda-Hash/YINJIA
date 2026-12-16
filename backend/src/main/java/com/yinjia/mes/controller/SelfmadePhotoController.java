@@ -1,6 +1,7 @@
 package com.yinjia.mes.controller;
 
 import com.yinjia.mes.dto.ApiResult;
+import com.yinjia.mes.service.PagePanelRegistry;
 import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.SelfmadePhotoFiles;
 import com.yinjia.mes.service.SelfmadePhotoService;
@@ -36,8 +37,10 @@ import java.util.Map;
  *   GET /api/px/selfmade/doc?no=         一张单的子批次行 + 正/反两面照片现状
  * </pre>
  *
- * <p>权限复用 {@code RD_SELFMADE}(就是那张单本身的面板):能看这张单的人才看得到它的拍照页,
- * 不给手机端另开页面码 —— 免得多一套授权与译名,也不会出现"手机能拍、电脑端打不开"的错位。
+ * <p>权限:2026-12-17 起按**独立页面码** {@link PagePanelRegistry#MOBILE_SELFMADE_PHOTO}
+ * 放行(组织架构 → 角色与面板权限 → 手机扫码 里能看到并单独授予「自制料制程拍照」),
+ * 同时保留 {@code RD_SELFMADE} 兼容 —— 既有只授了电脑端制程记录面板的角色仍可调用。
+ * 数据与附件归属仍是 {@code RD_SELFMADE},两套授权不改变落库。
  */
 @RestController
 @RequestMapping("/api/px/selfmade")
@@ -60,7 +63,7 @@ public class SelfmadePhotoController {
      */
     @GetMapping("/docs")
     public Map<String, Object> docs(@RequestParam(required = false) String keyword) {
-        perm.requirePanelView(SelfmadePhotoService.PANEL);
+        requirePhotoPage();
         List<Map<String, Object>> list = service.docs(keyword);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("list", list);
@@ -76,7 +79,7 @@ public class SelfmadePhotoController {
      */
     @GetMapping("/doc")
     public ApiResult<Map<String, Object>> doc(@RequestParam("no") String no) {
-        perm.requirePanelView(SelfmadePhotoService.PANEL);
+        requirePhotoPage();
         return ApiResult.ok(service.docOf(no));
     }
 
@@ -84,7 +87,7 @@ public class SelfmadePhotoController {
     public ApiResult<Map<String, Object>> upload(@RequestParam String docNo, @RequestParam long rowId,
             @RequestParam String face, @RequestParam String expectedIds, @RequestPart("file") MultipartFile file,
             Authentication authentication) throws IOException {
-        perm.requirePanelView(SelfmadePhotoService.PANEL);
+        requirePhotoPage();
         return ApiResult.ok(files.upload(new SelfmadePhotoFiles.Target(docNo, rowId, face, expectedIds),
                 file, authentication.getName()));
     }
@@ -92,15 +95,20 @@ public class SelfmadePhotoController {
     @PostMapping("/photo/delete")
     public ApiResult<Map<String, Object>> delete(@RequestParam String docNo, @RequestParam long rowId,
             @RequestParam String face, @RequestParam String expectedIds, Authentication authentication) {
-        perm.requirePanelView(SelfmadePhotoService.PANEL);
+        requirePhotoPage();
         return ApiResult.ok(files.delete(new SelfmadePhotoFiles.Target(docNo, rowId, face, expectedIds),
                 authentication.getName()));
     }
 
     @GetMapping(value = "/photo/{id}/thumbnail", produces = MediaType.IMAGE_JPEG_VALUE)
     public ResponseEntity<byte[]> thumbnail(@PathVariable long id) throws IOException {
-        perm.requirePanelView(SelfmadePhotoService.PANEL);
+        requirePhotoPage();
         return ResponseEntity.ok().contentType(MediaType.IMAGE_JPEG)
                 .header("Cache-Control", "private, no-store").body(files.thumbnail(id));
+    }
+
+    /** 手机拍照入口:独立页面码 ∪ 原 RD_SELFMADE 查看权(兼容既有授权)。 */
+    private void requirePhotoPage() {
+        perm.requirePanelViewAny(PagePanelRegistry.MOBILE_SELFMADE_PHOTO, SelfmadePhotoService.PANEL);
     }
 }

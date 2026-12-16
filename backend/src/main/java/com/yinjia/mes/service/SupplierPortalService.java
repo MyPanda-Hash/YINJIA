@@ -621,7 +621,9 @@ public class SupplierPortalService {
                         + " a.enabled AS userEnabled,"
                         // 供应商采购打印的日期范围覆盖(2026-12-07):空 = 跟随全局默认,见 datePref()
                         + " CONVERT(varchar(10), a.print_date_from, 120) AS printDateFrom,"
-                        + " CONVERT(varchar(10), a.print_date_to, 120) AS printDateTo"
+                        + " CONVERT(varchar(10), a.print_date_to, 120) AS printDateTo,"
+                        // 供应商打印最高超额比例覆盖(2026-12-15):空 = 跟随全局默认
+                        + " a.print_over_ratio AS printOverRatio"
                         + " FROM yj_supplier_account a"
                         + " LEFT JOIN dm_gf g ON g.[dm] = a.supplier_code WHERE 1=1");
         List<Object> args = new ArrayList<>();
@@ -729,6 +731,25 @@ public class SupplierPortalService {
             }
             jdbc.update("UPDATE yj_supplier_account SET print_date_from = ?, print_date_to = ? WHERE username = ?",
                     pdf.isEmpty() ? null : pdf, pdt.isEmpty() ? null : pdt, userName);
+        }
+        // 供应商打印最高超额比例覆盖(2026-12-15):**同样只有显式带了键才写**,
+        // 启停/重置密码这类局部保存不能把设好的覆盖清掉;空值 = 跟随全局默认。
+        if (body.containsKey("printOverRatio")) {
+            Object raw = body.get("printOverRatio");
+            Double ratio = null;
+            if (raw != null && !str(raw).isEmpty()) {
+                double v;
+                try {
+                    v = Double.parseDouble(str(raw));
+                } catch (NumberFormatException e) {
+                    throw new IllegalArgumentException("最高超额比例格式不正确");
+                }
+                if (Double.isNaN(v) || v < 0d || v > BatchService.MAX_OVER_RATIO) {
+                    throw new IllegalArgumentException("最高超额比例应在 0~50% 之间");
+                }
+                ratio = v;
+            }
+            jdbc.update("UPDATE yj_supplier_account SET print_over_ratio = ? WHERE username = ?", ratio, userName);
         }
     }
 
@@ -880,6 +901,73 @@ public class SupplierPortalService {
     /** 代码兜底起始日期(用户口径「先固定下来为今年 2026-1-1」) */
     private static final String DATE_FROM_FALLBACK = "2026-01-01";
 
+    // ==================== 供应商打印·最高超额比例(2026-12-15) ====================
+    // 用户口径:「供应商采购订单打印送货单和材料码(在供应商权限配置里面设置)只能超额打20%」。
+    // 取值顺序与日期范围同一条思路:
+    //   ① 该供应商账号在 yj_supplier_account.print_over_ratio 上的覆盖(空 = 跟随全局默认);
+    //   ② 全局默认 yj_app_setting.supplier_portal.print_over_ratio(默认 0.2 = 20%);
+    //   ③ 代码兜底 20%。
+    // 2026-12-15 第二轮用户口径「内部账号也做限制」:
+    //   · 供应商账号:账号覆盖 → 全局默认;
+    //   · 内部账号:没有账号覆盖 ⇒ 直接跟随全局默认(送货单/材料码同样按它封顶,
+    //     不再沿用 receive_over_ratio,也不再对送货单不设额度)。
+    // 比例上限沿用 BatchService.MAX_OVER_RATIO(50%)。
+
+    /** 全局默认最高超额比例参数键(与迁移脚本同一个键) */
+    private static final String PRINT_OVER_RATIO_SETTING = "supplier_portal.print_over_ratio";
+    /** 代码兜底最高超额比例:20%(用户口径「只能超额打20%」) */
+    private static final double PRINT_OVER_RATIO_FALLBACK = 0.20d;
+
+    /** 全局默认最高超额比例(0~0.5;缺省/非法按 20%) */
+    public double globalPrintOverRatio() {
+        return clampOverRatio(parseRatio(readSetting(PRINT_OVER_RATIO_SETTING), PRINT_OVER_RATIO_FALLBACK));
+    }
+
+    /** 某个供应商账号当前生效的最高超额比例(账号覆盖 → 全局默认) */
+    public double printOverRatioOf(String username) {
+        if (username != null && !username.isBlank() && !"system".equals(username)) {
+            try {
+                List<Map<String, Object>> rows = jdbc.queryForList(
+                        "SELECT print_over_ratio FROM yj_supplier_account WHERE username = ?", username);
+                if (!rows.isEmpty() && rows.get(0).get("print_over_ratio") != null) {
+                    return clampOverRatio(toNum(rows.get(0).get("print_over_ratio")));
+                }
+            } catch (RuntimeException ignore) {
+                // 未跑迁移(缺列)/表不可用:按全局默认,不挡打印
+            }
+        }
+        return globalPrintOverRatio();
+    }
+
+    /**
+     * 当前会话生效的最高超额比例(所有账号都返回一个比例)。
+     *
+     * <ul>
+     *   <li>供应商账号:该账号的 print_over_ratio 覆盖(空) ⇒ 全局默认;</li>
+     *   <li>内部账号:没有账号覆盖 ⇒ 全局默认(2026-12-15「内部账号也做限制」)。</li>
+     * </ul>
+     * 送货单(无金额)与材料码(含历史送货单打码)都按它封顶。
+     */
+    public double currentPrintOverRatio() {
+        return printOverRatioOf(currentUserName());
+    }
+
+    /** 比例钳制到 0~BatchService.MAX_OVER_RATIO;NaN/负数归 0 */
+    private static double clampOverRatio(double v) {
+        if (Double.isNaN(v) || v < 0d) return 0d;
+        return Math.min(BatchService.MAX_OVER_RATIO, v);
+    }
+
+    /** 读参数转小数,空/非法用兜底值 */
+    private static double parseRatio(String raw, double fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            return Double.parseDouble(raw.trim());
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
     /**
      * 当前会话**生效**的打印日期范围。
      *
@@ -931,19 +1019,29 @@ public class SupplierPortalService {
         return datePref();
     }
 
-    /** 全局默认日期范围(供应商权限配置页设;缺省 = 2026-01-01 ~ 至今) */
+    /** 全局默认日期范围(供应商权限配置页设;缺省 = 2026-01-01 ~ 至今) + 默认最高超额比例 */
     public Map<String, Object> globalDateDefaults() {
         String from = readSetting(DATE_FROM_SETTING);
         if (from.isEmpty()) from = DATE_FROM_FALLBACK;
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("dateFrom", from);
         out.put("dateTo", readSetting(DATE_TO_SETTING));
+        out.put("overRatio", globalPrintOverRatio());
         return out;
     }
 
     /** 保存全局默认日期范围(权限闸门在控制器:requireAccountConfig) */
     @Transactional
     public Map<String, Object> saveGlobalDateDefaults(String dateFrom, String dateTo) {
+        return saveGlobalDateDefaults(dateFrom, dateTo, null);
+    }
+
+    /**
+     * 保存全局默认日期范围 + 最高超额比例(overRatio 为空 = 不改比例,兼容只传日期的老前端)。
+     * 权限闸门在控制器:requireAccountConfig。
+     */
+    @Transactional
+    public Map<String, Object> saveGlobalDateDefaults(String dateFrom, String dateTo, Double overRatio) {
         String f = normDate(dateFrom, "默认起始日期");
         String t = normDate(dateTo, "默认截止日期");
         if (!f.isEmpty() && !t.isEmpty() && f.compareTo(t) > 0) {
@@ -955,6 +1053,14 @@ public class SupplierPortalService {
                         + "在「供应商权限配置」里可改,每家供应商可在其账号上单独覆盖)", by);
         writeSetting(DATE_TO_SETTING, t,
                 "供应商采购打印·全局默认截止日期(空 = 至今,不设上限)", by);
+        if (overRatio != null) {
+            if (Double.isNaN(overRatio) || overRatio < 0d || overRatio > BatchService.MAX_OVER_RATIO) {
+                throw new IllegalArgumentException("最高超额比例应在 0~50% 之间");
+            }
+            writeSetting(PRINT_OVER_RATIO_SETTING, String.valueOf(overRatio),
+                    "供应商采购打印·全局默认最高超额比例(0~1;默认 0.2 = 20%;打印送货单/材料码时"
+                            + "最多可按订单数量超额该比例;在「供应商权限配置」里可改,每家供应商可单独覆盖)", by);
+        }
         return globalDateDefaults();
     }
 
