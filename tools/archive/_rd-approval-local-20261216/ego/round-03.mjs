@@ -1,0 +1,6 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-local-2126')
+const page = task.page('p1')
+if(!(await page.snapshot()).includes('button "YINJIA-MES·测试库"') || !await page.evaluate(()=>location.origin==='http://localhost:5173')) throw Error('本机测试账套校验失败')
+await page.goto('http://localhost:5173/#/panelx/list/RD_APPROVAL',{timeout:30000})
+await page.waitForFunction(()=>document.querySelector('.as-panel-RD_APPROVAL') || document.querySelector('.el-message--error') || document.querySelector('input[type=password]'),undefined,{timeout:18000}).catch(()=>{})
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(s=>/YINJIA|LXA-|错误|立项|项目名称|新增|客户|保存|编号|模糊搜索|登录账号|申请表/.test(s)).slice(-33).join('\n'))

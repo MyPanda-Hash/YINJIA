@@ -1,0 +1,16 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-local-2126')
+const page = task.page('p1')
+const snap = await page.snapshot({scope:'full_page'})
+if(!snap.includes('button "YINJIA-MES·测试库"') || !await page.evaluate(()=>location.origin==='http://127.0.0.1:8090' && location.hash.split('?')[0]==='#/panelx/list/RD_APPROVAL')) throw Error('本地立项测试账套校验失败')
+const readSheet = () => page.evaluate(()=>{
+ const sheet = document.querySelector('.approval-sheet.as-panel-RD_APPROVAL')
+ const info = [...sheet.querySelectorAll('.as-info-row')].find(e=>e.querySelector('.as-info-label')?.innerText==='立项编号')
+ return {number:info?.querySelector('.as-info-value')?.innerText?.trim(),rows:[...sheet.querySelectorAll('.as-row')].slice(0,9).map(e=>({label:e.innerText.split('\n')[1],value:e.querySelector('input,textarea')?.value ?? e.innerText.split('\n').slice(2).join(' ')})),notice:[...document.querySelectorAll('.el-message,.el-message-box')].map(e=>e.innerText)}
+})
+console.log(await readSheet())
+console.log(snap.split('\n').filter(s=>/审批中|审批通过|待审|已归档|取号验证|第 |KH00019/.test(s)).slice(-12))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.as-panel-RD_APPROVAL .as-row')].slice(0,4).map(e=>[e.innerText,e.querySelector('input,textarea')?.value,e.outerHTML.slice(0,165)])))
+const win = await page.cdp('Browser.getWindowForTarget',{})
+await task.cdp('Browser.setWindowBounds',{windowId:win.windowId,bounds:{windowState:'normal'}})
+const {fileURLToPath} = await import('node:url')
+await page.screenshot({path:fileURLToPath(new URL('./saved.png',import.meta.url))})

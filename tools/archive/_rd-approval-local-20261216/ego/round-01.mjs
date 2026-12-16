@@ -1,0 +1,5 @@
+const task = await createTaskSpace('pick-main-material-20261104-rd-local-2126')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/login', {timeout:30000})
+await page.waitForFunction(()=>document.body.innerText.trim().length>15)
+console.log((await page.snapshot()).slice(0,1100))

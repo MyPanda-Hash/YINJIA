@@ -231,6 +231,10 @@ public class ButtonService {
         PanelRegistry.PanelDef def = registry.panel(panelCode);
         if ("FINISH_BIN".equals(def.code()) && !"刷新".equals(buttonName))
             throw new IllegalArgumentException("成品作业记录只读");
+        // PanelxList.directAdd 用空表单建占位草稿，engine 把「保存」映射为「提交」。
+        // 仅兼容这个空载荷。已有单号或填过内容的提交仍要校验客户并正常取号、送审。
+        if ("RD_APPROVAL".equals(def.code()) && "提交".equals(buttonName)
+                && formData != null && formData.isEmpty()) buttonName = "新增";
         return switch (buttonName == null ? "" : buttonName) {
             case "刷新" -> new HashMap<>();
             // buttonParam 透传:档案面板保存需客户端声明「本次提交是否覆盖整档」——

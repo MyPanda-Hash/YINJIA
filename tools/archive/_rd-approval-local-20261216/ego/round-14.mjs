@@ -1,0 +1,6 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-local-2126')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:8090/#/login',{timeout:30000})
+await page.waitForFunction(()=>document.querySelector('input[type=password]')||document.body.innerText.includes('YINJIA-MES'),undefined,{timeout:15000})
+console.log((await page.snapshot()).slice(0,1020))
+console.log(await page.evaluate(()=>({url:location.hash.split('?')[0],bundle:document.querySelector('script[src*=index-]')?.getAttribute('src')})))

@@ -1,0 +1,6 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-local-2126')
+const page = task.page('p1')
+const snap = await page.snapshot({scope:'full_page'})
+if(!snap.includes('button "YINJIA-MES·测试库"') || !await page.evaluate(()=>location.origin==='http://localhost:5173' && location.hash.split('?')[0]==='#/panelx/list/RD_APPROVAL')) throw Error('本地立项测试账套校验失败')
+await page.click('text="模糊搜索"')
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(s=>/模糊|关键词|搜索|查询|条件|输入|筛选/.test(s)).slice(-16).join('\n'))

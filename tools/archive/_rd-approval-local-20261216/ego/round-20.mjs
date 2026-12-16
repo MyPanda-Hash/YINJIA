@@ -1,0 +1,8 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-local-2126')
+const page = task.page('p1')
+const snap = await page.snapshot({scope:'full_page'})
+if(!snap.includes('button "YINJIA-MES·测试库"') || !await page.evaluate(()=>location.origin==='http://127.0.0.1:8090' && location.hash.split('?')[0]==='#/panelx/list/RD_APPROVAL')) throw Error('本地立项测试账套校验失败')
+if(!snap.includes('第 1/1')||!snap.includes('立项编号以保存结果为准')||!snap.includes('草稿')) throw Error('非已定位的单张草稿')
+const after=snap.split('dialog "客户 · 参照选择"').at(-1)
+console.log(after.split('\n').filter(x=>/ref=|checkbox|自由度/.test(x)).slice(-18))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.el-dialog tr.el-table__row')].map(e=>[e.innerText.includes('KH00019'),e.querySelector('.el-checkbox')?.outerHTML.slice(0,190)])))
