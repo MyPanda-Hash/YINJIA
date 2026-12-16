@@ -1,9 +1,8 @@
 /** 自制料标识卡。纸宽是横跨纸卷的尺寸，纸高是单张标签沿走纸方向的长度。 */
 import { printWeight, selfmadeQrText } from './selfmadeQty.js'
-
+import { LANDSCAPE as LABEL_SIZE, PORTRAIT as PORTRAIT_SIZE } from '../core/panel/labelPaper.js'
+export { LABEL_SIZE, PORTRAIT_SIZE }
 export const LABEL_TITLE = '自制料标识卡'
-export const LABEL_SIZE = Object.freeze({ w: 100, h: 75 })
-export const PORTRAIT_SIZE = Object.freeze({ w: 75, h: 100 })
 
 /** 卡面三行(顺序 = 用户口径的顺序,值不带冒号;冒号由渲染层加) */
 export const LABEL_ROW_KEYS = Object.freeze(['物料编码', '物料批次', '物料重量'])

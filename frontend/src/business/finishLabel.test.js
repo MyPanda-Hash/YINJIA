@@ -41,11 +41,12 @@ test('按打码单分组，单箱补打沿用原箱码', () => {
   assert.notEqual(finishRequestId(), id)
 })
 
-test('两种纸型均按一箱一页输出，只接受同纸型的服务端 PNG', () => {
+test('三种纸型均按一箱一页输出，只接受同纸型的服务端 PNG', () => {
   const small = { 纸宽: 70, 纸高: 50, 成品卡图: 'data:image/png;base64,AA==' }
   const large = { ...small, 纸宽: 75, 纸高: 100 }
   const html = cardHtml([small, small])
   assert.match(html, /size:70mm 50mm/)
+  assert.match(cardHtml([{ ...large, 纸宽: 100, 纸高: 75 }]), /size:100mm 75mm/)
   assert.match(cardHtml([large]), /size:75mm 100mm/)
   assert.equal(html.match(/<img /g).length, 2)
   assert.match(html, /break-before:page/)

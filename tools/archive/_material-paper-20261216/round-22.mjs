@@ -1,0 +1,10 @@
+const task=await useTaskSpace('selfmade-delete-20261216-1315')
+const page=task.page('p1')
+async function shot(name){const {windowId}=await page.cdp('Browser.getWindowForTarget',{});await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}});await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-material-paper-20261216-1450/'+name+'.png'})}
+await page.evaluate(()=>{window.print=()=>window.printed=true})
+await page.click('td .el-checkbox__inner >> nth=0')
+await page.click('td .el-checkbox__inner >> nth=1')
+await page.click('text="二维码标签"')
+await page.waitForFunction(()=>document.querySelector('.el-message-box .label-paper input:checked'))
+console.log((await page.snapshot()).slice(-550))
+console.log(await page.evaluate(()=>document.querySelector('.el-message-box .label-paper input:checked').value))

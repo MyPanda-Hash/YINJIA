@@ -19,14 +19,7 @@
       </el-input>
     </label>
     <div v-if="error" class="sm-error" role="alert">{{ tt(error) }}</div>
-    <div class="sm-paper">
-      {{ tt('标签纸') }}
-      <el-radio-group v-model="portrait" size="small">
-        <el-radio-button v-for="paper in [LABEL_SIZE, PORTRAIT_SIZE]" :key="paper.w" :value="paper === PORTRAIT_SIZE">
-          {{ paper.w }} × {{ paper.h }} mm
-        </el-radio-button>
-      </el-radio-group>
-    </div>
+    <LabelPaperSelect v-model="paper" />
     <div class="sm-hint">{{ tt('纸宽 × 走纸长度，请与打印机纸张设置保持一致') }}</div>
     <template #footer>
       <el-button @click="visible = false">{{ tt('关闭') }}</el-button>
@@ -39,11 +32,15 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
-import { labelRows, selfmadeLabelOf, LABEL_SIZE, PORTRAIT_SIZE } from '@/business/selfmadeLabel'
+import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
+import { labelSize } from '@core/panel/labelPaper'
+import { labelRows, selfmadeLabelOf } from '@/business/selfmadeLabel'
 import { prepareSelfmadeLabel, printSelfmadeLabel } from '@/business/selfmadeLabelPrint'
 
+const emit = defineEmits(['submitted'])
 const visible = ref(false)
-const portrait = ref(false)
+const paper = ref('100x75')
+const portrait = computed(() => paper.value === '75x100')
 const source = shallowRef({})
 const weight = ref('')
 const weightInput = ref(null)
@@ -82,9 +79,10 @@ watch([card, visible], async ([current, showing], _, onCleanup) => {
 function print() {
   if (!ready.value) return
   const ok = printSelfmadeLabel(ready.value, {
-    no: source.value.单据编号, size: portrait.value ? PORTRAIT_SIZE : LABEL_SIZE, translate: tt,
+    no: source.value.单据编号, size: labelSize(paper.value), translate: tt,
   })
-  if (!ok) ElMessage.error(tt('打印失败'))
+  if (ok) emit('submitted', ready.value)
+  else ElMessage.error(tt('打印失败'))
 }
 </script>
 
@@ -96,7 +94,7 @@ function print() {
 .sm-details strong { display: block; font-size: 17px; color: var(--el-text-color-primary); word-break: break-all; }
 .sm-preview img { width: 120px; height: 120px; }
 .sm-code { margin-top: 6px; word-break: break-all; }
-.sm-weight, .sm-paper { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.sm-weight { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
 .sm-weight .el-input { flex: 1; }
 .sm-error { margin-top: 6px; color: var(--el-color-danger); }
 .sm-hint { margin-top: 8px; }

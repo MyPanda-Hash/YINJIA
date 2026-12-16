@@ -47,6 +47,7 @@
       <el-button size="small" class="sd-ro-btn" @click="openMixDoc">{{ tt('混料单') }}</el-button>
     </div>
 
+    <LabelPaperSelect v-model="labelPaper" />
     <section class="sd-card">
       <div class="sd-kv"><span>{{ tt('混料记录号') }}</span><b class="mono">{{ head.混料单号 || '—' }}</b></div>
       <div class="sd-kv"><span>{{ tt('工单号') }}</span><b>{{ head.工单号 || '—' }}<i v-if="head.工单行号"> #{{ head.工单行号 }}</i></b></div>
@@ -176,6 +177,8 @@ import { errMsg } from '@/business/engine'
 import { pieceSummary } from '@/business/semiLabel'
 // 出纸逻辑与「扫码混料 → 已完成单据 → 补打标识卡」共用一份(见 business/semiLabelPrint.js)
 import { printPieceLabels } from '@/business/semiLabelPrint'
+import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
+const labelPaper = ref('75x100')
 import { scaleReadingOf, checkScaleReading, scaleDeviceIdOf, checkMoisture } from '@/business/mixScan'
 
 const route = useRoute()
@@ -303,7 +306,7 @@ async function submitWeight() {
       + ` · ${tt('物料水分')} ${saved.物料水分 || m.value}`
     const one = pieces.value.find((p) => Number(p.行id) === Number(saved.行id)) || piece.value
     if (one) {
-      const r = await printPieceLabels({ docNo: docNo.value, head: head.value, pieces: [one] })
+      const r = await printPieceLabels({ paper: labelPaper.value, docNo: docNo.value, head: head.value, pieces: [one] })
       if (!r.ok) errText.value = tt('已记录称重,但标识卡没打出来:请点这一件的「补打」')
       else await load()
     }
@@ -354,7 +357,7 @@ async function printOne(p) {
 async function printPieces(list, { silent = false } = {}) {
   const items = (Array.isArray(list) ? list : []).filter(Boolean)
   if (!items.length) return
-  const r = await printPieceLabels({ docNo: docNo.value, head: head.value, pieces: items })
+  const r = await printPieceLabels({ paper: labelPaper.value, docNo: docNo.value, head: head.value, pieces: items })
   if (!r.ok) {
     if (!silent) errText.value = tt('打印没能调起:请检查本机打印通道')
     return

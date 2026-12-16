@@ -1910,6 +1910,8 @@ export default {
     '制程记录已变化，请重新查询后再删除': 'Records have changed. Refresh the results before deleting.',
     '只能删除草稿状态的制程记录': 'Only draft process records can be deleted.',
     '请选择要删除的子批次': 'Select the sub-batches to delete.',
+    '打印时填写': 'Enter at print time',
+    '填写重量后生成二维码': 'Enter weight to generate QR code',
     '本张数量': 'Quantity on this label',
     '纸宽 × 走纸长度，请与打印机纸张设置保持一致': 'Width × feed length. Match the paper size in the printer settings.',
     '材料名和主批次填全后才能打印标识卡': 'Enter the material and main batch before printing.',

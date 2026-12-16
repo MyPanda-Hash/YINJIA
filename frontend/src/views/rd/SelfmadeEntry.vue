@@ -51,8 +51,8 @@
 
     <table class="sme-table">
       <colgroup>
-        <col style="width:150px"><col style="width:120px"><col style="width:130px">
-        <col style="width:14%"><col style="width:14%"><col><col style="width:100px"><col style="width:120px"><col style="width:34px">
+        <col class="sme-material-col"><col class="sme-main-col"><col class="sme-sub-col">
+        <col style="width:12%"><col style="width:12%"><col><col class="sme-owner-col"><col class="sme-card-col"><col style="width:34px">
       </colgroup>
       <thead>
         <tr>
@@ -95,6 +95,15 @@
             <el-input v-model="head['录入人']" size="small" />
           </td>
           <td v-if="i === 0" :rowspan="rows.length" class="sme-merge sme-qr-cell">
+            <div class="sme-card">
+              <div v-for="[key, value] in labelRows(preview)" :key="key" class="sme-card-line">
+                <span>{{ tt(key) }}：</span>
+                <strong>{{ value || (key === '物料重量' ? tt('打印时填写') : '') }}</strong>
+              </div>
+              <img v-if="lastLabel" :src="lastLabel.二维码图" alt="QR" />
+              <div v-else class="sme-qr-empty">{{ tt('填写重量后生成二维码') }}</div>
+            </div>
+            <div class="sme-qr-text">{{ lastLabel?.二维码内容 || '—' }}</div>
             <el-button size="small" link type="primary" :disabled="!head.材料名.trim() || !head.主批次.trim()"
               @click="labelDialog.open(head)">{{ tt('打印标识卡') }}</el-button>
           </td>
@@ -104,7 +113,7 @@
     </table>
     <div class="sme-add no-print" @click="addRow">＋ {{ tt('新增子批次') }}（{{ rows.length }} / 10）</div>
 
-    <SelfmadeLabelDialog ref="labelDialog" />
+    <SelfmadeLabelDialog ref="labelDialog" @submitted="lastLabel = $event" />
   </div>
 </template>
 
@@ -115,6 +124,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@/core/request'
 import FileAttachCell from '@/core/views/FileAttachCell.vue'
+import { labelRows, selfmadeLabelOf } from '@/business/selfmadeLabel'
 import SelfmadeLabelDialog from './SelfmadeLabelDialog.vue'
 import { numberSubBatches } from '@/business/selfmadeRows'
 
@@ -126,6 +136,10 @@ const docList = ref([])
 const openNo = ref('')
 const saving = ref(false)
 const labelDialog = ref(null)
+// 只展示本单最近一次送往打印预览的卡片。下次打开弹窗仍需重新称重。
+const lastLabel = ref(null)
+const preview = computed(() => lastLabel.value || selfmadeLabelOf({ 材料名: head.材料名, 主批次: head.主批次 }))
+watch(() => [head.单据编号, head.材料名, head.主批次], () => { lastLabel.value = null })
 let seq = 0
 const newRow = () => ({ __k: ++seq, id: null, 序号: '', 子批次: '', 流程卡: '', 配料表: '', 异常情况描述: '' })
 
@@ -273,7 +287,7 @@ watch(
 </script>
 
 <style scoped>
-.sme-page { padding: 16px; background: #fff; }
+.sme-page { container-type: inline-size; overflow-x: auto; padding: 16px; background: #fff; }
 
 .sme-qr-cell { text-align: center; }
 .sme-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
@@ -295,7 +309,18 @@ watch(
 .smd-empty { padding: 32px 16px; text-align: center; color: #8c8c8c; font-size: 14px; }
 .smd-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; font-size: 13px; color: #595959; } .sme-date { width: 150px; }
 .sme-tip { font-size: 12px; color: #909399; }
-.sme-table { width: 100%; min-width: 1080px; border-collapse: collapse; table-layout: fixed; }
+.sme-table { width: 100%; min-width: 1000px; border-collapse: collapse; table-layout: fixed; }
+.sme-material-col { width: 150px; }
+.sme-main-col { width: 120px; }
+.sme-sub-col { width: 130px; }
+.sme-owner-col { width: 110px; }
+.sme-card-col { width: 260px; }
+@container (max-width: 1200px) {
+  .sme-material-col, .sme-sub-col { width: 10%; }
+  .sme-main-col { width: 9%; }
+  .sme-owner-col { width: 8%; }
+  .sme-card-col { width: 22%; }
+}
 .sme-table th, .sme-table td { border: 1px solid #8a8a8a; padding: 4px 6px; font-size: 13px; vertical-align: middle; }
 .sme-table th { background: #f2f4f6; font-weight: 600; }
 .sme-merge { background: #fafafa; vertical-align: top; }
@@ -321,7 +346,15 @@ watch(
 }
 .sme-table :deep(.el-textarea__inner) { resize: none; line-height: 20px; }
 .sme-table :deep(.el-input__inner) { height: 22px; line-height: 22px; }
-.sme-sub { text-align: center; color: #222; }
+.sme-qr-cell { text-align: center; }
+.sme-card { border: 1px solid #333; border-radius: 2px; padding: 7px 8px; background: white; }
+.sme-card-line { display: flex; align-items: baseline; text-align: left; font-size: 11px; line-height: 18px; }
+.sme-card-line strong { flex: 1; min-width: 0; min-height: 14px; border-bottom: 1px solid #999; overflow-wrap: anywhere; }
+.sme-card img, .sme-qr-empty { display: block; width: 80px; height: 80px; margin: 5px 0 0 auto; }
+.sme-qr-empty { display: grid; place-items: center; padding: 4px; box-sizing: border-box; overflow-wrap: anywhere;
+  border: 1px dashed #c4d2eb; color: #737d8e; font-size: 11px; }
+.sme-qr-text { overflow-wrap: anywhere; font-size: 11px; line-height: 18px; }
+.sme-sub { overflow-wrap: anywhere; text-align: center; color: #222; }
 .sme-hint { font-size: 12px; color: #bfbfbf; }
 .sme-file-cell { cursor: pointer; }
 .sme-file-cell:hover { background: #fafafa; }

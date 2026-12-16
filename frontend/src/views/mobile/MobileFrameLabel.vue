@@ -38,6 +38,7 @@
     </section>
     <section>
       <h3><span>3</span>{{ tt('打印张数') }}<small>{{ tt('每框一张') }}</small></h3>
+      <LabelPaperSelect v-model="labelPaper" />
       <div class="row quantity">
         <el-input-number v-model="count" :min="1" :max="100" :step="1" step-strictly size="large" :disabled="busy" />
         <small>{{ tt('生产日期') }}<br>{{ day || '—' }}</small>
@@ -70,6 +71,8 @@ import { parseWorkOrderCode } from '@/business/scanCode'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { frameLabels, validFrameCount } from '@/business/frameLabel'
 import { qrDataUrl, sendLabels } from '@/business/semiLabelPrint'
+import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
+const labelPaper = ref('75x100')
 
 const native = hasNativeScan()
 const woInput = ref(), mixInput = ref()
@@ -172,7 +175,7 @@ function submit(old) {
         : await data(request.post(base + 'print', { ...source(), 半成品件id: pieceId.value, 张数: count.value, 请求号: requestId }))
       if (!old) { changeLine(); count.value = 1 }
       const labels = frameLabels(doc, await qrDataUrl(doc.二维码内容))
-      const result = labels.length && await sendLabels(doc, doc.单据编号, labels, true)
+      const result = labels.length && await sendLabels(doc, doc.单据编号, labels, true, labelPaper.value)
       if (!result?.ok) throw new Error('请核对出纸情况，未出纸可从最近打印补打')
       const summary = tt('碳棒批次') + ' ' + doc.批次号 + ' · ' + copies(doc.张数)
       message.value = summary + ' · ' + (result.mode === 'station' ? tt('已提交打印') : tt('已调用本机打印'))

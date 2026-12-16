@@ -8,6 +8,7 @@
   <el-dialog v-model="open" :title="tt('打印材料码')" width="1180px" top="6vh" destroy-on-close
     class="sdl-dialog" @open="reset">
     <template v-if="note">
+      <LabelPaperSelect v-model="paper" :disabled="busy" />
       <!-- 单据头(一张送货单一组) -->
       <div class="sdl-head">
         <span class="sdl-doc">{{ note.docNo }}</span>
@@ -125,7 +126,9 @@ import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
-import { cardsOfQty } from '@/business/materialCardSplit'
+import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
+import { printProductCards } from '@/business/print-formats'
+import { cardsOfQty, deliveryLabelCards } from '@/business/materialCardSplit'
 import request from '@core/request'
 import { errMsg, unwrapStrict } from '@core/panel-engine'
 
@@ -137,6 +140,7 @@ const open = computed({
 })
 const rows = ref([])
 const picked = ref([])
+const paper = ref('100x75')
 const prodDate = ref('')
 /** 整张单统一的批次号(默认取后端按物料预取的那个号,可改) */
 const batchNo = ref('')
@@ -166,8 +170,22 @@ function cardsOf(row) {
 const totalCards = computed(() =>
   picked.value.reduce((n, r) => n + (Number(cardsOf(r)) || 0), 0))
 
+// 必须以登记返回的批号、实际数量出纸。合并送货单按来源匹配订单，补打沿用原记录。
+async function printResult(result) {
+  const lines = result.lines.map(line => {
+    const source = rows.value.find(r => r.送货单号 === line.来源送货单号 && r.lineId === line.采购订单行id)
+    return { ...line, 采购订单号: source?.采购订单号 || result.采购订单号 }
+  })
+  const cards = deliveryLabelCards(lines, { ...result, 供应商: props.note.supplier })
+  return printProductCards(cards, { paper: paper.value })
+}
+
 async function doPrint() {
   if (!picked.value.length) return
+  if (totalCards.value > 1000) {
+    ElMessage.warning(tt('按每箱数量算出的标签张数过多（{n} 张），请核对每箱数量').replace('{n}', String(totalCards.value)))
+    return
+  }
   if (!String(batchNo.value || '').trim()) {
     ElMessage.warning(tt('请填写批次号(必填)'))
     return
@@ -190,6 +208,7 @@ async function doPrint() {
         批次号: String(batchNo.value).trim(),
       })),
     })
+    await printResult(res)
     const no = res?.['单据编号'] || ''
     ElMessage.success(tt('已生成材料码打印单') + (no ? ` ${no}` : ''))
     emit('printed')
@@ -205,8 +224,8 @@ async function reprint(row) {
   const no = row['单据编号']
   busy.value = true
   try {
-    await unwrapStrict(await request.post('/px/puLabel/reprint', { 单据编号: no }))
-    ElMessage.success(tt('已安排重打') + ' ' + no)
+    const result = await unwrapStrict(await request.post('/px/puLabel/reprint', { docNo: no }))
+    if (await printResult(result)) ElMessage.success(tt('已安排重打') + ' ' + no)
     emit('printed')
   } catch (e) {
     ElMessage.error(errMsg(e))

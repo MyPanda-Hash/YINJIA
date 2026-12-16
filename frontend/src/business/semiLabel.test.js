@@ -149,3 +149,11 @@ test('打印 HTML:一件一页 + 七行(混料编号在前) + 二维码右下 + 
   assert.equal((html.match(/<img /g) || []).length, 1, '第二张没给码图就不画 img')
   assert.match(semiLabelHtml([]), /class="lbl"/, '空数组也要给一个空标签壳')
 })
+
+test('横版称重标与框标按 100 × 75 mm 排版，文字区避开右侧二维码', () => {
+  const html = semiLabelHtml([{ 物料编码: 'A' }, { 物料编码: 'B' }], { w: 100, h: 75 })
+  assert.match(html, /@page\{size:100mm 75mm;margin:0\}/)
+  assert.match(html, /height:74\.6mm/)
+  assert.match(html, /margin-right:26mm/)
+  assert.equal(html.match(/class="rows"/g).length, 2)
+})

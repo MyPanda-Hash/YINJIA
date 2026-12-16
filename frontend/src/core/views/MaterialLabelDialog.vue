@@ -21,6 +21,7 @@
     @open="load"
   >
     <div v-loading="loading" class="mlq">
+      <LabelPaperSelect v-model="paper" :disabled="busy" />
       <div class="mlq-bar">
         <span class="mlq-chip">{{ tt('供应商') }}: {{ head['供应商'] || head['供应商编码'] || '—' }}</span>
         <!-- 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」+「整单一个号、
@@ -277,9 +278,12 @@ import { usePanelRuntime } from '@core/panel-runtime'
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
 import { fullBoxes, remainderQty, cardsOfQty } from '@/business/materialCardSplit'
 
+import LabelPaperSelect from './LabelPaperSelect.vue'
+
+const paper = ref('100x75')
 const engine = usePanelRuntime()
 /** 纸质单据打印(与其让本组件直接依赖 atom print-formats,不如统一<｜hy_place▁holder▁no▁813｜>面板 runtime 下发) */
-const printProductCards = (rows) => engine.printProductCards(rows)
+const printProductCards = (rows, opts) => engine.printProductCards(rows, { ...opts, paper: paper.value })
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -668,13 +672,13 @@ async function confirm() {
     let printDone = false      // onDone 可能比下面的赋值先到(打印被浏览器拒/层摘得快)
     let refreshed = false      // 只刷新一次(onDone 与兜底定时器都可能触发)
     const refreshOnce = () => { if (refreshed) return; refreshed = true; load() }
-    await printProductCards(cardsOf(res), { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
+    const sent = await printProductCards(cardsOf(res), { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
     const docs = res['单据编号列表'] || [res['单据编号']]
     // 批次号(2026-12-09):整单一个号 —— 顶层给的就是真号;批次号列表仍保留(服务端逐行下发,兜底用)
     const nos = [...new Set((Array.isArray(res['批次号列表']) ? res['批次号列表'] : []).filter(Boolean))]
     const batchTxt = res['批次号'] ? String(res['批次号']) : nos.join('、')
     const tail = `（${tt('批次号')} ${batchTxt}${res['生产日期'] ? ` · ${tt('生产日期')} ${res['生产日期']}` : ''}）`
-    ElMessage.success(docs.length > 1
+    if (sent) ElMessage.success(docs.length > 1
       ? `${tt('已登记并打印 {n} 张打印单').replace('{n}', docs.length)}${docs.join('、')}${tail}`
       : `${tt('已登记并打印')} ${res['单据编号']}${tail}`)
     // 同一物料重复使用旧批次号:后端只提示、不拦截 —— 这里把提示亮出来,纸照常打
@@ -711,8 +715,8 @@ async function doReprint(row) {
     // 与「确认打印」同一口径:刷新放到打印层摘掉之后(2026-10-29 卡顿修复)
     let afterPrint = null
     let printDone = false
-    await printProductCards(cardsOf(res), { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
-    ElMessage.success(`${tt('已重打（第 {n} 次）').replace('{n}', res['打印次数'] ?? '')} ${res['单据编号']}`)
+    const sent = await printProductCards(cardsOf(res), { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
+    if (sent) ElMessage.success(`${tt('已重打（第 {n} 次）').replace('{n}', res['打印次数'] ?? '')} ${res['单据编号']}`)
     afterPrint = () => { load() }
     if (printDone || !document.getElementById('yj-print-host')) afterPrint()
   } catch (e) {

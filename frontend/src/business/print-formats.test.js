@@ -80,42 +80,23 @@ test('单据行(带可选键):订单编号/供应商/数量/批次/生产日期�
   assert.ok(/class="lb">供应商名称：/.test(html), '字段标签应包 .lb(恒不折行)')
 })
 
-// 🔴 2026-12-08 用户报障「采购订单打印标识卡,偶数页出现空页」(「预览的时候就看到了」)的回归闸。
-//   根因:`.card{height:100mm}` 与纸高 100mm 只差 0.003px,卡底死死贴页边界 ⇒ 浏览器分页取整时
-//   一张卡被判成跨页,多出的那页只有几像素高 = 一整页空白,且必然隔一页出现一次。
-//   修法:卡高收到 99.6mm 留出安全余量 + 分页只加在非末张 + break-inside:avoid。
-test('采购标识卡:卡高留安全余量,分页只加在非末张(偶数页空页的回归闸)', async () => {
-  await printProductCards([
-    { 编码: 'CB-001', 规格: 'D50', 数量: 100, 批次: 'PL1' },
-    { 编码: 'CB-002', 规格: 'D50', 数量: 100, 批次: 'PL1' },
-  ])
-  const html = captured.html
-  // ① 卡高必须**小于**纸高(99.6mm vs 100mm),否则卡底贴边 ⇒ 分页翻转出空白页
-  assert.match(html, /\.card\{[^}]*height:99\.6mm/, '卡高收到 99.6mm,给分页留 0.4mm 余量')
-  assert.ok(!/\.card\{[^}]*height:100mm/.test(html), '卡高不许再等于纸高(贴边会出偶数页空白页)')
-  assert.match(html, /\.card\{[^}]*max-height:99\.6mm/, 'max-height 兜底')
-  assert.match(html, /\.card\{[^}]*break-inside:avoid/, '一张卡不许被劈成两页')
-  // ② 分页只在"后面还有卡"时发生,最后一张不分页
-  assert.match(html, /\.card:not\(:last-child\)\{page-break-after:always/, '只在还有下一张时分页')
-  assert.ok(!/\.card\{[^}]*page-break-after:always/.test(html), '分页不许无条件加在每张上')
-  // ③ 纸型仍是 75×100mm(卡面尺寸不变,只是卡框矮了 0.4mm)
-  assert.match(html, /@page\{size:75mm 100mm/, '纸型不变')
-})
-
-// 2026-12-10 第三轮用户口径「字也要往下调整……现在只有横板能打出完整的二维码、能让物料编码正确显示
-//   就可以了,而不是把这个二维码放在正中间」:卡面整块下移 27mm(横版可见带 25~100mm),二维码靠右下。
-test('标识卡:内容整体下移 27mm(横版才不被切)+ 二维码靠右不居中', async () => {
-  await printProductCards([{ 编码: 'YJ-TS-004', 规格: '44.1*28.7*215.5' }])
-  const html = captured.html
-  assert.match(html, /\.card\{[^}]*padding:27mm 5mm 5mm 5mm/, '顶部留 27mm:横版时页面顶部 25mm 会落在纸外')
-  assert.match(html, /\.card\{[^}]*display:flex/, '卡面用 flex 竖列')
-  assert.match(html, /\.card\{[^}]*flex-direction:column/, '字段在上、二维码在下')
-  assert.ok(!/\.card\{[^}]*align-items:center/.test(html), '不再整体居中(用户不要二维码在正中)')
-  assert.match(html, /\.card \.qr\{[^}]*align-self:flex-end/, '二维码靠右')
-  assert.match(html, /\.card \.qr\{[^}]*margin:4mm 8mm 0 0/, '距最后一行 4mm、右边内缩 8mm')
-  assert.match(html, /\.card \.qr\{[^}]*width:20mm;height:20mm/, '码尺寸仍 20×20mm')
-  assert.ok(!/\.card \.qr\{[^}]*position:absolute/.test(html), '不再绝对定位')
-})
+for (const [paper, w, h] of [['100x75', 100, 75], ['75x100', 75, 100]]) {
+  test('商品、仓位标识卡按实际纸宽和走纸长度分页 ' + paper, async () => {
+    for (const print of [printProductCards, printLocationCards]) {
+      const rows = ['A', 'B', 'C'].map(code => ({ 编码: code, 仓位编码: code }))
+      await print(rows, { paper })
+      const html = captured.html
+      assert.ok(html.includes(`@page{size:${w}mm ${h}mm;margin:0}`))
+      assert.ok(html.includes(`width:${w-1}mm;height:${h-1}mm`))
+      assert.match(html, /break-inside:avoid/)
+      assert.match(html, /\.id-sheet \+ \.id-sheet\{break-before:page/)
+      assert.doesNotMatch(html, /27mm|break-after:always/)
+      assert.equal(html.match(/class="id-sheet"/g).length, 3)
+      assert.equal(html.match(/<img /g).length, 3)
+      assert.ok(html.includes(w > h ? 'grid-template-columns:1fr 23mm' : 'grid-template-rows:1fr 23mm'))
+    }
+  })
+}
 
 test('商品档案旧调用(仅 编码/规格):可选键留空手填,行为不变', async () => {
   const sent = await printProductCards([{ 编码: 'YJ-TS-004', 规格: '44.1*28.7*215.5' }])
@@ -149,7 +130,7 @@ test('空行/无编码行:直接返回 false,不开打印窗', async () => {
 const qrMod = await import('qrcode')
 const qrToDataURL = qrMod?.toDataURL || qrMod?.default?.toDataURL
 /** 期望的二维码 data URL(与 print-formats 内部同参数调用,qrcode 出图是确定性的) */
-const qrDataUrl = (text) => qrToDataURL(text, { margin: 1, errorCorrectionLevel: 'M' })
+const qrDataUrl = (text) => qrToDataURL(text, { width: 320, margin: 4, errorCorrectionLevel: 'M' })
 
 test('标识卡二维码:带每箱数量时补第 4 段(公司代码@物料编码@批号@每箱数量)', () => {
   assert.equal(productCardQrText({ 编码: 'YJ-KBL-028', 批次: '20261021', 每箱数量: 200 }),

@@ -1,8 +1,9 @@
 <template>
   <el-dialog v-model="visibleModel" :title="props.title || tt('材料二维码标签')" width="720px" append-to-body class="qr-label-dlg" @opened="renderQr">
+    <LabelPaperSelect v-model="paper" allow-a4 />
     <div class="qr-label-toolbar">
       <span class="qr-label-tip">{{ props.tip || tt('二维码 = 物料编码|批号@数量（扫描后可解析出入库与追溯信息），每行物料一张标签') }}</span>
-      <el-button size="small" type="primary" @click="print">{{ tt('打印') }}</el-button>
+      <el-button size="small" type="primary" :disabled="!labels.length || labels.some(l => !l.qr)" @click="print">{{ tt('打印') }}</el-button>
     </div>
     <div class="qr-label-grid" ref="gridRef">
       <div v-for="(lb, i) in labels" :key="i" class="qr-label-card">
@@ -38,6 +39,8 @@ import { ref, computed } from 'vue'
 import { ElDialog, ElButton, ElMessage } from 'element-plus'
 import QRCode from 'qrcode'
 import { tt } from '@/i18n'
+import LabelPaperSelect from './LabelPaperSelect.vue'
+import { labelPageCss } from '../panel/labelPaper'
 import { printInPage } from '@/core/panel/printChannel'
 
 const props = defineProps({
@@ -51,6 +54,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 const visibleModel = computed({ get: () => props.modelValue, set: v => emit('update:modelValue', v) })
 const gridRef = ref(null)
+const paper = ref('A4')
 
 async function renderQr() {
   for (const lb of props.labels) {
@@ -58,8 +62,8 @@ async function renderQr() {
       // @数量段(2026-09-28):数量空则整段省略;批号空则无 |批号 段 —— 供应商在采购订单打码即 编码@数量
       const qtySuffix = lb.qty == null || lb.qty === '' ? '' : '@' + lb.qty
       const text = lb.qrText || (lb.lot ? `${lb.code}|${lb.lot}${qtySuffix}` : `${lb.code}${qtySuffix}`)
-      try { lb.qr = await QRCode.toDataURL(text, { width: 160, margin: 1, errorCorrectionLevel: 'M' }) }
-      catch { /* 单张失败不影响其余 */ }
+      try { lb.qr = await QRCode.toDataURL(text, { width: 320, margin: 4, errorCorrectionLevel: 'M' }) }
+      catch { ElMessage.error(tt('二维码生成失败，请重试')) }
     }
   }
 }
@@ -75,6 +79,15 @@ const PRINT_CSS = '@page{size:A4;margin:8mm}'
   + '#yj-print-host .l{font-size:12px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
   + '#yj-print-host .strong{font-weight:600;font-size:14px}'
   + '#yj-print-host .dim{color:#666}'
+function printCss() {
+  if (paper.value === 'A4') return PRINT_CSS
+  return labelPageCss(paper.value, '#yj-print-host .card') + `
+    #yj-print-host .card{display:flex;gap:4mm;align-items:center;justify-content:center;
+      flex-direction:${paper.value === '75x100' ? 'column' : 'row'};color:#111}
+    #yj-print-host .card img{width:28mm;height:28mm;flex:none}
+    #yj-print-host .info{min-width:0;max-width:100%;font-size:3.4mm;line-height:1.3;word-break:break-all}
+    #yj-print-host .strong{font-weight:bold;font-size:4mm}`
+}
 function print() {
   // 空值不出行:批号空不写 LOT;仓库/供应商/仓位没有就不印(2026-10-18 用户口径)
   const lineOf = (label, val) => (val ? `<div class="l">${esc(label)} ${esc(val)}</div>` : '')
@@ -85,7 +98,7 @@ function print() {
   if (!cards) return ElMessage.warning(tt('当前单据没有可打印的明细行（或行缺少批号，请先保存）'))
   // 2026-10-20:与商品/仓位标识卡、采购单据、面板单据打印同一条出纸通道(页面内打印层),
   //   不再开子窗口 —— 那条路会把主页面一起拖死(见 printChannel.js 头部说明)。
-  if (!printInPage(props.title || tt('材料二维码标签'), '<style>' + PRINT_CSS + '</style><div class="qrg">' + cards + '</div>')) {
+  if (!printInPage(props.title || tt('材料二维码标签'), '<style>' + printCss() + '</style><div class="qrg">' + cards + '</div>')) {
     ElMessage.error(tt('打印失败'))
   }
 }

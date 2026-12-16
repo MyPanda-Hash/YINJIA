@@ -136,6 +136,7 @@
         <span class="mm-grp-arrow" :class="{ open: openDone }">›</span>
       </div>
       <template v-if="openDone">
+        <LabelPaperSelect v-model="labelPaper" v-if="list.done.length" />
         <div v-if="!list.done.length" class="mm-empty">{{ tt('还没有已完成的单据') }}</div>
         <div
           v-for="d in list.done"
@@ -202,6 +203,8 @@ import { errMsg } from '@/business/engine'
 import { parseWorkOrderQr } from '@/business/mixScan'
 // 半成品标识卡的出纸逻辑(与「半成品称重 · 打标」单据页共用一份)
 import { printPieceLabels } from '@/business/semiLabelPrint'
+import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
+const labelPaper = ref('75x100')
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
 
@@ -424,7 +427,7 @@ async function reprintLabels(d) {
       goWeigh(no)
       return
     }
-    const r = await printPieceLabels({ docNo: no, head: body, pieces })
+    const r = await printPieceLabels({ paper: labelPaper.value, docNo: no, head: body, pieces })
     if (!r.ok) {
       showErr(tt('打印没能调起:请检查本机打印通道'))
       return

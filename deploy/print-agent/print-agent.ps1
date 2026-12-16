@@ -1013,7 +1013,7 @@ function Assert-SemiPaper {
     # 1/100 英寸，容许驱动对毫米取整。拒绝 4×6、A4 和横置等明显不匹配的纸型。
     if ($Settings.Landscape -or [Math]::Abs($paper.Width - $Width) -gt 2 -or
         [Math]::Abs($paper.Height - $Height) -gt 2) {
-        throw ('标签纸型不符。需要竖版 {0:F0}×{1:F0} mm，驱动返回 {2:F1}×{3:F1} mm。请在打印首选项设置标签纸。' -f
+        throw ('标签纸型不符。需要 {0:F0}×{1:F0} mm，驱动返回 {2:F1}×{3:F1} mm。请在打印首选项设置标签纸。' -f
             ($Width * 0.254), ($Height * 0.254), ($paper.Width * 0.254), ($paper.Height * 0.254))
     }
 }
@@ -1026,7 +1026,7 @@ function Send-SemiLabelsToPrinter {
         混料编号 / 工单号#行号 / 物料编码 / 物料规格 / 重量 / 批次 / 生产日期 + 右下角二维码
       每张标签自带 `二维码图`(前端用 qrcode 库渲好的 dataURL),没有就只打文字。
 
-      混料与灌料使用 75×100 mm 竖版，宽 75 mm，走纸 100 mm。
+      混料与灌料支持 75×100 或 100×75 mm，按纸宽和走纸长度设置。
     #>
     param(
         [array]$Labels = @(),
@@ -1064,14 +1064,20 @@ function Send-SemiLabelsToPrinter {
     if ($script:finishCards) {
         $LabelW = [int]$Labels[0].'纸宽'
         $LabelH = [int]$Labels[0].'纸高'
-        if (@('70x50','75x100') -notcontains ("$LabelW" + 'x' + "$LabelH")) { throw '未知成品标签纸型' }
+        if (@('70x50','75x100','100x75') -notcontains ("$LabelW" + 'x' + "$LabelH")) { throw '未知成品标签纸型' }
         $doc.DocumentName = 'YINJIA-MES 产品标示卡'
     } else {
+        # 旧任务不带纸型，沿用原默认值。
+        if ($Labels[0].'纸宽' -or $Labels[0].'纸高') {
+            $LabelW = [int]$Labels[0].'纸宽'
+            $LabelH = [int]$Labels[0].'纸高'
+            if (@('75x100','100x75') -notcontains ("$LabelW" + 'x' + "$LabelH")) { throw '未知半成品标签纸型' }
+        }
         $doc.DocumentName = 'YINJIA-MES 半成品标识卡'
     }
     $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
-    # 混料称重标和灌料框标共用 75×100 mm。驱动未登记纸型时请求相同尺寸的自定义纸。
+    # 混料称重标和灌料框标共用纸型设置。驱动未登记纸型时请求相同尺寸的自定义纸。
     $script:semiPageW = [double]($LabelW * 100.0 / 25.4)
     $script:semiPageH = [double]($LabelH * 100.0 / 25.4)
     $script:semiOX = 0.0
@@ -1087,7 +1093,7 @@ function Send-SemiLabelsToPrinter {
         $doc.DefaultPageSettings.Landscape = $false
         $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
         Assert-SemiPaper $doc.DefaultPageSettings $script:semiPageW $script:semiPageH
-        Say ("[标识卡] {0} 纸型 {1}，竖版 {2:F1}×{3:F1} mm" -f $doc.PrinterSettings.PrinterName, $ps.PaperName, ($ps.Width * 0.254), ($ps.Height * 0.254)) 'DarkGray'
+        Say ("[标识卡] {0} 纸型 {1}，宽×走纸 {2:F1}×{3:F1} mm" -f $doc.PrinterSettings.PrinterName, $ps.PaperName, ($ps.Width * 0.254), ($ps.Height * 0.254)) 'DarkGray'
         # 可打印区原点(1/100 英寸)。取不到(老驱动返回负数/0)就按 0 —— 与改动前一致。
         $hmx = 0.0; $hmy = 0.0
         try { $hmx = [double]$doc.DefaultPageSettings.HardMarginX } catch { }
@@ -1154,7 +1160,8 @@ function Send-SemiLabelsToPrinter {
             $g.DrawRectangle($pen, [single]1, [single]1, [single]($W - 2), [single]($H - 2))
             $u = 100.0 / 25.4
             $top = 4 * $u
-            $bot = 30 * $u
+            $wideLabel = $pw -gt $ph
+            $bot = if ($wideLabel) { 4 * $u } else { 30 * $u }
             $padX = 3 * $u
             $rows = @(
                 @{ k = '混料编号'; v = [string]$l.'混料编号' },
@@ -1168,6 +1175,7 @@ function Send-SemiLabelsToPrinter {
             $kW = 18 * $u
             $vx = $padX + $kW
             $vw = $W - $vx - $padX
+            if ($wideLabel) { $vw -= 27 * $u }
             # 先量字再分配余白。规格超长时单独换行，避免覆盖生产日期或二维码。
             $kFont = New-Object System.Drawing.Font('Microsoft YaHei', 9)
             $vFont = $null

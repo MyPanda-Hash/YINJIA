@@ -5,8 +5,8 @@
  *      ⚠ 无金额版 = **送货单**,单张 + 合单**不再带二维码**(2026-12-15 用户口径:
  *      供应商打印的送货单不要二维码;历史上 2026-11-24 加过、2026-12-14 曾恢复,现已撤掉)。
  *   ② 退货单(用户截图,QC_RETURN 暂收退料单 打印):公司抬头+供应商/退货日期+行表+说明+签章行;
- *   ③ 二维码标签(2026-09-24,INV 勾选即打):75×100mm 七字段标签;
- *     ③b 仓位标识卡(2026-09-28 建为「库位标识卡」,2026-10-08 正名):同款 75×100mm,
+ *   ③ 二维码标签(2026-09-24,INV 勾选即打):100×75 / 75×100 mm 七字段标签;
+ *     ③b 仓位标识卡(2026-09-28 建为「库位标识卡」,2026-10-08 正名):同款 100×75 / 75×100 mm,
  *        卡面=仓库/仓位地址/仓位编码,二维码=仓库编码@仓位编码(2026-10-18 去地址段);
  *   ④ 生产任务单(打印工单,2026-09-24):横向 A4 一表多行+行尾二维码=公司代码@工单号@1000+行号(2026-10-09 规则改版,woQrText)。
  * 打印通道:**页面内打印层 + window.print()**(`@core/panel/printChannel`,2026-10-20 全系统统一;
@@ -25,6 +25,7 @@ import * as QRCodeMod from 'qrcode'
 import { sumKeepScale } from '../core/panel/sumTotals.js'
 // 打印通道(2026-10-20):与面板单据打印同一条路 —— 主页面打印层 + window.print(),不弹窗。
 // 与 sumTotals 同理写相对路径 + 扩展名:`node --test` 直接加载本文件时不认 Vite 别名。
+import { labelPageCss, labelSize } from '../core/panel/labelPaper.js'
 import { printInPage } from '../core/panel/printChannel.js'
 import { paperCss, paperSize } from '../core/panel/printProfile.js'
 // 公司代码常量(2026-10-21 抽出到 core/panel/companyCode.js):三处二维码同源,别再写字面量 '0'。
@@ -544,7 +545,7 @@ export function printQcReturn(doc, lines) {
 
 /**
  * 二维码标签·新版式(2026-09-24 用户拍板,替代 80×80 旧版式):商品界面「二维码标签」勾选即打。
- * 75×100mm 标签纸,一品一卡,一卡一页;字段=订单编号/供应商名称/物料编码/物料规格/数量/批次/生产日期
+ * 100×75 / 75×100 mm 标签纸,一品一卡,一卡一页;字段=订单编号/供应商名称/物料编码/物料规格/数量/批次/生产日期
  * ——编码·规格取商品行,其余留横线手填;二维码=公司代码@物料编码[@批号](2026-09-28 口径,见下),
  * **整张单竖向排列**(2026-12-10 用户口径「就先将整个单向下排列,而不是现在这样的情况」):
  * 七行字段在上、二维码在它们正下方且**水平居中**(不再是右下角 absolute;20mm 码 + 7mm 间距)。
@@ -575,80 +576,65 @@ export function productCardQrText(card, companyCode = COMPANY.companyCode) {
   return segs.filter((s) => s !== '' && s != null).join('@')
 }
 
-export async function printProductCards(rows, opts) {
-  const cards = (Array.isArray(rows) ? rows : []).filter((r) => r && r['编码'])
+// 纸型由标签弹窗决定。横版在右侧独立留出二维码列，竖版在下方留出二维码行。
+function cardStyles(paper) {
+  const { w, h } = labelSize(paper)
+  const layout = w > h ? 'grid-template-columns:1fr 23mm' : 'grid-template-rows:1fr 23mm'
+  return labelPageCss(paper, '.id-sheet') + `
+    .id-sheet .card{height:100%;box-sizing:border-box;border:0.35mm solid #000;padding:3mm;
+      display:grid;${layout};gap:2mm;background:#fff;color:#111;font-family:"Microsoft YaHei",system-ui,sans-serif}
+    .id-sheet .fields{min-width:0;display:flex;flex-direction:column;justify-content:space-evenly;gap:0.6mm}
+    .id-sheet .f{display:flex;align-items:flex-end;line-height:1.15;font-size:3.4mm}
+    .id-sheet .lb{flex:none;white-space:nowrap}
+    .id-sheet .v{flex:1;min-width:0;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;
+      font-size:3.5mm;font-weight:600;word-break:break-all;overflow-wrap:anywhere}
+    .id-sheet .compact .v{font-size:2.8mm}
+    .id-sheet img{width:23mm;height:23mm;display:block;align-self:end;justify-self:end}`
+}
+
+async function printCards(title, cards, qrText, fields, opts) {
   if (!cards.length) return false
-  const pageCss = '@page{size:75mm 100mm;margin:0}'
-  // 🔴🔴 2026-12-08 用户报障:「采购订单打印标识卡,偶数页会出现空页」(「预览的时候就看到了」)
-  //
-  //   根因是**亚像素分页边界**,不是打印机、也不是驱动纸型(采购订单标识卡只走浏览器打印,
-  //   全程不经过打印代理)。实测几何(ego + CDP,75×100mm 纸):
-  //     页高 = 377.953px,而 `.card{height:100mm}` 量出来 = **377.95px** —— 卡比页**少 0.003px**。
-  //   于是每张卡的底边都死死贴着页边界、只差几百分之一像素。浏览器真打分页时按设备像素取整
-  //   (或纸的实际尺寸与名义值略有差异),这点余量就会**翻转**:一张卡被判成"跨页",
-  //   多出来的那一页只有几个像素高 ⇒ **看着就是一整页空白**,而且必然隔一页出现一次
-  //   ⇒ 与「偶数页空页」完全吻合。用理想纸高 printToPDF 复现不出来,现场真实纸张就翻转。
-  //
-  //   ⇒ 修法(不动版式、不改卡面尺寸):把卡高从 100mm **收到 99.6mm**,人为留出 0.4mm
-  //     (≈1.5px)的安全余量,让卡底**永远不可能**压到页边界;同时加 `break-inside:avoid`
-  //     不许被劈开。0.4mm 在 100mm 的卡上肉眼不可见,但足以吃掉取整误差。
-  //     ⚠ 卡面**内容**仍按原比例排(内边距/字号/二维码尺寸一个都没改),只是卡框矮了 0.4mm。
-  // 2026-12-10 第三轮用户口径:「字也要往下调整……现在只有横板能打出完整的二维码、能让物料编码正确显示就可以了」。
-  //
-  // 现场实测(横版打印):页面顶部约 **25mm** 落在纸外(75×100 的纸、对话框布局给的是横向),
-  //   卡片内容整体被上移 —— 订单编号/供应商名称整行丢失、物料编码只剩下半截,二维码掉到纸中间。
-  //   ⇒ 卡面**整块下移 27mm**(25mm + 2mm 余量)后,字段落在 27~67mm、二维码 71~91mm,
-  //     正好落进「横版可见带 25~100mm」里 ⇒ 横版一次打全。
-  //   ⚠ 竖版打印时顶部会多出 27mm 空白(内容仍在纸内、一样完整);要"顶格"就把本常量改回 5。
-  const CARD_TOP_MM = 27
-  const cardCss = '.card{width:75mm;height:99.6mm;max-height:99.6mm;box-sizing:border-box;border:0.35mm solid #000;'
-    + `padding:${CARD_TOP_MM}mm 5mm 5mm 5mm;overflow:hidden;`
-    // 竖列:字段行在上、二维码在最后一行右下方(靠右,不再居中)
-    + 'display:flex;flex-direction:column;'
-    + 'break-inside:avoid;page-break-inside:avoid;'
-    + 'background:#fff;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#111}'
-    // 分页只加在"后面还有卡"的那张上;最后一张不分页(否则末尾必多一张白纸)
-    + '.card:not(:last-child){page-break-after:always;break-after:page}'
-    // 行距收紧(2026-12-10 第三轮):7 行 + 20mm 码要塞进「下移后的 67mm 可用高」
-    + '.card .f{display:flex;align-items:flex-end;width:100%;margin:0.8mm 0;line-height:1.15;font-size:10pt}'
-    + '.card .f .lb{flex:none;white-space:nowrap}'
-    + '.card .f .v{flex:1 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:9.5pt;word-break:break-all;overflow-wrap:anywhere}'
-    // 二维码:最后一行下方 4mm、靠右内缩 8mm(用户口径「而不是把这个二维码放在正中间」)
-    + '.card .qr{align-self:flex-end;margin:4mm 8mm 0 0;width:20mm;height:20mm;flex:none}'
-    + '.card .qr img{width:20mm;height:20mm;display:block}'
-    + 'body{margin:0;background:#fff}'
-  const trs = []
-  for (const c of cards) {
-    const qrText = productCardQrText(c)
-    let qr = ''
+  const sheets = []
+  const images = new Map()
+  for (const card of cards) {
+    const code = qrText(card)
+    let qr = images.get(code)
     try {
-      const lib = qrLib()
-      if (!lib) throw new Error('qrcode lib unavailable')
-      qr = await lib.toDataURL(qrText, { margin: 1, errorCorrectionLevel: 'M' })
-    } catch (e) { console.warn('[print-formats] 二维码生成失败:', e?.message || e) }
-    const f = (label, value) => `<div class="f"><span class="lb">${label}：</span><span class="v">${esc(value || '')}</span></div>`
-    trs.push('<div class="card">'
-      + f('订单编号', c['订单编号']) + f('供应商名称', c['供应商名称'])
-      + f('物料编码', c['编码']) + f('物料规格', c['规格'])
-      + f('数　　量', c['数量']) + f('批　　次', c['批次']) + f('生产日期', c['生产日期'])
-      + `<div class="qr">${qr ? `<img src="${qr}"/>` : ''}</div>`
-      + '</div>')
+      if (!qr) {
+        qr = await qrLib().toDataURL(code, { width: 320, margin: 4, errorCorrectionLevel: 'M' })
+        images.set(code, qr)
+      }
+    } catch (e) {
+      console.warn('[print-formats] 二维码生成失败:', e)
+      alert(PRINT_FAIL_MSG)
+      return false
+    }
+    const rows = fields.map(([k, label = k]) =>
+      `<div class="f"><span class="lb">${label}：</span><span class="v">${esc(card[k] ?? '')}</span></div>`)
+    const compact = fields.some(([k]) => String(card[k] ?? '').length > 20)
+    sheets.push(`<div class="id-sheet"><div class="card"><div class="fields${compact ? ' compact' : ''}">${rows.join('')}</div><img src="${qr}" alt="QR"></div></div>`)
   }
-  const body = '<style>' + pageCss + cardCss + '</style>' + trs.join('')
-  // opts.onDone:打印结束(afterprint)后才回调 —— 调用方用它把「刷新数据」推迟到打印层摘掉之后,
-  // 避免打印对话框打开期间还去重绘界面(2026-10-29 供应商现场「打印卡死」)
-  if (!printInPage('产品标识卡', body, opts)) { alert(PRINT_FAIL_MSG); return false }
+  const body = '<style>' + cardStyles(opts?.paper) + '</style>' + sheets.join('')
+  if (!printInPage(title, body, { onDone: opts?.onDone })) { alert(PRINT_FAIL_MSG); return false }
   return true
+}
+
+export function printProductCards(rows, opts) {
+  const cards = (Array.isArray(rows) ? rows : []).filter(r => r?.编码)
+  return printCards('产品标识卡', cards, productCardQrText, [
+    ['订单编号'], ['供应商名称'], ['编码', '物料编码'], ['规格', '物料规格'],
+    ['数量', '数　　量'], ['批次', '批　　次'], ['生产日期'],
+  ], opts)
 }
 
 /**
  * 仓位标识卡(WHLOC 仓位档案「二维码标签」勾选即打,2026-09-28;2026-10-08 库位→仓位术语统一)
- * ——与商品标识卡同款 75×100mm 版式,
+ * ——与商品标识卡同款 100×75 / 75×100 mm 版式,
  * 卡面只放仓位字段(仓库/仓位地址/仓位编码),不含商品标识卡的 订单编号/供应商/数量/批次/生产日期 等字段
  * (用户口径:仓位卡只服务定位)。二维码=仓库编码@仓位编码(2026-10-18 用户口径:仓位地址含中文且会漂,
  * 不再进码;卡面仍显示地址)。空段保留占位,扫码端按 @ 切分后取首段=仓库编码、末段=仓位编码;
  * 兼容 2026-09-28 起已打印的旧三段码 仓库编码@仓位地址@仓位编码(取首段与末段即可)。
- * 卡面 CSS 与 printProductCards 同构:标签恒不折行(.lb),值区过长自动转行,二维码右下角 20×20mm。
+ * 卡面 CSS 与 printProductCards 同构:标签恒不折行(.lb),值区过长自动转行,二维码右下角 23×23mm。
  * @param rows [{仓库, 仓库编码, 仓位地址, 仓位编码}](仓位编码=行身份,缺码行跳过)
  */
 /** 仓位标识卡二维码内容:仓库编码@仓位编码(两段固定顺序,空段保留占位) */
@@ -656,37 +642,11 @@ export function locationCardQrText(loc) {
   return [loc?.['仓库编码'], loc?.['仓位编码']].map((s) => String(s ?? '').trim()).join('@')
 }
 
-export async function printLocationCards(rows) {
-  const cards = (Array.isArray(rows) ? rows : []).filter((r) => r && r['仓位编码'])
-  if (!cards.length) return false
-  const pageCss = '@page{size:75mm 100mm;margin:0}'
-  const cardCss = '.card{width:75mm;height:100mm;box-sizing:border-box;border:0.35mm solid #000;'
-    + 'padding:5mm 5mm 26mm 5mm;position:relative;page-break-after:always;background:#fff;font-family:"Microsoft YaHei",system-ui,sans-serif;color:#111}'
-    + '.card:last-child{page-break-after:auto}'
-    + '.card .f{display:flex;align-items:flex-end;margin:2.2mm 0;line-height:1.3;font-size:10.5pt}'
-    + '.card .f .lb{flex:none;white-space:nowrap}'
-    + '.card .f .v{flex:0 1 auto;min-width:22mm;border-bottom:0.25mm solid #000;padding:0 1mm 0.4mm;font-size:10pt;word-break:break-all;overflow-wrap:anywhere}'
-    + '.card .qr{position:absolute;right:6mm;bottom:6mm;width:20mm;height:20mm}'
-    + '.card .qr img{width:20mm;height:20mm;display:block}'
-    + 'body{margin:0;background:#fff}'
-  const trs = []
-  for (const c of cards) {
-    const qrText = locationCardQrText(c)
-    let qr = ''
-    try {
-      const lib = qrLib()
-      if (!lib) throw new Error('qrcode lib unavailable')
-      qr = await lib.toDataURL(qrText, { margin: 1, errorCorrectionLevel: 'M' })
-    } catch (e) { console.warn('[print-formats] 仓位二维码生成失败:', e?.message || e) }
-    const f = (label, value) => `<div class="f"><span class="lb">${label}：</span><span class="v">${esc(value || '')}</span></div>`
-    trs.push('<div class="card">'
-      + f('仓　　库', c['仓库']) + f('仓位地址', c['仓位地址']) + f('仓位编码', c['仓位编码'])
-      + `<div class="qr">${qr ? `<img src="${qr}"/>` : ''}</div>`
-      + '</div>')
-  }
-  const body = '<style>' + pageCss + cardCss + '</style>' + trs.join('')
-  if (!printInPage('仓位标识卡', body)) { alert(PRINT_FAIL_MSG); return false }
-  return true
+export function printLocationCards(rows, opts) {
+  const cards = (Array.isArray(rows) ? rows : []).filter(r => r?.仓位编码)
+  return printCards('仓位标识卡', cards, locationCardQrText, [
+    ['仓库', '仓　　库'], ['仓位地址'], ['仓位编码'],
+  ], opts)
 }
 
 /**

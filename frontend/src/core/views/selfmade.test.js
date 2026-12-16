@@ -153,3 +153,12 @@ test('迁移(数量)：明细表加 decimal(18,4) 数量列 + yj_field 登记在
     'yj_field：数量，明细，seq=25（子批次 20 与流程卡 30 之间）')
   assert.match(migQty, /MS_Description/, '数量列要写中文注明')
 })
+
+test('录入区恢复跨行标识卡，未称重不显示二维码，切单清空快照', () => {
+  assert.match(entry, /:rowspan="rows.length" class="sme-merge sme-qr-cell"/)
+  assert.ok(entry.includes('labelRows(preview)'))
+  assert.ok(entry.includes("tt('打印时填写')"))
+  assert.ok(entry.includes('v-if="lastLabel" :src="lastLabel.二维码图"'))
+  assert.ok(entry.includes('[head.单据编号, head.材料名, head.主批次]'))
+  assert.ok(dialog.includes("if (ok) emit('submitted', ready.value)"))
+})

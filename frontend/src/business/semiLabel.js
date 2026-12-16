@@ -23,8 +23,7 @@ export const LABEL_TITLE = '半成品标签'
 /**
  * 标签纸尺寸(mm)。
  *
- * 用户给的是**竖版单张贴纸**(内容占上半、二维码在右下)。纸型随现场标签机有差异,
- * 换纸只改这一行:`@page` 与标签盒都用它,内容按比例自适应。
+ * 旧称重和框标任务默认竖版，打印页面可改为横版。
  */
 export const LABEL_SIZE = Object.freeze({ w: 75, h: 100 })
 
@@ -154,14 +153,12 @@ export function semiLabelHtml(labels, size = {}) {
   const list = (Array.isArray(labels) ? labels : []).filter((l) => l && (l.物料编码 || l.物料名称))
   const w = Number(size.w) > 0 ? Number(size.w) : LABEL_SIZE.w
   const h = Number(size.h) > 0 ? Number(size.h) : LABEL_SIZE.h
-  // 灌料框标和混料称重标共用 75×100 mm 竖版。盒高预留 0.4 mm 消化设备像素取整，
-  // 跟自制料标签一致。纸型仍是整张 75×100，末张不分页。
+  // 横版给右侧二维码留空，竖版给底部留空。盒高预留 0.4 mm 消化设备像素取整。
   const cardH = Math.round((h - 0.4) * 100) / 100
   const style = ''
     + `@page{size:${w}mm ${h}mm;margin:0}`
-    + '*{box-sizing:border-box}'
-    + 'html,body{margin:0;padding:0}'
-    + 'body{font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif;color:#000}'
+    + '.lbl,.lbl *{box-sizing:border-box}'
+    + '.lbl{font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif;color:#000}'
     // 整张贴纸:细边框 + 内容自上而下排,二维码贴右下
     + `.lbl{position:relative;width:${w}mm;height:${cardH}mm;max-height:${cardH}mm;`
     + 'border:0.35mm solid #000;padding:4mm;overflow:hidden;'
@@ -169,7 +166,7 @@ export function semiLabelHtml(labels, size = {}) {
     + 'display:flex;flex-direction:column}'
     // 只在"后面还有标签"时分页;最后一张不分页(否则末尾必多一张白纸)
     + '.lbl:not(:last-child){break-after:page;page-break-after:always}'
-    + '.lbl .rows{display:flex;flex-direction:column;justify-content:space-between;height:65mm;gap:0.55mm}'
+    + `.lbl .rows{display:flex;flex-direction:column;justify-content:space-between;height:${w > h ? '100%' : '65mm'};margin-right:${w > h ? 26 : 0}mm;gap:0.55mm}`
     // 一行 = 「标签:值」,标签 4 字宽(与样张「数  量」对齐感一致),值带下划线
     + '.lbl .row{display:flex;align-items:flex-end;gap:1mm;font-size:3.4mm;line-height:1.15}'
     + '.lbl .row .k{flex:none;width:17mm;white-space:pre}'

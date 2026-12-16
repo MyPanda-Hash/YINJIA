@@ -19,13 +19,14 @@ public final class FinishCardRenderer {
 
     public record Card(String code, String name, String spec, LocalDate carbon, LocalDate assembly) {}
     public enum Paper {
-        SMALL(70, 50), LARGE(75, 100);
+        SMALL(70, 50), LARGE(75, 100), WIDE(100, 75);
 
         public final int width;
         public final int height;
         Paper(int w, int h) { width=w; height=h; }
         public static Paper of(String value) {
             if ("70x50".equals(value)) return SMALL;
+            if ("100x75".equals(value)) return WIDE;
             if ("75x100".equals(value)) return LARGE;
             throw new IllegalArgumentException("请选择标签纸尺寸");
         }

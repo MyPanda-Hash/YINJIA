@@ -47,3 +47,9 @@ test('deliveryLabelCards:没填每箱数量 ⇒ 回退"一张卡印整批"(历�
   assert.equal(cards[0].批次, '', '没有批次号就是空串(不打 undefined)')
   assert.equal(cards[0].订单编号, '')
 })
+
+test('合单逐行带出采购订单号，重打沿用单头的批号', () => {
+  const head = { 采购订单号: 'A、B', 批次号: 'P1' }
+  const cards = deliveryLabelCards([{ 采购订单号: 'A' }, { 采购订单号: 'B', 批次号: 'P2' }], head)
+  assert.deepEqual(cards.map(c => [c.订单编号, c.批次]), [['A', 'P1'], ['B', 'P2']])
+})

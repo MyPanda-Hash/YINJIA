@@ -17,6 +17,7 @@
  */
 import * as QRCodeMod from 'qrcode'
 import request from '@core/request'
+import { labelSize } from '../core/panel/labelPaper.js'
 import { printInPage } from '@core/panel/printChannel'
 import { buildLabel, semiLabelHtml, qrTextOf, LABEL_TITLE } from '@/business/semiLabel'
 import { PRINT_TYPE_SEMI_LABEL, queueToPrintStation } from '@/business/printStation'
@@ -58,7 +59,7 @@ export async function qrDataUrl(text) {
  *   `head` = `/px/semi/print/doc` 的抬头(产品编码/批次号…);`pieces` = 该单的件(每件带 行id/重量/批次号)
  * @returns {Promise<{ok: boolean, count: number, mode?: 'station'|'page'}>} count = 本次出纸张数
  */
-export async function printPieceLabels({ docNo, head, pieces } = {}) {
+export async function printPieceLabels({ docNo, head, pieces, paper = '75x100' } = {}) {
   const items = (Array.isArray(pieces) ? pieces : []).filter(Boolean)
   if (!items.length) return { ok: false, count: 0 }
   const h = head || {}
@@ -72,13 +73,14 @@ export async function printPieceLabels({ docNo, head, pieces } = {}) {
     labels.push(buildLabel({ ...p, 二维码内容: qrText }, h, { qrImage, at }))
   }
   const no = String(docNo || h.混料单号 || '').trim()
-  const result = await sendLabels(h, no, labels)
+  const result = await sendLabels(h, no, labels, false, paper)
   if (result.ok) markPrinted(items)
   return result
 }
 
 /** 框标和称重标共用打印通道，各自登记打印次数。 */
-export async function sendLabels(h, no, labels, frame = false) {
+export async function sendLabels(h, no, labels, frame = false, paper = '75x100') {
+  const size = labelSize(paper)
 
   // ① 打印电脑(车间标签机):任务里带每张标签的全文与二维码图
   const stationRes = await queueToPrintStation({
@@ -90,6 +92,7 @@ export async function sendLabels(h, no, labels, frame = false) {
     规格型号: String(h.规格型号 || '').trim(),
     领料单号: no,
     标签: labels.map((l) => ({
+      纸宽: size.w, 纸高: size.h,
       混料编号: l.混料单号,
       工单号: l.工单号,
       工单行号: l.工单行号,
@@ -113,7 +116,7 @@ export async function sendLabels(h, no, labels, frame = false) {
   }
 
   // ② 本机打印层
-  const ok = printInPage(`${LABEL_TITLE} ${no}`, semiLabelHtml(labels))
+  const ok = printInPage(`${LABEL_TITLE} ${no}`, semiLabelHtml(labels, size))
   if (!ok) return { ok: false, count: 0 }
   return { ok: true, count: labels.length, mode: 'page' }
 }

@@ -3016,6 +3016,7 @@ import { ratioPercentText } from '@core/views/sheetAutoRatio'
 import { useUnsavedStore } from '@/stores/unsaved'
 
 import QrLabelDialog from './QrLabelDialog.vue'
+import { chooseLabelPaper } from './chooseLabelPaper'
 import MaterialLabelDialog from './MaterialLabelDialog.vue'
 import PurInMultiWhDialog from './PurInMultiWhDialog.vue'
 import PurchaseOrderPrintDialog from './PurchaseOrderPrintDialog.vue'
@@ -8171,7 +8172,7 @@ const ARCH_SIZE_OPTS = [10, 20, 50, 100, 200, 500]
 const archPage = ref(1)
 function onArchSizeChange() { archPage.value = 1 } // 换每页条数后回首页
 
-// ═══ 档案二维码标签(勾选即打):工具栏「二维码标签」按行勾选 → 75×100mm 标识卡(print-formats 本地生成)。
+// ═══ 档案二维码标签(勾选即打):工具栏「二维码标签」按行勾选 → 可选纸型的标识卡(print-formats 本地生成)。
 // 勾选集自管(Set 换新触发响应式),跨页/跨筛选保留;行键 = 后端 metadata.qrLabelKey(INV=存货编码),
 // 同码行勾一个即代表该码;WHLOC 仓位(2026-09-28;2026-10-08 库位→仓位)另带 qrLabelScopeKey=仓库 ⇒ 行键=仓库+仓位编码 复合
 // (仓位编码按仓内唯一,同码多仓不串选;2026-10-18 库层过滤唯一索引兜底)。 ═══
@@ -13870,7 +13871,7 @@ async function onButton(action) {
     materialLabelVisible.value = true
     return
   }
-  // 采购入库单·打印标识卡(2026-09-28 用户需求):当前单据明细行 → 商品档案同款 75×100mm 产品标识卡
+  // 采购入库单·打印标识卡(2026-09-28 用户需求):当前单据明细行 → 商品档案同款产品标识卡
   // (printProductCards 一行一卡);订单编号/供应商名称/数量/批次/生产日期取单据事实填充,缺值留横线手填。
   // 取数走 getFormDescriptor(已保存的最新行,同 打印采购订单 先例),不读编辑中的草稿。
   // 批次兜底(2026-09-28 用户反馈"标识卡没有批次号"):批次号口径上线前的老单 头/行批次号均空
@@ -13897,7 +13898,8 @@ async function onButton(action) {
           生产日期: l['生产日期'] || '',
         }))
       if (!rows.length) return ElMessage.warning(tt('当前单据没有可打印的明细行'))
-      await printProductCards(rows)
+      const paper = await chooseLabelPaper()
+      if (paper) await printProductCards(rows, { paper })
     } catch (e) {
       ElMessage.error(engine.errMsg(e) || tt('打印失败'))
     }
@@ -14373,7 +14375,7 @@ async function onButton(action) {
     return
   }
   if (action === '二维码标签') {
-    // 二维码标签(INV,2026-09-24 改版,用户拍板):勾行 → 75×100mm 七字段标签
+    // 二维码标签(INV,2026-09-24 改版,用户拍板):勾行 → 选择纸型 → 七字段标签
     // (订单编号/供应商名称/物料编码/物料规格/数量/批次/生产日期,编码·规格取行,其余手填);
     // 二维码=公司代码@物料编码[@批号](print-formats.printProductCards 本地生成;旧 /report/qr-label 暂留可回滚)
     // WHLOC 仓位(2026-09-28;2026-10-08 库位→仓位术语统一):同款勾选即打,
@@ -14391,7 +14393,8 @@ async function onButton(action) {
       }
     }
     if (!rows.length) return ElMessage.warning(tt(whloc ? '请先勾选要打印的仓位' : '请先勾选要导出的商品'))
-    await (whloc ? printLocationCards(rows) : printProductCards(rows))
+    const paper = await chooseLabelPaper()
+    if (paper) await (whloc ? printLocationCards(rows, { paper }) : printProductCards(rows, { paper }))
     return
   }
   // 文件类面板(文书式):「删除」= 整单删除(草稿直接作废;已归档提交删除申请,管理员审批)

@@ -44,7 +44,7 @@ export function cardHtml(labels) {
   if (!Array.isArray(labels) || !labels.length) throw new Error('标示卡生成失败')
   const w = labels[0].纸宽
   const h = labels[0].纸高
-  if (!((w === 70 && h === 50) || (w === 75 && h === 100))) throw new Error('请选择标签纸尺寸')
+  if (!((w === 70 && h === 50) || (w === 75 && h === 100) || (w === 100 && h === 75))) throw new Error('请选择标签纸尺寸')
   const imgs = labels.map(l => {
     if (l.纸宽 !== w || l.纸高 !== h || !/^data:image\/png;base64,[a-zA-Z0-9+/]+=*$/.test(l.成品卡图)) {
       throw new Error('标示卡生成失败')

@@ -1,0 +1,12 @@
+const task=await useTaskSpace('selfmade-delete-20261216-1315')
+const page=task.page('p1')
+async function shot(name){const {windowId}=await page.cdp('Browser.getWindowForTarget',{});await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}});await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-material-paper-20261216-1450/'+name+'.png'})}
+console.log((await page.snapshot()).slice(-830))
+await page.fill('input[placeholder="如 BK1-D/10"]','BK1-D/10')
+await page.fill('input[placeholder="如 261025"]','261216')
+const {windowId}=await page.cdp('Browser.getWindowForTarget',{})
+await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}})
+await task.cdp('Browser.setWindowBounds',{windowId,bounds:{width:1900,height:850}})
+console.log(await page.evaluate(()=>[innerWidth,document.querySelector('.sme-table').getBoundingClientRect().height,document.querySelector('.sme-card').innerText]))
+await shot('entry')
+console.log((await page.snapshot({scope:'full_page'})).slice(-390))

@@ -48,6 +48,7 @@
           <label>{{ tt('标签纸') }}
             <el-select v-model="paper" size="large" :disabled="busy">
               <el-option label="70 × 50 mm" value="70x50" />
+              <el-option label="100 × 75 mm" value="100x75" />
               <el-option label="75 × 100 mm" value="75x100" />
             </el-select>
           </label>
