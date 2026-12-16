@@ -10860,8 +10860,8 @@ public class ButtonService {
     private String allocateApprovalNumber(String customer) {
         if (customer == null || customer.isBlank()) return "";
         String prefix = customer + LocalDate.now().format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
-        // Serializable range read and insert share the enclosing save/copy transaction.
-        Integer last = jdbc.queryForObject("SELECT ISNULL(MAX(TRY_CONVERT(int, RIGHT(RTRIM(文档编号),2))),0)"
+        // 现场兼容级别 100 不识别 TRY_CONVERT。与系统号池一样使用 TRY_CAST，保留原范围锁。
+        Integer last = jdbc.queryForObject("SELECT ISNULL(MAX(TRY_CAST(RIGHT(RTRIM(文档编号),2) AS int)),0)"
                 + " FROM rd_approval WITH (UPDLOCK,HOLDLOCK)"
                 + " WHERE LEFT(文档编号,LEN(?))=? AND LEN(文档编号)=LEN(?)+2"
                 + " AND RIGHT(RTRIM(文档编号),2) LIKE '[0-9][0-9]'", Integer.class, prefix, prefix, prefix);

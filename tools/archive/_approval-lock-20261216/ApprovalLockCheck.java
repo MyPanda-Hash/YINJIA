@@ -33,14 +33,26 @@ class ApprovalLockCheck {
         require(check.jdbc.queryForObject(
                 "SELECT COUNT(*) FROM sys.databases WHERE name IN ('HSDZ_MES','HSDZ_MES_TEST')", Integer.class) == 0,
                 "禁止在 MES 实例运行");
-        // 仅在一次性实例的 tempdb 创建元数据空表。若同名对象已经存在，创建直接失败，不接管该对象。
-        check.jdbc.execute("CREATE TABLE dbo.yj_panel (panel_code nvarchar(80) PRIMARY KEY)");
+        // 每轮新建隔离库。tempdb 默认兼容级别过高，曾掩盖现场错误 195。
+        String db = "approval_" + java.util.UUID.randomUUID().toString().replace("-", "");
+        var admin = new JdbcTemplate(ds);
+        admin.execute("CREATE DATABASE [" + db + "] COLLATE Chinese_PRC_CI_AS");
         try {
-            check.firstStatementAndRollback();
-            check.existingTransaction();
-            check.noTransaction();
+            admin.execute("ALTER DATABASE [" + db + "] SET COMPATIBILITY_LEVEL = 100");
+            var isolated = new DriverManagerDataSource(ds.getUrl().replace("databaseName=tempdb", "databaseName=" + db),
+                    ds.getUsername(), ds.getPassword());
+            var test = new ApprovalLockCheck(isolated);
+            require(test.jdbc.queryForObject(
+                    "SELECT compatibility_level FROM sys.databases WHERE name=DB_NAME() AND name=?", Integer.class, db)
+                    == 100, "未连接到兼容级别 100 的隔离库");
+            test.jdbc.execute("CREATE TABLE dbo.yj_panel (panel_code nvarchar(80) PRIMARY KEY)");
+            test.jdbc.execute("CREATE TABLE dbo.rd_approval (文档编号 nvarchar(100))");
+            test.firstStatementAndRollback();
+            test.allocateForCustomers();
+            test.existingTransaction();
+            test.noTransaction();
         } finally {
-            check.jdbc.execute("DROP TABLE tempdb.dbo.yj_panel");
+            admin.execute("DROP DATABASE [" + db + "]");
         }
     }
 
@@ -61,6 +73,26 @@ class ApprovalLockCheck {
         String mode = jdbc.queryForObject(
                 "SELECT APPLOCK_MODE('public', N'YINJIA.RD_APPROVAL.Number', 'Transaction')", String.class);
         require("Exclusive".equals(mode), "事务未持有立项编号独占锁，mode=" + mode);
+    }
+
+    void allocateForCustomers() throws ReflectiveOperationException {
+        var allocate = ButtonService.class.getDeclaredMethod("allocateApprovalNumber", String.class);
+        ReflectionUtils.makeAccessible(allocate);
+        tx.executeWithoutResult(status -> {
+            acquireAndVerify();
+            String day = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+            String prefix = "KH00019" + day;
+            jdbc.update("INSERT dbo.rd_approval VALUES (?), (?), (?), (?), (?)",
+                    prefix, prefix + "1A", prefix + "123", prefix + "09  ", "KH000192001010199");
+            for (String customer : new String[]{"KH00019", "KH00020", "KH00019"}) {
+                String no = (String) ReflectionUtils.invokeMethod(allocate, service, customer);
+                jdbc.update("INSERT dbo.rd_approval VALUES (?)", no);
+            }
+            require(jdbc.queryForObject("SELECT COUNT(*) FROM dbo.rd_approval WHERE 文档编号 IN (?,?,?)",
+                    Integer.class, prefix+"10", "KH00020"+day+"01", prefix+"11") == 3, "分配的编号错误");
+        });
+        require(jdbc.queryForObject("SELECT COUNT(*) FROM dbo.rd_approval", Integer.class) == 8, "提交后行数不符");
+        System.out.println("PASS compatibility 100 JDBC: KH00019 10/11, KH00020 01, persisted on fresh connection");
     }
 
     void firstStatementAndRollback() throws Exception {
