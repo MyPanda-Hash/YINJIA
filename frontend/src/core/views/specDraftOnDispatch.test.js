@@ -45,8 +45,6 @@ test('字段映射逐条显式列举(不做全表同名自动搬运)', () => {
   assert.match(buttons, /putIfVal\(draft, "产品主要性能", src\.get\("特殊性能描述"\)\)/,
     '产品主要性能 ← 主要性能描述(数据键/列名是 特殊性能描述,永不改)')
   assert.match(buttons, /putIfVal\(draft, "整体规格参数", specSizeText\(src\)\)/, '整体规格参数 ← 尺寸合成文本')
-  assert.match(buttons, /private String specSizeText\(Map<String, Object> src\)[\s\S]{0,900}?b\.append\("炭棒尺寸："\)/,
-    '尺寸文本要同时含整体尺寸与炭棒尺寸')
   // 不该搬的:那是各自单据自己的口径
   assert.ok(!/putIfVal\(draft, "备注"/.test(buttons), '备注不该搬到规格书')
   assert.ok(!/putIfVal\(draft, "责任人"/.test(buttons), '责任人口径不同(规格书侧走 rd_dev_task/rd_spec_assign),不该搬')
@@ -129,8 +127,13 @@ test('规格书草稿的字段映射：产品信息表与规格书共有的字�
   // 2026-12-10：源表客户编码空时按客户名称回查客户档案，保证「客户名称能带入时客户编码也带入」
   assert.match(buttons, /String custCode = customerCodeOf\(nz\(src\.get\("客户名称"\)\)\)/,
     '客户编码缺失时要按客户名称回查 KHDA')
-  // 整体规格参数是拼装的(整体尺寸 + 炭棒三格)，单独确认
-  assert.match(buttons, /putIfVal\(draft, "整体规格参数", specSizeText\(src\)\)/)
+  // 自动建草稿与封面手动引用都只读产品整体尺寸。
+  const sizeMethod = buttons.match(/private static String specSizeText\([^)]*\) \{[\s\S]*?\n    \}/)?.[0]
+  assert.ok(sizeMethod, '缺少规格书草稿尺寸取值逻辑')
+  assert.match(sizeMethod, /List\.of\("外径", "内径", "长度"\)/)
+  assert.match(sizeMethod, /src\.get\("整体" \+ name\)/)
+  assert.match(sizeMethod, /src\.get\("产品整体尺寸"\)/)
+  assert.doesNotMatch(sizeMethod, /[炭碳]棒/)
   // 反例守卫:别把规格书没有的字段硬塞进去(写不存在的 label 会被静默丢弃,反而掩盖问题)
   for (const absent of ['项目名称', '项目编号', '产品功能类别', '产品管控等级']) {
     assert.ok(!new RegExp(`putIfVal\\(draft, "${absent}"`).test(buttons),

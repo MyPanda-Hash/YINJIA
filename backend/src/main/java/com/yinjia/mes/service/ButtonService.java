@@ -11195,7 +11195,7 @@ public class ButtonService {
      *       客户料号     ← 客户料号
      *       客户编码     ← 客户编码        (源表没填则按客户名称回查 KHDA;2026-12-10)
      *       产品主要性能 ← 主要性能描述    (列名 特殊性能描述,数据键永不改)
-     *       整体规格参数 ← 产品整体尺寸 + 炭棒尺寸(外径/内径/长度) 合成说明文本
+     *       整体规格参数 ← 产品整体尺寸(整体外径/整体内径/整体长度)
      *       </pre>
      *       不带 备注/责任人/审核人/日期 —— 那些是各自单据自己的口径,搬过去只会错。</li>
      * </ol>
@@ -11263,22 +11263,14 @@ public class ButtonService {
         }
     }
 
-    /** 尺寸说明文本(规格书「整体规格参数」格):整体尺寸一行 + 炭棒尺寸一行,空值不拼 */
-    private String specSizeText(Map<String, Object> src) {
-        StringBuilder b = new StringBuilder();
-        String size = nz(src.get("产品整体尺寸"));
-        if (!size.isEmpty()) b.append("整体尺寸：").append(size);
-        String od = nz(src.get("炭棒外径"));
-        String id = nz(src.get("炭棒内径"));
-        String len = nz(src.get("炭棒长度"));
-        String carbon = (!od.isEmpty() || !id.isEmpty() || !len.isEmpty())
-                ? ("外径 " + od + " / 内径 " + id + " / 长度 " + len)
-                : nz(src.get("炭棒尺寸"));
-        if (!carbon.isEmpty()) {
-            if (b.length() > 0) b.append("\n");
-            b.append("炭棒尺寸：").append(carbon);
+    /** 同规格书封面手动引用。三格都空才读旧版整体尺寸，缺项不拿炭棒尺寸补。 */
+    private static String specSizeText(Map<String, Object> src) {
+        List<String> parts = new ArrayList<>();
+        for (String name : List.of("外径", "内径", "长度")) {
+            String value = nz(src.get("整体" + name));
+            if (!value.isEmpty()) parts.add(name + " " + value);
         }
-        return b.toString();
+        return parts.isEmpty() ? nz(src.get("产品整体尺寸")) : "产品整体尺寸：" + String.join(" / ", parts);
     }
 
     /** 只在值非空时放入(空串/null 不进 head:与"用户没填"同义,别把空串写进库) */

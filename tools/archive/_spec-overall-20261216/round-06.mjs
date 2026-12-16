@@ -1,0 +1,8 @@
+const task = await useTaskSpace('spec-overall-20261216-1411')
+const page = task.page('p1')
+if (!(await page.evaluate(()=>document.body.innerText.includes('YINJIA-MES·测试库') && document.querySelector('.rsp-cover-fields .rsp-cover-docno-val')?.innerText==='点击选择'))) throw new Error('需要测试账套的空白封面')
+await page.click('.rsp-cover-fields .rsp-cover-docno-pick')
+await page.waitForFunction(()=>document.body.innerText.includes('T258') || document.body.innerText.includes('取产品信息表失败'),undefined,{timeout:6000}).catch(()=>{})
+const snapshot = await page.snapshot({scope:'full_page'})
+console.log(snapshot.split('\n').filter(l=>/T258|引用产品信息表|搜索|关键字|确定|取消|未开发|C-78-01|登录|错误|失败/.test(l)).slice(0,19))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.el-dialog tr')].filter(tr=>tr.innerText.includes('T258')).map(tr=>tr.innerText)))

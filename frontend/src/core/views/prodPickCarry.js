@@ -18,6 +18,16 @@
 
 const norm = (v) => (v === null || v === undefined ? '' : String(v).trim())
 
+/** 与 ButtonService.specSizeText 一致，按产品信息表的整体尺寸三格原样带入公差。 */
+export function overallSizeText(row) {
+  const parts = []
+  for (const name of ['外径', '内径', '长度']) {
+    const value = norm(row?.['整体' + name])
+    if (value) parts.push(name + ' ' + value)
+  }
+  return parts.length ? '产品整体尺寸：' + parts.join(' / ') : ''
+}
+
 /**
  * 按映射项从候选行里取值。
  * @param {Record<string, any>|null} row 产品信息表的一行（键 = yj_field.label）
@@ -36,7 +46,7 @@ export function carryValueOf(row, from) {
 /**
  * 整份映射 → 封面要写的格。只含"取到值"的项，故 `Object.keys(patch).length` 就是带入项数。
  * @param {Record<string, any>|null} row 产品信息表的一行
- * @param {Array<{from: string|string[], to?: string}>|null} map prodPick.map
+ * @param {Array<{from: string|string[], to?: string, compose?: Function}>|null} map 组合值为空时按 from 取值
  * @returns {Record<string, string>} { 封面数据键: 值 }
  */
 export function buildCoverPatch(row, map) {
@@ -44,7 +54,7 @@ export function buildCoverPatch(row, map) {
   for (const m of Array.isArray(map) ? map : []) {
     const key = m?.to || (Array.isArray(m?.from) ? m.from[0] : m?.from)
     if (!key) continue
-    const v = carryValueOf(row, m.from)
+    const v = m.compose?.(row) || carryValueOf(row, m.from)
     if (v) out[key] = v
   }
   return out

@@ -57,6 +57,7 @@
 // ⚠ 必须带 .js 扩展名:Node 的 ESM 解析不做扩展名补全(node --test 直接跑源码时
 //   无扩展名会 ERR_MODULE_NOT_FOUND);Vite 两种写法都接受,故带扩展名对两端都安全。
 import { SPEC_TEST_LIB } from './specTestLib.js'
+import { overallSizeText } from './prodPickCarry.js'
 // 炭棒规格三格(炭棒规格1/2/3)的纸面前缀 `外：/内：/长：` —— **2026-11-06 退役**
 // (用户口径「研发管理的烧结工艺清单的炭棒规格的外：、内：、长：,这些表格内背景词去掉」):
 // 数据本就存裸数字(2026-11-03 起,见 core/panel/carbonSpec.js 头注),现在**纸面也只留数字输入框**。
@@ -2058,7 +2059,8 @@ export const recordSheetConfigs = {
         // 「客户名 casca、客户项目名空」的行，封面这一格永远是空的。
         { from: ['客户项目名称', '客户名称'], to: '客户项目名称' },
         { from: '应用场景', to: '应用场景' },
-        { from: '产品整体尺寸', to: '整体规格参数' },
+        // 以纸面整体尺寸三格为准，三格都空才用旧版整串。
+        { from: '产品整体尺寸', to: '整体规格参数', compose: overallSizeText },
         { from: '主要性能描述', to: '产品主要性能' },
       ],
     },

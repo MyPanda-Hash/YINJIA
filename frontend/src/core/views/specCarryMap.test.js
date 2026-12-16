@@ -115,3 +115,24 @@ test('客户编码/名称都空时不回填(不拿空串冲掉封面已录内容
   const patch = buildCoverPatch({ 产品编号: 'T382S', 客户编码: '', 客户名称: null }, spec.prodPick.map)
   assert.ok(!('客户编码' in patch) && !('客户名称' in patch), '空值不得进 patch')
 })
+
+test('A-55-02 整体规格参数取产品整体尺寸三格，保留公差，忽略炭棒和旧整串', () => {
+  const patch = buildCoverPatch({
+    产品编号: 'A-55-02', 产品整体尺寸: '旧尺寸',
+    整体外径: '48.1±0.7', 整体内径: '21.3±0.5', 整体长度: '217±0.5',
+    炭棒外径: '47±0.5', 炭棒内径: '21.3±0.5', 炭棒长度: '217±0.5',
+  }, spec.prodPick.map)
+  assert.equal(patch.整体规格参数, '产品整体尺寸：外径 48.1±0.7 / 内径 21.3±0.5 / 长度 217±0.5')
+})
+
+test('整体尺寸部分有值只带已填项，全部为空才用旧版产品整体尺寸', () => {
+  const row = { 整体外径: ' ', 整体内径: null, 产品整体尺寸: ' 40*12*230 ', 炭棒外径: '35' }
+  const patch = buildCoverPatch({ ...row, 整体长度: ' 217±0.5mm ' }, spec.prodPick.map)
+  assert.equal(patch.整体规格参数, '产品整体尺寸：长度 217±0.5mm')
+  assert.equal(buildCoverPatch(row, spec.prodPick.map).整体规格参数, '40*12*230')
+})
+
+test('只有炭棒尺寸时不覆盖已录的整体规格参数', () => {
+  const row = { 炭棒外径: '47±0.5', 炭棒尺寸: '47*21.3*217', 产品整体尺寸: ' ' }
+  assert.deepEqual(buildCoverPatch(row, spec.prodPick.map), {})
+})

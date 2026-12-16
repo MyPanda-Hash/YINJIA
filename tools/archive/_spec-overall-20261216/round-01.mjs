@@ -1,0 +1,5 @@
+const task = await createTaskSpace('spec-overall-20261216-1411')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/panelx/list/RD_SPEC_DOC', {timeout:30000})
+await page.waitForFunction(() => document.querySelector('input') || document.body.innerText.includes('产品规格书'))
+console.log((await page.snapshot()).slice(0, 1800))
