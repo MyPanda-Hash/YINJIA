@@ -12,38 +12,20 @@
  *   (见 docs/development/开发与质量.md §5.5 「静默失败比报错危险」)。
  *   所以连不上直接抛 —— 要么修连接,要么显式删掉这条测试并说明理由。
  *
- * 【本次覆盖范围】
- *   `mode='archive'` 的面板在 RD_ 命名空间下**只有 2 张**:
- *     RD_SHARE_FILE(共享文件库)；RD_SINTER_TOL(烧结尺寸表) 已于 2026-10-30 并入 PROD_MOLD。
- *   全库 archive 共 36 张,其余 34 张的数据键不走 recordSheetConfigs.js(走 ArchivePanel 系列),
- *   不在本文件范围。见 AGENTS 任务记录「archive 面板数据键断言」。
- *
- *   ⚠ 这两个面板曾被误记为「档案式面板共 23 张」——实测 HSDZ_MES 只有 2 张在 RD 命名空间,
- *     不要把本测试的期望表扩成 23/36,那会守到别的文件上去。
+ * 两张现役研发档案均按 yj_field 的可见标签和顺序比对。
+ * 开发机没有原生 SQLCMD 时可显式指定本地 SQL Server 容器 YINJIA_SQLCMD_CONTAINER。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { recordSheetConfigs } from './recordSheetConfigs.js'
 
-/** 2026-10-xx 实测:RD_ 命名空间下 mode='archive' 的面板 = 恰好这 2 张 */
-// 2026-10-30：烧结尺寸表 RD_SINTER_TOL 已并入生产模具表 PROD_MOLD（旧面板撤掉），这里只剩共享文件库
-const ARCHIVE_PANELS = ['RD_SHARE_FILE']
-
-/**
- * 每个 archive 面板的**期望字段键** = 该面板当前 yj_field.label 全集。
- *
- * 这两张面板的 col_name 与 label **完全相同**(实测),所以期望表就是 label 表。
- * 一旦将来某字段 label 与 col_name 分叉,本表**必须跟着改**——
- * 因为前端行模型是 `{ [label]: value }`,配置只能写 label。
- */
 const EXPECTED_LABELS = {
+  RD_EXTRA_REC_FILE: ['文件编号', '文件名称', '分类', '关键词', '上传人', '上传时间', '备注'],
   RD_SHARE_FILE: ['文件'],
-  RD_SINTER_TOL: [
-    '车间', '型号', '模具尺寸', '中心杆尺寸', '炭棒外径',
-    '炭棒外径公差', '炭棒内径', '炭棒内径公差', '长度范围', '停用',
-  ],
 }
+const ARCHIVE_PANELS = Object.keys(EXPECTED_LABELS).sort()
 
 const SQLCMD = 'C:\\Program Files\\Microsoft SQL Server\\Client SDK\\ODBC\\170\\Tools\\Binn\\SQLCMD.EXE'
 const DB = { server: 'localhost', database: 'HSDZ_MES', user: 'yinjia', password: 'Yinjia@2026' }
@@ -70,10 +52,16 @@ function decodeSqlcmd(raw) {
 function queryLive(sql) {
   let raw
   try {
-    raw = execFileSync(SQLCMD, [
-      '-S', DB.server, '-d', DB.database, '-U', DB.user, '-P', DB.password,
-      '-W', '-s', '\t', '-h', '-1', '-Q', `SET NOCOUNT ON; ${sql}`,
-    ], { encoding: 'buffer', timeout: 30000 })
+    const args = ['-S', DB.server, '-d', DB.database, '-U', DB.user,
+      '-W', '-s', '\t', '-h', '-1', '-b', '-Q', `SET NOCOUNT ON; ${sql}`]
+    const container = process.env.YINJIA_SQLCMD_CONTAINER
+    if (container && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(container)) throw new Error('无效的本地 SQL Server 容器名')
+    const command = container ? 'docker' : SQLCMD
+    const prefix = container ? ['--context', 'default', 'exec', '-e', 'SQLCMDPASSWORD', container,
+      '/opt/mssql-tools18/bin/sqlcmd', '-C'] : []
+    raw = execFileSync(command, [...prefix, ...args], {
+      encoding: 'buffer', timeout: 30000, env: { ...process.env, SQLCMDPASSWORD: DB.password },
+    })
   } catch (e) {
     throw new Error(
       `连不上活库 ${DB.server}/${DB.database}(本测试要求直查活库,不静默跳过)。\n` +
@@ -107,7 +95,11 @@ test('RD_ 命名空间下 mode=archive 的面板就是本测试登记的这 2 �
 test('配置里每个 archive 面板都必须在活库存在且 mode=archive', () => {
   const problems = []
   for (const panel of ARCHIVE_PANELS) {
-    if (!recordSheetConfigs[panel]) {
+    // 特殊数据记录表使用独立上传页，登记在路由中。仍逐项检查活库模式及可见字段。
+    if (panel === 'RD_EXTRA_REC_FILE') {
+      const router = readFileSync(new URL('../../router/index.js', import.meta.url), 'utf8')
+      assert.match(router, /ExtraRecFileCenter\.vue[^\n]+panelCode: 'RD_EXTRA_REC_FILE'/)
+    } else if (!recordSheetConfigs[panel]) {
       problems.push(`${panel} 未登记进 recordSheetConfigs.js(本测试已把这个面板纳入范围)`)
       continue
     }
