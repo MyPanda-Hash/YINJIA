@@ -65,6 +65,7 @@
             <template v-if="info.kind === 'static'">{{ tt(info.text || '') }}</template>
             <!-- 只读派生格(2026-11-23):值来自后端合成字段(如不合格品处理单的「提交时间」= 提交审批时间戳),
                  不落库、不进 yj_field ⇒ 永远只显示值,不渲染输入控件。 -->
+            <span v-else-if="panelCode === 'RD_APPROVAL' && info.key === '文档编号'">{{ head[info.key] || tt('立项编号以保存结果为准') }}</span>
             <span v-else-if="info.kind === 'head-static'" class="as-info-static">{{ head[info.key] || '' }}</span>
             <!-- 2026-11-19 销售问题汇总 P4/P6：「这里无法输入客户」——
                  样品单的客户名称既要是参照（点放大镜选档案），也要能**直接打字**（新客户/临时客户）。
@@ -1886,36 +1887,11 @@ function openProdRef(key) {
   prodRefSkipAudit.value = !!cfgCellOf(key)?.refAllStatus
   prodRefVisible.value = true
 }
-/**
- * 立项申请表「编号自动填写」规则（2026-11-06 用户口径）：
- *   「立项申请表的编号自动填写，规则为客户编码+日期」
- *   「到时候一选择右上角编号就自行填写进来」，日期格式 20261106。
- *
- * 落点 = head['文档编号']（右上角那格；RD_APPROVAL 的 DOCNO_LABEL 就是「项目编号」）。
- * 只在**选中客户之后**写，且**不覆盖已有值** —— 老单据的号是既成事实，换客户重选才重算。
- */
+// 只带入客户编码。文档编号由服务端在保存事务中派发，历史号沿用库值。
 function applyApprovalDocNo(source) {
   if (String(props.panelCode || '') !== 'RD_APPROVAL') return
-  // 客户编码的解析口径抽在 ./approvalCustomerCode.js（纯函数 + node:test）：
-  //   显式编码列(客户编码/客户代码/dm) → 客户名里的编码段 → 扫全行值兜底。
   const code = resolveCustomerCode(source)
-  // 2026-11-20 用户报障修：**先写 客户编号，再决定是否填立项编号**。
-  //   旧实现把 `props.head['客户编号'] = code` 放在 `if (!code) return` 之后 ⇒
-  //   编码取不到时那一行永远不执行：界面上「名称已选、编号空白」，且上一次选客户留下的旧编号不会被清掉。
-  //   口径（用户 2026-11-19 / 2026-11-20）：取不到就写空串，纸面 v-if 判空 ⇒ 不显示前缀
-  //   （绝不显示空灰块/空冒号），但绝不把「名称已选、编号空白」当成正常留着旧值。
-  const prevCode = String(props.head['客户编号'] || '').trim()
   props.head['客户编号'] = code
-  if (!code) {
-    if (prevCode) emit('dirty')
-    return
-  }
-  const d = new Date()
-  const ymd = String(d.getFullYear())
-    + String(d.getMonth() + 1).padStart(2, '0')
-    + String(d.getDate()).padStart(2, '0')
-  // 规则：客户编码 + 日期（2026-11-06 用户口径，日期形如 20261106）
-  props.head['文档编号'] = code + ymd
   emit('dirty')
 }
 
@@ -1939,7 +1915,7 @@ function onProdRefConfirm(rows) {
     if (v !== undefined) props.head[to] = v
   }
   for (const [k, v] of Object.entries(keep)) props.head[k] = v
-  // 立项申请表：选中客户即按「客户编码+日期」自动填右上角编号（2026-11-06 用户口径）
+  // 立项申请表保存时按选中客户分配编号。
   applyApprovalDocNo(source)
   prodRefVisible.value = false
   emit('dirty')

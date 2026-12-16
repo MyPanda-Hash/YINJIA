@@ -1271,6 +1271,7 @@ function focusMissingField(code) {
 
 function validate() {
   for (const r of visibleMeta.value) {
+    if (panelCode.value === 'RD_APPROVAL' && r.code === '文档编号') continue
     if (r.isNotNull && (form[r.code] === undefined || form[r.code] === null || String(form[r.code]).trim() === '')) {
       // 先定位再返回提示:用户才看得到要填哪一栏(定位失败无副作用)
       focusMissingField(r.code)

@@ -1125,8 +1125,24 @@ public class ButtonService {
     private Map<String, Object> saveDoc(PanelRegistry.PanelDef def, Map<String, Object> head,
                                         List<Map<String, Object>> items, String no, String user,
                                         boolean markSaved, boolean systemDraft) {
+        if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
         no = draftNumbers.adopt(def, head, items, no, user,
                 key -> "草稿".equals(docStatusOf(def.code(), key).get("status")));
+        if ("RD_APPROVAL".equals(def.code())) {
+            // Lock an existing draft through assignment and save, including its first save with a customer.
+            List<String> stored = no == null ? List.of() : jdbc.queryForList(
+                    "SELECT ISNULL(文档编号,N'') FROM rd_approval WITH (UPDLOCK,HOLDLOCK) WHERE 单据编号=?",
+                    String.class, no);
+            String assigned = stored.isEmpty() ? "" : stored.get(0).trim();
+            if (assigned.isEmpty()) {
+                String customer = blankSafe(head.get("客户编号"));
+                if (customer.isEmpty()) customer = customerCodeFrom(blankSafe(head.get("客户名")));
+                if ((customer == null || customer.isBlank()) && markSaved)
+                    throw new IllegalArgumentException("请先选择有客户编码的客户");
+                assigned = allocateApprovalNumber(customer);
+            }
+            head.put("文档编号", assigned);
+        }
         // 产成品入库明细(2026-11-24 用户口径):「生产数量」= 接受报工的数量,「实收数量」= 生产数量 − 不合格数量。
         // 保存时后端统一重算,前端改哪一格都落到实收;生产数量为空的老行(金蝶同步/历史单)保持原样不动。
         if ("FINISH_IN".equals(def.code()) && items != null) {
@@ -10825,6 +10841,27 @@ public class ButtonService {
         return out;
     }
 
+    // Take the same transaction lock before touching either a draft row or the system document-number pool.
+    // Otherwise two already-created drafts can each lock their own row then deadlock scanning for MAX.
+    private void lockApprovalNumbers() {
+        jdbc.execute("DECLARE @rc int; EXEC @rc=sys.sp_getapplock @Resource=N'YINJIA.RD_APPROVAL.Number',"
+                + " @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=15000;"
+                + " IF @rc<0 THROW 51001, N'立项编号分配繁忙，请重试', 1;");
+    }
+
+    private String allocateApprovalNumber(String customer) {
+        if (customer == null || customer.isBlank()) return "";
+        String prefix = customer + LocalDate.now().format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+        // Serializable range read and insert share the enclosing save/copy transaction.
+        Integer last = jdbc.queryForObject("SELECT ISNULL(MAX(TRY_CONVERT(int, RIGHT(RTRIM(文档编号),2))),0)"
+                + " FROM rd_approval WITH (UPDLOCK,HOLDLOCK)"
+                + " WHERE LEFT(文档编号,LEN(?))=? AND LEN(文档编号)=LEN(?)+2"
+                + " AND RIGHT(RTRIM(文档编号),2) LIKE '[0-9][0-9]'", Integer.class, prefix, prefix, prefix);
+        int next = last == null ? 1 : last + 1;
+        if (next > 99) throw new IllegalStateException("该客户当日立项编号已用完（99张）");
+        return prefix + String.format(java.util.Locale.ROOT, "%02d", next);
+    }
+
     /**
      * 复制单据 → 新草稿(按钮「复制单据」的唯一实现)。
      *
@@ -10841,6 +10878,7 @@ public class ButtonService {
         if (!panelPermissionService.hasAnyPerm(def.code(), "add", "modify"))
             throw new org.springframework.security.access.AccessDeniedException(
                     "当前角色没有该面板的「新增保存/申请修改」权限，无法复制单据");
+        if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
         String srcNo = requireCopySourceNo(formData);
         String headTable = def.hasHeadTable() ? def.headTable() : def.lineTable();
         if (headTable == null || headTable.isBlank())
@@ -10901,7 +10939,8 @@ public class ButtonService {
                 custCode = customerCodeFrom(custName);
             }
             String ymd = LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd"));
-            headCols.put(docNoF.col(), custCode == null ? "" : custCode + ymd);
+            headCols.put(docNoF.col(), "RD_APPROVAL".equals(def.code()) ? allocateApprovalNumber(custCode)
+                    : custCode == null ? "" : custCode + ymd);
         }
         // ⚠ 单据日期**照抄源单**,不改成今天 —— 需求是"逐列拷贝,只跳过列出的那几类":
         //   复制出来的是一份可改的草稿,日期该由用户按实际情况改,不该由系统悄悄替换。

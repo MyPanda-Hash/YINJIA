@@ -49,8 +49,8 @@ test('实现里这两条链路都在（防只剩其一）', () => {
   assert.match(mod, /export const NAME_KEYS = \['客户名', '客户名称', 'mc'\]/, '客户名兜底')
   assert.match(mod, /\[A-Za-z\]\{1,4\}-\[0-9\]\[A-Za-z0-9\]\*\(\?:-\[A-Za-z0-9\]\+\)\*/, '编码段正则（字母+连字符+数字）')
   assert.doesNotMatch(mod, /match\(\/\^\(\[A-Za-z0-9\]/, '不得再只看开头（生产实测编码在名字后面）')
-  assert.match(vue, /props\.head\['文档编号'\] = code \+ ymd/, '规则 = 客户编码 + 日期')
-  assert.match(vue, /String\(d\.getFullYear\(\)\)[\s\S]{0,120}padStart\(2, '0'\)/, '日期 YYYYMMDD')
+  assert.doesNotMatch(vue, /props\.head\['文档编号'\] = code/)
+  assert.match(vue, /立项编号以保存结果为准/)
 })
 
 test('键名不可靠时按值兜底（客户参照行实测踩到）', () => {

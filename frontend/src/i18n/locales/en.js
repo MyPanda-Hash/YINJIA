@@ -988,6 +988,7 @@ export default {
     /* ── 2026-10-28:规格书封面右上角改显示自动单据编号 ── */
     '单据编号：': 'Document No.:',
     /* ── 2026-10-28:编号格的输入提示词(原先复述前缀「编号：」，看起来像已有固定编号) ── */
+    '立项编号以保存结果为准': 'Project number is assigned on save',
     '请输入编号': 'Enter number',
     /* ── 2026-10-28:标注笔改两段式(划选 → 再点一下才弹色盘) ── */
     '划选要标注的文字即弹出颜色盘': 'Select the text to annotate to open the color palette',

@@ -12241,6 +12241,7 @@ function validateInlineDraft() {
         continue
       }
       // 2026-11-23：申请立项人由系统写入（新增带当前人、提交审批按提交人回写），不拦必填
+      if (panelCode.value === 'RD_APPROVAL' && key === '文档编号') continue
       if (key === '单据编号' || key === '规格书种类' || key === '申请立项人') continue
       missing.push({ key, text: headerFieldLabel(field) + '不能为空' })
     }
