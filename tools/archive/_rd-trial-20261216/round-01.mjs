@@ -1,0 +1,5 @@
+const task = await createTaskSpace('rd-trial-20261216')
+const page = task.page('p1')
+await page.goto('http://36.140.66.163:8090/#/panelx/list/RD_PROGRESS', {timeout:25000})
+await page.waitForFunction(()=>document.querySelector('.progress-sheet, input[type=password]')!=null,undefined,{timeout:20000}).catch(()=>{})
+console.log((await page.snapshot()).slice(0,1800))

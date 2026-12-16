@@ -1,0 +1,7 @@
+const task = await useTaskSpace('rd-trial-20261216')
+const page = task.page('p1')
+const before=await page.snapshot()
+if(!before.includes('button "YINJIA-MES·测试库"')) throw Error('非预期账套')
+await page.click('loc=role:button[name="YINJIA-MES·测试库"]')
+await page.waitForFunction(()=>document.body.innerText.split('YINJIA-MES').length>3)
+console.log((await page.snapshot()).split('\n').filter(s=>s.includes('YINJIA-MES')).slice(-10))

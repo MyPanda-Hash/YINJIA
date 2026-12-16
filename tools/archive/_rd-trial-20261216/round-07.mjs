@@ -1,0 +1,6 @@
+const task = await useTaskSpace('rd-trial-20261216')
+const page = task.page('p1')
+await page.goto('http://36.140.66.163:8090/#/sys/backup')
+await page.waitForFunction(()=>document.body.innerText.includes('立即备份')||document.body.innerText.includes('备份记录'),undefined,{timeout:10000}).catch(()=>{})
+console.log((await page.snapshot()).split('\n').filter(s=>/YINJIA-MES|备份|HSDZ_MES|\.bak|保留份数/.test(s)).slice(0,32))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('[class*=bk-] input')].map(i=>i.value).slice(0,6)))

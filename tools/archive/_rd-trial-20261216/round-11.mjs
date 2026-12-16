@@ -1,0 +1,10 @@
+const task = await useTaskSpace('rd-trial-20261216')
+const page = task.page('p1')
+const shot='backup'
+const snap = await page.snapshot()
+if(!snap.includes('HSDZ_MES_manual_20261216-231103.bak') || !snap.includes('成功')) throw Error('备份记录不符')
+console.log(await page.evaluate(()=>[...document.querySelector('.bk-page table.el-table__body tbody tr').cells].map(c=>c.innerText)))
+const w=await page.cdp('Browser.getWindowForTarget',{})
+await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+await page.waitForFunction(()=>document.visibilityState==='visible')
+console.log(await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-rd-trial-20261216/'+shot+'.png'}))

@@ -1,0 +1,7 @@
+const task = await useTaskSpace('rd-trial-20261216')
+const page = task.page('p1')
+const menu=await page.snapshot()
+if(!menu.includes('menuitem[name="YINJIA-MES"]')) await page.click('loc=role:button[name="YINJIA-MES·测试库"]')
+await page.click('loc=role:menuitem[name="YINJIA-MES"]')
+await page.waitForSelector('.factory-switch-dialog input[type="password"]')
+console.log((await page.snapshot()).split('\n').slice(-24))
