@@ -2,8 +2,8 @@
  * 日排产(2026-10-29)纯逻辑 —— 只放**显示层**判定;日计划本身由后端算(见下)。
  *
  * 生产工单(WorkOrderList)与工单排产(WorkOrderBoard)两页共用:
- *   · 表格里的「日期列」:格上方是当天计划量、格下方绿色小字是当天已审核报工量;
- *   · 计划量**由后端自动算**(`DayPlanSpread`:工序计划量 ÷ 开工日→交期),前端不填、不保存。
+ *   · 日期格和悬停提示共用 dayCellView。出现双数时，左侧为原计划量，右侧为当天已审核报工量。
+ *   · 自动排产由后端计算，人工指定日期的数量由两页共用的 dayPlanApi 保存。
  *
  * ⚠ 2026-10-31 用户口径(逐轮收敛的最终态,别往回改):
  *   1. 「**当前不需要手填,能自动算就可以了**」⇒ 日期格**只读**,「保存日排产」按钮与
@@ -202,6 +202,19 @@ export function dayCellView(plan, actual, baseline, past) {
   }
   const text = actualText ? (planText ? `${planText}/${actualText}` : actualText) : planText
   return { text, planText, actualText, hasActual, hasBaseline, short }
+}
+
+/** 按格内的显示顺序标注数量。历史未报工的 '0' 也占右侧，单个数则只解释实际显示的那一项。 */
+export function dayCellAmounts({ planText, actualText }) {
+  if (planText && actualText) {
+    return [
+      { label: '左侧 · 原计划量', value: planText },
+      { label: '右侧 · 实际报工量', value: actualText },
+    ]
+  }
+  if (actualText) return [{ label: '实际报工量', value: actualText }]
+  if (planText) return [{ label: '计划量', value: planText }]
+  return []
 }
 
 /**

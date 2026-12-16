@@ -181,6 +181,8 @@
                row-click 翻转勾选;行内日排产格(.dp-plan,点它是就地改当天数量)与复选框本身不翻
                (判据 business/rowSelect.js)。 -->
           <el-table ref="schedTable" :data="schedRows" size="small" border height="100%" empty-text=""
+                    @cell-mouse-enter="(row, col, cell) => dayTip.show(row, col, cell)"
+                    @cell-mouse-leave="dayTip.hide()" @scroll="dayTip?.hide()"
                     :row-key="rowKeyOf" :row-class-name="rowClassName"
                     @row-click="onRowClick"
                     @selection-change="(r) => (checkedSched = r)">
@@ -198,7 +200,7 @@
                  也看不出为什么不能操作,故不进列设置。
                  冻结区(产品编码/产品规格/订单数量/客户)= 2026-11-08 用户口径「显示在前面冻结,方便看」,
                  顺序锁定、只能显隐(WO_BOARD_COLUMNS 的 frozen,弹窗里带锁)。 -->
-            <el-table-column v-for="col in renderCols" :key="col.prop"
+            <el-table-column v-for="col in renderCols" :key="col.prop" :column-key="col.date"
                              :prop="col.key || col.prop" :label="col.date ? '' : tt(col.label || col.prop)"
                              :width="col.width" :min-width="col.minWidth" :align="col.align"
                              :sortable="!!col.sortable" :show-overflow-tooltip="!!col.showOverflow"
@@ -238,9 +240,9 @@
                         :title="outCellFillTitle" @click="startQtyEdit(row, col.date)">/</span>
                   <span v-else class="dp-plan"
                         :class="{ manual: isManual(row, col.date), actual: cell(row, col.date).hasActual, short: cell(row, col.date).short > 0, locked: isLocked(row, col.date) }"
-                        :title="dayTitle(row, col.date)" @click="startQtyEdit(row, col.date)">
+                        @click="startQtyEdit(row, col.date)">
                     {{ cell(row, col.date).text }}<span v-if="isManual(row, col.date)" class="dp-hand"
-                      :class="{ over: Number(row.超分配 || 0) > 0 }" :title="overTitle(row)">{{ tt('手') }}</span>
+                      :class="{ over: Number(row.超分配 || 0) > 0 }">{{ tt('手') }}</span>
                   </span>
                 </template>
                 <!-- ② 排产日期就地改(2026-10-31):双击进 date-picker,同步 plang + plang_pc + 工序台账区间 -->
@@ -265,6 +267,7 @@
               <template #default="{ row }">{{ row.生产状态 ? tt(row.生产状态) : '-' }}</template>
             </el-table-column>
           </el-table>
+          <DayPlanTooltip ref="dayTip" :today="planToday" :editable="canDayPlan" />
 
         <!-- 合计框(2026-12-03 用户口径:「未完成数量在下方放入合计框内,参考模式为当前的这个
              标准单据中的合计框」→ 原来贴在右下角的蓝色浮动框取消,数字移进表格底部的合计行):
@@ -396,6 +399,7 @@ import ColumnSettingsDialog from '@core/views/ColumnSettingsDialog.vue'
 // 日期列显示控制(2026-12-04 用户口径:隐藏日期 / 选择日期查看 / 默认查看天数):
 //   状态与窗口计算 = @/core/ui/useDayPlanDateView + @/business/dayPlanView(纯函数,带单测),两页共用。
 import DayPlanDateFilter from '@core/ui/DayPlanDateFilter.vue'
+import DayPlanTooltip from './DayPlanTooltip.vue'
 import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
 
 /**
@@ -738,6 +742,7 @@ async function saveColumns() {
 }
 /** 「日排产」权(改当天数量/日期):两页任一授予即可;没权限时格内不给编辑 */
 const canDayPlan = computed(() => canDoAny(permUser, ['WORK_ORDER_LIST', 'WORK_ORDER_BOARD'], 'dayplan'))
+const dayTip = ref(null)
 // ── 历史欠产汇总(2026-11-13 用户口径「当天结束后未完成会进行提示」)──────────────────
 //   判定全部在 business/dayPlan.js(historyShortfalls 只数 日期 < 今天 的格子,与格内 short 同口径);
 //   这里只做「本线未完工明细行」的合计与 tooltip 文案。
@@ -793,10 +798,6 @@ function afterQuickSaved() { loadAll() }
 function isManual(row, d) { return ((row.人工指定 || {})[d] ?? null) != null }
 /** 2026-12-03:历史日期 + 有已审报工 ⇒ 只读(判定在 business/dayPlan.js,两页共用) */
 function isLocked(row, d) { return isDayPlanLocked(d, planToday.value, (row.日报工 || {})[d]) }
-function overTitle(row) {
-  const over = Number(row.超分配 || 0)
-  return over > 0 ? `${tt('人工指定')} · ${tt('超分配')} ${qtyText(over)}` : tt('人工指定')
-}
 
 /**
  * 日期格显示模型(2026-11-13 用户口径):`原计划/报工` 两数(例 715/15),判定口径全在
@@ -820,26 +821,6 @@ function isOutCell(row, d) {
   if (p > 0 || a > 0 || b > 0) return false
   return isOutOfPlanRange(d, row.计划开工日期 || '', row.计划完工日期 || '')
 }
-/** 格 tooltip(2026-11-13 新口径):欠产时把「当天未完成 · 原计划/报工/欠产 · 已并入后续重排」写全;
- *  有报工/有计划时给 原计划 + 报工 + 编辑提示;空格只留编辑提示。 */
-function dayTitle(row, d) {
-  // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(用户口径「历史的报工完成量不能再修改」)
-  if (isLocked(row, d)) return tt('该日期已有报工完成量，不能再修改')
-  const v = cell(row, d)
-  if (v.short > 0) {
-    return `${tt('当天未完成')} · ${tt('原计划')} ${v.planText} · ${tt('报工数')} ${v.actualText || '0'}`
-      + ` · ${tt('欠产')} ${qtyText(v.short)} · ${tt('未完成量已并入后续日期重排')}`
-  }
-  if (v.hasActual) {
-    // 基线缺失(老后端/该日不在原计划区间)⇒ dayCellView 只返回报工数(planText 为空)⇒ 文案也只写报工,
-    // 不能拿"今天起还要做多少"冒充原计划(2026-11-13 口径:降级只显示单数,不造对照)。
-    const hint = tt('双击直接填当天数量;清空恢复自动')
-    return (v.planText ? `${tt('原计划')} ${v.planText} · ` : '') + `${tt('报工数')} ${v.actualText} · ${hint}`
-  }
-  if (v.text) return `${tt('计划')} ${v.text} · ${tt('双击直接填当天数量;清空恢复自动')}`
-  return tt('双击直接填当天数量;清空恢复自动')
-}
-
 /**
  * 双击改数量的「计划值」(2026-11-13,两处共用:编辑框预填 + commitQty 的 before 比较)。
  * 口径 = 人工指定 ▸ 日计划 ▸ 原计划 ▸ 0。
@@ -876,6 +857,7 @@ function focusQtyInput() {
 }
 function qtyKey(row, d) { return `${row.行id}|${d}` }
 async function startQtyEdit(row, d) {
+  dayTip.value?.hide()
   if (!canDayPlan.value) return
   // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(与后端 save 的二道闸同口径)
   if (isLocked(row, d)) {
@@ -1457,7 +1439,7 @@ watch(() => route.query, () => {
 .wb-ctx-stats { margin-left: auto; font-size: 12px; color: #1e6fb8; font-weight: 600; white-space: nowrap;
   cursor: help; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .wb-block { background: #fff; border: 1px solid #e4e7ed; border-radius: 4px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-/* 日排产日期列(2026-10-29;2026-10-31:自动均摊 + 点格就地改):上=当天计划,下=当天已审核报工量。
+/* 日排产日期列：双数为原计划量/实际报工量，悬停看数量说明。
    2026-11-19 用户口径「点击修改日期数量」:计划格/斜杠格都撑满整个单元格 ⇒ 点格子任意位置都能进编辑,
    不用精确点到数字或那个「/」。 */
 .dp-plan { display: block; width: 100%; min-height: 18px; color: #303133; font-weight: 600; line-height: 18px; cursor: text; }

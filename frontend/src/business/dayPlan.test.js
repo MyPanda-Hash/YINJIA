@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   qtyText, isPast, isToday, dayColState, isOverCapacity, dayCellQty, isOutOfPlanRange,
-  dayCellView, historyShortfalls, shortfallTotals, historyNet, isDayPlanLocked,
+  dayCellView, dayCellAmounts, historyShortfalls, shortfallTotals, historyNet, isDayPlanLocked,
 } from './dayPlan.js'
 
 // ⚠ 2026-10-31 用户口径「当前不需要手填,能自动算就可以了」:
@@ -91,6 +91,22 @@ test('isOutOfPlanRange:区间 = 开工日 → 计划完工日,区间外画斜杠
 
 // ⚠ 2026-11-13 用户口径(附截图):「在这里增加一个原计划量/报工数,当天结束后未完成会进行提示」
 //   「报工后显示在当前位置和原计划量/实际报工量」⇒ 格内两数「原计划/报工」,过去日期不足标红。
+test('日期格悬停按左计划、右实报解释双数，保留零报工和历史锁定格的数量', () => {
+  for (const [plan, actual] of [[2000, 1500], [250, 100], [3333, 0], [40, 200]]) {
+    const v = dayCellView(0, actual, plan, true)
+    assert.deepEqual(dayCellAmounts(v), [
+      { label: '左侧 · 原计划量', value: String(plan) },
+      { label: '右侧 · 实际报工量', value: String(actual) },
+    ])
+  }
+})
+
+test('日期格悬停只解释显示的数，区分重摊计划和无原计划的实报', () => {
+  assert.deepEqual(dayCellAmounts(dayCellView(3400, 0, 5000, false)), [{ label: '计划量', value: '3400' }])
+  assert.deepEqual(dayCellAmounts(dayCellView(45, 15.5, 0, true)), [{ label: '实际报工量', value: '15.5' }])
+  assert.deepEqual(dayCellAmounts(dayCellView(0, 0, 0, false)), [])
+})
+
 test('dayCellView:有报工 ⇒ 原计划/报工;今天结束前不判欠产', () => {
   const v = dayCellView(700, 15, 715, false)   // 今天:日计划已扣掉 15,原计划仍是 715
   assert.equal(v.text, '715/15')

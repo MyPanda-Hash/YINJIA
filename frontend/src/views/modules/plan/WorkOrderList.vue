@@ -172,6 +172,8 @@
          "点了另有用途"的地方不翻(判据 business/rowSelect.js)。
          ⚠ 分页不改勾选口径:reserve-selection + row-key ⇒ 翻页后已勾的行仍留在 checked 里。 -->
     <el-table :data="pageRows" border size="small" class="wol-table" height="100%"
+              @cell-mouse-enter="(row, col, cell) => dayTip.show(row, col, cell)"
+              @cell-mouse-leave="dayTip.hide()" @scroll="dayTip?.hide()"
               @selection-change="(r) => (checked = r)" @current-change="(r) => (currentRow = r)" ref="tableRef"
               @row-click="onRowClick"
               highlight-current-row row-key="rowKey">
@@ -219,7 +221,10 @@
           <span v-else-if="col.prop === '计划完工日期'" class="dp-date-cell" :title="tt('双击可改排产日期')"
                 @dblclick="openQuick(row, planToday)">{{ row.计划完工日期 || '-' }}</span>
           <span v-else-if="col.prop === '工序进度'">
-            <span v-if="row.当前工序">{{ num(row.当前工序完工量) }}/{{ num(row.当前工序计划量) }}</span>
+            <span v-if="row.当前工序"
+                  :title="`${tt('当前工序完工量')} ${num(row.当前工序完工量)} / ${tt('当前工序计划量')} ${num(row.当前工序计划量)}`">
+              {{ num(row.当前工序完工量) }}/{{ num(row.当前工序计划量) }}
+            </span>
             <span v-else>-</span>
           </span>
           <span v-else-if="col.prop === '上道完工量'">{{ flowNum(row.上道完工量) }}</span>
@@ -233,24 +238,18 @@
           <span v-else>{{ row[col.key || col.prop] }}</span>
         </template>
       </el-table-column>
-      <!-- 日排产(2026-10-29):直接长在现有明细表里(不新增表格/块);每个日期格都可改计划(含今天以前的日期),
-           格内小字 = 该天已审核报工量(含手机端),只读。
+      <!-- 日排产：双数为原计划量/实际报工量，悬停由 DayPlanTooltip 按当前日期解释。
+           点击可改当天计划，历史已有报工的日期只读。人工指定的格子带「手」角标。
            2026-11-13 列设置:日期列**永远排在可配置列之后**、不进列设置(天数由后端按数据生成,列设置里
            放不下几十个日期);整组显隐由列设置末尾的伪列「日排产日期列」控制(v-for="c in dayPlanCols")。
            排产日期(2026-10-31):「计划开工日期/计划完工日期」两列双击弹出「排产快速调整」,
            在那里集中改 数量/开工日/完工日(后端同步 plang + plang_pc + 当前工序台账区间) ——
            两列已随列设置进 MID_COLUMNS,双击行为在 orderedColumns 的渲染分支里保留。 -->
-      <!-- ⚠ 2026-10-31 用户口径「格子里两个数堆在一起分不清谁是谁」:
-           上方计划量/ 下方报工量(只读,加「实」标识 + 绿色);列头「今」标今天、过去列灰底。
-           ⚠ 二次修正(「不要这样在右下角显示」):计划与报工两行**居中对齐**。
-           ⚠ 三次修正(「当前不需要手填,能自动算就可以了」):格子默认只读,自动均摊。
-           ⚠ 五次修正(「还是改成弹窗」):**双击日期格 → 弹「排产快速调整」**,在那里集中改
-             数量/开工日/完工日(生产工单页不带调线)。人工指定的格子带「手」角标。 -->
       <!-- 日排产日期列(2026-11-09 性能重写):渲染期只读**预计算好的格子模型**(row.__dp[i]),
            不再在每帧里对 83 个日期列逐格跑 dayCell/dayTitle/isOutCell(那些函数含日期解析+tt() 翻译,
            全量时单次重渲就要数秒;见 buildRowDayCells 注释)。
            列头也用预计算的 planCols(短日期/今天标记/过去列底色一次算好)。 -->
-      <el-table-column v-for="c in dayPlanCols" :key="c.d" :label="c.short" width="82" align="center"
+      <el-table-column v-for="c in dayPlanCols" :key="c.d" :column-key="c.d" :label="c.short" width="82" align="center"
                        :label-class-name="'dp-col-' + c.state"
                        :class-name="'dp-col-' + c.state">
         <template #header>
@@ -271,10 +270,9 @@
           <span v-else-if="row.__dp?.[c.i]?.out" class="dp-out dp-out-fill"
                 :title="outCellFillTitle" @click="startQtyEdit(row, c.d)">/</span>
           <span v-else class="dp-plan" :class="[row.__dp?.[c.i]?.cls, { locked: row.__dp?.[c.i]?.locked }]"
-                :title="row.__dp?.[c.i]?.locked ? lockedTip : row.__dp?.[c.i]?.title" @click="startQtyEdit(row, c.d)">
+                @click="startQtyEdit(row, c.d)">
             {{ row.__dp?.[c.i]?.text }}<span v-if="row.__dp?.[c.i]?.manual" class="dp-hand"
-                :class="{ over: row.__dp?.[c.i]?.over }"
-                :title="row.__dp?.[c.i]?.manualTitle">{{ tt('手') }}</span>
+                :class="{ over: row.__dp?.[c.i]?.over }">{{ tt('手') }}</span>
           </span>
         </template>
       </el-table-column>
@@ -297,6 +295,7 @@
         </template>
       </el-table-column>
     </el-table>
+    <DayPlanTooltip ref="dayTip" :today="planToday" :editable="canDayPlan" />
 
     <!-- 分页条(2026-12-04 用户口径「生产工单需要增加翻页」,取代 2026-11-09 的「滚动加载」)
          数据一次查询就在内存(后端 422 行 ~150ms,不是瓶颈),翻页只是换切片:
@@ -478,6 +477,7 @@ import ColumnSettingsDialog from '@core/views/ColumnSettingsDialog.vue'
 //   与「工单排产」共用同一套控件与口径(@/core/ui/DayPlanDateFilter + useDayPlanDateView,
 //   窗口计算在 @/business/dayPlanView,纯函数带单测)。
 import DayPlanDateFilter from '@core/ui/DayPlanDateFilter.vue'
+import DayPlanTooltip from './DayPlanTooltip.vue'
 import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
 
 /**
@@ -987,10 +987,11 @@ function err(e, f) { ElMessage.error(e?.response?.data?.message || tt(f)) }
 // 2026-10-31 口径演进:①自动算(工序计划量 ÷ 开工日→交期);②**双击弹出「排产快速调整」**,
 //   在那里集中改 当天数量(人工指定/恢复自动)、计划开工日、预定完成日;
 //   改过的那天存 wo_day_plan 当「人工指定」,其余天按剩余量重摊(守恒);
-//   格下方绿色小字 = 当天已审核报工量(只读对照)。
+//   当天已审核报工量只读，单数或双数的显示规则见 dayCellView。
 // 数据接口与工单排产同一套(/px/scheduleBoard/dayPlan/*),两页行为一致。
 const planDates = ref([])
 const planToday = ref('')
+const dayTip = ref(null)
 // 日期列显示窗口(2026-12-04 用户口径,与「工单排产」同一套):
 //   隐藏 / 查看日期范围 / 默认查看天数 ⇒ @/core/ui/useDayPlanDateView + @/business/dayPlanView(纯函数,带单测)。
 //   注意:planDates 仍是**后端全量日期**,buildRowDayCells 的 row.__dp 按下标对齐全量表;
@@ -1012,10 +1013,6 @@ function openQuick(row, d) {
 function afterQuickSaved() { load() }
 
 function isManual(row, d) { return ((row.人工指定 || {})[d] ?? null) != null }
-function overTitle(row) {
-  const over = Number(row.超分配 || 0)
-  return over > 0 ? `${tt('人工指定')} · ${tt('超分配')} ${qtyText(over)}` : tt('人工指定')
-}
 
 /**
  * 双击改数量时的**预填值 / 保存前比较值** = 计划值(2026-11-13)。
@@ -1040,33 +1037,6 @@ function isOutCell(row, d) {
   if (p > 0 || a > 0 || b > 0) return false
   return isOutOfPlanRange(d, row.计划开工日期 || '', row.计划完工日期 || '')
 }
-/**
- * 格 tooltip(2026-11-13 新口径,与「工单排产」页同文案):
- *   · 当天已结束且报工未达原计划(short>0)⇒ 点明欠多少 + 「未完成量已并入后续日期重排」;
- *   · 有报工 ⇒ `原计划 X · 报工数 Y`(与格内两数一致);
- *   · 没报工 ⇒ `计划 X`(今天及以后的重摊值);
- *   · 空格(没有原计划/计划/报工)只留编辑提示。
- * 文案一律 tt()(显示层),数字走 qtyText;入参是 {@link dayCellView} 的返回,避免一格算两遍。
- */
-function dayTitle(v) {
-  const hint = tt('双击直接填当天数量;清空恢复自动')
-  if (!v.planText && !v.actualText) return hint
-  if (v.short > 0) {
-    return `${tt('当天未完成')} · ${tt('原计划')} ${v.planText} · ${tt('报工数')} ${v.actualText || '0'}`
-      + ` · ${tt('欠产')} ${qtyText(v.short)} · ${tt('未完成量已并入后续日期重排')}`
-  }
-  if (v.hasActual) {
-    return (v.planText ? `${tt('原计划')} ${v.planText} · ` : '') + `${tt('报工数')} ${v.actualText} · ${hint}`
-  }
-  return `${tt('计划')} ${v.planText} · ${hint}`
-}
-
-/**
- * 2026-12-03:历史格已有已审报工 ⇒ 只读(用户口径「历史的报工完成量不能再修改」)。
- * 提示做成 computed:模板里按 locked 切换,语言切换立即跟随(不塞进加载期预计算)。
- */
-const lockedTip = computed(() => tt('该日期已有报工完成量，不能再修改'))
-
 /**
  * 列头/空格的固定文案:翻译一次即可(原实现每个格子都调 tt())。
  * 2026-11-13 新口径:格内两数怎么读、原计划怎么来、标红什么意思,都写在列头 tooltip 里。
@@ -1145,7 +1115,6 @@ function buildRowDayCells(row) {
   const dates = planDates.value
   const cells = new Array(dates.length)
   const over = Number(row.超分配 || 0) > 0
-  const manualTitle = overTitle(row)
   const today = planToday.value
   const plan = row.日计划 || {}
   const done = row.日报工 || {}
@@ -1161,15 +1130,10 @@ function buildRowDayCells(row) {
     cells[i] = {
       out: isOutCell(row, d),
       text: v.text,
-      planText: v.planText,
-      actualText: v.actualText,
-      short: v.short,
       cls: { manual, actual: v.hasActual, short: v.short > 0 },
       locked,
-      title: dayTitle(v),
       manual,
       over,
-      manualTitle,
     }
   }
   return cells
@@ -1199,6 +1163,7 @@ function focusQtyInput() {
 }
 function qtyKey(row, d) { return `${row.行id}|${d}` }
 async function startQtyEdit(row, d) {
+  dayTip.value?.hide()
   if (!canDayPlan.value) return
   // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(与后端 save 的二道闸同口径)
   if (isDayPlanLocked(d, planToday.value, (row.日报工 || {})[d])) {
@@ -1770,7 +1735,7 @@ onDeactivated(() => { traceVisible.value = false })
 /* 草稿箱角标(2026-11-13 方案 A):按钮内右侧红点数字,= 草稿态数量;0 不显示 */
 .wol-draft-cnt { margin-left: 5px; padding: 0 5px; font-size: 11px; line-height: 16px; color: #fff;
   background: #f56c6c; border-radius: 8px; display: inline-block; vertical-align: 1px; }
-/* 日排产日期列(2026-10-29;2026-10-31:自动均摊 + 点格就地改):上=当天计划,下=当天已审核报工量。
+/* 日排产日期列：双数为原计划量/实际报工量，悬停看数量说明。
    2026-11-19 用户口径「点击修改日期数量」:计划格/斜杠格都撑满整个单元格 ⇒ 点格子任意位置都能进编辑,
    不用精确点到数字或那个「/」。 */
 .dp-plan { display: block; width: 100%; min-height: 18px; color: #303133; font-weight: 600; line-height: 18px; cursor: text; }

@@ -1567,7 +1567,6 @@ export default {
     '计划': 'Planned',
     '实报': 'Actual',
     '差': 'short',
-    '双击直接填当天数量;清空恢复自动': 'Double-click to fill that day; clear to restore auto',
     // 开线管理已下线(2026-09-24 用户拍板),相关词条随之移除
     '未完工': 'Unfinished',
     '目标生产线': 'Target Line',
@@ -2989,7 +2988,6 @@ export default {
     '点击修改计划量，清空恢复自动排产': 'Click to edit the plan. Clear to resume automatic scheduling.',
     '报工数': 'Reported qty',
     '欠产': 'Shortfall',
-    '当天未完成': 'Not completed that day',
     '未完成量已并入后续日期重排': 'The shortfall has been rolled into the following days',
     '历史未完成': 'Past days incomplete',
     '合计欠产': 'Total shortfall',
