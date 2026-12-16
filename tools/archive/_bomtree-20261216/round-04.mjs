@@ -1,0 +1,7 @@
+const task = await useTaskSpace("wo-bom-tree-1216")
+const page = task.page("p1")
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(l=>l.includes('预览与打印')).slice(-1))
+await page.click('text="预览与打印"')
+await page.waitForFunction(()=>document.querySelector('.bom-preview .paper')?.innerText.includes('T210'))
+console.log(await page.evaluate(()=>document.querySelector('.bom-preview header').innerText))
+await page.goto('http://localhost:5173/?mobile=1#/m')

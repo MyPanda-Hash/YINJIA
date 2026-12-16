@@ -1,0 +1,8 @@
+const task = await useTaskSpace("wo-bom-tree-1216")
+const page = task.page("p1")
+await page.click('text="GD-2026-12-0007"')
+console.log(await page.evaluate(()=>[document.querySelectorAll('.order-bom-details').length,document.querySelector('.wbs-row').innerText]))
+await page.fill('.wbs-row input','GD-2026-12-0005')
+await page.click('text="按完整工单号查询"')
+await page.waitForFunction(()=>document.querySelector('.order-bom-details'),undefined,{timeout:3000}).catch(()=>{})
+console.log(await page.evaluate(()=>[document.querySelector('.wbs-row input').value,document.querySelector('.wbs-card').innerText.slice(0,300)]))

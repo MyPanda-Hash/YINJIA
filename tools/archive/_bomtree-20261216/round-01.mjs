@@ -1,0 +1,5 @@
+const task = await createTaskSpace("wo-bom-tree-1216")
+const page = task.page("p1")
+await page.goto("http://localhost:5173/?mobile=0#/prod/plan/woBomSheet")
+await page.waitForFunction(()=>document.querySelector('.wbs-table tbody tr'),undefined,{timeout:6000}).catch(()=>{})
+console.log(await page.evaluate(()=>[document.body.innerText.slice(200,465),document.querySelector('.wbs-table tbody tr')?.innerHTML.slice(0,660)]))

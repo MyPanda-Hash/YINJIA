@@ -12,9 +12,15 @@ test('工单列表按行去重，保留同单多行和只有异常的行，不�
   const a = { 行id: 1, 工单号: 'GD01', 工单行号: 2, 规格型号: '子件' }
   const b = { ...a, 行id: 2, 工单行号: 1 }
   const c = { ...b, 行id: 3, 工单号: 'GD02' }
-  const rows = scheduledOrders({ 汇总: [{ 明细: [a, b, a] }], 异常: [b, c] })
+  const mix = { ...a, 类别: '混料原料', 行需求: 2 }
+  const asm = { ...a, 类别: '组装子件', 行需求: 8 }
+  const rows = scheduledOrders({ 汇总: [{ 明细: [mix, b, asm] }], 异常: [b, c].map(row => ({...row, 异常原因: '无清单'})) })
   assert.deepEqual(rows.map(row => row.行id), [3, 2, 1])
   assert.equal(rows[0].规格型号, undefined)
+  assert.deepEqual(rows[2].明细.map(row => row.行需求), [8, 2])
+  assert.equal(rows[1].明细.length, 1)
+  assert.equal(rows[0].明细.length, 0)
+  assert.equal(rows[0].异常.length, 1)
 })
 
 test('权限分离，能查看原单不自动获得汇总、导出权限', () => {
@@ -44,11 +50,22 @@ const payload = {
   ] }],
   异常: [{ 工单号:'丙',异常原因:'混料清单缺失或失效',半成品编码:'X**TB',类别:'混料原料' }],
 }
-const readBook = (rows, dict = {}) => {
-  const book = scheduledWorkbook(rows, xlsx, text => dict[text] ?? text)
+const readBook = (rows, dict = {}, selection = null) => {
+  const book = scheduledWorkbook(rows, xlsx, text => dict[text] ?? text, selection)
   const copy = xlsx.read(xlsx.write(book, { type: 'buffer', bookType: 'xlsx' }),{type:'buffer'})
   return copy.SheetNames.map(name => xlsx.utils.sheet_to_json(copy.Sheets[name]))
 }
+
+test('只导出勾选行的物料和异常，同一工单另一行不混入，过期选择拒绝导出', () => {
+  const [a, b] = payload.汇总[0].明细.map((row, i) => ({...row, 工单号:'GD', 行id:i+1, 工单行号:i+1}))
+  const c = {...payload.异常[0], 行id:3, 工单行号:1}
+  const data = {汇总:[{明细:[a,b]}], 异常:[c]}
+  const [orders, details, issues] = readBook(data, {}, [a,c])
+  assert.equal(orders.length, 2)
+  assert.deepEqual(details.map(row => row.行id), [1])
+  assert.deepEqual(issues.map(row => row.行id), [3])
+  assert.throws(() => readBook(data, {}, [a,{...b,行id:4}]), /重选/)
+})
 
 test('Excel 经实际读写仍保留数字、编码前导零、全部工单明细和异常来源', () => {
   const [summary, sources, errors] = readBook(payload)

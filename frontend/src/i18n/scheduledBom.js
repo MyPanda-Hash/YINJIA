@@ -2,6 +2,11 @@
 const labels = [
   ['已排产汇总', 'Scheduled BOM summary', '生産計画済みBOM集計'],
   ['按工单查看', 'By work order', '作業指図別'],
+  ['导出所选工单', 'Export selected orders', '選択した指図を出力'],
+  ['所选工单已变化，请刷新后重选', 'Orders changed. Refresh and select again.', '指図が変更されました。更新して再選択してください。'],
+  ['BOM 明细', 'BOM details', 'BOM明細'],
+  ['展开工单查看 BOM 明细', 'Expand a work order to view BOM lines', '指図を展開してBOM明細を表示'],
+  ['预览与打印', 'Preview and print', 'プレビューと印刷'],
   ['点击工单行查看物料表', 'Select a work order line to view its materials', '指図明細をクリックして部品表を表示'],
   ['工单号、批次或产品', 'Order number, lot or product', '指図番号・ロット・製品'],
   ['按完整工单号查询', 'Look up exact order number', '指図番号の完全一致で検索'],

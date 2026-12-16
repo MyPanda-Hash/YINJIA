@@ -12,27 +12,33 @@
                   :placeholder="allowSummary ? tt('工单号、批次或产品') : tt('工单号(如 GD-2026-10-0229)')" @input="reset" />
         <el-button type="primary" native-type="submit" :loading="loading">{{ tt(allowSummary ? '按完整工单号查询' : '查询') }}</el-button>
         <el-button v-if="allowSummary" @click="loadOrders">{{ tt('刷新') }}</el-button>
-        <span v-if="browsing">{{ tt('已排产工单行') }} {{ visible.length }} · {{ tt('点击工单行查看物料表') }}</span>
+        <el-button v-if="canExportScheduled(user)" type="success" plain :disabled="!checked.length"
+                   :loading="exporting" @click="exportOrders">{{ tt('导出所选工单') }} Excel ({{ checked.length }})</el-button>
+        <span v-if="browsing">{{ tt('已排产工单行') }} {{ visible.length }} · {{ tt('展开工单查看 BOM 明细') }}</span>
       </form>
       <div v-if="error" class="wbs-msg wbs-msg-err">{{ error }}</div>
-      <p v-else-if="!browsing && lines.length > 1 && !selected">{{ tt('点击工单行查看物料表') }}</p>
+      <p v-else-if="!browsing && lines.length > 1 && !expanded.length">{{ tt('点击工单行查看物料表') }}</p>
       <el-table
         v-if="browsing || lines.length"
         v-loading="browsing && pending"
         :data="visible"
-        max-height="300"
+        ref="table"
+        max-height="70vh"
+        border
         :key="browsing"
         size="small"
         class="wbs-table"
-        highlight-current-row
-        :current-row-key="currentRowKey"
+        :expand-row-keys="expanded"
+        @expand-change="(_, rows) => expanded = rows.map(r => r.行id)"
+        @selection-change="rows => checked = rows"
         row-key="行id"
         @row-click="pickLine"
       >
-        <el-table-column :label="tt('选择')" width="60" align="center">
+        <el-table-column v-if="canExportScheduled(user)" type="selection" :selectable="row => !!row.明细" width="46" />
+        <el-table-column type="expand">
           <template #default="{ row }">
-            <el-icon v-if="row.行id === currentRowKey" class="wbs-picked"><Select /></el-icon>
-            <span v-else class="wbs-unpicked">○</span>
+            <OrderBomDetails v-if="row.明细" :row="row" />
+            <WoBomPreview v-else :row="row" />
           </template>
         </el-table-column>
         <el-table-column prop="工单号" :label="tt('工单号')" min-width="130" />
@@ -47,7 +53,6 @@
         </el-table-column>
       </el-table>
     </section>
-    <WoBomPreview v-if="selected && (!allowSummary || tab === 'single')" :key="selected.行id" :row="selected" />
   </div>
 </template>
 
@@ -55,9 +60,9 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
-import { canQueryScheduled, scheduledOrders, scheduledFilters } from '@/business/scheduledBom'
+import { canQueryScheduled, canExportScheduled, scheduledOrders, scheduledFilters, scheduledWorkbook } from '@/business/scheduledBom'
 import ScheduledBom from './ScheduledBom.vue'
-import { Select } from '@element-plus/icons-vue'
+import OrderBomDetails from './OrderBomDetails.vue'
 import request from '@core/request'
 import { errMsg, unwrapStrict } from '@/business/engine'
 import { tt } from '@/i18n'
@@ -66,23 +71,28 @@ import WoBomPreview from './WoBomPreview.vue'
 const user = useUserStore()
 const route = useRoute()
 const allowSummary = computed(() => canQueryScheduled(user))
-const tab = ref('summary')
+const tab = ref(route.query.summary ? 'summary' : 'single')
 watch(() => route.fullPath, () => {
   if (route.meta.code === 'woBomSheet' && route.query.summary) tab.value = 'summary'
 })
 
 const keyword = ref('')
-const selected = ref(null)
+const table = ref(null)
+const checked = shallowRef([])
+const expanded = ref([])
+const exporting = ref(false)
 const lines = ref([])
 const loading = ref(false)
 const error = ref('')
-const currentRowKey = computed(() => selected.value?.行id)
 let generation = 0
 const orders = shallowRef([])
 const pending = ref(false)
 const browsing = computed(() => allowSummary.value && !lines.value.length && !loading.value)
 const visible = computed(() => {
-  if (!browsing.value) return lines.value
+  if (!browsing.value) {
+    const byId = new Map(orders.value.map(row => [String(row.行id), row]))
+    return lines.value.map(row => ({ ...byId.get(String(row.行id)), ...row }))
+  }
   const q = keyword.value.trim().toLowerCase()
   return q ? orders.value.filter(row => [row.工单号, row.批次号, row.产品编码, row.产品名称]
     .some(value => String(value ?? '').toLowerCase().includes(q))) : orders.value
@@ -92,7 +102,7 @@ let listId = 0
 watch(() => allowSummary.value && tab.value === 'single', active => {
   if (active) loadOrders()
   else { listId++; reset(); orders.value = [] }
-})
+}, { immediate: true })
 
 async function loadOrders() {
   const id = ++listId
@@ -110,13 +120,31 @@ async function loadOrders() {
   }
 }
 
-function pickLine(row) {
-  selected.value = row
+function pickLine(row, column) {
+  if (!['expand', 'selection'].includes(column?.type)) table.value?.toggleRowExpansion(row)
+}
+
+async function exportOrders() {
+  const selection = [...checked.value]
+  if (!selection.length || exporting.value) return
+  exporting.value = true
+  error.value = ''
+  try {
+    const payload = unwrapStrict(await request.post('/px/woBomSheet/scheduled/export', scheduledFilters()))
+    const xlsx = await import('xlsx')
+    xlsx.writeFile(scheduledWorkbook(payload, xlsx, tt, selection), tt('导出所选工单') + '.xlsx')
+  } catch (e) {
+    error.value = tt(errMsg(e))
+  } finally {
+    exporting.value = false
+  }
 }
 
 function reset() {
   generation++
-  selected.value = null
+  expanded.value = []
+  checked.value = []
+  table.value?.clearSelection()
   lines.value = []
   loading.value = false
   error.value = ''
@@ -137,7 +165,7 @@ async function reload() {
     if (id !== generation) return
     lines.value = data.list
     if (!lines.value.length) error.value = tt('没有找到这张工单的有效行')
-    if (lines.value.length === 1) pickLine(lines.value[0])
+    if (lines.value.length === 1) expanded.value = [lines.value[0].行id]
   } catch (e) {
     if (id === generation) error.value = tt(errMsg(e))
   } finally {
@@ -153,9 +181,8 @@ async function reload() {
 .wbs-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .wbs-row > span { font-size: 13px; color: var(--el-text-color-secondary); }
 .wbs-table :deep(.el-table__row) { cursor: pointer; }
+.wbs-table :deep(.el-table__expanded-cell) { padding: 0; }
 .wbs-kw { max-width: 360px; }
 .wbs-table { margin-top: 12px; }
-.wbs-picked { color: var(--el-color-primary); }
-.wbs-unpicked { color: #909399; }
 .wbs-msg { margin-top: 12px; color: var(--el-color-danger); }
 </style>

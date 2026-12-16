@@ -1,0 +1,13 @@
+const task = await useTaskSpace("wo-bom-tree-1216")
+const page = task.page("p1")
+for(const i of [1,2]) await page.click('.wbs-table tbody tr:nth-child('+i+') label.el-checkbox')
+await page.click('.wbs-table tbody tr:first-child button.el-table__expand-icon >> nth=0')
+console.log(await page.evaluate(()=>[document.querySelector('.wbs-row').innerText,document.querySelector('.order-bom-details')?.innerText.slice(0,330)]))
+const {windowId}=await page.cdp('Browser.getWindowForTarget')
+await page.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}})
+await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-bomtree-20261216-01/orders.png'})
+const pending=page.waitForEvent("download",{timeout:8000})
+await page.click('text="导出所选工单 Excel (2)"')
+const file=await pending
+await file.saveAs('D:/workspace/yinjia/_scratch/ego-bomtree-20261216-01/check.xlsx')
+console.log(file.suggestedFilename())
