@@ -1,0 +1,15 @@
+const task = await useTaskSpace('selfmade-print-20261216-01')
+const page = task.page('p1')
+async function capture(name){
+  const fs = await import('node:fs/promises')
+  const {data}=await page.cdp('Page.printToPDF',{preferCSSPageSize:true,printBackground:true,displayHeaderFooter:false,marginLeft:0,marginTop:0,marginRight:0,marginBottom:0})
+  const raw=Buffer.from(data,'base64')
+  console.log(name,raw.toString('latin1').match(/\/MediaBox\s*\[[^\]]+\]/g))
+  await fs.writeFile(new URL(name+'.pdf',import.meta.url),raw)
+}
+await page.evaluate(()=>{window.print=()=>{window.readyForPdf=true}})
+await page.click('loc=role:button[name="打印标识卡"]')
+await page.waitForFunction(()=>window.readyForPdf)
+console.log(await page.evaluate(()=>document.querySelector('#yj-print-host style').textContent.slice(0,265)))
+await capture('old')
+await page.evaluate(()=>window.dispatchEvent(new Event('afterprint')))

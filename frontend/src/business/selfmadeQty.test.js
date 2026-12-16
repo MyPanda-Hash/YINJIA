@@ -1,11 +1,6 @@
-/**
- * selfmadeQty.test.js — 自制料「数量 / 总数量 / 二维码文本」口径单测(2026-12-09)
- *
- * 用户口径:二维码格式 = `材料名#主批次#总数量`(总数量 = 所有子批次填写的数量之和)。
- */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { fmtQty, qtyNumber, qtyText, selfmadeQrText, totalQtyOf } from './selfmadeQty.js'
+import { fmtQty, qtyNumber, qtyText, selfmadeQrText, printWeight } from './selfmadeQty.js'
 
 test('数量取数:空/非数字按 0,数字字符串照收', () => {
   assert.equal(qtyNumber(''), 0)
@@ -29,18 +24,18 @@ test('没填过的行显示空,不印成 0', () => {
   assert.equal(qtyText('2.50'), '2.5')
 })
 
-test('总数量 = 所有子批次数量之和(空行按 0;浮点不产生 0.30000000000000004)', () => {
-  assert.equal(totalQtyOf([{ 数量: '0.1' }, { 数量: '0.2' }]), 0.3)
-  assert.equal(totalQtyOf([{ 数量: 10 }, { 数量: '' }, { 数量: '2.5' }]), 12.5)
-  assert.equal(totalQtyOf([]), 0)
-  assert.equal(totalQtyOf(null), 0)
+test('打印重量必须是有效正数，精度最多 4 位，保留大数末位', () => {
+  for (const bad of ['', null, '0', '0.0000', '-3', '1e2', '1,2', '1.00001', '123456789012345', '2kg']) {
+    assert.equal(printWeight(bad), '')
+    assert.equal(selfmadeQrText('A', 'B', bad), '')
+  }
+  assert.equal(printWeight('000.0001'), '0.0001')
+  assert.equal(printWeight('99999999999999.9999'), '99999999999999.9999')
 })
 
-test('二维码文本 = 材料名#主批次#总数量', () => {
-  assert.equal(selfmadeQrText('BK1-D/10', '261025', 30), 'BK1-D/10#261025#30')
+test('二维码 = 材料名#主批次#本次重量，拒绝缺段或多段', () => {
   assert.equal(selfmadeQrText(' BK1-D/10 ', ' 261025 ', '12.5000'), 'BK1-D/10#261025#12.5')
-  assert.equal(selfmadeQrText('BK1-D/10', '261025', 0), 'BK1-D/10#261025#0')
-  // 材料名/主批次没填全 ⇒ 不生成半截码
-  assert.equal(selfmadeQrText('BK1-D/10', '', 30), '')
-  assert.equal(selfmadeQrText('', '261025', 30), '')
+  for (const [code, batch] of [['', 'B'], ['A', ''], ['A#1', 'B'], ['A', 'B#1']]) {
+    assert.equal(selfmadeQrText(code, batch, 1), '')
+  }
 })

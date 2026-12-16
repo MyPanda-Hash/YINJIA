@@ -3,7 +3,7 @@
  *   录入面板：材料名/主批次手填，子批次自动 `主批次-N`（1~10 行），流程卡/配料表为附件格，
  *             录入人默认练庆文；无审批。
  *   查询页：材料名 + 批次起止，结果含录入日期；导出 Excel + 打印二维码。
- *   2026-12-09 用户口径：子批次后加「数量」，二维码 = `材料名#主批次#总数量`（各子批次数量之和）。
+ *   打印时单独输入本张重量。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,7 +14,7 @@ import { applyDocDefaults } from '../panel/docDefaults.js'
 const sheet = readFileSync(new URL('./RecordSheetPanels.vue', import.meta.url), 'utf8')
 const page = readFileSync(new URL('../../views/rd/SelfmadeQuery.vue', import.meta.url), 'utf8')
 const entry = readFileSync(new URL('../../views/rd/SelfmadeEntry.vue', import.meta.url), 'utf8')
-const qty = readFileSync(new URL('../../business/selfmadeQty.js', import.meta.url), 'utf8')
+const dialog = readFileSync(new URL('../../views/rd/SelfmadeLabelDialog.vue', import.meta.url), 'utf8')
 const attachCell = readFileSync(new URL('./FileAttachCell.vue', import.meta.url), 'utf8')
 const querySvc = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/QueryService.java', import.meta.url), 'utf8')
 const mig = readFileSync(new URL('../../../../tools/migrate-selfmade-20261119.sql', import.meta.url), 'utf8')
@@ -30,9 +30,7 @@ test('录入面板：两格手填 + 附件格 + 子批次自动编号(1~10)', ()
   const fileCols = dt.cols.filter((c) => c.type === 'file').map((c) => c.key)
   assert.deepEqual(fileCols, ['流程卡', '配料表'], '两格都是附件格（图片或文件）')
   assert.equal(dt.blankRows, 1, '默认 1 行（最少一个子批次）')
-  // 2026-12-09：子批次后面紧跟「数量」
-  const keys = dt.cols.map((c) => c.key)
-  assert.equal(keys.indexOf('数量'), keys.indexOf('子批次') + 1, '数量必须紧跟子批次')
+  assert.ok(!dt.cols.some((c) => c.key === '数量'), '通用纸面也不再填写子批次数量')
 })
 
 test('录入人默认练庆文（可改）', () => {
@@ -49,16 +47,13 @@ test('子批次由行序推导：上限拦截 + 增删行重排，不让人手�
   assert.match(sheet, /for \(const dt of \(cfg\.value\?\.dataTables \|\| \[\]\)\) if \(dt && dt\.subBatch\) applySubBatch\(dt\)/, '删行后重排')
 })
 
-test('查询页：材料名+批次区间、录入日期列、导出 Excel、二维码=材料名#主批次#总数量', () => {
+test('查询页：材料名+批次区间、录入日期列、导出 Excel、打印二维码', () => {
   assert.match(page, /\/px\/selfmadeQuery/, '走查询端点')
   assert.match(page, /batchFrom/, '有批次起')
   assert.match(page, /batchTo/, '有批次止')
   assert.match(page, /tt\('录入日期'\)/, '结果要显示录入日期')
   assert.match(page, /xlsx/, '导出 Excel')
-  // 2026-12-10：码内容改由共用卡面模块算（selfmadeLabelOf → selfmadeQrText），
-  //   口径不变，仍钉住"材料名#主批次#总数量"。
-  assert.match(page, /selfmadeLabelOf\(row\)/, '二维码/标识卡走共用卡面 selfmadeLabelOf')
-  assert.match(qty, /return `\$\{m\}#\$\{b\}#\$\{fmtQty\(total\)\}`/, '二维码三段用 # 分隔')
+  assert.match(page, /labelDialog\.open\(row\)/)
 })
 
 test('查询页附件列：只读 FileAttachCell + 后端附件清单，点击走预览', () => {
@@ -116,47 +111,25 @@ test('录入页保存必须带 编号：否则后端每次保存都新建单号�
     '保存载荷缺 编号 ⇒ 后端 save() 只读 编号、以为新建单，把明细行挪到新单号')
 })
 
-test('录入页：子批次后面有「数量」输入格，保存载荷带上 数量', () => {
-  assert.ok(entry.includes('<th>{{ tt(\'数量\') }}</th>'), '表头要有数量列')
-  const th = entry.indexOf("<th>{{ tt('子批次') }}</th>")
-  assert.ok(th > 0 && entry.indexOf("<th>{{ tt('数量') }}</th>") > th, '数量列要在子批次后面')
-  assert.ok(entry.includes("v-model=\"row['数量']\""), '每行一个数量输入框')
-  assert.ok(entry.includes('数量: String(r[\'数量\'] ?? \'\').trim()'), '保存明细要带 数量')
-  assert.ok(entry.includes('const newRow = () => ({ __k: ++seq, id: null, 序号: \'\', 子批次: \'\', 数量: \'\''),
-    '新增行要有 数量 键（传 save 时才不会被丢）')
+test('录入不再填数量，保留已有明细的历史值', () => {
+  assert.doesNotMatch(entry, /tt\('数量'\)|v-model="row\['数量'\]"|totalQtyOf/)
+  assert.ok(entry.includes('r.id && r.数量 != null ? { 数量: r.数量 } : {}'))
 })
 
-test('录入页：二维码 = 材料名#主批次#总数量（所有子批次之和）', () => {
-  assert.ok(entry.includes('totalQtyOf(rows.value)'), '总数量 = 本单所有子批次数量之和')
-  assert.ok(entry.includes('selfmadeQrText(head[\'材料名\'], head[\'主批次\'], totalQty.value)'),
-    '二维码文本走共用的 selfmadeQrText')
+test('两个入口共用重量预览，打开时清空，生成新二维码后才能打印', () => {
+  for (const view of [entry, page]) {
+    assert.ok(view.includes('<SelfmadeLabelDialog ref="labelDialog"'))
+    assert.doesNotMatch(view, /window\.open|QRCode\.toDataURL/)
+  }
+  assert.ok(entry.includes('labelDialog.open(head)'))
+  assert.match(dialog, /function open\(row\) \{\s*weight\.value = ''/)
+  assert.ok(dialog.includes('v-model="weight"'))
+  assert.ok(dialog.includes(':disabled="!ready"'))
+  assert.ok(dialog.includes('printSelfmadeLabel(ready.value'))
+  assert.doesNotMatch(dialog, /request\.|总数量/)
 })
 
-test('标识卡(2026-12-10)：录入页与查询页同一张卡 = 物料编码/物料批次/物料重量 + 二维码在旁边', () => {
-  const label = readFileSync(new URL('../../business/selfmadeLabel.js', import.meta.url), 'utf8')
-  const printMod = readFileSync(new URL('../../business/selfmadeLabelPrint.js', import.meta.url), 'utf8')
-  // ① 录入页：二维码格改成「左边三行、右边二维码」的卡面预览
-  assert.ok(entry.includes('class="sme-card"'), '录入页要显示标识卡框(不是裸二维码)')
-  assert.ok(entry.includes('v-for="r in cardRows"'), '录入页要渲染卡面三行')
-  assert.ok(entry.includes("selfmadeLabelOf({ 材料名: head['材料名'], 主批次: head['主批次'], 总数量: totalQty.value })"),
-    '录入页卡面三行取 材料名/主批次/总数量')
-  // ② 查询页：弹窗同版式 + 同一份取数
-  assert.ok(page.includes('class="smq-lblcard"'), '查询页弹窗也是标识卡版式(类名不与工具栏 smq-label 撞)')
-  assert.ok(page.includes('labelRows(card)'), '查询页卡面三行同源(selfmadeLabel.labelRows)')
-  // ③ 出纸只有一个实现，两页共用；不许再各写一套 window.open 弹窗打印
-  assert.ok(entry.includes('printSelfmadeLabel(card.value'), '录入页打印走共用出纸模块')
-  assert.ok(page.includes('printSelfmadeLabel(qr.card'), '查询页打印走同一个模块')
-  assert.ok(!entry.includes('window.open'), '标识卡不许再用 window.open 弹窗打印')
-  assert.ok(!page.includes('window.open'), '标识卡不许再用 window.open 弹窗打印')
-  // ④ 模块本身：三行标签 & 二维码并排 & 码内容仍走 selfmadeQrText
-  assert.ok(label.includes("LABEL_ROW_KEYS = Object.freeze(['物料编码', '物料批次', '物料重量'])"),
-    '卡面三行固定为 物料编码/物料批次/物料重量')
-  assert.ok(label.includes('flex'), '卡盒用 flex 排上下两段(75×100 竖版)')
-  assert.ok(label.includes('selfmadeQrText(code, batch, weight)'), '码内容仍由 selfmadeQrText 决定')
-  assert.ok(printMod.includes("from '../core/panel/printChannel.js'"), '出纸走全系统唯一的页面内打印层')
-})
-
-test('查询接口：回 数量 与 整单 总数量（二维码第三段，不受筛选影响）', () => {
+test('查询接口：回 数量 与 整单 总数量（供历史记录查阅）', () => {
   assert.ok(querySvc.includes('d.[数量] AS 数量'), '每行要回该子批次的数量')
   assert.ok(querySvc.includes('AS 总数量'), '要回整张单的总数量')
   assert.ok(querySvc.includes('SELECT SUM(ISNULL(x.[数量], 0)) FROM rd_selfmade_detail x'),

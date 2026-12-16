@@ -1,0 +1,5 @@
+const task = await createTaskSpace('selfmade-print-20261216-01')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/rd/selfmadeEntry')
+await page.waitForFunction(()=>document.body.innerText.trim().length>10)
+console.log((await page.snapshot()).slice(-1250))

@@ -1,0 +1,18 @@
+const task = await useTaskSpace('selfmade-print-20261216-01')
+const page = task.page('p1')
+await page.reload()
+await page.waitForSelector('.smq-page .el-table__body button')
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>x.includes("打印二维码")).length)
+for(const i of [0,1]){
+  await page.click('text=打印二维码 >> nth='+i)
+  await page.waitForSelector('.sm-weight input')
+  console.log(await page.evaluate(()=>[document.querySelectorAll('.sm-weight input').length,document.querySelector('.sm-weight input').value,document.querySelector('.sm-print-dialog .el-button--primary').disabled]))
+  await page.fill('.sm-weight input',i?'28.11':'1.5')
+  await page.waitForSelector('.sm-preview img')
+  console.log(await page.evaluate(()=>document.querySelector('.sm-code').innerText))
+  await page.click('loc=role:button[name="关闭"]')
+  await page.waitForSelector('.sm-weight input',{state:'detached'})
+}
+await page.goto('http://localhost:5173/#/rd/selfmadeEntry')
+await page.waitForSelector('.sme-table')
+console.log((await page.snapshot({scope:'full_page'})).slice(-950))

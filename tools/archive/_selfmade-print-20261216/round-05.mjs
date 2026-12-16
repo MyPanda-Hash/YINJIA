@@ -1,0 +1,16 @@
+const task = await useTaskSpace('selfmade-print-20261216-01')
+const page = task.page('p1')
+async function snap(name) {
+  const {windowId}=await page.cdp('Browser.getWindowForTarget',{})
+  await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}})
+  const {fileURLToPath}=await import('node:url')
+  await page.screenshot({path:fileURLToPath(new URL(name+'.png',import.meta.url))})
+}
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:1620,height:780,deviceScaleFactor:1,mobile:false})
+await page.fill('input[placeholder="如 BK1-D/10"]','BK1-D/10')
+await page.fill('input[placeholder="如 261025"]','261216')
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.sme-table th')].map(h=>[h.innerText,h.offsetWidth])))
+await snap('entry')
+await page.click('loc=role:button[name="打印标识卡"]')
+await page.waitForSelector('.sm-print-dialog')
+console.log((await page.snapshot()).slice(-1400))

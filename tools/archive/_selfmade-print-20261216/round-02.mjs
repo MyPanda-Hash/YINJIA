@@ -1,0 +1,7 @@
+const task = await useTaskSpace('selfmade-print-20261216-01')
+const page = task.page('p1')
+await page.fill('input[placeholder="如 BK1-D/10"]','BK1-D/10')
+await page.fill('input[placeholder="如 261025"]','261216')
+await page.fill('input[placeholder="如 25.5"]','25.50')
+console.log((await page.snapshot({scope:'full_page'})).slice(-900))
+console.log(await page.evaluate(()=>document.querySelector('.sme-qr-cell').innerText))

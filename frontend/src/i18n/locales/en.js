@@ -1898,6 +1898,13 @@ export default {
     '物料重量': 'Material Weight',
     // 采购入库单·明细行打印(2026-09-28):复用商品二维码标签的 75×100mm 产品标识卡版式
     '打印标识卡': 'Print ID Cards',
+    '自制料标识卡': 'In-house material label',
+    '本张数量': 'Quantity on this label',
+    '纸宽 × 走纸长度，请与打印机纸张设置保持一致': 'Width × feed length. Match the paper size in the printer settings.',
+    '材料名和主批次填全后才能打印标识卡': 'Enter the material and main batch before printing.',
+    '请输入正数，整数最多14位，小数最多4位': 'Enter a positive weight with up to 14 digits before the decimal point and 4 after it.',
+    '材料名和主批次不能包含 #': 'Material and main batch cannot contain #.',
+    '二维码生成失败，请重试': 'Could not generate the QR code. Please try again.',
     '当前单据没有可打印的明细行': 'No printable detail lines on the current document',
     // 采购订单·打印材料码(2026-09-28 供应商贴码场景,标识卡版式,二维码=公司代码@物料编码)
     '打印材料码': 'Print Material QR Labels',

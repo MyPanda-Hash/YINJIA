@@ -1,7 +1,7 @@
 <template>
   <!-- 自制料制程记录查询（2026-11-19 用户口径，《记录查询界面》）：
        条件 = 材料名 + 批次起止；结果列 = 主批次/子批次/数量/流程卡/配料表/异常情况描述/录入人/录入日期。
-       支持导出 Excel 与打印；每行可打印二维码（内容 = 材料名#主批次#总数量，交仓库入库用）。 -->
+       支持导出 Excel 与打印；每行可打印二维码（内容 = 材料名#主批次#本次重量，交仓库入库用）。 -->
   <div class="smq-page">
     <header class="smq-head">
       <h1 class="smq-title">{{ tt('自制功能料制程记录查询') }}</h1>
@@ -33,7 +33,7 @@
              两个锚点并进这两份清单），这张表**不再多开「正面照片 / 反面照片」两列**。 -->
         <el-table-column prop="主批次" :label="tt('主批次')" width="130" />
         <el-table-column prop="子批次" :label="tt('子批次')" width="140" />
-        <!-- 2026-12-09：子批次后面加「数量」（一行 = 一个子批次填的数量；二维码用它们的合计） -->
+        <!-- 保留历史数量供查阅和导出，打印时单独称重。 -->
         <el-table-column :label="tt('数量')" width="100" align="right">
           <template #default="{ row }">{{ qtyText(row['数量']) }}</template>
         </el-table-column>
@@ -63,45 +63,25 @@
         <el-table-column prop="录入日期" :label="tt('录入日期')" width="110" align="center" />
         <el-table-column :label="tt('二维码')" width="100" align="center">
           <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="showQr(row)">{{ tt('打印二维码') }}</el-button>
+            <el-button link type="primary" size="small" @click="labelDialog.open(row)">{{ tt('打印二维码') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
       <p v-if="!loading && !rows.length" class="smq-empty">{{ tt('没有符合条件的记录') }}</p>
     </section>
 
-    <el-dialog v-model="qr.open" :title="tt('标识卡')" width="440px">
-      <!-- 标识卡预览（2026-12-10 用户口径：「物料编码：，物料批次：，物料重量：，还有二维码在旁边」）：
-           左边三行、二维码在右边；与「打印标识卡」出纸是同一份卡面定义。 -->
-      <div class="smq-lblcard">
-        <div class="smq-lblcard-rows">
-          <div v-for="r in qr.rows" :key="r.k" class="smq-lblcard-row">
-            <span class="k">{{ tt(r.k) }}：</span><span class="v">{{ r.v }}</span>
-          </div>
-        </div>
-        <div class="smq-lblcard-qr">
-          <img v-if="qr.dataUrl" :src="qr.dataUrl" alt="QR" />
-        </div>
-      </div>
-      <p class="smq-lblcard-text">{{ qr.text }}</p>
-      <template #footer>
-        <el-button size="small" @click="qr.open = false">{{ tt('关闭') }}</el-button>
-        <el-button size="small" type="primary" :disabled="!qr.dataUrl" @click="printQr">{{ tt('打印标识卡') }}</el-button>
-      </template>
-    </el-dialog>
+    <SelfmadeLabelDialog ref="labelDialog" />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@/core/request'
-import QRCode from 'qrcode'
+import SelfmadeLabelDialog from './SelfmadeLabelDialog.vue'
 import FileAttachCell from '@/core/views/FileAttachCell.vue'
 import { qtyText } from '@/business/selfmadeQty'
-import { labelRows, selfmadeLabelOf } from '@/business/selfmadeLabel'
-import { printSelfmadeLabel } from '@/business/selfmadeLabelPrint'
 
 const rows = ref([])
 const loading = ref(false)
@@ -111,8 +91,7 @@ const FIELDS = ['主批次', '材料名', '子批次', '异常情况描述', '�
  *  所以这里永远只有这两格 —— 后端 `selfmadeRows` 已经把 `正面照片-/反面照片-` 两个锚点并进这两份清单。 */
 const ATT_COLS = [{ key: '流程卡' }, { key: '配料表' }]
 const q = reactive({ name: '', batchFrom: '', batchTo: '', field: '主批次', keyword: '' })
-/** 标识卡弹窗：card = 卡面数据（物料编码/物料批次/物料重量/二维码内容），rows = 卡面三行 */
-const qr = reactive({ open: false, dataUrl: '', text: '', no: '', card: null, rows: [] })
+const labelDialog = ref(null)
 
 /**
  * 查询页附件清单（后端 selfmadeRows 已按「行 id 本单/跨单 → 序号 → 文件名 → 字段名」解析好）。
@@ -198,27 +177,6 @@ async function exportExcel() {
   XLSX.writeFile(wb, `自制料制程记录-${new Date().toISOString().slice(0, 10)}.xlsx`)
 }
 
-/**
- * 标识卡内容（2026-12-10 用户口径）：
- * 物料编码 ← 材料名、物料批次 ← 主批次、物料重量 ← 整单总数量（后端 `/px/selfmadeQuery` 的 `总数量`），
- * 二维码内容仍由 `selfmadeQrText` 决定 = `材料名#主批次#总数量`（2026-12-09 口径不变）。
- */
-async function showQr(row) {
-  const card = selfmadeLabelOf(row)
-  qr.card = card
-  qr.no = row['单据编号'] || ''
-  qr.rows = labelRows(card).map(([k, v]) => ({ k, v }))
-  qr.text = card.二维码内容
-  qr.dataUrl = card.二维码内容 ? await QRCode.toDataURL(card.二维码内容, { width: 240, margin: 1 }) : ''
-  qr.open = true
-}
-
-/** 打印标识卡：出纸走共用模块（与录入页同一张卡，不各写一套） */
-async function printQr() {
-  const ok = await printSelfmadeLabel(qr.card, { no: qr.no, qrImage: qr.dataUrl })
-  if (!ok) ElMessage.warning(tt('材料名和主批次填全后才能打印标识卡'))
-}
-
 onMounted(load)
 </script>
 
@@ -238,13 +196,4 @@ onMounted(load)
 /* legacy 文件名：可点，但只给提示（原文件没入库，不能假装可预览） */
 .smq-legacy { color: #1d6fd1; cursor: pointer; text-decoration: underline dotted; word-break: break-all; }
 .smq-legacy:hover { color: #0a58ca; }
-/* 标识卡预览（2026-12-10）：与出纸同构 —— 三行在上、二维码在右下（纸型 75×100 竖版） */
-.smq-lblcard { display: flex; flex-direction: column; gap: 8px; align-items: stretch; border: 1px solid #333; border-radius: 2px; padding: 10px 12px; }
-.smq-lblcard-rows { flex: 1; min-width: 0; }
-.smq-lblcard-row { display: flex; align-items: flex-start; font-size: 13px; line-height: 1.9; }
-.smq-lblcard-row .k { flex: none; color: #606266; white-space: pre; line-height: 1.9; }
-.smq-lblcard-row .v { flex: 1; min-width: 0; border-bottom: 1px solid #999; color: #222; font-weight: 600; word-break: break-all; }
-.smq-lblcard-qr { flex: none; align-self: flex-end; width: 110px; height: 110px; }
-.smq-lblcard-qr img { width: 110px; height: 110px; display: block; }
-.smq-lblcard-text { margin: 8px 0 0; font-size: 12px; color: #8c8c8c; word-break: break-all; }
 </style>

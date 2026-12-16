@@ -1,0 +1,6 @@
+const task = await useTaskSpace('selfmade-print-20261216-01')
+const page = task.page('p1')
+await page.reload()
+await page.waitForFunction(()=>document.body.innerText.trim().length>10)
+console.log((await page.snapshot({scope:'full_page'})).slice(-1400))
+console.log(await page.evaluate(()=>[innerWidth,innerHeight,document.querySelector('.sme-table')?.offsetWidth]))
