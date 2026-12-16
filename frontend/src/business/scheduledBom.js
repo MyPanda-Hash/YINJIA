@@ -13,6 +13,17 @@ export const summaryFields = ['物料编码', '物料名称', '规格型号', '�
 const orderFields = ['工单号', '工单行号', '批次号', '产品编码', '产品名称', '排产数量']
 const sourceFields = ['清单来源', '组装清单号', '组装版本', '组装行序', '混料清单号', '混料版本', '清单行序']
 const otherFields = ['生产车间', '生产线', '预开工日', '生产状态', '行id']
+// 同一工单行可能同时出现在多条用料和异常中。只投影工单字段，避免把子件规格当成成品规格。
+export function scheduledOrders(payload) {
+  const orders = new Map()
+  function collect(row) {
+    if (orders.has(row.行id)) return
+    orders.set(row.行id, Object.fromEntries([...orderFields, ...otherFields].map(key => [key, row[key]])))
+  }
+  for (const group of payload.汇总) group.明细.forEach(collect)
+  payload.异常.forEach(collect)
+  return [...orders.values()].sort((a, b) => b.工单号.localeCompare(a.工单号) || a.工单行号 - b.工单行号)
+}
 export const detailFields = [...orderFields, '半成品编码', '半成品单耗', '单耗', '原单位',
   '行需求', '单位', '损耗量', ...sourceFields, ...otherFields]
 export const issueFields = ['异常原因', '类别', ...orderFields, '半成品编码', '物料编码', '物料名称',

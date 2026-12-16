@@ -1,0 +1,5 @@
+const task = await createTaskSpace("wo-orders-20261216")
+const page = task.page("p1")
+await page.goto("http://localhost:5173/#/prod/plan/woBomSheet")
+await page.waitForFunction(()=>document.body.innerText.trim().length>15)
+console.log(await page.url(),(await page.snapshot()).slice(-420))

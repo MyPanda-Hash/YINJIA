@@ -1,0 +1,5 @@
+const task = await useTaskSpace("wo-orders-20261216")
+const page = task.page("p1")
+await page.goto("http://localhost:5173/?mobile=0#/prod/plan/woBomSheet")
+await page.waitForFunction(()=>document.body.innerText.includes('按工单查看')||location.hash.includes('login'))
+console.log(await page.url(),(await page.snapshot()).split('\n').filter(l=>l.includes('按工单查看')).slice(-2))

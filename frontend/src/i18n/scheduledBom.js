@@ -2,6 +2,9 @@
 const labels = [
   ['已排产汇总', 'Scheduled BOM summary', '生産計画済みBOM集計'],
   ['按工单查看', 'By work order', '作業指図別'],
+  ['点击工单行查看物料表', 'Select a work order line to view its materials', '指図明細をクリックして部品表を表示'],
+  ['工单号、批次或产品', 'Order number, lot or product', '指図番号・ロット・製品'],
+  ['按完整工单号查询', 'Look up exact order number', '指図番号の完全一致で検索'],
   ['工单、批次、产品或型号，空格分词', 'Order, lot, product or model (space-separated)', '指図・ロット・製品・型式（空白区切り）'],
   ['预开工日', 'Planned start', '着手予定日'],
   ['开始日期', 'Start date', '開始日'],

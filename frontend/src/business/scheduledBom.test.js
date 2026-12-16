@@ -4,9 +4,18 @@ import { readFileSync } from 'node:fs'
 import * as xlsx from 'xlsx'
 import { en, ja } from '../i18n/scheduledBom.js'
 import {
-  canQueryScheduled, canExportScheduled, scheduledFilters,
+  canQueryScheduled, canExportScheduled, scheduledFilters, scheduledOrders,
   summaryFields, detailFields, issueFields, scheduledWorkbook,
 } from './scheduledBom.js'
+
+test('工单列表按行去重，保留同单多行和只有异常的行，不带入子件规格', () => {
+  const a = { 行id: 1, 工单号: 'GD01', 工单行号: 2, 规格型号: '子件' }
+  const b = { ...a, 行id: 2, 工单行号: 1 }
+  const c = { ...b, 行id: 3, 工单号: 'GD02' }
+  const rows = scheduledOrders({ 汇总: [{ 明细: [a, b, a] }], 异常: [b, c] })
+  assert.deepEqual(rows.map(row => row.行id), [3, 2, 1])
+  assert.equal(rows[0].规格型号, undefined)
+})
 
 test('权限分离，能查看原单不自动获得汇总、导出权限', () => {
   const user = { visiblePanels: ['WO_BOM_SHEET'], pagePerms: { WO_BOM_SHEET: 'view,print' } }

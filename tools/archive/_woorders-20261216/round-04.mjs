@@ -1,0 +1,5 @@
+const task = await useTaskSpace("wo-orders-20261216")
+const page = task.page("p1")
+await page.click('text="按工单查看"')
+await page.waitForFunction(()=>document.querySelectorAll('.wbs-table tbody tr').length>0,undefined,{timeout:5000}).catch(()=>{})
+console.log(await page.evaluate(()=>[document.querySelector('.wbs-card')?.innerText.slice(0,340),document.querySelectorAll('.wbs-table tbody tr').length]))
