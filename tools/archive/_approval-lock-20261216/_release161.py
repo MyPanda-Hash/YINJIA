@@ -1,4 +1,4 @@
-"""#161 立项取号。复用现有部署工具，只允许指定提交，分开构建、换包、复验。"""
+"""#161、#162 立项取号。复用现有部署工具，只允许指定提交，分开构建、换包、复验。"""
 import argparse
 from pathlib import Path
 import re
@@ -12,6 +12,8 @@ from _stage import BASE, jar_info, require
 import _go as go
 
 SHA = "052060d34ff1a2ee410adb8ff7171560d6f3170a"
+COMPAT = "a5fa8e13749493978537c5fda187dac921443a62"
+RELEASE = 161
 # 使用 git show 的原始字节（Windows 工作副本与 git archive 可能转换换行）。
 SOURCE = "5C0022753A1F0EE4A07E61485D82A78B0ED380950E149DAD4A740D0614E60E6D"
 OLD = go.OLD = "A514FA84F3EC482E0C188B9B47E43FB1BFCD4BF27E456A1CE189D1118D9EA2FB"
@@ -35,6 +37,16 @@ def inspect(s, expected, log):
             FROM dbo.yj_field WHERE panel_code IN ('QC_RECV','QC_INSP','QC_RETURN','PURCHASE_IN')""")
         log(db+" FOUR "+row)
         require(row == "342|"+checksum+"|1", "panel-check")
+        if RELEASE == 162:
+            # 两库都用实际编号查询读客户尾号，避免空表单验证在客户校验处提前返回。
+            row = query(s, db, """SET LOCK_TIMEOUT 5000;
+                DECLARE @prefix nvarchar(60)=N'KH00019'+CONVERT(char(8),GETDATE(),112);
+                SELECT compatibility_level, (SELECT ISNULL(MAX(TRY_CAST(RIGHT(RTRIM(文档编号),2) AS int)),0)
+                FROM dbo.rd_approval WHERE LEFT(文档编号,LEN(@prefix))=@prefix
+                AND LEN(文档编号)=LEN(@prefix)+2 AND RIGHT(RTRIM(文档编号),2) LIKE '[0-9][0-9]')
+                FROM sys.databases WHERE name=DB_NAME()""")
+            log(db+" COMPAT|MAX "+row)
+            require(re.fullmatch(r"\d{2,3}\|\d{1,2}", row), "customer-sequence")
     log("RESULT: CHECK-OK")
 
 
@@ -92,7 +104,7 @@ def swap(s, log):
     work, info = staged()
     jar = work+r"\app-new.jar"
     ledger = (ROOT/"deploy/部署台账.md").read_text("utf-8-sig")
-    require(any(r.startswith("| 161 |") and SHA[:10] in r and info[1][:8] in r and "待执行" in r
+    require(any(r.startswith(f"| {RELEASE} |") and SHA[:10] in r and info[1][:8] in r and "待执行" in r
                 for r in ledger.splitlines()), "ledger")
     inspect(s, OLD, log)
     source(s, work)
@@ -113,10 +125,16 @@ def swap(s, log):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ref", required=True, choices=[SHA])
+    parser.add_argument("--ref", required=True, choices=[SHA, COMPAT])
     actions = {"stage": fetch, "build": build, "go": swap, "verify": verify}
     parser.add_argument("action", choices=actions)
     args = parser.parse_args()
+    if args.ref == COMPAT:
+        RELEASE = 162
+        SHA = COMPAT
+        SOURCE = "719209242E735BFB046DACED61BD4724808589E7C6BCADC70EA0510633328C2F"
+        OLD = go.OLD = "F8CE0608B98F5761C355E3994864D1850B509406BE2AE41C0758D93A1E993AC8"
+        OUT = ROOT / "_scratch/approval-number-1216"
     OUT.mkdir(parents=True, exist_ok=True)
     with (OUT/(args.action+".log")).open("x", encoding="utf8") as fp:
         def record(row):
