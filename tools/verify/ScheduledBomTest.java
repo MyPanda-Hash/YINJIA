@@ -30,11 +30,12 @@ public class ScheduledBomTest {
         Board() { super(null); }
         @Override public String workshopOf(String login) { return "planner".equals(login) ? "一车间" : null; }
         @Override public List<Map<String,Object>> today(String mode, String keyword, String workshop) {
-            if (!"all".equals(mode) || !"".equals(keyword)) throw new AssertionError("应读全部未结案的已排产");
+            if (!"all".equals(mode)) throw new AssertionError("应读全部未结案的已排产");
             return List.of(line(1,"GD-甲",100,"一车间"), line(1,"GD-甲",100,"一车间"),
                     line(2,"GD-乙",50,"一车间"), line(3,"GD-乙",2,"一车间"),
                     line(4,"GD-丙",5,"一车间"), line(5,"GD-丁",0,"一车间"), line(6,"GD-戊",5,"二车间"))
-                .stream().filter(r->workshop==null || workshop.equals(r.get("生产车间"))).toList();
+                .stream().filter(r->workshop==null || workshop.equals(r.get("生产车间")))
+                .filter(r->r.get("加工单号").toString().contains(keyword)).toList();
         }
     }
 
@@ -62,7 +63,8 @@ public class ScheduledBomTest {
             for (String code : codes) {
                 if (code.startsWith("Z")) continue;
                 recipes.put(code,new Doc("MIX01",code,"","","","V1",List.of(
-                        Map.of("物料编号","A","单位","公斤","标准用量",0.103,"超额数量","3"))));
+                        Map.of("物料编号","A","单位","公斤","标准用量",0.103,"超额数量","3"),
+                        Map.of("物料编号","0001","单位","克","标准用量",1))));
             }
             return recipes;
         }
@@ -123,8 +125,25 @@ public class ScheduledBomTest {
         check(result.get(406L).equals(result.get(2L)), "同产品清单应复用");
     }
 
+    private static class StockDb extends JdbcTemplate {
+        int calls;
+        @Override public List<Map<String,Object>> queryForList(String sql, Object... args) {
+            check(sql.contains("SUM(k.yl)") && sql.contains("k.asp_cancel") && !sql.contains("k.yl >"),
+                    "所有未作废结存均参与合计");
+            check(new HashSet<>(Arrays.asList(args)).size() == args.length, "重复用料只查一次");
+            calls++;
+            var records = new ArrayList<Map<String,Object>>();
+            for (var code : args) {
+                var qty = code.equals("A") ? new BigDecimal("-2.5001") : BigDecimal.ZERO;
+                records.add(new HashMap<>(Map.of("requestKey",code,"当前库存",qty,"库存单位","g")));
+            }
+            return records;
+        }
+    }
+
     public static void main(String[] args) {
-        var service = new ScheduledBomService(new Board(), new Assembly(), new Mix());
+        var db = new StockDb();
+        var service = new ScheduledBomService(new Board(), new Assembly(), new Mix(), db);
         var data = service.query("planner",Map.of());
         check(data.get("工单行数").equals(5),"工单行应去重，分批保留，排除其他车间");
         var a = group(data,"组装子件","A","kg","40");
@@ -148,10 +167,23 @@ public class ScheduledBomTest {
         blocked(()->service.query("planner",Map.of("开始日期","2026-02-30")));
         var perm = new Access();
         var api = new ScheduledBomController(service,perm);
+        var request = new ScheduledBomController.StockRequest(1, "GD-甲");
+        blocked(()->api.stock(()->"planner", request));
         blocked(()->api.query(()->"planner",filter));
         perm.grants.add("view");
+        blocked(()->api.stock(()->"planner", request));
         blocked(()->api.query(()->"planner",filter));
         perm.grants.add("query");
+        blocked(()->service.currentStock("planner",6,"GD-戊"));
+        blocked(()->service.currentStock("planner",1,"GD-乙"));
+        blocked(()->service.currentStock("",1,"GD-甲"));
+        check(db.calls==0, "未展开或未授权不查库存");
+        var stock = api.stock(()->"planner",request).getData();
+        check(stock.size()==6 && stock.containsKey("0001") && db.calls==1,"组装与混料批量查库存");
+        check(stock.get("A").equals(Map.of("库存单位","g","当前库存",new BigDecimal("-2.5001"))),"保留库存原单位及负数");
+        check(BigDecimal.ZERO.equals(stock.get("B").get("当前库存")), "真实零库存");
+        api.stock(()->"planner",request);
+        check(db.calls==2, "再次展开重新查询");
         var result = api.query(()->"planner",filter).getData();
         blocked(()->api.export(()->"planner",filter));
         perm.grants.add("export");

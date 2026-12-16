@@ -8,7 +8,7 @@ import java.security.Principal;
 import java.util.Map;
 import org.springframework.web.bind.annotation.*;
 
-/** 仅供电脑端汇总。导出返回同一查询的完整结果，由现有 Excel 工具生成多表。 */
+/** 电脑端工单物料表。展开读取现存量，导出仍按工单需求生成。 */
 @RestController
 @RequestMapping("/api/px/woBomSheet/scheduled")
 public class ScheduledBomController {
@@ -21,11 +21,23 @@ public class ScheduledBomController {
         this.perm = perm;
     }
 
-    @PostMapping
-    public ApiResult<Map<String,Object>> query(Principal user, @RequestBody Map<String,Object> filters) {
+    private void requireQuery() {
         perm.requirePanelView(PANEL);
         perm.requireAnyPerm(PANEL, "查询", "query");
+    }
+
+    @PostMapping
+    public ApiResult<Map<String,Object>> query(Principal user, @RequestBody Map<String,Object> filters) {
+        requireQuery();
         return ApiResult.ok(service.query(user.getName(), filters));
+    }
+
+    public record StockRequest(long 行id, String 工单号) {}
+
+    @PostMapping("/stock")
+    public ApiResult<Map<String,Map<String,Object>>> stock(Principal user, @RequestBody StockRequest row) {
+        requireQuery();
+        return ApiResult.ok(service.currentStock(user.getName(), row.行id(), row.工单号()));
     }
 
     @PostMapping("/export")

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 /** 全部已排产的毛需求。按 plang.id 计一次，成品排产数量不随工序、报工或请领变化。 */
@@ -12,11 +13,14 @@ public class ScheduledBomService {
     private final ScheduleBoardService board;
     private final WorkOrderBomService assembly;
     private final MixBomService mix;
+    private final JdbcTemplate jdbc;
 
-    public ScheduledBomService(ScheduleBoardService board, WorkOrderBomService assembly, MixBomService mix) {
+    public ScheduledBomService(ScheduleBoardService board, WorkOrderBomService assembly, MixBomService mix,
+                               JdbcTemplate jdbc) {
         this.board = board;
         this.assembly = assembly;
         this.mix = mix;
+        this.jdbc = jdbc;
     }
 
     public Map<String,Object> query(String login, Map<String,Object> filters) {
@@ -39,18 +43,53 @@ public class ScheduledBomService {
         }
 
         var boms = assembly.ofRows(products);
-        var semis = new LinkedHashSet<String>();
-        for (var bom : boms.values()) {
-            for (var child : bom.lines()) {
-                String code = text(child.get("子件编码"));
-                if (WoBomSheetService.isSemi(code)) semis.add(code);
-            }
-        }
-        var recipes = mix.ofProducts(semis);
+        var recipes = recipesFor(childCodes(boms.values()));
         var totals = new Totals();
         orders.forEach((id, row) -> totals.include(row, boms.get(id), recipes));
         return Map.of("汇总", totals.rows(), "异常", totals.issues, "工单行数", orders.size(),
                 "车间列表", workshops, "产线列表", lines, "状态列表", statuses);
+    }
+
+    private static Set<String> childCodes(Collection<WorkOrderBomService.Bom> boms) {
+        var codes = new LinkedHashSet<String>();
+        for (var bom : boms) {
+            for (var child : bom.lines()) codes.add(text(child.get("子件编码")));
+        }
+        return codes;
+    }
+
+    private Map<String,MixBomService.Doc> recipesFor(Set<String> children) {
+        return mix.ofProducts(children.stream().filter(WoBomSheetService::isSemi).toList());
+    }
+
+    /** 每次展开按车间权限重取工单的 BOM，不接受客户端指定的任意存货编码。 */
+    public Map<String,Map<String,Object>> currentStock(String login, long rowId, String orderNo) {
+        if (login == null || login.isBlank()) throw new IllegalArgumentException("请先登录");
+        String no = text(orderNo);
+        if (rowId <= 0 || no.isEmpty()) throw new IllegalArgumentException("工单行已变更或作废，请重新查询");
+        var order = board.today("all", no, board.workshopOf(login)).stream()
+                .filter(r -> ((Number) r.get("行id")).longValue() == rowId && no.equals(text(r.get("加工单号"))))
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("工单行已变更或作废，请重新查询"));
+        var boms = assembly.ofRows(Map.of(rowId, text(order.get("产品编号"))));
+        var codes = childCodes(boms.values());
+        for (var recipe : recipesFor(codes).values()) {
+            for (var raw : recipe.lines()) codes.add(text(raw.get("物料编号")));
+        }
+
+        // 金蝶同步的现存量，按物料跨仓库、批次合计，包含负结存，不扣占用或工单需求。
+        // 库存保持存货单位，与行需求折算的 kg 无关。档案取一行，避免重复档案放大数量。
+        var stock = BomBatch.query(jdbc, codes, List::of, "(CAST(? AS nvarchar(4000)))", """
+                SELECT q.requestKey,
+                  ISNULL((SELECT SUM(k.yl) FROM dbo.kucun k
+                          WHERE k.wzdm = q.requestKey AND ISNULL(k.asp_cancel,'N') <> 'Y'), 0) AS 当前库存,
+                  ISNULL((SELECT TOP 1 i.计量单位 FROM dbo.bs_inv i
+                          WHERE i.存货编码 = q.requestKey AND ISNULL(i.asp_cancel,'N') <> 'Y'
+                          ORDER BY i.id), N'') AS 库存单位
+                FROM (VALUES {keys}) q(requestKey)
+                """);
+        var result = new LinkedHashMap<String,Map<String,Object>>();
+        stock.forEach((code, rows) -> result.put(code, rows.getFirst()));
+        return result;
     }
 
     private static void addOption(Set<String> options, Object value) {

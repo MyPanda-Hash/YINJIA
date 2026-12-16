@@ -1,0 +1,6 @@
+const task = await useTaskSpace('wo-bom-tree-1216')
+const page = task.page('p1')
+await page.click('text="GD-2026-12-0007"')
+await page.waitForFunction(()=>document.querySelector('.order-bom-details .stock')?.innerText!=='…')
+console.log(await page.evaluate(()=>[document.querySelector('.order-bom-details [role=alert]')?.innerText,document.querySelectorAll('.order-bom-details .stock').length,document.querySelector('.order-bom-details .stock')?.innerText,document.querySelector('.materials tr.el-table__row')?.innerText.slice(0,80)]))
+await page.click('text="GD-2026-12-0007"')

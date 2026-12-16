@@ -1,6 +1,9 @@
 // 工单物料表和 Excel 共用。只有显示文本走翻译，筛选值和数据键始终中文。
 const labels = [
   ['按工单查看', 'By work order', '作業指図別'],
+  ['当前库存', 'On hand', '現在庫数'],
+  ['全部仓库现存量，未扣除占用', 'On hand across all warehouses, including reserved stock', '全倉庫の現在庫数（引当済みを含む）'],
+  ['库存读取失败，请重新展开工单', 'Stock could not be loaded. Expand the work order again.', '在庫を取得できませんでした。指図を再度展開してください。'],
   ['导出所选工单', 'Export selected orders', '選択した指図を出力'],
   ['所选工单已变化，请刷新后重选', 'Orders changed. Refresh and select again.', '指図が変更されました。更新して再選択してください。'],
   ['展开工单查看 BOM 明细', 'Expand a work order to view BOM lines', '指図を展開してBOM明細を表示'],

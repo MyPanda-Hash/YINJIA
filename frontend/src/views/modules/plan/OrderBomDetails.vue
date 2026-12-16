@@ -1,15 +1,22 @@
 <template>
   <div class="order-bom-details">
+    <div v-if="stockFailed" class="issue" role="alert">{{ tt('库存读取失败，请重新展开工单') }}</div>
     <section v-for="group in groups" :key="group.kind" class="materials" :aria-label="tt(group.kind)">
       <h3>{{ tt(group.kind) }} <span>({{ group.rows.length }})</span></h3>
       <el-table v-if="group.rows.length" :data="group.rows" border stripe size="small">
         <el-table-column v-for="key in group.columns" :key="key" :label="tt(key)"
                          :min-width="widths[key] || 88" :align="numeric.includes(key) ? 'right' : 'left'">
-          <template #default="scope">{{ displayField(scope.row, key, tt) }}</template>
+          <template #default="scope">
+            <span v-if="key === '当前库存'" class="stock" :title="tt('全部仓库现存量，未扣除占用')">
+              {{ stockText(scope.row) }}
+            </span>
+            <template v-else>{{ displayField(scope.row, key, tt) }}</template>
+          </template>
         </el-table-column>
       </el-table>
       <div v-for="(issue, i) in group.issues" :key="i" class="issue">
         {{ [issue.半成品编码, issue.物料编码, tt(issue.异常原因)].filter(Boolean).join(' · ') }}
+        <span v-if="issue.物料编码 || issue.半成品编码"> · {{ tt('当前库存') }} {{ stockText(issue) }}</span>
       </div>
     </section>
     <el-button link type="primary" @click="preview = !preview">
@@ -20,21 +27,48 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { tt } from '@/i18n'
-import { displayField, materialTables } from '@/business/scheduledBom'
+import request from '@core/request'
+import { unwrapStrict } from '@/business/engine'
+import { displayField, materialTables, stockLabel } from '@/business/scheduledBom'
 import WoBomPreview from './WoBomPreview.vue'
 
 const props = defineProps({ row: { type: Object, required: true } })
 const preview = ref(false)
+const stock = shallowRef(null)
+const stockFailed = ref(false)
+
+// 展开时才挂载，手输工单自动展开也走这里。收起后不复用上次库存。
+watch(() => props.row, async (row, _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  stock.value = null
+  stockFailed.value = false
+  try {
+    const data = unwrapStrict(await request.post('/px/woBomSheet/scheduled/stock', {
+      行id: row.行id, 工单号: row.工单号,
+    }))
+    if (active) stock.value = data
+  } catch {
+    if (active) stockFailed.value = true
+  }
+}, { immediate: true })
+
+function stockText(row) {
+  if (stockFailed.value) return '—'
+  return stock.value ? stockLabel(stock.value, row) : '…'
+}
+
 const groups = computed(() => materialTables.map(({ kind, columns }) => ({
-  kind, columns, rows: props.row.明细[kind],
+  kind, columns: columns.flatMap(key => key === '单位' ? [key, '当前库存'] : [key]),
+  rows: props.row.明细[kind],
   issues: props.row.异常.filter(issue => issue.类别 === kind),
 })).filter(group => group.rows.length || group.issues.length))
-const numeric = ['单耗', '行需求', '损耗量', '半成品单耗']
+const numeric = ['单耗', '行需求', '当前库存', '损耗量', '半成品单耗']
 const widths = {
-  物料编码: 110, 物料名称: 124, 规格型号: 112, 单耗: 82, 原单位: 64, 单位: 60,
-  损耗量: 84, 清单来源: 108, 半成品编码: 112, 半成品单耗: 80, 组装清单号: 128, 混料清单号: 128,
+  物料编码: 106, 物料名称: 112, 规格型号: 96, 单耗: 74, 原单位: 62, 单位: 54, 行需求: 76, 当前库存: 112,
+  损耗量: 64, 清单来源: 96, 半成品编码: 98, 半成品单耗: 76, 组装清单号: 114, 混料清单号: 114,
 }
 </script>
 
@@ -50,5 +84,6 @@ const widths = {
   line-height: 18px;
 }
 .materials h3 span { font-weight: normal; color: var(--el-text-color-secondary); }
+.stock { color: var(--el-color-primary); font-weight: 600; font-variant-numeric: tabular-nums; }
 .issue { color: var(--el-color-warning-dark-2); font-size: 13px; margin: 6px 0; }
 </style>

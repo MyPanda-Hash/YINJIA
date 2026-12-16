@@ -59,6 +59,14 @@ export function displayField(row, key, tt) {
   return translatable.has(key) && value ? tt(value) : value
 }
 
+// 服务端以 BOM 原编码返回；无结存记录返回 0，未取得库存不能显示为零。
+export function stockLabel(stock, row) {
+  const code = String(row.物料编码 || row.半成品编码 || '').trim()
+  const entry = stock[code]
+  if (entry?.当前库存 == null) return '—'
+  return [entry.当前库存, entry.库存单位].join(' ').trim()
+}
+
 // 各工作表始终从同一份完整结果生成，数字保留为数值，编码、批号、版本保留原文。
 export function scheduledWorkbook(payload, xlsx, tt, selection = []) {
   const identity = row => JSON.stringify([row.行id, row.工单号, row.工单行号])

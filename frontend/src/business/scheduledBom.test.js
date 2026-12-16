@@ -6,8 +6,21 @@ import en from '../i18n/locales/en.js'
 import ja from '../i18n/locales/ja.js'
 import {
   canQueryScheduled, canExportScheduled, scheduledFilters, scheduledOrders,
-  materialTables, issueFields, scheduledWorkbook,
+  materialTables, issueFields, scheduledWorkbook, stockLabel,
 } from './scheduledBom.js'
+
+test('库存按原编码显示全仓数量和库存单位，不扣需求或占用，未知与零分开', () => {
+  const stock = {
+    '0001': { 当前库存: 0, 库存单位: '支' },
+    'A**TB': { 当前库存: -2.5001, 库存单位: '个' },
+    'KG-1': { 当前库存: 1200, 库存单位: 'g' },
+  }
+  assert.equal(stockLabel(stock, { 物料编码: '0001' }), '0 支')
+  assert.equal(stockLabel(stock, { 物料编码: '1' }), '—')
+  assert.equal(stockLabel(stock, { 半成品编码: 'A**TB' }), '-2.5001 个')
+  assert.equal(stockLabel(stock, { 物料编码: ' KG-1 ', 单位: 'kg', 占用: 3, 行需求: 22 }), '1200 g')
+  assert.ok(materialTables.every(table => !table.columns.includes('当前库存')))
+})
 
 test('工单列表按行去重，保留同单多行和只有异常的行，不带入子件规格', () => {
   const a = { 行id: 1, 工单号: 'GD01', 工单行号: 2, 规格型号: '子件', 类别: '组装子件' }
