@@ -1,4 +1,7 @@
-// 生产工单弹窗和电脑独立页共用同一套纸面。
+import { parseWorkOrderCode } from './scanCode.js'
+import { COMPANY_CODE } from '../core/panel/companyCode.js'
+
+// 电脑端与手机端使用同一份物料表纸面。
 export const KIND_ASM = '组装'
 export const KIND_MIX = '混料'
 
@@ -182,4 +185,34 @@ export function sheetHtml(sheet, rows, opts = {}) {
 
   if (opts && opts.preview) return SHEET_CSS + PREVIEW_CSS + '<div class="wbs-wrap">' + inner + '</div>'
   return '<style>@page{size:A4 portrait;margin:10mm}</style>' + SHEET_CSS + inner
+}
+
+// 工单码带行时不回退到全单；手输单号则保留当前整单选行流程。
+export function resolveWoBomLookup(raw) {
+  const orderNo = String(raw ?? '').trim()
+  if (!orderNo) return { error: '请输入工单号' }
+  if (!orderNo.includes('@')) return { params: { orderNo } }
+  const [company, order, line] = orderNo.split('@').map(part => part.trim())
+  const q = parseWorkOrderCode(orderNo)
+  // 通用解析器会跳过空段，也兼容无公司前缀的旧码。派单时不可把错位字段当作行号。
+  if (company !== COMPANY_CODE || !order || !line || !q.ok || q.wo !== order ||
+      !Number.isSafeInteger(q.line) || q.line < 1 || q.line > 2147483647) {
+    return { error: '这个不是工单码（工单码格式：公司代码@工单号@行号）' }
+  }
+  return { params: { orderNo: q.wo, lineNo: q.line } }
+}
+
+// 排队成功不代表纸已经打出来。
+export function woBomStationFeedback(result, t) {
+  if (result?.queued === true) {
+    return {
+      ok: true,
+      text: tr(t, Number(result.cached) > 0
+        ? '已排队，打印电脑恢复连接后出纸'
+        : '已发送到车间打印电脑'),
+    }
+  }
+  const detail = String(result?.message || '').trim()
+  const fallback = tr(t, '未能发送到车间打印电脑，可在电脑端打印')
+  return { ok: false, text: detail ? detail + '。' + fallback : fallback }
 }

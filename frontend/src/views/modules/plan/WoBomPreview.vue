@@ -1,5 +1,5 @@
 <template>
-  <section class="bom-preview" :class="{ embedded }">
+  <section class="bom-preview" :class="{ embedded, station }">
     <header>
       <strong>{{ order.工单号 }} #{{ order.工单行号 }}</strong>
       <span>{{ order.产品编码 || order.物料编码 }} · {{ order.产品名称 }}</span>
@@ -18,7 +18,7 @@
                    :label="['#' + s.行序, s.编码, s.名称, s.规格, tt('单件用量') + ' ' + s.单件用量].filter(Boolean).join(' · ')" />
       </el-select>
     </div>
-    <div v-if="message" class="notice" role="alert">{{ message }}</div>
+    <div v-if="message" class="notice" :class="{ success: sent }" :role="sent ? 'status' : 'alert'">{{ message }}</div>
     <div v-loading="loading" class="paper">
       <div v-if="html" v-html="html" />
       <el-empty v-else-if="!loading && preview?.提示" :description="tt(preview.提示)" :image-size="64" />
@@ -28,7 +28,7 @@
       <el-button @click="load()">{{ tt('刷新') }}</el-button>
       <el-button v-if="embedded" @click="$emit('close')">{{ tt('关闭') }}</el-button>
       <el-button type="primary" :icon="Printer" :disabled="!canPrint" :loading="printing" @click="printSheet">
-        {{ tt('打印') }}
+        {{ tt(station ? '发到车间打印' : '打印') }}
       </el-button>
     </footer>
   </section>
@@ -43,9 +43,9 @@ import { printInPage } from '@core/panel/printChannel'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { errMsg, unwrapStrict } from '@/business/engine'
-import { KIND_ASM, KIND_MIX, semiChoices, sheetHtml } from '@/business/woBomSheet'
+import { KIND_ASM, KIND_MIX, semiChoices, sheetHtml, woBomStationFeedback } from '@/business/woBomSheet'
 
-const props = defineProps({ row: { type: Object, required: true }, embedded: Boolean })
+const props = defineProps({ row: { type: Object, required: true }, embedded: Boolean, station: Boolean })
 defineEmits(['close'])
 const user = useUserStore()
 const kind = ref(KIND_ASM)
@@ -53,6 +53,7 @@ const choices = ref([])
 const semiId = ref('')
 const preview = ref(null)
 const message = ref('')
+const sent = ref(false)
 const loading = ref(false)
 const printing = ref(false)
 const order = computed(() => preview.value?.工单 || props.row)
@@ -84,6 +85,7 @@ onActivated(() => {
 async function load(notice = '') {
   const id = ++generation
   preview.value = null
+  sent.value = false
   message.value = notice
   loading.value = true
   const row = props.row
@@ -110,14 +112,22 @@ async function printSheet() {
   const row = preview.value.工单
   const token = preview.value.预览标识
   printing.value = true
+  sent.value = false
   message.value = ''
   const done = () => { printing.value = false }
   try {
     const data = unwrapStrict(await request.post('/px/woBomSheet/print', {
-      目标: 'local', 工单号: row.工单号, 工单行号: row.工单行号, 行id: row.行id,
+      目标: props.station ? 'station' : 'local', 工单号: row.工单号, 工单行号: row.工单行号, 行id: row.行id,
       清单类型: kind.value, 子件行id: semiId.value, 预览标识: token,
     }))
     if (id !== generation || !allowed.value) { done(); return }
+    if (props.station) {
+      const result = woBomStationFeedback(data, tt)
+      sent.value = result.ok
+      message.value = result.text
+      done()
+      return
+    }
     if (data.预览标识 !== token || !data.纸面 || !data.明细?.length) {
       done()
       await load(tt('物料表已变更，请核对新预览后再打印'))
@@ -152,6 +162,9 @@ header span:last-child { margin-left: auto; }
 .semi { margin-bottom: 12px; }
 .semi .el-select { flex: 1; min-width: 0; }
 .notice { margin-bottom: 12px; color: var(--el-color-danger); }
+.notice.success { color: var(--el-color-success); }
+.station { padding: 12px; min-width: 0; }
+.station header, .station .semi, .station footer { flex-wrap: wrap; }
 .paper { min-height: 110px; max-height: 48vh; overflow: auto; background: #f5f7fa; }
 footer { justify-content: flex-end; padding-top: 14px; }
 footer .el-button { margin: 0; }

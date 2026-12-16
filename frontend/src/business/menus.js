@@ -476,6 +476,7 @@ export const menuTree = [
           //   · 「半成品打印」不再单独占一个菜单(2026-12-06 用户口径:「把扫码混料和半成品打印合并成
           //     扫码混料就行」):混料提交后自动进那一单的称重/打标页,补打从「扫码混料」页里的入口进
           //     (路由 /panelx/list/MOBILE_SEMI_PRINT|MOBILE_SEMI_PRINT/doc 仍然在,只是不在左栏菜单里)。
+          { code: 'mobileWoBomSheet', title: '工单物料表', path: '/panelx/list/MOBILE_WO_BOM_SHEET', panelCode: 'WO_BOM_SHEET', icon: 'Printer' },
           { code: 'mobileSemiPick', title: '半成品领料', path: '/panelx/list/MOBILE_SEMI_PICK', panelCode: 'SEMI_PICK', icon: 'Box' },
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。

@@ -6,9 +6,10 @@ import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.WoBomSheetService;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 电脑端物料表，两个入口共用同一份预览，打印不写站点队列。 */
+/** 两端共用物料表预览；电脑本机打印，手机交给车间打印站。 */
 @RestController
 @RequestMapping("/api/px/woBomSheet")
 public class WoBomSheetController {
@@ -16,9 +17,12 @@ public class WoBomSheetController {
     private final WoBomSheetService service;
     private final PanelPermissionService perm;
 
-    public WoBomSheetController(WoBomSheetService service, PanelPermissionService perm) {
+    private final PrintStationController station;
+
+    public WoBomSheetController(WoBomSheetService service, PanelPermissionService perm, PrintStationController station) {
         this.service = service;
         this.perm = perm;
+        this.station = station;
     }
 
     @GetMapping("/lines")
@@ -43,8 +47,21 @@ public class WoBomSheetController {
     public ApiResult<Map<String, Object>> print(@RequestBody PrintRequest body) {
         perm.requirePanelView(PANEL);
         perm.requireAnyPerm(PANEL, "打印", "print");
-        if (!"local".equals(body.目标())) throw new IllegalArgumentException("工单物料表请在电脑端打印");
-        return ApiResult.ok(service.forPrint(body.工单号(), body.工单行号(), body.行id(),
-                body.清单类型(), body.子件行id(), body.预览标识()));
+        boolean local = "local".equals(body.目标());
+        if (!local && !"station".equals(body.目标())) throw new IllegalArgumentException("无效的物料表打印目标");
+        Map<String, Object> verified = service.forPrint(body.工单号(), body.工单行号(), body.行id(),
+                body.清单类型(), body.子件行id(), body.预览标识());
+        if (local) return ApiResult.ok(verified);
+
+        // Only dispatch the server-generated version that matched the preview token.
+        Map<String, Object> job = new LinkedHashMap<>();
+        job.put("类型", WoBomSheetService.KIND_MIX.equals(verified.get("清单类型"))
+                ? PrintStationController.WO_MIX_TABLE : PrintStationController.WO_ASM_TABLE);
+        job.put("工单号", body.工单号());
+        job.put("工单行号", body.工单行号());
+        job.put("纸面", verified.get("纸面"));
+        job.put("明细", verified.get("明细"));
+        job.put("来源", "woBomSheet");
+        return ApiResult.ok(station.sendWorkOrderBomSheet(job));
     }
 }

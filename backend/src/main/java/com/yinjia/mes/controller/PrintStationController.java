@@ -142,6 +142,9 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
      * <p>⚠ 只登记**已经能打出来的**类型:没接通的报表不进这里 ——
      * 面板上出现一个勾了却没反应的选项,比没有这个选项更糟。
      */
+    // 修订后的派单键独立于已下线版本，旧的缓存任务保持隔离。
+    static final String WO_ASM_TABLE = "WO_ASM_TABLE";
+    static final String WO_MIX_TABLE = "WO_MIX_TABLE";
     private static final Map<String, String> PRINT_TYPES = new LinkedHashMap<>();
     static {
         PRINT_TYPES.put("PICK_SLIP", "生产领料单");
@@ -158,6 +161,8 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
         //     代理端按任务里的 `标签` 数组逐张画(每张自带 二维码图)。
         PRINT_TYPES.put(FinishLabelService.TYPE, "成品打码");
         PRINT_TYPES.put("SEMI_LABEL", "半成品标识卡");
+        PRINT_TYPES.put(WO_ASM_TABLE, "组装物料表");
+        PRINT_TYPES.put(WO_MIX_TABLE, "混料物料表");
     }
     /**
      * **纸上不打二维码**的打印类型(2026-11-16 用户口径:「二维码也不用打了」)。
@@ -173,7 +178,7 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
      * 而且一张任务里有多张标签、每张各带自己的码(见 {@code 标签} 透传)。
      */
     private static final Set<String> NO_QR_TYPES = Set.of(
-            "OTHER_PICK_SLIP", "OTHER_RET_SLIP", "MAT_RET_SLIP");
+            "OTHER_PICK_SLIP", "OTHER_RET_SLIP", "MAT_RET_SLIP", WO_ASM_TABLE, WO_MIX_TABLE);
     /** 手机端没带 {@code 类型} 时的默认值(旧调用方兼容;现役只有领料单会入队) */
     private static final String DEFAULT_TYPE = "PICK_SLIP";
 
@@ -297,15 +302,16 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
     @PostMapping("/enqueue")
     public ApiResult<Map<String, Object>> enqueue(@RequestBody Map<String, Object> body) {
         perm.requirePanelView(PANEL_SELF);
-        // 旧物料表类型不能落到 typeOf 的默认领料单分支。
+        // 物料表只允许由专用接口验权并重算纸面后入队。
         String requested = str(body.get("类型")).toUpperCase(Locale.ROOT);
         if (FinishLabelService.TYPE.equals(requested)
                 || (body.get("标签") instanceof List<?> labels && labels.stream()
                     .anyMatch(o -> o instanceof Map<?,?> l && l.containsKey("成品卡图"))))
             throw new IllegalArgumentException("成品标示卡请从成品打码页面打印");
-        if (Set.of("WO_ASM_BOM_SHEET", "WO_MIX_BOM_SHEET").contains(requested)
-                || "woBomSheet".equalsIgnoreCase(str(body.get("来源")))) {
-            throw new IllegalArgumentException("工单物料表请在电脑端打印");
+        if (Set.of("WO_ASM_BOM_SHEET", "WO_MIX_BOM_SHEET", WO_ASM_TABLE, WO_MIX_TABLE).contains(requested)
+                || "woBomSheet".equalsIgnoreCase(str(body.get("来源")))
+                || (body.get("纸面") instanceof Map<?, ?> sheet && "A4_TABLE".equals(sheet.get("版式")))) {
+            throw new IllegalArgumentException("工单物料表请从工单物料表页面打印");
         }
         return ApiResult.ok(enqueueFor(body));
     }
@@ -313,6 +319,13 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
     /** 成品任务只接受服务端核算并渲染的箱码，不能从通用入队接口自行拼装。 */
     @Override
     public Map<String,Object> sendFinishLabels(Map<String,Object> job) {
+        return enqueueFor(job);
+    }
+
+    Map<String, Object> sendWorkOrderBomSheet(Map<String, Object> job) {
+        if (!Set.of(WO_ASM_TABLE, WO_MIX_TABLE).contains(str(job.get("类型")))) {
+            throw new IllegalArgumentException("无效的物料表打印类型");
+        }
         return enqueueFor(job);
     }
 

@@ -339,6 +339,10 @@ const routes = [
         meta: { title: '半成品打印单', code: 'mobileSemiPrintDoc', panelCode: 'SEMI_PRINT' },
       },
       {
+        path: 'panelx/list/MOBILE_WO_BOM_SHEET', component: () => import('@/views/mobile/MobileWoBomSheet.vue'),
+        meta: { title: '工单物料表', code: 'mobileWoBomSheet', panelCode: 'WO_BOM_SHEET' },
+      },
+      {
         path: 'panelx/list/MOBILE_SEMI_PICK', component: () => import('@/views/mobile/MobileSemiPick.vue'),
         meta: { title: '半成品领料', code: 'mobileSemiPick', panelCode: 'SEMI_PICK' },
       },
@@ -464,8 +468,8 @@ router.beforeEach((to) => {
     return [SUPPLIER_HOME, SUPPLIER_DELIVERY_HOME].includes(to.path) ? true : SUPPLIER_HOME
   }
   if (to.path !== '/login' && !user.isLogin) return '/login'
-  // 旧手机链接不能落到通用 PanelxList，电脑物料表也不在移动模式开放。
-  if (to.params.panelCode === 'MOBILE_WO_BOM_SHEET' || (MOBILE && to.meta.panelCode === 'WO_BOM_SHEET')) return HOME
+  // 手机进入扫码页面，电脑独立页保持原入口。
+  if (to.params.panelCode === 'MOBILE_WO_BOM_SHEET' || (MOBILE && to.meta.code === 'woBomSheet')) return HOME
   if (to.meta.requireAdmin && !user.isAdmin) return HOME
   // 按登录用户身上的布尔位守卫(2026-10-25):组织架构授权的页面(供应商权限配置)不是 adminOnly,
   // 判定读 user[meta.permKey](canConfigSupplierAccount),与菜单项 permKey 同源。

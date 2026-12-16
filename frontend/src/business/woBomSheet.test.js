@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   colPercents,
   semiChoices,
-  sheetHtml,
+  sheetHtml, resolveWoBomLookup, woBomStationFeedback,
 } from './woBomSheet.js'
 
 /** 服务端真实形状的组装纸面(8 列,与 WoBomSheetService.ASM_COLUMNS 同序) */
@@ -179,4 +179,20 @@ test('同编码半成品按子件行区分', () => {
     子件行id: 100 + n, 行序: n, 编码: 'X**TB', 单件用量: n,
   })) })
   assert.deepEqual(options.map(s => [s.子件行id, s.行序, s.单件用量]), [['101', 1, 1], ['102', 2, 2]])
+})
+
+test('物料表扫码按二维码精确定位；手输单号查询整单', () => {
+  assert.deepEqual(resolveWoBomLookup('  GD-2026-10-0221 '), { params: { orderNo: 'GD-2026-10-0221' } })
+  assert.deepEqual(resolveWoBomLookup('0@GD-2026-10-0221@1002'), { params: { orderNo: 'GD-2026-10-0221', lineNo: 2 } })
+  assert.equal(resolveWoBomLookup('0@GD-2026-10-0221@1002@M@LL-2026-12-0007').params.lineNo, 2)
+  for (const invalid of ['', '0@GD-2026-10-0221@1000', '0@GD-2026-10-0221@x', 'AA@BA@1002',
+    '9@GD-1@1002', 'GD-1@1002', '0@GD-1@@1002', '0@@GD-1@1002', '0@GD-1@9999999999999999']) {
+    assert.ok(resolveWoBomLookup(invalid).error)
+  }
+})
+test('车间打印反馈区分发送、离线排队和未发送', () => {
+  assert.deepEqual(woBomStationFeedback({ queued: true, cached: 0 }), { ok: true, text: '已发送到车间打印电脑' })
+  assert.deepEqual(woBomStationFeedback({ queued: true, cached: 1 }), { ok: true, text: '已排队，打印电脑恢复连接后出纸' })
+  assert.deepEqual(woBomStationFeedback({ queued: false, message: '未配置打印站' }),
+    { ok: false, text: '未配置打印站。未能发送到车间打印电脑，可在电脑端打印' })
 })
