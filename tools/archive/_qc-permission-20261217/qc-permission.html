@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8">
+<title>QC summary · permission regression</title>
+<div id="test" style="height:410px"></div>
+<script type="module">
+import {createApp, h} from 'vue'
+import {createRouter,createWebHashHistory} from 'vue-router'
+import ElementPlus from 'element-plus'
+import 'element-plus/dist/index.css'
+import {i18n,ensureLocalePack} from '/src/i18n/index.js'
+import request from '/src/core/request.js'
+import Summary from '/src/views/modules/qc/QcMaterialSummary.vue'
+const lang = new URL(location.href).searchParams.get('lang') || 'zh-CN'
+await ensureLocalePack(lang)
+i18n.global.locale.value = lang
+let n=0
+request.defaults.adapter=async config=>({status:200,headers:{},config,data:
+  config.url !== '/qc/materialSummary' ? {code:200,data:{}} :
+  ++n === 1 ? {code:403,message:'denied'} : {code:200,data:[{物料编码:'QC-SAMPLE',物料名称:'Sample',记录数:5,已完成检验:4,合格:3,不合格:1}]}})
+const router = createRouter({history:createWebHashHistory(),routes:[{path:'/',component:Summary}]})
+createApp({render:()=>h(Summary,{self:lang==='ja'})}).use(router).use(i18n).use(ElementPlus).mount('#test')
+</script>

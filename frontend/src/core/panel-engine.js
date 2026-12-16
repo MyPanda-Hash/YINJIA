@@ -7,6 +7,13 @@ export function errMsg(e) {
   return e?.response?.data?.message || e?.message || String(e)
 }
 
+// 面板查询被拒时显示已翻译的权限提示，避免把后端拼入提示的面板编码送去翻译。
+export function panelViewError(error, tt, fallback) {
+  if (error?.code === 403) return tt('无查看该面板的权限')
+  if (Number.isInteger(error?.code) && error.message) return error.message
+  return tt(fallback)
+}
+
 /**
  * 严格解包:服务端的"body-code"错误(HTTP 200 + code != 200)一律抛出。
  *

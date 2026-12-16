@@ -25,7 +25,8 @@ public class QcMaterialSummary {
             case "QC_SELF_INSP_REC_DETAIL" -> "dbo.v_qc_self_insp_rec_detail";
             default -> throw new IllegalArgumentException("请选择来料或自制检验明细表");
         };
-        permissions.requirePanelView(panelCode);
+        // 两张汇总各自跟随明细菜单，不能用同模块参照的读取权限查看另一类检验结果。
+        permissions.requireAnyPerm(panelCode, "查看检验数据汇总", "view");
         if (start != null && end != null && start.isAfter(end)) {
             throw new IllegalArgumentException("开始日期不能晚于结束日期");
         }

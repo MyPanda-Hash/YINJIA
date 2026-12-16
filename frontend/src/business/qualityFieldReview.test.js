@@ -10,6 +10,13 @@ import { en, ja } from '../i18n/qualityFieldReview.js'
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
 const signatures = (code) => qcSheetCfgs[code].rows.filter((r) => r.kind === 'section' && r.sign)
 
+test('品质汇总和研发组装清单先检查响应业务码，汇总失败时不显示全零统计', () => {
+  const summary = read('../views/modules/qc/QcMaterialSummary.vue')
+  assert.match(summary, /unwrapStrict\(await request\.get\('\/qc\/materialSummary'/)
+  assert.match(summary, /v-if="!error && !loading" class="totals"/)
+  assert.match(read('../core/rd/useProductAssembly.js'), /unwrapStrict\(await request\.get\('\/rd\/product\/assemblyBom'/)
+})
+
 test('质量报告各段日期独立，紧急放行原因仍用系统日期', () => {
   let manual = 0
   for (const code of ['QC_BHG', 'QC_BHC', 'QC_BHZ', 'QC_BHCP', 'QC_SCY', 'QC_LYB', 'QC_SCP']) {

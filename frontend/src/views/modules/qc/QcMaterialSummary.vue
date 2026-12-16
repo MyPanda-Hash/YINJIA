@@ -10,7 +10,7 @@
       <el-button type="primary" size="small" :loading="loading" @click="load">{{ tt('查询') }}</el-button>
       <el-button size="small" @click="router.push('/panelx/list/' + panel)">{{ tt('查看明细表') }}</el-button>
     </header>
-    <div class="totals">
+    <div v-if="!error && !loading" class="totals">
       <span v-for="key in counts" :key="key">{{ tt(key) }} <b>{{ totals[key] }}</b></span>
       <small>{{ tt('按单据日期和物料汇总，仅统计已完成检验的合格与不合格记录。') }}</small>
     </div>
@@ -28,6 +28,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import request from '@/core/request'
+import { panelViewError, unwrapStrict } from '@core/panel-engine'
 import { tt } from '@/i18n'
 
 const props = defineProps({ self: Boolean })
@@ -53,12 +54,12 @@ async function load() {
   rows.value = []
   error.value = ''
   try {
-    const { data } = await request.get('/qc/materialSummary', {
+    const data = unwrapStrict(await request.get('/qc/materialSummary', {
       params: { panelCode: panel.value, start: range.value?.[0], end: range.value?.[1] },
-    })
-    if (id === seq) rows.value = data || []
+    }))
+    if (id === seq) rows.value = Array.isArray(data) ? data : []
   } catch (e) {
-    if (id === seq) error.value = e.message || tt('加载失败')
+    if (id === seq) error.value = panelViewError(e, tt, '加载失败')
   } finally {
     if (id === seq) loading.value = false
   }

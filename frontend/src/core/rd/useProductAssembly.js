@@ -1,6 +1,7 @@
 import { h, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/core/request'
+import { panelViewError, unwrapStrict } from '@core/panel-engine'
 import { tt } from '@/i18n'
 import { assemblyPatch, assemblyVersions, automaticVersion } from './productAssembly.js'
 
@@ -38,7 +39,7 @@ export function useProductAssembly(props, emit) {
     const current = () => turn === revision && head === props.head && props.editable &&
       code === String(head.产品编号 ?? '').trim()
     try {
-      const { data } = await request.get('/rd/product/assemblyBom', { params: { code } })
+      const data = unwrapStrict(await request.get('/rd/product/assemblyBom', { params: { code } }))
       if (!current()) return false
       const versions = assemblyVersions(data)
       const preferred = automaticVersion(versions)
@@ -64,7 +65,7 @@ export function useProductAssembly(props, emit) {
       return true
     } catch (err) {
       if (current() && err !== 'cancel' && err !== 'close') {
-        ElMessage.warning(tt('组装清单查询失败，可重新带入或手工填写'))
+        ElMessage.warning(panelViewError(err, tt, '组装清单查询失败，可重新带入或手工填写'))
       }
       return false
     }

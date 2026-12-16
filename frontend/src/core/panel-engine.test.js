@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { unwrap, unwrapStrict, errMsg } from './panel-engine.js'
+import { unwrap, unwrapStrict, errMsg, panelViewError } from './panel-engine.js'
 
 /**
  * 这组断言守的是 2026-09-22 用户报的既有行为:
@@ -15,6 +15,13 @@ import { unwrap, unwrapStrict, errMsg } from './panel-engine.js'
  *  · 所以要有"严格解包":body code != 200 一律当错误抛出,交给各页既有的 catch → ElMessage 显示原因。
  */
 const denied = { code: 403, message: '当前角色无该面板的查看权限：BOM', data: null }
+
+test('面板查询权限错误用固定译名，网络错误用当前查询提示，正常空表保留空数组', () => {
+  const tt = key => ({ 无查看该面板的权限: 'No access', 加载失败: 'Load failed' })[key]
+  assert.throws(() => unwrapStrict(denied), error => panelViewError(error, tt, '加载失败') === 'No access')
+  assert.equal(panelViewError(new Error('Network Error'), tt, '加载失败'), 'Load failed')
+  assert.deepEqual(unwrapStrict({ code: 200, data: [] }), [])
+})
 
 test('unwrapStrict:body code 403 抛错,并带上后端原因', () => {
   let err = null

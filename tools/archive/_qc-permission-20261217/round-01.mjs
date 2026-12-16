@@ -1,0 +1,5 @@
+const task=await createTaskSpace('release-20261217-0032')
+const page=task.page('p1')
+await page.goto('http://localhost:5173/qc-permission-1217.html?lang=en')
+await page.waitForSelector('.material-summary .el-alert',{timeout:10000}).catch(()=>{})
+console.log((await page.snapshot()).slice(0,900))

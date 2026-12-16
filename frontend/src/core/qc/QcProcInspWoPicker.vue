@@ -153,6 +153,7 @@
 import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
+import { panelViewError, unwrapStrict } from '@core/panel-engine'
 import { tt } from '@/i18n'
 import { productionOptions } from './moldStandards.js'
 
@@ -222,16 +223,19 @@ async function load(page) {
   cur.value = null
   rows.value = []
   try {
-    const res = await request.get(`${base.value}/woLines`, {
+    const data = unwrapStrict(await request.get(`${base.value}/woLines`, {
       params: { keyword: keyword.value, pageNo: pageNo.value, pageSize },
-    })
+    }))
     if (seq !== loadSeq) return
     // 展开未锁定版本的候选，但仍按服务端工单行数分页。其它检验面板保持原有的一行一单。
-    rows.value = isFirst.value ? productionOptions(res.data) : (res.data?.list || [])
-    total.value = res.data?.totalSize || 0
-    gateMeta.value = res.data?.gate || {}
+    rows.value = isFirst.value ? productionOptions(data) : (data?.list || [])
+    total.value = data?.totalSize || 0
+    gateMeta.value = data?.gate || {}
   } catch (error) {
-    if (seq === loadSeq) ElMessage.error(error?.message || tt('生产工单行加载失败'))
+    if (seq !== loadSeq) return
+    total.value = 0
+    gateMeta.value = {}
+    ElMessage.error(panelViewError(error, tt, '生产工单行加载失败'))
   } finally {
     if (seq === loadSeq) loading.value = false
   }
@@ -283,14 +287,14 @@ async function submit(extra) {
   if (!cur.value || saving.value || loading.value || expired.value) return
   saving.value = true
   try {
-    const res = await request.post(`${base.value}/fromWoLine`, {
+    const data = unwrapStrict(await request.post(`${base.value}/fromWoLine`, {
       工单号: cur.value['工单号'],
       工单行号: cur.value['工单行号'],
       ...(isFirst.value ? { 工艺清单单号: cur.value.工艺清单单号 || '' } : {}),
       ...extra,
-    })
+    }))
     emit('update:modelValue', false)
-    emit('picked', res.data || {})
+    emit('picked', data || {})
   } catch (error) {
     ElMessage.error(error?.message || (isFirst.value ? tt('生成首件检验单失败')
       : (isAsm.value ? tt('生成出货检验（表观）失败') : tt('生成出货检验（功能）失败'))))
