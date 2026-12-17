@@ -2716,6 +2716,12 @@
       :doc-no="puPrintNo"
       :with-amount="puPrintAmount"
     />
+    <!-- 销售出库单·出货单打印弹窗(2026-12-17):纸型/方向可选,默认跟随打印机 -->
+    <ShipNotePrintDialog
+      v-model="shipNoteVisible"
+      :doc="shipNoteDoc"
+      :lines="shipNoteLines"
+    />
 
     <DetailMaintainDialog v-model="maintainVisible" :panel-code="panelCode" :row="maintainRow" @saved="onMaintainSaved" />
     <!-- 字段管理(动态字段/备用列池):绑定/停用自定义字段(入口按「自定义字段」权限显隐) -->
@@ -3087,6 +3093,8 @@ import GenerateLinesDialog from './GenerateLinesDialog.vue'
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
 // 合单送货单打印弹窗(2026-12-07):选单 → 勾行/填赠品数量 → 一张合并送货单
 import MergedDeliveryNoteDialog from './MergedDeliveryNoteDialog.vue'
+// 出货单打印弹窗(2026-12-17):纸型/方向可选(自动跟随打印机 / 241×140 联单横纵 / A4 横纵)
+import ShipNotePrintDialog from './ShipNotePrintDialog.vue'
 import NewVoucherDialog from './NewVoucherDialog.vue'
 import ApprovalHistoryDialog from './ApprovalHistoryDialog.vue'
 import SelectVoucherDialog from './SelectVoucherDialog.vue'
@@ -3166,7 +3174,7 @@ const unsavedGuard = useUnsavedStore()
 // ── 纸质单据/标签打印:统一由面板 runtime 下发,本组件不直接依赖 business/print-formats ──
 const {
   printPuOrder, printQcReturn, printProductCards, printLocationCards,
-  printPuOrderNoAmount, woQrText, printShipNote,
+  printPuOrderNoAmount, woQrText,
 } = engine
 
 // 语言热切换:仅重拉面板配置(字段标签/面板名/列别名随 Accept-Language 更新),
@@ -6818,6 +6826,14 @@ const puPrintVisible = ref(false)
 const puPrintNo = ref('')
 /** 打开时默认版式:true=有金额(打印采购订单),false=无金额(打印订单无金额) */
 const puPrintAmount = ref(true)
+/**
+ * 销售出库单·出货单打印弹窗(2026-12-17):先取头+明细,再由弹窗选纸型/方向出纸。
+ * 原来这里是直接 printShipNote(doc, lines) ⇒ 只能吃模板写死的 9.5×5.5 横向,
+ * 打印机首选项里改纵向/横向完全不生效(用户报「竖着打印,设置打印机横纵也不行」)。
+ */
+const shipNoteVisible = ref(false)
+const shipNoteDoc = ref({})
+const shipNoteLines = ref([])
 /**
  * 走「可编辑打印弹窗」的采购订单面板族 —— 与 MATERIAL_LABEL_PANELS 同口径:
  * 供应商采购打印(SUPPLIER_PU_ORDER)与采购订单(PU_ORDER)是同一张 bd_pu_order 的两个面板编码,
@@ -13950,7 +13966,10 @@ async function onButton(action) {
       const doc = res?.data || {}
       const lines = Object.values(res?.detailData || {})[0] || []
       if (!(lines || []).length) return ElMessage.warning(tt('当前单据没有可打印的明细行'))
-      printShipNote(doc, lines)
+      // 2026-12-17:先进弹窗选纸型/方向(默认跟随打印机),不再拿模板写死的 9.5×5.5 直接出纸
+      shipNoteDoc.value = doc
+      shipNoteLines.value = lines
+      shipNoteVisible.value = true
     } catch (e) {
       ElMessage.error(engine.errMsg(e) || tt('打印失败'))
     }

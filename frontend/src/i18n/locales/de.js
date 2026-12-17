@@ -1,6 +1,11 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '展开批次明细': 'Chargendetails anzeigen',
+    '收起批次明细': 'Chargendetails ausblenden',
+    '个批次': 'Charge(n)',
+    '同一行号已打印的批次已汇总，点击行号展开看明细': 'Gedruckte Chargen derselben Zeilennummer sind zusammengefasst; klicken Sie auf die Zeilennummer, um die Details aufzuklappen',
+    '多个': 'Mehrere',
     '待处理': 'Ausstehend',
     '（界面上已隐藏）': ' (in der Oberfläche ausgeblendet)',
     // ---- 角色字段视图第二轮:序号排序 + 角色模板(从整体复制 / 套用到另一角色)----

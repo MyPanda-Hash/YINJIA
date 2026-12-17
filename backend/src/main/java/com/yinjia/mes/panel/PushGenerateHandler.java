@@ -1865,26 +1865,18 @@ public class PushGenerateHandler implements PanelActionHandler {
         }
         targetHead.put(dateLabel, java.time.LocalDate.now().toString());
 
-        // —— 批次号:2026-12-15 起**按明细行(物料)**取号,合单也是每行一个号 ——
-        //   (合单 = N 张采购订单的行并进同一张;货是同一个物料的多张订单一起到,同物料仍共用一个号)
-        // 2026-12-15 修复:合单生单界面每张来源单各有一个「预填可改」的批次号输入框,
-        // 前端随 docs[].batchNo 提交;这里按**来源单**认人工号(此前只认整单一个 batchNoOverride,
-        // 合单时前端又没传 ⇒ 改号等于白改,暂收单落的是自动号)。顶层 batchNoOverride 仍作兜底。
+        // —— 批次号:2026-12-17 起合单生单**整单一个统一批次号** ——
+        //   用户口径「合单生单改成一个统一的批次号(不要像现在这样根据采购订单分开来),
+        //   一个批次号就可以管控整个生单。已打印的按之前的逻辑不变」{
+        //   整张合单的**未打印量**共用顶层 batchNoOverride(前端对话框顶部那一个「预填可改」输入框);
+        //   已打印行仍按标签号、同物料恰好一个已打印号时未打印量仍并到标签号(批号分账口径不变);
+        //   没填人工号 ⇒ 第一个未打印行按其物料当天现取一次,后面所有未打印行共用这一个号,
+        //   不再按来源订单/物料各取一个。
         String manual = str(batchNoOverride);
         if (manual.length() > BATCH_NO_MAX) {
             throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + manual);
         }
-        Map<String, String> manualBySource = new LinkedHashMap<>();
-        for (Map<String, Object> doc : docs) {
-            String srcNo = str(doc.get("sourceNo"));
-            String bn = str(doc.get("batchNo"));
-            if (bn.isEmpty()) continue;
-            if (bn.length() > BATCH_NO_MAX) {
-                throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + bn);
-            }
-            manualBySource.put(srcNo, bn);
-        }
-        Map<String, String> allocByMaterial = new LinkedHashMap<>();
+        String unifiedBatch = manual;
         // 同一物料重复使用旧批次号:只提示、不拦截(用户口径 2026-12-15「可以重复生同一个批次号」)
         List<String> batchTips = new ArrayList<>();
         java.util.Set<String> seenBatchTip = new java.util.HashSet<>();
@@ -1901,22 +1893,22 @@ public class PushGenerateHandler implements PanelActionHandler {
                 if (v != null) row.put(m.get("to"), v);
             }
             row.put(tgtQtyLabel, round2(p.qty()));
-            // 本行批次号(2026-12-16 口径):
-            //   ① 已打印隔离行 = **标签上的号**(纸已贴,人工号不许覆盖);
-            //   ② 该物料本次只有一个已打印号 ⇒ **未打印量用这个号**(用户口径「批次号是取已打印批次号」);
-            //   ③ 否则未打印量按物料现取号(人工在对话框里填了就用填的)。
+            // 本行批次号(2026-12-17 口径):
+            //   ① 已打印隔离行 = **标签上的号**(纸已贴,人工号不许覆盖 —— 已打印逻辑不变);
+            //   ② 该物料本次只有一个已打印号 ⇒ **未打印量用这个号**(批号分账口径不变);
+            //   ③ 其余未打印量全部共用整张合单的统一号(人工填了就用人工号,没填就首个未打印行现取一次)。
             String code = str(firstOf(p.item(), SRC_CODE_FIELDS));
             String printedBatch = isIsolatedKey(p.lineKey()) && p.row() != null
                     ? str(p.row().get("批次号")) : "";
-            // 人工号按**来源单**取(每张来源单顶部的「预填可改」输入框);整单兜底 batchNoOverride 兼容老调用方
-            String rowManual = manualBySource.getOrDefault(p.sourceNo(), manual);
             String rowBatch;
             if (!printedBatch.isEmpty()) rowBatch = printedBatch;
             else if (mergedBatchOfMaterial.containsKey(code)) rowBatch = mergedBatchOfMaterial.get(code);
-            else if (!rowManual.isEmpty()) rowBatch = rowManual;
-            else rowBatch = allocByMaterial.computeIfAbsent(code, k -> batchService.nextBatchNo(k));
+            else {
+                if (unifiedBatch.isEmpty()) unifiedBatch = batchService.nextBatchNo(code);
+                rowBatch = unifiedBatch;
+            }
             boolean manualUsed = printedBatch.isEmpty() && !mergedBatchOfMaterial.containsKey(code)
-                    && !rowManual.isEmpty();
+                    && !manual.isEmpty();
             if (manualUsed && !code.isEmpty() && seenBatchTip.add(rowBatch + "\u0001" + code)) {
                 String prior = batchService.priorBatchDoc(code, rowBatch);
                 if (!prior.isEmpty()) {

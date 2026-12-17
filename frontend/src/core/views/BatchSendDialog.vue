@@ -170,15 +170,35 @@
         <div class="bsd-printed-title">
           {{ tt('已打印待生单') }}
           <span class="bsd-tip">{{ tt('勾选即按该行自己的批次号生单（标签上的号原样沿用；同一物料多批号可各出一行，但不能同时带未打印量）') }}</span>
+          <span class="bsd-tip">{{ tt('同一行号已打印的批次已汇总，点击行号展开看明细') }}</span>
         </div>
-        <el-table ref="printedRef" :data="printedRows" row-key="lineKey" border size="small"
+        <!-- 已打印层(2026-12-17 用户口径「已打印的相同行号能不能先做个汇总,有个扩展点击可以看所有的详情」):
+             同一个订单行(同一行号)打了多张材料码 ⇒ 默认只显示一行汇总,点行号上的箭头展开全部批次;
+             单行组不折叠。展开态用 expandedPrintedKeys 记,重新加载数据时重置。 -->
+        <el-table ref="printedRef" :data="printedViewRows" row-key="lineKey" border size="small"
           :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked"
           @cell-dblclick="onRowDblclick">
-          <el-table-column type="selection" width="38" :selectable="rowSelectable" />
-          <el-table-column prop="行号" :label="tt('行号')" width="44" />
+          <!-- 勾选态跨折叠保留:先展开勾了几个批次再收起来,合计/生单仍认那几个批次 -->
+          <el-table-column type="selection" width="38" :selectable="rowSelectable" reserve-selection />
+          <el-table-column prop="行号" :label="tt('行号')" width="86">
+            <template #default="{ row }">
+              <el-button v-if="row.__group" link type="primary" size="small" class="bsd-group-toggle"
+                :title="isPrintedGroupOpen(row) ? tt('收起批次明细') : tt('展开批次明细')"
+                @click="togglePrintedGroup(row)">
+                <el-icon class="bsd-group-caret" :class="{ 'is-open': isPrintedGroupOpen(row) }"><ArrowRight /></el-icon>
+                <span>{{ row['行号'] }}</span>
+              </el-button>
+              <span v-else class="bsd-group-child">{{ row['行号'] }}</span>
+            </template>
+          </el-table-column>
           <!-- 已打印这一层只多「批次号」一列(2026-12-04 用户口径:「已打印的区别就是批次号是由供应商过来的,
                别的都要一样」)—— 它是材料码/供应商带过来的号,原行那层没有这个号。 -->
-          <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
+          <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.__group" :title="row.__batchNos.join('、')">{{ row.__count }} {{ tt('个批次') }}</span>
+              <span v-else>{{ row['批次号'] }}</span>
+            </template>
+          </el-table-column>
           <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
           <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="100" show-overflow-tooltip />
           <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="82" show-overflow-tooltip />
@@ -207,11 +227,12 @@
             </template>
           </el-table-column>
           <el-table-column :label="tt('可送上限')" width="76" align="right">
-            <template #default="{ row }">{{ capOf(row) }}</template>
+            <template #default="{ row }">{{ row.__group ? row['可送上限'] : capOf(row) }}</template>
           </el-table-column>
           <el-table-column v-if="showWhBin" :label="tt('仓库')" width="106">
             <template #default="{ row }">
-              <el-select v-model="whOf[row.lineKey]" size="small" filterable clearable
+              <span v-if="row.__group">{{ groupWhOf(row) || '—' }}</span>
+              <el-select v-else v-model="whOf[row.lineKey]" size="small" filterable clearable
                          :disabled="pickRowLocked(printedKeys, row.lineKey)"
                          :placeholder="tt('选择仓库')" style="width: 96px" @change="onWhChange(row)">
                 <el-option v-for="w in whSrc.warehouses" :key="w.code || w.name" :label="w.name" :value="w.name" />
@@ -220,7 +241,8 @@
           </el-table-column>
           <el-table-column v-if="showWhBin" :label="tt('仓位')" width="106">
             <template #default="{ row }">
-              <el-select v-model="binOf[row.lineKey]" size="small" filterable clearable
+              <span v-if="row.__group">{{ groupBinOf(row) || '—' }}</span>
+              <el-select v-else v-model="binOf[row.lineKey]" size="small" filterable clearable
                          :disabled="!whOf[row.lineKey] || pickRowLocked(printedKeys, row.lineKey)"
                          :placeholder="whOf[row.lineKey] ? tt('选择仓位') : tt('先选仓库')" style="width: 120px">
                 <el-option v-for="b in binsOfLine(row)" :key="b.code" :label="b.code" :value="b.code" />
@@ -229,20 +251,23 @@
           </el-table-column>
           <el-table-column :label="tt('本次送料数量')" width="116">
             <template #default="{ row }">
-              <el-input-number v-model="qtyOf[row.lineKey]" :min="0" :max="capOf(row)" :controls="false"
+              <span v-if="row.__group" class="bsd-group-sum">{{ sumRowsMap(row.__rows, qtyOf) }}</span>
+              <el-input-number v-else v-model="qtyOf[row.lineKey]" :min="0" :max="capOf(row)" :controls="false"
                 :disabled="!(capOf(row) > 0) || pickRowLocked(printedKeys, row.lineKey)"
                 :precision="precisionOf(row)" style="width: 96px" />
             </template>
           </el-table-column>
           <el-table-column v-if="giftEnabled" :label="tt('赠品数量')" width="104">
             <template #default="{ row }">
-              <el-input-number v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
+              <span v-if="row.__group" class="bsd-group-sum">{{ sumRowsMap(row.__rows, giftOf, 2) }}</span>
+              <el-input-number v-else v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
                 :disabled="!(capOf(row) > 0) || pickRowLocked(printedKeys, row.lineKey)"
                 style="width: 92px" />
             </template>
           </el-table-column>
           <!-- 状态(2026-12-04 用户口径「已打印也要有状态,已打印只是标识」):
-               状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作为标识挂在前面,不占状态位。 -->
+               状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作为标识挂在前面,不占状态位。
+               汇总行沿用同一套状态字段(全部完成/全部占用/仍有可送)。 -->
           <el-table-column :label="tt('状态')" width="120" align="center">
             <template #default="{ row }">
               <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
@@ -254,8 +279,19 @@
               </template>
             </template>
           </el-table-column>
-          <el-table-column prop="打印单号" :label="tt('打印单号')" min-width="110" show-overflow-tooltip />
-          <el-table-column prop="打印时间" :label="tt('打印时间')" width="130" show-overflow-tooltip />
+          <el-table-column prop="打印单号" :label="tt('打印单号')" min-width="110" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.__group" :title="row.__printDocs.join('、')">{{
+                row.__printDocs.length ? `${row.__printDocs.length} ${tt('张打印单')}` : '—' }}</span>
+              <span v-else>{{ row['打印单号'] }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="打印时间" :label="tt('打印时间')" width="130" show-overflow-tooltip>
+            <template #default="{ row }">
+              <span v-if="row.__group">{{ row.__latestPrintTime || '—' }}</span>
+              <span v-else>{{ row['打印时间'] }}</span>
+            </template>
+          </el-table-column>
         </el-table>
       </div>
     </div>
@@ -274,11 +310,14 @@
 <script setup>
 import { computed, nextTick, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { ArrowRight } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 // 生单行构造:勾选是权威(未勾选的行不生成)—— 纯函数,见 core/selection/batchSendLines.js
 // 可送上限同源纯函数 overAllowance(2026-09-22 口径:按订单全部数量算,超送最高 50%)
 import { buildBatchSendLines, defaultPickKeys, sumPickedQty, overAllowance } from '@core/selection/batchSendLines'
+// 已打印层同一行号先汇总、点开看明细(2026-12-17):分组/求和/拍平都是纯函数,见 batchPrintedGroups.js
+import { buildPrintedViewRows, groupPrintedRows, sumRowsMap } from '@core/selection/batchPrintedGroups'
 // 金蝶行级执行量(2026-11-27 客户口径):与合单生单共用同一份纯函数(有单测)
 // 生单时的「仓库 / 仓位」预填(2026-11-13 用户口径):取数/级联候选/提交键都在这一份纯函数里
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
@@ -367,9 +406,35 @@ const printedRef = ref(null)
 const rows = computed(() => allRows.value.filter((r) => r.rowKind !== 'printed'))
 /** 下层:已打印的隔离行 */
 const printedRows = computed(() => allRows.value.filter((r) => r.rowKind === 'printed'))
+/**
+ * 已打印层汇总(2026-12-17):同一个订单行(同一行号)打了多张材料码时,先按「订单行」汇总成一行,
+ * 行号上的箭头展开全部批次明细;单行组原样出明细。展开态记在这里,每次重新加载数据清空(默认折叠)。
+ */
+const expandedPrintedKeys = ref(new Set())
+const printedGroups = computed(() => groupPrintedRows(printedRows.value))
+const printedViewRows = computed(() => buildPrintedViewRows(printedGroups.value, expandedPrintedKeys.value))
+function isPrintedGroupOpen(row) {
+  return !!(row?.__group && expandedPrintedKeys.value.has(row.__groupKey))
+}
+function togglePrintedGroup(row) {
+  if (!row?.__group) return
+  const next = new Set(expandedPrintedKeys.value)
+  if (next.has(row.__groupKey)) next.delete(row.__groupKey)
+  else next.add(row.__groupKey)
+  expandedPrintedKeys.value = next
+}
+/** 汇总行上的仓库/仓位:组内都填的一样就显示它,不然显示「多个」(展开后可逐批改) */
+function commonPickedText(row, map) {
+  const vals = [...new Set((row?.__rows || []).map((r) => String(map[r.lineKey] || '').trim()).filter(Boolean))]
+  if (!vals.length) return ''
+  return vals.length === 1 ? vals[0] : tt('多个')
+}
+function groupWhOf(row) { return commonPickedText(row, whOf) }
+function groupBinOf(row) { return commonPickedText(row, binOf) }
 const printedPicked = ref([])
-/** 已生单的隔离行(剩余=0)不允许再勾;其余行照旧 */
+/** 已生单的隔离行(剩余=0)不允许再勾;汇总行也不可勾(展开后勾批次) */
 function rowSelectable(row) {
+  if (row?.__group) return false
   return capOf(row) > 0
 }
 
@@ -386,7 +451,13 @@ const hasUnprintedPicked = computed(() => rows.value.some(
 /** 未勾选的行置灰(2026-11-17 客户口径):上下两层各按自己的勾选集合判定。
  *  置灰只解决"看着一样",禁填由模板里的 pickRowLocked() 负责 —— 两件事必须成对,缺一个就是本条反馈。 */
 const rowClassRows = computed(() => pickRowClass(pickedKeys.value))
-const rowClassPrinted = computed(() => pickRowClass(printedKeys.value))
+const rowClassPrintedBase = computed(() => pickRowClass(printedKeys.value))
+/** 汇总行不参与「未勾选置灰」(它不是可勾的批次行),子行仍按未勾选置灰 */
+function rowClassPrinted(arg = {}) {
+  const row = arg?.row
+  if (row?.__group) return 'bsd-group-row'
+  return rowClassPrintedBase.value(arg)
+}
 /** 本次合计:只算**已勾选**的行(两层都算;未勾选行即使填了量也不送,合计必须与生单结果一致) */
 const totalQty = computed(() =>
   sumPickedQty(rows.value, pickedKeys.value, qtyOf) + sumPickedQty(printedRows.value, printedKeys.value, qtyOf))
@@ -433,6 +504,7 @@ const ratio = computed(() => Math.max(0, Math.min(50, Number(overRatioPct.value)
  *   保留本地算法是为了"超送比例输入框一改就即时重算"的预览体验。
  */
 function capOf(row) {
+  if (row?.__group) return 0   // 汇总行本身不可勾/不可填,展开后按批次行各自算
   // 已收满(金蝶未入库 ≤ 0 ⇒ 后端打「已完成」)⇒ 一律 0:后端已把 剩余/可送上限 归 0,
   // 这里不许再按 overAllowance 现算一遍把它算回来(否则界面上又出现可勾的虚数)。
   // 注:不再按「行关闭状态」拦 —— 该字段与"是否收满"100% 共线,分不出"关闭/没到货",见
@@ -493,6 +565,7 @@ async function load() {
       sourcePanel: props.sourcePanel, targetPanel: props.targetPanel, sourceNo: props.sourceNo,
     })
     allRows.value = res?.lines || []
+    expandedPrintedKeys.value = new Set()   // 已打印层默认折叠(先看汇总)
     overRatio.value = Number(res?.overRatio || 0)
     overRatioPct.value = Math.round(overRatio.value * 100)
     batches.value = res?.batches || []
@@ -676,4 +749,13 @@ async function confirm() {
 .bsd-jd-short { color: #d46b08; font-weight: 600; border-bottom: 1px dashed #f0a020; cursor: help; }
 /* 在途占用数量列(2026-12-12):>0 才描红加粗,0 显示成灰色「-」——一屏量多时重点才看得出来 */
 .bsd-occ { color: #c45656; font-weight: 600; cursor: help; }
+/* 已打印层汇总行(2026-12-17):行号上的箭头展开/收起批次明细 */
+.bsd-group-toggle { padding: 0 2px; font-weight: 600; }
+.bsd-group-caret { margin-right: 2px; transition: transform 0.15s; }
+.bsd-group-caret.is-open { transform: rotate(90deg); }
+.bsd-group-child { display: inline-block; padding-left: 18px; color: #46586e; }
+.bsd-group-sum { font-weight: 600; color: #1f2d3d; }
+/* tr 是 el-table 内部渲染的,scoped 样式要 :deep 才够得着 */
+.bsd :deep(.bsd-group-row > td.el-table__cell) { background: #f3f8ff; }
+.bsd :deep(.bsd-group-row:hover > td.el-table__cell) { background: #e8f2ff; }
 </style>

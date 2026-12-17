@@ -41,6 +41,7 @@
 // 相对路径 + 扩展名:本文件被 `node --test` 直接加载(不认 Vite 别名),见 print-formats.js 同款注释
 import { sumKeepScale } from '../core/panel/sumTotals.js'
 import { printInPage } from '../core/panel/printChannel.js'
+import { paperCss } from '../core/panel/printProfile.js'
 
 /** 公司抬头(与 print-formats.js 的 COMPANY 同源,这里只取出货单用到的四项) */
 export const SHIP_NOTE_HEAD = {
@@ -234,9 +235,14 @@ export function shipNoteTotal(rows) {
 /**
  * 出货单 HTML(纯函数:不碰 DOM,可单测)。
  * 版式常量按用户纸样:8 列 + 合计行 + 说明 + 签字行 + 五联说明;
- * 纸型 = {@link SHIP_NOTE_PAGE}(9.5in × 5.5in 联单纸,2026-12-03 用户口径)。
+ * 纸型 = {@link SHIP_NOTE_PAGE}(9.5in × 5.5in 联单纸,2026-12-03 用户口径),
+ * 可被 `opts.paper` 覆盖(取值见 printProfile.PRINT_PAPERS:auto/autoP/autoL/A4/A4L/ROLL241/ROLL241P)。
+ *
+ * @param {Object} doc 表头(中文键)
+ * @param {Array<Object>} lines 明细行(中文键)
+ * @param {{paper?: string}} [opts] 纸型/方向;`auto` = 跟随打印机默认纸型与方向
  */
-export function shipNoteHtml(doc, lines) {
+export function shipNoteHtml(doc, lines, opts) {
   const d = doc || {}
   const rows = shipNoteRows(lines, d)
   const total = shipNoteTotal(rows)
@@ -269,7 +275,11 @@ export function shipNoteHtml(doc, lines) {
       : `<i class="line" style="width:${Number(s.w) || 90}px"></i>`)
     + '</span>').join('')
   return '<style>'
+    // 默认纸型是 241×140 联单(9.5in×5.5in 横向)。用户的纸型/方向选择(opts.paper)必须追加在**后面**
+    // (同级 @page 后写者胜):`auto` 会变成 size:auto ⇒ 跟随打印机自己的纸型与纵向/横向,这才是
+    // 「在打印机首选项里改方向」真正生效的那条路;`ROLL241`/`ROLL241P` 则显式钉成 241×140 横 / 140×241 纵。
     + `@page{size:${SHIP_NOTE_PAGE.size};margin:${SHIP_NOTE_PAGE.margin}}`
+    + paperCss(opts?.paper)
     // 字号/间距按**140mm 高**的联单纸重排(2026-12-03):A4 那套在窄纸上"抬头占掉 1/3 张",
     // 实测 6 行明细就到 120mm ⇒ 8 行就溢出到第二张。这里只压**垂直留白与表内 padding**,
     // 列与文案一字不动:同口径下 6 行 ≈ 92mm,10 行 ≈ 114mm,一张打完(实测见文档 §7.3)。
@@ -340,11 +350,13 @@ export function shipNoteHtml(doc, lines) {
  * 打印出货单(页面内打印层 + window.print(),与全系统同一条出纸通道)。
  * @param {Object} doc 表头(中文键)
  * @param {Array<Object>} lines 明细行(中文键)
+ * @param {{paper?: string}} [opts] 纸型/方向(见 {@link shipNoteHtml})
  * @returns {boolean} true=已交给浏览器打印
  */
 export function printShipNote(doc, lines, opts) {
   const no = str(doc?.['单据编号']) || str(doc?.['编号']) || ''
-  const ok = printInPage('出货单-' + no, shipNoteHtml(doc, lines), opts)
+  // opts.paper 既写进 HTML 的 @page(后写者胜),也交给 printInPage(同一条规则再兜一次,幂等)
+  const ok = printInPage('出货单-' + no, shipNoteHtml(doc, lines, opts), opts)
   if (!ok) alert('打印失败:浏览器阻止了打印,请允许本页面弹出打印对话框')
   return ok
 }

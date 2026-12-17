@@ -1,0 +1,11 @@
+const task = await useTaskSpace('shipnote-print-20261217')
+const page = task.page('p1')
+await page.mouse.click(916, 125, { label: '打开打印下拉' })
+await page.waitForTimeout(700)
+const menu = await page.evaluate(() => [...document.querySelectorAll('*')].filter((el) => {
+  const t = (el.innerText || '').trim()
+  const r = el.getBoundingClientRect()
+  return t && r.width > 0 && r.height > 0 && t.length < 30 && (t === '出货单' || t === '预览' || t === '导出' || t === '生成出厂检验报告')
+}).map((el) => ({ tag: el.tagName, cls: String(el.className).slice(0, 120), text: (el.innerText || '').trim(), x: Math.round(el.getBoundingClientRect().x), y: Math.round(el.getBoundingClientRect().y) })))
+console.log(JSON.stringify(menu, null, 2))
+await page.screenshot({ path: 'C:/Users/Lenovo/ego/shipnote-print-20261217/round-04-menu.png' })

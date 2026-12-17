@@ -1,6 +1,11 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '展开批次明细': 'Xem chi tiết lô',
+    '收起批次明细': 'Ẩn chi tiết lô',
+    '个批次': 'lô',
+    '同一行号已打印的批次已汇总，点击行号展开看明细': 'Các lô đã in cùng số dòng được tổng hợp; nhấp vào số dòng để xem chi tiết',
+    '多个': 'Nhiều',
     '待处理': 'Đang chờ xử lý',
     '（界面上已隐藏）': ' (đã ẩn trên giao diện)',
     // ---- 角色字段视图第二轮:序号排序 + 角色模板(从整体复制 / 套用到另一角色)----
