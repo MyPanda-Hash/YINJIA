@@ -1136,6 +1136,8 @@ public class ButtonService {
                                         boolean markSaved, boolean systemDraft) {
         if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
         if ("QC_SCY".equals(def.code())) abnormalOrders.validate(head);
+        // 分发自动建草稿与手工保存共用，带入的客户名称也要写到封面字段。
+        if ("RD_SPEC_DOC".equals(def.code())) SpecCover.fillCustomerProject(head);
         no = draftNumbers.adopt(def, head, items, no, user,
                 key -> "草稿".equals(docStatusOf(def.code(), key).get("status")));
         if ("RD_APPROVAL".equals(def.code())) {
@@ -11220,7 +11222,7 @@ public class ButtonService {
      *       产品编号     ← 产品编号        (关联键,下游按它认产品)
      *       名称         ← 产品名称        (规格书封面那一格)
      *       产品类别     ← 产品功能类别     (回落 产品类别;2026-12-10)
-     *       客户项目名称 ← 客户项目名称
+     *       客户项目名称 ← 客户项目名称，空时由 saveDoc 用同单客户名称补齐
      *       客户料号     ← 客户料号
      *       客户编码     ← 客户编码        (源表没填则按客户名称回查 KHDA;2026-12-10)
      *       产品主要性能 ← 主要性能描述    (列名 特殊性能描述,数据键永不改)

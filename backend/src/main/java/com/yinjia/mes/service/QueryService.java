@@ -1474,6 +1474,7 @@ public class QueryService {
             for (Map<String, Object> r : jdbc.queryForList(headSql, docNos.toArray())) {
                 headRows.put(String.valueOf(r.get("__no")), r);
             }
+            if ("RD_SPEC_DOC".equals(def.code())) SpecCover.fillLoadedHeads(jdbc, headRows);
         }
 
         Map<String, Map<String, Object>> status = loadStatus(def.code(), docNos);
