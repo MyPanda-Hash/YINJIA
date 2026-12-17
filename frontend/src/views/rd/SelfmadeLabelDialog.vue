@@ -50,7 +50,7 @@ const card = computed(() => selfmadeLabelOf({ ...source.value, 物料重量: wei
 const error = computed(() => {
   if (!card.value.物料编码 || !card.value.物料批次) return '材料名和主批次填全后才能打印标识卡'
   if (weight.value && !card.value.物料重量) return '请输入正数，整数最多14位，小数最多4位'
-  if (card.value.物料重量 && !card.value.二维码内容) return '材料名和主批次不能包含 #'
+  if (card.value.物料批次.includes('#')) return '主批次不能包含 #'
   return failed.value ? '二维码生成失败，请重试' : ''
 })
 

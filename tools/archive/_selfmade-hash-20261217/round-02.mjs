@@ -1,0 +1,7 @@
+const task = await useTaskSpace('selfmade-hash-20261217-01')
+const page = task.page('p1')
+await page.fill('input[placeholder="如 BK1-D/10"]', '破碎料2#')
+await page.fill('input[placeholder="如 261025"]', '260925')
+await page.click('loc=role:button[name="打印标识卡"]')
+await page.waitForSelector('.sm-print-dialog input')
+console.log((await page.snapshot()).slice(-1050))

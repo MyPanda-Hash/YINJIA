@@ -18,6 +18,7 @@
  */
 
 import { fifoSort, batchDate } from './scanPick.js'
+import { selfmadeQrParts } from './selfmadeQty.js'
 import { defaultLotFirst, isDefaultLot } from './batchAlloc.js'
 
 /** 四位小数取整(与后端 decimal(18,4) 同口径) */
@@ -122,7 +123,7 @@ export function kindOf(seg) {
  *          boxQty = 码里的数量(每箱数量);没有或不是正数 ⇒ 0
  */
 export function parseMaterialCode(raw) {
-  const segs = splitScan(raw)
+  const segs = selfmadeQrParts(String(raw ?? '').trim()) ?? splitScan(raw)
   if (!segs.length) return { ok: false, code: '', batch: '', boxQty: 0, reason: 'empty' }
   const code = segs[0]
   if (!code) return { ok: false, code: '', batch: '', boxQty: 0, reason: 'no-code' }
