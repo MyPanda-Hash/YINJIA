@@ -399,8 +399,8 @@ export function deliveryNoteHtml(doc, lines, opts) {
   return puSheetCss(opts)
     + '<style>.head .info .address{grid-column:1/-1}.receipt{margin:9px 0 0;font-size:13px;break-inside:avoid}'
     + '.receipt span{display:inline-block;width:150px;border-bottom:1px solid;min-height:1em}'
-    + 'th:first-child{width:6%}th:nth-child(2){width:17%}th:nth-child(5){width:18%}th:nth-child(6){width:7%}'
-    + 'th:nth-child(7){width:10%}tr{break-inside:avoid}</style>'
+    + 'th:first-child{width:6%}th:nth-child(2){width:17%}th:nth-child(3){width:13%}th:nth-child(4){width:12%}'
+    + 'th:nth-child(5){width:18%}th:nth-child(6){width:7%}th:nth-child(7){width:10%}th:nth-child(8){width:17%}tr{break-inside:avoid}</style>'
     + '<h1>送货单</h1>'
     + '<div class="head"><div class="info">'
     + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'] || doc['供应商名称'])}</span></span>`
