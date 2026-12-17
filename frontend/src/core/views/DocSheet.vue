@@ -1981,7 +1981,7 @@ defineExpose({ focusField })
 
 /* ═══ 表格式纸面（2026-11-06 样品申请单）：白底黑框、宋体，与设计原表同构 ═══
    · 标题按模板（sheet1 A1）= 宋体 24pt 粗体居中黑字（24pt×4/3 = 32px），不套文书式的蓝字；
-   · 列宽：模板 Excel 的列宽 px 直接作列宽（1:1）；行高 = 磅值×4/3；
+   · 列宽取自各单的 grid.cols；行高 = 磅值×4/3；
    · 线宽/底色：白底 + 1px 黑框（模板无填充、无蓝格）；
    · 外部开发样品单由最长的单元格撑开整行。 */
 .approval-sheet .as-title.sg-title {
@@ -2053,6 +2053,23 @@ defineExpose({ focusField })
   background: transparent;
   resize: none;
 }
+/* 外部开发样品单：信息条与明细共用列宽，标签移到上方，给单号和客户选择控件留足整格。 */
+.as-panel-RD_SAMPLE_EXT .sg-info-line {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  height: auto;
+  padding: 5px 0;
+}
+.as-panel-RD_SAMPLE_EXT .sg-info-line .as-docno-input { width: 100%; }
+.as-panel-RD_SAMPLE_EXT .sg-info-line .as-docno-input :deep(.el-input__inner) { text-align: left; }
+.as-panel-RD_SAMPLE_EXT .sg-table th { font-size: 16px; }
+.as-panel-RD_SAMPLE_EXT .sg-table .sg-cell-area :deep(.el-textarea__inner),
+.as-panel-RD_SAMPLE_EXT .sg-table .sg-ro,
+.as-panel-RD_SAMPLE_EXT .sg-info-label,
+.as-panel-RD_SAMPLE_EXT .sg-sign-label,
+.as-panel-RD_SAMPLE_EXT .sg-sign-val { font-size: 15px; }
+.as-panel-RD_SAMPLE_EXT .sg-info-row :deep(.el-input__inner) { font-size: 14px; }
 /* 纸面缩放会改变折行位置。支持原生自适应的浏览器按实际排版重算，旧内核沿用 autosize。 */
 @supports (field-sizing: content) {
   .as-panel-RD_SAMPLE_EXT .sg-cell-area :deep(.el-textarea__inner) {
