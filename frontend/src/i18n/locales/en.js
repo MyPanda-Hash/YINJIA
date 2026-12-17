@@ -7082,7 +7082,6 @@ export default {
     'A4 纵向': 'A4 portrait',
     'A4 横向': 'A4 landscape',
     '241×140 联单(针式机)': '241×140 continuous (dot matrix)',
-    '选「自动」时按打印机的默认纸型与方向出纸；要固定联单纸请选「241×140 联单」，再选择横向或纵向（本机会记住）': 'Auto follows the printer\'s default paper size and orientation; to pin continuous stationery choose 241×140 continuous, then Landscape or Portrait (remembered on this computer)',
     '有金额': 'With amounts',
     '无金额': 'Without amounts',
     '小计': 'Subtotal',

@@ -1,0 +1,8 @@
+const task = await useTaskSpace('shipnote-direct-20261217')
+const page = task.page('p1')
+await page.evaluate(() => { document.getElementById('yj-print-host')?.remove() })
+await page.reload()
+await page.waitForTimeout(1200)
+const info = await page.evaluate(() => ({ pref: localStorage.getItem('yj.print.paper.default'), host: !!document.getElementById('yj-print-host') }))
+console.log(JSON.stringify(info))
+await task.finish({ keep: [] })
