@@ -718,10 +718,8 @@ export const menuTree = [
       {
         // 原来料品质按用途分组。沿用各入口的权限、路由和操作，菜单快照由 20261216 迁移定向调整。
         code: 'qcStandards', title: '检验规范', children: [
-          { code: 'qcAssemblySpec', title: '来料检验规范（组装）', path: '/qc/assemblySpec', icon: 'FolderOpened', panelCode: 'RD_SHARE_FILE' },
-          { code: 'qcMaterialSpec', title: '来料检验规范（材料）', path: '/qc/materialSpec', icon: 'FolderOpened', panelCode: 'RD_SHARE_FILE' },
-          { code: 'qcInspReq', title: '来料检验要求', path: '/panelx/list/QC_INSP_REQ', icon: 'Grid', panelCode: 'QC_INSP_REQ' },
-          { code: 'qcInspReqSeries', title: '来料检验要求（系列）', path: '/panelx/list/QC_INSP_REQ_SERIES', icon: 'Grid', panelCode: 'QC_INSP_REQ_SERIES' },
+          { code: 'qcInspReq', title: '来料检验规范（组装）', path: '/panelx/list/QC_INSP_REQ', icon: 'Grid', panelCode: 'QC_INSP_REQ' },
+          { code: 'qcInspReqSeries', title: '来料检验规范（材料）', path: '/panelx/list/QC_INSP_REQ_SERIES', icon: 'Grid', panelCode: 'QC_INSP_REQ_SERIES' },
         ],
       },
       {

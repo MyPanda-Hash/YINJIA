@@ -5843,3 +5843,6 @@ migrate-qc-shared-specs-20261216.sql
 
 # 成型配方物料替代表，混料和生产领料按原需求核对、实物追溯
 migrate-mix-substitute-20261216.sql
+
+# 原来料检验要求面板改名，清理重复的规范文件入口
+migrate-qc-standards-menu-20261217.sql

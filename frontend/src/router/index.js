@@ -119,8 +119,6 @@ const routes = [
       { path: 'erp/integConfig', component: () => import('@/views/erp/ErpIntegConfig.vue'), meta: { title: 'ERP集成配置清单', code: 'erpIntegCfg', panelCode: 'ERP_INTEG' } },
       // 共享文件库(研发管理·全公司共享资料):panelCode=RD_SHARE_FILE 带权限,故不进 flatMenus 自动路由,显式注册
       { path: 'rd/shareFile', component: () => import('@/views/rd/ShareFileCenter.vue'), meta: { title: '共享文件库', code: 'rdShareFile' } },
-      { path: 'qc/assemblySpec', component: () => import('@/views/rd/ShareFileCenter.vue'), props: { fixedCategory: '来料检验规范（组装）' }, meta: { title: '来料检验规范（组装）', code: 'qcAssemblySpec', panelCode: 'RD_SHARE_FILE' } },
-      { path: 'qc/materialSpec', component: () => import('@/views/rd/ShareFileCenter.vue'), props: { fixedCategory: '来料检验规范（材料）' }, meta: { title: '来料检验规范（材料）', code: 'qcMaterialSpec', panelCode: 'RD_SHARE_FILE' } },
       // 特殊数据记录表(2026-11-17 用户口径):「数据记录表」下的上传类面板 —— 上传/预览/删除审批。
       // 与共享文件库同一形态(页面级视图,非 PanelxList 引擎面板);权限走 panelCode RD_EXTRA_REC_FILE。
       { path: 'rd/extraRecFile', component: () => import('@/views/rd/ExtraRecFileCenter.vue'), meta: { title: '特殊数据记录表', code: 'rdExtraRecFile', panelCode: 'RD_EXTRA_REC_FILE' } },

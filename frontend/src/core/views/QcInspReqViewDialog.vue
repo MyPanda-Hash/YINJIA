@@ -31,7 +31,7 @@
             .replace('{cats}', orphanCats.join('、'))
         }}</span>
       </div>
-      <!-- 两个面板各一段:要求可能维护在「来料检验要求」(固定 7 张表)或「来料检验要求(系列)」(10 张自定义表) -->
+      <!-- 两个面板各一段，组装沿用固定页签，材料沿用自定义页签。 -->
       <div v-for="sec in sections" :key="sec.panelCode" class="req-view-sec">
         <div v-if="sections.length > 1" class="req-view-sec-title">
           {{ tt(sec.panelName) }}
@@ -92,7 +92,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'carry'])
 
 const code = computed(() => normCode(props.materialCode))
-const title = computed(() => tt('来料检验要求') + (code.value ? ' · ' + code.value : ''))
+const title = computed(() => tt('检验规范') + (code.value ? ' · ' + code.value : ''))
 
 const rows = ref([])
 const loading = ref(false)
@@ -101,7 +101,7 @@ const loadError = ref('')
 const seriesTabs = ref([])
 
 /** 面板名(标题只在两个面板都有命中时才显示,单一命中时不啰嗦) */
-const PANEL_NAMES = { [PANEL_A]: '来料检验要求', [PANEL_B]: '来料检验要求(系列)' }
+const PANEL_NAMES = { [PANEL_A]: '来料检验规范（组装）', [PANEL_B]: '来料检验规范（材料）' }
 
 /**
  * 每段 = 一个面板。行分两类:

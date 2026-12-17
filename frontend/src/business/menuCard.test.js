@@ -90,3 +90,13 @@ test('⑥ 渲染层真的用了纯函数:LeftNav 的 cardColumns 走 cardColumns
   // leafGroupColumns 仍被本模块使用(纯分组分支)
   assert.deepEqual(leafGroupColumns(qcSample).map((c) => c.title), ['样品检验', '样品管理'])
 })
+
+test('⑦ 浮层分组随可用宽度换行，长标题与入口名称完整显示', () => {
+  const src = readFileSync(new URL('../layout/LeftNav.vue', import.meta.url), 'utf8')
+  const rules = src.match(/^\.card-(?:body|group|group-title|item|item span)\s*\{[^}]*\}/gm)
+  assert.equal(rules?.length, 5, '应精确定位桌面浮层与名称的样式')
+  const css = rules.join('\n')
+  assert.match(css, /grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(/)
+  assert.match(css, /overflow-wrap:\s*anywhere/)
+  assert.doesNotMatch(css, /white-space:\s*nowrap|text-overflow:\s*ellipsis|overflow:\s*hidden/)
+})

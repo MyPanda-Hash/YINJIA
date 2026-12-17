@@ -1,0 +1,5 @@
+const task = await useTaskSpace('qc-standards-menu-20261217')
+const page = task.page('p1')
+await page.click('loc=role:menuitem[name="English (en)"]')
+await page.waitForFunction(()=>document.querySelector('.leftnav .nav-group.active')?.innerText.includes('Quality'))
+console.log((await page.snapshot()).split('\n').filter(s=>/Quality|Language|Inspection Standards|切换语言/.test(s)).slice(0,10))
