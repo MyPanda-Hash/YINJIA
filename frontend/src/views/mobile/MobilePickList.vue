@@ -149,10 +149,6 @@ import { onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref }
 import { useRouter } from 'vue-router'
 import request from '@core/request'
 import { tt } from '@/i18n'
-// ⚠ 2026-12-11 修:混料卡片的「已领/需求(数量)」进度用了 fmtQty,而这里**只 import 了
-//   locateQueryOf** —— 一旦渲染到混料卡片就 `ReferenceError: fmtQty is not defined`,
-//   Vue 渲染中断 ⇒ 整页只剩外壳(用户报障「点已完成变成空白页」就是这个)。
-//   凡是模板/脚本里用到的纯函数,一律在这里显式 import,别指望"编辑器不报错就没事"。
 import { fmtQty, locateQueryOf, issueState } from '@/business/mobilePick'
 import { focusScanNow } from '@/business/scanFocus'
 import PickKindDialog from './PickKindDialog.vue'
@@ -366,11 +362,11 @@ async function loadList() {
   }
 }
 
-/** 组装物料可能异单位，按发齐项数显示。混料保留按数量的进度。 */
+/** 按行换算后的重量才能汇总。组装、单位未识别、旧服务端按发齐项数显示。 */
 function progText(d) {
   const times = tt('已提交{n}次').replace('{n}', String(d.已提交次数 || 0))
-  if (d.领料类型 === '混料' && Number(d.需求数量合计) > 0) {
-    return `${tt('已发')} ${fmtQty(d.已领数量合计)}/${fmtQty(d.需求数量合计)} · ${times}`
+  if (d.领料类型 === '混料' && Number(d.需求千克) > 0) {
+    return `${tt('已发')} ${fmtQty(d.已发千克)}/${fmtQty(d.需求千克)} kg · ${times}`
   }
   const done = d.领满项数 ?? d.已领项数 ?? 0
   return `${tt('发齐项数')} ${done}/${d.需求项数 || d.物料项数 || 0} · ${times}`

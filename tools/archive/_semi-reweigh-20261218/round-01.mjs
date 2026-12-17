@@ -1,0 +1,5 @@
+const task = await useTaskSpace('pick-main-material-20261104')
+const page = await task.newPage()
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:405,height:900,deviceScaleFactor:1,mobile:true})
+await page.goto('http://localhost:5173/')
+console.log(page.label,await page.snapshot())

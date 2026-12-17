@@ -49,8 +49,8 @@
       </div>
       <div class="mp-kv">
         <span>{{ tt('发料进度') }}</span>
-        <b v-if="isMix && Number(doc.需求数量合计) > 0" class="num" :class="{ ok: mixDone }">
-          {{ fmtQty(doc.已领数量合计) }} / {{ fmtQty(doc.需求数量合计) }}
+        <b v-if="isMix && mixProgress" class="num" :class="{ ok: mixDone }">
+          {{ mixProgress }}
           <span v-if="doc.超领" class="mp-flag">{{ tt('超发') }}</span>
         </b>
         <b v-else class="num">{{ tt('发齐项数') }} {{ doc.领满项数 || 0 }} / {{ doc.需求项数 || doc.物料项数 || 0 }}</b>
@@ -65,7 +65,7 @@
         >
           <span class="mp-round-seq">{{ tt('第{n}轮').replace('{n}', String(r.轮次 || 1)) }}</span>
           <span class="mono">{{ r.领料单号 }}</span>
-          <span v-if="isMix" class="num">{{ fmtQty(r.数量合计) }}</span>
+          <span v-if="isMix && singleUnit" class="num">{{ fmtWeight(r.数量合计, singleUnit) }} {{ weightUnit(singleUnit) }}</span>
           <span class="mp-round-t">{{ r.提交时间 || '' }}</span>
           <span v-if="r.作废" class="mp-flag">{{ tt('已作废') }}</span>
           <span v-else>{{ tt(r.已审批 ? '已审核' : '待审核') }}</span>
@@ -99,11 +99,11 @@
             <div class="mp-mat-name">{{ cur.名称 || cur.编码 }}</div>
             <SubstitutionInfo :row="cur" pick />
             <div class="mp-mat-meta">
-              {{ cur.编码 }} · {{ cur.规格 || '—' }} · {{ cur.单位 || '—' }}
+              {{ cur.编码 }} · {{ cur.规格 || '—' }} · {{ unitOf(cur) || '—' }}
             </div>
           </div>
           <div class="mp-mat-stock">
-            <b class="num">{{ fmtQty(cur.可用总量) }}</b>
+            <b class="num">{{ shown(cur, cur.可用总量) }}</b>
             <span>{{ tt('可用总量') }}</span>
           </div>
         </div>
@@ -111,21 +111,21 @@
         <!-- 二维码里带的批次/数量 + 连带出来的仓库(2026-12-02 用户口径
              「物料码会带批次号和数量,要显示他们的信息,最好可以连带出仓库信息。但是不影响实际逻辑」)
              ⇒ 纯展示:领多少、扣哪几批仍由勾选 + 本次数量决定。 -->
-        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" />
+        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" :kilograms="isMix" />
 
         <!-- 解锁区(2026-10-30):扫到物料才出现;「写入」或「取消」后**重新锁定**回到扫码 -->
         <template v-if="cur">
           <div class="mp-hint">
-            {{ tt('请领') }} {{ fmtQty(cur.BOM用量) }} · {{ tt('已发（含待审）') }} {{ fmtQty(pickedShownQty(cur)) }}
-            · {{ tt('待发') }} {{ fmtQty(remainingPick(cur)) }} {{ cur.单位 }}
+            {{ tt('请领') }} {{ shown(cur, cur.BOM用量) }} · {{ tt('已发（含待审）') }} {{ shown(cur, pickedShownQty(cur)) }}
+            · {{ tt('待发') }} {{ shown(cur, remainingPick(cur)) }} {{ unitOf(cur) }}
           </div>
           <div v-if="exceedsRequest(cur, curQty)" class="mp-warn">
-            {{ tt('超发') }} {{ fmtQty(round4(curQty - remainingPick(cur))) }} {{ cur.单位 }}
+            {{ tt('超发') }} {{ shown(cur, round4(curQty - remainingPick(cur))) }} {{ unitOf(cur) }}
           </div>
           <div class="mp-row mp-qty">
             <span class="mp-qty-label">{{ tt('本轮实发') }}</span>
             <el-input-number
-              v-model="curQty"
+              v-model="shownQty"
               :disabled="busy"
               :min="0"
               :step="1"
@@ -133,7 +133,7 @@
               controls-position="right"
               @change="onQtyChange"
             />
-            <span class="mp-qty-unit">{{ cur.单位 || '' }}</span>
+            <span class="mp-qty-unit">{{ unitOf(cur) || '' }}</span>
             <el-button type="primary" size="large" :loading="saving" :disabled="busy || !canSave" @click="saveQty">
               {{ tt('写入') }}
             </el-button>
@@ -180,11 +180,11 @@
                 <span v-if="b.scanned" class="mp-batch-scan">{{ tt('扫到') }}</span>
               </span>
               <span class="mp-bh-wh">{{ b.warehouse || '—' }}</span>
-              <span class="mp-bh-avail num">{{ fmtQty(b.avail) }}</span>
-              <span class="mp-bh-qty num">{{ b.qty > 0 ? fmtQty(b.qty) : '—' }}</span>
+              <span class="mp-bh-avail num">{{ shown(cur, b.avail) }}</span>
+              <span class="mp-bh-qty num">{{ b.qty > 0 ? shown(cur, b.qty) : '—' }}</span>
             </div>
             <div v-if="shortage > 0" class="mp-warn">
-              {{ tt('库存不够') }}:{{ tt('还差') }} {{ fmtQty(shortage) }} {{ cur.单位 }}
+              {{ tt('库存不够') }}:{{ tt('还差') }} {{ shown(cur, shortage) }} {{ unitOf(cur) }}
               · {{ tt('可再勾选别的批次') }}
             </div>
             <!-- 2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」:
@@ -227,7 +227,7 @@
           <dl class="mp-line-fields">
             <div><dt>{{ tt('物料编码') }}</dt><dd>{{ r.编码 || '—' }}</dd></div>
             <div><dt>{{ tt('规格型号') }}</dt><dd>{{ r.规格 || '—' }}</dd></div>
-            <div><dt>{{ tt('计量单位') }}</dt><dd>{{ r.单位 || '—' }}</dd></div>
+            <div><dt>{{ tt('计量单位') }}</dt><dd>{{ unitOf(r) || '—' }}</dd></div>
             <template v-if="r.批号"><div><dt>{{ tt('批号') }}</dt><dd>{{ r.批号 }}</dd></div></template>
             <!-- 仓库(2026-11-24):明细已按 仓库+批号 分行,这一行到底从哪个仓出的必须看得见 -->
             <template v-if="r.仓库"><div><dt>{{ tt('仓库') }}</dt><dd>{{ r.仓库 }}</dd></div></template>
@@ -243,31 +243,31 @@
             <span v-for="(b, i) in r.批次明细" :key="i" class="mp-line-batch">
               <i>{{ b.批号 || tt('无批次') }}</i>
               <em v-if="b.仓库"> · {{ b.仓库 }}</em>
-              <b class="num">{{ fmtQty(b.数量) }}</b>
+              <b class="num">{{ shown(r, b.数量) }}</b>
             </span>
           </div>
         </div>
         <div class="mp-line-qty">
           <div class="mp-q-row">
             <span class="mp-q-lab">{{ tt('请领') }}</span>
-            <b class="num">{{ fmtQty(r.BOM用量) }}</b><i>{{ r.单位 }}</i>
+            <b class="num">{{ shown(r, r.BOM用量) }}</b><i>{{ unitOf(r) }}</i>
           </div>
           <template v-if="!r.半成品">
             <div class="mp-q-row" :class="{ ok: !remainingPick(r) }">
               <span class="mp-q-lab">{{ tt('已发（含待审）') }}</span>
-              <b class="num">{{ fmtQty(pickedShownQty(r)) }}</b><i>{{ r.单位 }}</i>
+              <b class="num">{{ shown(r, pickedShownQty(r)) }}</b><i>{{ unitOf(r) }}</i>
             </div>
             <div v-if="pickedShownQty(r) > r.BOM用量" class="mp-q-row excess">
               <span class="mp-q-lab">{{ tt('超发') }}</span>
-              <b class="num">{{ fmtQty(pickedShownQty(r) - r.BOM用量) }}</b><i>{{ r.单位 }}</i>
+              <b class="num">{{ shown(r, pickedShownQty(r) - r.BOM用量) }}</b><i>{{ unitOf(r) }}</i>
             </div>
             <div v-else class="mp-q-row">
               <span class="mp-q-lab">{{ tt(isDone && remainingPick(r) > 0 ? '未发' : '待发') }}</span>
-              <b class="num">{{ fmtQty(remainingPick(r)) }}</b><i>{{ r.单位 }}</i>
+              <b class="num">{{ shown(r, remainingPick(r)) }}</b><i>{{ unitOf(r) }}</i>
             </div>
             <div v-if="!isDone" class="mp-q-row" :class="{ zero: !r.数量, excess: exceedsRequest(r, r.数量) }">
               <span class="mp-q-lab">{{ tt('本轮实发') }}</span>
-              <b class="num">{{ fmtQty(r.数量) }}</b><i>{{ r.单位 }}</i>
+              <b class="num">{{ shown(r, r.数量) }}</b><i>{{ unitOf(r) }}</i>
             </div>
           </template>
         </div>
@@ -278,7 +278,7 @@
       <div v-if="cur" class="mp-hint">{{ tt('请先写入或取消本轮实发数量') }}</div>
       <div v-else-if="draft.excess && !isDone" class="mp-warn">
         {{ draft.excess.编码 }} · {{ tt('超发') }}
-        {{ fmtQty(round4(draft.excess.数量 - remainingPick(draft.excess))) }} {{ draft.excess.单位 }}
+        {{ shown(draft.excess, round4(draft.excess.数量 - remainingPick(draft.excess))) }} {{ unitOf(draft.excess) }}
       </div>
       <el-button size="large" :loading="printing" @click="reprint">{{ tt('打印二维码') }}</el-button>
       <template v-if="!isDone">
@@ -293,6 +293,7 @@
 
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, nextTick, ref, watch } from 'vue'
+import { displayWeight, fmtWeight, sourceWeight, weightUnit } from '@/business/mobileWeight'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
@@ -328,7 +329,15 @@ const matLoading = ref(false)
 const loading = ref(false)
 const cur = ref(null)
 const pending = ref(null)
+// 入库、出库分摊始终使用原单位。只在混料发料的展示和输入边界换算。
 const curQty = ref(0)
+const currentUnit = computed(() => cur.value?.单位)
+const shownQty = computed({
+  get: () => curQty.value == null || !isMix.value ? curQty.value : displayWeight(curQty.value, currentUnit.value),
+  set: value => { curQty.value = isMix.value ? sourceWeight(value, currentUnit.value) : value },
+})
+const unitOf = row => isMix.value ? weightUnit(row.单位) : row.单位
+const shown = (row, qty) => isMix.value ? fmtWeight(qty, row.单位) : fmtQty(qty)
 /** 被点中的明细行(只用于高亮与提示,不解锁 —— 见 pickRow 注释) */
 const curRow = ref(null)
 const batchRows = ref([])
@@ -351,6 +360,17 @@ const isDone = computed(() => String(doc.value.状态 || '') === '已完成')
 const isMix = computed(() => String(doc.value.领料类型 || '') === '混料')
 /** 领料轮次列表(每轮一张材料出库单;方案 §3.3.1) */
 const rounds = computed(() => (Array.isArray(doc.value.轮次) ? doc.value.轮次 : []))
+// 老轮次只有原始合计，跨单位的值不能当公斤显示。发料进度按逐行明细计算。
+const singleUnit = computed(() => {
+  const units = new Set(rows.value.filter(r => !r.半成品).map(r => r.单位))
+  return units.size === 1 ? [...units][0] : ''
+})
+const mixProgress = computed(() => {
+  const lines = rows.value.filter(r => !r.半成品)
+  if (!lines.length || lines.some(r => unitOf(r) !== 'kg')) return ''
+  const sum = key => Number(lines.reduce((n, r) => n + displayWeight(r[key], r.单位), 0).toFixed(7))
+  return [sum('已提交数量'), '/', sum('BOM用量'), 'kg'].join(' ')
+})
 /** 混料是否已领满(按数量) */
 const mixDone = computed(() => Number(doc.value.需求数量合计) > 0
   && Number(doc.value.可领数量合计) === 0)
@@ -699,7 +719,7 @@ async function saveQty() {
       const last = batches.at(-1)
       try {
         await ElMessageBox.confirm(
-          tt('可用量不足，差额仍从以下仓库发出') + ' ' + last.仓库 + ' ' + last.批号 + ' · ' + fmtQty(last.数量),
+          tt('可用量不足，差额仍从以下仓库发出') + ' ' + last.仓库 + ' ' + last.批号 + ' · ' + shown(material, last.数量) + ' ' + unitOf(material),
           tt('库存不够'), { type: 'warning' })
       } catch { return }
     }
@@ -720,7 +740,7 @@ async function clearDraft(row) {
   saving.value = true
   try {
     try {
-      await ElMessageBox.confirm([code, fmtQty(row.数量), row.单位].join(' '), tt('清除本轮暂存'), {
+      await ElMessageBox.confirm([code, shown(row, row.数量), unitOf(row)].join(' '), tt('清除本轮暂存'), {
         type: 'warning', confirmButtonText: tt('确定'), cancelButtonText: tt('取消'),
       })
     } catch { return }

@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import { scaleDeviceIdOf } from '../../business/mixScan.js'
 
 const vue = readFileSync(new URL('./MobileMixDoc.vue', import.meta.url), 'utf8')
+const scale = readFileSync(new URL('./useMixScale.js', import.meta.url), 'utf8')
 const en = readFileSync(new URL('../../i18n/locales/en.js', import.meta.url), 'utf8')
 const ja = readFileSync(new URL('../../i18n/locales/ja.js', import.meta.url), 'utf8')
 
@@ -30,7 +31,7 @@ test('页面没有可编辑的数量控件(不能手填)', () => {
 
 test('实投重量是只读实时读数', () => {
   assert.match(vue, /data-test="mix-live-qty"/, '缺少实时读数容器')
-  assert.match(vue, /liveQty > 0 \? fmtQty\(liveQty\) : '—'/, '读数区必须直接渲染 liveQty')
+  assert.match(vue, /liveQty > 0 \? fmtWeight\(liveQty, cur.单位\) : '—'/, '读数区按 kg 渲染 liveQty')
   const at = vue.indexOf('const liveQty = computed(')
   assert.ok(at > 0, '缺 liveQty')
   const seg = vue.slice(at, at + 400)
@@ -41,10 +42,12 @@ test('实投重量是只读实时读数', () => {
 test('「确认」写入的是当下秤值', () => {
   const at = vue.indexOf('async function saveQty()')
   assert.ok(at > 0, '缺 saveQty')
-  const seg = vue.slice(at, at + 700)
+  const seg = vue.slice(at, vue.indexOf('function cancelLock()', at))
   assert.match(seg, /const qty = liveQty\.value/, '确认必须取当前实时读数')
   assert.match(seg, /qty,[\s\S]*batch: cur\.value\.批号/, '请求体用量必须是这份秤值')
-  assert.match(seg, /applyConfirm\(rows\.value, \{ code: cur\.value\.编码, qty,/, '本地回填也要用同一份秤值')
+  assert.match(seg, /const line = cur\.value\s+applyConfirm\(rows\.value, \{ code: line\.编码, qty,/, '本地回填也要用同一份秤值')
+  assert.match(seg, /markUsed\(snapshot\)/, '已记录秤值不能重复确认')
+  assert.match(seg, /if \(row\.待投 > 0\)[\s\S]*?请求号: finishRequestId\(\)/, '未投足允许下一秤并更换请求号')
 })
 
 test('读数不稳定/取不到时确认按钮点不亮', () => {
@@ -57,17 +60,18 @@ test('读数不稳定/取不到时确认按钮点不亮', () => {
 })
 
 test('电子秤 1 秒一抓(实时)', () => {
-  const at = vue.indexOf('function startScalePolling()')
+  assert.match(vue, /useMixScale\(computed\(\(\) => !readOnly.value\)\)/)
+  const at = scale.indexOf('function startScalePolling()')
   assert.ok(at > 0, '缺 startScalePolling')
-  const seg = vue.slice(at, at + 300)
+  const seg = scale.slice(at, at + 300)
   assert.match(seg, /setInterval\(readScale, 1000\)/, '用户要的是实时读数,轮询间隔应为 1 秒')
 })
 
 test('先认准电子秤设备,再按 deviceId 取它的读数', () => {
   // 后端 /dc/monitor 不带 deviceId 时取「排序第一台设备」,实测不是秤 ⇒ 必须自己找秤
-  const at = vue.indexOf('async function readScale()')
+  const at = scale.indexOf('async function readScale()')
   assert.ok(at > 0, '缺 readScale')
-  const seg = vue.slice(at, at + 900)
+  const seg = scale.slice(at, scale.indexOf('function isFresh()', at))
   assert.match(seg, /scaleDeviceIdOf\(/, '必须用 scaleDeviceIdOf 找秤设备')
   assert.match(seg, /params: \{ deviceId: scaleDeviceId\.value \}/, '取数要带 deviceId,否则永远读不到秤')
 
@@ -90,11 +94,11 @@ test('新增文案 en / ja 都有译名', () => {
     '实时',
     '未稳定',
     '电子秤当前读数',
-    '数量来自电子秤实时读数,核对无误后点「确认」',
+    '核对净重后记入本秤。',
     '取不到秤读数:请把料放上台车电子秤(或检查秤与网关是否在线)',
     '读数还在跳动,稳定后才可确认',
     '请扫描配方原料或可替代料，重量由电子秤实时读取。',
-    '核对电子秤读数无误后点「确认」;确认后重新锁回扫码状态,再扫下一个物料',
+    '同一物料可分次称重。累计达到应投量后自动结束，换料请重新扫码。',
   ]
   for (const k of keys) {
     assert.ok(vue.includes(k), `页面上应出现文案「${k}」`)

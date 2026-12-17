@@ -32,6 +32,8 @@ import java.util.Map;
  *   GET  /api/px/semi/print/open     未打印:还没称重 / 还有件没打标签
  *   GET  /api/px/semi/print/docs     已打印:有件且每件都打过
  *   GET  /api/px/semi/print/doc      一张单:混料抬头 + 已称的件
+ *   POST /api/px/semi/print/append   追加一秤净重
+ *   POST /api/px/semi/print/undoLast 撤回未提交的最后一秤
  *   POST /api/px/semi/print/weigh    称重提交(这一单唯一一件成品;第二件拒绝)
  *   POST /api/px/semi/print/undo     撤回一件(未领走的才允许)
  *   POST /api/px/semi/print/printed  记一次标签打印(件 asp_print + 1)
@@ -104,12 +106,19 @@ public class SemiController {
         return ApiResult.ok(print.docOf(docNo));
     }
 
-    /**
-     * **称重提交**:这一单的成品过秤落库 —— 重量 &gt; 0 才写(半成品是称出来的,0 只代表没读到秤);
-     * 一张混料单只有一件成品(2026-12-07 用户口径),已经有件就 400 拒绝。
-     *
-     * @param body {混料单号, 重量, 来源?}
-     */
+    @PostMapping("/print/append")
+    public ApiResult<Map<String, Object>> append(@RequestBody Map<String,Object> body) {
+        perm.requireAnyPerm(PagePanelRegistry.SEMI_PRINT, "称重", PERM_WEIGH);
+        return ApiResult.ok(print.append(body, currentUser()));
+    }
+
+    @PostMapping("/print/undoLast")
+    public ApiResult<Map<String, Object>> undoLast(@RequestBody Map<String,Object> body) {
+        perm.requireAnyPerm(PagePanelRegistry.SEMI_PRINT, "称重", PERM_WEIGH);
+        return ApiResult.ok(print.undoLast(body, currentUser()));
+    }
+
+    /** 校验末秤并累计本锅，最终只生成一件。 */
     @PostMapping("/print/weigh")
     public ApiResult<Map<String, Object>> weigh(@RequestBody Map<String, Object> body) {
         perm.requireAnyPerm(PagePanelRegistry.SEMI_PRINT, "称重", PERM_WEIGH);
@@ -128,7 +137,7 @@ public class SemiController {
         long id = raw instanceof Number n ? n.longValue() : 0L;
         if (id <= 0) throw new IllegalArgumentException("请提供要撤回的那一件");
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("删除行数", print.undoPiece(id));
+        out.put("删除行数", print.undoPiece(id, currentUser()));
         return ApiResult.ok(out);
     }
 

@@ -57,6 +57,7 @@ import java.util.Map;
  * <ul>
  *   <li>单位 kg / 千克 / 公斤 ⇒ ÷1000</li>
  *   <li>单位 t / 吨 ⇒ ÷1,000,000</li>
+ *   <li>单位 mg / 毫克 ⇒ ×1000</li>
  *   <li>其它(g / 支 / 空)⇒ 原值(不猜、不编造)</li>
  * </ul>
  * 该换算与测试库演示数据脚本 {@code tools/seed-test-mix-bom-20261118.sql} 的落数口径一致
@@ -338,13 +339,14 @@ public class MixBomService {
     /**
      * 单支含量(g) → 该物料存货单位的单件用量。
      *
-     * <p>见类注释「用量口径」:只做 kg/吨 → 克 的明确换算,认不出的单位原样返回(不猜)。
+     * <p>见类注释「用量口径」:仅换算明确的重量单位。
      */
     static double toStockQty(double grams, String unit) {
         String u = str(unit).toLowerCase(Locale.ROOT).replace(" ", "");
         if (u.isEmpty()) return grams;
         if (u.equals("kg") || u.equals("千克") || u.equals("公斤") || u.equals("kgs")) return grams / 1000d;
         if (u.equals("t") || u.equals("吨")) return grams / 1_000_000d;
+        if (u.equals("mg") || u.equals("毫克")) return grams * 1000d;
         return grams;
     }
 

@@ -1,15 +1,4 @@
-/**
- * semiWeigh.test.js — 「半成品称重 = 一件成品,只认电子秤,点一下就提交」(2026-12-07 用户口径)
- *
- * 用户原话:「混料完成后,需要重新过秤的,不能手动填数。不是重新加一件,而是得到混料后的成品,
- *   称重提交就可以了。直接确认就提交了。只有一件就是混料bom表头的成品。」
- *
- * ⇒ 这一组守卫钉住四件事,防止下次"为了兼容秤没接通"把输入框和加件逻辑加回来:
- *   ① **没有手填重量的口子**:单据页不许有重量输入控件 / 「取秤值」中转 / 「称重加一件」;
- *   ② **点一下就用秤值提交**:按钮给的是 `liveQty`(电子秤稳定读数),不是任何输入框的值;
- *   ③ **一张混料单只有一件**:后端 `weigh` 见到已有件就拒绝,序号恒为 1;
- *   ④ **出纸仍走共用模块**(页面里不许自己拼标签 HTML / 调打印层)。
- */
+/** 分次复称只读秤，累计确认后整锅只生成一件。 */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -20,6 +9,8 @@ const here = dirname(fileURLToPath(import.meta.url))
 const DOC_VUE = readFileSync(join(here, '../views/mobile/MobileSemiPrintDoc.vue'), 'utf8')
 const SERVICE = readFileSync(
   join(here, '../../../backend/src/main/java/com/yinjia/mes/service/SemiPrintService.java'), 'utf8')
+const REWEIGH = readFileSync(
+  join(here, '../../../backend/src/main/java/com/yinjia/mes/service/SemiReweigh.java'), 'utf8')
 
 /** 只看模板与代码,不看注释(注释里正解释"为什么不再手填",直接匹配整文件会假红) */
 function codeOnly(src) {
@@ -42,21 +33,26 @@ test('单据页:没有手填重量的口子(用户口径「不能手动填数」
   assert.match(tpl, /不接受手工填写重量/, '秤没读数时的提示也要写明不接受手填')
 })
 
-test('单据页:点一下「称重提交」= 直接拿电子秤稳定读数落库', () => {
+test('分次复称独立保存，提交仅使用本锅流水合计和最终必填水分', () => {
   const tpl = codeOnly(DOC_VUE)
-  // 按钮只在有稳定读数时可点(而不是等输入框有值)。
-  // 2026-12-11 用户口径「这个水分是混完料才能填的」+「水分应该是必填了」⇒ 判据多了**物料水分必填**这一条:
-  // 没有秤读数 或 没填水分,都不许点(重量依旧只认秤,水分是必填格,不是重量输入口)。
-  assert.match(tpl, /@click="submitWeight"/, '提交按钮绑 submitWeight')
-  assert.match(tpl, /:disabled="!\(liveQty > 0\) \|\| !moistureOk"/, '没有稳定读数 / 没填水分时按钮不可点')
-  assert.match(tpl, /liveQty > 0 \?/, '按钮上直接把秤值写出来,现场点前能核对')
-  // 落库取的就是 liveQty,不许出现别的来源
-  assert.match(DOC_VUE, /const w = Number\(liveQty\.value\)/, '提交的重量必须取自电子秤实时读数')
-  assert.match(DOC_VUE, /\/px\/semi\/print\/weigh/, '仍走同一个称重接口')
-  // 只有一件:已经有件就不给按钮
-  assert.match(tpl, /v-if="!piece"/, '已称过后不再给称重按钮')
-  assert.match(DOC_VUE, /const piece = computed\(\(\) => pieces\.value\[0\] \|\| null\)/, '成品 = 这一单的第一件')
+  const append = tpl.slice(tpl.indexOf('async function appendWeight'), tpl.indexOf('async function removeLast'))
+  const submit = tpl.slice(tpl.indexOf('async function submitWeight'), tpl.indexOf('async function undoOne'))
+  assert.match(tpl, /:disabled="!canAppend" @click="appendWeight"/)
+  assert.match(tpl, /const canAppend = computed\(.*!busy.value && liveQty.value > 0/)
+  assert.match(append, /const w = Number\(liveQty\.value\)/)
+  assert.match(append, /重量: w, 最后行id: last, 请求号: finishRequestId\(\)/)
+  assert.match(append, /\/px\/semi\/print\/append/)
+  assert.doesNotMatch(append, /printPieceLabels|\/px\/semi\/print\/weigh/)
+  assert.match(tpl, /\/px\/semi\/print\/undoLast/)
+  assert.match(tpl, /:disabled="!weigh.ready \|\| !moistureOk \|\| busy \|\| loading" @click="submitWeight"/)
+  assert.match(submit, /\/px\/semi\/print\/weigh/)
+  assert.match(submit, /最后行id: last.行id, 物料水分: m.value/)
+  assert.doesNotMatch(submit, /liveQty|重量:/)
+  assert.match(submit, /printPieceLabels\(.*pieces: \[one\]/)
+  assert.match(tpl, /v-if="!piece"/)
+  assert.match(DOC_VUE, /const piece = computed\(\(\) => pieces\.value\[0\] \|\| null\)/)
 })
+
 
 test('单据页:称错了走「重新过秤」(撤回那一件再称)', () => {
   const tpl = codeOnly(DOC_VUE)
@@ -73,7 +69,7 @@ test('后端:一张混料单只许一件成品,第二件直接拒绝', () => {
   assert.doesNotMatch(SERVICE, /int seq = 1 \+ nullToInt/, '不许再按已有件数算序号')
   // 手填的口子已经从前端删掉,后端提示也别再教人"手填本件重量"
   assert.doesNotMatch(SERVICE, /手填本件重量/, '错误提示不许再提手填')
-  assert.match(SERVICE, /不接受手工填写重量/, '错误提示要写明不接受手填')
+  assert.match(REWEIGH, /不接受手工填写重量/, '错误提示要写明不接受手填')
 })
 
 test('单据页:标识卡仍走共用出纸模块(不许自己拼 HTML / 调打印层)', () => {

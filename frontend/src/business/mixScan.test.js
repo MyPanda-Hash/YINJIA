@@ -294,10 +294,13 @@ test('mixProgress:每一行都确认过才可提交', () => {
   assert.deepEqual(mixProgress(rows).ok, false)
   assert.equal(mixProgress(rows).total, 2)
   assert.equal(mixProgress(rows).done, 0)
-  applyConfirm(rows, { code: 'YJ-TJHZ-001', qty: 86 })
+  applyConfirm(rows, { code: 'YJ-TJHZ-001', qty: 86.172 })
   assert.equal(mixProgress(rows).done, 1)
   assert.deepEqual(mixProgress(rows).missing, ['YJ-YKRS-005'])
   applyConfirm(rows, { code: 'YJ-YKRS-005', qty: 21 })
+  assert.equal(mixProgress(rows).ok, false)
+  assert.equal(mixProgress(rows, true).ok, true, '全部称过后允许核对偏差')
+  applyConfirm(rows, { code: 'YJ-YKRS-005', qty: 0.042 })
   assert.equal(mixProgress(rows).ok, true)
   assert.deepEqual(mixProgress(rows).missing, [])
 })
@@ -491,10 +494,10 @@ test('扫码混料明细页:扫物料码只解锁(走 scanMaterial),确认才走
   assert.match(vue, /\/px\/mix\/scanMaterial/, '扫物料码必须走 /px/mix/scanMaterial(只校验不落库)')
   assert.match(vue, /\/px\/mix\/scan`|'\/px\/mix\/scan'/, '「确认」才走 /px/mix/scan 写入')
   assert.match(vue, /\/px\/mix\/save/, '提交走 /px/mix/save')
-  // 全部确认完毕才能提交:按钮按 progress.ok 置灰
-  assert.match(vue, /:disabled="!progress\.ok \|\| saving \|\| matLoading \|\| !!cur \|\| !!pending"/, '提交前必须确认完毕，且不能有尚未选择原料的扫码')
+  // 每项必须先有实投，未投足时仅允许核对偏差后提交。
+  assert.match(vue, /:disabled="!weighed\.ok \|\| saving \|\| matLoading \|\| !!cur \|\| !!pending \|\| loading"/, '提交前必须确认完毕，且不能有尚未选择原料的扫码')
   // 秤值要真的被读(不是只显示)
-  assert.match(vue, /scaleReadingOf/, '电子秤读数必须参与取数')
+  assert.match(vue, /useMixScale\(/, '电子秤读数必须参与取数')
 })
 
 test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDocPayload(图1 口径;2026-12-11 水分搬走)', () => {
@@ -519,7 +522,7 @@ test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDoc
   assert.doesNotMatch(tplOnly, /allow-create/, 'el-select + allow-create 会吞输入,禁止再用')
   // 缺格不许提交,提交体必须由纯函数组装(字段名与后端 saveDoc 逐字对应,单测已钉)
   assert.match(vue, /checkMixParams\(/, '提交前必须过 checkMixParams 校验')
-  assert.match(vue, /buildSaveDocPayload\(\{\s*order: head\.value, params: params\.value, maxWeight: Number\(maxWeightText\.value\) \|\| 0,?\s*\}\)/,
+  assert.match(vue, /buildSaveDocPayload\(\{\s*order: head\.value, params: params\.value, maxWeight: Number\(maxWeightText\.value\) \|\| 0,\s*confirmDifference: differences\.length > 0,\s*\}\)/,
     '提交体必须由 buildSaveDocPayload 组装,并带上页面内缓存的最大混料重量')
 })
 
@@ -638,10 +641,10 @@ test('半成品称重页:物料水分改到这里填且必填(2026-12-11 用户�
   const vue = readFileSync(join(here, '../views/mobile/MobileSemiPrintDoc.vue'), 'utf8')
   assert.match(vue, /v-model="moisture"/, '称重提交这一页要有物料水分输入框')
   assert.match(vue, /moistureOk/, '必填判据')
-  assert.match(vue, /:disabled="!\(liveQty > 0\) \|\| !moistureOk"/, '没填水分不能点「称重提交」')
+  assert.match(vue, /:disabled="!weigh.ready \|\| !moistureOk \|\| busy \|\| loading"/, '水分必填，确认的是已记录的秤次')
   assert.match(vue, /checkMoisture\(/, '走共用校验(去空格 / 30 字上限)')
   assert.match(vue, /物料水分: m\.value/, '称重提交的请求体要带物料水分')
-  assert.match(vue, /if \(m\) moisture\.value = m/, '已落库的水分回填(重新过秤/补打不用重敲)')
+  assert.match(vue, /if \(m && \(piece\.value \|\| !moisture\.value\)\) moisture\.value = m/, '已落库的水分回填且不覆盖草稿')
   assert.match(vue, /head\.物料水分|d\.物料水分/, '从 /px/semi/print/doc 读回已填的水分')
 })
 

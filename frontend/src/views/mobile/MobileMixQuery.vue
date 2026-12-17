@@ -101,15 +101,15 @@
           <SubstitutionInfo :row="l" closed />
           <div class="mq-l-fields">
             <span class="mq-f"><i>{{ tt('添加比例') }}</i><b class="num">{{ l['添加比例'] || '—' }}</b></span>
-            <span class="mq-f"><i>{{ tt('应投重量') }}</i><b class="num">{{ fmtQty(l['应投重量']) }} {{ l['单位'] || '' }}</b></span>
-            <span class="mq-f"><i>{{ tt('实投重量') }}</i><b class="num mq-line-real">{{ fmtQty(l['实投重量']) }} {{ l['单位'] || '' }}</b></span>
+            <span class="mq-f"><i>{{ tt('应投重量') }}</i><b class="num">{{ fmtWeight(l['应投重量'], l['单位']) }} {{ weightUnit(l['单位']) || '' }}</b></span>
+            <span class="mq-f"><i>{{ tt('实投重量') }}</i><b class="num mq-line-real">{{ fmtWeight(l['实投重量'], l['单位']) }} {{ weightUnit(l['单位']) || '' }}</b></span>
             <span class="mq-f"><i>{{ tt('物料批次') }}</i><b class="mono">{{ l['物料批次'] || '—' }}</b></span>
           </div>
         </div>
         <div v-if="!(d['明细'] || []).length" class="mq-empty">{{ tt('这一锅没有投料明细') }}</div>
         <div v-if="(d['明细'] || []).length" class="mq-lsum">
-          <span class="mq-f"><i>{{ tt('应投合计') }}</i><b class="num">{{ fmtQty(d['计划用量合计']) }}</b></span>
-          <span class="mq-f"><i>{{ tt('实投合计') }}</i><b class="num">{{ fmtQty(d['实际用量合计']) }}</b></span>
+          <span class="mq-f"><i>{{ tt('应投合计') }}</i><b class="num">{{ fmtQty(d['计划用量合计']) }} kg</b></span>
+          <span class="mq-f"><i>{{ tt('实投合计') }}</i><b class="num">{{ fmtQty(d['实际用量合计']) }} kg</b></span>
         </div>
       </section>
     </template>
@@ -124,12 +124,14 @@
  */
 import { computed, nextTick, onActivated, onMounted, ref } from 'vue'
 import { tt } from '@/i18n'
+import { fmtWeight, weightUnit } from '@/business/mobileWeight'
 import { lookupBySemi, parseSemiQr } from '@/business/mobileMixApi'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
 import SubstitutionInfo from './SubstitutionInfo.vue'
 
 const nativeScan = hasNativeScan()
+const fmtQty = fmtWeight
 const scanInput = ref(null)
 const codeText = ref('')
 const loading = ref(false)
@@ -143,11 +145,6 @@ const hitTree = computed(() => ({
 }))
 
 const code = computed(() => parseSemiQr(codeText.value).code)
-function fmtQty(n) {
-  const v = Number(n)
-  if (!Number.isFinite(v)) return '0'
-  return Number.isInteger(v) ? String(v) : String(Math.round(v * 10000) / 10000)
-}
 function errMsgOf(e) { return e?.response?.data?.message || e?.message || tt('查询失败') }
 
 async function lookup() {

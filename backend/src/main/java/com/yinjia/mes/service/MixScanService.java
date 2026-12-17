@@ -232,10 +232,8 @@ public class MixScanService extends MixData {
         var bom = recipe.doc().lines();
         var options = substitutes.options(product, plan.required().keySet());
         List<Map<String, Object>> lines = new ArrayList<>();
-        double requiredSum = 0;
         for (var b : bom) {
             String code = trim(b.get("物料编号"));
-            requiredSum += plan.required().get(code);
             var row = recipeLine(plan, b, draft.remove(code));
             row.put("可替代料", options.getOrDefault(code, List.of()));
             lines.add(row);
@@ -258,7 +256,7 @@ public class MixScanService extends MixData {
             l.put("称量明细",history.getOrDefault(longOf(l.get("行id")),List.of()));
             if (dbl(l.get("本批应投")) > 0 || dbl(l.get("实投")) > 0) {
                 total++;
-                if (dbl(l.get("实投")) > 0) done++;
+                if (Boolean.TRUE.equals(l.get("已确认"))) done++;
             }
         }
 
@@ -290,7 +288,7 @@ public class MixScanService extends MixData {
         out.put("转速选项", speedOptions());
 
         out.put("超额数量", bom.isEmpty() ? "" : trim(bom.get(0).get("超额数量")));
-        out.put("应投合计", round4(requiredSum).doubleValue());
+        out.put("应投合计", plan.requiredKg());
 
         out.put("最大混料重量", plan.maxWeight());
         out.put("整单应投合计", plan.requiredKg());
@@ -344,7 +342,7 @@ public class MixScanService extends MixData {
         v.put("待投", round4(need - actual).doubleValue());
         v.put("物料批次", batch == null ? "" : batch);
 
-        v.put("已确认", round4(actual).doubleValue() > 0);
+        v.put("已确认", actual > 0 && round4(actual).compareTo(round4(need)) >= 0);
         return v;
     }
 
@@ -394,7 +392,7 @@ public class MixScanService extends MixData {
         out.put("工单行id", wo.get("行id"));
         out.put("产品编码", product);
         out.put("排产数量", wo.get("排产数量"));
-        out.put("应投合计", round4(plan.required().values().stream().mapToDouble(Double::doubleValue).sum()));
+        out.put("应投合计", plan.requiredKg());
         out.put("本批混料重量", plan.batchKg());
         out.put("剩余应投合计", plan.remainKg());
         out.put("已混批次", plan.batches());
@@ -520,6 +518,11 @@ public class MixScanService extends MixData {
     public Map<String, Object> confirmDoc(String docNo, String user) {
         String no = trim(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("请提供混料单号");
+        SemiReweigh.lockPot(jdbc, no);
+        // 旧单可能没有逐秤记录。新单复称尚未完成时，不能提前在混料记录上签名。
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM dbo.wo_semi_weigh WHERE 混料单号=?"
+                + " AND asp_cancel='N' AND 半成品件id IS NULL", Integer.class, no) > 0)
+            throw new IllegalStateException("本锅仍在复称，请先完成称重提交");
         String signer = realNameOf(user);
         int n = jdbc.update("UPDATE dbo.wo_mixing_list SET 确认人 = ?, asp_user2 = ?, asp_time2 = ?"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
@@ -588,14 +591,20 @@ public class MixScanService extends MixData {
         var hit = scanMaterial(wo,line,trim(body.get("物料编号")),dbl(body.get("最大混料重量")),
                 trim(body.get("物料批次")),trim(body.get("原物料编号")));
         checkPot(body,intOf(hit.get("已混批次")) + 1);
+        // 请求号重试已在上面处理。新请求还要校验扫码时的单位和累计量，避免多台设备重复记入同一秤。
+        if (body.containsKey("单位") && !trim(hit.get("单位")).equals(trim(body.get("单位"))))
+            throw new IllegalStateException("物料计量单位已变更，请刷新核对后再称");
+        if (body.containsKey("前次实投") && !round4(hit.get("实投")).equals(round4(body.get("前次实投"))))
+            throw new IllegalStateException("累计实投已变动，请刷新核对本锅称量明细");
         return weigh.append(body,user,hit);
     }
 
     /** 尾锅中已经投足的原料保留在进度中供核对，不能要求再称一次。 */
-    private void requireAllConfirmed(Recipe recipe, List<Map<String,Object>> draft) {
+    private void requireAllConfirmed(Recipe recipe, List<Map<String,Object>> draft, boolean acknowledgeShortfall) {
         var plan = recipe.plan();
         String product = trim(recipe.order().get("产品编码"));
         var confirmed = new java.util.HashSet<String>();
+        var shortfalls = new ArrayList<String>();
         for (var row : draft) {
             String code = originalOf(row);
             if (!plan.required().containsKey(code))
@@ -603,12 +612,17 @@ public class MixScanService extends MixData {
             var match = substitutes.resolve(product, plan.required().keySet(), trim(row.get("物料编号")), code);
             checkSnapshot(row, match, plan.units().get(code));
             if (dbl(row.get("实际用量")) > 0) confirmed.add(code);
+            if (round4(row.get("实际用量")).compareTo(round4(plan.batchNeed().get(code))) < 0)
+                shortfalls.add(code);
         }
         var missing = new ArrayList<String>();
         plan.batchNeed().forEach((code,qty) -> {
             if (qty > 0 && !confirmed.contains(code)) missing.add(code);
         });
         if (!missing.isEmpty()) throw new IllegalStateException("以下物料尚未确认投料：" + String.join("、",missing));
+        // 实投允许有偏差，仍按实际累计量抵扣。一次小份称量不能无提示结束整锅。
+        if (!shortfalls.isEmpty() && !acknowledgeShortfall)
+            throw new IllegalStateException("以下物料尚未投足，请继续称重或刷新页面后确认偏差：" + String.join("、",shortfalls));
     }
 
     @Transactional
@@ -626,7 +640,7 @@ public class MixScanService extends MixData {
         if (plan.batchKg() <= MIN_BATCH_KG) throw new IllegalStateException("本工单行已没有可混的料");
         int seq = plan.batches()+1;
         checkPot(body,seq);
-        requireAllConfirmed(recipe,draft);
+        requireAllConfirmed(recipe,draft, Boolean.TRUE.equals(body.get("已确认偏差")));
 
         var start = parseTs(body.get("开始时间"),"开始时间");
         var end = parseTs(body.get("结束时间"),"结束时间");

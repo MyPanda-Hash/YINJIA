@@ -29,7 +29,7 @@
       <span v-if="hasQty" class="sci-kv">
         <i>{{ tt('数量') }}</i>
         <b class="num">{{ qtyText }}</b>
-        <em v-if="unit">{{ unit }}</em>
+        <em v-if="unit">{{ kilograms ? weightUnit(unit) : unit }}</em>
       </span>
       <span class="sci-kv">
         <i>{{ tt('仓库') }}</i>
@@ -50,9 +50,11 @@
 <script setup>
 import { computed } from 'vue'
 import { tt } from '@/i18n'
+import { fmtWeight, weightUnit } from '@/business/mobileWeight'
 import { fmtQty } from '@/business/mobilePick'
 
 const props = defineProps({
+  kilograms: Boolean,
   /** 码里的物料编码 */
   code: { type: String, default: '' },
   /** 码里的批次号(老码可能没有) */
@@ -70,9 +72,9 @@ const props = defineProps({
 })
 
 const hasQty = computed(() => props.qty !== null && props.qty !== undefined && props.qty !== '' && Number(props.qty) > 0)
-const qtyText = computed(() => fmtQty(props.qty))
+const qtyText = computed(() => props.kilograms ? fmtWeight(props.qty, props.unit) : fmtQty(props.qty))
 const hasAvail = computed(() => props.avail !== null && props.avail !== undefined && props.avail !== '')
-const availText = computed(() => fmtQty(props.avail))
+const availText = computed(() => props.kilograms ? fmtWeight(props.avail, props.unit) : fmtQty(props.avail))
 </script>
 
 <style scoped>

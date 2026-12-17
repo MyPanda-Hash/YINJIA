@@ -53,7 +53,7 @@
       <div v-for="d in rows" :key="d['单据编号']" class="mc-doc">
         <div class="mc-doc-l1">
           <span class="mc-doc-no mono">{{ tt('混料记录号') }} {{ d['单据编号'] }}</span>
-          <span class="mc-doc-state">{{ tt('待确认') }}</span>
+          <span class="mc-doc-state">{{ d.件数 ? tt('待确认') : tt('待称重') }}</span>
         </div>
         <div v-if="d.混料主单号" class="mc-doc-l2">
           <span>{{ tt('混料主单号') }} {{ d.混料主单号 }}</span>
@@ -69,18 +69,22 @@
         </div>
         <div class="mc-doc-l4">
           <span><i>{{ tt('物料行数') }}</i>{{ d['行数'] || 0 }}</span>
-          <span><i>{{ tt('投料合计') }}</i>{{ fmtQty(d['投料合计']) }}</span>
+          <span><i>{{ tt('投料合计') }}</i>{{ fmtQty(d['投料合计']) }} kg</span>
+          <span v-if="d.复称次数"><i>{{ tt('本锅复称') }}</i>{{ d.复称次数 }} {{ tt('秤次') }} · {{ fmtQty(d.复称合计) }} kg</span>
           <span><i>{{ tt('已称件数') }}</i>{{ d['件数'] || 0 }}</span>
           <span><i>{{ tt('已打标') }}</i>{{ d['已打件数'] || 0 }}</span>
           <span v-if="(d['未打件数'] || 0) > 0" class="mc-warn">
             {{ tt('还有') }} {{ d['未打件数'] }} {{ tt('件没打标') }}
           </span>
           <span v-else-if="(d['件数'] || 0) === 0" class="mc-warn">
-            {{ tt('还没有称过的件') }}
+            {{ d.复称次数 ? tt('复称尚未提交') : tt('还没有称过的件') }}
           </span>
         </div>
         <div class="mc-doc-l5">
-          <el-button size="small" type="primary" :loading="confirmingNo === d['单据编号']"
+          <el-button v-if="!d.件数" size="small" type="primary" @click="openWeigh(d.单据编号)">
+            {{ d.复称次数 ? tt('继续复称') : tt('去称重 / 打半成品标') }}
+          </el-button>
+          <el-button v-else size="small" type="primary" :loading="confirmingNo === d['单据编号']"
                      @click="confirm(d)">{{ tt('确认') }}</el-button>
           <el-button size="small" @click="openDoc(d['单据编号'])">{{ tt('看明细') }}</el-button>
         </div>
@@ -100,7 +104,9 @@ import { onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
+import { fmtWeight as fmtQty } from '@/business/mobileWeight'
 import { confirmDoc as apiConfirm, loadUnconfirmed } from '@/business/mobileMixApi'
+import { weighError } from '@/business/mixWeighing'
 
 const router = useRouter()
 const loading = ref(false)
@@ -110,13 +116,8 @@ const errText = ref('')
 const okText = ref('')
 const confirmingNo = ref('')
 
-function fmtQty(n) {
-  const v = Number(n)
-  if (!Number.isFinite(v)) return '0'
-  return Number.isInteger(v) ? String(v) : String(Math.round(v * 10000) / 10000)
-}
 function errMsgOf(e) {
-  return e?.response?.data?.message || e?.message || tt('操作失败')
+  return weighError(e?.response?.data?.message || e?.message, tt) || tt('操作失败')
 }
 
 async function load() {
@@ -135,7 +136,7 @@ async function load() {
 /** 确认:签名动作 → 先二次确认;成功后该行从列表里移除(不需要整表重拉) */
 async function confirm(d) {
   const no = String(d?.['单据编号'] || '').trim()
-  if (!no || confirmingNo.value) return
+  if (!no || !d.件数 || confirmingNo.value) return
   try {
     await ElMessageBox.confirm(
       tt('确认后「确认人」记为你,并把这张单标记为已确认(列表里不再显示)。确定确认?') + `\n${no}`,
@@ -161,6 +162,10 @@ async function confirm(d) {
   } finally {
     confirmingNo.value = ''
   }
+}
+
+function openWeigh(no) {
+  if (no) router.push({ path: '/panelx/list/MOBILE_SEMI_PRINT/doc', query: { docNo: no, from: 'mix' } })
 }
 
 function openDoc(no) {
@@ -230,6 +235,6 @@ onActivated(() => {
 .mc-doc-l3 > span, .mc-doc-l4 > span { display: inline-flex; align-items: baseline; gap: 3px; min-width: 0; }
 .mc-doc-l3 i, .mc-doc-l4 i { font-style: normal; color: var(--el-text-color-placeholder); }
 .mc-warn { color: #b88230; }
-.mc-doc-l5 { display: flex; gap: 8px; margin-top: 8px; }
+.mc-doc-l5 { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .mono { font-family: Consolas, 'Courier New', monospace; }
 </style>

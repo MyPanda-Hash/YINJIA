@@ -26,7 +26,7 @@ import java.util.Set;
  * <ul>
  *   <li><b>单据身份 = 混料单号</b>({@code wo_mixing_list.单据编号} PL…)。
  *       用户口径是「根据混料单据号保存」⇒ 这里**不另发单号**,一张混料单就是这批半成品的打印单据;</li>
- *   <li><b>一行 = 这一锅混出来的成品(只有一件)</b>:混料完成后把成品放上电子秤过秤一次、落一行、
+ *   <li><b>一行 = 这一锅混出来的成品(只有一件)</b>:混料完成后可以分多次复称，累计确认后落一行、
  *       打一张标识卡 —— 2026-12-07 用户口径「不是重新加一件,而是得到混料后的成品,称重提交就可以了……
  *       只有一件就是混料bom表头的成品」⇒ {@link #weigh} 挡第二件,要重称先撤回;</li>
  *   <li>落库 = {@code wo_semi_print}(见 {@code tools/migrate-semi-print-pick-selfmade-photo-20261205.sql}),
@@ -58,9 +58,11 @@ public class SemiPrintService {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final JdbcTemplate jdbc;
+    private final SemiReweigh reweigh;
 
     public SemiPrintService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        this.reweigh = new SemiReweigh(jdbc);
     }
 
     /**
@@ -144,7 +146,7 @@ public class SemiPrintService {
                 + " ISNULL(s.件重合计,0) AS 件重合计, ISNULL(s.已领件数,0) AS 已领件数,"
                 + " ISNULL(s.批次号,N'') AS 批次号"
                 + " FROM (SELECT m.单据编号 AS 混料单号, MIN(m.工单号) AS 工单号, MIN(m.工单行号) AS 工单行号,"
-                + "         SUM(ISNULL(m.实际用量,0)) AS 投料合计,"
+                + MixData.sumKgSql("m","实际用量") + " AS 投料合计,"
                 + "         CONVERT(nvarchar(16), MAX(ISNULL(m.asp_time2, m.asp_time1)), 120) AS 保存时间,"
                 + "         MAX(m.asp_user1) AS 操作人"
                 + "       FROM dbo.wo_mixing_list m"
@@ -209,6 +211,10 @@ public class SemiPrintService {
     public Map<String, Object> docOf(String docNo) {
         String no = trim(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("请提供混料单号");
+        return docOf(no, reweigh.current(no));
+    }
+
+    private Map<String,Object> docOf(String no, SemiReweigh.Weights weights) {
         // 物料水分(2026-12-11 起在本页称重提交时填):库里有这一列才查,缺列照常开单据(称重时会明确报缺列)
         boolean hasMoisture = moistureCol();
         List<Map<String, Object>> heads = jdbc.queryForList(
@@ -270,24 +276,34 @@ public class SemiPrintService {
         out.put("产品编码", product);
         out.put("产品名称", trim(wo.get("mc")));
         out.put("规格型号", trim(inv.get("规格型号")));
-        out.put("计量单位", trim(inv.get("计量单位")));
+        // 工单表头产品可能按支/件管理，秤值和标签重量仍统一为 kg。
+        out.put("计量单位", "kg");
         out.put("生产线", trim(wo.get("scx")));
         out.put("批次号", batchOfDoc);
         // 物料水分 = 称重提交时填的那一格(还没填就空着,页面据此决定要不要回填)
         out.put("物料水分", moisture);
         out.put("投料合计", round4(jdbc.queryForObject(
-                "SELECT ISNULL(SUM(ISNULL(实际用量,0)),0) FROM dbo.wo_mixing_list"
+                "SELECT ISNULL(" + MixData.sumKgSql("m","实际用量") + ",0) FROM dbo.wo_mixing_list m"
                         + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Double.class, no)).doubleValue());
         out.put("件数", pieces.size());
         out.put("件重合计", round4(sum).doubleValue());
         out.put("已打印件数", printed);
         out.put("明细", pieces);
+        out.putAll(weights.asMap());
         // 单据级只给「码前缀」(不含重量 —— 重量是逐件的,见每一件的 二维码内容)
         out.put("二维码内容", qrTextOf(product, batchOfDoc, 0));
         return out;
     }
 
-    // ═══════════════════════ 称重加一件 / 撤回 / 打印留痕 ═══════════════════════
+    @Transactional
+    public Map<String,Object> append(Map<String,Object> body, String user) {
+        return reweigh.append(body,user);
+    }
+
+    @Transactional
+    public Map<String,Object> undoLast(Map<String,Object> body, String user) {
+        return reweigh.undoLast(body,user);
+    }
 
     /**
      * **称重提交**:这一单的**唯一一件成品**过秤落库,返回它(前端据此打一张标识卡)。
@@ -306,24 +322,24 @@ public class SemiPrintService {
      *       (纸面《成型配料记录》与电脑端「混料记录」都读那一列)。</li>
      * </ol>
      *
-     * @param body {混料单号, 重量, 物料水分, 来源?}
+     * @param body {混料单号, 最后行id, 物料水分, 来源?}，服务端累计净重。无分次记录时兼容旧版传重量。
      * @param user 操作人
      * @return {行id, 序号, 重量, 物料水分, 二维码内容, 件数, 件重合计}
      */
     @Transactional
-    public synchronized Map<String, Object> weigh(Map<String, Object> body, String user) {
+    public Map<String, Object> weigh(Map<String, Object> body, String user) {
         String docNo = trim(body.get("混料单号"));
         if (docNo.isEmpty()) throw new IllegalArgumentException("请先扫混料单/从列表进入一张单据");
-        BigDecimal weight = round4(body.get("重量"));
-        if (weight.signum() <= 0) {
-            throw new IllegalArgumentException("重量要大于 0:请确认电子秤有稳定读数(本页不接受手工填写重量)");
-        }
+        SemiReweigh.lockPot(jdbc, docNo);
+        var weights = reweigh.current(docNo);
+        BigDecimal weight = weights.finalWeight(body);
+        if (weight.precision() > 14) throw new IllegalArgumentException("复称合计超过可记录范围");
         if (!moistureCol()) {
             throw new IllegalStateException("库还没有「物料水分」列:请先执行"
                     + " tools/migrate-mix-record-params-20261206.sql(这一格现在必填,不能不落库)");
         }
 
-        Map<String, Object> doc = docOf(docNo);
+        Map<String, Object> doc = docOf(docNo, weights);
         // 🔴 2026-12-11 用户口径:「这个水分是混完料才能填的」⇒ 物料水分从「提交本锅」挪到**这一页**,
         // 并且改成**必填**(混完料的成品就在秤上,测了水分随称重一起落库)。
         // 兼容:老版本 App 仍是在「提交本锅」时填的(单据上已有值)⇒ 没带就用库里那个,不逼人重填。
@@ -350,21 +366,20 @@ public class SemiPrintService {
             batch = LocalDate.now().format(BATCH_FMT);
         }
         String qr = qrTextOf(trim(doc.get("产品编码")), batch, weight.doubleValue());
-        jdbc.update("INSERT INTO dbo.wo_semi_print (混料单号, 工单号, 工单行号, 序号, 产品编码, 产品名称,"
+        Long id = jdbc.queryForObject("INSERT INTO dbo.wo_semi_print (混料单号, 工单号, 工单行号, 序号, 产品编码, 产品名称,"
                         + " 规格型号, 计量单位, 批次号, 重量, 二维码内容, 来源, asp_user1, asp_time1, asp_cancel, asp_print)"
-                        + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE(),'N',0)",
+                        + " OUTPUT inserted.id VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE(),'N',0)", Long.class,
                 docNo, trim(doc.get("工单号")), intOf(doc.get("工单行号")), seq,
                 trim(doc.get("产品编码")), trim(doc.get("产品名称")), trim(doc.get("规格型号")),
                 trim(doc.get("计量单位")), batch, weight, qr,
                 trim(body.get("来源")).isEmpty() ? "MANUAL" : trim(body.get("来源")), user);
-        Long id = jdbc.queryForObject("SELECT MAX(id) FROM dbo.wo_semi_print WHERE 混料单号 = ?"
-                + " AND 序号 = ?", Long.class, docNo, seq);
+        reweigh.seal(docNo,id,user,weights.rows().size());
         // 物料水分写回混料单:一锅料就一个水分值 ⇒ 整单所有行同值(纸面《成型配料记录》只有一格)
         jdbc.update("UPDATE dbo.wo_mixing_list SET 物料水分 = ?"
                 + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", moisture, docNo);
 
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("行id", id == null ? 0L : id);
+        out.put("行id", id);
         out.put("混料单号", docNo);
         out.put("序号", seq);
         out.put("重量", weight.doubleValue());
@@ -373,26 +388,22 @@ public class SemiPrintService {
         out.put("生产日期", LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE));
         out.put("二维码内容", qr);
         out.put("件数", seq);
-        out.put("件重合计", round4(dbl(doc.get("件重合计")) + weight.doubleValue()).doubleValue());
+        out.put("件重合计", weight.doubleValue());
         return out;
     }
 
-    /**
-     * 撤回一件(**只允许没被领走、且本件打印次数为 0 或 1 的**—— 打错重量时重来)。
-     *
-     * <p>为什么允许删已打印的件:称错重量是现场常态,标签本身可以作废重打;
-     * 但**已经被半成品领料领走的件不许删**(那会让领料记录指向一条不存在的货)。
-     *
-     * @param id 件行 id
-     * @return 删除行数(0 = 不存在 / 已领走)
-     */
+    /** 整锅重称时同时作废原件及其复称流水，保留审计记录。领用或灌料后禁止撤回。 */
     @Transactional
-    public int undoPiece(long id) {
+    public int undoPiece(long id, String user) {
         if (id <= 0) return 0;
-        int deleted = jdbc.update("DELETE FROM dbo.wo_semi_print WHERE id = ?"
+        String no = MixData.first(jdbc.queryForList("SELECT 混料单号 FROM dbo.wo_semi_print WHERE id=?",String.class,id));
+        if (no == null) throw new IllegalStateException("该件不存在，不能重新过秤");
+        SemiReweigh.lockPot(jdbc, no);
+        int deleted = jdbc.update("UPDATE dbo.wo_semi_print SET asp_cancel='Y',asp_user2=?,asp_time2=GETDATE() WHERE id = ?"
                 + " AND ISNULL(asp_cancel,'N') <> 'Y' AND ISNULL(领料单号,N'') = N''"
-                + " AND NOT EXISTS (SELECT 1 FROM dbo.wo_frame_label WHERE 半成品件id=?)", id,id);
+                + " AND NOT EXISTS (SELECT 1 FROM dbo.wo_frame_label WHERE 半成品件id=?)", user,id,id);
         if (deleted == 0) throw new IllegalStateException("该件已领走、已灌料或不存在，不能重新过秤");
+        reweigh.cancel(id,user);
         return deleted;
     }
 
@@ -405,8 +416,9 @@ public class SemiPrintService {
     public int markPrinted(long id) {
         if (id <= 0) return 0;
         try {
-            jdbc.update("UPDATE dbo.wo_semi_print SET asp_print = ISNULL(asp_print,0) + 1,"
-                    + " asp_user2 = COALESCE(asp_user2, asp_user1), asp_time2 = GETDATE() WHERE id = ?", id);
+            if (jdbc.update("UPDATE dbo.wo_semi_print SET asp_print = ISNULL(asp_print,0) + 1,"
+                    + " asp_user2 = COALESCE(asp_user2, asp_user1), asp_time2 = GETDATE() WHERE id = ?"
+                    + " AND ISNULL(asp_cancel,'N') <> 'Y'", id) == 0) return 0;
             Integer n = jdbc.queryForObject(
                     "SELECT ISNULL(asp_print,0) FROM dbo.wo_semi_print WHERE id = ?", Integer.class, id);
             return n == null ? 0 : n;
