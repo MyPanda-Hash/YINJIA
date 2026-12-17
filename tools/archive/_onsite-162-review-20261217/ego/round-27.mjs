@@ -1,0 +1,11 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+await p.snapshot()
+await p.fill('.record-groups input >> nth=0','出水读数（ug/L）')
+console.log('编辑父表头',await p.evaluate(()=>document.querySelector('.record-groups input').value))
+await p.click('loc=role:button[name="取消"]')
+await p.waitForSelector('.record-groups',{state:'hidden'})
+await p.snapshot({scope:'full_page'})
+await p.click('text="字段管理"')
+await p.waitForFunction(()=>[...document.querySelectorAll('.el-dialog')].some(e=>e.offsetWidth),undefined,{timeout:4000}).catch(()=>{})
+console.log((await p.snapshot({scope:'full_page'})).split('\n').filter(l=>/添加|新增字段|自定义|扩展|加列|取消|关闭此对话框/.test(l)).slice(-13))

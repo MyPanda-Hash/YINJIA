@@ -1,0 +1,12 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+await p.snapshot()
+await p.click('text="广东省惠州市大亚湾西区龙海二路303号"')
+await p.waitForFunction(()=>document.body.innerText.includes('同安路'))
+const text=(await p.snapshot()).split('\n').filter(s=>/同安路|龙海二路/.test(s)).slice(-7)
+console.log(text)
+await p.click('text="广东省惠州市同安路6号华北工控科技园二期B栋8楼"')
+await p.waitForFunction(()=>document.querySelector('.delivery-fields')?.innerText.includes('同安路')&&!document.querySelector('.el-select-dropdown__item.is-hovering')?.offsetWidth,undefined,{timeout:3200}).catch(()=>{})
+console.log('单张读回',await p.evaluate(()=>[document.querySelector('.delivery-fields input').value,document.querySelector('.delivery-fields').innerText]))
+await shot('delivery-address','.delivery-fields')
+console.log((await p.snapshot()).split('\n').filter(t=>/打印预览|预览|取消|确认打印|登记打印|^\s*button.*关闭/.test(t)).slice(-9))

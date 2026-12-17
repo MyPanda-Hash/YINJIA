@@ -1,0 +1,12 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+const state = await view('panelx/list/QC_INSP_REC','.dsr-tabs')
+console.log(state.split('\n').filter(x=>/待处理|全部|共有数据|每页|检验人/.test(x)).slice(0,11))
+console.log(await p.evaluate(()=>[document.querySelector('.dsr-tabs').outerHTML.slice(0,270),document.querySelector('.dsr-count-text')?.innerText,document.querySelectorAll('.dsr-grid tr').length]))
+await shot('qc-tabs','.dsr-tabs')
+await p.click('.dsr-tab:text-is("全部")')
+await p.waitForFunction(()=>document.querySelector('.dsr-tab.active')?.innerText==='全部'&&document.querySelector('.dsr-count-text')?.innerText.includes('20'),null,{timeout:6000})
+console.log('ALL',await p.evaluate(()=>[document.querySelector('.dsr-count-text').innerText,document.querySelectorAll('.dsr-grid tbody tr').length,[...new Set([...document.querySelectorAll('.dsr-grid .dsr-tag')].map(e=>e.innerText))]]))
+await p.snapshot()
+await p.click('.dsr-tab:text-is("待处理")')
+await p.waitForFunction(()=>document.querySelector('.dsr-tab.active')?.innerText==='待处理'&&!document.querySelector('.el-loading-mask')&&!document.querySelector('.dsr-count-text').innerText.includes('20'),null,{timeout:6000})
+console.log('TODO',await p.evaluate(()=>[document.querySelector('.dsr-count-text').innerText,document.querySelectorAll('.dsr-grid tbody tr').length,[...new Set([...document.querySelectorAll('.dsr-grid .dsr-tag')].map(e=>e.innerText))]]))

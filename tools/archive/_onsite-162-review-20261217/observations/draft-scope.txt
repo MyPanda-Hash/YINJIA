@@ -1,0 +1,7 @@
+Checking scoped timestamps
+Rows matched
+LXA-2026-12-0003|2026-12-17 09:38:36.819|1|1|N|N|N|1376548022|1239021334
+LXA-2026-12-0004|2026-12-17 09:38:36.848|1|1|N|N|N|-1618787146|1222539030
+0|0|0|0|0|0|0|0|0
+Two unsaved blank test placeholders. Row checksums and timestamps match. No links.
+Targets ['2', '2']

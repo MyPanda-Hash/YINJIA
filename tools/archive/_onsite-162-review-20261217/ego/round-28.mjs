@@ -1,0 +1,11 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+await p.snapshot()
+await p.click('loc=role:button[name="关闭此对话框"]')
+await p.waitForFunction(()=>![...document.querySelectorAll('.el-dialog')].some(e=>e.offsetWidth))
+const snap=await view('panelx/list/RD_SPIKE_WATER','.rs-lib-btn')
+console.log('维护',await p.evaluate(()=>[...document.querySelectorAll('.rs-lib-btn')].map(s=>[s.innerText,s.offsetWidth])))
+await p.snapshot({scope:'full_page'})
+await p.click('.rs-lib-btn')
+await p.waitForFunction(()=>document.body.innerText.includes('新增模版'),undefined,{timeout:5000}).catch(()=>{})
+console.log((await p.snapshot()).split('\n').filter(l=>/设计|新增模版|NSF 42/.test(l)).slice(0,11))
