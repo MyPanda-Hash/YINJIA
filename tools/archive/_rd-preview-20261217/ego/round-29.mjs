@@ -1,0 +1,7 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-query-1217-1309')
+const page = task.page('p1')
+if(!await page.evaluate(()=>location.origin==='http://127.0.0.1:8090'&&document.body.innerText.includes('YINJIA-MES·测试库')))throw Error('仅限已核验有可复用草稿的本机测试库')
+await page.goto('http://127.0.0.1:8090/#/panelx/list/RD_APPROVAL',{timeout:30000})
+await page.waitForFunction(()=>document.querySelector('.as-panel-RD_APPROVAL')||document.querySelector('.el-message--error'))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(s=>/立项查询|测试库|立项编号|已.*草稿|立项申请表|客户名|申请立项日期/.test(s)).slice(-14))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('button')].filter(e=>e.innerText.trim()==='立项查询').map(e=>e.outerHTML.slice(0,120))))

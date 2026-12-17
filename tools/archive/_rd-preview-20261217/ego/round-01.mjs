@@ -1,0 +1,6 @@
+const task = await createTaskSpace('pick-main-material-20261104-rd-query-1217-1309')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/login', {timeout:30000})
+await page.waitForFunction(()=>document.querySelector('#app')?.__vue_app__ && document.body.innerText.trim().length>10)
+console.log((await page.snapshot()).slice(0,820))
+console.log(await page.evaluate(()=>[location.hash.split('?')[0],window.innerWidth,innerHeight]))

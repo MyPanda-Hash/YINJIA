@@ -1,0 +1,7 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-query-1217-1309')
+const page = task.page('p1')
+console.log((await page.snapshot()).slice(0,510))
+await page.goto('http://127.0.0.1:8090/#/login',{timeout:30000})
+await page.waitForFunction(()=>document.body.innerText.trim().length>10)
+console.log(await page.evaluate(()=>[location.hash.split('?')[0],document.querySelector('script[type="module"]')?.src]))
+console.log((await page.snapshot()).slice(0,1220))
