@@ -193,6 +193,7 @@ const routes = [
       //   权限**复用测试申请单面板码 RD_DOM_TEST**(能看到这张单的人才看得到它的汇总,不新造虚拟码、不加权限行)
       //   ⇒ 菜单项带 panelCode 不进 flatMenus 自动路由,故在此显式注册。
       { path: 'qc/testApplySummary', component: () => import('@/views/modules/qc/TestApplySummary.vue'), meta: { title: '测试申请汇总表', code: 'qcTestApplySummary', panelCode: 'RD_DOM_TEST' } },
+      { path: 'rd/spikeWaterSummary', component: () => import('@/views/modules/rd/SpikeWaterSummary.vue'), meta: { title: '加标水配置记录汇总表', code: 'rdSpikeWaterSummary', panelCode: 'RD_SPIKE_WATER' } },
       // ══════════ 手机扫码(2026-10-30 新增一级目录)══════════
       // 用户口径:「把生产领料和工序报工这两个 app 的面版重新放在一个新的『手机扫码』(和生产计划平级)
       //   导航下。工序报工不变。生产领料重写。」

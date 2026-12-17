@@ -58,7 +58,7 @@ test('项目管理组:立项申请 → 项目实施计划 → 项目控制列表
   assert.ok(!group('rdProject').children.some((c) => c.code === 'rdProductFlow'), '不挂菜单项')
 })
 
-test('测试记录组 = 数据记录表 9 张 + 实验室使用记录表 4 张 + 使用记录汇总表 3 张', () => {
+test('测试记录组 = 数据记录表 9 张 + 实验室使用记录表 4 张 + 使用记录汇总表 4 张', () => {
   const test1 = group('rdTest')
   // 2026-12-10 用户口径:「为当前的三个试验记录汇总表增加一个分类(数据记录表和实验室使用记录表
   //   这种分类)」⇒ 三张汇总页从「实验室使用记录表」抽出,单独成一组(名称按后续口径=「使用记录汇总表」)。
@@ -78,17 +78,17 @@ test('测试记录组 = 数据记录表 9 张 + 实验室使用记录表 4 张 +
   assert.deepEqual((lab.children || []).map((c) => c.title), [
     '加标水配置记录表', '测试申请单', '设备使用登记表', '仪器使用记录表',
   ])
-  // 新分类里三张汇总页的顺序 = 用户红框自上而下:测试申请 / 设备使用 / 仪器使用
+  // 保留前三项顺序，追加加标水配置记录汇总表
   assert.equal(summary.title, '使用记录汇总表')
   assert.deepEqual((summary.children || []).map((c) => c.title), [
-    '测试申请汇总表', '设备使用汇总表', '仪器使用汇总表',
+    '测试申请汇总表', '设备使用汇总表', '仪器使用汇总表', '加标水配置记录汇总表',
   ])
   assert.deepEqual((summary.children || []).map((c) => c.path), [
-    '/qc/testApplySummary', '/rd/equipSummary', '/rd/instrSummary',
-  ], '三张汇总表都是页面级视图,不是 /panelx/list')
+    '/qc/testApplySummary', '/rd/equipSummary', '/rd/instrSummary', '/rd/spikeWaterSummary',
+  ], '四张汇总表都走专用路由')
   assert.deepEqual((summary.children || []).map((c) => c.panelCode), [
-    'RD_DOM_TEST', 'EQUIP_SUMMARY', 'INSTR_SUMMARY',
-  ], '测试申请汇总复用 RD_DOM_TEST;设备/仪器汇总是页面级虚拟面板')
+    'RD_DOM_TEST', 'EQUIP_SUMMARY', 'INSTR_SUMMARY', 'RD_SPIKE_WATER',
+  ], '测试申请与加标水各自复用原单据权限，设备/仪器汇总是页面级虚拟面板')
   assert.ok(!JSON.stringify(menuTree).includes('内部委托测试申请单'), '旧菜单名不应残留')
 })
 
@@ -289,7 +289,7 @@ test('研发管理 26 个面板一个不少(含新增 项目流程管控 与两�
   //   ⇒ 合并两侧后：叶子项 34、去重面板仍 30（INSTR_SUMMARY 新码 +1，测试申请汇总表复用不增）。
   // 2026-12-10：实验室使用记录表下新增「设备使用汇总表」EQUIP_SUMMARY（页面级虚拟面板）
   //   ⇒ 叶子项 35、去重面板 31。
-  assert.equal(codes.length, 35, '叶子项 35 个（+ 自制料：录入 + 查询 + 三个汇总表）')
+  assert.equal(codes.length, 36, '叶子项 36 个，加标水配置记录汇总表沿用原单权限')
   assert.equal(new Set(codes).size, 31, '去重后 31 张面板（+ RD_SELFMADE + INSTR_SUMMARY + EQUIP_SUMMARY）')
   assert.ok(codes.includes('RD_SELFMADE'), '自制料面板必须登记面板码（权限矩阵同源）')
   assert.ok(codes.includes('RD_SAMPLE_EXT'), '样品进度跟踪复用 RD_SAMPLE_EXT 的权限')
@@ -416,11 +416,11 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   const rdLab = rdTest.children.find((c) => c.code === 'rdLab')
   const rdSummary = rdTest.children.find((c) => c.code === 'rdSummary')
   // 2026-12-10:汇总页从「实验室使用记录表」抽出成「使用记录汇总表」分组
-  //   ⇒ 实验室使用记录表恢复 4 张登记表;汇总三页在 rdSummary,手机端只做登记、不含汇总页。
+  //   ⇒ 实验室使用记录表恢复 4 张登记表，四张汇总页在 rdSummary，手机端只做登记。
   assert.deepEqual(leafCodes(rdLab),
     ['RD_SPIKE_WATER', 'RD_DOM_TEST', 'RD_EQUIP_USE', 'RD_INSTR_USE'])
   assert.deepEqual(leafCodes(rdSummary),
-    ['RD_DOM_TEST', 'EQUIP_SUMMARY', 'INSTR_SUMMARY'])
+    ['RD_DOM_TEST', 'EQUIP_SUMMARY', 'INSTR_SUMMARY', 'RD_SPIKE_WATER'])
   assert.ok(!(lab.children || []).some((c) => c.panelCode === 'INSTR_SUMMARY'),
     '手机端「实验室记录手机登记」只做登记,不放汇总页')
   assert.ok(!(lab.children || []).some((c) => c.panelCode === 'EQUIP_SUMMARY'),

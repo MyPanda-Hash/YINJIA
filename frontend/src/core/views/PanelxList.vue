@@ -526,6 +526,7 @@
                 <div class="as-side-btn" @click="openPreviewEntry()">{{ tt(isProdDocMatrix ? '产品预览' : previewBtnLabel) }}</div>
               </template>
               <div v-else class="as-side-btn" @click="openQueryDialog">{{ tt('查询定位') }}</div>
+              <button v-if="summaryPath" type="button" class="as-side-btn" @click="router.push(summaryPath)">{{ tt('汇总表') }}</button>
               <!-- 流程管控(2026-11-11 用户口径:「新的流程管控面板应该放在产品文件列表」)——
                    入口就放在这张表的侧栏,点开是**独立页面** /rd/productFlow(版式照项目流程管控:
                    KPI + 检索 + 5 步时间轴),不再是本页里的内嵌切换。 -->
@@ -3246,6 +3247,7 @@ const isApprovalDoc = computed(() => ['RD_APPROVAL', 'RD_PLAN', 'RD_PROGRESS', '
   'INSP_COMMISSION',
   ...RECORD_SHEET_PANELS, ...Object.keys(qcSheetCfgs)].includes(String(panelCode.value)))
 const isRecordSheetPanel = computed(() => RECORD_SHEET_PANELS.includes(String(panelCode.value)))
+const summaryPath = computed(() => recordSheetConfigs[panelCode.value]?.summaryPath)
 /**
  * 产品文件列表(RD_PROD_DOCLIST)= **单单据 + 矩阵**面板:库里只有 1 张单据(PDL-0001),
  * 真正的内容是表格里的**产品行**(产品编号 × 4 个文件 × 状态)。

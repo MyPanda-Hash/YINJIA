@@ -4,6 +4,7 @@ import { ja as selfmadePhoto } from '../selfmadePhoto.js'
 import { ja as moldQuality } from '../moldQuality.js'
 import { ja as rdAssembly } from '../rdAssembly.js'
 import { ja as qualityFieldReview } from '../qualityFieldReview.js'
+import { ja as labSummary } from '../labSummary.js'
 export default {
   biz: {
     '成型配方物料替代表': '成形配合材料代替表',
@@ -32,6 +33,7 @@ export default {
     ...moldQuality,
     ...rdAssembly,
     ...qualityFieldReview,
+    ...labSummary,
     '父表头': 'グループ見出し',
     '送货日期': '納品日',
     '请选择送货地址': '納品先を選択してください',
@@ -2215,7 +2217,7 @@ export default {
     '实验室仪器使用记录表': '実験室機器使用記録表',
     '试剂用量（g）': '試薬使用量(g)',
     '试剂用量': '試薬使用量',
-    '加标水水质指标': '水水質指標',
+    '加标水水质指标': '標準添加水の水質指標',
     '测试（检测）样品信息': 'テスト (検査) サンプル情報',
     '申请单类型：': '請求書タイプ:',
     '测试项目：': 'テスト項目:',

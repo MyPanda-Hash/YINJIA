@@ -9,7 +9,7 @@
     ① 顶部 KPI(申请人数 / 申请单据数 / 检测项目项次 / 收费合计 / 已审核单数 / 待处理单数);
     ② 时间范围(今天/本周/本月/自定义)+ 申请人筛选 + 单据状态 + 关键字;
     ③ 「按申请人」「按单据」两个页签,按申请人表格可展开列出该人的单据;
-    ④ 点单号 = 跳 `/panelx/list/RD_DOM_TEST?focus=<单号>` 定位那张测试申请单(无查看权只提示);
+    ④ 点单号 = 跳 `/panelx/list/RD_DOM_TEST?docNo=<单号>` 定向取单(无查看权只提示);
     ⑤ 导出 Excel(前端 xlsx 现生成,列序 = 页面列序 = 后端 SUMMARY_COLUMNS)。
 
   数据:GET /api/px/testApplySummary(后端 TestApplySummaryService,只读)。
@@ -33,6 +33,7 @@
           <el-radio-button value="today">{{ tt('今天') }}</el-radio-button>
           <el-radio-button value="week">{{ tt('本周') }}</el-radio-button>
           <el-radio-button value="month">{{ tt('本月') }}</el-radio-button>
+          <el-radio-button value="lastMonth">{{ tt('上月') }}</el-radio-button>
           <el-radio-button value="custom">{{ tt('自定义') }}</el-radio-button>
         </el-radio-group>
 
@@ -64,9 +65,12 @@
           <span>{{ tt('查询') }}</span>
         </el-button>
         <el-button size="small" :disabled="loading" @click="reset">{{ tt('重置') }}</el-button>
+        <el-button v-if="picked.length" size="small" link type="primary" @click="clearSelection">
+          {{ tt('清除选择') }} ({{ picked.length }})
+        </el-button>
         <el-button v-if="canExport" size="small" type="success" plain :disabled="loading || !hasData" class="tas-export" @click="exportExcel">
           <el-icon><Download /></el-icon>
-          <span>{{ tt('导出 Excel') }}</span>
+          <span>{{ picked.length ? tt('导出所选 Excel') : tt('导出 Excel') }}</span>
         </el-button>
       </div>
     </div>
@@ -87,13 +91,15 @@
 
     <!-- ===== ③ 两个视角 ===== -->
     <section class="tas-body">
-      <el-tabs v-model="tab" class="tas-tabs">
+      <el-tabs v-model="tab" class="tas-tabs" @tab-change="clearSelection">
         <el-tab-pane name="applicant">
           <template #label>
             <span>{{ tt('按申请人') }}<em v-if="groups.length"> ({{ groups.length }})</em></span>
           </template>
-          <el-table :data="groups" v-loading="loading" border stripe size="small" row-key="申请人"
+          <el-table ref="applicantTable" :data="groups" v-loading="loading" border stripe size="small" row-key="申请人"
+                    @selection-change="picked = $event"
                     class="tas-table" :empty-text="emptyText">
+            <el-table-column v-if="canExport" type="selection" width="40" />
             <el-table-column type="expand" width="56" :label="tt('展开')">
               <template #default="{ row }">
                 <div class="tas-expand">
@@ -106,6 +112,7 @@
                         <el-link v-if="c.type === 'docno'" type="primary" :underline="false"
                                  @click="openDoc(d['单据编号'])">{{ d['单据编号'] }}</el-link>
                         <span v-else-if="c.type === 'money'">{{ money(d[c.prop]) }}</span>
+                        <span v-else-if="c.type === 'applicant'">{{ applicantName(d[c.prop]) }}</span>
                         <el-tag v-else-if="c.type === 'status'" size="small" :type="statusTag(d[c.prop])">{{ tt(d[c.prop] || '草稿') }}</el-tag>
                         <span v-else-if="c.type === 'tag'">
                           <el-tag v-if="d[c.prop]" size="small" effect="plain">{{ tt(d[c.prop]) }}</el-tag>
@@ -118,7 +125,9 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column prop="申请人" :label="tt('申请人')" min-width="120" fixed />
+            <el-table-column prop="申请人" :label="tt('申请人')" min-width="120">
+              <template #default="{ row }">{{ applicantName(row.申请人) }}</template>
+            </el-table-column>
             <el-table-column prop="申请单据数" :label="tt('申请单据数')" width="120" align="right" sortable />
             <el-table-column prop="检测项目项次" :label="tt('检测项目项次')" width="132" align="right" sortable />
             <el-table-column prop="涉及样品" :label="tt('涉及样品')" min-width="220" show-overflow-tooltip />
@@ -136,8 +145,10 @@
           <template #label>
             <span>{{ tt('按单据') }}<em v-if="docs.length"> ({{ docs.length }})</em></span>
           </template>
-          <el-table :data="docs" v-loading="loading" border stripe size="small" row-key="单据编号"
+          <el-table ref="docTable" :data="docs" v-loading="loading" border stripe size="small" row-key="单据编号"
+                    @selection-change="picked = $event"
                     class="tas-table" :empty-text="emptyText">
+            <el-table-column v-if="canExport" type="selection" width="40" />
             <el-table-column type="expand" width="56" :label="tt('展开')">
               <template #default="{ row }">
                 <div class="tas-expand">
@@ -160,6 +171,7 @@
                 <el-link v-if="c.type === 'docno'" type="primary" :underline="false"
                          @click="openDoc(row['单据编号'])">{{ row['单据编号'] }}</el-link>
                 <span v-else-if="c.type === 'money'">{{ money(row[c.prop]) }}</span>
+                <span v-else-if="c.type === 'applicant'">{{ applicantName(row[c.prop]) }}</span>
                 <el-tag v-else-if="c.type === 'status'" size="small" :type="statusTag(row[c.prop])">{{ tt(row[c.prop] || '草稿') }}</el-tag>
                 <span v-else-if="c.type === 'tag'">
                   <el-tag v-if="row[c.prop]" size="small" effect="plain">{{ tt(row[c.prop]) }}</el-tag>
@@ -184,6 +196,7 @@ import request from '@core/request'
 import { canPanelDo, canViewPanel } from '@core/auth/panelAccess'
 import { useUserStore } from '@/stores/user'
 import { tt } from '@/i18n'
+import { rangeOf, selectedApplications, statusTag } from '../rd/labSummary.js'
 
 defineOptions({ name: 'TestApplySummary' })
 
@@ -202,7 +215,7 @@ const SUMMARY_COLUMNS = ['单据日期', '单据编号', '申请人', '申请类
 const COL_META = {
   '单据日期': { width: 112, sortable: true },
   '单据编号': { width: 150, type: 'docno' },
-  '申请人': { width: 110 },
+  '申请人': { width: 110, type: 'applicant' },
   '申请类型': { width: 106, type: 'tag' },
   '样品名称': { minWidth: 160, overflow: true },
   '样品型号/规格': { width: 120, overflow: true },
@@ -239,6 +252,19 @@ const dataTime = ref('')
 const stat = ref({})
 const groups = ref([])
 const docs = ref([])
+const applicantTable = ref()
+const docTable = ref()
+const picked = ref([])
+
+function clearSelection() {
+  applicantTable.value?.clearSelection()
+  docTable.value?.clearSelection()
+  picked.value = []
+}
+
+function applicantName(value) {
+  return value === '未填申请人' ? tt(value) : value
+}
 
 const hasData = computed(() => groups.value.length > 0 || docs.value.length > 0)
 const emptyText = computed(() => {
@@ -248,26 +274,6 @@ const emptyText = computed(() => {
   return s && e ? `${tt('当前时间范围内没有测试申请单')}（${s} ~ ${e}）` : tt('暂无数据')
 })
 const canExport = computed(() => canPanelDo({ isAdmin: user.isAdmin, panelPerms: user.panelPerms }, PANEL_CODE, 'export'))
-
-function pad(n) {
-  return String(n).padStart(2, '0')
-}
-function ymd(d) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
-/** 周一为一周第一天(国内口径) */
-function mondayOf(d) {
-  const x = new Date(d.getFullYear(), d.getMonth(), d.getDate())
-  const off = (x.getDay() + 6) % 7
-  x.setDate(x.getDate() - off)
-  return x
-}
-function rangeOf(kind, now = new Date()) {
-  if (kind === 'today') return [ymd(now), ymd(now)]
-  if (kind === 'week') return [ymd(mondayOf(now)), ymd(now)]
-  if (kind === 'month') return [`${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`, ymd(now)]
-  return [ymd(now), ymd(now)]
-}
 
 /** 快捷区间:点一下即设定并查询(自定义=保留用户自己选的日期,手点查询) */
 function onQuickChange(v) {
@@ -281,6 +287,7 @@ function onRangeChange(v) {
 }
 
 async function load() {
+  clearSelection()
   if (!range.value || range.value.length !== 2) range.value = rangeOf('week')
   loading.value = true
   error.value = ''
@@ -331,13 +338,6 @@ function money(v) {
   return Number.isFinite(n) ? n.toFixed(2) : '0.00'
 }
 
-function statusTag(s) {
-  if (s === '已审核') return 'success'
-  if (s === '审批中') return 'warning'
-  if (s === '已作废' || s === '已中止') return 'info'
-  return ''
-}
-
 /** 点单号 = 跳测试申请单并定位那张单(没有该面板查看权时只提示,与品质流程监控同口径) */
 function openDoc(no) {
   const code = String(no || '').trim()
@@ -346,7 +346,7 @@ function openDoc(no) {
     ElMessage.warning(tt('无查看该面板的权限'))
     return
   }
-  router.push({ path: `/panelx/list/${PANEL_CODE}`, query: { focus: code } })
+  router.push({ path: `/panelx/list/${PANEL_CODE}`, query: { docNo: code } })
 }
 
 /**
@@ -354,25 +354,28 @@ function openDoc(no) {
  * 由前端 xlsx 现生成(本页没有需要 Excel 下拉/合并的纸面版式,不必为它加后端 POI 端点)。
  */
 async function exportExcel() {
-  if (!docs.value.length) return
+  if (!canExport.value || !docs.value.length) return
+  const rows = selectedApplications(tab.value, picked.value, docs.value)
   const tip = ElMessage({ message: tt('正在生成 Excel…'), duration: 0 })
   try {
     const XLSX = await import('xlsx')
     const header = SUMMARY_COLUMNS.map((c) => tt(c))
     const aoa = [header]
-    for (const d of docs.value) {
+    for (const d of rows) {
       aoa.push(SUMMARY_COLUMNS.map((c) => {
         if (c === '收费合计') return Number(d[c] || 0)
         if (c === '检测项目数') return Number(d[c] || 0)
+        if (c === '单据状态' || c === '申请类型') return tt(d[c] || '')
+        if (c === '申请人') return applicantName(d[c])
         return d[c] == null ? '' : String(d[c])
       }))
     }
     const ws = XLSX.utils.aoa_to_sheet(aoa)
     ws['!cols'] = SUMMARY_COLUMNS.map((c) => ({ wch: c === '检测项目' || c === '样品名称' ? 34 : 16 }))
     const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, '测试申请汇总表')
+    XLSX.utils.book_append_sheet(wb, ws, tt('测试申请汇总表'))
     const [s, e] = range.value || []
-    XLSX.writeFile(wb, `测试申请汇总表_${(s || '').replace(/-/g, '')}-${(e || '').replace(/-/g, '')}.xlsx`)
+    XLSX.writeFile(wb, `${tt('测试申请汇总表')}_${(s || '').replace(/-/g, '')}-${(e || '').replace(/-/g, '')}.xlsx`)
     ElMessage.success(tt('已导出'))
   } catch (e) {
     ElMessage.error(e?.message || tt('导出失败'))
@@ -387,141 +390,4 @@ onMounted(() => {
 })
 </script>
 
-<style scoped>
-.tas-page {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px 18px;
-  min-height: 100%;
-  background: #f5f7fa;
-  box-sizing: border-box;
-}
-.tas-toolbar,
-.tas-stats,
-.tas-body {
-  background: #fff;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
-}
-.tas-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-}
-.tas-head {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-.tas-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: #303133;
-}
-.tas-datatime {
-  font-size: 12px;
-  color: #909399;
-}
-.tas-datatime em {
-  font-style: normal;
-  color: #606266;
-  margin-left: 4px;
-}
-.tas-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.tas-range {
-  width: 272px;
-}
-.tas-kw {
-  width: 150px;
-}
-.tas-status {
-  width: 110px;
-}
-.tas-export {
-  margin-left: auto;
-}
-.tas-stats {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 18px;
-  padding: 10px 14px;
-}
-.tas-stat {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12px;
-  color: #909399;
-}
-.tas-stat b {
-  font-size: 18px;
-  color: #303133;
-  font-weight: 600;
-}
-.tas-stat.is-item b {
-  color: #409eff;
-}
-.tas-stat.is-fee b {
-  color: #e6a23c;
-}
-.tas-stat.is-done b {
-  color: #67c23a;
-}
-.tas-stat.is-wait b {
-  color: #f56c6c;
-}
-.tas-tip {
-  margin-left: auto;
-  font-size: 12px;
-  color: #c0c4cc;
-}
-.tas-alert {
-  margin: 0;
-}
-.tas-body {
-  padding: 4px 14px 14px;
-  flex: 1;
-  min-height: 0;
-}
-.tas-tabs :deep(.el-tabs__header) {
-  margin-bottom: 8px;
-}
-.tas-table {
-  width: 100%;
-}
-/* 表头排序:文字与排序箭头必须同一行(与样品检验汇总表同一处返工) */
-.tas-table :deep(.el-table__header .cell) {
-  white-space: nowrap;
-}
-.tas-table :deep(.el-table__header .caret-wrapper) {
-  flex: none;
-}
-.tas-expand {
-  padding: 8px 12px;
-  background: #fafbfc;
-}
-.tas-expand-title {
-  font-size: 12px;
-  color: #606266;
-  margin-bottom: 6px;
-}
-.tas-subtable {
-  width: 100%;
-}
-.tas-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
-  color: #606266;
-}
-.tas-muted {
-  color: #c0c4cc;
-}
-</style>
+<style scoped src="../rd/labSummary.css"></style>

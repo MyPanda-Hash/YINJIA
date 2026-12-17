@@ -46,7 +46,7 @@ test('页面/路由/菜单三处都指向同一面板码 EQUIP_SUMMARY', () => {
   const summary = rd.children.find((c) => c.code === 'rdTest').children.find((c) => c.code === 'rdSummary')
   assert.equal(summary?.title, '使用记录汇总表', '要有「使用记录汇总表」分类')
   assert.deepEqual((summary.children || []).map((c) => c.code),
-    ['rdTestApplySummary', 'rdEquipSummary', 'rdInstrSummary'], '设备使用汇总表排在分类第 2 位')
+    ['rdTestApplySummary', 'rdEquipSummary', 'rdInstrSummary', 'rdSpikeWaterSummary'], '设备使用汇总表排在分类第 2 位')
   const lab = rd.children.find((c) => c.code === 'rdTest').children.find((c) => c.code === 'rdLab')
   assert.ok(!(lab.children || []).some((c) => c.code === 'rdEquipSummary'),
     '设备使用汇总表不应再留在实验室使用记录表组内')

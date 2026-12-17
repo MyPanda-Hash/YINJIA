@@ -4,6 +4,7 @@ import { en as selfmadePhoto } from '../selfmadePhoto.js'
 import { en as moldQuality } from '../moldQuality.js'
 import { en as rdAssembly } from '../rdAssembly.js'
 import { en as qualityFieldReview } from '../qualityFieldReview.js'
+import { en as labSummary } from '../labSummary.js'
 export default {
   locale: {
     switch: 'Switch language',
@@ -75,6 +76,7 @@ export default {
     ...moldQuality,
     ...rdAssembly,
     ...qualityFieldReview,
+    ...labSummary,
     '父表头': 'Group headers',
     '送货日期': 'Delivery date',
     '请选择送货地址': 'Select a delivery address',

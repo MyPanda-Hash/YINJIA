@@ -100,9 +100,9 @@ test('④ 前端页面:GET 取数 + 两个页签 + 六项 KPI + 展开 + 导出 
   }
 })
 
-test('⑤ 点单号跳转:/panelx/list/RD_DOM_TEST?focus=<单号>(无查看权只提示)', () => {
+test('⑤ 点单号跳转:/panelx/list/RD_DOM_TEST?docNo=<单号>(跨页定向取数、无查看权只提示)', () => {
   assert.ok(page.includes('/panelx/list/${PANEL_CODE}'), '跳转路径按面板码拼 /panelx/list/<panelCode>')
-  assert.ok(page.includes('focus:'), '用 ?focus=<单号> 定位该单(PanelxList 的深链口径)')
+  assert.match(page, /query: \{ docNo: code \}/, '用 ?docNo=<单号> 过滤目标单据，跨页也能打开')
   assert.ok(page.includes('canViewPanel'), '跳转前要预检目标面板查看权(没有就只提示不跳)')
   // 路由:静态路由(带 panelCode 的菜单项不进 flatMenus 自动路由)
   const routeLine = between(router, "path: 'qc/testApplySummary'", '} },')

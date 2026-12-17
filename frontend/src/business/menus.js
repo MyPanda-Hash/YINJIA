@@ -98,14 +98,14 @@ export const menuTree = [
             // 2026-12-10 用户口径:「为当前的三个试验记录汇总表增加一个分类(数据记录表和实验室使用记录表
             //   这种分类),不是为这三个汇总表增加列」⇒ 三张汇总页从「实验室使用记录表」里抽出,
             //   单独成一列卡片(名称按用户 2026-12-10 追加口径定为「使用记录汇总表」)。
-            // 只动**菜单分组**:页面/路由/面板码一个字节没改 ——
-            //   · 测试申请汇总表复用 RD_DOM_TEST 的查看权(与测试申请单同一行授权);
+            //   · 测试申请、加标水汇总表各自复用原单据的查看权；
             //   · 设备使用汇总表 = 页面级虚拟面板 EQUIP_SUMMARY;
             //   · 仪器使用汇总表 = 页面级虚拟面板 INSTR_SUMMARY。
             code: 'rdSummary', title: '使用记录汇总表', icon: 'DataAnalysis', children: [
               { code: 'rdTestApplySummary', title: '测试申请汇总表', path: '/qc/testApplySummary', panelCode: 'RD_DOM_TEST', icon: 'DataAnalysis' },
               { code: 'rdEquipSummary', title: '设备使用汇总表', path: '/rd/equipSummary', panelCode: 'EQUIP_SUMMARY', icon: 'DataAnalysis' },
               { code: 'rdInstrSummary', title: '仪器使用汇总表', path: '/rd/instrSummary', panelCode: 'INSTR_SUMMARY', icon: 'DataAnalysis' },
+              { code: 'rdSpikeWaterSummary', title: '加标水配置记录汇总表', path: '/rd/spikeWaterSummary', panelCode: 'RD_SPIKE_WATER', icon: 'DataAnalysis' },
             ],
           },
         ],

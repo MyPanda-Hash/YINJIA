@@ -876,6 +876,7 @@ export const recordSheetConfigs = {
 
   // 加标水配置记录表:3 种测试项目(除铅/除汞/除VOC)动态切换列集,明细为全字段并集
   RD_SPIKE_WATER: {
+    summaryPath: '/rd/spikeWaterSummary',
     headMode: 'plain',
     plainTitle: '加标水配置记录表',
     variantKey: '测试项目',
@@ -961,6 +962,7 @@ export const recordSheetConfigs = {
   //   单据号在后端「新增」时自动发(DT 前缀)并出现在汇总表页与左侧选单栏;文档编号字段已不登记
   //   (登记回去会让每张单都带默认值 YJ-RIR001,第二张单保存即撞 DOC_NO_PANELS 唯一性 —— 见迁移脚本注释)。
   RD_DOM_TEST: {
+    summaryPath: '/qc/testApplySummary',
     headMode: 'report',
     // 申请单类型 = 内部委托 / 销售端:决定该单属于哪一类申请(汇总表页「分类」列由它派生),
     // 也是两页表格上方那一条变体切换行(设计原表没有该行,沿用改造前的呈现,用户在这里改类型)。
