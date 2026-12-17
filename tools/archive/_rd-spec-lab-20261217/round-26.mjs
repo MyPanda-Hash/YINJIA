@@ -1,0 +1,22 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+import { shot } from './common.mjs'
+const read = ()=>page.evaluate(()=>[...document.querySelectorAll('#spec-check tr.rsp-design')].filter(e=>e.offsetWidth&&e.querySelector('textarea')).map(e=>[...e.querySelectorAll('textarea')].map(t=>t.value)))
+for(const k of ['炭棒干重','出货重量']) {
+ if(!(await read())[2].includes(k))throw Error('临时行不符')
+ await page.click('#spec-check tr.rsp-design .rs-op-del >> nth=2')
+}
+console.log('删除两行后',await read(),await page.evaluate(()=>document.querySelector('#spec-check tr.rsp-row-sel textarea')?.value))
+await page.click('text="⧉ 从标准库勾选"')
+await page.waitForSelector('.lib-group')
+await page.click('.lib-sub-name:text-is("炭棒干重")')
+await page.click('.lib-sub-name:text-is("出货重量")')
+await page.click('loc=role:button[name="追加选中项(2)"]')
+await page.waitForSelector('.lib-group',{state:'hidden'})
+const data=await read()
+console.log('重新插入后',data.map(r=>r.slice(0,2)))
+if(data.length!==5||!data[2].includes('炭棒干重')||!data[3].includes('出货重量')||data[4][0]!=='功能-强度测试')throw Error('顺序错误')
+await shot(task,page,'reinsert','#spec-check .rsp-sheet',338)
+await page.reload()
+await page.waitForSelector('.approval-side')
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('汇总表')||l.includes('测试库')).slice(-6))
