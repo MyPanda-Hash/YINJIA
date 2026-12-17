@@ -2070,6 +2070,8 @@ defineExpose({ focusField })
 .as-panel-RD_SAMPLE_EXT .sg-sign-label,
 .as-panel-RD_SAMPLE_EXT .sg-sign-val { font-size: 15px; }
 .as-panel-RD_SAMPLE_EXT .sg-info-row :deep(.el-input__inner) { font-size: 14px; }
+.as-panel-RD_SAMPLE_EXT .sg-table :deep(.el-input__inner),
+.as-panel-RD_SAMPLE_EXT .sg-table :deep(.el-textarea__inner) { color: #222; }
 /* 纸面缩放会改变折行位置。支持原生自适应的浏览器按实际排版重算，旧内核沿用 autosize。 */
 @supports (field-sizing: content) {
   .as-panel-RD_SAMPLE_EXT .sg-cell-area :deep(.el-textarea__inner) {
