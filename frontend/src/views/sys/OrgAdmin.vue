@@ -134,7 +134,7 @@
                   <thead>
                     <tr>
                       <th class="pt-panel">{{ tt('面板') }}</th>
-                      <th v-for="act in actsOf(g)" :key="act[0]" class="pt-act" :title="tt(act[1])">{{ tt(act[1]) }}</th>
+                      <th v-for="act in actsOf(g)" :key="act[0]" class="pt-act" :data-action="act[0]" :title="tt(act[1])">{{ tt(act[1]) }}</th>
                       <th class="pt-all">{{ tt('全选') }}</th>
                     </tr>
                   </thead>
@@ -1273,6 +1273,7 @@ onBeforeUnmount(() => {
    fixed 布局下不给列宽会让操作列平分剩余空间、长表头换行挤高行高。 */
 .perm-table th.pt-act,
 .perm-table td.pt-act { width: 74px; min-width: 74px; }
+.perm-table th.pt-act[data-action="bomapprove"] { width: 112px; white-space: normal; }
 .perm-table .pt-na { color: #d1d5db; }
 /* 2026-10-10:组内筛选。输入框随组头吸顶(组头 z-index 5),关键字只过滤本组行。
    紧凑尺寸:组头恒高 34px,输入框不得超过该高度撑破吸顶行。 */

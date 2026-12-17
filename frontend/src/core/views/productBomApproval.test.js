@@ -1,0 +1,65 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { canPanelDo } from '../auth/panelAccess.js'
+import { recordSheetConfigs } from './recordSheetConfigs.js'
+import { canApproveProductBom, productBomSheet } from './productBomApproval.js'
+import english from '../../i18n/locales/en.js'
+import japanese from '../../i18n/locales/ja.js'
+
+const panel = 'RD_PROD_INFO'
+const sheet = recordSheetConfigs[panel]
+const action = perms => canPanelDo({ panelPerms: { [panel]: perms } }, panel, 'bomapprove')
+const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+
+test('审批范围严格对应产品信息表二、三节可见格，其他章节不提交', () => {
+  const dimensions = sheet.sections[1].rows.flatMap(row => row.pairs.flatMap(pair => pair.cells.map(c => c.key)))
+  const materials = sheet.dataTables[0].cols.filter(c => !c.hiddenCol).map(c => c.key)
+  const head = { 备注: '备注', 整体外径: '36±1', detail: { items: [{ 序号: 1 }, { 物料编号: 'A', 数量: 0 }] } }
+  const obj = productBomSheet('PI1', head)
+  assert.deepEqual(Object.keys(obj.head), dimensions)
+  assert.deepEqual(Object.keys(obj.items[0]), materials)
+  assert.equal(obj.items.length, 1)
+  assert.equal(obj.items[0].数量, '0')
+  head.备注 = '备注更新'
+  assert.deepEqual(obj, productBomSheet('PI1', head))
+  head.整体外径 = '36±0.1'
+  assert.notDeepEqual(obj, productBomSheet('PI1', head))
+  head.整体外径 = '36±1'
+  head.detail.items[1].数量 = 1
+  assert.notDeepEqual(obj, productBomSheet('PI1', head))
+})
+
+test('只有独立审批权限和管理员可确认，未保存、过期、空单、已确认均不可操作', () => {
+  assert.equal(action('view,audit,selfaudit,specapprove'), false)
+  assert.equal(action('view,bomapprove'), true)
+  assert.equal(canPanelDo({ isAdmin: true }, panel, 'bomapprove'), true)
+  for (const state of ['PENDING', 'CHANGED']) {
+    assert.equal(canApproveProductBom(true, state), true)
+    assert.equal(canApproveProductBom(false, state), false)
+  }
+  for (const state of ['STALE', 'DIRTY', 'EMPTY', 'ERROR', 'APPROVED', 'LOADING']) {
+    assert.equal(canApproveProductBom(true, state), false)
+  }
+})
+
+test('角色矩阵只给产品信息表增加动作，服务端独立鉴权，保存时使过期审批失效', () => {
+  const base = '../../../../backend/src/main/java/com/yinjia/mes/'
+  const sys = read(base + 'controller/SysAdminController.java')
+  assert.match(sys, /case "RD_PROD_INFO" -> PROD_INFO_ACTIONS/)
+  assert.equal(sys.match(/"bomapprove"/g)?.length, 1)
+  const service = read(base + 'service/ProductBomApprovalService.java')
+  assert.match(service, /perm.requireAnyPerm\(PANEL, "规格与BOM审批", "bomapprove"\)/)
+  assert.doesNotMatch(service, /UPDATE yj_doc_status|DELETE FROM yj_form_approval/i)
+  assert.match(read(base + 'service/ButtonService.java'), /productBomApprovals.expireIfChanged\(def, no, user\)/)
+})
+
+test('仅右栏挂载且打印隐藏，新增词条具备英文和日文显示', () => {
+  const list = read('./PanelxList.vue')
+  assert.match(list, /<ProductBomApproval v-if="panelCode === 'RD_PROD_INFO'"[^>]+canPanelDo\(user, panelCode, 'bomapprove'\)/)
+  const component = read('./ProductBomApproval.vue')
+  assert.match(component, /@media print\s*\{\s*\.prod-bom-approval\s*\{\s*display: none !important/)
+  for (const [, label] of component.matchAll(/tt\('([^']+)'\)/g)) {
+    for (const lang of [english, japanese]) assert.ok(lang.biz[label], '缺少翻译 ' + label)
+  }
+})

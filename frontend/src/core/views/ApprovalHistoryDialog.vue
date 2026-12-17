@@ -69,15 +69,19 @@ function actionLabel(r) {
   return {
     SUBMIT: tt('提交审批'), APPROVE: tt('审批通过'), REJECT: tt('审批驳回'),
     AUDIT: tt('审核'), UNAUDIT: tt('弃审'), WITHDRAW: tt('撤回审批'),
+    BOM_APPROVE: tt('规格与BOM审批'), BOM_EXPIRE: tt('规格与BOM变更'),
   }[r.action] || r.action || '-'
 }
 function resultLabel(r) {
   // 弃审行的 result 后端写的是 PENDING(「这张单回到未通过」的旧口径),直接映射会显示「审批中」,
   // 与动作「弃审」自相矛盾 —— 这里按动作纠偏(2026-10-17,直审留痕同批)。
   if (r.action === 'UNAUDIT') return tt('已弃审')
+  if (r.action === 'BOM_EXPIRE') return tt('需重新审批')
   return { PENDING: tt('审批中'), APPROVED: tt('已通过'), REJECTED: tt('已驳回'), WITHDRAWN: tt('已撤回') }[r.result] || r.result || '-'
 }
 function tagType(r) {
+  if (r.action === 'BOM_APPROVE') return 'success'
+  if (r.action === 'BOM_EXPIRE') return 'warning'
   return { SUBMIT: 'info', APPROVE: 'success', REJECT: 'danger', AUDIT: 'success', UNAUDIT: 'warning', WITHDRAW: 'warning' }[r.action] || 'info'
 }
 

@@ -622,6 +622,9 @@
                 <button v-if="showWithdraw" type="button" class="as-side-btn" data-action="withdraw-approval"
                   :disabled="withdrawing" @click="onSideAction('撤回审批')">{{ tt('撤回审批') }}</button>
               </template>
+              <ProductBomApproval v-if="panelCode === 'RD_PROD_INFO'" :key="curDocNo"
+                :doc-no="curDocNo" :head="cur" :dirty="inlineDirtyFlag"
+                :allowed="canPanelDo(user, panelCode, 'bomapprove')" />
               <div class="as-side-btn sub" @click="onSideAction('审批情况')">{{ tt('审批情况') }}</div>
               <!-- 直接「审核 / 弃审」入口(2026-10-17 用户口径「为当前制程检验单增加审核」;
                    2026-10-18 首件检验单同口径放开)。
@@ -3115,6 +3118,7 @@ import QcInspRecSheet from './QcInspRecSheet.vue'
 import ProdDocListSheet from './ProdDocListSheet.vue'
 import DataRecordSheet from './DataRecordSheet.vue'
 import RecordSheetPanels from './RecordSheetPanels.vue'
+import ProductBomApproval from './ProductBomApproval.vue'
 import { recordSheetConfigs } from './recordSheetConfigs'
 import { devAssignmentRows } from '../panel/devAssignment'
 import { groupTitle, recordExportHeaders } from '@core/sheet/recordGroupLabels.js'

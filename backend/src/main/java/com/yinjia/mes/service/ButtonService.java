@@ -138,6 +138,7 @@ public class ButtonService {
     private final WoPickDraftGuard pickDraftGuard;
     private final QcAbnormalOrders abnormalOrders;
     private final MaterialSubstituteService substitutes;
+    private final ProductBomApprovalService productBomApprovals;
 
     public ButtonService(PanelRegistry registry, QueryService queryService,
                          FormNoService formNoService, DraftNumberService draftNumbers, JdbcTemplate jdbc,
@@ -153,7 +154,8 @@ public class ButtonService {
                          PanelPermissionService panelPermissionService,
                          WoPickRoundService pickRounds,
                          WoPickDocService pickDocs, WoPickDraftGuard pickDraftGuard,
-                         QcAbnormalOrders abnormalOrders, MaterialSubstituteService substitutes) {
+                         QcAbnormalOrders abnormalOrders, MaterialSubstituteService substitutes,
+                         ProductBomApprovalService productBomApprovals) {
         this.registry = registry;
         this.queryService = queryService;
         this.formNoService = formNoService;
@@ -181,6 +183,7 @@ public class ButtonService {
         this.pickDraftGuard = pickDraftGuard;
         this.abnormalOrders = abnormalOrders;
         this.substitutes = substitutes;
+        this.productBomApprovals = productBomApprovals;
     }
 
     /** 发送业务事件消息(失败不影响业务操作) */
@@ -1548,6 +1551,7 @@ public class ButtonService {
         if ("RD_PROD_INFO".equals(def.code())) {
             jdbc.update("UPDATE rd_prod_info_head SET 编辑人 = ? WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                     realNameOf(user), no);
+            productBomApprovals.expireIfChanged(def, no, user);
         }
         // 产品信息表保存(提交审批口径) ⇒ 同步刷新它那张**物料清单**,并把它置为**草稿**。
         // 2026-10-30 用户口径:「产品信息表处于审批的时候,物料清单是草稿状态;审批通过归档的时候
@@ -6836,33 +6840,42 @@ public class ButtonService {
         //   operator 存的是**登录账号**（Lily），而账号 Lily 的真实姓名是「张莉」—— 弹窗只显示账号，
         //   用户自然认不出是谁、还以为是别人。这里顺带把 real_name 查出来，前端显示「姓名（账号）」。
         //   取不到姓名（账号已删/历史迁移账号）时前端退回账号本身，不影响历史记录显示。
+        // 仅在展示审批情况时合并独立确认留痕，整单审批的节点、撤回和提交判据仍只查原范围。
+        boolean product = ProductBomApprovalService.PANEL.equals(panelCode);
+        String scope = product ? "a.panel_code IN (?, ?)" : "a.panel_code = ?";
+        Object[] args = product ? new Object[]{panelCode, ProductBomApprovalService.TRAIL, formNo}
+                : new Object[]{panelCode, formNo};
         List<Map<String, Object>> rows = jdbc.query("SELECT a.action, a.result, a.node_no, a.operator,"
                         + " ISNULL(u.real_name, N'') AS operator_name,"
                         + " a.opinion, a.self_audit, a.create_time"
                         + " FROM yj_form_approval a LEFT JOIN yj_user u ON u.username = a.operator"
-                        + " WHERE a.panel_code = ? AND a.form_no = ? ORDER BY a.create_time ASC, a.id ASC",
+                        + " WHERE " + scope + " AND a.form_no = ? ORDER BY a.create_time ASC, a.id ASC",
                 (rs, i) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("action", rs.getString("action"));
                     m.put("result", rs.getString("result"));
                     m.put("operator", rs.getString("operator"));
                     m.put("operatorName", rs.getString("operator_name"));
-                    m.put("opinion", rs.getString("opinion"));
+                    boolean section = rs.getString("action").startsWith("BOM_");
+                    m.put("opinion", section ? "" : rs.getString("opinion"));
                     // 自审标记(2026-10-28):前端「审批情况」据此显示「自审」—— 编制人=审批人的单据
                     // 必须一眼可辨,不能与正常他人审批长得一样。
                     m.put("selfAudit", "Y".equals(rs.getString("self_audit")));
-                    m.put("nodeNo", rs.getInt("node_no"));
+                    m.put("nodeNo", section ? null : rs.getInt("node_no"));
                     m.put("createTime", rs.getTimestamp("create_time") == null ? ""
                             : rs.getTimestamp("create_time").toLocalDateTime()
                             .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
                     return m;
-                }, panelCode, formNo);
+                }, args);
         // 2026-12-15:12-09 删表事故窗口内的在途单整条留痕丢失(见 ensureLostApprovalSubmitTrail),
         // 审批情况弹窗不能一直显示「暂无审批记录」—— 按状态行把原提交人/原提交时间显示成一条 SUBMIT。
         // 只在一条留痕都没有时兜底;有点击审批动作时该行会由 ensureLostApprovalSubmitTrail 真正落库。
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() || (product && rows.stream().allMatch(row -> row.get("nodeNo") == null))) {
             Map<String, Object> lost = syntheticLostSubmitRow(panelCode, formNo);
-            if (lost != null) return List.of(lost);
+            if (lost != null) {
+                rows.add(lost);
+                rows.sort(java.util.Comparator.comparing(row -> String.valueOf(row.get("createTime"))));
+            }
         }
         return rows;
     }
