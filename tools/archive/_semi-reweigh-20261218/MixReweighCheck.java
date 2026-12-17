@@ -70,6 +70,9 @@ class MixReweighCheck {
     }
 
     String runMix() {
+        db.update("UPDATE dbo.bs_mix_bom SET 物料编号='NO-UOM-R1218' WHERE 单据编号='MB-R1218' AND 行序=2");
+        reject("NO-UOM-R1218 缺少计量单位",()->mix.taskOf(WO,LINE,0));
+        db.update("UPDATE dbo.bs_mix_bom SET 物料编号=? WHERE 单据编号='MB-R1218' AND 行序=2",G);
         var task = mix.taskOf(WO,LINE,0);
         var lines = rows(task,"明细");
         expect(lines.getFirst().get("本批应投"),"34.8428");

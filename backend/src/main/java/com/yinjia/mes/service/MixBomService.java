@@ -58,7 +58,7 @@ import java.util.Map;
  *   <li>单位 kg / 千克 / 公斤 ⇒ ÷1000</li>
  *   <li>单位 t / 吨 ⇒ ÷1,000,000</li>
  *   <li>单位 mg / 毫克 ⇒ ×1000</li>
- *   <li>其它(g / 支 / 空)⇒ 原值(不猜、不编造)</li>
+ *   <li>其它(g / 支)保留原值。正用量行缺单位时不能据此领料或投料。</li>
  * </ul>
  * 该换算与测试库演示数据脚本 {@code tools/seed-test-mix-bom-20261118.sql} 的落数口径一致
  * (单支约 190~200 g,kg 料按 /1000 记账)。
@@ -111,7 +111,16 @@ public class MixBomService {
     public Doc of(String productCode) {
         String code = str(productCode);
         Doc doc = ofProducts(List.of(code)).get(code);
-        if (doc != null) return doc;
+        if (doc != null) {
+            // 清单是克，秤读数是千克。空单位直接沿用克数会把一锅重量放大 1000 倍。
+            // 仅校验单张取料路径，批量查询仍能列出有问题的原配方供排查。
+            for (var line : doc.lines()) {
+                if (str(line.get("单位")).isEmpty() && num(line.get("标准用量")) > 0)
+                    throw new IllegalStateException("混料清单 " + doc.docNo() + " 的物料 " + line.get("物料编号")
+                            + " 缺少计量单位，请先核对存货档案并补齐单位");
+            }
+            return doc;
+        }
         List<String> codes = candidates(code);
         if (!codes.isEmpty()) {
             String in = String.join(",", java.util.Collections.nCopies(codes.size(), "?"));
