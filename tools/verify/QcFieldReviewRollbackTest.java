@@ -7,7 +7,6 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,7 +38,6 @@ public class QcFieldReviewRollbackTest {
                 tx.executeWithoutResult(status -> {
                     status.setRollbackOnly();
                     testOrders(ctx, jdbc);
-                    testSummary(ctx, jdbc);
                     var overview = ctx.getBean(PanelConfigService.class).extFieldOverview("QC_INSP_REQ");
                     var pools = (Map<?, ?>) overview.get("tabPools");
                     check(pools.size()==8 && ((Map<?, ?>) pools.get("PP管")).get("from").equals(81)
@@ -109,19 +107,6 @@ public class QcFieldReviewRollbackTest {
                 check(Objects.toString(cleared.get("工单号"),"").isBlank()
                       && Objects.toString(cleared.get("工单行号"),"").isBlank(), "可以清除关联");
             }
-        }
-    }
-
-    static void testSummary(AnnotationConfigApplicationContext ctx, JdbcTemplate db) {
-        var summary=ctx.getBean(QcMaterialSummary.class);
-        blocked(IllegalArgumentException.class, () -> summary.list("QC_SCY",null,null), "拒绝无关面板");
-        for (String code : List.of("QC_INSP_REC_DETAIL","QC_SELF_INSP_REC_DETAIL")) {
-            var rows=summary.list(code,null,null);
-            var total=rows.stream().mapToInt(r -> (Integer)r.get("记录数")).sum();
-            var view=code.equals("QC_INSP_REC_DETAIL") ? "v_qc_insp_rec_detail" : "v_qc_self_insp_rec_detail";
-            check(total==db.queryForObject("SELECT COUNT(*) FROM "+view+" WHERE ISNULL(asp_cancel,'N')<>'Y'",Integer.class),
-                    code+" 汇总合计与未作废明细总数一致");
-            check(summary.list(code,LocalDate.of(2100,1,1),LocalDate.of(2100,1,2)).isEmpty(), code+" 日期筛选");
         }
     }
 }

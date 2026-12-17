@@ -1,0 +1,8 @@
+const task = await useTaskSpace('qc-standards-menu-20261217')
+const page = task.page('p1')
+await page.hover('xpath=//div[contains(@class,"nav-group")]/span[normalize-space(.)="品质管理"]')
+await page.waitForFunction(() => document.querySelector('.fly-card .card-body')?.innerText.includes('流程监控及数据汇总'))
+console.log((await page.snapshot()).split('\n').filter(s=>s.includes('来料品质流程监控')))
+await page.click('xpath=//div[contains(@class,"card-item")]/span[normalize-space(.)="来料品质流程监控（外部来料）"]')
+await page.waitForFunction(()=>location.hash.endsWith('/qc/flowMonitor') && document.querySelector('.tabsbar .tab.active')?.innerText.includes('来料品质流程监控'))
+console.log(await page.evaluate(()=>({path:location.hash,tab:document.querySelector('.tabsbar .tab.active')?.innerText})))

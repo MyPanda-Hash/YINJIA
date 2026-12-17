@@ -2096,9 +2096,9 @@ export default {
     '来料品质': 'Incoming Quality',
     '来料检验单': 'Incoming Inspection Sheet',
     '检验目录': 'Inspection Catalog',
-    // ---- 2026-11-11 检验目录 → 待检验目录(只显示待检验的行) + 新增「检验数据记录明细表」----
+    // 待检验目录（外部来料）
     '待检验目录': 'Pending Inspections',
-    '检验数据记录明细表': 'Inspection Record Details',
+    '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Only pending batches are listed here. See “Inspection Summary (External)” for completed batches.',
     '查询定位': 'Find row',
     '数据定位': 'Row locator',
     '按物料/批次等条件在本单的行里定位': 'Locate a row in this document by material / batch / status',
@@ -2115,16 +2115,15 @@ export default {
     '展开条件': 'Show filters',
     '收起或铺开表头的查询条件': 'Collapse or expand the header filter row',
     '暂无待检验记录，暂收单生单生成检验单后自动带入': 'No pending inspection — rows are added automatically when a temporary receipt generates an inspection sheet',
-    '目录记录由检验单生单自动生成、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表」查询。': 'Catalog records are generated automatically when the inspection sheet is created and cannot be edited by hand; this sheet lists only pending (in progress) rows — completed inspections are found in "Inspection Record Details".',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'These read-only entries are generated from inspection sheets. Only inspections in progress are listed here. See “Inspection Summary (External)” for completed inspections.',
     '取消完成后该目录行回到「正在检验中」（会重新出现在待检验目录里），之后才可反审核挂靠的检验单与检验数据记录。确定取消完成吗？': 'After cancelling, this catalog row returns to “In Progress” (it will show up in Pending Inspections again); only then can the linked inspection sheet and inspection data record be un-audited. Cancel completion?',
     '该行没有关联的检验目录记录，无法取消完成': 'This row has no linked catalog record, so completion cannot be cancelled',
     '取消完成并回弹为正在检验中（之后才可反审核挂靠的检验单与检验数据记录）': 'Cancel completion and roll back to In Progress (then the linked inspection sheet and inspection data record can be un-audited)',
     '点击跳转到该单据': 'Click to open this document',
-    // ---- 2026-12-05 自制待检验目录 + 检验数据记录明细表（自制）(参照来料两张表) ----
+    // 待检验目录（自制）
     '待检验目录（自制）': 'In-house Pending Inspection List',
-    '检验数据记录明细表（自制）': 'In-house Inspection Record Details',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'No pending in-house record — one is created automatically when a self-made material process record is saved',
-    '目录记录由检验数据记录（自制）自动派生、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表（自制）」查询。': 'Catalog rows are derived automatically from in-house inspection data records and cannot be edited by hand; this sheet lists only pending (in progress) rows — completed inspections are found in "In-house Inspection Record Details".',
+    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'These read-only entries are generated from in-house inspection records. Only inspections in progress are listed here. See “Inspection Summary (In-house)” for completed inspections.',
     // ---- 检验数据记录纸张式检验报告(QcInspRecSheet:YJ-QR-96 检验报告) ----
     '检验数据记录': 'Inspection Data Record',
     '检验报告': 'Inspection Report',
@@ -6252,7 +6251,7 @@ export default {
     '样品进度跟踪': 'Sample Progress',
     /* ── 2026-11-20：按单号打开不到（已作废/无权限）时的兜底提示 ── */
     '未找到该单据（可能已作废或没有查看权限）': 'Document not found (it may be voided or outside your permission scope)',
-    /* ── 2026-11-24：按单号打开落空时按真实单据状态说清原因（检验数据记录明细表单号直索引） ── */
+    /* 按单号打开落空时按真实单据状态说清原因（检验数据汇总表单号直索引） */
     '该单据已作废,作废单不进入列表': 'This document is voided, and voided documents are not listed',
     '当前状态为': 'current status is',
     /* ── 研发管理·样品 → 样品进度跟踪 /rd/sampleFlow(2026-11-18 新增) ── */

@@ -725,10 +725,8 @@ export const menuTree = [
       {
         code: 'qcMonitoring', title: '流程监控及数据汇总', children: [
           { code: 'qcFlowMonitor', title: '来料品质流程监控（外部来料）', path: '/qc/flowMonitor', icon: 'DataLine', panelCode: 'QC_FLOW' },
-          { code: 'qcInspRecDetail', title: '检验数据记录明细表', path: '/panelx/list/QC_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_INSP_REC_DETAIL' },
-          { code: 'qcSelfInspRecDetail', title: '检验数据记录明细表（自制）', path: '/panelx/list/QC_SELF_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
-          { code: 'qcIncomingSummary', title: '检验数据汇总表（外部来料）', path: '/qc/incomingSummary', icon: 'DataAnalysis', panelCode: 'QC_INSP_REC_DETAIL' },
-          { code: 'qcSelfSummary', title: '检验数据汇总表（自制）', path: '/qc/selfSummary', icon: 'DataAnalysis', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
+          { code: 'qcInspRecDetail', title: '检验数据汇总表（外部来料）', path: '/panelx/list/QC_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_INSP_REC_DETAIL' },
+          { code: 'qcSelfInspRecDetail', title: '检验数据汇总表（自制）', path: '/panelx/list/QC_SELF_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
         ],
       },
       {

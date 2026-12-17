@@ -10,10 +10,7 @@ import { en, ja } from '../i18n/qualityFieldReview.js'
 const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
 const signatures = (code) => qcSheetCfgs[code].rows.filter((r) => r.kind === 'section' && r.sign)
 
-test('品质汇总和研发组装清单先检查响应业务码，汇总失败时不显示全零统计', () => {
-  const summary = read('../views/modules/qc/QcMaterialSummary.vue')
-  assert.match(summary, /unwrapStrict\(await request\.get\('\/qc\/materialSummary'/)
-  assert.match(summary, /v-if="!error && !loading" class="totals"/)
+test('研发组装清单先检查响应业务码', () => {
   assert.match(read('../core/rd/useProductAssembly.js'), /unwrapStrict\(await request\.get\('\/rd\/product\/assemblyBom'/)
 })
 
@@ -97,22 +94,18 @@ test('检验规范只保留两个原面板，组装、材料各自沿用原有�
   assert.ok(flatMenus(menuTree).some((n) => n.path === '/rd/shareFile'))
 })
 
-test('流程监控及数据汇总保留五个入口，来料和自制汇总分别沿用明细权限', () => {
+test('流程监控及数据汇总只含监控和两张改名的原明细表，权限仍各自独立', () => {
   const group = menuTree.find((n) => n.code === 'qc').children.find((n) => n.code === 'qcMonitoring')
-  assert.deepEqual(group.children.map((n) => n.path), [
-    '/qc/flowMonitor', '/panelx/list/QC_INSP_REC_DETAIL', '/panelx/list/QC_SELF_INSP_REC_DETAIL',
-    '/qc/incomingSummary', '/qc/selfSummary',
-  ])
-  const visible = (panel) => flatMenus(filterMenuTree(menuTree, [panel], false)).map((n) => n.code)
-  const router = read('../router/index.js')
-  for (const [code, panel] of [
-    ['qcIncomingSummary', 'QC_INSP_REC_DETAIL'], ['qcSelfSummary', 'QC_SELF_INSP_REC_DETAIL'],
-  ]) {
-    const menu = flatMenus(menuTree).find((n) => n.code === code)
-    assert.ok(visible(panel).includes(code))
-    assert.ok(!visible('QC_INSP_REQ').includes(code))
-    assert.ok(en[menu.title] && ja[menu.title])
-    const route = router.split('\n').find((line) => line.includes("path: '" + menu.path.slice(1) + "'"))
-    assert.ok(route?.includes("panelCode: '" + panel + "'"))
+  const entries = [
+    ['qcFlowMonitor', '来料品质流程监控（外部来料）', 'QC_FLOW', '/qc/flowMonitor'],
+    ['qcInspRecDetail', '检验数据汇总表（外部来料）', 'QC_INSP_REC_DETAIL', '/panelx/list/QC_INSP_REC_DETAIL'],
+    ['qcSelfInspRecDetail', '检验数据汇总表（自制）', 'QC_SELF_INSP_REC_DETAIL', '/panelx/list/QC_SELF_INSP_REC_DETAIL'],
+  ]
+  assert.deepEqual(group.children.map(({code, title, panelCode, path}) => [code, title, panelCode, path]), entries)
+  for (const [, title, panel, path] of entries) {
+    const visible = flatMenus(filterMenuTree(menuTree, [panel], false)).filter((n) => n.panelCode === panel)
+    assert.deepEqual(visible.map((n) => n.path), [path])
+    assert.ok(en[title] && ja[title])
   }
+  assert.doesNotMatch(read('../router/index.js'), /qc\/(incoming|self)Summary|QcMaterialSummary/)
 })

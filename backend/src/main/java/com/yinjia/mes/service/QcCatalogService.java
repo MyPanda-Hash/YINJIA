@@ -335,7 +335,7 @@ public class QcCatalogService {
      * 反审核守卫:挂靠单据(检验单 / 检验数据记录)在目录中已「已完成检验」时拒绝反审核。
      * 用户口径:已完成的数据需要先「取消完成」把目录行回弹,才能反审核改动挂靠单据。
      *
-     * <p>2026-11-11 起「取消完成」的入口搬到了**检验数据记录明细表**(QC_INSP_REC_DETAIL)的行内:
+     * <p>「取消完成」位于「检验数据汇总表（外部来料）」(QC_INSP_REC_DETAIL) 的行内。
      * 待检验目录(QC_CATALOG)只显示「正在检验中」的行,已完成的行在那里看不到 ⇒ 提示语也指到那张表。
      */
     public void assertLinkedRowNotCompleted(String panelCode, String docNo) {
@@ -346,8 +346,8 @@ public class QcCatalogService {
                 + " WHERE " + col + "=? AND 检验状态=? AND ISNULL(asp_cancel,'N')<>'Y'", docNo, ST_DONE);
         if (!rows.isEmpty()) {
             Map<String, Object> r = rows.get(0);
-            throw new IllegalStateException("该单据在「检验数据记录明细表」中已标记「" + ST_DONE + "」(" + str(r.get("物料名称"))
-                    + " / " + str(r.get("批次号")) + "),请先在明细表点「取消完成」,再反审核");
+            throw new IllegalStateException("该单据已标记「" + ST_DONE + "」（" + str(r.get("物料名称"))
+                    + " / " + str(r.get("批次号")) + "）。请先在「检验数据汇总表（外部来料）」中点击「取消完成」，再反审核。");
         }
     }
 

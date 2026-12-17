@@ -8,6 +8,7 @@ tools/db-migrations.txt -text
 # DbSync 以原始字节计算 SHA-256，确保本次迁移在 Windows 检出后仍与双库登记一致。
 tools/migrate-mix-substitute-20261216.sql text eol=lf
 tools/migrate-qc-standards-menu-20261217.sql text eol=lf
+tools/migrate-qc-summary-rename-20261218.sql text eol=lf
 
 # 排单计划模板为历史 CRLF 文件(2026-11-04 前仓库内一直是 CRLF;autocrlf 会把它整文件假重写)。
 # 禁用该文件的行尾转换,改动只显示真实差异(同 db-migrations.txt 的处理)。

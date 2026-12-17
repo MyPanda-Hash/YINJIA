@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { allNodes } from '../dashboard/flowSpec.js'
 import {
   QC_SELF_CATALOG_PANEL,
   QC_SELF_CATALOG_COLUMNS,
@@ -80,8 +81,24 @@ test('英文词条齐备(AGENTS §2.1)', () => {
   for (const key of [
     '待检验目录（自制）',
     '暂无待检验的自制记录，自制料录入保存后自动带出',
-    '目录记录由检验数据记录（自制）自动派生、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表（自制）」查询。',
   ]) {
     assert.ok(en.includes(`'${key}'`), `en.js 缺词条: ${key}`)
+  }
+})
+
+test('两份目录脚注及流程看板提示均指向对应的检验数据汇总表，译名与菜单一致', async () => {
+  const external = '检验数据汇总表（外部来料）'
+  const footnote = (src) => src.match(/class="cs-note-sub">\s*\{\{\s*tt\('([^']+)'\)/)?.[1]
+  const hints = [
+    [footnote(readFileSync(new URL('../views/QcCatalogSheet.vue', import.meta.url), 'utf8')), external],
+    [footnote(SHEET), '检验数据汇总表（自制）'],
+    [allNodes().find((n) => n.code === 'QC_CATALOG')?.note, external],
+  ]
+  for (const [hint, title] of hints) assert.ok(hint?.includes(title), title)
+  for (const locale of ['en', 'ja', 'zh-TW', 'ko', 'de', 'es', 'fr', 'ru', 'th', 'vi']) {
+    const { biz } = (await import('../../i18n/locales/' + locale + '.js')).default
+    for (const [hint, title] of hints) {
+      assert.ok(biz[title] && biz[hint]?.includes(biz[title]), locale + ' ' + hint)
+    }
   }
 })

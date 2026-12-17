@@ -169,8 +169,6 @@ const routes = [
       //   点节点跳对应面板并定位该单(没有该面板查看权时只提示不跳);数据由 QcFlowService 现算。
       //   页面级虚拟面板 QC_FLOW(定义见后端 PagePanelRegistry)⇒ 不进 flatMenus 自动路由。
       { path: 'qc/flowMonitor', component: () => import('@/views/modules/qc/QcFlowMonitor.vue'), meta: { title: '来料品质流程监控（外部来料）', code: 'qcFlowMonitor', panelCode: 'QC_FLOW' } },
-      { path: 'qc/incomingSummary', component: () => import('@/views/modules/qc/QcMaterialSummary.vue'), props: { self: false }, meta: { title: '检验数据汇总表（外部来料）', code: 'qcIncomingSummary', panelCode: 'QC_INSP_REC_DETAIL' } },
-      { path: 'qc/selfSummary', component: () => import('@/views/modules/qc/QcMaterialSummary.vue'), props: { self: true }, meta: { title: '检验数据汇总表（自制）', code: 'qcSelfSummary', panelCode: 'QC_SELF_INSP_REC_DETAIL' } },
       // 样品检验汇总表(2026-11-17 用户口径:「……按一个时间范围,去导出有多少人送了啥样品测试啥,安排检测工作。」):
       //   按送样人 / 按委托单两个视角 + 今日/本周/本月快捷区间 + 导出 Excel(前端 xlsx 现生成)。
       //   页面级虚拟面板 INSP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 不进 flatMenus 自动路由,显式注册。

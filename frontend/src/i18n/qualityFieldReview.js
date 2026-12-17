@@ -21,11 +21,7 @@ export const en = {
   '选择一条工单行关联生产异常分析报告。': 'Select a work order line to link to the production incident report.',
   '请同时选择工单号和工单行号': 'Select a work order and its line number.',
   '工单行无效，请重新选择': 'The work order line is invalid. Please select another line.',
-  '物料编码 / 物料名称': 'Material code or name',
-  '查看明细表': 'View Details',
-  '记录数': 'Records',
-  '已完成检验': 'Completed Inspections',
-  '按单据日期和物料汇总，仅统计已完成检验的合格与不合格记录。': 'Grouped by document date range and material. Pass and fail counts include only completed inspections.',
+  '已完成检验': 'Inspection Completed',
 }
 
 export const ja = {
@@ -52,9 +48,5 @@ export const ja = {
   '选择一条工单行关联生产异常分析报告。': '生産異常分析報告書に関連付ける製造指図行を選択してください。',
   '请同时选择工单号和工单行号': '製造指図番号と行番号を合わせて選択してください。',
   '工单行无效，请重新选择': '無効な製造指図行です。選択し直してください。',
-  '物料编码 / 物料名称': '品目コードまたは品目名',
-  '查看明细表': '明細を表示',
-  '记录数': '記録数',
   '已完成检验': '検査完了',
-  '按单据日期和物料汇总，仅统计已完成检验的合格与不合格记录。': '伝票日付の範囲と品目別に集計します。合格・不合格の件数には検査済みの記録のみを含めます。',
 }

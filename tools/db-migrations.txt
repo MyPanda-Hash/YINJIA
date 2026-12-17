@@ -5846,3 +5846,6 @@ migrate-mix-substitute-20261216.sql
 
 # 原来料检验要求面板改名，清理重复的规范文件入口
 migrate-qc-standards-menu-20261217.sql
+
+# 检验数据汇总表沿用原明细面板，移除重复统计入口
+migrate-qc-summary-rename-20261218.sql
