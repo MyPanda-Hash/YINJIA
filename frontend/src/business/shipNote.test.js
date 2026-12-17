@@ -214,10 +214,11 @@ test('合计 = 纸面所有行(含赠品)之和 —— 赠品也是要送出去�
   assert.equal(shipNoteTotal(rows), 1040)
 })
 
-test('纸型 = 9.5in × 5.5in(241×140mm 联单纸),不是 A4 纵向', () => {
-  assert.equal(SHIP_NOTE_PAGE.size, '9.5in 5.5in')
+test('纸型 = 241mm × 140mm 联单纸,左右各留 21mm 给针式机可打印区(内容 199mm)', () => {
+  assert.equal(SHIP_NOTE_PAGE.size, '241mm 140mm')
+  assert.equal(SHIP_NOTE_PAGE.margin, '5mm 21mm')
   const html = shipNoteHtml({ 单据编号: 'XSCK-1' }, [line({ 存货编码: 'A-1', 数量: 1 })])
-  assert.ok(html.includes('@page{size:9.5in 5.5in'), '@page 必须写 9.5in 5.5in')
+  assert.ok(html.includes('@page{size:241mm 140mm;margin:5mm 21mm}'), '@page 必须按 241×140 + 左右 21mm 留边')
   assert.ok(!html.includes('A4 portrait'), '不能再留 A4 纵向')
   // 窄纸上订单编号/产品编码是代码,不能断成两行
   assert.ok(html.includes('td.nw{white-space:nowrap'), '代码列不断行')
@@ -231,7 +232,7 @@ test('纸型/方向可由 opts.paper 覆盖(后写者胜):auto 跟随打印机,�
   const base = shipNoteHtml(doc, lines)
   assert.ok(!base.includes('size:auto'), '不传纸型时保持默认联单纸')
   assert.ok(shipNoteHtml(doc, lines, { paper: 'auto' })
-    .includes('@page{size:9.5in 5.5in;margin:8mm}@page{size:auto}'), 'auto 必须追加在后')
+    .includes('@page{size:241mm 140mm;margin:5mm 21mm}@page{size:auto}'), 'auto 必须追加在后')
   assert.ok(shipNoteHtml(doc, lines, { paper: 'ROLL241' })
     .includes('@page{size:241mm 140mm;margin:4mm}'), '联单横向 241×140')
   assert.ok(shipNoteHtml(doc, lines, { paper: 'ROLL241P' })

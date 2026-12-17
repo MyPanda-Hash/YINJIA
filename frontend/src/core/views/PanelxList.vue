@@ -13950,10 +13950,10 @@ async function onButton(action) {
       const lines = Object.values(res?.detailData || {})[0] || []
       if (!(lines || []).length) return ElMessage.warning(tt('当前单据没有可打印的明细行'))
       // 2026-12-17 修正:照片那张“缩在纸中间、两侧大片留白”的错打,其实是把 140mm 宽×241mm 高的
-      // 纵向页印到了 241mm 宽的联单纸上(用户确认“图片是打印错误的”)⇒ 必须用 **241×140 联单·横向**
-      // (ROLL241, 241mm 宽×140mm 高),内容才会铺满联单纸宽。这里**固定横向**,不再读本机旧纸型记忆 ——
-      // 老弹窗曾把错误值 ROLL241P(纵向)记进 localStorage,若继续读会一直错下去。
-      printShipNote(doc, lines, { paper: 'ROLL241' })
+      // 纵向页印到了 241mm 宽的联单纸上(用户确认“图片是打印错误的”)⇒ 必须用 **241×140 联单·横向**。
+      // 再修「没打印全」:针式机可打印宽约 203mm,页面内容必须缩进左右各 21mm(见 SHIP_NOTE_PAGE);
+      // 所以**不传 opts.paper**(printProfile 的 ROLL241 会把 margin 覆盖回 4mm,左右列会被切掉)。
+      printShipNote(doc, lines)
     } catch (e) {
       ElMessage.error(engine.errMsg(e) || tt('打印失败'))
     }
