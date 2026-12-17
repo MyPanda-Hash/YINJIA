@@ -6,6 +6,7 @@ import com.yinjia.mes.service.PanelConfigService;
 import com.yinjia.mes.service.PanelRegistry;
 import com.yinjia.mes.service.QueryService;
 import com.yinjia.mes.service.QcCatalogService;
+import com.yinjia.mes.service.StockOnHandService;
 import com.yinjia.mes.service.VoucherFlowService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -42,11 +43,16 @@ public class PushGenerateHandler implements PanelActionHandler {
     private final com.yinjia.mes.service.PuLabelService puLabel;
     /** 检验目录联动:检验单生成后按明细物料建报告草稿 + 目录行(2026-09-22) */
     private final QcCatalogService qcCatalog;
+    /**
+     * 生单现存量(2026-12-15 方案 A):采购入库单生成时按 kucun.yl(金蝶现存量每 5 分钟同步)
+     * 的「物料 + 仓库」合计覆盖上游带下来的采购订单制单快照。
+     */
+    private final StockOnHandService stockOnHand;
 
     public PushGenerateHandler(PanelRegistry registry, QueryService queryService, ButtonService buttonService,
                                VoucherFlowService voucherFlow, PanelConfigService configService,
                                BatchService batchService, JdbcTemplate jdbc, QcCatalogService qcCatalog,
-                               com.yinjia.mes.service.PuLabelService puLabel) {
+                               com.yinjia.mes.service.PuLabelService puLabel, StockOnHandService stockOnHand) {
         this.registry = registry;
         this.queryService = queryService;
         this.buttonService = buttonService;
@@ -56,6 +62,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         this.jdbc = jdbc;
         this.qcCatalog = qcCatalog;
         this.puLabel = puLabel;
+        this.stockOnHand = stockOnHand;
     }
 
     /** 可分批生单的目标面板:配了「批次号」表头字段(暂收/检验/入库/退回 四张单) */
@@ -178,6 +185,8 @@ public class PushGenerateHandler implements PanelActionHandler {
             targetItems.add(row);
             applySourceFlags(sourcePanel, target, item, row);
         }
+        // 采购入库单生单现存量(2026-12-15 方案 A):按 kucun.yl(金蝶现存量)汇总,覆盖上游订单制单快照
+        stockOnHand.fillGeneratedOnHand(target, targetItems);
 
         // 5) 保存为目标草稿(复用通用保存语义:头行分表/默认值/号池取号)
         Map<String, Object> formData = new LinkedHashMap<>(targetHead);
@@ -1003,6 +1012,9 @@ public class PushGenerateHandler implements PanelActionHandler {
             }
             targetItems.add(row);
         }
+        // 采购入库单生单现存量(2026-12-15 方案 A):在赠品拆行/合并之后按 kucun.yl 汇总,
+        // 覆盖上游订单带下来的制单快照;拆出来的赠品行同一物料/仓库,一并写同一个值。
+        stockOnHand.fillGeneratedOnHand(targetPanel, targetItems);
 
         // 4a) 单头批次号 + 批次台账(2026-12-15:号已逐行算好,**单头只在"单物料单"上带**)
         //   用户口径「明细行带批次号,单头不带」+「不同物料可以是相同的批次号」:
@@ -1578,6 +1590,8 @@ public class PushGenerateHandler implements PanelActionHandler {
             applyWhBin(row, whBinOf(whBinByLine, str(p.get("lineKey"))), tgtDef);
             targetItems.add(row);
         }
+        // 采购入库单生单现存量(2026-12-15 方案 A):按 kucun.yl 汇总,覆盖上游订单制单快照
+        stockOnHand.fillGeneratedOnHand(target, targetItems);
 
         // 5) 保存为目标草稿(复用通用保存语义:头行分表/默认值/号池取号)
         Map<String, Object> formData = new LinkedHashMap<>(targetHead);
@@ -1932,6 +1946,9 @@ public class PushGenerateHandler implements PanelActionHandler {
             }
             rowPick.add(p);
         }
+        // 采购入库单生单现存量(2026-12-15 方案 A):把同一次生单里各来源单的采购入库行
+        // 统一按 kucun.yl(金蝶现存量)汇总,不沿用来源行上的采购订单制单快照。
+        stockOnHand.fillGeneratedOnHand(target, targetItems);
 
         // —— 单头号 + 批次台账:**单物料单**才带单头号(多物料留空,2026-12-15 口径) ——
         //    判据是"物料只有一个",不是"号只有一个":不同物料撞成同一个号时单头也必须空。

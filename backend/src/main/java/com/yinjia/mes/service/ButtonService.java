@@ -138,6 +138,8 @@ public class ButtonService {
     private final WoPickDraftGuard pickDraftGuard;
     private final QcAbnormalOrders abnormalOrders;
     private final MaterialSubstituteService substitutes;
+    /** 生单现存量(2026-12-15 方案 A):采购入库单自动生单时按 kucun.yl 汇总回填「现存量」 */
+    private final StockOnHandService stockOnHand;
 
     public ButtonService(PanelRegistry registry, QueryService queryService,
                          FormNoService formNoService, DraftNumberService draftNumbers, JdbcTemplate jdbc,
@@ -153,7 +155,8 @@ public class ButtonService {
                          PanelPermissionService panelPermissionService,
                          WoPickRoundService pickRounds,
                          WoPickDocService pickDocs, WoPickDraftGuard pickDraftGuard,
-                         QcAbnormalOrders abnormalOrders, MaterialSubstituteService substitutes) {
+                         QcAbnormalOrders abnormalOrders, MaterialSubstituteService substitutes,
+                         StockOnHandService stockOnHand) {
         this.registry = registry;
         this.queryService = queryService;
         this.formNoService = formNoService;
@@ -181,6 +184,7 @@ public class ButtonService {
         this.pickDraftGuard = pickDraftGuard;
         this.abnormalOrders = abnormalOrders;
         this.substitutes = substitutes;
+        this.stockOnHand = stockOnHand;
     }
 
     /** 发送业务事件消息(失败不影响业务操作) */
@@ -7811,6 +7815,9 @@ public class ButtonService {
             }
             madePerPass.add(made);
         }
+        // 现存量(2026-12-15 方案 A):自动生单时按 kucun.yl(金蝶现存量每 5 分钟同步)汇总回填,
+        // 覆盖检验行上从采购订单沿链带下来的制单快照;物料 + 仓库合计、不分批号(与界面刷新同口径)。
+        stockOnHand.fillGeneratedOnHand("PURCHASE_IN", items);
         Map<String, Object> head = new LinkedHashMap<>();
         head.put("单据日期", LocalDate.now().toString()); // 创建当日,不继承检验单日期(2026-09-17 口径)
         head.put("供应商", h.get("供应商"));
