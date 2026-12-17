@@ -1,4 +1,4 @@
-"""默认只看服务耗时、SQL 等待和采样。--monitor 额外回环核对管理员读秤，仅在负载正常时使用。"""
+"""默认只看服务耗时、SQL 等待和采样。--once 单次回环读秤，--monitor 连续复核，仅在负载正常时使用。"""
 from datetime import datetime
 import json
 import sys
@@ -80,28 +80,31 @@ SELECT TOP 8 'DZ-001 repeated',a.value_text,COUNT(*),MIN(occur_at),MAX(occur_at)
  GROUP BY a.value_text ORDER BY 3 DESC"""
 
 # 与项目发布验收相同的回环登录方式。禁止打印命令、登录响应及异常正文。
-def monitor(s):
+def monitor(s, once=False):
     app = s.cfg["server"]
     assert app["app_user"] == "admin"
     login = json.dumps(dict(userName="admin", password=app["app_pass"], factory="YJ"))
-    code, result, _ = s.ps(r"""$ErrorActionPreference='Stop'
+    count = 1 if once else 5
+    code, result, _ = s.ps(f"$count={count}\n" + r"""$ErrorActionPreference='Stop'
 $api='http://127.0.0.1:8090/api'
 $r=Invoke-RestMethod "$api/auth/login" -Method Post -ContentType 'application/json' -Body '""" +
                            login.replace("'", "''") + r"""' -TimeoutSec 10
 if (!$r.data.token -or $r.data.user.factory -ne 'YJ'){exit 2}
 $h=@{Authorization=('Bearer '+$r.data.token)}
 $url="$api/dc/monitor"
-foreach($i in 1..5){
+foreach($i in 1..$count){
+ $watch=[Diagnostics.Stopwatch]::StartNew()
  $resp=Invoke-RestMethod $url -Headers $h -TimeoutSec 8
+ $watch.Stop()
  if($resp.code -ne 200){exit 3}
  $d=$resp.data
  $dev=$d.devices | Where-Object code -eq 'DZ-001'
  if(@($dev).Count -ne 1){exit 4}
  $p=$d.points | Where-Object code -eq 'W01'
- [ordered]@{time=$d.serverTime;target=$d.deviceId;scale=$dev.id;online=$dev.online;seen=$dev.lastSeenAt;
+ [ordered]@{time=$d.serverTime;ms=$watch.ElapsedMilliseconds;target=$d.deviceId;scale=$dev.id;online=$dev.online;seen=$dev.lastSeenAt;
   point=$p.code;value=$p.valueNum;text=$p.valueText;unit=$p.unit;at=$p.at;status=$p.status} | ConvertTo-Json -Compress
  $url="$api/dc/monitor?deviceId=$([int]$dev.id)"
- if($i -lt 5){Start-Sleep -Seconds 1}
+ if($i -lt $count){Start-Sleep -Seconds 1}
 }""")
     if code:
         raise RuntimeError("monitor")
@@ -114,7 +117,8 @@ if __name__ == "__main__":
     with (folder / datetime.now().strftime("%Y%m%d-%H%M%S-monitor.log")).open("x", encoding="utf-8") as fp:
         try:
             session = server()
-            if sys.argv[1:] != ["--monitor"]:
+            once = sys.argv[1:] == ["--once"]
+            if not once and sys.argv[1:] != ["--monitor"]:
                 print(query(session, DBS[0], LOAD), file=fp, flush=True)
                 print(session.ps(TIMING, check=True)[1], file=fp)
                 print(query(session, DBS[0], """SET LOCK_TIMEOUT 2500;
@@ -124,9 +128,10 @@ if __name__ == "__main__":
                 AND ISNULL(s.asp_cancel,'N')<>'Y' ORDER BY s.id DESC"""), file=fp)
                 print("OK", file=fp)
                 raise SystemExit(0)
-            print(session.ps(READS, check=True)[1], file=fp, flush=True)
-            print(query(session, DBS[0], HISTORY), file=fp, flush=True)
-            for item in monitor(session):
+            if not once:
+                print(session.ps(READS, check=True)[1], file=fp, flush=True)
+                print(query(session, DBS[0], HISTORY), file=fp, flush=True)
+            for item in monitor(session, once):
                 print("live", json.dumps(item), file=fp)
             print("OK", file=fp)
         except Exception as err:
