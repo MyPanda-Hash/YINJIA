@@ -1,6 +1,11 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '展开批次明细': 'Afficher le détail des lots',
+    '收起批次明细': 'Masquer le détail des lots',
+    '个批次': 'lot(s)',
+    '同一行号已打印的批次已汇总，点击行号展开看明细': 'Les lots imprimés de la même ligne sont regroupés ; cliquez sur le numéro de ligne pour voir le détail',
+    '多个': 'Plusieurs',
     '待处理': 'En attente',
     '（界面上已隐藏）': ' (masqué dans l’interface)',
     // ---- 角色字段视图第二轮:序号排序 + 角色模板(从整体复制 / 套用到另一角色)----

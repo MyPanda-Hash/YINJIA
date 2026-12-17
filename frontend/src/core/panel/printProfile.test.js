@@ -12,6 +12,7 @@ test('普通打印与合单沿用本机旧纸型键，覆盖横向、纵向和�
   })
   try {
     assert.equal(loadPaperPref(), 'auto')
+    assert.equal(loadPaperPref(null, 'ROLL241P'), 'ROLL241P', '未存过时可按调用方给的默认档(出货单=联单纵向)')
     for (const [id, size, css] of [
       ['auto', 'auto', 'size:auto'],
       ['autoP', 'auto', 'size:portrait'],

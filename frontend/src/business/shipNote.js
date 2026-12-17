@@ -41,6 +41,7 @@
 // 相对路径 + 扩展名:本文件被 `node --test` 直接加载(不认 Vite 别名),见 print-formats.js 同款注释
 import { sumKeepScale } from '../core/panel/sumTotals.js'
 import { printInPage } from '../core/panel/printChannel.js'
+import { paperCss } from '../core/panel/printProfile.js'
 
 /** 公司抬头(与 print-formats.js 的 COMPANY 同源,这里只取出货单用到的四项) */
 export const SHIP_NOTE_HEAD = {
@@ -54,17 +55,21 @@ export const SHIP_NOTE_HEAD = {
 export const PLACEHOLDER_BATCHES = ['PC0000']
 
 /**
- * 纸型(2026-12-03 用户口径「9.5*5.5英寸」)。
+ * 纸型(2026-12-03 用户口径「9.5*5.5英寸」;**2026-12-17 改按毫米 + 可打印区留边**)。
  *
- * 9.5in × 5.5in = **241.3mm × 139.7mm** —— 就是针式打印机那款 241×140 连续纸(两联/五联联单)。
- * 用户现场选纸时按英寸给的,所以这里**照英寸写**(`@page{size:9.5in 5.5in}`),
- * 不换算成 mm 再四舍五入,免得和打印机驱动里的纸型名字对不上。
+ * 纸 = **241mm × 140mm**(9.5in × 5.5in)针式连续纸。
+ * 🔴 2026-12-17 用户报「没有打印全,是不是太大了」:照片里左右两边的「序号」「备注」列被切掉。
+ *   根因不是字号,而是**版面太宽**:针式机(LQ-635K 那类)可打印宽度只有约 **203mm**(8in),
+ *   之前 `@page` 边距只有 8mm/4mm ⇒ 内容 225~233mm,超出的左右约 20mm 直接印不出来。
+ *   现在左右各留 **21mm**(内容 241−42=**199mm**,比 203mm 可打印区再留 2mm 余量),
+ *   上下各 5mm(内容高 130mm);版式列宽仍是百分比,自动跟着压进可打印区。
+ *   ⇒ `@page{size:241mm 140mm;margin:5mm 21mm}`。
  *
  * ⚠ 纸变矮了(140mm 而非 A4 的 297mm):版式仍按内容自然高度从上往下排,**不要改成垂直居中** ——
  *   联单是预印纸,客户编码/客户名称/出货日期这些字段要贴纸面固定位置,居中会让纸面漂。
  * ⚠ 明细行多到一页放不下时,交给浏览器分页(thead 会自然重复),不在这里手工切页。
  */
-export const SHIP_NOTE_PAGE = { size: '9.5in 5.5in', margin: '8mm' }
+export const SHIP_NOTE_PAGE = { size: '241mm 140mm', margin: '5mm 21mm' }
 
 /** 赠品行在「备注」列的固定标记 —— **2026-12-03 已停用**(用户口径「不用备注赠品，让他自己写就行」),
  *  留常量是为了让别处别再自造一份;纸面现在只在**行**上把赠品与销售分开,不印任何标记字。 */
@@ -234,9 +239,14 @@ export function shipNoteTotal(rows) {
 /**
  * 出货单 HTML(纯函数:不碰 DOM,可单测)。
  * 版式常量按用户纸样:8 列 + 合计行 + 说明 + 签字行 + 五联说明;
- * 纸型 = {@link SHIP_NOTE_PAGE}(9.5in × 5.5in 联单纸,2026-12-03 用户口径)。
+ * 纸型 = {@link SHIP_NOTE_PAGE}(9.5in × 5.5in 联单纸,2026-12-03 用户口径),
+ * 可被 `opts.paper` 覆盖(取值见 printProfile.PRINT_PAPERS:auto/autoP/autoL/A4/A4L/ROLL241/ROLL241P)。
+ *
+ * @param {Object} doc 表头(中文键)
+ * @param {Array<Object>} lines 明细行(中文键)
+ * @param {{paper?: string}} [opts] 纸型/方向;`auto` = 跟随打印机默认纸型与方向
  */
-export function shipNoteHtml(doc, lines) {
+export function shipNoteHtml(doc, lines, opts) {
   const d = doc || {}
   const rows = shipNoteRows(lines, d)
   const total = shipNoteTotal(rows)
@@ -269,7 +279,12 @@ export function shipNoteHtml(doc, lines) {
       : `<i class="line" style="width:${Number(s.w) || 90}px"></i>`)
     + '</span>').join('')
   return '<style>'
+    // 默认纸型是 241×140 联单横向,左右各留 21mm 给针式机可打印区(203mm) ⇒ 内容宽 199mm。
+    // ⚠ opts.paper 若传 ROLL241(printProfile),会追加 `@page{size:241mm 140mm;margin:4mm}` ——
+    //   margin 也被盖回 4mm 会重新顶出可打印区;出货单调用方现在固定不传 opts.paper(见 PanelxList)。
+    // (同级 @page 后写者胜):`auto` ⇒ size:auto 跟随打印机;`ROLL241P` ⇒ 140×241 纵。
     + `@page{size:${SHIP_NOTE_PAGE.size};margin:${SHIP_NOTE_PAGE.margin}}`
+    + paperCss(opts?.paper)
     // 字号/间距按**140mm 高**的联单纸重排(2026-12-03):A4 那套在窄纸上"抬头占掉 1/3 张",
     // 实测 6 行明细就到 120mm ⇒ 8 行就溢出到第二张。这里只压**垂直留白与表内 padding**,
     // 列与文案一字不动:同口径下 6 行 ≈ 92mm,10 行 ≈ 114mm,一张打完(实测见文档 §7.3)。
@@ -340,11 +355,13 @@ export function shipNoteHtml(doc, lines) {
  * 打印出货单(页面内打印层 + window.print(),与全系统同一条出纸通道)。
  * @param {Object} doc 表头(中文键)
  * @param {Array<Object>} lines 明细行(中文键)
+ * @param {{paper?: string}} [opts] 纸型/方向(见 {@link shipNoteHtml})
  * @returns {boolean} true=已交给浏览器打印
  */
 export function printShipNote(doc, lines, opts) {
   const no = str(doc?.['单据编号']) || str(doc?.['编号']) || ''
-  const ok = printInPage('出货单-' + no, shipNoteHtml(doc, lines), opts)
+  // opts.paper 既写进 HTML 的 @page(后写者胜),也交给 printInPage(同一条规则再兜一次,幂等)
+  const ok = printInPage('出货单-' + no, shipNoteHtml(doc, lines, opts), opts)
   if (!ok) alert('打印失败:浏览器阻止了打印,请允许本页面弹出打印对话框')
   return ok
 }

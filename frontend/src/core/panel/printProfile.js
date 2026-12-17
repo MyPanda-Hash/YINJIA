@@ -77,16 +77,17 @@ export function normalizePaper(id) {
 const storageKey = (account) => `yj.print.paper.${account ? String(account) : 'default'}`
 
 /**
- * 读账号的纸型记忆。localStorage 不可用(隐私模式/无 window)时静默回落 `auto`。
+ * 读账号的纸型记忆。localStorage 不可用(隐私模式/无 window)或没存过时回落 `fallback`(默认 `auto`)。
  * @param {string} [account] 账号(取 `userInfo.account`);空 = 全局默认
+ * @param {string} [fallback] 未存过/存脏值时的默认档;出货单传 `ROLL241P`(241×140 联单·纵向)
  * @returns {string} 纸型 id
  */
-export function loadPaperPref(account) {
+export function loadPaperPref(account, fallback = 'auto') {
   try {
     const raw = globalThis.localStorage?.getItem(storageKey(account))
-    return normalizePaper(raw)
+    return normalizePaper(raw || fallback)
   } catch {
-    return 'auto'
+    return normalizePaper(fallback)
   }
 }
 

@@ -33,6 +33,16 @@
         <span class="gl-chip">{{ tt('来源单据') }}: {{ docs.length }} {{ tt('张') }}</span>
         <!-- 合单模式(2026-11-13):N 张来源单 → 一张目标单;必须同一供应商 -->
         <span v-if="merge" class="gl-chip gl-merge">{{ tt('合单生单：这些行会合成一张单据（行级「采购单号」保留合单前的订单号）') }}</span>
+        <!-- 合单统一批次号(2026-12-17 用户口径「合单生单改成一个统一的批次号(不要像现在这样根据采购订单
+             分开来),一个批次号就可以管控整个生单。已打印的按之前的逻辑不变」):
+             整张合单只留顶部这一个「预填可改」的号,所有来源单的未打印量共用它;
+             已打印行仍沿用标签上的号(后端 generateMerged 按原批号分账口径处理)。 -->
+        <span v-if="merge && meta.batchFlow" class="gl-batch gl-merge-batch">
+          {{ tt('批次号') }}<i class="gl-star">*</i>:
+          <el-input v-model="mergeBatchNo" size="small" class="gl-batch-inp" clearable
+                    placeholder="yyyyMMdd-NN" :disabled="!mergeHasUnprintedPicked" />
+          <span class="gl-tip">{{ tt('预填本次生单的号，可改；已有已打印批次的物料仍用标签上的号') }}</span>
+        </span>
         <!-- 选单入口(2026-11-24 用户口径「在合单生单页面多一个选择单据的按钮」):
              金蝶式选单 —— 点开 → 勾采购订单 → 明细加进来;已经在页面上的明细只补没有的行 -->
         <el-button v-if="merge" type="primary" size="small" @click="pickVisible = true">
@@ -59,11 +69,12 @@
           <span class="gl-doc-no">{{ doc.sourceNo }}</span>
           <el-tag v-if="doc.status" size="small" :type="doc.status === '已审核' ? 'success' : 'info'">{{ tt(doc.status) }}</el-tag>
           <span class="gl-doc-sum">{{ docSummary(doc.header) }}</span>
-          <span v-if="doc.batchFlow" class="gl-batch">
+          <span v-if="doc.batchFlow && !merge" class="gl-batch">
             <!-- 批次号(2026-12-16 用户口径「先预填这次生单的批次号是多少,可以修改打印生单都一样」):
-                 每张来源单一个「预填 + 可改」的号,只给**未打印量**用 —— 勾了某物料的已打印行时,
-                 该物料一律沿用**标签上的号**(后端 applyMaterialBatchGroups 处理);
-                 同一物料出现多个已打印号 ⇒ 后端直接拒(请分开生单)。 -->
+                 非合单(单张/批量)仍每张来源单一个「预填 + 可改」的号,只给**未打印量**用 —— 勾了某物料的
+                 已打印行时,该物料一律沿用**标签上的号**(后端 applyMaterialBatchGroups 处理);
+                 同一物料出现多个已打印号 ⇒ 后端直接拒(请分开生单)。
+                 2026-12-17:合单模式不再按采购订单分开,顶部只留一个统一批次号(见 gl-bar)。 -->
             {{ tt('批次号') }}:
             <el-input v-model="batchNoOf[doc.sourceNo]" size="small" class="gl-batch-inp" clearable
               placeholder="yyyyMMdd-NN" />
@@ -293,8 +304,10 @@ const meta = reactive({ targetPanel: '', targetName: '', sourceName: '', batchFl
 const docs = ref([])
 /** 本次超送比例(百分数;改了只影响本次上限,不写系统参数 —— 写系统参数在分批送料对话框里) */
 const ratioPct = ref(0)
-/** 每张来源单的批次号输入(分批链路):2026-12-16 「预填 + 可改」,只给未打印量用 */
+/** 每张来源单的批次号输入(分批链路,非合单):2026-12-16 「预填 + 可改」,只给未打印量用 */
 const batchNoOf = reactive({})
+/** 合单模式统一批次号(2026-12-17):整张合单一个「预填 + 可改」的号,所有未打印量共用 */
+const mergeBatchNo = ref('')
 
 /** 勾选:{ sourceNo: [lineKey] } —— 用数组而不是 Set,赋值即触发更新,少一类响应式坑 */
 const pickedByDoc = reactive({})
@@ -410,6 +423,26 @@ const count = computed(() => {
   return n
 })
 
+/**
+ * 合单时是否有**未打印量**要送(上层原行,勾了且数量 > 0)。
+ * 只有这种情况才用得上顶部那个统一「批次号」输入框 —— 全是已打印行时号由标签决定(2026-12-17 口径)。
+ */
+const mergeHasUnprintedPicked = computed(() => docs.value.some((d) => (pickedByDoc[d.sourceNo] || [])
+  .some((k) => !String(k).includes('@') && Number(qtyOf[k] || 0) > 0)))
+
+/** 一组行里第一个未打印行的服务端预告号(没有则空串) */
+function firstFreePreview(lines) {
+  const freeRow = (lines || []).find(
+    (r) => !String(r.lineKey || '').includes('@') && String(r['批次号'] || '').trim())
+  return String(freeRow ? freeRow['批次号'] : '')
+}
+
+/** 合单统一批次号预填:取页面上第一个未打印行的预告号;用户已填/已改过就不动 */
+function prefillMergeBatchNo() {
+  if (!props.merge || !meta.batchFlow) return
+  if (!String(mergeBatchNo.value || '').trim()) mergeBatchNo.value = firstFreePreview(docs.value.flatMap((d) => d.lines || []))
+}
+
 /* ── 表头全选框(2026-11-18 用户口径)──────────────────────────────
    「全选按钮在行号前面的格子上就行,和生单保持一致」—— 全选放进每张来源单表格
    勾选列的表头格子里(标准表头全选的位置),三态由本节派生:
@@ -493,8 +526,8 @@ function adoptDoc(src) {
   // 默认勾选:只勾有剩余的**订单行**;已打印隔离行必须显式勾(用户口径)
   pickedByDoc[src.sourceNo] = defaultPickKeys(src.lines || [])
   // 批次号预填(2026-12-16「先预填这次生单的批次号是多少,可以修改」):取本单**未打印量**首行的预告号
-  const freeRow = (src.lines || []).find((r) => !String(r.lineKey || '').includes('@') && String(r['批次号'] || '').trim())
-  batchNoOf[src.sourceNo] = String(freeRow ? freeRow['批次号'] : '')
+  // 2026-12-17:合单模式不再按来源单各预填一个,统一由 prefillMergeBatchNo() 填顶部那个号
+  if (!props.merge) batchNoOf[src.sourceNo] = firstFreePreview(src.lines)
 }
 
 async function load() {
@@ -519,6 +552,8 @@ async function load() {
     for (const k of Object.keys(pickedByDoc)) delete pickedByDoc[k]
     for (const k of Object.keys(whOf)) delete whOf[k]
     for (const k of Object.keys(binOf)) delete binOf[k]
+    for (const k of Object.keys(batchNoOf)) delete batchNoOf[k]
+    mergeBatchNo.value = ''
     docs.value = []
     // 仓库/仓位档案(只在采购订单这一跳需要):取一次,失败也不阻断生单
     if (showWhBin.value) {
@@ -527,6 +562,7 @@ async function load() {
       whSrc.bins = src.bins
     }
     for (const d of res?.docs || []) adoptDoc({ ...d, lines: d.lines || [] })
+    prefillMergeBatchNo()
   } catch (e) {
     ElMessage.error(engine.errMsg(e) || tt('生单数据加载失败'))
   } finally {
@@ -583,6 +619,7 @@ async function onDocsPicked({ nos }) {
         newLines++
       }
     }
+    prefillMergeBatchNo()
     if (!newDocs && !newLines) {
       ElMessage.info(tt('该单据的明细已全部在合单页面中，无需重复添加'))
     } else {
@@ -627,6 +664,8 @@ async function onDeliveryPicked({ doc, lines, orderNos }) {
 /** 把送货单带来的值盖到已加载的行上(行键 = 订单号#行id,与 lineKey 同源) */
 function applyOverrides() {
   const map = deliveryOverrides.value || {}
+  let mergeCandidate = ''
+  let mergeConflict = false
   for (const d of docs.value || []) {
     const batches = new Set()
     let mapped = 0
@@ -644,10 +683,21 @@ function applyOverrides() {
       if (hit.batch) batches.add(hit.batch)
       else allHaveBatch = false
     }
-    // 送货单带来了批次号 ⇒ 同步到本单顶部的「预填可改」输入框,生单时才会真正用这个号
+    // 送货单带来了批次号 ⇒ 同步到顶部的「预填可改」输入框,生单时才会真正用这个号
     // (只有带入的行全都有号且同一个号时才回填;混了未打码/多个号就保留界面预填、让用户自己定)
-    if (mapped > 0 && allHaveBatch && batches.size === 1) batchNoOf[d.sourceNo] = [...batches][0]
+    // 2026-12-17:合单只有顶部一个统一号,写进 mergeBatchNo;非合单仍写该来源单自己的输入框
+    if (mapped > 0 && allHaveBatch && batches.size === 1) {
+      if (props.merge) {
+        const one = [...batches][0]
+        if (!mergeCandidate) mergeCandidate = one
+        else if (mergeCandidate !== one) mergeConflict = true
+      } else {
+        batchNoOf[d.sourceNo] = [...batches][0]
+      }
+    }
   }
+  // 合单:带入的行全都有号且跨单是同一个号 ⇒ 回填顶部统一输入框;多个号冲突则保留用户/界面预填
+  if (props.merge && !mergeConflict && mergeCandidate) mergeBatchNo.value = mergeCandidate
 }
 
 /** 清掉某张单据在对话框里的全部临时状态(勾选/数量/仓库) */
@@ -694,18 +744,31 @@ async function confirm() {
   const payloadDocs = buildDocsPayload(docs.value, pickedByDoc, qtyOf)
   if (!payloadDocs.length) { ElMessage.warning(tt('请至少勾选一行并填写本次生单数量')); return }
   // 批次号(2026-12-16 用户口径「先预填这次生单的批次号是多少,可以修改打印生单都一样」):
-  // 分批链路**生单与合单生单同一口径** —— 每张来源单带一个「预填可改」的号,由各单自己的输入框提交;
-  // 后端只对未打印量用它(已打印行一律沿用标签号);该单有未打印量却没填号 ⇒ 当场拦住。
-  // (2026-12-15 修复:此前合单模式跳过这段且不传 per-doc batchNo ⇒ 输入框改了等于白改)
+  //  · 非合单(单张/批量):每张来源单带一个「预填可改」的号,由各单自己的输入框提交(d.batchNo);
+  //  · 合单生单(2026-12-17 用户口径「改成一个统一的批次号(不要像现在这样根据采购订单分开来),
+  //    一个批次号就可以管控整个生单。已打印的按之前的逻辑不变」):整张合单只认顶部那一个号,
+  //    通过顶层 batchNo 提交 —— 不再按来源单分开传号;已打印行仍沿用标签号(后端批号分账口径不变)。
+  // 后端只对未打印量用这个号;有未打印量却没填号 ⇒ 当场拦住。
+  let mergeManualBatch = ''
   if (meta.batchFlow) {
-    for (const d of payloadDocs) {
-      const manual = String(batchNoOf[d.sourceNo] || '').trim()
-      const freePicked = d.lines.some((l) => !String(l.lineKey || '').includes('@'))
-      if (freePicked && !manual) {
-        ElMessage.warning(`${d.sourceNo} ${tt('请填写批次号：这次送料的未打印数量要用它生单')}`)
+    if (props.merge) {
+      mergeManualBatch = String(mergeBatchNo.value || '').trim()
+      const freePicked = payloadDocs.some((d) => (d.lines || [])
+        .some((l) => !String(l.lineKey || '').includes('@')))
+      if (freePicked && !mergeManualBatch) {
+        ElMessage.warning(tt('请填写批次号：这次送料的未打印数量要用它生单'))
         return
       }
-      if (manual) d.batchNo = manual
+    } else {
+      for (const d of payloadDocs) {
+        const manual = String(batchNoOf[d.sourceNo] || '').trim()
+        const freePicked = d.lines.some((l) => !String(l.lineKey || '').includes('@'))
+        if (freePicked && !manual) {
+          ElMessage.warning(`${d.sourceNo} ${tt('请填写批次号：这次送料的未打印数量要用它生单')}`)
+          return
+        }
+        if (manual) d.batchNo = manual
+      }
     }
   }
   // 仓库 / 仓位随行提交(2026-11-13):空值不写键 —— 后端据此判"没选",走来源映射/默认仓位那套
@@ -733,11 +796,12 @@ async function confirm() {
   failed.value = []
   try {
     // 合单生单(2026-11-13):N 张来源单的行 → **一张**目标单(后端 /px/push/merge)。
-    // 2026-12-15:每张来源单的批次号随 docs[].batchNo 提交(合单与单张同口径);
-    // 后端 generateMerged 按「来源单」认人工号 —— 已打印行仍取标签号,未打印量没填才按物料现取。
+    // 2026-12-17:整张合单的未打印量共用顶部那一个统一批次号,随顶层 batchNo 提交;
+    // 已打印行仍取标签号(后端 generateMerged 按原批号分账口径处理),不再按来源单分开传号。
     const res = props.merge
       ? await engine.pushFlowMerge({
         panelCode: props.sourcePanel, action: props.action, docs: payloadDocs,
+        batchNo: mergeManualBatch || undefined,
       })
       : await engine.pushFlowGenerate({
         panelCode: props.sourcePanel, action: props.action, docs: payloadDocs,
@@ -823,7 +887,10 @@ async function confirm() {
 .gl-doc-no { font-weight: 600; color: #1e6fb8; }
 .gl-doc-sum { color: #5d6c67; font-size: 12.5px; }
 .gl-batch { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; color: #46586e; }
-/* 批次号输入(2026-12-16):按单预填 + 可改,只管未打印量 */
+/* 合单统一批次号(2026-12-17):顶部一个号管整张合单,不用每张订单各填一个 */
+.gl-merge-batch { background: #fff7e6; border: 1px solid #f3d19e; border-radius: 4px; padding: 2px 8px; }
+.gl-star { color: #f56c6c; font-style: normal; margin-left: 1px; }
+/* 批次号输入(2026-12-16):预填 + 可改,只管未打印量;合单时顶部统一一个 */
 .gl-batch-inp { width: 128px; }
 .gl-lock { color: #b88230; font-size: 12px; }
 .gl-doc-pick { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }

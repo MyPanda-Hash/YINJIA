@@ -292,28 +292,43 @@ test('③ 出单:合单只出**一张**目标单(docs 全部并进去),走 /px/p
   assert.match(confirmBody, /合单来源/, '提示里带上"哪几张订单合的"')
 })
 
-test('③-B 合单生单改批次号要生效:按来源单透传 batchNo,后端按来源单认人工号(2026-12-15 修)', () => {
-  // 现场:合单页面每张单顶部都有「预填可改」批次号,但 confirm 只在非合单分支写 d.batchNo、
-  // pushFlowMerge 也没带 ⇒ 改了等于白改,暂收单落的是自动号(数量却正常)。
+test('③-B 合单生单改批次号要生效:整单一个统一号,不再按采购订单分开(2026-12-17)', () => {
+  // 用户口径:「合单生单改成一个统一的批次号(不要像现在这样根据采购订单分开来),
+  //   一个批次号就可以管控整个生单。已打印的按之前的逻辑不变」
+  // 前端:合单顶部一个输入框;每张来源单自己的批次号输入框在合单模式隐藏。
+  const bar = glDialog.slice(glDialog.indexOf('class="gl-bar"'), glDialog.indexOf('class="gl-doc"'))
+  assert.match(bar, /v-if="merge && meta\.batchFlow"/, '合单顶部要有统一批次号输入框')
+  assert.match(bar, /v-model="mergeBatchNo"/, '统一批次号绑定 mergeBatchNo')
+  assert.match(glDialog, /v-if="doc\.batchFlow && !merge"/, '按来源单的批次号输入框在合单模式不再显示')
   const confirmBody = glDialog.slice(glDialog.indexOf('async function confirm('))
-  assert.match(confirmBody, /if \(meta\.batchFlow\) \{/, '合单与单张都要处理批次号输入(不再 !props.merge 跳过)')
-  assert.match(confirmBody, /if \(manual\) d\.batchNo = manual/, '每张来源单的批次号要随 payload 提交')
-  assert.match(confirmBody, /props\.merge\s*\n?\s*\? await engine\.pushFlowMerge\(\{[\s\S]{0,120}?docs: payloadDocs/,
-    '合单调用仍把带 batchNo 的 docs 交给后端')
-  // 后端 generateMerged:按 docs[].batchNo 建「来源单 → 人工号」表,逐行选号时优先于自动取号;
-  // 已打印行仍取标签号、该物料只有一个已打印号时未打印量仍用该号(不破坏 12-16 批号分账口径)。
+  assert.match(confirmBody, /if \(meta\.batchFlow\) \{/, '合单与单张都要处理批次号输入')
+  assert.match(confirmBody, /mergeManualBatch = String\(mergeBatchNo\.value \|\| ''\)\.trim\(\)/,
+    '合单读顶部统一批次号')
+  assert.match(confirmBody, /pushFlowMerge\(\{[\s\S]{0,200}?batchNo: mergeManualBatch/,
+    '合单把统一批次号放顶层 batchNo 交给后端,不再随 docs[].batchNo 按单分开')
+  assert.ok(!/manualBySource/.test(glDialog) && !/manualBySource/.test(pushHandler),
+    '不再按来源单收集/认人工批次号')
+  // 非合单(单张/批量)仍是按单输入,行为不变
+  assert.match(glDialog, /if \(!props\.merge\) batchNoOf\[src\.sourceNo\] = firstFreePreview\(src\.lines\)/,
+    '非合单仍按来源单预填各自的批次号')
+  assert.match(confirmBody, /if \(manual\) d\.batchNo = manual/, '非合单仍按单提交 batchNo')
+  // 后端 generateMerged:整张合单一个 unifiedBatch;首个未打印行现取一次后所有未打印行共用;
+  // 已打印行仍取标签号、该物料只有一个已打印号时未打印量仍用该号(12-16 批号分账口径不变)。
   const merged = pushHandler.slice(pushHandler.indexOf('public Map<String, Object> generateMerged'))
-  assert.match(merged, /Map<String, String> manualBySource = new LinkedHashMap<>\(\)/, '要有按来源单的人工号表')
-  assert.match(merged, /manualBySource\.put\(srcNo, bn\)/, '把每张来源单的 batchNo 收进表')
-  assert.match(merged, /manualBySource\.getOrDefault\(p\.sourceNo\(\), manual\)/, '逐行按来源单取人工号(顶层兜底)')
-  assert.match(merged, /else if \(!rowManual\.isEmpty\(\)\) rowBatch = rowManual/, '未打印量用人工号(标签号/单已打印号优先)')
+  assert.match(merged, /String unifiedBatch = manual/, '整张合单一个统一批次号')
+  assert.match(merged, /if \(unifiedBatch\.isEmpty\(\)\) unifiedBatch = batchService\.nextBatchNo\(code\)/,
+    '没填人工号时只取一次号,后面所有未打印行共用')
+  assert.match(merged, /if \(!printedBatch\.isEmpty\(\)\) rowBatch = printedBatch/,
+    '已打印行仍用标签上的号(之前逻辑不变)')
+  assert.match(merged, /else if \(mergedBatchOfMaterial\.containsKey\(code\)\) rowBatch = mergedBatchOfMaterial\.get\(code\)/,
+    '该物料只有一个已打印号时未打印量仍沿用标签号(之前逻辑不变)')
   // 同一物料重复使用旧批次号:只提示、不拦截(用户口径 2026-12-15)
   assert.match(merged, /batchService\.priorBatchDoc\(code, rowBatch\)/, '合单复用旧号走统一历史查询')
   assert.match(merged, /本次仍按该批次号继续生单/, '提示要说清继续生单')
   assert.match(merged, /out\.put\("提示"/, '提示随生单结果返回')
-  // 送货单带入的批次号也要回填到顶部输入框(否则行上显示新号、生单还是自动号)
-  assert.match(glDialog, /if \(mapped > 0 && allHaveBatch && batches\.size === 1\) batchNoOf\[d\.sourceNo\] = \[\.\.\.batches\]\[0\]/,
-    '送货单带入批次号时同步到该单的批次号输入框')
+  // 送货单带入的批次号也要回填到顶部的统一输入框(否则行上显示新号、生单还是自动号)
+  assert.match(glDialog, /if \(props\.merge && !mergeConflict && mergeCandidate\) mergeBatchNo\.value = mergeCandidate/,
+    '送货单带入批次号时同步到合单顶部的统一输入框')
 })
 
 test('④ 行号:行级「采购单号」= 合单前的订单号;占用仍用合单后的暂收行 id', () => {
