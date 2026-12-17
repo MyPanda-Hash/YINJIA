@@ -360,6 +360,7 @@ table:bs_mix_substitute   # 成型配方物料替代表，一行一个有向原�
 table:wo_mix_job_head   # 每工单行一张混料主单
 table:wo_mix_job_detail   # 主单下的混料记录，每锅关联一个兼容 PL 号
 table:wo_mix_weigh   # 按混料物料行记录每次电子秤确认及撤回
+table:wo_semi_weigh   # 每锅半成品分次复称流水，记录逐秤净重、撤回以及最终成品件关联
 
 table:bs_finish_bin_scope   # 成品仓位启用范围
 table:bd_finish_bin   # 成品分仓及扫码作业单

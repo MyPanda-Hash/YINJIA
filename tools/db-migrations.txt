@@ -5849,3 +5849,6 @@ migrate-qc-standards-menu-20261217.sql
 
 # 检验数据汇总表沿用原明细面板，移除重复统计入口
 migrate-qc-summary-rename-20261218.sql
+
+# 单锅分次复称，确认后合计为一件
+migrate-semi-reweigh-20261218.sql
