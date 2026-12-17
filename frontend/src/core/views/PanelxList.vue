@@ -2360,7 +2360,7 @@
         <el-button @click="pendingDocsVisible = false">{{ tt('关闭') }}</el-button>
       </template>
     </el-dialog>
-    <!-- 分发责任人弹窗(2026-09-20):四个下游文件各选一个责任人(默认为产品负责人,可逐个改)。
+    <!-- 分发责任人弹窗:四个下游文件各自预填责任人，可逐个改。
          二级审核人把开发任务落到人头上以后,四个文件才对该责任人开放编辑 —— 四文件并行,无串行依赖。 -->
     <el-dialog v-model="devAssignVisible" :title="tt('分发责任人') + (devDispatch.productCode ? ' · ' + devDispatch.productCode : '')" width="620px" append-to-body>
       <div class="dq-form">
@@ -3109,6 +3109,7 @@ import ProdDocListSheet from './ProdDocListSheet.vue'
 import DataRecordSheet from './DataRecordSheet.vue'
 import RecordSheetPanels from './RecordSheetPanels.vue'
 import { recordSheetConfigs } from './recordSheetConfigs'
+import { devAssignmentRows } from '../panel/devAssignment'
 import { groupTitle, recordExportHeaders } from '@core/sheet/recordGroupLabels.js'
 // 单据预览卡片的摘要口径（2026-11-11）：按面板挑「最主要的信息」，纯函数 + 单测
 import {
@@ -6012,18 +6013,7 @@ function qcL2RejectLabel() {
 const devAssignVisible = ref(false)
 const devAssignBusy = ref(false)
 const devAssignUsers = ref([])
-// 顺序与后端 DevTaskService.DEV_PANELS / 设计「文件汇总表」第 9 行一致:
-// 规格书 → 烧结工艺清单 → 组装工艺清单 → 出货检验计划表(2026-09-30 用户口径:按设计排)
-// 2026-10-30 用户口径「现有成型文件内容改成<烧结工艺清单>入口」:只是**显示名**,
-//   panel 值仍是 RD_MOLD_PROC(分发关系、责任人、门禁全按 code 走,不能动)。
-//   X烧结工艺清单(RD_X_SINTER)暂不进本清单:用户口径「两个入口属于同一份文件」⇒ 责任人同工艺清单。
-const DEV_PANELS = [
-  { code: 'RD_SPEC_DOC', label: '规格书' },
-  { code: 'RD_MOLD_PROC', label: '烧结工艺清单' },
-  { code: 'RD_ASM_PROC', label: '组装工艺清单' },
-  { code: 'RD_INSP_PLAN', label: '出货检验计划表' },
-]
-const devAssignRows = ref(DEV_PANELS.map((p) => ({ panel: p.code, label: p.label, owner: '' })))
+const devAssignRows = ref([])
 const devAssignDocNo = ref('')
 async function openDevAssign() {
   const no = cur.value?.['单据编号'] || ''
@@ -6032,22 +6022,7 @@ async function openDevAssign() {
   try {
     if (!devAssignUsers.value.length) devAssignUsers.value = (await engine.rdDevUsers()) || []
     const st = await engine.rdDevAssignState(no)
-    const assigns = st?.assigns || {}
-    // 默认责任人 = **按需求逐文件预置**(《产品开发系统需求汇总.xlsx》sheet「文件汇总表」的「产品文件流程」):
-    //   5.1 规格书 = 项目负责人(后端 buttonState.supervisor 下发,动态)
-    //   5.2 成型控制要点 = 刘磊(liulei)
-    //   5.3 组装控制要求 = 柴善银(chaishanyin)
-    //   5.4 出货控制计划 = 冯敏(fengmin)
-    // ⚠ 这三个是**账号名(username)**,不是姓名 —— 载荷「分发责任人={面板编码:账号}」按账号落 rd_dev_task;
-    //   账号由 tools/migrate-rd-file-owner-2026-09-30.sql 建,角色「文件负责人」。
-    // 已分发过的以库里现有分配为准(assigns 优先),四格仍可逐个改。
-    const fallback = devDispatch.supervisor || ''
-    const FILE_OWNER_DEFAULT = { RD_MOLD_PROC: 'liulei', RD_ASM_PROC: 'chaishanyin', RD_INSP_PLAN: 'fengmin' }
-    devAssignRows.value = DEV_PANELS.map((p) => ({
-      panel: p.code,
-      label: p.label,
-      owner: assigns[p.code] || FILE_OWNER_DEFAULT[p.code] || fallback,
-    }))
+    devAssignRows.value = devAssignmentRows(st?.assigns, devDispatch.supervisor)
     devAssignDocNo.value = no
     devAssignVisible.value = true
   } catch (e) {
