@@ -266,6 +266,7 @@ public class ButtonService {
             }
             case "审批通过" -> approveApproval(def, formData);
             case "审批驳回" -> rejectApproval(def, formData);
+            case "撤回审批" -> withdrawApproval(def, formData);
             case "审批情况" -> approvalHistory(def, formData);
             // 整单中止/中止执行(前端 engine.callButton 已归一为「中止」)、草稿(归一为「取消中止」)
             case "中止" -> stop(def, formData);
@@ -1491,9 +1492,9 @@ public class ButtonService {
                 // (两级面板 RD_PROD_INFO 还须先选二级审核人,由审批弹窗处理)。
                 jdbc.update("MERGE yj_doc_status AS t USING (VALUES (?, ?)) AS s(panel_code, doc_no) "
                                 + "ON t.panel_code = s.panel_code AND t.doc_no = s.doc_no "
-                                + "WHEN MATCHED THEN UPDATE SET pending = 'Y', pending_by = ?, pending_at = GETDATE(), update_at = GETDATE() "
-                                + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, pending, pending_by, pending_at, update_at) "
-                                + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), GETDATE());",
+                                + "WHEN MATCHED THEN UPDATE SET pending = 'Y', pending_by = ?, pending_at = GETDATE(), approve_node = 1, l2_approver = NULL, update_at = GETDATE() "
+                                + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, pending, pending_by, pending_at, approve_node, update_at) "
+                                + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), 1, GETDATE());",
                         def.code(), no, user, user);
                 recordApproval(def.code(), no, "SUBMIT", "PENDING", "");
                 // 申请立项人 = 把这张单推进流程的人(2026-10-09 用户口径「一开始提交审批的人」)。
@@ -5249,13 +5250,14 @@ public class ButtonService {
      */
     private Map<String, Object> approveApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
+        PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
         // 2026-12-15:审批留痕表被整链重放删表(见 tools/archive/_approval-trail-recover-20261209/)后,
         //   12-08 21:03 ~ 12-09 13:32 的在途单据可能只剩 yj_doc_status.pending='Y'、审批留痕 0 行。
-        //   不补这一行,requirePendingSubmission 会把合法的「审批中」误判成「尚未提交审批」。
+        //   不补这一行,requireSubmission 会把合法的「审批中」误判成「尚未提交审批」。
         ensureLostApprovalSubmitTrail(def.code(), no);
         String operator = currentUserName();
-        int node = pendingNodeOf(def.code(), no);
+        int node = pending.node();
         // 文档级必填(2026-11-17):一级/二级通过前都核一遍(库里数据可能被修改申请改过)
         ensureDocRequiredFilled(def, no, "审批通过");
         // 来料检验单的「送检数量 > 0 / 合格数量非空 / 数量守恒」在审批通过前再核一遍(同审核口径)
@@ -5267,7 +5269,7 @@ public class ButtonService {
         if (node == 2) return approveSecond(def, no, operator, formData);
         Map<String, Object> st = docStatusOf(def.code(), no);
         if (!"审批中".equals(st.get("status"))) throw new IllegalStateException("仅审批中状态可审批通过");
-        requirePendingSubmission(def.code(), no);
+        pending.requireSubmission(jdbc, false);
         requireApprover(def.code());
         // 编制审批分离(2026-09-12):审批人不得是提交人本人——此前有审批权的用户可批自己提交的单;
         // 管理员豁免(保存即归档本就是等价权力,且管理员提交后无他人可批会造死路)。
@@ -5542,9 +5544,10 @@ public class ButtonService {
      *    通知面扩为 提交人(编制人) + (二级驳回时)一级审核人 —— 两端都知道这张单被退了。 */
     private Map<String, Object> rejectApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
+        PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
         // 同一病根(见 approveApproval 顶部注释):审批中但留痕整条缺失的历史在途单,先补回原 SUBMIT。
         ensureLostApprovalSubmitTrail(def.code(), no);
-        int node = pendingNodeOf(def.code(), no);
+        int node = pending.node();
         // 产品变更申请表(2026-11-19):待批准节点的驳回 = 管理员专属，与质量单据二级驳回分开走。
         if (node == 2 && CHANGE_PANEL.equals(def.code())) return rejectChangeFinal(def, no, formData);
         if (node == 2) {
@@ -5561,7 +5564,7 @@ public class ButtonService {
                     throw new org.springframework.security.access.AccessDeniedException("仅被选定的二级审核人（或管理员）可驳回二级审批");
             }
         } else {
-            requirePendingSubmission(def.code(), no);
+            pending.requireSubmission(jdbc, false);
             requireApprover(def.code());
         }
         Map<String, Object> st = docStatusOf(def.code(), no);
@@ -5616,6 +5619,24 @@ public class ButtonService {
         return result(no, "草稿");
     }
 
+    /** 提交人撤回本轮，保留原单和提交留痕。已会签的变更单不能复用旧签名再改内容。 */
+    private Map<String, Object> withdrawApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
+        String no = requireNo(formData);
+        PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
+        if (!"审批中".equals(docStatusOf(def.code(), no).get("status"))
+                || (CHANGE_PANEL.equals(def.code()) && "是".equals(changeHead(no, "需会签"))))
+            throw new IllegalStateException(PendingApproval.NOT_FIRST);
+        pending.requireOwner(currentUserName());
+        ensureDocExists(def, no);
+        ensureLostApprovalSubmitTrail(def.code(), no);
+        pending.withdraw(jdbc);
+        String status = String.valueOf(docStatusOf(def.code(), no).get("status"));
+        if (!"草稿".equals(status) && !"修改中".equals(status))
+            throw new IllegalStateException(PendingApproval.CHANGED);
+        recordApproval(def.code(), no, "WITHDRAW", "WITHDRAWN", "");
+        return result(no, status);
+    }
+
     /** 审批情况:返回该单据全部审批记录(时间升序) */
     private Map<String, Object> approvalHistory(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
@@ -5632,7 +5653,7 @@ public class ButtonService {
      * {@code tools/archive/_approval-trail-recover-20261209/README.md}),该表在
      * 2026-12-08 21:03 ~ 2026-12-09 13:32 的留痕无法从备份找回,但 {@code yj_doc_status} 的
      * pending/pending_by/pending_at 仍在。表现:界面显示「审批中」、审批情况空白,
-     * 点「审批通过/驳回」被 {@link #requirePendingSubmission} 判成「尚未提交审批」。</p>
+     * 点「审批通过/驳回」被 {@link PendingApproval#requireSubmission} 判成「尚未提交审批」。</p>
      *
      * <p>只修这一类行:该单据**一条审批留痕都没有**,且状态行明确是审批中、有提交人和提交时间、
      * 未作废。补一条 SUBMIT/PENDING(create_time=原 pending_at),审批得以继续、历史可见。
@@ -5697,17 +5718,6 @@ public class ButtonService {
         m.put("nodeNo", 1);
         m.put("createTime", when);
         return m;
-    }
-
-    /** 审批通过/驳回必须紧跟一次有效提交,防止仅改状态后伪造审批结果(light-mes requirePendingSubmission) */
-    private void requirePendingSubmission(String panelCode, String formNo) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT TOP 1 action, result FROM yj_form_approval WHERE panel_code = ? AND form_no = ? ORDER BY id DESC",
-                panelCode, formNo);
-        if (rows.isEmpty() || !"SUBMIT".equals(rows.get(0).get("action"))
-                || !"PENDING".equals(rows.get(0).get("result"))) {
-            throw new IllegalStateException("单据尚未提交审批，不能审批通过或驳回");
-        }
     }
 
     /** 审批权限:管理员,或角色对该面板勾了审批(yj_role_panel.can_approve='Y') */
@@ -6363,24 +6373,6 @@ public class ButtonService {
      *
      * <p>保留本注释只为记录历史位置与原因;代码中不再有 ADMIN_SAVE_DEFERS_TO_FLOW。
      */
-
-    /** 当前待审批节点:1=待一级(缺省)/2=待二级;不在审批中返回 1 */
-    private int pendingNodeOf(String panelCode, String no) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT approve_node, pending FROM yj_doc_status WHERE panel_code = ? AND doc_no = ?", panelCode, no);
-        if (rows.isEmpty()) return 1;
-        Map<String, Object> r = rows.get(0);
-        if (!"Y".equals(r.get("pending"))) return 1;
-        return nodeOf(r);
-    }
-
-    /** approve_node 归一(空/0 都当 1) */
-    private static int nodeOf(Map<String, Object> row) {
-        Object v = row == null ? null : row.get("approve_node");
-        if (v == null) return 1;
-        int n = Integer.parseInt(String.valueOf(v));
-        return n == 2 ? 2 : 1;
-    }
 
     /** 该单据一级通过时选定的二级审核人账号(无则空串) */
     private String l2ApproverOf(String panelCode, String no) {
@@ -12645,7 +12637,7 @@ public class ButtonService {
             // 产品变更申请表(2026-11-19):会签全过后的 node=2 是**管理员终审**，显示「待批准」；
             // 其余面板的 node=2 仍是质量单据的「待二级审批」。两处状态推导必须同改
             // （另一处在 QueryService.docStatus，管列表行状态）。
-            out.put("status", nodeOf(r) == 2
+            out.put("status", PendingApproval.nodeOf(r) == 2
                     ? (CHANGE_PANEL.equals(panelCode) ? "待批准" : "待二级审批")
                     : "审批中");
         } else if ("Y".equals(r.get("modify_state"))) {

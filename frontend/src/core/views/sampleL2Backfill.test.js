@@ -73,8 +73,8 @@ test('⑤ 前端:待二级审批也能打开回填弹窗,标题按节点切换',
   //   改成以"审批通过"分派里那句独有注释为锚点,再往后找调用。
   const anchor = panelx.indexOf('外部开发样品申请单:一/二级审批都要能**回填配方及工艺要求**')
   assert.ok(anchor > 0, '找不到 RD_SAMPLE_EXT 一级/二级回填入口的口径注释')
-  assert.match(panelx.slice(anchor, anchor + 900), /openSampleL1\(no1[^)]*\?\s*2\s*:\s*1|openSampleL1\(no1, current/,
-    '入口没按节点调用 openSampleL1(no1, node)')
+  assert.match(panelx.slice(anchor, anchor + 900), /openSampleL1\(target, target\.status === '待二级审批' \? 2 : 1\)/,
+    '入口须按点击时的审批节点调用 openSampleL1(target, node)')
   // 入口的守卫条件不能只认 '审批中'
   const guard = panelx.slice(Math.max(0, anchor - 800), anchor)
   assert.match(guard, /待二级审批/,

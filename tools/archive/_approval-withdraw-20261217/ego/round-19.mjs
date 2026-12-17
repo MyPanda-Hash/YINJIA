@@ -1,0 +1,18 @@
+const task = await useTaskSpace('approval-withdraw-20261217-1607')
+const page = task.page('p1')
+async function shot(name){
+const w=await page.cdp('Browser.getWindowForTarget',{})
+await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+await page.waitForFunction(()=>document.visibilityState==='visible'&&!document.querySelector('.el-message'))
+await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true)))))
+console.log(await page.screenshot({path:'D:/workspace/yinjia/_scratch/ego-approval-withdraw-20261217-1607/'+name+'.png'}))
+}
+await page.click('loc=role:menuitem[name="English (en)"]')
+await page.waitForFunction(text=>document.querySelector('[data-action="withdraw-approval"]')?.innerText===text,'Withdraw request',{timeout:5000})
+console.log((await page.snapshot()).split('\n').filter(s=>/切换语言|language|Language|言語/.test(s)))
+await page.click('[data-action="withdraw-approval"]')
+await page.waitForSelector('.el-message-box')
+console.log(await page.evaluate(()=>document.querySelector('.el-message-box').innerText))
+await shot('06-en')
+await page.press('.el-message-box .el-button--primary','Escape')
+console.log((await page.snapshot()).slice(-440))

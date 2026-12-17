@@ -91,6 +91,12 @@ function lastTrailAny(trail, panel, actions) {
   return hit
 }
 
+// 撤回保留历史 SUBMIT。后续重提以最新一轮为准，立项和实施计划分别判定。
+function currentSubmission(trail, panel) {
+  const event = lastTrailAny(trail, panel, ['SUBMIT', 'WITHDRAW'])
+  return s(event?.action).toUpperCase() === 'SUBMIT' ? event : null
+}
+
 /**
  * 一条项目的流程判定。
  *
@@ -120,7 +126,7 @@ export function buildFlow(p, names = {}, now = '') {
   // ① 立项申请填写提交单据（合并步,2026-11-23）
   //   提交留痕 SUBMIT 优先,其次 pending='Y' / 已审批(老单没留痕) —— 「已提交」才算走完这一步。
   //   at = **提交审批**的时间（不再用 ap.createdAt 那个建草稿时间，用户口径明确要改）。
-  const apSubmit = lastTrail(trail, 'RD_APPROVAL', 'SUBMIT')
+  const apSubmit = currentSubmission(trail, 'RD_APPROVAL')
   const submitted = !!apSubmit || s(st.pending) === 'Y' || archivedOrApproved
   const submitAt = apSubmit ? apSubmit.at : s(st.pendingAt) || s(st.shsj)
   const applicant = s(ap.initiator) || person(ap.createdBy, names)
@@ -200,7 +206,7 @@ export function buildFlow(p, names = {}, now = '') {
   })
 
   // ⑧ 提交审批(计划)
-  const planSubmit = lastTrail(trail, 'RD_PLAN', 'SUBMIT')
+  const planSubmit = currentSubmission(trail, 'RD_PLAN')
   const planSubmitted = !!planSubmit || s(planSt.pending) === 'Y' || !!s(planSt.shr) || s(planSt.archived) === 'Y'
   put('planSubmit', !!(planFilled && planSubmitted), {
     at: planSubmit ? planSubmit.at : s(planSt.pendingAt) || s(planSt.shsj),

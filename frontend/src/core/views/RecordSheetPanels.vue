@@ -2924,7 +2924,7 @@ async function viewLinkedSheet(r) {
     // 条件过滤是 LIKE 语义 ⇒ 再按单号精确挑一次,避免把相似号也带进来
     const doc = list.find((x) => String(x?.['单据编号'] ?? x?.['编号'] ?? '') === String(r.docNo)) || list[0] || {}
     // 表头:只列有值的键;排除内部字段与明细容器
-    const SKIP = new Set(['id', '编号', '单据状态', '单据编号', 'detail', 'detailData', 'saved', '审核人', '审核时间', '审批状态', '提交人', '提交时间'])
+    const SKIP = new Set(['id', '编号', '单据状态', '单据编号', 'detail', 'detailData', 'saved', '审核人', '审核时间', '审批状态', '审批版本', '提交人', '提交时间'])
     sheetViewFields.value = Object.keys(doc || {})
       .filter((k) => !SKIP.has(k) && !/^备用\d+$/.test(k) && !/^asp_/.test(k))
       .filter((k) => String(doc[k] ?? '').trim() !== '')

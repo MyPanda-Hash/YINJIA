@@ -9,6 +9,7 @@ export const FinishBinView = defineAsyncComponent(() => import('@/views/mobile/F
 export const FinishLabelView = defineAsyncComponent(() => import('@/views/mobile/MobileFinishLabel.vue'))
 import request from '@core/request'
 import { unwrap, unwrapStrict, errMsg } from '@core/panel-engine'
+import { isApprovalDecision } from '@core/panel/approvalAction.js'
 import { fetchAllRows } from './pagedQuery.js'
 // 参照弹窗「显示哪几列」的判据（纯函数,单测见 core/ref/refColumns.test.js）
 import { pickRefColumns } from '@core/ref/refColumns'
@@ -533,7 +534,9 @@ export async function callButton({ panelCode, buttonName, formData, buttonParam,
       : buttonName === '保存' || buttonName === '保存新增' ? '提交'
         : buttonName
   const cfg = timeoutMs ? { timeout: timeoutMs } : undefined
-  return unwrap(await request.post('/px/callButton', { panelCode, buttonName: apiName, formData, buttonParam }, cfg))
+  // 审批、驳回或撤回被拒时可能是 HTTP 200 + 业务 403，不能向操作者报告成功。
+  const response = await request.post('/px/callButton', { panelCode, buttonName: apiName, formData, buttonParam }, cfg)
+  return isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)
 }
 
 /**

@@ -1,0 +1,7 @@
+const task = await useTaskSpace('approval-withdraw-20261217-1607')
+const page = task.page('p1')
+await page.click('loc=role:button[name="关闭"]')
+await page.waitForFunction(()=>![...document.querySelectorAll('.el-dialog')].some(e=>e.offsetWidth))
+await page.click('loc=role:button[name="切换语言"]')
+await page.waitForFunction(()=>document.body.innerText.includes('English'))
+console.log((await page.snapshot()).split('\n').filter(s=>/English|日本語|中文|切换语言/.test(s)))
