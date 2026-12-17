@@ -3010,8 +3010,6 @@ import { batchStatusKey, batchTargetDisplay } from '@core/selection/batchStatus'
 import { qtyDecimalsOf, formatQtyByUnit, floorTo } from '@core/panel/unitPrecision'
 import { SHEET_MARGIN, SHEET_MM, SHEET_PAGE_H, SHEET_PAGE_W, planSheetPages, sheetPrintBody } from '@core/panel/sheetPrintHtml'
 import { printInPage } from '@core/panel/printChannel'
-// 出货单纸型/方向(2026-12-17):点「出货单」直接出纸,沿用本机记住的纸型/方向(没存过默认 241×140 联单·纵向)
-import { loadPaperPref } from '@core/panel/printProfile'
 import { docKeyOf, findStashedRow, stashKeysToDrop } from '@core/panel/tabDraft'
 import { detailRailColumn } from '@core/panel/docRailDetail'
 // 左栏「采购订单号」只印一个号 + `...`(2026-12-02):合单生单的表头是多单串,口径收在纯函数里
@@ -13951,10 +13949,11 @@ async function onButton(action) {
       const doc = res?.data || {}
       const lines = Object.values(res?.detailData || {})[0] || []
       if (!(lines || []).length) return ElMessage.warning(tt('当前单据没有可打印的明细行'))
-      // 2026-12-17:弹窗去掉,点一下直接出纸;纸型/方向沿用本机记住的设置,
-      // 没设置过时按联单纸默认 **241×140 联单·纵向**(用户现场口径:默认就这样,不再弹窗设置),
-      // 不再让模板写死的 9.5×5.5 横向盖掉打印机设置。
-      printShipNote(doc, lines, { paper: loadPaperPref(null, 'ROLL241P') })
+      // 2026-12-17 修正:照片那张“缩在纸中间、两侧大片留白”的错打,其实是把 140mm 宽×241mm 高的
+      // 纵向页印到了 241mm 宽的联单纸上(用户确认“图片是打印错误的”)⇒ 必须用 **241×140 联单·横向**
+      // (ROLL241, 241mm 宽×140mm 高),内容才会铺满联单纸宽。这里**固定横向**,不再读本机旧纸型记忆 ——
+      // 老弹窗曾把错误值 ROLL241P(纵向)记进 localStorage,若继续读会一直错下去。
+      printShipNote(doc, lines, { paper: 'ROLL241' })
     } catch (e) {
       ElMessage.error(engine.errMsg(e) || tt('打印失败'))
     }
