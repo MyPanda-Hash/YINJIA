@@ -1298,7 +1298,7 @@
         type="button"
         class="batch-sum-line"
         :title="tt('点击查看送料批次')"
-        @click="batchPopover = !batchPopover"
+        @click="openBatchDialog"
       >
         <span class="bsl-tag">{{ tt('送料') }}</span>
         <span>{{ tt('已送') }} {{ batchTab.sum.batches }} {{ tt('批') }}</span>
@@ -1310,50 +1310,6 @@
         <span>{{ tt('可补') }} {{ batchTab.sum.ret }}</span>
         <span class="bsl-caret">▸</span>
       </button>
-      <!-- 浮层(v-loading 的批次窄表):锚点置于表头字段区**最后**,浮层因此落在字段区下方末尾,
-           不遮挡任何表头字段;摘要行点击用 v-model:visible 控制显隐 -->
-      <el-popover
-        v-if="showBatchSummary"
-        v-model:visible="batchPopover"
-        placement="bottom-end"
-        :width="760"
-        :show-arrow="false"
-        trigger="click"
-        popper-class="batch-pop"
-      >
-        <template #reference>
-          <span class="batch-anchor" aria-hidden="true"></span>
-        </template>
-        <div class="batch-pop-body" v-loading="batchTab.loading">
-          <el-table :data="batchTab.rows" border size="small" max-height="330">
-            <el-table-column prop="batchNo" :label="tt('批次号')" min-width="180">
-              <template #default="{ row }">{{ row.batchNo || '—' }}</template>
-            </el-table-column>
-            <el-table-column prop="createTime" :label="tt('日期')" width="150" />
-            <el-table-column prop="batchQty" :label="tt('数量')" width="90" align="right" />
-            <el-table-column :label="tt('状态')" width="110" align="center">
-              <template #default="{ row }">{{ tt(batchStatusKey(row.status)) }}</template>
-            </el-table-column>
-            <el-table-column :label="tt('去向单号')" min-width="190">
-              <!-- 整条链上的单据(含起点)全部作废/已删除/不存在时,后端 targetFormNo 为空并置 targetInvalid
-                   —— 不给作废单号,但**回显它当初指向的哪张单**(firstTargetFormNo,2026-11-25):
-                   只显示「已作废」的话,现场连"该去哪张单上排查"都无从下手。 -->
-              <template #default="{ row }">
-                <span v-if="batchTargetDisplay(row).clickable">{{ batchTargetDisplay(row).text }}</span>
-                <span v-else class="bpb-void">
-                  <template v-if="batchTargetDisplay(row).text">{{ batchTargetDisplay(row).text }} </template>{{ tt('已作废') }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column :label="tt('操作')" width="80" align="center">
-              <template #default="{ row }">
-                <el-button link type="primary" :disabled="!row.targetFormNo || row.targetInvalid" @click="onBatchTabRow(row)">{{ tt('查看') }}</el-button>
-              </template>
-            </el-table-column>
-            <template #empty>{{ tt('该订单暂无送料批次') }}</template>
-          </el-table>
-        </div>
-      </el-popover>
     </div>
 
     <!-- 附件区:头表保留附件1..附件6 列位,页面单格聚合呈现,上传按序占第一个空余列位
@@ -1818,6 +1774,59 @@
         <el-button @click="onLeaveChoice('discard')">{{ tt('不保存') }}</el-button>
         <el-button type="primary" @click="onLeaveChoice('save')">{{ tt('保存') }}</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 送料记录弹窗(2026-12-18 用户口径):第一层按去向单据分组,展开后看批次/物料明细 -->
+    <el-dialog
+      v-model="batchDialogVisible"
+      :title="tt('送料批次台账')"
+      width="860px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <div class="batch-dialog-body" v-loading="batchTab.loading">
+        <el-table :data="batchGroups" border size="small" max-height="460" row-key="key">
+          <el-table-column type="expand" width="42">
+            <template #default="{ row: group }">
+              <div class="batch-group-detail">
+                <el-table :data="group.rows" border size="small" max-height="240">
+                  <el-table-column prop="batchNo" :label="tt('批次号')" min-width="160">
+                    <template #default="{ row }">{{ row.batchNo || '—' }}</template>
+                  </el-table-column>
+                  <el-table-column prop="materialCode" :label="tt('物料编码')" min-width="130">
+                    <template #default="{ row }">{{ row.materialCode || '—' }}</template>
+                  </el-table-column>
+                  <el-table-column prop="createTime" :label="tt('日期')" width="150" />
+                  <el-table-column prop="batchQty" :label="tt('数量')" width="90" align="right" />
+                  <el-table-column :label="tt('状态')" width="100" align="center">
+                    <template #default="{ row }">{{ tt(batchStatusKey(row.status)) }}</template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tt('去向单号')" min-width="200">
+            <template #default="{ row: group }">
+              <span v-if="batchTargetDisplay(group).clickable">{{ batchTargetDisplay(group).text }}</span>
+              <span v-else class="bpb-void">
+                <template v-if="batchTargetDisplay(group).text">{{ batchTargetDisplay(group).text }} </template>{{ tt('已作废') }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tt('数量')" width="100" align="right">
+            <template #default="{ row: group }">{{ sumKeepScale(group.rows.map((r) => r.batchQty)) ?? 0 }}</template>
+          </el-table-column>
+          <el-table-column :label="tt('状态')" width="100" align="center">
+            <template #default="{ row: group }">{{ group.status ? tt(batchStatusKey(group.status)) : '—' }}</template>
+          </el-table-column>
+          <el-table-column :label="tt('操作')" width="80" align="center">
+            <template #default="{ row: group }">
+              <el-button link type="primary" :disabled="!group.targetFormNo || group.targetInvalid" @click="onBatchTabRow(group)">{{ tt('查看') }}</el-button>
+            </template>
+          </el-table-column>
+          <template #empty>{{ tt('该订单暂无送料批次') }}</template>
+        </el-table>
+      </div>
     </el-dialog>
 
     <RefPickDialog v-model="queryRefVisible" :field="queryRefField" mode="query" @confirm="onQueryRefConfirm" />
@@ -3014,7 +3023,7 @@ import { applyInspectorDefault } from '@core/qc/qcInspector'
 import { applyCalcRules } from '@core/panel/calcRules'
 import { blankRowOf } from '@core/panel/detailRows'
 import { sumKeepScale } from '@core/panel/sumTotals'
-import { batchStatusKey, batchTargetDisplay } from '@core/selection/batchStatus'
+import { batchStatusKey, batchTargetDisplay, groupBatchRows } from '@core/selection/batchStatus'
 import { qtyDecimalsOf, formatQtyByUnit, floorTo } from '@core/panel/unitPrecision'
 import { SHEET_MARGIN, SHEET_MM, SHEET_PAGE_H, SHEET_PAGE_W, planSheetPages, sheetPrintBody } from '@core/panel/sheetPrintHtml'
 import { printInPage } from '@core/panel/printChannel'
@@ -7651,14 +7660,16 @@ function mainRowCls({ row }) {
 }
 
 
-// ═══ 采购订单表头「送料」只读摘要(方案 A 轻量版,2026-09-21)═══════════════════
-// 页面结构一点不动:只在表头字段区末尾多**一行只读文字**,点它弹一个小浮层(批次窄表)。
+// ═══ 采购订单表头「送料」只读摘要(2026-09-21;2026-12-18 改弹窗)═══════════════════
+// 表头字段区末尾一行只读文字,点它打开**送料记录弹窗**:
+//   第一层按去向单据分组(单据号/数量/状态),展开后看物料编码等明细行。
 // 性能:仅「采购订单 + 已审批」的单据在**切换单据时**请求一次批次数据(按单号缓存);
-//       点开浮层时强制刷新一次(保证看的时候是最新);不点不看 = 不产生额外请求。
+//       打开弹窗时强制刷新一次(保证看的时候是最新);不点不看 = 不产生额外请求。
 const APPROVED_STATUS_VALUES = ['已审批', '已通过'] // 审批判据统一:后端只产 '已通过',历史数据有 '已审批'
 const BATCH_SUMMARY_TARGET = 'QC_RECV'
 const batchTab = reactive({ doc: '', loading: false, rows: [], sum: { batches: 0, pending: 0, sent: 0, left: 0, ret: 0 } })
-const batchPopover = ref(false)
+const batchDialogVisible = ref(false)
+const batchGroups = computed(() => groupBatchRows(batchTab.rows))
 const showBatchSummary = computed(() => panelCode.value === 'PU_ORDER' && !!curDocNo.value
   && APPROVED_STATUS_VALUES.includes(String(cur.value?.['审批状态'] || ''))
   && String(cur.value?.['单据状态'] || '') !== '已中止')
@@ -7670,10 +7681,14 @@ async function loadBatchTab(docNo, force = false) {
     const res = await engine.batchFlowLines({ sourcePanel: panelCode.value, targetPanel: BATCH_SUMMARY_TARGET, sourceNo: docNo })
     batchTab.rows = res?.batches || []
     const lines = res?.lines || []
+    // 弹窗按单据分组,摘要的「已送 N 批」也按首跳单(每次送料生成的暂收单)计数,
+    // 不再按明细行数计(2026-12-18:同一张暂收单 4 行明细在旧口径下被显示成「已送 4 批」)。
+    const docNosOf = (rows) => new Set(rows.map((r) => String(r?.firstTargetFormNo || r?.targetFormNo || '').trim()).filter(Boolean))
+    const sentDocs = docNosOf(batchTab.rows)
     batchTab.sum = {
-      batches: batchTab.rows.length,
+      batches: sentDocs.size || batchTab.rows.length,
       // 待编号批次数(台账 status='PENDING',批次号留空 —— 采购入库单审核时才取号)
-      pending: batchTab.rows.filter((r) => r.status === 'PENDING').length,
+      pending: docNosOf(batchTab.rows.filter((r) => r.status === 'PENDING')).size,
       // 明细行数量合计(位数跟明细走,见 @core/panel/sumTotals)
       sent: sumKeepScale(lines.map((l) => l.已送数量)) ?? 0,
       left: sumKeepScale(lines.map((l) => l.剩余数量)) ?? 0,
@@ -7681,14 +7696,15 @@ async function loadBatchTab(docNo, force = false) {
     }
   } catch { batchTab.rows = []; batchTab.sum = { batches: 0, pending: 0, sent: 0, left: 0, ret: 0 } } finally { batchTab.loading = false }
 }
-/** 浮层里点批次行 = 跳到该批次生成的送料暂收单(已走到下游则直达链路终点) */
+function openBatchDialog() { batchDialogVisible.value = true }
+/** 弹窗里点单据行 = 跳到该去向单据(已走到下游则直达链路终点) */
 function onBatchTabRow(row) {
   const no = row?.targetFormNo
   // 整链皆作废/单据不存在:后端已置空并标 targetInvalid,不跳(列表按状态过滤,跳过去是空白页)
   if (!no || row?.targetInvalid) return
   const panel = row.targetPanel || BATCH_SUMMARY_TARGET
   const base = `/panelx/list/${panel}`
-  batchPopover.value = false
+  batchDialogVisible.value = false
   tabs.open({ path: base, title: panel })
   router.push({ path: base, query: { docNo: no } })
 }
@@ -7699,9 +7715,9 @@ watch(
   },
   { immediate: true }
 )
-watch(batchPopover, (open) => { if (open && curDocNo.value) loadBatchTab(curDocNo.value, true) })
+watch(batchDialogVisible, (open) => { if (open && curDocNo.value) loadBatchTab(curDocNo.value, true) })
 // 摘要行的落位:排在**所有表头字段之后**(DOM 顺序即最后一项)——表头字段怎么改(显隐/栏目设置/顺序),
-// 摘要行始终跟在最后一个字段后面;浮层锚点再排其后,故浮层永远落在字段区末尾。
+// 摘要行始终跟在最后一个字段后面。弹窗不再依赖 DOM 锚点。
 function buildBlocks(cfg) {
   if (!cfg) return []
   const tp = cfg.metadata?.panelPageDto?.tablePages?.[0]
@@ -15823,19 +15839,15 @@ onUnmounted(() => {
   font-size: 10px;
   color: #6366f1;
 }
-/* 浮层锚点:0 宽 0 高、独占一行排在字段区最后(紧跟摘要行之后),
-   浮层(placement=bottom-end)因此出现在表头字段区下方末尾,不遮挡任何字段 */
-.batch-anchor {
-  flex-basis: 100%;
-  width: 1px;
-  height: 0;
-  margin-left: auto;
+.batch-dialog-body {
+  min-height: 80px;
 }
-.batch-pop-body {
-  min-width: 700px;
+/* 单据展开后的物料明细:缩进,与单据行区分 */
+.batch-group-detail {
+  padding: 4px 12px 6px 42px;
 }
 /* 去向单号=已作废(整链皆作废/单据不存在):灰字提示,与正常单号区分 */
-.batch-pop-body .bpb-void {
+.batch-dialog-body .bpb-void {
   color: #c0c4cc;
 }
 .doc-batch {

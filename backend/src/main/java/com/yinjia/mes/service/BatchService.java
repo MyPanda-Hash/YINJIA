@@ -775,13 +775,16 @@ public class BatchService {
         try {
             out = jdbc.queryForList("SELECT id AS batchId, batch_no AS batchNo, batch_seq AS batchSeq, batch_qty AS batchQty,"
                     + " status, target_panel_code AS targetPanel, target_form_no AS targetFormNo,"
-                    + " CONVERT(varchar(19), create_time, 120) AS createTime"
+                    + " CONVERT(varchar(19), create_time, 120) AS createTime,"
+                    + " source_panel_code AS sourcePanel, source_form_no AS sourceFormNo,"
+                    + " source_line_key AS sourceLineKey"
                     + " FROM yj_doc_batch WHERE source_panel_code=? AND source_form_no=?"
                     + (includeReleased ? "" : " AND status IN ('ACTIVE','PENDING')")
                     + " ORDER BY batch_seq, id", srcPanel, srcNo);
         } catch (Exception ignore) { /* 表未建 */ }
         for (Map<String, Object> row : out) {
             row.put("orphan", false);
+            fillBatchMaterial(row);
             resolveEndTarget(row);
         }
         appendOrphanRows(srcPanel, srcNo, out);
@@ -884,6 +887,10 @@ public class BatchService {
      *   而列表面板按单据状态过滤(QueryService 排除 yj_doc_status.canceled='Y'),`?docNo=` 定位不到 → 面板空白;
      * - 结果写回 targetPanel/targetFormNo(前端「查看」据此跳转),起点另存 firstTarget* 并附 targetHops(跳数)。
      *
+     * **2026-12-18**:台账已按来源明细行拆行 ⇒ 去向也先按**本行**的来源链路解析,
+     * 不能用整张暂收单的其它行兜底(否则同单已入库的行会把 PI 套到还没入库的行上);
+     * 老台账缺 source_line_key 时才退回整单口径。
+     *
      * 只在展示/反查路径(batches)调用,**不参与**按量占用、剩余量、linksOfBatch、/batchFlow/generate。
      */
     private void resolveEndTarget(Map<String, Object> row) {
@@ -894,6 +901,13 @@ public class BatchService {
         row.put("targetInvalid", false);
         if (startPanel.isEmpty() || startNo.isEmpty()) return;   // 未绑定目标单:保持原值
         int batchId = row.get("batchId") instanceof Number n ? n.intValue() : 0;
+
+        // 2026-12-18:按本行的来源明细行找链路终点(找不到首跳行键才走旧整单口径)
+        List<Map<String, Object>> starts = firstHopLineStates(row, startPanel, startNo, batchId);
+        if (!starts.isEmpty()) {
+            resolveEndTargetByLine(row, startPanel, startNo, batchId, starts);
+            return;
+        }
 
         // ① 广搜:站点键 "panel|no" → 单号对;站数 0 = 起点
         Map<String, String[]> docs = new LinkedHashMap<>();
@@ -916,7 +930,86 @@ public class BatchService {
             }
         }
 
-        // ② 终点 = 可达链上「站数最多的有效单据」(同站数按 CHAIN_PRIORITY,插入序即优先级序)
+        writeEndTarget(row, docs, depth);
+    }
+
+    /**
+     * 台账行的**首跳**行键:从本行来源明细(source_line_key)找到它落到的目标行(target_line_key)。
+     * 例:采购订单行 {@code YJ-...#10910} → 暂收行 {@code SL-2026-11-0005#582}。
+     * 只有拿到这一行的行键,后续才能只沿这一行的链路向前,而不是整张暂收单一起走。
+     */
+    private List<Map<String, Object>> firstHopLineStates(Map<String, Object> row,
+                                                         String startPanel, String startNo, int batchId) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        String sourcePanel = str(row.get("sourcePanel"));
+        String sourceNo = str(row.get("sourceFormNo"));
+        String sourceLineKey = str(row.get("sourceLineKey"));
+        if (sourcePanel.isEmpty() || sourceNo.isEmpty() || sourceLineKey.isEmpty()) return out;
+        String base = "SELECT DISTINCT target_line_key AS lineKey FROM form_flow_link"
+                + " WHERE source_panel_code=? AND source_form_no=? AND source_line_key=?"
+                + " AND target_panel_code=? AND target_form_no=? AND link_status='ACTIVE'"
+                + " AND target_line_key IS NOT NULL AND LTRIM(RTRIM(target_line_key))<>''";
+        try {
+            List<Map<String, Object>> rows;
+            if (batchId > 0) {
+                rows = jdbc.queryForList(base + " AND batch_id=?",
+                        sourcePanel, sourceNo, sourceLineKey, startPanel, startNo, batchId);
+                if (rows.isEmpty()) rows = jdbc.queryForList(base,
+                        sourcePanel, sourceNo, sourceLineKey, startPanel, startNo);
+            } else {
+                rows = jdbc.queryForList(base, sourcePanel, sourceNo, sourceLineKey, startPanel, startNo);
+            }
+            Set<String> seen = new LinkedHashSet<>();
+            for (Map<String, Object> r : rows) {
+                String lk = str(r.get("lineKey"));
+                if (lk.isEmpty() || !seen.add(lk)) continue;
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("lineKey", lk);
+                out.add(m);
+            }
+        } catch (Exception ignore) { /* 表未建/列缺失:退回旧整单口径 */ }
+        return out;
+    }
+
+    /** 按首跳行键逐行走链路,终点取本行可达的最远有效单据。 */
+    private void resolveEndTargetByLine(Map<String, Object> row, String startPanel, String startNo,
+                                        int batchId, List<Map<String, Object>> starts) {
+        Map<String, String[]> docs = new LinkedHashMap<>();
+        Map<String, Integer> depth = new HashMap<>();
+        String startKey = startPanel + "|" + startNo;
+        docs.put(startKey, new String[]{startPanel, startNo});
+        depth.put(startKey, 0);
+
+        ArrayDeque<String[]> queue = new ArrayDeque<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (Map<String, Object> s : starts) {
+            String lk = str(s.get("lineKey"));
+            if (lk.isEmpty()) continue;
+            String stateKey = startKey + "|" + lk;
+            if (seen.add(stateKey)) queue.add(new String[]{startPanel, startNo, lk});
+        }
+        while (!queue.isEmpty()) {
+            String[] cur = queue.poll();
+            int d = depth.getOrDefault(cur[0] + "|" + cur[1], 0);
+            if (d >= MAX_CHAIN_HOPS) continue;
+            for (String[] nxt : downstreamByLine(cur[0], cur[1], cur[2], batchId)) {
+                String docKey = nxt[0] + "|" + nxt[1];
+                boolean newDoc = !docs.containsKey(docKey);
+                if (newDoc) {
+                    docs.put(docKey, new String[]{nxt[0], nxt[1]});
+                    depth.put(docKey, d + 1);
+                }
+                String lk = nxt[2];
+                String stateKey = docKey + "|" + lk;
+                if (seen.add(stateKey)) queue.add(new String[]{nxt[0], nxt[1], lk});
+            }
+        }
+        writeEndTarget(row, docs, depth);
+    }
+
+    /** 终点收敛:站数最多的有效单据;整链无效则置空 + targetInvalid(与旧口径一致)。 */
+    private void writeEndTarget(Map<String, Object> row, Map<String, String[]> docs,
+                                Map<String, Integer> depth) {
         String[] end = null;
         int endDepth = -1;
         for (Map.Entry<String, String[]> e : docs.entrySet()) {
@@ -926,8 +1019,8 @@ public class BatchService {
             if (d > endDepth) { endDepth = d; end = doc; }
         }
         if (end == null) {
-            // ③ 整条可达链(含起点)全部作废/已删除/不存在 —— 不给作废单号:
-            //    置空 + targetInvalid=true,行照旧出现在浮层里,前端据此禁用「查看」并显示「已作废」
+            // 整条可达链(含起点)全部作废/已删除/不存在 —— 不给作废单号:
+            // 置空 + targetInvalid=true,行照旧出现在浮层里,前端据此禁用「查看」并显示「已作废」
             row.put("targetPanel", "");
             row.put("targetFormNo", "");
             row.put("targetHops", -1);
@@ -937,6 +1030,127 @@ public class BatchService {
         row.put("targetPanel", end[0]);
         row.put("targetFormNo", end[1]);
         row.put("targetHops", endDepth);
+    }
+
+    /**
+     * 按**指定行键**找下一站,返回 {panel, no, targetLineKey};行键为空时回退整单口径
+     * (兼容迁移前缺 source_line_key 的老台账)。同批次链路优先,没有则放宽到不限批次。
+     */
+    private List<String[]> downstreamByLine(String panel, String no, String lineKey, int batchId) {
+        List<String[]> out = new ArrayList<>();
+        if (lineKey == null || lineKey.isBlank()) {
+            for (String[] t : downstream(panel, no, batchId)) out.add(new String[]{t[0], t[1], ""});
+            return out;
+        }
+        List<Map<String, Object>> rows = linkTargetsByLine(panel, no, lineKey, batchId);
+        for (String p : CHAIN_PRIORITY) {
+            for (Map<String, Object> r : rows) {
+                String tp = str(r.get("panel"));
+                String tn = str(r.get("no"));
+                String tl = str(r.get("lineKey"));
+                if (tp.equals(p) && !tn.isEmpty() && !outContains3(out, tp, tn, tl)) {
+                    out.add(new String[]{tp, tn, tl});
+                }
+            }
+        }
+        for (Map<String, Object> r : rows) {
+            String tp = str(r.get("panel"));
+            String tn = str(r.get("no"));
+            String tl = str(r.get("lineKey"));
+            if (!tp.isEmpty() && !tn.isEmpty() && !outContains3(out, tp, tn, tl)) {
+                out.add(new String[]{tp, tn, tl});
+            }
+        }
+        return out;
+    }
+
+    private static boolean outContains3(List<String[]> list, String panel, String no, String lineKey) {
+        for (String[] a : list) {
+            if (a[0].equals(panel) && a[1].equals(no) && a[2].equals(lineKey)) return true;
+        }
+        return false;
+    }
+
+    /** 指定来源行的 ACTIVE 下游行(含 target_line_key;同批次优先、无则放宽) */
+    private List<Map<String, Object>> linkTargetsByLine(String panel, String no, String lineKey, int batchId) {
+        String base = "SELECT DISTINCT target_panel_code AS panel, target_form_no AS no,"
+                + " ISNULL(target_line_key,N'') AS lineKey FROM form_flow_link"
+                + " WHERE source_panel_code=? AND source_form_no=? AND source_line_key=?"
+                + " AND link_status='ACTIVE'"
+                + " AND target_panel_code IS NOT NULL AND target_form_no IS NOT NULL"
+                + " AND LTRIM(RTRIM(target_form_no))<>''";
+        try {
+            if (batchId > 0) {
+                List<Map<String, Object>> rows = jdbc.queryForList(base + " AND batch_id=?",
+                        panel, no, lineKey, batchId);
+                if (!rows.isEmpty()) return rows;
+            }
+            return jdbc.queryForList(base, panel, no, lineKey);
+        } catch (Exception ignore) { /* 表未建 */ return new ArrayList<>(); }
+    }
+
+    /** 台账行补物料编码:从来源订单行使取;老行缺 source_line_key 时按 batch_id 回查链路。 */
+    private void fillBatchMaterial(Map<String, Object> row) {
+        String code = "";
+        try {
+            String sourcePanel = str(row.get("sourcePanel"));
+            String sourceNo = str(row.get("sourceFormNo"));
+            String lineKey = str(row.get("sourceLineKey"));
+            int batchId = row.get("batchId") instanceof Number n ? n.intValue() : 0;
+            if (lineKey.isEmpty() && batchId > 0) {
+                Map<String, Object> link = firstLinkOfBatch(sourcePanel, sourceNo, batchId);
+                if (link != null) {
+                    lineKey = str(link.get("lineKey"));
+                    if (!lineKey.isEmpty()) row.put("sourceLineKey", lineKey);
+                    code = str(link.get("inventoryCode"));
+                }
+            }
+            if (code.isEmpty() && "PU_ORDER".equals(sourcePanel) && !lineKey.isEmpty()) {
+                Integer lineId = lineIdFromKey(lineKey, sourceNo);
+                if (lineId != null) {
+                    String c = firstStr("SELECT TOP 1 物料编码 FROM bl_pu_order WHERE 单据编号=? AND id=?",
+                            sourceNo, lineId);
+                    if (c != null) code = c.trim();
+                }
+            }
+            if (code.isEmpty() && batchId > 0) {
+                String c = firstStr("SELECT TOP 1 inventory_code FROM form_flow_link"
+                        + " WHERE link_status='ACTIVE' AND source_panel_code=? AND source_form_no=?"
+                        + " AND batch_id=? AND ISNULL(inventory_code,N'')<>'' ORDER BY id",
+                        sourcePanel, sourceNo, batchId);
+                if (c != null) code = c.trim();
+            }
+        } catch (Exception e) {
+            log.warn("[批次台账] 物料编码回填失败(不影响台账):{}", e.getMessage());
+        }
+        row.put("materialCode", code);
+    }
+
+    /** 老台账行没有 source_line_key 时,按批次键回查来源行键与物料编码(取首条占用) */
+    private Map<String, Object> firstLinkOfBatch(String sourcePanel, String sourceNo, int batchId) {
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT TOP 1 source_line_key AS lineKey, inventory_code AS inventoryCode"
+                            + " FROM form_flow_link WHERE link_status='ACTIVE' AND batch_id=?"
+                            + " AND source_panel_code=? AND source_form_no=? ORDER BY id",
+                    batchId, sourcePanel, sourceNo);
+            return rows.isEmpty() ? null : rows.get(0);
+        } catch (Exception ignore) { return null; }
+    }
+
+    /** 从「单号#行id[@标签]」取采购订单行 id;非数字返回 null(不抛错) */
+    private static Integer lineIdFromKey(String lineKey, String formNo) {
+        if (lineKey == null || lineKey.isBlank()) return null;
+        String s = lineKey.trim();
+        if (formNo != null && !formNo.isBlank() && s.startsWith(formNo + "#")) {
+            s = s.substring(formNo.length() + 1);
+        } else {
+            int h = s.lastIndexOf('#');
+            if (h >= 0) s = s.substring(h + 1);
+        }
+        int at = s.indexOf('@');
+        if (at >= 0) s = s.substring(0, at);
+        try { return Integer.valueOf(s.trim()); } catch (Exception ignore) { return null; }
     }
 
     /**
