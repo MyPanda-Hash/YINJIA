@@ -11,6 +11,7 @@ import request from '@core/request'
 import { unwrap, unwrapStrict, errMsg } from '@core/panel-engine'
 import { isApprovalDecision } from '@core/panel/approvalAction.js'
 import { fetchAllRows } from './pagedQuery.js'
+import { withMixBomLabels } from './mixBomLabels.js'
 // 参照弹窗「显示哪几列」的判据（纯函数,单测见 core/ref/refColumns.test.js）
 import { pickRefColumns } from '@core/ref/refColumns'
 
@@ -356,7 +357,8 @@ export function fieldOptions(field) {
  */
 export async function getPanelConfig(panelCode) {
   const view = localStorage.getItem('mes_field_scope') === 'system' ? 'system' : 'role'
-  return normalizeApprovalConfig(unwrap(await request.get('/px/getPanelConfig', { params: { panelCode, view } })))
+  const config = unwrap(await request.get('/px/getPanelConfig', { params: { panelCode, view } }))
+  return normalizeApprovalConfig(withMixBomLabels(panelCode, config))
 }
 
 export async function getPermMatrix(panelCode) {
@@ -364,17 +366,15 @@ export async function getPermMatrix(panelCode) {
 }
 
 export async function getNewFormPermMatrix({ panelCode, operationName }) {
-  return normalizeApprovalPayload(
-    unwrap(await request.get('/px/getNewFormPermMatrix', { params: { panelCode, operationName } })),
-  )
+  const payload = unwrap(await request.get('/px/getNewFormPermMatrix', { params: { panelCode, operationName } }))
+  return normalizeApprovalPayload(withMixBomLabels(panelCode, payload))
 }
 
 export async function getFormDescriptor({ panelCode, code }) {
   // 严格解包:无该面板查看权限时后端返回 HTTP 200 + code 403,必须当错误抛出
   // 才能让表单页出提示,而不是渲染一张空表单(2026-09-22)
-  return normalizeApprovalPayload(
-    unwrapStrict(await request.get('/px/getFormDescriptor', { params: { panelCode, code } })),
-  )
+  const payload = unwrapStrict(await request.get('/px/getFormDescriptor', { params: { panelCode, code } }))
+  return normalizeApprovalPayload(withMixBomLabels(panelCode, payload))
 }
 
 export async function queryFormDataList(params) {

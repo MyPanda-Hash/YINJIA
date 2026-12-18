@@ -98,12 +98,13 @@
         <span>{{ tt('分锅混料') }}</span>
         <span class="mp-sec-num">{{ tt('第') }} {{ (head.已混批次 || 0) + 1 }} {{ tt('锅') }}</span>
       </div>
-      <div class="mp-kv"><span>{{ tt('整单应投合计') }}</span><b class="num">{{ fmtQty(head.整单应投合计) }} kg</b></div>
+      <div class="mp-kv"><span>{{ tt('整单应投合计') }}</span><b class="num">{{ mixSummary(head.整单应投合计) }} kg</b></div>
       <div class="mp-kv"><span>{{ tt('已投合计') }}</span><b class="num">{{ fmtQty(head.已投合计) }} kg</b></div>
-      <div class="mp-kv"><span>{{ tt('剩余应投合计') }}</span><b class="num">{{ fmtQty(head.剩余应投合计) }} kg</b></div>
+      <div class="mp-kv"><span>{{ tt('剩余应投合计') }}</span><b class="num">{{ mixSummary(head.剩余应投合计) }} kg</b></div>
       <div class="mp-row mp-weight">
         <span class="mp-qty-label">{{ tt('最大混料重量') }}</span>
         <el-input
+          ref="weightInput"
           v-model="maxWeightText"
           :disabled="matLoading || saving || submitting"
           size="large"
@@ -113,8 +114,9 @@
           @input="onWeightInput"
         />
       </div>
-      <div class="mp-batch-info">
-        <span>{{ tt('本锅混料重量') }} <b>{{ fmtQty(head.本批混料重量) }} kg</b></span>
+      <div v-if="invalidLimit" class="mp-foot-note">{{ tt('请输入有效锅重，最多四位小数') }}</div>
+      <div v-else class="mp-batch-info">
+        <span>{{ tt('本锅混料重量') }} <b>{{ mixSummary(head.本批混料重量) }} kg</b></span>
         <span>
           {{ tt('上一锅配料批次号') }} <b class="mono">{{ head.上次配料批次号 || '—' }}</b>
         </span>
@@ -170,7 +172,9 @@
             <div class="mp-mat-meta">
               {{ cur.编码 }} · {{ cur.规格 || '—' }} · {{ weightUnit(cur.单位) || '—' }}
               · {{ tt('物料批次') }} {{ cur.批号 || '—' }}
-              · {{ tt('本批应投') }} {{ fmtWeight(cur.本批应投, cur.单位) }} · {{ tt('累计实投') }} {{ fmtWeight(cur.实投, cur.单位) }}
+              · {{ tt('称量目标') }} {{ fmtWeight(cur.称量目标, cur.单位) }} · {{ tt('累计实投') }} {{ fmtWeight(cur.实投, cur.单位) }}
+              <div v-if="cur.工艺比例">{{ tt('工艺比例') }} {{ cur.工艺比例 }}</div>
+              <div v-if="cur.允许下限 != null">{{ tt('允许范围') }} {{ rangeText(cur) }}</div>
             </div>
           </div>
           <div class="mp-mat-stock">
@@ -203,7 +207,7 @@
         {{ tt('请扫描配方原料或可替代料，重量由电子秤实时读取。') }}
       </div>
       <div v-else-if="cur" class="mp-hint">
-        {{ tt('同一物料可分次称重。累计达到应投量后自动结束，换料请重新扫码。') }}
+        {{ tt('同一物料可分次称重，累计实投在允许范围内即合格。') }}
       </div>
     </section>
 
@@ -213,6 +217,9 @@
         <span>{{ tt('混料明细') }}</span>
         <span class="mp-sec-num">{{ rows.length }}</span>
       </div>
+      <button v-if="allRemaining" class="mp-reminder" type="button" @click="focusWeight">
+        {{ tt('未设锅重，当前按整单剩余量计算。点此设置锅重。') }}
+      </button>
       <div v-if="!rows.length" class="mp-empty">
         {{ readOnly
           ? tt('没有明细')
@@ -225,13 +232,14 @@
         :class="{ 'is-cur': cur && cur.原物料编号 === r.编码, 'is-ro': readOnly }"
         @click="!readOnly && pickRow(r)"
       >
-        <span class="mp-line-dot" :class="{ on: r.实投 > 0, partial: r.实投 > 0 && r.待投 > 0 }"></span>
+        <span class="mp-line-dot" :class="{ on: r.实投 > 0, partial: !readOnly && r.实投 > 0 && !r.已确认 }"></span>
         <div class="mp-line-main">
           <div class="mp-line-name">{{ r.名称 || r.编码 }}</div>
           <dl class="mp-line-fields">
             <div><dt>{{ tt('物料编码') }}</dt><dd>{{ r.编码 || '—' }}</dd></div>
             <div><dt>{{ tt('规格型号') }}</dt><dd>{{ r.规格 || '—' }}</dd></div>
             <div><dt>{{ tt('计量单位') }}</dt><dd>{{ weightUnit(r.单位) || '—' }}</dd></div>
+            <div v-if="r.工艺比例"><dt>{{ tt('工艺比例') }}</dt><dd>{{ r.工艺比例 }}</dd></div>
             <template v-if="r.批号"><div><dt>{{ tt('批号') }}</dt><dd>{{ r.批号 }}</dd></div></template>
             <template v-if="readOnly && r.比例"><div><dt>{{ tt('添加比例') }}</dt><dd>{{ r.比例 }}</dd></div></template>
           </dl>
@@ -245,22 +253,26 @@
 
         <div class="mp-line-qty">
           <div class="mp-q-row">
-            <span class="mp-q-lab">{{ tt('本批应投') }}</span>
-            <b class="num">{{ r.本批应投 > 0 ? fmtWeight(r.本批应投, r.单位) : '—' }}</b>
+            <span class="mp-q-lab">{{ readOnly ? tt('本批应投') : allRemaining ? tt('整单余量') : tt('称量目标') }}</span>
+            <b class="num">{{ r.本批应投 > 0 ? fmtWeight(r.称量目标 ?? r.本批应投, r.单位) : '—' }}</b>
             <i>{{ weightUnit(r.单位) }}</i>
           </div>
-          <div class="mp-q-row" :class="{ ok: r.实投 > 0, zero: !(r.实投 > 0) }">
+          <div v-if="r.允许下限 != null && r.本批应投 > 0" class="mp-range">
+            {{ tt('允许范围') }} ±{{ r.允许误差百分比 }}%<br>{{ rangeText(r) }}
+          </div>
+          <div class="mp-q-row" :class="{ ok: readOnly || r.已确认, zero: !(r.实投 > 0) }">
             <span class="mp-q-lab">{{ tt('累计实投') }}</span>
             <b class="num">{{ fmtWeight(r.实投, r.单位) }}</b>
             <i>{{ weightUnit(r.单位) }}</i>
           </div>
-          <div v-if="!readOnly && r.实投 > 0 && r.待投" class="mp-q-row partial">
+          <div v-if="!readOnly && r.已确认" class="mp-range ok">{{ tt('投料合格') }}</div>
+          <div v-else-if="!readOnly && r.实投 > 0 && r.待投" class="mp-q-row partial">
             <span class="mp-q-lab">{{ r.待投 > 0 ? tt('待投') : tt('超出应投') }}</span>
             <b class="num">{{ fmtWeight(Math.abs(r.待投), r.单位) }}</b>
             <i>{{ weightUnit(r.单位) }}</i>
           </div>
           <div v-if="!readOnly" class="mp-q-scale">
-            {{ tt('整单') }} {{ fmtWeight(r.应投, r.单位) }} · {{ tt('剩余') }} {{ fmtWeight(r.剩余应投, r.单位) }}
+            {{ tt('整单') }} {{ mixSummary(r.应投, r.单位) }} · {{ tt('剩余') }} {{ mixSummary(r.剩余应投, r.单位) }}
           </div>
         </div>
       </div>
@@ -271,29 +283,14 @@
         <span>{{ tt('工艺参数') }}</span>
         <span class="mp-sec-num">{{ tt('提交前填写') }}</span>
       </div>
-      <div class="mp-param">
-        <label class="mp-param-row">
-          <span class="mp-param-lab"><i>*</i>{{ tt('开始时间') }}</span>
-          <el-date-picker
-            v-model="params.开始时间"
-            type="datetime"
-            value-format="YYYY-MM-DD HH:mm"
-            format="YYYY-MM-DD HH:mm"
-            size="large"
-            :placeholder="tt('配料开始时间')"
-          />
-        </label>
-        <label class="mp-param-row">
-          <span class="mp-param-lab"><i>*</i>{{ tt('结束时间') }}</span>
-          <el-date-picker
-            v-model="params.结束时间"
-            type="datetime"
-            value-format="YYYY-MM-DD HH:mm"
-            format="YYYY-MM-DD HH:mm"
-            size="large"
-            :placeholder="tt('配料结束时间')"
-          />
-        </label>
+      <div :key="timeKey" class="mp-param">
+        <MixTimeField v-model="params.开始时间" :label="tt('开始时间')" :disabled="!timeKey || submitting"
+                      @update:model-value="editTime('开始时间', $event)" />
+        <MixTimeField v-model="params.结束时间" :label="tt('结束时间')" :disabled="!timeKey || submitting"
+                      @update:model-value="editTime('结束时间', $event)" />
+        <div v-if="checkMixParams(params).reason === 'end-before-start'" class="mp-err" role="alert">
+          {{ tt('结束时间不能早于开始时间') }}
+        </div>
         <label class="mp-param-row">
           <span class="mp-param-lab">{{ tt('转速') }}</span>
 
@@ -308,7 +305,7 @@
         </label>
       </div>
       <div class="mp-hint">
-        {{ tt('开始/结束时间必填（已按扫码时间预填，可改）；转速选填，填了就会印到纸面上；物料水分在「称重提交」时填（混完料才测）') }}
+        {{ tt('开始和结束时间必填。点时间栏取手机当前时间，点「调整」可改日期和时分。转速选填，物料水分在称重提交时填写。') }}
       </div>
     </section>
 
@@ -343,11 +340,8 @@
       </template>
       <template v-else>
         <div v-if="!weighed.ok" class="mp-foot-note">
-          <template v-if="weighed.missing.length">{{ tt('还有') }} {{ weighed.missing.length }} {{ tt('项物料没有确认,确认完才能提交') }}</template>
+          <template v-if="weighed.missing.length">{{ tt('还有') }} {{ weighed.missing.length }} {{ tt('项未达标，少投请补称，多投请撤回上一秤。') }}</template>
           <template v-else>{{ tt('本锅无需投料') }}</template>
-        </div>
-        <div v-if="shortRows.length" class="mp-foot-note">
-          {{ shortRows.length }} {{ tt('项尚未投足，可继续分次投料。有偏差时须核对后提交。') }}
         </div>
         <el-button
           type="primary"
@@ -357,7 +351,7 @@
           :disabled="!weighed.ok || saving || matLoading || !!cur || !!pending || loading"
           @click="submit"
         >
-          {{ shortRows.length ? tt('核对偏差并提交') : tt('提交本锅') }}
+          {{ tt('提交本锅') }}
         </el-button>
       </template>
     </div>
@@ -382,15 +376,18 @@ import { parseBarcode } from '@/business/scanPick'
 import { substitutionError, substitutionScan } from '@/business/materialSubstitution'
 import SubstitutionInfo from './SubstitutionInfo.vue'
 import SubstitutionTargets from './SubstitutionTargets.vue'
+import MixTimeField from './MixTimeField.vue'
+import { mixTimeDraft, mixTimeKey } from './mixTime.js'
 import {
   toMixRows,
+  mixLimits,
+  mixSummary,
   toSavedRows,
   mixProgress,
   applyConfirm,
   buildScanPayload,
   buildSaveDocPayload,
   checkMixParams,
-  normDateTime,
   scaleQty,
 } from '@/business/mixScan'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
@@ -426,6 +423,18 @@ const submitting = ref(false)
  * 锅重上限不写库。仅有称量草稿时，刷新可从当前标签页恢复。
  */
 const maxWeightText = ref('')
+const weightInput = ref(null)
+const invalidLimit = computed(() => !!maxWeightText.value.trim() &&
+  (!/^(?:\d+\.?\d{0,4}|\.\d{1,4})$/.test(maxWeightText.value.trim()) ||
+    !Number.isFinite(Number(maxWeightText.value)) || Number(maxWeightText.value) <= 0.0001))
+const allRemaining = computed(() => !readOnly.value && !maxWeightText.value.trim() && head.value.剩余应投合计 > 0)
+function focusWeight() {
+  weightInput.value?.focus()
+  weightInput.value?.$el?.scrollIntoView({ block: 'center' })
+}
+function rangeText(row) {
+  return fmtWeight(row.允许下限, row.单位) + '–' + fmtWeight(row.允许上限, row.单位) + ' ' + weightUnit(row.单位)
+}
 /** 输入防抖:改完 400ms 再按新重量重拉一次明细(本锅重量/本批应投跟着变),不发写请求 */
 let weightTimer = null
 /** 本锅提交结果(提交后停在页面上,"继续下一锅 / 去称重"由现场点) */
@@ -452,6 +461,16 @@ const pending = ref(null)
  * **物料水分不在这里了**(用户口径「混完料才能填」⇒ 挪到称重提交,必填,见 business/mixScan.js 的 MIX_MOISTURE)。
  */
 const params = ref({ 开始时间: '', 结束时间: '', 转速: '' })
+const timeDraft = mixTimeDraft()
+const timeKey = computed(() => mixTimeKey(user.userInfo?.factory || user.factory?.code, user.account, head.value))
+function syncTimes() {
+  Object.assign(params.value, timeDraft.load(timeKey.value, head.value.开始时间))
+}
+function editTime(name, value) {
+  timeDraft.edit(name, value)
+  syncTimes()
+  if (errText.value === tt('结束时间不能早于开始时间')) errText.value = ''
+}
 /** 转速候选(服务端按历史已用值给,`/px/mix/task` 的 `转速选项`;空则退化成纯输入) */
 const speedOptions = ref([])
 /**
@@ -470,18 +489,10 @@ function querySpeeds(query, cb) {
 /** 只读模式:库里到底有没有工艺参数(全空就不摆这张卡,别让人以为没填成功) */
 const hasParams = computed(() => ['开始时间', '结束时间', '转速', '物料水分'].some((k) => String(head.value[k] || '').trim()))
 
-/** 当前时间文案(与 value-format 一致:yyyy-MM-dd HH:mm) */
-function nowText() {
-  const d = new Date()
-  const p2 = (n) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`
-}
-
 /** 电子秤实时读数 */
 const { scaleVal, scaleOk, scaleHint, sample, markUsed, consumed } = useMixScale(computed(() => !readOnly.value))
-const shortRows = computed(() => rows.value.filter(r => r.实投 > 0 && r.待投 > 0))
 const progress = computed(() => mixProgress(rows.value, readOnly.value))
-const weighed = computed(() => mixProgress(rows.value, true))
+const weighed = progress
 const scaleText = computed(() => (scaleVal.value > 0 ? `${fmtQty(scaleVal.value)} kg` : '—'))
 // 实投按物料原单位发给后端。kg 显示只在模板中换算。
 const liveQty = computed(() => (cur.value && scaleOk.value && scaleVal.value > 0 ? scaleQty(scaleVal.value, cur.value.单位) : 0))
@@ -599,6 +610,7 @@ async function load(restore = !head.value.工单号) {
       return
     }
     if (!woNo.value) { errText.value = tt('没有指定单据:请从「扫码混料」列表点进来'); return }
+    if (invalidLimit.value) { rows.value = []; errText.value = tt('请输入有效锅重，最多四位小数'); return }
     const task = () => request.get('/px/mix/task', {
       params: { orderNo: woNo.value, lineNo: lineNo.value, maxWeight: Number(maxWeightText.value) || 0 },
     })
@@ -641,9 +653,8 @@ async function load(restore = !head.value.工单号) {
       // 上一锅的配料批次号(2026-12-09 口径:物料批次一样就沿用它,只换混料记录序号)
       上次配料批次号: String(d.上次配料批次号 || ''),
     }
-    // 工艺参数默认值只填一次(用户在页面上改过就不要再覆盖):开始时间 ← 本单首笔扫料时间,结束时间 ← 现在
-    if (!params.value.开始时间) params.value.开始时间 = normDateTime(head.value.开始时间) || nowText()
-    if (!params.value.结束时间) params.value.结束时间 = nowText()
+    // 自动值跟随首笔投料和本次刷新，手动选择只在同一锅复用。
+    syncTimes()
     // 转速候选:历史已用值(服务端给),页面做成「可选可输」
     speedOptions.value = Array.isArray(d.转速选项) ? d.转速选项.map((v) => String(v || '').trim()).filter(Boolean) : []
     rows.value = toMixRows(d.明细)
@@ -687,6 +698,7 @@ async function scanMaterial(rawArg, selected) {
     if (current !== version) return
     const d = unwrapStrict(res)
     cur.value = {
+      ...mixLimits(d),
       编码: String(d.物料编号 || p.code),
       原物料编号: d.原物料编号 || match.original || p.code,
       原物料名称: d.原物料名称,
@@ -763,13 +775,15 @@ async function saveQty() {
     if (!row || row.实投物料编号 !== line.编码 || row.批号 !== line.批号 || row.单位 !== line.单位) return
     const unit = weightUnit(row.单位)
     okText.value = [row.实投物料编号, tt('累计实投'), fmtWeight(row.实投, row.单位), unit].join(' ')
-    if (row.待投 > 0) {
+    if (row.已确认) {
+      okText.value += ' · ' + (progress.value.ok ? tt('全部物料已确认,可以提交') : tt('投料合格'))
+    } else if (row.待投 > 0) {
       // 沿用同锅同料同批的扫码授权，每秤单独生成防重请求号。换料扫码、刷新或主动结束会清掉解锁态。
-      cur.value = { ...line, 本批应投: row.本批应投, 实投: row.实投, 待投: row.待投, 请求号: finishRequestId() }
+      cur.value = { ...line, ...mixLimits(row), 工艺比例: row.工艺比例, 本批应投: row.本批应投, 实投: row.实投, 待投: row.待投, 请求号: finishRequestId() }
       okText.value += ' · ' + [tt('待投'), fmtWeight(row.待投, row.单位), unit].join(' ')
     } else if (row.待投 < 0) {
       okText.value += ' · ' + [tt('超出应投'), fmtWeight(-row.待投, row.单位), unit].join(' ')
-    } else if (progress.value.ok) okText.value = tt('全部物料已确认,可以提交')
+    }
   } catch (e) {
     if (current === version) errText.value = errMsgOf(e) || tt('确认失败')
   } finally {
@@ -841,20 +855,13 @@ async function submit() {
     return
   }
   const current = version
-  const differences = rows.value.filter(r => r.实投 > 0 && r.待投)
-  const details = differences.map(r => h('div', [
-    r.实投物料编号 || r.编码, r.待投 > 0 ? tt('待投') : tt('超出应投'),
-    fmtWeight(Math.abs(r.待投), r.单位), weightUnit(r.单位),
-  ].join(' ')))
-  const title = differences.length ? tt('核对投料偏差') : tt('提交确认')
-  const action = differences.length ? tt('确认偏差并提交') : tt('确定提交')
   try {
     await ElMessageBox.confirm(
       h('div', [
         h('div', [tt('本锅计划重量'), fmtQty(head.value.本批混料重量), 'kg'].join(' ')),
-        ...details, h('div', tt('保存本锅记录，提交后不能修改。')),
+        h('div', tt('保存本锅记录，提交后不能修改。')),
       ]),
-      title, { confirmButtonText: action, cancelButtonText: tt('取消'), type: 'warning' },
+      tt('提交确认'), { confirmButtonText: tt('确定提交'), cancelButtonText: tt('取消'), type: 'warning' },
     )
   } catch { return }
   if (current !== version || saving.value || submitting.value || loading.value || cur.value) return
@@ -863,7 +870,6 @@ async function submit() {
   try {
     const res = await request.post('/px/mix/save', buildSaveDocPayload({
       order: head.value, params: params.value, maxWeight: Number(maxWeightText.value) || 0,
-      confirmDifference: differences.length > 0,
     }))
     if (current !== version) return
     const saved = unwrapStrict(res)
@@ -887,6 +893,7 @@ async function submit() {
     // **转速沿用上一锅**(用户口径 2026-12-09:填过一次接着下一锅不用再填;
     // 只在本次页面内缓存,换单据/退出页面就没了,不落库)。
     // 物料水分不在这里(2026-12-11 起每个锅在称重提交时各自填)。
+    timeDraft.complete()
     params.value = { 开始时间: '', 结束时间: '', 转速: params.value.转速 }
     // 服务端为准:重拉(剩余/本批应投/已混锅数全跟着库走;最大混料重量仍在页面里,一并带上去)
     await load()
@@ -1045,12 +1052,10 @@ function goSemiPrint() {
 .mp-kv > b.ok { color: var(--el-color-success); }
 .mp-kv > b i { font-style: normal; color: var(--el-text-color-secondary); }
 
-/* 工艺参数(2026-12-06 图1「配料记录格式要求」):四个手填格,标签在左、控件在右,单指可点 */
+/* 工艺参数：起止时间与转速。 */
 .mp-param { display: flex; flex-direction: column; gap: 8px; }
 .mp-param-row { display: flex; align-items: center; gap: 8px; }
 .mp-param-lab { width: 76px; flex: none; font-size: 13px; color: var(--el-text-color-secondary); }
-.mp-param-lab > i { font-style: normal; color: var(--el-color-danger); margin-right: 2px; }
-.mp-param-row :deep(.el-date-editor),
 .mp-param-row :deep(.el-input) { flex: 1; min-width: 0; }
 .mp-param-row :deep(.el-input__wrapper) { min-height: 44px; }
 .mp-param-row :deep(.el-input__inner) { font-size: 16px; }   /* 16px 以下 iOS 会自动放大 */
@@ -1090,6 +1095,12 @@ function goSemiPrint() {
 .mp-line-dot.on { background: var(--el-color-success); }
 .mp-line-dot.partial { background: var(--el-color-warning); }
 .mp-q-row.partial > b { color: var(--el-color-warning-dark-2); }
+.mp-range { font-size: 11px; font-weight: 400; text-align: right; color: var(--el-text-color-regular); }
+.mp-range.ok { color: var(--el-color-success-dark-2); }
+.mp-reminder {
+  margin: 6px 0; min-height: 44px; border: 0; border-radius: 6px; padding: 6px 10px;
+  color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); text-align: left;
+}
 .mp-line-main { flex: 1; min-width: 0; }
 .mp-line-name { font-size: 14px; overflow-wrap: anywhere; }
 /* 明细行的字段对:编码/规格型号/单位各占一行,标签灰、值黑(与生产领料单同一套) */

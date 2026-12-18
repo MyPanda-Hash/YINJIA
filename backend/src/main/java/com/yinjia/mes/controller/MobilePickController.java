@@ -3,6 +3,7 @@ package com.yinjia.mes.controller;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.FormNoService;
+import com.yinjia.mes.service.MixBomService;
 import com.yinjia.mes.service.PagePanelRegistry;
 import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.WoPickBatchService;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -582,11 +584,7 @@ public class MobilePickController {
             // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
             double base = round4(woQty * num(b.get("用量")));
             String mixNo = mixBom.docNo();
-            // 2026-12-08:清单表头的「超额数量%」已由 MixBomService 乘进 标准用量,
-            // 这里只在明细备注里写明是"含超额",免得现场拿纸面反算时以为系统多领了。
-            String overage = mixBom.lines().isEmpty() ? "" : str(mixBom.lines().get(0).get("超额数量"));
-            String mixLabel = "生产领料·混料物料清单 " + mixNo
-                    + (overage.isEmpty() || "0".equals(overage) ? "" : "（含超额" + overage + "%）");
+            String mixLabel = "生产领料·混料物料清单 " + mixNo;
             mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
                     mixLabel, mixNo, "", mixLines, KIND_MIX, base,
                     new PickOpts(1, null), wantPrint, user);
@@ -633,10 +631,8 @@ public class MobilePickController {
      *
      * <p>2026-11-18 拆出来:混料单的 BOM 已从「半成品的组装物料清单」换成《混料物料清单》,
      * 行的键不同({@code 物料编号/物料名称/单位/标准用量} 而不是 {@code 子件编码/子件名称/计量单位}),
-     * 不能复用 {@link #toPickLines}。{@code 标准用量} 已是
-     * 「单支含量g × (1+超额数量%) → 存货单位」换算后的单件用量
-     * ({@link com.yinjia.mes.service.MixBomService}),这里只做改名,**不再乘/除任何单位、
-     * 也不再乘超额**(超额已在标准用量里)。
+     * 不能复用 {@link #toPickLines}。{@link MixBomService} 的标准用量已按存货单位换算，
+     * 这里保留单支净用量的全部小数，整单相乘后再取四位。
      */
     private static List<Map<String, Object>> mixToPickLines(List<Map<String, Object>> mixLines) {
         List<Map<String, Object>> out = new ArrayList<>();
@@ -648,7 +644,7 @@ public class MobilePickController {
             m.put("物料编号", code);
             m.put("物料名", str(b.get("物料名称")));
             m.put("物料规格", str(b.get("规格型号")));
-            m.put("用量", num(b.get("标准用量")));
+            m.put("用量", b.get("标准用量"));
             m.put("计量单位", str(b.get("单位")));
             out.add(m);
         }
@@ -725,10 +721,12 @@ public class MobilePickController {
             // 每行按**该物料有库存的那个仓**预填(库存最大的仓优先,恒亿仓/主料仓优先于不良品仓)
             String[] lineWh = defaultWarehouseOf(code);
             // 需求用量 = BOM 单件用量 × 基数(四位小数,与 decimal(18,4) 同口径)
-            double unit = num(b.get("用量"));
+            boolean mixing = KIND_MIX.equals(kind);
+            double unit = mixing ? ((Number) b.get("用量")).doubleValue() : num(b.get("用量"));
             // 2026-12-11 分批生单:行上带了「本批需求」快照就直接用它(用料表上现算好的),
             // 保证"页面上看到的数"与"生出来的单"逐字一致(方案 §2.1 最后一句)。
-            double need = b.get("需求数量") != null ? num(b.get("需求数量")) : round4(unit * qtyBase);
+            double need = b.get("需求数量") != null ? num(b.get("需求数量"))
+                    : mixing ? MixBomService.netRequirement(unit, qtyBase) : round4(unit * qtyBase);
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("行号", String.valueOf(i + 1));
             item.put("材料编码", code);
@@ -747,9 +745,10 @@ public class MobilePickController {
             // 2026-12-11 二期:分批生单的「需求」是**现场填的请领数**,不再等于 用量×基数 ——
             //   这时写「用量 X × 基数 Y = 需求 Z」就是假算式;改由调用方给 {@code 需求说明}
             //   (「本批请领」),保留结尾的「需求 Z)」让 bomUsageOf 仍能解析。
+            String unitText = mixing ? BigDecimal.valueOf(unit).stripTrailingZeros().toPlainString() : fmtQty(unit);
             String needText = str(b.get("需求说明")).isEmpty()
-                    ? "用量 " + fmtQty(unit) + " × 基数 " + fmtQty(qtyBase) + " = 需求 " + fmtQty(need)
-                    : str(b.get("需求说明")) + ": 需求 " + fmtQty(need) + " (用量 " + fmtQty(unit) + ")";
+                    ? "用量 " + unitText + " × 基数 " + fmtQty(qtyBase) + " = 需求 " + fmtQty(need)
+                    : str(b.get("需求说明")) + ": 需求 " + fmtQty(need) + " (用量 " + unitText + ")";
             item.put("明细备注", bomLabel + "(" + needText + ")");
             outItems.add(item);
             // 单头仓库:第一行有仓就记第一行的(全部同仓时才是"这单从哪个仓出")

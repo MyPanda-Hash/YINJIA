@@ -22,7 +22,7 @@ test('单锅同料 10 + 10 + 14.8428，重复响应不重计，首秤不算投�
   assert.equal(row.已确认, false)
   assert.equal(mixProgress(rows).done, 0)
   assert.equal(buildSaveDocPayload({}).已确认偏差, undefined)
-  assert.equal(buildSaveDocPayload({ confirmDifference: true }).已确认偏差, true)
+  assert.equal(buildSaveDocPayload({ confirmDifference: true }).已确认偏差, undefined)
   assert.equal(applyConfirm(rows, { code: row.编码, batch: 'B', qty: 10 }).reason, 'batch')
   add(10, 20)
   assert.equal(row.待投, 14.8428)
@@ -30,6 +30,28 @@ test('单锅同料 10 + 10 + 14.8428，重复响应不重计，首秤不算投�
   assert.equal(row.待投, 0)
   assert.equal(row.已确认, true)
   assert.deepEqual(mixProgress(rows), { total: 1, done: 1, ok: true, missing: [] })
+})
+
+test('单锅按原单位累计，目标与理论计划分开，闭区间外不可跳过校验', () => {
+  const data = { 物料编号: 'HP-08', 单位: 'g', 配方比例: '12.05%', 本批应投: 9999.8,
+    称量目标: 10000, 允许下限: 9700, 允许上限: 10300, 允许误差百分比: 3 }
+  for (const [total, ok] of [[0,false],[9699.9999,false],[9700,true],[10000,true],[10300,true],[10300.0001,false]]) {
+    const rows = toMixRows([{...data, 实投: total}])
+    assert.equal(rows[0].已确认, ok)
+    assert.equal(mixProgress(rows).ok, ok)
+    assert.equal(mixProgress(rows, true).ok, ok)
+  }
+  const rows = toMixRows([data])
+  const row = rows[0]
+  assert.equal(row.工艺比例, '12.05%')
+  assert.equal(row.本批应投, 9999.8)
+  assert.equal(row.称量目标, 10000)
+  for (const [qty, ok] of [[5000,false], [4700,true], [600,true], [1,false]]) {
+    applyConfirm(rows, { code: 'HP-08', qty })
+    assert.equal(row.已确认, ok)
+    assert.equal(mixProgress(rows).ok, ok)
+  }
+  assert.equal(row.待投, -301)
 })
 
 test('HP-08 按 kg 核对，写入原单位 g 的增量、计划与前次实投', () => {

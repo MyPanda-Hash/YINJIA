@@ -62,9 +62,11 @@ public class ScheduledBomTest {
             var recipes = new HashMap<String,Doc>();
             for (String code : codes) {
                 if (code.startsWith("Z")) continue;
+                var powder = new HashMap<String,Object>(Map.of("物料编号","0001","单位","毫克","标准用量",1000));
+                powder.put("允许误差百分比", code.startsWith("X") ? 0d : null);
                 recipes.put(code,new Doc("MIX01",code,"","","","V1",List.of(
-                        Map.of("物料编号","A","单位","公斤","标准用量",0.103,"超额数量","3"),
-                        Map.of("物料编号","0001","单位","克","标准用量",1))));
+                        Map.of("物料编号","A","单位","公斤","标准用量",0.1,"超额数量","3","允许误差百分比",3d),
+                        powder)));
             }
             return recipes;
         }
@@ -151,9 +153,13 @@ public class ScheduledBomTest {
         check(rows(a,"明细").getFirst().get("损耗量").equals(0.05),"损耗单列");
         group(data,"组装子件","B","个","100");
         group(data,"组装子件","A","件","4");
-        group(data,"混料原料","A","kg","30.9");
+        group(data,"混料原料","A","kg","30");
+        group(data,"混料原料","0001","kg","0.2");
         var issues = rows(data,"异常");
-        check(issues.size()==5 && issues.stream().noneMatch(i->i.containsKey("行需求")),"缺单位或无清单不可计为零");
+        check(issues.size()==6 && issues.stream().noneMatch(i->i.containsKey("行需求")),"异常行不可计为零");
+        check(issues.stream().anyMatch(i->"Y**tb".equals(i.get("半成品编码"))
+                && "0001".equals(i.get("物料编码")) && MixBomService.INVALID_TOLERANCE.equals(i.get("异常原因"))),
+                "误差异常应仅定位到对应半成品的物料行");
         check(issues.stream().anyMatch(i->"Z**TB".equals(i.get("半成品编码"))),"缺混料应留半成品来源");
         check(((Collection<?>)data.get("车间列表")).size()==1,"下拉范围越权");
         group(service.query("admin",Map.of()),"组装子件","A","kg","45");

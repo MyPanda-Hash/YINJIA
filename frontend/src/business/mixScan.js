@@ -1,5 +1,29 @@
 import { mixSheetLine } from './materialSubstitution.js'
-import { kgPerUnit, sourceWeight, weightUnit } from './mobileWeight.js'
+import { displayWeight, fmtWeight, kgPerUnit, sourceWeight, weightUnit } from './mobileWeight.js'
+
+// 下限、上限和称量目标均由服务端按原单位提供，手机只比较四位原始数量。
+export function mixLimits(line) {
+  const ratio = String(line?.配方比例 ?? '').trim()
+  return {
+    工艺比例: /^\d+(\.\d+)?$/.test(ratio) ? ratio + '%' : ratio,
+    称量目标: round4(line?.称量目标 ?? line?.本批应投 ?? line?.应投),
+    允许误差百分比: line?.允许误差百分比,
+    允许下限: line?.允许下限,
+    允许上限: line?.允许上限,
+  }
+}
+
+export function mixInRange(line) {
+  const qty = round4(line?.实投)
+  return qty > 0 && qty >= round4(line?.允许下限 ?? line?.本批应投 ?? line?.应投)
+    && (line?.允许上限 == null || qty <= round4(line.允许上限))
+}
+
+// 仅用于整单参考量，目标、实际秤值和允许范围始终显示可核对的精度。
+export function mixSummary(qty, unit = 'kg') {
+  const kg = displayWeight(qty, unit)
+  return weightUnit(unit) === 'kg' && kg >= 1 ? String(Math.round(kg * 100) / 100) : fmtWeight(qty, unit)
+}
 
 /**
  * mixScan.js — 手机扫码 · **扫码混料**的纯逻辑(2026-11-18;第四轮随「两页结构」改版)
@@ -112,7 +136,9 @@ export function toMixRows(lines) {
     // 老后端(没跑 2026-12-09 改造)不给 本批应投 ⇒ 退回整单应投,行为与改造前一致
     const need = l?.['本批应投'] == null ? required : round4(l['本批应投'])
     const actual = round4(l?.['实投'])
+    const limits = mixLimits(l)
     return {
+      ...limits,
       行号: String(l?.['行id'] ?? i + 1),
       编码: String(l?.['物料编号'] ?? '').trim(),
       名称: String(l?.['物料名称'] ?? '').trim(),
@@ -126,11 +152,11 @@ export function toMixRows(lines) {
       已投: round4(l?.['已投']),
       剩余应投: l?.['剩余应投'] == null ? required : round4(l['剩余应投']),
       实投: actual,
-      待投: round4(need - actual),
+      待投: round4(limits.称量目标 - actual),
       行id: Number(l?.['行id']) || 0,
       批号: String(l?.['物料批次'] ?? '').trim(),
       称量明细: l?.称量明细 || [],
-      已确认: actual > 0 && actual >= need,
+      已确认: mixInRange({ ...limits, 实投: actual, 本批应投: need }),
     }
   })
 }
@@ -160,6 +186,7 @@ export function toSavedRows(lines) {
     实投: round4(l?.['实投重量']),
     批号: String(l?.['物料批次'] ?? '').trim(),
     比例: String(l?.['添加比例'] ?? '').trim(),
+    工艺比例: mixLimits(l).工艺比例,
   }))
 }
 
@@ -167,15 +194,15 @@ export function toSavedRows(lines) {
  * 本锅称量进度按各项累计实投计算。
  *
  * 本锅有需求的物料均需确认。已投足且本锅无需补料的项目不占进度。
- * 允许有偏差的场合，必须每项都称过后单独核对偏差，后端提交时再次验证。
+ * 已提交的历史单只核对有无实投。作业中每项都必须落在允许范围内。
  *
  * @param {any[]} rows {@link toMixRows} 的结果
  * @returns {{ ok: boolean, total: number, done: number, missing: string[] }}
  */
-export function mixProgress(rows, acceptDifference = false) {
+export function mixProgress(rows, readOnly = false) {
   const arr = (Array.isArray(rows) ? rows : []).filter((r) => r?.本批应投 == null || round4(r.本批应投) > 0 || round4(r.实投) > 0)
   const missing = arr.filter(r => round4(r?.实投) <= 0
-    || (!acceptDifference && round4(r?.实投) < round4(r?.本批应投 ?? r?.应投)))
+    || ((!readOnly || r?.允许下限 != null) && !mixInRange(r)))
     .map(r => String(r?.编码 || r?.名称 || ''))
   const total = arr.length
   const done = total - missing.length
@@ -201,9 +228,9 @@ export function applyConfirm(rows, p) {
   line.实投物料编号 = code
   line.实投物料名称 = p?.name || (line.编码 === code ? line.名称 : '')
   // 2026-12-09:待投按**本批应投**算(分锅混料;老后端没有该字段就退回整单应投)
-  const need = round4(line.本批应投 != null ? line.本批应投 : line.应投)
+  const need = round4(line.称量目标 ?? line.本批应投 ?? line.应投)
   line.待投 = round4(need - line.实投)
-  line.已确认 = line.待投 <= 0
+  line.已确认 = mixInRange(line)
   if (batch) line.批号 = batch
   // 超投不拦死(现场常有多投一点),只把超出量标出来由页面提示
   return { ok: true, line, index: idx, exceed: line.待投 < 0 }
@@ -460,7 +487,6 @@ export function buildSaveDocPayload(p) {
     工单行号: Number(order.工单行号) || 0,
     最大混料重量: round4(p?.maxWeight),
     ...(order.已混批次 != null ? { 本次锅次: Number(order.已混批次) + 1 } : {}),
-    ...(p.confirmDifference ? { 已确认偏差: true } : {}),
     开始时间: values.开始时间,
     结束时间: values.结束时间,
     转速: values.转速,

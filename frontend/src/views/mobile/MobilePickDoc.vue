@@ -131,6 +131,7 @@
               :step="1"
               size="large"
               controls-position="right"
+              @click="clearPrefilledQty"
               @change="onQtyChange"
             />
             <span class="mp-qty-unit">{{ unitOf(cur) || '' }}</span>
@@ -331,10 +332,16 @@ const cur = ref(null)
 const pending = ref(null)
 // 入库、出库分摊始终使用原单位。只在混料发料的展示和输入边界换算。
 const curQty = ref(0)
+let qtyPrefilled = false
 const currentUnit = computed(() => cur.value?.单位)
 const shownQty = computed({
   get: () => curQty.value == null || !isMix.value ? curQty.value : displayWeight(curQty.value, currentUnit.value),
-  set: value => { curQty.value = isMix.value ? sourceWeight(value, currentUnit.value) : value },
+  set: value => {
+    qtyPrefilled = false
+    curQty.value = isMix.value ? sourceWeight(value, currentUnit.value) : value
+    // 清空和重新输入时同步更新「本次」，避免失焦前误报库存不够。
+    recalcBatches()
+  },
 })
 const unitOf = row => isMix.value ? weightUnit(row.单位) : row.单位
 const shown = (row, qty) => isMix.value ? fmtWeight(qty, row.单位) : fmtQty(qty)
@@ -643,6 +650,7 @@ async function scanMaterial(rawArg, selected) {
       notFound: !!scanBatch && !hit,
     }
     curQty.value = suggestedPick(d)
+    qtyPrefilled = true
     // 扫完物料先按规则**默认勾选**(够本次数量为止;码里带批号 ⇒ 那一批最先),再按顺序填数量
     autoSelectBatches()
   } catch (e) {
@@ -651,25 +659,20 @@ async function scanMaterial(rawArg, selected) {
     matLoading.value = false
     // PDA 连扫(2026-11-16):扫完(命中/报错都算)光标回到物料扫码框;
     //   扫中后要填数量,「写入」成功后 saveQty / cancelLock 里各自再落一次
-    focusScanNow(() => matInput.value, { delay: 120 })
+    // 扫码后立即点进数量框时，不抢走正在录入的焦点。
+    focusScanNow(() => document.activeElement?.closest('.mp-qty') ? null : matInput.value, { delay: 120 })
   }
 }
 
-/**
- * 领料:数量变化 → **按当前勾选**重算拆批(2026-11-28)。
- *
- * <p>用户口径:「可勾选,按勾选的批次号再进行自动填入和排序,自动填入数量,按顺序扣批次号」。
- * 所以这里**不再自动改勾选**(自动勾选只在扫到物料那一刻做一次,见 {@link autoSelectBatches})——
- * 现场特意取消掉的批次不能在改数量时被自动勾回来。
- */
+// 每次扫码只清一次预填值。手输或点过加减后保留修改，空值不能当作 0 写入并删除暂存。
+function clearPrefilledQty(event) {
+  if (!qtyPrefilled || busy.value || !event.target.closest('.el-input')) return
+  shownQty.value = null
+}
+
+// 扫码时默认数量为 0 可能没有勾选。等数量输入完成再按完整数量选批，已有勾选保持不变。
 function onQtyChange() {
-  // 2026-12-02:一个批次都没勾时先按顺序自动勾(扫到物料那一刻默认 0/需求为 0 的情况,
-  //   否则现场把数量清零再填,会卡在「库存不够:还差 X」且加不进去)
-  if (!batchRows.value.some((b) => b.checked)) {
-    autoSelectBatches()
-    return
-  }
-  recalcBatches()
+  if (!batchRows.value.some((b) => b.checked)) autoSelectBatches()
 }
 
 /**

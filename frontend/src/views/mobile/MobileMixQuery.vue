@@ -101,6 +101,7 @@
           <SubstitutionInfo :row="l" closed />
           <div class="mq-l-fields">
             <span class="mq-f"><i>{{ tt('添加比例') }}</i><b class="num">{{ l['添加比例'] || '—' }}</b></span>
+            <span v-if="l.配方比例" class="mq-f"><i>{{ tt('工艺比例') }}</i><b class="num">{{ mixLimits(l).工艺比例 }}</b></span>
             <span class="mq-f"><i>{{ tt('应投重量') }}</i><b class="num">{{ fmtWeight(l['应投重量'], l['单位']) }} {{ weightUnit(l['单位']) || '' }}</b></span>
             <span class="mq-f"><i>{{ tt('实投重量') }}</i><b class="num mq-line-real">{{ fmtWeight(l['实投重量'], l['单位']) }} {{ weightUnit(l['单位']) || '' }}</b></span>
             <span class="mq-f"><i>{{ tt('物料批次') }}</i><b class="mono">{{ l['物料批次'] || '—' }}</b></span>
@@ -125,6 +126,7 @@
 import { computed, nextTick, onActivated, onMounted, ref } from 'vue'
 import { tt } from '@/i18n'
 import { fmtWeight, weightUnit } from '@/business/mobileWeight'
+import { mixLimits } from '@/business/mixScan'
 import { lookupBySemi, parseSemiQr } from '@/business/mobileMixApi'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'

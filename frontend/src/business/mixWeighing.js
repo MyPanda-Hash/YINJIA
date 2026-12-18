@@ -14,7 +14,11 @@ const weightErrors = new Set([
   '本锅仍在复称，请先完成称重提交',
   '复称合计超过可记录范围',
 ])
-export const weighError = (message, tt) => weightErrors.has(message) ? tt(message) : message
+export function weighError(message, tt) {
+  const limit = '累计实投超出允许范围，请补称或撤回上一秤'
+  if (message?.startsWith(limit)) return tt(limit) + message.slice(limit.length)
+  return weightErrors.has(message) ? tt(message) : message
+}
 
 // 秤每秒上报，空秤或不同净重出现后才能再记。相同重量的两份料可通过中间的卸秤读数区分。
 export function changedLoad(previous, reading) {

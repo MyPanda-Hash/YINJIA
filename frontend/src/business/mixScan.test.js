@@ -146,10 +146,12 @@ test('toSavedRows:纸面口径的字符串重量 → 只读明细的数字行', 
 
 test('toSavedRows:手机只读记录保留原版比例和物料行，额外称量不另起行', () => {
   const line = { 物料编号: 'A', 添加比例: '40.00%', 应投重量: '4', 实投重量: '4.02', 物料批次: 'B1' }
-  assert.deepEqual(toSavedRows([{
+  const [saved] = toSavedRows([{
     ...line, 配方比例: '45%', 本锅应投比例: '40.00%', 实际投料比例: '40.20%',
     称量明细: [{ 重量: 2 }, { 重量: 2.02 }],
-  }]), toSavedRows([line]))
+  }])
+  assert.deepEqual(saved, { ...toSavedRows([line])[0], 工艺比例: '45%' })
+  assert.equal(saved.比例, '40.00%')
 })
 
 test('applyConfirm:同料同批追加，重试取服务端累计，换批不改原行', () => {
@@ -299,7 +301,7 @@ test('mixProgress:每一行都确认过才可提交', () => {
   assert.deepEqual(mixProgress(rows).missing, ['YJ-YKRS-005'])
   applyConfirm(rows, { code: 'YJ-YKRS-005', qty: 21 })
   assert.equal(mixProgress(rows).ok, false)
-  assert.equal(mixProgress(rows, true).ok, true, '全部称过后允许核对偏差')
+  assert.equal(mixProgress(rows, true).ok, true, '旧版只读记录仍按已提交的实投展示')
   applyConfirm(rows, { code: 'YJ-YKRS-005', qty: 0.042 })
   assert.equal(mixProgress(rows).ok, true)
   assert.deepEqual(mixProgress(rows).missing, [])
@@ -494,7 +496,7 @@ test('扫码混料明细页:扫物料码只解锁(走 scanMaterial),确认才走
   assert.match(vue, /\/px\/mix\/scanMaterial/, '扫物料码必须走 /px/mix/scanMaterial(只校验不落库)')
   assert.match(vue, /\/px\/mix\/scan`|'\/px\/mix\/scan'/, '「确认」才走 /px/mix/scan 写入')
   assert.match(vue, /\/px\/mix\/save/, '提交走 /px/mix/save')
-  // 每项必须先有实投，未投足时仅允许核对偏差后提交。
+  // 每项都必须已称且达标。
   assert.match(vue, /:disabled="!weighed\.ok \|\| saving \|\| matLoading \|\| !!cur \|\| !!pending \|\| loading"/, '提交前必须确认完毕，且不能有尚未选择原料的扫码')
   // 秤值要真的被读(不是只显示)
   assert.match(vue, /useMixScale\(/, '电子秤读数必须参与取数')
@@ -522,7 +524,8 @@ test('扫码混料明细页:提交前填工艺参数 + 提交体走 buildSaveDoc
   assert.doesNotMatch(tplOnly, /allow-create/, 'el-select + allow-create 会吞输入,禁止再用')
   // 缺格不许提交,提交体必须由纯函数组装(字段名与后端 saveDoc 逐字对应,单测已钉)
   assert.match(vue, /checkMixParams\(/, '提交前必须过 checkMixParams 校验')
-  assert.match(vue, /buildSaveDocPayload\(\{\s*order: head\.value, params: params\.value, maxWeight: Number\(maxWeightText\.value\) \|\| 0,\s*confirmDifference: differences\.length > 0,\s*\}\)/,
+  assert.doesNotMatch(vue, /confirmDifference|已确认偏差|确认偏差并提交/)
+  assert.match(vue, /buildSaveDocPayload\(\{\s*order: head\.value, params: params\.value, maxWeight: Number\(maxWeightText\.value\) \|\| 0,\s*\}\)/,
     '提交体必须由 buildSaveDocPayload 组装,并带上页面内缓存的最大混料重量')
 })
 

@@ -195,7 +195,11 @@ public class ScheduledBomService {
                     detail.put("物料名称", raw.get("物料名称"));
                     detail.put("规格型号", raw.get("规格型号"));
                     detail.put("清单行序", raw.get("行序"));
-                    // MixBomService 已含超额和存货单位换算，每个半成品分别展开。
+                    // 清单异常只标记对应物料，其他工单与清单行仍按净用量展开。
+                    if (raw.containsKey("允许误差百分比") && raw.get("允许误差百分比") == null) {
+                        issue(detail, MixBomService.INVALID_TOLERANCE);
+                        continue;
+                    }
                     add(detail, raw.get("单位"), planned.multiply(usage), decimal(raw.get("标准用量")));
                 }
             }
@@ -213,8 +217,9 @@ public class ScheduledBomService {
             // 保留原始单耗和单位。重量统一到 kg，件、套、米等不可互换的单位分行。
             BigDecimal amount = base.multiply(usage);
             switch (unit.toLowerCase(Locale.ROOT)) {
-                case "kg", "千克", "公斤" -> unit = "kg";
+                case "kg", "kgs", "千克", "公斤" -> unit = "kg";
                 case "g", "克" -> { unit = "kg"; amount = amount.movePointLeft(3); }
+                case "mg", "毫克" -> { unit = "kg"; amount = amount.movePointLeft(6); }
                 case "t", "吨" -> { unit = "kg"; amount = amount.movePointRight(3); }
             }
             row.put("单位", unit);
