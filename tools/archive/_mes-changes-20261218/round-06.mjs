@@ -1,0 +1,26 @@
+const task=await useTaskSpace('pick-main-material-20261104')
+const page=task.page('p1')
+const {fileURLToPath}=await import('node:url')
+const view=async height=>page.cdp('Emulation.setDeviceMetricsOverride',{width:430,height,deviceScaleFactor:1,mobile:true})
+const snap=async()=>console.log((await page.snapshot({scope:'full_page'})).slice(-1700))
+const shot=async name=>{
+ const {windowId}=await page.cdp('Browser.getWindowForTarget',{})
+ await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}})
+ await page.evaluate(async()=>{await document.fonts.ready;await Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished.catch(()=>{})))})
+ await page.screenshot({path:fileURLToPath(new URL('view-'+name+'.png',import.meta.url))})
+}
+
+await view(440)
+const bottom=()=>page.evaluate(()=>{document.querySelector('.mp-line')?.scrollIntoView({block:'center'})})
+await bottom()
+await shot('warehouse')
+const input='input[placeholder="扫物料码或输入物料编码"]'
+await page.fill(input,'0@HP-08@LOT@50000')
+await page.press(input,'Enter')
+await page.waitForSelector('.mp-qty input')
+await view(628)
+await page.fill('.mp-qty input','12.0491444')
+await page.press('.mp-qty input','Tab')
+console.log(await page.evaluate(()=>{document.querySelector('.mp-qty')?.scrollIntoView({block:'center'});return document.querySelector('.mp-qty input').value}))
+await shot('kilos')
+await snap()
