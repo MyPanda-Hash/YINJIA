@@ -1,14 +1,15 @@
 <template>
   <div class="mix-time-field">
     <div class="mt-row">
-      <button type="button" class="mt-now" :disabled="disabled" @click="takeNow"
-              :title="tt('设为手机当前时间')" :aria-label="[label, modelValue, tt('设为手机当前时间')].join(' ')">
+      <button type="button" class="mt-main" :class="{ 'mt-now': allowNow }" :disabled="disabled"
+              :aria-expanded="allowNow ? undefined : editing" @click="allowNow ? takeNow() : toggleEditor()"
+              :title="action" :aria-label="[label, modelValue, action].join(' ')">
         <span class="mt-label"><i aria-hidden="true">*</i>{{ label }}</span>
-        <span class="mt-value">{{ modelValue || '—' }}</span>
+        <span class="mt-value" :class="{ 'mt-empty': !modelValue }">{{ modelValue || tt('请选择') }}</span>
       </button>
       <button type="button" class="mt-adjust" :disabled="disabled" :aria-expanded="editing"
-              :aria-label="[editing ? tt('收起') : tt('调整'), label].join(' ')" @click="editing = !editing">
-        {{ editing ? tt('收起') : tt('调整') }}
+              :aria-label="[toggleText, label].join(' ')" @click="toggleEditor">
+        {{ toggleText }}
       </button>
     </div>
     <div v-if="editing" class="mt-parts" role="group" :aria-label="label">
@@ -25,15 +26,17 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { tt } from '@/i18n'
 import { localMinute } from './mixTime.js'
 
-const props = defineProps({ modelValue: String, label: String, disabled: Boolean })
+const props = defineProps({ modelValue: String, label: String, disabled: Boolean, allowNow: Boolean, startDate: String })
 const emit = defineEmits(['update:modelValue'])
 const editing = ref(false)
 const day = ref('')
 const time = ref('')
+const toggleText = computed(() => editing.value ? tt('收起') : tt('调整'))
+const action = computed(() => props.allowNow ? tt('设为手机当前时间') : toggleText.value)
 
 watch(() => props.modelValue, value => {
   // 清空其中一格时保留另一格，等填完整再交给表单校验。
@@ -42,6 +45,12 @@ watch(() => props.modelValue, value => {
     time.value = value.slice(11, 16)
   }
 }, { immediate: true })
+
+function toggleEditor() {
+  editing.value = !editing.value
+  // 结束时间只借用开始日期，时分必须由操作员选择。展开和收起都不写表单。
+  if (editing.value && !day.value && !time.value && props.startDate) day.value = props.startDate.slice(0, 10)
+}
 
 function takeNow() {
   editing.value = false
@@ -56,15 +65,16 @@ function applyParts() {
 
 <style scoped>
 .mix-time-field { min-width: 0; }
-.mt-row, .mt-now, .mt-parts { display: flex; align-items: center; gap: 8px; }
+.mt-row, .mt-main, .mt-parts { display: flex; align-items: center; gap: 8px; }
 button, input {
   min-width: 0; min-height: 44px; box-sizing: border-box; font: inherit; color: var(--el-text-color-primary);
   border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-bg-color);
 }
 button { cursor: pointer; touch-action: manipulation; }
 button:disabled { opacity: .6; cursor: default; }
-.mt-now { flex: 1; justify-content: space-between; flex-wrap: wrap; gap: 2px 6px; padding: 6px 9px; }
-.mt-now:active { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.mt-main { flex: 1; justify-content: space-between; flex-wrap: wrap; gap: 2px 6px; padding: 6px 9px; }
+.mt-main:active { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.mt-empty { font-weight: 400; color: var(--el-text-color-regular); }
 .mt-label { color: var(--el-text-color-regular); font-size: 13px; }
 .mt-label i { font-style: normal; color: var(--el-color-danger); margin-right: 2px; }
 .mt-value { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }

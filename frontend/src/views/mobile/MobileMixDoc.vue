@@ -280,9 +280,9 @@
         <span class="mp-sec-num">{{ tt('提交前填写') }}</span>
       </div>
       <div :key="timeKey" class="mp-param">
-        <MixTimeField v-model="params.开始时间" :label="tt('开始时间')" :disabled="!timeKey || submitting"
+        <MixTimeField v-model="params.开始时间" allow-now :label="tt('开始时间')" :disabled="!timeKey || submitting"
                       @update:model-value="editTime('开始时间', $event)" />
-        <MixTimeField v-model="params.结束时间" :label="tt('结束时间')" :disabled="!timeKey || submitting"
+        <MixTimeField v-model="params.结束时间" :start-date="params.开始时间" :label="tt('结束时间')" :disabled="!timeKey || submitting"
                       @update:model-value="editTime('结束时间', $event)" />
         <div v-if="checkMixParams(params).reason === 'end-before-start'" class="mp-err" role="alert">
           {{ tt('结束时间不能早于开始时间') }}
@@ -301,7 +301,7 @@
         </label>
       </div>
       <div class="mp-hint">
-        {{ tt('开始和结束时间必填。点时间栏取手机当前时间，点「调整」可改日期和时分。转速选填，物料水分在称重提交时填写。') }}
+        {{ tt('起止时间必填。点开始时间取手机当前时间，点结束时间手动选择。点「调整」可改日期和时分。转速选填，物料水分在称重提交时填写。') }}
       </div>
     </section>
 
@@ -449,7 +449,7 @@ const pending = ref(null)
  * 工艺参数(2026-12-06 图1「配料记录格式要求」;2026-12-11 物料水分搬走)。
  *
  * <p>「开始时间 / 结束时间 / 转速 = 手动输入」⇒ 提交前在这一页填;
- * 默认值只做**省事**用(开始时间 = 本单第一笔扫料时间,结束时间 = 现在),三个格子都能改。
+ * 开始时间优先取本锅首笔扫料时间，未扫料时取打开页面的时间。结束时间由操作员选择。
  * 提交时随 `/px/mix/save` 一起写库,纸面直接印这些值。
  * **物料水分不在这里了**(用户口径「混完料才能填」⇒ 挪到称重提交,必填,见 business/mixScan.js 的 MIX_MOISTURE)。
  */
@@ -462,7 +462,7 @@ function syncTimes() {
 function editTime(name, value) {
   timeDraft.edit(name, value)
   syncTimes()
-  if (errText.value === tt('结束时间不能早于开始时间')) errText.value = ''
+  if (errText.value === tt('结束时间不能早于开始时间') || errText.value.startsWith(tt('请先填写'))) errText.value = ''
 }
 /** 转速候选(服务端按历史已用值给,`/px/mix/task` 的 `转速选项`;空则退化成纯输入) */
 const speedOptions = ref([])
@@ -646,7 +646,7 @@ async function load(restore = !head.value.工单号) {
       // 上一锅的配料批次号(2026-12-09 口径:物料批次一样就沿用它,只换混料记录序号)
       上次配料批次号: String(d.上次配料批次号 || ''),
     }
-    // 自动值跟随首笔投料和本次刷新，手动选择只在同一锅复用。
+    // 未手改的开始时间跟随首笔投料，手动选择只在同一锅复用。
     syncTimes()
     // 转速候选:历史已用值(服务端给),页面做成「可选可输」
     speedOptions.value = Array.isArray(d.转速选项) ? d.转速选项.map((v) => String(v || '').trim()).filter(Boolean) : []
@@ -882,7 +882,7 @@ async function submit() {
     }
     matText.value = ''
     cur.value = null
-    // 工艺参数换到下一锅:开始/结束时间重新默认(开始取新一批的首笔扫码时间、结束=现在);
+    // 下一锅重新取开始时间，结束时间留空。
     // **转速沿用上一锅**(用户口径 2026-12-09:填过一次接着下一锅不用再填;
     // 只在本次页面内缓存,换单据/退出页面就没了,不落库)。
     // 物料水分不在这里(2026-12-11 起每个锅在称重提交时各自填)。

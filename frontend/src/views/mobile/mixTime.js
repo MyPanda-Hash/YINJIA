@@ -18,10 +18,10 @@ export function mixTimeDraft(storage = () => sessionStorage) {
   let openedAt = ''
   let edits = {}
 
-  function load(key, firstScan, now = localMinute()) {
+  function load(key, firstScan, now) {
     if (activeKey !== key) {
       activeKey = key
-      openedAt = now
+      openedAt = now ?? localMinute()
       edits = {}
       try {
         const saved = JSON.parse(storage().getItem(key))
@@ -35,7 +35,7 @@ export function mixTimeDraft(storage = () => sessionStorage) {
     }
     return {
       开始时间: edits.开始时间 ?? (normDateTime(firstScan) || openedAt),
-      结束时间: edits.结束时间 ?? now,
+      结束时间: edits.结束时间 ?? '',
     }
   }
 

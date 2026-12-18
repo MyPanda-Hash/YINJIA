@@ -15,6 +15,17 @@ import subprocess
 OLD = 'D1BF045287FA43FFA1BAAD05199F5F8228D3977BC50C26B3E25B74D148A03AF2'
 ENTRY = 'assets/index-Bb4x1VtI.js'
 OUT = ROOT / '_scratch/net-hidden-1218'
+NUMBER = 170
+VERSION = '1.0.55'
+BASELINE = '27bea423a'
+if sys.argv[1:2] == ['--manual-end']:
+    sys.argv.pop(1)
+    NUMBER = 171
+    VERSION = '1.0.56'
+    BASELINE = '93011c2b399b34f1b17d7cce1ae7abffc149b730'
+    OLD = 'CBF9DF4D96A5B83CB94EBDB65305CC3C351F6BB243F009C79A718D8071287DC0'
+    ENTRY = 'assets/index-sWPXhUqh.js'
+    OUT = ROOT / '_scratch/mix-end-release-1218'
 
 
 def inspect(s, log, sha=OLD, entry=ENTRY):
@@ -54,10 +65,16 @@ def preflight(log):
 def source(s, work, log):
     src = work+r"\_src\YINJIA-"+SHA
     # 使用 Git 的对象字节，避免比较开发机的 CRLF。
-    names = subprocess.check_output(["git","-C",str(ROOT),"diff","--name-only","27bea423a",SHA,"--",
-                                    "backend/src/main/java","frontend/src","android/releases/1.0.55.json"],text=True).splitlines()
+    names = subprocess.check_output(["git","-C",str(ROOT),"diff","--name-only",BASELINE,SHA,"--",
+                                    "backend/src/main/java","frontend/src",f"android/releases/{VERSION}.json"],text=True).splitlines()
     require(names and all(re.fullmatch(r'[a-zA-Z0-9_./-]+',n) for n in names), 'file-list')
-    require(any(n.endswith('MixTolerance.java') for n in names),'no-tolerance')
+    if NUMBER == 171:
+        expected = ['frontend/src/views/mobile/'+f for f in
+                    ('MixTimeField.vue', 'MobileMixDoc.vue', 'mixTime.js', 'mixTime.test.js')]
+        expected += ['frontend/src/i18n/locales/en.js', 'frontend/src/i18n/locales/ja.js', f'android/releases/{VERSION}.json']
+        require(sorted(names) == sorted(expected), 'unexpected-files')
+    else:
+        require(any(n.endswith('MixTolerance.java') for n in names),'no-tolerance')
     targets = ','.join("'"+n+"'" for n in names)
     lines = s.ps(rf"""$ErrorActionPreference='Stop'
         foreach($p in @({targets})){{(Get-FileHash -LiteralPath (Join-Path '{src}' $p)).Hash}}""",
@@ -71,7 +88,7 @@ def swap(log):
     s = server()
     work, jar, sha = prev.artifact(s)
     pending = (ROOT/'deploy/部署台账.md').read_text('utf-8-sig')
-    require(any(r.startswith('| 170 |') and '待执行' in r and SHA[:10] in r and sha[:8] in r
+    require(any(r.startswith(f'| {NUMBER} |') and '待执行' in r and SHA[:10] in r and sha[:8] in r
                 for r in pending.splitlines()), 'pending')
     inspect(s,log)
     source(s,work,log)
@@ -92,6 +109,9 @@ def verify(log):
     _, jar, sha = prev.artifact(s)
     inspect(s,log,sha,jar_info(s,jar)[0])
     go.smoke(s,log,workshop=True)
+    if NUMBER == 171:
+        log('RESULT: ALL-OK')
+        return
     from _check_pot import main
     main()
     facts = (OUT/'after.log').read_text('utf8')

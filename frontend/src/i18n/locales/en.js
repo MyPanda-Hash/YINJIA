@@ -55,7 +55,7 @@ export default {
     '设为手机当前时间': 'Use the current phone time',
     '调整': 'Adjust',
     '时分': 'Hour and minute',
-    '开始和结束时间必填。点时间栏取手机当前时间，点「调整」可改日期和时分。转速选填，物料水分在称重提交时填写。': 'Start and end times are required. Tap a time to use the phone clock or Adjust to change the date and time. Speed is optional. Enter moisture when submitting the weight.',
+    '起止时间必填。点开始时间取手机当前时间，点结束时间手动选择。点「调整」可改日期和时分。转速选填，物料水分在称重提交时填写。': 'Both times are required. Tap Start to use the phone clock. Tap End to select a time manually. Tap Adjust to change the date and time. Speed is optional. Enter moisture when submitting the weight.',
     '允许投料误差': 'Feeding tolerance',
     '允许投料误差(±%)': 'Feeding tolerance (±%)',
     '允许投料误差应在 0% 到 100% 之间': 'Feeding tolerance must be between 0% and 100%',
