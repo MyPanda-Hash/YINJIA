@@ -26,6 +26,14 @@ if sys.argv[1:2] == ['--manual-end']:
     OLD = 'CBF9DF4D96A5B83CB94EBDB65305CC3C351F6BB243F009C79A718D8071287DC0'
     ENTRY = 'assets/index-sWPXhUqh.js'
     OUT = ROOT / '_scratch/mix-end-release-1218'
+elif sys.argv[1:2] == ['--forming']:
+    sys.argv.pop(1)
+    NUMBER = 172
+    VERSION = '1.0.56'
+    BASELINE = '9a391a77ad17b12693aa430603bd008b68207893'
+    OLD = 'C4F869EC87ED5B2434CA5D0E9CA786A418EAFFEB59B2B16C5AC2AE371E339C20'
+    ENTRY = 'assets/index-15k6cuDF.js'
+    OUT = ROOT / '_scratch/mix-forming-release-1218'
 
 
 def inspect(s, log, sha=OLD, entry=ENTRY):
@@ -73,12 +81,17 @@ def source(s, work, log):
                     ('MixTimeField.vue', 'MobileMixDoc.vue', 'mixTime.js', 'mixTime.test.js')]
         expected += ['frontend/src/i18n/locales/en.js', 'frontend/src/i18n/locales/ja.js', f'android/releases/{VERSION}.json']
         require(sorted(names) == sorted(expected), 'unexpected-files')
+    elif NUMBER == 172:
+        require(SHA == 'e1d3b53b7e40588f30f3ffe0f4cb0589f77c01dc' and len(names) == 31 and
+                any(n.endswith('/FormingPlan.java') for n in names), 'forming-ref')
     else:
         require(any(n.endswith('MixTolerance.java') for n in names),'no-tolerance')
-    targets = ','.join("'"+n+"'" for n in names)
-    lines = s.ps(rf"""$ErrorActionPreference='Stop'
-        foreach($p in @({targets})){{(Get-FileHash -LiteralPath (Join-Path '{src}' $p)).Hash}}""",
-        check=True)[1].lower().splitlines()
+    lines = []
+    for start in range(0, len(names), 12):
+        targets = ','.join("'"+n+"'" for n in names[start:start+12])
+        lines.extend(s.ps(rf"""$ErrorActionPreference='Stop'
+            foreach($p in @({targets})){{(Get-FileHash -LiteralPath (Join-Path '{src}' $p)).Hash}}""",
+            check=True)[1].lower().splitlines())
     require(lines == [prev.digest(p) for p in names], 'source')
     log(f'SOURCE SHA256 {len(names)}/{len(names)}')
     return src
@@ -109,7 +122,7 @@ def verify(log):
     _, jar, sha = prev.artifact(s)
     inspect(s,log,sha,jar_info(s,jar)[0])
     go.smoke(s,log,workshop=True)
-    if NUMBER == 171:
+    if NUMBER in (171, 172):
         log('RESULT: ALL-OK')
         return
     from _check_pot import main

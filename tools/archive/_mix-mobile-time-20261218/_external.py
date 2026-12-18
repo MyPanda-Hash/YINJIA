@@ -23,7 +23,7 @@ if entry != re.search(rb"assets/index-[\w-]+\.js", (dist / "index.html").read_by
 assets = [dist / entry]
 for label in ("PanelxList", "MobilePickDoc", "MobileMixDoc", "MobileSemiPrintDoc",
               "MobileMixConfirm", "MobileMixScan", "mixWeighing", "mixScan",
-              "MobilePickList", "RecordSheetPanels", "OrgAdmin", "en", "ja"):
+              "MobilePickList", "RecordSheetPanels", "OrgAdmin", "en", "ja", *sys.argv[2:]):
     asset, = (dist / "assets").glob(label+"-*.js")
     assets.append(asset)
 for file in assets:
