@@ -52,16 +52,15 @@
       <!-- ① 上层:采购订单明细(原行)。「数量」= 订单数量 **已扣掉已打印量**(那部分被隔离到下层去了) -->
       <!-- 2026-11-13 用户口径「不要滚动，一次显示全部」:表不再固定高度(height/max-height 会出内层滚动条),
            全部行一次铺开;弹窗放到 96vw 宽。 -->
-      <!-- 未勾选的行置灰 + 行内不可填(2026-11-17 客户口径「没有勾选为灰色而且不能有输入」;
-           灰类见 core/selection/pickRowStyle.js,样式在 styles/index.css) -->
+      <!-- 两张表用行色区分可选、已选与不可选明细，未勾选时仍锁定输入控件。 -->
       <el-table ref="tableRef" :data="rows" row-key="lineKey" border size="small"
-                :row-class-name="rowClassRows" @selection-change="onPicked"
+                :row-class-name="sendRowClass" @selection-change="onPicked"
                 @cell-dblclick="onRowDblclick">
         <el-table-column type="selection" width="38" :selectable="rowSelectable" />
-        <el-table-column prop="行号" :label="tt('行号')" width="44" />
+        <el-table-column prop="行号" :label="tt('行号')" width="64" />
         <!-- 批次号(2026-12-15):本行**将得到**的号(服务端按「物料 + 当天」预告,生单结果里回显真号)。
              上下两层都有这一列 —— 已打印层的号是材料码带来的(标签上的事实),上层是自动取号。 -->
-        <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip />
+        <el-table-column prop="批次号" :label="tt('批次号')" class-name="bsd-key" min-width="110" show-overflow-tooltip />
         <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="96" show-overflow-tooltip />
         <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="100" show-overflow-tooltip />
         <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="82" show-overflow-tooltip />
@@ -93,7 +92,7 @@
                   :title="occupiedTip(row, tt)">{{ occupiedQtyText(row) }}</span>
           </template>
         </el-table-column>
-        <el-table-column :label="tt('可送上限')" width="76" align="right">
+        <el-table-column :label="tt('可送上限')" class-name="bsd-key" width="76" align="right">
           <template #default="{ row }">{{ capOf(row) }}</template>
         </el-table-column>
         <!-- 仓库 / 仓位(2026-11-13 用户口径「从采购订单生单的时候就开始预填仓库仓位」):
@@ -141,21 +140,10 @@
               style="width: 92px" />
           </template>
         </el-table-column>
-        <!-- 状态(2026-11-28):已完成 = 该采购订单行在金蝶已收满(未入库 0),不能再送 ——
-             该分录关联关系已构建完,生单后转ERP 必被金蝶拒。放在最后一列(2026-12-04 用户口径:
-             「状态是不是在错位置了」—— 它不该夹在赠品数量与计量单位之间) -->
-        <el-table-column :label="tt('状态')" width="96" align="center">
-          <template #default="{ row }">
-            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
-                    :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
-            <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
-            <span v-else>{{ tt('可加入') }}</span>
-          </template>
-        </el-table-column>
       </el-table>
       <div class="bsd-foot">
-        <span>{{ tt('已选') }} <b>{{ picked.length }}</b> {{ tt('行') }} · {{ tt('本次合计') }}: <b>{{ totalQty }}</b></span>
-        <span class="bsd-tip">{{ tt('只生成已勾选的行；可送上限 = 订单数量 ×（1 + 超送比例）− 已送 + 已退回（超送最高 50%，超送量按计量单位取整）') }} · {{ tt('未勾选的明细行置灰、不能填写') }}</span>
+        <span class="bsd-count">{{ tt('已选') }} <b>{{ pickedKeys.size + printedKeys.size }}</b> {{ tt('行') }} · {{ tt('本次合计') }}: <b>{{ totalQty }}</b></span>
+        <span class="bsd-tip">{{ tt('只生成已勾选的行；可送上限 = 订单数量 ×（1 + 超送比例）− 已送 + 已退回（超送最高 50%，超送量按计量单位取整）') }} · {{ tt('勾选后可填写本次送料数量') }}</span>
       </div>
 
       <!-- ② 下层:已打印的隔离行(2026-10-04 用户口径「打印后的那一行是已经从原来数量隔离出来的,
@@ -176,7 +164,7 @@
              同一个订单行(同一行号)打了多张材料码 ⇒ 默认只显示一行汇总,点行号上的箭头展开全部批次;
              单行组不折叠。展开态用 expandedPrintedKeys 记,重新加载数据时重置。 -->
         <el-table ref="printedRef" :data="printedViewRows" row-key="lineKey" border size="small"
-          :row-class-name="rowClassPrinted" @selection-change="onPrintedPicked"
+          :row-class-name="sendRowClass" @selection-change="onPrintedPicked"
           @cell-dblclick="onRowDblclick">
           <!-- 勾选态跨折叠保留:先展开勾了几个批次再收起来,合计/生单仍认那几个批次 -->
           <el-table-column type="selection" width="38" :selectable="rowSelectable" reserve-selection />
@@ -193,7 +181,7 @@
           </el-table-column>
           <!-- 已打印这一层只多「批次号」一列(2026-12-04 用户口径:「已打印的区别就是批次号是由供应商过来的,
                别的都要一样」)—— 它是材料码/供应商带过来的号,原行那层没有这个号。 -->
-          <el-table-column prop="批次号" :label="tt('批次号')" min-width="110" show-overflow-tooltip>
+          <el-table-column prop="批次号" :label="tt('批次号')" class-name="bsd-key" min-width="110" show-overflow-tooltip>
             <template #default="{ row }">
               <span v-if="row.__group" :title="row.__batchNos.join('、')">{{ row.__count }} {{ tt('个批次') }}</span>
               <span v-else>{{ row['批次号'] }}</span>
@@ -226,7 +214,7 @@
                     :title="occupiedTip(row, tt)">{{ occupiedQtyText(row) }}</span>
             </template>
           </el-table-column>
-          <el-table-column :label="tt('可送上限')" width="76" align="right">
+          <el-table-column :label="tt('可送上限')" class-name="bsd-key" width="76" align="right">
             <template #default="{ row }">{{ row.__group ? row['可送上限'] : capOf(row) }}</template>
           </el-table-column>
           <el-table-column v-if="showWhBin" :label="tt('仓库')" width="106">
@@ -263,20 +251,6 @@
               <el-input-number v-else v-model="giftOf[row.lineKey]" :min="0" :controls="false" :precision="2"
                 :disabled="!(capOf(row) > 0) || pickRowLocked(printedKeys, row.lineKey)"
                 style="width: 92px" />
-            </template>
-          </el-table-column>
-          <!-- 状态(2026-12-04 用户口径「已打印也要有状态,已打印只是标识」):
-               状态 = 这一行还能不能送(已完成 = 金蝶已收满);「已打印」只作为标识挂在前面,不占状态位。
-               汇总行沿用同一套状态字段(全部完成/全部占用/仍有可送)。 -->
-          <el-table-column :label="tt('状态')" width="120" align="center">
-            <template #default="{ row }">
-              <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
-                      :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
-              <el-tag v-else-if="row.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
-              <template v-else>
-                <el-tag size="small" type="warning" style="margin-right: 4px">{{ tt('已打印') }}</el-tag>
-                <span>{{ tt('可加入') }}</span>
-              </template>
             </template>
           </el-table-column>
           <el-table-column prop="打印单号" :label="tt('打印单号')" min-width="110" show-overflow-tooltip>
@@ -321,8 +295,7 @@ import { buildPrintedViewRows, groupPrintedRows, sumRowsMap } from '@core/select
 // 金蝶行级执行量(2026-11-27 客户口径):与合单生单共用同一份纯函数(有单测)
 // 生单时的「仓库 / 仓位」预填(2026-11-13 用户口径):取数/级联候选/提交键都在这一份纯函数里
 import { binsOfWarehouse, defaultBinOf, loadWhBinSources, whBinPayload } from '@core/selection/genWhBin'
-// 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
-import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
+import { UNPICKED_ROW_CLASS, pickRowLocked } from '@core/selection/pickRowStyle'
 import { pendingOf, occupiedTip, occupiedQtyOf, occupiedQtyText, occupiedDocsOf } from '@core/selection/orderPending'
 // 双击行 → 「占用单据」小弹窗(两个生单弹窗共用一份,不各写一套)
 import OccupiedDocsDialog from '@core/selection/OccupiedDocsDialog.vue'
@@ -448,15 +421,12 @@ const printedKeys = computed(() => new Set(printedPicked.value.map((r) => r.line
 const hasUnprintedPicked = computed(() => rows.value.some(
   (r) => pickedKeys.value.has(r.lineKey) && Number(qtyOf[r.lineKey] || 0) > 0,
 ))
-/** 未勾选的行置灰(2026-11-17 客户口径):上下两层各按自己的勾选集合判定。
- *  置灰只解决"看着一样",禁填由模板里的 pickRowLocked() 负责 —— 两件事必须成对,缺一个就是本条反馈。 */
-const rowClassRows = computed(() => pickRowClass(pickedKeys.value))
-const rowClassPrintedBase = computed(() => pickRowClass(printedKeys.value))
-/** 汇总行不参与「未勾选置灰」(它不是可勾的批次行),子行仍按未勾选置灰 */
-function rowClassPrinted(arg = {}) {
-  const row = arg?.row
+/** 选框和底色共用可选判据。金蝶未入库量偏低只保留橙色提醒。 */
+function sendRowClass({ row }) {
   if (row?.__group) return 'bsd-group-row'
-  return rowClassPrintedBase.value(arg)
+  if (!rowSelectable(row)) return UNPICKED_ROW_CLASS
+  const keys = row.rowKind === 'printed' ? printedKeys.value : pickedKeys.value
+  return keys.has(row.lineKey) ? 'bsd-selected' : 'bsd-available'
 }
 /** 本次合计:只算**已勾选**的行(两层都算;未勾选行即使填了量也不送,合计必须与生单结果一致) */
 const totalQty = computed(() =>
@@ -738,12 +708,14 @@ async function confirm() {
 .bsd-batch-tip { color: #8b9893; }
 /* 上下两层:上层原行明细 / 下层已打印隔离行(2026-10-04) */
 .bsd-printed { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
-.bsd-printed-title { font-size: 12.5px; color: #46586e; display: flex; gap: 8px; align-items: baseline; }
+.bsd-printed-title { font-size: 12.5px; color: #46586e; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
 .bsd-ratio { display: inline-flex; align-items: center; gap: 4px; }
 .bsd-ratio-tip { color: #8b9893; }
 /* 超送比例"已自动保存"回执(改动落库后的即时反馈,免得用户以为没保存) */
 .bsd-ratio-saved { color: #3f8f5b; }
-.bsd-foot { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: #46586e; }
+.bsd-foot { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; align-items: center; font-size: 12.5px; color: #46586e; }
+.bsd-count { white-space: nowrap; }
+.bsd-count b { color: var(--el-color-primary-dark-2); font-size: 14px; }
 .bsd-tip { color: #8b9893; }
 /* 金蝶未入库列(2026-11-27):与合单生单同色,提示"照剩余送会超收" */
 .bsd-jd-short { color: #d46b08; font-weight: 600; border-bottom: 1px dashed #f0a020; cursor: help; }
@@ -753,9 +725,37 @@ async function confirm() {
 .bsd-group-toggle { padding: 0 2px; font-weight: 600; }
 .bsd-group-caret { margin-right: 2px; transition: transform 0.15s; }
 .bsd-group-caret.is-open { transform: rotate(90deg); }
-.bsd-group-child { display: inline-block; padding-left: 18px; color: #46586e; }
+.bsd-group-child { display: inline-block; padding-left: 18px; }
 .bsd-group-sum { font-weight: 600; color: #1f2d3d; }
 /* tr 是 el-table 内部渲染的,scoped 样式要 :deep 才够得着 */
-.bsd :deep(.bsd-group-row > td.el-table__cell) { background: #f3f8ff; }
-.bsd :deep(.bsd-group-row:hover > td.el-table__cell) { background: #e8f2ff; }
+.bsd :deep(.bsd-group-row > td.el-table__cell) { background: var(--el-fill-color-light); }
+.bsd :deep(.bsd-group-row .el-checkbox) { visibility: hidden; }
+/* 可选行保留深色正文，禁填的输入框仍由 Element Plus 呈现灰态。 */
+.bsd :deep(:is(.bsd-available, .bsd-selected) > td.el-table__cell) {
+  color: var(--el-text-color-primary);
+}
+.bsd :deep(.bsd-available:hover > td.el-table__cell) {
+  background: color-mix(in srgb, var(--el-color-primary) 4%, var(--el-bg-color));
+}
+.bsd :deep(.bsd-selected > td.el-table__cell) {
+  background: var(--el-color-primary-light-9);
+}
+.bsd :deep(.bsd-selected > td:first-child) {
+  box-shadow: inset 3px 0 var(--el-color-primary);
+}
+.bsd :deep(:is(.bsd-available, .bsd-selected) > td.bsd-key) {
+  color: var(--el-color-primary-dark-2);
+  font-weight: 600;
+}
+.bsd :deep(.bsd-available .el-checkbox__inner) {
+  border: 2px solid var(--el-color-primary);
+}
+.bsd :deep(:is(.bsd-available, .bsd-selected) .el-checkbox__inner) {
+  width: 16px;
+  height: 16px;
+}
+.bsd :deep(.bsd-selected .el-checkbox__inner::after) {
+  width: 4px;
+  height: 8px;
+}
 </style>

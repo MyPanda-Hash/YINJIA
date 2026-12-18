@@ -3059,7 +3059,8 @@ export default {
     '删除缓存': 'Eliminar de la caché',
     '确定删除这条缓存吗?删掉后不再补打': '¿Eliminar este documento de la caché? No se imprimirá',
     '确定清空打印缓存吗?清空后这些单子不再补打': '¿Vaciar toda la caché? Estos documentos no se imprimirán',
-    // 2026-11-17 客户口径:未勾选的明细行置灰且不能填(四个打印/生单弹窗同一句)
+    // 分批送料仅置灰不可选明细，其他打印和生单弹窗仍置灰未勾选明细。
+    '勾选后可填写本次送料数量': 'Seleccione una fila para indicar la cantidad a entregar.',
     '未勾选的明细行置灰、不能填写': 'Las líneas no marcadas se muestran en gris y no se pueden editar',
     // 2026-11-17 采购入库单「一行拆多个仓库」(草稿态)
     '采购订单行号': 'N.º de línea del pedido',
