@@ -1,0 +1,1 @@
+import{p as a}from"./dateRange-hg2T4pkN.js";function f(r,n){if(r==="all")return[];const{from:t,to:e}=a(r,n);return[t,e]}function u(r){return["已审核","已归档"].includes(r)?"success":r==="审批中"?"warning":["已作废","已中止"].includes(r)?"info":"primary"}function s(r,n,t){return n.length?r==="applicant"?n.flatMap(e=>e.单据明细||[]):n:t}export{s as a,f as r,u as s};
