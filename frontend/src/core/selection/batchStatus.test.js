@@ -17,7 +17,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 
-import { batchStatusKey, batchTargetDisplay } from './batchStatus.js'
+import { batchStatusKey, batchTargetDisplay, groupBatchRows } from './batchStatus.js'
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
@@ -51,17 +51,43 @@ test('去向单号:正常行可点;整链作废时回显首跳单号并标已作
   assert.equal(orphan.text, 'SL-2026-10-0053')
 })
 
-test('接线:后端产 UNREGISTERED 合成行,前端浮层吃这两个口径', () => {
+test('批次台账:先按去向单据分组,组内保留物料明细', () => {
+  const rows = [
+    { targetPanel: 'QC_RECV', targetFormNo: 'SL-2026-11-0005', firstTargetFormNo: 'SL-2026-11-0005', status: 'ACTIVE', batchQty: 3000, materialCode: 'YJ-AJ-018' },
+    { targetPanel: 'QC_RECV', targetFormNo: 'SL-2026-11-0005', firstTargetFormNo: 'SL-2026-11-0005', status: 'ACTIVE', batchQty: 2000, materialCode: 'YJ-AJ-020' },
+    { targetPanel: 'PURCHASE_IN', targetFormNo: 'PI-2026-11-0007', firstTargetFormNo: 'SL-2026-11-0005', status: 'ACTIVE', batchQty: 20000, materialCode: 'YJ-AJ-016-1' },
+    { targetPanel: 'PURCHASE_IN', targetFormNo: 'PI-2026-11-0007', firstTargetFormNo: 'SL-2026-11-0005', status: 'ACTIVE', batchQty: 20000, materialCode: 'YJ-AJ-016-2' },
+  ]
+  const groups = groupBatchRows(rows)
+  assert.equal(groups.length, 2, '同一去向单只出现一次')
+  assert.deepEqual(groups.map((g) => g.targetFormNo), ['SL-2026-11-0005', 'PI-2026-11-0007'])
+  assert.equal(groups[0].rows.length, 2)
+  assert.equal(groups[1].rows.length, 2)
+  assert.equal(groups[1].status, 'ACTIVE')
+  assert.equal(groups[0].rows[0].materialCode, 'YJ-AJ-018', '明细必须保留物料编码')
+})
+
+test('接线:后端产 UNREGISTERED 合成行,前端弹窗按单据分组', () => {
   const svc = read('./../../../../backend/src/main/java/com/yinjia/mes/service/BatchService.java')
   assert.match(svc, /appendOrphanRows/, '后端必须补孤儿占用行')
   assert.match(svc, /"UNREGISTERED"/, '合成行状态码 = UNREGISTERED')
   // 合成行不许影响取号:nextBatchNo 与 batch_seq 都不看它
   assert.match(svc, /row\.put\("batchSeq", 0\)/, '合成行 batchSeq 固定 0,不改台账序号')
 
+  // 2026-12-18:台账行带物料编码,去向按来源明细行精确解析
+  assert.match(svc, /row\.put\("materialCode", code\)/, '台账行必须带物料编码')
+  assert.match(svc, /resolveEndTargetByLine/, '去向要按来源明细行解析,不能拿整张暂收单兜底')
+  assert.match(svc, /source_line_key=\?/, '首跳行键必须按 source_line_key 匹配')
+
   const vue = read('./../views/PanelxList.vue')
-  assert.match(vue, /batchStatusKey\(row\.status\)/, '浮层状态列要走 batchStatusKey')
-  assert.match(vue, /batchTargetDisplay\(row\)/, '浮层去向单号列要走 batchTargetDisplay')
+  assert.match(vue, /batchStatusKey\(row\.status\)/, '明细状态列要走 batchStatusKey')
+  assert.match(vue, /batchTargetDisplay\(group\)/, '单据行去向单号要走 batchTargetDisplay')
+  assert.match(vue, /groupBatchRows/, '弹窗必须按单据分组')
+  assert.match(vue, /<el-dialog[\s\S]*?batchDialogVisible/, '台账要改成弹窗')
+  assert.match(vue, /type="expand"/, '单据行必须可展开看明细')
   assert.match(vue, /from '@core\/selection\/batchStatus'/, 'helpers 必须真的被 import 进来')
+  assert.match(vue, /prop="materialCode"/, '明细必须显示物料编码列')
+  assert.match(vue, /tt\('物料编码'\)/, '物料编码列名走多语言')
 })
 
 test('词条:每个语言包都有「未登记台账」(切语言不露中文)', () => {
