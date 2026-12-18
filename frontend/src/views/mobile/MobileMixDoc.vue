@@ -174,7 +174,6 @@
               · {{ tt('物料批次') }} {{ cur.批号 || '—' }}
               · {{ tt('称量目标') }} {{ fmtWeight(cur.称量目标, cur.单位) }} · {{ tt('累计实投') }} {{ fmtWeight(cur.实投, cur.单位) }}
               <div v-if="cur.工艺比例">{{ tt('工艺比例') }} {{ cur.工艺比例 }}</div>
-              <div v-if="cur.允许下限 != null">{{ tt('允许范围') }} {{ rangeText(cur) }}</div>
             </div>
           </div>
           <div class="mp-mat-stock">
@@ -207,7 +206,7 @@
         {{ tt('请扫描配方原料或可替代料，重量由电子秤实时读取。') }}
       </div>
       <div v-else-if="cur" class="mp-hint">
-        {{ tt('同一物料可分次称重，累计实投在允许范围内即合格。') }}
+        {{ tt('同一物料可分次称重，每次只称新增的净重。') }}
       </div>
     </section>
 
@@ -257,15 +256,12 @@
             <b class="num">{{ r.本批应投 > 0 ? fmtWeight(r.称量目标 ?? r.本批应投, r.单位) : '—' }}</b>
             <i>{{ weightUnit(r.单位) }}</i>
           </div>
-          <div v-if="r.允许下限 != null && r.本批应投 > 0" class="mp-range">
-            {{ tt('允许范围') }} ±{{ r.允许误差百分比 }}%<br>{{ rangeText(r) }}
-          </div>
           <div class="mp-q-row" :class="{ ok: readOnly || r.已确认, zero: !(r.实投 > 0) }">
             <span class="mp-q-lab">{{ tt('累计实投') }}</span>
             <b class="num">{{ fmtWeight(r.实投, r.单位) }}</b>
             <i>{{ weightUnit(r.单位) }}</i>
           </div>
-          <div v-if="!readOnly && r.已确认" class="mp-range ok">{{ tt('投料合格') }}</div>
+          <div v-if="!readOnly && r.已确认" class="mp-accepted">{{ tt('投料合格') }}</div>
           <div v-else-if="!readOnly && r.实投 > 0 && r.待投" class="mp-q-row partial">
             <span class="mp-q-lab">{{ r.待投 > 0 ? tt('待投') : tt('超出应投') }}</span>
             <b class="num">{{ fmtWeight(Math.abs(r.待投), r.单位) }}</b>
@@ -340,7 +336,7 @@
       </template>
       <template v-else>
         <div v-if="!weighed.ok" class="mp-foot-note">
-          <template v-if="weighed.missing.length">{{ tt('还有') }} {{ weighed.missing.length }} {{ tt('项未达标，少投请补称，多投请撤回上一秤。') }}</template>
+          <template v-if="weighed.missing.length">{{ tt('未达标物料 {n} 项。少投请补称，多投请撤回上一秤。').replace('{n}', String(weighed.missing.length)) }}</template>
           <template v-else>{{ tt('本锅无需投料') }}</template>
         </div>
         <el-button
@@ -431,9 +427,6 @@ const allRemaining = computed(() => !readOnly.value && !maxWeightText.value.trim
 function focusWeight() {
   weightInput.value?.focus()
   weightInput.value?.$el?.scrollIntoView({ block: 'center' })
-}
-function rangeText(row) {
-  return fmtWeight(row.允许下限, row.单位) + '–' + fmtWeight(row.允许上限, row.单位) + ' ' + weightUnit(row.单位)
 }
 /** 输入防抖:改完 400ms 再按新重量重拉一次明细(本锅重量/本批应投跟着变),不发写请求 */
 let weightTimer = null
@@ -1095,8 +1088,7 @@ function goSemiPrint() {
 .mp-line-dot.on { background: var(--el-color-success); }
 .mp-line-dot.partial { background: var(--el-color-warning); }
 .mp-q-row.partial > b { color: var(--el-color-warning-dark-2); }
-.mp-range { font-size: 11px; font-weight: 400; text-align: right; color: var(--el-text-color-regular); }
-.mp-range.ok { color: var(--el-color-success-dark-2); }
+.mp-accepted { font-size: 12px; font-weight: 500; text-align: right; color: var(--el-color-success-dark-2); }
 .mp-reminder {
   margin: 6px 0; min-height: 44px; border: 0; border-radius: 6px; padding: 6px 10px;
   color: var(--el-color-warning-dark-2); background: var(--el-color-warning-light-9); text-align: left;

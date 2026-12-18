@@ -14,7 +14,7 @@ import subprocess
 
 OLD = 'D1BF045287FA43FFA1BAAD05199F5F8228D3977BC50C26B3E25B74D148A03AF2'
 ENTRY = 'assets/index-Bb4x1VtI.js'
-OUT = ROOT / '_scratch/net-1218'
+OUT = ROOT / '_scratch/net-hidden-1218'
 
 
 def inspect(s, log, sha=OLD, entry=ENTRY):
@@ -55,7 +55,7 @@ def source(s, work, log):
     src = work+r"\_src\YINJIA-"+SHA
     # 使用 Git 的对象字节，避免比较开发机的 CRLF。
     names = subprocess.check_output(["git","-C",str(ROOT),"diff","--name-only","27bea423a",SHA,"--",
-                                    "backend/src/main/java","frontend/src","android/releases/1.0.53.json"],text=True).splitlines()
+                                    "backend/src/main/java","frontend/src","android/releases/1.0.55.json"],text=True).splitlines()
     require(names and all(re.fullmatch(r'[a-zA-Z0-9_./-]+',n) for n in names), 'file-list')
     require(any(n.endswith('MixTolerance.java') for n in names),'no-tolerance')
     targets = ','.join("'"+n+"'" for n in names)

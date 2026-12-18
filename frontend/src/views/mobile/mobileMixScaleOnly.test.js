@@ -98,11 +98,19 @@ test('新增文案 en / ja 都有译名', () => {
     '取不到秤读数:请把料放上台车电子秤(或检查秤与网关是否在线)',
     '读数还在跳动,稳定后才可确认',
     '请扫描配方原料或可替代料，重量由电子秤实时读取。',
-    '同一物料可分次称重，累计实投在允许范围内即合格。',
+    '同一物料可分次称重，每次只称新增的净重。',
+    '未达标物料 {n} 项。少投请补称，多投请撤回上一秤。',
   ]
   for (const k of keys) {
     assert.ok(vue.includes(k), `页面上应出现文案「${k}」`)
     assert.ok(en.includes(`'${k}'`), `en.js 缺译名:${k}`)
     assert.ok(ja.includes(`'${k}'`), `ja.js 缺译名:${k}`)
   }
+})
+
+test('手机扫码、续称及明细均隐藏误差与上下限，保留工艺比例和合格提示', () => {
+  const template = vue.split('<script')[0]
+  assert.doesNotMatch(template, /允许误差|允许范围|允许上限|允许下限|rangeText|±/)
+  assert.match(template, /工艺比例/)
+  assert.match(template, /投料合格/)
 })

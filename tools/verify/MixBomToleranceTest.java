@@ -99,24 +99,25 @@ public class MixBomToleranceTest {
 
         var svc = sheet(mix);
         var preview = svc.preview("WO", 1, 101, "混料", "");
-        var paper = (Map<?,?>) preview.get("纸面");
-        check(((List<?>) paper.get("抬头")).contains(Map.of("标签", "允许投料误差", "值", "±3%")), paper);
+        check("".equals(preview.get("超额数量")), preview);
+        check(!preview.toString().contains("误差") && !preview.toString().contains("±"), preview);
+        check("12.05%".equals(row(preview, "明细", 0).get("添加比例")), preview);
         check("511983.7".equals(row(preview, "明细", 0).get("应配量")), preview);
         check("511.9837".equals(row(preview, "明细", 1).get("应配量")), preview);
         check("0.00002558".equals(row(preview, "明细", 2).get("标准用量")), preview);
         db.second = "0";
         var different = svc.preview("WO", 1, 101, "混料", "");
-        paper = (Map<?,?>) different.get("纸面");
-        check("±0%".equals(row(different, "明细", 1).get("允许投料误差")), different);
-        check(((List<?>) paper.get("列")).stream().anyMatch(col ->
-                "允许投料误差".equals(((Map<?,?>) col).get("键"))), paper);
-        check(!different.get("预览标识").equals(preview.get("预览标识")), different);
+        check(different.equals(preview), different);
+        var printed = svc.forPrint("WO", 1, 101, "混料", "", preview.get("预览标识").toString());
+        check(printed.equals(preview), printed);
+        check(((List<?>) ((Map<?,?>) printed.get("纸面")).get("列")).size() == 8, printed);
 
         db.second = "无效";
         var bulk = mix.ofProducts(List.of("X")).get("X").lines();
         check(bulk.getFirst().get("允许误差百分比").equals(3d) && bulk.get(1).get("允许误差百分比") == null, bulk);
         var blocked = svc.preview("WO", 1, 101, "混料", "");
         check(Boolean.FALSE.equals(blocked.get("可打印")) && blocked.get("提示").toString().contains("KG"), blocked);
+        check(!blocked.get("提示").toString().contains("%"), blocked);
         try {
             mix.linesOf("M1");
             throw new AssertionError("错误配置不可用于单张领料");

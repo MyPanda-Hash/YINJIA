@@ -33,7 +33,7 @@ def main():
     }} """)
     if rc != 0 or not data.startswith("ROWS="):
         raise SystemExit(1)
-    with (root / '_scratch/net-1218/after.log').open('x', encoding='utf8') as log:
+    with (root / '_scratch/net-hidden-1218/after.log').open('x', encoding='utf8') as log:
         print(data, file=log)
 
 

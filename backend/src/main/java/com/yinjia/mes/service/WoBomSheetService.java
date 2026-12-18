@@ -142,7 +142,7 @@ public class WoBomSheetService {
         out.put("需求基数", 0d);
         out.put("超额数量", "");
         out.put("明细", rows);
-        out.put("纸面", sheet(line, KIND_ASM, bom, null, null, 0d, rows));
+        out.put("纸面", sheet(line, KIND_ASM, bom, null, null, 0d));
         if (rows.isEmpty()) {
             out.put("可打印", false);
             out.put("提示", "当前产品未维护组装物料清单");
@@ -194,7 +194,7 @@ public class WoBomSheetService {
                 mix = mixBom.of(semiNo);
             } catch (IllegalStateException e) {
                 mix = new MixBomService.Doc("", "", "", "", "", "", List.of());
-                mixErr = trim(e.getMessage());
+                mixErr = trim(e.getMessage()).replace(MixBomService.INVALID_TOLERANCE, "投料误差配置无效");
                 if (mixErr.isEmpty()) mixErr = "混料物料清单已作废";
             }
             if (stop.isEmpty()) {
@@ -217,9 +217,6 @@ public class WoBomSheetService {
                         r.put("添加比例", trim(m.get("添加比例")));
                         r.put("标准用量", plain(unitUse));
                         r.put("应配量", fmt(MixBomService.netRequirement(unitUse, base)));
-                        double tolerance = MixBomService.tolerancePercent(m.getOrDefault("允许误差百分比", m.get("超额数量")));
-                        r.put("允许误差百分比", tolerance);
-                        r.put("允许投料误差", "±" + plain(tolerance) + "%");
                         rows.add(r);
                     }
                 }
@@ -228,9 +225,9 @@ public class WoBomSheetService {
         Map<String, Object> semiView = semi == null ? null : semiView(semi);
         out.put("半成品", semiView);
         out.put("需求基数", base);
-        out.put("超额数量", overageOf(mix));
+        out.put("超额数量", ""); // 兼容旧接口，操作员预览与打印均不下发投料误差。
         out.put("明细", rows);
-        out.put("纸面", sheet(line, KIND_MIX, asm, semiView, mix, base, rows));
+        out.put("纸面", sheet(line, KIND_MIX, asm, semiView, mix, base));
         if (!stop.isEmpty()) {
             out.put("可打印", false);
             out.put("提示", stop);
@@ -278,16 +275,6 @@ public class WoBomSheetService {
         return v;
     }
 
-    /** 旧接口的表头字段保留原值，计划计算与纸面展示均按明细。 */
-    private static String overageOf(MixBomService.Doc mix) {
-        if (mix == null || mix.lines() == null) return "";
-        for (Map<String, Object> m : mix.lines()) {
-            String v = trim(m.get("超额数量"));
-            if (!v.isEmpty()) return v;
-        }
-        return "";
-    }
-
     private static Map<String, Object> base(Line line, String kind) {
         Map<String, Object> wo = new LinkedHashMap<>();
         wo.put("行id", line.id());
@@ -316,9 +303,8 @@ public class WoBomSheetService {
 
     private static Map<String, Object> sheet(Line line, String kind, WorkOrderBomService.Bom bom,
                                              Map<String, Object> semi, MixBomService.Doc mix,
-                                             double base, List<Map<String, Object>> rows) {
+                                             double base) {
         boolean isMix = KIND_MIX.equals(kind);
-        var columns = new ArrayList<>(isMix ? MIX_COLUMNS : ASM_COLUMNS);
         String product = join(line.productCode(), line.productName());
         List<Map<String, Object>> head = new ArrayList<>();
         head.add(put("工单号", line.woNo()));
@@ -330,9 +316,6 @@ public class WoBomSheetService {
             head.add(put("半成品需求基数", fmt(base)));
             head.add(put("混料清单单号", mix == null ? "" : mix.docNo()));
             head.add(put("版本号", mix == null ? "" : mix.version()));
-            var tolerances = rows.stream().map(r -> str(r.get("允许投料误差"))).distinct().toList();
-            if (tolerances.size() > 1) columns.add(col("允许投料误差", "允许投料误差", 10, "right"));
-            else head.add(put("允许投料误差", tolerances.isEmpty() ? "" : tolerances.getFirst()));
         } else {
             head.add(put("产品编码", line.productCode()));
             head.add(put("产品名称", line.productName()));
@@ -351,7 +334,7 @@ public class WoBomSheetService {
                 ? join(product, semi == null ? "" : str(semi.get("编码")))
                 : join(product, bom == null ? "" : bom.docNo()));
         sheet.put("续页", cont);
-        sheet.put("列", columns);
+        sheet.put("列", isMix ? MIX_COLUMNS : ASM_COLUMNS);
         return sheet;
     }
 
