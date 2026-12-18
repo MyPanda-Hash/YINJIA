@@ -1,0 +1,20 @@
+const task=await useTaskSpace('pick-main-material-20261104')
+const page=task.page('p1')
+const {fileURLToPath}=await import('node:url')
+const shot=async name=>{
+ const {windowId}=await page.cdp('Browser.getWindowForTarget',{})
+ await task.cdp('Browser.setWindowBounds',{windowId,bounds:{windowState:'normal'}})
+ await page.evaluate(async()=>{await document.fonts.ready; await Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1).map(a=>a.finished.catch(()=>{})))})
+ await page.screenshot({path:fileURLToPath(new URL(name+'.png',import.meta.url))})
+}
+const view=async height=>page.cdp('Emulation.setDeviceMetricsOverride',{width:430,height,deviceScaleFactor:1.5,mobile:true})
+const snap=async()=>console.log((await page.snapshot({scope:'full_page'})).slice(-1500))
+
+const bounds=await page.evaluate(()=>({page:document.querySelector('.mc')?.getBoundingClientRect().bottom,buttons:document.querySelector('.mc-doc-l5')?.getBoundingClientRect().bottom}))
+console.log(bounds)
+await view(Math.ceil(bounds.buttons+42))
+await shot('01-resume')
+await page.click('loc=role:button[name="继续复称"]')
+await page.waitForFunction(()=>document.querySelector('.sd-scale.live')?.innerText.includes('16.8428'),undefined,{timeout:6500}).catch(()=>{})
+console.log(await page.evaluate(()=>[window.sample.errors,document.querySelector('.sd-sec')?.innerText]))
+await snap()
