@@ -7,6 +7,7 @@ import { ja as qualityFieldReview } from '../qualityFieldReview.js'
 import { ja as labSummary } from '../labSummary.js'
 export default {
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': '成形換算率が 1 未満の場合、明細行ごとに端数を切り上げて本数を求めます',
     '已称物料': '計量済み材料',
     '设为手机当前时间': '端末の現在時刻に設定',
     '调整': '調整',

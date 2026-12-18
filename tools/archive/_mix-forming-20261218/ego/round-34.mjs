@@ -1,0 +1,5 @@
+const task = await useTaskSpace('mix-forming-20261218-1237')
+const page = task.page('p1')
+await page.click('loc=role:button[name="キャンセル"]')
+await page.waitForSelector('.prp-demand',{state:"hidden"})
+console.log((await page.snapshot()).split('\n').filter(l=>/dialog|ダイアログ|閉じ|关闭此|言語切替/.test(l)).slice(-8))

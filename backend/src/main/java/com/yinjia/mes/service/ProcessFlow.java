@@ -27,7 +27,7 @@ import java.util.Set;
  *   doneBase(i)  done(i) / rate(i)                     …… 成品口径
  *   availBase(i) i=0 ? pl_sl : doneBase(i-1)           …… 可加工量(成品口径)= 上一道流下来的
  *   avail(i)     availBase(i) × rate(i)                …… 可加工量(工序口径)= 本道能做的量
- *   planQty(i)   台账计划数量 优先,缺失回落 pl_sl × rate(i) …… 本道计划量(工序口径)
+ *   planQty(i)   成型一切多按本行整根计划，其他工序优先用台账计划数量
  *   wip(i)       avail(i) − done(i)                    …… 在制量(工序口径,不足 0 记 0)
  * </pre>
  * 用户例子对得上:工序1 计划 500、报 200 ⇒ {@code availBase(2) = 200} ⇒ 工序2 可报 200(报 201 被拒)。
@@ -167,11 +167,12 @@ public final class ProcessFlow {
             double rate = num(line.get("换算率"));
             if (rate <= 0) rate = 1;
             double done = doneByOp == null ? 0 : doneByOp.getOrDefault(op, 0d);
-            double doneBase = done / rate;
+            double doneBase = FormingPlan.finished(op, done, rate, plSl);
             double availBase = first ? plSl : prevDoneBase;
-            double avail = availBase * rate;
+            double avail = FormingPlan.available(op, availBase, rate, plSl);
             double planQty = ledgerPlan == null ? 0 : ledgerPlan.getOrDefault(op, 0d);
-            if (planQty <= 0) planQty = plSl * rate;
+            // 历史成型台账可能仍是半根，不能让报工上限卡住最后一根。
+            if (planQty <= 0 || FormingPlan.cut(op, rate)) planQty = FormingPlan.qty(op, plSl, rate);
             out.add(new Step(op, rate, planQty, done, doneBase, availBase, avail, Math.max(avail - done, 0)));
             prevDoneBase = doneBase;
             first = false;

@@ -83,8 +83,7 @@ public class WorkOrderSplitService {
                 String.valueOf(p.get("pl_no")), str(p.get("批次号"))));
         out.put("已完工报工", doneRaw);                                  // 工序单位(现场报工原值)
         // 2026-10-30:同时给出**折成品**的已完工量 —— 可切上限是成品单位,弹窗里两个数并排才看得懂
-        out.put("已完工折成品", round(doneRaw / rateOf(str(p.get("工艺路线")), null,
-                ((Number) p.get("id")).longValue(), String.valueOf(p.get("pl_no")), str(p.get("批次号")))));
+        out.put("已完工折成品", finishedQty(p, str(p.get("批次号")), doneRaw));
         out.put("已切出数量", round(sumChildren(((Number) p.get("id")).longValue())));
         out.put("可切上限", round(cutLimit(p, str(p.get("批次号")))));
         // 血缘与家族(会议口径:多级切分一律按根单聚合 —— 计划员看整体进度用)
@@ -579,37 +578,27 @@ public class WorkOrderSplitService {
         double plSl = num(p.get("pl_sl"));
         long rowId = ((Number) p.get("id")).longValue();
         String no = String.valueOf(p.get("pl_no"));
-        String route = str(p.get("工艺路线"));
         double done = maxCompletedOfRow(rowId, no, batch);          // 工序单位
-        double doneAsFinished = round(done / rateOf(route, null, rowId, no, batch));
+        double doneAsFinished = finishedQty(p, batch, done);
         double bound = Math.max(num(p.get("rk_sl")), doneAsFinished);
         return round(plSl - bound);
     }
 
-    /**
-     * 换算率:优先按路线 + 工序取;工序为空时取本行**已报工量最大的那道**的换算率(切单上限只需要"折回成品"的比例)。
-     *
-     * <p>路线为空(历史行)或路线里查不到该工序时返回 1 —— 与 {@link WoReportService#complete}
-     * 的兜底口径一致(取不到换算率就按 1 算),不会把上限算成 0。
-     */
-    private double rateOf(String route, String op, long rowId, String plNo, String batch) {
-        String rt = route == null ? "" : route.trim();
-        if (rt.isEmpty() || op == null) {
-            // 没有工序/路线:取本行已报工量最大的那道工序的换算率
-            List<String> ops = jdbc.queryForList(
-                    "SELECT TOP 1 s.gxdm FROM dbo.scjl s"
-                            + " WHERE s.gldh=? AND ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.wgzt,'N')='Y'"
-                            + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id = s.gd_id AND pc.plang_id = ?)"
-                            + "        OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'')=?))"
-                            + " GROUP BY s.gxdm ORDER BY SUM(ISNULL(s.sl,0)) DESC", String.class,
-                    plNo, rowId, batch == null ? "" : batch);
-            if (ops.isEmpty()) return 1;
-            op = ops.get(0);
-        }
-        Double v = jdbc.queryForObject(
-                "SELECT MAX(ISNULL(换算率,1)) FROM dbo.bs_route WHERE 工艺路线编码=? AND 工序名称=?"
-                        + " AND ISNULL(asp_cancel,'N')<>'Y'", Double.class, rt, op);
-        return v == null || v <= 0 ? 1 : v;
+    /** 沿用报工量最大的一道。成型尾根多出的切段不占用本行可切数量。 */
+    private double finishedQty(Map<String,Object> p, String batch, double done) {
+        String route = str(p.get("工艺路线"));
+        if (done <= 0 || route == null || route.isBlank()) return round(done);
+        List<String> ops = jdbc.queryForList(
+                "SELECT TOP 1 s.gxdm FROM dbo.scjl s"
+                        + " WHERE s.gldh=? AND ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.wgzt,'N')='Y'"
+                        + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id = s.gd_id AND pc.plang_id = ?)"
+                        + "        OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'')=?))"
+                        + " GROUP BY s.gxdm ORDER BY SUM(ISNULL(s.sl,0)) DESC", String.class,
+                p.get("pl_no"), p.get("id"), batch == null ? "" : batch);
+        if (ops.isEmpty()) return round(done);
+        String op = ops.getFirst();
+        double rate = WorkOrderDayPlanService.rateOf(jdbc, route, op);
+        return round(FormingPlan.finished(op, done, rate, num(p.get("pl_sl"))));
     }
 
     /**

@@ -77,8 +77,8 @@ public class MixScanService extends MixData {
             + " SUM(CASE WHEN 混料批次=latest THEN 实际用量 ELSE 0 END) AS lastReal,"
             + " SUM(CASE WHEN 混料批次=latest THEN 计划用量 ELSE 0 END) AS lastPlan FROM pots GROUP BY code";
 
-    /** 每次操作只读取一次配方。应投、替代目标、比例和版本都来自这份配方。 */
-    private record Recipe(Map<String,Object> order, MixBomService.Doc doc, BatchPlan plan) {}
+    /** 同次提交前后共用配方和需求基数，只重读已投数量和锅次。 */
+    private record Recipe(Map<String,Object> order, MixBomService.Doc doc, double demandBase, BatchPlan plan) {}
 
     private Recipe recipeOf(String wo, int lineNo, double maxWeight) {
         if (wo.isEmpty()) throw new IllegalArgumentException("请先扫工单码或输入工单号");
@@ -86,19 +86,19 @@ public class MixScanService extends MixData {
         if (order == null) throw new IllegalArgumentException(lineNo > 0
                 ? "没有找到工单行 " + wo + " #" + lineNo : "没有找到工单 " + wo);
         var doc = mixBom.of(trim(order.get("产品编码")));
-        return new Recipe(order, doc, batchPlanOf(wo, order, doc, maxWeight));
+        // 扫码按工单产品直接取配方，未展开组装清单。排产数量仍按成品支数返回。
+        double base = mixBom.demandBase(longOf(order.get("行id")), doc, dbl(order.get("排产数量")), 1d);
+        return new Recipe(order, doc, base, batchPlanOf(wo, intOf(order.get("工单行号")), doc, base, maxWeight));
     }
 
-    private BatchPlan batchPlanOf(String wo, Map<String,Object> order, MixBomService.Doc doc, double maxWeight) {
-        int lineNo = intOf(order.get("工单行号"));
-        double planQty = dbl(order.get("排产数量"));
+    private BatchPlan batchPlanOf(String wo, int lineNo, MixBomService.Doc doc, double base, double maxWeight) {
         Map<String, Double> required = new LinkedHashMap<>();
         Map<String, String> units = new LinkedHashMap<>();
         Map<String, Double> tolerances = new LinkedHashMap<>();
         for (var b : doc.lines()) {
             String code = trim(b.get("物料编号"));
             if (code.isEmpty() || required.containsKey(code)) continue;
-            required.put(code, requiredOf(dbl(b.get("标准用量")), dbl(b.get("损耗量")), planQty));
+            required.put(code, requiredOf(dbl(b.get("标准用量")), dbl(b.get("损耗量")), base));
             units.put(code, trim(b.get("单位")));
             tolerances.put(code, dbl(b.get("允许误差百分比")));
         }
@@ -701,7 +701,7 @@ public class MixScanService extends MixData {
             if (changed != 1) throw new IllegalStateException("投料明细已变动，请刷新后再提交");
         }
 
-        double remain = batchPlanOf(wo,recipe.order(),recipe.doc(),0d).remainKg();
+        double remain = batchPlanOf(wo, line, recipe.doc(), recipe.demandBase(), 0d).remainKg();
         Map<String,Object> out = new LinkedHashMap<>();
         out.put("混料主单号",job);
         out.put("单据编号",no);

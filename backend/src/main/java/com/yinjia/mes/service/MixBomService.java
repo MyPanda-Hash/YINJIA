@@ -43,7 +43,7 @@ import java.util.Map;
  * 取最新那张,**不把多张的行合并**(合并会把同一物料算两遍)。
  *
  * <h3>用量口径(与领料/称重两端共用)</h3>
- * 混料清单里的「单支含量g」是**每 1 支成品的克数**(2026-12-08 起 = 烧结单表头「理论最高灌料重量g」
+ * 普通烧结清单里的「单支含量g」是切割前一根成型炭棒的用量(2026-12-08 起 = 烧结单表头「理论最高灌料重量g」
  * × 该行「添加比例」,归档时算好,见 {@link ProcBomArchiveSyncService#contentOf}),
  * 而生产领料单/电子秤按**存货档案的计量单位**记账(粉料多是 kg)。
  * 清单沿用「超额数量」列保存允许投料误差百分比，默认 3，0 表示不允许偏差。
@@ -51,7 +51,7 @@ import java.util.Map;
  * <pre>
  *   单支需求g = 单支含量g
  *   标准用量  = 单支需求g 按存货单位换算
- *   应投/需求 = 标准用量 × 订单数量(工单排产数量 × 半成品单件用量)
+ *   应投/需求 = 标准用量 × 需求基数（普通烧结取本工单行的成型计划根数）
  * </pre>
  * 单位换算:
  * <ul>
@@ -285,6 +285,43 @@ public class MixBomService {
         Double value = parseTolerance(raw);
         if (value == null) throw new IllegalArgumentException(INVALID_TOLERANCE);
         return value;
+    }
+
+    /** 与预排台账一样按工单行的路线取成型率，忽略当前工序、已报数量、投料率和已作废路线。 */
+    public Map<Long,Double> formingFactors(Collection<Long> workOrderLineIds) {
+        var ids = workOrderLineIds.stream().filter(id -> id != null && id > 0).map(String::valueOf).toList();
+        var rows = BomBatch.query(jdbc, ids, List::of, "(CAST(? AS bigint))", """
+                SELECT q.requestKey, MAX(r.换算率) AS factor
+                FROM (VALUES {keys}) q(requestKey)
+                JOIN dbo.plang p ON p.id=q.requestKey AND ISNULL(p.asp_cancel,'N')<>'Y'
+                JOIN dbo.bs_route r ON r.工艺路线编码=p.工艺路线 AND r.工序名称=N'成型'
+                  AND ISNULL(r.asp_cancel,'N')<>'Y' AND r.换算率>0
+                WHERE ISNULL(p.工艺路线,N'')<>N''
+                GROUP BY q.requestKey
+                """);
+        var result = new LinkedHashMap<Long,Double>();
+        rows.forEach((id, factors) -> result.put(Long.valueOf(id), num(factors.getFirst().get("factor"))));
+        return result;
+    }
+
+    private static boolean ordinary(Doc doc) {
+        return doc != null && "烧结工艺清单".equals(str(doc.sinterType()));
+    }
+
+    /** 扫码、领料及物料表按同一工单行计算。X 烧结及未标来源的旧配方沿用原单支口径。 */
+    public double demandBase(long workOrderLineId, Doc doc, double planQty, double semiUsage) {
+        Double factor = ordinary(doc) && workOrderLineId > 0
+                ? formingFactors(List.of(workOrderLineId)).get(workOrderLineId) : null;
+        return demandBase(BigDecimal.valueOf(planQty), BigDecimal.valueOf(semiUsage), doc, factor)
+                .setScale(4, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    /** 已排产汇总传入批量读取的换算率。成型计划已包含件到根的换算，不能再乘一次组装单耗。 */
+    public static BigDecimal demandBase(BigDecimal planQty, BigDecimal semiUsage, Doc doc, Double formingFactor) {
+        if (!ordinary(doc) || formingFactor == null || formingFactor <= 0)
+            return planQty.multiply(semiUsage);
+        return formingFactor < 1 ? FormingPlan.roots(planQty, formingFactor)
+                : planQty.multiply(BigDecimal.valueOf(formingFactor)).setScale(4, RoundingMode.HALF_UP);
     }
 
     /** 按存货单位计算整单净需求。先乘计划数，再按单据数量列的四位精度取舍。 */

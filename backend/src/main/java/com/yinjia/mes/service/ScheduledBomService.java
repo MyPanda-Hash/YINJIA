@@ -44,8 +44,9 @@ public class ScheduledBomService {
 
         var boms = assembly.ofRows(products);
         var recipes = recipesFor(childCodes(boms.values()));
+        Map<Long,Double> factors = recipes.isEmpty() ? Map.of() : mix.formingFactors(orders.keySet());
         var totals = new Totals();
-        orders.forEach((id, row) -> totals.include(row, boms.get(id), recipes));
+        orders.forEach((id, row) -> totals.include(row, boms.get(id), recipes, factors.get(id)));
         return Map.of("汇总", totals.rows(), "异常", totals.issues, "工单行数", orders.size(),
                 "车间列表", workshops, "产线列表", lines, "状态列表", statuses);
     }
@@ -144,7 +145,8 @@ public class ScheduledBomService {
         private final Map<Key,Group> groups = new LinkedHashMap<>();
         private final List<Map<String,Object>> issues = new ArrayList<>();
 
-        void include(Map<String,Object> order, WorkOrderBomService.Bom bom, Map<String,MixBomService.Doc> recipes) {
+        void include(Map<String,Object> order, WorkOrderBomService.Bom bom, Map<String,MixBomService.Doc> recipes,
+                     Double formingFactor) {
             var base = new LinkedHashMap<String,Object>();
             base.put("工单号", order.get("加工单号"));
             base.put("产品编码", order.get("产品编号"));
@@ -189,6 +191,8 @@ public class ScheduledBomService {
                 }
                 semi.put("混料清单号", recipe.docNo());
                 semi.put("混料版本", recipe.version());
+                // 先按工单行折算成型根数再展开原料，不能汇总后才取整。
+                var mixBase = MixBomService.demandBase(planned, usage, recipe, formingFactor);
                 for (var raw : recipe.lines()) {
                     var detail = new LinkedHashMap<>(semi);
                     detail.put("物料编码", raw.get("物料编号"));
@@ -200,7 +204,7 @@ public class ScheduledBomService {
                         issue(detail, MixBomService.INVALID_TOLERANCE);
                         continue;
                     }
-                    add(detail, raw.get("单位"), planned.multiply(usage), decimal(raw.get("标准用量")));
+                    add(detail, raw.get("单位"), mixBase, decimal(raw.get("标准用量")));
                 }
             }
         }

@@ -45,7 +45,7 @@ public class WoBomSheetService {
      * @param id          行id(= {@code plang.id},临时 BOM {@code wo_bom.工单行id} 认的就是它)
      * @param productCode 产品编码({@code plang.dm})
      * @param spec        产品规格({@code plang.gg})
-     * @param planQty     排产数量({@code plang.pl_sl};混料基数就乘它)
+     * @param planQty     工单行的成品排产数量({@code plang.pl_sl})，混料另按配方和成型工序折算
      */
     public record Line(long id, String woNo, int lineNo, String productCode, String productName,
                        String spec, double planQty) { }
@@ -187,7 +187,6 @@ public class WoBomSheetService {
         if (semi != null) {
             String semiNo = trim(semi.get("子件编码"));
             double perUnit = dbl(semi.get("标准用量"));
-            base = round4(line.planQty() * perUnit);
             // 清单失效、缺单位或误差配置错误时保留具体原因，预览仍可打开，打印受限。
             String mixErr = "";
             try {
@@ -197,6 +196,7 @@ public class WoBomSheetService {
                 mixErr = trim(e.getMessage()).replace(MixBomService.INVALID_TOLERANCE, "投料误差配置无效");
                 if (mixErr.isEmpty()) mixErr = "混料物料清单已作废";
             }
+            base = mixBom.demandBase(line.id(), mix, line.planQty(), perUnit);
             if (stop.isEmpty()) {
                 if (!mixErr.isEmpty()) {
                     stop = mixErr;
@@ -405,10 +405,6 @@ public class WoBomSheetService {
 
     private static String plain(double v) {
         return BigDecimal.valueOf(v).stripTrailingZeros().toPlainString();
-    }
-
-    private static double round4(double v) {
-        return BigDecimal.valueOf(v).setScale(4, RoundingMode.HALF_UP).doubleValue();
     }
 
     private static String join(String a, String b) {

@@ -408,7 +408,7 @@ public class WoReportService {
                             + "   ON r.工艺路线编码 = ISNULL(p.[工艺路线],N'') AND r.工序名称 = ? AND ISNULL(r.asp_cancel,'N')<>'Y'"
                             + " WHERE p.id = ?", Double.class, op, plangRowId);
             if (rowRate != null && rowPl > 0) {
-                cap = rowPl * (rowRate <= 0 ? 1 : rowRate);
+                cap = FormingPlan.qty(op, rowPl, rowRate <= 0 ? 1 : rowRate);
             } else {
                 cap = processTask.processPlanQty(wo, op);       // 兜底:老口径
                 if (cap <= 0) {

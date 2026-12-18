@@ -137,7 +137,7 @@ public final class WoInspGate {
      * @param legacy    **存量兜底**(该行还没有任何已审核报工)—— 放行,但界面要标注
      * @param reason    话术(放行为空串;不放行 = 拦截原因,界面直接显示)
      * @param moldDone  成型已审核完工量
-     * @param moldPlan  成型工序计划量(= 本行排产数量 × 该道换算率;取不到为 0)
+     * @param moldPlan  成型工序计划量（一切多按整根计，取不到为 0）
      * @param mode      本次判定用的强度档位(OFF/WARN/BLOCK)
      */
     public record Status(boolean allowed, boolean warn, boolean exempt, boolean legacy, String reason,
@@ -365,7 +365,7 @@ public final class WoInspGate {
             boolean hasMoldStep = !route.isEmpty() && moldRoutes.contains(route);
             double done = moldDone.getOrDefault(e.getKey(), 0d);
             double plan = hasMoldStep
-                    ? round(num(r.get("排产数量")) * moldRate.getOrDefault(route, 1d)) : 0d;
+                    ? round(FormingPlan.qty(GATE_OP, num(r.get("排产数量")), moldRate.getOrDefault(route, 1d))) : 0d;
             // 免门禁:未绑路线 / 路线里没有「成型」—— 任何档位下都放行(否则这些工单永远开不出单)
             if (!hasMoldStep) {
                 out.put(e.getKey(), new Status(true, false, true, false, REASON_EXEMPT_NO_ROUTE,

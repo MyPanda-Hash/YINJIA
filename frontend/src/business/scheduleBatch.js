@@ -6,7 +6,7 @@
  * 所以本模块只做三件**纯**事(可被 node --test 钉住),请求/渲染留给组件:
  *   ① 按「工序链」(工序名称 + 顺序)把勾选的工单行分组 —— 不同工序的批次不能共用一套线;
  *   ② 选出本批那一组、其余行带原因排除(界面照此点名:「这个工单号不是同一个工序」);
- *   ③ 每行计划量 = 本行排产数量 × 本行该道换算率(各道分开算,不累乘),以及本批每道合计。
+ *   ③ 按本行排产数量和该道换算率算计划量。成型切段时逐行进整再汇总。
  *
  * 数据键中文,与后端 `/px/scheduleBoard/routeSteps` 返回一致:
  *   row = { 加工单号, 行id, 工单行号, 需求数量, 排产数量,
@@ -113,11 +113,26 @@ export function defaultQty(row) {
   return cur > 0 ? cur : num(row && row['需求数量'])
 }
 
-/** 本行第 i 道工序的计划量 = 本行排产数量 × 该道换算率(各道分开算,不累乘) */
+/** 单行与批量排线共用。切段成型按整根生产，工序之间不累乘换算率。 */
+export function stepPlanQty(qty, step) {
+  const base = num(qty)
+  const rate = rateOf(step)
+  if (norm(step?.工序) !== '成型' || rate >= 1 || base <= 0) return base * rate
+
+  // 路线换算率和排产数量均保留四位。用整数判断与 1/N 的差严格小于 0.0001，
+  // 使 0.3333 和 0.3334 都按一切三计算，0.4999 和 0.5001 则仍按实际倍率。
+  const n = Math.round(1 / rate)
+  const rate4 = Math.round(rate * 10000)
+  const qty4 = Math.round(base * 10000)
+  if (n >= 2 && Math.abs(rate4 * n - 10000) < n) return Math.ceil(qty4 / (n * 10000))
+  return Math.ceil(qty4 * rate4 / 100000000)
+}
+
+/** 本行第 i 道工序计划量 */
 export function planQtyOf(row, i) {
   const steps = (row && row['工序步骤']) || []
   const step = Array.isArray(steps) ? steps[i] : null
-  return round(num(row && row['排产数量']) * rateOf(step))
+  return round(stepPlanQty(row?.排产数量, step))
 }
 
 /** 本行每道工序的计划量数组 */

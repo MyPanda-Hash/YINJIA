@@ -1,0 +1,6 @@
+const task = await useTaskSpace('mix-forming-20261218-1237')
+const page = task.page('p1')
+await page.click('loc=role:button[name="Close this dialog"]')
+await page.waitForSelector('loc=role:button[name="Close this dialog"]',{state:"hidden"})
+await page.click('loc=role:button[name="言語切替"]')
+console.log((await page.snapshot()).split('\n').filter(l=>/简体中文|English|日本語|中国語|简体/.test(l)).slice(-8))

@@ -18,6 +18,7 @@ public class MixBomToleranceTest {
         String first = "3%";
         String second = "3";
         boolean hasColumn = true;
+        String sinter = "";
 
         @Override public <T> T queryForObject(String sql, Class<T> type) {
             check(sql.contains("sys.columns"), sql);
@@ -26,7 +27,11 @@ public class MixBomToleranceTest {
 
         @Override public List<Map<String,Object>> queryForList(String sql, Object... args) {
             if (sql.contains("CROSS APPLY")) {
-                return List.of(new HashMap<>(Map.of("requestKey", args[0], "no", "M1", "prod", "X", "ver", "V1")));
+                return List.of(new HashMap<>(Map.of("requestKey", args[0], "no", "M1", "prod", "X", "ver", "V1", "stype", sinter)));
+            }
+            if (sql.contains("JOIN dbo.bs_route")) {
+                check("烧结工艺清单".equals(sinter) && "101".equals(args[0]), sql);
+                return List.of(new HashMap<>(Map.of("requestKey", 101L, "factor", 0.5)));
             }
             check(sql.contains("JOIN dbo.bs_mix_bom") && sql.contains("b.[超额数量]") == hasColumn, sql);
             return List.of(row("HP-08", "25.58", "g", first), row("KG", "25.58", "kg", second),
@@ -111,6 +116,15 @@ public class MixBomToleranceTest {
         var printed = svc.forPrint("WO", 1, 101, "混料", "", preview.get("预览标识").toString());
         check(printed.equals(preview), printed);
         check(((List<?>) ((Map<?,?>) printed.get("纸面")).get("列")).size() == 8, printed);
+
+        db.sinter = "烧结工艺清单";
+        var formed = svc.preview("WO", 1, 101, "混料", "");
+        check(formed.get("需求基数").equals(10008d), formed);
+        check("256.0046".equals(row(formed, "明细", 1).get("应配量")), formed);
+        check(svc.forPrint("WO", 1, 101, "混料", "", formed.get("预览标识").toString()).equals(formed), formed);
+        db.sinter = "X烧结工艺清单";
+        var xs = svc.preview("WO", 1, 101, "混料", "");
+        check(xs.get("需求基数").equals(20015d) && "511.9837".equals(row(xs, "明细", 1).get("应配量")), xs);
 
         db.second = "无效";
         var bulk = mix.ofProducts(List.of("X")).get("X").lines();

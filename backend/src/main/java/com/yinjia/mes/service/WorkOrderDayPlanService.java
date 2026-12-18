@@ -102,7 +102,10 @@ public class WorkOrderDayPlanService {
         //   「剩余量重摊,总数守恒」)。一行一份 {日期:数量};下面的「计划合计 / 7天已排 / 15天已排」
         //   全部用同一份,保证格子与行汇总永远是同一把尺。
         Map<String, Double> opCaps = new LinkedHashMap<>();
-        for (RowRef r : refs) opCaps.put(rowKey(r.id, r.op), round(r.planQty * rateOf(jdbc, r.route(), r.op())));
+        for (RowRef r : refs) {
+            double rate = rateOf(jdbc, r.route(), r.op());
+            opCaps.put(rowKey(r.id, r.op), round(FormingPlan.qty(r.op, r.planQty, rate)));
+        }
         Map<String, Map<LocalDate, Double>> manual = manualByDate(rowIds);
         // 2026-11-05 用户口径「报工多了就影响今天和后面,历史数据不影响;历史排产没报工的往后挤压」:
         //   先取每行每道**已审报工合计**,日计划 = (工序计划量 − 已报工) 从今天起重摊,历史格子原样保留。
@@ -383,7 +386,7 @@ public class WorkOrderDayPlanService {
             double sum = jdbc.queryForObject(
                     "SELECT ISNULL(SUM(计划数量),0) FROM dbo.wo_day_plan WHERE 工单行id=? AND 工序=? AND asp_cancel='N'",
                     Double.class, rid, op);
-            double cap = round(planSl * rate);
+            double cap = round(FormingPlan.qty(op, planSl, rate));
             if (sum > cap + 0.0001) {
                 Map<String, Object> w = new LinkedHashMap<>();
                 w.put("工单行id", rid);
@@ -433,7 +436,7 @@ public class WorkOrderDayPlanService {
      *
      * <p>口径:
      * <ul>
-     *   <li>日计划按**工序**存,单位是该道工序单位;切出量是**成品单位** ⇒ 每道扣 {@code 切出量 × 该道换算率};</li>
+     *   <li>切出量按成品件数给出，各道扣对应的工序计划量，成型按切出件数换算整根。</li>
      *   <li>从**最晚的计划日**往回扣(现场先把后面的活切走,前面的照旧做),扣多少给子单同日同工序多少;</li>
      *   <li>某道计划合计不足扣减时,扣完为止,不足部分在返回值里报出来(不虚增子单计划);</li>
      *   <li>守恒:父行扣掉的 = 子行新增的(逐格相等)。</li>
@@ -459,11 +462,12 @@ public class WorkOrderDayPlanService {
         double shortTotal = 0;      // 成品口径
         int movedCells = 0;
         Map<String, Double> remainingByOp = new LinkedHashMap<>();
+        Map<String, Double> rates = new HashMap<>();
         for (Map<String, Object> c : cells) {
             String op = str(c.get("工序"));
             if (op == null) op = "";
-            double rate = rateOf(jdbc, route, op);
-            double need = remainingByOp.computeIfAbsent(op, k -> round(qty * rate));   // 该道还要扣多少(工序单位)
+            double rate = rates.computeIfAbsent(op, k -> rateOf(jdbc, route, k));
+            double need = remainingByOp.computeIfAbsent(op, k -> round(FormingPlan.qty(k, qty, rate)));
             if (need <= 0.0001) continue;
             double cellQty = num(c.get("qty"));
             if (cellQty <= 0.0001) continue;
@@ -491,11 +495,16 @@ public class WorkOrderDayPlanService {
                         str(c.get("line")) == null || str(c.get("line")).isBlank() ? line : str(c.get("line")), user);
             }
             remainingByOp.put(op, round(need - take));
-            movedTotal += take / rate;
             movedCells++;
         }
         for (Map.Entry<String, Double> e : remainingByOp.entrySet()) {
-            if (e.getValue() > 0.0001) shortTotal += e.getValue() / rateOf(jdbc, route, e.getKey());
+            // 同一工序跨日合计后只折回一次，尾根中多余的切段不计入已拆成品。
+            String op = e.getKey();
+            double rate = rates.get(op);
+            double plan = round(FormingPlan.qty(op, qty, rate));
+            double moved = FormingPlan.finished(op, round(plan - e.getValue()), rate, qty);
+            movedTotal += moved;
+            if (e.getValue() > 0.0001) shortTotal += FormingPlan.finished(op, plan, rate, qty) - moved;
         }
         out.put("已拆数量", round(movedTotal));
         out.put("已拆格数", movedCells);
@@ -628,7 +637,7 @@ public class WorkOrderDayPlanService {
             final String op = opRaw.isEmpty() ? fallback.getOrDefault(idn.longValue(), "") : opRaw;
             final String route = str(r.get("route"));
             double rate = rateCache.computeIfAbsent(route + "|" + op, k -> rateOf(jdbc, route, op));
-            double total = round(num(r.get("plan_qty")) * rate);
+            double total = round(FormingPlan.qty(op, num(r.get("plan_qty")), rate));
             String opKey = rowKey(idn.longValue(), op);
             Map<LocalDate, Double> merged = DayPlanSpread.mergeReported(total,
                     reported.getOrDefault(opKey, 0d), toDate(r.get("st")), toDate(r.get("cp")),

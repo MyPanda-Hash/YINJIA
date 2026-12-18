@@ -1,0 +1,6 @@
+const task = await createTaskSpace('mix-forming-20261218-1237')
+const page = task.page('p1')
+await (await import('node:fs/promises')).mkdir('D:/workspace/yinjia/_scratch/ego-mix-forming-20261218-1237',{recursive:true})
+await page.goto("http://127.0.0.1:8091/#/prod/plan/workOrderList?keyword=GD-2026-12-0005")
+await page.waitForFunction(() => document.querySelector('input') !== null || document.body.innerText.includes('生产工单'), undefined, {timeout:15000})
+console.log((await page.snapshot()).slice(0,1300))

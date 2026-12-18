@@ -16,6 +16,7 @@ import {
   splitBatch,
   rowKeyOf,
   defaultQty,
+  stepPlanQty,
   planQtyOf,
   planChainOf,
   stepTotal,
@@ -105,6 +106,33 @@ test('stepTotal:同链不同率时按各行自己的率合计(400+300=700,不是
   assert.equal(stepTotal([A, B], 1), 700)
   assert.equal(stepTotal([A, B], 0), 300)
   assert.equal(stepTotal([A, B], 2), 300)
+})
+
+test('成型一切二在单行和批量排产逐行进整，切炭、投料及其他倍率保留原口径', () => {
+  const one = row('GD-1', 1, ['投料', '成型', '切炭'], [1, 0.5, 0.5], 100, 51)
+  const two = { ...one, 工单行号: 2 }
+  assert.deepEqual(planChainOf(one), [51, 26, 25.5])
+  assert.equal(stepTotal([one, two], 1), 52)
+  const mold = one.工序步骤[1]
+  assert.equal(stepPlanQty(50, mold), 25)
+  assert.equal(stepPlanQty(1, mold), 1)
+  assert.equal(stepPlanQty(0, mold), 0)
+  for (const rate of [0, null, 1, 1.5]) {
+    assert.equal(stepPlanQty(51, { 工序: '成型', 换算率: rate }), 51 * (rate || 1))
+  }
+})
+
+test('成型一切三还原四位换算率，普通倍率只按原值进整', () => {
+  const rods = (qty, rate) => stepPlanQty(qty, { 工序: '成型', 换算率: rate })
+  for (const r of ['0.3333', '0.3334']) {
+    assert.equal(rods(30000, r), 10000)
+    assert.equal(rods(10000, r), 3334)
+  }
+  assert.equal(rods(10000, 0.4999), 4999)
+  assert.equal(rods(10000, 0.5001), 5001)
+  assert.equal(rods(51, 0.4), 21)
+  assert.equal(rods(100, 0.07), 7)
+  assert.equal(rods(10.0001, 0.4), 5)
 })
 
 test('ratesOf:率一致 ⇒ null;不一致 ⇒ 去重升序(界面标"各行不同")', () => {

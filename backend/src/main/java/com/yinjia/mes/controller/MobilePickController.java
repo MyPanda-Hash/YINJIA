@@ -553,11 +553,6 @@ public class MobilePickController {
         }
 
         String user = currentUserName();
-        // 工单需求数量 = 该工单行的**排产数量**(plang.pl_sl)。
-        // 用户口径(2026-10-30):「对应的 bom 生成的领料单明细,应该是每条明细的
-        //   bom 组成个数 × 工单需求数量」,且 BOM 的「用量」是**每 1 个成品的用量**。
-        double woQty = num(wo.get("排产数量"));
-
         Map<String, Object> mix = null;
         // 2026-12-08:报错要能指出**到底是哪一种**没成 —— 老文案把"没有半成品行"与
         //   "半成品没维护混料清单"合成一句,现场只能猜(GD-2026-12-0001 的真实原因其实是
@@ -581,8 +576,7 @@ public class MobilePickController {
                 noMixBom.add(semiCode);
                 continue;
             }
-            // 需求基数 = 工单数量 × 该半成品在组装清单里的单件用量(多数是 1:1,但不假定)
-            double base = round4(woQty * num(b.get("用量")));
+            double base = mixBomService.demandBase(toLong(wo.get("行id")), mixBom, planned, num(b.get("用量")));
             String mixNo = mixBom.docNo();
             String mixLabel = "生产领料·混料物料清单 " + mixNo;
             mix = createPickDoc(wo, semiCode, str(b.get("物料名")),
@@ -694,7 +688,7 @@ public class MobilePickController {
      *                    {@code 需求数量} = 本批需求快照(不传则按 {@code 用量 × qtyBase} 算)、
      *                    {@code 本次数量} = 本批实领(不传则 0 = 还没领)
      * @param kind        {@link #KIND_ASSEMBLY} / {@link #KIND_MIX}
-     * @param qtyBase     需求量基数(组装 = **本批生产数量**;混料 = 工单数量 × 半成品单件用量)
+     * @param qtyBase     组装传本批生产数量，混料传 {@link MixBomService#demandBase} 计算的配方支数
      * @param opts        分批附加口径(批次号 / 本批生产数量;混料传 {@code new PickOpts(1, null)})
      * @return 与旧 {@code generateOne} 同结构的单张结果
      */
@@ -798,7 +792,7 @@ public class MobilePickController {
         }
 
         // 领料明细落到 wo_pick_line(生产领料单要等提交才生成,见 submit)
-        insertPickLines(id, outItems, qtyBase, user);
+        insertPickLines(id, outItems, user);
 
         // 领料部门(2026-11-30 用户口径「没有带领料部门,需要带入领料部门,领料部门默认是
         //   账号的所在部门,可以修改」):生成即把**当前账号所属部门**记到台账上,
@@ -1085,15 +1079,13 @@ public class MobilePickController {
     /**
      * 把生单算出来的用料写进**领料明细**(wo_pick_line)。
      *
-     * <p>每行:需求数量 = BOM单件用量 × 工单数量(用于扫码预填);
-     * 实领数量 = 0(等现场扫码)。提交时据此生成生产领料单。
+     * <p>需求数量保存生单时的快照。实领数量从 0 开始，提交时据此生成生产领料单。
      *
      * @param docId     wo_pick_doc.id
      * @param outItems  生单时组装好的行(键与 bl_material_out 同口径)
-     * @param woQty     工单排产数量
      * @param user      操作人
      */
-    private void insertPickLines(long docId, List<Map<String, Object>> outItems, double woQty, String user) {
+    private void insertPickLines(long docId, List<Map<String, Object>> outItems, String user) {
         for (Map<String, Object> it : outItems) {
             // 需求数量优先用生单时算好的(存在 "需求数量" 键),否则按备注解析兜底
             double need = it.get("需求数量") != null

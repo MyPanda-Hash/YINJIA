@@ -1,6 +1,7 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': 'Bei einem Formungsfaktor unter 1 wird je Zeile auf ganze Stäbe aufgerundet',
     '展开批次明细': 'Chargendetails anzeigen',
     '收起批次明细': 'Chargendetails ausblenden',
     '个批次': 'Charge(n)',

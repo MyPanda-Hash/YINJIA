@@ -1,6 +1,7 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': 'Si el factor de moldeo es inferior a 1, se redondea al alza el número de barras de cada línea',
     '展开批次明细': 'Mostrar detalles del lote',
     '收起批次明细': 'Ocultar detalles del lote',
     '个批次': 'lote(s)',

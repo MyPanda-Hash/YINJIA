@@ -51,6 +51,7 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': 'When the molding rate is below 1, round each line up to a whole rod',
     '已称物料': 'Materials weighed',
     '设为手机当前时间': 'Use the current phone time',
     '调整': 'Adjust',

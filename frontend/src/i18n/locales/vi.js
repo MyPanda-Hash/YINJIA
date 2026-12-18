@@ -1,6 +1,7 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': 'Khi hệ số quy đổi tạo hình nhỏ hơn 1, số thanh trên mỗi dòng được làm tròn lên đến số nguyên',
     '展开批次明细': 'Xem chi tiết lô',
     '收起批次明细': 'Ẩn chi tiết lô',
     '个批次': 'lô',

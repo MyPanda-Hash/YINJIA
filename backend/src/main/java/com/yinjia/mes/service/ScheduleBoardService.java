@@ -179,15 +179,17 @@ public class ScheduleBoardService {
                 + "        OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'') = ISNULL(p.[批次号],N'')))), 0)";
     }
 
-    /** 某道工序的**计划量**(工序口径):台账计划数量优先(排产时按行算好),缺失回落 排产数量 × 该道换算率 */
+    /** 一切多的成型按路线重算整根，避免旧台账存有半根或近似倍率的尾差。其余工序仍优先采用台账计划。 */
     private static String planQtyExpr(String opExpr) {
+        String route = " FROM dbo.bs_route r WHERE r.工艺路线编码 = ISNULL(p.[工艺路线],N'')"
+                + " AND ISNULL(r.asp_cancel,'N')<>'Y'";
         return "ISNULL(NULLIF((SELECT TOP 1 ISNULL(w2.计划数量,0) FROM dbo.wo_process_line w2"
                 + " WHERE ISNULL(w2.asp_cancel,'N')<>'Y' AND " + ledgerOfRow("p", "w2")
                 + "   AND w2.工序 = " + opExpr
+                + "   AND NOT EXISTS (SELECT 1" + route + " AND r.工序名称=w2.工序 AND " + FormingPlan.cutSql() + ")"
                 + " ORDER BY ISNULL(w2.工序序,999), w2.id), 0),"
-                + " ISNULL((SELECT TOP 1 ISNULL(p.pl_sl,0) * ISNULL(r.换算率,1)"
-                + "  FROM dbo.bs_route r WHERE r.工艺路线编码 = ISNULL(p.[工艺路线],N'')"
-                + "    AND r.工序名称 = " + opExpr + " AND ISNULL(r.asp_cancel,'N')<>'Y'), 0))";
+                + " ISNULL((SELECT TOP 1 " + FormingPlan.routeQtySql() + route
+                + "   AND r.工序名称 = " + opExpr + "), 0))";
     }
 
     /**
@@ -564,7 +566,7 @@ public class ScheduleBoardService {
             final String route = nz(str(r.get("route")));
             double rate = rateCache.computeIfAbsent(route + "|" + op,
                     k -> WorkOrderDayPlanService.rateOf(jdbc, route, op));
-            double total = r4(Num.of(r.get("plan_qty")) * rate);
+            double total = r4(FormingPlan.qty(op, Num.of(r.get("plan_qty")), rate));
             String opKey = idn.longValue() + "|" + op;
             Map<java.time.LocalDate, Double> merged = DayPlanSpread.mergeReported(total,
                     reported.getOrDefault(opKey, 0d), toDate(r.get("st")),
@@ -986,9 +988,8 @@ public class ScheduleBoardService {
         Integer xcEq = key == null ? null : Integer.valueOf(key[1]);
         boolean all = "all".equalsIgnoreCase(mode);
         // 「本线排产数量」SQL 片段(2026-11-11,与 {@link #scheduled()} 的 本线排产数量 同口径):
-        //   当前工序 = 台账里**最前面的**「已落实」道(2026-11-11 按量流转后可多道同时在制 ⇒ ASC,
-        //   与 scheduled() 的 {@link #curOpExpr()} 是**同一个**表达式);本线排产量 = 该道台账计划数量,
-        //   取不到回落 成品排产数量 × 该道换算率(见 {@link #planQtyExpr(String)})。
+        //   当前工序取台账里最前面的「已落实」道（按量流转允许多道同时在制）。
+        //   与 scheduled() 同用 curOpExpr() 和 planQtyExpr()，一切多的成型按工单行重算整根。
         final String curOpToday = curOpExpr();
         final String lineQtyToday = planQtyExpr(curOpToday);
         return jdbc.queryForList(
@@ -1005,7 +1006,7 @@ public class ScheduleBoardService {
                         + " " + ST_EXPR + " AS 生产状态,"
                         + " ISNULL(p.pl_sl,0) AS 排产数量,"
                         // 本线排产数量(2026-11-11 用户口径):②已排产同样是「工单行 × 当前产线」粒度,
-                        //   这一列显示本线要排/要做的量(= 排产数量 × 该道换算率);
+                        //   这一列显示本线要排的工序计划量，一切多的成型按整根计。
                         //   成品口径的 排产数量(pl_sl) 照旧返回给打印/切单/未交量等使用。
                         + " " + lineQtyToday + " AS 本线排产数量,"
                         + " ISNULL(p.xq_sl,0) AS 需求数量, ISNULL(p.rk_sl,0) AS 入库数量,"
@@ -1185,7 +1186,7 @@ public class ScheduleBoardService {
                         + "   ISNULL((SELECT TOP 1 ISNULL(r3.加工顺序,999) FROM dbo.bs_route r3"
                         + "    WHERE r3.工艺路线编码 = ISNULL(p.[工艺路线],N'') AND r3.工序名称 = " + curOp
                         + "      AND ISNULL(r3.asp_cancel,'N')<>'Y'), 0)) AS 当前工序序,"
-                        // 当前工序计划量 = {@link #planQtyExpr}(台账计划数量优先,缺失回落 排产数量 × 该道换算率)
+                        // 当前工序计划量与本线汇总共用 planQtyExpr。
                         + " " + planQtyExpr(curOp) + " AS 当前工序计划量,"
                         // 当前工序完工量(本行该道已审报工量)
                         + " " + reportedQtyExpr(curOp) + " AS 当前工序完工量,"
@@ -1823,12 +1824,12 @@ public class ScheduleBoardService {
      * <p><b>口径</b>(与工序进度 {@code ProcessTaskService#stepsSummary}、报工封顶
      * {@code WoReportService} 同一个算式):
      * <ol>
-     *   <li>该道工序计划量 = **本行排产数量 × 该道自己的换算率**(各道独立折算、❌ 不累乘;率空/≤0 按 1);</li>
+     *   <li>每道计划量按本行排产数量和自己的换算率独立折算，成型一切多按整根计，率空或非正按 1。</li>
      *   <li>**整单口径**(不带工单行id)按**各行分别折算后累加**,❌ 不是「整单合计 × 一次换算率」——
      *       同一工单可有多行(实测 GD-2026-09-0009 = 11 行),各行路线与换算率可以不同;每行用**自己的路线**取率;</li>
      *   <li>路线里查不到该工序(路线改过/老单)→ 按率 1:与 {@code routeLines}「无明细=标准五道、率 1」
      *       同一兜底,保证有报工的工序不会凭空显示 0 计划;</li>
-     *   <li>{@code 换算率} 列只为把换算过程摆在明面上(计划量 = 排产数量 × 该道换算率):
+     *   <li>{@code 换算率} 列展示路线原配换算率。
      *       各行/各道率一致才回填,不一致留空(不拿其中一个充数)。</li>
      * </ol>
      *
@@ -1836,7 +1837,7 @@ public class ScheduleBoardService {
      * 台账是排产/切单时按同一算式算好的存量快照,健康数据与算式**逐行相等**;但存量里有
      * **9 行**是历史脏值(如 GD-2026-09-0049 行1 排产 1100、成型台账 56000 = 旧 bug 串行),
      * 若这里优先读台账,会出现「完工数据 计划 56000 / 同一弹窗工序进度 1100」的新自相矛盾。
-     * 看板 {@link #planQtyExpr(String)}(当前工序计划量)仍台账优先,那 9 行的台账订正属**另开的存量任务**。
+     * 看板 {@link #planQtyExpr(String)} 除一切多的成型外仍台账优先，那 9 行的台账订正另行处理。
      *
      * @param done  完工数据行(就地写入 {@code 计划数量} / {@code 换算率})
      * @param doc   工单号
@@ -1872,7 +1873,7 @@ public class ScheduleBoardService {
             for (Map<String, Object> row : rows) {
                 double rate = rateOf(rates, String.valueOf(row.get("工艺路线")), op);
                 usedRates.add(rate);                             // 换算率列:与"这一道到底折了多少"同源
-                total += Num.of(row.get("排产数量")) * rate;      // 工序计划量 = 本行排产数量 × 该道换算率
+                total += FormingPlan.qty(op, Num.of(row.get("排产数量")), rate);
             }
             d.put("计划数量", r4(total));
             // 换算率:各行一致才显示(空串=各行口径不一,不拿其中一个充数;前端显示 '-')

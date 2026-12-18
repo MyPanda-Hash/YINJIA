@@ -73,10 +73,10 @@
         <!-- 换算率(2026-10-07):计划数量 = **排产数量** × **本工序自己的**换算率(各道分开算,不累乘)
              2026-10-16:基数改成顶部那个**本次排产数量** ⇒ 改数量时这一列即时重算 -->
         <el-table-column :label="tt('换算率')" width="80" align="right">
-          <template #default="{ row }">{{ num(row.换算率) }}</template>
+          <template #default="{ row }">{{ row.换算率 }}</template>
         </el-table-column>
         <el-table-column :label="tt('计划数量')" width="110" align="right">
-          <template #default="{ row }">{{ num(planOf(row)) }}</template>
+          <template #default="{ row }">{{ num(stepPlanQty(qty, row)) }}</template>
         </el-table-column>
         <!-- 计划开工日期(2026-10-29):上一道的「计划完工日期」= 下一道的「计划开工日期」。
              2026-10-30:按用户口径删除了「保存时自动把计划数量均摊成每日计划」——
@@ -113,6 +113,7 @@
         {{ tt('说明') }}：{{ tt('第一道参与排产的工序的线 = 该工单的排产线(报工闸门按它判已排产);其余各道为预排线,前道报工完工审核后自动转序到下一道的线') }}。
         <span v-if="unscheduledRows.length">{{ tt('不参与排产的工序（投料）只报工，不占排产道数；它的线在顶部「初始排产线」里选') }}。</span>
         {{ tt('计划数量 = 本工单行排产数量 × 该工序自己的换算率(各道分开算,不累乘)') }}。
+        {{ tt('成型换算率小于 1 时，每行按整根向上取整') }}。
         {{ tt('上一道的计划完工日期 = 下一道的计划开工日期') }}。
         <!-- 2026-11-18 第二轮用户口径:开工按上一道实际开工(报工)推导,预计完工仍是排产时选的日期 -->
         {{ tt('预计开工日期：本道已报工取本道最早报工日，上一道已报工取上一道的实际开工日，都没报工才按上一道的计划完工日；预计完工日期仍按排产时选择的日期（只有开工晚于完工时才后延）') }}。
@@ -140,6 +141,7 @@ import { ElMessage } from 'element-plus'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { applyLineDefaults, lineOptions } from '@/business/routeDefaults'
+import { stepPlanQty } from '@/business/scheduleBatch'
 import { splitRows, missingInitialLines, toSubmitSteps } from '@/business/opSchedule'
 import { cascadeDue, cascadeStart, normalizePlanChain } from '@/business/planChain'
 import { planFixMessages, planProblemMessages } from '@/business/planChainNotice'
@@ -177,8 +179,6 @@ const batch = computed(() => props.批次号 || head.value['批次号'] || '')
 const demand = computed(() => Number(head.value['需求数量'] || 0))
 
 function num(v) { const n = Number(v || 0); return n ? n.toFixed(2).replace(/\.?0+$/, '') : '0' }
-/** 该道工序的换算后计划数量 = **本次排产数量** × 该工序自己的换算率(改数量即时重算,与后端 preplanManual 同式) */
-function planOf(row) { return Number(qty.value || 0) * Number(row?.['换算率'] || 1) }
 /** 该道工序的候选线(2026-10-28 改调 business lineOptions 单一口径,与服务端 requiredShop 一一对应):
  *  · 后端说「限定车间」(工序登记过固定车间且该车间确有启用线)⇒ 只出该车间启用线(装箱→组装);
  *  · 否则(工序没登记固定车间 / 该车间还没建线 / 用户以后新建的工序)⇒ **全部启用线**,

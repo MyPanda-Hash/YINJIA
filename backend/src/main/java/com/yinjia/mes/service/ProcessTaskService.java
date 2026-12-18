@@ -196,13 +196,13 @@ public class ProcessTaskService {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, pl_no, pl_xc, ISNULL([批次号],N'') AS 批次号, ISNULL(dm,N'') AS 产品编码,"
                         + " ISNULL(mc,N'') AS 产品名称, ISNULL(gg,N'') AS 规格型号, ISNULL(pl_sl,0) AS 计划数量,"
-                        + " CONVERT(varchar(10), cp_date, 120) AS 计划完工日期"
+                        + " ISNULL(工艺路线,N'') AS 工艺路线, CONVERT(varchar(10), cp_date, 120) AS 计划完工日期"
                         + " FROM dbo.plang WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id", plNo);
         int created = 0;
         for (Map<String, Object> r : rows) {
-            String route = routeOf(String.valueOf(r.get("产品编码")));
+            String route = routeOfRow(r);
             List<Map<String, Object>> ops = jdbc.queryForList(
-                    "SELECT 加工顺序, ISNULL(工序名称,N'') AS 工序, ISNULL(生产车间,N'') AS 生产车间"
+                    "SELECT 加工顺序, ISNULL(工序名称,N'') AS 工序, ISNULL(生产车间,N'') AS 生产车间, ISNULL(换算率,1) AS 换算率"
                             + " FROM dbo.bs_route WHERE 工艺路线编码=? AND ISNULL(asp_cancel,'N')<>'Y'"
                             + " ORDER BY 加工顺序", route);
             for (Map<String, Object> op : ops) {
@@ -214,12 +214,15 @@ public class ProcessTaskService {
                                 + " AND ISNULL(asp_cancel,'N')<>'Y'",
                         Integer.class, plNo, r.get("id"), op.get("工序"));
                 if (dup != null && dup > 0) continue;
+                double plan = num(r.get("计划数量"));
+                double rate = num(op.get("换算率"));
+                if ("成型".equals(op.get("工序")) && rate > 0) plan = FormingPlan.qty("成型", plan, rate);
                 created += jdbc.update(
                         "INSERT INTO dbo.wo_progress (单据编号, 工序, 计划数量, 完成数量, 备注,"
                                 + " 工单行id, [批次号], 工序序, 生产车间, 状态, 优先级, 计划完工日期,"
                                 + " 产品编码, 产品名称, 规格型号, asp_cancel, asp_user1, asp_time1)"
                                 + " VALUES (?,?,?,0,?,?,?,?,?,N'待加工',N'普通',?,?,?,?,N'N',?,GETDATE())",
-                        plNo, op.get("工序"), r.get("计划数量"), "路线 " + route,
+                        plNo, op.get("工序"), plan, "路线 " + route,
                         r.get("id"), r.get("批次号"), op.get("加工顺序"), opShop,
                         blankToNull(r.get("计划完工日期")), r.get("产品编码"), r.get("产品名称"), r.get("规格型号"),
                         user);
@@ -289,7 +292,7 @@ public class ProcessTaskService {
                                 + " 计划数量, 状态, 落实时间, asp_cancel, asp_user1, asp_time1)"
                                 + " VALUES (?,?,?,?,NULL,NULL,?,?,NULL,N'N',?,GETDATE())",
                         plNo, rowId, op.get("工序"), seq,
-                        round(plan * rate), state, user);
+                        round(FormingPlan.qty(str(op.get("工序")), plan, rate)), state, user);
             }
         }
         return created;
@@ -316,12 +319,14 @@ public class ProcessTaskService {
             if (rows.isEmpty()) return;
             rt = routeOfRow(rows.get(0));
         }
-        jdbc.update("UPDATE w SET w.计划数量 = ? * ISNULL((SELECT MAX(ISNULL(r.换算率,1)) FROM dbo.bs_route r"
-                        + "   WHERE r.工艺路线编码=? AND r.工序名称=w.工序 AND ISNULL(r.asp_cancel,'N')<>'Y'),1),"
-                        + " w.asp_user2=?, w.asp_time2=GETDATE()"
+        jdbc.update("UPDATE w SET w.计划数量 = " + FormingPlan.qtySql("w.工序", "x.qty", "x.rate")
+                        + ", w.asp_user2=?, w.asp_time2=GETDATE()"
                         + " FROM dbo.wo_process_line w"
+                        + " CROSS APPLY (SELECT CAST(? AS decimal(18,4)) AS qty,"
+                        + " ISNULL((SELECT MAX(ISNULL(r.换算率,1)) FROM dbo.bs_route r"
+                        + " WHERE r.工艺路线编码=? AND r.工序名称=w.工序 AND ISNULL(r.asp_cancel,'N')<>'Y'),1) AS rate) x"
                         + " WHERE w.工单行id=? AND ISNULL(w.asp_cancel,'N')<>'Y'",
-                newQty, rt, user, rowId);
+                user, newQty, rt, rowId);
     }
 
     /**
@@ -368,7 +373,7 @@ public class ProcessTaskService {
                             + " 计划数量, 计划开工日期, 计划完工日期, 状态, 落实时间, asp_cancel, asp_user1, asp_time1)"
                             + " VALUES (?,?,?,?,?,NULL,?,?,?,?,NULL,N'N',?,GETDATE())",
                     childNo, childRowId, op, r.get("工序序"), line == null || line.isBlank() ? null : line,
-                    round(childQty * rate),
+                    round(FormingPlan.qty(op, childQty, rate)),
                     r.get("计划开工日期"), r.get("计划完工日期"),
                     seq == 1 ? "已落实" : "计划", user);
         }
@@ -817,7 +822,10 @@ public class ProcessTaskService {
         //   (各工序独立折算不累乘 / 四态含超产与待审 / 当前工序只认已审产出),两处必须同源。
         String route = String.valueOf(headObject(heads).getOrDefault("工艺路线", ""));
         double planQty = num(headObject(heads).get("计划数量"));
-        Map<String, Object> summary = stepsSummary(route, planQty, qty, pendQty, cnt);
+        // 整单详情仅在多行时另汇总成型计划。两个奇数行各有一根尾料，不能合在一起进整。
+        Double moldTotal = rowId == null && num(headObject(heads).get("工单行数")) > 1
+                ? processPlanQty(no, "成型") : null;
+        Map<String, Object> summary = stepsSummary(routeLines(route), planQty, qty, pendQty, cnt, moldTotal);
 
         Map<String, Object> head = new LinkedHashMap<>();
         if (!heads.isEmpty()) head.putAll(heads.get(0));
@@ -903,6 +911,11 @@ public class ProcessTaskService {
      */
     public Map<String, Object> stepsSummary(List<Map<String, Object>> lines, double basePlan,
             Map<String, Double> qty, Map<String, Double> pendQty, Map<String, Integer> cnt) {
+        return stepsSummary(lines, basePlan, qty, pendQty, cnt, null);
+    }
+
+    private Map<String, Object> stepsSummary(List<Map<String, Object>> lines, double basePlan,
+            Map<String, Double> qty, Map<String, Double> pendQty, Map<String, Integer> cnt, Double moldTotal) {
         Map<String, Double> q = qty == null ? Map.of() : qty;
         Map<String, Double> pend0 = pendQty == null ? Map.of() : pendQty;
         Map<String, Integer> c = cnt == null ? Map.of() : cnt;
@@ -920,7 +933,8 @@ public class ProcessTaskService {
             String op = String.valueOf(lines.get(i).get("工序名称")).trim();
             double rate = num(lines.get(i).get("换算率"));
             if (rate <= 0) rate = 1;
-            double stepPlan = round(basePlan * rate);   // 该道自己的计划量(独立折算,不累乘)
+            double stepPlan = moldTotal != null && "成型".equals(op)
+                    ? moldTotal : round(FormingPlan.qty(op, basePlan, rate));
             double qv = q.getOrDefault(op, 0d);
             double pend = pend0.getOrDefault(op, 0d);
             String st = (stepPlan > 0 && qv > stepPlan) ? "超产"
@@ -963,7 +977,7 @@ public class ProcessTaskService {
                 break;
             }
         }
-        double outBase = outRate == 0 ? outQty : outQty / outRate;   // 折成品(率>0)
+        double outBase = FormingPlan.finished(cur, outQty, outRate, basePlan);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("工序步骤", steps);
         out.put("当前工序", cur);
@@ -991,6 +1005,19 @@ public class ProcessTaskService {
      */
     public double processPlanQty(String plNo, String op) {
         if (!notBlank(plNo) || !notBlank(op)) return 0;
+        if ("成型".equals(op.trim())) {
+            double roots = 0;
+            for (var line : jdbc.queryForList("""
+                    SELECT p.pl_sl, MAX(r.换算率) AS rate FROM dbo.plang p
+                    LEFT JOIN dbo.bs_route r ON r.工艺路线编码=p.工艺路线 AND r.工序名称=N'成型'
+                      AND ISNULL(r.asp_cancel,'N')<>'Y'
+                    WHERE p.pl_no=? AND ISNULL(p.asp_cancel,'N')<>'Y' GROUP BY p.id,p.pl_sl
+                    """, plNo.trim())) {
+                double rate = num(line.get("rate"));
+                roots += FormingPlan.qty("成型", num(line.get("pl_sl")), rate > 0 ? rate : 1);
+            }
+            return round(roots);
+        }
         Double total = jdbc.queryForObject(
                 "SELECT ISNULL(SUM(ISNULL(pl_sl,0)),0) FROM dbo.plang WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'",
                 Double.class, plNo.trim());
@@ -1008,7 +1035,7 @@ public class ProcessTaskService {
             if (!op.trim().equals(String.valueOf(l.get("工序名称")).trim())) continue;
             double rate = num(l.get("换算率"));
             if (rate <= 0) rate = 1;
-            return round(base * rate);   // 该道**独立**折算(不累乘)
+            return round(base * rate);
         }
         return base;
     }
@@ -1089,7 +1116,7 @@ public class ProcessTaskService {
                 // 展示的车间与筛选口径同一处:硬归属 > 工序档案默认车间 > 路线 (2026-12-08)
                 s.put("生产车间", shopOf(str(r.get("工序")), str(r.get("生产车间"))));
                 s.put("限定车间", needShop != null);
-                s.put("计划数量", round(baseQty * rate));
+                s.put("计划数量", round(FormingPlan.qty(str(r.get("工序")), baseQty, rate)));
                 s.put("计划完工日期", head.get("交期"));
                 // 参与排产标识(2026-12-08):false 的工序(投料)不进工单排产路线表,只报工 + 选初始排产线
                 s.put("不排产", isUnscheduled(str(r.get("工序"))));
@@ -1270,7 +1297,7 @@ public class ProcessTaskService {
             //     算出来的值 —— 否则「排产数量 100 + 计划数量还是按 160 算」两边自相矛盾。
             double stepRate = num(rt.get("换算率"));
             if (stepRate <= 0) stepRate = 1;
-            p.put("计划数量", round(qty * stepRate));
+            p.put("计划数量", round(FormingPlan.qty(op, qty, stepRate)));
             // 不排产工序(投料,2026-12-08 用户口径):只报工 + 选初始排产线,不排计划日期,
             //   也不占下一道的日期链(下一道参与排产的工序从今天/上一道排产工序的完工日算)。
             if (unsched) {
