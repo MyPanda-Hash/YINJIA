@@ -89,13 +89,13 @@ public class WoPickRollbackTest {
         var buttons=ctx.getBean(ButtonService.class);
         var wo=jdbc.queryForMap("""
             SELECT TOP 1 p.pl_no wo,p.pl_xc line FROM dbo.plang p
-            WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND ISNULL(p.完工状态,N'')<>'Y' AND p.pl_sl>=100
+            WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND (生产限制)=N'' AND p.pl_sl>=100
               AND EXISTS(SELECT 1 FROM dbo.bs_asm_bom b WHERE b.产品编码=p.dm AND b.工序=N'组装'
                 AND ISNULL(b.asp_cancel,'N')<>'Y' AND b.标准用量>=1 AND ISNULL(b.计量单位,N'')<>N'' AND b.子件编码 NOT LIKE '%**TB%')
               AND NOT EXISTS (SELECT 1 FROM dbo.wo_pick_doc WHERE 工单号=p.pl_no)
               AND NOT EXISTS (SELECT 1 FROM dbo.bd_material_out WHERE 加工单号=p.pl_no)
             ORDER BY p.pl_no DESC,p.pl_xc
-            """);
+            """.replace("生产限制",ProductionOrderGuard.restrictionSql()));
         String no=wo.get("wo").toString();
         int line=((Number)wo.get("line")).intValue();
         var sheet=c.pickSheet(no,line).getData();

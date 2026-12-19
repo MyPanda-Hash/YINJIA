@@ -48,12 +48,12 @@ public class WoPickSubstituteRollbackTest extends WoPickRollbackTest {
         var buttons = ctx.getBean(ButtonService.class);
         var wo = db.queryForMap("""
                 SELECT TOP 1 pl_no wo,pl_xc line,dm product FROM dbo.plang p
-                WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND ISNULL(p.完工状态,N'')<>'Y'
+                WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND (生产限制)=N''
                   AND p.pl_sl>0 AND ISNULL(p.dm,'')<>'' AND p.pl_xc>0
                   AND NOT EXISTS(SELECT 1 FROM dbo.wo_pick_doc d WHERE d.工单号=p.pl_no)
                   AND NOT EXISTS(SELECT 1 FROM dbo.bd_material_out h WHERE h.加工单号=p.pl_no)
                 ORDER BY p.id DESC
-                """);
+                """.replace("生产限制",ProductionOrderGuard.restrictionSql()));
         var materials = db.queryForList("""
                 SELECT TOP 4 存货编码 FROM dbo.bs_inv i
                 WHERE ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(停用,0)=0 AND 状态=N'启用' AND 计量单位='kg'

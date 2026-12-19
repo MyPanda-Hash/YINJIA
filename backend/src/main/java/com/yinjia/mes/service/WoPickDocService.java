@@ -56,6 +56,12 @@ public class WoPickDocService {
     public static final String STATE_DONE = "已完成";
     public static final String STATE_VOID = "已作废";
 
+    /** 批量入口逐行捕获错误，每张混料申请的工单锁、取号、表头和明细各在同一个事务内。 */
+    @org.springframework.transaction.annotation.Transactional
+    public <T> T inMixOrderTransaction(java.util.function.Supplier<T> create) {
+        return create.get();
+    }
+
     // ── 完成方式(2026-12-11,方案 §2.4.2;数据键不翻译)──────────────────────────
     /** 组装批次 / 迁移前的老混料单:提交即完成 */
     public static final String FINISH_SUBMIT = "提交";

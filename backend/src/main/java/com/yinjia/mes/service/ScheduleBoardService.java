@@ -911,26 +911,16 @@ public class ScheduleBoardService {
             //   带 行id 或 工单行号 时只撤销那一行;都没有(旧调用)才退回整单撤销
             final Long row = resolvePickRowId(no, r);
             try {
-                // 已报工量(判"能不能撤销"):带 行id 时只算**该行**的报工(锚 scjl.gd_id → plang_pc.plang_id,
-                //   老数据没有 gd_id 时按(工单号+批次号)兜底);不带行id(旧调用)时算整单。
-                //   ⚠ SQL 写成"两个扁平子查询相加":深层嵌套(? IS NULL OR … IN (SELECT …))实测被 T-SQL 判语法错。
-                String reportedExpr = row == null
-                        ? "ISNULL((SELECT SUM(ISNULL(s.sl,0)) FROM dbo.scjl s WHERE s.gldh=p.pl_no"
-                          + " AND ISNULL(s.asp_cancel,'N')<>'Y'),0)"
-                        : "ISNULL((SELECT SUM(ISNULL(s.sl,0)) FROM dbo.scjl s"
-                          + "   JOIN dbo.plang_pc pc ON pc.id = s.gd_id"
-                          + "   WHERE s.gldh=p.pl_no AND pc.plang_id=? AND ISNULL(s.asp_cancel,'N')<>'Y'),0)"
-                          + " + ISNULL((SELECT SUM(ISNULL(s.sl,0)) FROM dbo.scjl s"
-                          + "   WHERE s.gldh=p.pl_no AND ISNULL(s.gd_id,0)=0 AND ISNULL(s.asp_cancel,'N')<>'Y'"
-                          + "     AND ISNULL(s.[批次号],N'')=ISNULL(p.[批次号],N'')),0)";
+                // 撤销排产连未审报工也要检查。选中一行时只检查能匹配该行的报工。
+                String reportedExpr = "ISNULL((SELECT SUM(ISNULL(s.sl,0)) FROM dbo.scjl s WHERE s.gldh=p.pl_no"
+                        + " AND ISNULL(s.asp_cancel,'N')<>'Y'"
+                        + (row == null ? "" : " AND " + WoReportService.ON_ROW) + "),0)";
                 String headSql = "SELECT p.id, ISNULL(p.pl_xc,0) AS pl_xc, ISNULL(p.scx,N'') AS scx, ISNULL(p.rk_sl,0) AS rk_sl,"
                         + " CASE WHEN " + CLOSED + " THEN 1 ELSE 0 END AS 已结案标志,"
                         + " (" + reportedExpr + ") AS 已报工"
-                        + " FROM dbo.plang p WHERE p.pl_no=? AND ISNULL(p.asp_cancel,'N')<>'Y'"
+                        + " FROM dbo.plang p WITH (UPDLOCK, ROWLOCK) WHERE p.pl_no=? AND ISNULL(p.asp_cancel,'N')<>'Y'"
                         + "   AND (? IS NULL OR p.id=?)";
-                List<Map<String, Object>> heads = row == null
-                        ? jdbc.queryForList(headSql, no, null, null)
-                        : jdbc.queryForList(headSql, row, no, row, row);
+                List<Map<String, Object>> heads = jdbc.queryForList(headSql, no, row, row);
                 if (heads.isEmpty()) throw new IllegalStateException(row == null ? "工单不存在:" + no : "该工单行不存在");
                 boolean any = false;
                 String blockReason = null;
@@ -944,6 +934,8 @@ public class ScheduleBoardService {
                 }
                 if (blockReason != null) throw new IllegalStateException(blockReason);
                 if (!any) throw new IllegalStateException("该单未排产(已在池中)");
+                for (var head : heads)
+                    ProductionClosure.requireReversible(jdbc,no,((Number)head.get("pl_xc")).intValue());
                 int n = row == null
                         ? jdbc.update("UPDATE dbo.plang SET scx=NULL, pl_man=NULL, lb=NULL,"
                                 + " asp_user2=?, asp_time2=GETDATE() WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'",

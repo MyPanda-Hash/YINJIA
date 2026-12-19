@@ -42,8 +42,11 @@ test('① 报工上下文按工艺路线列工序,台账只补线别/状态', ()
 test('② ProcessFlow.routeSteps 不做 DEFAULT_OPS 兜底', () => {
   assert.match(flow, /public static List<Step> routeSteps\(JdbcTemplate/, '必须有 routeSteps 入口')
   assert.match(flow, /routeLinesOnly\(jdbc, route\)/, 'routeSteps 取数只能走 routeLinesOnly(不兜底)')
-  // 兜底只发生在 steps() 那条路上
-  assert.match(flow, /private static List<Map<String, Object>> routeLines\(JdbcTemplate jdbc, String route\) \{[\s\S]*?routeLinesOnly[\s\S]*?for \(String op : DEFAULT_OPS\)/)
+  // routeSteps 只读实际路线，steps 遇到缺路线的旧单只允许用本行台账，不虚构工序。
+  assert.match(flow, /routeLinesOnly\(jdbc, route\), false\)/)
+  assert.match(flow, /if \(rls\.isEmpty\(\) && !allowLedger\) return new ArrayList/)
+  assert.match(flow, /for \(String op : ledger\.keySet\(\)\)/)
+  assert.doesNotMatch(flow, /for \(String op : DEFAULT_OPS\)/)
 })
 
 test('③ 前端工序卡:4 道及以上按两列排', () => {

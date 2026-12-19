@@ -156,6 +156,7 @@ public class WoPickProgressService {
         if (!jdbc.queryForList("SELECT TOP 1 id FROM dbo.wo_pick_line WHERE 单头id=? AND 实领数量>0 AND ISNULL(asp_cancel,'N')<>'Y'",
                 Long.class,id).isEmpty()) throw new IllegalStateException("还有未提交的数量，请先提交或清零");
         docs.markDone(id,WoPickDocService.FINISH_CLOSE,user);
+        ProductionClosure.retry(jdbc,d.woNo(),d.woLine(),user);
     }
 
     public void reopen(long id,String user) {

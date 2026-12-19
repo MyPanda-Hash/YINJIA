@@ -432,47 +432,15 @@ public final class WoInspGate {
      * `GD-2026-10-0007#1` 有 161 件成型报工,它算出来是 **0**,而门禁算出来是 **161**
      * ⇒ 「工序进度」与「门禁」对同一事实给出相反答案。凡按行 id 关联的地方都必须走这一份。</p>
      *
-     * @param rowId `plang.id`(工单行 id);传 null/0 时退化为「工单号 + 工序」的整单口径
+     * @param rowId 工单行 id，行不明确时没有可用的已审数量
      */
     public static double reportedQty(JdbcTemplate jdbc, String wo, Long rowId, String op) {
         if (wo == null || wo.isBlank() || op == null || op.isBlank()) return 0;
-        int xc = 0;
-        String batch = "";
-        boolean rowExists = false;
-        if (rowId != null && rowId > 0) {
-            List<Map<String, Object>> r = jdbc.queryForList(
-                    "SELECT ISNULL(pl_xc,0) AS xc, ISNULL([批次号],N'') AS batch FROM dbo.plang"
-                            + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", rowId);
-            if (!r.isEmpty()) {
-                rowExists = true;
-                xc = (int) num(r.get(0).get("xc"));
-                batch = str(r.get(0).get("batch"));
-            }
-        }
-        List<Object> args = new ArrayList<>();
-        args.add(wo.trim());
-        args.add(op);
-        StringBuilder cond = new StringBuilder();
-        if (rowExists) {                                       // ① 有效行 id 锚定(悬空 plang_id 必须落空)
-            cond.append(" OR pc.plang_id=?");
-            args.add(rowId);
-        }
-        if (xc > 0) {                                          // ② 工单行号(审核时写定,最可靠)
-            cond.append(" OR ISNULL(s.[工单行号],0)=?");
-            args.add(xc);
-        }
-        if (!batch.isEmpty()) {                                // ③ 批次兜底(空批次不比,防 ''='' 恒真)
-            cond.append(" OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'')=?)");
-            args.add(batch);
-        }
-        if (cond.length() == 0) return 0;
+        if (rowId == null || rowId <= 0) return 0;
         Double d = jdbc.queryForObject(
-                "SELECT ISNULL(SUM(ISNULL(s.sl,0)),0) FROM dbo.scjl s"
-                        + " LEFT JOIN dbo.plang_pc pc ON pc.id = s.gd_id"
-                        + " WHERE s.gldh=? AND s.gxdm=? AND ISNULL(s.wgzt,'N')='Y'"
-                        + "   AND ISNULL(s.asp_cancel,'N')<>'Y'"
-                        + "   AND (1=0" + cond + ")",
-                Double.class, args.toArray());
+                "SELECT ISNULL(SUM(ISNULL(s.sl,0)),0) FROM dbo.scjl s JOIN dbo.plang p ON p.pl_no=s.gldh"
+                        + " WHERE s.gldh=? AND s.gxdm=? AND p.id=? AND ISNULL(p.asp_cancel,'N')<>'Y' AND "
+                        + WoReportService.APPROVED_ON_ROW, Double.class, wo.trim(), op, rowId);
         return d == null ? 0 : round(d);
     }
 

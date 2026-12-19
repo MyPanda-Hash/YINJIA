@@ -78,7 +78,19 @@ final class MixWeigh extends MixData {
     int undo(long id, long expected, String user) {
         var addr = first(jdbc.queryForList("SELECT 工单号,工单行号 FROM dbo.wo_mixing_list WHERE id=?", id));
         if (addr == null || trim(user).isEmpty()) return 0;
-        lockLine(trim(addr.get("工单号")), intOf(addr.get("工单行号")));
+        String wo = trim(addr.get("工单号"));
+        int line = intOf(addr.get("工单行号"));
+        // 与投料相同的锁顺序。撤销草稿不受排产/结案限制，历史孤行仍可清理。
+        boolean linked = line > 0 && !wo.isEmpty() && jdbc.queryForList(
+                "SELECT id FROM dbo.plang WITH (UPDLOCK, ROWLOCK) WHERE pl_no=? AND pl_xc=?"
+                        + " AND ISNULL(asp_cancel,'N')<>'Y'", Long.class, wo, line).size() == 1;
+        lockLine(wo, line);
+        int changed = undoDraft(id, expected, user);
+        if (changed > 0 && linked) ProductionClosure.retry(jdbc, wo, line, user);
+        return changed;
+    }
+
+    private int undoDraft(long id, long expected, String user) {
         var row = first(jdbc.queryForList("SELECT asp_user1 FROM dbo.wo_mixing_list WHERE id=? AND 标记='N'"
                 + " AND ISNULL(单据编号,N'')=N'' AND ISNULL(asp_cancel,'N')<>'Y'",id));
         if (row == null) return 0;

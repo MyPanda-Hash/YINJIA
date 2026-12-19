@@ -548,28 +548,33 @@ public class MixScanService extends MixData {
     public Map<String, Object> confirmDoc(String docNo, String user) {
         String no = trim(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("请提供混料单号");
-        SemiReweigh.lockPot(jdbc, no);
-        // 旧单可能没有逐秤记录。新单复称尚未完成时，不能提前在混料记录上签名。
-        if (jdbc.queryForObject("SELECT COUNT(*) FROM dbo.wo_semi_weigh WHERE 混料单号=?"
+        // 最后一锅签名后工单可能随即结案。网络重试只读原签名，不再执行生产写入。
+        String confirmed = potSigner(no);
+        if (!confirmed.isEmpty()) return confirmation(no, confirmed, 0);
+        SemiReweigh.lockActivePot(jdbc, no);
+        // 旧版单秤提交也有成品件。未开始复称或整锅重称撤回后，没有待提交的秤次也不能签名。
+        if (jdbc.queryForList("SELECT TOP 1 id FROM dbo.wo_semi_print WHERE 混料单号=?"
+                + " AND ISNULL(asp_cancel,'N')<>'Y' AND 重量>0", no).isEmpty()
+                || jdbc.queryForObject("SELECT COUNT(*) FROM dbo.wo_semi_weigh WHERE 混料单号=?"
                 + " AND asp_cancel='N' AND 半成品件id IS NULL", Integer.class, no) > 0)
             throw new IllegalStateException("本锅仍在复称，请先完成称重提交");
         String signer = realNameOf(user);
         int n = jdbc.update("UPDATE dbo.wo_mixing_list SET 确认人 = ?, asp_user2 = ?, asp_time2 = ?"
-                        + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                        + " WHERE 单据编号 = ? AND 标记='Y' AND ISNULL(asp_cancel,'N') <> 'Y'"
                         + " AND LTRIM(RTRIM(ISNULL(确认人,N''))) = N''",
                 signer, user, factoryNow(), no);
-        String cur = first(jdbc.queryForList(
-                "SELECT TOP 1 确认人 FROM dbo.wo_mixing_list WHERE 单据编号 = ?", String.class, no));
-        if (n == 0 && (cur == null || cur.trim().isEmpty())) {
-            throw new IllegalArgumentException("没有找到混料单 " + no + "(或它已作废)");
-        }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("单据编号", no);
+        if (n > 0) ProductionClosure.afterMixConfirmation(jdbc, no, user);
+        return confirmation(no, n > 0 ? signer : potSigner(no), n);
+    }
 
-        out.put("确认人", realNameOf(cur));
-        out.put("更新行数", n);
-        out.put("是否已确认过", n == 0);
-        return out;
+    private String potSigner(String no) {
+        return trim(jdbc.queryForObject("SELECT MIN(LTRIM(RTRIM(ISNULL(确认人,N'')))) FROM dbo.wo_mixing_list"
+                + " WHERE 单据编号=? AND 标记='Y' AND ISNULL(asp_cancel,'N')<>'Y'", String.class, no));
+    }
+
+    private Map<String,Object> confirmation(String no, String signer, int changed) {
+        if (signer.isEmpty()) throw new IllegalArgumentException("没有找到混料单 " + no + "(或它已作废)");
+        return Map.of("单据编号", no, "确认人", realNameOf(signer), "更新行数", changed, "是否已确认过", changed == 0);
     }
 
     public List<Map<String, Object>> openDocs(String keyword) {
@@ -615,6 +620,7 @@ public class MixScanService extends MixData {
         String wo = trim(body.get("工单号"));
         int line = intOf(body.get("工单行号"));
         if (wo.isEmpty() || line < 1) throw new IllegalArgumentException("请指定工单行");
+        ProductionOrderGuard.requireActive(jdbc, wo, line);
         lockLine(wo,line);
         var old = weigh.replay(body,user);
         if (old != null) return old;
@@ -662,6 +668,7 @@ public class MixScanService extends MixData {
         String wo = trim(body.get("工单号"));
         int line = intOf(body.get("工单行号"));
         if (wo.isEmpty() || line < 1) throw new IllegalArgumentException("请指定工单行");
+        ProductionOrderGuard.requireActive(jdbc, wo, line);
         lockLine(wo,line);
         var draft = draftRows(wo,line);
         if (draft.isEmpty()) throw new IllegalStateException("本锅还没有确认过的料");

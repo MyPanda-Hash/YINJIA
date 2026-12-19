@@ -16,6 +16,7 @@ public class MixDemandFlowTest {
 
     private static class Db extends JdbcTemplate {
         final List<Double> issues = new ArrayList<>();
+        String restriction = "";
 
         @Override public List<Map<String,Object>> queryForList(String sql, Object... args) {
             if (sql.contains("JOIN dbo.bs_route")) {
@@ -24,9 +25,10 @@ public class MixDemandFlowTest {
             }
             if (sql.contains("FROM dbo.plang")) {
                 check(args[0].equals("GD") && args[1].equals(3), sql);
+                if (sql.contains("AS 生产限制")) return List.of(Map.of("生产限制", restriction));
                 return sql.contains("AS 行id")
-                        ? List.of(Map.of("行id", 310, "工单号", "GD", "工单行号", 3, "排产数量", 1000, "物料编码", "A"))
-                        : List.of(Map.of("id", 310, "pl_no", "GD", "pl_xc", 3, "pl_sl", 1000, "dm", "A"));
+                        ? List.of(Map.of("行id", 310, "工单号", "GD", "工单行号", 3, "排产数量", 1000, "生产线", "成型1", "物料编码", "A"))
+                        : List.of(Map.of("id", 310, "pl_no", "GD", "pl_xc", 3, "pl_sl", 1000, "scx", "成型1", "dm", "A"));
             }
             if (sql.equals(MixScanService.DONE_QTY_SQL)) return List.of(Map.of("code", "M", "q", 2.06));
             return List.of();
@@ -105,8 +107,16 @@ public class MixDemandFlowTest {
         var hit = scan.scanMaterial("GD", 3, "B", 0, "L", "M");
         check(hit.get("原物料编号").equals("M") && hit.get("替代规则ID").equals(9L), hit);
         check(hit.get("整单应投").equals(12.79d) && hit.get("本批应投").equals(10.73d), hit);
-        var batch = pick(db, recipe).createBatch(Map.of("打印", false,
-                "items", List.of(Map.of("woNo", "GD", "line", 3, "kind", "混料")))).getData();
+        var controller = pick(db, recipe);
+        var body = Map.<String,Object>of("打印", false, "items", List.of(Map.of("woNo", "GD", "line", 3, "kind", "混料")));
+        for (var reason : List.of("未排产", "已结案")) {
+            db.restriction = reason;
+            var rejected = controller.createBatch(body).getData();
+            check(rejected.get("失败数").equals(1) && rejected.get("失败").toString().contains(reason)
+                    && db.issues.isEmpty(), rejected);
+        }
+        db.restriction = "";
+        var batch = controller.createBatch(body).getData();
         check(batch.get("成功数").equals(1) && db.issues.equals(List.of(12.79d)), batch);
         check(recipe.usages.equals(List.of(1d, 1d, 0.5d)), recipe.usages);
         System.out.println("[PASS] MixDemandFlowTest");

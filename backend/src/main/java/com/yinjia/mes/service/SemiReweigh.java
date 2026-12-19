@@ -16,17 +16,37 @@ final class SemiReweigh {
         this.jdbc = jdbc;
     }
 
-    /** 同一锅的追加、撤回、提交、签名共用一把数据库行锁，跨设备也不能越过最后一秤。 */
-    static void lockPot(JdbcTemplate jdbc, String no) {
+    private static Map<String,Object> pot(JdbcTemplate jdbc, String no, boolean lock) {
         if (no.isEmpty() || no.length() > 60) throw new IllegalArgumentException("请提供有效混料单号");
-        if (jdbc.queryForList("SELECT TOP 1 id FROM dbo.wo_mixing_list WITH (UPDLOCK,ROWLOCK)"
-                + " WHERE 单据编号=? AND 标记='Y' AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id", no).isEmpty())
-            throw new IllegalArgumentException("没有找到已提交的混料单 " + no);
+        var row = first(jdbc.queryForList("SELECT TOP 1 id,工单号,工单行号,工单行id FROM dbo.wo_mixing_list"
+                + (lock ? " WITH (UPDLOCK,ROWLOCK)" : "")
+                + " WHERE 单据编号=? AND 标记='Y' AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id", no));
+        if (row == null) throw new IllegalArgumentException("没有找到已提交的混料单 " + no);
+        return row;
     }
 
-    private String lockDraft(Map<String,Object> body) {
+    /** 先锁工单行，再锁锅并复核归属。老单无行号时只按物理行 id 或唯一有效行补定位。 */
+    static int lockActivePot(JdbcTemplate jdbc, String no) {
+        var row = pot(jdbc, no, false);
+        String wo = trim(row.get("工单号"));
+        int line = intOf(row.get("工单行号"));
+        if (line <= 0) {
+            long id = longOf(row.get("工单行id"));
+            var lines = jdbc.queryForList("SELECT TOP 2 pl_xc FROM dbo.plang WHERE pl_no=?"
+                    + " AND ISNULL(asp_cancel,'N')<>'Y' AND (?<=0 OR id=?)", Integer.class, wo, id, id);
+            if (lines.size() != 1 || lines.getFirst() == null)
+                throw new IllegalStateException("请指定工单行");
+            line = lines.getFirst();
+        }
+        ProductionOrderGuard.requireActive(jdbc, wo, line);
+        if (!row.equals(pot(jdbc, no, true))) throw new IllegalStateException("本锅已变动，请刷新后再操作");
+        return line;
+    }
+
+    private String lockDraft(Map<String,Object> body, boolean undo) {
         String no = trim(body.get("混料单号"));
-        lockPot(jdbc, no);
+        if (undo) pot(jdbc, no, true); // 允许撤回本人尚未提交的最后一秤
+        else lockActivePot(jdbc, no);
         if (!jdbc.queryForList("SELECT TOP 1 id FROM dbo.wo_semi_print"
                 + " WHERE 混料单号=? AND ISNULL(asp_cancel,'N')<>'Y'",no).isEmpty())
             throw new IllegalStateException("本锅已完成复称，请刷新查看成品");
@@ -78,7 +98,7 @@ final class SemiReweigh {
         if (key.isEmpty() || key.length() > 80 || !(body.get("最后行id") instanceof Number))
             throw new IllegalArgumentException("请刷新页面后重新称重");
         var weight = positiveWeight(body.get("重量"));
-        String no = lockDraft(body);
+        String no = lockDraft(body, false);
         var old = first(jdbc.queryForList("SELECT 混料单号,重量,asp_user1,asp_cancel FROM dbo.wo_semi_weigh WHERE 请求号=?", key));
         var weights = current(no);
         if (old != null) {
@@ -94,7 +114,7 @@ final class SemiReweigh {
     }
 
     Map<String,Object> undoLast(Map<String,Object> body, String user) {
-        String no = lockDraft(body);
+        String no = lockDraft(body, true);
         long id = longOf(body.get("行id"));
         if (id <= 0) throw new IllegalArgumentException("请指定要撤回的复称记录");
         current(no).requireLast(id);

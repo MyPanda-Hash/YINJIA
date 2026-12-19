@@ -47,14 +47,8 @@ public final class ProcessFlow {
     /** 浮点容差(数量比较统一用这个) */
     public static final double EPS = 0.0001;
 
-    /** 超产容差:可报上限 = 可加工量 × 1.01(沿用 2026 以来的 1% 现场容差) */
+    /** 计划允许超产 1%，后道仍受上道实际流入限制。 */
     public static final double OVER = 1.01;
-
-    /**
-     * 路线缺失时的兜底工序顺序 —— 与 {@code ProcessTaskService.PROCESS_ORDER} 同一个值。
-     * ⚠ 两处必须同值(那边是 private 常量),改工序口径时一起改。
-     */
-    private static final String[] DEFAULT_OPS = {"混料", "成型", "切炭", "组装", "装箱"};
 
     /**
      * 一道工序的按量派生结果。
@@ -90,16 +84,15 @@ public final class ProcessFlow {
             return full(plSl) ? "已完工" : "已落实";
         }
 
-        /**
-         * 本道**可报上限**(工序口径,含 1% 超产容差)。
-         *
-         * <p>首道:可加工量 = pl_sl × rate = 计划量 ⇒ 与历史口径完全一致(计划量 × 1.01);
-         * 后道:可加工量 = 上一道已审折成品 × 本道换算率 ⇒ 只能报到"前道真正流下来的量"。
-         * 无流入(≤0)时按计划量兜底 —— 此时由「不跳序」校验先给出可读提示,不会走到数量校验。
-         */
+        /** 含 1% 超产容差的计划上限。零流入时不以计划量替代。 */
         public double reportCap() {
-            double base = avail > EPS ? Math.min(planQty > EPS ? planQty : Double.MAX_VALUE, avail) : planQty;
-            return base > 0 ? base * OVER : 0;
+            if (avail <= EPS) return 0;
+            return (planQty > EPS ? Math.min(planQty, avail) : avail) * OVER;
+        }
+
+        /** 首道流入来自排产，可用计划容差。后道最多消耗前道实际流入，不能逐道放大。 */
+        double reportLimit(boolean first) {
+            return first ? reportCap() : Math.min(reportCap(), avail);
         }
     }
 
@@ -109,39 +102,37 @@ public final class ProcessFlow {
      * @param plNo  工单号
      * @param rowId 工单行 id({@code plang.id});null/0 时退化为整单口径(兼容历史调用)
      * @param plSl  本行排产数量(成品口径)
-     * @param route 本行工艺路线编码(可空 ⇒ 兜底 {@link #DEFAULT_OPS})
+     * @param route 本行工艺路线编码，历史单无有效路线时按本行预排台账顺序
      */
     public static List<Step> steps(JdbcTemplate jdbc, String plNo, Long rowId, double plSl, String route) {
-        // 数据侧只做"取数",算式统一走下面的纯计算重载(两处不可能出现两套公式)
-        return stepsOf(jdbc, plNo, rowId, plSl, routeLines(jdbc, route));
+        return stepsOf(jdbc, plNo, rowId, plSl, routeLinesOnly(jdbc, route), true);
     }
 
     /**
-     * **只按路线算**(不做 {@link #DEFAULT_OPS} 兜底):路线为空/编码查不到明细 ⇒ 空表。
-     *
-     * <p>给「必须知道这条路线上到底有哪几道」的调用方用 —— 例:{@code WorkReportController.context}
-     * 用**路线**当手机报工页的工序清单(2026-12-04),而不是只读预排台账 {@code wo_process_line}。
-     * 为什么不能直接用 {@link #steps}:路线缺失时它会兜底成「混料/成型/切炭/组装/装箱」五道,
-     * 页面就会凭空多出根本没排过的工序;台账才是有没有一个工序的可靠判据,路线缺失时调用方
-     * 退回台账口径即可。
+     * 只按路线算。路线为空或编码查不到明细时返回空表，手机报工页自行展示历史台账。
      *
      * @see #steps(JdbcTemplate, String, Long, double, String)
      */
     public static List<Step> routeSteps(JdbcTemplate jdbc, String plNo, Long rowId, double plSl, String route) {
-        return stepsOf(jdbc, plNo, rowId, plSl, routeLinesOnly(jdbc, route));
+        return stepsOf(jdbc, plNo, rowId, plSl, routeLinesOnly(jdbc, route), false);
     }
 
     /** 取数(已审报工 / 台账计划量)+ 纯计算 —— {@link #steps} 与 {@link #routeSteps} 共用 */
     private static List<Step> stepsOf(JdbcTemplate jdbc, String plNo, Long rowId, double plSl,
-                                      List<Map<String, Object>> rls) {
+                                      List<Map<String, Object>> rls, boolean allowLedger) {
         if (plNo == null || plNo.isBlank()) return new ArrayList<>();
-        if (rls == null || rls.isEmpty()) return new ArrayList<>();
+        if (rls.isEmpty() && !allowLedger) return new ArrayList<>();
+        Map<String, Double> ledger = ledgerPlanQty(jdbc, plNo.trim(), rowId);
+        // 有路线优先按路线。旧单只认台账里实际存在的工序，无换算率沿用 1。
+        if (rls.isEmpty()) {
+            for (String op : ledger.keySet()) rls.add(Map.of("工序名称", op, "换算率", 1));
+        }
         Map<String, Double> done = new LinkedHashMap<>();
         for (Map<String, Object> line : rls) {
             String op = str(line.get("工序名称"));
             if (!op.isEmpty()) done.put(op, WoInspGate.reportedQty(jdbc, plNo.trim(), rowId, op));
         }
-        return steps(rls, plSl, ledgerPlanQty(jdbc, plNo.trim(), rowId), done);
+        return steps(rls, plSl, ledger, done);
     }
 
     /**
@@ -317,9 +308,7 @@ public final class ProcessFlow {
         for (Map<String, Object> r : jdbc.queryForList(
                 "SELECT p.id AS pid, ISNULL(s.gxdm,N'') AS op, SUM(ISNULL(s.sl,0)) AS qty"
                         + " FROM dbo.plang p JOIN dbo.scjl s ON s.gldh = p.pl_no"
-                        + "   AND ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.wgzt,'N')='Y'"
-                        + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id = s.gd_id AND pc.plang_id = p.id)"
-                        + "        OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'')=ISNULL(p.[批次号],N'')))"
+                        + "   AND " + WoReportService.APPROVED_ON_ROW
                         + " WHERE p.id IN (" + placeholders(ids.size()) + ")"
                         + " GROUP BY p.id, s.gxdm", ids.toArray())) {
             Object pid = r.get("pid");
@@ -382,27 +371,16 @@ public final class ProcessFlow {
      */
     public static void assertNoNegativeWip(List<Step> steps, double plSl, String plNo) {
         if (steps == null) return;
-        for (Step s : steps) {
-            if (s.done() > s.avail() + EPS && s.done() > EPS) {
+        for (int i = 0; i < steps.size(); i++) {
+            Step s = steps.get(i);
+            // 首道按允许的超产量校验，否则首道合法超产会卡住任意后道的弃审。
+            double available = i == 0 ? s.reportLimit(true) : s.avail();
+            if (s.done() > available + EPS && s.done() > EPS) {
                 throw new IllegalStateException("不能弃审/作废:工单 " + plNo + " 的「" + s.op()
-                        + "」已审报工 " + trim(s.done()) + " 超过上道流下来的可加工量 " + trim(s.avail())
+                        + "」已审报工 " + trim(s.done()) + " 超过可加工量 " + trim(available)
                         + ",请先弃审/作废该道报工");
             }
         }
-    }
-
-    /** 本行路线:工序名称 + 换算率(空路线 → {@link #DEFAULT_OPS},换算率一律 1) */
-    private static List<Map<String, Object>> routeLines(JdbcTemplate jdbc, String route) {
-        List<Map<String, Object>> lines = routeLinesOnly(jdbc, route);
-        if (lines.isEmpty()) {
-            for (String op : DEFAULT_OPS) {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("工序名称", op);
-                m.put("换算率", 1);
-                lines.add(m);
-            }
-        }
-        return lines;
     }
 
     /** 路线明细**原样**(空路线/编码查不到明细 ⇒ 空表,不兜底) */

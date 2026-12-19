@@ -338,6 +338,7 @@ public class WorkOrderListController {
 
     /** 结案/取消结案:plang.ja=Y/N(参考库 T/Y 归一);留痕 yj_usage_log */
     @PostMapping("/workOrderList/close")
+    @org.springframework.transaction.annotation.Transactional
     public ApiResult<Map<String, Object>> close(@RequestBody Map<String, Object> body) {
         perm.requirePanelViewAny(CLOSE_ENTRIES);
         boolean close = !"false".equals(String.valueOf(body.get("结案")));
@@ -357,11 +358,11 @@ public class WorkOrderListController {
                     // 结案必须**入库完成**(入库量 ≥ 排产量);未入库点结案直接被拦并说明差额。
                     // 2026-12-09 补工单:欠产行由**补工单**承接后,「入库 + 补产计划量 ≥ 排产」也算闭环
                     //   (与 PlangClose.closed / syncCloseState 同一口径,三处不许各写一份)。
-                    Map<String, Object> q = jdbc.queryForMap("SELECT ISNULL(p.pl_sl,0) AS pl_sl, ISNULL(p.rk_sl,0) AS rk_sl,"
+                    Map<String, Object> q = jdbc.queryForMap("SELECT p.id,ISNULL(p.pl_sl,0) AS pl_sl, ISNULL(p.rk_sl,0) AS rk_sl,"
                                     + " (SELECT ISNULL(SUM(rc.pl_sl),0) FROM dbo.plang rc"
                                     + "   WHERE ISNULL(rc.[是否补工单],N'N')=N'Y' AND rc.[补工单来源行id]=p.id"
                                     + "     AND ISNULL(rc.asp_cancel,'N')<>'Y') AS rep_qty"
-                                    + " FROM dbo.plang p WHERE p.comm=? AND p.pl_no=? AND p.pl_xc=?"
+                                    + " FROM dbo.plang p WITH (UPDLOCK, ROWLOCK) WHERE p.comm=? AND p.pl_no=? AND p.pl_xc=?"
                                     + " AND ((? = N'' AND p.[批次号] IS NULL) OR p.[批次号] = ?)"
                                     + " AND ISNULL(p.asp_cancel,'N')<>'Y'",
                             k.comm(), k.no(), k.xc(), k.batch(), k.batch());
@@ -373,6 +374,7 @@ public class WorkOrderListController {
                                 + (repQty > 0.0001 ? " + 补产 " + repQty : "")
                                 + " / 排产 " + plQty + ";入库完成后系统自动/手工结案,欠产请先建补工单)");
                     }
+                    com.yinjia.mes.service.ProductionClosure.requireReady(jdbc, ((Number) q.get("id")).longValue());
                 }
                 // 2026-10-19:结案/取消结案**同时盖 asp_user2/asp_time2** ‑‑ 此前只写 yj_usage_log,
                 //   导致"这行到底谁结的"在 plang 上看不出来(巡检/体检只能靠 yj_usage_log 反查)。

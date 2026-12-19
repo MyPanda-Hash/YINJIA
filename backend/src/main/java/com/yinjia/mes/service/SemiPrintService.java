@@ -211,10 +211,10 @@ public class SemiPrintService {
     public Map<String, Object> docOf(String docNo) {
         String no = trim(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("请提供混料单号");
-        return docOf(no, reweigh.current(no));
+        return docOf(no, reweigh.current(no), 0);
     }
 
-    private Map<String,Object> docOf(String no, SemiReweigh.Weights weights) {
+    private Map<String,Object> docOf(String no, SemiReweigh.Weights weights, int activeLine) {
         // 物料水分(2026-12-11 起在本页称重提交时填):库里有这一列才查,缺列照常开单据(称重时会明确报缺列)
         boolean hasMoisture = moistureCol();
         List<Map<String, Object>> heads = jdbc.queryForList(
@@ -225,7 +225,7 @@ public class SemiPrintService {
         if (heads.isEmpty()) throw new IllegalArgumentException("没有找到混料单 " + no + "(半成品打印按混料单号归档)");
         String woNo = trim(heads.get(0).get("工单号"));
         String moisture = hasMoisture ? trim(heads.get(0).get("moisture")) : "";
-        int woLine = intOf(heads.get(0).get("工单行号"));
+        int woLine = activeLine > 0 ? activeLine : intOf(heads.get(0).get("工单行号"));
         Map<String, Object> woRow = new LinkedHashMap<>();
         woRow.put("工单号", woNo);
         woRow.put("工单行号", woLine);
@@ -330,7 +330,7 @@ public class SemiPrintService {
     public Map<String, Object> weigh(Map<String, Object> body, String user) {
         String docNo = trim(body.get("混料单号"));
         if (docNo.isEmpty()) throw new IllegalArgumentException("请先扫混料单/从列表进入一张单据");
-        SemiReweigh.lockPot(jdbc, docNo);
+        int activeLine = SemiReweigh.lockActivePot(jdbc, docNo);
         var weights = reweigh.current(docNo);
         BigDecimal weight = weights.finalWeight(body);
         if (weight.precision() > 14) throw new IllegalArgumentException("复称合计超过可记录范围");
@@ -339,7 +339,7 @@ public class SemiPrintService {
                     + " tools/migrate-mix-record-params-20261206.sql(这一格现在必填,不能不落库)");
         }
 
-        Map<String, Object> doc = docOf(docNo, weights);
+        Map<String, Object> doc = docOf(docNo, weights, activeLine);
         // 🔴 2026-12-11 用户口径:「这个水分是混完料才能填的」⇒ 物料水分从「提交本锅」挪到**这一页**,
         // 并且改成**必填**(混完料的成品就在秤上,测了水分随称重一起落库)。
         // 兼容:老版本 App 仍是在「提交本锅」时填的(单据上已有值)⇒ 没带就用库里那个,不逼人重填。
@@ -398,12 +398,16 @@ public class SemiPrintService {
         if (id <= 0) return 0;
         String no = MixData.first(jdbc.queryForList("SELECT 混料单号 FROM dbo.wo_semi_print WHERE id=?",String.class,id));
         if (no == null) throw new IllegalStateException("该件不存在，不能重新过秤");
-        SemiReweigh.lockPot(jdbc, no);
+        SemiReweigh.lockActivePot(jdbc, no);
         int deleted = jdbc.update("UPDATE dbo.wo_semi_print SET asp_cancel='Y',asp_user2=?,asp_time2=GETDATE() WHERE id = ?"
                 + " AND ISNULL(asp_cancel,'N') <> 'Y' AND ISNULL(领料单号,N'') = N''"
                 + " AND NOT EXISTS (SELECT 1 FROM dbo.wo_frame_label WHERE 半成品件id=?)", user,id,id);
         if (deleted == 0) throw new IllegalStateException("该件已领走、已灌料或不存在，不能重新过秤");
         reweigh.cancel(id,user);
+        // 旧签名只对撤回前的重量和水分有效。与作废件和复称流水同一事务，重称后必须重新确认。
+        jdbc.update("UPDATE dbo.wo_mixing_list SET 确认人=NULL,asp_user2=?,asp_time2=?"
+                + " WHERE 单据编号=? AND 标记='Y' AND ISNULL(asp_cancel,'N')<>'Y' AND 确认人 IS NOT NULL",
+                user, MixData.factoryNow(), no);
         return deleted;
     }
 

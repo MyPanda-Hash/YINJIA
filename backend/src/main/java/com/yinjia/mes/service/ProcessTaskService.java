@@ -536,20 +536,22 @@ public class ProcessTaskService {
 
     private void applyReport(String panelCode, String repNo, String user, int sign) {
         if (!"WO_REPORT".equals(panelCode)) return;
-        // 行级(2026-10-15):报工行带 gd_id(=plang_pc.id → plang.id)与批次号,用来定位**唯一工单行**
+        // 与可报量和入库共用行定位，缺少排产锚点时仅接受明确行号或唯一非空批次。
         List<Map<String, Object>> reps = jdbc.queryForList(
-                "SELECT ISNULL(gldh,N'') AS 工单号, ISNULL(gxdm,N'') AS 工序, ISNULL(sl,0) AS 报工数量,"
-                        + " ISNULL(gd_id,0) AS gd_id, ISNULL([批次号],N'') AS 批次号"
-                        + " FROM dbo.scjl WHERE [报工单号]=? AND ISNULL(asp_cancel,'N')<>'Y'"
-                        + (sign > 0 ? " AND ISNULL(wgzt,'N')='Y'" : ""), repNo);
+                "SELECT s.gldh AS 工单号,s.gxdm AS 工序,s.sl AS 报工数量,"
+                        + " (SELECT MIN(p.id) FROM dbo.plang p WITH (UPDLOCK,ROWLOCK)"
+                        + " WHERE p.pl_no=s.gldh AND ISNULL(p.asp_cancel,'N')<>'Y' AND " + WoReportService.ON_ROW
+                        + " HAVING COUNT(*)=1) AS 工单行id FROM dbo.scjl s"
+                        + " WHERE s.[报工单号]=? AND ISNULL(s.asp_cancel,'N')<>'Y'"
+                        + (sign > 0 ? " AND s.wgzt='Y'" : ""), repNo);
         for (Map<String, Object> r : reps) {
             String wo = String.valueOf(r.get("工单号")).trim();
             String op = String.valueOf(r.get("工序")).trim();
             double qty = num(r.get("报工数量")) * sign;
             if (wo.isEmpty() || op.isEmpty() || qty == 0) continue;
-            // 本行唯一身份只经 gd_id→plang_pc.plang_id；无锚报告不再按批次猜测
-            Long rowId = rowIdOfReport(wo, num(r.get("gd_id")), null);
-             if (rowId == null) throw new IllegalStateException("报工缺少工单行锚点,不能回写工序任务");
+            if (!(r.get("工单行id") instanceof Number idValue))
+                throw new IllegalStateException("报工缺少唯一工单行，不能回写工序任务");
+            Long rowId = idValue.longValue();
             // 🔴 2026-11-11 按量流转:**弃审/作废先把"负在制"挡住**,再做按量重算(可回退)。
             //   为什么必须挡:前道弃审会把可加工量收回去;下游若已把那些量做掉,账就变成
             //   「做出来的比流下来的多」。整笔操作在一个事务里(@Transactional callButton),
@@ -564,8 +566,8 @@ public class ProcessTaskService {
             applyNextProcess(wo, rowId, user);
             List<Map<String, Object>> tasks = jdbc.queryForList(
                     "SELECT id, ISNULL(计划数量,0) AS 计划数量, ISNULL(完成数量,0) AS 完成数量, ISNULL(状态,N'') AS 状态"
-                            + " FROM dbo.wo_progress WHERE 单据编号=? AND 工序=? AND ISNULL(asp_cancel,'N')<>'Y'"
-                            + " ORDER BY ISNULL(工序序,0), id", wo, op);
+                            + " FROM dbo.wo_progress WHERE 单据编号=? AND 工单行id=? AND 工序=? AND ISNULL(asp_cancel,'N')<>'Y'"
+                            + " ORDER BY ISNULL(工序序,0), id", wo, rowId, op);
             double left = qty;
             for (Map<String, Object> t : tasks) {
                 if (left == 0) break;
@@ -1450,20 +1452,13 @@ public class ProcessTaskService {
     private void applyRowPlanQty(Object rowId, String no, double qty, String user) {
         if (rowId == null) return;
         Map<String, Object> cur = jdbc.queryForMap(
-                "SELECT ISNULL(pl_sl,0) AS pl_sl, ISNULL(rk_sl,0) AS rk_sl FROM dbo.plang WHERE id=?", rowId);
+                "SELECT ISNULL(pl_sl,0) AS pl_sl, ISNULL(rk_sl,0) AS rk_sl, [工艺路线] FROM dbo.plang WHERE id=? AND pl_no=?", rowId, no);
         if (Math.abs(num(cur.get("pl_sl")) - qty) < 0.0001) return;          // 数量未变:不写库不留痕
         double rk = num(cur.get("rk_sl"));
         if (rk > qty + 0.0001)
             throw new IllegalStateException("排产数量 " + trimQty(qty) + " 小于该行已入库数量 " + trimQty(rk)
                     + ",不能改小(请先处理入库单)");
-        // 已审报工量(锚 scjl.gd_id → plang_pc.plang_id;老数据 gd_id 为空时按本行批次号兜底)
-        double done = num(jdbc.queryForObject(
-                "SELECT ISNULL(SUM(ISNULL(s.sl,0)),0) FROM dbo.scjl s"
-                        + " WHERE ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.wgzt,'N')='Y'"
-                        + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=s.gd_id AND pc.plang_id=?)"
-                        + "        OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'')="
-                        + "            (SELECT ISNULL([批次号],N'') FROM dbo.plang WHERE id=?)))",
-                Double.class, rowId, rowId));
+        double done = WoReportService.completed(jdbc, no, rowId, nz(cur.get("工艺路线")), num(cur.get("pl_sl"))).finished();
         if (done > qty + 0.0001)
             throw new IllegalStateException("排产数量 " + trimQty(qty) + " 小于该行已完成报工量 " + trimQty(done)
                     + ",不能改小(请先处理报工单)");
@@ -1930,59 +1925,10 @@ public class ProcessTaskService {
         }
     }
 
-    /**
-     * 结案重算(**按工单行**:工单号 + 工单行号) —— 用户口径 2026-10-15:
-     * 「当最后**组装成品检验完成入库后**才显示结案」。
-     *
-     * <p>判据(两个都满足才 ja='Y',任一不满足回 'N'):
-     * <ol><li>该行的**组装成品检验单已审核通过**(qc_asm_insp_head 存活 + yj_doc_status.shr 非空且未作废/中止);
-     *     行级取 工单行号=本行,老检验单没有行号列时退回该行产生的报工单号;</li>
-     * <li>**入库数量达标**:rk_sl ≥ pl_sl(排产数量,>0)。</li></ol>
-     *
-     * <p>⚠ 只在**入库单 / 组装成品检验单**的审核与弃审时调用(见 ManuWritebackService / ButtonService),
-     * 不做全库批量重算 —— 这样存量里人工结案的单不会因为本次改动被莫名打开,行为只在该两事件上改变。
-     *
-     * @return 该行重算后的 ja 值
-     */
+    /** 数量、计划要求的检验和已发生的领退料、混料业务均满足后按行结案。 */
     @Transactional
     public String syncCloseState(long rowId, String user) {
-        List<Map<String, Object>> rs = jdbc.queryForList(
-                // 2026-12-09 补工单:补产计划量也算进结案闭环(见 PlangClose.replenishedQty)——
-                //   欠产行(入库 900 / 排产 919)建了补工单后,原单才允许自动结案。
-                "SELECT p.id, p.pl_no, ISNULL(p.pl_xc,0) AS xc, ISNULL(p.pl_sl,0) AS pl_sl, ISNULL(p.rk_sl,0) AS rk_sl,"
-                        + " ISNULL(p.[批次号],N'') AS 批次号,"
-                        + " (SELECT ISNULL(SUM(rc.pl_sl),0) FROM dbo.plang rc"
-                        + "   WHERE ISNULL(rc.[是否补工单],N'N')=N'Y' AND rc.[补工单来源行id]=p.id"
-                        + "     AND ISNULL(rc.asp_cancel,'N')<>'Y') AS 补产数量"
-                        + " FROM dbo.plang p WHERE p.id=? AND ISNULL(p.asp_cancel,'N')<>'Y'",
-                rowId);
-        if (rs.isEmpty()) return null;
-        Map<String, Object> r = rs.get(0);
-        String no = String.valueOf(r.get("pl_no"));
-        int xc = ((Number) r.get("xc")).intValue();
-        double plan = num(r.get("pl_sl"));
-        double inQty = num(r.get("rk_sl"));
-        double replenishQty = num(r.get("补产数量"));
-        String batch = String.valueOf(r.get("批次号"));
-        boolean inOk = plan > 0 && inQty + replenishQty >= plan - 0.0001;
-        // 组装成品检验:存活 + 已审核(shr 非空)+ 未作废/中止
-        Integer asm = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM dbo.qc_asm_insp_head h"
-                        + " JOIN dbo.yj_doc_status s ON s.panel_code='QC_ASM_INSP' AND s.doc_no=h.[单据编号]"
-                        + " WHERE h.[工单号]=? AND ISNULL(h.asp_cancel,'N')<>'Y'"
-                        + "   AND s.shr IS NOT NULL AND ISNULL(s.canceled,'N')<>'Y' AND ISNULL(s.stopped,'N')<>'Y'"
-                        // 行级:检验单带本行行号;2026-10-15 前的老单无行号,退回按本行批次
-                        // ⚠ 批次兜底**必须要求批次非空** —— 否则两边批次都是空串时 `'' = ''` 恒真,
-                        //   会误命中任意一张"无行号且无批次"的旧检验单 ⇒ 把没检验的工单错误结案(2026-10-15 自查发现)
-                        + "   AND (ISNULL(h.[工单行号],0) = ?"
-                        + "        OR (ISNULL(h.[工单行号],0) = 0 AND ISNULL(h.[批次号],N'') <> N''"
-                        + "            AND ISNULL(h.[批次号],N'') = ?))",
-                Integer.class, no, xc, batch);
-        boolean asmOk = asm != null && asm > 0;
-        String ja = (asmOk && inOk) ? "Y" : "N";
-        jdbc.update("UPDATE dbo.plang SET ja=?, asp_user2=?, asp_time2=GETDATE() WHERE id=?", ja, user, rowId);
-        WorkOrderScheduleRecord.sync(jdbc, rowId, user);
-        return ja;
+        return ProductionClosure.sync(jdbc,rowId,user);
     }
 
     /**
@@ -2005,24 +1951,6 @@ public class ProcessTaskService {
     @Transactional
     public void syncWorkOrderState(String plNo, String user) {
         syncWorkOrderState(plNo, null, user);
-    }
-
-    /** 报工行 → 工单行id(plang.id):经 gd_id(=plang_pc.id)锚定;老数据按(工单号+批次号)恰命中 1 行兜底 */
-    private Long rowIdOfReport(String wo, double gdId, String batch) {
-        if (gdId > 0) {
-            List<Long> r = jdbc.queryForList(
-                    "SELECT TOP 1 pc.plang_id FROM dbo.plang_pc pc"
-                            + " JOIN dbo.plang p ON p.id = pc.plang_id AND ISNULL(p.asp_cancel,'N')<>'Y'"
-                            + " WHERE pc.id=?", Long.class, (long) gdId);
-            if (!r.isEmpty() && r.get(0) != null) return r.get(0);
-        }
-        if (batch != null && !batch.isBlank()) {
-            List<Long> r = jdbc.queryForList(
-                    "SELECT id FROM dbo.plang WHERE pl_no=? AND ISNULL([批次号],N'')=?"
-                            + " AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id", Long.class, wo, batch);
-            if (r.size() == 1) return r.get(0);
-        }
-        return null;
     }
 
     private static boolean notBlank(String s) { return s != null && !s.isBlank(); }
