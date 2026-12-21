@@ -1,5 +1,7 @@
 import com.yinjia.mes.panel.PushGenerateHandler;
 import com.yinjia.mes.service.*;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import java.util.*;
 
 /** 纯内存调用分批预览和生单校验。用编译后的后端 classes 和 BOOT-INF/lib 下的依赖作 classpath。 */
@@ -11,6 +13,38 @@ public class PrintedDeliveryAllowanceTest {
     private final List<Map<String, Object>> labels = new ArrayList<>();
     private final Map<String, Double> sent = new HashMap<>(), returned = new HashMap<>();
     private double ratio = 0.2;
+    private List<Double> savedQty;
+    private final List<Double> linkedQty = new ArrayList<>();
+    private double batchQty;
+
+    private final JdbcTemplate db = new JdbcTemplate() {
+        @Override public void query(String sql, RowCallbackHandler callback, Object... args) {
+            if (!sql.contains("FROM bl_purchase_in") && !sql.contains("FROM sl_recv_detail")) throw new AssertionError(sql);
+        }
+        @Override public List<Map<String,Object>> queryForList(String sql, Object... args) {
+            if (!sql.contains("FROM bl_pu_label")) throw new AssertionError(sql);
+            return labels.stream().map(row -> {
+                Map<String,Object> label = new HashMap<>(row);
+                label.put("已生单量",sent.getOrDefault(KEY+"@"+row.get("行id"),0d));
+                return label;
+            }).toList();
+        }
+        @Override public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
+            if (!sql.startsWith("SELECT id FROM ")) throw new AssertionError(sql);
+            return List.of(type.cast(101),type.cast(102));
+        }
+        @Override public int update(String sql,Object... args) {
+            if (!sql.startsWith("UPDATE form_flow_link SET batch_no")) throw new AssertionError(sql);
+            return 0;
+        }
+    };
+    private final PuLabelService printing = new PuLabelService(db,null,null,null);
+    private final VoucherFlowService links = new VoucherFlowService(null,null,null,null,null) {
+        @Override public void linkBatch(String source,String no,String target,String targetNo,
+                                        String batch,Integer id,List<BatchLine> lines) {
+            for (BatchLine line : lines) linkedQty.add(line.qty());
+        }
+    };
 
     private final BatchService batches = new BatchService(null, null) {
         @Override public Map<String, Double> sentByLineKey(String panel, String no) { return sent; }
@@ -18,6 +52,9 @@ public class PrintedDeliveryAllowanceTest {
         @Override public double overRatio() { return ratio; }
         @Override public int unitDecimals(String unit) { return UnitPrecision.guess(unit); }
         @Override public String peekBatchNo(String code) { return "NEW-BATCH"; }
+        @Override public String priorBatchDoc(String code, String batch) { return ""; }
+        @Override public int createBatch(String source, String no, String target, String batch, String user) { return 42; }
+        @Override public void bind(int id, String target, String no, double qty) { batchQty=qty; }
         @Override public List<Map<String, Object>> batches(String panel, String no) { return List.of(); }
     };
     private final PanelRegistry registry = new PanelRegistry(null) {
@@ -35,6 +72,12 @@ public class PrintedDeliveryAllowanceTest {
         @Override public Map<String, Object> docStatus(String panel, String no) {
             return Map.of("status", "已审核");
         }
+        @Override @SuppressWarnings("unchecked")
+        public Map<String,Object> save(PanelRegistry.PanelDef def,Map<String,Object> form,boolean markSaved) {
+            var rows = (List<Map<String,Object>>)((Map<?,?>)form.get("detail")).get("items");
+            savedQty=rows.stream().map(row->((Number)row.get("数量")).doubleValue()).toList();
+            return Map.of("编号","DEMO-RECV");
+        }
     };
     private final PanelConfigService config = new PanelConfigService(registry, null, null, null, batches, null) {
         @Override public String pushTarget(String panel, String action) { return "QC_RECV"; }
@@ -47,10 +90,7 @@ public class PrintedDeliveryAllowanceTest {
                 @Override public Map<String, Object> loadOneDoc(PanelRegistry.PanelDef def, String no) {
                     return Map.of("供应商", "虚构供应商", "detail", Map.of("items", List.of(new HashMap<>(item))));
                 }
-            }, buttons, null, config, batches, null, null,
-            new PuLabelService(null, null, batches, null) {
-                @Override public List<Map<String, Object>> labelRows(String no) { return labels; }
-            }, null);
+            }, buttons, links, config, batches, db, null, printing, new StockOnHandService(db));
 
     private void label(int id, double qty, boolean supplement) {
         labels.add(Map.of("采购订单行id", 7, "行id", id, "打印数量", qty,
@@ -90,6 +130,63 @@ public class PrintedDeliveryAllowanceTest {
             if (!e.getMessage().contains(expected)) throw new AssertionError(e);
             System.out.println("[PASS] " + (merge ? "合单" : "逐单") + " 比例 " + override + " 数量 " + qty);
         }
+    }
+
+    private void checkDecimals() {
+        labels.clear();
+        item.put("单位","kg");
+        item.put("数量",3.125);
+        label(9,3.125,false);
+        expect("千克全打后保留原量的 20% 超送额度",0,0.625,3.125);
+        sent.put(KEY+"@9",0.124);
+        expect("标签部分生单不丢第三位",0,0.625,3.001);
+        sent.clear();
+        linkedQty.clear();
+        String action = "生成送料暂收单";
+        var lines = List.of(Map.of("lineKey", KEY, "qty", 0.625));
+        try {
+            handler.generateMerged("PU_ORDER",action,List.of(
+                    Map.of("sourceNo",PO,"lines",lines),
+                    Map.of("sourceNo","demo-a","lines",lines)), "NEW-BATCH","demo",null);
+            throw new AssertionError("重复订单不能重复占用超送额度");
+        } catch (IllegalStateException ex) {
+            if (!ex.getMessage().contains("来源单号重复")) throw ex;
+            System.out.println("[PASS] 合单拒绝大小写不同的重复来源单号");
+        }
+        for (boolean merge : List.of(false, true)) {
+            try {
+                if (merge) {
+                    handler.generateMerged("PU_ORDER",action,List.of(
+                            Map.of("sourceNo",PO,"lines",lines),
+                            Map.of("sourceNo","DEMO-B","lines",List.of(Map.of("lineKey","DEMO-B#7","qty",0.5001)))),
+                            "NEW-BATCH","demo",null);
+                } else {
+                    handler.generateOne("PU_ORDER",action,PO,"demo",Map.of(KEY+"@9",3.1246),
+                            "NEW-BATCH",null,null,null);
+                }
+                throw new AssertionError("超出单位精度的送料数量应拒绝");
+            } catch (IllegalArgumentException ex) {
+                if (!ex.getMessage().contains("精度")) throw ex;
+                System.out.println("[PASS] " + (merge ? "合单" : "逐单") + "拒绝千克超过三位小数");
+            }
+        }
+        if (!linkedQty.isEmpty()) throw new AssertionError("无效提交不可占用数量");
+        var result = handler.generateOne("PU_ORDER",action,PO,"demo",Map.of(KEY+"@9",3.125),
+                "NEW-BATCH",null,null,null);
+        checkSaved(result, List.of(3.125),3.125);
+        linkedQty.clear();
+        result = handler.generateMerged("PU_ORDER",action,List.of(
+                Map.of("sourceNo",PO,"lines",List.of(Map.of("lineKey",KEY,"qty",0.625))),
+                Map.of("sourceNo","DEMO-B","lines",List.of(Map.of("lineKey","DEMO-B#7","qty",0.5)))),
+                "NEW-BATCH","demo",null);
+        checkSaved(result,List.of(0.625,0.5),1.125);
+    }
+
+    private void checkSaved(Map<String,Object> result,List<Double> expected,double total) {
+        if (!expected.equals(savedQty) || !expected.equals(linkedQty)
+                || batchQty!=total || !result.get("本次送料合计").equals(total))
+            throw new AssertionError("送料、占用和台账不符 "+savedQty+" "+linkedQty+" "+batchQty+" "+result);
+        System.out.println("[PASS] 送料、占用和台账 "+expected+" 合计 "+total);
     }
 
     private void run() {
@@ -132,6 +229,7 @@ public class PrintedDeliveryAllowanceTest {
         item.put("数量", 37);
         label(7, 18, false);
         expect("计件超送量按原量向下取整", 19, 26, 18);
+        checkDecimals();
     }
 
     public static void main(String[] args) {

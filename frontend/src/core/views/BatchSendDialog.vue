@@ -428,8 +428,12 @@ function sendRowClass({ row }) {
   return keys.has(row.lineKey) ? 'bsd-selected' : 'bsd-available'
 }
 /** 本次合计:只算**已勾选**的行(两层都算;未勾选行即使填了量也不送,合计必须与生单结果一致) */
-const totalQty = computed(() =>
-  sumPickedQty(rows.value, pickedKeys.value, qtyOf) + sumPickedQty(printedRows.value, printedKeys.value, qtyOf))
+const totalQty = computed(() => {
+  if (props.targetPanel === 'QC_RECV' && ['PU_ORDER', 'SUPPLIER_PU_ORDER'].includes(props.sourcePanel)) {
+    return sumPickedQty(allRows.value, new Set([...pickedKeys.value, ...printedKeys.value]), qtyOf, 4)
+  }
+  return sumPickedQty(rows.value, pickedKeys.value, qtyOf) + sumPickedQty(printedRows.value, printedKeys.value, qtyOf)
+})
 
 /* ── 金蝶行级执行量(2026-11-27 客户口径,与合单生单同一份行契约)─────────────
    数据来自后端 batchLines 的候选行(`金蝶已入库数量` / `金蝶未入库数量`);

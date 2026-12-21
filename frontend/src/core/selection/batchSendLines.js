@@ -50,8 +50,8 @@ export function buildBatchSendLines(rows = [], picked = [], qtyOf = {}) {
   return out
 }
 
-/** 本次合计:只算**已勾选**的行(未勾选行即使填了量也不计入,否则合计与生单结果不符) */
-export function sumPickedQty(rows = [], picked = [], qtyOf = {}) {
+/** 只累计勾选行。采购暂收按数量列的四位精度汇总，其他生单保持原有两位。 */
+export function sumPickedQty(rows = [], picked = [], qtyOf = {}, decimals = 2) {
   const keys = picked instanceof Set ? picked : pickedKeySet(picked)
   let sum = 0
   for (const r of rows || []) {
@@ -59,7 +59,8 @@ export function sumPickedQty(rows = [], picked = [], qtyOf = {}) {
     if (!key || !keys.has(key)) continue
     sum += Number(qtyOf?.[key] ?? 0) || 0
   }
-  return Math.round(sum * 100) / 100
+  const factor = 10 ** decimals
+  return Math.round(sum * factor) / factor
 }
 
 /**

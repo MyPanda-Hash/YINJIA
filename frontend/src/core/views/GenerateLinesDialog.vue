@@ -387,7 +387,8 @@ const merge = computed(() => !!props.merge)
  */
 const OVER_RATIO_PANELS = new Set(['PU_ORDER', 'SUPPLIER_PU_ORDER'])
 const showOverRatio = computed(() => meta.batchFlow && OVER_RATIO_PANELS.has(String(props.sourcePanel)))
-const totalQty = computed(() => sumPicked(docs.value, pickedByDoc, qtyOf))
+const totalQty = computed(() => sumPicked(docs.value, pickedByDoc, qtyOf,
+  showOverRatio.value && meta.targetPanel === 'QC_RECV' ? 4 : 2))
 
 const hasKingdee = computed(() => docs.value.some((d) => (d.lines || []).some((r) => hasKingdeeQty(r))))
 /** 有没有「在途占用」这一档(只有采购订单链路有;后端 apply 会给出 `在途占用数量` 键) */

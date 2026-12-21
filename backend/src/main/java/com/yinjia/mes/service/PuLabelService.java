@@ -300,9 +300,9 @@ public class PuLabelService {
             });
             rec.put("行数", (int) rec.get("行数") + 1);
             rec.put("补登", boolOf(rec.get("补登")) && isSupplement(r));
-            rec.put("打印量合计", round2(num(rec.get("打印量合计")) + num(r.get("打印数量"))));
-            rec.put("已生单合计", round2(num(rec.get("已生单合计")) + num(r.get("已生单量"))));
-            rec.put("未生单合计", round2(num(rec.get("未生单合计")) + num(r.get("未生单量"))));
+            rec.put("打印量合计", labelQty(num(rec.get("打印量合计")) + num(r.get("打印数量"))));
+            rec.put("已生单合计", labelQty(num(rec.get("已生单合计")) + num(r.get("已生单量"))));
+            rec.put("未生单合计", labelQty(num(rec.get("未生单合计")) + num(r.get("未生单量"))));
             // 张数与零头:每箱数量为空的历史单按"一张卡印整批"折算(0 零头)
             double lineQty = num(r.get("打印数量"));
             double lineBox = num(r.get("每箱数量"));
@@ -310,14 +310,14 @@ public class PuLabelService {
             double lineOdd;
             if (lineBox > 0) {
                 long full = (long) Math.floor(lineQty / lineBox + 1e-9);
-                lineOdd = Math.max(0d, round2(lineQty - full * lineBox));
+                lineOdd = Math.max(0d, labelQty(lineQty - full * lineBox));
                 lineCards = (int) full + (lineOdd > 0 ? 1 : 0);
             } else {
                 lineOdd = 0d;
                 lineCards = lineQty > 0 ? 1 : 0;
             }
             rec.put("标签张数", (int) rec.get("标签张数") + lineCards);
-            rec.put("零头箱", round2(num(rec.get("零头箱")) + lineOdd));
+            rec.put("零头箱", labelQty(num(rec.get("零头箱")) + lineOdd));
             // 「重打」要用:该单每行的物料与数量(一次一行 ⇒ 实际只有一行,历史单可能多行,故按列表给)
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> lines = (List<Map<String, Object>>) rec.get("lines");
@@ -967,11 +967,11 @@ public class PuLabelService {
             double printed = num(r.get("打印数量"));
             double generated = num(r.get("已生单量"));
             boolean sup = isSupplement(r);
-            r.put("打印数量", round2(printed));
-            r.put("每箱数量", round2(num(r.get("每箱数量"))));   // 2026-11-11:重打/记录展示用(0=未填)
-            r.put("已生单量", round2(generated));
+            r.put("打印数量", labelQty(printed));
+            r.put("每箱数量", labelQty(num(r.get("每箱数量"))));   // 2026-11-11:重打/记录展示用(0=未填)
+            r.put("已生单量", labelQty(generated));
             // 补登行**恒为 0**:它是给已经收完的货补打的码,从来不等生单(不产生隔离行)
-            r.put("未生单量", sup ? 0d : round2(Math.max(0d, printed - generated)));
+            r.put("未生单量", sup ? 0d : labelQty(Math.max(0d, printed - generated)));
         }
         return rows;
     }
@@ -1019,7 +1019,7 @@ public class PuLabelService {
     private static double sumPending(List<Map<String, Object>> rows) {
         double v = 0d;
         for (Map<String, Object> r : rows) v += num(r.get("未生单量"));
-        return round2(v);
+        return labelQty(v);
     }
 
     private Map<String, Object> firstRow(String sql, Object... args) {
@@ -1045,7 +1045,8 @@ public class PuLabelService {
         return "true".equalsIgnoreCase(s) || "Y".equalsIgnoreCase(s) || "是".equals(s) || "1".equals(s);
     }
 
-    private static double round2(double v) { return Math.round(v * 100.0) / 100.0; }
+    // 采购订单和材料码允许四位数量，预览及生单占用都保留原始数量精度。
+    private static double labelQty(double v) { return UnitPrecision.roundTo(v, UnitPrecision.MAX_DECIMALS); }
 
     /**
      * 解析前端传来的生产日期(yyyy-MM-dd / yyyy/MM/dd,也接受 yyyyMMdd)。
@@ -1067,7 +1068,7 @@ public class PuLabelService {
 
     /** 数量展示:整数不带小数点(与前端口径一致) */
     private static String trim(double v) {
-        return Math.abs(v - Math.rint(v)) < 1e-9 ? String.valueOf((long) Math.rint(v)) : String.valueOf(round2(v));
+        return Math.abs(v - Math.rint(v)) < 1e-9 ? String.valueOf((long) Math.rint(v)) : String.valueOf(labelQty(v));
     }
 
     private static String str(Object o) { return o == null ? "" : String.valueOf(o).trim(); }

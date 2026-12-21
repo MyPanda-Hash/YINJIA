@@ -146,6 +146,7 @@ test('sumPicked / pickedCount:合计只算已勾选并填了量的行', () => {
   const docs = [{ sourceNo: 'A', lines: [orderRow('A#1', 100), orderRow('A#2', 200)] }]
   const picked = { A: new Set(['A#1', 'A#2']) }
   assert.equal(sumPicked(docs, picked, { 'A#1': 30, 'A#2': 0 }), 30)
+  assert.equal(sumPicked(docs, picked, { 'A#1': 3.125, 'A#2': 0 }, 4), 3.125)
   assert.equal(pickedCount(docs, picked), 2)
 })
 

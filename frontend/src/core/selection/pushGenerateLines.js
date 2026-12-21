@@ -118,13 +118,14 @@ export function buildDocsPayload(docs = [], pickedByDoc = {}, qtyOf = {}) {
 }
 
 /** 本次合计(只算已勾选的行) */
-export function sumPicked(docs = [], pickedByDoc = {}, qtyOf = {}) {
+export function sumPicked(docs = [], pickedByDoc = {}, qtyOf = {}, decimals = 2) {
   let sum = 0
   for (const doc of docs || []) {
     const lines = buildBatchSendLines(doc?.lines || [], pickedByDoc?.[doc.sourceNo] || [], qtyOf)
     for (const l of lines) sum += Number(l.qty) || 0
   }
-  return Math.round(sum * 100) / 100
+  const factor = 10 ** decimals
+  return Math.round(sum * factor) / factor
 }
 
 /** 已勾选行数(未填数量也算勾了 —— 底部计数用) */
