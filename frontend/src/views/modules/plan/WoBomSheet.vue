@@ -9,7 +9,7 @@
         <el-button v-if="canBrowse" @click="loadOrders">{{ tt('刷新') }}</el-button>
         <el-button v-if="canExportScheduled(user)" type="success" plain :disabled="!checked.length"
                    :loading="exporting" @click="exportOrders">{{ tt('导出所选工单') }} Excel ({{ checked.length }})</el-button>
-        <span v-if="browsing">{{ tt('已排产工单行') }} {{ visible.length }} · {{ tt('展开工单查看 BOM 明细') }}</span>
+        <span v-if="browsing">{{ tt('已排产工单行') }} {{ visible.length }} · {{ tt('展开工单查看物料及现存量') }}</span>
       </form>
       <div v-if="browsing && isFiltering(route.query)" class="wbs-row wbs-filters">
         <el-tag v-if="filters.关键字">{{ tt('关键词') }} · {{ filters.关键字 }}</el-tag>
