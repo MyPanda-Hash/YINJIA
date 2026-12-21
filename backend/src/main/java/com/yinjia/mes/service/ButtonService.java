@@ -4288,6 +4288,9 @@ public class ButtonService {
         if ("FINISH_IN".equals(def.code())) FinishBinService.guardReceipt(jdbc,no);
         if (DevTaskService.isDevFilePanel(def.code())) requireApproverOrDevFileOwner(def, no);
         else requireApprover(def.code());
+        // 手机退料先锁工单再复核已审出库。弃审也先取同一把锁，避免查完退料后又有新退料提交。
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
+        ProductionClosure.requireMaterialCorrectionAllowed(jdbc, def.code(), no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         String status = String.valueOf(st.get("status"));
         // 产品变更申请单(2026-09-30 需求《产品开发系统需求汇总.xlsx》sheet「变更」):
@@ -6872,6 +6875,7 @@ public class ButtonService {
     /** 单据作废(软删):yj_doc_status.canceled='Y' + 选单占用释放(文件类面板无流转,语义一致) */
     private Map<String, Object> voidDoc(PanelRegistry.PanelDef def, String no, String user) {
         if ("FINISH_IN".equals(def.code())) FinishBinService.guardReceipt(jdbc,no);
+        ProductionClosure.requireMaterialCorrectionAllowed(jdbc, def.code(), no);
         // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):作废 = 把路线从在用工单底下抽走
         //   (报工/台账会退回 DEFAULT_OPS 五道),在用就不许作废/删除。
         if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "作废/删除");

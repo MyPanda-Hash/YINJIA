@@ -25,7 +25,7 @@ public class ProductionClosureTest {
     }
 
     static class Db extends JdbcTemplate {
-        int plan, audited, lock;
+        int plan, audited, lock, correctionChecks;
         boolean enough = true, missing;
         String state = "N", pending = "", restriction = "";
 
@@ -50,6 +50,21 @@ public class ProductionClosureTest {
         }
 
         @Override public List<Map<String,Object>> queryForList(String sql, Object... args) {
+            if (sql.contains("AS 已结案")) {
+                correctionChecks++;
+                check(sql.contains("p.pl_no=h.加工单号") && sql.contains("p.pl_xc=h.工单行号")
+                        && sql.contains("ISNULL(h.工单行号,0)=0") && sql.contains("UPDLOCK")
+                        && sql.contains(PlangClose.closedFlag("p")) && sql.contains("h.单据编号=?"),"领料更正必须锁定对应工单行");
+                if (missing) return List.of();
+                var open = Map.<String,Object>of("pl_no",WO,"pl_xc",1,"已结案","N");
+                var second = Map.<String,Object>of("pl_no",WO,"pl_xc",2,"已结案",state);
+                return switch (String.valueOf(args[0])) {
+                    case "STK1" -> List.of(open);
+                    case "STK2" -> List.of(second);
+                    case "LEGACY" -> List.of(open,second);
+                    default -> throw new AssertionError("单号错误");
+                };
+            }
             if (sql.contains("AS 达标")) return missing ? List.of() : List.of(Map.of(
                     "pl_no",WO,"pl_xc",2,"dm","C-87","ja",state,"达标",enough?1:0));
             if (sql.contains("AS 生产限制")) return missing ? List.of() : List.of(Map.of("生产限制",restriction));
@@ -114,7 +129,16 @@ public class ProductionClosureTest {
             blocked(reason,()->ProductionClosure.afterMaterialAudit(db,"MATERIAL_OUT","STK1","u"));
             ProductionClosure.afterMaterialAudit(db,"MATERIAL_RET","STK1","u");
         }
+        blocked("请先取消工单结案",()->ProductionClosure.requireMaterialCorrectionAllowed(db,"MATERIAL_OUT","STK2"));
+        blocked("第 2 行已结案",()->ProductionClosure.requireMaterialCorrectionAllowed(db,"MATERIAL_OUT","LEGACY"));
+        ProductionClosure.requireMaterialCorrectionAllowed(db,"MATERIAL_OUT","STK1");
+        ProductionClosure.requireMaterialCorrectionAllowed(db,"MATERIAL_RET","STK2");
+        check(db.correctionChecks==3 && db.state.equals("Y"),"领料更正不可自动开案或拦截退料");
+        db.state="N";
+        ProductionClosure.requireMaterialCorrectionAllowed(db,"MATERIAL_OUT","STK2");
+        db.state="Y";
         db.missing=true;
+        ProductionClosure.requireMaterialCorrectionAllowed(db,"MATERIAL_OUT","LEGACY");
         var demand = new WoPickDemandService(db,null,null);
         check(!demand.lockOrderIfPresent(WO,2),"允许清理历史申请");
         blocked("不存在",()->demand.lockOrder(WO,2));

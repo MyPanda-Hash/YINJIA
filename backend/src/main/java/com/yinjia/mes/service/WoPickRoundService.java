@@ -324,13 +324,26 @@ public class WoPickRoundService {
             targetId = d == null ? 0 : d.id();
         }
         if (targetId <= 0) return false;
-        boolean reopened = docs.reopen(targetId, user);
+        // 允许超发。删除较早轮次后，其余轮次仍可能已发齐；无轮次的老单仍按原逻辑恢复。
+        boolean reopened = (docId <= 0 || !stillFulfilled(docId)) && docs.reopen(targetId, user);
         // 2026-12-11 二期(用户报障):作废/删除回退要把「本次(实领数量)」一起清零 ——
         //   只重开状态不清数量,手机端会继续显示「已领 50」,而且不用重新扫码就能再提交一次。
         //   只在**真的重开**了才清(重开 = 这张单原本已完成,行上的数量是提交前填的那份)。
         if (reopened) docs.clearPickedQty(targetId, user);
         releaseReservedNo(targetId, no, user);
         return reopened;
+    }
+
+    /** 使用刚按原料编码重算的数量（含替代料），逐项核对，超发不能抵其他物料的缺口。 */
+    private boolean stillFulfilled(long docId) {
+        return !jdbc.queryForList("""
+                SELECT 单头id FROM dbo.wo_pick_line
+                WHERE 单头id=? AND ISNULL(asp_cancel,'N')<>'Y'
+                  AND UPPER(ISNULL(物料编码,N'')) NOT LIKE N'%**TB%'
+                GROUP BY 单头id
+                HAVING SUM(ISNULL(需求数量,0))>0
+                   AND MAX(CASE WHEN ISNULL(已提交数量,0)<ISNULL(需求数量,0) THEN 1 ELSE 0 END)=0
+                """, docId).isEmpty();
     }
 
     /**

@@ -134,6 +134,25 @@ public final class ProductionClosure {
         for (var row : rows) retry(db,text(row,"工单号"),number(row,"工单行号"),user);
     }
 
+    /** 弃审或删除前锁定关联行，避免生成无法重审的草稿或无法重发的申请。
+     *  旧单没有行号时，按结案待办相同的范围核对。没有存活工单的遗留草稿仍可清理。 */
+    static void requireMaterialCorrectionAllowed(JdbcTemplate db, String panel, String docNo) {
+        if (!"MATERIAL_OUT".equals(panel)) return;
+        var rows = db.queryForList("""
+                SELECT p.pl_no,p.pl_xc,%s AS 已结案
+                FROM dbo.bd_material_out h
+                JOIN dbo.plang p WITH (UPDLOCK, ROWLOCK) ON p.pl_no=h.加工单号
+                    AND (p.pl_xc=h.工单行号 OR ISNULL(h.工单行号,0)=0)
+                WHERE h.单据编号=? AND ISNULL(h.asp_cancel,'N')<>'Y' AND ISNULL(p.asp_cancel,'N')<>'Y'
+                  AND NULLIF(LTRIM(RTRIM(h.加工单号)),N'') IS NOT NULL ORDER BY p.id
+                """.formatted(PlangClose.closedFlag("p")), docNo);
+        for (var row : rows) {
+            if ("Y".equals(row.get("已结案")))
+                throw new IllegalStateException("生产领料单 " + docNo + " 对应工单 " + text(row,"pl_no")
+                        + " 第 " + number(row,"pl_xc") + " 行已结案，请先取消工单结案");
+        }
+    }
+
     static void afterMaterialAudit(JdbcTemplate db, String panel, String docNo, String user) {
         materialChanged(db,panel,docNo,user,true);
     }

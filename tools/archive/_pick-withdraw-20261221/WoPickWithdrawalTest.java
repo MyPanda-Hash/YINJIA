@@ -53,7 +53,7 @@ public class WoPickWithdrawalTest {
                 提交时间 timestamp, asp_user2 varchar, asp_time2 timestamp, asp_cancel varchar);
             CREATE TABLE dbo.wo_pick_return(领料单号 varchar, asp_cancel varchar);
             CREATE TABLE dbo.yj_doc_status(panel_code varchar, doc_no varchar, canceled varchar);
-            CREATE TABLE dbo.wo_pick_line(单头id int, 物料编码 varchar, 已提交数量 int, asp_cancel varchar);
+            CREATE TABLE dbo.wo_pick_line(单头id int, 物料编码 varchar, 已提交数量 int, asp_cancel varchar, 需求数量 int);
             CREATE TABLE dbo.bd_material_out(单据编号 varchar);
             CREATE TABLE dbo.bl_material_out(单据编号 varchar, 材料编码 varchar, 原物料编号 varchar, 数量 int, asp_cancel varchar);
             INSERT INTO dbo.plang VALUES(1,'GD',1,'N','N',100,0,'N',NULL);
@@ -61,7 +61,7 @@ public class WoPickWithdrawalTest {
             INSERT INTO dbo.wo_pick_round VALUES
                 (10,9,'LL1',1,'a',DATEADD(day,-2,CURRENT_TIMESTAMP),NULL,NULL,'N'),
                 (11,9,'LL2',2,'b',DATEADD(day,-1,CURRENT_TIMESTAMP),NULL,NULL,'N');
-            INSERT INTO dbo.wo_pick_line VALUES (9,'A',100,'N');
+            INSERT INTO dbo.wo_pick_line VALUES (9,'A',100,'N',100);
             INSERT INTO dbo.bd_material_out VALUES ('LL1'),('LL2');
             INSERT INTO dbo.bl_material_out VALUES ('LL1','A',NULL,40,'N'),('LL2','B','A',60,'N');
             INSERT INTO dbo.yj_doc_status VALUES('MATERIAL_OUT','LL1','N');
@@ -74,14 +74,34 @@ public class WoPickWithdrawalTest {
         var rounds = (WoPickRoundService) proxy.getProxy();
         var docs = new WoPickDocService(db) {
             @Override public boolean tableReady() { return true; }
-            @Override public PickDoc findByOutNo(String no) { return null; }
-            @Override public void clearPickedQty(long id,String user) { check(id==9,"清错请领单"); }
+            @Override public PickDoc findByOutNo(String no) {
+                return "LEGACY".equals(no) ? new PickDoc(19,"GD",1,"P","P",no,null,"组装","已完成",
+                        1,1,0,"b",null,"b",null,null,null,1,null,null,null,"提交") : null;
+            }
+            @Override public void clearPickedQty(long id,String user) { check(id==9 || id==19,"清错请领单"); }
         };
         check(rounds.withdrawals("a",null).isEmpty(),"草稿不应退回");
         db.update("INSERT INTO dbo.wo_pick_return VALUES('LL1','N')");
         rejected(()->rounds.requireNoReturnForDelete("LL1"), "已经退过料");
         db.update("UPDATE dbo.wo_pick_return SET asp_cancel='Y'");
         rounds.requireNoReturnForDelete("LL1");
+        // 第二轮的替代料数量独立覆盖全部需求，删第一轮后保留完成状态，仍须替换原领料单号。
+        rejected(()->rounds.deleteDraft("LL1",()->{
+            db.update("UPDATE dbo.wo_pick_line SET 需求数量=60");
+            db.update("INSERT INTO dbo.wo_pick_line VALUES(9,'P**tb',0,'N',100),(9,'X',0,'Y',50)");
+            check(!rounds.onVoid("LL1",docs,"store"),"已发足的申请不应重开");
+            check(rounds.withdrawals("a",null).isEmpty(),"仍发足时不提醒重发");
+            check("已完成".equals(db.queryForObject("SELECT 状态 FROM dbo.wo_pick_doc",String.class))
+                    && "LL2".equals(db.queryForObject("SELECT 领料单号 FROM dbo.wo_pick_doc",String.class)),
+                    "保留完成并替换已作废的单号");
+            throw new IllegalStateException("恢复超发样本");
+        }), "恢复超发样本");
+        rejected(()->rounds.deleteDraft("LL1",()->{
+            db.update("UPDATE dbo.wo_pick_line SET 需求数量=50");
+            db.update("INSERT INTO dbo.wo_pick_line VALUES(9,'X',0,'N',5)");
+            check(rounds.onVoid("LL1",docs,"store"),"A 超发不能抵 X 的缺口");
+            throw new IllegalStateException("恢复多物料样本");
+        }), "恢复多物料样本");
         rejected(()->rounds.deleteDraft("LL1",()->{
             db.update("UPDATE dbo.yj_doc_status SET canceled='Y'");
             rounds.onVoid("LL1",docs,"store");
@@ -114,6 +134,11 @@ public class WoPickWithdrawalTest {
         check(rounds.withdrawals("a",null).size()==1,"重新发料前应提醒");
         db.update("INSERT INTO dbo.wo_pick_round VALUES(12,9,'LL3',3,'c',DATEADD(day,1,CURRENT_TIMESTAMP),NULL,NULL,'N')");
         check(rounds.withdrawals("a",null).isEmpty(),"删除后已重提");
+        db.update("INSERT INTO dbo.wo_pick_doc VALUES(19,'GD',1,'LEGACY','已完成','提交','b',CURRENT_TIMESTAMP,'组装',2,NULL,NULL,'N')");
+        db.update("INSERT INTO dbo.wo_pick_line VALUES(19,'A',60,'N',60)");
+        check(rounds.onVoid("LEGACY",docs,"store"),"旧单无轮次时仍应重开");
+        check("未完成".equals(db.queryForObject("SELECT 状态 FROM dbo.wo_pick_doc WHERE id=19",String.class))
+                && db.queryForObject("SELECT 领料单号 FROM dbo.wo_pick_doc WHERE id=19",String.class)==null,"旧单作废释放预留号");
         System.out.println("PASS " + checks);
     }
 }
