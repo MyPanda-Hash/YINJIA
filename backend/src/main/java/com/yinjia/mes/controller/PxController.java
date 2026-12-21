@@ -1104,12 +1104,19 @@ public class PxController {
         Map<String, Object> res = pushGenerateHandler.generateBatch(sourcePanel, targetPanel, sourceNo,
                 currentUser(),
                 qtyByLine,
-                body.get("overRatio") == null || String.valueOf(body.get("overRatio")).isBlank() ? null
-                        : Double.parseDouble(String.valueOf(body.get("overRatio"))),
+                requestedOverRatio(body),
                 body.get("batchNo") == null ? null : String.valueOf(body.get("batchNo")),
                 whBinByLine.isEmpty() ? null : whBinByLine,
                 giftByLine.isEmpty() ? null : giftByLine);
         return ApiResult.ok(res);
+    }
+
+    private static Double requestedOverRatio(Map<String, Object> body) {
+        Object value = body.get("overRatio");
+        if (value == null || value.toString().isBlank()) return null;
+        double ratio = Double.parseDouble(value.toString());
+        if (!Double.isFinite(ratio)) throw new IllegalArgumentException("超送比例无效");
+        return ratio;
     }
 
     /** 某批次号的台账与下游单据(按批次反查:暂收/检验/入库/退回) */
@@ -1158,6 +1165,7 @@ public class PxController {
                 ? "system" : SecurityContextHolder.getContext().getAuthentication().getName();
         List<Map<String, Object>> made = new java.util.ArrayList<>();
         List<Map<String, Object>> failed = new java.util.ArrayList<>();
+        Double overRatio = requestedOverRatio(body);
         Object rawDocs = body.get("docs");
         if (rawDocs instanceof List<?> docList) {
             for (Object o : docList) {
@@ -1193,7 +1201,7 @@ public class PxController {
                             qtyByLine.isEmpty() ? null : qtyByLine,
                             m.get("batchNo") == null ? null : String.valueOf(m.get("batchNo")),
                             whBinByLine.isEmpty() ? null : whBinByLine,
-                            giftByLine.isEmpty() ? null : giftByLine);
+                            giftByLine.isEmpty() ? null : giftByLine, overRatio);
                     row.put("编号", res.get("编号"));
                     row.put("面板", res.getOrDefault("gotoPanel", target));
                     row.put("批次号", res.get("批次号"));
@@ -1225,7 +1233,7 @@ public class PxController {
     /**
      * **合单生单**(2026-11-13 用户口径):多张**同一供应商**的采购订单 → **一张**送料暂收单。
      *
-     * <p>请求体:{@code {panelCode, action, batchNo?, docs:[{sourceNo, lines:[{lineKey, qty, 仓库/仓位...}]}]}}
+     * <p>请求体:{@code {panelCode, action, batchNo?, overRatio?, docs:[{sourceNo, lines:[{lineKey, qty, 仓库/仓位...}]}]}}
      * —— docs 结构与 {@code /push/generate} 完全一致(前端复用同一份行契约与仓库/仓位预填),
      * 区别只在于后端把**所有 docs 的行并进同一张目标单**,而不是逐张各出一张。
      *
@@ -1251,7 +1259,7 @@ public class PxController {
             }
         }
         Map<String, Object> res = pushGenerateHandler.generateMerged(sourcePanel, action, docs,
-                body.get("batchNo") == null ? null : String.valueOf(body.get("batchNo")), user);
+                body.get("batchNo") == null ? null : String.valueOf(body.get("batchNo")), user, requestedOverRatio(body));
         Map<String, Object> out = new java.util.LinkedHashMap<>(res);
         out.put("targetPanel", target);
         recordUsage(sourcePanel, action, String.valueOf(res.get("编号")), request);
@@ -1285,13 +1293,13 @@ public class PxController {
     private Map<String, Object> generateByAction(String sourcePanel, String action, String sourceNo, String user,
                                                  Map<String, Double> qtyByLine, String batchNo,
                                                  Map<String, Map<String, Object>> whBinByLine,
-                                                 Map<String, Double> giftByLine) {
+                                                 Map<String, Double> giftByLine, Double overRatio) {
         if (com.yinjia.mes.panel.QcRecvGenerateHandler.PANEL.equals(sourcePanel)
                 && com.yinjia.mes.panel.QcRecvGenerateHandler.ACTION.equals(action)) {
             return qcRecvGenerate.generateSelected(sourceNo, user, qtyByLine);
         }
         return pushGenerateHandler.generateOne(sourcePanel, action, sourceNo, user, qtyByLine, batchNo, whBinByLine,
-                giftByLine);
+                giftByLine, overRatio);
     }
 
     /**

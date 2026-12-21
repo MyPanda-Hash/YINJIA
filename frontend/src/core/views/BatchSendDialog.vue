@@ -143,7 +143,7 @@
       </el-table>
       <div class="bsd-foot">
         <span class="bsd-count">{{ tt('已选') }} <b>{{ pickedKeys.size + printedKeys.size }}</b> {{ tt('行') }} · {{ tt('本次合计') }}: <b>{{ totalQty }}</b></span>
-        <span class="bsd-tip">{{ tt('只生成已勾选的行；可送上限 = 订单数量 ×（1 + 超送比例）− 已送 + 已退回（超送最高 50%，超送量按计量单位取整）') }} · {{ tt('勾选后可填写本次送料数量') }}</span>
+        <span class="bsd-tip">{{ tt('未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）') }} · {{ tt('勾选后可填写本次送料数量') }}</span>
       </div>
 
       <!-- ② 下层:已打印的隔离行(2026-10-04 用户口径「打印后的那一行是已经从原来数量隔离出来的,
@@ -288,8 +288,7 @@ import { ArrowRight } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 // 生单行构造:勾选是权威(未勾选的行不生成)—— 纯函数,见 core/selection/batchSendLines.js
-// 可送上限同源纯函数 overAllowance(2026-09-22 口径:按订单全部数量算,超送最高 50%)
-import { buildBatchSendLines, defaultPickKeys, sumPickedQty, overAllowance } from '@core/selection/batchSendLines'
+import { buildBatchSendLines, defaultPickKeys, sumPickedQty } from '@core/selection/batchSendLines'
 // 已打印层同一行号先汇总、点开看明细(2026-12-17):分组/求和/拍平都是纯函数,见 batchPrintedGroups.js
 import { buildPrintedViewRows, groupPrintedRows, sumRowsMap } from '@core/selection/batchPrintedGroups'
 // 金蝶行级执行量(2026-11-27 客户口径):与合单生单共用同一份纯函数(有单测)
@@ -299,7 +298,7 @@ import { UNPICKED_ROW_CLASS, pickRowLocked } from '@core/selection/pickRowStyle'
 import { pendingOf, occupiedTip, occupiedQtyOf, occupiedQtyText, occupiedDocsOf } from '@core/selection/orderPending'
 // 双击行 → 「占用单据」小弹窗(两个生单弹窗共用一份,不各写一套)
 import OccupiedDocsDialog from '@core/selection/OccupiedDocsDialog.vue'
-import { hasKingdeeQty, kingdeeShort } from '@core/selection/pushGenerateLines'
+import { capOf as deliveryCap, hasKingdeeQty, kingdeeShort } from '@core/selection/pushGenerateLines'
 
 const engine = usePanelRuntime()
 
@@ -464,28 +463,10 @@ const jdNum = (v) => (v === null || v === undefined || v === '' ? '-' : v)
 const jdShort = (row) => kingdeeShort(row)
 /** 本次生效超送比例(0~1;**最高 50%** —— 2026-09-22 用户口径,超出按 50 算) */
 const ratio = computed(() => Math.max(0, Math.min(50, Number(overRatioPct.value) || 0)) / 100)
-/** 行的可送上限 = 订单数量×(1+本次比例)−已送+已退回(按**全部数量**算;比例一改即时重算,后端同口径再校验) */
-/**
- * 该行「本次送料数量」的上限。
- * · **隔离行**(rowKind='printed'):数量就是**印在标签实物上的定量**,不参与超送 ⇒ 直接用服务端给的
- *   可送上限(= 未生单量)。用本地 overAllowance 会算出 数量×(1+超送比例),比真实上限大,
- *   用户按它填就会被后端拒(实测 50 会显示成 52.5)。
- * · **原行**:数量已由服务端扣掉打印量,本地同公式 overAllowance 与后端逐字一致,
- *   保留本地算法是为了"超送比例输入框一改就即时重算"的预览体验。
- */
+/** 分批与合单共用行上限，调整比例时实时重算。 */
 function capOf(row) {
   if (row?.__group) return 0   // 汇总行本身不可勾/不可填,展开后按批次行各自算
-  // 已收满(金蝶未入库 ≤ 0 ⇒ 后端打「已完成」)⇒ 一律 0:后端已把 剩余/可送上限 归 0,
-  // 这里不许再按 overAllowance 现算一遍把它算回来(否则界面上又出现可勾的虚数)。
-  // 注:不再按「行关闭状态」拦 —— 该字段与"是否收满"100% 共线,分不出"关闭/没到货",见
-  // docs/development/生单带入金蝶行关闭状态-20261205.md §七(撤回说明)。
-  if (row?.已完成) return 0
-  const raw = row?.rowKind === 'printed'
-    ? Math.max(0, Number(row.可送上限 || 0))
-    // 2026-11-09:超送量按该行单位精度取整(计件单位整数、kg/米 3 位);精度由服务端逐行下发
-    : overAllowance(row.数量, row.已送数量, row.已退回数量, overRatioPct.value, row?.小数位数 ?? 2)
-  // 2026-12-12:只判「全部占用/已完成」拦生单,**不改可送上限**(超送额度维持原口径)
-  return raw
+  return deliveryCap(row, overRatioPct.value)
 }
 /** 该行输入框精度 = 单位小数位数(计件 0 位:不让填 0.5 个;kg/米 3 位) */
 function precisionOf(row) {

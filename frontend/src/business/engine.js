@@ -866,8 +866,8 @@ export async function pushFlowGenerate({ panelCode, action, docs, overRatio }) {
  * 与 {@link pushFlowGenerate} 的入参完全一致(docs 结构相同、仓库/仓位按行带),区别只在后端:
  * generate 逐张各出一张目标单,merge 把所有行并进同一张。故前端两个对话框可以共用同一份行契约。
  */
-export async function pushFlowMerge({ panelCode, action, docs, batchNo }) {
-  return unwrapStrict(await request.post('/px/push/merge', { panelCode, action, docs, batchNo }))
+export async function pushFlowMerge({ panelCode, action, docs, batchNo, overRatio }) {
+  return unwrapStrict(await request.post('/px/push/merge', { panelCode, action, docs, batchNo, overRatio }))
 }
 
 

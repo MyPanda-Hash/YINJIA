@@ -2,6 +2,8 @@
 export default {
   biz: {
     '成型换算率小于 1 时，每行按整根向上取整': 'Bei einem Formungsfaktor unter 1 wird je Zeile auf ganze Stäbe aufgerundet',
+    '（按原订单行数量计算，最高 50%）': '(Bis zu 50 % der ursprünglichen Bestellpositionsmenge)',
+    '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Obergrenze der ungedruckten Zeile = Bestellmenge + Mehrliefermenge − gedruckte Menge − Lieferungen dieser Zeile + Retouren (Mehrliefermenge gemäß Einheit abgerundet)',
     '展开批次明细': 'Chargendetails anzeigen',
     '收起批次明细': 'Chargendetails ausblenden',
     '个批次': 'Charge(n)',

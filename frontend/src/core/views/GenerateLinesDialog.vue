@@ -4,8 +4,8 @@
 
      两条链路共用一套界面(后端 /px/push/lines 下发同一份行契约):
        · 分批链路(目标面板配了表头「批次号」,如 采购订单→送料暂收单):行 = 订单行(数量已切走已打印量)
-         + 已打印隔离行(自带批次号,必须显式勾);**同一物料只能带一个批号** ——
-         勾到同一物料的多个已打印号时后端拒绝(请按批次号分开生单);同一物料只有一个号时,
+         + 已打印隔离行(自带批次号,必须显式勾)。勾到同一物料的多个已打印号时，
+         不能同时送未打印量。同一物料只有一个号时,
          该物料的未打印量可以一起送(用标签号);不同物料各自一个号 ⇒ 可一起送,未打印量各取自己物料的号;
        · 普通推式生单(销售订单→销售出库单 / 生产工单→产成品入库单):剩余量 = 数量 − 行级已生单量,
          于是"先送一部分、剩下的以后再生"成立 —— 这就是"可以勾选和选择数量"的落点。
@@ -14,7 +14,7 @@
        · **勾选是权威**:未勾选 / 数量填 0 的行不提交(2026-09-21 事故:只勾一行却全送);
        · 默认勾「有剩余的订单行」,已打印隔离行必须显式勾(用户口径:打印后的那一行在作废之前
          不会与生单有关联);
-       · 可生单上限:订单行 = 数量×(1+超送比例)−已送+已退回;隔离行 = 服务端上限(印在标签上的量不可超)。-->
+       · 未打印行上限按原订单行计算超送后扣除已打印量，隔离行仍取服务端上限。-->
 <template>
   <el-dialog
     :model-value="modelValue"
@@ -55,7 +55,7 @@
           {{ tt('超送比例') }}:
           <el-input-number v-model="ratioPct" :min="0" :max="50" :step="1" :precision="0" :controls="false"
                            size="small" style="width: 62px" />
-          %<span class="gl-tip">{{ tt('（本次生效；最高 50%，额度按来源行数量算）') }}</span>
+          %<span class="gl-tip">{{ tt('（按原订单行数量计算，最高 50%）') }}</span>
         </span>
         <span class="gl-tip">{{ tt('勾选要生单的明细行并填写本次数量；未勾选的行不会进入新单据') }} · {{ tt('未勾选的明细行置灰、不能填写') }}</span>
         <!-- 金蝶未入库 vs 剩余 的口径提示(2026-11-27 客户口径:他们主要看金蝶那个) -->
@@ -188,7 +188,7 @@
           <el-table-column :label="tt(meta.batchFlow ? '本次送料数量' : '本次数量')" width="104">
             <template #default="{ row }">
               <el-input-number v-model="qtyOf[row.lineKey]" :min="0" :max="capOf(row, ratioPct)" :controls="false"
-                               :precision="2"
+                               :precision="showOverRatio ? row.小数位数 ?? 2 : 2"
                                :disabled="!selectable(doc, row) || pickRowLocked(picksOfDoc(doc), row.lineKey)"
                                style="width: 84px" />
             </template>
@@ -798,15 +798,14 @@ async function confirm() {
     // 合单生单(2026-11-13):N 张来源单的行 → **一张**目标单(后端 /px/push/merge)。
     // 2026-12-17:整张合单的未打印量共用顶部那一个统一批次号,随顶层 batchNo 提交;
     // 已打印行仍取标签号(后端 generateMerged 按原批号分账口径处理),不再按来源单分开传号。
+    const overRatio = showOverRatio.value ? ratioPct.value / 100 : undefined
     const res = props.merge
       ? await engine.pushFlowMerge({
-        panelCode: props.sourcePanel, action: props.action, docs: payloadDocs,
+        panelCode: props.sourcePanel, action: props.action, docs: payloadDocs, overRatio,
         batchNo: mergeManualBatch || undefined,
       })
       : await engine.pushFlowGenerate({
-        panelCode: props.sourcePanel, action: props.action, docs: payloadDocs,
-        // 分批链路才带比例;非采购订单恒 0(= 不许超送),后端 generateBatch 按 0 校验
-        overRatio: meta.batchFlow ? ratioPct.value / 100 : undefined,
+        panelCode: props.sourcePanel, action: props.action, docs: payloadDocs, overRatio,
       })
     if (props.merge) {
       // 合单:后端只回一张单(编号/批次号),没有"生成清单/失败清单"

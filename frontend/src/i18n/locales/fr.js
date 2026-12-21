@@ -2,6 +2,8 @@
 export default {
   biz: {
     '成型换算率小于 1 时，每行按整根向上取整': 'Si le coefficient de moulage est inférieur à 1, le nombre de barres est arrondi à l’entier supérieur pour chaque ligne',
+    '（按原订单行数量计算，最高 50%）': '(Jusqu’à 50 % de la quantité initiale de la ligne de commande)',
+    '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Plafond non imprimé = quantité initiale + surplus autorisé − quantité imprimée − livraisons de cette ligne + retours (surplus arrondi à la baisse selon l’unité)',
     '展开批次明细': 'Afficher le détail des lots',
     '收起批次明细': 'Masquer le détail des lots',
     '个批次': 'lot(s)',

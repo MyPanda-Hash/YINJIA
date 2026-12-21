@@ -280,7 +280,8 @@ test('③ 后端:合单也校验同一供应商,且**先**校验供应商再校�
 })
 
 test('③ 出单:合单只出**一张**目标单(docs 全部并进去),走 /px/push/merge', () => {
-  assert.match(engine, /export async function pushFlowMerge\(\{ panelCode, action, docs, batchNo \}\)/, '引擎要有合单接口')
+  assert.match(engine, /export async function pushFlowMerge\(\{ panelCode, action, docs, batchNo, overRatio \}\)/, '合单提交本次超送比例')
+  assert.match(engine, /request\.post\('\/px\/push\/merge', \{[^}]*overRatio \}\)/, '合单请求保留超送比例')
   assert.match(engine, /request\.post\('\/px\/push\/merge'/, '后端入口 /px/push/merge')
   assert.match(pxController, /@PostMapping\("\/push\/merge"\)/, '控制器要有 /push/merge')
   assert.match(panelx, /:merge="genMerge"/, '列表页要把合单开关传给对话框')

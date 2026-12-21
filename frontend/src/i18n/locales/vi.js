@@ -2,6 +2,8 @@
 export default {
   biz: {
     '成型换算率小于 1 时，每行按整根向上取整': 'Khi hệ số quy đổi tạo hình nhỏ hơn 1, số thanh trên mỗi dòng được làm tròn lên đến số nguyên',
+    '（按原订单行数量计算，最高 50%）': '(Tối đa 50% số lượng ban đầu của dòng đơn hàng)',
+    '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Mức tối đa cho dòng chưa in = số lượng đặt ban đầu + mức vượt cho phép − đã in − đã giao ở dòng này + đã trả (mức vượt làm tròn xuống theo đơn vị tính)',
     '展开批次明细': 'Xem chi tiết lô',
     '收起批次明细': 'Ẩn chi tiết lô',
     '个批次': 'lô',

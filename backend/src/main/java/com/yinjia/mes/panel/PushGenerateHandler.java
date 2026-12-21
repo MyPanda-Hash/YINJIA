@@ -458,9 +458,8 @@ public class PushGenerateHandler implements PanelActionHandler {
     /**
      * 生单候选行(**batchLines 与 generateBatch 共用同一份口径**,避免两处各算一套而漂移):
      * <ol>
-     *   <li><b>订单行</b>:`数量` = 订单数量 − Σ 该行存活打印记录的打印数量(2026-10-04 用户口径
-     *       「打印后的那一行是已经从原来数量隔离出来的」),已送/已退回/剩余/可送上限都按这个扣后数量算
-     *       (超送额度也随之按扣后数量算);</li>
+     *   <li><b>订单行</b>:数量和剩余扣除有效打印量。超送额度按原订单行数量算，
+     *       未打印行的可送上限 = 原订单量 + 取整后的超送量 − 有效打印量 − 原行已送 + 已退回。</li>
      *   <li><b>隔离行</b>:每个「存活且未送完」的打印记录一行,行号/物料与原行相同,
      *       `数量` = 打印数量、`已送数量` = 已生单量、`剩余数量` = 未生单量,`批次号` = 材料码上的号;
      *       已生单的行(未生单 = 0)**仍在列表里**但只剩一个"已生单"标记,不可再勾(用户口径)。</li>
@@ -506,16 +505,16 @@ public class PushGenerateHandler implements PanelActionHandler {
             // 2026-12-15:本行**将得到**的批次号(只预告、不占用)—— 下游站继承来源行上的号,
             // 链路头一跳按「物料 + 当天」预告下一个号(与 generateBatch 同一取号器,见 BatchService.peekBatchNo)
             row.put("批次号", rowBatchPreview(it));
-            row.put("订单数量", round2(orderQty));
+            row.put("订单数量", orderQty);
             row.put("已打印数量", printed);
             row.put("数量", round2(carved));
             row.put("已送数量", round2(used));
             row.put("已退回数量", round2(ret));
             row.put("剩余数量", round2(Math.max(0d, carved - used + ret)));
-            // 可送上限按**该行单位精度**取整(2026-11-09):个/卷这类计件单位 → 整数,
-            // kg/米 → 3 位;不再出现 24×1.2−24=4.799999999999997 这种纸面小数。
+            // 打印分单只分配数量。打印行已送部分已包含在 printed，不能再扣一次。
+            // 即使打印量超过原单数量，也要从整行额度中扣足，不能用已截到 0 的 carved 反推。
             int rowDecimals = intOf(row.get("小数位数"));
-            row.put("可送上限", BatchService.overAllowance(carved, used, ret, ratio, rowDecimals));
+            row.put("可送上限", BatchService.overAllowance(orderQty, used + printed, ret, ratio, rowDecimals));
             putKingdeeQty(row, it);
             markKdDone(row, it);          // 2026-11-28:金蝶已收满 ⇒ 已完成(剩余/上限归 0,不可再送)
             rows.add(row);
@@ -633,8 +632,7 @@ public class PushGenerateHandler implements PanelActionHandler {
     /**
      * 分批生单:按行指定「本次送料量」生成一张目标草稿(目标为分批链路面板),写批次台账 + 按量占用。
      * - qtyByLineKey 为空 = 所有"还有剩余"的行按剩余量全部送出(推式按钮直接点、或选单一次性送完);
-     * - 校验:来源已审核 / 目标为分批面板 / 每行 0 < 本次 ≤ 可送上限(= 订单数量×(1+超送比例)−已送+已退回,
-     *   **按全部数量算**,2026-09-22 口径;超送比例最高 50%) / 至少一行;
+     * - 校验:来源已审核 / 目标为分批面板 / 每行 0 < 本次 ≤ 可送上限(见 batchRows，超送比例最高 50%) / 至少一行;
      * - **批次号按明细行取**(2026-12-15 用户口径「改为:日期-01,根据不同物料编码来识别,不同物料
      *   可以是相同的批次号」):链路头一跳按「**物料 + 当天**」逐行取号 {@code yyyyMMdd-NN}
      *   (见 BatchService.nextBatchNo),同一次生单里同物料共用一个号;
@@ -659,6 +657,17 @@ public class PushGenerateHandler implements PanelActionHandler {
     public Map<String, Object> generateBatch(String sourcePanel, String targetPanel, String sourceNo,
                                              String user, Map<String, Double> qtyByLineKey, Double overRatioOverride) {
         return generateBatch(sourcePanel, targetPanel, sourceNo, user, qtyByLineKey, overRatioOverride, null);
+    }
+
+    private double deliveryRatio(Double override) {
+        return override == null ? batchService.overRatio()
+                : Math.max(0d, Math.min(BatchService.MAX_OVER_RATIO, override));
+    }
+
+    /** 统一生单弹窗仅在采购订单生成送料暂收单时可临时调整比例。 */
+    private static Double purchaseRatio(String source, String target, Double ratio) {
+        return "QC_RECV".equals(target) && ("PU_ORDER".equals(source) || "SUPPLIER_PU_ORDER".equals(source))
+                ? ratio : null;
     }
 
     /** 批次号列宽(与 sl_recv/qc_insp/qc_return/bd_purchase_in 的 nvarchar(100) 对齐;超长会在落库时截断报错,故先拦) */
@@ -741,8 +750,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         Map<String, Double> returned = batchService.returnedByOrderLine(sourceNo);
         // 超送比例:弹窗可临时覆盖(夹 0~**0.5**,2026-09-22 用户口径:超送最高 50%),
         // 未给则用系统参数 receive_over_ratio(BatchService.overRatio 同样钳 0~0.5)
-        double ratio = overRatioOverride == null ? batchService.overRatio()
-                : Math.max(0d, Math.min(BatchService.MAX_OVER_RATIO, overRatioOverride));
+        double ratio = deliveryRatio(overRatioOverride);
         List<Map<String, Object>> candidates = batchRows(sourcePanel, sourceNo, srcItems, sent, returned, ratio);
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
         for (Map<String, Object> r : candidates) byKey.put(str(r.get("lineKey")), r);
@@ -793,15 +801,13 @@ public class PushGenerateHandler implements PanelActionHandler {
                                 + "(已打印未生单的量才可按该号生单;超出部分请作为未打印量填写)");
                     }
                 } else {
-                    // 订单行:上限按**切掉打印量后**的数量算(超送额度也随之按扣后数量算)
+                    // 上限与预览共用 batchRows，提交时重新读取打印及生单占用。
                     double capFree = numOf(r.get("可送上限"));
                     if (qty > capFree + 0.000001) {
                         throw new IllegalStateException("第 " + r.get("行号") + " 行本次送料量 " + round2(qty)
-                                + " 超出允许上限 " + round2(capFree) + "(该行数量 " + round2(numOf(r.get("数量")))
-                                + "(订单数量 " + round2(numOf(r.get("订单数量"))) + " 已切走已打印 "
-                                + round2(numOf(r.get("已打印数量"))) + ") ×(1 + 超送比例 "
-                                + Math.round(ratio * 100) + "%)− 已送 " + round2(numOf(r.get("已送数量")))
-                                + " + 已退回 " + round2(numOf(r.get("已退回数量"))) + ")");
+                                + " 超出允许上限 " + capFree + "(订单数量 " + r.get("订单数量")
+                                + "，超送比例 " + Math.round(ratio * 100) + "%，已打印 " + r.get("已打印数量")
+                                + "，原行已送 " + r.get("已送数量") + "，已退回 " + r.get("已退回数量") + ")");
                     }
                 }
                 Map<String, Object> p = new LinkedHashMap<>();
@@ -1451,22 +1457,23 @@ public class PushGenerateHandler implements PanelActionHandler {
     public Map<String, Object> generateOne(String sourcePanel, String action, String sourceNo, String user,
                                            Map<String, Double> qtyByLineKey, String batchNo,
                                            Map<String, Map<String, Object>> whBinByLine) {
-        return generateOne(sourcePanel, action, sourceNo, user, qtyByLineKey, batchNo, whBinByLine, null);
+        return generateOne(sourcePanel, action, sourceNo, user, qtyByLineKey, batchNo, whBinByLine, null, null);
     }
 
     /**
      * 生单(带**行级赠品数量**)。分批链路的目标面板直接转发给
      * {@link #generateBatch} 的九参版本 —— 赠品拆行只在那一处实现,避免两条路各写一套。
      */
+    @Transactional
     public Map<String, Object> generateOne(String sourcePanel, String action, String sourceNo, String user,
                                            Map<String, Double> qtyByLineKey, String batchNo,
                                            Map<String, Map<String, Object>> whBinByLine,
-                                           Map<String, Double> giftQtyByLine) {
+                                           Map<String, Double> giftQtyByLine, Double overRatio) {
         String target = pushTarget(sourcePanel, action);
         if (target == null) throw new IllegalStateException("该动作没有可用的生单目标:" + action);
         if (isBatchTarget(target)) {
-            return generateBatch(sourcePanel, target, sourceNo, user, qtyByLineKey, null, batchNo, whBinByLine,
-                    giftQtyByLine);
+            return generateBatch(sourcePanel, target, sourceNo, user, qtyByLineKey,
+                    purchaseRatio(sourcePanel, target, overRatio), batchNo, whBinByLine, giftQtyByLine);
         }
         return generateLines(sourcePanel, action, target, sourceNo, user, qtyByLineKey, whBinByLine);
     }
@@ -1698,7 +1705,7 @@ public class PushGenerateHandler implements PanelActionHandler {
     @SuppressWarnings("unchecked")
     public Map<String, Object> generateMerged(String sourcePanel, String action,
                                               List<Map<String, Object>> docs, String batchNoOverride,
-                                              String user) {
+                                              String user, Double overRatio) {
         String target = pushTarget(sourcePanel, action);
         if (target == null) throw new IllegalStateException("该动作没有可用的生单目标:" + action);
         if (!isBatchTarget(target)) {
@@ -1716,7 +1723,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         boolean rowHasBatch = detailHas(tgtDef, "批次号");
         boolean rowHasPoNo = detailHas(tgtDef, "采购单号");
 
-        double ratio = batchService.overRatio();
+        double ratio = deliveryRatio(purchaseRatio(sourcePanel, target, overRatio));
         // 头:供应商必须全同;其余头字段取第一张单(日期一律当天)
         Map<String, Object> firstHead = null;
         String supplier = "";

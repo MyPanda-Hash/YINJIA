@@ -2,6 +2,8 @@
 export default {
   biz: {
     '成型换算率小于 1 时，每行按整根向上取整': 'Si el factor de moldeo es inferior a 1, se redondea al alza el número de barras de cada línea',
+    '（按原订单行数量计算，最高 50%）': '(Hasta el 50 % de la cantidad original de la línea del pedido)',
+    '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Límite sin imprimir = cantidad original + exceso permitido − cantidad impresa − entregas de esta línea + devoluciones (exceso redondeado hacia abajo según la unidad)',
     '展开批次明细': 'Mostrar detalles del lote',
     '收起批次明细': 'Ocultar detalles del lote',
     '个批次': 'lote(s)',

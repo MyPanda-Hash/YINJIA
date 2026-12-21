@@ -14,7 +14,7 @@
  *   · **勾选是权威**:未勾选的行即使填了数量也不提交(2026-09-21 事故:只勾一行却全送);
  *   · 默认只勾「有剩余的**订单行**」;已打印隔离行(rowKind='printed')必须由用户**显式勾选**
  *     (用户口径:打印后的那一行在作废之前不会与生单有关联);
- *   · 可生单上限:订单行 = 数量×(1+超送比例)−已送+已退回(与后端 BatchService.overAllowance 同公式),
+ *   · 可生单上限:未打印行 = 原订单行数量 + 超送量 − 已打印 − 原行已送 + 已退回,
  *     隔离行 = 服务端给的可送上限(= 未生单量,印在标签上的量不可超);
  *   · **批次号在明细行**(2026-12-15 用户口径「采购订单生单和打印的批次号改为:日期-01,根据不同物料
  *     编码来识别,不同物料可以是相同的批次号」):一张单可以带多个批次号 ⇒ 前端**不再按号拆单**、
@@ -56,11 +56,14 @@ export function capOf(row, ratioPct = 0) {
   // 已收满(金蝶未入库 ≤ 0)⇒ 一律 0:后端已把 剩余/可送上限 归 0,前端不许再按
   // overAllowance 现算一遍把它算回来(现场截图里那行算出 48000 就是这么来的)。
   if (kdDoneRow(row)) return 0
-  const raw = isPrintedRow(row)
-    ? Math.max(0, Number(row.可送上限 ?? row.剩余数量 ?? 0))
-    : overAllowance(row.数量, row.已送数量, row.已退回数量, ratioPct)
-  // 2026-12-12:只判「全部占用/已完成」拦生单,**不改可送上限**(超送额度维持原口径)
-  return raw
+  if (isPrintedRow(row)) return Math.max(0, Number(row.可送上限 ?? row.剩余数量 ?? 0))
+  // 采购订单按原行数量计算超送。已打印部分包含标签已送量，只占一次额度。
+  // 普通生单没有打印拆分字段，仍按来源数量计算。
+  if (row.订单数量 == null || row.已打印数量 == null) {
+    return overAllowance(row.数量, row.已送数量, row.已退回数量, ratioPct)
+  }
+  const used = Number(row.已送数量 || 0) + Number(row.已打印数量)
+  return overAllowance(row.订单数量, used, row.已退回数量, ratioPct, row.小数位数 ?? 2)
 }
 
 /** 该行能不能勾(还有可生单量) */
