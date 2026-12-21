@@ -4,11 +4,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * 混料领料**轮次台账** {@code wo_pick_round}(2026-12-11,方案 v4.4 §3.3.1 / §3.3.2)。
@@ -24,7 +26,7 @@ import java.util.Map;
  * 只留最近几张,查询和打印都别扭 —— 不再复制这个写法。
  *
  * <h3>本类负责什么 / 不负责什么</h3>
- * 只写这张台账与"出库单作废/弃审时怎么回退"。**不写库存、不建单**:
+ * 只写这张台账与出库单删除(作废)时的回退。弃审保留草稿，仍占用本轮数量。**不写库存、不建单**:
  * 材料出库单仍由 {@code MobilePickController.submit} 走 {@code ButtonService} 建**草稿**,
  * 库存要等仓管在「生产领料单」面板审核时才由 {@link StockLedgerService} 按
  * {@code kucun(物料,仓库,批号)} 扣。所以本类不改变库存批次追溯的任何验收口径。
@@ -83,6 +85,35 @@ public class WoPickRoundService {
                     "Y".equalsIgnoreCase(str(r.get("asp_cancel")))));
         }
         return out;
+    }
+
+    /**
+     * 原提交人近七天被删除、仍需处理的轮次。详情页传台账 id 也必须限定当前账号。
+     * 旧轮次可能在新一轮提交后才删除，因此判断是否重提要按删除时间。手工结单在删除后
+     * 发生，表示现场已决定停止领料，不再提醒。仅弃审时轮次保持有效，不产生通知。
+     */
+    public List<Map<String, Object>> withdrawals(String user, Long docId) {
+        String account = str(user);
+        if (account.isEmpty() || (docId != null && docId <= 0)) return List.of();
+        String sql = """
+                SELECT r.台账id, r.id AS 轮次id, r.领料单号, r.轮次, d.工单号, d.工单行号,
+                       CONVERT(varchar(23),r.asp_time2,121) AS 撤回时间,
+                       d.状态, ISNULL(d.完成方式,N'') AS 完成方式,
+                       ISNULL(d.领料类型,N'组装') AS 领料类型, ISNULL(d.批次号,1) AS 批次号
+                FROM dbo.wo_pick_round r
+                JOIN dbo.wo_pick_doc d ON d.id=r.台账id
+                WHERE r.提交人=? AND r.asp_cancel='Y' AND r.asp_time2>=DATEADD(day,-7,SYSDATETIME())
+                  AND ISNULL(d.asp_cancel,'N')<>'Y'
+                  AND (d.状态=N'未完成' OR (d.状态=N'已完成' AND d.完成方式=N'结单'
+                       AND (d.提交时间 IS NULL OR d.提交时间<=r.asp_time2)))
+                  AND NOT EXISTS (SELECT 1 FROM dbo.wo_pick_round nextRound
+                                  WHERE nextRound.台账id=r.台账id AND nextRound.提交时间>r.asp_time2)
+                  AND EXISTS (SELECT 1 FROM dbo.plang p WHERE p.pl_no=d.工单号 AND p.pl_xc=d.工单行号
+                              AND ISNULL(p.asp_cancel,'N')<>'Y' AND %s)
+                """.formatted(PlangClose.notClosed("p"));
+        if (docId != null) sql += " AND r.台账id=?";
+        sql += " ORDER BY r.asp_time2 DESC,r.id DESC";
+        return docId == null ? jdbc.queryForList(sql, account) : jdbc.queryForList(sql, account, docId);
     }
 
     /** 某台账**有效轮次**的累计已提交量(Σ 数量合计,不含已作废) */
@@ -188,6 +219,10 @@ public class WoPickRoundService {
      */
     public int recalcSubmitted(long docId) {
         if (docId <= 0 || !tableReady()) return 0;
+        return recalcKnownRounds(docId);
+    }
+
+    private int recalcKnownRounds(long docId) {
         try {
             return jdbc.update(
                     "UPDATE x SET x.已提交数量 = ISNULL(("
@@ -204,6 +239,37 @@ public class WoPickRoundService {
         }
     }
 
+    /** 列表批删不经 callButton，每张生产领料单单独保证状态、已发数量与重开在同一个事务内。 */
+    @Transactional
+    public Map<String,Object> deleteDraft(String no, Supplier<Map<String,Object>> delete) {
+        lockDraft(no);
+        return delete.get();
+    }
+
+    /**
+     * 手机单按工单行、请领单、单据状态的顺序加锁。删除与重新保存、提交审批、直接审核
+     * 必须在同一把锁内检查草稿状态，避免删除后另一人凭旧状态复活单据。
+     */
+    public void lockDraft(String no) {
+        var rows = jdbc.queryForList("""
+                SELECT TOP (2) r.台账id,d.工单号,d.工单行号 FROM dbo.wo_pick_round r
+                LEFT JOIN dbo.wo_pick_doc d ON d.id=r.台账id WHERE r.领料单号=?
+                """, no);
+        if (rows.isEmpty()) return;
+        if (rows.size() != 1 || rows.getFirst().get("工单号") == null)
+            throw new IllegalStateException("领料单 " + no + " 关联的请领单异常，请核对领料轮次");
+        var row = rows.getFirst();
+        // 撤销排产后也允许清理草稿，不要求工单仍可发料。
+        jdbc.queryForList("SELECT id FROM dbo.plang WITH (UPDLOCK,ROWLOCK)"
+                + " WHERE pl_no=? AND pl_xc=? AND ISNULL(asp_cancel,'N')<>'Y'",
+                row.get("工单号"), row.get("工单行号"));
+        jdbc.queryForList("SELECT id FROM dbo.wo_pick_doc WITH (UPDLOCK,ROWLOCK) WHERE id=?", row.get("台账id"));
+        var status = jdbc.queryForList("SELECT canceled FROM dbo.yj_doc_status WITH (UPDLOCK,HOLDLOCK)"
+                + " WHERE panel_code=N'MATERIAL_OUT' AND doc_no=?", no);
+        if (!status.isEmpty() && "Y".equals(str(status.getFirst().get("canceled"))))
+            throw new IllegalStateException("领料单 " + no + " 已作废，请刷新后重试");
+    }
+
     /**
      * 出库单**作废**后回退这一轮(方案 §2.4.2 的"草稿作废"路径)。
      *
@@ -216,19 +282,20 @@ public class WoPickRoundService {
      */
     public long cancelByOutNo(String outNo, String user) {
         String no = outNo == null ? "" : outNo.trim();
-        if (no.isEmpty() || !tableReady()) return 0;
+        if (no.isEmpty()) return 0;
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT TOP 1 id, 台账id FROM dbo.wo_pick_round"
+                "SELECT TOP (2) id, 台账id FROM dbo.wo_pick_round WITH (UPDLOCK,ROWLOCK)"
                         + " WHERE 领料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id DESC", no);
         if (rows.isEmpty()) return 0;
+        if (rows.size() != 1) throw new IllegalStateException("领料单 " + no + " 关联了多个有效轮次，不能删除");
         long roundId = toLong(rows.get(0).get("id"));
         long docId = toLong(rows.get(0).get("台账id"));
         int n = jdbc.update("UPDATE dbo.wo_pick_round SET asp_cancel = 'Y', asp_user2 = ?,"
                 + " asp_time2 = SYSDATETIME() WHERE id = ? AND ISNULL(asp_cancel,'N') <> 'Y'", user, roundId);
         if (n == 0) return 0;
         // 数量回退:按"有效轮次"重算,不是简单减法(见 recalcSubmitted 的说明)
-        recalcSubmitted(docId);
-        log.info("[混料轮次回退] 出库单 {} 作废 → 台账 {} 的轮次已置作废(已提交数量已重算)", no, docId);
+        recalcKnownRounds(docId);
+        log.info("[领料轮次回退] 出库单 {} 作废 → 台账 {} 的轮次已置作废(已提交数量已重算)", no, docId);
         return docId;
     }
 
@@ -251,6 +318,9 @@ public class WoPickRoundService {
         long targetId = docId;
         if (targetId <= 0) {
             WoPickDocService.PickDoc d = docs.findByOutNo(no);
+            // 只有从未分轮的历史单才按头部单号回退。已作废轮次重复处理不可再次重开、清零。
+            if (d != null && !jdbc.queryForList("SELECT TOP 1 id FROM dbo.wo_pick_round WHERE 台账id=?", d.id()).isEmpty())
+                return false;
             targetId = d == null ? 0 : d.id();
         }
         if (targetId <= 0) return false;
@@ -260,23 +330,24 @@ public class WoPickRoundService {
         //   只在**真的重开**了才清(重开 = 这张单原本已完成,行上的数量是提交前填的那份)。
         if (reopened) docs.clearPickedQty(targetId, user);
         releaseReservedNo(targetId, no, user);
-        if (docId>0) {
-            var latest = ofDoc(docId).stream().filter(r -> !r.canceled()).reduce((a,b) -> b);
-            if (latest.isPresent()) docs.setOutNo(docId,latest.get().outNo(),user);
-        }
         return reopened;
     }
 
     /**
-     * 台账里预留的 {@code 领料单号} 若正是刚作废的那个号 ⇒ 清空(下次提交另取新号)。
+     * 若台账预留号已作废，显示剩余有效轮次的单号，没有时清空。
      *
      * @param docId 台账id
      * @param no    刚作废的出库单号
      */
     private void releaseReservedNo(long docId, String no, String user) {
         if (docId <= 0 || no == null || no.isBlank()) return;
-        int n = jdbc.update("UPDATE dbo.wo_pick_doc SET 领料单号 = NULL, asp_user2 = ?, asp_time2 = SYSDATETIME()"
-                + " WHERE id = ? AND 领料单号 = ?", user, docId, no.trim());
+        // 仅替换已删除的预留号，其他有效轮次的单号保持不变。没有剩余轮次时标量子查询返回 NULL。
+        int n = jdbc.update("""
+                UPDATE d SET 领料单号=(SELECT TOP 1 r.领料单号 FROM dbo.wo_pick_round r
+                                   WHERE r.台账id=d.id AND r.asp_cancel='N' ORDER BY r.轮次 DESC,r.id DESC),
+                             asp_user2=?,asp_time2=SYSDATETIME()
+                FROM dbo.wo_pick_doc d WHERE d.id=? AND d.领料单号=?
+                """, user, docId, no.trim());
         if (n > 0) log.info("[领料作废] 台账 {} 的预留单号 {} 已释放(下次提交另取新号)", docId, no);
     }
 
@@ -292,6 +363,14 @@ public class WoPickRoundService {
      * 这里只查单号这一层(够用且不会误伤别的工单行)。
      */
     public void ensureNoActiveReturn(String outNo) {
+        ensureNoActiveReturn(outNo, false);
+    }
+
+    public void requireNoReturnForDelete(String outNo) {
+        ensureNoActiveReturn(outNo, true);
+    }
+
+    private void ensureNoActiveReturn(String outNo, boolean deleting) {
         String no = outNo == null ? "" : outNo.trim();
         if (no.isEmpty()) return;
         Integer n;
@@ -300,6 +379,7 @@ public class WoPickRoundService {
                     "SELECT COUNT(*) FROM dbo.wo_pick_return"
                             + " WHERE 领料单号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
         } catch (RuntimeException e) {
+            if (deleting) throw new IllegalStateException("无法核对领料单 " + no + " 的退料记录，删除已取消", e);
             // 退料台账不可用(迁移未跑)⇒ 与其它护栏同口径:只记 warn 不阻断
             log.warn("[作废守卫] 取退料台账失败,跳过校验 {} : {}", no, e.getMessage());
             return;

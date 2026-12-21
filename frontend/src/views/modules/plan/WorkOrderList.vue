@@ -220,6 +220,13 @@
                 @dblclick="openQuick(row, planToday)">{{ row.计划开工日期 || '-' }}</span>
           <span v-else-if="col.prop === '计划完工日期'" class="dp-date-cell" :title="tt('双击可改排产日期')"
                 @dblclick="openQuick(row, planToday)">{{ row.计划完工日期 || '-' }}</span>
+          <span v-else-if="col.prop === '请领状态'"
+                :title="[row.请领待办 && tt(row.请领待办), row.请领待办单号, row.请领确认人, row.请领确认时间].filter(Boolean).join(' ')">
+            {{ row.请领状态 ? tt(row.请领状态) : '-' }}
+          </span>
+          <span v-else-if="col.prop === '整单领料'">
+            {{ row.整单总行数 ? row.整单已完成行数 + '/' + row.整单总行数 : '-' }}
+          </span>
           <span v-else-if="col.prop === '工序进度'">
             <span v-if="row.当前工序"
                   :title="`${tt('当前工序完工量')} ${num(row.当前工序完工量)} / ${tt('当前工序计划量')} ${num(row.当前工序计划量)}`">
@@ -740,6 +747,8 @@ const MID_COLUMNS = [
   //   要看"还剩多少":用「工序进度」列(当前工序完工量/计划量),或工单排产页的「未交量」(排产−入库)。
   //   要恢复:在上表里加 { prop: '余量', width: 90, align: 'right' } 即可(2026-11-13 起列定义集中在这里)。
   // 领料单号(2026-10-18):一张工单可对应多张领料单,列里是逗号分隔的全部已审核单号 —— 加宽便于直接看
+  { prop: '请领状态', minWidth: 132 },
+  { prop: '整单领料', minWidth: 112, align: 'center' },
   { prop: '领料单号', width: 200, showOverflow: true },
   { prop: '成型配方', width: 170, showOverflow: true },
   { prop: '打印人', width: 90 },

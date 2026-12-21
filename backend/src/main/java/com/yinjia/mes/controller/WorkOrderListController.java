@@ -306,6 +306,7 @@ public class WorkOrderListController {
         //   补 上道完工(折成品) / 本工序可加工量 / 待报量 / 待流入量 —— **只读**,不写库、不影响报工校验。
         //   取数是 3 条批量查询(与行数无关),别改成逐行子查询(本页一次返回 400+ 行)。
         com.yinjia.mes.service.ProcessFlow.enrichRowFlow(jdbc, out);
+        com.yinjia.mes.service.WoPickRequestService.enrich(jdbc, out);
         return ApiResult.ok(out);
     }
 

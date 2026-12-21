@@ -11,6 +11,7 @@ import com.yinjia.mes.service.WoPickBatchService;
 import com.yinjia.mes.service.WoPickDocService;
 import com.yinjia.mes.service.WoPickRoundService;
 import com.yinjia.mes.service.WoPickProgressService;
+import com.yinjia.mes.service.WoPickRequestService;
 import com.yinjia.mes.service.WoPickDemandService;
 import com.yinjia.mes.service.WoPickIssueService;
 import com.yinjia.mes.service.WoPickReturnService;
@@ -428,6 +429,7 @@ public class MobilePickController {
             m.put("异常", str(r.get("生产限制")));
             out.add(m);
         }
+        WoPickRequestService.enrich(jdbc,out);
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("list", out);
         res.put("total", out.size());
@@ -499,7 +501,7 @@ public class MobilePickController {
 
     private Map<String, Object> generateMix(String woNo, int wantLine, boolean wantPrint, String kind) {
         int selectedLine = wantLine > 0 ? wantLine : toInt(resolveWoLine(woNo, wantLine).get("工单行号"));
-        ProductionOrderGuard.requireActive(jdbc,woNo,selectedLine);
+        ProductionOrderGuard.requireCanRequest(jdbc,woNo,selectedLine);
         Map<String, Object> wo = resolveWoLine(woNo, selectedLine);
         String lineWoNo = str(wo.get("工单号"));
         int line = toInt(wo.get("工单行号"));
@@ -829,13 +831,32 @@ public class MobilePickController {
         static final PickOpts LEGACY = new PickOpts(1, null);
     }
 
+    @PostMapping("/create/requestState")
+    @org.springframework.transaction.annotation.Transactional
+    public ApiResult<Map<String,Object>> requestState(@RequestBody Map<String,Object> body) {
+        perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_PICK_CREATE,"提交请领","create");
+        requireLedger();
+        return ApiResult.ok(WoPickRequestService.change(jdbc,body,currentUserName()));
+    }
+
+    @GetMapping("/recalls")
+    public ApiResult<List<Map<String,Object>>> recalls(@RequestParam(required = false) Long id) {
+        perm.requirePanelView(PANEL_SELF);
+        return ApiResult.ok(rounds.withdrawals(currentUserName(),id));
+    }
+
     /** 只展示整张工单的物料需求，不占号，也不把请领数量作为成品计划。 */
     @GetMapping("/pickSheet")
     public ApiResult<Map<String, Object>> pickSheet(@RequestParam String woNo,
                                                     @RequestParam(required = false) Integer line) {
         perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
         requireLedger();
-        return ApiResult.ok(pickSheetOf(woNo, line == null ? 0 : line));
+        var sheet = pickSheetOf(woNo, line == null ? 0 : line);
+        @SuppressWarnings("unchecked")
+        var row = (Map<String,Object>) sheet.get("工单");
+        WoPickRequestService.enrich(jdbc,List.of(row));
+        return ApiResult.ok(sheet);
     }
 
     private Map<String, Object> pickSheetOf(String woNo, int line) {
@@ -914,7 +935,7 @@ public class MobilePickController {
         if (woNo.isEmpty() || !body.containsKey("line")) throw new IllegalArgumentException("请先选择工单行");
         if (body.containsKey("生产数量") || str(body.get("申请版本")).isEmpty())
             throw new IllegalArgumentException("请更新客户端，按物料填写请领数量");
-        ProductionOrderGuard.requireActive(jdbc,woNo,line);
+        ProductionOrderGuard.requireCanRequest(jdbc,woNo,line);
         var sheet = pickSheetOf(woNo, line);
         var wo = (Map<String,Object>) sheet.get("工单");
         var bom = (Map<String,Object>) sheet.get("BOM");
@@ -969,7 +990,8 @@ public class MobilePickController {
     }
 
     private void checkOrder(WoPickDocService.PickDoc doc, boolean reopen) {
-        ProductionOrderGuard.requireActive(jdbc,doc.woNo(),doc.woLine());
+        if (reopen) ProductionOrderGuard.requireCanRequest(jdbc,doc.woNo(),doc.woLine());
+        else ProductionOrderGuard.requireActive(jdbc,doc.woNo(),doc.woLine());
         if (KIND_MIX.equals(doc.pickKind())) return;
         var wo = resolveWoLine(doc.woNo(), doc.woLine());
         double plan = num(wo.get("排产数量"));
@@ -1405,9 +1427,6 @@ public class MobilePickController {
         issue.describe(d,pickLines);
         out.put("打印", printPayload(d.woNo(), d.woLine(), d.productName(), "", d.id(), "", pickLines));
         progress.enrich(List.of(out));
-        out.put("可重开", WoPickDocService.STATE_DONE.equals(d.state()) &&
-                (WoPickDocService.FINISH_CLOSE.equals(d.finishMode()) ||
-                 (history.isEmpty() && num(out.get("可领数量合计")) > 0)));
         if (!history.isEmpty()) out.put("出库已审批",history.stream().anyMatch(row ->
                 !Boolean.TRUE.equals(row.get("作废")) && Boolean.TRUE.equals(row.get("已审批"))));
 
@@ -1415,10 +1434,16 @@ public class MobilePickController {
         List<Map<String, Object>> woRows = jdbc.queryForList(
                 "SELECT TOP 1 ISNULL(p.mc,N'') AS 产品名称, ISNULL(p.gg,N'') AS 规格型号,"
                         + " ISNULL(p.jldw,N'') AS 计量单位, ISNULL(p.scx,N'') AS 生产线,"
-                        + " ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.lot_no,N'') AS 批号"
-                        + " FROM dbo.plang p WHERE p.pl_no = ? AND p.pl_xc = ? AND ISNULL(p.asp_cancel,'N') <> 'Y'",
+                        + " ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.lot_no,N'') AS 批号,"
+                        + " r.停止请领 AS 已停请," + ProductionOrderGuard.restrictionSql() + " AS 生产限制"
+                        + " FROM dbo.plang p" + WoPickRequestService.LATEST
+                        + " WHERE p.pl_no = ? AND p.pl_xc = ? AND ISNULL(p.asp_cancel,'N') <> 'Y'",
                 d.woNo(), d.woLine());
         out.put("工单", woRows.isEmpty() ? Map.of() : woRows.get(0));
+        out.put("可重开", woRows.size()==1 && !Boolean.TRUE.equals(woRows.getFirst().get("已停请"))
+                && str(woRows.getFirst().get("生产限制")).isEmpty() && WoPickDocService.STATE_DONE.equals(d.state())
+                && (WoPickDocService.FINISH_CLOSE.equals(d.finishMode())
+                || (history.isEmpty() && num(out.get("可领数量合计")) > 0)));
 
         // 领料明细:每行补上**已退数量 / 可退数量**(2026-10-30 第三轮;2026-11-24 起按行核销)。
         // 已退数量唯一真源 = wo_pick_return。⚠ 2026-11-24 拆行后**同一物料可能有多行**
@@ -1429,7 +1454,7 @@ public class MobilePickController {
             String code = str(it.get("编码"));
             double ret = returned.getOrDefault(code,0d);
             it.put("已退数量", round4(ret));
-            it.put("可退数量", round4(Math.max(0,num(it.get("已提交数量"))-ret)));
+            it.put("可退数量", round4(Math.max(0,num(it.get("已审核发料数量"))-ret)));
         }
         out.put("领料明细", pickLines);
         // 老单没有台账部门时取申请人所属部门，不取仓管员部门。
@@ -1878,6 +1903,8 @@ public class MobilePickController {
             Map<String, Object> it = normalizeLine(r, "行号", "物料编码");
             var bal = balances.get(str(it.get("编码")));
             it.put("已提交数量",bal == null ? 0 : bal.got());
+            it.put("已审核发料数量",bal == null ? 0 : bal.approved());
+            it.put("待审核数量",bal == null ? 0 : round4(bal.got()-bal.approved()));
             if (!draft) it.put("数量",0d);
             else WoPickIssueService.draft(it,r);
             out.add(it);
@@ -1885,8 +1912,11 @@ public class MobilePickController {
         // 批次分摊(与 linesOf 同口径):界面照着它显示,提交时后端按同一份分摊拆明细行
         if (out.isEmpty() && !draft) {
             var legacy = linesOf(d.outNo(),"pick");
+            boolean approved = isMaterialOutAudited(d.outNo());
             for (var row : legacy) {
                 row.put("已提交数量",row.get("数量"));
+                row.put("已审核发料数量",approved ? row.get("数量") : 0d);
+                row.put("待审核数量",approved ? 0d : row.get("数量"));
                 row.put("数量",0d);
             }
             return legacy;

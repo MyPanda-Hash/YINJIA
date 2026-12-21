@@ -5852,3 +5852,6 @@ migrate-qc-summary-rename-20261218.sql
 
 # 单锅分次复称，确认后合计为一件
 migrate-semi-reweigh-20261218.sql
+
+# 工单行请领结束、恢复记录
+migrate-pick-request-log-20261221.sql

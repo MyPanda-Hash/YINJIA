@@ -105,12 +105,17 @@ public final class ProductionClosure {
         if (!reason.isEmpty()) throw new IllegalStateException("工单 " + no + " 第 " + line + " 行" + reason);
     }
 
-    private static String pendingStock(JdbcTemplate db, String no, int line, String panel, String table) {
-        var rows = db.queryForList("SELECT TOP 1 h.单据编号 FROM dbo." + table + " h"
-                + " LEFT JOIN dbo.yj_doc_status s ON s.panel_code=? AND s.doc_no=h.单据编号"
-                + " WHERE h.加工单号=? AND (h.工单行号=? OR ISNULL(h.工单行号,0)=0) AND ISNULL(h.asp_cancel,'N')<>'Y'"
+    // 结案、请领进度共用。工单行缺失的历史单据不能直接判作已清。
+    static String pendingStockSql(String table, String panel, String no, String line) {
+        return "SELECT TOP 1 h.单据编号 FROM dbo." + table + " h"
+                + " LEFT JOIN dbo.yj_doc_status s ON s.panel_code=" + panel + " AND s.doc_no=h.单据编号"
+                + " WHERE h.加工单号=" + no + " AND (h.工单行号=" + line + " OR ISNULL(h.工单行号,0)=0) AND ISNULL(h.asp_cancel,'N')<>'Y'"
                 + " AND ISNULL(s.canceled,'N')<>'Y' AND ISNULL(s.stopped,'N')<>'Y'"
-                + " AND ISNULL(s.shr,N'')=N'' ORDER BY h.id", panel,no,line);
+                + " AND ISNULL(s.shr,N'')=N'' ORDER BY h.id";
+    }
+
+    private static String pendingStock(JdbcTemplate db, String no, int line, String panel, String table) {
+        var rows = db.queryForList(pendingStockSql(table,"?","?","?"),panel,no,line);
         return rows.isEmpty() ? "" : text(rows.getFirst(),"单据编号");
     }
 

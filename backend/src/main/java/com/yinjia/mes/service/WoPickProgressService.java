@@ -34,7 +34,8 @@ public class WoPickProgressService {
                 SELECT d.id,d.领料单号 FROM docs d
                 WHERE NOT EXISTS (SELECT 1 FROM dbo.wo_pick_round r WHERE r.台账id=d.id)
             ), issued AS (
-                SELECT a.id,COALESCE(NULLIF(l.原物料编号,N''),l.材料编码) AS 材料编码,SUM(l.数量) qty FROM sources a
+                SELECT a.id,COALESCE(NULLIF(l.原物料编号,N''),l.材料编码) AS 材料编码,SUM(l.数量) qty,
+                       SUM(CASE WHEN ISNULL(st.shr,N'')<>N'' THEN l.数量 ELSE 0 END) approved FROM sources a
                 JOIN dbo.bd_material_out h ON h.单据编号=a.领料单号
                 JOIN dbo.bl_material_out l ON l.单据编号=h.单据编号
                 LEFT JOIN dbo.yj_doc_status st ON st.panel_code=N'MATERIAL_OUT' AND st.doc_no=h.单据编号
@@ -42,13 +43,15 @@ public class WoPickProgressService {
                   AND ISNULL(st.canceled,'N')<>'Y'
                 GROUP BY a.id,COALESCE(NULLIF(l.原物料编号,N''),l.材料编码)
             )
-            SELECT d.id,d.状态,x.物料编码,ISNULL(x.需求数量,0) need,ISNULL(i.qty,0) got,x.计量单位
+            SELECT d.id,d.状态,x.物料编码,ISNULL(x.需求数量,0) need,ISNULL(i.qty,0) got,x.计量单位,ISNULL(i.approved,0)
             FROM docs d JOIN dbo.wo_pick_line x ON x.单头id=d.id
             LEFT JOIN issued i ON i.id=d.id AND i.材料编码=x.物料编码
             WHERE ISNULL(x.asp_cancel,'N')<>'Y'
             """;
 
-    public record Balance(double need, double got) {
+    /** got 含草稿。弃审只回退 approved，删除才会同时释放 got。 */
+    public record Balance(double need, double got, double approved) {
+        public Balance(double need, double got) { this(need,got,0); }
         public double remaining() { return Math.max(0, round(need - got)); }
     }
     private static double round(double n) { return Math.round(n * 10000d) / 10000d; }
@@ -56,7 +59,7 @@ public class WoPickProgressService {
     public Map<String,Balance> balances(long id) {
         Map<String,Balance> rows = new LinkedHashMap<>();
         jdbc.query(BALANCES.formatted("id=?"), rs -> {
-            rows.put(rs.getString(3), new Balance(rs.getDouble(4),rs.getDouble(5)));
+            rows.put(rs.getString(3), new Balance(rs.getDouble(4),rs.getDouble(5),rs.getDouble(7)));
         }, id);
         return rows;
     }

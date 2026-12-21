@@ -141,6 +141,8 @@
 
     <!-- 扫工单码(分不出组装/混料)时的选择框;扫领料单纸面二维码不会走到这里 -->
     <PickKindDialog v-model="kindVisible" :docs="kindDocs" @pick="(d) => openDoc(d.id)" />
+    <PickRecallNotice :busy="listLoading || locateLoading || kindVisible || scanPending"
+      @open="openDoc" @reload="loadList" @visible="recallOpen = $event" />
   </div>
 </template>
 
@@ -152,6 +154,7 @@ import { tt } from '@/i18n'
 import { fmtQty, locateQueryOf, issueState } from '@/business/mobilePick'
 import { focusScanNow } from '@/business/scanFocus'
 import PickKindDialog from './PickKindDialog.vue'
+import PickRecallNotice from './PickRecallNotice.vue'
 
 const router = useRouter()
 
@@ -169,7 +172,8 @@ const scanInput = ref(null)
 const errText = ref('')
 const okText = ref('')
 /** 点了「扫码」后是否还在等壳回调 —— 用来兜底提示"没收到扫码结果"(2026-11-01) */
-let scanPending = false
+const recallOpen = ref(false)
+const scanPending = ref(false)
 let scanTimer = null
 const openOpen = ref(true)
 const openDone = ref(false)
@@ -199,11 +203,11 @@ function scanInto() {
   }
   // ── 兜底:壳里回调可能根本不来(相机权限被拒、原生扫码页崩了、WebView 被回收…)
   //    那时页面就是"点了扫码,什么也没发生"。等 10 秒还没回调,主动告诉人一声。
-  scanPending = true
+  scanPending.value = true
   if (scanTimer) clearTimeout(scanTimer)
   scanTimer = setTimeout(() => {
-    if (!scanPending) return
-    scanPending = false
+    if (!scanPending.value) return
+    scanPending.value = false
     showErr(tt('没有收到扫码结果:请确认相机权限已允许;也可以直接用扫码枪扫进输入框'))
   }, 10000)
 }
@@ -257,7 +261,7 @@ onMounted(() => {
   bindScan()
   loadList()
   // PDA 连扫(2026-11-16):进页面光标就落在扫码/定位框
-  focusScanNow(() => scanInput.value, { delay: 350 })
+  focusScanNow(() => recallOpen.value ? null : scanInput.value, { delay: 350 })
 })
 
 /**
@@ -267,8 +271,9 @@ onMounted(() => {
  * 权限被拒,many 种情况都会走到这里,静默就是"点了扫码啥也没发生"。
  */
 function onScanResult(code, ok) {
-  scanPending = false
+  scanPending.value = false
   if (scanTimer) { clearTimeout(scanTimer); scanTimer = null }
+  if (recallOpen.value) return
   if (!ok || !String(code || '').trim()) {
     showErr(tt('没有识别到二维码,请重试;也可以直接用扫码枪扫进下面的输入框'))
     return
@@ -303,7 +308,7 @@ onActivated(() => {
   if (!activatedOnce) { activatedOnce = true; return }
   loadList()
   // keep-alive 回来时也要把光标放回扫码框(2026-11-18:扫码页统一口径)
-  focusScanNow(() => scanInput.value, { delay: 250 })
+  focusScanNow(() => recallOpen.value ? null : scanInput.value, { delay: 250 })
 })
 
 onDeactivated(() => {
@@ -384,7 +389,7 @@ function progText(d) {
  *   后端只回那一张 ⇒ **直接跳转**;工单码没有标记、同一工单行又开了两张 ⇒ **弹窗选**。
  */
 async function openByCode(raw) {
-  if (locateLoading.value) return
+  if (locateLoading.value || recallOpen.value) return
   const q = locateQueryOf(raw)
   clearMsg()
   if (!q.wo && !q.docNo) { showErr(tt('请先扫描或输入工单号')); return }
@@ -438,7 +443,7 @@ async function openByCode(raw) {
   } finally {
     locateLoading.value = false
     // PDA 连扫(2026-11-16):定位/扫码结束光标回到扫码框(打开单据时页面会跳走,聚焦无副作用)
-    focusScanNow(() => scanInput.value, { delay: 150 })
+    focusScanNow(() => recallOpen.value ? null : scanInput.value, { delay: 150 })
   }
 }
 

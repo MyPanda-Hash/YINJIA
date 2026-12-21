@@ -16,6 +16,9 @@
 
     <div v-if="errText" class="mp-err mp-err-top">{{ errText }}</div>
     <div v-if="okText" class="mp-ok mp-err-top">{{ okText }}</div>
+    <PickRecallNotice v-if="!readOnly && doc.id && Number(doc.id) === docId" :key="docId"
+      :doc-id="docId" :busy="busy || printing" :editing="editing"
+      @reload="onRecall" @visible="recallOpen = $event" />
 
     <!-- 只读提示(2026-10-30:从开单工作台点进来,只能看不能操作) -->
     <div v-if="readOnly" class="mp-ro">
@@ -74,6 +77,7 @@
     </section>
 
     <section v-if="doc.id && doc.revision && !readOnly && !isDone" class="mp-card">
+      <div v-if="recallStale" class="mp-warn">{{ tt('已保留未写入的内容。请记下数量，刷新后重新扫码。') }}</div>
       <div class="mp-sec">
         <span>{{ tt('扫物料码 · 发料') }}</span>
         <span v-if="cur" class="mp-sec-ok">{{ cur.编码 }}</span>
@@ -89,8 +93,8 @@
             clearable
             @keyup.enter="scanMaterial"
           />
-          <el-button size="large" :loading="matLoading" :disabled="busy" @click="scanMaterial">{{ tt('查询') }}</el-button>
-          <el-button v-if="nativeScan" size="large" :disabled="busy" @click="scanInto">{{ tt('扫码') }}</el-button>
+          <el-button size="large" :loading="matLoading" :disabled="busy || recallStale" @click="scanMaterial">{{ tt('查询') }}</el-button>
+          <el-button v-if="nativeScan" size="large" :disabled="busy || recallStale" @click="scanInto">{{ tt('扫码') }}</el-button>
         </div>
 
         <SubstitutionTargets v-if="pending" :pending="pending" @choose="scanMaterial" @cancel="cancelLock" />
@@ -254,10 +258,20 @@
             <b class="num">{{ shown(r, r.BOM用量) }}</b><i>{{ unitOf(r) }}</i>
           </div>
           <template v-if="!r.半成品">
-            <div class="mp-q-row" :class="{ ok: !remainingPick(r) }">
+            <div v-if="r.已审核发料数量 == null" class="mp-q-row" :class="{ ok: !remainingPick(r) }">
               <span class="mp-q-lab">{{ tt('已发（含待审）') }}</span>
               <b class="num">{{ shown(r, pickedShownQty(r)) }}</b><i>{{ unitOf(r) }}</i>
             </div>
+            <template v-else>
+              <div class="mp-q-row" :class="{ ok: !remainingPick(r) && !r.待审核数量 }">
+                <span class="mp-q-lab">{{ tt('已审核发料') }}</span>
+                <b class="num">{{ shown(r, r.已审核发料数量) }}</b><i>{{ unitOf(r) }}</i>
+              </div>
+              <div v-if="r.待审核数量 > 0" class="mp-q-row">
+                <span class="mp-q-lab">{{ tt('待审核') }}</span>
+                <b class="num">{{ shown(r, r.待审核数量) }}</b><i>{{ unitOf(r) }}</i>
+              </div>
+            </template>
             <div v-if="pickedShownQty(r) > r.BOM用量" class="mp-q-row excess">
               <span class="mp-q-lab">{{ tt('超发') }}</span>
               <b class="num">{{ shown(r, pickedShownQty(r) - r.BOM用量) }}</b><i>{{ unitOf(r) }}</i>
@@ -306,6 +320,7 @@ import { makeBatchRows, allocateScannedFirst, reallocate, pickedShownQty, remain
   suggestedPick, exceedsRequest, issueDraft, issueDraftPayload, issueState, issueParts, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
 import { isDefaultLot, checkAll, allCheckedState, skippedScanned } from '@/business/batchAlloc'
 import ScanCodeInfo from './ScanCodeInfo.vue'
+import PickRecallNotice from './PickRecallNotice.vue'
 import { substitutionError, substitutionScan } from '@/business/materialSubstitution'
 import SubstitutionInfo from './SubstitutionInfo.vue'
 import SubstitutionTargets from './SubstitutionTargets.vue'
@@ -384,10 +399,13 @@ const mixDone = computed(() => Number(doc.value.需求数量合计) > 0
 /** 结单中(混料「结单」按钮的 loading,与「提交本批」分开) */
 const closing = ref(false)
 
-const busy = computed(() => loading.value || matLoading.value || saving.value || submitting.value || closing.value)
-const rowLocked = computed(() => busy.value || !doc.value.id || !doc.value.revision || readOnly.value || isDone.value)
+const recallOpen = ref(false)
+const recallStale = ref(false)
+const editing = computed(() => !!(matText.value || cur.value || pending.value))
+const busy = computed(() => loading.value || matLoading.value || saving.value || submitting.value || closing.value || recallOpen.value)
+const rowLocked = computed(() => busy.value || recallStale.value || !doc.value.id || !doc.value.revision || readOnly.value || isDone.value)
 const draft = computed(() => issueDraft(rows.value))
-const canSave = computed(() => cur.value && Number.isFinite(curQty.value)
+const canSave = computed(() => !recallStale.value && cur.value && Number.isFinite(curQty.value)
   && (curQty.value > 0 || (curQty.value === 0 && cur.value.当前数量 > 0)))
 const canSubmit = computed(() => !rowLocked.value && !cur.value && !pending.value && draft.value.count > 0)
 const canClose = computed(() => !rowLocked.value && !cur.value && !pending.value && !draft.value.count)
@@ -438,7 +456,7 @@ let activatedOnce = false
 onActivated(() => {
   bindScan()
   if (!activatedOnce) { activatedOnce = true; return }
-  loadDoc()
+  if (!editing.value) loadDoc()
 })
 
 // 切单或切换只读模式时清除当前单据及其暂存状态。
@@ -492,6 +510,13 @@ function applyScan(code) {
   scanMaterial(raw)
 }
 
+// 退回后的版本不能直接用于提交旧数据。保留仍在手输的数量，用户刷新或取消输入后再换版本。
+function onRecall() {
+  if (editing.value) recallStale.value = true
+  else loadDoc()
+}
+watch(editing, value => { if (!value && recallStale.value) loadDoc() })
+
 async function refreshDoc() {
   if (busy.value) return
   await loadDoc()
@@ -506,6 +531,7 @@ let loadVersion = 0
 async function loadDoc() {
   const version = ++loadVersion
   const id = docId.value
+  recallStale.value = false
   softReset()
   if (!id) {
     loading.value = false
@@ -556,6 +582,8 @@ function normalize(l) {
     仓库编码: String(l?.仓库编码 ?? '').trim(),
     数量: round4(q),
     已提交数量: round4(l?.已提交数量 || 0),
+    已审核发料数量: l?.已审核发料数量 == null ? null : round4(l.已审核发料数量),
+    待审核数量: round4(l?.待审核数量 || 0),
     批号: String(l?.批号 ?? '').trim(),
     明细备注: String(l?.明细备注 ?? '').trim(),
     BOM用量: Number(l?.BOM用量) || 0,

@@ -119,13 +119,13 @@ public class ButtonService {
     private final PanelPermissionService panelPermissionService;
 
     /**
-     * 扫码领料**轮次台账**与**作废/弃审回退**(2026-12-11,方案 §2.4.2 / §3.6 两处连带风险)。
+     * 扫码领料轮次台账、删除回退与弃审前置校验(2026-12-11,方案 §2.4.2 / §3.6 两处连带风险)。
      *
      * <p>为什么要在 ButtonService 里挂它:生产领料单(MATERIAL_OUT)的作废/弃审是本文件处理的,
      * 而"这一轮领料还算不算"只有领料台账知道 ——
      * <ul>
      *   <li><b>作废</b>(草稿删除/整单作废)⇒ 该轮作废 + 数量回退 + 台账可重开;</li>
-     *   <li><b>弃审</b>(已审核 → 草稿)⇒ 台账按完成方式重开,轮次与已提交数量**保留**
+     *   <li><b>弃审</b>(已审核 → 草稿)⇒ 台账状态、轮次与已提交数量**保留**
      *       (那张单还在、仍是"已提交待审核",仍占额度;否则现场能再领一遍同一批量,
      *        而草稿被仓管再审核时会第二次扣库存);</li>
      *   <li><b>作废/弃审前置</b>⇒ 该单已有**有效退料**就 409 拒绝(退料单不在 form_flow_link 上,
@@ -1328,6 +1328,7 @@ public class ButtonService {
         // "本次保存才第一次填上产品编号"这一档(库里此时还是 NULL)。
         if (DevTaskService.isDevFilePanel(def.code())) ensureDevFileEditable(def, no, head, user);
         // 已审核/审批中/已中止单据不允许保存(照搬 light-mes:仅草稿可改);终止审批中/已终止同样锁定
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         String stStatus = String.valueOf(st.get("status"));
         if ("已审核".equals(stStatus)) throw new IllegalStateException("已审核单据不可保存，请先弃审");
@@ -4141,6 +4142,7 @@ public class ButtonService {
         String no = requireNo(formData);
         ensureDocExists(def, no);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         if ("已作废".equals(st.get("status"))) throw new IllegalStateException("已作废单据不可审核");
         if ("已中止".equals(st.get("status"))) throw new IllegalStateException("已中止单据不可审核，请先恢复");
@@ -5115,6 +5117,7 @@ public class ButtonService {
      * 其余逐字同原路径:仅草稿/修改中可提交,写 pending='Y' + SUBMIT 留痕 + 通知审批人。
      */
     private Map<String, Object> doSubmitApproval(PanelRegistry.PanelDef def, String no, String opinion, Map<String, Object> formData) {
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         // 修改态(文件类:申请修改经管理员审批通过)同样可提交审批,通过后 finalizeModify 再归档
         if (!"草稿".equals(st.get("status")) && !"修改中".equals(st.get("status")))
@@ -6845,12 +6848,9 @@ public class ButtonService {
         String user = currentUserName();
         if (def.isDoc()) {
             String no = requireNo(formData);
-            Map<String, Object> st = docStatusOf(def.code(), no);
-            if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
-            // 2026-12-07 用户口径:检验单 / 检验数据记录**保持可分别删除**,不加"必须先删检验单"的闸。
-            // 代价:只删报告时来料流程会停在「检验」(报告没有重新生成入口),这是业务自己的选择;
-            // 目录行在检验单作废时会自动清理,不替用户做"删报告=完成检验"的推断。
-            return voidDoc(def, no, user);
+            if ("MATERIAL_OUT".equals(def.code()))
+                return pickRounds.deleteDraft(no, () -> deleteDraft(def, no, user));
+            return deleteDraft(def, no, user);
         }
         Object no = formData.get("编号");
         if (no != null && !String.valueOf(no).isBlank()) {
@@ -6858,6 +6858,15 @@ public class ButtonService {
                     + " WHERE " + def.codeCol() + " = ?", user, no);
         }
         return result(String.valueOf(no), "已作废");
+    }
+
+    private Map<String, Object> deleteDraft(PanelRegistry.PanelDef def, String no, String user) {
+        Map<String, Object> st = docStatusOf(def.code(), no);
+        if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
+        // 2026-12-07 用户口径:检验单 / 检验数据记录**保持可分别删除**,不加"必须先删检验单"的闸。
+        // 代价:只删报告时来料流程会停在「检验」(报告没有重新生成入口),这是业务自己的选择;
+        // 目录行在检验单作废时会自动清理,不替用户做"删报告=完成检验"的推断。
+        return voidDoc(def, no, user);
     }
 
     /** 单据作废(软删):yj_doc_status.canceled='Y' + 选单占用释放(文件类面板无流转,语义一致) */
@@ -6870,7 +6879,7 @@ public class ButtonService {
         //   为什么必须补:退料单**不在** form_flow_link 链上,下面的 ensureNoLiveDownstream 抓不到 ——
         //   可以作废一张已退过料的领料单,留下"料退回去了、领料单却不在了"的悬空台账。
         //   分批后单数变多,更容易踩。
-        if ("MATERIAL_OUT".equals(def.code())) pickRounds.ensureNoActiveReturn(no);
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.requireNoReturnForDelete(no);
         // 下游守卫(2026-12-05 用户口径「删除订单要加上这个下游检验,要查到最下游」):
         // 原先作废只看自身状态 —— 下游单据(暂收→检验→入库→退回/特采…)整串原地悬空。
         // 实测遗留:SL-2026-11-0031 → PI-2026-11-0037 / SL-2026-11-0037 → PI-2026-11-0051 /

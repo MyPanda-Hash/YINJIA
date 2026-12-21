@@ -65,7 +65,7 @@ public class WoPickDocService {
     // ── 完成方式(2026-12-11,方案 §2.4.2;数据键不翻译)──────────────────────────
     /** 组装批次 / 迁移前的老混料单:提交即完成 */
     public static final String FINISH_SUBMIT = "提交";
-    /** 混料领满自动完成 —— 出库单弃审时可**自动重开** */
+    /** 混料领满自动完成，出库单删除时可自动重开。 */
     public static final String FINISH_FULL = "领满";
     /** 混料手工结单 —— 现场明确"就领这些、不再领了",**不自动重开** */
     public static final String FINISH_CLOSE = "结单";
@@ -423,7 +423,7 @@ public class WoPickDocService {
     }
 
     /**
-     * 出库单作废/弃审后**重开**台账(方案 §2.4.2)。
+     * 出库单删除（作废）后重开台账。弃审仅退回草稿，保留台账状态和本轮额度。
      *
      * <p>只有**自动完成**的才自动重开:
      * <ul>
