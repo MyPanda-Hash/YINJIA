@@ -265,6 +265,7 @@ public class PanelPermissionService {
 
     /** 按钮权限校验:未映射的按钮放行(由 ButtonService「未定义按钮规则」兜底拦截) */
     public void requireButton(String panelCode, String buttonName) {
+        if (MobilePageAccess.check(this, panelCode, buttonName)) return;
         requireAdminOnlyWritable(panelCode, buttonName); // 数据建模元数据面板:写操作仅管理员(浏览动作放行)
         requireReadonlyAllowed(panelCode, buttonName); // ERP集成:只读面板不许任何写动作
         String user = currentUserName();
@@ -334,6 +335,7 @@ public class PanelPermissionService {
     }
 
     /** 面板查看权限校验(数据读取类接口:列表/单据/审批历史/报表导出) */    public void requirePanelView(String panelCode) {
+        if (MobilePageAccess.check(this, panelCode, null)) return;
         // 2026-10-18 用户口径变更:数据建模(FIELDMGR/ZDGL)对非管理员**开放只读**(授权 view,query),
         // 读入口不再按"管理员专属"硬拦 —— 写操作仍由 requireAdminOnlyWritable 拦住。
         String user = currentUserName();
@@ -392,6 +394,7 @@ public class PanelPermissionService {
      * 拿不到业务数据,但属于不该开放的面板元数据面。
      */
     public void requirePanelRead(String panelCode) {
+        if (MobilePageAccess.check(this, panelCode, null)) return;
         // 同上:元数据读取按 view 授权判定
         String user = currentUserName();
         if (isAdmin(user)) return;

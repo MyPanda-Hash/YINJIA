@@ -57,7 +57,7 @@ const sent = ref(false)
 const loading = ref(false)
 const printing = ref(false)
 const order = computed(() => preview.value?.工单 || props.row)
-const allowed = computed(() => canDo(user, 'WO_BOM_SHEET', 'print'))
+const allowed = computed(() => canDo(user, props.station ? 'MOBILE_WO_BOM_SHEET' : 'WO_BOM_SHEET', 'print'))
 const canPrint = computed(() => allowed.value && !loading.value && !printing.value
   && preview.value?.可打印 === true && !!preview.value.预览标识)
 const html = computed(() => preview.value?.可打印
@@ -91,7 +91,7 @@ async function load(notice = '') {
   const row = props.row
   const params = { orderNo: row.工单号, lineNo: row.工单行号, rowId: row.行id, kind: kind.value, semiId: semiId.value }
   try {
-    const data = unwrapStrict(await request.get('/px/woBomSheet/preview', { params }))
+    const data = unwrapStrict(await request.get('/px/woBomSheet/preview', { params, headers: props.station ? { 'X-Mobile-Page': 'MOBILE_WO_BOM_SHEET' } : {} }))
     if (id !== generation) return
     choices.value = semiChoices(data)
     semiId.value = data.半成品?.子件行id || ''

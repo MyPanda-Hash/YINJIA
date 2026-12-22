@@ -21,7 +21,7 @@
         <span class="mc-title">{{ tt('混料完成确认') }}</span>
         <span class="mc-sub">{{ tt('已提交、还没人确认的混料单；点「确认」＝ 以当前账号签名') }}</span>
       </div>
-      <el-button class="mc-refresh" size="small" :loading="loading" @click="load">{{ tt('刷新') }}</el-button>
+      <el-button class="mc-refresh" size="small" :loading="loading" :disabled="!canQuery" @click="load">{{ tt('刷新') }}</el-button>
     </div>
 
     <div v-if="errText" class="mc-err">{{ errText }}</div>
@@ -36,7 +36,7 @@
         <el-input v-model="keyword" size="large" clearable
                   :placeholder="tt('主单号 / 记录号 / 配料批次号 / 工单 / 产品')"
                   @keyup.enter="load" />
-        <el-button type="primary" size="large" :loading="loading" @click="load">{{ tt('查询') }}</el-button>
+        <el-button type="primary" size="large" :loading="loading" :disabled="!canQuery" @click="load">{{ tt('查询') }}</el-button>
       </div>
     </section>
 
@@ -81,12 +81,12 @@
           </span>
         </div>
         <div class="mc-doc-l5">
-          <el-button v-if="!d.件数" size="small" type="primary" @click="openWeigh(d.单据编号)">
+          <el-button v-if="!d.件数 && canViewPanel(user, 'SEMI_PRINT')" size="small" type="primary" @click="openWeigh(d.单据编号)">
             {{ d.复称次数 ? tt('继续复称') : tt('去称重 / 打半成品标') }}
           </el-button>
-          <el-button v-else size="small" type="primary" :loading="confirmingNo === d['单据编号']"
+          <el-button v-else-if="d.件数 && canConfirm" size="small" type="primary" :loading="confirmingNo === d['单据编号']"
                      @click="confirm(d)">{{ tt('确认') }}</el-button>
-          <el-button size="small" @click="openDoc(d['单据编号'])">{{ tt('看明细') }}</el-button>
+          <el-button v-if="canViewPanel(user, 'MIX_SCAN')" size="small" @click="openDoc(d['单据编号'])">{{ tt('看明细') }}</el-button>
         </div>
       </div>
     </section>
@@ -98,9 +98,11 @@
  * 混料完成确认(2026-12-07)。
  *
  * 取数/写库都在 `business/mobileMixApi.js`(与「混料记录扫码」页共用);本页只做版面与交互。
- * 权限:扫码混料面板(`MIX_SCAN`)—— 查看要 view,确认要 save(后端 also 拦一道)。
+ * 权限:混料完成确认面板(`MOBILE_MIX_CONFIRM`)—— 查看要 view 和 query,确认要 save(后端 also 拦一道)。
  */
-import { onActivated, onMounted, ref } from 'vue'
+import { useUserStore } from '@/stores/user'
+import { canDo, canViewPanel } from '@core/auth/panelAccess'
+import { computed, onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
@@ -108,6 +110,9 @@ import { fmtWeight as fmtQty } from '@/business/mobileWeight'
 import { confirmDoc as apiConfirm, loadUnconfirmed } from '@/business/mobileMixApi'
 import { weighError } from '@/business/mixWeighing'
 
+const user = useUserStore()
+const canQuery = computed(() => canDo(user, 'MOBILE_MIX_CONFIRM', 'query'))
+const canConfirm = computed(() => canDo(user, 'MOBILE_MIX_CONFIRM', 'save'))
 const router = useRouter()
 const loading = ref(false)
 const keyword = ref('')
@@ -121,6 +126,7 @@ function errMsgOf(e) {
 }
 
 async function load() {
+  if (!canQuery.value) return
   loading.value = true
   errText.value = ''
   try {
@@ -136,7 +142,7 @@ async function load() {
 /** 确认:签名动作 → 先二次确认;成功后该行从列表里移除(不需要整表重拉) */
 async function confirm(d) {
   const no = String(d?.['单据编号'] || '').trim()
-  if (!no || !d.件数 || confirmingNo.value) return
+  if (!canConfirm.value || !no || !d.件数 || confirmingNo.value) return
   try {
     await ElMessageBox.confirm(
       tt('确认后「确认人」记为你,并把这张单标记为已确认(列表里不再显示)。确定确认?') + `\n${no}`,

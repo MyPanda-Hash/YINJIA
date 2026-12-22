@@ -449,10 +449,10 @@ export const menuTree = [
           //   · 其他领料 → 其他出库单 OTHER_OUT(扣库存;三问确认时用户勾的就是这条)
           //   · 其他退料 → 生产退料单 MATERIAL_RET,业务类型仍写「生产退料」
           //   · 两页共用 views/mobile/MobileOtherScan.vue,side 由路由 props 钉死;
-          //     菜单叶子挂**目标单据的面板码**(不是新开的页面码),所以角色的单据权限一变,入口跟着变。
+          //     菜单与单据独立授权，手机明细沿用本页权限。
           //   顺序:紧跟「生产领料」—— 先按工单领(主路径),再是随手领/随手退(补充路径)。
-          { code: 'mobileOtherPick', title: '其他领料', path: '/panelx/list/MOBILE_OTHER_PICK', panelCode: 'OTHER_OUT', icon: 'Upload' },
-          { code: 'mobileOtherRet', title: '其他退料', path: '/panelx/list/MOBILE_OTHER_RET', panelCode: 'MATERIAL_RET', icon: 'RefreshLeft' },
+          { code: 'mobileOtherPick', title: '其他领料', path: '/panelx/list/MOBILE_OTHER_PICK', panelCode: 'MOBILE_OTHER_PICK', icon: 'Upload' },
+          { code: 'mobileOtherRet', title: '其他退料', path: '/panelx/list/MOBILE_OTHER_RET', panelCode: 'MOBILE_OTHER_RET', icon: 'RefreshLeft' },
           // 扫码混料(2026-11-18 用户口径:「在手机扫码里面加一个扫码混料的面版。逻辑:扫工单码,带出一级BOM
           //   (就是物料清单,之前生产领料的是组装物料清单),逐项扫物料码,自动获取电子秤的数量……
           //   提交保存一笔,全部扫完,整单保存。保存后自动打印,并且保留单据,重新扫码后进入可以补打印。」)。
@@ -461,13 +461,12 @@ export const menuTree = [
           //   · **2026-12-06 口径变更**:手机端不再打混料报表 —— 提交只落库,然后直接跳半成品称重/打标页。
           // 位置:紧跟「其他退料」之后 —— 混料是首道工序,与其他扫码登记同属现场作业页。
           { code: 'mobileMixScan', title: '扫码混料', path: '/panelx/list/MOBILE_MIX_SCAN', panelCode: 'MIX_SCAN', icon: 'ScaleToOriginal' },
-          // 混料完成确认 / 混料记录扫码(2026-12-07 新增;与「扫码混料」同一张面板 MIX_SCAN,
-          // 不新增面板、不重发权限):
+          // 混料完成确认 / 混料记录扫码分别独立授权。
           //   · 混料完成确认:已提交 + 确认人为空的单列出来,点确认 → 确认人写成本账号(提交时不再写确认人);
           //   · 混料记录扫码:扫半成品标识卡二维码(物料编码|批次号|重量)→ 反查混料记录详情。
-          { code: 'mobileMixConfirm', title: '混料完成确认', path: '/panelx/list/MOBILE_MIX_CONFIRM', panelCode: 'MIX_SCAN', icon: 'Select' },
-          { code: 'mobileMixQuery', title: '混料记录扫码', path: '/panelx/list/MOBILE_MIX_QUERY', panelCode: 'MIX_SCAN', icon: 'Search' },
-          { code: 'mobileFrameLabel', title: '灌料打标', path: '/panelx/list/MOBILE_FRAME_LABEL', panelCode: 'SEMI_PRINT', icon: 'Printer' },
+          { code: 'mobileMixConfirm', title: '混料完成确认', path: '/panelx/list/MOBILE_MIX_CONFIRM', panelCode: 'MOBILE_MIX_CONFIRM', icon: 'Select' },
+          { code: 'mobileMixQuery', title: '混料记录扫码', path: '/panelx/list/MOBILE_MIX_QUERY', panelCode: 'MOBILE_MIX_QUERY', icon: 'Search' },
+          { code: 'mobileFrameLabel', title: '灌料打标', path: '/panelx/list/MOBILE_FRAME_LABEL', panelCode: 'MOBILE_FRAME_LABEL', icon: 'Printer' },
           // 半成品领料(2026-12-05 新增)。用户口径:
           //   「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
           //    就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」
@@ -476,7 +475,7 @@ export const menuTree = [
           //   · 「半成品打印」不再单独占一个菜单(2026-12-06 用户口径:「把扫码混料和半成品打印合并成
           //     扫码混料就行」):混料提交后自动进那一单的称重/打标页,补打从「扫码混料」页里的入口进
           //     (路由 /panelx/list/MOBILE_SEMI_PRINT|MOBILE_SEMI_PRINT/doc 仍然在,只是不在左栏菜单里)。
-          { code: 'mobileWoBomSheet', title: '工单物料表', path: '/panelx/list/MOBILE_WO_BOM_SHEET', panelCode: 'WO_BOM_SHEET', icon: 'Printer' },
+          { code: 'mobileWoBomSheet', title: '工单物料表', path: '/panelx/list/MOBILE_WO_BOM_SHEET', panelCode: 'MOBILE_WO_BOM_SHEET', icon: 'Printer' },
           { code: 'mobileSemiPick', title: '半成品领料', path: '/panelx/list/MOBILE_SEMI_PICK', panelCode: 'SEMI_PICK', icon: 'Box' },
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。
@@ -498,18 +497,16 @@ export const menuTree = [
       //    字段,来保存手机拍照上传的文件。」)══
       // 三张 = 研发管理 › 测试记录 › 实验室使用记录表 里的**记录类**三张
       // (加标水配置记录表 / 设备使用登记表 / 仪器使用记录表;「测试申请单」是三页签的申请单据,不在本组)。
-      // 🔴 **面板码复用 PC 那三份**(RD_SPIKE_WATER / RD_EQUIP_USE / RD_INSTR_USE):
-      //    手机端存的就是同一张单(保存为草稿)⇒ 数据天然回填到电脑端同一面板,不需要第二条同步链;
-      //    权限行/译名/参照关系也一并沿用,不必新增 PagePanelRegistry 页面码。
+      // 手机与电脑共用单据数据，分别授权。
       //    地址走 /panelx/list/MOBILE_LAB_*(router 里三条静态路由,共用一个手机页组件)。
       {
         code: 'labMobile',
         title: '实验室记录手机登记',
         icon: 'Flask',
         children: [
-          { code: 'labMobSpikeWater', title: '加标水配置记录表', path: '/panelx/list/MOBILE_LAB_SPIKE_WATER', panelCode: 'RD_SPIKE_WATER', icon: 'Coin' },
-          { code: 'labMobEquipUse', title: '设备使用登记表', path: '/panelx/list/MOBILE_LAB_EQUIP_USE', panelCode: 'RD_EQUIP_USE', icon: 'Monitor' },
-          { code: 'labMobInstrUse', title: '仪器使用记录表', path: '/panelx/list/MOBILE_LAB_INSTR_USE', panelCode: 'RD_INSTR_USE', icon: 'Odometer' },
+          { code: 'labMobSpikeWater', title: '加标水配置记录表', path: '/panelx/list/MOBILE_LAB_SPIKE_WATER', panelCode: 'MOBILE_LAB_SPIKE_WATER', icon: 'Coin' },
+          { code: 'labMobEquipUse', title: '设备使用登记表', path: '/panelx/list/MOBILE_LAB_EQUIP_USE', panelCode: 'MOBILE_LAB_EQUIP_USE', icon: 'Monitor' },
+          { code: 'labMobInstrUse', title: '仪器使用记录表', path: '/panelx/list/MOBILE_LAB_INSTR_USE', panelCode: 'MOBILE_LAB_INSTR_USE', icon: 'Odometer' },
         ],
       },
       // ══ 自制料制程拍照(2026-12-05 新增)══
@@ -531,8 +528,8 @@ export const menuTree = [
       {
         code: 'mobileMoldQuality', title: '成型品质', icon: 'DocumentChecked',
         children: [
-          { code: 'mobileFirstInsp', title: '首件确认', path: '/panelx/list/MOBILE_FIRST_INSP', panelCode: 'QC_FIRST_INSP', icon: 'DocumentChecked' },
-          { code: 'mobileLinePatrol', title: '成型巡线', path: '/panelx/list/MOBILE_LINE_PATROL', panelCode: 'QC_LINE_PATROL', icon: 'Memo' },
+          { code: 'mobileFirstInsp', title: '首件确认', path: '/panelx/list/MOBILE_FIRST_INSP', panelCode: 'MOBILE_FIRST_INSP', icon: 'DocumentChecked' },
+          { code: 'mobileLinePatrol', title: '成型巡线', path: '/panelx/list/MOBILE_LINE_PATROL', panelCode: 'MOBILE_LINE_PATROL', icon: 'Memo' },
         ],
       },
     ],

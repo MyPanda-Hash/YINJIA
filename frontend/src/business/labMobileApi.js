@@ -32,13 +32,17 @@ function unpack(res) {
 }
 
 /** 新单元数据:data(默认值)+ meta(表头字段)+ detail(明细页签与字段) */
+function mobileHeaders(panelCode) {
+  return panelCode ? { 'X-Mobile-Page': panelCode.replace(/^RD_/, 'MOBILE_LAB_') } : {}
+}
+
 export function loadPanelMeta(panelCode) {
-  return request.get('/px/getNewFormPermMatrix', { params: { panelCode } }).then(unpack)
+  return request.get('/px/getNewFormPermMatrix', { headers: mobileHeaders(panelCode), params: { panelCode } }).then(unpack)
 }
 
 /** 已有单据:data(表头值)+ detailData(明细行) */
 export function loadPanelDoc(panelCode, code) {
-  return request.get('/px/getFormDescriptor', { params: { panelCode, code } }).then(unpack)
+  return request.get('/px/getFormDescriptor', { headers: mobileHeaders(panelCode), params: { panelCode, code } }).then(unpack)
 }
 
 /**
@@ -55,7 +59,7 @@ export function queryDocs(panelCode, keyword, pageNo = 1, pageSize = 30) {
       pageNo,
       pageSize,
       condition: {},
-    })
+    }, { headers: mobileHeaders(panelCode) })
     .then(unpack)
 }
 
@@ -65,7 +69,7 @@ export function queryDocs(panelCode, keyword, pageNo = 1, pageSize = 30) {
  */
 export function saveDraft(panelCode, payload) {
   return request
-    .post('/px/callButton', { panelCode, buttonName: '保存为草稿', formData: payload })
+    .post('/px/callButton', { panelCode, buttonName: '保存为草稿', formData: payload }, { headers: mobileHeaders(panelCode) })
     .then(unpack)
 }
 
@@ -80,7 +84,7 @@ export async function uploadPhoto({ panelCode, docNo, fieldKey, file }) {
   fd.append('panelCode', String(panelCode || ''))
   fd.append('docNo', String(docNo || ''))
   fd.append('field', String(fieldKey || PHOTO_FIELD))
-  const res = await request.post('/attachment/upload', fd, { timeout: 120000 })
+  const res = await request.post('/attachment/upload', fd, { headers: mobileHeaders(panelCode), timeout: 120000 })
   return unpack(res)
 }
 
@@ -88,18 +92,18 @@ export async function uploadPhoto({ panelCode, docNo, fieldKey, file }) {
  *  (fieldKey 同上:表的整单照片 = '手机照片',按行照片 = '手机照片-<行 id>') */
 export function listPhotos(panelCode, docNo, fieldKey) {
   return request
-    .get('/attachment/list', { params: { panelCode, docNo, field: String(fieldKey || PHOTO_FIELD) } })
+    .get('/attachment/list', { headers: mobileHeaders(panelCode), params: { panelCode, docNo, field: String(fieldKey || PHOTO_FIELD) } })
     .then((res) => (Array.isArray(res?.data) ? res.data : []))
 }
 
 /** 删除一张照片(服务端会重新同步头字段的文件名串) */
-export function deletePhoto(id) {
-  return request.post('/attachment/delete', { id }).then(unpack)
+export function deletePhoto(id, panelCode) {
+  return request.post('/attachment/delete', { id }, { headers: mobileHeaders(panelCode) }).then(unpack)
 }
 
 /** 取附件字节(缩略图/预览共用;鉴权走 axios 拦截器的 Bearer token) */
-export function loadAttachmentBlob(id) {
-  return request.get(`/attachment/${id}/download`, { responseType: 'blob', timeout: 120000 })
+export function loadAttachmentBlob(id, panelCode) {
+  return request.get(`/attachment/${id}/download`, { headers: mobileHeaders(panelCode), responseType: 'blob', timeout: 120000 })
 }
 
 /**

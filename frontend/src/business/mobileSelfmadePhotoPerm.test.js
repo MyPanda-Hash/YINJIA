@@ -6,7 +6,7 @@
  * 这里钉住四层同码,任何一层掉回 RD_SELFMADE 都会在权限页/菜单/接口之间错位:
  *   ① 后端 PagePanelRegistry:页面级虚拟面板 MOBILE_SELFMADE_PHOTO 归「手机扫码」;
  *   ② 手机菜单与路由 meta 都挂 MOBILE_SELFMADE_PHOTO(电脑端 RD_SELFMADE 不动);
- *   ③ 手机取数接口认新码 ∪ 原 RD_SELFMADE(向下兼容);
+ *   ③ 手机取数接口认独立手机页面码;
  *   ④ 自制料附件查看同样认新码(只授手机拍照的角色才能看照片);
  *   ⑤ 迁移脚本给原 RD_SELFMADE 可见角色补授新码。
  */
@@ -46,9 +46,10 @@ test('菜单与路由:手机入口用新页面码;电脑端 RD_SELFMADE 入口�
   assert.match(menus, /code: 'rdSelfmadeEntry'[^\n]*panelCode: 'RD_SELFMADE'/)
 })
 
-test('后端闸门:取数认 新码 ∪ RD_SELFMADE;附件查看也认新码', () => {
+test('后端闸门:取数仅认手机页面码;附件查看也认新码', () => {
   assert.match(controller,
-    /requirePanelViewAny\(PagePanelRegistry\.MOBILE_SELFMADE_PHOTO, SelfmadePhotoService\.PANEL\)/)
+    /requirePanelView\(PagePanelRegistry\.MOBILE_SELFMADE_PHOTO\)/)
+  assert.doesNotMatch(controller, /requirePanelViewAny/)
   assert.match(attachment, /SelfmadePhotoService\.PANEL\.equals\(panelCode\)/)
   assert.match(attachment, /requirePanelViewAny\(panelCode, PagePanelRegistry\.MOBILE_SELFMADE_PHOTO\)/)
 })

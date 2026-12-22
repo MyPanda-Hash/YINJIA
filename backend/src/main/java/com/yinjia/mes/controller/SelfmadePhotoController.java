@@ -39,7 +39,6 @@ import java.util.Map;
  *
  * <p>权限:2026-12-17 起按**独立页面码** {@link PagePanelRegistry#MOBILE_SELFMADE_PHOTO}
  * 放行(组织架构 → 角色与面板权限 → 手机扫码 里能看到并单独授予「自制料制程拍照」),
- * 同时保留 {@code RD_SELFMADE} 兼容 —— 既有只授了电脑端制程记录面板的角色仍可调用。
  * 数据与附件归属仍是 {@code RD_SELFMADE},两套授权不改变落库。
  */
 @RestController
@@ -107,8 +106,8 @@ public class SelfmadePhotoController {
                 .header("Cache-Control", "private, no-store").body(files.thumbnail(id));
     }
 
-    /** 手机拍照入口:独立页面码 ∪ 原 RD_SELFMADE 查看权(兼容既有授权)。 */
+    /** 手机拍照入口:仅校验手机页面授权。 */
     private void requirePhotoPage() {
-        perm.requirePanelViewAny(PagePanelRegistry.MOBILE_SELFMADE_PHOTO, SelfmadePhotoService.PANEL);
+        perm.requirePanelView(PagePanelRegistry.MOBILE_SELFMADE_PHOTO);
     }
 }

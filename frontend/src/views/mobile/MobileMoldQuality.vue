@@ -10,7 +10,7 @@
         <label>{{ tt('巡线日期') }}</label>
         <el-date-picker v-model="day" size="large" type="date" :clearable="false" value-format="YYYY-MM-DD" />
       </div>
-      <MoldProductPicker :panel-code="panel" :date="day" :disabled="busy" :allow-select="canAdd"
+      <MoldProductPicker :headers="qualityHeaders" :panel-code="panel" :date="day" :disabled="busy" :allow-select="canAdd"
         @select="selectOrder" @open="open">
         <template #scan="{scan}"><el-button v-if="native" size="large" @click="scanProduct(scan)">{{ tt('扫码') }}</el-button></template>
       </MoldProductPicker>
@@ -72,7 +72,7 @@
       </footer>
     </template>
     <el-dialog v-model="adding" destroy-on-close append-to-body width="94vw" :title="tt('选择在产产品')">
-      <MoldProductPicker :panel-code="panel" :date="head?.单据日期" @select="selectOrder">
+      <MoldProductPicker :headers="qualityHeaders" :panel-code="panel" :date="head?.单据日期" @select="selectOrder">
         <template #scan="{scan}"><el-button v-if="native" @click="scanProduct(scan)">{{ tt('扫码') }}</el-button></template>
       </MoldProductPicker>
     </el-dialog>
@@ -88,21 +88,21 @@ import { useUserStore } from '@/stores/user'
 import { canPanelDo } from '@/core/auth/panelAccess'
 import { hasNativeScan, scanOnce } from '@/business/nativeScan'
 import { finishRequestId } from '@/business/finishLabel'
-import { loadPanelDoc } from '@/business/labMobileApi'
 import request from '@core/request'
 import MoldProductPicker from '@/core/qc/MoldProductPicker.vue'
 import { columnsOf, isCheckColumn, isFillableCell, mergeFetchedColumns } from '@/core/qc/firstInspCols.js'
 import { localDay, mergeMoldHead, rodCode, patrolRow, patrolHeader, patrolValues, rangeText, checkOptions, stopOptions } from '@/core/qc/moldStandards.js'
 
 const route = useRoute(), user = useUserStore(), native = hasNativeScan()
-const panel = computed(()=>route.meta.panelCode)
+const qualityHeaders = computed(()=>({'X-Mobile-Page':route.meta.panelCode}))
+const panel = computed(()=>route.meta.dataPanelCode)
 const patrol = computed(()=>panel.value === 'QC_LINE_PATROL')
-const canAdd = computed(()=>canPanelDo(user,panel.value,'add'))
+const canAdd = computed(()=>canPanelDo(user,route.meta.panelCode,'add'))
 const day = ref(localDay()), head = ref(null), documents = ref([]), dirty = ref(false)
 const busy = ref(false), adding = ref(false), more = ref(false), listing = ref(false)
 const items = computed(()=>head.value?.detail?.items || [])
 const editable = computed(()=>head.value && (!head.value.单据状态 || head.value.单据状态 === '草稿') &&
-  (canAdd.value || canPanelDo(user,panel.value,'modify')))
+  (canAdd.value || canPanelDo(user,route.meta.panelCode,'modify')))
 const samples = computed(()=>columnsOf(items.value).map(c => ({...c, entries:items.value.filter(row =>
   row.行类型 === '样品' && (row.检验列 || row.检验项目) === c.key &&
   isFillableCell(parseInt(row.样品序号,10),c))})))
@@ -133,7 +133,7 @@ async function listDocs(reset = true) {
   listing.value = true
   try {
     const data = unwrap(await request.post('/px/queryFormDataList',{panelCode:panel.value,
-      condition:{_dateFrom:day.value,_dateTo:day.value},pageNo:page+1,pageSize:20}))
+      condition:{_dateFrom:day.value,_dateTo:day.value},pageNo:page+1,pageSize:20},{headers:qualityHeaders.value}))
     if (id !== seq) return
     page++
     documents.value = documents.value.concat(data.list || [])
@@ -150,7 +150,9 @@ async function scanProduct(scan) {
 }
 async function read(no) {
   if (!no) throw new Error(tt('未返回单据编号'))
-  const doc = await loadPanelDoc(panel.value,no)
+  const doc = unwrap(await request.get('/px/getFormDescriptor',{
+    headers:qualityHeaders.value,params:{panelCode:panel.value,code:no}
+  }))
   if (!doc?.data?.单据编号) throw new Error(tt('未找到单据'))
   const rows = doc.detailData?.items
   if (!Array.isArray(rows)) throw new Error(tt('单据明细加载失败'))
@@ -162,7 +164,7 @@ function selectOrder(row) {
   return guarded(async()=>{
     const line = {工单号:row.工单号, 工单行号:row.工单行号, 工艺清单单号:row.工艺清单单号}
     if (!patrol.value) {
-      const created = unwrap(await request.post('/qc/firstInsp/fromWoLine',line))
+      const created = unwrap(await request.post('/qc/firstInsp/fromWoLine',line,{headers:qualityHeaders.value}))
       await read(created.编号)
       return
     }
@@ -179,7 +181,7 @@ function selectOrder(row) {
 function refreshStandards() {
   return guarded(async()=>{
     const h=head.value
-    const data=unwrap(await request.get('/qc/firstInsp/fromMoldProc',{params:{productCode:h.产品编码,moldProcNo:h.工艺清单单号 || undefined}}))
+    const data=unwrap(await request.get('/qc/firstInsp/fromMoldProc',{headers:qualityHeaders.value,params:{productCode:h.产品编码,moldProcNo:h.工艺清单单号 || undefined}}))
     if (!data.moldProcNo || !mergeMoldHead(h,{...data.head,工艺清单单号:data.moldProcNo}))
       throw new Error(tt('未匹配工艺清单'))
     mergeFetchedColumns(h,data.rows || [])
@@ -193,18 +195,18 @@ async function save(submit) {
     const h=head.value
     let no=h.单据编号
     if (!no && patrol.value) {
-      const data=unwrap(await request.post('/qc/mold/firstPatrolSave',{requestId,source,formData:h}))
+      const data=unwrap(await request.post('/qc/mold/firstPatrolSave',{requestId,source,formData:h},{headers:qualityHeaders.value}))
       no=data.编号
     } else {
       const {单据状态,审核人,审核时间,单据编号,...formData}=h
       if (!patrol.value) formData.检验员 ||= user.realName
-      const saved=unwrap(await request.post('/px/callButton',{panelCode:panel.value,buttonName:'保存',formData:{...formData,编号:no}}))
+      const saved=unwrap(await request.post('/px/callButton',{panelCode:panel.value,buttonName:'保存',formData:{...formData,编号:no}},{headers:qualityHeaders.value}))
       no=saved.编号 || no
     }
     if (!no) throw new Error(tt('未返回单据编号'))
     h.单据编号=no
     dirty.value=false
-    if (submit) unwrap(await request.post('/px/callButton',{panelCode:panel.value,buttonName:'提交审批',formData:{编号:no}}))
+    if (submit) unwrap(await request.post('/px/callButton',{panelCode:panel.value,buttonName:'提交审批',formData:{编号:no}},{headers:qualityHeaders.value}))
     await read(no)
     ElMessage.success(tt(submit?'已提交审批':'已保存'))
   })

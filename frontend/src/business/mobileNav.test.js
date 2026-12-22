@@ -37,7 +37,7 @@ test('mobileNavTree:树里没有这一支时返回空数组,不回落整棵树',
   assert.deepEqual(mobileNavTree(null), [])
 })
 
-test('mobileSections:三个分组,顺序与菜单一致', () => {
+test('mobileSections:四个分组,顺序与菜单一致', () => {
   const secs = mobileSections(mobileNavTree(menuTree))
   // 2026-12-05:第三组「自制料制程拍照」(与实验室记录同一套骨架,对象是 RD_SELFMADE 制程记录)
   assert.deepEqual(secs.map((s) => s.title), ['生产扫码登记', '实验室记录手机登记', '自制料制程拍照', '成型品质'])
@@ -50,7 +50,7 @@ test('mobileSections:面板清单 = 菜单真源(不缺、不多、顺序不变)
   // 与 menus.js 里「手机扫码」这一支的叶子逐项对齐
   const bom = flat.filter(m => m.code === 'mobileWoBomSheet')
   assert.equal(bom.length, 1)
-  assert.equal(bom[0].panelCode, 'WO_BOM_SHEET')
+  assert.equal(bom[0].panelCode, 'MOBILE_WO_BOM_SHEET')
   assert.equal(bom[0].path, '/panelx/list/MOBILE_WO_BOM_SHEET')
   const expected = []
   for (const g of mobileRoot.children || []) {
@@ -59,7 +59,7 @@ test('mobileSections:面板清单 = 菜单真源(不缺、不多、顺序不变)
   assert.deepEqual(flat.map((m) => m.code), expected)
   assert.equal(flat.length, 22)
   assert.deepEqual(flat.filter(m => m.code === 'mobileFirstInsp' || m.code === 'mobileLinePatrol')
-    .map(m => m.panelCode), ['QC_FIRST_INSP', 'QC_LINE_PATROL'])
+    .map(m => m.panelCode), ['MOBILE_FIRST_INSP', 'MOBILE_LINE_PATROL'])
   assert.ok(flat.every((m) => m.path && m.path.startsWith('/')), '每块都得能跳转')
 })
 
@@ -89,4 +89,16 @@ test('mobileSections:按权限过滤后只剩授权的面板(与左栏/守卫同
 test('mobileSections:一张都没授权时返回空(首页给"请联系管理员授权"的空态)', () => {
   const filtered = filterMenuTree(menuTree, [], false, {})
   assert.deepEqual(mobileSections(mobileNavTree(filtered)), [])
+})
+
+test('手机扫码每个入口单独授权，单选只出现对应入口，电脑权限不带出手机菜单', () => {
+  const pages = tree => mobileSections(mobileNavTree(tree)).flatMap(g => g.items)
+  const mobile = pages(menuTree)
+  for (const item of mobile) {
+    const allowed = pages(filterMenuTree(menuTree, [item.panelCode], false))
+    assert.deepEqual(allowed.map(m => m.path), [item.path])
+  }
+  const desktop = ['OTHER_OUT', 'MATERIAL_RET', 'WO_BOM_SHEET', 'RD_SPIKE_WATER', 'RD_EQUIP_USE',
+    'RD_INSTR_USE', 'RD_SELFMADE', 'QC_FIRST_INSP', 'QC_LINE_PATROL']
+  assert.deepEqual(pages(filterMenuTree(menuTree, desktop, false)), [])
 })

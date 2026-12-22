@@ -321,6 +321,7 @@ const baseUrl = (() => {
 const userStore = useUserStore()
 
 const isReturn = computed(() => isRet(props.side))
+const mobilePage = computed(() => isReturn.value ? 'MOBILE_OTHER_RET' : 'MOBILE_OTHER_PICK')
 const titleText = computed(() => titleOfSide(props.side))
 const listTitle = computed(() => (isReturn.value ? '其他退料清单' : '其他领料清单'))
 
@@ -906,7 +907,7 @@ async function loadList() {
       面板: panelOfSide(props.side),
       备注前缀: isReturn.value ? '扫码其他退料' : '扫码其他领料',
       关键字: String(keyword.value || '').trim(),
-    })
+    }, { headers: { 'X-Mobile-Page': mobilePage.value } })
     const d = res.data?.data || res.data || {}
     docs.value = Array.isArray(d.list) ? d.list : []
   } catch (e) {
@@ -949,7 +950,7 @@ async function submit() {
       dept: deptName.value,
       deptId: deptId.value,
     })
-    const res = await callButton({ panelCode, buttonName: '保存', formData })
+    const res = await callButton({ panelCode, buttonName: '保存', formData, mobilePage: mobilePage.value })
     const no = res?.编号 || res?.单据编号 || res?.docNo || ''
     lastDoc.value = String(no || '')
     // 提示语走 tt(键) + 单号:整句带单号的动态串查不到译名,英文界面会漏中文

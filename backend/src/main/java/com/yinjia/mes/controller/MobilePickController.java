@@ -1494,7 +1494,8 @@ public class MobilePickController {
      */
     @GetMapping("/myDept")
     public ApiResult<Map<String, Object>> myDept() {
-        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET");
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET",
+                PagePanelRegistry.MOBILE_OTHER_PICK, PagePanelRegistry.MOBILE_OTHER_RET);
         Dept d = deptOf(currentUserName());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", d.id());
@@ -1514,7 +1515,8 @@ public class MobilePickController {
      */
     @GetMapping("/depts")
     public ApiResult<List<Map<String, Object>>> depts() {
-        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET");
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET",
+                PagePanelRegistry.MOBILE_OTHER_PICK, PagePanelRegistry.MOBILE_OTHER_RET);
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             for (Map<String, Object> r : jdbc.queryForList(

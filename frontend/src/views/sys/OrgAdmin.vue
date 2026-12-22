@@ -130,26 +130,26 @@
                 </span>
               </template>
               <div class="perm-table-wrap">
-                <table class="perm-table">
+                <table class="perm-table" :class="{ 'mobile-perms': g.name === '手机扫码' }">
                   <thead>
                     <tr>
                       <th class="pt-panel">{{ tt('面板') }}</th>
-                      <th v-for="act in actsOf(g)" :key="act[0]" class="pt-act" :data-action="act[0]" :title="tt(act[1])">{{ tt(act[1]) }}</th>
+                      <th v-for="act in actsOf(g)" :key="act.key" class="pt-act" :data-action="act.code" :title="tt(act.label)">{{ tt(act.label) }}</th>
                       <th class="pt-all">{{ tt('全选') }}</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr v-for="r in visiblePanels(g)" :key="r.panelCode">
                       <td class="pt-panel" :title="tt(r.panelName)">{{ tt(r.panelName) }}</td>
-                      <td v-for="act in actsOf(g)" :key="act[0]" class="pt-act pt-sweep"
-                          @mousedown.prevent="rowHasAct(r, act[0]) && canAct(r, act[0]) && startSweep(r, act[0])"
-                          @mouseenter="rowHasAct(r, act[0]) && sweepOver(r, act[0])">
+                      <td v-for="act in actsOf(g)" :key="act.key" class="pt-act pt-sweep"
+                          @mousedown.prevent="rowHasAct(r, act) && canAct(r, act.code) && startSweep(r, act.code)"
+                          @mouseenter="rowHasAct(r, act) && sweepOver(r, act.code)">
                         <input
-                          v-if="rowHasAct(r, act[0])"
+                          v-if="rowHasAct(r, act)"
                           type="checkbox"
                           class="pt-cb"
-                          :checked="hasPerm(r, act[0])"
-                          :disabled="!canAct(r, act[0])"
+                          :checked="hasPerm(r, act.code)"
+                          :disabled="!canAct(r, act.code)"
                         />
                         <span v-else class="pt-na">—</span>
                       </td>
@@ -279,6 +279,7 @@
 </template>
 
 <script setup>
+import { groupActs, rowHasAct } from '@/business/permissionColumns'
 import { ref, reactive, computed, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
@@ -333,20 +334,6 @@ const groupedPanels = computed(() => {
 })
 
 // ---- 操作权限工具(行对象 permsSet 为 Set;动作集按行,文件面板 8 项/通用面板 11 项) ----
-/** 组内动作列 = 成员行动作集的并集(保序去重);同组混合时不适用的格显示 — */
-function groupActs(g) {
-  const seen = new Set()
-  const out = []
-  for (const r of g.panels) {
-    for (const a of r.actions || []) {
-      if (!seen.has(a[0])) { seen.add(a[0]); out.push(a) }
-    }
-  }
-  return out
-}
-function rowHasAct(row, code) {
-  return (row.actions || []).some((a) => a[0] === code)
-}
 /** 组内动作列缓存(computed 一次),避免每格每轮渲染重算并集导致卡顿 */
 const groupActsMap = computed(() => {
   const m = {}
@@ -1273,6 +1260,7 @@ onBeforeUnmount(() => {
    fixed 布局下不给列宽会让操作列平分剩余空间、长表头换行挤高行高。 */
 .perm-table th.pt-act,
 .perm-table td.pt-act { width: 74px; min-width: 74px; }
+.perm-table.mobile-perms th.pt-act { white-space: normal; overflow-wrap: anywhere; }
 .perm-table th.pt-act[data-action="bomapprove"] { width: 112px; white-space: normal; }
 .perm-table .pt-na { color: #d1d5db; }
 /* 2026-10-10:组内筛选。输入框随组头吸顶(组头 z-index 5),关键字只过滤本组行。

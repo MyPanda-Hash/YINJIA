@@ -2,17 +2,17 @@
   <main class="frame-page">
     <header>
       <h2>{{ tt('灌料打标') }}</h2>
-      <el-button text type="primary" :disabled="busy" @click="reset">{{ tt('重新扫码') }}</el-button>
+      <el-button text type="primary" :disabled="!canQuery || busy" @click="reset">{{ tt('重新扫码') }}</el-button>
     </header>
     <section>
       <h3><span>1</span>{{ tt('工单号') }}</h3>
       <div class="row">
-        <el-input ref="woInput" v-model="woText" size="large" clearable :disabled="busy"
+        <el-input ref="woInput" v-model="woText" size="large" clearable :disabled="!canQuery || busy"
           :placeholder="tt('扫描或输入工单号')" @input="clearOrder" @keyup.enter="lookupOrder" />
-        <el-button v-if="native" size="large" :disabled="busy" @click="camera(true)">{{ tt('扫码') }}</el-button>
-        <el-button v-if="!native || (woText && !orders.length)" size="large" :disabled="busy || !woText" @click="lookupOrder">{{ tt('查询') }}</el-button>
+        <el-button v-if="native" size="large" :disabled="!canQuery || busy" @click="camera(true)">{{ tt('扫码') }}</el-button>
+        <el-button v-if="!native || (woText && !orders.length)" size="large" :disabled="!canQuery || busy || !woText" @click="lookupOrder">{{ tt('查询') }}</el-button>
       </div>
-      <el-select v-if="orders.length > 1" v-model="line" :disabled="busy" :placeholder="tt('选择工单行')" @change="changeLine">
+      <el-select v-if="orders.length > 1" v-model="line" :disabled="!canQuery || busy" :placeholder="tt('选择工单行')" @change="changeLine">
         <el-option v-for="o in orders" :key="o.工单行号" :value="o.工单行号"
           :label="'#' + o.工单行号 + ' · ' + o.产品编码 + ' ' + o.产品名称" />
       </el-select>
@@ -21,12 +21,12 @@
     <section>
       <h3><span>2</span>{{ tt('混料称重标识卡') }}</h3>
       <div class="row">
-        <el-input ref="mixInput" v-model="qr" size="large" clearable :disabled="busy || !order"
+        <el-input ref="mixInput" v-model="qr" size="large" clearable :disabled="!canQuery || busy || !order"
           :placeholder="tt('扫描混好料的二维码')" @input="clearMix" @keyup.enter="lookupMix" />
-        <el-button v-if="native" size="large" :disabled="busy || !order" @click="camera(false)">{{ tt('扫码') }}</el-button>
-        <el-button v-if="!native || (qr && !pieces.length)" size="large" :disabled="busy || !order || !qr" @click="lookupMix">{{ tt('查询') }}</el-button>
+        <el-button v-if="native" size="large" :disabled="!canQuery || busy || !order" @click="camera(false)">{{ tt('扫码') }}</el-button>
+        <el-button v-if="!native || (qr && !pieces.length)" size="large" :disabled="!canQuery || busy || !order || !qr" @click="lookupMix">{{ tt('查询') }}</el-button>
       </div>
-      <el-select v-if="pieces.length > 1" v-model="pieceId" :disabled="busy" :placeholder="tt('同码多锅，请选卡上的混料编号')">
+      <el-select v-if="pieces.length > 1" v-model="pieceId" :disabled="!canQuery || busy" :placeholder="tt('同码多锅，请选卡上的混料编号')">
         <el-option v-for="p in pieces" :key="p.半成品件id" :value="p.半成品件id" :label="p.混料单号 + ' · ' + p.配料批次号" />
       </el-select>
       <dl v-if="piece">
@@ -40,11 +40,11 @@
       <h3><span>3</span>{{ tt('打印张数') }}<small>{{ tt('每框一张') }}</small></h3>
       <LabelPaperSelect v-model="labelPaper" />
       <div class="row quantity">
-        <el-input-number v-model="count" :min="1" :max="100" :step="1" step-strictly size="large" :disabled="busy" />
+        <el-input-number v-model="count" :min="1" :max="100" :step="1" step-strictly size="large" :disabled="!canQuery || busy" />
         <small>{{ tt('生产日期') }}<br>{{ day || '—' }}</small>
       </div>
       <p>{{ tt('生产日期以确认打印当天为准') }}</p>
-      <el-button class="submit" type="primary" size="large" :loading="busy" :disabled="!piece || !validFrameCount(count)"
+      <el-button v-if="canPrint" class="submit" type="primary" size="large" :loading="busy" :disabled="!piece || !validFrameCount(count)"
         @click="submit()">{{ tt('确认打印') }} · {{ copies(count) }}</el-button>
       <p v-if="message" role="status" :class="failed ? 'error' : 'success'">{{ message }}</p>
     </section>
@@ -57,13 +57,15 @@
           <p>{{ doc.打印时间 }} · {{ copies(doc.张数) }}</p>
           <small>{{ doc.单据编号 }} · {{ doc.打印次数 ? tt('已提交打印') : tt('请核对出纸情况') }}</small>
         </div>
-        <el-button :disabled="busy" @click="submit(doc)">{{ tt('补打框标') }}</el-button>
+        <el-button v-if="canPrint" :disabled="!canQuery || busy" @click="submit(doc)">{{ tt('补打框标') }}</el-button>
       </article>
     </section>
   </main>
 </template>
 
 <script setup>
+import { useUserStore } from '@/stores/user'
+import { canDo } from '@core/auth/panelAccess'
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { tt } from '@/i18n'
 import request from '@core/request'
@@ -82,6 +84,9 @@ const line = ref(), pieceId = ref(), count = ref(1)
 const busy = ref(false), failed = ref(false), message = ref('')
 const order = computed(() => orders.value.find(o => o.工单行号 === line.value))
 const piece = computed(() => pieces.value.find(p => p.半成品件id === pieceId.value))
+const user = useUserStore()
+const canQuery = computed(() => canDo(user, 'MOBILE_FRAME_LABEL', 'query'))
+const canPrint = computed(() => canDo(user, 'MOBILE_FRAME_LABEL', 'print'))
 const base = '/px/semi/frame/'
 let requestId = ''
 
@@ -167,6 +172,7 @@ async function history() {
   recent.value = await data(request.get(base + 'docs'))
 }
 function submit(old) {
+  if (!canPrint.value) return
   if (!old && (!piece.value || !validFrameCount(count.value))) return
   return run(async () => {
     try {
@@ -190,7 +196,7 @@ function submit(old) {
   })
 }
 onMounted(async () => {
-  await run(history)
+  if (canQuery.value) await run(history)
   if (!native) woInput.value?.focus()
 })
 </script>

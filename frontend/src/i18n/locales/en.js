@@ -51,6 +51,16 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    // 手机扫码权限
+    '其他领料': 'Other material issue',
+    '其他退料': 'Other material return',
+    '扫码保存': 'Scan and save',
+    '称重': 'Weigh',
+    '混料确认': 'Confirm mixing',
+    '扫码核销': 'Scan to issue',
+    '扫码退料': 'Scan to return',
+    '扫码领走': 'Scan to collect',
+    '配置打印机': 'Configure printer',
     '已审核发料': 'Approved issue',
     '请领状态': 'Request status',
     '整单领料': 'Order lines complete',

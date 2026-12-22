@@ -33,7 +33,7 @@ import { tt } from '@/i18n'
 import { productionOptions, localDay, rangeText } from './moldStandards.js'
 const props = defineProps({
   panelCode: {type:String, required:true}, date:String, workshop:String, disabled:Boolean,
-  allowSelect:{ type:Boolean, default:true },
+  headers:Object, allowSelect:{ type:Boolean, default:true },
 })
 const emit = defineEmits(['select','open'])
 const patrol = computed(()=>props.panelCode === 'QC_LINE_PATROL')
@@ -51,7 +51,7 @@ async function search(n) {
   busy.value = true
   error.value = ''
   try {
-    const res = await request.get('/qc/mold/woLines', {params:{
+    const res = await request.get('/qc/mold/woLines', {headers:props.headers,params:{
       panelCode:props.panelCode, date:String(props.date || localDay()).slice(0,10),
       workshop:props.workshop || '', keyword:keyword.value.trim(), pageNo:n, pageSize,
     }})

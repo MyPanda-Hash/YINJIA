@@ -95,6 +95,11 @@ public class AttachmentService {
                 panelCode, docNo, fieldKey);
     }
 
+    /** 删除前按真实归属鉴权，即使文件已丢失也能清理对应记录。 */
+    public String panelOf(long id) {
+        return jdbc.queryForObject("SELECT panel_code FROM yj_attachment WHERE id=?", String.class, id);
+    }
+
     /** 删除附件(硬删行+磁盘文件),随后重新同步头字段。 */
     public Map<String, Object> delete(long id, String username) throws IOException {
         Map<String, Object> row = jdbc.queryForMap(

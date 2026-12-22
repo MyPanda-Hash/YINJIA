@@ -162,6 +162,17 @@ public final class PagePanelRegistry {
 
     /** 仓库发料，保留既有页面编码和扫码、提交权限。 */
     public static final String MOBILE_PICK = "MOBILE_PICK";
+    public static final String MOBILE_OTHER_PICK = "MOBILE_OTHER_PICK";
+    public static final String MOBILE_OTHER_RET = "MOBILE_OTHER_RET";
+    public static final String MOBILE_MIX_CONFIRM = "MOBILE_MIX_CONFIRM";
+    public static final String MOBILE_MIX_QUERY = "MOBILE_MIX_QUERY";
+    public static final String MOBILE_FRAME_LABEL = "MOBILE_FRAME_LABEL";
+    public static final String MOBILE_WO_BOM_SHEET = "MOBILE_WO_BOM_SHEET";
+    public static final String MOBILE_LAB_SPIKE_WATER = "MOBILE_LAB_SPIKE_WATER";
+    public static final String MOBILE_LAB_EQUIP_USE = "MOBILE_LAB_EQUIP_USE";
+    public static final String MOBILE_LAB_INSTR_USE = "MOBILE_LAB_INSTR_USE";
+    public static final String MOBILE_FIRST_INSP = "MOBILE_FIRST_INSP";
+    public static final String MOBILE_LINE_PATROL = "MOBILE_LINE_PATROL";
 
     /** 生产领料申请，按工单行选择物料和请领数量。 */
     public static final String MOBILE_PICK_CREATE = "MOBILE_PICK_CREATE";
@@ -666,6 +677,13 @@ public final class PagePanelRegistry {
             {"confirm", "确认完成"},
     };
 
+    /** 手机菜单独立授权，业务数据仍使用原单据面板。 */
+    private static final String[][] MOBILE_QUERY = {{"view","可见"},{"query","查询"}};
+    private static final String[][] MOBILE_ENTRY = {{"view","可见"},{"query","查询"},{"add","新增"}};
+    private static final String[][] MOBILE_QUALITY = {{"view","可见"},{"query","查询"},{"add","新增"},{"modify","修改"}};
+    private static final String[][] MOBILE_PRINT = {{"view","可见"},{"query","查询"},{"print","打印"}};
+    private static final String[][] MOBILE_CONFIRM = {{"view","可见"},{"query","查询"},{"save","混料确认"}};
+
     /** 全部页面面板(顺序 = 矩阵内展示顺序;模块名与 {@code ReportService.NAV_GROUP_ORDER} 一致) */
     public static final List<PagePanelDef> ALL = List.of(
             // 2026-10-20 导航改版:「生产制造」一级目录拆掉,这四个看板所属分组合并为「生产计划」
@@ -677,7 +695,7 @@ public final class PagePanelRegistry {
             // 2026-11-08:生产工序进度看板(工单行 × 各道工序进度,点行跳生产工单定位)
             new PagePanelDef(WORK_ORDER_PROGRESS, "生产工序进度看板", "生产计划", WORK_ORDER_PROGRESS_ACTIONS),
             // 2026-12-11:工单物料表(组装 / 混料两张 A4 纵向纸面)。电脑端挂在「生产计划」,
-            //   手机端入口在「手机扫码」—— 同一张页面面板、同一份权限(手机在车间打纸,电脑在办公室打纸)。
+            //   手机端入口使用独立的 MOBILE_WO_BOM_SHEET 权限。
             new PagePanelDef(WO_BOM_SHEET, "工单物料表", "生产计划", WO_BOM_SHEET_ACTIONS),
             // ══════════ 2026-10-30 新一级目录「手机扫码」(与「生产计划」平级)══════════
             // 生产领料(2026-10-20 首建 → 2026-10-30 重写并迁入本组)、工序报工(2026-10-21 → 迁入本组)
@@ -688,6 +706,17 @@ public final class PagePanelRegistry {
             new PagePanelDef(MOBILE_PICK, "仓库发料", "手机扫码", MOBILE_PICK_ACTIONS),
             // 2026-11-18:生产退料从「生产领料」独立出来(只做"已完成 + 已审核"单的扫码退料)
             new PagePanelDef(MOBILE_RETURN, "生产退料", "手机扫码", MOBILE_RETURN_ACTIONS),
+            new PagePanelDef(MOBILE_OTHER_PICK, "其他领料", "手机扫码", MOBILE_ENTRY),
+            new PagePanelDef(MOBILE_OTHER_RET, "其他退料", "手机扫码", MOBILE_ENTRY),
+            new PagePanelDef(MOBILE_MIX_CONFIRM, "混料完成确认", "手机扫码", MOBILE_CONFIRM),
+            new PagePanelDef(MOBILE_MIX_QUERY, "混料记录扫码", "手机扫码", MOBILE_QUERY),
+            new PagePanelDef(MOBILE_FRAME_LABEL, "灌料打标", "手机扫码", MOBILE_PRINT),
+            new PagePanelDef(MOBILE_WO_BOM_SHEET, "工单物料表", "手机扫码", MOBILE_PRINT),
+            new PagePanelDef(MOBILE_LAB_SPIKE_WATER, "加标水配置记录表", "手机扫码", MOBILE_ENTRY),
+            new PagePanelDef(MOBILE_LAB_EQUIP_USE, "设备使用登记表", "手机扫码", MOBILE_ENTRY),
+            new PagePanelDef(MOBILE_LAB_INSTR_USE, "仪器使用记录表", "手机扫码", MOBILE_ENTRY),
+            new PagePanelDef(MOBILE_FIRST_INSP, "首件确认", "手机扫码", MOBILE_QUALITY),
+            new PagePanelDef(MOBILE_LINE_PATROL, "成型巡线", "手机扫码", MOBILE_QUALITY),
             // 2026-11-18:扫码混料(替代已下架的 WMS管理·条码管理 三张扫码页)
             new PagePanelDef(MIX_SCAN, "扫码混料", "手机扫码", MIX_SCAN_ACTIONS),
             // 2026-12-05:混料提交后的下一道 —— 半成品打印与半成品领料(两个独立页面码,可分岗授权)

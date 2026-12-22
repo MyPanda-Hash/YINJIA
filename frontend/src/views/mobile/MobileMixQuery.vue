@@ -30,7 +30,7 @@
 
     <section class="mq-card">
       <div class="mq-sec">{{ tt('扫描 / 输入') }}</div>
-      <div class="mq-row">
+      <div class="mq-row" v-if="canQuery">
         <el-input ref="scanInput" v-model="codeText" size="large" clearable
                   :placeholder="tt('扫半成品标识卡上的二维码（或输入物料编码|批次号）')"
                   @keyup.enter="lookup" />
@@ -123,6 +123,8 @@
  *
  * 扫码输入框同时接受「标识卡二维码整串」和「手输物料编码」;回车即查,查完自动全选下一枪。
  */
+import { useUserStore } from '@/stores/user'
+import { canDo } from '@core/auth/panelAccess'
 import { computed, nextTick, onActivated, onMounted, ref } from 'vue'
 import { tt } from '@/i18n'
 import { fmtWeight, weightUnit } from '@/business/mobileWeight'
@@ -141,6 +143,8 @@ const errText = ref('')
 const hit = ref(null)
 
 const pieceRows = computed(() => (Array.isArray(hit.value?.['件']) ? hit.value['件'] : []))
+const user = useUserStore()
+const canQuery = computed(() => canDo(user, 'MOBILE_MIX_QUERY', 'query'))
 const docs = computed(() => (Array.isArray(hit.value?.['单据']) ? hit.value['单据'] : []))
 const hitTree = computed(() => ({
   modeLabel: String(hit.value?.['匹配方式'] || '') || tt('按物料编码'),
@@ -150,6 +154,7 @@ const code = computed(() => parseSemiQr(codeText.value).code)
 function errMsgOf(e) { return e?.response?.data?.message || e?.message || tt('查询失败') }
 
 async function lookup() {
+  if (!canQuery.value) return
   const p = parseSemiQr(codeText.value)
   if (!p.ok) { errText.value = tt('请扫半成品标识卡二维码，或输入物料编码'); return }
   loading.value = true

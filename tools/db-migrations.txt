@@ -5855,3 +5855,6 @@ migrate-semi-reweigh-20261218.sql
 
 # 工单行请领结束、恢复记录
 migrate-pick-request-log-20261221.sql
+
+# 手机扫码独立授权，首次按旧菜单可见范围复制
+migrate-mobile-pages-20261222.sql

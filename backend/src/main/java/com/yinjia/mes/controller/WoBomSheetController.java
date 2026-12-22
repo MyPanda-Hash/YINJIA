@@ -45,9 +45,10 @@ public class WoBomSheetController {
 
     @PostMapping("/print")
     public ApiResult<Map<String, Object>> print(@RequestBody PrintRequest body) {
-        perm.requirePanelView(PANEL);
-        perm.requireAnyPerm(PANEL, "打印", "print");
         boolean local = "local".equals(body.目标());
+        String panel = local ? PANEL : PagePanelRegistry.MOBILE_WO_BOM_SHEET;
+        perm.requireAnyPerm(panel, "可见", "view");
+        perm.requireAnyPerm(panel, "打印", "print");
         if (!local && !"station".equals(body.目标())) throw new IllegalArgumentException("无效的物料表打印目标");
         Map<String, Object> verified = service.forPrint(body.工单号(), body.工单行号(), body.行id(),
                 body.清单类型(), body.子件行id(), body.预览标识());
