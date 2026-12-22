@@ -44,6 +44,8 @@
       </div>
       <button v-if="showWithdraw" type="button" class="tb-group tb-main" data-action="withdraw-approval"
         :disabled="withdrawing" @click="onButton('撤回审批')">{{ tt('撤回审批') }}</button>
+      <button v-if="reportListSelectable" class="tb-group tb-main" type="button"
+        :disabled="loading || !workReportQuery" @click="workSummary.open()">{{ tt('报工汇总') }}</button>
       <!-- 对外正式报表:后端 JasperReports 模板(IT 维护版式:公司抬头+页眉页脚+页码)。
            该面板在 reports/report-templates.properties 里登记了模板才出现 —— 没有模板时前端完全无感。
            2026-11-24 报工记录(WO_REPORT_LIST)例外:它是平表,「导出报表」改为**按勾选行导出 Excel**
@@ -2165,6 +2167,8 @@
     <!-- ═══ 对外正式报表(后端 JasperReports 模板):业务只选格式,版式由 IT 的 .jrxml 决定 ═══
          2026-11-24 报工记录(WO_REPORT_LIST):平表没有 .jrxml,导出改为**前端按勾选行生成 Excel**
          (当前列设置 + 当前排序/筛选结果),两个入口:勾选行 / 全部当前结果。 -->
+    <WorkReportSummary v-if="reportListSelectable" ref="workSummary"
+      :query="workReportQuery" :filters="reportCols.headerFilters" />
     <el-dialog v-model="reportVisible" :title="tt('导出报表')" width="460px" append-to-body>
       <template v-if="reportListSelectable">
         <div class="rpt-tpl-empty">{{ tt('报工记录为明细表：勾选行后导出所选行；也可导出当前查询结果全部行') }}</div>
@@ -3062,6 +3066,7 @@ import QcProcInspWoPicker from '@core/qc/QcProcInspWoPicker.vue'
 import ZonePickDialog from './ZonePickDialog.vue'
 import request from '@core/request'
 import { useReportColumns } from '@core/report/useReportColumns'
+import WorkReportSummary from '@core/report/WorkReportSummary.vue'
 import { fitColWidth, needsWrap } from '@core/report/colWidth'
 import { labelColWidth, detailColWidth } from '@core/panel/detailColWidth'
 // 通用「日期范围查询」控件(2026-11-09 从订单结转抽出的共用实现,带今日/本周/本月快捷档)。
@@ -4335,6 +4340,8 @@ const reportMode = computed(() => cfgCache.value?.metadata?.report === true || c
  * 只给它开勾选列/报表式导出弹窗,其它报表面板(库存台账/收发存汇总…)行为零变化。
  */
 const reportListSelectable = computed(() => String(panelCode.value || '') === 'WO_REPORT_LIST')
+const workSummary = ref(null)
+const workReportQuery = shallowRef(null)
 // ── 报表查询弹窗(T+ 同款,收发存汇总/库存台账):与「查询」按钮共用同一个弹窗 ──
 // 字段:单据日期(区间控件,必填) + 仓库/存货(参照;台账必填单一仓库+单一存货,汇总选填)
 // 进入态差异:①未完成过查询就关闭(✕/取消)=退出页面 ②必填项校验(applyHeaderQuery)。
@@ -15088,7 +15095,10 @@ async function load(clamping = false) {
       }
       if (reportMode.value && reportKeyword.value.trim()) params.keyword = reportKeyword.value.trim()
     }
+    // 固定在已执行的条件上，避免把查询栏尚未提交的修改混入汇总。
+    const snapshot = loadCode === 'WO_REPORT_LIST' ? JSON.parse(JSON.stringify(params)) : null
     const res = await engine.queryFormDataList(params)
+    workReportQuery.value = snapshot
     markArchListRaw(res.list) // 档案:进入响应式系统前 markRaw 明细行(赋值后打在代理上无效)
     // 整段合计(见 reportSums 注释):只对报表取,非对象/空 = 没有服务端合计 ⇒ 页脚落回本页合计
     reportSums.value = reportMode.value && res && res.sums && typeof res.sums === 'object' ? res.sums : null

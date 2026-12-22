@@ -1,5 +1,5 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { buildReportColumnSettings, sortReportRows, visibleReportColumns } from './reportColumnSettings'
+import { buildReportColumnSettings, filterReportRows, sortReportRows, visibleReportColumns } from './reportColumnSettings'
 import request from '@core/request'
 
 /**
@@ -59,14 +59,7 @@ export function useReportColumns(panelCode, columns, rows) {
   })
 
   /** 按表头筛选条件过滤后的行 */
-  const filteredRows = computed(() => {
-    const entries = Object.entries(headerFilters)
-      .filter(([, values]) => Array.isArray(values) && values.length)
-    if (!entries.length) return rows.value
-    return rows.value.filter((row) =>
-      entries.every(([prop, values]) => values.includes(row[prop] ?? ''))
-    )
-  })
+  const filteredRows = computed(() => filterReportRows(rows.value, headerFilters))
 
   /** 筛选后再排序的最终数据 */
   const sortedRows = computed(() => sortReportRows(filteredRows.value, sort))
