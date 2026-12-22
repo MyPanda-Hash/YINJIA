@@ -22,12 +22,42 @@ import java.util.Map;
 public class WoReportService {
 
     private final JdbcTemplate jdbc;
-    /** 工序量换算(与工单详情同一口径):报工封顶按**换算后的工序量**,见 processPlanQty */
-    private final ProcessTaskService processTask;
 
+    /** s 为报工、p 为同号工单。无排产锚点的旧报工优先认行号，最后只认唯一且非空的批次。 */
+    static final String ON_ROW = """
+            (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=s.gd_id AND pc.plang_id=p.id)
+                OR (NOT EXISTS (SELECT 1 FROM dbo.plang_pc pc JOIN dbo.plang live ON live.id=pc.plang_id
+                        WHERE pc.id=s.gd_id AND live.pl_no=s.gldh AND ISNULL(live.asp_cancel,'N')<>'Y') AND (
+                    (s.[工单行号]>0 AND s.[工单行号]=p.pl_xc)
+                    OR (ISNULL(s.[工单行号],0)=0 AND NULLIF(s.[批次号],N'')=p.[批次号]
+                        AND NOT EXISTS (SELECT 1 FROM dbo.plang q WHERE q.pl_no=p.pl_no AND q.id<>p.id
+                            AND q.[批次号]=p.[批次号] AND ISNULL(q.asp_cancel,'N')<>'Y'))
+                ))
+            )
+            """;
+    static final String APPROVED_ON_ROW = "ISNULL(s.asp_cancel,'N')<>'Y' AND s.wgzt='Y' AND " + ON_ROW;
+
+    record Completed(double raw, double finished) {}
+
+    /** 切单与改排产共用。折成品后再比较各道，避免重复计数或不同单位直接比较。 */
+    static Completed completed(JdbcTemplate db, String no, Object id, String route, double plan) {
+        double raw = 0, finished = 0;
+        for (var r : db.queryForList("SELECT s.gxdm AS op, SUM(ISNULL(s.sl,0)) AS qty"
+                + " FROM dbo.scjl s JOIN dbo.plang p ON p.pl_no=s.gldh"
+                + " WHERE s.gldh=? AND p.id=? AND " + APPROVED_ON_ROW
+                + " GROUP BY s.gxdm", no, id)) {
+            String op = java.util.Objects.toString(r.get("op"),"").trim();
+            double qty = num(r.get("qty"));
+            raw = Math.max(raw, qty);
+            double rate = WorkOrderDayPlanService.rateOf(db, route, op);
+            finished = Math.max(finished, FormingPlan.finished(op, qty, rate, plan));
+        }
+        return new Completed(raw, Math.round(finished * 10000d) / 10000d);
+    }
+
+    // 保留旧构造签名，离线核查工具也使用此入口。报工量只从本行取，不再借整单其他行的额度。
     public WoReportService(JdbcTemplate jdbc, ProcessTaskService processTask) {
         this.jdbc = jdbc;
-        this.processTask = processTask;
     }
 
     public static boolean posts(String panelCode) {
@@ -55,7 +85,7 @@ public class WoReportService {
                 "UPDATE s SET s.[工单行号] = x.pl_xc FROM dbo.scjl s"
                         + " CROSS APPLY (SELECT TOP 1 p.pl_xc FROM dbo.plang_pc pc"
                         + "   JOIN dbo.plang p ON p.id = pc.plang_id AND ISNULL(p.asp_cancel,'N')<>'Y'"
-                        + "   WHERE pc.id = s.gd_id) x"
+                        + "   WHERE pc.id = s.gd_id AND p.pl_no=s.gldh) x"
                         + " WHERE s.[报工单号]=? AND ISNULL(s.asp_cancel,'N')<>'Y'"
                         + "   AND ISNULL(s.[工单行号],0) = 0 AND ISNULL(s.gd_id,0) > 0", no);
         // ② 没有 gd_id(草稿期常态)→ 按(工单号 + 批次号)找该行,**恰命中 1 行**才写;0 行/多行留空。
@@ -234,21 +264,10 @@ public class WoReportService {
      */
     public List<Map<String, Object>> reportRows(String panelCode, String no) {
         if (!posts(panelCode)) return java.util.List.of();
-        // 行定位优先级(用户口径 2026-10-15「工单号+工单行号确定当前唯一工单」):
-        //   ① gd_id(= plang_pc.id)→ plang_pc.plang_id  —— 排产行级精确锚(最准)
-        //   ② (工单号 + scjl.[工单行号])               —— 行标识本身(报工保存时 stampRowNo 落库)
-        //   ③ (工单号 + 批次号)                        —— 老数据兜底
-        //   三级都取不到 ⇒ NULL(不猜行)
         return jdbc.queryForList(
-                "SELECT DISTINCT ISNULL(s.gldh,N'') AS 工单号, ISNULL(pc.plang_id,"
-                        + "   ISNULL((SELECT TOP 1 p.id FROM dbo.plang p WHERE p.pl_no = s.gldh"
-                        + "      AND ISNULL(p.pl_xc,0) = ISNULL(s.[工单行号],0) AND ISNULL(s.[工单行号],0) > 0"
-                        + "      AND ISNULL(p.asp_cancel,'N')<>'Y' ORDER BY p.id),"
-                        + "     (SELECT TOP 1 p.id FROM dbo.plang p WHERE p.pl_no = s.gldh"
-                        + "        AND ISNULL(p.[批次号],N'') = ISNULL(s.[批次号],N'')"
-                        + "        AND ISNULL(p.asp_cancel,'N')<>'Y' ORDER BY p.id))) AS 工单行id"
-                        + " FROM dbo.scjl s LEFT JOIN dbo.plang_pc pc ON pc.id = s.gd_id"
-                        + " WHERE s.[报工单号]=? AND ISNULL(s.asp_cancel,'N')<>'Y'", no);
+                "SELECT DISTINCT s.gldh AS 工单号,p.id AS 工单行id FROM dbo.scjl s"
+                        + " JOIN dbo.plang p ON p.pl_no=s.gldh AND ISNULL(p.asp_cancel,'N')<>'Y'"
+                        + " WHERE s.[报工单号]=? AND ISNULL(s.asp_cancel,'N')<>'Y' AND " + ON_ROW, no);
     }
 
     /** 弃审 → wgzt 回空(留痕不软删);已有 post_no 的拒绝。 */
@@ -322,10 +341,9 @@ public class WoReportService {
         if (repRowId == null) {
             throw new IllegalStateException("报工缺少唯一工单行锚点(请先选择工单号+工单行号),不能" + action);
         }
-        List<String> rtRows = repRowId != null
-                ? jdbc.queryForList("SELECT ISNULL([工艺路线],N'') FROM dbo.plang WHERE id=?"
-                        + " AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL([工艺路线],N'')<>N''", String.class, repRowId)
-                : List.of();
+        // 在计算上游流入和本次可报量前锁住该行，避免并发审核使用同一份余额。
+        List<String> rtRows = jdbc.queryForList("SELECT ISNULL([工艺路线],N'') FROM dbo.plang WITH (UPDLOCK,ROWLOCK)"
+                + " WHERE id=? AND pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'", String.class, repRowId, wo);
         String route = rtRows.isEmpty() ? "" : rtRows.get(0);
         // ── 本行**按量派生**(2026-11-11 按量流转):路线/换算率/已审报工/可加工量全部读
         //    {@link ProcessFlow}(唯一口径),报工闸门与转序、完工判定**同源**。
@@ -338,17 +356,17 @@ public class WoReportService {
         } catch (Exception ignore) { /* 行不存在:按 0 继续,由落点查询给出可读错误 */ }
         List<ProcessFlow.Step> flow = ProcessFlow.steps(jdbc, wo, repRowId, rowPlanSl, route);
         int opIdx = ProcessFlow.indexOf(flow, op);
-        // ① 报工的工序必须在**本行**工艺路线内(未关联路线的历史单不校验,与旧行为一致)
-        if (!route.isBlank() && opIdx < 0) {
+        // ① 无有效路线时按本行台账顺序。两者都缺失的历史单只校验本行数量。
+        if (!flow.isEmpty() && opIdx < 0) {
             throw new IllegalStateException("工序「" + op + "」不在工单 " + wo + " 的工艺路线「" + route + "」内("
                     + String.join("→", flow.stream().map(ProcessFlow.Step::op).toList()) + "),不能报工");
         }
         // ② 不跳序(2026-11-11 由「前道有任意一笔已审报工」改为**按量**):
         //    前道必须真的把量流下来才能报后道。⚠ 不是"前道报满"——前道报 200/计划 500,
         //    后道就能报 200(用户 2026-11-11 口径);上限由下面第 ③ 段「按量封顶」卡住。
-        ProcessFlow.Step prevOp = opIdx > 0 ? flow.get(opIdx - 1) : null;
-        if (prevOp != null && !prevOp.flowing()) {
-            throw new IllegalStateException("前道工序「" + prevOp.op() + "」还没有已审核报工,不能报「" + op
+        ProcessFlow.Step curStep = opIdx < 0 ? null : flow.get(opIdx);
+        if (opIdx > 0 && !curStep.flowing()) {
+            throw new IllegalStateException("前道工序「" + flow.get(opIdx - 1).op() + "」还没有已审核报工,不能报「" + op
                     + "」(工单路线:" + String.join("→", flow.stream().map(ProcessFlow.Step::op).toList()) + ")");
         }
         if (qty <= 0) throw new IllegalStateException("报工数量必须大于 0");
@@ -368,7 +386,7 @@ public class WoReportService {
                             + " ISNULL(p.zl,0) AS zl, ISNULL(p.llxz,N'') AS llxz, ISNULL(p.djlx,N'') AS djlx,"
                             + " p.id AS plang_id, p.pl_xc AS pl_xc"
                             + " FROM dbo.plang_pc pc"
-                            + " JOIN dbo.plang p ON pc.plang_id = p.id AND ISNULL(p.asp_cancel,'N')<>'Y'"
+                            + " JOIN dbo.plang p WITH (UPDLOCK, ROWLOCK) ON pc.plang_id = p.id AND p.pl_no=pc.pl_no AND ISNULL(p.asp_cancel,'N')<>'Y'"
                             + " WHERE pc.pl_no = ? AND ISNULL(pc.asp_cancel,'N')<>'Y' AND ISNULL(pc.scx,N'')<>N''"
                             + "   AND " + PlangClose.notClosed("p") + ""
                             + "   AND (? IS NULL OR p.id = ?)"                       // ① 本单锚定的行(已有 gd_id / 带行号)
@@ -387,52 +405,21 @@ public class WoReportService {
             if (closed != null && closed > 0) throw new IllegalStateException("工单 " + wo + " 已结案,不能报工");
             throw new IllegalStateException("工单 " + wo + " 未排产,不能报工(先在快速排产排入产线)");
         }
-        // ③ 工序维度封顶(2026-11-11 **按量流转**,取代"本道计划量封顶"):
-        //   可报上限 = min(本道计划量, 本道**可加工量**) × 1.01
-        //   可加工量 = 上一道已审报工折成品 × 本道换算率(首道 = 排产数量 × 本道换算率)
-        //   ⇒ 工序1 计划 500 只报 200 时,工序2 最多报 200(报 201 被拒)—— 用户 2026-11-11 口径。
-        //   首道的可加工量恒等于计划量 ⇒ 首道封顶与历史口径完全一致(计划量 × 1.01)。
-        //   取不到路线/换算率时退回历史口径(本行排产 × 该道换算率),老单行为不变。
+        // ③ 计划可超 1%，后道还要受上游实际已审量限制。只有无法识别工序顺序的旧单回落到本行计划。
         double rowPl = num(t.get("pl_sl"));
         Object rowIdObj = t.get("plang_id");
         Long plangRowId = rowIdObj == null ? null : ((Number) rowIdObj).longValue();
-        ProcessFlow.Step curStep = ProcessFlow.stepOf(flow, op);
-        double cap;
-        double allowed;
-        if (curStep != null && curStep.avail() > ProcessFlow.EPS) {
-            cap = Math.min(curStep.planQty() > ProcessFlow.EPS ? curStep.planQty() : curStep.avail(), curStep.avail());
-            allowed = curStep.reportCap();                       // 已含 1% 容差
-        } else {
-            Double rowRate = plangRowId == null ? null : jdbc.queryForObject(
-                    "SELECT TOP 1 ISNULL(r.换算率,1) FROM dbo.plang p JOIN dbo.bs_route r"
-                            + "   ON r.工艺路线编码 = ISNULL(p.[工艺路线],N'') AND r.工序名称 = ? AND ISNULL(r.asp_cancel,'N')<>'Y'"
-                            + " WHERE p.id = ?", Double.class, op, plangRowId);
-            if (rowRate != null && rowPl > 0) {
-                cap = rowPl * (rowRate <= 0 ? 1 : rowRate);
-            } else {
-                cap = processTask.processPlanQty(wo, op);       // 兜底:老口径
-                if (cap <= 0) {
-                    Double totalPl = jdbc.queryForObject(
-                            "SELECT ISNULL(SUM(ISNULL(pl_sl,0)),0) FROM dbo.plang WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'",
-                            Double.class, wo);
-                    cap = totalPl == null ? 0 : totalPl;
-                }
-            }
-            allowed = cap * 1.01d;
-        }
-        // 已报量也按**该行**(锚 scjl.gd_id → plang_pc.plang_id;老数据按批次兜底)统计,与转序一致
+        double cap = curStep == null ? rowPl * ProcessFlow.OVER : curStep.reportLimit(opIdx == 0);
+        // 当前报工不重复计入。空批次不能用来关联同单号下的其他行。
         Double opSum = jdbc.queryForObject(
-                "SELECT ISNULL(SUM(ISNULL(s.sl,0)),0) FROM dbo.scjl s"
-                        + " WHERE s.gldh=? AND s.gxdm=? AND s.id<>? AND ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.wgzt,'N')='Y'"
-                        + "   AND (? IS NULL"
-                        + "        OR EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id = s.gd_id AND pc.plang_id = ?)"
-                        + "        OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'') = ?))",
-                Double.class, wo, op, rowId, plangRowId, plangRowId, t.get("pc_batch"));
+                "SELECT ISNULL(SUM(ISNULL(s.sl,0)),0) FROM dbo.scjl s JOIN dbo.plang p ON p.pl_no=s.gldh"
+                        + " WHERE s.gldh=? AND s.gxdm=? AND s.id<>? AND p.id=? AND " + APPROVED_ON_ROW,
+                Double.class, wo, op, rowId, plangRowId);
         double reported = opSum == null ? 0 : opSum;
-        if (cap <= 0 && curStep == null) {
+        if (cap <= 0) {
             throw new IllegalStateException("工序[" + op + "]没有有效计划数量,不能报工");
         }
-        if (reported + qty > allowed + 0.0001d) {
+        if (reported + qty > cap + ProcessFlow.EPS) {
             // 2026-11-13 用户口径「报工提示文案要简洁明了」(手机端):原来一句话套四层括号
             //   (上限 1200(本道可加工量 1200,来自上一道已审完工折成品 1200),允许至 1212;已报 1100,本次 200),
             //   现场读不懂。改成一眼能算的短句:
@@ -487,32 +474,6 @@ public class WoReportService {
                 t.get("od_no"), t.get("od_xc"), t.get("zl"), t.get("llxz"), t.get("djlx"), t.get("pc_batch"),
                 t.get("pl_xc"),
                 doneAt, jcNo, user, user, doneAt, rowId);
-    }
-
-    /**
-     * 报工单 → **工单行**(plang.id):行级口径的唯一身份(用户口径 2026-10-15
-     * 「工单号+工单行号确定当前唯一工单」)。
-     *
-     * <p>解析顺序(取不到返回 null,调用方退回整单口径 = 旧行为):
-     * ① 本单已锚定的 {@code scjl.gd_id}(= plang_pc.id)→ {@code plang_pc.plang_id = plang.id};
-     * ② 本单带了批次号 → 按(工单号 + 批次号)找该行(**恰命中 1 行**才认,多行不猜);
-     * ③ 都不行 → null。
-     */
-    private Long resolveRowIdForReport(String wo, String rptBatch) {
-        if (wo == null || wo.isBlank()) return null;
-        List<Long> anchored = jdbc.queryForList(
-                "SELECT TOP 1 pc.plang_id FROM dbo.scjl s JOIN dbo.plang_pc pc ON pc.id = s.gd_id"
-                        + " JOIN dbo.plang p ON p.id = pc.plang_id AND ISNULL(p.asp_cancel,'N')<>'Y'"
-                        + " WHERE s.gldh=? AND ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.gd_id,0) > 0"
-                        + " ORDER BY s.id DESC", Long.class, wo);
-        if (!anchored.isEmpty() && anchored.get(0) != null) return anchored.get(0);
-        if (rptBatch != null && !rptBatch.isBlank()) {
-            List<Long> byBatch = jdbc.queryForList(
-                    "SELECT id FROM dbo.plang WHERE pl_no=? AND ISNULL([批次号],N'')=?"
-                            + " AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id", Long.class, wo, rptBatch);
-            if (byBatch.size() == 1) return byBatch.get(0);
-        }
-        return null;
     }
 
     private static double num(Object o) {

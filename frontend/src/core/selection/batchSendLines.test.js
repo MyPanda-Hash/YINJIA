@@ -63,6 +63,7 @@ test('本次合计只算勾选行(否则合计与生单结果不一致)', () => 
 test('数量为小数:合计按两位精度归整,payload 保留原值', () => {
   const rows = [{ lineKey: 'A', 剩余数量: 1.005 }, { lineKey: 'B', 剩余数量: 2.004 }]
   assert.equal(sumPickedQty(rows, ['A', 'B'], { A: 1.005, B: 2.004 }), 3.01)
+  assert.equal(sumPickedQty(rows, new Set(['A', 'B']), { A: 1.005, B: 2.004 }, 4), 3.009)
   assert.deepEqual(buildBatchSendLines(rows, ['A'], { A: 1.005 }), [{ lineKey: 'A', qty: 1.005 }])
 })
 

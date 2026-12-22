@@ -27,8 +27,9 @@ const src = (rel) => read(new URL(rel, import.meta.url))
 const DIALOGS = {
   '分批送料 BatchSendDialog': {
     file: './../views/BatchSendDialog.vue',
-    // 两张表(原行 + 已打印隔离行)都要打灰类
-    rowClassNames: ['rowClassRows', 'rowClassPrinted'],
+    // 分批送料仅灰显无额度的明细，未勾选仍不可编辑
+    rowClassNames: ['sendRowClass'],
+    hint: '勾选后可填写本次送料数量',
     // 每张表 3 个可填控件:仓库 / 仓位 / 本次送料数量
     locks: 6,
   },
@@ -96,7 +97,7 @@ test('① 输入框判据:未勾选一律锁,勾选才放开(Set 与数组两种
   assert.equal(isPicked([{ __key: 9 }], 9, (r) => r.__key), true, '自定义行键(采购订单打印的 __key)')
 })
 
-test('② 四个打印/生单弹窗都接上了「未勾选置灰 + 不可填」', () => {
+test('② 四个打印/生单弹窗都绑定了行状态，未勾选不可填', () => {
   for (const [name, cfg] of Object.entries(DIALOGS)) {
     const text = src(cfg.file)
     assert.ok(text.includes('pickRowLocked'), `${name}: 表内控件没用 pickRowLocked 判禁用`)
@@ -107,8 +108,18 @@ test('② 四个打印/生单弹窗都接上了「未勾选置灰 + 不可填」
       // 两种合法绑法:直接绑函数(`:row-class-name="rowClassOf"`),或按来源单取函数(`…="rowClassOfDoc(doc)"`)
       assert.ok(new RegExp(`:row-class-name="${fn}\\(?`).test(text), `${name}: ${fn} 没绑到 row-class-name`)
     }
-    assert.ok(/未勾选的明细行置灰、不能填写/.test(text), `${name}: 少了那句提示(用户要能看懂为什么填不了)`)
+    assert.ok(text.includes(cfg.hint || '未勾选的明细行置灰、不能填写'), `${name}: 缺少未勾选不可编辑的提示`)
   }
+})
+
+test('分批送料两表按可送上限区分底色，统计两表勾选且不重复显示可选标签', () => {
+  const text = src('../views/BatchSendDialog.vue')
+  assert.equal(countOf(text, ':row-class-name="sendRowClass"'), 2)
+  assert.equal(countOf(text, ':selectable="rowSelectable"'), 2)
+  assert.match(text, /keys\.has\(row\.lineKey\) \? 'bsd-selected' : 'bsd-available'/)
+  assert.match(text, /if \(!rowSelectable\(row\)\) return UNPICKED_ROW_CLASS/)
+  assert.match(text, /pickedKeys\.size \+ printedKeys\.size/)
+  assert.doesNotMatch(text, /可勾选|:label="tt\('状态'\)"/)
 })
 
 test('② 每张「能勾明细」的表都绑了 row-class-name(新增表忘了接线会在这里失败)', () => {
@@ -134,12 +145,14 @@ test('③ 灰类样式在全局样式表里(组件 scoped 打不到 el-table 的
 })
 
 test('④ 提示文案在各语言包都有译名(切 en / ja 不露中文)', () => {
-  const key = '未勾选的明细行置灰、不能填写'
+  const keys = ['未勾选的明细行置灰、不能填写', '勾选后可填写本次送料数量']
   const locales = ['en', 'zh-TW', 'ja', 'ko', 'es', 'fr', 'de', 'ru', 'vi', 'th']
   for (const l of locales) {
     const text = src(`../../i18n/locales/${l}.js`)
-    const hit = new RegExp(`'${key}':\\s*'([^']+)'`).exec(text)
-    assert.ok(hit, `${l}.js 缺这条词条`)
-    assert.notEqual(hit[1].trim(), key, `${l}.js 的译名还是中文原文`)
+    for (const key of keys) {
+      const hit = new RegExp(`'${key}':\\s*'([^']+)'`).exec(text)
+      assert.ok(hit, `${l}.js 缺词条「${key}」`)
+      assert.notEqual(hit[1].trim(), key, `${l}.js 的「${key}」还是中文原文`)
+    }
   }
 })

@@ -220,6 +220,13 @@
                 @dblclick="openQuick(row, planToday)">{{ row.计划开工日期 || '-' }}</span>
           <span v-else-if="col.prop === '计划完工日期'" class="dp-date-cell" :title="tt('双击可改排产日期')"
                 @dblclick="openQuick(row, planToday)">{{ row.计划完工日期 || '-' }}</span>
+          <span v-else-if="col.prop === '请领状态'"
+                :title="[row.请领待办 && tt(row.请领待办), row.请领待办单号, row.请领确认人, row.请领确认时间].filter(Boolean).join(' ')">
+            {{ row.请领状态 ? tt(row.请领状态) : '-' }}
+          </span>
+          <span v-else-if="col.prop === '整单领料'">
+            {{ row.整单总行数 ? row.整单已完成行数 + '/' + row.整单总行数 : '-' }}
+          </span>
           <span v-else-if="col.prop === '工序进度'">
             <span v-if="row.当前工序"
                   :title="`${tt('当前工序完工量')} ${num(row.当前工序完工量)} / ${tt('当前工序计划量')} ${num(row.当前工序计划量)}`">
@@ -740,6 +747,8 @@ const MID_COLUMNS = [
   //   要看"还剩多少":用「工序进度」列(当前工序完工量/计划量),或工单排产页的「未交量」(排产−入库)。
   //   要恢复:在上表里加 { prop: '余量', width: 90, align: 'right' } 即可(2026-11-13 起列定义集中在这里)。
   // 领料单号(2026-10-18):一张工单可对应多张领料单,列里是逗号分隔的全部已审核单号 —— 加宽便于直接看
+  { prop: '请领状态', minWidth: 132 },
+  { prop: '整单领料', minWidth: 112, align: 'center' },
   { prop: '领料单号', width: 200, showOverflow: true },
   { prop: '成型配方', width: 170, showOverflow: true },
   { prop: '打印人', width: 90 },
@@ -1386,7 +1395,7 @@ async function doPrintTask(mode) {
     // 「成型打印的任务单就是需要根据换算进行的…不需要显示换算率,显示换算后的数量即可」)。
     // 2026-11-15 收口:换算算法抽到 `print-formats.moldPlanQty`(生产工单页/工单排产页共用同一份),
     //   原来这里内联的"因子×排产"与工单排产页各写一套 —— 那边直接印排产数量(实测成型 0.5 的单印出 50)。
-    //   moldPlanQty:detail 有工序步骤 ⇒ 排产 × 成型计划量/计划合计;否则当前工序=成型用 当前工序计划量;再退排产。
+    //   moldPlanQty 优先用本行工序步骤中已按整根折算的成型计划量。
     // ⚠ 2026-10-15 按行取数(用户口径「工单号+工单行号确定当前唯一工单」):同一工单不同行的路线/排产可不同。
     const moldQty = {}
     if (mode === '成型生产任务单') {

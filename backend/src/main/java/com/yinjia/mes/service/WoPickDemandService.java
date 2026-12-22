@@ -23,11 +23,17 @@ public class WoPickDemandService {
 
     /** 与领料台账锁顺序固定为先工单行、后台账。必须在事务内调用。 */
     public void lockOrder(String wo, int line) {
+        if (!lockOrderIfPresent(wo, line)) throw new IllegalStateException("工单行不存在，请刷新后重试");
+    }
+
+    /** 历史撤回切单遗留的请领允许清零和手工结单。申请、发料和退料仍要求工单存在。 */
+    public boolean lockOrderIfPresent(String wo, int line) {
         var ids = jdbc.queryForList("""
                 SELECT id FROM dbo.plang WITH (UPDLOCK, ROWLOCK)
                 WHERE pl_no=? AND pl_xc=? AND ISNULL(asp_cancel,'N')<>'Y'
                 """, Long.class, wo, line);
-        if (ids.size() != 1) throw new IllegalStateException("工单行不存在或不唯一，请刷新后重试");
+        if (ids.size() > 1) throw new IllegalStateException("工单行不唯一，请刷新后重试");
+        return !ids.isEmpty();
     }
 
     // 按单号先筛有效组装出库单。退料按原出库单回溯，不能直接联出库明细，否则同料拆批会重复退回。

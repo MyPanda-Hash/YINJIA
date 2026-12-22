@@ -1,0 +1,5 @@
+const task=await createTaskSpace('review-162-20261217-0925')
+const p=task.page('p1')
+await p.goto('http://36.140.66.163:8090/',{timeout:30000})
+console.log(await p.evaluate(()=>[location.hash,document.querySelector('script[type=module]')?.src]))
+console.log(String(await p.snapshot()).slice(0,600))

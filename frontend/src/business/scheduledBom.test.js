@@ -19,7 +19,6 @@ test('库存按原编码显示全仓数量和库存单位，不扣需求或占�
   assert.equal(stockLabel(stock, { 物料编码: '1' }), '—')
   assert.equal(stockLabel(stock, { 半成品编码: 'A**TB' }), '-2.5001 个')
   assert.equal(stockLabel(stock, { 物料编码: ' KG-1 ', 单位: 'kg', 占用: 3, 行需求: 22 }), '1200 g')
-  assert.ok(materialTables.every(table => !table.columns.includes('当前库存')))
 })
 
 test('工单列表按行去重，保留同单多行和只有异常的行，不带入子件规格', () => {
@@ -102,6 +101,9 @@ test('同工单两类用料独立显示和导出，按半成品及清单行序�
   const book = scheduledWorkbook(data, xlsx, key => key, [a])
   assert.deepEqual(book.SheetNames, ['按工单查看', '组装子件', '混料原料', '异常明细'])
   const [, parts, ingredients] = readBook(data, {}, [a])
+  for (const row of [...parts, ...ingredients]) {
+    assert.ok(!Object.hasOwn(row, '现存量') && !Object.hasOwn(row, '当前库存'))
+  }
   assert.deepEqual(parts.map(row => row.损耗量), [1])
   assert.equal(parts[0].组装清单号, 'A01')
   assert.deepEqual(ingredients.map(row => [row.半成品编码,row.行需求]), [['A',4],['A',20],['B',5]])

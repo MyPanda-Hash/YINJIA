@@ -1,0 +1,10 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+await p.reload()
+await p.waitForFunction(()=>!!document.querySelector('.rs-autogrow textarea')&&document.body.innerText.includes('YINJIA-MES·测试库'),undefined,{timeout:5500}).catch(()=>{})
+console.log('重载已移除输入',await p.evaluate(()=>[document.title,document.querySelector('.rs-autogrow textarea')?.value.length,[...document.querySelectorAll('td')].find(e=>e.innerText==='产品编号'&&e.offsetWidth)?.nextElementSibling.querySelector('input')?.value.length,document.querySelector('.el-message-box')?.innerText.slice(-33)]))
+await gate()
+await view('panelx/list/RD_APPROVAL','.as-panel-RD_APPROVAL')
+await p.waitForFunction(()=>document.querySelectorAll('.as-panel-RD_APPROVAL .as-row').length>=9)
+console.log(await p.evaluate(()=>{const a=[...document.querySelectorAll('.as-panel-RD_APPROVAL .as-row')];return [a.map(r=>r.offsetHeight),a[5]?.querySelector('textarea')?.outerHTML.slice(0,95),getComputedStyle(a[0].querySelector('.as-name')).backgroundColor,document.querySelector('.el-message')?.innerText.slice(0,50)]}))
+console.log((await p.snapshot()).split('\n').filter(t=>/立项编号|项目开发目标|立项背景/.test(t)).slice(-4))

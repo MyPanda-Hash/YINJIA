@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import en from '../../i18n/locales/en.js'
 import {
   QC_SELF_REC_DETAIL_PANEL,
   QC_SELF_REC_LINKS,
@@ -9,7 +10,7 @@ import {
 } from './qcSelfRecDetail.js'
 
 /**
- * 检验数据记录明细表（自制）—— 列表页呈现契约的回归。
+ * 检验数据汇总表（自制）—— 列表页呈现契约的回归。
  *
  * 对照来料那份(qcInspRecDetail.test.js):同样的「契约在、功能必须在」闸,
  * 防止再出现 2026-11-13 合并把 PanelxList 里的渲染/动作整段丢掉的事故。
@@ -62,7 +63,7 @@ test('列表页必须 import 这份契约并真的渲染/跳转(不允许"契约
   assert.match(SRC, /import\s*\{[^}]*selfRecDetailLink[^}]*\}\s*from\s*'@core\/qc\/qcSelfRecDetail'/)
   assert.match(SRC, /import\s*\{[^}]*selfRecJumpTarget[^}]*\}\s*from\s*'@core\/qc\/qcSelfRecDetail'/)
   const at = SRC.indexOf('v-else-if="selfRecLinkKind(column.prop)')
-  assert.ok(at > 0, '缺自制明细表的单号跳转单元格分支')
+  assert.ok(at > 0, '缺自制汇总表的单号跳转单元格分支')
   const cell = SRC.slice(at, SRC.indexOf('/>', at))
   assert.ok(cell.includes('class="doc-no-link"'), '必须是可点单号样式')
   assert.ok(cell.includes('@click.stop="openSelfRecLink(row, column.prop)"'), '点击要跳转')
@@ -75,6 +76,5 @@ test('列表页必须 import 这份契约并真的渲染/跳转(不允许"契约
 })
 
 test('英文词条齐备(面板名 + 菜单项)', () => {
-  const en = readFileSync(new URL('../../i18n/locales/en.js', import.meta.url), 'utf8')
-  assert.ok(en.includes("'检验数据记录明细表（自制）'"), 'en.js 缺面板名')
+  assert.ok(en.biz['检验数据汇总表（自制）'], '英文词典缺面板名')
 })

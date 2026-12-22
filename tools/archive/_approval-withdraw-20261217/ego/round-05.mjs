@@ -1,0 +1,5 @@
+const task = await useTaskSpace('approval-withdraw-20261217-1607')
+const page = task.page('p1')
+const s=await page.snapshot()
+console.log(s.slice(-600))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.el-select-dropdown__item,.el-select')].map(e=>[e.innerText,e.offsetWidth])))

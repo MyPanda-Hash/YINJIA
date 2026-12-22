@@ -765,8 +765,8 @@
               <!-- 点行 = 指定「从标准库勾选」的落点（2026-10-30 用户口径：
                    「我可以直接选到这个位置，然后再从标准库引用…它就可以弹出在这个位置」） -->
               <tr v-for="r in designGroupRows(dt)" :key="r.key" class="rsp-design"
-                  :class="{ 'rsp-row-sel': libInsertAt === r.idx }"
-                  @click="libInsertAt = r.idx">
+                  :class="{ 'rsp-row-sel': libInsertRow === r.row }"
+                  @click="libInsertRow = r.row">
                 <template v-if="r.groupFirst">
                   <td class="rs-td" :style="designTdStyle(dt, 'seq')" :rowspan="r.group.count">{{ r.seq }}</td>
                   <!-- 检验项目(组名):组首行渲染,跨整组。
@@ -806,7 +806,11 @@
                   <el-input v-if="editable" v-model="r.row['检验依据']" type="textarea" :autosize="{ minRows: 1, maxRows: 12 }" size="small" class="rs-t-in rsp-area-left" @input="emit('dirty')" />
                   <span v-else class="rs-txt rsp-cell rsp-pre">{{ r.row['检验依据'] || ' / ' }}</span>
                 </td>
-                <td v-if="editable" class="rs-td-op"><span class="rs-op-add" :title="tt('在本行下方插入一行')" @click="addRow(dt, r.row)">＋</span><span class="rs-op-del" @click="removeRow(r.row)">×</span></td>
+                <!-- 阻止行点击把落点改回旧行。删行后选中下一行，重新勾选时插回原位。 -->
+                <td v-if="editable" class="rs-td-op" @click.stop>
+                  <span class="rs-op-add" :title="tt('在本行下方插入一行')" @click="addRow(dt, r.row)">＋</span>
+                  <span class="rs-op-del" @click="removeRow(r.row, dt)">×</span>
+                </td>
               </tr>
             </template>
             <tr v-else v-for="(row, i) in rowsOf(dt)" :key="row.id ?? ('new' + di + '-' + i)" :class="{ 'rsp-design': dt.design }" :style="dt.rowH ? { height: dt.rowH + 'px' } : null">
@@ -2920,7 +2924,7 @@ async function viewLinkedSheet(r) {
     // 条件过滤是 LIKE 语义 ⇒ 再按单号精确挑一次,避免把相似号也带进来
     const doc = list.find((x) => String(x?.['单据编号'] ?? x?.['编号'] ?? '') === String(r.docNo)) || list[0] || {}
     // 表头:只列有值的键;排除内部字段与明细容器
-    const SKIP = new Set(['id', '编号', '单据状态', '单据编号', 'detail', 'detailData', 'saved', '审核人', '审核时间', '审批状态', '提交人', '提交时间'])
+    const SKIP = new Set(['id', '编号', '单据状态', '单据编号', 'detail', 'detailData', 'saved', '审核人', '审核时间', '审批状态', '审批版本', '提交人', '提交时间'])
     sheetViewFields.value = Object.keys(doc || {})
       .filter((k) => !SKIP.has(k) && !/^备用\d+$/.test(k) && !/^asp_/.test(k))
       .filter((k) => String(doc[k] ?? '').trim() !== '')
@@ -3332,12 +3336,12 @@ function subHeadsOf(dt) {
 const libVisible = ref(false)
 const libChecked = ref([])
 /**
- * 「从标准库勾选」的落点行号：**用户点过的那一行**在 rowsOf(dt) 里的下标（-1 = 没点，追加到末尾）。
+ * 「从标准库勾选」记住选中的行对象，插删其他行或切单后不会误用旧下标。
  * 2026-10-30 用户口径：「我可以直接选到这个位置，然后再从标准库引用……它就可以弹出在这个位置，
  * 就是先填充上边的新增空白栏」。原先 confirmLib 一律 arr.push 追加到末尾，想补一条中途漏掉的
  * 检验项目就只能追加到最后再手动挪。
  */
-const libInsertAt = ref(-1)
+const libInsertRow = ref(null)
 
 /**
  * 检验项目改名 = 改整组（组是合并显示的）。老口径 `组名·子项` 要保留 `·` 后面那段。
@@ -3925,7 +3929,7 @@ function confirmLib() {
  *
  * 算法本体在 `core/panel/libPlacement.js`（纯函数 + 单测，2026-12-10 从本文件抽出）：
  *   ① 从用户点的那一行**往上**收集「空白行」，按行序**原地**填掉（保住 表区 等列）；
- *   ② 剩下的行插到落点那一行**之前**；没点过行（libInsertAt<0）就照旧追加到末尾。
+ *   ② 剩余项顺接在填好的空行之后，没填空行就放到选中行之前。未选中则追加到末尾。
  *
  * ⚠ 2026-12-10 修（用户截图）：落点定在空白行、一次勾两项时，第二个勾选项飞到**表格最上面**，
  *   把「重量」劈成两个组。旧实现在这里就地实现，两处致命写法：填空行用 `arr[i] = {...}` **换了元素对象**
@@ -3934,8 +3938,9 @@ function confirmLib() {
  */
 function placeLibRows(arr, dt, newRows) {
   if (!newRows.length) return
-  placePickedRows(arr, rowsOf(dt), Number(libInsertAt.value), newRows)
-  libInsertAt.value = -1     // 落位用完复位，下次不会粘在上一张表
+  const rows = rowsOf(dt)
+  placePickedRows(arr, rows, rows.indexOf(libInsertRow.value), newRows)
+  libInsertRow.value = null
 }
 
 /** 数据表列宽是否自持(列带 w 时数据表用自己的 colgroup,与全页网格解耦——出货检验计划/规格书) */
@@ -4050,14 +4055,12 @@ function designGroupRows(dt) {
       g = { label: gLabel, count: 0, seq: out.filter((x) => x.groupFirst).length + 1 }
     }
     g.count++
-    // idx = 该行在 rowsOf(dt) 里的原始下标 —— 「从标准库勾选」要知道用户指的是哪一行
-    //
     // ⚠ groupLabel / subLabel 是给 v-model 用的**可写初值**(2026-11-04):
     //   本函数每次渲染都重建 r,若模板直接 v-model 到派生的 r.group.label(对象在组内共享),
     //   敲字会污染同组所有行;绑到 r 自己的这两个字段则只动当前行,
     //   再由 @input 里的 renameGroup / renameSub 把改动落到真正的数据键上。
     out.push({
-      key: 'gr' + out.length, idx, row, group: g, groupFirst: g.count === 1, sub, standalone: !sub, seq: g.seq,
+      key: 'gr' + out.length, row, group: g, groupFirst: g.count === 1, sub, standalone: !sub, seq: g.seq,
       groupLabel: gLabel, subLabel: sub,
     })
   }
@@ -4922,14 +4925,20 @@ function addRow(dt, afterRow) {
   const at = afterRow ? arr.indexOf(afterRow) : -1
   if (afterRow && at >= 0) arr.splice(at + 1, 0, row)
   else arr.push(row)
+  if (dt.design?.groupCol) libInsertRow.value = row
   // 中间插入会把后续行号顶乱 ⇒ 本表区重排序号(仅自动序号表;手填序号的表不动用户的值)
   if (autoSeq) rowsOf(dt).forEach((r, i) => { r['序号'] = String(i + 1) })
   applySubBatch(dt)
   emit('dirty')
 }
-function removeRow(row) {
+function removeRow(row, dt) {
   const arr = touch()
   const i = arr.indexOf(row)
+  if (dt?.design?.groupCol && i >= 0) {
+    const rows = rowsOf(dt)
+    const at = rows.indexOf(row)
+    libInsertRow.value = at < 0 ? null : rows[at + 1] ?? null
+  }
   if (i >= 0) arr.splice(i, 1)
   // 子批次表：删行后重排，保证 `主批次-1..N` 连续
   for (const dt of (cfg.value?.dataTables || [])) if (dt && dt.subBatch) applySubBatch(dt)

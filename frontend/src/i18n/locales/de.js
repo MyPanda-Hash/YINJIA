@@ -1,6 +1,9 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': 'Bei einem Formungsfaktor unter 1 wird je Zeile auf ganze Stäbe aufgerundet',
+    '（按原订单行数量计算，最高 50%）': '(Bis zu 50 % der ursprünglichen Bestellpositionsmenge)',
+    '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Obergrenze der ungedruckten Zeile = Bestellmenge + Mehrliefermenge − gedruckte Menge − Lieferungen dieser Zeile + Retouren (Mehrliefermenge gemäß Einheit abgerundet)',
     '展开批次明细': 'Chargendetails anzeigen',
     '收起批次明细': 'Chargendetails ausblenden',
     '个批次': 'Charge(n)',
@@ -555,10 +558,12 @@ export default {
     '检验目录': 'Prüfkatalog',
     '待检验目录': 'Offene Prüfungen',
     '待检验目录（自制）': 'Liste offener Prüfungen (Eigenmaterial)',
-    '检验数据记录明细表（自制）': 'Prüfdatensatz-Details (Eigenmaterial)',
+    '检验数据汇总表（自制）': 'Prüfübersicht (Eigenfertigung)',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'Keine offenen Eigenmaterial-Datensätze — wird beim Speichern des Fertigungsnachweises automatisch erzeugt',
-    '目录记录由检验数据记录（自制）自动派生、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表（自制）」查询。': 'Katalogzeilen werden automatisch aus den Prüfdatensätzen (Eigenmaterial) abgeleitet und können nicht manuell bearbeitet werden; diese Tabelle zeigt nur offene (laufende) Zeilen — abgeschlossene Prüfungen stehen in „Prüfdatensatz-Details (Eigenmaterial)“.',
-    '检验数据记录明细表': 'Prüfdatensatz-Details',
+    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Die Einträge werden automatisch aus internen Prüfdatensätzen erstellt und sind schreibgeschützt. Hier stehen nur laufende Prüfungen. Abgeschlossene Prüfungen finden Sie unter „Prüfübersicht (Eigenfertigung)“.',
+    '检验数据汇总表（外部来料）': 'Prüfübersicht (Zukauf)',
+    '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Hier stehen nur Chargen mit offener Prüfung. Bereits geprüfte Chargen finden Sie unter „Prüfübersicht (Zukauf)“.',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'Die Einträge werden automatisch aus Prüfscheinen erstellt und sind schreibgeschützt. Hier stehen nur laufende Prüfungen. Abgeschlossene Prüfungen finden Sie unter „Prüfübersicht (Zukauf)“.',
     '查询定位': 'Zeile suchen',
     '数据定位': 'Zeilensuche',
     '按物料/批次等条件在本单的行里定位': 'Zeile in diesem Beleg nach Material / Charge / Status suchen',
@@ -3056,7 +3061,8 @@ export default {
     '删除缓存': 'Cache-Eintrag löschen',
     '确定删除这条缓存吗?删掉后不再补打': 'Diesen Cache-Eintrag löschen? Er wird nicht mehr gedruckt',
     '确定清空打印缓存吗?清空后这些单子不再补打': 'Den gesamten Druckcache leeren? Diese Belege werden nicht mehr gedruckt',
-    // 2026-11-17 客户口径:未勾选的明细行置灰且不能填(四个打印/生单弹窗同一句)
+    // 分批送料仅置灰不可选明细，其他打印和生单弹窗仍置灰未勾选明细。
+    '勾选后可填写本次送料数量': 'Zeile auswählen, um die Liefermenge einzugeben.',
     '未勾选的明细行置灰、不能填写': 'Nicht ausgewählte Zeilen sind ausgegraut und können nicht bearbeitet werden',
     // 2026-11-17 采购入库单「一行拆多个仓库」(草稿态)
     '采购订单行号': 'Bestellposition',

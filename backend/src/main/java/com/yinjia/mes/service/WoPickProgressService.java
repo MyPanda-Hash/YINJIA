@@ -34,7 +34,8 @@ public class WoPickProgressService {
                 SELECT d.id,d.领料单号 FROM docs d
                 WHERE NOT EXISTS (SELECT 1 FROM dbo.wo_pick_round r WHERE r.台账id=d.id)
             ), issued AS (
-                SELECT a.id,COALESCE(NULLIF(l.原物料编号,N''),l.材料编码) AS 材料编码,SUM(l.数量) qty FROM sources a
+                SELECT a.id,COALESCE(NULLIF(l.原物料编号,N''),l.材料编码) AS 材料编码,SUM(l.数量) qty,
+                       SUM(CASE WHEN ISNULL(st.shr,N'')<>N'' THEN l.数量 ELSE 0 END) approved FROM sources a
                 JOIN dbo.bd_material_out h ON h.单据编号=a.领料单号
                 JOIN dbo.bl_material_out l ON l.单据编号=h.单据编号
                 LEFT JOIN dbo.yj_doc_status st ON st.panel_code=N'MATERIAL_OUT' AND st.doc_no=h.单据编号
@@ -42,13 +43,15 @@ public class WoPickProgressService {
                   AND ISNULL(st.canceled,'N')<>'Y'
                 GROUP BY a.id,COALESCE(NULLIF(l.原物料编号,N''),l.材料编码)
             )
-            SELECT d.id,d.状态,x.物料编码,ISNULL(x.需求数量,0) need,ISNULL(i.qty,0) got
+            SELECT d.id,d.状态,x.物料编码,ISNULL(x.需求数量,0) need,ISNULL(i.qty,0) got,x.计量单位,ISNULL(i.approved,0)
             FROM docs d JOIN dbo.wo_pick_line x ON x.单头id=d.id
             LEFT JOIN issued i ON i.id=d.id AND i.材料编码=x.物料编码
             WHERE ISNULL(x.asp_cancel,'N')<>'Y'
             """;
 
-    public record Balance(double need, double got) {
+    /** got 含草稿。弃审只回退 approved，删除才会同时释放 got。 */
+    public record Balance(double need, double got, double approved) {
+        public Balance(double need, double got) { this(need,got,0); }
         public double remaining() { return Math.max(0, round(need - got)); }
     }
     private static double round(double n) { return Math.round(n * 10000d) / 10000d; }
@@ -56,7 +59,7 @@ public class WoPickProgressService {
     public Map<String,Balance> balances(long id) {
         Map<String,Balance> rows = new LinkedHashMap<>();
         jdbc.query(BALANCES.formatted("id=?"), rs -> {
-            rows.put(rs.getString(3), new Balance(rs.getDouble(4),rs.getDouble(5)));
+            rows.put(rs.getString(3), new Balance(rs.getDouble(4),rs.getDouble(5),rs.getDouble(7)));
         }, id);
         return rows;
     }
@@ -106,12 +109,21 @@ public class WoPickProgressService {
     public void enrich(List<Map<String,Object>> cards) {
         if (cards.isEmpty()) return;
         Map<Long,Map<String,Object>> lookup = new HashMap<>();
+        Set<Long> unknownUnits = new HashSet<>();
         for (var card : cards) lookup.put(((Number)card.get("id")).longValue(), card);
         String marks = String.join(",", Collections.nCopies(lookup.size(), "?"));
         jdbc.query(BALANCES.formatted("id IN (" + marks + ")"), rs -> {
             var card = lookup.get(rs.getLong(1));
             if (rs.getString(3).toUpperCase(Locale.ROOT).contains("**TB")) return;
             double need = rs.getDouble(4), got = rs.getDouble(5);
+            // 旧合计仍供结单/重开判定使用。混料卡片不能把克和千克直接相加。
+            if ("混料".equals(card.get("领料类型"))) {
+                String unit = Objects.toString(rs.getString(6), "").trim().toLowerCase(Locale.ROOT);
+                if (WEIGHTS.contains(unit)) {
+                    addKg(card, "需求千克", need, unit);
+                    addKg(card, "已发千克", got, unit);
+                } else unknownUnits.add(rs.getLong(1));
+            }
             add(card,"需求数量合计",need);
             add(card,"已领数量合计",got);
             add(card,"可领数量合计",Math.max(0,need-got));
@@ -122,8 +134,19 @@ public class WoPickProgressService {
             }
         },lookup.keySet().toArray());
         for (var card : cards) {
+            if (unknownUnits.contains(((Number)card.get("id")).longValue())) {
+                card.remove("需求千克");
+                card.remove("已发千克");
+            }
             if (card.containsKey("需求项数")) card.put("已领项数",card.get("领满项数"));
         }
+    }
+
+    private static final Set<String> WEIGHTS = Set.of("g","克","kg","kgs","千克","公斤","毫克","mg","吨","t");
+
+    private static void addKg(Map<String,Object> card, String key, double value, String unit) {
+        double old = ((Number)card.getOrDefault(key, 0)).doubleValue();
+        card.put(key, old + MixData.kgOf(value, unit));
     }
 
     private static void add(Map<String,Object> row,String key,double n) {
@@ -136,6 +159,7 @@ public class WoPickProgressService {
         if (!jdbc.queryForList("SELECT TOP 1 id FROM dbo.wo_pick_line WHERE 单头id=? AND 实领数量>0 AND ISNULL(asp_cancel,'N')<>'Y'",
                 Long.class,id).isEmpty()) throw new IllegalStateException("还有未提交的数量，请先提交或清零");
         docs.markDone(id,WoPickDocService.FINISH_CLOSE,user);
+        ProductionClosure.retry(jdbc,d.woNo(),d.woLine(),user);
     }
 
     public void reopen(long id,String user) {

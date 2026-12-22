@@ -112,7 +112,7 @@
           </div>
           <div class="mm-doc-l2">
             <span class="mm-doc-wo">{{ d.工单号 }}<i v-if="d.工单行号"> #{{ d.工单行号 }}</i></span>
-            <span class="mm-doc-prog">{{ tt('已确认') }} {{ d.已确认项数 || 0 }}/{{ d.明细数 || 0 }}</span>
+            <span class="mm-doc-prog">{{ tt('已称物料') }} {{ d.已确认项数 || 0 }}/{{ d.明细数 || 0 }}</span>
           </div>
           <div class="mm-doc-l3">
             <span class="mm-doc-p">{{ d.产品名称 || d.产品编码 || '—' }}</span>
@@ -122,7 +122,7 @@
           <div class="mm-doc-l4">
             <span><i>{{ tt('物料编码') }}</i>{{ d.产品编码 || '—' }}</span>
             <span><i>{{ tt('生产线') }}</i>{{ d.生产线 || '—' }}</span>
-            <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实投合计) }}</span>
+            <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实投合计) }} kg</span>
           </div>
         </div>
       </template>
@@ -160,7 +160,7 @@
           </div>
           <div class="mm-doc-l4">
             <span><i>{{ tt('混料单号') }}</i>{{ d.单据编号 }}</span>
-            <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实际用量合计) }}</span>
+            <span><i>{{ tt('实投合计') }}</i>{{ fmtQty(d.实际用量合计) }} kg</span>
             <span><i>{{ tt('打印次数') }}</i>{{ d.打印次数 || 0 }}</span>
           </div>
           <!-- 半成品称重 / 打标 + 补打标识卡,都挂在这一单上(2026-12-08 用户口径:
@@ -199,6 +199,7 @@ import { useRouter } from 'vue-router'
 import { ScaleToOriginal, Ticket } from '@element-plus/icons-vue'
 import request from '@core/request'
 import { tt } from '@/i18n'
+import { fmtWeight as fmtQty } from '@/business/mobileWeight'
 import { errMsg } from '@/business/engine'
 import { parseWorkOrderQr } from '@/business/mixScan'
 // 半成品标识卡的出纸逻辑(与「半成品称重 · 打标」单据页共用一份)
@@ -229,11 +230,6 @@ const baseUrl = (() => {
   try { return (window.YjNative && window.YjNative.getBaseUrl && window.YjNative.getBaseUrl()) || '' } catch { return '' }
 })()
 
-function fmtQty(n) {
-  const v = Number(n)
-  if (!Number.isFinite(v)) return '0'
-  return Number.isInteger(v) ? String(v) : String(Math.round(v * 10000) / 10000)
-}
 
 function clearMsg() { errText.value = ''; okText.value = '' }
 function errMsgOf(e) { return errMsg(e) || e?.response?.data?.message || e?.message || '' }

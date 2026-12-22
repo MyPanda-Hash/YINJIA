@@ -1036,11 +1036,13 @@ public class DevTaskService {
         out.put("状态", specStatusOf(no));
         List<Map<String, Object>> heads = jdbc.queryForList(
                 "SELECT 单据编号, ISNULL(产品编号, N'') AS 产品编号, ISNULL(客户项目名称, N'') AS 客户项目名称,"
+                        + " [客户名] AS [客户名称],"
                         + " ISNULL(产品类别, N'') AS 产品类别, ISNULL(整体规格参数, N'') AS 整体规格参数"
                         + " FROM rd_spec_doc_head WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (heads.isEmpty()) return out;
 
         Map<String, Object> h = heads.get(0);
+        SpecCover.fillLoadedHeads(jdbc, Map.of(no, h));
         out.put("found", true);
         for (String k : List.of("单据编号", "产品编号", "客户项目名称", "产品类别", "整体规格参数")) {
             Object v = h.get(k);

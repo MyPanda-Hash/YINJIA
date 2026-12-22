@@ -23,7 +23,7 @@ final class MixRecords extends MixData {
         String kw = trim(keyword);
         StringBuilder sql = new StringBuilder(
                 "SELECT TOP 200 l.工单号, l.工单行号, COUNT(*) AS 已确认项数,"
-                        + " SUM(ISNULL(l.计划用量,0)) AS 应投合计, SUM(ISNULL(l.实际用量,0)) AS 实投合计,"
+                        + sumKgSql("l","计划用量") + " AS 应投合计, " + sumKgSql("l","实际用量") + " AS 实投合计,"
                         + " MIN(l.asp_time1) AS 开始时间, MAX(ISNULL(l.asp_time2,l.asp_time1)) AS 更新时间,"
                         + " MAX(l.asp_user1) AS 操作人, MAX(l.工单行id) AS 工单行id"
                         + ", MAX(j.混料主单号) AS 混料主单号 FROM dbo.wo_mixing_list l" + JOB_JOIN
@@ -78,7 +78,7 @@ final class MixRecords extends MixData {
         String kw = trim(keyword);
         StringBuilder sql = new StringBuilder(
                 "SELECT TOP 200 l.单据编号, MIN(COALESCE(pot.asp_time1,l.asp_time1)) AS 保存时间, COUNT(*) AS 行数,"
-                        + " SUM(ISNULL(l.实际用量,0)) AS 实际用量合计, SUM(ISNULL(l.计划用量,0)) AS 计划用量合计,"
+                        + sumKgSql("l","实际用量") + " AS 实际用量合计, " + sumKgSql("l","计划用量") + " AS 计划用量合计,"
                         + " MAX(ISNULL(l.asp_print,0)) AS 打印次数, MAX(l.asp_user1) AS 操作人,"
                         + " MIN(l.工单行号) AS 工单行号, MIN(l.工单号) AS 工单号"
                         + batchAggCols("l")
@@ -532,7 +532,9 @@ final class MixRecords extends MixData {
                 "SELECT TOP " + top + " m.单据编号 AS no, MIN(m.工单号) AS wo, MIN(m.工单行号) AS wl,"
                         + " MAX(j.混料主单号) AS job,MAX(m.配料批次号) AS batch,MAX(d.锅次) AS pot,"
                         + " MIN(COALESCE(d.asp_time1,m.asp_time2)) AS savedAt, MAX(m.asp_user1) AS maker, COUNT(*) AS lineCount,"
-                        + " SUM(ISNULL(m.实际用量,0)) AS realSum,"
+                        + sumKgSql("m","实际用量") + " AS realSum,"
+                        + " (SELECT COUNT(*) FROM dbo.wo_semi_weigh w WHERE w.混料单号=m.单据编号 AND w.asp_cancel='N') AS weighCount,"
+                        + " (SELECT SUM(w.重量) FROM dbo.wo_semi_weigh w WHERE w.混料单号=m.单据编号 AND w.asp_cancel='N') AS weighTotal,"
                         + " (SELECT COUNT(*) FROM dbo.wo_semi_print s WHERE s.混料单号 = m.单据编号"
                         + "     AND ISNULL(s.asp_cancel,'N') <> 'Y') AS pieces,"
                         + " (SELECT COUNT(*) FROM dbo.wo_semi_print s WHERE s.混料单号 = m.单据编号"
@@ -580,6 +582,8 @@ final class MixRecords extends MixData {
             v.put("保存时间", fmtTs(r.get("savedAt")));
             v.put("行数", intOf(r.get("lineCount")));
             v.put("投料合计", round4(r.get("realSum")).doubleValue());
+            v.put("复称次数", intOf(r.get("weighCount")));
+            v.put("复称合计", round4(r.get("weighTotal")).doubleValue());
             int pieces = intOf(r.get("pieces"));
             int printed = intOf(r.get("printed"));
             v.put("件数", pieces);

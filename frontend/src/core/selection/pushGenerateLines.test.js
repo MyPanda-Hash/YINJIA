@@ -41,6 +41,30 @@ test('capOf:订单行按「数量×(1+比例)−已送+已退回」,隔离行按
   assert.equal(capOf(null), 0)
 })
 
+test('打印分单只分配数量，不减少原订单行超送额度', () => {
+  const free = orderRow('DEMO#1', 50, 0, 0, { 订单数量: 1000, 已打印数量: 950, 小数位数: 0 })
+  const labels = [printedRow('DEMO#1@1', 600, 0, 'LOT-A'), printedRow('DEMO#1@2', 350, 0, 'LOT-B')]
+  assert.equal(capOf(free, 20), 250)
+  assert.equal(capOf(free, 50), 1000 * 1.5 - 950)
+  for (const ratio of [0, 20, 50]) {
+    const total = [free, ...labels].reduce((sum, row) => sum + capOf(row, ratio), 0)
+    assert.equal(total, capOf(orderRow('DEMO#1', 1000), ratio))
+  }
+  const partial = printedRow('DEMO#1@2', 350, 70, 'LOT-B')
+  assert.equal(capOf(partial, 20), 280)
+  assert.equal(capOf({ ...free, 已送数量: '60', 已退回数量: '10' }, 20), 200)
+  assert.equal(capOf({ ...free, 已完成: true }, 20), 0)
+})
+
+test('已打印达到或超过原量时，超送额度扣除已超打量，不能从零剩余量反推', () => {
+  const row = orderRow('DEMO#2', 0, 0, 0, { 订单数量: 125, 已打印数量: 125, 小数位数: 0 })
+  assert.equal(capOf(row, 10), 12)
+  assert.equal(capOf({ ...row, 已打印数量: 130 }, 10), 7)
+  assert.equal(capOf({ ...row, 已打印数量: 140 }, 10), 0)
+  assert.equal(capOf({ ...row, 订单数量: 3.125, 已打印数量: 3.125, 小数位数: 3 }, 20), 0.625)
+  assert.equal(capOf(orderRow('OTHER#1', 1.75, 0, 0, { 小数位数: 0 }), 0), 1.75)
+})
+
 /**
  * 2026-12-05:金蝶「已收满」的行(标签「已完成」= 金蝶未入库 ≤ 0)前端**不许再自己算一遍上限**。
  *
@@ -122,6 +146,7 @@ test('sumPicked / pickedCount:合计只算已勾选并填了量的行', () => {
   const docs = [{ sourceNo: 'A', lines: [orderRow('A#1', 100), orderRow('A#2', 200)] }]
   const picked = { A: new Set(['A#1', 'A#2']) }
   assert.equal(sumPicked(docs, picked, { 'A#1': 30, 'A#2': 0 }), 30)
+  assert.equal(sumPicked(docs, picked, { 'A#1': 3.125, 'A#2': 0 }, 4), 3.125)
   assert.equal(pickedCount(docs, picked), 2)
 })
 

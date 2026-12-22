@@ -7,6 +7,7 @@ import com.yinjia.mes.service.PanelRegistry;
 import com.yinjia.mes.service.QueryService;
 import com.yinjia.mes.service.QcCatalogService;
 import com.yinjia.mes.service.StockOnHandService;
+import com.yinjia.mes.service.UnitPrecision;
 import com.yinjia.mes.service.VoucherFlowService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -317,7 +318,29 @@ public class PushGenerateHandler implements PanelActionHandler {
         try { return Double.parseDouble(String.valueOf(v).trim()); } catch (Exception e) { return 0; }
     }
 
-    private double round2(double v) { return Math.round(v * 100.0) / 100.0; }
+    private static double round2(double v) { return Math.round(v * 100.0) / 100.0; }
+
+    /** 采购送料单数量列支持四位。已打印、已送和单据明细保留实际量，可送上限另按单位向下取整。 */
+    private record BatchQty(boolean receipt) {
+        BatchQty(String source, String target) {
+            this("QC_RECV".equals(target) && isOrderSource(source));
+        }
+
+        double round(double value) {
+            return receipt ? UnitPrecision.roundTo(value, UnitPrecision.MAX_DECIMALS) : round2(value);
+        }
+
+        // 保存时会按计量单位规整数量。超精度的值须在写入占用前拦截，避免两边数量不同。
+        double submitted(double value, Map<String, Object> row) {
+            if (!receipt) return value;
+            int scale = str(row.get("计量单位")).isEmpty() ? UnitPrecision.MAX_DECIMALS
+                    : UnitPrecision.clamp(intOf(row.get("小数位数")));
+            double exact = UnitPrecision.roundTo(value, scale);
+            if (!Double.isFinite(value) || Math.abs(exact - value) > 1e-9)
+                throw new IllegalArgumentException("送料数量不符合计量单位精度，最多允许 " + scale + " 位小数");
+            return exact;
+        }
+    }
 
     /**
      * 把金蝶回传的**行级**执行量原样带到生单候选行上(2026-11-27 客户口径)。
@@ -458,9 +481,8 @@ public class PushGenerateHandler implements PanelActionHandler {
     /**
      * 生单候选行(**batchLines 与 generateBatch 共用同一份口径**,避免两处各算一套而漂移):
      * <ol>
-     *   <li><b>订单行</b>:`数量` = 订单数量 − Σ 该行存活打印记录的打印数量(2026-10-04 用户口径
-     *       「打印后的那一行是已经从原来数量隔离出来的」),已送/已退回/剩余/可送上限都按这个扣后数量算
-     *       (超送额度也随之按扣后数量算);</li>
+     *   <li><b>订单行</b>:数量和剩余扣除有效打印量。超送额度按原订单行数量算，
+     *       未打印行的可送上限 = 原订单量 + 取整后的超送量 − 有效打印量 − 原行已送 + 已退回。</li>
      *   <li><b>隔离行</b>:每个「存活且未送完」的打印记录一行,行号/物料与原行相同,
      *       `数量` = 打印数量、`已送数量` = 已生单量、`剩余数量` = 未生单量,`批次号` = 材料码上的号;
      *       已生单的行(未生单 = 0)**仍在列表里**但只剩一个"已生单"标记,不可再勾(用户口径)。</li>
@@ -471,7 +493,7 @@ public class PushGenerateHandler implements PanelActionHandler {
     private List<Map<String, Object>> batchRows(String sourcePanel, String sourceNo,
                                                 List<Map<String, Object>> srcItems,
                                                 Map<String, Double> sent, Map<String, Double> returned,
-                                                double ratio) {
+                                                double ratio, BatchQty precision) {
         // 材料码打印记录(只有采购订单这条链有;其余来源面板为空)
         List<Map<String, Object>> labels = "PU_ORDER".equals(sourcePanel) ? puLabel.labelRows(sourceNo) : List.of();
         Map<Integer, List<Map<String, Object>>> byLine = new LinkedHashMap<>();
@@ -494,7 +516,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             List<Map<String, Object>> mine = byLine.getOrDefault(lineId, List.of());
             double printed = 0d;
             for (Map<String, Object> lb : mine) printed += numOf(lb.get("打印数量"));
-            printed = round2(printed);
+            printed = precision.round(printed);
             double orderQty = numOf(it.get("数量"));
             double carved = Math.max(0d, orderQty - printed);     // ★ 切走打印量后的"原行数量"
             double used = sent.getOrDefault(orderKey, 0d);        // 只认订单行自己的 link(隔离行的键不同)
@@ -506,16 +528,16 @@ public class PushGenerateHandler implements PanelActionHandler {
             // 2026-12-15:本行**将得到**的批次号(只预告、不占用)—— 下游站继承来源行上的号,
             // 链路头一跳按「物料 + 当天」预告下一个号(与 generateBatch 同一取号器,见 BatchService.peekBatchNo)
             row.put("批次号", rowBatchPreview(it));
-            row.put("订单数量", round2(orderQty));
+            row.put("订单数量", orderQty);
             row.put("已打印数量", printed);
-            row.put("数量", round2(carved));
-            row.put("已送数量", round2(used));
-            row.put("已退回数量", round2(ret));
-            row.put("剩余数量", round2(Math.max(0d, carved - used + ret)));
-            // 可送上限按**该行单位精度**取整(2026-11-09):个/卷这类计件单位 → 整数,
-            // kg/米 → 3 位;不再出现 24×1.2−24=4.799999999999997 这种纸面小数。
+            row.put("数量", precision.round(carved));
+            row.put("已送数量", precision.round(used));
+            row.put("已退回数量", precision.round(ret));
+            row.put("剩余数量", precision.round(Math.max(0d, carved - used + ret)));
+            // 打印分单只分配数量。打印行已送部分已包含在 printed，不能再扣一次。
+            // 即使打印量超过原单数量，也要从整行额度中扣足，不能用已截到 0 的 carved 反推。
             int rowDecimals = intOf(row.get("小数位数"));
-            row.put("可送上限", BatchService.overAllowance(carved, used, ret, ratio, rowDecimals));
+            row.put("可送上限", BatchService.overAllowance(orderQty, used + printed, ret, ratio, rowDecimals));
             putKingdeeQty(row, it);
             markKdDone(row, it);          // 2026-11-28:金蝶已收满 ⇒ 已完成(剩余/上限归 0,不可再送)
             rows.add(row);
@@ -528,13 +550,13 @@ public class PushGenerateHandler implements PanelActionHandler {
                 double pending = Math.max(0d, pQty - gen);
                 Map<String, Object> ir = baseRow(it, isoKey, id);
                 ir.put("rowKind", "printed");
-                ir.put("订单数量", round2(orderQty));
-                ir.put("已打印数量", round2(pQty));
-                ir.put("数量", round2(pQty));
-                ir.put("已送数量", round2(gen));           // 隔离行的"已送" = 已生单量
+                ir.put("订单数量", precision.round(orderQty));
+                ir.put("已打印数量", precision.round(pQty));
+                ir.put("数量", precision.round(pQty));
+                ir.put("已送数量", precision.round(gen));           // 隔离行的"已送" = 已生单量
                 ir.put("已退回数量", 0d);
-                ir.put("剩余数量", round2(pending));        // 未生单量;0 ⇒ 已生单(不可再勾)
-                ir.put("可送上限", round2(pending));
+                ir.put("剩余数量", precision.round(pending));        // 未生单量;0 ⇒ 已生单(不可再勾)
+                ir.put("可送上限", precision.round(pending));
                 ir.put("批次号", lb.get("批次号"));
                 ir.put("打印单号", lb.get("单据编号"));
                 ir.put("打印时间", lb.get("打印时间"));
@@ -595,7 +617,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             Double v = giftQtyByLine.get(str(p.get("lineKey")));
             if (v != null) g += v;
         }
-        return Math.max(0d, Math.round(g * 100.0) / 100.0);
+        return Math.max(0d, g);
     }
     private static int intOf(Object o) {
         if (o instanceof Number n) return n.intValue();
@@ -616,7 +638,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         Map<String, Double> sent = batchService.sentByLineKey(sourcePanel, sourceNo);
         Map<String, Double> returned = batchService.returnedByOrderLine(sourceNo);
         double ratio = batchService.overRatio();
-        List<Map<String, Object>> rows = batchRows(sourcePanel, sourceNo, itemsOf(src), sent, returned, ratio);
+        List<Map<String, Object>> rows = batchRows(sourcePanel, sourceNo, itemsOf(src), sent, returned, ratio, new BatchQty(sourcePanel, targetPanel));
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("sourcePanel", sourcePanel);
         out.put("sourceNo", sourceNo);
@@ -633,8 +655,7 @@ public class PushGenerateHandler implements PanelActionHandler {
     /**
      * 分批生单:按行指定「本次送料量」生成一张目标草稿(目标为分批链路面板),写批次台账 + 按量占用。
      * - qtyByLineKey 为空 = 所有"还有剩余"的行按剩余量全部送出(推式按钮直接点、或选单一次性送完);
-     * - 校验:来源已审核 / 目标为分批面板 / 每行 0 < 本次 ≤ 可送上限(= 订单数量×(1+超送比例)−已送+已退回,
-     *   **按全部数量算**,2026-09-22 口径;超送比例最高 50%) / 至少一行;
+     * - 校验:来源已审核 / 目标为分批面板 / 每行 0 < 本次 ≤ 可送上限(见 batchRows，超送比例最高 50%) / 至少一行;
      * - **批次号按明细行取**(2026-12-15 用户口径「改为:日期-01,根据不同物料编码来识别,不同物料
      *   可以是相同的批次号」):链路头一跳按「**物料 + 当天**」逐行取号 {@code yyyyMMdd-NN}
      *   (见 BatchService.nextBatchNo),同一次生单里同物料共用一个号;
@@ -659,6 +680,17 @@ public class PushGenerateHandler implements PanelActionHandler {
     public Map<String, Object> generateBatch(String sourcePanel, String targetPanel, String sourceNo,
                                              String user, Map<String, Double> qtyByLineKey, Double overRatioOverride) {
         return generateBatch(sourcePanel, targetPanel, sourceNo, user, qtyByLineKey, overRatioOverride, null);
+    }
+
+    private double deliveryRatio(Double override) {
+        return override == null ? batchService.overRatio()
+                : Math.max(0d, Math.min(BatchService.MAX_OVER_RATIO, override));
+    }
+
+    /** 统一生单弹窗仅在采购订单生成送料暂收单时可临时调整比例。 */
+    private static Double purchaseRatio(String source, String target, Double ratio) {
+        return "QC_RECV".equals(target) && ("PU_ORDER".equals(source) || "SUPPLIER_PU_ORDER".equals(source))
+                ? ratio : null;
     }
 
     /** 批次号列宽(与 sl_recv/qc_insp/qc_return/bd_purchase_in 的 nvarchar(100) 对齐;超长会在落库时截断报错,故先拦) */
@@ -741,9 +773,9 @@ public class PushGenerateHandler implements PanelActionHandler {
         Map<String, Double> returned = batchService.returnedByOrderLine(sourceNo);
         // 超送比例:弹窗可临时覆盖(夹 0~**0.5**,2026-09-22 用户口径:超送最高 50%),
         // 未给则用系统参数 receive_over_ratio(BatchService.overRatio 同样钳 0~0.5)
-        double ratio = overRatioOverride == null ? batchService.overRatio()
-                : Math.max(0d, Math.min(BatchService.MAX_OVER_RATIO, overRatioOverride));
-        List<Map<String, Object>> candidates = batchRows(sourcePanel, sourceNo, srcItems, sent, returned, ratio);
+        double ratio = deliveryRatio(overRatioOverride);
+        BatchQty precision = new BatchQty(sourcePanel, targetPanel);
+        List<Map<String, Object>> candidates = batchRows(sourcePanel, sourceNo, srcItems, sent, returned, ratio, precision);
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
         for (Map<String, Object> r : candidates) byKey.put(str(r.get("lineKey")), r);
 
@@ -759,7 +791,7 @@ public class PushGenerateHandler implements PanelActionHandler {
                 Map<String, Object> p = new LinkedHashMap<>();
                 p.put("item", m);
                 p.put("row", r);
-                p.put("qty", qty);
+                p.put("qty", precision.submitted(qty, r));
                 p.put("resvBatch", "");
                 p.put("lineKey", str(r.get("lineKey")));
                 picked.add(p);
@@ -778,6 +810,7 @@ public class PushGenerateHandler implements PanelActionHandler {
                 Map<String, Object> m = sourceItemOf(srcItems, orderKeyOf(lineKey));
                 if (m == null) throw new IllegalStateException("送料行对应的来源明细已不存在:" + lineKey);
                 assertNotDone(r);   // 2026-11-28:金蝶已收满(已完成)的行直接拒绝,别造一张转不进金蝶的单
+                qty = precision.submitted(qty, r);
                 boolean isolated = isIsolatedKey(lineKey);
                 String resvBatch = isolated ? str(r.get("批次号")) : "";
                 if (isolated) {
@@ -789,19 +822,17 @@ public class PushGenerateHandler implements PanelActionHandler {
                     }
                     if (qty > capPending + 0.000001) {
                         throw new IllegalStateException("第 " + r.get("行号") + " 行按打印批次号 " + resvBatch + " 送料量 "
-                                + round2(qty) + " 超出该批次号的未生单量 " + round2(capPending)
+                                + precision.round(qty) + " 超出该批次号的未生单量 " + precision.round(capPending)
                                 + "(已打印未生单的量才可按该号生单;超出部分请作为未打印量填写)");
                     }
                 } else {
-                    // 订单行:上限按**切掉打印量后**的数量算(超送额度也随之按扣后数量算)
+                    // 上限与预览共用 batchRows，提交时重新读取打印及生单占用。
                     double capFree = numOf(r.get("可送上限"));
                     if (qty > capFree + 0.000001) {
-                        throw new IllegalStateException("第 " + r.get("行号") + " 行本次送料量 " + round2(qty)
-                                + " 超出允许上限 " + round2(capFree) + "(该行数量 " + round2(numOf(r.get("数量")))
-                                + "(订单数量 " + round2(numOf(r.get("订单数量"))) + " 已切走已打印 "
-                                + round2(numOf(r.get("已打印数量"))) + ") ×(1 + 超送比例 "
-                                + Math.round(ratio * 100) + "%)− 已送 " + round2(numOf(r.get("已送数量")))
-                                + " + 已退回 " + round2(numOf(r.get("已退回数量"))) + ")");
+                        throw new IllegalStateException("第 " + r.get("行号") + " 行本次送料量 " + precision.round(qty)
+                                + " 超出允许上限 " + capFree + "(订单数量 " + r.get("订单数量")
+                                + "，超送比例 " + Math.round(ratio * 100) + "%，已打印 " + r.get("已打印数量")
+                                + "，原行已送 " + r.get("已送数量") + "，已退回 " + r.get("已退回数量") + ")");
                     }
                 }
                 Map<String, Object> p = new LinkedHashMap<>();
@@ -929,7 +960,7 @@ public class PushGenerateHandler implements PanelActionHandler {
                 if (v != null) row.put(m.get("to"), v);
             }
             groupFirstRow.put(gk, targetItems.size());
-            row.put(tgtQtyLabel, round2(qty));      // 合并后的本次送料数量(打印量 + 未打印量)
+            row.put(tgtQtyLabel, precision.round(qty));      // 合并后的本次送料数量(打印量 + 未打印量)
             if (mergeByMaterial) {
                 // 合并行的三个数:数量 = 合计、赠品数量 = 其中赠品、单价取**正常行**、金额只算正常那份
                 double giftTotal = 0d;
@@ -970,7 +1001,8 @@ public class PushGenerateHandler implements PanelActionHandler {
             //      赠品**不占**订单行的已送量(它本来就不计价):占用链只记正常那部分 N。
             //   ② 来料检验 → 采购入库:源行是**合并行**(数量 = N+G、赠品数量 = G、合格数量 = 实收基数)
             //      ⇒ 按 GiftSplit.pickQty 再拆两行(短装时赠品先被扣:正常 800 + 赠品 0)。
-            double gift = giftQtyOf(giftQtyByLine, members);
+            double gift = precision.round(precision.submitted(giftQtyOf(giftQtyByLine, members),
+                    (Map<String, Object>) members.get(0).get("row")));
             boolean inSplit = "QC_INSP".equals(sourcePanel) && "PURCHASE_IN".equals(targetPanel);
             if (inSplit) {
                 // 检验单的「到货合计」落在「送检数量」上(数量列在检验单上没有),赠品数量单列 —— 两个都要能取到
@@ -997,15 +1029,15 @@ public class PushGenerateHandler implements PanelActionHandler {
                 continue;
             }
             if (gift > GiftSplit.EPS && "QC_RECV".equals(targetPanel)) {
-                row.put(tgtQtyLabel, round2(qty));                 // 正常行只放正常量
+                row.put(tgtQtyLabel, precision.round(qty));                 // 正常行只放正常量
                 if (tgtDef.byLabel("赠品数量") != null) row.put("赠品数量", null);
                 targetItems.add(row);
                 Map<String, Object> g = new LinkedHashMap<>(row);
-                g.put(tgtQtyLabel, round2(gift));
+                g.put(tgtQtyLabel, precision.round(gift));
                 g.put("单价", 0d);
                 g.put("金额", 0d);
                 if (tgtDef.byLabel("采购订单行号") != null) g.put("采购订单行号", "0");
-                if (tgtDef.byLabel("赠品数量") != null) g.put("赠品数量", round2(gift));
+                if (tgtDef.byLabel("赠品数量") != null) g.put("赠品数量", precision.round(gift));
                 targetItems.add(g);
                 giftSum += gift;
                 continue;
@@ -1096,7 +1128,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             jdbc.update("UPDATE form_flow_link SET batch_no = ? WHERE batch_id = ? AND ISNULL(batch_no, N'') = N''",
                     headBatchNo, batchId);
         }
-        if (inheritKey == null) batchService.bind(batchId, targetPanel, newNo, round2(sum + giftSum)); // 继承批次键时不改台账(归订单那一跳)
+        if (inheritKey == null) batchService.bind(batchId, targetPanel, newNo, precision.round(sum + giftSum)); // 继承批次键时不改台账(归订单那一跳)
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("编号", newNo);
@@ -1106,7 +1138,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         out.put("批次键", batchId);
         out.put("单据状态", "草稿");
         out.put("gotoPanel", targetPanel);
-        out.put("本次送料合计", round2(sum + giftSum));   // 赠品也是随货送出去的货(用户口径「只加入数量」)
+        out.put("本次送料合计", precision.round(sum + giftSum));   // 赠品也是随货送出去的货(用户口径「只加入数量」)
         return out;
     }
 
@@ -1345,7 +1377,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         if (batchFlow) {
             Map<String, Double> sent = batchService.sentByLineKey(sourcePanel, sourceNo);
             Map<String, Double> returned = batchService.returnedByOrderLine(sourceNo);
-            doc.put("lines", batchRows(sourcePanel, sourceNo, items, sent, returned, batchService.overRatio()));
+            doc.put("lines", batchRows(sourcePanel, sourceNo, items, sent, returned, batchService.overRatio(), new BatchQty(sourcePanel, target)));
             // 2026-12-15:号在明细行(每行一个),整单不再预告一个号;batchInherited 仍表示"下游站逐行继承"
             doc.put("batchInherited", !str(src.get("批次号")).isEmpty());
             doc.put("nextBatchNo", "");
@@ -1451,22 +1483,23 @@ public class PushGenerateHandler implements PanelActionHandler {
     public Map<String, Object> generateOne(String sourcePanel, String action, String sourceNo, String user,
                                            Map<String, Double> qtyByLineKey, String batchNo,
                                            Map<String, Map<String, Object>> whBinByLine) {
-        return generateOne(sourcePanel, action, sourceNo, user, qtyByLineKey, batchNo, whBinByLine, null);
+        return generateOne(sourcePanel, action, sourceNo, user, qtyByLineKey, batchNo, whBinByLine, null, null);
     }
 
     /**
      * 生单(带**行级赠品数量**)。分批链路的目标面板直接转发给
      * {@link #generateBatch} 的九参版本 —— 赠品拆行只在那一处实现,避免两条路各写一套。
      */
+    @Transactional
     public Map<String, Object> generateOne(String sourcePanel, String action, String sourceNo, String user,
                                            Map<String, Double> qtyByLineKey, String batchNo,
                                            Map<String, Map<String, Object>> whBinByLine,
-                                           Map<String, Double> giftQtyByLine) {
+                                           Map<String, Double> giftQtyByLine, Double overRatio) {
         String target = pushTarget(sourcePanel, action);
         if (target == null) throw new IllegalStateException("该动作没有可用的生单目标:" + action);
         if (isBatchTarget(target)) {
-            return generateBatch(sourcePanel, target, sourceNo, user, qtyByLineKey, null, batchNo, whBinByLine,
-                    giftQtyByLine);
+            return generateBatch(sourcePanel, target, sourceNo, user, qtyByLineKey,
+                    purchaseRatio(sourcePanel, target, overRatio), batchNo, whBinByLine, giftQtyByLine);
         }
         return generateLines(sourcePanel, action, target, sourceNo, user, qtyByLineKey, whBinByLine);
     }
@@ -1698,7 +1731,7 @@ public class PushGenerateHandler implements PanelActionHandler {
     @SuppressWarnings("unchecked")
     public Map<String, Object> generateMerged(String sourcePanel, String action,
                                               List<Map<String, Object>> docs, String batchNoOverride,
-                                              String user) {
+                                              String user, Double overRatio) {
         String target = pushTarget(sourcePanel, action);
         if (target == null) throw new IllegalStateException("该动作没有可用的生单目标:" + action);
         if (!isBatchTarget(target)) {
@@ -1716,7 +1749,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         boolean rowHasBatch = detailHas(tgtDef, "批次号");
         boolean rowHasPoNo = detailHas(tgtDef, "采购单号");
 
-        double ratio = batchService.overRatio();
+        double ratio = deliveryRatio(purchaseRatio(sourcePanel, target, overRatio));
+        BatchQty precision = new BatchQty(sourcePanel, target);
         // 头:供应商必须全同;其余头字段取第一张单(日期一律当天)
         Map<String, Object> firstHead = null;
         String supplier = "";
@@ -1731,10 +1765,12 @@ public class PushGenerateHandler implements PanelActionHandler {
 
         // ── 第一轮:**先**把所有来源单的状态与供应商核完(业务规则优先于数量校验)──
         // 用户口径「可以选择同一供应商的单据」——混了别的供应商要第一句就说清,而不是先报某行超量。
-        Map<String, Map<String, Object>> srcOf = new LinkedHashMap<>();
+        Map<String, Map<String, Object>> srcOf = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (Map<String, Object> doc : docs) {
             String no = str(doc.get("sourceNo"));
             if (no.isEmpty()) continue;
+            // 同一张订单只能计算一次可送上限，防止重复提交复用该单额度。
+            if (srcOf.containsKey(no)) throw new IllegalStateException("合单生单来源单号重复：" + no);
             String status = str(buttonService.docStatus(sourcePanel, no).get("status"));
             if (!"已审核".equals(status)) throw new IllegalStateException("仅已审核单据可生单:" + no + "(当前 " + status + ")");
             Map<String, Object> src = queryService.loadOneDoc(srcDef, no);
@@ -1782,7 +1818,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             if (srcItems.isEmpty()) throw new IllegalStateException("来源单据无明细行,不能生单:" + no);
             Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
             for (Map<String, Object> r : batchRows(sourcePanel, no, srcItems,
-                    batchService.sentByLineKey(sourcePanel, no), batchService.returnedByOrderLine(no), ratio)) {
+                    batchService.sentByLineKey(sourcePanel, no), batchService.returnedByOrderLine(no), ratio, precision)) {
                 byKey.put(str(r.get("lineKey")), r);
             }
             for (Map.Entry<String, Double> e : qtyByLine.entrySet()) {
@@ -1795,16 +1831,17 @@ public class PushGenerateHandler implements PanelActionHandler {
                         + "(打开弹窗后该订单在金蝶有变动或明细行被重建,请关闭本窗口重新打开后再送料)");
                 Map<String, Object> item = sourceItemOf(srcItems, orderKeyOf(lineKey));
                 if (item == null) throw new IllegalStateException("送料行对应的来源明细已不存在:" + lineKey);
-            assertNotDone(r);   // 2026-11-28:金蝶已收满(已完成)的行不许再生单
+                assertNotDone(r);   // 2026-11-28:金蝶已收满(已完成)的行不许再生单
+                qty = precision.submitted(qty, r);
                 double cap = isIsolatedKey(lineKey) ? numOf(r.get("剩余数量")) : numOf(r.get("可送上限"));
                 if (qty > cap + 0.000001) {
                     // 行号可能为空(部分面板明细没 seq),别把提示写成「第 null 行」
                     String label = str(r.get("行号")).isBlank()
                             ? "物料 " + str(item.get("物料编码")) + " 这一行" : "第 " + r.get("行号") + " 行";
-                    throw new IllegalStateException(no + " " + label + "本次送料量 " + round2(qty)
-                            + " 超出允许上限 " + round2(cap));
+                    throw new IllegalStateException(no + " " + label + "本次送料量 " + precision.round(qty)
+                            + " 超出允许上限 " + precision.round(cap));
                 }
-                picks.add(new Pick(no, item, r, qty, lineKey, giftByLine.getOrDefault(lineKey, 0d)));
+                picks.add(new Pick(no, item, r, qty, lineKey, precision.submitted(giftByLine.getOrDefault(lineKey, 0d), r)));
             }
         }
         if (picks.size() < 1) throw new IllegalStateException("合单生单没有可送的行");
@@ -1892,7 +1929,7 @@ public class PushGenerateHandler implements PanelActionHandler {
                 Object v = p.item().get(m.get("from"));
                 if (v != null) row.put(m.get("to"), v);
             }
-            row.put(tgtQtyLabel, round2(p.qty()));
+            row.put(tgtQtyLabel, precision.round(p.qty()));
             // 本行批次号(2026-12-17 口径):
             //   ① 已打印隔离行 = **标签上的号**(纸已贴,人工号不许覆盖 —— 已打印逻辑不变);
             //   ② 该物料本次只有一个已打印号 ⇒ **未打印量用这个号**(批号分账口径不变);
@@ -1929,11 +1966,11 @@ public class PushGenerateHandler implements PanelActionHandler {
             //   正常行带价、赠品行 0 价 0 金额且采购订单行号 0;赠品不进占用链(不算订单已送量)。
             if (p.gift() > GiftSplit.EPS && "QC_RECV".equals(target)) {
                 Map<String, Object> g = new LinkedHashMap<>(row);
-                g.put(tgtQtyLabel, round2(p.gift()));
+                g.put(tgtQtyLabel, precision.round(p.gift()));
                 g.put("单价", 0d);
                 g.put("金额", 0d);
                 if (tgtDef.byLabel("采购订单行号") != null) g.put("采购订单行号", "0");
-                if (tgtDef.byLabel("赠品数量") != null) g.put("赠品数量", round2(p.gift()));
+                if (tgtDef.byLabel("赠品数量") != null) g.put("赠品数量", precision.round(p.gift()));
                 targetItems.add(g);
             }
             rowPick.add(p);
@@ -1990,7 +2027,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             jdbc.update("UPDATE form_flow_link SET batch_no = ? WHERE batch_id = ? AND ISNULL(batch_no, N'') = N''",
                     batchNo, batchId);
         }
-        batchService.bind(batchId, target, newNo, round2(sum));
+        batchService.bind(batchId, target, newNo, precision.round(sum));
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("编号", newNo);
@@ -2000,7 +2037,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         out.put("批次键", batchId);
         out.put("单据状态", "草稿");
         out.put("gotoPanel", target);
-        out.put("本次送料合计", round2(sum));
+        out.put("本次送料合计", precision.round(sum));
         out.put("合单来源", orderNos);
         out.put("合单行数", rowPick.size());
         return out;

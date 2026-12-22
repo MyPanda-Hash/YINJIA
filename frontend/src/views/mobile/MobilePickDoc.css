@@ -54,7 +54,7 @@
 
 .mp-qty { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .mp-qty-label { flex: none; font-size: 13px; color: var(--el-text-color-regular); }
-.mp-qty :deep(.el-input-number) { flex: none; width: 130px; }
+.mp-qty :deep(.el-input-number) { flex: 1 1 178px; max-width: 100%; }
 .mp-qty-unit { flex: none; min-width: 24px; font-size: 13px; color: var(--el-text-color-secondary); }
 .mp-qty :deep(.el-button) { flex: 1 1 96px; }
 
@@ -194,7 +194,11 @@
   .mp-q-row { display: flex; align-items: baseline; flex-wrap: wrap; }
   .mp-q-lab { margin-right: auto; padding-right: 4px; }
   .mp-bh-lot { flex-wrap: wrap; }
-  .mp-bh-qty, .mp-bh-avail { overflow-wrap: anywhere; }
+  .mp-bh-qty, .mp-bh-avail { width: 24%; font-size: 12px; overflow-wrap: anywhere; }
+  .mp-bh-wh { width: 18%; }
+  .mp-qty { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  .mp-qty :deep(.el-input-number) { width: 100%; }
+  .mp-qty :deep(.el-button--primary) { grid-column: 1 / 3; }
 }
 
 @media (min-width: 900px) {

@@ -1,0 +1,7 @@
+const task = await useTaskSpace('qc-standards-menu-20261217')
+const page = task.page('p1')
+console.log((await page.snapshot()).split('\n').filter(s=>/暂无|共 [0-9]|检验数据汇总表|切换语言/.test(s)).slice(0,12))
+await page.click('xpath=//div[contains(@class,"tabsbar")]//span[normalize-space(.)="检验数据汇总表（外部来料）"]')
+await page.waitForFunction(()=>location.hash.endsWith('QC_INSP_REC_DETAIL')&&document.querySelector('.tabsbar .tab.active')?.innerText.includes('外部来料'))
+console.log((await page.snapshot()).split('\n').filter(s=>/加载|完成|正在检验|[0-9] 条|暂无|切换语言/.test(s)).slice(0,15))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.el-table')].filter(t=>t.offsetWidth).map(t=>({rows:t.querySelectorAll('tbody tr').length,cols:t.querySelectorAll('th').length,empty:t.querySelector('.el-table__empty-text')?.innerText}))))

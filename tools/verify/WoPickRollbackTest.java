@@ -49,7 +49,8 @@ public class WoPickRollbackTest {
                 (SELECT COUNT(*) FROM dbo.bl_material_out) out_lines,(SELECT COUNT(*) FROM dbo.bd_material_ret) returns_head,
                 (SELECT COUNT(*) FROM dbo.bl_material_ret) return_lines,(SELECT COUNT(*) FROM dbo.yj_doc_status) statuses,
                 (SELECT COUNT(*) FROM dbo.s_allno) numbers,(SELECT COUNT(*) FROM dbo.yj_form_approval) approvals,
-                (SELECT COUNT(*) FROM dbo.bs_mix_substitute) substitutes
+                (SELECT COUNT(*) FROM dbo.bs_mix_substitute) substitutes,
+                (SELECT COUNT(*) FROM dbo.wo_pick_request_log) request_log
                 """);
     }
     public static void main(String[] args) {
@@ -84,18 +85,72 @@ public class WoPickRollbackTest {
         return ((List<Map<String,Object>>)sheet.get("行")).stream().filter(r->code.equals(r.get("物料编码"))).findFirst().orElseThrow();
     }
     static double value(Map<String,Object> r,String key){return ((Number)r.get(key)).doubleValue();}
+    static Map<String,Object> state(MobilePickController c,String no,int line) {
+        return (Map<String,Object>)c.pickSheet(no,line).getData().get("工单");
+    }
+    static Map<String,Object> change(Map<String,Object> row,boolean stop,boolean whole) {
+        return Map.of("woNo",row.get("工单号"),"line",row.get("工单行号"),"停止",stop,"整单",whole,"请领版本",row.get("请领版本"));
+    }
+    static void verifyIssue(MobilePickController c,long id,double approved,double pending,double due) {
+        var doc=c.doc(id).getData();
+        var item=((List<Map<String,Object>>)doc.get("领料明细")).getFirst();
+        check(value(item,"已审核发料数量")==approved && value(item,"待审核数量")==pending
+                && value(item,"已提交数量")==approved+pending && value(doc,"可领数量合计")==due,
+                "发料审核与提交数量不一致 "+item);
+        System.out.println("APPROVED "+approved+" PENDING "+pending+" DUE "+due);
+    }
+
+    // 在同一测试事务模拟已达入库量的结案行，校验真实按钮入口。返回后还原原行以继续原流程。
+    static void rejectClosed(JdbcTemplate db, String no, int line, Runnable operation) {
+        var old=db.queryForMap("SELECT id,ja,rk_sl FROM dbo.plang WHERE pl_no=? AND pl_xc=? AND ISNULL(asp_cancel,'N')<>'Y'",no,line);
+        db.update("UPDATE dbo.plang SET ja='Y',rk_sl=pl_sl WHERE id=?",old.get("id"));
+        try { reject(operation,"请先取消工单结案"); }
+        finally { db.update("UPDATE dbo.plang SET ja=?,rk_sl=? WHERE id=?",old.get("ja"),old.get("rk_sl"),old.get("id")); }
+    }
+
+    static void multiLine(MobilePickController c, JdbcTemplate db) {
+        var candidate=db.queryForList("""
+            WITH active AS (SELECT p.pl_no,p.pl_xc, (生产限制) AS 限制 FROM dbo.plang p
+            WHERE ISNULL(p.asp_cancel,'N')<>'Y'
+            AND NOT EXISTS(SELECT 1 FROM dbo.wo_pick_doc d WHERE d.工单号=p.pl_no)
+            AND NOT EXISTS(SELECT 1 FROM dbo.bd_material_out h WHERE h.加工单号=p.pl_no)
+            AND NOT EXISTS(SELECT 1 FROM dbo.bd_material_ret h WHERE h.加工单号=p.pl_no)
+            AND NOT EXISTS(SELECT 1 FROM dbo.wo_pick_request_log l WHERE l.工单号=p.pl_no))
+            SELECT TOP 1 pl_no FROM active GROUP BY pl_no HAVING COUNT(*)>1 AND COUNT(*)=COUNT(DISTINCT pl_xc)
+            AND MIN(pl_xc)>0 AND MAX(限制)=N'' ORDER BY pl_no DESC
+            """.replace("生产限制",ProductionOrderGuard.restrictionSql()),String.class);
+        if(candidate.isEmpty()){System.out.println("SKIP no untouched multi-line scheduled work order");return;}
+        String no=candidate.getFirst();
+        var lines=((List<Map<String,Object>>)c.createWoStatus(no).getData().get("list")).stream()
+                .filter(r->no.equals(r.get("工单号"))).toList();
+        var first=lines.getFirst();
+        int size=lines.size(), line=((Number)first.get("工单行号")).intValue();
+        check(size>1 && value(first,"整单可停请行数")==size,"整单行数");
+        var stale=change(first,true,true);
+        c.requestState(change(first,true,false));
+        reject(()->c.requestState(stale),"进度已变化");
+        var other=state(c,no,((Number)lines.getLast().get("工单行号")).intValue());
+        check("请领中".equals(other.get("请领状态")) && value(other,"整单已完成行数")==1,"单行结束误关其他行");
+        c.requestState(change(state(c,no,line),false,false));
+        check(value(c.requestState(change(state(c,no,line),true,true)).getData(),"变更行数")==size,"整单漏行");
+        var complete=state(c,no,line);
+        check(value(complete,"整单已完成行数")==size,"无申请整单完成");
+        c.requestState(change(complete,false,false));
+        check(value(state(c,no,line),"整单已完成行数")==size-1,"单行恢复误开其他行");
+        System.out.println("MULTI-LINE OK "+size);
+    }
     static void exercise(AnnotationConfigApplicationContext ctx,JdbcTemplate jdbc) {
         var c=ctx.getBean(MobilePickController.class);
         var buttons=ctx.getBean(ButtonService.class);
         var wo=jdbc.queryForMap("""
             SELECT TOP 1 p.pl_no wo,p.pl_xc line FROM dbo.plang p
-            WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND ISNULL(p.完工状态,N'')<>'Y' AND p.pl_sl>=100
+            WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND (生产限制)=N'' AND p.pl_sl>=100
               AND EXISTS(SELECT 1 FROM dbo.bs_asm_bom b WHERE b.产品编码=p.dm AND b.工序=N'组装'
                 AND ISNULL(b.asp_cancel,'N')<>'Y' AND b.标准用量>=1 AND ISNULL(b.计量单位,N'')<>N'' AND b.子件编码 NOT LIKE '%**TB%')
               AND NOT EXISTS (SELECT 1 FROM dbo.wo_pick_doc WHERE 工单号=p.pl_no)
               AND NOT EXISTS (SELECT 1 FROM dbo.bd_material_out WHERE 加工单号=p.pl_no)
             ORDER BY p.pl_no DESC,p.pl_xc
-            """);
+            """.replace("生产限制",ProductionOrderGuard.restrictionSql()));
         String no=wo.get("wo").toString();
         int line=((Number)wo.get("line")).intValue();
         var sheet=c.pickSheet(no,line).getData();
@@ -122,6 +177,11 @@ public class WoPickRollbackTest {
         var after=row(c.pickSheet(no,line).getData(),code);
         check(value(after,"待发数量")==45 && value(after,"剩余数量")==orig-45,"待发占用");
         check(jdbc.queryForObject("SELECT COUNT(*) FROM dbo.bd_material_out WHERE 单据编号=?",Integer.class,first)==0,"申请不产生出库单");
+        c.requestState(change(state(c,no,line),true,false));
+        var stopped=state(c,no,line);
+        check("待仓库处理".equals(stopped.get("请领状态")) && "请领单未结单".equals(stopped.get("请领待办")),"漏掉待发申请");
+        reject(()->c.generateBatch(req),"已结束请领");
+        reject(()->c.generate(Map.of("woNo",no,"line",line,"kind","混料")),"已结束请领");
         var wh=jdbc.queryForMap("SELECT TOP 1 仓库编码,仓库名称 AS 仓库 FROM dbo.bs_wh WHERE ISNULL(状态,N'启用')=N'启用' AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY 仓库编码");
         List<String> outs=new ArrayList<>();
         for(int qty : List.of(30,20)){
@@ -147,18 +207,50 @@ public class WoPickRollbackTest {
             System.out.println("ISSUE "+qty+" OK "+outs);
         }
         check(!outs.get(0).equals(outs.get(1))&&first.equals(outs.get(0)),"轮次单号重复");
+        check("领料出库待审核".equals(state(c,no,line).get("请领待办")),"仅提交出库就完成");
+        verifyIssue(c,id,0,50,0);
         for (String out:outs) buttons.callButton("MATERIAL_OUT","审核",new HashMap<>(Map.of("编号",out)),null);
+        verifyIssue(c,id,50,0,0);
+        check("领料完成".equals(state(c,no,line).get("请领状态")),"BOM 剩余量阻塞完成");
+        var secondOut=new HashMap<String,Object>(Map.of("编号",outs.get(1)));
+        rejectClosed(jdbc,no,line,()->buttons.callButton("MATERIAL_OUT","弃审",secondOut,null));
+        verifyIssue(c,id,50,0,0);
+        buttons.callButton("MATERIAL_OUT","弃审",secondOut,null);
+        verifyIssue(c,id,30,20,0);
+        var held=row(c.pickSheet(no,line).getData(),code);
+        check(value(held,"净已领数量")==30 && value(held,"待审核数量")==20 && value(held,"剩余数量")==orig-50,"弃审数量错误");
+        check(c.recalls(id).getData().isEmpty() && "已完成".equals(c.doc(id).getData().get("状态")),"弃审不应要求重发");
+        check("待仓库处理".equals(state(c,no,line).get("请领状态")),"弃审未回到待审核");
+        rejectClosed(jdbc,no,line,()->buttons.callButton("MATERIAL_OUT","删除",secondOut,null));
+        verifyIssue(c,id,30,20,0);
+        buttons.callButton("MATERIAL_OUT","删除",secondOut,null);
+        verifyIssue(c,id,30,0,15);
+        var returnedRound=c.recalls(id).getData();
+        check(returnedRound.size()==1 && outs.get(1).equals(returnedRound.getFirst().get("领料单号")),"删除影响其他轮次");
+        var batch=new LinkedHashMap<String,Object>(wh);
+        batch.put("批号","TEST-LOT");batch.put("数量",20);
+        var newDraft=c.setQty(Map.of("id",id,"code",code,"revision",c.doc(id).getData().get("revision"),
+                "qty",20,"batches",List.of(batch))).getData();
+        var replacement=c.submit(Map.of("id",id,"revision",newDraft.get("revision"),
+                "roundToken",UUID.randomUUID().toString())).getData();
+        var replaced=outs.set(1,replacement.get("领料单号").toString());
+        check(!outs.get(1).equals(replaced) && c.recalls(id).getData().isEmpty(),"重发后未切换新轮次");
+        buttons.callButton("MATERIAL_OUT","审核",new HashMap<>(Map.of("编号",outs.get(1))),null);
+        verifyIssue(c,id,50,0,0);
         var approved=row(c.pickSheet(no,line).getData(),code);
         check(value(approved,"净已领数量")==50 && value(approved,"待审核数量")==0,"审核后净已领 "+approved);
         System.out.println("OUT AUDIT OK");
         var back=c.submitReturn(Map.of("id",id,"items",List.of(Map.of("code",code,"qty",5,"来源领料单号",first)))).getData();
         String ret=back.get("退料单号").toString();
+        check("生产退料待审核".equals(state(c,no,line).get("请领待办")),"漏掉待审退料");
         check(value(c.returnScan(Map.of("id",id,"code",code)).getData(),"可退数量")==45,"同批多轮退料重复核销");
         check(value(row(c.pickSheet(no,line).getData(),code),"剩余数量")==orig-50,"退料草稿提前释放额度");
         buttons.callButton("MATERIAL_RET","审核",new HashMap<>(Map.of("编号",ret)),null);
         var net=row(c.pickSheet(no,line).getData(),code);
         check(value(net,"净已领数量")==45 && value(net,"剩余数量")==orig-45,"已审退料未释放额度 "+net);
         System.out.println("RETURN "+ret+" OK (30+20-5=45)");
+        check("领料完成".equals(state(c,no,line).get("请领状态")),"已审退料不应强迫补领");
+        c.requestState(change(state(c,no,line),false,false));
         check(value(c.returnScan(Map.of("id",id,"code",code)).getData(),"可退数量")==45,"退料审核后重复扣减");
         var list=c.returnables(outs.get(1)).getData();
         check(value(list,"total")==1,"退料列表漏掉第二轮");
@@ -200,11 +292,36 @@ public class WoPickRollbackTest {
                 "qty",actual,"batches",List.of(lot))).getData();
         var extra=c.submit(Map.of("id",last,"revision",saved.get("revision"),"roundToken",UUID.randomUUID().toString())).getData();
         check(value(row(c.pickSheet(no,line).getData(),code),"超额数量")==5,"工单超发未按实计入");
+        c.requestState(change(state(c,no,line),true,false));
+        var form=new HashMap<String,Object>(Map.of("编号",extra.get("领料单号")));
+        buttons.callButton("MATERIAL_OUT","审核",form,null);
+        verifyIssue(c,last,actual,0,0);
+        buttons.callButton("MATERIAL_OUT","弃审",form,null);
+        verifyIssue(c,last,0,actual,0);
+        check(c.recalls(last).getData().isEmpty(),"弃审产生错误提醒");
         buttons.callButton("MATERIAL_OUT","删除",new HashMap<>(Map.of("编号",extra.get("领料单号"))),null);
+        verifyIssue(c,last,0,0,orig-45);
+        var notices=c.recalls(last).getData();
+        check(notices.size()==1 && extra.get("领料单号").equals(notices.getFirst().get("领料单号")),"未提示删除轮次");
+        check("待仓库处理".equals(state(c,no,line).get("请领状态")),"删除仍应保留车间停请");
         var reverted=row(c.pickSheet(no,line).getData(),code);
         check(value(reverted,"待审核数量")==0 && value(reverted,"待发数量")==orig-45
                 && value(reverted,"超额数量")==0,"超发作废回退失败 "+reverted);
         check(value(c.scanMaterial(Map.of("id",last,"code",code)).getData(),"待领数量")==orig-45,"作废未恢复待发数量");
         System.out.println("VOID OVERISSUE OK");
+        // 第一轮只有 1 个，第二轮已覆盖全部需求。删除第一轮，不能再提示发料。
+        lot.put("数量",1);
+        var redo=c.setQty(Map.of("id",last,"code",code,"revision",c.doc(last).getData().get("revision"),
+                "qty",1,"batches",List.of(lot))).getData();
+        var resent=c.submit(Map.of("id",last,"revision",redo.get("revision"),"roundToken",UUID.randomUUID().toString())).getData();
+        check(!extra.get("领料单号").equals(resent.get("领料单号")) && c.recalls(last).getData().isEmpty(),"重新发料沿用旧单号或仍提示");
+        lot.put("数量",orig-45);
+        var rest=c.setQty(Map.of("id",last,"code",code,"revision",c.doc(last).getData().get("revision"),
+                "qty",orig-45,"batches",List.of(lot))).getData();
+        c.submit(Map.of("id",last,"revision",rest.get("revision"),"roundToken",UUID.randomUUID().toString()));
+        buttons.callButton("MATERIAL_OUT","删除",new HashMap<>(Map.of("编号",resent.get("领料单号"))),null);
+        verifyIssue(c,last,0,orig-45,0);
+        check("已完成".equals(c.doc(last).getData().get("状态")) && c.recalls(last).getData().isEmpty(),"剩余轮次已发足却误重开");
+        multiLine(c,jdbc);
     }
 }

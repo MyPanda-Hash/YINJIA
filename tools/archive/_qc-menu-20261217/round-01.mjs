@@ -1,0 +1,5 @@
+const task = await createTaskSpace('qc-standards-menu-20261217')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/panelx/list/QC_INSP_REQ', { timeout: 30000 })
+await page.waitForFunction(() => document.querySelector('.leftnav, input[type="password"]'))
+console.log((await page.snapshot()).slice(0, 1250))

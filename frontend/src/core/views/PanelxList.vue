@@ -42,6 +42,8 @@
           <div class="ctx-item" :class="{ disabled: isDisabled(a) }" v-for="a in dropItems(g)" :key="a" @click="onGroupAction(a)">{{ tt(actionCaption(panelCode, a)) }}</div>
         </div>
       </div>
+      <button v-if="showWithdraw" type="button" class="tb-group tb-main" data-action="withdraw-approval"
+        :disabled="withdrawing" @click="onButton('撤回审批')">{{ tt('撤回审批') }}</button>
       <!-- 对外正式报表:后端 JasperReports 模板(IT 维护版式:公司抬头+页眉页脚+页码)。
            该面板在 reports/report-templates.properties 里登记了模板才出现 —— 没有模板时前端完全无感。
            2026-11-24 报工记录(WO_REPORT_LIST)例外:它是平表,「导出报表」改为**按勾选行导出 Excel**
@@ -526,6 +528,7 @@
                 <div class="as-side-btn" @click="openPreviewEntry()">{{ tt(isProdDocMatrix ? '产品预览' : previewBtnLabel) }}</div>
               </template>
               <div v-else class="as-side-btn" @click="openQueryDialog">{{ tt('查询定位') }}</div>
+              <button v-if="summaryPath" type="button" class="as-side-btn" @click="router.push(summaryPath)">{{ tt('汇总表') }}</button>
               <!-- 流程管控(2026-11-11 用户口径:「新的流程管控面板应该放在产品文件列表」)——
                    入口就放在这张表的侧栏,点开是**独立页面** /rd/productFlow(版式照项目流程管控:
                    KPI + 检索 + 5 步时间轴),不再是本页里的内嵌切换。 -->
@@ -577,7 +580,7 @@
               <!-- 审批闭环(2026-10-16 侧栏整理:从「申请修改 ▼」下拉与 hasApprovalBtns 特例里**提出来**,独立成一段)
                    —— 门禁逐条与原来一致,只是不再按面板藏:
                      · 提交审批:仅标准流文书面板(QC_INSP_REC / RD_DOM_TEST / 品质单据 / 出厂检验报告)需要显式提交 ——
-                       归档一族是「保存=送审(普通用户)/归档(管理员)」,没有这一步;
+                       自动送审的文书面板保存后直接等待首审，提交人可以撤回本次申请;
                      · 审批通过 / 审批驳回:状态∈{审批中,待二级审批} + 有审批权者(管理员 ∪ 角色勾了审核反审核);
                        一级节点排除提交人本人(服务端 ButtonService 编制与审批分离必拒,这里提前禁用并说明原因);
                        二级节点只认被一级选中的二级审核人(l2ApproverNow,被选中即授权,不依赖角色审批权);
@@ -616,7 +619,12 @@
                 <!-- 轮不到我处理:不藏成"什么都没有"(用户会以为流程坏了),也不给点了必被拒的按钮,
                      只把"现在在等谁"说出来 —— 见 approvalBtnsVisible 注释 -->
                 <div v-else class="as-side-hint">{{ tt(approvalWaitingTip) }}</div>
+                <button v-if="showWithdraw" type="button" class="as-side-btn" data-action="withdraw-approval"
+                  :disabled="withdrawing" @click="onSideAction('撤回审批')">{{ tt('撤回审批') }}</button>
               </template>
+              <ProductBomApproval v-if="panelCode === 'RD_PROD_INFO'" :key="curDocNo"
+                :doc-no="curDocNo" :head="cur" :dirty="inlineDirtyFlag"
+                :allowed="canPanelDo(user, panelCode, 'bomapprove')" />
               <div class="as-side-btn sub" @click="onSideAction('审批情况')">{{ tt('审批情况') }}</div>
               <!-- 直接「审核 / 弃审」入口(2026-10-17 用户口径「为当前制程检验单增加审核」;
                    2026-10-18 首件检验单同口径放开)。
@@ -2369,7 +2377,7 @@
         <el-button @click="pendingDocsVisible = false">{{ tt('关闭') }}</el-button>
       </template>
     </el-dialog>
-    <!-- 分发责任人弹窗(2026-09-20):四个下游文件各选一个责任人(默认为产品负责人,可逐个改)。
+    <!-- 分发责任人弹窗:四个下游文件各自预填责任人，可逐个改。
          二级审核人把开发任务落到人头上以后,四个文件才对该责任人开放编辑 —— 四文件并行,无串行依赖。 -->
     <el-dialog v-model="devAssignVisible" :title="tt('分发责任人') + (devDispatch.productCode ? ' · ' + devDispatch.productCode : '')" width="620px" append-to-body>
       <div class="dq-form">
@@ -3097,6 +3105,8 @@ import MergePickDocsDialog from './MergePickDocsDialog.vue'
 import MergedDeliveryNoteDialog from './MergedDeliveryNoteDialog.vue'
 import NewVoucherDialog from './NewVoucherDialog.vue'
 import ApprovalHistoryDialog from './ApprovalHistoryDialog.vue'
+import { useApprovalWithdrawal } from './useApprovalWithdrawal.js'
+import { approvalError, approvalIdentity, approvalTarget, isApprovalDecision } from '@core/panel/approvalAction.js'
 import SelectVoucherDialog from './SelectVoucherDialog.vue'
 import DocSelectRail from './DocSelectRail.vue'
 /** 立项申请的全屏单据预览（2026-11-17）：按申请立项人筛选 + 返回 + 跳转 */
@@ -3116,7 +3126,9 @@ import QcInspRecSheet from './QcInspRecSheet.vue'
 import ProdDocListSheet from './ProdDocListSheet.vue'
 import DataRecordSheet from './DataRecordSheet.vue'
 import RecordSheetPanels from './RecordSheetPanels.vue'
+import ProductBomApproval from './ProductBomApproval.vue'
 import { recordSheetConfigs } from './recordSheetConfigs'
+import { devAssignmentRows } from '../panel/devAssignment'
 import { groupTitle, recordExportHeaders } from '@core/sheet/recordGroupLabels.js'
 // 单据预览卡片的摘要口径（2026-11-11）：按面板挑「最主要的信息」，纯函数 + 单测
 import {
@@ -3253,6 +3265,7 @@ const isApprovalDoc = computed(() => ['RD_APPROVAL', 'RD_PLAN', 'RD_PROGRESS', '
   'INSP_COMMISSION',
   ...RECORD_SHEET_PANELS, ...Object.keys(qcSheetCfgs)].includes(String(panelCode.value)))
 const isRecordSheetPanel = computed(() => RECORD_SHEET_PANELS.includes(String(panelCode.value)))
+const summaryPath = computed(() => recordSheetConfigs[panelCode.value]?.summaryPath)
 /**
  * 产品文件列表(RD_PROD_DOCLIST)= **单单据 + 矩阵**面板:库里只有 1 张单据(PDL-0001),
  * 真正的内容是表格里的**产品行**(产品编号 × 4 个文件 × 状态)。
@@ -6020,18 +6033,7 @@ function qcL2RejectLabel() {
 const devAssignVisible = ref(false)
 const devAssignBusy = ref(false)
 const devAssignUsers = ref([])
-// 顺序与后端 DevTaskService.DEV_PANELS / 设计「文件汇总表」第 9 行一致:
-// 规格书 → 烧结工艺清单 → 组装工艺清单 → 出货检验计划表(2026-09-30 用户口径:按设计排)
-// 2026-10-30 用户口径「现有成型文件内容改成<烧结工艺清单>入口」:只是**显示名**,
-//   panel 值仍是 RD_MOLD_PROC(分发关系、责任人、门禁全按 code 走,不能动)。
-//   X烧结工艺清单(RD_X_SINTER)暂不进本清单:用户口径「两个入口属于同一份文件」⇒ 责任人同工艺清单。
-const DEV_PANELS = [
-  { code: 'RD_SPEC_DOC', label: '规格书' },
-  { code: 'RD_MOLD_PROC', label: '烧结工艺清单' },
-  { code: 'RD_ASM_PROC', label: '组装工艺清单' },
-  { code: 'RD_INSP_PLAN', label: '出货检验计划表' },
-]
-const devAssignRows = ref(DEV_PANELS.map((p) => ({ panel: p.code, label: p.label, owner: '' })))
+const devAssignRows = ref([])
 const devAssignDocNo = ref('')
 async function openDevAssign() {
   const no = cur.value?.['单据编号'] || ''
@@ -6040,22 +6042,7 @@ async function openDevAssign() {
   try {
     if (!devAssignUsers.value.length) devAssignUsers.value = (await engine.rdDevUsers()) || []
     const st = await engine.rdDevAssignState(no)
-    const assigns = st?.assigns || {}
-    // 默认责任人 = **按需求逐文件预置**(《产品开发系统需求汇总.xlsx》sheet「文件汇总表」的「产品文件流程」):
-    //   5.1 规格书 = 项目负责人(后端 buttonState.supervisor 下发,动态)
-    //   5.2 成型控制要点 = 刘磊(liulei)
-    //   5.3 组装控制要求 = 柴善银(chaishanyin)
-    //   5.4 出货控制计划 = 冯敏(fengmin)
-    // ⚠ 这三个是**账号名(username)**,不是姓名 —— 载荷「分发责任人={面板编码:账号}」按账号落 rd_dev_task;
-    //   账号由 tools/migrate-rd-file-owner-2026-09-30.sql 建,角色「文件负责人」。
-    // 已分发过的以库里现有分配为准(assigns 优先),四格仍可逐个改。
-    const fallback = devDispatch.supervisor || ''
-    const FILE_OWNER_DEFAULT = { RD_MOLD_PROC: 'liulei', RD_ASM_PROC: 'chaishanyin', RD_INSP_PLAN: 'fengmin' }
-    devAssignRows.value = DEV_PANELS.map((p) => ({
-      panel: p.code,
-      label: p.label,
-      owner: assigns[p.code] || FILE_OWNER_DEFAULT[p.code] || fallback,
-    }))
+    devAssignRows.value = devAssignmentRows(st?.assigns, devDispatch.supervisor)
     devAssignDocNo.value = no
     devAssignVisible.value = true
   } catch (e) {
@@ -6917,6 +6904,9 @@ const cur = computed(() => {
   if (!l.length) return {}
   return l[Math.min(curIdx.value, l.length - 1)]
 })
+const { visible: showWithdraw, busy: withdrawing, withdraw: withdrawApproval } = useApprovalWithdrawal(
+  panelCode, () => (reportMode.value || sideReadonly.value || supplierReadonly.value ? null : cur.value), openDocByNo,
+)
 
 // ---------- 页签级「未保存填写」暂存(2026-10-15 用户报障:切页签时未保存的数据被自动清理)----------
 // 未保存的填写不另存一份,它就长在列表行对象上:`:head="cur"`、cur = list[curIdx],子组件
@@ -9014,6 +9004,7 @@ function closeCtx() {
 // ---------- 审批按钮权限（提交审批/审批情况公开；审核/审批通过/驳回需角色审批权限） ----------
 // 判据见文件上方「DIRECT_AUDIT_ACTION / DIRECT_AUDIT_BLOCKED」的注释(2026-11-13 用户口径)。
 const APPROVE_ACTIONS = ['审批通过', '审批驳回']
+const checkedApproval = (target) => approvalIdentity(target, panelCode.value, cur.value)
 
 /** 处于审批流程中的状态(2026-09-20 两级审批:一级「审批中」/二级「待二级审批」) */
 // 2026-11-24：产品变更申请表会签全过后进入「待批准」（admin 终审），同样属于审批在途状态。
@@ -9025,10 +9016,7 @@ const l2PickBusy = ref(false)
 const l2PickUser = ref('')
 const l2PickOpinion = ref('')
 const l2PickUsers = ref([])
-const l2PickDocNo = ref('')
-/** 发起「选取二级审核人」的面板码（2026-11-06：RD_PROD_INFO 与 RD_SAMPLE_EXT 共用同一个弹窗，
- *  原实现把 'RD_PROD_INFO' 写死在确认回调里，样品单选人会打到产品信息表上）。 */
-const l2PickPanel = ref('')
+const l2PickTarget = ref(null)
 /** 弹窗内联报错:失败时把后端原话留在框里(此前只弹 toast,框不关,用户以为"又让我选人") */
 const l2PickError = ref('')
 /** 被排除的提交人账号(非管理员时提交人不能当二级审核人,后端 ButtonService:1826 必拒) */
@@ -9043,9 +9031,8 @@ const l2PickOptions = computed(() => {
   return hide ? l2PickUsers.value.filter((u) => String(u.username) !== hide) : l2PickUsers.value
 })
 /** 一级审批通过入口:产品信息表的一级节点必须先选二级审核人,其余面板/二级节点走原确认框 */
-async function openL2Pick(no) {
-  l2PickPanel.value = String(panelCode.value || 'RD_PROD_INFO')
-  l2PickDocNo.value = no
+async function openL2Pick(target) {
+  l2PickTarget.value = target
   l2PickUser.value = ''
   l2PickOpinion.value = ''
   l2PickError.value = ''
@@ -9096,7 +9083,7 @@ async function onProgressSave({ row, text }) {
 const sampleL1Visible = ref(false)
 const sampleL1Busy = ref(false)
 const sampleL1Error = ref('')
-const sampleL1No = ref('')
+const sampleL1Target = ref(null)
 const sampleL1User = ref('')
 const sampleL1Opinion = ref('')
 const sampleL1Rows = ref([])
@@ -9108,8 +9095,8 @@ const sampleBackfillTitle = computed(() => (sampleL1Node.value === 2
   : '一级审批 · 回填配方及工艺要求'))
 
 /** 打开一级审批回填弹窗:把当前明细行(产品整体规格/炭棒规格/样品数量/配方及工艺要求…)抄一份进来 */
-async function openSampleL1(no, node = 1) {
-  sampleL1No.value = no
+async function openSampleL1(target, node = 1) {
+  sampleL1Target.value = target
   sampleL1Node.value = node
   sampleL1User.value = ''
   sampleL1Opinion.value = ''
@@ -9141,7 +9128,7 @@ async function confirmSampleL1() {
       panelCode: 'RD_SAMPLE_EXT',
       buttonName: '审批通过',
       formData: {
-        编号: sampleL1No.value,
+        ...checkedApproval(sampleL1Target.value),
         ...(sampleL1Opinion.value ? { 审批意见: sampleL1Opinion.value } : {}),
         明细回填: sampleL1Rows.value.map((r) => ({
           id: r.id, 组装要求: r.组装要求, 性能要求: r.性能要求, 配方及工艺要求: r.配方及工艺要求,
@@ -9153,7 +9140,7 @@ async function confirmSampleL1() {
     sampleL1Visible.value = false
     await load()
   } catch (e) {
-    sampleL1Error.value = String(engine.errMsg(e) || tt('审批失败'))
+    sampleL1Error.value = approvalError(engine.errMsg(e), tt) || tt('审批失败')
     ElMessage.error(sampleL1Error.value)
   } finally {
     sampleL1Busy.value = false
@@ -9182,8 +9169,8 @@ async function confirmL2Pick() {
   l2PickError.value = ''
   try {
     await engine.callButton({
-      panelCode: l2PickPanel.value || 'RD_PROD_INFO', buttonName: '审批通过',
-      formData: { 编号: l2PickDocNo.value, 二级审批人: l2PickUser.value, ...(l2PickOpinion.value ? { 审批意见: l2PickOpinion.value } : {}) },
+      panelCode: l2PickTarget.value.panel, buttonName: '审批通过',
+      formData: { ...checkedApproval(l2PickTarget.value), 二级审批人: l2PickUser.value, ...(l2PickOpinion.value ? { 审批意见: l2PickOpinion.value } : {}) },
       buttonParam: {},
     })
     ElMessage.success(tt('已转交二级审核人'))
@@ -9192,7 +9179,7 @@ async function confirmL2Pick() {
   } catch (e) {
     // 框**不关**(用户可改选重试),但把原因留在框里 —— 之前只有 3 秒 toast,框还在原地,
     // 用户看到的就是"还是弹这个选取二级审核人的框"
-    l2PickError.value = String(engine.errMsg(e) || tt('审批失败'))
+    l2PickError.value = approvalError(engine.errMsg(e), tt) || tt('审批失败')
     ElMessage.error(l2PickError.value)
   } finally {
     l2PickBusy.value = false
@@ -9208,7 +9195,7 @@ const apvVisible = ref(false)
 const apvBusy = ref(false)
 const apvLevel = ref('')
 const apvOpinion = ref('')
-const apvDocNo = ref('')
+const apvTarget = ref(null)
 /** 2026-10-28:审批定级时一并分发对接人(用户口径「后续也默认是这个对接人」) */
 /** 立项申请审批后自动分发的对接人（2026-11-17 1117问题 #3：冯总审核后直接到秀丽分发） */
 const RD_DEFAULT_LIAISON = 'chenxiuli'
@@ -9219,9 +9206,9 @@ const domApvVisible = ref(false)
 const domApvBusy = ref(false)
 const domApvTester = ref('')
 const domApvOpinion = ref('')
-const domApvDocNo = ref('')
-async function openDomApprove(no) {
-  domApvDocNo.value = no
+const domApvTarget = ref(null)
+async function openDomApprove(target) {
+  domApvTarget.value = target
   await ensureRdFlowUsers()
   // 默认带出已分发的负责人(改人场景);新单为空,由用户自行选或不选
   domApvTester.value = String(current.value?.['测试负责人'] || '')
@@ -9235,7 +9222,7 @@ async function confirmDomApprove() {
     await engine.callButton({
       panelCode: 'RD_DOM_TEST', buttonName: '审批通过',
       formData: {
-        编号: domApvDocNo.value,
+        ...checkedApproval(domApvTarget.value),
         // 空串不发:后端按"没带负责人"处理(与旧前端/老单兼容),不会误清已分发的人
         ...(domApvTester.value ? { 测试负责人: domApvTester.value } : {}),
         ...(domApvOpinion.value ? { 审批意见: domApvOpinion.value } : {}),
@@ -9246,7 +9233,7 @@ async function confirmDomApprove() {
     domApvVisible.value = false
     await load()
   } catch (e) {
-    ElMessage.error(engine.errMsg(e) || '审批失败')
+    ElMessage.error(approvalError(engine.errMsg(e), tt) || tt('审批失败'))
   } finally {
     domApvBusy.value = false
   }
@@ -9260,10 +9247,10 @@ async function confirmDomApprove() {
  * 「待批准」节点只有 admin 能看到该按钮（见 approvalBtnsVisible / canFinalApprove）。 */
 const chgApvVisible = ref(false)
 const chgApvBusy = ref(false)
-const chgApvDocNo = ref('')
+const chgApvTarget = ref(null)
 const chgApvOpinion = ref('')
-function openChangeApprove(no) {
-  chgApvDocNo.value = no || ''
+function openChangeApprove(target) {
+  chgApvTarget.value = target
   chgApvOpinion.value = ''
   chgApvVisible.value = true
 }
@@ -9274,7 +9261,7 @@ async function confirmChangeApprove() {
     await engine.callButton({
       panelCode: 'RD_CHANGE', buttonName: '审批通过',
       formData: {
-        编号: chgApvDocNo.value,
+        ...checkedApproval(chgApvTarget.value),
         // 签字/日期由服务端固定写入，这里不再传（传了也会被忽略）
         ...(chgApvOpinion.value ? { 审批意见: chgApvOpinion.value } : {}),
       },
@@ -9284,13 +9271,13 @@ async function confirmChangeApprove() {
     chgApvVisible.value = false
     await load()
   } catch (e) {
-    ElMessage.error(engine.errMsg(e) || '审批失败')
+    ElMessage.error(approvalError(engine.errMsg(e), tt) || tt('审批失败'))
   } finally {
     chgApvBusy.value = false
   }
 }
-async function openRdApprove(no) {
-  apvDocNo.value = no
+async function openRdApprove(target) {
+  apvTarget.value = target
   // 已定过级的单据默认选中当前等级(改级场景);新单默认空,必须选(与用户口径「审批与定级同一步」一致)
   apvLevel.value = String(current.value?.['项目等级'] || '')
   // 对接人下拉的候选来自账号清单(与「定级分发」同一份);不预取 ⇒ 打开弹窗时拉一次
@@ -9309,7 +9296,7 @@ async function confirmRdApprove() {
     await engine.callButton({
       panelCode: RD_FLOW_PANEL, buttonName: '审批通过',
       formData: {
-        编号: apvDocNo.value,
+        ...checkedApproval(apvTarget.value),
         项目等级: apvLevel.value,
         // 空串不发:后端按"没带对接人"处理(与旧前端/老单兼容),不会误清已分发的人
         ...(apvLiaison.value ? { 对接人: apvLiaison.value } : {}),
@@ -9321,7 +9308,7 @@ async function confirmRdApprove() {
     apvVisible.value = false
     await load()
   } catch (e) {
-    ElMessage.error(engine.errMsg(e) || '审批失败')
+    ElMessage.error(approvalError(engine.errMsg(e), tt) || tt('审批失败'))
   } finally {
     apvBusy.value = false
   }
@@ -10484,7 +10471,7 @@ async function exportSheetExcel() {
       [],
     ]
     // 头字段键值(显示名=别名优先)
-    const sysKeys = new Set(['编号', '单据状态', 'saved', 'detail', '审核人', '审核时间', '审批状态', '提交人', '提交时间'])
+    const sysKeys = new Set(['编号', '单据状态', 'saved', 'detail', '审核人', '审核时间', '审批状态', '审批版本', '提交人', '提交时间'])
     for (const f of headerFields.value || []) {
       const k = headerFieldKey(f)
       if (sysKeys.has(k)) continue
@@ -11670,15 +11657,23 @@ async function openPickedProcInsp(res) {
  * 定位完**立刻撤掉该条件**,避免筛选粘住后续的查询/刷新。</p>
  */
 async function openDocByNo(no) {
-  query.pageNo = 1
-  curIdx.value = 0
+  if (docNoOf(cur.value) !== String(no)) {
+    query.pageNo = 1
+    curIdx.value = 0
+  }
   await load()
-  let i = list.value.findIndex((r) => String(r['单据编号'] || r['编号'] || '') === String(no))
+  let i = findDocIndex(list.value, no)
   if (i < 0) {
-    condition['_docNo'] = String(no)
-    await load()
-    delete condition['_docNo']
-    i = list.value.findIndex((r) => String(r['单据编号'] || r['编号'] || '') === String(no))
+    query.pageNo = 1
+    const previous = condition._docNo
+    try {
+      condition._docNo = String(no)
+      await load()
+    } finally {
+      if (previous == null) delete condition._docNo
+      else condition._docNo = previous
+    }
+    i = findDocIndex(list.value, no)
   }
   curIdx.value = i >= 0 ? i : 0
 }
@@ -13109,6 +13104,7 @@ function isDisabled(action) {
       ? (!current.value || !['已归档', '已审核'].includes(st))
       : (!current.value || !['已审核', '生产中', '已完工'].includes(st)),
     审批情况: false,
+    撤回审批: !showWithdraw.value || withdrawing.value,
     提交审批: !current.value || (st !== '草稿' && st !== '修改中'),
     审批通过: !current.value || !IN_APPROVAL.includes(st)
       // 编制与审批分离:提交人不能点**一级**审批通过(后端必拒)。只管「审批中」这一档 ——
@@ -13744,6 +13740,8 @@ async function onButton(action) {
   // 2026-08-25：灰按钮（disabled）点击不执行；
   // 2026-10-13 用户报障「点了『保存为草稿』没反应，以为保存了草稿也不给编辑」⇒ 补一次原因提示
   if (isDisabled(action)) { warnDisabled(action); return }
+  if (action === '撤回审批') return withdrawApproval()
+  const target = isApprovalDecision(action) ? approvalTarget(panelCode.value, cur.value) : null
   // 转ERP 未结束前再点一律拦下(2026-11-12 客户报障「点两下生成两个入库单」)。
   // isDisabled 已经把按钮置灰,这里再拦一道是防"置灰样式还没刷新出来就被连点"的竞态。
   if (erpClickBlocked(action, erpPushing.value)) { ElMessage.warning(tt(ERP_BUSY_KEY)); return }
@@ -14653,15 +14651,14 @@ async function onButton(action) {
           const saved = await saveInlineDraft('保存', { silent: true })
           if (!saved) return
         }
-        const no1 = current.value['编号'] || current.value['单据编号'] || ''
         // 外部开发样品申请单:一/二级审批都要能**回填配方及工艺要求** ⇒ 同一个专用弹窗。
         //   2026-11-06 用户口径:一级填配方、进二级;2026-11-11 补齐:「二级签核无法修改配方」→
         //   二级签核也要能改（后端 applySampleBackfill(node=2) 同一份白名单，留痕记 L2_BACKFILL + diff）。
         //   产品信息表仍走「只选二级审核人」的老弹窗(它没有回填语义)。
         if (String(panelCode.value) === 'RD_SAMPLE_EXT') {
-          return openSampleL1(no1, current.value['单据状态'] === '待二级审批' ? 2 : 1)
+          return openSampleL1(target, target.status === '待二级审批' ? 2 : 1)
         }
-        return openL2Pick(no1)
+        return openL2Pick(target)
       }
       // 立项申请表(2026-10-08 流程图②):审批通过与项目定级是同一步骤的两个动作 ⇒ 走「审批通过 + 定级」弹窗。
       // 其余面板保持原样(意见确认框)。
@@ -14670,7 +14667,7 @@ async function onButton(action) {
           const saved = await saveInlineDraft('保存', { silent: true })
           if (!saved) return
         }
-        return openRdApprove(current.value['编号'] || current.value['单据编号'] || '')
+        return openRdApprove(target)
       }
       // 测试申请单(2026-10-29 用户口径「借鉴前面的立项申请的流程,现在也加上在审批的时候可以
       // 分发对应的负责人去测试之后填写数据记录表」):审批通过与分发测试负责人同一步骤 ⇒ 专用弹窗。
@@ -14679,7 +14676,7 @@ async function onButton(action) {
           const saved = await saveInlineDraft('保存', { silent: true })
           if (!saved) return
         }
-        return openDomApprove(current.value['编号'] || current.value['单据编号'] || '')
+        return openDomApprove(target)
       }
       // 产品变更申请表(2026-11-11):审批通过要**同时落签字与日期**到纸面「批准/签字/日期」三格
       //   ⇒ 专用弹窗（通用 prompt 只有一个意见框，收不到签字/日期）。
@@ -14688,7 +14685,7 @@ async function onButton(action) {
           const saved = await saveInlineDraft('保存', { silent: true })
           if (!saved) return
         }
-        return openChangeApprove(current.value['编号'] || current.value['单据编号'] || '')
+        return openChangeApprove(target)
       }
       const no = current.value['编号'] || current.value['单据编号'] || ''
       try {
@@ -14816,9 +14813,9 @@ async function onButton(action) {
       }
     }
     // 载荷构造抽成函数:确认后要**重发**同一份(第二次必须带上 确认数量差异)
-    const actionPayload = () => (current.value
+    const actionPayload = () => (target || current.value
       ? {
-        编号: current.value['编号'],
+        ...(target ? checkedApproval(target) : { 编号: current.value['编号'] }),
         ...(auditOpinion !== '' ? { 审核意见: auditOpinion } : {}),
         ...(approvalOpinion !== '' ? { 审批意见: approvalOpinion } : {}),
         ...(modifyReason !== '' ? { 修改原因: modifyReason } : {}),
@@ -14950,7 +14947,7 @@ async function onButton(action) {
     // 转ERP 超时不等于失败:服务端可能还在推(金蝶慢),提示"先刷新确认"而不是英文的 timeout 报错
     const erpFail = action === '转ERP' ? erpFailureOutcome(e) : { key: '' }
     if (erpFail.key) { ElMessage.warning(tt(erpFail.key)); return }
-    const msg = engine.errMsg(e) || '按钮执行失败'
+    const msg = approvalError(engine.errMsg(e), tt) || '按钮执行失败'
     // 按钮(保存/提交)被服务端必填拦下时,同样翻到缺失字段所在页并高亮
     focusMissingField(missingKeyFromMessage(msg))
     if (msg.includes('演示环境暂未实现')) ElMessage.info(msg)

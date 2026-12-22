@@ -1,0 +1,11 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+await p.snapshot()
+await p.click('text="检验项目及标准"')
+await p.waitForFunction(()=>document.querySelector('.rsp-page-tab.active')?.innerText.includes('检验项目及标准'))
+console.log((await p.snapshot({scope:'full_page'})).split('\n').filter(l=>/检验项目|从标准库|检验要求|检验依据|字段编辑|表区行序/.test(l)).slice(-9))
+console.log(await p.evaluate(()=>[document.querySelectorAll('.rsp-dt-wrap tbody tr').length,document.querySelectorAll('.rsp-dt-wrap td textarea').length,document.querySelectorAll('.el-message--error').length]))
+await p.cdp('Network.setBlockedURLs',{urls:[]})
+await p.cdp('Network.disable',{})
+await view('dashboard','.tabsbar')
+console.log(await p.evaluate(()=>[document.querySelector('.tabsbar .tab.active')?.innerText,!!document.querySelector('#app').__vue_app__?.config?.globalProperties?.$pinia,!!window.YjNative]))

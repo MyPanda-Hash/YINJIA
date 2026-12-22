@@ -1474,6 +1474,7 @@ public class QueryService {
             for (Map<String, Object> r : jdbc.queryForList(headSql, docNos.toArray())) {
                 headRows.put(String.valueOf(r.get("__no")), r);
             }
+            if ("RD_SPEC_DOC".equals(def.code())) SpecCover.fillLoadedHeads(jdbc, headRows);
         }
 
         Map<String, Map<String, Object>> status = loadStatus(def.code(), docNos);
@@ -1537,7 +1538,15 @@ public class QueryService {
                 doc.put("发起人", realNameOf(submitter));
                 doc.put("发起人账号", submitter);
             }
-            if (st != null && st.get("shr") != null) {
+            if ("审批中".equals(statusText) || "待二级审批".equals(statusText) || "待批准".equals(statusText)) {
+                // 列表和详情使用相同的在途版本，避免审批人旧页面处理了撤回后重新提交的内容。
+                doc.put("审批版本", PendingApproval.version(st));
+            }
+            if ("审批中".equals(statusText) || "待批准".equals(statusText)) {
+                doc.put("审批状态", statusText);
+                doc.put("提交人", st.get("pending_by"));
+                doc.put("提交时间", auditTimeText(st.get("pending_at")));
+            } else if (st != null && st.get("shr") != null) {
                 // 质量单据一族(2026-10-04 起两级审批;2026-11-04 起含出厂检验报告 QC_OQC_REPORT)例外:
                 // 它的「审核人/审核时间」是**表内真值** ——
                 // 一级审批通过时写纸面「审核」格(一级审核人),「批准」另落 审批人。
@@ -1555,11 +1564,6 @@ public class QueryService {
                     doc.put("审核时间", auditTimeText(st.get("shsj")));
                 }
                 doc.put("审批状态", "已通过");
-            } else if ("审批中".equals(statusText) || "待批准".equals(statusText)) {
-                // 待批准（RD_CHANGE 终审节点）同样是在途状态：提交人/提交时间照常下发，列表可筛。
-                doc.put("审批状态", statusText);
-                doc.put("提交人", st.get("pending_by"));
-                doc.put("提交时间", auditTimeText(st.get("pending_at")));
             }
             // 纸面右上「时间」= 提交审批时间戳(含时分;草稿回退首次填写时间) —— 见 DOC_SUBMIT_TIME_PANELS。
             // ⚠ 放在状态分支**之后**:上面「审批中」分支会写一次 auditTimeText(pending_at)(带秒),

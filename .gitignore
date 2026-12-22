@@ -82,6 +82,7 @@ deploy/*.bak
 deploy/*.jar
 # 凭证配置(金蝶 clientId/Secret + 数据库口令,绝不入库;模板见 config.example.json)
 deploy/config.json
+deploy/HSDZ_MES.sale-out-exclusions.json
 deploy/state.json
 deploy/logs/
 deploy/backup/

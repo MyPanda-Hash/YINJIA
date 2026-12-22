@@ -1,0 +1,7 @@
+const task = await useTaskSpace('qc-standards-menu-20261217')
+const page = task.page('p1')
+await page.click('loc=role:button[name="言語切替"]')
+await page.waitForSelector('loc=role:menuitem[name="简体中文"]')
+await page.click('loc=role:menuitem[name="简体中文"]')
+await page.waitForFunction(()=>document.querySelector('.tabsbar .tab.active')?.innerText.includes('来料检验规范（组装）'))
+console.log((await page.snapshot()).split('\n').filter(s=>s.includes('来料检验规范')))

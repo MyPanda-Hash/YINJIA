@@ -1,0 +1,20 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+await p.snapshot()
+const original=await p.evaluate(()=>{const el=[...document.querySelectorAll('.dst-wrap tbody .el-checkbox')][4]?.closest('tr')
+return el&&[el.cells[4].innerText,el.cells[6].innerText,el.cells[10].innerText,el.cells[11].innerText]})
+if(original?.join('/')!=='1/1/1440/0')throw Error('样本已变化')
+await p.click('.dst-wrap tbody .el-checkbox >> nth=4')
+await p.waitForFunction(()=>document.querySelector('.dst-wrap tbody .el-checkbox.is-checked')?.closest('tr')?.cells[10].innerText==='1440')
+console.log('送货单行数、行号、数量、赠品',original)
+await p.evaluate(()=>{const row=document.querySelector('.dst-wrap tbody .el-checkbox.is-checked').closest('tr');row.cells[10].scrollIntoView({block:'nearest',inline:'center'});row.cells[10].setAttribute('data-qa-count','1')})
+await shot('source-qty','[data-qa-count]')
+await p.snapshot()
+await p.click('loc=role:button[name="加入合单"]')
+await p.waitForFunction(()=>document.querySelectorAll('.gl-doc tr.el-table__row').length>0&&!document.querySelector('.gl .el-loading-mask')&&!document.querySelector('.gl-dialog')?.closest('[class*="enter-active"]'))
+console.log('进入合单',await p.evaluate(()=>{
+ const head=document.querySelector('.gl-doc .gl-doc-no')
+ const orig=document.querySelector('.dst-wrap tbody .el-checkbox.is-checked').closest('tr')
+ return {sameOrder:head.innerText.trim()===orig.cells[5].innerText.trim(),sourceCount:document.querySelectorAll('.gl-doc').length,lines:[...document.querySelectorAll('.gl-doc tr.el-table__row')].map(r=>[r.cells[2].innerText,r.querySelector('.el-checkbox')?.classList.contains('is-checked'),r.cells[11].innerText,r.cells[17].querySelector('input')?.value,r.cells[18].querySelector('input')?.value])}
+}))
+console.log((await p.snapshot()).split('\n').filter(t=>t.includes('确定合单生单')).slice(0,2))

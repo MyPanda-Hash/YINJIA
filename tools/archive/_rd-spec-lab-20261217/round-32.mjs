@@ -1,0 +1,10 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+import { shot } from './common.mjs'
+await page.waitForFunction(()=>!document.querySelector('.el-dialog')?.closest('.el-overlay')?.className.includes('enter'))
+await shot(task,page,'dispatch-owner','.el-dialog')
+await page.click('loc=role:button[name="取消"]')
+await page.goto('http://localhost:5173/#/panelx/list/RD_SPEC_DOC')
+await page.waitForSelector('.rsp-cover-fields')
+console.log((await page.snapshot()).split('\n').filter(l=>/客户（项目）|点击选择|产品编号|产品信息|产品规格书/.test(l)).slice(-13))
+console.log(await page.evaluate(()=>[document.querySelector('.approval-side')?.innerText.slice(0,70),document.querySelector('.rsp-cover-fields .rsp-cover-docno-pick')?.outerHTML.slice(0,240),[...document.querySelectorAll('.rsp-cover-fields input, .rsp-cover-fields textarea')].filter(i=>i.value).length]))

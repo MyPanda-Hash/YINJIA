@@ -8,6 +8,7 @@
  * 把这层单独放,页面只做版面;接口口径(参数名/返回键)改一处就够。
  */
 import request from '@core/request'
+import { unwrapStrict } from '@core/panel-engine'
 
 /** 半成品标签二维码 = `物料编码|批次号|重量` —— 只取前两段做定位(重量不参与) */
 export function parseSemiQr(raw) {
@@ -24,14 +25,14 @@ export async function loadUnconfirmed(keyword) {
   const res = await request.get('/px/mix/unconfirmed', {
     params: { keyword: String(keyword || '').trim() || undefined },
   })
-  const body = res?.data && typeof res.data === 'object' ? res.data : res || {}
+  const body = unwrapStrict(res) || {}
   return Array.isArray(body.list) ? body.list : []
 }
 
 /** 确认一张单 → 返回 {单据编号, 确认人, 是否已确认过} */
 export async function confirmDoc(docNo) {
   const res = await request.post('/px/mix/confirm', { 单据编号: String(docNo || '').trim() })
-  return res?.data?.data || res?.data || {}
+  return unwrapStrict(res) || {}
 }
 
 /** 扫半成品码 → 反查混料记录 */
@@ -39,5 +40,5 @@ export async function lookupBySemi(code, batch) {
   const res = await request.get('/px/mix/bySemi', {
     params: { code: String(code || '').trim(), batch: String(batch || '').trim() || undefined },
   })
-  return res?.data?.data || res?.data || {}
+  return unwrapStrict(res) || {}
 }

@@ -1,0 +1,10 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+import { shot } from './common.mjs'
+console.log((await page.snapshot()).split('\n').filter(l=>/按单据|按申请人/.test(l)).slice(-7))
+await shot(task,page,'test-group','.tas-page',365)
+await page.click('loc=role:tab[name*="按单据"]')
+await page.evaluate(async()=>Promise.all(document.getAnimations().filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))))
+console.log((await page.snapshot()).split('\n').filter(l=>/DT-2026|按单据|导出 Excel|checkbox/.test(l)).slice(-22))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.tas-page .el-table__body-wrapper')].filter(e=>e.offsetWidth).map(e=>[e.querySelectorAll('tr').length,e.closest('.el-tab-pane')?.id,e.querySelector('tr')?.innerHTML.slice(0,220)])))
+await shot(task,page,'test-docs','.tas-page',433)

@@ -19,6 +19,8 @@
  *   一行一单反而看不出差异；只有长文本面板需要压。
  */
 
+import { toDateText } from './sheetDateCells.js'
+
 /** 摘要字段剔除清单：系统列与阶段明细列不进卡片 */
 export const PREVIEW_SKIP = new Set([
   '单据编号', '编号', '单据日期', '单据状态', '文档编号', '文件管理人', '密级',
@@ -156,7 +158,8 @@ export function inApplicantScope(row, me, scope, ownerKey = APPLICANT_KEY) {
  *  - mine：申请立项人 === 当前登录人（去首尾空白）；申请人为空的单不算任何人的；
  *  - 登录人姓名为空时 mine 返回空（绝不退化成全量）；
  *  - all：不按人过滤（管理员/代查）；
- *  - 关键字在筛选结果内再收窄：单号 / 客户名 / 申请立项人，大小写无关。
+ *  - 关键字匹配全部表头字段，大小写无关。
+ *  - 立项查询按申请立项日期过滤，其他面板沿用单据日期。
  */
 export function filterApprovalPreview(rows, opts) {
   const o = opts || {}
@@ -166,8 +169,8 @@ export function filterApprovalPreview(rows, opts) {
   // 2026-11-17 新增三个条件（用户口径：参考金蝶「商品列表」的顶部查询栏）
   const status = norm(o.status || '')     // 单据状态：'' = 不限
   const grade = norm(o.grade || '')       // 项目等级：'' = 不限
-  const from = norm(o.dateFrom || '')     // 单据日期 >= from（yyyy-MM-dd，字符串比较即可）
-  const to = norm(o.dateTo || '')         // 单据日期 <= to
+  const from = norm(o.dateFrom || '')
+  const to = norm(o.dateTo || '')
   const ownerKey = o.ownerKey || APPLICANT_KEY
   const list = Array.isArray(rows) ? rows : []
   return list.filter(function (r) {
@@ -175,7 +178,8 @@ export function filterApprovalPreview(rows, opts) {
     if (status && norm(r && r['单据状态']) !== status) return false
     if (grade && norm(r && r['项目等级']) !== grade) return false
     if (from || to) {
-      const d = norm(r && r['单据日期'])
+      // 空白草稿可能早于申请日创建。缺申请日时不拿草稿日期代替。
+      const d = o.panelCode === 'RD_APPROVAL' ? toDateText(r?.['申请立项日期']) : norm(r?.['单据日期'])
       if (!d) return false                      // 没日期的行在"按日期筛"时不参与
       if (from && d < from) return false
       if (to && d > to) return false
@@ -204,18 +208,21 @@ export function filterApprovalPreview(rows, opts) {
  * 而且同名列下有的行是真实流水号（PI-2026-11-0006），语义本身是混的。
  * ⇒ 每类单据按自己的**业务识别字段**排前面，单号退到后面（仍保留，便于对账）。</p>
  *
- * <p>`kind` 只有两档：`text` 普通左对齐 / `num` 右对齐+等宽（等级、数量类）。</p>
+ * <p>`kind` 默认左对齐文本，`num` 为右对齐等宽数字，`status` 为单据状态。</p>
  *
  * @type {Record<string, Array<{key: string, label: string, width?: number, minWidth?: number, kind?: string}>>}
  */
 export const PREVIEW_TABLE_COLUMNS = {
-  // 立项申请：客户 + 项目等级 + 申请人 是"找这张单"的三条线索（沿用卡片时代的登记口径）
+  // 立项申请按纸面立项编号和项目名称识别，保留内部单据编号用于对账和跳转。
   RD_APPROVAL: [
-    { key: '单据编号', label: '单据编号', minWidth: 160 },
-    { key: '单据日期', label: '单据日期', width: 110 },
-    { key: '客户名', label: '客户名', minWidth: 200 },
-    { key: '项目等级', label: '项目等级', width: 90, kind: 'num' },
-    { key: '申请立项人', label: '申请立项人', width: 120 },
+    { key: '文档编号', label: '立项编号', minWidth: 140 },
+    { key: '项目名称', label: '项目名称', minWidth: 136 },
+    { key: '申请立项日期', label: '申请立项日期', width: 120 },
+    { key: '客户名', label: '客户名', minWidth: 176 },
+    { key: '项目等级', label: '项目等级', width: 88, kind: 'num' },
+    { key: '申请立项人', label: '申请立项人', width: 100 },
+    { key: '单据状态', label: '状态', width: 108, kind: 'status' },
+    { key: '单据编号', label: '单据编号', minWidth: 140 },
   ],
   // 产品信息表：产品编号 / 产品名称 / 客户名称 才是识别字段；单据编号排最后（它可能是固定表单号）
   RD_PROD_INFO: [

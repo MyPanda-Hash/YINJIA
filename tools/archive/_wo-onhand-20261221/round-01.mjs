@@ -1,0 +1,6 @@
+const task = await createTaskSpace('wo-onhand-20261221-1453')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/?mobile=0#/prod/plan/woBomSheet')
+await page.waitForFunction(() => document.querySelector('.wbs-table tbody tr') || location.hash.includes('login') || document.querySelector('.wbs-msg-err'), undefined, {timeout:12000}).catch(()=>{})
+console.log(await page.evaluate(() => [location.hash,document.body.innerText.slice(0,90),document.querySelector('.wbs-card')?.innerText.slice(0,180)]))
+console.log((await page.snapshot()).split('\n').filter(line=>/GD-2026-12-0007|语言|登录工厂|密码|账号|进入系统/.test(line)).slice(0,8))

@@ -50,6 +50,7 @@
         top: cardTop + 'px',
         '--fly-pointer-top': cardPointerTop + 'px',
         '--fly-card-max-height': cardMaxHeight + 'px',
+        '--fly-columns': cardColumns.length,
       }"
     >
       <div class="card-body">
@@ -505,8 +506,10 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateCardPosition))
 .fly-card {
   position: absolute;
   left: 100%;
+  /* 先按分组数留足名称宽度，再扣掉侧栏实际宽度和视口右侧留白。 */
+  width: calc(var(--fly-columns) * 236px);
   min-width: 520px;
-  max-width: min(820px, calc(100vw - 210px));
+  max-width: calc(100vw - 100% - 20px);
   max-height: var(--fly-card-max-height, 420px);
   background: var(--t-card-bg);
   border: 1px solid #d5d8dc;
@@ -544,23 +547,25 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateCardPosition))
   border-right-color: #26272e;
 }
 .card-body {
-  display: flex;
-  flex-direction: row;
-  max-height: var(--fly-card-max-height, 420px);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  row-gap: 16px;
+  max-height: calc(var(--fly-card-max-height, 420px) - 2px);
   overflow: auto;
-  padding: 14px 16px 16px;
+  padding: 14px 0 16px;
   border-radius: 5px;
 }
 .card-group {
-  flex: 1;
-  min-width: 180px;
-  display: flex;
-  flex-direction: column;
-  padding: 0 4px;
+  position: relative;
+  min-width: 0;
+  padding: 0 14px;
+  overflow-wrap: anywhere;
 }
-.card-group + .card-group {
-  margin-left: 14px;
-  padding-left: 18px;
+/* 分隔线画在列外，每行首列的线自然落在滚动区域之外。 */
+.card-group::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -1px;
   border-left: 1px dashed #d9dde2;
 }
 .card-group-title {
@@ -569,12 +574,11 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateCardPosition))
   color: var(--t-text-1);
   padding: 2px 0 10px;
   margin-bottom: 2px;
-  white-space: nowrap;
 }
 .dark .card-group-title {
   color: #ddd;
 }
-.dark .card-group + .card-group {
+.dark .card-group::before {
   border-left-color: #45464f;
 }
 .card-items {
@@ -590,8 +594,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateCardPosition))
   color: var(--t-text-1);
   border-radius: 3px;
   cursor: pointer;
-  white-space: nowrap;
-  transition: color 0.15s, background-color 0.15s, padding-left 0.15s;
+  transition: color 0.15s, background-color 0.15s;
   margin-left: calc(var(--card-depth, 0) * 14px);
 }
 .card-item.is-parent {
@@ -602,14 +605,13 @@ onBeforeUnmount(() => window.removeEventListener('resize', updateCardPosition))
   font-size: 13px;
 }
 .card-item span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 0;
+  text-wrap: balance;
 }
 .dark .card-item {
   color: #ccc;
 }
 .card-item:hover {
-  padding-left: 8px;
   background: var(--t-hover-bg);
   color: var(--t-primary);
 }

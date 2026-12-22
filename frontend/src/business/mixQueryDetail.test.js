@@ -31,7 +31,8 @@ const docRows = SERVICE.slice(SERVICE.indexOf('public Map<String, Object> docRow
 const lookup = SERVICE.slice(SERVICE.indexOf('public Map<String, Object> semiLookup'))
 
 test('投料明细:比例 / 规格 / 单位 / 合计 都要显示(用户报「如比例那些」)', () => {
-  assert.doesNotMatch(tpl, /配方比例|本锅应投比例|实际投料比例|MixWeighHistory/)
+  assert.match(tpl, /v-if="l\.配方比例".*工艺比例/, '有配方比例快照时单列工艺比例')
+  assert.doesNotMatch(tpl, /本锅应投比例|实际投料比例|MixWeighHistory/)
   for (const k of ['添加比例', '应投重量', '实投重量', '物料批次', '规格型号']) {
     assert.ok(tpl.includes(`'${k}'`) || tpl.includes(k), `明细里必须出现「${k}」`)
   }

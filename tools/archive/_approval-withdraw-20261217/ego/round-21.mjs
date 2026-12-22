@@ -1,0 +1,7 @@
+const task = await useTaskSpace('approval-withdraw-20261217-1607')
+const page = task.page('p1')
+if(await page.evaluate(()=>!!document.querySelector('.el-message-box')?.offsetWidth)) await page.click('loc=role:button[name="キャンセル"]')
+await page.click('loc=role:button[name="言語切替"]')
+await page.click('loc=role:menuitem[name="简体中文"]')
+await page.waitForFunction(()=>document.querySelector('[data-action="withdraw-approval"]')?.innerText==='撤回审批')
+console.log(await page.evaluate(()=>[document.body.innerText.includes('撤回验证 B'),document.body.innerText.includes('审批中')]))

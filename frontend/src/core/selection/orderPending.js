@@ -87,6 +87,6 @@ export function occupiedTip(row, tt) {
     `${tt('已生单未转ERP')} ${p.occ === null || p.occ === undefined || p.occ === '' ? 0 : p.occ}`,
   ]
   if (p.docs) parts.push(`${tt('占用单据')} ${p.docs}`)
-  parts.push(tt('余量已被未转ERP的采购入库单占满，不能再收；先把这些单转ERP或作废'))
+  if (p.occupied) parts.push(tt('余量已被未转ERP的采购入库单占满，不能再收；先把这些单转ERP或作废'))
   return parts.join('；')
 }

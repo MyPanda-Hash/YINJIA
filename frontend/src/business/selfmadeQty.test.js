@@ -33,9 +33,10 @@ test('打印重量必须是有效正数，精度最多 4 位，保留大数末�
   assert.equal(printWeight('99999999999999.9999'), '99999999999999.9999')
 })
 
-test('二维码 = 材料名#主批次#本次重量，拒绝缺段或多段', () => {
+test('二维码允许材料名包含 #，仍拒绝缺段和含 # 的主批次', () => {
   assert.equal(selfmadeQrText(' BK1-D/10 ', ' 261025 ', '12.5000'), 'BK1-D/10#261025#12.5')
-  for (const [code, batch] of [['', 'B'], ['A', ''], ['A#1', 'B'], ['A', 'B#1']]) {
+  assert.equal(selfmadeQrText('A#1', 'B', 1), 'A#1#B#1')
+  for (const [code, batch] of [['', 'B'], ['A', ''], ['A', 'B#1']]) {
     assert.equal(selfmadeQrText(code, batch, 1), '')
   }
 })

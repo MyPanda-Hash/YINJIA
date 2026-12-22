@@ -45,7 +45,7 @@ public class WoBomSheetService {
      * @param id          行id(= {@code plang.id},临时 BOM {@code wo_bom.工单行id} 认的就是它)
      * @param productCode 产品编码({@code plang.dm})
      * @param spec        产品规格({@code plang.gg})
-     * @param planQty     排产数量({@code plang.pl_sl};混料基数就乘它)
+     * @param planQty     工单行的成品排产数量({@code plang.pl_sl})，混料另按配方和成型工序折算
      */
     public record Line(long id, String woNo, int lineNo, String productCode, String productName,
                        String spec, double planQty) { }
@@ -142,7 +142,7 @@ public class WoBomSheetService {
         out.put("需求基数", 0d);
         out.put("超额数量", "");
         out.put("明细", rows);
-        out.put("纸面", sheet(line, KIND_ASM, bom, null, null, 0d, ""));
+        out.put("纸面", sheet(line, KIND_ASM, bom, null, null, 0d));
         if (rows.isEmpty()) {
             out.put("可打印", false);
             out.put("提示", "当前产品未维护组装物料清单");
@@ -187,17 +187,16 @@ public class WoBomSheetService {
         if (semi != null) {
             String semiNo = trim(semi.get("子件编码"));
             double perUnit = dbl(semi.get("标准用量"));
-            base = round4(line.planQty() * perUnit);
-            // 取混料清单:@link MixBomService#of 在「清单被『删除单据』作废、行还在」时会抛
-            // IllegalStateException(带一句"已被删除,不能再取料"的人话)。预览是只读动作,
-            // 这里把它降级成**提示**(不把整页打成 500),打印仍会被「可打印=false」挡住。
+            // 清单失效、缺单位或误差配置错误时保留具体原因，预览仍可打开，打印受限。
             String mixErr = "";
             try {
                 mix = mixBom.of(semiNo);
             } catch (IllegalStateException e) {
                 mix = new MixBomService.Doc("", "", "", "", "", "", List.of());
-                mixErr = "混料物料清单已作废";
+                mixErr = trim(e.getMessage()).replace(MixBomService.INVALID_TOLERANCE, "投料误差配置无效");
+                if (mixErr.isEmpty()) mixErr = "混料物料清单已作废";
             }
+            base = mixBom.demandBase(line.id(), mix, line.planQty(), perUnit);
             if (stop.isEmpty()) {
                 if (!mixErr.isEmpty()) {
                     stop = mixErr;
@@ -216,21 +215,19 @@ public class WoBomSheetService {
                         r.put("规格型号", trim(m.get("规格型号")));
                         r.put("单位", trim(m.get("单位")));
                         r.put("添加比例", trim(m.get("添加比例")));
-                        r.put("标准用量", fmt(unitUse));
-                        // 本工单应配量 = 半成品需求基数 × 单支标准用量(标准用量已含超额、已按存货单位换算)
-                        r.put("应配量", fmt(round4(base * unitUse)));
+                        r.put("标准用量", plain(unitUse));
+                        r.put("应配量", fmt(MixBomService.netRequirement(unitUse, base)));
                         rows.add(r);
                     }
                 }
             }
         }
-        String overage = overageOf(mix);
         Map<String, Object> semiView = semi == null ? null : semiView(semi);
         out.put("半成品", semiView);
         out.put("需求基数", base);
-        out.put("超额数量", overage);
+        out.put("超额数量", ""); // 兼容旧接口，操作员预览与打印均不下发投料误差。
         out.put("明细", rows);
-        out.put("纸面", sheet(line, KIND_MIX, asm, semiView, mix, base, overage));
+        out.put("纸面", sheet(line, KIND_MIX, asm, semiView, mix, base));
         if (!stop.isEmpty()) {
             out.put("可打印", false);
             out.put("提示", stop);
@@ -278,16 +275,6 @@ public class WoBomSheetService {
         return v;
     }
 
-    /** 混料清单的「超额数量%」(表头展示用;清单里逐行存,取第一行 —— 同一张清单各行一致) */
-    private static String overageOf(MixBomService.Doc mix) {
-        if (mix == null || mix.lines() == null) return "";
-        for (Map<String, Object> m : mix.lines()) {
-            String v = trim(m.get("超额数量"));
-            if (!v.isEmpty()) return v;
-        }
-        return "";
-    }
-
     private static Map<String, Object> base(Line line, String kind) {
         Map<String, Object> wo = new LinkedHashMap<>();
         wo.put("行id", line.id());
@@ -316,7 +303,7 @@ public class WoBomSheetService {
 
     private static Map<String, Object> sheet(Line line, String kind, WorkOrderBomService.Bom bom,
                                              Map<String, Object> semi, MixBomService.Doc mix,
-                                             double base, String overage) {
+                                             double base) {
         boolean isMix = KIND_MIX.equals(kind);
         String product = join(line.productCode(), line.productName());
         List<Map<String, Object>> head = new ArrayList<>();
@@ -329,7 +316,6 @@ public class WoBomSheetService {
             head.add(put("半成品需求基数", fmt(base)));
             head.add(put("混料清单单号", mix == null ? "" : mix.docNo()));
             head.add(put("版本号", mix == null ? "" : mix.version()));
-            head.add(put("超额比例", overage.isEmpty() ? "" : overage + "%"));
         } else {
             head.add(put("产品编码", line.productCode()));
             head.add(put("产品名称", line.productName()));
@@ -417,8 +403,8 @@ public class WoBomSheetService {
         return s.isEmpty() ? "0" : s;
     }
 
-    private static double round4(double v) {
-        return BigDecimal.valueOf(v).setScale(4, RoundingMode.HALF_UP).doubleValue();
+    private static String plain(double v) {
+        return BigDecimal.valueOf(v).stripTrailingZeros().toPlainString();
     }
 
     private static String join(String a, String b) {

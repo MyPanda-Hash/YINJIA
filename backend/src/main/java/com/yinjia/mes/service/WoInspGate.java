@@ -137,7 +137,7 @@ public final class WoInspGate {
      * @param legacy    **存量兜底**(该行还没有任何已审核报工)—— 放行,但界面要标注
      * @param reason    话术(放行为空串;不放行 = 拦截原因,界面直接显示)
      * @param moldDone  成型已审核完工量
-     * @param moldPlan  成型工序计划量(= 本行排产数量 × 该道换算率;取不到为 0)
+     * @param moldPlan  成型工序计划量（一切多按整根计，取不到为 0）
      * @param mode      本次判定用的强度档位(OFF/WARN/BLOCK)
      */
     public record Status(boolean allowed, boolean warn, boolean exempt, boolean legacy, String reason,
@@ -365,7 +365,7 @@ public final class WoInspGate {
             boolean hasMoldStep = !route.isEmpty() && moldRoutes.contains(route);
             double done = moldDone.getOrDefault(e.getKey(), 0d);
             double plan = hasMoldStep
-                    ? round(num(r.get("排产数量")) * moldRate.getOrDefault(route, 1d)) : 0d;
+                    ? round(FormingPlan.qty(GATE_OP, num(r.get("排产数量")), moldRate.getOrDefault(route, 1d))) : 0d;
             // 免门禁:未绑路线 / 路线里没有「成型」—— 任何档位下都放行(否则这些工单永远开不出单)
             if (!hasMoldStep) {
                 out.put(e.getKey(), new Status(true, false, true, false, REASON_EXEMPT_NO_ROUTE,
@@ -432,47 +432,15 @@ public final class WoInspGate {
      * `GD-2026-10-0007#1` 有 161 件成型报工,它算出来是 **0**,而门禁算出来是 **161**
      * ⇒ 「工序进度」与「门禁」对同一事实给出相反答案。凡按行 id 关联的地方都必须走这一份。</p>
      *
-     * @param rowId `plang.id`(工单行 id);传 null/0 时退化为「工单号 + 工序」的整单口径
+     * @param rowId 工单行 id，行不明确时没有可用的已审数量
      */
     public static double reportedQty(JdbcTemplate jdbc, String wo, Long rowId, String op) {
         if (wo == null || wo.isBlank() || op == null || op.isBlank()) return 0;
-        int xc = 0;
-        String batch = "";
-        boolean rowExists = false;
-        if (rowId != null && rowId > 0) {
-            List<Map<String, Object>> r = jdbc.queryForList(
-                    "SELECT ISNULL(pl_xc,0) AS xc, ISNULL([批次号],N'') AS batch FROM dbo.plang"
-                            + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", rowId);
-            if (!r.isEmpty()) {
-                rowExists = true;
-                xc = (int) num(r.get(0).get("xc"));
-                batch = str(r.get(0).get("batch"));
-            }
-        }
-        List<Object> args = new ArrayList<>();
-        args.add(wo.trim());
-        args.add(op);
-        StringBuilder cond = new StringBuilder();
-        if (rowExists) {                                       // ① 有效行 id 锚定(悬空 plang_id 必须落空)
-            cond.append(" OR pc.plang_id=?");
-            args.add(rowId);
-        }
-        if (xc > 0) {                                          // ② 工单行号(审核时写定,最可靠)
-            cond.append(" OR ISNULL(s.[工单行号],0)=?");
-            args.add(xc);
-        }
-        if (!batch.isEmpty()) {                                // ③ 批次兜底(空批次不比,防 ''='' 恒真)
-            cond.append(" OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'')=?)");
-            args.add(batch);
-        }
-        if (cond.length() == 0) return 0;
+        if (rowId == null || rowId <= 0) return 0;
         Double d = jdbc.queryForObject(
-                "SELECT ISNULL(SUM(ISNULL(s.sl,0)),0) FROM dbo.scjl s"
-                        + " LEFT JOIN dbo.plang_pc pc ON pc.id = s.gd_id"
-                        + " WHERE s.gldh=? AND s.gxdm=? AND ISNULL(s.wgzt,'N')='Y'"
-                        + "   AND ISNULL(s.asp_cancel,'N')<>'Y'"
-                        + "   AND (1=0" + cond + ")",
-                Double.class, args.toArray());
+                "SELECT ISNULL(SUM(ISNULL(s.sl,0)),0) FROM dbo.scjl s JOIN dbo.plang p ON p.pl_no=s.gldh"
+                        + " WHERE s.gldh=? AND s.gxdm=? AND p.id=? AND ISNULL(p.asp_cancel,'N')<>'Y' AND "
+                        + WoReportService.APPROVED_ON_ROW, Double.class, wo.trim(), op, rowId);
         return d == null ? 0 : round(d);
     }
 

@@ -266,9 +266,38 @@ test('产品信息表的预览列以业务字段为主，单据编号退到最�
   assert.equal(keys[keys.length - 1], '单据编号', '单据编号退到最后一列（仍保留，便于对账）')
 })
 
-test('立项申请沿用客户/等级/申请人三条找单线索', () => {
-  const keys = previewColumnsOf('RD_APPROVAL', '申请立项人').map((c) => c.key)
-  assert.deepEqual(keys, ['单据编号', '单据日期', '客户名', '项目等级', '申请立项人'])
+const application = {
+  单据编号: 'LXA-5', 单据日期: '2026-12-12', 文档编号: 'C-012026121701',
+  项目名称: 'C3项目', 申请立项日期: '2026-12-17', 申请立项人: '张三', 单据状态: '审批中',
+}
+
+test('立项查询按纸面列出立项编号、项目名称和申请日期，保留独立的单据编号', () => {
+  const cols = previewColumnsOf('RD_APPROVAL', '申请立项人')
+  assert.deepEqual(cols.map((c) => c.label),
+    ['立项编号', '项目名称', '申请立项日期', '客户名', '项目等级', '申请立项人', '状态', '单据编号'])
+  assert.deepEqual(cols.map((c) => previewCellText(application, c.key)),
+    ['C-012026121701', 'C3项目', '2026-12-17', '', '', '张三', '审批中', 'LXA-5'])
+})
+
+test('立项查询可按立项编号、项目名称或内部单号找到同一行', () => {
+  const rows = [application, { 单据编号: 'LXA-6', 文档编号: 'C-012026121702', 项目名称: 'C4项目' }]
+  for (const keyword of ['c-012026121701', 'C3项目', 'LXA-5']) {
+    assert.deepEqual(filterApprovalPreview(rows, { panelCode: 'RD_APPROVAL', scope: 'all', keyword }), [application])
+  }
+})
+
+test('立项查询的日期区间按申请日匹配，空日期不回退到建单日，其他面板沿用单据日期', () => {
+  const blank = { 单据编号: 'LXA-6', 单据日期: '2026-12-17' }
+  const rows = [application, blank]
+  const opts = { panelCode: 'RD_APPROVAL', scope: 'all' }
+  const range = { dateFrom: '2026-12-17', dateTo: '2026-12-17' }
+  assert.deepEqual(filterApprovalPreview(rows, opts), rows)
+  assert.equal(previewCellText(blank, '申请立项日期'), '')
+  assert.deepEqual(filterApprovalPreview(rows, { ...opts, ...range }), [application])
+  assert.deepEqual(filterApprovalPreview(rows, { ...opts, dateTo: '2026-12-12' }), [])
+  assert.deepEqual(filterApprovalPreview(rows, { ...opts, ...range, panelCode: 'RD_PLAN' }), [blank])
+  const legacy = { ...application, 申请立项日期: '2026/12/17' }
+  assert.deepEqual(filterApprovalPreview([legacy], { ...opts, ...range }), [legacy])
 })
 
 test('未登记的面板退回最小集（单号/日期/归属人），不会渲染出空表头', () => {
@@ -426,6 +455,8 @@ test('㉟ 全屏浮层：项目等级按数据显隐、默认范围按数据判�
     '默认范围必须走 defaultPreviewScope（纯函数，有单测）')
   // 列配置跟随面板（未登记走兜底）
   assert.match(overlay, /previewColumnsOf\(props\.panelCode, props\.ownerKey\)/)
+  assert.match(overlay, /filterApprovalPreview\(props\.rows, \{\s*panelCode: props\.panelCode,/,
+    '筛选要接收面板码，立项申请才能按申请立项日期查询')
   // 单号列别名兜底（X烧结/共享文件库没有「单据编号」字段）
   assert.match(overlay, /previewCellText\(row, c\.key\)/)
   // 全屏表格的行键不能写死「单据编号」（注释里可以提到，属性上不许）

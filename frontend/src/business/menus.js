@@ -98,14 +98,14 @@ export const menuTree = [
             // 2026-12-10 用户口径:「为当前的三个试验记录汇总表增加一个分类(数据记录表和实验室使用记录表
             //   这种分类),不是为这三个汇总表增加列」⇒ 三张汇总页从「实验室使用记录表」里抽出,
             //   单独成一列卡片(名称按用户 2026-12-10 追加口径定为「使用记录汇总表」)。
-            // 只动**菜单分组**:页面/路由/面板码一个字节没改 ——
-            //   · 测试申请汇总表复用 RD_DOM_TEST 的查看权(与测试申请单同一行授权);
+            //   · 测试申请、加标水汇总表各自复用原单据的查看权；
             //   · 设备使用汇总表 = 页面级虚拟面板 EQUIP_SUMMARY;
             //   · 仪器使用汇总表 = 页面级虚拟面板 INSTR_SUMMARY。
             code: 'rdSummary', title: '使用记录汇总表', icon: 'DataAnalysis', children: [
               { code: 'rdTestApplySummary', title: '测试申请汇总表', path: '/qc/testApplySummary', panelCode: 'RD_DOM_TEST', icon: 'DataAnalysis' },
               { code: 'rdEquipSummary', title: '设备使用汇总表', path: '/rd/equipSummary', panelCode: 'EQUIP_SUMMARY', icon: 'DataAnalysis' },
               { code: 'rdInstrSummary', title: '仪器使用汇总表', path: '/rd/instrSummary', panelCode: 'INSTR_SUMMARY', icon: 'DataAnalysis' },
+              { code: 'rdSpikeWaterSummary', title: '加标水配置记录汇总表', path: '/rd/spikeWaterSummary', panelCode: 'RD_SPIKE_WATER', icon: 'DataAnalysis' },
             ],
           },
         ],
@@ -718,19 +718,15 @@ export const menuTree = [
       {
         // 原来料品质按用途分组。沿用各入口的权限、路由和操作，菜单快照由 20261216 迁移定向调整。
         code: 'qcStandards', title: '检验规范', children: [
-          { code: 'qcAssemblySpec', title: '来料检验规范（组装）', path: '/qc/assemblySpec', icon: 'FolderOpened', panelCode: 'RD_SHARE_FILE' },
-          { code: 'qcMaterialSpec', title: '来料检验规范（材料）', path: '/qc/materialSpec', icon: 'FolderOpened', panelCode: 'RD_SHARE_FILE' },
-          { code: 'qcInspReq', title: '来料检验要求', path: '/panelx/list/QC_INSP_REQ', icon: 'Grid', panelCode: 'QC_INSP_REQ' },
-          { code: 'qcInspReqSeries', title: '来料检验要求（系列）', path: '/panelx/list/QC_INSP_REQ_SERIES', icon: 'Grid', panelCode: 'QC_INSP_REQ_SERIES' },
+          { code: 'qcInspReq', title: '来料检验规范（组装）', path: '/panelx/list/QC_INSP_REQ', icon: 'Grid', panelCode: 'QC_INSP_REQ' },
+          { code: 'qcInspReqSeries', title: '来料检验规范（材料）', path: '/panelx/list/QC_INSP_REQ_SERIES', icon: 'Grid', panelCode: 'QC_INSP_REQ_SERIES' },
         ],
       },
       {
         code: 'qcMonitoring', title: '流程监控及数据汇总', children: [
           { code: 'qcFlowMonitor', title: '来料品质流程监控（外部来料）', path: '/qc/flowMonitor', icon: 'DataLine', panelCode: 'QC_FLOW' },
-          { code: 'qcInspRecDetail', title: '检验数据记录明细表', path: '/panelx/list/QC_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_INSP_REC_DETAIL' },
-          { code: 'qcSelfInspRecDetail', title: '检验数据记录明细表（自制）', path: '/panelx/list/QC_SELF_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
-          { code: 'qcIncomingSummary', title: '检验数据汇总表（外部来料）', path: '/qc/incomingSummary', icon: 'DataAnalysis', panelCode: 'QC_INSP_REC_DETAIL' },
-          { code: 'qcSelfSummary', title: '检验数据汇总表（自制）', path: '/qc/selfSummary', icon: 'DataAnalysis', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
+          { code: 'qcInspRecDetail', title: '检验数据汇总表（外部来料）', path: '/panelx/list/QC_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_INSP_REC_DETAIL' },
+          { code: 'qcSelfInspRecDetail', title: '检验数据汇总表（自制）', path: '/panelx/list/QC_SELF_INSP_REC_DETAIL', icon: 'Tickets', panelCode: 'QC_SELF_INSP_REC_DETAIL' },
         ],
       },
       {

@@ -1,0 +1,7 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-query-1217-1309')
+const page = task.page('p1')
+if(!await page.evaluate(()=>location.origin==='http://127.0.0.1:8090'&&document.body.innerText.includes('YINJIA-MES·测试库')))throw Error('仅限已核验有可复用草稿的本机测试库')
+await page.click('text="立项查询"')
+await page.waitForFunction(()=>document.querySelector('.apv-panel .apv-table tbody tr'))
+console.log((await page.snapshot()).split('dialog "立项查询"').pop().slice(0,940))
+console.log(await page.evaluate(()=>[document.querySelector('.apv-count').innerText,[...document.querySelectorAll('.apv-scope label')].map(e=>[e.innerText,e.className]),document.querySelector('.apv-search input').outerHTML.slice(0,140)]))

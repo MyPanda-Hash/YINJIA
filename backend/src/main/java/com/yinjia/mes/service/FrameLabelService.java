@@ -72,6 +72,8 @@ public class FrameLabelService {
         int count = Integer.parseInt(input.张数());
         if (input.半成品件id()<=0 || input.请求号()==null || !input.请求号().matches("[a-zA-Z0-9-]{12,80}"))
             throw new IllegalArgumentException("请重新扫描混料标识卡");
+        // 只限制新灌料登记。查看和补打原框标仍沿用原批次与原单号。
+        ProductionOrderGuard.requireActive(jdbc, MixData.trim(input.工单号()), input.工单行号());
         // 数据库事务锁覆盖跨实例并发，提交或回滚自动释放。所有工单共用当日流水。
         // 直接在去重查询中取写锁，SQL Server 隐式事务也能在首次读表时建立事务。
         if (!jdbc.queryForList("SELECT TOP 1 id FROM dbo.wo_frame_label WITH (TABLOCKX,HOLDLOCK)"

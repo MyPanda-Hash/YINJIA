@@ -108,6 +108,28 @@ test('② 已提交待审批:卡在"审批通过",并落出提交人与提交时
   assert.equal(f.stuckDays, 1)
 })
 
+test('本人撤回立项后重新等待填写，重提仅显示新一轮的提交时间', () => {
+  const trail = [t('SUBMIT', '2026-10-10 10:00:00', 'zhangsan'), t('WITHDRAW', '2026-10-10 10:05:00', 'zhangsan')]
+  const before = buildFlow(ap({ trail }), {}, NOW)
+  assert.equal(before.currentKey, 'applyFilled')
+  assert.equal(stepOf(before, 'applyFilled').at, '')
+  trail.push(t('SUBMIT', '2026-10-10 10:10:00', 'zhangsan'))
+  const after = buildFlow(ap({ trail, approvalStatus: st({ pending: 'Y' }) }), {}, NOW)
+  assert.equal(after.currentKey, 'applyApprove')
+  assert.equal(stepOf(after, 'applyFilled').at, '2026-10-10 10:10:00')
+})
+
+test('实施计划撤回后等待重新提交，已归档的立项保持完成', () => {
+  const p = fullProject({ progressRows: [] })
+  p.plans[0].status = st()
+  p.trail.pop()
+  p.trail.push(t('WITHDRAW', '2026-10-12 09:35:00', 'cp', 'RD_PLAN'))
+  const flow = buildFlow(p, {}, NOW)
+  assert.equal(flow.currentKey, 'planSubmit')
+  assert.equal(stepOf(flow, 'planSubmit').at, '')
+  assert.equal(stepOf(flow, 'applyFilled').at, '2026-10-10 09:30:00')
+})
+
 test('③ 已审批通过但没定级分发:卡在"定级分发",待办人=本单审批人', () => {
   const f = buildFlow(ap({
     approvalStatus: st({ shr: 'admin', shsj: '2026-10-19 10:00:00', archived: 'Y', archivedAt: '2026-10-19 10:00:00' }),

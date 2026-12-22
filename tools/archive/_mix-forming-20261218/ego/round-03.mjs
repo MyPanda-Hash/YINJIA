@@ -1,0 +1,12 @@
+const task = await useTaskSpace('mix-forming-20261218-1237')
+const page = task.page('p1')
+const fs = await import('node:fs/promises')
+const root = 'D:/workspace/yinjia'
+const guide = await fs.readFile(root + '/.dsh/skills/ego-browser-default/SKILL.md', 'utf8')
+const [,user,pass] = guide.match(/账号 `([^`]+)` \/ `([^`]+)`/)
+if (!(await page.evaluate(()=>document.querySelector('form')?.innerText.includes('测试库')))) throw Error('请选择测试库')
+await page.fill('input[placeholder="请输入登录账号"]',user)
+await page.fill('input[placeholder="请输入登录密码"]',pass)
+await page.click('loc=role:button[name="进入系统"]')
+await page.waitForFunction(()=>!document.querySelector('form') || !!document.querySelector('.el-message'),undefined,{ timeout:10000 }).catch(()=>{})
+console.log(await page.evaluate(()=>({path:location.hash,tip:document.querySelector('.el-message')?.innerText})))

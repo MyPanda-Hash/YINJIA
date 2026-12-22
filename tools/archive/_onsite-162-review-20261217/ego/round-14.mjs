@@ -1,0 +1,12 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+await p.snapshot()
+const choice=await p.evaluate(()=>[...document.querySelectorAll('.dst-wrap .el-table__row')].filter(r=>r.cells.length===14)[1]?.cells[10]?.innerText)
+if(choice!=='3000')throw Error('本轮只读样本第一项数量与现场变化')
+await p.click('.dst-wrap .el-table__row .el-checkbox >> nth=1')
+await p.waitForSelector('.dst-wrap .el-checkbox.is-checked')
+console.log('送货',choice,await p.evaluate(()=>document.querySelectorAll('.dst-wrap tbody .el-checkbox.is-checked').length))
+await p.snapshot()
+await p.click('loc=role:button[name="加入合单"]')
+await p.waitForSelector('.gl-doc',{timeout:5300}).catch(()=>{})
+console.log('实测',await p.evaluate(()=>({dialogs:[...document.querySelectorAll('.el-dialog')].filter(e=>e.offsetWidth).map(e=>e.className),num:document.querySelectorAll('.gl-doc').length,columns:[...document.querySelectorAll('.gl-doc th')].map(th=>th.innerText),lines:[...document.querySelectorAll('.gl-doc .el-table__row')].map(t=>[...t.querySelectorAll('.el-input-number input')].map(i=>[i.value,i.disabled])),alert:[...document.querySelectorAll('.el-message')].map(t=>t.innerText.slice(0,24))})))

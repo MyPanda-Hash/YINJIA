@@ -98,18 +98,9 @@ export function woQrText(wo) {
 }
 
 /**
- * 成型生产任务单「成型折算后数量」= 该行**成型工序折算后的计划量**
- * (= 本行排产数量 × 成型换算率;与工序进度/看板/报工封顶同一算式)。
- *
- * <p>🔴 2026-11-15 修(用户截图:GD-2026-11-0028 成型 0.5,纸面却印 50):
- *   原来两个打印入口都直接印「排产数量」(成品口径)⇒ 成型换算率 ≠ 1 的单打出来是成品数,
- *   与实际要生产的成型件数不符。现统一走本函数:
- *   <ol>
- *     <li>有 `/px/processTask/detail` 的工序步骤(计划合计 = 行排产数量、成型.计划量 = 折算后量)
- *         ⇒ 排产数量 × (成型计划量 ÷ 计划合计);</li>
- *     <li>取不到 detail,但该行**当前工序就是成型** ⇒ 用「当前工序计划量」(后端已按台账/算式算好);</li>
- *     <li>都没有(切炭/装箱行,或老接口)⇒ 退回排产数量(不折算,行为与旧版一致)。</li>
- *   </ol>
+ * 生产工单、工单排产两个打印入口都按工单行 id 取详情。
+ * 成型计划量已逐行进整，直接打印，不能再用它与计划合计的比值反推换算率。
+ * 详情取不到时沿用当前成型工序计划量、排产数量的回退顺序。
  *
  * @param row    工单行(用 排产数量 / 当前工序 / 当前工序计划量)
  * @param detail `/px/processTask/detail` 的 data(可空)
@@ -118,10 +109,9 @@ export function woQrText(wo) {
 export function moldPlanQty(row, detail) {
   const plan = Number((row && row['排产数量']) || 0)
   const steps = (detail && detail['工序步骤']) || []
-  const total = Number((detail && detail['计划合计']) || 0)
   const st = steps.find((x) => x && x['工序'] === '成型')
   const q = Number((st && st['计划量']) || 0)
-  if (total > 0 && q > 0 && plan > 0) return Math.round(plan * (q / total) * 10000) / 10000
+  if (q > 0) return q
   if (row && row['当前工序'] === '成型' && Number(row['当前工序计划量'] || 0) > 0) {
     return Number(row['当前工序计划量'])
   }
@@ -414,8 +404,8 @@ export function deliveryNoteHtml(doc, lines, opts) {
   return puSheetCss(opts)
     + '<style>.head .info .address{grid-column:1/-1}.receipt{margin:9px 0 0;font-size:13px;break-inside:avoid}'
     + '.receipt span{display:inline-block;width:150px;border-bottom:1px solid;min-height:1em}'
-    + 'th:first-child{width:6%}th:nth-child(2){width:17%}th:nth-child(5){width:18%}th:nth-child(6){width:7%}'
-    + 'th:nth-child(7){width:10%}tr{break-inside:avoid}</style>'
+    + 'th:first-child{width:6%}th:nth-child(2){width:17%}th:nth-child(3){width:13%}th:nth-child(4){width:12%}'
+    + 'th:nth-child(5){width:18%}th:nth-child(6){width:7%}th:nth-child(7){width:10%}th:nth-child(8){width:17%}tr{break-inside:avoid}</style>'
     + '<h1>送货单</h1>'
     + '<div class="head"><div class="info">'
     + `<span class="f">供应商名称：<span class="v">${esc(doc['供应商'] || doc['供应商名称'])}</span></span>`

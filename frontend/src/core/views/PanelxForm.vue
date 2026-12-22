@@ -16,6 +16,10 @@
             </template>
           </el-dropdown>
         </span>
+        <span v-if="showWithdraw" class="tb-group">
+          <button type="button" class="tb-main withdraw-btn" data-action="withdraw-approval"
+            :disabled="withdrawing || saving" @click="onButton('撤回审批')">{{ tt('撤回审批') }}</button>
+        </span>
         <span class="tb-group">
           <span v-if="!embedded" class="tb-main back" @click="back">{{ tt('返回') }}</span>
         </span>
@@ -407,6 +411,8 @@ import { sumKeepScale } from '@core/panel/sumTotals'
 import RefPickDialog from './RefPickDialog.vue'
 import FileAttachCell from './FileAttachCell.vue'
 import ApprovalHistoryDialog from './ApprovalHistoryDialog.vue'
+import { useApprovalWithdrawal } from './useApprovalWithdrawal.js'
+import { approvalError, approvalIdentity, approvalTarget, isApprovalDecision } from '@core/panel/approvalAction.js'
 import SelectVoucherDialog from './SelectVoucherDialog.vue'
 import PurInMultiWhDialog from './PurInMultiWhDialog.vue'
 import ImportDialog from './ImportDialog.vue'
@@ -467,6 +473,9 @@ function isFrontPage() {
 }
 
 const form = reactive({})
+const { visible: showWithdraw, busy: withdrawing, withdraw: withdrawApproval } = useApprovalWithdrawal(
+  panelCode, () => (isEdit.value && !loading.value ? form : null), load,
+)
 /**
  * 单号旁的「来源」提示(2026-11-11 第三版:「**不需要跳转**」—— 纯提示,点了没反应)。
  * 取表头两条隐藏列(`来源` = 来源面板名,`来源单号` = 那张单的编号);
@@ -775,8 +784,9 @@ function confirmSelect() {
   applyCalc()
 }
 const status = computed(() => form['单据状态'] || '草稿')
-// 单据=草稿可编辑；基础档案（存货/部门等）状态为 启用/停用 同样可编辑（增行/改字段/保存）
-const editable = computed(() => !isEdit.value || status.value === '草稿' || status.value === '启用' || status.value === '停用')
+// 再审批撤回后恢复“修改中”，编辑、送审口径与纸面一致。
+const canSubmit = computed(() => ['草稿', '修改中'].includes(status.value))
+const editable = computed(() => !isEdit.value || canSubmit.value || status.value === '启用' || status.value === '停用')
 
 /** 附件上传闸门(与 PanelxList 同口径 2026-09-20):**凡配了附件列位的单据,已审核/已完成也允许补附件**
  *  (佐证材料,只写附件列与 yj_attachment,不动业务字段;金蝶同步进来的订单本来就是已审核);仅「已作废」禁止 */
@@ -849,7 +859,8 @@ function isDisabled(action) {
     取消中止: s !== '已中止',
     修改: !['已审核', '生产中', '已完工'].includes(s) || !isEdit.value,
     审批情况: false,
-    提交审批: s !== '草稿' || !isEdit.value,
+    撤回审批: !showWithdraw.value || withdrawing.value || saving.value,
+    提交审批: !canSubmit.value || !isEdit.value,
     审批通过: !['审批中', '待二级审批'].includes(s) || !isEdit.value,
     审批驳回: !['审批中', '待二级审批'].includes(s) || !isEdit.value,
     扫描填单: false,
@@ -1346,6 +1357,8 @@ async function onButton(action) {
   // 2026-08-25：灰按钮（disabled）点击不执行；
   // 2026-10-13：改为「不执行 + 说清为什么点不动」(与列表页同口径)
   if (isDisabled(action)) { warnDisabled(action); return }
+  if (action === '撤回审批') return withdrawApproval()
+  const target = isApprovalDecision(action) ? approvalTarget(panelCode.value, form) : null
   // 转ERP 未结束前再点一律拦下(2026-11-12 客户报障「点两下生成两个入库单」);
   // isDisabled 已置灰,这里再拦一道防"置灰样式还没刷新就被连点"的竞态。
   if (erpClickBlocked(action, erpPushing.value)) { ElMessage.warning(tt(ERP_BUSY_KEY)); return }
@@ -1476,8 +1489,8 @@ async function onButton(action) {
   // 审批流：提交审批/审批通过（确认+意见）、审批驳回（意见必填）、审批情况（历史弹窗）
   let approvalOpinion = ''
   if (action === '提交审批' || action === '审批通过') {
-    const need = action === '提交审批' ? '草稿' : '审批中'
-    if (status.value !== need) return ElMessage.warning(tt(action === '提交审批' ? '仅草稿状态可提交审批' : '仅审批中状态可审批通过'))
+    if (action === '提交审批' && !canSubmit.value) return ElMessage.warning(tt('仅草稿或修改中状态可提交审批'))
+    if (action === '审批通过' && status.value !== '审批中') return ElMessage.warning(tt('仅审批中状态可审批通过'))
     const no = form['单据编号'] || form['锭号'] || form['编号'] || ''
     try {
       const { value } = await ElMessageBox.prompt(
@@ -1520,6 +1533,10 @@ async function onButton(action) {
   if (action === '转ERP') erpPushing.value = true
   try {
     const rd = { ...form }
+    if (target) {
+      delete rd.审批版本
+      Object.assign(rd, approvalIdentity(target, panelCode.value, form))
+    }
     if (tabs.value.length) rd.detail = { ...detailData }
     if (auditOpinion !== '') rd['审核意见'] = auditOpinion
     if (approvalOpinion !== '') rd['审批意见'] = approvalOpinion
@@ -1570,6 +1587,10 @@ async function onButton(action) {
     } else {
       ElMessage.success(panelCode.value === 'WO_REPORT' && action === '提交审批' ? tt('报工已提交并生效') : `「${action}」成功`)
     }
+    if (target || action === '提交审批') {
+      await load()
+      return
+    }
     if (action === '新增流程' && !isEdit.value) {
       back()
       return
@@ -1589,7 +1610,7 @@ async function onButton(action) {
     // 转ERP 超时 ≠ 失败(金蝶侧慢;服务端可能已推完),提示先刷新确认,别弹英文 timeout
     const erpFail = action === '转ERP' ? erpFailureOutcome(e) : { key: '' }
     if (erpFail.key) { ElMessage.warning(tt(erpFail.key)); return }
-    const msg = engine.errMsg(e) || '按钮执行失败'
+    const msg = approvalError(engine.errMsg(e), tt) || '按钮执行失败'
     if (msg.includes('演示环境暂未实现')) ElMessage.info(msg)
     else ElMessage.error(msg)
   } finally {
@@ -1820,6 +1841,7 @@ watch(() => [panelCode.value, code.value], () => {
 .tb-main.back {
   margin-left: 0;
 }
+.withdraw-btn { border: 0; }
 .tb-caret {
   display: inline-flex;
   align-items: center;

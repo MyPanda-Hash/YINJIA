@@ -43,29 +43,27 @@ import java.util.Map;
  * 取最新那张,**不把多张的行合并**(合并会把同一物料算两遍)。
  *
  * <h3>用量口径(与领料/称重两端共用)</h3>
- * 混料清单里的「单支含量g」是**每 1 支成品的克数**(2026-12-08 起 = 烧结单表头「理论最高灌料重量g」
+ * 普通烧结清单里的「单支含量g」是切割前一根成型炭棒的用量(2026-12-08 起 = 烧结单表头「理论最高灌料重量g」
  * × 该行「添加比例」,归档时算好,见 {@link ProcBomArchiveSyncService#contentOf}),
  * 而生产领料单/电子秤按**存货档案的计量单位**记账(粉料多是 kg)。
- * 清单表头还有「超额数量%」(默认 3,可现场调整)作为领料余量 —— 用户口径
- * 「增加一个可以调整超额数量默认为百分之3」,所以:
+ * 清单沿用「超额数量」列保存允许投料误差百分比，默认 3，0 表示不允许偏差。
+ * 误差用于核对投料，领料和混料计划都按单支净用量计算。
  * <pre>
- *   单支需求g = 单支含量g × (1 + 超额数量%/100)
+ *   单支需求g = 单支含量g
  *   标准用量  = 单支需求g 按存货单位换算
- *   应投/需求 = 标准用量 × 订单数量(工单排产数量 × 半成品单件用量)
+ *   应投/需求 = 标准用量 × 需求基数（普通烧结取本工单行的成型计划根数）
  * </pre>
  * 单位换算:
  * <ul>
  *   <li>单位 kg / 千克 / 公斤 ⇒ ÷1000</li>
  *   <li>单位 t / 吨 ⇒ ÷1,000,000</li>
- *   <li>其它(g / 支 / 空)⇒ 原值(不猜、不编造)</li>
+ *   <li>单位 mg / 毫克 ⇒ ×1000</li>
+ *   <li>其它(g / 支)保留原值。正用量行缺单位时不能据此领料或投料。</li>
  * </ul>
  * 该换算与测试库演示数据脚本 {@code tools/seed-test-mix-bom-20261118.sql} 的落数口径一致
  * (单支约 190~200 g,kg 料按 /1000 记账)。
  *
  * <p>清单里的「添加比例 / 设计添加量」是配方口径(百分比),**不参与**领料量计算,只随行带回供展示。
- * <p><b>为什么超额数量在读取端乘、不写进单支含量g</b>:单支含量g 是物料的物理含量(160.3 × 39% = 62.52),
- * 超额是领料余量;读时乘才能让现场在清单表头把 3% 改成 5% 后,领料/扫码**立刻**按新比例出量,
- * 不必重新归档。超额数量只用于混料侧,不影响组装领料。
  */
 @Service
 public class MixBomService {
@@ -73,10 +71,8 @@ public class MixBomService {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(MixBomService.class);
     /** 面板码(与 {@link ProcBomArchiveSyncService#PANEL_MIX_BOM} 同一张面板) */
     public static final String PANEL = ProcBomArchiveSyncService.PANEL_MIX_BOM;
-    /** 超额数量默认值(百分比;2026-12-08 用户口径「默认为百分之3」) */
-    static final double DEFAULT_OVERAGE_PCT = 3d;
-    /** 超额数量的文本默认值(与迁移/面板 headDefaults 一致,避免读取时显示 3.0) */
-    static final String DEFAULT_OVERAGE_TEXT = "3";
+    static final int DEFAULT_TOLERANCE_PERCENT = 3;
+    static final String INVALID_TOLERANCE = "允许投料误差应在 0% 到 100% 之间";
 
     private final JdbcTemplate jdbc;
     /** 迁移是否已加「超额数量」列(缺列时按默认 3% 算,不让扫码/领料 500) */
@@ -110,7 +106,17 @@ public class MixBomService {
     public Doc of(String productCode) {
         String code = str(productCode);
         Doc doc = ofProducts(List.of(code)).get(code);
-        if (doc != null) return doc;
+        if (doc != null) {
+            // 清单是克，秤读数是千克。空单位直接沿用克数会把一锅重量放大 1000 倍。
+            // 仅校验单张取料路径，批量查询仍能列出有问题的原配方供排查。
+            for (var line : doc.lines()) {
+                checkTolerance(doc.docNo(), line);
+                if (str(line.get("单位")).isEmpty() && num(line.get("标准用量")) > 0)
+                    throw new IllegalStateException("混料清单 " + doc.docNo() + " 的物料 " + line.get("物料编号")
+                            + " 缺少计量单位，请先核对存货档案并补齐单位");
+            }
+            return doc;
+        }
         List<String> codes = candidates(code);
         if (!codes.isEmpty()) {
             String in = String.join(",", java.util.Collections.nCopies(codes.size(), "?"));
@@ -203,8 +209,8 @@ public class MixBomService {
      * <p>键与既有物料清单口径保持一致,调用方(明细页/扫料解锁/整单校验/生单)不必分辨来源:
      * <pre>
      *   物料编号 / 物料名称 / 规格型号 / 单位
-     *   标准用量(单件用量,已按存货单位换算;**已含超额数量%**) / 损耗量(混料清单没有该列 ⇒ 恒 0) / 备注
-     *   单支含量g / 单支需求g(单支含量g × (1+超额%)) / 超额数量 / 添加比例 / 设计添加量 / 物料种类 / 行序
+     *   标准用量(单支净含量按存货单位换算) / 损耗量(混料清单没有该列 ⇒ 恒 0) / 备注
+     *   单支含量g / 单支需求g / 允许误差百分比 / 超额数量(原配置) / 添加比例 / 设计添加量 / 物料种类 / 行序
      * </pre>
      * 同一物料在清单里出现多行时**只认第一行**(不累加,免得把重复录入算成两倍;与旧口径一致);
      * 没有物料编号的行跳过(扫不了码、也领不了料)。
@@ -218,12 +224,14 @@ public class MixBomService {
     /** 按清单单据编号取明细行(供 {@link #of(String)} 内部使用;也便于回填/自检直接按号取) */
     public List<Map<String, Object>> linesOf(String docNo) {
         String no = str(docNo);
-        return linesByDoc(List.of(no)).getOrDefault(no, List.of());
+        var lines = linesByDoc(List.of(no)).getOrDefault(no, List.of());
+        lines.forEach(line -> checkTolerance(no, line));
+        return lines;
     }
 
     private Map<String,List<Map<String,Object>>> linesByDoc(List<String> docs) {
         if (docs.isEmpty()) return Map.of();
-        String overExpr = hasOverageColumn() ? "ISNULL(b.[超额数量], N'3')" : "N'3'";
+        String overExpr = hasOverageColumn() ? "b.[超额数量]" : "NULL";
         var raw = BomBatch.query(jdbc, docs, List::of, "(CAST(? AS nvarchar(4000)))",
                 "SELECT q.requestKey, " + overExpr + " AS overage, " + """
                 ISNULL(b.[行序],0) AS seq, ISNULL(b.[物料种类],N'') AS kind,
@@ -248,25 +256,21 @@ public class MixBomService {
             String code = str(r.get("code"));
             if (code.isEmpty() || !seen.add(code)) continue;
             String unit = str(r.get("invUnit"));
-            double grams = num(r.get("content"));
+            double grams = round6(num(r.get("content")));
             String overText = str(r.get("overage"));
-            double overPct = overagePercent(overText);
-            // 2026-12-08:单支需求 = 单支含量 × (1 + 超额数量% / 100);标准用量按它换算。
-            // 领料端与扫码端都按「本值 × 订单数量」算需求,别再各乘一次。
-            double needGrams = grams * (1d + overPct / 100d);
-            double usage = toStockQty(needGrams, unit);
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("物料编号", code);
             v.put("物料名称", firstNonBlank(str(r.get("name")), str(r.get("invName")), code));
             v.put("规格型号", str(r.get("invSpec")));
             v.put("单位", unit);
-            // 单件用量(存货单位,**已含超额**)。领料端与扫码端都按「本值 × 数量」算需求,别再各乘一次
-            v.put("标准用量", round6(usage));
+            // 按克保留原有精度再换单位。若在吨或公斤上先截为六位，放大到整单时会丢量。
+            v.put("标准用量", toStockQty(grams, unit));
             v.put("损耗量", 0d);
             v.put("备注", str(r.get("memo")));
-            v.put("单支含量g", round6(grams));
-            v.put("单支需求g", round6(needGrams));
-            v.put("超额数量", overText.isEmpty() ? DEFAULT_OVERAGE_TEXT : overText);
+            v.put("单支含量g", grams);
+            v.put("单支需求g", grams);
+            v.put("超额数量", overText.isEmpty() ? String.valueOf(DEFAULT_TOLERANCE_PERCENT) : overText);
+            v.put("允许误差百分比", parseTolerance(overText));
             v.put("添加比例", str(r.get("ratio")));
             v.put("设计添加量", str(r.get("design")));
             v.put("物料种类", str(r.get("kind")));
@@ -276,21 +280,73 @@ public class MixBomService {
         return out;
     }
 
-    /**
-     * 超额数量文本 → 百分数(3 表示 3%)。
-     *
-     * <p>空/认不出/负数一律按默认 3%(迁移前的老清单、手输脏值);`3%` / `3.0` 都能读。
-     * 上限不设 —— 现场真要 200% 余量也该照算(数量大不是系统该拦的事)。
-     */
-    static double overagePercent(Object raw) {
-        String s = str(raw).replace("%", "").replace("％", "").replace(",", "").trim();
-        if (s.isEmpty()) return DEFAULT_OVERAGE_PCT;
-        try {
-            double v = Double.parseDouble(s);
-            return Double.isFinite(v) ? Math.max(0d, v) : DEFAULT_OVERAGE_PCT;
-        } catch (NumberFormatException e) {
-            return DEFAULT_OVERAGE_PCT;
+    /** 配置的数字是百分数。只对空值应用默认值，错误配置不可静默放宽投料误差。 */
+    public static double tolerancePercent(Object raw) {
+        Double value = parseTolerance(raw);
+        if (value == null) throw new IllegalArgumentException(INVALID_TOLERANCE);
+        return value;
+    }
+
+    /** 与预排台账一样按工单行的路线取成型率，忽略当前工序、已报数量、投料率和已作废路线。 */
+    public Map<Long,Double> formingFactors(Collection<Long> workOrderLineIds) {
+        var ids = workOrderLineIds.stream().filter(id -> id != null && id > 0).map(String::valueOf).toList();
+        var rows = BomBatch.query(jdbc, ids, List::of, "(CAST(? AS bigint))", """
+                SELECT q.requestKey, MAX(r.换算率) AS factor
+                FROM (VALUES {keys}) q(requestKey)
+                JOIN dbo.plang p ON p.id=q.requestKey AND ISNULL(p.asp_cancel,'N')<>'Y'
+                JOIN dbo.bs_route r ON r.工艺路线编码=p.工艺路线 AND r.工序名称=N'成型'
+                  AND ISNULL(r.asp_cancel,'N')<>'Y' AND r.换算率>0
+                WHERE ISNULL(p.工艺路线,N'')<>N''
+                GROUP BY q.requestKey
+                """);
+        var result = new LinkedHashMap<Long,Double>();
+        rows.forEach((id, factors) -> result.put(Long.valueOf(id), num(factors.getFirst().get("factor"))));
+        return result;
+    }
+
+    private static boolean ordinary(Doc doc) {
+        return doc != null && "烧结工艺清单".equals(str(doc.sinterType()));
+    }
+
+    /** 扫码、领料及物料表按同一工单行计算。X 烧结及未标来源的旧配方沿用原单支口径。 */
+    public double demandBase(long workOrderLineId, Doc doc, double planQty, double semiUsage) {
+        Double factor = ordinary(doc) && workOrderLineId > 0
+                ? formingFactors(List.of(workOrderLineId)).get(workOrderLineId) : null;
+        return demandBase(BigDecimal.valueOf(planQty), BigDecimal.valueOf(semiUsage), doc, factor)
+                .setScale(4, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    /** 已排产汇总传入批量读取的换算率。成型计划已包含件到根的换算，不能再乘一次组装单耗。 */
+    public static BigDecimal demandBase(BigDecimal planQty, BigDecimal semiUsage, Doc doc, Double formingFactor) {
+        if (!ordinary(doc) || formingFactor == null || formingFactor <= 0)
+            return planQty.multiply(semiUsage);
+        return formingFactor < 1 ? FormingPlan.roots(planQty, formingFactor)
+                : planQty.multiply(BigDecimal.valueOf(formingFactor)).setScale(4, RoundingMode.HALF_UP);
+    }
+
+    /** 按存货单位计算整单净需求。先乘计划数，再按单据数量列的四位精度取舍。 */
+    public static double netRequirement(double standard, double planQty) {
+        return BigDecimal.valueOf(standard).multiply(BigDecimal.valueOf(planQty))
+                .setScale(4, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    // 批量排产读取时保留异常行，单张领料或投料则指出有问题的清单和物料。
+    private static Double parseTolerance(Object raw) {
+        if (raw instanceof Number n) {
+            double percent = n.doubleValue();
+            return percent >= 0 && percent <= 100 ? percent : null;
         }
+        String s = str(raw);
+        if (s.isEmpty()) return (double) DEFAULT_TOLERANCE_PERCENT;
+        if (s.endsWith("%") || s.endsWith("％")) s = s.substring(0, s.length() - 1).trim();
+        if (!s.matches("(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)")) return null;
+        BigDecimal percent = new BigDecimal(s);
+        return percent.compareTo(BigDecimal.valueOf(100)) <= 0 ? percent.doubleValue() : null;
+    }
+
+    private static void checkTolerance(String no, Map<String,Object> line) {
+        if (line.get("允许误差百分比") == null)
+            throw new IllegalStateException("混料清单 " + no + " 的物料 " + line.get("物料编号") + " " + INVALID_TOLERANCE);
     }
 
     /** 迁移是否已加「超额数量」列(结果缓存;迁移后需重启才生效 —— 重启本来就在部署流程里) */
@@ -309,7 +365,7 @@ public class MixBomService {
         overageColumn = ready;
         if (!ready) {
             log.warn("[混料物料清单] bs_mix_bom 缺「超额数量」列,按默认 {}% 计算;请执行 "
-                    + "migrate-mix-bom-overage-20261208.sql 后重启", DEFAULT_OVERAGE_PCT);
+                    + "migrate-mix-bom-overage-20261208.sql 后重启", DEFAULT_TOLERANCE_PERCENT);
         }
         return ready;
     }
@@ -338,18 +394,21 @@ public class MixBomService {
     /**
      * 单支含量(g) → 该物料存货单位的单件用量。
      *
-     * <p>见类注释「用量口径」:只做 kg/吨 → 克 的明确换算,认不出的单位原样返回(不猜)。
+     * <p>见类注释「用量口径」:仅换算明确的重量单位。
      */
     static double toStockQty(double grams, String unit) {
         String u = str(unit).toLowerCase(Locale.ROOT).replace(" ", "");
         if (u.isEmpty()) return grams;
-        if (u.equals("kg") || u.equals("千克") || u.equals("公斤") || u.equals("kgs")) return grams / 1000d;
-        if (u.equals("t") || u.equals("吨")) return grams / 1_000_000d;
+        if (u.equals("kg") || u.equals("千克") || u.equals("公斤") || u.equals("kgs"))
+            return BigDecimal.valueOf(grams).movePointLeft(3).doubleValue();
+        if (u.equals("t") || u.equals("吨")) return BigDecimal.valueOf(grams).movePointLeft(6).doubleValue();
+        if (u.equals("mg") || u.equals("毫克")) return BigDecimal.valueOf(grams).movePointRight(3).doubleValue();
         return grams;
     }
 
     /** 文本数量 → double:支持 "19.9"、"1,234.5"、"324g"、"1/124"(取首个数字;解析不出 0) */
     static double num(Object raw) {
+        if (raw instanceof Number n) return n.doubleValue();
         String s = str(raw);
         if (s.isEmpty()) return 0d;
         int slash = s.indexOf('/');

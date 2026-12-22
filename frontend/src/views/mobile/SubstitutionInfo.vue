@@ -17,7 +17,7 @@
     <div v-if="issues.length" class="sub-history">
       <span>{{ tt('替代领料记录') }}</span>
       <div v-for="(item,i) in issues" :key="i">
-        <strong>{{ item.物料编号 }}</strong> {{ item.物料名称 }} · {{ fmtQty(item.数量) }} {{ item.单位 }}
+        <strong>{{ item.物料编号 }}</strong> {{ item.物料名称 }} · {{ fmtWeight(item.数量, item.单位) }} {{ weightUnit(item.单位) }}
         <div>{{ item.领料单号 }} · {{ item.仓库 }} · {{ item.批号 || tt('无批次') }}</div>
       </div>
     </div>
@@ -27,7 +27,7 @@
 <script setup>
 import { computed } from 'vue'
 import { tt } from '@/i18n'
-import { fmtQty } from '@/business/mobilePick'
+import { fmtWeight, weightUnit } from '@/business/mobileWeight'
 
 const props = defineProps({ row: { type: Object, required: true }, pick: Boolean, closed: Boolean })
 const hasOriginal = computed(() => props.row.原物料编号 && props.row.原物料编号 !== (props.row.编码 || props.row.物料编号))

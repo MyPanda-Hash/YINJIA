@@ -822,7 +822,7 @@ test('printWoQr:带明细的载荷走同一套版式(打印层收到的是新 HT
 //   ·「成型车间排单计划」的「生产计划数量」印的是 50 ⇒ 应为 25。
 // 两处统一收口到 moldPlanQty / PLAN_SHEET 的 工序计划量。
 
-test('moldPlanQty:排产 × 成型换算率(detail 的 成型计划量 ÷ 计划合计)', () => {
+test('moldPlanQty:优先取工单行的成型计划量，缺少详情时退回当前成型计划量或排产数量', () => {
   const row = { 排产数量: 50, 当前工序: '装箱', 当前工序计划量: 50 }
   const detail = { 计划合计: 50, 工序步骤: [{ 工序: '成型', 计划量: 25 }, { 工序: '装箱', 计划量: 50 }] }
   assert.equal(moldPlanQty(row, detail), 25, '成型 0.5 ⇒ 50 折算成 25')
@@ -834,6 +834,13 @@ test('moldPlanQty:排产 × 成型换算率(detail 的 成型计划量 ÷ 计划
   assert.equal(moldPlanQty({ 排产数量: 50, 当前工序: '装箱', 当前工序计划量: 50 }, null), 50)
   // detail 里没有成型这道(路线不含成型)⇒ 同样退回排产数量,不印 0
   assert.equal(moldPlanQty({ 排产数量: 50 }, { 计划合计: 50, 工序步骤: [{ 工序: '切炭', 计划量: 50 }] }), 50)
+})
+
+test('moldPlanQty:已进整的成型根数按工单行直接打印，不按列表上的旧排产数量再次折算', () => {
+  const row = { 排产数量: 50, 当前工序: '切炭', 当前工序计划量: 50 }
+  const detail = { 计划合计: 51, 工序步骤: [{ 工序: '成型', 计划量: 26, 换算率: 0.5 }] }
+  assert.equal(moldPlanQty(row, detail), 26)
+  assert.equal(moldPlanQty({ 排产数量: 51, 当前工序: '成型', 当前工序计划量: 26 }, null), 26)
 })
 
 test('schedPlanSheetHtml:生产计划数量走当前工序口径(成型 0.5:排产 50 → 印 25)', async () => {

@@ -9,6 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { ref } from 'vue'
 import { placePickedRows, isBlankSheetRow } from './libPlacement.js'
 
 const 尺寸 = (sub) => ({ 表区: '检验要求', 检验项目: '尺寸', 检验子项: sub, 检验要求: '' })
@@ -151,6 +152,35 @@ test('空白行判据:只有三格全空才算空行(有要求也不算)', () =>
   assert.equal(isBlankSheetRow({ 检验项目: ' ', 检验子项: '', 检验要求: '' }), true)
   assert.equal(isBlankSheetRow({ 检验项目: '', 检验子项: 'x' }), false)
   assert.equal(isBlankSheetRow({ 检验要求: '外径' }), false)
+})
+
+test('规格书插行后直接勾选两条重量，删除后重插仍在原处，提交明细顺序和纸面一致', () => {
+  const vue = readFileSync(new URL('../views/RecordSheetPanels.vue', import.meta.url), 'utf8')
+  const group = vue.slice(vue.indexOf('<tr v-for="r in designGroupRows(dt)"'))
+  assert.match(group.slice(0, group.indexOf('</tr>')), /class="rs-td-op" @click\.stop>/,
+    '＋和×不能冒泡触发旧行的选中事件')
+  // 在 Vue 响应式数组上运行组件的增删、勾选和分组函数，检验新增行的原始对象和代理能正确匹配。
+  const methods = vue.match(/^function (?:rowsOf|subBatchFull|applySubBatch|addRow|removeRow|placeLibRows|designGroupRows)\([^]*?^}/gm)
+  const sheet = new Function('items', 'ref', 'placePickedRows', `
+    const cfg = ref({}), groupBy = ref(null), libInsertRow = ref(null)
+    const touch = () => items.value, emit = () => {}
+    ${methods.join('\n')}
+    return { addRow, removeRow, placeLibRows, designGroupRows }
+  `)
+  const dt = { filterKey: '表区', filterVal: '检验要求', design: { groupCol: true } }
+  const items = ref([尺寸('外径'), { 表区: '修订记录' }, 尺寸('长度'), { 表区: '检验要求', 检验项目: '强度' }])
+  const { addRow, removeRow, placeLibRows, designGroupRows } = sheet(items, ref, placePickedRows)
+  const picked = ['表观-重量·炭棒干重', '表观-重量·出货重量']
+  const insert = () => {
+    placeLibRows(items.value, dt, picked.map(检验项目 => ({ 表区: '检验要求', 检验项目 })))
+    assert.deepEqual(items.value.map(r => r.检验项目), ['尺寸', undefined, '尺寸', ...picked, '强度'])
+    assert.deepEqual(designGroupRows(dt).map(r => r.seq), [1, 1, 2, 2, 3])
+  }
+  addRow(dt, items.value[2])
+  insert()
+  removeRow(items.value[3], dt)
+  removeRow(items.value[3], dt)
+  insert()
 })
 
 /** 源码级回归:落位算法只许有一份(页面接线到本模块,不许再抄一遍) */

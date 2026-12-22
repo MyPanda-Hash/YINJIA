@@ -1,0 +1,10 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+import { shot } from './common.mjs'
+await shot(task,page,'water-detail','.tas-page',338)
+await page.click('loc=role:tab[name*="按测试项目"]')
+await page.waitForFunction(()=>document.querySelector('#pane-project')?.innerText.includes('1500'))
+console.log(await page.evaluate(()=>document.querySelector('#pane-project')?.innerText))
+console.log((await page.snapshot()).split('\n').filter(l=>/按测试项目|1500|NSF|导出 Excel/.test(l)).slice(-9))
+await page.evaluate(async()=>Promise.all(document.getAnimations().filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))))
+await shot(task,page,'water-project','.tas-page',338)

@@ -9,7 +9,9 @@ export const FinishBinView = defineAsyncComponent(() => import('@/views/mobile/F
 export const FinishLabelView = defineAsyncComponent(() => import('@/views/mobile/MobileFinishLabel.vue'))
 import request from '@core/request'
 import { unwrap, unwrapStrict, errMsg } from '@core/panel-engine'
+import { isApprovalDecision } from '@core/panel/approvalAction.js'
 import { fetchAllRows } from './pagedQuery.js'
+import { withMixBomLabels } from './mixBomLabels.js'
 // 参照弹窗「显示哪几列」的判据（纯函数,单测见 core/ref/refColumns.test.js）
 import { pickRefColumns } from '@core/ref/refColumns'
 
@@ -355,7 +357,8 @@ export function fieldOptions(field) {
  */
 export async function getPanelConfig(panelCode) {
   const view = localStorage.getItem('mes_field_scope') === 'system' ? 'system' : 'role'
-  return normalizeApprovalConfig(unwrap(await request.get('/px/getPanelConfig', { params: { panelCode, view } })))
+  const config = unwrap(await request.get('/px/getPanelConfig', { params: { panelCode, view } }))
+  return normalizeApprovalConfig(withMixBomLabels(panelCode, config))
 }
 
 export async function getPermMatrix(panelCode) {
@@ -363,17 +366,15 @@ export async function getPermMatrix(panelCode) {
 }
 
 export async function getNewFormPermMatrix({ panelCode, operationName }) {
-  return normalizeApprovalPayload(
-    unwrap(await request.get('/px/getNewFormPermMatrix', { params: { panelCode, operationName } })),
-  )
+  const payload = unwrap(await request.get('/px/getNewFormPermMatrix', { params: { panelCode, operationName } }))
+  return normalizeApprovalPayload(withMixBomLabels(panelCode, payload))
 }
 
 export async function getFormDescriptor({ panelCode, code }) {
   // 严格解包:无该面板查看权限时后端返回 HTTP 200 + code 403,必须当错误抛出
   // 才能让表单页出提示,而不是渲染一张空表单(2026-09-22)
-  return normalizeApprovalPayload(
-    unwrapStrict(await request.get('/px/getFormDescriptor', { params: { panelCode, code } })),
-  )
+  const payload = unwrapStrict(await request.get('/px/getFormDescriptor', { params: { panelCode, code } }))
+  return normalizeApprovalPayload(withMixBomLabels(panelCode, payload))
 }
 
 export async function queryFormDataList(params) {
@@ -533,7 +534,9 @@ export async function callButton({ panelCode, buttonName, formData, buttonParam,
       : buttonName === '保存' || buttonName === '保存新增' ? '提交'
         : buttonName
   const cfg = timeoutMs ? { timeout: timeoutMs } : undefined
-  return unwrap(await request.post('/px/callButton', { panelCode, buttonName: apiName, formData, buttonParam }, cfg))
+  // 审批、驳回或撤回被拒时可能是 HTTP 200 + 业务 403，不能向操作者报告成功。
+  const response = await request.post('/px/callButton', { panelCode, buttonName: apiName, formData, buttonParam }, cfg)
+  return isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)
 }
 
 /**
@@ -863,8 +866,8 @@ export async function pushFlowGenerate({ panelCode, action, docs, overRatio }) {
  * 与 {@link pushFlowGenerate} 的入参完全一致(docs 结构相同、仓库/仓位按行带),区别只在后端:
  * generate 逐张各出一张目标单,merge 把所有行并进同一张。故前端两个对话框可以共用同一份行契约。
  */
-export async function pushFlowMerge({ panelCode, action, docs, batchNo }) {
-  return unwrapStrict(await request.post('/px/push/merge', { panelCode, action, docs, batchNo }))
+export async function pushFlowMerge({ panelCode, action, docs, batchNo, overRatio }) {
+  return unwrapStrict(await request.post('/px/push/merge', { panelCode, action, docs, batchNo, overRatio }))
 }
 
 

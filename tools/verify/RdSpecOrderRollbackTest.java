@@ -7,6 +7,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -31,7 +32,8 @@ public class RdSpecOrderRollbackTest {
             var counts = """
                     SELECT (SELECT COUNT(*) FROM rd_spec_doc_head) heads, (SELECT COUNT(*) FROM rd_spec_doc_detail) items,
                            (SELECT COUNT(*) FROM yj_doc_status) statuses, (SELECT COUNT(*) FROM yj_form_approval) trail,
-                           (SELECT COUNT(*) FROM s_allno) numbers
+                           (SELECT COUNT(*) FROM s_allno) numbers, (SELECT COUNT(*) FROM yj_doc_modify_log) edits,
+                           (SELECT COUNT(*) FROM yj_message) messages
                     """;
             var before = db.queryForMap(counts);
             check(remaining(db, no) == 0, "随机临时单号未占用 " + no);
@@ -41,8 +43,8 @@ public class RdSpecOrderRollbackTest {
                     exercise(ctx, db, no);
                 });
             } finally {
-                check(remaining(db, no) == 0, no + " 回滚后头、行、状态、审批记录残留 0");
-                check(before.equals(db.queryForMap(counts)), "上述四表与号池合计五表行数均不变");
+                check(remaining(db, no) == 0, no + " 回滚后头、行、状态、审批记录、修改记录和站内消息残留 0");
+                check(before.equals(db.queryForMap(counts)), "上述六表与号池合计七表行数均不变");
             }
         } finally {
             SecurityContextHolder.clearContext();
@@ -56,7 +58,9 @@ public class RdSpecOrderRollbackTest {
                      + (SELECT COUNT(*) FROM rd_spec_doc_detail WHERE 单据编号=?)
                      + (SELECT COUNT(*) FROM yj_doc_status WHERE panel_code='RD_SPEC_DOC' AND doc_no=?)
                      + (SELECT COUNT(*) FROM yj_form_approval WHERE panel_code='RD_SPEC_DOC' AND form_no=?)
-                """, Integer.class, no, no, no, no);
+                     + (SELECT COUNT(*) FROM yj_doc_modify_log WHERE panel_code='RD_SPEC_DOC' AND doc_no=?)
+                     + (SELECT COUNT(*) FROM yj_message WHERE 面板编码='RD_SPEC_DOC' AND 单据编号=?)
+                """, Integer.class, no, no, no, no, no, no);
     }
 
     private static Map<String, Object> row(String area, String seq, String key, String value) {
@@ -113,7 +117,7 @@ public class RdSpecOrderRollbackTest {
                 """, Integer.class, no).equals(List.of(1, 1, 1, 2, 2, 3, 4)), "三个表区各自从一编号");
         var dev = ctx.getBean(DevTaskService.class);
         check("not_approved".equals(dev.specByProduct(no).get("reason")), "下游不能引用未归档的规格书");
-        // 只为本次临时单构造下游已归档数据，不触发实际审批或发通知。
+        // 只为本次临时单构造已归档状态。后续提审与站内消息写入均在本地测试库同一回滚事务内。
         check(db.update("""
                 UPDATE yj_doc_status SET pending='N', archived='Y'
                 WHERE panel_code='RD_SPEC_DOC' AND doc_no=? AND pending='Y'
@@ -122,6 +126,36 @@ public class RdSpecOrderRollbackTest {
                 "下游检验项目保留中间两条子项，不读软删行");
         check(values(dev.specByProduct(no, "物料清单"), "物料名称").equals(List.of("材料乙", "材料甲")),
                 "下游关键物料按插入顺序引用");
+        resubmit(buttons, queries, no, result);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void resubmit(ButtonService buttons, QueryService queries, String no, Map<String, Object> head) {
+        buttons.callButton(PANEL, "申请修改", Map.of("编号", no, "修改原因", "调整检验项目顺序"), Map.of());
+        buttons.callButton(PANEL, "修改审批通过", Map.of("编号", no), Map.of());
+        var tests = rows(head, "检验要求");
+        var items = new ArrayList<>(rows(head, "修订记录"));
+        items.addAll(rows(head, "物料清单"));
+        items.add(tests.getFirst());
+        // 标准库勾选生成的是无 id、无手填序号的“组名·子项”，与手填的独立检验子项混排。
+        items.add(new LinkedHashMap<>(Map.of("表区", "检验要求", "检验项目", "表观-重量·炭棒干重", "检验要求", "489-523g")));
+        items.add(new LinkedHashMap<>(Map.of("表区", "检验要求", "检验项目", "表观-重量·出货重量", "检验要求", "≥450g")));
+        items.addAll(tests.subList(1, tests.size()));
+        // 与修改中点击「提交审批」后的两次请求、列表刷新一致。
+        buttons.callButton(PANEL, "提交", Map.of("编号", no, "产品编号", no, "产品主要性能", PERFORMANCE,
+                "detail", Map.of("items", items)), Map.of());
+        buttons.callButton(PANEL, "提交审批", Map.of("编号", no), Map.of());
+        var page = queries.queryFormDataList(PANEL, "", Map.of("_docNo", no), 1, 10);
+        var docs = (List<Map<String, Object>>) page.get("list");
+        check(docs.size() == 1 && no.equals(docs.getFirst().get("编号"))
+                && "审批中".equals(docs.getFirst().get("单据状态")), "修改中提交审批后列表命中本单");
+        var pending = rows(docs.getFirst(), "检验要求");
+        check(pending.stream().map(r -> r.get("检验项目")).toList().equals(List.of(
+                "尺寸", "表观-重量·炭棒干重", "表观-重量·出货重量", "黑水及颗粒物测试", "黑水及颗粒物测试", "炭棒尺寸")),
+                "送审刷新后两条重量项目仍在尺寸和黑水之间");
+        check(tests.stream().map(r -> r.get("id")).toList().equals(
+                pending.stream().filter(r -> !String.valueOf(r.get("检验项目")).startsWith("表观-重量·"))
+                        .map(r -> r.get("id")).toList()), "重新送审保留旧行 id 和相对顺序");
     }
 
     private static List<String> values(Map<String, Object> doc, String field) {

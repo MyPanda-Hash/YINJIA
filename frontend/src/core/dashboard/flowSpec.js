@@ -248,7 +248,7 @@ export const CHAINS = [
           {
             key: 'qccat', name: '待检验目录', code: 'QC_CATALOG', route: '/panelx/list/QC_CATALOG',
             main: { label: '目录单', ref: 'nodes.QC_CATALOG.docs' },
-            note: '只列待检验的批次；已完成的到「检验数据记录明细表」查',
+            note: '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。',
           },
         ],
       },

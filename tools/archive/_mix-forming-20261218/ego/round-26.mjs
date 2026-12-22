@@ -1,0 +1,6 @@
+const task = await useTaskSpace('mix-forming-20261218-1237')
+const page = task.page('p1')
+await page.fill('input[placeholder="输入查询条件..."]','GD-2026-11-0025')
+await page.click('loc=role:button[name="查找"]')
+await page.waitForFunction(()=>document.querySelector('tr.el-table__row')?.innerText.includes('B-35-08'),undefined,{timeout:5000})
+console.log((await page.snapshot()).split('\n').filter(l=>/0025|B-35-08|当前行|排产"|工单号|167/.test(l)).slice(-10))

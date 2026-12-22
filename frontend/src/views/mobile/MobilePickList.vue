@@ -141,6 +141,8 @@
 
     <!-- 扫工单码(分不出组装/混料)时的选择框;扫领料单纸面二维码不会走到这里 -->
     <PickKindDialog v-model="kindVisible" :docs="kindDocs" @pick="(d) => openDoc(d.id)" />
+    <PickRecallNotice :busy="listLoading || locateLoading || kindVisible || scanPending"
+      @open="openDoc" @reload="loadList" @visible="recallOpen = $event" />
   </div>
 </template>
 
@@ -149,13 +151,10 @@ import { onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref }
 import { useRouter } from 'vue-router'
 import request from '@core/request'
 import { tt } from '@/i18n'
-// ⚠ 2026-12-11 修:混料卡片的「已领/需求(数量)」进度用了 fmtQty,而这里**只 import 了
-//   locateQueryOf** —— 一旦渲染到混料卡片就 `ReferenceError: fmtQty is not defined`,
-//   Vue 渲染中断 ⇒ 整页只剩外壳(用户报障「点已完成变成空白页」就是这个)。
-//   凡是模板/脚本里用到的纯函数,一律在这里显式 import,别指望"编辑器不报错就没事"。
 import { fmtQty, locateQueryOf, issueState } from '@/business/mobilePick'
 import { focusScanNow } from '@/business/scanFocus'
 import PickKindDialog from './PickKindDialog.vue'
+import PickRecallNotice from './PickRecallNotice.vue'
 
 const router = useRouter()
 
@@ -173,7 +172,8 @@ const scanInput = ref(null)
 const errText = ref('')
 const okText = ref('')
 /** 点了「扫码」后是否还在等壳回调 —— 用来兜底提示"没收到扫码结果"(2026-11-01) */
-let scanPending = false
+const recallOpen = ref(false)
+const scanPending = ref(false)
 let scanTimer = null
 const openOpen = ref(true)
 const openDone = ref(false)
@@ -203,11 +203,11 @@ function scanInto() {
   }
   // ── 兜底:壳里回调可能根本不来(相机权限被拒、原生扫码页崩了、WebView 被回收…)
   //    那时页面就是"点了扫码,什么也没发生"。等 10 秒还没回调,主动告诉人一声。
-  scanPending = true
+  scanPending.value = true
   if (scanTimer) clearTimeout(scanTimer)
   scanTimer = setTimeout(() => {
-    if (!scanPending) return
-    scanPending = false
+    if (!scanPending.value) return
+    scanPending.value = false
     showErr(tt('没有收到扫码结果:请确认相机权限已允许;也可以直接用扫码枪扫进输入框'))
   }, 10000)
 }
@@ -261,7 +261,7 @@ onMounted(() => {
   bindScan()
   loadList()
   // PDA 连扫(2026-11-16):进页面光标就落在扫码/定位框
-  focusScanNow(() => scanInput.value, { delay: 350 })
+  focusScanNow(() => recallOpen.value ? null : scanInput.value, { delay: 350 })
 })
 
 /**
@@ -271,8 +271,9 @@ onMounted(() => {
  * 权限被拒,many 种情况都会走到这里,静默就是"点了扫码啥也没发生"。
  */
 function onScanResult(code, ok) {
-  scanPending = false
+  scanPending.value = false
   if (scanTimer) { clearTimeout(scanTimer); scanTimer = null }
+  if (recallOpen.value) return
   if (!ok || !String(code || '').trim()) {
     showErr(tt('没有识别到二维码,请重试;也可以直接用扫码枪扫进下面的输入框'))
     return
@@ -307,7 +308,7 @@ onActivated(() => {
   if (!activatedOnce) { activatedOnce = true; return }
   loadList()
   // keep-alive 回来时也要把光标放回扫码框(2026-11-18:扫码页统一口径)
-  focusScanNow(() => scanInput.value, { delay: 250 })
+  focusScanNow(() => recallOpen.value ? null : scanInput.value, { delay: 250 })
 })
 
 onDeactivated(() => {
@@ -366,11 +367,11 @@ async function loadList() {
   }
 }
 
-/** 组装物料可能异单位，按发齐项数显示。混料保留按数量的进度。 */
+/** 按行换算后的重量才能汇总。组装、单位未识别、旧服务端按发齐项数显示。 */
 function progText(d) {
   const times = tt('已提交{n}次').replace('{n}', String(d.已提交次数 || 0))
-  if (d.领料类型 === '混料' && Number(d.需求数量合计) > 0) {
-    return `${tt('已发')} ${fmtQty(d.已领数量合计)}/${fmtQty(d.需求数量合计)} · ${times}`
+  if (d.领料类型 === '混料' && Number(d.需求千克) > 0) {
+    return `${tt('已发')} ${fmtQty(d.已发千克)}/${fmtQty(d.需求千克)} kg · ${times}`
   }
   const done = d.领满项数 ?? d.已领项数 ?? 0
   return `${tt('发齐项数')} ${done}/${d.需求项数 || d.物料项数 || 0} · ${times}`
@@ -388,7 +389,7 @@ function progText(d) {
  *   后端只回那一张 ⇒ **直接跳转**;工单码没有标记、同一工单行又开了两张 ⇒ **弹窗选**。
  */
 async function openByCode(raw) {
-  if (locateLoading.value) return
+  if (locateLoading.value || recallOpen.value) return
   const q = locateQueryOf(raw)
   clearMsg()
   if (!q.wo && !q.docNo) { showErr(tt('请先扫描或输入工单号')); return }
@@ -442,7 +443,7 @@ async function openByCode(raw) {
   } finally {
     locateLoading.value = false
     // PDA 连扫(2026-11-16):定位/扫码结束光标回到扫码框(打开单据时页面会跳走,聚焦无副作用)
-    focusScanNow(() => scanInput.value, { delay: 150 })
+    focusScanNow(() => recallOpen.value ? null : scanInput.value, { delay: 150 })
   }
 }
 

@@ -34,210 +34,186 @@ import java.util.Set;
  *       这样「半成品打印」那边能看出哪几件已经被拿走,同一件不会被领两次。</li>
  * </ul>
  *
- * <h3>扫码匹配口径</h3>
- * 扫的是半成品标签,内容是 {@code 存货编码|批次号}(见 {@link SemiPrintService#qrTextOf})。
- * 匹配 = 编码全等 + 批号全等(批号两边都空也算相等;与 {@code business/scanPick.matchPickRows} 同一口径,
- * 不做模糊匹配),并且**只挑还没被领走的那一件**({@code 领料单号 IS NULL}),按 id 升序取最早的一件。
- *
- * <p>匹配不到时**不拦**:用户口径只要求"扫到码就能记录领走"。找不到打印记录时仍写一行,
- * 重量记 0、{@code 打印记录id} 留空、备注写明"未匹配标签",现场照样能留痕。
+ * <p>按标签给出的批次与重量精确找件，纯编码旧标签仍取最早未领件。系统外的标签可以
+ * 只登记，但不能借此重新领取已撤回或已领的系统件。记录的工单是生产来源，不是领用工单。
  */
 @Service
 public class SemiPickService {
-
-    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SemiPickService.class);
-
-    /** 领料记录号前缀(BLL + yyMMdd + 4 位流水;全库 yj_panel 的 prefix 里 BLL 未被占用) */
     private static final String DOC_PREFIX = "BLL";
     private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("yyMMdd");
-    /** 明细上限:一屏提交最多多少行(防一次贴进来几千行把事务拖死) */
     private static final int MAX_LINES = 200;
-
+    private static final String UNAVAILABLE = "该件已领走、已撤回或标签不符，请重新扫码";
     private final JdbcTemplate jdbc;
 
     public SemiPickService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
-    // ═══════════════════════ 扫码:找那件还没被领走的半成品 ═══════════════════════
-
-    /**
-     * 扫一个半成品标签 → 这一件的身份(能不能领、重多少、哪一锅混出来的)。
-     *
-     * <h3>匹配顺序(2026-12-05 第二轮:标签码带上了重量)</h3>
-     * <ol>
-     *   <li>码里带**重量**(第 3 段)⇒ 先按「产品编码 + 批次号(码里没批号就不限) + 重量」精确找那一件:
-     *       同一批次打了 N 件、每件重量不同时,扫哪张标签就领哪一件,不会"扫谁都领最早那件";</li>
-     *   <li>没带重量 / 重量对不上(手工改过秤值等)⇒ 退回「编码 + 批次」里**最早一件未领**;</li>
-     *   <li>还找不到 ⇒ `匹配:false`,仍允许提交(用户口径"扫码就能提交领走"),重量用码里的值。</li>
-     * </ol>
-     *
-     * <p>码里没批号(第 1 种形态,只有物料编码)时**不按批次过滤** —— 只带编码的标签本来就不区分批次。
-     *
-     * @param code   存货编码({@code 存货编码|批次号|重量} 的第 1 段)
-     * @param batch  批次号(可空)
-     * @param weight 码里带的数值(第 3 段:数量或重量;≤0 视为没带)
-     * @param raw    扫到的原始码(原样留痕到记录里,便于事后对账)
-     * @return {匹配, 按重量匹配, 打印记录id, 半成品编码, 半成品名称, 规格型号, 计量单位, 批次号,
-     *          重量, 混料单号, 工单号, 工单行号, 二维码内容, 码内数值, 提示}
-     */
-    public Map<String, Object> scan(String code, String batch, double weight, String raw) {
-        String c = trim(code);
-        String b = trim(batch);
-        double asked = round4(weight).doubleValue();
-        if (c.isEmpty()) throw new IllegalArgumentException("这个码里没有存货编码:请扫半成品的标签二维码");
-        Map<String, Object> inv = invOf(c);
-
-        // ① 码里带重量:先精确对上那一件
-        List<Map<String, Object>> hits = asked > 0 ? findPiece(c, b, asked) : List.of();
-        // ② 退一步:同编码(+批次)里最早一件未领
-        if (hits.isEmpty()) hits = findPiece(c, b, -1d);
-        // ③ 再退一步:码上的批次与件上的批次对不上(件上批次为空 / 老数据批次不一致)时,
-        //    只按编码(带重量优先)再找一遍 —— 否则站在现场就是"这张标签谁也扫不出来"
-        boolean batchRelaxed = false;
-        if (hits.isEmpty() && !b.isEmpty()) {
-            hits = asked > 0 ? findPiece(c, "", asked) : List.of();
-            if (hits.isEmpty()) hits = findPiece(c, "", -1d);
-            batchRelaxed = !hits.isEmpty();
+    /** 与手机 parseBarcode 的编码、编码|批次|重量、公司码和自制料码兼容。提交时也核对原码。 */
+    private record Tag(String code, String batch, BigDecimal weight, String raw, boolean hasBatch) {
+        static Tag read(String code, String batch, double weight, String raw) {
+            code = trim(code);
+            batch = trim(batch);
+            raw = trim(raw);
+            if (code.isEmpty() || weight < 0 || !Double.isFinite(weight))
+                throw new IllegalArgumentException("请扫描半成品的标签二维码");
+            if (raw.isEmpty()) raw = SemiPrintService.qrTextOf(code, batch, weight);
+            String[] parts;
+            if (raw.startsWith("0@")) {
+                parts = raw.substring(2).split("@", -1);
+            } else if (raw.startsWith(code + "#") && !raw.contains("|") && !raw.contains("@")) {
+                parts = (code + "|" + raw.substring(code.length()+1).replace('#','|')).split("\\|", -1);
+            } else {
+                parts = raw.split("\\|", -1);
+            }
+            if (parts.length > 3 || !code.equalsIgnoreCase(trim(parts[0]))
+                    || (parts.length >= 2 && !batch.isEmpty() && !batch.equalsIgnoreCase(trim(parts[1]))))
+                throw new IllegalArgumentException(UNAVAILABLE);
+            if (parts.length >= 2) batch = trim(parts[1]);
+            BigDecimal amount = round4(weight);
+            if (parts.length == 3) {
+                double value = dbl(parts[2]);
+                if (!Double.isFinite(value) || value <= 0 || (weight > 0 && !amount.equals(round4(value))))
+                    throw new IllegalArgumentException(UNAVAILABLE);
+                amount = round4(value);
+            }
+            return new Tag(code, batch, amount, raw, parts.length >= 2 || !batch.isEmpty());
         }
+    }
 
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("半成品编码", c);
-        out.put("批次号", b);
-        out.put("码内数值", asked);
-        out.put("二维码内容", trim(raw).isEmpty() ? (b.isEmpty() ? c : c + "|" + b) : trim(raw));
-        if (hits.isEmpty()) {
-            // 没匹配到打印记录:仍然允许记录(用户口径只要"扫码就能提交领走"),但把话说清楚
+    public Map<String, Object> scan(String code, String batch, double weight, String raw) {
+        return resolve(Tag.read(code, batch, weight, raw), null, false);
+    }
+
+    private Map<String,Object> resolve(Tag tag, Long pieceId, boolean submit) {
+        var rows = findPiece(tag, pieceId, submit);
+        var out = new LinkedHashMap<String,Object>();
+        out.put("码内数值", tag.weight().doubleValue());
+        out.put("二维码内容", tag.raw());
+        if (rows.isEmpty()) {
+            // 提交时绝不把原件换成另一件，也不允许去掉打印记录 id 把系统件降级为无来源记录。
+            if (pieceId != null || knownLabel(tag, submit)) throw new IllegalStateException(UNAVAILABLE);
+            var inv = invOf(tag.code());
             out.put("匹配", false);
             out.put("按重量匹配", false);
             out.put("打印记录id", 0L);
+            out.put("半成品编码", tag.code());
+            out.put("批次号", tag.batch());
             out.put("半成品名称", trim(inv.get("存货名称")));
             out.put("规格型号", trim(inv.get("规格型号")));
             out.put("计量单位", trim(inv.get("计量单位")));
-            out.put("重量", asked > 0 ? asked : 0d);
+            out.put("重量", tag.weight().doubleValue());
             out.put("混料单号", "");
             out.put("工单号", "");
             out.put("工单行号", 0);
-            out.put("提示", "没找到这张标签的半成品打印记录(可能还没打印,或该批次已被领完):仍可提交"
-                    + (asked > 0 ? ",重量取码里的值" : ",重量记为 0"));
+            out.put("备注", "未匹配半成品打印记录");
+            out.put("提示", "没找到这张标签的半成品打印记录(仍可提交,重量取码里的值)");
             return out;
         }
-        Map<String, Object> r = hits.get(0);
-        double pieceWeight = round4(r.get("重量")).doubleValue();
-        boolean byWeight = asked > 0 && Math.abs(pieceWeight - asked) < 0.00005;
+        var row = rows.getFirst();
+        String actualCode = trim(row.get("产品编码"));
+        String actualBatch = trim(row.get("批次号"));
+        BigDecimal actualWeight = round4(row.get("重量"));
+        if (!actualCode.equalsIgnoreCase(tag.code())
+                || (tag.hasBatch() && !actualBatch.equalsIgnoreCase(tag.batch()))
+                || (tag.weight().signum() > 0 && !tag.weight().equals(actualWeight)))
+            throw new IllegalStateException(UNAVAILABLE);
+        var inv = invOf(actualCode);
         out.put("匹配", true);
-        out.put("按重量匹配", byWeight);
-        out.put("打印记录id", longOf(r.get("id")));
-        out.put("半成品名称", nonEmpty(trim(r.get("产品名称")), trim(inv.get("存货名称"))));
-        out.put("规格型号", nonEmpty(trim(r.get("规格型号")), trim(inv.get("规格型号"))));
-        out.put("计量单位", nonEmpty(trim(r.get("计量单位")), trim(inv.get("计量单位"))));
-        out.put("重量", pieceWeight);
-        out.put("混料单号", trim(r.get("混料单号")));
-        out.put("工单号", trim(r.get("工单号")));
-        out.put("工单行号", intOf(r.get("工单行号")));
-        String tip = "";
-        if (!byWeight && asked > 0) {
-            tip = "码里的重量 " + asked + " 与这件打印记录的 " + pieceWeight + " 不一致:按同批次最早未领的一件记";
-        }
-        if (batchRelaxed) {
-            tip = (tip.isEmpty() ? "" : tip + ";")
-                    + "码上的批次 " + b + " 与本件批次 " + trim(r.get("批次号")) + " 不一致:按物料编码找到的这一件";
-        }
-        out.put("提示", tip);
+        out.put("按重量匹配", tag.weight().signum() > 0);
+        out.put("打印记录id", longOf(row.get("id")));
+        out.put("半成品编码", actualCode);
+        out.put("批次号", actualBatch);
+        out.put("半成品名称", nonEmpty(trim(row.get("产品名称")), trim(inv.get("存货名称"))));
+        out.put("规格型号", nonEmpty(trim(row.get("规格型号")), trim(inv.get("规格型号"))));
+        out.put("计量单位", nonEmpty(trim(row.get("计量单位")), trim(inv.get("计量单位"))));
+        out.put("重量", actualWeight.doubleValue());
+        out.put("混料单号", trim(row.get("混料单号")));
+        out.put("工单号", trim(row.get("工单号")));
+        out.put("工单行号", intOf(row.get("工单行号")));
+        out.put("提示", "");
         return out;
     }
 
-    /** 件行查询:weight &lt; 0 ⇒ 不加重量条件;批号为空 ⇒ 不限批次 */
-    private List<Map<String, Object>> findPiece(String code, String batch, double weight) {
-        StringBuilder sql = new StringBuilder(
-                "SELECT TOP 1 id, 混料单号, 工单号, 工单行号, ISNULL(产品编码,N'') AS 产品编码,"
-                        + " ISNULL(产品名称,N'') AS 产品名称, ISNULL(规格型号,N'') AS 规格型号,"
-                        + " ISNULL(计量单位,N'') AS 计量单位, ISNULL(批次号,N'') AS 批次号,"
-                        + " ISNULL(重量,0) AS 重量, ISNULL(二维码内容,N'') AS 二维码内容"
-                        + " FROM dbo.wo_semi_print WHERE 产品编码 = ?");
+    private List<Map<String,Object>> findPiece(Tag tag, Long pieceId, boolean submit) {
+        if (submit && pieceId == null) return List.of();
+        StringBuilder sql = new StringBuilder("SELECT TOP 1 id,混料单号,工单号,工单行号,产品编码,产品名称,"
+                + "规格型号,计量单位,批次号,重量 FROM dbo.wo_semi_print"
+                + (submit ? " WITH (UPDLOCK, ROWLOCK)" : "")
+                + " WHERE ISNULL(领料单号,N'')=N'' AND ISNULL(asp_cancel,'N')<>'Y'");
         List<Object> args = new ArrayList<>();
-        args.add(code);
-        if (!batch.isEmpty()) {
-            sql.append(" AND ISNULL(批次号,N'') = ?");
-            args.add(batch);
+        if (pieceId != null) {
+            sql.append(" AND id=?");
+            args.add(pieceId);
+        } else {
+            sql.append(" AND 产品编码=?");
+            args.add(tag.code());
+            if (tag.hasBatch()) {
+                sql.append(" AND ISNULL(批次号,N'')=?");
+                args.add(tag.batch());
+            }
+            if (tag.weight().signum() > 0) {
+                sql.append(" AND ROUND(重量,4)=?");
+                args.add(tag.weight());
+            }
         }
-        if (weight >= 0) {
-            // 重量是 decimal(18,8):用 0.0001 容差比,避免 4 位小数落地后的尾差对不上
-            sql.append(" AND ABS(ISNULL(重量,0) - ?) < 0.0001");
-            args.add(round4(weight));
-        }
-        sql.append(" AND ISNULL(领料单号,N'') = N'' AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id");
-        return jdbc.queryForList(sql.toString(), args.toArray());
+        return jdbc.queryForList(sql + " ORDER BY id", args.toArray());
     }
 
-    // ═══════════════════════ 提交:生成一张领料记录 + 回填件上的领料单号 ═══════════════════════
+    /** 是否存在该编码及标签所指批次的来源，包含已领、重称作废的件。 */
+    private boolean knownLabel(Tag tag, boolean submit) {
+        String sql = "SELECT TOP 1 id FROM dbo.wo_semi_print"
+                + (submit ? " WITH (HOLDLOCK)" : "") + " WHERE 产品编码=?";
+        var rows = tag.hasBatch()
+                ? jdbc.queryForList(sql + " AND ISNULL(批次号,N'')=?", tag.code(), tag.batch())
+                : jdbc.queryForList(sql, tag.code());
+        return !rows.isEmpty();
+    }
 
-    /**
-     * **提交领走**:把这一批扫到的件写成一张半成品领料记录。
-     *
-     * <p>不做库存过账(用户口径:半成品仓实际不入库),所以这里**没有**任何
-     * {@code StockLedgerService} 调用、也不生成领料单;只有 {@code wo_semi_pick} 一行件 + 件上回填。
-     *
-     * @param lines 明细行 [{打印记录id?, 半成品编码, 半成品名称?, 规格型号?, 计量单位?, 批次号?,
-     *              重量?, 二维码内容?}]
-     * @param user  领走人(记 asp_user1)
-     * @return {单据编号, 行数, 件重合计, 明细}
-     */
+    /** 提交时从打印记录重取来源及实重，事务内先占件再写领用记录。任一件冲突整张回滚。 */
     @Transactional
-    public synchronized Map<String, Object> submit(List<Map<String, Object>> lines, String user) {
-        List<Map<String, Object>> src = new ArrayList<>();
-        for (Map<String, Object> l : lines == null ? List.<Map<String, Object>>of() : lines) {
-            if (l == null) continue;
-            if (trim(l.get("半成品编码")).isEmpty()) continue;
-            src.add(l);
-            if (src.size() >= MAX_LINES) break;
-        }
-        if (src.isEmpty()) throw new IllegalArgumentException("还没有扫到任何半成品,不能提交");
-
+    public Map<String, Object> submit(List<Map<String, Object>> lines, String user) {
+        if (lines == null || lines.isEmpty()) throw new IllegalArgumentException("还没有扫到任何半成品,不能提交");
+        if (lines.size() > MAX_LINES) throw new IllegalArgumentException("一次最多领取 " + MAX_LINES + " 件半成品");
+        Set<String> seen = new LinkedHashSet<>();
         String docNo = nextDocNo();
-        int seq = 0;
-        double sum = 0;
-        List<Map<String, Object>> saved = new ArrayList<>();
-        for (Map<String, Object> l : src) {
-            seq += 1;
-            String code = trim(l.get("半成品编码"));
-            String batch = trim(l.get("批次号"));
-            BigDecimal weight = round4(l.get("重量"));
-            sum += weight.doubleValue();
-            Long pieceId = longOrNull(l.get("打印记录id"));
-            jdbc.update("INSERT INTO dbo.wo_semi_pick (单据编号, 序号, 混料单号, 工单号, 工单行号,"
+        var rows = new ArrayList<Map<String,Object>>();
+        for (var input : lines) {
+            if (input == null) throw new IllegalArgumentException(UNAVAILABLE);
+            var tag = Tag.read(trim(input.get("半成品编码")), trim(input.get("批次号")),
+                    dbl(input.get("重量")), trim(input.get("二维码内容")));
+            Long pieceId = longOrNull(input.get("打印记录id"));
+            String key = pieceId != null ? "id:" + pieceId : "ext:" + tag.code() + "|" + tag.batch() + "|" + tag.weight();
+            if (!seen.add(key)) throw new IllegalArgumentException("这一件已经在清单里了(同一件不能领两次)");
+            rows.add(resolve(tag, pieceId, true));
+        }
+        var saved = new ArrayList<Map<String,Object>>();
+        BigDecimal sum = BigDecimal.ZERO;
+        for (var row : rows) {
+            Long pieceId = longOrNull(row.get("打印记录id"));
+            if (pieceId != null) {
+                int n = jdbc.update("UPDATE dbo.wo_semi_print SET 领料单号=? WHERE id=?"
+                        + " AND ISNULL(领料单号,N'')=N'' AND ISNULL(asp_cancel,'N')<>'Y'", docNo, pieceId);
+                if (n != 1) throw new IllegalStateException(UNAVAILABLE);
+            }
+            int seq = saved.size() + 1;
+            String code = trim(row.get("半成品编码"));
+            String name = nonEmpty(trim(row.get("半成品名称")), code);
+            BigDecimal weight = round4(row.get("重量"));
+            int inserted = jdbc.update("INSERT INTO dbo.wo_semi_pick (单据编号, 序号, 混料单号, 工单号, 工单行号,"
                             + " 半成品编码, 半成品名称, 规格型号, 计量单位, 批次号, 重量, 打印记录id,"
                             + " 二维码内容, 备注, asp_user1, asp_time1, asp_cancel)"
                             + " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE(),'N')",
-                    docNo, seq, trim(l.get("混料单号")), trim(l.get("工单号")), intOf(l.get("工单行号")),
-                    code, nonEmpty(trim(l.get("半成品名称")), code), trim(l.get("规格型号")),
-                    trim(l.get("计量单位")), batch, weight, pieceId,
-                    trim(l.get("二维码内容")), trim(l.get("备注")), user);
-            // 回填:同一件不会被第二张记录领第二次(窄条件:还没被领走才写)
-            if (pieceId != null && pieceId > 0) {
-                int n = jdbc.update("UPDATE dbo.wo_semi_print SET 领料单号 = ? WHERE id = ?"
-                        + " AND ISNULL(领料单号,N'') = N'' AND ISNULL(asp_cancel,'N') <> 'Y'", docNo, pieceId);
-                if (n == 0) {
-                    // 别人刚领走同一件:不影响本次记录(记录已经写了),只留痕,由现场看记录表对账
-                    log.warn("半成品领料回填失败(该件已被其他领料记录领走):件id={} 本次单号={}", pieceId, docNo);
-                }
-            }
-            Map<String, Object> v = new LinkedHashMap<>();
-            v.put("序号", seq);
-            v.put("半成品编码", code);
-            v.put("半成品名称", nonEmpty(trim(l.get("半成品名称")), code));
-            v.put("批次号", batch);
-            v.put("重量", weight.doubleValue());
-            saved.add(v);
+                    docNo, seq, row.get("混料单号"), row.get("工单号"), row.get("工单行号"),
+                    code, name, row.get("规格型号"), row.get("计量单位"), row.get("批次号"), weight, pieceId,
+                    row.get("二维码内容"), trim(row.get("备注")), user);
+            if (inserted != 1) throw new IllegalStateException("半成品领料记录写入失败，请刷新后重试");
+            saved.add(Map.of("序号", seq, "半成品编码", code, "半成品名称", name,
+                    "批次号", row.get("批次号"), "重量", weight.doubleValue()));
+            sum = sum.add(weight);
         }
-
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("单据编号", docNo);
-        out.put("行数", saved.size());
-        out.put("件重合计", round4(sum).doubleValue());
-        out.put("操作人", user == null ? "" : user);
-        out.put("明细", saved);
-        return out;
+        return Map.of("单据编号", docNo, "行数", saved.size(), "件重合计", sum.doubleValue(),
+                "操作人", trim(user), "明细", saved);
     }
 
     /**
@@ -287,15 +263,15 @@ public class SemiPickService {
     /**
      * 取一个领料记录号:{@code BLL + yyMMdd + 4 位流水}(按当天已有号取 max+1)。
      *
-     * <p>和混料单号同一套算法(见 {@link MixScanService#saveDoc} 的号段口径),本方法 synchronized
-     * ⇒ 单实例内不会两个手机同时算出同一个号。
+     * <p>取号范围在事务结束后释放，跨实例提交也不能复用同一流水号。
      */
     private String nextDocNo() {
         String prefix = DOC_PREFIX + LocalDate.now().format(DAY_FMT);
         Integer max = jdbc.queryForObject(
                 "SELECT MAX(TRY_CAST(RIGHT(RTRIM(单据编号), 4) AS int)) FROM dbo.wo_semi_pick"
-                        + " WHERE RTRIM(单据编号) LIKE ?", Integer.class, prefix + "[0-9][0-9][0-9][0-9]");
+                        + " WITH (UPDLOCK, HOLDLOCK) WHERE 单据编号 LIKE ?", Integer.class, prefix + "[0-9][0-9][0-9][0-9]");
         int seq = (max == null ? 0 : max) + 1;
+        if (seq > 9999) throw new IllegalStateException("当天半成品领料记录号已用完");
         return prefix + String.format("%04d", seq);
     }
 

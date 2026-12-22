@@ -146,11 +146,21 @@ abstract class MixData {
 
     static double kgOf(double amount, String unit) {
         String u = trim(unit).toLowerCase(java.util.Locale.ROOT);
-        if (u.isEmpty() || u.equals("kg") || u.contains("千克") || u.contains("公斤")) return amount;
-        if (u.contains("吨") || u.equals("t")) return amount * 1000d;
-        if (u.contains("毫克") || u.equals("mg")) return amount / 1_000_000d;
-        if (u.equals("g") || u.contains("克")) return amount / 1000d;
-        return amount;
+        return switch (u) {
+            case "吨", "t" -> amount * 1000d;
+            case "毫克", "mg" -> amount / 1_000_000d;
+            case "克", "g" -> amount / 1000d;
+            default -> amount;
+        };
+    }
+
+    // 汇总只能先按行归一再相加。使用提交时的快照，历史无快照时沿用原读数，不按今天的档案改写。
+    static String sumKgSql(String alias, String column) {
+        String unit = "LOWER(TRIM(" + alias + ".重量单位))";
+        return "ROUND(SUM(ISNULL(" + alias + "." + column + ",0) * CASE"
+                + " WHEN " + unit + " IN (N'g',N'克') THEN 0.001"
+                + " WHEN " + unit + " IN (N'mg',N'毫克') THEN 0.000001"
+                + " WHEN " + unit + " IN (N't',N'吨') THEN 1000 ELSE 1 END),4)";
     }
 
     static java.sql.Timestamp timestampOf(Object o) {

@@ -53,7 +53,7 @@ export function qrTextOf(code, batch, weight) {
 export function fmtWeight(n) {
   const v = Number(n)
   if (!Number.isFinite(v)) return '0'
-  const s = (Math.round(v * 1000) / 1000).toFixed(3)
+  const s = (Math.round(v * 10000) / 10000).toFixed(4)
   return s.replace(/\.?0+$/, '')
 }
 

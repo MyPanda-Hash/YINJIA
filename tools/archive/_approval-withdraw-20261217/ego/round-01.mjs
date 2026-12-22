@@ -1,0 +1,5 @@
+const task = await createTaskSpace('approval-withdraw-20261217-1607')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/panelx/list/RD_RO_PROTECT')
+await page.waitForFunction(()=>document.body.innerText.trim().length>5)
+console.log((await page.snapshot()).slice(0,1200))

@@ -1,0 +1,6 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/rd/spikeWaterSummary')
+await page.waitForSelector('.tas-controls')
+console.log((await page.snapshot()).split('\n').filter(l=>/全部|汇总表|测试库|"中"/.test(l)).slice(-9))
+console.log(await page.evaluate(()=>[document.querySelector('.tas-controls input[value=all]')?.checked, document.querySelector('.tas-stats')?.innerText.slice(0,135),[...document.querySelectorAll('[class*="lang"]')].filter(e=>e.innerText==='中').map(e=>e.outerHTML.slice(0,148))]))

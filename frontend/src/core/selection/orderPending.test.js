@@ -33,9 +33,17 @@ test('兼容选单弹窗的 row.__line 包装', () => {
   assert.equal(pendingOf(row).docs, 'PI-2026-12-0082')
 })
 
+test('可选行的占用提示不应显示不能再收', () => {
+  for (const q of [0, 100]) {
+    const tip = occupiedTip({ 金蝶未入库数量: 1400, 在途占用数量: q, 占用满: false }, s => s)
+    assert.doesNotMatch(tip, /不能再收/)
+  }
+})
+
 test('悬浮说明带上 金蝶未入库 / 在途占用 / 占用单据', () => {
   const tt = (s) => s
-  const tip = occupiedTip({ '金蝶未入库数量': 3000, 在途占用数量: 3000, 占用单据: 'PI-1,PI-2' }, tt)
+  const tip = occupiedTip({ '金蝶未入库数量': 3000, 在途占用数量: 3000, 占用满: true, 占用单据: 'PI-1,PI-2' }, tt)
+  assert.match(tip, /不能再收/)
   assert.match(tip, /3000/)
   assert.match(tip, /PI-1,PI-2/)
   assert.match(tip, /占用单据/)

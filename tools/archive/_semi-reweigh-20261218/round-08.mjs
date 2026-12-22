@@ -1,0 +1,25 @@
+const task=await useTaskSpace('pick-main-material-20261104')
+const page=task.page('p2')
+const shot=async name=>{
+ const w=await page.cdp('Browser.getWindowForTarget',{})
+ await task.cdp('Browser.setWindowBounds',{windowId:w.windowId,bounds:{windowState:'normal'}})
+ await page.screenshot({path:new URL(name+'.png',import.meta.url).pathname.substring(1)})
+}
+await page.cdp('Emulation.setDeviceMetricsOverride',{width:405,height:900,deviceScaleFactor:1,mobile:true})
+const snap=async()=>console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(x=>/记入本秤|台车|净重|确认整锅|扫码|扫物料|[0-9] kg|[0-9]kg|查询|续称|撤回上一秤|实投|实发|水分|写入/.test(x)).join('\n'))
+const tap=async selector=>{const ok=await page.evaluate(s=>{const els=document.querySelectorAll(s);if(els.length!==1||els[0].disabled)return false;els[0].click();return true},selector);if(!ok)throw Error(selector)}
+const scale=async (value,selector)=>{await page.evaluate(v=>window.demo.kg=v,value);await page.waitForFunction(([v,s])=>v===0?document.querySelector(s+'-num')?.innerText==='—':document.querySelector(s+'.live '+s+'-num')?.innerText===v+' kg',[value,selector],{timeout:4200})}
+const center=async s=>page.evaluate(sel=>document.querySelector(sel)?.scrollIntoView({block:'center'}),s)
+await scale(0,'.mp-scale')
+await scale(12,'.mp-scale')
+await tap('.mp-qty .el-button--primary')
+await page.waitForFunction(()=>document.querySelector('.mp-mat')?.innerText.includes('10.8428'))
+await scale(10.8428,'.mp-scale')
+await tap('.mp-qty .el-button--primary')
+await page.waitForFunction(()=>window.demo.feeds.length===3&& !document.querySelector('.mp-mat'))
+await center('.mp-line')
+await shot('feed-done')
+console.log(await page.evaluate(()=>[window.demo.feeds,document.querySelector('.mp-line')?.innerText,document.querySelector('.mp')?.scrollWidth]))
+await page.evaluate(()=>{window.demo.kg=15;location.hash='#/panelx/list/MOBILE_SEMI_PRINT/doc?docNo=PL-DEMO&from=mix'})
+await page.waitForFunction(()=>document.body.innerText.includes('累计净重'),undefined,{timeout:5500})
+await snap()

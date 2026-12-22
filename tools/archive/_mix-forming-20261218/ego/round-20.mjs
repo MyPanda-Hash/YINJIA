@@ -1,0 +1,7 @@
+const task = await useTaskSpace('mix-forming-20261218-1237')
+const page = task.page('p1')
+await page.fill('input[placeholder="工单号、批次或产品"]','GD-2026-12-0007')
+await page.click('loc=role:button[name="按完整工单号查询"]')
+await page.waitForFunction(()=>document.body.innerText.includes('A-54-08')||document.querySelector('.el-message'),undefined,{timeout:4000}).catch(()=>{})
+console.log((await page.snapshot()).split('\n').filter(l=>/混料|A-54-08|GD-2026-12-0007|预览/.test(l)).slice(-16))
+console.log(await page.evaluate(()=>document.body.innerText.slice(-360)))

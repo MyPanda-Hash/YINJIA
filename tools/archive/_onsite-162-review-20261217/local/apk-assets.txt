@@ -1,0 +1,20 @@
+{
+  sourceFiles: 869,
+  cleanVsReleaseAfterEol: [],
+  localVsClean: { exact: 260, normalized: 609, diff: [] }
+}
+{ storedDeployedChunkFingerprints: 13, matchingCleanBuild: 13 }
+{ dir: 'frontend/dist', total: 265, unmatched: [] }
+{ dir: 'backend/src/main/resources/static', total: 265, unmatched: [] }
+mes_mobile_mode true true
+MOBILE_SELFMADE_PHOTO true true
+/no-menu true true
+PU_ORDER true true
+广东省惠州市同安路6号华北工控科技园二期B栋8楼 true true
+替代物料 true true
+MIX_SUBSTITUTE true true
+自制料制程拍照 true true
+签收人： true true
+送货日期 true true
+检验数据汇总表（外部来料） true true
+RESULT: PASS 1.0.51 265 assets/index-CYQgp4Fg.js fe24e89052df3e55994920db4b15c7f6e401b274c209a3429cf41990c8c4d9ad

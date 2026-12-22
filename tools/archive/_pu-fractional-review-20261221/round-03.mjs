@@ -1,0 +1,17 @@
+import {task,page,pick,line,report,assert,capture} from './common.mjs'
+
+await page.click(line('bsd','0.625')+' .el-checkbox')
+const qty=await pick('bsd','3.125')
+await page.waitForFunction(()=>document.querySelector('.bsd-count')?.innerText.includes('3.125'))
+const result=await report('bsd')
+assert.deepEqual(result.rows.map(r=>r.checked),[false,true])
+assert.equal(result.rows[1].qty,'3.125')
+await capture('batch')
+await page.click('loc=role:button[name="确定生单"]')
+await page.waitForFunction(()=>window.demo.posts.length===2 || window.demo.errors.length)
+const {posts}=await report('bsd')
+assert.deepEqual(posts[1].lines.map(l=>[l.lineKey,l.qty]),[['DEMO-A#7@1',3.125]])
+await page.evaluate(()=>window.demo.open('merge'))
+await page.waitForFunction(()=>window.demo.errors.length||document.querySelector('.gl tr.el-table__row .el-input-number input'),undefined,{timeout:5000})
+await report('gl')
+console.log((await page.snapshot()).split('\n').filter(s=>/spinbutton|生成|合计|确定合单|kg|SAMPLE-|0.625|3.125|checkbox/.test(s)))

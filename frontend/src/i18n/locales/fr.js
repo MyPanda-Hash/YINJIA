@@ -1,6 +1,9 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': 'Si le coefficient de moulage est inférieur à 1, le nombre de barres est arrondi à l’entier supérieur pour chaque ligne',
+    '（按原订单行数量计算，最高 50%）': '(Jusqu’à 50 % de la quantité initiale de la ligne de commande)',
+    '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Plafond non imprimé = quantité initiale + surplus autorisé − quantité imprimée − livraisons de cette ligne + retours (surplus arrondi à la baisse selon l’unité)',
     '展开批次明细': 'Afficher le détail des lots',
     '收起批次明细': 'Masquer le détail des lots',
     '个批次': 'lot(s)',
@@ -556,10 +559,12 @@ export default {
     '检验目录': 'Catalogue d\'inspection',
     '待检验目录': 'Inspections en attente',
     '待检验目录（自制）': 'Liste des contrôles en attente (interne)',
-    '检验数据记录明细表（自制）': 'Détail des enregistrements d\'inspection (interne)',
+    '检验数据汇总表（自制）': 'Synthèse des contrôles (production interne)',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'Aucun enregistrement interne en attente ; il est créé automatiquement à l\'enregistrement de la fiche de fabrication',
-    '目录记录由检验数据记录（自制）自动派生、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表（自制）」查询。': 'Les lignes du catalogue sont dérivées automatiquement des enregistrements d\'inspection (interne) et ne peuvent pas être modifiées à la main ; ce tableau ne liste que les lignes en attente (en cours) — les contrôles terminés se trouvent dans « Détail des enregistrements d\'inspection (interne) ».',
-    '检验数据记录明细表': 'Détail des enregistrements d\'inspection',
+    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Les entrées sont générées automatiquement à partir des relevés de contrôle de la production interne et ne peuvent pas être modifiées. Seuls les contrôles en cours sont affichés. Les contrôles terminés figurent dans « Synthèse des contrôles (production interne) ».',
+    '检验数据汇总表（外部来料）': 'Synthèse des contrôles (approvisionnement externe)',
+    '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Seuls les lots en attente de contrôle sont affichés. Les lots contrôlés figurent dans « Synthèse des contrôles (approvisionnement externe) ».',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'Les entrées sont générées automatiquement à partir des fiches de contrôle et ne peuvent pas être modifiées. Seuls les contrôles en cours sont affichés. Les contrôles terminés figurent dans « Synthèse des contrôles (approvisionnement externe) ».',
     '查询定位': 'Localiser la ligne',
     '数据定位': 'Localisateur de lignes',
     '按物料/批次等条件在本单的行里定位': 'Localiser une ligne de ce document par article / lot / statut',
@@ -3057,7 +3062,8 @@ export default {
     '删除缓存': 'Supprimer du cache',
     '确定删除这条缓存吗?删掉后不再补打': 'Supprimer ce document du cache ? Il ne sera plus imprimé',
     '确定清空打印缓存吗?清空后这些单子不再补打': 'Vider tout le cache ? Ces documents ne seront plus imprimés',
-    // 2026-11-17 客户口径:未勾选的明细行置灰且不能填(四个打印/生单弹窗同一句)
+    // 分批送料仅置灰不可选明细，其他打印和生单弹窗仍置灰未勾选明细。
+    '勾选后可填写本次送料数量': 'Cochez une ligne pour saisir la quantité à livrer.',
     '未勾选的明细行置灰、不能填写': 'Les lignes non cochées sont grisées et non modifiables',
     // 2026-11-17 采购入库单「一行拆多个仓库」(草稿态)
     '采购订单行号': 'N° de ligne de commande',

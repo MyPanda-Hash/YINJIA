@@ -100,6 +100,7 @@ public class WorkOrderDeleteService {
         // 检验单守卫(2026-12-03):建单时预建了首件/出货检验(功能)。**已审核/审批中**的不能跟着删
         // (会留下孤儿已审单)⇒ 拒绝;草稿随本删除一并作废(见下面 cancelDrafts)。
         int xcSafe = xc == null ? 0 : xc;
+        ProductionClosure.requireReversible(jdbc,plNo,xcSafe);
         List<String> inspBlocked = inspDrafts.blockAudited(plNo, xcSafe);
         if (!inspBlocked.isEmpty()) {
             throw new IllegalStateException("工单 " + lineKey + " 已有检验单 " + String.join("、", inspBlocked)
@@ -156,7 +157,7 @@ public class WorkOrderDeleteService {
                         + " ISNULL(p.rk_sl,0) AS rk_sl, ISNULL(p.ll_no2,N'') AS ll_no2, ISNULL(p.ja,N'N') AS ja,"
                         + " ISNULL(p.[源工单号],N'') AS 源工单号, ISNULL(p.od_no,N'') AS od_no,"
                         + " ISNULL(p.[是否补工单],N'N') AS 是否补工单, ISNULL(p.[补工单来源行id],0) AS 补工单来源行id"
-                        + " FROM dbo.plang p WHERE p.id=? AND ISNULL(p.asp_cancel,'N')<>'Y'", id);
+                        + " FROM dbo.plang p WITH (UPDLOCK, ROWLOCK) WHERE p.id=? AND ISNULL(p.asp_cancel,'N')<>'Y'", id);
         if (rows.isEmpty()) throw new IllegalArgumentException("该工单行不存在或已删除,请刷新列表");
         return rows.get(0);
     }

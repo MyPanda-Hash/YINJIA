@@ -1,0 +1,10 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+const adds='#spec-check tr.rsp-design .rs-op-add'
+if(await page.evaluate(s=>document.querySelectorAll(s).length,adds)!==3)throw Error('检验明细应有三行')
+await page.click(adds+' >> nth=1')
+console.log(await page.evaluate(()=>[...document.querySelectorAll('#spec-check tr.rsp-design')].filter(e=>e.offsetWidth&&e.querySelector('textarea')).map(e=>[e.className,[...e.querySelectorAll('textarea')].map(t=>t.value)])))
+await page.click('text="⧉ 从标准库勾选"')
+await page.waitForSelector('.lib-group')
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(l=>/干重|重量|选定|确定|插入|勾选|添加到/.test(l)).slice(-16))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.lib-group')].filter(e=>e.innerText.includes('重量')).map(e=>[e.innerText.slice(0,135),e.querySelector('.lib-sub-item')?.innerHTML.slice(0,288)])))

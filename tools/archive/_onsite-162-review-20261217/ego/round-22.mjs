@@ -1,0 +1,12 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+await p.snapshot()
+await p.click('loc=role:button[name="关闭此对话框"]')
+await p.waitForSelector('.delivery-fields',{state:'hidden'})
+await p.snapshot()
+await p.click('xpath=//span[normalize-space(.)="打印" and @class="act-name"]/../following-sibling::span[@class="tb-caret"]')
+await p.snapshot()
+await p.click('text="合单送货单"')
+await p.waitForSelector('.mpd-dialog .el-table__row',{timeout:5000}).catch(()=>{})
+console.log((await p.snapshot()).split('\n').filter(l=>/选择采购订单|合单送货|按钮|已选|暂无符合|确定.*ref/.test(l)).slice(-8))
+console.log(await p.evaluate(()=>[...document.querySelectorAll('.mpd-dialog .el-table__row')].slice(0,2).map(r=>[r.cells.length,r.cells[0].outerHTML.slice(0,189)])))

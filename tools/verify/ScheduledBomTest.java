@@ -58,16 +58,52 @@ public class ScheduledBomTest {
     }
     private static class Mix extends MixBomService {
         Mix() { super(null); }
+        @Override public Map<Long,Double> formingFactors(Collection<Long> ids) { return Map.of(); }
         @Override public Map<String,Doc> ofProducts(Collection<String> codes) {
             var recipes = new HashMap<String,Doc>();
             for (String code : codes) {
                 if (code.startsWith("Z")) continue;
-                recipes.put(code,new Doc("MIX01",code,"","","","V1",List.of(
-                        Map.of("物料编号","A","单位","公斤","标准用量",0.103,"超额数量","3"),
-                        Map.of("物料编号","0001","单位","克","标准用量",1))));
+                var powder = new HashMap<String,Object>(Map.of("物料编号","0001","单位","毫克","标准用量",1000));
+                powder.put("允许误差百分比", code.startsWith("X") ? 0d : null);
+                String type = code.startsWith("X") ? "烧结工艺清单" : "X烧结工艺清单";
+                recipes.put(code,new Doc("MIX01",code,"",type,"","V1",List.of(
+                        Map.of("物料编号","A","单位","公斤","标准用量",0.1,"超额数量","3","允许误差百分比",3d),
+                        powder)));
             }
             return recipes;
         }
+    }
+
+    private static void checkForming() {
+        var board = new Board() {
+            @Override public List<Map<String,Object>> today(String mode, String keyword, String workshop) {
+                return List.of(line(1,"GD-甲",101,workshop), line(1,"GD-甲",101,workshop), line(2,"GD-乙",51,workshop));
+            }
+        };
+        var assembly = new Assembly() {
+            @Override public Map<Long,Bom> ofRows(Map<Long,String> products) {
+                var boms = super.ofRows(products);
+                boms.put(2L, boms.get(1L));
+                return boms;
+            }
+        };
+        var mix = new Mix() {
+            int calls;
+            @Override public Map<Long,Double> formingFactors(Collection<Long> ids) {
+                calls++;
+                check(ids.size()==2 && ids.containsAll(List.of(1L,2L)), "按工单行去重后批量取成型换算率");
+                return Map.of(1L,0.5, 2L,0.25);
+            }
+        };
+        var data = new ScheduledBomService(board, assembly, mix, null).query("planner", Map.of());
+        check(mix.calls==1, "混料汇总不应按工单或物料逐条查询成型换算率");
+        // 普通烧结 51 + 13 根，X 烧结沿用 101 + 51 支，组装子件照原单耗计算。
+        group(data, "组装子件", "X**TB", "支", "304");
+        group(data, "混料原料", "A", "kg", "21.6");
+        var powder = group(data, "混料原料", "0001", "kg", "0.064");
+        var detail = rows(powder, "明细").getFirst();
+        check(detail.get("排产数量").equals(101) && ((BigDecimal)detail.get("半成品单耗")).intValueExact()==2,
+                "折算后仍须保留原排产数和组装半成品单耗");
     }
     @SuppressWarnings("unchecked")
     private static List<Map<String,Object>> rows(Map<String,Object> data, String key) {
@@ -151,9 +187,13 @@ public class ScheduledBomTest {
         check(rows(a,"明细").getFirst().get("损耗量").equals(0.05),"损耗单列");
         group(data,"组装子件","B","个","100");
         group(data,"组装子件","A","件","4");
-        group(data,"混料原料","A","kg","30.9");
+        group(data,"混料原料","A","kg","30");
+        group(data,"混料原料","0001","kg","0.2");
         var issues = rows(data,"异常");
-        check(issues.size()==5 && issues.stream().noneMatch(i->i.containsKey("行需求")),"缺单位或无清单不可计为零");
+        check(issues.size()==6 && issues.stream().noneMatch(i->i.containsKey("行需求")),"异常行不可计为零");
+        check(issues.stream().anyMatch(i->"Y**tb".equals(i.get("半成品编码"))
+                && "0001".equals(i.get("物料编码")) && MixBomService.INVALID_TOLERANCE.equals(i.get("异常原因"))),
+                "误差异常应仅定位到对应半成品的物料行");
         check(issues.stream().anyMatch(i->"Z**TB".equals(i.get("半成品编码"))),"缺混料应留半成品来源");
         check(((Collection<?>)data.get("车间列表")).size()==1,"下拉范围越权");
         group(service.query("admin",Map.of()),"组装子件","A","kg","45");
@@ -193,6 +233,7 @@ public class ScheduledBomTest {
         check(Arrays.stream(PagePanelRegistry.byCode("WO_BOM_SHEET").actions()).anyMatch(pair->pair[0].equals("export")),
                 "权限页未提供导出授权");
         checkBatch();
+        checkForming();
         System.out.println("[PASS] ScheduledBomTest "+checks+" checks");
     }
 }

@@ -1,0 +1,5 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+await page.click('text="检验项目及标准"')
+console.log((await page.snapshot()).split('\n').filter(l=>/从标准库勾选|插入一行|外径|长度|强度测试/.test(l)).slice(-14))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('#spec-check tr.rsp-design')].filter(e=>e.offsetWidth).map(e=>[e.innerText,[...e.querySelectorAll('textarea')].map(t=>t.value),e.querySelector('.rs-op-add')?.outerHTML])))

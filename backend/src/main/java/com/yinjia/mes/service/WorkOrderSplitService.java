@@ -63,7 +63,7 @@ public class WorkOrderSplitService {
 
     /** 父行 + 已完工/已入库 + 可切上限;前端切单弹窗据此限制输入范围。 */
     public Map<String, Object> preview(Map<String, Object> req) {
-        Map<String, Object> p = loadParent(req);
+        Map<String, Object> p = loadParent(req, false);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("行id", p.get("id"));
         out.put("工单号", p.get("pl_no"));
@@ -79,14 +79,11 @@ public class WorkOrderSplitService {
         // 🔴 2026-10-15 修(用户口径「工单号+工单行号确定当前唯一工单」):原按 pl_no 整单汇总报工,
         //   会把同工单**别的行**的报工算进本行的可切上限 ⇒ 本行明明没生产却切不出来(上限被压成 0),
         //   或反过来算错。现按**本行**(工单号+工单行号)统计。
-        double doneRaw = round(maxCompletedOfRow(((Number) p.get("id")).longValue(),
-                String.valueOf(p.get("pl_no")), str(p.get("批次号"))));
-        out.put("已完工报工", doneRaw);                                  // 工序单位(现场报工原值)
-        // 2026-10-30:同时给出**折成品**的已完工量 —— 可切上限是成品单位,弹窗里两个数并排才看得懂
-        out.put("已完工折成品", round(doneRaw / rateOf(str(p.get("工艺路线")), null,
-                ((Number) p.get("id")).longValue(), String.valueOf(p.get("pl_no")), str(p.get("批次号")))));
+        var done = completed(p);
+        out.put("已完工报工", round(done.raw()));
+        out.put("已完工折成品", done.finished());
         out.put("已切出数量", round(sumChildren(((Number) p.get("id")).longValue())));
-        out.put("可切上限", round(cutLimit(p, str(p.get("批次号")))));
+        out.put("可切上限", cutLimit(p, done));
         // 血缘与家族(会议口径:多级切分一律按根单聚合 —— 计划员看整体进度用)
         String root = familyRoot(p);
         out.put("是否切单", "Y".equals(String.valueOf(p.get("是否切单"))) ? "Y" : "N");
@@ -101,7 +98,7 @@ public class WorkOrderSplitService {
     /** 切单:父单核减 + 子单新建(+ 可选继承排产)+ 占用链拆账 + 留痕。 */
     @Transactional
     public Map<String, Object> split(Map<String, Object> req, String user) {
-        Map<String, Object> p = loadParent(req);
+        Map<String, Object> p = loadParent(req, true);
         long parentId = ((Number) p.get("id")).longValue();
         String parentNo = String.valueOf(p.get("pl_no"));
         int parentXc = ((Number) p.get("pl_xc")).intValue();
@@ -111,16 +108,15 @@ public class WorkOrderSplitService {
 
         // 已结案守卫(2026-10-19 收口):不裸读 ja —— 外部程序把 ja 写成 Y 而入库=0 时,
         //   旧写法会报「已结案,不能切单」把整条调整链挡住。口径见 PlangClose。
-        if (com.yinjia.mes.service.PlangClose.isClosed(str(p.get("ja")), num(p.get("pl_sl")),
-                num(p.get("rk_sl")), parentNo))
+        if ("Y".equals(p.get("ja")))
             throw new IllegalStateException("工单 " + parentNo + " 已结案,不能切单;如需调整请先取消结案");
 
         double qty = num(req.get("切出数量"));
         if (qty <= 0.0001) throw new IllegalStateException("切出数量必须大于 0");
         // 可切上限按**本行**(工单号+工单行号)算 —— 别把同工单其它行的报工算进来(2026-10-15)
-        String parentBatch = str(p.get("批次号"));
-        double limit = cutLimit(p, parentBatch);
-        double rowDone = maxCompletedOfRow(parentId, parentNo, parentBatch);
+        var done = completed(p);
+        double limit = cutLimit(p, done);
+        double rowDone = done.finished();
         if (limit <= 0.0001)
             throw new IllegalStateException("工单行 " + parentNo + "#" + parentXc + " 没有可切出的数量(排产 "
                     + round(num(p.get("pl_sl"))) + " − 已入库 " + round(num(p.get("rk_sl")))
@@ -137,7 +133,7 @@ public class WorkOrderSplitService {
         String plMan = inherit ? str(p.get("pl_man")) : null;
         String lb = inherit ? str(p.get("lb")) : null;
 
-        int seq = nextSplitSeq(parentId, parentNo);
+        int seq = nextSplitSeq(jdbc, parentNo);
         // 子单号规则(会议口径「现场一眼看出同源」)= 原工单号-序号;不再占用 MO 号池
         String childNo = parentNo + "-" + seq;
         // 血缘根:父单本身是子单则继承其根,否则父单自己就是根(多级切分按根聚合)
@@ -163,13 +159,7 @@ public class WorkOrderSplitService {
         //   (计划数量 = 排产数量 × 该道换算率),切单只改了 plang.pl_sl ⇒ 「当前工序计划量」还是切单前的旧量
         //   (服务器 GD-2026-10-0234:排产 776、当前工序计划量仍 976)。不重算的后果:报工封顶按 pl_sl×换算率(776),
         //   而转序判据按台账(976)⇒ 该道永远达不到 976、也报不过 776,父单永久卡在切炭工序。
-        if (route != null) {
-            try {
-                processTask.rescaleRowLedger(parentId, route, newParentSl, user);
-            } catch (Exception e) {
-                log.warn("[切单] 父行 {} 工序台账重算失败(不阻断切单): {}", parentNo, e.getMessage());
-            }
-        }
+        rescaleParent(parentId, parentNo, route, newParentSl, user);
 
         // ② 子单新建:复制产品/规格/单位/价格/交期/批次/来源订单;领料·入库单号不带(那是父单回执)
         int ins = jdbc.update(
@@ -288,20 +278,19 @@ public class WorkOrderSplitService {
     public Map<String, Object> splitRemainderForSchedule(long parentId, double remainder, String user) {
         double rest = round(remainder);
         if (!(rest > 0.0001)) return Map.of();
-        Map<String, Object> p = loadParent(java.util.Map.of("行id", parentId));
+        Map<String, Object> p = loadParent(java.util.Map.of("行id", parentId), true);
         String parentNo = String.valueOf(p.get("pl_no"));
         int parentXc = ((Number) p.get("pl_xc")).intValue();
         String batch = str(p.get("批次号"));
         String route = str(p.get("工艺路线"));
         double demand = num(p.get("xq_sl"));
-        if (com.yinjia.mes.service.PlangClose.isClosed(str(p.get("ja")), num(p.get("pl_sl")),
-                num(p.get("rk_sl")), parentNo))
+        if ("Y".equals(p.get("ja")))
             throw new IllegalStateException("工单 " + parentNo + " 已结案,不能排产/切单");
         if (rest > demand + 0.0001)
             throw new IllegalStateException("剩余数量 " + rest + " 超过该行需求数量 " + round(demand));
         double leftDemand = round(demand - rest);
 
-        int seq = nextSplitSeq(parentId, parentNo);
+        int seq = nextSplitSeq(jdbc, parentNo);
         String childNo = parentNo + "-" + seq;
         String root = familyRoot(p);
         // 子单备注:写明是排产剩余自动切出 + 父单行键(现场/追溯一眼能对上)
@@ -374,8 +363,7 @@ public class WorkOrderSplitService {
         double childSl = num(c.get("pl_sl"));
 
         // 已结案守卫(2026-10-19 收口,同 split):按 PlangClose 判,外部误写 ja=Y 不再挡住撤回。
-        if (com.yinjia.mes.service.PlangClose.isClosed(str(c.get("ja")), num(c.get("pl_sl")),
-                num(c.get("rk_sl")), childNo))
+        if ("Y".equals(c.get("ja")))
             throw new IllegalStateException("子工单 " + childNo + " 已结案,不能撤回;请先取消结案");
 
         // 下游守卫:报工 / 入库 / 领料 / 再切分(任一存在即拒绝,并给出挡路单据号)
@@ -415,6 +403,7 @@ public class WorkOrderSplitService {
         // 检验单守卫(2026-12-03):子单建单时预建了首件/出货检验(功能)。已审核/审批中的不能跟着撤回
         // (会留下孤儿已审单)⇒ 拒绝;草稿随本撤回一并作废(见下面 cancelDrafts)。
         int childXcSafe = childXc == null ? 0 : childXc;
+        ProductionClosure.requireReversible(jdbc,childNo,childXcSafe);
         List<String> inspBlocked = inspDrafts.blockAudited(childNo, childXcSafe);
         if (!inspBlocked.isEmpty())
             throw new IllegalStateException("子工单 " + childNo + "#" + childXcSafe + " 已有检验单 "
@@ -426,13 +415,16 @@ public class WorkOrderSplitService {
             throw new IllegalStateException("子工单 " + childNo + " 缺少源工单行id(历史数据),无法自动还原;请手工调整父单数量");
         List<Map<String, Object>> parents = jdbc.queryForList(
                 "SELECT id, pl_no, pl_xc, ISNULL(pl_sl,0) AS pl_sl, ISNULL(xq_sl,0) AS xq_sl, ISNULL([批次号],N'') AS 批次号,"
-                        + " ISNULL(ja,'N') AS ja, ISNULL([工艺路线],N'') AS 工艺路线 FROM dbo.plang"
+                        + " " + PlangClose.closedFlag("p") + " AS ja, ISNULL([工艺路线],N'') AS 工艺路线"
+                        + " FROM dbo.plang p WITH (UPDLOCK, ROWLOCK)"
                         + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", parentId);
         if (parents.isEmpty())
             throw new IllegalStateException("源工单行(行id=" + parentId + ")已不存在或已作废,不能撤回切单");
         Map<String, Object> parent = parents.get(0);
         String parentNo = String.valueOf(parent.get("pl_no"));
         int parentXc = ((Number) parent.get("pl_xc")).intValue();
+        if ("Y".equals(parent.get("ja")))
+            throw new IllegalStateException("源工单 " + parentNo + " 第 " + parentXc + " 行已结案，请先取消结案");
 
         // 回冲:删子单排产薄记录 → 软删子单 → 父单数量还原 → 占用链回冲
         // ⚠ 2026-10-30:撤回同样**不写 asp_time2**(理由同 split:asp_time2 是排产留痕,不是修改留痕)
@@ -450,13 +442,7 @@ public class WorkOrderSplitService {
         // 台账与切单严格互逆(2026-10-30):父行台账按还原后的排产数量重算;子单台账软删 ——
         //   切单时父行已 rescale、子单已建台账,撤回不还原会让父子两边的「当前工序计划量」都停在错值上。
         String route = str(parent.get("工艺路线"));
-        if (route != null) {
-            try {
-                processTask.rescaleRowLedger(parentId, route, newParentSl, user);
-            } catch (Exception e) {
-                log.warn("[撤回切单] 父行 {} 工序台账还原失败(不阻断): {}", parentNo, e.getMessage());
-            }
-        }
+        rescaleParent(parentId, parentNo, route, newParentSl, user);
         try {
             jdbc.update("UPDATE dbo.wo_process_line SET asp_cancel='Y', asp_user2=?, asp_time2=GETDATE()"
                     + " WHERE 工单行id=? AND ISNULL(asp_cancel,'N')<>'Y'", user, childId);
@@ -498,7 +484,8 @@ public class WorkOrderSplitService {
     // ────────────────────────── 内部 ──────────────────────────
 
     /** 父行:优先按 plang.id(前端列表下发的 行id);否则按 工单号+行号+批次号 定位。 */
-    private Map<String, Object> loadParent(Map<String, Object> req) {
+    private Map<String, Object> loadParent(Map<String, Object> req, boolean lock) {
+        String from = " FROM dbo.plang p" + (lock ? " WITH (UPDLOCK, ROWLOCK)" : "");
         Object rid = req.get("行id");
         try {
             if (rid != null && !String.valueOf(rid).isBlank() && !"null".equals(String.valueOf(rid)))
@@ -506,12 +493,12 @@ public class WorkOrderSplitService {
                         "SELECT id, comm, pl_no, pl_xc, ISNULL(scx,N'') AS scx, ISNULL(pl_man,N'') AS pl_man,"
                                 + " ISNULL(lb,N'') AS lb, ISNULL([批次号],N'') AS 批次号, ISNULL(dm,N'') AS dm,"
                                 + " ISNULL(mc,N'') AS mc, ISNULL(gg,N'') AS gg, ISNULL(pl_sl,0) AS pl_sl,"
-                                + " ISNULL(xq_sl,0) AS xq_sl, ISNULL(rk_sl,0) AS rk_sl, ISNULL(ja,'N') AS ja,"
+                                + " ISNULL(xq_sl,0) AS xq_sl, ISNULL(rk_sl,0) AS rk_sl," + PlangClose.closedFlag("p") + " AS ja,"
                                 + " ISNULL([源工单号],N'') AS 源工单号, ISNULL([根工单号],N'') AS 根工单号,"
                                 + " ISNULL([是否切单],N'N') AS 是否切单, ISNULL([工艺路线],N'') AS 工艺路线,"
                                 + " CAST(CONVERT(varchar(10), cp_date, 120) AS nvarchar(20)) AS 交期,"
                                 + " CAST(ISNULL(CAST(bz AS nvarchar(500)),N'') AS nvarchar(500)) AS 父备注"
-                                + " FROM dbo.plang WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'",
+                                + from + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'",
                         Long.parseLong(String.valueOf(rid).trim()));
             String no = str(req.get("工单号"));
             if (no == null) throw new IllegalArgumentException("切单缺少 工单号/行id");
@@ -521,12 +508,12 @@ public class WorkOrderSplitService {
                     "SELECT TOP 1 id, comm, pl_no, pl_xc, ISNULL(scx,N'') AS scx, ISNULL(pl_man,N'') AS pl_man,"
                             + " ISNULL(lb,N'') AS lb, ISNULL([批次号],N'') AS 批次号, ISNULL(dm,N'') AS dm,"
                             + " ISNULL(mc,N'') AS mc, ISNULL(gg,N'') AS gg, ISNULL(pl_sl,0) AS pl_sl,"
-                            + " ISNULL(xq_sl,0) AS xq_sl, ISNULL(rk_sl,0) AS rk_sl, ISNULL(ja,'N') AS ja,"
+                            + " ISNULL(xq_sl,0) AS xq_sl, ISNULL(rk_sl,0) AS rk_sl," + PlangClose.closedFlag("p") + " AS ja,"
                             + " ISNULL([源工单号],N'') AS 源工单号, ISNULL([根工单号],N'') AS 根工单号,"
                             + " ISNULL([是否切单],N'N') AS 是否切单, ISNULL([工艺路线],N'') AS 工艺路线,"
                             + " CAST(CONVERT(varchar(10), cp_date, 120) AS nvarchar(20)) AS 交期,"
                             + " CAST(ISNULL(CAST(bz AS nvarchar(500)),N'') AS nvarchar(500)) AS 父备注"
-                            + " FROM dbo.plang WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'"
+                            + from + " WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'"
                             + "   AND (? IS NULL OR pl_xc=?) AND (? = N'' OR ISNULL([批次号],N'')=?)"
                             + " ORDER BY id",
                     no, xcOf(xc), xcOf(xc), batch == null ? "" : batch, batch == null ? "" : batch);
@@ -542,8 +529,8 @@ public class WorkOrderSplitService {
             if (rid != null && !String.valueOf(rid).isBlank() && !"null".equals(String.valueOf(rid)))
                 return jdbc.queryForMap(
                         "SELECT id, pl_no, pl_xc, ISNULL([批次号],N'') AS 批次号, ISNULL(pl_sl,0) AS pl_sl,"
-                                + " ISNULL(xq_sl,0) AS xq_sl, ISNULL(rk_sl,0) AS rk_sl, ISNULL(ja,'N') AS ja,"
-                                + " [源工单号], [源工单行id], [拆分序号] FROM dbo.plang"
+                                + " ISNULL(xq_sl,0) AS xq_sl, ISNULL(rk_sl,0) AS rk_sl," + PlangClose.closedFlag("p") + " AS ja,"
+                                + " [源工单号], [源工单行id], [拆分序号] FROM dbo.plang p WITH (UPDLOCK, ROWLOCK)"
                                 + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'",
                         Long.parseLong(String.valueOf(rid).trim()));
             String no = str(req.get("工单号"));
@@ -552,8 +539,8 @@ public class WorkOrderSplitService {
             Object xc = req.get("工单行号");
             Map<String, Object> row = jdbc.queryForMap(
                     "SELECT TOP 1 id, pl_no, pl_xc, ISNULL([批次号],N'') AS 批次号, ISNULL(pl_sl,0) AS pl_sl,"
-                            + " ISNULL(xq_sl,0) AS xq_sl, ISNULL(rk_sl,0) AS rk_sl, ISNULL(ja,'N') AS ja,"
-                            + " [源工单号], [源工单行id], [拆分序号] FROM dbo.plang"
+                            + " ISNULL(xq_sl,0) AS xq_sl, ISNULL(rk_sl,0) AS rk_sl," + PlangClose.closedFlag("p") + " AS ja,"
+                            + " [源工单号], [源工单行id], [拆分序号] FROM dbo.plang p WITH (UPDLOCK, ROWLOCK)"
                             + " WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'"
                             + "   AND (? IS NULL OR pl_xc=?) ORDER BY id",
                     no, xcOf(xc), xcOf(xc));
@@ -575,60 +562,13 @@ public class WorkOrderSplitService {
      *
      * <p>🔴 2026-10-15:报工量按**行**统计(原来按 pl_no 整单汇总,会把别的行的报工算进来)。
      */
-    private double cutLimit(Map<String, Object> p, String batch) {
-        double plSl = num(p.get("pl_sl"));
-        long rowId = ((Number) p.get("id")).longValue();
-        String no = String.valueOf(p.get("pl_no"));
-        String route = str(p.get("工艺路线"));
-        double done = maxCompletedOfRow(rowId, no, batch);          // 工序单位
-        double doneAsFinished = round(done / rateOf(route, null, rowId, no, batch));
-        double bound = Math.max(num(p.get("rk_sl")), doneAsFinished);
-        return round(plSl - bound);
+    private static double cutLimit(Map<String, Object> p, WoReportService.Completed done) {
+        return round(num(p.get("pl_sl")) - Math.max(num(p.get("rk_sl")), done.finished()));
     }
 
-    /**
-     * 换算率:优先按路线 + 工序取;工序为空时取本行**已报工量最大的那道**的换算率(切单上限只需要"折回成品"的比例)。
-     *
-     * <p>路线为空(历史行)或路线里查不到该工序时返回 1 —— 与 {@link WoReportService#complete}
-     * 的兜底口径一致(取不到换算率就按 1 算),不会把上限算成 0。
-     */
-    private double rateOf(String route, String op, long rowId, String plNo, String batch) {
-        String rt = route == null ? "" : route.trim();
-        if (rt.isEmpty() || op == null) {
-            // 没有工序/路线:取本行已报工量最大的那道工序的换算率
-            List<String> ops = jdbc.queryForList(
-                    "SELECT TOP 1 s.gxdm FROM dbo.scjl s"
-                            + " WHERE s.gldh=? AND ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.wgzt,'N')='Y'"
-                            + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id = s.gd_id AND pc.plang_id = ?)"
-                            + "        OR (ISNULL(s.gd_id,0)=0 AND ISNULL(s.[批次号],N'')=?))"
-                            + " GROUP BY s.gxdm ORDER BY SUM(ISNULL(s.sl,0)) DESC", String.class,
-                    plNo, rowId, batch == null ? "" : batch);
-            if (ops.isEmpty()) return 1;
-            op = ops.get(0);
-        }
-        Double v = jdbc.queryForObject(
-                "SELECT MAX(ISNULL(换算率,1)) FROM dbo.bs_route WHERE 工艺路线编码=? AND 工序名称=?"
-                        + " AND ISNULL(asp_cancel,'N')<>'Y'", Double.class, rt, op);
-        return v == null || v <= 0 ? 1 : v;
-    }
-
-    /**
-     * 该**工单行**各工序已完工报工量的最大值(报工封顶按「工序 × 工单行」比对,故取最大工序量当约束)。
-     * 行级键 = scjl.gd_id → plang_pc.plang_id = 本行;老数据 gd_id 为空时按(工单号 + 本行批次号)兜底。
-     */
-    private double maxCompletedOfRow(long rowId, String plNo, String batch) {
-        Double v = jdbc.queryForObject(
-                "SELECT ISNULL(MAX(s),0) FROM ("
-                        + "  SELECT SUM(ISNULL(sl,0)) AS s FROM dbo.scjl s"
-                        + "   WHERE s.gldh=? AND ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.wgzt,'N')='Y'"
-                        + "     AND EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id = s.gd_id AND pc.plang_id = ?)"
-                        + "   GROUP BY s.gxdm"
-                        + "  UNION ALL"
-                        + "  SELECT SUM(ISNULL(sl,0)) AS s FROM dbo.scjl s"
-                        + "   WHERE s.gldh=? AND ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(s.wgzt,'N')='Y'"
-                        + "     AND ISNULL(s.gd_id,0) = 0 AND ISNULL(s.[批次号],N'') = ?"
-                        + "   GROUP BY s.gxdm) t", Double.class, plNo, rowId, plNo, batch == null ? "" : batch);
-        return v == null ? 0 : v;
+    private WoReportService.Completed completed(Map<String,Object> p) {
+        return WoReportService.completed(jdbc, String.valueOf(p.get("pl_no")), p.get("id"),
+                str(p.get("工艺路线")), num(p.get("pl_sl")));
     }
 
     /** 该工单各工序已完工报工量的最大值(整单口径;保留给家族汇总等整单场景) */
@@ -648,12 +588,28 @@ public class WorkOrderSplitService {
         return v == null ? 0 : v;
     }
 
-    /** 下一个拆分序号(同父行**含已撤回行**取最大 +1:撤回后再切不复用旧号,子单号不重号) */
-    private int nextSplitSeq(long parentId, String parentNo) {
-        Integer max = jdbc.queryForObject(
-                "SELECT ISNULL(MAX(ISNULL([拆分序号],0)),0) FROM dbo.plang WHERE [源工单行id]=?",
-                Integer.class, parentId);
-        return (max == null ? 0 : max) + 1;
+    /** 只有已发生报工的行才重新推进工序。未开工的行保留原排产日期和产线。 */
+    private void rescaleParent(long id, String no, String route, double qty, String user) {
+        processTask.rescaleRowLedger(id, route, qty, user);
+        if (!jdbc.queryForList("SELECT id FROM dbo.plang WHERE id=? AND 完工状态 IN (N'在制',N'生产完工')",
+                Long.class,id).isEmpty()) {
+            processTask.syncWorkOrderState(no, id, user);
+        }
+    }
+
+    /** 子单号只含父单号和序号，同号各行共用一个序列。父行已在事务内锁定。 */
+    static int nextSplitSeq(JdbcTemplate db, String parentNo) {
+        Integer rc = db.queryForObject("DECLARE @r int; EXEC @r=sys.sp_getapplock @Resource=?,"
+                + " @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=6000; SELECT @r",
+                Integer.class, "mes.split." + parentNo.trim().toUpperCase(java.util.Locale.ROOT));
+        if (rc == null || rc < 0) throw new IllegalStateException("该工单正在切单，请稍后重试");
+        Integer max = db.queryForObject("SELECT ISNULL(MAX([拆分序号]),0) FROM dbo.plang WHERE [源工单号]=?",
+                Integer.class, parentNo);
+        int seq = (max == null ? 0 : max) + 1;
+        // 已撤回或历史手工创建的同号单也不能复用。
+        while (!db.queryForList("SELECT TOP 1 id FROM dbo.plang WHERE pl_no=?", Long.class,
+                parentNo + "-" + seq).isEmpty()) seq++;
+        return seq;
     }
 
     /** 血缘根:父单本身是子单则继承其根;否则父单自己就是根(顶级原单聚合时用自身单号兜底) */

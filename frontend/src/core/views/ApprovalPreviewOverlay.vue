@@ -18,8 +18,8 @@
        筛选口径在 core/panel/docPreview.js（filterApprovalPreview），本组件不另判一次。
        ═══════════════════════════════════════════════════════════════════ -->
   <Teleport to="body">
-    <div v-if="visible" class="apv-mask" @click.self="emit('close')">
-      <section class="apv-panel" role="dialog" aria-modal="true" :aria-label="tt('单据预览')">
+    <div v-if="visible" class="apv-mask" :style="{ zIndex: overlayZIndex }" @click.self="emit('close')">
+      <section class="apv-panel" :class="{ 'apv-approval': isApproval }" role="dialog" aria-modal="true" :aria-label="tt(titleText || '单据预览')">
         <!-- ① 页头：标题 + 计数 + 返回（返回放在**左侧**，符合「返回类按钮靠左」的导航习惯） -->
         <header class="apv-head">
           <div class="apv-head-main">
@@ -74,15 +74,18 @@
           >
             <el-option v-for="g in gradeOptions" :key="g" :label="g" :value="g" />
           </el-select>
-          <el-date-picker
-            v-model="dateRange"
-            type="daterange"
-            value-format="YYYY-MM-DD"
-            class="apv-date apv-bar-item"
-            start-placeholder="开始日期"
-            end-placeholder="结束日期"
-            unlink-panels
-          />
+          <div class="apv-date-range apv-bar-item">
+            <span v-if="isApproval">{{ tt('申请立项日期') }}</span>
+            <el-date-picker
+              v-model="dateRange"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              class="apv-date"
+              :start-placeholder="tt('开始日期')"
+              :end-placeholder="tt('结束日期')"
+              unlink-panels
+            />
+          </div>
           <el-button class="apv-bar-item" @click="resetFilter">{{ tt('重置') }}</el-button>
           <span class="apv-me apv-bar-item">
             {{ tt('当前登录人') }}：<b>{{ meName || '—' }}</b>
@@ -125,9 +128,7 @@
                 <span class="apv-num">{{ $index + 1 }}</span>
               </template>
             </el-table-column>
-            <!-- 业务列按面板配置（2026-11-17 用户口径：「单据编号是固定的，应该展示其他比较重点的字段」）
-                 ⇒ 立项申请出 客户名/项目等级/申请人；产品信息表出 产品编号/名称/客户名称，
-                 单据编号退到最后（它可能是 YJ-QR-152 这种固定表单号，没有区分度）。 -->
+            <!-- 立项申请优先展示纸面编号、项目名称和申请日，跳转仍用内部单据编号。 -->
             <el-table-column
               v-for="c in cols"
               :key="c.key"
@@ -138,22 +139,18 @@
               show-overflow-tooltip
             >
               <template #default="{ row }">
-                <span :class="c.kind === 'num' ? 'apv-num' : (previewCellText(row, c.key) ? '' : 'apv-muted')">
+                <span v-if="c.kind === 'status'" class="apv-chip" :class="'is-' + statusTone(row[c.key])">
+                  {{ tt(String(row[c.key] || '—')) }}
+                </span>
+                <span v-else :class="c.kind === 'num' ? 'apv-num' : (previewCellText(row, c.key) ? '' : 'apv-muted')">
                   {{ previewCellText(row, c.key) || '—' }}
                 </span>
               </template>
             </el-table-column>
-            <el-table-column :label="tt('状态')" width="120">
-              <template #default="{ row }">
-                <span class="apv-chip" :class="'is-' + statusTone(row['单据状态'])">
-                  {{ tt(String(row['单据状态'] || '—')) }}
-                </span>
-              </template>
-            </el-table-column>
             <!-- 操作列固定右侧：文字按钮（表格内面积小、视觉最弱） -->
-            <el-table-column :label="tt('操作')" width="120" fixed="right" align="center">
+            <el-table-column :label="tt('操作')" :width="isApproval ? 80 : 120" fixed="right" align="center">
               <template #default="{ row }">
-                <el-button link type="primary" @click="emit('jump', row)">
+                <el-button link type="primary" @click.stop="emit('jump', row)">
                   {{ tt('跳转') }}
                 </el-button>
               </template>
@@ -185,6 +182,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useZIndex } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
 import {
@@ -227,7 +225,8 @@ const grade = ref('')
 const dateRange = ref([])        // ['2026-11-01','2026-11-17'] 或 []
 const meName = computed(() => String(props.me || '').trim())
 
-/** 表格业务列（按面板配置；未登记的退回最小集） */
+const isApproval = computed(() => props.panelCode === 'RD_APPROVAL')
+
 /**
  * 搜索提示按面板给（2026-11-19 产品信息表/立项申请各有专名；
  * 2026-11-20 其余研发面板统一用通用提示 —— 关键字本来就是**整行字段匹配**，
@@ -236,11 +235,16 @@ const meName = computed(() => String(props.me || '').trim())
 const searchHint = computed(() => {
   const p = String(props.panelCode || '')
   if (p === 'RD_PROD_INFO') return '搜索产品编号 / 产品名称 / 客户名称'
-  if (p === 'RD_APPROVAL') return '搜索单据编号 / 客户名 / 申请立项人'
+  if (isApproval.value) return '立项编号、项目名称、客户、申请人或单据编号'
   return '输入编号或任意内容快速筛选'
 })
 
-const cols = computed(() => previewColumnsOf(props.panelCode, props.ownerKey))
+const cols = computed(() => {
+  const fields = previewColumnsOf(props.panelCode, props.ownerKey)
+  // 未指定状态列位置的面板沿用末列展示。
+  return fields.some(c => c.kind === 'status') ? fields
+    : [...fields, { key: '单据状态', label: '状态', width: 120, kind: 'status' }]
+})
 
 /** 左树节点 = 数据里出现过的单据状态（空节点不画） */
 const treeNodes = computed(() => approvalStatusTree(props.rows))
@@ -256,6 +260,7 @@ const gradeOptions = computed(() => {
 })
 
 const filtered = computed(() => filterApprovalPreview(props.rows, {
+  panelCode: props.panelCode,
   me: meName.value,
   scope: scope.value,
   keyword: keyword.value,
@@ -311,8 +316,14 @@ function statusTone(s) {
   return 'none'
 }
 
-/** 每次打开都回到默认态（默认范围见 defaultScope），避免上次的筛选残留让人误以为没数据 */
-watch(() => props.visible, (v) => { if (v) resetFilter() })
+// 和日期、状态、等级下拉共用 Element Plus 层级，避免固定遮罩盖住挂在 body 上的筛选控件。
+const { nextZIndex } = useZIndex()
+const overlayZIndex = ref()
+watch(() => props.visible, (visible) => {
+  if (!visible) return
+  overlayZIndex.value = nextZIndex()
+  resetFilter()
+}, { immediate: true })
 /** 状态下拉与左树是同一真源，任一侧变化都要同步另一侧的高亮 */
 watch(status, (v) => { treeKey.value = v || '' })
 
@@ -330,7 +341,6 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 .apv-mask {
   position: fixed;
   inset: 0;
-  z-index: 3000;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -401,6 +411,16 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 }
 .apv-scope { flex: none; }
 .apv-search { width: 320px; max-width: 100%; }
+.apv-approval .apv-search { width: 400px; }
+.apv-date-range {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  flex-wrap: wrap;
+  color: var(--el-text-color-regular);
+  font-size: 14px;
+}
 .apv-me { font-size: 13px; color: rgba(0, 0, 0, 0.45); }
 .apv-me b { color: rgba(0, 0, 0, 0.88); font-weight: 600; }
 
@@ -463,7 +483,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 .apv-table { flex: 1 1 auto; min-height: 0; }
 /* 查询栏控件宽度：下拉 140、日期 260，避免把一行挤爆 */
 .apv-sel { width: 140px; }
-.apv-date { width: 260px; }
+.apv-date-range :deep(.el-date-editor) { width: 260px; max-width: 100%; }
 /* 数字列右对齐 + 等宽（设计库硬规则） */
 .apv-num { font-variant-numeric: tabular-nums; color: rgba(0, 0, 0, 0.88); }
 .apv-no { font-variant-numeric: tabular-nums; letter-spacing: 0.2px; }
@@ -498,10 +518,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 .apv-empty-d { margin: 0 0 8px; font-size: 13px; line-height: 20px; color: rgba(0, 0, 0, 0.45); text-align: center; }
 
 /* 响应式三档：1440 / 768 / 375 都不得横向溢出 */
+@media (max-width: 1440px) {
+  .apv-approval .apv-tree { width: 148px; }
+}
 @media (max-width: 900px) {
   /* 窄屏：树改成横向一排，不占满高度 */
   .apv-body { flex-direction: column; }
-  .apv-tree { width: 100%; max-height: 132px; }
+  .apv-tree, .apv-approval .apv-tree { width: 100%; max-height: 132px; }
   .apv-tree-list { display: flex; flex-wrap: wrap; gap: 4px; }
 }
 @media (max-width: 768px) {

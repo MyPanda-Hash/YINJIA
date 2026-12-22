@@ -1,6 +1,9 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': 'Si el factor de moldeo es inferior a 1, se redondea al alza el número de barras de cada línea',
+    '（按原订单行数量计算，最高 50%）': '(Hasta el 50 % de la cantidad original de la línea del pedido)',
+    '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Límite sin imprimir = cantidad original + exceso permitido − cantidad impresa − entregas de esta línea + devoluciones (exceso redondeado hacia abajo según la unidad)',
     '展开批次明细': 'Mostrar detalles del lote',
     '收起批次明细': 'Ocultar detalles del lote',
     '个批次': 'lote(s)',
@@ -555,10 +558,12 @@ export default {
     '检验目录': 'Catálogo de inspección',
     '待检验目录': 'Inspecciones pendientes',
     '待检验目录（自制）': 'Lista de inspección pendiente (propio)',
-    '检验数据记录明细表（自制）': 'Detalle de registros de inspección (propio)',
+    '检验数据汇总表（自制）': 'Resumen de inspecciones (producción propia)',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'No hay registros propios pendientes; se crean automáticamente al guardar el registro de proceso del material propio',
-    '目录记录由检验数据记录（自制）自动派生、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表（自制）」查询。': 'Las filas del catálogo se derivan automáticamente de los registros de inspección (propio) y no se pueden editar a mano; esta tabla solo muestra las filas pendientes (en curso) — los registros completados están en «Detalle de registros de inspección (propio)».',
-    '检验数据记录明细表': 'Detalle de registros de inspección',
+    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'La lista se genera automáticamente a partir de los registros de inspección de producción propia y no se puede editar. Solo se muestran las inspecciones en curso. Consulte las finalizadas en «Resumen de inspecciones (producción propia)».',
+    '检验数据汇总表（外部来料）': 'Resumen de inspecciones (material externo)',
+    '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Aquí solo se muestran los lotes pendientes de inspección. Consulte los lotes ya inspeccionados en «Resumen de inspecciones (material externo)».',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'La lista se genera automáticamente a partir de las hojas de inspección y no se puede editar. Solo se muestran las inspecciones en curso. Consulte las finalizadas en «Resumen de inspecciones (material externo)».',
     '查询定位': 'Localizar fila',
     '数据定位': 'Localizador de filas',
     '按物料/批次等条件在本单的行里定位': 'Localizar una fila de este documento por material / lote / estado',
@@ -3056,7 +3061,8 @@ export default {
     '删除缓存': 'Eliminar de la caché',
     '确定删除这条缓存吗?删掉后不再补打': '¿Eliminar este documento de la caché? No se imprimirá',
     '确定清空打印缓存吗?清空后这些单子不再补打': '¿Vaciar toda la caché? Estos documentos no se imprimirán',
-    // 2026-11-17 客户口径:未勾选的明细行置灰且不能填(四个打印/生单弹窗同一句)
+    // 分批送料仅置灰不可选明细，其他打印和生单弹窗仍置灰未勾选明细。
+    '勾选后可填写本次送料数量': 'Seleccione una fila para indicar la cantidad a entregar.',
     '未勾选的明细行置灰、不能填写': 'Las líneas no marcadas se muestran en gris y no se pueden editar',
     // 2026-11-17 采购入库单「一行拆多个仓库」(草稿态)
     '采购订单行号': 'N.º de línea del pedido',

@@ -1,0 +1,6 @@
+const task = await useTaskSpace('mix-forming-20261218-1237')
+const page = task.page('p1')
+await page.goto("http://127.0.0.1:8091/#/prod/plan/workOrderList?keyword=GD-2026-12-0005")
+await page.waitForFunction(()=> document.body.innerText.includes('T210')||document.querySelector('.el-message'),undefined,{timeout:6500}).catch(()=>{})
+console.log((await page.snapshot({scope:'full_page'})).split('\n').filter(l=>/排产|排线|工序|物料表|919|460|459|GD-2026-12-0005|失败|异常|T210|追溯|测试库|调整/.test(l)).slice(-32).map(s=>s.slice(0,160)).join('\n'))
+console.log(await page.evaluate(()=>document.body.innerText.slice(-590)))

@@ -186,6 +186,7 @@ public class WorkOrderPickingService {
 
     /** 单个**工单行标识**(工单号+工单行号)转领料单(守卫 → 组装单头 → 落占用链;返回新领料单号) */
     private String pickOne(Line ln, String user) {
+        ProductionOrderGuard.requireCanRequest(jdbc,ln.no(),ln.xc());
         // 1) 这是该工单行的第几张(草稿 + 已审核都算;作废/软删不算)。
         //    2026-10-18 用户口径「一个生产工单可以对应多个领料单据」:**每次转单都新建一张**;
         //    原来的两道「已有未审核领料单 ⇒ 拒绝」守卫(占用链查活草稿 / 存量未审核兜底)按该口径移除 ——

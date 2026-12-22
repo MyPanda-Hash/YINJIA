@@ -5844,5 +5844,17 @@ migrate-qc-shared-specs-20261216.sql
 # 成型配方物料替代表，混料和生产领料按原需求核对、实物追溯
 migrate-mix-substitute-20261216.sql
 
+# 原来料检验要求面板改名，清理重复的规范文件入口
+migrate-qc-standards-menu-20261217.sql
+
+# 检验数据汇总表沿用原明细面板，移除重复统计入口
+migrate-qc-summary-rename-20261218.sql
+
+# 单锅分次复称，确认后合计为一件
+migrate-semi-reweigh-20261218.sql
+
+# 工单行请领结束、恢复记录
+migrate-pick-request-log-20261221.sql
+
 # 供应商打印不允许超送(2026-12-22):清理最高超额比例旧值
 migrate-supplier-print-no-over-ratio-20261222.sql

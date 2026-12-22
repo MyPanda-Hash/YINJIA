@@ -1,0 +1,7 @@
+Release #162 0038507e113ddc454741770f04ee2e6feefa3244
+Application source match 244/244 (normalized CRLF), application.yml match, JDK 25.0.4.1
+Test classes freshly compiled with javac -parameters -encoding UTF-8
+Local build package/target/classes and verify/BOOT-INF/lib from yinjia-release-20261217-0023
+Time 2026-12-17T09:28:32.2205466+08:00
+DesktopPermissionTest PASS 6 dashboard checks
+QcSummaryPermissionTest PASS 2 allowed, 2 denied before query

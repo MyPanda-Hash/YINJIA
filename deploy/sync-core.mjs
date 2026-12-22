@@ -57,6 +57,19 @@ function autoExtraLines(code, lineElem) {
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+
+// 正式账套已清理的销售出库镜像。仅使用本机清单里的金蝶 ID，不按日期或单号前缀拦截。
+// 增量、月度复核和强制重拉共用此规则。长 ID 必须保留字符串精度。
+export function excludedSaleOutIds(database, code, dir = HERE) {
+  if (database !== 'HSDZ_MES' || code !== 'SALE_OUT') return new Set();
+  const file = join(dir, 'HSDZ_MES.sale-out-exclusions.json');
+  if (!existsSync(file)) return new Set();
+  const ids = JSON.parse(readFileSync(file, 'utf8'));
+  if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !/^\d+$/.test(id))) {
+    throw new Error('销售出库排除清单须为金蝶 ID 字符串数组');
+  }
+  return new Set(ids);
+}
 const N_SYNC_USER = '金蝶同步'; // 星辰审核人缺失时 yj_doc_status.shr 的兜底留痕
 
 /** 来料检验自定义字段键登记表:各账套在金蝶界面定义后,把键 ID 加进来(值 是/否)。
@@ -1247,8 +1260,14 @@ export async function runCore({ mode, configPath, dryRun = false, probe = false,
           `SELECT 外部数据ID AS id, 外部指纹 AS fp FROM ${fpTable} WHERE 外部数据ID IS NOT NULL`);
         for (const row of rs.recordset) knownFps.set(String(row.id).trim(), row.fp ? String(row.fp).trim() : '');
       }
+      const excluded = excludedSaleOutIds(cfg.database.database, doc.code);
+      let excludedCount = 0;
       const changedRows = rows.filter((row) => {
         const id = String(row.id).trim();
+        if (excluded.has(id)) {
+          excludedCount++;
+          return false;
+        }
         if (forced) return true; // --refresh:无条件重取(存量补拉新接字段)
         // --refresh-bill:点名单强制重取(单张补同步;不受指纹影响)
         if (refreshBillSet.size && refreshBillSet.has(String(row.bill_no || '').trim())) return true;
@@ -1259,6 +1278,7 @@ export async function runCore({ mode, configPath, dryRun = false, probe = false,
         return !(knownFps.has(id) && knownFps.get(id) === fpOf(row));
       });
       const skipped = rows.length - changedRows.length;
+      if (excludedCount) log(`【${doc.label}】按正式库清理清单跳过 ${excludedCount} 张`);
       log(`【${doc.label}】共 ${rows.length} 条,待写入 ${changedRows.length} 条${skipped ? `,无变化跳过 ${skipped}` : ''}`);
       if (!changedRows.length) continue;
 

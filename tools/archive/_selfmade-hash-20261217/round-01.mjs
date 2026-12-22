@@ -1,0 +1,5 @@
+const task = await createTaskSpace('selfmade-hash-20261217-01')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/rd/selfmadeEntry', { timeout: 30000 })
+await page.waitForFunction(() => document.querySelector('.sme-page, input[type=password]'), undefined, {timeout: 20000})
+console.log((await page.snapshot()).slice(-1600))

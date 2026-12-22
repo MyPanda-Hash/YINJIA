@@ -50,7 +50,6 @@ function mixSheet() {
       { 标签: '半成品需求基数', 值: '24' },
       { 标签: '混料清单单号', 值: 'MIX-2026-11-0003' },
       { 标签: '版本号', 值: 'V2026-11-18-03' },
-      { 标签: '超额比例', 值: '3%' },
     ],
     续页: { 左: 'GD-2026-10-0229 #1', 右: 'C-95-43 1217项目/后置副龙头芯 C-95-43**TB' },
     列: [
@@ -105,21 +104,34 @@ test('sheetHtml(组装):标题 / 抬头 / 8 个列头 / 明细值原文,一个�
   assert.ok(html.includes('<td class="r">0.0644</td>'))
 })
 
-test('sheetHtml(混料):本工单应配量 + 添加比例 + 需求基数都在纸上', () => {
+test('混料物料表预览和打印保留工艺比例和净用量，不展示投料误差', () => {
   const rows = [
-    { 行序: '1', 物料编号: 'YJ-KG-C12', 物料名称: '阻垢料', 规格型号: '', 单位: 'kg', 添加比例: '21.3%', 标准用量: '0.023690', 应配量: '0.5686' },
-    { 行序: '2', 物料编号: 'YJ-SS-002', 物料名称: '阻垢料', 规格型号: '', 单位: 'kg', 添加比例: '1.0%', 标准用量: '0.001030', 应配量: '0.0247' },
+    { 行序: '1', 物料编号: 'YJ-KG-C12', 物料名称: '阻垢料', 规格型号: '', 单位: 'kg', 添加比例: '21.3%', 标准用量: '0.023000', 应配量: '0.552' },
+    { 行序: '2', 物料编号: 'YJ-SS-002', 物料名称: '阻垢料', 规格型号: '', 单位: 'kg', 添加比例: '1.0%', 标准用量: '0.001000', 应配量: '0.024' },
   ]
   const html = sheetHtml(mixSheet(), rows)
   assert.ok(html.includes('混料物料表'))
   assert.ok(html.includes('C-95-43**TB X烧结炭棒/滤芯'), '抬头 混料半成品')
   assert.ok(html.includes('MIX-2026-11-0003'), '抬头 混料清单单号')
-  assert.ok(html.includes('3%'), '抬头 超额比例')
+  assert.doesNotMatch(html, /误差|超额比例|±/)
   for (const h of ['原料编码', '原料名称', '规格型号', '添加比例', '单支标准用量', '本工单应配量']) {
     assert.ok(html.includes(`>${h}</th>`), `缺列头 ${h}`)
   }
-  assert.ok(html.includes('>0.5686</td>'), '应配量原样')
+  assert.ok(html.includes('>0.023000</td>') && html.includes('>0.552</td>'))
+  assert.ok(html.includes('>0.001000</td>') && html.includes('>0.024</td>'))
   assert.ok(html.includes('>21.3%</td>'), '添加比例原样')
+  const preview = sheetHtml(mixSheet(), rows, { preview: true })
+  assert.doesNotMatch(preview, /误差|超额比例|±/)
+  assert.ok(preview.includes('>21.3%</td>') && preview.includes('>0.552</td>'))
+})
+
+test('旧版混料纸面保留原始标签与应配量', () => {
+  const sheet = mixSheet()
+  sheet.抬头.push({ 标签: '超额比例', 值: '3%' })
+  const html = sheetHtml(sheet, [{ 行序: '1', 标准用量: '0.023690', 应配量: '0.5686' }])
+  assert.ok(html.includes('超额比例') && html.includes('>3%</span>'))
+  assert.ok(html.includes('>0.5686</td>'))
+  assert.ok(!html.includes('允许投料误差'))
 })
 
 test('sheetHtml:抬头/值做 HTML 转义(规格里有 < > & 也不会破版)', () => {

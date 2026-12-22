@@ -88,6 +88,7 @@
             <span><i>BOM</i>{{ bomLabel }}</span>
           </div>
         </div>
+        <PickRequestStatus :row="sheetStatus" v-bind="requestControls" @change="selectRequest" />
         <div v-if="sheet.BOM已变更" class="mp-warn">
           {{ tt('BOM 已变更，请核对新清单。') }}
           {{ sheet.BOM已变更.首批单据编号 }}
@@ -103,7 +104,7 @@
             <em>{{ tt(b.状态 === '已完成' ? '已完成' : '未完成') }}</em>
           </button>
         </div>
-        <div class="mp-hint">{{ tt('按工单和 BOM 计算总需求，逐项填写本次请领数量。') }}</div>
+        <div v-if="sheetEditable" class="mp-hint">{{ tt('按工单和 BOM 计算总需求，逐项填写本次请领数量。') }}</div>
 
         <div
           v-for="r in rows" :key="r.行序" class="mp-sh-row"
@@ -122,9 +123,9 @@
               <div><dt>{{ tt('待发') }}</dt><dd>{{ fmtQty(r.待发) }}</dd></div>
               <div><dt>{{ tt('待审核') }}</dt><dd>{{ fmtQty(r.待审核) }}</dd></div>
               <div><dt>{{ tt('净已领') }}</dt><dd>{{ fmtQty(r.净已领) }}</dd></div>
-              <div class="mp-sh-left"><dt>{{ tt('还可请领') }}</dt><dd>{{ fmtQty(r.剩余) }}</dd></div>
+              <div class="mp-sh-left"><dt>{{ tt('还可请领') }}</dt><dd>{{ fmtQty(sheetEditable ? r.剩余 : 0) }}</dd></div>
             </dl>
-            <label class="mp-sh-qty">
+            <label v-if="sheetEditable" class="mp-sh-qty">
               <span>{{ tt('本次请领') }}<template v-if="r.单位"> ({{ r.单位 }})</template></span>
               <el-input-number
                 v-model="r.请领" :controls="false" size="large" inputmode="decimal"
@@ -137,7 +138,7 @@
         </div>
         <div v-if="totals.overRows.length" class="mp-warn">{{ tt('超出可请领数量，请核对工单或联系补料。') }}</div>
         <div v-if="totals.invalidRows.length" class="mp-warn">{{ tt('请填写非负数量，最多保留四位小数。') }}</div>
-        <div class="mp-row mp-gen">
+        <div v-if="sheetEditable" class="mp-row mp-gen">
           <span class="mp-sh-count">{{ tt('本次请领') }} <b>{{ totals.chosen }}</b> {{ tt('项') }}</span>
           <el-button text :disabled="busy" @click="rows = toSheetRows(sheet)">{{ tt('清空数量') }}</el-button>
           <el-checkbox v-model="autoPrint" :disabled="busy" size="large">{{ tt('生成后自动打印领料单（含二维码）') }}</el-checkbox>
@@ -179,10 +180,9 @@
       </div>
     </section>
 
-    <section class="mp-card">
+    <section ref="statusCard" class="mp-card">
       <div class="mp-sec">
-        <span>{{ tt('工单开单状态') }}</span>
-        <span class="mp-sec-note">{{ tt('只读查看发料进度') }}</span>
+        <span>{{ tt('工单请领状态') }}</span>
       </div>
       <div class="mp-row">
         <el-input
@@ -214,7 +214,7 @@
             <span class="mp-wo-no">{{ w.工单号 }}<i> #{{ w.工单行号 }}</i></span>
             <span class="mp-wo-tag" :class="tagClass(w)">{{ tagText(w) }}</span>
             <el-button
-              v-if="!w.异常" type="primary" plain :disabled="busy"
+              v-if="canRequest(w)" type="primary" plain :disabled="busy"
               @click.stop="askKind([{ woNo: w.工单号, line: Number(w.工单行号) }])"
             >{{ tt('请领') }}</el-button>
           </div>
@@ -228,6 +228,7 @@
             <span><i>{{ tt('规格型号') }}</i>{{ w.产品规格 || '—' }}</span>
             <span><i>{{ tt('计量单位') }}</i>{{ w.产品单位 || '—' }}</span>
           </div>
+          <PickRequestStatus :row="w" v-bind="requestControls" @change="selectRequest" />
         </div>
       </template>
 
@@ -249,7 +250,7 @@
             <span class="mp-wo-no">{{ w.工单号 }}<i> #{{ w.工单行号 }}</i></span>
             <span class="mp-wo-tag" :class="tagClass(w)">{{ tagText(w) }}</span>
             <el-button
-              v-if="!w.异常" type="primary" plain :disabled="busy"
+              v-if="canRequest(w)" type="primary" plain :disabled="busy"
               @click.stop="askKind([{ woNo: w.工单号, line: Number(w.工单行号) }])"
             >{{ tt('请领') }}</el-button>
           </div>
@@ -291,6 +292,7 @@
             <span class="mp-wo-prog">{{ tt('已提交发料') }} {{ w.已领项数 || 0 }}/{{ w.物料项数 || 0 }}</span>
             <span class="mp-wo-more">{{ tt('看明细') }} ›</span>
           </div>
+          <PickRequestStatus :row="w" v-bind="requestControls" @change="selectRequest" />
         </div>
       </template>
     </section>
@@ -326,7 +328,7 @@
           <div class="mp-kv"><span>{{ tt('规格型号') }}</span><b>{{ detailWo.规格型号 || '—' }}</b></div>
           <div class="mp-kv"><span>{{ tt('计量单位') }}</span><b>{{ detailWo.计量单位 || '—' }}</b></div>
           <div class="mp-kv"><span>{{ tt('状态') }}</span><b :class="{ ok: String(detail.状态) === '已完成' }">{{ tt(detail.状态 || '') }}</b></div>
-          <div class="mp-kv"><span>{{ tt('已提交发料') }}</span><b>{{ detail.已领项数 || 0 }} / {{ detail.物料项数 || 0 }}</b></div>
+          <div class="mp-kv"><span>{{ tt('发齐项数') }}</span><b>{{ detail.领满项数 ?? detail.已领项数 ?? 0 }} / {{ detail.需求项数 ?? detail.物料项数 ?? 0 }}</b></div>
           <div v-if="detail.退料单号" class="mp-kv"><span>{{ tt('退料单号') }}</span><b>{{ detail.退料单号 }}</b></div>
         </div>
         <div class="mp-dv-title">{{ tt('领料明细') }}</div>
@@ -351,9 +353,14 @@
               <b class="num">{{ r.BOM用量 > 0 ? fmtQty(r.BOM用量) : '—' }}</b>
               <i>{{ r.单位 }}</i>
             </div>
-            <div class="mp-q-row" :class="{ ok: r.BOM用量 > 0 && Number(r.已提交数量) >= Number(r.BOM用量) }">
-              <span class="mp-q-lab">{{ tt('已提交发料') }}</span>
-              <b class="num">{{ fmtQty(r.已提交数量) }}</b>
+            <div class="mp-q-row" :class="{ ok: r.BOM用量 > 0 && Number(r.已审核发料数量) >= Number(r.BOM用量) }">
+              <span class="mp-q-lab">{{ tt(r.已审核发料数量 == null ? '已提交发料' : '已审核发料') }}</span>
+              <b class="num">{{ fmtQty(r.已审核发料数量 ?? r.已提交数量) }}</b>
+              <i>{{ r.单位 }}</i>
+            </div>
+            <div v-if="r.待审核数量 > 0" class="mp-q-row">
+              <span class="mp-q-lab">{{ tt('待审核') }}</span>
+              <b class="num">{{ fmtQty(r.待审核数量) }}</b>
               <i>{{ r.单位 }}</i>
             </div>
           </div>
@@ -365,12 +372,17 @@
     <!-- 扫完工单码先选**生成哪一种**(2026-12-02 用户口径
          「不要同时生成,现在需要和生产领料扫工单码一样做选择」) -->
     <PickCreateKindDialog v-model="kindVisible" :targets="kindTargets" @pick="onKindPicked" />
+    <PickRequestDialog v-if="requestTarget" :row="requestTarget" :queued="queuedRequests"
+      @saved="requestSaved" @cancel="requestTarget = null" />
   </div>
 </template>
 
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, nextTick, ref } from 'vue'
 import request from '@core/request'
+import { unwrapStrict } from '@core/panel-engine'
+import { canDo } from '@core/auth/panelAccess'
+import { useUserStore } from '@/stores/user'
 import { tt } from '@/i18n'
 import { parseWorkOrderCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
@@ -379,6 +391,9 @@ import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStati
 import { fmtQty, printJobsOf } from '@/business/mobilePick'
 import { toSheetRows, sheetTotals, buildGeneratePayload, appendWorkOrders } from '@/business/pickSheet'
 import PickCreateKindDialog from './PickCreateKindDialog.vue'
+import PickRequestStatus from './PickRequestStatus.vue'
+import PickRequestDialog from './PickRequestDialog.vue'
+import { canRequest, inRequestScope } from './pickRequestState'
 import SubstitutionInfo from './SubstitutionInfo.vue'
 
 const woInput = ref(null)
@@ -398,6 +413,10 @@ const errText = ref('')
 const okText = ref('')
 
 const woList = ref([])
+const statusCard = ref(null)
+const requestTarget = ref(null)
+const requestRefreshing = ref(false)
+const userStore = useUserStore()
 
 /** 明细抽屉(就地查看,不跳页 —— 见 openDoc 注释) */
 const detailOpen = ref(false)
@@ -412,17 +431,65 @@ const rows = ref([])
 const sheetLoading = ref(false)
 const sheetGenLoading = ref(false)
 const sheetError = ref('')
-const busy = computed(() => genLoading.value || sheetLoading.value || sheetGenLoading.value)
+const busy = computed(() => genLoading.value || sheetLoading.value || sheetGenLoading.value
+  || !!requestTarget.value || requestRefreshing.value)
+const requestControls = computed(() => ({
+  editable: canDo(userStore, 'MOBILE_PICK_CREATE', 'create'),
+  disabled: busy.value || listLoading.value || kindVisible.value,
+}))
 const detailWo = computed(() => detail.value.工单 || {})
 const wo = computed(() => sheet.value?.工单 || {})
+const sheetStatus = ref({})
+const sheetEditable = computed(() => canRequest(sheetStatus.value))
 const bomLabel = computed(() => {
   const b = sheet.value?.BOM || {}
   if (!b.单据编号) return b.来源 ? tt(b.来源) : '—'
   return b.单据编号 + (b.版本号 ? ' v' + b.版本号 : '')
 })
 const totals = computed(() => sheetTotals(rows.value))
-const sheetCanGenerate = computed(() => !!sheet.value?.申请版本 && totals.value.chosen > 0
+const sheetCanGenerate = computed(() => sheetEditable.value && !!sheet.value?.申请版本 && totals.value.chosen > 0
   && !totals.value.overRows.length && !totals.value.invalidRows.length)
+
+// 只扫工单号时队列行号为 0，用料表返回后按已解析的真实行号处理。
+const currentSheet = computed(() => wo.value.工单号
+  ? { woNo: wo.value.工单号, line: wo.value.工单行号 } : assemblyQueue.value[0])
+const queuedRequests = computed(() => [currentSheet.value, ...assemblyQueue.value.slice(1), ...mixQueue.value])
+
+function selectRequest(row) {
+  if (!requestControls.value.disabled && requestControls.value.editable) requestTarget.value = { ...row }
+}
+
+async function requestSaved(change) {
+  const row = requestTarget.value
+  const inScope = q => inRequestScope(row, q, change.整单)
+  requestRefreshing.value = true
+  requestTarget.value = null
+  clearMsg()
+  try {
+    const current = currentSheet.value
+    const selected = inScope(current)
+    if (change.停止) {
+      mixQueue.value = mixQueue.value.filter(q => !inScope(q))
+      assemblyQueue.value = assemblyQueue.value.filter((q, i) => !inScope(i === 0 ? current : q))
+      if (selected) {
+        sheet.value = null
+        rows.value = []
+        sheetError.value = ''
+        if (!assemblyQueue.value.length) {
+          keyword.value = change.woNo
+          openTodo.value = openCreated.value = true
+        }
+      }
+    }
+    const source = change.woNo + (change.整单 ? '' : ' #' + change.line)
+    okText.value = source + ' · ' + (change.停止 ? tt('请领已结束') : tt('请领已恢复'))
+    await Promise.all([loadWoStatus(), selected && loadSheet()])
+    await nextTick()
+    if (selected && !assemblyQueue.value.length) statusCard.value?.scrollIntoView?.({ block: 'start' })
+  } finally {
+    requestRefreshing.value = false
+  }
+}
 
 async function loadSheet() {
   const target = assemblyQueue.value[0]
@@ -437,12 +504,13 @@ async function loadSheet() {
     const res = await request.get('/px/mobilePick/pickSheet', {
       params: { woNo: target.woNo, line: target.line },
     })
-    const data = res.data?.data || res.data || {}
+    const data = unwrapStrict(res) || {}
     if (!data.申请版本 || !data.工单?.工单号 || data.工单.工单行号 == null) {
       sheetError.value = tt('用料表缺少申请版本或工单行，请刷新后重试。')
       return
     }
     sheet.value = data
+    sheetStatus.value = data.工单
     rows.value = toSheetRows(data)
     if (!rows.value.length) sheetError.value = tt('这个产品在组装物料清单里没有可用明细')
   } catch (e) {
@@ -462,7 +530,7 @@ async function nextSheet() {
 }
 
 async function generateFromSheet() {
-  if (busy.value) return
+  if (busy.value || !sheetCanGenerate.value) return
   const payload = buildGeneratePayload(rows.value, sheet.value)
   if (!payload) return
   sheetGenLoading.value = true
@@ -473,7 +541,7 @@ async function generateFromSheet() {
       ...payload,
       打印: autoPrint.value,
     })
-    const d = res.data?.data || res.data || {}
+    const d = unwrapStrict(res) || {}
     const result = {
       工单号: payload.woNo,
       工单行号: payload.line,
@@ -486,6 +554,7 @@ async function generateFromSheet() {
     results.value.unshift(result)
     okText.value = `${tt('已生成')} ${d.领料单号 || ''} · ${tt('第{n}批').replace('{n}', String(d.批次号 || 1))}`
     if (autoPrint.value) await autoPrintAll([result])
+    openCreated.value = true
     await Promise.all([nextSheet(), loadWoStatus()])
   } catch (e) {
     // 失败后保留手填数量；旧申请版本由服务端拒绝，用户可主动刷新重填。
@@ -554,11 +623,14 @@ async function openDoc(w) {
 function tagText(w) {
   if (w.异常) return tt(w.异常)
   if (!w.已开单) return tt('未开单')
+  // 第一张申请已完成不代表整行领料完成，各批次状态在单据上显示。
+  if (w.请领状态) return tt('已开单')
   return String(w.状态 || '') === '已完成' ? tt('已完成') : tt('已开单')
 }
 function tagClass(w) {
   if (w.异常) return 'is-bad'
   if (!w.已开单) return 'is-todo'
+  if (w.请领状态) return w.请领状态 === '领料完成' ? 'is-done' : 'is-open'
   return String(w.状态 || '') === '已完成' ? 'is-done' : 'is-open'
 }
 
@@ -679,6 +751,17 @@ function applyScan(code) {
 
 function askKind(targets) {
   if (busy.value || kindVisible.value || !targets.length) return
+  if (targets.length === 1) {
+    const target = targets[0]
+    const row = woList.value.find(w => inRequestScope(w, target))
+    if (row && !canRequest(row)) {
+      keyword.value = row.工单号
+      openTodo.value = openCreated.value = true
+      loadWoStatus()
+      statusCard.value?.scrollIntoView?.({ block: 'start' })
+      return
+    }
+  }
   kindTargets.value = targets
   kindVisible.value = true
 }
@@ -718,12 +801,13 @@ async function generateBatch() {
       // 打印载荷由后端给;这里传**当前勾选值**(2026-12-11 起默认不勾 = 不打印)
       打印: autoPrint.value,
     })
-    const d = res.data?.data || res.data || {}
+    const d = unwrapStrict(res) || {}
     results.value = Array.isArray(d.成功) ? d.成功 : []
     failures.value = Array.isArray(d.失败) ? d.失败 : []
     mixQueue.value = []
 
     if (results.value.length) {
+      openCreated.value = true
       // 已开过单的那几张:不生单、但按原单重打(2026-11-06 用户口径)
       const dupN = results.value.filter((r) => r.重复).length
       okText.value = `${tt('成功')} ${d.成功数 || results.value.length}`
@@ -776,18 +860,31 @@ async function autoPrintAll(batch = results.value) {
   }
 }
 
+let statusQuery = 0
 async function loadWoStatus() {
+  const id = ++statusQuery
+  const activeSheet = sheet.value
+  const search = String(keyword.value || '').trim()
   listLoading.value = true
   try {
     const res = await request.get('/px/mobilePick/create/woStatus', {
-      params: { keyword: String(keyword.value || '').trim() || undefined },
+      params: { keyword: search || undefined },
     })
-    const d = res.data?.data || res.data || {}
+    if (id !== statusQuery) return
+    const d = unwrapStrict(res) || {}
     woList.value = Array.isArray(d.list) ? d.list : []
+    if (search && woList.value.some(w => w.已开单)) openCreated.value = true
+    // 同一工单其他行变更时也会更新整单版本。只替换状态，不清空本行手填数量。
+    if (activeSheet && activeSheet === sheet.value) {
+      const latest = woList.value.find(w => inRequestScope(w, currentSheet.value))
+      if (latest?.请领状态) sheetStatus.value = latest
+    }
   } catch (e) {
+    if (id !== statusQuery) return
+    woList.value = []
     errText.value = errMsgOf(e) || tt('查询失败')
   } finally {
-    listLoading.value = false
+    if (id === statusQuery) listLoading.value = false
   }
 }
 </script>
@@ -889,7 +986,7 @@ async function loadWoStatus() {
 .mp-wo-row.is-done { opacity: .86; }
 .mp-wo-row.is-click { cursor: pointer; }
 .mp-wo-row.is-click:active { background: var(--el-fill-color-lighter); border-radius: 6px; }
-.mp-wo-l1 { display: flex; align-items: center; gap: 8px; }
+.mp-wo-l1 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .mp-wo-no { font-size: 14px; font-weight: 600; }
 .mp-wo-no i { font-style: normal; font-weight: 400; color: var(--el-text-color-secondary); }
 .mp-wo-tag { margin-left: auto; padding: 0 6px; border-radius: 4px; font-size: 11px; white-space: nowrap; }

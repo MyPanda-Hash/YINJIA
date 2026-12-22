@@ -1,0 +1,6 @@
+const task = await useTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+await page.click('.lib-sub-name:text-is("炭棒干重")')
+await page.click('.lib-sub-name:text-is("出货重量")')
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.lib-group .el-checkbox.is-checked')].map(e=>e.innerText)))
+console.log((await page.snapshot({scope:'full_page'})).split('\n').slice(-22))

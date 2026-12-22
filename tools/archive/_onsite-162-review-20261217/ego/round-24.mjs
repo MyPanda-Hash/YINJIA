@@ -1,0 +1,13 @@
+import {task,p,site,shot,gate,view,probe} from './common.mjs'
+await gate()
+console.log((await p.snapshot()).split('\n').filter(l=>/关闭此对话框|龙海二路|合单送货单/.test(l)).slice(-6))
+await p.click('text="广东省惠州市大亚湾西区龙海二路303号"')
+await p.waitForFunction(()=>document.body.innerText.includes('同安路'))
+await p.snapshot()
+await p.click('text="广东省惠州市同安路6号华北工控科技园二期B栋8楼"')
+await p.waitForFunction(()=>document.querySelector('.delivery-fields')?.innerText.includes('同安路'))
+console.log('合单读回',await p.evaluate(()=>[document.querySelector('.delivery-fields input')?.value,document.querySelector('.delivery-fields').innerText]))
+await p.snapshot()
+await p.click('loc=role:button[name="关闭此对话框"] >> nth=-1')
+await p.waitForSelector('.delivery-fields',{state:'hidden'})
+console.log(await p.evaluate(()=>[...document.querySelectorAll('.el-dialog')].filter(n=>n.offsetWidth).map(n=>n.className)))

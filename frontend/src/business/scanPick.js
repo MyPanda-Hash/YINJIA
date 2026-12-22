@@ -13,14 +13,16 @@
  *   · 所以扫码领料必须按「码里带出来的批号」查可用量,而不是按商品合计。
  */
 import { COMPANY_CODE } from '../core/panel/companyCode.js'
+import { selfmadeQrParts } from './selfmadeQty.js'
 
 /**
  * 解析条码标签的码内容。
  *
- * 两种现役形态(2026-10-21 起并存):
+ * 标签格式:
  *   ① **材料仓条码管理标签** = `公司代码@存货编码@批号`(批号空 → `公司代码@存货编码` 两段),
  *      与标识卡/工单码同一公司代码前缀。改动原因见 barcodeLabel.barcodeQrText。
  *   ② 旧式/半成品/成品标签 = `存货编码|批号`(条码管理另两个面板仍出这种码)。
+ *   ③ 自制料标签 = `材料名#主批次#本次重量`，材料名可含 #。
  * 只认**公司代码开头**的 @ 形式,别把供应商贴码的 `编码@数量` 误当公司码(首段不是公司代码)。
  * 批号可能为空(不分批物料),但**最多到第 4 段** —— 第 4 段 = 每箱数量(2026-11-24 用户口径
  * 「标识卡的二维码要带每箱数量」,标识卡码变成 公司代码@存货编码@批号@每箱数量);
@@ -57,7 +59,7 @@ export function parseBarcode(raw) {
     return res
   }
   // ② 旧式:存货编码|批号[|数值]  —— 数值 = 数量或重量(2026-12-05 放开第 3 段)
-  const parts = text.split('|')
+  const parts = selfmadeQrParts(text) ?? text.split('|')
   const code = (parts[0] || '').trim()
   const batch = (parts[1] || '').trim()
   if (!code) return { ok: false, code: '', batch: '', reason: 'no-code' }

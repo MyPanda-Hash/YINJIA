@@ -32,11 +32,23 @@ export function printWeight(value) {
   return whole.replace(/^0+(?=\d)/, '') + (decimals ? '.' + decimals : '')
 }
 
-/** 仓库按 # 拆三段，重量不带 kg。未称重时禁止生成零重量码。 */
+/** 仅最后两个 # 是分隔符。材料名里的 # 原样印在卡面并写入二维码。 */
 export function selfmadeQrText(material, mainBatch, weight) {
   const m = String(material ?? '').trim()
   const b = String(mainBatch ?? '').trim()
   const qty = printWeight(weight)
-  if (!m || !b || !qty || m.includes('#') || b.includes('#')) return ''
+  if (!m || !b || !qty || b.includes('#')) return ''
   return `${m}#${b}#${qty}`
+}
+
+/** 破碎料2##260925#800 → 破碎料2# / 260925 / 800。其他码型仍由原解析器处理。 */
+export function selfmadeQrParts(text) {
+  if (!text.includes('#') || text.includes('@') || text.includes('|')) return null
+  const end = text.lastIndexOf('#')
+  const start = text.lastIndexOf('#', end - 1)
+  if (start <= 0) return null
+  const code = text.slice(0, start).trim()
+  const batch = text.slice(start + 1, end).trim()
+  const weight = printWeight(text.slice(end + 1))
+  return code && batch && weight ? [code, batch, weight] : null
 }

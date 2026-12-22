@@ -1,0 +1,16 @@
+import {task,page,pick,line,report,assert,capture} from './common.mjs'
+
+const initial=await report('gl')
+assert.deepEqual(initial.rows.map(r=>r.max),['0.625','3.125','0.6'])
+const qty=await pick('gl','0.625')
+await page.fill(qty,'0.626')
+await page.press(qty,'Tab')
+await page.waitForFunction(s=>Number(document.querySelector(s).value)===0.625,qty,{timeout:3000})
+const values=await report('gl')
+assert.ok(values.total?.includes('1.125'))
+await page.click('loc=role:button[name="确定合单生单"]')
+await page.waitForFunction(()=>window.demo.posts.length===3 || window.demo.errors.length)
+const {posts}=await report('gl')
+assert.equal(posts[2].overRatio,0.2)
+assert.deepEqual(posts[2].docs.flatMap(d=>d.lines.map(l=>[l.lineKey,l.qty])),[['DEMO-A#7',0.625],['DEMO-B#8',0.5]])
+console.log((await page.snapshot()).split('\n').filter(s=>/3.125|0.625|合计|合单生单|已合单/.test(s)))

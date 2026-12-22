@@ -119,13 +119,13 @@ public class ButtonService {
     private final PanelPermissionService panelPermissionService;
 
     /**
-     * 扫码领料**轮次台账**与**作废/弃审回退**(2026-12-11,方案 §2.4.2 / §3.6 两处连带风险)。
+     * 扫码领料轮次台账、删除回退与弃审前置校验(2026-12-11,方案 §2.4.2 / §3.6 两处连带风险)。
      *
      * <p>为什么要在 ButtonService 里挂它:生产领料单(MATERIAL_OUT)的作废/弃审是本文件处理的,
      * 而"这一轮领料还算不算"只有领料台账知道 ——
      * <ul>
      *   <li><b>作废</b>(草稿删除/整单作废)⇒ 该轮作废 + 数量回退 + 台账可重开;</li>
-     *   <li><b>弃审</b>(已审核 → 草稿)⇒ 台账按完成方式重开,轮次与已提交数量**保留**
+     *   <li><b>弃审</b>(已审核 → 草稿)⇒ 台账状态、轮次与已提交数量**保留**
      *       (那张单还在、仍是"已提交待审核",仍占额度;否则现场能再领一遍同一批量,
      *        而草稿被仓管再审核时会第二次扣库存);</li>
      *   <li><b>作废/弃审前置</b>⇒ 该单已有**有效退料**就 409 拒绝(退料单不在 form_flow_link 上,
@@ -138,6 +138,7 @@ public class ButtonService {
     private final WoPickDraftGuard pickDraftGuard;
     private final QcAbnormalOrders abnormalOrders;
     private final MaterialSubstituteService substitutes;
+    private final ProductBomApprovalService productBomApprovals;
     /** 生单现存量(2026-12-15 方案 A):采购入库单自动生单时按 kucun.yl 汇总回填「现存量」 */
     private final StockOnHandService stockOnHand;
 
@@ -156,6 +157,7 @@ public class ButtonService {
                          WoPickRoundService pickRounds,
                          WoPickDocService pickDocs, WoPickDraftGuard pickDraftGuard,
                          QcAbnormalOrders abnormalOrders, MaterialSubstituteService substitutes,
+                         ProductBomApprovalService productBomApprovals,
                          StockOnHandService stockOnHand) {
         this.registry = registry;
         this.queryService = queryService;
@@ -184,6 +186,7 @@ public class ButtonService {
         this.pickDraftGuard = pickDraftGuard;
         this.abnormalOrders = abnormalOrders;
         this.substitutes = substitutes;
+        this.productBomApprovals = productBomApprovals;
         this.stockOnHand = stockOnHand;
     }
 
@@ -270,6 +273,7 @@ public class ButtonService {
             }
             case "审批通过" -> approveApproval(def, formData);
             case "审批驳回" -> rejectApproval(def, formData);
+            case "撤回审批" -> withdrawApproval(def, formData);
             case "审批情况" -> approvalHistory(def, formData);
             // 整单中止/中止执行(前端 engine.callButton 已归一为「中止」)、草稿(归一为「取消中止」)
             case "中止" -> stop(def, formData);
@@ -1140,6 +1144,8 @@ public class ButtonService {
                                         boolean markSaved, boolean systemDraft) {
         if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
         if ("QC_SCY".equals(def.code())) abnormalOrders.validate(head);
+        // 分发自动建草稿与手工保存共用，带入的客户名称也要写到封面字段。
+        if ("RD_SPEC_DOC".equals(def.code())) SpecCover.fillCustomerProject(head);
         no = draftNumbers.adopt(def, head, items, no, user,
                 key -> "草稿".equals(docStatusOf(def.code(), key).get("status")));
         if ("RD_APPROVAL".equals(def.code())) {
@@ -1322,6 +1328,7 @@ public class ButtonService {
         // "本次保存才第一次填上产品编号"这一档(库里此时还是 NULL)。
         if (DevTaskService.isDevFilePanel(def.code())) ensureDevFileEditable(def, no, head, user);
         // 已审核/审批中/已中止单据不允许保存(照搬 light-mes:仅草稿可改);终止审批中/已终止同样锁定
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         String stStatus = String.valueOf(st.get("status"));
         if ("已审核".equals(stStatus)) throw new IllegalStateException("已审核单据不可保存，请先弃审");
@@ -1420,6 +1427,8 @@ public class ButtonService {
         //   「缺席行=已删除」语义会把剩下的行全部软删(asp_cancel='Y')⇒ 单据变成空壳。
         // 需要作废整张单据请用「删除单据」;要删个别行请逐行删(删到 0 行会被本护栏拦住)。
         ensureDetailNotEmptied(def, items, no);
+        // 老版自动单只有生成备注。首次编辑前补来源，避免改备注后丢失报工关联。
+        if ("FINISH_IN".equals(def.code())) FinishReportDraft.rememberLegacy(jdbc, no, user);
         var checkPickDraft = pickDraftGuard.beforeSave(def.code(), no, items);
         // 紧急放行申请单:保存时补「责任人 / 责任部门」(仅空值,覆盖"带数据一次保存建单"这条路)
         putRespDept(def, head, user);
@@ -1493,9 +1502,9 @@ public class ButtonService {
                 // (两级面板 RD_PROD_INFO 还须先选二级审核人,由审批弹窗处理)。
                 jdbc.update("MERGE yj_doc_status AS t USING (VALUES (?, ?)) AS s(panel_code, doc_no) "
                                 + "ON t.panel_code = s.panel_code AND t.doc_no = s.doc_no "
-                                + "WHEN MATCHED THEN UPDATE SET pending = 'Y', pending_by = ?, pending_at = GETDATE(), update_at = GETDATE() "
-                                + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, pending, pending_by, pending_at, update_at) "
-                                + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), GETDATE());",
+                                + "WHEN MATCHED THEN UPDATE SET pending = 'Y', pending_by = ?, pending_at = GETDATE(), approve_node = 1, l2_approver = NULL, update_at = GETDATE() "
+                                + "WHEN NOT MATCHED THEN INSERT (panel_code, doc_no, pending, pending_by, pending_at, approve_node, update_at) "
+                                + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), 1, GETDATE());",
                         def.code(), no, user, user);
                 recordApproval(def.code(), no, "SUBMIT", "PENDING", "");
                 // 申请立项人 = 把这张单推进流程的人(2026-10-09 用户口径「一开始提交审批的人」)。
@@ -1549,6 +1558,7 @@ public class ButtonService {
         if ("RD_PROD_INFO".equals(def.code())) {
             jdbc.update("UPDATE rd_prod_info_head SET 编辑人 = ? WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                     realNameOf(user), no);
+            productBomApprovals.expireIfChanged(def, no, user);
         }
         // 产品信息表保存(提交审批口径) ⇒ 同步刷新它那张**物料清单**,并把它置为**草稿**。
         // 2026-10-30 用户口径:「产品信息表处于审批的时候,物料清单是草稿状态;审批通过归档的时候
@@ -3929,14 +3939,9 @@ public class ButtonService {
         //   (用户流程「等两张检验单审核完成后再提交」——不该再让人手挑单号)
         String wo = String.valueOf(h.get("wo") == null ? "" : h.get("wo")).trim();
         int xc = h.get("xc") instanceof Number n ? n.intValue() : 0;
-        // 2026-11-24:提交/审核前按两张不合格品处理单的数量**下调**实收数量(只下调 —— 用户手工改小的
-        //   值保留,不会被抬回去;口径见 ensureFinishInDrafts 注释)。
-        if (!wo.isEmpty() && xc > 0) {
-            try {
-                ensureFinishInDrafts(wo, xc, currentUserName(), true);
-            } catch (RuntimeException e) {
-                log.warn("[FINISH_IN] 单据 {} 提交前按不合格数量下调失败(不阻断门禁): {}", no, e.getMessage());
-            }
+        // 按本单实际明细复核，审批中只校验，绝不借本次审批新开另一张入库单。
+        if (FinishReportDraft.isAutomatic(jdbc, no, wo, xc)) {
+            reconcileFinishIn(wo, xc, currentUserName(), FinishReportDraft.Mode.CHECK, no);
         }
         // 2026-11-24 用户口径「存在对应的检验需要完成情况下才需要阻拦……都没有就可以直接入库了」:
         //   要不要某张检验单,按该产品《出货检验计划》最新版明细判(ProcessInspPlanGate,与自动出单同一份):
@@ -3949,14 +3954,14 @@ public class ButtonService {
             return;
         }
         if (needFunc && func.isEmpty() && !wo.isEmpty()) {
-            String auto = latestInsp("QC_PROC_INSP", "qc_proc_insp_head", wo, xc);
+            String auto = latestInsp("QC_PROC_INSP", wo, xc);
             if (!auto.isEmpty()) {
                 func = auto;
                 jdbc.update("UPDATE bd_finish_in SET 出货检验功能单号=? WHERE 单据编号=? AND ISNULL(出货检验功能单号,N'')=N''", auto, no);
             }
         }
         if (needLook && look.isEmpty() && !wo.isEmpty()) {
-            String auto = latestInsp("QC_ASM_INSP", "qc_asm_insp_head", wo, xc);
+            String auto = latestInsp("QC_ASM_INSP", wo, xc);
             if (!auto.isEmpty()) {
                 look = auto;
                 jdbc.update("UPDATE bd_finish_in SET 出货检验表观单号=? WHERE 单据编号=? AND ISNULL(出货检验表观单号,N'')=N''", auto, no);
@@ -3967,8 +3972,8 @@ public class ButtonService {
         if (needLook && look.isEmpty())
             throw new IllegalStateException("本单产品在《出货检验计划》里有「1%」项:产成品入库单必须关联「出货检验表观单号」后才能提交审批/审核(检验单审核后自动带入)");
         // 2026-11-13:只要求对应检验单已审核(不再按批次比明细、不再要求全合格)
-        if (needFunc) checkInspAudited("出货检验（功能）", "QC_PROC_INSP", func);
-        if (needLook)        checkInspAudited("出货检验（表观）", "QC_ASM_INSP", look);
+        if (needFunc) checkInspAudited("出货检验（功能）", "QC_PROC_INSP", func, wo, xc);
+        if (needLook) checkInspAudited("出货检验（表观）", "QC_ASM_INSP", look, wo, xc);
     }
 
     /**
@@ -4024,10 +4029,13 @@ public class ButtonService {
     }
 
     /** 单张检验单必须已审核(2026-11-13 放宽后不再校验批次明细与合格项) */
-    private void checkInspAudited(String label, String panel, String docNo) {
+    private void checkInspAudited(String label, String panel, String docNo, String wo, int xc) {
         String status = String.valueOf(docStatusOf(panel, docNo).get("status"));
         if (!"已审核".equals(status))
             throw new IllegalStateException("「" + label + "」" + docNo + " 当前是「" + status + "」,必须已审核才能入库");
+        if (!ProductionInspection.audited(jdbc,panel,wo,xc,docNo))
+            throw new IllegalStateException("请核对" + label + " " + docNo + "，必须是工单 "
+                    + wo + " 第 " + xc + " 行的有效已审检验单");
     }
 
 
@@ -4134,6 +4142,7 @@ public class ButtonService {
         String no = requireNo(formData);
         ensureDocExists(def, no);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         if ("已作废".equals(st.get("status"))) throw new IllegalStateException("已作废单据不可审核");
         if ("已中止".equals(st.get("status"))) throw new IllegalStateException("已中止单据不可审核，请先恢复");
@@ -4201,7 +4210,7 @@ public class ButtonService {
         recalcInvCostIfStockDoc(def.code());
         // 出货检验(功能/表观)审核通过 → 总结论=不合格时自动生成对应的不合格品处理单(2026-11-30)。
         // ⚠ 放在 runWoAuditHooks **之前**:处理单 save 会立即按不合格数量下调产成品入库草稿;
-        //   若晚于 syncCloseAfterAsmInsp(组装检验会触发结案重算),会先按未扣减数量结案再扣减。
+        //   若晚于 syncCloseAfterInsp(检验会触发结案重算),会先按未扣减数量结案再扣减。
         shipInspNgGenerate(def.code(), no, currentUserName());
         // 生产报工审核后副作用(报工记账/工序任务/转序派线/检验单/入库回填/结案重算/不良品记账)
         // —— 与「审批通过」共用同一方法,避免再次出现"只在审核路径生效"的漏挂(见 runWoAuditHooks 注释)
@@ -4279,6 +4288,9 @@ public class ButtonService {
         if ("FINISH_IN".equals(def.code())) FinishBinService.guardReceipt(jdbc,no);
         if (DevTaskService.isDevFilePanel(def.code())) requireApproverOrDevFileOwner(def, no);
         else requireApprover(def.code());
+        // 手机退料先锁工单再复核已审出库。弃审也先取同一把锁，避免查完退料后又有新退料提交。
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
+        ProductionClosure.requireMaterialCorrectionAllowed(jdbc, def.code(), no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         String status = String.valueOf(st.get("status"));
         // 产品变更申请单(2026-09-30 需求《产品开发系统需求汇总.xlsx》sheet「变更」):
@@ -4324,9 +4336,11 @@ public class ButtonService {
         // 库存成本重算:单据退出 v_stock_movement 后,成本物化表同样需重算(与审核对称)
         recalcInvCostIfStockDoc(def.code());
         // 报工冲回(生产过程层):完成数量对称扣减,为负则拒绝
+        if ("WO_REPORT".equals(def.code())) manuWriteback.correctCrossLineLink(no);
         woReport.unpost(def.code(), no, currentUserName());
         // 工序任务回退(A 项):报工弃审 → 任务完成量对称回退
         processTask.onUnreport(def.code(), no, currentUserName());
+        if ("WO_REPORT".equals(def.code())) reconcileReportReceipts(no, currentUserName(), FinishReportDraft.Mode.REVERSE);
         // 两类工序检验单弃审联动(9.29 批次④):报工弃审 → 关联合格的**草稿**检验单作废+释放占用;
         // 检验单已审核则拒绝弃审(先弃审检验单),防「报工撤了、检验单还算数」的错位
         // (2026-10-16:清单收敛为 组装成品检验单 + 首件检验单,成型/切炭/成品检验规范已下架;
@@ -4438,9 +4452,9 @@ public class ButtonService {
         // 生产工单执行回填(对称重算):必须在上方 yj_doc_status 置 shr=NULL **之后**执行——
         // 重算以"已审核集合"为真源,挂钩早于状态清除会把弃审单仍按已审核计入,回填回旧值(2026-09-22 实测踩坑)
         manuWriteback.unpost(def.code(), no, currentUserName());
-        // 组装成品检验**弃审** → 重算结案:检验不再是"已审核通过" ⇒ 该工单行应退回未结案
+        // 功能/表观检验弃审 → 重算对应工单行结案
         //   (必须在 shr 清掉之后,口径同上方的 manuWriteback 注释)
-        syncCloseAfterAsmInsp(def.code(), no, currentUserName());
+        syncCloseAfterInsp(def.code(), no, currentUserName());
         // 2026-10-16 用户口径:产品信息表**被弃审**(退回草稿、重新走审核)同样会让四文件里的数据过期
         // ⇒ 与「申请修改」同一条通知(recordApproval 已写 UNAUDIT 留痕,故放在它之后)。
         if ("RD_PROD_INFO".equals(def.code())) notifyProdInfoChanged(no, currentUserName(), "弃审");
@@ -4507,8 +4521,8 @@ public class ButtonService {
         //   ⇒ 原 asmInspToStock 及其数量口径类 AsmInspStockQty 已整体删除;存量已生成的入库单不动。
         // 生产工单执行回填(入库回写 rk_sl/rk_no、领料回写 ll_no2)
         manuWriteback.post(def.code(), no, user);
-        // 组装成品检验审核 → 重算结案(组装成品检验已审核 + 入库≥排产)
-        syncCloseAfterAsmInsp(def.code(), no, user);
+        ProductionClosure.afterMaterialAudit(jdbc, def.code(), no, user);
+        syncCloseAfterInsp(def.code(), no, user);
         // 出货检验功能/表观 审核/审批通过 → 把单号同步到同工单行**未提交**的产成品入库单草稿
         //   (2026-11-13 用户报障「表观没有实现自动关联」:ASM 单往往在入库草稿生成之后才审核,
         //    生成时只认已审核单 ⇒ 草稿永远拿不到号;现在审核那一刻补上)
@@ -4546,18 +4560,24 @@ public class ButtonService {
     private void finishInDraftFromReport(String panelCode, String reportNo, String user) {
         if (!"WO_REPORT".equals(panelCode)) return;
         try {
-            java.util.List<java.util.Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT DISTINCT ISNULL(s.gldh,N'') AS wo, ISNULL(s.[工单行号],0) AS xc"
-                            + " FROM dbo.scjl s WHERE (ISNULL(s.[报工单号],N'')=? OR ISNULL(s.sc_no,N'')=?)"
-                            + " AND ISNULL(s.asp_cancel,'N')<>'Y'", reportNo, reportNo);
-            for (java.util.Map<String, Object> r : rows) {
-                String wo = str(r.get("wo"));
-                int xc = (int) numOr(r.get("xc"));
-                if (wo.isEmpty() || xc <= 0) continue;
-                ensureFinishInDrafts(wo, xc, user);
-            }
+            reconcileReportReceipts(reportNo, user, FinishReportDraft.Mode.GENERATE);
         } catch (Exception e) {
             log.warn("[FINISH_IN] 报工 {} 自动生成产成品入库单失败(不阻断报工审核): {}", reportNo, e.getMessage());
+        }
+    }
+
+    private void reconcileReportReceipts(String reportNo, String user, FinishReportDraft.Mode mode) {
+        for (var row : jdbc.queryForList("""
+                SELECT DISTINCT s.gldh AS wo, p.pl_xc AS xc, s.gxdm AS op
+                FROM dbo.scjl s JOIN dbo.plang p ON p.pl_no=s.gldh AND ISNULL(p.asp_cancel,'N')<>'Y'
+                WHERE (s.[报工单号]=? OR (ISNULL(s.[报工单号],N'')=N'' AND s.sc_no=?))
+                  AND ISNULL(s.asp_cancel,'N')<>'Y' AND
+                """ + WoReportService.ON_ROW, reportNo, reportNo)) {
+            String wo = str(row.get("wo"));
+            int xc = (int) numOr(row.get("xc"));
+            if (wo.isEmpty() || xc <= 0) continue;
+            if (mode == FinishReportDraft.Mode.REVERSE && !str(row.get("op")).equals(lastProcessOf(wo, xc))) continue;
+            reconcileFinishIn(wo, xc, user, mode, null);
         }
     }
 
@@ -4581,7 +4601,7 @@ public class ButtonService {
         int updated = 0;
         for (java.util.Map<String, Object> r : rows) {
             int xc = (int) numOr(r.get("xc"));
-            java.util.Map<String, Object> one = ensureFinishInDrafts(wo.trim(), xc, user);
+            var one = reconcileFinishIn(wo.trim(), xc, user, FinishReportDraft.Mode.GENERATE, null);
             created += (int) numOr(one.get("新建单据"));
             updated += (int) numOr(one.get("更新明细"));
         }
@@ -4592,11 +4612,6 @@ public class ButtonService {
                 ? "已补生成产成品入库单草稿 " + created + " 张"
                 : "没有需要补生成的批次(或已有未提交入库单已是最新)");
         return out;
-    }
-
-    /** 重算某工单行的多批次入库草稿并落库(报工审核/补生成共用);返回{新建单据,更新明细}。 */
-    private java.util.Map<String, Object> ensureFinishInDrafts(String wo, int xc, String user) {
-        return ensureFinishInDrafts(wo, xc, user, false);
     }
 
     /**
@@ -4613,38 +4628,45 @@ public class ButtonService {
      *       处理单没填批次 ⇒ 记到**最新批次**(本次生成里最靠后的那批),并写 warn 日志;</li>
      *   <li>每批明细行:`实收数量 = 完工报工量 − 已锁定批次量 − 不合格数量`(下限 0),
      *       `不合格数量` 同步写进明细列(该列 2026-11-18 起就有,此前只记录不扣减);</li>
-     *   <li>{@code onlyLower=true}(不合格处理单保存/产成品入库提交时)= 只**下调**实收数量,
+     *   <li>不合格处理单保存时只下调实收数量,
      *       绝不把用户手工改小的值再抬回去;</li>
      *   <li>取不到处理单表/列(老库、测试库缺迁移)⇒ 按 0 处理并 warn,不阻断开单。</li>
      * </ul>
      */
-    private java.util.Map<String, Object> ensureFinishInDrafts(String wo, int xc, String user, boolean onlyLower) {
+    private Map<String, Object> reconcileFinishIn(String wo, int xc, String user, FinishReportDraft.Mode mode, String checkNo) {
         java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("新建单据", 0);
         out.put("更新明细", 0);
         String lastOp = lastProcessOf(wo, xc);
-        if (lastOp.isEmpty()) return out;      // 路线/台账取不到工序 → 不猜
+        if (lastOp.isEmpty()) {
+            if (checkNo != null) throw new IllegalStateException("无法核实入库单 " + checkNo + " 的末道工序");
+            return out;
+        }
         java.util.Map<String, Object> p;
         try {
             p = jdbc.queryForMap("SELECT TOP 1 ISNULL(dm,N'') AS dm, ISNULL(mc,N'') AS mc,"
-                    + " ISNULL(gg,N'') AS gg, ISNULL(jldw,N'') AS jldw FROM dbo.plang"
+                    + " ISNULL(gg,N'') AS gg, ISNULL(jldw,N'') AS jldw FROM dbo.plang WITH(UPDLOCK,ROWLOCK)"
                     + " WHERE pl_no=? AND ISNULL(pl_xc,0)=? AND ISNULL(asp_cancel,'N')<>'Y'", wo, xc);
         } catch (org.springframework.dao.EmptyResultDataAccessException e) {
+            if (checkNo != null) throw new IllegalStateException("报工入库单 " + checkNo + " 关联工单行不存在");
             return out;
         }
         String inv = str(p.get("dm"));
         String invName = str(p.get("mc"));
         String spec = str(p.get("gg"));
         String unit = str(p.get("jldw"));
-        if (inv.isEmpty()) return out;
+        if (inv.isEmpty()) {
+            if (checkNo != null) throw new IllegalStateException("报工入库单 " + checkNo + " 关联产品为空");
+            return out;
+        }
         // 各批次(完工日)的最后一道工序已审报工量
         java.util.List<java.util.Map<String, Object>> batches = jdbc.queryForList(
                 "SELECT CONVERT(varchar(8), COALESCE(s.wgsj, s.sc_date), 112) AS batch, ISNULL(SUM(s.sl),0) AS qty"
-                        + " FROM dbo.scjl s WHERE s.gldh=? AND ISNULL(s.[工单行号],0)=? AND ISNULL(s.gxdm,N'')=?"
-                        + " AND ISNULL(s.wgzt,'N')='Y' AND ISNULL(s.asp_cancel,'N')<>'Y'"
+                        + " FROM dbo.scjl s JOIN dbo.plang p ON p.pl_no=s.gldh AND ISNULL(p.asp_cancel,'N')<>'Y'"
+                        + " WHERE s.gldh=? AND p.pl_xc=? AND ISNULL(s.gxdm,N'')=? AND " + WoReportService.APPROVED_ON_ROW
                         + " AND COALESCE(s.wgsj, s.sc_date) IS NOT NULL"
                         + " GROUP BY CONVERT(varchar(8), COALESCE(s.wgsj, s.sc_date), 112) ORDER BY 1", wo, xc, lastOp);
-        if (batches.isEmpty()) return out;
+        if (batches.isEmpty() && (mode == FinishReportDraft.Mode.GENERATE || mode == FinishReportDraft.Mode.LOWER)) return out;
         // 2026-12-08 用户口径(报障「改成恒亿仓→审核→又变回 C仓」):
         //   「主要不覆盖手动更改内容,可以不要默认仓」⇒ 本方法**不再解析、也不再写仓库**:
         //   · 自动生成的草稿不预填仓库,由仓库审核在界面上自己选;
@@ -4654,25 +4676,29 @@ public class ButtonService {
         //   · 记账与转ERP 都是「行仓库 > 头仓库」(StockLedgerService / KingdeePushService),填哪边都算。
         // 既有 MES 自建入库单(外部单据号空)+ 状态:草稿=可追加多批次;审批中/已审核=锁定;作废忽略
         java.util.List<java.util.Map<String, Object>> docs = jdbc.queryForList(
-                "SELECT f.id, f.单据编号 AS no, ISNULL(f.仓库,N'') AS wh, ISNULL(f.批次号,N'') AS batch,"
-                        + " ISNULL(f.出货检验功能单号,N'') AS funcNo, ISNULL(f.出货检验表观单号,N'') AS lookNo,"
+                "SELECT f.单据编号 AS no, " + FinishReportDraft.AUTO_COLUMN
                         + " CASE WHEN ISNULL(s.canceled,'N')='Y' THEN N'作废'"
                         + "      WHEN ISNULL(s.shr,N'')<>N'' THEN N'已审核'"
                         + "      WHEN ISNULL(s.pending,'N')='Y' THEN N'审批中' ELSE N'草稿' END AS st"
-                        + " FROM dbo.bd_finish_in f LEFT JOIN dbo.yj_doc_status s"
+                        + " FROM dbo.bd_finish_in f WITH(UPDLOCK,ROWLOCK) LEFT JOIN dbo.yj_doc_status s"
                         + "   ON s.panel_code=N'FINISH_IN' AND s.doc_no=f.单据编号"
                         + " WHERE f.加工单号=? AND ISNULL(f.工单行号,0)=? AND ISNULL(f.asp_cancel,'N')<>'Y'"
                         + "   AND ISNULL(f.外部单据号,N'')=N'' ORDER BY f.id", wo, xc);
         java.util.Map<String, Double> lockedQty = new java.util.LinkedHashMap<>();
         String openNo = null;
+        var drafts = new ArrayList<String>();
         for (java.util.Map<String, Object> d : docs) {
             String st = str(d.get("st"));
             String no = str(d.get("no"));
-            if ("作废".equals(st)) continue;
+            if ("作废".equals(st) || no.equals(checkNo)) continue;
             if ("草稿".equals(st)) {
+                if (numOr(d.get("autoDoc")) != 1) continue;
+                drafts.add(no);
                 if (openNo == null || no.compareTo(openNo) > 0) openNo = no;   // 最新一张未提交单
                 continue;
             }
+            if (mode == FinishReportDraft.Mode.REVERSE && "审批中".equals(st) && numOr(d.get("autoDoc")) == 1)
+                throw new IllegalStateException("请先撤回审批中的报工入库单 " + no + " 再弃审报工");
             // 已提交审批/已审核 = 锁定:该批次已入库数量参与扣减,后续补差额(锁定单不改)
             for (java.util.Map<String, Object> l : jdbc.queryForList(
                     "SELECT ISNULL(批号,N'') AS batch, ISNULL(实收数量,0) AS qty FROM dbo.bl_finish_in"
@@ -4703,6 +4729,7 @@ public class ButtonService {
                         wo, xc, k);
             }
         }
+        double overBatch = 0;
         for (java.util.Map<String, Object> b : batches) {
             String batch = str(b.get("batch"));
             double total = numOr(b.get("qty"));
@@ -4712,6 +4739,7 @@ public class ButtonService {
             //   「实收数量」= 生产数量 − 不合格数量(自动算,下限 0);不再把报工量直接写进实收数量。
             double produced = roundQty(total - got);
             double qty = roundQty(produced - ng);
+            overBatch = roundQty(overBatch + Math.max(0, ng - Math.max(0, produced)));
             if (batch.isEmpty() || (qty <= 0.0001 && produced <= 0.0001 && ng <= 0.0001)) continue;
             java.util.Map<String, Object> item = new java.util.LinkedHashMap<>();
             item.put("batch", batch);
@@ -4720,29 +4748,27 @@ public class ButtonService {
             item.put("ng", ng);
             need.add(item);
         }
-        // 处理单没填批次的量:记到本次生成里**最新一个还有剩余量的批次**,并在日志里留痕
-        // (从后往前找 qty>0 的那批:最后一批可能已被自己的不合格数量扣到 0,不能白丢)
-        if (ngLoose > 0.0001 && !need.isEmpty()) {
-            java.util.Map<String, Object> last = null;
-            for (int i = need.size() - 1; i >= 0; i--) {
-                if (numOr(need.get(i).get("qty")) > 0.0001) { last = need.get(i); break; }
-            }
-            if (last == null) {
-                log.warn("[FINISH_IN] 工单 {} 行 {}:不合格数量 {} 没有可扣的剩余批次(各批已扣完),未写入入库草稿",
-                        wo, xc, ngLoose);
-            } else {
-                String lb = str(last.get("batch"));
-                double cur = numOr(last.get("qty"));
-                double take = Math.min(ngLoose, cur);
-                last.put("qty", Math.max(0d, roundQty(cur - take)));
-                last.put("ng", roundQty(numOr(last.get("ng")) + take));
-                ngByBatch.merge(lb, take, (a, b) -> roundQty(a + b));
-                log.warn("[FINISH_IN] 工单 {} 行 {}:不合格处理单有 {} 未填/对不上批次,已从批次 {} 扣减", wo, xc, ngLoose, lb);
-            }
+        BigDecimal loose = BigDecimal.valueOf(ngLoose);
+        BigDecimal unassigned = FinishReportDraft.assignLoose(need, loose);
+        if (loose.signum() > 0)
+            log.warn("[FINISH_IN] 工单 {} 行 {} 未定位批次的不合格数量 {}，已扣 {}，余额 {}",
+                    wo, xc, loose, loose.subtract(unassigned), unassigned);
+        BigDecimal balance = unassigned.add(BigDecimal.valueOf(overBatch));
+        if (balance.signum() > 0)
+            log.warn("[FINISH_IN] 工单 {} 行 {} 有未分配不合格数量 {}，入库前需核对处理单", wo, xc, balance);
+        FinishReportDraft.requireAllocated(mode, balance, wo, xc);
+        if (mode == FinishReportDraft.Mode.CHECK) {
+            FinishReportDraft.check(jdbc, checkNo, inv, need);
+            return out;
+        }
+        if (mode != FinishReportDraft.Mode.GENERATE) {
+            FinishReportDraft.reduce(jdbc, drafts, need, user, mode == FinishReportDraft.Mode.REVERSE
+                    ? no -> voidDoc(registry.panel("FINISH_IN"), no, user) : null);
+            return out;
         }
         if (need.isEmpty()) return out;
-        String procNo = latestInsp("QC_PROC_INSP", "qc_proc_insp_head", wo, xc);
-        String asmNo = latestInsp("QC_ASM_INSP", "qc_asm_insp_head", wo, xc);
+        String procNo = latestInsp("QC_PROC_INSP", wo, xc);
+        String asmNo = latestInsp("QC_ASM_INSP", wo, xc);
         if (openNo != null) {
             // 未提交单:补齐/更新明细行(一张单承载多批次)
             for (java.util.Map<String, Object> item : need) {
@@ -4762,18 +4788,12 @@ public class ButtonService {
                                     + " VALUES (?,?,?,?,?,?,?,?,?,?,N'N',?,GETDATE())",
                             openNo, seq, inv, invName, spec, unit, batch, produced, qty, ng, user);
                 } else {
-                    // onlyLower:只下调「生产数量」(用户手工改小的数量不被抬回去);
-                    // 实收数量始终 = 生产数量 − 不合格数量(2026-11-24 口径,自动算)
-                    double curProduced = numOr(exists.get(0).get("produced"));
-                    double finalProduced = (onlyLower && curProduced > 0.0001)
-                            ? Math.min(produced, curProduced) : produced;
-                    double finalQty = Math.max(0d, roundQty(finalProduced - ng));
                     jdbc.update("UPDATE dbo.bl_finish_in SET 生产数量=?, 实收数量=?, 不合格数量=?,"
                                     + " 产品编码=CASE WHEN ISNULL(产品编码,N'')=N'' THEN ? ELSE 产品编码 END,"
                                     + " 产品名称=CASE WHEN ISNULL(产品名称,N'')=N'' THEN ? ELSE 产品名称 END,"
                                     + " 规格型号=CASE WHEN ISNULL(规格型号,N'')=N'' THEN ? ELSE 规格型号 END,"
                                     + " 计量单位=CASE WHEN ISNULL(计量单位,N'')=N'' THEN ? ELSE 计量单位 END"
-                                    + " WHERE id=?", finalProduced, finalQty, ng, inv, invName, spec, unit, exists.get(0).get("id"));
+                                    + " WHERE id=?", produced, qty, ng, inv, invName, spec, unit, exists.get(0).get("id"));
                 }
                 out.put("更新明细", (int) numOr(out.get("更新明细")) + 1);
             }
@@ -4815,6 +4835,7 @@ public class ButtonService {
         }
         head.put("detail", java.util.Map.of("items", items));
         java.util.Map<String, Object> saved = save(registry.panel("FINISH_IN"), head, false);
+        FinishReportDraft.link(jdbc, str(saved.get("编号")), wo, xc, user);
         out.put("新建单据", 1);
         log.info("[FINISH_IN] 工单 {} 行 {} 自动生成产成品入库草稿 {} (最后一道工序 {};批次 {})",
                 wo, xc, saved.get("编号"), lastOp,
@@ -4905,7 +4926,7 @@ public class ButtonService {
             if (wo.isEmpty()) return;
             int xc = (int) numOr(rows.get(0).get("xc"));
             if (xc > 0) {
-                ensureFinishInDrafts(wo, xc, user, true);
+                reconcileFinishIn(wo, xc, user, FinishReportDraft.Mode.LOWER, null);
                 return;
             }
             // 处理单没写行号(手工单/历史单):只有单行工单能确定归属;
@@ -4915,7 +4936,7 @@ public class ButtonService {
                             + " WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY 1", wo);
             if (lines.size() == 1) {
                 int x = (int) numOr(lines.get(0).get("xc"));
-                if (x > 0) ensureFinishInDrafts(wo, x, user, true);
+                if (x > 0) reconcileFinishIn(wo, x, user, FinishReportDraft.Mode.LOWER, null);
             } else if (lines.size() > 1) {
                 log.warn("[FINISH_IN] 不合格处理单 {} {} 未填工单行号,工单 {} 有 {} 行,无法确定扣减归属,已跳过"
                         + "(从出货检验单判不合格入口自动建单会带出行号;手工建单请按工单行分开)", def.code(), no, wo, lines.size());
@@ -4948,45 +4969,11 @@ public class ButtonService {
         }
     }
 
-    /** 同工单行、**最新一张已审核**的某检验单号;没有返回空串(入库单上留空待人工选)。 */
-    private String latestAuditedInsp(String panelCode, String headTable, String wo, int xc) {
+    private String latestInsp(String panel, String wo, int xc) {
         try {
-            java.util.List<String> nos = jdbc.queryForList(
-                    "SELECT TOP 1 h.单据编号 FROM dbo." + headTable + " h"
-                            + " WHERE ISNULL(h.工单号,N'')=? AND ISNULL(h.工单行号,0)=? AND ISNULL(h.asp_cancel,'N')<>'Y'"
-                            + " AND EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code=?"
-                            + " AND s.doc_no=CAST(h.单据编号 AS nvarchar(100)) AND s.shr IS NOT NULL"
-                            + " AND ISNULL(s.canceled,'N')<>'Y') ORDER BY h.id DESC", String.class, wo, xc, panelCode);
-            return nos.isEmpty() || nos.get(0) == null ? "" : nos.get(0).trim();
+            return ProductionInspection.latest(jdbc, panel, wo, xc);
         } catch (RuntimeException e) {
-            log.warn("[FINISH_IN] 匹配 {} 检验单失败(工单 {} 行 {}): {}", panelCode, wo, xc, e.getMessage());
-            return "";
-        }
-    }
-
-    /**
-     * 同工单行、**最新一张有效检验单号**(优先已审核,没有则回退最新未作废单)。
-     *
-     * <p>2026-11-13 用户报障:「出货检验功能能够自动关联,但是出货检验表观没有实现自动关联」——
-     * 根因不是 ASM 面板:入库单生成/补生成时只认**已审核**单,而 ASM 单往往是事后才审
-     * (本次 ZJ-2026-11-0009 在入库草稿生成之后才审核)⇒ 草稿永远拿不到号。
-     * 现在:①生成/补生成用本方法(已审核优先、否则最新单)先关联上;②QC 单审核时再同步到
-     * 同工单行的未提交入库单(见 {@link #syncFinishInInspNos});③提交时仍由 assertFinishInInspLink
-     * 校验「已审核」——关联与放行分开,不会因为关联了未审核单就误入库。
-     */
-    private String latestInsp(String panelCode, String headTable, String wo, int xc) {
-        String audited = latestAuditedInsp(panelCode, headTable, wo, xc);
-        if (!audited.isEmpty()) return audited;
-        try {
-            java.util.List<String> nos = jdbc.queryForList(
-                    "SELECT TOP 1 h.单据编号 FROM dbo." + headTable + " h"
-                            + " WHERE ISNULL(h.工单号,N'')=? AND ISNULL(h.工单行号,0)=? AND ISNULL(h.asp_cancel,'N')<>'Y'"
-                            + " AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code=?"
-                            + "   AND s.doc_no=CAST(h.单据编号 AS nvarchar(100)) AND ISNULL(s.canceled,'N')='Y')"
-                            + " ORDER BY h.id DESC", String.class, wo, xc, panelCode);
-            return nos.isEmpty() || nos.get(0) == null ? "" : nos.get(0).trim();
-        } catch (RuntimeException e) {
-            log.warn("[FINISH_IN] 回退匹配 {} 检验单失败(工单 {} 行 {}): {}", panelCode, wo, xc, e.getMessage());
+            log.warn("[FINISH_IN] 匹配 {} 检验单失败(工单 {} 行 {}): {}", panel, wo, xc, e.getMessage());
             return "";
         }
     }
@@ -5001,19 +4988,13 @@ public class ButtonService {
      * 非两张检验面板、异常都直接返回/仅 warn(不阻断检验单审核)。
      */
     private void syncFinishInInspNos(String panelCode, String inspNo, String user) {
-        String headTable = "QC_PROC_INSP".equals(panelCode) ? "qc_proc_insp_head"
-                : "QC_ASM_INSP".equals(panelCode) ? "qc_asm_insp_head" : null;
-        if (headTable == null) return;
         try {
-            java.util.List<java.util.Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT ISNULL(工单号,N'') AS wo, ISNULL(工单行号,0) AS xc FROM dbo." + headTable
-                            + " WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'", inspNo);
-            for (java.util.Map<String, Object> r : rows) {
+            for (var r : ProductionInspection.affected(jdbc,panelCode,inspNo)) {
                 String wo = str(r.get("wo"));
                 int xc = (int) numOr(r.get("xc"));
                 if (wo.isEmpty() || xc <= 0) continue;
-                String procNo = latestInsp("QC_PROC_INSP", "qc_proc_insp_head", wo, xc);
-                String asmNo = latestInsp("QC_ASM_INSP", "qc_asm_insp_head", wo, xc);
+                String procNo = latestInsp("QC_PROC_INSP", wo, xc);
+                String asmNo = latestInsp("QC_ASM_INSP", wo, xc);
                 if (procNo.isEmpty() && asmNo.isEmpty()) continue;
                 int n = jdbc.update("UPDATE f SET"
                                 + " 出货检验功能单号=CASE WHEN ISNULL(f.出货检验功能单号,N'')=N'' THEN ? ELSE f.出货检验功能单号 END,"
@@ -5032,23 +5013,10 @@ public class ButtonService {
         }
     }
 
-    /**
-     * 组装成品检验单 审核/弃审 → 重算其所属**工单**各行的结案状态。
-     *
-     * <p>用户口径(2026-10-15):「当最后**组装成品检验完成入库后**才显示结案」——
-     * 所以组装成品检验的审核状态是结案的**前置条件之一**,它一变就要重算。
-     * 非 QC_ASM_INSP 面板直接返回(无副作用);失败不阻断主流程(结案只是派生状态)。
-     */
-    private void syncCloseAfterAsmInsp(String panelCode, String inspNo, String user) {
-        if (!"QC_ASM_INSP".equals(panelCode)) return;
-        try {
-            for (String wo : jdbc.queryForList(
-                    "SELECT DISTINCT ISNULL(工单号,N'') FROM dbo.qc_asm_insp_head WHERE 单据编号=?",
-                    String.class, inspNo)) {
-                if (wo != null && !wo.isBlank()) processTask.syncCloseStateByOrder(wo, user);
-            }
-        } catch (Exception e) {
-            log.warn("[结案重算] 组装成品检验 {} 触发失败(不阻断): {}", inspNo, e.getMessage());
+    /** 功能和表观共用行级判据，老单只能按唯一非空批次找到一行。 */
+    private void syncCloseAfterInsp(String panelCode, String inspNo, String user) {
+        for (var row : ProductionInspection.affected(jdbc,panelCode,inspNo)) {
+            processTask.syncCloseState(((Number) row.get("id")).longValue(), user);
         }
     }
 
@@ -5152,6 +5120,7 @@ public class ButtonService {
      * 其余逐字同原路径:仅草稿/修改中可提交,写 pending='Y' + SUBMIT 留痕 + 通知审批人。
      */
     private Map<String, Object> doSubmitApproval(PanelRegistry.PanelDef def, String no, String opinion, Map<String, Object> formData) {
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         // 修改态(文件类:申请修改经管理员审批通过)同样可提交审批,通过后 finalizeModify 再归档
         if (!"草稿".equals(st.get("status")) && !"修改中".equals(st.get("status")))
@@ -5251,13 +5220,14 @@ public class ButtonService {
      */
     private Map<String, Object> approveApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
+        PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
         // 2026-12-15:审批留痕表被整链重放删表(见 tools/archive/_approval-trail-recover-20261209/)后,
         //   12-08 21:03 ~ 12-09 13:32 的在途单据可能只剩 yj_doc_status.pending='Y'、审批留痕 0 行。
-        //   不补这一行,requirePendingSubmission 会把合法的「审批中」误判成「尚未提交审批」。
+        //   不补这一行,requireSubmission 会把合法的「审批中」误判成「尚未提交审批」。
         ensureLostApprovalSubmitTrail(def.code(), no);
         String operator = currentUserName();
-        int node = pendingNodeOf(def.code(), no);
+        int node = pending.node();
         // 文档级必填(2026-11-17):一级/二级通过前都核一遍(库里数据可能被修改申请改过)
         ensureDocRequiredFilled(def, no, "审批通过");
         // 来料检验单的「送检数量 > 0 / 合格数量非空 / 数量守恒」在审批通过前再核一遍(同审核口径)
@@ -5269,7 +5239,7 @@ public class ButtonService {
         if (node == 2) return approveSecond(def, no, operator, formData);
         Map<String, Object> st = docStatusOf(def.code(), no);
         if (!"审批中".equals(st.get("status"))) throw new IllegalStateException("仅审批中状态可审批通过");
-        requirePendingSubmission(def.code(), no);
+        pending.requireSubmission(jdbc, false);
         requireApprover(def.code());
         // 编制审批分离(2026-09-12):审批人不得是提交人本人——此前有审批权的用户可批自己提交的单;
         // 管理员豁免(保存即归档本就是等价权力,且管理员提交后无他人可批会造死路)。
@@ -5544,9 +5514,10 @@ public class ButtonService {
      *    通知面扩为 提交人(编制人) + (二级驳回时)一级审核人 —— 两端都知道这张单被退了。 */
     private Map<String, Object> rejectApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
+        PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
         // 同一病根(见 approveApproval 顶部注释):审批中但留痕整条缺失的历史在途单,先补回原 SUBMIT。
         ensureLostApprovalSubmitTrail(def.code(), no);
-        int node = pendingNodeOf(def.code(), no);
+        int node = pending.node();
         // 产品变更申请表(2026-11-19):待批准节点的驳回 = 管理员专属，与质量单据二级驳回分开走。
         if (node == 2 && CHANGE_PANEL.equals(def.code())) return rejectChangeFinal(def, no, formData);
         if (node == 2) {
@@ -5563,7 +5534,7 @@ public class ButtonService {
                     throw new org.springframework.security.access.AccessDeniedException("仅被选定的二级审核人（或管理员）可驳回二级审批");
             }
         } else {
-            requirePendingSubmission(def.code(), no);
+            pending.requireSubmission(jdbc, false);
             requireApprover(def.code());
         }
         Map<String, Object> st = docStatusOf(def.code(), no);
@@ -5618,6 +5589,24 @@ public class ButtonService {
         return result(no, "草稿");
     }
 
+    /** 提交人撤回本轮，保留原单和提交留痕。已会签的变更单不能复用旧签名再改内容。 */
+    private Map<String, Object> withdrawApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
+        String no = requireNo(formData);
+        PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
+        if (!"审批中".equals(docStatusOf(def.code(), no).get("status"))
+                || (CHANGE_PANEL.equals(def.code()) && "是".equals(changeHead(no, "需会签"))))
+            throw new IllegalStateException(PendingApproval.NOT_FIRST);
+        pending.requireOwner(currentUserName());
+        ensureDocExists(def, no);
+        ensureLostApprovalSubmitTrail(def.code(), no);
+        pending.withdraw(jdbc);
+        String status = String.valueOf(docStatusOf(def.code(), no).get("status"));
+        if (!"草稿".equals(status) && !"修改中".equals(status))
+            throw new IllegalStateException(PendingApproval.CHANGED);
+        recordApproval(def.code(), no, "WITHDRAW", "WITHDRAWN", "");
+        return result(no, status);
+    }
+
     /** 审批情况:返回该单据全部审批记录(时间升序) */
     private Map<String, Object> approvalHistory(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
@@ -5634,7 +5623,7 @@ public class ButtonService {
      * {@code tools/archive/_approval-trail-recover-20261209/README.md}),该表在
      * 2026-12-08 21:03 ~ 2026-12-09 13:32 的留痕无法从备份找回,但 {@code yj_doc_status} 的
      * pending/pending_by/pending_at 仍在。表现:界面显示「审批中」、审批情况空白,
-     * 点「审批通过/驳回」被 {@link #requirePendingSubmission} 判成「尚未提交审批」。</p>
+     * 点「审批通过/驳回」被 {@link PendingApproval#requireSubmission} 判成「尚未提交审批」。</p>
      *
      * <p>只修这一类行:该单据**一条审批留痕都没有**,且状态行明确是审批中、有提交人和提交时间、
      * 未作废。补一条 SUBMIT/PENDING(create_time=原 pending_at),审批得以继续、历史可见。
@@ -5699,17 +5688,6 @@ public class ButtonService {
         m.put("nodeNo", 1);
         m.put("createTime", when);
         return m;
-    }
-
-    /** 审批通过/驳回必须紧跟一次有效提交,防止仅改状态后伪造审批结果(light-mes requirePendingSubmission) */
-    private void requirePendingSubmission(String panelCode, String formNo) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT TOP 1 action, result FROM yj_form_approval WHERE panel_code = ? AND form_no = ? ORDER BY id DESC",
-                panelCode, formNo);
-        if (rows.isEmpty() || !"SUBMIT".equals(rows.get(0).get("action"))
-                || !"PENDING".equals(rows.get(0).get("result"))) {
-            throw new IllegalStateException("单据尚未提交审批，不能审批通过或驳回");
-        }
     }
 
     /** 审批权限:管理员,或角色对该面板勾了审批(yj_role_panel.can_approve='Y') */
@@ -6366,24 +6344,6 @@ public class ButtonService {
      * <p>保留本注释只为记录历史位置与原因;代码中不再有 ADMIN_SAVE_DEFERS_TO_FLOW。
      */
 
-    /** 当前待审批节点:1=待一级(缺省)/2=待二级;不在审批中返回 1 */
-    private int pendingNodeOf(String panelCode, String no) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT approve_node, pending FROM yj_doc_status WHERE panel_code = ? AND doc_no = ?", panelCode, no);
-        if (rows.isEmpty()) return 1;
-        Map<String, Object> r = rows.get(0);
-        if (!"Y".equals(r.get("pending"))) return 1;
-        return nodeOf(r);
-    }
-
-    /** approve_node 归一(空/0 都当 1) */
-    private static int nodeOf(Map<String, Object> row) {
-        Object v = row == null ? null : row.get("approve_node");
-        if (v == null) return 1;
-        int n = Integer.parseInt(String.valueOf(v));
-        return n == 2 ? 2 : 1;
-    }
-
     /** 该单据一级通过时选定的二级审核人账号(无则空串) */
     private String l2ApproverOf(String panelCode, String no) {
         List<Map<String, Object>> rows = jdbc.queryForList(
@@ -6846,33 +6806,42 @@ public class ButtonService {
         //   operator 存的是**登录账号**（Lily），而账号 Lily 的真实姓名是「张莉」—— 弹窗只显示账号，
         //   用户自然认不出是谁、还以为是别人。这里顺带把 real_name 查出来，前端显示「姓名（账号）」。
         //   取不到姓名（账号已删/历史迁移账号）时前端退回账号本身，不影响历史记录显示。
+        // 仅在展示审批情况时合并独立确认留痕，整单审批的节点、撤回和提交判据仍只查原范围。
+        boolean product = ProductBomApprovalService.PANEL.equals(panelCode);
+        String scope = product ? "a.panel_code IN (?, ?)" : "a.panel_code = ?";
+        Object[] args = product ? new Object[]{panelCode, ProductBomApprovalService.TRAIL, formNo}
+                : new Object[]{panelCode, formNo};
         List<Map<String, Object>> rows = jdbc.query("SELECT a.action, a.result, a.node_no, a.operator,"
                         + " ISNULL(u.real_name, N'') AS operator_name,"
                         + " a.opinion, a.self_audit, a.create_time"
                         + " FROM yj_form_approval a LEFT JOIN yj_user u ON u.username = a.operator"
-                        + " WHERE a.panel_code = ? AND a.form_no = ? ORDER BY a.create_time ASC, a.id ASC",
+                        + " WHERE " + scope + " AND a.form_no = ? ORDER BY a.create_time ASC, a.id ASC",
                 (rs, i) -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("action", rs.getString("action"));
                     m.put("result", rs.getString("result"));
                     m.put("operator", rs.getString("operator"));
                     m.put("operatorName", rs.getString("operator_name"));
-                    m.put("opinion", rs.getString("opinion"));
+                    boolean section = rs.getString("action").startsWith("BOM_");
+                    m.put("opinion", section ? "" : rs.getString("opinion"));
                     // 自审标记(2026-10-28):前端「审批情况」据此显示「自审」—— 编制人=审批人的单据
                     // 必须一眼可辨,不能与正常他人审批长得一样。
                     m.put("selfAudit", "Y".equals(rs.getString("self_audit")));
-                    m.put("nodeNo", rs.getInt("node_no"));
+                    m.put("nodeNo", section ? null : rs.getInt("node_no"));
                     m.put("createTime", rs.getTimestamp("create_time") == null ? ""
                             : rs.getTimestamp("create_time").toLocalDateTime()
                             .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
                     return m;
-                }, panelCode, formNo);
+                }, args);
         // 2026-12-15:12-09 删表事故窗口内的在途单整条留痕丢失(见 ensureLostApprovalSubmitTrail),
         // 审批情况弹窗不能一直显示「暂无审批记录」—— 按状态行把原提交人/原提交时间显示成一条 SUBMIT。
         // 只在一条留痕都没有时兜底;有点击审批动作时该行会由 ensureLostApprovalSubmitTrail 真正落库。
-        if (rows.isEmpty()) {
+        if (rows.isEmpty() || (product && rows.stream().allMatch(row -> row.get("nodeNo") == null))) {
             Map<String, Object> lost = syntheticLostSubmitRow(panelCode, formNo);
-            if (lost != null) return List.of(lost);
+            if (lost != null) {
+                rows.add(lost);
+                rows.sort(java.util.Comparator.comparing(row -> String.valueOf(row.get("createTime"))));
+            }
         }
         return rows;
     }
@@ -6882,12 +6851,9 @@ public class ButtonService {
         String user = currentUserName();
         if (def.isDoc()) {
             String no = requireNo(formData);
-            Map<String, Object> st = docStatusOf(def.code(), no);
-            if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
-            // 2026-12-07 用户口径:检验单 / 检验数据记录**保持可分别删除**,不加"必须先删检验单"的闸。
-            // 代价:只删报告时来料流程会停在「检验」(报告没有重新生成入口),这是业务自己的选择;
-            // 目录行在检验单作废时会自动清理,不替用户做"删报告=完成检验"的推断。
-            return voidDoc(def, no, user);
+            if ("MATERIAL_OUT".equals(def.code()))
+                return pickRounds.deleteDraft(no, () -> deleteDraft(def, no, user));
+            return deleteDraft(def, no, user);
         }
         Object no = formData.get("编号");
         if (no != null && !String.valueOf(no).isBlank()) {
@@ -6897,9 +6863,19 @@ public class ButtonService {
         return result(String.valueOf(no), "已作废");
     }
 
+    private Map<String, Object> deleteDraft(PanelRegistry.PanelDef def, String no, String user) {
+        Map<String, Object> st = docStatusOf(def.code(), no);
+        if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
+        // 2026-12-07 用户口径:检验单 / 检验数据记录**保持可分别删除**,不加"必须先删检验单"的闸。
+        // 代价:只删报告时来料流程会停在「检验」(报告没有重新生成入口),这是业务自己的选择;
+        // 目录行在检验单作废时会自动清理,不替用户做"删报告=完成检验"的推断。
+        return voidDoc(def, no, user);
+    }
+
     /** 单据作废(软删):yj_doc_status.canceled='Y' + 选单占用释放(文件类面板无流转,语义一致) */
     private Map<String, Object> voidDoc(PanelRegistry.PanelDef def, String no, String user) {
         if ("FINISH_IN".equals(def.code())) FinishBinService.guardReceipt(jdbc,no);
+        ProductionClosure.requireMaterialCorrectionAllowed(jdbc, def.code(), no);
         // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):作废 = 把路线从在用工单底下抽走
         //   (报工/台账会退回 DEFAULT_OPS 五道),在用就不许作废/删除。
         if ("ROUTE".equals(def.code())) ensureRouteNotInUse(no, "作废/删除");
@@ -6907,7 +6883,7 @@ public class ButtonService {
         //   为什么必须补:退料单**不在** form_flow_link 链上,下面的 ensureNoLiveDownstream 抓不到 ——
         //   可以作废一张已退过料的领料单,留下"料退回去了、领料单却不在了"的悬空台账。
         //   分批后单数变多,更容易踩。
-        if ("MATERIAL_OUT".equals(def.code())) pickRounds.ensureNoActiveReturn(no);
+        if ("MATERIAL_OUT".equals(def.code())) pickRounds.requireNoReturnForDelete(no);
         // 下游守卫(2026-12-05 用户口径「删除订单要加上这个下游检验,要查到最下游」):
         // 原先作废只看自身状态 —— 下游单据(暂收→检验→入库→退回/特采…)整串原地悬空。
         // 实测遗留:SL-2026-11-0031 → PI-2026-11-0037 / SL-2026-11-0037 → PI-2026-11-0051 /
@@ -6973,6 +6949,7 @@ public class ButtonService {
                 throw new IllegalStateException("生产领料单回退失败 " + no,e);
             }
         }
+        ProductionClosure.afterMaterialVoid(jdbc, def.code(), no, user);
         return result(no, "已作废");
     }
 
@@ -11227,7 +11204,7 @@ public class ButtonService {
      *       产品编号     ← 产品编号        (关联键,下游按它认产品)
      *       名称         ← 产品名称        (规格书封面那一格)
      *       产品类别     ← 产品功能类别     (回落 产品类别;2026-12-10)
-     *       客户项目名称 ← 客户项目名称
+     *       客户项目名称 ← 客户项目名称，空时由 saveDoc 用同单客户名称补齐
      *       客户料号     ← 客户料号
      *       客户编码     ← 客户编码        (源表没填则按客户名称回查 KHDA;2026-12-10)
      *       产品主要性能 ← 主要性能描述    (列名 特殊性能描述,数据键永不改)
@@ -12650,7 +12627,7 @@ public class ButtonService {
             // 产品变更申请表(2026-11-19):会签全过后的 node=2 是**管理员终审**，显示「待批准」；
             // 其余面板的 node=2 仍是质量单据的「待二级审批」。两处状态推导必须同改
             // （另一处在 QueryService.docStatus，管列表行状态）。
-            out.put("status", nodeOf(r) == 2
+            out.put("status", PendingApproval.nodeOf(r) == 2
                     ? (CHANGE_PANEL.equals(panelCode) ? "待批准" : "待二级审批")
                     : "审批中");
         } else if ("Y".equals(r.get("modify_state"))) {

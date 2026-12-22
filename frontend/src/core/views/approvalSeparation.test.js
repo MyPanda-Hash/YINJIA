@@ -77,7 +77,7 @@ test('二级审核人候选剔除提交人（后端必拒的那一项不该出�
 })
 
 test('弹窗失败时把后端原话留在框里（只弹 toast ⇒ 用户以为"又弹一次让我选人"）', () => {
-  assert.match(panelx, /l2PickError\.value = String\(engine\.errMsg\(e\) \|\| tt\('审批失败'\)\)/)
+  assert.match(panelx, /l2PickError\.value = approvalError\(engine\.errMsg\(e\), tt\) \|\| tt\('审批失败'\)/)
   assert.match(panelx, /<div v-if="l2PickError" class="dq-error">/, '框内要有报错行')
   assert.match(panelx, /\.dq-error \{[\s\S]{0,200}?color: #b91c1c/, '.dq-error 要有样式')
 })

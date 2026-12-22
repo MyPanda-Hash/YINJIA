@@ -1,4 +1,6 @@
 import { prepareSelfmadeLabel, printSelfmadeLabel } from './selfmadeLabelPrint.js'
+import { parseBarcode } from './scanPick.js'
+import { parseMaterialCode } from './scanCode.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -26,6 +28,19 @@ test('忽略旧单数量和旧码，未填重量无法打印', async () => {
   assert.equal(next.二维码内容, 'BK1-D/10#261025#10')
   assert.notEqual(next.二维码图, card.二维码图)
   assert.equal(old.总数量, 99)
+})
+
+test('自制料卡面与扫码保留材料名中的 #，从右侧识别批次和重量', async () => {
+  for (const code of ['破碎料2#', '#A#1##', '普通料']) {
+    const label = await prepareSelfmadeLabel({ 材料名: code, 主批次: '260925', 物料重量: '800' })
+    assert.equal(label.二维码内容, `${code}#260925#800`)
+    assert.match(label.二维码图, /^data:image\/png;base64,/)
+    assert.ok(selfmadeLabelHtml([label], PORTRAIT_SIZE).includes(`>${code}</span>`))
+    const expected = { ok: true, code, batch: '260925', boxQty: 800 }
+    assert.deepEqual(parseBarcode(label.二维码内容), { ...expected, qty: 800 })
+    assert.deepEqual(parseMaterialCode(label.二维码内容), expected)
+  }
+  assert.deepEqual(parseBarcode('破碎料2#'), { ok: true, code: '破碎料2#', batch: '' })
 })
 
 test('卡面三行:值空也保留这一行(少一行现场就不知道那格填什么)', () => {

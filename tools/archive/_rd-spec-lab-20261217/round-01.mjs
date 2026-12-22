@@ -1,0 +1,6 @@
+const task = await createTaskSpace('pick-main-material-20261104-rd-20261217-1410')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/panelx/list/RD_PROD_INFO?docNo=PI-2026-11-0012',{timeout:30000})
+await page.waitForFunction(()=>document.body.innerText.trim().length>20)
+console.log(await page.evaluate(()=>[location.hash.split('?')[0],innerWidth,innerHeight,document.body.innerText.includes('测试库')]))
+console.log((await page.snapshot()).slice(0,950))

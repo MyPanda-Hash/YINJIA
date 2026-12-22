@@ -16,6 +16,9 @@
 
     <div v-if="errText" class="mp-err mp-err-top">{{ errText }}</div>
     <div v-if="okText" class="mp-ok mp-err-top">{{ okText }}</div>
+    <PickRecallNotice v-if="!readOnly && doc.id && Number(doc.id) === docId" :key="docId"
+      :doc-id="docId" :busy="busy || printing" :editing="editing"
+      @reload="onRecall" @visible="recallOpen = $event" />
 
     <!-- 只读提示(2026-10-30:从开单工作台点进来,只能看不能操作) -->
     <div v-if="readOnly" class="mp-ro">
@@ -49,8 +52,8 @@
       </div>
       <div class="mp-kv">
         <span>{{ tt('发料进度') }}</span>
-        <b v-if="isMix && Number(doc.需求数量合计) > 0" class="num" :class="{ ok: mixDone }">
-          {{ fmtQty(doc.已领数量合计) }} / {{ fmtQty(doc.需求数量合计) }}
+        <b v-if="isMix && mixProgress" class="num" :class="{ ok: mixDone }">
+          {{ mixProgress }}
           <span v-if="doc.超领" class="mp-flag">{{ tt('超发') }}</span>
         </b>
         <b v-else class="num">{{ tt('发齐项数') }} {{ doc.领满项数 || 0 }} / {{ doc.需求项数 || doc.物料项数 || 0 }}</b>
@@ -65,7 +68,7 @@
         >
           <span class="mp-round-seq">{{ tt('第{n}轮').replace('{n}', String(r.轮次 || 1)) }}</span>
           <span class="mono">{{ r.领料单号 }}</span>
-          <span v-if="isMix" class="num">{{ fmtQty(r.数量合计) }}</span>
+          <span v-if="isMix && singleUnit" class="num">{{ fmtWeight(r.数量合计, singleUnit) }} {{ weightUnit(singleUnit) }}</span>
           <span class="mp-round-t">{{ r.提交时间 || '' }}</span>
           <span v-if="r.作废" class="mp-flag">{{ tt('已作废') }}</span>
           <span v-else>{{ tt(r.已审批 ? '已审核' : '待审核') }}</span>
@@ -74,6 +77,7 @@
     </section>
 
     <section v-if="doc.id && doc.revision && !readOnly && !isDone" class="mp-card">
+      <div v-if="recallStale" class="mp-warn">{{ tt('已保留未写入的内容。请记下数量，刷新后重新扫码。') }}</div>
       <div class="mp-sec">
         <span>{{ tt('扫物料码 · 发料') }}</span>
         <span v-if="cur" class="mp-sec-ok">{{ cur.编码 }}</span>
@@ -89,8 +93,8 @@
             clearable
             @keyup.enter="scanMaterial"
           />
-          <el-button size="large" :loading="matLoading" :disabled="busy" @click="scanMaterial">{{ tt('查询') }}</el-button>
-          <el-button v-if="nativeScan" size="large" :disabled="busy" @click="scanInto">{{ tt('扫码') }}</el-button>
+          <el-button size="large" :loading="matLoading" :disabled="busy || recallStale" @click="scanMaterial">{{ tt('查询') }}</el-button>
+          <el-button v-if="nativeScan" size="large" :disabled="busy || recallStale" @click="scanInto">{{ tt('扫码') }}</el-button>
         </div>
 
         <SubstitutionTargets v-if="pending" :pending="pending" @choose="scanMaterial" @cancel="cancelLock" />
@@ -99,11 +103,11 @@
             <div class="mp-mat-name">{{ cur.名称 || cur.编码 }}</div>
             <SubstitutionInfo :row="cur" pick />
             <div class="mp-mat-meta">
-              {{ cur.编码 }} · {{ cur.规格 || '—' }} · {{ cur.单位 || '—' }}
+              {{ cur.编码 }} · {{ cur.规格 || '—' }} · {{ unitOf(cur) || '—' }}
             </div>
           </div>
           <div class="mp-mat-stock">
-            <b class="num">{{ fmtQty(cur.可用总量) }}</b>
+            <b class="num">{{ shown(cur, cur.可用总量) }}</b>
             <span>{{ tt('可用总量') }}</span>
           </div>
         </div>
@@ -111,29 +115,30 @@
         <!-- 二维码里带的批次/数量 + 连带出来的仓库(2026-12-02 用户口径
              「物料码会带批次号和数量,要显示他们的信息,最好可以连带出仓库信息。但是不影响实际逻辑」)
              ⇒ 纯展示:领多少、扣哪几批仍由勾选 + 本次数量决定。 -->
-        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" />
+        <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" :kilograms="isMix" />
 
         <!-- 解锁区(2026-10-30):扫到物料才出现;「写入」或「取消」后**重新锁定**回到扫码 -->
         <template v-if="cur">
           <div class="mp-hint">
-            {{ tt('请领') }} {{ fmtQty(cur.BOM用量) }} · {{ tt('已发（含待审）') }} {{ fmtQty(pickedShownQty(cur)) }}
-            · {{ tt('待发') }} {{ fmtQty(remainingPick(cur)) }} {{ cur.单位 }}
+            {{ tt('请领') }} {{ shown(cur, cur.BOM用量) }} · {{ tt('已发（含待审）') }} {{ shown(cur, pickedShownQty(cur)) }}
+            · {{ tt('待发') }} {{ shown(cur, remainingPick(cur)) }} {{ unitOf(cur) }}
           </div>
           <div v-if="exceedsRequest(cur, curQty)" class="mp-warn">
-            {{ tt('超发') }} {{ fmtQty(round4(curQty - remainingPick(cur))) }} {{ cur.单位 }}
+            {{ tt('超发') }} {{ shown(cur, round4(curQty - remainingPick(cur))) }} {{ unitOf(cur) }}
           </div>
           <div class="mp-row mp-qty">
             <span class="mp-qty-label">{{ tt('本轮实发') }}</span>
             <el-input-number
-              v-model="curQty"
+              v-model="shownQty"
               :disabled="busy"
               :min="0"
               :step="1"
               size="large"
               controls-position="right"
+              @click="clearPrefilledQty"
               @change="onQtyChange"
             />
-            <span class="mp-qty-unit">{{ cur.单位 || '' }}</span>
+            <span class="mp-qty-unit">{{ unitOf(cur) || '' }}</span>
             <el-button type="primary" size="large" :loading="saving" :disabled="busy || !canSave" @click="saveQty">
               {{ tt('写入') }}
             </el-button>
@@ -180,11 +185,11 @@
                 <span v-if="b.scanned" class="mp-batch-scan">{{ tt('扫到') }}</span>
               </span>
               <span class="mp-bh-wh">{{ b.warehouse || '—' }}</span>
-              <span class="mp-bh-avail num">{{ fmtQty(b.avail) }}</span>
-              <span class="mp-bh-qty num">{{ b.qty > 0 ? fmtQty(b.qty) : '—' }}</span>
+              <span class="mp-bh-avail num">{{ shown(cur, b.avail) }}</span>
+              <span class="mp-bh-qty num">{{ b.qty > 0 ? shown(cur, b.qty) : '—' }}</span>
             </div>
             <div v-if="shortage > 0" class="mp-warn">
-              {{ tt('库存不够') }}:{{ tt('还差') }} {{ fmtQty(shortage) }} {{ cur.单位 }}
+              {{ tt('库存不够') }}:{{ tt('还差') }} {{ shown(cur, shortage) }} {{ unitOf(cur) }}
               · {{ tt('可再勾选别的批次') }}
             </div>
             <!-- 2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」:
@@ -227,7 +232,7 @@
           <dl class="mp-line-fields">
             <div><dt>{{ tt('物料编码') }}</dt><dd>{{ r.编码 || '—' }}</dd></div>
             <div><dt>{{ tt('规格型号') }}</dt><dd>{{ r.规格 || '—' }}</dd></div>
-            <div><dt>{{ tt('计量单位') }}</dt><dd>{{ r.单位 || '—' }}</dd></div>
+            <div><dt>{{ tt('计量单位') }}</dt><dd>{{ unitOf(r) || '—' }}</dd></div>
             <template v-if="r.批号"><div><dt>{{ tt('批号') }}</dt><dd>{{ r.批号 }}</dd></div></template>
             <!-- 仓库(2026-11-24):明细已按 仓库+批号 分行,这一行到底从哪个仓出的必须看得见 -->
             <template v-if="r.仓库"><div><dt>{{ tt('仓库') }}</dt><dd>{{ r.仓库 }}</dd></div></template>
@@ -243,31 +248,41 @@
             <span v-for="(b, i) in r.批次明细" :key="i" class="mp-line-batch">
               <i>{{ b.批号 || tt('无批次') }}</i>
               <em v-if="b.仓库"> · {{ b.仓库 }}</em>
-              <b class="num">{{ fmtQty(b.数量) }}</b>
+              <b class="num">{{ shown(r, b.数量) }}</b>
             </span>
           </div>
         </div>
         <div class="mp-line-qty">
           <div class="mp-q-row">
             <span class="mp-q-lab">{{ tt('请领') }}</span>
-            <b class="num">{{ fmtQty(r.BOM用量) }}</b><i>{{ r.单位 }}</i>
+            <b class="num">{{ shown(r, r.BOM用量) }}</b><i>{{ unitOf(r) }}</i>
           </div>
           <template v-if="!r.半成品">
-            <div class="mp-q-row" :class="{ ok: !remainingPick(r) }">
+            <div v-if="r.已审核发料数量 == null" class="mp-q-row" :class="{ ok: !remainingPick(r) }">
               <span class="mp-q-lab">{{ tt('已发（含待审）') }}</span>
-              <b class="num">{{ fmtQty(pickedShownQty(r)) }}</b><i>{{ r.单位 }}</i>
+              <b class="num">{{ shown(r, pickedShownQty(r)) }}</b><i>{{ unitOf(r) }}</i>
             </div>
+            <template v-else>
+              <div class="mp-q-row" :class="{ ok: !remainingPick(r) && !r.待审核数量 }">
+                <span class="mp-q-lab">{{ tt('已审核发料') }}</span>
+                <b class="num">{{ shown(r, r.已审核发料数量) }}</b><i>{{ unitOf(r) }}</i>
+              </div>
+              <div v-if="r.待审核数量 > 0" class="mp-q-row">
+                <span class="mp-q-lab">{{ tt('待审核') }}</span>
+                <b class="num">{{ shown(r, r.待审核数量) }}</b><i>{{ unitOf(r) }}</i>
+              </div>
+            </template>
             <div v-if="pickedShownQty(r) > r.BOM用量" class="mp-q-row excess">
               <span class="mp-q-lab">{{ tt('超发') }}</span>
-              <b class="num">{{ fmtQty(pickedShownQty(r) - r.BOM用量) }}</b><i>{{ r.单位 }}</i>
+              <b class="num">{{ shown(r, pickedShownQty(r) - r.BOM用量) }}</b><i>{{ unitOf(r) }}</i>
             </div>
             <div v-else class="mp-q-row">
               <span class="mp-q-lab">{{ tt(isDone && remainingPick(r) > 0 ? '未发' : '待发') }}</span>
-              <b class="num">{{ fmtQty(remainingPick(r)) }}</b><i>{{ r.单位 }}</i>
+              <b class="num">{{ shown(r, remainingPick(r)) }}</b><i>{{ unitOf(r) }}</i>
             </div>
             <div v-if="!isDone" class="mp-q-row" :class="{ zero: !r.数量, excess: exceedsRequest(r, r.数量) }">
               <span class="mp-q-lab">{{ tt('本轮实发') }}</span>
-              <b class="num">{{ fmtQty(r.数量) }}</b><i>{{ r.单位 }}</i>
+              <b class="num">{{ shown(r, r.数量) }}</b><i>{{ unitOf(r) }}</i>
             </div>
           </template>
         </div>
@@ -278,7 +293,7 @@
       <div v-if="cur" class="mp-hint">{{ tt('请先写入或取消本轮实发数量') }}</div>
       <div v-else-if="draft.excess && !isDone" class="mp-warn">
         {{ draft.excess.编码 }} · {{ tt('超发') }}
-        {{ fmtQty(round4(draft.excess.数量 - remainingPick(draft.excess))) }} {{ draft.excess.单位 }}
+        {{ shown(draft.excess, round4(draft.excess.数量 - remainingPick(draft.excess))) }} {{ unitOf(draft.excess) }}
       </div>
       <el-button size="large" :loading="printing" @click="reprint">{{ tt('打印二维码') }}</el-button>
       <template v-if="!isDone">
@@ -293,6 +308,7 @@
 
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, nextTick, ref, watch } from 'vue'
+import { displayWeight, fmtWeight, sourceWeight, weightUnit } from '@/business/mobileWeight'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
@@ -304,6 +320,7 @@ import { makeBatchRows, allocateScannedFirst, reallocate, pickedShownQty, remain
   suggestedPick, exceedsRequest, issueDraft, issueDraftPayload, issueState, issueParts, fmtQty, round4, isNonFifo } from '@/business/mobilePick'
 import { isDefaultLot, checkAll, allCheckedState, skippedScanned } from '@/business/batchAlloc'
 import ScanCodeInfo from './ScanCodeInfo.vue'
+import PickRecallNotice from './PickRecallNotice.vue'
 import { substitutionError, substitutionScan } from '@/business/materialSubstitution'
 import SubstitutionInfo from './SubstitutionInfo.vue'
 import SubstitutionTargets from './SubstitutionTargets.vue'
@@ -328,7 +345,21 @@ const matLoading = ref(false)
 const loading = ref(false)
 const cur = ref(null)
 const pending = ref(null)
+// 入库、出库分摊始终使用原单位。只在混料发料的展示和输入边界换算。
 const curQty = ref(0)
+let qtyPrefilled = false
+const currentUnit = computed(() => cur.value?.单位)
+const shownQty = computed({
+  get: () => curQty.value == null || !isMix.value ? curQty.value : displayWeight(curQty.value, currentUnit.value),
+  set: value => {
+    qtyPrefilled = false
+    curQty.value = isMix.value ? sourceWeight(value, currentUnit.value) : value
+    // 清空和重新输入时同步更新「本次」，避免失焦前误报库存不够。
+    recalcBatches()
+  },
+})
+const unitOf = row => isMix.value ? weightUnit(row.单位) : row.单位
+const shown = (row, qty) => isMix.value ? fmtWeight(qty, row.单位) : fmtQty(qty)
 /** 被点中的明细行(只用于高亮与提示,不解锁 —— 见 pickRow 注释) */
 const curRow = ref(null)
 const batchRows = ref([])
@@ -351,16 +382,30 @@ const isDone = computed(() => String(doc.value.状态 || '') === '已完成')
 const isMix = computed(() => String(doc.value.领料类型 || '') === '混料')
 /** 领料轮次列表(每轮一张材料出库单;方案 §3.3.1) */
 const rounds = computed(() => (Array.isArray(doc.value.轮次) ? doc.value.轮次 : []))
+// 老轮次只有原始合计，跨单位的值不能当公斤显示。发料进度按逐行明细计算。
+const singleUnit = computed(() => {
+  const units = new Set(rows.value.filter(r => !r.半成品).map(r => r.单位))
+  return units.size === 1 ? [...units][0] : ''
+})
+const mixProgress = computed(() => {
+  const lines = rows.value.filter(r => !r.半成品)
+  if (!lines.length || lines.some(r => unitOf(r) !== 'kg')) return ''
+  const sum = key => Number(lines.reduce((n, r) => n + displayWeight(r[key], r.单位), 0).toFixed(7))
+  return [sum('已提交数量'), '/', sum('BOM用量'), 'kg'].join(' ')
+})
 /** 混料是否已领满(按数量) */
 const mixDone = computed(() => Number(doc.value.需求数量合计) > 0
   && Number(doc.value.可领数量合计) === 0)
 /** 结单中(混料「结单」按钮的 loading,与「提交本批」分开) */
 const closing = ref(false)
 
-const busy = computed(() => loading.value || matLoading.value || saving.value || submitting.value || closing.value)
-const rowLocked = computed(() => busy.value || !doc.value.id || !doc.value.revision || readOnly.value || isDone.value)
+const recallOpen = ref(false)
+const recallStale = ref(false)
+const editing = computed(() => !!(matText.value || cur.value || pending.value))
+const busy = computed(() => loading.value || matLoading.value || saving.value || submitting.value || closing.value || recallOpen.value)
+const rowLocked = computed(() => busy.value || recallStale.value || !doc.value.id || !doc.value.revision || readOnly.value || isDone.value)
 const draft = computed(() => issueDraft(rows.value))
-const canSave = computed(() => cur.value && Number.isFinite(curQty.value)
+const canSave = computed(() => !recallStale.value && cur.value && Number.isFinite(curQty.value)
   && (curQty.value > 0 || (curQty.value === 0 && cur.value.当前数量 > 0)))
 const canSubmit = computed(() => !rowLocked.value && !cur.value && !pending.value && draft.value.count > 0)
 const canClose = computed(() => !rowLocked.value && !cur.value && !pending.value && !draft.value.count)
@@ -411,7 +456,7 @@ let activatedOnce = false
 onActivated(() => {
   bindScan()
   if (!activatedOnce) { activatedOnce = true; return }
-  loadDoc()
+  if (!editing.value) loadDoc()
 })
 
 // 切单或切换只读模式时清除当前单据及其暂存状态。
@@ -465,6 +510,13 @@ function applyScan(code) {
   scanMaterial(raw)
 }
 
+// 退回后的版本不能直接用于提交旧数据。保留仍在手输的数量，用户刷新或取消输入后再换版本。
+function onRecall() {
+  if (editing.value) recallStale.value = true
+  else loadDoc()
+}
+watch(editing, value => { if (!value && recallStale.value) loadDoc() })
+
 async function refreshDoc() {
   if (busy.value) return
   await loadDoc()
@@ -479,6 +531,7 @@ let loadVersion = 0
 async function loadDoc() {
   const version = ++loadVersion
   const id = docId.value
+  recallStale.value = false
   softReset()
   if (!id) {
     loading.value = false
@@ -529,6 +582,8 @@ function normalize(l) {
     仓库编码: String(l?.仓库编码 ?? '').trim(),
     数量: round4(q),
     已提交数量: round4(l?.已提交数量 || 0),
+    已审核发料数量: l?.已审核发料数量 == null ? null : round4(l.已审核发料数量),
+    待审核数量: round4(l?.待审核数量 || 0),
     批号: String(l?.批号 ?? '').trim(),
     明细备注: String(l?.明细备注 ?? '').trim(),
     BOM用量: Number(l?.BOM用量) || 0,
@@ -623,6 +678,7 @@ async function scanMaterial(rawArg, selected) {
       notFound: !!scanBatch && !hit,
     }
     curQty.value = suggestedPick(d)
+    qtyPrefilled = true
     // 扫完物料先按规则**默认勾选**(够本次数量为止;码里带批号 ⇒ 那一批最先),再按顺序填数量
     autoSelectBatches()
   } catch (e) {
@@ -631,25 +687,20 @@ async function scanMaterial(rawArg, selected) {
     matLoading.value = false
     // PDA 连扫(2026-11-16):扫完(命中/报错都算)光标回到物料扫码框;
     //   扫中后要填数量,「写入」成功后 saveQty / cancelLock 里各自再落一次
-    focusScanNow(() => matInput.value, { delay: 120 })
+    // 扫码后立即点进数量框时，不抢走正在录入的焦点。
+    focusScanNow(() => document.activeElement?.closest('.mp-qty') ? null : matInput.value, { delay: 120 })
   }
 }
 
-/**
- * 领料:数量变化 → **按当前勾选**重算拆批(2026-11-28)。
- *
- * <p>用户口径:「可勾选,按勾选的批次号再进行自动填入和排序,自动填入数量,按顺序扣批次号」。
- * 所以这里**不再自动改勾选**(自动勾选只在扫到物料那一刻做一次,见 {@link autoSelectBatches})——
- * 现场特意取消掉的批次不能在改数量时被自动勾回来。
- */
+// 每次扫码只清一次预填值。手输或点过加减后保留修改，空值不能当作 0 写入并删除暂存。
+function clearPrefilledQty(event) {
+  if (!qtyPrefilled || busy.value || !event.target.closest('.el-input')) return
+  shownQty.value = null
+}
+
+// 扫码时默认数量为 0 可能没有勾选。等数量输入完成再按完整数量选批，已有勾选保持不变。
 function onQtyChange() {
-  // 2026-12-02:一个批次都没勾时先按顺序自动勾(扫到物料那一刻默认 0/需求为 0 的情况,
-  //   否则现场把数量清零再填,会卡在「库存不够:还差 X」且加不进去)
-  if (!batchRows.value.some((b) => b.checked)) {
-    autoSelectBatches()
-    return
-  }
-  recalcBatches()
+  if (!batchRows.value.some((b) => b.checked)) autoSelectBatches()
 }
 
 /**
@@ -699,7 +750,7 @@ async function saveQty() {
       const last = batches.at(-1)
       try {
         await ElMessageBox.confirm(
-          tt('可用量不足，差额仍从以下仓库发出') + ' ' + last.仓库 + ' ' + last.批号 + ' · ' + fmtQty(last.数量),
+          tt('可用量不足，差额仍从以下仓库发出') + ' ' + last.仓库 + ' ' + last.批号 + ' · ' + shown(material, last.数量) + ' ' + unitOf(material),
           tt('库存不够'), { type: 'warning' })
       } catch { return }
     }
@@ -720,7 +771,7 @@ async function clearDraft(row) {
   saving.value = true
   try {
     try {
-      await ElMessageBox.confirm([code, fmtQty(row.数量), row.单位].join(' '), tt('清除本轮暂存'), {
+      await ElMessageBox.confirm([code, shown(row, row.数量), unitOf(row)].join(' '), tt('清除本轮暂存'), {
         type: 'warning', confirmButtonText: tt('确定'), cancelButtonText: tt('取消'),
       })
     } catch { return }

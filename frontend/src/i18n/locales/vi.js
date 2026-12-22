@@ -1,6 +1,9 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '成型换算率小于 1 时，每行按整根向上取整': 'Khi hệ số quy đổi tạo hình nhỏ hơn 1, số thanh trên mỗi dòng được làm tròn lên đến số nguyên',
+    '（按原订单行数量计算，最高 50%）': '(Tối đa 50% số lượng ban đầu của dòng đơn hàng)',
+    '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Mức tối đa cho dòng chưa in = số lượng đặt ban đầu + mức vượt cho phép − đã in − đã giao ở dòng này + đã trả (mức vượt làm tròn xuống theo đơn vị tính)',
     '展开批次明细': 'Xem chi tiết lô',
     '收起批次明细': 'Ẩn chi tiết lô',
     '个批次': 'lô',
@@ -545,10 +548,12 @@ export default {
     '检验目录': 'Danh mục kiểm tra',
     '待检验目录': 'Danh mục chờ kiểm tra',
     '待检验目录（自制）': 'Danh sách chờ kiểm tra (tự sản xuất)',
-    '检验数据记录明细表（自制）': 'Chi tiết hồ sơ kiểm tra (tự sản xuất)',
+    '检验数据汇总表（自制）': 'Bảng tổng hợp kiểm tra (tự sản xuất)',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'Chưa có hồ sơ tự sản xuất chờ kiểm tra — sẽ tự tạo khi lưu phiếu quy trình',
-    '目录记录由检验数据记录（自制）自动派生、不可手工修改；本表只列待检验（正在检验中）的行，已完成检验的记录请到「检验数据记录明细表（自制）」查询。': 'Các dòng danh mục được sinh tự động từ hồ sơ kiểm tra (tự sản xuất), không sửa tay; bảng này chỉ liệt kê các dòng đang chờ (đang kiểm tra) — hồ sơ hoàn tất xem ở «Chi tiết hồ sơ kiểm tra (tự sản xuất)».',
-    '检验数据记录明细表': 'Chi tiết hồ sơ kiểm tra',
+    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Danh mục được tạo tự động từ hồ sơ kiểm tra vật tư tự sản xuất và không thể sửa thủ công. Chỉ hiển thị các mục đang kiểm tra. Xem các mục đã hoàn tất tại “Bảng tổng hợp kiểm tra (tự sản xuất)”.',
+    '检验数据汇总表（外部来料）': 'Bảng tổng hợp kiểm tra (vật tư bên ngoài)',
+    '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Chỉ hiển thị các lô đang chờ kiểm tra. Xem các lô đã kiểm tra tại “Bảng tổng hợp kiểm tra (vật tư bên ngoài)”.',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'Danh mục được tạo tự động từ phiếu kiểm tra và không thể sửa thủ công. Chỉ hiển thị các mục đang kiểm tra. Xem các mục đã hoàn tất tại “Bảng tổng hợp kiểm tra (vật tư bên ngoài)”.',
     '查询定位': 'Tìm dòng',
     '数据定位': 'Bộ định vị dòng',
     '按物料/批次等条件在本单的行里定位': 'Tìm dòng trong phiếu này theo vật tư / lô / trạng thái',
@@ -3061,7 +3066,8 @@ export default {
     '删除缓存': 'Xóa khỏi bộ đệm',
     '确定删除这条缓存吗?删掉后不再补打': 'Xóa phiếu này khỏi bộ đệm? Sẽ không in bù nữa',
     '确定清空打印缓存吗?清空后这些单子不再补打': 'Xóa toàn bộ bộ đệm in? Các phiếu này sẽ không được in bù',
-    // 2026-11-17 客户口径:未勾选的明细行置灰且不能填(四个打印/生单弹窗同一句)
+    // 分批送料仅置灰不可选明细，其他打印和生单弹窗仍置灰未勾选明细。
+    '勾选后可填写本次送料数量': 'Chọn dòng để nhập số lượng giao lần này.',
     '未勾选的明细行置灰、不能填写': 'Các dòng không được chọn sẽ bị làm mờ và không thể nhập',
     // 2026-11-17 采购入库单「一行拆多个仓库」(草稿态)
     '采购订单行号': 'Số dòng đơn mua',

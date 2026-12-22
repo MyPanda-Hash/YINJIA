@@ -1,0 +1,5 @@
+const task = await useTaskSpace('approval-withdraw-20261217-1607')
+const page = task.page('p1')
+const info=await page.evaluate(()=>[location.hash,document.body.innerText.slice(0,100),document.body.innerText.slice(-400)])
+console.log(info)
+console.log((await page.snapshot()).slice(-1200))

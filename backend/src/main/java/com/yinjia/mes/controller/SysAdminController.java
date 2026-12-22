@@ -234,6 +234,13 @@ public class SysAdminController {
             {"selfaudit", "本人自审"},
     };
 
+    // 产品信息表的两节内容单独确认；整单审批、规格书批准都不隐含此权限。
+    private static final String[][] PROD_INFO_ACTIONS;
+    static {
+        PROD_INFO_ACTIONS = java.util.Arrays.copyOf(FILE_PANEL_ACTIONS, FILE_PANEL_ACTIONS.length + 1);
+        PROD_INFO_ACTIONS[FILE_PANEL_ACTIONS.length] = new String[]{"bomapprove", "规格与BOM审批"};
+    }
+
     @GetMapping("/role/{id}/panels")
     public ApiResult<Map<String, Object>> rolePanels(@PathVariable int id) {
         // 面板按真实模块分组返回(对齐 HSDZ permission.GROP,数据源 yj_panel.module_group)
@@ -273,10 +280,12 @@ public class SysAdminController {
             // (warn「预警配置」只进通用集:它作用于库存 kucun.[预警数量] 阈值,RD_* 文书式面板没有该动作)
             // 内部开发样品申请单是「数据记录表」:行级归属 —— 除通用动作外多一个
             // 「改他人行」(edit_others 词),勾了才能改别人已保存的行(2026-11-06 用户口径)。
-            p.put("actions", "RD_SAMPLE_INT".equals(def.code())
-                    ? SAMPLE_INT_ACTIONS
-                    : (ButtonService.DOC_ARCHIVE_PANELS.contains(def.code())
-                        ? FILE_PANEL_ACTIONS : PERMISSION_ACTIONS));
+            p.put("actions", switch (def.code()) {
+                case "RD_PROD_INFO" -> PROD_INFO_ACTIONS;
+                case "RD_SAMPLE_INT" -> SAMPLE_INT_ACTIONS;
+                default -> ButtonService.DOC_ARCHIVE_PANELS.contains(def.code())
+                        ? FILE_PANEL_ACTIONS : PERMISSION_ACTIONS;
+            });
             byModule.computeIfAbsent(group, k -> new ArrayList<>()).add(p);
         }
         List<Map<String, Object>> modules = new ArrayList<>();

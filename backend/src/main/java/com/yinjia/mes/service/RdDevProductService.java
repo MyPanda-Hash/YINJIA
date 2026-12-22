@@ -280,10 +280,10 @@ public class RdDevProductService {
         // ① 提交留痕（最准：谁点的提交审批、几点几分）
         try {
             List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT TOP 1 ISNULL(operator,N'') AS op, create_time AS at FROM yj_form_approval"
-                            + " WHERE panel_code = ? AND form_no = ? AND action = N'SUBMIT'"
+                    "SELECT TOP 1 action, ISNULL(operator,N'') AS op, create_time AS at FROM yj_form_approval"
+                            + " WHERE panel_code = ? AND form_no = ? AND action IN (N'SUBMIT',N'WITHDRAW')"
                             + " AND ISNULL(operator,'') <> '' ORDER BY id DESC", panelCode, no);
-            if (!rows.isEmpty()) {
+            if (!rows.isEmpty() && "SUBMIT".equals(rows.get(0).get("action"))) {
                 out.put("submitBy", nullToEmpty(displayName(str(rows.get(0).get("op")))));
                 out.put("submitAt", fmtObj(rows.get(0).get("at")));
             }
