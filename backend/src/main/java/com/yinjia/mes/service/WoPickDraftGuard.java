@@ -70,7 +70,7 @@ public class WoPickDraftGuard {
     private List<Map<String, Object>> snapshot(Kind kind, String no) {
         if (kind == Kind.OTHER)
             return jdbc.queryForList("""
-                    SELECT h.单据编号,h.部门,l.id,l.存货编码,l.计量单位,l.数量,
+                    SELECT h.单据编号,h.部门,h.部门编码,l.id,l.存货编码,l.计量单位,l.数量,
                            l.仓库,l.仓库编码,ISNULL(l.批号,N'') AS 批号
                     FROM dbo.bd_other_out h WITH (UPDLOCK,ROWLOCK)
                     JOIN dbo.bl_other_out l WITH (UPDLOCK,ROWLOCK) ON l.单据编号=h.单据编号

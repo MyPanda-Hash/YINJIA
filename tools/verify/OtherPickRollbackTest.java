@@ -175,6 +175,14 @@ public class OtherPickRollbackTest extends WoPickRollbackTest {
         var guard = ctx.getBean(WoPickDraftGuard.class);
         Runnable compare = guard.beforeSave("OTHER_OUT",out1,List.of());
         compare.run();
+        db.execute("SAVE TRANSACTION beforeDept");
+        try {
+            db.update("UPDATE dbo.bd_other_out SET 部门编码=? WHERE 单据编号=?", mapped.equals("X") ? "Y" : "X", out1);
+            refused(compare, "电脑端只修改发料部门编码");
+        } finally {
+            db.execute("ROLLBACK TRANSACTION beforeDept");
+        }
+        compare.run();
         db.execute("SAVE TRANSACTION beforeDraft");
         try {
             db.update("UPDATE dbo.bl_other_out SET 数量=数量+1 WHERE 单据编号=?",out1);
