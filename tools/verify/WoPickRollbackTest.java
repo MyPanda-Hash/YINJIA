@@ -85,6 +85,18 @@ public class WoPickRollbackTest {
         return ((List<Map<String,Object>>)sheet.get("行")).stream().filter(r->code.equals(r.get("物料编码"))).findFirst().orElseThrow();
     }
     static double value(Map<String,Object> r,String key){return ((Number)r.get(key)).doubleValue();}
+    static Map<String,Object> verifyTrace(JdbcTemplate db, String no, int line, String kind, String code,
+             double requested, double issued, double draft, double returned, double pendingReturn, double due) {
+        var hits=WoPickTraceService.load(db,no,line).stream()
+                .filter(r->kind.equals(r.get("领料类型")) && code.equals(r.get("物料编码"))).toList();
+        check(hits.size()==1,"同一工单行同一物料应汇总成一行 "+hits);
+        var r=hits.getFirst();
+        check(value(r,"工单行号")==line && value(r,"申请数量")==requested && value(r,"实发数量")==issued
+                && value(r,"待审发料数量")==draft && value(r,"已退数量")==returned
+                && value(r,"待审退料数量")==pendingReturn && value(r,"待发数量")==due,
+                "领料进度与单据不符 "+r);
+        return r;
+    }
     static Map<String,Object> state(MobilePickController c,String no,int line) {
         return (Map<String,Object>)c.pickSheet(no,line).getData().get("工单");
     }
@@ -108,7 +120,7 @@ public class WoPickRollbackTest {
         finally { db.update("UPDATE dbo.plang SET ja=?,rk_sl=? WHERE id=?",old.get("ja"),old.get("rk_sl"),old.get("id")); }
     }
 
-    static void multiLine(MobilePickController c, JdbcTemplate db) {
+    static void multiLine(MobilePickController c, JdbcTemplate db, WoPickDocService docs) {
         var candidate=db.queryForList("""
             WITH active AS (SELECT p.pl_no,p.pl_xc, (生产限制) AS 限制 FROM dbo.plang p
             WHERE ISNULL(p.asp_cancel,'N')<>'Y'
@@ -137,6 +149,14 @@ public class WoPickRollbackTest {
         check(value(complete,"整单已完成行数")==size,"无申请整单完成");
         c.requestState(change(complete,false,false));
         check(value(state(c,no,line),"整单已完成行数")==size-1,"单行恢复误开其他行");
+        long id=docs.insert(no,line,"TRACE","追溯验证",null,null,2,"admin");
+        db.update("""
+            INSERT INTO dbo.wo_pick_line(单头id,行号,物料编码,物料名称,计量单位,需求数量,实领数量,asp_cancel)
+            VALUES (?,1,'TRACE',N'追溯验证','PCS',7,4,'N'),(?,2,'TRACE**TB',N'免领','PCS',7,0,'N')
+            """,id,id);
+        verifyTrace(db,no,line,"组装","TRACE",7,0,0,0,0,7);
+        check(WoPickTraceService.load(db,no,((Number)lines.getLast().get("工单行号")).intValue()).isEmpty(),"串入其他工单行");
+        check(WoPickTraceService.load(db,no,null).size()==1,"整单追溯重复或计入了免领物料");
         System.out.println("MULTI-LINE OK "+size);
     }
     static void exercise(AnnotationConfigApplicationContext ctx,JdbcTemplate jdbc) {
@@ -175,6 +195,15 @@ public class WoPickRollbackTest {
         check(value(c.locate(no,line,"A",first).getData(),"id")==id,"二维码定位");
         reject(()->c.generateBatch(req),"进度已变化");
         var after=row(c.pickSheet(no,line).getData(),code);
+        verifyTrace(jdbc,no,line,"组装",code,45,0,0,0,0,45);
+        var board=ctx.getBean(ScheduleBoardService.class);
+        long rowId=jdbc.queryForObject("SELECT id FROM dbo.plang WHERE pl_no=? AND pl_xc=? AND ISNULL(asp_cancel,'N')<>'Y'",
+                Long.class,no,line);
+        var trace=board.workOrderTrace(no,rowId);
+        check(((List<?>)trace.get("领料进度")).size()==1 && ((List<?>)trace.get("领料数据")).isEmpty(),
+                "申请应进入进度，未发料不能虚构出库明细");
+        check("按工单行".equals(((Map<?,?>)trace.get("分段口径")).get("领料进度")),"追溯范围错误");
+        reject(()->board.workOrderTrace(no,-1L),"未找到有效工单行");
         check(value(after,"待发数量")==45 && value(after,"剩余数量")==orig-45,"待发占用");
         check(jdbc.queryForObject("SELECT COUNT(*) FROM dbo.bd_material_out WHERE 单据编号=?",Integer.class,first)==0,"申请不产生出库单");
         c.requestState(change(state(c,no,line),true,false));
@@ -193,6 +222,7 @@ public class WoPickRollbackTest {
             Map<String,Object> set=Map.of("id",id,"code",code,"revision",rev,"qty",qty,"batches",List.of(lot));
             reject(()->c.setQty(Map.of("id",id,"side","back","code",code,"qty",1)),"生产退料");
             Object newRev=c.setQty(set).getData().get("revision");
+            if(qty==30) verifyTrace(jdbc,no,line,"组装",code,45,0,0,0,0,45);
             reject(()->c.setQty(set),"发料明细已变化");
             check(newRev.equals(c.doc(id).getData().get("revision")),"暂存版本不一致");
             Map<String,Object> issue=Map.of("id",id,"revision",newRev,"roundToken",UUID.randomUUID().toString());
@@ -201,6 +231,7 @@ public class WoPickRollbackTest {
             check(Boolean.valueOf(qty==20).equals(out.get("完成")),"分轮结单");
             check(value(out,"已领合计")== (qty==30?30:50) && value(out,"需求合计")==45,"累计实发或申请快照错误");
             outs.add(out.get("领料单号").toString());
+            verifyTrace(jdbc,no,line,"组装",code,45,qty==30?30:50,qty==30?30:50,0,0,qty==30?15:0);
             var balance=row(c.pickSheet(no,line).getData(),code);
             check(value(balance,"待审核数量")== (qty==30?30:50) && value(balance,"净已领数量")==0
                     && value(balance,"待发数量")== (qty==30?15:0) && value(balance,"剩余数量")==orig-(qty==30?45:50),"错计草稿 "+balance);
@@ -217,6 +248,7 @@ public class WoPickRollbackTest {
         verifyIssue(c,id,50,0,0);
         buttons.callButton("MATERIAL_OUT","弃审",secondOut,null);
         verifyIssue(c,id,30,20,0);
+        verifyTrace(jdbc,no,line,"组装",code,45,50,20,0,0,0);
         var held=row(c.pickSheet(no,line).getData(),code);
         check(value(held,"净已领数量")==30 && value(held,"待审核数量")==20 && value(held,"剩余数量")==orig-50,"弃审数量错误");
         check(c.recalls(id).getData().isEmpty() && "已完成".equals(c.doc(id).getData().get("状态")),"弃审不应要求重发");
@@ -225,6 +257,7 @@ public class WoPickRollbackTest {
         verifyIssue(c,id,30,20,0);
         buttons.callButton("MATERIAL_OUT","删除",secondOut,null);
         verifyIssue(c,id,30,0,15);
+        verifyTrace(jdbc,no,line,"组装",code,45,30,0,0,0,15);
         var returnedRound=c.recalls(id).getData();
         check(returnedRound.size()==1 && outs.get(1).equals(returnedRound.getFirst().get("领料单号")),"删除影响其他轮次");
         var batch=new LinkedHashMap<String,Object>(wh);
@@ -242,10 +275,16 @@ public class WoPickRollbackTest {
         System.out.println("OUT AUDIT OK");
         var back=c.submitReturn(Map.of("id",id,"items",List.of(Map.of("code",code,"qty",5,"来源领料单号",first)))).getData();
         String ret=back.get("退料单号").toString();
+        verifyTrace(jdbc,no,line,"组装",code,45,50,0,0,5,0);
         check("生产退料待审核".equals(state(c,no,line).get("请领待办")),"漏掉待审退料");
         check(value(c.returnScan(Map.of("id",id,"code",code)).getData(),"可退数量")==45,"同批多轮退料重复核销");
         check(value(row(c.pickSheet(no,line).getData(),code),"剩余数量")==orig-50,"退料草稿提前释放额度");
         buttons.callButton("MATERIAL_RET","审核",new HashMap<>(Map.of("编号",ret)),null);
+        var audited=verifyTrace(jdbc,no,line,"组装",code,45,50,0,5,0,0);
+        var history=(List<Map<String,Object>>)audited.get("过程明细");
+        check(history.stream().anyMatch(e->ret.equals(e.get("单据编号")) && value(e,"数量")==5)
+                && history.stream().anyMatch(e->outs.get(1).equals(e.get("单据编号")) && value(e,"数量")==20),
+                "缺少重发或退料单 "+history);
         var net=row(c.pickSheet(no,line).getData(),code);
         check(value(net,"净已领数量")==45 && value(net,"剩余数量")==orig-45,"已审退料未释放额度 "+net);
         System.out.println("RETURN "+ret+" OK (30+20-5=45)");
@@ -258,12 +297,16 @@ public class WoPickRollbackTest {
         req.put("行",List.of(Map.of("物料编码",code,"数量",5)));
         long next=((Number)c.generateBatch(req).getData().get("id")).longValue();
         check(next!=id,"二次请领未生成独立申请");
+        // 前一批超发的 5 不能抵新申请，退回的 5 也不增加原申请的待发。
+        verifyTrace(jdbc,no,line,"组装",code,50,50,0,5,0,5);
         var second=row(c.pickSheet(no,line).getData(),code);
         check(value(second,"待发数量")==5 && value(second,"剩余数量")==orig-50,"退后补领失败");
         c.close(Map.of("id",next,"revision",c.doc(next).getData().get("revision")));
         check(value(row(c.pickSheet(no,line).getData(),code),"剩余数量")==orig-45,"手工结单未释放占用");
+        check(value(verifyTrace(jdbc,no,line,"组装",code,50,50,0,5,0,0),"已结未发数量")==5,"结单未发差额被前批超发抵扣");
         c.reopen(Map.of("id",next,"revision",c.doc(next).getData().get("revision")));
         check(value(row(c.pickSheet(no,line).getData(),code),"剩余数量")==orig-50,"重开未恢复占用");
+        check(value(verifyTrace(jdbc,no,line,"组装",code,50,50,0,5,0,5),"已结未发数量")==0,"重开后已结未发仍有差额");
         c.close(Map.of("id",next,"revision",c.doc(next).getData().get("revision")));
         req.put("申请版本",c.pickSheet(no,line).getData().get("申请版本"));
         req.put("行",List.of(Map.of("物料编码",code,"数量",orig-45)));
@@ -322,6 +365,15 @@ public class WoPickRollbackTest {
         buttons.callButton("MATERIAL_OUT","删除",new HashMap<>(Map.of("编号",resent.get("领料单号"))),null);
         verifyIssue(c,last,0,orig-45,0);
         check("已完成".equals(c.doc(last).getData().get("状态")) && c.recalls(last).getData().isEmpty(),"剩余轮次已发足却误重开");
-        multiLine(c,jdbc);
+        multiLine(c,jdbc,ctx.getBean(WoPickDocService.class));
+
+        // 只改变本事务刚创建的退料。旧单失去来源时应保留实际退料，不能重复冲减申请物料。
+        jdbc.update("UPDATE dbo.wo_pick_return SET 领料单号='TRACE-OLD' WHERE 退料单号=?",ret);
+        var unmatched=WoPickTraceService.load(jdbc,no,line);
+        var old=unmatched.stream().filter(r->"未分类".equals(r.get("领料类型"))).findFirst().orElseThrow();
+        check(old.get("申请数量")==null && old.get("待发数量")==null && value(old,"已退数量")==5
+                && unmatched.stream().mapToDouble(r->value(r,"已退数量")).sum()==5,"旧退料遗漏或重复");
+        jdbc.update("UPDATE dbo.yj_doc_status SET canceled='Y' WHERE panel_code='MATERIAL_RET' AND doc_no=?",ret);
+        check(WoPickTraceService.load(jdbc,no,line).stream().allMatch(r->value(r,"已退数量")==0),"作废退料仍在统计");
     }
 }

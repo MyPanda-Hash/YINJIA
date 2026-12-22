@@ -1,0 +1,27 @@
+const task = await useTaskSpace('pick-main-material-20261104-trace-20261223')
+const page = task.page('p1')
+if(!await page.evaluate(()=>location.origin==='http://127.0.0.1:8098' && JSON.parse(localStorage.getItem('mes_user')||'{}').factory==='YJ_TEST')) throw Error('Local test only')
+await page.goto('http://127.0.0.1:8098/#/prod/plan/workOrderList')
+await page.waitForFunction(()=>document.querySelectorAll('.wol-page .el-link').length>0)
+const query='.wol-query input[placeholder="输入查询条件..."]'
+const no='GD-2026-11-0036'
+await page.snapshot({scope:'full_page'})
+await page.fill(query,no)
+await page.click('loc=role:button[name="查找"]')
+await page.waitForFunction(id=>{
+  const links=[...document.querySelectorAll('.wol-page .el-link')]
+  return (links.length&&links.every(l=>l.innerText===id))||!!document.querySelector('.wol-page .el-table__empty-text')
+},no,{timeout:7000})
+console.log(await page.evaluate(()=>[document.querySelector('.wol-query input[placeholder="输入查询条件..."]').value,document.querySelector('.wol-count')?.innerText,[...document.querySelectorAll('.wol-page .el-link')].map(e=>[e.innerText,e.closest('tr')?.querySelectorAll('td').length])]))
+await page.snapshot({scope:'full_page'})
+await page.click('loc=role:link[name="GD-2026-11-0036"]')
+await page.waitForFunction(()=>!!document.querySelector('.pick-trace')||!!document.querySelector('.el-result,.el-alert'),undefined,{timeout:10000})
+console.log(await page.evaluate(()=>[document.querySelector('.wb-trace-no')?.innerText,document.querySelector('.wb-tag-line')?.innerText,document.querySelector('.pick-trace')?.innerText.slice(0,380),document.querySelector('.pick-code')?.outerHTML.slice(0,140)]))
+await page.click('css=button[aria-label="关闭此对话框"]')
+await page.waitForFunction(()=>!document.querySelector('.el-dialog')?.getClientRects().length)
+await page.snapshot()
+await page.click('loc=role:button[name="追溯"]')
+await page.waitForFunction(()=>document.querySelector('.el-dialog')?.getClientRects().length&&document.querySelectorAll('.pick-code').length===3)
+const actual=await page.evaluate(()=>[...document.querySelectorAll('.pick-code')].map(e=>[e.innerText,...[...e.closest('tr').querySelectorAll('td')].slice(-4).map(t=>t.innerText)]))
+if(actual.length!==3||!actual.some(r=>r[0]==='YJ-XWR-031'&&r.slice(1).join('|')==='800|800|0\n另有 3 待审|0')) throw Error('Unexpected quantity')
+console.log(actual)

@@ -1226,6 +1226,15 @@ public class ScheduleBoardService {
      * 家族=根行 + 全部子孙(递归 CTE);不传行id 时取该单号首行。
      */
     public Map<String, Object> trace(String no, Long rowId) {
+        return trace(no, rowId, false);
+    }
+
+    /** 仅生产工单、工单排产的追溯弹窗需要请领明细。流程卡和全流程追溯仍取原来的字段。 */
+    public Map<String, Object> workOrderTrace(String no, Long rowId) {
+        return trace(no, rowId, true);
+    }
+
+    private Map<String, Object> trace(String no, Long rowId, boolean includePicking) {
         String doc = no == null ? "" : no.trim();
         Map<String, Object> head;
         try {
@@ -1326,6 +1335,10 @@ public class ScheduleBoardService {
             if (!rr.isEmpty()) curRow = rr.get(0);
         }
         boolean byRow = curRow != null;
+        if (includePicking && rowId != null && (!byRow || !(curRow.get("工单行号") instanceof Number))) {
+            // 指定的产品行已撤回或与单号不符时，不能把整张工单的领料显示在这一行。
+            throw new IllegalArgumentException("未找到有效工单行");
+        }
         String rowBatch = byRow ? String.valueOf(curRow.get("批次号")) : "";
         if (byRow) {
             // 头信息整段换成**本行**的(产品/规格/产线/数量/结案状态),再标注行号与批次 —— 别让界面
@@ -1798,6 +1811,11 @@ public class ScheduleBoardService {
         segScope.put("入库单据", rowScope);
         segScope.put("质检数据", rowScope);
         segScope.put("领料数据", rowScope);
+        if (includePicking) {
+            Integer line = byRow ? ((Number) curRow.get("工单行号")).intValue() : null;
+            out.put("领料进度", WoPickTraceService.load(jdbc, doc, line));
+            segScope.put("领料进度", rowScope);
+        }
         segScope.put("血缘", rowScope);
         segScope.put("家族清单", rowScope);
         out.put("分段口径", segScope);

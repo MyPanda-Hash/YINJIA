@@ -367,13 +367,14 @@ public class ScheduleBoardController {
         // 追溯弹窗(WorkOrderTraceDialog)挂在工单排产看板与生产工单列表两处;
         // 2026-10-28 生产加工单 MANU_ORDER 下架后不再作为放行来源。
         perm.requirePanelViewAny(PagePanelRegistry.WORK_ORDER_LIST, PagePanelRegistry.WORK_ORDER_BOARD);
-        return ApiResult.ok(service.trace(str(body.get("工单号")), longOf(body.get("工单行id") != null ? body.get("工单行id") : body.get("行id"))));
+        return ApiResult.ok(service.workOrderTrace(str(body.get("工单号")),
+                longOf(body.get("工单行id") != null ? body.get("工单行id") : body.get("行id"))));
     }
 
     private static Long longOf(Object o) {
         if (o == null || String.valueOf(o).isBlank() || "null".equals(String.valueOf(o))) return null;
-        if (o instanceof Number n) return n.longValue();
-        try { return Long.valueOf(String.valueOf(o).trim()); } catch (NumberFormatException e) { return null; }
+        try { return Long.valueOf(String.valueOf(o).trim()); }
+        catch (NumberFormatException e) { throw new IllegalArgumentException("工单行id无效"); }
     }
 
     /** 打印生产任务单留痕:打印次数+1、打印人/打印时间(权限=MANU_ORDER 打印) */

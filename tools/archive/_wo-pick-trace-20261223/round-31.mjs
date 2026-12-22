@@ -1,0 +1,6 @@
+const task = await useTaskSpace('pick-main-material-20261104-trace-20261223')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:8098/#/login')
+await page.waitForFunction(()=>!!document.querySelector('.el-select--large')||location.hash!=='#/login')
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('YINJIA-MES')).slice(0,3))
+console.log(await page.evaluate(()=>[location.hash,document.querySelector('script[type="module"]')?.getAttribute('src')]))

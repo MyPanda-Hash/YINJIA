@@ -149,7 +149,7 @@
           <el-button link type="primary" size="small" :disabled="!filterActive" @click="clearFilter">{{ tt('清空筛选') }}</el-button>
         </div>
       </el-popover>
-      <el-button size="small" plain style="margin-left: 10px" @click="openTrace" :disabled="!currentRow">{{ tt('追溯') }}</el-button>
+      <el-button size="small" plain style="margin-left: 10px" @click="openTrace(currentRow)" :disabled="!currentRow">{{ tt('追溯') }}</el-button>
     </div>
 
     <!-- 历史欠产汇总条(2026-11-13 用户口径「当天结束后未完成会进行提示」)───────────────

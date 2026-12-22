@@ -1,0 +1,20 @@
+const task = await useTaskSpace('pick-main-material-20261104-trace-20261223')
+const page = task.page('p1')
+import { readFile } from 'node:fs/promises'
+if(new URL(await page.url()).origin!=='http://127.0.0.1:8098') throw Error('Local preview only')
+await page.waitForSelector('.el-select--large')
+await page.snapshot()
+if (await page.evaluate(()=>document.querySelector('.el-select--large').innerText.trim()!=='YINJIA-MES·测试库')){
+  await page.click('.el-select--large')
+  await page.click('css=.el-select-dropdown__item:has-text("YINJIA-MES·测试库")')
+}
+const factory=await page.evaluate(()=>document.querySelector('.el-select--large')?.innerText.trim())
+if(factory!=='YINJIA-MES·测试库') throw Error('Require test ledger')
+const guide=await readFile(new URL('file:///D:/workspace/yinjia/.dsh/skills/ego-browser-default/SKILL.md'),'utf8')
+const account=guide.match(/账号 `([^`]+)` \/ `([^`]+)`/)
+if(!account) throw Error('Project login is unavailable')
+await page.fill('input[placeholder="请输入登录账号"]',account[1])
+await page.fill('input[placeholder="请输入登录密码"]',account[2])
+await page.click('loc=role:button[name="进入系统"]')
+await page.waitForFunction(()=>!location.hash.includes('login') || !!document.querySelector('.el-message--error'),undefined,{timeout:12000})
+console.log(factory,await page.evaluate(()=>({route:location.hash.split('?')[0],error:document.querySelector('.el-message--error')?.innerText})))
