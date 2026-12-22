@@ -171,12 +171,18 @@ const totalCards = computed(() =>
   picked.value.reduce((n, r) => n + (Number(cardsOf(r)) || 0), 0))
 
 // 必须以登记返回的批号、实际数量出纸。合并送货单按来源匹配订单，补打沿用原记录。
-async function printResult(result) {
+// 补打份数(2026-12-22):每份都按原每箱数量摊卡，尾箱(不足每箱)仍单独一张。
+async function printResult(result, copies = 1) {
   const lines = result.lines.map(line => {
     const source = rows.value.find(r => r.送货单号 === line.来源送货单号 && r.lineId === line.采购订单行id)
     return { ...line, 采购订单号: source?.采购订单号 || result.采购订单号 }
   })
-  const cards = deliveryLabelCards(lines, { ...result, 供应商: props.note.supplier })
+  const base = deliveryLabelCards(lines, { ...result, 供应商: props.note.supplier })
+  if (base.length * copies > 1000) {
+    ElMessage.warning(tt('按每箱数量算出的标签张数过多（{n} 张），请核对每箱数量').replace('{n}', String(base.length * copies)))
+    return false
+  }
+  const cards = Array.from({ length: copies }, () => base).flat()
   return printProductCards(cards, { paper: paper.value })
 }
 
@@ -222,10 +228,27 @@ async function doPrint() {
 
 async function reprint(row) {
   const no = row['单据编号']
+  let copies = 1
+  try {
+    const { value } = await ElMessageBox.prompt(
+      tt('请输入要补打的份数（1~50）'),
+      `${tt('重打/补打')} · ${no || ''}`,
+      {
+        inputValue: '1',
+        confirmButtonText: tt('确定'),
+        cancelButtonText: tt('取消'),
+        inputPattern: /^\d+$/,
+        inputErrorMessage: tt('请输入 1~50 的整数'),
+      })
+    copies = Number(value)
+    if (!Number.isInteger(copies) || copies < 1 || copies > 50) {
+      return ElMessage.warning(tt('补打份数应在 1~50 之间'))
+    }
+  } catch { return }
   busy.value = true
   try {
-    const result = await unwrapStrict(await request.post('/px/puLabel/reprint', { docNo: no }))
-    if (await printResult(result)) ElMessage.success(tt('已安排重打') + ' ' + no)
+    const result = await unwrapStrict(await request.post('/px/puLabel/reprint', { docNo: no, copies }))
+    if (await printResult(result, copies)) ElMessage.success(tt('已安排重打') + ' ' + no)
     emit('printed')
   } catch (e) {
     ElMessage.error(errMsg(e))

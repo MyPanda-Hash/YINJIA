@@ -762,18 +762,41 @@ async function confirm() {
   }
 }
 
-/** 重打:同一张打印单原样再打一遍(只累加打印次数,不新增预约) */
+/** 重打/补打(2026-12-22):同一张材料码打印单原样再打 copies 份;尾箱仍按每箱数量单独出卡 */
 async function doReprint(row) {
+  let copies = 1
+  try {
+    const { value } = await ElMessageBox.prompt(
+      tt('请输入要补打的份数（1~50）'),
+      `${tt('重打/补打')} · ${row['单据编号'] || ''}`,
+      {
+        inputValue: '1',
+        confirmButtonText: tt('确定'),
+        cancelButtonText: tt('取消'),
+        inputPattern: /^\d+$/,
+        inputErrorMessage: tt('请输入 1~50 的整数'),
+      })
+    copies = Number(value)
+    if (!Number.isInteger(copies) || copies < 1 || copies > 50) {
+      return ElMessage.warning(tt('补打份数应在 1~50 之间'))
+    }
+  } catch { return }
   busy.value = true
   try {
-    const res = await engine.puLabelReprint(row['单据编号'])
+    const res = await engine.puLabelReprint(row['单据编号'], copies)
     // res 可能是"未抛错但没数据"(老实现回 undefined)⇒ 明确报错,别再弹「第 undefined 次」
     if (!res || !res['单据编号']) throw new Error('重打未返回打印单数据(权限或服务异常)')
     // 与「确认打印」同一口径:刷新放到打印层摘掉之后(2026-10-29 卡顿修复)
     let afterPrint = null
     let printDone = false
-    const sent = await printProductCards(cardsOf(res), { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
-    if (sent) ElMessage.success(`${tt('已重打（第 {n} 次）').replace('{n}', res['打印次数'] ?? '')} ${res['单据编号']}`)
+    const baseCards = cardsOf(res)   // 内含尾箱卡(数量低于每箱数量);不是每张都等于每箱数量
+    if (baseCards.length * copies > MAX_CARDS) {
+      ElMessage.warning(`${tt('按每箱数量算出的标签张数过多（{n} 张），请核对每箱数量').replace('{n}', String(baseCards.length * copies))}`)
+      return
+    }
+    const cards = Array.from({ length: copies }, () => baseCards).flat()
+    const sent = await printProductCards(cards, { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
+    if (sent) ElMessage.success(`${tt('已重打 {n} 份（第 {t} 次）').replace('{n}', String(copies)).replace('{t}', res['打印次数'] ?? '')} ${res['单据编号']}`)
     afterPrint = () => { load() }
     if (printDone || !document.getElementById('yj-print-host')) afterPrint()
   } catch (e) {

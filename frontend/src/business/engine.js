@@ -693,8 +693,8 @@ export async function puLabelPrint(payload) {
  * 只返回 undefined ⇒ 界面弹「已重打(第 undefined 次) undefined」,用户以为打成功了。
  * 严格版在 code≠200 时抛出,走 catch 显示真实原因。
  */
-export async function puLabelReprint(docNo) {
-  return unwrapStrict(await request.post('/px/puLabel/reprint', { docNo }))
+export async function puLabelReprint(docNo, copies = 1) {
+  return unwrapStrict(await request.post('/px/puLabel/reprint', { docNo, copies }))
 }
 
 /** 该单据的批次号是否因"来自材料码打印明细"而**不可修改**(含草稿态;前端据此把单头批次号渲染成只读) */

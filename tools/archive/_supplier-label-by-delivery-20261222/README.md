@@ -18,6 +18,11 @@
   点「重打」弹出「请输入要补打的份数（1~50）」,默认 1;点取消未实际出纸。
 - `ego/round-15.mjs`:直接调 `POST /px/puPrint/reprint {docNo, copies:3}` →
   `code=200, 本次份数=3, 打印次数=4`。
+- `ego-tail/round-01-label-reprint-copies.png`:
+  打印材料码 → 已打印记录 `MQ-2026-11-0008` 点「重打」→ 弹出
+  「请输入要补打的份数（1~50）」默认 1(未实际出纸)。
+  材料码补打份数按原每箱数量重新摊卡,**尾箱(数量低于每箱数量)仍单独一张**;
+  单测 `supplierLabelByDeliveryNote.test.js` ⑦/⑧ + `materialCardSplit.test.js` 覆盖。
 
 ## 说明
 

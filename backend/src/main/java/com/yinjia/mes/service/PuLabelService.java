@@ -602,12 +602,24 @@ public class PuLabelService {
      *
      * <p>**不新增任何预约** —— 这正是原先"复用同一张头"承担的语义(重打不重复占量),
      * 改成"一次一行一张单"之后必须由本入口承担,否则重打会被当成新打印而重复扣量。
-     * 返回该单的行(物料/规格/数量),前端据此重新出纸。已作废的单不能重打。
+     * 返回该单的行(物料/规格/数量/每箱数量),前端据此重新出纸(含尾箱)。
+     * 已作废的单不能重打。
      */
     @Transactional
     public Map<String, Object> reprint(String docNo, String user) {
+        return reprint(docNo, user, 1);
+    }
+
+    /**
+     * 重打/补打(2026-12-22 用户口径):同一张材料码打印单一次补打 copies 份(1~50),
+     * 打印次数累加 copies;纸面仍按每箱数量摊卡(尾箱数量低于每箱数量时单独一张),
+     * 不新增预约、不改行数量/批次号。
+     */
+    @Transactional
+    public Map<String, Object> reprint(String docNo, String user, int copies) {
         String no = str(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少打印单号");
+        int n = copies <= 0 ? 1 : Math.min(copies, 50);
         Map<String, Object> head = firstRow("SELECT TOP 1 [采购订单号] AS orderNo, [批次号] AS batchNo,"
                 + " [供应商编码] AS supplierCode, CONVERT(varchar(10),[生产日期],120) AS prodDate"
                 + " FROM bd_pu_label WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
@@ -620,8 +632,8 @@ public class PuLabelService {
         if (lines.isEmpty()) throw new IllegalStateException("该打印单没有存活行,无法重打:" + no);
         for (Map<String, Object> l : lines) l.put("每箱数量", num(l.get("每箱数量")));   // null → 0(未填)
         jdbc.update("UPDATE bd_pu_label SET [打印人] = ?, [打印时间] = SYSDATETIME(),"
-                + " [打印次数] = ISNULL([打印次数],0) + 1, asp_user2 = ?, asp_time2 = SYSDATETIME()"
-                + " WHERE [单据编号] = ?", user, user, no);
+                + " [打印次数] = ISNULL([打印次数],0) + ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                + " WHERE [单据编号] = ?", user, n, user, no);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", no);
         out.put("批次号", head.get("batchNo"));
@@ -629,6 +641,7 @@ public class PuLabelService {
         out.put("采购订单号", head.get("orderNo"));
         out.put("供应商编码", str(head.get("supplierCode")));
         out.put("打印次数", (int) num(firstRow("SELECT ISNULL([打印次数],0) AS t FROM bd_pu_label WHERE [单据编号]=?", no).get("t")));
+        out.put("本次份数", n);
         out.put("lines", lines);
         return out;
     }

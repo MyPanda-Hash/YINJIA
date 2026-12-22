@@ -75,6 +75,33 @@ test('④ 送货单重打可以补打多份(1~50):后端按份数累加打印次
   assert.match(printFormats, /repeatSheetHtml\(body, opts\?\.copies\)/, '采购订单也应用份数')
 })
 
+test('⑦ 材料码重打可以补多份,且尾箱(数量<每箱数量)仍单独出卡', () => {
+  const puLabel = read('../../../../backend/src/main/java/com/yinjia/mes/service/PuLabelService.java')
+  const ctrl = read('../../../../backend/src/main/java/com/yinjia/mes/controller/PxController.java')
+  const deliveryDlg = read('../../views/scm/DeliveryNoteLabelDialog.vue')
+  const split = read('../../business/materialCardSplit.js')
+  assert.match(puLabel, /public Map<String, Object> reprint\(String docNo, String user, int copies\)/,
+    '材料码 reprint 支持份数重载')
+  assert.match(puLabel, /\[打印次数\] = ISNULL\(\[打印次数\],0\) \+ \?/, '材料码打印次数按份数累加')
+  assert.match(puLabel, /out\.put\("本次份数", n\)/, '回本次份数')
+  assert.match(ctrl, /puLabel\.reprint\(docNo, currentUser\(\), copies\)/, '材料码控制器按份数重打')
+  assert.match(materialLabel, /engine\.puLabelReprint\(row\['单据编号'\], copies\)/, '弹窗请求带份数')
+  assert.match(materialLabel, /baseCards\.length \* copies > MAX_CARDS/, '多份张数超限要拦')
+  assert.match(materialLabel, /const baseCards = cardsOf\(res\)/, '重打共用 cardsOf(尾箱已展开)')
+  assert.match(deliveryDlg, /deliveryLabelCards\(lines,/, '历史送货单页重打也复用尾箱口径')
+  assert.match(deliveryDlg, /request\.post\('\/px\/puLabel\/reprint', \{ docNo: no, copies \}\)/, '历史送货单页重打带份数')
+  assert.match(split, /if \(rem > 0\) out\.push\(\{ \.\.\.base, 数量: rem \}\)/, '尾箱单独一张卡')
+})
+
+test('⑧ 供应商按送货单打印仍必填每箱数量(带入只锁数量/行,每箱数量可填)', () => {
+  assert.match(materialLabel, /const missing = all\.filter\(\(l\) => !\(Number\(l\['每箱数量'\]\) > 0\)\)/,
+    '每箱数量必填校验仍在')
+  assert.match(materialLabel, /请填写每箱数量（必填）/, '提示仍是每箱数量必填')
+  assert.match(materialLabel, /每箱数量: Number\(boxOf\[r\.id\] \|\| 0\) \|\| 0/, '提交带每箱数量')
+  const boxBlock = materialLabel.slice(materialLabel.indexOf('mlq-req'), materialLabel.indexOf('计量单位'))
+  assert.ok(!/lockedBySource/.test(boxBlock), '带入后每箱数量仍可填,不跟数量一起锁')
+})
+
 test('⑥ 后端按送货单打码:数量取送货单行,不再按订单剩余可打二次卡', () => {
   const puLabel = read('../../../../backend/src/main/java/com/yinjia/mes/service/PuLabelService.java')
   assert.match(puLabel, /数量就取送货单行/, '注释/口径说明按送货单')
