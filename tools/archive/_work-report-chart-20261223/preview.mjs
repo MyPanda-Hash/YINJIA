@@ -9,11 +9,11 @@ const require = createRequire(resolve(root, 'package.json'))
 const { compileScript, compileStyle, parse } = require('vue/compiler-sfc')
 const { buildSync } = require('esbuild')
 const dir = resolve(root, 'src/core/report')
-const file = resolve(dir, 'WorkReportChart.vue')
+const file = resolve(dir, 'WorkReportTable.vue')
 const { descriptor } = parse(readFileSync(file, 'utf8'), { filename: file })
 const source = compileScript(descriptor, { id: 'preview', inlineTemplate: true }).content
   .replace("import { tt } from '@/i18n'", 'const tt = text => text')
-  .replace('export default ', 'const Chart = ')
+  .replace('export default ', 'const ReportTable = ')
 const theme = readFileSync(resolve(root, 'src/styles/index.css'), 'utf8')
 const css = compileStyle({ filename: file, id: 'preview', source: descriptor.styles[0].content }).code
 const demo = `
@@ -21,7 +21,7 @@ const demo = `
   import { loadWorkSummary } from './workReportSummary.js'
   import { list } from '../../../../tools/archive/_work-report-chart-20261223/sample.mjs'
   loadWorkSummary(() => ({ list, totalSize: list.length })).then(summary => {
-    createApp(Chart, { summary }).mount('#example')
+    createApp(ReportTable, { summary, page: 1, pageSize: 20 }).mount('#example')
   })
 `
 const result = buildSync({
@@ -30,7 +30,7 @@ const result = buildSync({
   define: { 'process.env.NODE_ENV': '"production"', __VUE_OPTIONS_API__: 'true',
     __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false' },
 })
-const out = resolve('_scratch/work-report-chart-20261223')
+const out = resolve('_scratch/work-report-table-20261223')
 mkdirSync(out, { recursive: true })
 const html = readFileSync(new URL('./sample.html', import.meta.url), 'utf8')
   .replace('/* theme */', () => theme + css)

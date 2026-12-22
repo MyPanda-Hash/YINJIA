@@ -6,14 +6,14 @@ import { createSSRApp } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import en from '../../i18n/locales/en.js'
 import ja from '../../i18n/locales/ja.js'
-import { loadWorkSummary, reportTimeline, stackReportBars } from './workReportSummary.js'
+import { loadWorkSummary } from './workReportSummary.js'
 
 const row = (id, qty, name = '甲', code = '001', date = '2026-12-08') =>
   ({ id, 单据日期: date, 产品编码: code, 报工人: name, 报工数量: qty })
 
 const source = file => readFileSync(new URL(file, import.meta.url), 'utf8')
 test('报工汇总界面词条均有英语和日语译名', () => {
-  const vue = source('./WorkReportSummary.vue') + source('./WorkReportChart.vue')
+  const vue = source('./WorkReportSummary.vue') + source('./WorkReportTable.vue')
   const labels = new Set([...vue.matchAll(/tt\('([^']+)'\)/g)].map(m => m[1]))
   for (const name of ['报工汇总', '日期', '产品编号', '报工人', '报工数量', '总数量']) assert.ok(labels.has(name))
   for (const label of labels) {
@@ -22,85 +22,63 @@ test('报工汇总界面词条均有英语和日语译名', () => {
   }
 })
 
-test('按单据日期排序，每日合计包含同日全部产品，小数精度与服务端一致', async () => {
+test('按日期倒序和产品编号自然排序，合计与服务端保持六位精度', async () => {
   const list = [
-    row(1, 0.00004), row(2, 0.00004), row(3, 0.1, '乙', '002'),
-    row(4, 0.2, '甲', '002', '2026-12-09'),
+    row(1, 0.00004), row(2, 0.00004), row(3, 0.1, '乙', '010'),
+    row(4, 0.2, '甲', '002', '2026-12-09'), row(5, 0, '丙', '002'),
   ]
-  const summary = await loadWorkSummary(() => ({ list, totalSize: 4, sums: { 报工数量: 0.30008 } }))
-  const { days, groups, colors } = reportTimeline(summary.rows)
-  assert.deepEqual(days, [
-    { date: '2026-12-08', start: 0, total: 0.10008 },
-    { date: '2026-12-09', start: 2, total: 0.2 },
+  const summary = await loadWorkSummary(() => ({ list, totalSize: 5, sums: { 报工数量: 0.30008 } }))
+  assert.deepEqual(summary.rows.map(g => [g.date, g.product, g.total]), [
+    ['2026-12-09', '002', 0.2], ['2026-12-08', '001', 0.00008],
+    ['2026-12-08', '002', 0], ['2026-12-08', '010', 0.1],
   ])
-  assert.deepEqual(groups.map(g => [g.dayIndex, g.product, g.total]), [
-    [0, '001', 0.00008], [0, '002', 0.1], [1, '002', 0.2],
-  ])
-  assert.equal(colors.size, 2)
-  assert.notEqual(colors.get('甲'), colors.get('乙'))
 })
 
-test('每根柱按人分段，独立显示组总数，负值在零线以下，零数量可绘制', () => {
-  const group = (...values) => ({ people: values.map((qty, i) => ({ name: String(i), qty })) })
-  const { bars, ticks } = stackReportBars([group(30, 20), group(10, -10, -30)])
-  const zero = ticks.find(t => t.value === 0).bottom
-  const [first, second] = bars[0].parts
-  assert.equal(first.bottom, zero)
-  assert.equal(first.height / second.height, 1.5)
-  assert.equal(second.bottom, first.bottom + first.height)
-  assert.equal(bars[0].top, second.bottom + second.height)
-  assert.equal(bars[1].parts[1].bottom + bars[1].parts[1].height, zero)
-  assert.equal(bars[1].parts[2].bottom, 0)
-  for (const qty of [0, -1, 0.000001]) {
-    const { bars, ticks } = stackReportBars([group(qty)])
-    assert.ok(ticks.length > 1 && ticks.every(t => Number.isFinite(t.bottom)))
-    assert.ok(bars[0].parts[0].height >= 0 && bars[0].parts[0].height <= 100)
-  }
-})
-
-test('渲染真实图表，首屏常显选中组和每位报工人的数值，跨日期和产品均能切换', async () => {
-  const { descriptor } = parse(source('./WorkReportChart.vue'))
-  const code = compileScript(descriptor, { id: 'work-chart', inlineTemplate: true }).content
+async function renderTable(summary, page = 1, locale = 'zh-CN') {
+  const { descriptor } = parse(source('./WorkReportTable.vue'))
+  const dict = locale === 'en' ? en.biz : locale === 'ja' ? ja.biz : {}
+  const labels = [...descriptor.template.content.matchAll(/tt\('([^']+)'\)/g)].map(m => m[1])
+  const translations = Object.fromEntries(labels.map(key => [key, dict[key] || key]))
+  const code = compileScript(descriptor, { id: 'work-table', inlineTemplate: true }).content
     .replaceAll(/from ['"]vue['"]/g, 'from ' + JSON.stringify(import.meta.resolve('vue')))
-    .replace("import { tt } from '@/i18n'", 'const tt = key => key')
-    .replace("'./workReportSummary.js'", JSON.stringify(import.meta.resolve('./workReportSummary.js')))
-  const { default: chart } = await import('data:text/javascript,' + encodeURIComponent(code))
-  const list = Array.from({ length: 9 }, (_, i) => row(i, 10, '早班', 'A' + i))
-  list.push(row(10, 20, '小王', '001', '2026-12-09'), row(11, 65, '小李', '001', '2026-12-09'))
+    .replace("import { tt } from '@/i18n'", `const tt = key => (${JSON.stringify(translations)})[key]`)
+  const mod = await import('data:text/javascript,' + encodeURIComponent(code))
+  return renderToString(createSSRApp(mod.default, { summary, page, pageSize: 20 }))
+}
+
+test('同组跨明细行合并日期、产品、总数量，整组翻页并保留全查询合计', async () => {
+  const list = Array.from({ length: 19 }, (_, i) => row(i, 1, '甲', 'P' + (i + 1)))
+  list.push(row(20, 10, '小王', 'P20'), row(21, 15, '小王', 'P20'),
+    row(22, 60, '小李', 'P20'), row(23, 0.00008, null, 'P21'))
   const summary = await loadWorkSummary(() => ({ list, totalSize: list.length }))
-  // 复用真实模板编译出来的交互函数，在同一个组件实例切换后再次渲染。
-  async function renderAfter(...steps) {
-    return renderToString(createSSRApp({
-      ...chart,
-      setup(...args) {
-        const render = chart.setup(...args)
-        return (...inputs) => {
-          for (const step of steps) {
-            const nodes = []
-            function visit(node) {
-              if (node?.props) nodes.push(node)
-              if (Array.isArray(node?.children)) node.children.forEach(visit)
-            }
-            visit(render(...inputs))
-            step(nodes)
-          }
-          return render(...inputs)
-        }
-      },
-    }, { summary }))
+  const first = await renderTable(summary)
+  const second = await renderTable(summary, 2)
+  for (const html of [first, second]) {
+    assert.deepEqual([...html.matchAll(/<th scope="col"[^>]*>([^<]+)<\/th>/g)].map(m => m[1]),
+      ['日期', '产品编号', '报工人', '报工数量', '总数量'])
+    assert.match(html, /报工记录数 <b>23<\/b>/)
+    assert.match(html, /日期和产品分组数 <b>21<\/b>/)
+    assert.match(html, /当前筛选总数量 <b>104\.00008<\/b>/)
   }
-  const html = await renderAfter()
-  const detail = html.slice(html.indexOf('class="readout"'), html.indexOf('class="chart-heading"'))
-  for (const value of ['2026-12-09', '001', '小王', '20', '小李', '65', '85']) assert.ok(detail.includes(value))
-  assert.equal(html.match(/class="column"/g).length, 8)
-  assert.equal(html.match(/class="segment"/g).length, 9)
-  assert.ok(html.includes('175') && !html.includes('<table'))
-  const chooseDate = nodes => nodes.find(n => n.type === 'select').props.onChange({ target: { value: '0' } })
-  const secondColumn = nodes => nodes.filter(n => n.props.class === 'column')[1].props.onClick()
-  const nextPage = nodes => nodes.find(n => n.props['aria-label'] === '下一页').props.onClick()
-  assert.match(await renderAfter(chooseDate), /产品编号<\/span><b>A0<\/b>/)
-  assert.match(await renderAfter(chooseDate, secondColumn), /产品编号<\/span><b>A1<\/b>/)
-  assert.match(await renderAfter(chooseDate, nextPage), /产品编号<\/span><b>001<\/b>/)
+  assert.equal(first.match(/<tbody>/g).length, 20)
+  assert.equal(first.match(/rowspan="2"/g).length, 3)
+  assert.equal(first.match(/>85<\/td>/g).length, 1)
+  assert.match(first, /小王<\/td><td class="qty">25<\/td>/)
+  assert.match(first, /小李<\/td><td class="qty">60<\/td>/)
+  assert.doesNotMatch(first, /P21/)
+  assert.equal(second.match(/<tbody>/g).length, 1)
+  assert.match(second, /P21<\/th><td>未填写<\/td><td class="qty">0\.00008<\/td>/)
+  assert.doesNotMatch(second, /P20|小李|小王/)
+})
+
+test('英文和日文表格翻译列名与空值，保留产品编号和人名', async () => {
+  const list = [row(1, 30, '小王', '零件-01'), row(2, 50, null, '零件-01')]
+  const summary = await loadWorkSummary(() => ({ list, totalSize: 2 }))
+  for (const [locale, dict] of [['en', en.biz], ['ja', ja.biz]]) {
+    const html = await renderTable(summary, 1, locale)
+    for (const label of ['日期', '产品编号', '报工人', '报工数量', '总数量', '未填写']) assert.ok(html.includes(dict[label]))
+    assert.match(html, /零件-01<\/th><td>小王<\/td>/)
+  }
 })
 
 test('同日报工按产品分组，保留前导零，同人多笔累加，不同人员共享组总量', async () => {
