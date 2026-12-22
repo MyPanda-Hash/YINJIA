@@ -121,6 +121,8 @@ test('⑧ 归档/弃审两条状态位成对存在(物料清单是产品信息�
   assert.match(btn, /private void markMaterialListArchived\(/, '缺 markMaterialListArchived')
   assert.match(btn, /private void markMaterialListDraft\(/, '缺 markMaterialListDraft(弃审回草稿)')
   const unaudit = methodBody(btn, 'private Map<String, Object> unaudit(')
-  assert.match(unaudit, /markMaterialListDraft\s*\(/, '弃审里要把物料清单退回草稿(2026-10-30 用户口径)')
+  assert.match(unaudit, /return unauditAuthorized\(def, no, formData\)/, '通过权限校验后应委托弃审逻辑')
+  const authorized = methodBody(btn, 'private Map<String, Object> unauditAuthorized(')
+  assert.match(authorized, /markMaterialListDraft\s*\(/, '弃审里要把物料清单退回草稿(2026-10-30 用户口径)')
 })
 
