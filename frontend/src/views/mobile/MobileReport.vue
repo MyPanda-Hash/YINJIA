@@ -22,13 +22,15 @@
             <el-input
               ref="woInput"
               v-model="woText"
+              :disabled="busy"
               :placeholder="tt('扫工单码或输入工单号')"
               size="large"
               clearable
+              @clear="loadWo()"
               @keyup.enter="loadWo()"
             />
-            <el-button size="large" :loading="woLoading" @click="loadWo()">{{ tt('查询') }}</el-button>
-            <el-button v-if="nativeScan" size="large" @click="scanInto('wo')">{{ tt('扫码') }}</el-button>
+            <el-button size="large" :disabled="busy" :loading="woLoading" @click="loadWo()">{{ tt('查询') }}</el-button>
+            <el-button v-if="nativeScan" size="large" :disabled="busy" @click="scanInto('wo')">{{ tt('扫码') }}</el-button>
           </div>
 
           <div v-if="wo" class="mp-wo">
@@ -68,7 +70,7 @@
         </section>
 
         <!-- ② 工序 + 数量 -->
-        <section class="mp-card" :class="{ dim: !wo }">
+        <section v-if="wo" class="mp-card">
           <div class="mp-sec">{{ tt('报工') }}</div>
 
           <div class="mp-ops" :class="{ 'mp-ops--many': ops.length > 3 }">
@@ -150,25 +152,55 @@
         </section>
       </div>
 
-      <div class="mp-right">
+      <div v-if="wo || mayReport" class="mp-right">
         <!-- ③ 今日报工明细 -->
         <section class="mp-card">
           <div class="mp-sec">
-            <span>{{ tt('今日报工') }}</span>
+            <span>{{ tt('我的今日报工') }}</span>
             <span class="mp-sec-num">{{ today.length }}</span>
+            <el-button v-if="!wo && mayReport" class="mp-refresh" link type="primary" :loading="mineLoading"
+                       :disabled="busy" @click="loadMine">{{ tt('刷新') }}</el-button>
           </div>
-          <div v-if="!today.length" class="mp-empty">{{ tt('今天还没有报工记录') }}</div>
-          <div v-for="(r, i) in today" :key="i" class="mp-line">
+          <div v-if="mineError && !wo" class="mp-empty">{{ tt('未能加载报工记录，请刷新') }}</div>
+          <div v-else-if="!today.length && !mineLoading && !woLoading" class="mp-empty">{{ tt('今天还没有报工记录') }}</div>
+          <div v-for="r in today" :key="r.id" class="mp-line">
             <div class="mp-line-main">
-              <div class="mp-line-name">{{ tt(opLabel(r.工序)) }} · {{ fmt(r.报工数量) }} {{ wo ? wo.计量单位 : '' }}</div>
+              <div class="mp-line-name">{{ tt(opLabel(r.工序)) }} · <b>{{ fmt(r.报工数量) }}</b> {{ r.计量单位 || wo?.计量单位 }}</div>
+              <div v-if="!wo" class="mp-line-meta">{{ r.工单号 }} #{{ r.工单行号 }}</div>
+              <div class="mp-line-meta">{{ r.报工单号 }}</div>
               <div class="mp-line-meta">
-                {{ r.报工单号 }} · {{ r.报工人 || '—' }} · {{ r.完工状态 === 'Y' ? tt('已审核') : tt('待审核') }}
+                <template v-if="r.报工时间">{{ r.报工时间 }} · </template>{{ r.报工人 || '—' }} · {{ r.完工状态 === 'Y' ? tt('已审核') : tt('待审核') }}
               </div>
             </div>
+            <el-button v-if="mayReport && r.requestId" type="danger" plain :disabled="busy"
+                       @click="withdrawRow = r">{{ tt('撤回') }}</el-button>
           </div>
         </section>
       </div>
     </div>
+
+    <el-dialog :model-value="!!withdrawRow" :title="tt('撤回这笔报工？')" class="mp-cap-dlg mp-withdraw"
+               width="92%" align-center append-to-body :close-on-click-modal="false"
+               :show-close="!withdrawing" :close-on-press-escape="!withdrawing" @close="closeWithdrawal">
+      <div v-if="withdrawRow" class="mp-cap">
+        <div class="mp-cap-line">{{ withdrawRow.工单号 }} #{{ withdrawRow.工单行号 }}</div>
+        <div class="mp-cap-line">{{ withdrawRow.报工单号 }} · {{ withdrawRow.报工时间 }}</div>
+        <div class="mp-cap-big">
+          {{ tt(opLabel(withdrawRow.工序)) }}
+          <b class="mp-cap-max mp-cap-over">{{ fmt(withdrawRow.报工数量) }}</b>
+          {{ withdrawRow.计量单位 }}
+        </div>
+        <div v-if="withdrawError" role="alert" class="mp-cap-line mp-cap-over">{{ withdrawError }}</div>
+        <div v-else class="mp-cap-line">{{ tt('撤回后将扣回这笔完工数量，需重新报工。') }}</div>
+      </div>
+      <template #footer>
+        <div class="mp-cap-actions">
+          <el-button size="large" :disabled="withdrawing" @click="closeWithdrawal">{{ withdrawError ? tt('知道了') : tt('取消') }}</el-button>
+          <el-button v-if="!withdrawError" size="large" type="danger" :loading="withdrawing"
+                     @click="withdraw">{{ tt('确认撤回') }}</el-button>
+        </div>
+      </template>
+    </el-dialog>
 
     <!-- 报工超量弹窗(2026-11-13 用户口径:「当前这个报工提示不明确,实现一个弹窗提示;手机端适配手机比例;
          文案简洁明了;指出当前工序的可报工数量依赖于上一个工序,不能超出当前的值」)───────────────
@@ -254,7 +286,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, nextTick, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { reportRetry } from '@/business/workReportRetry'
+import { forgetWithdrawnReport, reportRetry } from '@/business/workReportRetry'
 import { canDo } from '@/core/auth/panelAccess'
 import request from '@core/request'
 import { tt } from '@/i18n'
@@ -276,6 +308,13 @@ const today = ref([])
 const pickedOp = ref('')
 const qty = ref(0)
 const saving = ref(false)
+const mayReport = computed(() => canDo(userStore, 'MOBILE_REPORT', 'report'))
+const mineLoading = ref(false)
+const mineError = ref(false)
+const withdrawRow = ref(null)
+const withdrawing = ref(false)
+const withdrawError = ref('')
+const busy = computed(() => woLoading.value || saving.value || !!withdrawRow.value || withdrawing.value)
 const errText = ref('')
 /** 报工超量弹窗(2026-11-13 用户口径「提示不明确 ⇒ 弹窗 + 手机适配 + 文案简洁」):
  *  字段全部来自纯函数 business/reportCap.js 的 reportCapInfo,组件只负责显示。 */
@@ -332,8 +371,7 @@ const bomRows = computed(() => {
     本次需求: Math.round((Number(r.标准用量) || 0) * q * 10000) / 10000,
   }))
 })
-const canSubmit = computed(() => canDo(userStore, 'MOBILE_REPORT', 'report') &&
-  !!wo.value && !!picked.value && Number(qty.value) > 0 && !saving.value)
+const canSubmit = computed(() => mayReport.value && !!wo.value && !!picked.value && Number(qty.value) > 0 && !busy.value)
 /**
  * 提交按钮下方的一行提示(2026-11-13 简化文案;真正提交超量时弹窗说明):
  * 优先口径 = `可报 = 上一道已审完工 − 本道已报`(按量流转,见 business/reportCap.js)。
@@ -387,6 +425,7 @@ const baseUrl = (() => {
 let scanTarget = null
 
 function applyScan(code) {
+  if (busy.value) return
   const text = String(code == null ? '' : code).trim()
   if (!text) return
   const p = parseWorkOrderCode(text)
@@ -410,6 +449,7 @@ function scanInto() {
 }
 
 onMounted(() => {
+  loadMine()
   nextTick(() => woInput.value?.focus?.())
   window.__yjScanResult = (code, ok) => {
     if (!ok || !code) { scanTarget = null; return }
@@ -421,7 +461,60 @@ onBeforeUnmount(() => {
   try { delete window.__yjScanResult } catch (e) { /* ignore */ }
 })
 
-async function loadWo(line) {
+let queryVersion = 0
+async function loadMine() {
+  if (!mayReport.value) return
+  const version = ++queryVersion
+  mineLoading.value = true
+  mineError.value = false
+  try {
+    const res = await request.get('/px/workReport/mine')
+    if (res.code !== 200 || !Array.isArray(res.data)) throw new Error()
+    if (version === queryVersion) today.value = res.data
+  } catch {
+    if (version === queryVersion) mineError.value = true
+  } finally {
+    if (version === queryVersion) mineLoading.value = false
+  }
+}
+
+function closeWithdrawal() {
+  if (withdrawing.value) return
+  withdrawRow.value = null
+  withdrawError.value = ''
+}
+
+async function withdraw() {
+  const row = withdrawRow.value
+  if (!mayReport.value || !row || withdrawing.value || withdrawError.value) return
+  withdrawing.value = true
+  try {
+    const { requestId, id, 报工单号 } = row
+    const res = await request.post('/px/workReport/withdraw', { requestId, id, 报工单号 })
+    if (res.code !== 200) throw new Error(res.message)
+    forgetWithdrawnReport(requestId)
+    withdrawRow.value = null
+    today.value = today.value.filter(r => r.id !== id)
+    ElMessage.success(tt('报工已撤回，请填写正确数量重新报工'))
+    // 重查原工单行，直接选中撤回的工序。不能用扫码框内尚未查询的下一张工单，也不能预填全部余额。
+    woText.value = row.工单号
+    await loadWo(row.工单行号, row.工序)
+  } catch (e) {
+    const msg = e?.response?.data?.message || e?.message || ''
+    if (msg.includes('超过可加工量')) withdrawError.value = tt('后道工序已使用这笔数量，请先撤回后道报工。')
+    else if (msg.includes('入库')) withdrawError.value = tt('这笔报工已关联入库，请先联系仓库核对入库单。')
+    else if (msg.includes('检验')) withdrawError.value = tt('关联检验单已生效，请先联系品质人员核对。')
+    else if (msg.includes('已结案')) withdrawError.value = tt('工单已结案，请先联系生产主管。')
+    else withdrawError.value = tt('未能确认撤回，请刷新核对报工记录。')
+  } finally {
+    withdrawing.value = false
+  }
+}
+
+async function loadWo(line, correctionOp = '') {
+  if (woLoading.value || withdrawRow.value) return
+  ++queryVersion
+  mineLoading.value = mineError.value = false
   const kw = String(woText.value || '').trim()
   errText.value = ''
   wo.value = null
@@ -432,13 +525,15 @@ async function loadWo(line) {
   asmBom.value = null
   ngItems.value = []
   if (!kw) {
-    errText.value = tt('请先扫描或输入工单号')
+    loadMine()
     return
   }
   woLoading.value = true
   try {
     const res = await request.get('/px/workReport/context', { params: { woNo: kw, line: Number(line) || 0 } })
     const data = res.data?.data || res.data || {}
+    if (!data.工单) throw new Error(res.message || tt('查询工单失败'))
+    if (correctionOp && Number(data.工单.工单行号) !== Number(line)) throw new Error(tt('工单行已变更或作废，请重新查询'))
     wo.value = data.工单 || null
     ops.value = Array.isArray(data.工序台账) ? data.工序台账 : []
     today.value = Array.isArray(data.今日报工) ? data.今日报工 : []
@@ -448,14 +543,14 @@ async function loadWo(line) {
     ngItems.value = Array.isArray(data.质检不合格) ? data.质检不合格 : []
     // 默认选中「当前工序」,没有就选第一道还有可报量的
     const cur = String(wo.value?.当前工序 || '').trim()
-    const hit = ops.value.find((o) => o.工序 === cur)
+    const hit = ops.value.find((o) => o.工序 === (correctionOp || cur))
       || ops.value.find((o) => leftOf(o) > 0)
       || ops.value[0]
     if (hit) {
       pickedOp.value = hit.工序
       // 数量默认 = **本道剩余可报**(按量流转:上一道流下来多少就只能报多少)
       const left = leftOf(hit)
-      qty.value = left > 0 ? Math.round(left * 10000) / 10000 : 0
+      qty.value = !correctionOp && left > 0 ? Math.round(left * 10000) / 10000 : 0
     }
     // 品质提示(2026-12-04):扫码/查完工单即弹「是否继续生产」;同一工单行只弹一次,不阻断
     const wkey = `${wo.value?.工单号 || ''}#${wo.value?.工单行号 || 0}`
@@ -465,10 +560,11 @@ async function loadWo(line) {
     }
   } catch (e) {
     errText.value = e?.response?.data?.message || e?.message || tt('查询工单失败')
+    loadMine()
   } finally {
     woLoading.value = false
     // PDA 连扫(2026-11-16):扫完/查完把光标放回工单扫码框,好接着扫下一张
-    focusScanNow(() => woInput.value, { delay: 120 })
+    if (!correctionOp) focusScanNow(() => woInput.value, { delay: 120 })
   }
 }
 
@@ -508,7 +604,8 @@ async function submit() {
     submission.done()
     const no = res.data?.报工单号 || ''
     ElMessage.success(tt('报工已提交并生效') + (no ? ':' + no : ''))
-    await loadWo(wo.value.工单行号)   // 重新拉一次:工序进度/当前工序会变
+    woText.value = payload.woNo
+    await loadWo(payload.工单行号)   // 重新拉一次:工序进度/当前工序会变
   } catch (e) {
     // ② 后端兜底(并发/别人先报了):超量类错误同样走弹窗;其它错误只弹一句人话,不挂长横幅
     const msg = e?.response?.data?.message || e?.message || ''
@@ -564,7 +661,7 @@ async function submit() {
   background: #fff;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
-.mp-card.dim { opacity: 0.6; }
+.mp-left { display: flex; flex-direction: column; gap: 10px; }
 .mp-sec {
   display: flex; align-items: center; gap: 8px;
   margin-bottom: 10px; font-size: 14px; font-weight: 600;
@@ -656,10 +753,12 @@ async function submit() {
 .mp-submit { margin-top: 12px; }
 .mp-submit :deep(.el-button) { flex: 1; }
 
-.mp-line { padding: 8px 0; border-top: 1px dashed var(--el-border-color-lighter); }
-.mp-line:first-of-type { border-top: 0; }
-.mp-line-name { font-size: 13px; font-weight: 500; }
-.mp-line-meta { margin-top: 2px; font-size: 11px; color: var(--el-text-color-secondary); word-break: break-all; }
+.mp-refresh { margin-left: auto; min-height: 36px; }
+.mp-line { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--el-border-color-lighter); }
+.mp-line-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.mp-line-name { font-size: 15px; font-weight: 500; }
+.mp-line-meta { margin-top: 3px; font-size: 12px; color: var(--el-text-color-regular); }
+.mp-line :deep(.el-button) { min-height: 44px; }
 
 /* 品质提示(2026-12-04):出货检验判不合格的常驻提示条 —— 橙色告知,不阻断报工 */
 .mp-ng { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: #fff6e8; border: 1px solid #f3c07a; }
@@ -670,7 +769,7 @@ async function submit() {
 /* ≥900px 双栏(电脑端同一份组件) */
 @media (min-width: 900px) {
   .mp-body { flex-direction: row; align-items: flex-start; }
-  .mp-left { flex: 1.6; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .mp-left { flex: 1.6; min-width: 0; }
   .mp-right { flex: 1; min-width: 0; }
 }
 </style>
@@ -701,6 +800,9 @@ async function submit() {
 .mp-cap-reason { font-size: 15px; line-height: 1.6; word-break: break-word; }
 .mp-cap-actions { display: flex; gap: 10px; }
 .mp-cap-actions .el-button { flex: 1; margin-left: 0; }
+.mp-withdraw .mp-cap { overflow-wrap: anywhere; }
+.mp-withdraw .mp-cap-big { margin: 14px 0; font-size: 17px; }
+.mp-withdraw .el-button { min-height: 44px; }
 /* 品质不合格弹窗(2026-12-04):每张判不合格的单一行,处理单号/状态另起一行,手机窄屏也能读全 */
 .mp-ng-dlg .mp-ng-dlg-row { margin-top: 8px; font-size: 15px; line-height: 1.5; }
 .mp-ng-dlg .mp-ng-dlg-sub {

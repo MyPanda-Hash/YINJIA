@@ -131,6 +131,9 @@ public class WorkshopReportRegression {
 
     private void permissionsAndInput() {
         grant(MOBILE,"view");
+        var withdrawal = new MobileWorkReports.Withdrawal(UUID.fromString(TOKEN), 1, NO);
+        reject(AccessDeniedException.class,"报工",()->api.withdraw(withdrawal));
+        reject(AccessDeniedException.class,"报工",api::mine);
         reject(AccessDeniedException.class,"报工",()->service.saveMobileWorkReport(form(),TOKEN));
         grant(PANEL,"add");
         reject(AccessDeniedException.class,"报工",()->service.saveMobileWorkReport(form(),TOKEN));

@@ -1,0 +1,60 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工序报工 · 交互验证</title>
+<div id="app"></div>
+<script type="module">
+// 仅用于本机界面回归。拷到 frontend/ 后由 Vite 加载，所有请求均在内存中响应。
+import { createApp } from 'vue'
+import { createPinia } from 'pinia'
+import 'element-plus/es/components/message/style/css'
+import '/src/styles/index.css'
+import '/src/styles/skins.css'
+import { useUserStore } from '/src/stores/user.js'
+import { i18n, ensureLocalePack } from '/src/i18n/index.js'
+import request from '/src/core/request.js'
+import MobileReport from '/src/views/mobile/MobileReport.vue'
+const params = new URLSearchParams(location.search)
+const lang = params.get('lang') || 'zh-CN'
+await ensureLocalePack(lang)
+i18n.global.locale.value = lang
+const app = createApp(MobileReport).use(createPinia()).use(i18n)
+const user = useUserStore()
+user.$patch({isAdmin:false, userInfo:{realName:'A01',userName:'A01'}, pagePerms:{MOBILE_REPORT:'view,query,report'}})
+const wo = {工单号:'GD-2026-12-0081', 工单行号:2, 物料编码:'CB-20', 产品名称:'CB-20', 规格型号:'20 mm', 生产线:'A', 计量单位:'pcs', 工艺路线:'GY-01', 排产数量:500, 当前工序:'成型'}
+const base = {工单号:wo.工单号, 工单行号:2, 计量单位:'pcs', 报工人:'A01', 完工状态:'Y', 工序:'成型'}
+let rows = [
+  {...base, id:3, 报工数量:120, 报工时间:'14:26:05', 报工单号:'BG-2026-12-0098', requestId:crypto.randomUUID()},
+  {...base, id:2, 报工数量:80, 报工时间:'13:10:42', 报工单号:'BG-2026-12-0097', 报工人:'A02'},
+  {...base, id:1, 报工数量:100, 报工时间:'11:05:16', 报工单号:'BG-2026-12-0096', requestId:crypto.randomUUID()}
+]
+window.historyLog = []
+request.defaults.adapter = async cfg => {
+  const action = cfg.url.split('/').pop()
+  const body = cfg.data ? JSON.parse(cfg.data) : {}
+  window.historyLog.push([action, body.id, cfg.params?.line])
+  const reply = (data,code=200,message='') => ({data:{code,data,message},status:200,config:cfg})
+  if (action==='mine') return reply(rows.filter(r=>r.requestId))
+  if (action==='context') {
+    const done=rows.reduce((sum,r)=>sum+r.报工数量,0)
+    return reply({工单:wo,今日报工:rows.filter(r=>r.报工人===user.account),工序台账:[
+      {工序:'成型',计划数量:500,已报工:done,可加工量:500,剩余可报:500-done},
+      {工序:'切炭',计划数量:500,已报工:0,可加工量:done,剩余可报:done}
+    ]})
+  }
+  if (action==='withdraw') {
+    const hit=rows.find(r=>r.id===body.id && r.requestId && r.requestId===body.requestId && r.报工单号===body.报工单号)
+    if (!hit) throw new Error('invalid request')
+    if (hit.id===1) return reply(null,409,'超过可加工量')
+    rows=rows.filter(r=>r!==hit)
+    return reply({单据状态:'已作废'})
+  }
+  if (action==='submit' && body.工单行号===2 && body.工序==='成型') {
+    const no='BG-2026-12-0099'
+    rows.unshift({...base,id:4,报工数量:body.数量,报工时间:'14:28:18',报工单号:no,requestId:body.requestId})
+    return reply({报工单号:no})
+  }
+  throw new Error('Unexpected call')
+}
+app.mount('#app')
+</script>

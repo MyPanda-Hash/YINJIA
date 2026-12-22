@@ -1,6 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reportRetry } from './workReportRetry.js'
+import { forgetWithdrawnReport, reportRetry } from './workReportRetry.js'
+
+test('服务器已收单但响应丢失，撤回只释放该回执对应的重试号', () => {
+  const store = {
+    'mes:report:1': 'ab', 'mes:report:2': 'cd', other: 'ab',
+    getItem(key) { return this[key] }, removeItem(key) { delete this[key] },
+  }
+  forgetWithdrawnReport('AB', store)
+  assert.equal(store['mes:report:1'], undefined)
+  assert.equal(store['mes:report:2'], 'cd')
+  assert.equal(store.other, 'ab')
+})
 test('报工重试跨刷新、按账号账套与工单行隔离，已确认后同量可再次报', () => {
   const data = new Map()
   const store = {getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}

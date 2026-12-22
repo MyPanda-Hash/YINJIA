@@ -2,6 +2,7 @@ package com.yinjia.mes.controller;
 
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ButtonService;
+import com.yinjia.mes.service.MobileWorkReports;
 import com.yinjia.mes.service.ProcessFlow;
 import com.yinjia.mes.service.QcNgNotice;
 import com.yinjia.mes.service.WorkOrderBomService;
@@ -13,7 +14,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -171,21 +171,10 @@ public class WorkReportController {
             }
         }
 
-        // 今日该工单行的报工明细(报工记录)
-        List<Map<String, Object>> today = jdbc.queryForList(
-                "SELECT s.id, ISNULL(s.[报工单号],N'') AS 报工单号, ISNULL(s.gxdm,N'') AS 工序,"
-                        + " ISNULL(s.sl,0) AS 报工数量, ISNULL(s.ywman,N'') AS 报工人,"
-                        + " ISNULL(s.wgzt,N'N') AS 完工状态, CONVERT(varchar(19), s.sc_date, 120) AS 单据日期"
-                        + " FROM dbo.scjl s WHERE s.gldh=? AND ISNULL(s.asp_cancel,'N')<>'Y'"
-                        + "   AND s.sc_date >= ? AND s.sc_date < ?"
-                        + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=s.gd_id AND pc.plang_id=?)"
-                        + "        OR ISNULL(s.gd_id,0)=0)"
-                        + " ORDER BY s.id DESC", no, LocalDate.now(), LocalDate.now().plusDays(1), rowId);
-
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("工单", head);
         out.put("工序台账", ledger);
-        out.put("今日报工", today);
+        out.put("今日报工", buttons.todayWorkReports(no, rowId));
         // 品质提示(2026-12-04 用户口径):该工单行的出货检验已判**不合格**时,扫码报工先弹窗告知
         // 「是否继续生产」;**只提示不拦截** —— 报工闸门不看这个字段,点「继续报工」照常提交。
         // 查询失败由 QcNgNotice 内部吞掉(返回空),不会因为一条提醒把报工上下文打挂。
@@ -278,6 +267,16 @@ public class WorkReportController {
         out.put("工序", op);
         out.put("数量", qty);
         return ApiResult.ok(out);
+    }
+
+    @GetMapping("/mine")
+    public ApiResult<List<Map<String, Object>>> mine() {
+        return ApiResult.ok(buttons.todayWorkReports(null, null));
+    }
+
+    @PostMapping("/withdraw")
+    public ApiResult<Map<String, Object>> withdraw(@RequestBody MobileWorkReports.Withdrawal request) {
+        return ApiResult.ok(buttons.withdrawMobileWorkReport(request));
     }
 
     private static String str(Object v) { return v == null ? "" : String.valueOf(v).trim(); }

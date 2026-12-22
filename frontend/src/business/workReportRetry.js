@@ -1,5 +1,16 @@
 import { finishRequestId } from './finishLabel.js'
 
+// 提交成功但响应丢失时，本地还保留旧请求号。确认撤回后允许按原数量重新提交。
+export function forgetWithdrawnReport(requestId, storage) {
+  try {
+    const store = storage ?? sessionStorage
+    for (const key of Object.keys(store)) {
+      if (key.startsWith('mes:report:') && store.getItem(key)?.toLowerCase() === requestId.toLowerCase())
+        store.removeItem(key)
+    }
+  } catch { /* 浏览器禁用存储时仍按服务器撤回结果刷新 */ }
+}
+
 // 不落操作人姓名。每个账套、账号及本次业务内容独立计号，收到提交成功回执才释放。
 // 使用会话存储跨路由和刷新保留，同一账号在另一标签页的独立报工不会被合并。
 export function reportRetry(user, payload, storage = sessionStorage, makeId = finishRequestId) {

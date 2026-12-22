@@ -4288,6 +4288,11 @@ public class ButtonService {
         if ("FINISH_IN".equals(def.code())) FinishBinService.guardReceipt(jdbc,no);
         if (DevTaskService.isDevFilePanel(def.code())) requireApproverOrDevFileOwner(def, no);
         else requireApprover(def.code());
+        return unauditAuthorized(def, no, formData);
+    }
+
+    /** 调用者已校验审批权，或已锁定本人当天的手机单行报工回执。 */
+    private Map<String, Object> unauditAuthorized(PanelRegistry.PanelDef def, String no, Map<String, Object> formData) {
         // 手机退料先锁工单再复核已审出库。弃审也先取同一把锁，避免查完退料后又有新退料提交。
         if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         ProductionClosure.requireMaterialCorrectionAllowed(jdbc, def.code(), no);
@@ -5077,6 +5082,25 @@ public class ButtonService {
         Map<String,Object> posted = postWorkReport(no);
         receipt.recordSuccess(jdbc, no);
         return posted;
+    }
+
+    public List<Map<String, Object>> todayWorkReports(String wo, Long rowId) {
+        if (wo == null) panelPermissionService.requireAnyPerm(PagePanelRegistry.MOBILE_REPORT, "报工", "report");
+        return MobileWorkReports.today(jdbc, currentUserName(), wo, rowId);
+    }
+
+    @Transactional
+    public Map<String, Object> withdrawMobileWorkReport(MobileWorkReports.Withdrawal request) {
+        panelPermissionService.requireAnyPerm(PagePanelRegistry.MOBILE_REPORT, "报工", "report");
+        String actor = currentUserName();
+        String no = request.lockOriginal(jdbc, actor);
+        var def = registry.panel("WO_REPORT");
+        if (!"已审核".equals(docStatusOf(def.code(), no).get("status")))
+            throw new IllegalStateException(MobileWorkReports.CHANGED);
+        unauditAuthorized(def, no, Map.of("审批意见", "手机端本人撤回报工"));
+        var result = deleteDraft(def, no, actor);
+        request.cancel(jdbc, actor, no);
+        return result;
     }
 
     private Map<String, Object> postWorkReport(String no) {

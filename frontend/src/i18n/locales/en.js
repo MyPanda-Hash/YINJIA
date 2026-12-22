@@ -51,6 +51,16 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    '我的今日报工': 'My reports today',
+    '未能加载报工记录，请刷新': 'Could not load reports. Refresh to retry.',
+    '撤回这笔报工？': 'Withdraw this report?',
+    '撤回后将扣回这笔完工数量，需重新报工。': 'This quantity will be deducted from the completed total. Submit a new report with the correct quantity.',
+    '报工已撤回，请填写正确数量重新报工': 'Report withdrawn. Enter the correct quantity and submit again.',
+    '后道工序已使用这笔数量，请先撤回后道报工。': 'A later operation has used this quantity. Withdraw that report first.',
+    '这笔报工已关联入库，请先联系仓库核对入库单。': 'Ask the warehouse to check the linked receipt first.',
+    '关联检验单已生效，请先联系品质人员核对。': 'Ask the quality team to check the linked inspection first.',
+    '工单已结案，请先联系生产主管。': 'This work order is closed. Contact your production supervisor.',
+    '未能确认撤回，请刷新核对报工记录。': 'Withdrawal could not be confirmed. Refresh and check the report.',
     // 手机扫码权限
     '其他领料': 'Other material issue',
     '其他退料': 'Other material return',
