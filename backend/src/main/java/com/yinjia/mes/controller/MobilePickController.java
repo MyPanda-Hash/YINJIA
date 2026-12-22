@@ -2993,10 +2993,10 @@ public class MobilePickController {
                     + " WHERE l.材料编码 = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'"
                     + "   AND ISNULL(l.数量,0) > 0"
                     + "   AND ISNULL(h.asp_cancel,'N') <> 'Y'"
-                    // 未审核 = 还没在 yj_doc_status 里写审核人(shr)。已审核的已经在 kucun 里扣过了,不能再扣一次。
+                    // 单据删除只写状态表 canceled，头行 asp_cancel 可能仍为 N。已审核的也不再占用。
                     + "   AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s"
                     + "                    WHERE s.panel_code = N'MATERIAL_OUT' AND s.doc_no = h.单据编号"
-                    + "                      AND ISNULL(s.shr, N'') <> N'')"
+                    + "                      AND (s.canceled = 'Y' OR ISNULL(s.shr, N'') <> N''))"
                     + " GROUP BY ISNULL(l.仓库,N''), ISNULL(l.批号,N'')";
             for (Map<String, Object> r : jdbc.queryForList(osql, code)) {
                 occupied.put(str(r.get("wh")) + "\u0001" + str(r.get("lot")), num(r.get("qty")));

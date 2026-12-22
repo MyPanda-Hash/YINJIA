@@ -46,6 +46,26 @@ if($hasRows){[Convert]::ToBase64String($buf.ToArray())}else{'EMPTY'}
                 for x in raw.splitlines() if x.strip()]
         (OUT / (name + ".json")).write_text(json.dumps(sets, ensure_ascii=False), encoding="utf-8")
         return sets
+    if sys.argv[1:] == ["--xwr-001"]:
+        read("xwr-001", """DECLARE @m nvarchar(60)=N'YJ-XWR-001';
+        SELECT GETDATE() 查询时间,仓库,仓库编码,批号,现存量 FROM dbo.v_stock_pick
+          WHERE 存货编码=@m FOR JSON PATH;
+        SELECT 同步时间,仓库名称,批号,金蝶数量,处理方式 FROM dbo.erp_stock_snapshot
+          WHERE 物料编码=@m FOR JSON PATH;
+        SELECT l.单据编号,l.仓库,l.批号,l.数量,h.asp_cancel 头废,l.asp_cancel 行废,
+          r.asp_cancel 轮废,s.已审,s.单废,s.作废时间,
+          CASE WHEN h.单据编号 IS NOT NULL AND ISNULL(h.asp_cancel,'N')<>'Y'
+            AND ISNULL(l.asp_cancel,'N')<>'Y' AND l.数量>0 AND s.已审=0
+            THEN l.数量 ELSE 0 END 占用
+          FROM dbo.bl_material_out l LEFT JOIN dbo.bd_material_out h ON h.单据编号=l.单据编号
+          LEFT JOIN dbo.wo_pick_round r ON r.领料单号=l.单据编号
+          CROSS APPLY (SELECT COUNT(NULLIF(shr,'')) 已审,MAX(canceled) 单废,MAX(cancel_at) 作废时间
+            FROM dbo.yj_doc_status WHERE panel_code='MATERIAL_OUT' AND doc_no=l.单据编号) s
+          WHERE l.材料编码=@m ORDER BY l.单据编号 DESC FOR JSON PATH;
+        SELECT d.id,r.轮次,r.领料单号,r.提交时间,r.asp_cancel,r.asp_time2
+          FROM dbo.wo_pick_doc d JOIN dbo.wo_pick_round r ON r.台账id=d.id
+          WHERE d.工单号='GD-2026-12-0008' AND d.工单行号=1 ORDER BY r.id FOR JSON PATH;""")
+        sys.exit(0)
     read("extras", """SELECT o.单据编号 ll,h.单据编号 rk,
       CASE WHEN i.物料编码=o.物料编码 AND i.仓库编码=o.仓库编码
        AND ISNULL(i.批号,'')=ISNULL(o.批号,'') AND i.数量=o.数量 THEN 1 ELSE 0 END matched,
