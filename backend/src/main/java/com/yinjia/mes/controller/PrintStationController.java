@@ -301,7 +301,10 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
      */
     @PostMapping("/enqueue")
     public ApiResult<Map<String, Object>> enqueue(@RequestBody Map<String, Object> body) {
-        perm.requirePanelView(PANEL_SELF);
+        // 2026-12-22 用户口径:自动打印是业务动作,不校验角色/面板权限。
+        // 打印来自手机领料/退料/混料等页面,这些岗位通常没有「自动打印」配置页的
+        // PRINT_STATION 查看权;若在此校验,会被 403 拒绝后由前端静默降级为本机打印
+        // (生产 GD-2026-12-0008 / GD-2026-12-0009 即此因)。登录态仍由认证过滤器保证。
         // 物料表只允许由专用接口验权并重算纸面后入队。
         String requested = str(body.get("类型")).toUpperCase(Locale.ROOT);
         if (FinishLabelService.TYPE.equals(requested)
@@ -474,7 +477,8 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
     public ApiResult<Map<String, Object>> pending(@RequestParam(required = false) String station,
                                                   @RequestParam(required = false) String source,
                                                   jakarta.servlet.http.HttpServletRequest req) {
-        perm.requirePanelView(PANEL_SELF);
+        // 打印代理/站点页面取任务是自动打印链路的一部分,不依赖 PRINT_STATION 角色权限;
+        // 未登录请求仍被认证过滤器挡在 /api/** 之外。
         sweep();
 
         Station me = heartbeat(station, source, clientIp(req));
@@ -510,7 +514,7 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
      */
     @PostMapping("/ack")
     public ApiResult<Void> ack(@RequestBody Map<String, Object> body) {
-        perm.requirePanelView(PANEL_SELF);
+        // 打印代理回执不依赖 PRINT_STATION 角色权限(与 enqueue/pending 同口径)。
         long id = toLong(body.get("taskId"));
         boolean ok = !Boolean.FALSE.equals(body.get("ok"));
         String printer = str(body.get("printer"));
