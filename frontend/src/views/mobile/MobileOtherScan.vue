@@ -951,8 +951,9 @@ async function submit() {
       deptId: deptId.value,
     })
     const res = await callButton({ panelCode, buttonName: '保存', formData, mobilePage: mobilePage.value })
-    const no = res?.编号 || res?.单据编号 || res?.docNo || ''
-    lastDoc.value = String(no || '')
+    const no = String(res?.编号 || res?.单据编号 || res?.docNo || '').trim()
+    if (!no) throw new Error(tt('提交失败'))
+    lastDoc.value = no
     // 提示语走 tt(键) + 单号:整句带单号的动态串查不到译名,英文界面会漏中文
     lastMsg.value = tt(doneMessageKey(props.side)) + (lastDoc.value ? '：' + lastDoc.value : '')
     ElMessage.success(lastMsg.value)

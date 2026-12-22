@@ -35,7 +35,8 @@ public final class MobilePageAccess {
         boolean allowed = switch (page) {
             case MOBILE_OTHER_PICK, MOBILE_OTHER_RET -> button == null
                     ? path.equals("/api/px/slip/list") || path.equals("/api/px/slip/rows")
-                    : path.equals("/api/px/callButton") && "保存".equals(button);
+                    // engine.callButton 将保存映射为提交，旧客户端也可能直接发送保存。
+                    : path.equals("/api/px/callButton") && ("保存".equals(button) || "提交".equals(button));
             case MOBILE_WO_BOM_SHEET -> button == null && (path.equals("/api/px/woBomSheet/preview")
                     || path.equals("/api/px/woBomSheet/lines"));
             case MOBILE_FIRST_INSP, MOBILE_LINE_PATROL -> qualityAllowed(path, button);

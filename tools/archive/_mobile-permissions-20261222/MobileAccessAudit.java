@@ -30,6 +30,12 @@ class MobileAccessAudit {
     public static void main(String[] args) {
         String read="view,query", edit=read+",add", call="px/callButton";
         verify("MOBILE_OTHER_PICK","OTHER_OUT",call,"保存",edit,true);
+        verify("MOBILE_OTHER_PICK","OTHER_OUT",call,"提交",edit,true);
+        verify("MOBILE_OTHER_RET","MATERIAL_RET",call,"提交",edit,true);
+        verify("MOBILE_OTHER_PICK","OTHER_OUT",call,"提交",read,false);
+        verify("MOBILE_OTHER_RET","MATERIAL_RET",call,"提交",read,false);
+        verify("MOBILE_OTHER_RET","OTHER_OUT",call,"提交",edit,false);
+        verify("MOBILE_OTHER_PICK","OTHER_OUT","px/slip/rows","提交",edit,false);
         verify("MOBILE_OTHER_PICK","MATERIAL_RET",call,"保存",edit,false);
         verify("MOBILE_OTHER_RET","MATERIAL_RET",call,"保存",read,false);
         verify("MOBILE_OTHER_RET","MATERIAL_RET",call,"审核",edit,false);
@@ -39,6 +45,6 @@ class MobileAccessAudit {
         verify("MOBILE_LAB_SPIKE_WATER","RD_SPIKE_WATER","attachment/upload","上传附件",read,false);
         verify("MOBILE_LAB_EQUIP_USE","RD_EQUIP_USE",call,"保存为草稿",edit,true);
         verify("MOBILE_LAB_INSTR_USE","RD_INSTR_USE","px/getFormDescriptor",null,"query",false);
-        System.out.println("[PASS] 10 mobile access checks");
+        System.out.println("[PASS] 16 mobile access checks");
     }
 }

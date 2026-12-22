@@ -535,9 +535,9 @@ export async function callButton({ panelCode, buttonName, formData, buttonParam,
         : buttonName
   const cfg = timeoutMs ? { timeout: timeoutMs } : {}
   if (mobilePage) cfg.headers = { 'X-Mobile-Page': mobilePage }
-  // 审批、驳回或撤回被拒时可能是 HTTP 200 + 业务 403，不能向操作者报告成功。
+  // 手机提交和审批被拒时可能是 HTTP 200 + 业务 403，不能向操作者报告成功。
   const response = await request.post('/px/callButton', { panelCode, buttonName: apiName, formData, buttonParam }, cfg)
-  return isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)
+  return mobilePage || isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)
 }
 
 /**
