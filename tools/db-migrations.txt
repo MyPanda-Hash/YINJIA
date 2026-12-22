@@ -5856,6 +5856,12 @@ migrate-semi-reweigh-20261218.sql
 # 工单行请领结束、恢复记录
 migrate-pick-request-log-20261221.sql
 
+# 供应商打印不允许超送(2026-12-22):清理最高超额比例旧值
+migrate-supplier-print-no-over-ratio-20261222.sql
+
+# 功能性滤效「4.数据结论」保存不了:补齐 yj_field + 列注明 + 英文译名
+migrate-rd-filter-eff-conclusion-20261222.sql
+
 # 手机扫码独立授权，首次按旧菜单可见范围复制
 migrate-mobile-pages-20261222.sql
 

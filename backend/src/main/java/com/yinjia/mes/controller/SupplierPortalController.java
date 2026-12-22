@@ -203,24 +203,14 @@ public class SupplierPortalController {
         return ApiResult.ok(portal.globalDateDefaults());
     }
 
-    /** 保存全局默认日期范围 + 最高超额比例(供应商权限配置页) */
+    /** 保存全局默认日期范围(供应商权限配置页);最高超额比例设置已下线(2026-12-22,请求里的 overRatio 一律忽略) */
     @PostMapping("/defaults")
     public ApiResult<Map<String, Object>> saveDateDefaults(@RequestBody(required = false) Map<String, Object> body) {
         portal.requireAccountConfig();
         Map<String, Object> b = body == null ? Map.of() : body;
-        Double overRatio = null;
-        Object rawRatio = b.get("overRatio");
-        if (rawRatio != null && !String.valueOf(rawRatio).isBlank()) {
-            try {
-                overRatio = Double.parseDouble(String.valueOf(rawRatio).trim());
-            } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("最高超额比例格式不正确");
-            }
-        }
         return ApiResult.ok(portal.saveGlobalDateDefaults(
                 b.get("dateFrom") == null ? "" : String.valueOf(b.get("dateFrom")),
-                b.get("dateTo") == null ? "" : String.valueOf(b.get("dateTo")),
-                overRatio));
+                b.get("dateTo") == null ? "" : String.valueOf(b.get("dateTo"))));
     }
 
     // ============ 管理端:供应商账号维护 ============

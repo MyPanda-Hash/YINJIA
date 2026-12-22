@@ -2728,7 +2728,7 @@
     <PurInMultiWhDialog v-model="purInMultiWhVisible" :doc-no="purInMultiWhNo" :rows="purInMultiWhRows"
                         @saved="onPurInMultiWhSaved" />
     <!-- 采购订单·打印材料码(2026-10-04):批次号在打印时登记 + 预约该行数量 -->
-    <MaterialLabelDialog v-model="materialLabelVisible" :order-no="materialLabelNo" @printed="onMaterialLabelPrinted" />
+    <MaterialLabelDialog v-model="materialLabelVisible" :order-no="materialLabelNo" :panel-code="panelCode" @printed="onMaterialLabelPrinted" />
     <!-- 采购订单·打印(2026-11-07 用户口径「打印报表的时候需要能够编辑,像打印材料码的编辑一样,
          要可以勾选打印和填写数量」):有金额/无金额两个报表共用这一张弹窗,确认后才出纸 -->
     <PurchaseOrderPrintDialog
@@ -6804,9 +6804,12 @@ const purInMultiWhRows = ref([])
  * ⚠ 以后再加采购订单的副本面板,把它加进这个集合(与后端 PanelAliases 登记保持一致)。
  */
 const MATERIAL_LABEL_PANELS = ['PU_ORDER', 'SUPPLIER_PU_ORDER']
-/** 打印登记完成后提示一句:这批量已从订单数量隔离成独立一行,去生单对话框勾它即可 */
-function onMaterialLabelPrinted({ docNo, batchNo, count }) {
-  ElMessage.success(`${tt('已登记材料码')} ${docNo}（${tt('批次号')} ${batchNo}，${count} ${tt('张标签')}）——${tt('该批数量已从订单数量隔离出来，生单时在明细里直接勾选它')}`)
+/** 打印登记完成后提示一句:内部采购订单=从订单数量隔离成独立一行;供应商按送货单打码=只留痕 */
+function onMaterialLabelPrinted({ docNo, batchNo, count, fromDelivery }) {
+  const tail = fromDelivery
+    ? tt('已按送货单登记材料码')
+    : tt('该批数量已从订单数量隔离出来，生单时在明细里直接勾选它')
+  ElMessage.success(`${tt('已登记材料码')} ${docNo}（${tt('批次号')} ${batchNo}，${count} ${tt('张标签')}）——${tail}`)
 }
 /** 多仓库入库拆完:重载列表(明细行已按仓库拆开,必须重新取数才看得到) */
 async function onPurInMultiWhSaved() {

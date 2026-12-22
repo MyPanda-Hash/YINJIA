@@ -12,8 +12,8 @@
      口径:
        · 选单与合单生单共用 MergePickDocsDialog(mode=delivery):不过滤已完成,可继续「选择单据」补单;
        · 页面按**订单分组**(图三同款):每张单一段表头 + 明细,单头/行首都有「叉」可删;
-       · 赠品数量在弹窗里按行手填;**纸上把赠品拆成独立一行**(不再占「赠品数量」列);
-       · 只管无金额版式(送货单);默认数量 = 每行「订单数量」,可改;**不设打印额度上限**;
+       · 赠品数量在弹窗里按行手填(**2026-12-22 保留**);**纸上把赠品拆成独立一行**(不再占「赠品数量」列);
+       · 只管无金额版式(送货单);默认数量 = 每行「订单数量」,可改;**不允许超送,上限=订单数量**(已送/已退回/已打印滚动扣减,赠品不占上限);
        · 先落库再出纸(服务端逐单落无金额快照),出纸失败逐张作废。
       ============================================================================ -->
 <template>
@@ -147,7 +147,8 @@
  * 合单送货单弹窗(2026-12-07)。
  *
  * <p>与单张 PurchaseOrderPrintDialog 的差别:输入是**多张采购订单**(选单弹窗传进来的单据快照),
- * 输出是**一张纸**;打印数量不按「剩余可打」封顶(2026-12-07 用户口径),已送/已打印/剩余可打仅作参考列。
+ * 输出是**一张纸**;2026-12-22 起不允许超送:打印数量按「订单数量 − 已送 + 已退回 − 已打印」封顶,
+ * 赠品数量照旧手填、不占该上限。
  *
  * <p>赠品数量是**手填**(用户 2026-12-07 拍板:打印前按行填,随纸打印),不填 = 0;
  * 赠品不计价,只并入数量合计;纸上由 printPuDeliveryNoteMerged 拆成独立行。
@@ -262,13 +263,9 @@ function defaultQtyOf(row) {
   const cap = Number(row?.['剩余可打'] || 0)
   return Math.min(orderQty, Number.isFinite(cap) ? cap : 0)
 }
-/** 打印限额状态(2026-12-15):后端 /puPrint/quotas 的 限额;送货单(无金额)对所有账号限额 */
+/** 打印限额状态(2026-12-15):后端 /puPrint/quotas 的 限额;送货单(无金额)对所有账号限额(2026-12-22 起不允许超送,上限=订单数量) */
 const printLimited = computed(() => docs.value.some((d) => d.limit === true))
-const limitTip = computed(() => {
-  const ratio = docs.value.find((d) => Number(d.ratio) > 0)?.ratio || docs.value.find((d) => d.limit)?.ratio || 0
-  const pct = Math.round(Number(ratio) * 10000) / 100
-  return tt('打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」').replace('{n}', pct)
-})
+const limitTip = computed(() => tt('送货单打印数量不能超过订单数量（不超送，赠品数量照常填写）'))
 /** 数量改完:按行精度向下取整;限额时再夹到剩余可打 */
 function onQtyChange(row) {
   const v = Number(row['本次数量'])
@@ -324,7 +321,7 @@ async function quotaInfoOf(orderNo) {
  * 一张订单的打印行。
  * 【2026-12-07 用户口径「整单完成才需要过滤；行明细的已完成不需要显示，也不做行过滤」】
  * 行全部列出;默认数量 = 订单数量。`剩余可打` 只作参考,不再卡打印数量。
- * 2026-12-15:送货单(限额=true,所有账号)默认数量 = min(订单数量, 剩余可打),并允许按剩余可打封顶。
+ * 2026-12-22:送货单(限额=true,所有账号)不允许超送,默认数量 = min(订单数量, 剩余可打),并按剩余可打封顶。
  */
 function linesOf(raw, info) {
   const orderNo = docNoOf(raw)
@@ -465,7 +462,7 @@ async function confirm() {
   if (!pickedRows.value.length) return ElMessage.warning(tt('请至少勾选一行明细'))
   const bad = pickedRows.value.filter((r) => !(Number(r['本次数量']) > 0))
   if (bad.length) return ElMessage.warning(tt('本次送货数量必须大于 0（不打印的行请取消勾选）'))
-  // 2026-12-15:送货单按供应商权限配置的最高超额比例封顶(所有账号)
+  // 2026-12-22:送货单不允许超送,上限 = 订单数量(按 剩余可打 滚动扣减)
   const over = pickedRows.value.filter(
     (r) => r['限额'] && Number(r['本次数量']) > Number(r['剩余可打']) + 1e-6)
   if (over.length) return ElMessage.warning(`${tt('本次数量超出该行可打印余量')} · ${tt('行号')} ${over[0]['行号']}`)

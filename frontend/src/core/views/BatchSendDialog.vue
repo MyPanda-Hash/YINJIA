@@ -151,13 +151,13 @@
            批次号 = 材料码上的号、数量 = 打印数量、已送 = 已生单量、剩余 = 未生单量;
            用它生单后该行**仍留在列表里**但标「已生单」、剩余归 0、勾选框禁用。
            ⚠ 默认**不勾**它(隔离 ⇒ 要用户显式勾才与生单发生关系)。
-           2026-12-16 口径(最终):**都是已打印** ⇒ 同一物料勾几个批号都行,按号**各出一条明细行**;
-           但只要这些已打印里**混进这一行的未打印量**,同一物料多批号就**拒绝**(请先把已打印的送掉);
+           2026-12-22 口径:已打印行仍按标签号、按号**各出一条明细行**;
+           同一物料多批号又带未打印量 ⇒ **未打印量按顶部批次号(默认当天号,可改)另出一行**;
            **一个物料只有一个批号**时 ⇒ 未打印量**并入这一批**、号取标签号。 -->
       <div v-if="printedRows.length" class="bsd-printed">
         <div class="bsd-printed-title">
           {{ tt('已打印待生单') }}
-          <span class="bsd-tip">{{ tt('勾选即按该行自己的批次号生单（标签上的号原样沿用；同一物料多批号可各出一行，但不能同时带未打印量）') }}</span>
+          <span class="bsd-tip">{{ tt('勾选即按该行自己的批次号生单（标签上的号原样沿用；同一物料多批号各出一行；未打印量用顶部批次号另出一行，默认当天号可改）') }}</span>
           <span class="bsd-tip">{{ tt('同一行号已打印的批次已汇总，点击行号展开看明细') }}</span>
         </div>
         <!-- 已打印层(2026-12-17 用户口径「已打印的相同行号能不能先做个汇总,有个扩展点击可以看所有的详情」):
@@ -322,7 +322,7 @@ const batches = ref([])
 /**
  * 本次生单的批次号(2026-12-16 用户口径「先预填这次生单的批次号是多少,可以修改打印生单都一样」):
  * **预填 + 可改**。只对**未打印量**生效 —— 已打印行永远沿用标签上的号(纸上已经印了,系统只能服从),
- * 混着送也在后端被拦(见 confirm() 的混单校验与 PushGenerateHandler.assertNoMixedUnprinted)。
+ * 混着送时未打印量按这个号另出一行(后端 applyMaterialBatchGroups)。
  */
 const batchNo = ref('')
 /** 两层共用一个「本次送料数量」映射:行键唯一(隔离行是 `...#行id@打印行id`),不会撞 */
@@ -617,8 +617,9 @@ function clearAll() {
 async function confirm() {
   // 只有"已勾选 且 数量 > 0"的行才生单(2026-09-21 修复:此前只按数量过滤、勾选形同虚设)
   // **两层各自取勾选**:上层原行 + 下层已打印行;行键自带身份(`...#行id@打印行id` 就是隔离行)。
-  // 批次号(2026-12-16):顶部那个号**只管未打印量**;勾了某物料的已打印行 ⇒ 该物料的未打印量沿用标签号
-  // (后端 applyMaterialBatchGroups 统一处理);同一物料出现多个已打印号 ⇒ 后端直接拒。
+  // 批次号(2026-12-22):顶部那个号**只管未打印量**;勾了某物料的已打印行 ⇒ 未打印量沿用标签号
+  // (该物料只有一个已打印号时,后端 applyMaterialBatchGroups 统一处理);
+  // 同一物料出现多个已打印号时,未打印量按顶部批次号(默认当天号,可改)另出一行。
   const lines = [
     ...buildBatchSendLines(rows.value, pickedKeys.value, qtyOf),
     ...buildBatchSendLines(printedRows.value, printedKeys.value, qtyOf),
@@ -647,8 +648,8 @@ async function confirm() {
   }
   saving.value = true
   try {
-    // 2026-12-16:batchNo = 顶部那个**预填可改**的号,后端只给未打印量用
-    // (勾了某物料的已打印行 ⇒ 该物料用标签号;同一物料多个已打印号 ⇒ 后端拒)。
+    // 2026-12-22:batchNo = 顶部那个**预填可改**的号,后端只给未打印量用
+    // (同一物料只有一个已打印号时未打印量并入标签号;多个已打印号时未打印量按这个号另出一行)。
     const res = await engine.batchFlowGenerate({
       sourcePanel: props.sourcePanel, targetPanel: props.targetPanel, sourceNo: props.sourceNo,
       overRatio: ratio.value, lines,

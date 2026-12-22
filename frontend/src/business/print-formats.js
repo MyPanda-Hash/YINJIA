@@ -314,6 +314,20 @@ function puSignHtml(supplierName, buyer) {
 }
 
 /**
+ * 同一张纸一次出 copies 份(2026-12-22 用户口径「图三可以补打印几张」):
+ * 只重复 <body> 内容、样式只留一份,每份之间强制分页;copies ≤ 1 原样返回(旧调用零变化)。
+ */
+function repeatSheetHtml(html, copies) {
+  const n = Math.max(1, Math.min(50, Math.trunc(Number(copies) || 1)))
+  if (n <= 1) return html
+  const at = html.lastIndexOf('</style>')
+  const head = at >= 0 ? html.slice(0, at + '</style>'.length) : ''
+  const body = at >= 0 ? html.slice(at + '</style>'.length) : html
+  const br = '<div style="break-after:page;page-break-after:always"></div>'
+  return head + Array.from({ length: n }, () => body).join(br)
+}
+
+/**
  * 银嘉采购订单
  * @param doc  头数据(单据编号/单据日期/供应商编码/供应商/付款方式)
  * @param lines 行数据(物料编码/物料名称/规格型号/单价/单位/数量/金额/预计到货日期/备注/税率%)
@@ -356,7 +370,8 @@ export function printPuOrder(doc, lines, opts) {
     + puSignHtml(doc['供应商'] || doc['供应商名称'], opts && opts.buyer)
   // 返回「是否真的交给打印层」:打印弹窗据此决定关窗,还是留在窗里让用户重试
   // (2026-11-07 采购订单打印弹窗)
-  const ok = printInPage('银嘉采购订单-' + (doc['单据编号'] || doc['单号'] || doc['编号'] || ''), body, opts)
+  const ok = printInPage('银嘉采购订单-' + (doc['单据编号'] || doc['单号'] || doc['编号'] || ''),
+    repeatSheetHtml(body, opts?.copies), opts)
   if (!ok) alert(PRINT_FAIL_MSG)
   return ok
 }
@@ -408,7 +423,7 @@ export function deliveryNoteHtml(doc, lines, opts) {
 
 function printDelivery(doc, lines, opts, prefix) {
   const title = prefix + (doc['单据编号'] || doc['单号'] || doc['编号'] || '')
-  const ok = printInPage(title, deliveryNoteHtml(doc, lines, opts), opts)
+  const ok = printInPage(title, repeatSheetHtml(deliveryNoteHtml(doc, lines, opts), opts?.copies), opts)
   if (!ok) alert(PRINT_FAIL_MSG)
   return ok
 }

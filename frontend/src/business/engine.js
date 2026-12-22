@@ -697,8 +697,8 @@ export async function puLabelPrint(payload) {
  * 只返回 undefined ⇒ 界面弹「已重打(第 undefined 次) undefined」,用户以为打成功了。
  * 严格版在 code≠200 时抛出,走 catch 显示真实原因。
  */
-export async function puLabelReprint(docNo) {
-  return unwrapStrict(await request.post('/px/puLabel/reprint', { docNo }))
+export async function puLabelReprint(docNo, copies = 1) {
+  return unwrapStrict(await request.post('/px/puLabel/reprint', { docNo, copies }))
 }
 
 /** 该单据的批次号是否因"来自材料码打印明细"而**不可修改**(含草稿态;前端据此把单头批次号渲染成只读) */
@@ -741,9 +741,9 @@ export async function puPrintSave(payload) {
   return unwrapStrict(await request.post('/px/puPrint/print', payload))
 }
 
-/** 重打:同一张打印记录原样再打一遍(只累加打印次数,不新增记录) */
-export async function puPrintReprint(docNo) {
-  return unwrapStrict(await request.post('/px/puPrint/reprint', { docNo }))
+/** 重打/补打:同一张打印记录原样再打 copies 份(默认 1;只累加打印次数,不新增记录) */
+export async function puPrintReprint(docNo, copies = 1) {
+  return unwrapStrict(await request.post('/px/puPrint/reprint', { docNo, copies }))
 }
 
 /** 作废打印记录(软删):报表打印不占用订单量,没有预约要释放 */

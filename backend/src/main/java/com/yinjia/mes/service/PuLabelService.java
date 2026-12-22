@@ -70,9 +70,8 @@ public class PuLabelService {
     private final FormNoService formNoService;
     private final BatchService batchService;
     /**
-     * 供应商权限配置里的「最高超额比例」(2026-12-15)。
-     * 材料码打印按它封顶:供应商账号用账号覆盖→全局默认,内部账号用全局默认
-     * (同日第二轮用户口径「内部账号也做限制」;不再吃 receive_over_ratio)。
+     * 供应商门户服务:用于「按历史送货单打材料码」时认会话供应商(归属核对)。
+     * 打印上限已不再从它取比例 —— 2026-12-22 起固定不允许超送(上限=订单数量)。
      */
     private final SupplierPortalService supplierPortal;
 
@@ -84,9 +83,9 @@ public class PuLabelService {
         this.supplierPortal = supplierPortal;
     }
 
-    /** 当前会话生效的最高超额比例(所有账号都有;供应商账号可被账号覆盖) */
+    /** 当前生效的最高超额比例:固定 0(2026-12-22 起供应商打印不允许超送,打印上限=订单数量) */
     private double printOverRatio() {
-        return supplierPortal.currentPrintOverRatio();
+        return 0d;
     }
 
     // ==================== ① 打印弹窗取数 ====================
@@ -131,7 +130,7 @@ public class PuLabelService {
             double printed = mine.stream().filter(r -> !isSupplement(r)).mapToDouble(r -> num(r.get("打印数量"))).sum();
             double marked = mine.stream().filter(PuLabelService::isSupplement)
                     .mapToDouble(r -> num(r.get("打印数量"))).sum();              // 已补登打印量
-            double allowed = batchService.overAllowance(qty, used, ret, ratio, nd);   // 该行还能收多少(含超送)
+            double allowed = batchService.overAllowance(qty, used, ret, ratio, nd);   // 该行还能收多少(2026-12-22 起不允许超送)
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", lineId);
             row.put("行号", it.get("行号"));
@@ -522,7 +521,7 @@ public class PuLabelService {
                 double cap = UnitPrecision.floorTo(allowed - others, nd);
                 if (qty > cap + 0.000001) {
                     over.add("第 " + str(line.get("行号")) + " 行:本次打印 " + trim(qty) + " 超出可打印量 " + trim(cap)
-                            + "(订单数量 " + trim(orderQty) + " ×(1+超送比例 " + Math.round(ratio * 100) + "%)− 已送 "
+                            + "(不允许超送:订单数量 " + trim(orderQty) + " − 已送 "
                             + trim(used) + " + 已退回 " + trim(ret) + " − 其它打印记录已预约 "
                             + trim(others) + ")");
                     continue;
@@ -603,12 +602,24 @@ public class PuLabelService {
      *
      * <p>**不新增任何预约** —— 这正是原先"复用同一张头"承担的语义(重打不重复占量),
      * 改成"一次一行一张单"之后必须由本入口承担,否则重打会被当成新打印而重复扣量。
-     * 返回该单的行(物料/规格/数量),前端据此重新出纸。已作废的单不能重打。
+     * 返回该单的行(物料/规格/数量/每箱数量),前端据此重新出纸(含尾箱)。
+     * 已作废的单不能重打。
      */
     @Transactional
     public Map<String, Object> reprint(String docNo, String user) {
+        return reprint(docNo, user, 1);
+    }
+
+    /**
+     * 重打/补打(2026-12-22 用户口径):同一张材料码打印单一次补打 copies 份(1~50),
+     * 打印次数累加 copies;纸面仍按每箱数量摊卡(尾箱数量低于每箱数量时单独一张),
+     * 不新增预约、不改行数量/批次号。
+     */
+    @Transactional
+    public Map<String, Object> reprint(String docNo, String user, int copies) {
         String no = str(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少打印单号");
+        int n = copies <= 0 ? 1 : Math.min(copies, 50);
         Map<String, Object> head = firstRow("SELECT TOP 1 [采购订单号] AS orderNo, [批次号] AS batchNo,"
                 + " [供应商编码] AS supplierCode, CONVERT(varchar(10),[生产日期],120) AS prodDate"
                 + " FROM bd_pu_label WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
@@ -621,8 +632,8 @@ public class PuLabelService {
         if (lines.isEmpty()) throw new IllegalStateException("该打印单没有存活行,无法重打:" + no);
         for (Map<String, Object> l : lines) l.put("每箱数量", num(l.get("每箱数量")));   // null → 0(未填)
         jdbc.update("UPDATE bd_pu_label SET [打印人] = ?, [打印时间] = SYSDATETIME(),"
-                + " [打印次数] = ISNULL([打印次数],0) + 1, asp_user2 = ?, asp_time2 = SYSDATETIME()"
-                + " WHERE [单据编号] = ?", user, user, no);
+                + " [打印次数] = ISNULL([打印次数],0) + ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                + " WHERE [单据编号] = ?", user, n, user, no);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", no);
         out.put("批次号", head.get("batchNo"));
@@ -630,6 +641,7 @@ public class PuLabelService {
         out.put("采购订单号", head.get("orderNo"));
         out.put("供应商编码", str(head.get("supplierCode")));
         out.put("打印次数", (int) num(firstRow("SELECT ISNULL([打印次数],0) AS t FROM bd_pu_label WHERE [单据编号]=?", no).get("t")));
+        out.put("本次份数", n);
         out.put("lines", lines);
         return out;
     }
@@ -705,8 +717,9 @@ public class PuLabelService {
             heads.put(no, head);
         }
         // ① 供应商会话:只能给自己供应商的送货单打码(防猜单号越权);
-        // ② 材料码数量按「供应商权限配置」里的最高超额比例封顶(2026-12-15;
-        //    同日第二轮「内部账号也做限制」⇒ 所有账号都按该比例封顶)。
+        // ② 2026-12-22 用户口径「供应商打印材料码必须根据送货单来打印」:数量就取送货单行
+        //    (送货单本身在打印时已按订单数量封顶),不再拿订单剩余可打二次卡 —— 否则单据已送/已收后,
+        //    历史送货单会因「剩余可打=0」而打不出材料码。
         String sessionSupplier = supplierPortal.currentSupplierCode();
         if (sessionSupplier != null && sessionSupplier.isEmpty()) {
             throw new org.springframework.security.access.AccessDeniedException("供应商账号已停用,请联系采购部");
@@ -718,7 +731,6 @@ public class PuLabelService {
                 }
             }
         }
-        double limitRatio = printOverRatio();
         LocalDate prod = parseDate(prodDate);
         // ② 取所选单的全部行(键 = 送货单号 + 行id —— 同一订单行可能被两张送货单各送一次)
         String in = String.join(",", java.util.Collections.nCopies(docs.size(), "?"));
@@ -748,10 +760,8 @@ public class PuLabelService {
             picks.addAll(rows);
         }
         List<String> over = new ArrayList<>();
-        // 限额用的缓存(按订单取一次):对应采购订单行、已送量、已退回量
+        // 对应采购订单行存在性缓存(只校验行还在,不再拿订单剩余可打卡送货单数量)
         Map<String, Map<String, Object>> orderLineCache = new HashMap<>();
-        Map<String, Map<String, Double>> limitSentCache = new HashMap<>();
-        Map<String, Map<String, Double>> limitRetCache = new HashMap<>();
         // ④ 逐行落库(每行一张材料码打印单;单头带来源送货单号)
         List<Map<String, Object>> outRows = new ArrayList<>();
         List<String> docNos = new ArrayList<>();
@@ -792,30 +802,13 @@ public class PuLabelService {
                 String orderLineKey = orderNo + "|" + lineId;
                 Map<String, Object> ol = orderLineCache.get(orderLineKey);
                 if (ol == null) {
-                    ol = firstRow("SELECT [数量] AS qty, [单位] AS unit, [行号] AS [lineNo] FROM bl_pu_order"
+                    ol = firstRow("SELECT id FROM bl_pu_order"
                             + " WHERE id = ? AND [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", lineId, orderNo);
                     if (ol == null) {
                         over.add("送货单 " + docNo + " 第 " + lineNo + " 行:对应采购订单行不存在或已作废,不能打印材料码");
                         continue;
                     }
                     orderLineCache.put(orderLineKey, ol);
-                }
-                int nd = batchService.unitDecimals(str(ol.get("unit")));
-                Map<String, Double> sent = limitSentCache.computeIfAbsent(orderNo,
-                        k -> batchService.sentByLineKey(PANEL, k));
-                Map<String, Double> rets = limitRetCache.computeIfAbsent(orderNo,
-                        k -> batchService.returnedByOrderLine(k));
-                double used = sent.getOrDefault(orderNo + "#" + lineId, 0d);
-                double ret = rets.getOrDefault(BatchService.normLineNo(str(ol.get("lineNo"))), 0d);
-                double orderQty = num(ol.get("qty"));
-                double allowed = BatchService.overAllowance(orderQty, used, ret, limitRatio, nd);
-                // lineUsed == 0(上面刚核对)⇒ 这一行还没有任何存活材料码,累计可打量就是 allowed
-                if (qty > allowed + 0.000001) {
-                    over.add("送货单 " + docNo + " 第 " + lineNo + " 行:送货数量 " + trim(qty)
-                            + " 超出可打印材料码数量 " + trim(allowed) + "(订单数量 " + trim(orderQty)
-                            + " ×(1+最高超额比例 " + Math.round(limitRatio * 100) + "%)− 已送 "
-                            + trim(used) + " + 已退回 " + trim(ret) + ")");
-                    continue;
                 }
             }
             String labelDoc = formNoService.next(PREFIX, user);

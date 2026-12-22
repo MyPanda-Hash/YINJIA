@@ -73,10 +73,12 @@ public class PuPrintService {
      */
     private final BatchService batchService;
     /**
-     * 供应商权限配置里的「最高超额比例」(2026-12-15)。
-     * 送货单(无金额)按它封顶 —— 供应商账号用账号覆盖→全局默认,内部账号用全局默认;
+     * 2026-12-22 用户口径「供应商打印不能设置超送,必须等于订单数量,赠品保留」:
+     * 送货单(无金额)的打印上限固定 = 订单数量(不再乘 1+最高超额比例)。
      * 有金额版式仍按 2026-12-07 口径不设额度。
+     * (构造参数 supplierPortal 保留仅为兼容既有探针/调用方,打印已不再从它取比例。)
      */
+    @SuppressWarnings("unused")
     private final SupplierPortalService supplierPortal;
 
     public PuPrintService(JdbcTemplate jdbc, FormNoService formNoService, BatchService batchService,
@@ -87,9 +89,9 @@ public class PuPrintService {
         this.supplierPortal = supplierPortal;
     }
 
-    /** 当前会话生效的最高超额比例(所有账号都有;供应商账号可被账号覆盖) */
+    /** 当前生效的最高超额比例:固定 0(不允许超送,打印上限=订单数量) */
     private double printOverRatio() {
-        return supplierPortal.currentPrintOverRatio();
+        return 0d;
     }
 
     // ==================== ① 已打印记录(弹窗反查) ====================
@@ -118,8 +120,8 @@ public class PuPrintService {
      * 每行的「剩余可打」—— 2026-11-09 用户口径:
      * 「打印的时候没有和材料码一样考虑到超送问题」→「和材料码一样,这些都要有」(截图:订单数量/已送/已打印/剩余可打)。
      *
-     * <p>口径与材料码弹窗**同一套**:
-     * <pre>剩余可打 = 订单数量 + floor(订单数量 × 超送比例, 单位精度) − 已送 + 已退回 − 已打印</pre>
+     * <p>口径与材料码弹窗**同一套**(2026-12-22 起不允许超送,比例固定 0):
+     * <pre>剩余可打 = 订单数量 − 已送 + 已退回 − 已打印</pre>
      * 其中:
      * <ul>
      *   <li>已送 / 已退回 取 {@link BatchService#sentByLineKey} / {@link BatchService#returnedByOrderLine} —— 与材料码同源;</li>
@@ -128,11 +130,12 @@ public class PuPrintService {
      *   <li><b>按版式隔离(2026-11-09 用户口径「有金额和无金额切换打印同一个不一样,不要有版本限制」)</b>:
      *       「已打印」只统计**同一打印版式**的记录 —— 有金额与无金额是两张不同的纸,
      *       各打各的额度,打无金额不会吃掉有金额的剩余可打(反之亦然);</li>
-     *   <li>超送量按该行计量单位向下取整(个/卷=整数、kg/米=3 位),负数归 0。</li>
+     *   <li>上限按该行计量单位精度向下取整(个/卷=整数、kg/米=3 位),负数归 0。</li>
+     *   <li>不允许超送(2026-12-22 用户口径):超送比例固定 0,上限就是订单数量(滚动扣减已送/已退回/已打印)。</li>
      * </ul>
      *
      * @param format {@link #FMT_AMOUNT} / {@link #FMT_NO_AMOUNT};null/空 = 不按版式隔离(汇总全部版式)
-     * @return { 超送比例: 0.15, 打印版式: ..., lines: [{采购订单行id, 行号, 单位, 小数位数, 订单数量,
+     * @return { 超送比例: 0, 打印版式: ..., lines: [{采购订单行id, 行号, 单位, 小数位数, 订单数量,
      *          已送数量, 已退回数量, 已打印数量, 剩余可打, 可打印上限}] }
      */
     public Map<String, Object> quotas(String orderNo, String format) {
@@ -192,7 +195,7 @@ public class PuPrintService {
     }
 
     /**
-     * 额度行(带指定比例):比例 = 供应商权限配置的最高超额比例(供应商账号可覆盖;内部账号用全局默认)。
+     * 额度行(带指定比例):2026-12-22 起调用方一律传 0(不允许超送,上限=订单数量)。
      */
     private List<Map<String, Object>> quotaRows(String orderNo, String format, double ratio) {
         String no = str(orderNo);
@@ -273,7 +276,7 @@ public class PuPrintService {
     }
 
     /**
-     * 打印主逻辑(单张订单)。
+     * 打印主逻辑(单张订单;合单/互打共用):打印限额固定按订单数量,不允许超送。
      *
      * @param linkTwin 是否做「有金额 ↔ 无金额」互相对应(单张打印要;合单送货单不要 ——
      *                 合单是几张订单各落一份无金额记录,不该跟别的纸配成一对)
@@ -300,12 +303,11 @@ public class PuPrintService {
         Map<Integer, Map<String, Object>> byId = new LinkedHashMap<>();
         for (Map<String, Object> l : orderLines) byId.put((int) num(l.get("id")), l);
 
-        // 打印送货单(无金额)最高超额比例(2026-12-15 用户口径):
-        // 「供应商采购订单打印送货单和材料码(在供应商权限配置里面设置)只能超额打20%」
-        // + 同日第二轮「内部账号也做限制」⇒ **所有账号**的无金额版式都封顶
-        // (供应商账号用账号覆盖→全局默认,内部账号用全局默认);有金额版式仍不设额度。
+        // 打印送货单(无金额)封顶 = 订单数量(2026-12-22 用户口径「供应商打印不能设置超送,
+        // 必须等于订单数量,赠品保留」):**所有账号**的无金额版式都不允许超送,
+        // 不再读取/使用「最高超额比例」;有金额版式仍不设额度。赠品数量照旧单独计、不占本上限。
         boolean printLimit = FMT_NO_AMOUNT.equals(fmt);
-        double ratio = printOverRatio();
+        double ratio = printOverRatio();   // 固定 0
         Map<String, Double> limitSent = null;
         Map<String, Double> limitReturned = null;
         Map<Integer, Double> limitPrinted = null;
@@ -341,7 +343,7 @@ public class PuPrintService {
             // 打印数量不再按「剩余可打」封顶(仍必须 > 0);已送/已打印/剩余可打仅作弹窗参考列。
             double orderQty = num(line.get("数量"));
             if (printLimit) {
-                // 送货单:累计打印量(同版式存活记录)不得超「订单数量 ×(1+最高超额比例) − 已送 + 已退回」。
+                // 送货单:累计打印量(同版式存活记录)不得超「订单数量 − 已送 + 已退回」;不允许超送。
                 int nd = batchService.unitDecimals(str(line.get("单位")));
                 String lno = str(line.get("行号"));
                 double used = limitSent.getOrDefault(no + "#" + lineId, 0d);
@@ -351,8 +353,8 @@ public class PuPrintService {
                 double remain = UnitPrecision.floorTo(Math.max(0d, allowed - printedQty), nd);
                 if (qty > remain + 0.000001) {
                     throw new IllegalArgumentException("第 " + lno + " 行:本次送货数量 " + fmtNum(qty)
-                            + " 超出可打印量 " + fmtNum(remain) + "(订单数量 " + fmtNum(orderQty)
-                            + " ×(1+最高超额比例 " + Math.round(ratio * 100) + "%)− 已送 " + fmtNum(used)
+                            + " 超出可打印量 " + fmtNum(remain) + "(不允许超送:订单数量 " + fmtNum(orderQty)
+                            + " − 已送 " + fmtNum(used)
                             + " + 已退回 " + fmtNum(ret) + " − 已打印 " + fmtNum(printedQty) + ")");
                 }
             }
@@ -602,8 +604,19 @@ public class PuPrintService {
      */
     @Transactional
     public Map<String, Object> reprint(String printNo, String user) {
+        return reprint(printNo, user, 1);
+    }
+
+    /**
+     * 重打/补打(2026-12-22 用户口径「图三可以补打印几张」):
+     * 同一张打印记录一次补打 {@code copies} 份(1~50),打印次数累加 copies,
+     * 纸面内容仍是落库快照;不新增记录、不改数量/金额。
+     */
+    @Transactional
+    public Map<String, Object> reprint(String printNo, String user, int copies) {
         String no = str(printNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少打印记录单号");
+        int n = copies <= 0 ? 1 : Math.min(copies, 50);
         Map<String, Object> head = firstRow(
                 "SELECT [采购订单号] AS 采购订单号, [打印版式] AS 打印版式, ISNULL([供应商编码],N'') AS 供应商编码,"
                         + " CONVERT(varchar(10),[送货日期],23) AS 送货日期, [送货地址] AS 送货地址"
@@ -612,8 +625,8 @@ public class PuPrintService {
         List<Map<String, Object>> lines = linesOf(no);
         if (lines.isEmpty()) throw new IllegalStateException("该打印记录没有存活行,无法重打:" + no);
         jdbc.update("UPDATE " + HEAD + " SET [打印人] = ?, [打印时间] = SYSDATETIME(),"
-                + " [打印次数] = ISNULL([打印次数],0) + 1, asp_user2 = ?, asp_time2 = SYSDATETIME()"
-                + " WHERE [单据编号] = ?", user, user, no);
+                + " [打印次数] = ISNULL([打印次数],0) + ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                + " WHERE [单据编号] = ?", user, n, user, no);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", no);
         out.put("采购订单号", head.get("采购订单号"));
@@ -622,7 +635,8 @@ public class PuPrintService {
         out.put("送货地址", head.get("送货地址"));
         Map<String, Object> counts = firstRow("SELECT ISNULL([打印次数],0) AS t, ISNULL([数量合计],0) AS q,"
                 + " [金额合计] AS a, ISNULL([行数],0) AS n FROM " + HEAD + " WHERE [单据编号] = ?", no);
-        out.put("打印次数", counts == null ? 1 : (int) num(counts.get("t")));
+        out.put("打印次数", counts == null ? n : (int) num(counts.get("t")));
+        out.put("本次份数", n);
         out.put("数量合计", counts == null ? 0d : round4(num(counts.get("q"))));
         out.put("金额合计", counts == null ? null : counts.get("a"));
         out.put("行数", counts == null ? lines.size() : (int) num(counts.get("n")));

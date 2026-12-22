@@ -115,7 +115,11 @@ test('8) double click a row enters the print dialog (no purchase-order jump, 202
 test('历史送货单初打与补打均交给所选纸型，重打请求按接口传 docNo', () => {
   const dialog = readFileSync(new URL('../../views/scm/DeliveryNoteLabelDialog.vue', import.meta.url), 'utf8')
   assert.ok(dialog.includes('<LabelPaperSelect v-model="paper"'))
-  assert.ok(dialog.includes("request.post('/px/puLabel/reprint', { docNo: no })"))
+  assert.ok(dialog.includes("request.post('/px/puLabel/reprint', { docNo: no, copies })"), '重打请求带份数(默认 1)')
+  // 作废与重打同接口口径：后端 puLabel/void 只认 docNo（按打印单号收文档键），
+  // 传「单据编号」会落成空值 ⇒ 供应商在历史送货单弹窗作废报「缺少打印单号」。
+  assert.ok(dialog.includes("request.post('/px/puLabel/void', { docNo: no })"), '作废请求按接口传 docNo')
+  assert.ok(!dialog.includes("request.post('/px/puLabel/void', { 单据编号: no })"), '作废不得传「单据编号」键')
   assert.ok(dialog.includes('printProductCards(cards, { paper: paper.value })'))
   assert.equal(dialog.split('await printResult(').length, 3)
 })

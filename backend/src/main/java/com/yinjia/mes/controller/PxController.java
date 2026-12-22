@@ -262,14 +262,24 @@ public class PxController {
         return ApiResult.ok(puLabel.print(orderNo, batchNo, prodDate, sourcePrintNo, lines, currentUser()));
     }
 
-    /** 重打:同一张打印单原样再打一遍(只累加打印次数,不新增预约) */
+    /** 重打/补打:同一张打印单原样再打 copies 份(默认 1;只累加打印次数,不新增预约) */
     @PostMapping("/puLabel/reprint")
     public ApiResult<Map<String, Object>> puLabelReprint(@RequestBody Map<String, Object> body) {
         String docNo = String.valueOf(body.getOrDefault("docNo", ""));
         // 2026-10-29:供应商弹窗里就有「重打」按钮,故与 dialog/print 同一套闸门
         // (内部按 PU_ORDER 的修改权;供应商按**打印单归属**,只能动自己订单下的打印记录)
         requireMaterialLabelAccessByLabelDoc(docNo);
-        return ApiResult.ok(puLabel.reprint(docNo, currentUser()));
+        int copies = 1;
+        Object raw = body.get("copies");
+        if (raw != null && !String.valueOf(raw).isBlank()) {
+            try {
+                copies = Integer.parseInt(String.valueOf(raw).trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("补打份数格式不正确");
+            }
+            if (copies < 1 || copies > 50) throw new IllegalArgumentException("补打份数应在 1~50 之间");
+        }
+        return ApiResult.ok(puLabel.reprint(docNo, currentUser(), copies));
     }
 
     /**
@@ -427,12 +437,22 @@ public class PxController {
         return ApiResult.ok(puPrint.twinPrint(docNo, currentUser(), body));
     }
 
-    /** 重打:同一张打印记录原样再打一遍(只累加打印次数,不新增记录) */
+    /** 重打/补打:同一张打印记录原样再打 copies 份(默认 1;只累加打印次数,不新增记录) */
     @PostMapping("/puPrint/reprint")
     public ApiResult<Map<String, Object>> puPrintReprint(@RequestBody Map<String, Object> body) {
         String docNo = String.valueOf(body.getOrDefault("docNo", ""));
         requirePrintRecordAccessByPrintDoc(docNo);
-        return ApiResult.ok(puPrint.reprint(docNo, currentUser()));
+        int copies = 1;
+        Object raw = body.get("copies");
+        if (raw != null && !String.valueOf(raw).isBlank()) {
+            try {
+                copies = Integer.parseInt(String.valueOf(raw).trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("补打份数格式不正确");
+            }
+            if (copies < 1 || copies > 50) throw new IllegalArgumentException("补打份数应在 1~50 之间");
+        }
+        return ApiResult.ok(puPrint.reprint(docNo, currentUser(), copies));
     }
 
     /** 作废打印记录(软删;报表打印不占用订单量,没有预约要释放) */
