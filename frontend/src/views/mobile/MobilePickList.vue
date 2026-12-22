@@ -1,4 +1,4 @@
-<!-- 仓库发料只处理生产已提交的请领单。扫码定位台账后进入明细，分轮登记实发。 -->
+<!-- 工单请领和其他领料独立发放。原生扫码回调由本页统一分发。 -->
 <template>
   <div class="mp">
     <div class="mp-top">
@@ -6,13 +6,26 @@
         <span class="mp-title">{{ tt('仓库发料') }}</span>
         <span v-if="baseUrl" class="mp-base" :title="baseUrl">{{ baseUrl }}</span>
       </div>
-      <span class="mp-sub">{{ tt('扫码定位 → 扫物料 → 分次发料') }}</span>
+      <span class="mp-sub">{{ tt(otherMode ? '选择申请单后扫码发料' : '扫码定位 → 扫物料 → 分次发料') }}</span>
       <!-- 刷新(2026-11-01):keep-alive 会保留旧实例,别处改了状态后本页要靠它拉最新 -->
-      <el-button class="mp-refresh" size="small" :loading="listLoading" @click="refreshAll">
+      <el-button class="mp-refresh" size="small" :loading="otherMode ? otherPage?.loading : listLoading"
+        :disabled="pageLocked" @click="refreshAll">
         {{ tt('刷新') }}
       </el-button>
     </div>
 
+    <div class="mp-modes" role="group" :aria-label="tt('仓库发料')">
+      <button type="button" :aria-pressed="!otherMode" :disabled="pageLocked" @click="otherMode = false">
+        {{ tt('按工单发料') }}
+      </button>
+      <button type="button" :aria-pressed="otherMode" :disabled="pageLocked" @click="otherMode = true">
+        {{ tt('其他领料申请') }}
+      </button>
+    </div>
+    <OtherPickIssue v-show="otherMode" ref="otherPage" :active="otherMode" :camera="nativeScan"
+      :key="JSON.stringify([user.factory?.code, user.account])" @scan="scanInto" />
+
+    <template v-if="!otherMode">
     <div v-if="errText" class="mp-err mp-err-top">{{ errText }}</div>
     <div v-if="okText" class="mp-ok mp-err-top">{{ okText }}</div>
 
@@ -143,20 +156,33 @@
     <PickKindDialog v-model="kindVisible" :docs="kindDocs" @pick="(d) => openDoc(d.id)" />
     <PickRecallNotice :busy="listLoading || locateLoading || kindVisible || scanPending"
       @open="openDoc" @reload="loadList" @visible="recallOpen = $event" />
+    </template>
   </div>
 </template>
 
 <script setup>
-import { onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useUserStore } from '@/stores/user'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { fmtQty, locateQueryOf, issueState } from '@/business/mobilePick'
 import { focusScanNow } from '@/business/scanFocus'
 import PickKindDialog from './PickKindDialog.vue'
 import PickRecallNotice from './PickRecallNotice.vue'
+import OtherPickIssue from './OtherPickIssue.vue'
 
 const router = useRouter()
+const user = useUserStore()
+const otherMode = ref(false)
+const otherPage = ref(null)
+const pageLocked = computed(() => scanPending.value || locateLoading.value || kindVisible.value
+  || recallOpen.value || (otherMode.value && otherPage.value?.locked))
+watch(otherMode, other => {
+  if (other) return
+  loadList()
+  focusScanNow(() => scanInput.value)
+})
 
 const keyword = ref('')
 /**
@@ -189,7 +215,7 @@ const baseUrl = (() => {
   try { return (window.YjNative && window.YjNative.getBaseUrl && window.YjNative.getBaseUrl()) || '' } catch { return '' }
 })()
 
-/** 本页只有一种扫码目标:**定位单据**(生单已移到独立面板) */
+/** 工单页扫单据，其他领料申请在明细里扫物料。 */
 function scanInto() {
   if (!(window.YjNative && typeof window.YjNative.scan === 'function')) {
     showErr(tt('调不起相机,请改用输入框扫码枪或手工输入'))
@@ -234,6 +260,7 @@ function applyScan(code) {
  * 所以这里除了写提示,还要把人拽回顶部;手机壳里再补一声 toast(更显眼)。
  */
 function showErr(msg) {
+  if (otherMode.value) return otherPage.value?.scanError(msg)
   errText.value = msg
   clearOk()
   try { window.scrollTo({ top: 0, behavior: 'smooth' }) } catch { /* 老 WebView 没有 options */ }
@@ -252,6 +279,7 @@ function clearOk() { okText.value = '' }
  * 比让人怀疑"系统是不是没保存"要好。
  */
 async function refreshAll() {
+  if (otherMode.value) return otherPage.value?.refresh()
   clearMsg()
   await loadList()
   if (!errText.value) okText.value = tt('已刷新')
@@ -278,7 +306,8 @@ function onScanResult(code, ok) {
     showErr(tt('没有识别到二维码,请重试;也可以直接用扫码枪扫进下面的输入框'))
     return
   }
-  applyScan(code)
+  if (otherMode.value) otherPage.value?.locate(code)
+  else applyScan(code)
 }
 
 /** 把本页的回调挂到壳上 */
@@ -306,18 +335,20 @@ let activatedOnce = false
 onActivated(() => {
   bindScan()
   if (!activatedOnce) { activatedOnce = true; return }
+  if (otherMode.value) return otherPage.value?.resume()
   loadList()
   // keep-alive 回来时也要把光标放回扫码框(2026-11-18:扫码页统一口径)
   focusScanNow(() => recallOpen.value ? null : scanInput.value, { delay: 250 })
 })
 
-onDeactivated(() => {
+function unbindScan() {
+  clearTimeout(scanTimer)
+  scanPending.value = false
   try { if (window.__yjScanResult === onScanResult) delete window.__yjScanResult } catch { /* ignore */ }
-})
+}
 
-onBeforeUnmount(() => {
-  try { if (window.__yjScanResult === onScanResult) delete window.__yjScanResult } catch { /* ignore */ }
-})
+onDeactivated(unbindScan)
+onBeforeUnmount(unbindScan)
 
 function clearMsg() {
   errText.value = ''
@@ -454,6 +485,7 @@ function openDoc(id) {
 </script>
 
 <style scoped>
+@import './otherPickModes.css';
 /* 手机 375 宽为基准:不横向滚动;命中区 ≥44px;数量右对齐(等宽数字);无装饰动画。
    与 MobilePick.vue 的视觉语言保持一致(同一组卡片/标题/提示条样式)。 */
 .mp {
@@ -600,7 +632,8 @@ function openDoc(id) {
 /* 桌面左侧查询，右侧依次显示未完成和已完成。 */
 @media (min-width: 900px) {
   .mp { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 12px; align-items: start; }
-  .mp-top, .mp-err, .mp-ok, .mp-foot { grid-column: 1 / -1; }
+  .mp-top, .mp-modes, .mp-err, .mp-ok, .mp-foot { grid-column: 1 / -1; }
+  .mp-modes { margin: 0; }
   .mp-card { margin: 0 0 12px; grid-column: 2; }
   .mp-card:first-of-type { grid-column: 1; grid-row: span 2; }
   .mp-top { margin-bottom: 0; }

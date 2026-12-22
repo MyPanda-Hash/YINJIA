@@ -1,5 +1,7 @@
 /** 自动合并(ours+theirs 词条并集) */
 import { ja as scheduledBom } from '../scheduledBom.js'
+import { ja as otherPickRequest } from '../otherPickRequest.js'
+import { ja as otherPickIssue } from '../otherPickIssue.js'
 import { ja as selfmadePhoto } from '../selfmadePhoto.js'
 import { ja as moldQuality } from '../moldQuality.js'
 import { ja as rdAssembly } from '../rdAssembly.js'
@@ -216,6 +218,8 @@ export default {
     '不限制产品，排除项优先': '除外製品以外のすべて',
     '仅限原物料与替代物料单位相同。可替代产品留空表示不限，不可替代产品优先。': '単位が同じ材料のみ代替できます。対象製品が空欄の場合は全製品が対象です。除外指定が優先されます。',
     ...scheduledBom,
+    ...otherPickRequest,
+    ...otherPickIssue,
     ...selfmadePhoto,
     ...moldQuality,
     ...rdAssembly,

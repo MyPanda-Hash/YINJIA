@@ -5858,3 +5858,6 @@ migrate-pick-request-log-20261221.sql
 
 # 手机扫码独立授权，首次按旧菜单可见范围复制
 migrate-mobile-pages-20261222.sql
+
+# 手机其他领料申请与仓库按申请分次发料
+migrate-other-pick-20261222.sql

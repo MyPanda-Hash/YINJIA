@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import QRCode from 'qrcode'
+import { parseBarcode } from './scanPick.js'
 
 import {
   colPercents,
+  materialQrImage,
   semiChoices,
   sheetHtml, resolveWoBomLookup, woBomStationFeedback,
 } from './woBomSheet.js'
@@ -132,6 +135,38 @@ test('旧版混料纸面保留原始标签与应配量', () => {
   assert.ok(html.includes('超额比例') && html.includes('>3%</span>'))
   assert.ok(html.includes('>0.5686</td>'))
   assert.ok(!html.includes('允许投料误差'))
+})
+
+test('组装、混料、排产明细都生成商品码，保留前导零并排除批号和需求量', async () => {
+  for (const [sheet, key, code] of [[asmSheet(), '子件编码', '00017**TB'], [mixSheet(), '物料编号', 'YJ-料-A']]) {
+    const rows = [{ 行序: '1', [key]: ' ' + code + ' ', 批次号: '20260101', 应配量: 9, 标准用量: 2 },
+      { 行序: '2', [key]: code }, { 行序: '3', [key]: ' ' }]
+    const expected = '0@' + code
+    const image = materialQrImage(code)
+    assert.equal(decodeURIComponent(image.split(',')[1]),
+      await QRCode.toString(expected, { type: 'svg', margin: 4, errorCorrectionLevel: 'M' }))
+    assert.deepEqual(parseBarcode(expected), { ok: true, code, batch: '' })
+    for (const preview of [true, false]) {
+      const html = sheetHtml(sheet, rows, { preview, t: s => s === '二维码' ? 'QR code' : s })
+      assert.equal(html.match(/<img /g).length, 2)
+      assert.equal(html.split(`src="${image}"`).length, 3)
+      assert.ok(html.includes('>QR code</th>'))
+      assert.ok(html.includes('colspan="9"'))
+      assert.ok(html.includes('break-inside:avoid'))
+      assert.equal(sheet.列.length, 8)
+    }
+  }
+  assert.equal(materialQrImage(' '), '')
+})
+
+test('跨页长表逐项出码且物料编码不会成为 HTML 属性', () => {
+  const rows = Array.from({ length: 80 }, (_, i) => ({ 行序: i + 1, 子件编码: 'X-' + i }))
+  rows[0].子件编码 = 'A" onerror="x'
+  const html = sheetHtml(asmSheet(), rows)
+  assert.equal(html.match(/<img /g).length, rows.length)
+  assert.match(html, /alt="A&quot; onerror=&quot;x"/)
+  assert.doesNotMatch(html, / onerror="/)
+  assert.ok(html.includes(materialQrImage('X-79')))
 })
 
 test('sheetHtml:抬头/值做 HTML 转义(规格里有 < > & 也不会破版)', () => {

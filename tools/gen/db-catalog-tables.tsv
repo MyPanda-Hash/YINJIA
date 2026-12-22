@@ -140,6 +140,7 @@ TABLE	dbo	bd_material_out	材料出库单(领料)头表 (禁用)	914	80
 TABLE	dbo	bd_material_ret	生产退料单头表(2026-11-13 按金蝶 金蝶「生产退料单」inv_pick_ret(头 27 键 / 行 73 键,真实账套 953 张) 与 MES 材料出库单 结构克隆)	0	80
 TABLE	dbo	bd_other_in	其他入库单表头(金蝶 inv_other_in 镜像;2026-10-08 下架后于 2026-10-14 按金蝶字段重建)	53	56
 TABLE	dbo	bd_other_out	其他出库单表头(金蝶 inv_other_out 镜像;2026-10-08 下架后于 2026-10-14 按金蝶字段重建)	80	53
+TABLE	dbo	bd_other_pick	手机其他领料申请单头，按登录账号登记，不挂生产工单	0	12
 TABLE	dbo	bd_outsource_order	委外加工单头表	0	49
 TABLE	dbo	bd_prod_abn	生产异常处理单(闭环:异常提出→原因分析→处理措施→结案;挂 工单号/批次号(碳棒)/混料批次号,所有不良异常按批次号展开)	1	48
 TABLE	dbo	bd_pu_label	采购订单材料码打印单(头):供应商自行打码时批次号的登记处。**一次可勾多行,但每行各出一张单**(2026-10-04 口径:作废按单作,多行挤一张单会连坐),因此每次打印都按行取号建头;需要"同一张纸再打一遍"用「重打」(只累加打印次数,不新增预约)。打印即预约,未生单预约量从余量里扣减,作废即释放	13	17
@@ -160,6 +161,7 @@ TABLE	dbo	bl_material_out	材料出库单(领料)行表(BOM展开生成) (禁用
 TABLE	dbo	bl_material_ret	生产退料单明细表(2026-11-13 按金蝶 金蝶「生产退料单」inv_pick_ret(头 27 键 / 行 73 键,真实账套 953 张) 与 MES 材料出库单 结构克隆)	0	110
 TABLE	dbo	bl_other_in	其他入库单明细(金蝶 inv_other_in 分录镜像)	573	56
 TABLE	dbo	bl_other_out	其他出库单明细(金蝶 inv_other_out 分录镜像)	114	53
+TABLE	dbo	bl_other_pick	手机其他领料申请明细，同一申请按物料合并，待发数量扣除撤回和有效出库	0	13
 TABLE	dbo	bl_outsource_order	委外加工单行表	0	37
 TABLE	dbo	bl_pu_label	采购订单材料码打印单(行):本批次号下该采购订单行打印了多少。**一张单只有一行**(2026-10-04 口径,历史多行单保留);采购订单行id 与 form_flow_link.source_line_key 的 "{采购订单号}#{行id}" 同锚;已生单量不落本表,由 form_flow_link 派生	13	18
 TABLE	dbo	bl_pu_order	采购订单行表	551	130
@@ -386,6 +388,7 @@ TABLE	dbo	wo_mixing_detail	生产工单混料配方快照行表(配方物料、�
 TABLE	dbo	wo_mixing_head	生产工单混料配方快照头表(一行=一个工单行的一次有效混料获取)	0	17
 TABLE	dbo	wo_mixing_list	混料时通过电子称自动获取的实际用量	8	41
 TABLE	dbo	wo_order	生产工单(五工序计划预填,产品批号取号)	7	49
+TABLE	dbo	wo_other_pick_issue	其他领料分次发料回执，每轮生成一张其他出库单	0	10
 TABLE	dbo	wo_pick_batch	生产领料批次分摊台账（手机扫码一次领料跨多仓库/多批号时逐笔留痕；提交生成生产领料单时按 仓库+批号 拆明细行）	5	13
 TABLE	dbo	wo_pick_doc	手机扫码·生产领料 配对台账:一行 = 一个工单行的一对「生产领料单 + 生产退料单」;记录单号/状态/已领项数,不参与库存增减	12	29
 TABLE	dbo	wo_pick_line	生产领料明细(手机扫码);一行 = 一张领料单的一项用料。需求数量=BOM单件用量×工单数量,实领数量=现场扫码确认后才写。提交后才据此生成材料出库单。	50	22
@@ -428,8 +431,8 @@ TABLE	dbo	yj_plan_term	计划条款表(阶段中止/恢复申请:stage/reason/st
 TABLE	dbo	yj_print_task	自动打印·任务缓存(2026-11-16)。一行=一条手机端发起的打印任务：代理掉线时留在这里，代理回来第一次轮询即按 id 顺序补打；目标站点按"开关开+勾了该类型"算，不看在线与否。状态机 PENDING→SENT→DONE/FAILED，超保留时长(默认 3 天) EXPIRED。	2	16
 TABLE	dbo	yj_report_template	报表模板表(ADR-0002:DB 存储精细模板,上传即编译校验生效免重启;template_code 唯一,panel_code 绑定面板)	3	11
 TABLE	dbo	yj_role	角色表(角色编码/名称/is_admin)	21	5
-TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2089	5
-TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	999	3
+TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2236	5
+TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	1001	3
 TABLE	dbo	yj_share_file	共享文件表(研发管理·全公司共享资料:标准/测试报告/认证报告;1行=1份文件,文件本体存yj_attachment,权限=指定人上传改删、其余仅查阅)	0	37
 TABLE	dbo	yj_share_file_cat	共享文件分类表(树形 parent_id,研发管理·共享文件模块;分类可增减,有文件或子分类时禁删)	13	8
 TABLE	dbo	yj_std_lib	标准库(lib_code+item_code 内容片段,供文书面板引用)	272	11

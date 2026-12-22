@@ -98,7 +98,7 @@ if ($PSVersionTable.PSVersion.Major -lt 3) {
     . $compatFile
 }
 
-$AgentVersion = '1.2.7'
+$AgentVersion = '1.2.8'
 $script:UseSystemProxy = $false   # 默认直连;配置 true 才走系统代理(2026-12-07)
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'
@@ -1477,7 +1477,9 @@ function Send-TableSheetToPrinter {
             $colCount = $cols.Count
             $weights = @()
             $wsum = 0
+            $qrCol = -1
             for ($ci = 0; $ci -lt $colCount; $ci++) {
+                if ((& $cellVal $cols[$ci] '键') -eq '二维码') { $qrCol = $ci }
                 $wv = [int](& $cellVal $cols[$ci] '宽')
                 if ($wv -le 0) { $wv = 1 }
                 $weights += $wv
@@ -1498,6 +1500,9 @@ function Send-TableSheetToPrinter {
                 $cx = $cx + $cw
             }
 
+            # 物料表商品码与浏览器纸面同为约 17 mm，先计入行高再分页。旧任务无二维码列。
+            $qrSize = 0
+            if ($qrCol -ge 0) { $qrSize = [Math]::Min(67, [int]($colW[$qrCol] - 4)) }
             # ④ 先量本页要画的行(行高按内容),装不下就留给下一页
             $allRows = @($script:tblRows)
             $rowIdx = [int]$script:tblRowIdx
@@ -1526,6 +1531,7 @@ function Send-TableSheetToPrinter {
                     }
                     $rh = $maxN * $lineH
                     if ($rh -lt $lineH) { $rh = $lineH }
+                    if ($qrCol -ge 0 -and $rh -lt ($qrSize + 4)) { $rh = $qrSize + 4 }
                     # 本页至少画一行(否则单行比整页还高时会一直换页 = 死循环),之后装不下就换页
                     if ($usedH -gt 0 -and (($usedH + $rh) -gt $limit)) { break }
                     [void]$plan.Add(@{ h = $rh; lines = $cellLines })
@@ -1575,6 +1581,27 @@ function Send-TableSheetToPrinter {
                     $rh = [int]$p.h
                     $cellLines = $p.lines
                     for ($ci = 0; $ci -lt $colCount; $ci++) {
+                        if ($ci -eq $qrCol) {
+                            $dataUrl = & $cellVal $allRows[($rowIdx + $pi)] '二维码图'
+                            if ($dataUrl) {
+                                $bytes = [Convert]::FromBase64String(($dataUrl -replace '^data:image/png;base64,', ''))
+                                $ms = New-Object System.IO.MemoryStream(,$bytes)
+                                $img = $null
+                                $mode = $g.InterpolationMode
+                                try {
+                                    $img = [System.Drawing.Image]::FromStream($ms)
+                                    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
+                                    $qx = $colX[$ci] + ($colW[$ci] - $qrSize) / 2
+                                    $qy = $ry + ($rh - $qrSize) / 2
+                                    $g.DrawImage($img, [single]$qx, [single]$qy, [single]$qrSize, [single]$qrSize)
+                                } finally {
+                                    $g.InterpolationMode = $mode
+                                    if ($img) { $img.Dispose() }
+                                    $ms.Dispose()
+                                }
+                            }
+                            continue
+                        }
                         $ls = @($cellLines[$ci])
                         if ($ls.Count -lt 1) { continue }
                         $av = [double]($colW[$ci] - ($padX * 2))

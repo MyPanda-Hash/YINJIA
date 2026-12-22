@@ -273,6 +273,11 @@ table:wo_carb_batch   # 灌料碳棒批次与配料批次的绑定
 table:wo_frame_label   # 灌料逐框打印流水
 table:wo_pick_request_log   # 手机扫码·按工单行追加车间结束请领、恢复请领的操作记录
 
+# 手机其他领料，独立于工单领料
+table:bd_other_pick   # 手机其他领料申请单头，不挂工单
+table:bl_other_pick   # 手机其他领料申请明细，累计申请与撤回数量
+table:wo_other_pick_issue   # 其他领料申请每轮发料与其他出库单的对应记录
+
 # ---- 例外保留(3 张;未用但按上列理由不删) ----
 table:yj_schema_log   # 数据库结构脚本执行日志(script_name+content_hash 幂等记录)
 table:erp_imp_row   # ERP导入行明细(逐行导入结果)

@@ -735,6 +735,12 @@ public class ButtonService {
         boolean needDept = !label.isEmpty() && def.byLabel(label) != null && blankSafe(head.get(label)).isEmpty();
         boolean needCode = "OTHER_OUT".equals(panel) && def.byLabel("部门编码") != null
                 && blankSafe(head.get("部门编码")).isEmpty();
+        // 仓库可代其他部门发料。显式领料部门只按该部门查金蝶编码，不能回填经手人的部门。
+        if (needCode && !needDept) {
+            String selected = bsDeptCodeOfName(blankSafe(head.get("部门")));
+            if (!selected.isEmpty()) head.put("部门编码", selected);
+            needCode = false;
+        }
         // 人:2026-12-01 用户口径「这个名字要对齐,生产退料和其他退料来的不一样」——
         //   同一列里既有账号(jxg)又有姓名(蒋小刚)。统一写**姓名**;「经手人编码」写员工档案编码。
         boolean needPickPerson = def.byLabel("领用人") != null && blankSafe(head.get("领用人")).isEmpty();
@@ -6877,6 +6883,7 @@ public class ButtonService {
             String no = requireNo(formData);
             if ("MATERIAL_OUT".equals(def.code()))
                 return pickRounds.deleteDraft(no, () -> deleteDraft(def, no, user));
+            if ("OTHER_OUT".equals(def.code())) pickDraftGuard.lockOtherRequest(no);
             return deleteDraft(def, no, user);
         }
         Object no = formData.get("编号");

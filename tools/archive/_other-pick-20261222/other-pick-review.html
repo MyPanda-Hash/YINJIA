@@ -1,0 +1,133 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>其他领料 · 界面验证</title>
+<div id="app"></div>
+<script>
+  // 本页不读取浏览器中的账号、偏好或令牌。Axios 在内存中响应，另用 CDP 禁止访问业务接口。
+  const memory = new Map([['mes_token', 'local-fixture']])
+  Object.defineProperty(window, 'localStorage', {value: {
+    getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value),
+    removeItem: key => memory.delete(key),
+  }})
+  window.failures = []
+  addEventListener('error', e => failures.push(e.message))
+  addEventListener('unhandledrejection', e => failures.push(String(e.reason)))
+</script>
+<script type="module">
+import { createApp, h, ref, markRaw, nextTick } from 'vue'
+import { createPinia } from 'pinia'
+import { createRouter, createMemoryHistory } from 'vue-router'
+import 'element-plus/dist/index.css'
+import '/src/styles/index.css'
+import '/src/styles/skins.css'
+import { useUserStore } from '/src/stores/user.js'
+import { i18n, ensureLocalePack } from '/src/i18n/index.js'
+import request from '/src/core/request.js'
+import { productCardQrText } from '/src/business/print-formats.js'
+import { sheetHtml } from '/src/business/woBomSheet.js'
+import MobilePickCreate from '/src/views/mobile/MobilePickCreate.vue'
+import MobilePickList from '/src/views/mobile/MobilePickList.vue'
+
+const item = {物料编码:'YJ-KG-C12', 物料名称:'Filter Media', 规格型号:'120 g', 计量单位:'kg'}
+const dept = {id:31, 名称:'A01'}
+const warehouse = {仓库:'WH01', 仓库编码:'WH01'}
+let doc
+window.ops = []
+window.setLang = async lang => {await ensureLocalePack(lang); i18n.global.locale.value = lang; await nextTick()}
+const qr = productCardQrText({编码:item.物料编码})
+window.YjNative = {
+  scan: () => queueMicrotask(() => window.__yjScanResult(qr, true)),
+  scanMulti: () => queueMicrotask(() => window.__yjScanResultMulti([qr])),
+}
+
+const role = ref('request')
+const requests = markRaw(MobilePickCreate)
+const issues = markRaw(MobilePickList)
+const app = createApp({render: () => h(role.value === 'request' ? requests : issues)})
+app.use(createPinia()).use(i18n)
+app.use(createRouter({history:createMemoryHistory(), routes:[{path:'/', component:requests}]}))
+app.config.errorHandler = error => window.failures.push(String(error))
+const user = useUserStore()
+window.viewRole = async kind => {
+  const maker = kind === 'request'
+  user.$patch({token:'local-fixture', isAdmin:false, userInfo:{userName:maker ? 'A01' : 'W02', factory:'YJ_TEST'},
+    factory:{code:'YJ_TEST'}, pagePerms:{MOBILE_PICK_CREATE:maker ? 'view,query,create' : '', MOBILE_PICK:maker ? '' : 'view,query,pick,submit'}})
+  role.value = kind
+  await nextTick()
+}
+await window.viewRole('request')
+request.defaults.adapter = async cfg => {
+  const action = cfg.url.split('/').at(-1)
+  const body = cfg.data ? JSON.parse(cfg.data) : {}
+  const reply = data => ({status:200, data:{code:200,data:structuredClone(data)},config:cfg})
+  const check = ok => { if (!ok) { window.failures.push(action); throw Error(action) } }
+  if (action === 'woStatus') return reply({list:[]})
+  if (action === 'list') return reply({open:[],done:[]})
+  if (action === 'recalls') return reply([])
+  if (action === 'depts') return reply([dept,{id:32,名称:'A02'}])
+  if (action === 'myDept') return reply(dept)
+  if (action === 'material') {
+    check(cfg.params.code === item.物料编码)
+    return reply(item)
+  }
+  if (action === 'mine' || action === 'warehouse') {
+    check(action === 'warehouse' ? user.account === 'W02' : user.account === 'A01')
+    const list = doc && (action !== 'mine' || doc.申请人 === user.account) ? [doc] : []
+    return reply({列表:list,总数:list.length})
+  }
+  const options = window.twoLots ? [warehouse,{仓库:'WH02',仓库编码:'WH02'}] : [warehouse]
+  if (action === 'stock') return reply(options.map((wh, i) => ({
+    ...wh, 存货编码:item.物料编码, 批号:'PC000'+i, 现存量:22,
+  })))
+  if (action === 'warehouses') return reply(options)
+  if (action === 'create') {
+    check(!doc && user.account === 'A01' && body.请求标识 && body.部门id===31 && body.明细.length===1 &&
+      body.明细[0].物料编码===item.物料编码 && body.明细[0].数量===10)
+    doc = {id:8,申请单号:'OP-TEST-008',申请人:'A01',部门:dept.名称,申请时间:'2026-12-22 09:15',版本:1,出库单号:[],
+      明细:[{...item,id:81,申请数量:10,已发数量:0,待发数量:10,撤回数量:0}]}
+  } else {
+    check(doc && body.id === doc.id && body.版本 === doc.版本)
+    const row = doc.明细[0]
+    if (action === 'add') {
+      check(user.account==='A01' && body.明细id===81 && body.数量===2)
+      row.申请数量 += body.数量
+      row.待发数量 += body.数量
+    } else if (action === 'issue') {
+      const part = body.明细[0]
+      check(user.account==='W02' && part.明细id===81 && part.数量===4 && part.仓库编码==='WH01' && body.请求标识)
+      row.已发数量 += part.数量
+      row.待发数量 -= part.数量
+      doc.出库单号.push('OO-TEST-001')
+    } else if (action === 'withdraw') {
+      check(user.account==='A01' && body.明细id===81 && row.待发数量===8)
+      row.撤回数量 += row.待发数量
+      row.待发数量 = 0
+    } else check(false)
+    doc.版本++
+  }
+  const r = doc.明细[0]
+  window.ops.push([action,r.申请数量,r.已发数量,r.撤回数量,r.待发数量])
+  return reply(action==='issue' ? {申请:doc,出库单号:doc.出库单号[0]} : doc)
+}
+function preview(mix) {
+  const names = mix ? ['行序','物料编号','物料名称','规格型号','单位','添加比例','标准用量','备注']
+    : ['行序','子件编码','子件名称','子件规格','计量单位','标准用量','损耗量','备注']
+  const sheet = {标题:mix?'混料物料表':'组装物料表',
+    抬头:[{标签:'工单号',值:'GD-TEST-001'},{标签:'行号',值:'1'},{标签:'产品名称',值:'测试滤芯'},{标签:'版本号',值:'V01'}],
+    续页:{左:'GD-TEST-001 #1',右:'BOM-TEST-001'},
+    列:names.map((键,i)=>({键,标题:键,宽:[5,13,19,18,7,9,8,12][i],对齐:i===0?'center':'left'}))}
+  const rows = [
+    ['1', item.物料编码, item.物料名称, item.规格型号, item.计量单位, '0.0644', '0.01', ''],
+    ['2', 'YJ-SS-002', '测试原料', '特长规格用于验证手机及纸面约束下能按内容换行', 'kg', '0.0123', '0.002', ''],
+  ].map(row=>Object.fromEntries(row.map((v,i)=>[names[i],v])))
+  return sheetHtml(sheet, rows, {preview:true})
+}
+if (location.search.includes('preview')) {
+  document.querySelector('#app').innerHTML = preview(false) + preview(true)
+} else {
+  await window.setLang('zh-CN')
+  app.mount('#app')
+}
+window.ready = true
+</script>

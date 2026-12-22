@@ -1,6 +1,7 @@
 package com.yinjia.mes.service;
 
 import com.yinjia.mes.controller.MobilePickController;
+import com.yinjia.mes.controller.OtherPickController;
 import java.math.BigDecimal;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -47,12 +48,22 @@ public class WoPickDemandTest {
                 @Override public void requireAnyPerm(String code,String label,String... words){requirePanelView(code);}
             };
             var controller=new MobilePickController(null,null,null,permission,null,null,null,null,null,null,null,null,null,null);
+            var other=new OtherPickController(null,permission);
             if (role.equals(PagePanelRegistry.MOBILE_PICK_CREATE)) {
+                denied(()->other.warehouse(1,"",true));
+                denied(()->other.stock(1,"A"));
+                denied(other::warehouses);
+                denied(()->other.issue(null));
                 denied(()->controller.setQty(Map.of()));
                 denied(()->controller.submit(Map.of()));
                 denied(()->controller.close(Map.of()));
                 denied(()->controller.reopen(Map.of()));
             } else {
+                denied(()->other.mine(1,""));
+                denied(()->other.material("A"));
+                denied(()->other.create(null));
+                denied(()->other.add(null));
+                denied(()->other.withdraw(null));
                 denied(()->controller.generateBatch(Map.of()));
                 denied(()->controller.createBatch(Map.of()));
                 denied(()->controller.generate(Map.of()));

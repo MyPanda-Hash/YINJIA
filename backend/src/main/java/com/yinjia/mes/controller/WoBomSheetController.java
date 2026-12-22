@@ -60,8 +60,7 @@ public class WoBomSheetController {
                 ? PrintStationController.WO_MIX_TABLE : PrintStationController.WO_ASM_TABLE);
         job.put("工单号", body.工单号());
         job.put("工单行号", body.工单行号());
-        job.put("纸面", verified.get("纸面"));
-        job.put("明细", verified.get("明细"));
+        job.putAll(service.stationTable(verified));
         job.put("来源", "woBomSheet");
         return ApiResult.ok(station.sendWorkOrderBomSheet(job));
     }

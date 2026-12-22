@@ -117,6 +117,29 @@ public class WoBomSheetService {
         return now;
     }
 
+    /** 只给已核对过的打印站任务补图。预览数据、预览标识及本机打印仍使用原始八列。
+     * 商品码与前端 productCardQrText 一致，工单用料不带物料批号和箱数。
+     * 图片与列键分开，避免旧代理把整串 PNG 当成文字画到纸上。
+     */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> stationTable(Map<String, Object> verified) {
+        var sheet = new LinkedHashMap<>((Map<String, Object>) verified.get("纸面"));
+        var columns = new ArrayList<>((List<Map<String, Object>>) sheet.get("列"));
+        String codeKey = KIND_MIX.equals(verified.get("清单类型")) ? "物料编号" : "子件编码";
+        columns.add(1, col("二维码", "二维码", 10, "center"));
+        sheet.put("列", columns);
+        Map<String, String> images = new LinkedHashMap<>();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (var source : (List<Map<String, Object>>) verified.get("明细")) {
+            var row = new LinkedHashMap<>(source);
+            String code = trim(row.get(codeKey));
+            if (!code.isEmpty()) row.put("二维码图", images.computeIfAbsent(code,
+                    c -> PrintQrImage.dataUrl("0@" + c, 4, com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.M)));
+            rows.add(row);
+        }
+        return Map.of("纸面", sheet, "明细", rows);
+    }
+
     /** 组装物料表:整份组装 BOM 直接出(临时工单 = 它自己的 BOM) */
     private Map<String, Object> asmPreview(Line line) {
         WorkOrderBomService.Bom bom = asmBom.ofRow(line.id(), line.productCode());
