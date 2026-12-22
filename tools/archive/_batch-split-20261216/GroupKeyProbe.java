@@ -7,12 +7,12 @@ import java.util.Map;
 /**
  * GroupKeyProbe —— 生单「批号分账 / 分组键」的只读探针(不连库、不生单、不改任何数据)。
  *
- * <p>覆盖 2026-12-16 用户口径(最终版):
+ * <p>覆盖 2026-12-22 用户口径(取代 2026-12-16 的「混未打印就拒」):
  * <blockquote>
- *   「同物料不同批次号是已打印生单的情况下**不能带上未打印的**,**都是已打印是可以生单的**。
- *   如勾选三个已打印的同物料不同批次号可以生单,分 3 个明细。但是在这个基础上加上未打印的就不行。
- *   如果只是一个物料和一个批次号,就可以未打印取已打印的批次号合并到一个明细里面取」
+ *   「未打印和多个已打印一起生单未打印默认为当天的批次号并且可以修改」
  * </blockquote>
+ * 即:同物料多个已打印号 + 未打印量 ⇒ 放行(已打印行按标签号各出一行,
+ * 未打印量保持无号另成一组 ⇒ 由对话框顶部「预填可改」的号决定,默认当天批次号)。
  *
  * <p>编译/运行(仓库根目录;类路径 = 已编译的 target/classes + 依赖 jar,
  * 依赖 jar 可从任一已打包 fat jar 的 {@code BOOT-INF/lib/*.jar} 取):
@@ -61,13 +61,18 @@ public class GroupKeyProbe {
                         && "20261213-01".equals(onlyPrinted.get(0).get("resvBatch"))
                         && "20261213-03".equals(onlyPrinted.get(2).get("resvBatch")));
 
-        // ② 同物料三个已打印号 + 未打印量 ⇒ 拒
+        // ② 同物料三个已打印号 + 未打印量 ⇒ 放行(2026-12-22 口径:未打印量按当天批次号另出一行,可改)
         List<Map<String, Object>> mixed = new ArrayList<>(List.of(
                 pick("YJ-1#2@901", "YJ-AJ-009", "20261213-01"),
                 pick("YJ-1#2@902", "YJ-AJ-009", "20261213-02"),
                 pick("YJ-1#2@903", "YJ-AJ-009", "20261213-03"),
                 pick("YJ-1#2", "YJ-AJ-009", "")));
-        check("同物料三个已打印号 + 未打印量 ⇒ 直接拒", throwsOn(mixed));
+        applyGroups.invoke(null, mixed);
+        check("同物料三个已打印号 + 未打印量 ⇒ 放行,未打印量保持无号(另取当天号)",
+                !throwsOn(mixed)
+                        && "20261213-01".equals(mixed.get(0).get("resvBatch"))
+                        && String.valueOf(mixed.get(3).get("resvBatch")).isEmpty()
+                        && !groupOf(mixed.get(3)).equals(groupOf(mixed.get(0))));
 
         // ③ 同物料一个已打印号 + 未打印量 ⇒ 合并(号取已打印号)
         List<Map<String, Object>> one = new ArrayList<>(List.of(

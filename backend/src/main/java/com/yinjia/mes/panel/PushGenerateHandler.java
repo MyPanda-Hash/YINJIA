@@ -740,8 +740,10 @@ public class PushGenerateHandler implements PanelActionHandler {
      * (所以不需要额外的批次/仓位参数),但到了暂收单要**分开两行**(赠品行 0 价 0 金额、采购订单行号 0),
      * 否则金蝶侧分不清哪部分是赠送的。拆行/再拆的算术全在 {@link GiftSplit}。
      *
-     * <p>2026-12-16 用户口径:「修改成未打印和已打印不能一起生单吧」—— 同一订单行既勾已打印行、又填未打印量
-     * 直接拒({@link #assertNoMixedUnprinted}),逼现场分两次:先按标签号送已打印那批,再单独送未打印量。
+     * <p>2026-12-22 用户口径:「未打印和多个已打印一起生单未打印默认为当天的批次号并且可以修改」——
+     * 同一物料勾了多个已打印批号 + 未打印量 ⇒ 放行:已打印行各按标签号出明细行,未打印量单独成行、
+     * 用对话框顶部「预填可改」的号(默认当天批次号,见 {@link #applyMaterialBatchGroups} /
+     * {@link #batchNoOfGroup})。
      */
     @Transactional
     @SuppressWarnings("unchecked")
@@ -849,7 +851,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         if (picked.isEmpty()) {
             throw new IllegalStateException("该单据已无剩余可送(各明细行均已送满)");
         }
-        // 批号分账(2026-12-16 用户口径):同一物料多号 ⇒ 拒;同一物料单号 ⇒ 未打印量并进该批(沿用标签号);
+        // 批号分账(2026-12-22 口径):同一物料多号 + 未打印量 ⇒ 放行(未打印量按对话框顶部号单独成行,
+        // 默认当天批次号、可改);同一物料单号 ⇒ 未打印量并进该批(沿用标签号);
         // 不同物料各一个号 ⇒ 各自成行,未打印量取各自物料的号。
         applyMaterialBatchGroups(picked);
 
@@ -1189,21 +1192,20 @@ public class PushGenerateHandler implements PanelActionHandler {
     private static Map<String, Object> castMap(Map<?, ?> m) { return (Map<String, Object>) m; }
 
     /**
-     * 本次生单的**批号分账**(2026-12-16 用户口径,最终版):
+     * 本次生单的**批号分账**(2026-12-22 用户口径):
      * <blockquote>
-     *   「同物料不同批次号是已打印生单的情况下**不能带上未打印的**,**都是已打印是可以生单的**。
-     *   如勾选三个已打印的同物料不同批次号可以生单,分 3 个明细。但是在这个基础上加上未打印的就不行。
-     *   如果只是一个物料和一个批次号,就可以未打印取已打印的批次号合并到一个明细里面取」
+     *   「未打印和多个已打印一起生单未打印默认为当天的批次号并且可以修改」
      * </blockquote>
      *
      * <p>逐条落实(判据只看「同一物料 + 这一行有没有未打印量」):
      * <ol>
      *   <li>同一物料勾了 **N 个已打印号、且没有未打印量** ⇒ **放行**:N 个号各出一条明细行
      *       ({@link #groupKeyOf} 按「订单行 + 批号」分组),N=3 就是 3 行;</li>
-     *   <li>同一物料勾了 **≥2 个已打印号、又带未打印量** ⇒ **拒**:提示先按批号把已打印的送掉,
-     *       未打印量另起一张单;</li>
+     *   <li>同一物料勾了 **≥2 个已打印号、又带未打印量** ⇒ **放行**:已打印行各按标签号出明细行,
+     *       未打印量**保持无号**另成一区 ⇒ 由 {@link #batchNoOfGroup} 取对话框顶部「预填可改」的号
+     *       (默认当天批次号;对话框输入框已预填、可改);</li>
      *   <li>同一物料 **只有 1 个已打印号、带未打印量** ⇒ **合并**:未打印量 `resvBatch` 置成那个号,
-     *       与已打印行落进同一分组,数量相加、一行、沿用标签号(老口径「400 = 350 + 50」);</li>
+     *       与已打印行落进同一分组,数量相加、一行、沿用标签号(2026-12-16 口径不变);</li>
      *   <li>某物料**没有**已打印行 ⇒ 未打印量保持无号,按「物料 + 当天」现取(或用对话框里人工填的号)。</li>
      * </ol>
      *
@@ -1212,27 +1214,17 @@ public class PushGenerateHandler implements PanelActionHandler {
      */
     private static void applyMaterialBatchGroups(List<Map<String, Object>> picked) {
         Map<String, java.util.Set<String>> printedByMaterial = new LinkedHashMap<>();
-        java.util.Set<String> freeMaterials = new java.util.LinkedHashSet<>();
         for (Map<String, Object> p : picked) {
             String material = materialOf(p);
             String batch = str(p.get("resvBatch"));
-            if (batch.isEmpty()) {
-                freeMaterials.add(material);
-                continue;
-            }
+            if (batch.isEmpty()) continue;
             printedByMaterial
                     .computeIfAbsent(material, k -> new java.util.LinkedHashSet<>())
                     .add(batch);
         }
-        // ① 同一物料多个已打印号 + 未打印量 ⇒ 拒(单纯多个已打印号是允许的,各出一行)
-        for (Map.Entry<String, java.util.Set<String>> e : printedByMaterial.entrySet()) {
-            if (e.getValue().size() <= 1 || !freeMaterials.contains(e.getKey())) continue;
-            throw new IllegalStateException("物料 " + e.getKey() + " 本次既勾了多个已打印批次号("
-                    + String.join("、", e.getValue()) + "),又填了未打印数量,不能一起生单:"
-                    + "请先把已打印的数按批次号送掉(可分多行),未打印数量另起一张单");
-        }
         if (printedByMaterial.isEmpty()) return;
-        // ② 同一物料只有一个已打印号 ⇒ 该物料的未打印量并入这一批(号取已打印号)
+        // 只有「同一物料只有一个已打印号」才把未打印量并入这一批(号取已打印号);
+        // 多个已打印号时未打印量保持无号 ⇒ 走「人工号(默认当天批次号)/按物料当天现取」的独立分组。
         for (Map<String, Object> p : picked) {
             if (!str(p.get("resvBatch")).isEmpty()) continue;
             java.util.Set<String> printed = printedByMaterial.get(materialOf(p));
@@ -1845,30 +1837,22 @@ public class PushGenerateHandler implements PanelActionHandler {
             }
         }
         if (picks.size() < 1) throw new IllegalStateException("合单生单没有可送的行");
-        // 批号分账(2026-12-16,与 generateBatch 同一条口径):
-        //   · 同一物料多个已打印号 + 未打印量 ⇒ 拒(纯多个已打印号是允许的,各出一行);
-        //   · 同一物料只有一个已打印号 ⇒ 该物料的未打印量**用这个号**(合单一行一个勾选,不并行,只统一号)。
+        // 批号分账(2026-12-22 口径,与 generateBatch 同一条):
+        //   · 同一物料只有一个已打印号 ⇒ 该物料的未打印量**用这个号**(2026-12-16 口径不变);
+        //   · 同一物料多个已打印号 + 未打印量 ⇒ **放行**:已打印行各自用标签号,
+        //     未打印量不进 mergedBatchOfMaterial ⇒ 走整张合单的统一号(顶部预填可改,默认当天批次号);
+        //   · 纯多个已打印号 ⇒ 各出一行、各取标签号。
         Map<String, java.util.Set<String>> printedByMaterial = new LinkedHashMap<>();
-        java.util.Set<String> freeMaterials = new java.util.LinkedHashSet<>();
         for (Pick p : picks) {
             if (p.qty() <= 0) continue;
-            String material = str(firstOf(p.item(), SRC_CODE_FIELDS));
-            if (!isIsolatedKey(p.lineKey())) {
-                freeMaterials.add(material);
-                continue;
-            }
+            if (!isIsolatedKey(p.lineKey())) continue;
             if (p.row() == null) continue;
+            String material = str(firstOf(p.item(), SRC_CODE_FIELDS));
             String b = str(p.row().get("批次号"));
             if (b.isEmpty()) continue;
             printedByMaterial
                     .computeIfAbsent(material, k -> new java.util.LinkedHashSet<>())
                     .add(b);
-        }
-        for (Map.Entry<String, java.util.Set<String>> e : printedByMaterial.entrySet()) {
-            if (e.getValue().size() <= 1 || !freeMaterials.contains(e.getKey())) continue;
-            throw new IllegalStateException("物料 " + e.getKey() + " 本次既勾了多个已打印批次号("
-                    + String.join("、", e.getValue()) + "),又填了未打印数量,不能一起生单:"
-                    + "请先把已打印的数按批次号送掉(可分多行),未打印数量另起一张单");
         }
         Map<String, String> mergedBatchOfMaterial = new LinkedHashMap<>();
         for (Map.Entry<String, java.util.Set<String>> e : printedByMaterial.entrySet()) {
@@ -1906,7 +1890,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         //   用户口径「合单生单改成一个统一的批次号(不要像现在这样根据采购订单分开来),
         //   一个批次号就可以管控整个生单。已打印的按之前的逻辑不变」{
         //   整张合单的**未打印量**共用顶层 batchNoOverride(前端对话框顶部那一个「预填可改」输入框);
-        //   已打印行仍按标签号、同物料恰好一个已打印号时未打印量仍并到标签号(批号分账口径不变);
+        //   已打印行仍按标签号;同物料恰好一个已打印号时未打印量仍并到标签号(2026-12-16 口径不变);
+        //   同物料多个已打印号 + 未打印量 ⇒ 放行,未打印量走统一号(2026-12-22 口径);
         //   没填人工号 ⇒ 第一个未打印行按其物料当天现取一次,后面所有未打印行共用这一个号,
         //   不再按来源订单/物料各取一个。
         String manual = str(batchNoOverride);
@@ -1933,7 +1918,8 @@ public class PushGenerateHandler implements PanelActionHandler {
             // 本行批次号(2026-12-17 口径):
             //   ① 已打印隔离行 = **标签上的号**(纸已贴,人工号不许覆盖 —— 已打印逻辑不变);
             //   ② 该物料本次只有一个已打印号 ⇒ **未打印量用这个号**(批号分账口径不变);
-            //   ③ 其余未打印量全部共用整张合单的统一号(人工填了就用人工号,没填就首个未打印行现取一次)。
+            //   ③ 其余未打印量(含该物料有多个已打印号的场合)全部共用整张合单的统一号
+            //      (人工填了就用人工号,没填就首个未打印行现取一次 = 当天批次号)。
             String code = str(firstOf(p.item(), SRC_CODE_FIELDS));
             String printedBatch = isIsolatedKey(p.lineKey()) && p.row() != null
                     ? str(p.row().get("批次号")) : "";
