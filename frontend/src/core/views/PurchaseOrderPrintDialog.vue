@@ -41,7 +41,8 @@
       </div>
       <!-- 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
            已送/已打印/剩余可打只作参考列,不再卡打印数量。
-           2026-12-15:送货单(无金额)对所有账号按供应商权限配置的最高超额比例封顶;有金额版式不设上限。 -->
+           2026-12-22:供应商打印不允许超送 —— 送货单(无金额)对所有账号封顶到订单数量
+           (已送/已退回/已打印滚动扣减);有金额版式仍不设上限;赠品数量保留、不占该上限。 -->
       <div v-if="printLimited" class="pup-quota-tip">
         {{ limitTip }}
       </div>
@@ -385,16 +386,12 @@ const qtyOf = reactive({})
 const giftOf = reactive({})
 /** 行键 → 备注(2026-12-15:只在无金额/送货单版式可填;默认 = 订单行备注,双击行修改) */
 const remarkOf = reactive({})
-/** 采购订单行id → { 可打印上限, 小数位数 }(2026-11-09:打印数量按超送+单位精度封顶) */
+/** 采购订单行id → { 可打印上限, 小数位数 }(2026-11-09:打印数量按订单数量+单位精度封顶;2026-12-22 起不允许超送) */
 const quotaOf = ref({})
-/** 打印限额状态(2026-12-15):后端 /puPrint/quotas 的 限额 + 生效比例;无金额版式对所有账号限额 */
+/** 打印限额状态(2026-12-15):后端 /puPrint/quotas 的 限额;无金额版式对所有账号限额(上限=订单数量,不超送) */
 const quotaMeta = ref({ limit: false, ratio: 0 })
 const printLimited = computed(() => quotaMeta.value.limit === true)
-const limitTip = computed(() => {
-  const pct = Math.round(Number(quotaMeta.value.ratio || 0) * 10000) / 100
-  return tt('打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」').replace('{n}', pct)
-})
-/** 超送比例(百分数,来自系统参数 receive_over_ratio;取不到时 null) */
+const limitTip = computed(() => tt('送货单打印数量不能超过订单数量（不超送，赠品数量照常填写）'))
 /** 本订单的打印记录(服务端落库快照;弹窗底部两个独立框) */
 const records = ref([])
 /**
@@ -567,6 +564,7 @@ function rowText(row, field) {
   if (!q || q[field] === undefined || q[field] === null) return ''
   return qtyText(q[field])
 }
+/** 打印数量上限 = 订单数量(不允许超送);已送/已退回/已打印滚动扣减,赠品数量不占该上限 */
 /** 该行数量输入精度 = 单位小数位数(个/卷=0、kg/米=3) */
 function precisionOf(row) {
   const q = quotaOf.value[String(row?.id)]
@@ -793,7 +791,7 @@ async function confirm() {
   if (bad.length) {
     return ElMessage.warning(tt('本次打印数量必须大于 0（不打印的行请取消勾选）'))
   }
-  // 2026-12-15:送货单(无金额)对所有账号按「剩余可打」封顶;有金额版式不设额度。
+  // 2026-12-22:送货单(无金额)不允许超送,上限 = 订单数量(按 剩余可打 滚动扣减);有金额版式不设额度。
   if (printLimited.value) {
     const over = picked.value.find((r) => Number(qtyOf[r.__key]) > limitMaxOf(r) + 1e-6)
     if (over) {
@@ -802,7 +800,7 @@ async function confirm() {
   }
   // 2026-12-07 用户口径「采购订单有金额和无金额的打印不要有打印额度限制」:
   // 不再校验「剩余可打」上限,后端也已去掉同一道闸门;数量只要求 > 0。
-  // (2026-12-15 起无金额版式由后端再按最高超额比例校验一遍,所有账号都限额)
+  // (2026-12-22 起无金额版式后端再按订单数量校验一遍:不允许超送,所有账号都限额)
   const picks = picked.value.map((r) => ({
     采购订单行id: Number(r.id),
     打印数量: Number(qtyOf[r.__key]),

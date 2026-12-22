@@ -3165,6 +3165,10 @@ export default {
     '打印最高超额比例（0~50%，默认 20%）；所有账号打印送货单和材料码时最多可按订单数量超额这个比例，每家供应商可单独覆盖。': 'Max over-print ratio (0–50%, default 20%). Every account printing delivery notes or material labels may exceed the ordered quantity by this ratio at most; each supplier can override it.',
     '留空 = 跟随全局默认；填了 = 这家供应商单独使用这个比例（0~50）。': 'Leave blank to follow the global default; fill it in to give this supplier its own ratio (0–50).',
     '打印送货单最高可超额 {n}%，本次数量不能超过「可打印余量」': 'Delivery notes may over-print by at most {n}%; this quantity cannot exceed the printable remainder',
+    /* ── 供应商打印·不允许超送(2026-12-22):上限=订单数量,赠品数量保留 ── */
+    '送货单打印数量不能超过订单数量（不超送，赠品数量照常填写）': 'Delivery-note print qty cannot exceed the ordered qty (no over-delivery; gift qty is still entered separately)',
+    '供应商打印不允许超送：送货单和材料码的打印数量上限等于订单数量（已送/已退回/已打印滚动扣减），赠品数量照常填写。': 'Supplier printing does not allow over-delivery: the print qty for delivery notes and material labels is capped at the ordered qty (rolling deduction of sent/returned/printed); gift qty is still entered as before.',
+    '打印上限 = 订单数量 − 已送 + 已退回 − 已打印未生单（不允许超送，按计量单位精度取整）': 'Printable max = ordered qty − sent + returned − printed (not yet received) (no over-delivery; rounded by UOM precision)',
     '本次数量超出该行可打印余量': 'This quantity exceeds the printable remainder for this line',
     '等': 'etc.',
     '演示环境暂未实现': 'Not implemented in demo:',

@@ -70,9 +70,8 @@ public class PuLabelService {
     private final FormNoService formNoService;
     private final BatchService batchService;
     /**
-     * 供应商权限配置里的「最高超额比例」(2026-12-15)。
-     * 材料码打印按它封顶:供应商账号用账号覆盖→全局默认,内部账号用全局默认
-     * (同日第二轮用户口径「内部账号也做限制」;不再吃 receive_over_ratio)。
+     * 供应商门户服务:用于「按历史送货单打材料码」时认会话供应商(归属核对)。
+     * 打印上限已不再从它取比例 —— 2026-12-22 起固定不允许超送(上限=订单数量)。
      */
     private final SupplierPortalService supplierPortal;
 
@@ -84,9 +83,9 @@ public class PuLabelService {
         this.supplierPortal = supplierPortal;
     }
 
-    /** 当前会话生效的最高超额比例(所有账号都有;供应商账号可被账号覆盖) */
+    /** 当前生效的最高超额比例:固定 0(2026-12-22 起供应商打印不允许超送,打印上限=订单数量) */
     private double printOverRatio() {
-        return supplierPortal.currentPrintOverRatio();
+        return 0d;
     }
 
     // ==================== ① 打印弹窗取数 ====================
@@ -131,7 +130,7 @@ public class PuLabelService {
             double printed = mine.stream().filter(r -> !isSupplement(r)).mapToDouble(r -> num(r.get("打印数量"))).sum();
             double marked = mine.stream().filter(PuLabelService::isSupplement)
                     .mapToDouble(r -> num(r.get("打印数量"))).sum();              // 已补登打印量
-            double allowed = batchService.overAllowance(qty, used, ret, ratio, nd);   // 该行还能收多少(含超送)
+            double allowed = batchService.overAllowance(qty, used, ret, ratio, nd);   // 该行还能收多少(2026-12-22 起不允许超送)
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", lineId);
             row.put("行号", it.get("行号"));
@@ -522,7 +521,7 @@ public class PuLabelService {
                 double cap = UnitPrecision.floorTo(allowed - others, nd);
                 if (qty > cap + 0.000001) {
                     over.add("第 " + str(line.get("行号")) + " 行:本次打印 " + trim(qty) + " 超出可打印量 " + trim(cap)
-                            + "(订单数量 " + trim(orderQty) + " ×(1+超送比例 " + Math.round(ratio * 100) + "%)− 已送 "
+                            + "(不允许超送:订单数量 " + trim(orderQty) + " − 已送 "
                             + trim(used) + " + 已退回 " + trim(ret) + " − 其它打印记录已预约 "
                             + trim(others) + ")");
                     continue;
@@ -718,7 +717,8 @@ public class PuLabelService {
                 }
             }
         }
-        double limitRatio = printOverRatio();
+        // 2026-12-22 用户口径「供应商打印不能设置超送,必须等于订单数量」:上限按订单数量(比例固定 0)
+        double limitRatio = 0d;
         LocalDate prod = parseDate(prodDate);
         // ② 取所选单的全部行(键 = 送货单号 + 行id —— 同一订单行可能被两张送货单各送一次)
         String in = String.join(",", java.util.Collections.nCopies(docs.size(), "?"));
@@ -812,9 +812,8 @@ public class PuLabelService {
                 // lineUsed == 0(上面刚核对)⇒ 这一行还没有任何存活材料码,累计可打量就是 allowed
                 if (qty > allowed + 0.000001) {
                     over.add("送货单 " + docNo + " 第 " + lineNo + " 行:送货数量 " + trim(qty)
-                            + " 超出可打印材料码数量 " + trim(allowed) + "(订单数量 " + trim(orderQty)
-                            + " ×(1+最高超额比例 " + Math.round(limitRatio * 100) + "%)− 已送 "
-                            + trim(used) + " + 已退回 " + trim(ret) + ")");
+                            + " 超出可打印材料码数量 " + trim(allowed) + "(不允许超送:订单数量 " + trim(orderQty)
+                            + " − 已送 " + trim(used) + " + 已退回 " + trim(ret) + ")");
                     continue;
                 }
             }

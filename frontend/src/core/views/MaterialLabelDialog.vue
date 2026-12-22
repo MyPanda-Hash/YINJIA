@@ -44,11 +44,9 @@
           <el-date-picker v-model="prodDate" type="date" size="small" class="mlq-prod-inp" clearable
             value-format="YYYY-MM-DD" :placeholder="tt('选择日期')" />
         </span>
-        <span class="mlq-chip mlq-tip">{{ tt('打印上限 = 订单数量 ×（1 + 超送比例）− 已送 + 已退回 − 已打印未生单（超送量按计量单位取整）') }}</span>
-        <!-- 最高超额比例(2026-12-15):所有账号的材料码都按「供应商权限配置」的比例封顶,默认 20% -->
-        <span v-if="printLimited" class="mlq-chip mlq-tip">
-          {{ tt('最高超额比例') }}: {{ Math.round(Number(data.overRatio || 0) * 10000) / 100 }}%
-        </span>
+        <span class="mlq-chip mlq-tip">{{ tt('打印上限 = 订单数量 − 已送 + 已退回 − 已打印未生单（不允许超送，按计量单位精度取整）') }}</span>
+        <!-- 2026-12-22 用户口径「供应商打印不能设置超送,必须等于订单数量,赠品保留」:
+             「最高超额比例」显示撤掉,材料码上限固定 = 订单数量(不再给任何超送比例)。 -->
       </div>
 
       <!-- 一次可以勾**多行**,但服务端会**每行各出一张打印单**(用户口径「作废不希望连坐」+
@@ -319,8 +317,7 @@ onBeforeUnmount(() => window.removeEventListener('resize', onWinResize))
 const loading = ref(false)
 const busy = ref(false)
 const data = ref({})
-/** 材料码上限按「供应商权限配置」的最高超额比例(2026-12-15;所有账号都限额) */
-const printLimited = computed(() => !!data.value?.['限额'])
+/** 材料码上限:2026-12-22 起不允许超送,固定 = 订单数量(所有账号都限额;后端仍下 限额/overRatio 仅兼容旧前端) */
 const head = computed(() => data.value || {})
 const rows = computed(() => data.value.lines || [])
 // 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」):**整单共用一个号**,
