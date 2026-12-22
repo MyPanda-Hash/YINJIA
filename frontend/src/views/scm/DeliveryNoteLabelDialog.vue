@@ -266,7 +266,7 @@ async function voidLabel(row) {
   } catch { return }
   busy.value = true
   try {
-    await unwrapStrict(await request.post('/px/puLabel/void', { 单据编号: no }))
+    await unwrapStrict(await request.post('/px/puLabel/void', { docNo: no }))
     ElMessage.success(tt('已作废') + ' ' + no)
     emit('printed')
   } catch (e) {
