@@ -1,9 +1,11 @@
 import { filterReportRows } from './reportColumnSettings.js'
+import { niceMax } from '../dashboard/capacityBars.js'
 
-// wo_report.报工数量 decimal(18,4)，先转成万分之一再累加，避免浮点尾差。
-const scale = 10000
+// 现役报工数量来自 scjl.sl。与 QueryService.reportQuantitySums 一样，每笔先保留六位小数。
+const scale = 1e6
 function units(value) {
-  const n = Math.round(Number(value ?? 0) * scale)
+  const amount = Number(value ?? 0)
+  const n = Math.sign(amount) * Math.round(Math.abs(amount) * scale)
   if (!Number.isSafeInteger(n)) throw new Error('Invalid report quantity')
   return n
 }
@@ -56,4 +58,63 @@ export async function loadWorkSummary(queryPage, params, filters = {}, cancelled
       people: Array.from(people, ([name, qty]) => ({ name, qty: qty / scale })),
     }))
   return { rows, count, total: filteredSum / scale }
+}
+
+// 汇总结果日期倒序、同日产品编号升序。横轴改为从早到晚，保留日内编号顺序。
+export function reportTimeline(rows) {
+  const byDate = new Map()
+  const colors = new Map()
+  for (const group of rows) {
+    if (!byDate.has(group.date)) byDate.set(group.date, [])
+    byDate.get(group.date).push(group)
+    for (const { name } of group.people) {
+      if (!colors.has(name)) colors.set(name, colors.size)
+    }
+  }
+  const groups = []
+  const days = [...byDate].reverse().map(([date, items], dayIndex) => {
+    const start = groups.length
+    let sum = 0
+    for (const item of items) {
+      sum += units(item.total)
+      groups.push({ ...item, dayIndex })
+    }
+    return { date, start, total: sum / scale }
+  })
+  return { days, groups, colors }
+}
+
+// 同一视图共用零线和刻度。负数向下堆叠，柱顶数字始终为该产品当日净合计。
+export function stackReportBars(groups) {
+  let high = 0, low = 0
+  const bars = groups.map(group => {
+    let pos = 0, neg = 0
+    const parts = group.people.map(({ name, qty }) => {
+      const n = units(qty)
+      const base = n < 0 ? neg + n : pos
+      if (n < 0) neg += n
+      else pos += n
+      return { name, qty, base, magnitude: Math.abs(n) }
+    })
+    high = Math.max(high, pos)
+    low = Math.min(low, neg)
+    return { group, parts, top: pos }
+  })
+  const range = high - low
+  const step = Math.max(1, niceMax((range || scale) / 5))
+  const bottom = Math.floor(low / step) * step
+  const top = range ? Math.ceil(high / step) * step : scale
+  const pct = n => (n - bottom) * 100 / (top - bottom)
+  const ticks = []
+  for (let n = bottom; n <= top; n += step) ticks.push({ value: n / scale, bottom: pct(n) })
+  return {
+    ticks,
+    bars: bars.map(bar => ({
+      group: bar.group,
+      top: pct(bar.top),
+      parts: bar.parts.map(({ name, qty, base, magnitude }) => ({
+        name, qty, bottom: pct(base), height: magnitude * 100 / (top - bottom),
+      })),
+    })),
+  }
 }
