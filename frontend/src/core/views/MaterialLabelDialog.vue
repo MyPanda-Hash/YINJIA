@@ -60,8 +60,13 @@
            「每箱数量」**不锁**(2026-11-13 用户口径「只锁定本次打印数量就行,每箱数量可以填」——
            带入的只是纸上的数量,一箱装多少是打码时现场定的,锁掉就等于没法打);
            「取消带入」放在记录表的操作列(用户口径:取消按钮直接在操作那里) -->
+      <div v-if="supplierMode && !sourcePrintNo" class="mlq-lock">
+        {{ tt('供应商打印材料码必须按送货单打印：请先在下方选择一张已打印的送货单（没有送货单请先打印订单无金额）') }}
+      </div>
       <div v-if="lockedBySource" class="mlq-lock">
-        {{ tt('已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期') }}
+        {{ supplierMode
+          ? tt('已按送货单带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的批次号和生产日期')
+          : tt('已按采购订单打印记录带入：本次打印数量和行已锁定；「每箱数量」仍可填，也能改上面的生产日期') }}
         <span class="mlq-lock-no">{{ sourcePrintNo }}</span>
       </div>
 
@@ -84,8 +89,8 @@
         <el-table-column prop="剩余可打" :label="tt('剩余可打')" width="90" align="right" />
         <el-table-column :label="tt('本次打印数量')" width="150">
           <template #default="{ row }">
-            <el-input-number v-model="qtyOf[row.id]" :min="0" :max="capOf(row)" :controls="false"
-              :disabled="lockedBySource || !(capOf(row) > 0) || pickRowLocked(pickedKeys, row.id)"
+            <el-input-number v-model="qtyOf[row.id]" :min="0" :max="inputMaxOf(row)" :controls="false"
+              :disabled="lockedBySource || !(inputMaxOf(row) > 0) || pickRowLocked(pickedKeys, row.id)"
               :precision="precisionOf(row)" style="width: 130px" />
           </template>
         </el-table-column>
@@ -121,7 +126,7 @@
            ① 已生单可补打 ② 材料码已打印记录 ③ 采购订单打印记录(可据此打材料码)。
            默认全部收起,标题带条数,点开才展开;表格都留在 DOM 里(选行/ref 不受收缩影响)。 -->
       <el-collapse v-model="openPanels" class="mlq-collapse">
-        <el-collapse-item v-if="suppRows.length" name="supp">
+        <el-collapse-item v-if="!supplierMode && suppRows.length" name="supp">
           <template #title>
             <span class="mlq-coll-title">{{ tt('已生单可补打（已经收了的量还没打码）') }}</span>
             <span class="mlq-coll-count">{{ suppRows.length }}</span>
@@ -208,11 +213,15 @@
         <!-- 2026-11-09 用户口径「在打印材料码那里要可以看见对相关打印采购订单,也可以针对已经打印的采购订单打印材料码」 -->
         <el-collapse-item name="poPrints">
           <template #title>
-            <span class="mlq-coll-title">{{ tt('打印采购订单记录（可据此打材料码）') }}</span>
+            <span class="mlq-coll-title">{{ supplierMode
+              ? tt('已打印送货单（可据此打材料码）')
+              : tt('打印采购订单记录（可据此打材料码）') }}</span>
             <span class="mlq-coll-count">{{ poPrints.length }}</span>
           </template>
           <div class="mlq-tip mlq-coll-tip">
-            {{ tt('点「按这次打印打码」把这次采购订单纸上的数量带入上面各行的本次打印数量（取该版式的剩余可打封顶）') }}
+            {{ supplierMode
+              ? tt('点「按这张送货单打码」把送货单上的数量带入上面各行；本次打印数量/行锁定，只可改批次号、生产日期、每箱数量')
+              : tt('点「按这次打印打码」把这次采购订单纸上的数量带入上面各行的本次打印数量（取该版式的剩余可打封顶）') }}
           </div>
           <el-table :data="poPrints" border size="small" max-height="200" row-key="单据编号">
             <el-table-column prop="单据编号" :label="tt('打印单号')" min-width="150" />
@@ -233,17 +242,17 @@
                 <!-- 2026-11-09 用户口径:按这张记录打过一次后按钮置灰,不能重复打 -->
                 <el-button v-else link type="primary" :disabled="busy || lockedBySource || isUsedSrc(row['单据编号'])"
                   @click="applyPoPrint(row)">
-                  {{ isUsedSrc(row['单据编号']) ? tt('已打码') : tt('按这次打印打码') }}
+                  {{ isUsedSrc(row['单据编号']) ? tt('已打码') : (supplierMode ? tt('按这张送货单打码') : tt('按这次打印打码')) }}
                 </el-button>
               </template>
             </el-table-column>
-            <template #empty>{{ tt('该订单还没有打印过采购订单') }}</template>
+            <template #empty>{{ supplierMode ? tt('该订单还没有打印过送货单') : tt('该订单还没有打印过采购订单') }}</template>
           </el-table>
         </el-collapse-item>
       </el-collapse>
     </div>
     <template #footer>
-      <el-button :disabled="lockedBySource" @click="fillRemaining">{{ tt('按剩余量填充') }}</el-button>
+      <el-button :disabled="lockedBySource || (supplierMode && !sourcePrintNo)" @click="fillRemaining">{{ tt('按剩余量填充') }}</el-button>
       <el-button :disabled="lockedBySource" @click="clearAll">{{ tt('清空') }}</el-button>
       <el-button type="primary" :loading="busy" @click="confirm">{{ tt('确定并打印') }}</el-button>
     </template>
@@ -275,6 +284,8 @@ import { usePanelRuntime } from '@core/panel-runtime'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
 import { fullBoxes, remainderQty, cardsOfQty } from '@/business/materialCardSplit'
+// 2026-12-22 供应商打印材料码改为**按送货单打**(走供应商门户的送货单打码接口:数量取送货单行,不信前端)
+import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
 
 import LabelPaperSelect from './LabelPaperSelect.vue'
 
@@ -287,8 +298,12 @@ const props = defineProps({
   modelValue: { type: Boolean, default: false },
   /** 采购订单号(当前单据) */
   orderNo: { type: String, default: '' },
+  /** 面板编码:供应商采购打印 SUPPLIER_PU_ORDER 必须按送货单打印材料码(2026-12-22) */
+  panelCode: { type: String, default: 'PU_ORDER' },
 })
 const emit = defineEmits(['update:modelValue', 'printed'])
+/** 供应商采购打印(送货单制):材料码只能基于已打印的送货单(无金额) */
+const supplierMode = computed(() => props.panelCode === 'SUPPLIER_PU_ORDER')
 
 /**
  * 弹窗尺寸(2026-11-11 用户口径「弹窗需要尽量大,减少左右横拉」):
@@ -337,10 +352,12 @@ const qtyOf = reactive({})
 const boxOf = reactive({})
 /** 下层三块(已生单可补打 / 材料码已打印记录 / 打印采购订单记录)默认全收起 —— 2026-11-09 用户口径「可收缩,不要太冗杂」 */
 const openPanels = ref([])
-/** 本订单的「打印采购订单」记录(2026-11-09:可看见、并能据此打材料码) */
+/** 本订单的来源打印记录:供应商面板=已打印送货单(无金额),内部采购订单=有金额打印记录 */
 const poPrints = ref([])
-/** 本次是从哪张「有金额」采购订单打印记录带出来的(空=不是按记录打) */
+/** 本次是从哪张打印记录带出来的(空=不是按记录打);供应商面板恒为无金额送货单 */
 const sourcePrintNo = ref('')
+/** 来源记录的打印版式(有金额/无金额),决定确认时走哪条打码接口 */
+const sourceFormat = ref('')
 /** 已打过材料码的打印记录(服务端下发;界面据此置灰,不能重复打) */
 const usedSrcSet = computed(() => new Set((data.value['已打码打印单'] || []).map(String)))
 /**
@@ -357,6 +374,7 @@ const lockedBySource = computed(() => !!sourcePrintNo.value)
 /** 取消带入:解除锁定(数量/行恢复可改),来源清空,已勾选与数量保持当前值由用户自行调整 */
 function cancelSource() {
   sourcePrintNo.value = ''
+  sourceFormat.value = ''
 }
 
 const pickedKeys = computed(() => new Set(picked.value.map((r) => r.id)))
@@ -371,6 +389,12 @@ const totalQty = computed(() => {
 /** 该行本次最多能打多少(服务端算好的「剩余可打」;前端只做即时约束,后端还会重算一遍) */
 function capOf(row) {
   return Math.max(0, Number(row?.剩余可打 || 0))
+}
+/** 供应商按送货单打印时,本次打印数量上限=送货单带入的数量本身(不按订单剩余可打收口/夹 0);
+ *  内部采购订单仍是订单行剩余可打 */
+function inputMaxOf(row) {
+  if (supplierMode.value) return Math.max(0, Number(qtyOf[row.id] || 0) || 0)
+  return capOf(row)
 }
 /** 行号(给零头箱提示定位用;补登行也按采购订单行id 反查同一张表的行号) */
 function lineNoOf(lineId) {
@@ -456,7 +480,8 @@ async function load() {
     Object.keys(qtyOf).forEach((k) => delete qtyOf[k])
     Object.keys(boxOf).forEach((k) => delete boxOf[k])
     for (const r of rows.value) {
-      qtyOf[r.id] = capOf(r) > 0 ? capOf(r) : 0
+      // 供应商打印(2026-12-22):必须按送货单打材料码 ⇒ 未选送货单前数量置 0,不让按订单余量直接打
+      qtyOf[r.id] = supplierMode.value ? 0 : (capOf(r) > 0 ? capOf(r) : 0)
       // 每箱数量:服务端回的是"该行最近一次打印填过的值"(0=从没填过 ⇒ 留空(null 才显示占位词),
       // 出纸回退本次打印数量)
       boxOf[r.id] = Number(r['每箱数量'] || 0) > 0 ? Number(r['每箱数量']) : null
@@ -469,19 +494,25 @@ async function load() {
       suppQty[r.suppKey] = 0
       suppBox[r.suppKey] = Number(r['每箱数量'] || 0) > 0 ? Number(r['每箱数量']) : null
     }
-    // 默认勾上**所有有可打量**的行(与分批送料对话框同款便利,勾选仍是权威)
+    // 默认勾上**所有有可打量**的行(内部采购订单老口径);供应商面板不默认勾,等选中送货单后由 applyPoPrint 勾
     await Promise.resolve()
-    syncPick(rows.value.filter((r) => capOf(r) > 0).map((r) => r.id))
+    syncPick(supplierMode.value ? [] : rows.value.filter((r) => capOf(r) > 0).map((r) => r.id))
     await nextTick()
     suppRef.value?.clearSelection()
-    // 采购订单打印记录(2026-11-09):失败不影响打码主体,只是少一块参考
-    engine.puPrintRecords(props.orderNo)
-      .then((list) => {
-        // 只要「有金额」的记录(用户口径:而且只要记录有金额);无金额版不参与带出材料码
-        poPrints.value = (list || []).filter((r) => String(r['打印版式']) === '有金额')
-        sourcePrintNo.value = ''
-      })
-      .catch(() => { poPrints.value = [] })
+    // 来源打印记录:内部采购订单=有金额记录(老口径);供应商采购打印=已打印送货单(无金额,2026-12-22)
+    try {
+      const list = await engine.puPrintRecords(props.orderNo)
+      poPrints.value = (list || []).filter((r) => String(r['打印版式']) === (supplierMode.value ? '无金额' : '有金额'))
+      sourcePrintNo.value = ''
+      sourceFormat.value = ''
+      // 供应商面板:自动带入最近一张还没打过材料码的送货单,打开弹窗就能看到送货单数量
+      if (supplierMode.value && poPrints.value.length) {
+        const candidate = poPrints.value.find((r) => !isUsedSrc(r['单据编号']))
+        if (candidate) await applyPoPrint(candidate, true)
+      }
+    } catch (e) {
+      poPrints.value = []
+    }
   } catch (e) {
     ElMessage.error(engine.errMsg(e) || tt('材料码数据加载失败'))
   } finally {
@@ -520,10 +551,12 @@ function clearAll() {
 }
 
 /**
- * 按某次「打印采购订单」记录打材料码(2026-11-09 用户口径):
- * 把那次纸上的每行打印数量带入上面各行的「本次打印数量」并勾上,封顶仍取该行剩余可打。
+ * 按某次打印记录打材料码:
+ *  - 内部采购订单(有金额记录,2026-11-09):把那次纸上的每行打印数量带入并勾上,封顶取该行剩余可打;
+ *  - 供应商采购打印(2026-12-22):必须按送货单(无金额)打,数量直接取送货单行(不再按订单余量重算),
+ *    带入后本次打印数量/行锁定,只留批次号/生产日期/每箱数量可改。
  */
-async function applyPoPrint(row) {
+async function applyPoPrint(row, silent = false) {
   const no = row?.['单据编号']
   if (!no) return
   busy.value = true
@@ -540,28 +573,34 @@ async function applyPoPrint(row) {
       const q = byLine.get(Number(r.id))
       if (q == null) continue
       const cap = capOf(r)
-      const v = cap > 0 ? Math.min(q, cap) : 0
+      // 供应商:严格等于送货单数量(不按订单剩余可打取小);内部:仍按剩余可打收口
+      const v = supplierMode.value ? q : (cap > 0 ? Math.min(q, cap) : 0)
       qtyOf[r.id] = v
       if (v > 0) ids.push(r.id)
     }
     if (!ids.length) {
-      ElMessage.warning(tt('这次打印的明细在这张订单里没有可打的量'))
+      if (!silent) ElMessage.warning(tt(supplierMode.value
+        ? '这张送货单的明细在这张订单里没有可打的量'
+        : '这次打印的明细在这张订单里没有可打的量'))
       return
     }
     syncPick(ids)
     sourcePrintNo.value = no     // 记下来源:打印时带给服务端,打过一次就不能再用这张记录
+    sourceFormat.value = String(row['打印版式'] || '')
     // 带入后**数量/行**锁定(2026-11-09):补登区一并清空并锁住,只留批次号/生产日期/每箱数量可改
     // (2026-11-13 用户口径:每箱数量不跟着锁 —— 带入的是纸上的数量,一箱装多少由打码时现场填)
     suppPicked.value = []
     for (const k of Object.keys(suppQty)) suppQty[k] = 0
     suppRef.value?.clearSelection()
-    const clamped = rows.value.some((r) => {
+    const clamped = !supplierMode.value && rows.value.some((r) => {
       const q = byLine.get(Number(r.id))
       return q != null && q > capOf(r)
     })
-    ElMessage.success(`${tt('已按')} ${no} ${tt('带入打印数量')}${clamped ? tt('（超出剩余可打的已按上限收口）') : ''}`)
+    if (!silent) {
+      ElMessage.success(`${supplierMode.value ? tt('已按送货单') : tt('已按')} ${no} ${tt('带入打印数量')}${clamped ? tt('（超出剩余可打的已按上限收口）') : ''}`)
+    }
   } catch (e) {
-    ElMessage.error(engine.errMsg(e) || tt('打印记录明细加载失败'))
+    if (!silent) ElMessage.error(engine.errMsg(e) || tt('打印记录明细加载失败'))
   } finally {
     busy.value = false
   }
@@ -606,6 +645,12 @@ function cardsOf(res) {
 const MAX_CARDS = 1000
 
 async function confirm() {
+  const useDeliveryNote = supplierMode.value || sourceFormat.value === '无金额'
+  // 供应商打印材料码必须按已打印的送货单打(2026-12-22):没选送货单不许出纸
+  if (supplierMode.value && !sourcePrintNo.value) {
+    ElMessage.warning(tt('请先在下方选择一张已打印的送货单，再按送货单打印材料码'))
+    return
+  }
   const lines = rows.value
     .filter((r) => pickedKeys.value.has(r.id) && Number(qtyOf[r.id] || 0) > 0)
     .map((r) => ({
@@ -613,7 +658,8 @@ async function confirm() {
       每箱数量: Number(boxOf[r.id] || 0) || 0,
     }))
   // 下层补登行:各自带自己的批次号(该批货单据上的号),标记 补登=true
-  const supLines = suppPicked.value
+  // 供应商面板按送货单打印时不带补登行(补登是内部「已生单可补打」口径)
+  const supLines = supplierMode.value ? [] : suppPicked.value
     .filter((r) => Number(suppQty[r.suppKey] || 0) > 0)
     .map((r) => {
       const box = Number(suppBox[r.suppKey] || 0) || 0
@@ -654,14 +700,27 @@ async function confirm() {
   }
   busy.value = true
   try {
-    // 可以一次勾多行:服务端**每行各出一张打印单**(作废因此只影响对应那一行)
-    const res = await engine.puLabelPrint({
-      orderNo: props.orderNo, batchNo: batch,   // 整单一个号(预填可改;服务端只在为空时才按物料现取)
-      // 生产日期(2026-10-23):与批次号一起登记在单头,出纸时印到卡面「生产日期」栏;空串 = 不登记
-      prodDate: String(prodDate.value || '').trim(), lines: all,
-      // 来源打印记录(2026-11-09):按「有金额」采购订单打印记录打码时带上,服务端防重复 + 界面置灰
-      ...(sourcePrintNo.value ? { sourcePrintNo: sourcePrintNo.value } : {}),
-    })
+    // 供应商面板(2026-12-22):按送货单打码 —— 数量由服务端取送货单行(不信前端),
+    // 每行一张材料码打印单;作废/补打仍走同一套记录。内部采购订单仍走原 /px/puLabel/print。
+    const res = useDeliveryNote
+      ? await printDeliveryLabels({
+        docNos: [sourcePrintNo.value],
+        prodDate: String(prodDate.value || '').trim(),
+        lines: all.map((l) => ({
+          送货单号: sourcePrintNo.value,
+          采购订单行id: l['采购订单行id'],
+          每箱数量: l['每箱数量'],
+          批次号: batch,
+        })),
+      })
+      // 可以一次勾多行:服务端**每行各出一张打印单**(作废因此只影响对应那一行)
+      : await engine.puLabelPrint({
+        orderNo: props.orderNo, batchNo: batch,   // 整单一个号(预填可改;服务端只在为空时才按物料现取)
+        // 生产日期(2026-10-23):与批次号一起登记在单头,出纸时印到卡面「生产日期」栏;空串 = 不登记
+        prodDate: String(prodDate.value || '').trim(), lines: all,
+        // 来源打印记录(2026-11-09):按「有金额」采购订单打印记录打码时带上,服务端防重复 + 界面置灰
+        ...(sourcePrintNo.value ? { sourcePrintNo: sourcePrintNo.value } : {}),
+      })
     // ⚠ 打印层挂上后 window.print() 是**异步**返回的(打印对话框还开着)。
     //   原来这里紧接着 load() 刷新弹窗 ⇒ 打印对话框期间又发请求又重绘,界面像卡死(2026-10-29)。
     //   现在把刷新放到 onDone(打印层摘掉 / afterprint)之后。
@@ -683,6 +742,7 @@ async function confirm() {
     if (batchTips.length) ElMessage({ type: 'warning', duration: 8000, message: batchTips.join('；') })
     emit('printed', {
       orderNo: props.orderNo, docNo: res['单据编号'], batchNo: res['批次号'] || nos[0] || '', count: docs.length,
+      fromDelivery: useDeliveryNote,
     })
     // 本地立刻标记来源已用(按钮马上置灰,不等异步重载),再按 1.5s 兜底刷新
     if (sourcePrintNo.value && !usedLocal.value.includes(sourcePrintNo.value)) {

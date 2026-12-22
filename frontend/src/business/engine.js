@@ -737,9 +737,9 @@ export async function puPrintSave(payload) {
   return unwrapStrict(await request.post('/px/puPrint/print', payload))
 }
 
-/** 重打:同一张打印记录原样再打一遍(只累加打印次数,不新增记录) */
-export async function puPrintReprint(docNo) {
-  return unwrapStrict(await request.post('/px/puPrint/reprint', { docNo }))
+/** 重打/补打:同一张打印记录原样再打 copies 份(默认 1;只累加打印次数,不新增记录) */
+export async function puPrintReprint(docNo, copies = 1) {
+  return unwrapStrict(await request.post('/px/puPrint/reprint', { docNo, copies }))
 }
 
 /** 作废打印记录(软删):报表打印不占用订单量,没有预约要释放 */

@@ -604,8 +604,19 @@ public class PuPrintService {
      */
     @Transactional
     public Map<String, Object> reprint(String printNo, String user) {
+        return reprint(printNo, user, 1);
+    }
+
+    /**
+     * 重打/补打(2026-12-22 用户口径「图三可以补打印几张」):
+     * 同一张打印记录一次补打 {@code copies} 份(1~50),打印次数累加 copies,
+     * 纸面内容仍是落库快照;不新增记录、不改数量/金额。
+     */
+    @Transactional
+    public Map<String, Object> reprint(String printNo, String user, int copies) {
         String no = str(printNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少打印记录单号");
+        int n = copies <= 0 ? 1 : Math.min(copies, 50);
         Map<String, Object> head = firstRow(
                 "SELECT [采购订单号] AS 采购订单号, [打印版式] AS 打印版式, ISNULL([供应商编码],N'') AS 供应商编码,"
                         + " CONVERT(varchar(10),[送货日期],23) AS 送货日期, [送货地址] AS 送货地址"
@@ -614,8 +625,8 @@ public class PuPrintService {
         List<Map<String, Object>> lines = linesOf(no);
         if (lines.isEmpty()) throw new IllegalStateException("该打印记录没有存活行,无法重打:" + no);
         jdbc.update("UPDATE " + HEAD + " SET [打印人] = ?, [打印时间] = SYSDATETIME(),"
-                + " [打印次数] = ISNULL([打印次数],0) + 1, asp_user2 = ?, asp_time2 = SYSDATETIME()"
-                + " WHERE [单据编号] = ?", user, user, no);
+                + " [打印次数] = ISNULL([打印次数],0) + ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                + " WHERE [单据编号] = ?", user, n, user, no);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("单据编号", no);
         out.put("采购订单号", head.get("采购订单号"));
@@ -624,7 +635,8 @@ public class PuPrintService {
         out.put("送货地址", head.get("送货地址"));
         Map<String, Object> counts = firstRow("SELECT ISNULL([打印次数],0) AS t, ISNULL([数量合计],0) AS q,"
                 + " [金额合计] AS a, ISNULL([行数],0) AS n FROM " + HEAD + " WHERE [单据编号] = ?", no);
-        out.put("打印次数", counts == null ? 1 : (int) num(counts.get("t")));
+        out.put("打印次数", counts == null ? n : (int) num(counts.get("t")));
+        out.put("本次份数", n);
         out.put("数量合计", counts == null ? 0d : round4(num(counts.get("q"))));
         out.put("金额合计", counts == null ? null : counts.get("a"));
         out.put("行数", counts == null ? lines.size() : (int) num(counts.get("n")));

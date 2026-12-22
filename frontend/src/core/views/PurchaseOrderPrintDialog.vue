@@ -870,11 +870,28 @@ async function openRecordDetail(row) {
   }
 }
 
-/** 重打:同一张记录原样再打一遍(只累加打印次数,不新增记录) */
+/** 重打/补打:同一张记录原样再打 copies 份(2026-12-22 图三可补打印几张;只累加打印次数,不新增记录) */
 async function doReprint(row) {
+  let copies = 1
+  try {
+    const { value } = await ElMessageBox.prompt(
+      tt('请输入要补打的份数（1~50）'),
+      `${tt('重打/补打')} · ${row['单据编号'] || ''}`,
+      {
+        inputValue: '1',
+        confirmButtonText: tt('确定'),
+        cancelButtonText: tt('取消'),
+        inputPattern: /^\d+$/,
+        inputErrorMessage: tt('请输入 1~50 的整数'),
+      })
+    copies = Number(value)
+    if (!Number.isInteger(copies) || copies < 1 || copies > 50) {
+      return ElMessage.warning(tt('补打份数应在 1~50 之间'))
+    }
+  } catch { return }
   busy.value = true
   try {
-    const res = await engine.puPrintReprint(row['单据编号'])
+    const res = await engine.puPrintReprint(row['单据编号'], copies)
     if (!res || !res['单据编号']) throw new Error(tt('打印记录不存在或已作废'))
     const printRows = res['lines'] || []
     const printFn = res['打印版式'] === '无金额' ? engine.printPuOrderNoAmount : engine.printPuOrder
@@ -883,10 +900,11 @@ async function doReprint(row) {
     const ok = await printFn(printDocument(doc.value, res), printRows, {
       buyer: buyerOf(),   // 重打也用当前选中的需方联系人(2026-11-11)
       paper: paper.value,
+      copies,             // 一次出一叠(多份同内容),不是反复弹打印对话框
       onDone: () => { printDone = true; if (afterPrint) afterPrint() },
     })
     if (!ok) return ElMessage.error(tt('重打失败'))
-    ElMessage.success(`${tt('已重打（第 {n} 次）').replace('{n}', res['打印次数'] ?? '')} ${res['单据编号']}`)
+    ElMessage.success(`${tt('已重打 {n} 份（第 {t} 次）').replace('{n}', String(copies)).replace('{t}', res['打印次数'] ?? '')} ${res['单据编号']}`)
     afterPrint = () => { loadRecords() }
     if (printDone || !document.getElementById('yj-print-host')) afterPrint()
   } catch (e) {

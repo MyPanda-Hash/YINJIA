@@ -422,6 +422,16 @@ const PU_EDIT_LINES = [
   { id: 12, 行号: '2', 物料编码: 'M-002', 物料名称: '物料B', 单位: '支', 数量: 10, 单价: 10, 金额: 80 },
 ]
 
+test('重打/补打份数:一次出多份同内容(送货单 + 采购订单),份数 ≤1 原样', async () => {
+  await printPuOrderNoAmount(PU_DOC, PU_LINES, { copies: 3 })
+  assert.equal((captured.html.match(/<h1>送货单<\/h1>/g) || []).length, 3, '送货单 3 份')
+  assert.equal((captured.html.match(/break-after:page/g) || []).length, 2, '两份之间分页 2 次')
+  await printPuOrder(PU_DOC, PU_LINES, { copies: 2 })
+  assert.equal((captured.html.match(/<h1>银嘉采购订单<\/h1>/g) || []).length, 2, '采购订单 2 份')
+  await printPuOrderNoAmount(PU_DOC, PU_LINES, { copies: 1 })
+  assert.equal((captured.html.match(/<h1>送货单<\/h1>/g) || []).length, 1, '1 份不多印')
+})
+
 test('打印采购订单/无金额版:返回 true = 已交给页面内打印层(弹窗据此决定保留/撤销打印记录)', async () => {
   const doc = { 单据编号: 'PO-EDIT-1', 供应商: '某供应商' }
   assert.equal(printPuOrder(doc, PU_EDIT_LINES), true, '有金额版返回 true')
