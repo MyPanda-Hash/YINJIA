@@ -11,6 +11,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { recordBasicRows } from '../sheet/recordBasics.js'
 
 const SRC = readFileSync(new URL('./DataRecordSheet.vue', import.meta.url), 'utf8')
 const FIXTURE = JSON.parse(readFileSync(new URL('./rdPanelLabels.fixture.json', import.meta.url), 'utf8'))
@@ -37,4 +38,18 @@ test('功能性滤效:硬编码纸面键(抬头/明细)都必须有 yj_field 登
   const missing = [...new Set([...HEAD_KEYS, ...ROW_KEYS, ...DT_LITERAL_KEYS])]
     .filter((k) => !LABELS.has(k))
   assert.deepEqual(missing, [], `这些键在 RD_FILTER_EFF 的 yj_field.label 里找不到(会取不到值/保存丢弃): ${missing.join('、')}`)
+})
+
+test('8 张数据记录表的「1.基本信息」字段键也必须都登记在 yj_field', () => {
+  const panels = ['RD_FILTER_EFF', 'RD_ALKALINE', 'RD_ANTIBACT', 'RD_MINERAL',
+    'RD_SCALE', 'RD_RO_PROTECT', 'RD_SOAK', 'RD_DROP_PREC']
+  const missing = []
+  for (const panel of panels) {
+    const labels = new Set(FIXTURE[panel]?.labels || [])
+    for (const row of recordBasicRows(panel)) {
+      const keys = row.sample ? Array.from({ length: 6 }, (_, i) => row.key + (i + 1)) : [row.key]
+      for (const key of keys) if (!labels.has(key)) missing.push(`${panel}.${key}`)
+    }
+  }
+  assert.deepEqual(missing, [], `基本信息字段在 yj_field.label 里找不到(保存会静默丢值): ${missing.join('、')}`)
 })
