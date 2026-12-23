@@ -19,7 +19,7 @@ const VUE = readFileSync(new URL('./FileAttachCell.vue', import.meta.url), 'utf8
 test('删除附件后必须回抛头列文本(删空回空串),否则旧文件名会一直挂在纸面上', () => {
   const fn = VUE.match(/async function removeFile\([\s\S]*?\n\}/)
   assert.ok(fn, '缺少 removeFile 实现')
-  assert.match(fn[0], /await request\.post\('\/attachment\/delete', \{ id: a\.id \}\)/, '删除必须先打服务端')
+  assert.match(fn[0], /await request\.post\('\/attachment\/delete', \{ id: a\.id \}, \{ headers \}\)/, '删除必须带编辑凭据请求服务端')
   assert.match(fn[0], /emit\('update:modelValue', files\.value\.map\(\(f\) => f\.fileName\)\.join\('、'\)\)/,
     '删除后必须把新文件名串(空则空串)回抛父级,不能只在 load 里有文件时才回抛')
   // 不能"重新 load 一次带 emit 就行":load 的 emit 有 files.length 守卫,删最后一个文件时不成立

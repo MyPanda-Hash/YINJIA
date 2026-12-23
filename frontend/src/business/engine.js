@@ -523,7 +523,7 @@ export async function fillCurrentStock(rows) {
  *   上千个库存键、正式库实测 2~3 s 且随数据增长)留足余量,免得服务端还在跑、前端先报超时
  *   —— 2026-10-15 用户报「取消后再月结超时报错」就是这个 15 s 线卡出来的(服务端其实跑完了)。
  */
-export async function callButton({ panelCode, buttonName, formData, buttonParam, timeoutMs, mobilePage }) {
+export async function callButton({ panelCode, buttonName, formData, buttonParam, timeoutMs, mobilePage, editHeaders }) {
   // 按钮名对齐 SQL 后端（中止执行/整单中止→中止、草稿→取消中止、保存类→提交）
   // ⚠ 「保存为草稿」**不在**此列(2026-09-20 修):它必须原样透传给后端,后端 case "保存为草稿"
   //   走 save(markSaved=false) —— 只落库、不归档/不送审、不做必填校验。
@@ -535,6 +535,7 @@ export async function callButton({ panelCode, buttonName, formData, buttonParam,
         : buttonName
   const cfg = timeoutMs ? { timeout: timeoutMs } : {}
   if (mobilePage) cfg.headers = { 'X-Mobile-Page': mobilePage }
+  if (editHeaders) cfg.headers = { ...cfg.headers, ...editHeaders }
   // 手机提交和审批被拒时可能是 HTTP 200 + 业务 403，不能向操作者报告成功。
   const response = await request.post('/px/callButton', { panelCode, buttonName: apiName, formData, buttonParam }, cfg)
   return mobilePage || isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)

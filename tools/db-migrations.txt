@@ -5873,3 +5873,6 @@ migrate-other-pick-page-20261223.sql
 
 # 外部开发样品单按账号取号，号池单号扩至 50 字符
 migrate-allno-dh-20261223.sql
+
+# 产品信息表和立项申请独占编辑锁与版本号
+migrate-doc-edit-lease-20261223.sql

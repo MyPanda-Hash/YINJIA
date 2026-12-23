@@ -1451,6 +1451,7 @@ public class QueryService {
         String g = def.groupCol();
         String in = String.join(",", docNos.stream().map(n -> "?").toList());
 
+        var editVersions = DocEditService.revisions(jdbc, def.code(), docNos, in);
         // 明细行(行表):单表式选全部字段列,头行式选明细列
         List<PanelRegistry.FieldDef> lineCols = split ? def.fieldsAt("detail") : def.fields();
         String lineSql = "SELECT t.id AS __id, t.[" + g + "] AS __no, " + selectCols(def, lineCols, null)
@@ -1470,7 +1471,7 @@ public class QueryService {
         Map<String, Map<String, Object>> headRows = new HashMap<>();
         if (split) {
             String headSql = "SELECT t.id AS __id, t.[" + g + "] AS __no, "
-                    + ProductDraftGuard.projection(def.code()) + selectCols(def, def.fieldsAt("header"), null)
+                    + selectCols(def, def.fieldsAt("header"), null)
                     + " FROM " + def.headTable() + " t WHERE t.[" + g + "] IN (" + in + ")";
             for (Map<String, Object> r : jdbc.queryForList(headSql, docNos.toArray())) {
                 headRows.put(String.valueOf(r.get("__no")), r);
@@ -1505,7 +1506,8 @@ public class QueryService {
             Map<String, Object> st = status.get(no);
             String statusText = docStatus(def.code(), st);
             doc.put("单据状态", statusText);
-            ProductDraftGuard.expose(def.code(), statusText, headRow, st, doc);
+            if (DocEditService.applies(def.code()))
+                doc.put("__editRevision", editVersions.getOrDefault(no, 0L));
             doc.put("saved", st != null ? st.get("saved") : null);
             // 「二级审核人」= yj_doc_status.l2_approver（一级审批通过时选定的人）。
             // 2026-11-06 外部开发样品申请单接入两级审批后，前端靠这一格判断「我是不是本单的确认人」

@@ -2,6 +2,7 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useMenuStore } from '@/stores/menu'
 import { canViewPanel } from '@core/auth/panelAccess'
+import { rdFormRedirect } from './rdFormRedirect.js'
 import { flatMenus } from '@/business/menus'
 import { desktopHome, NO_MENU_PATH } from '@/business/desktopHome'
 import { isMobileMode, MOBILE_HOME } from '@/business/mobileMode'
@@ -472,6 +473,8 @@ router.beforeEach(async (to) => {
     return [SUPPLIER_HOME, SUPPLIER_DELIVERY_HOME].includes(to.path) ? true : SUPPLIER_HOME
   }
   if (to.path !== '/login' && !user.isLogin) return '/login'
+  const rdPaper = rdFormRedirect(to)
+  if (rdPaper) return rdPaper
   // 手机进入扫码页面，电脑独立页保持原入口。
   if (to.params.panelCode === 'MOBILE_WO_BOM_SHEET' || (MOBILE && to.meta.code === 'woBomSheet')) return HOME
   if (to.meta.requireAdmin && !user.isAdmin) return HOME

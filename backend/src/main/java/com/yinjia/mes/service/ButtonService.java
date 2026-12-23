@@ -245,11 +245,12 @@ public class ButtonService {
         PanelRegistry.PanelDef def = registry.panel(panelCode);
         if ("FINISH_BIN".equals(def.code()) && !"刷新".equals(buttonName))
             throw new IllegalArgumentException("成品作业记录只读");
-        // PanelxList.directAdd 用空表单建占位草稿，engine 把「保存」映射为「提交」。
-        // 仅兼容这个空载荷。已有单号或填过内容的提交仍要校验客户并正常取号、送审。
-        if ("RD_APPROVAL".equals(def.code()) && "提交".equals(buttonName)
-                && formData != null && formData.isEmpty()) buttonName = "新增";
-        return switch (buttonName == null ? "" : buttonName) {
+        // 旧页面打开菜单时会自动发一次空表单提交。拒绝它，防止占用单号或误送审。
+        if (DocEditService.applies(def.code()) && ("提交".equals(buttonName) || "保存".equals(buttonName))
+                && (formData == null || formData.isEmpty()))
+            throw new IllegalArgumentException("请刷新页面后再填写单据");
+        var transition = DocEditService.beforeTransition(jdbc, def.code(), buttonName, formData, currentUserName());
+        Map<String,Object> output = switch (buttonName == null ? "" : buttonName) {
             case "刷新" -> new HashMap<>();
             // buttonParam 透传:档案面板保存需客户端声明「本次提交是否覆盖整档」——
             // 见 saveArchive 的误删护栏(2026-10-03:商品面板带筛选保存一次软删 3873 行)。
@@ -383,6 +384,8 @@ public class ButtonService {
             case "删除记录" -> deleteCatalogRow(def, formData);
             default -> throw new IllegalStateException("未定义按钮规则：" + buttonName + "（可在 ButtonService 扩展）");
         };
+        if (transition != null) transition.finishTransition(jdbc, currentUserName());
+        return output;
     }
 
     // ============ 检验目录联动(QC_CATALOG,2026-09-22 用户口径) ============
@@ -708,7 +711,12 @@ public class ButtonService {
     /** 单据保存(外部入口):systemDraft=false —— 用户操作,门禁全过 */
     private Map<String, Object> saveDoc(PanelRegistry.PanelDef def, Map<String, Object> head,
                                         List<Map<String, Object>> items, String no, String user, boolean markSaved) {
-        return saveDoc(def, head, items, no, user, markSaved, false);
+        // 不同单号也可能在同一时刻填写同一个产品编号/客户，先串行分配编号，再锁具体单据。
+        if (DocEditService.applies(def.code())) lockRdNumbers(def.code());
+        var prior = DocEditService.beforeSave(jdbc, def.code(), no, user);
+        var saved = saveDoc(def, head, items, no, user, markSaved, false);
+        DocEditService.afterSave(jdbc, def.code(), prior, user, saved);
+        return saved;
     }
 
     /**
@@ -1158,13 +1166,11 @@ public class ButtonService {
     private Map<String, Object> saveDoc(PanelRegistry.PanelDef def, Map<String, Object> head,
                                         List<Map<String, Object>> items, String no, String user,
                                         boolean markSaved, boolean systemDraft) {
-        if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
         if ("QC_SCY".equals(def.code())) abnormalOrders.validate(head);
         // 分发自动建草稿与手工保存共用，带入的客户名称也要写到封面字段。
         if ("RD_SPEC_DOC".equals(def.code())) SpecCover.fillCustomerProject(head);
         no = draftNumbers.adopt(def, head, items, no, user,
                 key -> "草稿".equals(docStatusOf(def.code(), key).get("status")));
-        if (no != null) ProductDraftGuard.requireEditor(jdbc, def.code(), no, user);
         if ("RD_APPROVAL".equals(def.code())) {
             // Lock an existing draft through assignment and save, including its first save with a customer.
             List<String> stored = no == null ? List.of() : jdbc.queryForList(
@@ -1222,7 +1228,8 @@ public class ButtonService {
             }
         }
         if (no == null) {
-            if (items.isEmpty()) {
+            // 两张研发文书的首次保存已经包含正文，哪怕没有明细也需走正常校验和审批。
+            if (items.isEmpty() && !DocEditService.applies(def.code())) {
                 // directAdd 语义:空表单 -> 建一张空白草稿单(头行式写头表,单表式写一行占位行)
                 no = nextDocNoFor(def, user);
                 String table = split ? def.headTable() : def.lineTable();
@@ -1243,11 +1250,6 @@ public class ButtonService {
                 // 规格书按类型页签过滤列表,不带分类的新单会从当前页签列表消失,导致"新增后无法填写"
                 for (Map.Entry<String, Object> e : labelsToCols(def.fieldsAt("header"), head).entrySet()) {
                     if (!e.getKey().equals(def.groupCol())) cols.put(e.getKey(), e.getValue());
-                }
-                // 产品编号唯一性:**这个分支也要过**(directAdd 与「开发产品」预填建单都走这里,
-                // 载荷只有头字段、没有明细) —— 见 ensureProductCodeUnique(String,String) 的注释
-                if ("RD_PROD_INFO".equals(def.code())) {
-                    ensureProductCodeUnique(str(cols.get("产品编号")), no);
                 }
                 // 空白草稿同口径:存在"创建时间"列即填入(新建时刻)
                 if (tableCols(table).contains("创建时间")) cols.put("创建时间", LocalDateTime.now().format(TS_FMT));
@@ -1556,8 +1558,8 @@ public class ButtonService {
         if (markSaved && DOC_NO_PANELS.contains(def.code())) ensureDocNoUnique(def, head, no);
         // 产品编号唯一(2026-10-16 用户口径「一个立项申请的流程可以开发好几个产品,但是产品编号不能相同」):
         // 四个受控文件只按 [产品编号] 关联产品信息表,重号会让"这个产品有哪些文件"分不清 ⇒ 全局唯一。
-        // 与文档编号同口径:保存(提交口径)才校验,保存为草稿放过;已作废单据不算占用。
-        if (markSaved && "RD_PROD_INFO".equals(def.code())) ensureProductCodeUnique(def, head, no);
+        // 草稿也占用非空产品编号。整个判重与保存处于同一个编号锁事务内。
+        if ("RD_PROD_INFO".equals(def.code())) ensureProductCodeUnique(def, head, no);
         // 规格书:「一个产品信息表只能对应一张规格书」(用户 2026-10-21 口径「不能多次引用」)。
         // 🔴 2026-10-29 全流程验收抓到的缺口:这条规则此前**只做在前端引用弹窗**里
         //   (已引用的行标 __used、点它只提示),后端保存完全没校验 ⇒ 直连 /px/callButton
@@ -1733,12 +1735,7 @@ public class ButtonService {
         ensureProductCodeUnique(String.valueOf(raw == null ? "" : raw).trim(), no);
     }
 
-    /**
-     * 产品编号唯一性本体(按值判定):空值跳过。
-     * ⚠ 必须**两个入口都过**:① 正式保存(带明细/带值);②「空草稿」分支(directAdd 与
-     * 「开发产品」按项目预填建单都走它,载荷只有头字段)—— 2026-10-16 实测漏了 ②,
-     * 于是同一个产品编号能建出两张产品信息表,正是用户要禁的那件事。
-     */
+    /** 产品编号唯一性本体(按值判定):空值跳过。 */
     private void ensureProductCodeUnique(String code, String no) {
         if (code == null || code.isEmpty()) return;
         List<Map<String, Object>> dup = jdbc.queryForList(
@@ -3320,6 +3317,7 @@ public class ButtonService {
         // 原先 putHeadDefaults 只挂在**空白草稿分支**(directAdd),而「新增 → 填数据 → 保存」
         // 走的是本方法 ⇒ 那两格默认值从来没写进去过。这里补上,口径同款:只填空列,不覆盖已有值。
         putHeadDefaults(def, def.headTable(), cols);
+        if (DocEditService.applies(def.code())) cols.remove(def.groupCol());
         Integer existing = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM " + def.headTable() + " WHERE " + def.groupCol() + " = ?",
                 Integer.class, no);
@@ -3328,6 +3326,8 @@ public class ButtonService {
         } else {
             Map<String, Object> ins = withoutNulls(cols);
             ins.put(def.groupCol(), no);
+            if (DocEditService.applies(def.code()) && def.dateCol() != null && tableCols(def.headTable()).contains(def.dateCol()))
+                ins.putIfAbsent(def.dateCol(), LocalDate.now());
             insertRow(def.headTable(), ins, user);
         }
     }
@@ -3849,14 +3849,15 @@ public class ButtonService {
             where.append("[").append(groupCol).append("] = ?");
             args.add(groupVal);
         }
-        boolean productLine = id != null && "rd_prod_info_detail".equalsIgnoreCase(table);
-        if (productLine) {
+        boolean rdLine = id != null && ("rd_prod_info_detail".equalsIgnoreCase(table)
+                || "rd_approval_detail".equalsIgnoreCase(table));
+        if (rdLine) {
             // 旧页或复制的行 ID 不得把别张单的明细移入当前草稿。
             where.append(" AND 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'");
             args.add(cols.get("单据编号"));
         }
         int changed = jdbc.update("UPDATE " + table + " SET " + set + " WHERE " + where, args.toArray());
-        if (productLine && changed != 1) throw new IllegalStateException("产品信息表状态已变化，请保留当前填写内容");
+        if (rdLine && changed != 1) throw new IllegalStateException(DocEditService.CONFLICT);
     }
 
     private final Map<String, java.util.Set<String>> notNullColsCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -5150,7 +5151,6 @@ public class ButtonService {
 
     private Map<String, Object> submitApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
-        ProductDraftGuard.requireEditor(jdbc, def.code(), no, currentUserName());
         ensureDocExists(def, no);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
         String operator = currentUserName();
@@ -6914,7 +6914,6 @@ public class ButtonService {
     }
 
     private Map<String, Object> deleteDraft(PanelRegistry.PanelDef def, String no, String user) {
-        ProductDraftGuard.requireEditor(jdbc, def.code(), no, user);
         Map<String, Object> st = docStatusOf(def.code(), no);
         if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
         // 2026-12-07 用户口径:检验单 / 检验数据记录**保持可分别删除**,不加"必须先删检验单"的闸。
@@ -7204,7 +7203,9 @@ public class ButtonService {
         for (String code : rowCodes) {
             Map<String, Object> fd = new HashMap<>();
             fd.put("编号", code);
+            var transition = DocEditService.beforeTransition(jdbc, def.code(), "删除", fd, currentUserName());
             delete(def, fd);
+            if (transition != null) transition.finishTransition(jdbc, currentUserName());
         }
     }
 
@@ -10899,17 +10900,17 @@ public class ButtonService {
 
     // Take the same transaction lock before touching either a draft row or the system document-number pool.
     // Otherwise two already-created drafts can each lock their own row then deadlock scanning for MAX.
-    private void lockApprovalNumbers() {
+    private void lockRdNumbers(String panel) {
         // 面板缓存命中时这是首条 SQL。先读面板定义启动 JDBC 隐式事务，不能提前锁草稿或另开嵌套事务。
         Integer rc = jdbc.queryForObject("DECLARE @rc int;"
                 + " IF @@TRANCOUNT=0 SELECT @rc=COUNT(*) FROM dbo.yj_panel WHERE panel_code=N'RD_APPROVAL';"
                 + " IF @@TRANCOUNT=0 SET @rc=-999;"
-                + " ELSE EXEC @rc=sys.sp_getapplock @Resource=N'YINJIA.RD_APPROVAL.Number',"
+                + " ELSE EXEC @rc=sys.sp_getapplock @Resource=?,"
                 + " @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=15000;"
-                + " SELECT @rc;", Integer.class);
+                + " SELECT @rc;", Integer.class, "YINJIA." + panel + ".Number");
         if (rc == null || rc < 0) {
-            log.warn("RD_APPROVAL 立项编号事务锁获取失败 rc={}", rc);
-            throw new IllegalStateException("立项编号分配繁忙，请重试");
+            log.warn("{} 编号事务锁获取失败 rc={}", panel, rc);
+            throw new IllegalStateException("编号分配繁忙，请重试");
         }
     }
 
@@ -10942,7 +10943,7 @@ public class ButtonService {
         if (!panelPermissionService.hasAnyPerm(def.code(), "add", "modify"))
             throw new org.springframework.security.access.AccessDeniedException(
                     "当前角色没有该面板的「新增保存/申请修改」权限，无法复制单据");
-        if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
+        if ("RD_APPROVAL".equals(def.code())) lockRdNumbers(def.code());
         String srcNo = requireCopySourceNo(formData);
         String headTable = def.hasHeadTable() ? def.headTable() : def.lineTable();
         if (headTable == null || headTable.isBlank())

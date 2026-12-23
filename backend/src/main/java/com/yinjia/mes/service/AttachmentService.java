@@ -47,7 +47,7 @@ public class AttachmentService {
     public Map<String, Object> upload(String panelCode, String docNo, String fieldKey,
                                       MultipartFile file, String username) throws IOException {
         requireAnchor(panelCode, docNo, fieldKey);
-        ProductDraftGuard.requireEditor(jdbc, panelCode, docNo, username);
+        DocEditService.requireAttachment(jdbc, panelCode, docNo, username);
         StoredFile stored = store(file);
         long uploadedId = register(panelCode, docNo, fieldKey, stored, username);
         syncHeadField(panelCode, docNo, fieldKey, username);
@@ -111,7 +111,7 @@ public class AttachmentService {
         String panelCode = String.valueOf(row.get("panel_code"));
         String docNo = String.valueOf(row.get("doc_no"));
         String fieldKey = String.valueOf(row.get("field_key"));
-        ProductDraftGuard.requireEditor(jdbc, panelCode, docNo, username);
+        DocEditService.requireAttachment(jdbc, panelCode, docNo, username);
         jdbc.update("DELETE FROM yj_attachment WHERE id=?", id);
         Files.deleteIfExists(resolveStored(String.valueOf(row.get("stored_name"))));
         syncHeadField(panelCode, docNo, fieldKey, username);

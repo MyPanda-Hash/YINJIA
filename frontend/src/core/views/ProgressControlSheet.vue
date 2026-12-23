@@ -611,9 +611,17 @@ async function createProduct() {
       spec: row[K['子项目/尺寸']],
       owner: row[K['项目负责人']],
     })
-    const res = await engine.callButton({ panelCode: 'RD_PROD_INFO', buttonName: '保存', formData, buttonParam: {} })
+    const res = await engine.callButton({ panelCode: 'RD_PROD_INFO', buttonName: '保存为草稿', formData, buttonParam: {} })
+    if (res?.code != null && res.code !== 200) throw new Error(res.message || tt('创建产品失败'))
     const no = res?.['编号'] || res?.['单据编号']
     if (!no) throw new Error(tt('创建失败：未返回单据编号'))
+    // 实际编辑发生在新窗口。先释放建单时发给进度页的令牌，新窗口凭当前版本重新申请。
+    // 释放超时也不能重建产品，已建的草稿会在租期结束后自动解锁。
+    if (res.__editLease) {
+      await request.post('/px/docEdit', {
+        panelCode: 'RD_PROD_INFO', docNo: no, action: 'release', leaseId: res.__editLease,
+      }, { timeout: 5000 }).catch(() => {})
+    }
     ElMessage.success(`${tt('已创建产品信息表')} ${no}`)
     devDlgVisible.value = false
     await loadDevOverview()

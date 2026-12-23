@@ -75,11 +75,10 @@ final class ProductDraftRecovery {
             json.writeValue(snapshot.toFile(), data);
             log.info("草稿恢复备份 panel={} doc={} user={} file={}", PANEL,p.source,actor,snapshot.getFileName());
             var input = clean(data, def.groupCol(), def.pkCol());
-            String target = Objects.toString(save.apply(new HashMap<>()).get("编号"), "");
-            if (target.isBlank() || target.equals(p.source)) throw new IllegalStateException("新单取号失败");
-            input.put("编号", target);
             var result = save.apply(input);
-            if (!target.equals(result.get("编号")) || jdbc.queryForList("""
+            String target = Objects.toString(result.get("编号"), "");
+            if (target.isBlank() || target.equals(p.source)) throw new IllegalStateException("新单取号失败");
+            if (jdbc.queryForList("""
                     SELECT h.id FROM rd_prod_info_head h JOIN yj_doc_status s ON s.doc_no=h.单据编号
                     WHERE s.panel_code='RD_PROD_INFO' AND h.单据编号=? AND h.产品编号=? AND h.asp_user1=?
                     AND ISNULL(s.pending,'N')='N' AND ISNULL(s.shr,'')=''

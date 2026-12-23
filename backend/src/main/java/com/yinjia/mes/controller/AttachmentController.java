@@ -138,6 +138,7 @@ public class AttachmentController {
 
     private void requireAttachmentWrite(String panelCode, String action) {
         String code = panelCode.trim().toUpperCase(java.util.Locale.ROOT);
+        if ("RD_APPROVAL".equals(code) || "RD_PROD_INFO".equals(code)) perms.requireButton(code, "保存");
         if (MobilePageAccess.check(perms, code, action)) return;
         // 实验室附件没有手机页面标识时仍须校验对应电脑面板的编辑权。
         if (java.util.Set.of("RD_SPIKE_WATER", "RD_EQUIP_USE", "RD_INSTR_USE").contains(code)) {

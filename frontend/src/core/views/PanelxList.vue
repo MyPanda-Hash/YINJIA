@@ -186,7 +186,7 @@
     </div>
     <!-- 文书式面板:完整纸张居中 + 功能按钮右侧竖排(不按表头/表中/表尾三段式) -->
     <template v-else-if="isApprovalDoc">
-      <div class="approval-layout" :class="{ 'rail-on': !!docRailCfg && !railCollapsed }">
+      <div class="approval-layout" v-loading="isRdEditPanel(panelCode) && inlineSaving" :class="{ 'rail-on': !!docRailCfg && !railCollapsed }">
         <!-- 左「单据选择」栏(2026-10-19 用户口径:「特采单与质量单据下面的单据都需要增加一个和来料检验单一样的选择」):
              纸面分支原先没有左栏,只能靠右栏「上一张/下一张」翻 —— 这批文书式单据(特采单/质量单据一族)
              张数多、还要看审核状态,故把网格分支那套 DocSelectRail **原样搬进来**(同一份 railBind,
@@ -415,16 +415,19 @@
             <!-- 单据状态胶囊 + 单据切换分页器(2026-10-09 用户口径「把进度查询表侧边栏上边的单据切换去掉」):
                  单单据面板(RD_PROGRESS)全库只有一张单,切换无意义 ⇒ 这两块整块不渲染。 -->
             <div v-if="!singleDocMode" class="as-side-status-row">
-              <span v-if="cur['单据状态']" class="doc-status" :class="cur['单据状态']" :title="cur['单据状态']">{{ tt(cur['单据状态']) }}</span>
+              <span v-if="localPaper" class="doc-status">{{ tt('新增') }}</span>
+              <span v-else-if="cur['单据状态']" class="doc-status" :class="cur['单据状态']" :title="cur['单据状态']">{{ tt(cur['单据状态']) }}</span>
               <span v-else class="doc-status none">—</span>
             </div>
-            <div v-if="productDraftReadOnly" class="as-side-hint">
-              {{ tt('仅限负责人编辑，请新增自己的单据') }} {{ cur.__draftOwner }}
+            <div v-if="productDraftReadOnly" class="as-side-hint rd-edit-hint" role="status">
+              {{ editHint }}
+              <el-button v-if="rdCanEdit && editPhase !== 'checking'" size="small" @click="rdEdit.retry">{{ tt('重试编辑') }}</el-button>
+              <el-button v-if="rdCanEdit && hasUnsavedChanges()" size="small" @click="copyUnsavedRd">{{ tt('复制到新单') }}</el-button>
             </div>
             <div v-if="!singleDocMode" class="as-side-pager">
               <span class="page-btn" :title="tt('最前一张')" @click="pageFirst">◁</span>
               <span class="page-btn" :title="tt('上一张')" @click="page(-1)">◀</span>
-              <span class="page-no">{{ pageText(curNo, total, '') }}</span>
+              <span class="page-no">{{ localPaper ? tt('未保存') : pageText(curNo, total, '') }}</span>
               <span class="page-btn" :title="tt('下一张')" @click="page(1)">▶</span>
               <span class="page-btn" :title="tt('最后一张')" @click="pageLast">▷</span>
             </div>
@@ -2747,7 +2750,7 @@
          组件内部 Teleport 到 body,故挂在根级任意位置都不影响布局。 -->
     <ApprovalPreviewOverlay
       :visible="approvalPreviewOpen"
-      :rows="list || []"
+      :rows="rdPreview || list || []"
       :me="myApplicantName"
       :owner-key="previewOwnerKey"
       :subject="previewSubject"
@@ -3146,7 +3149,8 @@ import {
 // load() 的 ?focus= 深链与「预览点跳转」的 focus 消费共用，纯函数 + 单测见 docFocus.test.js
 import { docNoOf, findDocIndex, pageOfPreviewIndex, shouldRestoreAfterDocNo } from '@core/panel/docFocus.js'
 import { draftError, followSavedNumber, stripBlankSampleRows } from './sampleDraft.js'
-import { canReuseDraft, productDraftBlocked, productDraftErrors } from './productDraft.js'
+import { copyRdInputs, editConflict, isDraftState, isRdEditPanel, localRdDraft } from './productDraft.js'
+import { useRdEdit } from './useRdEdit.js'
 import { archivePage, ARCH_SIZE_OPTS } from './archivePage.js'
 // 左栏列表排序方式「时间倒序 / 未处理优先」(2026-12-03):口径、记忆键、传参判据全在纯函数里 + 单测
 import {
@@ -5193,7 +5197,11 @@ async function saveWarnEdit() {
   }
 }
 
-async function applyDocQuery() {
+async function applyDocQuery(confirmed = false) {
+  if (isRdEditPanel(panelCode.value) && confirmed !== true && hasUnsavedChanges()) {
+    docQueryVisible.value = false
+    return guardPageAction(() => applyDocQuery(true))
+  }
   // 产品文件列表(单单据 + 矩阵):「查询单据」改成**按产品编号筛矩阵行**(2026-09-30 用户口径)——
   // 该面板库里只有 1 张单据(PDL-0001),对单据做模糊/归档时间查询必然"查无可查"。
   if (isProdDocMatrix.value) {
@@ -5329,7 +5337,10 @@ function removeFuzzyRow(index) {
   fuzzyRows.value.splice(index, 1)
   if (!fuzzyRows.value.length) addFuzzyRow()
 }
-async function closeFuzzy() {
+async function closeFuzzy(confirmed = false) {
+  if (isRdEditPanel(panelCode.value) && confirmed !== true && hasUnsavedChanges()) {
+    return guardPageAction(() => closeFuzzy(true))
+  }
   fuzzyMode.value = false
   fuzzyRows.value = [{ field: '', value: '' }]
   fuzzySearched.value = false
@@ -5344,7 +5355,10 @@ async function closeFuzzy() {
   curIdx.value = 0
   await load()
 }
-async function runFuzzySearch() {
+async function runFuzzySearch(confirmed = false) {
+  if (isRdEditPanel(panelCode.value) && confirmed !== true && hasUnsavedChanges()) {
+    return guardPageAction(() => runFuzzySearch(true))
+  }
   // 产品文件列表:对**矩阵行**筛选(不跑单据查询 —— 该面板只有 1 张单,查单据必然"查无可查")
   if (isProdDocMatrix.value) {
     const built = setProdDocFilter(fuzzyRows.value)
@@ -5460,6 +5474,7 @@ const previewOverlayTitle = computed(() => {
 })
 /** 全屏预览浮层是否打开 */
 const approvalPreviewOpen = ref(false)
+const rdPreview = shallowRef(null)
 /** 当前登录人姓名（用于「只看我申请的」判据） */
 const myApplicantName = computed(() => String(user.realName || '').trim())
 /**
@@ -5510,6 +5525,18 @@ async function openSidePreview() {
  * 面板数量不增加取数次数：一次 load() 取当前面板最多 200 张，打开浮层只是本地筛选。
  */
 async function openApprovalPreview() {
+  if (isRdEditPanel(panelCode.value)) {
+    // 查找只展示候选单，不换走正在填写的纸面，也不替列表第一张单抢锁。
+    const code = panelCode.value
+    try {
+      const result = await engine.queryFormDataList({ panelCode: code, condition: { ...condition },
+        keyword: query.keyword, pageNo: 1, pageSize: 200 })
+      if (code !== panelCode.value) return
+      rdPreview.value = result.list || []
+      approvalPreviewOpen.value = true
+    } catch (error) { ElMessage.error(engine.errMsg(error) || tt('加载失败')) }
+    return
+  }
   if (previewPrevPageSize === null) previewPrevPageSize = query.pageSize
   query.pageSize = 200
   query.pageNo = 1
@@ -5526,6 +5553,7 @@ async function openApprovalPreview() {
  */
 async function closeApprovalPreview() {
   approvalPreviewOpen.value = false
+  if (rdPreview.value) { rdPreview.value = null; return }
   if (previewPrevPageSize !== null) {
     query.pageSize = previewPrevPageSize
     previewPrevPageSize = null
@@ -5545,6 +5573,12 @@ async function jumpToApprovalDoc(row) {
   //   产品信息表的 group_col 是「单据编号」，历史面板可能只有 编号/锭号 ——
   //   别让「跳转」因为取错键拿到空单号而静默不跳。
   const no = docNoOf(row)
+  if (rdPreview.value) {
+    approvalPreviewOpen.value = false
+    rdPreview.value = null
+    if (no && no !== docNoOf(cur.value)) await guardPageAction(() => openDocByNo(no))
+    return
+  }
   // 2026-11-24 用户报障：「跳转对应单据功能不对」——
   //   原来写死 /panelx/list/RD_APPROVAL，产品信息表点「跳转」会跑到立项申请列表。
   //   现在跳**当前面板**并带 ?focus=单号（focus 定位逻辑见 load() 里的 route.query.focus）。
@@ -6493,7 +6527,8 @@ const READONLY_ACTIONS = ['刷新', '查找', '查询', '导出', '打印', '导
  */
 const SUPPLIER_SCOPE_KEY = '__supplierScope'
 
-const productDraftReadOnly = computed(() => productDraftBlocked(panelCode.value, cur.value, user.account))
+const rdCanEdit = computed(() => ['add', 'modify'].some(word => canPanelDo(user, panelCode.value, word)))
+const productDraftReadOnly = computed(() => rdEdit.blocked.value)
 const draftEditable = computed(() => {
   if (productDraftReadOnly.value) return false
   if (reportMode.value || panelCode.value === 'FINISH_BIN') return false
@@ -6534,6 +6569,8 @@ const ATTACH_EDIT_PANELS = new Set([
   'QC_TC_IN',
 ])
 const attachEditable = computed(() => {
+  if (productDraftReadOnly.value) return false
+  if (panelCode.value === 'RD_APPROVAL' && !draftEditable.value) return ['已审核', '已归档'].includes(curDocStatus.value)
   if (draftEditable.value) return true
   if (!ATTACH_EDIT_PANELS.has(panelCode.value)) return false
   if (!curDocNo.value) return false
@@ -6912,10 +6949,36 @@ function onMaintainSaved() {
 
 // ---------- 单据浏览器：翻页切单据 ----------
 const curIdx = ref(0)
+// -1 表示尚未取号的本地纸面，分页、查询和单据选择始终只计算真实单据。
+const rdPaper = ref(null)
+const localPaper = computed(() => curIdx.value === -1 && rdPaper.value && isRdEditPanel(panelCode.value))
 const cur = computed(() => {
+  if (localPaper.value) return rdPaper.value
   const l = list.value
   if (!l.length) return {}
   return l[Math.min(curIdx.value, l.length - 1)]
+})
+const rdEdit = useRdEdit({
+  panelCode, cur, canEdit: rdCanEdit, active: instanceActive, saving: inlineSaving,
+  dirty: hasUnsavedChanges, refresh: refreshRdPaper,
+})
+const editPhase = rdEdit.phase
+const editHint = computed(() => {
+  if (!rdCanEdit.value) return tt('没有编辑权限')
+  if (editPhase.value === 'busy') return tt('{user} 正在编辑，当前为只读').replace('{user}', rdEdit.editor.value)
+  if (editPhase.value === 'stale') return tt(editConflict)
+  if (editPhase.value === 'offline') return tt('暂时无法确认编辑权，已暂停编辑')
+  return tt('正在确认编辑权')
+})
+provide('rdEditAttachments', {
+  headers: rdEdit.headers,
+  saved: rdEdit.saved,
+  async ensureDoc(code) {
+    if (code !== panelCode.value || !localPaper.value) return ''
+    const row = cur.value
+    const saved = await saveInlineDraft('保存为草稿', { skipValidation: true, silent: true, attachment: true })
+    return saved && row === cur.value ? docNoOf(row) : ''
+  },
 })
 const { visible: showWithdraw, busy: withdrawing, withdraw: withdrawApproval } = useApprovalWithdrawal(
   panelCode, () => (reportMode.value || sideReadonly.value || supplierReadonly.value ? null : cur.value), openDocByNo,
@@ -6940,7 +7003,7 @@ function cloneRow(row) {
 function stashCurrentPanelDraft(code) {
   const c = String(code || '')
   if (!c || !cur.value || !hasUnsavedChanges()) return
-  if (!docKeyOf(cur.value)) return // 没有单号的占位行:暂存了也找不回来
+  if (!docKeyOf(cur.value) && !isRdEditPanel(c)) return
   const row = cloneRow(cur.value)
   if (row) tabDraftStash.set(c, { pageNo: query.pageNo, row })
 }
@@ -6965,14 +7028,20 @@ function restorePanelDraft(code) {
   const draft = tabDraftStash.get(c)
   if (!draft) return
   tabDraftStash.delete(c) // 只放回一次;找不回(单号不在本页)也如实丢弃,不留陈旧副本
-  const hit = findStashedRow(list.value, draft.row)
-  if (!hit) return
-  if (c === 'RD_PROD_INFO' && (hit.row.单据状态 !== draft.row.单据状态 ||
-    productDraftBlocked(c, hit.row, user.account))) {
-    tabDraftStash.set(c, draft)
-    ElMessage.warning(tt('产品信息表状态已变化，请保留当前填写内容'))
+  if (isRdEditPanel(c) && !docKeyOf(draft.row)) {
+    setLocalRdPaper(draft.row, true)
     return
   }
+  const hit = findStashedRow(list.value, draft.row)
+  if (isRdEditPanel(c) && (!hit || hit.row.单据状态 !== draft.row.单据状态 ||
+      hit.row.__editRevision !== draft.row.__editRevision)) {
+    // 保留原始输入及其旧版本，让编辑锁检查冲突，不能把旧输入套用到新版本。
+    list.value = [draft.row, ...list.value.filter(row => docKeyOf(row) !== docKeyOf(draft.row))]
+    curIdx.value = 0
+    inlineDirtyFlag.value = true
+    return
+  }
+  if (!hit) return
   Object.assign(hit.row, draft.row)
   curIdx.value = hit.index
   inlineDirtyFlag.value = true // 放回来的就是未保存的修改(否则基线快照会把它当成"已保存")
@@ -6981,7 +7050,7 @@ function restorePanelDraft(code) {
 // 当前单据在全量中的序号(不是页内序号!)——页脚「第 X/N 张」必须用全局序号,
 // 否则数据量超过一页后永远显示 1..pageSize(2026-09-20 修:分页显示与实际不符)
 const curNo = computed(() => {
-  if (!list.value.length) return 0
+  if (localPaper.value || !list.value.length) return 0
   const i = Math.min(curIdx.value, list.value.length - 1)
   return (query.pageNo - 1) * query.pageSize + i + 1
 })
@@ -7043,7 +7112,7 @@ watch(
   () => {
     if (!isApprovalDoc.value || !draftEditable.value || !cur.value) return
     applyDocDefaults(panelCode.value, cur.value, user, {
-      isNew: isFreshAddedDoc(),
+      isNew: !!localPaper.value || isFreshAddedDoc(),
       today: todayStr(),
       // 声明式默认值(yj_panel.config.headDefaults,后端 buildMeta 下发)。
       // 关键:后端「新增」建单时已把默认值写库,但前端新建后的本地草稿是空的 ——
@@ -12049,7 +12118,7 @@ function calculateDetailRow(tabKey, row) {
 
 function currentFormData(detail) {
   const head = { ...cur.value }
-  delete head.__draftOwner
+  delete head.__editRevision
   delete head.detail
   delete head['编号']
   delete head['单据状态']
@@ -12352,10 +12421,14 @@ function validateInlineDraft() {
  *   「请至少添加一行明细」,用户根本不知道自己点的是审核、也不知道要先补什么 —— 加上归因后
  *   用户一眼能看懂「审核前得先把这单存下来,缺的是明细行」。
  */
-async function saveInlineDraft(buttonName = '保存', { silent = false, skipValidation = false, reason = '' } = {}) {
+async function saveInlineDraft(buttonName = '保存', { silent = false, skipValidation = false, reason = '', attachment = false } = {}) {
   // changeRowEditOpen：会签中 / 已生效后由会签人填本部门行，也要能走保存（服务端只写明细）
   if ((!draftEditable.value && !changeRowEditOpen.value) || inlineSaving.value) return false
   // 输入产品编号后直接点保存，先等失焦查询和覆盖确认完成，避免旧物料跟着新编号落库。
+  if (localPaper.value && !attachment && !hasUnsavedChanges()) {
+    ElMessage.info(tt('请先填写单据内容'))
+    return false
+  }
   if (panelCode.value === 'RD_PROD_INFO' && approvalSheetRef.value?.commitAssembly) {
     const editing = cur.value
     if (!await approvalSheetRef.value.commitAssembly() || editing !== cur.value || inlineSaving.value) return false
@@ -12428,6 +12501,8 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
   }
   inlineSaving.value = true
   const documentNo = cur.value['编号']
+  const savingPanel = panelCode.value
+  const savingRow = cur.value
   try {
     // 档案面板:只提交**改动行**(用户口径 2026-10-03「修改提交改动行」)——
     // 商品这类几千行的档案不再整表提交,后端也据此不做"缺席即删除"推断(误删护栏)。
@@ -12452,8 +12527,22 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
       buttonName,
       formData: payload,
       buttonParam: archiveSaveParam(),
+      editHeaders: rdEdit.headers(savingPanel, documentNo),
     })
     if (res?.code != null && res.code !== 200) throw new Error(res.message || tt('保存失败'))
+    if (isRdEditPanel(savingPanel)) {
+      const no = String(res?.编号 || res?.formNo || '')
+      if (!no || (documentNo && no !== documentNo)) throw new Error(tt('未返回单据编号'))
+      if (savingPanel !== panelCode.value || savingRow !== cur.value) {
+        rdEdit.saved(savingPanel, no, res)
+        return false
+      }
+      Object.assign(savingRow, { 编号: no, 单据编号: no, 单据状态: res.单据状态, __editRevision: res.__editRevision })
+      rdEdit.saved(savingPanel, no, res)
+      if (!await refreshRdPaper({ panelCode: savingPanel, docNo: no }, true)) return false
+      if (!silent) ElMessage.success(tt('保存成功') + ' ' + no)
+      return true
+    }
     // 旧客户端口径的兜底提示:后端在"既没声明改动行、也没声明整档"时会跳过缺席行软删
     if (res && Number(res['未全量跳过软删']) > 0) {
       ElMessage.warning(tt('当前列表带筛选，本次保存只更新已加载的行，未显示的行不会被删除'))
@@ -12485,9 +12574,10 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
     return true
   } catch (error) {
     const msg = engine.errMsg(error) || '保存失败'
-    if (panelCode.value === 'RD_PROD_INFO' && cur.value?.编号 === documentNo) {
+    if (isRdEditPanel(savingPanel) && cur.value === savingRow) {
       inlineDirtyFlag.value = true
-      if (productDraftErrors.includes(msg)) {
+      if (msg === editConflict) {
+        rdEdit.conflict()
         ElMessage.error(tt(msg))
         return false
       }
@@ -13107,7 +13197,8 @@ async function loadCrg() {
 
 
 function isDisabled(action) {
-  if (productDraftReadOnly.value && ['删除', '审核', '提交审批', '扫描填单'].includes(action)) return true
+  if (localPaper.value && ['删除', '删除单据', '复制单据'].includes(action)) return true
+  if (productDraftReadOnly.value && ['删除', '删除单据', '审核', '提交审批', '扫描填单', '保存', '保存为草稿', '保存新增'].includes(action)) return true
   const st = current.value?.['单据状态']
   // 转ERP 正在推送中(连金蝶,十几秒很常见):这一次没结束前不许再点 —— 重复点击 = 重复入库
   if (erpClickBlocked(action, erpPushing.value)) return true
@@ -13198,7 +13289,8 @@ const EDIT_ACTIONS = ['保存', '保存为草稿', '保存新增']
  *   文案口径与侧栏 :310-320 完全一致(受控文件/规格书分发两句直接复用),不另起一套说法。
  */
 function disabledReason(action) {
-  if (productDraftReadOnly.value) return tt('仅限负责人编辑，请新增自己的单据')
+  if (localPaper.value && ['删除', '删除单据', '复制单据'].includes(action)) return tt('请先保存当前单据的修改')
+  if (productDraftReadOnly.value) return editHint.value
   const st = current.value?.['单据状态']
   const stText = st ? tt(String(st)) : tt('未知')
   if (inlineSaving.value) return tt('正在保存，请稍候')
@@ -13268,53 +13360,64 @@ function warnDisabled(action) {
 //   双击明细行(见 onDetailCellDblclick)与工具栏「修改」都曾走这里的 openForm() 弹 VoucherFormDialog,
 //   两者连同 VoucherFormDialog 组件一并删除;单据数据一律在列表页原地内联编辑(草稿态)。
 
-// 直接新增：调后端保存（空表头）创建最新草稿单（autoCode 编号 + 单据日期=当天自动填入），
-// 刷新列表并定位到新单，在列表页直接内联填写（不跳转表单页/不弹新增弹窗）。
-// 流程规范：新增时当前页面未保存的内容直接剔除,不弹确认——
-//   新增未保存过的占位单 → 撤回(防垃圾空单残留);已保存单据的未保存修改 → 随 load 放弃。
-/**
- * 立项申请表「最多显示一张新增单据」（2026-11-06 用户口径）：
- *   「立项申请点击进来显示的是新增单据，最多显示一张新增单据，防止反复多次进入出现多张新增单据」
- *
- * 判据：该面板下**已存在一张未保存过的空白草稿**（saved='N' 且客户名/立项背景/文档编号全空）
- * ⇒ 直接打开它，不再新建。反复进出点「新增」都落回同一张，库里不会堆一串空草稿。
- * 只看 RD_APPROVAL：其它文书面板（实施计划等）的「新增」行为逐字不变。
- */
-/**
- * 已有**没填过内容**的草稿单 → 直接复用它，不再新建（2026-11-06 口径）。
- *
- * 🔴 2026-11-13 修：原判据要求 `it['saved'] === 'N'`，但 `saved` 是**前端本地标记**，
- *   列表接口从来不下发它（全文件搜不到任何 `.saved =` 赋值）⇒ 这个函数**恒为 null**，
- *   复用从来没生效过。实测：进出面板 7 次就攒了 7 张空白的 LXA-2026-11-0006…0012。
- *   现在改按**业务上是否空白**判断（不依赖任何前端临时标记）：
- *     单据状态是草稿 && 关键内容字段全空 ⇒ 这就是一张可以接着填的空单。
- *   ⚠ 只认「草稿」：已提交/已审核的单即使字段空着也不能被当成"可复用"（那是别人的在办单）。
- */
-function reusableBlankDraft(code) {
-  const c = String(code || '')
-  const isBlank = (it, keys) => keys.every((k) => !String(it?.[k] ?? '').trim())
-  const find = (keys) => (list.value || []).find((it) => {
-    const st = String(it['单据状态'] ?? '').trim()
-    // 列表行的状态键可能是『单据状态』或被 tt 过的值；草稿就这两种写法
-    const isDraft = st === '草稿' || st === ''
-    return isDraft && canReuseDraft(c, it, user.account) && isBlank(it, keys)
-  }) || null
-  if (c === 'RD_APPROVAL') return find(['客户名', '立项背景', '文档编号'])
-  // 产品信息表：产品编号是唯一标识，它空着且没有客户/项目 ⇒ 就是一张空草稿
-  if (c === 'RD_PROD_INFO') return find(['产品编号', '产品名称', '客户名称'])
-  return null
+// 研发两张表的空白纸只存在于当前页签。首次保存或选定附件后才分配单号。
+let rdEntry = ''
+function setLocalRdPaper(row, dirty = false) {
+  rdEntry = panelCode.value
+  applyDocDefaults(panelCode.value, row, user, {
+    isNew: true, today: todayStr(), headDefaults: cfgCache.value?.metadata?.headDefaults || null,
+  })
+  rdPaper.value = row
+  curIdx.value = -1
+  inlineDirtyFlag.value = dirty
+  freshAdded.value = false
+  freshAddedNo.value = ''
+  markSavedSnapshot()
 }
+function newRdPaper() {
+  setLocalRdPaper(localRdDraft(todayStr(), cfgCache.value?.detail?.tabs))
+}
+function copyUnsavedRd() {
+  if (!productDraftReadOnly.value || !hasUnsavedChanges()) return
+  const blank = localRdDraft(todayStr(), cfgCache.value?.detail?.tabs)
+  setLocalRdPaper(copyRdInputs(cloneRow(cur.value), blank, attachKeys.value), true)
+  ElMessage.info(tt('已复制填写内容，请核对编号并重新添加附件'))
+}
+
+// 按单号刷新，避免因排序或筛选改变而把另一张单的版本和输入混在一起。
+async function refreshRdPaper({ panelCode: code, docNo: no }, afterSave = false) {
+  const original = cur.value
+  const result = await engine.queryFormDataList({ panelCode: code, condition: { _docNo: no }, pageNo: 1, pageSize: 20 })
+  if (panelCode.value !== code || cur.value !== original || docNoOf(original) !== no) return false
+  const row = result.list?.find(item => docNoOf(item) === no)
+  if (!row) {
+    rdEdit.conflict()
+    ElMessage.warning(tt('未找到该单据（可能已作废或没有查看权限）'))
+    return false
+  }
+  if (!afterSave && hasUnsavedChanges()) return false
+  if (curIdx.value === -1) {
+    list.value = [original, ...list.value.filter(item => docNoOf(item) !== no)]
+    curIdx.value = 0
+    rdPaper.value = null
+    total.value += 1
+  }
+  // 附件首次取号时保持组件绑定的行对象，上传结束仍能回写到同一张单。
+  Object.assign(original, row)
+  inlineDirtyFlag.value = false
+  await nextTick()
+  if (cur.value !== original) return false
+  markSavedSnapshot()
+  return true
+}
+
 async function directAdd() {
   const code = panelCode.value
+  if (isRdEditPanel(code)) {
+    if (!rdCanEdit.value) return ElMessage.warning(tt('没有编辑权限'))
+    return guardPageAction(newRdPaper)
+  }
   try {
-    // 立项申请表：已有空白草稿就复用，不再建第二张（2026-11-06 用户口径）
-    const reuse = reusableBlankDraft(panelCode.value)
-    if (reuse) {
-      const idx = list.value.findIndex((item) => item['编号'] === reuse['编号'])
-      if (idx >= 0) curIdx.value = idx
-      ElMessage.info(tt('已有一张未填写的草稿，直接打开它'))
-      return
-    }
     const formData = {}
     const res = await engine.callButton({ panelCode: panelCode.value, buttonName: '保存', formData, buttonParam: {} })
     if (code !== panelCode.value) return
@@ -13333,21 +13436,12 @@ async function directAdd() {
     freshAdded.value = true // 本次新增尚未成功保存过：离开守卫「不保存」时据此撤回整单
     freshAddedNo.value = no // 撤回只允许命中这张新建单
     markFreshDraft(no) // 持久化标记：刷新/重进后守卫仍能识别并撤回这张草稿
-    if (code === 'RD_PROD_INFO') {
-      await openDocByNo(no)
-      if (code !== panelCode.value) return
-      if (docNoOf(cur.value) !== String(no) || !canReuseDraft(code, cur.value, user.account)) {
-        list.value = []
-        current.value = null
-        ElMessage.warning(tt('新草稿未能打开，请按单号查询') + ' ' + no)
-        return
-      }
-    } else await load() // 刷新列表
+    await load()
     // 定位到新单:列表按单据号排序,新单号不一定排在首位(如存在 WW-/旧格式单号时 WO 新单不在第 1 位),
     // 必须按编号精确定位,否则新增后仍显示旧单,看起来像"新增复制了当前页面的内容"
     const idx = list.value.findIndex((item) => item['编号'] === no)
     if (idx >= 0) curIdx.value = idx
-    else if (code !== 'RD_PROD_INFO') curIdx.value = 0
+    else curIdx.value = 0
     markSavedSnapshot()
     ElMessage.success(`已新增 ${panelName.value}-${no}，请在列表页填写并保存`)
   } catch (e) {
@@ -13355,48 +13449,12 @@ async function directAdd() {
   }
 }
 
-/**
- * 「点进去就能开始填写新的草稿」（2026-11-13 用户口径）。
- *
- * <p>原话：「立项申请和产品信息表我现在点进去看到的是旧的单据，我想要点击进去就能开始填写
- * 新的草稿了」。此前面板载入后 `cur = list[curIdx]`、`curIdx=0` ⇒ 永远显示**列表第一张旧单**。</p>
- *
- * <p>【为什么只对这两张】它们是**以"草稿"为主要录入形态**的单据（立项申请、产品信息表），
- * 用户 90% 的进入动作是"新建一张"。订单/工单/检验单这类面板进去多半是"看已有单据"，
- * 一刀切自动建草稿会把"新增"变成副作用、越攒越多空单。</p>
- *
- * <p>【复用而非总是新建】走 {@link directAdd}，它内部已有「已有空白草稿就复用」的口径
- * （见 reusableBlankApproval），反复进出不会攒空单。产品信息表暂无该口径，
- * 但它有「产品编号唯一」的天然约束，空单不会太多。</p>
- *
- * <p>【只在"进入"时触发】用 `autoDraftPanel` 记住上次为哪个面板建过 ——
- * 同面板内翻页/查询/刷新不再触发（那些路径也会走 load()）。</p>
- *
- * <p>【失败静默降级】无新增权限 / 后端报错时**不弹错**，退回原来的"显示列表第一张"，
- * 不能让一个自动行为把整个面板拦住。</p>
- */
-const AUTO_DRAFT_PANELS = ['RD_APPROVAL', 'RD_PROD_INFO']
-/** 上次自动建草稿是为哪个面板（同一面板内重复 load 不再触发） */
-let autoDraftPanel = ''
-/** 正在建单（防重入：load 在一轮里会被多处调用） */
-let autoDraftBusy = false
-async function autoDraftOnEnter() {
-  const code = String(panelCode.value || '')
-  if (!AUTO_DRAFT_PANELS.includes(code)) return
-  if (autoDraftPanel === code) return      // 本面板已经处理过（翻页/查询/刷新不再建）
-  // ⚠ 闸门必须**先**置位再 await：load() 在一轮里可能被触发两次，
-  //   后置位会在 await 期间重复建出两张草稿。
-  autoDraftPanel = code
-  if (code === 'RD_PROD_INFO' && (route.query.focus || docQueryNo.value || condition._docNo || tabDraftStash.has(code))) return
-  if (autoDraftBusy) return
-  autoDraftBusy = true
-  try {
-    await directAdd()
-  } catch (e) {
-    // 自动行为失败不打扰用户：停在"显示列表第一张"即可（这正是改前的行为）
-  } finally {
-    autoDraftBusy = false
-  }
+function openInitialPaper(code, focused) {
+  if (!isRdEditPanel(code) || rdEntry === code) return
+  rdEntry = code
+  if (focused || docQueryNo.value || condition._docNo || tabDraftStash.has(code) || !rdCanEdit.value) return
+  if (route.query.new) newQueryHandled = true
+  newRdPaper()
 }
 
 // ============ 未保存离开守卫（开发规范 2026-09-01） ============
@@ -13415,7 +13473,7 @@ const freshAdded = ref(false)
 const freshAddedNo = ref('') // freshAdded 绑定的单据编号:撤回只允许命中这张单,防止 cur 漂移后误撤既有单据
 /** 当前单据是否为「本次新增且尚未成功保存过」的草稿(freshAdded 且编号匹配,防 cur 漂移误判) */
 function isFreshAddedDoc() {
-  if (!freshAdded.value) return false
+  if (isRdEditPanel(panelCode.value) || !freshAdded.value) return false
   if (!freshAddedNo.value) return true
   if (cur.value?.['编号'] === freshAddedNo.value) return true
   // 库端标记(directAdd 占位=库存 saved=N;保存/保存为草稿后=Y):跨刷新/跨会话/跨浏览器可靠
@@ -13553,6 +13611,7 @@ function markSavedSnapshot() {
 function guardFormData() {
   const data = currentFormData(cur.value.detail || {})
   for (const k of attachKeys.value) delete data[k]
+  if (panelCode.value === 'RD_PROD_INFO') delete data.编辑人
   return data
 }
 
@@ -13560,7 +13619,9 @@ function guardFormData() {
  * directAdd 新建且尚未保存过的草稿即使零修改也算未保存：否则「新增后未填写直接离开」
  * 不触发守卫弹窗，空草稿永久残留（规范 §6.2「不保存→撤回整单」依赖本判定）。 */
 function hasUnsavedChanges() {
-  if (!draftEditable.value || !cur.value) return false
+  if (!cur.value) return false
+  // 租约失效后仍须保护已输入的内容，不能因纸面只读而丢失离开提醒。
+  if (!draftEditable.value && !(isRdEditPanel(panelCode.value) && isDraftState(cur.value.单据状态))) return false
   if (inlineDirtyFlag.value || isFreshAddedDoc()) return true
   try {
     return JSON.stringify(guardFormData()) !== savedSnapshot.value
@@ -13779,6 +13840,8 @@ async function focusDocAfterApprove(docNo) {
 }
 
 async function onButton(action) {
+  if (isRdEditPanel(panelCode.value) && inlineSaving.value) return
+  if (productDraftReadOnly.value && isDisabled(action)) return ElMessage.warning(editHint.value)
   // 2026-08-25：灰按钮（disabled）点击不执行；
   // 2026-10-13 用户报障「点了『保存为草稿』没反应，以为保存了草稿也不给编辑」⇒ 补一次原因提示
   if (isDisabled(action)) { warnDisabled(action); return }
@@ -14213,6 +14276,9 @@ async function onButton(action) {
   //     · 成功后刷新列表并**定位到新单**(openDocByNo = load + 按单号找,找不到再用 _docNo 精确取一次),
   //       用户不用自己去列表里翻。
   if (action === '复制单据') {
+    if (isRdEditPanel(panelCode.value) && hasUnsavedChanges()) {
+      return ElMessage.warning(tt('请先保存当前单据的修改'))
+    }
     if (!current.value) return ElMessage.warning(tt('请先选择一张单据'))
     const srcNo = current.value['编号'] || current.value['单据编号'] || ''
     if (!srcNo) return ElMessage.warning(tt('请先选择一张单据'))
@@ -14441,6 +14507,7 @@ async function onButton(action) {
     return
   }
   if (action === '刷新') {
+    if (isRdEditPanel(panelCode.value)) return guardPageAction(() => load())
     load()
     return
   }
@@ -14504,7 +14571,9 @@ async function onButton(action) {
       return
     }
     try {
-      const res = await engine.callButton({ panelCode: panelCode.value, buttonName: '删除', formData: { 编号: no }, buttonParam: {} })
+      if (docNoOf(cur.value) !== no || !no) return
+      const res = await engine.callButton({ panelCode: panelCode.value, buttonName: '删除',
+        formData: { 编号: no }, buttonParam: {}, editHeaders: rdEdit.headers(panelCode.value, no) })
       ElMessage.success(res?.['单据状态'] === '删除申请中' ? `${no} 删除申请已提交，待管理员审核` : `${no} 已删除`)
       delMode.value = false
       delSel.value = []
@@ -14828,6 +14897,11 @@ async function onButton(action) {
       const saved = await saveInlineDraft('保存', { silent: true, reason: action })
       if (!saved) return
       actionDocumentNo = docNoOf(current.value)
+      // 文件类正常保存已送审，不能再次对同一张单发起提交。
+      if (isRdEditPanel(panelCode.value) && !isDraftState(cur.value.单据状态)) {
+        ElMessage.success(tt(cur.value.单据状态))
+        return
+      }
     }
     // 转ERP 推送期间置"进行中":按钮随即置灰(见 isDisabled/disabledReason),连点不会发第二次请求
     // ── 来料检验单数量差异**软确认**(2026-12-04 用户口径:「合格数量与不合格数量总和不等于送料数量,
@@ -14872,6 +14946,7 @@ async function onButton(action) {
         panelCode: panelCode.value,
         buttonName: action,
         formData: actionPayload(),
+        editHeaders: rdEdit.headers(panelCode.value, actionDocumentNo),
         buttonParam: {},
         // 转ERP 要连金蝶(取 token + 保存),15 s 默认值会把"推送成功但慢"错报成失败(见 erpOutcome.js)
         ...(action === '转ERP' ? { timeoutMs: ERP_CALL_TIMEOUT_MS } : {}),
@@ -15001,6 +15076,10 @@ async function onButton(action) {
 }
 
 async function onScanApply(payload) {
+  if (isRdEditPanel(panelCode.value) && !draftEditable.value) {
+    if (!rdCanEdit.value || productDraftReadOnly.value) return ElMessage.warning(editHint.value)
+    newRdPaper()
+  }
   if (!draftEditable.value) {
     try {
       const created = await engine.callButton({ panelCode: panelCode.value, buttonName: '保存', formData: {}, buttonParam: {} })
@@ -15136,6 +15215,7 @@ async function load(clamping = false) {
     // 固定在已执行的条件上，避免把查询栏尚未提交的修改混入汇总。
     const snapshot = loadCode === 'WO_REPORT_LIST' ? JSON.parse(JSON.stringify(params)) : null
     const res = await engine.queryFormDataList(params)
+    if (String(panelCode.value) !== loadCode) return
     workReportQuery.value = snapshot
     markArchListRaw(res.list) // 档案:进入响应式系统前 markRaw 明细行(赋值后打在代理上无效)
     // 整段合计(见 reportSums 注释):只对报表取,非对象/空 = 没有服务端合计 ⇒ 页脚落回本页合计
@@ -15154,7 +15234,7 @@ async function load(clamping = false) {
       await load(true)
       return
     }
-    if (curIdx.value >= list.value.length) curIdx.value = 0
+    if (curIdx.value >= list.value.length || curIdx.value < 0) curIdx.value = 0
     // 2026-08-25：?focus=单号 定位（选单/生单从表单页跳转过来时直接显示目标单据）
     // 2026-11-11：默认页签改成「未完成」后，深链要定位的单据可能**不在当前页签里**
     //   （典型：「查看单据」打开一张已审核的检验单，URL 带 ?focus=ZC-…，但它落在「已完成」页签）。
@@ -15196,11 +15276,7 @@ async function load(clamping = false) {
     markSavedSnapshot() // 未保存离开守卫的基线快照（载入即干净；保存成功也会经此刷新）
     inlineDirtyFlag.value = false
     restoreFreshDraft() // 刷新/重进后恢复「本次新增未保存草稿」标记,守卫仍可撤回
-    // 「点进去就能填新草稿」（2026-11-13）：只对白名单里的两张单据，且每个面板只做一次。
-    // 放在 load 成功之后 —— 建完草稿 directAdd 自己会再 load() 一次刷新列表并定位到新单。
-    // ⚠ 这里**不能 await**：await 会让 load() 的调用方（onMounted/翻页/查询）多等一个建单往返；
-    //   而 autoDraftOnEnter 内部有闸门，异步跑不会重复建。
-    autoDraftOnEnter()
+    openInitialPaper(loadCode, focus)
   } catch (e) {
     const msg = engine.errMsg(e) || '加载失败'
     ElMessage.error(msg)
@@ -15358,6 +15434,9 @@ watch(
     // list 已经不属于这个面板了：focus watcher 的闸门先关掉，深链交给下面这趟 load() 消费
     // （否则它会抢在"清空之后、重载之前"用旧/空列表消费掉 ?focus=，目标单据就丢了）
     loadedPanelCode = ''
+    rdEntry = ''
+    rdPaper.value = null
+    rdPreview.value = null
     total.value = 0
     reportSums.value = null // 整段合计属于上一个面板的查询条件,切面板先清掉(防串味)
     cfgCache.value = null
@@ -15571,6 +15650,7 @@ watch(queryRefVisible, (visible) => {
 let newQueryHandled = false
 async function handleNewQuery() {
   if (newQueryHandled) return
+  if (isRdEditPanel(panelCode.value) && loadedPanelCode !== panelCode.value) return
   if (cfgCache.value?.metadata?.singleDoc && current.value && current.value['编号']) {
     newQueryHandled = true
     ElMessage.info('请在下方列表页直接填写并保存')
