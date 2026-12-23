@@ -3,6 +3,7 @@ package com.yinjia.mes.service;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -42,9 +43,11 @@ public class AttachmentService {
     }
 
     /** 上传一个附件:校验 → 存盘 → 入库 → 同步头字段;返回该字段全部附件与文件名串。 */
+    @Transactional(rollbackFor = IOException.class)
     public Map<String, Object> upload(String panelCode, String docNo, String fieldKey,
                                       MultipartFile file, String username) throws IOException {
         requireAnchor(panelCode, docNo, fieldKey);
+        ProductDraftGuard.requireEditor(jdbc, panelCode, docNo, username);
         StoredFile stored = store(file);
         long uploadedId = register(panelCode, docNo, fieldKey, stored, username);
         syncHeadField(panelCode, docNo, fieldKey, username);
@@ -101,12 +104,14 @@ public class AttachmentService {
     }
 
     /** 删除附件(硬删行+磁盘文件),随后重新同步头字段。 */
+    @Transactional(rollbackFor = IOException.class)
     public Map<String, Object> delete(long id, String username) throws IOException {
         Map<String, Object> row = jdbc.queryForMap(
                 "SELECT panel_code, doc_no, field_key, stored_name FROM yj_attachment WHERE id=?", id);
         String panelCode = String.valueOf(row.get("panel_code"));
         String docNo = String.valueOf(row.get("doc_no"));
         String fieldKey = String.valueOf(row.get("field_key"));
+        ProductDraftGuard.requireEditor(jdbc, panelCode, docNo, username);
         jdbc.update("DELETE FROM yj_attachment WHERE id=?", id);
         Files.deleteIfExists(resolveStored(String.valueOf(row.get("stored_name"))));
         syncHeadField(panelCode, docNo, fieldKey, username);
@@ -150,7 +155,7 @@ public class AttachmentService {
      * </ul>
      * 面板在 yj_panel 里查不到(页面级虚拟面板,如 PROC_FLOW_CARD)= 只存附件不同步。
      */
-    private void syncHeadField(String panelCode, String docNo, String fieldKey, String username) {
+    void syncHeadField(String panelCode, String docNo, String fieldKey, String username) {
         String joined = joinedNames(panelCode, docNo, fieldKey);
         List<Map<String, Object>> panels = jdbc.queryForList(
                 "SELECT head_table, line_table, group_col, pk_col FROM yj_panel WHERE panel_code=?", panelCode);
@@ -244,7 +249,7 @@ public class AttachmentService {
     }
 
     /** 安全扩展名:原文件名末段为 1..12 位字母数字时保留(.小写),否则不带扩展。 */
-    private String safeExt(String fileName) {
+    String safeExt(String fileName) {
         int dot = fileName.lastIndexOf('.');
         if (dot < 0 || dot == fileName.length() - 1) return "";
         String ext = fileName.substring(dot + 1);

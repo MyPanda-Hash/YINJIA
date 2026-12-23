@@ -1154,6 +1154,7 @@ public class ButtonService {
         if ("RD_SPEC_DOC".equals(def.code())) SpecCover.fillCustomerProject(head);
         no = draftNumbers.adopt(def, head, items, no, user,
                 key -> "草稿".equals(docStatusOf(def.code(), key).get("status")));
+        if (no != null) ProductDraftGuard.requireEditor(jdbc, def.code(), no, user);
         if ("RD_APPROVAL".equals(def.code())) {
             // Lock an existing draft through assignment and save, including its first save with a customer.
             List<String> stored = no == null ? List.of() : jdbc.queryForList(
@@ -3838,7 +3839,14 @@ public class ButtonService {
             where.append("[").append(groupCol).append("] = ?");
             args.add(groupVal);
         }
-        jdbc.update("UPDATE " + table + " SET " + set + " WHERE " + where, args.toArray());
+        boolean productLine = id != null && "rd_prod_info_detail".equalsIgnoreCase(table);
+        if (productLine) {
+            // 旧页或复制的行 ID 不得把别张单的明细移入当前草稿。
+            where.append(" AND 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'");
+            args.add(cols.get("单据编号"));
+        }
+        int changed = jdbc.update("UPDATE " + table + " SET " + set + " WHERE " + where, args.toArray());
+        if (productLine && changed != 1) throw new IllegalStateException("产品信息表状态已变化，请保留当前填写内容");
     }
 
     private final Map<String, java.util.Set<String>> notNullColsCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -5132,6 +5140,7 @@ public class ButtonService {
 
     private Map<String, Object> submitApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
+        ProductDraftGuard.requireEditor(jdbc, def.code(), no, currentUserName());
         ensureDocExists(def, no);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
         String operator = currentUserName();
@@ -6895,6 +6904,7 @@ public class ButtonService {
     }
 
     private Map<String, Object> deleteDraft(PanelRegistry.PanelDef def, String no, String user) {
+        ProductDraftGuard.requireEditor(jdbc, def.code(), no, user);
         Map<String, Object> st = docStatusOf(def.code(), no);
         if (!"草稿".equals(st.get("status"))) throw new IllegalStateException("仅草稿状态可删除（已审核请先弃审）");
         // 2026-12-07 用户口径:检验单 / 检验数据记录**保持可分别删除**,不加"必须先删检验单"的闸。
@@ -7178,6 +7188,7 @@ public class ButtonService {
                 + "要改工序请等这些工单完工,或新增一条工艺路线给新工单用。");
     }
 
+    @Transactional
     public void deleteForms(String panelCode, List<String> rowCodes) {
         PanelRegistry.PanelDef def = registry.panel(panelCode);
         for (String code : rowCodes) {

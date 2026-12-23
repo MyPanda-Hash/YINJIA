@@ -1469,7 +1469,8 @@ public class QueryService {
         // 头表(头行式)
         Map<String, Map<String, Object>> headRows = new HashMap<>();
         if (split) {
-            String headSql = "SELECT t.id AS __id, t.[" + g + "] AS __no, " + selectCols(def, def.fieldsAt("header"), null)
+            String headSql = "SELECT t.id AS __id, t.[" + g + "] AS __no, "
+                    + ProductDraftGuard.projection(def.code()) + selectCols(def, def.fieldsAt("header"), null)
                     + " FROM " + def.headTable() + " t WHERE t.[" + g + "] IN (" + in + ")";
             for (Map<String, Object> r : jdbc.queryForList(headSql, docNos.toArray())) {
                 headRows.put(String.valueOf(r.get("__no")), r);
@@ -1504,6 +1505,7 @@ public class QueryService {
             Map<String, Object> st = status.get(no);
             String statusText = docStatus(def.code(), st);
             doc.put("单据状态", statusText);
+            ProductDraftGuard.expose(def.code(), statusText, headRow, st, doc);
             doc.put("saved", st != null ? st.get("saved") : null);
             // 「二级审核人」= yj_doc_status.l2_approver（一级审批通过时选定的人）。
             // 2026-11-06 外部开发样品申请单接入两级审批后，前端靠这一格判断「我是不是本单的确认人」
@@ -1645,7 +1647,7 @@ public class QueryService {
         List<Object> args = new ArrayList<>(List.of(statusPanelCode));
         args.addAll(docNos);
         Map<String, Map<String, Object>> out = new HashMap<>();
-        jdbc.query("SELECT doc_no, shr, shsj, canceled, stopped, pending, pending_by, pending_at, archived, deleting, modify_state, saved, approve_node, l2_approver, effective, erp_close_state FROM yj_doc_status"
+        jdbc.query("SELECT doc_no, shr, shsj, canceled, stopped, pending, pending_by, pending_at, archived, deleting, modify_state, modify_req_by, saved, approve_node, l2_approver, effective, erp_close_state FROM yj_doc_status"
                 + " WHERE panel_code = ? AND doc_no IN (" + in + ")", rs -> {
             Map<String, Object> m = new HashMap<>();
             m.put("shr", rs.getString("shr"));
@@ -1655,6 +1657,7 @@ public class QueryService {
             m.put("erp_close_state", rs.getString("erp_close_state"));
             m.put("pending", rs.getString("pending"));
             m.put("pending_by", rs.getString("pending_by"));
+            m.put("modify_req_by", rs.getString("modify_req_by"));
             m.put("pending_at", rs.getTimestamp("pending_at"));
             m.put("archived", rs.getString("archived"));
             m.put("deleting", rs.getString("deleting"));
@@ -1810,7 +1813,7 @@ public class QueryService {
      *    2026-09-20 两级审批新增「待二级审批」时同改两处。
      *    2026-11-19 产品变更申请表会签全过后 approve_node=2 = 管理员终审，显示「待批准」；
      *    其余面板的 node=2 仍是「待二级审批」——与 ButtonService.docStatusOf 同口径)。 */
-    private String docStatus(String panelCode, Map<String, Object> st) {
+    static String docStatus(String panelCode, Map<String, Object> st) {
         if (st != null && "Y".equals(st.get("canceled"))) return "已作废";
         if (st != null && "Y".equals(st.get("stopped"))) return "已中止";
         // 金蝶「手动关闭」(erp_close_state='H')= 人工终止,与 MES 中止同义(方案 A,2026-09-20)
