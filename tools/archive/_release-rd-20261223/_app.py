@@ -1,6 +1,7 @@
 """产品信息表草稿隔离。纯应用发布，无 SQL 迁移入口。逐阶段调用，日志不覆盖。"""
 import argparse
 import contextlib
+import hashlib
 import io
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ import time
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools/archive/_release-177-20261223"))
 from _release_mobile import DBS, FOUR, base, go, stage, prior, last, git, query, require, server
+import _release_mobile as static_check
 
 BASE = "9d6ee27b585f20c827800433500c065406ea4189"
 OLD = "7C7BCCBF2A8A4D24EC7310821229CF2FD95A581D0707EDA6EE40F2385E910E76"
@@ -87,8 +89,20 @@ def candidate(s, log):
     work, jar, sha = prior.artifact(s)
     entry = last.jar_info(s, jar)[0]
     log("CANDIDATE "+entry+" "+sha)
-    require(entry in git("show", SHA+":"+STATIC+"index.html"), "entry-drift")
-    expected = prior.digest(STATIC+entry)
+    # Windows 工作树的 CRLF 会改变 Vue scoped id。按同一提交的原始字节独立构建，
+    # 用 #177 的全量 SHA256 比对所有入口和懒加载文件。
+    clean = OUT/"clean/frontend"
+    for line in git("-c","core.quotepath=false","ls-tree","-r",SHA,"--","frontend/src","frontend/public",
+                    "frontend/vite.config.js","frontend/index.html","frontend/package-lock.json",
+                    "frontend/package.json").splitlines():
+        meta, path = line.split("\t", 1)
+        raw = (OUT/"clean"/path).read_bytes()
+        require(hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+                == meta.split()[-1],"clean-source")
+    require(entry in (clean/"dist/index.html").read_text("utf8"), "entry-drift")
+    static_check.OUT, static_check.NEW = OUT, entry
+    static_check.assets(log)
+    expected = hashlib.sha256((clean/"dist"/entry).read_bytes()).hexdigest()
     actual = s.ps(rf"""Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip=[IO.Compression.ZipFile]::OpenRead('{jar}')
         $hash=[Security.Cryptography.SHA256]::Create()
@@ -114,7 +128,7 @@ def backup(log):
 def swap(log):
     s = server()
     jar, sha = candidate(s, log)
-    text = (OUT/"backup.log").read_text("utf8")
+    text = (OUT/"backup-verified.log").read_text("utf8")
     require(text.rstrip().endswith("RESULT: BACKUP-OK") and text.count("VERIFIED ") == 2
             and "OLD-JAR " in text and OLD in text and sha in text, "backup")
     require(any(row.startswith("| ") and SHA[:10] in row and sha[:8] in row and "待执行" in row
@@ -132,13 +146,14 @@ def swap(log):
 
 
 def verify(log):
-    go.smoke(server(), log)
     last.verify(log)
+    go.smoke(server(), log)
+    log("RESULT: ALL-OK")
 
 
 if __name__ == "__main__":
     actions = {"baseline": lambda log: check(server(), log), "check": lambda log: check(server(), log), "fetch": prior.fetch, "build": prior.build,
-               "backup": backup, "swap": swap, "verify": verify}
+               "backup-verified": backup, "swap": swap, "verify-live": verify}
     parser = argparse.ArgumentParser()
     parser.add_argument("phase", choices=actions)
     parser.add_argument("--ref", required=True)

@@ -10,9 +10,9 @@ from _check import server, query
 sha = sys.argv[1]
 assert re.fullmatch("[0-9a-f]{40}", sha)
 bundle = root / "_scratch" / ("release-rd-" + sha[:10])
-backup = (bundle / "backup.log").read_text("utf8")
+backup = (bundle / "backup-verified.log").read_text("utf8")
 assert "RESULT: BACKUP-OK" in backup and backup.count("VERIFIED ") == 2
-assert "RESULT: ALL-OK" in (bundle / "verify.log").read_text("utf8")
+assert (bundle / "verify-live.log").read_text("utf8").rstrip().endswith("RESULT: ALL-OK")
 candidate = re.search(r"CANDIDATE assets/index-[\w-]+\.js ([0-9A-Fa-f]{64})", backup)[1]
 s = server()
 assert s.ps(r"(Get-FileHash C:\yinjia\app.jar).Hash", check=True)[1].upper() == candidate.upper()
