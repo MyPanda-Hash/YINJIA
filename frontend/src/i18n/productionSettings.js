@@ -1,4 +1,5 @@
 export const productionSettingsEn = {
+  '组装领料按原计划请领。上道超产并审核后，可按实际超产量追加，最多不超过此比例。混料不受影响。': 'Assembly can request the planned amount plus approved surplus from the previous step, capped at this percentage above plan. Mixing is unaffected.',
   '生产参数设置': 'Production settings',
   '允许超产比例': 'Allowed overproduction',
   '无法读取生产参数，请重新加载。': 'Could not load production settings. Please try again.',
@@ -12,6 +13,7 @@ export const productionSettingsEn = {
 }
 
 export const productionSettingsJa = {
+  '组装领料按原计划请领。上道超产并审核后，可按实际超产量追加，最多不超过此比例。混料不受影响。': '組立では計画数量に加え、前工程で承認済みの超過生産分をこの率まで追加申請できます。混合には適用しません。',
   '生产参数设置': '生産パラメータ設定',
   '允许超产比例': '超過生産の許容率',
   '无法读取生产参数，请重新加载。': '生産パラメータの取得に失敗しました。再読み込みしてください。',

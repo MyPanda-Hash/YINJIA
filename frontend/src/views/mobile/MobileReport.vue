@@ -52,7 +52,7 @@
               <span>{{ tt('当前工序') }}</span>
               <b class="mp-cur">{{ wo.当前工序 ? tt(wo.当前工序) : '—' }}</b>
             </div>
-            <div class="mp-kv"><span>{{ tt('完工状态') }}</span><b>{{ wo.完工状态 || '—' }}</b></div>
+            <div class="mp-kv"><span>{{ tt('完工状态') }}</span><b>{{ tt(wo.完工状态 || '—') }}</b></div>
             <div class="mp-kv"><span>{{ tt('报工人') }}</span><b>{{ reporterName || '—' }}</b></div>
           </div>
           <!-- 品质提示(2026-12-04 用户口径):出货检验判不合格后**只告知、不阻断** ——
@@ -71,27 +71,30 @@
 
         <!-- ② 工序 + 数量 -->
         <section v-if="wo" class="mp-card">
-          <div class="mp-sec">{{ tt('报工') }}</div>
+          <div class="mp-sec">
+            {{ tt('报工') }}
+            <span v-if="pickedOp" class="mp-tag">{{ tt(opLabel(pickedOp)) }}</span>
+          </div>
 
           <div class="mp-ops" :class="{ 'mp-ops--many': ops.length > 3 }">
-            <div
+            <button
               v-for="op in ops"
               :key="op.工序"
+              type="button"
+              :aria-pressed="pickedOp === op.工序"
+              :disabled="busy"
               class="mp-op"
               :class="{ 'is-active': pickedOp === op.工序, 'is-done': Number(op.已报工) >= Number(op.计划数量) && Number(op.计划数量) > 0 }"
               @click="pickOp(op)"
             >
-              <div class="mp-op-name">{{ tt(opLabel(op.工序)) }}</div>
-              <div class="mp-op-meta">
-                <span>{{ fmt(op.已报工) }} / {{ fmt(op.计划数量) }}</span>
-                <span v-if="Number(op.待审核) > 0" class="mp-op-pending">{{ tt('待审') }} {{ fmt(op.待审核) }}</span>
-              </div>
-              <div class="mp-op-flow">
-                <span class="mp-op-lb">{{ tt('可报') }}</span> <b>{{ fmt(leftOf(op)) }}</b>
-                <span class="mp-op-avail">{{ tt('可加工量') }} {{ fmt(op.可加工量 || 0) }}</span>
-              </div>
-              <div class="mp-op-bar"><i :style="{ width: pct(op) + '%' }"></i></div>
-            </div>
+              <span class="mp-op-name">{{ tt(opLabel(op.工序)) }}</span>
+              <span class="mp-op-label">{{ tt('已报工') }}</span>
+              <b class="mp-op-done">{{ fmt(op.已报工) }}</b>
+              <span class="mp-op-bar"><i :style="{ width: pct(op) + '%' }"></i></span>
+              <span class="mp-op-flow"><span class="mp-op-lb">{{ tt('计划量') }}</span> <span>{{ fmt(op.计划数量) }}</span></span>
+              <span class="mp-op-flow"><span class="mp-op-lb">{{ tt('可报') }}</span> <span>{{ fmt(leftOf(op)) }}</span></span>
+              <span v-if="Number(op.待审核) > 0" class="mp-op-pending">{{ tt('待审') }} {{ fmt(op.待审核) }}</span>
+            </button>
             <!-- 台账为空 = 该工单行还没预排产(工序任务由「快速排产 → 预排全程线」按工艺路线生成),
                  不是"固定三道"。这里要说清下一步去哪,而不是丢一句"没有台账"。 -->
             <div v-if="!ops.length" class="mp-empty">
@@ -100,13 +103,19 @@
             </div>
           </div>
 
+          <div v-if="selectedCap && !selectedCap.isFirst" class="mp-upstream">
+            <span>{{ tt('上道已报工') }} · {{ tt(opLabel(selectedCap.prevOp)) }}</span>
+            <b>{{ fmt(selectedCap.prevReported) }}</b>
+          </div>
+
           <div class="mp-row mp-qty">
             <span class="mp-qty-label">{{ tt('完工数量') }}</span>
-            <el-input-number v-model="qty" :min="0" :precision="4" :step="1" size="large" controls-position="right" />
+            <el-input-number v-model="qty" :disabled="busy" :min="0" :precision="4" :step="1" size="large" controls-position="right" />
             <span class="mp-qty-unit">{{ wo ? wo.计量单位 : '' }}</span>
           </div>
 
           <div v-if="picked?.报工上限 != null" class="mp-hint">
+            {{ tt('可加工量') }} {{ fmt(picked.可加工量) }} ·
             {{ tt('允许超产比例') }} {{ fmt(picked.允许超产比例) }}% ·
             {{ tt('累计报工上限') }} {{ fmt(picked.报工上限) }} ·
             {{ tt('本次最多可报') }} {{ fmt(leftOf(picked)) }}
@@ -156,28 +165,49 @@
         </section>
       </div>
 
-      <div v-if="wo || mayReport" class="mp-right">
-        <!-- ③ 今日报工明细 -->
+      <div v-if="mayReport" class="mp-right">
+        <!-- ③ 未选单看今日全员，选单后按当前工单行和所选工序显示逐笔明细。 -->
         <section class="mp-card">
           <div class="mp-sec">
-            <span>{{ tt('我的今日报工') }}</span>
-            <span class="mp-sec-num">{{ today.length }}</span>
-            <el-button v-if="!wo && mayReport" class="mp-refresh" link type="primary" :loading="mineLoading"
-                       :disabled="busy" @click="loadMine">{{ tt('刷新') }}</el-button>
+            <span>
+              {{ personalOnly ? tt('我的今日报工') : wo ? tt('工单报工记录') : tt('今日全员报工') }}
+              <template v-if="wo && pickedOp"> · {{ tt(opLabel(pickedOp)) }}</template>
+            </span>
+            <span class="mp-sec-num">{{ visibleReports.length }}</span>
+            <el-button class="mp-refresh" link type="primary" :loading="reportsLoading"
+                       :disabled="busy" @click="refreshReports">{{ tt('刷新') }}</el-button>
           </div>
-          <div v-if="mineError && !wo" class="mp-empty">{{ tt('未能加载报工记录，请刷新') }}</div>
-          <div v-else-if="!today.length && !mineLoading && !woLoading" class="mp-empty">{{ tt('今天还没有报工记录') }}</div>
-          <div v-for="r in today" :key="r.id" class="mp-line">
-            <div class="mp-line-main">
-              <div class="mp-line-name">{{ tt(opLabel(r.工序)) }} · <b>{{ fmt(r.报工数量) }}</b> {{ r.计量单位 || wo?.计量单位 }}</div>
-              <div v-if="!wo" class="mp-line-meta">{{ r.工单号 }} #{{ r.工单行号 }}</div>
-              <div class="mp-line-meta">{{ r.报工单号 }}</div>
-              <div class="mp-line-meta">
-                <template v-if="r.报工时间">{{ r.报工时间 }} · </template>{{ r.报工人 || '—' }} · {{ r.完工状态 === 'Y' ? tt('已审核') : tt('待审核') }}
-              </div>
+          <div v-if="reportsError" class="mp-empty" role="alert">{{ tt('未能加载报工记录，请刷新') }}</div>
+          <div v-else-if="!visibleReports.length && !reportsLoading && !woLoading" class="mp-empty">
+            <template v-if="wo && pickedOp">{{ personalOnly ? tt('今天我还没有在本工序报工') : tt('本工序还没有报工记录') }}</template>
+            <template v-else>{{ wo && !personalOnly ? tt('该工单行还没有报工记录') : tt('今天还没有报工记录') }}</template>
+          </div>
+          <div v-for="group in reportGroups" :key="group.key" class="mp-group">
+            <div class="mp-group-head">
+              <b>{{ group.wo }} #{{ group.line }}</b>
+              <el-button v-if="!wo" link type="primary" :disabled="busy" @click="openGroup(group)">{{ tt('查看工单') }}</el-button>
             </div>
-            <el-button v-if="mayReport && r.requestId" type="danger" plain :disabled="busy"
-                       @click="withdrawRow = r">{{ tt('撤回') }}</el-button>
+            <div v-if="!wo && group.totals.length" class="mp-totals">
+              <span>{{ tt('已报工') }}</span>
+              <span v-for="item in group.totals" :key="item.key">{{ tt(opLabel(item.op)) }} <b>{{ fmt(item.qty) }}</b> {{ item.unit }}</span>
+            </div>
+            <div v-for="r in group.rows" :key="r.id" class="mp-line">
+              <div class="mp-line-main">
+                <div class="mp-line-name">
+                  <strong>{{ r.报工人 || '—' }}</strong>
+                  <span>{{ tt(opLabel(r.工序)) }}</span>
+                  <span><b>{{ fmt(r.报工数量) }}</b> {{ r.计量单位 || wo?.计量单位 }}</span>
+                </div>
+                <div v-if="r.报工单号" class="mp-line-meta">{{ r.报工单号 }}</div>
+                <div class="mp-line-meta mp-line-time">
+                  <span v-if="wo && r.单据日期">{{ r.单据日期.slice(0, 10) }}</span>
+                  <span v-if="r.报工时间">{{ r.报工时间 }}</span>
+                  <span>{{ r.完工状态 === 'Y' ? tt('已审核') : tt('待审核') }}</span>
+                </div>
+              </div>
+              <el-button v-if="mayReport && r.requestId" type="danger" plain :disabled="busy"
+                         @click="withdrawRow = r">{{ tt('撤回') }}</el-button>
+            </div>
           </div>
         </section>
       </div>
@@ -292,6 +322,7 @@ import { parseWorkOrderCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
 import { leftOf, defaultReportQty, reportCapInfo, isOverCapMessage, conciseReportError } from '@/business/reportCap'
 import { useUserStore } from '@/stores/user'
+import { groupReports, reportsForSelection } from './mobileReportGroups'
 
 const userStore = useUserStore()
 /** 报工人 = 登录扫码人(与生产领料的「领用人」同一口径) */
@@ -302,13 +333,16 @@ const woText = ref('')
 const wo = ref(null)
 const woLoading = ref(false)
 const ops = ref([])
-const today = ref([])
+const reports = ref([])
+const personalOnly = ref(false)
 const pickedOp = ref('')
+const visibleReports = computed(() => reportsForSelection(reports.value, wo.value, pickedOp.value))
+const reportGroups = computed(() => groupReports(visibleReports.value))
 const qty = ref(0)
 const saving = ref(false)
 const mayReport = computed(() => canDo(userStore, 'MOBILE_REPORT', 'report'))
-const mineLoading = ref(false)
-const mineError = ref(false)
+const reportsLoading = ref(false)
+const reportsError = ref(false)
 const withdrawRow = ref(null)
 const withdrawing = ref(false)
 const withdrawError = ref('')
@@ -409,7 +443,7 @@ function scanInto() {
 }
 
 onMounted(() => {
-  loadMine()
+  loadToday()
   nextTick(() => woInput.value?.focus?.())
   window.__yjScanResult = (code, ok) => {
     if (!ok || !code) { scanTarget = null; return }
@@ -422,20 +456,39 @@ onBeforeUnmount(() => {
 })
 
 let queryVersion = 0
-async function loadMine() {
+async function loadToday() {
   if (!mayReport.value) return
   const version = ++queryVersion
-  mineLoading.value = true
-  mineError.value = false
+  reportsLoading.value = true
+  reportsError.value = false
   try {
-    const res = await request.get('/px/workReport/mine')
+    let legacy = false
+    const res = await request.get('/px/workReport/today').catch(e => {
+      // 热更新前端连接旧版服务时，仍须标明只看到了本人记录。
+      if (e.response?.status !== 404) throw e
+      legacy = true
+      return request.get('/px/workReport/mine')
+    })
     if (res.code !== 200 || !Array.isArray(res.data)) throw new Error()
-    if (version === queryVersion) today.value = res.data
+    if (version === queryVersion) {
+      personalOnly.value = legacy
+      reports.value = res.data
+    }
   } catch {
-    if (version === queryVersion) mineError.value = true
+    if (version === queryVersion) reportsError.value = true
   } finally {
-    if (version === queryVersion) mineLoading.value = false
+    if (version === queryVersion) reportsLoading.value = false
   }
+}
+
+function openGroup(group) {
+  woText.value = group.wo
+  loadWo(group.line)
+}
+
+function refreshReports() {
+  if (!wo.value) return loadToday()
+  return loadWo(wo.value.工单行号, '', true)
 }
 
 function closeWithdrawal() {
@@ -454,7 +507,7 @@ async function withdraw() {
     if (res.code !== 200) throw new Error(res.message)
     forgetWithdrawnReport(requestId)
     withdrawRow.value = null
-    today.value = today.value.filter(r => r.id !== id)
+    reports.value = reports.value.filter(r => r.id !== id)
     ElMessage.success(tt('报工已撤回，请填写正确数量重新报工'))
     // 重查原工单行，直接选中撤回的工序。不能用扫码框内尚未查询的下一张工单，也不能预填全部余额。
     woText.value = row.工单号
@@ -471,21 +524,24 @@ async function withdraw() {
   }
 }
 
-async function loadWo(line, correctionOp = '') {
+async function loadWo(line, correctionOp = '', refresh = false) {
   if (woLoading.value || withdrawRow.value) return
   ++queryVersion
-  mineLoading.value = mineError.value = false
-  const kw = String(woText.value || '').trim()
+  reportsLoading.value = refresh
+  reportsError.value = false
+  const kw = String(refresh ? wo.value.工单号 : woText.value || '').trim()
   errText.value = ''
-  wo.value = null
-  ops.value = []
-  today.value = []
-  pickedOp.value = ''
-  qty.value = 0
-  asmBom.value = null
-  ngItems.value = []
+  if (!refresh) {
+    wo.value = null
+    ops.value = []
+    reports.value = []
+    pickedOp.value = ''
+    qty.value = 0
+    asmBom.value = null
+    ngItems.value = []
+  }
   if (!kw) {
-    loadMine()
+    loadToday()
     return
   }
   woLoading.value = true
@@ -493,23 +549,25 @@ async function loadWo(line, correctionOp = '') {
     const res = await request.get('/px/workReport/context', { params: { woNo: kw, line: Number(line) || 0 } })
     const data = res.data?.data || res.data || {}
     if (!data.工单) throw new Error(res.message || tt('查询工单失败'))
-    if (correctionOp && Number(data.工单.工单行号) !== Number(line)) throw new Error(tt('工单行已变更或作废，请重新查询'))
+    if (Number(line) > 0 && Number(data.工单.工单行号) !== Number(line)) throw new Error(tt('工单行已变更或作废，请重新查询'))
     wo.value = data.工单 || null
     ops.value = Array.isArray(data.工序台账) ? data.工序台账 : []
-    today.value = Array.isArray(data.今日报工) ? data.今日报工 : []
+    personalOnly.value = !Array.isArray(data.报工记录)
+    reports.value = personalOnly.value ? (data.今日报工 || []) : data.报工记录
     // 组装物料(2026-11-01):后端按工单行产品编码下发;只有选中「组装」工序时才展示
     asmBom.value = data.组装物料 || null
     // 品质提示(2026-12-04):该工单行有已审核的「不合格」检验单 ⇒ 弹一次「是否继续生产」
     ngItems.value = Array.isArray(data.质检不合格) ? data.质检不合格 : []
-    // 默认选中「当前工序」,没有就选第一道还有可报量的
+    // 原行刷新时保留已输入的数量；路线已改、所选工序消失时不把输入带给另一道。
     const cur = String(wo.value?.当前工序 || '').trim()
-    const hit = ops.value.find((o) => o.工序 === (correctionOp || cur))
+    const kept = refresh && ops.value.find((o) => o.工序 === pickedOp.value)
+    const hit = kept || ops.value.find((o) => o.工序 === (correctionOp || cur))
       || ops.value.find((o) => defaultReportQty(o) > 0)
       || ops.value.find((o) => leftOf(o) > 0)
       || ops.value[0]
-    if (hit) {
-      pickedOp.value = hit.工序
-      qty.value = correctionOp ? 0 : defaultReportQty(hit)
+    if (!kept) {
+      pickedOp.value = hit?.工序 || ''
+      qty.value = correctionOp || refresh || !hit ? 0 : defaultReportQty(hit)
     }
     // 品质提示(2026-12-04):扫码/查完工单即弹「是否继续生产」;同一工单行只弹一次,不阻断
     const wkey = `${wo.value?.工单号 || ''}#${wo.value?.工单行号 || 0}`
@@ -519,11 +577,13 @@ async function loadWo(line, correctionOp = '') {
     }
   } catch (e) {
     errText.value = e?.response?.data?.message || e?.message || tt('查询工单失败')
-    loadMine()
+    if (refresh) reportsError.value = true
+    else loadToday()
   } finally {
     woLoading.value = false
+    if (refresh) reportsLoading.value = false
     // PDA 连扫(2026-11-16):扫完/查完把光标放回工单扫码框,好接着扫下一张
-    if (!correctionOp) focusScanNow(() => woInput.value, { delay: 120 })
+    if (!correctionOp && !refresh) focusScanNow(() => woInput.value, { delay: 120 })
   }
 }
 
@@ -562,7 +622,13 @@ async function submit() {
     const no = res.data?.报工单号 || ''
     ElMessage.success(tt('报工已提交并生效') + (no ? ':' + no : ''))
     woText.value = payload.woNo
-    await loadWo(payload.工单行号)   // 重新拉一次:工序进度/当前工序会变
+    const previousStep = wo.value.当前工序
+    await loadWo(payload.工单行号)
+    // 工单未推进且刚报的工序仍有计划内余量时，保留该工序以便核对逐笔记录。
+    if (wo.value && wo.value.当前工序 === previousStep) {
+      const submitted = ops.value.find(o => o.工序 === payload.工序)
+      if (submitted && defaultReportQty(submitted) > 0) pickOp(submitted)
+    }
   } catch (e) {
     // ② 后端兜底(并发/别人先报了):超量类错误同样走弹窗;其它错误只弹一句人话,不挂长横幅
     const msg = e?.response?.data?.message || e?.message || ''
@@ -665,42 +731,43 @@ async function submit() {
 
 /* 工序卡:三道横排(窄屏换行),进度条用已报/计划 */
 .mp-ops { display: flex; flex-wrap: wrap; gap: 8px; }
-/* 4 道及以上(2026-12-04:路线加了首道「投料」= 4 道):手机上按三列排会把前三道挤到 ~99px,
-   「可报 X 可加工量 Y」折成两行,第四道又被 flex-grow 拉成整行 —— 改成两列(4 道 = 2×2),
-   卡片宽度接近电脑端,一行读得完。三道及以下维持原样。 */
+/* 四道及以上每行两列，三道在常用手机宽度并排。 */
 .mp-ops--many .mp-op { flex: 1 1 calc(50% - 4px); min-width: 0; }
 .mp-op {
   flex: 1 1 96px; min-width: 96px;
+  box-sizing: border-box; display: flex; flex-direction: column;
+  font: inherit; font-variant-numeric: tabular-nums; line-height: 1.35;
+  text-align: left; color: inherit; background: #fff; overflow-wrap: anywhere;
   padding: 8px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 8px;
   cursor: pointer;
 }
-.mp-op.is-active { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .mp-op.is-done { border-color: var(--el-color-success-light-5); }
-.mp-op-name { font-size: 14px; font-weight: 600; }
-.mp-op-meta {
-  display: flex; justify-content: space-between; gap: 4px;
-  margin-top: 4px; font-size: 11px; color: var(--el-text-color-secondary);
-}
-.mp-op-pending { color: var(--el-color-warning); }
-/* 可报量和可加工量分开显示，首道可用超产额度，后道还受流入量限制。 */
+.mp-op.is-active { border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.mp-op-name { font-size: 14px; font-weight: 600; margin-bottom: 5px; }
+.mp-op-label { font-size: 12px; color: var(--el-text-color-regular); }
+.mp-op-done { font-size: 22px; line-height: 1.25; color: var(--el-color-primary); }
+.mp-op-pending { margin-top: 4px; font-size: 12px; color: var(--el-color-warning-dark-2); }
 .mp-op-flow {
-  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px;
-  margin-top: 3px; font-size: 11px; color: var(--el-text-color-secondary);
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1px 3px;
+  margin-top: 3px; font-size: 12px; color: var(--el-text-color-regular);
 }
-/* 4 道工序时手机两列只有 ~145px:「可报 1700 可加工量 2000」换行时**不许把「可报」拆成两个字**
-   (2026-12-04 实测 375 宽下「可报」被断成 可 / 报)—— 标签各自成一个不可折的 flex 项,只在项之间换行。 */
-.mp-op-lb, .mp-op-flow b, .mp-op-avail { white-space: nowrap; }
-.mp-op-flow b { color: var(--el-color-primary); font-size: 13px; }
-.mp-op-avail { color: var(--el-text-color-placeholder); }
-.mp-op-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--el-fill-color); overflow: hidden; }
+.mp-op-lb { word-break: keep-all; }
+.mp-op-bar { height: 4px; margin: 6px 0 3px; border-radius: 2px; background: var(--el-fill-color); overflow: hidden; }
 .mp-op-bar i { display: block; height: 100%; background: var(--el-color-primary); }
+.mp-upstream {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 10px; padding: 8px 10px; border-radius: 6px;
+  font-size: 14px; font-weight: 500; background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary); overflow-wrap: anywhere;
+}
+.mp-upstream b { font-size: 20px; font-variant-numeric: tabular-nums; }
 
-.mp-qty { margin-top: 12px; }
+.mp-qty { margin-top: 12px; flex-wrap: wrap; }
 .mp-qty-label { flex: none; font-size: 13px; color: var(--el-text-color-regular); }
-.mp-qty :deep(.el-input-number) { flex: none; width: 116px; }
-.mp-qty-unit { flex: none; min-width: 24px; font-size: 13px; color: var(--el-text-color-secondary); }
+.mp-qty :deep(.el-input-number) { flex: 1 1 140px; max-width: 180px; }
+.mp-qty-unit { min-width: 24px; font-size: 13px; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
 /* 组装物料(2026-11-01):仅选中「组装」工序时出现;窄屏用表格,列少(编码/名称/标准用量/本次需求) */
 .mp-bom { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--el-border-color-lighter); }
 .mp-bom-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; margin-bottom: 6px; }
@@ -717,10 +784,22 @@ async function submit() {
 .mp-submit :deep(.el-button) { flex: 1; }
 
 .mp-refresh { margin-left: auto; min-height: 36px; }
+.mp-group + .mp-group { margin-top: 10px; }
+.mp-group-head, .mp-totals {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 8px;
+  background: var(--el-fill-color-light); font-size: 13px; overflow-wrap: anywhere;
+}
+.mp-group-head { justify-content: space-between; border-radius: 6px 6px 0 0; }
+.mp-group-head :deep(.el-button) { min-height: 32px; }
+.mp-totals { padding-top: 0; color: var(--el-text-color-regular); }
+.mp-totals b { color: var(--el-color-primary); }
 .mp-line { display: flex; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid var(--el-border-color-lighter); }
 .mp-line-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.mp-line-name { font-size: 15px; font-weight: 500; }
+.mp-line-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 14px; }
+.mp-line-name strong { font-size: 15px; }
+.mp-line-name b { color: var(--el-color-primary); font-size: 17px; font-variant-numeric: tabular-nums; }
 .mp-line-meta { margin-top: 3px; font-size: 12px; color: var(--el-text-color-regular); }
+.mp-line-time { display: flex; flex-wrap: wrap; gap: 2px 6px; }
 .mp-line :deep(.el-button) { min-height: 44px; }
 
 /* 品质提示(2026-12-04):出货检验判不合格的常驻提示条 —— 橙色告知,不阻断报工 */

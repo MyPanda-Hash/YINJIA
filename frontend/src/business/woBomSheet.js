@@ -1,5 +1,6 @@
 import { parseWorkOrderCode } from './scanCode.js'
 import { COMPANY_CODE } from '../core/panel/companyCode.js'
+import { paperCss } from '../core/panel/printProfile.js'
 import { productCardQrText } from './print-formats.js'
 import QRCode from 'qrcode'
 import svgRenderer from 'qrcode/lib/renderer/svg-tag.js'
@@ -91,7 +92,7 @@ function alignCls(align) {
 }
 
 /**
- * 纸面 CSS。A4 纵向,与采购单据那套「线 1.2px 纯黑 + 背景强制打印」同口径
+ * 纸面 CSS。与采购单据那套「线 1.2px 纯黑 + 背景强制打印」同口径
  * (`docs/development/打印加固与多打印机适配-20261209.md`):低 dpi 针式机上细灰线会打成虚线。
  *
  * 续页:`thead` 里第一行是**单据身份行**(工单号 #行号 · 产品/清单),
@@ -116,6 +117,8 @@ const SHEET_CSS = '<style>'
   + 'table.wbs-tb tr.wbs-cap td{border:0;border-bottom:1.2px solid #000;padding:0 2px 3px;font-size:11px}'
   + 'table.wbs-tb tr.wbs-cap .wbs-cap-row{display:flex;justify-content:space-between;gap:12px}'
   + 'table.wbs-tb tr.wbs-cap .r{text-align:right}'
+  // 折叠边框会跨出表格边缘，给 Chromium 打印时的纸面取整留出空间。
+  + '@media print{.wbs{padding:0 1px}}'
   + '@media print and (max-width:700px){.wbs-head{grid-template-columns:1fr;gap:2px}}'
   + '</style>'
 
@@ -208,7 +211,9 @@ export function sheetHtml(sheet, rows, opts = {}) {
     + '</div>'
 
   if (opts && opts.preview) return SHEET_CSS + PREVIEW_CSS + '<div class="wbs-wrap">' + inner + '</div>'
-  return '<style>@page{size:A4 portrait;margin:10mm}</style>' + SHEET_CSS + inner
+  // 组装表横打，为子件规格和计量单位留足宽度。与车间代理一样只看原始列键。
+  const paper = codeKey === '子件编码' ? 'A4L' : 'A4'
+  return `<style>${paperCss(paper)}</style>` + SHEET_CSS + inner
 }
 
 // 工单码带行时不回退到全单；手输单号则保留当前整单选行流程。

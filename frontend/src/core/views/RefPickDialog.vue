@@ -6,17 +6,17 @@
     append-to-body
     destroy-on-close
     @update:model-value="(v) => emit('update:modelValue', v)"
-    @open="beginPick"
   >
     <div class="rpd">
+      <slot name="options" />
       <div class="rpd-toolbar">
         <el-input v-model="keyword" :placeholder="tt('输入关键字过滤…')" clearable size="small" style="width: 240px" @keyup.enter="open" @clear="open" />
         <el-button size="small" type="primary" :icon="Search" @click="open">{{ tt('查询') }}</el-button>
         <span class="rpd-tip">{{ tt(tipText) }} · {{ tt('共') }} {{ total }} {{ tt('条') }}</span>
       </div>
-      <div v-if="field?.joinCodes && chosen.length" class="rpd-chosen">
-        <el-tag v-for="code in chosen" :key="code" closable @close="toggleCode(code)">{{ code }}</el-tag>
-        <el-button link @click="chosen = []">{{ tt('清空') }}</el-button>
+      <div v-if="byCode && chosen.size" class="rpd-chosen">
+        <el-tag v-for="code in chosen.keys()" :key="code" closable @close="chosen.delete(code)">{{ code }}</el-tag>
+        <el-button link @click="chosen.clear()">{{ tt('清空') }}</el-button>
       </div>
       <!-- 级联字段的空态说明(2026-10-09):仓位这类「按本行仓库收窄」的参照,候选为空时
            光一句「暂无数据」说不清是没选上级还是上级真的没有数据 —— 这里把原因讲明。 -->
@@ -38,9 +38,14 @@
         @selection-change="(r) => (selected = r)"
       >
         <!-- reserve-selection:跨页保留勾选(多选导入语义),row-key 用载入时分配的稳定 __rk -->
-        <el-table-column v-if="field?.joinCodes" width="45">
+        <el-table-column v-if="byCode" width="45">
+          <template v-if="initialRows" #header>
+            <el-checkbox :model-value="allPage" :indeterminate="somePage && !allPage"
+                         :disabled="!available.length" :aria-label="tt('全选本页')" @change="togglePage" />
+          </template>
           <template #default="{ row }">
-            <el-checkbox :model-value="chosen.includes(row[field.refField])" @change="toggleCode(row[field.refField])" />
+            <el-checkbox :model-value="chosen.has(row[field.refField])" :disabled="!selectable(row)"
+                         :aria-label="String(row[field.refField])" @change="toggleCode(row)" />
           </template>
         </el-table-column>
         <el-table-column v-else type="selection" width="45" reserve-selection />
@@ -67,15 +72,15 @@
     </div>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">{{ tt('取消') }}</el-button>
-      <el-button type="primary" :disabled="loading || (!field?.joinCodes && (!selected.length || (field?.singleRef && selected.length !== 1)))" @click="confirm">
-        {{ tt('确定导入') }}（{{ field?.joinCodes ? chosen.length : selected.length }} {{ tt('行') }}）
+      <el-button type="primary" :disabled="loading || (!field?.joinCodes && (!count || (field?.singleRef && count !== 1)))" @click="confirm">
+        {{ tt('确定导入') }}（{{ count }} {{ tt('行') }}）
       </el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
-import { ref, computed, markRaw } from 'vue'
+import { ref, computed, markRaw, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { usePanelRuntime } from '@core/panel-runtime'
@@ -95,6 +100,9 @@ const props = defineProps({
   // 本行数据(2026-10-09):供参照过滤里的 `$字段` 占位取值 —— 仓位(ref_filter=`仓库=$仓库`)
   // 之类级联字段据此把候选收窄到本行仓库;非级联字段传不传都一样。
   row: { type: Object, default: null },
+  // 传入数组时按参照编码保留完整记录，支持多次换关键词后一起导入。
+  initialRows: { type: Array, default: null },
+  selectable: { type: Function, default: () => true },
   // 跳过「单据状态=已审核」候选过滤(2026-11-01,纸面单据关联单号专用):
   // 纸面单据(不合格报告/不合格品处理单等)表头 单据状态 是历史遗留列、MES 不维护,
   // 按它过滤会把候选砍到只剩零星几条(实测 433→1) ⇒ 由 DocSheet 的纸面格子(refAllStatus)声明后透传。
@@ -106,16 +114,23 @@ const keyword = ref('')
 const rows = ref([])
 const columns = ref([])
 const selected = ref([])
-// 一格多码的选择独立于当次搜索结果，翻页、换关键词和重新打开均保留已选编码。
-const chosen = ref([])
-function toggleCode(code) {
-  if (!code) return
-  chosen.value = chosen.value.includes(code) ? chosen.value.filter(c => c !== code) : [...chosen.value, code]
+const byCode = computed(() => !!(props.field?.joinCodes || props.initialRows))
+const chosen = ref(new Map())
+const count = computed(() => byCode.value ? chosen.value.size : selected.value.length)
+function toggleCode(row) {
+  const code = row[props.field.refField]
+  if (!code || !props.selectable(row)) return
+  if (!chosen.value.delete(code)) chosen.value.set(code, row)
 }
 function beginPick() {
   keyword.value = ''
-  chosen.value = props.field?.joinCodes
-    ? String(props.row?.[props.field.dataName] || '').split(',').filter(Boolean) : []
+  chosen.value.clear()
+  const key = props.field?.refField
+  if (props.field?.joinCodes) {
+    const codes = String(props.row?.[props.field.dataName] || '').split(',').map(s => s.trim()).filter(Boolean)
+    for (const code of codes) chosen.value.set(code, { [key]: code })
+  }
+  for (const row of props.initialRows || []) if (row[key]) chosen.value.set(row[key], row)
   return open()
 }
 const loading = ref(false)
@@ -131,6 +146,13 @@ const pagedRows = computed(() => {
   const s = (page.value - 1) * pageSize.value
   return rows.value.slice(s, s + pageSize.value)
 })
+const available = computed(() => pagedRows.value.filter(row => props.selectable(row)))
+const isChosen = row => chosen.value.has(row[props.field.refField])
+const somePage = computed(() => available.value.some(isChosen))
+const allPage = computed(() => available.value.length > 0 && available.value.every(isChosen))
+function togglePage(on) {
+  for (const row of available.value) if (isChosen(row) !== on) toggleCode(row)
+}
 /**
  * 点行即勾选（2026-11-13）。
  *
@@ -145,7 +167,7 @@ function onRowClick(row, column, event) {
   const t = event?.target
   if (t && typeof t.closest === 'function' && t.closest('.el-checkbox, .el-checkbox__input')) return
   if (!row || row.__rk === undefined) return
-  if (props.field?.joinCodes) return toggleCode(row[props.field.refField])
+  if (byCode.value) return toggleCode(row)
   const isOn = selected.value.some((r) => r && r.__rk === row.__rk)
   tableRef.value?.toggleRowSelection(row, !isOn)
 }
@@ -155,7 +177,6 @@ function rowKeyOf(r) { return r.__rk }
 
 // ── 产品开发状态标注(2026-09-09):参照产品信息表时,按当前面板标注 未开发 / 已开发 ──
 const DEV_PANEL_CODES = ['RD_MOLD_PROC', 'RD_ASM_PROC', 'RD_SPEC_DOC', 'RD_INSP_PLAN']
-const devMap = ref({})
 const showDevStatus = computed(() => props.field?.refPanel === 'RD_PROD_INFO'
   && DEV_PANEL_CODES.includes(String(props.ownerPanel || '')))
 const displayColumns = computed(() => (showDevStatus.value ? [...columns.value, '开发状态'] : columns.value))
@@ -191,27 +212,40 @@ const tipText = computed(() => {
   return '单值字段，勾选多行时仅导入第一行'
 })
 
+// 按需挂载的弹窗首帧就已打开，不能依赖 el-dialog 从关闭切到打开时的 open 事件。
+let queryVersion = 0
+watch(() => props.modelValue, visible => {
+  if (visible) beginPick()
+  else queryVersion++
+}, { immediate: true, flush: 'post' })
+
 async function open() {
   if (!props.field) return
-  title.value = tt(props.field.joinCodes || props.field.singleRef ? props.field.dataName : await engine.refPanelName(props.field)) + ' · ' + tt('参照选择')
+  const version = ++queryVersion
   loading.value = true
   tableRef.value?.clearSelection() // 重新查询后旧勾选(含跨页保留)整体作废
   selected.value = []
   rows.value = []
   try {
-    columns.value = await engine.refColumns(props.field)
+    const label = byCode.value || props.field.singleRef ? props.field.dataName : await engine.refPanelName(props.field)
+    if (version !== queryVersion) return
+    title.value = tt(label) + ' · ' + tt('参照选择')
+    const cols = await engine.refColumns(props.field)
+    if (version !== queryVersion) return
+    columns.value = cols
     const list = await engine.queryRefRows(props.field, { keyword: keyword.value, row: props.row, skipAuditFilter: props.skipAuditFilter })
+    if (version !== queryVersion) return
     if (showDevStatus.value) {
       const codes = list.map((r) => r['产品编号']).filter((v) => v !== undefined && v !== null && v !== '')
+      let devMap
       try {
-        devMap.value = (await engine.rdDevAnnotate(props.ownerPanel, codes)) || {}
+        devMap = (await engine.rdDevAnnotate(props.ownerPanel, codes)) || {}
       } catch (e) {
-        devMap.value = {}
+        devMap = {}
       }
+      if (version !== queryVersion) return
       // 标注写进行对象,须在 rows.value 赋值(raw 进响应式)之前完成,渲染时即带值
-      for (const r of list) r['开发状态'] = devMap.value[r['产品编号']] || ''
-    } else {
-      devMap.value = {}
+      for (const r of list) r['开发状态'] = devMap[r['产品编号']] || ''
     }
     // markRaw 必须在进入响应式系统(rows.value 赋值)之前打在原始行对象上
     for (let i = 0; i < list.length; i++) { list[i].__rk = String(i); markRaw(list[i]) }
@@ -219,20 +253,15 @@ async function open() {
     total.value = list.length
     page.value = 1
   } catch (e) {
-    ElMessage.error(engine.errMsg(e) || '参照数据加载失败')
+    if (version === queryVersion) ElMessage.error(engine.errMsg(e) || '参照数据加载失败')
   } finally {
-    loading.value = false
+    if (version === queryVersion) loading.value = false
   }
 }
 
 function confirm() {
-  if (props.field?.joinCodes) {
-    emit('confirm', chosen.value.map(code => ({ [props.field.refField]: code })))
-    emit('update:modelValue', false)
-    return
-  }
-  if (!selected.value.length) return
-  emit('confirm', selected.value)
+  if (!props.field?.joinCodes && (!count.value || (props.field?.singleRef && count.value !== 1))) return
+  emit('confirm', byCode.value ? [...chosen.value.values()] : selected.value)
   emit('update:modelValue', false)
 }
 </script>

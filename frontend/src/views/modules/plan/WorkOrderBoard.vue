@@ -750,8 +750,9 @@ const dayTip = ref(null)
 //   2026-12-03(用户口径「未完成量和未提交量不应该一样吗」):汇总数改用 historyNet ——
 //   把今天以前**全部**日计划/日报工相减(超报抵扣),与「未完成数量」同口径;逐格明细仍用
 //   historyShortfalls(只列没达计划的格子)。两者差 = 超报抵扣,悬停里写明。
-const shortItems = computed(() => historyShortfalls(schedRows.value, planToday.value))
-const shortInfo = computed(() => historyNet(schedRows.value, planToday.value))
+const activeRows = computed(() => schedRows.value.filter(r => r.结案 !== 'Y'))
+const shortItems = computed(() => historyShortfalls(activeRows.value, planToday.value))
+const shortInfo = computed(() => historyNet(activeRows.value, planToday.value))
 /** 逐格欠产合计(只算没达计划的格子);与净欠产的差 = 某天超报的抵扣量 */
 const shortCellSum = computed(() => shortfallTotals(shortItems.value))
 const historyCredit = computed(() => Math.max(0, shortCellSum.value.qty - shortInfo.value.qty))
@@ -797,7 +798,7 @@ function afterQuickSaved() { loadAll() }
 
 function isManual(row, d) { return ((row.人工指定 || {})[d] ?? null) != null }
 /** 2026-12-03:历史日期 + 有已审报工 ⇒ 只读(判定在 business/dayPlan.js,两页共用) */
-function isLocked(row, d) { return isDayPlanLocked(d, planToday.value, (row.日报工 || {})[d]) }
+function isLocked(row, d) { return row.结案 === 'Y' || isDayPlanLocked(d, planToday.value, (row.日报工 || {})[d]) }
 
 /**
  * 日期格显示模型(2026-11-13 用户口径):`原计划/报工` 两数(例 715/15),判定口径全在
@@ -809,7 +810,7 @@ function isLocked(row, d) { return isDayPlanLocked(d, planToday.value, (row.日�
  */
 function cell(row, d) {
   return dayCellView((row.日计划 || {})[d], (row.日报工 || {})[d], (row.原计划 || {})[d],
-    isPast(d, planToday.value))
+    row.结案 !== 'Y' && isPast(d, planToday.value))
 }
 /** 本行排产区间(开工日~计划完工日)之外的空白格:画「/」(2026-11-01 用户口径,
  *  例:开工日改成 11-02 后,11-01 那格要画 /)。有计划/原计划/实报/人工指定的格子照旧显示数字

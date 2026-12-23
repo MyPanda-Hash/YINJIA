@@ -111,7 +111,7 @@ public final class QcFirstInspReportSupport {
     private static final double LINE_FACTOR = 1.45;
 
     /** 分组先后(与 core/qc/firstInspCols.js 的 GROUP_ORDER 逐字一致) */
-    private static final String[] GROUP_ORDER = {"表观及脱粉", "尺寸及重量", "强度", "浊度及压降"};
+    private static final String[] GROUP_ORDER = {"表观及脱粉", "尺寸及重量", "强度", "压降"};
 
     // ---- 纸面黄格:每列可填哪一对样品行(2026-11-14 第十轮;与 firstInspCols.sampleRowsOf 同口径) ----
     private static final int[] ROWS_1_2 = {1, 2};
@@ -183,7 +183,8 @@ public final class QcFirstInspReportSupport {
         for (Map<String, ?> r : rows == null ? List.<Map<String, ?>>of() : rows) {
             String key = str(r.get("检验列"));
             if (key.isEmpty()) key = str(r.get("检验项目"));
-            if (key.isEmpty()) continue;
+            // 与手机、桌面和 Excel 一致。历史已填写的值保留在明细，打印不再生成浊度列。
+            if (key.isEmpty() || "turbidity".equals(key) || str(r.get("检验项目")).matches("(?i)浊度(?:NTU)?")) continue;
             String type = str(r.get("行类型"));
             Builder b = builders.get(key);
             if (b == null) {
@@ -483,6 +484,7 @@ public final class QcFirstInspReportSupport {
     /** 分组名:与前端 GROUP_ORDER 逐字比对;不认识的原样自成一组(空 ⇒ 落最后一组) */
     private static String groupName(String g) {
         String s = str(g);
+        if ("浊度及压降".equals(s)) return "压降";
         for (String k : GROUP_ORDER) if (k.equals(s)) return k;
         return s.isEmpty() ? GROUP_ORDER[GROUP_ORDER.length - 1] : s;
     }

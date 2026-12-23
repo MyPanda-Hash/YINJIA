@@ -22,7 +22,7 @@ import java.util.UUID;
 import static com.yinjia.mes.service.MoldInspectionOrders.PATROL;
 import static com.yinjia.mes.service.MoldStandards.text;
 
-/** 手机巡线第一行建单。后续编辑、签审仍走原 QC_LINE_PATROL 面板。 */
+/** 手机每次只提交一条，按巡线日期合入同一张草稿，整单核对和送审由电脑完成。 */
 @Service
 public class MobilePatrolSaveService {
     public record Request(String requestId, Map<String, Object> formData, Map<String, Object> source) {}
@@ -65,8 +65,6 @@ public class MobilePatrolSaveService {
             throw new IllegalArgumentException("手机新建巡线记录须选择一个工单行");
         }
         String hash = hash(body, source);
-        String previous = previous(actor, id, hash);
-        if (!previous.isEmpty()) return Map.of("编号", previous, "已存在", true);
 
         LocalDate day;
         try {
@@ -74,7 +72,15 @@ public class MobilePatrolSaveService {
         } catch (DateTimeParseException invalid) {
             throw new IllegalArgumentException("请填写有效的巡线日期");
         }
+        var locked = PatrolDay.lockDay(jdbc, day);
+        var previous = previous(actor, id, hash);
+        if (!previous.isEmpty()) return previous;
+        String daily = PatrolDay.unique(locked);
         var row = validatedRow(day, item, source);
+        if (!daily.isEmpty()) {
+            int seq = PatrolDay.append(jdbc, daily, row, actor, id, hash);
+            return Map.of("编号", daily, "行号", seq, "已存在", false);
+        }
         var form = new LinkedHashMap<String, Object>();
         form.put("单据日期", day.toString());
         form.put("detail", Map.of("items", List.of(row)));
@@ -86,25 +92,37 @@ public class MobilePatrolSaveService {
                 """, id, hash, no, actor) != 1) {
             throw new IllegalStateException("巡线回执登记失败，请重试");
         }
-        return Map.of("编号", no, "已存在", false);
+        if (jdbc.update("""
+                UPDATE dbo.qc_line_patrol_detail SET mobile_request_id=CONVERT(uniqueidentifier,?),mobile_payload_hash=?
+                WHERE 单据编号=? AND 行号=1 AND asp_user1=? AND ISNULL(asp_cancel,'N')<>'Y'
+                """, id,hash,no,actor)!=1) throw new IllegalStateException("巡线首行回执登记失败");
+        return Map.of("编号", no, "行号", 1, "已存在", false);
     }
 
-    private String previous(String actor, String id, String hash) {
+    private Map<String,Object> previous(String actor, String id, String hash) {
         // 与筛选唯一索引同范围。已删或已作废记录也要读到，防止重试复活。
         var rows = jdbc.queryForList("""
-                SELECT h.单据编号, h.mobile_payload_hash, h.asp_cancel, s.canceled
+                SELECT d.单据编号,d.mobile_payload_hash,h.asp_cancel,s.canceled,d.行号,d.asp_cancel AS removed
+                FROM dbo.qc_line_patrol_detail d WITH (UPDLOCK,HOLDLOCK)
+                JOIN dbo.qc_line_patrol_head h ON h.单据编号=d.单据编号
+                LEFT JOIN dbo.yj_doc_status s ON s.panel_code='QC_LINE_PATROL' AND s.doc_no=h.单据编号
+                WHERE d.asp_user1=? AND d.mobile_request_id IS NOT NULL AND d.mobile_request_id=CONVERT(uniqueidentifier,?)
+                """, actor, id);
+        // 兼容按日聚合上线前仅在表头登记的首存请求。
+        if (rows.isEmpty()) rows = jdbc.queryForList("""
+                SELECT h.单据编号, h.mobile_payload_hash, h.asp_cancel, s.canceled, 1 AS 行号
                 FROM dbo.qc_line_patrol_head h WITH (UPDLOCK,HOLDLOCK)
                 LEFT JOIN dbo.yj_doc_status s ON s.panel_code='QC_LINE_PATROL' AND s.doc_no=h.单据编号
                 WHERE h.asp_user1=? AND h.mobile_request_id IS NOT NULL AND h.mobile_request_id=CONVERT(uniqueidentifier,?)
                 """, actor, id);
-        if (rows.isEmpty()) return "";
+        if (rows.isEmpty()) return Map.of();
         var row = rows.getFirst();
         String no = text(row.get("单据编号"));
         if (no.isBlank() || "Y".equals(row.get("asp_cancel")) || "Y".equals(row.get("canceled"))
-                || !hash.equals(text(row.get("mobile_payload_hash")))) {
+                || "Y".equals(row.get("removed")) || !hash.equals(text(row.get("mobile_payload_hash")))) {
             throw new IllegalStateException("巡线请求的内容已改变或原单已失效，请核对原单 " + no);
         }
-        return no;
+        return Map.of("编号", no, "行号", row.get("行号"), "已存在", true);
     }
 
     private Map<String, Object> validatedRow(LocalDate day, Map<?, ?> input, Map<String, Object> source) {
@@ -135,10 +153,17 @@ public class MobilePatrolSaveService {
             }
             row.put(key, standard.get(key));
         }
-        for (var key : List.of("巡线时间", "长度实测1", "内径实测1", "重量实测1", "两液密度",
-                "表面状态", "跌落强度", "抗压强度", "结果判定", "巡线人员")) {
+        var readings = List.of("长度实测1", "内径实测1", "重量实测1", "两液密度",
+                "表面状态", "跌落强度", "抗压强度", "结果判定");
+        if (readings.stream().allMatch(key -> text(input.get(key)).isBlank()))
+            throw new IllegalArgumentException("请至少填写一项巡线实测或判定");
+        for (var key : readings) {
             if (input.containsKey(key)) row.put(key, input.get(key));
         }
+        String time=text(input.get("巡线时间"));
+        if (!time.isEmpty() && !time.startsWith(day+" ")) throw new IllegalArgumentException("巡线时间与单据日期不一致");
+        row.put("巡线时间",time.isEmpty()? day+" "+java.time.LocalTime.now().withSecond(0).withNano(0) : time);
+        row.put("巡线人员",input.get("巡线人员"));
         return row;
     }
 

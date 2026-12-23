@@ -100,14 +100,14 @@ test('改列名/分组/标准:明细该列全行同改,key 不动(历史数据�
 
 test('列清单从明细折出:同 key 只认一次,分组按纸张先后', () => {
   const items = [
-    { 检验列: 'b', 检验项目: '浊度NTU', 项目分组: '浊度及压降', 标准: '/' },
+    { 检验列: 'b', 检验项目: '压降kPa', 项目分组: '压降', 标准: '/' },
     { 检验列: 'a', 检验项目: '炭棒外径mm', 项目分组: '尺寸及重量', 标准: '外径:1' },
     { 检验列: 'a', 检验项目: '炭棒外径mm', 项目分组: '尺寸及重量' },
   ]
   const cols = columnsOf(items)
   assert.equal(cols.length, 2, '同 key 只能出一列')
   assert.deepEqual(cols.map((c) => c.key), ['b', 'a'], '列序 = 明细里首次出现的先后')
-  assert.deepEqual(groupsOf(cols), ['尺寸及重量', '浊度及压降'], '组的先后按纸张上的先后(不是录入先后)')
+  assert.deepEqual(groupsOf(cols), ['尺寸及重量', '压降'], '组的先后按纸张上的先后(不是录入先后)')
 })
 
 test('未知分组排在最后,不丢列', () => {
@@ -148,8 +148,8 @@ test('未分组按纸张先后:表头 colspan 与表体列序必须一致(截图
   // 若表体按"录入先后"平铺、表头按"分组先后"归并,两行列就对不上(第二列的分组名并进第一组、格子整体右移)。
   // ⇒ 统一的列序 = groupsOf × 组内列序;这里钉住"表头展开后的列序 === 表体列序"。
   const cols = columnsOf([
-    // 录入先后故意与纸张分组先后相反:浊度(第4组)先录,炭棒表观(第1组)后录
-    { 检验列: 'turbidity', 检验项目: '浊度NTU', 项目分组: '浊度及压降' },
+    // 录入先后故意与纸张分组先后相反:压降(第4组)先录,炭棒表观(第1组)后录
+    { 检验列: 'pressure', 检验项目: '压降kPa', 项目分组: '压降' },
     { 检验列: 'appearance', 检验项目: '炭棒表观状态', 项目分组: '表观及脱粉' },
   ])
   const ordered = groupsOf(cols).flatMap((g) => cols.filter((c) => c.group === g))
@@ -157,36 +157,35 @@ test('未分组按纸张先后:表头 colspan 与表体列序必须一致(截图
   const headerFlat = groupsOf(cols).flatMap((g) => ordered.filter((c) => c.group === g))
   assert.deepEqual(headerFlat.map((c) => c.key), ordered.map((c) => c.key),
     '表头展开的列序必须等于表体列序')
-  assert.deepEqual(ordered.map((c) => c.key), ['appearance', 'turbidity'],
-    '纸张分组先后 = 表观及脱粉 → 浊度及压降(不是录入先后)')
+  assert.deepEqual(ordered.map((c) => c.key), ['appearance', 'pressure'],
+    '纸张分组先后 = 表观及脱粉 → 压降(不是录入先后)')
   // 每组 colspan 之和 = 列数(表头两行宽度必须对得上表体)
   const span = groupsOf(cols).reduce((n, g) => n + ordered.filter((c) => c.group === g).length, 0)
   assert.equal(span, ordered.length, 'colspan 合计必须等于列数')
 })
 
-test('新建草稿兜底:一打开就带图片上的 10 个测试项目', () => {
+test('新建草稿兜底:一打开就带图片上的 9 个测试项目', () => {
   const head = headOf()
   const n = seedDefaultColumns(head)
-  assert.equal(n, 10)
+  assert.equal(n, 9)
   const items = head.detail.items
-  // 10 列 × (1 标准 + 8 样品) = 90 行
-  assert.equal(items.length, 90)
+  // 9 列 × (1 标准 + 8 样品) = 81 行
+  assert.equal(items.length, 81)
   const cols = columnsOf(items)
   assert.deepEqual(cols.map((c) => c.label), [
     '炭棒表观状态', '炭棒脱粉情况', '炭棒外径', '炭棒内径', '炭棒长度',
-    '炭棒重量', '跌落', '挤压强度', '浊度NTU', '压降kPa',
+    '炭棒重量', '跌落', '挤压强度', '压降kPa',
   ])
   // 四个分组都出现,且顺序与纸张一致
-  assert.deepEqual(groupsOf(cols), ['表观及脱粉', '尺寸及重量', '强度', '浊度及压降'])
+  assert.deepEqual(groupsOf(cols), ['表观及脱粉', '尺寸及重量', '强度', '压降'])
   // 每列都是 1 标准 + 8 样品,行号唯一
-  assert.equal(items.filter((r) => r['行类型'] === ROW_STANDARD).length, 10)
-  assert.equal(items.filter((r) => r['行类型'] === ROW_SAMPLE).length, 80)
-  assert.equal(new Set(items.map((r) => Number(r['行号']))).size, 90, '行号必须唯一')
-  // 表观/脱粉/浊度图纸上就是「/」,其余留白等工艺清单带
+  assert.equal(items.filter((r) => r['行类型'] === ROW_STANDARD).length, 9)
+  assert.equal(items.filter((r) => r['行类型'] === ROW_SAMPLE).length, 72)
+  assert.equal(new Set(items.map((r) => Number(r['行号']))).size, 81, '行号必须唯一')
+  // 表观/脱粉图纸上就是「/」,其余留白等工艺清单带
   const stdOf = (k) => items.find((r) => r['检验列'] === k && r['行类型'] === ROW_STANDARD)['标准']
   assert.equal(stdOf('appearance'), '/')
   assert.equal(stdOf('depowder'), '/')
-  assert.equal(stdOf('turbidity'), '/')
   assert.equal(stdOf('outer'), '')
   // 单位能从列名看出来
   assert.equal(cols.find((c) => c.key === 'outer').unit, 'mm')
@@ -213,16 +212,16 @@ test('兜底铺列后仍可正常加列/删列(行号不与默认列相撞)', ()
 
 test('DEFAULT_TEST_ITEMS 与后端 FirstInspItems.DEFS 对齐(键/顺序/分组/单位)', () => {
   // 后端那份是 Java 常量,不能直接 import ⇒ 把契约钉在测试里:改动任一侧都会红。
-  // 依据 = 后端 FirstInspItems.DEFS(10 项,顺序 appearance..pressure)。
+  // 依据 = 后端 FirstInspItems.DEFS(9 项,顺序 appearance..pressure)。
   assert.deepEqual(DEFAULT_TEST_ITEMS.map((d) => d.key), [
     'appearance', 'depowder', 'outer', 'inner', 'length',
-    'weight', 'drop', 'compress', 'turbidity', 'pressure',
+    'weight', 'drop', 'compress', 'pressure',
   ])
   assert.deepEqual(DEFAULT_TEST_ITEMS.map((d) => d.group), [
     '表观及脱粉', '表观及脱粉', '尺寸及重量', '尺寸及重量', '尺寸及重量',
-    '尺寸及重量', '强度', '强度', '浊度及压降', '浊度及压降',
+    '尺寸及重量', '强度', '强度', '压降',
   ])
-  assert.deepEqual(DEFAULT_TEST_ITEMS.map((d) => d.unit), ['', '', 'mm', 'mm', 'mm', 'g', '', 'kgf', 'NTU', 'kPa'])
+  assert.deepEqual(DEFAULT_TEST_ITEMS.map((d) => d.unit), ['', '', 'mm', 'mm', 'mm', 'g', '', 'kgf', 'kPa'])
 })
 
 test('nextColumnKey / nextColumnLabel 只在冲突时让号', () => {
@@ -309,14 +308,14 @@ test('ensureColumnRows 幂等:补齐过的列再补一次不长行', () => {
       · 表观/脱粉(勾选式)      → 1#、2#
       · 外径/内径/长度/重量      → 3#、4#
       · 跌落 + 挤压强度(抗压)   → 5#、6#   ← 2026-11-15 用户口径:挤压与跌落同一对样品
-      · 压降/浊度NTU            → 7#、8#
+      · 压降            → 7#、8#
       · 认不出列名的新增列      → 按分组兜底(未知分组 7#/8#)
-      合计 10 列 × 8 行 = 可填 20 格 / 打 `/` 60 格。 */
+      合计 9 列 × 8 行 = 可填 18 格 / 打 `/` 54 格。 */
 
 const DEFAULT_COLS = DEFAULT_TEST_ITEMS.map((d) => ({ key: d.key, label: d.label, group: d.group }))
 const openRows = (col) => [1, 2, 3, 4, 5, 6, 7, 8].filter((s) => isFillableCell(s, col))
 
-test('纸面矩阵:10 列各自的可填样品行(逐列钉死)', () => {
+test('纸面矩阵:9 列各自的可填样品行(逐列钉死)', () => {
   // 期望值 = 契约 §一 那张表(逐格量色得来);改这里等于改契约,前后端三处必须同时动
   const expected = {
     appearance: [1, 2], // 炭棒表观状态(勾选式)
@@ -327,17 +326,16 @@ test('纸面矩阵:10 列各自的可填样品行(逐列钉死)', () => {
     weight: [3, 4],     // 炭棒重量
     drop: [5, 6],       // 跌落 —— 纸面在 5#/6#
     compress: [5, 6],   // 挤压强度 —— 2026-11-15 用户口径:与跌落**同一对**(强度组两支样品)
-    turbidity: [7, 8],  // 浊度NTU(系统比纸面多出的一列,随「浊度及压降」组)
     pressure: [7, 8],   // 压降kPa
   }
-  assert.equal(DEFAULT_COLS.length, 10)
+  assert.equal(DEFAULT_COLS.length, 9)
   for (const c of DEFAULT_COLS) {
     assert.deepEqual(sampleRowsOf(c), expected[c.key], `${c.label} 的可填行`)
     assert.deepEqual(openRows(c), expected[c.key], `${c.label} 逐格判据必须与 sampleRowsOf 同源`)
   }
 })
 
-test('可填格 20 / 占位 60:10 列 × 8 行逐格与矩阵一致', () => {
+test('可填格 18 / 占位 54:9 列 × 8 行逐格与矩阵一致', () => {
   let fillable = 0
   for (const c of DEFAULT_COLS) {
     let perCol = 0
@@ -345,8 +343,8 @@ test('可填格 20 / 占位 60:10 列 × 8 行逐格与矩阵一致', () => {
     assert.equal(perCol, 2, `${c.label} 纸面上恰好 2 个黄格`)
     fillable += perCol
   }
-  assert.equal(fillable, 20, '可填格 = 10 列 × 2 行')
-  assert.equal(DEFAULT_COLS.length * SAMPLE_COUNT - fillable, 60, '打 `/` 的占位格 = 60')
+  assert.equal(fillable, 18, '可填格 = 9 列 × 2 行')
+  assert.equal(DEFAULT_COLS.length * SAMPLE_COUNT - fillable, 54, '打 `/` 的占位格 = 54')
 })
 
 test('强度组两项同一对:跌落 / 挤压强度 都是 5#/6#(2026-11-15 用户口径)', () => {
@@ -371,7 +369,7 @@ test('认不出列名的新增列:按分组兜底(未知分组落最后 7#/8#)',
   assert.deepEqual(sampleRowsOf(custom('表观及脱粉')), [1, 2])
   assert.deepEqual(sampleRowsOf(custom('尺寸及重量')), [3, 4])
   assert.deepEqual(sampleRowsOf(custom('强度')), [5, 6])
-  assert.deepEqual(sampleRowsOf(custom('浊度及压降')), [7, 8])
+  assert.deepEqual(sampleRowsOf(custom('压降')), [7, 8])
   assert.deepEqual(sampleRowsOf(custom('我的分组')), [7, 8], '未知分组落最后一对')
   assert.deepEqual(sampleRowsOf({ label: '测试项目X' }), [7, 8], '连分组都没有也不抛,落最后一对')
   // 兜底表与纸张分组先后一致(组件/导出/服务端三方都按这张表对)
@@ -425,4 +423,14 @@ test('列头文字:列名里已含单位的不再后缀括号(浊度NTU 不写�
   assert.equal(columnHeadText({ label: '压降kPa', unit: 'kPa' }), '压降kPa')
   assert.equal(columnHeadText({ label: '跌落', unit: '' }), '跌落')
   assert.equal(columnHeadText(null), '')
+})
+
+test('历史首件单隐藏浊度且不改动存量测值', () => {
+  const items = [
+    { 检验列: 'turbidity', 检验项目: '浊度NTU', 项目分组: '浊度及压降', 实测数值: '1.1' },
+    { 检验列: 'pressure', 检验项目: '压降kPa', 项目分组: '浊度及压降' },
+  ]
+  assert.deepEqual(columnsOf(items).map(c => [c.key, c.group]), [['pressure', '压降']])
+  assert.equal(items[0].实测数值, '1.1')
+  assert.equal(items[1].项目分组, '浊度及压降')
 })

@@ -5876,3 +5876,10 @@ migrate-allno-dh-20261223.sql
 
 # 产品信息表和立项申请独占编辑锁与版本号
 migrate-doc-edit-lease-20261223.sql
+
+# 按依赖与头行数量守卫下架内部开发样品
+migrate-retire-rd-sample-int-20261223.sql
+# 手机巡线每次追加一条，按日汇总并逐行防重
+migrate-qc-patrol-daily-20261223.sql
+
+migrate-wo-force-close-20261223.sql

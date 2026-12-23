@@ -34,13 +34,6 @@ public class QueryService {
      */
     private static final java.util.Set<String> OWN_DOCS_PANELS = java.util.Set.of(
             "RD_SAMPLE_EXT");  // 外部开发样品申请单
-    // ⚠ RD_SAMPLE_INT（内部）2026-11-11 **退出**本集合。用户口径:「内部单信息是全部共享的，但是
-    //   只能由提交信息行的编辑人和文件管理员和管理员进行修改，就是普通提交人不允许去修改其他的
-    //   同级的人的提交的信息」——**信息共享(读) + 行级归属(写)**。
-    //   原实现用头表 asp_user1 过滤可见性，而内部单是「一张单 = 多条独立行、行各归其主」的模型
-    //   （SPN-2026-11-0004 有 25 行、头表 asp_user1=sampler）⇒ 按单级归属管行级模型必然错：
-    //   别人的行我看不到，可"信息共享"要求我看得到。写权限本来就不靠这里，
-    //   而是 ButtonService.applySampleIntRowRules（申请人本人 ∪ edit_others ∪ 管理员）。
 
     /**
      * 「可见全部单据」的权限词组（2026-11-11 用户口径）。
@@ -51,7 +44,6 @@ public class QueryService {
      *
      * <p>勾了该词的角色不追加归属过滤；勾给谁由组织架构「角色与面板权限」决定（用户 R7 口径
      * 「做成面板权限，把个人角色的权限配置好」）。词在 {@code yj_role_panel.perms} 的 csv 里。
-     * 与 {@code edit_others} 分工：view_all 管**看得见**（读），edit_others 管**改得动**（写）。
      */
     private static final String PERM_VIEW_ALL = "view_all";
 
@@ -485,22 +477,20 @@ public class QueryService {
         //   ① 作废单：queryDocs 里 `s.canceled='Y'` 无条件排除；
         //   ② 本人归属：RD_SAMPLE_EXT 在 OWN_DOCS_PANELS，非管理员且无 view_all 只看 asp_user1=当前账号
         //      （RD_SAMPLE_ND 不在该集合，列表本身全量）。
-        boolean restrictOwn = OWN_DOCS_PANELS.contains(code) && !isAdminLogin() && !canViewAllOf(code);
-        String me = restrictOwn ? currentLogin() : null;
-        String scopeCond;
+        String me = currentLogin();
+        SampleProgressOwner viewer = new SampleProgressOwner(me);
         java.util.List<Object> args = new java.util.ArrayList<>();
-        if (restrictOwn) {
-            if (me == null || me.isBlank()) {
-                scopeCond = " AND 1 = 0 "; // 无登录人/空账号:不放行（与 queryDocs 的 1=0 同口径）
-            } else {
-                scopeCond = " AND ISNULL(RTRIM(h.asp_user1),'') = ? ";
-                args.add(me);
-            }
-        } else {
-            scopeCond = "";
-        }
+        args.add(code);
+        String scopeCond = sampleProgressScope(code, me, args);
+        // 只聚合当前单的有效明细，尺寸供检索，不把一单多行拆成多张单。
+        String detail = nonDev ? "rd_sample_nondev_detail" : "rd_sample_ext_detail";
+        String extra = SampleProgressOwner.COLUMNS + ", "
+                + "(SELECT ISNULL(d.[产品整体规格], N'') + NCHAR(10) + ISNULL(d.[炭棒规格], N'') + NCHAR(10) "
+                + "FROM " + detail + " d WHERE d.[单据编号] = h.[单据编号] AND ISNULL(d.asp_cancel,'N') <> 'Y' "
+                + "FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)') AS 尺寸要求, ";
         String sql = nonDev
                 ? "SELECT h.[单据编号], "
+                    + extra
                     + "ISNULL(h.[客户名称], N'') AS 客户名称, "
                     + "ISNULL(CONVERT(varchar(10), h.[单据日期], 23), '') AS 单据日期, "
                     + "ISNULL(h.[审核], N'') AS 审核人, "
@@ -518,11 +508,13 @@ public class QueryService {
                     + "ISNULL(s.canceled, 'N') AS canceled "
                     + "FROM rd_sample_nondev_head h "
                     + "LEFT JOIN yj_doc_status s ON s.panel_code = 'RD_SAMPLE_ND' AND s.doc_no = h.[单据编号] "
+                    + SampleProgressOwner.TRAIL
                     + "WHERE ISNULL(h.asp_cancel, 'N') <> 'Y' "
                     + scopeCond
                     + " AND ISNULL(s.canceled, 'N') <> 'Y' "
                     + "ORDER BY h.[单据日期] DESC, h.[单据编号] DESC"
                 : "SELECT h.[单据编号], "
+                    + extra
                     + "ISNULL(h.[客户名称], N'') AS 客户名称, "
                     + "ISNULL(CONVERT(varchar(10), h.[单据日期], 23), '') AS 单据日期, "
                     + "ISNULL(h.[审核], N'') AS 审核人, "
@@ -537,6 +529,7 @@ public class QueryService {
                     + "ISNULL(s.canceled, 'N') AS canceled "
                     + "FROM rd_sample_ext_head h "
                     + "LEFT JOIN yj_doc_status s ON s.panel_code = 'RD_SAMPLE_EXT' AND s.doc_no = h.[单据编号] "
+                    + SampleProgressOwner.TRAIL
                     + "WHERE ISNULL(h.asp_cancel, 'N') <> 'Y' "
                     + scopeCond
                     + " AND ISNULL(s.canceled, 'N') <> 'Y' "
@@ -549,20 +542,45 @@ public class QueryService {
             row.put("审核人", rs.getString("审核人"));
             row.put("确认人", rs.getString("确认人"));
             row.put("进度描述", rs.getString("进度描述"));
+            row.put("尺寸要求", rs.getString("尺寸要求"));
             row.put("pending", rs.getString("pending"));
             row.put("approve_node", rs.getInt("approve_node"));
             row.put("archived", rs.getString("archived"));
             row.put("signed", rs.getString("signed"));
             row.put("canceled", rs.getString("canceled"));
+            // 按详情页的优先级处理修改/删除申请，避免旧归档标记遮住正在走的审批。
+            String status = sampleProgressStatus(code, rs);
+            row.put("单据状态", status);
+            row.put("可编辑进度", viewer.canEdit(rs, status));
             return row;
         }, args.toArray());
     }
-    private final TranslationService translations;
 
-    public QueryService(PanelRegistry registry, JdbcTemplate jdbc, TranslationService translations) {
+    static String sampleProgressStatus(String code, java.sql.ResultSet rs) throws java.sql.SQLException {
+        Map<String, Object> status = new HashMap<>();
+        for (String key : List.of("modify_state", "deleting", "stopped", "shr", "effective", "erp_close_state", "approve_node"))
+            status.put(key, rs.getObject(key));
+        status.put("pending", rs.getString("owner_pending"));
+        status.put("archived", rs.getString("raw_archive"));
+        return docStatus(code, status);
+    }
+
+    String sampleProgressScope(String code, String me, List<Object> args) {
+        if (!OWN_DOCS_PANELS.contains(code) || isAdminLogin() || canViewAllOf(code)) return "";
+        if (me == null || me.isBlank()) return " AND 1 = 0 ";
+        args.add(me);
+        return " AND ISNULL(RTRIM(h.asp_user1),'') = ? ";
+    }
+
+    private final TranslationService translations;
+    private final GenerationStatusService generation;
+
+    public QueryService(PanelRegistry registry, JdbcTemplate jdbc, TranslationService translations,
+                        GenerationStatusService generation) {
         this.registry = registry;
         this.jdbc = jdbc;
         this.translations = translations;
+        this.generation = generation;
     }
 
     /**
@@ -1352,12 +1370,15 @@ public class QueryService {
             }
         }
 
-        Integer total = jdbc.queryForObject(
+        String wanted = condition == null ? "" : strOf(condition.get("_generationStatus"));
+        boolean filterGeneration = GenerationStatusService.supports(def.code()) && GenerationStatusService.STATES.contains(wanted);
+        if (filterGeneration) where.append(" AND t.[").append(g).append("] IS NOT NULL");
+        Integer total = filterGeneration ? null : jdbc.queryForObject(
                 "SELECT COUNT(DISTINCT t.[" + g + "]) FROM " + docTable + " t " + where,
                 Integer.class, args.toArray());
 
         // 只要「共 N 条」(参照取数只要行数):不再跑分页单号查询与头/行两次取数
-        if (countOnly) {
+        if (countOnly && !filterGeneration) {
             Map<String, Object> counted = new HashMap<>();
             counted.put("totalSize", total == null ? 0 : total);
             counted.put("list", List.of());
@@ -1431,8 +1452,16 @@ public class QueryService {
 
         String pageSql = "SELECT t.[" + g + "] AS __no FROM " + docTable + " t " + docJoin + where
                 + " GROUP BY t.[" + g + "]"
-                + " ORDER BY " + orderBy
-                + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
+                + " ORDER BY " + orderBy;
+        if (filterGeneration) {
+            // 所有权限、作废、日期、搜索和排序条件均已生效。仅取候选单号，按生单状态筛完再分页。
+            List<String> candidates = jdbc.query(pageSql, (rs, i) -> rs.getString(1), args.toArray());
+            var page = GenerationStatusPage.select(candidates, wanted, pageNo, countOnly ? 0 : pageSize,
+                    batch -> generation.statuses(def.code(), batch));
+            return Map.of("totalSize", page.total(), "list", page.statuses().isEmpty()
+                    ? List.of() : loadDocs(def, page.numbers(), page.statuses()));
+        }
+        pageSql += " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY";
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add((pageNo - 1) * pageSize);
         pageArgs.add(pageSize);
@@ -1447,6 +1476,11 @@ public class QueryService {
     /** 取一批单号的完整单据(头+明细),保持入参顺序 */
     public List<Map<String, Object>> loadDocs(PanelRegistry.PanelDef def, List<String> docNos) {
         if (docNos.isEmpty()) return List.of();
+        return loadDocs(def, docNos, generation.statuses(def.code(), docNos));
+    }
+
+    private List<Map<String, Object>> loadDocs(PanelRegistry.PanelDef def, List<String> docNos,
+                                                Map<String, String> generationStatuses) {
         boolean split = def.hasHeadTable();
         String g = def.groupCol();
         String in = String.join(",", docNos.stream().map(n -> "?").toList());
@@ -1506,6 +1540,7 @@ public class QueryService {
             Map<String, Object> st = status.get(no);
             String statusText = docStatus(def.code(), st);
             doc.put("单据状态", statusText);
+            if (generationStatuses.containsKey(no)) doc.put("生单状态", generationStatuses.get(no));
             if (DocEditService.applies(def.code()))
                 doc.put("__editRevision", editVersions.getOrDefault(no, 0L));
             doc.put("saved", st != null ? st.get("saved") : null);
@@ -1636,8 +1671,11 @@ public class QueryService {
                 throw new org.springframework.security.access.AccessDeniedException("只能查看本人填写的申请单：" + docNo);
             }
         }
+        // 独立表单直接送审，先取版本再读明细。两次读取之间发生变更时只会要求重新核对。
+        String patrolVersion = MoldInspectionOrders.PATROL.equals(def.code()) ? PatrolDay.version(jdbc, docNo) : null;
         List<Map<String, Object>> docs = loadDocs(def, List.of(docNo));
         if (docs.isEmpty()) throw new IllegalArgumentException("表单数据不存在：" + docNo);
+        if (patrolVersion != null) docs.get(0).put("巡线版本", patrolVersion);
         return docs.get(0);
     }
 

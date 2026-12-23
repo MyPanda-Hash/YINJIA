@@ -1,6 +1,6 @@
 <!-- ApprovalHistoryDialog.vue — 审批情况：展示单据的审批流记录（提交/通过/驳回 全留痕） -->
 <template>
-  <el-dialog :model-value="modelValue" :title="tt('审批情况')" width="760px" append-to-body @update:model-value="close">
+  <el-dialog :model-value="modelValue" :title="tt('审批情况')" width="min(840px, 96vw)" append-to-body @update:model-value="close">
     <el-table :data="records" size="small" border v-loading="loading">
       <el-table-column :label="tt('序号')" width="55" align="center">
         <template #default="{ $index }">{{ $index + 1 }}</template>
@@ -8,7 +8,7 @@
       <el-table-column :label="tt('节点')" prop="nodeNo" width="60" align="center" />
       <el-table-column :label="tt('动作')" width="150">
         <template #default="{ row }">
-          <el-tag size="small" :type="tagType(row)">{{ actionLabel(row) }}</el-tag>
+          <el-tag class="approval-action" size="small" :type="tagType(row)">{{ actionLabel(row) }}</el-tag>
           <!-- 2026-10-28「本人自审」:编制人=审批人的通过必须一眼可辨,不能与正常他人审批长得一样 -->
           <el-tag v-if="row.selfAudit" size="small" type="warning" style="margin-left:4px">{{ tt('自审') }}</el-tag>
         </template>
@@ -69,19 +69,19 @@ function actionLabel(r) {
   return {
     SUBMIT: tt('提交审批'), APPROVE: tt('审批通过'), REJECT: tt('审批驳回'),
     AUDIT: tt('审核'), UNAUDIT: tt('弃审'), WITHDRAW: tt('撤回审批'),
-    BOM_APPROVE: tt('规格与BOM审批'), BOM_EXPIRE: tt('规格与BOM变更'),
+    BOM_APPROVE: tt('规格与BOM审批'), BOM_REVOKE: tt('规格与BOM弃审'), BOM_EXPIRE: tt('规格与BOM变更'),
   }[r.action] || r.action || '-'
 }
 function resultLabel(r) {
   // 弃审行的 result 后端写的是 PENDING(「这张单回到未通过」的旧口径),直接映射会显示「审批中」,
   // 与动作「弃审」自相矛盾 —— 这里按动作纠偏(2026-10-17,直审留痕同批)。
-  if (r.action === 'UNAUDIT') return tt('已弃审')
+  if (r.action === 'UNAUDIT' || r.action === 'BOM_REVOKE') return tt('已弃审')
   if (r.action === 'BOM_EXPIRE') return tt('需重新审批')
   return { PENDING: tt('审批中'), APPROVED: tt('已通过'), REJECTED: tt('已驳回'), WITHDRAWN: tt('已撤回') }[r.result] || r.result || '-'
 }
 function tagType(r) {
   if (r.action === 'BOM_APPROVE') return 'success'
-  if (r.action === 'BOM_EXPIRE') return 'warning'
+  if (r.action === 'BOM_EXPIRE' || r.action === 'BOM_REVOKE') return 'warning'
   return { SUBMIT: 'info', APPROVE: 'success', REJECT: 'danger', AUDIT: 'success', UNAUDIT: 'warning', WITHDRAW: 'warning' }[r.action] || 'info'
 }
 
@@ -105,6 +105,14 @@ watch(
 </script>
 
 <style scoped>
+.approval-action {
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
 .empty {
   text-align: center;
   color: #999;

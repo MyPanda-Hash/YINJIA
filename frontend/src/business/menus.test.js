@@ -25,12 +25,12 @@ test('研发管理六个二级分组,顺序=项目管理/样品/自制料/测试
   assert.deepEqual((rd.children || []).map((c) => c.title), ['项目管理', '样品', '自制料', '测试记录', '产品文件', '共享文件'])
 })
 
-test('样品组：三张单 + 一个只读进度页（外部-开发 / 内部-开发 / 外部-非开发 / 样品进度跟踪）', () => {
+test('样品组：两张单 + 进度页（外部-开发 / 外部-非开发 / 样品进度跟踪）', () => {
   // 2026-11-17 Excel #14：复制外部开发样品单 → 外部-非开发样品申请单
-  // 2026-11-18 Excel #9：新增只读页「样品进度跟踪 /rd/sampleFlow」（panelCode 复用 RD_SAMPLE_EXT，
+  // 2026-11-18 Excel #9：新增页面「样品进度跟踪 /rd/sampleFlow」（panelCode 复用 RD_SAMPLE_EXT，
   //   权限就是那张单的查看权；它是**页面入口**不是新面板 —— 去重后仍是 3 张单的码）
   assert.deepEqual(leafCodes(group('rdSample')),
-    ['RD_SAMPLE_EXT', 'RD_SAMPLE_INT', 'RD_SAMPLE_ND', 'RD_SAMPLE_EXT'])
+    ['RD_SAMPLE_EXT', 'RD_SAMPLE_ND', 'RD_SAMPLE_EXT'])
   const flow = group('rdSample').children.find((c) => c.code === 'rdSampleFlow')
   assert.ok(flow, '要有样品进度跟踪入口')
   assert.equal(flow.path, '/rd/sampleFlow', '是独立页面，不是 /panelx/list 引擎列表')
@@ -270,10 +270,9 @@ test('自建 BOM 下线:菜单树里不得再有 物料清单(BOM)/工单齐套�
  * 2026-09-21:新增 产品变更申请单 RD_CHANGE ⇒ 23 → 24 张。
  * 2026-09-30:下架 样品编号表 RD_SAMPLE_NO(用户口径「样品编号表删掉」)⇒ 24 → 23 张。
  * 2026-10-20:新增 项目流程管控 PROJECT_FLOW(只读盯单页)⇒ 23 → 24 张。
- * 2026-11-06:新增 外部/内部开发样品申请单(RD_SAMPLE_EXT / RD_SAMPLE_INT)⇒ 24 → 26 张。
  * 计数断言保留价值:防止面板被误删/误加而不自知。
  */
-test('研发管理 26 个面板一个不少(含新增 项目流程管控 与两张样品单)', () => {
+test('研发管理 30 个面板一个不少(含新增 项目流程管控 与两张样品单)', () => {
   const collect = (node) => (node.children || []).flatMap((child) => (child.children ? collect(child) : [child.panelCode]))
   const codes = collect(rd).filter(Boolean)
   // 2026-11-12:叶子项 26 → 27（新增「产品文件流程管控」页面入口，panelCode 复用 RD_PROD_DOCLIST）
@@ -289,8 +288,8 @@ test('研发管理 26 个面板一个不少(含新增 项目流程管控 与两�
   //   ⇒ 合并两侧后：叶子项 34、去重面板仍 30（INSTR_SUMMARY 新码 +1，测试申请汇总表复用不增）。
   // 2026-12-10：实验室使用记录表下新增「设备使用汇总表」EQUIP_SUMMARY（页面级虚拟面板）
   //   ⇒ 叶子项 35、去重面板 31。
-  assert.equal(codes.length, 36, '叶子项 36 个，加标水配置记录汇总表沿用原单权限')
-  assert.equal(new Set(codes).size, 31, '去重后 31 张面板（+ RD_SELFMADE + INSTR_SUMMARY + EQUIP_SUMMARY）')
+  assert.equal(codes.length, 35, '叶子项 35 个，加标水配置记录汇总表沿用原单权限')
+  assert.equal(new Set(codes).size, 30, '去重后 30 张面板（+ RD_SELFMADE + INSTR_SUMMARY + EQUIP_SUMMARY）')
   assert.ok(codes.includes('RD_SELFMADE'), '自制料面板必须登记面板码（权限矩阵同源）')
   assert.ok(codes.includes('RD_SAMPLE_EXT'), '样品进度跟踪复用 RD_SAMPLE_EXT 的权限')
   assert.ok(codes.includes('RD_EXTRA_REC_FILE'), '特殊数据记录表必须登记面板码（权限矩阵同源）')

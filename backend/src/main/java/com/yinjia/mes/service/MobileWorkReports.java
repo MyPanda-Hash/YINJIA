@@ -3,6 +3,7 @@ package com.yinjia.mes.service;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -22,7 +23,7 @@ public final class MobileWorkReports {
                             AND a.form_no=s.报工单号 AND a.action='UNAUDIT')
             """;
 
-    /** 两个入口都按登录账号匹配手机回执和创建人，扫码只进一步限定工单行。工序累计仍按整行计算。 */
+    /** 保留旧客户端的个人今日记录契约。 */
     static List<Map<String, Object>> today(JdbcTemplate db, String actor, String wo, Long rowId) {
         LocalDate day = LocalDate.now();
         String sql = """
@@ -43,6 +44,49 @@ public final class MobileWorkReports {
         return db.queryForList(sql + " AND s.gldh=? AND EXISTS (SELECT 1 FROM dbo.plang p WHERE p.id=?"
                         + " AND p.pl_no=s.gldh AND " + WoReportService.ON_ROW + ") ORDER BY s.id DESC",
                 actor, day, day.plusDays(1), wo, rowId);
+    }
+
+    /** 未扫码看今天，扫码后看该行全部历史。电脑与手机共用已审事实，回执只联本人今天的手机原单。 */
+    static List<Map<String, Object>> shared(JdbcTemplate db, String actor, String wo, Long rowId) {
+        LocalDate day = LocalDate.now();
+        String sql = """
+                SELECT s.id, ISNULL(s.报工单号,N'') AS 报工单号, p.pl_no AS 工单号, p.pl_xc AS 工单行号,
+                       ISNULL(s.gxdm,N'') AS 工序, ISNULL(s.sl,0) AS 报工数量,
+                       COALESCE(NULLIF(s.jldw,N''),p.jldw,N'') AS 计量单位,
+                       ISNULL(s.ywman,N'') AS 报工人, ISNULL(s.wgzt,N'N') AS 完工状态,
+                       CONVERT(char(10),COALESCE(s.sc_date,s.wgsj),23) AS 单据日期,
+                       CONVERT(char(8),s.wgsj,108) AS 报工时间,
+                       CASE WHEN %s THEN CONVERT(varchar(36),r.request_id) END AS requestId
+                FROM dbo.scjl s
+                JOIN dbo.plang p ON p.pl_no=s.gldh AND ISNULL(p.asp_cancel,'N')<>'Y' AND %s
+                LEFT JOIN dbo.yj_doc_status d ON d.panel_code='WO_REPORT' AND d.doc_no=s.报工单号
+                LEFT JOIN dbo.wo_report_request r ON r.doc_no=s.报工单号 AND r.asp_cancel='N'
+                     AND r.username=? AND r.username=s.asp_user1 AND s.sc_date>=? AND s.sc_date<?
+                WHERE ISNULL(s.asp_cancel,'N')<>'Y' AND ISNULL(d.canceled,'N')<>'Y'
+                  AND (s.wgzt='Y' OR r.request_id IS NOT NULL)
+                """.formatted(ORIGINAL, WoReportService.ON_ROW);
+        // 保留本人今日手机单的待审状态，不向其他账号公开草稿。
+        if (wo == null)
+            return db.queryForList(sql + " AND s.sc_date>=? AND s.sc_date<? ORDER BY s.id DESC",
+                    actor, day, day.plusDays(1), day, day.plusDays(1));
+        return db.queryForList(sql + " AND s.gldh=? AND p.id=? ORDER BY s.id DESC",
+                actor, day, day.plusDays(1), wo, rowId);
+    }
+
+    /** 待审提示也按已审报工的工单行归属取数，不能用空批号匹配同单所有行。 */
+    public static Map<String, Double> pendingByOp(JdbcTemplate db, String wo, long rowId) {
+        Map<String, Double> pending = new LinkedHashMap<>();
+        for (var row : db.queryForList("""
+                SELECT s.gxdm AS op, SUM(ISNULL(s.sl,0)) AS qty
+                FROM dbo.scjl s JOIN dbo.plang p ON p.pl_no=s.gldh
+                LEFT JOIN dbo.yj_doc_status d ON d.panel_code='WO_REPORT' AND d.doc_no=s.报工单号
+                WHERE s.gldh=? AND p.id=? AND ISNULL(s.asp_cancel,'N')<>'Y'
+                  AND ISNULL(s.wgzt,'N')<>'Y' AND ISNULL(d.canceled,'N')<>'Y'
+                  AND %s GROUP BY s.gxdm
+                """.formatted(WoReportService.ON_ROW), wo, rowId)) {
+            pending.put(String.valueOf(row.get("op")).trim(), ((Number) row.get("qty")).doubleValue());
+        }
+        return pending;
     }
 
     public record Withdrawal(UUID requestId, long id, String 报工单号) {

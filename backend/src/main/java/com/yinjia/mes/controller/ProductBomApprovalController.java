@@ -27,4 +27,11 @@ public class ProductBomApprovalController {
     public ApiResult<Status> approve(@RequestBody Sheet sheet) {
         return ApiResult.ok(approvals.approve(sheet));
     }
+
+    public record Revocation(Sheet sheet, String approvalId) {}
+
+    @PostMapping("/revoke")
+    public ApiResult<Status> revoke(@RequestBody Revocation request) {
+        return ApiResult.ok(approvals.revoke(request.sheet(), request.approvalId()));
+    }
 }

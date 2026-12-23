@@ -43,6 +43,8 @@ export function reportCapInfo(ops, opName, qty) {
   return {
     op: String(op.工序 || ''),
     prevOp: idx > 0 ? String((list[idx - 1] && list[idx - 1].工序) || '') : '',
+    // 上道原始实绩。本道可加工量和「上道已完」可能已按路线换算。
+    prevReported: idx > 0 ? num(list[idx - 1]?.已报工) : null,
     isFirst: idx <= 0,
     plan,
     avail,

@@ -261,6 +261,13 @@ test('产品信息表的预览列以业务字段为主，单据编号退到最�
   // 业务识别字段必须在前
   assert.equal(keys[0], '产品编号', '产品编号是最有区分度的识别字段')
   assert.ok(keys.includes('产品名称') && keys.includes('客户名称'))
+  const i = keys.indexOf('产品负责人')
+  assert.deepEqual(keys.slice(i - 1, i + 2), ['编辑人', '产品负责人', '单据日期'])
+  assert.equal(cols[i].label, '产品负责人')
+  const row = { 编辑人: '张三', 产品负责人: '李四', '审核人（二级审批人）': '王五' }
+  assert.equal(previewCellText(row, cols[i].key), '李四')
+  assert.equal(previewCellText({ ...row, 产品负责人: null }, cols[i].key), '')
+  assert.equal(resolvePreviewOwnerKey(keys), '编辑人')
   // 单据编号不能在首位（它可能是 YJ-QR-152 这类固定表单编号）
   assert.notEqual(keys[0], '单据编号', '单据编号不能当第一列')
   assert.equal(keys[keys.length - 1], '单据编号', '单据编号退到最后一列（仍保留，便于对账）')
@@ -316,7 +323,7 @@ test('未登记的面板退回最小集（单号/日期/归属人），不会渲
  */
 
 test('㉒ 研发面板判定：RD_ 前缀一律走全屏（含样品/记录表/工艺/规格书/计划/变更）', () => {
-  for (const p of ['RD_APPROVAL', 'RD_PROD_INFO', 'RD_SAMPLE_EXT', 'RD_SAMPLE_INT', 'RD_SAMPLE_ND',
+  for (const p of ['RD_APPROVAL', 'RD_PROD_INFO', 'RD_SAMPLE_EXT', 'RD_SAMPLE_ND',
     'RD_FILTER_EFF', 'RD_ALKALINE', 'RD_MOLD_PROC', 'RD_ASM_PROC', 'RD_X_SINTER', 'RD_SPEC_DOC',
     'RD_PLAN', 'RD_CHANGE', 'RD_INSP_PLAN', 'RD_SELFMADE', 'RD_SPIKE_WATER']) {
     assert.equal(isFullPreviewPanel(p), true, `${p} 属于研发管理，必须走全屏单据预览`)
@@ -431,8 +438,6 @@ test('㉜ 规格书/实施计划/产品变更列：按各自的找单线索登�
 })
 
 test('㉝ 未登记的面板仍走兜底（单号/日期/归属人）—— 不因为这次改动被扩大', () => {
-  // 内部样品单表头只有 单据编号/单据日期/备注（申请人存在明细行里），兜底更诚实
-  assert.deepEqual(colKeys('RD_SAMPLE_INT', '发起人'), ['单据编号', '单据日期', '发起人'])
   assert.deepEqual(colKeys('RD_EQUIP_USE', '发起人'), ['单据编号', '单据日期', '发起人'])
 })
 

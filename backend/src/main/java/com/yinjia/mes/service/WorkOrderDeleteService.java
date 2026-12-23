@@ -130,11 +130,7 @@ public class WorkOrderDeleteService {
         if ("Y".equalsIgnoreCase(str(row.get("是否补工单"))) && num(row.get("补工单来源行id")) > 0) {
             long srcId = (long) num(row.get("补工单来源行id"));
             jdbc.update("UPDATE p SET p.ja = N'N', p.asp_user2 = ?, p.asp_time2 = GETDATE()"
-                    + " FROM dbo.plang p WHERE p.id = ? AND ISNULL(p.ja,'N') IN (N'T',N'Y')"
-                    + " AND NOT (ISNULL(p.pl_sl,0) > 0 AND ISNULL(p.rk_sl,0) + (SELECT ISNULL(SUM(rc.pl_sl),0)"
-                    + "   FROM dbo.plang rc WHERE ISNULL(rc.[是否补工单],N'N') = N'Y'"
-                    + "     AND rc.[补工单来源行id] = p.id AND ISNULL(rc.asp_cancel,'N') <> 'Y')"
-                    + "   >= ISNULL(p.pl_sl,0))", user, srcId);
+                    + " FROM dbo.plang p WHERE p.id = ? AND " + PlangClose.anomaly("p"), user, srcId);
         }
 
         log.info("[删除工单] {} 删除工单行 {} (来源订单={}, 释放占用链={} 条) by {}",

@@ -148,7 +148,7 @@
               </template>
             </el-table-column>
             <!-- 操作列固定右侧：文字按钮（表格内面积小、视觉最弱） -->
-            <el-table-column :label="tt('操作')" :width="isApproval ? 80 : 120" fixed="right" align="center">
+            <el-table-column :label="tt('操作')" :width="isApproval || panelCode === 'RD_PROD_INFO' ? 80 : 120" fixed="right" align="center">
               <template #default="{ row }">
                 <el-button link type="primary" @click.stop="emit('jump', row)">
                   {{ tt('跳转') }}

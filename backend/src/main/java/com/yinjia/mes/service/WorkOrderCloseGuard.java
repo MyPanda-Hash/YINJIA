@@ -107,8 +107,8 @@ public class WorkOrderCloseGuard {
             Object id = r.get("行id");
             if (!(id instanceof Number n)) continue;
             try {
-                int c = jdbc.update("UPDATE dbo.plang SET ja = N'N', asp_user2 = ?, asp_time2 = GETDATE()"
-                        + " WHERE id = ? AND ISNULL(asp_cancel,'N') <> 'Y' AND ISNULL(ja,'N') IN (N'T',N'Y')",
+                int c = jdbc.update("UPDATE p SET ja = N'N', asp_user2 = ?, asp_time2 = GETDATE()"
+                        + " FROM dbo.plang p" + ANOMALY_WHERE + " AND p.id=?",
                         user == null || user.isBlank() ? "system(结案自愈)" : user, n.longValue());
                 if (c > 0) {
                     healed.add(r.get("工单号") + "#" + r.get("工单行号"));

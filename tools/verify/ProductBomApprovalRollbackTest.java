@@ -3,13 +3,17 @@ package com.yinjia.mes.service;
 import com.yinjia.mes.config.DataSourceRouter;
 import com.yinjia.mes.service.ProductBomApprovalService.Content;
 import com.yinjia.mes.service.ProductBomApprovalService.Sheet;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
+import java.lang.reflect.Proxy;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,18 +53,21 @@ public class ProductBomApprovalRollbackTest {
         System.setProperty("kingdee.push.warmup", "false");
         DataSourceRouter.use(DataSourceRouter.TEST);
         actor("admin");
-        String no = "TBOM-" + UUID.randomUUID().toString().substring(0, 12);
+        String product = "TBOM-" + UUID.randomUUID().toString().substring(0, 12);
+        String[] created = new String[1];
         try (var ctx = new AnnotationConfigApplicationContext(MoldInspectionRollbackTest.class)) {
             JdbcTemplate db = ctx.getBean(JdbcTemplate.class);
             check("HSDZ_MES_TEST".equals(db.queryForObject("SELECT DB_NAME()", String.class)), "本机测试账套");
-            check(remaining(db, no) == 0, "临时单号未占用 " + no);
+            check(db.queryForObject("SELECT COUNT(*) FROM rd_prod_info_head WHERE 产品编号=?", Integer.class, product) == 0,
+                    "临时产品编号未占用 " + product);
             try {
                 new TransactionTemplate(ctx.getBean(DataSourceTransactionManager.class)).executeWithoutResult(tx -> {
                     tx.setRollbackOnly();
-                    exercise(ctx, db, no);
+                    exercise(ctx, db, product, created);
                 });
             } finally {
-                check(remaining(db, no) == 0, no + " 回滚后头、行、状态、整单与专项审批记录均为 0");
+                if (created[0] != null) check(remaining(db, created[0]) == 0,
+                        created[0] + " 回滚后头、行、状态、租约、整单与专项审批记录均为 0");
             }
         } finally {
             SecurityContextHolder.clearContext();
@@ -73,20 +80,25 @@ public class ProductBomApprovalRollbackTest {
                 SELECT (SELECT COUNT(*) FROM rd_prod_info_head WHERE 单据编号=?)
                      + (SELECT COUNT(*) FROM rd_prod_info_detail WHERE 单据编号=?)
                      + (SELECT COUNT(*) FROM yj_doc_status WHERE panel_code=? AND doc_no=?)
+                     + (SELECT COUNT(*) FROM yj_doc_edit_lease WHERE panel_code=? AND doc_no=?)
                      + (SELECT COUNT(*) FROM yj_form_approval WHERE panel_code IN (?,?) AND form_no=?)
-                """, Integer.class, no, no, PANEL, no, PANEL, TRAIL, no);
+                """, Integer.class, no, no, PANEL, no, PANEL, no, PANEL, TRAIL, no);
     }
 
-    static void exercise(AnnotationConfigApplicationContext ctx, JdbcTemplate db, String no) {
+    static void exercise(AnnotationConfigApplicationContext ctx, JdbcTemplate db, String product, String[] created) {
         var registry = ctx.getBean(PanelRegistry.class);
         var buttons = ctx.getBean(ButtonService.class);
         var service = ctx.getBean(ProductBomApprovalService.class);
-        var sheet = new Sheet(no, SIZE, List.of(PART));
+        var edits = ctx.getBean(DocEditService.class);
         var payload = new LinkedHashMap<String, Object>(SIZE);
-        payload.put("编号", no);
-        payload.put("产品编号", no);
+        payload.put("产品编号", product);
         payload.put("detail", Map.of("items", List.of(new LinkedHashMap<>(PART))));
-        buttons.callButton(PANEL, "保存为草稿", payload, Map.of());
+        var draft = buttons.callButton(PANEL, "保存为草稿", payload, Map.of());
+        String no = created[0] = (String) draft.get("编号");
+        payload.put("编号", no);
+        var sheet = new Sheet(no, SIZE, List.of(PART));
+        check("草稿".equals(draft.get("单据状态")) && draft.get("__editLease") != null, "新建草稿自动发号并获得编辑权");
+        edits.edit(new DocEditService.Command(PANEL, no, "release", (String) draft.get("__editLease"), null), "admin");
         check("PENDING".equals(service.status(sheet).state()), "从真实字段和物理列读取未确认状态");
 
         // 在临时单上构造首审提交。用实际撤回入口验证专项操作不能冒充整单审批或覆盖提交记录。
@@ -109,25 +121,90 @@ public class ProductBomApprovalRollbackTest {
         check(stamp.equals(service.status(sheet)), "撤回整单保留确认");
         submit(db, no);
         check(stamp.equals(service.status(sheet)), "重新送审保留确认");
+        stamp = exerciseRevoke(db, buttons, service, regular, reviewer, sheet, stamp.approvalId());
         buttons.callButton(PANEL, "撤回审批", Map.of("编号", no), Map.of());
 
+        var current = edits.edit(new DocEditService.Command(PANEL, no, "status", null, null), "admin");
+        var lease = edits.edit(new DocEditService.Command(PANEL, no, "acquire", null, current.revision()), "admin");
+        check(lease.granted(), "撤回后按最新版本重新获得编辑权");
         payload.put("备注", "仅改备注");
-        buttons.callButton(PANEL, "保存为草稿", payload, Map.of());
+        long revision = saveDraft(buttons, payload, lease.leaseId(), lease.revision());
         check(stamp.equals(service.status(sheet)), "保存其他章节不丢确认");
         payload.put("整体长度", "200±1");
-        buttons.callButton(PANEL, "保存为草稿", payload, Map.of());
+        revision = saveDraft(buttons, payload, lease.leaseId(), revision);
         check("STALE".equals(service.status(sheet).state()), "旧尺寸不得显示已确认");
         payload.put("整体长度", SIZE.get("整体长度"));
-        buttons.callButton(PANEL, "保存为草稿", payload, Map.of());
+        revision = saveDraft(buttons, payload, lease.leaseId(), revision);
         check("CHANGED".equals(service.status(sheet).state()), "改回原值也须重新确认");
         check("APPROVED".equals(service.approve(sheet).state()), "管理员可重新签认");
         var updated = new LinkedHashMap<>(PART);
         updated.put("数量", "2");
         payload.put("detail", Map.of("items", List.of(new LinkedHashMap<>(updated))));
-        buttons.callButton(PANEL, "保存为草稿", payload, Map.of());
+        saveDraft(buttons, payload, lease.leaseId(), revision);
         check("CHANGED".equals(service.status(new Sheet(no, SIZE, List.of(updated))).state()), "改 BOM 数量后失效");
         check(buttons.queryApprovalHistory(PANEL, no).stream().filter(r -> "BOM_EXPIRE".equals(r.get("action"))).count() == 2,
                 "尺寸和 BOM 两次改动均有失效留痕");
+    }
+
+    // 只在保存请求内携带租约。普通「保存」会自动送审并同步物料清单，内容失效测试仅保存草稿。
+    static long saveDraft(ButtonService buttons, Map<String, Object> payload, String lease, long revision) {
+        var headers = Map.of("X-Edit-Lease", lease, "X-Edit-Revision", Long.toString(revision));
+        var request = (HttpServletRequest) Proxy.newProxyInstance(ProductBomApprovalRollbackTest.class.getClassLoader(),
+                new Class<?>[]{HttpServletRequest.class}, (p, method, args) ->
+                        method.getName().equals("getHeader") ? headers.get(args[0]) : null);
+        var previous = RequestContextHolder.getRequestAttributes();
+        try {
+            RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+            var saved = buttons.callButton(PANEL, "保存为草稿", payload, Map.of());
+            check(lease.equals(saved.get("__editLease")) && Long.valueOf(revision + 1).equals(saved.get("__editRevision")),
+                    "保存草稿保留租约并推进版本");
+            return (Long) saved.get("__editRevision");
+        } finally {
+            RequestContextHolder.setRequestAttributes(previous);
+        }
+    }
+
+    static ProductBomApprovalService.Status exerciseRevoke(JdbcTemplate db, ButtonService buttons,
+            ProductBomApprovalService admin, ProductBomApprovalService regular, ProductBomApprovalService reviewer,
+            Sheet sheet, String id) {
+        String no = sheet.docNo();
+        String nodeSql = "SELECT pending, pending_by, pending_at, approve_node FROM yj_doc_status WHERE panel_code=? AND doc_no=?";
+        var node = db.queryForMap(nodeSql, PANEL, no);
+        var before = buttons.queryApprovalHistory(PANEL, no);
+        actor(no);
+        check(!id.isBlank() && reviewer.status(sheet).canRevoke(), "原签认人持专项权限可弃审");
+        check(!regular.status(sheet).canRevoke(), "原签认人失去专项权限后不可弃审");
+        blocked(AccessDeniedException.class, () -> regular.revoke(sheet, id), "整单审批权限不能代替专项弃审权限");
+        actor(no + "-other");
+        check(!reviewer.status(sheet).canRevoke(), "其他专项审批人不可代撤");
+        blocked(AccessDeniedException.class, () -> reviewer.revoke(sheet, id), "拒绝其他专项审批人代撤");
+        actor(no);
+        blocked(IllegalStateException.class, () -> reviewer.revoke(sheet, ""), "缺少签认版本不得弃审");
+        var changed = new LinkedHashMap<>(PART);
+        changed.put("数量", "3");
+        blocked(IllegalStateException.class, () -> reviewer.revoke(new Sheet(no, SIZE, List.of(changed)), id),
+                "拒绝按已变化的页面内容弃审");
+        var pending = reviewer.revoke(sheet, id);
+        check("PENDING".equals(pending.state()) && !pending.canRevoke() && pending.equals(reviewer.status(sheet)),
+                "原签认人弃审后状态查询和返回值均为待审批");
+        blocked(IllegalStateException.class, () -> reviewer.revoke(sheet, id), "同一签认不能重复弃审");
+        var next = reviewer.approve(sheet);
+        check("APPROVED".equals(next.state()) && !next.approvalId().isBlank() && !id.equals(next.approvalId()),
+                "同一人同一内容重签生成新版本");
+        blocked(IllegalStateException.class, () -> reviewer.revoke(sheet, id), "旧页面不能误撤同内容重签");
+        check(next.equals(reviewer.status(sheet)), "旧版弃审失败后保留新签认");
+        actor("admin");
+        check(admin.status(sheet).canRevoke() && "PENDING".equals(admin.revoke(sheet, next.approvalId()).state()),
+                "管理员可以撤销其他人的签认");
+        var after = buttons.queryApprovalHistory(PANEL, no);
+        check(node.equals(db.queryForMap(nodeSql, PANEL, no)) && after.subList(0, before.size()).equals(before),
+                "整单提交人、提交时间、审批节点和已有历史均不变");
+        var added = after.subList(before.size(), after.size());
+        check(added.stream().map(r -> r.get("action")).toList().equals(List.of("BOM_REVOKE", "BOM_APPROVE", "BOM_REVOKE"))
+                && added.stream().allMatch(r -> r.get("nodeNo") == null && "".equals(r.get("opinion")))
+                && added.stream().filter(r -> "REVOKED".equals(r.get("result"))).map(r -> r.get("operator")).toList()
+                        .equals(List.of(no, "admin")), "仅成功操作追加专项历史，弃审保留实际操作账号且不占整单节点");
+        return admin.approve(sheet);
     }
 
     // 只替换角色词的来源，不改任何账号、角色或授权数据。实际 requireAnyPerm 仍检查面板和权限词。

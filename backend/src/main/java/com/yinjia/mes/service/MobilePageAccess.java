@@ -39,7 +39,8 @@ public final class MobilePageAccess {
                     : path.equals("/api/px/callButton") && ("保存".equals(button) || "提交".equals(button));
             case MOBILE_WO_BOM_SHEET -> button == null && (path.equals("/api/px/woBomSheet/preview")
                     || path.equals("/api/px/woBomSheet/lines"));
-            case MOBILE_FIRST_INSP, MOBILE_LINE_PATROL -> qualityAllowed(path, button);
+            case MOBILE_FIRST_INSP -> qualityAllowed(path, button);
+            case MOBILE_LINE_PATROL -> !path.equals("/api/px/callButton") && qualityAllowed(path, button);
             case MOBILE_LAB_SPIKE_WATER, MOBILE_LAB_EQUIP_USE, MOBILE_LAB_INSTR_USE -> button == null
                     ? LAB_READ.contains(path) || path.matches("/api/attachment/[0-9]+/download")
                     : switch (button) {

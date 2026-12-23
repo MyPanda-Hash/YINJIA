@@ -31,13 +31,10 @@ export const menuTree = [
         ],
       },
       // 2026-11-06 用户口径：「现在要加新面板，这个单独做一个二级目录：样品就在研发管理里面」
-      //   两张开发样品申请单（外部/内部）按《新系统-样品流程和相关表格式.xlsx》复刻。
       //   外部单走「申请→审核(刘磊)→确认(冯总)→制备→入样品仓库」，收费样品涉财务流程；
-      //   内部单走「申请→确认(刘磊)」，确认后进制备、申请人不能再改。
       {
         code: 'rdSample', title: '样品', icon: 'Box', children: [
           { code: 'rdSampleExt', title: '外部-开发样品', path: '/panelx/list/RD_SAMPLE_EXT', panelCode: 'RD_SAMPLE_EXT', icon: 'DocumentAdd', operationName: '申请样品' },
-          { code: 'rdSampleInt', title: '内部-开发样品', path: '/panelx/list/RD_SAMPLE_INT', panelCode: 'RD_SAMPLE_INT', icon: 'Document', operationName: '申请样品' },
           // 非开发样品申请单（2026-11-17 Excel #14）：
           //   「复制一份样品-外部开发样品单页面及入口，将名称改为外部-非开发样品申请单。
           //    1. 审批流程要求 销售有权限录单（刘磊或王光珍审核）
@@ -46,7 +43,7 @@ export const menuTree = [
           { code: 'rdSampleNonDev', title: '外部-非开发样品', path: '/panelx/list/RD_SAMPLE_ND', panelCode: 'RD_SAMPLE_ND', icon: 'DocumentAdd', operationName: '申请样品' },
           // 样品进度跟踪（2026-11-18 用户口径，Excel #9）:「设置类似产品文件列表的进度展示……
           //   销售填写申请单之后可到此列表查询样品进展,可以看到到几级审核了」。
-          //   页面级只读视图（/rd/sampleFlow,非 PanelxList 引擎列表）;panelCode 复用 RD_SAMPLE_EXT
+          //   页面级视图（/rd/sampleFlow,非 PanelxList 引擎列表）;panelCode 复用 RD_SAMPLE_EXT
           //   —— 权限就是那张单的查看权,省一条权限迁移。
           { code: 'rdSampleFlow', title: '样品进度跟踪', path: '/rd/sampleFlow', panelCode: 'RD_SAMPLE_EXT', icon: 'DataLine' },
         ],

@@ -226,12 +226,13 @@ export const PREVIEW_TABLE_COLUMNS = {
   ],
   // 产品信息表：产品编号 / 产品名称 / 客户名称 才是识别字段；单据编号排最后（它可能是固定表单号）
   RD_PROD_INFO: [
-    { key: '产品编号', label: '产品编号', minWidth: 130 },
-    { key: '产品名称', label: '产品名称', minWidth: 200 },
-    { key: '客户名称', label: '客户名称', minWidth: 180 },
-    { key: '产品管控等级', label: '产品管控等级', width: 120 },
-    { key: '编辑人', label: '编辑人', width: 120 },
-    { key: '单据日期', label: '单据日期', width: 110 },
+    { key: '产品编号', label: '产品编号', minWidth: 104 },
+    { key: '产品名称', label: '产品名称', minWidth: 156 },
+    { key: '客户名称', label: '客户名称', minWidth: 148 },
+    { key: '产品管控等级', label: '产品管控等级', width: 104 },
+    { key: '编辑人', label: '编辑人', width: 84 },
+    { key: '产品负责人', label: '产品负责人', width: 112 },
+    { key: '单据日期', label: '单据日期', width: 102 },
     { key: '单据编号', label: '单据编号', minWidth: 140 },
   ],
 

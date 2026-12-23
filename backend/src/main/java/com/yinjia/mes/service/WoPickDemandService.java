@@ -1,6 +1,7 @@
 package com.yinjia.mes.service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -66,27 +67,62 @@ public class WoPickDemandService {
             FROM flow GROUP BY code
             """;
 
-    public record Movement(double draft, double audited, double returned) {
-        public double net() { return Math.max(0, round(audited - returned)); }
-        public double free(double need, double unissued) { return round(need - unissued - draft - net()); }
+    public record Movement(BigDecimal draft, BigDecimal audited, BigDecimal returned) {
+        static final Movement EMPTY = new Movement(BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+        BigDecimal net() {
+            return audited.subtract(returned).setScale(4, RoundingMode.HALF_UP).max(BigDecimal.ZERO);
+        }
+        BigDecimal free(BigDecimal limit, BigDecimal unissued) {
+            return limit.subtract(unissued).subtract(draft).subtract(net()).setScale(4, RoundingMode.HALF_UP);
+        }
     }
 
-    public List<Map<String,Object>> rows(String wo, int line, double plan, List<Map<String,Object>> bom) {
+    public record AssemblyDemand(List<Map<String,Object>> rows, Map<String,Object> basis) {}
+
+    /** 查询、锁内提交及重开共用同一工单行和报工口径，不读取客户端提供的前道数量。 */
+    public AssemblyDemand assembly(Map<String,Object> wo, List<Map<String,Object>> bom) {
+        String no = text(wo.get("工单号"));
+        var plan = decimal(wo.get("排产数量"));
+        long id = ((Number)wo.get("行id")).longValue();
+        List<ProcessFlow.Step> flow = id > 0
+                ? ProcessFlow.steps(jdbc,no,id,plan.doubleValue(),text(wo.get("工艺路线"))) : List.of();
+        return assembly(no, ((Number)wo.get("工单行号")).intValue(), plan, bom, flow);
+    }
+
+    AssemblyDemand assembly(String wo, int line, BigDecimal planned, List<Map<String,Object>> bom,
+                            List<ProcessFlow.Step> flow) {
+        double percent = ProductionSettingsService.overPercent(jdbc);
+        // 组装和装箱分开时取第一道的入口。首道即组装、缺前道时均只保留计划内用料。
+        ProcessFlow.Step previous = null;
+        for (int i = 0; i < flow.size(); i++) {
+            if (!AsmInspEntry.isAsmOp(flow.get(i).op())) continue;
+            if (i > 0) previous = flow.get(i - 1);
+            break;
+        }
+        var incoming = incomingQty(previous);
+        var base = planned.max(incoming.min(ProcessFlow.planLimit(planned, percent)));
+        var basis = Map.<String,Object>of("上道工序", previous == null ? "" : previous.op(),
+                "上道已报工", previous == null ? 0d : previous.done(), "上道折成品", incoming,
+                "允许超产比例", percent, "请领基数", base);
         var held = progress.reservations(wo, line);
         var movements = new TreeMap<String,Movement>(String.CASE_INSENSITIVE_ORDER);
         jdbc.query(MOVEMENTS, rs -> {
-            movements.put(rs.getString(1).trim(), new Movement(rs.getDouble(2),rs.getDouble(3),rs.getDouble(4)));
+            movements.put(rs.getString(1).trim(), new Movement(decimal(rs.getBigDecimal(2)),
+                    decimal(rs.getBigDecimal(3)), decimal(rs.getBigDecimal(4))));
         },wo,line);
         var rows = new ArrayList<Map<String,Object>>();
         for (var b : merge(bom)) {
             String code = text(b.get("物料编号"));
             boolean semi = code.toUpperCase(Locale.ROOT).contains("**TB");
-            double unit = value(b,"用量");
-            double need = semi ? 0 : round(unit * plan);
-            var movement = movements.getOrDefault(code, new Movement(0,0,0));
+            var unit = decimal(b.get("用量"));
+            var need = semi ? BigDecimal.ZERO : unit.multiply(planned).setScale(4, RoundingMode.HALF_UP);
+            // 先按前道转入和比例确定成品数，再乘合并单耗。计划内保留原需求的四位舍入。
+            var actual = base.compareTo(planned) > 0 ? base.multiply(unit).setScale(4, RoundingMode.DOWN) : need;
+            var limit = semi ? BigDecimal.ZERO : need.max(actual).setScale(precision(b), RoundingMode.DOWN);
+            var movement = movements.getOrDefault(code, Movement.EMPTY);
             var pending = held.get(code);
-            double unissued = pending == null ? 0 : pending.remaining();
-            double free = semi ? 0 : movement.free(need, unissued);
+            var unissued = pending == null ? BigDecimal.ZERO : pending.remainingQty();
+            var free = semi ? BigDecimal.ZERO : movement.free(limit, unissued);
             Map<String,Object> row = new LinkedHashMap<>();
             row.put("行序",rows.size()+1);
             row.put("物料编码",code);
@@ -96,16 +132,26 @@ public class WoPickDemandService {
             row.put("是否半成品",semi);
             row.put("单件用量",unit);
             row.put("总需求数量",need);
+            row.put("允许超产比例",percent);
+            row.put("请领上限",limit);
             row.put("待发数量",unissued);
             row.put("待审核数量",movement.draft());
             row.put("净已领数量",movement.net());
             row.put("已退数量",movement.returned());
-            row.put("已扣减数量",round(need-free));
-            row.put("剩余数量",Math.max(0,free));
-            row.put("超额数量",Math.max(0,-free));
+            row.put("已扣减数量",limit.subtract(free));
+            row.put("剩余数量",free.max(BigDecimal.ZERO));
+            row.put("超额数量",free.negate().max(BigDecimal.ZERO));
             rows.add(row);
         }
-        return rows;
+        return new AssemblyDemand(rows, basis);
+    }
+
+    private static BigDecimal incomingQty(ProcessFlow.Step previous) {
+        if (previous == null) return BigDecimal.ZERO;
+        // 一切多沿用工序流转的整根、尾段和实际流入限制，普通工序直接按十进制换算。
+        if (FormingPlan.cut(previous.op(), previous.rate()))
+            return BigDecimal.valueOf(previous.doneBase()).setScale(4, RoundingMode.DOWN);
+        return BigDecimal.valueOf(previous.done()).divide(BigDecimal.valueOf(previous.rate()), 4, RoundingMode.DOWN);
     }
 
     /** 同一编码可在 BOM 出现多处。统一单位后汇总单耗，禁止把一个输入量套用多次。 */
@@ -117,28 +163,28 @@ public class WoPickDemandService {
             if (prev == null) continue;
             if (!text(prev.get("计量单位")).equals(text(line.get("计量单位"))))
                 throw new IllegalStateException("物料 " + code + " 的 BOM 计量单位不一致，请先核对");
-            prev.put("用量",value(prev,"用量")+value(line,"用量"));
+            prev.put("用量",decimal(prev.get("用量")).add(decimal(line.get("用量"))));
         }
         return byCode.values();
     }
 
     public List<Map<String,Object>> select(List<Map<String,Object>> rows, Object input) {
-        var choices = new HashMap<String,Double>();
+        var choices = new HashMap<String,BigDecimal>();
         if (input instanceof List<?> list) for (Object item : list) {
             if (!(item instanceof Map<?,?> m)) throw new IllegalArgumentException("请领明细格式错误");
             String code = text(m.get("物料编码"));
-            double qty = quantity(m.get("数量"));
+            var qty = checkedQuantity(m.get("数量"));
             if (code.isEmpty() || choices.putIfAbsent(code,qty) != null)
                 throw new IllegalArgumentException("物料编码为空或重复 " + code);
         }
         var selected = new ArrayList<Map<String,Object>>();
         for (var row : rows) {
             String code = text(row.get("物料编码"));
-            Double qty = choices.remove(code);
-            if (qty == null || qty == 0) continue;
+            var qty = choices.remove(code);
+            if (qty == null || qty.signum() == 0) continue;
             if (Boolean.TRUE.equals(row.get("是否半成品"))) throw new IllegalStateException("半成品不需请领 " + code);
             if (text(row.get("计量单位")).isEmpty()) throw new IllegalStateException("请先补全物料计量单位 " + code);
-            if (qty > value(row,"剩余数量")) throw new IllegalStateException(
+            if (qty.compareTo(decimal(row.get("剩余数量"))) > 0) throw new IllegalStateException(
                     "物料 " + code + " 超出可请领数量，当前还可请领 " + row.get("剩余数量") + row.get("计量单位"));
             checkPrecision(qty,row);
             var b = new LinkedHashMap<String,Object>();
@@ -159,31 +205,40 @@ public class WoPickDemandService {
     /** 结单释放的未发量可能已用于另一张申请，重开时须再次占用。 */
     public static void checkOrder(List<Map<String,Object>> rows, Map<String,WoPickProgressService.Balance> balances,
                                   boolean reopen) {
-        var capacities = new TreeMap<String,Double>(String.CASE_INSENSITIVE_ORDER);
+        var capacities = new TreeMap<String,BigDecimal>(String.CASE_INSENSITIVE_ORDER);
         for (var row : rows) capacities.put(text(row.get("物料编码")),
-                value(row,"剩余数量") - value(row,"超额数量"));
+                decimal(row.get("剩余数量")).subtract(decimal(row.get("超额数量"))));
         balances.forEach((code,b) -> {
-            if (code.toUpperCase(Locale.ROOT).contains("**TB") || b.remaining()<=0) return;
+            var remaining = b.remainingQty();
+            if (code.toUpperCase(Locale.ROOT).contains("**TB") || remaining.signum() <= 0) return;
             // 其他批次超发后，仓库仍可按已开申请发料。重开才需要重新占额。
-            if (!capacities.containsKey(code) || (reopen && capacities.get(code) < b.remaining()))
+            if (!capacities.containsKey(code) || (reopen && capacities.get(code).compareTo(remaining) < 0))
                 throw new IllegalStateException("物料 " + code + " 已超出工单可请领量或 BOM 已变更，请核对申请");
         });
     }
 
     public void checkIssue(Map<String,Object> item, double qty) {
-        if (qty > 0) checkPrecision(qty,item);
+        if (qty > 0) checkPrecision(BigDecimal.valueOf(qty),item);
     }
 
-    private void checkPrecision(double qty, Map<String,Object> row) {
-        if (units.floorQty(qty,row) != qty)
+    private int precision(Map<String,Object> row) {
+        return units.unitOf(row).isEmpty() ? UnitPrecision.MAX_DECIMALS : units.decimalsOf(row);
+    }
+
+    private void checkPrecision(BigDecimal qty, Map<String,Object> row) {
+        if (qty.stripTrailingZeros().scale() > precision(row))
             throw new IllegalArgumentException("数量不符合计量单位精度，请核对 " + row.getOrDefault("物料编码",row.get("编码")));
     }
 
     public static double quantity(Object raw) {
+        return checkedQuantity(raw).doubleValue();
+    }
+
+    private static BigDecimal checkedQuantity(Object raw) {
         try {
             var q = new BigDecimal(text(raw));
             if (q.signum() >= 0 && q.stripTrailingZeros().scale() <= 4 && q.compareTo(BigDecimal.TEN.pow(14))<0)
-                return q.doubleValue();
+                return q;
         } catch (NumberFormatException ignored) { }
         throw new IllegalArgumentException("数量必须为非负数，最多四位小数");
     }
@@ -204,7 +259,9 @@ public class WoPickDemandService {
             throw new IllegalStateException("发料明细已变化或客户端版本过旧，请刷新后重试");
     }
 
-    private static double round(double n) { return Math.round(n*10000d)/10000d; }
-    private static double value(Map<String,Object> row,String key) { return ((Number)row.get(key)).doubleValue(); }
+    private static BigDecimal decimal(Object value) {
+        if (value == null) return BigDecimal.ZERO;
+        return value instanceof BigDecimal n ? n : new BigDecimal(value.toString());
+    }
     private static String text(Object v) { return Objects.toString(v,"").trim(); }
 }

@@ -51,9 +51,13 @@ public final class ProcessFlow {
 
     /** 百分比只加在原计划上。报工数量保留四位，封顶值向下取，不能因四舍五入多报。 */
     public static double planLimit(double plan, double percent) {
-        if (plan <= 0) return 0;
-        return BigDecimal.valueOf(plan).multiply(BigDecimal.ONE.add(BigDecimal.valueOf(percent).movePointLeft(2)))
-                .setScale(4, RoundingMode.DOWN).doubleValue();
+        return planLimit(BigDecimal.valueOf(plan), percent).doubleValue();
+    }
+
+    static BigDecimal planLimit(BigDecimal plan, double percent) {
+        if (plan.signum() <= 0) return BigDecimal.ZERO;
+        return plan.multiply(BigDecimal.ONE.add(BigDecimal.valueOf(percent).movePointLeft(2)))
+                .setScale(4, RoundingMode.DOWN);
     }
 
     /**

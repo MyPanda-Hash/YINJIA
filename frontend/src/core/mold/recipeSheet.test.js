@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  SLOT_GROUPS, groupOfMaterialType, parseRatio, parseDensityRange, moisturePercent,
+  SLOT_GROUPS, groupOfMaterialType, parseRatio, parseDensityRange, moisturePercent, moistureText,
   slotsFromRows, paramsFromHead, buildPatch, applyArchiveMoisture,
   parseLengthRange, sinterRowsFromQuery, sinterRowsForWorkshop, sinterParams, sinterPatch, sinterLengthWarning,
   matchSinterModel,
@@ -326,7 +326,7 @@ test('引擎结果 → 回填补丁:页 1 十一个格 + 配方表三列,位数�
     理论最低灌料重量g: '242.0',
     理论灌料中间值g: '243.8',
     理论最高灌料重量g: '245.5',
-    理论水分: '3.74',
+    理论水分: '3.74%',
     最短长度mm: '253.5',
     中间值mm: '256.0',
     最长长度mm: '258.5',
@@ -379,12 +379,20 @@ test('「理论水分」格落的是实际水分(不是物料平均水分),且�
   const powderPct = (result.moisture.powder_avg * 100).toFixed(2)
   // 两者在这一单里恰好接近(3.74 vs 3.72)⇒ 必须断言"等于哪个",不能只断言"是个数"
   assert.notEqual(actualPct, powderPct, '这单两个水分不同源,断言才有区分力')
-  assert.equal(patch.head.理论水分, actualPct)
-  assert.notEqual(patch.head.理论水分, powderPct)
+  assert.equal(patch.head.理论水分, actualPct + '%')
+  assert.notEqual(patch.head.理论水分, powderPct + '%')
   // 公式闭环:回填进「理论水分」的值就是 (1-理论水分%)/(1-实际水分%) 里的分母,
   // 用它和灌料中间值能反推出实际水分 ⇒ 说明这一格确实承担了公式里的角色
   const pourMid = Number(patch.head.理论灌料中间值g)
-  const back = (1 - (Number(patch.head.理论水分) / 100))
+  const back = (1 - moisturePercent(patch.head.理论水分))
   assert.ok(Math.abs(pourMid * back - result.demold.mid) < 0.06,
     `灌料中间值 ${pourMid} × (1-理论水分%) = ${(pourMid * back).toFixed(2)} 应约等于脱模中间值 ${result.demold.mid.toFixed(2)}`)
+})
+
+test('理论水分补单位，保留小数位、零和非数字备注，重复格式化不重复加单位', () => {
+  for (const [input, expected] of [[0, '0%'], ['0.06', '0.06%'], ['3.40 ％%', '3.40%'],
+    ['3.74%', '3.74%'], ['/', '/'], ['   ', ''], [null, ''], ['%', '']]) {
+    assert.equal(moistureText(input), expected)
+    assert.equal(moistureText(expected), expected)
+  }
 })

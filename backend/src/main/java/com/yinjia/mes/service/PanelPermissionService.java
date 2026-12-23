@@ -62,13 +62,9 @@ public class PanelPermissionService {
             // 与 audit 分开授权 —— 批准是落款动作(回填「批准/日期」那格)，不等于能审批这张单。
             Map.entry("specapprove", "规格书批准"),
             Map.entry("bomapprove", "规格与BOM审批"),
-            // 改他人行(2026-11-06 内部开发样品申请单):该单是「数据记录表」,每行归属填写的申请人;
-            // 勾了这个词才能改别人已保存的行(ButtonService.applySampleIntRowRules 同源判定)。
-            Map.entry("edit_others", "改他人行"),
             // 可见全部单据(2026-11-11 样品申请单):默认非管理员只能看自己创建的单
             // (QueryService.OWN_DOCS_PANELS 按头表 asp_user1 过滤)。勾上这个词即取消该限制
             // —— 用户口径「刘磊账号需要看到全部外部开发样品单信息」,而刘磊是文件负责人、非管理员。
-            // 与 edit_others 分工:view_all 管**看得见**(读),edit_others 管**改得动**(写)。
             Map.entry("view_all", "可见全部单据"),
             Map.entry("warn", "预警配置"),
             Map.entry("date", "修改交期"), Map.entry("convert", "转工单"), Map.entry("assign", "排产"),
@@ -206,6 +202,7 @@ public class PanelPermissionService {
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|撤回切单", new String[]{"split"});
         // 补工单(2026-12-09):顶部「补工单」按钮 + POST /px/workOrderList/replenish 共用 replenish 词。
         //   与切单同属计划动作,但**独立授权**(不给切单也能只补产;授权按 split 下放见迁移脚本)。
+        m.put(PagePanelRegistry.WORK_ORDER_LIST + "|强制结案", new String[]{"forceClose"});
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|补工单", new String[]{"replenish"});
         // 2026-11-05:本映射**保留**(端点闸门 = 二道闸;后端 toPicking 实现不删)。
         //   前端按钮已删、矩阵已不出现「转领料单」列 ⇒ 新勾选授不出该词,历史库里残留的 picking 词
@@ -461,7 +458,7 @@ public class PanelPermissionService {
         }
     }
 
-    private boolean isAdmin(String user) {
+    boolean isAdmin(String user) {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT is_admin FROM yj_user WHERE username=?", user);
         return !rows.isEmpty() && "Y".equals(String.valueOf(rows.get(0).get("is_admin")));
     }

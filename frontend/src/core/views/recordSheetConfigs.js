@@ -318,7 +318,7 @@ const RD_MOLD_PROC_SEC0 = [
         ]},
         { grid: [
           { label: '理论水分（%）', span: 2 },
-          { key: '理论水分', span: 8 },
+          { key: '理论水分', type: 'moisture', span: 8 },
         ]},
         { grid: [
           { label: '实际灌料重量计算公式', span: 2 },

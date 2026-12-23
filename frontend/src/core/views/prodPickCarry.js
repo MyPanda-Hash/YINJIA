@@ -20,12 +20,23 @@ const norm = (v) => (v === null || v === undefined ? '' : String(v).trim())
 
 /** 与 ButtonService.specSizeText 一致，按产品信息表的整体尺寸三格原样带入公差。 */
 export function overallSizeText(row) {
+  const size = overallDimensions(row)
+  return size ? '产品整体尺寸：' + size : ''
+}
+
+function overallDimensions(row) {
   const parts = []
   for (const name of ['外径', '内径', '长度']) {
     const value = norm(row?.['整体' + name])
     if (value) parts.push(name + ' ' + value)
   }
-  return parts.length ? '产品整体尺寸：' + parts.join(' / ') : ''
+  return parts.join(' / ')
+}
+
+// 参照弹窗与选中回填共用同一行。保留历史整串，不修改其他参照共用的缓存。
+export function withOverallSize(row) {
+  const size = overallDimensions(row)
+  return size ? { ...row, 产品整体尺寸: size } : row
 }
 
 /**

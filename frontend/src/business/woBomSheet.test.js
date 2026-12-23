@@ -185,14 +185,20 @@ test('sheetHtml:空明细给「（无明细）」而不是空白表格', () => {
   assert.ok(blank.includes('（无明细）'))
 })
 
-test('sheetHtml:预览壳与打印纸面同源(只多一层白纸容器)', () => {
-  const rows = [{ 行序: '1', 子件编码: 'X', 子件名称: 'Y' }]
-  const print = sheetHtml(asmSheet(), rows)
-  const preview = sheetHtml(asmSheet(), rows, { preview: true })
-  assert.ok(print.includes('@page{size:A4 portrait'), '打印版必须钉死 A4 纵向(方案 §2)')
-  assert.ok(!preview.includes('@page'), '预览不该带 @page(会影响整页打印)')
-  assert.ok(preview.includes('wbs-wrap'))
-  assert.ok(preview.includes('>X</td>'), '预览与打印是同一份内容')
+test('组装物料表横打、混料物料表纵打，切换语言和页签不影响方向', () => {
+  for (const [sheet, key, orientation] of [
+    [asmSheet(), '子件编码', 'landscape'],
+    [mixSheet(), '物料编号', 'portrait'],
+  ]) {
+    const rows = [{ 行序: '1', [key]: 'X' }]
+    const t = () => 'Translated'
+    const print = sheetHtml(sheet, rows, { t })
+    assert.deepEqual(print.match(/@page\{size:A4 \w+/g), [`@page{size:A4 ${orientation}`])
+    const preview = sheetHtml(sheet, rows, { preview: true, t })
+    assert.ok(!preview.includes('@page'), '预览不该带 @page(会影响整页打印)')
+    assert.ok(preview.includes('wbs-wrap'))
+    assert.ok(preview.includes('>X</td>') && print.includes('>X</td>'))
+  }
 })
 
 test('sheetHtml:传入 t 时列头/抬头走翻译,值不动(数据键与业务事实永远原文)', () => {

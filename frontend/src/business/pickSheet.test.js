@@ -2,7 +2,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { toSheetRows, sheetTotals, buildGeneratePayload, appendWorkOrders } from './pickSheet.js'
+import {
+  toSheetRows, planRemaining, sheetTotals, buildGeneratePayload, appendWorkOrders,
+  prioritizeWorkOrders, saveSheetDraft, resolveAssemblySheet,
+} from './pickSheet.js'
 
 function sheet() {
   return {
@@ -27,7 +30,7 @@ test('工单行排产 1000 件，按 BOM 和当前占用逐项展示，所有申
   const rows = toSheetRows(data)
   assert.deepEqual(rows[0], {
     行序: 1, 编码: 'A', 名称: '外壳', 规格: '', 单位: '个', 单件用量: 1,
-    总需求: 1000, 待发: 150, 待审核: 50, 净已领: 300, 剩余: 500, 半成品: false, 请领: 0,
+    总需求: 1000, 请领上限: 1000, 待发: 150, 待审核: 50, 净已领: 300, 剩余: 500, 半成品: false, 请领: 0,
   })
   assert.equal(rows[1].总需求, 2000)
   assert.equal(rows[2].单件用量, 0.01235)
@@ -57,6 +60,26 @@ test('超过单项剩余额度 0.0001 也应拦截整张单，其他物料的剩
   rows[0].请领 = 500
   assert.equal(buildGeneratePayload(rows, data).行.length, 2)
   rows[1].请领 = 4000
+  assert.equal(buildGeneratePayload(rows, data), null)
+})
+
+test('普通数量只计原计划余额，前道实绩放宽的部分仅在追加时使用', () => {
+  const r = { 总需求: 500, 待发: 20, 待审核: 50, 净已领: 420, 剩余: 18 }
+  assert.equal(planRemaining(r), 10)
+  assert.equal(planRemaining({ ...r, 净已领: 430, 剩余: 8 }), 0)
+  assert.equal(planRemaining({ ...r, 净已领: 450, 剩余: 0 }), 0)
+  assert.equal(planRemaining({ ...r, 剩余: 9.9 }), 9.9)
+  assert.equal(planRemaining({ 总需求: 0.3, 待发: 0.1, 待审核: 0, 净已领: 0, 剩余: 0.209 }), 0.2)
+})
+
+test('按接口给出的含超产比例上限请领，已达计划量仍有额度，不能在每批重复放大', () => {
+  const data = sheet()
+  Object.assign(data.行[0], { 总需求数量: 500, 允许超产比例: 3, 请领上限: 515, 剩余数量: 15 })
+  const rows = toSheetRows(data)
+  assert.deepEqual([rows[0].总需求, rows[0].请领上限, rows[0].剩余], [500,515,15])
+  rows[0].请领 = 15
+  assert.deepEqual(buildGeneratePayload(rows, data).行, [{ 物料编码: 'A', 数量: 15, 行序: 1 }])
+  rows[0].请领 = 16
   assert.equal(buildGeneratePayload(rows, data), null)
 })
 
@@ -113,6 +136,39 @@ test('多扫工单按工单行去重，组装与混料各自排队', () => {
   assert.deepEqual(prev, [first])
   assert.deepEqual(assembly, [first, second])
   assert.deepEqual(mix, [second])
+})
+
+test('新一批组装工单优先展示，重扫旧单直接切回，同行去重，不同行分别保留', () => {
+  const first = { woNo: 'GD-01', line: 1 }
+  const next = { woNo: 'GD-01', line: 2 }
+  const other = { woNo: 'GD-02', line: 1 }
+  const queue = prioritizeWorkOrders([first], [next, other, next])
+  assert.deepEqual(queue, [next, other, first])
+  const switched = prioritizeWorkOrders(queue, [{ woNo: 'gd-01', line: 1 }])
+  assert.deepEqual(switched, [first, next, other])
+  assert.equal(switched[0], first)
+})
+
+test('已填数量随工单行切换，不串行；省略行号解析到同一行后不重复；切回时校验版本', () => {
+  const data = sheet()
+  const active = { woNo: data.工单.工单号, line: 2 }
+  const next = { ...active, line: 1 }
+  const rows = toSheetRows(data)
+  rows[0].请领 = 18
+  const queue = prioritizeWorkOrders([active], [next])
+  saveSheetDraft(queue, data, rows)
+  const second = resolveAssemblySheet(queue, { ...data, 工单: { ...data.工单, 工单行号: 1 } })
+  assert.equal(second.rows[0].请领, 0)
+  const pending = prioritizeWorkOrders(second.queue, [{ ...active, line: 0 }])
+  const back = resolveAssemblySheet(pending, data)
+  assert.equal(back.queue.length, 2)
+  assert.equal(back.rows[0].请领, 18)
+  assert.equal(back.stale, false)
+  assert.equal(buildGeneratePayload(back.rows, data).line, 2)
+  const updated = resolveAssemblySheet(pending, { ...data, 申请版本: 'v2' })
+  assert.equal(updated.stale, true)
+  assert.equal(updated.rows[0].请领, 0)
+  assert.equal(buildGeneratePayload(updated.rows, data), null)
 })
 
 test('申请页只有混料走批量生成，组装逐单提交，明细只读且无仓库操作入口', () => {

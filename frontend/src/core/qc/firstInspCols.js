@@ -16,7 +16,7 @@
 export const SAMPLE_COUNT = 8
 
 /** 图片上的四个分组(新增列落到最后那组;组的先后 = 纸张上的先后) */
-export const GROUP_ORDER = ['表观及脱粉', '尺寸及重量', '强度', '浊度及压降']
+export const GROUP_ORDER = ['表观及脱粉', '尺寸及重量', '强度', '压降']
 
 /**
  * 「表观及脱粉」那两列(勾选式)的识别口径 —— **按列名认**(自定义列不误判),key 只作兜底。
@@ -42,12 +42,12 @@ export function isCheckColumn(col) {
  *   表观状态 / 脱粉情况(勾选式)   → 1#、2#
  *   外径 / 内径 / 长度 / 重量        → 3#、4#
  *   跌落 / 挤压强度(抗压强度)       → 5#、6#
- *   压降 / 浊度NTU                  → 7#、8#
+ *   压降                  → 7#、8#
  *   认不出列名的新增列               → 按**分组**兜底(见 {@link GROUP_SAMPLE_PAIRS})
  *
  * ⚠ 与第十轮(2026-11-14、照原图)的差别 = **挤压强度从 7#/8# 上移到 5#/6#**:
  *   用户 2026-11-15 口径「把挤压强度的格子提上去」(追问后选「和跌落强度同一对样品行」)
- *   ⇒ 强度组两项(跌落、挤压)同记 5#/6# 两支样品;压降/浊度仍在 7#/8#。
+ *   ⇒ 强度组两项(跌落、挤压)同记 5#/6# 两支样品;压降仍在 7#/8#。
  * ⚠ 第九轮「只限前两列、其余列八行全开」的口径已被第十轮推翻,别再照抄。
  */
 export const PAPER_SAMPLE_PAIRS = Object.freeze({
@@ -59,13 +59,13 @@ export const PAPER_SAMPLE_PAIRS = Object.freeze({
 
 /**
  * 认不出列名的新增列按**分组**兜底(纸面四组各一对;未知分组落最后一对 ——
- * 与纸面「浊度及压降」同侧,不让人凭空多填)。
+ * 与纸面「压降」同侧,不让人凭空多填)。
  */
 export const GROUP_SAMPLE_PAIRS = Object.freeze({
   表观及脱粉: PAPER_SAMPLE_PAIRS.check,
   尺寸及重量: PAPER_SAMPLE_PAIRS.size,
   强度: PAPER_SAMPLE_PAIRS.drop,
-  浊度及压降: PAPER_SAMPLE_PAIRS.last,
+  压降: PAPER_SAMPLE_PAIRS.last,
 })
 
 /**
@@ -116,14 +116,14 @@ export const ROW_SAMPLE = '样品'
 export const SHEET_SECTION = '首件检验'
 
 /**
- * 图片《炭棒成型车间首件检验记录表》上的 **10 个测试项目**(分组 · 列名 · 数据键 · 单位)。
+ * 图片《炭棒成型车间首件检验记录表》上的 **9 个测试项目**(分组 · 列名 · 数据键 · 单位)。
  * 用户口径(2026-10-15 第三轮):「当前测试项目把这些先填充进去就可以了,不需要空着什么都没有」
- * ⇒ 新建的首件检验单要**一打开就带着这 10 列**,不能是一张空表。
+ * ⇒ 新建的首件检验单要**一打开就带着这 9 列**,不能是一张空表。
  *
  * ⚠ 与后端 `FirstInspItems.DEFS` **必须一致**(同一张图纸;后端负责按《成型工艺清单》把"标准"填上,
  *   前端这份只兜"列本身要先有" —— 新建草稿还没选产品、也就还没有工艺清单可查那一刻)。
  *   两处顺序/键/分组/单位任一改动都要同步,否则会出现"纸面列序与落库列序不一致"。
- * 标准(row.standard)由后端给;前端兜底时留空(表观/脱粉/浊度三项图纸上就是「/」)。
+ * 标准(row.standard)由后端给;前端兜底时留空(表观/脱粉两项图纸上就是「/」)。
  */
 export const DEFAULT_TEST_ITEMS = [
   { key: 'appearance', label: '炭棒表观状态', group: '表观及脱粉', unit: '', standard: '/' },
@@ -134,12 +134,11 @@ export const DEFAULT_TEST_ITEMS = [
   { key: 'weight', label: '炭棒重量', group: '尺寸及重量', unit: 'g', standard: '' },
   { key: 'drop', label: '跌落', group: '强度', unit: '', standard: '' },
   { key: 'compress', label: '挤压强度', group: '强度', unit: 'kgf', standard: '' },
-  { key: 'turbidity', label: '浊度NTU', group: '浊度及压降', unit: 'NTU', standard: '/' },
-  { key: 'pressure', label: '压降kPa', group: '浊度及压降', unit: 'kPa', standard: '' },
+  { key: 'pressure', label: '压降kPa', group: '压降', unit: 'kPa', standard: '' },
 ]
 
 /**
- * 明细里一列都没有时,把图片上的 10 个测试项目先铺进去(幂等:已有列就原样返回 0)。
+ * 明细里一列都没有时,把图片上的 9 个测试项目先铺进去(幂等:已有列就原样返回 0)。
  * 只在**可编辑的新草稿**上调用 —— 历史单据(哪怕明细为空)不该被前端擅自灌数据。
  * @param {object} head 单据表头(含 detail.items)
  * @returns {number} 本次铺了几列(0 = 本来就有列,没动)
@@ -166,11 +165,14 @@ export function columnsOf(items) {
     const key = String(r['检验列'] || r['检验项目'] || '').trim()
     if (!key || map.has(key)) continue
     const label = String(r['检验项目'] || key)
+    // 历史明细保留原值，纸面、导出、手机共用当前项目与分组。
+    if (key === 'turbidity' || /^浊度(?:NTU)?$/i.test(label.trim())) continue
+    const group = String(r['项目分组'] || GROUP_ORDER[GROUP_ORDER.length - 1])
     const declared = String(DEFAULT_TEST_ITEMS.find((d) => d.key === key)?.unit || '')
     map.set(key, {
       key,
       label,
-      group: String(r['项目分组'] || GROUP_ORDER[GROUP_ORDER.length - 1]),
+      group: group === '浊度及压降' ? '压降' : group,
       standard: String(r['标准'] || r['检验要求'] || ''),
       // 单位优先取**图纸声明**(DEFAULT_TEST_ITEMS 里写死的),再回落"从列名猜"。
       // ⚠ 只靠猜不行:「炭棒外径」列名里没有 mm(图片上那个 mm 是列头单位的小字),

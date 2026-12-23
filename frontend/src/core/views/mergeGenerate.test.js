@@ -458,7 +458,12 @@ test('⑧ 退货回冲按归一化行号匹配(否则 1 与 1.0000 对不上 ⇒
   assert.match(voucherFlow, /return BatchService\.normLineNo\(String\.valueOf\(v\)\)/, 'VoucherFlowService.lineNoOf 要归一化')
   assert.match(pushHandler, /return BatchService\.normLineNo\(String\.valueOf\(v\)\)/, 'PushGenerateHandler.lineNoOf 要归一化')
   // 来源两端都归一化:Map 的键(写入)也要归一化
-  assert.match(batch, /String k = normLineNo\(rs\.getString\(1\)\)/, 'returnedByOrderLine 的键要归一化')
+  const start = batch.indexOf('>> returnedByOrders(')
+  const returns = batch.slice(start, batch.indexOf('public List<Map<String, Object>> linksOfBatch', start))
+  assert.equal((returns.match(/String k = normLineNo\(rs\.getString\(2\)\)/g) || []).length, 2,
+    'MES、金蝶退货均按批量查询第 2 列归一化行号')
+  assert.equal((returns.match(/computeIfAbsent\(rs\.getString\(1\)\.trim\(\)/g) || []).length, 2,
+    '两路回冲按第 1 列采购订单号隔离')
 })
 
 /**

@@ -654,7 +654,7 @@ public class MobilePickController {
             m.put("物料编号", code);
             m.put("物料名", str(b.get("子件名称")));
             m.put("物料规格", str(b.get("子件规格")));
-            m.put("用量", num(b.get("标准用量")));
+            m.put("用量", b.get("标准用量"));
             m.put("计量单位", str(b.get("计量单位")));
             out.add(m);
         }
@@ -869,7 +869,8 @@ public class MobilePickController {
         double plSl = num(wo.get("排产数量"));
 
         WorkOrderBomService.Bom bom = bomService.ofRow(wo.get("行id"), productCode);
-        var rows = demand.rows(lineWoNo, lineNo, plSl, toPickLines(bom.lines()));
+        var assembly = demand.assembly(wo, toPickLines(bom.lines()));
+        var rows = assembly.rows();
 
         // 批次卡片(组装各批;方案 §4.1「同类型一行变多行必须标第 N 批」)
         List<Map<String, Object>> batches = new ArrayList<>();
@@ -911,6 +912,7 @@ public class MobilePickController {
         bomView.put("单据编号", curNo);
         bomView.put("版本号", curVer);
         out.put("BOM", bomView);
+        out.put("请领依据", assembly.basis());
         out.put("行", rows);
         int next = docs.nextBatchNo(lineWoNo, lineNo, KIND_ASSEMBLY);
         out.put("总计划生产数量", plSl);
@@ -994,10 +996,9 @@ public class MobilePickController {
         else ProductionOrderGuard.requireActive(jdbc,doc.woNo(),doc.woLine());
         if (KIND_MIX.equals(doc.pickKind())) return;
         var wo = resolveWoLine(doc.woNo(), doc.woLine());
-        double plan = num(wo.get("排产数量"));
         var bom = bomService.ofRow(wo.get("行id"), str(wo.get("物料编码")));
-        var rows = demand.rows(doc.woNo(), doc.woLine(), plan, toPickLines(bom.lines()));
-        WoPickDemandService.checkOrder(rows,progress.balances(doc.id()),reopen);
+        WoPickDemandService.checkOrder(demand.assembly(wo, toPickLines(bom.lines())).rows(),
+                progress.balances(doc.id()), reopen);
     }
 
     /**
@@ -2769,7 +2770,7 @@ public class MobilePickController {
         String sql = "SELECT TOP 1 p.pl_no AS 工单号, p.pl_xc AS 工单行号, p.id AS 行id, ISNULL(p.dm,N'') AS 物料编码,"
                 + " ISNULL(p.mc,N'') AS 产品名称, ISNULL(p.gg,N'') AS 规格型号, ISNULL(p.jldw,N'') AS 计量单位,"
                 + " ISNULL(p.scx,N'') AS 生产线, ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.lot_no,N'') AS 批号,"
-                + " ISNULL(p.完工状态,N'') AS 完工状态"
+                + " ISNULL(p.完工状态,N'') AS 完工状态, ISNULL(p.[工艺路线],N'') AS 工艺路线"
                 + " FROM dbo.plang p WHERE p.pl_no = ? AND ISNULL(p.asp_cancel,'N') <> 'Y'"
                 + (line > 0 ? " AND p.pl_xc = ?" : "") + " ORDER BY p.pl_xc";
         List<Map<String, Object>> rows = line > 0

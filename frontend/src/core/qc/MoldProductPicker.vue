@@ -1,7 +1,7 @@
 <template>
   <section class="mold-picker">
     <form class="mp-search" @submit.prevent="search(1)">
-      <el-input v-model="keyword" clearable size="large" :placeholder="tt('扫码产品码或输入炭棒编码')" @clear="search(1)" />
+      <el-input v-model="keyword" clearable size="large" :placeholder="tt('扫码或输入产品、工单号')" @clear="search(1)" />
       <slot name="scan" :scan="scan" />
       <el-button type="primary" size="large" native-type="submit" :loading="busy">{{ tt('查询') }}</el-button>
     </form>
@@ -13,7 +13,7 @@
       <div>{{ [row.生产车间, row.生产线, row.排产班组].filter(Boolean).join(' / ') }}</div>
       <div class="mp-muted">{{ row.工艺清单单号 || tt('未匹配工艺清单') }} {{ row.工艺版本 }}</div>
       <template v-if="row.工艺清单单号">
-        <div>{{ tt('长度') }} {{ rangeText(row.长度标准1, tt) || '—' }} · {{ tt('重量') }} {{ rangeText(row.重量标准1, tt) || '—' }}</div>
+        <div>{{ tt('长度') }} {{ rangeText(row.长度标准1, tt) || '—' }} · {{ tt('内径') }} {{ rangeText(row.内径标准1, tt) || '—' }} · {{ tt('重量') }} {{ rangeText(row.重量标准1, tt) || '—' }}</div>
       </template>
       <div class="mp-actions">
         <el-button v-if="!patrol && (row.已有单号 || row.历史单号)" size="large" :disabled="disabled"
@@ -33,7 +33,7 @@ import { tt } from '@/i18n'
 import { productionOptions, localDay, rangeText } from './moldStandards.js'
 const props = defineProps({
   panelCode: {type:String, required:true}, date:String, workshop:String, disabled:Boolean,
-  headers:Object, allowSelect:{ type:Boolean, default:true },
+  headers:Object, allowSelect:{ type:Boolean, default:true }, normalizeKeyword:Function,
 })
 const emit = defineEmits(['select','open'])
 const patrol = computed(()=>props.panelCode === 'QC_LINE_PATROL')
@@ -41,7 +41,7 @@ const keyword = ref(''), rows = ref([]), page = ref(1), total = ref(0), busy = r
 const pageSize = 12
 let seq = 0
 function scan(code) {
-  keyword.value = String(code || '').split(/[|#]/)[0].trim()
+  keyword.value = String(code || '').trim()
   return search(1)
 }
 async function search(n) {
@@ -51,9 +51,10 @@ async function search(n) {
   busy.value = true
   error.value = ''
   try {
+    const filter = props.normalizeKeyword ? props.normalizeKeyword(keyword.value) : keyword.value.trim()
     const res = await request.get('/qc/mold/woLines', {headers:props.headers,params:{
       panelCode:props.panelCode, date:String(props.date || localDay()).slice(0,10),
-      workshop:props.workshop || '', keyword:keyword.value.trim(), pageNo:n, pageSize,
+      workshop:props.workshop || '', keyword:filter, pageNo:n, pageSize,
     }})
     if (id !== seq) return
     if (res.code !== 200) throw new Error(res.message || tt('查询失败'))

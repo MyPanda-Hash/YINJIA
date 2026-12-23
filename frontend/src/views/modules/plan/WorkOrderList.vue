@@ -62,7 +62,8 @@
       <el-button v-if="canDo('del')" size="small" type="danger" plain @click="onDeleteWorkOrder"
                  :disabled="!checked.length && !currentRow">{{ tt('删除工单') }}</el-button>
       <el-button v-if="canDo('close')" size="small" type="success" plain @click="onClose(true)" :disabled="!checked.length">{{ tt('结案') }}</el-button>
-      <el-button v-if="canDo('close')" size="small" type="success" plain @click="onClose(false)" :disabled="!checked.length">{{ tt('取消结案') }}</el-button>
+      <ForceClose v-if="canDo('forceClose')" :rows="checked" @done="load" />
+      <el-button v-if="canDo('close')" size="small" type="success" plain @click="onClose(false)" :disabled="!checked.length || checked.some(r => r.强制结案原因)">{{ tt('取消结案') }}</el-button>
       <!-- 结案回正(2026-10-18):把「手机端小程序/参考库直连库误写成已结案」的行改回未结案。
            判据=MES 自己的结案口径(入库≥排产 + 组装成品检验已审核),只动不满足条件的行。 -->
       <el-button v-if="canDo('close')" size="small" type="danger" plain @click="onCloseHeal">{{ tt('结案回正') }}</el-button>
@@ -290,12 +291,15 @@
       </el-table-column>
       <el-table-column :label="tt('结案')" width="96" fixed="right">
         <template #default="{ row }">
-          <span :class="{ 'wol-closed': row.结案 === 'Y' }">{{ row.结案 === 'Y' ? tt('已结案') : '-' }}</span>
+          <el-tooltip v-if="row.强制结案原因" :content="[row.强制结案人, row.强制结案时间, row.强制结案原因].join(' · ')">
+            <el-tag type="warning" size="small">{{ tt('强制结案') }}</el-tag>
+          </el-tooltip>
+          <span v-else :class="{ 'wol-closed': row.结案 === 'Y' }">{{ row.结案 === 'Y' ? tt('已结案') : '-' }}</span>
           <!-- 结案异常(2026-10-18 加,2026-10-19 收口):ja 是外部程序也能直接写的列(手机端小程序/参考库直连库)。
                判据 = 「入库<排产」—— MES 两条结案路径(手工结案/自动结案)都要求入库≥排产,
                所以入库没达标却写着结案的,一定是库外写的。与后端 PlangClose.anomaly / closeAudit / 巡检同源。 -->
           <el-tooltip v-if="row.结案异常 === 'Y'"
-                      :content="tt('该行写着已结案，但入库数量没达到排产数量 —— MES 的两条结案路径都要求入库≥排产，所以这行不是 MES 结的（通常是手机端小程序/参考库直连写库）。可用「结案回正」一键改回未结案')"
+                      :content="tt('数量不足且无有效人工确认，可用「结案回正」恢复。')"
                       placement="top">
             <el-tag size="small" type="danger" effect="plain" style="margin-left:4px">{{ tt('结案异常') }}</el-tag>
           </el-tooltip>
@@ -484,6 +488,7 @@ import ColumnSettingsDialog from '@core/views/ColumnSettingsDialog.vue'
 //   与「工单排产」共用同一套控件与口径(@/core/ui/DayPlanDateFilter + useDayPlanDateView,
 //   窗口计算在 @/business/dayPlanView,纯函数带单测)。
 import DayPlanDateFilter from '@core/ui/DayPlanDateFilter.vue'
+import ForceClose from './ForceClose.vue'
 import DayPlanTooltip from './DayPlanTooltip.vue'
 import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
 
@@ -699,11 +704,11 @@ function openSchedule() {
 }
 
 const filtered = computed(() => rows.value.filter((r) => {
-  if (statusFilter.value === '未完工' && r.生产状态 === '完工') return false
-  if (statusFilter.value === '已完工' && r.生产状态 !== '完工') return false
+  if (statusFilter.value === '未完工' && (r.生产状态 === '完工' || r.结案 === 'Y')) return false
+  if (statusFilter.value === '已完工' && r.生产状态 !== '完工' && r.结案 !== 'Y') return false
   // 排产(2026-12-03):后端 PlangStatus 把「生产线为空」判成 未排产 ⇒ 判据直接用这一个值,
   //   前端的「已排产」= 除 未排产 以外的所有状态(未完工/在产/完工/已结案)。
-  if (statusFilter.value === '未排产' && r.生产状态 !== '未排产') return false
+  if (statusFilter.value === '未排产' && (r.生产状态 !== '未排产' || r.结案 === 'Y')) return false
   if (statusFilter.value === '已排产' && r.生产状态 === '未排产') return false
   return true
 }))
@@ -1073,7 +1078,7 @@ const SHORT_TITLE_MAX = 15
  * <p>性能:只随 行集合/日计划/今天 变化重算(computed 缓存),与表格渲染无关。
  */
 const shortInfo = computed(() => {
-  const items = historyShortfalls(filtered.value, planToday.value)
+  const items = historyShortfalls(filtered.value.filter(r => r.结案 !== 'Y'), planToday.value)
   // 2026-11-13 用户反馈:只给一个欠产数会被误读成"计划量合计"⇒ 三数(原计划/报工/欠产)一起出去并列显示
   const { count, qty, plan, actual } = shortfallTotals(items)
   return { count, qty, plan, actual, items }
@@ -1132,10 +1137,10 @@ function buildRowDayCells(row) {
     const d = dates[i]
     // 2026-11-13:格内两数「原计划/报工」+ 历史欠产判定 —— 口径集中在 dayCellView
     // (past 才判欠产:今天还没结束,白天的正常进度不能被标红)
-    const v = dayCellView(plan[d], done[d], base[d], isPast(d, today))
+    const v = dayCellView(plan[d], done[d], base[d], row.结案 !== 'Y' && isPast(d, today))
     const manual = isManual(row, d)
     // 2026-12-03:历史日期 + 已有已审报工 ⇒ 只读(用户口径「历史的报工完成量不能再修改」)
-    const locked = isDayPlanLocked(d, today, done[d])
+    const locked = row.结案 === 'Y' || isDayPlanLocked(d, today, done[d])
     cells[i] = {
       out: isOutCell(row, d),
       text: v.text,
@@ -1172,6 +1177,7 @@ function focusQtyInput() {
 }
 function qtyKey(row, d) { return `${row.行id}|${d}` }
 async function startQtyEdit(row, d) {
+  if (row.结案 === 'Y') return
   dayTip.value?.hide()
   if (!canDayPlan.value) return
   // 2026-12-03:历史日期且当天已有已审报工 ⇒ 只读(与后端 save 的二道闸同口径)
@@ -1377,7 +1383,7 @@ async function onClose(close) {
       结案: close,
       rows: checked.value.map((r) => ({ 公司代码: r.公司代码, 工单号: r.工单号, 工单行号: r.工单行号, 批次号: r.批次号 })),
     })
-    if (res.status === 200) { ElMessage.success(tt('操作成功')); load() }
+    if (res.code === 200) { ElMessage.success(tt('操作成功')); load() }
   } catch (e) { err(e, '操作失败') }
 }
 

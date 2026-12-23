@@ -86,7 +86,7 @@ public class PrintedDeliveryAllowanceTest {
         }
     };
     private final PushGenerateHandler handler = new PushGenerateHandler(registry,
-            new QueryService(null, null, null) {
+            new QueryService(null, null, null, null) {
                 @Override public Map<String, Object> loadOneDoc(PanelRegistry.PanelDef def, String no) {
                     return Map.of("供应商", "虚构供应商", "detail", Map.of("items", List.of(new HashMap<>(item))));
                 }

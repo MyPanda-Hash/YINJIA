@@ -9,7 +9,7 @@ for (const panel of ['RD_SAMPLE_EXT', 'RD_SAMPLE_ND']) {
     const detail = { items: rows, other: ['保留'] }
     assert.deepEqual(stripBlankSampleRows(panel, detail), { items: rows.slice(1), other: ['保留'] })
     assert.equal(detail.items.length, 5)
-    assert.equal(stripBlankSampleRows('RD_SAMPLE_INT', detail), detail)
+    assert.equal(stripBlankSampleRows('RD_APPROVAL', detail), detail)
   })
 }
 test('改号后跟随服务端编号，深链筛选同步，未筛选时不引入新条件', () => {

@@ -1,4 +1,13 @@
 const labels = [
+  ['折合成品', 'Finished goods equivalent', '完成品換算数量'],
+  ['计划内剩余', 'Plan balance', '計画残数'],
+  ['超计划请领', 'Above plan', '計画超過分の申請'],
+  ['超出可请领数量', 'Request exceeds available quantity', '申請可能数量を超えています'],
+  ['本次最多可领', 'Available now', '今回の申請上限'],
+  ['累计请领上限', 'Total request limit', '累計申請上限'],
+  ['切换工单', 'Switch order', '製造指図を切替'],
+  ['用料表已变化，请重新填写请领数量。', 'Material requirements changed. Enter the requested quantities again.',
+    '所要量が変更されました。申請数量を再入力してください。'],
   ['工单追溯加载失败', 'Could not load work order trace', '製造指図の履歴を読み込めませんでした'],
   ['下表列出出库单明细。未注明工单行号的历史单据按整单显示。',
     'The table lists issue lines. Older documents without a work order line number apply to the whole order.',

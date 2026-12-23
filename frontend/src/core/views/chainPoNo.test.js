@@ -57,9 +57,9 @@ test('③ 转ERP:采购入库单按行取源单编号,表头多单串被显式�
 
 test('④ 退货回冲:按行级「采购单号」匹配,表头只作兜底(合单表头串不能参与等值匹配)', () => {
   const body = batch.slice(batch.indexOf('public Map<String, Double> returnedByOrderLine'))
-  assert.match(body, /d\.采购单号/, '要按行级采购单号匹配')
-  assert.match(body, /r\.采购订单号 = \?/, '老单据(行级为空)仍要退回表头判断')
-  assert.ok(body.indexOf('d.采购单号') < body.indexOf('r.采购订单号'),
-    '行级在前、表头兜底在后')
-  assert.match(body, /, srcNo, srcNo\)/, '两个占位符都要传单号')
+  assert.match(body, /returnedByOrders\(List\.of\(srcNo\)\)\.getOrDefault\(srcNo,/, '单笔回冲只取本单的批量结果')
+  assert.match(body, /COALESCE\(NULLIF\(LTRIM\(RTRIM\(d\.采购单号\)\), N''\), r\.采购订单号\)/,
+    '行级单号去空格后为空才回退到表头')
+  assert.match(body, /WHERE " \+ order \+ " IN \(" \+ marks \+ "\)/, '用同一归属表达式匹配批量单号')
+  assert.match(body, /GROUP BY " \+ order \+ ",[\s\S]*?numbers\.toArray\(\)/, '按归属订单分组并绑定单号列表')
 })

@@ -1,9 +1,26 @@
 export const reportLimitsEn = {
+  '投料': 'Material feeding',
+  '领料': 'Material picking',
+  '今日全员报工': "Today's reports · All staff",
+  '工单报工记录': 'Work order reports',
+  '该工单行还没有报工记录': 'No reports for this work order line yet',
+  '本工序还没有报工记录': 'No reports for this operation yet',
+  '今天我还没有在本工序报工': 'You have not reported this operation today',
+  '上道已报工': 'Reported in previous step',
+  '查看工单': 'View order',
   '累计报工上限': 'Total reporting limit',
   '上道折算流入量': 'Input from previous step (converted)',
 }
 
 export const reportLimitsJa = {
+  '领料': '材料払出',
+  '今日全员报工': '本日の作業報告（全員）',
+  '工单报工记录': '作業指図の報告履歴',
+  '该工单行还没有报工记录': 'この指図明細にはまだ報告がありません',
+  '本工序还没有报工记录': 'この工程にはまだ報告がありません',
+  '今天我还没有在本工序报工': '本日はこの工程でまだ報告していません',
+  '上道已报工': '前工程の報告済み数量',
+  '查看工单': '指図を表示',
   '可报': '報告可能数',
   '可加工量': '加工可能数',
   '报工数量超出可报上限': '報告数量が上限を超えています',

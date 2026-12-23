@@ -165,8 +165,9 @@ public class MoldInspectionRollbackTest {
         db.update("INSERT INTO dbo.rd_mold_proc_head(单据编号,产品编号,重量要求,asp_cancel) VALUES(?,?,N'不应切换','N')",
                 code + "-V2", code);
         var pulled = firstApi.fromMoldProc(code, code).getData();
-        check(code.equals(pulled.get("moldProcNo")) && ((List<?>) pulled.get("rows")).size() == 90,
-                "取指定版本的 10 列和 8 组样品");
+        check(code.equals(pulled.get("moldProcNo")) && ((List<?>) pulled.get("rows")).size() == 81
+                && !pulled.get("rows").toString().contains("浊度"),
+                "取指定版本的 9 列和 8 组样品，不再铺浊度");
         var unbound = firstApi.fromMoldProc(code, null).getData();
         check(unbound.get("moldProcNo") == null && ((List<?>) unbound.get("可选工艺")).size() == 2,
                 "存在多草稿时不按最新 ID 套错");
@@ -206,7 +207,7 @@ public class MoldInspectionRollbackTest {
         var retry = api.firstPatrolSave(request).getData();
         check(Boolean.TRUE.equals(retry.get("已存在")) && patrolNo.equals(retry.get("编号")), "手机巡线断网重试取回原单");
         var stored = db.queryForMap("""
-                SELECT h.asp_user1,h.mobile_payload_hash,i.长度实测1,i.两液密度,i.重量标准1
+                SELECT i.id,h.asp_user1,h.mobile_payload_hash,i.长度实测1,i.两液密度,i.重量标准1
                 FROM qc_line_patrol_head h JOIN qc_line_patrol_detail i ON i.单据编号=h.单据编号
                 WHERE h.mobile_request_id=CONVERT(uniqueidentifier,?)
                 """, id);
@@ -215,7 +216,7 @@ public class MoldInspectionRollbackTest {
                 && std.equals(stored.get("重量标准1")), "巡线首存账号、回执、实测和标准落库");
         var update = new LinkedHashMap<>(form);
         update.put("编号", patrolNo);
-        update.put("detail", Map.of("items", List.of(Map.of("编号1", option.get("编号1"), "长度实测1", "124.2"))));
+        update.put("detail", Map.of("items", List.of(Map.of("id",stored.get("id"), "编号1", option.get("编号1"), "长度实测1", "124.2"))));
         buttons.callButton("QC_LINE_PATROL", "保存", update, Map.of());
         check(patrolNo.equals(api.firstPatrolSave(request).getData().get("编号"))
                 && "124.2".equals(db.queryForObject("SELECT 长度实测1 FROM dbo.qc_line_patrol_detail"

@@ -32,6 +32,7 @@
       <div class="head">
         <div class="title">
           <span class="no">{{ isEdit ? (form['单据编号'] || form['锭号'] || form['编号'] || '') : tt('（新增）') }}</span>
+          <el-tag v-if="form['生单状态']" size="small" :type="form['生单状态'] === '已生单' ? 'success' : form['生单状态'] === '部分生单' ? 'warning' : 'info'">{{ tt(form['生单状态']) }}</el-tag>
           <el-tag v-if="form['单据状态']" size="small" :type="statusTag(form['单据状态'])" :class="{ 'st-done': form['单据状态'] === '已完成' }">{{ tt(form['单据状态']) }}</el-tag>
           <!-- 来源提示(2026-11-11 第三版,用户口径「不需要跳转」):只显示,不点、不跳面板;
                采购入库单表头的「来源 / 来源单号」两列隐藏,信息挂在单号这里 -->
@@ -413,6 +414,7 @@ import FileAttachCell from './FileAttachCell.vue'
 import ApprovalHistoryDialog from './ApprovalHistoryDialog.vue'
 import { useApprovalWithdrawal } from './useApprovalWithdrawal.js'
 import { approvalError, approvalIdentity, approvalTarget, isApprovalDecision } from '@core/panel/approvalAction.js'
+import { patrolError } from '../../i18n/patrolDay.js'
 import SelectVoucherDialog from './SelectVoucherDialog.vue'
 import PurInMultiWhDialog from './PurInMultiWhDialog.vue'
 import ImportDialog from './ImportDialog.vue'
@@ -1610,7 +1612,7 @@ async function onButton(action) {
     // 转ERP 超时 ≠ 失败(金蝶侧慢;服务端可能已推完),提示先刷新确认,别弹英文 timeout
     const erpFail = action === '转ERP' ? erpFailureOutcome(e) : { key: '' }
     if (erpFail.key) { ElMessage.warning(tt(erpFail.key)); return }
-    const msg = approvalError(engine.errMsg(e), tt) || '按钮执行失败'
+    const msg = patrolError(approvalError(engine.errMsg(e), tt), tt) || '按钮执行失败'
     if (msg.includes('演示环境暂未实现')) ElMessage.info(msg)
     else ElMessage.error(msg)
   } finally {

@@ -43,9 +43,7 @@ public final class FirstInspItems {
     }
 
     /**
-     * 图纸上固定 10 个测试项目(分组 · 列名 · 数据键 · 单位),**恒铺**。
-     * 用户口径(2026-10-15 第三轮):「当前测试项目把这些先填充进去就可以了,不需要空着什么都没有」
-     * ⇒ 首件检验单一建出来就带着这 10 列(表观/脱粉/外径/内径/长度/重量/跌落/挤压强度/浊度/压降),
+     * 首件固定九项，2026-12-23 起取消浊度，保留压降和原来的样品分配。
      *   标准能取到就填、取不到就留空等品质填,但**列本身不能消失**。
      * ⚠ 2026-10-15 修:原实现是 `add()` 里"标准为空就不加这一列",于是产品还没有《成型工艺清单》时
      *   整张纸一列都没有(实测就是这个报障),与图片版式也不符。
@@ -61,14 +59,12 @@ public final class FirstInspItems {
             new Def("weight", "炭棒重量", "尺寸及重量", "g"),
             new Def("drop", "跌落", "强度", ""),
             new Def("compress", "挤压强度", "强度", "kgf"),
-            new Def("turbidity", "浊度NTU", "浊度及压降", "NTU"),
-            new Def("pressure", "压降kPa", "浊度及压降", "kPa"));
+            new Def("pressure", "压降kPa", "压降", "kPa"));
 
     private static List<Column> columns(MoldStandards mold) {
         Map<String, String> std = new LinkedHashMap<>();
         std.put("appearance", "/");
         std.put("depowder", "/");
-        std.put("turbidity", "/");
         std.put("outer", mold.diameter("外径"));
         std.put("inner", mold.diameter("内径"));
         std.put("length", mold.length());

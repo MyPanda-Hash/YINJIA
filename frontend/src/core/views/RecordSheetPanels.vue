@@ -459,6 +459,8 @@
                     <el-option v-for="u in signUsers" :key="u.username" :label="u.realName" :value="u.username" />
                   </el-select>
                 </template>
+                <MoistureCell v-else-if="c.type === 'moisture'" v-model="head[c.key]"
+                              :field-key="c.key" :editable="editable && !c.ro" @update:model-value="emit('dirty')" />
                 <template v-else-if="editable && c.key && !c.ro">
                   <!-- 带纸面前缀的格:前缀是**渲染**出来的,head 里只存裸数字(口径见
                        core/panel/carbonSpec.js 头注),所以这里绝不能把前缀写回 v-model。
@@ -1184,6 +1186,8 @@
                     >{{ tt(o) }}</el-checkbox>
                   </span>
                 </template>
+                <MoistureCell v-else-if="c.type === 'moisture'" v-model="head[c.key]"
+                              :field-key="c.key" :editable="editable && !c.ro" @update:model-value="emit('dirty')" />
                 <template v-else-if="editable && c.key && !c.ro">
                   <!-- 带纸面前缀的格:前缀是**渲染**出来的,head 里只存裸数字(口径见
                        core/panel/carbonSpec.js 头注),所以这里绝不能把前缀写回 v-model。
@@ -1422,6 +1426,8 @@
                     >{{ tt(o) }}</el-checkbox>
                   </span>
                 </template>
+                <MoistureCell v-else-if="c.type === 'moisture'" v-model="head[c.key]"
+                              :field-key="c.key" :editable="editable && !c.ro" @update:model-value="emit('dirty')" />
                 <template v-else-if="editable && c.key && !c.ro">
                   <el-input v-if="c.area" v-model="head[c.key]" type="textarea" :autosize="{ minRows: c.rows || 1, maxRows: 6 }" size="small" :maxlength="c.max || 2000" :placeholder="c.ph ? tt(c.ph) : ''" class="rs-t-in" @input="emit('dirty')" />
                   <el-input v-else v-model="head[c.key]" size="small" :maxlength="c.max || 2000" :placeholder="c.ph ? tt(c.ph) : ''" class="rs-t-in" @input="emit('dirty')" />
@@ -2014,6 +2020,7 @@ import StdLibManager from './StdLibManager.vue'
 import FileAttachCell from './FileAttachCell.vue'
 // 纸面只读值格:按「标注笔/橡皮擦」的标注切段着色(屏幕与打印同一套 DOM ⇒ 打印带色)
 import AnnotatedText from './AnnotatedText.vue'
+import MoistureCell from './MoistureCell.vue'
 import RecipeCalcDialog from './RecipeCalcDialog.vue'
 // 2026-10-30 X烧结工艺清单的配方计算器:公式体系与 RecipeCalcDialog 不同,独立组件
 import XsinterCalcDialog from '@/core/xsinter/XsinterCalcDialog.vue'

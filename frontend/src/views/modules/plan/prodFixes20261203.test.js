@@ -48,8 +48,9 @@ test('③ 生产工单筛选:一个按钮、一组状态(2026-12-04 并成一组
   assert.doesNotMatch(list, /<span class="wol-lb" style="margin-left: auto">\{\{ tt\('筛选'\) \}\}:<\/span>/, '不再平铺「筛选:」标签')
   assert.match(list, /v-model="statusFilter"/, '状态筛选一组')
   assert.match(list, /const statusFilter = ref\(''\)/, '筛选要有状态')
-  assert.match(list, /statusFilter\.value === '未完工' && r\.生产状态 === '完工'/, '未完工判据 = 生产状态完工')
-  assert.match(list, /statusFilter\.value === '未排产' && r\.生产状态 !== '未排产'/, '未排产判据 = 生产状态未排产')
+  assert.match(list, /statusFilter\.value === '未完工' && \(r\.生产状态 === '完工' \|\| r\.结案 === 'Y'\)/, '未完工排除已完工及已结案行')
+  assert.match(list, /statusFilter\.value === '已完工' && r\.生产状态 !== '完工' && r\.结案 !== 'Y'/, '已完工包含人工结案行')
+  assert.match(list, /statusFilter\.value === '未排产' && \(r\.生产状态 !== '未排产' \|\| r\.结案 === 'Y'\)/, '未排产排除已结案行')
   assert.match(list, /statusFilter\.value === '已排产' && r\.生产状态 === '未排产'/, '已排产判据 = 非未排产')
   assert.match(list, /function clearFilter\(\)/, '要有清空筛选')
   // 2026-12-04 用户口径「这个状态全都在一列内容,不需要分开」⇒ 弹层里只有一组单选,5 个候选同排

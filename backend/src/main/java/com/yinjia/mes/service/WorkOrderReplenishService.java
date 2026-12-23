@@ -217,6 +217,7 @@ public class WorkOrderReplenishService {
 
     /** 可补门槛(预览与建单共用):返回 null = 可补;否则返回不可补原因 */
     private String blockReason(Map<String, Object> p, double gap, double rep, int auditedFin, int openFin) {
+        if ("Y".equals(p.get("强制"))) return "工单已强制结案，请先取消结案";
         String plNo = str(p.get("pl_no"));
         int xc = (int) num(p.get("pl_xc"));
         if ("Y".equalsIgnoreCase(str(p.get("is_rep")))) {
@@ -294,7 +295,7 @@ public class WorkOrderReplenishService {
                         + " ISNULL(p.ja,N'N') AS ja, ISNULL(p.[工艺路线],N'') AS route,"
                         + " ISNULL(p.[批次号],N'') AS 批次号, p.cp_date, ISNULL(p.lot_no,N'') AS lot_no,"
                         + " ISNULL(p.scx,N'') AS scx, ISNULL(p.[是否补工单],N'N') AS is_rep"
-                        + " FROM dbo.plang p WHERE p.id = ? AND ISNULL(p.asp_cancel,'N') <> 'Y'", rowId);
+                        + " , CASE WHEN " + PlangClose.forced("p") + " THEN N'Y' END AS 强制 FROM dbo.plang p WITH (UPDLOCK) WHERE p.id = ? AND ISNULL(p.asp_cancel,'N') <> 'Y'", rowId);
         if (rows.isEmpty()) throw new IllegalStateException("工单行不存在或已作废(行id=" + rowId + ")");
         return rows.get(0);
     }

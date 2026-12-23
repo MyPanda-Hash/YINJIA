@@ -122,7 +122,6 @@ RD_PROD_INFO	产品信息表	单据	doc	rd_prod_info_detail	rd_prod_info_head	�
 RD_PROGRESS	项目控制列表	单据	doc	rd_progress_detail	rd_progress	单据编号	id	单据编号	LXJ	单据日期	20	items	研发管理	{"singleDoc":true}		
 RD_RO_PROTECT	RO保护	单据	doc	rd_ro_protect_detail	rd_ro_protect_head	单据编号	id	单据编号	RO	单据日期	20	items	研发管理	{"editableRowLabels":["父表头：流速衰减","父表头：脱盐率"]}	Dec 16 2026  1:33PM	RO Protection
 RD_SAMPLE_EXT	外部开发样品申请单	单据	doc	rd_sample_ext_detail	rd_sample_ext_head	单据编号	id	单据编号	SPW	单据日期	20	items	研发管理			
-RD_SAMPLE_INT	内部开发样品申请单	单据	doc	rd_sample_int_detail	rd_sample_int_head	单据编号	id	单据编号	SPN	单据日期	20	items	研发管理			
 RD_SAMPLE_ND	外部-非开发样品申请单	单据	doc	rd_sample_nondev_detail	rd_sample_nondev_head	单据编号	id	单据编号	SPN2	单据日期	20	items	研发管理			
 RD_SCALE	阻垢性能	单据	doc	rd_scale_detail	rd_scale_head	单据编号	id	单据编号	SC	单据日期	20	items	研发管理	{"editableRowLabels":["父表头：过滤后出水烧开后硬度H2","父表头：阻垢率（%）"]}	Dec 16 2026  1:33PM	Scale Inhibition
 RD_SELFMADE	自制料-制程记录录入	单据	doc	rd_selfmade_detail	rd_selfmade_head	单据编号	id	单据编号	ZL	单据日期	20	items	研发管理			

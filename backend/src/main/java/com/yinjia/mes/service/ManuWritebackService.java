@@ -81,7 +81,10 @@ public class ManuWritebackService {
                 "SELECT ISNULL(工单行号,0) FROM dbo.bd_finish_in WHERE 单据编号=?", Integer.class, docNo);
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, ISNULL(pl_xc,0) AS xc, ISNULL(pl_sl,0) AS pl_sl, ISNULL(rk_sl,0) AS rk_sl,"
-                        + " ISNULL(rk_no,N'') AS rk_no FROM dbo.plang WITH (UPDLOCK,ROWLOCK)"
+                        + " ISNULL(rk_no,N'') AS rk_no,"
+                        + " COL_LENGTH('dbo.plang','rk_no') AS workBytes,"
+                        + " COL_LENGTH('dbo.plang_pc','rk_no') AS scheduleBytes"
+                        + " FROM dbo.plang WITH (UPDLOCK,ROWLOCK)"
                         + " WHERE pl_no = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY pl_xc, [批次号]", contract);
         List<Map<String, Object>> docs = jdbc.queryForList(
                 "SELECT h.[单据编号] AS no, ISNULL(h.[工单行号], 0) AS xc,"
@@ -99,7 +102,7 @@ public class ManuWritebackService {
             if (!targets(changed, xc)) continue;
             var receipt = receipts.get(xc);
             double rk = receipt.qty();
-            String noList = joinNos(receipt.nos(), 60); // plang / plang_pc.rk_no 均为 nvarchar(60)
+            String noList = receiptNos(receipt, row);
             boolean qtyChanged = Math.abs(numOr(row.get("rk_sl")) - rk) > 0.00001;
             boolean affected = (changed != null && changed == xc) || qtyChanged;
             if (!affected && noList.equals(row.get("rk_no"))) continue;
@@ -121,6 +124,17 @@ public class ManuWritebackService {
     }
 
     record Receipt(double qty, List<String> nos) {}
+
+    // 旧库 rk_no 为 nvarchar(30)，新建库为 nvarchar(60)。排产同步也复制此列。
+    static String receiptNos(Receipt receipt, Map<String, Object> row) {
+        int limit = 60;
+        for (String key : List.of("workBytes", "scheduleBytes")) {
+            // COL_LENGTH 返回字节数，nvarchar(max) 为 -1，元数据不可见时兼容旧库。
+            int bytes = row.get(key) instanceof Number n ? n.intValue() : 60;
+            if (bytes > 0) limit = Math.min(limit, bytes / 2);
+        }
+        return joinNos(receipt.nos(), limit);
+    }
 
     static boolean targets(Integer changed, int line) {
         return changed != null && (changed == 0 || changed == line);

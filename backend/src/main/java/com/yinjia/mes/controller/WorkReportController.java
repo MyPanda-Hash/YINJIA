@@ -106,17 +106,14 @@ public class WorkReportController {
         if (rows.isEmpty()) throw new IllegalArgumentException("没有找到该工单(已作废的单查不到)");
 
         Map<String, Object> head = rows.get(0);
-        Integer want = line;
-        if (want != null && want > 0) {
-            for (Map<String, Object> r : rows) {
-                Object xc = r.get("工单行号");
-                if (xc != null && ((Number) xc).intValue() == want.intValue()) { head = r; break; }
-            }
+        if (line != null && line > 0) {
+            head = rows.stream().filter(r -> r.get("工单行号") instanceof Number n && n.intValue() == line)
+                    .findFirst().orElseThrow(() -> new IllegalArgumentException("工单行已变更或作废，请重新查询"));
         }
         Long rowId = ((Number) head.get("id")).longValue();
 
         // 工序台账(wo_process_line):工序序 / 计划数量 / 状态 / 计划生产线
-        String batch = String.valueOf(head.getOrDefault("批号", "") == null ? "" : head.get("批号")).trim();
+        Map<String, Double> pending = MobileWorkReports.pendingByOp(jdbc, no, rowId);
         // 预排台账(wo_process_line)按工序名索引 —— 路线里有的道可能**没有**台账行,见下
         Map<String, Map<String, Object>> ledgerRows = new LinkedHashMap<>();
         for (Map<String, Object> r : jdbc.queryForList(
@@ -155,7 +152,7 @@ public class WorkReportController {
                 m.put("实际生产线", lg == null ? "" : lg.getOrDefault("实际生产线", ""));
                 // 路线里有、预排台账里没有 ⇒ 前端照常显示/可选(数量口径来自路线),但不冒充"已排线"
                 m.put("无台账", lg == null);
-                putQtyAndFlow(m, no, rowId, batch, step.op(), step, ledger.isEmpty(), rowPlSl, percent);
+                putQtyAndFlow(m, pending.getOrDefault(step.op(), 0d), step, ledger.isEmpty(), rowPlSl, percent);
                 ledger.add(m);
             }
         } else {
@@ -168,7 +165,7 @@ public class WorkReportController {
             for (Map<String, Object> lg : ledgerRows.values()) {
                 Map<String, Object> m = new LinkedHashMap<>(lg);
                 String op = String.valueOf(m.get("工序")).trim();
-                putQtyAndFlow(m, no, rowId, batch, op, flowOf.get(op), ledger.isEmpty(), rowPlSl, percent);
+                putQtyAndFlow(m, pending.getOrDefault(op, 0d), flowOf.get(op), ledger.isEmpty(), rowPlSl, percent);
                 ledger.add(m);
             }
         }
@@ -177,6 +174,7 @@ public class WorkReportController {
         out.put("工单", head);
         out.put("工序台账", ledger);
         out.put("今日报工", buttons.todayWorkReports(no, rowId));
+        out.put("报工记录", buttons.sharedWorkReports(no, rowId));
         // 品质提示(2026-12-04 用户口径):该工单行的出货检验已判**不合格**时,扫码报工先弹窗告知
         // 「是否继续生产」;**只提示不拦截** —— 报工闸门不看这个字段,点「继续报工」照常提交。
         // 查询失败由 QcNgNotice 内部吞掉(返回空),不会因为一条提醒把报工上下文打挂。
@@ -206,18 +204,12 @@ public class WorkReportController {
      * @param m     工序卡(会被就地写入;键名是前端 {@code MobileReport.vue} 读的那几个)
      * @param step  该道的按量派生(路线缺失/老单查不到 ⇒ null,此时可加工量按 0 下发)
      */
-    private void putQtyAndFlow(Map<String, Object> m, String no, Long rowId, String batch,
-                               String op, ProcessFlow.Step step, boolean first, double plan, double percent) {
+    private void putQtyAndFlow(Map<String, Object> m, double pending,
+                               ProcessFlow.Step step, boolean first, double plan, double percent) {
         // 已审核量按 ProcessFlow 同一工单行归属。待审只提示，不占额度。
-        Double pending = jdbc.queryForObject(
-                "SELECT ISNULL(SUM(ISNULL(sl,0)),0) FROM dbo.scjl"
-                        + " WHERE gldh=? AND gxdm=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(wgzt,'N')<>'Y'"
-                        + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=scjl.gd_id AND pc.plang_id=?)"
-                        + "        OR (ISNULL(gd_id,0)=0 AND ISNULL([批次号],N'')=ISNULL(?,N'')))",
-                Double.class, no, op, rowId, batch);
         double approved = step == null ? 0 : step.done();
         m.put("已报工", approved);
-        m.put("待审核", pending == null ? 0 : pending);
+        m.put("待审核", pending);
         // 按量流转(2026-11-11):可加工量 = 上一道已审报工折成品 × 本道换算率(首道 = 排产数量×本道换算率);
         double limit = step == null ? 0 : step.reportLimit(first, plan, percent);
         double avail = step == null ? 0 : step.avail();
@@ -267,6 +259,11 @@ public class WorkReportController {
     @GetMapping("/mine")
     public ApiResult<List<Map<String, Object>>> mine() {
         return ApiResult.ok(buttons.todayWorkReports(null, null));
+    }
+
+    @GetMapping("/today")
+    public ApiResult<List<Map<String, Object>>> today() {
+        return ApiResult.ok(buttons.sharedWorkReports(null, null));
     }
 
     @PostMapping("/withdraw")

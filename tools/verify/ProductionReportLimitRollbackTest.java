@@ -1,6 +1,7 @@
 import com.yinjia.mes.config.DataSourceRouter;
 import com.yinjia.mes.controller.WorkReportController;
 import com.yinjia.mes.service.ButtonService;
+import com.yinjia.mes.service.MobileWorkReports.Withdrawal;
 import com.yinjia.mes.service.ProductionSettingsService;
 import com.yinjia.mes.service.WoReportService;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -111,6 +112,67 @@ public class ProductionReportLimitRollbackTest {
         check(db.queryForObject("""
                 SELECT COUNT(*) FROM scjl WHERE gldh=? AND wgzt='Y'
                 """, Integer.class, wo) == 4, "超界请求未新增已审报工");
+        reportHistory(op);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> history(int line) {
+        return (List<Map<String, Object>>) mobile.context(wo, line).getData().get("报工记录");
+    }
+
+    private List<Map<String, Object>> today() {
+        return mobile.today().getData().stream().filter(r -> wo.equals(r.get("工单号"))).toList();
+    }
+
+    private void reportHistory(String op) {
+        try {
+            mobile.context(wo, 3);
+            throw new AssertionError("无效行号不能自动换到第一行");
+        } catch (IllegalArgumentException ex) {
+            check(ex.getMessage().contains("工单行"), "无效行号不串到第一行");
+        }
+        var phone = history(1);
+        var desktop = history(2);
+        check(phone.size() == 2 && desktop.size() == 2 && today().size() == 4
+                && phone.stream().allMatch(r -> number(r, "工单行号") == 1 && r.get("requestId") != null)
+                && desktop.stream().allMatch(r -> number(r, "工单行号") == 2 && r.get("requestId") == null)
+                && desktop.stream().mapToDouble(r -> number(r, "报工数量")).sum() == 206,
+                "今日含手机和电脑单，扫码后分行，仅本人手机单可撤回");
+        var peer = phone.getFirst();
+        String no = peer.get("报工单号").toString();
+        var req = new Withdrawal(UUID.fromString(peer.get("requestId").toString()),
+                ((Number) peer.get("id")).longValue(), no);
+        db.execute("SAVE TRANSACTION beforePending");
+        // 两行的批号都为空，未审核的电脑明细没有排产锚点，只能归入指定行。
+        db.update("UPDATE scjl SET gd_id=NULL, wgzt=NULL, [批次号]=NULL WHERE id=?", desktop.getFirst().get("id"));
+        check(number(step(1, 3, 103, 0), "待审核") == 0 && number(step(2, 3, 200, 6), "待审核") == 6
+                && history(2).size() == 1, "待审数只提示在所属行，未提交电脑明细不公开");
+        db.execute("ROLLBACK TRANSACTION beforePending");
+        db.execute("SAVE TRANSACTION beforeHistory");
+        // 保留相同的报工人显示名，把创建人、回执和审核人一起改为另一个账号。
+        db.update("UPDATE wo_report_request SET username='other' WHERE request_id=?", req.requestId().toString());
+        db.update("UPDATE scjl SET asp_user1='other' WHERE id=?", req.id());
+        db.update("UPDATE yj_doc_status SET shr='other' WHERE panel_code='WO_REPORT' AND doc_no=?", no);
+        db.update("UPDATE scjl SET sc_date=? WHERE id=?", LocalDate.now().minusDays(1), phone.getLast().get("id"));
+        var rows = history(1);
+        var current = today();
+        check(rows.size() == 2 && rows.stream().allMatch(r -> wo.equals(r.get("工单号"))
+                && op.equals(r.get("工序")) && peer.get("报工人").equals(r.get("报工人"))
+                && r.get("requestId") == null)
+                && rows.stream().mapToDouble(r -> number(r, "报工数量")).sum() == 103
+                && current.size() == 3 && current.stream().anyMatch(r -> no.equals(r.get("报工单号"))
+                && r.get("requestId") == null && number(r, "报工数量") == number(peer, "报工数量")),
+                "同名他人可见，跨日仅在本行可见，两者都无撤回凭据");
+        db.update("UPDATE scjl SET asp_cancel='Y' WHERE id=?", desktop.getFirst().get("id"));
+        db.update("UPDATE scjl SET gldh=? WHERE id=?", code, desktop.getLast().get("id"));
+        check(history(2).isEmpty() && today().size() == 1, "排除作废和工单号不同的记录");
+        try {
+            mobile.withdraw(req);
+            throw new AssertionError("同名他人报工应拒绝撤回");
+        } catch (IllegalStateException ex) {
+            check(ex.getMessage().contains("状态已变化"), "持原回执也不能撤回同名他人的报工");
+        }
+        db.execute("ROLLBACK TRANSACTION beforeHistory");
     }
 
     private void postDesktop(ButtonService buttons, WoReportService reports, String op, int quantity) {

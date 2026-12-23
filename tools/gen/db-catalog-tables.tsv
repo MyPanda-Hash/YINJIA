@@ -274,7 +274,7 @@ TABLE	dbo	qc_insp_req	来料检验要求表（8 个页签，超滤沿用 PP管 �
 TABLE	dbo	qc_insp_req_series	来料检验要求(系列)表(10 张全自定义检验要求表并集:阻垢系列/BK材料系列/除重金属系列/矿化(碱性)系列/抑菌系列/载银系列/炭粉/胶粉/矿化料/原料来料;档案式全局资料,无单据号;物料类别=页签;列由动态字段/备用列池承载)	2	210
 TABLE	dbo	qc_jjf	紧急放行申请单头表——面板 QC_JJF	1	58
 TABLE	dbo	qc_jjf_detail	紧急放行申请单行表——面板 QC_JJF 明细	0	27
-TABLE	dbo	qc_line_patrol_detail	成型车间巡线记录表行表(一行 = 纸面一个「记录块」:块内 4 子行 = 产品①②的 编号/型号 + 标准值/实测值;块级列 巡线时间/车间/两液密度/表面状态/跌落强度/抗压强度/结果判定/巡线人员 在纸面 4 子行上 rowspan=4)	0	32
+TABLE	dbo	qc_line_patrol_detail	成型车间巡线记录表行表(一行 = 纸面一个「记录块」:块内 4 子行 = 产品①②的 编号/型号 + 标准值/实测值;块级列 巡线时间/车间/两液密度/表面状态/跌落强度/抗压强度/结果判定/巡线人员 在纸面 4 子行上 rowspan=4)	0	34
 TABLE	dbo	qc_line_patrol_head	成型车间巡线记录表头表(2026-11-14;纸面大标题「成型车间巡线记录表」,品质管理→制程品质→巡线检验;头只放单据编号/日期/审核人与状态,记录内容全在行表)	2	14
 TABLE	dbo	qc_lyb	来料异常分析报告头表——面板 QC_LYB;供应商/物料批次/不良率	0	51
 TABLE	dbo	qc_lyb_detail	来料异常分析报告行表——面板 QC_LYB 明细	0	27
@@ -340,8 +340,6 @@ TABLE	dbo	rd_ro_protect_detail	RO保护测试行表	0	37
 TABLE	dbo	rd_ro_protect_head	RO保护测试头表	0	61
 TABLE	dbo	rd_sample_ext_detail	（外部）开发样品申请单-明细（总表+子表：一张申请单下可加多个样品，一行一个样品）	0	15
 TABLE	dbo	rd_sample_ext_head	（外部）开发样品申请单-头（研发管理·样品）。客户委托样品需求：客户名称/费用/期望交期+需求六区+三级签署。	0	25
-TABLE	dbo	rd_sample_int_detail		0	21
-TABLE	dbo	rd_sample_int_head	内部开发样品申请单-头（研发管理·样品）。内部立项后开发样品：项目名/炭棒尺寸/配方工艺要求/样品状态。	0	20
 TABLE	dbo	rd_sample_no_detail	样品编号表明细(客户项目代号/样品编号/项目名称/子项目/项目负责人/项目编号/炭棒尺寸)	0	36
 TABLE	dbo	rd_sample_no_head	样品编号表(产品开发样品编号):样品编号=客户项目代号+项目编号(确定性拼接,38样例验证)	0	33
 TABLE	dbo	rd_sample_nondev_detail	（外部）非开发样品申请单-明细（研发管理·样品）。	0	17
@@ -380,6 +378,7 @@ TABLE	dbo	wo_draft_head	生产工单编制草稿·头表(2026-11-13 方案 A):�
 TABLE	dbo	wo_draft_line	生产工单编制草稿·临时工单用料行表(2026-11-13 方案 A):一行=草稿单头×一个子件;草稿期允许不完整,提交时按提交口径校验并写入正式临时用料 wo_bom	4	15
 TABLE	dbo	wo_finish_label_detail	成品标示卡逐箱记录，同一箱补打使用原码	1	12
 TABLE	dbo	wo_finish_label_head	产成品装箱打码记录，一次确认一条，按入库单、产品和批号累计	1	22
+TABLE	dbo	wo_force_close	生产工单强制结案记录（取消后保留数量快照）	0	13
 TABLE	dbo	wo_frame_label	手机灌料打标流水，每框一行，补打沿用原批次和生产日期	0	17
 TABLE	dbo	wo_mix_job_detail	混料主单的分锅记录，一锅一个独立的 PL 号	1	9
 TABLE	dbo	wo_mix_job_head	混料主单，每个工单行唯一，跨日续锅沿用	1	9
@@ -420,24 +419,24 @@ TABLE	dbo	yj_doc_modify_log	归档单修改记录(修改前后差异快照与审
 TABLE	dbo	yj_doc_status	单据状态表(shr审核/canceled作废/stopped中止/pending审批中/archived归档/modify_state修改态)	6129	31
 TABLE	dbo	yj_erp_wh_map	金蝶(ERP)仓库编码 → MES 仓库编码 映射(条码/库存面板按此把外部仓归到 MES 仓;改口径只改数据)	2	7
 TABLE	dbo	yj_ext_bind_log	动态字段绑定审计(bind绑定/retire退绑/clear清空;备用列池操作留痕)	2	8
-TABLE	dbo	yj_field	面板字段注册表(列名/中文标签/类型/字典SQL/参照面板/位置query|header|detail/必填)	5857	21
+TABLE	dbo	yj_field	面板字段注册表(列名/中文标签/类型/字典SQL/参照面板/位置query|header|detail/必填)	5840	21
 TABLE	dbo	yj_field_view	角色字段视图(2026-11-13):同一面板在不同角色下"显示/隐藏哪些字段、按什么顺序"。行存在=该角色显式设定,行不存在=跟随系统整体(yj_field);只存显隐与角色内序号,栏名仍走系统整体	0	9
 TABLE	dbo	yj_form_approval	审批记录表（提交/通过/驳回/弃审全留痕）	5608	10
 TABLE	dbo	yj_locale	语言表(启用语言清单,插行即出现语言切换器)	10	5
 TABLE	dbo	yj_lot_seq	批号流水表(批号=yyyymmdd+3位流水,材料/产品批号统一取号)	6	2
 TABLE	dbo	yj_menu_node	菜单覆盖表(系统管理平台·菜单设计):只存人能改的名称/上级/排序/隐藏,导航基线与数据键仍在代码 menus.js	0	14
 TABLE	dbo	yj_message	站内消息表(收件人/消息码/关联面板与单据/已读)	4063	14
-TABLE	dbo	yj_panel	面板注册表(元数据核心:面板编码/模式doc|flat|archive/头行表/前缀/日期列/模块分组)	177	17
+TABLE	dbo	yj_panel	面板注册表(元数据核心:面板编码/模式doc|flat|archive/头行表/前缀/日期列/模块分组)	176	17
 TABLE	dbo	yj_plan_term	计划条款表(阶段中止/恢复申请:stage/reason/state)	0	16
 TABLE	dbo	yj_print_task	自动打印·任务缓存(2026-11-16)。一行=一条手机端发起的打印任务：代理掉线时留在这里，代理回来第一次轮询即按 id 顺序补打；目标站点按"开关开+勾了该类型"算，不看在线与否。状态机 PENDING→SENT→DONE/FAILED，超保留时长(默认 3 天) EXPIRED。	2	16
 TABLE	dbo	yj_report_template	报表模板表(ADR-0002:DB 存储精细模板,上传即编译校验生效免重启;template_code 唯一,panel_code 绑定面板)	3	11
 TABLE	dbo	yj_role	角色表(角色编码/名称/is_admin)	21	5
-TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2256	5
-TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	1006	3
+TABLE	dbo	yj_role_panel	角色-面板授权表(perms动作词表含view等,can_approve=审批权)	2236	5
+TABLE	dbo	yj_schema_log	数据库结构脚本执行日志(script_name+content_hash 幂等记录)	1010	3
 TABLE	dbo	yj_share_file	共享文件表(研发管理·全公司共享资料:标准/测试报告/认证报告;1行=1份文件,文件本体存yj_attachment,权限=指定人上传改删、其余仅查阅)	0	37
 TABLE	dbo	yj_share_file_cat	共享文件分类表(树形 parent_id,研发管理·共享文件模块;分类可增减,有文件或子分类时禁删)	13	8
 TABLE	dbo	yj_std_lib	标准库(lib_code+item_code 内容片段,供文书面板引用)	272	11
 TABLE	dbo	yj_supplier_account	☆供应商门户账号(2026-10-24 用户口径「供应商可以通过登录供应商配置的账号登录进来,只能看到供应商采购打印面版(和对应供应商编码的数据)」):一行 = 一个供应商登录账号的供应商归属;登录凭据仍在 yj_user(口令同 PasswordEncoder 口径),本表按 username 一对一给出「这个账号属于哪个供应商」;登录命中本表即整体降权为供应商会话(只剩 供应商采购打印 一个页面、一份数据)。维护入口:采购管理 → 供应商权限配置(管理员专属)。	0	19
 TABLE	dbo	yj_translation	多语言翻译表(scope=panel|field,ref_key=中文键,source=mt机翻|manual人工)	8393	8
-TABLE	dbo	yj_usage_log	使用日志(登录与面板操作留痕,使用权限查看页面数据源)	11303	10
+TABLE	dbo	yj_usage_log	使用日志(登录与面板操作留痕,使用权限查看页面数据源)	11304	10
 TABLE	dbo	yj_user	用户表(登录名/口令哈希/姓名/部门dept_id/角色role_id/管理员标志is_admin)	32	28

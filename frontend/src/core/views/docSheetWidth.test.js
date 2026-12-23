@@ -31,12 +31,10 @@ function gridColsSum(exportName) {
 }
 
 test('表格式纸面的纸宽必须等于列宽之和(否则纸右缘空档 + 列被拉宽)', () => {
-  // 2026-11-11 实测缺陷：内部样品单 FIXED_SHEET_W 写 1450，而 13 列只占 1220
-  //   ⇒ 纸面右侧一条 229px 空档、表体只占左边 1221px、标题被滚动容器裁掉 67px。
   // 口径：纸宽 = Σ列宽（DocSheet 的 .sg-table 用 width:gridW 定宽，两者不等就一定错位）。
   const pairs = [
     ['RD_SAMPLE_EXT', 'sampleExtSheetCfg'],
-    ['RD_SAMPLE_INT', 'sampleIntSheetCfg'],
+    ['RD_SAMPLE_ND', 'sampleNdSheetCfg'],
   ]
   for (const [panelCode, exportName] of pairs) {
     const sum = gridColsSum(exportName)
