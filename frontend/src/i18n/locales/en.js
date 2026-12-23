@@ -54,6 +54,11 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    '仅限负责人编辑，请新增自己的单据': 'Only the owner can edit. Create your own document.',
+    '新草稿未能打开，请按单号查询': 'Could not open the new draft. Search by document number',
+    '产品信息表草稿仅允许本人编辑': 'Only the owner can edit this product information draft.',
+    '产品信息表状态已变化，请保留当前填写内容': 'The product information status has changed. Keep your entries before leaving.',
+    '产品信息表单据不存在或已作废': 'The product information document is missing or void.',
     '我的今日报工': 'My reports today',
     '未能加载报工记录，请刷新': 'Could not load reports. Refresh to retry.',
     '撤回这笔报工？': 'Withdraw this report?',

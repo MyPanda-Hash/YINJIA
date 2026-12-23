@@ -418,6 +418,9 @@
               <span v-if="cur['单据状态']" class="doc-status" :class="cur['单据状态']" :title="cur['单据状态']">{{ tt(cur['单据状态']) }}</span>
               <span v-else class="doc-status none">—</span>
             </div>
+            <div v-if="productDraftReadOnly" class="as-side-hint">
+              {{ tt('仅限负责人编辑，请新增自己的单据') }} {{ cur.__draftOwner }}
+            </div>
             <div v-if="!singleDocMode" class="as-side-pager">
               <span class="page-btn" :title="tt('最前一张')" @click="pageFirst">◁</span>
               <span class="page-btn" :title="tt('上一张')" @click="page(-1)">◀</span>
@@ -3143,6 +3146,7 @@ import {
 // load() 的 ?focus= 深链与「预览点跳转」的 focus 消费共用，纯函数 + 单测见 docFocus.test.js
 import { docNoOf, findDocIndex, pageOfPreviewIndex, shouldRestoreAfterDocNo } from '@core/panel/docFocus.js'
 import { draftError, followSavedNumber, stripBlankSampleRows } from './sampleDraft.js'
+import { canReuseDraft, productDraftBlocked, productDraftErrors } from './productDraft.js'
 import { archivePage, ARCH_SIZE_OPTS } from './archivePage.js'
 // 左栏列表排序方式「时间倒序 / 未处理优先」(2026-12-03):口径、记忆键、传参判据全在纯函数里 + 单测
 import {
@@ -6489,7 +6493,9 @@ const READONLY_ACTIONS = ['刷新', '查找', '查询', '导出', '打印', '导
  */
 const SUPPLIER_SCOPE_KEY = '__supplierScope'
 
+const productDraftReadOnly = computed(() => productDraftBlocked(panelCode.value, cur.value, user.account))
 const draftEditable = computed(() => {
+  if (productDraftReadOnly.value) return false
   if (reportMode.value || panelCode.value === 'FINISH_BIN') return false
   // 供应商门户(2026-10-25):供应商账号看采购订单时**一律只读**,先于其它判定(连草稿也不给编辑)
   if (supplierReadonly.value) return false
@@ -6961,6 +6967,12 @@ function restorePanelDraft(code) {
   tabDraftStash.delete(c) // 只放回一次;找不回(单号不在本页)也如实丢弃,不留陈旧副本
   const hit = findStashedRow(list.value, draft.row)
   if (!hit) return
+  if (c === 'RD_PROD_INFO' && (hit.row.单据状态 !== draft.row.单据状态 ||
+    productDraftBlocked(c, hit.row, user.account))) {
+    tabDraftStash.set(c, draft)
+    ElMessage.warning(tt('产品信息表状态已变化，请保留当前填写内容'))
+    return
+  }
   Object.assign(hit.row, draft.row)
   curIdx.value = hit.index
   inlineDirtyFlag.value = true // 放回来的就是未保存的修改(否则基线快照会把它当成"已保存")
@@ -12037,6 +12049,7 @@ function calculateDetailRow(tabKey, row) {
 
 function currentFormData(detail) {
   const head = { ...cur.value }
+  delete head.__draftOwner
   delete head.detail
   delete head['编号']
   delete head['单据状态']
@@ -12472,6 +12485,13 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
     return true
   } catch (error) {
     const msg = engine.errMsg(error) || '保存失败'
+    if (panelCode.value === 'RD_PROD_INFO' && cur.value?.编号 === documentNo) {
+      inlineDirtyFlag.value = true
+      if (productDraftErrors.includes(msg)) {
+        ElMessage.error(tt(msg))
+        return false
+      }
+    }
     // 后端拒绝也要跳(ButtonService「X不能为空」/「X、Y不能为空」/「明细第 N 行X不能为空」):
     // 用户可能根本没走到前端校验(页面刚载入就点保存、或字段由服务端二次判定)
     focusMissingField(missingKeyFromMessage(msg))
@@ -13087,6 +13107,7 @@ async function loadCrg() {
 
 
 function isDisabled(action) {
+  if (productDraftReadOnly.value && ['删除', '审核', '提交审批', '扫描填单'].includes(action)) return true
   const st = current.value?.['单据状态']
   // 转ERP 正在推送中(连金蝶,十几秒很常见):这一次没结束前不许再点 —— 重复点击 = 重复入库
   if (erpClickBlocked(action, erpPushing.value)) return true
@@ -13177,6 +13198,7 @@ const EDIT_ACTIONS = ['保存', '保存为草稿', '保存新增']
  *   文案口径与侧栏 :310-320 完全一致(受控文件/规格书分发两句直接复用),不另起一套说法。
  */
 function disabledReason(action) {
+  if (productDraftReadOnly.value) return tt('仅限负责人编辑，请新增自己的单据')
   const st = current.value?.['单据状态']
   const stText = st ? tt(String(st)) : tt('未知')
   if (inlineSaving.value) return tt('正在保存，请稍候')
@@ -13275,7 +13297,7 @@ function reusableBlankDraft(code) {
     const st = String(it['单据状态'] ?? '').trim()
     // 列表行的状态键可能是『单据状态』或被 tt 过的值；草稿就这两种写法
     const isDraft = st === '草稿' || st === ''
-    return isDraft && isBlank(it, keys)
+    return isDraft && canReuseDraft(c, it, user.account) && isBlank(it, keys)
   }) || null
   if (c === 'RD_APPROVAL') return find(['客户名', '立项背景', '文档编号'])
   // 产品信息表：产品编号是唯一标识，它空着且没有客户/项目 ⇒ 就是一张空草稿
@@ -13283,6 +13305,7 @@ function reusableBlankDraft(code) {
   return null
 }
 async function directAdd() {
+  const code = panelCode.value
   try {
     // 立项申请表：已有空白草稿就复用，不再建第二张（2026-11-06 用户口径）
     const reuse = reusableBlankDraft(panelCode.value)
@@ -13294,6 +13317,7 @@ async function directAdd() {
     }
     const formData = {}
     const res = await engine.callButton({ panelCode: panelCode.value, buttonName: '保存', formData, buttonParam: {} })
+    if (code !== panelCode.value) return
     // ⚠ 先识别"HTTP 200 + body code≠200"这类错误体：engine.callButton 用的 unwrap() 不会抛，
     //   而是把整个 body 原样返回（服务端刻意不用 4xx，否则 axios 拦截器会当成登录失效把人踢下线，
     //   见 core/panel-engine.js unwrapStrict 的注释）。旧写法直接取 res['编号'] ⇒ undefined
@@ -13309,11 +13333,21 @@ async function directAdd() {
     freshAdded.value = true // 本次新增尚未成功保存过：离开守卫「不保存」时据此撤回整单
     freshAddedNo.value = no // 撤回只允许命中这张新建单
     markFreshDraft(no) // 持久化标记：刷新/重进后守卫仍能识别并撤回这张草稿
-    await load() // 刷新列表
+    if (code === 'RD_PROD_INFO') {
+      await openDocByNo(no)
+      if (code !== panelCode.value) return
+      if (docNoOf(cur.value) !== String(no) || !canReuseDraft(code, cur.value, user.account)) {
+        list.value = []
+        current.value = null
+        ElMessage.warning(tt('新草稿未能打开，请按单号查询') + ' ' + no)
+        return
+      }
+    } else await load() // 刷新列表
     // 定位到新单:列表按单据号排序,新单号不一定排在首位(如存在 WW-/旧格式单号时 WO 新单不在第 1 位),
     // 必须按编号精确定位,否则新增后仍显示旧单,看起来像"新增复制了当前页面的内容"
     const idx = list.value.findIndex((item) => item['编号'] === no)
-    curIdx.value = idx >= 0 ? idx : 0
+    if (idx >= 0) curIdx.value = idx
+    else if (code !== 'RD_PROD_INFO') curIdx.value = 0
     markSavedSnapshot()
     ElMessage.success(`已新增 ${panelName.value}-${no}，请在列表页填写并保存`)
   } catch (e) {
@@ -13353,6 +13387,7 @@ async function autoDraftOnEnter() {
   // ⚠ 闸门必须**先**置位再 await：load() 在一轮里可能被触发两次，
   //   后置位会在 await 期间重复建出两张草稿。
   autoDraftPanel = code
+  if (code === 'RD_PROD_INFO' && (route.query.focus || docQueryNo.value || condition._docNo || tabDraftStash.has(code))) return
   if (autoDraftBusy) return
   autoDraftBusy = true
   try {
