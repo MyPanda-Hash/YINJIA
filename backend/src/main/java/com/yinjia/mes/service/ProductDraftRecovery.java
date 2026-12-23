@@ -59,7 +59,10 @@ final class ProductDraftRecovery {
                     JOIN yj_doc_status s WITH (UPDLOCK,HOLDLOCK) ON s.doc_no=h.单据编号 AND s.panel_code='RD_PROD_INFO'
                     JOIN yj_attachment a WITH (UPDLOCK,HOLDLOCK) ON a.panel_code=s.panel_code AND a.doc_no=s.doc_no
                     WHERE h.单据编号=? AND h.asp_user1=? AND h.产品编号=? AND ISNULL(h.asp_cancel,'N')<>'Y'
-                    AND s.pending='Y' AND s.pending_by<>? AND a.id=? AND a.asp_user1=?
+                    AND EXISTS (SELECT 1 FROM yj_form_approval trail
+                        WHERE trail.panel_code=s.panel_code AND trail.form_no=s.doc_no
+                          AND trail.action='SUBMIT' AND trail.operator<>?)
+                    AND a.id=? AND a.asp_user1=?
                     AND CHARINDEX(?,a.file_name)>0
                     """, p.source, actor, p.original, actor, p.attachment, actor, p.product);
             if (rows.size()!=1) return null;
