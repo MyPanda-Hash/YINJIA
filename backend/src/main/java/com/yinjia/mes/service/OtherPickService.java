@@ -46,7 +46,13 @@ public class OtherPickService {
     }
 
     public Map<String,Object> list(boolean warehouse, boolean pending, int page, String keyword) {
-        return queries.list(warehouse ? null : actor(), pending, page, text(keyword));
+        return queries.list(warehouse ? null : actor(), pending, page, text(keyword), null);
+    }
+
+    public Map<String,Object> pendingByMaterial(String code, int page) {
+        String material = text(code);
+        if (material.isEmpty()) throw new IllegalArgumentException("请扫描或输入有效物料码");
+        return queries.list(null, true, page, "", material);
     }
 
     public Map<String,Object> material(String code) {

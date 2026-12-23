@@ -2,11 +2,31 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { makeBatchRows, allocateScannedFirst, reallocate } from '../../business/mobilePick.js'
 import { createRequest } from './otherPickRequest.js'
-import { allocateSelection, issueAllocation, issueDraft, issueQuantityError, issueReceipt, issueSelection, locateIssueLine, pendingLines } from './otherPickIssue.js'
+import { allocateSelection, issueAllocation, issueDraft, issueQuantityError, issueReceipt, issueSelection, locateIssueLine, pendingLines, scanMatches } from './otherPickIssue.js'
 
 const line = { id: 3, 物料编码: 'X001', 待发数量: 6 }
 const extra = { id: 7, 物料编码: 'Z003', 待发数量: 3 }
 const doc = { id: 1, 版本: 0, 明细: [line, extra, { id: 9, 物料编码: 'Y002', 待发数量: 0 }] }
+
+test('扫到单人或多人申请时列出每张单的目标明细，保留原申请和实际待发量', () => {
+  const another = { id: 7, 版本: 'b', 明细: [extra, { ...line, id: 4, 待发数量: 2.25 }] }
+  for (const raw of ['0@X001', '0@X001@LOT@20', 'X001|LOT|20', ' x001 ']) {
+    assert.deepEqual(scanMatches({ 列表: [doc], 总数: 1 }, raw), [{ doc, line }])
+    const matches = scanMatches({ 列表: [doc, another], 总数: 2 }, raw)
+    assert.deepEqual(matches.map(m => [m.doc.id, m.line.id, m.line.待发数量]), [[1, 3, 6], [7, 4, 2.25]])
+  }
+})
+
+test('仅明确零条待发时跳过选择，缺失数据、失效行、其他物料和模糊命中均不能放行', () => {
+  assert.deepEqual(scanMatches({ 列表: [], 总数: 0 }, 'X001'), [])
+  for (const result of [undefined, {}, { 列表: [] }, { 列表: [], 总数: 2 }, { 列表: [doc], 总数: 0 },
+    { 列表: [{ ...doc, 版本: null }], 总数: 1 }]) {
+    assert.equal(scanMatches(result, 'X001'), null)
+  }
+  for (const raw of ['0@Y002', 'X00', 'X001-1', '1@X001']) {
+    assert.equal(scanMatches({ 列表: [doc], 总数: 1 }, raw), null)
+  }
+})
 
 test('部分发料保留新版申请，发完自动退出，缺少回执或串单不清空申请', () => {
   const partial = { ...doc, 版本: 'new', 明细: [{ ...line, 待发数量: 0 }, extra] }

@@ -44,14 +44,22 @@ final class OtherPickQueries {
             FROM dbo.bd_other_pick h
             """;
 
-    Map<String,Object> list(String owner, boolean pending, int page, String keyword) {
+    Map<String,Object> list(String owner, boolean pending, int page, String keyword, String material) {
         var params = new ArrayList<Object>();
         String where = " WHERE h.asp_cancel=N'N'";
         if (owner != null) {
             where += " AND h.asp_user1=?";
             params.add(owner);
         }
-        if (pending) where += " AND EXISTS (SELECT 1 FROM balances b WHERE b.申请id=h.id AND b.待发数量>0)";
+        if (pending) {
+            // 扫码须在同一行同时满足编码和余量，再按申请分页；选中后仍需要整张单的明细和版本。
+            where += " AND EXISTS (SELECT 1 FROM balances b WHERE b.申请id=h.id AND b.待发数量>0";
+            if (material != null) {
+                where += " AND b.物料编码=?";
+                params.add(material);
+            }
+            where += ")";
+        }
         if (!keyword.isBlank()) {
             where += """
                      AND (CHARINDEX(?,h.申请单号)>0 OR CHARINDEX(?,h.申请人)>0 OR CHARINDEX(?,h.部门)>0
@@ -62,6 +70,7 @@ final class OtherPickQueries {
         }
         int total = db.queryForObject(BALANCES+"SELECT COUNT(*) FROM dbo.bd_other_pick h"+where,
                 Integer.class, params.toArray());
+        if (total == 0) return Map.of("列表", List.of(), "总数", 0);
         params.add(Math.max(0L,(long)page-1)*10);
         var heads = db.queryForList(BALANCES+HEAD+where+
                 " ORDER BY ISNULL(h.asp_time2,h.asp_time1) DESC,h.id DESC OFFSET ? ROWS FETCH NEXT 10 ROWS ONLY",

@@ -17,6 +17,8 @@ const labels = [
   ['含待审 {n}', 'Includes {n} pending', 'うち承認待ち {n}'],
   ['另有 {n} 待审', '{n} more pending', '別途承認待ち {n}'],
   ['批次与轮次', 'Batch and round', 'バッチ・回次'],
+  ['仓库及批号', 'Warehouse and lot number', '倉庫とロット番号'],
+  ['发料', 'Issue', '払出'],
   ['申请记录 #{n}', 'Request #{n}', '申請記録 #{n}'],
   ['来源领料单号', 'Source issue', '元の払出番号'],
   ['替代物料', 'Substitute', '代替材料'],

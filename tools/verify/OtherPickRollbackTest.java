@@ -57,6 +57,12 @@ public class OtherPickRollbackTest extends WoPickRollbackTest {
                 .filter(item -> no.equals(item.get("申请单号"))).findFirst();
     }
 
+    static Optional<Map<String,Object>> scanned(OtherPickService service, String code, long request) {
+        var page = service.pendingByMaterial(code, 1);
+        return ((List<Map<String,Object>>) page.get("列表")).stream()
+                .filter(doc -> id(doc) == request).findFirst();
+    }
+
     static void refused(Runnable action, String reason) {
         try {
             action.run();
@@ -76,6 +82,8 @@ public class OtherPickRollbackTest extends WoPickRollbackTest {
             check(db.update("UPDATE dbo.bd_other_pick SET asp_user1=? WHERE id=? AND 申请单号=? AND asp_user1=N'admin'",
                     peer, id(doc), no) == 1, "未命中本次申请");
             check(find(service, no, false, false).isEmpty(), "本人申请混入他人记录");
+            String code = ((List<Map<String,Object>>)doc.get("明细")).getFirst().get("物料编码").toString();
+            check(scanned(service, code, id(doc)).isPresent(), "仓库扫码未查到他人的申请");
             String current = version(find(service, no, true, true).orElseThrow());
             refused(() -> service.change(new Change(id(doc), current, item, BigDecimal.ONE), false), "他人追加");
             refused(() -> service.change(new Change(id(doc), current, item, null), true), "他人撤回");
@@ -138,6 +146,12 @@ public class OtherPickRollbackTest extends WoPickRollbackTest {
                 && applied.get("other_out").equals(before.get("other_out")), "重复申请或申请提前出库");
         balance(find(service, no, false, false).orElseThrow(), a, 10, 0, 0, 10);
         balance(find(service, no, true, true).orElseThrow(), b, 3, 0, 0, 3);
+        refused(() -> service.pendingByMaterial("  ", 1), "空编码查全部待发申请");
+        check(scanned(service, a.substring(0, 1), request).isEmpty(), "物料前缀误命中");
+        check(scanned(service, no, request).isEmpty(), "扫码按申请单号误命中");
+        var hit = scanned(service, " " + a + " ", request).orElseThrow();
+        check(version(hit).equals(version(created)), "扫码申请不能沿用整单版本");
+        balance(hit, b, 3, 0, 0, 3);
         otherAccount(service, db, created, left);
 
         var increase = new Change(request, version(created), left, BigDecimal.valueOf(2));
@@ -195,6 +209,7 @@ public class OtherPickRollbackTest extends WoPickRollbackTest {
         var partial = (Map<String,Object>) issued.get("申请");
         balance(partial, a, 12, 5, 0, 7);
         balance(partial, b, 3, 1, 0, 2);
+        balance(scanned(service, a, request).orElseThrow(), a, 12, 5, 0, 7);
         refused(() -> service.change(new Change(request, version(added), left, null), true), "发料前旧版本撤回");
 
         var second = List.of(new Part(left, BigDecimal.valueOf(2), warehouse, ""),
@@ -206,10 +221,13 @@ public class OtherPickRollbackTest extends WoPickRollbackTest {
         var current = find(service, no, true, true).orElseThrow();
         balance(current, a, 12, 7, 0, 5);
         balance(current, b, 3, 3, 0, 0);
+        check(scanned(service, b, request).isEmpty(), "同单其他物料待发导致已发完的物料误命中");
+        balance(scanned(service, a, request).orElseThrow(), a, 12, 7, 0, 5);
         var withdrawn = service.change(new Change(request, version(current), left, null), true);
         balance(withdrawn, a, 12, 7, 5, 0);
         balance(withdrawn, b, 3, 3, 0, 0);
         check(find(service, no, true, true).isEmpty(), "已无待发量却还在待发队列");
+        check(scanned(service, a, request).isEmpty(), "已撤回的物料仍在扫码候选中");
         balance(find(service, no, true, false).orElseThrow(), a, 12, 7, 5, 0);
 
         refused(() -> service.change(new Change(request,version(withdrawn),left,null),true),"撤回已无待发量的明细");
@@ -219,12 +237,20 @@ public class OtherPickRollbackTest extends WoPickRollbackTest {
         var restored = find(service, no, true, true).orElseThrow();
         balance(restored, a, 12, 5, 5, 2);
         balance(restored, b, 3, 1, 0, 2);
+        balance(scanned(service, b, request).orElseThrow(), b, 3, 1, 0, 2);
         refused(() -> service.change(new Change(request,version(withdrawn),right,null),true), "作废前的旧版本撤回");
         var secondWithdraw = service.change(new Change(request,version(restored),right,null),true);
         balance(secondWithdraw, b, 3, 1, 2, 0);
         balance(secondWithdraw, a, 12, 5, 5, 2);
+        check(scanned(service, b, request).isEmpty(), "撤回后被同单其他物料的余量误命中");
         var appliedAgain = service.change(new Change(request,version(secondWithdraw),right,BigDecimal.ONE),false);
         balance(appliedAgain, b, 4, 1, 2, 1);
+        balance(scanned(service, b, request).orElseThrow(), b, 4, 1, 2, 1);
+        var another = service.create(new Create(token(), dept, List.of(new Item(a, BigDecimal.TEN))));
+        var matches = (List<Map<String,Object>>)service.pendingByMaterial(a, 1).get("列表");
+        check(matches.stream().anyMatch(doc -> id(doc) == request)
+                && matches.stream().anyMatch(doc -> id(doc) == id(another)), "同一物料的两张申请未分别列出");
+        check(scanned(service, b, id(another)).isEmpty(), "扫码混入了其他物料的申请");
         verifyOut(db, out1, a, 5, b, 1);
         System.out.println("OTHER PICK " + no + " -> " + out1 + ", " + out2 + " (canceled), pending 2 + 1");
     }

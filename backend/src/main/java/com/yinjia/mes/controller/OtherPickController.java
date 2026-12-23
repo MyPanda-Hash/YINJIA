@@ -71,6 +71,13 @@ public class OtherPickController {
         return ApiResult.ok(service.list(true, pending, page, keyword));
     }
 
+    @GetMapping("/pendingByMaterial")
+    public ApiResult<Map<String,Object>> pendingByMaterial(@RequestParam String code,
+            @RequestParam(defaultValue="1") int page) {
+        requireQuery(MOBILE_OTHER_PICK);
+        return ApiResult.ok(service.pendingByMaterial(code, page));
+    }
+
     @GetMapping("/stock")
     public ApiResult<List<Map<String,Object>>> stock(@RequestParam long id, @RequestParam String code) {
         requireQuery(MOBILE_OTHER_PICK);

@@ -10,6 +10,21 @@ export function locateIssueLine(lines, raw) {
   return line ? { line, batch: parseBarcode(raw).batch } : null
 }
 
+// 查询中途可能有其他仓管发料。只有明确返回零条时才能跳过提示，不能把失效的结果当成无人申请。
+export function scanMatches(result, raw) {
+  const list = result?.列表
+  if (!Array.isArray(list) || !Number.isSafeInteger(result.总数) || result.总数 < list.length ||
+      (result.总数 > 0 && !list.length)) return null
+  const matches = []
+  for (const doc of list) {
+    if (!doc?.id || doc.版本 == null || !Array.isArray(doc.明细)) return null
+    const hit = locateIssueLine(doc.明细, raw)
+    if (!hit) return null
+    matches.push({ doc, line: hit.line })
+  }
+  return matches
+}
+
 export function pendingLines(doc) {
   return doc.明细.filter(line => line.待发数量 > 0).length
 }

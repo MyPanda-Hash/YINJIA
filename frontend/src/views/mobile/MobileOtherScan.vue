@@ -49,7 +49,10 @@
       <el-button v-else-if="canChoose" class="mo-select" type="primary" plain
         :disabled="saving || scanning || probing" @click="chooseRequest">{{ tt('选择申请') }}</el-button>
     </div>
-    <OtherPickSelector v-if="canChoose" ref="selector" @select="selectRequest" @closed="focusInput" />
+    <OtherPickSelector v-if="canChoose" ref="selector" @select="selectRequest"
+      @direct="runScan($event, true)" @closed="focusInput" />
+    <el-alert v-if="selected && lines.length" :closable="false" class="mo-alert" type="info"
+      :title="tt('已暂存直接出库清单，退出申请后恢复')" />
 
     <div class="mo-scanbar">
       <el-input
@@ -59,6 +62,7 @@
         :placeholder="tt(isReturn ? '扫描或输入物料码（存货编码|批号）' : '扫物料码或输入物料编码')"
         clearable
         size="large"
+        @input="cancelProbe"
         @keyup.enter="onScan"
       />
       <el-button size="large" :loading="probing" :disabled="scanDisabled" @click="onScan">{{ tt('查询') }}</el-button>
@@ -191,7 +195,7 @@
     </div>
 
     <div v-if="!selected || !issue?.editing" class="mo-foot" :class="{ 'mo-linked': selected }">
-      <el-button v-if="!selected" size="large" :disabled="saving || scanning" @click="reset">{{ tt('清空') }}</el-button>
+      <el-button v-if="!selected" size="large" :disabled="saving || scanning" @click="reset()">{{ tt('清空') }}</el-button>
       <el-button type="primary" size="large" :loading="saving" :disabled="!canSubmit" @click="submit">
         {{ tt('提交') }}
       </el-button>
@@ -376,7 +380,7 @@ const canSubmit = computed(() => !scanDisabled.value && !probing.value
   && (selected.value ? !!issue.value?.ready : lines.value.length > 0))
 
 function focusInput() {
-  nextTick(() => { if (!scanDisabled.value) scanInput.value?.focus?.() })
+  focusScanNow(() => scanDisabled.value ? null : scanInput.value)
 }
 
 // 两种领料共用一张页面。已有直接领料明细时须先处理，不能自动划入某个申请。
@@ -389,11 +393,16 @@ function chooseRequest() {
   selector.value?.open()
 }
 
-function selectRequest(doc) {
-  if (!canChoose.value || saving.value || lines.value.length || candidates.value.length) return
-  reset()
+async function selectRequest(doc, raw) {
+  if (!canChoose.value || saving.value || selected.value || candidates.value.length || (!raw && lines.value.length)) return
+  // 扫码关联只处理当前物料。原直接清单保留在当前页面，申请提交只读取 issue 内部的实发明细。
+  reset(true)
   lastDoc.value = ''
   selected.value = doc
+  if (raw) {
+    await nextTick()
+    issue.value?.locate(raw)
+  }
 }
 
 async function exitRequest() {
@@ -404,7 +413,7 @@ async function exitRequest() {
         { confirmButtonText: tt('确定'), cancelButtonText: tt('取消'), type: 'warning' })
     } catch { return }
   }
-  reset()
+  reset(true)
 }
 
 watch(() => [props.side, userStore.token], () => {
@@ -578,6 +587,7 @@ const reasonText = (reason) => ({
  */
 async function scanMaterial() {
   if (scanDisabled.value) return
+  cancelProbe()
   const ticket = ++cameraSession
   errText.value = ''
   scanning.value = true
@@ -594,7 +604,7 @@ async function scanMaterial() {
   } finally {
     if (ticket === cameraSession) {
       scanning.value = false
-      if (!selected.value) focusScanNow(() => scanInput.value, { delay: 150 })
+      if (!selected.value) focusScanNow(() => scanDisabled.value ? null : scanInput.value, { delay: 150 })
     }
   }
 }
@@ -644,17 +654,26 @@ function stopScan() {
   cameraSession++
   scanGeneration++
   scanning.value = probing.value = false
+  selector.value?.cancel()
+}
+function cancelProbe() {
+  if (probing.value) stopScan()
 }
 onDeactivated(stopScan)
 onBeforeUnmount(stopScan)
-/** 扫/回车:解析码 → 按存货编码查 STOCK_PICK(批号级可用量) */
-async function onScan() {
+function onScan() {
+  return runScan(scanText.value)
+}
+
+/** 已选择直接出库时沿用同一次扫码的批号与箱量，避免重复询问。 */
+async function runScan(raw, direct = false) {
   if (scanDisabled.value) return
   if (selected.value) {
-    issue.value?.locate(scanText.value)
+    issue.value?.locate(raw)
     scanText.value = ''
     return
   }
+  selector.value?.cancel()
   const generation = ++scanGeneration
   probing.value = false
   errText.value = ''
@@ -664,13 +683,17 @@ async function onScan() {
   selRows.value = []
   scanInfo.value = null
   // 本页的扫码框**只认物料码**(2026-11-16 第三轮:补打印改走查询,不再扫单据码)
-  const parsed = parseBarcode(scanText.value)
+  const parsed = parseBarcode(raw)
   if (!parsed.ok) {
     errText.value = reasonText(parsed.reason)
     return
   }
   probing.value = true
   try {
+    if (!direct && canChoose.value) {
+      const noPending = await selector.value.open({ raw, code: parsed.code })
+      if (!noPending || generation !== scanGeneration) return
+    }
     // 退料的仓库下拉必须就绪(退料 = 选仓 + 扫码);进页那次没拉到就这里再补一次
     if (isReturn.value && !warehouses.value.length) await loadWarehouses()
     // ⚠ 只按「存货编码」查,不带批号 —— 标签批号与 kucun 实际批号常常对不上,
@@ -755,7 +778,7 @@ async function onScan() {
   } finally {
     if (generation === scanGeneration) {
       probing.value = false
-      focusScanNow(() => scanInput.value, { delay: 120 })
+      focusScanNow(() => scanDisabled.value ? null : scanInput.value, { delay: 120 })
     }
   }
 }
@@ -908,11 +931,11 @@ function removeLine(i) {
   lines.value = next
 }
 
-function reset() {
+function reset(keepDirect = false) {
   stopScan()
   selected.value = null
   scanInfo.value = null
-  lines.value = []
+  if (!keepDirect) lines.value = []
   scanText.value = ''
   candidates.value = []
   candIndex.value = 0
@@ -1015,7 +1038,7 @@ async function submit() {
     lastDoc.value = no
     // 提示语走 tt(键) + 单号:整句带单号的动态串查不到译名,英文界面会漏中文
     ElMessage.success(lastMsg.value)
-    reset()
+    reset(!!selected.value)
     selected.value = remaining
     // 刚提交的那张要立刻出现在下面的历史里(现场习惯:交完瞄一眼有没有进)
     located.value = lastDoc.value
