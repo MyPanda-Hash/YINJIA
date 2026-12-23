@@ -629,7 +629,7 @@
               </template>
               <ProductBomApproval v-if="panelCode === 'RD_PROD_INFO'" :key="curDocNo"
                 :doc-no="curDocNo" :head="cur" :dirty="inlineDirtyFlag"
-                :allowed="canPanelDo(user, panelCode, 'bomapprove')" />
+                :allowed="!productDraftReadOnly && canPanelDo(user, panelCode, 'bomapprove')" />
               <div class="as-side-btn sub" @click="onSideAction('审批情况')">{{ tt('审批情况') }}</div>
               <!-- 直接「审核 / 弃审」入口(2026-10-17 用户口径「为当前制程检验单增加审核」;
                    2026-10-18 首件检验单同口径放开)。
@@ -668,7 +668,7 @@
                 class="as-side-btn"
                 @click="onSideAction('申请修改')"
               >{{ tt('申请修改') }}</div>
-              <div v-if="isDocArchivePanel && curDocStatus === '修改中'" class="as-side-btn primary" @click="onSideAction('提交审批')">{{ tt('提交审批') }}</div>
+              <div v-if="isDocArchivePanel && curDocStatus === '修改中' && !productDraftReadOnly" class="as-side-btn primary" @click="onSideAction('提交审批')">{{ tt('提交审批') }}</div>
               <template v-if="isDocArchivePanel && curDocStatus === '修改申请中' && (canApproveHere() || l2ApproverNow)">
                 <div class="as-side-btn primary" @click="onSideAction('修改审批通过')">{{ tt('修改审批通过') }}</div>
                 <div class="as-side-btn" @click="onSideAction('修改审批驳回')">{{ tt('修改审批驳回') }}</div>
@@ -845,7 +845,7 @@
                    有审批权的人(∪管理员,四文件面板另放该文件责任人)可直接反审核退回草稿,改完保存即重新归档。
                    后端 ButtonService.unaudit 对归档一族**先落快照**(snapshotOnUnaudit),修改记录照样逐条留痕。 -->
               <div
-                v-if="canUnauditHere || (hasApprovalBtns && canApproveHere())"
+                v-if="!productDraftReadOnly && (canUnauditHere || (hasApprovalBtns && canApproveHere()))"
                 class="as-side-btn"
                 :class="{ disabled: isDisabled('弃审') }"
                 :title="tt('弃审：已审核直接退回草稿；已归档需先申请修改并经审批(修改中)后才可弃审')"
@@ -6472,7 +6472,7 @@ const rowLocatePanel = computed(() => ROW_LOCATE_PANELS.includes(String(panelCod
  * —— 顶部工具栏/本单操作组已按 READONLY_PANELS 过滤,但「扫描填单」「删除」在模板里是写死的,
  * 只靠服务端 403 会留一排"点了才报错"的按钮(2026-12-05 自制目录实测:侧栏出现 扫描填单/删除)。
  */
-const sideReadonly = computed(() => READONLY_PANELS.includes(String(panelCode.value || '')))
+const sideReadonly = computed(() => READONLY_PANELS.includes(String(panelCode.value || '')) || productDraftReadOnly.value)
 /**
  * 写操作仅管理员的面板(与服务端 PanelPermissionService.ADMIN_ONLY_PANELS 同源)。
  * 2026-10-18:原先"连看都不给",用户追加"给非管理员开只读" ⇒ 非管理员进这两张面板时

@@ -1,9 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { canReuseDraft, productDraftBlocked } from './productDraft.js'
 
 const panel = 'RD_PROD_INFO'
 const blank = { 编号: 'PI-1', 单据状态: '草稿', __draftOwner: 'a', 编辑人: 'b' }
+
+test('文书侧栏的删除、扫描和 BOM 审批入口遵守草稿归属', () => {
+  const view = readFileSync(new URL('./PanelxList.vue', import.meta.url), 'utf8')
+  assert.match(view, /const sideReadonly = computed\([^\n]*productDraftReadOnly\.value/)
+  assert.match(view, /class="as-side-del danger" v-if="isApprovalDoc && !sideReadonly"/)
+  assert.match(view, /v-if="!sideReadonly"[^>]*onSideAction\('扫描填单'\)/)
+  assert.match(view, /:allowed="!productDraftReadOnly && canPanelDo\(user, panelCode, 'bomapprove'\)"/)
+})
 
 test('产品信息表只允许草稿负责人编辑及复用，纸面编辑人和管理员不能替代负责人', () => {
   for (const account of ['b', 'admin', undefined]) {
