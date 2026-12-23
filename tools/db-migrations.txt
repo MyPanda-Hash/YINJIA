@@ -5870,3 +5870,6 @@ migrate-other-pick-20261222.sql
 
 # 手机其他领料申请独立入口，首次继承原申请角色并补菜单、译名
 migrate-other-pick-page-20261223.sql
+
+# 外部开发样品单按账号取号，号池单号扩至 50 字符
+migrate-allno-dh-20261223.sql
