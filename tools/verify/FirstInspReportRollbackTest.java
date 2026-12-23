@@ -168,9 +168,18 @@ public class FirstInspReportRollbackTest {
         check(day.toString().equals(head.get("单据日期").toString()) && day.toString().equals(head.get("检验日期").toString())
                 && head.get("检验员") == null && head.get("生产日期") == null && head.get("报工单号") == null,
                 "沿用工单日期，检验员、未完工的生产日期和报工单号留空");
-        check(jdbc.queryForObject("SELECT COUNT(*) FROM qc_first_insp_detail WHERE 单据编号=?", Integer.class, sj) == 90
-                && jdbc.queryForObject("SELECT COUNT(*) FROM qc_first_insp_detail WHERE 单据编号=? AND 标准 LIKE '%213mm%'",
-                        Integer.class, sj) == 1, "带入清单标准和全部样品行");
+        var counts = jdbc.queryForList("""
+                SELECT 检验列, COUNT(*) AS rowsPerItem,
+                       COUNT(DISTINCT CASE WHEN 行类型=N'样品' THEN 样品序号 END) AS samples,
+                       SUM(CASE WHEN 行类型=N'标准' THEN 1 ELSE 0 END) AS standards
+                FROM qc_first_insp_detail WHERE 单据编号=? GROUP BY 检验列
+                """, sj);
+        check(counts.size() == 9 && counts.stream().allMatch(row -> Integer.valueOf(9).equals(row.get("rowsPerItem"))
+                        && Integer.valueOf(8).equals(row.get("samples")) && Integer.valueOf(1).equals(row.get("standards")))
+                && counts.stream().anyMatch(row -> "pressure".equals(row.get("检验列")))
+                && counts.stream().noneMatch(row -> "turbidity".equals(row.get("检验列")))
+                && jdbc.queryForObject("SELECT COUNT(*) FROM qc_first_insp_detail WHERE 单据编号=? AND 检验列='length' AND 标准 LIKE '%213mm%'",
+                        Integer.class, sj) == 1, "首件九项均带一行标准和八个样品，含压降、无浊度，长度取清单");
         check(jdbc.queryForObject("SELECT COUNT(*) FROM form_flow_link WHERE target_panel_code='QC_FIRST_INSP'"
                 + " AND target_form_no=?", Integer.class, sj) == 0, "工单行首件不占用报工");
         check(jdbc.queryForObject("SELECT COUNT(*) FROM qc_proc_insp_head WHERE 工单号=?", Integer.class, wo) == 0
