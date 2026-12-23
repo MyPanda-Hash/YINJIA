@@ -1,0 +1,5 @@
+const task = await createTaskSpace('label-preference-20261223-1225')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/scm/supplierPrint')
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('材料码') || l.includes('登录工厂') || l.includes('供应商采购打印')).slice(-6))
+console.log(await page.evaluate(()=>({hash:location.hash, size:[innerWidth,innerHeight]})))

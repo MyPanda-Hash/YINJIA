@@ -20,7 +20,6 @@
     </label>
     <div v-if="error" class="sm-error" role="alert">{{ tt(error) }}</div>
     <LabelPaperSelect v-model="paper" />
-    <div class="sm-hint">{{ tt('纸宽 × 走纸长度，请与打印机纸张设置保持一致') }}</div>
     <template #footer>
       <el-button @click="visible = false">{{ tt('关闭') }}</el-button>
       <el-button type="primary" :disabled="!ready" @click="print">{{ tt('打印标识卡') }}</el-button>
@@ -33,13 +32,14 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
+import { useLabelPaper } from '@core/ui/useLabelPaper'
 import { labelSize } from '@core/panel/labelPaper'
 import { labelRows, selfmadeLabelOf } from '@/business/selfmadeLabel'
 import { prepareSelfmadeLabel, printSelfmadeLabel } from '@/business/selfmadeLabelPrint'
 
 const emit = defineEmits(['submitted'])
 const visible = ref(false)
-const paper = ref('100x75')
+const paper = useLabelPaper()
 const portrait = computed(() => paper.value === '75x100')
 const source = shallowRef({})
 const weight = ref('')
@@ -90,12 +90,11 @@ function print() {
 .sm-preview { display: flex; align-items: center; gap: 16px; border: 1px solid #555; padding: 16px; }
 .sm-preview.portrait { flex-direction: column; width: 72%; margin: auto; }
 .sm-details { width: 100%; min-width: 0; display: grid; gap: 10px; }
-.sm-details span, .sm-hint, .sm-code { color: var(--el-text-color-secondary); font-size: 12px; }
+.sm-details span, .sm-code { color: var(--el-text-color-secondary); font-size: 12px; }
 .sm-details strong { display: block; font-size: 17px; color: var(--el-text-color-primary); word-break: break-all; }
 .sm-preview img { width: 120px; height: 120px; }
 .sm-code { margin-top: 6px; word-break: break-all; }
 .sm-weight { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
 .sm-weight .el-input { flex: 1; }
 .sm-error { margin-top: 6px; color: var(--el-color-danger); }
-.sm-hint { margin-top: 8px; }
 </style>

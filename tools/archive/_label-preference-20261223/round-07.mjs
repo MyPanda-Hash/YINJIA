@@ -1,0 +1,8 @@
+const task = await useTaskSpace('label-preference-20261223-1225')
+const page = task.page('p1')
+await page.keyboard.press('Escape')
+await page.waitForFunction(()=>![...document.querySelectorAll('.el-dialog')].some(x=>x.getBoundingClientRect().height>0))
+const xy=await page.evaluate(()=>{const el=[...document.querySelectorAll('span')].find(e=>e.innerText.trim()==='▼' && e.parentElement.innerText.includes('打印'));if(!el)return null;const r=el.getBoundingClientRect(); return [r.x+r.width/2,r.y+r.height/2,el.outerHTML.slice(0,120)]})
+console.log(xy)
+if(xy) await page.mouse.move(xy[0],xy[1])
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes('打印')||l.includes('材料码')).slice(-12))

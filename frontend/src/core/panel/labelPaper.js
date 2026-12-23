@@ -1,9 +1,17 @@
 // 宽为横跨纸卷的尺寸，高为沿走纸方向的单张长度。仅接受支持的尺寸。
 export const LANDSCAPE = Object.freeze({ w: 100, h: 75 })
 export const PORTRAIT = Object.freeze({ w: 75, h: 100 })
+export const DEFAULT_LABEL_PAPER = '75x100'
+
+// A4 仅用于多列二维码，70 × 50 仅用于成品卡。
+export function labelPaperChoices(extra) {
+  const choices = [DEFAULT_LABEL_PAPER, '100x75']
+  if (extra === 'A4' || extra === '70x50') choices.push(extra)
+  return choices
+}
 
 export function labelSize(paper) {
-  return paper === '75x100' ? PORTRAIT : LANDSCAPE
+  return paper === '100x75' ? LANDSCAPE : PORTRAIT
 }
 
 export function labelPageCss(paper, selector) {

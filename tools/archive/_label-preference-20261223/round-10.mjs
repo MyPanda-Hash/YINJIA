@@ -1,0 +1,7 @@
+const task = await useTaskSpace('label-preference-20261223-1225')
+const page = task.page('p1')
+await page.click('text="100 × 75 mm"')
+console.log(await page.evaluate(()=>[window.originalPref.prev,localStorage.getItem(window.originalPref.key),document.querySelector('.mlq-dlg .label-paper input:checked').value]))
+await page.reload()
+await page.waitForFunction(()=>document.querySelector('.tb-caret')&&document.body.innerText.includes('已审核'))
+console.log((await page.snapshot()).split('\n').filter(x=>x.includes('打印')).slice(0,6))

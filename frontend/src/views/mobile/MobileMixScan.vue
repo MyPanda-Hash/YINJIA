@@ -136,7 +136,7 @@
         <span class="mm-grp-arrow" :class="{ open: openDone }">›</span>
       </div>
       <template v-if="openDone">
-        <LabelPaperSelect v-model="labelPaper" v-if="list.done.length" />
+        <LabelPaperSelect v-model="labelPaper" v-if="list.done.length" :disabled="!!reprintingNo" />
         <div v-if="!list.done.length" class="mm-empty">{{ tt('还没有已完成的单据') }}</div>
         <div
           v-for="d in list.done"
@@ -205,7 +205,8 @@ import { parseWorkOrderQr } from '@/business/mixScan'
 // 半成品标识卡的出纸逻辑(与「半成品称重 · 打标」单据页共用一份)
 import { printPieceLabels } from '@/business/semiLabelPrint'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
-const labelPaper = ref('75x100')
+import { useLabelPaper } from '@core/ui/useLabelPaper'
+const labelPaper = useLabelPaper()
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
 

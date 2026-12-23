@@ -38,7 +38,7 @@
     </section>
     <section>
       <h3><span>3</span>{{ tt('打印张数') }}<small>{{ tt('每框一张') }}</small></h3>
-      <LabelPaperSelect v-model="labelPaper" />
+      <LabelPaperSelect v-model="labelPaper" :disabled="busy" />
       <div class="row quantity">
         <el-input-number v-model="count" :min="1" :max="100" :step="1" step-strictly size="large" :disabled="!canQuery || busy" />
         <small>{{ tt('生产日期') }}<br>{{ day || '—' }}</small>
@@ -74,7 +74,8 @@ import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { frameLabels, validFrameCount } from '@/business/frameLabel'
 import { qrDataUrl, sendLabels } from '@/business/semiLabelPrint'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
-const labelPaper = ref('75x100')
+import { useLabelPaper } from '@core/ui/useLabelPaper'
+const labelPaper = useLabelPaper()
 
 const native = hasNativeScan()
 const woInput = ref(), mixInput = ref()

@@ -288,8 +288,9 @@ import { fullBoxes, remainderQty, cardsOfQty } from '@/business/materialCardSpli
 import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
 
 import LabelPaperSelect from './LabelPaperSelect.vue'
+import { useLabelPaper } from '../ui/useLabelPaper'
 
-const paper = ref('100x75')
+const paper = useLabelPaper()
 const engine = usePanelRuntime()
 /** 纸质单据打印(与其让本组件直接依赖 atom print-formats,不如统一<｜hy_place▁holder▁no▁813｜>面板 runtime 下发) */
 const printProductCards = (rows, opts) => engine.printProductCards(rows, { ...opts, paper: paper.value })

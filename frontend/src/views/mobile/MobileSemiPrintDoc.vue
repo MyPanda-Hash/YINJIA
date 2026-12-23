@@ -19,7 +19,7 @@
       <el-button size="small" class="sd-ro-btn" @click="openMixDoc">{{ tt('混料单') }}</el-button>
     </div>
 
-    <LabelPaperSelect v-model="labelPaper" />
+    <LabelPaperSelect v-model="labelPaper" :disabled="busy" />
     <section class="sd-card">
       <div class="sd-kv"><span>{{ tt('混料记录号') }}</span><b class="mono">{{ head.混料单号 || '—' }}</b></div>
       <div class="sd-kv"><span>{{ tt('工单号') }}</span><b>{{ head.工单号 || '—' }}<i v-if="head.工单行号"> #{{ head.工单行号 }}</i></b></div>
@@ -146,7 +146,8 @@ import { pieceSummary } from '@/business/semiLabel'
 // 出纸逻辑与「扫码混料 → 已完成单据 → 补打标识卡」共用一份(见 business/semiLabelPrint.js)
 import { printPieceLabels } from '@/business/semiLabelPrint'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
-const labelPaper = ref('75x100')
+import { useLabelPaper } from '@core/ui/useLabelPaper'
+const labelPaper = useLabelPaper()
 import { checkMoisture, round4 } from '@/business/mixScan'
 
 const route = useRoute()

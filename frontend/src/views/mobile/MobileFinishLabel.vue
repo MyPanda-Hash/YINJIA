@@ -44,15 +44,9 @@
     <template v-if="current">
       <section class="fg-box">
         <h3>{{ tt('产品标示卡') }}</h3>
+        <LabelPaperSelect v-model="paper" extra="70x50" :disabled="busy || confirming" />
         <div class="fg-fields">
-          <label>{{ tt('标签纸') }}
-            <el-select v-model="paper" size="large" :disabled="busy">
-              <el-option label="70 × 50 mm" value="70x50" />
-              <el-option label="100 × 75 mm" value="100x75" />
-              <el-option label="75 × 100 mm" value="75x100" />
-            </el-select>
-          </label>
-          <label>{{ tt('卡片版式') }}
+          <label class="fg-wide">{{ tt('卡片版式') }}
             <el-select v-model="withQr" size="large" :disabled="busy">
               <el-option :label="tt('每箱唯一码')" :value="true" />
               <el-option :label="tt('原版无二维码')" :value="false" />
@@ -161,6 +155,8 @@ import { canDo, canPanelDo } from '@core/auth/panelAccess'
 import request from '@core/request'
 import { unwrapStrict, errMsg } from '@core/panel-engine'
 import { printInPage } from '@core/panel/printChannel'
+import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
+import { useLabelPaper } from '@core/ui/useLabelPaper'
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { finishQuery, packPlan, finishRequestId, finishGroups, cardHtml } from '@/business/finishLabel'
 
@@ -173,7 +169,8 @@ const native = hasNativeScan()
 const keyword = ref(''), rows = ref([]), current = ref(null), groups = ref([]), scanned = ref('')
 const busy = ref(false), problem = ref(false), notice = ref(''), noticeEl = ref(null)
 const today = ref(''), days = ref([]), spec = ref(''), carbon = ref(''), assembly = ref('')
-const perBox = ref(''), qty = ref(''), paper = ref('70x50'), withQr = ref(true)
+const perBox = ref(''), qty = ref(''), withQr = ref(true)
+const paper = useLabelPaper('70x50')
 const channel = ref(props.receipt ? 'page' : 'station')
 const previewHint = ref('')
 const confirming = ref(false), repeat = ref(null), samples = ref([])

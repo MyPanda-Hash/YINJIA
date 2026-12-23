@@ -1,0 +1,6 @@
+const task = await useTaskSpace('label-preference-20261223-1225')
+const page = task.page('p1')
+const lines=(await page.snapshot()).split('\n')
+const i=lines.findIndex(x=>x.includes('text "打印"'))
+console.log(lines.slice(i-8,i+8))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('button')].filter(b=>b.innerText.trim()==='打印').map(b=>b.outerHTML.slice(0,310))))

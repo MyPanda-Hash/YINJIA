@@ -64,6 +64,7 @@ test('单据行(带可选键):订单编号/供应商/数量/批次/生产日期�
   assert.equal(sent, true)
   assert.equal(captured.printed, before + 1, '走页面内打印(window.print 一次,不开子窗口)')
   const html = captured.html
+  assert.match(html, /@page\{size:75mm 100mm;margin:0\}/)
   assert.ok(html.includes('YJ-20260921-05'), '订单编号应出现在卡面')
   assert.ok(html.includes('淄博宗立新材料科技有限公司'), '供应商名称应出现在卡面')
   assert.ok(html.includes('Y-CSA-23'), '物料编码取自 编码 键')
@@ -165,6 +166,7 @@ test('仓位标识卡:卡面=仓库/仓位地址/仓位编码,二维码=仓库�
   const sent = await printLocationCards([{ 仓库: '原料仓', 仓库编码: 'CK01', 仓位地址: 'A区3排2层', 仓位编码: 'KW-0001' }])
   assert.equal(sent, true)
   const html = captured.html
+  assert.match(html, /@page\{size:75mm 100mm;margin:0\}/)
   assert.ok(/class="lb">仓　　库：/.test(html), '仓库字段标签(四字对齐)')
   assert.ok(/仓　　库：<\/span><span class="v">原料仓/.test(html), '仓库值填充')
   assert.ok(/仓位地址：<\/span><span class="v">A区3排2层/.test(html), '仓位地址填充')

@@ -1,0 +1,16 @@
+const task = await useTaskSpace('label-preference-20261223-1225')
+const page = task.page('p1')
+const {probe}=await import('./probe.mjs')
+const {check,viewport}=await probe(page,task)
+await viewport(390)
+if(!await page.evaluate(()=>!!document.querySelector('.finish-page .label-paper'))) {
+  await page.waitForFunction(()=>document.querySelector('.fg-source'))
+  await page.snapshot()
+  await page.click('loc=css:.fg-source >> nth=0')
+}
+await page.waitForFunction(()=>document.querySelector('.finish-page .label-paper input:checked'))
+await check('finish-70x50','70x50','.finish-page .label-paper')
+await page.goto('http://localhost:5173/#/panelx/list/MOBILE_FRAME_LABEL')
+await page.waitForFunction(()=>document.querySelector('.frame-page .label-paper input:checked'))
+await check('frame','75x100','.frame-page .label-paper')
+console.log(await page.evaluate(()=>performance.getEntriesByType('resource').map(e=>e.name).filter(n=>n.includes('/src/i18n/index.js')).map(n=>n.split('/src/')[1])))

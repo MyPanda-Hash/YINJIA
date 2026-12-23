@@ -1,6 +1,6 @@
 <template>
   <el-dialog v-model="visibleModel" :title="props.title || tt('材料二维码标签')" width="720px" append-to-body class="qr-label-dlg" @opened="renderQr">
-    <LabelPaperSelect v-model="paper" allow-a4 />
+    <LabelPaperSelect v-model="paper" extra="A4" />
     <div class="qr-label-toolbar">
       <span class="qr-label-tip">{{ props.tip || tt('二维码 = 物料编码|批号@数量（扫描后可解析出入库与追溯信息），每行物料一张标签') }}</span>
       <el-button size="small" type="primary" :disabled="!labels.length || labels.some(l => !l.qr)" @click="print">{{ tt('打印') }}</el-button>
@@ -40,6 +40,7 @@ import { ElDialog, ElButton, ElMessage } from 'element-plus'
 import QRCode from 'qrcode'
 import { tt } from '@/i18n'
 import LabelPaperSelect from './LabelPaperSelect.vue'
+import { useLabelPaper } from '../ui/useLabelPaper'
 import { labelPageCss } from '../panel/labelPaper'
 import { printInPage } from '@/core/panel/printChannel'
 
@@ -54,7 +55,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 const visibleModel = computed({ get: () => props.modelValue, set: v => emit('update:modelValue', v) })
 const gridRef = ref(null)
-const paper = ref('A4')
+const paper = useLabelPaper('A4')
 
 async function renderQr() {
   for (const lb of props.labels) {

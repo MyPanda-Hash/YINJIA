@@ -127,6 +127,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
+import { useLabelPaper } from '@core/ui/useLabelPaper'
 import { printProductCards } from '@/business/print-formats'
 import { cardsOfQty, deliveryLabelCards } from '@/business/materialCardSplit'
 import request from '@core/request'
@@ -140,7 +141,7 @@ const open = computed({
 })
 const rows = ref([])
 const picked = ref([])
-const paper = ref('100x75')
+const paper = useLabelPaper()
 const prodDate = ref('')
 /** 整张单统一的批次号(默认取后端按物料预取的那个号,可改) */
 const batchNo = ref('')
