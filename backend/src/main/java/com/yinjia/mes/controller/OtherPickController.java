@@ -8,10 +8,10 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Map;
 
-import static com.yinjia.mes.service.PagePanelRegistry.MOBILE_PICK;
-import static com.yinjia.mes.service.PagePanelRegistry.MOBILE_PICK_CREATE;
+import static com.yinjia.mes.service.PagePanelRegistry.MOBILE_OTHER_PICK;
+import static com.yinjia.mes.service.PagePanelRegistry.MOBILE_OTHER_PICK_CREATE;
 
-/** 沿用生产申请和仓库发料的分岗权限，原手机其他领料入口独立。 */
+/** 无工单申请单独授权。按申请出库与直接扫码出库使用同一个「其他领料」页面权限。 */
 @RestController
 @RequestMapping("/api/px/otherPick")
 public class OtherPickController {
@@ -23,14 +23,14 @@ public class OtherPickController {
         this.perm = perm;
     }
 
-    private void requireRequest() {
-        perm.requirePanelView(MOBILE_PICK_CREATE);
-        perm.requireAnyPerm(MOBILE_PICK_CREATE, "提交请领", "create");
+    private void requireQuery(String page) {
+        perm.requireAnyPerm(page, "可见", "view");
+        perm.requireAnyPerm(page, "查询", "query");
     }
 
-    private void requirePick() {
-        perm.requirePanelView(MOBILE_PICK);
-        perm.requireAnyPerm(MOBILE_PICK, "扫码核销", "pick");
+    private void requireRequest() {
+        requireQuery(MOBILE_OTHER_PICK_CREATE);
+        perm.requireAnyPerm(MOBILE_OTHER_PICK_CREATE, "提交请领", "create");
     }
 
     @GetMapping("/material")
@@ -42,7 +42,7 @@ public class OtherPickController {
     @GetMapping("/mine")
     public ApiResult<Map<String,Object>> mine(@RequestParam(defaultValue="1") int page,
                                              @RequestParam(defaultValue="") String keyword) {
-        perm.requirePanelView(MOBILE_PICK_CREATE);
+        requireQuery(MOBILE_OTHER_PICK_CREATE);
         return ApiResult.ok(service.list(false, false, page, keyword));
     }
 
@@ -67,26 +67,26 @@ public class OtherPickController {
     @GetMapping("/warehouse")
     public ApiResult<Map<String,Object>> warehouse(@RequestParam(defaultValue="1") int page,
             @RequestParam(defaultValue="") String keyword, @RequestParam(defaultValue="true") boolean pending) {
-        perm.requirePanelView(MOBILE_PICK);
+        requireQuery(MOBILE_OTHER_PICK);
         return ApiResult.ok(service.list(true, pending, page, keyword));
     }
 
     @GetMapping("/stock")
     public ApiResult<List<Map<String,Object>>> stock(@RequestParam long id, @RequestParam String code) {
-        requirePick();
+        requireQuery(MOBILE_OTHER_PICK);
         return ApiResult.ok(service.stock(id, code));
     }
 
     @GetMapping("/warehouses")
     public ApiResult<List<Map<String,Object>>> warehouses() {
-        requirePick();
+        requireQuery(MOBILE_OTHER_PICK);
         return ApiResult.ok(service.warehouses());
     }
 
     @PostMapping("/issue")
     public ApiResult<Map<String,Object>> issue(@RequestBody OtherPickService.Issue body) {
-        requirePick();
-        perm.requireAnyPerm(MOBILE_PICK, "提交本轮发料", "submit");
+        requireQuery(MOBILE_OTHER_PICK);
+        perm.requireAnyPerm(MOBILE_OTHER_PICK, "新增", "add");
         return ApiResult.ok(service.issue(body));
     }
 }

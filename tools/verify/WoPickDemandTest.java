@@ -49,21 +49,22 @@ public class WoPickDemandTest {
             };
             var controller=new MobilePickController(null,null,null,permission,null,null,null,null,null,null,null,null,null,null);
             var other=new OtherPickController(null,permission);
+            // 单独的两个工单页面权限均不再包含无工单的申请与发料。
+            denied(()->other.warehouse(1,"",true));
+            denied(()->other.stock(1,"A"));
+            denied(other::warehouses);
+            denied(()->other.issue(null));
+            denied(()->other.mine(1,""));
+            denied(()->other.material("A"));
+            denied(()->other.create(null));
+            denied(()->other.add(null));
+            denied(()->other.withdraw(null));
             if (role.equals(PagePanelRegistry.MOBILE_PICK_CREATE)) {
-                denied(()->other.warehouse(1,"",true));
-                denied(()->other.stock(1,"A"));
-                denied(other::warehouses);
-                denied(()->other.issue(null));
                 denied(()->controller.setQty(Map.of()));
                 denied(()->controller.submit(Map.of()));
                 denied(()->controller.close(Map.of()));
                 denied(()->controller.reopen(Map.of()));
             } else {
-                denied(()->other.mine(1,""));
-                denied(()->other.material("A"));
-                denied(()->other.create(null));
-                denied(()->other.add(null));
-                denied(()->other.withdraw(null));
                 denied(()->controller.generateBatch(Map.of()));
                 denied(()->controller.createBatch(Map.of()));
                 denied(()->controller.generate(Map.of()));
@@ -71,6 +72,7 @@ public class WoPickDemandTest {
             }
             denied(()->controller.submitReturn(Map.of()));
         }
+        otherPickPermissions();
         var jdbc=new JdbcTemplate(){
             @Override public List<Map<String,Object>> queryForList(String sql,Object... params) {
                 if(sql.contains("AS avail"))return List.of();
@@ -85,6 +87,65 @@ public class WoPickDemandTest {
         else {material.run(); checks++;}
         System.out.println("[PASS] WoPickDemandTest "+checks+" strict="+Boolean.getBoolean("mes.stock.guard.issue"));
     }
+    /** 独立授权的其他领料申请和原其他领料页，仅读取时不需要任何出库或生产权限。 */
+    private static void otherPickPermissions() {
+        String request=PagePanelRegistry.MOBILE_OTHER_PICK_CREATE, warehouse=PagePanelRegistry.MOBILE_OTHER_PICK;
+        var def=PagePanelRegistry.byCode(request);
+        check("其他领料申请".equals(def.name()) && "手机扫码".equals(def.module()));
+        check(Arrays.stream(def.actions()).map(a->a[0]).toList().equals(List.of("view","query","create")));
+        var service=new OtherPickService(null,null,null,null,null) {
+            @Override public Map<String,Object> list(boolean all,boolean pending,int page,String keyword) {
+                return Map.of("warehouse",all,"pending",pending);
+            }
+            @Override public Map<String,Object> material(String code){return Map.of("物料编码",code);}
+            @Override public Map<String,Object> create(Create body){return Map.of();}
+            @Override public Map<String,Object> change(Change body,boolean withdraw){return Map.of("withdraw",withdraw);}
+            @Override public List<Map<String,Object>> stock(long id,String code){return List.of();}
+            @Override public List<Map<String,Object>> warehouses(){return List.of();}
+            @Override public Map<String,Object> issue(Issue body){return Map.of();}
+        };
+        var permissions=new HashMap<String,Set<String>>();
+        var perm=new PanelPermissionService(null,null) {
+            @Override public boolean hasAnyPerm(String code,String... words) {
+                return Arrays.stream(words).anyMatch(permissions.getOrDefault(code,Set.of())::contains);
+            }
+            @Override public void requirePanelViewAny(String... codes) {
+                if(Arrays.stream(codes).noneMatch(code->hasAnyPerm(code,"view"))) throw new AccessDeniedException("不可见");
+            }
+        };
+        var other=new OtherPickController(service,perm);
+        var jdbc=new JdbcTemplate() {
+            @Override public List<Map<String,Object>> queryForList(String sql,Object... params) {return List.of();}
+            @Override public List<Map<String,Object>> queryForList(String sql) {return List.of();}
+        };
+        var mobile=new MobilePickController(jdbc,null,null,perm,null,null,null,null,null,null,null,null,null,null);
+        permissions.put(request,Set.of("view"));
+        denied(()->other.mine(1,""));
+        permissions.put(request,Set.of("view","query"));
+        check(other.mine(1,"").getData().get("warehouse").equals(false));
+        denied(()->other.create(null));
+        denied(()->other.add(null));
+        denied(()->other.withdraw(null));
+        permissions.put(request,Set.of("view","query","create"));
+        check(mobile.depts().getCode()==200 && mobile.myDept().getCode()==200);
+        check(other.material("A").getCode()==200 && other.create(null).getCode()==200);
+        check(other.add(null).getData().get("withdraw").equals(false));
+        check(other.withdraw(null).getData().get("withdraw").equals(true));
+        denied(()->other.warehouse(1,"",true));
+        denied(()->other.issue(null));
+        permissions.clear();
+        permissions.put(warehouse,Set.of("view","add"));
+        denied(()->other.issue(null));
+        permissions.put(warehouse,Set.of("view","query"));
+        check(other.warehouse(1,"",true).getData().equals(Map.of("warehouse",true,"pending",true)));
+        check(other.warehouses().getCode()==200 && other.stock(1,"A").getCode()==200);
+        denied(()->other.issue(null));
+        permissions.put(warehouse,Set.of("view","query","add"));
+        check(other.issue(null).getCode()==200);
+        denied(()->other.create(null));
+        denied(()->other.withdraw(null));
+    }
+
     private static void denied(Runnable action) {
         try {action.run();throw new AssertionError("角色越权");}
         catch(AccessDeniedException expected){checks++;}

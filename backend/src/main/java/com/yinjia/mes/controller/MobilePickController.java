@@ -1483,6 +1483,11 @@ public class MobilePickController {
         return ApiResult.ok(out);
     }
 
+    private void requireDeptAccess() {
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, PagePanelRegistry.MOBILE_OTHER_PICK_CREATE,
+                PagePanelRegistry.MOBILE_OTHER_PICK, PagePanelRegistry.MOBILE_OTHER_RET, "OTHER_OUT", "MATERIAL_RET");
+    }
+
     /**
      * 当前登录账号**在组织架构里的部门**(2026-12-01)。
      *
@@ -1494,8 +1499,7 @@ public class MobilePickController {
      */
     @GetMapping("/myDept")
     public ApiResult<Map<String, Object>> myDept() {
-        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET",
-                PagePanelRegistry.MOBILE_OTHER_PICK, PagePanelRegistry.MOBILE_OTHER_RET);
+        requireDeptAccess();
         Dept d = deptOf(currentUserName());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", d.id());
@@ -1515,8 +1519,7 @@ public class MobilePickController {
      */
     @GetMapping("/depts")
     public ApiResult<List<Map<String, Object>>> depts() {
-        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET",
-                PagePanelRegistry.MOBILE_OTHER_PICK, PagePanelRegistry.MOBILE_OTHER_RET);
+        requireDeptAccess();
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             for (Map<String, Object> r : jdbc.queryForList(

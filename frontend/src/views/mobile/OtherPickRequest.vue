@@ -2,12 +2,12 @@
   <div class="op-request">
     <section v-if="editable" class="op-card">
       <h3>{{ tt('扫物料码') }}</h3>
-      <p>{{ tt('可连续添加多种物料，无需关联工单。提交后由仓库发料。') }}</p>
+      <p>{{ tt('扫入所需物料，填好数量后一起提交。') }}</p>
       <div class="op-bar">
         <el-input ref="scanInput" v-model="scanText" size="large" clearable :disabled="locked"
           :placeholder="tt('扫码或输入编码')" @keyup.enter="enterMaterial" />
         <el-button size="large" :disabled="locked" @click="enterMaterial">{{ tt('添加') }}</el-button>
-        <el-button v-if="camera" size="large" :disabled="locked" @click="emit('scan')">{{ tt('扫码') }}</el-button>
+        <el-button v-if="camera" type="primary" size="large" :disabled="locked" @click="emit('scan')">{{ tt('扫码') }}</el-button>
       </div>
       <p v-if="adding" role="status">{{ tt('正在查询物料') }}</p>
       <p v-for="(message, index) in notices" :key="index" role="alert">{{ message }}</p>
@@ -29,7 +29,8 @@
         <label class="op-input">
           <span>{{ tt('申请数量') }} {{ row.计量单位 }}</span>
           <el-input v-model="row.数量" inputmode="decimal" size="large" :disabled="locked"
-            :aria-label="row.物料编码 + ' ' + tt('申请数量')" placeholder="0" @focus="$event.target.select()" />
+            :aria-label="row.物料编码 + ' ' + tt('申请数量')" placeholder="0" @focus="$event.target.select()"
+            @keyup.enter="focusCode" />
         </label>
         <p v-if="row.数量 && !validQuantity(row.数量)" class="op-full" role="alert">{{ tt(quantityHint) }}</p>
       </div>
@@ -112,11 +113,12 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import request from '@core/request'
 import { errMsg, unwrapStrict } from '@core/panel-engine'
 import { tt } from '@/i18n'
 import { fmtQty } from '@/business/mobilePick'
+import { focusScanNow } from '@/business/scanFocus'
 import { useUserStore } from '@/stores/user'
 import { addMaterial, changeRequest, createRequest, requestDraft, requestMaterialCode, validQuantity } from './otherPickRequest'
 
@@ -173,11 +175,15 @@ async function loadDepartments() {
   }
 }
 
+function focusCode() {
+  focusScanNow(() => props.active && props.editable && !locked.value ? scanInput.value : null)
+}
+
 function enterMaterial() {
   const code = scanText.value
   scanText.value = ''
   addCodes([code])
-  nextTick(() => scanInput.value?.focus())
+  focusCode()
 }
 
 function scanError(message) { notices.value = [message] }
@@ -255,7 +261,7 @@ async function submit() {
     submitError.value = tt(errMsg(e) || '申请未确认，请刷新核对')
   } finally {
     saving.value = false
-    if (savedNo.value && props.active) nextTick(() => scanInput.value?.focus())
+    if (savedNo.value) focusCode()
   }
 }
 
@@ -285,7 +291,7 @@ async function confirm() {
 function refresh() {
   if (locked.value) return
   savedNo.value = ''
-  if (props.active) nextTick(() => scanInput.value?.focus())
+  focusCode()
   return Promise.all([loadDepartments(), loadMine(page.value)])
 }
 watch(() => props.active, active => {
@@ -297,7 +303,6 @@ defineExpose({ addCodes, scanError, refresh, loading, locked })
 
 <style scoped>
 .op-request, .op-confirm { font-size: 14px; overflow-wrap: anywhere; line-height: 1.5; }
-.op-request { width: min(100%, 760px); margin: 0 auto; }
 .op-card {
   margin: 10px 12px 0; padding: 12px; background: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter); border-radius: 8px;
@@ -312,7 +317,7 @@ defineExpose({ addCodes, scanError, refresh, loading, locked })
 .op-bar :deep(.el-input), .op-dept :deep(.el-select) { min-width: 0; flex: 1; }
 .op-card :deep(.el-input__inner), .op-confirm :deep(.el-input__inner) { font-size: 16px; }
 .op-card :deep(.el-button), .op-actions :deep(.el-button) {
-  margin-left: 0; padding: 8px 12px; min-height: 40px; height: auto; white-space: normal; line-height: 1.4;
+  margin-left: 0; padding: 8px 12px; min-height: 44px; height: auto; white-space: normal; line-height: 1.4;
 }
 .op-material {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: 8px;

@@ -59,7 +59,7 @@ function component(name) {
   return descriptor
 }
 
-// 挂真实申请组件的 setup，仅替换 HTTP 和翻译函数，验证慢扫码、修改及撤回期间的状态。
+// 挂真实申请组件的 setup，验证慢扫码、修改及撤回期间的状态。
 async function setup() {
   const src = compileScript(component('OtherPickRequest'), { id: 'request' }).content
     .replace("'vue'", JSON.stringify(import.meta.resolve('vue')))
@@ -68,6 +68,7 @@ async function setup() {
     .replace("import { useUserStore } from '@/stores/user'", "const useUserStore = () => ({token:'demo'}), localStorage = {getItem: () => 'demo'}")
     .replace("'@core/panel-engine'", JSON.stringify(import.meta.resolve('../../core/panel-engine.js')))
     .replace("'@/business/mobilePick'", JSON.stringify(import.meta.resolve('../../business/mobilePick.js')))
+    .replace("'@/business/scanFocus'", JSON.stringify(import.meta.resolve('../../business/scanFocus.js')))
     .replace("'./otherPickRequest'", JSON.stringify(import.meta.resolve('./otherPickRequest.js')))
   const { default: page, request } = await import('data:text/javascript,' + encodeURIComponent(src))
   const props = reactive({ active: false, editable: true })
@@ -75,10 +76,57 @@ async function setup() {
   return { state, request, props }
 }
 
-test('工单与物料两种相机回调分流，PDA 连扫按顺序加入，切回工单和只读用户不接收物料', async () => {
-  const code = component('MobilePickCreate').scriptSetup.content
-  assert.match(code, /if \(otherMode.value\) otherPage.value\?\.addCodes\(\[code\]\)/)
-  assert.match(code, /if \(otherMode.value\) return otherPage.value\?\.addCodes\(codes\)/)
+test('其他领料申请独立路由，生产申请与仓库发料都不再显示其他领料页签', () => {
+  const router = readFileSync(new URL('../../router/index.js', import.meta.url), 'utf8')
+  assert.match(router, /path: 'panelx\/list\/MOBILE_OTHER_PICK_CREATE', component: .*MobileOtherPickCreate\.vue'/)
+  assert.match(router, /title: '其他领料申请', code: 'mobileOtherPickCreate', panelCode: 'MOBILE_OTHER_PICK_CREATE'/)
+  for (const name of ['MobilePickCreate', 'MobilePickList']) {
+    assert.doesNotMatch(component(name).source, /otherMode|otherPage|OtherPickRequest|OtherPickIssue|mp-modes/)
+  }
+})
+
+test('独立权限仅允许申请人扫码，旧版单码及新版多码均只发送给当前激活页面', async () => {
+  const src = compileScript(component('MobileOtherPickCreate'), { id: 'mobile' }).content
+    .replace("'vue'", JSON.stringify(import.meta.resolve('vue')))
+    .replace("'@core/auth/panelAccess'", JSON.stringify(import.meta.resolve('../../core/auth/panelAccess.js')))
+    .replace("import { hasNativeScan } from '@/business/nativeScan'", "export const window = { YjNative: {} }; const hasNativeScan = () => true")
+    .replace("import { tt } from '@/i18n'", 'const tt = text => text')
+    .replace("import { useUserStore } from '@/stores/user'", "const useUserStore = () => ref({ pagePerms: { MOBILE_PICK_CREATE: 'view,create' } }).value")
+    .replace("import OtherPickRequest from './OtherPickRequest.vue'", 'const OtherPickRequest = {}')
+    .replace(/^(onActivated|onMounted|onDeactivated|onBeforeUnmount)\(\w+\)$/gm, '')
+  const { default: page, window } = await import('data:text/javascript,' + encodeURIComponent(src))
+  const state = page.setup({}, { expose() {} })
+  const received = []
+  state.form.value = { addCodes: codes => received.push(codes) }
+  state.activate()
+  assert.equal(state.editable.value, false)
+  window.__yjScanResult('0@P-00', true)
+  state.user.pagePerms = { MOBILE_OTHER_PICK_CREATE: 'view,create' }
+  assert.equal(state.canQuery.value, false)
+  assert.equal(state.editable.value, false)
+  state.user.pagePerms = { MOBILE_OTHER_PICK_CREATE: 'view,query,create' }
+  assert.equal(state.editable.value, true)
+  window.YjNative.scan = () => window.__yjScanResult('0@P-01', true)
+  state.scan()
+  window.YjNative.scanMulti = () => window.__yjScanResultMulti(['0@P-02', '0@P-03'])
+  state.scan()
+  window.__yjScanResult('', false)
+  const late = window.__yjScanResultMulti
+  const nextPage = () => {}
+  window.__yjScanResult = nextPage
+  state.deactivate()
+  assert.equal(window.__yjScanResult, nextPage)
+  assert.equal(window.__yjScanResultMulti, undefined)
+  late(['0@P-04'])
+  state.activate()
+  state.user.pagePerms = { MOBILE_OTHER_PICK_CREATE: 'view,query' }
+  assert.equal(state.canQuery.value, true)
+  assert.equal(state.editable.value, false)
+  state.scan()
+  assert.deepEqual(received, [['0@P-01'], ['0@P-02', '0@P-03']])
+})
+
+test('PDA 连扫按顺序加入，离开申请页和只读用户不接收物料', async () => {
   const { state, request, props } = await setup()
   let resolveFirst
   request.get = async (url, options) => {
@@ -100,6 +148,12 @@ test('工单与物料两种相机回调分流，PDA 连扫按顺序加入，切�
   await first
   assert.equal(state.deptId.value, 3)
   assert.deepEqual(state.lines.value.map(row => row.物料编码), ['P-01', 'P-02'])
+  state.lines.value[0].数量 = '12'
+  state.lines.value[1].数量 = '3'
+  assert.deepEqual(state.draft.value, {
+    部门id: 3,
+    明细: [{ 物料编码: 'P-01', 数量: 12 }, { 物料编码: 'P-02', 数量: 3 }],
+  })
   props.active = false
   await state.addCodes(['P-03'])
   props.editable = false

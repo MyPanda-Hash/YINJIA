@@ -9,6 +9,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import en from '../i18n/locales/en.js'
+import ja from '../i18n/locales/ja.js'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -210,7 +212,6 @@ test('改仓后退料单落的是选中的仓,同物料退两个仓 = 两行', (
 
 const here = dirname(fileURLToPath(import.meta.url))
 const vue = readFileSync(join(here, '../views/mobile/MobileOtherScan.vue'), 'utf8')
-const en = readFileSync(join(here, '../i18n/locales/en.js'), 'utf8')
 
 test('其他退料/领料页:退料一律给「退到仓库」,领料不给', () => {
   // 判定逻辑钉在 showWh:ret 恒真;pick 只保留"库存行没仓"的老兜底
@@ -229,9 +230,12 @@ test('其他退料/领料页:退料一律给「退到仓库」,领料不给', ()
   assert.match(vue, /toWarehouseOptions\(/, '仓库下拉必须过滤停用仓')
 })
 
-test('其他退料/领料页:文案都有英文译名', () => {
-  const keys = [...new Set([...vue.matchAll(/tt\('([^']+)'\)/g)].map((m) => m[1]))]
+test('其他退料/领料页和选择申请的文案都有英日译名', () => {
+  const sources = ['OtherPickBatchTable', 'OtherPickBatches', 'OtherPickIssue', 'OtherPickSelector']
+    .map(name => readFileSync(join(here, '../views/mobile/' + name + '.vue'), 'utf8'))
+  const keys = [...new Set([...([vue, ...sources].join('\n')).matchAll(/tt\('([^']+)'\)/g)].map((m) => m[1]))]
   assert.ok(keys.length > 30, '本页文案不该被抽空')
-  const missing = keys.filter((k) => !en.includes("'" + k + "'") && !en.includes('"' + k + '"'))
-  assert.deepEqual(missing, [], '这些文案缺英文译名: ' + missing.join(' / '))
+  for (const locale of [en, ja]) {
+    assert.deepEqual(keys.filter(k => !locale.biz[k]), [])
+  }
 })

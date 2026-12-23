@@ -2,11 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { makeBatchRows, allocateScannedFirst, reallocate } from '../../business/mobilePick.js'
 import { createRequest } from './otherPickRequest.js'
-import { allocateSelection, issueAllocation, issueDraft, issueQuantityError, issueSelection, locateIssueLine, pendingLines } from './otherPickIssue.js'
+import { allocateSelection, issueAllocation, issueDraft, issueQuantityError, issueReceipt, issueSelection, locateIssueLine, pendingLines } from './otherPickIssue.js'
 
 const line = { id: 3, 物料编码: 'X001', 待发数量: 6 }
 const extra = { id: 7, 物料编码: 'Z003', 待发数量: 3 }
 const doc = { id: 1, 版本: 0, 明细: [line, extra, { id: 9, 物料编码: 'Y002', 待发数量: 0 }] }
+
+test('部分发料保留新版申请，发完自动退出，缺少回执或串单不清空申请', () => {
+  const partial = { ...doc, 版本: 'new', 明细: [{ ...line, 待发数量: 0 }, extra] }
+  const result = { 申请: partial, 出库单号: 'OO-1' }
+  assert.deepEqual(issueReceipt(doc, result), { no: 'OO-1', remaining: partial })
+  assert.equal(locateIssueLine(partial.明细, '0@X001'), null)
+  assert.deepEqual(issueReceipt(doc, { ...result, 申请: { ...partial, 明细: [{ ...extra, 待发数量: 0 }] } }),
+    { no: 'OO-1', remaining: null })
+  for (const value of [null, {}, { ...partial, id: 4 }, { ...partial, 明细: [] }, { ...partial, 版本: '' }]) {
+    assert.equal(issueReceipt(doc, { ...result, 申请: value }), null)
+  }
+})
 const stock = [
   { 仓库: 'A', 仓库编码: 'C1', 批号: '20261222', 现存量: 1.5 },
   { 仓库: 'B', 仓库编码: 'C2', 批号: 'PC0000', 现存量: 3 },

@@ -14,6 +14,14 @@ export function pendingLines(doc) {
   return doc.明细.filter(line => line.待发数量 > 0).length
 }
 
+// 只有全部发完才自动回到直接扫码。缺少有效回执时保留申请及重试标识，不能当作直接出库。
+export function issueReceipt(request, result) {
+  const updated = result?.申请
+  if (!result?.出库单号 || updated?.id !== request.id || !updated?.版本 ||
+      !Array.isArray(updated.明细) || !updated.明细.length) return null
+  return { no: result.出库单号, remaining: pendingLines(updated) ? updated : null }
+}
+
 export function issueQuantityError(line, quantity) {
   if (!validQuantity(quantity)) return '请输入大于零的数量，最多保留四位小数。'
   if (Number(quantity) > Number(line.待发数量)) return '本轮数量不能超过待发数量'

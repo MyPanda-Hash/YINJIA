@@ -216,6 +216,11 @@ const routes = [
         path: 'panelx/list/MOBILE_PICK/doc', component: () => import('@/views/mobile/MobilePickDoc.vue'),
         meta: { title: '发料明细', code: 'mobilePickDoc', panelCode: 'MOBILE_PICK' },
       },
+      // 申请人仅扫物料、填写需求数量，仓库在原「其他领料」页面选择申请后发料。
+      {
+        path: 'panelx/list/MOBILE_OTHER_PICK_CREATE', component: () => import('@/views/mobile/MobileOtherPickCreate.vue'),
+        meta: { title: '其他领料申请', code: 'mobileOtherPickCreate', panelCode: 'MOBILE_OTHER_PICK_CREATE' },
+      },
       // 手机扫码 · 其他领料 / 其他退料(2026-11-16,用户口径「手机端再做一个其他领料和其他退料……
       //   都是直接扫物料二维码进行的。扫完几个二维码后,可以点提交。就生成了,之后重新扫就是另一个单据了」)。
       //   同一个组件两个入口,side 由 props 钉死:

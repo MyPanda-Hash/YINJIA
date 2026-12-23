@@ -444,6 +444,8 @@ export const menuTree = [
           { code: 'mobilePick', title: '仓库发料', path: '/panelx/list/MOBILE_PICK', panelCode: 'MOBILE_PICK', icon: 'ShoppingCart' },
           // 生产退料按已审核出库行核销。
           { code: 'mobileReturn', title: '生产退料', path: '/panelx/list/MOBILE_RETURN', panelCode: 'MOBILE_RETURN', icon: 'RefreshLeft' },
+          // 其他领料申请单独授权，按物料提交，不关联生产工单。
+          { code: 'mobileOtherPickCreate', title: '其他领料申请', path: '/panelx/list/MOBILE_OTHER_PICK_CREATE', panelCode: 'MOBILE_OTHER_PICK_CREATE', icon: 'EditPen' },
           // 其他领料 / 其他退料(2026-11-16 新增)。用户口径:「手机端再做一个其他领料和其他退料……
           //   都是直接扫物料二维码进行的。扫完几个二维码后,可以点提交。就生成了,之后重新扫就是另一个单据了」。
           //   · 其他领料 → 其他出库单 OTHER_OUT(扣库存;三问确认时用户勾的就是这条)

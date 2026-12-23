@@ -3,9 +3,9 @@
     <strong>{{ line.物料名称 }} · {{ line.物料编码 }}</strong>
     <div class="oib-meta">{{ line.规格型号 }} {{ tt('待发') }} {{ fmtQty(line.待发数量) }} {{ line.计量单位 }}</div>
     <label class="oib-row">
-      <b>{{ tt('本轮数量') }}</b>
+      <b>{{ tt('本次出库数量') }}</b>
       <el-input v-model="quantity" ref="amount" size="large" inputmode="decimal" placeholder="0"
-        :aria-label="tt('本轮数量')" @focus="$event.target.select()" />
+        :aria-label="tt('本次出库数量')" @focus="$event.target.select()" />
       <span>{{ line.计量单位 }}</span>
     </label>
     <p v-if="quantity && validation" class="oib-warn" role="alert">{{ tt(validation) }}</p>
@@ -31,17 +31,8 @@
         <p class="oib-warn">{{ tt('手选仓库后请核对批号和实际库存') }}</p>
       </template>
       <template v-else-if="rows.length">
-        <div class="oib-batch oib-meta">
-          <span>{{ tt('仓库及批号') }}</span><span>{{ tt('现存量') }}</span><span>{{ tt('本轮数量') }}</span>
-        </div>
-        <label v-for="(row, i) in allocation.rows" :key="i" class="oib-batch">
-          <span>
-            <input type="checkbox" :checked="row.checked" @change="toggle(i, $event.target.checked)" />
-            {{ row.warehouse }} · {{ row.lot || tt('无批次') }}
-            <b v-if="batch && row.lot === batch">{{ tt('扫到') }}</b>
-          </span>
-          <span>{{ fmtQty(row.avail) }}</span><b>{{ fmtQty(row.qty) }}</b>
-        </label>
+        <OtherPickBatchTable :sel-rows="allocation.rows" @check="toggle"
+          @all="on => selectBatches(rows.map(() => on))" />
         <p v-if="!validation && !draft" class="oib-warn">{{ tt('请先选择发料仓库或批次') }}</p>
         <p v-else-if="allocation.rows.some(r => r.qty > r.avail)" class="oib-warn">{{ tt('原分配超过当前库存，请核对。') }}</p>
         <p v-else-if="draft && allocation.shortage > 0" class="oib-warn">
@@ -55,7 +46,7 @@
       <el-button size="large" @click="$emit('cancel')">{{ tt('取消') }}</el-button>
       <el-button v-if="error" size="large" @click="load">{{ tt('重试') }}</el-button>
       <el-button size="large" type="primary" :disabled="!draft || loading" @click="$emit('save', draft)">
-        {{ tt('确认数量') }}
+        {{ tt(previous ? '确认数量' : '加入清单') }}
       </el-button>
     </div>
   </div>
@@ -67,6 +58,7 @@ import request from '@core/request'
 import { errMsg, unwrapStrict } from '@core/panel-engine'
 import { tt } from '@/i18n'
 import { fmtQty } from '@/business/mobilePick'
+import OtherPickBatchTable from './OtherPickBatchTable.vue'
 import { allocateSelection, issueAllocation, issueQuantityError, issueSelection } from './otherPickIssue'
 
 const props = defineProps({
@@ -147,7 +139,10 @@ onMounted(() => {
 </script>
 
 <style scoped>
-.oib { border-color: var(--el-color-primary-light-5); }
+.oib {
+  padding: 12px; margin-bottom: 12px; border: 1px solid var(--el-color-primary-light-5);
+  border-radius: 8px; background: var(--el-bg-color); scroll-margin-top: 54px;
+}
 .oib-row { display: flex; gap: 8px; justify-content: space-between; align-items: center; margin-top: 10px; }
 .oib-row :deep(.el-input) { flex: 1; min-width: 90px; }
 .oib :deep(.el-input__inner) { font-size: 16px; }
@@ -156,9 +151,5 @@ onMounted(() => {
 .oib p { margin: 8px 0 0; font-size: 13px; }
 .oib-meta { margin-top: 4px; color: var(--el-text-color-secondary); font-size: 13px; }
 .oib-warn { color: var(--el-color-warning-dark-2); }
-.oib-batch { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 6px; align-items: center; text-align: right; }
-.oib-batch > :first-child { text-align: left; }
-label.oib-batch { min-height: 44px; border-bottom: 1px solid var(--el-border-color-lighter); cursor: pointer; }
-.oib-batch input { width: 18px; height: 18px; margin: 0; vertical-align: middle; accent-color: var(--el-color-primary); }
-.oib-batch b { color: var(--el-color-primary); }
+.oib-row { flex-wrap: wrap; }
 </style>

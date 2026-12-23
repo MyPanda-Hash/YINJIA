@@ -162,6 +162,7 @@ public final class PagePanelRegistry {
 
     /** 仓库发料，保留既有页面编码和扫码、提交权限。 */
     public static final String MOBILE_PICK = "MOBILE_PICK";
+    public static final String MOBILE_OTHER_PICK_CREATE = "MOBILE_OTHER_PICK_CREATE";
     public static final String MOBILE_OTHER_PICK = "MOBILE_OTHER_PICK";
     public static final String MOBILE_OTHER_RET = "MOBILE_OTHER_RET";
     public static final String MOBILE_MIX_CONFIRM = "MOBILE_MIX_CONFIRM";
@@ -679,6 +680,7 @@ public final class PagePanelRegistry {
 
     /** 手机菜单独立授权，业务数据仍使用原单据面板。 */
     private static final String[][] MOBILE_QUERY = {{"view","可见"},{"query","查询"}};
+    private static final String[][] MOBILE_OTHER_PICK_CREATE_ACTIONS = {{"view","可见"},{"query","查询"},{"create","提交请领"}};
     private static final String[][] MOBILE_ENTRY = {{"view","可见"},{"query","查询"},{"add","新增"}};
     private static final String[][] MOBILE_QUALITY = {{"view","可见"},{"query","查询"},{"add","新增"},{"modify","修改"}};
     private static final String[][] MOBILE_PRINT = {{"view","可见"},{"query","查询"},{"print","打印"}};
@@ -706,6 +708,7 @@ public final class PagePanelRegistry {
             new PagePanelDef(MOBILE_PICK, "仓库发料", "手机扫码", MOBILE_PICK_ACTIONS),
             // 2026-11-18:生产退料从「生产领料」独立出来(只做"已完成 + 已审核"单的扫码退料)
             new PagePanelDef(MOBILE_RETURN, "生产退料", "手机扫码", MOBILE_RETURN_ACTIONS),
+            new PagePanelDef(MOBILE_OTHER_PICK_CREATE, "其他领料申请", "手机扫码", MOBILE_OTHER_PICK_CREATE_ACTIONS),
             new PagePanelDef(MOBILE_OTHER_PICK, "其他领料", "手机扫码", MOBILE_ENTRY),
             new PagePanelDef(MOBILE_OTHER_RET, "其他退料", "手机扫码", MOBILE_ENTRY),
             new PagePanelDef(MOBILE_MIX_CONFIRM, "混料完成确认", "手机扫码", MOBILE_CONFIRM),

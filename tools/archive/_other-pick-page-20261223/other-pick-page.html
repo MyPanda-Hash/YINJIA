@@ -1,0 +1,122 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>其他领料 · 界面验证</title>
+<div id="app"></div>
+<script>
+  // 本页不读取浏览器中的账号、偏好或令牌。Axios 在内存中响应，另用 CDP 禁止访问业务接口。
+  const memory = new Map([['mes_token', 'local-fixture']])
+  Object.defineProperty(window, 'localStorage', {value: {
+    getItem: key => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value),
+    removeItem: key => memory.delete(key),
+  }})
+  window.failures = []
+  addEventListener('error', e => failures.push(e.message))
+  addEventListener('unhandledrejection', e => failures.push(String(e.reason)))
+</script>
+<script type="module">
+import { createApp, h, ref, nextTick } from 'vue'
+import { createPinia } from 'pinia'
+import { createRouter, createMemoryHistory } from 'vue-router'
+import 'element-plus/dist/index.css'
+import '/src/styles/index.css'
+import '/src/styles/skins.css'
+import { useUserStore } from '/src/stores/user.js'
+import { i18n, ensureLocalePack } from '/src/i18n/index.js'
+import request from '/src/core/request.js'
+import { productCardQrText } from '/src/business/print-formats.js'
+import MobileOtherPickCreate from '/src/views/mobile/MobileOtherPickCreate.vue'
+import MobileOtherScan from '/src/views/mobile/MobileOtherScan.vue'
+
+const items = [
+  {物料编码:'YJ-KG-C12',物料名称:'密封圈',规格型号:'Φ20',计量单位:'个'},
+  {物料编码:'YJ-SS-002',物料名称:'弹簧',规格型号:'0.8 mm',计量单位:'个'},
+]
+const dept={id:31,名称:'组装车间'}
+const warehouse={仓库:'材料一仓',仓库编码:'WH01'}
+const options=[warehouse,{仓库:'材料二仓',仓库编码:'WH02'}]
+const stock=options.map((w,i)=>({...w,批号:'PC000'+i,现存量:25,存货编码:items[0].物料编码,
+  存货名称:items[0].物料名称,计量单位:'个',规格型号:'Φ20'}))
+let doc
+window.ops=[]
+window.camera=items.map(i=>productCardQrText({编码:i.物料编码}))
+window.YjNative={
+  scan:()=>queueMicrotask(()=>window.__yjScanResult(window.camera[0],true)),
+  scanMulti:()=>queueMicrotask(()=>window.__yjScanResultMulti(window.camera))
+}
+const role=ref('request')
+const app=createApp({render:()=>role.value==='request' ? h(MobileOtherPickCreate)
+  : h(MobileOtherScan,{side:role.value==='return'?'ret':'pick'})})
+app.use(createPinia()).use(i18n)
+app.use(createRouter({history:createMemoryHistory(),routes:[{path:'/',component:MobileOtherPickCreate}]}))
+app.config.errorHandler=err=>window.failures.push(String(err))
+window.setLang=async lang=>{await ensureLocalePack(lang);i18n.global.locale.value=lang;await nextTick()}
+const user=useUserStore()
+window.viewRole=async kind=>{
+  const maker=kind==='request'
+  user.$patch({token:'local-fixture',isAdmin:false,userInfo:{userName:maker?'A01':'W02',factory:'YJ_TEST'},
+    factory:{code:'YJ_TEST'},pagePerms:{MOBILE_OTHER_PICK_CREATE:maker?'view,query,create':'',
+    MOBILE_OTHER_PICK:maker?'':'view,query,add'}})
+  role.value=kind
+  await nextTick()
+}
+await window.viewRole('request')
+const outs=[]
+request.defaults.adapter=async cfg=>{
+  const action=cfg.url.split('/').at(-1)
+  const body=cfg.data?JSON.parse(cfg.data):{}
+  const reply=data=>({status:200,data:{code:200,data:structuredClone(data)},config:cfg})
+  function check(ok) { if(!ok){window.failures.push(action);throw Error(action)} }
+  if(action==='list')return reply({list:outs})
+  if(action==='depts')return reply([dept,{id:32,名称:'仓库'}])
+  if(action==='myDept')return reply(user.account==='A01'?dept:{id:32,名称:'仓库'})
+  if(action==='material')return reply(items.find(i=>i.物料编码===cfg.params.code))
+  if(action==='mine'||action==='warehouse'){
+    check(action==='warehouse'?user.account==='W02'&&cfg.params.pending:user.account==='A01')
+    const list=doc?[doc]:[]
+    return reply({列表:list,总数:list.length})
+  }
+  if(action==='stock'){check(cfg.params.code===items[0].物料编码);return reply(stock)}
+  if(action==='warehouses')return reply(options)
+  if(action==='queryFormDataList')return reply({list:body.panelCode==='STOCK_PICK'?stock:[],total:2})
+  if(action==='rows')return reply({领料部门:dept.名称,明细:[]})
+  if(action==='enqueue'){window.ops.push(['print',body.领料单号]);return reply({online:true,queued:true})}
+  if(action==='callButton'){
+    check(body.panelCode==='OTHER_OUT' && body.formData.部门==='仓库' && body.formData.detail.items[0].数量===3)
+    window.ops.push(['direct',3])
+    outs.unshift({单据编号:'OO-TEST-002',单据状态:'待审核',行数:1,数量合计:3,部门:'仓库'})
+    return reply({编号:'OO-TEST-002'})
+  }
+  if(action==='create'){
+    check(!doc&&user.account==='A01'&&body.请求标识&&body.部门id===31&&body.明细.length===2&&body.明细[0].数量===10&&body.明细[1].数量===5)
+    doc={id:8,申请单号:'OQ-TEST-008',申请人:'张三',部门:dept.名称,申请时间:'2026-12-23 09:15',版本:'v1',出库单号:[],
+      明细:items.map((item,i)=>({...item,id:81+i,申请数量:body.明细[i].数量,已发数量:0,待发数量:body.明细[i].数量,撤回数量:0}))}
+  }else{
+    check(doc&&body.id===doc.id&&body.版本===doc.版本)
+    const row=doc.明细[0]
+    if(action==='add'){
+      check(user.account==='A01'&&body.明细id===81&&body.数量===2)
+      row.申请数量+=body.数量
+      row.待发数量+=body.数量
+    }else if(action==='issue'){
+      const part=body.明细[0]
+      check(user.account==='W02'&&body.明细.length===1&&part.明细id===81&&part.数量===4&&part.仓库编码==='WH01'&&part.批号==='PC0000'&&body.请求标识)
+      row.已发数量+=part.数量
+      row.待发数量-=part.数量
+      doc.出库单号.push('OO-TEST-001')
+      outs.unshift({单据编号:'OO-TEST-001',单据状态:'待审核',行数:1,数量合计:4,部门:dept.名称})
+    }else if(action==='withdraw'){
+      check(user.account==='A01'&&body.明细id===81&&row.待发数量===8)
+      row.撤回数量+=row.待发数量
+      row.待发数量=0
+    }else check(false)
+    doc.版本+='x'
+  }
+  const r=doc.明细[0]
+  window.ops.push([action,r.申请数量,r.已发数量,r.撤回数量,r.待发数量])
+  return reply(action==='issue'?{申请:doc,出库单号:doc.出库单号[0]}:doc)
+}
+await window.setLang('zh-CN')
+app.mount('#app')
+window.ready=true
+</script>

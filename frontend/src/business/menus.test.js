@@ -367,17 +367,17 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   //   (2026-12-06:「半成品打印」并入「扫码混料」不再单独占菜单 —— 混料提交后自动进那一单的称重/打标页)
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
-    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet',
+    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPickCreate', 'mobileOtherPick', 'mobileOtherRet',
       'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileFrameLabel', 'mobileWoBomSheet', 'mobileSemiPick', 'mobileReport', 'mobileFinishPick', 'mobileFinishMove', 'mobileFinishLabel', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
-    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'MOBILE_OTHER_PICK', 'MOBILE_OTHER_RET',
+    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'MOBILE_OTHER_PICK_CREATE', 'MOBILE_OTHER_PICK', 'MOBILE_OTHER_RET',
       'MIX_SCAN', 'MOBILE_MIX_CONFIRM', 'MOBILE_MIX_QUERY', 'MOBILE_FRAME_LABEL', 'MOBILE_WO_BOM_SHEET', 'SEMI_PICK', 'MOBILE_REPORT', 'FINISH_PICK', 'FINISH_MOVE', 'FINISH_LABEL', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
-    ['生产领料申请', '仓库发料', '生产退料', '其他领料', '其他退料',
+    ['生产领料申请', '仓库发料', '生产退料', '其他领料申请', '其他领料', '其他退料',
       '扫码混料', '混料完成确认', '混料记录扫码', '灌料打标', '工单物料表', '半成品领料', '工序报工', '成品扫码出库', '扫码调拨仓位', '成品打码', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
-    '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
+    '/panelx/list/MOBILE_OTHER_PICK_CREATE', '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
     '/panelx/list/MOBILE_MIX_SCAN',
     '/panelx/list/MOBILE_MIX_CONFIRM', '/panelx/list/MOBILE_MIX_QUERY',
     '/panelx/list/MOBILE_FRAME_LABEL', '/panelx/list/MOBILE_WO_BOM_SHEET',
@@ -394,7 +394,9 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   assert.equal(RETURN.panelCode, 'MOBILE_RETURN', '生产退料是独立的面板码')
   assert.equal(prod.children.indexOf(RETURN), prod.children.indexOf(
     prod.children.find((c) => c.code === 'mobilePick')) + 1, '生产退料紧跟仓库发料')
-  assert.equal(prod.children.indexOf(OTHER), prod.children.indexOf(RETURN) + 1, '其他领料紧跟生产退料')
+  const REQUEST = prod.children.find((c) => c.code === 'mobileOtherPickCreate')
+  assert.equal(prod.children.indexOf(REQUEST), prod.children.indexOf(RETURN) + 1, '其他领料申请紧跟生产退料')
+  assert.equal(prod.children.indexOf(OTHER), prod.children.indexOf(REQUEST) + 1, '其他领料紧跟其他领料申请')
   assert.equal(prod.children.indexOf(OTHERRET), prod.children.indexOf(OTHER) + 1, '其他退料紧跟其他领料')
 
   // ④ 实验室记录手机登记 = 研发那三张记录表(独立授权，数据回填到同一面板)

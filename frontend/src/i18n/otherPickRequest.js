@@ -1,7 +1,7 @@
 const labels = [
-  ['按工单申请', 'By work order', '指図別申請'],
   ['其他领料申请', 'Other material requests', 'その他の払出依頼'],
-  ['可连续添加多种物料，无需关联工单。提交后由仓库发料。', 'Scan one or more materials without a work order. The warehouse will issue them after you submit.', '作業指図なしで複数の資材を続けて追加できます。申請後、倉庫が払い出します。'],
+  ['没有查询其他领料申请的权限', 'You do not have permission to view other material requests.', 'その他の払出依頼を照会する権限がありません。'],
+  ['扫入所需物料，填好数量后一起提交。', 'Scan materials, enter the quantities and submit them together.', '必要な資材をスキャンし、数量を入力してまとめて申請してください。'],
   ['正在查询物料', 'Looking up materials…', '資材を検索中…'],
   ['扫码或输入编码', 'Scan or type code', '読取または入力'],
   ['领料部门', 'Requesting department', '依頼部門'],

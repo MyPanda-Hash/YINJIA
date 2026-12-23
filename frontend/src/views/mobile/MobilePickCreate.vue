@@ -7,25 +7,11 @@
         <span v-if="baseUrl" class="mp-base" :title="baseUrl">{{ baseUrl }}</span>
       </div>
       <!-- 刷新(2026-11-01):keep-alive 下"已开单/未开单"不会自己更新,靠它拉最新 -->
-      <el-button class="mp-refresh" size="small" :loading="otherMode ? otherPage?.loading : listLoading"
-        :disabled="pageLocked" @click="refreshAll">
+      <el-button class="mp-refresh" size="small" :loading="listLoading" :disabled="busy" @click="refreshAll">
         {{ tt('刷新') }}
       </el-button>
     </div>
 
-    <div class="mp-modes" role="group" :aria-label="tt('生产领料申请')">
-      <button type="button" :aria-pressed="!otherMode" :disabled="pageLocked" @click="otherMode = false">
-        {{ tt('按工单申请') }}
-      </button>
-      <button type="button" :aria-pressed="otherMode" :disabled="pageLocked" @click="otherMode = true">
-        {{ tt('其他领料申请') }}
-      </button>
-    </div>
-    <OtherPickRequest v-show="otherMode" ref="otherPage" :active="otherMode"
-      :key="JSON.stringify([userStore.factory?.code, userStore.account])"
-      :editable="requestControls.editable" :camera="nativeScan || nativeMultiScan" @scan="scanInto" />
-
-    <template v-if="!otherMode">
     <div v-if="errText" class="mp-err mp-err-top">{{ errText }}</div>
     <div v-if="okText" class="mp-ok mp-err-top">{{ okText }}</div>
 
@@ -388,12 +374,11 @@
     <PickCreateKindDialog v-model="kindVisible" :targets="kindTargets" @pick="onKindPicked" />
     <PickRequestDialog v-if="requestTarget" :row="requestTarget" :queued="queuedRequests"
       @saved="requestSaved" @cancel="requestTarget = null" />
-    </template>
   </div>
 </template>
 
 <script setup>
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, nextTick, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, nextTick, ref } from 'vue'
 import request from '@core/request'
 import { unwrapStrict } from '@core/panel-engine'
 import { canDo } from '@core/auth/panelAccess'
@@ -408,7 +393,6 @@ import { toSheetRows, sheetTotals, buildGeneratePayload, appendWorkOrders } from
 import PickCreateKindDialog from './PickCreateKindDialog.vue'
 import PickRequestStatus from './PickRequestStatus.vue'
 import PickRequestDialog from './PickRequestDialog.vue'
-import OtherPickRequest from './OtherPickRequest.vue'
 import { canRequest, inRequestScope } from './pickRequestState'
 import SubstitutionInfo from './SubstitutionInfo.vue'
 
@@ -433,12 +417,6 @@ const statusCard = ref(null)
 const requestTarget = ref(null)
 const requestRefreshing = ref(false)
 const userStore = useUserStore()
-const otherMode = ref(false)
-const otherPage = ref(null)
-const pageLocked = computed(() => otherMode.value ? otherPage.value?.locked : busy.value || kindVisible.value)
-watch(otherMode, other => {
-  if (!other) focusScanNow(() => woInput.value)
-})
 
 /** 明细抽屉(就地查看,不跳页 —— 见 openDoc 注释) */
 const detailOpen = ref(false)
@@ -670,14 +648,9 @@ onMounted(() => {
 })
 
 /** 本页的扫码回调(具名,便于按引用撤销别人的绑定) */
-function onScanResult(code, ok) {
-  if (!ok || !code) return
-  if (otherMode.value) otherPage.value?.addCodes([code])
-  else applyScan(code)
-}
+function onScanResult(code, ok) { if (ok && code) applyScan(code) }
 
 function onScanMultiResult(codes) {
-  if (otherMode.value) return otherPage.value?.addCodes(codes)
   if (busy.value || kindVisible.value) return
   const list = Array.isArray(codes) ? codes : []
   clearMsg()
@@ -722,7 +695,6 @@ let activatedOnce = false
 onActivated(() => {
   bindScan()
   if (!activatedOnce) { activatedOnce = true; return }
-  if (otherMode.value) return otherPage.value?.refresh()
   if (!assemblyQueue.value.length && !detailOpen.value) focusScanNow(() => woInput.value)
   loadWoStatus()
 })
@@ -744,7 +716,6 @@ onBeforeUnmount(() => {
 
 /** 刷新按钮:重拉工单列表并清提示 */
 async function refreshAll() {
-  if (otherMode.value) return otherPage.value?.refresh()
   errText.value = ''
   okText.value = ''
   await Promise.all([loadWoStatus(), loadSheet()])
@@ -760,14 +731,14 @@ async function refreshAll() {
  */
 function scanInto() {
   const yj = (typeof window !== 'undefined') ? window.YjNative : null
+  if (!yj || (typeof yj.scanMulti !== 'function' && typeof yj.scan !== 'function')) {
+    errText.value = tt('调不起相机,请改用输入框扫码枪或手工输入')
+    return
+  }
   try {
     if (typeof yj.scanMulti === 'function') yj.scanMulti()
     else yj.scan()
-  } catch {
-    const message = tt('调不起相机,请改用输入框扫码枪或手工输入')
-    if (otherMode.value) otherPage.value?.scanError(message)
-    else errText.value = message
-  }
+  } catch { errText.value = tt('调不起相机,请改用输入框扫码枪或手工输入') }
 }
 
 function applyScan(code) {
@@ -920,8 +891,6 @@ async function loadWoStatus() {
 </script>
 
 <style scoped>
-@import './otherPickModes.css';
-
 .mp {
   box-sizing: border-box;
   display: flex;
