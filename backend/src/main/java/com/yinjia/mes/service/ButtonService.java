@@ -139,6 +139,8 @@ public class ButtonService {
     private final QcAbnormalOrders abnormalOrders;
     private final MaterialSubstituteService substitutes;
     private final ProductBomApprovalService productBomApprovals;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProductDraftRecovery productRecovery;
     /** 生单现存量(2026-12-15 方案 A):采购入库单自动生单时按 kucun.yl 汇总回填「现存量」 */
     private final StockOnHandService stockOnHand;
 
@@ -252,7 +254,15 @@ public class ButtonService {
             // buttonParam 透传:档案面板保存需客户端声明「本次提交是否覆盖整档」——
             // 见 saveArchive 的误删护栏(2026-10-03:商品面板带筛选保存一次软删 3873 行)。
             case "保存", "提交", "保存新增" -> save(def, formData == null ? new HashMap<>() : formData, true, buttonParam);
-            case "保存为草稿" -> save(def, formData == null ? new HashMap<>() : formData, false, buttonParam);
+            case "保存为草稿" -> {
+                var input = formData == null ? new HashMap<String, Object>() : formData;
+                if ("RD_PROD_INFO".equals(def.code()) && productRecovery != null) {
+                    var recovered = productRecovery.recover(def, currentUserName(), input,
+                            data -> save(def, data, false, buttonParam));
+                    if (recovered != null) yield recovered;
+                }
+                yield save(def, input, false, buttonParam);
+            }
             case "新增流程", "新增" -> save(def, formData == null ? new HashMap<>() : formData, false, buttonParam);
             // 复制单据(2026-11-23 用户口径):把**当前选中的那张单**整单复制成一张**新草稿**,
             //   单号按新单规则重新取(绝不照搬源单号)。动作名用「复制单据」而不是列表页通用的
