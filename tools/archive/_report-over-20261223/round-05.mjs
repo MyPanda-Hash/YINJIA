@@ -1,0 +1,6 @@
+const task = await useTaskSpace('YINJIA 报工超产比例 20261223-1327')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:8096/#/prod/plan/scheduleBoard')
+await page.waitForFunction(()=>document.body.innerText.includes('生产参数设置')||document.body.innerText.includes('无权'))
+console.log((await page.snapshot()).split('\n').filter(l=>/生产参数|工厂|测试库|报错|切换语言/.test(l)).slice(0,8))
+console.log(await page.evaluate(()=>({bar:document.querySelector('.sb-bar')?.innerText,rect:document.querySelector('.settings-button')?.getBoundingClientRect().toJSON()})))

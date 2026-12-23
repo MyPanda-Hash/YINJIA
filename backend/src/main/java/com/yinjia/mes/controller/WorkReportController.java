@@ -4,6 +4,7 @@ import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.MobileWorkReports;
 import com.yinjia.mes.service.ProcessFlow;
+import com.yinjia.mes.service.ProductionSettingsService;
 import com.yinjia.mes.service.QcNgNotice;
 import com.yinjia.mes.service.WorkOrderBomService;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -137,6 +138,7 @@ public class WorkReportController {
         //   路线里有、台账没有的那道照常可报工(`无台账=true`,只是还没派计划线)。
         //   ⚠ 路线查不到明细(空路线 / 编码已作废)⇒ 退回**台账口径**(老行为),不凭空拿 DEFAULT_OPS 凑五道。
         double rowPlSl = num(head.get("排产数量"));
+        double percent = ProductionSettingsService.overPercent(jdbc);
         List<ProcessFlow.Step> flow = ProcessFlow.routeSteps(jdbc, no, rowId, rowPlSl, str(head.get("工艺路线")));
         List<Map<String, Object>> ledger = new ArrayList<>();
         if (!flow.isEmpty()) {
@@ -153,7 +155,7 @@ public class WorkReportController {
                 m.put("实际生产线", lg == null ? "" : lg.getOrDefault("实际生产线", ""));
                 // 路线里有、预排台账里没有 ⇒ 前端照常显示/可选(数量口径来自路线),但不冒充"已排线"
                 m.put("无台账", lg == null);
-                putQtyAndFlow(m, no, rowId, batch, step.op(), step);
+                putQtyAndFlow(m, no, rowId, batch, step.op(), step, ledger.isEmpty(), rowPlSl, percent);
                 ledger.add(m);
             }
         } else {
@@ -166,7 +168,7 @@ public class WorkReportController {
             for (Map<String, Object> lg : ledgerRows.values()) {
                 Map<String, Object> m = new LinkedHashMap<>(lg);
                 String op = String.valueOf(m.get("工序")).trim();
-                putQtyAndFlow(m, no, rowId, batch, op, flowOf.get(op));
+                putQtyAndFlow(m, no, rowId, batch, op, flowOf.get(op), ledger.isEmpty(), rowPlSl, percent);
                 ledger.add(m);
             }
         }
@@ -205,32 +207,25 @@ public class WorkReportController {
      * @param step  该道的按量派生(路线缺失/老单查不到 ⇒ null,此时可加工量按 0 下发)
      */
     private void putQtyAndFlow(Map<String, Object> m, String no, Long rowId, String batch,
-                               String op, ProcessFlow.Step step) {
-        // 口径与 ProcessTaskService.syncOneRowState / WorkOrderListController 完全一致:
-        //   行锚 = scjl.gd_id → plang_pc.plang_id;**草稿期 gd_id 还是 0**(审核时才写),
-        //   所以必须带「批次号」兜底,否则刚报上去的单在页面上看不到(2026-10-21 实测踩到)。
-        // 已报工 = 已审核(wgzt='Y');待审核 = 其余(审核后才会变已报工并推进工序进度)。
-        Double done = jdbc.queryForObject(
-                "SELECT ISNULL(SUM(ISNULL(sl,0)),0) FROM dbo.scjl"
-                        + " WHERE gldh=? AND gxdm=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(wgzt,'N')='Y'"
-                        + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=scjl.gd_id AND pc.plang_id=?)"
-                        + "        OR (ISNULL(gd_id,0)=0 AND ISNULL([批次号],N'')=ISNULL(?,N'')))",
-                Double.class, no, op, rowId, batch);
+                               String op, ProcessFlow.Step step, boolean first, double plan, double percent) {
+        // 已审核量按 ProcessFlow 同一工单行归属。待审只提示，不占额度。
         Double pending = jdbc.queryForObject(
                 "SELECT ISNULL(SUM(ISNULL(sl,0)),0) FROM dbo.scjl"
                         + " WHERE gldh=? AND gxdm=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(wgzt,'N')<>'Y'"
                         + "   AND (EXISTS (SELECT 1 FROM dbo.plang_pc pc WHERE pc.id=scjl.gd_id AND pc.plang_id=?)"
                         + "        OR (ISNULL(gd_id,0)=0 AND ISNULL([批次号],N'')=ISNULL(?,N'')))",
                 Double.class, no, op, rowId, batch);
-        double approved = done == null ? 0 : done;
+        double approved = step == null ? 0 : step.done();
         m.put("已报工", approved);
         m.put("待审核", pending == null ? 0 : pending);
         // 按量流转(2026-11-11):可加工量 = 上一道已审报工折成品 × 本道换算率(首道 = 排产数量×本道换算率);
-        //   剩余可报 = 可加工量 − 已报工(不足 0 记 0)⇒ 工序1 只报 200/500 时,工序2 这里就是 200。
+        double limit = step == null ? 0 : step.reportLimit(first, plan, percent);
         double avail = step == null ? 0 : step.avail();
         m.put("可加工量", round4(avail));
         m.put("在制量", round4(Math.max(avail - approved, 0)));
-        m.put("剩余可报", round4(Math.max(avail - approved, 0)));
+        m.put("允许超产比例", percent);
+        m.put("报工上限", limit);
+        m.put("剩余可报", round4(Math.max(limit - approved, 0)));
         m.put("上道已完", round4(step == null ? 0 : step.availBase()));
     }
 

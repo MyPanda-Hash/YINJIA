@@ -4,12 +4,14 @@ import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ExternalReportAbsorbService;
 import com.yinjia.mes.service.PagePanelRegistry;
 import com.yinjia.mes.service.PanelPermissionService;
+import com.yinjia.mes.service.ProductionSettingsService;
 import com.yinjia.mes.service.ScheduleBoardService;
 import com.yinjia.mes.service.ProcessTaskService;
 import com.yinjia.mes.service.SchedulePreplanService;
 import com.yinjia.mes.service.WorkOrderDayPlanService;
 import com.yinjia.mes.service.WorkOrderTransferService;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -77,6 +79,19 @@ public class ScheduleBoardController {
         this.preplanService = preplanService;
         this.buttons = buttons;
         this.jdbc = jdbc;
+    }
+
+    @GetMapping("/productionSettings")
+    public ApiResult<Map<String, Double>> productionSettings() {
+        perm.requirePanelView(PagePanelRegistry.SCHEDULE_BOARD);
+        return ApiResult.ok(ProductionSettingsService.read(jdbc));
+    }
+
+    @PostMapping("/productionSettings")
+    public ApiResult<Map<String, Double>> saveProductionSettings(@RequestBody Map<String, Object> body) {
+        perm.requirePanelView(PagePanelRegistry.SCHEDULE_BOARD);
+        perm.requireButton(PagePanelRegistry.SCHEDULE_BOARD, "排产");
+        return ApiResult.ok(ProductionSettingsService.save(jdbc, body, currentUser()));
     }
 
     /** 待排产池(已审核·未指派产线);9.29 批次③:车间账号看不到池(池内行无产线 ⇒ 无车间判据)

@@ -1,0 +1,7 @@
+const task = await useTaskSpace('YINJIA 报工超产比例 20261223-1327')
+const page = task.page('p1')
+console.log(await page.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio,visualViewport.scale]))
+console.log(await page.cdp('Page.getLayoutMetrics',{}))
+await page.click('loc=role:menuitem[name="English (en)"]')
+await page.waitForFunction(()=>document.querySelector('.settings-button')?.innerText.includes('Production'))
+console.log((await page.snapshot()).split('\n').filter(l=>/Production settings|Switch language/.test(l)))

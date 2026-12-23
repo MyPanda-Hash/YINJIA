@@ -2,6 +2,8 @@ package com.yinjia.mes.service;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -47,8 +49,12 @@ public final class ProcessFlow {
     /** 浮点容差(数量比较统一用这个) */
     public static final double EPS = 0.0001;
 
-    /** 计划允许超产 1%，后道仍受上道实际流入限制。 */
-    public static final double OVER = 1.01;
+    /** 百分比只加在原计划上。报工数量保留四位，封顶值向下取，不能因四舍五入多报。 */
+    public static double planLimit(double plan, double percent) {
+        if (plan <= 0) return 0;
+        return BigDecimal.valueOf(plan).multiply(BigDecimal.ONE.add(BigDecimal.valueOf(percent).movePointLeft(2)))
+                .setScale(4, RoundingMode.DOWN).doubleValue();
+    }
 
     /**
      * 一道工序的按量派生结果。
@@ -84,15 +90,15 @@ public final class ProcessFlow {
             return full(plSl) ? "已完工" : "已落实";
         }
 
-        /** 含 1% 超产容差的计划上限。零流入时不以计划量替代。 */
-        public double reportCap() {
-            if (avail <= EPS) return 0;
-            return (planQty > EPS ? Math.min(planQty, avail) : avail) * OVER;
-        }
-
-        /** 首道流入来自排产，可用计划容差。后道最多消耗前道实际流入，不能逐道放大。 */
-        double reportLimit(boolean first) {
-            return first ? reportCap() : Math.min(reportCap(), avail);
+        /** 累计报工上限。首道可直接用超产额度，后道还受上一道已审实绩限制。
+         * 成型先按成品上限折整根，避免先把计划进整再乘比例造成二次进整。 */
+        public double reportLimit(boolean first, double plSl, double percent) {
+            if (avail <= 0) return 0;
+            double cap = FormingPlan.cut(op, rate)
+                    ? FormingPlan.qty(op, planLimit(plSl, percent), rate)
+                    : planLimit(first ? Math.min(planQty, avail) : planQty, percent);
+            // 真实流入向下取可录入的四位小数。仅补偿前道除以换算率时的浮点尾差。
+            return first ? cap : Math.min(cap, Math.floor(avail * 10000d + 1e-7) / 10000d);
         }
     }
 
@@ -158,12 +164,15 @@ public final class ProcessFlow {
             double rate = num(line.get("换算率"));
             if (rate <= 0) rate = 1;
             double done = doneByOp == null ? 0 : doneByOp.getOrDefault(op, 0d);
-            double doneBase = FormingPlan.finished(op, done, rate, plSl);
             double availBase = first ? plSl : prevDoneBase;
             double avail = FormingPlan.available(op, availBase, rate, plSl);
             double planQty = ledgerPlan == null ? 0 : ledgerPlan.getOrDefault(op, 0d);
             // 历史成型台账可能仍是半根，不能让报工上限卡住最后一根。
             if (planQty <= 0 || FormingPlan.cut(op, rate)) planQty = FormingPlan.qty(op, plSl, rate);
+            // 一切多的尾根不能凭空多出成品；前道已超产时，按实际流入放行超出的部分。
+            // 成型本身是首道时没有上游，超过原整根计划的实绩按真实切段数流入，再由后道计划封顶。
+            double doneBase = FormingPlan.finished(op, done, rate, first && done <= planQty + EPS ? plSl : 0);
+            if (!first && FormingPlan.cut(op, rate)) doneBase = Math.min(doneBase, availBase);
             out.add(new Step(op, rate, planQty, done, doneBase, availBase, avail, Math.max(avail - done, 0)));
             prevDoneBase = doneBase;
             first = false;
@@ -371,10 +380,10 @@ public final class ProcessFlow {
      */
     public static void assertNoNegativeWip(List<Step> steps, double plSl, String plNo) {
         if (steps == null) return;
-        for (int i = 0; i < steps.size(); i++) {
+        // 首道没有上游可透支。下调比例不应阻止撤回之前合法的报工，只检查真实的工序间流入。
+        for (int i = 1; i < steps.size(); i++) {
             Step s = steps.get(i);
-            // 首道按允许的超产量校验，否则首道合法超产会卡住任意后道的弃审。
-            double available = i == 0 ? s.reportLimit(true) : s.avail();
+            double available = s.avail();
             if (s.done() > available + EPS && s.done() > EPS) {
                 throw new IllegalStateException("不能弃审/作废:工单 " + plNo + " 的「" + s.op()
                         + "」已审报工 " + trim(s.done()) + " 超过可加工量 " + trim(available)

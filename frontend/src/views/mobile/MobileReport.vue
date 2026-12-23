@@ -86,9 +86,7 @@
                 <span>{{ fmt(op.已报工) }} / {{ fmt(op.计划数量) }}</span>
                 <span v-if="Number(op.待审核) > 0" class="mp-op-pending">{{ tt('待审') }} {{ fmt(op.待审核) }}</span>
               </div>
-              <!-- 按量流转(2026-11-11 用户口径):本道能报多少 = **上一道已审完工量**流下来的量,
-                   不是本道的计划量。工序1 计划 500 只报 200 ⇒ 工序2 这里显示"可报 200"。 -->
-              <div class="mp-op-flow" :title="tt('本道可报量 = 上一道已审核完工量(按量流转)')">
+              <div class="mp-op-flow">
                 <span class="mp-op-lb">{{ tt('可报') }}</span> <b>{{ fmt(leftOf(op)) }}</b>
                 <span class="mp-op-avail">{{ tt('可加工量') }} {{ fmt(op.可加工量 || 0) }}</span>
               </div>
@@ -104,8 +102,14 @@
 
           <div class="mp-row mp-qty">
             <span class="mp-qty-label">{{ tt('完工数量') }}</span>
-            <el-input-number v-model="qty" :min="0" :precision="2" :step="1" size="large" controls-position="right" />
+            <el-input-number v-model="qty" :min="0" :precision="4" :step="1" size="large" controls-position="right" />
             <span class="mp-qty-unit">{{ wo ? wo.计量单位 : '' }}</span>
+          </div>
+
+          <div v-if="picked?.报工上限 != null" class="mp-hint">
+            {{ tt('允许超产比例') }} {{ fmt(picked.允许超产比例) }}% ·
+            {{ tt('累计报工上限') }} {{ fmt(picked.报工上限) }} ·
+            {{ tt('本次最多可报') }} {{ fmt(leftOf(picked)) }}
           </div>
 
           <!-- 组装物料(2026-11-01 用户口径):只有「组装」工序有 BOM —— 选中组装时才显示
@@ -207,7 +211,7 @@
          口径:用户填超了**不直接提交**,弹窗把三件事讲完就够 ——
            ① 本次最多可报 X(大数字);
            ② 你填了 Y(超出 Z);
-           ③ 一句算式:`可报 = 上一道「成型」已审完工 1200 − 本道已报 1100 = 100` + 一句"不能超过上一道实际产出"。
+           ③ 显示累计上限和已报数量，后道同时显示上道流入量。
          手机适配:弹窗宽度 92% / 最大 420px、大字号大按钮;样式放在下方**非 scoped** 的 .mp-cap-dlg 里
          (el-dialog 是 append-to-body,scoped 样式够不到)。 -->
     <el-dialog v-model="cap.visible" :title="tt('报工数量超出可报上限')" class="mp-cap-dlg" width="92%"
@@ -222,16 +226,10 @@
           {{ tt('你填了') }} <b>{{ fmt(cap.qty) }}</b>（{{ tt('超出') }} <b class="mp-cap-over">{{ fmt(cap.overBy) }}</b>）
         </div>
         <div class="mp-cap-formula">
-          <template v-if="cap.isFirst">
-            {{ tt('可报 = 本道排产') }} {{ fmt(cap.avail) }} − {{ tt('本道已报') }} {{ fmt(cap.reported) }} = {{ fmt(cap.max) }}
-          </template>
-          <template v-else>
-            {{ tt('可报 = 上一道') }}「{{ tt(opLabel(cap.prevOp)) }}」{{ tt('已审完工') }} {{ fmt(cap.avail) }}
-            − {{ tt('本道已报') }} {{ fmt(cap.reported) }} = {{ fmt(cap.max) }}
-          </template>
+          {{ tt('累计报工上限') }} {{ fmt(cap.limit) }} · {{ tt('本道已报') }} {{ fmt(cap.reported) }}
         </div>
-        <div class="mp-cap-tip">
-          {{ cap.isFirst ? tt('首道工序按排产数量封顶。') : tt('本道只能报上一道工序真正流下来的量,不能超过它。') }}
+        <div v-if="!cap.isFirst" class="mp-cap-tip">
+          {{ tt('上道折算流入量') }} {{ fmt(cap.avail) }}（{{ tt(opLabel(cap.prevOp)) }}）
         </div>
       </div>
       <template #footer>
@@ -292,7 +290,7 @@ import request from '@core/request'
 import { tt } from '@/i18n'
 import { parseWorkOrderCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
-import { reportCapInfo, isOverCapMessage, conciseReportError } from '@/business/reportCap'
+import { leftOf, defaultReportQty, reportCapInfo, isOverCapMessage, conciseReportError } from '@/business/reportCap'
 import { useUserStore } from '@/stores/user'
 
 const userStore = useUserStore()
@@ -343,17 +341,6 @@ const pct = (op) => {
   if (plan <= 0) return 0
   return Math.min(100, Math.round((done / plan) * 100))
 }
-/**
- * 本道**剩余可报量**(按量流转,2026-11-11):后端 ProcessFlow 派生 = 可加工量 − 已报工。
- * 可加工量 = 上一道已审完工量折算到本道(首道 = 排产数量折算),所以后道只能报前道真正流下来的量。
- * 老接口没有该字段时退回历史口径(计划量 − 已报工),保证不崩。
- */
-const leftOf = (op) => {
-  if (!op) return 0
-  if (op.剩余可报 !== undefined && op.剩余可报 !== null) return Math.max(Number(op.剩余可报) || 0, 0)
-  return Math.max((Number(op.计划数量) || 0) - (Number(op.已报工) || 0), 0)
-}
-
 /** 工序中文名(库里就是「成型/切炭/组装」;切炭不要写成"切碳") */
 function opLabel(name) {
   return String(name || '').trim() || '—'
@@ -372,41 +359,14 @@ const bomRows = computed(() => {
   }))
 })
 const canSubmit = computed(() => mayReport.value && !!wo.value && !!picked.value && Number(qty.value) > 0 && !busy.value)
-/**
- * 提交按钮下方的一行提示(2026-11-13 简化文案;真正提交超量时弹窗说明):
- * 优先口径 = `可报 = 上一道已审完工 − 本道已报`(按量流转,见 business/reportCap.js)。
- */
+const selectedCap = computed(() => reportCapInfo(ops.value, pickedOp.value, qty.value))
 const submitHint = computed(() => {
-  if (!picked.value) return tt('请先选择工序')
-  if (!(Number(qty.value) > 0)) return tt('请填写完工数量')
-  const info = reportCapInfo(ops.value, pickedOp.value, qty.value)
-  const left = Math.max(Number(leftOf(picked.value)) || 0, 0)
-  if (left <= 0) {
-    return info && info.isFirst
-      ? tt('本道计划量已报完,暂不能报工')
-      : tt('上一道工序还没有已审核完工,本道暂不能报工')
-  }
-  if (Number(qty.value) > left + 0.0001) return tt('本次最多可报') + ' ' + fmt(left)
-  return ''
+  const info = selectedCap.value
+  if (!info) return tt('请先选择工序')
+  if (info.max <= 0 || info.over) return tt('本次最多可报') + ' ' + fmt(info.max)
+  return info.qty > 0 ? '' : tt('请填写完工数量')
 })
 
-/** 打开「超出可报上限」弹窗(前端预检 + 后端 409 兜底共用) */
-function openCapDialog(info) {
-  if (!info) {
-    const op = picked.value || {}
-    info = {
-      op: String(op.工序 || ''),
-      prevOp: '',
-      isFirst: true,
-      plan: Number(op.计划数量) || 0,
-      avail: Number(op.可加工量) || 0,
-      reported: Number(op.已报工) || 0,
-      max: Math.max(Number(leftOf(op)) || 0, 0),
-      qty: Number(qty.value) || 0,
-    }
-  }
-  cap.value = { ...info, visible: true, over: true, overBy: Math.max((Number(info.qty) || 0) - (Number(info.max) || 0), 0) }
-}
 /** 「改为 X」:把完工数量改成可报上限(不自动提交,让人自己再确认一次) */
 function applyCapMax() {
   qty.value = Math.round((Number(cap.value.max) || 0) * 10000) / 10000
@@ -544,13 +504,12 @@ async function loadWo(line, correctionOp = '') {
     // 默认选中「当前工序」,没有就选第一道还有可报量的
     const cur = String(wo.value?.当前工序 || '').trim()
     const hit = ops.value.find((o) => o.工序 === (correctionOp || cur))
+      || ops.value.find((o) => defaultReportQty(o) > 0)
       || ops.value.find((o) => leftOf(o) > 0)
       || ops.value[0]
     if (hit) {
       pickedOp.value = hit.工序
-      // 数量默认 = **本道剩余可报**(按量流转:上一道流下来多少就只能报多少)
-      const left = leftOf(hit)
-      qty.value = !correctionOp && left > 0 ? Math.round(left * 10000) / 10000 : 0
+      qty.value = correctionOp ? 0 : defaultReportQty(hit)
     }
     // 品质提示(2026-12-04):扫码/查完工单即弹「是否继续生产」;同一工单行只弹一次,不阻断
     const wkey = `${wo.value?.工单号 || ''}#${wo.value?.工单行号 || 0}`
@@ -570,9 +529,7 @@ async function loadWo(line, correctionOp = '') {
 
 function pickOp(op) {
   pickedOp.value = op.工序
-  // 数量默认 = 本道剩余可报(按量流转:计划量在这里不再等于可报量)
-  const left = leftOf(op)
-  qty.value = left > 0 ? Math.round(left * 10000) / 10000 : 0
+  qty.value = defaultReportQty(op)
 }
 
 /** 品质弹窗「继续报工」:只关弹窗 —— 系统本就不阻断,照常选工序/填数量/提交 */
@@ -584,8 +541,8 @@ function continueAfterNg() {
 async function submit() {
   if (!canSubmit.value) return
   // ① 前端先拦:超量不必等后端 409 —— 弹窗直接讲清"最多能报多少 + 为什么"(2026-11-13 用户口径)
-  const info = reportCapInfo(ops.value, pickedOp.value, qty.value)
-  if (info && info.over) { openCapDialog(info); return }
+  const info = selectedCap.value
+  if (info?.over) { cap.value = { ...info, visible: true }; return }
   saving.value = true
   errText.value = ''
   try {
@@ -610,7 +567,13 @@ async function submit() {
     // ② 后端兜底(并发/别人先报了):超量类错误同样走弹窗;其它错误只弹一句人话,不挂长横幅
     const msg = e?.response?.data?.message || e?.message || ''
     if (isOverCapMessage(msg)) {
-      openCapDialog(reportCapInfo(ops.value, pickedOp.value, qty.value))
+      // 其他人可能刚刚报工，重新核对原工单行，避免按过期余量建议再次提交。
+      const line = wo.value.工单行号
+      woText.value = wo.value.工单号
+      await loadWo(line, info.op)
+      if (pickedOp.value === info.op) qty.value = info.qty
+      if (selectedCap.value?.over) cap.value = { ...selectedCap.value, visible: true }
+      else openErrorDialog(conciseReportError(msg, tt('提交报工失败')))
     } else {
       openErrorDialog(conciseReportError(msg, tt('提交报工失败')))
     }
@@ -721,7 +684,7 @@ async function submit() {
   margin-top: 4px; font-size: 11px; color: var(--el-text-color-secondary);
 }
 .mp-op-pending { color: var(--el-color-warning); }
-/* 按量流转(2026-11-11):本道可报量 = 上一道已审核完工量流下来的量 —— 现场一眼看到"还能报多少" */
+/* 可报量和可加工量分开显示，首道可用超产额度，后道还受流入量限制。 */
 .mp-op-flow {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px;
   margin-top: 3px; font-size: 11px; color: var(--el-text-color-secondary);

@@ -36,7 +36,9 @@ test('① 报工上下文按工艺路线列工序,台账只补线别/状态', ()
   assert.match(ctrl, /if \(!flow\.isEmpty\(\)\) \{[\s\S]*?\} else \{[\s\S]*?ProcessFlow\.steps\(jdbc, no, rowId, rowPlSl/)
   // 每道都下发「可加工量/剩余可报」,前端据此定默认数量(与报工闸门同源)
   assert.match(ctrl, /m\.put\("可加工量", round4\(avail\)\)/)
-  assert.match(ctrl, /m\.put\("剩余可报", round4\(Math\.max\(avail - approved, 0\)\)\)/)
+  assert.match(ctrl, /step\.reportLimit\(first, plan, percent\)/)
+  assert.match(ctrl, /m\.put\("报工上限", limit\)/)
+  assert.match(ctrl, /m\.put\("剩余可报", round4\(Math\.max\(limit - approved, 0\)\)\)/)
 })
 
 test('② ProcessFlow.routeSteps 不做 DEFAULT_OPS 兜底', () => {

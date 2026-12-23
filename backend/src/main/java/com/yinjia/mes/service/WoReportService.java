@@ -15,7 +15,7 @@ import java.util.Map;
  *     (gd_id/gldh 锚定 plang_pc;产线/批次/客户/产品等镜像自 plang×plang_pc)——**不再另插新行**;</li>
  * <li>弃审 hook:wgzt 回空、wgsj 置空、jc_no 保留(历史留痕,不再软删);
  *     已有入库回写(post_no)的拒绝弃审;</li>
- * <li>守卫(plang 口径):工单存在·未结案·已排产;工序封顶(本工序已报+本次 ≤ Σ排产)。</li></ul>
+ * <li>守卫(plang 口径):工单存在·未结案·已排产；本工序已报+本次不超过全局比例和实际流入确定的上限。</li></ul>
  * wo_report 停用为遗留表。参考库关联:scjl.gd_id=plang_pc.id、gldh=pl_no(docs 盘点 §2.3/§3.2)。
  */
 @Service
@@ -405,11 +405,13 @@ public class WoReportService {
             if (closed != null && closed > 0) throw new IllegalStateException("工单 " + wo + " 已结案,不能报工");
             throw new IllegalStateException("工单 " + wo + " 未排产,不能报工(先在快速排产排入产线)");
         }
-        // ③ 计划可超 1%，后道还要受上游实际已审量限制。只有无法识别工序顺序的旧单回落到本行计划。
+        // ③ 提交和审核均重新读取本账套参数。只有无法识别工序顺序的旧单回落到本行计划。
         double rowPl = num(t.get("pl_sl"));
         Object rowIdObj = t.get("plang_id");
         Long plangRowId = rowIdObj == null ? null : ((Number) rowIdObj).longValue();
-        double cap = curStep == null ? rowPl * ProcessFlow.OVER : curStep.reportLimit(opIdx == 0);
+        double percent = ProductionSettingsService.overPercent(jdbc);
+        double cap = curStep == null ? ProcessFlow.planLimit(rowPl, percent)
+                : curStep.reportLimit(opIdx == 0, rowPl, percent);
         // 当前报工不重复计入。空批次不能用来关联同单号下的其他行。
         Double opSum = jdbc.queryForObject(
                 "SELECT ISNULL(SUM(ISNULL(s.sl,0)),0) FROM dbo.scjl s JOIN dbo.plang p ON p.pl_no=s.gldh"
@@ -419,7 +421,7 @@ public class WoReportService {
         if (cap <= 0) {
             throw new IllegalStateException("工序[" + op + "]没有有效计划数量,不能报工");
         }
-        if (reported + qty > cap + ProcessFlow.EPS) {
+        if (reported + qty > cap + 1e-8) {
             // 2026-11-13 用户口径「报工提示文案要简洁明了」(手机端):原来一句话套四层括号
             //   (上限 1200(本道可加工量 1200,来自上一道已审完工折成品 1200),允许至 1212;已报 1100,本次 200),
             //   现场读不懂。改成一眼能算的短句:
@@ -427,7 +429,7 @@ public class WoReportService {
             //   后道再补一句「上一道已审完工 1200」说明这个上限是从哪来的(前面卡住的是上一道的实际产出)。
             double left = Math.max(cap - reported, 0);
             String fromDesc = "";
-            if (curStep != null && curStep.availBase() < rowPl - ProcessFlow.EPS) {
+            if (opIdx > 0 && curStep != null && curStep.avail() <= cap + ProcessFlow.EPS) {
                 fromDesc = ",可加工量 " + trimQty(curStep.avail()) + " 来自上一道已审完工 " + trimQty(curStep.availBase());
             }
             throw new IllegalStateException("报工数量超出可报上限:本道最多可报 " + trimQty(left)

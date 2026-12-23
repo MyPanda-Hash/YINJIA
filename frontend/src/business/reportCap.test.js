@@ -1,6 +1,35 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reportCapInfo, isOverCapMessage, conciseReportError, CAP_EPS } from './reportCap.js'
+import { defaultReportQty, leftOf, reportCapInfo, isOverCapMessage, conciseReportError, CAP_EPS } from './reportCap.js'
+
+test('首道允许超产 3%，计划内默认量不含额外 15，达标后手动可报', () => {
+  const op = { 工序: '成型', 计划数量: 500, 可加工量: 500, 允许超产比例: 3, 报工上限: 515, 已报工: 490, 剩余可报: 25 }
+  assert.equal(defaultReportQty(op), 10)
+  assert.equal(leftOf(op), 25)
+  const done = { ...op, 已报工: 500, 剩余可报: 15 }
+  assert.equal(defaultReportQty(done), 0)
+  assert.equal(reportCapInfo([done], '成型', 15).over, false)
+  assert.equal(reportCapInfo([done], '成型', 16).overBy, 1)
+  assert.equal(leftOf({ ...done, 已报工: 505, 剩余可报: 10 }), 10)
+})
+
+test('四位小数回填不向上突破上限，也不因浮点减法少填', () => {
+  const op = { 计划数量: 500, 已报工: 499.9999, 报工上限: 515, 剩余可报: 15.00019 }
+  assert.equal(defaultReportQty(op), 0.0001)
+  assert.equal(leftOf(op), 15.0001)
+})
+
+test('后道按最终上限，流入不足或流入超计划都不会多报', () => {
+  const op = { 工序: '组装', 计划数量: 500, 允许超产比例: 3, 已报工: 490 }
+  const low = { ...op, 可加工量: 492, 报工上限: 492, 剩余可报: 2 }
+  assert.equal(defaultReportQty(low), 2)
+  assert.equal(reportCapInfo([{ 工序: '切炭' }, low], '组装', 3).over, true)
+  const high = { ...op, 可加工量: 550, 报工上限: 515 }
+  assert.equal(leftOf(high), 25)
+  assert.equal(defaultReportQty(high), 10)
+  assert.equal(leftOf({ ...high, 已报工: 515, 剩余可报: 0 }), 0)
+  assert.equal(leftOf({ ...op, 可加工量: 550, 报工上限: 0 }), 0)
+})
 
 // 现场数据(2026-11-13,GD-2026-11-0012 行3,截图):成型 600/2500,装箱 1100/5000,
 //   装箱可加工量 1200(上一道成型已审完工折成品),装箱可报 = 1200 − 1100 = 100

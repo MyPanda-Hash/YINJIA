@@ -28,13 +28,14 @@ public final class FormingPlan {
     }
 
     public static double qty(String op, double base, double rate) {
-        return cut(op, rate) ? roots(BigDecimal.valueOf(base), rate).doubleValue() : base * rate;
+        // 计算报工上限前保留十进制乘积，避免 100 × 0.29 向下截成 28.9999。
+        BigDecimal amount = BigDecimal.valueOf(base);
+        return (cut(op, rate) ? roots(amount, rate) : amount.multiply(BigDecimal.valueOf(rate))).doubleValue();
     }
 
     /** 前序未全部流入时不提前凑整。最后一根放行时才补齐整根的可报量。 */
     static double available(String op, double input, double rate, double planned) {
-        if (!cut(op, rate)) return input * rate;
-        if (input >= planned) return qty(op, planned, rate);
+        if (!cut(op, rate) || input >= planned) return qty(op, input, rate);
         long n = pieces(rate);
         return n > 0 ? input / n : input * rate;
     }

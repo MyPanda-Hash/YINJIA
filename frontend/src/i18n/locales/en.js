@@ -1,4 +1,6 @@
 /** 自动合并(ours+theirs 词条并集) */
+import { productionSettingsEn } from '../productionSettings.js'
+import { reportLimitsEn } from '../reportLimits.js'
 import { en as workOrderPickTrace } from '../workOrderPickTrace.js'
 import { en as scheduledBom } from '../scheduledBom.js'
 import { en as otherPickRequest } from '../otherPickRequest.js'
@@ -206,6 +208,8 @@ export default {
     '配方工艺': 'Formula engineering',
     '不限制产品，排除项优先': 'All products unless excluded',
     '仅限原物料与替代物料单位相同。可替代产品留空表示不限，不可替代产品优先。': 'Units must match. Leave allowed products blank for all products. Exclusions take priority.',
+    ...productionSettingsEn,
+    ...reportLimitsEn,
     ...workOrderPickTrace,
     ...scheduledBom,
     ...otherPickRequest,

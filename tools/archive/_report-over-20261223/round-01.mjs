@@ -1,0 +1,5 @@
+const task = await createTaskSpace('YINJIA 报工超产比例 20261223-1327')
+const page = task.page('p1')
+await page.goto('http://127.0.0.1:8096/#/prod/plan/scheduleBoard')
+await page.waitForFunction(()=>document.querySelectorAll('input').length>0)
+console.log((await page.snapshot()).slice(0,1200))

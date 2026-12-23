@@ -1,0 +1,6 @@
+const task = await useTaskSpace('YINJIA 报工超产比例 20261223-1327')
+const page = task.page('p1')
+await page.click('loc=role:button[name="改为 15"]')
+await page.waitForFunction(()=>Number(document.querySelector('.mp-qty input')?.value)===15)
+console.log(await page.evaluate(()=>[document.querySelector('.mp-qty input').value,document.querySelector('.mp-warn')?.innerText,document.querySelector('.mp-submit button').disabled]))
+await page.cdp('Emulation.clearDeviceMetricsOverride',{})
