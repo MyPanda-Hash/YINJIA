@@ -97,6 +97,30 @@ test('同日报工按产品分组，保留前导零，同人多笔累加，不�
   assert.deepEqual(result.rows.find(g => !g.product).people, [{ name: '', qty: 0 }])
 })
 
+test('跨页按天汇总同产品各人的所有工单和工序，产品总量等于当天个人合计之和', async () => {
+  const list = [
+    { ...row(1, 100, '张三', 'A001', '2026-12-23 08:00:00'), 工单号: 'W1', 工序: '切割' },
+    row(2, 150, '李四', 'A001', '2026-12-23'),
+    row(3, 300, '张三', 'A002', '2026-12-23'),
+    ...Array.from({ length: 997 }, (_, i) => row(i + 4, 1, '张三', 'A001', '2026-12-22')),
+    { ...row(1001, 200, '张三', 'A001', '2026-12-23 23:59:59'), 工单号: 'W2', 工序: '组装' },
+  ]
+  const query = ({ pageNo, pageSize }) => ({
+    list: list.slice((pageNo - 1) * pageSize, pageNo * pageSize),
+    totalSize: list.length, sums: { 报工数量: 1747 },
+  })
+  const result = await loadWorkSummary(query)
+  assert.deepEqual(result.rows.map(g => [g.date, g.product, g.total, g.people]), [
+    ['2026-12-23', 'A001', 450, [{ name: '李四', qty: 150 }, { name: '张三', qty: 300 }]],
+    ['2026-12-23', 'A002', 300, [{ name: '张三', qty: 300 }]],
+    ['2026-12-22', 'A001', 997, [{ name: '张三', qty: 997 }]],
+  ])
+  assert.equal(result.total, 1747)
+  await assert.rejects(loadWorkSummary(p => ({
+    ...query(p), sums: { 报工数量: p.pageNo === 1 ? 1746 : 1747 },
+  })), /total changed/)
+})
+
 test('从第一页开始跨页汇总，复用已查询条件及表头筛选，按未筛选总数校验服务端合计', async () => {
   const params = { panelCode: 'WO_REPORT_LIST', condition: { 开始日期: '2026-12-01' },
     keyword: '001', advFilters: [{ field: '工序', op: '=', value: '切炭' }], pageNo: 5, pageSize: 50 }

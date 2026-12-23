@@ -1,0 +1,5 @@
+const task = await createTaskSpace('报工日汇总-20261223-1320')
+const page = task.page('p1')
+await page.goto('http://localhost:5173/#/panelx/list/WO_REPORT_LIST')
+await page.waitForFunction(()=>document.querySelector('.report-count, input[type=password]'),undefined,{timeout:30000})
+console.log((await page.snapshot()).split('\n').filter(x=>/报工汇总|登录|共 .*条/.test(x)).slice(0,6))
