@@ -211,9 +211,7 @@ export function sheetHtml(sheet, rows, opts = {}) {
     + '</div>'
 
   if (opts && opts.preview) return SHEET_CSS + PREVIEW_CSS + '<div class="wbs-wrap">' + inner + '</div>'
-  // 组装表横打，为子件规格和计量单位留足宽度。与车间代理一样只看原始列键。
-  const paper = codeKey === '子件编码' ? 'A4L' : 'A4'
-  return `<style>${paperCss(paper)}</style>` + SHEET_CSS + inner
+  return `<style>${paperCss('A4')}</style>` + SHEET_CSS + inner
 }
 
 // 工单码带行时不回退到全单；手输单号则保留当前整单选行流程。

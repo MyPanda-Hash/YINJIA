@@ -185,15 +185,15 @@ test('sheetHtml:空明细给「（无明细）」而不是空白表格', () => {
   assert.ok(blank.includes('（无明细）'))
 })
 
-test('组装物料表横打、混料物料表纵打，切换语言和页签不影响方向', () => {
-  for (const [sheet, key, orientation] of [
-    [asmSheet(), '子件编码', 'landscape'],
-    [mixSheet(), '物料编号', 'portrait'],
+test('组装和混料物料表均用 A4 纵向打印，切换语言和页签不影响方向', () => {
+  for (const [sheet, key] of [
+    [asmSheet(), '子件编码'],
+    [mixSheet(), '物料编号'],
   ]) {
     const rows = [{ 行序: '1', [key]: 'X' }]
     const t = () => 'Translated'
     const print = sheetHtml(sheet, rows, { t })
-    assert.deepEqual(print.match(/@page\{size:A4 \w+/g), [`@page{size:A4 ${orientation}`])
+    assert.deepEqual(print.match(/@page\{size:A4 \w+/g), ['@page{size:A4 portrait'])
     const preview = sheetHtml(sheet, rows, { preview: true, t })
     assert.ok(!preview.includes('@page'), '预览不该带 @page(会影响整页打印)')
     assert.ok(preview.includes('wbs-wrap'))

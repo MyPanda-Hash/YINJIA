@@ -98,7 +98,7 @@ if ($PSVersionTable.PSVersion.Major -lt 3) {
     . $compatFile
 }
 
-$AgentVersion = '1.2.9'
+$AgentVersion = '1.2.10'
 $script:UseSystemProxy = $false   # 默认直连;配置 true 才走系统代理(2026-12-07)
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $RunName = 'YinjiaMesPrintAgent'
@@ -1236,7 +1236,7 @@ function Send-SemiLabelsToPrinter {
 
 function Send-TableSheetToPrinter {
     <#
-      工单物料表 —— A4「通用表格」纸面(2026-12-11),组装物料表 / 混料物料表共用。
+      工单物料表 —— A4 纵向「通用表格」纸面(2026-12-11),组装物料表 / 混料物料表共用。
 
       为什么要单独一个函数(而不复用 Send-MixSheetToPrinter):
         · 《成型配料记录》是**固定 17 列**的纸样:列宽写死在代码里、A4 横打;
@@ -1247,10 +1247,10 @@ function Send-TableSheetToPrinter {
 
       版式(纸面契约见 docs/development/工单物料表扫码与打印-20261211.md 第一节 5):
         标题(居中,17pt 粗体,缺省「物料表」)
-        抬头:两列网格(左列 x=40 / 右列纵向 x=420、横向 x=591),按 抬头[] 顺序从左到右、从上到下;
+        抬头:两列网格(左列 x=40 / 右列 x=420),按 抬头[] 顺序从左到右、从上到下;
               标签 8.5pt + 值 9pt 画在同一行,值超宽用 Get-CellLines 折行;网格高度按实际占用累加
         身份行:`续页.左`(左端)/ `续页.右`(右对齐),8.5pt,每页都画,下沿 = 表格上边框
-        表头行:列[].标题,按 列[].宽 的相对权重把可用宽(左右各留 40)分完,
+        表头行:列[].标题,按 列[].宽 的相对权重把可用宽 747px(827 - 左右各 40)分完,
                 末列吃余数 ⇒ 正好铺满;表头行高 26px
         数据行:明细[i][列[].键] 取不到就画空;值一律字符串原样画;
                 行高 = 该行各格折行数的最大值 × 14px;同一行内所有格垂直居中
@@ -1311,19 +1311,16 @@ function Send-TableSheetToPrinter {
     $doc.DocumentName = 'YINJIA-MES 物料表'
     $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
 
-    # 组装物料表按稳定的列键识别,不依赖标题或有无二维码。混料及其他表保持纵向。
-    $script:tblLandscape = $false
-    foreach ($column in $Sheet.'列') {
-        if ($column.'键' -eq '子件编码') { $script:tblLandscape = $true; break }
-    }
+    # A4 纵向:PaperKind 取法与同文件 Send-MixSheetToPrinter 一致,只把 Landscape 改成 false。
+    # 左右边距 0 —— 版面几何自己算(可用宽 747 = 827 - 2*40)。
     try {
         $ps = $doc.PrinterSettings.PaperSizes | Where-Object { $_.Kind -eq 'A4' } | Select-Object -First 1
         if (-not $ps) { $ps = $doc.PrinterSettings.PaperSizes | Where-Object { $_.PaperName -match 'A4' } | Select-Object -First 1 }
         if ($ps) { $doc.DefaultPageSettings.PaperSize = $ps }
-        $doc.DefaultPageSettings.Landscape = $script:tblLandscape
+        $doc.DefaultPageSettings.Landscape = $false
         $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins(0, 0, 0, 0)
     } catch {
-        Say ("[WARN] A4 纸张设置失败,按默认纸输出: {0}" -f $_.Exception.Message) 'Yellow'
+        Say ("[WARN] A4 纵版设置失败,按默认纸输出: {0}" -f $_.Exception.Message) 'Yellow'
     }
 
     # 跨页状态一律走 $script:(PrintPage 回调是另一个作用域,局部变量活不到下一页)
@@ -1371,12 +1368,9 @@ function Send-TableSheetToPrinter {
                 return ''
             }
 
-            # PageBounds 已计入横向旋转,按每页实际宽度分栏(1/100 英寸)。
+            # ── 几何:A4 纵向 ≈ 827 × 1169(1/100 英寸);左右各 40 ⇒ 可用宽 747 ──
             $x0 = 40
             $availW = 747
-            if ($script:tblLandscape -and $e.PageBounds.Width -gt (2 * $x0)) {
-                $availW = [int]$e.PageBounds.Width - 2 * $x0
-            }
             $x1 = $x0 + $availW
             $pageH = 1169
             try { if ($e.PageBounds.Height -gt 0) { $pageH = [int]$e.PageBounds.Height } } catch { }
@@ -1402,10 +1396,8 @@ function Send-TableSheetToPrinter {
                     $sn = @($sheet.PSObject.Properties.Name)
                     if ($sn -contains '抬头') { $hdrItems = @($sheet.'抬头') }
                 }
-                # 纵向保留原有 360 + 20 + 367 布局,横向新增宽度两格平分。
-                $leftW = 360 + [int][Math]::Floor(($availW - 747) / 2)
-                $gridX = @($x0, ($x0 + $leftW + 20))
-                $gridW = @($leftW, ($availW - $leftW - 20))
+                $gridX = @(40, 420)
+                $gridW = @(360, 367)
                 $gi = 0
                 while ($gi -lt $hdrItems.Count) {
                     # 先量这一网格行(左右两格)该多高,再画 —— 网格整体高度按实际占用累加
@@ -1476,7 +1468,7 @@ function Send-TableSheetToPrinter {
             }
             $y = $contY + 18
 
-            # ③ 列宽:按 列[].宽 的相对权重把可用宽分完(取整,末列吃余数 ⇒ 正好铺满)
+            # ③ 列宽:按 列[].宽 的相对权重把 747 分完(取整,末列吃余数 ⇒ 正好铺满)
             $cols = @()
             if ($null -ne $sheet) {
                 $sn3 = @($sheet.PSObject.Properties.Name)
@@ -1658,7 +1650,7 @@ function Send-JobSheet {
         [array]$Rows, [string]$Paper, $Sheet = $null,
         [string]$PdfPath = '', [string]$PrinterName = ''
     )
-    # 工单物料表(2026-12-11):纸面.版式 = A4_TABLE ⇒ A4「通用表格」
+    # 工单物料表(2026-12-11):纸面.版式 = A4_TABLE ⇒ A4 纵向「通用表格」
     # (组装物料表 / 混料物料表共用一份)。老的混料单《成型配料记录》没有 `版式` 字段,
     # 仍然走下面那条 Send-MixSheetToPrinter,一个字节不动。
     if ($null -ne $Sheet -and ([string]$Sheet.'版式') -eq 'A4_TABLE') {

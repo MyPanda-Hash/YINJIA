@@ -17,17 +17,14 @@ function Test-TableLayout([bool]$assembly) {
     if ($assembly) {
         $keys = @('行序','二维码','子件编码','子件名称','子件规格','计量单位','标准用量','损耗量','备注')
         $widths = @(5,10,13,19,18,7,9,8,12)
-        $pageRows = @(8,9,9,8)
-        $secondHeaderX=591
-        $qrX=113
     } else {
         $keys = @('行序','二维码','物料编号','物料名称','规格型号','单位','添加比例','标准用量','应配量')
         $widths = @(5,10,13,19,16,6,9,11,11)
-        $pageRows = @(13,14,7)
-        $secondHeaderX=420
-        $qrX=85
     }
-    # 两张表用相同的显示标题，编码列也用译名，方向只能靠键判断。
+    $pageRows = @(13,14,7)
+    $secondHeaderX=420
+    $qrX=85
+    # 两张表使用相同的显示标题和翻译后的列名，均应纵向打印。
     $Sheet = [pscustomobject]@{
         版式='A4_TABLE'
         标题='Material list'
@@ -41,11 +38,11 @@ function Test-TableLayout([bool]$assembly) {
     $Rows = @(1..34 | ForEach-Object { [pscustomobject]@{ 行序=$_; 子件编码='00001'; 物料编号='00001'; 二维码图=$qr } })
     $doc=@{
         PrinterSettings=@{PaperSizes=@(@{Kind='A4';Width=827;Height=1169})}
-        DefaultPageSettings=@{Landscape=(!$assembly)}
+        DefaultPageSettings=@{Landscape=$true}
     }
     & $setup
     $settings=$doc.DefaultPageSettings
-    if ($settings.Landscape -ne $assembly -or $settings.PaperSize.Kind -ne 'A4') {throw "Bad paper settings for $($keys[2])"}
+    if ($settings.Landscape -ne $false -or $settings.PaperSize.Kind -ne 'A4') {throw "Bad paper settings for $($keys[2])"}
     $w=$settings.PaperSize.Width
     $h=$settings.PaperSize.Height
     if ($settings.Landscape) { $w,$h=$h,$w }
