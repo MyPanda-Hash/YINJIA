@@ -287,30 +287,42 @@ public class QcCatalogService {
         return List.copyOf(lots.values());
     }
 
-    /** 审核、跳检和弃审仅刷新入库号，不生成报告或入库单，不改检验结果。 */
+    /** 审核和弃审时核对数量、刷新入库号，不生成报告或入库单。 */
     @Transactional
     public void syncPurchaseIn(String inspNo, String user) {
         if (SelfPurchase.isInspection(jdbc, inspNo)) refreshPurchaseIn(inspNo, user);
     }
 
     private void refreshPurchaseIn(String inspNo, String user) {
-        // 采购自制报告的三项数量只读，检验单是唯一来源。保留空值，拒绝把未检验误写成零合格。
-        jdbc.update("""
+        // 先锁定有差异的报告与审批状态，整单通过后再同步。按报告列精度比较，EXCEPT 区分 NULL 和零。
+        String changes = """
                 ;WITH lots AS (
                     SELECT d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''),h.批次号,N'') AS 批次号,
-                           SUM(COALESCE(d.送检数量,d.数量)) AS 送检数量,
-                           SUM(d.合格数量) AS 合格数量,SUM(d.不合格数量) AS 不合格数量
+                           CAST(SUM(COALESCE(d.送检数量,d.数量)) AS decimal(18,4)) AS 送检数量,
+                           CAST(SUM(d.合格数量) AS decimal(18,4)) AS 合格数量,
+                           CAST(SUM(d.不合格数量) AS decimal(18,4)) AS 不合格数量
                       FROM qc_insp_detail d JOIN qc_insp h ON h.单据编号=d.单据编号
                      WHERE d.单据编号=? AND ISNULL(d.asp_cancel,'N')<>'Y'
                      GROUP BY d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''),h.批次号,N'')
+                ), changed AS (
+                    SELECT r.id, l.送检数量, l.合格数量, l.不合格数量,
+                           s.pending, s.shr, s.archived, s.stopped, s.deleting
+                      FROM qc_self_insp_rec r WITH (UPDLOCK)
+                      JOIN lots l ON r.物料编码=l.物料编码 AND ISNULL(r.主批次,N'')=l.批次号
+                      LEFT JOIN yj_doc_status s WITH (UPDLOCK,HOLDLOCK) ON s.panel_code=? AND s.doc_no=r.单据编号
+                     WHERE r.来源单号=? AND ISNULL(r.asp_cancel,'N')<>'Y' AND ISNULL(s.canceled,'N')<>'Y'
+                       AND EXISTS (SELECT r.送检数量,r.合格数量,r.不合格数量 EXCEPT SELECT l.送检数量,l.合格数量,l.不合格数量)
                 )
-                UPDATE r SET 送检数量=l.送检数量, 合格数量=l.合格数量, 不合格数量=l.不合格数量, asp_user2=?, asp_time2=GETDATE()
-                  FROM qc_self_insp_rec r JOIN lots l ON r.物料编码=l.物料编码 AND ISNULL(r.主批次,N'')=l.批次号
-                 WHERE r.来源单号=? AND ISNULL(r.asp_cancel,'N')<>'Y'
-                   AND EXISTS (SELECT r.送检数量,r.合格数量,r.不合格数量 EXCEPT SELECT l.送检数量,l.合格数量,l.不合格数量)
-                   AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=? AND s.doc_no=r.单据编号
-                                   AND s.canceled='Y')
-                """, inspNo, user, inspNo, SELF_REC_PANEL);
+                """;
+        if (firstValue(changes + """
+                SELECT TOP 1 id FROM changed WHERE pending='Y' OR ISNULL(shr,N'')<>N''
+                    OR archived='Y' OR stopped='Y' OR deleting='Y'
+                """, inspNo, SELF_REC_PANEL, inspNo) != null)
+            throw new IllegalStateException("自制检验报告已锁定，请先将报告恢复为草稿再修改检验数量");
+        jdbc.update(changes + """
+                UPDATE r SET 送检数量=c.送检数量, 合格数量=c.合格数量, 不合格数量=c.不合格数量, asp_user2=?, asp_time2=GETDATE()
+                  FROM qc_self_insp_rec r JOIN changed c ON c.id=r.id
+                """, inspNo, SELF_REC_PANEL, inspNo, user);
         // 同批多行可指向同一入库单。优先取行级占用，历史无占用时用检验明细回填值。
         var rows = jdbc.queryForList("""
                 SELECT DISTINCT d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''), h.批次号) AS 批次号,

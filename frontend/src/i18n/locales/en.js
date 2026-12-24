@@ -2359,6 +2359,7 @@ export default {
     '来料检验单（外部来料）': 'Incoming Inspection (External)',
     '来料检验单（自制）': 'Incoming Inspection (In-house)',
     '自制物料': 'In-house Materials',
+    '自制检验报告已锁定，请先将报告恢复为草稿再修改检验数量': 'The in-house inspection report is locked. Return it to draft before changing inspection quantities.',
     '跳转到该采购入库单': 'Open this purchase receipt',
     '数量由来料检验单带入，请在检验单中修改': 'Quantities come from the incoming inspection sheet. Edit them there.',
     '正在检验中': 'Inspection in Progress',
