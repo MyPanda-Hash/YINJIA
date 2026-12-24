@@ -101,7 +101,7 @@ public class AuthController {
             ApiLogFilter.identity(factory, loginName);
             boolean admin = "Y".equals(u.get("is_admin"));
             // 使用记录:登录成功事件(失败不记);按所选账套记入对应库
-            usageLog.recordLogin(username, String.valueOf(u.get("real_name")), clientIp(request));
+            usageLog.recordLogin(loginName, String.valueOf(u.get("real_name")), clientIp(request));
             Map<String, Object> user = new HashMap<>();
             user.put("userName", u.get("username"));
             user.put("realName", u.get("real_name"));
@@ -130,7 +130,7 @@ public class AuthController {
             user.put("viewAllPanels", panelsWithPerm(admin, u.get("role_id"), "view_all"));
             // 本人自审权限面板(2026-10-28):管理员=全部;普通用户=角色勾了「本人自审」的面板。
             // 前端据此把「审批通过」对提交人本人放开;真闸门 ButtonService.canSelfAudit(同词)。
-            user.put("selfAuditPanels", selfAuditPanelsFull(admin, u.get("role_id"), username));
+            user.put("selfAuditPanels", selfAuditPanelsFull(admin, u.get("role_id"), loginName));
             // 单据面板权限词（2026-11-17 修「规格书批准按钮不见了」）：
             //   pagePerms 只覆盖 PagePanelRegistry 的**页面级虚拟面板**（看板/流程管控那批），
             //   真实单据面板（RD_SPEC_DOC 等）从来不在里面 —— 而 ProductDocListSheet 的
@@ -162,7 +162,7 @@ public class AuthController {
             }
             user.put("canConfigSupplierAccount", admin || canConfigSupplier);
             Map<String, Object> out = new HashMap<>();
-            out.put("token", jwtUtil.generate(username, factory));
+            out.put("token", jwtUtil.generate(loginName, factory));
             out.put("user", user);
             return ApiResult.ok(out);
         } finally {

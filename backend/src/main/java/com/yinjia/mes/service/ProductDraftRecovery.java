@@ -37,7 +37,7 @@ final class ProductDraftRecovery {
     record Permit(String factory, String user, String source, String original, String product,
                   long attachment, long expires) {
         boolean matches(String actor, Map<String,Object> data) {
-            return DataSourceRouter.current().equals(factory) && actor.equals(user)
+            return DataSourceRouter.current().equals(factory) && AccountIdentity.same(actor, user)
                     && source.equals(data.get("编号")) && !original.equalsIgnoreCase(product)
                     && product.equalsIgnoreCase(Objects.toString(data.get("产品编号"), "").trim())
                     && Instant.now().getEpochSecond() < expires;

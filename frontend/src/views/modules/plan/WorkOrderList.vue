@@ -221,7 +221,7 @@
                 :class="{ 'dp-date-cell': !closedOnly }" :title="closedOnly ? null : tt('双击可改排产日期')"
                 @dblclick="!closedOnly && openQuick(row, planToday)">{{ row[col.prop] || '-' }}</span>
           <span v-else-if="col.prop === '请领状态'"
-                :title="[row.请领待办 && tt(row.请领待办), row.请领待办单号, row.请领确认人, row.请领确认时间].filter(Boolean).join(' ')">
+                :title="[row.请领待办 && tt(row.请领待办), row.请领待办单号].filter(Boolean).join(' ')">
             {{ row.请领状态 ? tt(row.请领状态) : '-' }}
           </span>
           <span v-else-if="col.prop === '整单领料'">

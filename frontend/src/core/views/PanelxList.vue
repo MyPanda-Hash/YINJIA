@@ -74,7 +74,7 @@
           <span v-if="cur['批次号']" class="doc-batch" :title="tt('批次号')">{{ tt('批次号') }}: {{ cur['批次号'] }}</span>
           <span v-if="cur['类别']" class="doc-cat">{{ tt(cur['类别']) }}</span>
           <span v-if="cur['单据状态']" class="doc-status" :class="cur['单据状态']">{{ tt(cur['单据状态']) }}</span>
-          <span v-if="hasGeneration && cur['生单状态']" class="doc-status" :class="cur['生单状态']">{{ tt(cur['生单状态']) }}</span>
+          <span v-if="showGenerationStatus && cur['生单状态']" class="doc-status" :class="cur['生单状态']">{{ tt(cur['生单状态']) }}</span>
           <template v-if="!singleDocMode">
             <span class="page-btn" :title="tt('首页')" @click="pageFirst">◁</span>
             <span class="page-btn" :title="tt('上一张')" @click="page(-1)">◀</span>
@@ -380,7 +380,7 @@
             <el-button class="szb-btn szb-fit" size="small" text :disabled="sheetZoomUser === null" @click="sheetZoomFit">{{ tt('适应宽度') }}</el-button>
           </div>
           <DocSheet ref="approvalSheetRef" :head="cur" :fields="headerFields" :editable="draftEditable && !annOn" :attach-can-edit="attachEditable"
-                :config="docSheetConfig" :panel-code="panelCode" :audited="curDocStatus === '已审核' || curDocStatus === '已归档'" :user="{ realName: user.realName, isAdmin: user.isAdmin, userName: user.userName }" :user-zoom="sheetZoomUser" @zoom-change="onSheetZoomChange" @dirty="markInlineDirty" @term-changed="onTermChanged" />
+                :config="docSheetConfig" :panel-code="panelCode" :audited="curDocStatus === '已审核' || curDocStatus === '已归档'" :user="{ realName: user.realName, isAdmin: user.isAdmin, userName: user.userName || user.account }" :user-zoom="sheetZoomUser" @zoom-change="onSheetZoomChange" @dirty="markInlineDirty" @term-changed="onTermChanged" />
         </div>
         <!-- 项目实施计划:阶段进度面板(与文书面板并列,结构化10阶段+完成按钮) -->
 
@@ -1969,7 +1969,7 @@
           <label>{{ tt('模糊搜索') }}</label>
           <el-input v-model="reportKeyword" clearable :placeholder="tt('任意字段包含关键字')" @keyup.enter="applyHeaderQuery" />
         </div>
-        <div v-if="hasGeneration" class="query-dialog-field">
+        <div v-if="showGenerationStatus" class="query-dialog-field">
           <label>{{ tt('生单状态') }}</label>
           <el-select v-model="queryDraft._generationStatus" clearable :placeholder="tt('全部')">
             <el-option :label="tt('全部')" value="" />
@@ -3037,8 +3037,9 @@ import { ref, reactive, computed, onMounted, onUnmounted, onDeactivated, onActiv
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Filter, Plus, Search, WarningFilled, ArrowDown, Tickets } from '@element-plus/icons-vue'
-import { tt } from '@/i18n'
+import { tt, ttOption } from '@/i18n'
 import { actionCaption } from '@core/panel/actionCaption.js'
+import { showsGenerationStatus } from '@core/panel/generationStatus.js'
 import { useAppContext, usePanelRuntime } from '@core/panel-runtime'
 import { ensureScanFillAction } from '@core/button-groups'
 import { PROGRESS_COLUMNS } from '@core/progress/progressColumns'
@@ -3135,6 +3136,7 @@ import MergedDeliveryNoteDialog from './MergedDeliveryNoteDialog.vue'
 import NewVoucherDialog from './NewVoucherDialog.vue'
 import ApprovalHistoryDialog from './ApprovalHistoryDialog.vue'
 import { useApprovalWithdrawal } from './useApprovalWithdrawal.js'
+import { sameAccount } from '../auth/accountIdentity.js'
 import { approvalError, approvalIdentity, approvalTarget, isApprovalDecision } from '@core/panel/approvalAction.js'
 import SelectVoucherDialog from './SelectVoucherDialog.vue'
 import DocSelectRail from './DocSelectRail.vue'
@@ -4860,7 +4862,7 @@ const iAmCurSubmitter = computed(() => {
   const s = curSubmitter.value
   if (!s || user.isAdmin) return false
   if (canSelfAuditHere()) return false          // 授予自审 ⇒ 不按提交人自我排除(后端会记 self_audit='Y')
-  return s === String(user.userName || user.account || '')
+  return sameAccount(s, user.userName || user.account)
 })
 /**
  * 本面板只能走两级审批 ⇒ 直审「审核」恒置灰(与后端 ButtonService.audit 同口径)。
@@ -4885,14 +4887,14 @@ const authoredByMe = computed(() => {
   const me = String(user.userName || user.account || '')
   const who = String(cur.value?.['发起人账号'] || '').trim()
   if (!me || !who) return null
-  return who === me
+  return sameAccount(who, me)
 })
 const iAmDraftAuthor = computed(() => {
   if (user.isAdmin || canSelfAuditHere()) return false
   return authoredByMe.value === true
 })
 /** 这一次点「审批通过」会不会走自审(用于按钮旁提前说明;真正的裁决在后端 canSelfAudit) */
-const selfAuditNow = computed(() => curSubmitter.value === String(user.userName || user.account || '')
+const selfAuditNow = computed(() => sameAccount(curSubmitter.value, user.userName || user.account)
   && canSelfAuditHere())
 
 // ---------- 文件面板查询单据:编号模糊(单据编号/文档编号) + 首次归档时间区间 ----------
@@ -5834,8 +5836,8 @@ const curDocStatus = computed(() => String(cur.value?.['单据状态'] || ''))
 const specDocAssign = ref(null)
 const specAssignBlocked = computed(() => !!(specDocAssign.value?.hasAssign)
   && !user.isAdmin
-  && user.account !== specDocAssign.value?.owner
-  && user.account !== specDocAssign.value?.supervisor)
+  && !sameAccount(user.account, specDocAssign.value?.owner)
+  && !sameAccount(user.account, specDocAssign.value?.supervisor))
 const canModifyReq = computed(() => ['已归档', '已审核'].includes(curDocStatus.value) && !specAssignBlocked.value)
 /**
  * 侧栏「弃审」(反审核)是否放出 —— 用户口径 2026-10-16「加上可反审核的机制,方便申请修改」。
@@ -6024,7 +6026,7 @@ const l2ApproverNow = computed(() => {
   if (String(panelCode.value) === 'RD_SAMPLE_EXT') {
     const acct = String(user.account || user.userName || '')
     const picked = String(cur.value?.['二级审核人'] || '')
-    return !!acct && !!picked && picked === acct && cur.value?.['单据状态'] === '待二级审批'
+    return !!acct && !!picked && sameAccount(picked, acct) && cur.value?.['单据状态'] === '待二级审批'
   }
   return false
 })
@@ -6121,7 +6123,7 @@ async function confirmDevAssign() {
 }
 
 // ── 规格书两级分发(2026-09-12):总负责人按 种类+责任人 批量建规格书草稿单 ──
-const canSpecDispatch = computed(() => user.isAdmin || (!!devDispatch.supervisor && user.account === devDispatch.supervisor))
+const canSpecDispatch = computed(() => user.isAdmin || (!!devDispatch.supervisor && sameAccount(user.account, devDispatch.supervisor)))
 const specAssignVisible = ref(false)
 const specAssignStateData = ref(null)
 const specAssignRows = ref([])
@@ -7408,7 +7410,8 @@ function railTitle(name) {
   return wordish(base.slice(-1)) && wordish(suffix[0]) ? base + ' ' + suffix : base + suffix
 }
 const hasGeneration = computed(() => Object.keys(pushTargets.value).length > 0)
-const generationColumns = computed(() => hasGeneration.value
+const showGenerationStatus = computed(() => showsGenerationStatus(panelCode.value))
+const generationColumns = computed(() => showGenerationStatus.value
   ? [{ label: '生单状态', keys: ['生单状态'], align: 'center', tag: true }]
   : [])
 const docRailCfg = computed(() => {
@@ -9105,13 +9108,13 @@ const l2PickError = ref('')
 /** 被排除的提交人账号(非管理员时提交人不能当二级审核人,后端 ButtonService:1826 必拒) */
 const l2PickHiddenSubmitter = ref('')
 const l2PickHiddenName = computed(() => {
-  const u = l2PickUsers.value.find((x) => String(x.username) === l2PickHiddenSubmitter.value)
+  const u = l2PickUsers.value.find((x) => sameAccount(x.username, l2PickHiddenSubmitter.value))
   return u ? `${u.realName || ''}（${u.username}）` : l2PickHiddenSubmitter.value
 })
 /** 候选 = 全部启用账号 − 提交人(管理员不剔:后端对管理员豁免) */
 const l2PickOptions = computed(() => {
   const hide = l2PickHiddenSubmitter.value
-  return hide ? l2PickUsers.value.filter((u) => String(u.username) !== hide) : l2PickUsers.value
+  return hide ? l2PickUsers.value.filter((u) => !sameAccount(u.username, hide)) : l2PickUsers.value
 })
 /** 一级审批通过入口:产品信息表的一级节点必须先选二级审核人,其余面板/二级节点走原确认框 */
 async function openL2Pick(target) {
@@ -11359,8 +11362,8 @@ function toBool(v) {
 function fieldOptions(field) {
   return (field?.options || engine.fieldOptions(field || {}) || []).map((option) => (
     typeof option === 'object'
-      ? { value: option.value ?? option.label, label: option.label ?? option.value }
-      : { value: option, label: option }
+      ? { value: option.value ?? option.label, label: ttOption(field, option.label ?? option.value) }
+      : { value: option, label: ttOption(field, option) }
   ))
 }
 
@@ -11374,6 +11377,7 @@ function qtyDecimals(field, row) {
 
 function formatFieldValue(field, value, row) {
   if (value === undefined || value === null || value === '') return ''
+  if (isSelectField(field)) return String(ttOption(field, value))
   if (isBooleanField(field)) return toBool(value) ? tt('是') : tt('否')
   // 2026-11-09:数量类字段按该行计量单位精度显示(计件不带小数、kg/米最多 3 位,去掉尾随 0)
   const nd = qtyDecimals(field, row)

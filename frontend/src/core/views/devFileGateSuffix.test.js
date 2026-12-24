@@ -111,5 +111,5 @@ test('四文件门禁仍是「未分发 ⇒ 只有管理员能编」的原口径
   const gate = region(btn, 'private DevFileEdit devFileEditVerdict(PanelRegistry.PanelDef def, String no, Map<String, Object> head, String user)', 3200)
   assert.match(gate, /if \(isAdminUser\(user\)\) return new DevFileEdit\(true, true/, '管理员兜底必须保留')
   assert.match(gate, /尚未分发责任人/, '未分发时的业务提示必须保留')
-  assert.match(gate, /user\.equals\(owner\)/, '责任人判定不得改成前缀/模糊匹配')
+  assert.match(gate, /AccountIdentity\.same\(user, owner\)/, '责任人判定不得改成前缀/模糊匹配')
 })

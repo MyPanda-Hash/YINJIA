@@ -77,7 +77,7 @@ public class FinishInErpBatchTest {
     public static void main(String[] args) throws Exception {
         verify(true);
         verify(false);
-        System.out.println("[PASS] FINISH_IN and PURCHASE_IN batch priority, empty lots, PC0000 and bin policy");
+        System.out.println("[PASS] FINISH_IN fixed PC0000 without bins, PURCHASE_IN batch priority and bins unchanged");
     }
 
     private static void verify(boolean finish) throws Exception {
@@ -91,21 +91,25 @@ public class FinishInErpBatchTest {
                 row(finish, "B", "PC0000", "OTHER"),
                 row(finish, "B", null, null),
                 row(finish, "A-32-35", "", "  "));
+        var originalRows = JSON.valueToTree(db.rows);
         try {
             push.pushDocument(finish ? "FINISH_IN" : "PURCHASE_IN", finish ? "FI-OFFLINE" : "PI-OFFLINE", "tester");
             throw new AssertionError("Missing outbound request");
         } catch (Captured expected) {
             var entries = push.request.path("material_entity");
-            String[] batches = {"20261223", "20261223-01", "00123", "PC0000", "PC0000", null, null};
-            check(entries.size() == batches.length);
-            for (int i = 0; i < batches.length; i++) {
+            check(originalRows.equals(JSON.valueToTree(db.rows)));
+            String[] purchaseBatches = {"20261223", "20261223-01", "00123", "PC0000", "PC0000", null, null};
+            check(entries.size() == db.rows.size());
+            for (int i = 0; i < entries.size(); i++) {
                 var entry = entries.get(i);
-                check(batches[i] == null ? !entry.has("batch_no") : batches[i].equals(entry.path("batch_no").textValue()));
                 check("W".equals(entry.path("stock_number").asText()));
                 if (finish) {
+                    check("PC0000".equals(entry.path("batch_no").textValue()));
                     check("99".equals(entry.path("qty").textValue()));
                     check(!entry.has("sp_id") && !entry.has("sp_number") && !entry.has("sp_name"));
                 } else {
+                    String batch = purchaseBatches[i];
+                    check(batch == null ? !entry.has("batch_no") : batch.equals(entry.path("batch_no").textValue()));
                     check("5".equals(entry.path("sp_id").asText()) && "BIN".equals(entry.path("sp_number").asText()));
                 }
             }

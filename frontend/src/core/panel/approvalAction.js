@@ -1,3 +1,4 @@
+import { sameAccount } from '../auth/accountIdentity.js'
 import { canPanelDo } from '../auth/panelAccess.js'
 import { docNoOf } from './docFocus.js'
 
@@ -8,7 +9,7 @@ export function canWithdrawApproval(user, panel, doc) {
   if (typeof doc.审批版本 !== 'string') return false
   if (panel === 'RD_CHANGE' && doc.需会签 === '是') return false
   const me = String(user?.userName || user?.account || '').trim()
-  return !!me && me === String(doc.提交人 || '').trim()
+  return sameAccount(me, String(doc.提交人 || '').trim())
     && (canPanelDo(user, panel, 'add') || canPanelDo(user, panel, 'modify'))
 }
 

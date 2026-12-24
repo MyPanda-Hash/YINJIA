@@ -117,7 +117,8 @@
 
           <div class="mp-row mp-qty">
             <span class="mp-qty-label">{{ tt('完工数量') }}</span>
-            <el-input-number v-model="qty" :disabled="busy" :min="0" :precision="4" :step="1" size="large" controls-position="right" />
+            <el-input-number v-model="qty" :disabled="busy" :min="0" :precision="4" :step="1" size="large"
+              controls-position="right" @click="resetReportQty" />
             <span class="mp-qty-unit">{{ wo ? wo.计量单位 : '' }}</span>
           </div>
 
@@ -354,6 +355,13 @@ const pickedOp = ref('')
 const visibleReports = computed(() => reportsForSelection(reports.value, wo.value, pickedOp.value))
 const reportGroups = computed(() => groupReports(visibleReports.value))
 const qty = ref(0)
+function resetReportQty({ target }) {
+  if (!(target instanceof HTMLInputElement) || target.disabled) return
+  // 同步清掉数字控件未失焦的编辑值，连续点按也能直接重输。
+  target.value = '0'
+  target.dispatchEvent(new Event('change', { bubbles: true }))
+  nextTick(() => target.select())
+}
 const saving = ref(false)
 const mayReport = computed(() => canDo(userStore, 'MOBILE_REPORT', 'report'))
 const reportsLoading = ref(false)

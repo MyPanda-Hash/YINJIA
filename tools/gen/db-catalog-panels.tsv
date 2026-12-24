@@ -141,6 +141,7 @@ SALE_OUT_DETAIL	销售出库单明细表	报表	flat	v_sale_out_detail			id				5
 SALE_OUT_STATS	销售出库单统计表	报表	flat	v_sale_out_stats			id				50	items	WMS管理			Sales issue document statistics
 SALES_ORDER_DETAIL	销售订单明细表	报表	flat	v_sales_order_detail			id				50	items	智能供应链			Sales Order Details
 SALES_ORDER_STATS	销售订单统计表	报表	flat	v_sales_order_stats			id				50	items	智能供应链			Sales Order Statistics
+SAMPLE_CODE	送样代码	基础档案	archive	bs_sample_code			id	代码			100	items	样品检验	{"gridOnly":true}	Dec 24 2026  5:58AM	Sample Submission Codes
 SAMPLE_REG	送样登记表	品质管理	archive	qc_sample_reg			id	检测元素			100	items	样品检验	{"uniqueKeys":[["检测元素"]],"detailTabLabel":"内部检测目录","listOrder":["序号","ASC"]}	Nov 19 2026  4:31AM	
 SAMPLE_REQ	样品申请单	生产管理	doc	sample_req_detail	sample_req	单据编号	id	单据编号	SP	下单日期	20	items	生产计划			
 SEMI_PICK_LIST	半成品领料记录	报表	flat	wo_semi_pick			id			asp_time1	100	items	生产过程			Semi-finished Issue Records

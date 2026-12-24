@@ -1065,6 +1065,7 @@
 </template>
 
 <script setup>
+import { sameAccount } from '../auth/accountIdentity.js'
 import { computed, onBeforeUnmount, onMounted, reactive, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElButton, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
@@ -1538,7 +1539,7 @@ const canApproveTerm = computed(() => {
 /** 撤回权:发起人本人或管理员(仅 P1/P2) */
 const canWithdrawTerm = computed(() => {
   if (!term.value || term.value.state === 'T') return false
-  return props.user?.isAdmin || (props.user?.userName && props.user.userName === term.value.req_by)
+  return props.user?.isAdmin || sameAccount(props.user?.userName, term.value.req_by)
 })
 
 async function doTermRequest(stageNum) {

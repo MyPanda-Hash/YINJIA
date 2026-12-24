@@ -94,7 +94,7 @@
             <span><i>BOM</i>{{ bomLabel }}</span>
           </div>
         </div>
-        <PickRequestStatus :row="sheetStatus" v-bind="requestControls" @change="selectRequest" />
+        <PickRequestStatus :row="sheetStatus" />
         <div v-if="sheet.BOM已变更" class="mp-warn">
           {{ tt('BOM 已变更，请核对新清单。') }}
           {{ sheet.BOM已变更.首批单据编号 }}
@@ -245,7 +245,7 @@
             <span><i>{{ tt('规格型号') }}</i>{{ w.产品规格 || '—' }}</span>
             <span><i>{{ tt('计量单位') }}</i>{{ w.产品单位 || '—' }}</span>
           </div>
-          <PickRequestStatus :row="w" v-bind="requestControls" @change="selectRequest" />
+          <PickRequestStatus :row="w" />
         </div>
       </template>
 
@@ -309,7 +309,7 @@
             <span class="mp-wo-prog">{{ tt('已提交发料') }} {{ w.已领项数 || 0 }}/{{ w.物料项数 || 0 }}</span>
             <span class="mp-wo-more">{{ tt('看明细') }} ›</span>
           </div>
-          <PickRequestStatus :row="w" v-bind="requestControls" @change="selectRequest" />
+          <PickRequestStatus :row="w" />
         </div>
       </template>
     </section>
@@ -389,8 +389,6 @@
     <!-- 扫完工单码先选**生成哪一种**(2026-12-02 用户口径
          「不要同时生成,现在需要和生产领料扫工单码一样做选择」) -->
     <PickCreateKindDialog v-model="kindVisible" :targets="kindTargets" @pick="onKindPicked" />
-    <PickRequestDialog v-if="requestTarget" :row="requestTarget" :queued="queuedRequests"
-      @saved="requestSaved" @cancel="requestTarget = null" />
   </div>
 </template>
 
@@ -398,8 +396,6 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, nextTick, ref } from 'vue'
 import request from '@core/request'
 import { unwrapStrict } from '@core/panel-engine'
-import { canDo } from '@core/auth/panelAccess'
-import { useUserStore } from '@/stores/user'
 import { tt } from '@/i18n'
 import { parseWorkOrderCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
@@ -412,8 +408,7 @@ import {
 } from '@/business/pickSheet'
 import PickCreateKindDialog from './PickCreateKindDialog.vue'
 import PickRequestStatus from './PickRequestStatus.vue'
-import PickRequestDialog from './PickRequestDialog.vue'
-import { canRequest, inRequestScope } from './pickRequestState'
+import { canRequest, inRequestScope, requestStopped } from './pickRequestState'
 import SubstitutionInfo from './SubstitutionInfo.vue'
 
 const woInput = ref(null)
@@ -434,9 +429,6 @@ const okText = ref('')
 
 const woList = ref([])
 const statusCard = ref(null)
-const requestTarget = ref(null)
-const requestRefreshing = ref(false)
-const userStore = useUserStore()
 
 /** 明细抽屉(就地查看,不跳页 —— 见 openDoc 注释) */
 const detailOpen = ref(false)
@@ -452,12 +444,7 @@ const rows = ref([])
 const sheetLoading = ref(false)
 const sheetGenLoading = ref(false)
 const sheetError = ref('')
-const busy = computed(() => genLoading.value || sheetLoading.value || sheetGenLoading.value
-  || !!requestTarget.value || requestRefreshing.value)
-const requestControls = computed(() => ({
-  editable: canDo(userStore, 'MOBILE_PICK_CREATE', 'create'),
-  disabled: busy.value || listLoading.value || kindVisible.value,
-}))
+const busy = computed(() => genLoading.value || sheetLoading.value || sheetGenLoading.value)
 const detailWo = computed(() => detail.value.工单 || {})
 const wo = computed(() => sheet.value?.工单 || {})
 const sheetStatus = ref({})
@@ -474,43 +461,6 @@ const sheetCanGenerate = computed(() => sheetEditable.value && !!sheet.value?.�
 // 只扫工单号时队列行号为 0，用料表返回后按已解析的真实行号处理。
 const currentSheet = computed(() => wo.value.工单号
   ? { woNo: wo.value.工单号, line: wo.value.工单行号 } : assemblyQueue.value[0])
-const queuedRequests = computed(() => [currentSheet.value, ...assemblyQueue.value.slice(1), ...mixQueue.value])
-
-function selectRequest(row) {
-  if (!requestControls.value.disabled && requestControls.value.editable) requestTarget.value = { ...row }
-}
-
-async function requestSaved(change) {
-  const row = requestTarget.value
-  const inScope = q => inRequestScope(row, q, change.整单)
-  requestRefreshing.value = true
-  requestTarget.value = null
-  clearMsg()
-  try {
-    const current = currentSheet.value
-    const selected = inScope(current)
-    if (change.停止) {
-      mixQueue.value = mixQueue.value.filter(q => !inScope(q))
-      assemblyQueue.value = assemblyQueue.value.filter((q, i) => !inScope(i === 0 ? current : q))
-      if (selected) {
-        sheet.value = null
-        rows.value = []
-        sheetError.value = ''
-        if (!assemblyQueue.value.length) {
-          keyword.value = change.woNo
-          openTodo.value = openCreated.value = true
-        }
-      }
-    }
-    const source = change.woNo + (change.整单 ? '' : ' #' + change.line)
-    okText.value = source + ' · ' + (change.停止 ? tt('请领已结束') : tt('请领已恢复'))
-    await Promise.all([loadWoStatus(), selected && loadSheet()])
-    await nextTick()
-    if (selected && !assemblyQueue.value.length) statusCard.value?.scrollIntoView?.({ block: 'start' })
-  } finally {
-    requestRefreshing.value = false
-  }
-}
 
 function openAssembly(targets) {
   if (busy.value) return
@@ -621,13 +571,8 @@ const canGenerate = computed(() => mixQueue.value.length > 0 && !busy.value && !
 const openTodo = ref(true)
 const openCreated = ref(false)
 
-/**
- * 拆成两组(2026-10-30 用户口径:「把开单和未开单分成两个状态,和生产领料的已完成和未完成一样」)。
- *
- * <p>判据 = 有没有台账行(已开单)。开不了单的(未排产/已结案)仍留在"未开单"组里,
- * 靠行上的红标签说明原因 —— 不单独塞第三组,否则分组会随业务原因越裂越多。
- */
-const woTodo = computed(() => (woList.value || []).filter((w) => !w.已开单))
+// 已开单保留历史。完工和结案行退出未开单组。
+const woTodo = computed(() => (woList.value || []).filter((w) => !w.已开单 && !requestStopped(w)))
 const woCreated = computed(() => (woList.value || []).filter((w) => w.已开单))
 
 function clearMsg() { errText.value = ''; okText.value = '' }
@@ -902,7 +847,7 @@ async function loadWoStatus() {
     const d = unwrapStrict(res) || {}
     woList.value = Array.isArray(d.list) ? d.list : []
     if (search && woList.value.some(w => w.已开单)) openCreated.value = true
-    // 同一工单其他行变更时也会更新整单版本。只替换状态，不清空本行手填数量。
+    // 只替换状态，不清空本行手填数量。
     if (activeSheet && activeSheet === sheet.value) {
       const latest = woList.value.find(w => inRequestScope(w, currentSheet.value))
       if (latest?.请领状态) sheetStatus.value = latest

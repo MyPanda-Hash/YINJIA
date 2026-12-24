@@ -89,7 +89,7 @@ public class FormNoService {
 
     /**
      * 样品单取号（2026-11-18 用户口径，Excel #7）：
-     * 「编号规则按照 建表用户名称小写 + 年 + 月 + 日 + 序号」，例 liulei-2026-11-18-01。
+     * 「编号规则按照 建表用户名称小写 + 年 + 月 + 日 + 序号」，例 lily2026122401。
      *
      * <p>与全局规则（前缀-yyyy-MM-4位）**并存**：只有登记在
      * {@code ButtonService.USER_DAY_SEQ_PANELS} 的面板走这条（目前只有外部开发样品单
@@ -123,8 +123,10 @@ public class FormNoService {
     }
 
     private String nextFreeUserDay(String prefix, String owner, String day) {
-        String base = owner + "-" + day + "-";
-        int seq = Math.max(maxPoolUserDaySeq(base), maxDocUserDaySeq(prefix, base)) + 1;
+        // 号池日期仍用 yyyy-MM-dd，切换当天接续旧编号的流水。
+        String base = owner + day.replace("-", "");
+        String legacyBase = owner + "-" + day + "-";
+        int seq = Math.max(maxUserDaySeq(prefix, base), maxUserDaySeq(prefix, legacyBase)) + 1;
         for (int i = 0; i < MAX_SKIP; i++) {
             String no = base + String.format("%02d", seq++);
             if (!taken(no, prefix)) return no;
@@ -132,7 +134,11 @@ public class FormNoService {
         throw new IllegalStateException("样品单号生成失败：" + base + " 连续 " + MAX_SKIP + " 个候选号都已被占用");
     }
 
-    /** 号池里同一「账号-日期-」段的最大序号 */
+    private int maxUserDaySeq(String prefix, String base) {
+        return Math.max(maxPoolUserDaySeq(base), maxDocUserDaySeq(prefix, base));
+    }
+
+    /** 号池里同一账号日期前缀的最大序号 */
     private int maxPoolUserDaySeq(String base) {
         Integer v = jdbc.queryForObject(
                 "SELECT MAX(TRY_CAST(SUBSTRING(dh, LEN(?) + 1, 10) AS int)) FROM s_allno WHERE dh LIKE ?",
@@ -140,7 +146,7 @@ public class FormNoService {
         return v == null ? 0 : v;
     }
 
-    /** 业务表里同一「账号-日期-」段的最大序号（读不到就跳过，交给 taken 逐号兜底） */
+    /** 业务表里同一账号日期前缀的最大序号（读不到就跳过，交给 taken 逐号兜底） */
     private int maxDocUserDaySeq(String prefix, String base) {
         int max = 0;
         for (String[] tc : docTables(prefix)) {

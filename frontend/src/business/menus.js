@@ -856,6 +856,7 @@ export const menuTree = [
           // 页面级虚拟面板 INSP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /qc/inspSummary,
           // 数据由 /api/px/inspSummary/summary 现算(只读),导出 Excel 在前端生成。
           { code: 'qcInspSummary', title: '样品检验汇总表', path: '/qc/inspSummary', icon: 'DataAnalysis', panelCode: 'INSP_SUMMARY' },
+          { code: 'qcSampleCode', title: '送样代码', path: '/panelx/list/SAMPLE_CODE', icon: 'Collection', panelCode: 'SAMPLE_CODE' },
         ],
       },
     ],

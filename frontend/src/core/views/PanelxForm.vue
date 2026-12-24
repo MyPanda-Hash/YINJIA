@@ -32,7 +32,7 @@
       <div class="head">
         <div class="title">
           <span class="no">{{ isEdit ? (form['单据编号'] || form['锭号'] || form['编号'] || '') : tt('（新增）') }}</span>
-          <el-tag v-if="form['生单状态']" size="small" :type="form['生单状态'] === '已生单' ? 'success' : form['生单状态'] === '部分生单' ? 'warning' : 'info'">{{ tt(form['生单状态']) }}</el-tag>
+          <el-tag v-if="showsGenerationStatus(panelCode) && form['生单状态']" size="small" :type="form['生单状态'] === '已生单' ? 'success' : form['生单状态'] === '部分生单' ? 'warning' : 'info'">{{ tt(form['生单状态']) }}</el-tag>
           <el-tag v-if="form['单据状态']" size="small" :type="statusTag(form['单据状态'])" :class="{ 'st-done': form['单据状态'] === '已完成' }">{{ tt(form['单据状态']) }}</el-tag>
           <!-- 来源提示(2026-11-11 第三版,用户口径「不需要跳转」):只显示,不点、不跳面板;
                采购入库单表头的「来源 / 来源单号」两列隐藏,信息挂在单号这里 -->
@@ -399,6 +399,7 @@ const props = defineProps({
 const emit = defineEmits(['saved'])
 import { tt } from '@/i18n'
 import { actionCaption } from '@core/panel/actionCaption.js'
+import { showsGenerationStatus } from '@core/panel/generationStatus.js'
 import request from '@core/request'
 import { sourceHintOf, sourceHintText as sourceHintTextOf, sourceHintTitle as sourceHintTitleOf, hasHiddenSourceColumn } from '@core/panel/sourceHint'
 import { ElMessage, ElMessageBox } from 'element-plus'

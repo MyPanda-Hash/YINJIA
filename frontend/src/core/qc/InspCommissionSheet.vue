@@ -611,7 +611,7 @@ const SAMPLE_KINDS = ['滤芯', '水样', '电气类']
  */
 const SIX_CELL_ROWS = [
   [{ key: '联系人', select: true }, { key: '联系电话（手机）' }, { key: '邮箱', title: 'E-mail' }],
-  [{ key: '样品名称' }, { key: '商标' }, { key: '样品数量' }],
+  [{ key: '样品名称', title: '样品名称/编号' }, { key: '商标' }, { key: '样品数量' }],
 ]
 
 /**

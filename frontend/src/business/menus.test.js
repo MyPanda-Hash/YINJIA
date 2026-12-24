@@ -582,9 +582,9 @@ test('样品检验为独立一级模块,紧跟品质管理(样品管理[送样�
   assert.deepEqual((node.children || []).map((c) => c.title), ['检验委托单', '样品管理'])
   const mgmt = node.children.find((c) => c.code === 'qcSampleMgmt')
   assert.equal(mgmt.title, '样品管理')
-  assert.deepEqual((mgmt.children || []).map((c) => c.code), ['qcSampleReg', 'qcInspSummary'])
-  assert.deepEqual((mgmt.children || []).map((c) => c.title), ['送样登记表', '样品检验汇总表'])
-  assert.deepEqual((mgmt.children || []).map((c) => c.panelCode), ['SAMPLE_REG', 'INSP_SUMMARY'])
+  assert.deepEqual((mgmt.children || []).map((c) => c.code), ['qcSampleReg', 'qcInspSummary', 'qcSampleCode'])
+  assert.deepEqual((mgmt.children || []).map((c) => c.title), ['送样登记表', '样品检验汇总表', '送样代码'])
+  assert.deepEqual((mgmt.children || []).map((c) => c.panelCode), ['SAMPLE_REG', 'INSP_SUMMARY', 'SAMPLE_CODE'])
   assert.equal(node.children.find((c) => c.code === 'qcInspCommission').panelCode, 'INSP_COMMISSION')
   // 汇总表是页面级虚拟面板:走专用路由,不能写成 /panelx/list(否则会落进通用面板)
   const summary = mgmt.children.find((c) => c.panelCode === 'INSP_SUMMARY')
@@ -594,6 +594,13 @@ test('样品检验为独立一级模块,紧跟品质管理(样品管理[送样�
   assert.ok(!qcJson.includes('qcSample'), '品质管理下不应再有 qcSample 分组')
   assert.ok(!qcJson.includes('SAMPLE_REG') && !qcJson.includes('INSP_COMMISSION') && !qcJson.includes('INSP_SUMMARY'),
     '品质管理下不应再挂样品检验的面板')
+})
+
+test('送样代码独立授权，查看汇总表不会附带送样代码权限', () => {
+  const entries = (panels) => filterMenuTree(menuTree, panels, false)
+    .find(n => n.code === 'qcSample').children.find(n => n.code === 'qcSampleMgmt').children
+  assert.deepEqual(entries(['SAMPLE_CODE']).map(n => n.path), ['/panelx/list/SAMPLE_CODE'])
+  assert.deepEqual(entries(['INSP_SUMMARY']).map(n => n.panelCode), ['INSP_SUMMARY'])
 })
 
 test('导航层级同构:一级模块的二级目录一律是"带面板的分组",不出现裸叶子/空壳层', () => {

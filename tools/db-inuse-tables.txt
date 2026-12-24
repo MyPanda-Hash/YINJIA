@@ -97,6 +97,7 @@ table:bs_material_group   # 商品分类档案(金蝶云·星辰 material_group 
 table:bs_op   # 工序档案(五道工序:混料/成型/切炭/组装/装箱)
 table:bs_partner   # 往来单位档案
 table:bs_prod_line   # 生产线档案(基础资料·生产组;排产指派对象,产能为属性:日产能=负荷/超载基准,小时产能与工序工时口径互补)
+table:bs_sample_code   # 送样代码档案，按人员代码和检测代码分别维护，含预留代码
 table:bs_proj   # 项目档案
 table:bs_qc_item   # 检验项目档案(检验内容/标准/判定规则)
 table:bs_qc_plan   # 检验方案(适用存货/检验方式/抽检比例)

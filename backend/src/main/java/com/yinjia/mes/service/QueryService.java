@@ -1671,7 +1671,7 @@ public class QueryService {
             } catch (RuntimeException ignore) {
                 // 表/列缺失时不阻断（与 writeBackSignCell 同一容错口径），列表侧仍有一道过滤
             }
-            if (me == null || owner == null || !owner.equals(me)) {
+            if (me == null || owner == null || !AccountIdentity.same(owner, me)) {
                 throw new org.springframework.security.access.AccessDeniedException("只能查看本人填写的申请单：" + docNo);
             }
         }

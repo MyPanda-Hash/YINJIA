@@ -5064,8 +5064,8 @@ public class ButtonService {
         Object row = st.get("row");
         Object pendingBy = row instanceof Map<?, ?> mp ? ((Map<?, ?>) mp).get("pending_by") : null;
         String submitter = pendingBy == null ? "" : String.valueOf(pendingBy);
-        boolean selfAudit = !isAdminUser(operator) && operator.equals(submitter) && canSelfAudit(operator, def.code());
-        if (!isAdminUser(operator) && operator.equals(submitter) && !selfAudit)
+        boolean selfAudit = !isAdminUser(operator) && AccountIdentity.same(operator, submitter) && canSelfAudit(operator, def.code());
+        if (!isAdminUser(operator) && AccountIdentity.same(operator, submitter) && !selfAudit)
             throw new org.springframework.security.access.AccessDeniedException(
                     "审批人不能与提交人相同（编制与审批分离）：本单由 " + realNameOf(submitter) + "（" + submitter + "）提交，请由他人完成一级审批");
         String opinion = opinionOf(formData);
@@ -5084,7 +5084,7 @@ public class ButtonService {
             if (!fixedAdminL2) {
                 if (l2.isEmpty()) throw new IllegalStateException("一级审批通过前必须选取二级审核人");
                 if (!isEnabledUser(l2)) throw new IllegalStateException("二级审核人账号不存在或已停用：" + l2);
-                if (!isAdminUser(operator) && l2.equals(submitter))
+                if (!isAdminUser(operator) && AccountIdentity.same(l2, submitter))
                     throw new IllegalStateException("二级审核人不能是提交人本人（编制与审批分离）：本单由他提交，请另选一位账号");
             }
             // 竞态守卫:WHERE 带 pending='Y' 且节点=1,双击/并发只有一次生效
@@ -5250,7 +5250,7 @@ public class ButtonService {
                         def.name() + "的批准（二级审批）仅超级管理员可执行");
         } else {
             String l2 = l2ApproverOf(def.code(), no);
-            if (!isAdminUser(operator) && (l2 == null || !l2.equals(operator)))
+            if (!isAdminUser(operator) && (l2 == null || !AccountIdentity.same(l2, operator)))
                 throw new org.springframework.security.access.AccessDeniedException("仅被选定的二级审核人（或管理员）可完成二级审批");
         }
         String opinion = opinionOf(formData);
@@ -5344,7 +5344,7 @@ public class ButtonService {
                             def.name() + "的批准（二级审批）仅超级管理员可驳回");
             } else {
                 String l2 = l2ApproverOf(def.code(), no);
-                if (!isAdminUser(who) && (l2 == null || !l2.equals(who)))
+                if (!isAdminUser(who) && (l2 == null || !AccountIdentity.same(l2, who)))
                     throw new org.springframework.security.access.AccessDeniedException("仅被选定的二级审核人（或管理员）可驳回二级审批");
             }
         } else {
@@ -7061,7 +7061,7 @@ public class ButtonService {
 
     /** 撤回权限:该申请的发起人本人(reqByCol),或该面板审批人(管理员恒可) */
     private void requireRequesterOrApprover(String panelCode, String no, String reqByCol, String user) {
-        if (user.equals(requestByOf(panelCode, no, reqByCol))) return;
+        if (AccountIdentity.same(user, requestByOf(panelCode, no, reqByCol))) return;
         if (!canApprove(user, panelCode))
             throw new org.springframework.security.access.AccessDeniedException("仅申请人本人或审批人可撤回该申请");
     }
@@ -8541,7 +8541,7 @@ public class ButtonService {
         String state = t == null ? null : String.valueOf(t.get("state")).trim();
         if (!"P1".equals(state) && !"P2".equals(state)) throw new IllegalStateException("无在途的终止申请");
         String reqBy = String.valueOf(t.get("req_by") == null ? "" : t.get("req_by"));
-        if (!user.equals(reqBy) && !isAdminUser(user)) throw new IllegalStateException("仅发起人或管理员可撤回终止申请");
+        if (!AccountIdentity.same(user, reqBy) && !isAdminUser(user)) throw new IllegalStateException("仅发起人或管理员可撤回终止申请");
         int n = jdbc.update("DELETE FROM yj_plan_term WHERE panel_code='RD_PLAN' AND doc_no=? AND state IN ('P1','P2')", no);
         if (n == 0) throw new IllegalStateException("终止申请状态已变更，请刷新后重试");
         recordApproval(def.code(), no, "TERM_WITHDRAW", "WITHDRAWN", opinionOf(formData));
@@ -8626,7 +8626,7 @@ public class ButtonService {
 
     /** 一级审批权限:当前用户必须是立项人账号(严格口径,管理员不代审) */
     private void requireInitiator(String planNo, String user) {
-        if (!initiatorUsersOf(planNo).contains(user))
+        if (!initiatorUsersOf(planNo).stream().anyMatch(account -> AccountIdentity.same(account, user)))
             throw new IllegalStateException("一级审批仅立项人（申请立项人）本人可操作");
     }
 
@@ -9394,7 +9394,7 @@ public class ButtonService {
     /** 当前登录用户是否就是该单据一级选定的二级审核人(前端据此显示「审批通过/驳回」) */
     public boolean isL2Approver(String no) {
         String acc = l2ApproverOf("RD_PROD_INFO", no);
-        return !acc.isEmpty() && acc.equals(currentUserName());
+        return !acc.isEmpty() && AccountIdentity.same(acc, currentUserName());
     }
 
     /** 该单据一级通过时选定的二级审核人**姓名**(前端回显;无则空串) */
@@ -9416,7 +9416,7 @@ public class ButtonService {
             if (!canEdit(user, "RD_PROD_INFO")) return false;
             String l2 = l2ApproverOf("RD_PROD_INFO", no);
             if (l2.isEmpty()) return true;
-            return isAdminUser(user) || l2.equals(user);
+            return isAdminUser(user) || AccountIdentity.same(l2, user);
         } catch (Exception e) {
             return false;
         }
@@ -9447,7 +9447,7 @@ public class ButtonService {
         String approver = rdApproverOf(no);
         if (approver.isEmpty())
             throw new IllegalStateException("本单没有「审批通过」留痕,无法定级");
-        if (!approver.equals(currentUserName()))
+        if (!AccountIdentity.same(approver, currentUserName()))
             throw new org.springframework.security.access.AccessDeniedException(
                     "项目定级只能由本单审批人确认(本单审批人:" + realNameOf(approver) + "（" + approver + "）)");
         String level = pickOf(formData, "项目等级");
@@ -9539,7 +9539,7 @@ public class ButtonService {
         Map<String, Object> head = approvalHeadOf(no);
         String owner = blankSafe(head.get("备用2"));
         if (owner.isEmpty()) throw new IllegalStateException("请先由对接人确认项目责任人,再由责任人确认收到");
-        if (!(user.equals(owner) && isEnabledUser(owner)) && !isAdminUser(user))
+        if (!(AccountIdentity.same(user, owner) && isEnabledUser(owner)) && !isAdminUser(user))
             throw new org.springframework.security.access.AccessDeniedException("仅本单项目责任人（" + realNameOf(owner) + "）或管理员可确认收到");
         String ack = blankSafe(head.get("备用3"));
         if (!ack.isEmpty())
@@ -9692,7 +9692,7 @@ public class ButtonService {
                     liaison, no);
             recordApproval(def.code(), no, "GRADE_DISPATCH", "DONE",
                     "定级分发：" + level + " / 对接人 " + realNameOf(liaison) + "（" + liaison + "）");
-            if (!liaison.equals(user)) {
+            if (!AccountIdentity.same(liaison, user)) {
                 notify(() -> messageService.send(List.of(liaison), MessageService.LIAISON_ASSIGNED, "RD_APPROVAL", no,
                         Map.of("level", finalLevel, "actor", user), user));
             }
@@ -9732,7 +9732,7 @@ public class ButtonService {
             recordApproval(panelCode, no, "LIAISON", "DISPATCHED",
                     "改派对接人：" + realNameOf(prev) + "（" + prev + "）→ " + name + "（" + liaison + "）,操作人 " + operator);
         }
-        if (!liaison.equals(operator)) {
+        if (!AccountIdentity.same(liaison, operator)) {
             notify(() -> messageService.send(List.of(liaison), MessageService.LIAISON_ASSIGNED, "RD_APPROVAL", no,
                     Map.of("level", blankSafe(approvalHeadOf(no).get("项目等级")), "actor", operator), operator));
         }
@@ -9762,7 +9762,7 @@ public class ButtonService {
         String name = realNameOf(tester);
         recordApproval("RD_DOM_TEST", no, "TEST_OWNER", "DISPATCHED",
                 "分发测试负责人：" + name + "（" + tester + "）");
-        if (!tester.equals(operator)) {
+        if (!AccountIdentity.same(tester, operator)) {
             notify(() -> messageService.send(List.of(tester), MessageService.LIAISON_ASSIGNED, "RD_DOM_TEST", no,
                     Map.of("actor", operator), operator));
         }
@@ -9822,7 +9822,7 @@ public class ButtonService {
             throw new IllegalStateException("仅已审核或已归档的立项申请可确认责任人(当前:" + status + ")");
         String liaison = blankSafe(approvalHeadOf(no).get("备用1"));
         if (liaison.isEmpty()) throw new IllegalStateException("请先分发对接人,再由对接人确认项目责任人");
-        if (!(user.equals(liaison) && isEnabledUser(liaison)) && !isAdminUser(user))
+        if (!(AccountIdentity.same(user, liaison) && isEnabledUser(liaison)) && !isAdminUser(user))
             throw new org.springframework.security.access.AccessDeniedException("仅本单对接人或管理员可确认项目责任人");
         // 2026-10-09 用户口径:「责任人能随意更改」—— 只能确认一次,已确认的直接拒。
         String existingOwner = blankSafe(approvalHeadOf(no).get("备用2"));
@@ -9836,7 +9836,7 @@ public class ButtonService {
         if (n == 0) throw new IllegalStateException("立项申请不存在或已作废:" + no);
         String name = realNameOf(owner);
         recordApproval(def.code(), no, "OWNER", "CONFIRMED", "确认项目责任人：" + name + "（" + owner + "）");
-        if (!owner.equals(user)) {
+        if (!AccountIdentity.same(owner, user)) {
             notify(() -> messageService.send(List.of(owner), MessageService.OWNER_CONFIRMED, "RD_APPROVAL", no,
                     Map.of("actor", user, "liaison", liaison), user));
         }
@@ -9888,13 +9888,13 @@ public class ButtonService {
             out.put("ownerAck", ownerAck);
             out.put("ownerAckAt", blankSafe(head.get("备用4")));
             // 2026-10-09:三条门禁与上面的服务端判定**逐条同源**(界面让点/后端拒绝的错配必须为零)
-            out.put("canGradeProject", settled && level.isEmpty() && rdApproverOf(no).equals(user));
+            out.put("canGradeProject", settled && level.isEmpty() && AccountIdentity.same(rdApproverOf(no), user));
             out.put("canDispatchLiaison", settled && !level.isEmpty() && liaison.isEmpty() && canApprove(user, "RD_APPROVAL"));
             out.put("canConfirmOwner", settled && !liaison.isEmpty() && owner.isEmpty()
-                    && ((user.equals(liaison) && isEnabledUser(liaison)) || isAdminUser(user)));
+                    && ((AccountIdentity.same(user, liaison) && isEnabledUser(liaison)) || isAdminUser(user)));
             // 第 4 步:责任人本人(账号仍启用)∪ 管理员
             out.put("canConfirmReceipt", settled && !owner.isEmpty() && ownerAck.isEmpty()
-                    && ((user.equals(owner) && isEnabledUser(owner)) || isAdminUser(user)));
+                    && ((AccountIdentity.same(user, owner) && isEnabledUser(owner)) || isAdminUser(user)));
             // 2026-10-19:定级与分发对接人合并成一个动作(侧栏只露「定级分发」)
             // 2026-10-21 修:原判据带 level.isEmpty() —— 而「审批通过并定级」已经把等级写进库,
             //   合并后就没有任何入口能写 备用1(对接人),单据永久卡在"已定级、未分发"。改判据为
@@ -10242,7 +10242,7 @@ public class ButtonService {
     private void requireChangeInitiator(String no, String user) {
         if (isAdminUser(user)) return;
         String author = changeAuthor(no);
-        if (author.isEmpty() || !author.equals(user))
+        if (author.isEmpty() || !AccountIdentity.same(author, user))
             throw new org.springframework.security.access.AccessDeniedException("只有本变更单的发起人（或管理员）可以执行该动作");
     }
 
@@ -10348,7 +10348,7 @@ public class ButtonService {
             throw new IllegalStateException("本单是「快捷变更」（冯总审批即可），无需会签；请直接「提交审批」");
         List<String> signers = signersOf(no);
         if (signers.isEmpty()) throw new IllegalStateException("请先填写会签人（账号）");
-        if (signers.contains(user) && !isAdminUser(user))
+        if (signers.stream().anyMatch(account -> AccountIdentity.same(account, user)) && !isAdminUser(user))
             throw new IllegalStateException("发起人不能是会签人（编制与会签分离）");
         for (String s : signers)
             if (!isEnabledUser(s)) throw new IllegalStateException("会签人账号不存在或已停用：" + s);
@@ -10465,7 +10465,7 @@ public class ButtonService {
     /** 会签人身份校验(管理员豁免:救急可代签,与其余动作同口径) */
     private void requireSigner(String no, String user) {
         if (isAdminUser(user)) return;
-        if (!signersOf(no).contains(user))
+        if (!signersOf(no).stream().anyMatch(account -> AccountIdentity.same(account, user)))
             throw new org.springframework.security.access.AccessDeniedException(
                     "仅本单会签人（" + String.join("、", signersOf(no)) + "）可会签");
     }
@@ -10564,7 +10564,7 @@ public class ButtonService {
     // 契约(逐条对应需求,改这里前先读):
     //   ① 源单 = 当前选中那张(formData 的「编号」/「单据编号」),必须存在且未作废;
     //      **任何状态都可复制**(已归档是主要场景 —— 用户要复用的正是定稿内容)。
-    //   ② 新单号走 nextDocNoFor(def, user):RD_SAMPLE_EXT 的「账号-日期-序号」由它内部处理,
+    //   ② 新单号走 nextDocNoFor(def, user):RD_SAMPLE_EXT 的「账号 + yyyyMMdd + 序号」由它内部处理,
     //      绝不照搬源单号。
     //   ③ 表头逐列拷贝,但按 COPY_DOC_SKIP_LABELS 的**标签**解析成列后清空(不写死物理列名);
     //      结构列(id/分组列/asp_*)与状态列(单据状态/编号/saved)按列名判。
@@ -10941,7 +10941,7 @@ public class ButtonService {
         String st = String.valueOf(docStatusOf(def.code(), no).get("status"));
         if (!"已归档".equals(st)) throw new IllegalStateException("仅已归档的产品信息表可分发责任人");
         String l2 = l2ApproverOf(def.code(), no);
-        if (!l2.isEmpty() && !isAdminUser(user) && !l2.equals(user))
+        if (!l2.isEmpty() && !isAdminUser(user) && !AccountIdentity.same(l2, user))
             throw new org.springframework.security.access.AccessDeniedException("仅二级审核人或管理员可分发责任人");
         Map<String, Object> head = jdbc.queryForMap(
                 "SELECT TOP 1 产品编号, 产品名称, 责任人 FROM rd_prod_info_head WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
@@ -11210,13 +11210,13 @@ public class ButtonService {
                     productCode, "", "", 1);
         // 责任人按**主文件面板码**取：X烧结沿用烧结工艺清单分发的那个责任人（同一份文件、同一批人）
         owner = assigns.get(DevTaskService.fileOwnerPanelOf(def.code()));
-        if (user.equals(owner)) return new DevFileEdit(true, true, "", productCode, owner, ownerNameOf(owner), 0);
+        if (AccountIdentity.same(user, owner)) return new DevFileEdit(true, true, "", productCode, owner, ownerNameOf(owner), 0);
         if ("RD_SPEC_DOC".equals(def.code())) {
             // 兼容既有规格书两级分发:已分配的责任人 / 产品总负责人照样可编辑
             Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM rd_spec_assign WHERE 单据编号 = ? AND 责任人 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                     Integer.class, no, user);
             if (n != null && n > 0) return new DevFileEdit(true, true, "", productCode, owner, ownerNameOf(owner), 0);
-            if (user.equals(devTaskService.supervisorOf(productCode)))
+            if (AccountIdentity.same(user, devTaskService.supervisorOf(productCode)))
                 return new DevFileEdit(true, true, "", productCode, owner, ownerNameOf(owner), 0);
         }
         return new DevFileEdit(true, false, "只有该文件的责任人（或管理员）可以编辑", productCode,
@@ -11635,7 +11635,7 @@ public class ButtonService {
                 "SELECT TOP 1 产品编号, 责任人 FROM rd_spec_assign WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (rows.isEmpty()) return;
         String owner = String.valueOf(rows.get(0).get("责任人"));
-        if (user.equals(owner)) return;
+        if (AccountIdentity.same(user, owner)) return;
         if (devTaskService.isSupervisorOrAdmin(String.valueOf(rows.get(0).get("产品编号")), user)) return;
         throw new org.springframework.security.access.AccessDeniedException("该规格书已分发：仅责任人、总负责人或管理员可保存/申请修改/删除");
     }
@@ -12285,10 +12285,10 @@ public class ButtonService {
     }
 
     /**
-     * 取号规则为「**账号小写-yyyy-MM-dd-NN**」的面板（2026-11-18 用户口径，Excel #7）。
+     * 取号规则为「**账号小写 + yyyyMMdd + NN**」的面板（2026-12-24 去掉分隔符）。
      *
-     * <p>用户原话：「编号规则按照 建表用户名称小写 + 年 + 月 + 日 + 序号，
-     * 例 liulei-2026-11-18-01、xieqin-2026-11-18-01」。**只对外部开发样品单**
+     * <p>编号按建表用户名称小写 + 年 + 月 + 日 + 序号拼接，
+     * 例 lily2026122401。**只对外部开发样品单**
      * （RD_SAMPLE_EXT）生效，非开发样品单仍用全局 `前缀-年月-四位` 规则。</p>
      *
      * <p>按面板码判断而不是加元数据列：本文件已有 170 处同类分支，加列要动
@@ -12296,7 +12296,7 @@ public class ButtonService {
      */
     private static final java.util.Set<String> USER_DAY_SEQ_PANELS = java.util.Set.of("RD_SAMPLE_EXT");
 
-    /** 新建取号：登记在 USER_DAY_SEQ_PANELS 的面板走「账号-日期-序号」，其余走原全局规则 */
+    /** 新建取号：登记在 USER_DAY_SEQ_PANELS 的面板走「账号 + yyyyMMdd + 序号」，其余走原全局规则 */
     private String nextDocNoFor(PanelRegistry.PanelDef def, String user) {
         return USER_DAY_SEQ_PANELS.contains(def.code())
                 ? formNoService.nextUserDay(def.prefix(), user)

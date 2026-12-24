@@ -775,10 +775,10 @@ public class KingdeePushService {
                     }
                 }
             }
-            String batch = str(line.get("批号"));
-            // 两种入库单都按明细取值。采购入库优先用 MES 批次号，成品明细的「批次号」通常映射到物理列「批号」。
-            // 有值就传（包括 PC0000），由金蝶判断是否采用。空行不借用表头批次，避免多批串号。
-            if (isPur || isFinIn) {
+            // 产成品入库仅在金蝶请求中固定使用 PC0000，实际批次和仓位留在 MES。
+            String batch = isFinIn ? "PC0000" : str(line.get("批号"));
+            // 采购入库仍优先取行批次号，缺失时沿用行批号。
+            if (isPur) {
                 String mesBatch = str(line.get("批次号"));
                 if (!mesBatch.isEmpty() && !mesBatch.equals(batch)) {
                     log.info("{}[{}]第{}行推金蝶批号改用 MES 批次号[{}](行「批号」列是[{}])",

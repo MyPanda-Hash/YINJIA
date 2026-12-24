@@ -8,6 +8,13 @@ import ja from '../../i18n/locales/ja.js'
 const doc = { 编号: 'LXA-1', 单据状态: '审批中', 提交人: 'writer', 审批版本: '2026-12-17T10:11:12.123/1' }
 const user = { account: 'writer', panelPerms: { RD_APPROVAL: 'view,add' } }
 const panel = 'RD_APPROVAL'
+test('历史提交账号大小写不一致仍认本人，不能跨账号、越权或在二审撤回', () => {
+  const old = { ...doc, 提交人: 'Writer' }
+  assert.ok(canWithdrawApproval(user, panel, old))
+  assert.equal(canWithdrawApproval({ ...user, account: 'writer2' }, panel, old), false)
+  assert.equal(canWithdrawApproval({ ...user, panelPerms: {} }, panel, old), false)
+  assert.equal(canWithdrawApproval(user, panel, { ...old, 单据状态: '待二级审批' }), false)
+})
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('本轮提交人有新增或修改即可撤回，不要求审批权，自审用户和管理员仍只撤自己的', () => {

@@ -374,7 +374,10 @@ public class MobilePickController {
                         + "              WHERE x.工单号 = p.pl_no AND x.工单行号 = p.pl_xc AND x.状态 <> N'已作废'"
                         + "              ORDER BY CASE ISNULL(x.领料类型,N'组装') WHEN N'组装' THEN 0 ELSE 1 END,"
                         + "                       ISNULL(x.批次号,1), x.id) d"
-                        + " WHERE ISNULL(p.asp_cancel,'N') <> 'Y'");
+                        + " WHERE ISNULL(p.asp_cancel,'N') <> 'Y'"
+                        // 已开单保留追溯，未开单在分页前排除完工和结案行。
+                        + " AND (d.id IS NOT NULL OR (" + ProductionOrderGuard.requestRestrictionSql()
+                        + ") NOT IN (N'生产完工',N'已结案'))");
         List<Object> args = new ArrayList<>();
         if (!kw.isEmpty()) {
             sql.append(" AND (p.pl_no LIKE ? OR ISNULL(p.dm,N'') LIKE ? OR ISNULL(p.mc,N'') LIKE ?)");
@@ -829,15 +832,6 @@ public class MobilePickController {
     private record PickOpts(int batchNo, Double prodQty) {
         /** 老行为:批次 1、不记生产数量快照(迁移前口径) */
         static final PickOpts LEGACY = new PickOpts(1, null);
-    }
-
-    @PostMapping("/create/requestState")
-    @org.springframework.transaction.annotation.Transactional
-    public ApiResult<Map<String,Object>> requestState(@RequestBody Map<String,Object> body) {
-        perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
-        perm.requireAnyPerm(PagePanelRegistry.MOBILE_PICK_CREATE,"提交请领","create");
-        requireLedger();
-        return ApiResult.ok(WoPickRequestService.change(jdbc,body,currentUserName()));
     }
 
     @GetMapping("/recalls")
@@ -1436,12 +1430,12 @@ public class MobilePickController {
                 "SELECT TOP 1 ISNULL(p.mc,N'') AS 产品名称, ISNULL(p.gg,N'') AS 规格型号,"
                         + " ISNULL(p.jldw,N'') AS 计量单位, ISNULL(p.scx,N'') AS 生产线,"
                         + " ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.lot_no,N'') AS 批号,"
-                        + " r.停止请领 AS 已停请," + ProductionOrderGuard.restrictionSql() + " AS 生产限制"
-                        + " FROM dbo.plang p" + WoPickRequestService.LATEST
+                        + " " + ProductionOrderGuard.requestRestrictionSql() + " AS 生产限制"
+                        + " FROM dbo.plang p"
                         + " WHERE p.pl_no = ? AND p.pl_xc = ? AND ISNULL(p.asp_cancel,'N') <> 'Y'",
                 d.woNo(), d.woLine());
         out.put("工单", woRows.isEmpty() ? Map.of() : woRows.get(0));
-        out.put("可重开", woRows.size()==1 && !Boolean.TRUE.equals(woRows.getFirst().get("已停请"))
+        out.put("可重开", woRows.size()==1
                 && str(woRows.getFirst().get("生产限制")).isEmpty() && WoPickDocService.STATE_DONE.equals(d.state())
                 && (WoPickDocService.FINISH_CLOSE.equals(d.finishMode())
                 || (history.isEmpty() && num(out.get("可领数量合计")) > 0)));
