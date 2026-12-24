@@ -189,12 +189,14 @@ public class SysAdminController {
             {"specapprove", "规格书批准"},
     };
 
-    /** 外部开发样品单默认按创建账号过滤，授权 view_all 后可查看全部单据。 */
+    /** 外部开发样品单专属权限。查看全部与两个生单方向分别授权。 */
     public static final String[][] SAMPLE_EXT_ACTIONS;
     static {
         String[][] base = PERMISSION_ACTIONS;
-        SAMPLE_EXT_ACTIONS = java.util.Arrays.copyOf(base, base.length + 1);
+        SAMPLE_EXT_ACTIONS = java.util.Arrays.copyOf(base, base.length + 3);
         SAMPLE_EXT_ACTIONS[base.length] = new String[]{"view_all", "可见全部单据"};
+        SAMPLE_EXT_ACTIONS[base.length + 1] = new String[]{"samplein", "生成产成品入库单"};
+        SAMPLE_EXT_ACTIONS[base.length + 2] = new String[]{"sampleout", "生成销售出库单"};
     }
 
     /**

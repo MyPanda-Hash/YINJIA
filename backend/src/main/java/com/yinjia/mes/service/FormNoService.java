@@ -88,47 +88,33 @@ public class FormNoService {
     }
 
     /**
-     * 样品单取号（2026-11-18 用户口径，Excel #7）：
-     * 「编号规则按照 建表用户名称小写 + 年 + 月 + 日 + 序号」，例 lily2026122401。
-     *
-     * <p>与全局规则（前缀-yyyy-MM-4位）**并存**：只有登记在
-     * {@code ButtonService.USER_DAY_SEQ_PANELS} 的面板走这条（目前只有外部开发样品单
-     * RD_SAMPLE_EXT），其余面板的编号规则一个字符都不变。</p>
-     *
-     * <p>序号按「同一账号 + 同一天」从 01 起（两位补零；到 100 自然变三位）。
-     * 取号基准与 {@link #next} 同源：max(号池, 业务表) + 1，并逐号比对是否被占用
-     * —— 2026-10-19 那次「号池落后导致发重号」的修法在这里同样适用。</p>
-     *
-     * <p>号池 {@code s_allno} 照旧留痕：{@code lb}=前缀、{@code ny}=当天日期段。
-     * 与历史 yyyy-MM 行形态不同、天然隔离，不会互相串号。</p>
+     * 外部开发样品单按建单人的姓名首字母和日期共享流水，例如张莉、赵琳同日依次取得
+     * ZL2026122401、ZL2026122402。号池的 asp_user1 仍记真实操作账号。
+     * 调用方先在业务事务内锁定样品单编号，直至号池和单据一同提交或回滚。
      */
     public synchronized String nextUserDay(String prefix, String user) {
-        String owner = sampleOwner(user);
         String day = LocalDate.now().format(DAY_FMT);
-        String no = nextFreeUserDay(prefix, owner, day);
+        String no = nextFreeUserDay(prefix, user, day);
         jdbc.update("INSERT INTO s_allno (comm, dh, lb, ny, asp_user1, asp_time1, asp_cancel) VALUES (?,?,?,?,?,GETDATE(),'N')",
-                "0", no, prefix, day, owner);
+                "0", no, prefix, day, user);
         return no;
     }
 
-    /** 预览按账号取样的下一个样品单号（不消耗号池，新建表单展示用） */
+    /** 新建表单预览不消耗号池，保存时重新取号。 */
     public String previewUserDay(String prefix, String user) {
-        return nextFreeUserDay(prefix, sampleOwner(user), LocalDate.now().format(DAY_FMT));
+        return nextFreeUserDay(prefix, user, LocalDate.now().format(DAY_FMT));
     }
 
-    /** 账号小写；空值回落 admin（与号池 asp_user1 的既有兜底一致） */
-    private static String sampleOwner(String user) {
-        String u = user == null ? "" : user.trim().toLowerCase(Locale.ROOT);
-        return u.isEmpty() ? "admin" : u;
-    }
-
-    private String nextFreeUserDay(String prefix, String owner, String day) {
-        // 号池日期仍用 yyyy-MM-dd，切换当天接续旧编号的流水。
-        String base = owner + day.replace("-", "");
-        String legacyBase = owner + "-" + day + "-";
+    private String nextFreeUserDay(String prefix, String user, String day) {
+        // 只信账户档案，不用表单中可编辑的申请人，也不把缺失的姓名替换成登录名。
+        List<String> names = jdbc.queryForList("SELECT real_name FROM yj_user WHERE username = ?", String.class, user);
+        String initials = SampleNameInitials.of(names.isEmpty() ? null : names.getFirst());
+        // 历史号不改写。若历史前缀与姓名缩写相同，两种旧格式均参与续号。
+        String base = initials + day.replace("-", "");
+        String legacyBase = initials + "-" + day + "-";
         int seq = Math.max(maxUserDaySeq(prefix, base), maxUserDaySeq(prefix, legacyBase)) + 1;
         for (int i = 0; i < MAX_SKIP; i++) {
-            String no = base + String.format("%02d", seq++);
+            String no = base + String.format(Locale.ROOT, "%02d", seq++);
             if (!taken(no, prefix)) return no;
         }
         throw new IllegalStateException("样品单号生成失败：" + base + " 连续 " + MAX_SKIP + " 个候选号都已被占用");
@@ -138,7 +124,7 @@ public class FormNoService {
         return Math.max(maxPoolUserDaySeq(base), maxDocUserDaySeq(prefix, base));
     }
 
-    /** 号池里同一账号日期前缀的最大序号 */
+    /** 号池里同一姓名缩写、同一天的最大序号 */
     private int maxPoolUserDaySeq(String base) {
         Integer v = jdbc.queryForObject(
                 "SELECT MAX(TRY_CAST(SUBSTRING(dh, LEN(?) + 1, 10) AS int)) FROM s_allno WHERE dh LIKE ?",
@@ -146,7 +132,7 @@ public class FormNoService {
         return v == null ? 0 : v;
     }
 
-    /** 业务表里同一账号日期前缀的最大序号（读不到就跳过，交给 taken 逐号兜底） */
+    /** 业务表里同一姓名缩写、同一天的最大序号（读不到就跳过，交给 taken 逐号兜底） */
     private int maxDocUserDaySeq(String prefix, String base) {
         int max = 0;
         for (String[] tc : docTables(prefix)) {

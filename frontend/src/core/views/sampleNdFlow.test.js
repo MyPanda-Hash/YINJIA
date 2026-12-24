@@ -28,6 +28,13 @@ test('标题 = 非开发样品申请单，且与外部开发样品单共用版�
     ['产品编码', '产品名称', '炭棒规格', '样品数量', '组装要求', '背景', '配方及工艺要求'])
 })
 
+test('外部开发样品申请单单级通过，旧单的确认格仍能查看', () => {
+  assert.doesNotMatch(btn, /s\.add\("RD_SAMPLE_EXT"\)/)
+  assert.deepEqual(sampleExtSheetCfg.signCells.map(c => c.key), ['申请', '审核'])
+  assert.equal(sampleExtSheetCfg.signCells.reduce((n, c) => n + c.span, 0), 8)
+  assert.deepEqual(sampleExtSheetCfg.legacySignCells.map(c => c.key), ['申请', '审核', '确认'])
+})
+
 test('一级审批：纸面只留「申请 / 审核」两格，span 合计 = 7', () => {
   const cells = sampleNdSheetCfg.signCells
   assert.deepEqual(cells.map((c) => c.label), ['申请', '审核'], '没有「确认」格（一级审批）')
@@ -49,7 +56,6 @@ test('侧栏放出审批按钮组，且 ND 用独立配置', () => {
 
 test('后端：ND 走单级审批（不在两级名单），签名落点是 head 的申请/审核列', () => {
   assert.doesNotMatch(btn, /s\.add\("RD_SAMPLE_ND"\)/, 'ND 不得进 TWO_LEVEL_PANELS')
-  assert.match(btn, /"RD_SAMPLE_ND", new String\[\]\{"申请", "审核", "审核"\}/,
-    '单级通过写「确认」槽位 ⇒ 该槽位必须指向「审核」列')
+  assert.match(btn, /writeSampleSign\(def\.code\(\), no, SAMPLE_SIGN_AUDIT, operator\);/)
   assert.match(btn, /"RD_SAMPLE_ND", "rd_sample_nondev_head"/, '表名要登记')
 })

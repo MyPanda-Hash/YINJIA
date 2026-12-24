@@ -57,6 +57,17 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    '样品生单': 'Sample orders',
+    '生单还需对应出入库单的可见和新增权限。': 'Users also need View and Add permissions for the corresponding stock document.',
+    '样品生单权限无效': 'Invalid sample document permissions',
+    '未获此样品生单权限': 'You do not have permission to generate this document.',
+    '样品单通过审核后才能生单': 'Approve the sample request before generating stock documents.',
+    '样品单没有明细，无法生单': 'The sample request has no lines to transfer.',
+    '第 {line} 行样品数量须为正数，最多十二位整数、四位小数': 'The quantity on line {line} must be positive, with at most 12 digits before and 4 after the decimal point.',
+    '根据样品单 {no} 生成草稿？请在草稿中补齐物料、单位和仓库。已生成时将打开原单。': 'Create a draft from sample request {no}? Complete the item, unit and warehouse in the draft. If a document already exists, it will open instead.',
+    '已有关联单据 {no}': 'Linked document {no} already exists.',
+    '已生成草稿 {no}': 'Created draft {no}.',
+    '目标页有未保存的修改，请保存后再打开关联单据': 'Save the changes in the destination tab before opening the linked document.',
     "样品名称/编号": "Sample Name/Number",
     "送样代码": "Sample Submission Codes",
     "代码类别": "Code Type",
@@ -66,6 +77,15 @@ export default {
     '输入单号、客户、尺寸或进度描述': 'Search by document number, customer, dimensions or progress note',
     '草稿由创建人编辑进度，提交后由提交人编辑': 'The creator edits draft progress. After submission, only the submitter can edit it.',
     '只能修改自己提交的样品进度或本人创建的未提交草稿': 'You can only update progress for samples you submitted or drafts you created.',
+    '有修改权限时可编辑可见单据的进度，否则草稿由创建人编辑，提交后由提交人编辑': 'Editors can update progress for all requests they can see. Otherwise, only the creator can edit a draft and only the submitter can edit after submission.',
+    '无权修改此样品单的进度，请刷新后重试': 'You cannot change progress for this request. Refresh and try again.',
+    '查看外部开发样品单的提交、审核和进度': 'Track submissions, approvals and progress for external development samples.',
+    '请补齐配方及工艺要求。审批通过后，修改内容将写入样品单并保留审批记录。': 'Complete the formula and process requirements. Approval saves the changes to the request and records them in the approval history.',
+    '请先提交审批，在审批通过时回填配方及工艺要求': 'Submit the request for approval first. The reviewer enters the formula and process requirements during approval.',
+    '回填配方及工艺要求': 'Enter formula and process requirements',
+    '二级签核 · 回填配方及工艺要求': 'Final review · Enter formula and process requirements',
+    '配方及工艺要求不能为空（第 {n} 行）': 'Enter formula and process requirements for row(s) {n}.',
+    '请先维护用户真实姓名，再生成样品单号': 'Enter the user’s full name before generating a sample request number.',
     '样品单状态已变化，请刷新后重试': 'The sample status has changed. Refresh and try again.',
     '编辑权已失效或单据已更新，请保留当前填写内容': 'Editing access expired or this document changed. Keep your entries.',
     '没有编辑权限': 'You do not have permission to edit.',
@@ -226,6 +246,8 @@ export default {
     '参照选择': 'Lookup',
     '请选择原物料和替代物料': 'Select the original material and a substitute.',
     '替代物料不能与原物料相同': 'Select a different substitute.',
+    '原物料和替代物料只能选择原料编号': 'Choose raw material codes for both the original and the substitute.',
+    '不可替代产品只能选择以 TB 结尾的炭棒编号': 'Excluded products must be carbon block codes ending in TB.',
     '请检查产品编码': 'Check product codes.',
     '请选择有效且编码唯一的商品': 'Select active items with unique codes.',
     '替代料须与原料计量单位一致，编码不超过60字，名称不超过100字': 'Units must match. Limit substitute codes to 60 characters and names to 100.',
@@ -2331,6 +2353,15 @@ export default {
     '点击跳转到该单据': 'Click to open this document',
     // 待检验目录（自制）
     '待检验目录（自制）': 'In-house Pending Inspection List',
+    '检验数据记录单号': 'Inspection Record No.',
+    '暂无待检验的自制记录': 'No pending in-house inspections',
+    '当前服务尚未启用自制采购检验，请先更新后端': 'This server requires an update to support in-house purchase inspections.',
+    '来料检验单（外部来料）': 'Incoming Inspection (External)',
+    '来料检验单（自制）': 'Incoming Inspection (In-house)',
+    '自制物料': 'In-house Materials',
+    '跳转到该采购入库单': 'Open this purchase receipt',
+    '数量由来料检验单带入，请在检验单中修改': 'Quantities come from the incoming inspection sheet. Edit them there.',
+    '正在检验中': 'Inspection in Progress',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'No pending in-house record — one is created automatically when a self-made material process record is saved',
     '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'These read-only entries are generated from in-house inspection records. Only inspections in progress are listed here. See “Inspection Summary (In-house)” for completed inspections.',
     // ---- 检验数据记录纸张式检验报告(QcInspRecSheet:YJ-QR-96 检验报告) ----
@@ -7884,11 +7915,11 @@ export default {
       'Unfinished quantity = unfinished quantity of the current process = Σ max(line scheduled qty − line reported qty, 0), totalled by workshop',
     '勾选车间 = 所选车间合计；不勾选 = 当前选中车间；未选车间 = 全部车间':
       'Checked workshops = their total; none checked = the current workshop; no workshop selected = all workshops',
-    // 2026-12-03 未完成数量移入表格底部合计框
-    '勾选该车间（左侧生产线），底部合计框按所选车间合计未完成数量':
-      'Check this workshop (left production line); the total bar at the bottom sums the checked workshops',
-    '合计框 = 当前工序口径：本线排产数量 Σ、已报完工量 Σ、未完成数量 = Σ max(本线排产数量 − 已报完工量, 0)':
-      'Total bar (current-process basis): scheduled qty Σ, reported qty Σ, unfinished qty = Σ max(scheduled − reported, 0)',
+    '所选车间合计': 'Selected workshop totals',
+    '勾选车间查看所选车间合计，明细表仍按当前生产线合计':
+      'Check workshops to see their combined totals. The table totals always cover the current line.',
+    '未完成数量按当前工序逐行计算，超报不抵扣其他行':
+      'Unfinished quantity is calculated per row for the current operation. Extra output does not offset other rows.',
     // 2026-12-03 历史欠产改净额(与未完成数量同口径,超报抵扣)
     '历史欠产 = 今天以前全部日计划 − 报工（超报按抵扣，不虚增欠产）':
       'Historical shortfall = all daily plans before today − reported qty (over-production is credited, not added to the shortfall)',

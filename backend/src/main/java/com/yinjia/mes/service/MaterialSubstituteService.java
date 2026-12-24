@@ -4,7 +4,7 @@ import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-/** 工单产品使用完整编码。候选只附加在原需求下，禁止反向或逐级推导。 */
+/** 替代排除范围按工单产品和炭棒编码对应。候选只附加在原需求下，禁止反向或逐级推导。 */
 @Service
 public class MaterialSubstituteService {
     static final String PANEL = "MIX_SUBSTITUTE";
@@ -30,7 +30,9 @@ public class MaterialSubstituteService {
 
     static boolean allows(String product, Object include, Object exclude) {
         String code = text(product);
-        if (code.isEmpty() || products(exclude).stream().anyMatch(code::equalsIgnoreCase)) return false;
+        String base = SubstituteCatalog.productKey(code);
+        if (base.isEmpty() || products(exclude).stream().anyMatch(p -> base.equals(SubstituteCatalog.productKey(p)))) return false;
+        // 旧白名单仍按完整编号匹配，避免意外扩大范围。
         return text(include).isEmpty() || products(include).stream().anyMatch(code::equalsIgnoreCase);
     }
 
@@ -61,8 +63,8 @@ public class MaterialSubstituteService {
         String unit = text(original.get("计量单位"));
         // 现有混料记录的物料编号/名称分别为 60 和 100 字。
         return !unit.isEmpty() && unit.equalsIgnoreCase(text(actual.get("计量单位")))
-                && !text(actual.get("存货编码")).toUpperCase(Locale.ROOT).contains("**TB")
-                && !text(original.get("存货编码")).toUpperCase(Locale.ROOT).contains("**TB")
+                && !SubstituteCatalog.barredMaterial(text(actual.get("存货编码")))
+                && !SubstituteCatalog.barredMaterial(text(original.get("存货编码")))
                 && text(actual.get("存货编码")).length() <= 60
                 && text(actual.get("存货名称")).length() <= 100;
     }
@@ -74,8 +76,6 @@ public class MaterialSubstituteService {
             String from = text(row.get("原物料编号")), to = text(row.get("替代物料编号"));
             if (from.isEmpty() || to.isEmpty()) throw new IllegalArgumentException("请选择原物料和替代物料");
             if (from.equalsIgnoreCase(to)) throw new IllegalArgumentException("替代物料不能与原物料相同");
-            if (from.toUpperCase(Locale.ROOT).contains("**TB") || to.toUpperCase(Locale.ROOT).contains("**TB"))
-                throw new IllegalArgumentException("半成品不能作为替代料发放");
             refs.add(from);
             refs.add(to);
             for (String key : List.of("可替代产品","不可替代产品")) {
@@ -89,19 +89,26 @@ public class MaterialSubstituteService {
             String enabled = text(row.get("是否启用替代规则"));
             row.put("是否启用替代规则", "true".equalsIgnoreCase(enabled) || "1".equals(enabled) || "是".equals(enabled));
         }
+        if (rows.isEmpty()) return;
+        var catalog = SubstituteCatalog.load(jdbc);
         var byCode = goods(refs);
+        // 旧排除项可以保留或移除，只认相同 id 和同一物料对的库内原值，禁止借用其他行。
+        var previous = new HashMap<String,Map<String,Object>>();
+        if (rows.stream().anyMatch(row -> !text(row.get("id")).isEmpty())) {
+            jdbc.queryForList("""
+                    SELECT id,原物料编号,替代物料编号,不可替代产品,是否启用替代规则
+                    FROM dbo.bs_mix_substitute WHERE asp_cancel='N'
+                    """).forEach(r -> previous.put(text(r.get("id")), r));
+        }
         for (var row : rows) {
             var original = byCode.get(row.get("原物料编号"));
             var actual = byCode.get(row.get("替代物料编号"));
+            var old = previous.get(text(row.get("id")));
+            if (old != null && (!row.get("原物料编号").equals(old.get("原物料编号"))
+                    || !row.get("替代物料编号").equals(old.get("替代物料编号")))) old = null;
+            checkScope(catalog, row, old);
             // 已有档案在商品停用后仍允许关闭，但不能借停用新建无效规则。
-            if (!text(row.get("id")).isEmpty() && Boolean.FALSE.equals(row.get("是否启用替代规则"))
-                    && (original == null || actual == null || !compatible(original,actual))) {
-                Integer same = jdbc.queryForObject("""
-                        SELECT COUNT(*) FROM dbo.bs_mix_substitute WHERE id=? AND asp_cancel='N'
-                        AND 原物料编号=? AND 替代物料编号=?
-                        """,Integer.class,row.get("id"),row.get("原物料编号"),row.get("替代物料编号"));
-                if (Integer.valueOf(1).equals(same)) continue;
-            }
+            if (old != null && Boolean.FALSE.equals(row.get("是否启用替代规则")) && !compatible(original, actual)) continue;
             if (original==null || actual==null) throw new IllegalArgumentException("请选择有效且编码唯一的商品");
             if (!compatible(original,actual))
                 throw new IllegalArgumentException("替代料须与原料计量单位一致，编码不超过60字，名称不超过100字");
@@ -113,6 +120,19 @@ public class MaterialSubstituteService {
             }
             row.put("原物料名",original.get("存货名称"));
             row.put("替代物料名",actual.get("存货名称"));
+        }
+    }
+
+    static void checkScope(SubstituteCatalog catalog, Map<String,Object> row, Map<String,Object> old) {
+        boolean enabled = Boolean.TRUE.equals(row.get("是否启用替代规则"));
+        if (old == null || (enabled && !Boolean.TRUE.equals(old.get("是否启用替代规则")))) {
+            if (!catalog.materials().contains(row.get("原物料编号")) || !catalog.materials().contains(row.get("替代物料编号")))
+                throw new IllegalArgumentException("原物料和替代物料只能选择原料编号");
+        }
+        var retained = old == null ? Set.<String>of() : products(old.get("不可替代产品"));
+        for (String code : products(row.get("不可替代产品"))) {
+            if (!catalog.rods().contains(code) && !retained.contains(code))
+                throw new IllegalArgumentException("不可替代产品只能选择以 TB 结尾的炭棒编号");
         }
     }
 

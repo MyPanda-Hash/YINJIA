@@ -467,7 +467,7 @@ public class QueryService {
      * <p>签名真源是 {@code yj_doc_status.shr}，不是头表「审核/确认」落款：弃审
      * （ButtonService.unaudit）只清 shr/archived，不清样品单纸面落款，拿纸面判断会把弃审单误判成已审核。</p>
      *
-     * <p>权限由 Controller 按所选面板 {@code requirePanelView} 校验 —— 这里不重复判权。</p>
+     * <p>Controller 校验可读范围，这里再校验目标面板的可见、修改权限及单据归属。</p>
      */
     public List<java.util.Map<String, Object>> sampleFlowRows(String panel) {
         String code = normalizeSampleFlowPanel(panel);
@@ -478,7 +478,7 @@ public class QueryService {
         //   ② 本人归属：RD_SAMPLE_EXT 在 OWN_DOCS_PANELS，非管理员且无 view_all 只看 asp_user1=当前账号
         //      （RD_SAMPLE_ND 不在该集合，列表本身全量）。
         String me = currentLogin();
-        SampleProgressOwner viewer = new SampleProgressOwner(me);
+        SampleProgressOwner viewer = sampleProgressViewer(code, me);
         java.util.List<Object> args = new java.util.ArrayList<>();
         args.add(code);
         String scopeCond = sampleProgressScope(code, me, args);
@@ -572,6 +572,19 @@ public class QueryService {
         return " AND ISNULL(RTRIM(h.asp_user1),'') = ? ";
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private PanelPermissionService samplePermissions;
+
+    // 进度页要求目标面板本身可见，不能借同模块或参照读取权限编辑。modify 不扩大行范围。
+    SampleProgressOwner sampleProgressViewer(String code, String me) {
+        if (me != null && me.equals(currentLogin())) {
+            if (samplePermissions.isAdmin(me)) return new SampleProgressOwner(me, true);
+            var words = samplePermissions.permsOf(me).getOrDefault(code, Set.of());
+            if (words.contains("view")) return new SampleProgressOwner(me, words.contains("modify"));
+        }
+        throw new org.springframework.security.access.AccessDeniedException("没有查看该面板的权限");
+    }
+
     private final TranslationService translations;
     private final GenerationStatusService generation;
 
@@ -642,7 +655,7 @@ public class QueryService {
      * SQL 一行都不用动。
      */
     private static final java.util.Set<String> STATUS_TAB_PANELS =
-            java.util.Set.of("QC_PROC_INSP", "QC_ASM_INSP", "QC_FIRST_INSP", "QC_INSP_REC");
+            java.util.Set.of("QC_PROC_INSP", "QC_ASM_INSP", "QC_FIRST_INSP", "QC_INSP_REC", "QC_SELF_INSP_REC");
 
     /**
      * 左栏页签「未完成」在**订单类面板**上的另一套口径(2026-12-04 用户口径)。
@@ -1312,6 +1325,12 @@ public class QueryService {
             fieldCond.remove("_archTo");
         }
         appendDocFilters(def, where, args, keyword, fieldCond, l2c, split, docCols, docTable, g);
+        // 同一套收退货流程，两张列表按供方在分页和导出之前分开。无范围的内部单号查询仍可追溯全部来源。
+        if ("QC_INSP".equals(def.code()) && condition != null && condition.containsKey("_inspectionScope")) {
+            boolean self = "self".equals(condition.get("_inspectionScope"));
+            where.append(" AND UPPER(LTRIM(RTRIM(ISNULL(t.[供应商代码],N'')))) ").append(self ? "= ?" : "<> ?");
+            args.add(SelfPurchase.CODE);
+        }
         if ("RD_PROD_INFO".equals(def.code()) && condition != null && condition.containsKey("_devFilePanel")) {
             DevProductFilter.append(where, args, def.byLabel("产品编号").col(),
                     String.valueOf(condition.get("_devFilePanel")), currentLogin(), isAdminLogin());

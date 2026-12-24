@@ -152,8 +152,12 @@ test('QcInspRecSheet:variant prop 默认 incoming,抬头行集走 computed headR
   assert.match(SHEET, /const isSelf = computed\(/, 'self 分支要有唯一判据')
   assert.match(SHEET, /import \{[\s\S]{0,200}QC_SELF_INSP_REC_HEAD_ROWS[\s\S]{0,400}\} from '@core\/qc\/qcInspRecColumns'/,
     '自制抬头必须来自 qcInspRecColumns 的唯一真源')
-  assert.match(SHEET, /const headRows = computed\(\(\) => \(isSelf\.value \? QC_SELF_INSP_REC_HEAD_ROWS : QC_INSP_REC_HEAD_ROWS\)\)/,
-    '抬头行集按变体取')
+  assert.ok(SHEET.includes('if (!isSelf.value) return QC_INSP_REC_HEAD_ROWS'))
+  assert.ok(SHEET.includes('if (!purchaseSelf.value) return QC_SELF_INSP_REC_HEAD_ROWS'))
+  assert.ok(SHEET.includes('purchaseLocked(cell.key) ? { ...cell, locked: true } : cell'))
+  assert.ok(SHEET.includes("new Set(['物料编码', '物料名称', '主批次', '物料批次', '送检数量', '合格数量', '不合格数量'])"))
+  assert.ok(SHEET.includes("if (purchaseSelf.value) return router.push({ path: '/panelx/list/PURCHASE_IN'"))
+  assert.ok(SHEET.includes('if (purchaseSelf.value) return router.push({ path: SELF_PURCHASE_PATH'))
   // 模板真的用 headRows(不再是硬编码来料那套)
   assert.match(SHEET, /v-for="\(pair, ri\) in headRows"/, '抬头渲染必须走 headRows')
   assert.ok(!/v-for="\(pair, ri\) in QC_INSP_REC_HEAD_ROWS"/.test(SHEET),

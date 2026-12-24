@@ -1,6 +1,8 @@
 // 维持原有「一个原料 + 一个替代料」对应一条档案的结构。范围说明只用于展示。
 const codeOf = value => String(value ?? '').trim()
 const keyOf = value => codeOf(value).toUpperCase()
+// 与后台 SubstituteCatalog.productKey 同源。历史白名单仍以原编码显示。
+const productKey = code => keyOf(code).replace(/(?:-TB)?(?:\*{1,2}|-)?TB$/, '').trim()
 
 export function productCodes(value) {
   const values = Array.isArray(value) ? value : String(value ?? '').split(/[,，、;；\r\n]+/)
@@ -21,8 +23,8 @@ export function scopeText(included, excluded, tt) {
   const deny = productCodes(excluded)
   // 老规则可能有白名单。保留其原始语义，不能因查看、改备注或批量选料而扩大适用范围。
   if (allow.length) {
-    const blocked = new Set(deny.map(keyOf))
-    const usable = allow.filter(code => !blocked.has(keyOf(code)))
+    const blocked = new Set(deny.map(productKey))
+    const usable = allow.filter(code => !blocked.has(productKey(code)))
     return usable.length ? tt('仅限 {codes}（原规则）').replace('{codes}', usable.join('、')) : tt('无可用产品')
   }
   return deny.length ? tt('除 {codes} 以外的全部产品').replace('{codes}', deny.join('、')) : tt('全部产品')
@@ -37,7 +39,7 @@ export function materialFilter(target, rows) {
   }
   return code => {
     const key = keyOf(code)
-    return !!key && !key.includes('**TB') && !blocked.has(key)
+    return !!key && !key.endsWith('TB') && !key.includes('**TB') && !blocked.has(key)
   }
 }
 

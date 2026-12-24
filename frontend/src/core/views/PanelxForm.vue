@@ -146,7 +146,6 @@
               <el-button v-if="editable" type="primary" :icon="Plus" @click="addDetailRow(tab)" class="add-data-btn">{{ tt('新增数据') }}</el-button>
               <span class="dt-ic" v-if="ti === 0">{{ tt('Ctrl+V列粘贴') }}</span>
               <span class="dt-ic">{{ tt('定位') }}</span>
-              <span class="dt-ic">{{ tt('复制到剪贴板') }}</span>
               <span class="dt-ic">{{ tt('从剪贴板粘贴') }}</span>
               <span class="dt-ic">{{ tt('另存为EXCEL模板') }}</span>
               <span class="dt-ic">{{ tt('批量修改') }}</span>
@@ -416,6 +415,7 @@ import ApprovalHistoryDialog from './ApprovalHistoryDialog.vue'
 import { useApprovalWithdrawal } from './useApprovalWithdrawal.js'
 import { approvalError, approvalIdentity, approvalTarget, isApprovalDecision } from '@core/panel/approvalAction.js'
 import { patrolError } from '../../i18n/patrolDay.js'
+import { draftError } from './sampleDraft.js'
 import SelectVoucherDialog from './SelectVoucherDialog.vue'
 import PurInMultiWhDialog from './PurInMultiWhDialog.vue'
 import ImportDialog from './ImportDialog.vue'
@@ -590,8 +590,7 @@ const APPROVE_ACTIONS = ['审批通过', '审批驳回']
 // RD_APPROVAL / RD_PROD_INFO 这类**保存即归档**的纸面单,直审在那里没有实际用途
 // ⇒ 维持「仅管理员」不变(避免把只有草稿才成立的直审口径开到归档单上)。
 const ADMIN_ONLY_ACTIONS = ['审核']
-// 两级审批面板(与 PanelxList.DIRECT_AUDIT_BLOCKED / 后端 ButtonService.TWO_LEVEL_PANELS 同口径):
-// 直审会一步跨过第二级签核 ⇒ 这两张单连管理员也不给该入口,免得点了才报「走两级审批」。
+// 产品信息表需要二级签核，外部开发样品单需要审核回填配方，两者都不走直审。
 const DIRECT_AUDIT_BLOCKED_PANELS = ['RD_PROD_INFO', 'RD_SAMPLE_EXT']
 function filterGroups(raw) {
   const canApprove = user.isAdmin || user.approvePanels.includes(panelCode.value)
@@ -1349,7 +1348,7 @@ async function load() {
       }
     }
   } catch (e) {
-    ElMessage.error(engine.errMsg(e) || '加载失败')
+    ElMessage.error(draftError(engine.errMsg(e), tt) || tt('加载失败'))
     back()
   } finally {
     loading.value = false
@@ -1613,7 +1612,7 @@ async function onButton(action) {
     // 转ERP 超时 ≠ 失败(金蝶侧慢;服务端可能已推完),提示先刷新确认,别弹英文 timeout
     const erpFail = action === '转ERP' ? erpFailureOutcome(e) : { key: '' }
     if (erpFail.key) { ElMessage.warning(tt(erpFail.key)); return }
-    const msg = patrolError(approvalError(engine.errMsg(e), tt), tt) || '按钮执行失败'
+    const msg = draftError(patrolError(approvalError(engine.errMsg(e), tt), tt), tt) || '按钮执行失败'
     if (msg.includes('演示环境暂未实现')) ElMessage.info(msg)
     else ElMessage.error(msg)
   } finally {

@@ -66,6 +66,7 @@ public class PanelPermissionService {
             // (QueryService.OWN_DOCS_PANELS 按头表 asp_user1 过滤)。勾上这个词即取消该限制
             // —— 用户口径「刘磊账号需要看到全部外部开发样品单信息」,而刘磊是文件负责人、非管理员。
             Map.entry("view_all", "可见全部单据"),
+            Map.entry("samplein", "生成产成品入库单"), Map.entry("sampleout", "生成销售出库单"),
             Map.entry("warn", "预警配置"),
             Map.entry("date", "修改交期"), Map.entry("convert", "转工单"), Map.entry("assign", "排产"),
             Map.entry("unassign", "撤销排产"), Map.entry("transfer", "调拨"), Map.entry("revoke", "撤回调拨"),
@@ -162,6 +163,8 @@ public class PanelPermissionService {
         m.put("RD_CHANGE|撤回会签", new String[]{"add", "modify", "audit"});
         m.put("RD_CHANGE|会签通过", new String[]{"view"});
         m.put("RD_CHANGE|会签驳回", new String[]{"view"});
+        m.put("RD_SAMPLE_EXT|生成产成品入库单", new String[]{"samplein"});
+        m.put("RD_SAMPLE_EXT|生成销售出库单", new String[]{"sampleout"});
         /*
          * 四文件面板的「弃审」(2026-10-16 用户口径:「产品信息表分发下去的 4 类单据没有反审核,写错了改不了,
          * 申请修改是否能用……」)。全局表把「弃审」归 audit ⇒ 文件责任人(角色「文件负责人」只有 add/modify)
@@ -535,7 +538,7 @@ public class PanelPermissionService {
      *       数据由 ButtonService.syncAllPlansToProgress 从「项目实施计划 + 立项申请」汇总写入,
      *       删除也只随源单据消失而自动清理(pruneProgressRows),人工不得新增/保存/删除。</li>
      *   <li>QC_SELF_CATALOG(待检验目录（自制）,2026-12-05):单据式**只读纸张目录**,数据全由只读视图
-     *       v_qc_self_catalog 从「检验数据记录（自制）」实时派生,界面只有查询/定位/导出/打印;</li>
+     *       v_qc_self_catalog 从「检验数据记录（自制）」实时派生,采购检验可完成、取消完成;</li>
      *   <li>QC_SELF_INSP_REC_DETAIL(检验数据记录明细表（自制）,2026-12-05):平表只读报表,同上。</li>
      * </ul>
      */
@@ -560,6 +563,9 @@ public class PanelPermissionService {
      */
     public void requireReadonlyAllowed(String panelCode, String buttonName) {
         if (panelCode == null || !READONLY_PANELS.contains(panelCode)) return;
+        // 只开放目录行状态动作，禁止直接改写视图。
+        if ("QC_SELF_CATALOG".equals(panelCode) && buttonName != null
+                && Set.of("完成","修改","删除记录").contains(buttonName)) return;
         if (buttonName != null && READONLY_ALLOWED_BUTTONS.contains(buttonName)) return;
         // 文案里不再写死"金蝶同步" —— 现在这套闸门同时管 RD_PROGRESS(由实施计划汇总写入)。
         throw new AccessDeniedException("「" + panelCode + "」的数据由系统自动汇总写入,界面只读:不允许「"

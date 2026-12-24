@@ -130,6 +130,7 @@ public class PanelConfigService {
             spec.put("isRequired", f.required());
             detailFields.add(spec);
         }
+        if (MaterialSubstituteService.PANEL.equals(def.code())) SubstituteCatalog.load(jdbc).applyTo(detailFields);
         Map<String, Object> gridInfo = buildGridColumns(def.fields());
 
         List<Map<String, Object>> buttonGroups = new ArrayList<>();
@@ -747,6 +748,7 @@ public class PanelConfigService {
             metadata.put("statusGate", gm);
         }
         if (def.collapseQueryBar()) metadata.put("collapseQueryBar", true);
+        if ("QC_INSP".equals(def.code())) metadata.put("inspectionScope", true);
         // 列表「未处理优先」排序能力位(2026-12-03 用户口径):
         //   「多一个可以设置的选项,就是可以选择未处理的先排序再按时间排序还是正常按时间顺序排序」。
         //   未处理 = **不是已审核 或 未转ERP**(二级审核等中间态不单独算),见 QueryService#queryDocs 的口径注释。

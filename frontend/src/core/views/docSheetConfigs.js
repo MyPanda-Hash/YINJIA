@@ -687,7 +687,7 @@ export const qcSheetCfgs = {
  *   上一版做成「左标签 / 右填写」的竖向蓝底文书（DocSheet 默认版式），被用户否掉（「你这个改动得
  *   不好看」）。本版改为 **layout:'grid'** —— DocSheet 新增的「表格式纸面」：
  *   外部单：信息条（样品单编号/客户名称/费用/下单日期/期望交期）+ 8 列横排表体（总宽 1188px）
- *      + 底部 申请/审核/确认 三格；模板里的提示词降为单元格 placeholder（不印进填写区）。
+ *      + 底部 申请/审核 两格；模板里的提示词降为单元格 placeholder（不印进填写区）。
  *
  * 【行高口径】DocSheet 的 h = 设计磅值 × 4/3（96dpi）；这里表体给 150px（≈ 模板 112.5pt），
  *   信息条 48px、标题 84px（模板 62pt）、签名条 52px（模板 39pt）。
@@ -732,7 +732,7 @@ export const sampleExtSheetCfg = {
       { key: '配方及工艺要求', label: '配方及工艺要求', w: 144, hint: '审核人根据相关信息确认配方和实现工艺' },
     ],
   },
-  // 模板 row7：申请 / 审核 / 确认。跨列数按表体列边界归并（1 | 4 | 3 = 8），
+  // 正常签名行均分八列。保留旧纸面的确认人和原有列宽。
   // 附件行（2026-11-18 用户口径，Excel #8）：「在期望交期页面后面做个位置，可以添加附件
   //   （图片或 PDF 或者 Word 文档）」——只加在**外部-开发样品单**这一张。
   // 落地方式：信息条（样品单编号/客户名称/费用/下单日期/期望交期）**下面新增一整行**，
@@ -742,6 +742,10 @@ export const sampleExtSheetCfg = {
   confirmDeleteRow: true,
   attach: { label: '附件', key: '附件' },
   signCells: [
+    { label: '申请', key: '申请', span: 4, type: 'text' },
+    { label: '审核', key: '审核', span: 4, type: 'text' },
+  ],
+  legacySignCells: [
     { label: '申请', key: '申请', span: 1, type: 'text' },
     { label: '审核', key: '审核', span: 4, type: 'text' },
     { label: '确认', key: '确认', span: 3, type: 'text' },
@@ -775,8 +779,7 @@ qcSheetCfgs.QC_BHCP = {
  * 只有两处不同，所以用展开继承而不是复制整份：
  *   ① 标题：`（外部）（非开发样品申请单）`；
  *   ② 签名格：**一级审批** ⇒ 只保留「申请（提交人）+ 审核（审批通过人）」两格，
- *      「确认」格不进纸面（该字段仍在库里，单级通过不会写它 —— 见 ButtonService
- *      的 SAMPLE_SIGN_COLUMNS 把「确认」槽位指向「审核」列）。
+ *      非开发样品单始终只显示申请和审核。
  * ⚠ span 合计必须仍等于表体列数 8（2 + 6），否则签名条与上方竖线对不齐。
  */
 export const sampleNdSheetCfg = {

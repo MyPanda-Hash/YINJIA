@@ -14,14 +14,12 @@
       <div class="qr-title">{{ tt('检验报告') }}</div>
       <!-- 标题右侧关联单据链接(绝对定位,不参与居中排版;打印不出现 no-print):
            · 来料(incoming):「来料检验单 <单号>」→ QC_INSP(2026-10-19 用户口径 task 6);
-           · 自制(self,2026-12-04 自制料检验链路):「制程记录 <来源单号>」→ 制程记录录入
-             `/rd/selfmadeEntry?docNo=…`(SelfmadeEntry 支持 query.docNo 直达);
-             另加「入库单号 <入库单号>」→ 产成品入库单(审批通过时后端回填,有号才显示)。 -->
+           · 自制按来源跳采购检验或历史制程，入库按同一来源分流。 -->
       <div v-if="isSelf" class="qr-doclinks no-print">
-        <div v-if="srcNo" class="qr-doclink-in" :title="tt('跳转到该制程记录')" @click="gotoSrc">
-          ⧉ {{ tt('制程记录') }} {{ srcNo }}
+        <div v-if="srcNo" class="qr-doclink-in" :title="purchaseSelf ? tt('跳转到该检验单') : tt('跳转到该制程记录')" @click="gotoSrc">
+          ⧉ {{ purchaseSelf ? tt('来料检验单（自制）') : tt('制程记录') }} {{ srcNo }}
         </div>
-        <div v-if="inboundNo" class="qr-doclink-in" :title="tt('跳转到该产成品入库单')" @click="gotoInbound">
+        <div v-if="inboundNo" class="qr-doclink-in" :title="purchaseSelf ? tt('跳转到该采购入库单') : tt('跳转到该产成品入库单')" @click="gotoInbound">
           ⧉ {{ tt('入库单号') }} {{ inboundNo }}
         </div>
       </div>
@@ -32,7 +30,7 @@
 
     <!-- 关联来料检验单已作废(2026-12-11 用户口径「检验数据记录需要存在提示,说明是什么原因」):
          记录**不删、照常可看/可打印/可审批**,只在纸面上常驻一句原因 —— 否则现场只看到
-         「待检验目录里这行永远完不成」,不知道是上游检验单被删了。自制变体没有这条链,不显示。 -->
+         「待检验目录里这行永远完不成」,不知道是上游检验单被删了。历史制程来源不显示。 -->
     <div v-if="linkedInspCanceled" class="qr-dead-note no-print">
       ⚠ {{ tt('关联的来料检验单已作废') }}：{{ linkedInspCanceled.no }}
       <template v-if="linkedInspCanceled.at"> · {{ linkedInspCanceled.at }}</template>
@@ -106,7 +104,7 @@
                 @input="emit('dirty')"
               />
               <!-- locked 字段(物料批次=回填批次号)即便在草稿态也只显示文本,不允许手填 -->
-              <span v-else class="qr-cell-text">{{ head[cell.key] || '' }}</span>
+              <span v-else class="qr-cell-text">{{ head[cell.key] ?? '' }}</span>
               <span
                 v-if="cell.key === '物料编码'"
                 class="qr-lib-btn no-print"
@@ -115,7 +113,7 @@
               >⧉ {{ tt('检验要求') }}</span>
               <!-- 打印文字层(2026-12-03):纸面不印编辑控件 —— 输入框只能印出格子里那半句,
                    占位符「点击选择/选择日期」也会一起上纸。打印时隐藏控件、由这一层按内容换行印全文。 -->
-              <span v-if="editable && !cell.locked" class="qr-print-only qr-cell-text qr-pre">{{ head[cell.key] || '' }}</span>
+              <span v-if="editable && !cell.locked" class="qr-print-only qr-cell-text qr-pre">{{ head[cell.key] ?? '' }}</span>
             </td>
           </template>
         </tr>
@@ -496,6 +494,7 @@ import QcInspReqViewDialog from './QcInspReqViewDialog.vue'
 import RefPickDialog from './RefPickDialog.vue'
 import { applyRefCarry, refConfigOf } from '@core/ref/refCarry'
 import { fetchReqRows, fetchExtOverview, QC_INSP_REQ_PANEL, QC_INSP_REQ_SERIES_PANEL } from '@core/qc/qcInspReqApi'
+import { isSelfPurchaseSource, SELF_PURCHASE_PATH } from '@core/qc/qcSelfRecDetail'
 import { fetchQcDocStatus } from '@core/qc/qcCatalogApi'
 import { carryPlan } from '@core/qc/qcInspReqCarry'
 import { selfInspQtyIssue, selfInspQtyIssueText } from '@core/qc/qcSelfInspQty'
@@ -558,8 +557,20 @@ const emit = defineEmits(['dirty', 'refresh-config'])
 /** 是否「检验数据记录（自制）」变体(下面所有 self 专属分支的唯一判据) */
 const isSelf = computed(() => String(props.variant || '') === 'self')
 
+const srcNo = computed(() => String(props.head?.['来源单号'] ?? '').trim())
+const purchaseSelf = computed(() => isSelf.value && isSelfPurchaseSource(srcNo.value))
+const purchaseKeys = new Set(['物料编码', '物料名称', '主批次', '物料批次', '送检数量', '合格数量', '不合格数量'])
+function purchaseLocked(key) {
+  return purchaseSelf.value && purchaseKeys.has(key)
+}
+
 /** 抬头行集:来料沿用现有常量(一字不改),自制取 2026-12-04 新增的 5 行 × 2 对 */
-const headRows = computed(() => (isSelf.value ? QC_SELF_INSP_REC_HEAD_ROWS : QC_INSP_REC_HEAD_ROWS))
+const headRows = computed(() => {
+  if (!isSelf.value) return QC_INSP_REC_HEAD_ROWS
+  if (!purchaseSelf.value) return QC_SELF_INSP_REC_HEAD_ROWS
+  return QC_SELF_INSP_REC_HEAD_ROWS.map(pair => pair.map(cell =>
+    purchaseLocked(cell.key) ? { ...cell, locked: true } : cell))
+})
 
 /* ── 检测结果的列数(2026-11-19 可增删列)── */
 /** 当前单据的结果列数(头字段优先;没这个值 ⇒ 默认 1 格,用户口径「默认是1格,后面再自主增加」) */
@@ -692,6 +703,7 @@ function optionsOf(key) {
 /** 该格是否必填(取元数据的 isRequired —— 面板配置里 yj_field.required 就下发达一字段;
  *  纸面显示 ★,服务端保存/提交时由 ButtonService.ensureRequiredFilled 强制) */
 function isRequired(key) {
+  if (purchaseLocked(key)) return false
   const f = fieldMap.value.get(key)
   return !!(f && (f.isRequired || f.required))
 }
@@ -709,7 +721,7 @@ const disposalOptions = computed(() => optionsOf(DISPOSAL_KEY))
 /* ── 来料检验单号链接(2026-10-19 用户口径 task 6)──
    报告建单时落了「来料检验单号」(QcCatalogService.createInspRecord),这里只做跳转:
    与检验目录的「↗ 跳转到该检验单」同一套做法(router.push + ?docNo= 定位)。 */
-const inspNo = computed(() => String(props.head?.['来料检验单号'] ?? '').trim())
+const inspNo = computed(() => purchaseSelf.value ? srcNo.value : String(props.head?.['来料检验单号'] ?? '').trim())
 function gotoInsp() {
   if (!inspNo.value) return
   router.push({ path: '/panelx/list/QC_INSP', query: { docNo: inspNo.value } })
@@ -718,15 +730,17 @@ function gotoInsp() {
 /* ── 关联来料检验单已作废(2026-12-11)──
    用户口径:「检验数据记录需要存在提示,说明是什么原因」⇒ **记录不删**,纸面常驻一句原因,
    让人看懂"为什么这张记录在待检验目录里完不成检验"(作废单不进列表,再没有别的地方看得到)。
-   取不到接口 / 自制变体(没有来料检验单这条链)⇒ 整条不显示,绝不阻塞纸面。 */
+   取不到接口 / 历史制程来源⇒ 整条不显示,绝不阻塞纸面。 */
 const linkedInspCanceled = ref(null)
 watch(
-  () => [isSelf.value, inspNo.value],
-  async ([self, no]) => {
+  () => [isSelf.value && !purchaseSelf.value, inspNo.value],
+  async ([self, no], _, onCleanup) => {
+    let stale = false
+    onCleanup(() => { stale = true })
     linkedInspCanceled.value = null
     if (self || !no) return
     const st = await fetchQcDocStatus('QC_INSP', no)
-    if (!st || !st.canceled) return
+    if (stale || !st || !st.canceled) return
     linkedInspCanceled.value = {
       no: String(st.no || no),
       at: String(st.cancelAt || '').trim(),
@@ -736,15 +750,11 @@ watch(
   { immediate: true },
 )
 
-/* ── 「检验数据记录（自制）」的两条源头链接(2026-12-04)──
-   · 制程记录:来源单号 = 生成这张记录的「自制料-制程记录」单号(后端 SelfmadeInspService 写 来源单号),
-     点它回到 `/rd/selfmadeEntry?docNo=…` 看当时录的材料名/主批次/子批次(SelfmadeEntry 支持 query.docNo 直达);
-   · 入库单号:审批通过后后端生成产成品入库单草稿并回填(合格数量>0 才有),点它跳到 FINISH_IN 定位该单。
-   两条都只在 self 变体渲染,没有号就整条不出现。 */
-const srcNo = computed(() => String(props.head?.['来源单号'] ?? '').trim())
+/* 采购自制来源回到检验单，历史来源仍回到制程录入。 */
 function gotoSrc() {
   if (!srcNo.value) return
   const no = srcNo.value
+  if (purchaseSelf.value) return router.push({ path: SELF_PURCHASE_PATH, query: { docNo: no } })
   // 目标页是**自定义页**(不是 /panelx/list/:panelCode),页签身份不含 query ⇒ 先把 docNo 登记到页签,
   // 否则「制程记录录入」页签已打开时,切走再回来会退回空白新单。
   tabsStore.open({ path: '/rd/selfmadeEntry', title: tt('制程记录录入'), query: { docNo: no } })
@@ -753,6 +763,7 @@ function gotoSrc() {
 const inboundNo = computed(() => String(props.head?.['入库单号'] ?? '').trim())
 function gotoInbound() {
   if (!inboundNo.value) return
+  if (purchaseSelf.value) return router.push({ path: '/panelx/list/PURCHASE_IN', query: { docNo: inboundNo.value } })
   router.push({ path: '/panelx/list/FINISH_IN', query: { docNo: inboundNo.value } })
 }
 
@@ -805,6 +816,9 @@ function focusHeadCell(ev) {
 /** 只读抬头格的悬停说明(2026-12-04):这几格不是"坏了不能填",而是由别的动作写 —— 说清楚来源,
  *  现场才不会以为是输入框丢了(本次「这些表格能不能填写」的疑问主要就落在这三格上)。 */
 function lockHint(key) {
+  if (purchaseLocked(key)) return key.endsWith('数量')
+    ? tt('数量由来料检验单带入，请在检验单中修改')
+    : tt('该格由系统回填，不在这里手填')
   if (key === '物料批次') return tt('跟随「主批次」自动带入（回填批次号），不在这里手填')
   if (key === '文件编码' || key === '检验依据') return tt('按「物料编码」从「来料检验要求」带入，不在这里手填')
   return tt('该格由系统回填，不在这里手填')
@@ -1088,7 +1102,7 @@ watch(
 watch(
   () => String(props.head?.['主批次'] ?? ''),
   (v) => {
-    if (!isSelf.value || !props.editable) return
+    if (!isSelf.value || purchaseSelf.value || !props.editable) return
     const want = String(v ?? '').trim()
     if (String(props.head?.['物料批次'] ?? '') === want) return
     props.head['物料批次'] = want
@@ -1135,7 +1149,7 @@ watch(
    · qtyIssueText  : 带数字的人话(抬头下方那行红字,也用于 toast 与保存拦截);
    · qtyErrKeys    : 要描红的格(合格/不合格/送检按违规类型取子集)。
    只在 self 变体算(来料那张纸没有这三格,算了也是 null)。 */
-const qtyIssue = computed(() => (isSelf.value
+const qtyIssue = computed(() => (isSelf.value && !purchaseSelf.value
   ? selfInspQtyIssue({
       send: props.head?.['送检数量'],
       pass: props.head?.['合格数量'],

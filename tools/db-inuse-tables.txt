@@ -141,12 +141,12 @@ table:qc_bhg_detail   # 不合格报告(制程)行表——面板 QC_BHG 明细
 table:qc_bhz   # 不合格品处理单(自制物料)头表——面板 QC_BHZ
 table:qc_bhz_detail   # 不合格品处理单(自制物料)行表——面板 QC_BHZ 明细
 table:qc_catalog   # 来料品质检验目录头表(单单据面板:全部检验批次记录进同一张目录单,单据号前缀 JYML,方式对照项目进度查询 RD_PROGRESS)
-table:qc_catalog_detail   # 来料品质检验目录行表(检验记录目录,每行=一个物料批次;由检验单生单自动生成、不可手工编辑;检测物料类别来自商品档案所属类别)
+table:qc_catalog_detail   # 检验目录明细。单据编号区分外部来料目录和自制目录，检验数据记录单号关联对应报告。
 table:qc_insp   # 检验单头表——面板 QC_INSP;暂收单号/采购订单号/批次号/供应商口径
 table:qc_insp_detail   # 检验单行表——面板 QC_INSP 明细(检验项目与判定)
 table:qc_insp_rec   # 来料品质检验数据记录头表(检验报告 YJ-QR-96:抬头/结论/处理意见/签名;一张报告一单,单据号前缀 JYSJ)
 table:qc_insp_rec_detail   # 来料品质检验数据记录行表(检验结果表体:检验项=标准库 qc.insp_item 选择 | 检测标准 | 检测结果 | 单项判定)
-table:qc_self_insp_rec   # 检验数据记录(自制)头表——面板 QC_SELF_INSP_REC(2026-12-04 新增;自制料制程记录保存即自动生成一张/主批次,单据号前缀 ZZJY;送检/合格/不合格数量 + 入库单号/不合格品处理单号/来源单号 链路列;migrate-selfmade-insp-rec-20261204.sql 新建)
+table:qc_self_insp_rec   # 自制检验数据记录头。来源单号为采购检验单号或历史制程记录单号，保留审批、数量、入库及不合格品处理单号。
 table:qc_self_insp_rec_detail   # 检验数据记录(自制)行表——面板 QC_SELF_INSP_REC 明细(检验项=标准库 qc.insp_item | 检测标准 | 检验方法 | 结果1..20 | 单项判定;检验项由来料检验要求按物料编码带入)
 table:qc_insp_req   # 来料检验要求表(品质资料 8 张检验要求表并集:折叠棉/垫片/无纺布/网套/超滤(键 PP管)/端盖/PP棉/T筒;档案式全局资料,无单据号;物料类别=页签;每表 20 个扩展位 备用1..备用160)
 table:qc_insp_req_series   # 来料检验要求(系列)表(10 张全自定义检验要求表并集:阻垢系列/BK材料系列/除重金属系列/矿化(碱性)系列/抑菌系列/载银系列/炭粉/胶粉/矿化料/原料来料;档案式,物料类别=页签,每表 20 个扩展位 备用1..备用200;面板 QC_INSP_REQ_SERIES)
@@ -356,8 +356,8 @@ table:qc_bhc_cp_detail   # 不合格品处理单(成品)行表——面板 QC_BH
 
 # ── 2026-12-05 待检验目录（自制）改单据式 + 检验数据汇总表（自制） ──
 table:qc_self_catalog   # 自制物料待检验目录头表(单单据身份,只有 1 行 ZJML-…;明细由只读视图 v_qc_self_catalog 从 qc_self_insp_rec 实时派生,不自存业务数据;2026-12-05 migrate-selfmade-insp-catalog-doc-20261205.sql 新建)
-view:v_qc_self_catalog   # 待检验目录（自制）只读视图(一行=一张仍在检验中的自制检验数据记录;单据式纸张目录 QC_SELF_CATALOG 取数,含 单据编号/检测物料类别/主批次/送检数量/检验状态/是否合格/检验数据记录单号/来源单号;2026-12-05 改写)
-view:v_qc_self_insp_rec_detail   # 检验数据汇总表（自制）只读视图(一行=一条 ZZJY 记录;摊平 来源制程记录+子批次/主批次/三数量/检验结论/入库单/不合格品处理单;派生 检测物料类别/检验状态/是否合格/单据状态;QC_SELF_INSP_REC_DETAIL 取数;2026-12-05 新建)
+view:v_qc_self_catalog   # 待检验目录（自制）：采购来源按目录行检验状态显示，制程来源按报告审核状态显示。
+view:v_qc_self_insp_rec_detail   # 检验数据汇总表（自制）：保留制程来源及子批次，采购来源关联检验单号、目录单号和目录行id。
 
 # ── 2026-12-11 扫码领料分批 + 混料多轮领料 ──
 table:wo_pick_round   # 手机扫码·生产领料 混料领料轮次台账(一行=混料台账的一次提交;轮次/领料单号/数量合计/幂等键/提交人时间;混料"一张单反复领"靠它,每轮一张材料出库单;2026-12-11 migrate-pick-batch-rounds-20261211.sql 新建)

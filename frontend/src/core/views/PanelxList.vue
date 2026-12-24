@@ -1,5 +1,5 @@
 <template>
-  <div class="panelx-list" @click="closeCtx">
+  <div class="panelx-list" @click="closeToolbarMenus">
     <!-- ══════════ ① 顶部工具栏（T+ 灰条 + 单据翻页）══════════ -->
     <!-- 来料检验要求(档案特例):7 页签 Excel 复刻整表,工具栏/单据卡片/明细表格/页脚全部不渲染,由组件自带迷你工具栏接管 -->
     <div v-if="!isApprovalDoc && !isQcInspReq" class="tools">
@@ -223,9 +223,7 @@
           :head="cur" :fields="sheetAllFields" :editable="draftEditable && !annOn"
           @dirty="markInlineDirty"
         />
-        <!-- 待检验目录（自制）(QC_SELF_CATALOG,2026-12-05):同一套纸张控制列表形态,但**只读、无「完成检验」**
-             —— 自制链路没有检验单/暂收单两张单,记录审批通过即完成(行自动从本表消失),弃审自动回来。
-             数据 = 只读视图 v_qc_self_catalog;列/归块/单号链接/定位/导出/打印都在 QcSelfCatalogSheet 里。 -->
+        <!-- 采购自制行可完成检验，历史制程行保留只读。 -->
         <QcSelfCatalogSheet
           v-else-if="panelCode === 'QC_SELF_CATALOG'"
           ref="approvalSheetRef"
@@ -686,8 +684,12 @@
                    数字 1/2/3 = 业务顺序(立项:定级 → 分发对接人 → 确认责任人;产品信息表:分发责任人 → 规格书分发),
                    已完成的显示当前值(如「项目定级 · 二级」「分发对接人 · 系统管理员」)。
                    ⚠ 显隐与置灰仍全部来自后端(rdApprovalFlowState / canGradeProject / canDevDispatch…),一条判据没改。 -->
-              <div v-if="panelCode === 'RD_APPROVAL' || panelCode === 'RD_PROD_INFO' || (isDevFilePanel && pendingDocs.rows.length)"
+              <div v-if="panelCode === 'RD_APPROVAL' || panelCode === 'RD_PROD_INFO' || sampleActions.length || (isDevFilePanel && pendingDocs.rows.length)"
                    class="as-side-section">{{ tt('③ 流程') }}</div>
+              <button v-for="action in sampleActions" :key="action.grant" type="button"
+                      class="as-side-btn sample-stock" :class="{ disabled: !sampleReady || sampleBusy }"
+                      :disabled="!sampleReady || sampleBusy" :title="sampleReady ? tt(action.name) : tt('样品单通过审核后才能生单')"
+                      @click="generateSampleStock(action)">{{ tt(action.name) }}</button>
               <!-- 🔴 2026-10-28 第二轮：侧栏「定级分发」按钮**已删除** ——
                    用户口径「在审批人点击审批通过的时候弹窗能定级能选对接人，把定级分发这个按钮去掉，
                    就是把定级分发的功能合并到审批通过里面」。
@@ -1162,7 +1164,8 @@
         <el-table-column v-if="qcRecDetailReopen" :label="tt('操作')" width="112" align="center" fixed="right">
           <template #default="{ row }">
             <span
-              v-if="row[QC_REC_DETAIL_REOPEN.statusField] === QC_REC_DETAIL_REOPEN.doneStatus"
+              v-if="row[QC_REC_DETAIL_REOPEN.statusField] === QC_REC_DETAIL_REOPEN.doneStatus
+                && (panelCode !== QC_SELF_REC_DETAIL_PANEL || row[QC_REC_DETAIL_REOPEN.rowIdField])"
               class="doc-no-link"
               :class="{ disabled: qcRecReopenBusy }"
               :title="tt('取消完成并回弹为正在检验中（之后才可反审核挂靠的检验单与检验数据记录）')"
@@ -1467,7 +1470,6 @@
               :row-class-name="(o) => rowCls(o, b)"
               :cell-class-name="(o) => missingCellCls(o)"
               @selection-change="(r) => (delSel = r)"
-              @row-contextmenu="(row, col, ev) => onCtx(ev, row, b)"
               @cell-dblclick="(row, col, cell, ev) => onDetailCellDblclick(row, col, cell, ev, b)"
               @row-click="(row) => onRowClick(row, b)"
               @click.capture="(e) => onTableClick(b, e)"
@@ -1544,7 +1546,6 @@
           :row-class-name="(o) => rowCls(o, b)"
           :cell-class-name="(o) => missingCellCls(o)"
           @selection-change="(r) => (delSel = r)"
-          @row-contextmenu="(row, col, ev) => onCtx(ev, row, b)"
           @cell-dblclick="(row, col, cell, ev) => onDetailCellDblclick(row, col, ev, b)"
           @row-click="(row) => onRowClick(row, b)"
           @click.capture="(e) => onTableClick(b, e)"
@@ -1773,11 +1774,6 @@
     </template>
 
 
-
-    <!-- ══════════ 表格右键菜单（对齐真实 T+ 明细右键）══════════ -->
-    <div v-if="ctx.visible" class="ctx-menu" :style="{ left: ctx.x + 'px', top: ctx.y + 'px' }">
-      <div class="ctx-item" v-for="it in ctxItems" :key="it" @click="onCtxItem(it)">{{ tt(it) }}</div>
-    </div>
 
     <!-- 未保存离开守卫(规范 §6.2):同步拦截路由,模板弹窗三态 -->
     <el-dialog v-model="leaveVisible" :title="tt('未保存提示')" width="420px" append-to-body :close-on-click-modal="false" @close="onLeaveDialogClose">
@@ -2421,25 +2417,13 @@
       </template>
     </el-dialog>
 
-    <!-- 一级通过时选取二级审核人(2026-09-20 两级审批):被选人收到消息并完成二级签核 -->
-    <!-- 外部开发样品申请单 · 一级审批「回填配方及工艺要求」(2026-11-06 用户口径:
-         「因为配方及工艺要求是在一级审批的时候填进去的 ⇒ 一级审批的时候有一个回填弹窗就是写这个配方及
-         工艺要求的，审批通过填写这个字段内容回填进去，进入二级审批」)。
-         同一张弹窗里既选二级审核人、又填审批回填内容 —— 一次提交两步完成。 -->
+    <!-- 外部开发样品单审批时补齐配方。仅旧单可能停在二级。 -->
     <el-dialog v-model="sampleL1Visible" :title="tt(sampleBackfillTitle)" width="880px" append-to-body>
       <div class="dq-form">
         <div class="mod-log-meta" style="margin-bottom:8px">
-          {{ sampleL1Node === 2
-            ? tt('配方及工艺要求在二级签核时可以继续修改；点「审批通过」后内容写入单据并归档，修改会记入审批留痕（含原值→新值）。')
-            : tt('配方及工艺要求由一级审批人在这里补齐；点「审批通过」后内容写入单据，再转二级审核人签核。') }}
+          {{ tt('请补齐配方及工艺要求。审批通过后，修改内容将写入样品单并保留审批记录。') }}
         </div>
-        <div v-if="l2PickHiddenSubmitter" class="mod-log-meta" style="margin-bottom:8px">{{ tt('已按「编制与审批分离」排除提交人：') }}{{ l2PickHiddenName }}</div>
         <div v-if="sampleL1Error" class="dq-error">{{ sampleL1Error }}</div>
-        <!-- 2026-11-06 用户口径:「二级审批人只有管理员」—— 一级不再选人,这里只显示固定值 -->
-        <div class="dq-row" style="align-items:center">
-          <span class="dq-label">{{ tt('二级审批人') }}</span>
-          <span>{{ tt('管理员（固定）') }}</span>
-        </div>
         <div v-for="(r, ri) in sampleL1Rows" :key="'sl1' + ri" class="sl1-row">
           <div class="sl1-row-head">
             <span class="sl1-idx">{{ ri + 1 }}</span>
@@ -2469,7 +2453,7 @@
       </div>
       <template #footer>
         <el-button @click="sampleL1Visible = false">{{ tt('取消') }}</el-button>
-        <el-button type="primary" :loading="sampleL1Busy" @click="confirmSampleL1">{{ tt('审批通过并转二级') }}</el-button>
+        <el-button type="primary" :loading="sampleL1Busy" @click="confirmSampleL1">{{ tt('审批通过') }}</el-button>
       </template>
     </el-dialog>
 
@@ -3158,6 +3142,7 @@ import ProdDocListSheet from './ProdDocListSheet.vue'
 import DataRecordSheet from './DataRecordSheet.vue'
 import RecordSheetPanels from './RecordSheetPanels.vue'
 import ProductBomApproval from './ProductBomApproval.vue'
+import { useSampleStock } from './useSampleStock.js'
 import { recordSheetConfigs } from './recordSheetConfigs'
 import { devAssignmentRows } from '../panel/devAssignment'
 import { groupTitle, recordExportHeaders } from '@core/sheet/recordGroupLabels.js'
@@ -3194,7 +3179,7 @@ import { isQcInspReqPanel } from './qcInspReqConfig'
 import { QC_REC_DETAIL_PANEL, QC_REC_DETAIL_LINKS, QC_REC_DETAIL_REOPEN } from '@core/qc/qcInspRecDetail'
 // 检验数据记录明细表（自制）(2026-12-05,参照来料 QC_INSP_REC_DETAIL):单号列 → 目标面板/自定义页。
 // 与来料那份**分开成两个模块**(来料是只读参照,不因本页改造被牵连);跳转一律过面板查看权。
-import { QC_SELF_REC_DETAIL_PANEL, selfRecDetailLink, selfRecJumpTarget } from '@core/qc/qcSelfRecDetail'
+import { QC_SELF_REC_DETAIL_PANEL, selfRecDetailLink, selfRecJumpTarget, isSelfPurchaseSource, SELF_PURCHASE_PATH } from '@core/qc/qcSelfRecDetail'
 import { approvalSheetCfg, planSheetCfg, qcSheetCfgs, sampleExtSheetCfg, sampleNdSheetCfg, fixedSheetWidth } from './docSheetConfigs'
 // 不合格品处理单(制程/成品)表头两格:不合格品数量 ≤ 生产量、比例自动算(2026-12-03 用户口径)。
 // 纸面显示在 DocSheet(同一份纯函数),这里是**保存闸门**;后端 ButtonService 再拦一道。
@@ -3244,7 +3229,7 @@ watch(() => localeStore.locale, async () => {
  * 故允许由路由 `props` 直接指定面板码;不传时行为与原来完全一致。
  */
 // eslint-disable-next-line vue/require-prop-types
-const routeProps = defineProps({ panelCode: { type: String, default: '' } })
+const routeProps = defineProps({ panelCode: { type: String, default: '' }, selfInspection: Boolean })
 const panelCode = computed(() => routeProps.panelCode || route.params.panelCode)
 const operationName = computed(() => route.meta.operationName || route.query.operationName || '新增流程')
 const invalidPanel = computed(() => !panelCode.value || panelCode.value === 'undefined')
@@ -4405,6 +4390,7 @@ const ownPath = ref(String(route.path || ''))
  *  用本实例快照后,迟到的请求只会拿自己的码、自己的名字,最坏也只是把名字写成同一个,
  *  不会再串到别的单上。 */
 const ownPanelCode = computed(() => {
+  if (routeProps.selfInspection) return 'QC_INSP'
   const m = String(ownPath.value || '').match(/\/panelx\/list\/([^/?#]+)/)
   return m ? m[1] : ''
 })
@@ -4707,14 +4693,18 @@ const DIRECT_AUDIT_ACTION = '审核'
  */
 const SKIP_INSPECT_ACTION = '跳检审核'
 /**
- * 只走两级审批、**不允许直审**的面板(与后端 ButtonService.ADMIN_L2_PANELS / TWO_LEVEL_PANELS 同口径,
- * 后端改了这里必须同步改):9 张质量单据(固定超级管理员作二级)+ 2 张一级选人的研发单。
- * 这些面板上「审核」按钮照常出现(用户口径:单据按钮界面都要有),点了会给出「走两级审批」的原因。
+ * 两级审批面板及审批时需要回填配方的外部开发样品单均不允许直审。
  */
 const DIRECT_AUDIT_BLOCKED = [
   'QC_TC_IN', 'QC_BHG', 'QC_BHC', 'QC_BHCP', 'QC_BHZ', 'QC_JJF', 'QC_SCP', 'QC_LYB', 'QC_SCY', 'QC_OQC_REPORT',
   'RD_PROD_INFO', 'RD_SAMPLE_EXT',
 ]
+
+// 自制检验只接受暂收单推送，审核统一生单。不提供反向选单、手工补入库或跳检。
+function blockedSelfAction(action) {
+  return routeProps.selfInspection && (String(action).startsWith('选') ||
+    ['新增', '新建', '新增流程', '保存新增', '复制单据', '跳检审核', '生成采购入库单'].includes(action))
+}
 
 const toolbarGroups = computed(() => (groups.value || []).map((group) => {
   // 2026-10-07 用户口径(提交 3dd7dbb0「删除整单卡片入口」):列表页不再提供「能打开整单卡片
@@ -4733,6 +4723,7 @@ const toolbarGroups = computed(() => (groups.value || []).map((group) => {
   //   故按面板放行:自助维护型保留「修改」,其余面板仍摘(检验目录走侧栏/行内,不吃工具栏)。
   const actions = actsOf(group).filter((action) => !['查询', '查找'].includes(action)
     && !(action === '修改' && !isSelfMaintainedPanel.value)
+    && !blockedSelfAction(action)
     && !hiddenGenerateActions.value.includes(action))
   const name = ['查询', '查找'].includes(group.name) ? (actions[0] || group.name) : group.name
   // 「批量生单」是生单组的**下拉项**(2026-10-31 用户口径:「在生单下多写一个批量生单的功能」):
@@ -4740,7 +4731,7 @@ const toolbarGroups = computed(() => (groups.value || []).map((group) => {
   // 判据用 railSelectable(面板要有左栏勾选列 + 有生单链路):没有左栏就没法勾单据,
   // 硬放一颗点了只会提示"请先勾选"的按钮,是死入口。
   // 一个生单动作一项(销售订单有 生成生产工单 / 生成销售出库单 两个去向,文案带动作名区分)。
-  if (name === '生单' && railSelectable.value) {
+  if (name === '生单' && railSelectable.value && !routeProps.selfInspection) {
     const extra = batchGenerateItems.value.map((it) => it.label).filter((l) => !actions.includes(l))
     // 合单生单(2026-11-13):只有采购订单这一跳有,排在「批量生单」之后(下拉里两项并列)
     if (canMergeGenerate.value) extra.push(MERGE_GENERATE_ACTION)
@@ -4865,7 +4856,7 @@ const iAmCurSubmitter = computed(() => {
   return sameAccount(s, user.userName || user.account)
 })
 /**
- * 本面板只能走两级审批 ⇒ 直审「审核」恒置灰(与后端 ButtonService.audit 同口径)。
+ * 本面板必须先提交审批 ⇒ 直审「审核」恒置灰(与后端 ButtonService.audit 同口径)。
  * 只影响**置灰与提示**,显隐仍由 filterGroups(有没有审批权)决定 —— 用户口径是
  * 「单据的按钮界面都要有这颗按钮」,所以不给"凭空消失"而给"灰着 + 说清为什么"。
  */
@@ -5587,7 +5578,7 @@ async function jumpToApprovalDoc(row) {
   previewFocusHint = { no, index: no ? findDocIndex(list.value, no) : -1 }
   await closeApprovalPreview()
   if (!no) return
-  router.push({ path: `/panelx/list/${panelCode.value}`, query: { ...route.query, focus: no } })
+  router.push({ path: ownPath.value, query: { ...route.query, focus: no } })
 }
 
 /** 返回：恢复右侧操作栏（操作按钮原样回来） */
@@ -5749,10 +5740,7 @@ const isStandardFlowSheet = computed(() => Object.prototype.hasOwnProperty.call(
  */
 const hasApprovalBtns = computed(() => isStandardFlowSheet.value
   || String(panelCode.value) === 'QC_INSP_REC'
-  // 检验数据记录（自制）QC_SELF_INSP_REC（2026-12-04）：审批通过是整条链路的**触发点** ——
-  //   后端 ButtonService 在审批通过时生成 产成品入库单（合格数量>0）/ 不合格品处理单(自制物料)
-  //   （检验结论=不合格），弃审时作废两边草稿。所以侧栏必须放出「提交审批 / 审批通过 / 审批驳回 / 弃审」，
-  //   与来料记录同形（后端同批登记；这里只管显示，能不能点由 isDisabled + 后端裁决）。
+  // 自制报告与外购报告共用审批按钮，采购入库由来料检验单驱动。
   || String(panelCode.value) === 'QC_SELF_INSP_REC'
   || String(panelCode.value) === 'QC_OQC_REPORT'
   || String(panelCode.value) === 'QC_PROC_INSP'
@@ -5763,7 +5751,7 @@ const hasApprovalBtns = computed(() => isStandardFlowSheet.value
   || String(panelCode.value) === 'QC_ASM_INSP'
   || String(panelCode.value) === 'RD_DOM_TEST'
   // 开发样品申请单（2026-11-06 用户口径「里面的对应流程已经给出了，把这个流程也跑通」）：
-  //   外部单 提交 → 审核(一级,选确认人) → 确认(二级) → 已审核。
+  //   外部单 提交 → 审核时回填配方 → 已审核。
   // 只放开**显示**：能不能点仍由 isDisabled(状态×身份) + 后端 ButtonService 裁决。
   || String(panelCode.value) === 'RD_SAMPLE_EXT'
   // 外部-非开发样品申请单（2026-11-18 用户口径「加上审批流，要有提交然后审批，一级审批就行」）：
@@ -6016,7 +6004,7 @@ async function onDevDispatch() {
 /**
  * 本单据一级选定的二级审核人 = 当前登录人(二级节点才由他审批;被选中即授权)。
  *
- * 2026-11-06 外部开发样品申请单接入两级审批（审核=刘磊 → 确认=冯总），补第二种真源：
+ * 已进入二级审批的历史外部开发样品单保留原处理人：
  *   RD_PROD_INFO 的真源是 /px/rdDev/buttonState（按产品编号算）；样品单没有产品编号，
  *   改读列表行的虚拟字段「二级审核人」（QueryService 从 yj_doc_status.l2_approver 下发）。
  *   判据与后端 approveSecond 一致：状态=待二级审批 且 l2_approver 是本账号。
@@ -6773,18 +6761,18 @@ function openGenerateDialog(action, sourceNos, merge = false) {
  * · 生成多张(批量生单,或"一条动作两个去向"如 暂收单→检验单+入库单)→ 留在来源列表刷新
  *   (用户多半还要接着挑),勾选清零 —— 跳走反而看不到刚生成的那几张。
  */
-function onGenerateDone({ panel, no, count }) {
+function onGenerateDone({ panel, no, count, docs }) {
   railChecked.value = []
   if (count > 1) {
     ElMessage.info(tt('已生成新单据，可在目标面板查看'))
     load()
     return
   }
-  onBatchGenerated({ panel, no, silent: true })
+  onBatchGenerated({ panel, no, silent: true, self: docs?.[0]?.['自制采购'] })
 }
 
 /** 分批生单完成:跳到目标面板继续填写(与推式生单同款:关源页签、开目标页签、新单按创建时间倒序在第一张) */
-function onBatchGenerated({ panel, no, batchNo, silent }) {
+function onBatchGenerated({ panel, no, batchNo, silent, self }) {
   const targetPanel = panel || batchSend.value?.targetPanel || ''
   if (!targetPanel) return
   // 批次号在**生单那一刻**已由服务端定稿(2026-10-19 起 = 纯日期 yyyyMMdd),这里直接把真号回显给用户。
@@ -6794,7 +6782,7 @@ function onBatchGenerated({ panel, no, batchNo, silent }) {
       ? `${tt('已生成')} ${targetPanel} ${no}（${tt('批次号')} ${batchNo}）`
       : `${tt('已生成')} ${targetPanel} ${no}，请在列表页继续填写`)
   }
-  const targetPath = `/panelx/list/${targetPanel}`
+  const targetPath = self ? SELF_PURCHASE_PATH : `/panelx/list/${targetPanel}`
   tabs.close(ownPath.value)
   router.push(targetPath)
   tabs.open({ path: targetPath, title: targetPanel })
@@ -7222,6 +7210,7 @@ const DOC_RAIL_PANELS = {
   //   两段页签(待处理/全部)登记在 @/business/railStatusTabs.js;中间列只取表头真实有值的短字段
   //   (物料名称/物料批次都是 qc_insp_rec 的 header 字段,随列表行下发;规格型号太长不进左栏)。
   QC_INSP_REC: ['物料名称', '物料批次'],
+  QC_SELF_INSP_REC: ['物料名称', '物料批次'],
   // 暂收退料单(2026-10-19 接入转ERP ⇒ 左栏补「ERP单」派生列,与其余五张出入库单同款):
   // ERP单号/是否已转ERP 两列由本批迁移给 qc_return 加上并登记 yj_field,随行下发 ⇒ 直接派生。
   QC_RETURN: ['供应商', '检验单号', '批次号', ERP_TAG_COL],
@@ -8397,7 +8386,7 @@ function qcRecLinkPanel(prop) {
   const map = qcRecDetailLinks.value
   return map ? (map[prop] || '') : ''
 }
-const qcRecDetailReopen = computed(() => String(panelCode.value) === QC_REC_DETAIL_PANEL)
+const qcRecDetailReopen = computed(() => [QC_REC_DETAIL_PANEL, QC_SELF_REC_DETAIL_PANEL].includes(String(panelCode.value)))
 const qcRecReopenBusy = ref(false)
 
 /** 点单号 → 定位到目标面板的那张单(无查看权只提示) */
@@ -8442,7 +8431,8 @@ function openSelfRecLink(row, prop) {
 
 /** 已完成检验的行 →「取消完成」:回弹为正在检验中,并写一条修改记录(后端 QC_CATALOG「修改」) */
 async function reopenCatalogRow(row) {
-  const cfg = QC_REC_DETAIL_REOPEN
+  const cfg = panelCode.value === QC_SELF_REC_DETAIL_PANEL
+    ? { ...QC_REC_DETAIL_REOPEN, catalogPanel: 'QC_SELF_CATALOG' } : QC_REC_DETAIL_REOPEN
   const docNo = String(row?.[cfg.docField] ?? '').trim()
   const rowId = row?.[cfg.rowIdField]
   if (!docNo || rowId == null || rowId === '') {
@@ -9050,39 +9040,11 @@ function reportColW(field, prop) {
   return fitColWidth(labelColWidth(field), field.width, values)
 }
 
-// ---------- 明细右键/图标操作（作用于当前活动区块） ----------
-// 🔴 2026-10-28 用户口径「把所有面板表格上未实现的功能的按钮去掉，现在有一些按钮点击会提示」:
-//   这两组图标/右键项原先是从 T+ 界面照抄的一整套工具条,但**大部分没有实现** ——
-//   点下去只落到 onIcon / onCtxItem 末尾那句「演示环境暂未实现…」，用户看到的就是那条提示。
-//   处置:**没实现就不显示**（不是置灰 —— 置灰仍占位、仍引人去点）。
-//   保留判定 = 处理函数里有显式 `it === 'X'` 分支:
-//     · onIcon   实现了:复制到剪贴板 / 另存为EXCEL模板 / 现存量提取
-//     · onCtxItem 实现了:定位 / 复制到剪贴板 / 另存为EXCEL模板
-//   被拿掉的:☑ Ctrl+V列粘贴、从剪贴板粘贴、批量修改、销售订单查询、存货中心、更多▼
-//   ⚠ 已拿掉的**不要**因为"看着空缺"再补回来:要补就先实现处理分支,
-//     单测 noUnimplementedButtons.test.js 会拦住"清单里有、函数里没有"的项。
-const ctxItems = ['定位', '复制到剪贴板', '另存为EXCEL模板']
-const iconA = ['复制到剪贴板', '另存为EXCEL模板']
-const iconB = ['现存量提取', '复制到剪贴板', '另存为EXCEL模板']
+// 选择文字、右键和 Ctrl+C 交给浏览器。导出和库存提取仍按明细区块操作。
+const iconA = ['另存为EXCEL模板']
+const iconB = ['现存量提取', '另存为EXCEL模板']
 
-const ctxBlock = ref(null)
-const ctx = reactive({ visible: false, x: 0, y: 0, row: null })
-
-const activeCols = computed(() => (ctxBlock.value ? blockCols(ctxBlock.value) : []))
-const activeData = computed(() => (ctxBlock.value ? blockData(ctxBlock.value) : []))
-
-function onCtx(ev, row, b) {
-  ev.preventDefault()
-  ev.stopPropagation()
-  ctxBlock.value = b
-  ctx.row = row
-  ctx.x = ev.clientX
-  ctx.y = ev.clientY
-  ctx.visible = true
-}
-
-function closeCtx() {
-  ctx.visible = false
+function closeToolbarMenus() {
   openGroup.value = -1
   openDelMenu.value = false
 }
@@ -9133,16 +9095,11 @@ async function openL2Pick(target) {
   l2PickHiddenSubmitter.value = (!user.isAdmin && curSubmitter.value) ? curSubmitter.value : ''
   l2PickVisible.value = true
 }
-/* ── 外部开发样品申请单:一级审批「回填配方及工艺要求」(2026-11-06) ──
-   用户口径:「配方及工艺要求是在一级审批的时候填进去的 ⇒ 一级审批有一个回填弹窗写这个字段，
-   审批通过回填进去，进入二级审批(管理员)，管理员审批完成归档」。
-   为什么不再走 openL2Pick:那个弹窗只选二级审核人;这一版要把**内容**一起收上来,
-   所以同一张弹窗里既选人、又填配方及工艺要求/组装要求/性能要求,一次提交完成两步。 */
+// 外部开发样品单使用单级审核，旧单已进入二级时仍由原审批人完成签核。
 const sampleL1Visible = ref(false)
 const sampleL1Busy = ref(false)
 const sampleL1Error = ref('')
 const sampleL1Target = ref(null)
-const sampleL1User = ref('')
 const sampleL1Opinion = ref('')
 const sampleL1Rows = ref([])
 /** 回填节点:1=一级(申请→审核) / 2=二级(审核→确认)。决定弹窗标题与提交后的状态迁移。 */
@@ -9150,13 +9107,12 @@ const sampleL1Node = ref(1)
 /** 弹窗标题按节点切换(2026-11-11:二级签核人看到"一级"字样会以为自己点错了) */
 const sampleBackfillTitle = computed(() => (sampleL1Node.value === 2
   ? '二级签核 · 回填配方及工艺要求'
-  : '一级审批 · 回填配方及工艺要求'))
+  : '回填配方及工艺要求'))
 
 /** 打开一级审批回填弹窗:把当前明细行(产品整体规格/炭棒规格/样品数量/配方及工艺要求…)抄一份进来 */
 async function openSampleL1(target, node = 1) {
   sampleL1Target.value = target
   sampleL1Node.value = node
-  sampleL1User.value = ''
   sampleL1Opinion.value = ''
   sampleL1Error.value = ''
   sampleL1Visible.value = true
@@ -9194,7 +9150,7 @@ async function confirmSampleL1() {
       },
       buttonParam: {},
     })
-    ElMessage.success(tt('已回填配方及工艺要求并转二级审核人'))
+    ElMessage.success(tt('审批通过'))
     sampleL1Visible.value = false
     await load()
   } catch (e) {
@@ -11177,33 +11133,14 @@ async function previewServerReport() {
   }
 }
 
-async function copyActive() {
-  const cols = activeCols.value
-  const rows = (activeData.value || []).filter((r) => !r._placeholder)
-  const text = cols.map((c) => c.label).join('\t') + '\n' + rows.map((r) => cols.map((c) => detailExportValue(r, c.prop) ?? '').join('\t')).join('\n')
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch (e) {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.style.position = 'fixed'
-    ta.style.opacity = '0'
-    document.body.appendChild(ta)
-    ta.select()
-    document.execCommand('copy')
-    ta.remove()
-  }
-  ElMessage.success(`已复制 ${rows.length} 行到剪贴板`)
-}
-
 function detailExportValue(row, prop) {
   return isMixSubstitute.value && prop === '可替代产品'
     ? scopeText(row.可替代产品, row.不可替代产品, tt) : row[prop]
 }
 
-function exportActive() {
-  const cols = activeCols.value
-  const rows = (activeData.value || []).filter((r) => !r._placeholder)
+function exportDetailBlock(b) {
+  const cols = blockCols(b)
+  const rows = (blockData(b) || []).filter((r) => !r._placeholder)
   const esc = (v) => {
     const s = String(v ?? '')
     return /[",\n\t]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
@@ -11213,20 +11150,15 @@ function exportActive() {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url
-  a.download = `${panelCode.value}-${ctxBlock.value?.id || 'list'}.csv`
+  a.download = `${panelCode.value}-${b.id || 'list'}.csv`
   a.click()
   URL.revokeObjectURL(url)
   ElMessage.success('已导出 ' + a.download)
 }
 
 async function onIcon(it, b) {
-  ctxBlock.value = b
-  if (it === '复制到剪贴板') {
-    copyActive()
-    return
-  }
   if (it === '另存为EXCEL模板') {
-    exportActive()
+    exportDetailBlock(b)
     return
   }
   if (it === '现存量提取') {
@@ -11242,26 +11174,6 @@ async function onIcon(it, b) {
   // 留着这句只为"清单与实现脱节时"能被单测/控制台发现 —— 早先它是静静地弹一句提示,
   // 用户以为功能在、只是坏了。现在开发期会明显看到它。
   if (import.meta.env?.DEV) console.warn('[未实现] 工具条动作:', it)
-}
-
-async function onCtxItem(it) {
-  const row = ctx.row
-  ctx.visible = false
-  if (!row) return
-  if (it === '定位') {
-    ElMessage.success('已定位：' + (row['产品编码'] || row['材料编码'] || row['存货编码'] || row['工序编码'] || row['编号'] || ''))
-    return
-  }
-  if (it === '复制到剪贴板') {
-    copyActive()
-    return
-  }
-  if (it === '另存为EXCEL模板') {
-    exportActive()
-    return
-  }
-  // 2026-10-28:同 onIcon —— 未实现项已不在 ctxItems 里;这句只在清单脱节时报警
-  if (import.meta.env?.DEV) console.warn('[未实现] 右键动作:', it)
 }
 
 // ---------- 查询区 ----------
@@ -12453,7 +12365,7 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
   //   与上面 QC_BHC 的不合格数量口径同款)。判据/文案与纸面描红同源(qcSelfInspQty.js),
   //   提示带具体数字(合格 1 + 不合格 111 > 送检 1),并把焦点打到违规格上。
   //   后端 ButtonService.ensureSelfmadeInspQtyOk 同一套规则再拦一道(接口直连也写不进)。
-  if (String(panelCode.value) === 'QC_SELF_INSP_REC') {
+  if (String(panelCode.value) === 'QC_SELF_INSP_REC' && !isSelfPurchaseSource(cur.value?.['来源单号'])) {
     const qtyIssue = selfInspQtyIssue({
       send: cur.value?.['送检数量'], pass: cur.value?.['合格数量'], fail: cur.value?.['不合格数量'],
     })
@@ -13108,7 +13020,9 @@ async function loadCrg() {
   if (!cfg) return cfg
   cfgCache.value = cfg
   const tp = cfg?.metadata?.panelPageDto?.tablePages?.[0]
-  panelName.value = cfg?.metadata?.panelName || code
+  panelName.value = code === 'QC_INSP'
+    ? (routeProps.selfInspection ? tt('来料检验单（自制）') : tt('来料检验单（外部来料）'))
+    : cfg?.metadata?.panelName || code
   // 页面标题 = 真实面板名（路由 meta.title 是通用占位，配置加载后覆盖）
   // ⚠ 只在前台时改:后台实例改 document.title 会把浏览器标签页也带去别的面板名(2026-11-30)
   if (isFrontPage()) document.title = panelName.value + ' · YINJIA-MES'
@@ -13199,6 +13113,7 @@ async function loadCrg() {
 
 
 function isDisabled(action) {
+  if (blockedSelfAction(action)) return true
   if (localPaper.value && ['删除', '删除单据', '复制单据'].includes(action)) return true
   if (productDraftReadOnly.value && ['删除', '删除单据', '审核', '提交审批', '扫描填单', '保存', '保存为草稿', '保存新增'].includes(action)) return true
   const st = current.value?.['单据状态']
@@ -13320,6 +13235,7 @@ function disabledReason(action) {
   if ((cfgCache.value?.metadata?.disabledActions || []).includes(action)) return tt('该动作当前没有可用的来源单据')
   // 直接「审核」(2026-11-13):三种点不动的原因逐个说清,别让用户对着灰按钮猜
   if (action === DIRECT_AUDIT_ACTION) {
+    if (panelCode.value === 'RD_SAMPLE_EXT') return tt('请先提交审批，在审批通过时回填配方及工艺要求')
     if (isDirectAuditBlocked.value) return tt('该单走两级审批：请用「提交审批」→「审批通过」逐级签核，不能直接审核')
     if (IN_APPROVAL.includes(st)) return tt('该单已提交审批：请用「审批通过」完成审批，不能再点「审核」')
     if (iAmDraftAuthor.value) return tt('本单由你填写：按「编制与审批分离」不能自己审核（未授「本人自审」），请用「提交审批」→「审批通过」由他人审批')
@@ -13448,6 +13364,13 @@ async function directAdd() {
     freshAdded.value = true // 本次新增尚未成功保存过：离开守卫「不保存」时据此撤回整单
     freshAddedNo.value = no // 撤回只允许命中这张新建单
     markFreshDraft(no) // 持久化标记：刷新/重进后守卫仍能识别并撤回这张草稿
+    // 姓名首字母排序可能将新号排在旧号之后，跨页时按正式取号定位，不能回落到另一张单。
+    if (code === 'RD_SAMPLE_EXT') {
+      await openDocByNo(no)
+      if (docNoOf(cur.value) !== no) return ElMessage.warning(tt('未找到单据') + ' ' + no)
+      markSavedSnapshot()
+      return ElMessage.success(tt('新增') + ' ' + panelName.value + ' ' + no)
+    }
     await load()
     // 定位到新单:列表按单据号排序,新单号不一定排在首位(如存在 WW-/旧格式单号时 WO 新单不在第 1 位),
     // 必须按编号精确定位,否则新增后仍显示旧单,看起来像"新增复制了当前页面的内容"
@@ -13457,7 +13380,8 @@ async function directAdd() {
     markSavedSnapshot()
     ElMessage.success(`已新增 ${panelName.value}-${no}，请在列表页填写并保存`)
   } catch (e) {
-    ElMessage.error(patrolError(engine.errMsg(e), tt) || tt('新增失败'))
+    const msg = engine.errMsg(e)
+    ElMessage.error((code === patrolPanel ? patrolError(msg, tt) : draftError(msg, tt)) || tt('新增失败'))
   }
 }
 
@@ -13522,6 +13446,10 @@ function restoreFreshDraft() {
 }
 /** 变更钩子置脏(表头/明细控件 @change;对真实交互可靠)——快照对比作兜底 */
 const inlineDirtyFlag = ref(false)
+const { actions: sampleActions, ready: sampleReady, busy: sampleBusy, generate: generateSampleStock } = useSampleStock({
+  user, engine, router, panel: panelCode, no: curDocNo, status: curDocStatus, dirty: inlineDirtyFlag, isFrontPage,
+  targetDirty: (code, path) => tabDraftStash.has(code) || unsavedGuard.apiOf(path)?.hasUnsaved?.(),
+})
 function markInlineDirty() {
   if (draftEditable.value) inlineDirtyFlag.value = true
   normalizeArchRaw() // 档案行 raw 写入不触发响应式:统一在此 markRaw 新行/新数组并 bump 版本驱动视图刷新
@@ -14310,7 +14238,7 @@ async function onButton(action) {
       ElMessage.success(tt('已复制为新草稿：') + newNo)
       await openDocByNo(newNo)
     } catch (e) {
-      ElMessage.error(engine.errMsg(e) || tt('复制失败'))
+      ElMessage.error(draftError(engine.errMsg(e), tt) || tt('复制失败'))
     }
     return
   }
@@ -14771,17 +14699,14 @@ async function onButton(action) {
         return ElMessage.warning('仅审批中、待二级审批或待批准状态可审批通过')
       }
       // 产品信息表一级节点(状态=审批中):走「选取二级审核人」弹窗(二级签核人由一级指定)
-      // 外部开发样品申请单（2026-11-06）：同一套「一级选二级(确认)人」弹窗
+      // 外部开发样品申请单单独走配方回填弹窗
       if (action === '审批通过' && ['RD_PROD_INFO', 'RD_SAMPLE_EXT'].includes(String(panelCode.value))
         && ['审批中', '待二级审批'].includes(current.value['单据状态'])) {
         if (draftEditable.value) {
           const saved = await saveInlineDraft('保存', { silent: true })
           if (!saved) return
         }
-        // 外部开发样品申请单:一/二级审批都要能**回填配方及工艺要求** ⇒ 同一个专用弹窗。
-        //   2026-11-06 用户口径:一级填配方、进二级;2026-11-11 补齐:「二级签核无法修改配方」→
-        //   二级签核也要能改（后端 applySampleBackfill(node=2) 同一份白名单，留痕记 L2_BACKFILL + diff）。
-        //   产品信息表仍走「只选二级审核人」的老弹窗(它没有回填语义)。
+        // 只有已进入二级的旧单沿用原节点。
         if (String(panelCode.value) === 'RD_SAMPLE_EXT') {
           return openSampleL1(target, target.status === '待二级审批' ? 2 : 1)
         }
@@ -15019,7 +14944,7 @@ async function onButton(action) {
         ElMessage.warning(`${tt('商品档案未登记的商品按免检（否）处理')}：${missing.join('、')}`)
       }
       const targetPanel = made[0]['面板']
-      const targetPath = `/panelx/list/${targetPanel}`
+      const targetPath = made[0]['自制采购'] ? SELF_PURCHASE_PATH : `/panelx/list/${targetPanel}`
       tabs.close(ownPath.value)
       router.push(targetPath)
       tabs.open({ path: targetPath, title: targetPanel })
@@ -15186,6 +15111,14 @@ async function load(clamping = false) {
   try {
     loadReportTemplates() // 服务端报表入口(该面板有模板才显示;不阻塞列表)
     const params = { panelCode: loadCode, condition: { ...condition }, pageNo: query.pageNo, pageSize: query.pageSize }
+    // 老后端会忽略分栏条件。分批更新时不能把外购单误列在自制入口。
+    if (routeProps.selfInspection && !cfgCache.value?.metadata?.inspectionScope) {
+      list.value = []
+      total.value = 0
+      ElMessage.warning(tt('当前服务尚未启用自制采购检验，请先更新后端'))
+      return
+    }
+    if (loadCode === 'QC_INSP') params.condition._inspectionScope = routeProps.selfInspection ? 'self' : 'external'
     // 列表排序方式(2026-12-03):只在「未处理优先」且本面板有该能力位时才发;其余情况一个字节都不多发,
     // 后端缺省口径 = 单据日期倒序(与改动前完全一致)。
     // ⚠ 能力位由**后端**下发(metadata.pendingSort = 单据表上有 是否已转ERP 列),前端不自己猜面板名单。
@@ -15411,6 +15344,17 @@ function onRowClick(row, b) {
 // 捕获阶段监听：点产成品明细行任意单元格（含固定列/控件）都触发联动
 async function onTableClick(b, e) {
   if (!b || !e || !e.target || !e.target.closest) return
+  // 拖选结束也会产生 click。保留选区，避免切换到编辑器、弹出参照或联动换行。
+  const cell = e.target.closest('td')
+  if (cell && e.detail > 0) {
+    const input = e.target.closest('input[readonly], textarea[readonly]')
+    const selection = window.getSelection()
+    if ((input && input.selectionEnd > input.selectionStart) ||
+        (selection && !selection.isCollapsed && cell.contains(selection.anchorNode) && cell.contains(selection.focusNode))) {
+      e.stopPropagation()
+      return
+    }
+  }
   const t = activeTab(b)
   if (b.id !== 'A') return
   if (t.key !== 'products') return
@@ -15543,6 +15487,19 @@ async function loadDocNoTarget() {
   await load()
   if (!isFrontPage() || no !== String(condition['_docNo'] || '').trim()) return
   if (!shouldRestoreAfterDocNo(no, list.value)) return
+  // 原待办和单据追溯只携带真实面板 QC_INSP，按精确单号找回自制页签，避免跨栏展示。
+  if (panelCode.value === 'QC_INSP' && !routeProps.selfInspection && cfgCache.value?.metadata?.inspectionScope) {
+    const match = await engine.queryFormDataList({
+      panelCode: 'QC_INSP', condition: { _docNo: no, _inspectionScope: 'self' }, pageNo: 1, pageSize: 1,
+    })
+    if (!isFrontPage() || no !== String(condition['_docNo'] || '').trim()) return
+    if (match?.list?.some(row => docNoOf(row) === no)) {
+      delete condition['_docNo']
+      docQueryNo.value = ''
+      await router.replace({ path: SELF_PURCHASE_PATH, query: { docNo: no } })
+      return
+    }
+  }
   delete condition['_docNo']
   docQueryNo.value = ''
   ElMessage.warning(await missingDocHint(no))
@@ -15697,8 +15654,7 @@ watch(cfgCache, (cfg) => {
 })
 
 onMounted(() => {
-  document.addEventListener('click', closeCtx)
-  document.addEventListener('contextmenu', closeCtx)
+  document.addEventListener('click', closeToolbarMenus)
   // 单据打印版式:Ctrl+P 直打印同样走 .doc-print 层;打印结束还原屏幕
   window.addEventListener('beforeprint', onBeforePrintDoc)
   window.addEventListener('afterprint', onAfterPrintDoc)
@@ -15772,8 +15728,7 @@ onActivated(async () => {
 })
 
 onUnmounted(() => {
-  document.removeEventListener('click', closeCtx)
-  document.removeEventListener('contextmenu', closeCtx)
+  document.removeEventListener('click', closeToolbarMenus)
   window.removeEventListener('beforeprint', onBeforePrintDoc)
   window.removeEventListener('afterprint', onAfterPrintDoc)
   window.removeEventListener('keydown', onDocPrintKey)
@@ -16692,6 +16647,13 @@ onUnmounted(() => {
   color: #1677ff;
   background: #fff;
 }
+.approval-side.is-rd .as-side-btn.sample-stock {
+  height: auto;
+  min-height: 32px;
+  padding: 5px 6px;
+  line-height: 1.35;
+  white-space: normal;
+}
 /* 主按钮：设计库主色实心（原来是自定义深蓝 #3d5a80） */
 .approval-side.is-rd .as-side-btn.primary {
   background: #1677ff;
@@ -17588,17 +17550,7 @@ onUnmounted(() => {
   background: #fff;
 }
 
-/* ═══════ 右键菜单 ═══════ */
-.ctx-menu {
-  position: fixed;
-  z-index: 3000;
-  min-width: 150px;
-  background: #fff;
-  border: 1px solid #d0d7e3;
-  border-radius: 4px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
-  padding: 4px 0;
-}
+/* 顶部工具条的下拉项 */
 .ctx-item {
   padding: 6px 14px;
   font-size: 13px;
@@ -17645,8 +17597,7 @@ onUnmounted(() => {
 @media print {
   .tools,
   .fields,
-  .footer,
-  .ctx-menu {
+  .footer {
     display: none !important;
   }
   .panelx-list,
@@ -17877,12 +17828,7 @@ onUnmounted(() => {
     padding: 8px 10px 10px;
   }
 
-  /* ⑥ 右键菜单：最小宽度与字号适配触屏 */
-  .ctx-menu {
-    min-width: 130px;
-    max-width: 80vw;
-    font-size: 13px;
-  }
+  /* ⑥ 工具条下拉项适配触屏 */
   .ctx-item {
     padding: 8px 12px;
     font-size: 13px;

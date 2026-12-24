@@ -731,6 +731,7 @@ export const menuTree = [
           { code: 'qcInsp', title: '来料检验单（外部来料）', path: '/panelx/list/QC_INSP', icon: 'Search', panelCode: 'QC_INSP', operationName: '新增流程' },
           { code: 'qcInspRec', title: '检验数据记录（外部来料）', path: '/panelx/list/QC_INSP_REC', icon: 'Document', panelCode: 'QC_INSP_REC', operationName: '新增流程' },
           { code: 'qcCatalog', title: '待检验目录（外部来料）', path: '/panelx/list/QC_CATALOG', icon: 'Notebook', panelCode: 'QC_CATALOG' },
+          { code: 'qcSelfInsp', title: '来料检验单（自制）', path: '/panelx/list/QC_SELF_INSP', icon: 'Search', panelCode: 'QC_INSP', operationName: '新增流程' },
           { code: 'qcSelfInspRec', title: '检验数据记录（自制）', path: '/panelx/list/QC_SELF_INSP_REC', icon: 'Document', panelCode: 'QC_SELF_INSP_REC', operationName: '新增流程' },
           { code: 'qcSelfCatalog', title: '待检验目录（自制）', path: '/panelx/list/QC_SELF_CATALOG', icon: 'Notebook', panelCode: 'QC_SELF_CATALOG' },
         ],

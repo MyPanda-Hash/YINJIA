@@ -6,7 +6,7 @@
  *
  * 2026-11-20 用户口径：「样品追踪应该是追踪外部的两个样品面板，现在只是一个，
  *   加上在这个界面可以切换分别追踪这两个外部的单据」⇒ 本页按面板取不同表：
- *   · RD_SAMPLE_EXT 外部-开发样品单（两级审批）
+ *   · RD_SAMPLE_EXT 外部-开发样品单（单级审批，保留旧单二级节点）
  *   · RD_SAMPLE_ND  外部-非开发样品单（一级审批，没有「确认」节点）
  * 同一套行契约 + 同一份字段查询/筛选逻辑，只有节点口径与跳转目标面板随面板切换。
  */
@@ -94,7 +94,7 @@ test('检索：单号 / 客户 / 审核人 / 确认人 / 进度描述 都可命�
 
 test('两个面板：默认外部-开发样品单（旧链接/旧调用保持兼容），非法值归一到 EXT', () => {
   assert.deepEqual(SAMPLE_PANELS.map((p) => p.code), [SAMPLE_PANEL_EXT, SAMPLE_PANEL_ND])
-  assert.deepEqual(SAMPLE_PANELS.map((p) => p.singleLevel), [false, true], 'ND 只有一级审批')
+  assert.deepEqual(SAMPLE_PANELS.map((p) => p.singleLevel), [true, true], '新样品单均只有一级审批')
   assert.equal(SAMPLE_PANEL_EXT, 'RD_SAMPLE_EXT')
   assert.equal(SAMPLE_PANEL_ND, 'RD_SAMPLE_ND')
   assert.equal(normalizeSamplePanel(), SAMPLE_PANEL_EXT, '不传 panel 默认 EXT')
@@ -108,7 +108,7 @@ test('外部-非开发样品单只有一级审批：不出现「待二级确认�
   assert.equal(sampleNodeOf({ pending: 'Y', approve_node: 1 }, SAMPLE_PANEL_ND), 'l1')
   // 脏数据里有 approve_node=2 也只能算「待一级」（本单没有二级节点，不能凭空多出一个待二级）
   assert.equal(sampleNodeOf({ pending: 'Y', approve_node: 2 }, SAMPLE_PANEL_ND), 'l1')
-  assert.equal(sampleNodeText({ pending: 'Y', approve_node: 2 }, SAMPLE_PANEL_ND), '待一级审核')
+  assert.equal(sampleNodeText({ pending: 'Y', approve_node: 2 }, SAMPLE_PANEL_ND), '待审核')
   const k = sampleKpisOf([
     { pending: 'Y', approve_node: 2 },   // 一级待审（即使节点为 2）
     { pending: 'Y', approve_node: 1 },

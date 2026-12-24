@@ -11,6 +11,12 @@ import { buildUserSaveBody, emptyUserForm, toSwitchEnabled, PWD_MIN } from './us
 
 const base = (over = {}) => ({ ...emptyUserForm(), userName: 'cp', realName: '陈秀丽', ...over })
 
+test('新建及编辑用户均不携带旧的个人样品授权', () => {
+  assert.equal('sampleStockGrants' in emptyUserForm(), false)
+  const form = base({ password: 'a'.repeat(PWD_MIN), sampleStockGrants: ['samplein'] })
+  for (const id of [null, 16]) assert.equal('sampleStockGrants' in buildUserSaveBody(form, id).body, false)
+})
+
 test('新建:带口令 → ok,body 带 password、不带 id、不带 resetPassword', () => {
   const r = buildUserSaveBody(base({ password: 'Abc12345' }), null)
   assert.equal(r.ok, true)

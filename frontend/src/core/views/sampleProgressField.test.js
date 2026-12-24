@@ -59,7 +59,7 @@ test('④ 进度描述走独立窄接口,不受归档锁(不许塞进 saveDoc �
     '进度描述写路径不该被归档状态拦住（用户口径"不受归档约束"）')
 })
 
-test('⑤ 只有"这张单的申请人"能改进度(归档后也一样)', () => {
+test('⑤ 样品进度仅通过专用接口保存，按面板权限及单据归属复核', () => {
   const at = btn.search(/updateSampleProgress|saveSampleProgress/)
   assert.ok(at > 0, '找不到专用写方法')
   const body = btn.slice(at, at + 2500)
@@ -79,8 +79,11 @@ test('⑥ 进度列表和保存共用最新一轮审批留痕与可见范围，�
   assert.match(owner, /TOP \(1\)[\s\S]*a\.panel_code = \? AND a\.form_no = h\.\[单据编号\][\s\S]*ORDER BY a\.id DESC/)
   assert.match(owner, /'SUBMIT','WITHDRAW','REJECT','UNAUDIT'/)
   const query = read(base + 'QueryService.java')
+  assert.match(query, /permsOf\(me\)\.getOrDefault\(code, Set\.of\(\)\)/)
+  assert.match(query, /words\.contains\("view"\)[^\n]+words\.contains\("modify"\)/)
   assert.equal(query.match(/SampleProgressOwner\.TRAIL/g)?.length, 2)
   for (const source of [btn, query]) {
+    assert.match(source, /SampleProgressOwner viewer = (?:queryService\.)?sampleProgressViewer\(/)
     assert.match(source, /SampleProgressOwner\.TRAIL/)
     assert.match(source, /sampleProgressScope\(/)
     assert.match(source, /viewer\.canEdit\(rs,/)

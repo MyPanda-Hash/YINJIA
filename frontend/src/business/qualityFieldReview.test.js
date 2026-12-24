@@ -64,8 +64,12 @@ test('菜单:外部来料和自制各自的检验记录、待检验目录成对�
   const at = codes.indexOf('qcInspRec')
   assert.ok(at >= 0, '检验数据组里应有 检验数据记录')
   assert.equal(incoming.title, '检验数据')
-  assert.deepEqual(codes, ['qcInsp', 'qcInspRec', 'qcCatalog', 'qcSelfInspRec', 'qcSelfCatalog'])
+  assert.deepEqual(codes, ['qcInsp', 'qcInspRec', 'qcCatalog', 'qcSelfInsp', 'qcSelfInspRec', 'qcSelfCatalog'])
 
+  const self = incoming.children.find((c) => c.code === 'qcSelfInsp')
+  assert.equal(self.panelCode, 'QC_INSP', '自制沿用来料检验权限')
+  assert.equal(self.path, '/panelx/list/QC_SELF_INSP')
+  assert.equal(self.title, '来料检验单（自制）')
   const leaf = (incoming.children || []).find((c) => c.panelCode === 'QC_SELF_INSP_REC')
   assert.ok(leaf, '检验数据组里应有 QC_SELF_INSP_REC 入口')
   assert.equal(leaf.title, '检验数据记录（自制）')

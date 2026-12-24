@@ -5,12 +5,7 @@
        ⇒ 版式/交互照来料 QcCatalogSheet:标题 + 两行表头(类别/名称/编码 + 检验记录目录跨 6 列) +
          类别整块聚合 + 物料名称/编码合并 + 单号可点 + 脚注 + 整张打印 + 查询=在行里定位。
 
-       【与来料的差异(刻意)】
-         · 数据来源 = 只读视图 v_qc_self_catalog(一行 = 一张仍在检验中的自制记录),零同步;
-         · 没有「完成检验 / 删除记录」:自制链路没有检验单/暂收单两张单,记录**审批通过 = 完成**,
-           行自动从本表消失(弃审自动回来),不需要人工再点一次;
-         · 「是否合格」由记录检验结论派生;
-         · 末两列 = 检验数据记录单号 + 来源单号(制程记录 ZL-…),来料那两列是检验单号 + 记录单号。
+       采购来源由真实目录行完成检验，历史制程行仍随原报告审批归档。
        ═══════════════════════════════════════════════════════════════════ -->
   <div class="catalog-sheet">
     <!-- ① 标题 -->
@@ -43,6 +38,7 @@
           <col style="width: 75px" />
           <col style="width: 160px" />
           <col style="width: 160px" />
+          <col class="no-print" style="width: 112px" />
         </colgroup>
         <thead>
           <tr>
@@ -50,6 +46,7 @@
             <th class="c-mat" rowspan="2">{{ tt('物料名称') }}</th>
             <th class="c-code" rowspan="2">{{ tt('物料编码') }}</th>
             <th class="c-group" :colspan="catalogCols.length">{{ tt('检验记录目录') }}</th>
+            <th class="no-print" rowspan="2">{{ tt('操作') }}</th>
           </tr>
           <tr>
             <th v-for="c in catalogCols" :key="c.key" :class="colClass(c.key)">{{ tt(c.label) }}</th>
@@ -74,9 +71,9 @@
             <td class="c-batch">{{ row[K.BATCH] || '' }}</td>
             <td class="c-qty">{{ fmtQty(row[K.QTY]) }}</td>
             <td class="c-status">
-              <span class="cs-status-tag doing">{{ row[K.STATUS] || '—' }}</span>
+              <span class="cs-status-tag doing">{{ row[K.STATUS] ? tt(row[K.STATUS]) : '—' }}</span>
             </td>
-            <td class="c-ok">{{ row[K.OK] || '' }}</td>
+            <td class="c-ok">{{ row[K.OK] ? tt(row[K.OK]) : '' }}</td>
             <!-- 检验数据记录单号(数据挂靠键):查看详情 + 跳转 -->
             <td class="c-no">
               <span v-if="row[K.REC]" class="cs-no-cell">
@@ -86,20 +83,27 @@
               </span>
               <span v-else class="cs-cell-text">—</span>
             </td>
-            <!-- 来源单号(制程记录):跳转到制程记录录入页 -->
+            <!-- 采购行可查看检验单，历史行仍跳转制程录入 -->
             <td class="c-no">
               <span v-if="row[K.SRC]" class="cs-no-cell">
                 <span class="cs-no-text">{{ row[K.SRC] }}</span>
-                <span class="cs-link no-print" :title="tt('跳转到该制程记录')" @click.stop="gotoSrc(row[K.SRC])">↗</span>
+                <span v-if="isSelfPurchaseSource(row[K.SRC])" class="cs-link no-print"
+                      :title="tt('查看该检验单详情')" @click.stop="openDoc(row[K.SRC], true)">📄</span>
+                <span class="cs-link no-print" :title="isSelfPurchaseSource(row[K.SRC]) ? tt('跳转到该检验单') : tt('跳转到该制程记录')" @click.stop="gotoSrc(row[K.SRC])">↗</span>
               </span>
               <span v-else class="cs-cell-text">—</span>
             </td>
+            <td class="no-print c-action">
+              <el-button v-if="selfCatalogActionRow(row)" type="primary" link size="small"
+                         :title="tt('完成检验（需关联的检验单与检验数据记录都已审批）')"
+                         @click.stop="openComplete(row)">{{ tt('完成检验') }}</el-button>
+            </td>
           </tr>
           <tr v-if="!displayRows.length">
-            <td :colspan="catalogCols.length + 3" class="cs-empty">
+            <td :colspan="catalogCols.length + 4" class="cs-empty">
               {{ locateActive
                 ? tt('没有匹配的行，点上面的「清除定位」看全部待检验行')
-                : tt('暂无待检验的自制记录，自制料录入保存后自动带出') }}
+                : tt('暂无待检验的自制记录') }}
             </td>
           </tr>
         </tbody>
@@ -111,6 +115,8 @@
       <div class="cs-note-sub">{{ tt('目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。') }}</div>
     </div>
 
+    <QcCatalogCompleteDialog ref="completeDialog" batch-key="主批次" :fields="fields" :submit="callCatalog" />
+
     <!-- ⑤ 查看关联记录(只读) -->
     <el-dialog v-model="docVisible" :title="docTitle" width="920px" append-to-body>
       <div v-if="docLoading" class="csd-empty">{{ tt('查询中…') }}</div>
@@ -120,7 +126,7 @@
           <el-table-column prop="value" :label="tt('内容')" min-width="240" show-overflow-tooltip />
         </el-table>
         <template v-if="docDetail.detailFields.length">
-          <div class="csd-sec">{{ tt('检验项') }}</div>
+          <div class="csd-sec">{{ docIsInsp ? tt('明细') : tt('检验项') }}</div>
           <el-table :data="docDetail.rows" size="small" border max-height="280">
             <el-table-column type="index" :label="tt('序号')" width="52" align="center" />
             <el-table-column v-for="f in docDetail.detailFields" :key="f" :prop="f" :label="tt(f)" min-width="110" show-overflow-tooltip />
@@ -129,7 +135,7 @@
       </template>
       <template #footer>
         <el-button @click="docVisible = false">{{ tt('关闭') }}</el-button>
-        <el-button v-if="docNo" type="primary" @click="gotoRecord(docNo)">{{ tt('跳转到该单据') }}</el-button>
+        <el-button v-if="docNo" type="primary" @click="docIsInsp ? gotoSrc(docNo) : gotoRecord(docNo)">{{ tt('跳转到该单据') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -137,6 +143,9 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import QcCatalogCompleteDialog from './QcCatalogCompleteDialog.vue'
+import { isSelfPurchaseSource, SELF_PURCHASE_PATH, selfCatalogActionRow } from '@core/qc/qcSelfRecDetail'
+import { QC_STATUS_DONE } from '@core/qc/qcCatalogColumns'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
@@ -177,7 +186,8 @@ const catalogCols = computed(() => QC_SELF_CATALOG_COLUMNS.filter((c) => c.group
 /** 目录行(来自当前目录单 detail.items;单据式面板只有一张单) */
 const items = computed(() => {
   const d = props.head?.detail
-  return d && Array.isArray(d.items) ? d.items : []
+  if (!Array.isArray(d?.items)) return []
+  return d.items.filter(row => row[K.STATUS] !== QC_STATUS_DONE)
 })
 
 /* ══════════ 数据定位(与来料同款:查询=在这张单据的行里定位)══════════
@@ -284,6 +294,29 @@ function fmtQty(v) {
   return String(Math.round(n * 10000) / 10000)
 }
 
+const completeDialog = ref(null)
+function openComplete(row) {
+  const action = selfCatalogActionRow(row)
+  if (action) completeDialog.value.open(action)
+}
+
+async function callCatalog(buttonName, payload) {
+  const no = props.head['单据编号']
+  try {
+    const res = await engine.callButton({
+      panelCode: 'QC_SELF_CATALOG', buttonName,
+      formData: { 编号: no, ...payload }, buttonParam: {},
+    })
+    if (res && props.head['单据编号'] === no && Array.isArray(props.head.detail?.items)) {
+      props.head.detail.items = props.head.detail.items.filter(r => r.目录行id !== payload.id)
+    }
+    return res
+  } catch (e) {
+    ElMessage.error(engine.errMsg(e) || tt('操作失败'))
+    return null
+  }
+}
+
 /* ══════════ 查看 / 跳转 ══════════ */
 const docVisible = ref(false)
 const docLoading = ref(false)
@@ -291,22 +324,24 @@ const docDetail = ref(null)
 const docTitle = ref('')
 const docNo = ref('')
 
-async function openDoc(no) {
+const docIsInsp = ref(false)
+async function openDoc(no, isInsp = false) {
   if (!no) return
   docNo.value = no
-  docTitle.value = tt('检验数据记录（自制）') + ' ' + no
+  docIsInsp.value = isInsp
+  docTitle.value = (isInsp ? tt('来料检验单（自制）') : tt('检验数据记录（自制）')) + ' ' + no
   docDetail.value = null
   docVisible.value = true
   docLoading.value = true
   try {
-    const fd = await engine.getFormDescriptor({ panelCode: 'QC_SELF_INSP_REC', code: no })
+    const fd = await engine.getFormDescriptor({ panelCode: isInsp ? 'QC_INSP' : 'QC_SELF_INSP_REC', code: no })
     const head = fd?.data || {}
     const tabs = fd?.detail?.tabs || []
     const tab = tabs[0] || { fields: [] }
     docDetail.value = {
       head: Object.entries(head)
         .filter(([k, v]) => !['saved', '编号', '单据状态'].includes(k) && v !== null && v !== '' && v !== undefined)
-        .map(([k, v]) => ({ label: k, value: String(v) })),
+        .map(([k, v]) => ({ label: tt(k), value: String(v) })),
       detailFields: (tab.fields || []).map((f) => f.dataName || f.code),
       rows: fd?.detailData?.[tab.key || 'items'] || [],
     }
@@ -327,6 +362,8 @@ function gotoRecord(no) {
 function gotoSrc(no) {
   const v = String(no ?? '').trim()
   if (!v) return
+  docVisible.value = false
+  if (isSelfPurchaseSource(v)) return router.push({ path: SELF_PURCHASE_PATH, query: { docNo: v } })
   // 目标页是**自定义页**(不是 /panelx/list/:panelCode):先把 docNo 登记到页签,
   // 否则「制程记录录入」页签已打开时,切走再回来会退回空白新单(2026-12-04 踩过)。
   tabsStore.open({ path: '/rd/selfmadeEntry', title: tt('制程记录录入'), query: { docNo: v } })
@@ -390,7 +427,7 @@ defineExpose({ exportSelfCatalogExcel, applyLocate, clearLocate })
 }
 .cs-table {
   width: 100%;
-  min-width: 1025px;
+  min-width: 1140px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -425,6 +462,7 @@ defineExpose({ exportSelfCatalogExcel, applyLocate, clearLocate })
 .c-batch { width: 100px; }
 .c-qty { width: 80px; }
 .c-status { width: 104px; text-align: center; }
+.c-action { text-align: center; }
 .c-ok { width: 76px; text-align: center; }
 .c-no { width: 165px; }
 .cs-status-tag {

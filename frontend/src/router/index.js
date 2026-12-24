@@ -428,6 +428,10 @@ const routes = [
         component: () => import('@core/views/MixRecordList.vue'),
         meta: { title: '混料记录', code: 'woMixingList', panelCode: 'WO_MIXING_LIST' },
       },
+      // 自制与外购共用检验单、审核权限和单号池，列表按供应商隔离。
+      { path: 'panelx/list/QC_SELF_INSP', component: PanelxList,
+        props: { panelCode: 'QC_INSP', selfInspection: true },
+        meta: { title: '来料检验单（自制）', code: 'qcSelfInsp', panelCode: 'QC_INSP', operationName: '新增流程' } },
       { path: 'panelx/list/:panelCode', component: PanelxList, meta: { title: '单据', operationName: '新增流程' } },
       { path: 'panelx/form/:panelCode', component: PanelxForm, meta: { title: '表单' } },
       ...flatMenus()

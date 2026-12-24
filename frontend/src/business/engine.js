@@ -15,6 +15,7 @@ import { withMixBomLabels } from './mixBomLabels.js'
 import { withOverallSize } from '@core/views/prodPickCarry.js'
 // 参照弹窗「显示哪几列」的判据（纯函数,单测见 core/ref/refColumns.test.js）
 import { pickRefColumns } from '@core/ref/refColumns'
+import { filterRefRows } from '@core/ref/filterRefRows.js'
 
 // 通用层函数继续对外导出（保持既有调用方兼容）
 export { unwrap, unwrapStrict, errMsg }
@@ -294,13 +295,7 @@ export async function queryRefRows(field, { keyword = '', pageSize = 200, row = 
       list = list.filter((row) => Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(k)))
     }
   }
-  if (Object.keys(filter).length) {
-    list = list.filter((row) => Object.entries(filter).every(([key, expected]) => {
-      const candidates = Array.isArray(expected) ? expected : [expected]
-      return candidates.some((value) => String(row[key]) === String(value))
-    }))
-  }
-  return list
+  return filterRefRows(list, filter)
 }
 
 /** 参照面板数据行数(用于动态切换弹窗/下拉模式:≤20 弹窗,>20 下拉)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import { importSubstitutes, materialFilter, productCodes, productScope, scopeText } from './substituteRules.js'
+import { filterRefRows } from '../ref/filterRefRows.js'
 
 const label = scope => scopeText(scope.可替代产品, scope.不可替代产品, s => s)
 const material = id => ({ 存货编码: 'YJ-ZX-' + id, 存货名称: '物料' + id, id: '库存档案主键' })
@@ -70,6 +71,29 @@ test('原有指定产品限制不会被选料或改备注静默清掉', () => {
   importSubstitutes(args)
   assert.equal(label(args.target), '仅限 P1（原规则）')
   assert.equal(args.rows[1].可替代产品, 'P1,P2')
+})
+
+test('原料和不可替代产品参照先筛选再分页，重查和空范围不会混入其他商品', () => {
+  const raw = Array.from({ length: 53 }, (_, n) => material(String(n + 1).padStart(3, '0')))
+  const rods = ['C-40-17**TB', 'D-55-04*TB', 'A-89-01-tb'].map(存货编码 => ({ 存货编码 }))
+  const rows = [{ 存货编码: 'C-40-17' }, ...rods, ...raw]
+  const materialScope = { 存货编码: raw.map(row => row.存货编码) }
+  const productScope = { 存货编码: rods.map(row => row.存货编码) }
+  assert.deepEqual(filterRefRows(rows, materialScope).slice(50), raw.slice(50))
+  assert.deepEqual(filterRefRows(rows, productScope), rods)
+  assert.deepEqual(filterRefRows(rows.filter(row => row.存货编码.includes('40-17')), materialScope), [])
+  assert.deepEqual(filterRefRows(rows, { 存货编码: [] }), [])
+  assert.equal(filterRefRows(rows, {}), rows)
+  assert.deepEqual(filterRefRows([{ n: 3, a: 'x' }, { n: 3, a: 'y' }], { n: ['3'], a: 'y' }), [{ n: 3, a: 'y' }])
+})
+
+test('基础产品和 TB 后缀匹配排除范围，不误伤相似产品和编号中间的 TB', () => {
+  const { target, rows } = fixture()
+  const selectable = materialFilter(target, rows)
+  for (const code of ['C-40-17**TB', 'D-55-04*TB', 'A-89-01-tb', 'P05TB', 'B-01**TB-X']) assert.equal(selectable(code), false)
+  assert.equal(selectable('YJ-TB-002'), true)
+  assert.equal(label({ 可替代产品: 'C-40-17,C-40-170', 不可替代产品: 'C-40-17**TB' }), '仅限 C-40-170（原规则）')
+  assert.equal(label({ 可替代产品: 'C-40-17-TB', 不可替代产品: 'c-40-17' }), '无可用产品')
 })
 
 for (const file of ['./SubstituteScope.vue','./SubstitutePicker.vue','../views/RefPickDialog.vue']) {

@@ -7,10 +7,10 @@
         2026-11-20 追加：「样品追踪应该是追踪外部的两个样品面板，现在只是一个，
            加上在这个界面可以切换分别追踪这两个外部的单据」
 
-       顶部切换两个外部单：RD_SAMPLE_EXT（开发样品，两级审批）/
+       顶部切换两个外部单：RD_SAMPLE_EXT（开发样品，一级审批）/
        RD_SAMPLE_ND（非开发样品，一级审批）。切换后 KPI、清单、单号跳转目标
        都跟着当前面板走；接口 /px/sampleFlow?panel= 按面板取不同表。
-       提交人可独立编辑进度，不触发审批。
+       进度编辑权限由服务端逐单判定，不触发审批。
        版式与 /rd/productFlow（产品文件流程管控）同一套语言:KPI → 检索条 → 清单表。
        ═══════════════════════════════════════════════════════════════════ -->
   <div class="sfl-page">
@@ -20,7 +20,7 @@
         <p class="sfl-sub">{{ tt(meta.sub) }}</p>
       </div>
       <p class="sfl-source">
-        {{ tt('草稿由创建人编辑进度，提交后由提交人编辑') }}
+        {{ tt('有修改权限时可编辑可见单据的进度，否则草稿由创建人编辑，提交后由提交人编辑') }}
       </p>
     </header>
 
@@ -42,9 +42,9 @@
 
     <div class="sfl-bar">
       <el-select v-model="field" class="sfl-field" :placeholder="tt('字段')">
-          <el-option v-for="f in SAMPLE_FLOW_FIELDS" :key="f" :label="tt(f)" :value="f" />
-        </el-select>
-        <el-input
+        <el-option v-for="f in flowFields" :key="f" :label="tt(f)" :value="f" />
+      </el-select>
+      <el-input
         v-model="keyword"
         class="sfl-search"
         clearable
@@ -53,7 +53,6 @@
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
       <el-button type="primary" :loading="loading" @click="load">{{ tt('查询') }}</el-button>
-      <span class="sfl-tip">{{ tt('到几级审核看「当前节点」列') }}</span>
     </div>
 
     <section v-if="denied" class="sfl-card sfl-denied">
@@ -76,7 +75,7 @@
         <el-table-column prop="客户名称" :label="tt('客户名称')" min-width="140" show-overflow-tooltip />
         <el-table-column prop="单据日期" :label="tt('下单日期')" width="110" align="center" />
         <el-table-column prop="审核人" :label="tt('审核人')" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="确认人" :label="tt('确认人')" min-width="150" show-overflow-tooltip />
+        <el-table-column v-if="hasConfirmations" prop="确认人" :label="tt('确认人')" min-width="150" show-overflow-tooltip />
         <el-table-column :label="tt('当前节点')" width="112" align="center">
           <template #default="{ row }">
             <span class="sfl-node" :class="'node-' + nodeOf(row)">{{ tt(nodeTextOf(row)) }}</span>
@@ -133,30 +132,24 @@ const field = ref('全部字段')
 /** 当前追踪的外部样品单面板（2026-11-20）：默认开发样品单，与旧链接/旧行为一致 */
 const panel = ref(SAMPLE_PANEL_EXT)
 
-/**
- * 面板文案（走 tt()）。两个面板只有「谁能看印什么/空态去哪新增/待二级说明」不同：
- *   · EXT 两级审批 ⇒「待二级确认」等确认人签核、完成后是「已审核」（本单不走归档，
- *     archived 通常仍为 'N'，不能因为没归档就退回「草稿」）；
- *   · ND 一级审批 ⇒ 没有二级节点，该卡恒 0（提示说明原因）、完成后是「已审核」。
- */
 const PANEL_META = {
   [SAMPLE_PANEL_EXT]: {
-    sub: '按外部开发样品单看进展：谁提交、审到第几级、谁在等确认，一屏看完',
+    sub: '查看外部开发样品单的提交、审核和进度',
     denied: '没有查看样品进度数据的权限（需要「外部-开发样品」的查看权）',
     empty: '暂无样品单；在「外部-开发样品」新增后会出现在这里',
-    l2Hint: '等确认人签核',
     doneHint: '审批已通过（已审核/已归档）',
   },
   [SAMPLE_PANEL_ND]: {
     sub: '按外部非开发样品单看进展：谁提交、谁审核，一屏看完（本单只有一级审批）',
     denied: '没有查看样品进度数据的权限（需要「外部-非开发样品」的查看权）',
     empty: '暂无样品单；在「外部-非开发样品」新增后会出现在这里',
-    l2Hint: '本单只有一级审批',
     doneHint: '已审核',
   },
 }
 const meta = computed(() => PANEL_META[panel.value] || PANEL_META[SAMPLE_PANEL_EXT])
 
+const hasConfirmations = computed(() => panel.value === SAMPLE_PANEL_EXT && rows.value.some(r => String(r.确认人 || '').trim()))
+const flowFields = computed(() => SAMPLE_FLOW_FIELDS.filter(f => f !== '确认人' || hasConfirmations.value))
 const shown = computed(() => filterSampleRows(rows.value, { field: field.value, keyword: keyword.value, panel: panel.value }))
 const rowClass = ({ row }) => matchesSampleSize(row, field.value, keyword.value) ? 'sfl-size-match' : ''
 
@@ -180,7 +173,8 @@ async function saveProgress() {
     ElMessage.success(tt('保存成功'))
   } catch (error) {
     const message = error?.response?.data?.message || error?.message
-    ElMessage.error(['只能修改自己提交的样品进度或本人创建的未提交草稿', '样品单状态已变化，请刷新后重试'].includes(message)
+    ElMessage.error(['无权修改此样品单的进度，请刷新后重试', '没有查看该面板的权限',
+      '只能修改自己提交的样品进度或本人创建的未提交草稿', '样品单状态已变化，请刷新后重试'].includes(message)
       ? tt(message) : message || tt('保存失败'))
   } finally {
     saving.value = false
@@ -188,12 +182,11 @@ async function saveProgress() {
 }
 
 const kpiCards = computed(() => {
-  // KPI 跟着当前面板统计：ND 单级审批 ⇒ 待二级恒 0（节点推导在 sampleFlow.js 收口）
   const k = sampleKpisOf(rows.value, panel.value)
   return [
     { key: 'total', label: '样品单总数', value: k.total, tone: 'total', hint: '不含已作废' },
-    { key: 'l1', label: '待一级审核', value: k.l1, tone: 'l1', hint: '等审核人处理' },
-    { key: 'l2', label: '待二级确认', value: k.l2, tone: 'l2', hint: meta.value.l2Hint },
+    { key: 'l1', label: '待审核', value: k.l1, tone: 'l1', hint: '等审核人处理' },
+    ...(k.l2 ? [{ key: 'l2', label: '待二级确认', value: k.l2, tone: 'l2', hint: '等确认人签核' }] : []),
     { key: 'done', label: '已完成', value: k.done, tone: 'done', hint: meta.value.doneHint },
   ]
 })
@@ -222,6 +215,7 @@ async function load() {
     const res = await request.get('/px/sampleFlow', { params: { panel: panel.value } })
     if (id !== loadId) return
     rows.value = Array.isArray(res?.data) ? res.data : []
+    if (!flowFields.value.includes(field.value)) field.value = '全部字段'
   } catch (e) {
     if (id !== loadId) return
     // 兜底：后端 403（如权限刚被收回）同样给一句明确说明，不留空白页
@@ -265,7 +259,7 @@ onMounted(load)
 .sfl-sub { margin: 0; font-size: 13px; color: #666; line-height: 1.6; }
 .sfl-source { margin: 0; font-size: 12px; color: #909399; white-space: nowrap; }
 .sfl-switchbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
-.sfl-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.sfl-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .sfl-kpi { border: 1px solid #f0f0f0; border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
 .sfl-kpi-label { font-size: 12px; color: #666; }
 .sfl-kpi-num { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; color: #222; }
@@ -275,7 +269,6 @@ onMounted(load)
 .sfl-kpi-hint { font-size: 12px; color: #909399; }
 .sfl-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .sfl-search { max-width: 460px; }
-.sfl-tip { font-size: 12px; color: #909399; }
 .sfl-card { border: 1px solid #f0f0f0; border-radius: 6px; padding: 12px; }
 .sfl-card-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
 .sfl-card-title { margin: 0; font-size: 14px; font-weight: 600; color: #222; }

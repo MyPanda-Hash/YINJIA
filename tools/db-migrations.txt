@@ -5889,3 +5889,6 @@ migrate-mold-recipe-inputs-20261224.sql
 
 # 手机报工按灌料框标关联碳棒批次，保留工单批号和入库批次
 migrate-wo-report-frame-20261224.sql
+
+# 自制采购检验沿用自制报告，目录的检验完成状态独立于报告审核
+migrate-self-purchase-inspection-20261224.sql

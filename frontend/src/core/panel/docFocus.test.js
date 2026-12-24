@@ -126,7 +126,7 @@ test('jumpToApprovalDoc：按当前面板跳（产品信息表不能跑去立项
   assert.ok(jumpSrc.indexOf('previewFocusHint') < jumpSrc.indexOf('await closeApprovalPreview()'),
     '预览下标必须在关闭浮层（会还原 pageSize 并重载）之前记下，否则下标对不上')
   assert.match(jumpSrc, /await closeApprovalPreview\(\)/, '关闭浮层还原 pageSize + 重新取数（2026-11-19 报障的既有修复）')
-  assert.match(jumpSrc, /router\.push\(\{ path: `\/panelx\/list\/\$\{panelCode\.value\}`, query: \{ \.\.\.route\.query, focus: no \} \}\)/,
+  assert.match(jumpSrc, /router\.push\(\{ path: ownPath\.value, query: \{ \.\.\.route\.query, focus: no \} \}\)/,
     '跳到**当前面板**并带 focus，且保留其它 query（产品信息表/立项申请共用这一处）')
   assert.ok(!/path:\s*['"`]\/panelx\/list\/RD_APPROVAL/.test(jumpSrc), '禁止写死 RD_APPROVAL（2026-11-19 报障原样回归）')
 })

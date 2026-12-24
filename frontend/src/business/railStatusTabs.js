@@ -58,6 +58,7 @@ export const RAIL_STATUS_TABS = Object.freeze({
   SUPPLIER_PU_ORDER: ORDER_TABS,
   // 检验数据记录(2026-12-16):待处理(未提交与待审批) / 全部(已审核与待处理)
   QC_INSP_REC: PENDING_TABS,
+  QC_SELF_INSP_REC: PENDING_TABS,
 })
 
 /** 本面板要画的页签(未登记 = 空数组 ⇒ DocSelectRail 不渲染页签条,与改动前完全一致)。 */
@@ -78,4 +79,4 @@ export const ORDER_TAB_PANELS = ['PU_ORDER', 'SO_ORDER', 'SUPPLIER_PU_ORDER']
 export const INSPECTION_TAB_PANELS = ['QC_PROC_INSP', 'QC_ASM_INSP', 'QC_FIRST_INSP']
 
 /** 待处理/全部族(后端 STATUS_TAB_PANELS 同一份名单;2026-12-16 检验数据记录) */
-export const PENDING_TAB_PANELS = ['QC_INSP_REC']
+export const PENDING_TAB_PANELS = ['QC_INSP_REC', 'QC_SELF_INSP_REC']

@@ -6,6 +6,7 @@ import com.yinjia.mes.service.PanelConfigService;
 import com.yinjia.mes.service.PanelRegistry;
 import com.yinjia.mes.service.QueryService;
 import com.yinjia.mes.service.QcCatalogService;
+import com.yinjia.mes.service.SelfPurchase;
 import com.yinjia.mes.service.StockOnHandService;
 import com.yinjia.mes.service.UnitPrecision;
 import com.yinjia.mes.service.VoucherFlowService;
@@ -755,6 +756,12 @@ public class PushGenerateHandler implements PanelActionHandler {
         PanelRegistry.PanelDef srcDef = registry.panel(sourcePanel);
         PanelRegistry.PanelDef tgtDef = registry.panel(targetPanel);
         if (!isBatchTarget(targetPanel)) throw new IllegalStateException("目标面板未启用分批送料:" + targetPanel);
+        boolean self = "QC_RECV".equals(sourcePanel) && SelfPurchase.fromReceipt(jdbc, sourceNo);
+        if (self && !"QC_INSP".equals(targetPanel))
+            throw new IllegalStateException("自制物料必须由送料暂收单生成检验单");
+        if ("QC_INSP".equals(sourcePanel) && "PURCHASE_IN".equals(targetPanel)
+                && SelfPurchase.isInspection(jdbc, sourceNo))
+            throw new IllegalStateException("自制采购入库单由检验单审核自动生成，不可重复生单");
 
         // 1) 来源必须已审核
         Map<String, Object> st = buttonService.docStatus(sourcePanel, sourceNo);
@@ -775,7 +782,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         Map<String, Double> returned = batchService.returnedByOrderLine(sourceNo);
         // 超送比例:弹窗可临时覆盖(夹 0~**0.5**,2026-09-22 用户口径:超送最高 50%),
         // 未给则用系统参数 receive_over_ratio(BatchService.overRatio 同样钳 0~0.5)
-        double ratio = deliveryRatio(overRatioOverride);
+        // 采购订单可超送，已到货的自制暂收行不能再次套用超送比例。
+        double ratio = self ? 0d : deliveryRatio(overRatioOverride);
         BatchQty precision = new BatchQty(sourcePanel, targetPanel);
         List<Map<String, Object>> candidates = batchRows(sourcePanel, sourceNo, srcItems, sent, returned, ratio, precision);
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
@@ -871,6 +879,10 @@ public class PushGenerateHandler implements PanelActionHandler {
         }
         targetHead.put(colLabel(tgtDef, "来源单据", "来源单据"), srcDef.name());
         targetHead.put(colLabel(tgtDef, "来源单号", "来源单号"), sourceNo);
+        if (self) {
+            targetHead.put("暂收单号", sourceNo);
+            targetHead.put("供应商代码", SelfPurchase.CODE);
+        }
 
         // 批次号(2026-12-15 口径:**号在明细行**,单头只在全单唯一时带)
         // · 逐行取值 —— 已打印行用**标签上的号**(纸已贴,不许改);下游各站继承来源行上的号;
@@ -885,7 +897,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         Integer inheritKey = srcKeyObj instanceof Number n ? n.intValue()
                 : (srcKeyObj == null || String.valueOf(srcKeyObj).isBlank() ? null
                 : Integer.valueOf(String.valueOf(srcKeyObj).trim()));
-        String manualBatch = str(batchNoOverride);
+        String manualBatch = self ? "" : str(batchNoOverride);
         if (manualBatch.length() > BATCH_NO_MAX) {
             throw new IllegalArgumentException("批次号过长(最多 " + BATCH_NO_MAX + " 个字符):" + manualBatch);
         }
@@ -919,6 +931,11 @@ public class PushGenerateHandler implements PanelActionHandler {
         //   占用链仍是**两条 source_line_key 指向同一个目标行**,暂收侧的已送/剩余照旧各记各的。
         boolean mergeByMaterial = "QC_RECV".equals(sourcePanel) && "QC_INSP".equals(targetPanel);
         for (Map<String, Object> p : picked) {
+            if (self) {
+                // 同物料同批跨采购订单也要分别保留源单编号，报告仍按批次汇总。
+                Map<String, Object> item = (Map<String, Object>) p.get("item");
+                p.put("selfOrder", str(item.get("采购单号")));
+            }
             String gk = groupKeyOf(p, mergeByMaterial);
             if (!groups.containsKey(gk)) { groups.put(gk, new ArrayList<>()); groupKeys.add(gk); groupIndex.put(gk, groupKeys.size() - 1); }
             groups.get(gk).add(p);
@@ -974,7 +991,8 @@ public class PushGenerateHandler implements PanelActionHandler {
                     Object sr = p.get("item");
                     if (!(sr instanceof Map<?, ?> mr)) continue;
                     @SuppressWarnings("unchecked") Map<String, Object> m2 = (Map<String, Object>) mr;
-                    giftTotal += numOf(m2.get("赠品数量"));
+                    double giftQty = numOf(m2.get("赠品数量"));
+                    giftTotal += self ? Math.min(giftQty, numOf(p.get("qty"))) : giftQty;
                     if (price == null && numOf(m2.get("单价")) > 0) price = numOf(m2.get("单价"));
                 }
                 if (tgtDef.byLabel("赠品数量") != null) row.put("赠品数量", round2(giftTotal));
@@ -1081,10 +1099,14 @@ public class PushGenerateHandler implements PanelActionHandler {
         //   覆盖会连批次号一起改掉,语义不对。
         if ("QC_INSP".equals(targetPanel) || "PURCHASE_IN".equals(targetPanel)) {
             String reuseNo = buttonService.reusableDraftNo(sourcePanel, sourceNo, targetPanel);
+            // 自制部分送检后再选余量，不能释放前一批占用并覆盖其报告；仅弃审释放后的草稿可覆盖。
+            if (self && reuseNo != null && !jdbc.queryForList(
+                    "SELECT id FROM form_flow_link WHERE target_panel_code='QC_INSP' AND target_form_no=? AND link_status='ACTIVE'",
+                    Long.class, reuseNo).isEmpty()) reuseNo = null;
             if (reuseNo != null) {
                 buttonService.releaseLinksInto(targetPanel, reuseNo);
                 targetHead.put("编号", reuseNo);
-            } else if (buttonService.hasAuditedDownstream(sourcePanel, sourceNo, targetPanel)) {
+            } else if (!self && buttonService.hasAuditedDownstream(sourcePanel, sourceNo, targetPanel)) {
                 // 2026-12-04:弃审时把草稿留下了(链路已释放),若现场直接把那张草稿审掉,
                 // 再点生单就会新建出**同一来源的第二张** ⇒ 这里直接拦下并说清怎么改。
                 throw new IllegalStateException("本单已有一张**已审核**的下游单据,不能重复生单:"
@@ -1097,7 +1119,7 @@ public class PushGenerateHandler implements PanelActionHandler {
         String newNo = String.valueOf(saved.get("编号"));
 
         // 4b) 检验目录联动(2026-09-22 用户口径):分批生单目标=来料检验单时同样建报告草稿 + 目录行
-        if ("QC_INSP".equals(targetPanel)) qcCatalog.syncFromInspection(newNo, user);
+        if ("QC_INSP".equals(targetPanel) && !self) qcCatalog.syncFromInspection(newNo, user);
 
         // 5) 按量占用(带批次键):目标行按保存顺序取行表 id
         List<Integer> tgtIds = jdbc.queryForList("SELECT id FROM " + tgtDef.lineTable()
@@ -1185,7 +1207,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         String code = im == null ? "" : str(firstOf(im, SRC_CODE_FIELDS));
         String itemBatch = im == null ? "" : str(im.get("批次号"));
         String batch = itemBatch.isEmpty() ? resvBatch : itemBatch;
-        return "M|" + code + (batch.isEmpty() ? "" : "|" + batch);
+        return "M|" + code + (batch.isEmpty() ? "" : "|" + batch)
+                + (p.containsKey("selfOrder") ? "|" + p.get("selfOrder") : "");
     }
 
     @SuppressWarnings("unchecked")
@@ -1772,6 +1795,9 @@ public class PushGenerateHandler implements PanelActionHandler {
             if (firstHead == null) firstHead = head;
             String sup = str(head.get("供应商"));
             String supCode = str(head.get("供应商编码"));
+            if (!orderNos.isEmpty() && SelfPurchase.isSelf(supplierCode) != SelfPurchase.isSelf(supCode)) {
+                throw new IllegalStateException("自制采购订单不可与外部供方合单");
+            }
             if (supplier.isEmpty()) { supplier = sup; supplierCode = supCode; }
             else if (!supplier.equals(sup)) {
                 throw new IllegalStateException("合单生单只允许**同一供应商**的单据:" + orderNos.get(0)

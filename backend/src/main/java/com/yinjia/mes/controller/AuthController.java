@@ -434,7 +434,8 @@ public class AuthController {
                 (rs, i) -> rs.getString(1), username);
         java.util.Set<String> twoLevel = new java.util.HashSet<>(ButtonService.ADMIN_L2_PANELS);
         twoLevel.add("RD_PROD_INFO");
-        return rows.stream().filter(c -> !twoLevel.contains(c)).toList();
+        // 外部开发样品仍只接受显式的本人自审授权，与 ButtonService.canSelfAudit 一致。
+        return rows.stream().filter(c -> !twoLevel.contains(c) && !"RD_SAMPLE_EXT".equals(c)).toList();
     }
 
     /**

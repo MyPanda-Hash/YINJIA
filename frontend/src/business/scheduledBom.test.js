@@ -5,7 +5,7 @@ import * as xlsx from 'xlsx'
 import en from '../i18n/locales/en.js'
 import ja from '../i18n/locales/ja.js'
 import {
-  canQueryScheduled, canExportScheduled, scheduledFilters, scheduledOrders,
+  canQueryScheduled, canExportScheduled, scheduledFilters, scheduledOrders, filterBomOrders,
   materialTables, issueFields, scheduledWorkbook, stockLabel,
 } from './scheduledBom.js'
 
@@ -60,6 +60,22 @@ test('快速排产筛选仅传入关键字、线、状态；默认不限日期�
   const initial = scheduledFilters({summary:'1',keyword:'GD-乙 B2',line:'L2',status:'完工',workshop:'越权'})
   assert.deepEqual(initial,{关键字:'GD-乙 B2',生产线:'L2',生产状态:'完工',生产车间:'',开始日期:'',结束日期:''})
   assert.ok(Object.values(scheduledFilters()).every(value => value === ''))
+})
+
+test('工单物料表按生产线精确多选，与关键词取交集，清空后保留关键词', () => {
+  const a = { 工单号: 'GD01', 生产线: '1号车间', 产品编码: 'A-01' }
+  const b = { 工单号: 'GD01', 生产线: '11号车间', 产品编码: 'A-01' }
+  const c = { 工单号: 'GD02', 生产线: '组装装箱(新厂)', 批次号: 'B2' }
+  const d = { 工单号: 'GD03', 生产线: null, 产品名称: '滤芯' }
+  const rows = [a, b, c, d]
+  const lines = [c.生产线, a.生产线]
+  assert.deepEqual(filterBomOrders(rows, '', lines), [a, c])
+  assert.deepEqual(filterBomOrders(rows, ' a-01 ', lines), [a])
+  assert.deepEqual(filterBomOrders(rows, 'B2', lines), [c])
+  assert.deepEqual(filterBomOrders(rows, '滤芯', lines), [])
+  assert.deepEqual(filterBomOrders(rows, '滤芯', ['']), [d])
+  assert.deepEqual(filterBomOrders(rows, 'gd01', []), [a, b])
+  assert.equal(filterBomOrders(rows, '', []), rows)
 })
 
 const code = '000001'

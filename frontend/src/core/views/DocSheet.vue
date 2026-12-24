@@ -1333,7 +1333,12 @@ const gridHeadH = computed(() => gridCfg.value.headH || 44)
 const gridRowH = computed(() => gridCfg.value.rowH || 150)
 /** 文本域行数:按行高折算(每行 ≈ 21px),至少 2 行 */
 const gridTextRows = computed(() => Math.max(2, Math.floor((gridRowH.value - 18) / 21)))
-const gridSign = computed(() => props.config?.signCells || [])
+const gridSign = computed(() => {
+  if (props.panelCode === 'RD_SAMPLE_EXT' && String(props.head?.确认 || '').trim() && props.config?.legacySignCells) {
+    return props.config.legacySignCells
+  }
+  return props.config?.signCells || []
+})
 const gridAddable = computed(() => gridCfg.value.rows === 'detail' && gridCfg.value.addable !== false)
 const gridAddLabel = computed(() => gridCfg.value.addLabel || '新增样品')
 /** 子表行可删：可编辑 + detail 行源 + 至少留一行（一张单至少一个样品） */

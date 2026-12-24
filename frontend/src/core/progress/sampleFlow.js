@@ -12,17 +12,17 @@
  *   头表字段；节点文案在这里推导 —— 以后改口径（比如加"待销售确认"）只动这一处，不用重编 jar。
  *
  * 【面板】两个外部样品单，接口同契约、页面同一套渲染/筛选：
- *   · RD_SAMPLE_EXT 外部-开发样品单（两级审批：提交 → 一级审核 → 二级确认 → 归档）
+ *   · RD_SAMPLE_EXT 外部-开发样品单（单级审批，兼容已进入二级的旧单）
  *   · RD_SAMPLE_ND  外部-非开发样品单（一级审批：提交 → 审核；没有「确认」节点）
  *
- * 【节点口径】与审批流一一对应（RD_SAMPLE_EXT：提交 → 一级审核 → 二级确认 → 已审核）：
+ * 【节点口径】与审批流一一对应（提交 → 审核 → 已审核）：
  *   已作废 canceled='Y'            → 已作废（优先判，作废单不该显示成"进行中"）
  *   修改申请、删除申请、修改中、审批中等按单据状态优先于归档。
  *   已归档 archived='Y'            → 已完成（ND 的"已审核"由后端映射成该标记）
  *   已签 signed='Y' 且未归档        → 已审核（2026-11-20 报障根因：EXT 二级通过后是
  *                                    pending='N' + shr 有值 + archived 通常仍为 'N'，此前落到"草稿"）
  *   pending='Y' 且 approve_node≥2  → 待二级确认（一级已过，等二级签核；**ND 没有二级**）
- *   pending='Y' 且 approve_node<2  → 待一级审核
+ *   pending='Y' 且 approve_node<2  → 待审核
  *   其余                            → 草稿
  *
  * signed 由后端按 {@code pending='N' AND shr IS NOT NULL} 下发（见 QueryService.sampleFlowRows），
@@ -37,10 +37,10 @@ export const SAMPLE_PANEL_ND = 'RD_SAMPLE_ND'
 
 /**
  * 可切换的面板（顺序即页面切换顺序）。
- * singleLevel = 单级审批 ⇒ 节点推导不认 approve_node≥2，KPI「待二级确认」恒 0。
+ * 两张样品单均走单级审批。保留 EXT 存量单的真实审批节点。
  */
 export const SAMPLE_PANELS = [
-  { code: SAMPLE_PANEL_EXT, label: '外部-开发样品单', singleLevel: false },
+  { code: SAMPLE_PANEL_EXT, label: '外部-开发样品单', singleLevel: true },
   { code: SAMPLE_PANEL_ND, label: '外部-非开发样品单', singleLevel: true },
 ]
 
@@ -48,11 +48,6 @@ export const SAMPLE_PANELS = [
 export function normalizeSamplePanel(panel) {
   const p = String(panel == null ? '' : panel).trim().toUpperCase()
   return p === SAMPLE_PANEL_ND ? SAMPLE_PANEL_ND : SAMPLE_PANEL_EXT
-}
-
-/** 该面板是不是单级审批（ND） —— 节点/KPI 共用这一处判定 */
-export function isSingleLevelPanel(panel) {
-  return normalizeSamplePanel(panel) === SAMPLE_PANEL_ND
 }
 
 /**
@@ -85,7 +80,7 @@ export const SAMPLE_NODE_TEXT = {
   done: '已完成',
   signed: '已审核',
   l2: '待二级确认',
-  l1: '待一级审核',
+  l1: '待审核',
   draft: '草稿',
 }
 
@@ -100,9 +95,8 @@ export function sampleNodeOf(row, panel) {
   const override = ['stopped', 'deleting', 'modifyRequest', 'modifying'].find(key => SAMPLE_NODE_TEXT[key] === r.单据状态)
   if (override) return override
   if (String(r.pending || '').toUpperCase() === 'Y') {
-    // 单级审批（ND）没有二级节点：pending 一律算「待一级」，脏数据 approve_node=2 也不会冒出"待二级"
-    if (isSingleLevelPanel(panel)) return 'l1'
-    return Number(r.approve_node || 0) >= 2 ? 'l2' : 'l1'
+    // 旧单已在等二级签核时仍要显示真实节点。
+    return normalizeSamplePanel(panel) === SAMPLE_PANEL_EXT && Number(r.approve_node) === 2 ? 'l2' : 'l1'
   }
   if (String(r.archived || '').toUpperCase() === 'Y') return 'done'
   // pending 已结束 + 审批人已签（yj_doc_status.shr 有值）但 archived 未置
@@ -118,7 +112,7 @@ export function sampleNodeText(row, panel) {
 }
 
 /**
- * 顶部四个计数：全部 / 待一级 / 待二级 / 已完成（作废单不计入"全部"；ND 待二级恒 0）。
+ * 顶部计数：全部 / 待审核 / 历史待二级 / 已完成（作废单不计入"全部"；ND 待二级恒 0）。
  * 「已完成」= 已归档 done + 已审核 signed（审批已走完、只是 archived 未置）——
  * 否则列里显示「已审核」的单不进已完成，KPI 与列就对不上（2026-11-20 报障）。
  */

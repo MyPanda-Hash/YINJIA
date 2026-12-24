@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import zhTw from 'element-plus/es/locale/lang/zh-tw'
 import en from 'element-plus/es/locale/lang/en'
-import ja from 'element-plus/es/locale/lang/ja'
+import jaBase from 'element-plus/es/locale/lang/ja'
 import ko from 'element-plus/es/locale/lang/ko'
 import es from 'element-plus/es/locale/lang/es'
 import fr from 'element-plus/es/locale/lang/fr'
@@ -10,6 +10,16 @@ import de from 'element-plus/es/locale/lang/de'
 import ru from 'element-plus/es/locale/lang/ru'
 import { i18n, LOCALE_KEY, ensureLocalePack } from '@/i18n'
 import { apiBase } from '@/business/appConfig'
+
+// Element Plus 日语包的列筛选和关闭标签读屏文案仍是英文。
+const ja = {
+  ...jaBase,
+  el: {
+    ...jaBase.el,
+    table: { ...jaBase.el.table, filterLabel: '{column}で絞り込む' },
+    tag: { ...jaBase.el.tag, close: 'タグを閉じる' },
+  },
+}
 
 /** Element Plus 组件库文案 locale 映射(缺失语言回退英文)。 */
 const EP_LOCALES = { 'zh-CN': zhCn, 'zh-TW': zhTw, en, ja, ko, es, fr, de, ru }

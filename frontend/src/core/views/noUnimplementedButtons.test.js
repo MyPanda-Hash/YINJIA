@@ -56,13 +56,13 @@ test('图标工具条（iconA/iconB）不得包含未实现的动作', () => {
   }
 })
 
-test('右键菜单（ctxItems）不得包含未实现的动作', () => {
-  const done = new Set([...handledItems(funcBody('onCtxItem'))].map(norm))
-  for (const it of listItems('ctxItems')) {
-    if (norm(it) === '更多') continue
-    assert.ok(done.has(norm(it)),
-      `ctxItems 里的「${it}」在 onCtxItem 里没有实现分支`)
+test('单元格使用原生右键和复制，列表和表单都不提供整表复制', () => {
+  const form = readFileSync(new URL('./PanelxForm.vue', import.meta.url), 'utf8')
+  for (const component of [src, form]) {
+    assert.doesNotMatch(component, /@(?:row-|cell-)?contextmenu|复制到剪贴板|\bcopyActive\(/)
   }
+  assert.match(funcBody('onTableClick'), /selection\.isCollapsed/)
+  assert.match(funcBody('onTableClick'), /selectionEnd > input\.selectionStart/)
 })
 
 test('「更多▼」本身也必须去掉（它整颗都是未实现的）', () => {
@@ -73,23 +73,18 @@ test('「更多▼」本身也必须去掉（它整颗都是未实现的）', ()
     'iconA 不该再含「更多」—— 点它只会弹提示')
   assert.ok(!listItems('iconB').some((x) => norm(x) === '更多'),
     'iconB 不该再含「更多」')
-  assert.ok(!listItems('ctxItems').some((x) => norm(x) === '更多'),
-    'ctxItems 不该再含「更多」')
 })
 
 test('「Ctrl+V列粘贴」「定位」「从剪贴板粘贴」「批量修改」「销售订单查询」「存货中心」都不能留（均无实现）', () => {
-  const all = [...listItems('iconA'), ...listItems('iconB'), ...listItems('ctxItems')].map(norm)
-  for (const dead of ['Ctrl+V列粘贴', '从剪贴板粘贴', '批量修改', '销售订单查询', '存货中心']) {
+  const all = [...listItems('iconA'), ...listItems('iconB')].map(norm)
+  for (const dead of ['Ctrl+V列粘贴', '定位', '从剪贴板粘贴', '批量修改', '销售订单查询', '存货中心']) {
     assert.ok(!all.includes(dead), `「${dead}」没有实现分支，不该出现在任何一份工具条清单里`)
   }
-  // 「定位」只在右键菜单里有实现（onCtxItem），图标条里没有 ⇒ 图标条不该有它
-  assert.ok(!listItems('iconA').map(norm).includes('定位'), 'iconA 的「定位」未实现')
-  assert.ok(!listItems('iconB').map(norm).includes('定位'), 'iconB 的「定位」未实现')
 })
 
-test('保留确实能用的三项：复制到剪贴板 / 另存为EXCEL模板 / 现存量提取', () => {
+test('主表与明细表保留模板导出，明细表保留现存量提取', () => {
   const done = new Set([...handledItems(funcBody('onIcon'))].map(norm))
-  assert.ok(done.has('复制到剪贴板'), '复制到剪贴板有实现，应保留')
+  for (const list of ['iconA', 'iconB']) assert.ok(listItems(list).includes('另存为EXCEL模板'))
   assert.ok(done.has('另存为EXCEL模板'), '另存为EXCEL模板有实现，应保留')
   assert.ok(done.has('现存量提取'), '现存量提取有实现，应保留（仅 iconB）')
   assert.ok(listItems('iconB').map(norm).includes('现存量提取'), 'iconB 应保留现存量提取')
