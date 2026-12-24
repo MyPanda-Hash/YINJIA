@@ -1312,6 +1312,10 @@ public class QueryService {
             fieldCond.remove("_archTo");
         }
         appendDocFilters(def, where, args, keyword, fieldCond, l2c, split, docCols, docTable, g);
+        if ("RD_PROD_INFO".equals(def.code()) && condition != null && condition.containsKey("_devFilePanel")) {
+            DevProductFilter.append(where, args, def.byLabel("产品编号").col(),
+                    String.valueOf(condition.get("_devFilePanel")), currentLogin(), isAdminLogin());
+        }
         // 左栏「全部/已完成/未完成」页签(2026-11-10,只对出货检验单 QC_PROC_INSP 生效,见
         // appendStatusTabFilter)。**必须跟在其它条件之后、COUNT 之前**:列表是后端分页,
         // totalSize 与分页 SQL 都要带上同一段 WHERE,否则「共 N 条」和页签内的实际行数对不上。

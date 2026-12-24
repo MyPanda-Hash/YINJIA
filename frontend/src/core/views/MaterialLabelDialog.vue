@@ -21,7 +21,7 @@
     @open="load"
   >
     <div v-loading="loading" class="mlq">
-      <LabelPaperSelect v-model="paper" :disabled="busy" />
+      <LabelPaperSelect v-model="paper" :disabled="busy" :on-test-print="printSample" />
       <div class="mlq-bar">
         <span class="mlq-chip">{{ tt('供应商') }}: {{ head['供应商'] || head['供应商编码'] || '—' }}</span>
         <!-- 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」+「整单一个号、
@@ -288,12 +288,10 @@ import { fullBoxes, remainderQty, cardsOfQty } from '@/business/materialCardSpli
 import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
 
 import LabelPaperSelect from './LabelPaperSelect.vue'
-import { useLabelPaper } from '../ui/useLabelPaper'
+import { useMaterialLabelPrint } from '../ui/useMaterialLabelPrint'
 
-const paper = useLabelPaper()
+const { paper, busy, printProductCards, printSample } = useMaterialLabelPrint()
 const engine = usePanelRuntime()
-/** 纸质单据打印(与其让本组件直接依赖 atom print-formats,不如统一<｜hy_place▁holder▁no▁813｜>面板 runtime 下发) */
-const printProductCards = (rows, opts) => engine.printProductCards(rows, { ...opts, paper: paper.value })
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -331,7 +329,6 @@ onMounted(() => {
 onBeforeUnmount(() => window.removeEventListener('resize', onWinResize))
 
 const loading = ref(false)
-const busy = ref(false)
 const data = ref({})
 /** 材料码上限:2026-12-22 起不允许超送,固定 = 订单数量(所有账号都限额;后端仍下 限额/overRatio 仅兼容旧前端) */
 const head = computed(() => data.value || {})
@@ -735,9 +732,7 @@ async function confirm() {
     const nos = [...new Set((Array.isArray(res['批次号列表']) ? res['批次号列表'] : []).filter(Boolean))]
     const batchTxt = res['批次号'] ? String(res['批次号']) : nos.join('、')
     const tail = `（${tt('批次号')} ${batchTxt}${res['生产日期'] ? ` · ${tt('生产日期')} ${res['生产日期']}` : ''}）`
-    if (sent) ElMessage.success(docs.length > 1
-      ? `${tt('已登记并打印 {n} 张打印单').replace('{n}', docs.length)}${docs.join('、')}${tail}`
-      : `${tt('已登记并打印')} ${res['单据编号']}${tail}`)
+    if (sent) ElMessage.success(`${tt('已登记材料码')} ${docs.join('、')}${tail}`)
     // 同一物料重复使用旧批次号:后端只提示、不拦截 —— 这里把提示亮出来,纸照常打
     const batchTips = Array.isArray(res?.['提示']) ? res['提示'].filter(Boolean) : []
     if (batchTips.length) ElMessage({ type: 'warning', duration: 8000, message: batchTips.join('；') })
@@ -755,7 +750,7 @@ async function confirm() {
     afterPrint = refreshOnce
     setTimeout(refreshOnce, 1500)
     // onDone 已来过 / 打印层已摘(打印被浏览器拒)⇒ 立即刷新,别傻等
-    if (printDone || !document.getElementById('yj-print-host')) afterPrint()
+    if (!sent || printDone || !document.getElementById('yj-print-host')) afterPrint()
   } catch (e) {
     ElMessage.error(engine.errMsg(e) || tt('打印登记失败'))
   } finally {
@@ -788,18 +783,19 @@ async function doReprint(row) {
     // res 可能是"未抛错但没数据"(老实现回 undefined)⇒ 明确报错,别再弹「第 undefined 次」
     if (!res || !res['单据编号']) throw new Error('重打未返回打印单数据(权限或服务异常)')
     // 与「确认打印」同一口径:刷新放到打印层摘掉之后(2026-10-29 卡顿修复)
-    let afterPrint = null
-    let printDone = false
     const baseCards = cardsOf(res)   // 内含尾箱卡(数量低于每箱数量);不是每张都等于每箱数量
     if (baseCards.length * copies > MAX_CARDS) {
       ElMessage.warning(`${tt('按每箱数量算出的标签张数过多（{n} 张），请核对每箱数量').replace('{n}', String(baseCards.length * copies))}`)
       return
     }
     const cards = Array.from({ length: copies }, () => baseCards).flat()
-    const sent = await printProductCards(cards, { onDone: () => { printDone = true; if (afterPrint) afterPrint() } })
-    if (sent) ElMessage.success(`${tt('已重打 {n} 份（第 {t} 次）').replace('{n}', String(copies)).replace('{t}', res['打印次数'] ?? '')} ${res['单据编号']}`)
-    afterPrint = () => { load() }
-    if (printDone || !document.getElementById('yj-print-host')) afterPrint()
+    let refreshed = false
+    const refreshOnce = () => { if (refreshed) return; refreshed = true; load() }
+    const sent = await printProductCards(cards, { onDone: refreshOnce })
+    if (sent) {
+      ElMessage.success(`${tt('已生成补打标签 {n} 份（第 {t} 次）').replace('{n}', String(copies)).replace('{t}', res['打印次数'] ?? '')} ${res['单据编号']}`)
+      setTimeout(refreshOnce, 1500)
+    } else refreshOnce()
   } catch (e) {
     ElMessage.error(engine.errMsg(e) || tt('重打失败'))
   } finally {

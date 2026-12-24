@@ -176,7 +176,7 @@ function onSizeChange() { page.value = 1 }
 function rowKeyOf(r) { return r.__rk }
 
 // ── 产品开发状态标注(2026-09-09):参照产品信息表时,按当前面板标注 未开发 / 已开发 ──
-const DEV_PANEL_CODES = ['RD_MOLD_PROC', 'RD_ASM_PROC', 'RD_SPEC_DOC', 'RD_INSP_PLAN']
+const DEV_PANEL_CODES = ['RD_MOLD_PROC', 'RD_X_SINTER', 'RD_ASM_PROC', 'RD_SPEC_DOC', 'RD_INSP_PLAN']
 const showDevStatus = computed(() => props.field?.refPanel === 'RD_PROD_INFO'
   && DEV_PANEL_CODES.includes(String(props.ownerPanel || '')))
 const displayColumns = computed(() => (showDevStatus.value ? [...columns.value, '开发状态'] : columns.value))
@@ -233,7 +233,10 @@ async function open() {
     const cols = await engine.refColumns(props.field)
     if (version !== queryVersion) return
     columns.value = cols
-    const list = await engine.queryRefRows(props.field, { keyword: keyword.value, row: props.row, skipAuditFilter: props.skipAuditFilter })
+    const list = await engine.queryRefRows(props.field, {
+      keyword: keyword.value, row: props.row, skipAuditFilter: props.skipAuditFilter,
+      devFilePanel: showDevStatus.value && (props.field.dataName || props.field.code || props.field.refField) === '产品编号' ? props.ownerPanel : '',
+    })
     if (version !== queryVersion) return
     if (showDevStatus.value) {
       const codes = list.map((r) => r['产品编号']).filter((v) => v !== undefined && v !== null && v !== '')
@@ -253,7 +256,10 @@ async function open() {
     total.value = list.length
     page.value = 1
   } catch (e) {
-    if (version === queryVersion) ElMessage.error(engine.errMsg(e) || '参照数据加载失败')
+    if (version === queryVersion) {
+      total.value = 0
+      ElMessage.error(engine.errMsg(e) || tt('参照数据加载失败'))
+    }
   } finally {
     if (version === queryVersion) loading.value = false
   }

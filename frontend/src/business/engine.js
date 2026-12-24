@@ -238,7 +238,7 @@ function resolveFilterValue(expected, row) {
 //   1 张写着「已审核」⇒ 一加该过滤,「关联制程检验单」的候选就只剩 1 条,等于不可用。
 //   弹窗里仍按派生状态显示「单据状态」列,由用户自己认单。仅 DocSheet 纸面格子(refAllStatus)显式开启,
 //   其余所有参照行为逐字不变。
-export async function queryRefRows(field, { keyword = '', pageSize = 200, row = null, skipAuditFilter = false } = {}) {
+export async function queryRefRows(field, { keyword = '', pageSize = 200, row = null, skipAuditFilter = false, devFilePanel = '' } = {}) {
   const r = normRef(field)
   // 级联过滤(2026-10-09):filter 值支持 `$字段` 占位,按本行取值;
   //   解析不出值(没选上级字段/没传本行)⇒ 直接无候选,避免把全库仓位倒给用户选。
@@ -259,6 +259,7 @@ export async function queryRefRows(field, { keyword = '', pageSize = 200, row = 
   // 单单据面板：condition 不带 filter——单据行顶层无明细字段，后端过滤不到明细；
   // filter/keyword 在展平后的明细行上应用
   const cond = singleDoc || hasAlternativeFilter ? {} : { ...filter }
+  if (devFilePanel) cond._devFilePanel = devFilePanel
   // 2026-08-25：参照面板有「审核」流程（单据类面板）时，仅已审核来源单据可选（对齐 T+：已审核才能选择生单）
   // 2026-11-01：skipAuditFilter 时跳过（见函数头注释;纸面单据的该列不可靠,不能据此过滤）
   if (!skipAuditFilter && !cond['单据状态']) {
@@ -276,8 +277,9 @@ export async function queryRefRows(field, { keyword = '', pageSize = 200, row = 
   //   字段之间只是 refField/displayField 映射不同,行数据完全相同。30 秒 TTL。
   const effKeyword = singleDoc ? '' : keyword
   const rowsKey = `${r.refPanel}|${JSON.stringify(cond)}|${effKeyword}|${pageSize}`
-  const res = await memoRef(refRowsCache, rowsKey, REF_ROWS_TTL, () =>
-    queryFormDataList({ panelCode: r.refPanel, condition: cond, keyword: effKeyword, pageNo: 1, pageSize }))
+  const loadRows = () => queryFormDataList({ panelCode: r.refPanel, condition: cond, keyword: effKeyword, pageNo: 1, pageSize })
+  // 分发/改派后重新打开必须立即生效，不能沿用 30 秒缓存。
+  const res = devFilePanel ? await loadRows() : await memoRef(refRowsCache, rowsKey, REF_ROWS_TTL, loadRows)
   let list = res.list || []
   if (r.refPanel === 'RD_PROD_INFO' && [r.refField, r.displayField].includes('产品整体尺寸')) {
     list = list.map(withOverallSize)

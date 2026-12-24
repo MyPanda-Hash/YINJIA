@@ -353,6 +353,7 @@ test('出货检验计划的表单管理人默认崔晓云（2026-11-18 用户口
   applyDocDefaults('RD_INSP_PLAN', form, USER, { isNew: true, today: T })
   assert.equal(form['表单管理人'], '崔晓云', '默认应为崔晓云')
   assert.notEqual(form['表单管理人'], '冯敏', '不得再回落成旧默认冯敏')
+  assert.equal(form['审核人'], '冯敏')
   // 其余默认值不受影响
   assert.equal(form['标题'], '出货检验项目控制计划')
   assert.equal(form['密级'], '保密')

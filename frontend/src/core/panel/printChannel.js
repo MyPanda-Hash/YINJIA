@@ -1,7 +1,8 @@
 /**
  * printChannel.js — 页面内打印通道(2026-10-20 统一)
  *
- * **全系统只留这一条出纸通道**:把待打印的 HTML 挂到 body 末尾一个隐藏层里,
+ * **全系统只留这一条出纸通道**:已分页 PDF 交给本页离屏 iframe 的内置阅读器。
+ * HTML 则挂到 body 末尾一个隐藏层里,
  * 打印时用 `@media print` 把其它内容全部隐藏,再 `window.print()`;打完(`afterprint`)整层摘掉。
  *
  * 为什么不再弹窗(2026-10-18 现场「打印后整页卡死,刷新也无效,只能关标签」):
@@ -31,37 +32,75 @@ const PRINT_GUARD_MS = 180000
 let pendingCleanup = null
 
 /**
- * 在**当前页面**打印一段独立 HTML(不弹窗、不 document.write、不在子窗口里 print)。
+ * 在当前页面打印 HTML 或已分页 PDF(不弹窗、不 document.write)。
  * @param {string} title 打印期间的 document.title(打印页眉/另存 PDF 的默认文件名)
  * @param {string} bodyHtml 待打印内容(可带 <style>);建议自带 `@page{size:…}` 控制纸张
  * @param {Object} [opts] 可选项
+ * @param {Blob} [opts.pdf] 已分页的 application/pdf。忽略 HTML、标题和纸型，异步加载后只打印 PDF。
  * @param {string} [opts.paper] 纸型及打印方向档位(见 `printProfile.PRINT_PAPERS`)。
  *   不传 = 不改纸型,按模板自带的 `@page`/打印机默认走。
  * @param {Function} [opts.onDone] **打印结束**(afterprint / 兜底清理)后回调一次。
  *   用途:调用方原来在 `window.print()` 之后**紧接着**刷新数据/重绘 —— 而打印对话框打开期间
  *   渲染进程被浏览器占着,这时再发请求 + 重绘,界面看起来就是"卡死"(2026-10-29 供应商现场)。
  *   把刷新放到这个回调里,打印层摘掉之后再动 DOM。
- * @returns {boolean} true=已交给浏览器打印;false=异常(调用方自行提示)
+ * @returns {boolean} true=已启动打印流程，无法确认是否实际出纸；false=未启动(调用方自行提示)
  */
 export function printInPage(title, bodyHtml, opts) {
+  const pdf = opts?.pdf
+  if (pdf !== undefined && (globalThis.navigator?.pdfViewerEnabled === false ||
+    !(pdf instanceof Blob) || pdf.type !== 'application/pdf' || !pdf.size)) return false
+  if (pendingCleanup) pendingCleanup() // 先恢复原页面标题，再记录本次的还原值
   const prevTitle = document.title
   const onDone = typeof opts?.onDone === 'function' ? opts.onDone : null
   let timer = null
   let done = false
+  let frame, pdfUrl
   const cleanup = () => {
     if (done) return
     done = true
     if (timer) clearTimeout(timer)
+    if (frame) {
+      frame.onload = frame.onerror = null
+      try { frame.contentWindow?.removeEventListener?.('afterprint', cleanup) } catch { /* 阅读器已退出 */ }
+    }
     try { document.getElementById(PRINT_HOST_ID)?.remove() } catch { /* 页面切换中忽略 */ }
     try { document.getElementById(PRINT_CSS_ID)?.remove() } catch { /* 同上 */ }
-    if (title) document.title = prevTitle
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl)
+    if (!pdf && title) document.title = prevTitle
     window.removeEventListener?.('afterprint', cleanup)
     if (pendingCleanup === cleanup) pendingCleanup = null
     // 兜底清理(3 分钟)不是"真的打完了"——只有 afterprint 才算;但两种都回调,免得调用方永远等不到
     if (onDone) { try { onDone() } catch (e) { console.warn('[printChannel] onDone 回调失败:', e?.message || e) } }
   }
   try {
-    if (pendingCleanup) pendingCleanup() // 上一次没走完(打印中途关掉/浏览器不触发 afterprint)
+    pendingCleanup = cleanup
+    timer = setTimeout(cleanup, PRINT_GUARD_MS)
+    timer.unref?.() // node --test 不等 3 分钟
+    if (pdf) {
+      frame = document.createElement('iframe')
+      frame.id = PRINT_HOST_ID
+      frame.tabIndex = -1
+      // 保留可渲染的视口，避免 Chromium 内置阅读器在隐藏或零尺寸 iframe 中无法初始化。
+      frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1024px;height:768px;border:0;pointer-events:none'
+      pdfUrl = URL.createObjectURL(pdf)
+      frame.onerror = cleanup
+      frame.onload = () => {
+        if (done || !frame.onload) return
+        frame.onload = null
+        try {
+          const viewer = frame.contentWindow
+          viewer.addEventListener('afterprint', cleanup)
+          window.addEventListener?.('afterprint', cleanup)
+          viewer.print()
+        } catch (e) {
+          cleanup()
+          console.warn('[printChannel] PDF 打印失败:', e?.message || e)
+        }
+      }
+      frame.src = pdfUrl
+      document.body.appendChild(frame)
+      return true
+    }
     const host = document.createElement('div')
     host.id = PRINT_HOST_ID
     host.innerHTML = bodyHtml
@@ -98,7 +137,6 @@ export function printInPage(title, bodyHtml, opts) {
       + PRINT_BASE_CSS
     document.head.appendChild(style)
     window.addEventListener?.('afterprint', cleanup)
-    pendingCleanup = cleanup
     if (title) document.title = title
     // 等一帧让样式生效,再**等图片解码完**才拉起打印(2026-10-29 用户报障「打印会出现 Edge 无响应」)。
     //
@@ -128,6 +166,7 @@ export function printInPage(title, bodyHtml, opts) {
     // 用户看到的就是整页白屏。这里不做主动打断(主线程被冻时定时器也跑不动),
     // 但把耗时打到控制台,便于现场确认是"打印机枚举慢"而不是我们的排版慢。
     const doPrint = () => {
+      if (done) return // 等图期间可能已切换到另一份打印任务
       const t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now())
       try {
         window.print()
@@ -149,6 +188,7 @@ export function printInPage(title, bodyHtml, opts) {
     //   · 有图片(材料码/标签里的二维码 data URL):等它们解码完再 print ——
     //     否则打印预览的光栅化会做在 window.print() 内部(同步冻结渲染进程)。
     requestAnimationFrame(() => {
+      if (done) return
       // ⚠ 用可选调用:单测桩的 DOM 元素没有 querySelectorAll,别让"等图片"这层把打印整条路弄挂
       const imgs = typeof host.querySelectorAll === 'function'
         ? Array.from(host.querySelectorAll('img'))
@@ -156,9 +196,6 @@ export function printInPage(title, bodyHtml, opts) {
       if (!imgs.length) { doPrint(); return }
       imagesReady(imgs).finally(doPrint)
     })
-    timer = setTimeout(cleanup, PRINT_GUARD_MS)
-    // node --test 里 setTimeout 返回 Timeout 对象:unref 掉,别让单测进程挂着等这 3 分钟
-    if (timer && typeof timer.unref === 'function') timer.unref()
     return true
   } catch (e) {
     cleanup()

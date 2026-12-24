@@ -14,6 +14,27 @@ public final class MobileWorkReports {
 
     static final String CHANGED = "报工已撤回或状态已变化，请刷新后核对";
 
+    /** 过账已把工单行与产品写实。只落服务端核验过的批次，任何不一致随本次报工一起回滚。 */
+    static void persist(JdbcTemplate db, String no, WorkReportFrame frame) {
+        int affected = db.update("""
+                UPDATE dbo.scjl SET 碳棒批次=? WHERE 报工单号=? AND gldh=? AND 工单行号=? AND wzdm=?
+                  AND wgzt='Y' AND ISNULL(asp_cancel,'N')<>'Y' AND 碳棒批次 IS NULL
+                """, frame.batch(), no, frame.order(), frame.line(), frame.product());
+        if (affected != 1) throw new IllegalStateException("灌料框标与报工工单行不符，请重新扫码");
+    }
+
+    /** 桌面弃审后可改数量。禁止换工单行或删掉已绑定行再插一条无批次的行。撤回走独立作废流程。 */
+    static void checkBinding(JdbcTemplate db, String no) {
+        var invalid = db.queryForList("""
+                SELECT TOP 1 s.id FROM dbo.scjl s
+                WHERE s.报工单号=? AND s.碳棒批次 IS NOT NULL AND (s.asp_cancel='Y'
+                    OR NOT EXISTS (SELECT 1 FROM dbo.wo_carb_batch b
+                        WHERE b.批次号=s.碳棒批次 AND b.工单号=s.gldh AND b.工单行号=s.工单行号
+                          AND b.产品编码=s.wzdm))
+                """, no);
+        if (!invalid.isEmpty()) throw new IllegalStateException("已绑定灌料框标的报工行不能更换工单行或删除");
+    }
+
     // 电脑端已弃审、改过再审核的单据不再是手机原单。整单作废前必须保证仅有这一行。
     private static final String ORIGINAL = """
             r.asp_cancel='N' AND r.username=s.asp_user1 AND d.shr=r.username AND s.wgzt='Y'
@@ -27,7 +48,7 @@ public final class MobileWorkReports {
     static List<Map<String, Object>> today(JdbcTemplate db, String actor, String wo, Long rowId) {
         LocalDate day = LocalDate.now();
         String sql = """
-                SELECT s.id, ISNULL(s.报工单号,N'') AS 报工单号, s.gldh AS 工单号, s.工单行号,
+                SELECT s.id, ISNULL(s.报工单号,N'') AS 报工单号, s.gldh AS 工单号, s.工单行号, s.碳棒批次,
                        ISNULL(s.gxdm,N'') AS 工序, ISNULL(s.sl,0) AS 报工数量, s.jldw AS 计量单位,
                        ISNULL(s.ywman,N'') AS 报工人, ISNULL(s.wgzt,N'N') AS 完工状态,
                        CONVERT(varchar(19),s.sc_date,120) AS 单据日期, CONVERT(char(8),s.wgsj,108) AS 报工时间,
@@ -50,7 +71,7 @@ public final class MobileWorkReports {
     static List<Map<String, Object>> shared(JdbcTemplate db, String actor, String wo, Long rowId) {
         LocalDate day = LocalDate.now();
         String sql = """
-                SELECT s.id, ISNULL(s.报工单号,N'') AS 报工单号, p.pl_no AS 工单号, p.pl_xc AS 工单行号,
+                SELECT s.id, ISNULL(s.报工单号,N'') AS 报工单号, p.pl_no AS 工单号, p.pl_xc AS 工单行号, s.碳棒批次,
                        ISNULL(s.gxdm,N'') AS 工序, ISNULL(s.sl,0) AS 报工数量,
                        COALESCE(NULLIF(s.jldw,N''),p.jldw,N'') AS 计量单位,
                        ISNULL(s.ywman,N'') AS 报工人, ISNULL(s.wgzt,N'N') AS 完工状态,

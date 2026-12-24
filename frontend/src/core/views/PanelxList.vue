@@ -854,7 +854,7 @@
                 :class="{ disabled: isDisabled('弃审') }"
                 :title="tt('弃审：已审核直接退回草稿；已归档需先申请修改并经审批(修改中)后才可弃审')"
                 @click="onSideAction('弃审')"
-              >{{ tt('弃审') }}</div>
+              >{{ panelCode === 'RD_PROD_INFO' ? tt('整单弃审') : tt('弃审') }}</div>
             </div>
           </template>
         </div>

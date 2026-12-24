@@ -5,7 +5,7 @@
         <span class="mp-title">{{ tt('工序报工') }}</span>
         <span v-if="baseUrl" class="mp-base" :title="baseUrl">{{ baseUrl }}</span>
       </div>
-      <span class="mp-sub">{{ tt('扫工单 → 选工序 → 填数量 → 提交') }}</span>
+      <span class="mp-sub">{{ tt('扫工单或灌料框标 → 选工序 → 填数量 → 提交') }}</span>
     </div>
 
     <div v-if="errText" class="mp-err mp-err-top">{{ errText }}</div>
@@ -23,19 +23,25 @@
               ref="woInput"
               v-model="woText"
               :disabled="busy"
-              :placeholder="tt('扫工单码或输入工单号')"
+              :placeholder="tt('工单号或灌料框标')"
               size="large"
               clearable
-              @clear="loadWo()"
-              @keyup.enter="loadWo()"
+              @clear="applyScan('')"
+              @keyup.enter="applyScan(woText)"
             />
-            <el-button size="large" :disabled="busy" :loading="woLoading" @click="loadWo()">{{ tt('查询') }}</el-button>
-            <el-button v-if="nativeScan" size="large" :disabled="busy" @click="scanInto('wo')">{{ tt('扫码') }}</el-button>
+            <el-button size="large" :disabled="busy" :loading="woLoading" @click="applyScan(woText)">{{ tt('查询') }}</el-button>
+            <el-button v-if="nativeScan" size="large" :disabled="busy" @click="scanInto">{{ tt('扫码') }}</el-button>
           </div>
 
+          <div v-if="scanPending" class="mp-warn">{{ tt('扫码内容已更改，请先查询') }}</div>
           <div v-if="wo" class="mp-wo">
             <div class="mp-wo-no">
               {{ wo.工单号 }}<span class="mp-tag">#{{ wo.工单行号 }}</span>
+            </div>
+            <div v-if="selection.frameQr" class="mp-binding" role="status">
+              <strong>{{ tt('已绑定碳棒批次') }} {{ selection.碳棒批次 }}</strong>
+              <div>{{ tt('配料批次号') }} {{ selection.配料批次号 }}</div>
+              <div>{{ tt('扫新框标换批，扫工单码解除绑定') }}</div>
             </div>
             <div class="mp-kv"><span>{{ tt('物料编码') }}</span><b class="mono">{{ wo.物料编码 || '—' }}</b></div>
             <div class="mp-kv"><span>{{ tt('产品') }}</span><b>{{ wo.产品名称 || '—' }}</b></div>
@@ -66,7 +72,7 @@
             </div>
             <div class="mp-ng-tip">{{ tt('系统不阻断报工：确认继续生产后照常提交，不良品按不合格品处理单处理。') }}</div>
           </div>
-          <div v-if="!wo" class="mp-hint">{{ tt('先扫工单码:报工会写进该工单行的工序进度') }}</div>
+          <div v-if="!wo" class="mp-hint">{{ tt('扫灌料框标可自动关联工单行和碳棒批次') }}</div>
         </section>
 
         <!-- ② 工序 + 数量 -->
@@ -76,6 +82,7 @@
             <span v-if="pickedOp" class="mp-tag">{{ tt(opLabel(pickedOp)) }}</span>
           </div>
 
+          <div v-if="selection.frameQr" class="mp-scope">{{ tt('工序数量按工单行合计，请填写本批实际数量') }}</div>
           <div class="mp-ops" :class="{ 'mp-ops--many': ops.length > 3 }">
             <button
               v-for="op in ops"
@@ -154,6 +161,7 @@
             </table>
           </div>
 
+          <div v-if="selection.frameQr" class="mp-bound-batch">{{ tt('碳棒批次') }} {{ selection.碳棒批次 }}</div>
           <div class="mp-row mp-submit">
             <el-button type="primary" size="large" :disabled="!canSubmit" :loading="saving" @click="submit">
               {{ tt('提交报工') }}
@@ -175,7 +183,7 @@
             </span>
             <span class="mp-sec-num">{{ visibleReports.length }}</span>
             <el-button class="mp-refresh" link type="primary" :loading="reportsLoading"
-                       :disabled="busy" @click="refreshReports">{{ tt('刷新') }}</el-button>
+                       :disabled="busy || scanPending" @click="refreshReports">{{ tt('刷新') }}</el-button>
           </div>
           <div v-if="reportsError" class="mp-empty" role="alert">{{ tt('未能加载报工记录，请刷新') }}</div>
           <div v-else-if="!visibleReports.length && !reportsLoading && !woLoading" class="mp-empty">
@@ -199,13 +207,14 @@
                   <span><b>{{ fmt(r.报工数量) }}</b> {{ r.计量单位 || wo?.计量单位 }}</span>
                 </div>
                 <div v-if="r.报工单号" class="mp-line-meta">{{ r.报工单号 }}</div>
+                <div v-if="r.碳棒批次" class="mp-line-meta">{{ tt('碳棒批次') }} {{ r.碳棒批次 }}</div>
                 <div class="mp-line-meta mp-line-time">
                   <span v-if="wo && r.单据日期">{{ r.单据日期.slice(0, 10) }}</span>
                   <span v-if="r.报工时间">{{ r.报工时间 }}</span>
                   <span>{{ r.完工状态 === 'Y' ? tt('已审核') : tt('待审核') }}</span>
                 </div>
               </div>
-              <el-button v-if="mayReport && r.requestId" type="danger" plain :disabled="busy"
+              <el-button v-if="mayReport && r.requestId" type="danger" plain :disabled="busy || scanPending"
                          @click="withdrawRow = r">{{ tt('撤回') }}</el-button>
             </div>
           </div>
@@ -219,6 +228,7 @@
       <div v-if="withdrawRow" class="mp-cap">
         <div class="mp-cap-line">{{ withdrawRow.工单号 }} #{{ withdrawRow.工单行号 }}</div>
         <div class="mp-cap-line">{{ withdrawRow.报工单号 }} · {{ withdrawRow.报工时间 }}</div>
+        <div v-if="withdrawRow.碳棒批次" class="mp-cap-line">{{ tt('碳棒批次') }} {{ withdrawRow.碳棒批次 }}</div>
         <div class="mp-cap-big">
           {{ tt(opLabel(withdrawRow.工序)) }}
           <b class="mp-cap-max mp-cap-over">{{ fmt(withdrawRow.报工数量) }}</b>
@@ -226,6 +236,9 @@
         </div>
         <div v-if="withdrawError" role="alert" class="mp-cap-line mp-cap-over">{{ withdrawError }}</div>
         <div v-else class="mp-cap-line">{{ tt('撤回后将扣回这笔完工数量，需重新报工。') }}</div>
+        <div v-if="needsBatchChange(selection, withdrawRow)" class="mp-cap-line mp-cap-over">
+          {{ tt('撤回不会切换批次，重报前请扫原框标或工单码') }}
+        </div>
       </div>
       <template #footer>
         <div class="mp-cap-actions">
@@ -318,7 +331,7 @@ import { forgetWithdrawnReport, reportRetry } from '@/business/workReportRetry'
 import { canDo } from '@/core/auth/panelAccess'
 import request from '@core/request'
 import { tt } from '@/i18n'
-import { parseWorkOrderCode } from '@/business/scanCode'
+import { reportScan, reportSelection, needsBatchChange } from './mobileReportScan'
 import { focusScanNow } from '@/business/scanFocus'
 import { leftOf, defaultReportQty, reportCapInfo, isOverCapMessage, conciseReportError } from '@/business/reportCap'
 import { useUserStore } from '@/stores/user'
@@ -331,6 +344,8 @@ const reporterName = computed(() => String(userStore.realName || '').trim())
 const woInput = ref(null)
 const woText = ref('')
 const wo = ref(null)
+const selection = ref(null)
+const scanPending = computed(() => !!selection.value && woText.value.trim() !== selection.value.input)
 const woLoading = ref(false)
 const ops = ref([])
 const reports = ref([])
@@ -392,7 +407,8 @@ const bomRows = computed(() => {
     本次需求: Math.round((Number(r.标准用量) || 0) * q * 10000) / 10000,
   }))
 })
-const canSubmit = computed(() => mayReport.value && !!wo.value && !!picked.value && Number(qty.value) > 0 && !busy.value)
+const canSubmit = computed(() => mayReport.value && !!wo.value && !!picked.value && Number(qty.value) > 0
+  && !busy.value && !scanPending.value && !(selection.value.frameQr && reportsError.value))
 const selectedCap = computed(() => reportCapInfo(ops.value, pickedOp.value, qty.value))
 const submitHint = computed(() => {
   const info = selectedCap.value
@@ -411,28 +427,25 @@ function openErrorDialog(text) {
   errDlg.value = { visible: true, text: String(text || '').trim() || tt('提交报工失败') }
 }
 
+// 只翻译固定错误提示，保留包含业务单号等动态内容的原始消息。
+function frameError(msg) {
+  return ['请扫描有效的灌料框标', '灌料框标无效或工单行已变更，请重新扫码', '灌料框标与报工工单行不符，请重新扫码']
+    .includes(msg) ? tt(msg) : msg
+}
+
 /** 扫码桥:两个安卓壳都注入 window.YjNative(自研 ZXing),网页版没有 */
 const nativeScan = typeof window !== 'undefined' && !!(window.YjNative && window.YjNative.scan)
 const baseUrl = (() => {
   try { return (window.YjNative && window.YjNative.getBaseUrl && window.YjNative.getBaseUrl()) || '' } catch { return '' }
 })()
-let scanTarget = null
-
 function applyScan(code) {
   if (busy.value) return
-  const text = String(code == null ? '' : code).trim()
-  if (!text) return
-  const p = parseWorkOrderCode(text)
-  if (!p.ok) {
-    errText.value = tt('这个码里没有工单号')
-    return
-  }
-  woText.value = p.wo
-  loadWo(p.line)
+  const input = String(code ?? '').trim()
+  const target = reportScan(input)
+  return loadWo({ ...target, input })
 }
 
 function scanInto() {
-  scanTarget = 'wo'
   if (window.YjNative && typeof window.YjNative.scan === 'function') {
     try {
       window.YjNative.scan()
@@ -446,8 +459,7 @@ onMounted(() => {
   loadToday()
   nextTick(() => woInput.value?.focus?.())
   window.__yjScanResult = (code, ok) => {
-    if (!ok || !code) { scanTarget = null; return }
-    applyScan(code)
+    if (ok && code) applyScan(code)
   }
 })
 
@@ -482,13 +494,12 @@ async function loadToday() {
 }
 
 function openGroup(group) {
-  woText.value = group.wo
-  loadWo(group.line)
+  loadWo({ woNo: group.wo, line: group.line })
 }
 
 function refreshReports() {
   if (!wo.value) return loadToday()
-  return loadWo(wo.value.工单行号, '', true)
+  return loadWo(selection.value, '', true)
 }
 
 function closeWithdrawal() {
@@ -508,10 +519,15 @@ async function withdraw() {
     forgetWithdrawnReport(requestId)
     withdrawRow.value = null
     reports.value = reports.value.filter(r => r.id !== id)
-    ElMessage.success(tt('报工已撤回，请填写正确数量重新报工'))
-    // 重查原工单行，直接选中撤回的工序。不能用扫码框内尚未查询的下一张工单，也不能预填全部余额。
-    woText.value = row.工单号
-    await loadWo(row.工单行号, row.工序)
+    // 同一工单行会列出多个批次。撤回别批记录不替换扫码绑定，也不预填重报工序或数量。
+    if (needsBatchChange(selection.value, row)) {
+      ElMessage.success(tt('已撤回，重报前请扫原框标或工单码'))
+      qty.value = 0
+      await refreshReports()
+    } else {
+      ElMessage.success(tt('报工已撤回，请填写正确数量重新报工'))
+      await loadWo(selection.value || { woNo: row.工单号, line: row.工单行号 }, row.工序)
+    }
   } catch (e) {
     const msg = e?.response?.data?.message || e?.message || ''
     if (msg.includes('超过可加工量')) withdrawError.value = tt('后道工序已使用这笔数量，请先撤回后道报工。')
@@ -524,15 +540,17 @@ async function withdraw() {
   }
 }
 
-async function loadWo(line, correctionOp = '', refresh = false) {
+async function loadWo(target, correctionOp = '', refresh = false) {
   if (woLoading.value || withdrawRow.value) return
   ++queryVersion
   reportsLoading.value = refresh
   reportsError.value = false
-  const kw = String(refresh ? wo.value.工单号 : woText.value || '').trim()
+  const { woNo, line, frameQr, input = woNo } = target
   errText.value = ''
   if (!refresh) {
+    woText.value = input
     wo.value = null
+    selection.value = null
     ops.value = []
     reports.value = []
     pickedOp.value = ''
@@ -540,17 +558,22 @@ async function loadWo(line, correctionOp = '', refresh = false) {
     asmBom.value = null
     ngItems.value = []
   }
-  if (!kw) {
+  if (!woNo && !frameQr) {
+    if (input) errText.value = tt('这个码里没有工单号')
     loadToday()
     return
   }
   woLoading.value = true
   try {
-    const res = await request.get('/px/workReport/context', { params: { woNo: kw, line: Number(line) || 0 } })
+    const res = frameQr
+      ? await request.get('/px/workReport/frameContext', { params: { frameQr } })
+      : await request.get('/px/workReport/context', { params: { woNo, line: Number(line) || 0 } })
     const data = res.data?.data || res.data || {}
-    if (!data.工单) throw new Error(res.message || tt('查询工单失败'))
-    if (Number(line) > 0 && Number(data.工单.工单行号) !== Number(line)) throw new Error(tt('工单行已变更或作废，请重新查询'))
-    wo.value = data.工单 || null
+    if (res.code !== 200 || !data.工单) throw new Error(res.message || tt('查询工单失败'))
+    const selected = reportSelection(target, data)
+    if (!selected) throw new Error(frameQr ? tt('灌料框标无效或工单行已变更，请重新扫码') : tt('工单行已变更或作废，请重新查询'))
+    selection.value = { ...selected, input }
+    wo.value = data.工单
     ops.value = Array.isArray(data.工序台账) ? data.工序台账 : []
     personalOnly.value = !Array.isArray(data.报工记录)
     reports.value = personalOnly.value ? (data.今日报工 || []) : data.报工记录
@@ -567,7 +590,7 @@ async function loadWo(line, correctionOp = '', refresh = false) {
       || ops.value[0]
     if (!kept) {
       pickedOp.value = hit?.工序 || ''
-      qty.value = correctionOp || refresh || !hit ? 0 : defaultReportQty(hit)
+      qty.value = correctionOp || refresh || frameQr || !hit ? 0 : defaultReportQty(hit)
     }
     // 品质提示(2026-12-04):扫码/查完工单即弹「是否继续生产」;同一工单行只弹一次,不阻断
     const wkey = `${wo.value?.工单号 || ''}#${wo.value?.工单行号 || 0}`
@@ -576,7 +599,7 @@ async function loadWo(line, correctionOp = '', refresh = false) {
       ngDlg.value.visible = true
     }
   } catch (e) {
-    errText.value = e?.response?.data?.message || e?.message || tt('查询工单失败')
+    errText.value = frameError(e?.response?.data?.message || e?.message) || tt('查询工单失败')
     if (refresh) reportsError.value = true
     else loadToday()
   } finally {
@@ -589,7 +612,7 @@ async function loadWo(line, correctionOp = '', refresh = false) {
 
 function pickOp(op) {
   pickedOp.value = op.工序
-  qty.value = defaultReportQty(op)
+  qty.value = selection.value.frameQr ? 0 : defaultReportQty(op)
 }
 
 /** 品质弹窗「继续报工」:只关弹窗 —— 系统本就不阻断,照常选工序/填数量/提交 */
@@ -614,6 +637,7 @@ async function submit() {
       报工人: reporterName.value,
       批次号: wo.value.批号 || '',
       生产线: wo.value.生产线 || '',
+      ...(selection.value.frameQr ? { frameQr: selection.value.frameQr } : {}),
     }
     const submission = reportRetry(userStore, payload)
     const res = await request.post('/px/workReport/submit', { ...payload, requestId: submission.requestId })
@@ -621,11 +645,10 @@ async function submit() {
     submission.done()
     const no = res.data?.报工单号 || ''
     ElMessage.success(tt('报工已提交并生效') + (no ? ':' + no : ''))
-    woText.value = payload.woNo
     const previousStep = wo.value.当前工序
-    await loadWo(payload.工单行号)
+    await loadWo(selection.value, payload.frameQr ? payload.工序 : '')
     // 工单未推进且刚报的工序仍有计划内余量时，保留该工序以便核对逐笔记录。
-    if (wo.value && wo.value.当前工序 === previousStep) {
+    if (!payload.frameQr && wo.value && wo.value.当前工序 === previousStep) {
       const submitted = ops.value.find(o => o.工序 === payload.工序)
       if (submitted && defaultReportQty(submitted) > 0) pickOp(submitted)
     }
@@ -634,14 +657,12 @@ async function submit() {
     const msg = e?.response?.data?.message || e?.message || ''
     if (isOverCapMessage(msg)) {
       // 其他人可能刚刚报工，重新核对原工单行，避免按过期余量建议再次提交。
-      const line = wo.value.工单行号
-      woText.value = wo.value.工单号
-      await loadWo(line, info.op)
+      await loadWo(selection.value, info.op)
       if (pickedOp.value === info.op) qty.value = info.qty
       if (selectedCap.value?.over) cap.value = { ...selectedCap.value, visible: true }
       else openErrorDialog(conciseReportError(msg, tt('提交报工失败')))
     } else {
-      openErrorDialog(conciseReportError(msg, tt('提交报工失败')))
+      openErrorDialog(frameError(conciseReportError(msg, tt('提交报工失败'))))
     }
   } finally {
     saving.value = false
@@ -703,6 +724,16 @@ async function submit() {
 .mp-row { display: flex; align-items: center; gap: 8px; }
 .mp-row .el-input { flex: 1; min-width: 0; }
 .mp-row :deep(.el-button) { flex: none; margin-left: 0; }
+.mp-binding {
+  padding: 8px 10px; margin-bottom: 6px; border-radius: 6px;
+  color: #175344; background: #e9f8f2; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere;
+}
+.mp-binding strong, .mp-bound-batch { color: #096149; font-size: 14px; font-weight: 600; }
+.mp-bound-batch { margin-top: 12px; text-align: center; }
+.mp-scope { margin-bottom: 8px; color: var(--el-text-color-regular); font-size: 12px; }
+@media (max-width: 420px) {
+  .mp-row :deep(.el-button) { padding-inline: 10px; }
+}
 
 .mp-hint { margin-top: 8px; font-size: 12px; color: var(--el-text-color-secondary); }
 .mp-empty { padding: 18px 0; text-align: center; font-size: 13px; color: var(--el-text-color-placeholder); }

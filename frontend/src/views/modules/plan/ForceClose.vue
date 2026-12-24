@@ -1,6 +1,6 @@
 <template>
   <el-button size="small" type="warning" plain :disabled="!eligible" @click="open">
-    {{ tt(selected?.强制结案原因 ? '取消强制结案' : '强制结案') }}
+    {{ tt(cancelOnly ? '取消强制结案' : '强制结案') }}
   </el-button>
   <el-dialog v-model="visible" :title="title" width="min(460px, 94vw)" append-to-body
     :close-on-click-modal="false" :show-close="!busy" :close-on-press-escape="!busy">
@@ -26,11 +26,13 @@ import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@core/request'
-const props = defineProps({ rows: { type: Array, required: true } })
+const props = defineProps({ rows: { type: Array, required: true }, cancelOnly: Boolean })
 const emit = defineEmits(['done'])
 const reasons = ['现场已完工', '余量不再生产', '历史工单清理']
 const selected = computed(() => props.rows.length === 1 ? props.rows[0] : null)
-const eligible = computed(() => selected.value && (selected.value.结案 !== 'Y' || !!selected.value.强制结案原因))
+const eligible = computed(() => selected.value && (props.cancelOnly
+  ? !!selected.value.强制结案原因
+  : selected.value.结案 !== 'Y' && !selected.value.强制结案原因))
 const row = ref(null)
 const visible = ref(false)
 const busy = ref(false)

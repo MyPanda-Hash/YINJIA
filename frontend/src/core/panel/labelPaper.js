@@ -16,9 +16,15 @@ export function labelSize(paper) {
 
 export function labelPageCss(paper, selector) {
   const { w, h } = labelSize(paper)
-  // 驱动按设备像素取整，外盒预留 1 mm，最后一张不分页。
   return `@page{size:${w}mm ${h}mm;margin:0}
-    ${selector}{width:${w - 1}mm;height:${h - 1}mm;box-sizing:border-box;
+    ${labelSheetCss(paper, selector)}`
+}
+
+// 生成固定尺寸 PDF 时只需要卡面，避免在合成图片期间污染网页的 @page。
+export function labelSheetCss(paper, selector) {
+  const { w, h } = labelSize(paper)
+  // 驱动按设备像素取整，外盒预留 1 mm，最后一张不分页。
+  return `${selector}{width:${w - 1}mm;height:${h - 1}mm;box-sizing:border-box;
       padding:3mm 2mm 2mm 3mm;overflow:hidden;break-inside:avoid;page-break-inside:avoid}
     ${selector} + ${selector}{break-before:page;page-break-before:always}`
 }

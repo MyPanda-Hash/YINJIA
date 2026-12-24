@@ -3,10 +3,13 @@ package com.yinjia.mes.controller;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.MobileWorkReports;
+import com.yinjia.mes.service.PagePanelRegistry;
+import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.ProcessFlow;
 import com.yinjia.mes.service.ProductionSettingsService;
 import com.yinjia.mes.service.QcNgNotice;
 import com.yinjia.mes.service.WorkOrderBomService;
+import com.yinjia.mes.service.WorkReportFrame;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -44,13 +47,16 @@ public class WorkReportController {
 
     private final JdbcTemplate jdbc;
     private final ButtonService buttons;
+    private final PanelPermissionService permissions;
     /** BOM 取数(2026-11-13 收口):临时工单用料 wo_bom 优先 → 产品标准组装 BOM 兜底 */
     private final WorkOrderBomService bomService;
 
-    public WorkReportController(JdbcTemplate jdbc, ButtonService buttons, WorkOrderBomService bomService) {
+    public WorkReportController(JdbcTemplate jdbc, ButtonService buttons, WorkOrderBomService bomService,
+                                PanelPermissionService permissions) {
         this.jdbc = jdbc;
         this.buttons = buttons;
         this.bomService = bomService;
+        this.permissions = permissions;
     }
 
     /**
@@ -78,6 +84,16 @@ public class WorkReportController {
                         + "   AND (? IS NULL OR ISNULL(p.pl_xc,0)=?)"
                         + " ORDER BY ISNULL(p.pl_xc,0), p.id", no, xc, xc);
         return ApiResult.ok(rows.isEmpty() ? Map.of() : rows.get(0));
+    }
+
+    /** 扫框标复用原工单行上下文，不要求操作员具备灌料打标权限。 */
+    @GetMapping("/frameContext")
+    public ApiResult<Map<String, Object>> frameContext(@RequestParam String frameQr) {
+        permissions.requireAnyPerm(PagePanelRegistry.MOBILE_REPORT, "报工", "report");
+        var frame = WorkReportFrame.lookup(jdbc, frameQr);
+        var result = context(frame.order(), frame.line());
+        frame.attach(result.getData());
+        return result;
     }
 
     /**
@@ -225,7 +241,7 @@ public class WorkReportController {
      * 提交报工:建 {@code WO_REPORT} 报工单并**立即审核** —— 只有审核才会触发
      * 工序进度 / 当前工序 / 转序派线的钩子(见类注释)。
      *
-     * @param body { woNo, lineId(可空), 工序, 数量, 报工人, 批次号(可空), 生产线(可空) }
+     * @param body { woNo, 工单行号, 工序, 数量, 报工人, 批次号(可空), 生产线(可空), frameQr(扫框标时传) }
      */
     @PostMapping("/submit")
     @org.springframework.transaction.annotation.Transactional
@@ -245,6 +261,7 @@ public class WorkReportController {
         if (!str(body.get("生产线")).isEmpty()) line.put("生产线", str(body.get("生产线")));
         Object lineNo = body.get("工单行号");
         if (lineNo != null && !String.valueOf(lineNo).isBlank()) line.put("工单行号", lineNo);
+        if (body.containsKey("frameQr")) line.put("框标码", str(body.get("frameQr")));
 
         Map<String, Object> effect = buttons.saveMobileWorkReport(line, str(body.get("requestId")));
         Map<String, Object> out = new LinkedHashMap<>();

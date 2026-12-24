@@ -1350,6 +1350,8 @@ export default {
     '委外发料单': 'Emisión de subcontratación',
     '生产加工单': 'Orden de fabricación',
     '生产工单': 'Orden de fabricación',
+    '未结案工单': 'Órdenes de fabricación abiertas',
+    '已结案工单': 'Órdenes de fabricación cerradas',
     '日期范围': 'Rango de fechas',
     '确认排产': 'Confirmar programación',
     '请选择生产线': 'Seleccione una línea de producción',

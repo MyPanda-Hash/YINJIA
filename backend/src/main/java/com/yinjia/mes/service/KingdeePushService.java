@@ -758,7 +758,7 @@ public class KingdeePushService {
             //     (2026-12-01 实测 /bd/store_space · /bd/space · /bd/stock_place · /bd/storeplace 全 HTTP 519)
             //     ⇒ sp_id 只能两路取:①本行 仓位id 列(金蝶同步进来的历史单反写)②{@link #spIdOf} 从已同步单据反查;
             //   · 取不到 id 时**仍带 sp_number**(未知键被静默忽略,不报错)并 warn 一次 —— 宁可留痕,不要静默丢。
-            //   · 采购订单不推(订单无出入库语义,与仓库同口径,见上一个 if)。
+            //   · 采购订单不推仓位。产成品入库仅推仓库，仓位仍由 MES 分仓管理。
             if (!isOrder && !isFinIn) {
                 String binNo = str(line.get("仓位编码"));
                 if (binNo.isEmpty()) binNo = str(line.get("仓位"));   // 个别面板 label 叫「仓位」(STOCKTAKE 族)
@@ -776,24 +776,17 @@ public class KingdeePushService {
                 }
             }
             String batch = str(line.get("批号"));
-            // 采购入库单的批次号(2026-11-28 用户口径「采购入库单不能把我们的批次号推送上去吗」):
-            //   入库行上有**两个**批号列 —— 「批号」(金蝶同步来的值,非批次商品恒 `PC0000` 占位)与
-            //   「批次号」(MES 生单即定号的业务批次,与库存台账 kucun.批号 同源,如 20260922)。
-            //   此前只推「批号」⇒ 金蝶单据行 batch_no 恒空/PC0000,MES 的批次一个都没落到金蝶(实测
-            //   PI-2026-09-0128 → 金蝶 CGRK-20260922-00038 两个行 batch_no 均为空)。
-            //   现在**批次号优先、批号兜底**:金蝶只对「启用批号管理」的商品吃 batch_no
-            //   (真实账套 2463/3991 = 61.7%;YJ-AJ-017 PP棉 是,YJ-KG-JC-B02 / Y-S-T 不是),
-            //   非批次商品金蝶照旧回落 PC0000/空,不影响推送。
-            if (isPur) {
+            // 两种入库单都按明细取值。采购入库优先用 MES 批次号，成品明细的「批次号」通常映射到物理列「批号」。
+            // 有值就传（包括 PC0000），由金蝶判断是否采用。空行不借用表头批次，避免多批串号。
+            if (isPur || isFinIn) {
                 String mesBatch = str(line.get("批次号"));
                 if (!mesBatch.isEmpty() && !mesBatch.equals(batch)) {
-                    log.info("采购入库单[{}]第{}行推金蝶批号改用 MES 批次号[{}](行「批号」列是[{}])",
-                            docNo, rowNo, mesBatch, batch);
+                    log.info("{}[{}]第{}行推金蝶批号改用 MES 批次号[{}](行「批号」列是[{}])",
+                            docLabel, docNo, rowNo, mesBatch, batch);
                     batch = mesBatch;
                 }
             }
-            // 成品批次和仓位仅在 MES 分仓，金蝶只收实际仓库及数量。
-            if (!batch.isEmpty() && !isOrder && !isFinIn) e.put("batch_no", batch);
+            if (!batch.isEmpty() && !isOrder) e.put("batch_no", batch);
             // 来源单:行级 src_bill_no=**本行**的采购订单号(2026-11-13 合单生单起,行级优先),
             // 行上没有才退回表头;src_seq=该行对应的采购订单行号(订单→暂收→检验→入库 逐站带下来)
             // 仅当订单在金蝶解析到(linkSrc)才推整组;src_seq 必须在订单确有该分录时才推,
@@ -2149,7 +2142,7 @@ public class KingdeePushService {
     }
 
     /** HttpURLConnection:URL 字符串原样发送(不重编码);含错误响应体回读 */
-    private JsonNode http(String method, String urlStr, Map<String, String> headers, byte[] body) throws Exception {
+    JsonNode http(String method, String urlStr, Map<String, String> headers, byte[] body) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod(method);
         conn.setConnectTimeout(15000);

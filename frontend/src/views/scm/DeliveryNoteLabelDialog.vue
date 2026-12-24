@@ -8,7 +8,7 @@
   <el-dialog v-model="open" :title="tt('打印材料码')" width="1180px" top="6vh" destroy-on-close
     class="sdl-dialog" @open="reset">
     <template v-if="note">
-      <LabelPaperSelect v-model="paper" :disabled="busy" />
+      <LabelPaperSelect v-model="paper" :disabled="busy" :on-test-print="printSample" />
       <!-- 单据头(一张送货单一组) -->
       <div class="sdl-head">
         <span class="sdl-doc">{{ note.docNo }}</span>
@@ -127,8 +127,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
-import { useLabelPaper } from '@core/ui/useLabelPaper'
-import { printProductCards } from '@/business/print-formats'
+import { useMaterialLabelPrint } from '@core/ui/useMaterialLabelPrint'
 import { cardsOfQty, deliveryLabelCards } from '@/business/materialCardSplit'
 import request from '@core/request'
 import { errMsg, unwrapStrict } from '@core/panel-engine'
@@ -141,11 +140,10 @@ const open = computed({
 })
 const rows = ref([])
 const picked = ref([])
-const paper = useLabelPaper()
+const { paper, busy, printProductCards, printSample } = useMaterialLabelPrint()
 const prodDate = ref('')
 /** 整张单统一的批次号(默认取后端按物料预取的那个号,可改) */
 const batchNo = ref('')
-const busy = ref(false)
 const fmt = (v) => {
   const n = Number(v)
   return Number.isFinite(n) ? String(Math.round(n * 10000) / 10000) : ''
@@ -184,7 +182,7 @@ async function printResult(result, copies = 1) {
     return false
   }
   const cards = Array.from({ length: copies }, () => base).flat()
-  return printProductCards(cards, { paper: paper.value })
+  return printProductCards(cards)
 }
 
 async function doPrint() {

@@ -36,7 +36,7 @@
       <span class="wol-lb" style="margin-left: 12px">{{ tt('模糊搜索') }}</span>
       <el-input v-model="qText" size="small" style="width: 220px" :placeholder="tt('输入查询条件...')" clearable @keyup.enter="onQuery" />
       <el-button size="small" type="success" @click="onQuery">{{ tt('查找') }}</el-button>
-      <span class="wol-count">{{ tt('共有数据') }}: <b>{{ filtered.length }}</b> {{ tt('条') }}</span>
+      <span class="wol-count">{{ tt(pageTitle) }} <b>{{ filtered.length }}</b> {{ tt('条') }}</span>
     </div>
 
     <!-- 按钮条(2026-09-28 用户拍板:生产工单=纯汇总视图——数据只由订单结转产生,排产唯一入口=快速排产;
@@ -59,27 +59,27 @@
       <!-- 删除工单(2026-11-13 用户口径第二条):软删;订单结转转来的会释放 SO→PLANG 占用、订单行回到
            订单结转可重转;已排产/有报工/已入库/已领料/已结案/切单子单/已有下游单据会被后端点名拒绝。
            权限 = 页面动作词 del(「删除」;PagePanelRegistry.WORK_ORDER_LIST_ACTIONS)。 -->
-      <el-button v-if="canDo('del')" size="small" type="danger" plain @click="onDeleteWorkOrder"
+      <el-button v-if="!closedOnly && canDo('del')" size="small" type="danger" plain @click="onDeleteWorkOrder"
                  :disabled="!checked.length && !currentRow">{{ tt('删除工单') }}</el-button>
-      <el-button v-if="canDo('close')" size="small" type="success" plain @click="onClose(true)" :disabled="!checked.length">{{ tt('结案') }}</el-button>
-      <ForceClose v-if="canDo('forceClose')" :rows="checked" @done="load" />
-      <el-button v-if="canDo('close')" size="small" type="success" plain @click="onClose(false)" :disabled="!checked.length || checked.some(r => r.强制结案原因)">{{ tt('取消结案') }}</el-button>
+      <el-button v-if="!closedOnly && canDo('close')" size="small" type="success" plain @click="onClose(true)" :disabled="!checked.length">{{ tt('结案') }}</el-button>
+      <el-button v-if="closedOnly && canDo('close')" size="small" type="success" plain @click="onClose(false)" :disabled="!checked.length || checked.some(r => r.强制结案原因)">{{ tt('取消结案') }}</el-button>
+      <ForceClose v-if="canDo('forceClose')" :rows="checked" :cancel-only="closedOnly" @done="load" />
       <!-- 结案回正(2026-10-18):把「手机端小程序/参考库直连库误写成已结案」的行改回未结案。
            判据=MES 自己的结案口径(入库≥排产 + 组装成品检验已审核),只动不满足条件的行。 -->
-      <el-button v-if="canDo('close')" size="small" type="danger" plain @click="onCloseHeal">{{ tt('结案回正') }}</el-button>
+      <el-button v-if="!closedOnly && canDo('close')" size="small" type="danger" plain @click="onCloseHeal">{{ tt('结案回正') }}</el-button>
       <!-- 切单(9.29 生产管理批次①,2026-10-05):勾选一张在产工单 → 输入切出数量 → 子工单(新工单号);
            撤回切单 = 子单无报工/入库/领料时可还原父单数量(WorkOrderSplitService.split/unsplit) -->
-      <el-button v-if="canDo('split')" size="small" type="warning" plain @click="openSplit" :disabled="!checked.length && !currentRow">{{ tt('切单') }}</el-button>
+      <el-button v-if="!closedOnly && canDo('split')" size="small" type="warning" plain @click="openSplit" :disabled="!checked.length && !currentRow">{{ tt('切单') }}</el-button>
       <!-- 补工单(2026-12-09 用户口径):最后一道工序完成、产成品入库与工单需求量不对应(入库 < 需求)时,
            新建一张**独立新工单**补这个缺口;原单数量不动,原单结案按「入库 + 补产 ≥ 排产」闭环。
            权限 = 页面动作词 replenish(「补工单」),与切单同一族计划动作但独立授权。 -->
-      <el-button v-if="canDo('replenish')" size="small" type="warning" plain @click="openReplenish" :disabled="!checked.length && !currentRow">{{ tt('补工单') }}</el-button>
+      <el-button v-if="!closedOnly && canDo('replenish')" size="small" type="warning" plain @click="openReplenish" :disabled="!checked.length && !currentRow">{{ tt('补工单') }}</el-button>
       <!-- 工单排产(2026-10-30 用户口径):勾 1 行 = 原内嵌快速排产单行流程;勾 N 行 = 仍打开内嵌
            快速排产页(①池收敛成勾选的行并默认全选)→「批量排产」= 多个工单排入同一组产线、数量逐行算。
            已排产/已结案/已完工的行先点名跳过。
            「排产」与快速排产页同一个动作词 assign —— 两处任一授予即可(与后端 requireButtonAny 同口径) -->
-      <el-button v-if="canSchedule" size="small" type="success" plain :disabled="!checked.length && !currentRow" @click="openSchedule">{{ tt('排产') }}</el-button>
-      <el-button v-if="canDo('split')" size="small" plain @click="onUnsplit" :disabled="!checked.length && !currentRow">{{ tt('撤回切单') }}</el-button>
+      <el-button v-if="!closedOnly && canSchedule" size="small" type="success" plain :disabled="!checked.length && !currentRow" @click="openSchedule">{{ tt('排产') }}</el-button>
+      <el-button v-if="!closedOnly && canDo('split')" size="small" plain @click="onUnsplit" :disabled="!checked.length && !currentRow">{{ tt('撤回切单') }}</el-button>
       <el-dropdown v-if="canDo('print')" split-button size="small" type="primary" @click="doPrintTask('成型生产任务单')" @command="doPrintTask"
                    :disabled="!checked.length && !currentRow">
         {{ tt('打印工单') }}
@@ -127,7 +127,7 @@
            2026-12-04 用户口径:「这个状态全都在一列内容,不需要分开」⇒ 两组并成**一组单选**
            (全部/未完工/已完工/已排产/未排产),不再拆「工单状态」「排产状态」两段标题。
            按钮上直接显示当前条件,不点开也看得出在筛什么;「追溯」是动作不是筛选,仍在按钮右侧。 -->
-      <el-popover placement="bottom-end" trigger="click" :width="340" popper-class="wol-filter-pop">
+      <el-popover v-if="!closedOnly" placement="bottom-end" trigger="click" :width="340" popper-class="wol-filter-pop">
         <template #reference>
           <el-button size="small" plain class="wol-filter-btn" :class="{ on: filterActive }">
             {{ tt('筛选') }}：{{ filterText }} <span class="wol-filter-caret">▾</span>
@@ -217,10 +217,9 @@
                (原「工序流转明细」展开区的内容收在这里,平时看不见;▶ = 当前工序) -->
           <span v-else-if="col.prop === '当前工序'" :class="{ 'wol-closed': row.当前工序 === '组装' }"
                 :title="flowTip(row)">{{ row.当前工序 ? tt(row.当前工序) : '-' }}</span>
-          <span v-else-if="col.prop === '计划开工日期'" class="dp-date-cell" :title="tt('双击可改排产日期')"
-                @dblclick="openQuick(row, planToday)">{{ row.计划开工日期 || '-' }}</span>
-          <span v-else-if="col.prop === '计划完工日期'" class="dp-date-cell" :title="tt('双击可改排产日期')"
-                @dblclick="openQuick(row, planToday)">{{ row.计划完工日期 || '-' }}</span>
+          <span v-else-if="col.prop === '计划开工日期' || col.prop === '计划完工日期'"
+                :class="{ 'dp-date-cell': !closedOnly }" :title="closedOnly ? null : tt('双击可改排产日期')"
+                @dblclick="!closedOnly && openQuick(row, planToday)">{{ row[col.prop] || '-' }}</span>
           <span v-else-if="col.prop === '请领状态'"
                 :title="[row.请领待办 && tt(row.请领待办), row.请领待办单号, row.请领确认人, row.请领确认时间].filter(Boolean).join(' ')">
             {{ row.请领状态 ? tt(row.请领状态) : '-' }}
@@ -275,6 +274,7 @@
                2026-11-18 用户口径:「不可填写的日期列能被填写,填写后修改原来的预计完工时间到这列」
                ⇒ 斜杠格也可点开编辑;保存后后端把该行计划完工日期扩到这一天(见 dayPlanApi / WorkOrderDayPlanService.save)。
                2026-11-19 用户口径「点击修改日期数量」:整格都是点击热区 + 点开自动聚焦输入框。 -->
+          <span v-else-if="closedOnly && row.__dp?.[c.i]?.out" class="dp-out">/</span>
           <span v-else-if="row.__dp?.[c.i]?.out" class="dp-out dp-out-fill"
                 :title="outCellFillTitle" @click="startQtyEdit(row, c.d)">/</span>
           <span v-else class="dp-plan" :class="[row.__dp?.[c.i]?.cls, { locked: row.__dp?.[c.i]?.locked }]"
@@ -284,24 +284,24 @@
           </span>
         </template>
       </el-table-column>
-      <el-table-column :label="tt('生产状态')" prop="生产状态" width="90" fixed="right">
+      <el-table-column v-if="!closedOnly" :label="tt('生产状态')" prop="生产状态" width="90" fixed="right">
         <template #default="{ row }">
           <span :class="{ 'wol-closed': row.生产状态 === '完工' }">{{ tt(row.生产状态) }}</span>
         </template>
       </el-table-column>
-      <el-table-column :label="tt('结案')" width="96" fixed="right">
+      <el-table-column v-if="showClosureColumn" :label="tt('结案')" width="96" fixed="right">
         <template #default="{ row }">
           <el-tooltip v-if="row.强制结案原因" :content="[row.强制结案人, row.强制结案时间, row.强制结案原因].join(' · ')">
             <el-tag type="warning" size="small">{{ tt('强制结案') }}</el-tag>
           </el-tooltip>
-          <span v-else :class="{ 'wol-closed': row.结案 === 'Y' }">{{ row.结案 === 'Y' ? tt('已结案') : '-' }}</span>
+          <span v-else-if="closedOnly">{{ tt('已结案') }}</span>
           <!-- 结案异常(2026-10-18 加,2026-10-19 收口):ja 是外部程序也能直接写的列(手机端小程序/参考库直连库)。
                判据 = 「入库<排产」—— MES 两条结案路径(手工结案/自动结案)都要求入库≥排产,
                所以入库没达标却写着结案的,一定是库外写的。与后端 PlangClose.anomaly / closeAudit / 巡检同源。 -->
-          <el-tooltip v-if="row.结案异常 === 'Y'"
+          <el-tooltip v-else-if="row.结案异常 === 'Y'"
                       :content="tt('数量不足且无有效人工确认，可用「结案回正」恢复。')"
                       placement="top">
-            <el-tag size="small" type="danger" effect="plain" style="margin-left:4px">{{ tt('结案异常') }}</el-tag>
+            <el-tag size="small" type="danger" effect="plain">{{ tt('结案异常') }}</el-tag>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -409,7 +409,7 @@
 
     <!-- 新增生产工单(2026-11-13 方案 A):改为**整页编制**(WorkOrderCreatePage,路由 /prod/plan/workOrderCreate),
          本页不再挂新增弹窗;这里挂「草稿箱」:列表可继续编辑/删除/提交,提交成功刷新列表与角标。 -->
-    <WorkOrderDraftBoxDialog v-model="draftBoxVisible" @edit="onEditDraft"
+    <WorkOrderDraftBoxDialog v-if="canCreate" v-model="draftBoxVisible" @edit="onEditDraft"
                              @submitted="onDraftSubmitted" @changed="refreshDraftCount" />
 
     <el-dialog v-model="bomVisible" :title="tt('物料清单')" width="min(1040px, 94vw)"
@@ -476,6 +476,7 @@ import ScheduleBoard from './ScheduleBoard.vue'
 import WorkOrderDraftBoxDialog from './WorkOrderDraftBoxDialog.vue'
 import { qtyText, dayColState, isToday, isPast, dayCellView, historyShortfalls, shortfallTotals, isOutOfPlanRange, isDayPlanLocked } from '@/business/dayPlan'
 import { toggleRowOnRowClick } from '@/business/rowSelect'
+import { targetsClosedOrder, workOrderPageRows } from '@/business/workOrderPages'
 // 补工单(2026-12-09)纯逻辑:缺口/待补/数量校验(与后端 WorkOrderReplenishService 同一份口径)
 import { replenishRemaining, validateReplenishQty } from '@/business/workOrderReplenish'
 import { fetchDayPlan, saveDayPlan } from '@/business/dayPlanApi'
@@ -499,54 +500,25 @@ import { useDayPlanDateView } from '@core/ui/useDayPlanDateView'
  * 「查找/刷新/追溯」是只读查看,归「可见」,不另设动作。
  * 2026-11-05:原「转领料单」按钮已下架 ⇒ 矩阵不再下发 picking 词,本页无需再判它(后端端点保留)。
  */
+const { closedOnly } = defineProps({ closedOnly: Boolean })
+const pageTitle = computed(() => closedOnly ? '已结案工单' : '未结案工单')
 const permUser = useUserStore()
 const canDo = (word) => canDoPerm(permUser, 'WORK_ORDER_LIST', word)
 const canSchedule = computed(() => canDoAny(permUser, ['WORK_ORDER_LIST', 'SCHEDULE_BOARD'], 'assign'))
 /** 新增生产工单(2026-11-13):页面动作词 create(「新增」);后端 /workOrderList/create 同口径复核 */
-const canCreate = computed(() => canDo('create'))
+const canCreate = computed(() => !closedOnly && canDo('create'))
 
-/** 路由:applyRouteKeyword 用 route 读 keyword、router.replace 清查询串 */
 const router = useRouter()
 const route = useRoute()
-
-/** 待定位的工单行id(2026-11-08):生产工序进度看板点行跳进来时带 ?focus=<行id>,加载完成后再定位 */
-const focusPending = ref('')
-
-/**
- * 从我的桌面「单据入口」点最近工单跳进来(2026-10-18):/prod/plan/workOrderList?keyword=<工单号>
- * 把关键词填进单框搜索,并**清空日期窗** —— 默认只查最近 15 天,而入口列的是最近 7 张工单,
- * 若目标工单早于窗口(或别人先改过日期)就会"跳进来却看不到那张单"。
- *
- * 2026-11-08 扩展:生产工序进度看板点行跳进来时还带 ?focus=<工单行id>(plang.id)。
- * 一并摘掉 keyword/focus(用完即摘,keep-alive 再次切回时不该被旧值复写),focus 由
- * {@link applyRouteFocus} 在 load() 完成后定位(高亮该行 + 自动打开该行追溯)。
- */
-function applyRouteKeyword() {
-  const kw = String(route.query.keyword ?? '').trim()
-  const focus = String(route.query.focus ?? '').trim()
-  if (focus) focusPending.value = focus
-  if (!kw && !focus) return false
-  if (kw) {
-    qText.value = kw
-    // 清空日期范围 = 不按日期过滤(2026-11-09 换 daterange 控件后,`[]` 即「清空」语义)
-    datePick.value = []
-  }
-  // 用完即摘(?focus 同款口径):keep-alive 再次切回时不该被旧关键词复写
-  if (route.query.keyword !== undefined || route.query.focus !== undefined) {
-    router.replace({ path: route.path, query: { ...route.query, keyword: undefined, focus: undefined } })
-  }
-  return !!kw
-}
+const closedPath = '/prod/plan/workOrderClosed'
+const listPath = closedOnly ? closedPath : '/prod/plan/workOrderList'
 
 /**
  * 按 ?focus=<工单行id> 定位(2026-11-08):等 load() 完成、行已在内存后,
  * 设当前行(高亮)+ 滚动到可视区 + 自动打开该行「工单详情·追溯」。
  * 只认**行id**(plang.id):同工单号可多行,按单号定位会指错行(2026-10-15 口径)。
  */
-async function applyRouteFocus() {
-  const id = String(focusPending.value || '').trim()
-  if (!id) return
-  focusPending.value = ''
+async function applyRouteFocus(id) {
   const row = rows.value.find((r) => String(r.行id) === id)
   if (!row) return
   // 分页(2026-12-04):目标行可能不在当前页 ⇒ 先算出它在 filtered 里的下标,直接跳到那一页,
@@ -571,6 +543,8 @@ async function applyRouteFocus() {
 /** 列表查询序号:并发 load 时只让最后一次的日排产响应写回(2026-12-04 渐进渲染) */
 const loadSeq = ref(0)
 const rows = ref([])
+// 未结案页只在需要提示异常时保留结案列，避免整列都是横线。
+const showClosureColumn = computed(() => closedOnly || rows.value.some(r => r.结案异常 === 'Y'))
 const checked = ref([])
 const currentRow = ref(null)
 /** 表格引用:刷新后清勾选用(2026-10-05 修「撤回切单后卡在请先勾选」的 bug) */
@@ -1013,7 +987,7 @@ const dayTip = ref(null)
 const { prefs: dayPrefs, viewDates: viewPlanDates, total: dateColTotal, visible: dateColVisible } =
   useDayPlanDateView(() => permUser.account, planDates, planToday)
 /** 「日排产」权(改当天数量/日期):两页任一授予即可 */
-const canDayPlan = computed(() => canDoAny(permUser, ['WORK_ORDER_LIST', 'WORK_ORDER_BOARD'], 'dayplan'))
+const canDayPlan = computed(() => !closedOnly && canDoAny(permUser, ['WORK_ORDER_LIST', 'WORK_ORDER_BOARD'], 'dayplan'))
 /** 排产快速调整弹窗(生产工单页不带「调线」块 —— 用户口径 A:该页不需要调线) */
 const quickVisible = ref(false)
 const quickRow = ref({})
@@ -1284,18 +1258,41 @@ async function renderList(list) {
   await nextTick()
   scrollTableTop()
 }
-async function load() {  try {
-    // 本次查询的序号:并发 load 时只有最后一次的日排产结果可以写回(见下面 ② 的守卫)
+function listConditions() {
+  const cond = {}
+  const { from, to } = queryRange.value
+  if (from) cond['日期从'] = from
+  if (to) cond['日期到'] = to
+  if (qText.value.trim()) cond.keyword = qText.value.trim()
+  if (lineFilter.value) cond['生产线'] = lineFilter.value
+  return cond
+}
+
+async function load() {
+  if (route.path !== listPath) return
+  try {
     const seq = ++loadSeq.value
-    const cond = {}
-    // 日期区间(2026-11-09:来自 daterange 控件;两端都有值才作为条件,清空 = 查全量)
-    const rg = queryRange.value
-    if (rg.from) cond['日期从'] = rg.from
-    if (rg.to) cond['日期到'] = rg.to
-    if (qText.value.trim()) cond['keyword'] = qText.value.trim()
-    if (lineFilter.value) cond['生产线'] = lineFilter.value
+    const keyword = String(route.query.keyword ?? '').trim()
+    const focus = String(route.query.focus ?? '').trim()
+    // 外部定位不受缓存的产线、日期影响。确定目标页面后才改变该页的筛选。
+    const linked = keyword || focus
+    const cond = linked ? { keyword } : listConditions()
     const res = await request.post('/px/workOrderList', cond)
-    const list = (res.data || []).map((r) => ({
+    if (seq !== loadSeq.value || route.path !== listPath) return
+    const data = res.data || []
+    if (linked) {
+      if (!closedOnly && targetsClosedOrder(data, { keyword, focus })) {
+        await router.replace({ path: closedPath, query: route.query })
+        return
+      }
+      qText.value = keyword
+      datePick.value = []
+      lineFilter.value = ''
+      statusFilter.value = ''
+      pageNo.value = 1
+      router.replace({ path: listPath, query: { ...route.query, keyword: undefined, focus: undefined } })
+    }
+    const list = workOrderPageRows(data, closedOnly).map((r) => ({
       ...r,
       rowKey: String(r.行id ?? (r.工单号 + '#' + r.工单行号)),
       日计划: {}, 日报工: {}, 原计划: {},
@@ -1326,6 +1323,7 @@ async function load() {  try {
     applyDayPlan(list, dayPlan)
     if (progressive) ensurePageDayCells()
     else await renderList(list)
+    if (focus && route.path === listPath && seq === loadSeq.value) await applyRouteFocus(focus)
   } catch (e) { err(e, '查询失败') }
 }
 
@@ -1664,7 +1662,7 @@ function exportCsv() {
     .concat(filtered.value.map((r) => head.map((h) => `"${String(r[h] ?? '').replace(/"/g, '""')}"`).join(','))).join('\n')
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
-  a.download = `工单排产列表-${new Date().toISOString().slice(0, 10)}.csv`
+  a.download = `${tt(pageTitle.value)}-${new Date().toISOString().slice(0, 10)}.csv`
   a.click()
 }
 
@@ -1672,13 +1670,8 @@ onMounted(async () => {
   // 列设置(2026-11-13):先把后端已保存的列显隐/顺序应用上 —— 不打开弹窗也要按用户口径渲染,
   // 否则刷新后表格又是全部列(与订单结转页同一口径)。读取失败 ⇒ 草稿=全部可见,不阻断页面。
   await initColumns()
-  // 桌面「单据入口」带 keyword 进来时优先按关键词过滤;没有则**不预填日期范围**(2026-12-04 用户口径:
-  // 「生产工单进入不默认选择日期范围」⇒ 进页面即查全量,日期窗由用户自己选)。
-  applyRouteKeyword()
   await load()
   loadLines()
-  // 生产工序进度看板点行跳进来(?focus=行id):定位该行并自动打开追溯
-  await applyRouteFocus()
   // 草稿箱角标(2026-11-13):草稿态数量;读取失败不阻断页面
   await refreshDraftCount()
 })
@@ -1695,17 +1688,7 @@ onMounted(async () => {
 let firstActivate = true
 onActivated(async () => {
   if (firstActivate) { firstActivate = false; return }
-  // 桌面入口/看板再次跳进来(路由 keyword/focus 变了)也要落到那笔单:keep-alive 缓存下 onMounted 不会再跑
-  const routed = applyRouteKeyword()
-  if (routed) {
-    await load()
-    loadLines()
-    await applyRouteFocus()
-    await refreshDraftCount()
-    return
-  }
   await load()
-  await applyRouteFocus()
   await refreshDraftCount()
 })
 

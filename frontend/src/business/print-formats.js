@@ -491,8 +491,7 @@ export function printQcReturn(doc, lines) {
  * 二维码标签·新版式(2026-09-24 用户拍板,替代 80×80 旧版式):商品界面「二维码标签」勾选即打。
  * 100×75 / 75×100 mm 标签纸,一品一卡,一卡一页;字段=订单编号/供应商名称/物料编码/物料规格/数量/批次/生产日期
  * ——编码·规格取商品行,其余留横线手填;二维码=公司代码@物料编码[@批号](2026-09-28 口径,见下),
- * **整张单竖向排列**(2026-12-10 用户口径「就先将整个单向下排列,而不是现在这样的情况」):
- * 七行字段在上、二维码在它们正下方且**水平居中**(不再是右下角 absolute;20mm 码 + 7mm 间距)。
+ * 采购材料码初打、补打和试打共用固定尺寸 PDF，其他入口沿用网页出纸。横版码在右侧，竖版在下方。
  * 旧服务端版式 /report/qr-label(inv-qr-label.jrxml)暂留可回滚。
  * 2026-09-28 采购入库单「打印标识卡」复用本版式:同一卡面,但行对象可多带可选键
  * (订单编号/供应商名称/数量/批次/生产日期)——单据上有事实值即打印填充,缺键行为与商品档案完全一致(留空手填)。
@@ -524,7 +523,7 @@ export function productCardQrText(card, companyCode = COMPANY.companyCode) {
 function cardStyles(paper) {
   const { w, h } = labelSize(paper)
   const layout = w > h ? 'grid-template-columns:1fr 23mm' : 'grid-template-rows:1fr 23mm'
-  return labelPageCss(paper, '.id-sheet') + `
+  return `
     .id-sheet .card{height:100%;box-sizing:border-box;border:0.35mm solid #000;padding:3mm;
       display:grid;${layout};gap:2mm;background:#fff;color:#111;font-family:"Microsoft YaHei",system-ui,sans-serif}
     .id-sheet .fields{min-width:0;display:flex;flex-direction:column;justify-content:space-evenly;gap:0.6mm}
@@ -541,7 +540,7 @@ async function printCards(title, cards, qrText, fields, opts) {
   const sheets = []
   const images = new Map()
   for (const card of cards) {
-    const code = qrText(card)
+    const code = opts?.sample ? 'YINJIA LABEL TEST' : qrText(card)
     let qr = images.get(code)
     try {
       if (!qr) {
@@ -549,6 +548,7 @@ async function printCards(title, cards, qrText, fields, opts) {
         images.set(code, qr)
       }
     } catch (e) {
+      if (opts?.onPdf) throw e
       console.warn('[print-formats] 二维码生成失败:', e)
       alert(PRINT_FAIL_MSG)
       return false
@@ -558,7 +558,16 @@ async function printCards(title, cards, qrText, fields, opts) {
     const compact = fields.some(([k]) => String(card[k] ?? '').length > 20)
     sheets.push(`<div class="id-sheet"><div class="card"><div class="fields${compact ? ' compact' : ''}">${rows.join('')}</div><img src="${qr}" alt="QR"></div></div>`)
   }
-  const body = '<style>' + cardStyles(opts?.paper) + '</style>' + sheets.join('')
+  const paper = opts?.paper
+  const styles = cardStyles(paper)
+  if (opts?.onPdf) {
+    const { materialLabelPdf } = await import('./materialLabelPdf.js')
+    const pdf = await materialLabelPdf(sheets, styles, paper)
+    const sent = printInPage(title, '', { pdf, onDone: opts.onDone })
+    opts.onPdf(pdf, sent)
+    return sent
+  }
+  const body = '<style>' + labelPageCss(paper, '.id-sheet') + styles + '</style>' + sheets.join('')
   if (!printInPage(title, body, { onDone: opts?.onDone })) { alert(PRINT_FAIL_MSG); return false }
   return true
 }

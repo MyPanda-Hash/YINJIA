@@ -9,17 +9,19 @@
     class="rcd-dlg"
     @update:model-value="(v) => emit('update:modelValue', v)"
     @open="onOpen"
+    @close="invalidateOpen"
   >
-    <div class="rcd">
+    <div v-loading="busy" :inert="busy" class="rcd">
       <div class="rcd-note">
-        {{ tt('计算口径与《炭棒工艺配方设计器》逐位一致；本弹窗的输入不保存、不打印，只有点「填入单据」写进单据的值（含上面这份物料行）才随单据保存。') }}
+        {{ tt('「保存本单参数」保存本次输入，下次打开本单自动恢复。要更新纸面结果，请点「填入单据」后保存单据。') }}
+        <div v-if="readFailed" class="rcd-warn">{{ tt('本单参数读取失败，已暂停参数保存。请重新打开配方计算。') }}</div>
       </div>
 
-      <!-- ① 工艺参数:公式固定,只有这几个系数可调;按产品编号持久化 -->
+      <!-- ① 工艺参数：本单输入与产品默认模板分开保存 -->
       <div class="rcd-sec-h">
         <span class="rcd-sec-t">① {{ tt('工艺参数') }}</span>
         <span class="rcd-muted">{{ paramScopeTip }}</span>
-        <span class="rcd-act" @click="saveParams">{{ tt('存为该产品参数') }}</span>
+        <el-button type="primary" size="small" :disabled="busy || !canSaveInputs" :loading="saving" @click="saveParams">{{ tt('保存本单参数') }}</el-button>
         <span class="rcd-act" @click="loadSystemDefaults">{{ tt('恢复系统默认') }}</span>
         <span class="rcd-act" @click="openParamLib">{{ tt('参数库维护') }}</span>
       </div>
@@ -59,7 +61,7 @@
       <!-- ② 物料行 = 配方表的真源(2026-10-15 用户口径:配方表在弹窗里录,不由规格书带入) -->
       <div class="rcd-sec-h">
         <span class="rcd-sec-t">② {{ tt('物料行') }}</span>
-        <span class="rcd-muted">{{ tt('配方表的物料行在这里录。刚打开时带进来的是页 2 配方表已有的行(页 2 空就从零加);算完点「填入单据」会连这些行一起写回页 2 配方表。') }}</span>
+        <span class="rcd-muted">{{ tt('优先使用本单上次保存的物料行，未保存过则从第 2 页配方表带入。') }}</span>
         <span class="rcd-act" @click="addMaterialRow">{{ tt('加一行') }}</span>
         <span v-if="invTip" class="rcd-muted">{{ invTip }}</span>
       </div>
@@ -239,13 +241,14 @@
       </div>
     </div>
 
-    <!-- 参数库维护(共用组件):条目名=产品编号,「默认」=系统默认;新增走本弹窗的「存为该产品参数」 -->
+    <!-- 模板与单据独立，只有此处的「存为该产品参数」会写入产品模板。 -->
     <el-dialog v-model="paramLibVisible" :title="tt('参数库维护') + ' · ' + tt('配方计算参数')" width="820px" append-to-body>
       <div class="rcd-note">
-        {{ tt('条目名 = 产品编号(「默认」那条是系统默认);按产品的条目由本弹窗的「存为该产品参数」生成,所以这里不提供新增输入行。停用只影响以后的计算带出,已录入单据的值不变。') }}
+        {{ tt('产品参数仅包含六项工艺系数，供尚未保存本单参数的单据使用。') }}
       </div>
-      <StdLibManager lib="mold.calcparam" show-item :show-add="false" @changed="onParamLibChanged" />
+      <StdLibManager ref="library" lib="mold.calcparam" show-item :show-add="false" @changed="onParamLibChanged" />
       <template #footer>
+        <el-button :disabled="!productCode || productCode === DEFAULT_ITEM || busy" @click="saveProductParams">{{ tt('存为该产品参数') }}</el-button>
         <el-button @click="paramLibVisible = false">{{ tt('关闭') }}</el-button>
       </template>
     </el-dialog>
@@ -253,13 +256,13 @@
     <template #footer>
       <span class="rcd-foot">{{ footTip }}</span>
       <el-button @click="emit('update:modelValue', false)">{{ tt('取消') }}</el-button>
-      <el-button type="primary" :disabled="!patch" @click="apply">{{ tt('填入单据') }}</el-button>
+      <el-button type="primary" :disabled="busy || !patch" @click="apply">{{ tt('填入单据') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import request from '@/core/request'
 import { tt } from '@/i18n'
@@ -277,14 +280,15 @@ import { rawProductCode } from '@/core/panel/productCodeSuffix.js'
 import { slicePage } from '@/core/ui/selectPage.js'
 import SelectPager from '@/core/ui/SelectPager.vue'
 import { invRowsOf } from '@/core/panel/invCarry.js'
-import { DEFAULT_LENGTH_TOL } from '@/core/mold/recipeConstants.js'
+import { PARAM_FIELDS, builtinDefaults, decodeRecipeInputs, encodeRecipeInputs,
+  readRecipeInputs, saveRecipeInputs } from '@/core/mold/recipeInputs.js'
 
 /**
  * 配方计算弹窗(2026-09-20)。
  *
  * 口径见 CONTEXT.md「配方计算器(Recipe Calculator)」与 docs/adr/0004:
  *   - 公式 = 与《炭棒工艺配方设计器》exe 逐位一致(core/mold/recipeEngine.js),本弹窗不做任何计算;
- *   - 输入(工艺参数/含水率)**不落库、不打印**;只有回填进单据字段的值随单据保存;
+ *   - 输入按单号手动保存，不打印。只有回填进单据字段的值进入纸面；
  *   - **配方表的物料行在本弹窗里录**(2026-10-15 用户口径变更:原来是"页 2 手填 + 规格书带出",
  *     现改为"配方计算器里填写数据然后填入单据");所以两道输入闸的判据是本弹窗这份行
  *     (core/mold/recipeRows.js),不再是页 2 有没有行;
@@ -301,15 +305,22 @@ const emit = defineEmits(['update:modelValue', 'applied'])
 
 const LIB = 'mold.calcparam'
 const DEFAULT_ITEM = '默认'
-const PARAM_FIELDS = [
-  { key: 'cavities', label: '一切几', def: 1 },
-  { key: 'conversion_ratio', label: '折算比', def: 0.5 },
-  { key: 'length_tol_low', label: '成型长度公差下限mm', def: DEFAULT_LENGTH_TOL },
-  { key: 'length_tol_high', label: '成型长度公差上限mm', def: DEFAULT_LENGTH_TOL },
-  { key: 'demold_low_factor', label: '脱模下限漂移系数', def: 1 },
-  { key: 'demold_high_factor', label: '脱模上限漂移系数', def: 1 },
-]
-const builtinDefaults = () => Object.fromEntries(PARAM_FIELDS.map((f) => [f.key, String(f.def)]))
+const docNo = computed(() => String(props.head?.['单据编号'] || props.head?.['编号'] || '').trim())
+const previous = ref()
+const loading = ref(false)
+const saving = ref(false)
+const readFailed = ref(false)
+const library = ref(null)
+const busy = computed(() => loading.value || saving.value)
+const canSaveInputs = computed(() => !!docNo.value && previous.value !== undefined)
+let opened = 0
+function invalidateOpen() { opened++ }
+watch(docNo, () => {
+  if (props.modelValue) {
+    invalidateOpen()
+    emit('update:modelValue', false)
+  }
+})
 
 const form = reactive(builtinDefaults())
 const moisture = ref(Array(10).fill(''))
@@ -319,11 +330,10 @@ const archiveTip = ref('')
 const invTip = ref('')                   // 物料行里「按编号查商品档案」的结果提示
 /**
  * 配方表的物料行 —— **本弹窗是配方表的真源**(2026-10-15 用户口径变更)。
- * 打开时从页 2 已有的行拷贝进来接着编(props.rows 是只读来源),页 2 空则从零加;
+ * 未保存本单参数时从页 2 拷贝物料行，props.rows 始终只读。
  * 引擎/告警/回填全部吃这份行,点「填入单据」时整表写回页 2。纯函数在 core/mold/recipeRows.js。
  */
 const editRows = ref([])
-const paramEntryId = ref(null)
 const paramScopeTip = ref('')
 const paramLibVisible = ref(false)
 
@@ -345,7 +355,8 @@ const sinterHint = computed(() => (sinterRow.value ? (sinterLengthWarning(sinter
 /** 车间默认取单据上的生产车间;表里 `1/3` 这类写法由 sinterRowsForWorkshop 按 '/' 拆开匹配 */
 function onSinterWorkshopChange() { sinterModel.value = '' }
 
-async function loadSinterRows() {
+async function loadSinterRows(session) {
+  sinterRows.value = []
   sinterTip.value = tt('正在读取生产模具表…')
   try {
     const res = await request.post('/px/queryFormDataList', {
@@ -354,11 +365,13 @@ async function loadSinterRows() {
       // 下游按 型号/模具尺寸/… 读代码一个字都不用改。
       panelCode: 'PROD_MOLD', condition: {}, pageNo: 1, pageSize: 500,
     })
+    if (session !== opened) return
     sinterRows.value = sinterRowsFromQuery(res)
     sinterTip.value = sinterRows.value.length
       ? `· ${tt('来自生产模具表')} ${sinterRows.value.length} ${tt('个型号')}`
       : `· ${tt('尺寸表没有可用行')}`
   } catch {
+    if (session !== opened) return
     // 权限/接口异常都按"读不到"处理:退回单据上手填,不阻断计算(探测过的 403 场景)
     sinterRows.value = []
     sinterTip.value = `· ${tt('读不到生产模具表（可能没有该面板权限），尺寸按单据上手填')}`
@@ -371,28 +384,20 @@ function openSinterTable() {
   window.open(url, '_blank')
 }
 
-/** 参数库维护:改完(编辑/停用/恢复启用)立刻把当前产品的参数重新载入,免得界面还显示旧值 */
+/** 产品模板仅用于还没有保存过本单输入的单据。 */
 function openParamLib() { paramLibVisible.value = true }
 async function onParamLibChanged() {
-  paramEntryId.value = null
-  const key = productCode.value || DEFAULT_ITEM
-  try {
-    const hit = await fetchParam(key)
-    if (hit) applyEntry(hit)
-    else if (key !== DEFAULT_ITEM) {
-      const sys = await fetchParam(DEFAULT_ITEM)
-      if (sys) applyEntry(sys)
-      else { paramScopeTip.value = `${scopeTip()}；${tt('标准库里还没有系统默认条目，当前用内置默认值')}` }
-    }
-  } catch { /* 读不到就保持当前值,不打断 */ }
+  if (previous.value === null) await loadTemplate(opened)
 }
 
 const productCode = computed(() => String(props.head?.['产品编号'] || '').trim())
-const scopeTip = () => (productCode.value ? `${tt('当前产品')}：${productCode.value}` : tt('当前单据没有产品编号，参数只能按系统默认用'))
+const scopeTip = () => (productCode.value ? `${tt('当前产品')}：${productCode.value}` : tt('当前单据未填产品编号'))
 const onDirtyInput = () => { /* 输入即触发 computed 重算,这里只作为 el-input 的挂钩点 */ }
 /** 含水率手感:用户改过的料位记下来,后续档案加载不再覆盖它 */
 function onMoistureInput(i) {
   if (!moistureTouched.value.includes(i)) moistureTouched.value = [...moistureTouched.value, i]
+  archiveFilled.value = archiveFilled.value.filter((n) => n !== i + 1)
+  archiveTip.value = ''
 }
 
 const overrides = computed(() => {
@@ -422,6 +427,7 @@ const autoDesignText = computed(() => (autoDesignRow.value < 0 ? '' : designText
 const autoDesignTip = computed(() => tt('料位 1（按物料种类分组后的第 1 个粉料行）是补差位，它的值由系统反推 = 1 - 料位 2~7 之和；这一格填什么都不会参与计算'))
 
 const parsed = computed(() => {
+  if (sinterModel.value && !sinterRow.value) return { error: tt('当前模具型号不可用，请重新选择或清空型号。') }
   // 第三参 = **弹窗里这份物料行**:一行物料都没有时 paramsFromHead 给出阻断项(见 NO_RECIPE_ROWS)。
   // ⚠ 口径变更(2026-10-15):判据不再是页 2 有没有行 —— 行就是在弹窗里录的。
   const { params, missing } = paramsFromHead(props.head, overrides.value, editRows.value)
@@ -731,7 +737,7 @@ async function onMaterialPick(i, field) {
   }
   const inv = await lookupInvRow(field, typed)
   // 等请求期间用户又改了这一格 ⇒ 这次带出作废(异步竞态不许把旧结果写回去)
-  if (String(editRows.value[i]?.[field] ?? '').trim() !== typed) return
+  if (row !== editRows.value[i] || String(row?.[field] ?? '').trim() !== typed) return
   if (!inv) {
     invTip.value = field === '物料编号'
       ? `· ${tt('这些物料编号在商品档案里查不到，物料名称/物料种类请手填')}`
@@ -758,14 +764,20 @@ const footTip = computed(() => {
   return n ? `${tt('将写入')} ${n} ${tt('处')}` : tt('没有需要写入的变化')
 })
 
-/** 打开时:台账/参数载入 + **把页 2 配方表已有的物料行带进来接着编** */
+/** 显式保存的本单输入优先。加载期间锁定控件，旧请求不得覆盖下一张单。 */
 async function onOpen() {
+  const session = ++opened
+  const no = docNo.value
+  loading.value = true
+  saving.value = false
+  previous.value = undefined
+  readFailed.value = false
+  paramLibVisible.value = false
   moisture.value = Array(10).fill('')
   moistureTouched.value = []
   archiveFilled.value = []
   archiveTip.value = ''
   invTip.value = ''
-  paramEntryId.value = null
   Object.assign(form, builtinDefaults())
   paramScopeTip.value = scopeTip()
   sinterModel.value = ''
@@ -774,21 +786,30 @@ async function onOpen() {
   editRows.value = editRowsFrom(props.rows)
   resetRowOptions()
   invKindTip.value = ''
-  // ⚠ 2026-10-15 优化:不再"打开就全量拉商品档案"(生产几千行)。档案改成**选了种类才按类拉**、
-  // 没选种类则**打字才远程查**;只有含水率带出要用档案行,见 loadArchiveMoisture(先按这份行的种类预取)。
-  const key = productCode.value || DEFAULT_ITEM
+  const molds = loadSinterRows(session)
   try {
-    const hit = await fetchParam(key)
-    if (hit) applyEntry(hit)
-    else if (key !== DEFAULT_ITEM) {
-      const sys = await fetchParam(DEFAULT_ITEM)
-      if (sys) applyEntry(sys)
-    } else paramScopeTip.value = `${scopeTip()}；${tt('标准库里还没有系统默认条目，当前用内置默认值')}`
+    const content = no ? await readRecipeInputs(request, no) : null
+    if (session !== opened) return
+    const saved = decodeRecipeInputs(content, props.rows)
+    previous.value = content
+    if (saved) {
+      Object.assign(form, saved.form)
+      sinterWorkshop.value = saved.workshop
+      sinterModel.value = saved.model
+      editRows.value = saved.rows
+      moisture.value = saved.moisture
+      // 连空白和零也照原样还原，本轮不再触发档案自动带入。
+      paramScopeTip.value = `${no} · ${tt('已载入本单上次保存的参数')}`
+      return
+    }
+    await Promise.all([loadTemplate(session), loadArchiveMoisture(session)])
+    if (!no && session === opened) paramScopeTip.value = tt('取得单据编号后可保存本单参数')
   } catch {
-    paramScopeTip.value = `${scopeTip()}；${tt('参数库读取失败，已退回内置默认值')}`
+    if (session === opened) readFailed.value = true
+  } finally {
+    await molds
+    if (session === opened) loading.value = false
   }
-  await loadArchiveMoisture()
-  await loadSinterRows()
 }
 
 /**
@@ -800,17 +821,19 @@ async function onOpen() {
  * (1~3 个种类;这份候选本来就要给用户挑编号/名称用,不白拉),再逐码在本地的"见过"缓存里查;
  * 只有本地没有的码才真的按码打请求(粉料位至多 10 个)。全量那条路在生产几千行时是最贵的一步。
  */
-async function loadArchiveMoisture() {
+async function loadArchiveMoisture(session) {
   const codes = [...new Set(slots.value.filter((s) => isPowder(s) && s.code).map((s) => s.code))]
   if (!codes.length) return
   const kinds = [...new Set(editRows.value.map((r) => String(r?.['物料种类'] ?? '').trim()).filter(Boolean))]
   await Promise.all(kinds.map((k) => ensureKindRows(k)))
+  if (session !== opened) return
   const archive = {}
   await Promise.all(codes.map(async (code) => {
     const row = await invRowOfCode(code)
     const v = row ? Number(row['水分含量']) : NaN
     archive[code] = Number.isFinite(v) && v > 0 ? v : null
   }))
+  if (session !== opened) return
   const merged = applyArchiveMoisture(slots.value, moisture.value, moistureTouched.value, archive)
   moisture.value = merged.values
   archiveFilled.value = merged.filledSlots
@@ -819,43 +842,70 @@ async function loadArchiveMoisture() {
     : `· ${tt('档案里没有这些物料的含水率，请手填')}`
 }
 async function fetchParam(item) {
-  const res = await request.get('/stdlib/list', { params: { lib: LIB, item, all: 1 } })
-  const list = res?.data || []
-  const enabled = list.find((r) => Number(r.enabled) === 1) || list[0]
-  return enabled || null
+  const res = await request.get('/stdlib/list', { params: { lib: LIB, item } })
+  if (res?.code !== 200 || !Array.isArray(res.data)) throw new Error('Parameter library unavailable')
+  return res.data.find((r) => r.item === item && Number(r.enabled) === 1) || null
 }
-function applyEntry(entry) {
-  paramEntryId.value = entry.id
+async function loadTemplate(session, systemOnly = false) {
+  const item = systemOnly ? '' : productCode.value
   try {
-    const obj = JSON.parse(entry.content)
-    PARAM_FIELDS.forEach((f) => { if (obj[f.key] !== undefined && obj[f.key] !== null) form[f.key] = String(obj[f.key]) })
-    paramScopeTip.value = `${scopeTip()}；${tt('已载入')}「${entry.item}」${tt('的参数')}`
+    const entry = (item && await fetchParam(item)) || await fetchParam(DEFAULT_ITEM)
+    if (session !== opened) return
+    const obj = entry ? JSON.parse(entry.content) : {}
+    Object.assign(form, builtinDefaults())
+    PARAM_FIELDS.forEach(({ key }) => { if (obj[key] != null) form[key] = String(obj[key]) })
+    paramScopeTip.value = entry ? `${scopeTip()}；${tt('已载入')}「${entry.item}」${tt('的参数')}` : tt('已载入内置默认值')
   } catch {
-    paramScopeTip.value = `${scopeTip()}；${tt('参数库条目不是合法 JSON，已退回内置默认值')}`
+    if (session !== opened) return
+    Object.assign(form, builtinDefaults())
+    paramScopeTip.value = `${scopeTip()}；${tt('参数库读取失败，已退回内置默认值')}`
   }
 }
 async function loadSystemDefaults() {
-  Object.assign(form, builtinDefaults())
-  try {
-    const sys = await fetchParam(DEFAULT_ITEM)
-    if (sys) applyEntry(sys)
-    else paramScopeTip.value = `${tt('已载入内置默认值')}；${tt('要永久生效请点「存为该产品参数」')}`
-  } catch {
-    paramScopeTip.value = `${tt('已载入内置默认值')}；${tt('要永久生效请点「存为该产品参数」')}`
-  }
+  const session = opened
+  loading.value = true
+  try { await loadTemplate(session, true) }
+  finally { if (session === opened) loading.value = false }
 }
 async function saveParams() {
-  const item = productCode.value || DEFAULT_ITEM
-  const content = JSON.stringify(overrides.value)
+  if (busy.value || !canSaveInputs.value) return
+  const session = opened
+  const no = docNo.value
+  const content = encodeRecipeInputs({
+    form, workshop: sinterWorkshop.value, model: sinterModel.value, rows: editRows.value, moisture: moisture.value,
+  })
+  saving.value = true
   try {
-    if (paramEntryId.value) await request.post('/stdlib/update', { id: paramEntryId.value, content })
-    else await request.post('/stdlib/add', { lib: LIB, item, content })
-    const hit = await fetchParam(item)
-    if (hit) applyEntry(hit)
+    const stored = await saveRecipeInputs(request, no, content, previous.value)
+    if (session !== opened) return
+    previous.value = stored
+    paramScopeTip.value = `${no} · ${tt('已保存本单参数')}`
+    ElMessage.success(tt('已保存本单参数'))
+  } catch (err) {
+    if (session === opened) ElMessage.error(err?.response?.status === 409
+      ? tt('单据或参数已变化，请重新打开并核对。') : tt('未能确认本单参数已保存，请重新打开核对。'))
+  } finally { if (session === opened) saving.value = false }
+}
+
+// 模板写入必须按产品重新查找，不能复用加载系统默认值时得到的 id。
+async function saveProductParams() {
+  const item = productCode.value
+  if (!item || item === DEFAULT_ITEM || busy.value) return
+  const session = opened
+  const content = JSON.stringify(Object.fromEntries(PARAM_FIELDS.map(({ key }) => [key, form[key]])))
+  saving.value = true
+  try {
+    const target = await fetchParam(item)
+    if (session !== opened) return
+    const res = target ? await request.post('/stdlib/update', { id: target.id, content })
+      : await request.post('/stdlib/add', { lib: LIB, item, content })
+    if (res?.code !== 200 || (await fetchParam(item))?.content !== content) throw new Error('Template verification failed')
+    if (session !== opened) return
+    await library.value?.load()
     ElMessage.success(tt('已存为该产品参数'))
   } catch {
-    ElMessage.error(tt('保存失败'))
-  }
+    if (session === opened) ElMessage.error(tt('保存失败'))
+  } finally { if (session === opened) saving.value = false }
 }
 
 /* ── 按产品规格一键带出(2026-09-21)────────────────────────────────────────
@@ -895,6 +945,7 @@ async function findDensityHistory(code) {
 }
 async function carrySpec() {
   if (carrying.value) return
+  const session = opened
   // 2026-11-04 修:本面板的产品编号存的是 `YJ-CB-2026-001-tb` 形态,
   //   直接拿去查产品信息表(RD_PROD_INFO 存原始编号)命中 0 行 ⇒ 规格/密度"一键带出"总是空。
   //   实测 SQL:`产品编号 LIKE '%YJ-CB-2026-001-tb%'` = 0 行,剥后缀才命中。
@@ -913,6 +964,7 @@ async function carrySpec() {
       history = await findDensityHistory(code)
     } catch { /* 同上 */ }
 
+    if (session !== opened) return
     const { patch, skipped, missing } = specCarryFrom(product, history, props.head)
     const keys = Object.keys(patch)
     keys.forEach((k) => { props.head[k] = patch[k] })

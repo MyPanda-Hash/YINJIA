@@ -113,6 +113,21 @@ test('seq 决定同级顺序;缺覆盖行的基线节点排在有 seq 的后面'
   assert.deepEqual(codesOf(tree[0].children), ['a2', 'a1'])
 })
 
+test('旧菜单快照下已结案工单紧跟生产工单，独立设置后按设计器显示', () => {
+  const base = [{ code: 'plan', children: [
+    { code: 'manufactureOrder', title: '生产工单' },
+    { code: 'workOrderClosed', title: '已结案工单' },
+    { code: 'scheduleBoard', title: '快速排产' },
+  ] }]
+  const saved = [row('manufactureOrder', 'plan', '在办', 3), row('scheduleBoard', 'plan', '排产', 4)]
+  const labels = () => pickVisibleTree(applyMenuOverrides(base, saved))[0].children.map(n => n.title)
+  assert.deepEqual(labels(), ['在办', '已结案工单', '排产'])
+  saved[0].hidden = true
+  assert.deepEqual(labels(), ['排产'])
+  saved.push(row('workOrderClosed', 'plan', '历史工单', 5))
+  assert.deepEqual(labels(), ['排产', '历史工单'])
+})
+
 // ---------- 5. 隐藏 ----------
 test('隐藏:合并后的树保留该节点(hidden=true),渲染树 pickVisibleTree 去掉它', () => {
   const tree = applyMenuOverrides(BASE, [

@@ -17,6 +17,8 @@ export function reportRetry(user, payload, storage = sessionStorage, makeId = fi
   const key = 'mes:report:' + JSON.stringify([
     user.factory?.code, user.account, payload.woNo, payload.工单行号, payload.工序,
     payload.数量, payload.批次号, payload.生产线,
+    // 原工单报工键保持兼容。相同工单行和数量，另扫一批后必须独立取号。
+    ...(payload.frameQr ? [payload.frameQr] : []),
   ])
   const requestId = storage.getItem(key) || makeId()
   storage.setItem(key, requestId)

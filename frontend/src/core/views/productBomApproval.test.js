@@ -66,6 +66,23 @@ test('角色矩阵只给产品信息表增加动作，服务端独立鉴权，�
   assert.match(read(base + 'service/ButtonService.java'), /productBomApprovals.expireIfChanged\(def, no, user\)/)
 })
 
+test('产品信息表只显示一行专项状态，审批与弃审互斥，整单弃审仍沿用原动作', () => {
+  const component = read('./ProductBomApproval.vue')
+  const details = component.match(/<details\b([^>]*)>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/)
+  assert.ok(details)
+  assert.doesNotMatch(details[1], /\bopen\b/)
+  assert.match(details[2], /tt\('规格与BOM'\).*stateLabel/s)
+  assert.doesNotMatch(details[2], /@click|decide\(|status\.operator|<el-button/)
+  assert.match(details[3], /v-if="canApprove".*v-else-if="canRevoke"/s)
+  assert.match(component, /await send\(action, revoke.*disclosure\.value\.open = false/s)
+  const list = read('./PanelxList.vue')
+  assert.match(list, /<ProductBomApproval [^>]*:key="curDocNo"/)
+  assert.match(list, /<ProductBomApproval [^>]*\/>\s*<div class="as-side-btn sub" @click="onSideAction\('审批情况'\)"/)
+  assert.match(list, /onSideAction\('修改单据'\)"[^\n]*\s*<div class="as-side-btn" v-if="isModLogPanel" @click="openModifyLog"/)
+  assert.match(list, /@click="onSideAction\('弃审'\)"\s*>\{\{ panelCode === 'RD_PROD_INFO' \? tt\('整单弃审'\)/)
+  for (const lang of [english, japanese]) assert.ok(lang.biz['整单弃审'])
+})
+
 test('仅右栏挂载且打印隐藏，新增词条具备英文和日文显示', () => {
   const list = read('./PanelxList.vue')
   assert.match(list, /<ProductBomApproval v-if="panelCode === 'RD_PROD_INFO'"[^>]+canPanelDo\(user, panelCode, 'bomapprove'\)/)

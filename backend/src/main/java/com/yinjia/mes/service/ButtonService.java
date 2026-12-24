@@ -587,6 +587,20 @@ public class ButtonService {
      * 前端算错/绕过界面填大数会让那张入库单凭空多出库存。
      */
     private static void ensureSelfmadeInspQtyOk(Map<String, Object> body) {
+        // 纸面是文本框。审核前自动保存时先解析，再参与数量校验，防止通用数值转换把非空文本写成 NULL。
+        for (String field : java.util.List.of("送检数量", "合格数量", "不合格数量")) {
+            Object raw = body.get(field);
+            if (raw == null || raw.toString().isBlank()) continue;
+            String value = raw.toString().strip().replaceFirst("(?i)kg$", "").strip();
+            if (!value.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)")) {
+                throw new IllegalStateException("「" + field + "」格式错误，请填写数字或带 kg 的数量，例如 80kg");
+            }
+            BigDecimal qty = new BigDecimal(value).stripTrailingZeros();
+            if (qty.scale() > 4 || qty.precision() - qty.scale() > 14) {
+                throw new IllegalStateException("「" + field + "」最多允许 14 位整数和 4 位小数");
+            }
+            body.put(field, qty.setScale(Math.max(0, qty.scale())));
+        }
         BigDecimal pass = decimalOf(body.get("合格数量"));
         BigDecimal fail = decimalOf(body.get("不合格数量"));
         BigDecimal send = decimalOf(body.get("送检数量"));
@@ -1299,6 +1313,7 @@ public class ButtonService {
         // 报工产品信息(2026-12-03):产品编码/名称/规格/单位与排产线在**保存时**就按工单号+工单行号补进
         //   scjl —— 原来只由审核钩子 writeComplete 写,电脑端建的单在审批中列表上产品编码是空的。
         woReport.stampProductInfo(def.code(), no);
+        if ("WO_REPORT".equals(def.code())) MobileWorkReports.checkBinding(jdbc, no);
 
         // 文档编号唯一性(实施计划单号等):不允许与其他单据重复
         // 文档编号唯一性(实施计划单号等):不允许与其他单据重复。
@@ -4834,11 +4849,19 @@ public class ButtonService {
                 throw new IllegalStateException("原报工单已撤回或状态发生变化，请核对原单 " + previous);
             return result(def, previous, "已审核");
         }
+        var frame = WorkReportFrame.bind(jdbc, line);
+        // 框标已锁定唯一工单行。手机显示的批号来自 plang.lot_no，不能用来筛选排产的批次号。
+        if (frame != null) {
+            line = new LinkedHashMap<>(line);
+            line.remove("批次号");
+            line.remove("框标码");
+        }
         line.put("报工人", realNameOf(actor));
         Map<String,Object> head = Map.of("单据日期", LocalDate.now().toString(), "detail", Map.of("items", List.of(line)));
         Map<String,Object> saved = callButton("WO_REPORT", "保存", head, Map.of());
         String no = requireNo(saved);
         Map<String,Object> posted = postWorkReport(no);
+        if (frame != null) MobileWorkReports.persist(jdbc, no, frame);
         receipt.recordSuccess(jdbc, no);
         return posted;
     }

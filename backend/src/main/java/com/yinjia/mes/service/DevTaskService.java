@@ -641,7 +641,7 @@ public class DevTaskService {
         if (productCodes == null) return out;
         for (String code : productCodes) {
             if (code == null || code.isBlank()) continue;
-            out.put(code, annotate(code, panelCode));
+            out.put(code, annotate(baseProductCode(code), fileOwnerPanelOf(panelCode)));
         }
         return out;
     }

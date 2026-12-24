@@ -244,9 +244,10 @@ public class WoReportService {
         stampRowNo(panelCode, no);
         // 单据日期同样补一次(2026-11-01):空着的话排产看板日期列查不到这条已审报工的「实际值」
         stampDocDate(panelCode, no);
-        for (Map<String, Object> r : rows(no)) {
-            complete(r, user);
-        }
+        var details = rows(no);
+        for (Map<String, Object> r : details) complete(r, user);
+        // 重审会由排产行回写产品和工单行号，再核对一次原框标归属。
+        if (details.stream().anyMatch(r -> r.get("碳棒批次") != null)) MobileWorkReports.checkBinding(jdbc, no);
     }
 
     /** 该报工单涉及的**工单号**(去重;转序派线按工单号定位台账) */
@@ -289,7 +290,7 @@ public class WoReportService {
                 "SELECT id, ISNULL(gldh,N'') AS gldh, ISNULL(gxdm,N'') AS gxdm, ISNULL(sl,0) AS sl,"
                         + " ISNULL([批次号],N'') AS rpt_batch, ISNULL(gd_id,0) AS gd_id,"
                         // 「工单行号」= 保存时由 stampRowNo 落库的行标识(2026-10-15 行级锚点)
-                        + " [工单行号] AS own_xc FROM dbo.scjl"
+                        + " [工单行号] AS own_xc, [碳棒批次] FROM dbo.scjl"
                         + " WHERE [报工单号]=? AND ISNULL(asp_cancel,'N')<>'Y'", no);
     }
 

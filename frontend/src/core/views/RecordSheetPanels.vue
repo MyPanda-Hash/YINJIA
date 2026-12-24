@@ -1918,7 +1918,7 @@
     </el-dialog>
 
 
-    <!-- ═══ 配方计算(成型工艺清单:弹窗里录配方表物料行 → 算 → 写回页 1 与页 2 配方表;输入不落库) ═══ -->
+    <!-- 配方计算可按单独立保存输入，纸面仍由「填入单据」写回。 -->
     <RecipeCalcDialog v-model="recipeCalcVisible" :head="head" :rows="recipeCalcRows" @applied="onRecipeApplied" />
 <!-- X烧结工艺清单(RD_X_SINTER):另一套公式体系的计算器(见 core/xsinter/calcEngine.js) -->
 <XsinterCalcDialog v-model="xSinterVisible" :head="head" :rows="xSinterRows" @applied="onXSinterApplied" />
@@ -5458,7 +5458,7 @@ async function openProdPick() {
   try {
     const [candRes, usedRes] = await Promise.all([
       request.post('/px/queryFormDataList', {
-        panelCode: pp.fromPanel || 'RD_PROD_INFO', condition: {}, pageNo: 1, pageSize: 500,
+        panelCode: pp.fromPanel || 'RD_PROD_INFO', condition: { _devFilePanel: props.panelCode }, pageNo: 1, pageSize: 500,
       }),
       request.post('/px/queryFormDataList', {
         panelCode: pp.usedPanel || props.panelCode, condition: {}, pageNo: 1, pageSize: 1000,
@@ -5661,7 +5661,7 @@ watch(() => props.editable, (v) => { if (v) loadMoldRows() })
 
 // ---------- 配方计算(成型工艺清单:弹窗里录配方表物料行 → 算 → 写回页 1 与页 2 配方表) ----------
 // 口径见 CONTEXT.md「配方计算器」与 docs/adr/0004:公式固定(与设计器 exe 逐位一致)、
-// 弹窗输入不落库不打印,只有回填进单据字段的值随单据保存。逻辑全在 core/mold/,这里只负责把行喂给它。
+// 弹窗输入可按单独立保存，不打印。纸面只接收回填结果。
 // ⚠ 2026-10-15 用户口径变更:配方表的物料行**在弹窗里录**(原来从规格书带入 / 页 2 手填),
 //   故弹窗回填时明细是**整表替换本表区**,由 onRecipeApplied 完成(与「按规格书自动填充」同一套替换口径)。
 const recipeCalcVisible = ref(false)

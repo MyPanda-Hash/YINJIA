@@ -149,8 +149,9 @@ const routes = [
       { path: 'prod/plan/scheduleBoard', component: () => import('@/views/modules/plan/ScheduleBoard.vue'), meta: { title: '快速排产', code: 'scheduleBoard', panelCode: 'SCHEDULE_BOARD' } },
       // 工单排产(2026-09-23 纠偏,替代「生产排产」平铺看板):产线骨架+按线查看运行中工单
       { path: 'prod/plan/workOrderBoard', component: () => import('@/views/modules/plan/WorkOrderBoard.vue'), meta: { title: '工单排产', code: 'workOrderBoard', panelCode: 'WORK_ORDER_BOARD' } },
-      // 工单排产·列表(2026-09-24,参考旧系统 ProSchedulingController 报表式列表页)
-      { path: 'prod/plan/workOrderList', component: () => import('@/views/modules/plan/WorkOrderList.vue'), meta: { title: '工单排产·列表', code: 'workOrderList', panelCode: 'WORK_ORDER_LIST' } },
+      // 按 path 分开缓存两张列表，沿用生产工单权限和列设置。
+      { path: 'prod/plan/workOrderList', component: () => import('@/views/modules/plan/WorkOrderList.vue'), meta: { title: '生产工单', code: 'workOrderList', panelCode: 'WORK_ORDER_LIST' } },
+      { path: 'prod/plan/workOrderClosed', component: () => import('@/views/modules/plan/WorkOrderList.vue'), props: { closedOnly: true }, meta: { title: '已结案工单', code: 'workOrderClosed', panelCode: 'WORK_ORDER_LIST' } },
       { path: 'prod/plan/productionTrace', component: () => import('@/views/modules/plan/ProductionTrace.vue'), meta: { title: '生产全流程追溯', code: 'productionTrace', panelCode: 'WORK_ORDER_LIST' } },
       // 新增生产工单·**整页编制**(2026-11-13 方案 A:替换原 WorkOrderCreateDialog 弹窗 + 保存草稿;
       //   用户口径「是否用页面形式更好?」→ 整页)。?draftId=<草稿id> = 草稿箱「继续编辑」回填;

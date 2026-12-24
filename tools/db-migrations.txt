@@ -5883,3 +5883,9 @@ migrate-retire-rd-sample-int-20261223.sql
 migrate-qc-patrol-daily-20261223.sql
 
 migrate-wo-force-close-20261223.sql
+
+# 烧结工艺清单的配方计算弹窗按单据保存输入，独立于纸面和产品默认参数
+migrate-mold-recipe-inputs-20261224.sql
+
+# 手机报工按灌料框标关联碳棒批次，保留工单批号和入库批次
+migrate-wo-report-frame-20261224.sql

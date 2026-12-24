@@ -568,9 +568,10 @@ export const menuTree = [
           // 原生产记录组的「生产加工单」菜单同步下线,单一入口。
           // 列表样式=工单排产·列表(2026-09-24,参考旧系统 ProSchedulingController 报表式:修改/结案/打印工单/打印工单_多个/打印领料单/批量调线+产线筛选+追溯);单据维护从行点修改进表单
           { code: 'manufactureOrder', title: '生产工单', path: '/prod/plan/workOrderList', panelCode: 'WORK_ORDER_LIST', icon: 'Document' },
+          { code: 'workOrderClosed', title: '已结案工单', path: '/prod/plan/workOrderClosed', panelCode: 'WORK_ORDER_LIST', icon: 'DocumentChecked' },
           // 工单物料表(2026-12-11,方案 docs/plans/2026-12-11-工单物料表扫码与打印-实施方案.md):
           //   按工单号查行 → 选一行 → 「组装」「混料」两页签预览 → 打印(A4 纵向,电脑本机出纸)。
-          //   放在「生产工单」之后:身份就是工单行,现场先找到工单、再打这张工单的物料表。
+          //   放在两张工单列表之后:现场先找到工单、再打这张工单的物料表。
           //   页面级虚拟面板 WO_BOM_SHEET(后端 PagePanelRegistry)。
           { code: 'woBomSheet', title: '工单物料表', path: '/prod/plan/woBomSheet', panelCode: 'WO_BOM_SHEET', icon: 'Printer' },
           // 生产工序进度看板(2026-11-08 用户口径:「生产工单进度需要做一个看板,方便直观查看工单各工序进度,
