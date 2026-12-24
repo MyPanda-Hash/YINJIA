@@ -64,6 +64,11 @@ export default defineConfig({
     },
   },
   server: {
+    // 标签 PDF 复用报表字体，开发服务器只额外开放这一个文件。
+    fs: { allow: [
+      fileURLToPath(new URL('./', import.meta.url)),
+      fileURLToPath(new URL('../backend/src/main/resources/fonts/NotoSansSC-Regular.ttf', import.meta.url)),
+    ] },
     // 局域网可访问（同事浏览器访问 http://<本机IP>:5173；Windows 防火墙需放行 5173）
     host: true,
     port: 5173,

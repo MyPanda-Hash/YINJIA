@@ -537,10 +537,20 @@ function cardStyles(paper) {
 
 async function printCards(title, cards, qrText, fields, opts) {
   if (!cards.length) return false
+  const paper = opts?.paper
+  const codeFor = card => opts?.sample ? 'YINJIA LABEL TEST' : qrText(card)
+  if (opts?.onPdf) {
+    const { materialLabelPdf } = await import('./materialLabelPdf.js')
+    const pdf = await materialLabelPdf(cards, fields, codeFor, paper)
+    const sent = printInPage(title, '', { pdf, onDone: opts.onDone })
+    opts.onPdf(pdf, sent)
+    return sent
+  }
+  const styles = cardStyles(paper)
   const sheets = []
   const images = new Map()
   for (const card of cards) {
-    const code = opts?.sample ? 'YINJIA LABEL TEST' : qrText(card)
+    const code = codeFor(card)
     let qr = images.get(code)
     try {
       if (!qr) {
@@ -548,7 +558,6 @@ async function printCards(title, cards, qrText, fields, opts) {
         images.set(code, qr)
       }
     } catch (e) {
-      if (opts?.onPdf) throw e
       console.warn('[print-formats] 二维码生成失败:', e)
       alert(PRINT_FAIL_MSG)
       return false
@@ -557,15 +566,6 @@ async function printCards(title, cards, qrText, fields, opts) {
       `<div class="f"><span class="lb">${label}：</span><span class="v">${esc(card[k] ?? '')}</span></div>`)
     const compact = fields.some(([k]) => String(card[k] ?? '').length > 20)
     sheets.push(`<div class="id-sheet"><div class="card"><div class="fields${compact ? ' compact' : ''}">${rows.join('')}</div><img src="${qr}" alt="QR"></div></div>`)
-  }
-  const paper = opts?.paper
-  const styles = cardStyles(paper)
-  if (opts?.onPdf) {
-    const { materialLabelPdf } = await import('./materialLabelPdf.js')
-    const pdf = await materialLabelPdf(sheets, styles, paper)
-    const sent = printInPage(title, '', { pdf, onDone: opts.onDone })
-    opts.onPdf(pdf, sent)
-    return sent
   }
   const body = '<style>' + labelPageCss(paper, '.id-sheet') + styles + '</style>' + sheets.join('')
   if (!printInPage(title, body, { onDone: opts?.onDone })) { alert(PRINT_FAIL_MSG); return false }

@@ -1,74 +1,108 @@
 import { jsPDF } from 'jspdf'
-import { domToCanvas } from 'modern-screenshot'
-import { labelSheetCss, labelSize } from '../core/panel/labelPaper.js'
+import QRCode from 'qrcode'
+import { labelSize } from '../core/panel/labelPaper.js'
 
-// 保持驱动识别的纸长和纸宽，只把原卡面按 97% 居中，打印对话框保持实际大小。
-const PRINT_SCALE = 0.97
-
-// 热敏机对灰阶做抖动时细笔画容易断点。高分辨率下先将黑白卡面二值化。
-async function thermalPng(sheet) {
-  const canvas = await domToCanvas(sheet, { scale: 6, backgroundColor: '#fff', font: false })
-  const ctx = canvas.getContext('2d')
-  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height)
-  const { data } = pixels
-  for (let i = 0; i < data.length; i += 4) {
-    data[i] = data[i + 1] = data[i + 2] = data[i] < 160 ? 0 : 255
-  }
-  ctx.putImageData(pixels, 0, 0)
-  return canvas.toDataURL('image/png')
+// 与后端报表共用同一份字体。只在首次打印时加载，PDF 仅嵌入实际使用的字形。
+async function loadFont() {
+  const url = new URL('../../../backend/src/main/resources/fonts/NotoSansSC-Regular.ttf', import.meta.url)
+  const response = await fetch(url)
+  if (!response.ok) throw new Error('Label font unavailable')
+  const blob = await response.blob()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(reader.error)
+    reader.onload = () => resolve(reader.result.split(',')[1])
+    reader.readAsDataURL(blob)
+  })
 }
 
-// PDF 每页固定一张，重复整箱共享一张图。
-export async function assembleLabelPdf(sheets, paper, render) {
-  if (!sheets.length) throw new Error('No labels')
+let font
+export async function materialLabelPdf(cards, fields, codeFor, paper) {
+  font ??= await loadFont()
+  return assembleLabelPdf(cards, fields, codeFor, paper, font)
+}
+
+// 合并同一行相邻的黑块，四边保留四个模块的静区。直接画实心矩形，避免图片插值。
+function drawQr(pdf, modules, x, y, size) {
+  const step = size / (modules.size + 8)
+  for (let r = 0; r < modules.size; r++) {
+    for (let c = 0; c < modules.size;) {
+      if (!modules.get(r, c)) { c++; continue }
+      const start = c++
+      while (c < modules.size && modules.get(r, c)) c++
+      pdf.rect(x + (start + 4) * step, y + (r + 4) * step, (c - start) * step, step, null)
+    }
+  }
+  pdf.fill()
+}
+
+function layout(pdf, rows, width, height) {
+  for (const pt of [9.5, 9, 8, 7, 6]) {
+    pdf.setFontSize(pt)
+    const step = pt * 25.4 / 72 * 1.2
+    const lines = rows.map(({ value, offset }) => {
+      const parts = ['']
+      for (const ch of value) {
+        const i = parts.length - 1
+        if (pdf.getTextWidth(parts[i] + ch) > width - offset - 2) parts.push(ch)
+        else parts[i] += ch
+      }
+      return parts
+    })
+    const spare = height - lines.reduce((sum, line) => sum + 4.5 + (line.length - 1) * step, 0)
+    if (spare >= 0) return { pt, step, lines, gap: spare / (rows.length + 1) }
+  }
+  throw new Error('Label content exceeds paper size')
+}
+
+export function assembleLabelPdf(cards, fields, codeFor, paper, ttf) {
+  if (!cards.length) throw new Error('No labels')
   const { w, h } = labelSize(paper)
   const format = [w, h]
-  const orientation = w > h ? 'l' : 'p'
-  const pdf = new jsPDF({ unit: 'mm', format, orientation, compress: true })
+  const landscape = w > h
+  const orientation = landscape ? 'l' : 'p'
+  const pdf = new jsPDF({ unit: 'mm', format, orientation, compress: true, putOnlyUsedFonts: true })
   pdf.viewerPreferences({ PrintScaling: 'None', PickTrayByPDFSize: true })
-  const images = new Map()
-  for (const [i, html] of sheets.entries()) {
-    let image = images.get(html)
-    if (!image) {
-      image = { data: await render(html), alias: 'card-' + i }
-      images.set(html, image)
-    }
-    if (i) pdf.addPage(format, orientation)
-    // 原外盒左上留白 3mm、右下 2mm，连同右下预留的 1mm 一起等比缩放。
-    pdf.addImage(image.data, 'PNG', w * (1 - PRINT_SCALE) / 2, h * (1 - PRINT_SCALE) / 2,
-      (w - 1) * PRINT_SCALE, (h - 1) * PRINT_SCALE, image.alias, 'FAST')
+  pdf.addFileToVFS('Label.ttf', ttf)
+  pdf.addFont('Label.ttf', 'Label', 'normal')
+  pdf.setFont('Label').setFillColor(0).setTextColor(0).setDrawColor(0)
+  const glyph = pdf.getFont().metadata.characterToGlyph
+  if (!glyph) throw new Error('Invalid label font')
+  const codes = new Map()
+  // 维持此前 97% 卡面的居中留白，字号和线宽直接使用物理尺寸。
+  const left = 3 * 0.97 + w * 0.015
+  const top = 3 * 0.97 + h * 0.015
+  const x = left + 3
+  const right = w - x - (landscape ? 25 : 0)
+  const height = h - 2 * (top + 3) - (landscape ? 0 : 25)
+  for (const [index, card] of cards.entries()) {
+    if (index) pdf.addPage(format, orientation)
+    pdf.setLineWidth(0.35).rect(left, top, w - left * 2, h - top * 2)
+    pdf.setFontSize(10).setLineWidth(0.25)
+    const rows = fields.map(([key, name = key]) => {
+      const label = name + '：'
+      const value = String(card[key] ?? '').replace(/[\r\n\t ]+/g, ' ').trim()
+      for (const ch of label + value) {
+        if (!pdf.getFont().metadata.characterToGlyph(ch.codePointAt(0))) throw new Error('Missing glyph in ' + key)
+      }
+      return { label, value, offset: pdf.getTextWidth(label) }
+    })
+    const { pt, step, lines, gap } = layout(pdf, rows, right - x, height)
+    let y = top + 3
+    rows.forEach(({ label, offset }, i) => {
+      y += gap + 3.5
+      pdf.setFontSize(pt)
+      lines[i].forEach((line, j) => {
+        if (j) y += step
+        if (line) pdf.text(line, x + offset + 1, y)
+      })
+      pdf.setFontSize(10).text(label, x, y)
+      y += 1
+      pdf.line(x + offset, y, right, y)
+    })
+    const code = codeFor(card)
+    if (!codes.has(code)) codes.set(code, QRCode.create(code, { errorCorrectionLevel: 'M' }).modules)
+    drawQr(pdf, codes.get(code), w - x - 23, h - top - 26, 23)
   }
   return pdf.output('blob')
-}
-
-// 直接复用产品标识卡 DOM，一次只挂载、渲染一张，防止批量标签占满内存。
-export async function materialLabelPdf(sheets, styles, paper) {
-  const holder = document.createElement('div')
-  holder.style.cssText = 'position:fixed;left:-10000px;top:0;pointer-events:none'
-  holder.setAttribute('aria-hidden', 'true')
-  const css = document.createElement('style')
-  css.textContent = labelSheetCss(paper, '.id-sheet') + styles + `
-    .id-sheet .card { color:#000 }
-    .id-sheet .lb, .id-sheet .v { font-weight:700 }`
-  const slot = document.createElement('div')
-  holder.append(css, slot)
-  document.body.appendChild(holder)
-  try {
-    return await assembleLabelPdf(sheets, paper, async html => {
-      slot.innerHTML = html
-      const sheet = slot.firstElementChild
-      await sheet.querySelector('img').decode()
-      // 长名称、规格先换行，再缩小值区字号，仍放不下时禁止输出被裁的标签。
-      const card = sheet.querySelector('.card')
-      const fits = () => card.scrollHeight <= card.clientHeight && card.scrollWidth <= card.clientWidth
-      for (const size of [2.6, 2.4, 2.2]) {
-        if (fits()) break
-        for (const value of card.querySelectorAll('.v')) value.style.fontSize = size + 'mm'
-      }
-      if (!fits()) throw new Error('Label content exceeds paper size')
-      return thermalPng(sheet)
-    })
-  } finally {
-    holder.remove()
-  }
 }
