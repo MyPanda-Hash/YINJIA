@@ -42,23 +42,43 @@ export const QC_INSP_REC_HEAD_ROWS = Object.freeze([
 ])
 
 /**
- * 「检验数据记录（自制）」QC_SELF_INSP_REC 的抬头区 —— 2026-12-04 新增(自制物料检验链路)。
+ * 历史制程来源的检验数据记录（自制）保留批次信息，采购来源使用下方来料版式。
  *
- * 与来料那份(QC_INSP_REC_HEAD_ROWS)同版式(五格纸面,左右成对),但**没有任何来料概念**:
- *   · 来料日期 / 来料数量 → 主批次 / 合格数量 / 不合格数量(自制的数量口径见 SPEC §1.9);
+ * 与来料那份(QC_INSP_REC_HEAD_ROWS)同版式(左右成对),但**没有任何来料概念**:
+ *   · 来料日期 / 来料数量 → 主批次 / 送检数量;
  *   · 物料批次 = 主批次(如 261025),由纸面「主批次」联动带入,录入阶段不许手填 ⇒ locked;
  *   · 文件编码 / 检验依据 仍按**物料编码**从来料检验要求带入(编码查不到时按物料名称再查一次),
  *     带入后同样不许手改 ⇒ locked(与来料报告同口径,程序化带入不受影响)。
- * 抬头 5 行 × 2 对(标签|值),顺序即纸面从上到下:
- *   物料名称|主批次 · 物料编码|物料批次 · 检验日期|送检数量 · 合格数量|不合格数量 · 文件编码|检验依据
+ * 抬头 4 行 × 2 对(标签|值),顺序即纸面从上到下:
+ *   物料名称|主批次 · 物料编码|物料批次 · 检验日期|送检数量 · 文件编码|检验依据
  */
 export const QC_SELF_INSP_REC_HEAD_ROWS = Object.freeze([
   [{ label: '物料名称', key: '物料名称' }, { label: '主批次', key: '主批次' }],
   [{ label: '物料编码', key: '物料编码' }, { label: '物料批次', key: '物料批次', locked: true }],
   [{ label: '检验日期', key: '检验日期' }, { label: '送检数量', key: '送检数量' }],
-  [{ label: '合格数量', key: '合格数量' }, { label: '不合格数量', key: '不合格数量' }],
   [{ label: '文件编码', key: '文件编码', locked: true }, { label: '检验依据', key: '检验依据', locked: true }],
 ])
+
+/** 采购自制报告与外部来料共用前五行。只读值来自采购链，合格与不合格数量仅在上游检验单维护。 */
+export const QC_PURCHASE_SELF_HEAD_ROWS = Object.freeze([
+  ...QC_INSP_REC_HEAD_ROWS.map(pair => pair.map(cell => {
+    if (cell.key === '检验日期' || cell.locked) return cell
+    return { ...cell, key: cell.key === '来料数量' ? '送检数量' : cell.key, locked: true }
+  })),
+])
+
+/** 与来料报告同样显示数量和单位，保留 0，空数量不单独输出单位。不修改业务值。 */
+export function purchaseHeadValue(head, key) {
+  const value = head?.[key]
+  if (key !== '送检数量') return value ?? ''
+  if (value == null || String(value).trim() === '') return ''
+  return String(value).trim() + String(head?.['计量单位'] ?? '').trim()
+}
+
+/** 报告可能关联同批多张入库单，每个编号单独定位。 */
+export function receiptNumbers(value) {
+  return [...new Set(String(value ?? '').split(/[,，、;；]/).map(no => no.trim()).filter(Boolean))]
+}
 
 /**
  * 检测结果的可增删列 —— **唯一真源**(顺序即纸面 1..n 的次序)。

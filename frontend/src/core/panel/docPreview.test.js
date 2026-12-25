@@ -397,6 +397,10 @@ test('㉘ 默认范围：有「我的」单据才是我的，否则全部（避�
 /* ── ③ 列配置 ───────────────────────────────────────────────── */
 const colKeys = (p, owner = '发起人') => previewColumnsOf(p, owner).map((c) => c.key)
 
+test('出货检验计划预览在单号后显示产品编号，保留编写人', () => {
+  assert.deepEqual(colKeys('RD_INSP_PLAN', '编写人'), ['单据编号', '产品编号', '单据日期', '编写人'])
+})
+
 test('㉙ 样品单列：客户/交期/费用/申请（费用是金额列，右对齐）', () => {
   for (const p of ['RD_SAMPLE_EXT', 'RD_SAMPLE_ND']) {
     const keys = colKeys(p)
@@ -450,18 +454,17 @@ test('㉞ 单号列取值：有「单据编号」用它，没有就退回「编�
   assert.equal(previewCellText({ 版本号: 'V1' }, '版本号'), 'V1')
 })
 
-test('㉟ 全屏浮层：项目等级按数据显隐、默认范围按数据判定、列按面板登记', () => {
+test('㉟ 全屏浮层：按面板登记列、按字典显隐等级并使用后端分页数据', () => {
   const overlay = readFileSync(new URL('../views/ApprovalPreviewOverlay.vue', import.meta.url), 'utf8')
-  // 用户口径：「『项目等级』只有数据里有该字段时才显示」—— 空候选的下拉不许画出来
-  assert.match(overlay, /v-if="gradeOptions\.length"/,
-    '项目等级下拉必须按数据显隐（研发 32 张里只有立项/产品信息这一族有这列）')
-  // 默认范围：有我的单据 ⇒ 我的；否则全部（否则数据记录表一打开就是空表）
-  assert.match(overlay, /defaultPreviewScope\(props\.rows, props\.ownerKey, props\.me\)/,
-    '默认范围必须走 defaultPreviewScope（纯函数，有单测）')
-  // 列配置跟随面板（未登记走兜底）
+  assert.match(overlay, /v-if="gradeOptions\.length"/)
   assert.match(overlay, /previewColumnsOf\(props\.panelCode, props\.ownerKey\)/)
-  assert.match(overlay, /filterApprovalPreview\(props\.rows, \{\s*panelCode: props\.panelCode,/,
-    '筛选要接收面板码，立项申请才能按申请立项日期查询')
+  assert.match(overlay, /:data="result\.list"/)
+  assert.match(overlay, /:total="result\.totalSize"/)
+  assert.match(overlay, /<el-select\s+:model-value="status"[^>]*@change="pickTree"/, '状态下拉与左侧共用状态及查询入口')
+  assert.match(overlay, /v-for="node in treeNodes"[^>]*:value="node.key"/)
+  assert.match(overlay, /n.key === status/)
+  assert.match(overlay, /@click="pickTree\(n.key\)"/)
+  assert.doesNotMatch(overlay, /draft\.values\[/, '不恢复其他独立搜索框')
   // 单号列别名兜底（X烧结/共享文件库没有「单据编号」字段）
   assert.match(overlay, /previewCellText\(row, c\.key\)/)
   // 全屏表格的行键不能写死「单据编号」（注释里可以提到，属性上不许）

@@ -1,5 +1,5 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { buildReportColumnSettings, filterReportRows, sortReportRows, visibleReportColumns } from './reportColumnSettings'
+import { buildReportColumnSettings, filterReportRows, reportFilterOptions, sortReportRows, visibleReportColumns } from './reportColumnSettings'
 import request from '@core/request'
 
 /**
@@ -73,8 +73,7 @@ export function useReportColumns(panelCode, columns, rows) {
 
   /** 获取某列的去重值列表(用于筛选面板) */
   function distinctValues(prop) {
-    const values = new Set(rows.value.map((row) => row[prop] ?? ''))
-    return [...values].sort((l, r) => String(l).localeCompare(String(r), 'zh-CN'))
+    return reportFilterOptions(rows.value, headerFilters, prop)
   }
 
   /** 判断某列是否已设置筛选 */

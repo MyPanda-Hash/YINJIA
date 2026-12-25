@@ -17,6 +17,11 @@ tools/migrate-retire-rd-sample-int-20261223.sql text eol=lf
 tools/migrate-mold-recipe-inputs-20261224.sql text eol=lf
 tools/migrate-wo-report-frame-20261224.sql text eol=lf
 tools/migrate-self-purchase-inspection-20261224.sql text eol=lf
+tools/migrate-self-insp-shared-20261225.sql text eol=lf
+tools/migrate-qc-catalog-source-20261225.sql text eol=lf
+tools/migrate-qc-catalog-inspection-suffix-20261225.sql text eol=lf
+# 两账套登记的原始脚本含混合行尾，禁止 Git 改写。
+tools/migrate-self-report-qty-20261225.sql -text
 
 # 排单计划模板为历史 CRLF 文件(2026-11-04 前仓库内一直是 CRLF;autocrlf 会把它整文件假重写)。
 # 禁用该文件的行尾转换,改动只显示真实差异(同 db-migrations.txt 的处理)。

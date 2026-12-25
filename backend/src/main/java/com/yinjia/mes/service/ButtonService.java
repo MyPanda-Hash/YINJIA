@@ -1307,7 +1307,7 @@ public class ButtonService {
         // 送料暂收单(面板编码 QC_RECV,2026-09-20 由 SL_RECV 改):保存(含修改)后同步修改
         // 由它生成的来料检验单(共享字段镜像,见 syncInspFromSlRecv)
         if ("QC_RECV".equals(def.code())) syncInspFromSlRecv(no, user);
-        if ("QC_INSP".equals(def.code()) && SelfPurchase.isInspection(jdbc, no))
+        if ("QC_INSP".equals(def.code()) && (SelfPurchase.isInspection(jdbc, no) || qcCatalog.hasLinkedLines(no)))
             qcCatalog.syncFromInspection(no, user);
         // 工序报工单:保存后即补「工单行号」(2026-10-15 用户口径「报工单必带工单行号」)——
         //   权威行键 gd_id 只在审核时写,草稿期列表上看不出是哪一行;此处按 gd_id/批次号解析后落库。
@@ -2033,6 +2033,7 @@ public class ButtonService {
             "QC_INSP>QC_RETURN",      // inspUnauditCascade
             "QC_INSP>QC_TC_IN",       // inspUnauditCascade(2026-09-22~10-04 存量老链)
             "QC_RETURN>QC_TC_IN",     // returnUnauditCascade
+            "QC_SELF_INSP_REC>QC_SCP", // selfmadeInspUnauditCascade
             "QC_INSP_REC>QC_TC_IN",   // inspRecUnauditCascade
             "WO_REPORT>QC_ASM_INSP",  // woInspUnauditCascade
             "WO_REPORT>QC_FIRST_INSP" // woInspUnauditCascade
@@ -2507,144 +2508,138 @@ public class ButtonService {
                 qcCatalog.syncFromInspection(tno, user);
                 continue;
             }
-            List<Map<String, Object>> links = jdbc.queryForList(
-                    "SELECT source_line_key, target_line_key FROM form_flow_link"
-                            + " WHERE source_panel_code = 'QC_RECV' AND source_form_no = ?"
-                            + " AND target_panel_code = 'QC_INSP' AND target_form_no = ? AND link_status = 'ACTIVE'",
-                    no, tno);
-            for (Map<String, Object> lk : links) {
-                Integer srcId = lineKeyIdOf(lk.get("source_line_key"));
-                Integer tgtId = lineKeyIdOf(lk.get("target_line_key"));
-                if (srcId == null || tgtId == null) continue;
-                Boolean srcAlive = jdbc.queryForObject(
-                        "SELECT CASE WHEN ISNULL(asp_cancel, 'N') <> 'Y' THEN 1 ELSE 0 END"
-                                + " FROM sl_recv_detail WHERE id = ?", Boolean.class, srcId);
-                if (srcAlive == null) continue;
-                if (srcAlive) {
-                    // 行镜像同样不含 部门/部门名称(与表头同口径,2026-10-05 跨部门)
-                    // ⚠ 2026-12-04 修:原先只写 `d.数量`,而**来料检验单面板上没有「数量」字段**
-                    //   (yj_field 只有 送检数量/合格数量/不合格数量/报废数量),生单、审核校验
-                    //   (validateInspQty)、赠品拆分(GiftSplit.pickQty)读的全是 `送检数量`
-                    //   ⇒ 暂收单改了数量,检验单上数字一个都不动,下游再生的入库单也还是旧的
-                    //   (用户口径:「弃审修改后再审核,再生单要覆盖改过的数据」)。两个列同写:
-                    //   送检数量 是**活列**,数量 只留给老数据/历史脚本读。
-                    jdbc.update("UPDATE d SET d.物料编码 = s.物料编码, d.物料名称 = s.物料名称, d.规格型号 = s.规格型号,"
-                                    + " d.物料描述 = s.物料描述, d.数量 = s.数量, d.送检数量 = s.数量,"
-                                    + " d.箱数 = s.箱数, d.日期 = s.日期,"
-                                    + " d.计量单位 = s.计量单位, d.单价 = s.单价, d.采购订单行号 = s.采购订单行号,"
-                                    // 现存量(2026-11-12):采购链透传字段,暂收行 → 检验行镜像同值(隐藏字段)
-                                    + " d.现存量 = s.现存量,"
-                                    + " d.备注 = s.备注, d.结案 = s.结案,"
-                                    + " d.asp_user2 = ?, d.asp_time2 = GETDATE()"
-                                    + " FROM qc_insp_detail d JOIN sl_recv_detail s ON s.id = ?"
-                                    + " WHERE d.id = ? AND d.单据编号 = ? AND ISNULL(d.asp_cancel, 'N') <> 'Y'",
-                            user, srcId, tgtId, tno);
-                } else {
-                    jdbc.update("UPDATE qc_insp_detail SET asp_cancel = 'Y', asp_user2 = ?, asp_time2 = GETDATE()"
-                            + " WHERE id = ? AND 单据编号 = ? AND ISNULL(asp_cancel, 'N') <> 'Y'", user, tgtId, tno);
-                }
-            }
-            // ③ 新增行的补齐(2026-12-04 用户口径「加行也要补」):
-            //    上面那段"对行镜像"只处理**已有 form_flow_link** 的行;暂收单后来新增的行没有链
-            //    ⇒ 检验单少一行 ⇒ 转入库单也少一行,而且生单对话框里那行显示"未生单"却生不出检验行。
-            //    这里给"活着、但没有 ACTIVE 链"的暂收行补一行检验行并把链补上:
-            //      · 同物料已有检验行 ⇒ 只把本次数量加回那一行的「送检数量」(暂收→检验的口径就是按物料合并);
-            //      · 没有 ⇒ 插一行,共享字段照镜像同款带过去,检验侧自有列(合格数量等)留空等人填。
-            syncInspAddMissingRows(no, tno, user);
+            syncReceiptInspectionDraft(no, tno, user);
+            if (qcCatalog.hasLinkedLines(tno)) qcCatalog.syncFromInspection(tno, user);
         }
     }
 
     /**
-     * 「暂收新增行 → 检验单补行」(2026-12-04)。
-     *
-     * <p>补的是**在检验单里还没有链**的暂收行;已经同步过的行由调用方那段 UPDATE 负责。
-     * 数量口径:暂收行的「数量」= 本次送检量 ⇒ 检验行「送检数量」+同样数值、链占用同值
-     * (与生单那一刻 {@code linkBatch} 的写法一致,后续"已生单量"的计算才能闭合)。
-     *
-     * <p>同物料合并:来料检验单的行是**按物料合并**的(送礼暂收可能拆成"正常行 + 赠品行"两行),
-     * 故同物料已有检验行时不再新插行,直接把数量累加回「送检数量」——
-     * 与 {@code PushGenerateHandler} 的 {@code mergeByMaterial} 同口径。
+     * 已生行与补行一起按暂收来源分组。每次从占用量重算，避免正常行、赠品逐条覆盖同一检验行，
+     * 也避免反复保存累加。检验侧的判定、抽样与附件不参与镜像。
      */
-    private void syncInspAddMissingRows(String slNo, String inspNo, String user) {
-        List<Map<String, Object>> orphans = jdbc.queryForList(
-                "SELECT s.id, s.物料编码, s.物料名称, s.规格型号, s.物料描述, s.数量, s.箱数, s.日期,"
-                        + " s.计量单位, s.单价, s.采购订单行号, s.采购单号, s.批次号, s.现存量, s.备注, s.结案"
-                        + " FROM sl_recv_detail s"
-                        + " WHERE s.单据编号 = ? AND ISNULL(s.asp_cancel,'N') <> 'Y'"
-                        + "   AND NOT EXISTS (SELECT 1 FROM form_flow_link l"
-                        + "        WHERE l.source_panel_code = 'QC_RECV' AND l.target_panel_code = 'QC_INSP'"
-                        + "          AND l.target_form_no = ? AND l.link_status = 'ACTIVE'"
-                        + "          AND l.source_line_key = s.单据编号 + N'#' + CAST(s.id AS nvarchar(20)))"
-                        + " ORDER BY s.id", slNo, inspNo);
-        if (orphans.isEmpty()) return;
-        // 沿用本单已有的批次键/批次号,免得补出来的链跟别的行不同源
-        Map<String, Object> carried = new HashMap<>();
-        List<Map<String, Object>> any = jdbc.queryForList(
-                "SELECT TOP 1 batch_id, batch_no FROM form_flow_link"
-                        + " WHERE source_panel_code='QC_RECV' AND source_form_no=? AND target_panel_code='QC_INSP'"
-                        + " ORDER BY id DESC", slNo);
-        if (!any.isEmpty()) carried = any.get(0);
-        List<VoucherFlowService.BatchLine> newLinks = new ArrayList<>();
-        for (Map<String, Object> s : orphans) {
-            double qty = numOf(s.get("数量"));
-            if (qty <= 1e-9) continue;
-            String material = str(s.get("物料编码"));
-            Integer existTgt = null;
-            try {
-                List<Integer> hit = jdbc.queryForList(
-                        "SELECT TOP 1 id FROM qc_insp_detail WHERE 单据编号 = ? AND ISNULL(物料编码,N'') = ?"
-                                + " AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", Integer.class, inspNo, material);
-                if (!hit.isEmpty()) existTgt = hit.get(0);
-            } catch (Exception e) {
-                log.warn("[暂收→检验补行] 查同物料检验行失败 暂收={} 检验={} 物料={} : {}", slNo, inspNo, material, e.getMessage());
+    private void syncReceiptInspectionDraft(String slNo, String inspNo, String user) {
+        List<Map<String, Object>> source = jdbc.queryForList("""
+                SELECT id, 物料编码, 物料名称, 规格型号, 物料描述, 数量, 箱数, 日期,
+                       计量单位, 单价, 采购订单行号, 采购单号, 批次号, 现存量, 备注, 结案
+                  FROM sl_recv_detail WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id
+                """, slNo);
+        Map<String, String> owners = ReceiptGiftGroups.owners(source);
+        Map<String, Map<String, Object>> links = new HashMap<>();
+        Set<String> elsewhere = new HashSet<>();
+        Set<Integer> oldTargets = new LinkedHashSet<>();
+        Object batchId = null;
+        for (var link : jdbc.queryForList("""
+                SELECT l.id, l.source_line_key, l.source_quantity, l.linked_quantity, l.batch_id,
+                       l.target_panel_code, l.target_form_no, d.id AS targetId
+                  FROM form_flow_link l LEFT JOIN qc_insp_detail d
+                    ON d.单据编号=? AND l.target_line_key=d.单据编号+N'#'+CAST(d.id AS nvarchar(20))
+                   AND ISNULL(d.asp_cancel,'N')<>'Y'
+                 WHERE l.source_panel_code='QC_RECV' AND l.source_form_no=? AND l.link_status='ACTIVE'
+                   AND l.target_panel_code IN ('QC_INSP','PURCHASE_IN')
+                """, inspNo, slNo)) {
+            Integer id = lineKeyIdOf(link.get("source_line_key"));
+            if (id == null) continue;
+            if (!"QC_INSP".equals(link.get("target_panel_code")) || !inspNo.equals(link.get("target_form_no"))) {
+                elsewhere.add(id.toString());
+                continue;
             }
-            if (existTgt != null) {
-                jdbc.update("UPDATE qc_insp_detail SET 送检数量 = ISNULL(送检数量,0) + ?, 数量 = ISNULL(数量,0) + ?,"
-                                + " asp_user2 = ?, asp_time2 = GETDATE() WHERE id = ?", qty, qty, user, existTgt);
-                log.info("[暂收→检验补行] {} 新增行 物料[{}] 并入检验行 id={}(数量 +{})", slNo, material, existTgt, qty);
-            } else {
-                Map<String, Object> cols = new LinkedHashMap<>();
-                cols.put("单据编号", inspNo);
-                cols.put("物料编码", material);
-                cols.put("物料名称", s.get("物料名称"));
-                cols.put("规格型号", s.get("规格型号"));
-                cols.put("物料描述", s.get("物料描述"));
-                cols.put("数量", qty);
-                cols.put("送检数量", qty);
-                cols.put("箱数", s.get("箱数"));
-                cols.put("计量单位", s.get("计量单位"));
-                cols.put("单价", s.get("单价"));
-                cols.put("采购订单行号", s.get("采购订单行号"));
-                cols.put("采购单号", s.get("采购单号"));
-                cols.put("批次号", s.get("批次号"));
-                cols.put("现存量", s.get("现存量"));
-                cols.put("备注", s.get("备注"));
-                cols.put("结案", s.get("结案"));
-                cols.put("asp_user1", user);
-                cols.put("asp_time1", LocalDateTime.now());
-                Object newId = insertRow("qc_insp_detail", cols, user);
-                existTgt = newId instanceof Number n ? n.intValue() : null;
-                log.info("[暂收→检验补行] {} 新增行 物料[{}] 在检验单 {} 补新行 id={}", slNo, material, inspNo, existTgt);
+            // 旧链有些只记了检验单号，不能把找不到目标行的来源当作新增行再插一次。
+            if (link.get("targetId") == null) {
+                elsewhere.add(id.toString());
+                continue;
             }
-            if (existTgt == null) continue;
-            newLinks.add(new VoucherFlowService.BatchLine(
-                    slNo + "#" + s.get("id"), inspNo + "#" + existTgt, material, qty, qty));
+            links.put(id.toString(), link);
+            if (link.get("targetId") instanceof Number n) oldTargets.add(n.intValue());
+            if (link.get("batch_id") != null) batchId = link.get("batch_id");
         }
-        if (!newLinks.isEmpty()) {
-            String batchNo = carried.isEmpty() ? null : str(carried.get("batch_no"));
-            Integer batchId = carried.isEmpty() || !(carried.get("batch_id") instanceof Number bn) ? null : bn.intValue();
-            // 直接写 form_flow_link(与 VoucherFlowService.linkBatch 同一条 INSERT)。
-            // 不注入 VoucherFlowService 是刻意的:该类被 PushGenerateHandler 注入、而后者又反过来调本类,
-            // 再加一条本类→它的构造依赖会绕成环;SQL 就这一句,就地写更安全。
-            for (VoucherFlowService.BatchLine nl : newLinks) {
-                jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
-                                + " target_panel_code, target_form_no, target_line_key, inventory_code,"
-                                + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
-                                + " VALUES ('QC_RECV', ?, ?, 'QC_INSP', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)",
-                        slNo, nl.sourceLineKey(), inspNo, nl.targetLineKey(), nl.inventoryCode(),
-                        nl.sourceQty(), nl.qty(), batchNo, batchId, user);
+
+        // 先排正常行，组首行提供采购单号、订单行号、单价。已分流至免检入库或其他检验单的行不补。
+        Map<String, List<Map<String, Object>>> groups = new LinkedHashMap<>();
+        for (var item : source.stream().sorted(java.util.Comparator.comparing(ReceiptGiftGroups::isGift)).toList()) {
+            var row = new LinkedHashMap<>(item);
+            String id = str(row.get("id"));
+            if (elsewhere.contains(id) && !links.containsKey(id)) continue;
+            double qty = numOf(row.get("数量"));
+            if (qty <= GiftSplit.EPS) continue;
+            var link = links.get(id);
+            // 整行送检跟随暂收数量，分批送检只保留本张已占用的份额。
+            if (link != null && (elsewhere.contains(id)
+                    || numOf(link.get("linked_quantity")) < numOf(link.get("source_quantity")) - GiftSplit.EPS)) {
+                qty = Math.min(qty, numOf(link.get("linked_quantity")));
+            }
+            row.put("送检数量", qty);
+            String owner = owners.get(id);
+            // 两条已独立送检的明细可能各自录入了检验结果，保存时不能吞掉其中一行。
+            var ownerLink = links.get(owner);
+            if (link != null && ownerLink != null && link.get("targetId") != null
+                    && !link.get("targetId").equals(ownerLink.get("targetId"))) owner = null;
+            String group = owner != null && groups.containsKey(owner) ? owner : id;
+            groups.computeIfAbsent(group, ignored -> new ArrayList<>()).add(row);
+        }
+        Set<Integer> used = new HashSet<>();
+        for (var members : groups.values()) {
+            Integer target = null;
+            for (var row : members) {
+                var link = links.get(str(row.get("id")));
+                if (link != null && link.get("targetId") instanceof Number n && !used.contains(n.intValue())) {
+                    target = n.intValue();
+                    break;
+                }
+            }
+            target = writeInspectionGroup(inspNo, members, target, user);
+            used.add(target);
+            for (var row : members) {
+                String id = str(row.get("id"));
+                var link = links.remove(id);
+                if (link == null) {
+                    jdbc.update("""
+                            INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,
+                              target_panel_code, target_form_no, target_line_key, inventory_code, source_quantity,
+                              linked_quantity, batch_no, batch_id, link_status, create_by)
+                            VALUES ('QC_RECV', ?, ?, 'QC_INSP', ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?)
+                            """, slNo, slNo + "#" + id, inspNo, inspNo + "#" + target, row.get("物料编码"),
+                            row.get("数量"), row.get("送检数量"), row.get("批次号"), batchId, user);
+                } else {
+                    jdbc.update("""
+                            UPDATE form_flow_link SET target_line_key=?, inventory_code=?, source_quantity=?,
+                                   linked_quantity=?, batch_no=? WHERE id=? AND link_status='ACTIVE'
+                            """, inspNo + "#" + target, row.get("物料编码"), row.get("数量"),
+                            row.get("送检数量"), row.get("批次号"), link.get("id"));
+                }
             }
         }
+        // 删除赠品只释放它的来源占用，仍有正常行指向的检验行不得连带删除。
+        for (var link : links.values()) {
+            jdbc.update("UPDATE form_flow_link SET link_status='RELEASED', release_time=SYSDATETIME()"
+                    + " WHERE id=? AND link_status='ACTIVE'", link.get("id"));
+        }
+        oldTargets.removeAll(used);
+        for (Integer target : oldTargets) {
+            jdbc.update("UPDATE qc_insp_detail SET asp_cancel='Y', asp_user2=?, asp_time2=GETDATE()"
+                    + " WHERE id=? AND 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'", user, target, inspNo);
+        }
+    }
+
+    private int writeInspectionGroup(String no, List<Map<String, Object>> members, Integer target, String user) {
+        Map<String, Object> cols = new LinkedHashMap<>(members.getFirst());
+        cols.remove("id");
+        double total = 0, gifts = 0;
+        for (var row : members) {
+            double qty = numOf(row.get("送检数量"));
+            total += qty;
+            if (ReceiptGiftGroups.isGift(row)) gifts += qty;
+        }
+        cols.put("送检数量", total);
+        cols.put("数量", total);
+        cols.put("赠品数量", gifts);
+        if (target != null) {
+            updateRow("qc_insp_detail", "id", target, cols, user);
+            return target;
+        }
+        cols.put("单据编号", no);
+        Object inserted = insertRow("qc_insp_detail", cols, user);
+        if (inserted instanceof Number n) return n.intValue();
+        throw new IllegalStateException("检验单补行未返回明细编号 " + no);
     }
 
     /** form_flow_link 行键(单号#行表id)解析行表 id;格式不符返回 null */
@@ -3852,7 +3847,7 @@ public class ButtonService {
             throw new IllegalStateException("「跳检审核」只用于来料检验单:" + def.code());
         String no = requireNo(formData);
         ensureDocExists(def, no);
-        if (SelfPurchase.isInspection(jdbc, no)) throw new IllegalStateException("自制物料需要检验，不允许跳检审核");
+
         // 只服务草稿/修改中(与直审同一口径)。已审核/审批中的提示交给 audit 兜底,这里先给一句更准的。
         String st = String.valueOf(docStatusOf(def.code(), no).get("status"));
         if ("已审核".equals(st)) throw new IllegalStateException("单据已是已审核状态,无需再跳检审核");
@@ -4016,14 +4011,16 @@ public class ButtonService {
         if ("QC_INSP".equals(def.code())) qcCatalog.syncPurchaseIn(no, currentUserName());
         // 检验数据记录审核通过 → 检验结论=不合格时自动生成不合格品处理单(来料)
         inspRecNgGenerate(def.code(), no, currentUserName());
-        selfmadeInspNg(def.code(), no, currentUserName());
+        String trialNo = selfmadeInspOutcome(def.code(), no, currentUserName());
         // 项目实施计划归档 → 自动同步项目进度查询(研发管理)
         if ("RD_PLAN".equals(def.code())) syncAllPlansToProgress();
         // 文件类面板:经审核收尾(修改闭环/弃审留痕) → 计算修改记录并再归档
         if (DOC_ARCHIVE_PANELS.contains(def.code()) && finalizeOpenModify(def, no, auditor)) {
             return result(def, no, "已归档");
         }
-        return result(def, no, "已审核");
+        var audited = result(def, no, "已审核");
+        if (trialNo != null) audited.put("试产材料使用申请单号", trialNo);
+        return audited;
     }
 
     /**
@@ -5219,7 +5216,7 @@ public class ButtonService {
         // 检验数据记录审批通过 → 检验结论=不合格时自动生成不合格品处理单(来料)
         // (2026-11-28 用户口径:「检验结论选择不合格,审批通过后自动生成和进入不合格处理单」)
         inspRecNgGenerate(def.code(), no, operator);
-        selfmadeInspNg(def.code(), no, operator);
+        String trialNo = selfmadeInspOutcome(def.code(), no, operator);
         // 批次号自洽(与「审核」钩子同口径):生单时已写号,此处兜"手工新建/口径上线前的老单"
         batchService.syncBatchNo(def, no, operator);
         // 库存记账(2026-09-22 补):「审批通过」与「审核」同效为已审核,但此前只在审核路径过账 ——
@@ -5240,7 +5237,9 @@ public class ButtonService {
             if ("RD_PLAN".equals(def.code())) syncAllPlansToProgress();
             return result(def, no, "已归档");
         }
-        return result(def, no, "已审核");
+        var audited = result(def, no, "已审核");
+        if (trialNo != null) audited.put("试产材料使用申请单号", trialNo);
+        return audited;
     }
 
     /**
@@ -7594,8 +7593,12 @@ public class ButtonService {
                 Object binA = presetBinFor(str(r.get("物料编码")), str(wh));
                 if (binA != null) line.put("仓位", binA);
             }
-            items.add(line);
-            int made = 1;
+            // 独立送检的纯赠品只生成赠品行，后续链接按实际写入的行数定位。
+            int made = 0;
+            if (split[0] > GiftSplit.EPS) {
+                items.add(line);
+                made++;
+            }
             // ★ 赠品行(2026-12-04):同一物料再落一行 —— 0 价 0 金额、采购订单行号 0、是否赠品=是。
             //   数量 = max(0, 合格 − 正常) 且不超过申报赠品(GiftSplit.pickQty);短装时赠品先被扣,
             //   所以「正常 1000 + 赠 100、合格 800」在这里落成 正常 800 + **没有赠品行**。
@@ -9114,25 +9117,26 @@ public class ButtonService {
      * <p>幂等:① 记录「不合格品处理单号」存活(且不是已作废)⇒ 跳过;② ACTIVE 链
      * QC_SELF_INSP_REC→QC_BHZ ⇒ 跳过。与入库互不影响(让步接收时两张都出)。
      */
-    private void selfmadeInspNg(String panelCode, String no, String user) {
-        if (!"QC_SELF_INSP_REC".equals(panelCode)) return;
+    private String selfmadeInspOutcome(String panelCode, String no, String user) {
+        if (!"QC_SELF_INSP_REC".equals(panelCode)) return null;
         List<Map<String, Object>> recs = jdbc.queryForList(
                 "SELECT id, ISNULL(检验结论, N'') AS 检验结论, ISNULL(物料名称, N'') AS 物料名称,"
                         + " ISNULL(物料编码, N'') AS 物料编码, ISNULL(主批次, N'') AS 主批次,"
                         + " ISNULL(物料批次, N'') AS 物料批次, ISNULL(处理意见, N'') AS 处理意见,"
                         + " 送检数量, 合格数量, 不合格数量, ISNULL(不合格品处理单号, N'') AS 不合格品处理单号"
-                        + " FROM qc_self_insp_rec WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
-        if (recs.isEmpty()) return;
+                        + " FROM qc_self_insp_rec WITH (UPDLOCK) WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+        if (recs.isEmpty()) return null;
         Map<String, Object> rec = recs.get(0);
-        if (!"不合格".equals(nz(rec.get("检验结论")))) return;       // 只对「不合格」进处理单
+        if ("试采".equals(nz(rec.get("检验结论")))) return createTrialDraft(rec, no, user);
+        if (!"不合格".equals(nz(rec.get("检验结论")))) return null;       // 只对「不合格」进处理单
         // 幂等①:记录上已有活着的处理单号
         String existed = nz(rec.get("不合格品处理单号"));
-        if (!existed.isEmpty() && !"已作废".equals(String.valueOf(docStatusOf("QC_BHZ", existed).get("status")))) return;
+        if (!existed.isEmpty() && !"已作废".equals(String.valueOf(docStatusOf("QC_BHZ", existed).get("status")))) return null;
         // 幂等②:链路已 ACTIVE
         Integer linked = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code='QC_SELF_INSP_REC' AND source_form_no=?"
                         + " AND target_panel_code='QC_BHZ' AND link_status='ACTIVE'", Integer.class, no);
-        if (linked != null && linked > 0) return;
+        if (linked != null && linked > 0) return null;
         PanelRegistry.PanelDef bhzDef = registry.panel("QC_BHZ");
         if (bhzDef == null) throw new IllegalStateException("面板 QC_BHZ 未登记，无法生成不合格品处理单");
         String matName = nz(rec.get("物料名称"));
@@ -9183,6 +9187,38 @@ public class ButtonService {
                 no, ngNo, trimZero(prodQty.doubleValue()),
                 fail == null ? "0" : trimZero(fail.doubleValue()));
         notifyAutoDraft("QC_BHZ", ngNo, no, user);
+        return null;
+    }
+
+    /** 来源报告已加更新锁。试采只建申请草稿，靠生单链追溯，不占用不合格品处理单号。 */
+    private String createTrialDraft(Map<String, Object> rec, String no, String user) {
+        List<String> linked = jdbc.queryForList("""
+                SELECT target_form_no FROM form_flow_link
+                WHERE source_panel_code='QC_SELF_INSP_REC' AND source_form_no=?
+                  AND target_panel_code='QC_SCP' AND link_status='ACTIVE'
+                """, String.class, no);
+        if (!linked.isEmpty()) return linked.getFirst();
+        var target = registry.panel("QC_SCP");
+        if (target == null) throw new IllegalStateException("未配置试产材料使用申请单");
+        String batch = nz(rec.get("物料批次"));
+        if (batch.isEmpty()) batch = nz(rec.get("主批次"));
+        BigDecimal qty = decimalOf(rec.get("送检数量"));
+        var head = new LinkedHashMap<String, Object>();
+        head.put("单据日期", LocalDate.now().toString());
+        head.put("物料名称", rec.get("物料名称"));
+        head.put("物料编码", rec.get("物料编码"));
+        head.put("物料批次", batch);
+        head.put("生产量", qty);
+        head.put("材料来源描述", "检验数据记录（自制） " + no + " " + nz(rec.get("处理意见")));
+        String draft = nz(save(target, head, false).get("编号"));
+        if (draft.isEmpty()) throw new IllegalStateException("试产材料使用申请单生成失败");
+        jdbc.update("""
+                INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,
+                    target_panel_code, target_form_no, inventory_code, source_quantity, linked_quantity,
+                    batch_no, link_status, create_by)
+                VALUES ('QC_SELF_INSP_REC', ?, ?, 'QC_SCP', ?, ?, ?, ?, ?, 'ACTIVE', ?)
+                """, no, no + "#" + rec.get("id"), draft, rec.get("物料编码"), qty, qty, batch, user);
+        return draft;
     }
 
     /**
@@ -9197,6 +9233,7 @@ public class ButtonService {
         // 历史制程来源仍按原单弃审。采购来源的入库由检验单独立控制。
         if (!SelfPurchase.isReport(jdbc, no))
             voidSelfmadeDownstream(no, "FINISH_IN", "入库单号", "产成品入库单", user);
+        voidSelfmadeDownstream(no, "QC_SCP", null, "试产材料使用申请单", user);
         voidSelfmadeDownstream(no, "QC_BHZ", "不合格品处理单号", "不合格品处理单(自制物料)", user);
     }
 
@@ -9215,11 +9252,10 @@ public class ButtonService {
                 "SELECT DISTINCT target_form_no FROM form_flow_link WHERE source_panel_code='QC_SELF_INSP_REC'"
                         + " AND source_form_no=? AND target_panel_code=? AND link_status='ACTIVE'",
                 String.class, no, targetPanel));
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT ISNULL(" + backfillCol + ", N'') AS v FROM qc_self_insp_rec WHERE 单据编号 = ?", no);
-        if (!rows.isEmpty()) {
-            String v = nz(rows.get(0).get("v"));
-            if (!v.isEmpty()) targets.add(v);
+        if (backfillCol != null) {
+            String value = jdbc.queryForObject("SELECT " + backfillCol
+                    + " FROM qc_self_insp_rec WHERE 单据编号 = ?", String.class, no);
+            if (value != null && !value.isBlank()) targets.add(value);
         }
         boolean touched = false;
         for (String targetNo : targets) {
@@ -9241,7 +9277,7 @@ public class ButtonService {
                         + " 已" + st + "，请先弃审该单据再弃审本记录");
             }
         }
-        if (touched) {
+        if (touched && backfillCol != null) {
             jdbc.update("UPDATE qc_self_insp_rec SET " + backfillCol + " = NULL, asp_user2 = ?, asp_time2 = GETDATE()"
                     + " WHERE 单据编号 = ?", user, no);
         }
@@ -12175,12 +12211,12 @@ public class ButtonService {
         }
     }
 
-    /** 仅外部开发样品单使用「姓名首字母 + yyyyMMdd + 当日流水」，非开发样品单沿用全局规则。 */
-    private static final java.util.Set<String> USER_DAY_SEQ_PANELS = java.util.Set.of("RD_SAMPLE_EXT");
+    /** 非开发样品在日期与流水之间增加 F，与开发样品独立计数。 */
+    private static final java.util.Set<String> USER_DAY_SEQ_PANELS = java.util.Set.of("RD_SAMPLE_EXT", "RD_SAMPLE_ND");
 
     private String nextDocNoFor(PanelRegistry.PanelDef def, String user) {
         return USER_DAY_SEQ_PANELS.contains(def.code())
-                ? formNoService.nextUserDay(def.prefix(), user)
+                ? formNoService.nextUserDay(def.prefix(), user, "RD_SAMPLE_ND".equals(def.code()))
                 : formNoService.next(def.prefix(), user);
     }
 
@@ -12188,7 +12224,7 @@ public class ButtonService {
     public String previewDocNo(PanelRegistry.PanelDef def) {
         String user = currentUserName();
         return USER_DAY_SEQ_PANELS.contains(def.code())
-                ? formNoService.previewUserDay(def.prefix(), user)
+                ? formNoService.previewUserDay(def.prefix(), user, "RD_SAMPLE_ND".equals(def.code()))
                 : formNoService.preview(def.prefix());
     }
 

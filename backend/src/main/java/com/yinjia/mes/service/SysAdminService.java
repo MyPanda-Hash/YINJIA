@@ -298,7 +298,7 @@ public class SysAdminService {
             if (panelCode.isBlank()) continue;
             String perms = String.valueOf(p.getOrDefault("perms", ""));
             // 面板权限复制、批量勾选或旧客户端提交时，样品专属动作不能落到其他面板。
-            if (!SampleStockHandler.PANEL.equals(panelCode) && perms.contains("sample")) {
+            if (!SampleStockHandler.PANELS.contains(panelCode) && perms.contains("sample")) {
                 perms = java.util.Arrays.stream(perms.split(","))
                         .filter(word -> !"samplein".equals(word.trim()) && !"sampleout".equals(word.trim()))
                         .collect(java.util.stream.Collectors.joining(","));

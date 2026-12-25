@@ -961,6 +961,8 @@ public class QueryService {
         // 口径(见其长注释)。**这里不再把名称位当编码比** —— 2026-10-20 事故就是这里写死了
         // `RTRIM(t.[仓库编码]) = 仓库值`,而弹窗里放的是名称 ⇒ 台账查询恒 0 行明细(只剩期初/期末两行)。
         appendDirectFilters(def, def.lineTable(), where, args, keyword, condition, l2c, "t");
+        // 只汇总已经挂接到自制采购目录的报告。历史制程保留在报告的历史页签。
+        if ("QC_SELF_INSP_REC_DETAIL".equals(def.code())) where.append(" AND t.[检验单号] IS NOT NULL");
         // 状态闸门(2026-11-11,声明见 PanelDef.statusGate / yj_panel.config):
         //   面板可声明「列表默认只返回 某字段=某值 的行」,前端那个「含…」复选框
         //   会在 condition 里带 `_statusScope='all'` 才放开。
@@ -1313,6 +1315,15 @@ public class QueryService {
         // 全表过滤(分页 totalSize 与导出一致),不再只做前端当前页过滤。
         // 头行单据只认头表字段:行级字段(物料编码/产品名称…)在头表不存在的会被剔除,避免无效列报错。
         appendAdvFiltersForDocs(def, advFilters, where, args, l2c, split);
+        Map<?, ?> preview = null;
+        if (def.code().startsWith("RD_") && condition != null) {
+            if (condition.get("_rdPreview") instanceof Map<?, ?> request) preview = request;
+            String exactNo = strOf(condition.get("_exactDocNo"));
+            if (!exactNo.isBlank()) {
+                where.append(" AND t.[").append(g).append("] = ?");
+                args.add(exactNo);
+            }
+        }
         // 文件面板「查询单据」自定义条件:_docNo=编号模糊(单据编号/文档编号),_archFrom/_archTo=首次归档时间区间(含端点)
         Object qDocNo = condition == null ? null : condition.get("_docNo");
         Object qFrom = condition == null ? null : condition.get("_archFrom");
@@ -1325,8 +1336,9 @@ public class QueryService {
             fieldCond.remove("_archTo");
         }
         appendDocFilters(def, where, args, keyword, fieldCond, l2c, split, docCols, docTable, g);
-        // 同一套收退货流程，两张列表按供方在分页和导出之前分开。无范围的内部单号查询仍可追溯全部来源。
-        if ("QC_INSP".equals(def.code()) && condition != null && condition.containsKey("_inspectionScope")) {
+        // 两个来料检验入口共用单据，按供方分栏后再分页。无范围的内部查询可按单号追溯。
+        if (("QC_INSP".equals(def.code()) || "QC_RECV".equals(def.code()))
+                && condition != null && condition.containsKey("_inspectionScope")) {
             boolean self = "self".equals(condition.get("_inspectionScope"));
             where.append(" AND UPPER(LTRIM(RTRIM(ISNULL(t.[供应商代码],N'')))) ").append(self ? "= ?" : "<> ?");
             args.add(SelfPurchase.CODE);
@@ -1340,6 +1352,12 @@ public class QueryService {
         // totalSize 与分页 SQL 都要带上同一段 WHERE,否则「共 N 条」和页签内的实际行数对不上。
         // 传原始 condition(fieldCond 只是剔掉了 _docNo/_archFrom/_archTo 的副本);
         // _statusTab 以下划线开头,appendDocFilters 里因 l2c 查不到列名自然跳过,不会被当成字段名。
+        if ("QC_SELF_INSP_REC".equals(def.code())) {
+            // 旧制程单保留原单号供追溯，不进入采购待办与全部。过滤必须在计数和翻页之前。
+            boolean history = condition != null && "legacy".equals(condition.get(STATUS_TAB_KEY));
+            where.append(history ? " AND ISNULL(t.[来源单号],N'') NOT LIKE N'IJ-%'"
+                                 : " AND t.[来源单号] LIKE N'IJ-%'");
+        }
         appendStatusTabFilter(def, condition, where, args, g);
         // 左栏「日期范围」(2026-12-07,供应商采购打印):与页签同一位置、同一套闸门 ——
         // 必须在 COUNT 之前,否则「共 N 条」与页内的行数对不上。
@@ -1396,12 +1414,12 @@ public class QueryService {
         String wanted = condition == null ? "" : strOf(condition.get("_generationStatus"));
         boolean filterGeneration = GenerationStatusService.supports(def.code()) && GenerationStatusService.STATES.contains(wanted);
         if (filterGeneration) where.append(" AND t.[").append(g).append("] IS NOT NULL");
-        Integer total = filterGeneration ? null : jdbc.queryForObject(
+        Integer total = filterGeneration || preview != null ? null : jdbc.queryForObject(
                 "SELECT COUNT(DISTINCT t.[" + g + "]) FROM " + docTable + " t " + where,
                 Integer.class, args.toArray());
 
         // 只要「共 N 条」(参照取数只要行数):不再跑分页单号查询与头/行两次取数
-        if (countOnly && !filterGeneration) {
+        if (countOnly && !filterGeneration && preview == null) {
             Map<String, Object> counted = new HashMap<>();
             counted.put("totalSize", total == null ? 0 : total);
             counted.put("list", List.of());
@@ -1473,6 +1491,12 @@ public class QueryService {
                             erpFlagCol ? "未审核 或 未转ERP" : "未审核");
         }
 
+        if (preview != null) {
+            String login = currentLogin();
+            var result = RdPreviewPage.query(jdbc, def, preview, login, realNameOf(login),
+                    docTable, docJoin, where, args, orderBy, pageNo, pageSize, countOnly);
+            return result.response(result.numbers().isEmpty() ? List.of() : loadDocs(def, result.numbers()));
+        }
         String pageSql = "SELECT t.[" + g + "] AS __no FROM " + docTable + " t " + docJoin + where
                 + " GROUP BY t.[" + g + "]"
                 + " ORDER BY " + orderBy;
@@ -1522,6 +1546,9 @@ public class QueryService {
         for (Map<String, Object> r : lineRows) {
             byDoc.computeIfAbsent(String.valueOf(r.get("__no")), k -> new ArrayList<>())
                     .add(rowToLabels(def, r, true));
+        }
+        if (QcCatalogService.CATALOG_PANEL.equals(def.code()) || QcCatalogService.SELF_CATALOG_PANEL.equals(def.code())) {
+            InspectionCatalogRows.fillApprovals(jdbc, def.code(), byDoc.values().stream().flatMap(List::stream).toList());
         }
 
         // 头表(头行式)
@@ -1633,8 +1660,10 @@ public class QueryService {
             if (DOC_SUBMIT_TIME_PANELS.contains(def.code())) {
                 doc.put("提交时间", submitTimeText(st, firstSave.get(no)));
             }
+            if ("QC_INSP".equals(def.code())) doc.put("自制采购", SelfPurchase.isSelf(doc.get("供应商代码")));
             docs.add(doc);
         }
+        if ("QC_SELF_INSP_REC".equals(def.code())) SelfPurchase.fillReportSources(jdbc, docs);
         return docs;
     }
 
@@ -1982,6 +2011,10 @@ public class QueryService {
         for (PanelRegistry.FieldDef f : fields) {
             if (derived != null && derived.equals(f.label())) continue;
             if (sb.length() > 0) sb.append(", ");
+            if (("QC_CATALOG".equals(def.code()) || "QC_SELF_CATALOG".equals(def.code()))
+                    && "检验单号".equals(f.label())) {
+                sb.append(InspectionCatalogRows.LINE_NUMBER).append(", ");
+            }
             sb.append("t.[").append(f.col()).append("] AS [").append(f.label()).append("]");
         }
         return sb.length() == 0 ? "t.*" : sb.toString();
@@ -1991,6 +2024,7 @@ public class QueryService {
     private Map<String, Object> rowToLabels(PanelRegistry.PanelDef def, Map<String, Object> row, boolean withId) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (withId && row.get("__id") != null) out.put("id", row.get("__id"));
+        if (withId && row.get("__inspectionLine") != null) out.put("行号", row.get("__inspectionLine"));
         for (PanelRegistry.FieldDef f : def.fields()) {
             Object v = row.get(f.label());
             if (v != null) out.put(f.label(), dateWallText(f.dataType(), v));

@@ -9,9 +9,7 @@
  *   「load 里按 编号 找、跳转里按 单据编号 找」各写一套又慢慢漂移：
  *   ① 列表行契约的单号键序：编号 → 单据编号 → 锭号
  *      （QueryService.loadDocs 对每张单都 `doc.put("编号", no)`；其余是历史面板兜底键）；
- *   ② 预览浮层是 pageSize=200 一次取全，关闭浮层会还原分页 ⇒ 要用预览里的下标换算目标页码，
- *      否则目标落在第 2 页以后时仍会停在第 1 页（用户看到的仍是"第一张草稿"）。
- *
+ *   ② 预览跨页跳转用精确单号重新读取。
  * 单测见 docFocus.test.js；消费方接线在 views/PanelxList.vue（consumeFocusQuery / load）。
  */
 
@@ -46,15 +44,10 @@ export function shouldRestoreAfterDocNo(no, rows) {
   return Array.isArray(rows) && rows.length === 0
 }
 
-/**
- * 预览列表（pageSize=200 一页取全）里的下标 → 还原分页后目标所在的页码（1 起）。
- *
- * <p>index &lt; 0（预览里没找到目标）/ pageSize 非法时一律回第 1 页 —— 绝不返回 0 页或 NaN，
- * 调用方会直接把它写进 query.pageNo。</p>
- */
-export function pageOfPreviewIndex(index, pageSize) {
-  const i = Number(index)
-  const ps = Math.max(1, Math.floor(Number(pageSize) || 1))
-  if (!Number.isFinite(i) || i < 0) return 1
-  return Math.floor(i / ps) + 1
+/** 兼容旧服务的 _docNo 模糊查询，返回前必须按实际单号核对。 */
+export async function fetchPreviewTarget(query, panelCode, no) {
+  const result = await query({
+    panelCode, condition: { _exactDocNo: no, _docNo: no }, pageNo: 1, pageSize: 20,
+  })
+  return result.list?.find(row => docNoOf(row) === no)
 }

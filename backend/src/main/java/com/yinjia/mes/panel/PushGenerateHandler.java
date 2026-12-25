@@ -6,6 +6,7 @@ import com.yinjia.mes.service.PanelConfigService;
 import com.yinjia.mes.service.PanelRegistry;
 import com.yinjia.mes.service.QueryService;
 import com.yinjia.mes.service.QcCatalogService;
+import com.yinjia.mes.service.ReceiptGiftGroups;
 import com.yinjia.mes.service.SelfPurchase;
 import com.yinjia.mes.service.StockOnHandService;
 import com.yinjia.mes.service.UnitPrecision;
@@ -921,27 +922,13 @@ public class PushGenerateHandler implements PanelActionHandler {
         //   **占用(link)仍按各自的行键各记一笔** —— 已生单量/已送量分账不变(见下面 links 那段),
         //   多行指向同一行时也一样(按分组首行的下标取目标行 id)。
         Map<String, List<Map<String, Object>>> groups = new LinkedHashMap<>();
-        Map<String, Integer> groupIndex = new LinkedHashMap<>();
-        List<String> groupKeys = new ArrayList<>();
-        // ★ 暂收 → 检验**按「物料 + 批号」合并**(2026-12-04 用户口径「在来料检验单合并显示」,
-        //   2026-12-16 补批号维度):暂收那两行(正常 + 赠品,同一批)到了检验只要一行 ——
-        //   物资本来就是同一批货,检验员不需要按"送"和"赠"分两行判;但**不同批号不合并**,
-        //   否则检验这一跳就把几个号并成一个,下游入库只能继承到其中一个。
-        //   合并后 数量 = N + G、赠品数量 = G、单价取正常行、金额只算 N×单价(见 GiftSplit)。
-        //   占用链仍是**两条 source_line_key 指向同一个目标行**,暂收侧的已送/剩余照旧各记各的。
-        boolean mergeByMaterial = "QC_RECV".equals(sourcePanel) && "QC_INSP".equals(targetPanel);
-        for (Map<String, Object> p : picked) {
-            if (self) {
-                // 同物料同批跨采购订单也要分别保留源单编号，报告仍按批次汇总。
-                Map<String, Object> item = (Map<String, Object>) p.get("item");
-                p.put("selfOrder", str(item.get("采购单号")));
-            }
-            String gk = groupKeyOf(p, mergeByMaterial);
-            if (!groups.containsKey(gk)) { groups.put(gk, new ArrayList<>()); groupKeys.add(gk); groupIndex.put(gk, groupKeys.size() - 1); }
-            groups.get(gk).add(p);
+        boolean inspection = "QC_RECV".equals(sourcePanel) && "QC_INSP".equals(targetPanel);
+        Map<String, String> giftKeys = inspection ? inspectionGiftKeys(srcItems, picked) : Map.of();
+        for (var p : picked) {
+            groups.computeIfAbsent(groupKeyOf(p, giftKeys), ignored -> new ArrayList<>()).add(p);
         }
         List<Map<String, Object>> targetItems = new ArrayList<>();
-        // 组键 → 该组第一行在 targetItems 里的下标(赠品拆行后一组可能占 2 行,不再等于 groupIndex)
+        // 组键 → 该组第一行在 targetItems 里的下标(赠品拆行后一组可能占 2 行,按实际位置记录)
         Map<String, Integer> groupFirstRow = new LinkedHashMap<>();
         // 组键 → 该组的批次号(2026-12-15:批号在明细行;占用链 form_flow_link.batch_no 也按它逐行落)
         Map<String, String> batchByGroup = new LinkedHashMap<>();
@@ -951,8 +938,12 @@ public class PushGenerateHandler implements PanelActionHandler {
         List<String> batchTips = new ArrayList<>();
         java.util.Set<String> seenBatchTip = new java.util.HashSet<>();
         double giftSum = 0d;
-        for (String gk : groupKeys) {
+        for (String gk : groups.keySet()) {
             List<Map<String, Object>> members = groups.get(gk);
+            // 赠品可能先被勾选。保留同采购单的合并，优先从正常行继承订单行号等来源字段。
+            if (inspection && members.size() > 1) {
+                members.sort(java.util.Comparator.comparing(PushGenerateHandler::isReceiptGift));
+            }
             Map<String, Object> item = (Map<String, Object>) members.get(0).get("item");
             // 2026-12-15:本组批次号(已打印行取标签号 / 下游继承来源行号 / 头一跳按物料取号)
             // ⚠ 采购订单这一跳**不继承**来源行「批次号」—— bl_pu_order.批次号 同时登记成
@@ -981,7 +972,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             }
             groupFirstRow.put(gk, targetItems.size());
             row.put(tgtQtyLabel, precision.round(qty));      // 合并后的本次送料数量(打印量 + 未打印量)
-            if (mergeByMaterial) {
+            if (inspection) {
                 // 合并行的三个数:数量 = 合计、赠品数量 = 其中赠品、单价取**正常行**、金额只算正常那份
                 double giftTotal = 0d;
                 Double price = null;
@@ -991,9 +982,11 @@ public class PushGenerateHandler implements PanelActionHandler {
                     Object sr = p.get("item");
                     if (!(sr instanceof Map<?, ?> mr)) continue;
                     @SuppressWarnings("unchecked") Map<String, Object> m2 = (Map<String, Object>) mr;
-                    double giftQty = numOf(m2.get("赠品数量"));
-                    giftTotal += self ? Math.min(giftQty, numOf(p.get("qty"))) : giftQty;
-                    if (price == null && numOf(m2.get("单价")) > 0) price = numOf(m2.get("单价"));
+                    if (ReceiptGiftGroups.isGift(m2)) {
+                        giftTotal += numOf(p.get("qty"));
+                    } else if (price == null && numOf(m2.get("单价")) > 0) {
+                        price = numOf(m2.get("单价"));
+                    }
                 }
                 if (tgtDef.byLabel("赠品数量") != null) row.put("赠品数量", round2(giftTotal));
                 if (price != null) {
@@ -1034,7 +1027,8 @@ public class PushGenerateHandler implements PanelActionHandler {
                 row.put(tgtQtyLabel, parts[0]);
                 if (tgtDef.byLabel("赠品数量") != null) row.put("赠品数量", srcGift > GiftSplit.EPS ? parts[1] : null);
                 if (tgtDef.byLabel("是否赠品") != null) row.put("是否赠品", null);
-                targetItems.add(row);
+                // 单独送检的赠品只有赠品入库行。
+                if (parts[0] > GiftSplit.EPS) targetItems.add(row);
                 if (parts[1] > GiftSplit.EPS) {
                     Map<String, Object> g = new LinkedHashMap<>(row);
                     g.put(tgtQtyLabel, parts[1]);
@@ -1137,14 +1131,14 @@ public class PushGenerateHandler implements PanelActionHandler {
             //   原行的已送也不会把打印量算进去(见 isolatedLineKey 注释)。
             //   明细行被合并成一行的场合(同一订单行的隔离行 + 原行),两条 link **指向同一行**:
             //   单据上是一行 400,账上仍是 350 + 50 两笔,两边都不失真。
-            Integer gi = groupFirstRow.get(groupKeyOf(pk, mergeByMaterial));
+            Integer gi = groupFirstRow.get(groupKeyOf(pk, giftKeys));
             Integer tgtId = (gi != null && gi < tgtIds.size()) ? tgtIds.get(gi) : null;
             links.add(new VoucherFlowService.BatchLine(
                     str(pk.get("lineKey")),
                     tgtId == null ? null : newNo + "#" + tgtId,
                     item.get("物料编码") == null ? null : String.valueOf(item.get("物料编码")),
                     numOf(srcRow == null ? item.get("数量") : srcRow.get("数量")), qty,
-                    batchByGroup.getOrDefault(groupKeyOf(pk, mergeByMaterial), headBatchNo)));
+                    batchByGroup.getOrDefault(groupKeyOf(pk, giftKeys), headBatchNo)));
         }
         voucherFlow.linkBatch(sourcePanel, sourceNo, targetPanel, newNo, headBatchNo, batchId, links);
         // 报账占用链路上的批号:form_flow_link.batch_no 一直留空会让「按批次反查链路」少一条线索
@@ -1190,25 +1184,34 @@ public class PushGenerateHandler implements PanelActionHandler {
      * 就各自占一行(2026-12-16 用户口径「录入不同明细不就好了吗」)—— 以前按订单行合并成一行,
      * 只能留一个号,于是只能报错让现场分开生单。未打印量(`resvBatch` 空)仍归订单行这一组。
      *
-     * <p><b>暂收→检验 = 物料 + 批号</b>:2026-12-04 的「按物料合并」只为把赠品行并回正常行,
-     * 不同批号必须分开 —— 否则检验这一跳就把几个号并成一个,下游入库只能继承到其中一个。
-     *
-     * <p>⚠ 这个键同时决定「占用链各条 link 指向哪一行」(见下方 links),两处必须同一口径。
+     * <p>暂收转检验只有赠品可以借用正常行的键，明细生成与占用链共用这个映射。
      */
-    private static String groupKeyOf(Map<String, Object> p, boolean mergeByMaterial) {
+    private static String groupKeyOf(Map<String, Object> p, Map<String, String> giftKeys) {
         String lineKey = str(p.get("lineKey"));
         String resvBatch = str(p.get("resvBatch"));
-        if (!mergeByMaterial) {
-            String gk = orderKeyOf(lineKey);
-            return resvBatch.isEmpty() ? gk : gk + "|" + resvBatch;
+        String gk = giftKeys.getOrDefault(lineKey, orderKeyOf(lineKey));
+        return resvBatch.isEmpty() ? gk : gk + "|" + resvBatch;
+    }
+
+    private static Map<String, String> inspectionGiftKeys(List<Map<String, Object>> source,
+                                                          List<Map<String, Object>> picked) {
+        var owners = ReceiptGiftGroups.owners(source);
+        Map<String, String> selected = new LinkedHashMap<>();
+        for (var pick : picked) {
+            var item = (Map<?, ?>) pick.get("item");
+            selected.put(str(item.get("id")), str(pick.get("lineKey")));
         }
-        Object it = p.get("item");
-        Map<String, Object> im = it instanceof Map<?, ?> m ? castMap(m) : null;
-        String code = im == null ? "" : str(firstOf(im, SRC_CODE_FIELDS));
-        String itemBatch = im == null ? "" : str(im.get("批次号"));
-        String batch = itemBatch.isEmpty() ? resvBatch : itemBatch;
-        return "M|" + code + (batch.isEmpty() ? "" : "|" + batch)
-                + (p.containsKey("selfOrder") ? "|" + p.get("selfOrder") : "");
+        Map<String, String> result = new LinkedHashMap<>();
+        owners.forEach((gift, normal) -> {
+            if (selected.containsKey(gift) && selected.containsKey(normal)) {
+                result.put(selected.get(gift), selected.get(normal));
+            }
+        });
+        return result;
+    }
+
+    private static boolean isReceiptGift(Map<String, Object> picked) {
+        return picked.get("item") instanceof Map<?, ?> item && ReceiptGiftGroups.isGift(item);
     }
 
     @SuppressWarnings("unchecked")

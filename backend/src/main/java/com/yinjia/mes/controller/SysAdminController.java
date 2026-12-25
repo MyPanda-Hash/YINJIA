@@ -189,14 +189,16 @@ public class SysAdminController {
             {"specapprove", "规格书批准"},
     };
 
-    /** 外部开发样品单专属权限。查看全部与两个生单方向分别授权。 */
+    /** 两种样品单独立授权，只有开发样品区分查看全部。 */
     public static final String[][] SAMPLE_EXT_ACTIONS;
+    private static final String[][] SAMPLE_ND_ACTIONS;
     static {
         String[][] base = PERMISSION_ACTIONS;
-        SAMPLE_EXT_ACTIONS = java.util.Arrays.copyOf(base, base.length + 3);
-        SAMPLE_EXT_ACTIONS[base.length] = new String[]{"view_all", "可见全部单据"};
-        SAMPLE_EXT_ACTIONS[base.length + 1] = new String[]{"samplein", "生成产成品入库单"};
-        SAMPLE_EXT_ACTIONS[base.length + 2] = new String[]{"sampleout", "生成销售出库单"};
+        SAMPLE_ND_ACTIONS = java.util.Arrays.copyOf(base, base.length + 2);
+        SAMPLE_ND_ACTIONS[base.length] = new String[]{"samplein", "生成产成品入库单"};
+        SAMPLE_ND_ACTIONS[base.length + 1] = new String[]{"sampleout", "生成销售出库单"};
+        SAMPLE_EXT_ACTIONS = java.util.Arrays.copyOf(SAMPLE_ND_ACTIONS, base.length + 3);
+        SAMPLE_EXT_ACTIONS[base.length + 2] = new String[]{"view_all", "可见全部单据"};
     }
 
     /**
@@ -272,6 +274,7 @@ public class SysAdminController {
             p.put("actions", switch (def.code()) {
                 case "RD_PROD_INFO" -> PROD_INFO_ACTIONS;
                 case "RD_SAMPLE_EXT" -> SAMPLE_EXT_ACTIONS;
+                case "RD_SAMPLE_ND" -> SAMPLE_ND_ACTIONS;
                 default -> ButtonService.DOC_ARCHIVE_PANELS.contains(def.code())
                         ? FILE_PANEL_ACTIONS : PERMISSION_ACTIONS;
             });

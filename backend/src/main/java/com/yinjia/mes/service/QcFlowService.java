@@ -324,7 +324,15 @@ public class QcFlowService {
                                   AND x.物料编码 = d.物料编码
                                   AND (route.自制采购=0 OR ISNULL(d.批次号,N'')=N''
                                        OR COALESCE(NULLIF(LTRIM(RTRIM(x.批次号)),N''),i.批次号)=d.批次号)
-                                ORDER BY CASE WHEN ISNULL(x.批次号, N'') = ISNULL(d.批次号, N'') THEN 0 ELSE 1 END,
+                                ORDER BY CASE WHEN EXISTS (SELECT 1 FROM dbo.form_flow_link lk
+                                          WHERE lk.source_panel_code='QC_RECV' AND lk.target_panel_code='QC_INSP'
+                                            AND lk.source_form_no=h.单据编号 AND lk.target_form_no=i.单据编号
+                                            AND lk.source_line_key=CONCAT(d.单据编号,N'#',d.id)
+                                            AND lk.target_line_key=CONCAT(x.单据编号,N'#',x.id)
+                                            AND lk.link_status='ACTIVE') THEN 0 ELSE 1 END,
+                                         CASE WHEN ISNULL(x.批次号, N'') = ISNULL(d.批次号, N'') THEN 0 ELSE 1 END,
+                                         CASE WHEN x.采购单号=d.采购单号 AND x.采购订单行号=d.采购订单行号 THEN 0
+                                              WHEN x.采购单号=d.采购单号 THEN 1 ELSE 2 END,
                                          i.id DESC) ins
                   /* 检验数据记录(QC_INSP_REC / JYSJ):2026-11-20 用户口径「和来料检验单作为并列关系的指向采购入库单」。
                      一单多物料时各建一张记录 ⇒ 按(来料检验单号, 物料编码)取最靠前的一张;
@@ -337,6 +345,7 @@ public class QcFlowService {
                                      FROM dbo.qc_insp_rec a
                                     WHERE route.自制采购=0 AND ISNULL(a.asp_cancel,'N') <> 'Y'
                                       AND a.来料检验单号 = ins.检验单号
+                                      AND (ISNULL(a.物料批次,N'')=ins.检验批次 OR ISNULL(a.物料批次,N'')=N'')
                                       AND (ISNULL(a.物料编码, N'') = d.物料编码 OR ISNULL(a.物料编码, N'') = N'')
                                    UNION ALL
                                    SELECT a.id,a.单据编号,a.单据日期,a.检验结论,a.物料编码,a.不合格品处理单号,a.不合格数量

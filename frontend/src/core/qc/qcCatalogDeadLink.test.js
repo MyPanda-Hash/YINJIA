@@ -79,6 +79,14 @@ test('目录纸面接线:红标 + 常驻原因 + 完成先弹原因 + 完成按�
   assert.match(SHEET, /class="cs-dead-note"/)
 })
 
+test('两个目录的检验单和记录各按自己的已审核布尔值变绿，作废侧优先显示红标', () => {
+  assert.ok(SHEET.includes("INSP_APPROVED: '检验单已审核'"))
+  assert.ok(SHEET.includes("REC_APPROVED: '检验数据记录已审核'"))
+  assert.match(SHEET, /row\[K\.INSP_APPROVED\] === true && !isDeadInsp\(row\).*{{ inspectionLabel\(row\) }}/)
+  assert.match(SHEET, /row\[K\.REC_APPROVED\] === true && !isDeadRec\(row\).*{{ row\[K\.REC\] }}/)
+  assert.match(SHEET, /\.cs-no-text\.is-approved\s*\{\s*color: #1a7f37;/)
+})
+
 test('检验报告纸面:关联检验单已作废 → 常驻提示条(记录保留)', () => {
   assert.match(REC_SHEET, /fetchQcDocStatus\('QC_INSP', no\)/)
   assert.match(REC_SHEET, /class="qr-dead-note no-print"/)

@@ -26,30 +26,34 @@ public class SampleDocNoTest {
         String day = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
         String base = "ZL" + day;
         store.docs.add("lily" + day + "21");
-        equal(base + "01", numbers.previewUserDay("SPW", "lily"));
+        equal(base + "01", numbers.previewUserDay("SPW", "lily", false));
         equal(0, store.pool.size());
-        equal(base + "01", numbers.nextUserDay("SPW", "lily"));
+        equal(base + "01", numbers.nextUserDay("SPW", "lily", false));
         equal("lily", store.pool.get(base + "01"));
-        equal(base + "02", numbers.nextUserDay("SPW", "other"));
-        equal("XTGLY" + day + "01", numbers.previewUserDay("SPW", "admin"));
+        equal(base + "02", numbers.nextUserDay("SPW", "other", false));
+        equal("XTGLY" + day + "01", numbers.previewUserDay("SPW", "admin", false));
         for (String account : List.of("missing", "blank")) {
             try {
-                numbers.nextUserDay("SPW", account);
+                numbers.nextUserDay("SPW", account, false);
                 throw new AssertionError("缺少姓名时不能把账号当姓名发号");
             } catch (IllegalArgumentException expected) {
                 equal("请先维护用户真实姓名，再生成样品单号", expected.getMessage());
             }
         }
         equal(2, store.pool.size());
+        equal(base + "F01", numbers.previewUserDay("SPN132", "lily", true));
+        equal(base + "F01", numbers.nextUserDay("SPN132", "lily", true));
+        equal(base + "F02", numbers.nextUserDay("SPN132", "other", true));
+        equal(base + "03", numbers.previewUserDay("SPW", "other", false));
         store.pool.put("ZL-" + LocalDate.now() + "-09", "legacy");
-        equal(base + "10", numbers.previewUserDay("SPW", "other"));
+        equal(base + "10", numbers.previewUserDay("SPW", "other", false));
         store.docs.add(base + "99");
-        equal(base + "100", numbers.nextUserDay("SPW", "other"));
+        equal(base + "100", numbers.nextUserDay("SPW", "other", false));
         try (var workers = Executors.newFixedThreadPool(4)) {
             List<Future<String>> issued = new ArrayList<>();
             for (int i = 0; i < 8; i++) {
                 String account = i % 2 == 0 ? "lily" : "other";
-                issued.add(workers.submit(() -> numbers.nextUserDay("SPW", account)));
+                issued.add(workers.submit(() -> numbers.nextUserDay("SPW", account, false)));
             }
             Set<String> unique = new HashSet<>();
             for (var future : issued) unique.add(future.get());
@@ -77,7 +81,7 @@ public class SampleDocNoTest {
             String base = args[0].toString();
             equal(base + "%", args[1]);
             Set<String> source = sql.contains("FROM s_allno") ? pool.keySet() : docs;
-            return type.cast(source.stream().filter(no -> no.startsWith(base))
+            return type.cast(source.stream().filter(no -> no.startsWith(base) && no.substring(base.length()).matches("[0-9]+"))
                     .mapToInt(no -> Integer.parseInt(no.substring(base.length()))).max().orElse(0));
         }
 
@@ -88,7 +92,7 @@ public class SampleDocNoTest {
 
         @Override public int update(String sql, Object... args) {
             if (!sql.startsWith("INSERT INTO s_allno")) throw new AssertionError(sql);
-            equal("SPW", args[2]);
+            equal(args[1].toString().contains("F") ? "SPN132" : "SPW", args[2]);
             equal(LocalDate.now().toString(), args[3]);
             equal(null, pool.putIfAbsent(args[1].toString(), args[4].toString()));
             return 1;

@@ -1,7 +1,7 @@
 <template>
   <!-- ═══════════════════════════════════════════════════════════════════
-       来料品质·**待检验目录**(QC_CATALOG)—— 纸张式控制列表(**不可手工编辑**,只读呈现)
-       数据来源:检验单生单(暂收单→来料检验单)时按明细物料自动生成,检测物料类别取自商品档案「所属类别」;
+       外购、自制待检验目录共用纸面和行操作，后端按目录单号隔离两类采购记录。
+       数据来源:检验单生单(暂收单→来料检验单)时按检验明细逐行生成,检测物料类别取自商品档案「所属类别」;
        数量=检验单送检数量+单位;批次号靠回填;每行带 检验单号 与 检验数据记录单号(数据挂靠键)。
        行上动作:「完成」(校验挂靠单据已审批→已完成检验+是否合格)/「删除记录」(挂靠单据还在时拒绝)。
        2026-12-02 用户口径:「合不合格用标准库来维护。可以增加,并且是必填才能完成。」
@@ -11,14 +11,12 @@
 
        2026-11-11 用户口径:「已经完成检验的就不用显示了,现在这个检验目录,改名成待检验目录,
        只需要待检验的数据。」⇒ 本纸面**只渲染 检验状态≠已完成检验 的行**(pendingRows);
-       已完成的那些不再在这里(它们进「检验数据汇总表（外部来料）」QC_INSP_REC_DETAIL 查),
-       对应的「取消完成」也一并搬到那张表的行内动作(见 PanelxList 的 qcCatalogReopen)。
-       库与 qc_catalog_detail 仍保留全部行,不是删数据 —— 面板编码 QC_CATALOG 也一个字节没动。
+       已完成行可在对应的检验数据汇总表查询和取消完成。
        ═══════════════════════════════════════════════════════════════════ -->
   <div class="catalog-sheet">
     <!-- ① 标题 -->
     <div class="cs-titlerow">
-      <div class="cs-title">{{ tt('待检验目录') }}</div>
+      <div class="cs-title">{{ tt(catalog.title) }}</div>
     </div>
 
     <!-- ② 数据定位条(2026-11-12):本面板全部行都在同一张目录单里 ⇒ 查询=在行里定位 -->
@@ -33,7 +31,13 @@
 
     <!-- ③ 控制表(两行表头:物料层四列各占两行,检验记录目录跨其后六列) -->
     <div class="cs-scroll">
-      <table class="cs-table">
+      <table ref="catalogTable" class="cs-table">
+        <!-- 固定布局只从第一行推算列宽，分组下的单号列需通过 colgroup 预留空间。 -->
+        <colgroup>
+          <col span="4">
+          <col v-for="c in catalogCols" :key="c.key" :class="colClass(c.key)">
+          <col class="no-print">
+        </colgroup>
         <thead>
           <tr>
             <th class="c-cat" rowspan="2">{{ tt('检测物料类别') }}</th>
@@ -43,7 +47,7 @@
             <th class="c-spec" rowspan="2">{{ tt('规格型号') }}</th>
             <th class="c-group" :colspan="catalogCols.length">{{ tt('检验记录目录') }}</th>
             <!-- 操作列表头:列内是行按钮,表头无内容 —— 去边框/底色(视觉上不出现空框),保留单元格以稳定列宽 -->
-            <th class="c-op c-op-plain" :rowspan="2"></th>
+            <th class="c-op c-op-plain no-print" :rowspan="2"></th>
           </tr>
           <tr>
             <th v-for="c in catalogCols" :key="c.key" :class="colClass(c.key)">{{ tt(c.label) }}</th>
@@ -71,14 +75,14 @@
             <td class="c-qty">{{ row[K.QTY] || '' }}</td>
             <td class="c-status">
               <span class="cs-status-tag" :class="row[K.STATUS] === QC_STATUS_DONE ? 'done' : 'doing'">
-                {{ row[K.STATUS] || '—' }}
+                {{ row[K.STATUS] ? tt(row[K.STATUS]) : '—' }}
               </span>
             </td>
-            <td class="c-ok">{{ row[K.OK] || '' }}</td>
+            <td class="c-ok">{{ row[K.OK] ? tt(row[K.OK]) : '' }}</td>
             <!-- 检验单号:查看详情 + 跳转;挂靠单据已作废(2026-12-11)⇒ 旁边挂红标,悬停/点「完成检验」给原因 -->
             <td class="c-no">
               <span v-if="row[K.INSP]" class="cs-no-cell">
-                <span class="cs-no-text">{{ row[K.INSP] }}</span>
+                <span class="cs-no-text" :class="{ 'is-approved': row[K.INSP_APPROVED] === true && !isDeadInsp(row) }">{{ inspectionLabel(row) }}</span>
                 <span v-if="isDeadInsp(row)" class="cs-dead-tag" :title="deadReason(row)">{{ tt('已作废') }}</span>
                 <span class="cs-link no-print" :title="tt('查看该检验单详情')" @click.stop="openDoc(row[K.INSP], 'QC_INSP', row)">📄</span>
                 <span class="cs-link no-print" :title="tt('跳转到该检验单')" @click.stop="gotoDoc(row[K.INSP], 'QC_INSP')">↗</span>
@@ -88,14 +92,14 @@
             <!-- 检验数据记录单号(数据挂靠键):查看详情 + 跳转;记录本身不删,作废时同样给红标与原因 -->
             <td class="c-no">
               <span v-if="row[K.REC]" class="cs-no-cell">
-                <span class="cs-no-text">{{ row[K.REC] }}</span>
+                <span class="cs-no-text" :class="{ 'is-approved': row[K.REC_APPROVED] === true && !isDeadRec(row) }">{{ row[K.REC] }}</span>
                 <span v-if="isDeadRec(row)" class="cs-dead-tag" :title="deadReason(row)">{{ tt('已作废') }}</span>
-                <span class="cs-link no-print" :title="tt('查看该检验数据记录详情')" @click.stop="openDoc(row[K.REC], 'QC_INSP_REC', row)">📄</span>
-                <span class="cs-link no-print" :title="tt('跳转到该检验数据记录')" @click.stop="gotoDoc(row[K.REC], 'QC_INSP_REC')">↗</span>
+                <span class="cs-link no-print" :title="tt('查看该检验数据记录详情')" @click.stop="openDoc(row[K.REC], catalog.reportPanel, row)">📄</span>
+                <span class="cs-link no-print" :title="tt('跳转到该检验数据记录')" @click.stop="gotoDoc(row[K.REC], catalog.reportPanel)">↗</span>
               </span>
               <span v-else class="cs-cell-text">—</span>
             </td>
-            <!-- 行操作:完成检验 / 删除记录(「修改/取消完成」在检验数据汇总表（外部来料）的行内) -->
+            <!-- 行操作:完成检验 / 删除记录。取消完成在对应的检验数据汇总表中。 -->
             <td class="c-op no-print">
               <span
                 class="cs-act"
@@ -125,8 +129,7 @@
 
     <!-- ③ 页签脚注(原表第16行)+ 只读说明(「修改记录」入口已移至右侧竖排按钮栏) -->
     <div class="cs-note">
-      <div>{{ tt('输入批次号后点击批次号可查阅详细或者新增检验') }}</div>
-      <div class="cs-note-sub">{{ tt('目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。') }}</div>
+      <div class="cs-note-sub">{{ tt(catalog.note) }}</div>
     </div>
 
     <QcCatalogCompleteDialog ref="completeDialog" :fields="fields" :submit="callCatalog" />
@@ -168,9 +171,12 @@ import { usePanelRuntime } from '@core/panel-runtime'
 import QcCatalogCompleteDialog from './QcCatalogCompleteDialog.vue'
 import { fetchCatalogDeadLinks } from '@core/qc/qcCatalogApi'
 import { deadOf, deadReasonOf, indexDeadLinks } from '@core/qc/qcCatalogDeadLinks'
+import { SELF_PURCHASE_PATH } from '@core/qc/qcSelfRecDetail'
 import {
+  QC_CATALOGS,
   QC_CATALOG_COLUMNS,
   QC_STATUS_DONE,
+  inspectionLabel,
   exportHeaderRow,
   exportRow,
 } from '@core/qc/qcCatalogColumns'
@@ -187,9 +193,12 @@ const K = Object.freeze({
   OK: '是否合格',
   INSP: '检验单号',
   REC: '检验数据记录单号',
+  INSP_APPROVED: '检验单已审核',
+  REC_APPROVED: '检验数据记录已审核',
 })
 
 const props = defineProps({
+  panelCode: { type: String, required: true, validator: value => Object.hasOwn(QC_CATALOGS, value) },
   head: { type: Object, required: true },
   fields: { type: Array, default: () => [] },
   editable: { type: Boolean, default: false },
@@ -198,6 +207,8 @@ const emit = defineEmits(['dirty'])
 
 const engine = usePanelRuntime()
 const router = useRouter()
+const catalog = computed(() => QC_CATALOGS[props.panelCode])
+const catalogTable = ref(null)
 
 /** 表体列(第3类 检验记录目录 的叶子列) */
 const catalogCols = computed(() => QC_CATALOG_COLUMNS.filter((c) => c.group === '检验记录目录'))
@@ -212,7 +223,7 @@ const items = computed(() => {
  * 待检验行(2026-11-11 用户口径「已经完成检验的就不用显示了…只需要待检验的数据」):
  * 只留 检验状态 ≠ 已完成检验 的行;状态为空的行也算待检验(老数据没填状态)。
  * ⚠ 只是**前端过滤**,qc_catalog_detail 一行不删 —— 已完成的记录在
- * 「检验数据汇总表（外部来料）」(QC_INSP_REC_DETAIL)里查,「取消完成」也在那张表的行内。
+ * 对应的检验数据汇总表里查询和取消完成。
  */
 const pendingRows = computed(() => (items.value || []).filter((r) => r?.[K.STATUS] !== QC_STATUS_DONE))
 
@@ -235,7 +246,7 @@ const matchedRows = computed(() => {
     .filter(([, v]) => v !== '')
   if (!conds.length) return rows
   return rows.filter((r) => conds.every(([k, v]) =>
-    String(r?.[k] ?? '').toLowerCase().includes(v.toLowerCase())))
+    String((k === K.INSP ? inspectionLabel(r) : r?.[k]) ?? '').toLowerCase().includes(v.toLowerCase())))
 })
 /** 第一条命中行(定位后闪一下,让人一眼看到落点) */
 const flashRowId = ref(null)
@@ -269,7 +280,7 @@ async function applyLocate(conds) {
   const first = displayRows.value.find((r) => r?.id != null)
   if (first) {
     flashRowId.value = first.id
-    const el = document.querySelector(`.cs-table tbody tr[data-row-id="${first.id}"]`)
+    const el = catalogTable.value?.querySelector(`tbody tr[data-row-id="${first.id}"]`)
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center' })
     setTimeout(() => { flashRowId.value = null }, 1600)
   }
@@ -369,7 +380,7 @@ function openComplete(row) {
 async function callCatalog(buttonName, payload) {
   try {
     const res = await engine.callButton({
-      panelCode: 'QC_CATALOG',
+      panelCode: props.panelCode,
       buttonName,
       formData: { 编号: props.head['单据编号'], ...payload },
       buttonParam: {},
@@ -413,7 +424,7 @@ async function openDoc(no, panel, row) {
   docNo.value = no
   docPanel.value = panel
   docRow.value = row || null
-  docTitle.value = (panel === 'QC_INSP_REC' ? tt('检验数据记录') : tt('来料检验单')) + ' ' + no
+  docTitle.value = (panel === 'QC_INSP' ? tt('来料检验单') : tt(catalog.value.reportTitle)) + ' ' + no
   docDetail.value = null
   docVisible.value = true
   docLoading.value = true
@@ -425,7 +436,7 @@ async function openDoc(no, panel, row) {
     docDetail.value = {
       head: Object.entries(head)
         .filter(([k, v]) => !['saved', '编号'].includes(k) && v !== null && v !== '' && v !== undefined)
-        .map(([k, v]) => ({ label: k, value: String(v) })),
+        .map(([k, v]) => ({ label: tt(k), value: String(v) })),
       detailFields: (tab.fields || []).map((f) => f.dataName || f.code),
       rows: fd?.detailData?.[tab.key || 'items'] || [],
     }
@@ -440,7 +451,9 @@ async function openDoc(no, panel, row) {
 function gotoDoc(no, panel) {
   if (!no) return
   docVisible.value = false
-  router.push({ path: `/panelx/list/${panel}`, query: { docNo: no } })
+  const path = panel === 'QC_INSP' && props.panelCode === 'QC_SELF_CATALOG'
+    ? SELF_PURCHASE_PATH : `/panelx/list/${panel}`
+  router.push({ path, query: { docNo: no } })
 }
 
 /** 动作后重取当前目录单(状态/是否合格/挂靠单号都已变化) */
@@ -448,7 +461,7 @@ async function reloadDoc() {
   const no = props.head['单据编号']
   if (!no) return
   try {
-    const fd = await engine.getFormDescriptor({ panelCode: 'QC_CATALOG', code: no })
+    const fd = await engine.getFormDescriptor({ panelCode: props.panelCode, code: no })
     const d = fd?.data || {}
     for (const [k, v] of Object.entries(d)) {
       if (k === 'detail') continue
@@ -457,7 +470,9 @@ async function reloadDoc() {
     const rows = fd?.detailData?.items || []
     if (props.head.detail && Array.isArray(props.head.detail.items)) props.head.detail.items = rows
     else props.head.detail = { items: rows }
-  } catch { /* 重取失败保持现状 */ }
+  } catch (e) {
+    ElMessage.error(engine.errMsg(e) || tt('查询失败'))
+  }
   await loadDeadLinks()   // 挂靠单据状态可能刚变(删了检验单/记录)⇒ 提示跟着刷新
 }
 
@@ -465,9 +480,13 @@ async function reloadDoc() {
 async function exportCatalogExcel() {
   const XLSX = await import('xlsx')
   const rows = displayRows.value || []   // 导出与纸面同序(类别整块聚合后的顺序),且只含待检验行
-  const title = '待检验目录'
-  const header = exportHeaderRow()
-  const aoa = [[title], [], header, ...rows.map((r) => exportRow(r))]
+  const title = tt(catalog.value.title)
+  const header = exportHeaderRow().map(label => tt(label))
+  const aoa = [[title], [], header, ...rows.map((r) => exportRow({
+    ...r,
+    [K.STATUS]: r[K.STATUS] ? tt(r[K.STATUS]) : '',
+    [K.OK]: r[K.OK] ? tt(r[K.OK]) : '',
+  }))]
   const ws = XLSX.utils.aoa_to_sheet(aoa)
   ws['!cols'] = QC_CATALOG_COLUMNS.map((c) => ({ wch: c.width }))
   ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: QC_CATALOG_COLUMNS.length - 1 } }]
@@ -478,7 +497,7 @@ async function exportCatalogExcel() {
     if (cell) cell.s = { font: { bold: true, sz: 11 }, alignment: { horizontal: 'center', wrapText: true }, fill: { fgColor: { rgb: 'D9ECFB' } } }
   }
   const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, title)
+  XLSX.utils.book_append_sheet(wb, ws, title.slice(0, 31))
   XLSX.writeFile(wb, `${title}-${props.head['单据编号'] || '导出'}.xlsx`)
 }
 
@@ -519,7 +538,7 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
 }
 .cs-table {
   width: 100%;
-  min-width: 1110px;
+  min-width: 1200px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -548,16 +567,16 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
 .cs-table td.c-mat { background: #eaf4fe; color: #1f5fa8; text-align: center; }
 .cs-block { display: inline-block; width: 100%; font-weight: 600; }
 .cs-cell-text { display: inline-block; width: 100%; }
-.c-cat { width: 110px; }
-.c-mat { width: 130px; }
-.c-code { width: 110px; }
-.c-spec { width: 110px; }
-.c-batch { width: 100px; }
+.c-cat { width: 96px; }
+.c-mat { width: 106px; }
+.c-code { width: 104px; }
+.c-spec { width: 104px; }
+.c-batch { width: 96px; }
 .c-qty { width: 80px; }
-.c-status { width: 104px; text-align: center; }
-.c-ok { width: 76px; text-align: center; }
-.c-no { width: 150px; }
-.c-op { width: 132px; text-align: center; }
+.c-status { width: 100px; text-align: center; }
+.c-ok { width: 72px; text-align: center; }
+.c-no { width: 172px; }
+.c-op { width: 122px; text-align: center; }
 /* 操作列表头:无内容 → 无框无底色(用户口径:把没数据的空框去掉),仍占列以稳住固定布局 */
 .cs-table th.c-op-plain {
   border: none;
@@ -570,6 +589,7 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
 .cs-status-tag.done { background: #e8f7ee; color: #1a7f37; border: 1px solid #b7e3c6; }
 .cs-no-cell { display: flex; align-items: center; gap: 2px; }
 .cs-no-text { flex: 1; word-break: break-all; }
+.cs-no-text.is-approved { color: #1a7f37; font-weight: 600; }
 .cs-link { flex: none; cursor: pointer; font-size: 12px; opacity: 0.45; }
 .cs-link:hover { opacity: 1; }
 .cs-act {
@@ -640,15 +660,20 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
   }
   body.approval-printing .catalog-sheet {
     visibility: visible !important; position: absolute !important; top: 0 !important; left: 0 !important;
-    width: 100% !important; max-width: none !important; margin: 0 !important;
+    width: 100% !important; min-width: 0 !important; max-width: none !important; margin: 0 !important;
     border: 1px solid #8a8a8a !important; box-shadow: none !important;
     -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
   }
   body.approval-printing .catalog-sheet * {
     -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
   }
+  body.approval-printing .catalog-sheet .no-print { display: none !important; }
   body.approval-printing .cs-scroll { overflow: visible !important; max-height: none !important; }
   body.approval-printing .cs-table { min-width: 100% !important; }
+  body.approval-printing .cs-table th { position: static; width: auto; }
+  body.approval-printing .cs-table col { width: auto; }
+  body.approval-printing .cs-table tr { break-inside: avoid; }
+  body.approval-printing .cs-status-tag { white-space: normal; }
   body.approval-printing .cs-table th, body.approval-printing .cs-table td {
     font-size: 10px !important; padding: 1px 2px !important; height: auto !important;
   }

@@ -21,7 +21,17 @@ for (const [paper, w, h] of [['75x100', 75, 100], ['100x75', 100, 75]]) {
       assert.ok(Math.abs(height * 25.4 / 72 - h) < 0.01)
     }
     const streams = [...data.matchAll(/\nstream\n([\s\S]*?)\nendstream/g)].slice(0, 4)
-      .map(m => inflateSync(Buffer.from(m[1], 'latin1')).toString().replace(/^[\s\S]*?(?=[\d.]+ [\d.]+ [\d.]+ -[\d.]+ re)/, ''))
+      .map(m => inflateSync(Buffer.from(m[1], 'latin1')).toString())
+      .map(content => {
+        assert.doesNotMatch(content, / cm$/m)
+        const frame = content.match(/([\d.]+) ([\d.]+) ([\d.]+) -([\d.]+) re/)
+        const [, left, top, width, height] = frame.map(v => Number(v) * 25.4 / 72)
+        assert.ok(Math.abs(width - (w - 6) * 0.97) < 0.01)
+        assert.ok(Math.abs(height - (h - 6) * 0.97) < 0.01)
+        assert.ok(Math.abs(left * 2 + width - w) < 0.01)
+        assert.ok(Math.abs(top * 2 - height - h) < 0.01)
+        return content.replace(/^[\s\S]*?(?=[\d.]+ [\d.]+ [\d.]+ -[\d.]+ re)/, '')
+      })
     assert.equal(streams[0], streams[1])
     assert.notEqual(streams[1], streams[2])
     assert.equal(streams[0], streams[3])
@@ -34,7 +44,8 @@ for (const [paper, w, h] of [['75x100', 75, 100], ['100x75', 100, 75]]) {
       assert.match(page, /\nf\b/)
     }
     assert.match(data, /\/FontFile2/)
-    assert.match(data, /\/PrintScaling \/None/)
+    if (w < h) assert.doesNotMatch(data, /\/PrintScaling \/None/)
+    else assert.match(data, /\/PrintScaling \/None/)
     assert.match(data, /\/PickTrayByPDFSize true/)
     assert.doesNotMatch(data, /supplierPrint|\/URI\b|\/Subtype \/Image/)
   })

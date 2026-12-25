@@ -1,13 +1,11 @@
 /**
  * qcSelfInsp.test.js — 「自制物料检验 → 检验数据记录（自制）」（QC_SELF_INSP_REC）前端口径的回归闸。
  *
- * 契约唯一真源:`_scratch/selfmade-insp-20261204/SPEC.md` §4(前端)。本文件钉住四件事:
- *   ① 纸面抬头 `QC_SELF_INSP_REC_HEAD_ROWS` = 5 行 × 2 对(来料那份 4 行一字不动);
+ *   ① 采购自制报告复用来料报告，历史制程保留五行旧抬头。
  *   ② 数量校验 `validateSelfInspQty` 的规则(空值跳过 / 负数 / 合格>送检 / 合格+不合格>送检);
  *   ③ 菜单入口与来料、自制顺序见 business/qualityFieldReview.test.js;
  *   ④ 页面接线:`PanelxList` 按面板码复用同一份纸面并传 `variant`;`QcInspRecSheet` 有 self 分支
- *      (抬头行集 / 制程记录+入库单号链接 / 不合格品处理单跳 QC_BHZ / 主批次→物料批次 / 打开即带入 /
- *      三数量校验),且**来料 incoming 的既有实现一个字节没动**;
+ *      (检验单和入库单链接 / 不合格品处理单跳 QC_BHZ / 打开即带入 / 三数量校验)。
  *   ⑤ 默认值(`docDefaults`)与 `SelfmadeEntry` 的 `?docNo=` 直达、`en.js` 新文案译名。
  */
 import { test } from 'node:test'
@@ -17,6 +15,9 @@ import { readFileSync } from 'node:fs'
 import {
   QC_INSP_REC_HEAD_ROWS,
   QC_SELF_INSP_REC_HEAD_ROWS,
+  QC_PURCHASE_SELF_HEAD_ROWS,
+  purchaseHeadValue,
+  receiptNumbers,
 } from './qcInspRecColumns.js'
 import { SELF_INSP_QTY_MSG, qtyNum, validateSelfInspQty, selfInspQtyIssue, selfInspQtyIssueText } from './qcSelfInspQty.js'
 import { applyDocDefaults, lockedPersonLabel } from '../panel/docDefaults.js'
@@ -28,8 +29,31 @@ const EN = readFileSync(new URL('../../i18n/locales/en.js', import.meta.url), 'u
 
 /* ══════════════════ ① 抬头行集 ══════════════════ */
 
-test('自制抬头 = 5 行 × 2 对,顺序与 SPEC §4.2 一致', () => {
-  assert.equal(QC_SELF_INSP_REC_HEAD_ROWS.length, 5, '自制抬头 5 行')
+test('自制采购共用来料报告抬头，规格整行，检验日期可编辑，数量由检验单同步', () => {
+  const rows = QC_PURCHASE_SELF_HEAD_ROWS
+  const labels = table => table.map(row => row.map(cell => cell.label))
+  assert.deepEqual(labels(rows), labels(QC_INSP_REC_HEAD_ROWS))
+  assert.ok(!rows.flat().some(c => ['合格数量', '不合格数量'].includes(c.key)))
+  assert.equal(rows[2][0].colspan, 3)
+  assert.equal(rows[1][1].key, '送检数量')
+  assert.deepEqual(rows.flat().filter(cell => !cell.locked).map(cell => cell.key), ['检验日期'])
+  assert.equal(QC_INSP_REC_HEAD_ROWS[1][1].key, '来料数量')
+  assert.equal(QC_INSP_REC_HEAD_ROWS[2][0].locked, undefined)
+  const head = Object.freeze({ 送检数量: 12.5, 计量单位: 'kg', 合格数量: 0, 规格型号: '净水器 A-1' })
+  assert.equal(purchaseHeadValue(head, '送检数量'), '12.5kg')
+  assert.equal(purchaseHeadValue(head, '合格数量'), 0)
+  assert.equal(purchaseHeadValue(head, '规格型号'), '净水器 A-1')
+  assert.equal(purchaseHeadValue({ 计量单位: '件' }, '送检数量'), '')
+  assert.equal(purchaseHeadValue({ 送检数量: 0, 计量单位: '件' }, '送检数量'), '0件')
+})
+
+test('同一批次多张入库单按独立单号跳转，去掉空号、重复号', () => {
+  assert.deepEqual(receiptNumbers(' PI-1,PI-2，PI-1、 PI-3 '), ['PI-1', 'PI-2', 'PI-3'])
+  assert.deepEqual(receiptNumbers(null), [])
+})
+
+test('历史制程报告保留批次信息，移除合格和不合格数量', () => {
+  assert.equal(QC_SELF_INSP_REC_HEAD_ROWS.length, 4, '自制抬头 4 行')
   for (const row of QC_SELF_INSP_REC_HEAD_ROWS) {
     assert.equal(row.length, 2, '每行两对(标签|值)')
     for (const cell of row) {
@@ -41,7 +65,6 @@ test('自制抬头 = 5 行 × 2 对,顺序与 SPEC §4.2 一致', () => {
     '物料名称', '主批次',
     '物料编码', '物料批次',
     '检验日期', '送检数量',
-    '合格数量', '不合格数量',
     '文件编码', '检验依据',
   ])
   // 锁定的三格:物料批次(由主批次联动带入)+ 文件编码/检验依据(从来料检验要求带入,不许手改)
@@ -49,7 +72,7 @@ test('自制抬头 = 5 行 × 2 对,顺序与 SPEC §4.2 一致', () => {
   for (const k of ['物料批次', '文件编码', '检验依据']) {
     assert.equal(byKey.get(k)?.locked, true, `${k} 必须 locked(只显示文本、不给输入框)`)
   }
-  for (const k of ['物料名称', '主批次', '物料编码', '检验日期', '送检数量', '合格数量', '不合格数量']) {
+  for (const k of ['物料名称', '主批次', '物料编码', '检验日期', '送检数量']) {
     assert.equal(byKey.get(k)?.locked, undefined, `${k} 要能填/能选,不要顺手全锁了`)
   }
   // 自制纸面没有来料概念
@@ -65,8 +88,8 @@ test('来料抬头 5 行(2026-12-08 加「规格型号」整宽一行)—— 自
     '物料名称', '来料日期', '物料编码', '来料数量', '规格型号',
     '物料批次', '文件编码', '检验日期', '检验依据',
   ])
-  // 规格型号只进「来料」抬头;自制那份(QC_SELF_INSP_REC)不受影响、仍是 5 行 × 2 对
-  assert.equal(QC_SELF_INSP_REC_HEAD_ROWS.length, 5)
+  // 历史制程报告沿用旧纸面
+  assert.equal(QC_SELF_INSP_REC_HEAD_ROWS.length, 4)
   assert.ok(!QC_SELF_INSP_REC_HEAD_ROWS.flat().some((c) => c.key === '规格型号'))
   assert.notEqual(QC_SELF_INSP_REC_HEAD_ROWS, QC_INSP_REC_HEAD_ROWS)
   assert.notDeepEqual(QC_SELF_INSP_REC_HEAD_ROWS, QC_INSP_REC_HEAD_ROWS)
@@ -150,14 +173,14 @@ test('QcInspRecSheet:variant prop 默认 incoming,抬头行集走 computed headR
   assert.match(SHEET, /variant: \{ type: String, default: 'incoming' \}/,
     'variant 必须可选且默认 incoming(来料调用方不用改)')
   assert.match(SHEET, /const isSelf = computed\(/, 'self 分支要有唯一判据')
-  assert.match(SHEET, /import \{[\s\S]{0,200}QC_SELF_INSP_REC_HEAD_ROWS[\s\S]{0,400}\} from '@core\/qc\/qcInspRecColumns'/,
+  assert.match(SHEET, /import \{[^}]*QC_SELF_INSP_REC_HEAD_ROWS[^}]*QC_PURCHASE_SELF_HEAD_ROWS[^}]*\} from '@core\/qc\/qcInspRecColumns'/,
     '自制抬头必须来自 qcInspRecColumns 的唯一真源')
   assert.ok(SHEET.includes('if (!isSelf.value) return QC_INSP_REC_HEAD_ROWS'))
-  assert.ok(SHEET.includes('if (!purchaseSelf.value) return QC_SELF_INSP_REC_HEAD_ROWS'))
-  assert.ok(SHEET.includes('purchaseLocked(cell.key) ? { ...cell, locked: true } : cell'))
-  assert.ok(SHEET.includes("new Set(['物料编码', '物料名称', '主批次', '物料批次', '送检数量', '合格数量', '不合格数量'])"))
-  assert.ok(SHEET.includes("if (purchaseSelf.value) return router.push({ path: '/panelx/list/PURCHASE_IN'"))
-  assert.ok(SHEET.includes('if (purchaseSelf.value) return router.push({ path: SELF_PURCHASE_PATH'))
+  assert.ok(SHEET.includes('return purchaseSelf.value ? QC_PURCHASE_SELF_HEAD_ROWS : QC_SELF_INSP_REC_HEAD_ROWS'))
+  assert.ok(SHEET.includes('purchaseSelf ? purchaseHeadValue(head, cell.key)'))
+  assert.ok(SHEET.includes('const purchaseSelf = computed(() => isSelf.value && !historicalSelf.value)'), '空白纸面也沿用来料版式')
+  assert.ok(SHEET.includes('props.editable && !historicalSelf.value'))
+  assert.ok(SHEET.includes('if (request !== carryRequest) return 0'))
   // 模板真的用 headRows(不再是硬编码来料那套)
   assert.match(SHEET, /v-for="\(pair, ri\) in headRows"/, '抬头渲染必须走 headRows')
   assert.ok(!/v-for="\(pair, ri\) in QC_INSP_REC_HEAD_ROWS"/.test(SHEET),
@@ -165,24 +188,22 @@ test('QcInspRecSheet:variant prop 默认 incoming,抬头行集走 computed headR
 })
 
 test('QcInspRecSheet:self 专属接线(链接/联动/带入/校验),来料分支保持原样', () => {
-  // 标题右侧:自制 → 制程记录(来源单号) + 入库单号
+  // 标题右侧自制采购只打开 QC_INSP，历史制程号保留文本。
   assert.match(SHEET, /const srcNo = computed\(\(\) => String\(props\.head\?\.\['来源单号'\]/,
     '自制要读 来源单号')
-  assert.match(SHEET, /tabsStore\.open\(\{ path: '\/rd\/selfmadeEntry', title: tt\('制程记录录入'\), query: \{ docNo: no \} \}\)/,
-    '制程记录链接先把 docNo 登记到页签(自定义页页签身份不含 query,否则切走再回来会丢单号)')
-  assert.match(SHEET, /router\.push\(\{ path: '\/rd\/selfmadeEntry', query: \{ docNo: no \} \}\)/,
-    '制程记录链接要带 ?docNo= 直达 SelfmadeEntry')
-  assert.match(SHEET, /const inboundNo = computed\(\(\) => String\(props\.head\?\.\['入库单号'\]/,
-    '自制要读 入库单号')
-  assert.match(SHEET, /router\.push\(\{ path: '\/panelx\/list\/FINISH_IN', query: \{ docNo: inboundNo\.value \} \}\)/,
-    '入库单号链接要跳产成品入库单 FINISH_IN')
-  assert.match(SHEET, /v-if="isSelf" class="qr-doclinks no-print"/, '自制链接组只在 self 渲染且打印不出现')
-  assert.match(SHEET, /v-if="inboundNo" class="qr-doclink-in"/, '有入库单号才显示那条链接')
+  assert.ok(SHEET.includes("if (isSelf.value) return purchaseSelf.value ? srcNo.value : ''"))
+  assert.ok(SHEET.includes("path: purchaseSelf.value ? SELF_PURCHASE_PATH : '/panelx/list/QC_INSP', query: { docNo: inspNo.value }"))
+  assert.doesNotMatch(SHEET, /\/rd\/selfmadeEntry|\/QC_SELF_INSP\b/)
+  assert.ok(SHEET.includes("receiptNumbers(props.head?.['入库单号'])"))
+  assert.ok(SHEET.includes("purchaseSelf.value ? '/panelx/list/PURCHASE_IN' : '/panelx/list/FINISH_IN'"))
+  assert.ok(SHEET.includes('class="qr-doclinks no-print"'))
+  assert.ok(SHEET.includes('v-for="no in inboundNos"'))
+  assert.ok(SHEET.includes('@click="gotoInbound(no)"'))
 
   // 不合格品处理单:自制跳 QC_BHZ,来料保持 QC_TC_IN
   assert.match(SHEET, /path: isSelf\.value \? '\/panelx\/list\/QC_BHZ' : '\/panelx\/list\/QC_TC_IN'/,
     '不合格品处理单按变体分流')
-  assert.match(SHEET, /path: '\/panelx\/list\/QC_INSP'/, '来料的 来料检验单 链接保持不动')
+  assert.match(SHEET, /: '\/panelx\/list\/QC_INSP'/, '来料的 来料检验单 链接保持不动')
 
   // 主批次 → 物料批次联动
   assert.match(SHEET, /props\.head\?\.\['主批次'\]/, '要是 watch 主批次')

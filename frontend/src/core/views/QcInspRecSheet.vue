@@ -12,19 +12,16 @@
          这里只负责把它渲染成一条可点的链接 —— 点它切到该检验单并定位;打印不出现(no-print)。 -->
     <div class="qr-titlerow">
       <div class="qr-title">{{ tt('检验报告') }}</div>
-      <!-- 标题右侧关联单据链接(绝对定位,不参与居中排版;打印不出现 no-print):
-           · 来料(incoming):「来料检验单 <单号>」→ QC_INSP(2026-10-19 用户口径 task 6);
-           · 自制按来源跳采购检验或历史制程，入库按同一来源分流。 -->
-      <div v-if="isSelf" class="qr-doclinks no-print">
-        <div v-if="srcNo" class="qr-doclink-in" :title="purchaseSelf ? tt('跳转到该检验单') : tt('跳转到该制程记录')" @click="gotoSrc">
-          ⧉ {{ purchaseSelf ? tt('来料检验单（自制）') : tt('制程记录') }} {{ srcNo }}
-        </div>
-        <div v-if="inboundNo" class="qr-doclink-in" :title="purchaseSelf ? tt('跳转到该采购入库单') : tt('跳转到该产成品入库单')" @click="gotoInbound">
-          ⧉ {{ tt('入库单号') }} {{ inboundNo }}
-        </div>
-      </div>
-      <div v-else-if="inspNo" class="qr-doclink no-print" :title="tt('跳转到该来料检验单')" @click="gotoInsp">
-        ⧉ {{ tt('来料检验单') }} {{ inspNo }}
+      <!-- 采购来源统一回到来料检验单。旧制程号仅供核对，不能从此处再发起制程录入。 -->
+      <div v-if="inspNo || isSelf" class="qr-doclinks no-print">
+        <button v-if="inspNo" type="button" class="qr-doclink" :title="tt('跳转到该来料检验单')" @click="gotoInsp">
+          ⧉ {{ tt('来料检验单') }} {{ inspNo }}
+        </button>
+        <span v-else-if="srcNo">{{ tt('制程记录') }} {{ srcNo }}</span>
+        <button v-for="no in inboundNos" :key="no" type="button" class="qr-doclink"
+                :title="purchaseSelf ? tt('跳转到该采购入库单') : tt('跳转到该产成品入库单')" @click="gotoInbound(no)">
+          ⧉ {{ tt('入库单号') }} {{ no }}
+        </button>
       </div>
     </div>
 
@@ -38,9 +35,7 @@
       —— {{ tt('本记录保留，不影响查看/打印；该批在待检验目录中无法完成检验。') }}
     </div>
 
-    <!-- ② 抬头(标签/值 两对一行;来料 4 行 / 自制 5 行,行集见 headRows):
-         来料 incoming = QC_INSP_REC_HEAD_ROWS,自制 self = QC_SELF_INSP_REC_HEAD_ROWS
-         (2026-12-04:两面板共用本纸面,抬头行集按 variant 取,版式本身一字不改) -->
+    <!-- ② 采购自制与来料共用规格型号整行，历史制程报告保留旧抬头。 -->
     <table class="qr-head-table">
       <colgroup>
         <col class="fc-label" />
@@ -104,7 +99,7 @@
                 @input="emit('dirty')"
               />
               <!-- locked 字段(物料批次=回填批次号)即便在草稿态也只显示文本,不允许手填 -->
-              <span v-else class="qr-cell-text">{{ head[cell.key] ?? '' }}</span>
+              <span v-else class="qr-cell-text">{{ purchaseSelf ? purchaseHeadValue(head, cell.key) : (head[cell.key] ?? '') }}</span>
               <span
                 v-if="cell.key === '物料编码'"
                 class="qr-lib-btn no-print"
@@ -251,7 +246,7 @@
               <span v-else class="qr-cell-text">{{ row[K.ITEM] || '' }}</span>
               <span v-if="editable" class="qr-print-only qr-cell-text">{{ row[K.ITEM] || '' }}</span>
             </td>
-            <td class="c-std" :title="row[K.STD] || ''">
+            <td class="c-std" :class="{ 'qr-edit-area': isSelf && editable }" @click="focusDetailCell" :title="row[K.STD] || ''">
               <!-- 检测标准(2026-11-11 用户口径):源文本里本来就可能有**硬换行**(Excel Alt+Enter →
                    char(10)/char(13)),而这一格原来是单行 el-input —— 换行显示不出来、超宽还被截断,
                    于是同一份数据"草稿态一行、审核后多行",看着像带入不一致。现在:
@@ -291,7 +286,7 @@
               </el-tooltip>
               <span v-if="editable" class="qr-print-only qr-cell-text qr-pre">{{ row[K.STD] || '' }}</span>
             </td>
-            <td class="c-method" :title="row[K.METHOD] || ''">
+            <td class="c-method" :class="{ 'qr-edit-area': isSelf && editable }" @click="focusDetailCell" :title="row[K.METHOD] || ''">
               <!-- 检验方法(2026-12-03 用户报「网页看不到完整内容、不能自动换行」):
                    原来是单行 el-input —— 值比格子宽时只显示前半句(要靠光标左右移才能看后半句),
                    打印更只印格子里那一截(现场纸样断在「…筛网分20」/「…第一次」)。现在与「检测标准」同款:
@@ -309,7 +304,7 @@
               <span v-else class="qr-cell-text qr-pre">{{ row[K.METHOD] || '' }}</span>
               <span v-if="editable" class="qr-print-only qr-cell-text qr-pre">{{ row[K.METHOD] || '' }}</span>
             </td>
-            <td v-for="k in resultKeys" :key="'r' + k" class="c-res" :title="row[k] || ''">
+            <td v-for="k in resultKeys" :key="'r' + k" class="c-res" :class="{ 'qr-edit-area': isSelf && editable }" @click="focusDetailCell" :title="row[k] || ''">
               <!-- 检测结果(2026-12-07):原来是单行 input —— 一行里填多个元素(如「铝:0.95 ppb 铁:…」)
                    横向被裁,看不到全文。改为多行 textarea 自动增高,按内容换行;打印由文字层印全文。 -->
               <el-input
@@ -346,7 +341,7 @@
             </td>
           </tr>
           <tr v-if="!items.length">
-            <td :colspan="resultColCount + (editable ? 5 : 4)" class="qr-empty">{{ tt('暂无检验项，点击下方按钮新增') }}</td>
+            <td :colspan="resultColCount + (editable ? 5 : 4)" class="qr-empty">{{ editable ? tt('暂无检验项，点击下方按钮新增') : tt('暂无检验项') }}</td>
           </tr>
         </tbody>
       </table>
@@ -487,7 +482,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
-import { useTabsStore } from '@/stores/tabs'
 import { errMsg } from '@core/panel-engine'
 import StdLibManager from './StdLibManager.vue'
 import QcInspReqViewDialog from './QcInspReqViewDialog.vue'
@@ -502,6 +496,9 @@ import { qcInspReqTabs, tabsOfPanel } from './qcInspReqConfig'
 import {
   QC_INSP_REC_HEAD_ROWS,
   QC_SELF_INSP_REC_HEAD_ROWS,
+  QC_PURCHASE_SELF_HEAD_ROWS,
+  purchaseHeadValue,
+  receiptNumbers,
   QC_INSP_REC_FOOT_ROWS,
   QC_INSP_REC_RESULT_KEYS,
   QC_INSP_REC_RESULT_COUNT_KEY,
@@ -545,9 +542,7 @@ const props = defineProps({
   /**
    * 纸面变体(2026-12-04 自制物料检验链路):
    *   · 'incoming'(默认)= 来料「检验数据记录」QC_INSP_REC —— **行为必须一字不变**;
-   *   · 'self'           = 「检验数据记录（自制）」QC_SELF_INSP_REC —— 抬头换成 5 行 × 2 对,
-   *     标题右侧链接改为「制程记录 / 入库单号」,主批次联动物料批次、打开即静默带入检验要求、
-   *     三数量校验(validateSelfInspQty)。
+   *   · 'self'           = 「检验数据记录（自制）」QC_SELF_INSP_REC，按采购或制程来源选用抬头。
    * 两个面板共用同一份纸面(SPEC §4.2),差异只走本 prop,不复制组件。
    */
   variant: { type: String, default: 'incoming' },
@@ -558,18 +553,20 @@ const emit = defineEmits(['dirty', 'refresh-config'])
 const isSelf = computed(() => String(props.variant || '') === 'self')
 
 const srcNo = computed(() => String(props.head?.['来源单号'] ?? '').trim())
-const purchaseSelf = computed(() => isSelf.value && isSelfPurchaseSource(srcNo.value))
-const purchaseKeys = new Set(['物料编码', '物料名称', '主批次', '物料批次', '送检数量', '合格数量', '不合格数量'])
+// 空白纸面也用来料版式。已有记录若缺少可识别的采购来源，按历史只读处理。
+const historicalSelf = computed(() => isSelf.value && !!(srcNo.value || props.head?.['单据编号'] || props.head?.['编号'])
+  && !isSelfPurchaseSource(srcNo.value))
+const purchaseSelf = computed(() => isSelf.value && !historicalSelf.value)
+const editable = computed(() => props.editable && !historicalSelf.value)
+const purchaseKeys = new Set(QC_PURCHASE_SELF_HEAD_ROWS.flat().filter(c => c.locked && !['文件编码', '检验依据'].includes(c.key)).map(c => c.key))
 function purchaseLocked(key) {
   return purchaseSelf.value && purchaseKeys.has(key)
 }
 
-/** 抬头行集:来料沿用现有常量(一字不改),自制取 2026-12-04 新增的 5 行 × 2 对 */
+/** 采购自制报告复用来料抬头，原制程报告按原版式显示。 */
 const headRows = computed(() => {
   if (!isSelf.value) return QC_INSP_REC_HEAD_ROWS
-  if (!purchaseSelf.value) return QC_SELF_INSP_REC_HEAD_ROWS
-  return QC_SELF_INSP_REC_HEAD_ROWS.map(pair => pair.map(cell =>
-    purchaseLocked(cell.key) ? { ...cell, locked: true } : cell))
+  return purchaseSelf.value ? QC_PURCHASE_SELF_HEAD_ROWS : QC_SELF_INSP_REC_HEAD_ROWS
 })
 
 /* ── 检测结果的列数(2026-11-19 可增删列)── */
@@ -640,7 +637,7 @@ function clearResultColumn(head, count, to) {
 
 /** 调整结果列数:加列即时生效;减列(从末尾减)先确认,并清空被减列已填的值 */
 async function setResultColCount(n) {
-  if (!props.editable) return
+  if (!editable.value) return
   const cur = resultColCount.value
   if (n === cur) return
   if (n < MIN_RESULT_COLS) return ElMessage.warning(tt('已是最少列数'))
@@ -658,7 +655,7 @@ async function setResultColCount(n) {
 
 /** 「＋ 新增列」(表头 / 增行条两个入口共用):到上限只提示、不改列数 */
 function addResultColumn() {
-  if (!props.editable) return
+  if (!editable.value) return
   if (resultColCount.value >= MAX_RESULT_COLS) return ElMessage.warning(tt('已是最大列数'))
   void setResultColCount(resultColCount.value + 1)
 }
@@ -667,7 +664,7 @@ function addResultColumn() {
  *  与「－」的区别:「－」只从末尾减,想删中间那一列就得靠这里。
  *  该列有已填值时先确认(数据要丢,必须问一句)。 */
 async function removeResultColumnAt(idx) {
-  if (!props.editable) return
+  if (!editable.value) return
   const n = resultColCount.value
   if (n <= MIN_RESULT_COLS) return ElMessage.warning(tt('已是最少列数'))
   const hasVal = items.value.some((r) => String(r[RESULT_KEYS[idx]] ?? '').trim() !== '')
@@ -713,7 +710,12 @@ const itemOptions = computed(() => optionsOf(K.ITEM))
 const judgeOptions = computed(() => optionsOf(K.JUDGE))
 /** 检验结论候选:来自标准库 qc.insp_verdict(2026-11-11 第二轮:只要 合格 / 不合格,没有特采),
  *  条目在「⧉ 标准库维护」里增删;`allow-create` 让老单上的历史值仍能回显/再选 */
-const verdictOptions = computed(() => optionsOf(VERDICT_KEY))
+const verdictOptions = computed(() => {
+  const options = optionsOf(VERDICT_KEY)
+  if (!isSelf.value) return options
+  // 试采只在自制报告触发生单，不改共用的来料标准库。
+  return [...options.filter(o => o.value !== '试采'), { value: '试采', label: tt('试采') }]
+})
 /** 处理意见候选:来自标准库 qc.insp_disposal(2026-11-11 用户口径「处理意见做成标准库的形式」),
  *  条目在「⧉ 标准库维护」里增删;同样允许敲新词(allow-create) */
 const disposalOptions = computed(() => optionsOf(DISPOSAL_KEY))
@@ -721,10 +723,13 @@ const disposalOptions = computed(() => optionsOf(DISPOSAL_KEY))
 /* ── 来料检验单号链接(2026-10-19 用户口径 task 6)──
    报告建单时落了「来料检验单号」(QcCatalogService.createInspRecord),这里只做跳转:
    与检验目录的「↗ 跳转到该检验单」同一套做法(router.push + ?docNo= 定位)。 */
-const inspNo = computed(() => purchaseSelf.value ? srcNo.value : String(props.head?.['来料检验单号'] ?? '').trim())
+const inspNo = computed(() => {
+  if (isSelf.value) return purchaseSelf.value ? srcNo.value : ''
+  return String(props.head?.['来料检验单号'] ?? '').trim()
+})
 function gotoInsp() {
   if (!inspNo.value) return
-  router.push({ path: '/panelx/list/QC_INSP', query: { docNo: inspNo.value } })
+  router.push({ path: purchaseSelf.value ? SELF_PURCHASE_PATH : '/panelx/list/QC_INSP', query: { docNo: inspNo.value } })
 }
 
 /* ── 关联来料检验单已作废(2026-12-11)──
@@ -750,21 +755,10 @@ watch(
   { immediate: true },
 )
 
-/* 采购自制来源回到检验单，历史来源仍回到制程录入。 */
-function gotoSrc() {
-  if (!srcNo.value) return
-  const no = srcNo.value
-  if (purchaseSelf.value) return router.push({ path: SELF_PURCHASE_PATH, query: { docNo: no } })
-  // 目标页是**自定义页**(不是 /panelx/list/:panelCode),页签身份不含 query ⇒ 先把 docNo 登记到页签,
-  // 否则「制程记录录入」页签已打开时,切走再回来会退回空白新单。
-  tabsStore.open({ path: '/rd/selfmadeEntry', title: tt('制程记录录入'), query: { docNo: no } })
-  router.push({ path: '/rd/selfmadeEntry', query: { docNo: no } })
-}
-const inboundNo = computed(() => String(props.head?.['入库单号'] ?? '').trim())
-function gotoInbound() {
-  if (!inboundNo.value) return
-  if (purchaseSelf.value) return router.push({ path: '/panelx/list/PURCHASE_IN', query: { docNo: inboundNo.value } })
-  router.push({ path: '/panelx/list/FINISH_IN', query: { docNo: inboundNo.value } })
+const inboundNos = computed(() => isSelf.value ? receiptNumbers(props.head?.['入库单号']) : [])
+function gotoInbound(no) {
+  const path = purchaseSelf.value ? '/panelx/list/PURCHASE_IN' : '/panelx/list/FINISH_IN'
+  router.push({ path, query: { docNo: no } })
 }
 
 /* ── 不合格品处理单链接(2026-11-28 用户口径「检验结论处可以链接进入不合格处理单」)──
@@ -801,8 +795,14 @@ function headPlaceholder(key) {
 
 /** 点抬头值格的**任意位置**都聚焦到格内输入框(数量/文本为 input,标准库为下拉,日期为日期框)。
  *  已经点在控件本身(或「检验要求」链接/参照格)上时不抢事件 —— 那些元素有自己的点击行为。 */
+// 检验方法可能将行撑到数百像素，空结果输入框却只有一行高。
+function focusDetailCell(ev) {
+  if (!isSelf.value || !editable.value || ev.target.closest('textarea')) return
+  ev.currentTarget.querySelector('textarea')?.focus()
+}
+
 function focusHeadCell(ev) {
-  if (!props.editable) return
+  if (!editable.value) return
   const td = ev.currentTarget
   if (!td || !td.classList || !td.classList.contains('qr-cell-edit')) return
   const t = ev.target
@@ -840,7 +840,7 @@ const refPickVisible = ref(false)
 const refPickKey = ref('')
 const refPickField = computed(() => fieldMap.value.get(refPickKey.value) || null)
 function openRefPick(key) {
-  if (!props.editable || !isRefKey(key)) return
+  if (!editable.value || !isRefKey(key)) return
   refPickKey.value = key
   refPickVisible.value = true
 }
@@ -972,10 +972,16 @@ async function onDialogCarry() {
  * @returns {Promise<number>} 实际补进来的行数
  */
 const carrying = ref(false)
+let carryRequest = 0
+watch(() => [props.head, props.head?.['单据编号'], materialCode.value, editable.value], () => {
+  // 切换报告或切换到只读时，旧请求不能把检验项写进新打开的批次。
+  carryRequest++
+  carrying.value = false
+}, { flush: 'sync' })
 async function carryFromReq(opts = {}) {
+  if (!editable.value) return 0
   const code = materialCode.value
-  // 自制记录可能**只有物料名称**:后端 SelfmadeInspService 解析 bs_inv 恰好命中 1 行才写物料编码,
-  // 0/多行时留空 ⇒ 名称也能当查询键(名称兜底见下面 fetch 之后那一段)。
+  // 自制记录缺少物料编码时，保留按名称精确匹配的兼容路径。
   const nameKey = isSelf.value ? materialName.value : ''
   const queryKey = code || nameKey
   if (!queryKey) {
@@ -983,6 +989,7 @@ async function carryFromReq(opts = {}) {
     return 0
   }
   if (carrying.value) return 0
+  const request = ++carryRequest
   carrying.value = true
   try {
     // 两个面板一起带:要求可能维护在 QC_INSP_REQ(7 张固定表)或 QC_INSP_REQ_SERIES(10 张系列表);
@@ -992,6 +999,7 @@ async function carryFromReq(opts = {}) {
       fetchExtOverview(QC_INSP_REQ_PANEL),
       fetchExtOverview(QC_INSP_REQ_SERIES_PANEL),
     ])
+    if (request !== carryRequest) return 0
     const extFields = [...ovA.fields, ...ovB.fields]
     const tabs = [...qcInspReqTabs, ...tabsOfPanel(QC_INSP_REQ_SERIES_PANEL, ovB.tabs)]
     let plan = carryPlan(rows, queryKey, items.value, extFields, tabs)
@@ -999,6 +1007,7 @@ async function carryFromReq(opts = {}) {
     // 再精确匹配一次(仍不做模糊 LIKE:物料编号是唯一规格标识,LIKE 会把 YJ-AJ-001 串到 YJ-AJ-0011)。
     if (!plan.entries.length && isSelf.value && code && nameKey && nameKey !== code) {
       const rowsByName = await fetchReqRows(nameKey)
+      if (request !== carryRequest) return 0
       const planByName = carryPlan(rowsByName, nameKey, items.value, extFields, tabs)
       if (planByName.entries.length) plan = planByName
     }
@@ -1031,10 +1040,10 @@ async function carryFromReq(opts = {}) {
     ElMessage.success(tt('已按来料检验要求带入 {n} 项检验项').replace('{n}', String(plan.add.length)))
     return plan.add.length
   } catch (e) {
-    if (!opts.silent) ElMessage.error(errMsg(e) || tt('带入检验要求失败'))
+    if (request === carryRequest && !opts.silent) ElMessage.error(errMsg(e) || tt('带入检验要求失败'))
     return 0
   } finally {
-    carrying.value = false
+    if (request === carryRequest) carrying.value = false
   }
 }
 
@@ -1048,15 +1057,18 @@ const AUTO_CARRY_DELAY = 600
 let autoCarryTimer = 0
 watch(materialCode, (code) => {
   if (autoCarryTimer) { clearTimeout(autoCarryTimer); autoCarryTimer = 0 }
-  if (!props.editable || !code) return
+  if (!editable.value || !code) return
   autoCarryTimer = setTimeout(() => {
     autoCarryTimer = 0
     // 到点了再确认一次:这 600ms 里可能已经手工加了行 / 单据被切走成了只读
-    if (!props.editable || items.value.length) return
+    if (!editable.value || items.value.length) return
     void carryFromReq({ silent: true })
   }, AUTO_CARRY_DELAY)
 })
-onBeforeUnmount(() => { if (autoCarryTimer) clearTimeout(autoCarryTimer) })
+onBeforeUnmount(() => {
+  carryRequest++
+  if (autoCarryTimer) clearTimeout(autoCarryTimer)
+})
 
 /**
  * 从检验目录「新增检验」跳进来时,把批次/物料预填到**新建的空报告**上
@@ -1065,13 +1077,11 @@ onBeforeUnmount(() => { if (autoCarryTimer) clearTimeout(autoCarryTimer) })
 const route = useRoute()
 /** 跳到关联单据(来料检验单链接用,2026-10-19 task 6):与检验目录的 ↗ 跳转同款 */
 const router = useRouter()
-/** 页签 store(2026-12-04):点「制程记录」链接时先把 query 存到页签,切走再回来不丢单号 */
-const tabsStore = useTabsStore()
 const prefilled = ref(false)
 watch(
-  () => [props.editable, props.head?.['单据编号'], props.head?.['物料批次']],
+  () => [editable.value, props.head?.['单据编号'], props.head?.['物料批次']],
   () => {
-    if (prefilled.value || !props.editable) return
+    if (prefilled.value || purchaseSelf.value || !editable.value) return
     const q = route.query || {}
     const batch = String(q.prefillBatch || '').trim()
     if (!batch) return
@@ -1102,7 +1112,7 @@ watch(
 watch(
   () => String(props.head?.['主批次'] ?? ''),
   (v) => {
-    if (!isSelf.value || purchaseSelf.value || !props.editable) return
+    if (!isSelf.value || purchaseSelf.value || !editable.value) return
     const want = String(v ?? '').trim()
     if (String(props.head?.['物料批次'] ?? '') === want) return
     props.head['物料批次'] = want
@@ -1121,11 +1131,11 @@ watch(
 let selfCarriedNo = ''
 watch(
   () => [
-    isSelf.value, props.editable, props.head?.['单据编号'], props.head?.['单据状态'],
+    isSelf.value, editable.value, props.head?.['单据编号'], props.head?.['单据状态'],
     materialCode.value, materialName.value, items.value.length,
   ],
   () => {
-    if (!isSelf.value || !props.editable) return
+    if (!isSelf.value || !editable.value) return
     const no = String(props.head?.['单据编号'] ?? '').trim()
     if (!no || selfCarriedNo === no) return
     const st = docStatusText.value
@@ -1135,7 +1145,7 @@ watch(
     selfCarriedNo = no
     // 顺手补齐「物料批次 = 主批次」:后端建单已写,老单/异常单可能缺(只补空,不覆盖已有值)
     const base = String(props.head?.['主批次'] ?? '').trim()
-    if (base && !String(props.head?.['物料批次'] ?? '').trim()) {
+    if (!purchaseSelf.value && base && !String(props.head?.['物料批次'] ?? '').trim()) {
       props.head['物料批次'] = base
       emit('dirty')
     }
@@ -1149,7 +1159,7 @@ watch(
    · qtyIssueText  : 带数字的人话(抬头下方那行红字,也用于 toast 与保存拦截);
    · qtyErrKeys    : 要描红的格(合格/不合格/送检按违规类型取子集)。
    只在 self 变体算(来料那张纸没有这三格,算了也是 null)。 */
-const qtyIssue = computed(() => (isSelf.value && !purchaseSelf.value
+const qtyIssue = computed(() => (isSelf.value && !purchaseSelf.value && !historicalSelf.value
   ? selfInspQtyIssue({
       send: props.head?.['送检数量'],
       pass: props.head?.['合格数量'],
@@ -1179,7 +1189,7 @@ watch(
   () => [props.head?.['送检数量'], props.head?.['合格数量'], props.head?.['不合格数量']],
   () => {
     if (!qtyIssue.value) { lastQtyMsg = ''; return }
-    if (!isSelf.value || !props.editable) return
+    if (!isSelf.value || !editable.value) return
     if (qtyIssueText.value && qtyIssueText.value !== lastQtyMsg) {
       lastQtyMsg = qtyIssueText.value
       ElMessage.warning(qtyIssueText.value)
@@ -1228,61 +1238,41 @@ watch(
 .qr-titlerow {
   border-bottom: 1px solid #8a8a8a;
   min-height: 56px;
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  justify-content: center;
-  position: relative;   /* 标题右侧「来料检验单号」链接的定位基准(2026-10-19 task 6) */
 }
 .qr-title {
+  grid-column: 2;
   font-family: 'SimSun', 'Songti SC', serif;
   font-size: 28px;
   font-weight: 600;
   color: #1f5fa8;
   letter-spacing: 6px;
 }
-/* 标题右侧「来料检验单号」链接(2026-10-19 task 6):绝对定位贴标题行右端,
-   不参与居中排版(标题始终居中),窄窗时自动省略号;打印不出现(.no-print 由全局样式隐藏)。 */
-.qr-doclink {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  max-width: 42%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12.5px;
-  color: #1f5fa8;
-  cursor: pointer;
-  user-select: none;
-}
-.qr-doclink:hover {
-  text-decoration: underline;
-}
-/* 自制变体(self)的标题右侧链接组(2026-12-04):「制程记录 / 入库单号」两条竖排,
-   同样绝对定位贴右端、不参与标题居中;窄窗整条省略号;打印不出现(.no-print 由全局样式隐藏)。 */
+/* 右栏按实际单号数量撑开，长编号换行，标题始终居中。 */
 .qr-doclinks {
-  position: absolute;
-  right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  max-width: 42%;
+  grid-column: 3;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 1px;
-}
-.qr-doclink-in {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  padding: 4px 10px;
   font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.qr-doclink {
+  max-width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  line-height: 1.6;
+  text-align: right;
   color: #1f5fa8;
   cursor: pointer;
-  user-select: none;
 }
-.qr-doclink-in:hover {
+.qr-doclink:hover {
   text-decoration: underline;
 }
 /* 检验结论下拉(2026-10-19 task 2):格内铺满、高度与其它整宽格一致 */
@@ -1443,6 +1433,9 @@ watch(
   word-break: break-word;
   overflow-wrap: anywhere;
 }
+.qr-table td.qr-edit-area { cursor: text; }
+.qr-table td.qr-edit-area:hover { background-color: #f2f8ff; }
+.qr-table td.qr-edit-area:focus-within { box-shadow: inset 0 0 0 1px #409eff; }
 .qr-table td.c-res {
   word-break: break-word;
   overflow-wrap: anywhere;

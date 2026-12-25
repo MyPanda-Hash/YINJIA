@@ -171,7 +171,11 @@ test('config：sampleExtSheetCfg.info 无重复项，单号只登记一次', () 
   assert.equal(cust.manualRef, true, '客户名称仍是 manualRef（输入框 + ＋新客户）')
 })
 
-test('config：非开发单复用外部单信息条（不受本次改动拖累）', () => {
-  assert.equal(sampleNdSheetCfg.info, sampleExtSheetCfg.info, '非开发单按展开继承复用同一份 info')
+test('config：非开发单复用开发单信息字段，跨列数与各自纸面一致', () => {
+  const fields = cfg => cfg.info.map(({ span, ...field }) => field)
+  assert.deepEqual(fields(sampleNdSheetCfg), fields(sampleExtSheetCfg))
+  for (const cfg of [sampleExtSheetCfg, sampleNdSheetCfg]) {
+    assert.equal(cfg.info.reduce((n, f) => n + f.span, 0), cfg.grid.cols.length)
+  }
   assert.equal(sampleNdSheetCfg.info.find((i) => i.key === '客户名称').manualRef, true)
 })

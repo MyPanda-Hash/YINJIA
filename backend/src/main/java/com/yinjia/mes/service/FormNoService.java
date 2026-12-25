@@ -92,27 +92,27 @@ public class FormNoService {
      * ZL2026122401、ZL2026122402。号池的 asp_user1 仍记真实操作账号。
      * 调用方先在业务事务内锁定样品单编号，直至号池和单据一同提交或回滚。
      */
-    public synchronized String nextUserDay(String prefix, String user) {
+    public synchronized String nextUserDay(String prefix, String user, boolean nonDev) {
         String day = LocalDate.now().format(DAY_FMT);
-        String no = nextFreeUserDay(prefix, user, day);
+        String no = nextFreeUserDay(prefix, user, day, nonDev);
         jdbc.update("INSERT INTO s_allno (comm, dh, lb, ny, asp_user1, asp_time1, asp_cancel) VALUES (?,?,?,?,?,GETDATE(),'N')",
                 "0", no, prefix, day, user);
         return no;
     }
 
     /** 新建表单预览不消耗号池，保存时重新取号。 */
-    public String previewUserDay(String prefix, String user) {
-        return nextFreeUserDay(prefix, user, LocalDate.now().format(DAY_FMT));
+    public String previewUserDay(String prefix, String user, boolean nonDev) {
+        return nextFreeUserDay(prefix, user, LocalDate.now().format(DAY_FMT), nonDev);
     }
 
-    private String nextFreeUserDay(String prefix, String user, String day) {
+    private String nextFreeUserDay(String prefix, String user, String day, boolean nonDev) {
         // 只信账户档案，不用表单中可编辑的申请人，也不把缺失的姓名替换成登录名。
         List<String> names = jdbc.queryForList("SELECT real_name FROM yj_user WHERE username = ?", String.class, user);
         String initials = SampleNameInitials.of(names.isEmpty() ? null : names.getFirst());
         // 历史号不改写。若历史前缀与姓名缩写相同，两种旧格式均参与续号。
-        String base = initials + day.replace("-", "");
+        String base = initials + day.replace("-", "") + (nonDev ? "F" : "");
         String legacyBase = initials + "-" + day + "-";
-        int seq = Math.max(maxUserDaySeq(prefix, base), maxUserDaySeq(prefix, legacyBase)) + 1;
+        int seq = Math.max(maxUserDaySeq(prefix, base), nonDev ? 0 : maxUserDaySeq(prefix, legacyBase)) + 1;
         for (int i = 0; i < MAX_SKIP; i++) {
             String no = base + String.format(Locale.ROOT, "%02d", seq++);
             if (!taken(no, prefix)) return no;

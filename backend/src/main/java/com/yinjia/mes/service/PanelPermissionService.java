@@ -163,8 +163,10 @@ public class PanelPermissionService {
         m.put("RD_CHANGE|撤回会签", new String[]{"add", "modify", "audit"});
         m.put("RD_CHANGE|会签通过", new String[]{"view"});
         m.put("RD_CHANGE|会签驳回", new String[]{"view"});
-        m.put("RD_SAMPLE_EXT|生成产成品入库单", new String[]{"samplein"});
-        m.put("RD_SAMPLE_EXT|生成销售出库单", new String[]{"sampleout"});
+        for (String panel : SampleStockHandler.PANELS) {
+            m.put(panel + "|生成产成品入库单", new String[]{"samplein"});
+            m.put(panel + "|生成销售出库单", new String[]{"sampleout"});
+        }
         /*
          * 四文件面板的「弃审」(2026-10-16 用户口径:「产品信息表分发下去的 4 类单据没有反审核,写错了改不了,
          * 申请修改是否能用……」)。全局表把「弃审」归 audit ⇒ 文件责任人(角色「文件负责人」只有 add/modify)
