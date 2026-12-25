@@ -233,6 +233,23 @@
             <el-tag v-else size="small">{{ tt('可加入') }}</el-tag>
           </template>
         </el-table-column>
+        <!-- 2026-12-22:送货单模式也显示占用数量/已完成(可查看;已完成明细在合单送货单里不能勾选打印) -->
+        <el-table-column v-if="isDelivery" :label="tt('占用数量')" width="78" align="right">
+          <template #default="{ row }">
+            <span :class="{ 'mpd-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
+              {{ occupiedQtyText(row) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="isDelivery" :label="tt('状态')" width="86" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
+                    :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
+            <el-tag v-else-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tag v-else-if="isLineAdded(row)" size="small" type="success">{{ tt('已添加') }}</el-tag>
+            <el-tag v-else size="small">{{ tt('可加入') }}</el-tag>
+          </template>
+        </el-table-column>
       </el-table>
 
       <!-- 分页(服务端按页取)。
@@ -287,7 +304,7 @@ import { usePanelRuntime } from '@core/panel-runtime'
 // 金蝶行级执行量的取数与判定**不在这里重写**:生单/分批两个对话框已有一套带单测的纯函数
 // (2026-11-27 客户口径那批),选单窗直接复用,免得三处各算一遍迟早漂。
 import { kingdeeShort, kingdeeUnrecvOf } from '@core/selection/pushGenerateLines'
-import { pendingOf, occupiedTip } from '@core/selection/orderPending'
+import { pendingOf, occupiedTip, occupiedQtyOf, occupiedQtyText } from '@core/selection/orderPending'
 
 const engine = usePanelRuntime()
 
@@ -820,6 +837,8 @@ function confirm() {
 .mpd-kd-fallback::after { content: '*'; }
 /* 已退回 > 0(退货回冲):绿字提示"这行的额度是被退货还回来的",与超收黄字区分开 */
 .mpd-ret { color: #2f9e6b; font-weight: 600; }
+/* 2026-12-22:占用数量 >0 描红 */
+.mpd-occ { color: #c45656; font-weight: 600; }
 .mpd-dialog :deep(.el-table__body-wrapper tbody tr) { cursor: pointer; }
 /* 已在合单页面里的明细行淡显(提示:加入时只会补没进来的行) */
 .mpd-dialog :deep(.el-table__body .mpd-added-line > td) { color: #9aa4b0; background: #fafbfc; }

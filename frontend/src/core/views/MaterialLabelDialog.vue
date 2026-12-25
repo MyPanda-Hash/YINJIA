@@ -44,7 +44,7 @@
           <el-date-picker v-model="prodDate" type="date" size="small" class="mlq-prod-inp" clearable
             value-format="YYYY-MM-DD" :placeholder="tt('选择日期')" />
         </span>
-        <span class="mlq-chip mlq-tip">{{ tt('打印上限 = 订单数量 − 已送 + 已退回 − 已打印未生单（不允许超送，按计量单位精度取整）') }}</span>
+        <span class="mlq-chip mlq-tip">{{ tt('打印上限 = 订单数量 − 已送 + 已退回 − 已打印未生单（不允许超送，按计量单位精度取整）') }}；{{ tt('已完成或被生单占用的明细不能打印（可查看）') }}</span>
         <!-- 2026-12-22 用户口径「供应商打印不能设置超送,必须等于订单数量,赠品保留」:
              「最高超额比例」显示撤掉,材料码上限固定 = 订单数量(不再给任何超送比例)。 -->
       </div>
@@ -86,6 +86,23 @@
         <el-table-column prop="数量" :label="tt('订单数量')" width="95" align="right" />
         <el-table-column prop="已送数量" :label="tt('已送')" width="80" align="right" />
         <el-table-column prop="已打印数量" :label="tt('已打印')" width="85" align="right" />
+        <!-- 2026-12-22:占用数量 / 已完成状态(与打印送货单对齐;已完成明细只可查看不可打印) -->
+        <el-table-column :label="tt('占用数量')" width="86" align="right">
+          <template #default="{ row }">
+            <span :class="{ 'mlq-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
+              {{ occupiedQtyText(row) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="tt('状态')" width="90" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning" :title="occupiedTip(row, tt)">
+              {{ tt('全部占用') }}
+            </el-tag>
+            <el-tag v-else-if="pendingOf(row).done" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <span v-else class="mlq-tip">{{ tt('可加入') }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="剩余可打" :label="tt('剩余可打')" width="90" align="right" />
         <el-table-column :label="tt('本次打印数量')" width="150">
           <template #default="{ row }">
@@ -283,6 +300,8 @@ import { tt } from '@/i18n'
 import { usePanelRuntime } from '@core/panel-runtime'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
+// 2026-12-22:占用数量 / 已完成(与打印送货单/生单弹窗同一份判定:金蝶未入库 − 在途占用)
+import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
 import { fullBoxes, remainderQty, cardsOfQty } from '@/business/materialCardSplit'
 // 2026-12-22 供应商打印材料码改为**按送货单打**(走供应商门户的送货单打码接口:数量取送货单行,不信前端)
 import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
@@ -437,9 +456,13 @@ function precisionOf(row) {
   const n = Number(row?.小数位数)
   return Number.isFinite(n) ? Math.max(0, Math.min(4, Math.trunc(n))) : 2
 }
-/** 有可打量才让勾(打满的行不给勾);按打印记录带入后**行锁定**,一律不许改勾选 */
+/** 已完成(金蝶收满 或 被生单在途占用吃光)的行只可查看,不可勾选打印 */
+function rowDone(row) {
+  return pendingOf(row).done
+}
+/** 有可打量且未完成才让勾;按打印记录带入后**行锁定**,一律不许改勾选 */
 function rowSelectable(row) {
-  return !lockedBySource.value && capOf(row) > 0
+  return !lockedBySource.value && capOf(row) > 0 && !rowDone(row)
 }
 
 /* ── 下层「已生单可补打」:已收但还没打码的量(按 订单行 × 已生单批次号 一行) ── */
@@ -496,7 +519,7 @@ async function load() {
     }
     // 默认勾上**所有有可打量**的行(内部采购订单老口径);供应商面板不默认勾,等选中送货单后由 applyPoPrint 勾
     await Promise.resolve()
-    syncPick(supplierMode.value ? [] : rows.value.filter((r) => capOf(r) > 0).map((r) => r.id))
+    syncPick(supplierMode.value ? [] : rows.value.filter((r) => capOf(r) > 0 && !rowDone(r)).map((r) => r.id))
     await nextTick()
     suppRef.value?.clearSelection()
     // 来源打印记录:内部采购订单=有金额记录(老口径);供应商采购打印=已打印送货单(无金额,2026-12-22)
@@ -572,9 +595,11 @@ async function applyPoPrint(row, silent = false) {
     for (const r of rows.value) {
       const q = byLine.get(Number(r.id))
       if (q == null) continue
+      if (rowDone(r)) { qtyOf[r.id] = 0; continue }
       const cap = capOf(r)
-      // 供应商:严格等于送货单数量(不按订单剩余可打取小);内部:仍按剩余可打收口
-      const v = supplierMode.value ? q : (cap > 0 ? Math.min(q, cap) : 0)
+      // 2026-12-22:供应商也按可用余量(金蝶未入库 − 生单占用 − 已预约)封顶,不再无条件取送货单数量;
+      // 已完成/被占用满的行不可打印(可查看)。内部采购订单仍按剩余可打收口。
+      const v = cap > 0 ? Math.min(q, cap) : 0
       qtyOf[r.id] = v
       if (v > 0) ids.push(r.id)
     }
@@ -670,6 +695,16 @@ async function confirm() {
     })
   const all = [...lines, ...supLines]
   if (!all.length) { ElMessage.warning(tt('请至少勾选一行并填写本次打印数量')); return }
+  // 2026-12-22:已完成/被占用满的明细不可打印(可查看;前端已禁选,这里再兜一层)
+  if (rows.value.some((r) => pickedKeys.value.has(r.id) && rowDone(r))) {
+    ElMessage.warning(tt('已完成或被占用的明细不能打印（可查看）'))
+    return
+  }
+  const overCap = rows.value.find((r) => pickedKeys.value.has(r.id) && Number(qtyOf[r.id] || 0) > capOf(r) + 1e-6)
+  if (overCap) {
+    ElMessage.warning(`${tt('本次数量超出该行可打印余量')} · ${tt('行号')} ${overCap['行号']}`)
+    return
+  }
   // 每箱数量**必填**(2026-11-11 第二轮用户口径「这个设计为必填」):张数靠它算,空着就算不出纸
   const missing = all.filter((l) => !(Number(l['每箱数量']) > 0))
   if (missing.length) {
@@ -837,6 +872,8 @@ async function doVoid(row) {
 /* 生产日期日期框:与批次号框同高同宽,保证两枚 chip 并排不跳行 */
 .mlq-prod-inp { width: 150px; }
 .mlq-tip { color: #8b9893; }
+/* 2026-12-22:占用数量 >0 描红 */
+.mlq-occ { color: #c45656; font-weight: 600; }
 /* 多行提示条(浅黄底,说明"每行各出一张打印单;作废只影响对应那一行") */
 .mlq-oneline { font-size: 12.5px; color: #8a6d3b; background: #fdf6e3; border: 1px solid #f5e3b3; border-radius: 4px; padding: 3px 8px; }
 /* 按打印记录带入后的锁定提示(数量/行锁定,只能改批次号与生产日期) */

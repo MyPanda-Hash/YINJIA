@@ -199,6 +199,32 @@ public final class OrderLinePending {
         item.put("占用满", un > EPS && avail <= EPS);
     }
 
+    /**
+     * 该行是否已「已完成」(打印侧同口径,与生单/选单的 {@code kdDone} 一致):
+     * {@code 金蝶未入库数量 − 在途占用数量 ≤ 0}。取不到金蝶未入库量时返回 false(不猜)。
+     *
+     * <p>调用前应先 {@link #apply(Map, Map, String)} 把 {@code 可用数量} 写进 item。
+     */
+    public static boolean isDone(Map<String, Object> item) {
+        if (item == null) return false;
+        Double un = numOrNull(item.get("金蝶未入库数量"));
+        if (un == null) return false;
+        Object availObj = item.get("可用数量");
+        double avail;
+        if (availObj instanceof Number n) {
+            avail = n.doubleValue();
+        } else if (availObj != null && !String.valueOf(availObj).trim().isEmpty()) {
+            try {
+                avail = Double.parseDouble(String.valueOf(availObj).trim());
+            } catch (NumberFormatException e) {
+                avail = un;
+            }
+        } else {
+            avail = un;
+        }
+        return avail <= EPS;
+    }
+
     private static Double numOrNull(Object v) {
         if (v == null) return null;
         String s = String.valueOf(v).trim();

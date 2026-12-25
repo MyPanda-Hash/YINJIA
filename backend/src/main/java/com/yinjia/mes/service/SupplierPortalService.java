@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -360,7 +361,9 @@ public class SupplierPortalService {
                             + " ISNULL(l.[打印数量],0) AS [送货数量], ISNULL(l.[赠品数量],0) AS [赠品数量],"
                             // 行上的采购订单号(2026-12-15:界面点物料要能跳那张采购订单看这个物料的订单信息;
                             // 合单送货单里不同行可能来自不同订单 ⇒ 以**行**为准,单头只作兜底)
-                            + " ISNULL(o.[单据编号],N'') AS [采购订单号], ISNULL(o.[行号],N'') AS [订单行号]"
+                            + " ISNULL(o.[单据编号],N'') AS [采购订单号], ISNULL(o.[行号],N'') AS [订单行号],"
+                            // 2026-12-22:占用/已完成展示与打印限制需要订单行的金蝶未入库量
+                            + " ISNULL(o.[数量],0) AS [订单数量], o.[行未执行数量] AS [金蝶未入库数量]"
                             + " FROM " + DELIVERY_LINE + " l"
                             + " LEFT JOIN bl_pu_order o ON o.id = l.[采购订单行id]"
                             + " WHERE l.[单据编号] IN (" + in + ")"
@@ -419,10 +422,16 @@ public class SupplierPortalService {
             g.put("docDate", date);
             g.put("supplierCode", supplierCode);
             g.put("supplier", supplier);
+            // 2026-12-22:补「占用数量 / 已完成」供弹窗显示与打印限制(与送货单/材料码同一口径)
+            decorateOrderLineGuard(lines);
             // 行级打印状态 + 预填批次号(2026-12-15:弹窗里要按行勾选、填每箱数量与批次号、支持部分补打)
             markLinePrintState(lines, labels);
             boolean anyLineLeft = false;
-            for (Map<String, Object> l : lines) if (!Boolean.TRUE.equals(l.get("已打印"))) anyLineLeft = true;
+            for (Map<String, Object> l : lines) {
+                if (!Boolean.TRUE.equals(l.get("已打印")) && !Boolean.TRUE.equals(l.get("已完成")) && !Boolean.TRUE.equals(l.get("占用满"))) {
+                    anyLineLeft = true;
+                }
+            }
             g.put("anyLineLeft", anyLineLeft);
             g.put("lineCount", lines.size());
             g.put("totalQty", qty);
@@ -456,6 +465,34 @@ public class SupplierPortalService {
     }
 
     /**
+     * 2026-12-22:给历史送货单的每个物料行补「占用数量 / 已完成 / 可用数量」等字段。
+     * 与生单/选单/送货单/材料码同一份口径(OrderLinePending,金蝶未入库 − 在途占用)。
+     */
+    private void decorateOrderLineGuard(List<Map<String, Object>> lines) {
+        if (lines == null || lines.isEmpty()) return;
+        Map<String, Map<String, OrderLinePending.Occ>> pendingCache = new HashMap<>();
+        for (Map<String, Object> l : lines) {
+            String orderNo = str(l.get("采购订单号"));
+            String lno = str(l.get("订单行号"));
+            if (lno.isEmpty()) lno = str(l.get("行号"));
+            Map<String, Object> guard = new LinkedHashMap<>();
+            guard.put("行号", lno);
+            guard.put("金蝶未入库数量", l.get("金蝶未入库数量"));
+            Map<String, OrderLinePending.Occ> pending = orderNo.isEmpty() ? Map.of()
+                    : pendingCache.computeIfAbsent(orderNo, k -> OrderLinePending.load(jdbc, List.of(k)));
+            OrderLinePending.apply(guard, pending, orderNo);
+            l.put("在途占用数量", guard.get("在途占用数量"));
+            l.put("占用单据", guard.get("占用单据"));
+            l.put("占用单数", guard.get("占用单数"));
+            l.put("可用数量", guard.get("可用数量"));
+            l.put("占用满", Boolean.TRUE.equals(guard.get("占用满")));
+            boolean done = OrderLinePending.isDone(guard);
+            l.put("已完成", done);
+            l.put("行状态", done ? "已完成" : "可加入");
+        }
+    }
+
+    /**
      * 给一组送货单的**每个物料行**补三样东西(2026-12-15 第四轮):
      * ① 批次号 = 按该行物料取的下一个 yyyyMMdd-NN(与材料码打印/生单共用一个号池),弹窗里预填且必填、可改;
      * ② 已打印 / 已打印数量 / 已打印单号:按 bl_pu_label.[采购订单行id] 判断这一行是否出过材料码(作废的不算);
@@ -485,6 +522,10 @@ public class SupplierPortalService {
             l.put("已打印", done > 0);
             l.put("已打印单号", hit == null ? "" : str(hit.get("labelDoc")));
             l.put("剩余可打数量", Math.max(0, toNum(l.get("送货数量")) - done));
+            // 2026-12-22:已完成或被生单占用满的明细不能打印(仍可打开查看)
+            l.put("可打印", !(done > 0)
+                    && !Boolean.TRUE.equals(l.get("已完成"))
+                    && !Boolean.TRUE.equals(l.get("占用满")));
         }
     }
     /**
@@ -515,8 +556,12 @@ public class SupplierPortalService {
                         + " ISNULL(l.[物料编码],N'') AS [物料编码], ISNULL(l.[物料名称],N'') AS [物料名称],"
                         + " ISNULL(l.[规格型号],N'') AS [规格型号], ISNULL(l.[单位],N'') AS [单位],"
                         + " ISNULL(l.[打印数量],0) AS [送货数量], ISNULL(l.[赠品数量],0) AS [赠品数量],"
-                        + " ISNULL(l.[备注],N'') AS [备注]"
-                        + " FROM " + DELIVERY_LINE + " l WHERE l.[单据编号] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                        + " ISNULL(l.[备注],N'') AS [备注],"
+                        + " ISNULL(o.[单据编号],N'') AS [采购订单号], ISNULL(o.[行号],N'') AS [订单行号],"
+                        + " ISNULL(o.[数量],0) AS [订单数量], o.[行未执行数量] AS [金蝶未入库数量]"
+                        + " FROM " + DELIVERY_LINE + " l"
+                        + " LEFT JOIN bl_pu_order o ON o.id = l.[采购订单行id]"
+                        + " WHERE l.[单据编号] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'"
                         + " ORDER BY l.id", docNo.trim());
         // 已打材料码(存活):一张送货单只许打一次 ⇒ 有记录就把「打印材料码」置灰
         List<Map<String, Object>> labels = jdbc.queryForList(
@@ -529,12 +574,17 @@ public class SupplierPortalService {
                         + "    AND ISNULL(x.asp_cancel,'N') <> 'Y') AS [数量合计]"
                         + " FROM bd_pu_label b WHERE b.[来源打印单号] = ? AND ISNULL(b.asp_cancel,'N') <> 'Y'"
                         + " ORDER BY b.[单据编号]", docNo.trim());
+        decorateOrderLineGuard(lines);
+        markLinePrintState(lines, labels);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("head", heads.get(0));
         out.put("lines", lines);
         out.put("labels", labels);
-        // 只能打一次(2026-12-15 用户口径):有存活材料码记录 ⇒ 不能再打
-        out.put("canPrint", labels.isEmpty());
+        // 2026-12-22:行级可打印 = 未打过材料码 且 未完成(被生单占用满)；
+        // 已完成明细保留在 lines 里供打开查看,只是不能勾选打印。
+        boolean anyLineLeft = false;
+        for (Map<String, Object> l : lines) if (Boolean.TRUE.equals(l.get("可打印"))) anyLineLeft = true;
+        out.put("canPrint", anyLineLeft);
         return out;
     }
 

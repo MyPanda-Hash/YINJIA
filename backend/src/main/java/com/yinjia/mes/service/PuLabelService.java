@@ -114,10 +114,14 @@ public class PuLabelService {
         // 已生单批次明细(补登用):每个「订单行 × 已生单批次号」的已收量
         List<Map<String, Object>> supplements = supplementRows(orderNo, labels);
 
+        // 2026-12-22:材料码打印与送货单对齐 —— 也受「生单占用」限制,已完成/被占用满的行不可打印
+        // (只可打开查看)。占用与生单/选单同源(OrderLinePending),可用数量 = 金蝶未入库 − 在途占用。
+        Map<String, OrderLinePending.Occ> pendingByLine = OrderLinePending.load(jdbc, List.of(orderNo));
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Map<String, Object> it : jdbc.queryForList(
                 "SELECT id, [行号] AS 行号, [物料编码] AS 物料编码, [物料名称] AS 物料名称, [规格型号] AS 规格型号,"
-                        + " [单位] AS 计量单位, ISNULL([数量],0) AS 数量"
+                        + " [单位] AS 计量单位, ISNULL([数量],0) AS 数量,"
+                        + " [行未执行数量] AS 金蝶未入库数量"
                         + " FROM " + LINE_TABLE + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", orderNo)) {
             int lineId = (int) num(it.get("id"));
             double qty = num(it.get("数量"));
@@ -131,6 +135,13 @@ public class PuLabelService {
             double marked = mine.stream().filter(PuLabelService::isSupplement)
                     .mapToDouble(r -> num(r.get("打印数量"))).sum();              // 已补登打印量
             double allowed = batchService.overAllowance(qty, used, ret, ratio, nd);   // 该行还能收多少(2026-12-22 起不允许超送)
+            Map<String, Object> guard = new LinkedHashMap<>();
+            guard.put("行号", it.get("行号"));
+            guard.put("金蝶未入库数量", it.get("金蝶未入库数量"));
+            OrderLinePending.apply(guard, pendingByLine, orderNo);
+            boolean done = OrderLinePending.isDone(guard);
+            Object availObj = guard.get("可用数量");
+            double limitBase = availObj == null ? allowed : Math.min(allowed, Math.max(0d, num(availObj)));
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", lineId);
             row.put("行号", it.get("行号"));
@@ -145,9 +156,18 @@ public class PuLabelService {
             row.put("已打印数量", UnitPrecision.roundTo(printed, nd));            // 累计待生单打印(不含补登)
             row.put("已补登数量", UnitPrecision.roundTo(marked, nd));              // 已生单补登打印量
             row.put("未生单预约", UnitPrecision.roundTo(reserved, nd));
-            // 剩余可打 = 该行头寸 − 已被预约占住的部分;负数归 0(已预约满就打不了新的)。
-            // 上限**向下取整到单位精度**(计件单位不给 4.8 这种"半个")。
-            row.put("剩余可打", UnitPrecision.floorTo(Math.max(0d, allowed - reserved), nd));
+            row.put("金蝶未入库数量", it.get("金蝶未入库数量"));
+            row.put("在途占用数量", guard.get("在途占用数量"));
+            row.put("占用单据", guard.get("占用单据"));
+            row.put("占用单数", guard.get("占用单数"));
+            row.put("可用数量", guard.get("可用数量"));
+            row.put("占用满", Boolean.TRUE.equals(guard.get("占用满")));
+            row.put("已完成", done);
+            row.put("行状态", done ? "已完成" : "可加入");
+            // 剩余可打 = min(该行头寸, 金蝶未入库 − 生单在途占用) − 已被预约占住的部分;
+            // 已完成(含被占用满)归 0;负数归 0。上限**向下取整到单位精度**。
+            row.put("剩余可打", done ? 0d
+                    : UnitPrecision.floorTo(Math.max(0d, limitBase - reserved), nd));
             // 每箱数量(2026-11-11):卡面「数量」印的是它;0 = 该行还没填过(前端空着,出纸回退本次打印数量)
             row.put("每箱数量", lastBox.getOrDefault(lineId, 0d));
             // 可补登 = 该行**已收(已生单)但还没打码**的量 = 已送 − 已补登(不按批次拆的口径,仅用于概览)
@@ -434,9 +454,12 @@ public class PuLabelService {
         double ratio = printOverRatio();
         List<Map<String, Object>> orderLines = jdbc.queryForList(
                 "SELECT id, [行号] AS 行号, [物料编码] AS 物料编码, [物料名称] AS 物料名称, [规格型号] AS 规格型号,"
-                        + " [单位] AS 计量单位, ISNULL([数量],0) AS 数量"
+                        + " [单位] AS 计量单位, ISNULL([数量],0) AS 数量,"
+                        + " [行未执行数量] AS 金蝶未入库数量"
                         + " FROM " + LINE_TABLE + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", orderNo);
         List<Map<String, Object>> labels = labelRows(orderNo);
+        // 2026-12-22:材料码与送货单同一口径 —— 已完成(含被生单占用满)不可打印,额度同时受可用数量约束
+        Map<String, OrderLinePending.Occ> pendingByLine = OrderLinePending.load(jdbc, List.of(orderNo));
         // 补登行的上限 = 该行该批次的「已收 − 已补登」;先按 (行id,批次号) 备好
         Map<String, Double> supCan = new LinkedHashMap<>();
         Map<String, String> supDoc = new LinkedHashMap<>();
@@ -512,18 +535,34 @@ public class PuLabelService {
                 // 上限按该行单位精度取整(2026-11-09):计件单位整数、kg/米 3 位 —— 与弹窗显示同源
                 int nd = batchService.unitDecimals(str(line.get("计量单位")));
                 double allowed = batchService.overAllowance(orderQty, used, ret, ratio, nd);
+                Map<String, Object> guard = new LinkedHashMap<>();
+                guard.put("行号", line.get("行号"));
+                guard.put("金蝶未入库数量", line.get("金蝶未入库数量"));
+                OrderLinePending.apply(guard, pendingByLine, orderNo);
+                if (OrderLinePending.isDone(guard)) {
+                    String why = Boolean.TRUE.equals(guard.get("占用满"))
+                            ? "金蝶未入库量已被生单占用(" + str(guard.get("占用单据")) + ")"
+                            : "金蝶未入库量已为 0";
+                    over.add("第 " + str(line.get("行号")) + " 行已完成(" + why
+                            + "),不能打印材料码(可打开查看,不能勾选打印)");
+                    continue;
+                }
+                Object availObj = guard.get("可用数量");
+                double limitBase = availObj == null ? allowed
+                        : Math.min(allowed, Math.max(0d, num(availObj)));
                 // 其它存活**待生单**打印行压着的量(补登行不预约,不算;本次请求里前面几行是别的订单行)
                 double others = 0d;
                 for (Map<String, Object> lb : labels) {
                     if ((int) num(lb.get("采购订单行id")) != lineId || isSupplement(lb)) continue;
                     others += num(lb.get("未生单量"));
                 }
-                double cap = UnitPrecision.floorTo(allowed - others, nd);
+                double cap = UnitPrecision.floorTo(limitBase - others, nd);
                 if (qty > cap + 0.000001) {
                     over.add("第 " + str(line.get("行号")) + " 行:本次打印 " + trim(qty) + " 超出可打印量 " + trim(cap)
                             + "(不允许超送:订单数量 " + trim(orderQty) + " − 已送 "
                             + trim(used) + " + 已退回 " + trim(ret) + " − 其它打印记录已预约 "
-                            + trim(others) + ")");
+                            + trim(others) + "; 金蝶未入库 " + trim(num(guard.get("金蝶未入库数量")))
+                            + " − 生单占用 " + trim(num(guard.get("在途占用数量"))) + ")");
                     continue;
                 }
             }
@@ -735,11 +774,15 @@ public class PuLabelService {
         // ② 取所选单的全部行(键 = 送货单号 + 行id —— 同一订单行可能被两张送货单各送一次)
         String in = String.join(",", java.util.Collections.nCopies(docs.size(), "?"));
         List<Map<String, Object>> lines = jdbc.queryForList(
-                "SELECT [单据编号] AS docNo, [采购订单行id] AS lineId, [行号] AS 行号, [物料编码] AS 物料编码,"
-                        + " [物料名称] AS 物料名称, [规格型号] AS 规格型号, [单位] AS 计量单位,"
-                        + " ISNULL([打印数量],0) AS 送货数量"
-                        + " FROM bl_pu_print WHERE [单据编号] IN (" + in + ") AND ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " ORDER BY [单据编号], id", docs.toArray());
+                "SELECT l.[单据编号] AS docNo, l.[采购订单行id] AS lineId, l.[行号] AS 行号,"
+                        + " l.[物料编码] AS 物料编码, l.[物料名称] AS 物料名称, l.[规格型号] AS 规格型号,"
+                        + " l.[单位] AS 计量单位, ISNULL(l.[打印数量],0) AS 送货数量,"
+                        + " ISNULL(o.[数量],0) AS 订单数量, o.[行未执行数量] AS 金蝶未入库数量,"
+                        + " o.[行号] AS 订单行号, o.[单位] AS 订单单位"
+                        + " FROM bl_pu_print l"
+                        + " LEFT JOIN bl_pu_order o ON o.id = l.[采购订单行id] AND ISNULL(o.asp_cancel,'N') <> 'Y'"
+                        + " WHERE l.[单据编号] IN (" + in + ") AND ISNULL(l.asp_cancel,'N') <> 'Y'"
+                        + " ORDER BY l.[单据编号], l.id", docs.toArray());
         if (lines.isEmpty()) throw new IllegalArgumentException("所选送货单没有明细行");
         Map<String, Map<String, Object>> byKey = new LinkedHashMap<>();
         Map<Integer, String> firstDocOfLine = new HashMap<>();
@@ -760,8 +803,13 @@ public class PuLabelService {
             picks.addAll(rows);
         }
         List<String> over = new ArrayList<>();
-        // 对应采购订单行存在性缓存(只校验行还在,不再拿订单剩余可打卡送货单数量)
+        // 对应采购订单行存在性缓存 + 2026-12-22:按历史送货单打材料码也要受
+        // 「生单占用」限制、已完成明细不可打印(与送货单/材料码弹窗同一口径)。
         Map<String, Map<String, Object>> orderLineCache = new HashMap<>();
+        Map<String, Map<String, OrderLinePending.Occ>> pendingByOrder = new HashMap<>();
+        Map<String, Map<String, Double>> sentByOrder = new HashMap<>();
+        Map<String, Map<String, Double>> returnedByOrder = new HashMap<>();
+        Map<String, List<Map<String, Object>>> labelsByOrder = new HashMap<>();
         // ④ 逐行落库(每行一张材料码打印单;单头带来源送货单号)
         List<Map<String, Object>> outRows = new ArrayList<>();
         List<String> docNos = new ArrayList<>();
@@ -797,18 +845,62 @@ public class PuLabelService {
                 over.add("送货单 " + docNo + " 第 " + lineNo + " 行已打过材料码(要重打请先作废那张打印单)");
                 continue;
             }
-            {
-                String orderNo = str(head.get("orderNo"));
-                String orderLineKey = orderNo + "|" + lineId;
-                Map<String, Object> ol = orderLineCache.get(orderLineKey);
+            String orderNo = str(head.get("orderNo"));
+            String orderLineKey = orderNo + "|" + lineId;
+            Map<String, Object> ol = orderLineCache.get(orderLineKey);
+            if (ol == null) {
+                ol = firstRow("SELECT id FROM bl_pu_order"
+                        + " WHERE id = ? AND [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", lineId, orderNo);
                 if (ol == null) {
-                    ol = firstRow("SELECT id FROM bl_pu_order"
-                            + " WHERE id = ? AND [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", lineId, orderNo);
-                    if (ol == null) {
-                        over.add("送货单 " + docNo + " 第 " + lineNo + " 行:对应采购订单行不存在或已作废,不能打印材料码");
-                        continue;
-                    }
-                    orderLineCache.put(orderLineKey, ol);
+                    over.add("送货单 " + docNo + " 第 " + lineNo + " 行:对应采购订单行不存在或已作废,不能打印材料码");
+                    continue;
+                }
+                orderLineCache.put(orderLineKey, ol);
+            }
+            // 生单占用 + 已完成判定(与送货单/材料码弹窗口径一致)
+            String orderLineNo = str(line.get("订单行号"));
+            if (orderLineNo.isEmpty()) orderLineNo = lineNo;
+            Map<String, Object> guard = new LinkedHashMap<>();
+            guard.put("行号", orderLineNo);
+            guard.put("金蝶未入库数量", line.get("金蝶未入库数量"));
+            OrderLinePending.apply(guard,
+                    pendingByOrder.computeIfAbsent(orderNo, k -> OrderLinePending.load(jdbc, List.of(k))), orderNo);
+            if (OrderLinePending.isDone(guard)) {
+                String why = Boolean.TRUE.equals(guard.get("占用满"))
+                        ? "金蝶未入库量已被生单占用(" + str(guard.get("占用单据")) + ")"
+                        : "金蝶未入库量已为 0";
+                over.add("送货单 " + docNo + " 第 " + lineNo + " 行已完成(" + why
+                        + "),不能打印材料码(可打开查看,不能勾选打印)");
+                continue;
+            }
+            // 数量取送货单行,但仍要与「订单剩余 / 可用数量 − 其它打印记录已预约」核对:
+            // 不允许超送,已被生单在途占用/其它材料码预约吃掉的量不能重复打印。
+            {
+                String unit = str(line.get("订单单位"));
+                if (unit.isEmpty()) unit = str(line.get("计量单位"));
+                int nd = batchService.unitDecimals(unit);
+                double orderQty = num(line.get("订单数量"));
+                Map<String, Double> sentMap = sentByOrder.computeIfAbsent(orderNo, k -> batchService.sentByLineKey(PANEL, k));
+                Map<String, Double> retMap = returnedByOrder.computeIfAbsent(orderNo, k -> batchService.returnedByOrderLine(k));
+                double used = sentMap.getOrDefault(orderNo + "#" + lineId, 0d);
+                double ret = retMap.getOrDefault(BatchService.normLineNo(orderLineNo), 0d);
+                double allowed = batchService.overAllowance(orderQty, used, ret, printOverRatio(), nd);
+                Object availObj = guard.get("可用数量");
+                double limitBase = availObj == null ? allowed : Math.min(allowed, Math.max(0d, num(availObj)));
+                double others = 0d;
+                for (Map<String, Object> lb : labelsByOrder.computeIfAbsent(orderNo, k -> labelRows(k))) {
+                    if ((int) num(lb.get("采购订单行id")) != lineId || isSupplement(lb)) continue;
+                    others += num(lb.get("未生单量"));
+                }
+                double cap = UnitPrecision.floorTo(limitBase - others, nd);
+                if (qty > cap + 0.000001) {
+                    over.add("送货单 " + docNo + " 第 " + lineNo + " 行:送货数量 " + trim(qty)
+                            + " 超出可打印量 " + trim(cap)
+                            + "(不允许超送:订单数量 " + trim(orderQty) + " − 已送 " + trim(used)
+                            + " + 已退回 " + trim(ret) + " − 其它材料码已预约 " + trim(others)
+                            + "; 金蝶未入库 " + trim(num(guard.get("金蝶未入库数量")))
+                            + " − 生单占用 " + trim(num(guard.get("在途占用数量"))) + ")");
+                    continue;
                 }
             }
             String labelDoc = formNoService.next(PREFIX, user);

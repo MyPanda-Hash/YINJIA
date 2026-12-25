@@ -38,9 +38,11 @@ test('① 供应商面板:来源只列已打印送货单(无金额),并自动带
   assert.match(panel, /<MaterialLabelDialog[^>]*:panel-code="panelCode"/, 'PanelxList 把面板编码传给弹窗')
 })
 
-test('② 带入数量严格=送货单数量,且锁定不让改', () => {
-  assert.match(materialLabel, /const v = supplierMode\.value \? q : \(cap > 0 \? Math\.min\(q, cap\) : 0\)/,
-    '供应商按送货单数量原样带入(不按订单剩余可打取小)')
+test('② 带入数量=送货单数量(受可用余量/生单占用封顶,已完成不带入),且锁定不让改', () => {
+  assert.match(materialLabel, /if \(rowDone\(r\)\) \{ qtyOf\[r\.id\] = 0; continue \}/,
+    '已完成/被占用满的行不带入本次打印数量')
+  assert.match(materialLabel, /const v = cap > 0 \? Math\.min\(q, cap\) : 0/,
+    '供应商与内部同口径:按可用余量封顶(生单占用/已完成不可超)')
   assert.match(materialLabel, /sourceFormat\.value = String\(row\['打印版式'\] \|\| ''\)/, '记住来源打印版式')
   assert.match(materialLabel, /const lockedBySource = computed\(\(\) => !!sourcePrintNo\.value\)/, '带入后锁定')
   assert.match(materialLabel, /qtyOf\[r\.id\] = supplierMode\.value \? 0 : /, '未选送货单前本次数量为 0')
@@ -102,12 +104,14 @@ test('⑧ 供应商按送货单打印仍必填每箱数量(带入只锁数量/�
   assert.ok(!/lockedBySource/.test(boxBlock), '带入后每箱数量仍可填,不跟数量一起锁')
 })
 
-test('⑥ 后端按送货单打码:数量取送货单行,不再按订单剩余可打二次卡', () => {
+test('⑥ 后端按送货单打码:数量取送货单行,但受生单占用/已完成/余量限制', () => {
   const puLabel = read('../../../../backend/src/main/java/com/yinjia/mes/service/PuLabelService.java')
   assert.match(puLabel, /数量就取送货单行/, '注释/口径说明按送货单')
-  assert.match(puLabel, /ISNULL\(\[打印数量\],0\) AS 送货数量/, '送货数量仍取 bl_pu_print.打印数量')
-  assert.doesNotMatch(puLabel, /超出可打印材料码数量/, '历史送货单打码不再被订单剩余可打拦下')
+  assert.match(puLabel, /ISNULL\(l\.\[打印数量\],0\) AS 送货数量/, '送货数量仍取 bl_pu_print.打印数量')
+  assert.doesNotMatch(puLabel, /超出可打印材料码数量/, '提示文案仍是可打印量(订单剩余可打/可用数量)')
   assert.match(puLabel, /lineUsed != null && lineUsed > 0/, '已打过材料码的行仍按行判重')
+  assert.match(puLabel, /不能打印材料码\(可打开查看/, '已完成/被占用满的行不可打印材料码')
+  assert.match(puLabel, /生单占用/, '打码也受生单占用量限制')
 })
 
 test('⑤ 新增 UI 文案 en 有译文且不露中文', () => {

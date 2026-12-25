@@ -94,6 +94,24 @@
           <span v-else class="sdn-hint">—</span>
         </template>
       </el-table-column>
+      <!-- 2026-12-22:占用数量 / 已完成状态(已完成明细可打开查看,但不能打印材料码) -->
+      <el-table-column :label="tt('占用数量')" width="80" align="right">
+        <template #default="{ row }">
+          <span :class="{ 'sdn-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
+            {{ occupiedQtyText(row) }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column :label="tt('状态')" width="86" align="center">
+        <template #default="{ row }">
+          <el-tag v-if="row.已打印" size="small" type="success">{{ tt('已打') }}</el-tag>
+          <el-tag v-else-if="pendingOf(row).occupied" size="small" type="warning" :title="occupiedTip(row, tt)">
+            {{ tt('全部占用') }}
+          </el-tag>
+          <el-tag v-else-if="pendingOf(row).done" size="small" type="info">{{ tt('已完成') }}</el-tag>
+          <el-tag v-else size="small" type="info">{{ tt('可加入') }}</el-tag>
+        </template>
+      </el-table-column>
       <template #empty>{{ tt('没有符合条件的送货单') }}</template>
     </el-table>
 
@@ -140,6 +158,7 @@ import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import { listDeliveryNotes, printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
 import DeliveryNoteLabelDialog from './DeliveryNoteLabelDialog.vue'
+import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
 
 const router = useRouter()
 const loading = ref(false)
@@ -253,10 +272,12 @@ const dialogReadOnly = ref(false)
 function onRowDblClick(row) {
   if (!row) return
   if (selectedKey.value !== row.gkey) selectByKey(row.gkey)
+  dialogReadOnly.value = !selected.value?.anyLineLeft
   dialogOpen.value = true
 }
 function openDialog() {
   if (!selected.value) return ElMessage.warning(tt('请先选中一张送货单'))
+  dialogReadOnly.value = !selected.value?.anyLineLeft
   dialogOpen.value = true
 }
 async function onPrinted() {
@@ -282,6 +303,8 @@ onMounted(load)
 .sdn-pager { display: flex; justify-content: flex-end; }
 .sdn-printbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: #46586e; }
 .sdn-hint { color: #8b9893; }
+/* 2026-12-22:占用数量 >0 描红 */
+.sdn-occ { color: #c45656; font-weight: 600; }
 .sdn-rec { display: flex; flex-direction: column; gap: 6px; }
 .sdn-rec-title { font-size: 13px; font-weight: 600; color: #1f2d3d; }
 .sdn-rec-sub { font-weight: 400; font-size: 12px; color: #8b9893; margin-left: 6px; }

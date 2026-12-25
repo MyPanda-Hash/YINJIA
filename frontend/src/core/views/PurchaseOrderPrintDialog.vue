@@ -95,7 +95,7 @@
            灰类见 core/selection/pickRowStyle.js,样式在 styles/index.css -->
       <el-table ref="tableRef" :data="rows" row-key="__key" border size="small" :height="mainTableHeight"
         :row-class-name="rowClassOf" @selection-change="onPicked" @row-dblclick="onRowDblclick">
-        <el-table-column type="selection" width="42" />
+        <el-table-column type="selection" width="42" :selectable="rowSelectable" />
         <el-table-column prop="行号" :label="tt('行号')" width="64" />
         <el-table-column prop="物料编码" :label="tt('物料编码')" min-width="120" show-overflow-tooltip />
         <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="140" show-overflow-tooltip />
@@ -108,6 +108,23 @@
         </el-table-column>
         <el-table-column :label="tt('已打印')" width="80" align="right">
           <template #default="{ row }">{{ rowText(row, '已打印数量') }}</template>
+        </el-table-column>
+        <!-- 2026-12-22:打印送货单也要显示「占用数量 / 已完成」,并与生单/材料码同一口径 -->
+        <el-table-column :label="tt('占用数量')" width="86" align="right">
+          <template #default="{ row }">
+            <span :class="{ 'pup-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
+              {{ occupiedQtyText(row) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="tt('状态')" width="92" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning" :title="occupiedTip(row, tt)">
+              {{ tt('全部占用') }}
+            </el-tag>
+            <el-tag v-else-if="pendingOf(row).done" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <span v-else class="pup-state">{{ tt('可加入') }}</span>
+          </template>
         </el-table-column>
         <el-table-column :label="tt('剩余可打')" width="96" align="right">
           <template #default="{ row }">{{ rowText(row, '剩余可打') }}</template>
@@ -348,6 +365,8 @@ import DeliveryHeaderFields from './DeliveryHeaderFields.vue'
 import { newDeliveryHeader, printDocument } from '../panel/deliveryHeader.js'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
+// 2026-12-22:「占用数量 / 已完成」与生单弹窗同一份判定(金蝶未入库 − 在途占用)
+import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
 
 const engine = usePanelRuntime()
 
@@ -391,7 +410,7 @@ const quotaOf = ref({})
 /** 打印限额状态(2026-12-15):后端 /puPrint/quotas 的 限额;无金额版式对所有账号限额(上限=订单数量,不超送) */
 const quotaMeta = ref({ limit: false, ratio: 0 })
 const printLimited = computed(() => quotaMeta.value.limit === true)
-const limitTip = computed(() => tt('送货单打印数量不能超过订单数量（不超送，赠品数量照常填写）'))
+const limitTip = computed(() => `${tt('送货单打印数量不能超过订单数量（不超送，赠品数量照常填写）')}；${tt('已完成或被占用的明细不能打印（可查看）')}`)
 /** 本订单的打印记录(服务端落库快照;弹窗底部两个独立框) */
 const records = ref([])
 /**
@@ -421,8 +440,15 @@ const detailTitle = computed(() => {
 
 /** 行键:优先数据库 id,其次行号,最后下标 */
 const keyOf = (row, i) => String(row?.id ?? row?.['行号'] ?? i)
-/** 表格行:原始行 + 稳定行键(__key),不改原始字段 */
-const rows = computed(() => lines.value.map((l, i) => ({ ...l, __key: keyOf(l, i) })))
+/** 表格行:原始行 + 额度/占用状态(2026-12-22) + 稳定行键(__key),不改原始字段 */
+const rows = computed(() => lines.value.map((l, i) => {
+  const q = quotaOf.value[String(l.id)] || {}
+  return { ...l, ...q, __key: keyOf(l, i) }
+}))
+/** 行是否已完成(金蝶收满 或 余量被生单在途占用吃光;与生单弹窗同一口径) */
+function rowDone(row) {
+  return pendingOf(row).done
+}
 /**
  * 明细表高度(2026-11-09 用户口径「要根据打印材料码的弹窗设计来」「要全列出来」):
  * 随行数自适应 —— 行少时刚好铺满(不出内滚动条),行多到超过 480 才滚动;
@@ -574,6 +600,7 @@ function precisionOf(row) {
 /** 限额下该行最多可打(= 服务端给的剩余可打);不限额版式返回 Infinity */
 function limitMaxOf(row) {
   if (!printLimited.value) return Infinity
+  if (rowDone(row)) return 0
   const q = quotaOf.value[String(row?.id)]
   const n = Number(q?.['剩余可打'])
   return Number.isFinite(n) ? Math.max(0, n) : 0
@@ -582,13 +609,22 @@ function limitMaxOf(row) {
 function defaultQtyOf(row) {
   const v = Number(row?.['数量'])
   if (!Number.isFinite(v)) return undefined
-  return printLimited.value ? Math.min(v, limitMaxOf(row)) : v
+  if (!printLimited.value) return v
+  if (rowDone(row)) return 0
+  return Math.min(v, limitMaxOf(row))
+}
+/** 该行能不能勾:无金额送货单不能打印已完成/被占用满或已无余量的行(仍可在表里查看) */
+function rowSelectable(row) {
+  if (!row) return false
+  if (!printLimited.value) return true
+  return !rowDone(row) && limitMaxOf(row) > 0
 }
 /** 数量改完:按单位精度向下取整;限额版式再夹到「剩余可打」上限 */
 function onQtyChange(row) {
   const key = row?.__key
   const v = Number(qtyOf[key])
   if (!Number.isFinite(v)) return
+  if (printLimited.value && rowDone(row)) { qtyOf[key] = 0; return }
   const nd = precisionOf(row)
   const p = Math.pow(10, nd)
   let f = Math.floor(v * p + 1e-9) / p
@@ -737,6 +773,7 @@ async function onFormatChange() {
       qtyOf[r.__key] = Number.isFinite(v) ? v : undefined
       if (giftOf[r.__key] === undefined) giftOf[r.__key] = 0
     }
+    if (printLimited.value) syncPick(picked.value.map((r) => r.__key))
   } catch (e) {
     console.warn('[pu-print] 切换版式后额度加载失败:', e?.message || e)
   }
@@ -757,11 +794,14 @@ function syncPick(keys) {
   const set = new Set(keys)
   tableRef.value?.clearSelection()
   picked.value = []
-  for (const r of rows.value) if (set.has(r.__key)) tableRef.value?.toggleRowSelection(r, true)
-  picked.value = rows.value.filter((r) => set.has(r.__key))
+  for (const r of rows.value) {
+    if (!set.has(r.__key) || !rowSelectable(r)) continue
+    tableRef.value?.toggleRowSelection(r, true)
+  }
+  picked.value = rows.value.filter((r) => set.has(r.__key) && rowSelectable(r))
 }
 function onPicked(list) {
-  picked.value = list || []
+  picked.value = (list || []).filter((r) => rowSelectable(r))
 }
 function selectAll() {
   syncPick(rows.value.map((r) => r.__key))
@@ -787,6 +827,13 @@ function fillOrderQty() {
  */
 async function confirm() {
   if (!picked.value.length) return ElMessage.warning(tt('请至少勾选一行明细'))
+  // 2026-12-22:已完成/被占用满的明细不可打印(可查看;前端已禁选,这里兜一层)
+  if (printLimited.value) {
+    const blocked = picked.value.find((r) => rowDone(r))
+    if (blocked) {
+      return ElMessage.warning(`${tt('已完成或被占用的明细不能打印（可查看）')} · ${tt('行号')} ${blocked['行号']}`)
+    }
+  }
   const bad = picked.value.filter((r) => !(Number(qtyOf[r.__key]) > 0))
   if (bad.length) {
     return ElMessage.warning(tt('本次打印数量必须大于 0（不打印的行请取消勾选）'))
@@ -1022,4 +1069,7 @@ async function doVoid(row) {
 .pup-mgr-row :deep(.el-button) { justify-self: center; }
 .pup-mgr-add { padding-top: 2px; }
 .pup-buyer-mgr { margin-left: 2px; }
+/* 2026-12-22:占用数量 >0 描红;状态列文字 */
+.pup-occ { color: #c45656; font-weight: 600; }
+.pup-state { color: #6b7c8f; }
 </style>

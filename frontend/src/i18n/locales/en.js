@@ -3223,6 +3223,9 @@ export default {
     '把这张单据的全部明细加入合单': 'Add all lines of this document to the merge',
     '灰显的明细行已经在合单页面里': 'Greyed-out lines are already on the merge sheet',
     '已送完，仍可超送': 'Fully delivered; over-delivery still allowed',
+    /* 2026-12-22:送货单/材料码打印受生单占用限制,已完成明细只可查看不可打印 */
+    '已完成或被占用的明细不能打印（可查看）': 'Completed or fully occupied lines cannot be printed (view only)',
+    '已完成或被生单占用的明细不能打印（可查看）': 'Completed lines or lines taken by pending docs cannot be printed (view only)',
     '本页': 'On this page',
     '加入合单': 'Add to merge',
     '只能选同一供应商的采购订单': 'Only purchase orders of the same supplier',

@@ -56,6 +56,24 @@
         <el-table-column :label="tt('已打印')" width="80" align="right">
           <template #default="{ row }">{{ row.已打印 ? fmt(row.已打印数量) : '—' }}</template>
         </el-table-column>
+        <!-- 2026-12-22:占用数量 / 已完成状态(与送货单/材料码弹窗对齐;已完成明细只可查看不可打印) -->
+        <el-table-column :label="tt('占用数量')" width="84" align="right">
+          <template #default="{ row }">
+            <span :class="{ 'sdl-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
+              {{ occupiedQtyText(row) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column :label="tt('状态')" width="86" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.已打印" size="small" type="success">{{ tt('已打印') }}</el-tag>
+            <el-tag v-else-if="pendingOf(row).occupied" size="small" type="warning" :title="occupiedTip(row, tt)">
+              {{ tt('全部占用') }}
+            </el-tag>
+            <el-tag v-else-if="pendingOf(row).done" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tag v-else size="small" type="info">{{ tt('可加入') }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column :label="tt('每箱数量')" width="110">
           <template #default="{ row }">
             <el-input-number v-model="row.__box" :min="0" :max="Number(row['送货数量'] || 0)"
@@ -65,12 +83,7 @@
         <el-table-column :label="tt('张数')" width="56" align="center">
           <template #default="{ row }">{{ cardsOf(row) }}</template>
         </el-table-column>
-        <el-table-column :label="tt('状态')" width="80" align="center">
-          <template #default="{ row }">
-            <el-tag v-if="row.已打印" size="small" type="success">{{ tt('已打印') }}</el-tag>
-            <el-tag v-else size="small" type="info">{{ tt('可加入') }}</el-tag>
-          </template>
-        </el-table-column>
+
       </el-table>
 
       <div class="sdl-foot">
@@ -131,6 +144,7 @@ import { printProductCards } from '@/business/print-formats'
 import { cardsOfQty, deliveryLabelCards } from '@/business/materialCardSplit'
 import request from '@core/request'
 import { errMsg, unwrapStrict } from '@core/panel-engine'
+import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
 
 const props = defineProps({ modelValue: Boolean, note: { type: Object, default: null } })
 const emit = defineEmits(['update:modelValue', 'printed'])
@@ -149,7 +163,9 @@ const fmt = (v) => {
   const n = Number(v)
   return Number.isFinite(n) ? String(Math.round(n * 10000) / 10000) : ''
 }
-const selectable = (row) => !row.已打印
+/** 2026-12-22:已完成/被生单占用满的行只可查看,不能勾选打印;已打印的行也要先作废才能再打 */
+const rowBlocked = (row) => pendingOf(row).done || !!row.占用满
+const selectable = (row) => !row.已打印 && !rowBlocked(row)
 function reset() {
   prodDate.value = ''
   batchNo.value = String(props.note?.lines?.[0]?.['批次号'] || '')
@@ -188,6 +204,10 @@ async function printResult(result, copies = 1) {
 
 async function doPrint() {
   if (!picked.value.length) return
+  if (picked.value.some(rowBlocked)) {
+    ElMessage.warning(tt('已完成或被占用的明细不能打印（可查看）'))
+    return
+  }
   if (totalCards.value > 1000) {
     ElMessage.warning(tt('按每箱数量算出的标签张数过多（{n} 张），请核对每箱数量').replace('{n}', String(totalCards.value)))
     return
@@ -290,6 +310,8 @@ async function voidLabel(row) {
 .sdl-unify-hint { font-size: 12px; color: #909399; }
 .sdl-foot { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
 .sdl-sum { font-size: 13px; color: #303133; }
+/* 2026-12-22:占用数量 >0 描红 */
+.sdl-occ { color: #c45656; font-weight: 600; }
 .sdl-prod { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #606266; margin-left: auto; }
 .sdl-rec { margin-top: 14px; }
 .sdl-rec-title { font-size: 13px; font-weight: 600; color: #303133; margin-bottom: 6px; }

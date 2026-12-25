@@ -60,11 +60,11 @@
           <el-table-column width="34" align="center">
             <template #header>
               <el-checkbox :model-value="docAll(doc)" :indeterminate="docSome(doc)"
-                :disabled="!doc.lines.length" :title="tt('全选本单的全部明细行')"
+                :disabled="!selectableLines(doc).length" :title="tt('全选本单的全部明细行')"
                 @change="(v) => (v ? selectAllDoc(doc) : selectNoneDoc(doc))" />
             </template>
             <template #default="{ row }">
-              <el-checkbox :model-value="isPicked(doc, row)"
+              <el-checkbox :model-value="isPicked(doc, row)" :disabled="!rowPickable(row)"
                 @change="(v) => togglePick(doc, row, v)" />
             </template>
           </el-table-column>
@@ -83,6 +83,23 @@
           </el-table-column>
           <el-table-column :label="tt('已打印')" width="78" align="right">
             <template #default="{ row }">{{ qtyText(row['已打印']) }}</template>
+          </el-table-column>
+          <!-- 2026-12-22:合单送货单也显示占用数量/已完成,已完成/占用满的行不可勾选打印(可查看) -->
+          <el-table-column :label="tt('占用数量')" width="82" align="right">
+            <template #default="{ row }">
+              <span :class="{ 'mdn-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
+                {{ occupiedQtyText(row) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column :label="tt('状态')" width="88" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="pendingOf(row).occupied" size="small" type="warning" :title="occupiedTip(row, tt)">
+                {{ tt('全部占用') }}
+              </el-tag>
+              <el-tag v-else-if="pendingOf(row).done" size="small" type="info">{{ tt('已完成') }}</el-tag>
+              <span v-else class="mdn-state">{{ tt('可加入') }}</span>
+            </template>
           </el-table-column>
           <el-table-column :label="tt('本次送货数量')" width="128">
             <template #default="{ row }">
@@ -163,6 +180,8 @@ import PrintPaperSelect from './PrintPaperSelect.vue'
 import DeliveryHeaderFields from './DeliveryHeaderFields.vue'
 import { newDeliveryHeader, printDocument } from '../panel/deliveryHeader.js'
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
+// 2026-12-22:占用数量 / 已完成(与生单/材料码/单张送货单同一口径)
+import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
 
 const engine = usePanelRuntime()
 
@@ -218,12 +237,25 @@ function pickedKeysOf(doc) {
 }
 function pickedCount(doc) { return pickedKeysOf(doc).length }
 function isPicked(doc, row) { return pickedKeysOf(doc).includes(row.__key) }
+/** 已完成(金蝶收满 或 被生单在途占用吃光)的行只能查看,不能勾选打印 */
+function rowBlocked(row) { return pendingOf(row).done }
+/** 该行能不能勾:未完成,且限额时还有剩余可打 */
+function rowPickable(row) {
+  if (!row || rowBlocked(row)) return false
+  if (row['限额']) return Number(row['剩余可打'] || 0) > 0.000001
+  return true
+}
+function selectableLines(doc) {
+  return (doc?.lines || []).filter(rowPickable)
+}
 function docAll(doc) {
-  return doc.lines.length > 0 && doc.lines.every((r) => isPicked(doc, r))
+  const list = selectableLines(doc)
+  return list.length > 0 && list.every((r) => isPicked(doc, r))
 }
 function docSome(doc) {
-  const n = pickedCount(doc)
-  return n > 0 && n < doc.lines.length
+  const list = selectableLines(doc)
+  const n = list.filter((r) => isPicked(doc, r)).length
+  return n > 0 && n < list.length
 }
 
 const rowCount = computed(() => docs.value.reduce((n, d) => n + d.lines.length, 0))
@@ -234,9 +266,11 @@ const totalQty = computed(() => sumKeepScale(pickedRows.value.map((r) => r['本�
 const totalGift = computed(() => sumKeepScale(pickedRows.value.map((r) => r['赠品数量'])) ?? 0)
 
 function syncPicks(doc, keys) {
-  pickedByDoc[doc.sourceNo] = [...new Set(keys)]
+  const allowed = new Set(selectableLines(doc).map((r) => r.__key))
+  pickedByDoc[doc.sourceNo] = [...new Set(keys)].filter((k) => allowed.has(k))
 }
 function togglePick(doc, row, on) {
+  if (!rowPickable(row)) return
   const cur = pickedKeysOf(doc).filter((k) => k !== row.__key)
   if (on) {
     cur.push(row.__key)
@@ -245,10 +279,10 @@ function togglePick(doc, row, on) {
   syncPicks(doc, cur)
 }
 function selectAllDoc(doc) {
-  for (const r of doc.lines) {
+  for (const r of selectableLines(doc)) {
     if (!(Number(r['本次数量'] || 0) > 0)) r['本次数量'] = defaultQtyOf(r)
   }
-  syncPicks(doc, doc.lines.map((r) => r.__key))
+  syncPicks(doc, selectableLines(doc).map((r) => r.__key))
 }
 function selectNoneDoc(doc) { syncPicks(doc, []) }
 function selectAll() { for (const d of docs.value) selectAllDoc(d) }
@@ -258,6 +292,7 @@ function clearAll() {
 }
 /** 该行默认数量:不限额版式 = 订单数量;送货单限额 = min(订单数量, 剩余可打) */
 function defaultQtyOf(row) {
+  if (rowBlocked(row)) return 0
   const orderQty = Number(row?.['订单数量'] || 0)
   if (!row?.['限额']) return orderQty
   const cap = Number(row?.['剩余可打'] || 0)
@@ -265,11 +300,12 @@ function defaultQtyOf(row) {
 }
 /** 打印限额状态(2026-12-15):后端 /puPrint/quotas 的 限额;送货单(无金额)对所有账号限额(2026-12-22 起不允许超送,上限=订单数量) */
 const printLimited = computed(() => docs.value.some((d) => d.limit === true))
-const limitTip = computed(() => tt('送货单打印数量不能超过订单数量（不超送，赠品数量照常填写）'))
+const limitTip = computed(() => `${tt('送货单打印数量不能超过订单数量（不超送，赠品数量照常填写）')}；${tt('已完成或被占用的明细不能打印（可查看）')}`)
 /** 数量改完:按行精度向下取整;限额时再夹到剩余可打 */
 function onQtyChange(row) {
   const v = Number(row['本次数量'])
   if (!Number.isFinite(v)) return
+  if (rowBlocked(row)) { row['本次数量'] = 0; return }
   let f = floorTo(v, row['小数位数'])
   if (row['限额']) {
     const cap = Number(row['剩余可打'] || 0)
@@ -355,11 +391,19 @@ function linesOf(raw, info) {
       剩余可打: Math.max(0, cap),
       限额: !!info.limit,
       小数位数: Number.isFinite(nd) ? Math.max(0, Math.min(4, nd)) : 2,
+      // 2026-12-22:与单张送货单/材料码同口径的占用与已完成标记
+      金蝶未入库数量: q ? q['金蝶未入库数量'] : it['金蝶未入库数量'],
+      在途占用数量: q ? q['在途占用数量'] : it['在途占用数量'],
+      占用单据: q ? q['占用单据'] : it['占用单据'],
+      占用单数: q ? q['占用单数'] : it['占用单数'],
+      可用数量: q ? q['可用数量'] : it['可用数量'],
+      占用满: q ? Boolean(q['占用满']) : Boolean(it['占用满']),
+      已完成: q ? Boolean(q['已完成']) : Boolean(it['已完成']),
       本次数量: Number(it['数量'] ?? 0),
       赠品数量: 0,
       备注: '',
     }
-    if (info.limit) row['本次数量'] = defaultQtyOf(row)
+    if (info.limit || rowBlocked(row)) row['本次数量'] = defaultQtyOf(row)
     out.push(row)
   }
   return out
@@ -386,7 +430,7 @@ async function appendRaw(raw) {
   if (!exist) {
     const doc = await buildDoc(raw)
     docs.value.push(doc)
-    syncPicks(doc, doc.lines.map((r) => r.__key))
+    syncPicks(doc, selectableLines(doc).map((r) => r.__key))
     return doc.lines.length
   }
   const info = await quotaInfoOf(orderNo)
@@ -397,7 +441,7 @@ async function appendRaw(raw) {
   const add = linesOf(raw, info).filter((r) => !have.has(r.__key))
   for (const r of add) {
     exist.lines.push(r)
-    pickedByDoc[orderNo] = [...(pickedByDoc[orderNo] || []), r.__key]
+    if (rowPickable(r)) pickedByDoc[orderNo] = [...(pickedByDoc[orderNo] || []), r.__key]
   }
   return add.length
 }
@@ -460,6 +504,11 @@ function removeLine(doc, row) {
  */
 async function confirm() {
   if (!pickedRows.value.length) return ElMessage.warning(tt('请至少勾选一行明细'))
+  // 2026-12-22:已完成/被占用满的明细不可打印(可查看;前端已禁选,这里兜一层)
+  const blocked = pickedRows.value.find(rowBlocked)
+  if (blocked) {
+    return ElMessage.warning(`${tt('已完成或被占用的明细不能打印（可查看）')} · ${tt('行号')} ${blocked['行号']}`)
+  }
   const bad = pickedRows.value.filter((r) => !(Number(r['本次数量']) > 0))
   if (bad.length) return ElMessage.warning(tt('本次送货数量必须大于 0（不打印的行请取消勾选）'))
   // 2026-12-22:送货单不允许超送,上限 = 订单数量(按 剩余可打 滚动扣减)
@@ -527,6 +576,9 @@ async function confirm() {
 .mdn-hint { color: #8b9893; }
 .mdn-tip { font-size: 12.5px; color: #8a6d3b; background: #fdf6e3; border: 1px solid #f5e3b3; border-radius: 4px; padding: 3px 8px; }
 .mdn-warn { font-size: 12.5px; color: #b43a3a; background: #fdf0f0; border: 1px solid #f2c9c9; border-radius: 4px; padding: 3px 8px; }
+/* 2026-12-22:占用数量 >0 描红 */
+.mdn-occ { color: #c45656; font-weight: 600; }
+.mdn-state { color: #6b7c8f; }
 .mdn-remark { display: block; min-height: 18px; color: #46586e; cursor: text; }
 .mdn-remark-empty { color: #a8b3bf; font-style: italic; }
 .mdn-doc { border: 1px solid #dfe7ef; border-radius: 4px; overflow: hidden; }
