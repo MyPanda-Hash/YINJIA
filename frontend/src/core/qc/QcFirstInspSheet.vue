@@ -6,16 +6,16 @@
          报告头   : 表单管理人 / 密级 / 使用范围(右上三格,头字段)
          大标题   : 炭棒成型车间首件检验记录表
          抬头行   : 产品编号 | 产品型号 | 生产日期 | 组别(单据级,四对)
-         两级表头 : 第一级 = 分组(表观及脱粉 / 尺寸及重量 / 强度 / 浊度及压降)
+         两级表头 : 第一级 = 分组(表观及脱粉 / 尺寸及重量 / 强度 / 压降)
                     第二级 = 测试项目(炭棒表观状态 / 炭棒外径mm / … )
                     左上角斜线格 = 「测试项目 ╲ 样品序号」
          标准行   : 每个测试项目该填的标准(来自《成型工艺清单》RD_MOLD_PROC)
                     **表观/脱粉两列纸面是灰底 `#D9D9D9` + `/`(只读、不填)**,其余列照旧可改
          数据区   : 1#..8# 八个样品行,**按纸面黄格逐格定可填范围**(第十一轮 2026-11-15 口径,
                     唯一真源 docs/design/首件检验单-可填范围.md):表观/脱粉 1#/2#、
-                    外径/内径/长度/重量 3#/4#、跌落+挤压强度 5#/6#、压降/浊度 7#/8#;
+                    外径/内径/长度/重量 3#/4#、跌落+挤压强度 5#/6#、压降 7#/8#;
                     可填格铺黄 `#FFF3CA`,其余格打「/」= 本格无需填写
-                    (10 列 × 8 行 = 可填 20 格 / 打 `/` 60 格,判据 = firstInspCols.sampleRowsOf)
+                    (9 列 × 8 行 = 可填 18 格 / 打 `/` 54 格,判据 = firstInspCols.sampleRowsOf)
          相关要求 : 受控表单原文十条(2026-11-19 用户口径「按图2 十条替换旧六条」;
                     第 8 条 = 严重粘模/脱粉停产、第 10 条 = C-95)
          表尾     : 检验结果 | 检验人 | 审核人(2026-10-18 补审核人;
@@ -214,7 +214,7 @@
           <td v-if="editable" class="col-op no-print"></td>
         </tr>
         <!-- 数据区:1#..8#(⚠ 可填范围 = 纸面黄格,判据 firstInspCols.sampleRowsOf:表观/脱粉 1#/2#、
-               外径/内径/长度/重量 3#/4#、跌落+挤压强度 5#/6#、压降/浊度 7#/8#;
+               外径/内径/长度/重量 3#/4#、跌落+挤压强度 5#/6#、压降 7#/8#;
                认不出列名的新增列按分组兜底。可填格铺黄 `#FFF3CA`,其余格只读打「/」;
                老单据里那些不可填的格若已填过值,照原样显示,不吞数据) -->
         <tr v-for="sample in samples" :key="sample" class="sample-row">
@@ -307,7 +307,7 @@
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
-import { rodCode, rangeText, checkOptions, stopOptions as STOP_OPTIONS } from './moldStandards.js'
+import { firstInfoFields as INFO_FIELDS, needsC95Notice, rodCode, rangeText, checkOptions, stopOptions as STOP_OPTIONS } from './moldStandards.js'
 import {
   columnsOf, groupsOf, addColumn, removeColumn, updateColumn,
   columnHasContent, ensureItems, ROW_STANDARD, ROW_SAMPLE, GROUP_ORDER,
@@ -332,7 +332,7 @@ const items = computed(() => {
 })
 
 /**
- * 新建草稿的**兜底铺列**:图片上的 10 个测试项目一打开就在(用户口径「把这些先填充进去就可以了,
+ * 新建草稿的**兜底铺列**:图片上的 9 个测试项目一打开就在(用户口径「把这些先填充进去就可以了,
  * 不需要空着什么都没有」)。只在"可编辑 + 明细一行都没有"时动手,铺完标脏让用户保存。
  * ⚠ 后端报工自动出单/点「取成型工艺清单」时**已经**按工艺清单铺过(那时能带出标准),这里是
  *   "还没选产品 / 产品还没有工艺清单"那一刻的兜底 —— 已有列就一行不动(seedDefaultColumns 幂等)。
@@ -365,9 +365,9 @@ const samples = [1, 2, 3, 4, 5, 6, 7, 8]
  *   · 表观状态 / 脱粉情况(勾选式)          → 1#、2#
  *   · 外径 / 内径 / 长度 / 重量              → 3#、4#
  *   · 跌落 / 挤压强度(抗压强度)            → 5#、6#(2026-11-15 用户口径:挤压与跌落同一对)
- *   · 压降 / 浊度NTU                        → 7#、8#
+ *   · 压降                        → 7#、8#
  *   · 认不出列名的新增列                    → 按分组兜底(未知分组 7#/8#)
- * 判据在 core/qc/firstInspCols.js 的 sampleRowsOf(单测钉死 10 列 × 8 行矩阵:可填 20 格 / `/` 60 格)。
+ * 判据在 core/qc/firstInspCols.js 的 sampleRowsOf(单测钉死 9 列 × 8 行矩阵:可填 18 格 / `/` 54 格)。
  */
 function fillable(sample, c) {
   return isFillableCell(sample, c)
@@ -420,9 +420,7 @@ const stopLineNotice = computed(() => {
  * C-95 是**客户代码**(dm_kh.dm;出单时从工单行带入 head['客户代码'],见 QcInspAutoService);
  * 老单据 / 手工建的单只有客户名称或产品编码时,退而在这几个字段里找 "C-95"/"C95"(词边界,别误命中 ABC95)。
  */
-const C95_KEYS = ['客户代码', '客户名称', '产品编码', '产品名称', '规格型号']
-const c95Notice = computed(() => C95_KEYS
-  .some((k) => /(^|[^A-Za-z0-9])C-?95([^0-9]|$)/i.test(String(props.head?.[k] || ''))))
+const c95Notice = computed(() => needsC95Notice(props.head))
 
 /**
  * 数据区表格的**最小宽度**(列多时不挤压,超出就横向拉滚动条)。
@@ -507,16 +505,6 @@ async function exportFirstInspExcel() {
   XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 28))
   XLSX.writeFile(wb, `${name}-${no || '导出'}.xlsx`)
 }
-
-/**
- * 纸张右上信息三格(图片上那三行)。数据键 = yj_field 的 col_name(与后端列同名)。
- * 密级/使用范围 给下拉候选(与成型工艺清单 RD_MOLD_PROC 同一套口径,见 migrate-first-insp.sql 第 J 段)。
- */
-const INFO_FIELDS = [
-  { key: '表单管理人', label: '表单管理人' },
-  { key: '密级', label: '密级', options: ['保密', '内部', '公开'] },
-  { key: '使用范围', label: '使用范围', options: ['炭棒成型车间', '工艺科/成型车间', '工程技术中心', '银嘉内部', '公司内'] },
-]
 
 /**
  * 抬头四对(图片上那一行)。**纸面标签 → 数据键**的映射:

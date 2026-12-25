@@ -1,0 +1,15 @@
+const task = await useTaskSpace('supplier-label-20261223-1205')
+const page = task.page('p1')
+await page.evaluate(async () => {
+  window.sample.unmount()
+  const lib=performance.getEntriesByType('resource').map(e=>e.name).find(n=>/deps\/vue\.js/.test(n))
+  const {createApp,h,ref}=await import(lib)
+  const {default:Dialog}=await import('/src/core/views/QrLabelDialog.vue')
+  const labels=ref([1,2,3].map(i=>({code:'PS-'+(i+1),lot:'B-00'+i,name:'样例物料',qty:960,unit:'kg',doc:'PO-00'+i,warehouse:'原料仓',supplier:'示例材料厂'})))
+  const active=ref(false)
+  window.sample=createApp({render:()=>h(Dialog,{modelValue:active.value,labels:labels.value})})
+  window.sample.mount(document.body.appendChild(document.createElement('div')))
+  active.value=true
+})
+await page.waitForFunction(()=>document.querySelectorAll('.qr-label-dlg .qr-label-img').length===3)
+console.log((await page.snapshot()).slice(-1500))

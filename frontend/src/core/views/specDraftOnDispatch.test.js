@@ -52,7 +52,7 @@ test('字段映射逐条显式列举(不做全表同名自动搬运)', () => {
 
 test('内部代建草稿走 systemDraft 通道:跳过四文件责任人门禁,但外部入口仍不许跳', () => {
   assert.match(buttons,
-    /private Map<String, Object> saveDoc\(PanelRegistry\.PanelDef def, Map<String, Object> head,\s*\n\s*List<Map<String, Object>> items, String no, String user, boolean markSaved\) \{\s*\n\s*return saveDoc\(def, head, items, no, user, markSaved, false\);/,
+    /private Map<String, Object> saveDoc\(PanelRegistry\.PanelDef def, Map<String, Object> head,\s*\n\s*List<Map<String, Object>> items, String no, String user, boolean markSaved\) \{[^{}]*var saved = saveDoc\(def, head, items, no, user, markSaved, false\);\s*if \(MoldInspectionOrders\.PATROL\.equals\(def\.code\(\)\)\)\s*saved\.put\("巡线版本", PatrolDay\.version\([^;]+;\s*DocEditService\.afterSave\([^;]+\);\s*return saved;/,
     '外部调用入口必须固定 systemDraft=false(否则用户也能绕门禁)')
   // 2026-10-30：改用 isDevFilePanel（含同族模板 X烧结）—— 同族模板同样受文件责任人门禁约束
   assert.match(buttons, /if \(!systemDraft && DevTaskService\.isDevFilePanel\(def\.code\(\)\)\) ensureDevFileEditable\(def, no, head, user\);/,

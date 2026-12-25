@@ -66,21 +66,22 @@ test('物料重量带单位 kg:值 + 单位、空值不留单位、手带单位�
   assert.equal(l.二维码内容, 'A#B#175')
 })
 
-test('打印默认横版 100×75，支持竖版，纸边内缩，内容与图同行', async () => {
+test('自制料默认竖版 75×100，横版可选，两种纸型都内缩', async () => {
   const label = await prepareSelfmadeLabel({ 材料名: 'CB<1>', 主批次: 'B&1', 物料重量: 175 })
   const html = selfmadeLabelHtml([label])
-  assert.deepEqual(LABEL_SIZE, { w: 100, h: 75 })
-  assert.match(html, /@page\{size:100mm 75mm;margin:0\}/)
-  assert.match(html, /width:99mm;height:74mm/)
-  assert.match(html, /flex-direction:row/)
+  assert.deepEqual(LABEL_SIZE, { w: 75, h: 100 })
+  assert.match(html, /@page\{size:75mm 100mm;margin:0\}/)
+  assert.match(html, /width:74mm;height:99mm/)
+  assert.match(html, /flex-direction:column/)
   assert.match(html, /物料重量：<span class="sm-value">175 kg<\/span>/)
   assert.match(html, /CB&lt;1&gt;/)
   assert.match(html, /B&amp;1/)
   assert.ok(html.includes(label.二维码图))
-  const portrait = selfmadeLabelHtml([label], PORTRAIT_SIZE, (key) => key === '物料重量' ? 'Weight' : key)
-  assert.match(portrait, /@page\{size:75mm 100mm;margin:0\}/)
-  assert.match(portrait, /width:74mm;height:99mm/)
-  assert.match(portrait, /Weight：/)
+  const landscape = selfmadeLabelHtml([label], { w: 100, h: 75 }, (key) => key === '物料重量' ? 'Weight' : key)
+  assert.match(landscape, /@page\{size:100mm 75mm;margin:0\}/)
+  assert.match(landscape, /width:99mm;height:74mm/)
+  assert.match(landscape, /flex-direction:row/)
+  assert.match(landscape, /Weight：/)
 })
 
 test('只在相邻标签间换页，空数组不补空白卡', () => {

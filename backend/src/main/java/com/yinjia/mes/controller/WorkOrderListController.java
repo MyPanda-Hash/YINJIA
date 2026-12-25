@@ -197,16 +197,7 @@ public class WorkOrderListController {
                         + " ISNULL(p.[是否补工单], N'N') AS 是否补工单,"
                         + " ISNULL(p.[补工单来源工单号], N'') AS 补工单来源,"
                         // 结案(2026-10-18 改判据):plang.ja 手机端/参考库也能直写 ⇒ 不再裸信 ja,
-                        //   统一用 PlangClose:ja=Y **且** 入库≥排产(或参考库时代号段)。只读判定,不写任何数据。
                         + " " + com.yinjia.mes.service.PlangClose.closedFlag("p") + " AS 结案,"
-                        // 结案异常(2026-10-18 加,2026-10-19 收口):
-                        //   本页「已结案」只认 PlangClose;而 ja 是**外部程序也能直接写**的列
-                        //   (手机端小程序/参考库直连同一个库)。MES 两条结案路径(页面「结案」按钮、
-                        //   ProcessTaskService.syncCloseState)**都要求「入库 ≥ 排产(>0)」** ⇒
-                        //   ja=Y 但入库没达标的行,一定不是 MES 结的,标「结案异常」让现场一眼看出。
-                        //   ⚠ 旧判据额外要求"没有已审组装成品检验",与体检端点(WorkOrderCloseGuard)不等价:
-                        //     实测正式库页面标红 19 行、体检 38 行,点「结案回正」会改掉页面没标红的 19 行。
-                        //     现统一走 PlangClose.anomalyFlag(与"已结案"同源,见该类注释)。
                         + " " + com.yinjia.mes.service.PlangClose.anomalyFlag("p") + " AS 结案异常,"
                         // 完工状态(2026-10-15):生产状态的「完工」用它判,不再只看入库 ——
                         //   全部报工达标即 完工状态='生产完工' ⇒ 员工看到「完工」;结案另看 ja(需组装成品检验+入库)
@@ -258,7 +249,9 @@ public class WorkOrderListController {
                         //   产品标准组装物料清单 bs_asm_bom(见 WorkOrderBomService 的口径说明)。
                         + " CASE WHEN ISNULL(wb.n, 0) > 0 THEN N'临时' ELSE N'常规' END AS 工单类型,"
                         + " ISNULL(wb.n, 0) AS 临时物料项数"
-                        + " FROM dbo.plang p"
+                        + ", CONVERT(varchar(20),fc.id) AS 强制结案记录id,fc.结案原因 AS 强制结案原因,"
+                        + " fc.asp_user1 AS 强制结案人,CONVERT(varchar(19),fc.asp_time1,120) AS 强制结案时间"
+                        + " FROM dbo.plang p LEFT JOIN dbo.wo_force_close fc ON fc.工单行id=p.id AND fc.asp_time2 IS NULL"
                         // 临时用料行数(一次分组聚合,不逐行子查询 —— 本页一次返回 400+ 行)
                         + " LEFT JOIN (SELECT b.工单行id, COUNT(*) AS n FROM dbo.wo_bom b"
                         + "            WHERE ISNULL(b.asp_cancel,'N') <> 'Y' GROUP BY b.工单行id) wb ON wb.工单行id = p.id"
@@ -337,7 +330,24 @@ public class WorkOrderListController {
         return ApiResult.ok(out);
     }
 
-    /** 结案/取消结案:plang.ja=Y/N(参考库 T/Y 归一);留痕 yj_usage_log */
+    /** 独立授权，普通取消结案不能撤销人工确认。 */
+    @PostMapping("/workOrderList/forceClose")
+    @org.springframework.transaction.annotation.Transactional
+    public ApiResult<Map<String,Object>> forceClose(@RequestBody Map<String,Object> body) {
+        perm.requirePanelViewAny(PagePanelRegistry.WORK_ORDER_LIST);
+        perm.requireButton(PagePanelRegistry.WORK_ORDER_LIST,"强制结案");
+        Long id = longOf(body.get("行id"));
+        if (id == null || id <= 0) throw new IllegalArgumentException("缺少工单行id");
+        boolean cancel = Boolean.TRUE.equals(body.get("取消"));
+        String user = currentUser();
+        var result = com.yinjia.mes.service.WorkOrderForceClose.change(jdbc,id,str(body.get("工单号")),
+                str(body.get("原因")),cancel,user,longOf(str(body.get("强制结案记录id"))));
+        logUsage(user,cancel ? "取消强制结案" : "强制结案",String.valueOf(result.get("工单号")),
+                ((Number)result.get("工单行号")).intValue());
+        return ApiResult.ok(result);
+    }
+
+    /** 常规结案与取消。 */
     @PostMapping("/workOrderList/close")
     @org.springframework.transaction.annotation.Transactional
     public ApiResult<Map<String, Object>> close(@RequestBody Map<String, Object> body) {
@@ -381,11 +391,12 @@ public class WorkOrderListController {
                 //   导致"这行到底谁结的"在 plang 上看不出来(巡检/体检只能靠 yj_usage_log 反查)。
                 //   不改任何判定,只是把留痕补全。
                 int n = jdbc.update("UPDATE dbo.plang SET ja = ?, asp_user2 = ?, asp_time2 = GETDATE()"
-                                + " WHERE comm=? AND pl_no=? AND pl_xc=?"
+                                + " WHERE NOT EXISTS (SELECT 1 FROM dbo.wo_force_close fc WHERE fc.工单行id=plang.id AND fc.asp_time2 IS NULL)"
+                                + " AND comm=? AND pl_no=? AND pl_xc=?"
                                 + " AND ((? = N'' AND [批次号] IS NULL) OR [批次号] = ?)"
                                 + " AND ISNULL(asp_cancel,'N')<>'Y'",
                         close ? "Y" : "N", user, k.comm(), k.no(), k.xc(), k.batch(), k.batch());
-                if (n == 0) throw new IllegalStateException("plang 中未找到");
+                if (n == 0) throw new IllegalStateException("工单已强制结案或不存在，请刷新并单独操作");
                 logUsage(user, close ? "结案" : "取消结案", k.no(), k.xc());
                 done.add(k.label());
             } catch (IllegalStateException e) {

@@ -20,9 +20,9 @@ test('缺少来源、成品型号、两端范围和非法内容不能借作炭�
   for (const size of ['44*20*256','42～44','42-44 mm','/','A-12','40.2.5','0','']) assert.equal(nominalRodSize(size),'')
   assert.deepEqual(carbonSpecFrom({产品规格:'44*20*256',炭棒内径:'?'}),{})
 })
-test('理论水分只在显示层声明百分号',()=>{
+test('理论水分保留中文数据键，使用百分数控件',()=>{
   const source = readFileSync(new URL('../views/recordSheetConfigs.js', import.meta.url),'utf8')
-  assert.match(source,/label: '理论水分（%）'[^\n]+\n\s*\{ key: '理论水分'/)
+  assert.match(source,/label: '理论水分（%）'[^\n]+\n\s*\{ key: '理论水分', type: 'moisture'/)
   for(const dict of [en, ja]) assert.ok(dict['理论水分（%）'].includes('%'))
 })
 test('首件只在纸面补一个 TB，刷新锁住工艺来源和手填管理信息',()=>{

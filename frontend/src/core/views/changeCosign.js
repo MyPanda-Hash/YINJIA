@@ -1,3 +1,4 @@
+import { sameAccount } from '../auth/accountIdentity.js'
 /**
  * changeCosign.js —— 产品变更申请表（RD_CHANGE）会签 / 管理员终审的**纯判断**
  *
@@ -33,7 +34,7 @@ export function splitChangeSigners(raw) {
 export function isChangeSigner(head, account) {
   const acct = String(account == null ? '' : account).trim()
   if (!acct) return false
-  return splitChangeSigners(head && head['会签人']).includes(acct)
+  return splitChangeSigners(head && head['会签人']).some(name => sameAccount(name, acct))
 }
 
 /**

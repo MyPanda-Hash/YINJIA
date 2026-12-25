@@ -1,0 +1,8 @@
+const task = await useTaskSpace('YINJIA 报工超产比例 20261223-1327')
+const page = task.page('p1')
+if(!(await page.snapshot()).includes('YINJIA-MES·测试库')) throw Error('要用测试工厂')
+await page.fill('input[placeholder="扫工单码或输入工单号"]','GD-2026-12-0004')
+await page.click('loc=role:button[name="查询"]')
+await page.waitForFunction(()=>document.querySelector('.mp-op,.mp-err'))
+console.log((await page.snapshot()).split('\n').filter(l=>/领料|报工上限|可报|超产|数量|提交报工|spinbutton|组装装箱|成型/.test(l)).slice(-28))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.mp-op')].map(e=>[e.innerText,e.className])))

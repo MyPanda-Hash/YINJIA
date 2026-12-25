@@ -7,6 +7,7 @@ import {
   QC_SELF_REC_LINKS,
   selfRecDetailLink,
   selfRecJumpTarget,
+  selfCatalogActionRow,
 } from './qcSelfRecDetail.js'
 
 /**
@@ -77,4 +78,20 @@ test('列表页必须 import 这份契约并真的渲染/跳转(不允许"契约
 
 test('英文词条齐备(面板名 + 菜单项)', () => {
   assert.ok(en.biz['检验数据汇总表（自制）'], '英文词典缺面板名')
+})
+
+test('采购检验来源使用自制路由，按底层来料检验查看权校验', () => {
+  const jump = visiblePanels => selfRecJumpTarget({ visiblePanels }, '来源单号', ' IJ-2026-12-0123 ')
+  assert.equal(jump(['RD_SELFMADE']).reason, 'no-permission')
+  assert.equal(jump(['QC_INSP']).path, '/panelx/list/QC_SELF_INSP')
+  assert.deepEqual(jump(['QC_INSP']).query, { docNo: 'IJ-2026-12-0123' })
+})
+
+test('只有待检采购行允许完成，使用目录主键而非报告主键', () => {
+  const row = { id: 19, 目录行id: 72, 检验单号: 'IJ-0001', 检验状态: '正在检验中' }
+  assert.equal(selfCatalogActionRow(row).id, 72)
+  assert.equal(row.id, 19)
+  assert.equal(selfCatalogActionRow({ ...row, 检验单号: 'ZL-0001' }), null)
+  assert.equal(selfCatalogActionRow({ ...row, 目录行id: null }), null)
+  assert.equal(selfCatalogActionRow({ ...row, 检验状态: '已完成检验' }), null)
 })

@@ -2,7 +2,7 @@
  * printChannel.test.js — 页面内打印通道单测(2026-10-20)
  *
  * 钉死的三件事(都是现场事故的直接教训):
- *  ① **只走 window.print()**,不再开子窗口 —— mock 里根本没有 `window.open`,谁写回去就 TypeError;
+ *  ① HTML 走 window.print()，PDF 只打印离屏 iframe。mock 不提供 window.open。
  *  ② 打印层挂到 body 末尾、内容原样(含自带 <style>/@page),屏幕上不可见由 CSS 保证(这里只看挂载);
  *  ③ 打完(afterprint)整层摘掉 + document.title 还原;**连打两次不会叠两层**(上一次先被清掉)。
  * 运行:npm test(node --test);mock document/body,不起浏览器。
@@ -110,4 +110,94 @@ test('纸型:auto = size:auto(跟随打印机默认纸);基线样式对所有版
   assert.match(css, /border-color:#000!important/, '表格线一律纯黑(浅灰在低分辨率机上会糊成灰)')
   assert.match(css, /print-color-adjust:exact/, '背景色强制打印(否则表头灰底全丢)')
   fireAfterPrint()
+})
+
+const pdf = new Blob(['%PDF-1.7'], { type: 'application/pdf' })
+function mockViewer(frame) {
+  const viewer = new EventTarget()
+  viewer.print = () => { viewer.calls++ }
+  viewer.calls = 0
+  frame.contentWindow = viewer
+  return viewer
+}
+
+test('PDF 只打印本页阅读器一次，afterprint 后释放 URL，不修改父页标题或样式', (t) => {
+  const revoke = t.mock.method(URL, 'revokeObjectURL')
+  const before = state.printed
+  let done = 0
+  assert.equal(printInPage('PDF', '', { pdf, paper: 'A4L', onDone: () => done++ }), true)
+  const frame = byId(PRINT_HOST_ID)
+  assert.equal(frame.tagName, 'IFRAME')
+  assert.match(frame.style.cssText, /left:-\d+px/)
+  assert.match(frame.src, /^blob:/)
+  assert.equal(head.children.length, 0)
+  assert.equal(state.title, 'MES 原页面')
+  const viewer = mockViewer(frame)
+  const load = frame.onload
+  assert.equal(viewer.calls, 0)
+  load()
+  load()
+  assert.equal(viewer.calls, 1)
+  assert.equal(state.printed, before)
+  assert.equal(done, 0)
+  viewer.dispatchEvent(new Event('afterprint'))
+  fireAfterPrint()
+  assert.equal(done, 1)
+  assert.equal(isPrintHostMounted(), false)
+  assert.deepEqual(revoke.mock.calls.map(c => c.arguments), [[frame.src]])
+})
+
+test('HTML → PDF → HTML 连打，过期的帧和加载回调不能启动打印或移除当前任务', (t) => {
+  const before = state.printed
+  const raf = t.mock.method(globalThis, 'requestAnimationFrame', () => 1)
+  printInPage('原单据', '<div>A</div>')
+  printInPage('PDF', '', { pdf })
+  assert.equal(state.title, 'MES 原页面')
+  assert.equal(head.children.length, 0)
+  raf.mock.calls[0].arguments[0]()
+  assert.equal(state.printed, before)
+  const frame = byId(PRINT_HOST_ID)
+  const viewer = mockViewer(frame)
+  const { onload, onerror } = frame
+  printInPage('新单据', '<div>B</div>')
+  onload()
+  onerror()
+  assert.equal(viewer.calls, 0)
+  assert.equal(byId(PRINT_HOST_ID).innerHTML, '<div>B</div>')
+  raf.mock.calls[1].arguments[0]()
+  assert.equal(state.printed, before + 1)
+  fireAfterPrint()
+  assert.equal(state.title, 'MES 原页面')
+})
+
+test('PDF 加载失败或超时均清理一次，迟到的 load 不再打印', (t) => {
+  const timer = t.mock.method(globalThis, 'setTimeout', () => 1)
+  const revoke = t.mock.method(URL, 'revokeObjectURL')
+  const before = state.printed
+  for (const fail of ['error', 'timeout']) {
+    let done = 0
+    printInPage('PDF', '', { pdf, onDone: () => done++ })
+    const frame = byId(PRINT_HOST_ID)
+    const viewer = mockViewer(frame)
+    const load = frame.onload
+    if (fail === 'error') frame.onerror()
+    timer.mock.calls.at(-1).arguments[0]()
+    load()
+    assert.equal(done, 1)
+    assert.equal(isPrintHostMounted(), false)
+    assert.equal(viewer.calls, 0)
+    assert.equal(state.printed, before)
+  }
+  assert.equal(revoke.mock.callCount(), 2)
+})
+
+test('阅读器禁用或 PDF 无效时直接拒绝，不挂载也不回退到 HTML', (t) => {
+  const before = state.printed
+  const create = t.mock.method(URL, 'createObjectURL')
+  assert.equal(printInPage('无效', 'HTML', { pdf: new Blob(['text']) }), false)
+  t.mock.getter(globalThis, 'navigator', () => ({ pdfViewerEnabled: false }))
+  assert.equal(printInPage('禁用', '', { pdf }), false)
+  assert.equal(create.mock.callCount(), 0)
+  assert.equal(isPrintHostMounted(), false)
+  assert.equal(state.printed, before)
 })

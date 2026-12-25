@@ -23,13 +23,13 @@ public class FrameLabelController {
 
     @GetMapping("/orders")
     public ApiResult<List<Map<String,Object>>> orders(@RequestParam String wo, @RequestParam int line) {
-        perm.requirePanelView(PagePanelRegistry.SEMI_PRINT);
+        requireQuery();
         return ApiResult.ok(frames.orders(wo,line));
     }
 
     @PostMapping("/scan")
     public ApiResult<Map<String,Object>> scan(@RequestBody FrameLabelService.Scan input) {
-        perm.requirePanelView(PagePanelRegistry.SEMI_PRINT);
+        requireQuery();
         return ApiResult.ok(frames.scan(input));
     }
 
@@ -41,7 +41,7 @@ public class FrameLabelController {
 
     @GetMapping("/docs")
     public ApiResult<List<Map<String,Object>>> docs() {
-        perm.requirePanelView(PagePanelRegistry.SEMI_PRINT);
+        requireQuery();
         return ApiResult.ok(frames.documents(null));
     }
 
@@ -57,8 +57,13 @@ public class FrameLabelController {
         return ApiResult.ok(frames.printed(no,user.getName()));
     }
 
+    private void requireQuery() {
+        perm.requirePanelView(PagePanelRegistry.MOBILE_FRAME_LABEL);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_FRAME_LABEL, "查询", "query");
+    }
+
     private void requirePrint() {
-        perm.requirePanelView(PagePanelRegistry.SEMI_PRINT);
-        perm.requireAnyPerm(PagePanelRegistry.SEMI_PRINT,"打印标签","print");
+        perm.requirePanelView(PagePanelRegistry.MOBILE_FRAME_LABEL);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_FRAME_LABEL,"打印标签","print");
     }
 }

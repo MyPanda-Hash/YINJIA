@@ -1,0 +1,19 @@
+<div id="app" style="height:98vh"></div>
+<script type="module">
+import {createApp} from 'vue'
+import {createPinia} from 'pinia'
+import ElementPlus from 'element-plus'
+import 'element-plus/dist/index.css'
+import request from '/src/core/request.js'
+import {i18n} from '/src/i18n/index.js'
+import OrgAdmin from '/src/views/sys/OrgAdmin.vue'
+const panels = `ROWS`.trim().split(/\r?\n/).map(line=>{
+ const [panelCode,panelName,...words]=line.split(' ')
+ return {panelCode,panelName,actions:words.map(a=>a.split('='))}
+})
+request.get=async url=>({data:url.endsWith('/panels')?{modules:[{code:'mobile',name:'手机扫码',panels}],granted:[]}:
+ url==='/sys/role/list'?[{id:1,roleName:'权限测试',roleCode:'fixture'}]:[]})
+request.post=async (url,body)=>{document.body.dataset.saved=JSON.stringify(body.panels); return {}}
+createApp(OrgAdmin).use(createPinia()).use(i18n).use(ElementPlus).mount('#app')
+</script>
+<style>.org-col.dept,.org-col.users{display:none!important}.org-col.roles{flex:1!important;width:100%!important}</style>

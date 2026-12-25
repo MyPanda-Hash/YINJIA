@@ -1,7 +1,7 @@
 /** 自制料标识卡。纸宽是横跨纸卷的尺寸，纸高是单张标签沿走纸方向的长度。 */
 import { printWeight, selfmadeQrText } from './selfmadeQty.js'
-import { LANDSCAPE as LABEL_SIZE, PORTRAIT as PORTRAIT_SIZE } from '../core/panel/labelPaper.js'
-export { LABEL_SIZE, PORTRAIT_SIZE }
+import { LANDSCAPE, PORTRAIT, labelPageCss } from '../core/panel/labelPaper.js'
+export { PORTRAIT as LABEL_SIZE, PORTRAIT as PORTRAIT_SIZE }
 export const LABEL_TITLE = '自制料标识卡'
 
 /** 卡面三行(顺序 = 用户口径的顺序,值不带冒号;冒号由渲染层加) */
@@ -73,17 +73,12 @@ function esc(v) {
  * 四周内缩 3mm，外盒比纸矮 1mm，避免驱动取整后卡底进入下一页。
  * 相邻卡之间才强制分页。专属类名避免打印层里的样式覆盖业务页或其他标签。
  */
-export function selfmadeLabelHtml(labels, size = LABEL_SIZE, translate = (key) => key) {
-  const { w, h } = size?.w === PORTRAIT_SIZE.w && size?.h === PORTRAIT_SIZE.h ? PORTRAIT_SIZE : LABEL_SIZE
-  const portrait = w < h
-  const style = `
-    @page{size:${w}mm ${h}mm;margin:0}
-    .sm-sheet,.sm-sheet *{box-sizing:border-box}
-    .sm-sheet{width:${w - 1}mm;height:${h - 1}mm;padding:3mm 2mm 2mm 3mm;
-      break-inside:avoid;page-break-inside:avoid;overflow:hidden;color:#000;
-      font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif}
-    .sm-sheet + .sm-sheet{break-before:page;page-break-before:always}
-    .sm-label{display:flex;flex-direction:${portrait ? 'column' : 'row'};align-items:center;
+export function selfmadeLabelHtml(labels, size = PORTRAIT, translate = (key) => key) {
+  const landscape = size?.w === LANDSCAPE.w && size?.h === LANDSCAPE.h
+  const style = labelPageCss(landscape ? '100x75' : '75x100', '.sm-sheet') + `
+    .sm-sheet *{box-sizing:border-box}
+    .sm-sheet{color:#000;font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif}
+    .sm-label{display:flex;flex-direction:${landscape ? 'row' : 'column'};align-items:center;
       height:100%;border:0.35mm solid #000;padding:3mm;gap:3mm}
     .sm-fields{flex:1;min-width:0;width:100%;display:flex;flex-direction:column;justify-content:space-evenly;height:100%}
     .sm-field{font-size:3.6mm;line-height:1.2}

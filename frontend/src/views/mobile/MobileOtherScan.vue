@@ -20,7 +20,9 @@
   所以物料是否可领只由**库存**决定(领料不得超过该 物料+仓库+批号 的现存量),
   退料没有上限(退的是手上这批货,没有"已领多少"可比)。
 
-  【落库走通用面板引擎,不新写后端】
+  其他领料可选一张待发申请，共用扫码框、批次表、提交、历史和打印。
+  按申请发料由 otherPick/issue 校验申请版本和实发量后在同一事务内保存 OTHER_OUT。
+  【直接扫码走通用面板引擎】
   /px/callButton(panelCode=OTHER_OUT|MATERIAL_RET, buttonName=保存) —— 与扫码领料
   (views/scm/ScanPick.vue)完全同一条路:保存 = 提交为**待审核**单据,真正的过账仍在
   「其他出库单 / 生产退料单」里由仓管审核,本页不碰库存数字。
@@ -40,22 +42,33 @@
         <span class="mo-title">{{ tt(titleText) }}</span>
         <span v-if="baseUrl" class="mo-base" :title="baseUrl">{{ baseUrl }}</span>
       </div>
-      <span class="mo-sub">{{ tt(subText) }}</span>
+      <span class="mo-sub">{{ tt(selected ? '扫描申请中的物料' : subText) }}</span>
+      <el-button v-if="selected" class="mo-exit" plain :disabled="saving || scanning" @click="exitRequest">
+        {{ tt('退出申请') }}
+      </el-button>
+      <el-button v-else-if="canChoose" class="mo-select" type="primary" plain
+        :disabled="saving || scanning || probing" @click="chooseRequest">{{ tt('选择申请') }}</el-button>
     </div>
+    <OtherPickSelector v-if="canChoose" ref="selector" @select="selectRequest"
+      @direct="runScan($event, true)" @closed="focusInput" />
+    <el-alert v-if="selected && lines.length" :closable="false" class="mo-alert" type="info"
+      :title="tt('已暂存直接出库清单，退出申请后恢复')" />
 
     <div class="mo-scanbar">
       <el-input
         ref="scanInput"
         v-model="scanText"
+        :disabled="scanDisabled"
         :placeholder="tt(isReturn ? '扫描或输入物料码（存货编码|批号）' : '扫物料码或输入物料编码')"
         clearable
         size="large"
+        @input="cancelProbe"
         @keyup.enter="onScan"
       />
-      <el-button size="large" :loading="probing" @click="onScan">{{ tt('查询') }}</el-button>
+      <el-button size="large" :loading="probing" :disabled="scanDisabled" @click="onScan">{{ tt('查询') }}</el-button>
       <!-- 相机扫码(2026-11-17 用户口径「其他领料和其他退料没有扫码按钮」):
            与生产领料/扫码混料同一条原生桥 window.YjNative.scan();网页版没有桥就不显示这颗按钮 -->
-      <el-button v-if="nativeScan" size="large" :loading="scanning" @click="scanMaterial">
+      <el-button v-if="nativeScan" size="large" :loading="scanning" :disabled="scanDisabled" @click="scanMaterial">
         {{ tt('扫码') }}
       </el-button>
     </div>
@@ -71,7 +84,9 @@
       class="mo-alert"
     />
 
-    <div v-if="candidates.length" class="mo-card">
+    <OtherPickIssue v-if="selected" :key="selected.版本" ref="issue" :doc="selected" :saving="saving"
+      @error="errText = $event" @focus="focusInput" />
+    <div v-else-if="candidates.length" class="mo-card">
       <!-- ══════════ 领料:批次勾选(2026-11-28)══════════
            用户口径:「扫码出库是需要连带出批次号。可勾选,按勾选的批次号再进行自动填入和排序,
            自动填入数量,按顺序扣批次号。并且把 PC0000 放在最上面」
@@ -88,45 +103,7 @@
         </div>
         <!-- 码里带的批次号 / 数量 + 连带出来的仓库(2026-12-02:只展示,不影响领料逻辑) -->
         <ScanCodeInfo v-if="scanInfo" v-bind="scanInfo" />
-        <div class="mo-batch-head">
-          <el-checkbox
-            :model-value="batchAllOn === true"
-            :indeterminate="batchAllOn === 'indeterminate'"
-            :title="tt('全选')"
-            @change="onBatchCheckAll"
-          />
-          <span class="mo-bh-lot">{{ tt('批号') }}</span>
-          <span class="mo-bh-wh">{{ tt('仓库') }}</span>
-          <span class="mo-bh-avail">{{ tt('可用') }}</span>
-          <span class="mo-bh-qty">{{ tt('本次') }}</span>
-        </div>
-        <div
-          v-for="(b, i) in selRows"
-          :key="i"
-          class="mo-batch-row"
-          :class="{
-            'is-checked': b.checked,
-            'is-scanned': b.scanned,
-            'is-skip': skipScanned && b.scanned && round4(b.qty) <= 0,
-          }"
-        >
-          <el-checkbox :model-value="b.checked" @change="(v) => onBatchCheck(i, v)" />
-          <span class="mo-bh-lot">
-            <span class="mono">{{ b.lot || tt('无批次') }}</span>
-            <span v-if="isDefaultLot(b.lot)" class="mo-batch-default" :title="tt('默认批（金蝶不分批商品的批号）')">
-              {{ tt('默认批') }}
-            </span>
-            <span v-if="b.scanned" class="mo-batch-scan">{{ tt('扫到') }}</span>
-          </span>
-          <span class="mo-bh-wh">{{ b.warehouse || '—' }}</span>
-          <span class="mo-bh-avail num">{{ fmt(b.avail) }}</span>
-          <span class="mo-bh-qty num">{{ b.qty > 0 ? fmt(b.qty) : '—' }}</span>
-        </div>
-        <!-- 扫到的那一批这次不领 ⇒ 标黄提醒(不拦「加入清单」,只是让人看见) -->
-        <div v-if="skipScanned" class="mo-batch-tip mo-batch-tip-skip">
-          {{ tt('扫到的这一批这次不领:不影响加入清单,只是提醒这批没出库') }}
-        </div>
-        <div class="mo-batch-tip">{{ tt('勾选的批次按顺序自动填入本次数量（PC0000 最先）') }}</div>
+        <OtherPickBatchTable :sel-rows="selRows" @check="onBatchCheck" @all="onBatchCheckAll" />
       </template>
 
       <!-- ══════════ 退料:候选批次卡(点一行选中,数量按这一批算)══════════ -->
@@ -201,7 +178,7 @@
       <div v-if="qtyWarn" class="mo-qty-hint">{{ qtyWarn }}</div>
     </div>
 
-    <div class="mo-list">
+    <div v-if="!selected" class="mo-list">
       <div class="mo-list-head">
         <span>{{ tt(listTitle) }}</span>
         <span class="mo-list-count">{{ lines.length }}</span>
@@ -213,13 +190,13 @@
           <span class="mo-line-meta">{{ l.code }} · {{ l.batch || tt('无批次') }} · {{ l.warehouse || '—' }}</span>
         </div>
         <div class="mo-line-qty">{{ fmt(l.qty) }} {{ l.uom }}</div>
-        <el-button text type="danger" size="small" @click="removeLine(i)">{{ tt('移除') }}</el-button>
+        <el-button text type="danger" size="small" :disabled="saving" @click="removeLine(i)">{{ tt('移除') }}</el-button>
       </div>
     </div>
 
-    <div class="mo-foot">
-      <el-button size="large" @click="reset">{{ tt('清空') }}</el-button>
-      <el-button type="primary" size="large" :loading="saving" :disabled="!lines.length" @click="submit">
+    <div v-if="!selected || !issue?.editing" class="mo-foot" :class="{ 'mo-linked': selected }">
+      <el-button v-if="!selected" size="large" :disabled="saving || scanning" @click="reset()">{{ tt('清空') }}</el-button>
+      <el-button type="primary" size="large" :loading="saving" :disabled="!canSubmit" @click="submit">
         {{ tt('提交') }}
       </el-button>
     </div>
@@ -285,16 +262,20 @@
  * side: 'pick' = 其他领料(其他出库单) / 'ret' = 其他退料(生产退料单)
  * 由路由 props 注入(见 router/index.js 两条静态路由),不在这里猜。
  */
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, nextTick, watch, onDeactivated, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { canDo } from '@core/auth/panelAccess'
+import OtherPickSelector from './OtherPickSelector.vue'
+import OtherPickIssue from './OtherPickIssue.vue'
+import OtherPickBatchTable from './OtherPickBatchTable.vue'
 import { tt } from '@/i18n'
 import { useUserStore } from '@/stores/user'
 import { queryFormDataList, callButton, errMsg } from '@/business/engine'
 import { fetchAllRows } from '@/business/pagedQuery'
 import { parseBarcode, matchPickRows } from '@/business/scanPick'
 import { makeBatchRows } from '@/business/scanCode'
-import { isDefaultLot, checkAll, allCheckedState, round4, skippedScanned } from '@/business/batchAlloc'
+import { checkAll, round4 } from '@/business/batchAlloc'
 import { allocateScannedFirst, reallocate } from '@/business/mobilePick'
 import ScanCodeInfo from './ScanCodeInfo.vue'
 import {
@@ -321,6 +302,7 @@ const baseUrl = (() => {
 const userStore = useUserStore()
 
 const isReturn = computed(() => isRet(props.side))
+const mobilePage = computed(() => isReturn.value ? 'MOBILE_OTHER_RET' : 'MOBILE_OTHER_PICK')
 const titleText = computed(() => titleOfSide(props.side))
 const listTitle = computed(() => (isReturn.value ? '其他退料清单' : '其他领料清单'))
 
@@ -357,9 +339,9 @@ async function loadDepts() {
     deptOptions.value = []
   }
 }
-const subText = computed(() => (isReturn.value
+const subText = computed(() => isReturn.value
   ? '扫物料码 → 核对仓库/批号 → 加入清单 → 提交生成生产退料单;提交后接着扫就是另一张单'
-  : '扫物料码 → 核对可用量 → 加入清单 → 提交生成其他出库单;提交后接着扫就是另一张单'))
+  : '扫物料码')
 
 const scanInput = ref(null)
 const scanText = ref('')
@@ -384,15 +366,79 @@ const qty = ref(1)
  * **只做展示**(用户口径「不影响实际逻辑」)—— 出多少、扣哪几批仍由勾选 + 本次数量决定。
  */
 const scanInfo = ref(null)
-/** 扫到的那一批这次没出库(别的批次有量)⇒ 标黄提醒;纯展示,不拦「加入清单」 */
-const skipScanned = computed(() => (!isReturn.value ? skippedScanned(selRows.value) : false))
 const lines = ref([])
 const lastDoc = ref('')
-const lastMsg = ref('')
+const lastMsg = computed(() => tt(doneMessageKey(props.side)) + (lastDoc.value ? '：' + lastDoc.value : ''))
+const selected = ref(null)
+const issue = ref(null)
+const selector = ref(null)
+const canChoose = computed(() => !isReturn.value
+  && ['view', 'query', 'add'].every(word => canDo(userStore, 'MOBILE_OTHER_PICK', word)))
+const scanDisabled = computed(() => !!(saving.value || scanning.value || selector.value?.shown
+  || (selected.value && (!canChoose.value || issue.value?.editing))))
+const canSubmit = computed(() => !scanDisabled.value && !probing.value
+  && (selected.value ? !!issue.value?.ready : lines.value.length > 0))
+
+function focusInput() {
+  focusScanNow(() => scanDisabled.value ? null : scanInput.value)
+}
+
+// 两种领料共用一张页面。已有直接领料明细时须先处理，不能自动划入某个申请。
+function chooseRequest() {
+  if (!canChoose.value || scanDisabled.value || probing.value) return
+  if (lines.value.length || candidates.value.length || scanText.value.trim()) {
+    errText.value = tt('请先提交或清空当前扫码清单，再选择申请')
+    return
+  }
+  selector.value?.open()
+}
+
+async function selectRequest(doc, raw) {
+  if (!canChoose.value || saving.value || selected.value || candidates.value.length || (!raw && lines.value.length)) return
+  // 扫码关联只处理当前物料。原直接清单保留在当前页面，申请提交只读取 issue 内部的实发明细。
+  reset(true)
+  lastDoc.value = ''
+  selected.value = doc
+  if (raw) {
+    await nextTick()
+    issue.value?.locate(raw)
+  }
+}
+
+async function exitRequest() {
+  if (saving.value || scanning.value) return
+  if (issue.value?.dirty) {
+    try {
+      await ElMessageBox.confirm(tt('本轮数量还未提交，确定放弃吗？'), tt('退出申请'),
+        { confirmButtonText: tt('确定'), cancelButtonText: tt('取消'), type: 'warning' })
+    } catch { return }
+  }
+  reset(true)
+}
+
+watch(() => [props.side, userStore.token], () => {
+  reset()
+  lastDoc.value = ''
+  docs.value = []
+  deptId.value = ''
+  deptOptions.value = []
+  warehouses.value = []
+  if (userStore.token) {
+    loadDepts()
+    loadList()
+    if (isReturn.value) loadWarehouses()
+  }
+})
 
 // 打印(2026-11-16):提交即打印;补打印在**明细页**(MobileOtherDoc)里做。kind 决定纸面标题与派单类型
 const printing = ref(false)
-const printMsg = ref('')
+const printResult = ref(null)
+const printMsg = computed(() => {
+  const r = printResult.value
+  if (!r) return ''
+  const title = r.ok ? (r.mode === 'station' ? tt('已发送到打印电脑') : tt('已调用本机打印')) : tt('打印失败')
+  return title + (r.docNo ? '：' + r.docNo : '') + (!r.ok && r.message ? ' · ' + r.message : '')
+})
 const slipKind = computed(() => (isReturn.value ? 'OTHER_RET' : 'OTHER_PICK'))
 
 // 历史单据(2026-11-16 第二轮):查询框 + 按状态分组的列表;点一行进明细页
@@ -454,8 +500,6 @@ const canAdd = computed(() => {
   return selRows.value.some((b) => round4(b.qty) > 0)
 })
 
-/** 表头「全选批次」勾选框状态 */
-const batchAllOn = computed(() => allCheckedState(selRows.value))
 /** 领料:已按勾选分配到各批次的合计 */
 const pickAllocated = computed(() => round4(selRows.value.reduce((s, b) => s + round4(b.qty), 0)))
 /** 领料:本次数量还没被勾选批次覆盖的缺口 */
@@ -542,10 +586,15 @@ const reasonText = (reason) => ({
  * 扫到就把码填进输入框并立刻查库存,等于"扫一次 = 查一次",不额外多点一次「查询」。
  */
 async function scanMaterial() {
+  if (scanDisabled.value) return
+  cancelProbe()
+  const ticket = ++cameraSession
   errText.value = ''
   scanning.value = true
   try {
     const r = await scanOnce()
+    if (ticket !== cameraSession) return
+    scanning.value = false
     if (!r.ok) {
       if (r.reason !== 'cancelled') errText.value = scanErrText(r)
       return
@@ -553,8 +602,10 @@ async function scanMaterial() {
     scanText.value = r.text
     await onScan()
   } finally {
-    scanning.value = false
-    focusScanNow(() => scanInput.value, { delay: 150 })
+    if (ticket === cameraSession) {
+      scanning.value = false
+      if (!selected.value) focusScanNow(() => scanDisabled.value ? null : scanInput.value, { delay: 150 })
+    }
   }
 }
 
@@ -598,8 +649,31 @@ function codeInfoOf(parsed, rows) {
 
 // PDA 连扫时，上一条的分页响应不得覆盖新物料的批次或错误提示。
 let scanGeneration = 0
-/** 扫/回车:解析码 → 按存货编码查 STOCK_PICK(批号级可用量) */
-async function onScan() {
+let cameraSession = 0
+function stopScan() {
+  cameraSession++
+  scanGeneration++
+  scanning.value = probing.value = false
+  selector.value?.cancel()
+}
+function cancelProbe() {
+  if (probing.value) stopScan()
+}
+onDeactivated(stopScan)
+onBeforeUnmount(stopScan)
+function onScan() {
+  return runScan(scanText.value)
+}
+
+/** 已选择直接出库时沿用同一次扫码的批号与箱量，避免重复询问。 */
+async function runScan(raw, direct = false) {
+  if (scanDisabled.value) return
+  if (selected.value) {
+    issue.value?.locate(raw)
+    scanText.value = ''
+    return
+  }
+  selector.value?.cancel()
   const generation = ++scanGeneration
   probing.value = false
   errText.value = ''
@@ -609,13 +683,17 @@ async function onScan() {
   selRows.value = []
   scanInfo.value = null
   // 本页的扫码框**只认物料码**(2026-11-16 第三轮:补打印改走查询,不再扫单据码)
-  const parsed = parseBarcode(scanText.value)
+  const parsed = parseBarcode(raw)
   if (!parsed.ok) {
     errText.value = reasonText(parsed.reason)
     return
   }
   probing.value = true
   try {
+    if (!direct && canChoose.value) {
+      const noPending = await selector.value.open({ raw, code: parsed.code })
+      if (!noPending || generation !== scanGeneration) return
+    }
     // 退料的仓库下拉必须就绪(退料 = 选仓 + 扫码);进页那次没拉到就这里再补一次
     if (isReturn.value && !warehouses.value.length) await loadWarehouses()
     // ⚠ 只按「存货编码」查,不带批号 —— 标签批号与 kucun 实际批号常常对不上,
@@ -700,7 +778,7 @@ async function onScan() {
   } finally {
     if (generation === scanGeneration) {
       probing.value = false
-      focusScanNow(() => scanInput.value, { delay: 120 })
+      focusScanNow(() => scanDisabled.value ? null : scanInput.value, { delay: 120 })
     }
   }
 }
@@ -794,6 +872,7 @@ function onBatchCheckAll(on) {
 }
 
 function addLine() {
+  if (saving.value || selected.value) return
   // ── 领料(2026-11-28):勾了几批就按顺序拆成几行,一次扫一条物料全部落进清单 ──
   if (!isReturn.value) {
     const alloc = selRows.value.filter((b) => round4(b.qty) > 0)
@@ -852,8 +931,11 @@ function removeLine(i) {
   lines.value = next
 }
 
-function reset() {
-  lines.value = []
+function reset(keepDirect = false) {
+  stopScan()
+  selected.value = null
+  scanInfo.value = null
+  if (!keepDirect) lines.value = []
   scanText.value = ''
   candidates.value = []
   candIndex.value = 0
@@ -862,7 +944,7 @@ function reset() {
   // 清空 = 开始另一张单:带着上一张选的仓进去只会把货记错仓,一并复位
   warehouseCode.value = ''
   whTouched.value = false
-  nextTick(() => scanInput.value?.focus?.())
+  focusInput()
 }
 
 /**
@@ -876,16 +958,10 @@ function reset() {
  */
 async function doPrint(kind, no, source) {
   printing.value = true
-  printMsg.value = ''
+  printResult.value = null
   try {
     const r = await printSlip({ kind, docNo: no, source })
-    if (r.ok && r.mode === 'station') {
-      printMsg.value = `${tt('已发送到打印电脑')}${r.docNo ? '：' + r.docNo : ''}`
-    } else if (r.ok) {
-      printMsg.value = `${tt('已调用本机打印')}${r.docNo ? '：' + r.docNo : ''}`
-    } else {
-      printMsg.value = `${tt('打印失败')}${r.docNo ? '：' + r.docNo : ''}${r.message ? ' · ' + r.message : ''}`
-    }
+    printResult.value = r
     return r
   } finally {
     printing.value = false
@@ -906,7 +982,7 @@ async function loadList() {
       面板: panelOfSide(props.side),
       备注前缀: isReturn.value ? '扫码其他退料' : '扫码其他领料',
       关键字: String(keyword.value || '').trim(),
-    })
+    }, { headers: { 'X-Mobile-Page': mobilePage.value } })
     const d = res.data?.data || res.data || {}
     docs.value = Array.isArray(d.list) ? d.list : []
   } catch (e) {
@@ -937,25 +1013,33 @@ function openDoc(no) {
   router.push({ path: `/panelx/list/${base}/doc`, query: { no: String(no || '').trim() } })
 }
 
-/** 提交:保存(= 提交为待审核)一张单据;成功即清空,接着扫就是新单 */
+async function saveDirect() {
+  const panelCode = panelOfSide(props.side)
+  const formData = buildForm(props.side, lines.value, {
+    operator: userStore.realName || userStore.account,
+    dept: deptName.value,
+    deptId: deptId.value,
+  })
+  const res = await callButton({ panelCode, buttonName: '保存', formData, mobilePage: mobilePage.value })
+  return String(res?.编号 || res?.单据编号 || res?.docNo || '').trim()
+}
+
+/** 两条路径只保存一次，同步刷新历史并按原有规则打印。 */
 async function submit() {
-  if (!lines.value.length) return
+  if (!canSubmit.value) return
   saving.value = true
   errText.value = ''
+  const session = userStore.token
+  const side = props.side
   try {
-    const panelCode = panelOfSide(props.side)
-    const formData = buildForm(props.side, lines.value, {
-      operator: userStore.realName || userStore.account,
-      dept: deptName.value,
-      deptId: deptId.value,
-    })
-    const res = await callButton({ panelCode, buttonName: '保存', formData })
-    const no = res?.编号 || res?.单据编号 || res?.docNo || ''
-    lastDoc.value = String(no || '')
+    const { no, remaining } = selected.value ? await issue.value.submit() : { no: await saveDirect(), remaining: null }
+    if (session !== userStore.token || side !== props.side) return
+    if (!no) throw new Error(tt('提交失败'))
+    lastDoc.value = no
     // 提示语走 tt(键) + 单号:整句带单号的动态串查不到译名,英文界面会漏中文
-    lastMsg.value = tt(doneMessageKey(props.side)) + (lastDoc.value ? '：' + lastDoc.value : '')
     ElMessage.success(lastMsg.value)
-    reset()
+    reset(!!selected.value)
+    selected.value = remaining
     // 刚提交的那张要立刻出现在下面的历史里(现场习惯:交完瞄一眼有没有进)
     located.value = lastDoc.value
     keyword.value = ''
@@ -963,9 +1047,10 @@ async function submit() {
     // 🔴 提交即打印(2026-11-16 用户口径「这3个都是在提交的时候打印的」)
     if (lastDoc.value) await doPrint(slipKind.value, lastDoc.value, 'mobileOther.submit')
   } catch (e) {
-    errText.value = errMsg(e) || tt(isReturn.value ? '生成生产退料单失败' : '生成其他出库单失败')
+    errText.value = tt(errMsg(e) || (isReturn.value ? '生成生产退料单失败' : '生成其他出库单失败'))
   } finally {
     saving.value = false
+    focusInput()
   }
 }
 </script>
@@ -1010,42 +1095,10 @@ async function submit() {
 .mo-cand-stock { text-align: right; flex: none; }
 .mo-stock-num { font-size: 20px; font-weight: 600; color: var(--el-color-primary); font-variant-numeric: tabular-nums; }
 .mo-stock-cap { font-size: 11px; color: var(--el-text-color-secondary); }
-/* 批次勾选表(2026-11-28 扫码出库):PC0000 最前、按顺序扣;一行 44px 命中区 */
-.mo-mat { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; background: var(--el-fill-color-lighter); border-bottom: 1px solid var(--el-border-color-lighter); }
-.mo-mat-name { font-size: 14px; font-weight: 600; }
-.mo-mat-meta { font-size: 12px; color: var(--el-text-color-secondary); word-break: break-all; }
-.mo-batch-head, .mo-batch-row {
-  display: flex; align-items: center; gap: 8px; padding: 8px 12px; font-size: 12px;
-}
-.mo-batch-head { background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
-.mo-batch-row { border-top: 1px solid var(--el-border-color-lighter); font-size: 13px; }
-.mo-batch-row.is-checked { background: var(--el-color-primary-light-9); }
-.mo-batch-row.is-scanned { box-shadow: inset 3px 0 0 var(--el-color-warning); }
-/* 扫到的那一批这次不领(2026-12-02 用户口径「可以不领这项批次号的料,但是标黄」):
-   整行淡黄 + 左黄条;只提醒,不拦「加入清单」、不改数量逻辑 */
-.mo-batch-row.is-skip {
-  background: var(--el-color-warning-light-9);
-  box-shadow: inset 3px 0 0 var(--el-color-warning);
-}
-.mo-batch-row.is-skip .mono { color: var(--el-color-warning-dark-2); font-weight: 600; }
-.mo-bh-lot { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; word-break: break-all; }
-.mo-bh-wh { flex: none; width: 66px; color: var(--el-text-color-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mo-bh-avail { flex: none; width: 56px; text-align: right; font-variant-numeric: tabular-nums; }
-.mo-bh-qty { flex: none; width: 62px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
-.mo-batch-default {
-  flex: none; padding: 0 4px; border-radius: 3px; font-size: 10px;
-  background: var(--el-color-primary-light-9); color: var(--el-color-primary);
-}
-.mo-batch-scan {
-  flex: none; padding: 0 4px; border-radius: 3px; font-size: 10px;
-  background: var(--el-color-warning-light-8); color: var(--el-color-warning-dark-2);
-}
-.mo-batch-tip { padding: 6px 12px 10px; font-size: 11px; color: var(--el-text-color-secondary); }
-/* 「扫到的这一批这次不领」提示(2026-12-02):与标黄的行呼应,颜色提到 warning */
-.mo-batch-tip-skip {
-  padding-bottom: 4px; color: var(--el-color-warning-dark-2);
-  border-left: 3px solid var(--el-color-warning); margin-left: 12px;
-}
+.mo-select, .mo-exit { min-height: 40px; }
+.mo-foot, .mo-list, .mo-hist { margin-inline: 12px; }
+.mo-list, .mo-foot.mo-linked { margin-top: 12px; }
+.mo-linked :deep(.el-button) { min-height: 44px; }
 .mo-wh { display: flex; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid var(--el-border-color-lighter); }
 .mo-wh-sel { flex: 1; min-width: 0; }
 .mo-wh-hint { flex: none; font-size: 12px; color: var(--el-color-warning); }
@@ -1073,7 +1126,10 @@ async function submit() {
 .mo-grp-head { display: flex; align-items: center; gap: 8px; padding: 8px 0; cursor: pointer; border-bottom: 1px solid var(--el-border-color-lighter); }
 .mo-grp-title { font-size: 14px; font-weight: 600; }
 .mo-grp-num { display: inline-block; min-width: 20px; text-align: center; padding: 0 6px; border-radius: 10px; background: var(--el-color-primary-light-9); color: var(--el-color-primary); font-size: 12px; }
-.mo-grp-arrow { margin-left: auto; color: var(--el-text-color-secondary); transition: transform 0.15s; }
+.mo-grp-arrow {
+  display: grid; place-items: center; width: 24px; height: 24px;
+  margin-left: auto; color: var(--el-text-color-secondary); transition: transform 0.15s;
+}
 .mo-grp-arrow.open { transform: rotate(90deg); }
 .mo-empty { padding: 14px 0; text-align: center; font-size: 13px; color: var(--el-text-color-secondary); }
 .mo-doc { padding: 10px 8px; border-bottom: 1px dashed var(--el-border-color-lighter); border-radius: 4px; cursor: pointer; }
@@ -1086,6 +1142,10 @@ async function submit() {
 .mo-doc-l2, .mo-doc-l3 { margin-top: 3px; display: flex; gap: 12px; font-size: 12px; color: var(--el-text-color-secondary); }
 .mo-doc-l3 { word-break: break-all; }
 @media (max-width: 480px) {
+  .mo-sub { white-space: normal; line-height: 1.3; max-height: 2.6em; }
+  .mo-top { min-height: 48px; height: auto; padding-block: 4px; }
+  .mo-scanbar :deep(.el-button + .el-button) { margin-left: 0; }
+  .mo-select, .mo-exit { padding-inline: 10px; }
   .mo-qty { flex-wrap: wrap; }
   .mo-qty :deep(.el-input-number) { width: 120px; }
   /* 手机竖屏也不换行(输入框 + 查询 + 扫码一行),只收紧按钮内边距给输入框留宽度 */

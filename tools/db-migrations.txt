@@ -5861,3 +5861,34 @@ migrate-supplier-print-no-over-ratio-20261222.sql
 
 # 功能性滤效「4.数据结论」保存不了:补齐 yj_field + 列注明 + 英文译名
 migrate-rd-filter-eff-conclusion-20261222.sql
+
+# 手机扫码独立授权，首次按旧菜单可见范围复制
+migrate-mobile-pages-20261222.sql
+
+# 手机其他领料申请与仓库按申请分次发料
+migrate-other-pick-20261222.sql
+
+# 手机其他领料申请独立入口，首次继承原申请角色并补菜单、译名
+migrate-other-pick-page-20261223.sql
+
+# 外部开发样品单按账号取号，号池单号扩至 50 字符
+migrate-allno-dh-20261223.sql
+
+# 产品信息表和立项申请独占编辑锁与版本号
+migrate-doc-edit-lease-20261223.sql
+
+# 按依赖与头行数量守卫下架内部开发样品
+migrate-retire-rd-sample-int-20261223.sql
+# 手机巡线每次追加一条，按日汇总并逐行防重
+migrate-qc-patrol-daily-20261223.sql
+
+migrate-wo-force-close-20261223.sql
+
+# 烧结工艺清单的配方计算弹窗按单据保存输入，独立于纸面和产品默认参数
+migrate-mold-recipe-inputs-20261224.sql
+
+# 手机报工按灌料框标关联碳棒批次，保留工单批号和入库批次
+migrate-wo-report-frame-20261224.sql
+
+# 自制采购检验沿用自制报告，目录的检验完成状态独立于报告审核
+migrate-self-purchase-inspection-20261224.sql

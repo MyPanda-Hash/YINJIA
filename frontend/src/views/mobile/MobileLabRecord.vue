@@ -260,7 +260,7 @@ import { hasNativeCamera, takeNativePhoto } from '@/business/nativeCamera'
 const route = useRoute()
 
 /** 面板码:优先路由 props/meta(三条静态路由各绑一张面板) */
-const panelCode = String(route.meta?.panelCode || route.params?.panelCode || '').trim()
+const panelCode = String(route.meta?.dataPanelCode || route.params?.panelCode || '').trim()
 const panel = labPanelOf(panelCode)
 
 const errText = ref('')
@@ -744,7 +744,7 @@ async function removeRowPhoto(row, p) {
     return
   }
   try {
-    const res = await deletePhoto(p.id)
+    const res = await deletePhoto(p.id, panelCode)
     if (res && typeof res.names === 'string') row[PHOTO_FIELD] = res.names
     await loadRowPhotos(row)
     await loadList()
@@ -760,7 +760,7 @@ async function removeRowPhoto(row, p) {
  */
 async function downloadPhoto(p) {
   try {
-    const blob = await loadAttachmentBlob(p.id)
+    const blob = await loadAttachmentBlob(p.id, panelCode)
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url

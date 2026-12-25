@@ -101,7 +101,7 @@ public class AuthController {
             ApiLogFilter.identity(factory, loginName);
             boolean admin = "Y".equals(u.get("is_admin"));
             // 使用记录:登录成功事件(失败不记);按所选账套记入对应库
-            usageLog.recordLogin(username, String.valueOf(u.get("real_name")), clientIp(request));
+            usageLog.recordLogin(loginName, String.valueOf(u.get("real_name")), clientIp(request));
             Map<String, Object> user = new HashMap<>();
             user.put("userName", u.get("username"));
             user.put("realName", u.get("real_name"));
@@ -124,16 +124,13 @@ public class AuthController {
             // 前端据此决定「预警数量」编辑入口显不显示;真闸门在服务端
             // PanelPermissionService.requireWarnConfig(同词 = warn)。
             user.put("warnPanels", panelsWithPerm(admin, u.get("role_id"), "warn"));
-            // 内部样品单「改他人行」权限面板(2026-11-06):管理员=全部;其余=角色勾了 edit_others 的面板。
-            // 前端据此把别人已保存的行锁成只读;真闸门在 ButtonService.applySampleIntRowRules(同词)。
-            user.put("editOtherRowsPanels", panelsWithPerm(admin, u.get("role_id"), "edit_others"));
             // 「可见全部单据」权限面板(2026-11-11 样品申请单):管理员=全部;其余=角色勾了 view_all 的面板。
             // 用户口径「刘磊账号需要看到全部外部开发样品单信息」(刘磊是文件负责人、非管理员)。
             // 真闸门在 QueryService.queryDocs / loadOneDoc(同词),前端只用它决定"是否提示本人范围"。
             user.put("viewAllPanels", panelsWithPerm(admin, u.get("role_id"), "view_all"));
             // 本人自审权限面板(2026-10-28):管理员=全部;普通用户=角色勾了「本人自审」的面板。
             // 前端据此把「审批通过」对提交人本人放开;真闸门 ButtonService.canSelfAudit(同词)。
-            user.put("selfAuditPanels", selfAuditPanelsFull(admin, u.get("role_id"), username));
+            user.put("selfAuditPanels", selfAuditPanelsFull(admin, u.get("role_id"), loginName));
             // 单据面板权限词（2026-11-17 修「规格书批准按钮不见了」）：
             //   pagePerms 只覆盖 PagePanelRegistry 的**页面级虚拟面板**（看板/流程管控那批），
             //   真实单据面板（RD_SPEC_DOC 等）从来不在里面 —— 而 ProductDocListSheet 的
@@ -165,7 +162,7 @@ public class AuthController {
             }
             user.put("canConfigSupplierAccount", admin || canConfigSupplier);
             Map<String, Object> out = new HashMap<>();
-            out.put("token", jwtUtil.generate(username, factory));
+            out.put("token", jwtUtil.generate(loginName, factory));
             out.put("user", user);
             return ApiResult.ok(out);
         } finally {
@@ -437,7 +434,8 @@ public class AuthController {
                 (rs, i) -> rs.getString(1), username);
         java.util.Set<String> twoLevel = new java.util.HashSet<>(ButtonService.ADMIN_L2_PANELS);
         twoLevel.add("RD_PROD_INFO");
-        return rows.stream().filter(c -> !twoLevel.contains(c)).toList();
+        // 外部开发样品仍只接受显式的本人自审授权，与 ButtonService.canSelfAudit 一致。
+        return rows.stream().filter(c -> !twoLevel.contains(c) && !"RD_SAMPLE_EXT".equals(c)).toList();
     }
 
     /**

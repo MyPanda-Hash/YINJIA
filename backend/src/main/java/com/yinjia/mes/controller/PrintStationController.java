@@ -5,6 +5,7 @@ import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.PagePanelRegistry;
 import com.yinjia.mes.service.FinishLabelService;
 import com.yinjia.mes.service.PrintCacheService;
+import com.yinjia.mes.service.PrintQrImage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -22,7 +23,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1070,24 +1070,7 @@ public class PrintStationController implements FinishLabelService.Dispatcher {
     private static String qrDataUrl(String content) {
         if (content == null || content.isBlank()) return "";
         try {
-            Map<com.google.zxing.EncodeHintType, Object> hints = new java.util.EnumMap<>(
-                    com.google.zxing.EncodeHintType.class);
-            hints.put(com.google.zxing.EncodeHintType.MARGIN, 1);
-            hints.put(com.google.zxing.EncodeHintType.CHARACTER_SET, "UTF-8");
-            com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter()
-                    .encode(content, com.google.zxing.BarcodeFormat.QR_CODE, 260, 260, hints);
-            int w = matrix.getWidth();
-            int h = matrix.getHeight();
-            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(
-                    w, h, java.awt.image.BufferedImage.TYPE_INT_RGB);
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
-                    img.setRGB(x, y, matrix.get(x, y) ? 0xFF000000 : 0xFFFFFFFF);
-                }
-            }
-            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-            javax.imageio.ImageIO.write(img, "png", bos);
-            return "data:image/png;base64," + Base64.getEncoder().encodeToString(bos.toByteArray());
+            return PrintQrImage.dataUrl(content, 1, com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.L);
         } catch (Exception e) {
             // 出图失败不该阻断打印:代理收到空图会只打文字
             log.warn("后端生成二维码失败,本次标签不带码:{}", e.toString());

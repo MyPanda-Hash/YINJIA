@@ -181,7 +181,7 @@ public class ExtraRecFileService {
         String st = str(row.get("delState"));
         if (!"PENDING".equals(st)) throw new IllegalArgumentException("该文件没有待审批的删除申请");
         String reqBy = str(row.get("delReqBy"));
-        if (!isAdminUser(user) && reqBy != null && !reqBy.equals(user)) {
+        if (!isAdminUser(user) && reqBy != null && !AccountIdentity.same(reqBy, user)) {
             throw new IllegalArgumentException("只有申请人本人或管理员可以撤回删除申请");
         }
         jdbc.update("UPDATE " + TABLE + " SET del_state=NULL, del_req_by=NULL, del_req_at=NULL, del_req_note=NULL"

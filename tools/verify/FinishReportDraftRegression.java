@@ -86,6 +86,18 @@ public class FinishReportDraftRegression {
         require(FinishReportDraft.isAutomatic(db,"FI","GD",2));
         reject(() -> FinishReportDraft.isAutomatic(db,"FI","GD",1));
         List<Map<String,Object>> rows = List.of(Map.of("xc",1,"pl_sl",100),Map.of("xc",2,"pl_sl",100));
+        var pair = List.<Map<String,Object>>of(
+                Map.of("xc",1,"qty",99,"no","FI-2026-12-0004"),
+                Map.of("xc",1,"qty",1,"no","FI-2026-12-0002"));
+        var receipt = ManuWritebackService.allocate(rows,pair).get(1);
+        require(receipt.qty()==100 && receipt.nos().size()==2);
+        for (int work : List.of(60,120)) for (int schedule : List.of(60,120)) {
+            var value = ManuWritebackService.receiptNos(receipt,Map.of("workBytes",work,"scheduleBytes",schedule));
+            require(value.equals(work==120 && schedule==120
+                    ? "FI-2026-12-0004,FI-2026-12-0002" : "FI-2026-12-0004"));
+        }
+        var reversed = ManuWritebackService.allocate(rows,pair.subList(1,2)).get(1);
+        require(reversed.qty()==1 && ManuWritebackService.receiptNos(reversed,Map.of()).equals("FI-2026-12-0002"));
         var docs = new ArrayList<Map<String,Object>>();
         for (int i=51;i>0;i--) docs.add(Map.of("xc",1,"qty",2,"no","F-" + i));
         var allocation = ManuWritebackService.allocate(rows,docs);

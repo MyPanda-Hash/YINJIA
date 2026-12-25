@@ -1,0 +1,5 @@
+const task=await useTaskSpace('手机扫码独立授权验证')
+const page=task.page('p1')
+await page.click('text=手机扫码')
+await page.waitForSelector('text=混料完成确认')
+console.log(await page.evaluate(()=>[...document.querySelectorAll('tbody tr')].filter(r=>r.textContent.includes('混料完成确认')).map(r=>r.outerHTML.slice(-460))))

@@ -1,0 +1,5 @@
+console.log((await listTaskSpaces()).map(({name,state})=>[name,state]))
+const task = await useTaskSpace('supplier-label-20261223-1205')
+const page = task.page('p1')
+console.log((await page.snapshot()).slice(-650))
+console.log(await page.evaluate(()=>[...document.querySelectorAll('.qr-label-dlg')].map(el=>[el.outerHTML.slice(0,200),el.querySelectorAll('img').length])))

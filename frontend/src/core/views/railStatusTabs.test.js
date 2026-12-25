@@ -59,7 +59,7 @@ test('PanelxList:页签登记表已抽到 business/railStatusTabs.js(旧内联�
   const block = tabSrc.slice(tabSrc.indexOf('export const RAIL_STATUS_TABS'), tabSrc.indexOf('/** 本面板要画的页签'))
   const codes = [...block.matchAll(/^ {2}([A-Z][A-Z0-9_]*):\s*[A-Z_]+,/gm)].map((m) => m[1])
   assert.deepEqual(codes,
-    ['QC_PROC_INSP', 'QC_ASM_INSP', 'QC_FIRST_INSP', 'PU_ORDER', 'SO_ORDER', 'SUPPLIER_PU_ORDER', 'QC_INSP_REC'],
+    ['QC_PROC_INSP', 'QC_ASM_INSP', 'QC_FIRST_INSP', 'PU_ORDER', 'SO_ORDER', 'SUPPLIER_PU_ORDER', 'QC_INSP_REC', 'QC_SELF_INSP_REC'],
     '状态页签登记表必须只含这 7 个面板(三段检验单族 + 两段订单族 + 检验数据记录);其余面板左栏零变化')
   // 三个键齐全且顺序固定:未完成 / 已完成 / 全部(2026-11-11 用户口径「把未完成放在最左侧」)
   const keys = [...tabSrc.matchAll(/key:\s*'([a-z]+)'/g)].map((m) => m[1])
@@ -173,7 +173,7 @@ test('后端 QueryService.STATUS_TAB_PANELS 只认 QC_PROC_INSP', () => {
   const stmtEnd = backendSrc.indexOf(';', anchor)
   const decl = backendSrc.slice(anchor, stmtEnd === -1 ? anchor + 800 : stmtEnd)
   const codes = [...new Set([...decl.matchAll(/["']([A-Z][A-Z0-9_]+)["']/g)].map((m) => m[1]))]
-  assert.deepEqual([...codes].sort(), ['QC_ASM_INSP', 'QC_FIRST_INSP', 'QC_INSP_REC', 'QC_PROC_INSP'],
+  assert.deepEqual([...codes].sort(), ['QC_ASM_INSP', 'QC_FIRST_INSP', 'QC_INSP_REC', 'QC_PROC_INSP', 'QC_SELF_INSP_REC'],
     'STATUS_TAB_PANELS 只含三张工序检验单 + 检验数据记录(其他面板收到 _statusTab 必须忽略,防串味成空列表)')
   // 键名对齐:前端 condition._statusTab ⇔ 后端 STATUS_TAB_KEY
   assert.match(backendSrc, /STATUS_TAB_KEY\s*=\s*"_statusTab"/, '后端控制键必须叫 _statusTab(与前端一致)')

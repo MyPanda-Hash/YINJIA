@@ -115,6 +115,12 @@ export function tt(text) {
   return text
 }
 
+// 仅翻译已登记的固定选项，保留自由输入的业务值和实际提交的中文键。
+const translatedOptions = new Map([['代码类别', new Set(['人员代码', '检测代码'])]])
+export function ttOption(field, value) {
+  return translatedOptions.get(field?.dataName || field?.code)?.has(value) ? tt(value) : value
+}
+
 /* ---- 缺失词条自动补齐(所有语言通用,移植自 light-mes) ----
  * tt() 渲染时发现缺失 → 记入 pendingByLocale → 去抖 500ms 批量调取词器
  * (ensureDict:/locale/dict 机翻 + 翻译表) → mergeLocaleMessage → dictVersion++ 触发重渲。

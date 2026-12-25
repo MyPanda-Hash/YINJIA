@@ -1,4 +1,5 @@
 import { canDo, canViewPanel } from '../core/auth/panelAccess.js'
+import { filterReportRows } from '../core/report/reportColumnSettings.js'
 
 const panel = 'WO_BOM_SHEET'
 export const canQueryScheduled = user => canViewPanel(user, panel) && canDo(user, panel, 'query')
@@ -7,6 +8,14 @@ export const canExportScheduled = user => canQueryScheduled(user) && canDo(user,
 export function scheduledFilters(query = {}) {
   return { 关键字: query.keyword || '', 生产线: query.line || '', 生产状态: query.status || '',
     生产车间: '', 开始日期: '', 结束日期: '' }
+}
+
+// 表头和关键字一起决定表格数据，行数、全选和导出均以这些工单行为准。
+export function filterBomOrders(orders, keyword, selectedLines) {
+  const rows = filterReportRows(orders, { 生产线: selectedLines })
+  const q = keyword.trim().toLowerCase()
+  return q ? rows.filter(row => [row.工单号, row.批次号, row.产品编码, row.产品名称]
+    .some(value => String(value ?? '').toLowerCase().includes(q))) : rows
 }
 
 const orderFields = ['工单号', '工单行号', '批次号', '产品编码', '产品名称', '排产数量']

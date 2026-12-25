@@ -1,6 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { followSavedNumber, stripBlankSampleRows } from './sampleDraft.js'
+import { draftError, followSavedNumber, stripBlankSampleRows } from './sampleDraft.js'
+
+test('姓名缺失时翻译固定提示，已生成的样品单号保持原值', () => {
+  const tt = text => 'translated ' + text
+  const missing = '请先维护用户真实姓名，再生成样品单号'
+  assert.equal(draftError(missing, tt), tt(missing))
+  assert.equal(draftError('ZL2026122401', tt), 'ZL2026122401')
+})
 
 for (const panel of ['RD_SAMPLE_EXT', 'RD_SAMPLE_ND']) {
   test(panel + ' 只剔除未写样品内容的新行，保留半行草稿、数量 0 和已有行', () => {
@@ -9,7 +16,7 @@ for (const panel of ['RD_SAMPLE_EXT', 'RD_SAMPLE_ND']) {
     const detail = { items: rows, other: ['保留'] }
     assert.deepEqual(stripBlankSampleRows(panel, detail), { items: rows.slice(1), other: ['保留'] })
     assert.equal(detail.items.length, 5)
-    assert.equal(stripBlankSampleRows('RD_SAMPLE_INT', detail), detail)
+    assert.equal(stripBlankSampleRows('RD_APPROVAL', detail), detail)
   })
 }
 test('改号后跟随服务端编号，深链筛选同步，未筛选时不引入新条件', () => {

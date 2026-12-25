@@ -33,15 +33,17 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { tt } from '@/i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@/core/request'
+import { unwrapStrict } from '@core/panel-engine'
+import { isRdEditPanel } from './productDraft.js'
 import { openAttachmentPreview, triggerDownload } from '@core/panel/attachmentPreview'
 
 const props = defineProps({
   panelCode: { type: String, required: true },
-  /** 单据编号=附件锚点;新建未保存(无编号)不可上传,点上传时提示先保存 */
+  /** 无单号时，支持本地新单的面板在选定文件后才向父级请求单号。 */
   docNo: { type: String, default: '' },
   /** 单列位模式:字段中文键(=头表列名) */
   fieldKey: { type: String, default: '' },
@@ -80,9 +82,22 @@ const emit = defineEmits(['update:modelValue', 'change'])
 const files = ref([])
 const busy = ref(false)
 const fileInput = ref(null)
+const edit = inject('rdEditAttachments', null)
+const rdEdit = computed(() => isRdEditPanel(props.panelCode) ? edit : null)
+
+// 同一控件会跨单复用。换单后丢弃旧响应，上传/删除完成后也不能被较早发出的列表请求覆盖。
+let readId = 0
+let picking = null
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
 
 const isMulti = computed(() => Array.isArray(props.slots) && props.slots.length > 0)
 const slotsKey = computed(() => (isMulti.value ? props.slots.join(',') : ''))
+const anchor = computed(() => [props.panelCode, props.docNo, props.fieldKey, slotsKey.value, props.attachments])
+// 属性改变的同一轮微任务里，列表 watch 可能还没执行，因此异步回包直接比对锚点。
+function sameTarget(target) {
+  return !disposed && anchor.value === target
+}
 const legacyText = computed(() => {
   if (files.value.length) return ''
   if (isMulti.value) {
@@ -116,8 +131,11 @@ async function loadAll(emitNames) {
     files.value = []
     return
   }
+  const target = anchor.value
+  const id = ++readId
   try {
     const lists = await Promise.all(props.slots.map((f) => loadField(f).catch(() => [])))
+    if (!sameTarget(target) || readId !== id) return
     files.value = lists.flat()
     if (emitNames) emitChange()
   } catch { /* 列表加载失败不阻塞表单 */ }
@@ -129,8 +147,11 @@ async function load(emitNames) {
     files.value = []
     return
   }
+  const target = anchor.value
+  const id = ++readId
   try {
     const res = await request.get('/attachment/list', { params: { panelCode: props.panelCode, docNo: props.docNo, field: props.fieldKey } })
+    if (!sameTarget(target) || readId !== id) return
     files.value = res?.data || []
     // 服务端已同步头字段列;前端头模型跟随,列表/翻页/打印一致(不触发 dirty,真源在库)
     if (emitNames && files.value.length)
@@ -148,7 +169,8 @@ function emitChange() {
   emit('change', map)
 }
 
-watch(() => [props.panelCode, props.docNo, props.fieldKey, slotsKey.value, props.attachments], () => {
+watch(anchor, () => {
+  files.value = []
   // 只读清单模式（查询页）：后端已解析好，不再按锚点请求 /attachment/list
   if (Array.isArray(props.attachments)) {
     files.value = props.attachments.map((a) => ({ ...a }))
@@ -158,10 +180,12 @@ watch(() => [props.panelCode, props.docNo, props.fieldKey, slotsKey.value, props
 }, { immediate: true })
 
 function pickFile() {
-  if (!props.docNo) {
+  if (!props.canEdit || busy.value) return
+  if (!props.docNo && !rdEdit.value) {
     ElMessage.warning(tt('请先保存单据再上传附件'))
     return
   }
+  picking = anchor.value
   fileInput.value?.click()
 }
 
@@ -173,10 +197,22 @@ function pickSlot() {
 async function onFiles(e) {
   const list = [...(e.target.files || [])]
   e.target.value = ''
-  if (!list.length) return
+  const chosen = picking
+  picking = null
+  if (!list.length || busy.value || !props.canEdit || (chosen && !sameTarget(chosen))) return
+  const { panelCode } = props
+  const editor = rdEdit.value
   busy.value = true
   try {
+    let docNo = props.docNo
+    if (!docNo) {
+      docNo = await editor?.ensureDoc(panelCode)
+      await nextTick()
+      if (!docNo || disposed || panelCode !== props.panelCode || docNo !== props.docNo) return
+    }
+    const target = anchor.value
     for (const f of list) {
+      if (!props.canEdit || !sameTarget(target)) break
       const field = isMulti.value ? pickSlot() : props.fieldKey
       if (field == null) {
         ElMessage.warning(tt('附件占位已满') + '（' + props.slots.length + '）')
@@ -184,39 +220,56 @@ async function onFiles(e) {
       }
       const fd = new FormData()
       fd.append('file', f)
-      fd.append('panelCode', props.panelCode)
-      fd.append('docNo', props.docNo)
+      fd.append('panelCode', panelCode)
+      fd.append('docNo', docNo)
       fd.append('field', field)
       try {
-        const res = await request.post('/attachment/upload', fd, { timeout: 120000 })
+        const headers = editor?.headers(panelCode, docNo)
+        const data = unwrapStrict(await request.post('/attachment/upload', fd, { headers, timeout: 120000 }))
+        if (!sameTarget(target)) return
+        readId++
+        editor?.saved(panelCode, docNo, data)
         if (isMulti.value) {
           // 服务端返回该列位全部附件;替换本地对应分组后再为下一个文件选位
-          const group = (res?.data?.files || []).map((x) => ({ ...x, _field: field }))
+          const group = (data.files || []).map((x) => ({ ...x, _field: field }))
           files.value = files.value.filter((x) => x._field !== field).concat(group)
           emitChange()
         } else {
-          files.value = res?.data?.files || files.value
-          if (res?.data?.names !== undefined) emit('update:modelValue', res.data.names)
+          files.value = data.files || files.value
+          if (data.names !== undefined) emit('update:modelValue', data.names)
         }
       } catch (err) {
         ElMessage.error(tt('附件上传失败') + (err?.response?.data?.message ? '：' + err.response.data.message : ''))
+        if (editor) break
       }
     }
+  } catch {
+    ElMessage.error(tt('附件上传失败'))
   } finally {
     busy.value = false
   }
 }
 
 async function removeFile(a) {
+  if (busy.value || !props.canEdit) return
+  const target = anchor.value
   try {
     await ElMessageBox.confirm(tt('确认删除该附件？'), tt('删除确认'), { type: 'warning', confirmButtonText: tt('确定'), cancelButtonText: tt('取消') })
   } catch { return /* 取消 */ }
+  if (!sameTarget(target) || busy.value || !props.canEdit) return
+  const { panelCode, docNo } = props
+  const editor = rdEdit.value
+  busy.value = true
   try {
-    await request.post('/attachment/delete', { id: a.id })
+    const headers = editor?.headers(panelCode, docNo)
+    const data = unwrapStrict(await request.post('/attachment/delete', { id: a.id }, { headers }))
+    if (!sameTarget(target)) return
+    readId++
+    editor?.saved(panelCode, docNo, data)
     if (isMulti.value) {
       await loadAll(true)
     } else {
-      await load(false)
+      files.value = data.files
       /* 2026-11-18 用户报障:「上传附件删除后会显示这些文字,刷新后才会消失」——
          删掉附件后必须把**头列文本模型**同步给父级(删空也要发空串),否则父级 modelValue
          还留着旧文件名串,模板里 `!files.length && legacyText` 那条"历史文件名"分支就把它
@@ -227,6 +280,8 @@ async function removeFile(a) {
     ElMessage.success(tt('附件已删除'))
   } catch (err) {
     ElMessage.error(tt('附件删除失败') + (err?.response?.data?.message ? '：' + err.response.data.message : ''))
+  } finally {
+    busy.value = false
   }
 }
 

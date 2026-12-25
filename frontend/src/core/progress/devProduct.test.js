@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { parseCarbonSize, productsOfKey, devSummaryOf, prefillProduct } from './devProduct.js'
 
 /** 用户口径(2026-10-16):一个立项可以开发好几个产品(产品编号各不相同);
@@ -58,4 +59,11 @@ test('prefillProduct:规格认不出时只填整体尺寸,不写炭棒三格;没
   assert.ok(!('炭棒外径' in fd) && !('炭棒内径' in fd) && !('炭棒长度' in fd), '认不出就不该猜三个数字')
   assert.ok(!('产品负责人' in fd))
   assert.equal(fd['产品名称'], '')
+})
+
+test('进度页新增产品仅预填草稿，打开新窗口前先释放建单租约', () => {
+  const src = readFileSync(new URL('../views/ProgressControlSheet.vue', import.meta.url), 'utf8')
+  const fn = src.match(/async function createProduct\(\) \{[\s\S]*?\n\}/)?.[0]
+  assert.match(fn, /panelCode: 'RD_PROD_INFO', buttonName: '保存为草稿'/)
+  assert.match(fn, /await request\.post\('\/px\/docEdit',[\s\S]*?docNo: no, action: 'release', leaseId: res\.__editLease[\s\S]*?openDoc\('RD_PROD_INFO', no\)/)
 })

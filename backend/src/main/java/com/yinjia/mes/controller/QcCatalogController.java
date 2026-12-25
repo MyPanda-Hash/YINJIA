@@ -32,9 +32,10 @@ import java.util.Set;
 @RequestMapping("/api/px/qc")
 public class QcCatalogController {
 
-    /** 允许查询状态的三个面板(防止拿任意面板码探测状态表) */
+    /** 允许查询状态的面板(防止拿任意面板码探测状态表) */
     private static final Set<String> STATUS_PANELS = Set.of(
-            QcCatalogService.CATALOG_PANEL, QcCatalogService.INSP_PANEL, QcCatalogService.REC_PANEL);
+            QcCatalogService.CATALOG_PANEL, QcCatalogService.INSP_PANEL, QcCatalogService.REC_PANEL,
+            QcCatalogService.SELF_REC_PANEL, QcCatalogService.SELF_CATALOG_PANEL);
 
     private final QcCatalogService service;
     private final PanelPermissionService perm;
@@ -47,7 +48,7 @@ public class QcCatalogController {
     /** 目录单里"失去挂靠"的行(未完成检验,且检验单/检验数据记录有一侧已作废) */
     @GetMapping("/catalog/deadLinks")
     public ApiResult<List<Map<String, Object>>> deadLinks(@RequestParam("docNo") String docNo) {
-        perm.requirePanelView(QcCatalogService.CATALOG_PANEL);
+        perm.requirePanelView(service.catalogPanel(docNo));
         return ApiResult.ok(service.deadLinksOf(docNo));
     }
 
@@ -55,7 +56,11 @@ public class QcCatalogController {
     @GetMapping("/docStatus")
     public ApiResult<Map<String, Object>> docStatus(@RequestParam("panel") String panel, @RequestParam("no") String no) {
         if (!STATUS_PANELS.contains(panel)) throw new IllegalArgumentException("不支持的面板:" + panel);
-        perm.requirePanelViewAny(QcCatalogService.CATALOG_PANEL, QcCatalogService.INSP_PANEL, QcCatalogService.REC_PANEL);
+        if (QcCatalogService.SELF_REC_PANEL.equals(panel) || QcCatalogService.SELF_CATALOG_PANEL.equals(panel)) {
+            perm.requirePanelViewAny(QcCatalogService.SELF_CATALOG_PANEL, QcCatalogService.SELF_REC_PANEL);
+        } else {
+            perm.requirePanelViewAny(QcCatalogService.CATALOG_PANEL, QcCatalogService.INSP_PANEL, QcCatalogService.REC_PANEL);
+        }
         return ApiResult.ok(service.docStatusOf(panel, no));
     }
 }

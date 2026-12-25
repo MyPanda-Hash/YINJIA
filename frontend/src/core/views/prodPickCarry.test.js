@@ -9,7 +9,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildCoverPatch, carryValueOf } from './prodPickCarry.js'
+import { buildCoverPatch, carryValueOf, withOverallSize } from './prodPickCarry.js'
+
+test('组装工艺参照按整体三格合成，保留公差和缺项，不改共享原行', () => {
+  const row = Object.freeze({ 产品整体尺寸: '旧尺寸', 整体外径: ' 33±0.5 ', 整体内径: '12', 整体长度: '110mm' })
+  assert.equal(withOverallSize(row).产品整体尺寸, '外径 33±0.5 / 内径 12 / 长度 110mm')
+  assert.equal(withOverallSize({ 整体长度: '110' }).产品整体尺寸, '长度 110')
+  assert.equal(withOverallSize({ 产品整体尺寸: '旧尺寸', 整体内径: ' ' }).产品整体尺寸, '旧尺寸')
+  assert.equal(withOverallSize({ 炭棒长度: '110' }).产品整体尺寸, undefined)
+})
 
 test('空值不回填 —— 源表是空的就一个格都不写（拿空串冲掉已录内容等于丢数据）', () => {
   const row = { 产品编号: '0341654', 产品名称: 'cacac', 应用场景: '   ', 产品类别: null }

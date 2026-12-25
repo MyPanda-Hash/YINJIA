@@ -1,30 +1,6 @@
-/**
- * 工序报工「可报上限」纯逻辑(2026-11-13 用户口径,手机端工序报工页)。
- *
- * <p><b>为什么单独抽出来</b>:用户报障「当前这个报工提示不明确」——当时超量提交失败后,页面把后端
- * 一长串原文(嵌套括号:`超出允许上限(本行工序[装箱]上限 1200(本道可加工量 1200,来自上一道已审完工
- * 折成品 1200),允许至 1212;已报 1100,本次 200)`)直接挂到页面顶部横幅,手机上又长又难读。
- * 改为**弹窗**提示,并把"为什么只能报这么多"讲成一句算式:
- *
- * <pre>
- *   本次最多可报 100      ← 主数字(大)
- *   你填了 200,超 100
- *   本道可报 = 上一道「成型」已审完工 1200 − 本道已报 1100 = 100
- *   本道只能报上一道工序真正流下来的量,不能超过它。
- * </pre>
- *
- * <p><b>口径</b>(与后端 `ProcessFlow` 的"按量流转"同源,别在这里另立一套):
- * <ul>
- *   <li>可加工量 = 上一道**已审核报工**折到本道单位(首道 = 排产数量折算);老接口没这个字段 ⇒ 退回计划量;</li>
- *   <li>本次最多可报 = 可加工量 − 本道已报(与后端 `剩余可报` / 页面 `leftOf` 同口径);</li>
- *   <li>首道与后道的差别只在"上一道"存不存在,用于弹窗里换一句人话。</li>
- * </ul>
- *
- * <p>本文件只做纯计算(便于 `node --test`),UI 文案在 `MobileReport.vue` 里用 `tt()` 组装。
- */
-
+/** 工序可报量以服务端工序台账为准，比例仅用于展示，不能据此突破上道已审折算量。 */
 /** 数值比较容差:报工数量是 decimal,不让二进制误差判成"超 0.0000001" */
-export const CAP_EPS = 1e-4
+export const CAP_EPS = 1e-8
 
 /** 数值兜底:null/undefined/NaN 一律当 0 */
 function num(v) {
@@ -32,34 +8,47 @@ function num(v) {
   return Number.isFinite(n) ? n : 0
 }
 
-/**
- * 计算选中工序的「本次最多可报」以及弹窗需要的全部字段。
- *
- * @param {Array<object>} ops   工序台账(后端 `/px/workReport/context` 的 `工序台账`,按工序顺序)
- * @param {string} opName       选中的工序名(成型/切炭/组装…)
- * @param {number} qty          本次填写的完工数量
- * @returns {null|{op:string, prevOp:string, isFirst:boolean, plan:number, avail:number,
- *   reported:number, max:number, qty:number, over:boolean, overBy:number}}
- *   `null` = 工序不在台账里(调用方自己处理);`max` = 本次最多可报;`over` = 填超了
- */
+// 输入框保留四位小数。舍去不可填的尾数，补偿减法产生的浮点误差。
+function inputQty(value) {
+  return Math.floor(Math.max(0, value) * 10000 + 1e-7) / 10000
+}
+
+function limits(op) {
+  const plan = num(op.计划数量)
+  const reported = num(op.已报工)
+  // 旧接口没有累计上限时沿用可加工量，再早的接口只有计划数量。
+  const avail = num(op.可加工量 ?? plan)
+  const limit = num(op.报工上限 ?? avail)
+  const max = inputQty(num(op.剩余可报 ?? (limit - reported)))
+  return { plan, reported, avail, limit, max }
+}
+
+export function leftOf(op) {
+  return op ? limits(op).max : 0
+}
+
+/** 自动填入仅覆盖计划内余量；即使已有额外流入，超产也必须由操作员主动填写。 */
+export function defaultReportQty(op) {
+  const { plan, reported, max } = limits(op)
+  return inputQty(Math.min(plan - reported, max))
+}
+
 export function reportCapInfo(ops, opName, qty) {
   const list = Array.isArray(ops) ? ops : []
   const idx = list.findIndex((o) => String((o && o.工序) || '') === String(opName || ''))
   if (idx < 0) return null
   const op = list[idx] || {}
-  const plan = num(op.计划数量)
-  const reported = num(op.已报工)
-  // 可加工量:后端按量流转算出来的"上一道流下来多少(折本道单位)";老接口没有 ⇒ 退回计划量(历史口径)
-  const avail = (op.可加工量 === undefined || op.可加工量 === null) ? plan : num(op.可加工量)
-  // 本次最多可报 = 可加工量 − 本道已报(与后端 ProcessFlow.剩余可报 / 页面 leftOf 同口径)
-  const max = Math.max(avail - reported, 0)
+  const { plan, reported, avail, limit, max } = limits(op)
   const q = num(qty)
   return {
     op: String(op.工序 || ''),
     prevOp: idx > 0 ? String((list[idx - 1] && list[idx - 1].工序) || '') : '',
+    // 上道原始实绩。本道可加工量和「上道已完」可能已按路线换算。
+    prevReported: idx > 0 ? num(list[idx - 1]?.已报工) : null,
     isFirst: idx <= 0,
     plan,
     avail,
+    limit,
     reported,
     max,
     qty: q,

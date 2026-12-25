@@ -41,9 +41,9 @@ test('权限词 selfaudit 同时出现在「通用动作集 / 文书面板动作
 })
 
 test('默认保留原逻辑：没有 selfaudit 词时，提交人自己审批仍然被拒', () => {
-  assert.match(button, /boolean selfAudit = !isAdminUser\(operator\) && operator\.equals\(submitter\) && canSelfAudit\(operator, def\.code\(\)\);/,
+  assert.match(button, /boolean selfAudit = !isAdminUser\(operator\) && AccountIdentity\.same\(operator, submitter\) && canSelfAudit\(operator, def\.code\(\)\);/,
     '自审判定必须先是「我是提交人」再问权限词')
-  assert.match(button, /if \(!isAdminUser\(operator\) && operator\.equals\(submitter\) && !selfAudit\)\s*\n\s*throw new org\.springframework\.security\.access\.AccessDeniedException\(\s*\n\s*"审批人不能与提交人相同（编制与审批分离）/,
+  assert.match(button, /if \(!isAdminUser\(operator\) && AccountIdentity\.same\(operator, submitter\) && !selfAudit\)\s*\n\s*throw new org\.springframework\.security\.access\.AccessDeniedException\(\s*\n\s*"审批人不能与提交人相同（编制与审批分离）/,
     '未授权时必须仍走这条拒绝分支（原逻辑一字不动）')
 })
 
@@ -111,7 +111,7 @@ test('自审留痕：写 self_audit=Y，审批情况查询回 selfAudit', () => 
 })
 
 test('二级审批不受影响：二级审核人仍不能是提交人', () => {
-  assert.match(button, /if \(!isAdminUser\(operator\) && l2\.equals\(submitter\)\)\s*\n\s*throw new IllegalStateException\("二级审核人不能是提交人本人（编制与审批分离）/,
+  assert.match(button, /if \(!isAdminUser\(operator\) && AccountIdentity\.same\(l2, submitter\)\)\s*\n\s*throw new IllegalStateException\("二级审核人不能是提交人本人（编制与审批分离）/,
     '自审只开一级；二级选人这条必须原样保留')
 })
 

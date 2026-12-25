@@ -21,7 +21,7 @@ import { compile } from '@vue/compiler-dom'
 import { createSSRApp, defineComponent, h } from 'vue'
 // 从同一份 Vue 解析 SSR，避免 npm 与 pnpm 共存时拿到两个 runtime-core。
 import { renderToString } from 'vue/server-renderer'
-import { sampleExtSheetCfg, sampleIntSheetCfg, sampleNdSheetCfg } from './docSheetConfigs.js'
+import { sampleExtSheetCfg, sampleNdSheetCfg } from './docSheetConfigs.js'
 
 const vue = readFileSync(new URL('./DocSheet.vue', import.meta.url), 'utf8')
 
@@ -171,8 +171,7 @@ test('config：sampleExtSheetCfg.info 无重复项，单号只登记一次', () 
   assert.equal(cust.manualRef, true, '客户名称仍是 manualRef（输入框 + ＋新客户）')
 })
 
-test('config：内部单 info 为空、非开发单复用外部单信息条（不受本次改动拖累）', () => {
-  assert.deepEqual(sampleIntSheetCfg.info, [], '内部单没有信息条，grid 信息条根本不渲染')
+test('config：非开发单复用外部单信息条（不受本次改动拖累）', () => {
   assert.equal(sampleNdSheetCfg.info, sampleExtSheetCfg.info, '非开发单按展开继承复用同一份 info')
   assert.equal(sampleNdSheetCfg.info.find((i) => i.key === '客户名称').manualRef, true)
 })

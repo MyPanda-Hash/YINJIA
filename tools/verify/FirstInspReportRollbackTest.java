@@ -2,6 +2,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yinjia.mes.config.DataSourceRouter;
 import com.yinjia.mes.controller.WorkReportController;
 import com.yinjia.mes.service.ButtonService;
+import com.yinjia.mes.service.MobileWorkReports.Withdrawal;
 import com.yinjia.mes.service.WorkOrderInspDraftService;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
 import org.springframework.context.annotation.*;
@@ -167,9 +168,18 @@ public class FirstInspReportRollbackTest {
         check(day.toString().equals(head.get("单据日期").toString()) && day.toString().equals(head.get("检验日期").toString())
                 && head.get("检验员") == null && head.get("生产日期") == null && head.get("报工单号") == null,
                 "沿用工单日期，检验员、未完工的生产日期和报工单号留空");
-        check(jdbc.queryForObject("SELECT COUNT(*) FROM qc_first_insp_detail WHERE 单据编号=?", Integer.class, sj) == 90
-                && jdbc.queryForObject("SELECT COUNT(*) FROM qc_first_insp_detail WHERE 单据编号=? AND 标准 LIKE '%213mm%'",
-                        Integer.class, sj) == 1, "带入清单标准和全部样品行");
+        var counts = jdbc.queryForList("""
+                SELECT 检验列, COUNT(*) AS rowsPerItem,
+                       COUNT(DISTINCT CASE WHEN 行类型=N'样品' THEN 样品序号 END) AS samples,
+                       SUM(CASE WHEN 行类型=N'标准' THEN 1 ELSE 0 END) AS standards
+                FROM qc_first_insp_detail WHERE 单据编号=? GROUP BY 检验列
+                """, sj);
+        check(counts.size() == 9 && counts.stream().allMatch(row -> Integer.valueOf(9).equals(row.get("rowsPerItem"))
+                        && Integer.valueOf(8).equals(row.get("samples")) && Integer.valueOf(1).equals(row.get("standards")))
+                && counts.stream().anyMatch(row -> "pressure".equals(row.get("检验列")))
+                && counts.stream().noneMatch(row -> "turbidity".equals(row.get("检验列")))
+                && jdbc.queryForObject("SELECT COUNT(*) FROM qc_first_insp_detail WHERE 单据编号=? AND 检验列='length' AND 标准 LIKE '%213mm%'",
+                        Integer.class, sj) == 1, "首件九项均带一行标准和八个样品，含压降、无浊度，长度取清单");
         check(jdbc.queryForObject("SELECT COUNT(*) FROM form_flow_link WHERE target_panel_code='QC_FIRST_INSP'"
                 + " AND target_form_no=?", Integer.class, sj) == 0, "工单行首件不占用报工");
         check(jdbc.queryForObject("SELECT COUNT(*) FROM qc_proc_insp_head WHERE 工单号=?", Integer.class, wo) == 0
@@ -220,5 +230,72 @@ public class FirstInspReportRollbackTest {
         jdbc.update("UPDATE rd_mold_proc_head SET asp_cancel='N' WHERE 单据编号=?", mold);
         check(((List<?>) buttons.generateInspFromReportRow(id, "system").get("已出单")).size() == 1
                 && jdbc.queryForObject(firstCount, Integer.class, wo) == 5, "软删后只补首件");
+        withdrawal(jdbc, wo, requests.getFirst(), (String) early.get("报工单号"), reports);
+    }
+
+    private static void rejectWithdrawal(WorkReportController reports, Withdrawal req, String reason) {
+        try {
+            reports.withdraw(req);
+            throw new AssertionError("应拒绝撤回 " + reason);
+        } catch (IllegalStateException ex) {
+            check(ex.getMessage().contains(reason), "拒绝撤回 " + reason);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void withdrawal(JdbcTemplate db, String wo, String token, String no, WorkReportController api) {
+        var mine = api.mine().getData().stream().filter(r -> wo.equals(r.get("工单号"))).toList();
+        check(mine.size() == 3, "未扫码时只列本人的手机报工，不混入电脑单");
+        var row = mine.stream().filter(r -> no.equals(r.get("报工单号"))).findFirst().orElseThrow();
+        var req = new Withdrawal(UUID.fromString((String) row.get("requestId")), ((Number) row.get("id")).longValue(), no);
+        var before = api.context(wo, 1).getData();
+        var list = (List<Map<String,Object>>) before.get("今日报工");
+        check(list.size() == 2 && list.stream().filter(r -> r.get("requestId") != null).count() == 1,
+                "扫码只查本人该行的手机单，弃审重审过的手机单无撤回入口");
+        String changed = "状态已变化";
+        rejectWithdrawal(api, new Withdrawal(req.requestId(), req.id()+1, no), changed);
+        db.update("UPDATE wo_report_request SET username='other' WHERE request_id=?", token);
+        db.update("UPDATE scjl SET asp_user1='other' WHERE id=?", req.id());
+        var peer = api.context(wo, 1).getData();
+        var peerList = (List<Map<String,Object>>) peer.get("今日报工");
+        check(peerList.size() == 1 && peerList.stream().noneMatch(r -> no.equals(r.get("报工单号")))
+                && api.mine().getData().stream().noneMatch(r -> no.equals(r.get("报工单号")))
+                && before.get("工序台账").equals(peer.get("工序台账")),
+                "即便报工人同名，扫码前后均不返回其他账号的明细，工序累计和可报量不变");
+        rejectWithdrawal(api, req, changed);
+        db.update("UPDATE wo_report_request SET username='admin' WHERE request_id=?", token);
+        db.update("UPDATE scjl SET asp_user1='admin' WHERE id=?", req.id());
+        db.update("UPDATE scjl SET sc_date=? WHERE id=?", LocalDate.now().minusDays(1), req.id());
+        rejectWithdrawal(api, req, changed);
+        db.update("UPDATE scjl SET sc_date=?, post_no='TEST' WHERE id=?", LocalDate.now(), req.id());
+        rejectWithdrawal(api, req, "入库");
+        db.update("UPDATE scjl SET post_no=NULL WHERE id=?", req.id());
+        // 在外层强制回滚的测试事务中隔离一次下游冲突，恢复到尝试撤回前，再走成功路径。
+        var steps = (List<Map<String,Object>>) before.get("工序台账");
+        var next = steps.get(1);
+        db.execute("SAVE TRANSACTION beforeDownstream");
+        db.update("""
+                INSERT INTO scjl(comm,sc_no,gldh,gd_id,gxdm,sl,wgzt,asp_cancel)
+                SELECT comm,pl_no,pl_no,id,?,?,'Y','N' FROM plang_pc WHERE pl_no=? AND pl_xc=1
+                """, next.get("工序"), next.get("可加工量"), wo);
+        rejectWithdrawal(api, req, "超过可加工量");
+        db.execute("ROLLBACK TRANSACTION beforeDownstream");
+        check("已作废".equals(api.withdraw(req).getData().get("单据状态")), "本人撤回成功");
+        rejectWithdrawal(api, req, changed);
+        expectRejection(api, Map.of("woNo", wo, "工单行号", 1, "工序", "成型", "数量", 1,
+                "requestId", token), "回执不一致");
+        var after = api.context(wo, 1).getData();
+        var ops = (List<Map<String,Object>>) after.get("工序台账");
+        var op = ops.stream().filter(o -> "成型".equals(o.get("工序"))).findFirst().orElseThrow();
+        check(((List<?>) after.get("今日报工")).size() == 1 && ((Number) op.get("已报工")).intValue() == 2
+                && ((Number) op.get("待审核")).intValue() == 0
+                && ((Number) op.get("剩余可报")).doubleValue() == ((Number) steps.getFirst().get("剩余可报")).doubleValue()+1,
+                "仅扣回所选一件，可报量恢复一件，待审量无残留");
+        check(db.queryForObject("SELECT COUNT(*) FROM yj_form_approval WHERE panel_code='WO_REPORT' AND form_no=?"
+                + " AND action='UNAUDIT' AND operator='admin'", Integer.class, no) == 1, "撤回留痕一次");
+        api.submit(Map.of("woNo", wo, "工单行号", 1, "工序", "成型", "数量", 3,
+                "requestId", UUID.randomUUID().toString()));
+        check(db.queryForObject("SELECT SUM(sl) FROM scjl WHERE gldh=? AND 工单行号=1 AND wgzt='Y'",
+                Integer.class, wo) == 5, "可按正确数量重新报工");
     }
 }

@@ -15,3 +15,9 @@ export function productBomSheet(docNo, head) {
 export function canApproveProductBom(allowed, state) {
   return allowed && ['PENDING', 'CHANGED'].includes(state)
 }
+
+// 旧后端没有返回签认版本，不显示弃审入口。原审批人身份由服务端按登录账号核对。
+export function canRevokeProductBom(allowed, state, status) {
+  return allowed && state === 'APPROVED' && status?.canRevoke === true
+    && typeof status.approvalId === 'string' && status.approvalId.length > 0
+}

@@ -1,6 +1,7 @@
 package com.yinjia.mes.panel;
 
 import com.yinjia.mes.service.PanelRegistry;
+import com.yinjia.mes.service.SelfPurchase;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -96,6 +97,7 @@ public class QcRecvGenerateHandler implements PanelActionHandler {
     @SuppressWarnings("unchecked")
     public Map<String, Object> generateSelected(String sourceNo, String user, Map<String, Double> qtyByLineKey) {
         // 1) 候选行 + 剩余量:取自 batchLines(与 generateBatch 的校验同一份口径,免得两处各算一套)
+        boolean self = SelfPurchase.fromReceipt(jdbc, sourceNo);
         Map<String, Object> probe = pushGenerate.batchLines(PANEL, INSPECTION_TARGET, sourceNo);
         List<Map<String, Object>> rows = probe.get("lines") instanceof List<?> l
                 ? (List<Map<String, Object>>) l : List.of();
@@ -137,7 +139,7 @@ public class QcRecvGenerateHandler implements PanelActionHandler {
         }
 
         // 3) 商品基本档案的「来料检验」:一次 IN 查询拿全,不逐行查库
-        Map<String, String> flags = inspectionFlagsOf(rows);
+        Map<String, String> flags = self ? Map.of() : inspectionFlagsOf(rows);
 
         // 4) 逐行分流(只看本次挑选的行)
         Map<String, Double> toInspection = new LinkedHashMap<>();
@@ -147,7 +149,7 @@ public class QcRecvGenerateHandler implements PanelActionHandler {
             Map<String, Object> r = byKey.get(e.getKey());
             String code = str(r == null ? null : r.get("物料编码"));
             String flag = flags.get(code.trim());
-            if (INSPECTION_YES.equals(flag)) {
+            if (self || INSPECTION_YES.equals(flag)) {
                 toInspection.put(e.getKey(), e.getValue());
             } else {
                 if (flag == null) unregistered.add(code);   // 档案里查不到 → 按否(免检),并把编码报给前端
@@ -184,7 +186,9 @@ public class QcRecvGenerateHandler implements PanelActionHandler {
         String newNo = str(res.get("编号"));
         Map<String, Object> one = new LinkedHashMap<>();
         one.put("面板", target);
-        one.put("面板名称", registry.panel(target).name());   // 中文面板名(前端 tt() 出译名)
+        boolean self = INSPECTION_TARGET.equals(target) && SelfPurchase.isInspection(jdbc, newNo);
+        if (self) one.put("自制采购", true);
+        one.put("面板名称", self ? "来料检验单（自制）" : registry.panel(target).name());   // 中文面板名(前端 tt() 出译名)
         one.put("编号", newNo);
         one.put("批次号", res.get("批次号"));
         one.put("行数", countLines(target, newNo, qtyByLine.size()));

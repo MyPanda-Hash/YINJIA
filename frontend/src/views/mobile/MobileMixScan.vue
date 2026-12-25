@@ -136,7 +136,7 @@
         <span class="mm-grp-arrow" :class="{ open: openDone }">›</span>
       </div>
       <template v-if="openDone">
-        <LabelPaperSelect v-model="labelPaper" v-if="list.done.length" />
+        <LabelPaperSelect v-model="labelPaper" v-if="list.done.length" :disabled="!!reprintingNo" />
         <div v-if="!list.done.length" class="mm-empty">{{ tt('还没有已完成的单据') }}</div>
         <div
           v-for="d in list.done"
@@ -177,7 +177,7 @@
               <el-icon><Ticket /></el-icon>
               <span>{{ tt('补打标识卡') }}</span>
             </el-button>
-            <span class="mm-reprint-hint">{{ tt('已称过的成品打一张') }}</span>
+            <span class="mm-reprint-hint">{{ tt('可选择打印张数') }}</span>
           </div>
         </div>
       </template>
@@ -203,9 +203,10 @@ import { fmtWeight as fmtQty } from '@/business/mobileWeight'
 import { errMsg } from '@/business/engine'
 import { parseWorkOrderQr } from '@/business/mixScan'
 // 半成品标识卡的出纸逻辑(与「半成品称重 · 打标」单据页共用一份)
-import { printPieceLabels } from '@/business/semiLabelPrint'
+import { askLabelCopies, printPieceLabels } from '@/business/semiLabelPrint'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
-const labelPaper = ref('75x100')
+import { useLabelPaper } from '@core/ui/useLabelPaper'
+const labelPaper = useLabelPaper()
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
 
@@ -405,7 +406,7 @@ const reprintingNo = ref('')
  * **补打半成品标识卡** —— 直接在这一行打(2026-12-07 用户口径:
  * 「补打印标识卡,直接改成在已完成订单单据里面打印就可以」)。
  *
- * <p>流程:`/px/semi/print/doc` 取这一单的件 → 已称过的件**各打一张**(一件一页,
+ * <p>流程:`/px/semi/print/doc` 取这一单的件 → 已称过的件**按所选张数打印**(一件一页,
  * 重量/批次/生产日期取第一次称重落库的值,补打不改数)→ 出纸后逐件累加打印次数。
  *
  * <p>没有件(还没称过):不硬打一张空标签,也不给"去别处找单"的提示 ——
@@ -423,7 +424,9 @@ async function reprintLabels(d) {
       goWeigh(no)
       return
     }
-    const r = await printPieceLabels({ paper: labelPaper.value, docNo: no, head: body, pieces })
+    const copies = await askLabelCopies(tt('补打标识卡'), no)
+    if (!copies) return
+    const r = await printPieceLabels({ paper: labelPaper.value, docNo: no, head: body, pieces, copies })
     if (!r.ok) {
       showErr(tt('打印没能调起:请检查本机打印通道'))
       return

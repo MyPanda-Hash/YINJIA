@@ -33,7 +33,7 @@ record PendingApproval(String panel, String no, String submitter, int node) {
     }
 
     void requireOwner(String actor) {
-        if (submitter.isBlank() || !submitter.equals(actor))
+        if (submitter.isBlank() || !AccountIdentity.same(submitter, actor))
             throw new AccessDeniedException("仅本次提交人可以撤回审批");
     }
 
@@ -43,7 +43,7 @@ record PendingApproval(String panel, String no, String submitter, int node) {
                 + " WHERE panel_code = ? AND form_no = ? ORDER BY id DESC", panel, no);
         Map<String, Object> last = rows.isEmpty() ? Map.of() : rows.get(0);
         if (!"SUBMIT".equals(last.get("action")) || !"PENDING".equals(last.get("result"))
-                || (withdrawing && (!submitter.equals(last.get("operator"))
+                || (withdrawing && (!AccountIdentity.same(submitter, (String) last.get("operator"))
                     || (last.get("node_no") instanceof Number n && n.intValue() > 1)))) {
             throw new IllegalStateException(withdrawing ? "本次提交记录异常，无法撤回审批" : "单据尚未提交审批，不能审批通过或驳回");
         }

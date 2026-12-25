@@ -9,7 +9,10 @@
         <el-button v-if="canBrowse" @click="loadOrders">{{ tt('刷新') }}</el-button>
         <el-button v-if="canExportScheduled(user)" type="success" plain :disabled="!checked.length"
                    :loading="exporting" @click="exportOrders">{{ tt('导出所选工单') }} Excel ({{ checked.length }})</el-button>
-        <span v-if="browsing">{{ tt('已排产工单行') }} {{ visible.length }} · {{ tt('展开工单查看物料及现存量') }}</span>
+        <span v-if="browsing" class="wbs-count">{{ tt('已排产工单行') }} {{ visible.length }} · {{ tt('展开工单查看物料及现存量') }}</span>
+        <el-tag v-if="browsing && selectedLines.length" class="wbs-lines" closable @close="setLineFilter([])">
+          {{ tt('生产线') }} · {{ selectedLines.map(lineLabel).join(' / ') }}
+        </el-tag>
       </form>
       <div v-if="browsing && isFiltering(route.query)" class="wbs-row wbs-filters">
         <el-tag v-if="filters.关键字">{{ tt('关键词') }} · {{ filters.关键字 }}</el-tag>
@@ -32,6 +35,7 @@
         :expand-row-keys="expanded"
         @expand-change="(_, rows) => expanded = rows.map(r => r.行id)"
         @selection-change="rows => checked = rows"
+        @filter-change="setLineFilter($event.生产线)"
         row-key="行id"
         @row-click="pickLine"
       >
@@ -47,8 +51,15 @@
         <el-table-column prop="产品编码" :label="tt('产品编码')" min-width="96" />
         <el-table-column prop="产品名称" :label="tt('产品名称')" min-width="140" show-overflow-tooltip />
         <el-table-column v-if="!browsing" prop="产品规格" :label="tt('产品规格')" min-width="120" show-overflow-tooltip />
-        <el-table-column v-for="key in browsing ? ['批次号','生产车间','生产线','预开工日'] : []"
-                         :key="key" :prop="key" :label="tt(key)" min-width="94" show-overflow-tooltip />
+        <template v-if="browsing">
+          <el-table-column prop="批次号" :label="tt('批次号')" min-width="94" show-overflow-tooltip />
+          <el-table-column prop="生产车间" :label="tt('生产车间')" min-width="94" show-overflow-tooltip />
+          <el-table-column prop="生产线" column-key="生产线" :label="tt('生产线')" min-width="132" show-overflow-tooltip
+                           :filters="lineOptions" :filtered-value="selectedLines">
+            <template #filter-icon><Filter /></template>
+          </el-table-column>
+          <el-table-column prop="预开工日" :label="tt('预开工日')" min-width="94" show-overflow-tooltip />
+        </template>
         <el-table-column :label="tt('排产数量')" width="100" align="right">
           <template #default="{ row }">{{ row.排产数量 }}</template>
         </el-table-column>
@@ -60,8 +71,11 @@
 <script setup>
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { Filter } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
-import { canQueryScheduled, canExportScheduled, scheduledOrders, scheduledFilters, scheduledWorkbook } from '@/business/scheduledBom'
+import {
+  canQueryScheduled, canExportScheduled, scheduledOrders, scheduledFilters, filterBomOrders, scheduledWorkbook,
+} from '@/business/scheduledBom'
 import { isFiltering } from '@/business/scheduleFilter'
 import OrderBomDetails from './OrderBomDetails.vue'
 import request from '@core/request'
@@ -84,6 +98,11 @@ const loading = ref(false)
 const error = ref('')
 let generation = 0
 const orders = shallowRef([])
+const selectedLines = ref([])
+const lineLabel = value => value === '' ? tt('（空）') : value
+const lineOptions = computed(() => [...new Set(orders.value.map(row => row.生产线 ?? ''))]
+  .sort((a, b) => String(a).localeCompare(String(b), 'zh-CN', { numeric: true }))
+  .map(value => ({ value, text: lineLabel(value) })))
 const pending = ref(false)
 const browsing = computed(() => canBrowse.value && !lines.value.length && !loading.value)
 const visible = computed(() => {
@@ -91,10 +110,13 @@ const visible = computed(() => {
     const byId = new Map(orders.value.map(row => [String(row.行id), row]))
     return lines.value.map(row => ({ ...byId.get(String(row.行id)), ...row }))
   }
-  const q = keyword.value.trim().toLowerCase()
-  return q ? orders.value.filter(row => [row.工单号, row.批次号, row.产品编码, row.产品名称]
-    .some(value => String(value ?? '').toLowerCase().includes(q))) : orders.value
+  return filterBomOrders(orders.value, keyword.value, selectedLines.value)
 })
+
+function setLineFilter(values) {
+  selectedLines.value = values
+  reset()
+}
 
 let listId = 0
 watch([canBrowse, () => route.fullPath], ([allowed]) => {
@@ -106,7 +128,7 @@ watch([canBrowse, () => route.fullPath], ([allowed]) => {
 async function loadOrders() {
   const id = ++listId
   keyword.value = ''
-  reset()
+  setLineFilter([])
   orders.value = []
   pending.value = true
   try {
@@ -178,7 +200,12 @@ async function reload() {
 .wbs-filters { margin-top: 12px; }
 .wbs-card { padding: 16px; background: white; border: 1px solid #e4e7ed; border-radius: 6px; margin-bottom: 12px; }
 .wbs-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-.wbs-row > span { font-size: 13px; color: var(--el-text-color-secondary); }
+.wbs-count { font-size: 13px; color: var(--el-text-color-secondary); }
+.wbs-lines { max-width: 100%; height: auto; min-height: 24px; white-space: normal; overflow-wrap: anywhere; }
+.wbs-table :deep(.el-table__column-filter-trigger) { margin-left: 3px; padding: 4px; }
+.wbs-table :deep(.el-table__column-filter-trigger i) { color: var(--el-color-primary); font-size: 16px; }
+.wbs-table :deep(.el-table__column-filter-trigger:hover),
+.wbs-table :deep(.highlight .el-table__column-filter-trigger) { background: var(--el-color-primary-light-9); }
 .wbs-table :deep(.el-table__row) { cursor: pointer; }
 .wbs-table :deep(.el-table__expanded-cell) { padding: 0; }
 .wbs-kw { max-width: 360px; }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { canPanelDo } from '../auth/panelAccess.js'
 import { recordSheetConfigs } from './recordSheetConfigs.js'
-import { canApproveProductBom, productBomSheet } from './productBomApproval.js'
+import { canApproveProductBom, canRevokeProductBom, productBomSheet } from './productBomApproval.js'
 import english from '../../i18n/locales/en.js'
 import japanese from '../../i18n/locales/ja.js'
 
@@ -43,6 +43,18 @@ test('只有独立审批权限和管理员可确认，未保存、过期、空�
   }
 })
 
+test('只有可操作且持有当前专项签认版本时才能弃审，旧版服务与编辑中页面不显示入口', () => {
+  const stamp = { canRevoke: true, approvalId: '42' }
+  assert.equal(canRevokeProductBom(true, 'APPROVED', stamp), true)
+  assert.equal(canRevokeProductBom(false, 'APPROVED', stamp), false)
+  for (const invalid of [null, {}, { canRevoke: true }, { ...stamp, canRevoke: false }, { ...stamp, approvalId: '' }]) {
+    assert.equal(canRevokeProductBom(true, 'APPROVED', invalid), false)
+  }
+  for (const state of ['PENDING', 'CHANGED', 'STALE', 'DIRTY', 'EMPTY', 'ERROR', 'LOADING']) {
+    assert.equal(canRevokeProductBom(true, state, stamp), false)
+  }
+})
+
 test('角色矩阵只给产品信息表增加动作，服务端独立鉴权，保存时使过期审批失效', () => {
   const base = '../../../../backend/src/main/java/com/yinjia/mes/'
   const sys = read(base + 'controller/SysAdminController.java')
@@ -54,11 +66,31 @@ test('角色矩阵只给产品信息表增加动作，服务端独立鉴权，�
   assert.match(read(base + 'service/ButtonService.java'), /productBomApprovals.expireIfChanged\(def, no, user\)/)
 })
 
+test('产品信息表只显示一行专项状态，审批与弃审互斥，整单弃审仍沿用原动作', () => {
+  const component = read('./ProductBomApproval.vue')
+  const details = component.match(/<details\b([^>]*)>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/)
+  assert.ok(details)
+  assert.doesNotMatch(details[1], /\bopen\b/)
+  assert.match(details[2], /tt\('规格与BOM'\).*stateLabel/s)
+  assert.doesNotMatch(details[2], /@click|decide\(|status\.operator|<el-button/)
+  assert.match(details[3], /v-if="canApprove".*v-else-if="canRevoke"/s)
+  assert.match(component, /await send\(action, revoke.*disclosure\.value\.open = false/s)
+  const list = read('./PanelxList.vue')
+  assert.match(list, /<ProductBomApproval [^>]*:key="curDocNo"/)
+  assert.match(list, /<ProductBomApproval [^>]*\/>\s*<div class="as-side-btn sub" @click="onSideAction\('审批情况'\)"/)
+  assert.match(list, /onSideAction\('修改单据'\)"[^\n]*\s*<div class="as-side-btn" v-if="isModLogPanel" @click="openModifyLog"/)
+  assert.match(list, /@click="onSideAction\('弃审'\)"\s*>\{\{ panelCode === 'RD_PROD_INFO' \? tt\('整单弃审'\)/)
+  for (const lang of [english, japanese]) assert.ok(lang.biz['整单弃审'])
+})
+
 test('仅右栏挂载且打印隐藏，新增词条具备英文和日文显示', () => {
   const list = read('./PanelxList.vue')
   assert.match(list, /<ProductBomApproval v-if="panelCode === 'RD_PROD_INFO'"[^>]+canPanelDo\(user, panelCode, 'bomapprove'\)/)
   const component = read('./ProductBomApproval.vue')
   assert.match(component, /@media print\s*\{\s*\.prod-bom-approval\s*\{\s*display: none !important/)
+  for (const label of ['规格与BOM审批记录已变化，请刷新后核对', '弃审失败', '审批失败', '已弃审']) {
+    for (const lang of [english, japanese]) assert.ok(lang.biz[label], '缺少翻译 ' + label)
+  }
   for (const [, label] of component.matchAll(/tt\('([^']+)'\)/g)) {
     for (const lang of [english, japanese]) assert.ok(lang.biz[label], '缺少翻译 ' + label)
   }

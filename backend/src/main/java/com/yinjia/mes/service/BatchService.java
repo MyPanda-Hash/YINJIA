@@ -1507,23 +1507,31 @@ public class BatchService {
      * 老单据没有行级采购单号(该列 2026-11-13 前恒空),故仍要退回表头判断。
      */
     public Map<String, Double> returnedByOrderLine(String srcNo) {
-        Map<String, Double> out = new LinkedHashMap<>();
+        return returnedByOrders(List.of(srcNo)).getOrDefault(srcNo, new LinkedHashMap<>());
+    }
+
+    /** 批量版与生单预览共用退货去重规则；调用方按 500 张分组。 */
+    Map<String, Map<String, Double>> returnedByOrders(List<String> numbers) {
+        Map<String, Map<String, Double>> out = new LinkedHashMap<>();
+        if (numbers.isEmpty()) return out;
+        String marks = String.join(",", java.util.Collections.nCopies(numbers.size(), "?"));
+        String order = "COALESCE(NULLIF(LTRIM(RTRIM(d.采购单号)), N''), r.采购订单号)";
         try {
-            jdbc.query("SELECT LTRIM(RTRIM(CAST(d.采购订单行号 AS nvarchar(50)))) ln,"
+            jdbc.query("SELECT " + order + ", LTRIM(RTRIM(CAST(d.采购订单行号 AS nvarchar(50)))) ln,"
                             + " SUM(COALESCE(TRY_CAST(d.退货数量 AS decimal(18,4)),0))"
                             + " FROM qc_return_detail d JOIN qc_return r ON r.单据编号 = d.单据编号"
-                            + " WHERE (LTRIM(RTRIM(ISNULL(d.采购单号, N''))) = ?"
-                            + "        OR (LTRIM(RTRIM(ISNULL(d.采购单号, N''))) = N'' AND r.采购订单号 = ?))"
+                            + " WHERE " + order + " IN (" + marks + ")"
                             + "   AND ISNULL(r.asp_cancel,'N')<>'Y' AND ISNULL(d.asp_cancel,'N')<>'Y'"
                             + "   AND EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code='QC_RETURN'"
                             + "               AND s.doc_no = r.单据编号 AND s.shr IS NOT NULL AND ISNULL(s.canceled,'N')<>'Y')"
-                            + " GROUP BY LTRIM(RTRIM(CAST(d.采购订单行号 AS nvarchar(50))))",
+                            + " GROUP BY " + order + ", LTRIM(RTRIM(CAST(d.采购订单行号 AS nvarchar(50))))",
                     rs -> {
-                        String k = normLineNo(rs.getString(1));
-                        if (!k.isEmpty()) out.merge(k, rs.getDouble(2), Double::sum);
-                    }, srcNo, srcNo);
+                        String k = normLineNo(rs.getString(2));
+                        if (!k.isEmpty()) out.computeIfAbsent(rs.getString(1).trim(), ignored -> new LinkedHashMap<>())
+                                .merge(k, rs.getDouble(3), Double::sum);
+                    }, numbers.toArray());
         } catch (Exception e) {
-            log.warn("[退货回冲] 读 MES 暂收退回单失败(按 0 处理): 订单={} 原因={}", srcNo, e.getMessage());
+            log.warn("[退货回冲] 读 MES 暂收退回单失败(按 0 处理): 订单={} 原因={}", numbers, e.getMessage());
         }
         // 金蝶采购退货单(erp_pur_ret_line):只算已解出采购订单行的;
         // 表不存在(未跑迁移)⇒ 跳过,不让"没跑迁移"变成"生不了单"。
@@ -1537,23 +1545,24 @@ public class BatchService {
             // 去重(2026-12-08):MES 暂收退回单自己也能转ERP(QC_RETURN 在 ERP_PANELS 里),
             // 那种退货在金蝶侧会另生成一张 pur_ret,若两边都算 ⇒ 同一笔退货被回冲两次
             // ⇒ 可送上限虚高 ⇒ 超收。判据:金蝶退货单号已被某张 qc_return.ERP单号 认领过 ⇒ 归 MES 那条口径。
-            jdbc.query("SELECT LTRIM(RTRIM(ISNULL(e.采购订单行号, N''))) ln,"
+            jdbc.query("SELECT e.采购订单号, LTRIM(RTRIM(ISNULL(e.采购订单行号, N''))) ln,"
                             + " SUM(COALESCE(TRY_CAST(e.退货数量 AS decimal(18,4)),0))"
                             + " FROM erp_pur_ret_line e"
-                            + " WHERE LTRIM(RTRIM(ISNULL(e.采购订单号, N''))) = ?"
+                            + " WHERE LTRIM(RTRIM(ISNULL(e.采购订单号, N''))) IN (" + marks + ")"
                             + "   AND LTRIM(RTRIM(ISNULL(e.金蝶单据状态, N'C'))) IN (N'C', N'Z')"
                             + "   AND ISNULL(e.asp_cancel,'N')<>'Y'"
                             + "   AND NOT EXISTS (SELECT 1 FROM qc_return q"
                             + "                    WHERE LTRIM(RTRIM(ISNULL(q.ERP单号, N''))) = LTRIM(RTRIM(e.退货单号)))"
-                            + " GROUP BY LTRIM(RTRIM(ISNULL(e.采购订单行号, N'')))",
+                            + " GROUP BY e.采购订单号, LTRIM(RTRIM(ISNULL(e.采购订单行号, N'')))",
                     rs -> {
-                        String k = normLineNo(rs.getString(1));
-                        if (!k.isEmpty()) out.merge(k, rs.getDouble(2), Double::sum);
-                    }, srcNo);
+                        String k = normLineNo(rs.getString(2));
+                        if (!k.isEmpty()) out.computeIfAbsent(rs.getString(1).trim(), ignored -> new LinkedHashMap<>())
+                                .merge(k, rs.getDouble(3), Double::sum);
+                    }, numbers.toArray());
         } catch (Exception e) {
             // 缺表是预期情况(未跑迁移),只记一条 warn 带上订单号,避免"静默失败"被当成功
             log.warn("[退货回冲] 读金蝶采购退货镜像失败(按 0 处理,确认已跑 migrate-erp-purchase-return-20261208.sql): 订单={} 原因={}",
-                    srcNo, e.getMessage());
+                    numbers, e.getMessage());
         }
         return out;
     }

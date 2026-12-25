@@ -19,7 +19,8 @@ public class WoPickDraftGuard {
 
     private enum Kind {
         OUT("bd_material_out", "bl_material_out", "wo_pick_round", "领料单号"),
-        RET("bd_material_ret", "bl_material_ret", "wo_pick_return", "退料单号");
+        RET("bd_material_ret", "bl_material_ret", "wo_pick_return", "退料单号"),
+        OTHER("bd_other_out", "bl_other_out", "wo_other_pick_issue", "出库单号");
 
         final String head, line, links, key;
 
@@ -31,11 +32,21 @@ public class WoPickDraftGuard {
         }
     }
 
+    /** 作废其他出库草稿释放待发数量，与车间撤回、仓库发料锁同一申请。直接其他领料没有关联行。 */
+    public void lockOtherRequest(String no) {
+        jdbc.queryForList("""
+                SELECT h.id FROM dbo.wo_other_pick_issue i
+                JOIN dbo.bd_other_pick h WITH (UPDLOCK,ROWLOCK) ON h.id=i.申请id
+                WHERE i.出库单号=? AND i.asp_cancel=N'N'
+                """,Long.class,no);
+    }
+
     /** 在 ButtonService.callButton 的同一保存事务内比较落库值，覆盖单位规整、缺席行软删、字段别名等路径。 */
     public Runnable beforeSave(String panel, String no, List<Map<String, Object>> items) {
         Kind kind = switch (panel) {
             case "MATERIAL_OUT" -> Kind.OUT;
             case "MATERIAL_RET" -> Kind.RET;
+            case "OTHER_OUT" -> Kind.OTHER;
             default -> null;
         };
         if (kind == null) return () -> {};
@@ -57,6 +68,15 @@ public class WoPickDraftGuard {
     }
 
     private List<Map<String, Object>> snapshot(Kind kind, String no) {
+        if (kind == Kind.OTHER)
+            return jdbc.queryForList("""
+                    SELECT h.单据编号,h.部门,h.部门编码,l.id,l.存货编码,l.计量单位,l.数量,
+                           l.仓库,l.仓库编码,ISNULL(l.批号,N'') AS 批号
+                    FROM dbo.bd_other_out h WITH (UPDLOCK,ROWLOCK)
+                    JOIN dbo.bl_other_out l WITH (UPDLOCK,ROWLOCK) ON l.单据编号=h.单据编号
+                    WHERE h.单据编号=? AND ISNULL(h.asp_cancel,'N')<>'Y' AND ISNULL(l.asp_cancel,'N')<>'Y'
+                    ORDER BY l.id
+                    """,no);
         String type = kind == Kind.OUT
                 ? ", ISNULL(h.领料类型,N'') AS 领料类型,l.原物料编号,l.原物料名称,l.替代规则ID" : "";
         return jdbc.queryForList("""

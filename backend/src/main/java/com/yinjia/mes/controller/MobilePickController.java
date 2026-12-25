@@ -374,7 +374,10 @@ public class MobilePickController {
                         + "              WHERE x.工单号 = p.pl_no AND x.工单行号 = p.pl_xc AND x.状态 <> N'已作废'"
                         + "              ORDER BY CASE ISNULL(x.领料类型,N'组装') WHEN N'组装' THEN 0 ELSE 1 END,"
                         + "                       ISNULL(x.批次号,1), x.id) d"
-                        + " WHERE ISNULL(p.asp_cancel,'N') <> 'Y'");
+                        + " WHERE ISNULL(p.asp_cancel,'N') <> 'Y'"
+                        // 已开单保留追溯，未开单在分页前排除完工和结案行。
+                        + " AND (d.id IS NOT NULL OR (" + ProductionOrderGuard.requestRestrictionSql()
+                        + ") NOT IN (N'生产完工',N'已结案'))");
         List<Object> args = new ArrayList<>();
         if (!kw.isEmpty()) {
             sql.append(" AND (p.pl_no LIKE ? OR ISNULL(p.dm,N'') LIKE ? OR ISNULL(p.mc,N'') LIKE ?)");
@@ -654,7 +657,7 @@ public class MobilePickController {
             m.put("物料编号", code);
             m.put("物料名", str(b.get("子件名称")));
             m.put("物料规格", str(b.get("子件规格")));
-            m.put("用量", num(b.get("标准用量")));
+            m.put("用量", b.get("标准用量"));
             m.put("计量单位", str(b.get("计量单位")));
             out.add(m);
         }
@@ -831,15 +834,6 @@ public class MobilePickController {
         static final PickOpts LEGACY = new PickOpts(1, null);
     }
 
-    @PostMapping("/create/requestState")
-    @org.springframework.transaction.annotation.Transactional
-    public ApiResult<Map<String,Object>> requestState(@RequestBody Map<String,Object> body) {
-        perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
-        perm.requireAnyPerm(PagePanelRegistry.MOBILE_PICK_CREATE,"提交请领","create");
-        requireLedger();
-        return ApiResult.ok(WoPickRequestService.change(jdbc,body,currentUserName()));
-    }
-
     @GetMapping("/recalls")
     public ApiResult<List<Map<String,Object>>> recalls(@RequestParam(required = false) Long id) {
         perm.requirePanelView(PANEL_SELF);
@@ -869,7 +863,8 @@ public class MobilePickController {
         double plSl = num(wo.get("排产数量"));
 
         WorkOrderBomService.Bom bom = bomService.ofRow(wo.get("行id"), productCode);
-        var rows = demand.rows(lineWoNo, lineNo, plSl, toPickLines(bom.lines()));
+        var assembly = demand.assembly(wo, toPickLines(bom.lines()));
+        var rows = assembly.rows();
 
         // 批次卡片(组装各批;方案 §4.1「同类型一行变多行必须标第 N 批」)
         List<Map<String, Object>> batches = new ArrayList<>();
@@ -911,6 +906,7 @@ public class MobilePickController {
         bomView.put("单据编号", curNo);
         bomView.put("版本号", curVer);
         out.put("BOM", bomView);
+        out.put("请领依据", assembly.basis());
         out.put("行", rows);
         int next = docs.nextBatchNo(lineWoNo, lineNo, KIND_ASSEMBLY);
         out.put("总计划生产数量", plSl);
@@ -994,10 +990,9 @@ public class MobilePickController {
         else ProductionOrderGuard.requireActive(jdbc,doc.woNo(),doc.woLine());
         if (KIND_MIX.equals(doc.pickKind())) return;
         var wo = resolveWoLine(doc.woNo(), doc.woLine());
-        double plan = num(wo.get("排产数量"));
         var bom = bomService.ofRow(wo.get("行id"), str(wo.get("物料编码")));
-        var rows = demand.rows(doc.woNo(), doc.woLine(), plan, toPickLines(bom.lines()));
-        WoPickDemandService.checkOrder(rows,progress.balances(doc.id()),reopen);
+        WoPickDemandService.checkOrder(demand.assembly(wo, toPickLines(bom.lines())).rows(),
+                progress.balances(doc.id()), reopen);
     }
 
     /**
@@ -1435,12 +1430,12 @@ public class MobilePickController {
                 "SELECT TOP 1 ISNULL(p.mc,N'') AS 产品名称, ISNULL(p.gg,N'') AS 规格型号,"
                         + " ISNULL(p.jldw,N'') AS 计量单位, ISNULL(p.scx,N'') AS 生产线,"
                         + " ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.lot_no,N'') AS 批号,"
-                        + " r.停止请领 AS 已停请," + ProductionOrderGuard.restrictionSql() + " AS 生产限制"
-                        + " FROM dbo.plang p" + WoPickRequestService.LATEST
+                        + " " + ProductionOrderGuard.requestRestrictionSql() + " AS 生产限制"
+                        + " FROM dbo.plang p"
                         + " WHERE p.pl_no = ? AND p.pl_xc = ? AND ISNULL(p.asp_cancel,'N') <> 'Y'",
                 d.woNo(), d.woLine());
         out.put("工单", woRows.isEmpty() ? Map.of() : woRows.get(0));
-        out.put("可重开", woRows.size()==1 && !Boolean.TRUE.equals(woRows.getFirst().get("已停请"))
+        out.put("可重开", woRows.size()==1
                 && str(woRows.getFirst().get("生产限制")).isEmpty() && WoPickDocService.STATE_DONE.equals(d.state())
                 && (WoPickDocService.FINISH_CLOSE.equals(d.finishMode())
                 || (history.isEmpty() && num(out.get("可领数量合计")) > 0)));
@@ -1483,6 +1478,11 @@ public class MobilePickController {
         return ApiResult.ok(out);
     }
 
+    private void requireDeptAccess() {
+        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, PagePanelRegistry.MOBILE_OTHER_PICK_CREATE,
+                PagePanelRegistry.MOBILE_OTHER_PICK, PagePanelRegistry.MOBILE_OTHER_RET, "OTHER_OUT", "MATERIAL_RET");
+    }
+
     /**
      * 当前登录账号**在组织架构里的部门**(2026-12-01)。
      *
@@ -1494,7 +1494,7 @@ public class MobilePickController {
      */
     @GetMapping("/myDept")
     public ApiResult<Map<String, Object>> myDept() {
-        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET");
+        requireDeptAccess();
         Dept d = deptOf(currentUserName());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", d.id());
@@ -1514,7 +1514,7 @@ public class MobilePickController {
      */
     @GetMapping("/depts")
     public ApiResult<List<Map<String, Object>>> depts() {
-        perm.requirePanelViewAny(PANEL_SELF, PagePanelRegistry.MOBILE_PICK_CREATE, "OTHER_OUT", "MATERIAL_RET");
+        requireDeptAccess();
         List<Map<String, Object>> out = new ArrayList<>();
         try {
             for (Map<String, Object> r : jdbc.queryForList(
@@ -2764,7 +2764,7 @@ public class MobilePickController {
         String sql = "SELECT TOP 1 p.pl_no AS 工单号, p.pl_xc AS 工单行号, p.id AS 行id, ISNULL(p.dm,N'') AS 物料编码,"
                 + " ISNULL(p.mc,N'') AS 产品名称, ISNULL(p.gg,N'') AS 规格型号, ISNULL(p.jldw,N'') AS 计量单位,"
                 + " ISNULL(p.scx,N'') AS 生产线, ISNULL(p.pl_sl,0) AS 排产数量, ISNULL(p.lot_no,N'') AS 批号,"
-                + " ISNULL(p.完工状态,N'') AS 完工状态"
+                + " ISNULL(p.完工状态,N'') AS 完工状态, ISNULL(p.[工艺路线],N'') AS 工艺路线"
                 + " FROM dbo.plang p WHERE p.pl_no = ? AND ISNULL(p.asp_cancel,'N') <> 'Y'"
                 + (line > 0 ? " AND p.pl_xc = ?" : "") + " ORDER BY p.pl_xc";
         List<Map<String, Object>> rows = line > 0

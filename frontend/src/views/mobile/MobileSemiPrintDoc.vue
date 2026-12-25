@@ -1,4 +1,4 @@
-<!-- 每锅可分次复称。最终确认累计净重只生成一件成品、一张标识卡。 -->
+<!-- 每锅可分次复称。最终确认累计净重只生成一件成品。 -->
 <template>
   <div class="sd">
     <div class="sd-top">
@@ -19,7 +19,7 @@
       <el-button size="small" class="sd-ro-btn" @click="openMixDoc">{{ tt('混料单') }}</el-button>
     </div>
 
-    <LabelPaperSelect v-model="labelPaper" />
+    <LabelPaperSelect v-model="labelPaper" :disabled="busy" />
     <section class="sd-card">
       <div class="sd-kv"><span>{{ tt('混料记录号') }}</span><b class="mono">{{ head.混料单号 || '—' }}</b></div>
       <div class="sd-kv"><span>{{ tt('工单号') }}</span><b>{{ head.工单号 || '—' }}<i v-if="head.工单行号"> #{{ head.工单行号 }}</i></b></div>
@@ -97,7 +97,7 @@
         <span class="sd-sec-num">{{ pieces.length }}</span>
       </div>
       <div v-if="!pieces.length" class="sd-empty">
-        {{ tt('整锅确认后生成一件成品和一张标识卡。') }}
+        {{ tt('整锅确认后生成一件成品，可选择打印张数。') }}
       </div>
       <div v-for="p in pieces" :key="p.行id" class="sd-line" :class="{ 'is-printed': p.打印次数 > 0, 'is-issued': !!p.领料单号 }">
         <div class="sd-line-main">
@@ -144,9 +144,10 @@ import { fmtWeight as fmtQty } from '@/business/mobileWeight'
 import { errMsg, unwrapStrict } from '@/business/engine'
 import { pieceSummary } from '@/business/semiLabel'
 // 出纸逻辑与「扫码混料 → 已完成单据 → 补打标识卡」共用一份(见 business/semiLabelPrint.js)
-import { printPieceLabels } from '@/business/semiLabelPrint'
+import { askLabelCopies, printPieceLabels } from '@/business/semiLabelPrint'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
-const labelPaper = ref('75x100')
+import { useLabelPaper } from '@core/ui/useLabelPaper'
+const labelPaper = useLabelPaper()
 import { checkMoisture, round4 } from '@/business/mixScan'
 
 const route = useRoute()
@@ -326,14 +327,11 @@ async function submitWeight() {
   const current = version
   const no = docNo.value
   const { rows, last, total, difference } = weigh.value
-  try {
-    await ElMessageBox.confirm([
-      no, '·', rows.length, tt('秤次'), '·', tt('累计净重'), fmtQty(total), 'kg',
-      '·', tt('投料合计减复称合计'), fmtQty(difference), 'kg', '·', tt('仅提交已记入的重量，确认整锅都已称完吗？'),
-    ].join(' '), tt('确认整锅并打标'), {
-      type: 'warning', confirmButtonText: tt('确定提交'), cancelButtonText: tt('取消'),
-    })
-  } catch { return }
+  const copies = await askLabelCopies(tt('确认整锅并打标'), [
+    no, '·', rows.length, tt('秤次'), '·', tt('累计净重'), fmtQty(total), 'kg',
+    '·', tt('投料合计减复称合计'), fmtQty(difference), 'kg', '·', tt('仅提交已记入的重量，确认整锅都已称完吗？'),
+  ].join(' '), tt('确定提交'))
+  if (!copies) return
   if (current !== version || busy.value || weigh.value.last?.行id !== last.行id) return
   submitting.value = true
   errText.value = ''
@@ -347,7 +345,7 @@ async function submitWeight() {
     const one = pieces.value.find(p => Number(p.行id) === Number(saved.行id))
     if (!one) return
     try {
-      const r = await printPieceLabels({ paper: labelPaper.value, docNo: no, head: head.value, pieces: [one] })
+      const r = await printPieceLabels({ paper: labelPaper.value, docNo: no, head: head.value, pieces: [one], copies })
       if (no !== docNo.value) return
       if (r.ok) await load()
       else errText.value = tt('已记录称重,但标识卡没打出来:请点这一件的「补打」')
@@ -390,7 +388,9 @@ async function printOne(p) {
   if (busy.value || loading.value) return
   printingId.value = p.行id
   try {
-    await printPieces([p], {})
+    const current = version
+    const copies = await askLabelCopies(p.打印次数 > 0 ? tt('补打') : tt('打印'), docNo.value)
+    if (copies && current === version) await printPieces([p], copies)
   } finally {
     printingId.value = 0
   }
@@ -403,18 +403,16 @@ async function printOne(p) {
  * <p>🔴 2026-12-06 用户口径:「后面补打印的都是第一次生成的重量」——
  * 标签上的**批次 / 生产日期 / 重量**全部取**这一件自己落库的值**,补打只重出纸、不改任何一个数。
  */
-async function printPieces(list, { silent = false } = {}) {
+async function printPieces(list, copies) {
   const items = (Array.isArray(list) ? list : []).filter(Boolean)
   if (!items.length) return
-  const r = await printPieceLabels({ paper: labelPaper.value, docNo: docNo.value, head: head.value, pieces: items })
+  const r = await printPieceLabels({ paper: labelPaper.value, docNo: docNo.value, head: head.value, pieces: items, copies })
   if (!r.ok) {
-    if (!silent) errText.value = tt('打印没能调起:请检查本机打印通道')
+    errText.value = tt('打印没能调起:请检查本机打印通道')
     return
   }
-  if (!silent) {
-    okText.value = `${tt('已打印')} ${r.count} ${tt('张标签')}`
-    setTimeout(() => load(), 800)
-  }
+  okText.value = `${tt('已打印')} ${r.count} ${tt('张标签')}`
+  setTimeout(() => load(), 800)
 }
 
 </script>

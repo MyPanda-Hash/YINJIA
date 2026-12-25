@@ -15,9 +15,12 @@
  * 「后面补打印的都是第一次生成的重量」—— 标签上的 **批次 / 生产日期 / 重量** 取这一件自己落库的值
  * (`wo_semi_print` 那一行),补打只重出纸、不改任何一个数;件上没有码的老件才按抬头 + 本件重量现算。
  */
+import { h } from 'vue'
 import * as QRCodeMod from 'qrcode'
 import request from '@core/request'
 import { labelSize } from '../core/panel/labelPaper.js'
+import { ElMessageBox } from 'element-plus'
+import { tt } from '@/i18n'
 import { printInPage } from '@core/panel/printChannel'
 import { buildLabel, semiLabelHtml, qrTextOf, LABEL_TITLE } from '@/business/semiLabel'
 import { PRINT_TYPE_SEMI_LABEL, queueToPrintStation } from '@/business/printStation'
@@ -44,8 +47,28 @@ export async function qrDataUrl(text) {
   }
 }
 
+// 首次称重把张数并入整锅确认，补打复用同一输入框。取消时不提交也不出纸。
+export async function askLabelCopies(title, summary, confirmText) {
+  try {
+    const message = h('div', [
+      h('div', summary),
+      h('strong', { style: { display: 'block', marginTop: '10px' } }, tt('打印张数') + ' (1–100)'),
+    ])
+    const { value } = await ElMessageBox.prompt(message, title, {
+      inputType: 'number', inputValue: '1',
+      inputPattern: /^(?:[1-9]\d?|100)$/, inputErrorMessage: tt('打印张数须为 1 到 100 的整数'),
+      confirmButtonText: confirmText || tt('打印'), cancelButtonText: tt('取消'),
+      type: confirmText ? 'warning' : undefined,
+    })
+    return Number(value)
+  } catch (e) {
+    if (e === 'cancel' || e === 'close') return null
+    throw e
+  }
+}
+
 /**
- * 打印若干件的标识卡:**一件一页**,出纸后逐件累加打印次数。
+ * 每件按所选张数打印，每张一页，打印次数按操作逐件累计。
  *
  * <p>出纸通道(2026-12-07 起,按现场实际情况分流):
  * ① **先走打印电脑**(`SEMI_LABEL` 类型,站点勾了「半成品标识卡」且在线)—— 车间那台标签机出纸,
@@ -55,13 +78,13 @@ export async function qrDataUrl(text) {
  * <p>打印失败**不回滚业务**(件已经在库里了),返回 `ok:false` 由调用方提示重打即可 ——
  * 与混料单打印同一条口径。
  *
- * @param {{ docNo: string, head?: object, pieces?: any[] }} p
+ * @param {{ docNo: string, head?: object, pieces?: any[], copies?: number, paper?: string }} p
  *   `head` = `/px/semi/print/doc` 的抬头(产品编码/批次号…);`pieces` = 该单的件(每件带 行id/重量/批次号)
  * @returns {Promise<{ok: boolean, count: number, mode?: 'station'|'page'}>} count = 本次出纸张数
  */
-export async function printPieceLabels({ docNo, head, pieces, paper = '75x100' } = {}) {
+export async function printPieceLabels({ docNo, head, pieces, copies = 1, paper = '75x100' } = {}) {
   const items = (Array.isArray(pieces) ? pieces : []).filter(Boolean)
-  if (!items.length) return { ok: false, count: 0 }
+  if (!items.length || !Number.isInteger(copies) || copies < 1 || copies > 100) return { ok: false, count: 0 }
   const h = head || {}
   const at = nowText()
   const labels = []
@@ -70,7 +93,9 @@ export async function printPieceLabels({ docNo, head, pieces, paper = '75x100' }
     const qrText = String(p.二维码内容 || '').trim() || qrTextOf(h.产品编码, batch, p.重量)
     const qrImage = await qrDataUrl(qrText)
     // 件上的 批次号/生产日期 优先(补打保持第一次称重那天),老件才回落到抬头/当天
-    labels.push(buildLabel({ ...p, 二维码内容: qrText }, h, { qrImage, at }))
+    // 同一件只生成一次二维码、登记一次打印，份数只影响出纸。
+    const label = buildLabel({ ...p, 二维码内容: qrText }, h, { qrImage, at })
+    for (let i = 0; i < copies; i++) labels.push(label)
   }
   const no = String(docNo || h.混料单号 || '').trim()
   const result = await sendLabels(h, no, labels, false, paper)

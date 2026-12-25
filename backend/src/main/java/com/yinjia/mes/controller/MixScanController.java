@@ -241,7 +241,8 @@ public class MixScanController {
      */
     @GetMapping("/unconfirmed")
     public Map<String, Object> unconfirmed(@RequestParam(required = false) String keyword) {
-        perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
+        perm.requirePanelView(PagePanelRegistry.MOBILE_MIX_CONFIRM);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_MIX_CONFIRM, "查询", "query");
         List<Map<String, Object>> list = mix.unconfirmedDocs(keyword, 100);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("list", list);
@@ -253,13 +254,14 @@ public class MixScanController {
      * **确认一张混料单** —— 把「确认人」写成当前账号(用户口径「点击确认后,列表里面的对应的单据就消失,
      * 电脑端的确认人就填入」)。
      *
-     * <p>权限 = 扫码混料面板的「保存」词(确认会写库,不能只给查看权);幂等:只从空态写。
+     * <p>权限 = 混料完成确认面板的「确认」权限(确认会写库,不能只给查看权);幂等:只从空态写。
      *
      * @param body {单据编号}
      */
     @PostMapping("/confirm")
     public ApiResult<Map<String, Object>> confirm(@RequestBody Map<String, Object> body) {
-        perm.requireAnyPerm(PagePanelRegistry.MIX_SCAN, "混料确认", PERM_SAVE);
+        perm.requirePanelView(PagePanelRegistry.MOBILE_MIX_CONFIRM);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_MIX_CONFIRM, "混料确认", PERM_SAVE);
         String no = body.get("单据编号") == null ? "" : String.valueOf(body.get("单据编号")).trim();
         return ApiResult.ok(mix.confirmDoc(no, currentUser()));
     }
@@ -276,7 +278,8 @@ public class MixScanController {
     @GetMapping("/bySemi")
     public ApiResult<Map<String, Object>> bySemi(@RequestParam String code,
                                                  @RequestParam(required = false) String batch) {
-        perm.requirePanelView(PagePanelRegistry.MIX_SCAN);
+        perm.requirePanelView(PagePanelRegistry.MOBILE_MIX_QUERY);
+        perm.requireAnyPerm(PagePanelRegistry.MOBILE_MIX_QUERY, "查询", "query");
         return ApiResult.ok(mix.semiLookup(code, batch));
     }
 

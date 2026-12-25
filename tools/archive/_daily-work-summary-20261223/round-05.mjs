@@ -1,0 +1,5 @@
+const task=await useTaskSpace('报工日汇总-20261223-1320')
+const page=task.page('p1')
+if(!await page.evaluate(()=>document.querySelector('.work-summary')?.offsetHeight>0)) await page.click('loc=role:button[name="报工汇总"]')
+await page.waitForSelector('.work-summary tbody')
+console.log(await page.evaluate(()=>document.querySelector('.work-summary').innerHTML.slice(-720)))

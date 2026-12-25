@@ -12,16 +12,17 @@
  *   头表字段；节点文案在这里推导 —— 以后改口径（比如加"待销售确认"）只动这一处，不用重编 jar。
  *
  * 【面板】两个外部样品单，接口同契约、页面同一套渲染/筛选：
- *   · RD_SAMPLE_EXT 外部-开发样品单（两级审批：提交 → 一级审核 → 二级确认 → 归档）
+ *   · RD_SAMPLE_EXT 外部-开发样品单（单级审批，兼容已进入二级的旧单）
  *   · RD_SAMPLE_ND  外部-非开发样品单（一级审批：提交 → 审核；没有「确认」节点）
  *
- * 【节点口径】与审批流一一对应（RD_SAMPLE_EXT：提交 → 一级审核 → 二级确认 → 已审核）：
+ * 【节点口径】与审批流一一对应（提交 → 审核 → 已审核）：
  *   已作废 canceled='Y'            → 已作废（优先判，作废单不该显示成"进行中"）
+ *   修改申请、删除申请、修改中、审批中等按单据状态优先于归档。
  *   已归档 archived='Y'            → 已完成（ND 的"已审核"由后端映射成该标记）
  *   已签 signed='Y' 且未归档        → 已审核（2026-11-20 报障根因：EXT 二级通过后是
  *                                    pending='N' + shr 有值 + archived 通常仍为 'N'，此前落到"草稿"）
  *   pending='Y' 且 approve_node≥2  → 待二级确认（一级已过，等二级签核；**ND 没有二级**）
- *   pending='Y' 且 approve_node<2  → 待一级审核
+ *   pending='Y' 且 approve_node<2  → 待审核
  *   其余                            → 草稿
  *
  * signed 由后端按 {@code pending='N' AND shr IS NOT NULL} 下发（见 QueryService.sampleFlowRows），
@@ -36,10 +37,10 @@ export const SAMPLE_PANEL_ND = 'RD_SAMPLE_ND'
 
 /**
  * 可切换的面板（顺序即页面切换顺序）。
- * singleLevel = 单级审批 ⇒ 节点推导不认 approve_node≥2，KPI「待二级确认」恒 0。
+ * 两张样品单均走单级审批。保留 EXT 存量单的真实审批节点。
  */
 export const SAMPLE_PANELS = [
-  { code: SAMPLE_PANEL_EXT, label: '外部-开发样品单', singleLevel: false },
+  { code: SAMPLE_PANEL_EXT, label: '外部-开发样品单', singleLevel: true },
   { code: SAMPLE_PANEL_ND, label: '外部-非开发样品单', singleLevel: true },
 ]
 
@@ -49,13 +50,8 @@ export function normalizeSamplePanel(panel) {
   return p === SAMPLE_PANEL_ND ? SAMPLE_PANEL_ND : SAMPLE_PANEL_EXT
 }
 
-/** 该面板是不是单级审批（ND） —— 节点/KPI 共用这一处判定 */
-export function isSingleLevelPanel(panel) {
-  return normalizeSamplePanel(panel) === SAMPLE_PANEL_ND
-}
-
 /**
- * 点一行/点单号要去哪个面板 —— 必须跟着**当前选中的面板**走：
+ * 点单号要去哪个面板 —— 必须跟着**当前选中的面板**走：
  * EXT → RD_SAMPLE_EXT，ND → RD_SAMPLE_ND（不能写死 EXT，否则在非开发单页点开的是开发单列表）。
  *
  * ⚠ 用 `?docNo=` 而不是 `?focus=`（2026-11-20 报障根因）：
@@ -77,26 +73,32 @@ export function sampleDocRoute(panel, docNo) {
 /** 节点键 → 文案（文案走 tt()，键本身稳定） */
 export const SAMPLE_NODE_TEXT = {
   void: '已作废',
+  stopped: '已中止',
+  deleting: '删除申请中',
+  modifyRequest: '修改申请中',
+  modifying: '修改中',
   done: '已完成',
   signed: '已审核',
   l2: '待二级确认',
-  l1: '待一级审核',
+  l1: '待审核',
   draft: '草稿',
 }
 
 /** 节点键 → 序号（用于排序/着色；作废排最后） */
-export const SAMPLE_NODE_ORDER = { draft: 1, l1: 2, l2: 3, signed: 4, done: 5, void: 9 }
+export const SAMPLE_NODE_ORDER = { draft: 1, l1: 2, l2: 3, signed: 4, done: 5, modifyRequest: 6, modifying: 7, deleting: 8, stopped: 9, void: 10 }
 
 /** 由一行原始数据推出节点键（panel 省略 = EXT 两级口径，兼容旧调用） */
 export function sampleNodeOf(row, panel) {
   const r = row || {}
   if (String(r.canceled || '').toUpperCase() === 'Y') return 'void'
-  if (String(r.archived || '').toUpperCase() === 'Y') return 'done'
+  // 服务端已按详情页 docStatus 推导，申请/修改期间仍可能保留旧归档标记。
+  const override = ['stopped', 'deleting', 'modifyRequest', 'modifying'].find(key => SAMPLE_NODE_TEXT[key] === r.单据状态)
+  if (override) return override
   if (String(r.pending || '').toUpperCase() === 'Y') {
-    // 单级审批（ND）没有二级节点：pending 一律算「待一级」，脏数据 approve_node=2 也不会冒出"待二级"
-    if (isSingleLevelPanel(panel)) return 'l1'
-    return Number(r.approve_node || 0) >= 2 ? 'l2' : 'l1'
+    // 旧单已在等二级签核时仍要显示真实节点。
+    return normalizeSamplePanel(panel) === SAMPLE_PANEL_EXT && Number(r.approve_node) === 2 ? 'l2' : 'l1'
   }
+  if (String(r.archived || '').toUpperCase() === 'Y') return 'done'
   // pending 已结束 + 审批人已签（yj_doc_status.shr 有值）但 archived 未置
   // ⇒ 已审核（EXT 不在 DOC_ARCHIVE_PANELS，二级通过后 archived 通常仍为 'N'；
   //   只有「修改并保存」等闭环才会置 'Y'，那种单由上面的 done 分支优先处理）。
@@ -110,7 +112,7 @@ export function sampleNodeText(row, panel) {
 }
 
 /**
- * 顶部四个计数：全部 / 待一级 / 待二级 / 已完成（作废单不计入"全部"；ND 待二级恒 0）。
+ * 顶部计数：全部 / 待审核 / 历史待二级 / 已完成（作废单不计入"全部"；ND 待二级恒 0）。
  * 「已完成」= 已归档 done + 已审核 signed（审批已走完、只是 archived 未置）——
  * 否则列里显示「已审核」的单不进已完成，KPI 与列就对不上（2026-11-20 报障）。
  */
@@ -131,30 +133,30 @@ export function sampleKpisOf(rows, panel) {
   return { total, l1, l2, done }
 }
 
-/**
- * 关键字过滤：样品单编号 / 客户名称 / 审核人 / 确认人 / 进度描述，忽略大小写、支持片段。
- * 空关键字 = 不过滤（与产品文件流程管控同口径）。
- */
-/** 可查询字段（2026-11-19 用户口径：「做一个根据下面信息的字段内容进行查询的功能」） */
-export const SAMPLE_FLOW_FIELDS = ['样品单编号', '客户名称', '审核人', '确认人', '当前节点', '进度描述', '下单日期']
+export const SAMPLE_FLOW_FIELDS = ['全部字段', '样品单编号', '客户名称', '审核人', '确认人', '当前节点', '进度描述', '下单日期', '尺寸要求']
 
-/**
- * 样品进度跟踪筛选。
- * @param {Array} rows /px/sampleFlow 的行
- * @param {{field?: string, keyword?: string}|string} opt 传字符串时按**全部字段**模糊匹配（兼容旧调用）
- */
+// 尺寸支持常见乘号和全角输入。逐项比较，避免拼接两个规格产生跨行误命中。
+function dimensionKey(value) {
+  return String(value ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, '').replace(/[×*]/g, 'x')
+}
+
+export function matchesSampleSize(row, field, keyword) {
+  if (field && field !== '全部字段' && field !== '尺寸要求') return false
+  const key = dimensionKey(keyword)
+  return !!key && String(row?.尺寸要求 ?? '').split('\n').some(size => dimensionKey(size).includes(key))
+}
+
+/** 字符串查询兼容旧调用，未选择字段时检索全部（含隐藏尺寸）。 */
 export function filterSampleRows(rows, opt) {
   const list = Array.isArray(rows) ? rows : []
-  const o = typeof opt === 'string' ? { field: '', keyword: opt } : (opt || {})
-  const k = String(o.keyword == null ? '' : o.keyword).trim().toLowerCase()
+  const { field, keyword, panel } = typeof opt === 'string' ? { keyword: opt } : (opt || {})
+  const k = String(keyword ?? '').trim().toLowerCase()
   if (!k) return list
-  const field = String(o.field || '').trim()
-  // 字段名 → 行里的键（单号列在服务端叫「单据编号」，界面显示「样品单编号」）
-  const KEY = { '样品单编号': '单据编号' }
-  const read = (r, f) => String(r?.[KEY[f] || f] == null ? '' : r[KEY[f] || f])
-  if (field && field !== '全部字段') {
-    return list.filter((r) => read(r, field).toLowerCase().includes(k))
-  }
-  const fields = ['单据编号', '客户名称', '审核人', '确认人', '当前节点', '进度描述', '下单日期']
-  return list.filter((r) => fields.some((f) => read(r, f).toLowerCase().includes(k)))
+  const keys = { 样品单编号: '单据编号', 下单日期: '单据日期' }
+  const fields = !field || field === '全部字段' ? SAMPLE_FLOW_FIELDS.slice(1) : [field]
+  return list.filter(row => fields.some(f => {
+    if (f === '尺寸要求') return matchesSampleSize(row, f, k)
+    const value = f === '当前节点' ? sampleNodeText(row, panel) : row?.[keys[f] || f]
+    return String(value ?? '').toLowerCase().includes(k)
+  }))
 }

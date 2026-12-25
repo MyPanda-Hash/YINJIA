@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -49,6 +50,8 @@ public class QcCatalogService {
 
     /** 目录面板编码 */
     public static final String CATALOG_PANEL = "QC_CATALOG";
+    public static final String SELF_CATALOG_PANEL = "QC_SELF_CATALOG";
+    public static final String SELF_REC_PANEL = "QC_SELF_INSP_REC";
     /** 检验数据记录面板编码 */
     public static final String REC_PANEL = "QC_INSP_REC";
     /** 检验单面板编码 */
@@ -60,8 +63,6 @@ public class QcCatalogService {
     private static final String REC_DOC_CODE = "YJ-QR-96";
     private static final String REC_BASIS = "YJ-Q-30";
     private static final String REC_REVIEWER = "冯敏";
-    /** 检验单号前缀(检验单面板 yj_panel.prefix) */
-    private static final String INSP_PREFIX = "IJ";
     /** 检验数据记录号前缀 */
     private static final String REC_PREFIX = "JYSJ";
 
@@ -77,20 +78,26 @@ public class QcCatalogService {
 
     /**
      * 检验单生成后调用(手工生单两包:分批生单 generateBatch / 通用生单 handle)。
-     * 按明细物料建检验数据记录草稿并写目录行;幂等 —— 同一(检验单号, 物料编码)只保留一行。
+     * 普通来料按物料建报告。自制采购按物料和批次建自制报告，目录明细按目录头单号隔离。
      *
      * @return 本次新建/刷新的目录行数
      */
     @Transactional
     public int syncFromInspection(String inspNo, String user) {
         if (inspNo == null || inspNo.isBlank()) return 0;
+        // 同张检验单的生单、补单和重复点击串行，避免两个事务各自创建报告。
+        if (firstValue("SELECT id FROM qc_insp WITH (UPDLOCK,HOLDLOCK) WHERE 单据编号=?"
+                + " AND ISNULL(asp_cancel,'N')<>'Y'", inspNo) == null
+                || !docAlive("qc_insp", INSP_PANEL, inspNo)) return 0;
+        boolean self = SelfPurchase.isInspection(jdbc, inspNo);
         List<Map<String, Object>> rows = loadInspRows(inspNo);
+        String batchNo = str(headValue(inspNo, "批次号"));
+        if (self) rows = selfLots(inspNo, rows, batchNo);
         if (rows.isEmpty()) {
             log.warn("[QC目录] 检验单 {} 无明细行,跳过目录同步", inspNo);
             return 0;
         }
-        String catalogNo = ensureCatalogDoc(user);
-        String batchNo = str(headValue(inspNo, "批次号"));
+        String catalogNo = ensureCatalogDoc(user, self);
         String inspDate = str(headValue(inspNo, "单据日期"));
         int n = 0;
         for (Map<String, Object> r : rows) {
@@ -108,28 +115,30 @@ public class QcCatalogService {
             String curBatch = str(r.get("批次号"));
             if (curBatch.isBlank()) curBatch = batchNo;          // 明细批次号为空时用检验单头(批次号可能后回填)
 
-            Long existId = firstLong("SELECT TOP 1 id FROM qc_catalog_detail WHERE 单据编号=? AND 检验单号=? AND 物料编码=?"
-                    + " AND ISNULL(asp_cancel,'N')<>'Y' ORDER BY id DESC", catalogNo, inspNo, invCode);
-            String recNo;
+            String find = "SELECT TOP 1 id FROM qc_catalog_detail WHERE 单据编号=? AND 检验单号=? AND 物料编码=?"
+                    + " AND ISNULL(asp_cancel,'N')<>'Y'";
+            Long existId = self
+                    ? firstLong(find + " AND ISNULL(批次号,N'')=? ORDER BY id DESC", catalogNo, inspNo, invCode, curBatch)
+                    : firstLong(find + " ORDER BY id DESC", catalogNo, inspNo, invCode);
+            String oldRec = existId == null ? "" : str(firstValue(
+                    "SELECT 检验数据记录单号 FROM qc_catalog_detail WHERE id=?", existId));
+            String recNo = self ? selfReport(inspNo, invName, invCode, curBatch, qtyNum(r), unit, inspDate, oldRec, user)
+                    : oldRec;
+            if (!self && !docAlive("qc_insp_rec", REC_PANEL, oldRec)) {
+                recNo = createInspRecord(inspNo, invName, invCode, spec, qty, unit, inspDate, curBatch, user);
+            } else if (!self && !spec.isBlank()) {
+                // 普通来料只补空规格，保留检验员手改内容。
+                jdbc.update("UPDATE qc_insp_rec SET 规格型号=? WHERE 单据编号=? AND ISNULL(规格型号,N'')=N''",
+                        spec, recNo);
+            }
             if (existId != null) {
-                // 已生成过:复用其检验数据记录单号(仍存活才复用,否则新建)
-                String oldRec = str(firstValue("SELECT 检验数据记录单号 FROM qc_catalog_detail WHERE id=?", existId));
-                if (recExists(oldRec)) {
-                    recNo = oldRec;
-                    // 2026-12-08 用户口径:检验报告抬头也要有规格型号 —— 老记录没有就补上,
-                    // 已有值(检验员在报告上手改过)不覆盖。
-                    if (!spec.isBlank()) {
-                        jdbc.update("UPDATE qc_insp_rec SET 规格型号=? WHERE 单据编号=? AND ISNULL(规格型号,N'')=N''",
-                                spec, recNo);
-                    }
-                } else {
-                    recNo = createInspRecord(inspNo, invName, invCode, spec, qty, unit, inspDate, curBatch, user);
+                if (self && !oldRec.equals(recNo)) {
+                    jdbc.update("UPDATE qc_catalog_detail SET 检验状态=?, 是否合格=NULL WHERE id=?", ST_DOING, existId);
                 }
                 jdbc.update("UPDATE qc_catalog_detail SET 检测物料类别=?, 物料名称=?, 规格型号=?, 数量=?, 计量单位=?, 批次号=?, 检验数据记录单号=?,"
                         + " asp_user2=?, asp_time2=GETDATE() WHERE id=?",
                         nv(category), nv(invName), nv(spec), nv(qty), nv(unit), nv(curBatch), nv(recNo), user, existId);
             } else {
-                recNo = createInspRecord(inspNo, invName, invCode, spec, qty, unit, inspDate, curBatch, user);
                 // 列序:…,计量单位,检验状态,是否合格,检验单号,检验数据记录单号,asp_user1,asp_time1
                 // ⇒ 检验状态=ST_DOING(正在检验中)、是否合格=NULL(未判定) —— 原实现把 NULL 写在检验状态位、
                 //    且少一个 ?(10 占位 vs 11 参数)致 "index 11 out of range"(2026-09-24 修,口径同存量数据)
@@ -142,6 +151,7 @@ public class QcCatalogService {
             }
             n++;
         }
+        if (self) refreshPurchaseIn(inspNo, user);
         log.info("[QC目录] 检验单 {} → 目录 {}:同步 {} 行", inspNo, catalogNo, n);
         return n;
     }
@@ -158,6 +168,7 @@ public class QcCatalogService {
         Object q = row.get("送检数量");
         if (q == null) q = row.get("数量");
         if (q == null) return "";
+        if (q instanceof BigDecimal decimal) return decimal.stripTrailingZeros().toPlainString();
         return q instanceof Number num0 ? trimNum(num0.doubleValue()) : str(q);
     }
 
@@ -191,13 +202,15 @@ public class QcCatalogService {
     }
 
     /** 目录单:单单据面板只有一张,没有则建一张(与前端「新增」同口径) */
-    private String ensureCatalogDoc(String user) {
-        String no = str(firstValue("SELECT TOP 1 单据编号 FROM qc_catalog WHERE ISNULL(asp_cancel,'N')<>'Y' ORDER BY id"));
+    private String ensureCatalogDoc(String user, boolean self) {
+        String table = self ? "qc_self_catalog" : "qc_catalog";
+        String no = str(firstValue("SELECT TOP 1 单据编号 FROM " + table + " WITH (UPDLOCK,HOLDLOCK)"
+                + " WHERE ISNULL(asp_cancel,'N')<>'Y' ORDER BY id"));
         if (!no.isBlank()) return no;
-        String newNo = formNoService.next("JYML", user);
-        jdbc.update("INSERT INTO qc_catalog (单据编号, 单据日期, 备注, asp_user1, asp_time1) VALUES (?,?,?,?,GETDATE())",
-                newNo, LocalDate.now().toString(), "来料品质待检验目录(由检验单生单自动维护)", user);
-        mergeStatus(CATALOG_PANEL, newNo, user, true);
+        String newNo = formNoService.next(self ? "ZJML" : "JYML", user);
+        jdbc.update("INSERT INTO " + table + " (单据编号, 单据日期, 备注, asp_user1, asp_time1) VALUES (?,?,?,?,GETDATE())",
+                newNo, LocalDate.now().toString(), self ? "待检验目录（自制）" : "来料品质待检验目录(由检验单生单自动维护)", user);
+        mergeStatus(self ? SELF_CATALOG_PANEL : CATALOG_PANEL, newNo, user, true);
         return newNo;
     }
 
@@ -239,11 +252,150 @@ public class QcCatalogService {
                 panelCode, docNo, panelCode, docNo, saved ? "Y" : "N");
     }
 
-    private boolean recExists(String recNo) {
-        if (recNo == null || recNo.isBlank()) return false;
-        Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM qc_insp_rec WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'",
-                Integer.class, recNo);
-        return c != null && c > 0;
+    /** 同一批次的多条送检明细只出一份报告，数量用十进制相加，不能跨批次合并。 */
+    private List<Map<String, Object>> selfLots(String inspNo, List<Map<String, Object>> rows, String batchNo) {
+        record Lot(String code, String batch) {}
+        Map<Lot, Map<String, Object>> lots = new LinkedHashMap<>();
+        for (Map<String, Object> row : rows) {
+            String code = str(row.get("物料编码"));
+            String batch = str(row.get("批次号"));
+            if (batch.isBlank()) batch = batchNo;
+            Lot key = new Lot(code, batch);
+            String qty = qtyNum(row);
+            Map<String, Object> lot = lots.get(key);
+            if (lot == null) {
+                lot = new LinkedHashMap<>(row);
+                lot.put("批次号", batch);
+                lots.put(key, lot);
+            } else if (!qty.isBlank()) {
+                if (!unitOf(row).equals(unitOf(lot))) throw new IllegalStateException("同批物料计量单位不一致：" + code);
+                String prev = qtyNum(lot);
+                lot.put("送检数量", new BigDecimal(qty).add(prev.isBlank() ? BigDecimal.ZERO : new BigDecimal(prev)));
+            }
+        }
+        // 来源改料、换批或删行不能留下孤立报告。包括目录意外丢失但报告仍存活的情形。
+        for (var report : jdbc.queryForList("""
+                SELECT r.单据编号, r.物料编码, r.主批次 FROM qc_self_insp_rec r
+                WHERE r.来源单号=? AND ISNULL(r.asp_cancel,'N')<>'Y'
+                  AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=? AND s.doc_no=r.单据编号
+                                  AND s.canceled='Y')
+                """, inspNo, SELF_REC_PANEL)) {
+            if (!lots.containsKey(new Lot(str(report.get("物料编码")), str(report.get("主批次"))))) {
+                throw new IllegalStateException("已生成自制检验报告 " + report.get("单据编号") + "，不能更换物料、批次或删除对应明细");
+            }
+        }
+        return List.copyOf(lots.values());
+    }
+
+    /** 审核和弃审时核对数量、刷新入库号，不生成报告或入库单。 */
+    @Transactional
+    public void syncPurchaseIn(String inspNo, String user) {
+        if (SelfPurchase.isInspection(jdbc, inspNo)) refreshPurchaseIn(inspNo, user);
+    }
+
+    private void refreshPurchaseIn(String inspNo, String user) {
+        // 先锁定有差异的报告与审批状态，整单通过后再同步。按报告列精度比较，EXCEPT 区分 NULL 和零。
+        String changes = """
+                ;WITH lots AS (
+                    SELECT d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''),h.批次号,N'') AS 批次号,
+                           CAST(SUM(COALESCE(d.送检数量,d.数量)) AS decimal(18,4)) AS 送检数量,
+                           CAST(SUM(d.合格数量) AS decimal(18,4)) AS 合格数量,
+                           CAST(SUM(d.不合格数量) AS decimal(18,4)) AS 不合格数量
+                      FROM qc_insp_detail d JOIN qc_insp h ON h.单据编号=d.单据编号
+                     WHERE d.单据编号=? AND ISNULL(d.asp_cancel,'N')<>'Y'
+                     GROUP BY d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''),h.批次号,N'')
+                ), changed AS (
+                    SELECT r.id, l.送检数量, l.合格数量, l.不合格数量,
+                           s.pending, s.shr, s.archived, s.stopped, s.deleting
+                      FROM qc_self_insp_rec r WITH (UPDLOCK)
+                      JOIN lots l ON r.物料编码=l.物料编码 AND ISNULL(r.主批次,N'')=l.批次号
+                      LEFT JOIN yj_doc_status s WITH (UPDLOCK,HOLDLOCK) ON s.panel_code=? AND s.doc_no=r.单据编号
+                     WHERE r.来源单号=? AND ISNULL(r.asp_cancel,'N')<>'Y' AND ISNULL(s.canceled,'N')<>'Y'
+                       AND EXISTS (SELECT r.送检数量,r.合格数量,r.不合格数量 EXCEPT SELECT l.送检数量,l.合格数量,l.不合格数量)
+                )
+                """;
+        if (firstValue(changes + """
+                SELECT TOP 1 id FROM changed WHERE pending='Y' OR ISNULL(shr,N'')<>N''
+                    OR archived='Y' OR stopped='Y' OR deleting='Y'
+                """, inspNo, SELF_REC_PANEL, inspNo) != null)
+            throw new IllegalStateException("自制检验报告已锁定，请先将报告恢复为草稿再修改检验数量");
+        jdbc.update(changes + """
+                UPDATE r SET 送检数量=c.送检数量, 合格数量=c.合格数量, 不合格数量=c.不合格数量, asp_user2=?, asp_time2=GETDATE()
+                  FROM qc_self_insp_rec r JOIN changed c ON c.id=r.id
+                """, inspNo, SELF_REC_PANEL, inspNo, user);
+        // 同批多行可指向同一入库单。优先取行级占用，历史无占用时用检验明细回填值。
+        var rows = jdbc.queryForList("""
+                SELECT DISTINCT d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''), h.批次号) AS 批次号,
+                       COALESCE(f.target_form_no, d.入库单号) AS 入库单号
+                  FROM qc_insp_detail d JOIN qc_insp h ON h.单据编号=d.单据编号
+                  LEFT JOIN form_flow_link f ON f.source_panel_code='QC_INSP' AND f.source_form_no=d.单据编号
+                      AND f.source_line_key=CONCAT(d.单据编号,N'#',d.id) AND f.link_status='ACTIVE'
+                      AND f.target_panel_code='PURCHASE_IN'
+                 WHERE d.单据编号=? AND ISNULL(d.asp_cancel,'N')<>'Y'
+                """, inspNo);
+        record Key(String code, String batch) {}
+        Map<Key, java.util.SortedSet<String>> numbers = new LinkedHashMap<>();
+        for (var row : rows) {
+            Key key = new Key(str(row.get("物料编码")), str(row.get("批次号")));
+            var docs = numbers.computeIfAbsent(key, k -> new java.util.TreeSet<>());
+            String pi = str(row.get("入库单号"));
+            if (!pi.isBlank() && docAlive("bd_purchase_in", "PURCHASE_IN", pi)) docs.add(pi);
+        }
+        numbers.forEach((key, docs) -> {
+            String value = String.join(",", docs);
+            jdbc.update("""
+                    UPDATE r SET 入库单号=?, asp_user2=?, asp_time2=GETDATE()
+                      FROM qc_self_insp_rec r
+                     WHERE r.来源单号=? AND r.物料编码=? AND ISNULL(r.主批次,N'')=? AND ISNULL(r.asp_cancel,'N')<>'Y'
+                       AND ISNULL(r.入库单号,N'')<>?
+                       AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=? AND s.doc_no=r.单据编号
+                                       AND s.canceled='Y')
+                    """, nv(value), user, inspNo, key.code(), key.batch(), value, SELF_REC_PANEL);
+        });
+    }
+
+    /** 只匹配本次采购检验单，不碰历史制程报告。目录丢失时按来源、物料、主批次找回原报告。 */
+    private String selfReport(String inspNo, String name, String code, String batch, String qty, String unit,
+                              String inspDate, String oldRec, String user) {
+        List<String> matches = jdbc.queryForList("""
+                SELECT r.单据编号 FROM qc_self_insp_rec r WITH (UPDLOCK)
+                WHERE r.来源单号=? AND r.物料编码=? AND ISNULL(r.主批次,N'')=? AND ISNULL(r.asp_cancel,'N')<>'Y'
+                  AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=? AND s.doc_no=r.单据编号
+                                  AND s.canceled='Y')
+                ORDER BY r.id
+                """, String.class, inspNo, code, batch, SELF_REC_PANEL);
+        if (!oldRec.isBlank() && !matches.contains(oldRec) && docAlive("qc_self_insp_rec", SELF_REC_PANEL, oldRec)) {
+            throw new IllegalStateException("目录与自制检验报告的来源、物料或批次不一致：" + oldRec);
+        }
+        BigDecimal amount = qty.isBlank() ? null : new BigDecimal(qty);
+        String today = LocalDate.now().toString();
+        String date = inspDate.isBlank() ? today : inspDate;
+        if (!matches.isEmpty()) {
+            if (matches.size() > 1 && !matches.contains(oldRec)) {
+                throw new IllegalStateException("同一检验单、物料及批次存在多张自制报告，请核对：" + matches);
+            }
+            String no = matches.contains(oldRec) ? oldRec : matches.getFirst();
+            // 只跟随来源字段，实际检验数据、签名、备注和已提交的报告不动。
+            jdbc.update("""
+                    UPDATE r SET 物料名称=?, 物料批次=?, 计量单位=?, asp_user2=?, asp_time2=GETDATE()
+                    FROM qc_self_insp_rec r WHERE r.单据编号=?
+                      AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=? AND s.doc_no=r.单据编号
+                          AND (s.canceled='Y' OR s.stopped='Y' OR s.pending='Y' OR s.archived='Y'
+                               OR s.deleting='Y' OR ISNULL(s.shr,N'')<>N''))
+                      AND EXISTS (SELECT r.物料名称, r.物料批次, r.计量单位 EXCEPT SELECT ?, ?, ?)
+                    """, nv(name), nv(batch), nv(unit), user, no, SELF_REC_PANEL,
+                    nv(name), nv(batch), nv(unit));
+            return no;
+        }
+        String no = formNoService.next("ZZJY", user);
+        jdbc.update("""
+                INSERT INTO qc_self_insp_rec (单据编号, 单据日期, 物料名称, 物料编码, 主批次, 物料批次, 送检数量,
+                    检验日期, 文件编码, 检验依据, 表单审核人, 来源单号, 计量单位, asp_user1, asp_time1)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,GETDATE())
+                """, no, today, nv(name), code, nv(batch), nv(batch), amount, date,
+                REC_DOC_CODE, REC_BASIS, REC_REVIEWER, inspNo, nv(unit), user);
+        mergeStatus(SELF_REC_PANEL, no, user, true);
+        return no;
     }
 
     // ==================== ② 完成 / 修改(按钮) ====================
@@ -283,11 +435,14 @@ public class QcCatalogService {
         }
         if (recNo.isBlank()) throw new IllegalStateException("该目录行没有关联检验数据记录,无法完成");
         if ("已作废".equals(recStatus)) {
-            throw new IllegalStateException(deadReason("关联检验数据记录", recNo, REC_PANEL)
+            throw new IllegalStateException(deadReason("关联检验数据记录", recNo, reportOf(row))
                     + "，本行无法完成检验：请删除本目录行，或补建检验数据记录后再完成");
         }
         if (!("已归档".equals(recStatus) || "已审核".equals(recStatus))) {
             throw new IllegalStateException("关联检验数据记录 " + recNo + " 尚未审批(当前:" + recStatus + "),请先完成报告审批/归档");
+        }
+        if (!docAlive("qc_insp", INSP_PANEL, inspNo) || !reportAlive(reportOf(row), recNo)) {
+            throw new IllegalStateException("关联检验单或检验数据记录已失效，请刷新目录后重试");
         }
         jdbc.update("UPDATE qc_catalog_detail SET 检验状态=?, 是否合格=?, asp_user2=?, asp_time2=GETDATE() WHERE id=?",
                 ST_DONE, q, user, rowId);
@@ -307,6 +462,7 @@ public class QcCatalogService {
     @Transactional
     public Map<String, Object> reopenRow(String docNo, Long rowId, String user) {
         Map<String, Object> row = rowOf(rowId);
+        docNo = str(row.get("单据编号"));
         String cur = str(row.get("检验状态"));
         if (!ST_DONE.equals(cur)) {
             throw new IllegalStateException("该目录行当前不是「已完成检验」(当前:" + (cur.isBlank() ? "未填" : cur) + "),无需取消完成");
@@ -321,7 +477,7 @@ public class QcCatalogService {
         jdbc.update("INSERT INTO yj_doc_modify_log (panel_code, doc_no, apply_by, apply_at, approve_by, approve_at,"
                 + " changes, change_meta, rearchive_by, rearchive_at)"
                 + " VALUES (?,?,?,GETDATE(),?,GETDATE(),?,?,?,GETDATE())",
-                CATALOG_PANEL, docNo, user, user, changes, meta, user);
+                catalogPanel(docNo), docNo, user, user, changes, meta, user);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", rowId);
         out.put("检验状态", ST_DOING);
@@ -340,14 +496,15 @@ public class QcCatalogService {
      */
     public void assertLinkedRowNotCompleted(String panelCode, String docNo) {
         if (docNo == null || docNo.isBlank()) return;
-        String col = INSP_PANEL.equals(panelCode) ? "检验单号" : (REC_PANEL.equals(panelCode) ? "检验数据记录单号" : null);
+        String col = linkColumn(panelCode);
         if (col == null) return;
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT TOP 1 物料名称, 批次号 FROM qc_catalog_detail"
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT TOP 1 单据编号, 物料名称, 批次号 FROM qc_catalog_detail"
                 + " WHERE " + col + "=? AND 检验状态=? AND ISNULL(asp_cancel,'N')<>'Y'", docNo, ST_DONE);
         if (!rows.isEmpty()) {
             Map<String, Object> r = rows.get(0);
+            String summary = SELF_REC_PANEL.equals(reportOf(r)) ? "检验数据汇总表（自制）" : "检验数据汇总表（外部来料）";
             throw new IllegalStateException("该单据已标记「" + ST_DONE + "」（" + str(r.get("物料名称"))
-                    + " / " + str(r.get("批次号")) + "）。请先在「检验数据汇总表（外部来料）」中点击「取消完成」，再反审核。");
+                    + " / " + str(r.get("批次号")) + "）。请先在「" + summary + "」中点击「取消完成」，再反审核。");
         }
     }
 
@@ -366,7 +523,7 @@ public class QcCatalogService {
         Map<String, Object> row = rowOf(rowId);
         String inspNo = str(row.get("检验单号")), recNo = str(row.get("检验数据记录单号"));
         boolean inspAlive = !inspNo.isBlank() && docAlive("qc_insp", INSP_PANEL, inspNo);
-        boolean recAlive = !recNo.isBlank() && docAlive("qc_insp_rec", REC_PANEL, recNo);
+        boolean recAlive = !recNo.isBlank() && reportAlive(reportOf(row), recNo);
         // 是否"明确失去挂靠"(有单号但对不上活单据);空单号不算失去挂靠(老数据没填,保持原判定)
         boolean inspDead = !inspNo.isBlank() && !inspAlive;
         boolean recDead = !recNo.isBlank() && !recAlive;
@@ -393,8 +550,7 @@ public class QcCatalogService {
      */
     @Transactional
     public int detachVoidedDoc(String panelCode, String docNo, String user) {
-        String col = INSP_PANEL.equals(panelCode) ? "检验单号"
-                : (REC_PANEL.equals(panelCode) ? "检验数据记录单号" : null);
+        String col = linkColumn(panelCode);
         if (col == null || docNo == null || docNo.isBlank()) return 0;
         List<Long> ids = jdbc.queryForList("SELECT id FROM qc_catalog_detail WHERE " + col + "=?"
                         + " AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(检验状态,N'')<>?",
@@ -408,7 +564,7 @@ public class QcCatalogService {
                 continue; // 并发下已被删掉
             }
             String inspNo = str(row.get("检验单号")), recNo = str(row.get("检验数据记录单号"));
-            if (docAlive("qc_insp", INSP_PANEL, inspNo) || docAlive("qc_insp_rec", REC_PANEL, recNo)) continue;
+            if (docAlive("qc_insp", INSP_PANEL, inspNo) || reportAlive(reportOf(row), recNo)) continue;
             n += jdbc.update("UPDATE qc_catalog_detail SET asp_cancel='Y', asp_user2=?, asp_time2=GETDATE()"
                     + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", user, id);
         }
@@ -438,6 +594,7 @@ public class QcCatalogService {
     public List<Map<String, Object>> deadLinksOf(String catalogDocNo) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (catalogDocNo == null || catalogDocNo.isBlank()) return out;
+        String report = recordPanel(catalogPanel(catalogDocNo));
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, 物料名称, 物料编码, 批次号, 检验单号, 检验数据记录单号"
                         + " FROM qc_catalog_detail WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'"
                         + " AND ISNULL(检验状态,N'')<>? ORDER BY id",
@@ -445,13 +602,13 @@ public class QcCatalogService {
         for (Map<String, Object> r : rows) {
             String inspNo = str(r.get("检验单号")), recNo = str(r.get("检验数据记录单号"));
             boolean inspAlive = !inspNo.isBlank() && docAlive("qc_insp", INSP_PANEL, inspNo);
-            boolean recAlive = !recNo.isBlank() && docAlive("qc_insp_rec", REC_PANEL, recNo);
+            boolean recAlive = !recNo.isBlank() && reportAlive(report, recNo);
             boolean inspDead = !inspNo.isBlank() && !inspAlive;
             boolean recDead = !recNo.isBlank() && !recAlive;
             if (!inspDead && !recDead) continue;
             List<String> msg = new ArrayList<>();
             if (inspDead) msg.add(deadReason("检验单", inspNo, INSP_PANEL));
-            if (recDead) msg.add(deadReason("检验数据记录", recNo, REC_PANEL));
+            if (recDead) msg.add(deadReason("检验数据记录", recNo, report));
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", r.get("id"));
             m.put("物料名称", str(r.get("物料名称")));
@@ -502,9 +659,49 @@ public class QcCatalogService {
 
     // ==================== 小工具 ====================
 
+    private static String linkColumn(String panel) {
+        if (INSP_PANEL.equals(panel)) return "检验单号";
+        return REC_PANEL.equals(panel) || SELF_REC_PANEL.equals(panel) ? "检验数据记录单号" : null;
+    }
+
+    /** 目录头所在的表决定权限与报告类型，不能信任客户端传来的单号前缀或面板。 */
+    public String catalogPanel(String docNo) {
+        if (firstValue("SELECT id FROM qc_self_catalog WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'", docNo) != null) {
+            return SELF_CATALOG_PANEL;
+        }
+        if (firstValue("SELECT id FROM qc_catalog WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'", docNo) != null) {
+            return CATALOG_PANEL;
+        }
+        throw new IllegalStateException("待检验目录不存在或已删除：" + docNo);
+    }
+
+    public static String recordPanel(String catalog) {
+        if (SELF_CATALOG_PANEL.equals(catalog)) return SELF_REC_PANEL;
+        if (CATALOG_PANEL.equals(catalog)) return REC_PANEL;
+        throw new IllegalStateException("该按钮仅待检验目录可用");
+    }
+
+    private String reportOf(Map<String, Object> row) {
+        return recordPanel(catalogPanel(str(row.get("单据编号"))));
+    }
+
+    private boolean reportAlive(String panel, String no) {
+        return docAlive(SELF_REC_PANEL.equals(panel) ? "qc_self_insp_rec" : "qc_insp_rec", panel, no);
+    }
+
+    /** ButtonService 已校验按钮所属面板权限，这里再校验行归属，避免跨目录提交 id。 */
+    public Map<String, Object> requireRow(String panel, Long rowId) {
+        Map<String, Object> row = rowOf(rowId);
+        if (!catalogPanel(str(row.get("单据编号"))).equals(panel)) {
+            throw new IllegalStateException("该记录不属于当前待检验目录");
+        }
+        return row;
+    }
+
     private Map<String, Object> rowOf(Long rowId) {
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, 检测物料类别, 物料名称, 物料编码, 批次号, 数量,"
-                + " 检验状态, 是否合格, 检验单号, 检验数据记录单号 FROM qc_catalog_detail WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", rowId);
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, 单据编号, 检测物料类别, 物料名称, 物料编码, 批次号, 数量,"
+                + " 检验状态, 是否合格, 检验单号, 检验数据记录单号 FROM qc_catalog_detail WITH (UPDLOCK)"
+                + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", rowId);
         if (rows.isEmpty()) throw new IllegalStateException("待检验目录记录不存在或已删除:" + rowId);
         return rows.get(0);
     }
@@ -517,6 +714,7 @@ public class QcCatalogService {
      * 当成还在,导致目录行永远删不掉(2026-12-07 报障)。
      */
     private boolean docAlive(String table, String panelCode, String docNo) {
+        if (docNo == null || docNo.isBlank()) return false;
         Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " t"
                         + " WHERE t.单据编号=? AND ISNULL(t.asp_cancel,'N')<>'Y'"
                         + " AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=?"

@@ -63,22 +63,28 @@
     <!-- 组装只展示当前一张工单行。多选扫码的其余工单逐张确认，不能从批量生成入口绕过。 -->
     <section v-if="assemblyQueue.length" ref="sheetCard" class="mp-card mp-sheet-card">
       <div class="mp-sec">
-        <span>{{ tt('组装领料') }}</span>
-        <span class="mp-sec-note mono">
-          {{ wo.工单号 || assemblyQueue[0].woNo }}<template v-if="wo.工单行号 || assemblyQueue[0].line"> #{{ wo.工单行号 || assemblyQueue[0].line }}</template>
-        </span>
+        <div>
+          {{ tt('组装领料') }}
+          <div class="mp-sh-current mono">
+            {{ assemblyQueue[0].woNo }}<template v-if="assemblyQueue[0].line"> #{{ assemblyQueue[0].line }}</template>
+          </div>
+        </div>
         <el-button class="mp-sec-close" text :disabled="busy" @click="nextSheet">
           {{ assemblyQueue.length > 1 ? tt('跳过') : tt('收起') }}
         </el-button>
       </div>
-      <div v-if="assemblyQueue.length > 1" class="mp-hint">
-        {{ tt('待填写') }} ·
-        <span v-for="q in assemblyQueue.slice(1)" :key="q.woNo + '#' + q.line" class="mp-sh-queued mono">
-          {{ q.woNo }}<template v-if="q.line"> #{{ q.line }}</template>
-        </span>
+      <div v-if="assemblyQueue.length > 1" class="mp-sh-switch">
+        <span>{{ tt('切换工单') }}</span>
+        <div class="mp-sh-pending">
+          <button v-for="q in assemblyQueue.slice(1)" :key="q.woNo + '#' + q.line" type="button"
+                  class="mp-sh-queued mono" :disabled="busy" @click="openAssembly([q])">
+            {{ q.woNo }}<template v-if="q.line"> #{{ q.line }}</template>
+          </button>
+        </div>
       </div>
       <div v-if="sheetLoading" class="mp-empty">{{ tt('加载中') }}</div>
       <template v-else-if="sheet">
+        <div v-if="draftExpired" class="mp-warn" role="alert">{{ tt('用料表已变化，请重新填写请领数量。') }}</div>
         <div class="mp-sh-head">
           <div class="mp-sh-p">{{ wo.产品名称 || wo.物料编码 || '—' }}</div>
           <div class="mp-sh-meta">
@@ -88,7 +94,7 @@
             <span><i>BOM</i>{{ bomLabel }}</span>
           </div>
         </div>
-        <PickRequestStatus :row="sheetStatus" v-bind="requestControls" @change="selectRequest" />
+        <PickRequestStatus :row="sheetStatus" />
         <div v-if="sheet.BOM已变更" class="mp-warn">
           {{ tt('BOM 已变更，请核对新清单。') }}
           {{ sheet.BOM已变更.首批单据编号 }}
@@ -120,23 +126,34 @@
           <template v-if="!r.半成品">
             <dl class="mp-sh-counts">
               <div><dt>{{ tt('总需求') }}</dt><dd>{{ fmtQty(r.总需求) }}</dd></div>
+              <div class="mp-sh-left"><dt>{{ tt('计划内剩余') }}</dt><dd>{{ fmtQty(sheetEditable ? planRemaining(r) : 0) }}</dd></div>
               <div><dt>{{ tt('待发') }}</dt><dd>{{ fmtQty(r.待发) }}</dd></div>
               <div><dt>{{ tt('待审核') }}</dt><dd>{{ fmtQty(r.待审核) }}</dd></div>
               <div><dt>{{ tt('净已领') }}</dt><dd>{{ fmtQty(r.净已领) }}</dd></div>
-              <div class="mp-sh-left"><dt>{{ tt('还可请领') }}</dt><dd>{{ fmtQty(sheetEditable ? r.剩余 : 0) }}</dd></div>
             </dl>
             <label v-if="sheetEditable" class="mp-sh-qty">
               <span>{{ tt('本次请领') }}<template v-if="r.单位"> ({{ r.单位 }})</template></span>
               <el-input-number
                 v-model="r.请领" :controls="false" size="large" inputmode="decimal"
                 :aria-label="r.编码 + ' ' + tt('本次请领')"
-                :disabled="busy || r.剩余 <= 0 || !sheet.申请版本"
+                :disabled="busy || !sheet.申请版本"
                 @focus="$event.target.select()"
               />
             </label>
+            <div v-if="sheetEditable && r.请领 > planRemaining(r)" class="mp-sh-limit"
+                 :class="{ 'is-blocked': r.请领 > r.剩余 }" :role="r.请领 > r.剩余 ? 'alert' : 'status'">
+              <b>{{ r.请领 > r.剩余 ? tt('超出可请领数量') : tt('超计划请领') }}</b>
+              <span>{{ tt('本次最多可领') }} <b>{{ fmtQty(r.剩余) }} {{ r.单位 }}</b></span>
+              <span>{{ tt('累计请领上限') }} {{ fmtQty(r.请领上限) }} {{ r.单位 }}</span>
+              <span v-if="sheet.请领依据?.上道工序">
+                {{ tt('上道已报工') }} · {{ tt(sheet.请领依据.上道工序) }} {{ fmtQty(sheet.请领依据.上道已报工) }}
+                <template v-if="sheet.请领依据.上道已报工 !== sheet.请领依据.上道折成品">
+                  · {{ tt('折合成品') }} {{ fmtQty(sheet.请领依据.上道折成品) }} {{ wo.计量单位 }}
+                </template>
+              </span>
+            </div>
           </template>
         </div>
-        <div v-if="totals.overRows.length" class="mp-warn">{{ tt('超出可请领数量，请核对工单或联系补料。') }}</div>
         <div v-if="totals.invalidRows.length" class="mp-warn">{{ tt('请填写非负数量，最多保留四位小数。') }}</div>
         <div v-if="sheetEditable" class="mp-row mp-gen">
           <span class="mp-sh-count">{{ tt('本次请领') }} <b>{{ totals.chosen }}</b> {{ tt('项') }}</span>
@@ -228,7 +245,7 @@
             <span><i>{{ tt('规格型号') }}</i>{{ w.产品规格 || '—' }}</span>
             <span><i>{{ tt('计量单位') }}</i>{{ w.产品单位 || '—' }}</span>
           </div>
-          <PickRequestStatus :row="w" v-bind="requestControls" @change="selectRequest" />
+          <PickRequestStatus :row="w" />
         </div>
       </template>
 
@@ -292,7 +309,7 @@
             <span class="mp-wo-prog">{{ tt('已提交发料') }} {{ w.已领项数 || 0 }}/{{ w.物料项数 || 0 }}</span>
             <span class="mp-wo-more">{{ tt('看明细') }} ›</span>
           </div>
-          <PickRequestStatus :row="w" v-bind="requestControls" @change="selectRequest" />
+          <PickRequestStatus :row="w" />
         </div>
       </template>
     </section>
@@ -372,8 +389,6 @@
     <!-- 扫完工单码先选**生成哪一种**(2026-12-02 用户口径
          「不要同时生成,现在需要和生产领料扫工单码一样做选择」) -->
     <PickCreateKindDialog v-model="kindVisible" :targets="kindTargets" @pick="onKindPicked" />
-    <PickRequestDialog v-if="requestTarget" :row="requestTarget" :queued="queuedRequests"
-      @saved="requestSaved" @cancel="requestTarget = null" />
   </div>
 </template>
 
@@ -381,19 +396,19 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, nextTick, ref } from 'vue'
 import request from '@core/request'
 import { unwrapStrict } from '@core/panel-engine'
-import { canDo } from '@core/auth/panelAccess'
-import { useUserStore } from '@/stores/user'
 import { tt } from '@/i18n'
 import { parseWorkOrderCode } from '@/business/scanCode'
 import { focusScanNow } from '@/business/scanFocus'
 import { printWoQr } from '@/business/print-formats'
 import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStation'
 import { fmtQty, printJobsOf } from '@/business/mobilePick'
-import { toSheetRows, sheetTotals, buildGeneratePayload, appendWorkOrders } from '@/business/pickSheet'
+import {
+  toSheetRows, planRemaining, sheetTotals, buildGeneratePayload, appendWorkOrders,
+  prioritizeWorkOrders, saveSheetDraft, resolveAssemblySheet,
+} from '@/business/pickSheet'
 import PickCreateKindDialog from './PickCreateKindDialog.vue'
 import PickRequestStatus from './PickRequestStatus.vue'
-import PickRequestDialog from './PickRequestDialog.vue'
-import { canRequest, inRequestScope } from './pickRequestState'
+import { canRequest, inRequestScope, requestStopped } from './pickRequestState'
 import SubstitutionInfo from './SubstitutionInfo.vue'
 
 const woInput = ref(null)
@@ -414,29 +429,22 @@ const okText = ref('')
 
 const woList = ref([])
 const statusCard = ref(null)
-const requestTarget = ref(null)
-const requestRefreshing = ref(false)
-const userStore = useUserStore()
 
 /** 明细抽屉(就地查看,不跳页 —— 见 openDoc 注释) */
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detail = ref({})
 
-// 多扫工单时只加载队首，提交或跳过后才切换到下一张。加载用料表本身不占用需求。
+// 新扫的组装工单优先展示，其他工单可点单号切回。加载用料表本身不占用需求。
 const assemblyQueue = ref([])
+const draftExpired = ref(false)
 const sheetCard = ref(null)
 const sheet = ref(null)
 const rows = ref([])
 const sheetLoading = ref(false)
 const sheetGenLoading = ref(false)
 const sheetError = ref('')
-const busy = computed(() => genLoading.value || sheetLoading.value || sheetGenLoading.value
-  || !!requestTarget.value || requestRefreshing.value)
-const requestControls = computed(() => ({
-  editable: canDo(userStore, 'MOBILE_PICK_CREATE', 'create'),
-  disabled: busy.value || listLoading.value || kindVisible.value,
-}))
+const busy = computed(() => genLoading.value || sheetLoading.value || sheetGenLoading.value)
 const detailWo = computed(() => detail.value.工单 || {})
 const wo = computed(() => sheet.value?.工单 || {})
 const sheetStatus = ref({})
@@ -453,47 +461,19 @@ const sheetCanGenerate = computed(() => sheetEditable.value && !!sheet.value?.�
 // 只扫工单号时队列行号为 0，用料表返回后按已解析的真实行号处理。
 const currentSheet = computed(() => wo.value.工单号
   ? { woNo: wo.value.工单号, line: wo.value.工单行号 } : assemblyQueue.value[0])
-const queuedRequests = computed(() => [currentSheet.value, ...assemblyQueue.value.slice(1), ...mixQueue.value])
 
-function selectRequest(row) {
-  if (!requestControls.value.disabled && requestControls.value.editable) requestTarget.value = { ...row }
-}
-
-async function requestSaved(change) {
-  const row = requestTarget.value
-  const inScope = q => inRequestScope(row, q, change.整单)
-  requestRefreshing.value = true
-  requestTarget.value = null
-  clearMsg()
-  try {
-    const current = currentSheet.value
-    const selected = inScope(current)
-    if (change.停止) {
-      mixQueue.value = mixQueue.value.filter(q => !inScope(q))
-      assemblyQueue.value = assemblyQueue.value.filter((q, i) => !inScope(i === 0 ? current : q))
-      if (selected) {
-        sheet.value = null
-        rows.value = []
-        sheetError.value = ''
-        if (!assemblyQueue.value.length) {
-          keyword.value = change.woNo
-          openTodo.value = openCreated.value = true
-        }
-      }
-    }
-    const source = change.woNo + (change.整单 ? '' : ' #' + change.line)
-    okText.value = source + ' · ' + (change.停止 ? tt('请领已结束') : tt('请领已恢复'))
-    await Promise.all([loadWoStatus(), selected && loadSheet()])
-    await nextTick()
-    if (selected && !assemblyQueue.value.length) statusCard.value?.scrollIntoView?.({ block: 'start' })
-  } finally {
-    requestRefreshing.value = false
-  }
+function openAssembly(targets) {
+  if (busy.value) return
+  if (!assemblyQueue.value.length) clearAll()
+  else clearMsg()
+  assemblyQueue.value = prioritizeWorkOrders(assemblyQueue.value, targets)
+  loadSheet()
 }
 
 async function loadSheet() {
   const target = assemblyQueue.value[0]
   if (!target || sheetLoading.value) return
+  saveSheetDraft(assemblyQueue.value, sheet.value, rows.value)
   sheetLoading.value = true
   sheetError.value = ''
   sheet.value = null
@@ -509,9 +489,12 @@ async function loadSheet() {
       sheetError.value = tt('用料表缺少申请版本或工单行，请刷新后重试。')
       return
     }
+    const resolved = resolveAssemblySheet(assemblyQueue.value, data)
+    assemblyQueue.value = resolved.queue
+    draftExpired.value = resolved.stale
     sheet.value = data
     sheetStatus.value = data.工单
-    rows.value = toSheetRows(data)
+    rows.value = resolved.rows
     if (!rows.value.length) sheetError.value = tt('这个产品在组装物料清单里没有可用明细')
   } catch (e) {
     sheetError.value = errMsgOf(e) || tt('加载用料表失败')
@@ -588,13 +571,8 @@ const canGenerate = computed(() => mixQueue.value.length > 0 && !busy.value && !
 const openTodo = ref(true)
 const openCreated = ref(false)
 
-/**
- * 拆成两组(2026-10-30 用户口径:「把开单和未开单分成两个状态,和生产领料的已完成和未完成一样」)。
- *
- * <p>判据 = 有没有台账行(已开单)。开不了单的(未排产/已结案)仍留在"未开单"组里,
- * 靠行上的红标签说明原因 —— 不单独塞第三组,否则分组会随业务原因越裂越多。
- */
-const woTodo = computed(() => (woList.value || []).filter((w) => !w.已开单))
+// 已开单保留历史。完工和结案行退出未开单组。
+const woTodo = computed(() => (woList.value || []).filter((w) => !w.已开单 && !requestStopped(w)))
 const woCreated = computed(() => (woList.value || []).filter((w) => w.已开单))
 
 function clearMsg() { errText.value = ''; okText.value = '' }
@@ -672,7 +650,6 @@ function onScanMultiResult(codes) {
   if (skipped) okText.value = `${tt('跳过')} ${skipped}`
   // 2026-12-02:这批工单统一选一次类型(多选扫码不该逐张问)
   askKind(targets)
-  nextTick(() => woInput.value?.focus?.())
 }
 
 function bindScan() {
@@ -695,6 +672,7 @@ let activatedOnce = false
 onActivated(() => {
   bindScan()
   if (!activatedOnce) { activatedOnce = true; return }
+  if (!assemblyQueue.value.length && !detailOpen.value) focusScanNow(() => woInput.value)
   loadWoStatus()
 })
 
@@ -770,18 +748,13 @@ function onKindPicked(kind) {
   const targets = kindTargets.value
   kindTargets.value = []
   if (busy.value || !targets.length) return
-  const assembly = kind === '组装'
-  if (!assembly && kind !== '混料') return
-  const targetQueue = assembly ? assemblyQueue : mixQueue
-  const before = targetQueue.value.length
-  targetQueue.value = appendWorkOrders(targetQueue.value, targets)
-  const added = targetQueue.value.length - before
+  if (kind === '组装') return openAssembly(targets)
+  if (kind !== '混料') return
+  const before = mixQueue.value.length
+  mixQueue.value = appendWorkOrders(mixQueue.value, targets)
+  const added = mixQueue.value.length - before
   if (!added) {
     okText.value = tt('这张工单已在待生成列表里')
-  } else if (assembly && !before) {
-    clearAll()
-    loadSheet()
-    return
   } else {
     okText.value = `${tt('已加入')} ${added} ${tt('张工单')} · ${tt(kind)}`
   }
@@ -874,7 +847,7 @@ async function loadWoStatus() {
     const d = unwrapStrict(res) || {}
     woList.value = Array.isArray(d.list) ? d.list : []
     if (search && woList.value.some(w => w.已开单)) openCreated.value = true
-    // 同一工单其他行变更时也会更新整单版本。只替换状态，不清空本行手填数量。
+    // 只替换状态，不清空本行手填数量。
     if (activeSheet && activeSheet === sheet.value) {
       const latest = woList.value.find(w => inRequestScope(w, currentSheet.value))
       if (latest?.请领状态) sheetStatus.value = latest
@@ -1065,9 +1038,22 @@ async function loadWoStatus() {
 
 .mp-sheet-card { border-color: var(--el-color-primary-light-5); scroll-margin-top: 56px; overflow-wrap: anywhere; }
 .mp-sec-close { margin-left: auto; }
-.mp-sh-queued { display: inline-block; margin-right: 10px; }
+.mp-sh-current { margin-top: 4px; font-size: 16px; color: var(--el-color-primary); }
+.mp-sh-switch { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--el-text-color-regular); font-size: 12px; }
+.mp-sh-switch > span { flex: none; max-width: 33%; }
+.mp-sh-pending { display: flex; gap: 6px; overflow-x: auto; }
+.mp-sh-queued {
+  flex: none; padding: 8px; min-height: 36px; background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7); border-radius: 6px;
+  color: var(--el-color-primary); font-size: 13px; cursor: pointer;
+}
 .mp-sh-head { padding: 10px 12px; border-radius: 6px; background: var(--el-fill-color-light); }
 .mp-sh-p { font-size: 15px; font-weight: 600; }
+.mp-sh-limit {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 9px 12px;
+  border-radius: 6px; line-height: 1.5; background: var(--el-color-primary-light-9); color: var(--el-color-primary);
+}
+.mp-sh-limit.is-blocked { background: var(--el-color-danger-light-9); color: var(--el-color-danger-dark-2); }
 .mp-sh-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; font-size: 13px; }
 .mp-sh-meta i { font-style: normal; color: var(--el-text-color-secondary); margin-right: 6px; }
 .mp-sh-batches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

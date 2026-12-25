@@ -379,7 +379,7 @@ public class DevTaskService {
         if (user == null || user.isBlank()) return false;
         if (isAdmin(user)) return true;
         String supervisor = supervisorOf(productCode);
-        return supervisor != null && supervisor.equals(user);
+        return supervisor != null && AccountIdentity.same(supervisor, user);
     }
 
     /** 规格书分配总览:某产品已分发的全部规格书单(负责人弹窗用;assigns 含单据状态) */
@@ -641,7 +641,7 @@ public class DevTaskService {
         if (productCodes == null) return out;
         for (String code : productCodes) {
             if (code == null || code.isBlank()) continue;
-            out.put(code, annotate(code, panelCode));
+            out.put(code, annotate(baseProductCode(code), fileOwnerPanelOf(panelCode)));
         }
         return out;
     }

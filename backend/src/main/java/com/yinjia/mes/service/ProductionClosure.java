@@ -9,17 +9,18 @@ import java.util.Objects;
 public final class ProductionClosure {
     private ProductionClosure() {}
 
-    private record Row(String no, int line, String product, boolean enough, String ja) {}
+    private record Row(String no, int line, String product, boolean enough, boolean forced, String ja) {}
 
     private static Row load(JdbcTemplate db, long id) {
         var rows = db.queryForList("SELECT p.pl_no,p.pl_xc,p.dm,p.ja,"
                 + " CASE WHEN p.pl_sl>0 AND ISNULL(p.rk_sl,0)+" + PlangClose.replenishedQty("p")
                 + ">=p.pl_sl THEN 1 ELSE 0 END AS 达标"
+                + ",CASE WHEN " + PlangClose.forced("p") + " THEN 1 ELSE 0 END AS 强制"
                 + " FROM dbo.plang p WITH (UPDLOCK, ROWLOCK) WHERE p.id=? AND ISNULL(p.asp_cancel,'N')<>'Y'", id);
         if (rows.isEmpty()) return null;
         var row = rows.getFirst();
         return new Row(text(row,"pl_no"), number(row,"pl_xc"), text(row,"dm"),
-                number(row,"达标") == 1, text(row,"ja"));
+                number(row,"达标") == 1, number(row,"强制")==1, text(row,"ja"));
     }
 
     private static String text(Map<String,Object> row, String key) {
@@ -34,7 +35,7 @@ public final class ProductionClosure {
     static String sync(JdbcTemplate db, long id, String user) {
         Row row = load(db,id);
         if (row == null) return null;
-        String state = row.enough() && blocker(db,row).isEmpty() ? "Y" : "N";
+        String state = row.forced() || (row.enough() && blocker(db,row).isEmpty()) ? "Y" : "N";
         if (!state.equals(row.ja())) {
             db.update("UPDATE dbo.plang SET ja=?, asp_user2=?, asp_time2=GETDATE() WHERE id=?", state,user,id);
         }
@@ -47,9 +48,19 @@ public final class ProductionClosure {
     public static void requireReady(JdbcTemplate db, long id) {
         Row row = load(db,id);
         if (row == null) throw new IllegalStateException("工单行不存在或已作废");
+        if (row.forced()) throw new IllegalStateException("工单已强制结案");
         if (!row.enough()) throw new IllegalStateException("入库及补产数量未达排产数量，不能结案");
         String reason = blocker(db,row);
         if (!reason.isEmpty()) throw new IllegalStateException("第 " + row.line() + " 行不能结案，" + reason);
+    }
+
+    static void requireForceReady(JdbcTemplate db, long id) {
+        Row row = load(db,id);
+        if (row == null || row.forced()) throw new IllegalStateException("工单状态已变化，请刷新");
+        String reason = blocker(db,row);
+        if (!reason.isEmpty()) throw new IllegalStateException(reason);
+        String pending = pendingStock(db,row.no(),row.line(),"FINISH_IN","bd_finish_in");
+        if (!pending.isEmpty()) throw new IllegalStateException("产成品入库待审核 " + pending);
     }
 
     private static String blocker(JdbcTemplate db, Row row) {

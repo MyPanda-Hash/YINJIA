@@ -217,7 +217,7 @@
             <th v-for="c in gridCols" :key="'h-' + (c.key || c.label)" :style="{ height: gridHeadH + 'px' }">{{ tt(c.label) }}</th>
           </tr>
           <!-- ③ 数据行（模板 row4-6）：一行一个样品 -->
-          <tr v-for="({ row, idx: ri }) in gridRowsPage" :key="'r-' + ri" :style="{ height: gridRowH + 'px' }">
+          <tr v-for="(row, ri) in gridRows" :key="'r-' + ri" :style="{ height: gridRowH + 'px' }">
             <td v-for="(c, ci) in gridCols" :key="'d-' + ri + '-' + (c.key || c.label)" class="sg-td">
               <!-- 子表行：删除本行（只读态/仅剩一行时不出现；打印不出现） -->
               <span
@@ -232,7 +232,6 @@
               <el-select
                 v-else-if="editable && c.kind === 'select'" v-model="row[c.key]" size="small"
                 class="as-cell-input sg-cell-input"
-                :class="c.key === '样品状态' ? ('st-' + stateTone(row[c.key])) : ''"
                 :clearable="false" @change="emit('dirty')"
               >
                 <el-option v-for="o in (c.options || [])" :key="o" :label="tt(o)" :value="o" />
@@ -241,27 +240,13 @@
                 v-else-if="editable && c.kind === 'docno'" v-model="row[c.key]" size="small"
                 maxlength="30" class="as-docno-input sg-cell-input" @input="emit('dirty')"
               />
-              <!-- 进度描述列(2026-11-11 用户口径):「这个字段**不受归档约束**，但只能谁提交的谁来修改」。
-                   ⚠ 刻意**不看 editable**:editable 的语义是"整张纸能否编辑"(归档后为假),
-                   而进度描述归档后仍要能改 ⇒ 走独立的 progress-save 通道,由父组件调 /px/sampleProgress。
-                   只读态/无权限时仍显示纯文本(sg-ro),不会给一个点了没反应的输入框。 -->
-              <el-input
-                v-else-if="c.key === '进度描述' && progressEditable(row)"
-                v-model="row[c.key]" type="textarea" :maxlength="500" :rows="gridTextRows" resize="none"
-                class="as-fill-input sg-cell-area sg-progress" :placeholder="tt('填写实时进度')"
-                @blur="emit('progress-save', { row, text: row[c.key] })"
-              />
               <!-- 外部开发样品单按内容增高，表格行高只保留模板下限。 -->
               <el-input
-                v-else-if="editable && c.ro !== true && !cellLocked(row, c)" v-model="row[c.key]" type="textarea"
+                v-else-if="editable && c.ro !== true" v-model="row[c.key]" type="textarea"
                 :maxlength="c.max || 500" :rows="gridTextRows" resize="none"
                 :autosize="panelCode === 'RD_SAMPLE_EXT' ? { minRows: gridTextRows } : false"
                 class="as-fill-input sg-cell-area" :placeholder="c.hint ? tt(c.hint) : ''" @input="emit('dirty')"
               />
-              <!-- 样品状态底色（2026-11-17 用户口径，Excel #4）：
-                   「状态下拉描述：待确认（填充红色）/ 已确认（黄色）/ 已安排（黄色）/ 已完成（绿色）」。
-                   只读态给带底色的胶囊；编辑态仍是 el-select（下拉里给色块会干扰选择）。 -->
-              <span v-else-if="c.key === '样品状态' && row[c.key]" class="sg-state" :class="'st-' + stateTone(row[c.key])">{{ tt(row[c.key]) }}</span>
               <span v-else class="sg-ro">{{ row[c.key] || '' }}</span>
             </td>
           </tr>
@@ -305,13 +290,6 @@
           <el-button size="small" type="primary" :loading="manualRefBusy" @click="submitManualRef">{{ tt('确定') }}</el-button>
         </template>
       </el-dialog>
-      <!-- 分页条(2026-11-06):一行一样品,超过 grid.pageSize 行就切页,避免一页太长 -->
-      <div v-if="gridPaged && gridRows.length > gridPageSize" class="sg-pager no-print">
-        <span class="sg-pager-btn" :class="{ off: gridPage <= 1 }" @click="gridPage = Math.max(1, gridPage - 1)">◀</span>
-        <span class="sg-pager-no">{{ gridPage }} / {{ gridPageCount }}</span>
-        <span class="sg-pager-btn" :class="{ off: gridPage >= gridPageCount }" @click="gridPage = Math.min(gridPageCount, gridPage + 1)">▶</span>
-        <span class="sg-pager-tip">{{ tt('每页') }} {{ gridPageSize }} {{ tt('行') }} · {{ tt('共') }} {{ gridRows.length }} {{ tt('行') }}</span>
-      </div>
     </template>
 
     <template v-else>
@@ -1087,6 +1065,7 @@
 </template>
 
 <script setup>
+import { sameAccount } from '../auth/accountIdentity.js'
 import { computed, onBeforeUnmount, onMounted, reactive, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElButton, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
@@ -1124,18 +1103,12 @@ const props = defineProps({
    */
   attachCanEdit: { type: Boolean, default: false },
   /**
-   * 「改他人行」权限(2026-11-06 内部样品单):组织架构·角色里勾了 edit_others 才为 true。
-   * 只影响**已保存行**的「申请人」格是否可编辑 + 是否允许改别人行的内容;
-   * 真闸门在 ButtonService.applySampleIntRowRules(同一份 yj_role_panel.perms)。
-   */
-  canEditOthers: { type: Boolean, default: false },
-  /**
    * 用户手动设定的纸面缩放（null = 适应宽度，见 sheetZoom.js）。
    * 只影响**屏幕**显示：截图导出路径会把内联 zoom 归 1，原生打印另算 --print-zoom。
    */
   userZoom: { type: Number, default: null },
 })
-const emit = defineEmits(['dirty', 'term-changed', 'progress-save', 'zoom-change'])
+const emit = defineEmits(['dirty', 'term-changed', 'zoom-change'])
 
 /**
  * 单行格悬停全文(2026-12-04)。为什么不用 `:title` 直接绑在 el-input 上：
@@ -1352,23 +1325,6 @@ const canStageComplete = computed(() => !props.editable && props.audited && prop
 const isGrid = computed(() => props.config?.layout === 'grid')
 const gridCfg = computed(() => props.config?.grid || {})
 const gridInfo = computed(() => props.config?.info || [])
-/**
- * 样品状态 → 底色档位（2026-11-17 用户口径，Excel #4）。
- *
- * <p>用户原话：「状态下拉描述：样品状态选择后对样品状态的底色填充要求：
- *   一待确认（填充红色）/ 二已确认（黄色）/ 三已安排（黄色）/ 四已完成（绿色）」。</p>
- *
- * <p>三档而不是四档：已确认与已安排**同为黄色**（用户就是这么给的）；
- * 未知/空值落到 none（灰），不猜颜色。</p>
- */
-function stateTone(v) {
-  const t = String(v ?? '').trim()
-  if (t === '待确认') return 'red'
-  if (t === '已确认' || t === '已安排') return 'yellow'
-  if (t === '已完成') return 'green'
-  return 'none'
-}
-
 const gridCols = computed(() => gridCfg.value.cols || [])
 const gridW = computed(() => gridCols.value.reduce((s, c) => s + (c.w || 0), 0))
 const gridInfoH = computed(() => gridCfg.value.infoH || 48)
@@ -1377,7 +1333,12 @@ const gridHeadH = computed(() => gridCfg.value.headH || 44)
 const gridRowH = computed(() => gridCfg.value.rowH || 150)
 /** 文本域行数:按行高折算(每行 ≈ 21px),至少 2 行 */
 const gridTextRows = computed(() => Math.max(2, Math.floor((gridRowH.value - 18) / 21)))
-const gridSign = computed(() => props.config?.signCells || [])
+const gridSign = computed(() => {
+  if (props.panelCode === 'RD_SAMPLE_EXT' && String(props.head?.确认 || '').trim() && props.config?.legacySignCells) {
+    return props.config.legacySignCells
+  }
+  return props.config?.signCells || []
+})
 const gridAddable = computed(() => gridCfg.value.rows === 'detail' && gridCfg.value.addable !== false)
 const gridAddLabel = computed(() => gridCfg.value.addLabel || '新增样品')
 /** 子表行可删：可编辑 + detail 行源 + 至少留一行（一张单至少一个样品） */
@@ -1396,45 +1357,6 @@ const gridRows = computed(() => {
   }
   return [props.head]
 })
-/* ── 纸面表格分页(2026-11-06 内部样品单「多了就切页,20 行就切」)──
-   config.grid.pageSize 有值才分页;分页只影响**渲染**,行数据仍是 head.detail.items 全量,
-   保存走 currentFormData(整表),所以不会因为翻页丢行。 */
-const gridPageSize = computed(() => Number(gridCfg.value.pageSize || 0))
-const gridPage = ref(1)
-const gridPageCount = computed(() => (gridPageSize.value > 0
-  ? Math.max(1, Math.ceil(gridRows.value.length / gridPageSize.value)) : 1))
-const gridPaged = computed(() => gridPageSize.value > 0)
-const gridRowsPage = computed(() => {
-  if (!gridPaged.value) return gridRows.value.map((row, idx) => ({ row, idx }))
-  const start = (gridPage.value - 1) * gridPageSize.value
-  return gridRows.value.slice(start, start + gridPageSize.value).map((row, i) => ({ row, idx: start + i }))
-})
-watch(gridRows, () => { if (gridPage.value > gridPageCount.value) gridPage.value = gridPageCount.value })
-/** 申请人格:已保存的行(有 id)默认锁定,除非有「改他人行」权限 */
-function cellLocked(row, c) {
-  return String(c?.key || '') === '申请人' && !!row?.id && props.canEditOthers !== true
-}
-/**
- * 进度描述这一格能不能编辑(2026-11-11 用户口径)。
- *
- * <p>原话:「这个字段<b>不受归档约束</b>，但是也是<b>只能谁提交的谁来修改</b>」;
- * 追问「归档后连 edit_others 也不能改？」→ 答「<b>只锁申请人</b>」。</p>
- *
- * <p>判据 = **当前登录人就是这一行的申请人**（内部单看行上的「申请人」，外部单看头表创建人归属）。
- * ⚠ 刻意**不看 props.editable**:editable 表示"整张纸能否编辑"（归档后为假），
- *   而本字段归档后仍要能改;也**不看 canEditOthers**:用户明确说"只锁申请人"，
- *   文档管理员(edit_others)对进度描述同样没有写权 —— 服务端 /px/sampleProgress 同口径硬校验。</p>
- */
-function progressEditable(row) {
-  if (!props.user?.realName && !props.user?.userName) return false
-  // 新行(还没保存,没有 id):谁在填就是谁的，给编辑权（保存后由服务端把申请人落成当前用户）
-  if (!row?.id) return true
-  const owner = String(row?.['申请人'] ?? '').trim()
-  if (!owner) return true
-  const ownerName = owner.includes('/') ? owner.slice(0, owner.indexOf('/')).trim() : owner
-  const me = String(props.user?.realName ?? '').trim()
-  return !!me && ownerName === me
-}
 /**
  * 子表模式下一张新单必须至少有 1 行可填（用户口径「单个样品单下面可以添加多个样品」）：
  * 进入编辑态且明细为空时自动补一行空行，不让用户先点「＋」才能开始填。
@@ -1448,8 +1370,7 @@ watch(
     if (!d) return
     if (!Array.isArray(d.items)) d.items = []
     if (d.items.length === 0) {
-      const me = String(props.user?.realName || '').trim()
-      d.items.push(me ? { 申请人: me } : {})
+      d.items.push({})
     }
   },
   { immediate: true },
@@ -1460,24 +1381,10 @@ function addGridRow() {
   if (!props.editable || !gridAddable.value) return
   const d = props.head?.detail || (props.head.detail = {})
   if (!Array.isArray(d.items)) d.items = []
-  // 「谁填写的申请人就是谁」:新增行当场带当前登录人(未保存前仍可改,保存后由后端锁定)
-  const me = String(props.user?.realName || '').trim()
-  d.items.push(me ? { 申请人: me } : {})
-  // 跳到新行所在页,不让用户以为"没加上"
-  if (gridPageSize.value > 0) gridPage.value = Math.ceil(d.items.length / gridPageSize.value)
+  d.items.push({})
   emit('dirty')
 }
 /** 删除明细行(仅 detail 模式;留最后一行时不允许删空 —— 一张单至少一个样品) */
-/**
- * 删除一行样品（2026-11-18 用户口径，Excel #11）：
- *   「样品-内部开发 / 样品-开发外部 两个面板的删除行要二次确认」。
- *
- * <p>为什么做成**配置开关**而不是所有面板一刀切：其它单据（数据记录表/工艺清单）的行删除
- * 是高频编辑动作，逐个弹窗会打断录入；这两个样品单一行 = 一个样品、删掉要重填，才值得拦一下。
- * 开关名 `confirmDeleteRow`，只在 sampleExtSheetCfg / sampleIntSheetCfg 打开。</p>
- *
- * <p>取消（点"取消"或按 ESC）时不删、也不报错 —— ElMessageBox 的 reject 用 catch 吞掉即可。</p>
- */
 async function removeGridRow(idx) {
   if (!props.editable || !gridAddable.value) return
   const items = props.head?.detail?.items
@@ -1637,7 +1544,7 @@ const canApproveTerm = computed(() => {
 /** 撤回权:发起人本人或管理员(仅 P1/P2) */
 const canWithdrawTerm = computed(() => {
   if (!term.value || term.value.state === 'T') return false
-  return props.user?.isAdmin || (props.user?.userName && props.user.userName === term.value.req_by)
+  return props.user?.isAdmin || sameAccount(props.user?.userName, term.value.req_by)
 })
 
 async function doTermRequest(stageNum) {
@@ -2087,27 +1994,6 @@ defineExpose({ focusField })
   padding: 0 2px;
 }
 .sg-table .sg-cell-date { width: 100%; }
-/* 样品状态底色（2026-11-17，Excel #4）：待确认红 / 已确认·已安排黄 / 已完成绿。
-   取设计库语义色：error-1 #fff1f0·error-6 #cf1322 / warning-1 #fffbe6·warning-6 #d48806 /
-   success-1 #f6ffed·success-6 #389e0d；只读态给胶囊，编辑态给输入框描边+浅底。 */
-.sg-state {
-  display: inline-block;
-  min-width: 52px;
-  padding: 0 8px;
-  line-height: 20px;
-  border-radius: 10px;
-  font-size: 12px;
-  text-align: center;
-  border: 1px solid transparent;
-}
-.sg-state.st-red { color: #cf1322; background: #fff1f0; border-color: #ffa39e; }
-.sg-state.st-yellow { color: #d48806; background: #fffbe6; border-color: #ffe58f; }
-.sg-state.st-green { color: #389e0d; background: #f6ffed; border-color: #b7eb8f; }
-.sg-state.st-none { color: rgba(0, 0, 0, 0.45); background: #fafafa; border-color: #f0f0f0; }
-/* 编辑态：给 el-select 套同样的浅底（描边由组件自己画，只染底色避免打架） */
-.sg-cell-input.st-red { background: #fff1f0; border-radius: 4px; }
-.sg-cell-input.st-yellow { background: #fffbe6; border-radius: 4px; }
-.sg-cell-input.st-green { background: #f6ffed; border-radius: 4px; }
 .sg-ro {
   display: block;
   font-size: 13px;
@@ -2130,27 +2016,6 @@ defineExpose({ focusField })
   padding: 0 2px;
 }
 .sg-rowdel:hover { color: #f56c6c; }
-.sg-pager {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  color: #5b6472;
-  border-top: 1px dashed #d8dde5;
-}
-.sg-pager-btn {
-  cursor: pointer;
-  padding: 0 6px;
-  border: 1px solid #d8dde5;
-  border-radius: 4px;
-  background: #fff;
-  line-height: 20px;
-}
-.sg-pager-btn.off { opacity: .4; cursor: not-allowed; }
-.sg-pager-no { font-variant-numeric: tabular-nums; }
-.sg-pager-tip { margin-left: auto; opacity: .75; }
-
 /* 表格式纸面的附件行（2026-11-18）：标签左、附件格右，跨满整行；打印时只留文件名 */
 .sg-attach-row td.sg-attach-cell {
   height: 40px;

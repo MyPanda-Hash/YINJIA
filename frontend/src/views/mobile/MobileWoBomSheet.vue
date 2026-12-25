@@ -79,7 +79,7 @@ async function lookup() {
   if (!params) { error.value = tt(inputError); return }
   loading.value = true
   try {
-    const data = unwrapStrict(await request.get('/px/woBomSheet/lines', { params }))
+    const data = unwrapStrict(await request.get('/px/woBomSheet/lines', { params, headers: { 'X-Mobile-Page': 'MOBILE_WO_BOM_SHEET' } }))
     if (id !== generation) return
     const list = Array.isArray(data?.list) ? data.list : []
     rows.value = params.lineNo ? list.filter(row => Number(row.工单行号) === params.lineNo) : list

@@ -32,7 +32,18 @@ export const FLOW_PANELS = Object.freeze({
   in: Object.freeze({ code: 'PURCHASE_IN', name: '采购入库单' }),
   ret: Object.freeze({ code: 'QC_RETURN', name: '暂收退回单' }),
   tc: Object.freeze({ code: 'QC_TC_IN', name: '不合格品处理单(来料)' }),
+  selfRec: Object.freeze({ code: 'QC_SELF_INSP_REC', name: '检验数据记录（自制）' }),
+  selfTc: Object.freeze({ code: 'QC_BHZ', name: '不合格品处理单(自制物料)' }),
 })
+
+/** 面板由服务端的供方分流标记确定。看板、列表和提示共用此映射。 */
+export function flowPanel(row, key) {
+  if (Number(row?.['自制采购']) === 1) {
+    if (key === 'rec') return FLOW_PANELS.selfRec
+    if (key === 'tc') return FLOW_PANELS.selfTc
+  }
+  return FLOW_PANELS[key]
+}
 
 /** 单据状态 → 展示档位(tone 同时给看板节点底色与列表 el-tag 用) */
 export const STATUS_TONE = Object.freeze({
@@ -85,16 +96,17 @@ export function poText(row) {
  * @param {any} no 单据编号
  * @param {any} status 单据状态
  * @param {any} date 单据日期
- * @param {{skip?:boolean, qty?:any}} [opt]
+ * @param {{skip?:boolean, qty?:any, row?:object}} [opt]
  */
 export function makeNode(key, no, status, date, opt = {}) {
   const docNo = String(no ?? '').trim()
   const st = String(status ?? '').trim() || '未生成'
   const skip = !!opt.skip && !docNo
+  const target = flowPanel(opt.row, key)
   return {
     key,
-    name: FLOW_PANELS[key].name,
-    panel: FLOW_PANELS[key].code,
+    name: target.name,
+    panel: target.code,
     no: docNo,
     status: docNo ? st : (skip ? '免检' : '未生成'),
     date: String(date ?? '').trim(),
@@ -114,7 +126,7 @@ export function makeNode(key, no, status, date, opt = {}) {
  *            showNg: boolean, showTc: boolean, showRet: boolean, needInsp: boolean}}
  */
 export function buildChain(row) {
-  const needInsp = Number(row?.['需检验'] ?? 0) === 1
+  const needInsp = Number(row?.['自制采购']) === 1 || Number(row?.['需检验'] ?? 0) === 1
   const verdict = String(row?.['检验结论'] ?? '').trim()
   const insp = makeNode('insp', row?.['检验单号'], row?.['检验状态'], row?.['检验日期'], { skip: !needInsp })
   // 检验数据记录:与检验单并列(两单都审完当前环节才离开「检验」)。
@@ -122,6 +134,7 @@ export function buildChain(row) {
   //   · 需检验 ⇒ 没有记录时照常显示「未生成」(缺哪张补哪张);
   //   · 免检却没有记录 ⇒ 同样给「免检」(有单号时仍按真实状态显示,绝不把已有单据藏掉)。
   const rec = makeNode('rec', row?.['检验数据记录单号'], row?.['检验数据记录状态'], row?.['检验数据记录日期'], {
+    row,
     skip: !needInsp,
   })
   const main = [
@@ -136,7 +149,7 @@ export function buildChain(row) {
   //
   // ⚠ 版式(2026-12-01 用户口径「不合格处理单应该也在上面那两个并排那里,有不合格才有」):
   //   处理单升到中间那一格,与「来料检验单 ∥ 检验数据记录」并排;下方泳道只剩「暂收退回单」。
-  const tc = makeNode('tc', row?.['不合格品处理单号'], row?.['不合格品处理状态'], row?.['不合格品处理日期'])
+  const tc = makeNode('tc', row?.['不合格品处理单号'], row?.['不合格品处理状态'], row?.['不合格品处理日期'], { row })
   const ret = makeNode('ret', row?.['退货单号'], row?.['退货状态'], row?.['退货日期'])
   // 分支链什么时候出现:有不合格品处理单/退回单,或检验判了不合格(含部分不合格)。
   // 全合格 / 免检 / 还没检的批次不显示,免得每行都挂着两条"未生成"。

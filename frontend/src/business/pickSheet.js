@@ -11,6 +11,7 @@ export function toSheetRows(sheet) {
     单位: String(r.计量单位 ?? '').trim(),
     单件用量: Number(r.单件用量) || 0,
     总需求: round4(r.总需求数量),
+    请领上限: round4(r.请领上限 ?? r.总需求数量),
     待发: round4(r.待发数量),
     待审核: round4(r.待审核数量),
     净已领: round4(r.净已领数量),
@@ -18,6 +19,11 @@ export function toSheetRows(sheet) {
     半成品: !!r.是否半成品,
     请领: 0,
   }))
+}
+
+/** 普通请领只展示原计划余额。超出它才解释追加额度，实际提交仍以服务端剩余数量为准。 */
+export function planRemaining(r) {
+  return Math.max(0, Math.min(r.剩余, round4(r.总需求 - r.待发 - r.待审核 - r.净已领)))
 }
 
 /** 清空或填 0 即跳过。超额或精度不符时整张申请不可提交，避免只提交部分已填写的物料。 */
@@ -62,4 +68,44 @@ export function appendWorkOrders(queue, targets) {
     }
   }
   return result
+}
+
+const orderKey = q => String(q.woNo).trim().toUpperCase() + '#' + Number(q.line || 0)
+
+/** 新扫的一批优先，批内按扫码顺序。重扫时复用已有条目，保留切换前暂存的数量。 */
+export function prioritizeWorkOrders(queue, targets) {
+  const existing = new Map(queue.map(q => [orderKey(q), q]))
+  const result = new Map()
+  for (const q of [...targets, ...queue]) {
+    const key = orderKey(q)
+    if (!result.has(key)) result.set(key, existing.get(key) || { woNo: q.woNo, line: q.line })
+  }
+  return [...result.values()]
+}
+
+/** 数量仅留在本页对应队列项，跳过、提交或停请时随该项移除。 */
+export function saveSheetDraft(queue, sheet, rows) {
+  if (!sheet?.申请版本) return
+  const key = orderKey({ woNo: sheet.工单.工单号, line: sheet.工单.工单行号 })
+  const target = queue.find(q => orderKey(q) === key)
+  if (!target) return
+  const quantities = rows.filter(r => !r.半成品 && r.请领)
+    .map(r => [r.行序, r.编码, r.请领])
+  target.draft = quantities.length ? { version: sheet.申请版本, quantities } : null
+}
+
+/** 只扫单号时由后端解析真实行号。合并同一行，按最新用料表核对版本后才还原数量。 */
+export function resolveAssemblySheet(queue, sheet) {
+  const resolved = { woNo: sheet.工单.工单号, line: Number(sheet.工单.工单行号) }
+  const sameLine = q => orderKey(q) === orderKey(resolved)
+  const draft = queue.find(q => sameLine(q) && q.draft)?.draft
+  const rows = toSheetRows(sheet)
+  const stale = !!draft && draft.version !== sheet.申请版本
+  if (draft && !stale) {
+    const amounts = new Map(draft.quantities.map(([idx, code, qty]) => [idx + '#' + code, qty]))
+    for (const r of rows) {
+      if (!r.半成品) r.请领 = amounts.get(r.行序 + '#' + r.编码) ?? 0
+    }
+  }
+  return { queue: [resolved, ...queue.slice(1).filter(q => !sameLine(q))], rows, stale }
 }

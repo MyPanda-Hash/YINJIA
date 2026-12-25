@@ -131,6 +131,9 @@ public class WoPickSubstituteRollbackTest extends WoPickRollbackTest {
         check(actuals.size()==3 && actuals.stream().allMatch(r -> f.equals(r.get("物料编码"))
                 && r.get("备注").toString().contains("替代")),"打印缺少实际料和替代来源");
         var partial=c.doc(id).getData();
+        verifyTrace(db,no,xc,"组装",a,4,0,0,0,0,4);
+        verifyTrace(db,no,xc,"混料",a,4,2,2,0,0,2);
+        verifyTrace(db,no,xc,"混料",b,4,1.5,1.5,0,0,2.5);
         check(value(line(partial,a),"已提交数量")==2 && value(line(partial,b),"已提交数量")==1.5,"同一实物串抵两项需求");
         check(list(line(partial,a),"替代领料记录").size()==2 && list(line(partial,b),"替代领料记录").size()==1,
                 "轮次记录未正确匹配需求");
@@ -161,8 +164,12 @@ public class WoPickSubstituteRollbackTest extends WoPickRollbackTest {
         var back=c.submitReturn(Map.of("id",id,"items",List.of(Map.of("code",f,"qty",1,
                 "来源领料单号",out,"来源行id",source.get("来源行id"))))).getData();
         var remaining=c.doc(id).getData();
+        verifyTrace(db,no,xc,"混料",a,4,2,0,0,0,2);
+        verifyTrace(db,no,xc,"混料",b,4,1.5,0,0,1,2.5);
         check(value(line(remaining,a),"已退数量")==0 && value(line(remaining,b),"已退数量")==1,"同批次退料冲错原需求");
         buttons.callButton("MATERIAL_RET","审核",new HashMap<>(Map.of("编号",back.get("退料单号"))),null);
+        verifyTrace(db,no,xc,"混料",a,4,2,0,0,0,2);
+        verifyTrace(db,no,xc,"混料",b,4,1.5,0,1,0,2.5);
         check(db.queryForObject("SELECT SUM(数量) FROM dbo.inh WHERE 单据编号=? AND 物料编码=? AND 批号='P'",
                 Double.class,back.get("退料单号"),f)==1,"退料流水未使用实际批号和编码");
         System.out.println("SUBSTITUTE PICK OK. Transactional sample: " + out + ", "

@@ -22,6 +22,11 @@ record WorkReportReceipt(String actor, String id, String hash) {
                 String value = String.valueOf(line.getOrDefault(key, "")).trim();
                 sha.update((value.length()+":"+value).getBytes(StandardCharsets.UTF_8));
             }
+            // 框标码含产品和碳棒批次。普通工单不追加任何字节，历史回执仍可原样重试。
+            if (line.containsKey("框标码")) {
+                String qr = String.valueOf(line.get("框标码")).trim();
+                sha.update((qr.length()+":"+qr).getBytes(StandardCharsets.UTF_8));
+            }
             return new WorkReportReceipt(actor, id, HexFormat.of().formatHex(sha.digest()));
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException(ex);

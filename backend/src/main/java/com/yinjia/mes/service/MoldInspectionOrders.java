@@ -63,6 +63,7 @@ public class MoldInspectionOrders {
             if (onlyNewFirst) from.append(" AND td.单据编号 IS NULL");
         } else {
             from.append(PATROL_SCOPE);
+            args.add(ProcessShop.resolve("成型", ""));
             args.add(today);
         }
         if (!shop.isBlank()) {
@@ -173,19 +174,28 @@ public class MoldInspectionOrders {
                 AND m.计划日期=d.dt AND m.asp_cancel='N'
             ) manual
             OUTER APPLY (
-                SELECT TOP 1 1 AS reported FROM dbo.scjl s LEFT JOIN dbo.plang_pc pc ON pc.id=s.gd_id
+                SELECT TOP 1 1 AS reported, NULLIF(s.scx,N'') AS 生产线
+                FROM dbo.scjl s LEFT JOIN dbo.plang_pc pc ON pc.id=s.gd_id
                 WHERE s.gldh=p.pl_no AND s.gxdm=N'成型' AND s.wgzt='Y' AND ISNULL(s.asp_cancel,'N')<>'Y'
                 AND CAST(COALESCE(s.sc_date,s.wgsj,s.asp_time1) AS date)=d.dt
                 AND (pc.plang_id=p.id OR (ISNULL(s.gd_id,0)=0 AND p.id=(
                     SELECT TOP 1 p2.id FROM dbo.plang p2 WHERE p2.pl_no=s.gldh
                     AND ISNULL(p2.批次号,N'')=ISNULL(s.批次号,N'') AND ISNULL(p2.asp_cancel,'N')<>'Y' ORDER BY p2.id
                 )))
+                ORDER BY s.id DESC
             ) actual
+            CROSS APPLY (SELECT COALESCE(actual.生产线,NULLIF(op.实际生产线,N''),
+                          manual.生产线,NULLIF(op.计划生产线,N'')) AS 生产线) mold
             """;
 
-    private static final String MOLD_LINE = "COALESCE(NULLIF(op.实际生产线,N''),manual.生产线,NULLIF(op.计划生产线,N''),p.scx)";
+    // 工单可能已流转到组装。优先用巡线当日的成型报工线，缺少成型工序线才取工单线。
+    private static final String MOLD_LINE = "COALESCE(mold.生产线,p.scx)";
+    // 有车间归属时只认成型。历史产线档案缺失时，须有明确的成型工序线、报工或当前工序，
+    // 不能仅凭工单在计划期内且当前工序为空就把组装、切炭等工单列进来。
     // 日排产会把逾期未完成量摊到今天，仅已落实且未结束的成型任务延续，不把已转切炭、组装的行算进来。
     private static final String PATROL_SCOPE = """
+             AND (ws.生产车间=? OR (NULLIF(ws.生产车间,N'') IS NULL
+                  AND (mold.生产线 IS NOT NULL OR actual.reported=1 OR p.当前工序=N'成型')))
              AND (actual.reported=1 OR (
                 NULLIF(ln.生产线,N'') IS NOT NULL AND (p.完工时间 IS NULL OR CAST(p.完工时间 AS date)>=d.dt)
                 AND (manual.dayQty>0 OR (manual.dayQty IS NULL AND

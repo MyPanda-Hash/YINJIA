@@ -111,6 +111,8 @@ public class MoldInspectionRollbackTest {
             var tx = new TransactionTemplate(ctx.getBean(DataSourceTransactionManager.class));
             var counts = """
                     SELECT (SELECT COUNT(*) FROM plang) wo, (SELECT COUNT(*) FROM rd_mold_proc_head) mold,
+                           (SELECT COUNT(*) FROM wo_process_line) ops, (SELECT COUNT(*) FROM wo_day_plan) plans,
+                           (SELECT COUNT(*) FROM scjl) reports,
                            (SELECT COUNT(*) FROM qc_first_insp_head) firstHead, (SELECT COUNT(*) FROM qc_first_insp_detail) firstRows,
                            (SELECT COUNT(*) FROM qc_line_patrol_head) patrolHead, (SELECT COUNT(*) FROM qc_line_patrol_detail) patrolRows,
                            (SELECT COUNT(*) FROM yj_doc_status) statuses, (SELECT COUNT(*) FROM yj_form_approval) approvals,
@@ -125,7 +127,7 @@ public class MoldInspectionRollbackTest {
                             ctx.getBean(WorkOrderInspDraftService.class), ctx.getBean(ButtonService.class));
                 });
             } finally {
-                check(before.equals(jdbc.queryForMap(counts)), "10 表计数与测试前一致");
+                check(before.equals(jdbc.queryForMap(counts)), "13 表计数与测试前一致");
                 check(0 == jdbc.queryForObject("""
                         SELECT (SELECT COUNT(*) FROM dbo.plang WHERE dm=?)
                              + (SELECT COUNT(*) FROM dbo.rd_mold_proc_head WHERE 单据编号=?)
@@ -165,8 +167,9 @@ public class MoldInspectionRollbackTest {
         db.update("INSERT INTO dbo.rd_mold_proc_head(单据编号,产品编号,重量要求,asp_cancel) VALUES(?,?,N'不应切换','N')",
                 code + "-V2", code);
         var pulled = firstApi.fromMoldProc(code, code).getData();
-        check(code.equals(pulled.get("moldProcNo")) && ((List<?>) pulled.get("rows")).size() == 90,
-                "取指定版本的 10 列和 8 组样品");
+        check(code.equals(pulled.get("moldProcNo")) && ((List<?>) pulled.get("rows")).size() == 81
+                && !pulled.get("rows").toString().contains("浊度"),
+                "取指定版本的 9 列和 8 组样品，不再铺浊度");
         var unbound = firstApi.fromMoldProc(code, null).getData();
         check(unbound.get("moldProcNo") == null && ((List<?>) unbound.get("可选工艺")).size() == 2,
                 "存在多草稿时不按最新 ID 套错");
@@ -206,7 +209,7 @@ public class MoldInspectionRollbackTest {
         var retry = api.firstPatrolSave(request).getData();
         check(Boolean.TRUE.equals(retry.get("已存在")) && patrolNo.equals(retry.get("编号")), "手机巡线断网重试取回原单");
         var stored = db.queryForMap("""
-                SELECT h.asp_user1,h.mobile_payload_hash,i.长度实测1,i.两液密度,i.重量标准1
+                SELECT i.id,h.asp_user1,h.mobile_payload_hash,i.长度实测1,i.两液密度,i.重量标准1
                 FROM qc_line_patrol_head h JOIN qc_line_patrol_detail i ON i.单据编号=h.单据编号
                 WHERE h.mobile_request_id=CONVERT(uniqueidentifier,?)
                 """, id);
@@ -215,11 +218,12 @@ public class MoldInspectionRollbackTest {
                 && std.equals(stored.get("重量标准1")), "巡线首存账号、回执、实测和标准落库");
         var update = new LinkedHashMap<>(form);
         update.put("编号", patrolNo);
-        update.put("detail", Map.of("items", List.of(Map.of("编号1", option.get("编号1"), "长度实测1", "124.2"))));
+        update.put("detail", Map.of("items", List.of(Map.of("id",stored.get("id"), "编号1", option.get("编号1"), "长度实测1", "124.2"))));
         buttons.callButton("QC_LINE_PATROL", "保存", update, Map.of());
         check(patrolNo.equals(api.firstPatrolSave(request).getData().get("编号"))
                 && "124.2".equals(db.queryForObject("SELECT 长度实测1 FROM dbo.qc_line_patrol_detail"
                 + " WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'", String.class, patrolNo)), "后续面板编辑后重试不覆盖新值");
+        patrolWorkshops(db, api, code, date, form);
         var altered = new LinkedHashMap<>(form);
         altered.put("单据日期", date.minusDays(1).toString());
         blocked(IllegalStateException.class, () -> api.firstPatrolSave(new MobilePatrolSaveService.Request(id, altered, source)),
@@ -240,5 +244,59 @@ public class MoldInspectionRollbackTest {
         blocked(AccessDeniedException.class, () -> first.fromLine(wo, 2, code), "无权限账号不能通过建单接口取回已有首件");
         blocked(AccessDeniedException.class, () -> firstApi.fromMoldProc(code, code), "无权限账号不能直接取工艺标准");
         actor("admin");
+    }
+
+    static void patrolWorkshops(JdbcTemplate db, MoldInspectionController api, String code, LocalDate day,
+                                Map<String, Object> form) {
+        String wo = "GD-" + code + "-P";
+        var line = db.queryForMap("""
+                SELECT MIN(CASE WHEN 生产车间=N'组装' THEN 生产线 END) AS 组装,
+                       MIN(CASE WHEN 生产车间=N'成型' THEN 生产线 END) AS 成型,
+                       MIN(CASE WHEN 生产车间=N'切炭' THEN 生产线 END) AS 切炭
+                FROM dbo.bs_prod_line WHERE ISNULL(asp_cancel,'N')<>'Y'
+                """);
+        check(!line.containsValue(null), "测试库具备组装、成型、切炭生产线");
+        for (int i = 1; i <= 9; i++) {
+            Object assigned = switch (i) {
+                case 4 -> line.get("成型");
+                case 5 -> code;
+                case 9 -> line.get("切炭");
+                default -> line.get("组装");
+            };
+            String current = switch (i) {
+                case 2, 6, 7, 8 -> "组装";
+                case 3 -> "成型";
+                default -> "";
+            };
+            db.update("""
+                    INSERT INTO dbo.plang(comm,pl_no,pl_xc,pl_date,dm,mc,批次号,pl_sl,scx,当前工序,st_date,cp_date,成型配方单号,asp_cancel)
+                    VALUES ('0',?,?,?,?,N'巡线车间验证',?,100,?,?,?,?,?,'N')
+                    """, wo, i, day, code, String.valueOf(i), assigned, current, day, day, code);
+        }
+        // 同一天成型后已转组装的多工序单，巡线必须取成型安排或成型报工当时的线。
+        db.update("""
+                INSERT INTO dbo.wo_day_plan(工单行id,工单号,工序,计划日期,计划数量,生产线,asp_cancel)
+                SELECT id,pl_no,N'成型',?,100,?,'N' FROM dbo.plang WHERE pl_no=? AND pl_xc=6
+                """, day, line.get("成型"), wo);
+        db.update("""
+                INSERT INTO dbo.scjl(comm,sc_no,gldh,批次号,gxdm,sc_date,scx,wgzt,asp_cancel)
+                VALUES ('0',?,?,N'7',N'成型',?,?,'Y','N')
+                """, code, wo, day, line.get("成型"));
+        db.update("""
+                INSERT INTO dbo.wo_process_line(工单行id,工单号,工序,计划开工日期,计划完工日期,计划生产线,asp_cancel)
+                SELECT id,pl_no,N'成型',?,?,?,'N' FROM dbo.plang WHERE pl_no=? AND pl_xc=8
+                """, day, day, line.get("成型"), wo);
+        var data = api.woLines("QC_LINE_PATROL", wo, day, "", "", 1, 20).getData();
+        var rows = ((List<?>) data.get("list")).stream().map(Map.class::cast).toList();
+        check(Integer.valueOf(4).equals(data.get("totalSize")) && rows.stream()
+                .map(r -> r.get("工单行号").toString()).toList().equals(List.of("4", "6", "7", "8")),
+                "巡线排除组装、切炭、无依据的空工序和错配产线，保留成型线、手排、报工和工序计划");
+        check(rows.stream().allMatch(r -> "成型".equals(r.get("生产车间")) && line.get("成型").equals(r.get("生产线"))),
+                "转组装后仍按成型工序的生产线显示");
+        check(Integer.valueOf(9).equals(api.woLines("QC_FIRST_INSP", wo, day, "", "", 1, 20).getData().get("totalSize")),
+                "首件候选不套用巡线的车间过滤");
+        blocked(IllegalArgumentException.class, () -> api.firstPatrolSave(new MobilePatrolSaveService.Request(
+                UUID.randomUUID().toString(), form, Map.of("工单号", wo, "工单行号", 1, "工艺清单单号", code))),
+                "手机不能绕过候选范围向空工序的组装线追加巡线记录");
     }
 }

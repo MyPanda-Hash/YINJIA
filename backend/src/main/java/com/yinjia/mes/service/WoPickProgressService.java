@@ -1,5 +1,7 @@
 package com.yinjia.mes.service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -50,24 +52,39 @@ public class WoPickProgressService {
             """;
 
     /** got 含草稿。弃审只回退 approved，删除才会同时释放 got。 */
-    public record Balance(double need, double got, double approved) {
+    public record Balance(BigDecimal needQty, BigDecimal gotQty, BigDecimal approvedQty) {
+        // 手机发料旧调用仍取 double。预留和重开直接使用数据库十进制值。
+        public Balance(double need, double got, double approved) {
+            this(BigDecimal.valueOf(need), BigDecimal.valueOf(got), BigDecimal.valueOf(approved));
+        }
         public Balance(double need, double got) { this(need,got,0); }
-        public double remaining() { return Math.max(0, round(need - got)); }
+        public double need() { return needQty.doubleValue(); }
+        public double got() { return gotQty.doubleValue(); }
+        public double approved() { return approvedQty.doubleValue(); }
+        public double remaining() { return remainingQty().doubleValue(); }
+        BigDecimal remainingQty() {
+            return needQty.subtract(gotQty).setScale(4, RoundingMode.HALF_UP).max(BigDecimal.ZERO);
+        }
     }
     private static double round(double n) { return Math.round(n * 10000d) / 10000d; }
 
     public Map<String,Balance> balances(long id) {
         Map<String,Balance> rows = new LinkedHashMap<>();
         jdbc.query(BALANCES.formatted("id=?"), rs -> {
-            rows.put(rs.getString(3), new Balance(rs.getDouble(4),rs.getDouble(5),rs.getDouble(7)));
+            rows.put(rs.getString(3), new Balance(rs.getBigDecimal(4),rs.getBigDecimal(5),rs.getBigDecimal(7)));
         }, id);
         return rows;
     }
 
     /** 同一物料逐批算待领后相加。超领只消耗总额度，不抵别批待领。 */
-    public record Reservation(double asked, double remaining) {
+    public record Reservation(BigDecimal askedQty, BigDecimal remainingQty) {
+        public Reservation(double asked, double remaining) {
+            this(BigDecimal.valueOf(asked), BigDecimal.valueOf(remaining));
+        }
+        public double asked() { return askedQty.doubleValue(); }
+        public double remaining() { return remainingQty.doubleValue(); }
         Reservation plus(Reservation b) {
-            return new Reservation(round(asked + b.asked), round(remaining + b.remaining));
+            return new Reservation(askedQty.add(b.askedQty), remainingQty.add(b.remainingQty));
         }
     }
 
@@ -75,11 +92,11 @@ public class WoPickProgressService {
         Map<String,Reservation> sums = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         jdbc.query(BALANCES.formatted("工单号=? AND 工单行号=? AND ISNULL(领料类型,N'组装')=N'组装' AND 状态<>N'已作废'"),
                 rs -> {
-                    Balance b = new Balance(rs.getDouble(4),rs.getDouble(5));
+                    Balance b = new Balance(rs.getBigDecimal(4),rs.getBigDecimal(5),rs.getBigDecimal(7));
                     boolean open = WoPickDocService.STATE_OPEN.equals(rs.getString(2));
                     // 手工结单释放未领部分，保留原需求快照供重开和追溯。
-                    var value = open ? new Reservation(b.need(),b.remaining())
-                            : new Reservation(Math.min(b.need(), b.got()),0);
+                    var value = open ? new Reservation(b.needQty(),b.remainingQty())
+                            : new Reservation(b.needQty().min(b.gotQty()),BigDecimal.ZERO);
                     sums.merge(rs.getString(3).trim(), value, Reservation::plus);
                 }, wo,line);
         return sums;

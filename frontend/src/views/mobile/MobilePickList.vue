@@ -311,13 +311,14 @@ onActivated(() => {
   focusScanNow(() => recallOpen.value ? null : scanInput.value, { delay: 250 })
 })
 
-onDeactivated(() => {
+function unbindScan() {
+  clearTimeout(scanTimer)
+  scanPending.value = false
   try { if (window.__yjScanResult === onScanResult) delete window.__yjScanResult } catch { /* ignore */ }
-})
+}
 
-onBeforeUnmount(() => {
-  try { if (window.__yjScanResult === onScanResult) delete window.__yjScanResult } catch { /* ignore */ }
-})
+onDeactivated(unbindScan)
+onBeforeUnmount(unbindScan)
 
 function clearMsg() {
   errText.value = ''

@@ -1,9 +1,22 @@
 import { parseWorkOrderCode } from './scanCode.js'
 import { COMPANY_CODE } from '../core/panel/companyCode.js'
+import { paperCss } from '../core/panel/printProfile.js'
+import { productCardQrText } from './print-formats.js'
+import QRCode from 'qrcode'
+import svgRenderer from 'qrcode/lib/renderer/svg-tag.js'
 
 // 电脑端与手机端使用同一份物料表纸面。
 export const KIND_ASM = '组装'
 export const KIND_MIX = '混料'
+
+// 工单用料只有物料编码。排产批次和需求量都不能当作物料批号、每箱数量写进商品码。
+// 同步生成矢量图，预览和纸面无须等异步回调，换单时也不会串码。
+export function materialQrImage(code) {
+  const 编码 = String(code ?? '').trim()
+  if (!编码) return ''
+  const qr = QRCode.create(productCardQrText({ 编码 }), { errorCorrectionLevel: 'M' })
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgRenderer.render(qr, { margin: 4 }))
+}
 
 /** 显示层翻译器:默认**恒等**(= 中文原文,即源语言) */
 function tr(t, s) {
@@ -79,7 +92,7 @@ function alignCls(align) {
 }
 
 /**
- * 纸面 CSS。A4 纵向,与采购单据那套「线 1.2px 纯黑 + 背景强制打印」同口径
+ * 纸面 CSS。与采购单据那套「线 1.2px 纯黑 + 背景强制打印」同口径
  * (`docs/development/打印加固与多打印机适配-20261209.md`):低 dpi 针式机上细灰线会打成虚线。
  *
  * 续页:`thead` 里第一行是**单据身份行**(工单号 #行号 · 产品/清单),
@@ -98,11 +111,14 @@ const SHEET_CSS = '<style>'
   + 'word-break:break-all;vertical-align:middle}'
   + 'table.wbs-tb th{font-size:11.5px;font-weight:700;text-align:center}'
   + 'table.wbs-tb td.c{text-align:center}table.wbs-tb td.r{text-align:right}'
+  + 'table.wbs-tb td.wbs-qr{padding:2px}table.wbs-tb .wbs-qr img{display:block;width:17mm;max-width:100%;height:auto;margin:auto}'
   + 'table.wbs-tb tr{break-inside:avoid;page-break-inside:avoid}'
   + 'table.wbs-tb thead{display:table-header-group}'
   + 'table.wbs-tb tr.wbs-cap td{border:0;border-bottom:1.2px solid #000;padding:0 2px 3px;font-size:11px}'
   + 'table.wbs-tb tr.wbs-cap .wbs-cap-row{display:flex;justify-content:space-between;gap:12px}'
   + 'table.wbs-tb tr.wbs-cap .r{text-align:right}'
+  // 折叠边框会跨出表格边缘，给 Chromium 打印时的纸面取整留出空间。
+  + '@media print{.wbs{padding:0 1px}}'
   + '@media print and (max-width:700px){.wbs-head{grid-template-columns:1fr;gap:2px}}'
   + '</style>'
 
@@ -131,12 +147,18 @@ const SYSTEM_LABELS = new Set(['标准组装物料清单', '临时工单用料',
 export function sheetHtml(sheet, rows, opts = {}) {
   const s = sheet || {}
   const t = typeof opts?.t === 'function' ? opts.t : null
-  const cols = Array.isArray(s['列']) ? s['列'] : []
+  // 保留原始八列数据契约，二维码只在展示和打印时插入到编码旁。
+  const cols = Array.isArray(s['列']) ? [...s['列']] : []
+  const codeIndex = cols.findIndex(c => c?.键 === '子件编码' || c?.键 === '物料编号')
+  const codeKey = cols[codeIndex]?.键
+  const qrCol = { 标题: '二维码', 宽: 10 }
+  const images = new Map()
   const head = Array.isArray(s['抬头']) ? s['抬头'] : []
   const cont = s['续页'] && typeof s['续页'] === 'object' ? s['续页'] : {}
   // 标题是**纸面名**(系统文案,可以翻)
   const title = tr(t, String(s['标题'] || '物料表'))
   const list = (Array.isArray(rows) ? rows : []).filter((r) => !rowIsBlank(r, cols))
+  if (codeKey) cols.splice(codeIndex, 0, qrCol)
   const pct = colPercents(cols)
 
   const headHtml = head.length
@@ -164,13 +186,18 @@ export function sheetHtml(sheet, rows, opts = {}) {
     ? '<tr>' + cols.map((c, i) => `<th style="width:${pct[i]}%">${esc(tr(t, String(c?.['标题'] || '')))}</th>`).join('') + '</tr>'
     : ''
   // 列宽用 <colgroup> 一次钉死:`table-layout:fixed` 下"列宽只来自第一行",
-  // 而第一行是 colspan=8 的身份行 ⇒ 不写 colgroup 时浏览器会把这个跨列表格算窄,
-  // 身份行右段就停不到纸边(实测差约 10%,两端对不齐)。colgroup 后 8 列 = 满宽。
+  // 而第一行是跨列的身份行 ⇒ 不写 colgroup 时浏览器会把这个跨列表格算窄。
   const colHtml = cols.length
     ? '<colgroup>' + pct.map((p) => `<col style="width:${p}%">`).join('') + '</colgroup>'
     : ''
   const bodyHtml = list.length
     ? list.map((r) => '<tr>' + cols.map((c) => {
+      if (c === qrCol) {
+        const code = String(r[codeKey] ?? '').trim()
+        if (!code) return '<td></td>'
+        if (!images.has(code)) images.set(code, materialQrImage(code))
+        return `<td class="wbs-qr"><img alt="${esc(code)}" src="${images.get(code)}"></td>`
+      }
       const key = String(c?.['键'] || '')
       const raw = r?.[key]
       return `<td class="${alignCls(c?.['对齐'])}">${esc(raw == null ? '' : raw)}</td>`
@@ -184,7 +211,7 @@ export function sheetHtml(sheet, rows, opts = {}) {
     + '</div>'
 
   if (opts && opts.preview) return SHEET_CSS + PREVIEW_CSS + '<div class="wbs-wrap">' + inner + '</div>'
-  return '<style>@page{size:A4 portrait;margin:10mm}</style>' + SHEET_CSS + inner
+  return `<style>${paperCss('A4')}</style>` + SHEET_CSS + inner
 }
 
 // 工单码带行时不回退到全单；手输单号则保留当前整单选行流程。

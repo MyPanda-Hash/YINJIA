@@ -5,6 +5,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -48,11 +49,13 @@ public class SysAdminService {
     }
 
     public void requireAdmin(String action) {
-        String username = currentUsername();
+        if (!isAdmin()) throw new AccessDeniedException("仅管理员可" + action);
+    }
+
+    private boolean isAdmin() {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT is_admin FROM yj_user WHERE username = ?", username);
-        boolean admin = !rows.isEmpty() && "Y".equals(rows.get(0).get("is_admin"));
-        if (!admin) throw new AccessDeniedException("仅管理员可" + action);
+                "SELECT is_admin FROM yj_user WHERE username = ?", currentUsername());
+        return !rows.isEmpty() && "Y".equals(rows.get(0).get("is_admin"));
     }
 
     // ============ 部门 ============
@@ -121,6 +124,7 @@ public class SysAdminService {
                         + " LEFT JOIN yj_role r ON r.id = u.role_id ORDER BY u.id");
     }
 
+    @Transactional
     public void userSave(Map<String, Object> body) {
         requireAdmin("维护用户");
         String userName = String.valueOf(body.getOrDefault("userName", "")).trim();
@@ -153,7 +157,7 @@ public class SysAdminService {
         if (editing) {
             int targetId = Integer.parseInt(String.valueOf(id));
             List<Map<String, Object>> cur = jdbc.queryForList(
-                    "SELECT username, is_admin FROM yj_user WHERE id = ?", targetId);
+                    "SELECT username, is_admin FROM yj_user WITH (UPDLOCK) WHERE id = ?", targetId);
             if (cur.isEmpty()) throw new IllegalStateException("账号不存在");
             String targetName = String.valueOf(cur.get(0).get("username"));
             boolean targetIsAdminNow = "Y".equals(String.valueOf(cur.get(0).get("is_admin")));
@@ -176,15 +180,12 @@ public class SysAdminService {
                     throw new IllegalStateException("系统至少要保留一个启用的管理员账号：" + targetName);
                 }
             }
-        }
-
-        if (editing) {
             if (!password.isBlank()) {
                 jdbc.update("UPDATE yj_user SET real_name=?, dept_id=?, role_id=?, enabled=?, is_admin=?, 生产车间=?, password_hash=? WHERE id=?",
-                        realName, deptId, roleId, enabled, isAdmin, workshop, encoder.encode(password), Integer.parseInt(String.valueOf(id)));
+                        realName, deptId, roleId, enabled, isAdmin, workshop, encoder.encode(password), targetId);
             } else {
                 jdbc.update("UPDATE yj_user SET real_name=?, dept_id=?, role_id=?, enabled=?, is_admin=?, 生产车间=? WHERE id=?",
-                        realName, deptId, roleId, enabled, isAdmin, workshop, Integer.parseInt(String.valueOf(id)));
+                        realName, deptId, roleId, enabled, isAdmin, workshop, targetId);
             }
         } else {
             if (password.isBlank()) throw new IllegalArgumentException("新建用户必须设置密码");
@@ -235,10 +236,11 @@ public class SysAdminService {
      *   yj_form_approval.actor 等全部按 username 存字符串;全库也没有任何外键指向 yj_user。
      *   所以删掉账号行不会破坏历史单据,留下的仍是当时那个人名(审计要求:留痕不随账号消失而抹除)。
      */
+    @Transactional
     public void userDelete(int id) {
         requireAdmin("维护用户");
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT username, is_admin FROM yj_user WHERE id = ?", id);
+                "SELECT username, is_admin FROM yj_user WITH (UPDLOCK) WHERE id = ?", id);
         if (rows.isEmpty()) throw new IllegalStateException("账号不存在");
         String target = String.valueOf(rows.get(0).get("username"));
         if (target.equalsIgnoreCase(currentUsername())) {
@@ -287,6 +289,7 @@ public class SysAdminService {
                 "SELECT panel_code AS panelCode, perms FROM yj_role_panel WHERE role_id = ?", roleId);
     }
 
+    @Transactional
     public void saveRolePanels(int roleId, List<Map<String, Object>> panels) {
         requireAdmin("维护角色权限");
         jdbc.update("DELETE FROM yj_role_panel WHERE role_id = ?", roleId);
@@ -294,6 +297,12 @@ public class SysAdminService {
             String panelCode = String.valueOf(p.getOrDefault("panelCode", ""));
             if (panelCode.isBlank()) continue;
             String perms = String.valueOf(p.getOrDefault("perms", ""));
+            // 面板权限复制、批量勾选或旧客户端提交时，样品专属动作不能落到其他面板。
+            if (!SampleStockHandler.PANEL.equals(panelCode) && perms.contains("sample")) {
+                perms = java.util.Arrays.stream(perms.split(","))
+                        .filter(word -> !"samplein".equals(word.trim()) && !"sampleout".equals(word.trim()))
+                        .collect(java.util.stream.Collectors.joining(","));
+            }
             jdbc.update("INSERT INTO yj_role_panel (role_id, panel_code, perms, can_approve) VALUES (?,?,?,?)",
                     roleId, panelCode, perms, perms.contains("audit") ? "Y" : "N");
         }

@@ -27,6 +27,8 @@ const FILES = [
   'MobilePickCreate.vue',
   'MobilePickList.vue',
   'MobilePickDoc.vue',
+  'MobileOtherPickCreate.vue',
+  'OtherPickRequest.vue',
   'MobileMixDoc.vue',
   'MobileMixQuery.vue',
   'SubstitutionInfo.vue',
@@ -68,6 +70,7 @@ const HELPERS = [
   'applyReturn',
   'clearReturnQty',
   'returnProgress',
+  'focusScanNow', 'addMaterial', 'changeRequest', 'createRequest', 'requestDraft', 'requestMaterialCode', 'validQuantity',
 ]
 
 /** 该名字在文件里有没有出处:import 块里出现 / `function x(` / `const x =` */

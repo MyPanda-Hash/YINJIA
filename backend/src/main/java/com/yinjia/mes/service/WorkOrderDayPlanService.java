@@ -317,6 +317,7 @@ public class WorkOrderDayPlanService {
 
             Map<String, Object> wo = woRow(rowId);
             if (wo == null) throw new IllegalArgumentException("工单行不存在或已作废:" + rowId);
+            if ("Y".equals(wo.get("结案"))) throw new IllegalStateException("工单已结案，不能修改排产");
             String no = str(wo.get("pl_no"));
             Integer xc = wo.get("pl_xc") instanceof Number n ? n.intValue() : null;
             touched.put(rowId + "|" + (op == null ? "" : op), new double[]{0});
@@ -966,7 +967,7 @@ public class WorkOrderDayPlanService {
 
     private Map<String, Object> woRow(long id) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT TOP 1 id, pl_no, pl_xc FROM dbo.plang WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", id);
+                "SELECT TOP 1 id, pl_no, pl_xc," + PlangClose.closedFlag("p") + " AS 结案 FROM dbo.plang p WITH (UPDLOCK) WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", id);
         return rows.isEmpty() ? null : rows.get(0);
     }
 

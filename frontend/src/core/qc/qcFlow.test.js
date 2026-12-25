@@ -227,11 +227,30 @@ test('跳转:空单号/空面板一律不跳(别把人带到列表第一张)', (
   assert.equal(jumpTarget(null, 'QC_RECV', 'SL-2026-10-0119').ok, false)
 })
 
-test('六个节点的面板码与页面菜单/后端 PagePanelRegistry 约定一致', () => {
+test('普通与自制采购节点的面板码和名称与菜单一致', () => {
   assert.deepEqual(Object.values(FLOW_PANELS).map((p) => p.code),
-    ['QC_RECV', 'QC_INSP', 'QC_INSP_REC', 'PURCHASE_IN', 'QC_RETURN', 'QC_TC_IN'])
+    ['QC_RECV', 'QC_INSP', 'QC_INSP_REC', 'PURCHASE_IN', 'QC_RETURN', 'QC_TC_IN', 'QC_SELF_INSP_REC', 'QC_BHZ'])
   assert.deepEqual(Object.values(FLOW_PANELS).map((p) => p.name),
-    ['送料暂收单', '来料检验单', '检验数据记录', '采购入库单', '暂收退回单', '不合格品处理单(来料)'])
+    ['送料暂收单', '来料检验单', '检验数据记录', '采购入库单', '暂收退回单', '不合格品处理单(来料)', '检验数据记录（自制）', '不合格品处理单(自制物料)'])
+})
+
+test('自制采购强制送检，报告和处理单跳自制面板，采购单据保持共用', () => {
+  const row = { 自制采购: 1, 需检验: 0, 检验数据记录单号: 'ZZJY-1', 检验数据记录状态: '审批中',
+    不合格品处理单号: 'BHZ-1', 不合格品处理状态: '已审核' }
+  const { main, rec, tc, ret, needInsp } = buildChain(row)
+  assert.equal(needInsp, true)
+  assert.equal(main[1].status, '未生成')
+  assert.deepEqual(main.map(n => n.panel), ['QC_RECV', 'QC_INSP', 'PURCHASE_IN'])
+  assert.equal(ret.panel, 'QC_RETURN')
+  assert.equal(rec.panel, 'QC_SELF_INSP_REC')
+  assert.equal(rec.state, 'warn')
+  assert.equal(tc.panel, 'QC_BHZ')
+  assert.equal(tc.state, 'done')
+  assert.equal(jumpTarget({ visiblePanels: ['QC_INSP_REC'] }, rec.panel, rec.no).ok, false)
+  assert.equal(jumpTarget(ADMIN, tc.panel, tc.no).path, '/panelx/list/QC_BHZ')
+  const external = buildChain({ ...row, 自制采购: 0 })
+  assert.equal(external.rec.panel, 'QC_INSP_REC')
+  assert.equal(external.tc.panel, 'QC_TC_IN')
 })
 
 test('检验数据记录的跳转同样过权限闸:没 QC_INSP_REC 查看权 → 不跳', () => {

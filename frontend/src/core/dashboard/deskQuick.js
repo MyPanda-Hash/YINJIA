@@ -10,7 +10,7 @@
  * 字段约定:
  *   key       存 localStorage.mes_desk_settings.quick(稳定标识,改中文标题不影响存储)
  *   title     按钮文案,显示层一律走 tt()
- *   path      点击后跳转的路由;/panelx/form/<面板码> 无 id 即"新增"
+ *   path      点击后跳转的路由，研发两表与左侧菜单共用纸面及编辑锁
  *   panelCode **必填** —— 按 user.visiblePanels 过滤(与 filterMenuTree 同语义,admin 全量)。
  *             桌面按钮都要能判定"这个账号有没有资格点";不绑面板的入口=人人可点却可能
  *             点不动(2026-09-22 用户把两个这样的按钮否掉了)。将来若真出现非面板的功能页
@@ -33,8 +33,8 @@ export const DESK_QUICK_V2_ADDED = ['rdApply', 'rdProduct']
 //   不再打开已下架的空白旧表单。key 沿用 newOrder:老用户 localStorage 里已勾选的会自动回来。
 export const QUICK_ENTRIES = [
   { key: 'newOrder', title: '新建加工单', path: '/prod/plan/workOrderList', panelCode: 'WORK_ORDER_LIST', hint: '工单由订单结转生成', primary: true },
-  { key: 'rdApply', title: '项目申请', path: '/panelx/form/RD_APPROVAL', panelCode: 'RD_APPROVAL', hint: '填写立项申请表' },
-  { key: 'rdProduct', title: '产品开发', path: '/panelx/form/RD_PROD_INFO', panelCode: 'RD_PROD_INFO', hint: '填写产品信息表' },
+  { key: 'rdApply', title: '项目申请', path: '/panelx/list/RD_APPROVAL', panelCode: 'RD_APPROVAL', hint: '填写立项申请表' },
+  { key: 'rdProduct', title: '产品开发', path: '/panelx/list/RD_PROD_INFO', panelCode: 'RD_PROD_INFO', hint: '填写产品信息表' },
 ]
 
 /** 该入口对当前用户是否可见:绑面板的按 visiblePanels(admin 全量);拿不到用户则不显示 */

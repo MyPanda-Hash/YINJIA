@@ -1,18 +1,16 @@
 /**
  * 删除行二次确认（2026-11-18 用户口径，Excel #11）：
- *   「给样品内部、开发外部两个面板做删除行二次确认」。
- * 只有这两张打开开关；非开发样品单（展开继承 EXT）显式关闭。
+ * 只有外部开发样品单打开开关；非开发样品单（展开继承 EXT）显式关闭。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { sampleExtSheetCfg, sampleIntSheetCfg, sampleNdSheetCfg } from './docSheetConfigs.js'
+import { sampleExtSheetCfg, sampleNdSheetCfg } from './docSheetConfigs.js'
 
 const vue = readFileSync(new URL('./DocSheet.vue', import.meta.url), 'utf8')
 
-test('只有 外部开发 / 内部开发 两张单打开删除确认', () => {
+test('只有外部开发样品单打开删除确认', () => {
   assert.equal(sampleExtSheetCfg.confirmDeleteRow, true, '外部-开发样品单要确认')
-  assert.equal(sampleIntSheetCfg.confirmDeleteRow, true, '内部-开发样品单要确认')
   assert.equal(sampleNdSheetCfg.confirmDeleteRow, false, '非开发样品单不开（展开继承 EXT，必须显式关）')
 })
 

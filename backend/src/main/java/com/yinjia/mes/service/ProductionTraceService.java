@@ -148,7 +148,7 @@ public class ProductionTraceService {
         data.put("工单行", row);
         data.put("工序步骤", tasks.detail(no, id).get("工序步骤"));
         data.put("报工记录", db.queryForList("""
-                SELECT s.报工单号,s.gxdm 工序,s.sl 报工数量,s.scx 生产线,
+                SELECT s.报工单号,s.gxdm 工序,s.sl 报工数量,s.碳棒批次 炭棒批次,s.scx 生产线,
                        COALESCE(NULLIF(s.ywman,''),s.asp_user1) 报工人,
                        CONVERT(char(16),COALESCE(s.asp_time1,s.sc_date),120) 报工时间,
                        CASE WHEN s.wgzt='Y' THEN N'已审核' ELSE N'未审核' END 单据状态

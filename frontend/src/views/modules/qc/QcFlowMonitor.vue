@@ -150,9 +150,9 @@
                     <div v-if="s.skip" class="qcf-skip-chip" :title="nodeTitle(s)">{{ tt('免检跳过') }}</div>
                     <div v-else class="qcf-node" :class="['is-' + s.state, { 'is-link': s.no && canOpen(s.panel) }]"
                          :title="nodeTitle(s)" role="button" tabindex="0"
-                         @click.stop="openDoc(s.panel, s.no)"
-                         @keydown.enter.prevent="openDoc(s.panel, s.no)"
-                         @keydown.space.prevent="openDoc(s.panel, s.no)">
+                         @click.stop="openDoc(s.panel, s.no, row)"
+                         @keydown.enter.prevent="openDoc(s.panel, s.no, row)"
+                         @keydown.space.prevent="openDoc(s.panel, s.no, row)">
                       <span class="qcf-node-name">{{ tt(s.name) }}</span>
                       <span v-if="s.no" class="qcf-node-no" :title="s.no">{{ s.no }}</span>
                       <!-- 没有单据时,「未生成」在这一个位置说一次就够(不再重复挂徽标) -->
@@ -178,9 +178,9 @@
                 <span v-if="i" class="qcf-arrow" aria-hidden="true">→</span>
                 <div class="qcf-node is-ng" :class="['is-' + s.state, { 'is-link': s.no && canOpen(s.panel) }]"
                      :title="nodeTitle(s)" role="button" tabindex="0"
-                     @click.stop="openDoc(s.panel, s.no)"
-                     @keydown.enter.prevent="openDoc(s.panel, s.no)"
-                     @keydown.space.prevent="openDoc(s.panel, s.no)">
+                     @click.stop="openDoc(s.panel, s.no, row)"
+                     @keydown.enter.prevent="openDoc(s.panel, s.no, row)"
+                     @keydown.space.prevent="openDoc(s.panel, s.no, row)">
                   <span class="qcf-node-name">{{ tt(s.name) }}</span>
                   <span v-if="s.no" class="qcf-node-no" :title="s.no">{{ s.no }}</span>
                   <span v-else class="qcf-node-no is-empty">{{ tt('未生成') }}</span>
@@ -253,7 +253,7 @@
           <el-table-column :label="tt('来料检验单')" min-width="130">
             <template #default="{ row }">
               <a v-if="row['检验单号']" class="qcf-link" :title="nodeTitleOf(row, 'insp')"
-                 @click.stop="openDoc('QC_INSP', row['检验单号'])">{{ row['检验单号'] }}</a>
+                 @click.stop="openDoc('QC_INSP', row['检验单号'], row)">{{ row['检验单号'] }}</a>
               <span v-else class="qcf-l-sub">{{ row['需检验'] ? tt('待检验') : tt('免检') }}</span>
               <el-tag v-if="row['检验单号']" size="small" effect="light" :type="tagType(row['检验状态'])" class="qcf-l-tag">
                 {{ tt(row['检验状态'] || '草稿') }}
@@ -264,7 +264,7 @@
           <el-table-column :label="tt('检验数据记录')" min-width="130">
             <template #default="{ row }">
               <a v-if="row['检验数据记录单号']" class="qcf-link" :title="nodeTitleOf(row, 'rec')"
-                 @click.stop="openDoc('QC_INSP_REC', row['检验数据记录单号'])">{{ row['检验数据记录单号'] }}</a>
+                 @click.stop="openDoc(flowPanel(row, 'rec').code, row['检验数据记录单号'])">{{ row['检验数据记录单号'] }}</a>
               <span v-else class="qcf-l-sub">{{ row['需检验'] ? tt('待检验') : tt('免检') }}</span>
               <el-tag v-if="row['检验数据记录单号']" size="small" effect="light"
                       :type="tagType(row['检验数据记录状态'])" class="qcf-l-tag">
@@ -296,7 +296,10 @@
               </div>
               <div v-if="row['不合格品处理单号']" class="qcf-l-sub">
                 <a class="qcf-link" :title="nodeTitleOf(row, 'tc')"
-                   @click.stop="openDoc('QC_TC_IN', row['不合格品处理单号'])">{{ tt('不合格品处理') }} {{ row['不合格品处理单号'] }}</a>
+                   @click.stop="openDoc(flowPanel(row, 'tc').code, row['不合格品处理单号'])">{{ tt('不合格品处理') }} {{ row['不合格品处理单号'] }}</a>
+                <el-tag v-if="row['自制采购']" size="small" effect="light" :type="tagType(row['不合格品处理状态'])">
+                  {{ tt(row['不合格品处理状态'] || '草稿') }}
+                </el-tag>
               </div>
               <!-- 2026-12-02 客户口径:让步接收由客户直接把数量填进「合格数量」表达,系统不再有"特采"这回事 -->
             </template>
@@ -320,7 +323,8 @@ import { ElMessage } from 'element-plus'
 import { Lock, Refresh, Tickets, WarningFilled } from '@element-plus/icons-vue'
 import request from '@core/request'
 import { canViewPanel } from '@core/auth/panelAccess'
-import { FLOW_PANELS, STATUS_TONE, buildChain, jumpTarget, poText, tagTypeOf } from '@core/qc/qcFlow'
+import { SELF_PURCHASE_PATH } from '@core/qc/qcSelfRecDetail'
+import { FLOW_PANELS, STATUS_TONE, buildChain, flowPanel, jumpTarget, poText, tagTypeOf } from '@core/qc/qcFlow'
 import { useUserStore } from '@/stores/user'
 import { tt } from '@/i18n'
 
@@ -379,7 +383,7 @@ function canOpen(panel) {
  * 点节点跳转(用户口径:「可以知道每个单据的状态,和跳转,如果没有对应面版的权限就无法跳转过去」)。
  * 没有权限时**只提示不发路由** —— 别让人跳进去吃一个空白面板/403。
  */
-function openDoc(panel, no) {
+function openDoc(panel, no, row) {
   const target = jumpTarget({ isAdmin: user.isAdmin, visiblePanels: user.visiblePanels }, panel, no)
   if (!target.ok) {
     if (target.reason === 'no-permission') {
@@ -387,7 +391,8 @@ function openDoc(panel, no) {
     }
     return
   }
-  router.push({ path: target.path, query: target.query })
+  const path = panel === 'QC_INSP' && Number(row?.['自制采购']) === 1 ? SELF_PURCHASE_PATH : target.path
+  router.push({ path, query: target.query })
 }
 
 function reload() {
@@ -541,6 +546,9 @@ function inQtyTitle(row) {
 function nodeTitle(s) {
   if (s.state === 'skip') return tt('该物料免检，不需要来料检验（送料审核后可直接生成采购入库单）')
   if (!s.no) {
+    if (s.panel === FLOW_PANELS.selfRec.code || s.panel === FLOW_PANELS.selfTc.code) {
+      return `${tt(PANEL_NAME[s.panel])} · ${tt('未生成')}`
+    }
     const msg = {
       recv: '还没有送料暂收单',
       insp: '还没有来料检验单',
@@ -558,9 +566,9 @@ function nodeTitle(s) {
 function nodeTitleOf(row, key) {
   if (key === 'recv') return nodeTitle({ no: row?.['送料暂收单号'], panel: 'QC_RECV' })
   if (key === 'insp') return nodeTitle({ no: row?.['检验单号'], panel: 'QC_INSP' })
-  if (key === 'rec') return nodeTitle({ no: row?.['检验数据记录单号'], panel: 'QC_INSP_REC' })
+  if (key === 'rec') return nodeTitle({ no: row?.['检验数据记录单号'], panel: flowPanel(row, key).code })
   if (key === 'ret') return nodeTitle({ no: row?.['退货单号'], panel: 'QC_RETURN' })
-  if (key === 'tc') return nodeTitle({ no: row?.['不合格品处理单号'], panel: 'QC_TC_IN' })
+  if (key === 'tc') return nodeTitle({ no: row?.['不合格品处理单号'], panel: flowPanel(row, key).code })
   return nodeTitle({ no: row?.['入库单号'], panel: 'PURCHASE_IN' })
 }
 

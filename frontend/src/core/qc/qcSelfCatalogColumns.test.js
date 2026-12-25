@@ -55,9 +55,9 @@ test('纸面组件:纸张 + 两行表头 + 归块 + 单号链接 + 脚注(照来
   assert.ok(SHEET.includes('openDoc(row[K.REC])'), '检验数据记录单号可查看')
   assert.ok(SHEET.includes('gotoRecord(row[K.REC])'), '检验数据记录单号可跳转')
   assert.ok(SHEET.includes('gotoSrc(row[K.SRC])'), '来源单号可跳转制程记录')
-  assert.ok(SHEET.includes("tt('暂无待检验的自制记录，自制料录入保存后自动带出')"), '空态文案')
-  // 不照搬「完成检验」:自制记录审批通过即完成(注释里提到该词不算,查的是按钮/动作)
-  assert.ok(!/tt\('完成检验'\)|>完成检验<|openComplete\(/.test(SHEET), '自制目录不应有「完成检验」按钮')
+  assert.ok(SHEET.includes("tt('暂无待检验的自制记录')"), '空态文案')
+  assert.ok(SHEET.includes('v-if="selfCatalogActionRow(row)"'), '只有采购目录行能完成检验')
+  assert.ok(SHEET.includes("panelCode: 'QC_SELF_CATALOG', buttonName"))
 })
 
 test('纸面组件:定位/导出 通过 defineExpose 暴露给 PanelxList', () => {
@@ -80,7 +80,7 @@ test('英文词条齐备(AGENTS §2.1)', () => {
   const en = readFileSync(new URL('../../i18n/locales/en.js', import.meta.url), 'utf8')
   for (const key of [
     '待检验目录（自制）',
-    '暂无待检验的自制记录，自制料录入保存后自动带出',
+    '暂无待检验的自制记录',
   ]) {
     assert.ok(en.includes(`'${key}'`), `en.js 缺词条: ${key}`)
   }

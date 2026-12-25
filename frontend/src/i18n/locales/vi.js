@@ -1340,6 +1340,8 @@ export default {
     '委外发料单': 'Phiếu cấp gia công',
     '生产加工单': 'Lệnh sản xuất',
     '生产工单': 'Lệnh sản xuất',
+    '未结案工单': 'Lệnh sản xuất chưa đóng',
+    '已结案工单': 'Lệnh sản xuất đã đóng',
     '日期范围': 'Khoảng ngày',
     '确认排产': 'Xác nhận lịch sản xuất',
     '请选择生产线': 'Chọn dây chuyền sản xuất',

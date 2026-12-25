@@ -126,6 +126,14 @@ export function moisturePercent(text) {
   return Number.isFinite(num) ? num / 100 : null
 }
 
+/** 理论水分已经是百分数。保留录入精度，旧单的裸值和全角百分号统一显示。 */
+export function moistureText(value) {
+  const text = String(value ?? '').trim()
+  const number = text.replace(/[%％\s]+$/, '')
+  if (!number) return ''
+  return /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(number) ? number + '%' : text
+}
+
 /** 「密度范围：0.56~0.58」这类文本 → [下限, 上限] */
 export function parseDensityRange(text) {
   const raw = String(text ?? '')
@@ -591,7 +599,7 @@ export function buildPatch(result, slots, extraHead) {
     // 2026-11-03 用户口径:纸面只有一个水分格,而「实际灌料重量计算公式」用的就是这一个 ——
     // 填 powder_avg 会让公式里「实际水分」无处可取(那正是当初 0.00 的表象来源之一)。
     // powder_avg 仍是灌料湿重的分母(引擎内用),只是不再落这一格。
-    理论水分: fixed(result.actual_moisture * 100, 2),
+    理论水分: moistureText(fixed(result.actual_moisture * 100, 2)),
     最短长度mm: fixed(result.lengths.low, 1),
     中间值mm: fixed(result.lengths.std, 1),
     最长长度mm: fixed(result.lengths.high, 1),

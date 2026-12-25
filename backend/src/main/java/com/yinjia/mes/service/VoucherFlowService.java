@@ -25,7 +25,7 @@ import java.util.Map;
 public class VoucherFlowService {
 
     /** 数量字段候选(按面板习惯命名,命中即用) */
-    private static final String[] QTY_FIELDS = {"数量", "实收数量", "计划数量", "派工数量", "需用数量", "领料数量"};
+    private static final String[] QTY_FIELDS = {"数量", "实收数量", "计划数量", "派工数量", "需用数量", "领料数量", "样品数量"};
     /** 存货编码字段候选 */
     private static final String[] INV_FIELDS = {"存货编码", "产品编码", "材料编码", "物料代码"};
     /** 来源行号字段候选(退货回冲按订单行号匹配) */

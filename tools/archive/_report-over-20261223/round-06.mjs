@@ -1,0 +1,7 @@
+const task = await useTaskSpace('YINJIA 报工超产比例 20261223-1327')
+const page = task.page('p1')
+await page.click('loc=role:button[name="生产参数设置"]')
+await page.waitForFunction(()=>document.querySelector('.settings-field input')?.value||document.querySelector('.settings-body .el-alert'))
+console.log((await page.snapshot()).split('\n').filter(l=>/最大|上限|最多|生产参数|超产|未结案|保存|取消|首道/.test(l)).slice(-15))
+console.log(await page.evaluate(()=>({value:document.querySelector('.settings-field input')?.value,box:document.querySelector('.settings-body')?.closest('.el-dialog')?.getBoundingClientRect().toJSON()})))
+help("page.screenshot")

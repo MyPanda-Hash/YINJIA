@@ -3,6 +3,7 @@ package com.yinjia.mes.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,7 +36,10 @@ public class ProductBomApprovalService {
     }
 
     public record Sheet(String docNo, Map<String, String> head, List<Map<String, String>> items) {}
-    public record Status(String state, String operator, String time) {}
+    public record Status(String state, String operator, String time, String approvalId, boolean canRevoke) {
+        private Status(String state) { this(state, "", "", "", false); }
+    }
+    private enum Action { STATUS, APPROVE, REVOKE }
 
     /** 字段固定顺序，保留相同物料的多行和顺序，忽略界面自动补的全空占位行。 */
     record Content(List<String> dimensions, List<List<String>> materials) {
@@ -64,37 +68,57 @@ public class ProductBomApprovalService {
 
     @Transactional(readOnly = true)
     public Status status(Sheet sheet) {
-        perm.requirePanelView(PANEL);
-        return check(sheet, false);
+        return check(sheet, Action.STATUS, null);
     }
 
     @Transactional
     public Status approve(Sheet sheet) {
-        perm.requirePanelView(PANEL);
-        perm.requireAnyPerm(PANEL, "规格与BOM审批", "bomapprove");
-        return check(sheet, true);
+        return check(sheet, Action.APPROVE, null);
     }
 
-    private Status check(Sheet sheet, boolean approve) {
+    @Transactional
+    public Status revoke(Sheet sheet, String approvalId) {
+        return check(sheet, Action.REVOKE, approvalId);
+    }
+
+    private Status check(Sheet sheet, Action action, String approvalId) {
+        perm.requirePanelView(PANEL);
+        boolean write = action != Action.STATUS;
+        if (write) perm.requireAnyPerm(PANEL, "规格与BOM审批", "bomapprove");
         if (sheet == null || sheet.docNo() == null || sheet.docNo().isBlank()
                 || sheet.head() == null || sheet.items() == null || sheet.items().stream().anyMatch(Objects::isNull))
             throw new IllegalArgumentException("请先保存规格与BOM");
         String no = sheet.docNo().trim();
-        Content saved = savedContent(registry.panel(PANEL), no, approve);
+        Content saved = savedContent(registry.panel(PANEL), no, write);
         if (saved == null || !saved.equals(Content.of(sheet.head(), sheet.items()))) {
-            if (approve) throw new IllegalStateException("规格与BOM已变化，请刷新后核对");
-            return new Status("STALE", "", "");
+            if (write) throw new IllegalStateException("规格与BOM已变化，请刷新后核对");
+            return new Status("STALE");
         }
         if (saved.empty()) {
-            if (approve) throw new IllegalStateException("请先填写并保存规格与BOM");
-            return new Status("EMPTY", "", "");
+            if (write) throw new IllegalStateException("请先填写并保存规格与BOM");
+            return new Status("EMPTY");
         }
         String fingerprint = saved.fingerprint();
         Stamp previous = last(no);
-        if (previous != null && previous.matches(fingerprint)) return previous.status();
-        if (!approve) return new Status(previous == null ? "PENDING" : "CHANGED", "", "");
-        append(no, "BOM_APPROVE", "APPROVED", SecurityContextHolder.getContext().getAuthentication().getName(), fingerprint);
-        return last(no).status();
+        boolean approved = previous != null && previous.matches(fingerprint);
+        String user = SecurityContextHolder.getContext().getAuthentication().getName();
+        if (action == Action.REVOKE) {
+            // 同一份内容可能已被弃审后重新签认。锁头后再核对留痕 id，不能撤销另一次签认。
+            if (!approved || !previous.id().equals(approvalId))
+                throw new IllegalStateException("规格与BOM审批记录已变化，请刷新后核对");
+            if (!canRevoke(previous, user))
+                throw new AccessDeniedException("仅原审批人或管理员可弃审规格与BOM");
+            append(no, "BOM_REVOKE", "REVOKED", user, null);
+            return new Status("PENDING");
+        }
+        if (approved) return previous.status(canRevoke(previous, user));
+        if (!write) return new Status(previous == null || previous.revoked() ? "PENDING" : "CHANGED");
+        append(no, "BOM_APPROVE", "APPROVED", user, fingerprint);
+        return last(no).status(true);
+    }
+
+    private boolean canRevoke(Stamp stamp, String user) {
+        return user.equalsIgnoreCase(stamp.account()) ? perm.hasAnyPerm(PANEL, "bomapprove") : perm.isAdmin(user);
     }
 
     /** 保存方已更新并锁定头行。在同一事务追加失效事件，即使之后改回原值也必须重新确认。 */
@@ -127,18 +151,20 @@ public class ProductBomApprovalService {
         }).collect(Collectors.joining(", "));
     }
 
-    private record Stamp(boolean approved, String fingerprint, String operator, String time) {
-        boolean matches(String current) { return approved && current.equals(fingerprint); }
-        Status status() { return new Status("APPROVED", operator, time); }
+    private record Stamp(String id, String action, String fingerprint, String account, String operator, String time) {
+        boolean approved() { return "BOM_APPROVE".equals(action); }
+        boolean revoked() { return "BOM_REVOKE".equals(action); }
+        boolean matches(String current) { return approved() && current.equals(fingerprint); }
+        Status status(boolean canRevoke) { return new Status("APPROVED", operator, time, id, canRevoke); }
     }
 
     private Stamp last(String no) {
-        var rows = jdbc.query("SELECT TOP 1 a.action, a.opinion, COALESCE(NULLIF(u.real_name,N''),a.operator),"
+        var rows = jdbc.query("SELECT TOP 1 a.id, a.action, a.opinion, a.operator, COALESCE(NULLIF(u.real_name,N''),a.operator),"
                         + " CONVERT(varchar(19),a.create_time,120) FROM yj_form_approval a"
                         + " LEFT JOIN yj_user u ON u.username = a.operator"
                         + " WHERE a.panel_code = ? AND a.form_no = ? ORDER BY a.id DESC",
-                (rs, i) -> new Stamp("BOM_APPROVE".equals(rs.getString(1)), rs.getString(2),
-                        rs.getString(3), rs.getString(4)), TRAIL, no);
+                (rs, i) -> new Stamp(rs.getString(1), rs.getString(2), rs.getString(3),
+                        rs.getString(4), rs.getString(5), rs.getString(6)), TRAIL, no);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 

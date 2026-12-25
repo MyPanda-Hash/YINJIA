@@ -68,7 +68,7 @@ test('置灰必须给出人话原因（不是静默不可点）', () => {
 })
 
 test('二级审核人候选剔除提交人（后端必拒的那一项不该出现在下拉里）', () => {
-  assert.match(panelx, /const l2PickOptions = computed\(\(\) => \{[\s\S]{0,300}?filter\(\(u\) => String\(u\.username\) !== hide\)/,
+  assert.match(panelx, /const l2PickOptions = computed\(\(\) => \{[\s\S]{0,300}?filter\(\(u\) => !sameAccount\(u\.username, hide\)\)/,
     '候选要按 hidden submitter 过滤')
   assert.match(panelx, /l2PickHiddenSubmitter\.value = \(!user\.isAdmin && curSubmitter\.value\) \? curSubmitter\.value : ''/,
     '只在非管理员时剔除（管理员后端豁免）')

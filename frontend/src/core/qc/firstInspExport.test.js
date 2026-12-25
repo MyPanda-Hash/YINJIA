@@ -6,8 +6,8 @@
  *   ② 两层表头:第一级分组跨本组各列、第二级测试项目,左上角斜线格纵向合并两行;
  *   ③ 标准行取值与列同源;
  *   ④ 1#..8# 八个样品行,**可填范围按纸面黄格**(第十轮 2026-11-14:表观/脱粉 1#/2#、尺寸四项 3#/4#、
- *      跌落+挤压强度 5#/6#、压降/浊度 7#/8#),可填格落值、其余格写 `/`(与纸面同源);
- *      10 列 × 8 行 = 落值格最多 20 个、`/` 恰 60 个;
+ *      跌落+挤压强度 5#/6#、压降 7#/8#),可填格落值、其余格写 `/`(与纸面同源);
+ *      9 列 × 8 行 = 落值格最多 18 个、`/` 恰 54 个;
  *   ⑤ 相关要求逐条一行、横向合并;表尾 检验结果|检验人|审核人 **三段**都在
  *      (审核人 2026-10-18 补;**批准 2026-11-19 删** —— 本单 2026-11-09 起单级审批,纸面没有二级);
  *   ⑥ 所有合并区**都不越界**(行列号都在 aoa 范围内)。
@@ -17,7 +17,7 @@ import assert from 'node:assert/strict'
 import { buildFirstInspExport, BLANK } from './firstInspExport.js'
 import { columnsOf, groupsOf, DEFAULT_TEST_ITEMS, isFillableCell } from './firstInspCols.js'
 
-/** 按图纸的 10 列 + 长表明细造一份最简输入(与后端 FirstInspItems 的行键一致) */
+/** 按图纸的 9 列 + 长表明细造一份最简输入(与后端 FirstInspItems 的行键一致) */
 function fixture() {
   const items = []
   let no = 0
@@ -60,7 +60,7 @@ const build = (over = {}) => {
 test('① 大标题与副标题各占一行且横向合并全宽', () => {
   const { aoa, merges, marks } = build()
   const N = marks.colCount
-  assert.equal(N, 11, '1 个行标签列 + 图纸 10 个测试项目列')
+  assert.equal(N, 10, '1 个行标签列 + 图纸 9 个测试项目列')
   assert.equal(aoa[0][0], '炭棒成型车间首件检验记录表')
   assert.match(String(aoa[1][0]), /SJ-T-1/)
   assert.deepEqual(merges.find((m) => m.s.r === 0), { s: { r: 0, c: 0 }, e: { r: 0, c: N - 1 } })
@@ -74,18 +74,17 @@ test('② 两层表头:分组跨本组各列、测试项目逐个、左上角斜
   assert.equal(aoa[groupRow][1], '表观及脱粉')
   assert.equal(aoa[groupRow][3], '尺寸及重量')
   assert.equal(aoa[groupRow][7], '强度')
-  assert.equal(aoa[groupRow][9], '浊度及压降')
-  // 分组跨列:表观及脱粉 2 列、尺寸及重量 4 列、强度 2 列、浊度及压降 2 列
+  assert.equal(aoa[groupRow][9], '压降')
+  // 分组跨列:表观及脱粉 2 列、尺寸及重量 4 列、强度 2 列、压降 1 列
   const gm = (c) => merges.find((m) => m.s.r === groupRow && m.s.c === c)
   assert.deepEqual(gm(1), { s: { r: groupRow, c: 1 }, e: { r: groupRow, c: 2 } })
   assert.deepEqual(gm(3), { s: { r: groupRow, c: 3 }, e: { r: groupRow, c: 6 } })
   assert.deepEqual(gm(7), { s: { r: groupRow, c: 7 }, e: { r: groupRow, c: 8 } })
-  assert.deepEqual(gm(9), { s: { r: groupRow, c: 9 }, e: { r: groupRow, c: 10 } })
+  assert.equal(gm(9), undefined)
   // 第二级 = 测试项目(带单位的拼单位;**列名里已含单位的不再重复后缀**)
   assert.equal(aoa[itemRow][1], '炭棒表观状态')
   assert.equal(aoa[itemRow][3], '炭棒外径(mm)')
-  assert.equal(aoa[itemRow][9], '浊度NTU', '列名里已有 NTU ⇒ 不再写成 浊度NTU(NTU)')
-  assert.equal(aoa[itemRow][10], '压降kPa', '列名里已有 kPa ⇒ 不再写成 压降kPa(kPa)')
+  assert.equal(aoa[itemRow][9], '压降kPa', '列名里已有 kPa ⇒ 不再写成 压降kPa(kPa)')
   // 左上角纵跨两层表头
   assert.deepEqual(merges.find((m) => m.s.r === groupRow && m.s.c === 0 && m.e.r === itemRow),
     { s: { r: groupRow, c: 0 }, e: { r: itemRow, c: 0 } })
@@ -102,7 +101,7 @@ test('③ 标准行取自列对象;空标准照纸面写 `/`', () => {
   assert.equal(withStd.aoa[withStd.marks.stdRow][1], '外径:34.5±0.5')
 })
 
-test('④ 八个样品行:可填范围与纸面同源(黄格 20 / `/` 60)', () => {
+test('④ 八个样品行:可填范围与纸面同源(黄格 18 / `/` 54)', () => {
   const { items, columns } = fixture()
   const put = (key, sample, v) => {
     const row = items.find((r) => r['检验列'] === key && r['样品序号'] === `${sample}#`)
@@ -114,7 +113,7 @@ test('④ 八个样品行:可填范围与纸面同源(黄格 20 / `/` 60)', () =
   put('outer', 4, '34.4')
   put('drop', 5, '5')
   put('compress', 5, '12.0')
-  put('turbidity', 8, '1.1')
+  put('pressure', 8, '1.1')
   // 非可填格里塞了历史值:导出的纸上照纸面写 `/`(屏幕端另有只读回显,不吞数据是屏幕口径)
   put('appearance', 6, '历史值')
   put('outer', 1, '34.9')
@@ -137,15 +136,15 @@ test('④ 八个样品行:可填范围与纸面同源(黄格 20 / `/` 60)', () =
       }
     }
   }
-  assert.equal(fillable, 20, '10 列 × 2 行 = 20 个可填格')
-  assert.equal(blanks, 60, '10 列 × 8 行 − 20 = 60 个 `/`')
+  assert.equal(fillable, 18, '9 列 × 2 行 = 18 个可填格')
+  assert.equal(blanks, 54, '9 列 × 8 行 − 18 = 54 个 `/`')
   // 填进去的值落在**本列那两行**上
   assert.equal(rowOf(2)[idx('appearance')], '无粘模（均匀）')
   assert.equal(rowOf(3)[idx('outer')], '34.1')
   assert.equal(rowOf(4)[idx('outer')], '34.4')
   assert.equal(rowOf(5)[idx('drop')], '5')
   assert.equal(rowOf(5)[idx('compress')], '12.0')
-  assert.equal(rowOf(8)[idx('turbidity')], '1.1')
+  assert.equal(rowOf(8)[idx('pressure')], '1.1')
   // 可填但没填 = 空(不是 `/`);不可填即便有历史值也照纸面写 `/`
   assert.equal(rowOf(6)[idx('drop')], '', '跌落 6# 可填、未填 ⇒ 空白')
   assert.equal(rowOf(7)[idx('drop')], BLANK, '跌落 7# 是白格 ⇒ `/`')
@@ -162,18 +161,18 @@ test('⑤ 相关要求逐条一行且横向合并;表尾三段(检验结果|检�
   for (const r of marks.reqRows) {
     assert.ok(merges.some((m) => m.s.r === r && m.s.c === 0 && m.e.c === marks.colCount - 1), `第 ${r} 行要合并全宽`)
   }
-  // 表尾三段(2026-11-19 起三段:N=11 ⇒ base=3/rem=2,标签列 0/4/8,值格并到下一段之前)
+  // 表尾三段(2026-11-19 起三段:N=10 ⇒ base=3/rem=1,标签列 0/4/7,值格并到下一段之前)
   const foot = aoa[marks.footRow]
   assert.equal(foot[0], '检验结果')
   assert.equal(foot[1], '合格')
   assert.equal(foot[4], '检验人')
   assert.equal(foot[5], '张三')
-  assert.equal(foot[8], '审核人')
-  assert.equal(foot[9], '李四')
+  assert.equal(foot[7], '审核人')
+  assert.equal(foot[8], '李四')
   // 旧第四格「批准」必须彻底消失(连标签都不许出现)
   assert.ok(!foot.some((v) => String(v).includes('批准')), '表尾不该再出现「批准」')
-  // 三段的值格:1-3 / 5-7 / 9-10(段间不重叠)
-  for (const [s, e] of [[1, 3], [5, 7], [9, 10]]) {
+  // 三段的值格:1-3 / 5-6 / 8-9(段间不重叠)
+  for (const [s, e] of [[1, 3], [5, 6], [8, 9]]) {
     assert.ok(merges.some((m) => m.s.r === marks.footRow && m.s.c === s && m.e.c === e), `值格合并 ${s}-${e}`)
   }
 })
@@ -184,7 +183,7 @@ test('⑥ 所有合并区都在 aoa 范围内(不越界)', () => {
   for (const m of merges) {
     assert.ok(m.s.r >= 0 && m.e.r >= m.s.r && m.e.r < rows, `行越界: ${JSON.stringify(m)}`)
     assert.ok(m.s.c >= 0 && m.e.c >= m.s.c, `列倒挂: ${JSON.stringify(m)}`)
-    assert.ok(m.e.c <= (aoa[m.s.r] || []).length - 1 || m.e.c <= 10, `列越界: ${JSON.stringify(m)}`)
+    assert.ok(m.e.c <= (aoa[m.s.r] || []).length - 1 || m.e.c <= 9, `列越界: ${JSON.stringify(m)}`)
   }
 })
 
@@ -225,9 +224,9 @@ test('⑦ 自定义分组/自定义列:认不出列名 ⇒ 按分组兜底(未�
 
 test('⑦b 新增的勾选式列(改名成"表观状态"/"炭粉情况")也只 1#/2#,其余打 `/`', () => {
   for (const label of ['炭棒表观状态', '炭粉情况']) {
-    const cols = [{ key: 'extra', label, group: '浊度及压降', unit: '', standard: '/' }]
+    const cols = [{ key: 'extra', label, group: '压降', unit: '', standard: '/' }]
     const items = [1, 2, 3, 4, 5, 6, 7, 8].map((s) => ({
-      行类型: '样品', 样品序号: `${s}#`, 检验列: 'extra', 检验项目: label, 项目分组: '浊度及压降',
+      行类型: '样品', 样品序号: `${s}#`, 检验列: 'extra', 检验项目: label, 项目分组: '压降',
       标准: '', 实测数值: s <= 2 || s === 5 ? `v${s}` : '', 结果判断: '', 行号: s,
     }))
     const { aoa, marks } = buildFirstInspExport({ columns: cols, items, requirements: [] })

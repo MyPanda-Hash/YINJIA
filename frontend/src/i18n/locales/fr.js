@@ -1351,6 +1351,8 @@ export default {
     '委外发料单': 'Sortie sous-traitance',
     '生产加工单': 'Ordre de fabrication',
     '生产工单': 'Ordre de fabrication',
+    '未结案工单': 'Ordres de fabrication ouverts',
+    '已结案工单': 'Ordres de fabrication clôturés',
     '日期范围': 'Plage de dates',
     '确认排产': 'Confirmer la planification',
     '请选择生产线': 'Sélectionnez une ligne de production',

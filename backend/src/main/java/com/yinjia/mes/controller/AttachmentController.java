@@ -4,6 +4,7 @@ import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.AttachmentService;
 import com.yinjia.mes.service.DocPreviewService;
 import com.yinjia.mes.service.PagePanelRegistry;
+import com.yinjia.mes.service.MobilePageAccess;
 import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.SelfmadePhotoService;
 import org.springframework.core.io.FileSystemResource;
@@ -59,6 +60,7 @@ public class AttachmentController {
                                                  @RequestParam("docNo") String docNo,
                                                  @RequestParam("field") String field,
                                                  Authentication authentication) throws IOException {
+        requireAttachmentWrite(panelCode, "上传附件");
         return ApiResult.ok(service.upload(panelCode, docNo, field, file, currentUsername(authentication)));
     }
 
@@ -77,6 +79,7 @@ public class AttachmentController {
                                                  Authentication authentication) throws IOException {
         Object id = body.get("id");
         if (!(id instanceof Number n)) return ApiResult.fail(400, "id 无效");
+        requireAttachmentWrite(service.panelOf(n.longValue()), "删除附件");
         return ApiResult.ok(service.delete(n.longValue(), currentUsername(authentication)));
     }
 
@@ -130,6 +133,17 @@ public class AttachmentController {
             perms.requirePanelViewAny(panelCode, PagePanelRegistry.MOBILE_SELFMADE_PHOTO);
         } else {
             perms.requirePanelView(panelCode);
+        }
+    }
+
+    private void requireAttachmentWrite(String panelCode, String action) {
+        String code = panelCode.trim().toUpperCase(java.util.Locale.ROOT);
+        if ("RD_APPROVAL".equals(code) || "RD_PROD_INFO".equals(code)) perms.requireButton(code, "保存");
+        if (MobilePageAccess.check(perms, code, action)) return;
+        // 实验室附件没有手机页面标识时仍须校验对应电脑面板的编辑权。
+        if (java.util.Set.of("RD_SPIKE_WATER", "RD_EQUIP_USE", "RD_INSTR_USE").contains(code)) {
+            perms.requireAnyPerm(code, "可见", "view");
+            perms.requireAnyPerm(code, action, "add", "modify");
         }
     }
 

@@ -31,13 +31,10 @@ export const menuTree = [
         ],
       },
       // 2026-11-06 用户口径：「现在要加新面板，这个单独做一个二级目录：样品就在研发管理里面」
-      //   两张开发样品申请单（外部/内部）按《新系统-样品流程和相关表格式.xlsx》复刻。
       //   外部单走「申请→审核(刘磊)→确认(冯总)→制备→入样品仓库」，收费样品涉财务流程；
-      //   内部单走「申请→确认(刘磊)」，确认后进制备、申请人不能再改。
       {
         code: 'rdSample', title: '样品', icon: 'Box', children: [
           { code: 'rdSampleExt', title: '外部-开发样品', path: '/panelx/list/RD_SAMPLE_EXT', panelCode: 'RD_SAMPLE_EXT', icon: 'DocumentAdd', operationName: '申请样品' },
-          { code: 'rdSampleInt', title: '内部-开发样品', path: '/panelx/list/RD_SAMPLE_INT', panelCode: 'RD_SAMPLE_INT', icon: 'Document', operationName: '申请样品' },
           // 非开发样品申请单（2026-11-17 Excel #14）：
           //   「复制一份样品-外部开发样品单页面及入口，将名称改为外部-非开发样品申请单。
           //    1. 审批流程要求 销售有权限录单（刘磊或王光珍审核）
@@ -46,7 +43,7 @@ export const menuTree = [
           { code: 'rdSampleNonDev', title: '外部-非开发样品', path: '/panelx/list/RD_SAMPLE_ND', panelCode: 'RD_SAMPLE_ND', icon: 'DocumentAdd', operationName: '申请样品' },
           // 样品进度跟踪（2026-11-18 用户口径，Excel #9）:「设置类似产品文件列表的进度展示……
           //   销售填写申请单之后可到此列表查询样品进展,可以看到到几级审核了」。
-          //   页面级只读视图（/rd/sampleFlow,非 PanelxList 引擎列表）;panelCode 复用 RD_SAMPLE_EXT
+          //   页面级视图（/rd/sampleFlow,非 PanelxList 引擎列表）;panelCode 复用 RD_SAMPLE_EXT
           //   —— 权限就是那张单的查看权,省一条权限迁移。
           { code: 'rdSampleFlow', title: '样品进度跟踪', path: '/rd/sampleFlow', panelCode: 'RD_SAMPLE_EXT', icon: 'DataLine' },
         ],
@@ -444,15 +441,17 @@ export const menuTree = [
           { code: 'mobilePick', title: '仓库发料', path: '/panelx/list/MOBILE_PICK', panelCode: 'MOBILE_PICK', icon: 'ShoppingCart' },
           // 生产退料按已审核出库行核销。
           { code: 'mobileReturn', title: '生产退料', path: '/panelx/list/MOBILE_RETURN', panelCode: 'MOBILE_RETURN', icon: 'RefreshLeft' },
+          // 其他领料申请单独授权，按物料提交，不关联生产工单。
+          { code: 'mobileOtherPickCreate', title: '其他领料申请', path: '/panelx/list/MOBILE_OTHER_PICK_CREATE', panelCode: 'MOBILE_OTHER_PICK_CREATE', icon: 'EditPen' },
           // 其他领料 / 其他退料(2026-11-16 新增)。用户口径:「手机端再做一个其他领料和其他退料……
           //   都是直接扫物料二维码进行的。扫完几个二维码后,可以点提交。就生成了,之后重新扫就是另一个单据了」。
           //   · 其他领料 → 其他出库单 OTHER_OUT(扣库存;三问确认时用户勾的就是这条)
           //   · 其他退料 → 生产退料单 MATERIAL_RET,业务类型仍写「生产退料」
           //   · 两页共用 views/mobile/MobileOtherScan.vue,side 由路由 props 钉死;
-          //     菜单叶子挂**目标单据的面板码**(不是新开的页面码),所以角色的单据权限一变,入口跟着变。
+          //     菜单与单据独立授权，手机明细沿用本页权限。
           //   顺序:紧跟「生产领料」—— 先按工单领(主路径),再是随手领/随手退(补充路径)。
-          { code: 'mobileOtherPick', title: '其他领料', path: '/panelx/list/MOBILE_OTHER_PICK', panelCode: 'OTHER_OUT', icon: 'Upload' },
-          { code: 'mobileOtherRet', title: '其他退料', path: '/panelx/list/MOBILE_OTHER_RET', panelCode: 'MATERIAL_RET', icon: 'RefreshLeft' },
+          { code: 'mobileOtherPick', title: '其他领料', path: '/panelx/list/MOBILE_OTHER_PICK', panelCode: 'MOBILE_OTHER_PICK', icon: 'Upload' },
+          { code: 'mobileOtherRet', title: '其他退料', path: '/panelx/list/MOBILE_OTHER_RET', panelCode: 'MOBILE_OTHER_RET', icon: 'RefreshLeft' },
           // 扫码混料(2026-11-18 用户口径:「在手机扫码里面加一个扫码混料的面版。逻辑:扫工单码,带出一级BOM
           //   (就是物料清单,之前生产领料的是组装物料清单),逐项扫物料码,自动获取电子秤的数量……
           //   提交保存一笔,全部扫完,整单保存。保存后自动打印,并且保留单据,重新扫码后进入可以补打印。」)。
@@ -461,13 +460,12 @@ export const menuTree = [
           //   · **2026-12-06 口径变更**:手机端不再打混料报表 —— 提交只落库,然后直接跳半成品称重/打标页。
           // 位置:紧跟「其他退料」之后 —— 混料是首道工序,与其他扫码登记同属现场作业页。
           { code: 'mobileMixScan', title: '扫码混料', path: '/panelx/list/MOBILE_MIX_SCAN', panelCode: 'MIX_SCAN', icon: 'ScaleToOriginal' },
-          // 混料完成确认 / 混料记录扫码(2026-12-07 新增;与「扫码混料」同一张面板 MIX_SCAN,
-          // 不新增面板、不重发权限):
+          // 混料完成确认 / 混料记录扫码分别独立授权。
           //   · 混料完成确认:已提交 + 确认人为空的单列出来,点确认 → 确认人写成本账号(提交时不再写确认人);
           //   · 混料记录扫码:扫半成品标识卡二维码(物料编码|批次号|重量)→ 反查混料记录详情。
-          { code: 'mobileMixConfirm', title: '混料完成确认', path: '/panelx/list/MOBILE_MIX_CONFIRM', panelCode: 'MIX_SCAN', icon: 'Select' },
-          { code: 'mobileMixQuery', title: '混料记录扫码', path: '/panelx/list/MOBILE_MIX_QUERY', panelCode: 'MIX_SCAN', icon: 'Search' },
-          { code: 'mobileFrameLabel', title: '灌料打标', path: '/panelx/list/MOBILE_FRAME_LABEL', panelCode: 'SEMI_PRINT', icon: 'Printer' },
+          { code: 'mobileMixConfirm', title: '混料完成确认', path: '/panelx/list/MOBILE_MIX_CONFIRM', panelCode: 'MOBILE_MIX_CONFIRM', icon: 'Select' },
+          { code: 'mobileMixQuery', title: '混料记录扫码', path: '/panelx/list/MOBILE_MIX_QUERY', panelCode: 'MOBILE_MIX_QUERY', icon: 'Search' },
+          { code: 'mobileFrameLabel', title: '灌料打标', path: '/panelx/list/MOBILE_FRAME_LABEL', panelCode: 'MOBILE_FRAME_LABEL', icon: 'Printer' },
           // 半成品领料(2026-12-05 新增)。用户口径:
           //   「半成品领料:只要做一个记录就行,和其他领料一样,但是不用打印。只要扫码对应的二维码,
           //    就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」
@@ -476,7 +474,7 @@ export const menuTree = [
           //   · 「半成品打印」不再单独占一个菜单(2026-12-06 用户口径:「把扫码混料和半成品打印合并成
           //     扫码混料就行」):混料提交后自动进那一单的称重/打标页,补打从「扫码混料」页里的入口进
           //     (路由 /panelx/list/MOBILE_SEMI_PRINT|MOBILE_SEMI_PRINT/doc 仍然在,只是不在左栏菜单里)。
-          { code: 'mobileWoBomSheet', title: '工单物料表', path: '/panelx/list/MOBILE_WO_BOM_SHEET', panelCode: 'WO_BOM_SHEET', icon: 'Printer' },
+          { code: 'mobileWoBomSheet', title: '工单物料表', path: '/panelx/list/MOBILE_WO_BOM_SHEET', panelCode: 'MOBILE_WO_BOM_SHEET', icon: 'Printer' },
           { code: 'mobileSemiPick', title: '半成品领料', path: '/panelx/list/MOBILE_SEMI_PICK', panelCode: 'SEMI_PICK', icon: 'Box' },
           // 工序报工(2026-10-21 原样搬迁,页面逻辑一行不动):扫工单码 → 选工序 → 填完工数量 →
           //   提交即报工并审核;工序进度/当前工序由既有审核钩子推进。
@@ -498,18 +496,16 @@ export const menuTree = [
       //    字段,来保存手机拍照上传的文件。」)══
       // 三张 = 研发管理 › 测试记录 › 实验室使用记录表 里的**记录类**三张
       // (加标水配置记录表 / 设备使用登记表 / 仪器使用记录表;「测试申请单」是三页签的申请单据,不在本组)。
-      // 🔴 **面板码复用 PC 那三份**(RD_SPIKE_WATER / RD_EQUIP_USE / RD_INSTR_USE):
-      //    手机端存的就是同一张单(保存为草稿)⇒ 数据天然回填到电脑端同一面板,不需要第二条同步链;
-      //    权限行/译名/参照关系也一并沿用,不必新增 PagePanelRegistry 页面码。
+      // 手机与电脑共用单据数据，分别授权。
       //    地址走 /panelx/list/MOBILE_LAB_*(router 里三条静态路由,共用一个手机页组件)。
       {
         code: 'labMobile',
         title: '实验室记录手机登记',
         icon: 'Flask',
         children: [
-          { code: 'labMobSpikeWater', title: '加标水配置记录表', path: '/panelx/list/MOBILE_LAB_SPIKE_WATER', panelCode: 'RD_SPIKE_WATER', icon: 'Coin' },
-          { code: 'labMobEquipUse', title: '设备使用登记表', path: '/panelx/list/MOBILE_LAB_EQUIP_USE', panelCode: 'RD_EQUIP_USE', icon: 'Monitor' },
-          { code: 'labMobInstrUse', title: '仪器使用记录表', path: '/panelx/list/MOBILE_LAB_INSTR_USE', panelCode: 'RD_INSTR_USE', icon: 'Odometer' },
+          { code: 'labMobSpikeWater', title: '加标水配置记录表', path: '/panelx/list/MOBILE_LAB_SPIKE_WATER', panelCode: 'MOBILE_LAB_SPIKE_WATER', icon: 'Coin' },
+          { code: 'labMobEquipUse', title: '设备使用登记表', path: '/panelx/list/MOBILE_LAB_EQUIP_USE', panelCode: 'MOBILE_LAB_EQUIP_USE', icon: 'Monitor' },
+          { code: 'labMobInstrUse', title: '仪器使用记录表', path: '/panelx/list/MOBILE_LAB_INSTR_USE', panelCode: 'MOBILE_LAB_INSTR_USE', icon: 'Odometer' },
         ],
       },
       // ══ 自制料制程拍照(2026-12-05 新增)══
@@ -531,8 +527,8 @@ export const menuTree = [
       {
         code: 'mobileMoldQuality', title: '成型品质', icon: 'DocumentChecked',
         children: [
-          { code: 'mobileFirstInsp', title: '首件确认', path: '/panelx/list/MOBILE_FIRST_INSP', panelCode: 'QC_FIRST_INSP', icon: 'DocumentChecked' },
-          { code: 'mobileLinePatrol', title: '成型巡线', path: '/panelx/list/MOBILE_LINE_PATROL', panelCode: 'QC_LINE_PATROL', icon: 'Memo' },
+          { code: 'mobileFirstInsp', title: '首件确认', path: '/panelx/list/MOBILE_FIRST_INSP', panelCode: 'MOBILE_FIRST_INSP', icon: 'DocumentChecked' },
+          { code: 'mobileLinePatrol', title: '成型巡线', path: '/panelx/list/MOBILE_LINE_PATROL', panelCode: 'MOBILE_LINE_PATROL', icon: 'Memo' },
         ],
       },
     ],
@@ -572,9 +568,10 @@ export const menuTree = [
           // 原生产记录组的「生产加工单」菜单同步下线,单一入口。
           // 列表样式=工单排产·列表(2026-09-24,参考旧系统 ProSchedulingController 报表式:修改/结案/打印工单/打印工单_多个/打印领料单/批量调线+产线筛选+追溯);单据维护从行点修改进表单
           { code: 'manufactureOrder', title: '生产工单', path: '/prod/plan/workOrderList', panelCode: 'WORK_ORDER_LIST', icon: 'Document' },
+          { code: 'workOrderClosed', title: '已结案工单', path: '/prod/plan/workOrderClosed', panelCode: 'WORK_ORDER_LIST', icon: 'DocumentChecked' },
           // 工单物料表(2026-12-11,方案 docs/plans/2026-12-11-工单物料表扫码与打印-实施方案.md):
           //   按工单号查行 → 选一行 → 「组装」「混料」两页签预览 → 打印(A4 纵向,电脑本机出纸)。
-          //   放在「生产工单」之后:身份就是工单行,现场先找到工单、再打这张工单的物料表。
+          //   放在两张工单列表之后:现场先找到工单、再打这张工单的物料表。
           //   页面级虚拟面板 WO_BOM_SHEET(后端 PagePanelRegistry)。
           { code: 'woBomSheet', title: '工单物料表', path: '/prod/plan/woBomSheet', panelCode: 'WO_BOM_SHEET', icon: 'Printer' },
           // 生产工序进度看板(2026-11-08 用户口径:「生产工单进度需要做一个看板,方便直观查看工单各工序进度,
@@ -734,6 +731,7 @@ export const menuTree = [
           { code: 'qcInsp', title: '来料检验单（外部来料）', path: '/panelx/list/QC_INSP', icon: 'Search', panelCode: 'QC_INSP', operationName: '新增流程' },
           { code: 'qcInspRec', title: '检验数据记录（外部来料）', path: '/panelx/list/QC_INSP_REC', icon: 'Document', panelCode: 'QC_INSP_REC', operationName: '新增流程' },
           { code: 'qcCatalog', title: '待检验目录（外部来料）', path: '/panelx/list/QC_CATALOG', icon: 'Notebook', panelCode: 'QC_CATALOG' },
+          { code: 'qcSelfInsp', title: '来料检验单（自制）', path: '/panelx/list/QC_SELF_INSP', icon: 'Search', panelCode: 'QC_INSP', operationName: '新增流程' },
           { code: 'qcSelfInspRec', title: '检验数据记录（自制）', path: '/panelx/list/QC_SELF_INSP_REC', icon: 'Document', panelCode: 'QC_SELF_INSP_REC', operationName: '新增流程' },
           { code: 'qcSelfCatalog', title: '待检验目录（自制）', path: '/panelx/list/QC_SELF_CATALOG', icon: 'Notebook', panelCode: 'QC_SELF_CATALOG' },
         ],
@@ -859,6 +857,7 @@ export const menuTree = [
           // 页面级虚拟面板 INSP_SUMMARY(定义见后端 PagePanelRegistry)⇒ 专用路由 /qc/inspSummary,
           // 数据由 /api/px/inspSummary/summary 现算(只读),导出 Excel 在前端生成。
           { code: 'qcInspSummary', title: '样品检验汇总表', path: '/qc/inspSummary', icon: 'DataAnalysis', panelCode: 'INSP_SUMMARY' },
+          { code: 'qcSampleCode', title: '送样代码', path: '/panelx/list/SAMPLE_CODE', icon: 'Collection', panelCode: 'SAMPLE_CODE' },
         ],
       },
     ],

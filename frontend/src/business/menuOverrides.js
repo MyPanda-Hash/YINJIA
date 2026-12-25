@@ -46,6 +46,12 @@ export function applyMenuOverrides(baseTree, rows) {
     const code = String(r.menuCode ?? '').trim()
     if (code) rowByCode.set(code, r)
   }
+  // 旧快照只有「生产工单」。共用它的位置和显隐，让两个入口相邻；单独设计过则尊重各自配置。
+  const orders = rowByCode.get('manufactureOrder')
+  if (orders && !rowByCode.has('workOrderClosed')) {
+    const { parentCode, seq, hidden } = orders
+    rowByCode.set('workOrderClosed', { parentCode, seq, hidden })
+  }
 
   // ① 基线节点 → 骨架(数据键原样克隆,children 稍后重建)
   const nodes = new Map() // code -> { node, parentCode, order, isNew }

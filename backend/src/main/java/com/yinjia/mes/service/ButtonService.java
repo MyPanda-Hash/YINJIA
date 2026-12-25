@@ -139,6 +139,8 @@ public class ButtonService {
     private final QcAbnormalOrders abnormalOrders;
     private final MaterialSubstituteService substitutes;
     private final ProductBomApprovalService productBomApprovals;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ProductDraftRecovery productRecovery;
     /** 生单现存量(2026-12-15 方案 A):采购入库单自动生单时按 kucun.yl 汇总回填「现存量」 */
     private final StockOnHandService stockOnHand;
 
@@ -243,16 +245,25 @@ public class ButtonService {
         PanelRegistry.PanelDef def = registry.panel(panelCode);
         if ("FINISH_BIN".equals(def.code()) && !"刷新".equals(buttonName))
             throw new IllegalArgumentException("成品作业记录只读");
-        // PanelxList.directAdd 用空表单建占位草稿，engine 把「保存」映射为「提交」。
-        // 仅兼容这个空载荷。已有单号或填过内容的提交仍要校验客户并正常取号、送审。
-        if ("RD_APPROVAL".equals(def.code()) && "提交".equals(buttonName)
-                && formData != null && formData.isEmpty()) buttonName = "新增";
-        return switch (buttonName == null ? "" : buttonName) {
+        // 旧页面打开菜单时会自动发一次空表单提交。拒绝它，防止占用单号或误送审。
+        if (DocEditService.applies(def.code()) && ("提交".equals(buttonName) || "保存".equals(buttonName))
+                && (formData == null || formData.isEmpty()))
+            throw new IllegalArgumentException("请刷新页面后再填写单据");
+        var transition = DocEditService.beforeTransition(jdbc, def.code(), buttonName, formData, currentUserName());
+        Map<String,Object> output = switch (buttonName == null ? "" : buttonName) {
             case "刷新" -> new HashMap<>();
             // buttonParam 透传:档案面板保存需客户端声明「本次提交是否覆盖整档」——
             // 见 saveArchive 的误删护栏(2026-10-03:商品面板带筛选保存一次软删 3873 行)。
             case "保存", "提交", "保存新增" -> save(def, formData == null ? new HashMap<>() : formData, true, buttonParam);
-            case "保存为草稿" -> save(def, formData == null ? new HashMap<>() : formData, false, buttonParam);
+            case "保存为草稿" -> {
+                var input = formData == null ? new HashMap<String, Object>() : formData;
+                if ("RD_PROD_INFO".equals(def.code()) && productRecovery != null) {
+                    var recovered = productRecovery.recover(def, currentUserName(), input,
+                            data -> save(def, data, false, buttonParam));
+                    if (recovered != null) yield recovered;
+                }
+                yield save(def, input, false, buttonParam);
+            }
             case "新增流程", "新增" -> save(def, formData == null ? new HashMap<>() : formData, false, buttonParam);
             // 复制单据(2026-11-23 用户口径):把**当前选中的那张单**整单复制成一张**新草稿**,
             //   单号按新单规则重新取(绝不照搬源单号)。动作名用「复制单据」而不是列表页通用的
@@ -289,13 +300,6 @@ public class ButtonService {
             //   归档后**免申请、免再审批**的直接修改:进入修改态(留痕开始) → 保存修改(落库+再归档+diff收尾)。
             case "修改单据" -> openDirectModify(def, formData);
             case "保存修改" -> saveDirectModify(def, formData);
-            // 内部开发样品申请单「整单归档」(2026-11-17 Excel #4 用户口径):
-            //   「每月进行点击归档按钮对该单据进行归档，归档后所有人不得修改（除管理员撤销归档）」
-            //   归档 = markArchived（archived='Y'）⇒ 状态变「已归档」⇒ draftEditable 为假，
-            //   行级编辑（applySampleIntRowRules 只在草稿路径生效）随之全部关闭。
-            //   撤销 = 管理员专属，archived='N' 回到草稿，全月的人都能继续在自己行上补录。
-            case "归档" -> archiveSampleMonth(def, formData);
-            case "撤销归档" -> unarchiveSampleMonth(def, formData);
             // 产品变更申请单:会签子流程(发起人勾「需会签」+选会签人 → 全部通过才进审核,2026-09-21)
             case "提交会签" -> submitSignoff(def, formData);
             case "会签通过" -> signoffApprove(def, formData);
@@ -373,6 +377,8 @@ public class ButtonService {
             case "删除记录" -> deleteCatalogRow(def, formData);
             default -> throw new IllegalStateException("未定义按钮规则：" + buttonName + "（可在 ButtonService 扩展）");
         };
+        if (transition != null) transition.finishTransition(jdbc, currentUserName());
+        return output;
     }
 
     // ============ 检验目录联动(QC_CATALOG,2026-09-22 用户口径) ============
@@ -397,27 +403,27 @@ public class ButtonService {
      */
     private Map<String, Object> completeCatalogRow(PanelRegistry.PanelDef def, Map<String, Object> formData,
                                                    Map<String, Object> buttonParam) {
-        if (!QcCatalogService.CATALOG_PANEL.equals(def.code())) throw new IllegalStateException("该按钮仅待检验目录可用");
         Long id = catalogRowId(formData, buttonParam);
-        Map<String, Object> row = jdbc.queryForMap("SELECT 检验单号, 检验数据记录单号 FROM qc_catalog_detail WHERE id=?", id);
+        Map<String, Object> row = qcCatalog.requireRow(def.code(), id);
         String inspNo = row.get("检验单号") == null ? "" : String.valueOf(row.get("检验单号"));
         String recNo = row.get("检验数据记录单号") == null ? "" : String.valueOf(row.get("检验数据记录单号"));
         String inspStatus = inspNo.isBlank() ? "无关联检验单" : String.valueOf(docStatusOf(QcCatalogService.INSP_PANEL, inspNo).get("status"));
-        String recStatus = recNo.isBlank() ? "无关联检验数据记录" : String.valueOf(docStatusOf(QcCatalogService.REC_PANEL, recNo).get("status"));
+        String recStatus = recNo.isBlank() ? "无关联检验数据记录" : String.valueOf(docStatusOf(QcCatalogService.recordPanel(def.code()), recNo).get("status"));
         String qualified = formData == null || formData.get("是否合格") == null ? "" : String.valueOf(formData.get("是否合格"));
         return qcCatalog.completeRow(id, inspStatus, recStatus, qualified, currentUserName());
     }
 
     /** 目录行「修改」:已完成 → 正在检验中(回弹)+ 写修改记录 */
     private Map<String, Object> reopenCatalogRow(PanelRegistry.PanelDef def, Map<String, Object> formData) {
-        if (!QcCatalogService.CATALOG_PANEL.equals(def.code())) throw new IllegalStateException("该按钮仅待检验目录可用");
-        return qcCatalog.reopenRow(docNoOf(formData), catalogRowId(formData, null), currentUserName());
+        Long id = catalogRowId(formData, null);
+        var row = qcCatalog.requireRow(def.code(), id);
+        return qcCatalog.reopenRow(str(row.get("单据编号")), id, currentUserName());
     }
 
     /** 目录行「删除记录」:挂靠单据还在时拒绝(提示先删除),否则软删该行 */
     private Map<String, Object> deleteCatalogRow(PanelRegistry.PanelDef def, Map<String, Object> formData) {
-        if (!QcCatalogService.CATALOG_PANEL.equals(def.code())) throw new IllegalStateException("该按钮仅待检验目录可用");
         Long id = catalogRowId(formData, null);
+        qcCatalog.requireRow(def.code(), id);
         int n = qcCatalog.deleteRow(id, currentUserName());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("id", id);
@@ -442,6 +448,8 @@ public class ButtonService {
         Map<String, Object> body = new LinkedHashMap<>(formData == null ? Map.of() : formData);
         Object detailObj = body.remove("detail");
         Object noObj = body.remove("编号");
+        // 进度仅由独立端点按提交账号更新，普通保存也不能把旧页面的进度写回。
+        if (SAMPLE_SIGN_TABLES.containsKey(def.code())) body.remove("进度描述");
         body.remove("单据状态");
         body.remove("创建时间");
         body.remove("更新时间");
@@ -547,9 +555,11 @@ public class ButtonService {
         // 检验数据记录（自制）(2026-12-04,契约见 _scratch/selfmade-insp-20261204/SPEC.md §3.4):
         //   ① 数量口径前端已拦一次,这里**硬校验**一次 —— 接口直连/旧页面也拦得住;
         //   ② 「入库单号 / 不合格品处理单号 / 来源单号」三个键只由**后端链路**写
-        //      (出单服务 SelfmadeInspService 建记录、审批钩子回填下游单号),保存入参一律剥离 ——
+        //      (采购检验单生成报告、审批钩子回填下游单号),保存入参一律剥离 ——
         //      否则前端旧缓存/直连接口就能改掉链路锚点,改完再也找不到下游单(与 RD_PROD_INFO 两级签核同理)。
+        SelfPurchase.checkSave(jdbc, def.code(), no, body);
         if ("QC_SELF_INSP_REC".equals(def.code())) {
+            SelfPurchase.protectReport(jdbc, no, body);
             body.remove("入库单号");
             body.remove("不合格品处理单号");
             body.remove("来源单号");
@@ -579,6 +589,20 @@ public class ButtonService {
      * 前端算错/绕过界面填大数会让那张入库单凭空多出库存。
      */
     private static void ensureSelfmadeInspQtyOk(Map<String, Object> body) {
+        // 纸面是文本框。审核前自动保存时先解析，再参与数量校验，防止通用数值转换把非空文本写成 NULL。
+        for (String field : java.util.List.of("送检数量", "合格数量", "不合格数量")) {
+            Object raw = body.get(field);
+            if (raw == null || raw.toString().isBlank()) continue;
+            String value = raw.toString().strip().replaceFirst("(?i)kg$", "").strip();
+            if (!value.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)")) {
+                throw new IllegalStateException("「" + field + "」格式错误，请填写数字或带 kg 的数量，例如 80kg");
+            }
+            BigDecimal qty = new BigDecimal(value).stripTrailingZeros();
+            if (qty.scale() > 4 || qty.precision() - qty.scale() > 14) {
+                throw new IllegalStateException("「" + field + "」最多允许 14 位整数和 4 位小数");
+            }
+            body.put(field, qty.setScale(Math.max(0, qty.scale())));
+        }
         BigDecimal pass = decimalOf(body.get("合格数量"));
         BigDecimal fail = decimalOf(body.get("不合格数量"));
         BigDecimal send = decimalOf(body.get("送检数量"));
@@ -698,7 +722,15 @@ public class ButtonService {
     /** 单据保存(外部入口):systemDraft=false —— 用户操作,门禁全过 */
     private Map<String, Object> saveDoc(PanelRegistry.PanelDef def, Map<String, Object> head,
                                         List<Map<String, Object>> items, String no, String user, boolean markSaved) {
-        return saveDoc(def, head, items, no, user, markSaved, false);
+        // 不同单号也可能在同一时刻填写同一个产品编号/客户，先串行分配编号，再锁具体单据。
+        // 样品单同首字母共享流水，新增和草稿改号必须在读取号池、锁定表头前取得同一事务锁。
+        if (DocEditService.applies(def.code()) || USER_DAY_SEQ_PANELS.contains(def.code())) lockRdNumbers(def.code());
+        var prior = DocEditService.beforeSave(jdbc, def.code(), no, user);
+        var saved = saveDoc(def, head, items, no, user, markSaved, false);
+        if (MoldInspectionOrders.PATROL.equals(def.code()))
+            saved.put("巡线版本", PatrolDay.version(jdbc, String.valueOf(saved.get("编号"))));
+        DocEditService.afterSave(jdbc, def.code(), prior, user, saved);
+        return saved;
     }
 
     /**
@@ -735,6 +767,12 @@ public class ButtonService {
         boolean needDept = !label.isEmpty() && def.byLabel(label) != null && blankSafe(head.get(label)).isEmpty();
         boolean needCode = "OTHER_OUT".equals(panel) && def.byLabel("部门编码") != null
                 && blankSafe(head.get("部门编码")).isEmpty();
+        // 仓库可代其他部门发料。显式领料部门只按该部门查金蝶编码，不能回填经手人的部门。
+        if (needCode && !needDept) {
+            String selected = bsDeptCodeOfName(blankSafe(head.get("部门")));
+            if (!selected.isEmpty()) head.put("部门编码", selected);
+            needCode = false;
+        }
         // 人:2026-12-01 用户口径「这个名字要对齐,生产退料和其他退料来的不一样」——
         //   同一列里既有账号(jxg)又有姓名(蒋小刚)。统一写**姓名**;「经手人编码」写员工档案编码。
         boolean needPickPerson = def.byLabel("领用人") != null && blankSafe(head.get("领用人")).isEmpty();
@@ -858,213 +896,9 @@ public class ButtonService {
         }
     }
 
-    /**
-     * 内部开发样品申请单的行级归属规则(2026-11-06)。
-     *
-     * <p>口径(用户原话):「谁填写的申请人就是谁,每个人只能改自己作为申请人的行数据,点击保存之后申请人就
-     * 不能改了,只能由有更改权限的人来改,这个权限写进组织架构对应面板里面;每一行数据就像一张独立的单据一样,
-     * 保存修改状态是不互通的。」</p>
-     *
-     * <p>为什么在落库前**改写 items** 而不是拒绝整单:一张单里有多人各自的行,一个人保存时如果用整单校验,
-     * 别人的行会把整单打回;这里改成"只动自己的行,别人的行原样回写",既保住内容也保住行不被缺席软删。</p>
-     */
-    /**
-     * 内部开发样品申请单「整单归档」（2026-11-17 用户口径，Excel #4）。
-     *
-     * <p>用户原话：「每月进行点击归档按钮对该单据进行归档，归档后所有人不得修改
-     * （除管理员撤销归档）」。</p>
-     *
-     * <p>为什么放在按钮层而不是保存时自动流转：这张单是**月内共享**的 ——
-     * 一个月一张总单，各人在下面加自己的行。若保存即归档，第一个保存的人就把全月锁死了。
-     * 故归档必须是**显式动作**，由文档管理员在月末点。</p>
-     *
-     * @return { 编号, 状态, 归档:true }
-     */
-    private Map<String, Object> archiveSampleMonth(PanelRegistry.PanelDef def, Map<String, Object> formData) {
-        if (!"RD_SAMPLE_INT".equals(def.code()))
-            throw new IllegalArgumentException("该面板不支持归档操作：" + def.code());
-        String no = docNoOf(formData, def);
-        if (no == null || no.isBlank()) throw new IllegalArgumentException("缺少单据编号");
-        ensureSampleMonthDoc(def, no);
-        // 已归档再点 = 幂等返回，不报错（用户连点两次不该看到红字）
-        String cur = sampleArchivedFlag(def, no);
-        if (!"Y".equals(cur)) markArchived(def.code(), no, currentUserName());
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("编号", no);
-        out.put("状态", "已归档");
-        out.put("归档", true);
-        return out;
-    }
-
-    /**
-     * 撤销归档（管理员专属）。
-     *
-     * <p>用户口径：「归档后所有人不得修改（**除管理员撤销归档**）」。
-     * 撤销后 archived='N'，状态回到「草稿」，全月的人又能各自补录自己的行。</p>
-     */
-    private Map<String, Object> unarchiveSampleMonth(PanelRegistry.PanelDef def, Map<String, Object> formData) {
-        if (!"RD_SAMPLE_INT".equals(def.code()))
-            throw new IllegalArgumentException("该面板不支持撤销归档：" + def.code());
-        if (!isAdminUser(currentUserName()))
-            throw new org.springframework.security.access.AccessDeniedException("撤销归档仅管理员可操作");
-        String no = docNoOf(formData, def);
-        if (no == null || no.isBlank()) throw new IllegalArgumentException("缺少单据编号");
-        ensureSampleMonthDoc(def, no);
-        // ⚠ 必须**连 shr/shsj 一起清**：markArchived 归档时会写 shr（文控口径：归档即视为审核），
-        //   若只清 archived，状态会退到「已审核」—— 而"已审核"同样是锁定态（draftEditable=false），
-        //   用户撤销归档后仍然加不了行，等于没撤销（2026-11-17 实测踩到）。
-        //   本单的语义是「月内共享草稿 → 月末归档」，没有独立审核环节 ⇒ 撤销即回草稿。
-        jdbc.update("UPDATE yj_doc_status SET archived = 'N', archived_at = NULL, "
-                + "shr = NULL, shsj = NULL, update_at = GETDATE() "
-                + "WHERE panel_code = ? AND doc_no = ?", def.code(), no);
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("编号", no);
-        out.put("状态", "草稿");
-        out.put("归档", false);
-        return out;
-    }
-
-    /** 从 formData 取单号（兼容 head / 顶层 / 编号 三种拿法） */
-    private String docNoOf(Map<String, Object> formData, PanelRegistry.PanelDef def) {
-        if (formData == null) return null;
-        Object v = formData.get(def.groupCol());
-        if (v == null || String.valueOf(v).isBlank()) v = formData.get("单据编号");
-        if (v == null || String.valueOf(v).isBlank()) v = formData.get("编号");
-        return v == null ? null : String.valueOf(v).trim();
-    }
-
-    /** 单据状态标签（复用归档位即可：已归档 / 已审核 / 草稿）——仅用于「新增」复用时的回显 */
-    private String sampleStatusLabelOf(PanelRegistry.PanelDef def, String no) {
-        try {
-            java.util.List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT ISNULL(archived,'N') AS a, shr FROM yj_doc_status WHERE panel_code = ? AND doc_no = ?",
-                    def.code(), no);
-            if (rows.isEmpty()) return "草稿";
-            Map<String, Object> r = rows.get(0);
-            if ("Y".equals(blankSafe(r.get("a")))) return "已归档";
-            if (r.get("shr") != null && !blankSafe(r.get("shr")).isEmpty()) return "已审核";
-            return "草稿";
-        } catch (Exception e) {
-            return "草稿";
-        }
-    }
-
-    /** 该单是否已归档（yj_doc_status.archived） */
-    private String sampleArchivedFlag(PanelRegistry.PanelDef def, String no) {
-        java.util.List<String> rows = jdbc.queryForList(
-                "SELECT ISNULL(archived,'N') FROM yj_doc_status WHERE panel_code = ? AND doc_no = ?",
-                String.class, def.code(), no);
-        return rows.isEmpty() ? "N" : rows.get(0);
-    }
-
-    /** 单号必须真实存在于头表，否则拒绝（防跨面板/伪造单号调用） */
-    private void ensureSampleMonthDoc(PanelRegistry.PanelDef def, String no) {
-        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM " + def.headTable()
-                + " WHERE " + def.groupCol() + " = ? AND ISNULL(asp_cancel,'N') <> 'Y'", Integer.class, no);
-        if (n == null || n == 0) throw new IllegalArgumentException("单据不存在：" + no);
-    }
-
-    /**
-     * A1「每月一张单」：找当月那张内部样品单，找到就复用，不新建。
-     *
-     * <p>用户口径（2026-11-17 Excel #4）：「按每月1张申请单，每个人在下面进行新增」。</p>
-     *
-     * <p>判据用**单号里的年月**（`SPN-YYYY-MM-NNNN`）而不是「单据日期」：
-     * 实测头表 单据日期 常为 null（SPN-2026-11-0004/0005 都是空），拿它筛会漏。
-     * 单号由 formNoService 按 prefix+年月生成，所以它才是可靠的月份键。</p>
-     *
-     * <p>已归档的当月单也会被复用 —— 复用是为了让用户继续看到那张单，
-     * 而不是给他建第二张；归档态下他改不了内容，只能请管理员撤销归档。
-     * 这比"归档后又悄悄建一张"更符合"每月一张"的口径。</p>
-     *
-     * @return 当月单号；没有则 null
-     */
-    private String findSampleMonthDoc(PanelRegistry.PanelDef def) {
-        String ym = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM"));
-        String prefix = def.prefix() == null ? "" : def.prefix();
-        java.util.List<String> rows = jdbc.queryForList(
-                "SELECT TOP 1 " + def.groupCol() + " FROM " + def.headTable()
-                        + " WHERE " + def.groupCol() + " LIKE ? AND ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " ORDER BY id DESC",
-                String.class, prefix + "-" + ym + "-%");
-        return rows.isEmpty() ? null : rows.get(0);
-    }
-
-    private java.util.Set<String> applySampleIntRowRules(PanelRegistry.PanelDef def, List<Map<String, Object>> items,
-                                                    String no, String actor) {
-        java.util.Set<String> none = java.util.Set.of();
-        if (!"RD_SAMPLE_INT".equals(def.code()) || items == null || items.isEmpty()) return none;
-        boolean canOthers = canEditOtherRows(def.code(), actor);
-        String me = realNameOf(actor);
-        Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
-        for (Map<String, Object> r : jdbc.queryForList(
-                "SELECT * FROM " + def.lineTable() + " WHERE " + def.groupCol() + " = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no)) {
-            byId.put(String.valueOf(r.get("id")), r);
-        }
-        // 列名 → 字段标签(用库里原值覆盖 items 时按标签回填)
-        Map<String, String> colToLabel = new LinkedHashMap<>();
-        for (PanelRegistry.FieldDef f : def.fieldsAt("detail")) {
-            if (f.col() != null) colToLabel.put(f.col(), f.label());
-        }
-        for (Map<String, Object> it : items) {
-            Object idRaw = it.get("id");
-            Map<String, Object> stored = idRaw == null || String.valueOf(idRaw).isBlank()
-                    ? null : byId.get(String.valueOf(idRaw));
-            if (stored == null) {
-                if (!canOthers) it.put("申请人", me);
-                continue;
-            }
-            Object ownerRaw = stored.get("申请人");
-            String owner = ownerRaw == null ? "" : String.valueOf(ownerRaw).trim();
-            if (owner.isEmpty()) {
-                if (!canOthers) it.put("申请人", me);
-                continue;
-            }
-            if (!canOthers && !owner.equals(me)) {
-                for (Map.Entry<String, String> e : colToLabel.entrySet()) {
-                    if (stored.containsKey(e.getKey())) it.put(e.getValue(), stored.get(e.getKey()));
-                }
-                continue;
-            }
-            if (!canOthers) it.put("申请人", owner);
-        }
-        // 缺席=删除的兜底:别人的行不在本次载荷里也必须保留(行级保存状态不互通)。
-        // 做法是给 softDeleteMissing 一个"额外保留 id 集合",**不能**把别人的行补进 items ——
-        // 那样会撞必填校验(实测:补进来的行缺 炭棒尺寸,整单被 400 打回)。
-        java.util.Set<String> protect = new java.util.LinkedHashSet<>();
-        java.util.Set<String> submitted = new java.util.HashSet<>();
-        for (Map<String, Object> it : items) {
-            Object id = it.get("id");
-            if (id != null && !String.valueOf(id).isBlank()) submitted.add(String.valueOf(id));
-        }
-        for (Map.Entry<String, Map<String, Object>> e : byId.entrySet()) {
-            if (submitted.contains(e.getKey())) continue;
-            Object ownerRaw = e.getValue().get("申请人");
-            String owner = ownerRaw == null ? "" : String.valueOf(ownerRaw).trim();
-            if (!owner.isEmpty() && !owner.equals(me) && !canOthers) protect.add(e.getKey());
-        }
-        return protect;
-    }
-
-    /**
-     * 更新样品单「进度描述」(2026-11-11 用户口径)。
-     *
-     * <p>原话:「那个只是像图片的一样加一个进度描述的字段列，由提交人实时去更新状态，
-     * <b>这个字段不受归档约束</b>，但是也是<b>只能谁提交的谁来修改</b>」；
-     * 追问「归档后连 edit_others 也不能改？」→ 答「<b>只锁申请人</b>」。</p>
-     *
-     * <p>为什么单开一条窄接口、不塞进 saveDoc:saveDoc 的闸门是 draftEditable（草稿/修改中才可写），
-     * 而进度描述明确"不受归档约束" —— 归进常规保存会让它在归档后一起被锁死。
-     * 这条路径只做三件事:① 认出这是哪张单/哪一行;② 校验当前登录人就是该行(该单)的申请人;
-     * ③ 只 UPDATE 进度描述这一列。**不碰**归档态、不碰其它字段、不触发审批流。</p>
-     *
-     * <p>外部单(RD_SAMPLE_EXT):一张单 = 一个样品 ⇒ 归属看头表 asp_user1(创建人)，
-     * 也接受纸面「申请」署名里的姓名(申请人可能是代录)。</p>
-     * <p>内部单(RD_SAMPLE_INT):一单多行、行各归其主 ⇒ 归属看**该明细行的「申请人」**。</p>
-     *
-     * @return 更新后的进度描述
-     */
-    public String updateSampleProgress(String panelCode, String docNo, Object rowId, String text) {
+    /** 进度归属与列表一致。锁住状态和单头直至写入结束，避免并发撤回或重新提交后沿用旧权限。 */
+    @Transactional
+    public String updateSampleProgress(String panelCode, String docNo, String text) {
         String actor = currentUserName();
         if (panelCode == null || docNo == null || docNo.isBlank())
             throw new IllegalArgumentException("缺少单据编号");
@@ -1072,61 +906,29 @@ public class ButtonService {
         if (val.length() > 500) val = val.substring(0, 500);
         PanelRegistry.PanelDef def = registry.panel(panelCode);
         if (def == null) throw new IllegalArgumentException("未知面板：" + panelCode);
-        String me = actor;
-        String myName = realNameOf(actor);
-
-        if ("RD_SAMPLE_INT".equals(panelCode)) {
-            // 行级归属:必须是这一行的申请人本人
-            if (rowId == null || String.valueOf(rowId).isBlank())
-                throw new IllegalArgumentException("内部样品单需要指定行(id)");
-            List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT id, 申请人 FROM " + def.lineTable()
-                            + " WHERE id = ? AND " + def.groupCol() + " = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
-                    rowId, docNo);
-            if (rows.isEmpty()) throw new IllegalArgumentException("明细行不存在或已删除：" + rowId);
-            String owner = blankSafe(rows.get(0).get("申请人"));
-            // 申请人格存的是「姓名/日期」这种署名串，取斜杠前的姓名比对
-            String ownerName = owner.contains("/") ? owner.substring(0, owner.indexOf('/')).trim() : owner;
-            if (!owner.isEmpty() && !ownerName.equals(myName) && !ownerName.equals(me))
+        if ("RD_SAMPLE_EXT".equals(panelCode) || "RD_SAMPLE_ND".equals(panelCode)) {
+            SampleProgressOwner viewer = queryService.sampleProgressViewer(panelCode, actor);
+            List<Object> args = new java.util.ArrayList<>(List.of(panelCode, panelCode, docNo));
+            String scope = queryService.sampleProgressScope(panelCode, actor, args);
+            List<Boolean> rows = jdbc.query("SELECT " + SampleProgressOwner.COLUMNS
+                    + ", s.approve_node FROM " + def.headTable() + " h WITH (UPDLOCK,HOLDLOCK)"
+                    + " LEFT JOIN yj_doc_status s WITH (UPDLOCK,HOLDLOCK)"
+                    + " ON s.panel_code = ? AND s.doc_no = h.[单据编号] "
+                    + SampleProgressOwner.TRAIL
+                    + " WHERE h.[单据编号] = ? AND ISNULL(h.asp_cancel,'N') <> 'Y'"
+                    + " AND ISNULL(s.canceled,'N') <> 'Y'" + scope,
+                    (rs, i) -> viewer.canEdit(rs, QueryService.sampleProgressStatus(panelCode, rs)), args.toArray());
+            if (rows.size() != 1 || !rows.get(0))
                 throw new org.springframework.security.access.AccessDeniedException(
-                        "只能修改自己提交的样品进度（该行申请人是 " + ownerName + "）");
-            jdbc.update("UPDATE " + def.lineTable() + " SET 进度描述 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
-                    + " WHERE id = ? AND " + def.groupCol() + " = ?", val, actor, rowId, docNo);
-            return val;
-        }
-
-        if ("RD_SAMPLE_EXT".equals(panelCode)) {
-            List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT asp_user1, 申请 FROM " + def.headTable()
-                            + " WHERE " + def.groupCol() + " = ? AND ISNULL(asp_cancel,'N') <> 'Y'", docNo);
-            if (rows.isEmpty()) throw new IllegalArgumentException("单据不存在：" + docNo);
-            String ownerAcct = blankSafe(rows.get(0).get("asp_user1"));
-            String sign = blankSafe(rows.get(0).get("申请"));
-            String signName = sign.contains("/") ? sign.substring(0, sign.indexOf('/')).trim() : sign;
-            boolean mine = ownerAcct.equals(me) || signName.equals(myName);
-            if (!mine)
-                throw new org.springframework.security.access.AccessDeniedException(
-                        "只能修改自己提交的样品进度（该单申请人是 " + (signName.isEmpty() ? ownerAcct : signName) + "）");
-            jdbc.update("UPDATE " + def.headTable() + " SET 进度描述 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
-                    + " WHERE " + def.groupCol() + " = ?", val, actor, docNo);
+                        "无权修改此样品单的进度，请刷新后重试");
+            String progress = def.byLabel("进度描述").col();
+            int updated = jdbc.update("UPDATE " + def.headTable() + " SET [" + progress + "] = ?, asp_user2 = ?, asp_time2 = GETDATE()"
+                    + " WHERE " + def.groupCol() + " = ? AND ISNULL(asp_cancel,'N') <> 'Y'", val, actor, docNo);
+            if (updated != 1) throw new IllegalStateException("样品单状态已变化，请刷新后重试");
             return val;
         }
 
         throw new IllegalArgumentException("该面板没有进度描述：" + panelCode);
-    }
-
-    /** 当前账号在该面板是否持有「改他人行」(edit_others)词 —— 管理员恒有 */
-    private boolean canEditOtherRows(String panelCode, String actor) {
-        if (isAdminUser(actor)) return true;
-        try {
-            Integer n = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM yj_user u JOIN yj_role_panel rp ON rp.role_id = u.role_id"
-                            + " WHERE u.username = ? AND rp.panel_code = ? AND rp.perms LIKE '%edit_others%'",
-                    Integer.class, actor, panelCode);
-            return n != null && n > 0;
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     /** 表头「单据日期」→ LocalDate(取不到或格式不符则用今天;日期列可能是 date 或 文本两种口径)。 */
@@ -1142,8 +944,17 @@ public class ButtonService {
     private Map<String, Object> saveDoc(PanelRegistry.PanelDef def, Map<String, Object> head,
                                         List<Map<String, Object>> items, String no, String user,
                                         boolean markSaved, boolean systemDraft) {
-        if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
         if ("QC_SCY".equals(def.code())) abnormalOrders.validate(head);
+        if (MoldInspectionOrders.PATROL.equals(def.code())) {
+            if (no == null) {
+                String existing = PatrolDay.prepareCreate(jdbc, head, items);
+                if (!existing.isEmpty()) {
+                    var opened = result(existing, String.valueOf(docStatusOf(def.code(), existing).get("status")));
+                    opened.put("已存在", true);
+                    return opened;
+                }
+            } else PatrolDay.guardSave(jdbc, no, head, items);
+        }
         // 分发自动建草稿与手工保存共用，带入的客户名称也要写到封面字段。
         if ("RD_SPEC_DOC".equals(def.code())) SpecCover.fillCustomerProject(head);
         no = draftNumbers.adopt(def, head, items, no, user,
@@ -1182,30 +993,9 @@ public class ButtonService {
         // 都会走到本方法,一处兜住才不会出现"手机端有部门、电脑端没有"的两套单。
         fillDeptByAccount(def, head, user);
         boolean split = def.hasHeadTable();
-        // 内部开发样品申请单=「数据记录表」(2026-11-06 用户口径:「谁填写的申请人就是谁,每个人只能改自己
-        // 作为申请人的行数据;点保存之后申请人就不能改了,只能由有更改权限的人来改;每一行数据就像一张独立的
-        // 单据一样,保存修改状态是不互通的」) ⇒ 落库前逐行套归属规则:
-        //   · 新行:申请人 = 当前用户;
-        //   · 已存在且申请人是本人:内容可改,但申请人被锁回库里的值;
-        //   · 已存在且申请人是别人:整行按库里的原值回写(不改、也不软删——行级状态不互通);
-        //   · 有 edit_others 词(组织架构里勾了「改他人行」)/管理员:以上限制全部放开。
-        java.util.Set<String> protectRowIds = applySampleIntRowRules(def, items, no, user);
-        // ── A1「每月一张单」（2026-11-17 用户口径，Excel #4）─────────────────────
-        //   用户原话：「按每月1张申请单，每个人在下面进行新增」。
-        //   点「新增」时先看当月那张单在不在：
-        //     · 在  → **直接把它交给前端打开**（不新建、不写任何数据）；
-        //     · 不在 → 落下去走原来的建单分支（单号 SPN-YYYY-MM-NNNN）。
-        //   为什么复用而不是"每月自动建一张"：空单会出现在列表里、也会被人当草稿删掉；
-        //   按需复用既保证"一个月就一张"，又不会凭空多出一堆空单。
-        //   ⚠ 只在**空表单的新建**（items 为空且非 markSaved）时复用；带数据进来的是保存，不能拦。
-        if (no == null && items.isEmpty() && !markSaved && "RD_SAMPLE_INT".equals(def.code())) {
-            String month = findSampleMonthDoc(def);
-            if (month != null && !month.isBlank()) {
-                return result(month, sampleStatusLabelOf(def, month));
-            }
-        }
         if (no == null) {
-            if (items.isEmpty()) {
+            // 两张研发文书的首次保存已经包含正文，哪怕没有明细也需走正常校验和审批。
+            if (items.isEmpty() && !DocEditService.applies(def.code())) {
                 // directAdd 语义:空表单 -> 建一张空白草稿单(头行式写头表,单表式写一行占位行)
                 no = nextDocNoFor(def, user);
                 String table = split ? def.headTable() : def.lineTable();
@@ -1226,11 +1016,6 @@ public class ButtonService {
                 // 规格书按类型页签过滤列表,不带分类的新单会从当前页签列表消失,导致"新增后无法填写"
                 for (Map.Entry<String, Object> e : labelsToCols(def.fieldsAt("header"), head).entrySet()) {
                     if (!e.getKey().equals(def.groupCol())) cols.put(e.getKey(), e.getValue());
-                }
-                // 产品编号唯一性:**这个分支也要过**(directAdd 与「开发产品」预填建单都走这里,
-                // 载荷只有头字段、没有明细) —— 见 ensureProductCodeUnique(String,String) 的注释
-                if ("RD_PROD_INFO".equals(def.code())) {
-                    ensureProductCodeUnique(str(cols.get("产品编号")), no);
                 }
                 // 空白草稿同口径:存在"创建时间"列即填入(新建时刻)
                 if (tableCols(table).contains("创建时间")) cols.put("创建时间", LocalDateTime.now().format(TS_FMT));
@@ -1436,7 +1221,7 @@ public class ButtonService {
             // 会签中 / 已生效后的"部门填写"模式**只写明细**：表头字段（产品编号/变更事由/会签人…）
             // 一律不落库，否则会签人顺手就能把这张单的实质内容改掉。
             if (!deptFillOnly) upsertHeadRow(def, head, no, user);
-            upsertLineRows(def, items, no, l2c, user, protectRowIds);
+            upsertLineRows(def, items, no, l2c, user);
         } else {
             // 单表式:头字段并入每行
             // 2026-11-04(ASM_BOM 表头可维护,用户报障「表头无法填写」):headWins 分支**只并入真表头字段标签**。
@@ -1458,7 +1243,7 @@ public class ButtonService {
                 } else { merged.putAll(item); }
                 item.putAll(merged);
             }
-            upsertLineRows(def, items, no, l2c, user, protectRowIds);
+            upsertLineRows(def, items, no, l2c, user);
         }
         // 批次号自洽(2026-10-04 口径:生单即定号,不再有入库审核回填):
         // 链路四单(送料暂收/来料检验/暂收退回/采购入库)保存后立刻把**单头**批次号同步到全部明细行,
@@ -1522,6 +1307,8 @@ public class ButtonService {
         // 送料暂收单(面板编码 QC_RECV,2026-09-20 由 SL_RECV 改):保存(含修改)后同步修改
         // 由它生成的来料检验单(共享字段镜像,见 syncInspFromSlRecv)
         if ("QC_RECV".equals(def.code())) syncInspFromSlRecv(no, user);
+        if ("QC_INSP".equals(def.code()) && SelfPurchase.isInspection(jdbc, no))
+            qcCatalog.syncFromInspection(no, user);
         // 工序报工单:保存后即补「工单行号」(2026-10-15 用户口径「报工单必带工单行号」)——
         //   权威行键 gd_id 只在审核时写,草稿期列表上看不出是哪一行;此处按 gd_id/批次号解析后落库。
         woReport.stampRowNo(def.code(), no);
@@ -1531,6 +1318,7 @@ public class ButtonService {
         // 报工产品信息(2026-12-03):产品编码/名称/规格/单位与排产线在**保存时**就按工单号+工单行号补进
         //   scjl —— 原来只由审核钩子 writeComplete 写,电脑端建的单在审批中列表上产品编码是空的。
         woReport.stampProductInfo(def.code(), no);
+        if ("WO_REPORT".equals(def.code())) MobileWorkReports.checkBinding(jdbc, no);
 
         // 文档编号唯一性(实施计划单号等):不允许与其他单据重复
         // 文档编号唯一性(实施计划单号等):不允许与其他单据重复。
@@ -1539,8 +1327,8 @@ public class ButtonService {
         if (markSaved && DOC_NO_PANELS.contains(def.code())) ensureDocNoUnique(def, head, no);
         // 产品编号唯一(2026-10-16 用户口径「一个立项申请的流程可以开发好几个产品,但是产品编号不能相同」):
         // 四个受控文件只按 [产品编号] 关联产品信息表,重号会让"这个产品有哪些文件"分不清 ⇒ 全局唯一。
-        // 与文档编号同口径:保存(提交口径)才校验,保存为草稿放过;已作废单据不算占用。
-        if (markSaved && "RD_PROD_INFO".equals(def.code())) ensureProductCodeUnique(def, head, no);
+        // 草稿也占用非空产品编号。整个判重与保存处于同一个编号锁事务内。
+        if ("RD_PROD_INFO".equals(def.code())) ensureProductCodeUnique(def, head, no);
         // 规格书:「一个产品信息表只能对应一张规格书」(用户 2026-10-21 口径「不能多次引用」)。
         // 🔴 2026-10-29 全流程验收抓到的缺口:这条规则此前**只做在前端引用弹窗**里
         //   (已引用的行标 __used、点它只提示),后端保存完全没校验 ⇒ 直连 /px/callButton
@@ -1716,12 +1504,7 @@ public class ButtonService {
         ensureProductCodeUnique(String.valueOf(raw == null ? "" : raw).trim(), no);
     }
 
-    /**
-     * 产品编号唯一性本体(按值判定):空值跳过。
-     * ⚠ 必须**两个入口都过**:① 正式保存(带明细/带值);②「空草稿」分支(directAdd 与
-     * 「开发产品」按项目预填建单都走它,载荷只有头字段)—— 2026-10-16 实测漏了 ②,
-     * 于是同一个产品编号能建出两张产品信息表,正是用户要禁的那件事。
-     */
+    /** 产品编号唯一性本体(按值判定):空值跳过。 */
     private void ensureProductCodeUnique(String code, String no) {
         if (code == null || code.isEmpty()) return;
         List<Map<String, Object>> dup = jdbc.queryForList(
@@ -2704,18 +2487,26 @@ public class ButtonService {
                 "SELECT DISTINCT target_form_no FROM form_flow_link"
                         + " WHERE source_panel_code = 'QC_RECV' AND source_form_no = ?"
                         + " AND target_panel_code = 'QC_INSP' AND link_status = 'ACTIVE'", String.class, no);
+        boolean self = !targets.isEmpty() && SelfPurchase.fromReceipt(jdbc, no);
         for (String tno : targets) {
+            if (SelfPurchase.isInspection(jdbc, tno) != self)
+                throw new IllegalStateException("已生成检验单的暂收单不可切换自制与外部供方");
             String st = String.valueOf(docStatusOf("QC_INSP", tno).get("status"));
             if (!"草稿".equals(st) && !"修改中".equals(st)) continue;
             // JOIN 锚定源暂收单号(单号两式 SL-xxx/IJ-xxx 不同,2026-09-17 修复:
             // 原写 s.单据编号 = t.单据编号 恒不匹配,表头镜像从未生效)
-            jdbc.update("UPDATE t SET t.业务员 = s.业务员, t.供应商代码 = s.供应商代码,"
+            jdbc.update("UPDATE t SET t.业务员 = s.业务员, t.供应商代码 = COALESCE(?,s.供应商代码),"
                             + " t.供应商 = s.供应商, t.数量 = s.数量,"
                             + " t.暂收单号 = s.单据编号,"
                             + " t.asp_user2 = ?, t.asp_time2 = GETDATE()"
                             + " FROM qc_insp t JOIN sl_recv s ON s.单据编号 = ?"
                             + " WHERE t.单据编号 = ? AND ISNULL(t.asp_cancel, 'N') <> 'Y' AND ISNULL(s.asp_cancel, 'N') <> 'Y'",
-                    user, no, tno);
+                    self ? SelfPurchase.CODE : null, user, no, tno);
+            if (self) {
+                SelfPurchase.syncReceiptLines(jdbc, no, tno, user);
+                qcCatalog.syncFromInspection(tno, user);
+                continue;
+            }
             List<Map<String, Object>> links = jdbc.queryForList(
                     "SELECT source_line_key, target_line_key FROM form_flow_link"
                             + " WHERE source_panel_code = 'QC_RECV' AND source_form_no = ?"
@@ -3233,13 +3024,6 @@ public class ButtonService {
     /** 行表 upsert:有 id 更新,无 id 插入(回填自增 id),缺席行软删(asp_cancel='Y') */
     private void upsertLineRows(PanelRegistry.PanelDef def, List<Map<String, Object>> items,
                                 String no, Map<String, String> l2c, String user) {
-        upsertLineRows(def, items, no, l2c, user, java.util.Set.of());
-    }
-
-    /** 同上;{@code protectIds} = 本次载荷**没带**、但也不许软删的行(内部样品单里别人的行)。 */
-    private void upsertLineRows(PanelRegistry.PanelDef def, List<Map<String, Object>> items,
-                                String no, Map<String, String> l2c, String user,
-                                java.util.Set<String> protectIds) {
         Set<Object> liveIds = new HashSet<>();
         // 明细派生列(金额/含税单价/含税金额/税额/折扣金额/总重/损耗率…)在**落库前**由服务端重算一遍。
         // 改前只有前端在改单元格时算 ⇒ 生单(来料检验单审核自动生成采购入库单等)与保存两条路径
@@ -3269,11 +3053,6 @@ public class ButtonService {
             }
         }
         // 缺席行软删:本单中不在 liveIds 的存活行 -> asp_cancel='Y'
-        // (protectIds = 本次载荷没带、但也不许软删的行:内部样品单里"别人的行",行级保存状态不互通)
-        for (String pid : protectIds) {
-            if (pid == null || pid.isBlank()) continue;
-            try { liveIds.add(Long.valueOf(pid)); } catch (NumberFormatException ignore) { liveIds.add(pid); }
-        }
         softDeleteMissing(def.lineTable(), def.groupCol(), no, def.pkCol(), liveIds, user);
     }
 
@@ -3303,6 +3082,7 @@ public class ButtonService {
         // 原先 putHeadDefaults 只挂在**空白草稿分支**(directAdd),而「新增 → 填数据 → 保存」
         // 走的是本方法 ⇒ 那两格默认值从来没写进去过。这里补上,口径同款:只填空列,不覆盖已有值。
         putHeadDefaults(def, def.headTable(), cols);
+        if (DocEditService.applies(def.code())) cols.remove(def.groupCol());
         Integer existing = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM " + def.headTable() + " WHERE " + def.groupCol() + " = ?",
                 Integer.class, no);
@@ -3311,6 +3091,8 @@ public class ButtonService {
         } else {
             Map<String, Object> ins = withoutNulls(cols);
             ins.put(def.groupCol(), no);
+            if (DocEditService.applies(def.code()) && def.dateCol() != null && tableCols(def.headTable()).contains(def.dateCol()))
+                ins.putIfAbsent(def.dateCol(), LocalDate.now());
             insertRow(def.headTable(), ins, user);
         }
     }
@@ -3402,11 +3184,7 @@ public class ButtonService {
                 liveIds.add(id);
                 updateRow(def.lineTable(), def.pkCol(), id, cols, user);
             } else {
-                // 档案面板自动编号(2026-11-06):「内部开发样品申请单」改成共享表(单表长列表)后要像单据一样
-                // 自动出号(SPN-…),而 saveArchive 原先只认前端传来的值 ⇒ 新行编号永远空着。
-                // 口径极窄:仅当面板**同时**声明了 code_col 与 prefix、且该行那一格为空时补号;
-                // 用户已填的号不动(要手填编号的档案照旧)。现存档案里只有共享文件库有 code_col(无 prefix)
-                // ⇒ 对其它面板零影响。
+                // 档案自动编号仅用于已配置编码列和前缀、且用户未填编号的新行。
                 String codeCol = def.codeCol();
                 if (codeCol != null && !codeCol.isBlank()
                         && def.prefix() != null && !def.prefix().isBlank()
@@ -3832,7 +3610,15 @@ public class ButtonService {
             where.append("[").append(groupCol).append("] = ?");
             args.add(groupVal);
         }
-        jdbc.update("UPDATE " + table + " SET " + set + " WHERE " + where, args.toArray());
+        boolean rdLine = id != null && ("rd_prod_info_detail".equalsIgnoreCase(table)
+                || "rd_approval_detail".equalsIgnoreCase(table));
+        if (rdLine) {
+            // 旧页或复制的行 ID 不得把别张单的明细移入当前草稿。
+            where.append(" AND 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'");
+            args.add(cols.get("单据编号"));
+        }
+        int changed = jdbc.update("UPDATE " + table + " SET " + set + " WHERE " + where, args.toArray());
+        if (rdLine && changed != 1) throw new IllegalStateException(DocEditService.CONFLICT);
     }
 
     private final Map<String, java.util.Set<String>> notNullColsCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -4066,6 +3852,7 @@ public class ButtonService {
             throw new IllegalStateException("「跳检审核」只用于来料检验单:" + def.code());
         String no = requireNo(formData);
         ensureDocExists(def, no);
+        if (SelfPurchase.isInspection(jdbc, no)) throw new IllegalStateException("自制物料需要检验，不允许跳检审核");
         // 只服务草稿/修改中(与直审同一口径)。已审核/审批中的提示交给 audit 兜底,这里先给一句更准的。
         String st = String.valueOf(docStatusOf(def.code(), no).get("status"));
         if ("已审核".equals(st)) throw new IllegalStateException("单据已是已审核状态,无需再跳检审核");
@@ -4123,7 +3910,7 @@ public class ButtonService {
      *       仍会被自己这道门挡回去,等于没修;</li>
      *   <li>只为**未提交审批**的单据服务:审批中/待二级审批一律拒绝,让用户走「审批通过」——
      *       否则审批留痕里会混进一条与流程无关的 AUDIT 行;</li>
-     *   <li>两级审批面板(RD_PROD_INFO / RD_SAMPLE_EXT / 质量单据一族)继续拒绝直审:一步跨过
+     *   <li>两级审批面板及需要回填配方的外部开发样品单继续拒绝直审:一步跨过
      *       第二级签核会让纸面「审核/批准」两格与流程打架。</li>
      * </ol>
      */
@@ -4141,6 +3928,7 @@ public class ButtonService {
         if (!def.isDoc()) throw new IllegalStateException("档案面板无审核动作");
         String no = requireNo(formData);
         ensureDocExists(def, no);
+        if (MoldInspectionOrders.PATROL.equals(def.code())) PatrolDay.checkVersion(jdbc, no, formData);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
         if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         Map<String, Object> st = docStatusOf(def.code(), no);
@@ -4153,6 +3941,7 @@ public class ButtonService {
             throw new IllegalStateException("该单已提交审批：请用「审批通过」完成审批，不能直接「审核」");
         // 来料检验单「合格数量」必填兜底(2026-11-17 用户口径):保存已拦一道,但「保存为草稿」豁免必填,
         // 草稿仍可直接审核 ⇒ 审核这一环按**库里的行**复核;审核下游按合格数量分流入库/退料,空了就断链。
+        SelfPurchase.guardAudit(jdbc, def.code(), no);
         if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "审核");
         // 文档级必填(表头 + 明细全字段,按库里的单据判):审核/审批通过/提交审批三个状态推进点共用,
         // 2026-11-17 用户口径「必填没填也可以提交审批」。
@@ -4160,7 +3949,9 @@ public class ButtonService {
         // 两级审批面板(2026-10-04 用户口径「取消直审」):一律走 提交审批 → 一级审批通过 → 超级管理员批准,
         // 直审会让第二级形同虚设(纸面「审核/批准」两格也就没了两级留痕)。接口层同口径拒绝。
         // · 固定超级管理员作二级的(ADMIN_L2_PANELS:特采单 + 质量单据一族 + 出厂检验报告)= 管理员也拒(原口径不变);
-        // · 一级选人的(RD_PROD_INFO / RD_SAMPLE_EXT)= 2026-11-13 起非管理员也拒(管理员维持原有直审捷径)。
+        // · 一级选人的(RD_PROD_INFO)= 2026-11-13 起非管理员也拒(管理员维持原有直审捷径)。
+        if ("RD_SAMPLE_EXT".equals(def.code()))
+            throw new IllegalStateException("请先提交审批，在审批通过时回填配方及工艺要求");
         if (ADMIN_L2_PANELS.contains(def.code()) || (!admin && TWO_LEVEL_PANELS.contains(def.code())))
             throw new IllegalStateException(def.name() + "走两级审批：请用「提交审批」→「审批通过」逐级签核，不支持直接审核");
         // 编制审核分离(2026-09-12):审核人不得是制单人本人——此前有审批权的用户可自审自己制的单。
@@ -4222,12 +4013,9 @@ public class ButtonService {
         // 两条合并进 inspRouteDefects(幂等):不合格品处理单后审批通过时再调一次补分流。
         inspAutoPurchaseIn(def.code(), no, currentUserName());
         inspRouteDefects(def.code(), no, currentUserName());
+        if ("QC_INSP".equals(def.code())) qcCatalog.syncPurchaseIn(no, currentUserName());
         // 检验数据记录审核通过 → 检验结论=不合格时自动生成不合格品处理单(来料)
         inspRecNgGenerate(def.code(), no, currentUserName());
-        // 检验数据记录（自制）审核通过(2026-12-04):合格数量>0 → 产成品入库单草稿;
-        // 检验结论=不合格 → 不合格品处理单(自制物料)草稿。两条**互不影响**(让步接收时两张都出),
-        // 各自靠回填单号 / form_flow_link ACTIVE 幂等,重审不会生第二张。
-        selfmadeInspInbound(def.code(), no, currentUserName());
         selfmadeInspNg(def.code(), no, currentUserName());
         // 项目实施计划归档 → 自动同步项目进度查询(研发管理)
         if ("RD_PLAN".equals(def.code())) syncAllPlansToProgress();
@@ -4288,6 +4076,11 @@ public class ButtonService {
         if ("FINISH_IN".equals(def.code())) FinishBinService.guardReceipt(jdbc,no);
         if (DevTaskService.isDevFilePanel(def.code())) requireApproverOrDevFileOwner(def, no);
         else requireApprover(def.code());
+        return unauditAuthorized(def, no, formData);
+    }
+
+    /** 调用者已校验审批权，或已锁定本人当天的手机单行报工回执。 */
+    private Map<String, Object> unauditAuthorized(PanelRegistry.PanelDef def, String no, Map<String, Object> formData) {
         // 手机退料先锁工单再复核已审出库。弃审也先取同一把锁，避免查完退料后又有新退料提交。
         if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         ProductionClosure.requireMaterialCorrectionAllowed(jdbc, def.code(), no);
@@ -4355,6 +4148,7 @@ public class ButtonService {
         // 来料检验单弃审联动:自动生成的采购入库单为草稿则作废+释放占用+清入库单号回填;
         // 已审核(可能已记台账)则拒绝,提示先弃审入库单——防止"检验弃审了、库存已入账"的错位
         keptDraftDownstream.addAll(inspUnauditCascade(def.code(), no, currentUserName()));
+        if ("QC_INSP".equals(def.code())) qcCatalog.syncPurchaseIn(no, currentUserName());
         // 暂收退料单弃审联动(2026-10-04 老链路,存量的「退料单→特采单」还认):
         // 由它点「特采」生成的特采单草稿一并作废+释放;特采单已审核则拒绝(先弃审那张入库单)
         returnUnauditCascade(def.code(), no, currentUserName());
@@ -5070,13 +4864,47 @@ public class ButtonService {
                 throw new IllegalStateException("原报工单已撤回或状态发生变化，请核对原单 " + previous);
             return result(def, previous, "已审核");
         }
+        var frame = WorkReportFrame.bind(jdbc, line);
+        // 框标已锁定唯一工单行。手机显示的批号来自 plang.lot_no，不能用来筛选排产的批次号。
+        if (frame != null) {
+            line = new LinkedHashMap<>(line);
+            line.remove("批次号");
+            line.remove("框标码");
+        }
         line.put("报工人", realNameOf(actor));
         Map<String,Object> head = Map.of("单据日期", LocalDate.now().toString(), "detail", Map.of("items", List.of(line)));
         Map<String,Object> saved = callButton("WO_REPORT", "保存", head, Map.of());
         String no = requireNo(saved);
         Map<String,Object> posted = postWorkReport(no);
+        if (frame != null) MobileWorkReports.persist(jdbc, no, frame);
         receipt.recordSuccess(jdbc, no);
         return posted;
+    }
+
+    public List<Map<String, Object>> todayWorkReports(String wo, Long rowId) {
+        if (wo == null) panelPermissionService.requireAnyPerm(PagePanelRegistry.MOBILE_REPORT, "报工", "report");
+        return MobileWorkReports.today(jdbc, currentUserName(), wo, rowId);
+    }
+
+    /** 工单上下文也供查询用户使用，只向有手机报工权限的账号开放全员记录。 */
+    public List<Map<String, Object>> sharedWorkReports(String wo, Long rowId) {
+        if (wo == null) panelPermissionService.requireAnyPerm(PagePanelRegistry.MOBILE_REPORT, "报工", "report");
+        else if (!panelPermissionService.hasAnyPerm(PagePanelRegistry.MOBILE_REPORT, "report")) return List.of();
+        return MobileWorkReports.shared(jdbc, currentUserName(), wo, rowId);
+    }
+
+    @Transactional
+    public Map<String, Object> withdrawMobileWorkReport(MobileWorkReports.Withdrawal request) {
+        panelPermissionService.requireAnyPerm(PagePanelRegistry.MOBILE_REPORT, "报工", "report");
+        String actor = currentUserName();
+        String no = request.lockOriginal(jdbc, actor);
+        var def = registry.panel("WO_REPORT");
+        if (!"已审核".equals(docStatusOf(def.code(), no).get("status")))
+            throw new IllegalStateException(MobileWorkReports.CHANGED);
+        unauditAuthorized(def, no, Map.of("审批意见", "手机端本人撤回报工"));
+        var result = deleteDraft(def, no, actor);
+        request.cancel(jdbc, actor, no);
+        return result;
     }
 
     private Map<String, Object> postWorkReport(String no) {
@@ -5120,6 +4948,7 @@ public class ButtonService {
      * 其余逐字同原路径:仅草稿/修改中可提交,写 pending='Y' + SUBMIT 留痕 + 通知审批人。
      */
     private Map<String, Object> doSubmitApproval(PanelRegistry.PanelDef def, String no, String opinion, Map<String, Object> formData) {
+        if (MoldInspectionOrders.PATROL.equals(def.code())) PatrolDay.checkVersion(jdbc, no, formData);
         if ("MATERIAL_OUT".equals(def.code())) pickRounds.lockDraft(no);
         Map<String, Object> st = docStatusOf(def.code(), no);
         // 修改态(文件类:申请修改经管理员审批通过)同样可提交审批,通过后 finalizeModify 再归档
@@ -5132,6 +4961,7 @@ public class ButtonService {
         // 来料检验单:送检数量必须 > 0、合格数量非空、数量守恒(2026-11-17 第二轮口径
         // 「新增明细行会默认填 0,这个可能会帮助跳过检验」)。审核路径同一道闸门;
         // 提交审批这里也核一遍,别让「0 送检 / 0 合格」的单先混进审批流。
+        SelfPurchase.guardAudit(jdbc, def.code(), no);
         if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "提交审批");
         // 工序报工单:报工的**整行校验**前移到「提交审批」(2026-11-01 用户口径:
         //   「这个需要在提交审批处来进行校验而不是点击审批通过的时候出现校验」/「当前这个也是」)。
@@ -5151,7 +4981,7 @@ public class ButtonService {
                         + "VALUES (s.panel_code, s.doc_no, 'Y', ?, GETDATE(), 'N', 1, GETDATE());",
                 def.code(), no, operator, operator);
         recordApproval(def.code(), no, "SUBMIT", "PENDING", opinion);
-        // 样品申请单(2026-11-06):纸面落款「申请」(外部单)/「申请人」(内部单) = 提交审批的人。
+        // 样品申请单的「申请」落款取提交审批的人。
         // 模板《新系统-样品流程和相关表格式.xlsx》:「申请人录完之后提交」⇒ 申请格落提交人。
         writeSampleSign(def.code(), no, SAMPLE_SIGN_APPLY, operator);
         // 申请立项人 = 提交审批的人(2026-10-09 用户口径:「申请立项人是一开始提交审批的人」)。
@@ -5231,6 +5061,7 @@ public class ButtonService {
         // 文档级必填(2026-11-17):一级/二级通过前都核一遍(库里数据可能被修改申请改过)
         ensureDocRequiredFilled(def, no, "审批通过");
         // 来料检验单的「送检数量 > 0 / 合格数量非空 / 数量守恒」在审批通过前再核一遍(同审核口径)
+        SelfPurchase.guardAudit(jdbc, def.code(), no);
         if ("QC_INSP".equals(def.code())) ensureInspOkQtyFilledForAudit(def, no, formData, "审批通过");
         // 产品变更申请表(2026-11-19):会签全过后的第二节点 = 管理员终审（状态「待批准」）。
         // 与质量单据的「二级审批」共用 approve_node=2，但语义/落点不同 ⇒ 单独分流转发，
@@ -5250,27 +5081,23 @@ public class ButtonService {
         Object row = st.get("row");
         Object pendingBy = row instanceof Map<?, ?> mp ? ((Map<?, ?>) mp).get("pending_by") : null;
         String submitter = pendingBy == null ? "" : String.valueOf(pendingBy);
-        boolean selfAudit = !isAdminUser(operator) && operator.equals(submitter) && canSelfAudit(operator, def.code());
-        if (!isAdminUser(operator) && operator.equals(submitter) && !selfAudit)
+        boolean selfAudit = !isAdminUser(operator) && AccountIdentity.same(operator, submitter) && canSelfAudit(operator, def.code());
+        if (!isAdminUser(operator) && AccountIdentity.same(operator, submitter) && !selfAudit)
             throw new org.springframework.security.access.AccessDeniedException(
                     "审批人不能与提交人相同（编制与审批分离）：本单由 " + realNameOf(submitter) + "（" + submitter + "）提交，请由他人完成一级审批");
         String opinion = opinionOf(formData);
-        // 2026-11-06 用户口径:「因为配方及工艺要求是在一级审批的时候填进去的 ⇒ 一级审批时弹窗回填
-        //   这个字段，审批通过回填进去，再进二级审批(管理员)，管理员审批完成归档」。
-        // 落库时机放在状态迁移**之前**:写失败就直接失败,不会出现"已转二级但内容没写进"的半截状态。
+        // 外部开发样品单在这一步完成配方回填与审核，写入失败时一并回滚。
         applySampleBackfill(def, no, formData, 1);
         // ── 两级面板:一级通过 = 转「待二级审批」,不归档 ──
         if (TWO_LEVEL_PANELS.contains(def.code())) {
             // 固定二级面板(质量单据一族,含出厂检验报告/首件/制程检验单):第二级恒为超级管理员,一级不选人;
             // 其余两级面板(RD_PROD_INFO)仍须选人
-            // 2026-11-06 用户口径:「二级审批人只有管理员」⇒ 外部开发样品申请单的二级固定为超级管理员,
-            //   一级审批不再选人(与质量单据一族同款),载荷里也不需要「二级审批人」。
-            boolean fixedAdminL2 = ADMIN_L2_PANELS.contains(def.code()) || "RD_SAMPLE_EXT".equals(def.code());
+            boolean fixedAdminL2 = ADMIN_L2_PANELS.contains(def.code());
             String l2 = fixedAdminL2 ? "" : pickOf(formData, "二级审批人");
             if (!fixedAdminL2) {
                 if (l2.isEmpty()) throw new IllegalStateException("一级审批通过前必须选取二级审核人");
                 if (!isEnabledUser(l2)) throw new IllegalStateException("二级审核人账号不存在或已停用：" + l2);
-                if (!isAdminUser(operator) && l2.equals(submitter))
+                if (!isAdminUser(operator) && AccountIdentity.same(l2, submitter))
                     throw new IllegalStateException("二级审核人不能是提交人本人（编制与审批分离）：本单由他提交，请另选一位账号");
             }
             // 竞态守卫:WHERE 带 pending='Y' 且节点=1,双击/并发只有一次生效
@@ -5290,8 +5117,6 @@ public class ButtonService {
             //   此前这一格只有 2026-11-11 的存量回填/默认值,审批动作从不写它 ——
             //   清了默认值后就会出现"审批过了反而没名字"。
             writeBackL1Approver(def.code(), no, operator);
-            // 样品申请单(外部单,两级):纸面「审核」格 = 一级审批通过的人(审核人=刘磊)
-            writeSampleSign(def.code(), no, SAMPLE_SIGN_AUDIT, operator);
             recordApproval(def.code(), no, "APPROVE_L1", "L1_PASSED", opinion, 1, selfAudit);
             final String l2f = l2;
             final String op1 = operator;
@@ -5338,8 +5163,8 @@ public class ButtonService {
         if ("RD_CHANGE".equals(def.code())) {
             writeChangeApprovalSign(def, no, operator);
         }
-        // 内部开发样品申请单(单节点:提交 → 确认人确认 → 制备):纸面「确认人」= 审批通过的人
-        writeSampleSign(def.code(), no, SAMPLE_SIGN_CONFIRM, operator);
+        // 两张外部样品单都在单级通过时落款，确认格只用于已在二级的旧单。
+        writeSampleSign(def.code(), no, SAMPLE_SIGN_AUDIT, operator);
         // 立项申请:审批与定级是**同一步骤的两个动作**(2026-10-08 用户口径②「冯总审核及定级」)——
         // 审批弹窗里一并选项目等级,通过即定级,省掉"审完再点一次项目定级"。载荷没带等级时跳过
         // (兼容旧前端/老单:仍可事后用侧栏「项目定级」按钮补定级)。
@@ -5390,12 +5215,10 @@ public class ButtonService {
         // 2026-11-28:不合格分支改按明细行「特采」分流(= 不合格品处理单是否已审批通过),见 inspRouteDefects
         inspAutoPurchaseIn(def.code(), no, operator);
         inspRouteDefects(def.code(), no, operator);
+        if ("QC_INSP".equals(def.code())) qcCatalog.syncPurchaseIn(no, operator);
         // 检验数据记录审批通过 → 检验结论=不合格时自动生成不合格品处理单(来料)
         // (2026-11-28 用户口径:「检验结论选择不合格,审批通过后自动生成和进入不合格处理单」)
         inspRecNgGenerate(def.code(), no, operator);
-        // 检验数据记录（自制）审批通过(2026-12-04):与「审核」同效 —— 合格数量>0 → 产成品入库单草稿;
-        // 检验结论=不合格 → 不合格品处理单(自制物料)草稿(见 selfmadeInspInbound / selfmadeInspNg)
-        selfmadeInspInbound(def.code(), no, operator);
         selfmadeInspNg(def.code(), no, operator);
         // 批次号自洽(与「审核」钩子同口径):生单时已写号,此处兜"手工新建/口径上线前的老单"
         batchService.syncBatchNo(def, no, operator);
@@ -5436,7 +5259,7 @@ public class ButtonService {
                         def.name() + "的批准（二级审批）仅超级管理员可执行");
         } else {
             String l2 = l2ApproverOf(def.code(), no);
-            if (!isAdminUser(operator) && (l2 == null || !l2.equals(operator)))
+            if (!isAdminUser(operator) && (l2 == null || !AccountIdentity.same(l2, operator)))
                 throw new org.springframework.security.access.AccessDeniedException("仅被选定的二级审核人（或管理员）可完成二级审批");
         }
         String opinion = opinionOf(formData);
@@ -5463,6 +5286,7 @@ public class ButtonService {
         runWoAuditHooks(def, no, operator);
         inspAutoPurchaseIn(def.code(), no, operator);
         inspRouteDefects(def.code(), no, operator);
+        if ("QC_INSP".equals(def.code())) qcCatalog.syncPurchaseIn(no, operator);
         inspRecNgGenerate(def.code(), no, operator);
         if (ADMIN_L2_PANELS.contains(def.code())) {
             // 质量单据:纸面「批准」格 = 超级管理员;二级批准通过才算真正通过,
@@ -5530,7 +5354,7 @@ public class ButtonService {
                             def.name() + "的批准（二级审批）仅超级管理员可驳回");
             } else {
                 String l2 = l2ApproverOf(def.code(), no);
-                if (!isAdminUser(who) && (l2 == null || !l2.equals(who)))
+                if (!isAdminUser(who) && (l2 == null || !AccountIdentity.same(l2, who)))
                     throw new org.springframework.security.access.AccessDeniedException("仅被选定的二级审核人（或管理员）可驳回二级审批");
             }
         } else {
@@ -5777,7 +5601,9 @@ public class ButtonService {
         // ① 显式授权(角色在该面板勾了「本人自审」)
         if (hasSelfAuditPerm(user, panelCode)) return true;
         // ② 单人审批兜底:除我之外还有没有别的启用审批人
+        // 外部开发样品取消二级后，仍需显式自审授权，不走单人审批兜底。
         if (TWO_LEVEL_PANELS.contains(panelCode)) return false;
+        if ("RD_SAMPLE_EXT".equals(panelCode)) return false;
         Integer others = jdbc.queryForObject(
                 "SELECT COUNT(DISTINCT o.username) FROM yj_role_panel rp2"
                         + " JOIN yj_user o ON o.role_id = rp2.role_id"
@@ -5895,13 +5721,12 @@ public class ButtonService {
     /**
      * 开发样品申请单纸面落款（2026-11-06）。
      *
-     * 设计依据：《新系统-样品流程和相关表格式.xlsx》sheet1 底部「申请 / 审核 / 确认」三格、
-     * sheet2「申请人 / 确认人」两列。真源是审批流：谁提交/谁审/谁确认由 yj_doc_status 留痕决定，
+     * 设计依据：《新系统-样品流程和相关表格式.xlsx》sheet1 底部「申请 / 审核 / 确认」三格。真源是审批流：谁提交/谁审/谁确认由 yj_doc_status 留痕决定，
      * 纸面这三格**只读**（yj_field.editable=0），只能由本方法回写 —— 否则手填的姓名会与审批记录打架。
      *
      * 列映射按面板登记（未登记的面板直接跳过；某格为空串 = 该单没有这一格）：
-     *   RD_SAMPLE_EXT：申请(提交人) / 审核(一级通过人) / 确认(二级通过人)
-     *   RD_SAMPLE_INT：申请人(提交人) / — / 确认人(审批通过人)
+     *   RD_SAMPLE_EXT：申请(提交人) / 审核(审批人) / 确认(仅历史二级单)
+     *   RD_SAMPLE_ND：申请(提交人) / 审核(单级通过人)
      * 值格式与规格书同款：姓名/yyyy.M.d（列宽 200 足够）。
      */
     private static final String SAMPLE_SIGN_APPLY = "申请";
@@ -5909,39 +5734,35 @@ public class ButtonService {
     private static final String SAMPLE_SIGN_CONFIRM = "确认";
     private static final Map<String, String[]> SAMPLE_SIGN_COLUMNS = Map.of(
             "RD_SAMPLE_EXT", new String[]{"申请", "审核", "确认"},
-            "RD_SAMPLE_INT", new String[]{"申请人", "", "确认人"},
-            // 外部-非开发样品申请单（2026-11-18 用户口径「加上审批流，要有提交然后审批，一级审批就行」）：
-            //   **单级审批** ⇒ 走单节点通过路径，那条路径写的是「确认」槽位（见 saveApproval 里
-            //   writeSampleSign(..., SAMPLE_SIGN_CONFIRM, operator)）。本单纸面只有「申请 / 审核」两格，
-            //   所以把该槽位**指向「审核」列** —— 等价于「审批通过的人回填审核」，
-            //   不需要在通过路径里再加面板分支（两级那条分支本单永远不会进，见 TWO_LEVEL_PANELS）。
-            "RD_SAMPLE_ND", new String[]{"申请", "审核", "审核"});
+            "RD_SAMPLE_ND", new String[]{"申请", "审核", ""});
     private static final Map<String, String> SAMPLE_SIGN_TABLES = Map.of(
             "RD_SAMPLE_EXT", "rd_sample_ext_head",
-            "RD_SAMPLE_INT", "rd_sample_int_head",
             "RD_SAMPLE_ND", "rd_sample_nondev_head");
 
-    /** 样品申请单落款写入（列名走白名单，不拼外部输入；表缺失/列缺失静默跳过，不阻断审批） */
+    /** 样品落款与审批同事务，重新提交时清除上一轮的纸面签名，历史记录保留在审批流水。 */
     private void writeSampleSign(String panelCode, String no, String which, String account) {
         if (no == null || no.isBlank()) return;
         String table = SAMPLE_SIGN_TABLES.get(panelCode);
         String[] cols = SAMPLE_SIGN_COLUMNS.get(panelCode);
         if (table == null || cols == null) return;
-        String col = switch (which == null ? "" : which) {
+        String label = switch (which) {
             case SAMPLE_SIGN_APPLY -> cols[0];
             case SAMPLE_SIGN_AUDIT -> cols[1];
-            default -> cols[2];
+            case SAMPLE_SIGN_CONFIRM -> cols[2];
+            default -> throw new IllegalArgumentException(which);
         };
-        if (col == null || col.isBlank()) return;
-        try {
-            String val = account == null || account.isBlank()
-                    ? null
-                    : signNameOf(account) + "/" + LocalDateTime.now().format(SIGN_DATE_FMT);
-            jdbc.update("UPDATE " + table + " SET [" + col + "] = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
-                    + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", val, currentUserName(), no);
-        } catch (Exception e) {
-            log.warn("[样品申请单落款] 写回 {} 失败 panel={} no={}: {}", col, panelCode, no, e.getMessage());
+        if (label.isBlank()) return;
+        PanelRegistry.PanelDef def = registry.panel(panelCode);
+        String col = def.byLabel(label).col();
+        String clear = "";
+        if (SAMPLE_SIGN_APPLY.equals(which)) {
+            clear = ", [" + def.byLabel(cols[1]).col() + "] = NULL";
+            if (!cols[2].isBlank()) clear += ", [" + def.byLabel(cols[2]).col() + "] = NULL";
         }
+        String val = signNameOf(account) + "/" + LocalDateTime.now().format(SIGN_DATE_FMT);
+        int n = jdbc.update("UPDATE " + table + " SET [" + col + "] = ?" + clear + ", asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                + " WHERE [" + def.byLabel("单据编号").col() + "] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", val, currentUserName(), no);
+        if (n != 1) throw new IllegalStateException("样品申请单落款失败 " + panelCode + "/" + no + "/" + col);
     }
 
     /** 规格书这类「姓名/日期合写一格」的落款格式（与历史值一致：陈秀丽/2026.11.5） */
@@ -6072,7 +5893,7 @@ public class ButtonService {
             //   「无审批流（要求程志/李光从账户写报表提交 → 刘磊账户审核）」
             //   该表此前纸头「审核人」只读、注释写"本期不做审批流" ⇒ 现在按单级审批接上：
             //   提交审批 → 审批通过(一次) → 已审核 → 弃审 → 草稿。
-            //   编制格 = 巡线人员（业务值，可手填；提交审批时为空才兜底写提交人）。
+            //   巡线人员由各次实测分别记录在明细，表头没有编制格，送审人只记审批轨迹。
             java.util.Set.of("QC_FIRST_INSP", "QC_PROC_INSP", "QC_ASM_INSP", "QC_LINE_PATROL");
 
     /** 单级审批面板的「编制」格列名(检验人业务值,可手填) */
@@ -6081,9 +5902,7 @@ public class ButtonService {
             // 2026-11-13 用户口径「为当前的出货检验表观增加审批流程」:出货检验表观(原组装成品检验单)
             // 与出货检验功能同形 —— 提交审批 → 审批通过(一次) → 已审核 → 弃审 → 草稿;
             // 表尾「检验人」= 编制(业务值,可手填,提交审批时为空才兜底写提交人)。
-            "QC_ASM_INSP", "检验员",
-            // 巡线记录表的「编制」= 巡线人员（纸面最后一列，业务值）
-            "QC_LINE_PATROL", "巡线人员");
+            "QC_ASM_INSP", "检验员");
 
     /** 该面板的「编制」格是否可手改(= 预填型);非此类返回空串 */
     private String preparerEditableColOf(String panelCode) {
@@ -6286,10 +6105,6 @@ public class ButtonService {
     /**
      * 走两级审批的面板(其余面板单节点路径逐字不变)。
      * - RD_PROD_INFO(2026-09-20):一级通过时必须**选取**二级审核人(候选=全部启用账号);
-     * - RD_SAMPLE_EXT 外部开发样品申请单(2026-11-06):同「一级选人」形态 —— 设计文件写
-     *   「申请人 → 审核人(刘磊) → 确认人(冯总)确认信息并进行补充 ⇒ 执行制备、入样品仓库」,
-     *   故一级(审核)通过时必须选二级(确认)人;纸面「审核」= 一级通过人、「确认」= 二级通过人。
-     *   ⚠ 内部开发样品申请单(RD_SAMPLE_INT)只有「确认人」一步 ⇒ **不进本集合**,走单节点路径。
      * - 质量单据一族(2026-10-04,{@link #ADMIN_L2_PANELS};2026-11-04 起含出厂检验报告;
      *   2026-11-06 起含首件检验单/制程检验单): // ⚠ 2026-11-09 起首件/制程改**单级审批**,已移出两级名单(见 SINGLE_LEVEL_INSP_PANELS)
      *   第二级**固定为超级管理员**,一级不选人。
@@ -6318,11 +6133,10 @@ public class ButtonService {
 
     private static final java.util.Set<String> TWO_LEVEL_PANELS = twoLevelPanels();
 
-    /** 两级面板集合 = RD_PROD_INFO / RD_SAMPLE_EXT(一级选人)+ 质量单据一族(二级固定超级管理员) */
+    /** 两级面板集合 = RD_PROD_INFO(一级选人)+ 质量单据一族(二级固定超级管理员) */
     private static java.util.Set<String> twoLevelPanels() {
         java.util.Set<String> s = new java.util.LinkedHashSet<>(ADMIN_L2_PANELS);
         s.add("RD_PROD_INFO");
-        s.add("RD_SAMPLE_EXT");
         return java.util.Set.copyOf(s);
     }
 
@@ -6853,6 +6667,10 @@ public class ButtonService {
             String no = requireNo(formData);
             if ("MATERIAL_OUT".equals(def.code()))
                 return pickRounds.deleteDraft(no, () -> deleteDraft(def, no, user));
+            if ("OTHER_OUT".equals(def.code())) pickDraftGuard.lockOtherRequest(no);
+            if (MoldInspectionOrders.PATROL.equals(def.code()) && Boolean.TRUE.equals(formData.get("仅撤空白草稿"))
+                    && PatrolDay.hasDetails(jdbc, no))
+                return Map.of("编号", no, "已保留", true);
             return deleteDraft(def, no, user);
         }
         Object no = formData.get("编号");
@@ -6908,7 +6726,8 @@ public class ButtonService {
         // 又按业务行判活,把作废单当成"仍挂靠"拒绝 ⇒ 目录行删不掉、单据又点不进去(作废单不进列表)。
         // ⚠ 清理条件与删除守卫同口径:两张挂靠单据都作废才清。只删报告时检验单还活着,目录行必须留着
         //   让人看见(否则会把"流程卡在检验"掩盖掉);两单仍可分别删除,最后一张也作废时这里收尾。
-        if (QcCatalogService.INSP_PANEL.equals(def.code()) || QcCatalogService.REC_PANEL.equals(def.code())) {
+        if (QcCatalogService.INSP_PANEL.equals(def.code()) || QcCatalogService.REC_PANEL.equals(def.code())
+                || QcCatalogService.SELF_REC_PANEL.equals(def.code())) {
             qcCatalog.detachVoidedDoc(def.code(), no, user);
         }
         jdbc.update("UPDATE form_flow_link SET link_status='RELEASED', release_time=SYSDATETIME()"
@@ -7147,12 +6966,15 @@ public class ButtonService {
                 + "要改工序请等这些工单完工,或新增一条工艺路线给新工单用。");
     }
 
+    @Transactional
     public void deleteForms(String panelCode, List<String> rowCodes) {
         PanelRegistry.PanelDef def = registry.panel(panelCode);
         for (String code : rowCodes) {
             Map<String, Object> fd = new HashMap<>();
             fd.put("编号", code);
+            var transition = DocEditService.beforeTransition(jdbc, def.code(), "删除", fd, currentUserName());
             delete(def, fd);
+            if (transition != null) transition.finishTransition(jdbc, currentUserName());
         }
     }
 
@@ -7246,7 +7068,7 @@ public class ButtonService {
 
     /** 撤回权限:该申请的发起人本人(reqByCol),或该面板审批人(管理员恒可) */
     private void requireRequesterOrApprover(String panelCode, String no, String reqByCol, String user) {
-        if (user.equals(requestByOf(panelCode, no, reqByCol))) return;
+        if (AccountIdentity.same(user, requestByOf(panelCode, no, reqByCol))) return;
         if (!canApprove(user, panelCode))
             throw new org.springframework.security.access.AccessDeniedException("仅申请人本人或审批人可撤回该申请");
     }
@@ -8726,7 +8548,7 @@ public class ButtonService {
         String state = t == null ? null : String.valueOf(t.get("state")).trim();
         if (!"P1".equals(state) && !"P2".equals(state)) throw new IllegalStateException("无在途的终止申请");
         String reqBy = String.valueOf(t.get("req_by") == null ? "" : t.get("req_by"));
-        if (!user.equals(reqBy) && !isAdminUser(user)) throw new IllegalStateException("仅发起人或管理员可撤回终止申请");
+        if (!AccountIdentity.same(user, reqBy) && !isAdminUser(user)) throw new IllegalStateException("仅发起人或管理员可撤回终止申请");
         int n = jdbc.update("DELETE FROM yj_plan_term WHERE panel_code='RD_PLAN' AND doc_no=? AND state IN ('P1','P2')", no);
         if (n == 0) throw new IllegalStateException("终止申请状态已变更，请刷新后重试");
         recordApproval(def.code(), no, "TERM_WITHDRAW", "WITHDRAWN", opinionOf(formData));
@@ -8811,7 +8633,7 @@ public class ButtonService {
 
     /** 一级审批权限:当前用户必须是立项人账号(严格口径,管理员不代审) */
     private void requireInitiator(String planNo, String user) {
-        if (!initiatorUsersOf(planNo).contains(user))
+        if (!initiatorUsersOf(planNo).stream().anyMatch(account -> AccountIdentity.same(account, user)))
             throw new IllegalStateException("一级审批仅立项人（申请立项人）本人可操作");
     }
 
@@ -9280,125 +9102,7 @@ public class ButtonService {
     }
 
     // ══════════════════════════════════════════════════════════════════════
-    // 检验数据记录（自制）QC_SELF_INSP_REC：审批 → 产成品入库单 / 不合格品处理单(自制物料)
-    //   (2026-12-04 用户口径;唯一契约 _scratch/selfmade-insp-20261204/SPEC.md §3.2/§3.3/§3.4)
-    //
-    // 链路:
-    //   自制料制程记录(RD_SELFMADE)
-    //     --保存--> 检验数据记录（自制）(QC_SELF_INSP_REC)
-    //               (PxController 在 callButton **事务提交之后**调 SelfmadeInspService.ensureRecord,
-    //                失败只 log.warn,绝不影响录入保存 —— 下次保存同一张单幂等补上)
-    //     --审核/审批通过--> 合格数量>0        ⇒ 产成品入库单(FINISH_IN)草稿,实收数量=合格数量
-    //                       检验结论=不合格    ⇒ 不合格品处理单(自制物料)(QC_BHZ)草稿
-    // 两条互不影响(让步接收时两张都出)。幂等:回填单号存活 或 form_flow_link ACTIVE 即跳过,
-    // 重审/二级审批都不会生第二张;下游被作废(链路 RELEASED)后可重新生成。
-    //
-    // ⚠ 生成的草稿一律 markSaved=false(与来料链同一口径):草稿由仓库/品质补充完善后再自己审核,
-    //   本服务不替任何人审核,也不动库存。
-    // ══════════════════════════════════════════════════════════════════════
-
-    /**
-     * 检验数据记录（自制）审核/审批通过 → 合格数量>0 时自动生成**一张产成品入库单(FINISH_IN)草稿**。
-     *
-     * <p>字段口径(用户口径 §1.7):
-     * 头 = 单据日期今天 / 业务类型=其他入库 / 入库类别=自制加工入库 / 经手人=当前操作人姓名 /
-     *     备注带来源(记录单号 + 自制物料 + 主批次 + 合格数量);**不写外部单据号**;
-     * 行 = 产品编码/产品名称/规格型号(按物料编码查 bs_inv) / 批号=物料批次(主批次) /
-     *     实收数量=合格数量 / 计量单位(记录优先,空则 bs_inv);**仓库留空**(由仓库审核时自己选)。
-     *
-     * <p>幂等:① 记录「入库单号」存活(且目标单不是已作废)⇒ 跳过;② 已有 ACTIVE 链
-     * QC_SELF_INSP_REC→FINISH_IN ⇒ 跳过(回填列被清过也兜得住)。
-     */
-    private void selfmadeInspInbound(String panelCode, String no, String user) {
-        if (!"QC_SELF_INSP_REC".equals(panelCode)) return;
-        List<Map<String, Object>> recs = jdbc.queryForList(
-                "SELECT id, ISNULL(物料名称, N'') AS 物料名称, ISNULL(物料编码, N'') AS 物料编码,"
-                        + " ISNULL(主批次, N'') AS 主批次, ISNULL(物料批次, N'') AS 物料批次,"
-                        + " ISNULL(计量单位, N'') AS 计量单位, 合格数量, ISNULL(入库单号, N'') AS 入库单号"
-                        + " FROM qc_self_insp_rec WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
-        if (recs.isEmpty()) return;
-        Map<String, Object> rec = recs.get(0);
-        BigDecimal pass = decimalOf(rec.get("合格数量"));
-        if (pass == null || pass.signum() <= 0) return;             // 合格数量>0 才入库(空/0 一律不生单)
-        // 幂等①:记录上已有活着的入库单号
-        String existed = nz(rec.get("入库单号"));
-        if (!existed.isEmpty() && !"已作废".equals(String.valueOf(docStatusOf("FINISH_IN", existed).get("status")))) return;
-        // 幂等②:链路已 ACTIVE(回填列被清过也能兜住)
-        Integer linked = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code='QC_SELF_INSP_REC' AND source_form_no=?"
-                        + " AND target_panel_code='FINISH_IN' AND link_status='ACTIVE'", Integer.class, no);
-        if (linked != null && linked > 0) return;
-        String matCode = nz(rec.get("物料编码"));
-        // 物料编码为空 ⇒ 生不出入库行(产品编码是入库单的主键级字段),按可读异常挡住审批,
-        // 让人回去把物料编码补上 —— 静默跳过会变成"审批过了但没有入库单",更难查。
-        if (matCode.isEmpty()) {
-            throw new IllegalStateException("检验数据记录（自制）" + no
-                    + " 的物料编码为空，无法生成产成品入库单，请先补物料编码再审批");
-        }
-        String matName = nz(rec.get("物料名称"));
-        String mainBatch = nz(rec.get("主批次"));
-        if (mainBatch.isEmpty()) mainBatch = nz(rec.get("物料批次"));   // 物料批次 建单时=主批次,兜底
-        String unit = nz(rec.get("计量单位"));
-        String spec = "";
-        try {
-            List<Map<String, Object>> invs = jdbc.queryForList(
-                    "SELECT ISNULL(规格型号, N'') AS 规格型号, ISNULL(计量单位, N'') AS 计量单位"
-                            + " FROM bs_inv WHERE 存货编码 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", matCode);
-            if (!invs.isEmpty()) {
-                spec = nz(invs.get(0).get("规格型号"));
-                if (unit.isEmpty()) unit = nz(invs.get(0).get("计量单位"));
-            }
-        } catch (RuntimeException e) {
-            log.warn("[QC_SELF_INSP_REC] {} 读商品档案失败(规格型号/计量单位留空,不影响生单):{}", no, e.getMessage());
-        }
-        PanelRegistry.PanelDef fiDef = registry.panel("FINISH_IN");
-        if (fiDef == null) throw new IllegalStateException("面板 FINISH_IN 未登记，无法生成产成品入库单");
-        Map<String, Object> head = new LinkedHashMap<>();
-        head.put("单据日期", LocalDate.now().toString());
-        head.put("业务类型", "其他入库");
-        head.put("入库类别", "自制加工入库");
-        String handler = realNameOf(user);
-        if (!handler.isBlank()) head.put("经手人", handler);
-        head.put("备注", "由检验数据记录（自制）" + no + " 自动生成；自制物料 " + matName
-                + "；主批次 " + mainBatch + "；合格 " + trimZero(pass.doubleValue()));
-        // ⚠ 不写「外部单据号」:那是金蝶同步/转ERP 的锚点,自动草稿不该占它(用户口径 §1.7)
-        Map<String, Object> line = new LinkedHashMap<>();
-        line.put("产品编码", matCode);
-        line.put("产品名称", matName);
-        if (!spec.isEmpty()) line.put("规格型号", spec);
-        // 批号列的**标签**按物理列反查(产成品入库单的标签是「批次号」,不是「批号」——
-        // 与 batchLabelOf 同一口径,两账套/多血统都成立)
-        String batchLabel = batchLabelOf(fiDef);
-        if (batchLabel == null) {
-            log.warn("[QC_SELF_INSP_REC] FINISH_IN 找不到映射到「批号」列的标签(批号/批次号)，主批次 {} 未写入", mainBatch);
-        } else if (!mainBatch.isEmpty()) {
-            line.put(batchLabel, mainBatch);
-        }
-        line.put("实收数量", pass);
-        if (!unit.isEmpty()) line.put("计量单位", unit);
-        // 仓库刻意留空(用户口径:草稿由仓库补充完善后再审核)
-        head.put("detail", Map.of(fiDef.tabKey(), List.of(line)));
-        Map<String, Object> saved = save(fiDef, head, false);
-        String fiNo = String.valueOf(saved.get("编号"));
-        // 回填 + 链路(行键 = 记录单号#记录行 id;目标行键 = 入库单号#入库行 id)
-        List<Integer> lineIds = jdbc.queryForList(
-                "SELECT id FROM bl_finish_in WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id",
-                Integer.class, fiNo);
-        String targetLineKey = lineIds.isEmpty() ? null : fiNo + "#" + lineIds.get(0);
-        jdbc.update("UPDATE qc_self_insp_rec SET 入库单号 = ?, asp_user2 = ?, asp_time2 = GETDATE()"
-                + " WHERE 单据编号 = ?", fiNo, user, no);
-        jdbc.update("INSERT INTO form_flow_link (source_panel_code, source_form_no, source_line_key,"
-                        + " target_panel_code, target_form_no, target_line_key, inventory_code,"
-                        + " source_quantity, linked_quantity, batch_no, batch_id, link_status, create_by)"
-                        + " VALUES ('QC_SELF_INSP_REC', ?, ?, 'FINISH_IN', ?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', ?)",
-                no, no + "#" + rec.get("id"), fiNo, targetLineKey, matCode, pass, pass,
-                mainBatch.isEmpty() ? null : mainBatch, user);
-        log.info("[QC_SELF_INSP_REC] {} → 产成品入库单 {} 草稿(实收 {}, 批号 {}, 物料 {} / {})",
-                no, fiNo, trimZero(pass.doubleValue()), mainBatch, matCode, matName);
-        // 消息:自动生成的草稿入库单 → 仓库审核一条「请补充完善后再审核」(草稿不进门户待办)
-        notifyAutoDraft("FINISH_IN", fiNo, no, user);
-    }
-
+    // 自制报告只负责内部不合格处理。采购收货由 QC_INSP 的审核流程统一生成。
     /**
      * 检验数据记录（自制）审核/审批通过 → 「检验结论=不合格」时自动生成**一张不合格品处理单
      * (自制物料)(QC_BHZ)草稿**。
@@ -9490,7 +9194,9 @@ public class ButtonService {
      */
     private void selfmadeInspUnauditCascade(String panelCode, String no, String user) {
         if (!"QC_SELF_INSP_REC".equals(panelCode)) return;
-        voidSelfmadeDownstream(no, "FINISH_IN", "入库单号", "产成品入库单", user);
+        // 历史制程来源仍按原单弃审。采购来源的入库由检验单独立控制。
+        if (!SelfPurchase.isReport(jdbc, no))
+            voidSelfmadeDownstream(no, "FINISH_IN", "入库单号", "产成品入库单", user);
         voidSelfmadeDownstream(no, "QC_BHZ", "不合格品处理单号", "不合格品处理单(自制物料)", user);
     }
 
@@ -9579,7 +9285,7 @@ public class ButtonService {
     /** 当前登录用户是否就是该单据一级选定的二级审核人(前端据此显示「审批通过/驳回」) */
     public boolean isL2Approver(String no) {
         String acc = l2ApproverOf("RD_PROD_INFO", no);
-        return !acc.isEmpty() && acc.equals(currentUserName());
+        return !acc.isEmpty() && AccountIdentity.same(acc, currentUserName());
     }
 
     /** 该单据一级通过时选定的二级审核人**姓名**(前端回显;无则空串) */
@@ -9601,7 +9307,7 @@ public class ButtonService {
             if (!canEdit(user, "RD_PROD_INFO")) return false;
             String l2 = l2ApproverOf("RD_PROD_INFO", no);
             if (l2.isEmpty()) return true;
-            return isAdminUser(user) || l2.equals(user);
+            return isAdminUser(user) || AccountIdentity.same(l2, user);
         } catch (Exception e) {
             return false;
         }
@@ -9632,7 +9338,7 @@ public class ButtonService {
         String approver = rdApproverOf(no);
         if (approver.isEmpty())
             throw new IllegalStateException("本单没有「审批通过」留痕,无法定级");
-        if (!approver.equals(currentUserName()))
+        if (!AccountIdentity.same(approver, currentUserName()))
             throw new org.springframework.security.access.AccessDeniedException(
                     "项目定级只能由本单审批人确认(本单审批人:" + realNameOf(approver) + "（" + approver + "）)");
         String level = pickOf(formData, "项目等级");
@@ -9724,7 +9430,7 @@ public class ButtonService {
         Map<String, Object> head = approvalHeadOf(no);
         String owner = blankSafe(head.get("备用2"));
         if (owner.isEmpty()) throw new IllegalStateException("请先由对接人确认项目责任人,再由责任人确认收到");
-        if (!(user.equals(owner) && isEnabledUser(owner)) && !isAdminUser(user))
+        if (!(AccountIdentity.same(user, owner) && isEnabledUser(owner)) && !isAdminUser(user))
             throw new org.springframework.security.access.AccessDeniedException("仅本单项目责任人（" + realNameOf(owner) + "）或管理员可确认收到");
         String ack = blankSafe(head.get("备用3"));
         if (!ack.isEmpty())
@@ -9877,7 +9583,7 @@ public class ButtonService {
                     liaison, no);
             recordApproval(def.code(), no, "GRADE_DISPATCH", "DONE",
                     "定级分发：" + level + " / 对接人 " + realNameOf(liaison) + "（" + liaison + "）");
-            if (!liaison.equals(user)) {
+            if (!AccountIdentity.same(liaison, user)) {
                 notify(() -> messageService.send(List.of(liaison), MessageService.LIAISON_ASSIGNED, "RD_APPROVAL", no,
                         Map.of("level", finalLevel, "actor", user), user));
             }
@@ -9917,7 +9623,7 @@ public class ButtonService {
             recordApproval(panelCode, no, "LIAISON", "DISPATCHED",
                     "改派对接人：" + realNameOf(prev) + "（" + prev + "）→ " + name + "（" + liaison + "）,操作人 " + operator);
         }
-        if (!liaison.equals(operator)) {
+        if (!AccountIdentity.same(liaison, operator)) {
             notify(() -> messageService.send(List.of(liaison), MessageService.LIAISON_ASSIGNED, "RD_APPROVAL", no,
                     Map.of("level", blankSafe(approvalHeadOf(no).get("项目等级")), "actor", operator), operator));
         }
@@ -9947,7 +9653,7 @@ public class ButtonService {
         String name = realNameOf(tester);
         recordApproval("RD_DOM_TEST", no, "TEST_OWNER", "DISPATCHED",
                 "分发测试负责人：" + name + "（" + tester + "）");
-        if (!tester.equals(operator)) {
+        if (!AccountIdentity.same(tester, operator)) {
             notify(() -> messageService.send(List.of(tester), MessageService.LIAISON_ASSIGNED, "RD_DOM_TEST", no,
                     Map.of("actor", operator), operator));
         }
@@ -10007,7 +9713,7 @@ public class ButtonService {
             throw new IllegalStateException("仅已审核或已归档的立项申请可确认责任人(当前:" + status + ")");
         String liaison = blankSafe(approvalHeadOf(no).get("备用1"));
         if (liaison.isEmpty()) throw new IllegalStateException("请先分发对接人,再由对接人确认项目责任人");
-        if (!(user.equals(liaison) && isEnabledUser(liaison)) && !isAdminUser(user))
+        if (!(AccountIdentity.same(user, liaison) && isEnabledUser(liaison)) && !isAdminUser(user))
             throw new org.springframework.security.access.AccessDeniedException("仅本单对接人或管理员可确认项目责任人");
         // 2026-10-09 用户口径:「责任人能随意更改」—— 只能确认一次,已确认的直接拒。
         String existingOwner = blankSafe(approvalHeadOf(no).get("备用2"));
@@ -10021,7 +9727,7 @@ public class ButtonService {
         if (n == 0) throw new IllegalStateException("立项申请不存在或已作废:" + no);
         String name = realNameOf(owner);
         recordApproval(def.code(), no, "OWNER", "CONFIRMED", "确认项目责任人：" + name + "（" + owner + "）");
-        if (!owner.equals(user)) {
+        if (!AccountIdentity.same(owner, user)) {
             notify(() -> messageService.send(List.of(owner), MessageService.OWNER_CONFIRMED, "RD_APPROVAL", no,
                     Map.of("actor", user, "liaison", liaison), user));
         }
@@ -10073,13 +9779,13 @@ public class ButtonService {
             out.put("ownerAck", ownerAck);
             out.put("ownerAckAt", blankSafe(head.get("备用4")));
             // 2026-10-09:三条门禁与上面的服务端判定**逐条同源**(界面让点/后端拒绝的错配必须为零)
-            out.put("canGradeProject", settled && level.isEmpty() && rdApproverOf(no).equals(user));
+            out.put("canGradeProject", settled && level.isEmpty() && AccountIdentity.same(rdApproverOf(no), user));
             out.put("canDispatchLiaison", settled && !level.isEmpty() && liaison.isEmpty() && canApprove(user, "RD_APPROVAL"));
             out.put("canConfirmOwner", settled && !liaison.isEmpty() && owner.isEmpty()
-                    && ((user.equals(liaison) && isEnabledUser(liaison)) || isAdminUser(user)));
+                    && ((AccountIdentity.same(user, liaison) && isEnabledUser(liaison)) || isAdminUser(user)));
             // 第 4 步:责任人本人(账号仍启用)∪ 管理员
             out.put("canConfirmReceipt", settled && !owner.isEmpty() && ownerAck.isEmpty()
-                    && ((user.equals(owner) && isEnabledUser(owner)) || isAdminUser(user)));
+                    && ((AccountIdentity.same(user, owner) && isEnabledUser(owner)) || isAdminUser(user)));
             // 2026-10-19:定级与分发对接人合并成一个动作(侧栏只露「定级分发」)
             // 2026-10-21 修:原判据带 level.isEmpty() —— 而「审批通过并定级」已经把等级写进库,
             //   合并后就没有任何入口能写 备用1(对接人),单据永久卡在"已定级、未分发"。改判据为
@@ -10427,7 +10133,7 @@ public class ButtonService {
     private void requireChangeInitiator(String no, String user) {
         if (isAdminUser(user)) return;
         String author = changeAuthor(no);
-        if (author.isEmpty() || !author.equals(user))
+        if (author.isEmpty() || !AccountIdentity.same(author, user))
             throw new org.springframework.security.access.AccessDeniedException("只有本变更单的发起人（或管理员）可以执行该动作");
     }
 
@@ -10533,7 +10239,7 @@ public class ButtonService {
             throw new IllegalStateException("本单是「快捷变更」（冯总审批即可），无需会签；请直接「提交审批」");
         List<String> signers = signersOf(no);
         if (signers.isEmpty()) throw new IllegalStateException("请先填写会签人（账号）");
-        if (signers.contains(user) && !isAdminUser(user))
+        if (signers.stream().anyMatch(account -> AccountIdentity.same(account, user)) && !isAdminUser(user))
             throw new IllegalStateException("发起人不能是会签人（编制与会签分离）");
         for (String s : signers)
             if (!isEnabledUser(s)) throw new IllegalStateException("会签人账号不存在或已停用：" + s);
@@ -10650,7 +10356,7 @@ public class ButtonService {
     /** 会签人身份校验(管理员豁免:救急可代签,与其余动作同口径) */
     private void requireSigner(String no, String user) {
         if (isAdminUser(user)) return;
-        if (!signersOf(no).contains(user))
+        if (!signersOf(no).stream().anyMatch(account -> AccountIdentity.same(account, user)))
             throw new org.springframework.security.access.AccessDeniedException(
                     "仅本单会签人（" + String.join("、", signersOf(no)) + "）可会签");
     }
@@ -10749,7 +10455,7 @@ public class ButtonService {
     // 契约(逐条对应需求,改这里前先读):
     //   ① 源单 = 当前选中那张(formData 的「编号」/「单据编号」),必须存在且未作废;
     //      **任何状态都可复制**(已归档是主要场景 —— 用户要复用的正是定稿内容)。
-    //   ② 新单号走 nextDocNoFor(def, user):RD_SAMPLE_EXT 的「账号-日期-序号」由它内部处理,
+    //   ② 复制时按当前建单人重新取号，外部开发样品单使用姓名首字母。
     //      绝不照搬源单号。
     //   ③ 表头逐列拷贝,但按 COPY_DOC_SKIP_LABELS 的**标签**解析成列后清空(不写死物理列名);
     //      结构列(id/分组列/asp_*)与状态列(单据状态/编号/saved)按列名判。
@@ -10847,17 +10553,17 @@ public class ButtonService {
 
     // Take the same transaction lock before touching either a draft row or the system document-number pool.
     // Otherwise two already-created drafts can each lock their own row then deadlock scanning for MAX.
-    private void lockApprovalNumbers() {
+    private void lockRdNumbers(String panel) {
         // 面板缓存命中时这是首条 SQL。先读面板定义启动 JDBC 隐式事务，不能提前锁草稿或另开嵌套事务。
         Integer rc = jdbc.queryForObject("DECLARE @rc int;"
                 + " IF @@TRANCOUNT=0 SELECT @rc=COUNT(*) FROM dbo.yj_panel WHERE panel_code=N'RD_APPROVAL';"
                 + " IF @@TRANCOUNT=0 SET @rc=-999;"
-                + " ELSE EXEC @rc=sys.sp_getapplock @Resource=N'YINJIA.RD_APPROVAL.Number',"
+                + " ELSE EXEC @rc=sys.sp_getapplock @Resource=?,"
                 + " @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=15000;"
-                + " SELECT @rc;", Integer.class);
+                + " SELECT @rc;", Integer.class, "YINJIA." + panel + ".Number");
         if (rc == null || rc < 0) {
-            log.warn("RD_APPROVAL 立项编号事务锁获取失败 rc={}", rc);
-            throw new IllegalStateException("立项编号分配繁忙，请重试");
+            log.warn("{} 编号事务锁获取失败 rc={}", panel, rc);
+            throw new IllegalStateException("编号分配繁忙，请重试");
         }
     }
 
@@ -10890,7 +10596,7 @@ public class ButtonService {
         if (!panelPermissionService.hasAnyPerm(def.code(), "add", "modify"))
             throw new org.springframework.security.access.AccessDeniedException(
                     "当前角色没有该面板的「新增保存/申请修改」权限，无法复制单据");
-        if ("RD_APPROVAL".equals(def.code())) lockApprovalNumbers();
+        if ("RD_APPROVAL".equals(def.code()) || USER_DAY_SEQ_PANELS.contains(def.code())) lockRdNumbers(def.code());
         String srcNo = requireCopySourceNo(formData);
         String headTable = def.hasHeadTable() ? def.headTable() : def.lineTable();
         if (headTable == null || headTable.isBlank())
@@ -11126,7 +10832,7 @@ public class ButtonService {
         String st = String.valueOf(docStatusOf(def.code(), no).get("status"));
         if (!"已归档".equals(st)) throw new IllegalStateException("仅已归档的产品信息表可分发责任人");
         String l2 = l2ApproverOf(def.code(), no);
-        if (!l2.isEmpty() && !isAdminUser(user) && !l2.equals(user))
+        if (!l2.isEmpty() && !isAdminUser(user) && !AccountIdentity.same(l2, user))
             throw new org.springframework.security.access.AccessDeniedException("仅二级审核人或管理员可分发责任人");
         Map<String, Object> head = jdbc.queryForMap(
                 "SELECT TOP 1 产品编号, 产品名称, 责任人 FROM rd_prod_info_head WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
@@ -11395,13 +11101,13 @@ public class ButtonService {
                     productCode, "", "", 1);
         // 责任人按**主文件面板码**取：X烧结沿用烧结工艺清单分发的那个责任人（同一份文件、同一批人）
         owner = assigns.get(DevTaskService.fileOwnerPanelOf(def.code()));
-        if (user.equals(owner)) return new DevFileEdit(true, true, "", productCode, owner, ownerNameOf(owner), 0);
+        if (AccountIdentity.same(user, owner)) return new DevFileEdit(true, true, "", productCode, owner, ownerNameOf(owner), 0);
         if ("RD_SPEC_DOC".equals(def.code())) {
             // 兼容既有规格书两级分发:已分配的责任人 / 产品总负责人照样可编辑
             Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM rd_spec_assign WHERE 单据编号 = ? AND 责任人 = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
                     Integer.class, no, user);
             if (n != null && n > 0) return new DevFileEdit(true, true, "", productCode, owner, ownerNameOf(owner), 0);
-            if (user.equals(devTaskService.supervisorOf(productCode)))
+            if (AccountIdentity.same(user, devTaskService.supervisorOf(productCode)))
                 return new DevFileEdit(true, true, "", productCode, owner, ownerNameOf(owner), 0);
         }
         return new DevFileEdit(true, false, "只有该文件的责任人（或管理员）可以编辑", productCode,
@@ -11820,7 +11526,7 @@ public class ButtonService {
                 "SELECT TOP 1 产品编号, 责任人 FROM rd_spec_assign WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (rows.isEmpty()) return;
         String owner = String.valueOf(rows.get(0).get("责任人"));
-        if (user.equals(owner)) return;
+        if (AccountIdentity.same(user, owner)) return;
         if (devTaskService.isSupervisorOrAdmin(String.valueOf(rows.get(0).get("产品编号")), user)) return;
         throw new org.springframework.security.access.AccessDeniedException("该规格书已分发：仅责任人、总负责人或管理员可保存/申请修改/删除");
     }
@@ -12469,19 +12175,9 @@ public class ButtonService {
         }
     }
 
-    /**
-     * 取号规则为「**账号小写-yyyy-MM-dd-NN**」的面板（2026-11-18 用户口径，Excel #7）。
-     *
-     * <p>用户原话：「编号规则按照 建表用户名称小写 + 年 + 月 + 日 + 序号，
-     * 例 liulei-2026-11-18-01、xieqin-2026-11-18-01」。**只对外部开发样品单**
-     * （RD_SAMPLE_EXT）生效 —— 内部开发/非开发样品单仍用全局 `前缀-年月-四位` 规则。</p>
-     *
-     * <p>按面板码判断而不是加元数据列：本文件已有 170 处同类分支，加列要动
-     * PanelDef/PanelRegistry 的构造与全量面板查询，收益不抵风险。</p>
-     */
+    /** 仅外部开发样品单使用「姓名首字母 + yyyyMMdd + 当日流水」，非开发样品单沿用全局规则。 */
     private static final java.util.Set<String> USER_DAY_SEQ_PANELS = java.util.Set.of("RD_SAMPLE_EXT");
 
-    /** 新建取号：登记在 USER_DAY_SEQ_PANELS 的面板走「账号-日期-序号」，其余走原全局规则 */
     private String nextDocNoFor(PanelRegistry.PanelDef def, String user) {
         return USER_DAY_SEQ_PANELS.contains(def.code())
                 ? formNoService.nextUserDay(def.prefix(), user)

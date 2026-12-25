@@ -7,10 +7,10 @@
         2026-11-20 追加：「样品追踪应该是追踪外部的两个样品面板，现在只是一个，
            加上在这个界面可以切换分别追踪这两个外部的单据」
 
-       顶部切换两个外部单：RD_SAMPLE_EXT（开发样品，两级审批）/
-       RD_SAMPLE_ND（非开发样品，一级审批）。切换后 KPI、清单、行点击跳转目标
+       顶部切换两个外部单：RD_SAMPLE_EXT（开发样品，一级审批）/
+       RD_SAMPLE_ND（非开发样品，一级审批）。切换后 KPI、清单、单号跳转目标
        都跟着当前面板走；接口 /px/sampleFlow?panel= 按面板取不同表。
-       只读:本页不写库、不触发审批。
+       进度编辑权限由服务端逐单判定，不触发审批。
        版式与 /rd/productFlow（产品文件流程管控）同一套语言:KPI → 检索条 → 清单表。
        ═══════════════════════════════════════════════════════════════════ -->
   <div class="sfl-page">
@@ -20,7 +20,7 @@
         <p class="sfl-sub">{{ tt(meta.sub) }}</p>
       </div>
       <p class="sfl-source">
-        {{ tt('数据来源：样品单头信息与审批状态实时计算，本页只读不改单') }}
+        {{ tt('有修改权限时可编辑可见单据的进度，否则草稿由创建人编辑，提交后由提交人编辑') }}
       </p>
     </header>
 
@@ -42,18 +42,17 @@
 
     <div class="sfl-bar">
       <el-select v-model="field" class="sfl-field" :placeholder="tt('字段')">
-          <el-option v-for="f in SAMPLE_FLOW_FIELDS" :key="f" :label="tt(f)" :value="f" />
-        </el-select>
-        <el-input
+        <el-option v-for="f in flowFields" :key="f" :label="tt(f)" :value="f" />
+      </el-select>
+      <el-input
         v-model="keyword"
         class="sfl-search"
         clearable
-        :placeholder="tt('输入样品单编号 / 客户名称 / 审核人 / 进度描述（支持片段）')"
+        :placeholder="tt('输入单号、客户、尺寸或进度描述')"
       >
         <template #prefix><el-icon><Search /></el-icon></template>
       </el-input>
       <el-button type="primary" :loading="loading" @click="load">{{ tt('查询') }}</el-button>
-      <span class="sfl-tip">{{ tt('到几级审核看「当前节点」列') }}</span>
     </div>
 
     <section v-if="denied" class="sfl-card sfl-denied">
@@ -65,7 +64,7 @@
         <h2 class="sfl-card-title">{{ tt('样品单清单') }}</h2>
         <span class="sfl-card-hint">{{ tt('共') }} {{ shown.length }} {{ tt('条') }}</span>
       </div>
-      <el-table :data="shown" row-key="单据编号" size="small" border v-loading="loading" max-height="560" @row-click="openDoc" row-class-name="sf-row-click">
+      <el-table :data="shown" row-key="单据编号" size="small" border v-loading="loading" max-height="560" :row-class-name="rowClass">
         <el-table-column :label="tt('样品单编号')" width="170" fixed show-overflow-tooltip>
           <template #default="{ row }">
             <el-link type="primary" underline="never" class="sfl-no" @click.stop="openDoc(row)">
@@ -76,18 +75,34 @@
         <el-table-column prop="客户名称" :label="tt('客户名称')" min-width="140" show-overflow-tooltip />
         <el-table-column prop="单据日期" :label="tt('下单日期')" width="110" align="center" />
         <el-table-column prop="审核人" :label="tt('审核人')" min-width="150" show-overflow-tooltip />
-        <el-table-column prop="确认人" :label="tt('确认人')" min-width="150" show-overflow-tooltip />
+        <el-table-column v-if="hasConfirmations" prop="确认人" :label="tt('确认人')" min-width="150" show-overflow-tooltip />
         <el-table-column :label="tt('当前节点')" width="112" align="center">
           <template #default="{ row }">
             <span class="sfl-node" :class="'node-' + nodeOf(row)">{{ tt(nodeTextOf(row)) }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="进度描述" :label="tt('进度描述')" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="进度描述" :label="tt('进度描述')" min-width="220">
+          <template #default="{ row }">
+            <div class="sfl-progress">
+              <span>{{ row.进度描述 }}</span>
+              <el-button v-if="row.可编辑进度" link type="primary" @click="editProgress(row)">{{ tt('编辑') }}</el-button>
+            </div>
+          </template>
+        </el-table-column>
       </el-table>
       <p v-if="!loading && !shown.length" class="sfl-empty">
         {{ tt(meta.empty) }}
       </p>
     </section>
+    <el-dialog v-model="editing" :title="tt('进度描述')" width="min(460px, 92vw)" :close-on-click-modal="false"
+      :close-on-press-escape="!saving" :show-close="!saving" destroy-on-close>
+      <p>{{ target?.单据编号 }}</p>
+      <el-input v-model="draft" type="textarea" :rows="5" :maxlength="500" show-word-limit :disabled="saving" />
+      <template #footer>
+        <el-button :disabled="saving" @click="editing = false">{{ tt('取消') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="saveProgress">{{ tt('保存') }}</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -97,10 +112,11 @@ import { tt } from '@/i18n'
 import { ElMessage } from 'element-plus'
 import {
   SAMPLE_FLOW_FIELDS, SAMPLE_PANEL_EXT, SAMPLE_PANEL_ND, SAMPLE_PANELS,
-  filterSampleRows, sampleDocRoute, sampleKpisOf, sampleNodeOf, sampleNodeText,
+  filterSampleRows, matchesSampleSize, sampleDocRoute, sampleKpisOf, sampleNodeOf, sampleNodeText,
 } from '@/core/progress/sampleFlow'
 import { Search } from '@element-plus/icons-vue'
 import request from '@/core/request'
+import { updateSampleProgress } from '@/business/engine'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { canViewPanel } from '@core/auth/panelAccess'
@@ -116,39 +132,61 @@ const field = ref('全部字段')
 /** 当前追踪的外部样品单面板（2026-11-20）：默认开发样品单，与旧链接/旧行为一致 */
 const panel = ref(SAMPLE_PANEL_EXT)
 
-/**
- * 面板文案（走 tt()）。两个面板只有「谁能看印什么/空态去哪新增/待二级说明」不同：
- *   · EXT 两级审批 ⇒「待二级确认」等确认人签核、完成后是「已审核」（本单不走归档，
- *     archived 通常仍为 'N'，不能因为没归档就退回「草稿」）；
- *   · ND 一级审批 ⇒ 没有二级节点，该卡恒 0（提示说明原因）、完成后是「已审核」。
- */
 const PANEL_META = {
   [SAMPLE_PANEL_EXT]: {
-    sub: '按外部开发样品单看进展：谁提交、审到第几级、谁在等确认，一屏看完',
+    sub: '查看外部开发样品单的提交、审核和进度',
     denied: '没有查看样品进度数据的权限（需要「外部-开发样品」的查看权）',
     empty: '暂无样品单；在「外部-开发样品」新增后会出现在这里',
-    l2Hint: '等确认人签核',
     doneHint: '审批已通过（已审核/已归档）',
   },
   [SAMPLE_PANEL_ND]: {
     sub: '按外部非开发样品单看进展：谁提交、谁审核，一屏看完（本单只有一级审批）',
     denied: '没有查看样品进度数据的权限（需要「外部-非开发样品」的查看权）',
     empty: '暂无样品单；在「外部-非开发样品」新增后会出现在这里',
-    l2Hint: '本单只有一级审批',
     doneHint: '已审核',
   },
 }
 const meta = computed(() => PANEL_META[panel.value] || PANEL_META[SAMPLE_PANEL_EXT])
 
-const shown = computed(() => filterSampleRows(rows.value, { field: field.value, keyword: keyword.value }))
+const hasConfirmations = computed(() => panel.value === SAMPLE_PANEL_EXT && rows.value.some(r => String(r.确认人 || '').trim()))
+const flowFields = computed(() => SAMPLE_FLOW_FIELDS.filter(f => f !== '确认人' || hasConfirmations.value))
+const shown = computed(() => filterSampleRows(rows.value, { field: field.value, keyword: keyword.value, panel: panel.value }))
+const rowClass = ({ row }) => matchesSampleSize(row, field.value, keyword.value) ? 'sfl-size-match' : ''
+
+const editing = ref(false)
+const saving = ref(false)
+const draft = ref('')
+const target = ref(null)
+function editProgress(row) {
+  target.value = row
+  draft.value = row.进度描述 || ''
+  editing.value = true
+}
+
+async function saveProgress() {
+  if (saving.value || !target.value) return
+  saving.value = true
+  try {
+    const saved = await updateSampleProgress({ panelCode: panel.value, docNo: target.value.单据编号, text: draft.value })
+    target.value.进度描述 = saved.进度描述
+    editing.value = false
+    ElMessage.success(tt('保存成功'))
+  } catch (error) {
+    const message = error?.response?.data?.message || error?.message
+    ElMessage.error(['无权修改此样品单的进度，请刷新后重试', '没有查看该面板的权限',
+      '只能修改自己提交的样品进度或本人创建的未提交草稿', '样品单状态已变化，请刷新后重试'].includes(message)
+      ? tt(message) : message || tt('保存失败'))
+  } finally {
+    saving.value = false
+  }
+}
 
 const kpiCards = computed(() => {
-  // KPI 跟着当前面板统计：ND 单级审批 ⇒ 待二级恒 0（节点推导在 sampleFlow.js 收口）
   const k = sampleKpisOf(rows.value, panel.value)
   return [
     { key: 'total', label: '样品单总数', value: k.total, tone: 'total', hint: '不含已作废' },
-    { key: 'l1', label: '待一级审核', value: k.l1, tone: 'l1', hint: '等审核人处理' },
-    { key: 'l2', label: '待二级确认', value: k.l2, tone: 'l2', hint: meta.value.l2Hint },
+    { key: 'l1', label: '待审核', value: k.l1, tone: 'l1', hint: '等审核人处理' },
+    ...(k.l2 ? [{ key: 'l2', label: '待二级确认', value: k.l2, tone: 'l2', hint: '等确认人签核' }] : []),
     { key: 'done', label: '已完成', value: k.done, tone: 'done', hint: meta.value.doneHint },
   ]
 })
@@ -161,7 +199,9 @@ function canView(code) {
   return canViewPanel({ isAdmin: user.isAdmin, visiblePanels: user.visiblePanels }, code)
 }
 
+let loadId = 0
 async function load() {
+  const id = ++loadId
   denied.value = false
   // 前端先把门：没有该面板查看权时只显示说明、不发请求。
   // request 拦截器把 403 当认证失效（登出 + 跳登录），切面板吃一次 403 会把整页踢出去。
@@ -173,24 +213,29 @@ async function load() {
   loading.value = true
   try {
     const res = await request.get('/px/sampleFlow', { params: { panel: panel.value } })
+    if (id !== loadId) return
     rows.value = Array.isArray(res?.data) ? res.data : []
+    if (!flowFields.value.includes(field.value)) field.value = '全部字段'
   } catch (e) {
+    if (id !== loadId) return
     // 兜底：后端 403（如权限刚被收回）同样给一句明确说明，不留空白页
     denied.value = true
     rows.value = []
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
 }
 
 /** 切换面板：清掉上一张单的查询词（字段选择保留），重拉数据 ⇒ KPI 与清单一起刷新 */
 function onPanelChange() {
   keyword.value = ''
+  rows.value = []
+  loading.value = false
   load()
 }
 
 /**
- * 整行 / 单号可点：跳到**当前面板**里那张单（EXT → RD_SAMPLE_EXT，ND → RD_SAMPLE_ND）。
+ * 仅单号可点：跳到**当前面板**里那张单（EXT → RD_SAMPLE_EXT，ND → RD_SAMPLE_ND）。
  * 路由用 ?docNo= 按单号定向打开（不是 ?focus=：focus 只在当前列表页里按下标找，
  * 目标在别的页/被可见范围挡住时就落空，正是 2026-11-20 报障的根因）。
  */
@@ -214,7 +259,7 @@ onMounted(load)
 .sfl-sub { margin: 0; font-size: 13px; color: #666; line-height: 1.6; }
 .sfl-source { margin: 0; font-size: 12px; color: #909399; white-space: nowrap; }
 .sfl-switchbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
-.sfl-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.sfl-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .sfl-kpi { border: 1px solid #f0f0f0; border-radius: 6px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
 .sfl-kpi-label { font-size: 12px; color: #666; }
 .sfl-kpi-num { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; color: #222; }
@@ -224,7 +269,6 @@ onMounted(load)
 .sfl-kpi-hint { font-size: 12px; color: #909399; }
 .sfl-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 .sfl-search { max-width: 460px; }
-.sfl-tip { font-size: 12px; color: #909399; }
 .sfl-card { border: 1px solid #f0f0f0; border-radius: 6px; padding: 12px; }
 .sfl-card-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
 .sfl-card-title { margin: 0; font-size: 14px; font-weight: 600; color: #222; }
@@ -243,6 +287,10 @@ onMounted(load)
   .sfl-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .sfl-source { white-space: normal; }
 }
-.sf-row-click { cursor: pointer; }
+.sfl-progress { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.sfl-progress span { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.sfl-card :deep(.sfl-size-match) { --el-table-tr-bg-color: #fff4cb; --el-table-row-hover-bg-color: #ffe69a; }
+.sfl-card :deep(.sfl-size-match .sfl-no) { background: #ffe08a; color: #724400; }
+.sfl-node.node-modifyRequest, .sfl-node.node-modifying, .sfl-node.node-deleting { background: #fff7e6; color: #ad4e00; }
 .sfl-field { width: 130px; margin-right: 8px; }
 </style>

@@ -18,7 +18,14 @@ import { readFileSync } from 'node:fs'
  */
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
 
-const sheet = read('../views/QcCatalogSheet.vue')
+const sheet = read('../views/QcCatalogCompleteDialog.vue')
+test('外部来料、自制共用完成检验弹窗', () => {
+  for (const file of ['QcCatalogSheet', 'QcSelfCatalogSheet']) {
+    const view = read('../views/' + file + '.vue')
+    assert.match(view, /<QcCatalogCompleteDialog .*:submit="callCatalog"/)
+    assert.match(view, /completeDialog\.value\.open\(/)
+  }
+})
 const migration = read('../../../../tools/migrate-qc-catalog-result-stdlib-20261202.sql')
 const service = read('../../../../backend/src/main/java/com/yinjia/mes/service/QcCatalogService.java')
 

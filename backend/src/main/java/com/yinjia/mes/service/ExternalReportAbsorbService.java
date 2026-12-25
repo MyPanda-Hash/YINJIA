@@ -244,11 +244,7 @@ public class ExternalReportAbsorbService {
         //   被外部乱写成 Y(入库却是 0)的行不该因此"吸收不动"(那会让现场觉得扫码没反应)。
         //   2026-10-19:内联重写的口径改为**直接调** PlangClose.isClosed(原先是复制一份表达式,
         //   口径一改这里就会漂 —— 全仓库只保留一份判定)。
-        String ja = t.get("ja") == null ? "N" : String.valueOf(t.get("ja")).trim();
-        double plSl = t.get("pl_sl") == null ? 0 : ((Number) t.get("pl_sl")).doubleValue();
-        double rkSl = t.get("rk_sl") == null ? 0 : ((Number) t.get("rk_sl")).doubleValue();
-        String woNo = t.get("pl_no") == null ? "" : String.valueOf(t.get("pl_no"));
-        if (PlangClose.isClosed(ja, plSl, rkSl, woNo)) {
+        if ("Y".equals(t.get("ja"))) {
             one.put("已吸收", false);
             one.put("原因", "该工单行已结案,不吸收(历史账不动)");
             return one;
@@ -362,7 +358,7 @@ public class ExternalReportAbsorbService {
                         + " ISNULL(p.khdm,N'') AS khdm, ISNULL(p.lot_no,N'') AS lot_no, ISNULL(p.pl_sl,0) AS pl_sl,"
                         + " ISNULL(p.rk_sl,0) AS rk_sl, ISNULL(p.pl_no,N'') AS pl_no,"
                         + " ISNULL(p.od_no,N'') AS od_no, p.od_xc, ISNULL(p.zl,0) AS zl, ISNULL(p.llxz,N'') AS llxz,"
-                        + " ISNULL(p.djlx,N'') AS djlx, p.pl_xc AS pl_xc, ISNULL(p.ja,N'N') AS ja"
+                        + " ISNULL(p.djlx,N'') AS djlx, p.pl_xc AS pl_xc, " + PlangClose.closedFlag("p") + " AS ja"
                         + " FROM dbo.plang_pc pc JOIN dbo.plang p ON pc.plang_id = p.id AND ISNULL(p.asp_cancel,'N')<>'Y'"
                         + " WHERE pc.plang_id=? AND ISNULL(pc.asp_cancel,'N')<>'Y'"
                         + " ORDER BY CASE WHEN ISNULL(pc.scx,N'')<>N'' THEN 0 ELSE 1 END, pc.id", rowId);

@@ -62,14 +62,11 @@ public class PanelPermissionService {
             // 与 audit 分开授权 —— 批准是落款动作(回填「批准/日期」那格)，不等于能审批这张单。
             Map.entry("specapprove", "规格书批准"),
             Map.entry("bomapprove", "规格与BOM审批"),
-            // 改他人行(2026-11-06 内部开发样品申请单):该单是「数据记录表」,每行归属填写的申请人;
-            // 勾了这个词才能改别人已保存的行(ButtonService.applySampleIntRowRules 同源判定)。
-            Map.entry("edit_others", "改他人行"),
             // 可见全部单据(2026-11-11 样品申请单):默认非管理员只能看自己创建的单
             // (QueryService.OWN_DOCS_PANELS 按头表 asp_user1 过滤)。勾上这个词即取消该限制
             // —— 用户口径「刘磊账号需要看到全部外部开发样品单信息」,而刘磊是文件负责人、非管理员。
-            // 与 edit_others 分工:view_all 管**看得见**(读),edit_others 管**改得动**(写)。
             Map.entry("view_all", "可见全部单据"),
+            Map.entry("samplein", "生成产成品入库单"), Map.entry("sampleout", "生成销售出库单"),
             Map.entry("warn", "预警配置"),
             Map.entry("date", "修改交期"), Map.entry("convert", "转工单"), Map.entry("assign", "排产"),
             Map.entry("unassign", "撤销排产"), Map.entry("transfer", "调拨"), Map.entry("revoke", "撤回调拨"),
@@ -166,6 +163,8 @@ public class PanelPermissionService {
         m.put("RD_CHANGE|撤回会签", new String[]{"add", "modify", "audit"});
         m.put("RD_CHANGE|会签通过", new String[]{"view"});
         m.put("RD_CHANGE|会签驳回", new String[]{"view"});
+        m.put("RD_SAMPLE_EXT|生成产成品入库单", new String[]{"samplein"});
+        m.put("RD_SAMPLE_EXT|生成销售出库单", new String[]{"sampleout"});
         /*
          * 四文件面板的「弃审」(2026-10-16 用户口径:「产品信息表分发下去的 4 类单据没有反审核,写错了改不了,
          * 申请修改是否能用……」)。全局表把「弃审」归 audit ⇒ 文件责任人(角色「文件负责人」只有 add/modify)
@@ -206,6 +205,7 @@ public class PanelPermissionService {
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|撤回切单", new String[]{"split"});
         // 补工单(2026-12-09):顶部「补工单」按钮 + POST /px/workOrderList/replenish 共用 replenish 词。
         //   与切单同属计划动作,但**独立授权**(不给切单也能只补产;授权按 split 下放见迁移脚本)。
+        m.put(PagePanelRegistry.WORK_ORDER_LIST + "|强制结案", new String[]{"forceClose"});
         m.put(PagePanelRegistry.WORK_ORDER_LIST + "|补工单", new String[]{"replenish"});
         // 2026-11-05:本映射**保留**(端点闸门 = 二道闸;后端 toPicking 实现不删)。
         //   前端按钮已删、矩阵已不出现「转领料单」列 ⇒ 新勾选授不出该词,历史库里残留的 picking 词
@@ -265,6 +265,7 @@ public class PanelPermissionService {
 
     /** 按钮权限校验:未映射的按钮放行(由 ButtonService「未定义按钮规则」兜底拦截) */
     public void requireButton(String panelCode, String buttonName) {
+        if (MobilePageAccess.check(this, panelCode, buttonName)) return;
         requireAdminOnlyWritable(panelCode, buttonName); // 数据建模元数据面板:写操作仅管理员(浏览动作放行)
         requireReadonlyAllowed(panelCode, buttonName); // ERP集成:只读面板不许任何写动作
         String user = currentUserName();
@@ -334,6 +335,7 @@ public class PanelPermissionService {
     }
 
     /** 面板查看权限校验(数据读取类接口:列表/单据/审批历史/报表导出) */    public void requirePanelView(String panelCode) {
+        if (MobilePageAccess.check(this, panelCode, null)) return;
         // 2026-10-18 用户口径变更:数据建模(FIELDMGR/ZDGL)对非管理员**开放只读**(授权 view,query),
         // 读入口不再按"管理员专属"硬拦 —— 写操作仍由 requireAdminOnlyWritable 拦住。
         String user = currentUserName();
@@ -392,6 +394,7 @@ public class PanelPermissionService {
      * 拿不到业务数据,但属于不该开放的面板元数据面。
      */
     public void requirePanelRead(String panelCode) {
+        if (MobilePageAccess.check(this, panelCode, null)) return;
         // 同上:元数据读取按 view 授权判定
         String user = currentUserName();
         if (isAdmin(user)) return;
@@ -458,7 +461,7 @@ public class PanelPermissionService {
         }
     }
 
-    private boolean isAdmin(String user) {
+    boolean isAdmin(String user) {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT is_admin FROM yj_user WHERE username=?", user);
         return !rows.isEmpty() && "Y".equals(String.valueOf(rows.get(0).get("is_admin")));
     }
@@ -535,7 +538,7 @@ public class PanelPermissionService {
      *       数据由 ButtonService.syncAllPlansToProgress 从「项目实施计划 + 立项申请」汇总写入,
      *       删除也只随源单据消失而自动清理(pruneProgressRows),人工不得新增/保存/删除。</li>
      *   <li>QC_SELF_CATALOG(待检验目录（自制）,2026-12-05):单据式**只读纸张目录**,数据全由只读视图
-     *       v_qc_self_catalog 从「检验数据记录（自制）」实时派生,界面只有查询/定位/导出/打印;</li>
+     *       v_qc_self_catalog 从「检验数据记录（自制）」实时派生,采购检验可完成、取消完成;</li>
      *   <li>QC_SELF_INSP_REC_DETAIL(检验数据记录明细表（自制）,2026-12-05):平表只读报表,同上。</li>
      * </ul>
      */
@@ -560,6 +563,9 @@ public class PanelPermissionService {
      */
     public void requireReadonlyAllowed(String panelCode, String buttonName) {
         if (panelCode == null || !READONLY_PANELS.contains(panelCode)) return;
+        // 只开放目录行状态动作，禁止直接改写视图。
+        if ("QC_SELF_CATALOG".equals(panelCode) && buttonName != null
+                && Set.of("完成","修改","删除记录").contains(buttonName)) return;
         if (buttonName != null && READONLY_ALLOWED_BUTTONS.contains(buttonName)) return;
         // 文案里不再写死"金蝶同步" —— 现在这套闸门同时管 RD_PROGRESS(由实施计划汇总写入)。
         throw new AccessDeniedException("「" + panelCode + "」的数据由系统自动汇总写入,界面只读:不允许「"

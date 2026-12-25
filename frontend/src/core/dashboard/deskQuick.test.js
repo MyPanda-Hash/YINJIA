@@ -22,7 +22,7 @@ import {
  *  · 按钮清单原先写死在 dashboard/index.vue 里,「工作台设置」弹窗又各写一份硬编码
  *    checkbox —— 两边会漂移(设置里能勾的 ≠ 桌面能显示的),所以收敛成这一份真源。
  *  · 面板码实查自 HSDZ_MES.yj_panel:立项申请 = RD_APPROVAL,产品信息表 = RD_PROD_INFO。
- *  · 新增走 /panelx/form/<面板码>(无 id 即新增,PanelxForm 的 isEdit=false)。
+ *  · 研发快捷入口与菜单共用 PanelxList，本地新增与已有单据的编辑锁均由它处理。
  *  · 被下架的两个入口为什么是无效的:/prod/shop/procReport 在 router 里根本没有这条路由
  *    (只在 ModuleView.vue 里当占位 key),点了落到空页;ManufactureBoard.vue 自己写着
  *    「生产看板数据接口尚未接入 SQL 后端」。所以候选清单里不允许再出现它们
@@ -41,7 +41,7 @@ test('候选清单:三个有效入口,路径正确,且每个都绑定面板码',
   assert.equal(new Set(keys).size, keys.length, 'key 必须唯一')
   assert.deepEqual(
     QUICK_ENTRIES.map((e) => e.path),
-    ['/prod/plan/workOrderList', '/panelx/form/RD_APPROVAL', '/panelx/form/RD_PROD_INFO']
+    ['/prod/plan/workOrderList', '/panelx/list/RD_APPROVAL', '/panelx/list/RD_PROD_INFO']
   )
   for (const e of QUICK_ENTRIES) {
     assert.ok(e.panelCode, e.key + ' 必须绑定面板码,否则权限无从判定')

@@ -1,0 +1,7 @@
+const task = await useTaskSpace('label-preference-20261223-1225')
+const page = task.page('p1')
+await page.click('.tb-caret')
+if((await page.snapshot()).includes('打印材料码'))await page.click('text="打印材料码"')
+await page.waitForFunction(()=>!!document.querySelector('.mlq-dlg .label-paper input:checked'))
+console.log(await page.evaluate(()=>({actual:document.querySelector('.mlq-dlg .label-paper input:checked').value,ratio:devicePixelRatio,vp:[visualViewport.scale,visualViewport.width,innerWidth,outerWidth,scrollX,scrollY],box:document.querySelector('.mlq-dlg .label-paper').getBoundingClientRect().toJSON(),zoom:getComputedStyle(document.body).zoom})))
+console.log((await page.snapshot()).split('\n').filter(l=>l.includes(' mm')) )

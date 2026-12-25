@@ -217,17 +217,23 @@
         </div>
       </div>
 
+      <div v-if="Array.isArray(trace['领料进度'])" class="wb-trace-block">
+        <div class="wb-block-title">{{ tt('领料进度') }}<span class="wb-scope-cap" :class="capsule('领料进度')">{{ tt(scopeOf('领料进度')) }}</span></div>
+        <WorkOrderPickTrace :rows="trace['领料进度']" />
+      </div>
+
       <div class="wb-trace-block">
         <div class="wb-block-title">{{ tt('领料数据') }}<span class="wb-scope-cap" :class="capsule('领料数据')">{{ tt(scopeOf('领料数据')) }}</span></div>
-        <div class="wb-trace-sub">
-          {{ tt('按生产领料单**单头**的 工单行号 收敛(2026-10-15 改;原来错查明细行的加工单号 —— 该列全空,这一段一直是空的)。') }}
-          {{ tt('单头 工单行号 空/0 的老单属整单,每行都显示;领料单已开但材料还没补填时,该单也会出现(材料列空)。') }}
-        </div>
+        <div class="wb-trace-sub">{{ tt('下表列出出库单明细。未注明工单行号的历史单据按整单显示。') }}</div>
         <el-table :data="trace['领料数据']" size="small" border max-height="180" :empty-text="tt('暂无领料')">
           <el-table-column :label="tt('领料单号')" prop="领料单号" width="170" />
           <el-table-column :label="tt('领料日期')" prop="领料日期" width="100" />
-          <el-table-column :label="tt('范围')" prop="范围" width="130" />
-          <el-table-column :label="tt('单据状态')" prop="单据状态" width="90" />
+          <el-table-column :label="tt('范围')" prop="范围" width="130">
+            <template #default="{ row }">{{ tt(row.范围) }}</template>
+          </el-table-column>
+          <el-table-column :label="tt('单据状态')" prop="单据状态" width="90">
+            <template #default="{ row }">{{ tt(row.单据状态) }}</template>
+          </el-table-column>
           <el-table-column :label="tt('材料编码')" prop="材料编码" width="120" show-overflow-tooltip />
           <el-table-column :label="tt('材料名称')" prop="材料名称" min-width="140" show-overflow-tooltip />
           <el-table-column v-if="trace['领料数据']?.some(r => r.替代规则ID)" :label="tt('原物料编号')" prop="原物料编号" width="130" show-overflow-tooltip />
@@ -273,6 +279,9 @@
         </el-table>
       </div>
     </template>
+    <el-alert v-else-if="failed" type="error" :closable="false" :title="tt('工单追溯加载失败')">
+      <el-button size="small" @click="load">{{ tt('重试') }}</el-button>
+    </el-alert>
     <div v-else class="wb-trace-sub">{{ tt('加载中…') }}</div>
   </el-dialog>
 </template>
@@ -280,7 +289,9 @@
 <script setup>
 import { ref, watch } from 'vue'
 import request from '@core/request'
+import { unwrapStrict } from '@core/panel-engine'
 import { tt } from '@/i18n'
+import WorkOrderPickTrace from './WorkOrderPickTrace.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -323,24 +334,34 @@ function stepStatus(s) {
   return 'wait'
 }
 
+// 切换工单或关闭时使旧请求失效，避免把上一行的领料数据放到新工单下。
+let generation = 0
+const failed = ref(false)
 async function load() {
+  const id = ++generation
+  if (!props.modelValue) return
   const no = props.code
-  if (!no) return
   trace.value = null
   prog.value = null
+  failed.value = !no
+  if (!no) return
   try {
     const rowId = props.行id === '' || props.行id === null || props.行id === undefined ? undefined : props.行id
     const [t, p] = await Promise.all([
-      request.post('/px/scheduleBoard/trace', { 工单号: no, 工单行id: rowId }),
+      request.post('/px/scheduleBoard/trace', { 工单号: no, 工单行id: rowId }).then(unwrapStrict),
       // ⚠ 工序进度也必须带行 id(2026-10-10 用户实测:不带行 id 时表头计划=Σ全工单(16945)、
       //   报工量取全工单(把行7 的 56000 算到行6 头上);后端 detail(工单号, 行id) 按行收敛。
       request.post('/px/processTask/detail', { 工单号: no, 工单行id: rowId }).catch(() => ({ data: null })),
     ])
-    trace.value = t.data || {}
+    if (id !== generation) return
+    if (!t?.头) { failed.value = true; return }
+    trace.value = t
     prog.value = p?.data || null
-  } catch { trace.value = {} }
+  } catch {
+    if (id === generation) failed.value = true
+  }
 }
-watch(() => [props.modelValue, props.code, props.行id], ([v]) => { if (v) load() })
+watch(() => [props.modelValue, props.code, props.行id], load, { immediate: true })
 </script>
 
 <style scoped>

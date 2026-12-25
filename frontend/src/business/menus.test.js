@@ -25,12 +25,12 @@ test('研发管理六个二级分组,顺序=项目管理/样品/自制料/测试
   assert.deepEqual((rd.children || []).map((c) => c.title), ['项目管理', '样品', '自制料', '测试记录', '产品文件', '共享文件'])
 })
 
-test('样品组：三张单 + 一个只读进度页（外部-开发 / 内部-开发 / 外部-非开发 / 样品进度跟踪）', () => {
+test('样品组：两张单 + 进度页（外部-开发 / 外部-非开发 / 样品进度跟踪）', () => {
   // 2026-11-17 Excel #14：复制外部开发样品单 → 外部-非开发样品申请单
-  // 2026-11-18 Excel #9：新增只读页「样品进度跟踪 /rd/sampleFlow」（panelCode 复用 RD_SAMPLE_EXT，
+  // 2026-11-18 Excel #9：新增页面「样品进度跟踪 /rd/sampleFlow」（panelCode 复用 RD_SAMPLE_EXT，
   //   权限就是那张单的查看权；它是**页面入口**不是新面板 —— 去重后仍是 3 张单的码）
   assert.deepEqual(leafCodes(group('rdSample')),
-    ['RD_SAMPLE_EXT', 'RD_SAMPLE_INT', 'RD_SAMPLE_ND', 'RD_SAMPLE_EXT'])
+    ['RD_SAMPLE_EXT', 'RD_SAMPLE_ND', 'RD_SAMPLE_EXT'])
   const flow = group('rdSample').children.find((c) => c.code === 'rdSampleFlow')
   assert.ok(flow, '要有样品进度跟踪入口')
   assert.equal(flow.path, '/rd/sampleFlow', '是独立页面，不是 /panelx/list 引擎列表')
@@ -270,10 +270,9 @@ test('自建 BOM 下线:菜单树里不得再有 物料清单(BOM)/工单齐套�
  * 2026-09-21:新增 产品变更申请单 RD_CHANGE ⇒ 23 → 24 张。
  * 2026-09-30:下架 样品编号表 RD_SAMPLE_NO(用户口径「样品编号表删掉」)⇒ 24 → 23 张。
  * 2026-10-20:新增 项目流程管控 PROJECT_FLOW(只读盯单页)⇒ 23 → 24 张。
- * 2026-11-06:新增 外部/内部开发样品申请单(RD_SAMPLE_EXT / RD_SAMPLE_INT)⇒ 24 → 26 张。
  * 计数断言保留价值:防止面板被误删/误加而不自知。
  */
-test('研发管理 26 个面板一个不少(含新增 项目流程管控 与两张样品单)', () => {
+test('研发管理 30 个面板一个不少(含新增 项目流程管控 与两张样品单)', () => {
   const collect = (node) => (node.children || []).flatMap((child) => (child.children ? collect(child) : [child.panelCode]))
   const codes = collect(rd).filter(Boolean)
   // 2026-11-12:叶子项 26 → 27（新增「产品文件流程管控」页面入口，panelCode 复用 RD_PROD_DOCLIST）
@@ -289,8 +288,8 @@ test('研发管理 26 个面板一个不少(含新增 项目流程管控 与两�
   //   ⇒ 合并两侧后：叶子项 34、去重面板仍 30（INSTR_SUMMARY 新码 +1，测试申请汇总表复用不增）。
   // 2026-12-10：实验室使用记录表下新增「设备使用汇总表」EQUIP_SUMMARY（页面级虚拟面板）
   //   ⇒ 叶子项 35、去重面板 31。
-  assert.equal(codes.length, 36, '叶子项 36 个，加标水配置记录汇总表沿用原单权限')
-  assert.equal(new Set(codes).size, 31, '去重后 31 张面板（+ RD_SELFMADE + INSTR_SUMMARY + EQUIP_SUMMARY）')
+  assert.equal(codes.length, 35, '叶子项 35 个，加标水配置记录汇总表沿用原单权限')
+  assert.equal(new Set(codes).size, 30, '去重后 30 张面板（+ RD_SELFMADE + INSTR_SUMMARY + EQUIP_SUMMARY）')
   assert.ok(codes.includes('RD_SELFMADE'), '自制料面板必须登记面板码（权限矩阵同源）')
   assert.ok(codes.includes('RD_SAMPLE_EXT'), '样品进度跟踪复用 RD_SAMPLE_EXT 的权限')
   assert.ok(codes.includes('RD_EXTRA_REC_FILE'), '特殊数据记录表必须登记面板码（权限矩阵同源）')
@@ -367,17 +366,17 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   //   (2026-12-06:「半成品打印」并入「扫码混料」不再单独占菜单 —— 混料提交后自动进那一单的称重/打标页)
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
-    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPick', 'mobileOtherRet',
+    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPickCreate', 'mobileOtherPick', 'mobileOtherRet',
       'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileFrameLabel', 'mobileWoBomSheet', 'mobileSemiPick', 'mobileReport', 'mobileFinishPick', 'mobileFinishMove', 'mobileFinishLabel', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
-    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'OTHER_OUT', 'MATERIAL_RET',
-      'MIX_SCAN', 'MIX_SCAN', 'MIX_SCAN', 'SEMI_PRINT', 'WO_BOM_SHEET', 'SEMI_PICK', 'MOBILE_REPORT', 'FINISH_PICK', 'FINISH_MOVE', 'FINISH_LABEL', 'PRINT_STATION'])
+    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'MOBILE_OTHER_PICK_CREATE', 'MOBILE_OTHER_PICK', 'MOBILE_OTHER_RET',
+      'MIX_SCAN', 'MOBILE_MIX_CONFIRM', 'MOBILE_MIX_QUERY', 'MOBILE_FRAME_LABEL', 'MOBILE_WO_BOM_SHEET', 'SEMI_PICK', 'MOBILE_REPORT', 'FINISH_PICK', 'FINISH_MOVE', 'FINISH_LABEL', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
-    ['生产领料申请', '仓库发料', '生产退料', '其他领料', '其他退料',
+    ['生产领料申请', '仓库发料', '生产退料', '其他领料申请', '其他领料', '其他退料',
       '扫码混料', '混料完成确认', '混料记录扫码', '灌料打标', '工单物料表', '半成品领料', '工序报工', '成品扫码出库', '扫码调拨仓位', '成品打码', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
-    '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
+    '/panelx/list/MOBILE_OTHER_PICK_CREATE', '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
     '/panelx/list/MOBILE_MIX_SCAN',
     '/panelx/list/MOBILE_MIX_CONFIRM', '/panelx/list/MOBILE_MIX_QUERY',
     '/panelx/list/MOBILE_FRAME_LABEL', '/panelx/list/MOBILE_WO_BOM_SHEET',
@@ -387,23 +386,25 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   // 2026-11-16:其他领料 = 其他出库单(扣库存);其他退料 = 生产退料单(业务类型仍写「生产退料」)
   const OTHER = prod.children.find((c) => c.code === 'mobileOtherPick')
   const OTHERRET = prod.children.find((c) => c.code === 'mobileOtherRet')
-  assert.equal(OTHER.panelCode, 'OTHER_OUT', '其他领料必须落其他出库单(领料是出库)')
-  assert.equal(OTHERRET.panelCode, 'MATERIAL_RET', '其他退料落生产退料单')
+  assert.equal(OTHER.panelCode, 'MOBILE_OTHER_PICK')
+  assert.equal(OTHERRET.panelCode, 'MOBILE_OTHER_RET')
   // 2026-11-18:生产退料紧跟仓库发料(退料从领料里独立成面板),其他领料/退料再跟在后面
   const RETURN = prod.children.find((c) => c.code === 'mobileReturn')
   assert.equal(RETURN.panelCode, 'MOBILE_RETURN', '生产退料是独立的面板码')
   assert.equal(prod.children.indexOf(RETURN), prod.children.indexOf(
     prod.children.find((c) => c.code === 'mobilePick')) + 1, '生产退料紧跟仓库发料')
-  assert.equal(prod.children.indexOf(OTHER), prod.children.indexOf(RETURN) + 1, '其他领料紧跟生产退料')
+  const REQUEST = prod.children.find((c) => c.code === 'mobileOtherPickCreate')
+  assert.equal(prod.children.indexOf(REQUEST), prod.children.indexOf(RETURN) + 1, '其他领料申请紧跟生产退料')
+  assert.equal(prod.children.indexOf(OTHER), prod.children.indexOf(REQUEST) + 1, '其他领料紧跟其他领料申请')
   assert.equal(prod.children.indexOf(OTHERRET), prod.children.indexOf(OTHER) + 1, '其他退料紧跟其他领料')
 
-  // ④ 实验室记录手机登记 = 研发那三张记录表(面板码复用 ⇒ 数据回填到同一面板)
+  // ④ 实验室记录手机登记 = 研发那三张记录表(独立授权，数据回填到同一面板)
   const lab = scan.children.find((c) => c.code === 'labMobile')
   assert.equal(lab.title, '实验室记录手机登记')
   assert.deepEqual((lab.children || []).map((c) => c.title),
     ['加标水配置记录表', '设备使用登记表', '仪器使用记录表'])
   assert.deepEqual((lab.children || []).map((c) => c.panelCode),
-    ['RD_SPIKE_WATER', 'RD_EQUIP_USE', 'RD_INSTR_USE'])
+    ['MOBILE_LAB_SPIKE_WATER', 'MOBILE_LAB_EQUIP_USE', 'MOBILE_LAB_INSTR_USE'])
   assert.deepEqual((lab.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_LAB_SPIKE_WATER',
     '/panelx/list/MOBILE_LAB_EQUIP_USE',
@@ -532,7 +533,11 @@ test('生产计划(2026-10-20 起为一级目录)的明细/统计表挂在所属
   // 2026-10-29 补(合并远端):工序流程追踪卡 PROC_FLOW_CARD 仍留在「生产计划」组,紧跟工单排产。
   // 2026-11-08 补:生产工序进度看板 WORK_ORDER_PROGRESS 紧跟「生产工单」,只读,动作 view/query。
   assert.deepEqual((group().children || []).map((c) => c.panelCode).filter(Boolean),
-    ['ORDER_CONVERT', 'WORK_ORDER_LIST', 'WO_BOM_SHEET', 'WORK_ORDER_PROGRESS', 'SCHEDULE_BOARD', 'WORK_ORDER_BOARD', 'PROC_FLOW_CARD', 'LINE_LOAD'])
+    ['ORDER_CONVERT', 'WORK_ORDER_LIST', 'WORK_ORDER_LIST', 'WO_BOM_SHEET', 'WORK_ORDER_PROGRESS', 'SCHEDULE_BOARD', 'WORK_ORDER_BOARD', 'PROC_FLOW_CARD', 'LINE_LOAD'])
+  assert.deepEqual(plan.children.filter(c => c.panelCode === 'WORK_ORDER_LIST').map(c => [c.title, c.path]), [
+    ['生产工单', '/prod/plan/workOrderList'],
+    ['已结案工单', '/prod/plan/workOrderClosed'],
+  ])
   // 下架后不该再出现在菜单树里:防"删了数据库却漏删菜单",反之亦然
   const all = JSON.stringify(plan)
   for (const p of ['MANU_ORDER_DETAIL', 'MANU_ORDER_STATS']) {
@@ -577,9 +582,9 @@ test('样品检验为独立一级模块,紧跟品质管理(样品管理[送样�
   assert.deepEqual((node.children || []).map((c) => c.title), ['检验委托单', '样品管理'])
   const mgmt = node.children.find((c) => c.code === 'qcSampleMgmt')
   assert.equal(mgmt.title, '样品管理')
-  assert.deepEqual((mgmt.children || []).map((c) => c.code), ['qcSampleReg', 'qcInspSummary'])
-  assert.deepEqual((mgmt.children || []).map((c) => c.title), ['送样登记表', '样品检验汇总表'])
-  assert.deepEqual((mgmt.children || []).map((c) => c.panelCode), ['SAMPLE_REG', 'INSP_SUMMARY'])
+  assert.deepEqual((mgmt.children || []).map((c) => c.code), ['qcSampleReg', 'qcInspSummary', 'qcSampleCode'])
+  assert.deepEqual((mgmt.children || []).map((c) => c.title), ['送样登记表', '样品检验汇总表', '送样代码'])
+  assert.deepEqual((mgmt.children || []).map((c) => c.panelCode), ['SAMPLE_REG', 'INSP_SUMMARY', 'SAMPLE_CODE'])
   assert.equal(node.children.find((c) => c.code === 'qcInspCommission').panelCode, 'INSP_COMMISSION')
   // 汇总表是页面级虚拟面板:走专用路由,不能写成 /panelx/list(否则会落进通用面板)
   const summary = mgmt.children.find((c) => c.panelCode === 'INSP_SUMMARY')
@@ -589,6 +594,13 @@ test('样品检验为独立一级模块,紧跟品质管理(样品管理[送样�
   assert.ok(!qcJson.includes('qcSample'), '品质管理下不应再有 qcSample 分组')
   assert.ok(!qcJson.includes('SAMPLE_REG') && !qcJson.includes('INSP_COMMISSION') && !qcJson.includes('INSP_SUMMARY'),
     '品质管理下不应再挂样品检验的面板')
+})
+
+test('送样代码独立授权，查看汇总表不会附带送样代码权限', () => {
+  const entries = (panels) => filterMenuTree(menuTree, panels, false)
+    .find(n => n.code === 'qcSample').children.find(n => n.code === 'qcSampleMgmt').children
+  assert.deepEqual(entries(['SAMPLE_CODE']).map(n => n.path), ['/panelx/list/SAMPLE_CODE'])
+  assert.deepEqual(entries(['INSP_SUMMARY']).map(n => n.panelCode), ['INSP_SUMMARY'])
 })
 
 test('导航层级同构:一级模块的二级目录一律是"带面板的分组",不出现裸叶子/空壳层', () => {

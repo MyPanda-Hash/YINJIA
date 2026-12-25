@@ -1350,6 +1350,8 @@ export default {
     '委外发料单': 'Fremdvergabe-Ausgabe',
     '生产加工单': 'Fertigungsauftrag',
     '生产工单': 'Fertigungsauftrag',
+    '未结案工单': 'Offene Fertigungsaufträge',
+    '已结案工单': 'Abgeschlossene Fertigungsaufträge',
     '日期范围': 'Datumsbereich',
     '确认排产': 'Planung bestätigen',
     '请选择生产线': 'Fertigungslinie wählen',

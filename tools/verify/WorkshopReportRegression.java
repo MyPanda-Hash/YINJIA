@@ -1,4 +1,5 @@
 import com.yinjia.mes.controller.WorkReportController;
+import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.*;
 import java.sql.Connection;
 import java.util.*;
@@ -104,7 +105,7 @@ public class WorkshopReportRegression {
         factory.setProxyTargetClass(true);
         factory.addAdvice(tx);
         service = (ButtonService) factory.getProxy();
-        api = new WorkReportController(db, service, null);
+        api = new WorkReportController(db, service, null, rules);
 
         doAnswer(invocation -> {
             check(TransactionSynchronizationManager.isActualTransactionActive(), "保存时未开启事务");
@@ -131,6 +132,11 @@ public class WorkshopReportRegression {
 
     private void permissionsAndInput() {
         grant(MOBILE,"view");
+        var withdrawal = new MobileWorkReports.Withdrawal(UUID.fromString(TOKEN), 1, NO);
+        reject(AccessDeniedException.class,"报工",()->api.withdraw(withdrawal));
+        reject(AccessDeniedException.class,"报工",api::mine);
+        reject(AccessDeniedException.class,"报工",api::today);
+        reject(AccessDeniedException.class,"报工",()->api.frameContext("001|20261224-01"));
         reject(AccessDeniedException.class,"报工",()->service.saveMobileWorkReport(form(),TOKEN));
         grant(PANEL,"add");
         reject(AccessDeniedException.class,"报工",()->service.saveMobileWorkReport(form(),TOKEN));
@@ -192,6 +198,51 @@ public class WorkshopReportRegression {
         verify(db,times(1)).update(startsWith(INSERT),any(Object[].class));
         verify(reports,times(1)).post(PANEL,NO,ACTOR);
         verify(tasks,times(1)).onReport(PANEL,NO,ACTOR);
+    }
+
+    private void frameBinding() {
+        grant(MOBILE,"report");
+        String qr = "001|20261224-01";
+        var body = new HashMap<String,Object>(Map.of("woNo","GD1","工单行号",2,"工序","组装",
+                "数量",3,"批次号","B1","碳棒批次","伪造值","requestId",TOKEN));
+        for (String invalid : List.of("", "001|20261224-01|3", "001|20261224-02")) {
+            body.put("frameQr",invalid);
+            reject(IllegalArgumentException.class,"灌料框标",()->api.submit(body));
+        }
+        var row = Map.<String,Object>of("工单号","GD1","工单行号",2,"产品编码","001","现产品","001",
+                "批次号","20261224-01","配料批次号","A","行ID",22L);
+        when(db.queryForList(contains("FROM dbo.wo_carb_batch"),eq("20261224-01"),eq(qr)))
+                .thenReturn(List.of(row));
+        // 仅有手机报工权限的现场账号可扫框标。上下文必须命中框标行，不能回退到工单第一行。
+        var reader = spy(api);
+        var ctx = new HashMap<String,Object>();
+        ctx.put("工单",Map.of("id",22L,"物料编码","001","工单号","GD1","工单行号",2));
+        doReturn(ApiResult.ok(ctx)).when(reader).context("GD1",2);
+        var data = reader.frameContext(qr).getData();
+        check(qr.equals(data.get("框标码")) && "20261224-01".equals(data.get("碳棒批次"))
+                && "A".equals(data.get("配料批次号")), "框标工单行与批次");
+        ctx.put("工单",Map.of("id",21L,"物料编码","001","工单号","GD1","工单行号",1));
+        reject(IllegalArgumentException.class,"工单行已变更",()->reader.frameContext(qr));
+        body.put("frameQr",qr);
+        body.put("工单行号",1);
+        reject(IllegalArgumentException.class,"工单行不符",()->api.submit(body));
+        body.put("工单行号",2);
+        body.put("woNo","GD2");
+        reject(IllegalArgumentException.class,"工单行不符",()->api.submit(body));
+        verify(target,never()).callButton(eq(PANEL),eq("保存"),anyMap(),anyMap());
+
+        body.put("woNo","GD1");
+        String write = "UPDATE dbo.scjl SET 碳棒批次=";
+        when(db.update(startsWith(write),eq("20261224-01"),eq(NO),eq("GD1"),eq(2),eq("001"))).thenReturn(1);
+        check(NO.equals(api.submit(body).getData().get("报工单号")), "框标报工");
+        status = Map.of("shr",ACTOR);
+        check(NO.equals(api.submit(body).getData().get("报工单号")), "同码重试返回原单");
+        body.put("frameQr","001|20261224-02");
+        reject(IllegalStateException.class,"回执不一致",()->api.submit(body));
+        body.remove("frameQr");
+        reject(IllegalStateException.class,"回执不一致",()->api.submit(body));
+        verify(db,times(1)).update(startsWith(write),any(Object[].class));
+        verify(target,times(1)).callButton(eq(PANEL),eq("保存"),anyMap(),anyMap());
     }
 
     // 同一 requestId 在不同账号下互不影响，已有另一张有效回执时只能返回登录人自己的单。
@@ -261,6 +312,7 @@ public class WorkshopReportRegression {
             fixture.postAndReplay();
             fixture.accountIsolation();
             fixture.desktopAndFailures();
+            new WorkshopReportRegression().frameBinding();
             System.out.println("[PASS] WorkshopReportRegression " + checks + " checks + Mockito verification");
         } finally {
             SecurityContextHolder.clearContext();

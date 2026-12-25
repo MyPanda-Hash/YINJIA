@@ -36,7 +36,7 @@ export async function fetchSlipData({ kind, docNo } = {}) {
     : await request.post('/px/slip/rows', {
       面板: panelOfKind(kind),
       单据编号: no,
-    })
+    }, kind === 'OTHER_PICK' || kind === 'OTHER_RET' ? { headers: { 'X-Mobile-Page': 'MOBILE_' + kind } } : {})
   return res.data?.data || res.data || {}
 }
 

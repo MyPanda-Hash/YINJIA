@@ -120,6 +120,13 @@ test('历史送货单初打与补打均交给所选纸型，重打请求按接�
   // 传「单据编号」会落成空值 ⇒ 供应商在历史送货单弹窗作废报「缺少打印单号」。
   assert.ok(dialog.includes("request.post('/px/puLabel/void', { docNo: no })"), '作废请求按接口传 docNo')
   assert.ok(!dialog.includes("request.post('/px/puLabel/void', { 单据编号: no })"), '作废不得传「单据编号」键')
-  assert.ok(dialog.includes('printProductCards(cards, { paper: paper.value })'))
+  const shared = readFileSync(new URL('../ui/useMaterialLabelPrint.js', import.meta.url), 'utf8')
+  const material = readFileSync(new URL('./MaterialLabelDialog.vue', import.meta.url), 'utf8')
+  for (const source of [dialog, material]) {
+    assert.match(source, /\{ paper, busy, printProductCards, printSample \} = useMaterialLabelPrint\(\)/)
+    assert.match(source, /<LabelPaperSelect v-model="paper"[^>]*:on-test-print="printSample"/)
+  }
+  assert.ok(dialog.includes('return printProductCards(cards)'))
+  assert.match(shared, /const size = paper\.value[\s\S]*engine\.printProductCards\(rows, \{\s*paper: size,[\s\S]*onPdf\(pdf, sent\)/)
   assert.equal(dialog.split('await printResult(').length, 3)
 })

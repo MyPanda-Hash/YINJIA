@@ -67,30 +67,12 @@ test('④ 回填要记原值→新值(用户 2026-11-11 明确答"留" diff)', (
   assert.match(body, /new|新值/i, '留痕里没有新值')
 })
 
-test('⑤ 前端:待二级审批也能打开回填弹窗,标题按节点切换', () => {
-  // ⚠ 别用 indexOf("if (String(panelCode.value) === 'RD_SAMPLE_EXT')") 定位:全文件有**两处**
-  //   (另一处是二级审批人判定 l2ApproverNow),indexOf 命中的是前者之前那个 ⇒ 断言恒假。
-  //   改成以"审批通过"分派里那句独有注释为锚点,再往后找调用。
-  const anchor = panelx.indexOf('外部开发样品申请单:一/二级审批都要能**回填配方及工艺要求**')
-  assert.ok(anchor > 0, '找不到 RD_SAMPLE_EXT 一级/二级回填入口的口径注释')
-  assert.match(panelx.slice(anchor, anchor + 900), /openSampleL1\(target, target\.status === '待二级审批' \? 2 : 1\)/,
-    '入口须按点击时的审批节点调用 openSampleL1(target, node)')
-  // 入口的守卫条件不能只认 '审批中'
-  const guard = panelx.slice(Math.max(0, anchor - 800), anchor)
-  assert.match(guard, /待二级审批/,
-    '入口守卫必须也放行「待二级审批」，否则二级审批人打不开这个弹窗')
-  // 弹窗标题要能区分一级/二级。
-  // ⚠ 两版宽松断言都被现网其他文案误满足了(第一版命中"一级审批 · 回填"自身;
-  //   第二版命中第 2084 行「二级审批人」标签)⇒ 必须锚定 **el-dialog 的 :title 属性**本身。
+test('外部开发样品单回填后一次通过，仍可处理已在二级的历史单', () => {
   const dlgAt = panelx.indexOf('v-model="sampleL1Visible"')
-  assert.ok(dlgAt > 0, '找不到回填弹窗（sampleL1Visible）')
-  const dlgTag = panelx.slice(dlgAt, panelx.indexOf('>', dlgAt) + 1)
-  const m = panelx.slice(Math.max(0, dlgAt - 200), dlgAt)
-  const titleAttr = (m + dlgTag).match(/:title="([^"]+)"/)
-  assert.ok(titleAttr, '弹窗缺 :title 绑定')
-  // 标题可以是 tt('...') 包一层,也可以直接是表达式 —— 一律剥掉 tt( ) 外壳再比
-  const raw = titleAttr[1].trim()
-  const plain = (raw.match(/^tt\(\s*'([^']*)'\s*\)$/) || [null, raw])[1]
-  assert.notEqual(plain, '一级审批 · 回填配方及工艺要求',
-    '弹窗标题写死成"一级审批 · 回填…" ⇒ 二级审批人看到的却是一级字样')
+  assert.ok(dlgAt > 0)
+  const dialog = panelx.slice(dlgAt, panelx.indexOf('</el-dialog>', dlgAt))
+  assert.match(dialog, /tt\('审批通过'\)/)
+  assert.doesNotMatch(dialog, /二级审批人|转二级|管理员（固定）/)
+  assert.match(panelx, /openSampleL1\(target, target\.status === '待二级审批' \? 2 : 1\)/)
+  assert.match(panelx, /sampleL1Node\.value === 2\s*\? '二级签核 · 回填配方及工艺要求'\s*: '回填配方及工艺要求'/)
 })

@@ -225,6 +225,7 @@ public class QcFlowService {
                     CONVERT(nvarchar(10), h.单据日期, 120) AS 送料日期,
                     %s AS 送料状态,
                     ISNULL(h.供应商, N'') AS 供应商,
+                    route.自制采购,
                     ISNULL(h.采购订单号, N'') AS 采购订单号,
                     ISNULL(d.采购订单行号, N'') AS 采购订单行号,
                     ISNULL(h.来料性质, N'') AS 来料性质,
@@ -284,7 +285,7 @@ public class QcFlowService {
                     ISNULL(put.是否已转ERP, N'') AS 入库已转ERP,
                     ISNULL(put.ERP单号, N'') AS 入库ERP单号,
                     %s AS 入库状态,
-                    CASE WHEN ins.检验单号 IS NOT NULL THEN 1
+                    CASE WHEN route.自制采购=1 OR ins.检验单号 IS NOT NULL THEN 1
                          WHEN ISNULL(NULLIF(inv.来料检验, N''), NULLIF(put.是否来料检验, N'')) = N'是' THEN 1
                          ELSE 0 END AS 需检验,
                     /* 异常:只看送料/检验/入库三张主链单的作废·中止 + 检验全不合格。
@@ -303,28 +304,47 @@ public class QcFlowService {
                   FROM dbo.sl_recv_detail d
                   JOIN dbo.sl_recv h
                     ON h.单据编号 = d.单据编号 AND ISNULL(h.asp_cancel,'N') <> 'Y'
+                  /* 历史暂收单可能缺供应商编码。与 SelfPurchase.fromReceipt 一样先回溯明细采购单。 */
+                  OUTER APPLY (SELECT TOP 1 p.供应商编码 FROM dbo.bd_pu_order p
+                                WHERE NULLIF(LTRIM(RTRIM(h.供应商代码)),N'') IS NULL
+                                  AND p.单据编号=COALESCE(NULLIF(d.采购单号,N''),h.采购订单号)) src
+                  CROSS APPLY (SELECT CASE WHEN UPPER(COALESCE(NULLIF(LTRIM(RTRIM(h.供应商代码)),N''),
+                                        LTRIM(RTRIM(src.供应商编码))))=N'%s' THEN 1 ELSE 0 END AS 自制采购) route
                   /* 来料检验单:同一暂收单 + 同一物料;同批次优先,再取最新一张 */
                   OUTER APPLY (SELECT TOP 1 i.单据编号 AS 检验单号, i.检验日期, i.检验员,
                                       i.单据状态 AS 检验头状态, i.审核时间 AS 检验审核时间,
                                       x.送检数量, x.合格数量, x.不合格数量, ISNULL(x.特采, 0) AS 特采,
-                                      x.入库单号 AS 检验入库单号
+                                      x.入库单号 AS 检验入库单号,
+                                      COALESCE(NULLIF(LTRIM(RTRIM(x.批次号)),N''),i.批次号,N'') AS 检验批次
                                  FROM dbo.qc_insp i
                                  JOIN dbo.qc_insp_detail x
                                    ON x.单据编号 = i.单据编号 AND ISNULL(x.asp_cancel,'N') <> 'Y'
                                 WHERE ISNULL(i.asp_cancel,'N') <> 'Y'
                                   AND i.暂收单号 = h.单据编号
                                   AND x.物料编码 = d.物料编码
+                                  AND (route.自制采购=0 OR ISNULL(d.批次号,N'')=N''
+                                       OR COALESCE(NULLIF(LTRIM(RTRIM(x.批次号)),N''),i.批次号)=d.批次号)
                                 ORDER BY CASE WHEN ISNULL(x.批次号, N'') = ISNULL(d.批次号, N'') THEN 0 ELSE 1 END,
                                          i.id DESC) ins
                   /* 检验数据记录(QC_INSP_REC / JYSJ):2026-11-20 用户口径「和来料检验单作为并列关系的指向采购入库单」。
                      一单多物料时各建一张记录 ⇒ 按(来料检验单号, 物料编码)取最靠前的一张;
                      物料编码为空的历史记录只按检验单号兜底(别因那一格没填就当它不存在)。 */
                   OUTER APPLY (SELECT TOP 1 r.单据编号 AS 记录单号, r.单据日期 AS 记录日期,
-                                      r.检验结论 AS 记录检验结论
-                                 FROM dbo.qc_insp_rec r
-                                WHERE ISNULL(r.asp_cancel,'N') <> 'Y'
-                                  AND r.来料检验单号 = ins.检验单号
-                                  AND (ISNULL(r.物料编码, N'') = d.物料编码 OR ISNULL(r.物料编码, N'') = N'')
+                                      r.检验结论 AS 记录检验结论, r.不合格品处理单号, r.不合格数量
+                                 FROM (
+                                   SELECT a.id,a.单据编号,a.单据日期,a.检验结论,a.物料编码,NULL AS 不合格品处理单号,
+                                          CAST(NULL AS decimal(18,4)) AS 不合格数量
+                                     FROM dbo.qc_insp_rec a
+                                    WHERE route.自制采购=0 AND ISNULL(a.asp_cancel,'N') <> 'Y'
+                                      AND a.来料检验单号 = ins.检验单号
+                                      AND (ISNULL(a.物料编码, N'') = d.物料编码 OR ISNULL(a.物料编码, N'') = N'')
+                                   UNION ALL
+                                   SELECT a.id,a.单据编号,a.单据日期,a.检验结论,a.物料编码,a.不合格品处理单号,a.不合格数量
+                                     FROM dbo.qc_self_insp_rec a
+                                    WHERE route.自制采购=1 AND ISNULL(a.asp_cancel,'N') <> 'Y'
+                                      AND a.来源单号=ins.检验单号 AND a.物料编码=d.物料编码
+                                      AND ISNULL(a.主批次,N'')=ins.检验批次
+                                 ) r
                                 ORDER BY CASE WHEN r.物料编码 = d.物料编码 THEN 0 ELSE 1 END, r.id DESC) rec
                   /* 暂收退回单(不合格退回):先按检验单号,再按「批次号 + 明细物料编码」兜底。
                      2026-12-01 两条口径(用户:「允许特采后,不合格数量应该都为采购入库的,不应该出现退料的情况」):
@@ -334,19 +354,25 @@ public class QcFlowService {
                   OUTER APPLY (SELECT TOP 1 r.单据编号 AS 退货单号, r.单据日期 AS 退货日期, r.退货类型,
                                       r.单据状态 AS 退货头状态, r.审核时间 AS 退货审核时间,
                                       r.是否已转ERP AS 退货已转ERP, r.ERP单号 AS 退货ERP单号,
-                                      (SELECT SUM(ISNULL(rx.退货数量, 0))
+                                      returned.退货数量
+                                 FROM dbo.qc_return r
+                                /* 自制同一检验单可含多批同料。只取本检验单中该物料、该到货批次的退回行，
+                                   否则其他批也会挂上退回单并被看板误判为待退货。 */
+                                CROSS APPLY (SELECT SUM(ISNULL(rx.退货数量, 0)) AS 退货数量
                                          FROM dbo.qc_return_detail rx
                                         WHERE rx.单据编号 = r.单据编号
                                           AND ISNULL(rx.asp_cancel,'N') <> 'Y'
-                                          AND (rx.物料编码 = d.物料编码 OR ISNULL(rx.物料编码, N'') = N'')) AS 退货数量
-                                 FROM dbo.qc_return r
+                                          AND (rx.物料编码 = d.物料编码 OR (route.自制采购=0 AND ISNULL(rx.物料编码,N'')=N''))
+                                          AND (route.自制采购=0 OR COALESCE(NULLIF(rx.批次号,N''),r.批次号,N'')=ins.检验批次)
+                                            ) returned
                                 WHERE ISNULL(r.asp_cancel,'N') <> 'Y'
                                   AND ISNULL(ins.特采, 0) = 0
+                                  AND (route.自制采购=0 OR returned.退货数量 IS NOT NULL)
                                   AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s
                                                    WHERE s.panel_code = N'QC_RETURN' AND s.doc_no = r.单据编号
                                                      AND ISNULL(s.canceled,'N') = 'Y')
                                   AND ((ins.检验单号 IS NOT NULL AND r.检验单号 = ins.检验单号)
-                                       OR (ISNULL(d.批次号, N'') <> N'' AND r.批次号 = d.批次号
+                                       OR (route.自制采购=0 AND ISNULL(d.批次号, N'') <> N'' AND r.批次号 = d.批次号
                                            AND EXISTS (SELECT 1 FROM dbo.qc_return_detail rx
                                                         WHERE rx.单据编号 = r.单据编号
                                                           AND ISNULL(rx.asp_cancel,'N') <> 'Y'
@@ -360,19 +386,27 @@ public class QcFlowService {
                                       t.单据状态 AS 不合格品处理单头状态, t.审核时间 AS 不合格品处理审核时间,
                                       /* 最后一条审批留痕是「驳回」⇒ 处理单虽回草稿,结论已经出了(退回供应商) */
                                       CASE WHEN (SELECT TOP 1 a.action FROM dbo.yj_form_approval a
-                                                  WHERE a.panel_code = N'QC_TC_IN' AND a.form_no = t.单据编号
+                                                  WHERE a.panel_code = t.面板 AND a.form_no = t.单据编号
                                                   ORDER BY a.id DESC) = N'REJECT' THEN 1 ELSE 0 END AS 处理单已驳回
-                                 FROM dbo.qc_tc_in t
-                                WHERE ISNULL(t.asp_cancel,'N') <> 'Y'
+                                 FROM (
+                                   SELECT a.id,a.单据编号,a.单据日期,a.不合格品数量,a.最终处理结果,a.单据状态,a.审核时间,
+                                          N'QC_TC_IN' AS 面板, CASE WHEN a.检验单号=ins.检验单号 THEN 0 ELSE 1 END AS 顺序
+                                     FROM dbo.qc_tc_in a
+                                    WHERE route.自制采购=0 AND ISNULL(a.asp_cancel,'N') <> 'Y'
+                                      AND ((ins.检验单号 IS NOT NULL AND a.检验单号 = ins.检验单号)
+                                       OR (ISNULL(d.批次号, N'') <> N'' AND a.批次号 = d.批次号 AND a.产品名称 = d.物料名称))
+                                   UNION ALL
+                                   SELECT a.id,a.单据编号,a.单据日期,rec.不合格数量,a.处理意见,a.单据状态,a.审核时间,
+                                          N'QC_BHZ',CASE WHEN a.单据编号=rec.不合格品处理单号 THEN 0 ELSE 1 END
+                                     FROM dbo.qc_bhz a
+                                    WHERE route.自制采购=1 AND ISNULL(a.asp_cancel,'N') <> 'Y'
+                                      AND (a.单据编号=rec.不合格品处理单号 OR a.检验数据记录单号=rec.记录单号)
+                                 ) t
                                   /* 已作废的处理单不挂上来(同退回单口径:软删只写 yj_doc_status.canceled) */
-                                  AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s2
-                                                   WHERE s2.panel_code = N'QC_TC_IN' AND s2.doc_no = t.单据编号
+                                WHERE NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s2
+                                                   WHERE s2.panel_code = t.面板 AND s2.doc_no = t.单据编号
                                                      AND ISNULL(s2.canceled,'N') = 'Y')
-                                  AND ((ins.检验单号 IS NOT NULL AND t.检验单号 = ins.检验单号)
-                                       OR (ISNULL(d.批次号, N'') <> N'' AND t.批次号 = d.批次号
-                                           AND t.产品名称 = d.物料名称))
-                                ORDER BY CASE WHEN ins.检验单号 IS NOT NULL AND t.检验单号 = ins.检验单号 THEN 0 ELSE 1 END,
-                                         t.id DESC) ng
+                                ORDER BY t.顺序, t.id DESC) ng
                   /* 采购入库单:① 检验行记的入库单号 → ② 入库单来源单号(检验/暂收/退货/特采)
                      → ③ 批号推定(标出来给用户判断) */
                   OUTER APPLY (SELECT TOP 1 q.入库单号, q.入库日期, q.实收数量, q.匹配方式, q.是否来料检验,
@@ -387,6 +421,7 @@ public class QcFlowService {
                                        ON b.单据编号 = l.单据编号 AND ISNULL(b.asp_cancel,'N') <> 'Y'
                                     WHERE ISNULL(l.asp_cancel,'N') <> 'Y'
                                       AND l.存货编码 = d.物料编码
+                                      AND (route.自制采购=0 OR ISNULL(d.批次号,N'')=N'' OR l.批次号=d.批次号 OR l.批号=d.批次号)
                                       AND b.单据编号 = ins.检验入库单号
                                    UNION ALL
                                    SELECT b.单据编号, b.单据日期, l.实收数量, N'来源单号', l.是否来料检验,
@@ -396,6 +431,7 @@ public class QcFlowService {
                                        ON b.单据编号 = l.单据编号 AND ISNULL(b.asp_cancel,'N') <> 'Y'
                                     WHERE ISNULL(l.asp_cancel,'N') <> 'Y'
                                       AND l.存货编码 = d.物料编码
+                                      AND (route.自制采购=0 OR ISNULL(d.批次号,N'')=N'' OR l.批次号=d.批次号 OR l.批号=d.批次号)
                                       AND b.来源单号 IN (ins.检验单号, h.单据编号, ret.退货单号, ng.不合格品处理单号)
                                    UNION ALL
                                    SELECT b.单据编号, b.单据日期, l.实收数量, N'批号推定', l.是否来料检验,
@@ -405,6 +441,7 @@ public class QcFlowService {
                                        ON b.单据编号 = l.单据编号 AND ISNULL(b.asp_cancel,'N') <> 'Y'
                                     WHERE ISNULL(l.asp_cancel,'N') <> 'Y'
                                       AND l.存货编码 = d.物料编码
+                                      AND (route.自制采购=0 OR UPPER(LTRIM(RTRIM(b.供应商编码)))=N'%s')
                                       AND ISNULL(d.批次号, N'') <> N''
                                       AND (l.批次号 = d.批次号 OR l.批号 = d.批次号)
                                  ) q
@@ -434,13 +471,15 @@ public class QcFlowService {
                                 WHERE s.panel_code = N'QC_RETURN' AND s.doc_no = ret.退货单号) d4
                   OUTER APPLY (SELECT TOP 1 s.canceled, s.stopped, s.pending, s.shr
                                  FROM dbo.yj_doc_status s
-                                WHERE s.panel_code = N'QC_TC_IN' AND s.doc_no = ng.不合格品处理单号) d5
+                                WHERE s.panel_code = CASE WHEN route.自制采购=1 THEN N'QC_BHZ' ELSE N'QC_TC_IN' END
+                                  AND s.doc_no = ng.不合格品处理单号) d5
                   /* 检验数据记录的状态:归档一族连 archived 一起取,见 recStatus */
                   OUTER APPLY (SELECT TOP 1 s.canceled, s.stopped, s.pending, s.shr, s.archived
                                  FROM dbo.yj_doc_status s
-                                WHERE s.panel_code = N'QC_INSP_REC' AND s.doc_no = rec.记录单号) d6
+                                WHERE s.panel_code = CASE WHEN route.自制采购=1 THEN N'QC_SELF_INSP_REC' ELSE N'QC_INSP_REC' END
+                                  AND s.doc_no = rec.记录单号) d6
                  WHERE ISNULL(d.asp_cancel,'N') <> 'Y'
-                """.formatted(recvStatus, inspStatus, recStatus, retStatus, ngStatus, pinStatus);
+                """.formatted(recvStatus, inspStatus, recStatus, retStatus, ngStatus, pinStatus, SelfPurchase.CODE, SelfPurchase.CODE);
         // 当前环节:送料未审 → 检验(来料检验单 + 检验数据记录**两单都审完**) → 入库 / 退货 → 完成。
         // 2026-12-02 客户口径:不合格品处理单是**纯内部流程单据**(不参与系统分流)⇒ 它**不再是一个环节**,
         //   只在行上/看板上作为节点显示(状态可见);「待不合格品处理」汇总另算(见 summary()).

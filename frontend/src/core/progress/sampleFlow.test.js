@@ -2,11 +2,11 @@
  * 样品进度跟踪（2026-11-18 用户口径，Excel #9；2026-11-20 扩展为双外部面板）。
  *
  * 后端只回原始标记（pending / approve_node / archived / canceled），节点文案在这里推导：
- *   作废 > 归档 > 待二级 > 待一级 > 草稿（顺序不能反：作废单不该显示成"进行中"）。
+ *   作废 > 修改/删除申请及审批 > 归档 > 已审核 > 草稿。
  *
  * 2026-11-20 用户口径：「样品追踪应该是追踪外部的两个样品面板，现在只是一个，
  *   加上在这个界面可以切换分别追踪这两个外部的单据」⇒ 本页按面板取不同表：
- *   · RD_SAMPLE_EXT 外部-开发样品单（两级审批）
+ *   · RD_SAMPLE_EXT 外部-开发样品单（单级审批，保留旧单二级节点）
  *   · RD_SAMPLE_ND  外部-非开发样品单（一级审批，没有「确认」节点）
  * 同一套行契约 + 同一份字段查询/筛选逻辑，只有节点口径与跳转目标面板随面板切换。
  */
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   SAMPLE_FLOW_FIELDS, SAMPLE_NODE_ORDER, SAMPLE_PANEL_EXT, SAMPLE_PANEL_ND, SAMPLE_PANELS,
-  filterSampleRows, normalizeSamplePanel, sampleDocRoute, sampleKpisOf, sampleNodeOf, sampleNodeText,
+  filterSampleRows, matchesSampleSize, normalizeSamplePanel, sampleDocRoute, sampleKpisOf, sampleNodeOf, sampleNodeText,
 } from './sampleFlow.js'
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
@@ -28,7 +28,7 @@ test('节点推导：草稿 / 待一级 / 待二级 / 已完成 / 已作废', ()
   assert.equal(sampleNodeOf({ pending: 'Y', approve_node: 1 }), 'l1')
   assert.equal(sampleNodeOf({ pending: 'Y', approve_node: 0 }), 'l1', '节点为空也按一级待审')
   assert.equal(sampleNodeOf({ pending: 'Y', approve_node: 2 }), 'l2')
-  assert.equal(sampleNodeOf({ pending: 'Y', archived: 'Y' }), 'done')
+  assert.equal(sampleNodeOf({ pending: 'Y', archived: 'Y' }), 'l1')
   assert.equal(sampleNodeOf({ pending: 'Y', canceled: 'Y' }), 'void', '作废优先级最高')
   assert.equal(sampleNodeText({ pending: 'Y', approve_node: 2 }), '待二级确认')
 })
@@ -94,7 +94,7 @@ test('检索：单号 / 客户 / 审核人 / 确认人 / 进度描述 都可命�
 
 test('两个面板：默认外部-开发样品单（旧链接/旧调用保持兼容），非法值归一到 EXT', () => {
   assert.deepEqual(SAMPLE_PANELS.map((p) => p.code), [SAMPLE_PANEL_EXT, SAMPLE_PANEL_ND])
-  assert.deepEqual(SAMPLE_PANELS.map((p) => p.singleLevel), [false, true], 'ND 只有一级审批')
+  assert.deepEqual(SAMPLE_PANELS.map((p) => p.singleLevel), [true, true], '新样品单均只有一级审批')
   assert.equal(SAMPLE_PANEL_EXT, 'RD_SAMPLE_EXT')
   assert.equal(SAMPLE_PANEL_ND, 'RD_SAMPLE_ND')
   assert.equal(normalizeSamplePanel(), SAMPLE_PANEL_EXT, '不传 panel 默认 EXT')
@@ -108,7 +108,7 @@ test('外部-非开发样品单只有一级审批：不出现「待二级确认�
   assert.equal(sampleNodeOf({ pending: 'Y', approve_node: 1 }, SAMPLE_PANEL_ND), 'l1')
   // 脏数据里有 approve_node=2 也只能算「待一级」（本单没有二级节点，不能凭空多出一个待二级）
   assert.equal(sampleNodeOf({ pending: 'Y', approve_node: 2 }, SAMPLE_PANEL_ND), 'l1')
-  assert.equal(sampleNodeText({ pending: 'Y', approve_node: 2 }, SAMPLE_PANEL_ND), '待一级审核')
+  assert.equal(sampleNodeText({ pending: 'Y', approve_node: 2 }, SAMPLE_PANEL_ND), '待审核')
   const k = sampleKpisOf([
     { pending: 'Y', approve_node: 2 },   // 一级待审（即使节点为 2）
     { pending: 'Y', approve_node: 1 },
@@ -188,14 +188,38 @@ test('接口契约：进度页可见范围必须与目标单据列表同口径�
   assert.match(seg, /row\.put\("signed"/, '行契约要带 signed')
 })
 
-test('页面接线：顶部面板切换、切换重拉、行点击按当前面板跳转', () => {
+test('修改申请中优先于历史归档，状态可搜索且不计入完成', () => {
+  const rows = ['修改申请中', '修改中', '删除申请中', '已中止'].map(单据状态 => ({ 单据状态, archived: 'Y', signed: 'Y' }))
+  for (const row of rows) assert.equal(sampleNodeText(row), row.单据状态)
+  assert.equal(sampleKpisOf(rows).done, 0)
+  assert.deepEqual(filterSampleRows(rows, { field: '当前节点', keyword: '修改申请' }), [rows[0]])
+  assert.match(querySvc, /String status = sampleProgressStatus\(code, rs\);\s*row.put\("单据状态", status\)/)
+  assert.match(querySvc, /static String sampleProgressStatus\([\s\S]{0,700}return docStatus\(code, status\)/)
+})
+
+test('尺寸命中只高亮对应单，允许乘号、全角和片段，多条明细不会拼出假命中', () => {
+  const rows = [{ 尺寸要求: 'Ø30 × ４０\n100*20' }, { 客户名称: '30x40' }]
+  assert.deepEqual(filterSampleRows(rows, { field: '尺寸要求', keyword: '30x40' }), [rows[0]])
+  assert.deepEqual(filterSampleRows(rows, '30x40'), rows)
+  assert.deepEqual(filterSampleRows(rows, '100×2'), [rows[0]])
+  assert.deepEqual(filterSampleRows(rows, '40100'), [])
+  assert.equal(matchesSampleSize(rows[0], '全部字段', '30*40'), true)
+  assert.equal(matchesSampleSize(rows[0], '客户名称', '30'), false)
+  assert.equal(matchesSampleSize(rows[0], '尺寸要求', ''), false)
+  assert.doesNotMatch(page, /prop="尺寸要求"/)
+  assert.match(page, /:row-class-name="rowClass"/)
+})
+
+test('页面接线：顶部面板切换、切换重拉、仅点单号跳转、独立保存进度', () => {
   assert.deepEqual(SAMPLE_PANELS.map((p) => p.label), ['外部-开发样品单', '外部-非开发样品单'], '两个切换标签')
   assert.match(page, /el-radio-group[\s\S]{0,240}v-model="panel"/, '顶部要有分段切换')
   assert.match(page, /v-for="p in SAMPLE_PANELS"[\s\S]{0,120}tt\(p\.label\)/, '标签统一走 SAMPLE_PANELS + tt()')
   assert.match(page, /@change="[^"]*"/, '切换要触发动作（重拉 + 刷 KPI）')
   assert.match(page, /request\.get\('\/px\/sampleFlow',\s*\{\s*params:\s*\{\s*panel:/, '请求要带当前面板')
   assert.match(page, /sampleDocRoute\(panel\.value, no\)/, '跳转按当前面板 + 单号构造路由')
-  assert.match(page, /@row-click="openDoc"/, '整行点击要接到 openDoc')
+  assert.doesNotMatch(page, /@row-click/, '编辑备注或选择文字不应跳转')
+  assert.match(page, /v-if="row.可编辑进度"/)
+  assert.match(page, /await updateSampleProgress\(/)
   assert.match(page, /@click\.stop="openDoc\(row\)"/, '单号 el-link 要 stop 后单独接到 openDoc')
   assert.match(page, /sampleKpisOf\(rows\.value,\s*panel\.value\)/, 'KPI 按当前面板统计')
   assert.match(page, /SAMPLE_FLOW_FIELDS/, '字段查询复用')

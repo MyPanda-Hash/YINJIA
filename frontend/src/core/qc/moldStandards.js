@@ -51,3 +51,13 @@ export function patrolRow(row, seq, person, day, now = new Date()) {
   applyPatrolStandard(block, row)
   return block
 }
+
+export const firstInfoFields = [
+  { key: '表单管理人', label: '表单管理人' },
+  { key: '密级', label: '密级', options: ['保密', '内部', '公开'] },
+  { key: '使用范围', label: '使用范围', options: ['炭棒成型车间', '工艺科/成型车间', '工程技术中心', '银嘉内部', '公司内'] },
+]
+const C95_KEYS = ['客户代码', '客户名称', '产品编码', '产品名称', '规格型号']
+export function needsC95Notice(head) {
+  return C95_KEYS.some((k) => /(^|[^A-Za-z0-9])C-?95([^0-9]|$)/i.test(String(head?.[k] || '')))
+}

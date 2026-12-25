@@ -67,8 +67,40 @@ public class FormingPlanTest {
         var steps = ProcessFlow.steps(route,919,Map.of("成型",459.5),done);
         eq(steps.get(1).planQty(),460);
         eq(steps.get(1).avail(),460);
-        eq(steps.get(1).reportCap(),460*1.01);
+        eq(steps.get(1).reportLimit(false,919,3),460);
         eq(steps.get(2).avail(),919);
+        // 500 支计划，3% 只放大一次：515 支折成 258 根，最后一根不能放出第 516 支。
+        var extra = ProcessFlow.steps(route,500,Map.of(),Map.of("投料",515d,"成型",258d));
+        eq(extra.getFirst().reportLimit(true,500,3),515);
+        eq(extra.get(1).reportLimit(false,500,3),258);
+        eq(extra.get(1).doneBase(),515);
+        eq(extra.getLast().reportLimit(false,500,3),515);
+        eq(extra.getLast().reportLimit(false,500,0),500);
+        eq(extra.getFirst().reportLimit(true,500,0.25),501.25);
+        eq(ProcessFlow.planLimit(1.2345,3),1.2715);
+        var fractional = ProcessFlow.steps(List.of(Map.of("工序名称","切炭","换算率",0.29)),
+                100,Map.of("切炭",29d),Map.of()).getFirst();
+        eq(fractional.reportLimit(true,100,0),29);
+        eq(fractional.reportLimit(true,100,3),29.87);
+        var thirds = ProcessFlow.steps(List.of(Map.of("工序名称","切炭","换算率",3),
+                Map.of("工序名称","装箱","换算率",1)),100,Map.of(),Map.of("切炭",2d));
+        eq(thirds.getLast().reportLimit(false,100,3),0.6666);
+        ProcessFlow.assertNoNegativeWip(extra,500,"GD-TEST");
+        var partial = ProcessFlow.steps(route,500,Map.of(),Map.of("投料",500d,"成型",250d));
+        eq(partial.get(1).reportLimit(false,500,3),250);
+        eq(partial.getLast().reportLimit(false,500,3),500);
+        eq(ProcessFlow.steps(route,500,Map.of(),Map.of()).get(1).reportLimit(false,500,3),0);
+        var firstCut = ProcessFlow.steps(route.subList(1,3),500,Map.of(),Map.of("成型",258d));
+        eq(firstCut.getFirst().reportLimit(true,500,3),258);
+        eq(firstCut.getLast().reportLimit(false,500,3),515);
+        try {
+            ProcessFlow.assertNoNegativeWip(ProcessFlow.steps(route,500,Map.of(),
+                    Map.of("投料",500d,"成型",258d)),500,"GD-TEST");
+            throw new AssertionError("上道撤回导致已经消耗的数量不足时必须拦截");
+        } catch (IllegalStateException expected) {
+            if (!expected.getMessage().contains("超过可加工量")) throw expected;
+            checks++;
+        }
         eq(ProcessFlow.steps(route,919,Map.of(),Map.of("投料",51d)).get(1).avail(),25.5);
         eq(FormingPlan.finished("成型", 1000, 0.3334, 3001),3000);
         var trace = new ProcessTaskService(null,null).stepsSummary(route,919,done,Map.of(),Map.of());

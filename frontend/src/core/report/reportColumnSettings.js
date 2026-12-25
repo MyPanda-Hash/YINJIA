@@ -5,6 +5,16 @@
 
 import { sortRows } from '../sort/rowSort.js'
 
+/** 明细和跨页汇总共用表头勾选条件，空值按空字符串匹配。 */
+export function filterReportRows(rows, headerFilters) {
+  const entries = Object.entries(headerFilters)
+    .filter(([, values]) => Array.isArray(values) && values.length)
+  if (!entries.length) return rows
+  return rows.filter((row) =>
+    entries.every(([prop, values]) => values.includes(row[prop] ?? ''))
+  )
+}
+
 /**
  * 列的「固定位置」取值(2026-11-18 用户口径:列设置要能把列钉住,不随横向滚动移动)。
  * `''` = 不固定;`'left'` = 固定左侧;`'right'` = 固定右侧。

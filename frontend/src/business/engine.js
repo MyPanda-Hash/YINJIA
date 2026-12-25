@@ -12,8 +12,10 @@ import { unwrap, unwrapStrict, errMsg } from '@core/panel-engine'
 import { isApprovalDecision } from '@core/panel/approvalAction.js'
 import { fetchAllRows } from './pagedQuery.js'
 import { withMixBomLabels } from './mixBomLabels.js'
+import { withOverallSize } from '@core/views/prodPickCarry.js'
 // 参照弹窗「显示哪几列」的判据（纯函数,单测见 core/ref/refColumns.test.js）
 import { pickRefColumns } from '@core/ref/refColumns'
+import { filterRefRows } from '@core/ref/filterRefRows.js'
 
 // 通用层函数继续对外导出（保持既有调用方兼容）
 export { unwrap, unwrapStrict, errMsg }
@@ -237,7 +239,7 @@ function resolveFilterValue(expected, row) {
 //   1 张写着「已审核」⇒ 一加该过滤,「关联制程检验单」的候选就只剩 1 条,等于不可用。
 //   弹窗里仍按派生状态显示「单据状态」列,由用户自己认单。仅 DocSheet 纸面格子(refAllStatus)显式开启,
 //   其余所有参照行为逐字不变。
-export async function queryRefRows(field, { keyword = '', pageSize = 200, row = null, skipAuditFilter = false } = {}) {
+export async function queryRefRows(field, { keyword = '', pageSize = 200, row = null, skipAuditFilter = false, devFilePanel = '' } = {}) {
   const r = normRef(field)
   // 级联过滤(2026-10-09):filter 值支持 `$字段` 占位,按本行取值;
   //   解析不出值(没选上级字段/没传本行)⇒ 直接无候选,避免把全库仓位倒给用户选。
@@ -258,6 +260,7 @@ export async function queryRefRows(field, { keyword = '', pageSize = 200, row = 
   // 单单据面板：condition 不带 filter——单据行顶层无明细字段，后端过滤不到明细；
   // filter/keyword 在展平后的明细行上应用
   const cond = singleDoc || hasAlternativeFilter ? {} : { ...filter }
+  if (devFilePanel) cond._devFilePanel = devFilePanel
   // 2026-08-25：参照面板有「审核」流程（单据类面板）时，仅已审核来源单据可选（对齐 T+：已审核才能选择生单）
   // 2026-11-01：skipAuditFilter 时跳过（见函数头注释;纸面单据的该列不可靠,不能据此过滤）
   if (!skipAuditFilter && !cond['单据状态']) {
@@ -275,9 +278,13 @@ export async function queryRefRows(field, { keyword = '', pageSize = 200, row = 
   //   字段之间只是 refField/displayField 映射不同,行数据完全相同。30 秒 TTL。
   const effKeyword = singleDoc ? '' : keyword
   const rowsKey = `${r.refPanel}|${JSON.stringify(cond)}|${effKeyword}|${pageSize}`
-  const res = await memoRef(refRowsCache, rowsKey, REF_ROWS_TTL, () =>
-    queryFormDataList({ panelCode: r.refPanel, condition: cond, keyword: effKeyword, pageNo: 1, pageSize }))
+  const loadRows = () => queryFormDataList({ panelCode: r.refPanel, condition: cond, keyword: effKeyword, pageNo: 1, pageSize })
+  // 分发/改派后重新打开必须立即生效，不能沿用 30 秒缓存。
+  const res = devFilePanel ? await loadRows() : await memoRef(refRowsCache, rowsKey, REF_ROWS_TTL, loadRows)
   let list = res.list || []
+  if (r.refPanel === 'RD_PROD_INFO' && [r.refField, r.displayField].includes('产品整体尺寸')) {
+    list = list.map(withOverallSize)
+  }
   if (singleDoc && list.some((row) => row?.detail)) {
     const tabKey = refConfig?.detail?.tabs?.[0]?.key || 'items'
     list = list.flatMap((doc) => (doc?.detail?.[tabKey] || []).map((row) => (
@@ -288,13 +295,7 @@ export async function queryRefRows(field, { keyword = '', pageSize = 200, row = 
       list = list.filter((row) => Object.values(row).some((v) => String(v ?? '').toLowerCase().includes(k)))
     }
   }
-  if (Object.keys(filter).length) {
-    list = list.filter((row) => Object.entries(filter).every(([key, expected]) => {
-      const candidates = Array.isArray(expected) ? expected : [expected]
-      return candidates.some((value) => String(row[key]) === String(value))
-    }))
-  }
-  return list
+  return filterRefRows(list, filter)
 }
 
 /** 参照面板数据行数(用于动态切换弹窗/下拉模式:≤20 弹窗,>20 下拉)
@@ -523,7 +524,7 @@ export async function fillCurrentStock(rows) {
  *   上千个库存键、正式库实测 2~3 s 且随数据增长)留足余量,免得服务端还在跑、前端先报超时
  *   —— 2026-10-15 用户报「取消后再月结超时报错」就是这个 15 s 线卡出来的(服务端其实跑完了)。
  */
-export async function callButton({ panelCode, buttonName, formData, buttonParam, timeoutMs }) {
+export async function callButton({ panelCode, buttonName, formData, buttonParam, timeoutMs, mobilePage, editHeaders }) {
   // 按钮名对齐 SQL 后端（中止执行/整单中止→中止、草稿→取消中止、保存类→提交）
   // ⚠ 「保存为草稿」**不在**此列(2026-09-20 修):它必须原样透传给后端,后端 case "保存为草稿"
   //   走 save(markSaved=false) —— 只落库、不归档/不送审、不做必填校验。
@@ -533,30 +534,30 @@ export async function callButton({ panelCode, buttonName, formData, buttonParam,
     : buttonName === '草稿' ? '取消中止'
       : buttonName === '保存' || buttonName === '保存新增' ? '提交'
         : buttonName
-  const cfg = timeoutMs ? { timeout: timeoutMs } : undefined
-  // 审批、驳回或撤回被拒时可能是 HTTP 200 + 业务 403，不能向操作者报告成功。
+  const cfg = timeoutMs ? { timeout: timeoutMs } : {}
+  if (mobilePage) cfg.headers = { 'X-Mobile-Page': mobilePage }
+  if (editHeaders) cfg.headers = { ...cfg.headers, ...editHeaders }
+  // 手机提交和审批被拒时可能是 HTTP 200 + 业务 403，不能向操作者报告成功。
   const response = await request.post('/px/callButton', { panelCode, buttonName: apiName, formData, buttonParam }, cfg)
-  return isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)
+  return mobilePage || isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)
 }
 
 /**
  * 更新样品单「进度描述」(2026-11-11 用户口径)。
  *
  * <p>用户原话：「像图片的一样加一个进度描述的字段列，由提交人实时去更新状态，
- * 这个字段<b>不受归档约束</b>，但是也是<b>只能谁提交的谁来修改</b>」；
- * 追问「归档后连 edit_others 也不能改？」→ 答「<b>只锁申请人</b>」。</p>
+ * 这个字段<b>不受归档约束</b>，但是也是<b>只能谁提交的谁来修改</b>」。</p>
  *
  * <p>为什么不走 callButton/保存:常规保存的闸门是 draftEditable（草稿/修改中），
  * 而本字段归档后仍要能改 ⇒ 服务端单开 /px/sampleProgress 窄接口，
- * 只校验「是不是这行/这张单的申请人」，只改这一列，不触发审批流。</p>
+ * 只校验「是不是这张单的申请人」，只改这一列，不触发审批流。</p>
  *
- * @param panelCode RD_SAMPLE_EXT（外部单，头级）| RD_SAMPLE_INT（内部单，行级）
+ * @param panelCode RD_SAMPLE_EXT / RD_SAMPLE_ND（外部单，头级）
  * @param docNo     单据编号
- * @param rowId     内部单必填：明细行 id（一单多行、行各归其主）
  * @param text      进度描述正文
  */
-export async function updateSampleProgress({ panelCode, docNo, rowId, text }) {
-  return unwrap(await request.post('/px/sampleProgress', { panelCode, docNo, rowId, text }))
+export async function updateSampleProgress({ panelCode, docNo, text }) {
+  return unwrap(await request.post('/px/sampleProgress', { panelCode, docNo, text }))
 }
 
 export async function deleteForms({ panelCode, rowCodes }) {
