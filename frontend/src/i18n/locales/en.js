@@ -8331,6 +8331,8 @@ export default {
     '备注会印在这张单据该行': 'The remark will be printed on this line of this document',
     '历史送货单打印': 'Historical Delivery Notes',
     '返回供应商采购打印': 'Back to Supplier Purchase Printing',
+    '补打送货单': 'Reprint delivery note',
+    '已补打送货单 {n} 份': 'Reprinted {n} delivery note copies',
     '按历史送货单给一批单打材料码': 'Print material labels from historical delivery notes (a whole batch at once)',
     '按送货单查历史、选中一批一起打材料码（每张送货单只打一次，可作废后重打）': 'Look up historical delivery notes and print material labels for a selected batch (each note prints once; void to redo)',
     '已选送货单': 'Selected delivery notes',

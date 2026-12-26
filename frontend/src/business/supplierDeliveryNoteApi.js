@@ -34,3 +34,12 @@ export async function printDeliveryLabels({ docNos, docNo, prodDate = '', lines 
   const docs = Array.isArray(docNos) && docNos.length ? docNos : (docNo ? [docNo] : [])
   return unwrapStrict(await request.post('/supplier/portal/deliveryNote/labels', { docNos: docs, prodDate, lines }))
 }
+
+/**
+ * 历史送货单页面「补打送货单」(2026-12-26):
+ * 一张送货单(合并送货单 = 同一合并批次的 N 张 MP 记录)原样重打,服务端只累加打印次数。
+ */
+export async function reprintDeliveryNotes({ docNos, docNo, copies = 1 }) {
+  const docs = Array.isArray(docNos) && docNos.length ? docNos : (docNo ? [docNo] : [])
+  return unwrapStrict(await request.post('/supplier/portal/deliveryNote/reprint', { docNos: docs, copies }))
+}

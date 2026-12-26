@@ -127,6 +127,9 @@
         </span>
         <span class="sdn-chip">{{ tt('数量合计') }}：<b>{{ fmtQty(selected.totalQty) }}</b></span>
         <span class="sdn-chip">{{ tt('行数') }}：<b>{{ selected.lineCount }}</b></span>
+        <el-button size="small" :loading="busy" @click="reprintDeliveryNote">
+          {{ tt('补打送货单') }}
+        </el-button>
         <el-button type="primary" size="small" @click="openDialog">
           {{ dialogReadOnly ? tt('查看打印记录') : (selected.labelDocs > 0 ? tt('打印 / 补打') : tt('打印材料码')) }}
         </el-button>
@@ -154,11 +157,16 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
-import { listDeliveryNotes, printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
+import { listDeliveryNotes, reprintDeliveryNotes } from '@/business/supplierDeliveryNoteApi'
 import DeliveryNoteLabelDialog from './DeliveryNoteLabelDialog.vue'
 import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
+// 2026-12-26:历史送货单页面「补打送货单」按原快照重打(送货单版式,与合单送货单同一张纸)
+import { printPuDeliveryNoteMerged } from '@/business/print-formats'
+import { printDocument } from '@core/panel/deliveryHeader.js'
+import { loadPaperPref } from '@core/panel/printProfile'
+import { errMsg } from '@core/panel-engine'
 
 const router = useRouter()
 const loading = ref(false)
@@ -279,6 +287,55 @@ function openDialog() {
   if (!selected.value) return ElMessage.warning(tt('请先选中一张送货单'))
   dialogReadOnly.value = !selected.value?.anyLineLeft
   dialogOpen.value = true
+}
+/**
+ * 补打送货单(2026-12-26 用户口径「历史打印送货单界面打印给一个按钮，就是可以补打送货单」):
+ * 选中一张送货单(合并送货单=同一合并批次的 N 张 MP)按落库快照原样重打,
+ * 默认问份数 1~50;服务端只累加打印次数,不新增/不改数量。
+ */
+async function reprintDeliveryNote() {
+  if (!selected.value) return ElMessage.warning(tt('请先选中一张送货单'))
+  const paperNos = (selected.value.paperNos || []).map((x) => String(x || '').trim()).filter(Boolean)
+  if (!paperNos.length) return ElMessage.warning(tt('缺少送货单号'))
+  let copies = 1
+  try {
+    const { value } = await ElMessageBox.prompt(
+      tt('请输入要补打的份数（1~50）'),
+      `${tt('补打送货单')} · ${selected.value.docNo || ''}`,
+      {
+        inputValue: '1',
+        confirmButtonText: tt('确定'),
+        cancelButtonText: tt('取消'),
+        inputPattern: /^\d+$/,
+        inputErrorMessage: tt('请输入 1~50 的整数'),
+      })
+    copies = Number(value)
+    if (!Number.isInteger(copies) || copies < 1 || copies > 50) {
+      return ElMessage.warning(tt('补打份数应在 1~50 之间'))
+    }
+  } catch { return }
+  busy.value = true
+  try {
+    const res = await reprintDeliveryNotes({ docNos: paperNos, copies })
+    const printRows = res?.lines || []
+    if (!printRows.length) throw new Error(tt('该记录没有明细行'))
+    const doc = {
+      单据编号: paperNos.join('、'),
+      供应商: res?.['供应商'] || selected.value.supplier || '',
+      供应商编码: res?.['供应商编码'] || selected.value.supplierCode || '',
+    }
+    const ok = await printPuDeliveryNoteMerged(printDocument(doc, res), printRows, {
+      paper: loadPaperPref(),
+      copies,
+    })
+    if (!ok) return ElMessage.error(tt('打印失败'))
+    ElMessage.success(tt('已补打送货单 {n} 份').replace('{n}', String(copies)))
+    await load()
+  } catch (e) {
+    ElMessage.error(errMsg(e) || tt('重打失败'))
+  } finally {
+    busy.value = false
+  }
 }
 async function onPrinted() {
   await load()

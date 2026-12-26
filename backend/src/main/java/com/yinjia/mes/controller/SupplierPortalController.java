@@ -47,13 +47,17 @@ public class SupplierPortalController {
     private final com.yinjia.mes.service.PanelPermissionService perm;
     /** 按送货单打材料码:登记逻辑在 PuLabelService(与「打印材料码」同一个服务) */
     private final com.yinjia.mes.service.PuLabelService puLabel;
+    /** 历史送货单页面「补打送货单」:原样重打无金额打印记录(PuPrintService) */
+    private final com.yinjia.mes.service.PuPrintService puPrint;
 
     public SupplierPortalController(SupplierPortalService portal,
                                     com.yinjia.mes.service.PanelPermissionService perm,
-                                    com.yinjia.mes.service.PuLabelService puLabel) {
+                                    com.yinjia.mes.service.PuLabelService puLabel,
+                                    com.yinjia.mes.service.PuPrintService puPrint) {
         this.portal = portal;
         this.perm = perm;
         this.puLabel = puLabel;
+        this.puPrint = puPrint;
     }
 
     // ============ 供应商端 ============
@@ -144,6 +148,37 @@ public class SupplierPortalController {
         }
         return ApiResult.ok(puLabel.printFromDeliveries(docNos, prodDate, lines,
                 SupplierPortalService.currentUserName()));
+    }
+
+    /**
+     * 历史送货单打印页「补打送货单」(2026-12-26 用户口径):
+     * 按选中的一张送货单(合并送货单 = 同一合并批次的 N 张 MP)原样重打,只累加打印次数。
+     * body = { docNos:[...], copies?:1~50 }
+     */
+    @PostMapping("/deliveryNote/reprint")
+    @SuppressWarnings("unchecked")
+    public ApiResult<Map<String, Object>> deliveryNoteReprint(@RequestBody(required = false) Map<String, Object> body) {
+        requireDeliveryNoteView();
+        Map<String, Object> b = body == null ? Map.of() : body;
+        List<String> docNos = new java.util.ArrayList<>();
+        if (b.get("docNos") instanceof List<?> l) {
+            for (Object o : l) if (o != null) docNos.add(String.valueOf(o).trim());
+        }
+        String single = b.get("docNo") == null ? "" : String.valueOf(b.get("docNo")).trim();
+        if (docNos.isEmpty() && !single.isEmpty()) docNos.add(single);
+        if (docNos.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
+        int copies = 1;
+        Object raw = b.get("copies");
+        if (raw != null && !String.valueOf(raw).isBlank()) {
+            try {
+                copies = Integer.parseInt(String.valueOf(raw).trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("补打份数格式不正确");
+            }
+            if (copies < 1 || copies > 50) throw new IllegalArgumentException("补打份数应在 1~50 之间");
+        }
+        return ApiResult.ok(puPrint.reprintDeliveryNote(docNos,
+                SupplierPortalService.currentUserName(), copies, portal.currentSupplierCode()));
     }
 
     /**

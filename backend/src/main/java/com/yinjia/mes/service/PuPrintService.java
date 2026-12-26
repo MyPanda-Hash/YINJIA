@@ -691,6 +691,116 @@ public class PuPrintService {
         return out;
     }
 
+    /**
+     * 历史送货单打印页「补打送货单」(2026-12-26 用户口径):
+     * 按选中的一张送货单(合并送货单 = 共用「合并批次」的 N 张 MP 记录)原样重打,
+     * 纸面内容取落库快照;只把每张记录的打印次数累加 copies,不新增记录、不改数量。
+     *
+     * <p>权限:内部账号由控制器校验「供应商采购打印」查看权;供应商会话传
+     * {@code sessionSupplierCode ≠ null},这里逐单核对供应商编码(别人的单一律拒绝)。
+     * 多张记录一起补打时必须是同一供应商、且属于同一「合并批次」。
+     *
+     * @param docNos 送货单记录号(MP-…)
+     * @param user   操作人
+     * @param copies 份数(1~50)
+     * @param sessionSupplierCode 供应商会话的供应商编码;内部账号传 null
+     * @return 纸面数据:打印版式=无金额 / 单据编号s / 供应商 / 送货日期 / 送货地址 / lines(带来源订单号)
+     */
+    @Transactional
+    public Map<String, Object> reprintDeliveryNote(List<String> docNos, String user, int copies,
+                                                   String sessionSupplierCode) {
+        List<String> nos = new ArrayList<>();
+        if (docNos != null) {
+            for (String raw : docNos) {
+                String no = str(raw);
+                if (!no.isEmpty() && !nos.contains(no)) nos.add(no);
+            }
+        }
+        if (nos.isEmpty()) throw new IllegalArgumentException("缺少送货单号");
+        int n = copies <= 0 ? 1 : Math.min(copies, 50);
+        List<Map<String, Object>> heads = new ArrayList<>();
+        String supplierCode = null;
+        String mergeBatch = null;
+        for (String no : nos) {
+            Map<String, Object> h = firstRow(
+                    "SELECT [单据编号] AS docNo, ISNULL([采购订单号],N'') AS orderNo,"
+                            + " ISNULL([供应商编码],N'') AS supplierCode, [打印版式] AS fmt,"
+                            + " CONVERT(varchar(10),[送货日期],23) AS 送货日期, [送货地址] AS 送货地址,"
+                            + " ISNULL([合并批次],N'') AS mergeBatch,"
+                            + " CONVERT(varchar(10),[单据日期],120) AS 单据日期"
+                            + " FROM " + HEAD + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+            if (h == null) throw new IllegalStateException("送货单不存在或已作废:" + no);
+            if (!FMT_NO_AMOUNT.equals(str(h.get("fmt")))) {
+                throw new IllegalArgumentException("只有送货单(无金额)可以在这里补打:" + no);
+            }
+            String sc = str(h.get("supplierCode"));
+            if (sessionSupplierCode != null && !sessionSupplierCode.equals(sc)) {
+                throw new org.springframework.security.access.AccessDeniedException("该送货单不属于当前供应商:" + no);
+            }
+            if (supplierCode == null) supplierCode = sc;
+            else if (!supplierCode.equals(sc)) {
+                throw new IllegalArgumentException("一次补打的送货单必须属于同一供应商:" + no);
+            }
+            String mb = str(h.get("mergeBatch"));
+            if (mergeBatch == null) mergeBatch = mb;
+            else if (nos.size() > 1 && !mergeBatch.equals(mb)) {
+                throw new IllegalArgumentException("所选记录不是同一张合并送货单,不能一起补打:" + no);
+            }
+            heads.add(h);
+        }
+        if (nos.size() > 1 && (mergeBatch == null || mergeBatch.isEmpty())) {
+            throw new IllegalArgumentException("所选记录没有合并批次号,不能一起补打");
+        }
+        // 先把所有记录的行读出来(空记录直接拒),再统一累加打印次数,保证整批一个事务
+        List<Map<String, Object>> lines = new ArrayList<>();
+        for (Map<String, Object> h : heads) {
+            List<Map<String, Object>> ls = linesOf(str(h.get("docNo")));
+            if (ls.isEmpty()) throw new IllegalStateException("该送货单没有存活行,无法补打:" + h.get("docNo"));
+            String orderNo = str(h.get("orderNo"));
+            for (Map<String, Object> l : ls) {
+                Map<String, Object> m = new LinkedHashMap<>(l);
+                m.put("来源订单号", orderNo);
+                lines.add(m);
+            }
+        }
+        for (Map<String, Object> h : heads) {
+            jdbc.update("UPDATE " + HEAD + " SET [打印人] = ?, [打印时间] = SYSDATETIME(),"
+                            + " [打印次数] = ISNULL([打印次数],0) + ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                            + " WHERE [单据编号] = ?", user, n, user, str(h.get("docNo")));
+        }
+        String supplierName = "";
+        try {
+            List<String> names = jdbc.queryForList(
+                    "SELECT TOP 1 ISNULL(o.[供应商],N'') FROM bd_pu_print p"
+                            + " JOIN bd_pu_order o ON o.[单据编号] = p.[采购订单号]"
+                            + " WHERE p.[单据编号] = ? AND ISNULL(o.asp_cancel,'N') <> 'Y'",
+                    String.class, nos.get(0));
+            if (!names.isEmpty() && names.get(0) != null) supplierName = names.get(0).trim();
+        } catch (Exception ignore) { /* 名称查不到回退编码,不影响补打 */ }
+        if (supplierName.isEmpty()) supplierName = supplierCode == null ? "" : supplierCode;
+        double qtyTotal = 0d;
+        double giftTotal = 0d;
+        for (Map<String, Object> l : lines) {
+            qtyTotal += num(l.get("数量"));
+            giftTotal += num(l.get("赠品数量"));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("打印版式", FMT_NO_AMOUNT);
+        out.put("单据编号", String.join("、", nos));
+        out.put("单据编号s", nos);
+        out.put("供应商编码", supplierCode == null ? "" : supplierCode);
+        out.put("供应商", supplierName);
+        out.put("送货日期", heads.get(0).get("送货日期"));
+        out.put("送货地址", heads.get(0).get("送货地址"));
+        out.put("单据日期", heads.get(0).get("单据日期"));
+        out.put("lines", lines);
+        out.put("行数", lines.size());
+        out.put("数量合计", round4(qtyTotal));
+        out.put("赠品合计", round4(giftTotal));
+        out.put("本次份数", n);
+        return out;
+    }
+
     /** 某张打印记录的行(纸面键口径:数量=打印数量、金额=小计、预计到货日期=交期要求) */
     private List<Map<String, Object>> linesOf(String printNo) {
         List<Map<String, Object>> raw = jdbc.queryForList(
