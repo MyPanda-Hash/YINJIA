@@ -5892,3 +5892,6 @@ migrate-wo-report-frame-20261224.sql
 
 # 自制采购检验沿用自制报告，目录的检验完成状态独立于报告审核
 migrate-self-purchase-inspection-20261224.sql
+
+# 待检验目录（自制）：检验数据记录/来源单已审核标记（单号链接变蓝）
+migrate-self-catalog-audit-color-20261226.sql

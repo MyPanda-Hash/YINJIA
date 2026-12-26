@@ -77,7 +77,7 @@
             <!-- 检验数据记录单号(数据挂靠键):查看详情 + 跳转 -->
             <td class="c-no">
               <span v-if="row[K.REC]" class="cs-no-cell">
-                <span class="cs-no-text">{{ row[K.REC] }}</span>
+                <span class="cs-no-text" :class="{ 'cs-no-audited': isAudited(row[K.REC_AUDITED]) }">{{ row[K.REC] }}</span>
                 <span class="cs-link no-print" :title="tt('查看该检验数据记录详情')" @click.stop="openDoc(row[K.REC])">📄</span>
                 <span class="cs-link no-print" :title="tt('跳转到该检验数据记录')" @click.stop="gotoRecord(row[K.REC])">↗</span>
               </span>
@@ -86,7 +86,7 @@
             <!-- 采购行可查看检验单，历史行仍跳转制程录入 -->
             <td class="c-no">
               <span v-if="row[K.SRC]" class="cs-no-cell">
-                <span class="cs-no-text">{{ row[K.SRC] }}</span>
+                <span class="cs-no-text" :class="{ 'cs-no-audited': isAudited(row[K.SRC_AUDITED]) }">{{ row[K.SRC] }}</span>
                 <span v-if="isSelfPurchaseSource(row[K.SRC])" class="cs-link no-print"
                       :title="tt('查看该检验单详情')" @click.stop="openDoc(row[K.SRC], true)">📄</span>
                 <span class="cs-link no-print" :title="isSelfPurchaseSource(row[K.SRC]) ? tt('跳转到该检验单') : tt('跳转到该制程记录')" @click.stop="gotoSrc(row[K.SRC])">↗</span>
@@ -168,6 +168,8 @@ const K = Object.freeze({
   OK: '是否合格',
   REC: '检验数据记录单号',
   SRC: '来源单号',
+  REC_AUDITED: '检验数据记录已审核',
+  SRC_AUDITED: '来源单已审核',
 })
 
 const props = defineProps({
@@ -292,6 +294,12 @@ function fmtQty(v) {
   const n = Number(v)
   if (!Number.isFinite(n)) return String(v)
   return String(Math.round(n * 10000) / 10000)
+}
+/** 对应单据已审核(视图返回「是」/空;兼容布尔与 1):已审核单号显示蓝色,未审核保持正常 */
+function isAudited(v) {
+  if (v === true || v === 1) return true
+  const s = String(v ?? '').trim()
+  return s === '是' || s === '已审核' || s === '1' || s.toLowerCase() === 'true'
 }
 
 const completeDialog = ref(null)
@@ -471,6 +479,8 @@ defineExpose({ exportSelfCatalogExcel, applyLocate, clearLocate })
 .cs-status-tag.doing { background: #eaf4fe; color: #1677ff; border: 1px solid #b9dcff; }
 .cs-no-cell { display: flex; align-items: center; gap: 2px; }
 .cs-no-text { flex: 1; word-break: break-all; }
+/* 2026-12-26:对应单据已审核后单号改蓝色;未审核保持默认色 */
+.cs-no-text.cs-no-audited { color: #1f5fa8; font-weight: 600; }
 .cs-link { flex: none; cursor: pointer; font-size: 12px; opacity: 0.45; }
 .cs-link:hover { opacity: 1; }
 .cs-note {
