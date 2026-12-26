@@ -380,8 +380,12 @@ export const PREVIEW_TABLE_COLUMNS = {
 export function previewColumnsOf(panelCode, ownerKey) {
   const cols = PREVIEW_TABLE_COLUMNS[String(panelCode || '')]
   if (Array.isArray(cols) && cols.length) return cols
+  const fields = [{ key: '单据编号', label: '单据编号', minWidth: 160 }]
+  if (panelCode === 'RD_INSP_PLAN') {
+    fields.push({ key: '产品编号', label: '产品编号', minWidth: 160 })
+  }
   return [
-    { key: '单据编号', label: '单据编号', minWidth: 160 },
+    ...fields,
     { key: '单据日期', label: '单据日期', width: 110 },
     { key: ownerKey || APPLICANT_KEY, label: ownerKey || APPLICANT_KEY, width: 130 },
   ]

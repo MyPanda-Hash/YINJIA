@@ -1960,7 +1960,8 @@ defineExpose({ focusField })
   background: transparent;
   resize: none;
 }
-/* 外部开发样品单：信息条与明细共用列宽，标签移到上方，给单号和客户选择控件留足整格。 */
+/* 外部样品单：信息条与明细共用列宽，标签移到上方，给单号和客户选择控件留足整格。 */
+.as-panel-RD_SAMPLE_ND .sg-info-line,
 .as-panel-RD_SAMPLE_EXT .sg-info-line {
   flex-direction: column;
   align-items: stretch;
@@ -1968,7 +1969,9 @@ defineExpose({ focusField })
   height: auto;
   padding: 5px 0;
 }
+.as-panel-RD_SAMPLE_ND .sg-info-line .as-docno-input,
 .as-panel-RD_SAMPLE_EXT .sg-info-line .as-docno-input { width: 100%; }
+.as-panel-RD_SAMPLE_ND .sg-info-line .as-docno-input :deep(.el-input__inner),
 .as-panel-RD_SAMPLE_EXT .sg-info-line .as-docno-input :deep(.el-input__inner) { text-align: left; }
 .as-panel-RD_SAMPLE_EXT .sg-table th { font-size: 16px; }
 .as-panel-RD_SAMPLE_EXT .sg-table .sg-cell-area :deep(.el-textarea__inner),

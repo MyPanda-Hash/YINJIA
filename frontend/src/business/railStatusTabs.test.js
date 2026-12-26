@@ -41,9 +41,10 @@ test('订单族:只有两段 未完成/全部(已完成塞进全部,没有 done 
 test('检验数据记录(QC_INSP_REC):两段 待处理/全部,首项 = 待处理(2026-12-16)', () => {
   for (const code of PENDING_TAB_PANELS) {
     const tabs = railTabsOf(code)
-    assert.deepEqual(tabs.map((t) => t.key), ['todo', 'all'], `${code} 页签顺序`)
-    assert.deepEqual(tabs.map((t) => t.label), ['待处理', '全部'], `${code} 页签文案`)
-    assert.ok(!tabs.some((t) => t.key === 'done'), `${code} 只有「待处理 / 全部」两段`)
+    const legacy = code === 'QC_SELF_INSP_REC'
+    assert.deepEqual(tabs.map((t) => t.key), legacy ? ['todo', 'all', 'legacy'] : ['todo', 'all'], `${code} 页签顺序`)
+    assert.deepEqual(tabs.map((t) => t.label), legacy ? ['待处理', '全部', '历史制程'] : ['待处理', '全部'], `${code} 页签文案`)
+    assert.ok(!tabs.some((t) => t.key === 'done'), `${code} 不提供单独的已完成页签`)
     assert.equal(railDefaultTab(code), 'todo', `${code} 默认停在待处理`)
   }
 })

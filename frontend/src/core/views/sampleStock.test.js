@@ -10,9 +10,14 @@ const user = (grants = '', receipt = 'view,add', shipment = 'view,add') => ({
 })
 const targets = account => sampleStockActions(account, 'RD_SAMPLE_EXT').map(a => a.target)
 
-test('外部开发样品生单按角色分项授权，非开发面板始终没有这两个按钮', () => {
+test('开发与非开发样品按面板和方向分别授权', () => {
   assert.deepEqual(targets({ isAdmin: true }), ['FINISH_IN', 'SALE_OUT'])
-  assert.deepEqual(sampleStockActions({ isAdmin: true }, 'RD_SAMPLE_ND'), [])
+  assert.deepEqual(sampleStockActions({ isAdmin: true }, 'RD_SAMPLE_ND').map(a => a.target), ['FINISH_IN', 'SALE_OUT'])
+  const account = user('sampleout')
+  assert.deepEqual(sampleStockActions(account, 'RD_SAMPLE_ND'), [])
+  account.panelPerms.RD_SAMPLE_ND = 'view,samplein'
+  assert.deepEqual(sampleStockActions(account, 'RD_SAMPLE_ND').map(a => a.target), ['FINISH_IN'])
+  assert.deepEqual(targets(account), ['SALE_OUT'])
   assert.deepEqual(targets({ ...user(), sampleStockGrants: ['samplein', 'sampleout'] }), [])
   assert.deepEqual(targets(user('samplein')), ['FINISH_IN'])
   assert.deepEqual(targets(user('sampleout')), ['SALE_OUT'])

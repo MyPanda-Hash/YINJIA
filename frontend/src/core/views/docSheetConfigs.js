@@ -790,6 +790,9 @@ export const sampleNdSheetCfg = {
   // 删除确认同理：用户只点了「内部开发 + 开发外部」两张单，非开发单不开。
   confirmDeleteRow: false,
   titlePart2: '非开发样品申请单',
+  // 七列纸面，期望交期只占最后一列。
+  info: sampleExtSheetCfg.info.map(f => f.key === '期望交期' ? { ...f, span: 1 } : f),
+  legacySignCells: null,
   // 2026-11-19 销售问题汇总 P5：「这几个去掉（产品整体规格/产品功能/性能要求），
   //   前面增加：产品编码、产品名称」——只改**本单**的纸面列（开发样品单与原模板不动），
   //   三列数据仍留在库里（历史单照常可读）；新两列见 migrate-sample-nd-columns-20261119.sql。

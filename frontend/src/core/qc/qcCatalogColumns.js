@@ -1,5 +1,5 @@
 /**
- * 检验目录(QC_CATALOG)控制列表 —— 列定义的唯一真源。
+ * 外购、自制待检验目录共用一份列定义。
  *
  * 【与项目进度查询同构】
  * RD_PROGRESS 的控制列表把"显示名"和"落库数据键"分开(progressColumns.js 里有历史坑),
@@ -11,7 +11,23 @@
  *   第1类 检测物料类别 → 第2类 物料名称 → 第3类 检验记录目录(批次号|数量|检验状态|是否合格)
  */
 
-/** qc_catalog_detail 的物理列(yj_field where panel_code='QC_CATALOG' and place='detail') */
+/** 两类采购都关联 QC_INSP；目录单和报告分开取数、执行操作。 */
+export const QC_CATALOGS = Object.freeze({
+  QC_CATALOG: Object.freeze({
+    title: '待检验目录',
+    reportPanel: 'QC_INSP_REC',
+    reportTitle: '检验数据记录',
+    note: '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。',
+  }),
+  QC_SELF_CATALOG: Object.freeze({
+    title: '待检验目录（自制）',
+    reportPanel: 'QC_SELF_INSP_REC',
+    reportTitle: '检验数据记录（自制）',
+    note: '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。',
+  }),
+})
+
+/** qc_catalog_detail 的物理列 */
 export const QC_CATALOG_DETAIL_COLUMNS = Object.freeze([
   '检测物料类别', '物料名称', '物料编码', '规格型号', '批次号', '数量', '检验状态', '是否合格',
   '检验单号', '检验数据记录单号',
@@ -38,7 +54,7 @@ export const QC_CATALOG_COLUMNS = Object.freeze([
   { label: '数量', key: '数量', width: 9, group: '检验记录目录' },
   { label: '检验状态', key: '检验状态', width: 11, group: '检验记录目录' },
   { label: '是否合格', key: '是否合格', width: 9, group: '检验记录目录' },
-  { label: '检验单号', key: '检验单号', width: 14, group: '检验记录目录' },
+  { label: '检验单号', key: '检验单号', width: 22, group: '检验记录目录' },
   { label: '检验数据记录单号', key: '检验数据记录单号', width: 16, group: '检验记录目录' },
 ])
 
@@ -57,7 +73,15 @@ export function exportHeaderRow() {
   return QC_CATALOG_COLUMNS.map((c) => c.label)
 }
 
+// 行号来自来料检验明细。只在目录与导出中显示，预览、跳转和行操作仍用原始单号。
+export function inspectionLabel(row) {
+  const no = row?.检验单号
+  const line = String(row?.行号 ?? '').trim()
+  return no && line ? `${no}#${line}` : no
+}
+
 /** Excel 导出用:一行数据按列定义取值 */
 export function exportRow(row) {
-  return QC_CATALOG_COLUMNS.map((c) => (row ? row[c.key] : ''))
+  if (!row) return QC_CATALOG_COLUMNS.map(() => '')
+  return QC_CATALOG_COLUMNS.map((c) => c.key === '检验单号' ? inspectionLabel(row) : row[c.key])
 }

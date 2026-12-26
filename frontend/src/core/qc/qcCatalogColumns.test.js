@@ -7,6 +7,7 @@ import {
   QC_CATALOG_GROUP_KEYS,
   QC_CATALOG_HEADER_GROUPS,
   QC_CATALOG_REQUIRED_KEYS,
+  inspectionLabel,
   exportHeaderRow,
   exportRow,
 } from './qcCatalogColumns.js'
@@ -55,7 +56,21 @@ test('导出:表头=列显示名,行取值按列定义', () => {
   assert.deepEqual(exportHeaderRow(), ['检测物料类别', '物料名称', '物料编码', '规格型号', '批次号', '数量', '检验状态', '是否合格', '检验单号', '检验数据记录单号'])
   const row = { 检测物料类别: '折叠棉', 物料名称: 'HP-12', 物料编码: 'Y-ZDM-001', 规格型号: '48*37*263', 批次号: '260807', 数量: '51Kg' }
   assert.deepEqual(exportRow(row), ['折叠棉', 'HP-12', 'Y-ZDM-001', '48*37*263', '260807', '51Kg', undefined, undefined, undefined, undefined])
-  assert.deepEqual(exportRow(null), ['', '', '', '', '', '', '', '', '', ''])
+  assert.deepEqual(exportRow(null), Array(10).fill(''))
+})
+
+test('目录和导出只在检验单号后带来源行号，预览与跳转保留原单号', () => {
+  const row = Object.freeze({ 检验单号: 'IJ-01', 检验数据记录单号: 'R-01', 行号: 7, 采购订单号: 'PO-01' })
+  assert.equal(inspectionLabel(row), 'IJ-01#7')
+  assert.equal(inspectionLabel({ ...row, 行号: null }), 'IJ-01')
+  assert.equal(inspectionLabel({ ...row, 行号: ' ' }), 'IJ-01')
+  assert.equal(inspectionLabel({ ...row, 检验单号: '' }), '')
+  assert.deepEqual(exportRow(row).slice(-2), ['IJ-01#7', 'R-01'])
+  assert.equal(exportRow(row).includes('PO-01'), false)
+  const src = readFileSync(new URL('../views/QcCatalogSheet.vue', import.meta.url), 'utf8')
+  assert.ok(src.includes('{{ inspectionLabel(row) }}'))
+  assert.ok(src.includes("openDoc(row[K.INSP], 'QC_INSP', row)"))
+  assert.ok(src.includes("gotoDoc(row[K.INSP], 'QC_INSP')"))
 })
 
 /**
@@ -69,7 +84,7 @@ test('组件源码里取列值必须走 K 常量(不得裸写列名方括号)', 
     if (new RegExp(`\\[\\s*'${escapeRe(c.label)}'\\s*\\]`).test(src)) bad.push(c.label)
   }
   assert.deepEqual(bad, [], `组件里裸写了列名取值,应改为 K 常量: ${bad.join(', ')}`)
-  // K 常量必须覆盖全部 6 列
+  // K 常量必须覆盖全部列
   for (const c of QC_CATALOG_COLUMNS) {
     assert.ok(new RegExp(`${c.label}`).test(src), `组件里应出现 ${c.label}`)
   }

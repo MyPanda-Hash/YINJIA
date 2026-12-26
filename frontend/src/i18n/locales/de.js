@@ -560,7 +560,7 @@ export default {
     '待检验目录（自制）': 'Liste offener Prüfungen (Eigenmaterial)',
     '检验数据汇总表（自制）': 'Prüfübersicht (Eigenfertigung)',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'Keine offenen Eigenmaterial-Datensätze — wird beim Speichern des Fertigungsnachweises automatisch erzeugt',
-    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Die Einträge werden automatisch aus internen Prüfdatensätzen erstellt und sind schreibgeschützt. Hier stehen nur laufende Prüfungen. Abgeschlossene Prüfungen finden Sie unter „Prüfübersicht (Eigenfertigung)“.',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Die Einträge werden automatisch aus Prüfscheinen erstellt und sind schreibgeschützt. Hier stehen nur laufende Prüfungen. Abgeschlossene Prüfungen finden Sie unter „Prüfübersicht (Eigenfertigung)“.',
     '检验数据汇总表（外部来料）': 'Prüfübersicht (Zukauf)',
     '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Hier stehen nur Chargen mit offener Prüfung. Bereits geprüfte Chargen finden Sie unter „Prüfübersicht (Zukauf)“.',
     '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'Die Einträge werden automatisch aus Prüfscheinen erstellt und sind schreibgeschützt. Hier stehen nur laufende Prüfungen. Abgeschlossene Prüfungen finden Sie unter „Prüfübersicht (Zukauf)“.',

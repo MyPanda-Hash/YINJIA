@@ -1,26 +1,8 @@
-/**
- * docFocus.test.js —— 列表页「按单号定位（?focus=）」的回归闸（2026-11-20）
- *
- * 【用户报障】「立项查询」（全屏预览浮层）里点某一行 /「跳转」，页面回到**第一张草稿**。
- *  根因：jumpToApprovalDoc 先 closeApprovalPreview()（里面 load() 一次），再 router.push 到
- *  **同一 path 只改 query** —— 组件不重挂、load 不重跑，?focus= 从来没被消费，curIdx 停在 0。
- *
- * 【本测试守什么】
- *  ① 纯函数口径：list 行契约的单号键序（编号 → 单据编号 → 锭号）、三种键都能命中、
- *     预览（pageSize=200 一页取全）下标 → 还原分页后的目标页码；
- *  ② 接线：watch(route.query.focus) 存在；命中当前 list 时只设 curIdx、**不再 load**；
- *     未命中才 load() 一次（并按预览下标换页 / 被页签挡住时回「全部」）；
- *     定位后 router.replace 摘掉 focus（后退回来不重复跳）；
- *  ③ 深链行为不被改坏：load() 里既有的 ?focus= 定位段原样保留；
- *     切面板的深链继续由 panelCode watcher 的 load() 消费（loadedPanelCode 闸门，不许抢跑）；
- *  ④ 跳转按**当前面板**拼地址（产品信息表跳转不能被带去立项申请列表）。
- *
- * 写法照 railStatusTabs.test.js：node:test + readFileSync 断言源码（不引 vue 运行时）。
- */
+// 外部 focus 深链、预览独立分页及跨页跳转回归。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { docNoOf, findDocIndex, pageOfPreviewIndex, shouldRestoreAfterDocNo } from './docFocus.js'
+import { docNoOf, findDocIndex, fetchPreviewTarget, shouldRestoreAfterDocNo } from './docFocus.js'
 
 const list = readFileSync(new URL('../views/PanelxList.vue', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -57,18 +39,14 @@ test('findDocIndex: 三种单号键都能命中；空单号/无匹配 = -1', () 
   assert.equal(findDocIndex(null, 'LXA-1'), -1)
 })
 
-test('pageOfPreviewIndex: 预览 200 条的下标 → 还原分页（默认 20/页）后目标在第几页', () => {
-  assert.equal(pageOfPreviewIndex(0, 20), 1)
-  assert.equal(pageOfPreviewIndex(19, 20), 1, '第 1 页最后一行仍算第 1 页')
-  assert.equal(pageOfPreviewIndex(20, 20), 2, '第 21 行 = 第 2 页第 1 行（下标/页大小 + 1）')
-  assert.equal(pageOfPreviewIndex(87, 20), 5)
-  assert.equal(pageOfPreviewIndex(199, 20), 10)
-  assert.equal(pageOfPreviewIndex(0, 200), 1, '预览开着时 pageSize 就是 200，仍在第 1 页')
-  // 没有提示/非法 pageSize ⇒ 回第 1 页，不能算出 0 页或 NaN
-  assert.equal(pageOfPreviewIndex(-1, 20), 1)
-  assert.equal(pageOfPreviewIndex(undefined, 20), 1)
-  assert.equal(pageOfPreviewIndex(5, 0), 6, 'pageSize 兜底 1：任何下标都落在自己那一页，不会除零')
-  assert.equal(pageOfPreviewIndex(5, NaN), 6)
+test('预览跨页跳转仅打开同面板的精确单号，目标已失效时不能误开相似单号', async () => {
+  const request = async params => {
+    assert.equal(params.panelCode, 'RD_INSP_PLAN')
+    assert.equal(params.condition._exactDocNo, params.condition._docNo)
+    return { list: [{ 编号: 'IP-2010' }, { 单据编号: 'IP-201' }] }
+  }
+  assert.equal((await fetchPreviewTarget(request, 'RD_INSP_PLAN', 'IP-201')).单据编号, 'IP-201')
+  assert.equal(await fetchPreviewTarget(request, 'RD_INSP_PLAN', 'IP-20'), undefined)
 })
 
 test('shouldRestoreAfterDocNo: ?docNo= 定向取数 0 行 = 目标不可见/不存在，必须回退', () => {
@@ -111,8 +89,6 @@ test('watch(route.query.focus)：同 path 只改 query 的那次跳转必须由�
 test('consumeFocusQuery：命中当前 list 只设 curIdx、不 load；未命中才 load 一次并摘 focus', () => {
   assert.match(consumeSrc, /let fi = findDocIndex\(list\.value, key\)/, '先按统一键序在当前 list 里找')
   assert.match(consumeSrc, /if \(fi >= 0\) curIdx\.value = fi/, '命中即把 curIdx 设到目标下标（这是报障的正面需求）')
-  // 未命中分支：按预览下标换页 + 页签回「全部」后再 load —— 整段函数只允许一次 await load()
-  assert.match(consumeSrc, /pageOfPreviewIndex\(/, '未命中要按预览列表下标换算页码（否则目标在第 2 页后仍回第一张）')
   assert.match(consumeSrc, /railStatusTab\.value = 'all'/, '被默认页签挡住时回退「全部」（与深链口径一致）')
   const loads = [...consumeSrc.matchAll(/await load\(/g)].length
   assert.equal(loads, 1, `focus 消费最多 load 一次（幂等，不重复取数）；实际 ${loads} 次`)
@@ -121,13 +97,13 @@ test('consumeFocusQuery：命中当前 list 只设 curIdx、不 load；未命中
   assert.match(consumeSrc, /focusConsuming = true/, '要有重入闸，避免 watch 与 load 里的消费互相触发')
 })
 
-test('jumpToApprovalDoc：按当前面板跳（产品信息表不能跑去立项申请）+ 先记下预览下标再关浮层', () => {
+test('jumpToApprovalDoc：按当前面板跳（产品信息表不能跑去立项申请）+ 保留离开守卫和独立分页', () => {
   assert.match(jumpSrc, /const no = docNoOf\(row\)/, '单号取值要按统一键序（单据编号/编号/锭号）')
-  assert.ok(jumpSrc.indexOf('previewFocusHint') < jumpSrc.indexOf('await closeApprovalPreview()'),
-    '预览下标必须在关闭浮层（会还原 pageSize 并重载）之前记下，否则下标对不上')
-  assert.match(jumpSrc, /await closeApprovalPreview\(\)/, '关闭浮层还原 pageSize + 重新取数（2026-11-19 报障的既有修复）')
-  assert.match(jumpSrc, /router\.push\(\{ path: ownPath\.value, query: \{ \.\.\.route\.query, focus: no \} \}\)/,
-    '跳到**当前面板**并带 focus，且保留其它 query（产品信息表/立项申请共用这一处）')
+  assert.match(jumpSrc, /await guardPageAction/)
+  assert.match(jumpSrc, /fetchPreviewTarget\(engine.queryFormDataList, code, no\)/)
+  assert.match(jumpSrc, /code !== panelCode.value/)
+  const open = sliceBetween(list, 'function openApprovalPreview()', 'async function jumpToApprovalDoc')
+  assert.doesNotMatch(open, /query.pageSize|curIdx.value|await load/)
   assert.ok(!/path:\s*['"`]\/panelx\/list\/RD_APPROVAL/.test(jumpSrc), '禁止写死 RD_APPROVAL（2026-11-19 报障原样回归）')
 })
 

@@ -3,14 +3,14 @@ import assert from 'node:assert/strict'
 import { groupActs, rowHasAct } from './permissionColumns.js'
 import { sampleStockRoleActions } from '../core/views/sampleStock.js'
 
-test('样品生单只显示在外部开发样品单下，不给同组面板增列，保留全选所用的原始动作', () => {
+test('样品生单显示在两种外部样品单下，不给同组面板增列，保留全选所用的原始动作', () => {
   const stock = [['samplein', '生成产成品入库单'], ['sampleout', '生成销售出库单']]
   const source = { panelCode: 'RD_SAMPLE_EXT', actions: [['view', '可见'], ...stock] }
   const other = { ...source, panelCode: 'RD_SAMPLE_ND' }
   const cols = groupActs({ name: '研发管理', panels: [source, other] })
   assert.deepEqual(cols.map(c => c.code), ['view'])
   assert.deepEqual(sampleStockRoleActions(source), stock)
-  assert.deepEqual(sampleStockRoleActions(other), [])
+  assert.deepEqual(sampleStockRoleActions(other), stock)
   assert.deepEqual(sampleStockRoleActions({ panelCode: source.panelCode }), [])
   assert.deepEqual(source.actions.map(([code]) => code), ['view', 'samplein', 'sampleout'])
 })

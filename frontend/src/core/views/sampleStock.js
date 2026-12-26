@@ -1,6 +1,6 @@
 import { canPanelDo } from '../auth/panelAccess.js'
 
-const SOURCE = 'RD_SAMPLE_EXT'
+const sources = new Set(['RD_SAMPLE_EXT', 'RD_SAMPLE_ND'])
 const actions = [
   { name: '生成产成品入库单', grant: 'samplein', target: 'FINISH_IN' },
   { name: '生成销售出库单', grant: 'sampleout', target: 'SALE_OUT' },
@@ -12,12 +12,12 @@ export function isSampleStockGrant(code) {
 }
 
 export function sampleStockRoleActions(row) {
-  if (row.panelCode !== SOURCE) return []
+  if (!sources.has(row.panelCode)) return []
   return (row.actions || []).filter(([code]) => isSampleStockGrant(code))
 }
 
 export function sampleStockActions(user, panel) {
-  if (panel !== SOURCE || !canPanelDo(user, panel, 'view')) return []
+  if (!sources.has(panel) || !canPanelDo(user, panel, 'view')) return []
   return actions.filter(({ grant, target }) => canPanelDo(user, panel, grant)
     && canPanelDo(user, target, 'view') && canPanelDo(user, target, 'add'))
 }

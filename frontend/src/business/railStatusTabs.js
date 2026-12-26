@@ -46,6 +46,8 @@ const PENDING_TABS = Object.freeze([
   { key: 'all', label: '全部' },
 ])
 
+const SELF_REPORT_TABS = Object.freeze([...PENDING_TABS, { key: 'legacy', label: '历史制程' }])
+
 export const RAIL_STATUS_TABS = Object.freeze({
   // 出货检验单功能(2026-11-10 首开)+ 出货检验表观(2026-11-12 用户口径「这个页签也为当前的出货检验表观增加」)
   QC_PROC_INSP: INSPECTION_TABS,
@@ -58,7 +60,7 @@ export const RAIL_STATUS_TABS = Object.freeze({
   SUPPLIER_PU_ORDER: ORDER_TABS,
   // 检验数据记录(2026-12-16):待处理(未提交与待审批) / 全部(已审核与待处理)
   QC_INSP_REC: PENDING_TABS,
-  QC_SELF_INSP_REC: PENDING_TABS,
+  QC_SELF_INSP_REC: SELF_REPORT_TABS,
 })
 
 /** 本面板要画的页签(未登记 = 空数组 ⇒ DocSelectRail 不渲染页签条,与改动前完全一致)。 */

@@ -3,11 +3,33 @@ import assert from 'node:assert/strict'
 import {
   buildReportColumnSettings,
   columnPinOf,
+  filterReportRows,
+  reportFilterOptions,
   groupColumnsByPin,
   normalizePin,
   sortReportRows,
   visibleReportColumns
 } from './reportColumnSettings.js'
+
+test('表头候选按其他列联动，支持改选、多选、清除和空值', () => {
+  const rows = [
+    { 日期: '19', 单号: 'B', 仓库: null },
+    { 日期: '19', 单号: 'A', 仓库: '1' },
+    { 日期: '19', 单号: 'A', 仓库: '1' },
+    { 日期: '20', 单号: 'C', 仓库: '1' }
+  ]
+  const filters = { 日期: ['19'], 单号: ['A'] }
+  const options = prop => reportFilterOptions(rows, filters, prop)
+  assert.deepEqual(options('单号'), ['A', 'B'])
+  assert.deepEqual(options('仓库'), ['1'])
+  filters.单号.push('B')
+  filters.仓库 = ['']
+  assert.deepEqual(options('单号'), ['B'])
+  assert.deepEqual(filterReportRows(rows, filters), [rows[0]])
+  filters.仓库 = []
+  filters.日期 = []
+  assert.deepEqual(options('单号'), ['A', 'B', 'C'])
+})
 
 test('builds visible report columns from persisted settings', () => {
   const settings = buildReportColumnSettings(

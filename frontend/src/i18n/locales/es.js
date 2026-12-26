@@ -560,7 +560,7 @@ export default {
     '待检验目录（自制）': 'Lista de inspección pendiente (propio)',
     '检验数据汇总表（自制）': 'Resumen de inspecciones (producción propia)',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'No hay registros propios pendientes; se crean automáticamente al guardar el registro de proceso del material propio',
-    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'La lista se genera automáticamente a partir de los registros de inspección de producción propia y no se puede editar. Solo se muestran las inspecciones en curso. Consulte las finalizadas en «Resumen de inspecciones (producción propia)».',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'La lista se genera automáticamente a partir de las hojas de inspección y no se puede editar. Solo se muestran las inspecciones en curso. Consulte las finalizadas en «Resumen de inspecciones (producción propia)».',
     '检验数据汇总表（外部来料）': 'Resumen de inspecciones (material externo)',
     '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Aquí solo se muestran los lotes pendientes de inspección. Consulte los lotes ya inspeccionados en «Resumen de inspecciones (material externo)».',
     '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'La lista se genera automáticamente a partir de las hojas de inspección y no se puede editar. Solo se muestran las inspecciones en curso. Consulte las finalizadas en «Resumen de inspecciones (material externo)».',

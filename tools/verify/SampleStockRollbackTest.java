@@ -19,7 +19,9 @@ import static com.yinjia.mes.service.MoldInspectionRollbackTest.*;
 public class SampleStockRollbackTest {
     @org.springframework.transaction.annotation.EnableTransactionManagement(proxyTargetClass = true)
     static class ClassProxies {}
-    private static final String SOURCE = "RD_SAMPLE_EXT";
+    private final String sourcePanel;
+    private final String table;
+    private final String spec;
     private static final String IN = "FINISH_IN", OUT = "SALE_OUT";
     private static final String CUSTOMER = "样品生单回滚客户";
     private final String no = "SP" + UUID.randomUUID().toString().substring(0, 12);
@@ -30,7 +32,11 @@ public class SampleStockRollbackTest {
     private final String owner = no + "A", peer = no + "B";
     private int roleId;
 
-    private SampleStockRollbackTest(AnnotationConfigApplicationContext ctx, JdbcTemplate db) {
+    private SampleStockRollbackTest(AnnotationConfigApplicationContext ctx, JdbcTemplate db, String panel) {
+        sourcePanel = panel;
+        boolean nd = panel.equals("RD_SAMPLE_ND");
+        table = nd ? "rd_sample_nondev" : "rd_sample_ext";
+        spec = nd ? "炭棒规格" : "产品整体规格";
         this.db = db;
         runtime = ctx.getBean(PxRuntimeService.class);
         admin = ctx.getBean(SysAdminService.class);
@@ -51,15 +57,10 @@ public class SampleStockRollbackTest {
             ctx.refresh();
             var db = ctx.getBean(JdbcTemplate.class);
             check("HSDZ_MES_TEST".equals(db.queryForObject("SELECT DB_NAME()", String.class)), "仅本机测试账套");
-            var test = new SampleStockRollbackTest(ctx, db);
-            var before = test.snapshot();
-            try {
-                new TransactionTemplate(ctx.getBean(DataSourceTransactionManager.class)).executeWithoutResult(tx -> {
-                    tx.setRollbackOnly();
-                    test.exercise();
-                });
-            } finally {
-                check(before.equals(test.snapshot()), "回滚后源单、目标单、状态、占用、临时角色、权限和账号均还原");
+            for (String panel : List.of("RD_SAMPLE_EXT", "RD_SAMPLE_ND")) {
+                actor("admin");
+                System.out.println(panel);
+                run(ctx, db, panel);
             }
         } finally {
             SecurityContextHolder.clearContext();
@@ -67,10 +68,23 @@ public class SampleStockRollbackTest {
         }
     }
 
+    private static void run(AnnotationConfigApplicationContext ctx, JdbcTemplate db, String panel) {
+        var test = new SampleStockRollbackTest(ctx, db, panel);
+        var before = test.snapshot();
+        try {
+            new TransactionTemplate(ctx.getBean(DataSourceTransactionManager.class)).executeWithoutResult(tx -> {
+                tx.setRollbackOnly();
+                test.exercise();
+            });
+        } finally {
+            check(before.equals(test.snapshot()), "回滚后源单、目标单、状态、占用、临时角色、权限和账号均还原");
+        }
+    }
+
     private Map<String, Object> snapshot() {
         return db.queryForMap("""
-                SELECT (SELECT COUNT(*) FROM rd_sample_ext_head WHERE 单据编号=?) src,
-                       (SELECT COUNT(*) FROM rd_sample_ext_detail WHERE 单据编号=?) lines,
+                SELECT (SELECT COUNT(*) FROM %s_head WHERE 单据编号=?) src,
+                       (SELECT COUNT(*) FROM %s_detail WHERE 单据编号=?) lines,
                        (SELECT COUNT(*) FROM bd_finish_in WHERE 匹配来源单号=?) receipts,
                        (SELECT COUNT(*) FROM bd_sale_out WHERE 匹配来源单号=?) shipments,
                        (SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code=? AND source_form_no=?) links,
@@ -78,7 +92,7 @@ public class SampleStockRollbackTest {
                        (SELECT COUNT(*) FROM yj_user WHERE username IN (?,?)) accounts,
                        (SELECT COUNT(*) FROM yj_role WHERE role_code=?) roles,
                        (SELECT COUNT(*) FROM yj_role_panel WHERE role_id=? AND role_id>0) panel_count
-                """, no, no, no, no, SOURCE, no, SOURCE, no, owner, peer, no, roleId);
+                """.formatted(table, table), no, no, no, no, sourcePanel, no, sourcePanel, no, owner, peer, no, roleId);
     }
 
     private void createRole() {
@@ -93,23 +107,23 @@ public class SampleStockRollbackTest {
     private void grant(String source, String receipt) {
         actor("admin");
         admin.saveRolePanels(roleId, List.of(
-                Map.of("panelCode", SOURCE, "perms", source),
+                Map.of("panelCode", sourcePanel, "perms", source),
                 Map.of("panelCode", IN, "perms", receipt),
                 Map.of("panelCode", OUT, "perms", "view,add,samplein,sampleout")));
         var panels = admin.grantedPanels(roleId);
-        check(panels.stream().anyMatch(p -> SOURCE.equals(p.get("panelCode")) && source.equals(p.get("perms")))
+        check(panels.stream().anyMatch(p -> sourcePanel.equals(p.get("panelCode")) && source.equals(p.get("perms")))
                 && panels.stream().anyMatch(p -> OUT.equals(p.get("panelCode")) && "view,add".equals(p.get("perms"))),
                 "角色回显 " + source + "，其他面板过滤样品生单词并保留原权限");
         for (String name : List.of(owner, peer)) {
             actor(name);
             var perms = (Map<?, ?>) auth.userinfo().getData().get("panelPerms");
-            check(source.equals(perms.get(SOURCE)), "同角色账号 " + name + " 刷新权限得到 " + source);
+            check(source.equals(perms.get(sourcePanel)), "同角色账号 " + name + " 刷新权限得到 " + source);
         }
         actor(owner);
     }
 
     private Map<String, Object> generate(String panel) {
-        return runtime.callButton(SOURCE, IN.equals(panel) ? "生成产成品入库单" : "生成销售出库单",
+        return runtime.callButton(sourcePanel, IN.equals(panel) ? "生成产成品入库单" : "生成销售出库单",
                 Map.of("编号", no), Map.of());
     }
 
@@ -120,15 +134,15 @@ public class SampleStockRollbackTest {
     private void exercise() {
         createRole();
         grant("view,samplein", "view,add");
-        db.update("INSERT INTO rd_sample_ext_head(单据编号,单据日期,客户名称,asp_user1,asp_cancel)"
+        db.update("INSERT INTO " + table + "_head(单据编号,单据日期,客户名称,asp_user1,asp_cancel)"
                 + " VALUES(?,GETDATE(),?,?,'N')", no, CUSTOMER, owner);
         for (int qty : List.of(3, 7))
-            db.update("INSERT INTO rd_sample_ext_detail(单据编号,产品整体规格,样品数量,asp_user1,asp_cancel)"
+            db.update("INSERT INTO " + table + "_detail(单据编号," + spec + ",样品数量,asp_user1,asp_cancel)"
                     + " VALUES(?,?,?,?,'N')", no, "SP-" + qty, String.valueOf(qty), owner);
-        db.update("INSERT INTO yj_doc_status(panel_code,doc_no,saved,update_at) VALUES(?,?,'Y',GETDATE())", SOURCE, no);
+        db.update("INSERT INTO yj_doc_status(panel_code,doc_no,saved,update_at) VALUES(?,?,'Y',GETDATE())", sourcePanel, no);
         blocked(IllegalStateException.class, () -> generate(IN), "已授权但源单未审核");
         // 仅模拟这一张临时源单已审，避免审批通知。两种下游均通过真实按钮生成。
-        db.update("UPDATE yj_doc_status SET shr='admin' WHERE panel_code=? AND doc_no=?", SOURCE, no);
+        db.update("UPDATE yj_doc_status SET shr='admin' WHERE panel_code=? AND doc_no=?", sourcePanel, no);
         grant("view", "view,add");
         denied(IN, "无角色授权不能入库");
         denied(OUT, "无角色授权不能出库");
@@ -141,11 +155,11 @@ public class SampleStockRollbackTest {
         grant("view,samplein", "view");
         denied(IN, "缺目标新增权");
         grant("view,samplein", "view,add");
-        db.update("UPDATE rd_sample_ext_head SET asp_user1='admin' WHERE 单据编号=?", no);
-        denied(IN, "无全看权不能凭单号生成他人单据");
-        db.update("UPDATE rd_sample_ext_head SET asp_user1=? WHERE 单据编号=?", owner, no);
+        db.update("UPDATE " + table + "_head SET asp_user1='admin' WHERE 单据编号=?", no);
+        if ("RD_SAMPLE_EXT".equals(sourcePanel)) denied(IN, "无全看权不能凭单号生成他人单据");
+        db.update("UPDATE " + table + "_head SET asp_user1=? WHERE 单据编号=?", owner, no);
         check(db.queryForObject("SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code=? AND source_form_no=?",
-                Integer.class, SOURCE, no) == 0, "拒绝路径未占用来源");
+                Integer.class, sourcePanel, no) == 0, "拒绝路径未占用来源");
 
         String receipt = draft(IN);
         grant("view,view_all,samplein", "view,add");
@@ -175,9 +189,9 @@ public class SampleStockRollbackTest {
         runtime.callButton(IN, "删除", Map.of("编号", receipt), Map.of());
         check(links(IN, receipt, "RELEASED") == 2 && links(OUT, shipment, "ACTIVE") == 2,
                 "删除入库草稿只释放入库方向");
-        db.update("UPDATE rd_sample_ext_detail SET 样品数量=N'3箱' WHERE 单据编号=? AND 产品整体规格=N'SP-3'", no);
+        db.update("UPDATE " + table + "_detail SET 样品数量=N'3箱' WHERE 单据编号=? AND " + spec + "=N'SP-3'", no);
         blocked(IllegalArgumentException.class, () -> generate(IN), "不能将数量文本转成零或不完整数量");
-        db.update("UPDATE rd_sample_ext_detail SET 样品数量=N'3' WHERE 单据编号=? AND 产品整体规格=N'SP-3'", no);
+        db.update("UPDATE " + table + "_detail SET 样品数量=N'3' WHERE 单据编号=? AND " + spec + "=N'SP-3'", no);
         check(!receipt.equals(draft(IN)), "释放后可重新生成入库草稿");
         check(shipment.equals(generate(OUT).get("编号")), "入库再生不影响出库单");
     }
@@ -192,14 +206,16 @@ public class SampleStockRollbackTest {
         check(Boolean.TRUE.equals(again.get("已存在")) && target.equals(again.get("编号"))
                 && links(panel, target, "ACTIVE") == 2, panel + " 重复请求复用原单且只占用两行");
         String sql = IN.equals(panel) ? """
-                SELECT l.规格型号,l.实收数量 FROM bl_finish_in l JOIN bd_finish_in h ON h.单据编号=l.单据编号
+                SELECT l.规格型号,l.实收数量,l.产品编码 FROM bl_finish_in l JOIN bd_finish_in h ON h.单据编号=l.单据编号
                 WHERE h.单据编号=? AND h.匹配来源单号=? ORDER BY l.id
                 """ : """
-                SELECT l.规格型号,l.数量 FROM bl_sale_out l JOIN bd_sale_out h ON h.单据编号=l.单据编号
+                SELECT l.规格型号,l.数量,l.存货编码 FROM bl_sale_out l JOIN bd_sale_out h ON h.单据编号=l.单据编号
                 WHERE h.单据编号=? AND h.匹配来源单号=? ORDER BY l.id
                 """;
-        var rows = db.query(sql, (rs, i) -> rs.getString(1) + "/" + rs.getBigDecimal(2).intValueExact(), target, no);
-        check(rows.equals(List.of("SP-3/3", "SP-7/7")), panel + " 按源单逐行带入规格、数量和来源单号");
+        var rows = db.query(sql, (rs, i) -> rs.getString(1) + "/" + rs.getBigDecimal(2).intValueExact()
+                + "/" + rs.getString(3), target, no);
+        check(rows.equals(List.of("SP-3/3/" + no + "-01", "SP-7/7/" + no + "-02")),
+                panel + " 按源单逐行带入规格、数量、产品编码和来源单号");
         return target;
     }
 
@@ -207,6 +223,6 @@ public class SampleStockRollbackTest {
         return db.queryForObject("""
                 SELECT COUNT(*) FROM form_flow_link WHERE source_panel_code=? AND source_form_no=?
                    AND target_panel_code=? AND target_form_no=? AND link_status=?
-                """, Integer.class, SOURCE, no, panel, target, state);
+                """, Integer.class, sourcePanel, no, panel, target, state);
     }
 }

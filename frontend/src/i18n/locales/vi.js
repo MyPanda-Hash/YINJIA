@@ -550,7 +550,7 @@ export default {
     '待检验目录（自制）': 'Danh sách chờ kiểm tra (tự sản xuất)',
     '检验数据汇总表（自制）': 'Bảng tổng hợp kiểm tra (tự sản xuất)',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'Chưa có hồ sơ tự sản xuất chờ kiểm tra — sẽ tự tạo khi lưu phiếu quy trình',
-    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Danh mục được tạo tự động từ hồ sơ kiểm tra vật tư tự sản xuất và không thể sửa thủ công. Chỉ hiển thị các mục đang kiểm tra. Xem các mục đã hoàn tất tại “Bảng tổng hợp kiểm tra (tự sản xuất)”.',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Danh mục được tạo tự động từ phiếu kiểm tra và không thể sửa thủ công. Chỉ hiển thị các mục đang kiểm tra. Xem các mục đã hoàn tất tại “Bảng tổng hợp kiểm tra (tự sản xuất)”.',
     '检验数据汇总表（外部来料）': 'Bảng tổng hợp kiểm tra (vật tư bên ngoài)',
     '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Chỉ hiển thị các lô đang chờ kiểm tra. Xem các lô đã kiểm tra tại “Bảng tổng hợp kiểm tra (vật tư bên ngoài)”.',
     '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'Danh mục được tạo tự động từ phiếu kiểm tra và không thể sửa thủ công. Chỉ hiển thị các mục đang kiểm tra. Xem các mục đã hoàn tất tại “Bảng tổng hợp kiểm tra (vật tư bên ngoài)”.',

@@ -28,6 +28,28 @@ public final class SelfPurchase {
                 .stream().anyMatch(SelfPurchase::isSelf);
     }
 
+    /** 与自制汇总使用相同的目录批次和来源，纸面显示值不写入报告或覆盖原审批。 */
+    static void fillReportSources(JdbcTemplate db, List<Map<String,Object>> docs) {
+        var byNo = new java.util.HashMap<String, Map<String,Object>>();
+        for (var doc : docs) {
+            if (text(doc.get("来源单号")).startsWith("IJ-")) byNo.put(text(doc.get("编号")), doc);
+        }
+        if (byNo.isEmpty()) return;
+        String in = String.join(",", java.util.Collections.nCopies(byNo.size(), "?"));
+        String sql = """
+                SELECT r.检验数据记录单号, r.规格型号, CONVERT(nvarchar(10), s.单据日期, 23) AS 来料日期
+                FROM dbo.v_qc_self_insp_rec_detail r
+                LEFT JOIN dbo.sl_recv s ON s.单据编号=r.送料暂收单号 AND ISNULL(s.asp_cancel,'N')<>'Y'
+                WHERE r.检验单号 IS NOT NULL AND r.检验数据记录单号 IN (
+                """ + in + ")";
+        for (var row : db.queryForList(sql, byNo.keySet().toArray())) {
+            var doc = byNo.get(text(row.get("检验数据记录单号")));
+            if (doc == null) continue;
+            doc.put("规格型号", text(row.get("规格型号")));
+            doc.put("来料日期", text(row.get("来料日期")));
+        }
+    }
+
     static boolean isReport(JdbcTemplate db, String no) {
         return !text(no).isEmpty() && !db.queryForList(
                 "SELECT id FROM qc_self_insp_rec WHERE 单据编号=? AND 来源单号 LIKE 'IJ-%'", Long.class, no).isEmpty();
@@ -119,7 +141,9 @@ public final class SelfPurchase {
         db.update("""
                 ;WITH grouped AS (
                   SELECT i.id, SUM(l.linked_quantity) qty, MAX(d.单价) price,
-                         SUM(CASE WHEN d.赠品数量>l.linked_quantity THEN l.linked_quantity ELSE ISNULL(d.赠品数量,0) END) gifts
+                         SUM(CASE WHEN NULLIF(LTRIM(RTRIM(d.采购订单行号)),N'') IS NOT NULL
+                                      AND TRY_CAST(d.采购订单行号 AS decimal(28,10))=0
+                                  THEN l.linked_quantity ELSE 0 END) gifts
                 """ + links + """
                   GROUP BY i.id
                 )
@@ -135,10 +159,11 @@ public final class SelfPurchase {
             db.queryForList("SELECT id FROM qc_insp WITH (UPDLOCK,HOLDLOCK) WHERE 单据编号=?",Long.class,no);
             var invalid = db.queryForList("""
                     SELECT id FROM qc_insp_detail WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'
-                    AND (是否全部入库=N'是' OR ISNULL(送检数量,0)<=0 OR ISNULL(合格数量,-1)<0
-                      OR ISNULL(不合格数量,0)<0 OR 合格数量+ISNULL(不合格数量,0)>送检数量)
+                    AND (ISNULL(送检数量,0)<=0 OR 合格数量<0
+                      OR (ISNULL(是否全部入库,N'否')<>N'是' AND 合格数量 IS NULL)
+                      OR ISNULL(不合格数量,0)<0 OR ISNULL(合格数量,0)+ISNULL(不合格数量,0)>送检数量)
                     """,Long.class,no);
-            if (!invalid.isEmpty()) throw new IllegalStateException("自制物料须检验，请核对送检、合格和不合格数量，不可跳检或免检入库");
+            if (!invalid.isEmpty()) throw new IllegalStateException("请核对自制送检、合格和不合格数量，非全收入库行须填写合格数量");
             if (db.queryForList("""
                     SELECT l.id FROM form_flow_link l
                     JOIN sl_recv r ON l.source_form_no=r.单据编号
@@ -205,10 +230,11 @@ public final class SelfPurchase {
                   SELECT 存货编码,ISNULL(批次号,N'') 批次号,实收数量 qty
                     FROM bl_purchase_in WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'
                   UNION ALL
-                  SELECT 物料编码,ISNULL(批次号,N''),-合格数量
+                  SELECT 物料编码,ISNULL(批次号,N''),
+                         -CASE WHEN 是否全部入库=N'是' THEN 送检数量 ELSE 合格数量 END
                     FROM qc_insp_detail WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'
                 ) lines GROUP BY 存货编码,批次号 HAVING SUM(qty)<>0
                 """, no,inspection).isEmpty())
-            throw new IllegalStateException("自制采购入库的物料、批次和实收数量须与检验单合格数量一致");
+            throw new IllegalStateException("自制采购入库的物料、批次和实收数量须与检验单应入库数量一致（全收按送检数量，其余按合格数量）");
     }
 }

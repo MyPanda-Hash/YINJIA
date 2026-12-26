@@ -60,11 +60,11 @@ test('PanelxList:页签登记表已抽到 business/railStatusTabs.js(旧内联�
   const codes = [...block.matchAll(/^ {2}([A-Z][A-Z0-9_]*):\s*[A-Z_]+,/gm)].map((m) => m[1])
   assert.deepEqual(codes,
     ['QC_PROC_INSP', 'QC_ASM_INSP', 'QC_FIRST_INSP', 'PU_ORDER', 'SO_ORDER', 'SUPPLIER_PU_ORDER', 'QC_INSP_REC', 'QC_SELF_INSP_REC'],
-    '状态页签登记表必须只含这 7 个面板(三段检验单族 + 两段订单族 + 检验数据记录);其余面板左栏零变化')
+    '状态页签登记表必须只含这 8 个面板(三段检验单族 + 两段订单族 + 检验数据记录);其余面板左栏零变化')
   // 三个键齐全且顺序固定:未完成 / 已完成 / 全部(2026-11-11 用户口径「把未完成放在最左侧」)
   const keys = [...tabSrc.matchAll(/key:\s*'([a-z]+)'/g)].map((m) => m[1])
-  assert.deepEqual(keys, ['todo', 'done', 'all', 'todo', 'all', 'todo', 'all'],
-    '页签顺序:检验单族 未完成/已完成/全部;订单族与检验数据记录 待处理(未完成)/全部')
+  assert.deepEqual(keys, ['todo', 'done', 'all', 'todo', 'all', 'todo', 'all', 'legacy'],
+    '页签顺序:检验单族 未完成/已完成/全部;订单族与检验数据记录 待处理(未完成)/全部，自制记录附历史制程')
   for (const label of ['全部', '已完成', '未完成', '待处理']) {
     assert.ok(tabSrc.includes(`label: '${label}'`), `页签 label 缺「${label}」`)
   }
@@ -146,9 +146,12 @@ test('审批通过/审核后:当前纸面保持刚审完的单(切已完成 + _d
   assert.match(fn, /delete condition\._docNo/, '_docNo 是控制键,取完必须删,不能污染用户筛选')
   assert.match(fn, /curIdx\.value = idx >= 0 \? idx : 0/, '定位到该单后 curIdx 必须指向它')
   // onButton:审批通过/审核必须走这个 helper,不能再只 await load() 后按当前页签找
-  assert.match(list,
-    /if \(action === '审批通过' \|\| action === '审核'\) \{\s*await focusDocAfterApprove\(actionDocumentNo\)\s*\} else \{\s*await load\(\)\s*\}/,
-    '审批通过/审核后要走 focusDocAfterApprove(其他动作保持原 load + 按单号定位)')
+  const approval = list.slice(end).match(
+    /if \(action === '审批通过' \|\| action === '审核'\) \{\s*await focusDocAfterApprove\(actionDocumentNo\)\s*([\s\S]*?)\s*\} else \{\s*await load\(\)\s*\}/)
+  assert.ok(approval, '审批通过/审核后要先定位原单，其他动作保持原 load + 按单号定位')
+  assert.match(approval[1],
+    /^if \(panelCode\.value === 'QC_SELF_INSP_REC' && res\?\.\['试产材料使用申请单号'\]\) \{\s*gotoLinkedDoc\(res\['试产材料使用申请单号'\], 'QC_SCP'\)\s*\}$/,
+    '只有自制报告返回试产材料使用申请单号时才跳转到对应申请单')
 })
 
 test('10 个语种都有「全部 / 已完成 / 未完成 / 待处理」词条(不新增词条,只钉住已有译名)', () => {

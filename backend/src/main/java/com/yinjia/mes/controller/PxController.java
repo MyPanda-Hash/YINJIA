@@ -1026,8 +1026,8 @@ public class PxController {
     /** 样品单的转单与写占用必须由独立授权的面板动作在同一事务完成。 */
     private static String voucherSource(Map<String, Object> body) {
         String source = String.valueOf(body.getOrDefault("sourcePanel", ""));
-        if (com.yinjia.mes.service.SampleStockHandler.PANEL.equalsIgnoreCase(source.trim()))
-            throw new IllegalArgumentException("请从外部开发样品申请单生单");
+        if (com.yinjia.mes.service.SampleStockHandler.PANELS.contains(source.trim().toUpperCase(java.util.Locale.ROOT)))
+            throw new IllegalArgumentException("请从样品申请单生单");
         return source;
     }
 
@@ -1522,7 +1522,12 @@ public class PxController {
         int pageNo = body.get("pageNo") == null ? 1 : Integer.parseInt(String.valueOf(body.get("pageNo")));
         int pageSize = body.get("pageSize") == null ? 20 : Integer.parseInt(String.valueOf(body.get("pageSize")));
         Map<String, Object> condition = (Map<String, Object>) body.getOrDefault("condition", Map.of());
-        // 查询弹窗「高级筛选」条件行:[{field:字段标签, op:算子, value}]。只在报表(平表)面板生效。
+        // 研发预览沿用列表查询的权限和筛选链，避免引入第二套查询接口。
+        if (body.get("preview") instanceof Map<?, ?> preview) {
+            condition = new java.util.LinkedHashMap<>(condition == null ? Map.of() : condition);
+            condition.put("_rdPreview", preview);
+        }
+        // 查询弹窗「高级筛选」条件行:[{field:字段标签, op:算子, value}]。
         // 只取 field/op/value 三个键并限行数,避免把任意结构透进 SQL 构造层。
         List<Map<String, Object>> advFilters = new java.util.ArrayList<>();
         Object advRaw = body.get("advFilters");

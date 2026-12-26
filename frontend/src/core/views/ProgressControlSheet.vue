@@ -924,42 +924,6 @@ function importExcelFile(e) {
   reader.readAsArrayBuffer(file)
 }
 
-/** 导出 Excel:面板块信息 + 全部字段列 + 全部数据行(内容完整,不受列宽/纸张限制) */async function exportProgressExcel() {
-  const XLSX = await import('xlsx')
-  const head = props.head || {}
-  const rows = (head.detail && Array.isArray(head.detail.items) ? head.detail.items : [])
-  const title = '产品开发二三四级项目控制列表'
-  // 文档编号取不到就留空(原写死 'YJ-XS002' 会让导出的表看起来"固定就是这个编号")
-  const info = `惠州市银嘉环保科技有限公司　　文档编号：${head['文档编号'] || ''}　　密级：${head['密级'] || ''}　　使用范围：${head['文件使用范围'] || ''}　　单据编号：${head['单据编号'] || ''}`
-  // 表头=显示名(label);取数=落库键(key);列宽也用同一份定义(见 progressColumns.js)
-  const header = PROGRESS_COLUMNS.map((c) => c.label)
-  const data = rows.map((r) => PROGRESS_COLUMNS.map((c) => r[c.key]))
-  const aoa = [[title], [info], [], header, ...data]
-  const ws = XLSX.utils.aoa_to_sheet(aoa)
-  ws['!cols'] = PROGRESS_COLUMNS.map((c) => ({ wch: c.width }))
-  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 13 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } }]
-  // 表头加粗 + 数据单元格自动换行
-  const cols = header.length
-  for (let c = 0; c < cols; c++) {
-    const cell = ws[{ r: 3, c }]
-    if (cell) cell.s = { font: { bold: true, sz: 11 }, alignment: { horizontal: 'center', wrapText: true }, fill: { fgColor: { rgb: 'D9ECFB' } } }
-  }
-  for (let r = 4; r < aoa.length; r++) {
-    for (let c = 0; c < cols; c++) {
-      const cell = ws[{ r, c }]
-      if (cell) cell.s = { alignment: { vertical: 'top', wrapText: true } }
-    }
-  }
-  const c0 = ws[{ r: 0, c: 0 }]
-  if (c0) c0.s = { font: { bold: true, sz: 16 }, alignment: { horizontal: 'center' } }
-  const c1 = ws[{ r: 1, c: 0 }]
-  if (c1) c1.s = { font: { sz: 10, color: { rgb: '666666' } }, alignment: { horizontal: 'left' } }
-  const wb = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(wb, ws, title.slice(0, 31))
-  XLSX.writeFile(wb, `${title}-${head['单据编号'] || head['文档编号'] || '导出'}.xlsx`)
-}
-
-defineExpose({ exportProgressExcel })
 </script>
 
 <style scoped>

@@ -62,19 +62,20 @@ export function assembleLabelPdf(cards, fields, codeFor, paper, ttf) {
   const landscape = w > h
   const orientation = landscape ? 'l' : 'p'
   const pdf = new jsPDF({ unit: 'mm', format, orientation, compress: true, putOnlyUsedFonts: true })
-  pdf.viewerPreferences({ PrintScaling: 'None', PickTrayByPDFSize: true })
+  pdf.viewerPreferences({ PrintScaling: landscape ? 'None' : 'AppDefault', PickTrayByPDFSize: true })
   pdf.addFileToVFS('Label.ttf', ttf)
   pdf.addFont('Label.ttf', 'Label', 'normal')
   pdf.setFont('Label').setFillColor(0).setTextColor(0).setDrawColor(0)
   const glyph = pdf.getFont().metadata.characterToGlyph
   if (!glyph) throw new Error('Invalid label font')
   const codes = new Map()
-  // 维持此前 97% 卡面的居中留白，字号和线宽直接使用物理尺寸。
+  // 延用原 97% 卡框。竖版允许阅读器按驱动可打印区域适配，
+  // 首列右移 3 mm，二维码上移 4 mm，保持字号和二维码尺寸。
   const left = 3 * 0.97 + w * 0.015
   const top = 3 * 0.97 + h * 0.015
-  const x = left + 3
-  const right = w - x - (landscape ? 25 : 0)
-  const height = h - 2 * (top + 3) - (landscape ? 0 : 25)
+  const x = left + (landscape ? 3 : 6)
+  const right = w - left - 3 - (landscape ? 25 : 0)
+  const height = h - 2 * (top + 3) - (landscape ? 0 : 29)
   for (const [index, card] of cards.entries()) {
     if (index) pdf.addPage(format, orientation)
     pdf.setLineWidth(0.35).rect(left, top, w - left * 2, h - top * 2)
@@ -102,7 +103,7 @@ export function assembleLabelPdf(cards, fields, codeFor, paper, ttf) {
     })
     const code = codeFor(card)
     if (!codes.has(code)) codes.set(code, QRCode.create(code, { errorCorrectionLevel: 'M' }).modules)
-    drawQr(pdf, codes.get(code), w - x - 23, h - top - 26, 23)
+    drawQr(pdf, codes.get(code), w - left - 26, h - top - (landscape ? 26 : 30), 23)
   }
   return pdf.output('blob')
 }

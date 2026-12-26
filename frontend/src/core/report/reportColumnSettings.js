@@ -6,13 +6,20 @@
 import { sortRows } from '../sort/rowSort.js'
 
 /** 明细和跨页汇总共用表头勾选条件，空值按空字符串匹配。 */
-export function filterReportRows(rows, headerFilters) {
+export function filterReportRows(rows, headerFilters, excludedProp) {
   const entries = Object.entries(headerFilters)
-    .filter(([, values]) => Array.isArray(values) && values.length)
+    .filter(([prop, values]) => prop !== excludedProp && Array.isArray(values) && values.length)
   if (!entries.length) return rows
   return rows.filter((row) =>
     entries.every(([prop, values]) => values.includes(row[prop] ?? ''))
   )
+}
+
+/** 只套用其他列的条件，允许在当前列继续多选或改选。 */
+export function reportFilterOptions(rows, headerFilters, prop) {
+  const candidates = filterReportRows(rows, headerFilters, prop)
+  const values = new Set(candidates.map((row) => row[prop] ?? ''))
+  return [...values].sort((l, r) => String(l).localeCompare(String(r), 'zh-CN'))
 }
 
 /**

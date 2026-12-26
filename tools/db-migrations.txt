@@ -5893,5 +5893,14 @@ migrate-wo-report-frame-20261224.sql
 # 自制采购检验沿用自制报告，目录的检验完成状态独立于报告审核
 migrate-self-purchase-inspection-20261224.sql
 
-# 待检验目录（自制）：检验数据记录/来源单已审核标记（单号链接变蓝）
-migrate-self-catalog-audit-color-20261226.sql
+# 自制待检目录与检验数据汇总沿用外购字段，保留制程历史
+migrate-self-insp-shared-20261225.sql
+
+# 待检验目录按来料检验明细区分，同报告逐条撤销完成
+migrate-qc-catalog-source-20261225.sql
+
+# 待检验目录只显示检验单号及来源行序，撤销独立采购订单号展示字段
+migrate-qc-catalog-inspection-suffix-20261225.sql
+
+# 自制检验报告的合格与不合格数量仅由来源检验单维护
+migrate-self-report-qty-20261225.sql

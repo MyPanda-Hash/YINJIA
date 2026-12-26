@@ -561,7 +561,7 @@ export default {
     '待检验目录（自制）': 'Liste des contrôles en attente (interne)',
     '检验数据汇总表（自制）': 'Synthèse des contrôles (production interne)',
     '暂无待检验的自制记录，自制料录入保存后自动带出': 'Aucun enregistrement interne en attente ; il est créé automatiquement à l\'enregistrement de la fiche de fabrication',
-    '目录记录由检验数据记录（自制）自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Les entrées sont générées automatiquement à partir des relevés de contrôle de la production interne et ne peuvent pas être modifiées. Seuls les contrôles en cours sont affichés. Les contrôles terminés figurent dans « Synthèse des contrôles (production interne) ».',
+    '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（自制）」查询。': 'Les entrées sont générées automatiquement à partir des fiches de contrôle et ne peuvent pas être modifiées. Seuls les contrôles en cours sont affichés. Les contrôles terminés figurent dans « Synthèse des contrôles (production interne) ».',
     '检验数据汇总表（外部来料）': 'Synthèse des contrôles (approvisionnement externe)',
     '这里只列出待检验的批次。已完成的批次请到「检验数据汇总表（外部来料）」查询。': 'Seuls les lots en attente de contrôle sont affichés. Les lots contrôlés figurent dans « Synthèse des contrôles (approvisionnement externe) ».',
     '目录记录由检验单自动生成，不可手工修改。本表只列出正在检验中的记录，已完成的记录请到「检验数据汇总表（外部来料）」查询。': 'Les entrées sont générées automatiquement à partir des fiches de contrôle et ne peuvent pas être modifiées. Seuls les contrôles en cours sont affichés. Les contrôles terminés figurent dans « Synthèse des contrôles (approvisionnement externe) ».',
