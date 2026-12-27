@@ -28,6 +28,8 @@ export const menuTree = [
           //   定义见后端 PagePanelRegistry),按立项单号把 10 个环节逐条判出来:卡在谁手上、停留几天。
                     // 2026-11-19 销售问题汇总 P13：「项目流程管控改为：项目进度查询」
           { code: 'rdFlow', title: '项目进度查询', path: '/rd/projectFlow', icon: 'Connection', panelCode: 'PROJECT_FLOW' },
+          // 汇总沿用立项申请的查看权，实施计划列另按 RD_PLAN 授权显示。
+          { code: 'rdProjectSummary', title: '项目汇总表', path: '/rd/projectSummary', icon: 'DataAnalysis', panelCode: 'RD_APPROVAL' },
         ],
       },
       // 2026-11-06 用户口径：「现在要加新面板，这个单独做一个二级目录：样品就在研发管理里面」
@@ -452,13 +454,14 @@ export const menuTree = [
           //   顺序:紧跟「生产领料」—— 先按工单领(主路径),再是随手领/随手退(补充路径)。
           { code: 'mobileOtherPick', title: '其他领料', path: '/panelx/list/MOBILE_OTHER_PICK', panelCode: 'MOBILE_OTHER_PICK', icon: 'Upload' },
           { code: 'mobileOtherRet', title: '其他退料', path: '/panelx/list/MOBILE_OTHER_RET', panelCode: 'MOBILE_OTHER_RET', icon: 'RefreshLeft' },
+          { code: 'mobileReceipt', title: '仓库收货确认', path: '/panelx/list/MOBILE_RECEIPT', panelCode: 'MOBILE_RECEIPT', icon: 'Checked' },
           // 扫码混料(2026-11-18 用户口径:「在手机扫码里面加一个扫码混料的面版。逻辑:扫工单码,带出一级BOM
           //   (就是物料清单,之前生产领料的是组装物料清单),逐项扫物料码,自动获取电子秤的数量……
           //   提交保存一笔,全部扫完,整单保存。保存后自动打印,并且保留单据,重新扫码后进入可以补打印。」)。
           //   · 落库 = 混料记录 wo_mixing_list(「生产过程 → 混料记录」的底表,保存后电脑端立刻可查);
           //   · 与「生产领料」的取料差别是刻意的:领料读《组装物料清单》,混料读《物料清单》;
           //   · **2026-12-06 口径变更**:手机端不再打混料报表 —— 提交只落库,然后直接跳半成品称重/打标页。
-          // 位置:紧跟「其他退料」之后 —— 混料是首道工序,与其他扫码登记同属现场作业页。
+          // 收货确认之后进入生产扫码工序。
           { code: 'mobileMixScan', title: '扫码混料', path: '/panelx/list/MOBILE_MIX_SCAN', panelCode: 'MIX_SCAN', icon: 'ScaleToOriginal' },
           // 混料完成确认 / 混料记录扫码分别独立授权。
           //   · 混料完成确认:已提交 + 确认人为空的单列出来,点确认 → 确认人写成本账号(提交时不再写确认人);
@@ -810,6 +813,7 @@ export const menuTree = [
           { code: 'qcNcdz', title: '不合格品处理单(自制物料)', path: '/panelx/list/QC_BHZ', icon: 'Files', panelCode: 'QC_BHZ', operationName: '新增流程' },
           { code: 'qcJjf', title: '紧急放行申请单', path: '/panelx/list/QC_JJF', icon: 'AlarmClock', panelCode: 'QC_JJF', operationName: '新增流程' },
           { code: 'qcScp', title: '试产材料使用申请单', path: '/panelx/list/QC_SCP', icon: 'DocumentChecked', panelCode: 'QC_SCP', operationName: '新增流程' },
+          { code: 'qcMaterialTest', title: '委托测试单', path: '/panelx/list/QC_MATERIAL_TEST', icon: 'DocumentAdd', panelCode: 'QC_MATERIAL_TEST', operationName: '新增流程' },
           { code: 'qcLyb', title: '来料异常分析报告', path: '/panelx/list/QC_LYB', icon: 'DataAnalysis', panelCode: 'QC_LYB', operationName: '新增流程' },
           { code: 'qcScy', title: '生产异常分析报告', path: '/panelx/list/QC_SCY', icon: 'TrendCharts', panelCode: 'QC_SCY', operationName: '新增流程' },
           // 不合格品处理单(来料)(2026-09-21 建为「特采单」,2026-10-19 迁到采购管理,2026-11-28 迁回

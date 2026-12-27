@@ -56,6 +56,10 @@
                 <el-link v-if="col.key === '单据编号'" type="primary" :underline="false" @click="openDoc(row)">
                   {{ row.单据编号 }}
                 </el-link>
+                <el-link v-else-if="col.key === '数据记录单号' && row.数据记录单号" type="primary" :underline="false"
+                         :title="tt(recordPanelName(row.数据记录面板))" @click="openRecord(row)">
+                  {{ row.数据记录单号 }}
+                </el-link>
                 <el-tag v-else-if="col.key === '单据状态'" size="small" :type="statusTag(row.单据状态)">
                   {{ tt(row.单据状态) }}
                 </el-tag>
@@ -89,10 +93,12 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download, Search } from '@element-plus/icons-vue'
 import { canPanelDo, canViewPanel } from '@core/auth/panelAccess'
+import { recordPanelCodes, recordPanelName } from '@core/sheet/recordBasics.js'
 import { queryFormDataList } from '@/business/engine'
 import { SPIKE_WATER_CODE, TEMPLATE_LIB } from '@/business/labMobile'
 import { listStdLib } from '@/business/labMobileApi'
 import { useUserStore } from '@/stores/user'
+import { useUnsavedStore } from '@/stores/unsaved'
 import { tt } from '@/i18n'
 import { rangeOf, statusTag } from './labSummary.js'
 import {
@@ -102,6 +108,7 @@ import {
 
 const router = useRouter()
 const user = useUserStore()
+const unsaved = useUnsavedStore()
 const canExport = computed(() => canPanelDo(user, SPIKE_WATER_CODE, 'export'))
 const presets = { today: '今天', week: '本周', month: '本月', lastMonth: '上月', all: '全部', custom: '自定义' }
 const stats = { 记录条数: '', 单据数: '', 测试项目数: 'is-item', 负责人数: '', '配水量合计（L）': 'is-done' }
@@ -132,7 +139,7 @@ const selected = shallowRef([])
 const exporting = ref(false)
 
 function widthOf(col) {
-  if (col.key === '单据编号' || col.key === '测试项目' || col.key === '项目名称') return 166
+  if (['单据编号', '数据记录单号', '测试项目', '项目名称'].includes(col.key)) return 166
   return col.metric ? 165 : 115
 }
 
@@ -180,6 +187,15 @@ async function load() {
 function openDoc(row) {
   if (!canViewPanel(user, SPIKE_WATER_CODE)) return ElMessage.warning(tt('无查看该面板的权限'))
   router.push({ path: '/panelx/list/' + SPIKE_WATER_CODE, query: { docNo: row.单据编号 } })
+}
+
+function openRecord(row) {
+  const panel = row.数据记录面板
+  if (!recordPanelCodes.includes(panel) || !row.数据记录单号) return ElMessage.warning(tt('未找到该单据（可能已作废或没有查看权限）'))
+  if (!canViewPanel(user, panel)) return ElMessage.warning(tt('没有查看该面板的权限'))
+  const path = '/panelx/list/' + panel
+  if (unsaved.apiOf(path)?.hasUnsaved?.()) return ElMessage.info(tt('目标页有未保存的修改，请保存后再打开关联单据'))
+  router.push({ path, query: { docNo: row.数据记录单号 } })
 }
 
 async function exportExcel() {

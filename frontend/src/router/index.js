@@ -1,7 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useMenuStore } from '@/stores/menu'
-import { canViewPanel } from '@core/auth/panelAccess'
+import { canViewPanel, canVisitPanelRoute } from '@core/auth/panelAccess'
 import { rdFormRedirect } from './rdFormRedirect.js'
 import { flatMenus } from '@/business/menus'
 import { desktopHome, NO_MENU_PATH } from '@/business/desktopHome'
@@ -126,6 +126,7 @@ const routes = [
       // 项目流程管控(研发管理·项目管理,2026-10-20):按立项单号查流程走到哪一步。
       // 页面级虚拟面板 PROJECT_FLOW(定义见后端 PagePanelRegistry)⇒ 不进 flatMenus 自动路由,显式注册。
       { path: 'rd/projectFlow', component: () => import('@/views/rd/ProjectFlow.vue'), meta: { title: '项目流程管控', code: 'rdFlow', panelCode: 'PROJECT_FLOW' } },
+      { path: 'rd/projectSummary', component: () => import('@/views/modules/rd/ProjectSummary.vue'), meta: { title: '项目汇总表', code: 'rdProjectSummary', panelCode: 'RD_APPROVAL' } },
       // 产品文件流程管控（2026-11-11 用户口径）:把「产品文件列表 · 流程全览」升级成一个**专门的面板**,
       // 版式照 项目流程管控（KPI → 检索 → 清单 + 时间轴）。
       // 权限:不新造虚拟面板,直接挂 RD_PROD_DOCLIST 的查看权 —— 这份流程本来就是那张表的数据,
@@ -239,6 +240,10 @@ const routes = [
         path: 'panelx/list/MOBILE_OTHER_RET', component: () => import('@/views/mobile/MobileOtherScan.vue'),
         props: { side: 'ret' },
         meta: { title: '其他退料', code: 'mobileOtherRet', panelCode: 'MOBILE_OTHER_RET' },
+      },
+      {
+        path: 'panelx/list/MOBILE_RECEIPT', component: () => import('@/views/mobile/MobileReceipt.vue'),
+        meta: { title: '仓库收货确认', code: 'mobileReceipt', panelCode: 'MOBILE_RECEIPT' },
       },
       // 其他领料 / 其他退料的**单据明细页**(2026-11-16 第三轮用户口径:
       //   「点击进明细界面再打印,前端设计可以和生产领料一致。只是功能不同,
@@ -492,7 +497,7 @@ router.beforeEach(async (to) => {
   // 页面级面板守卫(2026-10-16):直接敲 URL 也要拦 —— 菜单隐藏只是显示层,
   // 订单结转/快速排产/工单排产/生产工单四个看板页面此前没有面板码,任何人都能直连。
   // 口径与菜单 LeftNav(filterMenuTree)、后端 requirePanelView 同源(visiblePanels)。
-  if (to.meta.panelCode && user.isLogin && !canViewPanel(user, to.meta.panelCode)) return HOME
+  if (user.isLogin && !canVisitPanelRoute(user, to)) return HOME
   if (!MOBILE && to.path === '/dashboard' && user.isLogin && !canViewPanel(user, 'DASHBOARD')) {
     const menus = useMenuStore()
     await menus.load()

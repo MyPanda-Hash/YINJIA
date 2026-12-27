@@ -21,6 +21,8 @@
  * 【键名一律中文】字段键 = yj_field.label(ADR-0001:数据键永不翻译),只有显示层走 tt()。
  */
 
+import { SPIKE_LINK_KEYS } from '../core/panel/spikeWaterLayout.js'
+
 /** 三个面板(顺序即菜单顺序;path 与 router/index.js 的三条静态路由一一对应) */
 export const LAB_PANELS = Object.freeze([
   {
@@ -172,6 +174,8 @@ export function detailRowsOf(detailData, tabKey = 'items') {
 
 /** 这一行有没有填过东西(全空的行不提交,免得电脑端多出一条空明细) */
 export function rowHasValue(row, detailFields) {
+  // 加标水项目模板不展示关联键，已在电脑端选择记录表的行仍需保留。
+  if (String(row?.数据记录单号 ?? '').trim()) return true
   const keys = Array.isArray(detailFields) && detailFields.length
     ? detailFields.map((f) => keyOf(f)).filter(Boolean)
     : Object.keys(row || {})
@@ -361,7 +365,8 @@ export function templateDetailFields(cols, metaFields = []) {
 export function visibleDetailFields({ isTemplate, layout, metaFields }) {
   const meta = Array.isArray(metaFields) ? metaFields : []
   const cols = layout && Array.isArray(layout.cols) ? layout.cols : null
-  if (!isTemplate || !cols || !cols.length) return meta
+  if (!isTemplate) return meta
+  if (!cols || !cols.length) return meta.filter(f => !SPIKE_LINK_KEYS.includes(keyOf(f)))
   const attach = meta.filter((f) => String(f?.dataType || '') === '附件')
   return [...templateDetailFields(cols, meta), ...attach]
 }

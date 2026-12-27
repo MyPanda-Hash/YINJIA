@@ -2,6 +2,7 @@ package com.yinjia.mes.service;
 
 import com.yinjia.mes.config.DataSourceRouter;
 import com.yinjia.mes.service.ProductBomApprovalService.Content;
+import com.yinjia.mes.service.ProductBomApprovalService.Progress;
 import com.yinjia.mes.service.ProductBomApprovalService.Sheet;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -100,6 +101,7 @@ public class ProductBomApprovalRollbackTest {
         check("草稿".equals(draft.get("单据状态")) && draft.get("__editLease") != null, "新建草稿自动发号并获得编辑权");
         edits.edit(new DocEditService.Command(PANEL, no, "release", (String) draft.get("__editLease"), null), "admin");
         check("PENDING".equals(service.status(sheet).state()), "从真实字段和物理列读取未确认状态");
+        checkUnsignedProgress(service, no, "PENDING");
 
         // 在临时单上构造首审提交。用实际撤回入口验证专项操作不能冒充整单审批或覆盖提交记录。
         submit(db, no);
@@ -114,6 +116,14 @@ public class ProductBomApprovalRollbackTest {
                 "仅持专项权限即可确认，操作人取自服务端身份");
         check(stamp.equals(reviewer.approve(sheet)), "重复请求保留首次确认人和时间");
         actor("admin");
+        var expected = new Progress("APPROVED", stamp.operator(), stamp.time());
+        check(expected.equals(service.progressByDoc().get(no)), "产品进度与专项审批的签认人和时间一致");
+        var products = (List<?>) ctx.getBean(RdDevProductService.class).overview().get("products");
+        var row = products.stream().map(item -> (Map<?, ?>) item)
+                .filter(item -> no.equals(item.get("单据编号"))).findFirst().orElseThrow();
+        check(expected.equals(row.get("bomApproval")) && row.get("nodes") instanceof List<?> nodes
+                && nodes.size() == 4 && Integer.valueOf(0).equals(row.get("doneCount")),
+                "产品进度按单号展示专项审核，签认不计入四个受控文件的完成数");
         var history = buttons.queryApprovalHistory(PANEL, no);
         check(history.size() == 2 && history.stream().anyMatch(r -> "BOM_APPROVE".equals(r.get("action"))
                 && "".equals(r.get("opinion")) && r.get("nodeNo") == null), "审批情况只追加一次，不泄露指纹或冒充首审");
@@ -136,14 +146,25 @@ public class ProductBomApprovalRollbackTest {
         payload.put("整体长度", SIZE.get("整体长度"));
         revision = saveDraft(buttons, payload, lease.leaseId(), revision);
         check("CHANGED".equals(service.status(sheet).state()), "改回原值也须重新确认");
+        checkUnsignedProgress(service, no, "CHANGED");
         check("APPROVED".equals(service.approve(sheet).state()), "管理员可重新签认");
         var updated = new LinkedHashMap<>(PART);
         updated.put("数量", "2");
         payload.put("detail", Map.of("items", List.of(new LinkedHashMap<>(updated))));
         saveDraft(buttons, payload, lease.leaseId(), revision);
         check("CHANGED".equals(service.status(new Sheet(no, SIZE, List.of(updated))).state()), "改 BOM 数量后失效");
+        checkUnsignedProgress(service, no, "CHANGED");
         check(buttons.queryApprovalHistory(PANEL, no).stream().filter(r -> "BOM_EXPIRE".equals(r.get("action"))).count() == 2,
                 "尺寸和 BOM 两次改动均有失效留痕");
+        check(db.update("UPDATE rd_prod_info_detail SET asp_cancel='Y' WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'", no) == 1,
+                "仅将本次临时单的唯一有效明细标为作废");
+        check("EMPTY".equals(service.status(new Sheet(no, SIZE, List.of())).state()), "缺少有效明细时待填写");
+        checkUnsignedProgress(service, no, "EMPTY");
+    }
+
+    static void checkUnsignedProgress(ProductBomApprovalService service, String no, String state) {
+        check(new Progress(state, "", "").equals(service.progressByDoc().get(no)),
+                "产品进度 " + state + " 不显示历史签认人和时间");
     }
 
     // 只在保存请求内携带租约。普通「保存」会自动送审并同步物料清单，内容失效测试仅保存草稿。
@@ -187,6 +208,7 @@ public class ProductBomApprovalRollbackTest {
         var pending = reviewer.revoke(sheet, id);
         check("PENDING".equals(pending.state()) && !pending.canRevoke() && pending.equals(reviewer.status(sheet)),
                 "原签认人弃审后状态查询和返回值均为待审批");
+        checkUnsignedProgress(reviewer, no, "PENDING");
         blocked(IllegalStateException.class, () -> reviewer.revoke(sheet, id), "同一签认不能重复弃审");
         var next = reviewer.approve(sheet);
         check("APPROVED".equals(next.state()) && !next.approvalId().isBlank() && !id.equals(next.approvalId()),

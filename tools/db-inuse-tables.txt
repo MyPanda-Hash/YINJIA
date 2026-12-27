@@ -156,6 +156,8 @@ table:qc_asm_insp_head   # 组装成品检验单头表(报工审核自动生成;
 table:qc_asm_insp_detail   # 组装成品检验单行表(合格/不合格各一行;合格转库存/不合格待处理)
 table:qc_lyb   # 来料异常分析报告头表——面板 QC_LYB;供应商/物料批次/不良率
 table:qc_lyb_detail   # 来料异常分析报告行表——面板 QC_LYB 明细
+table:qc_material_test_head   # 委托测试单表头，采购新物料、供应商、送样及品质评估信息（QC_MATERIAL_TEST）
+table:qc_material_test_detail   # 委托测试单明细，每行记录一个测试项目的方法、标准、实测结果与判定
 table:qc_proc_insp_detail   # 制程检验单行表——面板 QC_PROC_INSP 明细(表区=外观/尺寸/重量/功能性测试;尺寸与重量实测可含多个抽样值;migrate-qc-proc-insp.sql 新建)
 table:qc_proc_insp_head   # 制程检验单头表——面板 QC_PROC_INSP(2026-10-12 按《生产相关品质检验.xlsx》第3步建;检验类别区分 首件检验/制程检验;报工审核可自动生成)
 table:qc_first_insp_head   # 首件检验单头表——面板 QC_FIRST_INSP(2026-10-15;实现方式照组装成品检验单;本(工单号,批次号,工单行号)第一张报工审核时自动出草稿;migrate-first-insp.sql 新建)

@@ -24,6 +24,12 @@ export function canViewPanel(user, panelCode) {
   return vis.includes(code)
 }
 
+/** 独立页面走静态授权码，通用单据列表、表单的面板码在路由参数中。 */
+export function canVisitPanelRoute(user, route) {
+  const code = route.meta?.panelCode || route.params?.panelCode
+  return code == null || canViewPanel(user, code)
+}
+
 /**
  * 「当前账号能不能配置该面板的自定义字段(动态字段/备用列池)」的纯判定。
  *

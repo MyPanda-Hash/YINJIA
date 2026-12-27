@@ -46,6 +46,8 @@
         :disabled="withdrawing" @click="onButton('撤回审批')">{{ tt('撤回审批') }}</button>
       <button v-if="reportListSelectable" class="tb-group tb-main" type="button"
         :disabled="loading || !workReportQuery" @click="workSummary.open()">{{ tt('报工汇总') }}</button>
+      <button v-if="reportListSelectable" class="tb-group tb-main" type="button"
+        :disabled="loading || !workReportQuery" @click="workSummary.open(true)">{{ tt('组装日报表') }}</button>
       <!-- 对外正式报表:后端 JasperReports 模板(IT 维护版式:公司抬头+页眉页脚+页码)。
            该面板在 reports/report-templates.properties 里登记了模板才出现 —— 没有模板时前端完全无感。
            2026-11-24 报工记录(WO_REPORT_LIST)例外:它是平表,「导出报表」改为**按勾选行导出 Excel**
@@ -74,7 +76,7 @@
       <div class="tools-right">
         <template v-if="reportMode">
           <span class="doc-chip">{{ panelName }}</span>
-          <span class="report-count">{{ tt('共') }} {{ total }} {{ tt('条') }}</span>
+          <span class="report-count">{{ tt('共') }} {{ reportCount }} {{ tt('条') }}</span>
           <span class="page-btn" :title="tt('首页')" @click="reportPage(1)">◁</span>
           <span class="page-btn" :title="tt('上一页')" @click="reportPage(query.pageNo - 1)">◀</span>
           <span class="page-no">{{ pageText(query.pageNo, reportPageCount, '页') }}</span>
@@ -357,6 +359,7 @@
           <RecordSheetPanels
             ref="approvalSheetRef"
             :head="cur" :fields="sheetAllFields" :detail-fields="sheetDetailFields" :editable="draftEditable && !annOn" :panel-code="panelCode"
+            :bom-approver="bomApprovalRef?.signature?.docNo === curDocNo ? bomApprovalRef.signature.name : ''"
             :metadata="cfgCache?.metadata || {}" :can-edit-groups="canConfigFields(user, panelCode)"
             :my-dept-rows="changeDeptRows" :dept-lock-all="user.isAdmin === true && !changeSignoffFillOpen" :dept-fill-open="changeRowEditOpen"
             @dirty="markInlineDirty"
@@ -630,7 +633,7 @@
                 <button v-if="showWithdraw" type="button" class="as-side-btn" data-action="withdraw-approval"
                   :disabled="withdrawing" @click="onSideAction('撤回审批')">{{ tt('撤回审批') }}</button>
               </template>
-              <ProductBomApproval v-if="panelCode === 'RD_PROD_INFO'" :key="curDocNo"
+              <ProductBomApproval v-if="panelCode === 'RD_PROD_INFO'" :key="curDocNo" ref="bomApprovalRef"
                 :doc-no="curDocNo" :head="cur" :dirty="inlineDirtyFlag"
                 :allowed="!productDraftReadOnly && canPanelDo(user, panelCode, 'bomapprove')" />
               <div class="as-side-btn sub" @click="onSideAction('审批情况')">{{ tt('审批情况') }}</div>
@@ -893,6 +896,10 @@
       <div class="report-heading">
         <strong>{{ panelName }}</strong>
         <span>{{ reportPeriod }}</span>
+        <template v-if="reportListSelectable && workFiltered">
+          <span class="work-conditions" :title="workFilterText">{{ workFilterText }}</span>
+          <el-button size="small" link type="primary" @click="clearWorkFilters">{{ tt('清空筛选') }}</el-button>
+        </template>
       </div>
       <!-- 分仓库选择(2026-10-15,库存明细):与采购入库单「选单」弹窗同款的勾选列表,只是数据源 = 仓库档案,
            勾选后按编码多选过滤主表(condition._whCodes,后端走 IN)。浮层定位,不改表格结构。 -->
@@ -1136,17 +1143,19 @@
             <template #header>
               <div class="report-col-container">
                 <span class="report-col-title">{{ tt(column.label) }}</span>
-                <span class="report-col-operator" :class="{ 'has-sort': reportSortOn(column.prop) }">
+                <span class="report-col-operator" :class="{ 'has-sort': reportSortOn(column.prop),
+                  'work-filter': workFilterPinned(column.prop) }">
                   <span class="report-col-sorter"
                         :class="{on: reportSortOn(column.prop)}"
                         :title="tt('点击排序：升序 → 降序 → 取消')"
                         @click.stop="cycleReportSort(column.prop)">{{ reportSortCaret(column.prop) }}</span>
-                  <span v-if="hasDistinctValues(column.prop)"
+                  <button v-if="workFilterPinned(column.prop) || hasDistinctValues(column.prop)"
+                        type="button" :title="tt('筛选') + ' · ' + tt(column.label)"
                         class="report-col-filter"
                         :class="{on: reportCols.isFiltered(column.prop)}"
                         @click.stop="openFilterAt(column.prop, $event)">
                     <el-icon><Filter /></el-icon>
-                  </span>
+                  </button>
                 </span>
               </div>
             </template>
@@ -2188,7 +2197,7 @@
     <el-dialog v-model="reportVisible" :title="tt('导出报表')" width="460px" append-to-body>
       <template v-if="reportListSelectable">
         <div class="rpt-tpl-empty">{{ tt('报工记录为明细表：勾选行后导出所选行；也可导出当前查询结果全部行') }}</div>
-        <div class="efmt-list">
+        <div class="efmt-list" v-loading="workExporting">
           <div class="efmt-item" @click="exportReportExcel(true)">
             <span class="efmt-ico">📋</span>
             <div class="efmt-txt">
@@ -2995,10 +3004,13 @@
            class="report-filter-panel"
            :style="{ left: reportFilterX + 'px', top: reportFilterY + 'px' }"
            @click.stop>
-        <div class="filter-panel-header">{{ tt('筛选') }}</div>
-        <div class="filter-panel-body">
-          <el-checkbox-group v-model="reportCols.headerFilters[reportFilterProp]">
-            <el-checkbox v-for="v in reportCols.distinctValues(reportFilterProp)"
+        <div class="filter-panel-header">{{ tt('筛选') }}<template v-if="reportListSelectable"> · {{ tt(reportFilterProp) }}</template></div>
+        <el-input v-if="reportListSelectable" v-model="filterSearch" size="small" clearable
+                  :placeholder="tt('输入搜索')" @keydown.esc="reportFilterVisible = false" />
+        <div class="filter-panel-body" v-loading="filterLoading">
+          <div v-if="reportListSelectable && !filterLoading && !filterOptions.length">{{ tt('暂无数据') }}</div>
+          <el-checkbox-group v-if="!filterLoading" v-model="reportCols.headerFilters[reportFilterProp]">
+            <el-checkbox v-for="v in filterOptions"
                          :key="String(v)" :value="v" class="filter-panel-item">
               <span class="filter-panel-text">
                 {{ v === '' || v == null ? tt('（空）') : v }}
@@ -3074,6 +3086,7 @@ import ZonePickDialog from './ZonePickDialog.vue'
 import request from '@core/request'
 import { useReportColumns } from '@core/report/useReportColumns'
 import WorkReportSummary from '@core/report/WorkReportSummary.vue'
+import { checkedWorkRows, useWorkReportRows } from '@core/report/useWorkReportRows.js'
 import { fitColWidth, needsWrap } from '@core/report/colWidth'
 import { labelColWidth, detailColWidth } from '@core/panel/detailColWidth'
 // 通用「日期范围查询」控件(2026-11-09 从订单结转抽出的共用实现,带今日/本周/本月快捷档)。
@@ -3140,10 +3153,12 @@ import ProdDocListSheet from './ProdDocListSheet.vue'
 import DataRecordSheet from './DataRecordSheet.vue'
 import RecordSheetPanels from './RecordSheetPanels.vue'
 import ProductBomApproval from './ProductBomApproval.vue'
+import { useProductReview } from './useProductReview.js'
 import { useSampleStock } from './useSampleStock.js'
 import { recordSheetConfigs } from './recordSheetConfigs'
 import { devAssignmentRows } from '../panel/devAssignment'
 import { groupTitle, recordExportHeaders } from '@core/sheet/recordGroupLabels.js'
+import { recordPanelCodes } from '@core/sheet/recordBasics.js'
 // 单据预览卡片的摘要口径（2026-11-11）：按面板挑「最主要的信息」，纯函数 + 单测
 import {
   isFullPreviewPanel, previewLineText, previewSummaryOf, resolvePreviewOwnerKey,
@@ -4327,7 +4342,9 @@ const reportMode = computed(() => cfgCache.value?.metadata?.report === true || c
  */
 const reportListSelectable = computed(() => String(panelCode.value || '') === 'WO_REPORT_LIST')
 const workSummary = ref(null)
-const workReportQuery = shallowRef(null)
+const workRows = useWorkReportRows(p => engine.queryFormDataList(p), list, query, panelCode)
+const workReportQuery = workRows.snapshot
+const workExporting = ref(false)
 // ── 报表查询弹窗(T+ 同款,收发存汇总/库存台账):与「查询」按钮共用同一个弹窗 ──
 // 字段:单据日期(区间控件,必填) + 仓库/存货(参照;台账必填单一仓库+单一存货,汇总选填)
 // 进入态差异:①未完成过查询就关闭(✕/取消)=退出页面 ②必填项校验(applyHeaderQuery)。
@@ -4570,7 +4587,7 @@ function syncPageDateRange() {
   pageDateRange.value = dateRangeFromCondition(condition)
 }
 
-const reportPageCount = computed(() => Math.max(1, Math.ceil(total.value / query.pageSize)))
+const reportPageCount = computed(() => Math.max(1, Math.ceil(reportCount.value / query.pageSize)))
 /**
  * 报表脚「整段合计」(2026-11-18 用户口径「报工数量下面要有一个合计数量」)。
  *
@@ -4604,17 +4621,33 @@ const activeQuerySummary = computed(() => {
 })
 const reportColumns = computed(() => gridTabs.value[0]?.columns || [])
 // ── 报表表头筛选与排序补丁:栏目显隐 / 表头筛选 / 升降序 / 后端持久化 ──
-const reportCols = useReportColumns(panelCode, reportColumns, list)
-const reportList = reportCols.sortedRows          // 排序+筛选后的报表数据(模板顶层引用以自动解包)
+const reportCols = useReportColumns(panelCode, reportColumns, workRows.rows)
+const { page: reportList, count: reportCount, quantity: workQuantity, filtered: workFiltered } = workRows.paginate(reportCols, total)
 /** 报工记录当前页勾选行(2026-11-24:导出报表 → 导出 Excel（勾选行）的数据源) */
 const reportChecked = ref([])
 /** 勾选行里仍属于当前结果的那些:切页/改筛选后 el-table 可能留着旧对象,导出与计数都以本列表为准 */
-const reportCheckedRows = computed(() => (reportChecked.value || [])
-  .filter((r) => r && !r._placeholder && (reportList.value || []).includes(r)))
+const reportCheckedRows = computed(() => checkedWorkRows(reportList.value, reportChecked.value))
 const reportFilterVisible = ref(false)             // 筛选面板显示状态(本地驱动,配合 teleport 定位)
 const reportFilterProp = ref('')                   // 当前筛选的字段名
 const reportFilterX = ref(0)
 const reportFilterY = ref(0)
+const filterLoading = ref(false)
+const filterSearch = ref('')
+const filterOptions = computed(() => {
+  const values = reportCols.distinctValues(reportFilterProp.value)
+  const keyword = filterSearch.value.trim().toLowerCase()
+  return keyword ? values.filter(v => String(v).toLowerCase().includes(keyword)) : values
+})
+const workFilterText = computed(() => Object.entries(reportCols.headerFilters)
+  .filter(([, values]) => values.length)
+  .map(([prop, values]) => tt(prop) + ' ' + values.map(v => v === '' ? tt('（空）') : v).join(', '))
+  .join(' · '))
+function workFilterPinned(prop) {
+  return reportListSelectable.value && (prop === '生产线' || prop === '工序' || reportCols.isFiltered(prop))
+}
+function clearWorkFilters() {
+  Object.keys(reportCols.headerFilters).forEach(reportCols.clearFilter)
+}
 
 function hasDistinctValues(prop) {
   // 其他列缩小候选范围后仍保留筛选入口，表头渲染也无需逐列去重排序。
@@ -4622,13 +4655,26 @@ function hasDistinctValues(prop) {
   return reportCols.isFiltered(prop) || list.value.some(row => (row[prop] ?? '') !== first)
 }
 
-function openFilterAt(prop, event) {
+async function openFilterAt(prop, event) {
+  if (reportListSelectable.value && (loading.value || filterLoading.value)) return
   const rect = event.currentTarget.getBoundingClientRect()
-  reportFilterX.value = rect.left
-  reportFilterY.value = rect.bottom + 4
+  reportFilterX.value = Math.max(4, Math.min(rect.left, window.innerWidth - 232))
+  reportFilterY.value = Math.max(4, Math.min(rect.bottom + 4, window.innerHeight - 392))
+  filterSearch.value = ''
   if (!Array.isArray(reportCols.headerFilters[prop])) reportCols.headerFilters[prop] = []
   reportFilterProp.value = prop
   reportFilterVisible.value = true
+  if (!reportListSelectable.value) return
+  filterLoading.value = true
+  try {
+    if (!await workRows.prepare()) reportFilterVisible.value = false
+  } catch (error) {
+    reportFilterVisible.value = false
+    console.warn('[WO_REPORT_LIST]', error)
+    ElMessage.error(tt('筛选失败，请重试'))
+  } finally {
+    filterLoading.value = false
+  }
 }
 
 function closeFilterPanel(e) {
@@ -5917,40 +5963,26 @@ function openPendingDoc(row) {
 function onOpenLinkedFile({ panel, docNo } = {}) {
   if (!panel) return
   const base = `/panelx/list/${panel}`
+  if (recordPanelCodes.includes(panel)) {
+    if (!docNo) return ElMessage.warning(tt('未找到该单据（可能已作废或没有查看权限）'))
+    if (!canViewPanel(user, panel)) return ElMessage.warning(tt('没有查看该面板的权限'))
+    if (tabDraftStash.has(panel) || unsavedGuard.apiOf(base)?.hasUnsaved?.()) {
+      return ElMessage.info(tt('目标页有未保存的修改，请保存后再打开关联单据'))
+    }
+  }
   tabs.open({ path: base, title: panel })
   router.push({ path: base, query: docNo ? { docNo } : {} })
 }
 
 // ── 分发责任人(2026-09-20;原名「产品开发下发」2026-09-09)──
 // 口径:已归档 + (二级审核人 ∪ 管理员)可分发;四个下游文件**各自**一个责任人,分发后随时可改。
-const devDispatch = reactive({ productCode: '', dispatched: false, busy: false, supervisor: '', supervisorName: '', supervisorResolved: false, canAssign: false, l2Approver: '', isL2: false, assigns: {} })
+const { devDispatch, loadDevDispatchState, refreshProductReview } = useProductReview({
+  currentNo: () => panelCode.value === 'RD_PROD_INFO' ? docNoOf(cur.value) : '',
+  readState: no => engine.rdDevButtonState(no),
+  refresh: refreshRdPaper,
+  warn: () => ElMessage.warning(tt('操作已完成，请刷新单据核对最新状态')),
+})
 const canDevDispatch = computed(() => panelCode.value === 'RD_PROD_INFO' && curDocStatus.value === '已归档' && devDispatch.canAssign)
-async function loadDevDispatchState() {
-  if (panelCode.value !== 'RD_PROD_INFO') {
-    Object.assign(devDispatch, { productCode: '', dispatched: false, supervisor: '', supervisorName: '', supervisorResolved: false, canAssign: false, l2Approver: '', assigns: {} })
-    return
-  }
-  const no = cur.value?.['单据编号'] || ''
-  if (!no) {
-    Object.assign(devDispatch, { productCode: '', dispatched: false, supervisor: '', supervisorName: '', supervisorResolved: false, canAssign: false, l2Approver: '', assigns: {} })
-    return
-  }
-  try {
-    const res = await engine.rdDevButtonState(no)
-    devDispatch.productCode = res?.productCode || ''
-    devDispatch.dispatched = !!res?.dispatched
-    // 总负责人(=产品信息表「责任人」→账号;后端懒重解:产品信息改好人后这里即补挂)
-    devDispatch.supervisor = res?.supervisor || ''
-    devDispatch.supervisorName = res?.supervisorName || ''
-    devDispatch.supervisorResolved = !!res?.supervisorResolved
-    devDispatch.canAssign = !!res?.canAssign
-    devDispatch.l2Approver = res?.l2Approver || ''
-    devDispatch.isL2 = !!res?.isL2Approver
-    devDispatch.assigns = res?.assigns || {}
-  } catch (e) {
-    Object.assign(devDispatch, { productCode: '', dispatched: false, supervisor: '', supervisorName: '', supervisorResolved: false, canAssign: false, l2Approver: '', assigns: {} })
-  }
-}
 async function onDevDispatch() {
   if (!canDevDispatch.value || devDispatch.busy) return
   await openDevAssign()
@@ -6021,6 +6053,7 @@ async function openDevAssign() {
   try {
     if (!devAssignUsers.value.length) devAssignUsers.value = (await engine.rdDevUsers()) || []
     const st = await engine.rdDevAssignState(no)
+    if (panelCode.value !== 'RD_PROD_INFO' || docNoOf(cur.value) !== no) return
     devAssignRows.value = devAssignmentRows(st?.assigns, devDispatch.supervisor)
     devAssignDocNo.value = no
     devAssignVisible.value = true
@@ -6047,9 +6080,8 @@ async function confirmDevAssign() {
     ElMessage.success(tt('已分发 {n} 个文件的责任人').replace('{n}', String(n))
       + (sp ? '；' + tt('已自动生成规格书草稿 {no}（数据已按产品信息表填好，可继续补充）').replace('{no}', sp) : ''))
     devAssignVisible.value = false
-    await loadDevDispatchState()
-    await load()
-    if (sp) {
+    await refreshProductReview(devAssignDocNo.value)
+    if (sp && panelCode.value === 'RD_PROD_INFO' && docNoOf(cur.value) === devAssignDocNo.value) {
       try {
         await ElMessageBox.confirm(
           tt('已自动生成规格书草稿 {no}，是否现在打开继续补充？').replace('{no}', sp),
@@ -6208,14 +6240,12 @@ const hasFieldAdmin = computed(() => (!String(panelCode.value).startsWith('RD_')
  *     · 显示 = 有没有**资格**(有审批权 ∪ 被一级选定的二级审核人;QC 两级仍走原口径);
  *     · 能不能点 = 交给 isDisabled(提交人自己的一级「审批通过」仍置灰,悬停给出那句话)。
  */
+const productSecondStage = computed(() => panelCode.value === 'RD_PROD_INFO' && curDocStatus.value === '待二级审批')
 const approvalBtnsVisible = computed(() => (
-  // 产品变更申请表「待批准」：只有 admin 看得到「批准通过/批准驳回」——用户口径「只有 admin
-  // 看到批准/驳回按钮」。其他有审批角色的账号即使能通过权限层，也不该看到这个最终节点入口。
-  changeFinalStage.value
-    ? user.isAdmin === true
-    : (isQcL2Panel.value
-      ? canApproveQcL2Here.value
-      : (canApproveHere() || l2ApproverNow.value))))
+  changeFinalStage.value ? user.isAdmin === true
+    : productSecondStage.value ? user.isAdmin === true || l2ApproverNow.value
+    : isQcL2Panel.value ? canApproveQcL2Here.value
+    : (canApproveHere() || l2ApproverNow.value)))
 /** 轮不到我审批时的侧栏说明(宁可说"在等谁",也别让用户对着空侧栏猜是不是卡住了) */
 const approvalWaitingTip = computed(() => (curDocStatus.value === '待二级审批'
   ? '本单在二级签核：由一级选定的二级审核人（或管理员）签核'
@@ -7286,6 +7316,8 @@ const DOC_RAIL_PANELS = {
   //   · 检验类别 —— 本单从送样登记表带入的检验项目摘要(纸面/列表同源),
   //     左栏能看到"这单测了哪些项",不用逐张点开。
   INSP_COMMISSION: ['委托单位', '样品名称', '检验类别'],
+  // 长物料名限制在一列，给右侧测试记录留出空间。规格与供应商均在汇总页显示。
+  QC_MATERIAL_TEST: [{ label: '物料名称', clampPx: 110 }],
   // 生产退料单(MATERIAL_RET,2026-11-18 用户口径「生产退料少了这一块」——
   //   截图里送料暂收单那张「XX选择」左栏,生产退料单没有,补成与其余出入库单同一栏):
   //   中间列按**实测有值率**挑(HSDZ_MES_TEST 12 张:工单号 6/12、领用人 9/12、ERP 状态 5/12),
@@ -8904,6 +8936,10 @@ function sumMethod({ columns, data }) {
     // 服务端「整段合计」优先(2026-11-18,见 reportSums 注释):报工数量/完成数量这类数值列,
     // 合计覆盖**整个查询段**(日期段/筛选后全部行),不是当前页 50 行 —— 这是用户要的"日期段合计"。
     // 服务端没返回该列(其它面板/没有数量列)⇒ 继续下面的本页合计老口径。
+    if (col.property === '报工数量' && workQuantity.value != null) {
+      sums[i] = sumKeepScale([workQuantity.value])
+      return
+    }
     const serverSum = reportSums.value && Object.prototype.hasOwnProperty.call(reportSums.value, col.property)
       ? reportSums.value[col.property]
       : undefined
@@ -9126,7 +9162,7 @@ async function confirmL2Pick() {
     })
     ElMessage.success(tt('已转交二级审核人'))
     l2PickVisible.value = false
-    await load()
+    await refreshProductReview(l2PickTarget.value.no)
   } catch (e) {
     // 框**不关**(用户可改选重试),但把原因留在框里 —— 之前只有 3 秒 toast,框还在原地,
     // 用户看到的就是"还是弹这个选取二级审核人的框"
@@ -9573,6 +9609,7 @@ function onGroupAction(a) {
 const sideCollapsed = ref(false)
 // ══════════ 文书式面板:导出 = 整张文书打印/存PDF(浏览器原生,所见即所得) ══════════
 const approvalSheetRef = ref(null)
+const bomApprovalRef = ref(null)
 
 /* ── 纸面缩放(2026-11-24) ────────────────────────────────────────────────
  * 用户报障:「面板看起来有点小，其他人都没有就他有，也调不大」。
@@ -10935,21 +10972,22 @@ async function downloadReport(fmt) {
  * @param {boolean} onlyChecked true=只导勾选行;false=导出当前查询结果全部行
  */
 async function exportReportExcel(onlyChecked) {
-  const pool = (reportList.value || []).filter((r) => r && !r._placeholder)
-  // 双保险:勾选行必须是「当前结果里的行」(切页/筛选后旧对象不参与导出)
-  const rows = onlyChecked ? reportCheckedRows.value.filter((r) => pool.includes(r)) : pool
-  if (!rows.length) {
-    ElMessage.warning(onlyChecked ? tt('请先勾选要导出的行') : tt('没有可导出的数据'))
-    return
-  }
-  // 当前可见列(列设置/表头筛选后的那套);分组表头摊平成叶子列,一个字段一列
-  const leaves = []
-  for (const c of reportColumnTree.value || []) {
-    if (Array.isArray(c.children)) leaves.push(...c.children)
-    else leaves.push(c)
-  }
-  if (!leaves.length) { ElMessage.warning(tt('没有可导出的列')); return }
+  if (workExporting.value) return
+  workExporting.value = true
   try {
+    const source = onlyChecked ? reportCheckedRows.value : await workRows.exportRows(reportCols)
+    if (!source) return
+    const rows = source.filter((r) => r && !r._placeholder)
+    if (!rows.length) {
+      ElMessage.warning(onlyChecked ? tt('请先勾选要导出的行') : tt('没有可导出的数据'))
+      return
+    }
+    const leaves = []
+    for (const c of reportColumnTree.value || []) {
+      if (Array.isArray(c.children)) leaves.push(...c.children)
+      else leaves.push(c)
+    }
+    if (!leaves.length) { ElMessage.warning(tt('没有可导出的列')); return }
     // 🔴 必须用 xlsx-js-style(SheetJS 社区版忽略 cell.s 样式):表头/斑马纹/框线靠它才写进文件
     const mod = await import('xlsx-js-style')
     const XLSX = mod.default || mod
@@ -11033,9 +11071,11 @@ async function exportReportExcel(onlyChecked) {
     XLSX.writeFile(wb, `${panelName.value || '报工记录'}-${onlyChecked ? '勾选行' : '全部'}-${stamp}.xlsx`)
     ElMessage.success(tt('已导出') + ' Excel')
     reportVisible.value = false
-  } catch (e) {
-    console.error('report-list-excel-export failed', e)
+  } catch (error) {
+    console.error('report-list-excel-export failed', error)
     ElMessage.error(tt('导出失败'))
+  } finally {
+    workExporting.value = false
   }
 }
 
@@ -12423,6 +12463,21 @@ async function saveInlineDraft(buttonName = '保存', { silent = false, skipVali
     if (String(panelCode.value) === 'QC_OQC_REPORT') {
       await saveOqcHygieneResults(documentNo, cur.value)
     }
+    // 数据记录表可能从跨页预览、条件查询进入。保存后整页重查可能换到另一张单，
+    // 必须在同一张纸面上按单号核实结论，回读异常也不能清掉刚才的输入。
+    const conclusionKey = savingPanel === 'RD_FILTER_EFF' ? '数据结论' : recordSheetConfigs[savingPanel]?.conclusion?.key
+    if (conclusionKey) {
+      if (!documentNo || docNoOf(res) !== documentNo) throw new Error(tt('未返回单据编号'))
+      // 保存已应答，即使随后回读失败，也不能在离开时把这张单当作空白新单撤掉。
+      if (savingPanel !== panelCode.value || savingRow !== cur.value) return false
+      clearFreshDraft(documentNo)
+      freshAdded.value = false
+      freshAddedNo.value = ''
+      const saved = { panelCode: savingPanel, docNo: documentNo, conclusionKey, submitted: payload }
+      if (!await refreshRdPaper(saved, true)) return false
+      if (!silent) ElMessage.success(tt('保存成功') + ' ' + documentNo)
+      return true
+    }
     const renamed = !singleDocMode.value && followSavedNumber(documentNo, res, condition)
     if (renamed) {
       if (condition._docNo) docQueryNo.value = renamed
@@ -12925,6 +12980,7 @@ async function reportPage(pageNo) {
   const target = Math.max(1, Math.min(pageNo, reportPageCount.value))
   if (target === query.pageNo) return
   query.pageNo = target
+  if (workRows.all.value) return
   await load()
 }
 
@@ -13269,15 +13325,24 @@ function copyUnsavedRd() {
 }
 
 // 按单号刷新，避免因排序或筛选改变而把另一张单的版本和输入混在一起。
-async function refreshRdPaper({ panelCode: code, docNo: no }, afterSave = false) {
+async function refreshRdPaper({ panelCode: code, docNo: no, conclusionKey, submitted }, afterSave = false) {
   const original = cur.value
-  const result = await engine.queryFormDataList({ panelCode: code, condition: { _docNo: no }, pageNo: 1, pageSize: 20 })
+  const row = await fetchPreviewTarget(engine.queryFormDataList, code, no)
   if (panelCode.value !== code || cur.value !== original || docNoOf(original) !== no) return false
-  const row = result.list?.find(item => docNoOf(item) === no)
   if (!row) {
-    rdEdit.conflict()
+    if (isRdEditPanel(code)) rdEdit.conflict()
     ElMessage.warning(tt('未找到该单据（可能已作废或没有查看权限）'))
     return false
+  }
+  if (conclusionKey) {
+    // SQL 把空白文本归一为空值，查询省略 NULL 键。保留非空结论的换行及首尾空格。
+    const text = v => String(v ?? '').trim() ? String(v) : ''
+    const expected = text(submitted[conclusionKey])
+    if (expected !== text(original[conclusionKey]) || (Object.hasOwn(submitted, conclusionKey) && expected !== text(row[conclusionKey]))) {
+      inlineDirtyFlag.value = true
+      ElMessage.warning(tt('结论与保存结果不一致，已保留当前输入，请核对单据') + ' ' + no)
+      return false
+    }
   }
   if (!afterSave && hasUnsavedChanges()) return false
   if (curIdx.value === -1) {
@@ -13759,8 +13824,9 @@ async function onButton(action) {
   // 转ERP 未结束前再点一律拦下(2026-11-12 客户报障「点两下生成两个入库单」)。
   // isDisabled 已经把按钮置灰,这里再拦一道是防"置灰样式还没刷新出来就被连点"的竞态。
   if (erpClickBlocked(action, erpPushing.value)) { ElMessage.warning(tt(ERP_BUSY_KEY)); return }
-  if (APPROVE_ACTIONS.includes(action) && !user.isAdmin && !user.approvePanels.includes(panelCode.value)) {
-    return ElMessage.warning('当前角色无审批权限')
+  if (APPROVE_ACTIONS.includes(action) && (productSecondStage.value
+    ? !approvalBtnsVisible.value : !canApproveHere())) {
+    return ElMessage.warning(tt(approvalWaitingTip.value))
   }
   if (action === '扫描填单') {
     scanVisible.value = true
@@ -14675,8 +14741,10 @@ async function onButton(action) {
       }
       // 产品信息表一级节点(状态=审批中):走「选取二级审核人」弹窗(二级签核人由一级指定)
       // 外部开发样品申请单单独走配方回填弹窗
-      if (action === '审批通过' && ['RD_PROD_INFO', 'RD_SAMPLE_EXT'].includes(String(panelCode.value))
-        && ['审批中', '待二级审批'].includes(current.value['单据状态'])) {
+      if (action === '审批通过' && (
+        (target.panel === 'RD_PROD_INFO' && target.status === '审批中')
+        || (target.panel === 'RD_SAMPLE_EXT' && ['审批中', '待二级审批'].includes(target.status))
+      )) {
         if (draftEditable.value) {
           const saved = await saveInlineDraft('保存', { silent: true })
           if (!saved) return
@@ -14715,11 +14783,12 @@ async function onButton(action) {
         return openChangeApprove(target)
       }
       const no = current.value['编号'] || current.value['单据编号'] || ''
+      const caption = productSecondStage.value ? approveBtnLabel.value : actionCaption(panelCode.value, action)
       try {
         const { value } = await ElMessageBox.prompt(
           tt('单据：{no}（当前状态：{st}）').replace('{no}', no).replace('{st}', current.value['单据状态'] || ''),
-          tt('{action}确认').replace('{action}', tt(actionCaption(panelCode.value, action))),
-          { confirmButtonText: tt('确认{n}').replace('{n}', tt(actionCaption(panelCode.value, action))), cancelButtonText: tt('取消'), inputType: 'textarea', inputPlaceholder: tt(action === '审批通过' ? '审批意见（选填）' : '提交说明（选填）') }
+          tt('{action}确认').replace('{action}', tt(caption)),
+          { confirmButtonText: tt('确认{n}').replace('{n}', tt(caption)), cancelButtonText: tt('取消'), inputType: 'textarea', inputPlaceholder: tt(action === '审批通过' ? '审批意见（选填）' : '提交说明（选填）') }
         )
         approvalOpinion = value || ''
       } catch (e) {
@@ -14882,6 +14951,11 @@ async function onButton(action) {
       } else {
         throw e
       }
+    }
+    if (target?.panel === 'RD_PROD_INFO') {
+      ElMessage.success(tt('操作成功'))
+      await refreshProductReview(target.no)
+      return
     }
     // 2026-12-04 用户口径「弃审后下游还有单据要通知,用弹窗提示,不写备注」:
     //   弃审时下游**草稿**不再作废(只释放占用),重新生单才会把它们覆盖成改过的数据;
@@ -15144,9 +15218,24 @@ async function load(clamping = false) {
     }
     // 固定在已执行的条件上，避免把查询栏尚未提交的修改混入汇总。
     const snapshot = loadCode === 'WO_REPORT_LIST' ? JSON.parse(JSON.stringify(params)) : null
-    const res = await engine.queryFormDataList(params)
+    // 记录表深链只读点选的单据，忽略该页签上次的页码和各类筛选。手工查询仍沿用模糊匹配。
+    const recordNo = docDeepPending && docDeepPanel === loadCode && recordPanelCodes.includes(loadCode)
+      ? String(condition._docNo || '').trim() : ''
+    let res
+    if (recordNo) {
+      const row = await fetchPreviewTarget(engine.queryFormDataList, loadCode, recordNo)
+      if (!isFrontPage() || String(panelCode.value) !== loadCode || recordNo !== String(condition._docNo || '').trim()) return
+      query.pageNo = 1
+      curIdx.value = 0
+      res = { list: row ? [row] : [], totalSize: row ? 1 : 0 }
+    } else if (snapshot) {
+      reportFilterVisible.value = false
+      res = await workRows.load(snapshot, workFiltered.value)
+      if (!res) return
+    } else {
+      res = await engine.queryFormDataList(params)
+    }
     if (String(panelCode.value) !== loadCode) return
-    workReportQuery.value = snapshot
     markArchListRaw(res.list) // 档案:进入响应式系统前 markRaw 明细行(赋值后打在代理上无效)
     // 整段合计(见 reportSums 注释):只对报表取,非对象/空 = 没有服务端合计 ⇒ 页脚落回本页合计
     reportSums.value = reportMode.value && res && res.sums && typeof res.sums === 'object' ? res.sums : null
@@ -15158,10 +15247,10 @@ async function load(clamping = false) {
     // 档案「改动行提交」基线:载入即快照,保存只发改动行(见 archiveBaseline 注释)
     snapshotArchiveBaseline()
     // 页码越界自愈(末页删单/换每页条数/筛选后页码残留):回落到最后一页重取,避免空白页与页码错乱
-    const lp = Math.max(1, Math.ceil(total.value / Math.max(1, query.pageSize)))
+    const lp = Math.max(1, Math.ceil(reportCount.value / Math.max(1, query.pageSize)))
     if (!clamping && query.pageNo > lp) {
       query.pageNo = lp
-      await load(true)
+      if (!workRows.all.value) await load(true)
       return
     }
     if (curIdx.value >= list.value.length || curIdx.value < 0) curIdx.value = 0
@@ -15224,6 +15313,7 @@ function search() {
 }
 
 function reset() {
+  if (reportListSelectable.value) clearWorkFilters()
   Object.keys(condition).forEach((k) => delete condition[k])
   syncQueryInputText() // 「输入即查」输入框随条件一起清空(否则框里还留着上一轮的片段)
   syncPageDateRange() // 内联查询区日期段一并清空(2026-11-18)
@@ -15357,6 +15447,7 @@ function selectProduct(code) {
 // 233ms 单帧长任务。让出一帧(浏览器先提交"移除旧 DOM")再装新面板,长帧减半;
 // 连续快速切换用 token 只认最后一次,避免过期装载。
 let switchFrameToken = 0
+let switchingRecord = false
 watch(
   () => [panelCode.value, operationName.value],
   async (now, prev) => {
@@ -15417,9 +15508,13 @@ watch(
     // 跨面板跳转(采购订单「送料批次」→暂收单、左栏链路跳转等):同一路由记录换面板时组件被复用,
     // onMounted 不再执行 —— 这里同样消费 ?docNo=,否则会退回「列表第一张」而定位不到目标单据
     const tok = ++switchFrameToken
+    // 已缓存的记录表切回时两个 watcher 都会触发。单号交给下方切面板逻辑消费一次，
+    // 避免精确取数先返回，随后双 rAF 的普通 search 又把同前缀的其他单据带回来。
+    switchingRecord = recordPanelCodes.includes(code)
     // 双 rAF:任务里注册的 rAF 在**同一帧**绘制前执行,拆装之间并不会发生绘制;
     // 嵌套一层才真正等到"旧 DOM 已提交绘制"之后的下一帧(实测单层时 INV→SO_ORDER 仍有 200ms 同帧)。
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    if (tok === switchFrameToken) switchingRecord = false
     if (!isFrontPage() || tok !== switchFrameToken || !panelCode.value || panelCode.value === 'undefined') return
     // 回到「离开时暂存过的」面板:按暂存里的页码取数(否则会退回第 1 页,"那一张单"根本不在这页,
     // 找不回就等于还是丢了),取完再把未保存的填写放回那一行。
@@ -15525,7 +15620,7 @@ async function missingDocHint(no) {
 watch(
   () => route.query.docNo,
   (v) => {
-    if (!v || Date.now() - lastDocJumpAt < 400) return
+    if (!v || switchingRecord || Date.now() - lastDocJumpAt < 400) return
     // 只认「发给面板列表页」的 docNo:路由已经切到 /rd/selfmadeEntry 等自定义页时,
     // 后台/失活实例不许把别人的单号从地址栏摘掉(2026-12-04 制程记录链接踩到)。
     if (!String(route.path || '').startsWith('/panelx/list/')) return
@@ -17101,6 +17196,13 @@ onUnmounted(() => {
   color: #64748b;
   font-size: 12px;
 }
+.report-heading .work-conditions {
+  color: var(--t-primary);
+  max-width: 55%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
 /* ── 库存明细:左侧「分仓库」列表(2026-10-15) ──────────────────────────────
    形态对齐采购入库单「选单」弹窗的勾选列表(查找框 + 共 N 条 + 勾选行),只是数据源 = 仓库档案。
    用浮层定位而不是改 report-body 的 flex 方向:标题条要留在最上方,表格仍占满剩余高度。 */
@@ -17916,6 +18018,10 @@ onUnmounted(() => {
 .report-col-operator.has-sort {
   opacity: 1;
 }
+.report-col-operator.work-filter { opacity: 1; }
+.work-filter .report-col-filter { color: var(--t-text-2); padding: 3px; border-radius: 3px; }
+.work-filter .report-col-filter.on { background: var(--t-primary); color: white; }
+.work-filter .report-col-filter .el-icon { font-size: 14px; }
 .report-col-operator .on {
   opacity: 1;
 }
@@ -17933,6 +18039,9 @@ onUnmounted(() => {
   color: #1677ff;
 }
 .report-col-filter {
+  padding: 0;
+  border: 0;
+  background: transparent;
   font-size: 12px;
   color: #bfbfbf;
   cursor: pointer;
@@ -17968,10 +18077,12 @@ onUnmounted(() => {
   border-bottom: 1px solid #f0f0f0;
 }
 .filter-panel-body {
+  min-height: 40px;
   max-height: 240px;
   overflow-y: auto;
   padding: 6px 12px;
 }
+.report-filter-panel > .el-input { margin: 8px 10px 0; width: calc(100% - 20px); }
 .filter-panel-item {
   display: flex !important;
   margin-left: 0 !important;

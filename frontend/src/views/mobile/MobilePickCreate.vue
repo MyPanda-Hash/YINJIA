@@ -39,10 +39,30 @@
           <span>{{ tt('混料领料') }} · {{ tt('待生成') }} {{ mixQueue.length }}</span>
           <span v-if="!busy" class="mp-queue-clear" @click="mixQueue = []">{{ tt('清空') }}</span>
         </div>
-        <div v-for="(q, i) in mixQueue" :key="i" class="mp-queue-row">
-          <span class="mp-queue-no mono">{{ q.woNo }}</span>
-          <span class="mp-queue-line">{{ q.line > 0 ? '#' + q.line : '' }}</span>
-          <span v-if="!busy" class="mp-queue-del" @click="mixQueue.splice(i, 1)">{{ tt('删除') }}</span>
+        <div v-for="(q, i) in mixQueue" :key="q.woNo + '#' + q.line" class="mp-queue-item">
+          <div class="mp-queue-row">
+            <span class="mp-queue-no mono">{{ q.woNo }}<template v-if="q.line > 0"> #{{ q.line }}</template></span>
+            <el-button link type="primary" class="mp-queue-adjust" :loading="q.loading" :disabled="busy"
+                       @click="toggleMixQuantity(q)">
+              {{ q.mix?.已开单 ? tt('收起') : q.mix || q.error ? tt('恢复原计划') : tt('调整数量') }}
+            </el-button>
+            <span v-if="!busy" class="mp-queue-del" @click="mixQueue.splice(i, 1)">{{ tt('删除') }}</span>
+          </div>
+          <div v-if="q.error" class="mp-warn" role="alert">{{ q.error }}</div>
+          <div v-else-if="q.mix?.已开单" class="mp-hint">{{ tt('混料已开单，不能调整数量。') }}</div>
+          <div v-else-if="q.mix" class="mp-mix-qty">
+            <span>{{ tt('排产数量') }} {{ fmtQty(q.mix.排产数量) }} {{ q.mix.计量单位 }}</span>
+            <label class="mp-sh-qty">
+              <span>{{ tt('按成品数量请领') }} ({{ q.mix.计量单位 }})</span>
+              <el-input-number v-model="q.mix.请领生产数量" :controls="false" size="large" inputmode="decimal"
+                               :aria-label="q.woNo + ' #' + q.line + ' ' + tt('按成品数量请领')"
+                               :disabled="busy" @focus="$event.target.select()" />
+            </label>
+            <div v-if="mixQuantityError(q.mix)" class="mp-warn" role="alert">{{ tt(mixQuantityError(q.mix)) }}</div>
+            <PickRequestLimit v-if="q.mix.请领生产数量 > q.mix.排产数量"
+                              :quantity="q.mix.请领生产数量" :limit="q.mix.请领上限"
+                              :unit="q.mix.计量单位" :basis="q.mix" />
+          </div>
         </div>
       </div>
 
@@ -140,18 +160,9 @@
                 @focus="$event.target.select()"
               />
             </label>
-            <div v-if="sheetEditable && r.请领 > planRemaining(r)" class="mp-sh-limit"
-                 :class="{ 'is-blocked': r.请领 > r.剩余 }" :role="r.请领 > r.剩余 ? 'alert' : 'status'">
-              <b>{{ r.请领 > r.剩余 ? tt('超出可请领数量') : tt('超计划请领') }}</b>
-              <span>{{ tt('本次最多可领') }} <b>{{ fmtQty(r.剩余) }} {{ r.单位 }}</b></span>
-              <span>{{ tt('累计请领上限') }} {{ fmtQty(r.请领上限) }} {{ r.单位 }}</span>
-              <span v-if="sheet.请领依据?.上道工序">
-                {{ tt('上道已报工') }} · {{ tt(sheet.请领依据.上道工序) }} {{ fmtQty(sheet.请领依据.上道已报工) }}
-                <template v-if="sheet.请领依据.上道已报工 !== sheet.请领依据.上道折成品">
-                  · {{ tt('折合成品') }} {{ fmtQty(sheet.请领依据.上道折成品) }} {{ wo.计量单位 }}
-                </template>
-              </span>
-            </div>
+            <PickRequestLimit v-if="sheetEditable && r.请领 > planRemaining(r)"
+                              :quantity="r.请领" :available="r.剩余" :limit="r.请领上限" :unit="r.单位"
+                              :basis="sheet.请领依据" :product-unit="wo.计量单位" />
           </template>
         </div>
         <div v-if="totals.invalidRows.length" class="mp-warn">{{ tt('请填写非负数量，最多保留四位小数。') }}</div>
@@ -193,7 +204,7 @@
           <span class="mp-res-wo">{{ f.工单号 }}<i v-if="f.工单行号"> #{{ f.工单行号 }}</i></span>
           <span class="mp-res-tag is-bad">{{ tt('失败') }}</span>
         </div>
-        <div class="mp-res-l2">{{ f.原因 }}</div>
+          <div class="mp-res-l2">{{ mixFailure(f.原因) }}</div>
       </div>
     </section>
 
@@ -404,9 +415,10 @@ import { queueToPrintStation, PRINT_TYPE_PICK_SLIP } from '@/business/printStati
 import { fmtQty, printJobsOf } from '@/business/mobilePick'
 import {
   toSheetRows, planRemaining, sheetTotals, buildGeneratePayload, appendWorkOrders,
-  prioritizeWorkOrders, saveSheetDraft, resolveAssemblySheet,
+  prioritizeWorkOrders, saveSheetDraft, resolveAssemblySheet, resolveMixLine, mixRequestItem, mixQuantityError, pendingMixLines,
 } from '@/business/pickSheet'
 import PickCreateKindDialog from './PickCreateKindDialog.vue'
+import PickRequestLimit from './PickRequestLimit.vue'
 import PickRequestStatus from './PickRequestStatus.vue'
 import { canRequest, inRequestScope, requestStopped } from './pickRequestState'
 import SubstitutionInfo from './SubstitutionInfo.vue'
@@ -444,7 +456,7 @@ const rows = ref([])
 const sheetLoading = ref(false)
 const sheetGenLoading = ref(false)
 const sheetError = ref('')
-const busy = computed(() => genLoading.value || sheetLoading.value || sheetGenLoading.value)
+const busy = computed(() => genLoading.value || sheetLoading.value || sheetGenLoading.value || mixQueue.value.some(q => q.loading))
 const detailWo = computed(() => detail.value.工单 || {})
 const wo = computed(() => sheet.value?.工单 || {})
 const sheetStatus = ref({})
@@ -565,7 +577,9 @@ const baseUrl = (() => {
   try { return (window.YjNative && window.YjNative.getBaseUrl && window.YjNative.getBaseUrl()) || '' } catch { return '' }
 })()
 
-const canGenerate = computed(() => mixQueue.value.length > 0 && !busy.value && !assemblyQueue.value.length)
+const mixItems = computed(() => mixQueue.value.map(mixRequestItem))
+const canGenerate = computed(() => mixItems.value.length > 0 && mixItems.value.every(Boolean)
+  && !busy.value && !assemblyQueue.value.length)
 
 /** 分组展开状态(与「生产领料」的未完成/已完成同款:默认展开未开单、收起已开单) */
 const openTodo = ref(true)
@@ -695,8 +709,8 @@ onBeforeUnmount(() => {
 async function refreshAll() {
   errText.value = ''
   okText.value = ''
-  await Promise.all([loadWoStatus(), loadSheet()])
-  if (!errText.value && !sheetError.value) okText.value = tt('已刷新')
+  await Promise.all([loadWoStatus(), loadSheet(), ...mixQueue.value.filter(q => q.mix || q.error).map(loadMixLimit)])
+  if (!errText.value && !sheetError.value && !mixQueue.value.some(q => q.error)) okText.value = tt('已刷新')
 }
 
 /**
@@ -761,16 +775,52 @@ function onKindPicked(kind) {
   nextTick(() => woInput.value?.focus?.())
 }
 
+// 仅展开调整数量的工单才查上限。原计划一键生成和已开单重打不依赖此请求。
+function toggleMixQuantity(q) {
+  if (q.mix || q.error) {
+    q.mix = null
+    q.error = ''
+  } else loadMixLimit(q)
+}
+
+function mixFailure(reason) {
+  return reason?.startsWith('混料请领生产数量') ? tt(reason) : reason
+}
+
+async function loadMixLimit(q) {
+  q.loading = true
+  q.error = ''
+  try {
+    const res = await request.get('/px/mobilePick/mixLimit', { params: { woNo: q.woNo, line: q.line } })
+    const d = unwrapStrict(res)
+    if (!d?.工单行号 || (!d.已开单 && (!Number.isFinite(d.排产数量) || !Number.isFinite(d.请领上限)
+      || !Number.isInteger(d.小数位数) || d.小数位数 < 0 || d.小数位数 > 4))) {
+      q.error = tt('加载混料请领上限失败，请刷新后重试。')
+      return
+    }
+    mixQueue.value = resolveMixLine(mixQueue.value, q, d)
+  } catch (e) {
+    q.error = mixFailure(errMsgOf(e)) || tt('加载混料请领上限失败，请刷新后重试。')
+  } finally {
+    q.loading = false
+  }
+}
+
 /** 批量生成:逐张提交,成功的进结果列表,失败的带原因留在失败列表 */
 async function generateBatch() {
   if (!canGenerate.value) return
+  const pending = pendingMixLines(mixQueue.value)
+  if (pending.length) {
+    await Promise.all(pending.map(loadMixLimit))
+    if (!canGenerate.value) return
+  }
   genLoading.value = true
   clearMsg()
   results.value = []
   failures.value = []
   try {
     const res = await request.post('/px/mobilePick/create/batch', {
-      items: mixQueue.value.map((q) => ({ woNo: q.woNo, line: q.line, kind: '混料' })),
+      items: mixItems.value,
       // 打印载荷由后端给;这里传**当前勾选值**(2026-12-11 起默认不勾 = 不打印)
       打印: autoPrint.value,
     })
@@ -788,7 +838,7 @@ async function generateBatch() {
         + ((d.失败数 || 0) > 0 ? ' · ' + tt('失败') + ' ' + d.失败数 : '')
       if (autoPrint.value) await autoPrintAll()
     } else if (failures.value.length) {
-      errText.value = `${tt('全部失败')}:${failures.value[0].原因 || ''}`
+      errText.value = `${tt('全部失败')}:${mixFailure(failures.value[0].原因) || ''}`
     }
     await loadWoStatus()
   } catch (e) {
@@ -918,10 +968,11 @@ async function loadWoStatus() {
   font-size: 12px; color: var(--el-text-color-secondary);
 }
 .mp-queue-clear { margin-left: auto; color: var(--el-color-danger); cursor: pointer; }
-.mp-queue-row { display: flex; align-items: center; gap: 8px; min-height: 40px; border-bottom: 1px dashed var(--el-border-color-lighter); }
-.mp-queue-row:last-child { border-bottom: 0; }
-.mp-queue-no { flex: 1; min-width: 0; font-size: 13px; }
-.mp-queue-line { flex: none; font-size: 12px; color: var(--el-text-color-secondary); }
+.mp-queue-item + .mp-queue-item { border-top: 1px dashed var(--el-border-color-lighter); }
+.mp-queue-row { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.mp-queue-no { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.mp-mix-qty { display: grid; gap: 8px; padding: 4px 0 12px; font-size: 13px; }
+.mp-mix-qty .mp-sh-qty { grid-template-columns: minmax(0, 1fr) minmax(100px, 40%); align-items: center; }
 .mp-queue-del { flex: none; padding: 0 4px; font-size: 13px; color: var(--el-color-danger); cursor: pointer; }
 
 /* 生成结果 */
@@ -1049,11 +1100,6 @@ async function loadWoStatus() {
 }
 .mp-sh-head { padding: 10px 12px; border-radius: 6px; background: var(--el-fill-color-light); }
 .mp-sh-p { font-size: 15px; font-weight: 600; }
-.mp-sh-limit {
-  grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 9px 12px;
-  border-radius: 6px; line-height: 1.5; background: var(--el-color-primary-light-9); color: var(--el-color-primary);
-}
-.mp-sh-limit.is-blocked { background: var(--el-color-danger-light-9); color: var(--el-color-danger-dark-2); }
 .mp-sh-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 6px; font-size: 13px; }
 .mp-sh-meta i { font-style: normal; color: var(--el-text-color-secondary); margin-right: 6px; }
 .mp-sh-batches { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

@@ -3,7 +3,7 @@
  *
  * 设计源:《产品开发\3.实验室使用记录表\测试申请单.xlsx》3 个 sheet
  *   页 0 内部委托-测试申请单     ← sheet 内部1(16 列 B..Q,受控表单编号 YJ-RIR001)
- *   页 1 销售端-测试/检测申请表  ← sheet 外部 (9 列 B..J,受控表单编号 YJ-XS002)
+ *   页 1 销售端-测试申请单  ← sheet 外部 (9 列 B..J,受控表单编号 YJ-XS002)
  *   页 2 委托测试汇总表          ← sheet 汇总表(只读派生台账,不落库)
  *
  * 【这些不变量为什么必须自动化守】多页签面板最容易坏在"页与页串味"上,而纸面串行不会报错:
@@ -26,13 +26,14 @@ const spans = (cols) => (cols || []).reduce((s, c) => s + (c.span || 1), 0)
 test('测试申请单 = 一张单三个页签,标题与顺序照设计三个 sheet', () => {
   assert.ok(cfg, 'RD_DOM_TEST 配置缺失')
   assert.deepEqual((cfg.pages || []).map((p) => p.title), [
-    '内部委托-测试申请单', '销售端-测试/检测申请表', '委托测试汇总表',
+    '内部委托-测试申请单', '销售端-测试申请单', '委托测试汇总表',
   ])
 })
 
 test('纸面右上角是受控表单编号(逐页常量 YJ-RIR001 / YJ-XS002),不是单据号', () => {
   assert.equal(cfg.pages[0].docNoStatic, 'YJ-RIR001')
   assert.equal(cfg.pages[1].docNoStatic, 'YJ-XS002')
+  assert.equal(cfg.pages[1].staticTitle, '销售端-测试申请单')
   assert.equal(cfg.pages[2].docNoStatic, undefined, '汇总表页不出报告头,不该有编号格')
   assert.equal(cfg.pages[2].showHead, false)
 })

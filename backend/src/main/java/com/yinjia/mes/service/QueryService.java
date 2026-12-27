@@ -1378,6 +1378,7 @@ public class QueryService {
         // 单据状态记账面板(2026-10-25):副本面板(如供应商采购打印)的状态行记在源面板名下,
         // 不折算就会查不到自己的作废/删除/归档痕迹 —— 已删除的单据还会照旧出现。详见 PanelAliases。
         String statusPanel = com.yinjia.mes.panel.PanelAliases.statusSource(def.code());
+        PanelListScope.filterArchived(condition, statusPanel, g, where, args);
         if (!archFrom.isEmpty() || !archTo.isEmpty()) {
             where.append(" AND EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code = ? AND s.doc_no = t.[")
                     .append(g).append("] AND s.archived_at IS NOT NULL");

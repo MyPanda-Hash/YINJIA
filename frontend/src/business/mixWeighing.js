@@ -20,14 +20,6 @@ export function weighError(message, tt) {
   return weightErrors.has(message) ? tt(message) : message
 }
 
-// 秤每秒上报，空秤或不同净重出现后才能再记。相同重量的两份料可通过中间的卸秤读数区分。
-export function changedLoad(previous, reading) {
-  if (!previous) return true
-  if (!reading || !Number.isFinite(reading.value) || reading.value < 0 || reading.invalid) return false
-  return new Date(reading.at).getTime() > new Date(previous.at).getTime()
-    && (reading.value === 0 || Math.abs(reading.value - previous.value) > 0.001)
-}
-
 // 最大锅重仍不落库。刷新后只允许有实投的同一账套、同一工单行、同一锅恢复该上限。
 export function mixDraftKey(factory, order) {
   if (!factory || !order?.工单号 || order.已混批次 == null) return ''

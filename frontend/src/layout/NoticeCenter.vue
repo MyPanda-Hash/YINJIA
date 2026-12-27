@@ -18,7 +18,7 @@
           :aria-label="`${cfg.title}${badge[cfg.type] ? `，${badge[cfg.type]} 条` : ''}`"
           @click="visible = visible === cfg.type ? null : cfg.type"
         >
-          <el-tooltip :content="cfg.title" placement="bottom">
+          <el-tooltip :content="tt(cfg.title)" placement="bottom">
             <el-badge :value="badge[cfg.type]" :max="99" :hidden="!badge[cfg.type]" class="nc-badge">
               <el-icon><component :is="cfg.icon" /></el-icon>
             </el-badge>
@@ -32,25 +32,28 @@
         </div>
         <div class="nc-head-actions">
           <span v-if="cfg.type === 'msg' && badge.msg" class="nc-more" @click.stop="readAllMsg">{{ tt('全部已读') }}</span>
-          <span class="nc-more" @click="openHistory(cfg)">{{ tt('全部') }} {{ badge[cfg.type] || 0 }} {{ tt('项') }}</span>
+          <span class="nc-more" @click="openHistory(cfg)">
+            <template v-if="cfg.type === 'msg'">{{ tt('全部记录') }}</template>
+            <template v-else>{{ tt('全部') }} {{ badge[cfg.type] || 0 }} {{ tt('项') }}</template>
+          </span>
         </div>
       </div>
       <div v-loading="loadingMap[cfg.type]" class="nc-list">
         <div
-          v-for="n in listMap[cfg.type]"
+          v-for="n in currentNotices(cfg.type)"
           :key="n.id"
           class="nc-item"
-          :class="{ unread: !n.read }"
+          :class="{ unread: !n.read && n.attention }"
           @click="openDetail(n, cfg)"
         >
           <div class="nc-item-top">
             <span class="nc-item-title">{{ n.title }}</span>
-            <span v-if="!n.read" class="nc-dot"></span>
+            <span v-if="!n.read && n.attention" class="nc-dot"></span>
           </div>
           <div class="nc-item-summary">{{ n.content }}</div>
           <div class="nc-item-time">{{ n.time }}</div>
         </div>
-        <el-empty v-if="!listMap[cfg.type]?.length" :description="tt('暂无数据')" :image-size="50" />
+        <el-empty v-if="!currentNotices(cfg.type).length" :description="tt('暂无数据')" :image-size="50" />
       </div>
     </el-popover>
 
@@ -69,24 +72,24 @@
         <el-button :disabled="!hasNext" @click="step(1)">{{ tt('下一条') }}</el-button>
         <el-button @click="detailVisible = false">{{ tt('关闭') }}</el-button>
         <el-button v-if="current?.targetPath" type="primary" @click="goCurrent">
-          {{ current.actionLabel || '前往处理' }}
+          {{ tt(current.actionLabel || '去处理') }}
         </el-button>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="historyVisible" :title="`${historyCrg.title}记录`" width="620px" append-to-body>
+    <el-dialog v-model="historyVisible" :title="tt(historyCrg.title) + ' · ' + tt('全部记录')" width="620px" append-to-body>
       <div class="nc-history">
         <div
           v-for="n in historyList"
           :key="n.id"
           class="nc-item"
-          :class="{ unread: !n.read }"
+          :class="{ unread: !n.read && n.attention }"
           @click="openDetail(n, historyCrg)"
         >
           <div class="nc-item-top">
             <el-tag size="small" :type="n.tagType" class="nc-h-tag">{{ n.typeTitle }}</el-tag>
             <span class="nc-item-title">{{ n.title }}</span>
-            <span v-if="!n.read" class="nc-dot"></span>
+            <span v-if="!n.read && n.attention" class="nc-dot"></span>
           </div>
           <div class="nc-item-summary">{{ n.content }}</div>
           <div class="nc-item-time">{{ n.time }}</div>
@@ -102,6 +105,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiGetBadge, apiGetNotices, apiGetMessages, apiReadMessage, apiReadAllMessages } from '@/business/api'
 import { useUserStore } from '@/stores/user'
+import { canViewPanel } from '@core/auth/panelAccess'
 import { tt } from '@/i18n'
 import { ElMessage } from 'element-plus'
 
@@ -202,10 +206,27 @@ function mapMsg(r) {
     content: fillTpl(tpl.body, { ...params, panelName: params.panelName ? tt(params.panelName) : '' }),
     time: String(r['创建时间'] || '').replace('T', ' ').slice(0, 19),
     read: r['已读'] === 'Y',
+    attention: r['提醒'] !== 0,
     panelCode: r['面板编码'] || '',
     formNo: params.docNo || r['单据编号'] || '',
     targetPath: r['面板编码'] ? `/panelx/list/${r['面板编码']}` : '',
     actionLabel: '去处理',
+  }
+}
+
+// 气泡只展示尚需处理的消息。知会、处理结果和过往审批消息在「全部记录」里查阅。
+function currentNotices(type) {
+  const rows = listMap[type] || []
+  return type === 'msg' ? rows.filter((m) => !m.read && m.attention) : rows
+}
+
+function mapTask(row) {
+  if (row.type !== 'todo' || !row.state) return row
+  return {
+    ...row,
+    title: [tt(row.panelName || row.panelCode), row.formNo, tt(row.state)].join(' '),
+    content: fillTpl('提交人 {actor}', { actor: row.submitter || '—' }),
+    actionLabel: '点击去审批',
   }
 }
 
@@ -216,9 +237,10 @@ async function load(type) {
     if (type === 'msg') {
       const rows = await apiGetMessages({ limit: 100 })
       listMap.msg = (rows || []).map(mapMsg)
-      badge.value = { ...badge.value, msg: listMap.msg.filter((m) => !m.read).length }
+      // 不能拿前 100 条的未读条数覆盖后端的完整个人角标。
+      await refreshBadge()
     } else {
-      listMap[type] = await apiGetNotices(type)
+      listMap[type] = (await apiGetNotices(type) || []).map(mapTask)
       badge.value = { ...badge.value, [type]: listMap[type].length }
     }
   } catch (e) {
@@ -286,6 +308,10 @@ function openHistory(cfg) {
 
 async function goCurrent() {
   if (!current.value?.targetPath) return
+  if (current.value.panelCode && !canViewPanel(user, current.value.panelCode)) {
+    ElMessage.warning(tt('无查看该面板的权限'))
+    return
+  }
   // 2026-11-11 用户报障「根据消息跳转要能够跳转到对应单据的页面,现在只能跳转到首页」:
   // 原来带的是 `?focus=<单号>`,而面板列表(PanelxList)只认 **`?docNo=`**(applyDocNoQuery →
   // 条件 _docNo → 直接定位到那张单)。focus 没人读 ⇒ 落回面板默认视图,看着就像"没跳"。
@@ -322,9 +348,9 @@ function step(dir) {
 let refreshTimer = null
 
 onMounted(() => {
-  Promise.all(types.map((type) => load(type.type)))
+  refreshBadge()
   refreshTimer = window.setInterval(() => {
-    refreshBadge()
+    if (visible.value !== 'msg') refreshBadge()
     if (visible.value) load(visible.value)
   }, 60_000)
 })

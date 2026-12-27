@@ -87,6 +87,7 @@ QC_ITEM	检验项目	基础档案	archive	bs_qc_item			id				50	qc_item	数据�
 QC_JJF	紧急放行申请单	单据	doc	qc_jjf_detail	qc_jjf	单据编号	id	单据编号	JJF	单据日期	20	items	品质管理			
 QC_LINE_PATROL	成型车间巡线记录表	品质管理	doc	qc_line_patrol_detail	qc_line_patrol_head	单据编号	id	单据编号	XJ	单据日期	20	items	品质管理			
 QC_LYB	来料异常分析报告	单据	doc	qc_lyb_detail	qc_lyb	单据编号	id	单据编号	LYB	单据日期	20	items	品质管理			
+QC_MATERIAL_TEST	委托测试单	单据	doc	qc_material_test_detail	qc_material_test_head	单据编号	id	单据编号	WTC	单据日期	20	items	品质管理	{"headDefaults":{"紧急程度":"普通"}}		
 QC_OQC_ITEMMAP	出厂检验项目对齐	基础设置	archive	qc_oqc_item_map			id				100	items	品质管理			
 QC_OQC_REPORT	出厂检验报告	品质管理	doc	qc_oqc_detail	qc_oqc_head	单据编号	id	单据编号	OQC	单据日期	20	items	品质管理			
 QC_PLAN	检验方案	基础档案	archive	bs_qc_plan			id				50	qc_plan	数据建模			Inspection plan

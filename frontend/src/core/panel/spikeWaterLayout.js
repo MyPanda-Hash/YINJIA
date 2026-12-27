@@ -27,6 +27,9 @@
  *   逗号，不能让整张单据白屏。这条兜底逻辑要能用 node:test 钉住。
  */
 
+// 关联单据由专用参照成对选择。电脑、手机和自定义模板都不能把其中一项当作普通录入格。
+export const SPIKE_LINK_KEYS = Object.freeze(['数据记录面板', '数据记录单号'])
+
 /** 内置兜底列集（= 原 variants.除铅 的那套，结构坏了就用它） */
 export const FALLBACK_COLS = [
   { key: '测试日期', label: '测试日期', w: 90, rowspan: 2 },
@@ -61,7 +64,7 @@ export function parseLayout(content) {
   const raw = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.cols) ? obj.cols : null)
   if (!raw) return { cols: FALLBACK_COLS, ok: false, reason: '缺少 cols 数组' }
   const cols = raw
-    .filter((c) => c && str(c.key))
+    .filter((c) => c && str(c.key) && !SPIKE_LINK_KEYS.includes(str(c.key)))
     .map((c) => {
       const key = str(c.key)
       const col = { key, label: str(c.label) || key, w: Number(c.w) > 0 ? Number(c.w) : 90 }

@@ -192,7 +192,7 @@
           >
             <b class="num">{{ liveQty > 0 ? fmtWeight(liveQty, cur.单位) : '—' }}</b>
             <i class="mp-live-unit">{{ weightUnit(cur.单位) || '' }}</i>
-            <em class="mp-live-badge">{{ scaleOk ? tt('实时') : tt('未稳定') }}</em>
+            <em v-if="scaleOk" class="mp-live-badge">{{ tt('实时') }}</em>
           </div>
           <el-button type="primary" size="large" :loading="saving" :disabled="!canConfirm" @click="saveQty">
             {{ tt('记入本秤') }}
@@ -486,7 +486,7 @@ const hasParams = computed(() => ['开始时间', '结束时间', '转速', '物
 const { scaleVal, scaleOk, scaleHint, sample, markUsed, consumed } = useMixScale(computed(() => !readOnly.value))
 const progress = computed(() => mixProgress(rows.value, readOnly.value))
 const weighed = progress
-const scaleText = computed(() => (scaleVal.value > 0 ? `${fmtQty(scaleVal.value)} kg` : '—'))
+const scaleText = computed(() => (scaleVal.value != null ? `${fmtQty(scaleVal.value)} kg` : '—'))
 // 实投按物料原单位发给后端。kg 显示只在模板中换算。
 const liveQty = computed(() => (cur.value && scaleOk.value && scaleVal.value > 0 ? scaleQty(scaleVal.value, cur.value.单位) : 0))
 const canConfirm = computed(() => !!cur.value && liveQty.value > 0 && scaleOk.value && !saving.value && !submitting.value && !loading.value)
@@ -494,8 +494,7 @@ const canConfirm = computed(() => !!cur.value && liveQty.value > 0 && scaleOk.va
 const qtyTip = computed(() => {
   if (consumed.value) return tt('本秤已记入')
   if (scaleOk.value) return tt('核对净重后记入本秤。')
-  if (scaleVal.value <= 0) return tt('取不到秤读数:请把料放上台车电子秤(或检查秤与网关是否在线)')
-  return tt('读数还在跳动,稳定后才可确认')
+  return scaleHint.value
 })
 
 
@@ -706,10 +705,7 @@ async function scanMaterial(rawArg, selected) {
       批号: String(p.batch || d.物料批次 || ''),
       请求号: finishRequestId(),
     }
-    // 服务端已校验本锅实物、批次。数量只取实时秤值。
-    if (scaleOk.value && scaleVal.value > 0) {
-      okText.value = `${tt('电子秤当前读数')}: ${fmtQty(scaleVal.value)} kg`
-    }
+    // 重量只在实时秤值区显示，避免扫码时的快照在移料或断网后仍被当作当前重量。
   } catch (e) {
     if (current === version) errText.value = errMsgOf(e) || tt('查询物料失败')
   } finally {

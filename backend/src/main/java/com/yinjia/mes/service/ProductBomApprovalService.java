@@ -10,6 +10,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +42,8 @@ public class ProductBomApprovalService {
     public record Status(String state, String operator, String time, String approvalId, boolean canRevoke) {
         private Status(String state) { this(state, "", "", "", false); }
     }
+    /** 进度查询只公开当前有效签名，不下发明细、指纹、签认版本或操作权限。 */
+    public record Progress(String state, String operator, String time) {}
     private enum Action { STATUS, APPROVE, REVOKE }
 
     /** 字段固定顺序，保留相同物料的多行和顺序，忽略界面自动补的全空占位行。 */
@@ -98,9 +103,9 @@ public class ProductBomApprovalService {
             if (write) throw new IllegalStateException("请先填写并保存规格与BOM");
             return new Status("EMPTY");
         }
-        String fingerprint = saved.fingerprint();
         Stamp previous = last(no);
-        boolean approved = previous != null && previous.matches(fingerprint);
+        Progress current = progressOf(saved, previous);
+        boolean approved = "APPROVED".equals(current.state());
         String user = SecurityContextHolder.getContext().getAuthentication().getName();
         if (action == Action.REVOKE) {
             // 同一份内容可能已被弃审后重新签认。锁头后再核对留痕 id，不能撤销另一次签认。
@@ -112,9 +117,44 @@ public class ProductBomApprovalService {
             return new Status("PENDING");
         }
         if (approved) return previous.status(canRevoke(previous, user));
-        if (!write) return new Status(previous == null || previous.revoked() ? "PENDING" : "CHANGED");
-        append(no, "BOM_APPROVE", "APPROVED", user, fingerprint);
+        if (!write) return new Status(current.state());
+        append(no, "BOM_APPROVE", "APPROVED", user, saved.fingerprint());
         return last(no).status(true);
+    }
+
+    private static Progress progressOf(Content saved, Stamp previous) {
+        if (saved.empty()) return new Progress("EMPTY", "", "");
+        if (previous == null || previous.revoked()) return new Progress("PENDING", "", "");
+        if (!previous.matches(saved.fingerprint())) return new Progress("CHANGED", "", "");
+        return new Progress("APPROVED", previous.operator(), previous.time());
+    }
+
+    /** 仅供已鉴权的研发概览使用。全表概览按单号批量关联，不能按产品编号串用其他单的签认。 */
+    Map<String, Progress> progressByDoc() {
+        var def = registry.panel(PANEL);
+        String key = "[" + def.groupCol() + "]";
+        String active = " WHERE ISNULL(asp_cancel,'N') <> 'Y' AND " + key + " IS NOT NULL";
+        var heads = jdbc.queryForList("SELECT " + key + " AS docNo, " + columns(def, SIZE)
+                + " FROM [" + def.headTable() + "] h" + active
+                + " AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code = ?"
+                + " AND s.doc_no = h." + key + " AND s.canceled = 'Y')", PANEL);
+        if (heads.isEmpty()) return Map.of();
+        var lines = jdbc.queryForList("SELECT " + key + " AS docNo, " + columns(def, BOM)
+                + " FROM [" + def.lineTable() + "]" + active + " ORDER BY " + key + ", " + SpecDetailOrder.orderBy(PANEL, ""))
+                .stream().collect(Collectors.groupingBy(row -> row.get("docNo").toString().trim()));
+        Map<String, Stamp> stamps = new HashMap<>();
+        jdbc.query("SELECT " + STAMP_FIELDS + " FROM yj_form_approval a"
+                        + " JOIN (SELECT MAX(id) AS id FROM yj_form_approval WHERE panel_code = ?"
+                        + " AND form_no IS NOT NULL GROUP BY form_no) latest"
+                        + " ON latest.id = a.id LEFT JOIN yj_user u ON u.username = a.operator",
+                rs -> { stamps.put(rs.getString("form_no").trim(), stamp(rs)); }, TRAIL);
+        Map<String, Progress> result = new HashMap<>();
+        for (var head : heads) {
+            String no = head.get("docNo").toString().trim();
+            var saved = Content.of(head, lines.getOrDefault(no, List.of()));
+            result.put(no, progressOf(saved, stamps.get(no)));
+        }
+        return result;
     }
 
     private boolean canRevoke(Stamp stamp, String user) {
@@ -158,13 +198,20 @@ public class ProductBomApprovalService {
         Status status(boolean canRevoke) { return new Status("APPROVED", operator, time, id, canRevoke); }
     }
 
+    private static final String STAMP_FIELDS = "a.id, a.action, a.opinion, a.operator,"
+            + " COALESCE(NULLIF(u.real_name,N''),a.operator) AS displayName,"
+            + " CONVERT(varchar(19),a.create_time,120) AS signedAt, a.form_no";
+
+    private static Stamp stamp(ResultSet rs) throws SQLException {
+        return new Stamp(rs.getString("id"), rs.getString("action"), rs.getString("opinion"),
+                rs.getString("operator"), rs.getString("displayName"), rs.getString("signedAt"));
+    }
+
     private Stamp last(String no) {
-        var rows = jdbc.query("SELECT TOP 1 a.id, a.action, a.opinion, a.operator, COALESCE(NULLIF(u.real_name,N''),a.operator),"
-                        + " CONVERT(varchar(19),a.create_time,120) FROM yj_form_approval a"
+        var rows = jdbc.query("SELECT TOP 1 " + STAMP_FIELDS + " FROM yj_form_approval a"
                         + " LEFT JOIN yj_user u ON u.username = a.operator"
                         + " WHERE a.panel_code = ? AND a.form_no = ? ORDER BY a.id DESC",
-                (rs, i) -> new Stamp(rs.getString(1), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5), rs.getString(6)), TRAIL, no);
+                (rs, i) -> stamp(rs), TRAIL, no);
         return rows.isEmpty() ? null : rows.getFirst();
     }
 

@@ -35,7 +35,10 @@ public class DashboardStatsService {
     private final JdbcTemplate jdbc;
     private final PanelRegistry registry;
 
-    public DashboardStatsService(JdbcTemplate jdbc, PanelRegistry registry) {
+    private final MessageService messages;
+
+    public DashboardStatsService(JdbcTemplate jdbc, PanelRegistry registry, MessageService messages) {
+        this.messages = messages;
         this.jdbc = jdbc;
         this.registry = registry;
     }
@@ -53,10 +56,12 @@ public class DashboardStatsService {
         Range r = Range.of(from, to);
         Map<String, Object> out = new HashMap<>();
         out.put("range", Map.of("from", r.from().toString(), "to", r.to().toString(), "days", r.days(), "bucket", r.weekly() ? "week" : "day"));
-        out.put("kpis", kpis(r));
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        var tasks = messages.approvalTasks(auth == null ? null : auth.getName());
+        out.put("kpis", kpis(r, tasks.size()));
         out.put("archives", archives());
         out.put("docStats", docStats());
-        out.put("todos", todos());
+        out.put("todos", todos(tasks));
         out.put("latest", latestActivities(r));
         out.put("progress", progress(r));
         out.put("production", production(r));
@@ -130,7 +135,7 @@ public class DashboardStatsService {
 
     // ---------- 概览 KPI / 档案 / 单据流量 ----------
 
-    private Map<String, Object> kpis(Range r) {
+    private Map<String, Object> kpis(Range r, int pending) {
         Map<String, Object> kpis = new HashMap<>();
         // ── 生产口径统一到 plang(2026-10-15 修)────────────────────────────────
         // 修前:moActive = Σ(所有面板的「草稿」) = 48;moTotal = Σ(MANU*/WO_* 面板的草稿+已审核) = 0
@@ -161,17 +166,8 @@ public class DashboardStatsService {
         }
         kpis.put("draftTotal", draftTotal);
         kpis.put("auditTotal", auditTotal);
-        // ── 待审批(2026-10-16 修:此前是 `put("approvePending", 0)` **硬编码 0** 的死指标)──
-        // 概览「待审批」卡此前永远显示 0,而库里明明有 pending='Y' 的单据(实测 3 条),
-        // 用户口径「看板数据不够真实」正是这一类:指标接上了数据才有意义。
-        // ⚠ 口径 = **时点待办**,不按区间过滤(切到"上月"也要看得见今天要审的活);
-        //    已作废的不算。与之配套的单据状态机真源 = yj_doc_status.pending。
-        try {
-            kpis.put("approvePending", count("SELECT COUNT(*) FROM yj_doc_status"
-                    + " WHERE pending = 'Y' AND ISNULL(canceled,'N') <> 'Y'"));
-        } catch (Exception e) {
-            kpis.put("approvePending", 0);
-        }
+        // 时点待办与顶栏、悬浮单号都取当前账号的同一份任务。
+        kpis.put("approvePending", pending);
         return kpis;
     }
 
@@ -206,34 +202,20 @@ public class DashboardStatsService {
         }
     }
 
-    /**
-     * 流程待办(2026-10-18):此前 out.put("todos", List.of()) 恒空,前端「流程待办」卡永远 0。
-     * 真实口径 = yj_doc_status 里 pending='Y' 且未作废的单据(与 kpis() 的 approvePending 同源),
-     * 面板名由 PanelRegistry 反查(查不到就回显面板码)。
-     */
-    private List<Map<String, Object>> todos() {
-        try {
-            Map<String, String> panelNames = new HashMap<>();
-            for (PanelRegistry.PanelDef def : registry.all()) panelNames.put(def.code(), def.name());
-            List<Map<String, Object>> out = new ArrayList<>();
-            for (Map<String, Object> r0 : jdbc.queryForList(
-                    "SELECT TOP 50 doc_no, panel_code, pending_by, pending_at FROM yj_doc_status"
-                            + " WHERE pending = 'Y' AND ISNULL(canceled,'N')<>'Y'"
-                            + " ORDER BY CASE WHEN pending_at IS NULL THEN 1 ELSE 0 END, pending_at DESC")) {
-                String code = r0.get("panel_code") == null ? "" : String.valueOf(r0.get("panel_code"));
-                Map<String, Object> e = new LinkedHashMap<>();
-                e.put("panelCode", code);
-                e.put("panelName", panelNames.getOrDefault(code, code));
-                e.put("docNo", r0.get("doc_no") == null ? "" : String.valueOf(r0.get("doc_no")));
-                e.put("state", "待审批");
-                e.put("pendingBy", r0.get("pending_by") == null ? "" : String.valueOf(r0.get("pending_by")));
-                e.put("pendingAt", r0.get("pending_at") == null ? null : String.valueOf(r0.get("pending_at")));
-                out.add(e);
-            }
-            return out;
-        } catch (Exception e) {
-            return List.of();
+    private List<Map<String, Object>> todos(List<ApprovalInbox.Task> tasks) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (var task : tasks) {
+            var panel = registry.find(task.panel());
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("panelCode", task.panel());
+            item.put("panelName", panel == null ? task.panel() : panel.name());
+            item.put("docNo", task.no());
+            item.put("state", task.label());
+            item.put("pendingBy", task.submitter() == null ? "" : task.submitter());
+            item.put("pendingAt", task.at() == null ? null : task.at().toString());
+            out.add(item);
         }
+        return out;
     }
 
     private Map<String, Object> archives() {

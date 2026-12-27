@@ -45,9 +45,8 @@ test('导出内容取当前可见列 + 当前排序/筛选结果;勾选行必须
   const fn = vue.slice(vue.indexOf('async function exportReportExcel'), vue.indexOf('async function exportReportExcel') + 9000)
   assert.match(fn, /reportColumnTree\.value/, '列必须取当前可见列表(reportColumnTree)')
   assert.match(fn, /c\.children/, '分组表头要摊平成叶子列')
-  assert.match(fn, /reportList\.value/, '行必须取当前排序/筛选后的 reportList')
-  assert.match(fn, /reportCheckedRows\.value/, '勾选行入口必须用当前结果里的勾选行(reportCheckedRows)')
-  assert.match(fn, /pool\.includes\(r\)/, '勾选行必须过滤掉已不在当前结果里的行')
+  assert.match(vue, /checkedWorkRows\(reportList\.value, reportChecked\.value\)/, '勾选行必须按当前页校验')
+  assert.match(fn, /onlyChecked \? reportCheckedRows\.value : await workRows\.exportRows\(reportCols\)/, '区分本页勾选和全部查询结果')
   assert.match(fn, /XLSX\.utils\.aoa_to_sheet/, '必须用 xlsx 生成真正的 .xlsx')
   assert.match(fn, /c\.align === 'right' && Number\.isFinite\(n\) \? n : String\(v\)/, '数值列必须写成数字(可求和),文本列写文本')
   assert.match(vue, /const numeric = \['小数', '整数', '数值'\]\.includes\(field\.dataType\)/,

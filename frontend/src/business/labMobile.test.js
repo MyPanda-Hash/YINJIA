@@ -366,6 +366,15 @@ test('visibleDetailFields:加标水 = 模版列 + 那个附件列;其它面板/�
   assert.deepEqual(visibleDetailFields({ isTemplate: true, layout: null, metaFields: meta }), meta, '还没选测试项目 ⇒ 先按元数据')
 })
 
+test('手机保存加标水时保留电脑端记录表关联，模板以外的两个键不可手输', () => {
+  const row = { id: 1, 项目归属: '测试项目', 数据记录面板: 'RD_FILTER_EFF', 数据记录单号: 'FE-1' }
+  const metaFields = ['负责人', '数据记录面板', '数据记录单号'].map(dataName => ({ dataName }))
+  const detailFields = visibleDetailFields({ isTemplate: true, layout: null, metaFields })
+  assert.deepEqual(detailFields, [{ dataName: '负责人' }])
+  const { payload } = buildSavePayload({ rows: [row], detailFields, editingNo: 'SW-1' })
+  assert.deepEqual(payload.detail.items, [row])
+})
+
 test('换「测试项目」⇒ 明细列跟着换(同一条路径:取 content → parseLayout → 字段)', async () => {
   const { parseLayout } = await import('../core/panel/spikeWaterLayout.js')
   const lead = parseLayout(stdLibContentOf(LIB_ROWS, 'NSF 53-除铅（PH8.5）'))

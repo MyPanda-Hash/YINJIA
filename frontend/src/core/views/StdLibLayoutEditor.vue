@@ -156,7 +156,7 @@ import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@/core/request'
-import { parseLayout } from '@/core/panel/spikeWaterLayout.js'
+import { parseLayout, SPIKE_LINK_KEYS } from '@/core/panel/spikeWaterLayout.js'
 import {
   MAX_COLS,
   baseTemplateCols,
@@ -202,8 +202,8 @@ async function loadPool() {
     const res = await request.get('/px/getPanelConfig', { params: { panelCode: props.panelCode } })
     const cfg = res?.data ?? res
     const fields = (cfg?.detail?.tabs?.[0]?.fields || []).filter((f) => f && f.dataName)
-    // 项目归属为行分组标记，手机照片由附件控件单独承载，均不可复用为录入列。
-    pool.value = fields.filter((f) => f.dataName !== '项目归属' && f.dataType !== '附件')
+    // 分组、关联记录和附件均由各自的控件维护，不可复用为录入列。
+    pool.value = fields.filter((f) => f.dataName !== '项目归属' && f.dataType !== '附件' && !SPIKE_LINK_KEYS.includes(f.dataName))
       .map((f) => ({ label: f.dataName, dataType: f.dataType, width: f.width }))
     headerKeys.value = (cfg?.dataSchema?.fields || []).map((f) => f.dataName || f.code)
   } catch (e) {
@@ -295,7 +295,7 @@ function confirmAdd() {
   rows.value = [
     ...rows.value,
     {
-      key: spikeWaterColumnKey(label, ['项目归属', '手机照片', ...headerKeys.value, ...pool.value.map((f) => f.label), ...rows.value.map((r) => r.key)]),
+      key: spikeWaterColumnKey(label, ['项目归属', '手机照片', ...SPIKE_LINK_KEYS, ...headerKeys.value, ...pool.value.map((f) => f.label), ...rows.value.map((r) => r.key)]),
       label,
       w: addType.value === '日期' ? 110 : 90,
       pending: true,

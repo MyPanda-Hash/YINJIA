@@ -349,10 +349,7 @@ public class ShellController {
                     "SELECT CASE WHEN is_admin = 'Y' THEN 1 ELSE 0 END FROM yj_user WHERE username = ?",
                     (rs, i) -> rs.getInt(1), user);
             if (!admin.isEmpty() && admin.get(0) == 1) return List.of("*");
-            return jdbc.query(
-                    "SELECT rp.panel_code FROM yj_role_panel rp JOIN yj_user u ON u.role_id = rp.role_id"
-                            + " WHERE u.username = ? AND rp.perms LIKE '%view%'",
-                    (rs, i) -> rs.getString(1), user);
+            return List.copyOf(panelPermission.visiblePanels(user));
         } catch (Exception e) {
             return List.of();
         }

@@ -74,7 +74,7 @@ test('⑤ 组件真的暴露了 pageCount / setActivePage(打印依赖它们逐�
   assert.match(ex, /setActivePage:/, 'defineExpose 必须暴露 setActivePage')
 })
 
-test('⑥ 研发管理的多页签面板确实存在(口径变了要同步本文件)', () => {
+test('⑥ 研发与品质的多页签纸面均参与逐页打印', () => {
   const multi = Object.entries(recordSheetConfigs)
     .filter(([, v]) => (v.pages || []).length > 1)
     .map(([k]) => k)
@@ -85,6 +85,6 @@ test('⑥ 研发管理的多页签面板确实存在(口径变了要同步本文
   //   RecordSheetPanels 的 pageCount = cfg.pages.length ⇒ 打印逐页出纸逻辑对它是通用的
   //   (pageList/pageCount/setActivePage 三件套按配置驱动,没有按面板码白名单)。
   assert.deepEqual(multi.sort(),
-    ['RD_ASM_PROC', 'RD_DOM_TEST', 'RD_INSP_PLAN', 'RD_MOLD_PROC', 'RD_SPEC_DOC', 'RD_X_SINTER'],
+    ['QC_MATERIAL_TEST', 'RD_ASM_PROC', 'RD_DOM_TEST', 'RD_INSP_PLAN', 'RD_MOLD_PROC', 'RD_SPEC_DOC', 'RD_X_SINTER'],
     '多页签面板清单变了 —— 打印多页逻辑影响的就是这几张,确认新面板也能整份打印')
 })

@@ -35,6 +35,21 @@ const templates = [{ item: 'B', enabled: 0, content: JSON.stringify({ cols: [
 const rows = spikeRows(docs, templates)
 const october = filterSpikeRows(rows, { range: ['2026-10-01', '2026-10-31'] })
 
+test('加标水汇总能按关联单号查找；面板码用于导航，不混入试验指标或导出列', () => {
+  const linked = spikeRows([{ 编号: 'SW-A', 测试项目: '除铅', detail: { items: [
+    { id: 1, 数据记录单号: 'FE-1', 数据记录面板: 'RD_FILTER_EFF', 自定义: '指标1' },
+    { id: 2, 数据记录单号: 'SK-2', 数据记录面板: 'RD_SOAK', 项目归属: '除汞' },
+  ] } }])
+  const found = filterSpikeRows(linked, { keyword: 'fe-1' })
+  assert.equal(found.length, 1)
+  assert.equal(found[0].数据记录面板, 'RD_FILTER_EFF')
+  assert.deepEqual(Object.keys(found[0].指标), ['自定义'])
+  const [[, records]] = spikeExportTables(found, key => key)
+  assert.equal(records[1][records[0].indexOf('数据记录单号')], 'FE-1')
+  assert.equal(records[0].includes('数据记录面板'), false)
+  assert.equal(spikeColumns(october).some(c => c.key === '数据记录单号'), false)
+})
+
 test('多项目共用一张单，优先明细归属；历史单回退表头；跳过空行；测试日期可跨单据月份', () => {
   assert.deepEqual(october.map((r) => [r.单据编号, r.测试项目, r.测试日期]), [
     ['SW-1', 'B', '2026-10-26'], ['SW-1', 'A', '2026-10-21'],

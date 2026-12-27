@@ -28,12 +28,28 @@ test('两份目录在同一张纸上按面板分流，检验单共用，报告�
 test('共用真实目录行完成、删除、状态刷新和定位', () => {
   assert.ok(SHEET.includes('completeDialog.value.open(row)'))
   assert.ok(SHEET.includes("callCatalog('删除记录', { id: row.id })"))
-  assert.ok(SHEET.includes('class="cs-act danger"'))
   assert.match(SHEET, /engine\.callButton\(\{\s*panelCode: props.panelCode,/)
   assert.ok(SHEET.includes('engine.getFormDescriptor({ panelCode: props.panelCode, code: no })'))
   assert.ok(SHEET.includes('r?.[K.STATUS] !== QC_STATUS_DONE'))
   assert.match(SRC, /ROW_LOCATE_PANELS = \[[^\]]*'QC_SELF_CATALOG'/)
   assert.ok(SRC.includes('await approvalSheetRef.value.applyLocate(condition)'))
+})
+
+test('两份待检目录都在完成检验旁显示删除按钮，确认前可核对批次和关联单号', async () => {
+  const buttons = SHEET.match(/<td class="c-op no-print">[\s\S]*?<\/td>/)?.[0]
+  assert.ok(buttons)
+  assert.doesNotMatch(buttons, /panelCode|QC_SELF_CATALOG|QC_CATALOG/)
+  assert.match(buttons, /openComplete\(row\)[\s\S]*class="cs-act danger"[\s\S]*doDelete\(row\)/)
+  assert.ok(buttons.includes(`:aria-label="tt('删除目录记录')"`))
+  const remove = SHEET.slice(SHEET.indexOf('async function doDelete(row)'), SHEET.indexOf('const docVisible'))
+  assert.match(remove, /row\[K.BATCH\], inspectionLabel\(row\), row\[K.REC\]/)
+  assert.match(remove, /await ElMessageBox\.confirm\([\s\S]*catch \{ return \}[\s\S]*callCatalog\('删除记录'/)
+  for (const locale of ['en', 'ja']) {
+    const { biz } = (await import('../../i18n/locales/' + locale + '.js')).default
+    for (const [, key] of remove.matchAll(/tt\('([^']+)'\)/g)) {
+      assert.ok(biz[key] && biz[key] !== key, locale + ' ' + key)
+    }
+  }
 })
 
 test('自制采购沿用来料目录十列、打印和导出，与来源制程无关', () => {

@@ -25,7 +25,7 @@ SELECT CONVERT(NVARCHAR(MAX), panel_code) + NCHAR(9) + ISNULL(place, N'') + NCHA
      + CONVERT(NVARCHAR(5), ISNULL(required, 0)) + NCHAR(9)
      + CONVERT(NVARCHAR(5), ISNULL(hidden, 0)) + NCHAR(9)
      + CONVERT(NVARCHAR(5), ISNULL(visible, 1))
-FROM yj_field WHERE panel_code LIKE 'RD[_]%' ORDER BY panel_code, place, seq`
+FROM yj_field WHERE panel_code LIKE 'RD[_]%' OR panel_code='QC_MATERIAL_TEST' ORDER BY panel_code, place, seq`
 
 /**
  * 跑 sqlcmd 并**按实际字节编码**解码。

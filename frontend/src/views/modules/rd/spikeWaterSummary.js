@@ -38,8 +38,8 @@ export function spikeRows(docs, templates = []) {
   for (const doc of docs) {
     const no = text(doc.单据编号 || doc.编号)
     for (const [index, item] of (doc.detail?.items || []).entries()) {
-      const { id, 项目归属, ...values } = item
-      if (!rowHasValue(values)) continue
+      const { id, 项目归属, 数据记录面板, 数据记录单号, ...values } = item
+      if (!rowHasValue(values) && !text(数据记录单号)) continue
       const project = text(项目归属) || groupOf(doc, '测试项目')
       if (!layouts.has(project)) {
         // 停用的模板不出现在新增候选，但历史记录仍需按原列名展示。
@@ -51,6 +51,7 @@ export function spikeRows(docs, templates = []) {
       const row = {
         记录id: no + '#' + (id ?? 'row' + index),
         单据编号: no, 单据日期: dateText(doc.单据日期), 单据状态: doc.单据状态,
+        数据记录面板: text(数据记录面板), 数据记录单号: text(数据记录单号),
         测试项目: project, 备注: doc.备注, 指标: Object.create(null),
       }
       for (const [key, value] of Object.entries(values)) {
@@ -79,15 +80,16 @@ export function filterSpikeRows(rows, { range = [], status, project, owner, keyw
     if ((from && row.业务日期 < from) || (to && row.业务日期 > to)) return false
     if (project && row.测试项目 !== project) return false
     if (owner && !text(row.负责人).toLowerCase().includes(text(owner).toLowerCase())) return false
-    return !term || ['单据编号', '测试项目', '项目名称', '测试装置', '测试工位', '备注']
+    return !term || ['单据编号', '数据记录单号', '测试项目', '项目名称', '测试装置', '测试工位', '备注']
       .some((name) => text(row[name]).toLowerCase().includes(term))
   })
 }
 
 export function spikeColumns(rows) {
   const metrics = [...new Set(rows.flatMap((row) => Object.keys(row.指标)))]
+  const link = rows.some(r => r.数据记录单号) ? ['数据记录单号'] : []
   return [
-    ...HEAD.concat(COMMON).map((label) => ({ label, key: label })),
+    ...HEAD.concat(link, COMMON).map((label) => ({ label, key: label })),
     ...metrics.map((label) => ({ label, key: '指标.' + label, metric: true })),
     ...TAIL.map((label) => ({ label, key: label })),
   ]

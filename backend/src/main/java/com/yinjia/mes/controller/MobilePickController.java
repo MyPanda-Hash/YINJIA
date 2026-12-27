@@ -4,6 +4,7 @@ import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.FormNoService;
 import com.yinjia.mes.service.MixBomService;
+import com.yinjia.mes.service.MixPickRequest;
 import com.yinjia.mes.service.PagePanelRegistry;
 import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.ProductionOrderGuard;
@@ -264,7 +265,7 @@ public class MobilePickController {
      * ⇒ 逐张独立提交,**失败的写进 {@code 失败} 数组并带原因**,成功的照常返回单号
      * (与 {@code WorkOrderPickingService.toPicking} 同一口径)。
      *
-     * @param body {items:[{woNo, line}], 打印?:bool}
+     * @param body {items:[{woNo, line, kind:混料, 请领生产数量?:成品数}], 打印?:bool}
      * @return {成功:[{工单号,行号,领料单号,退料单号,id,重复}], 失败:[{工单号,行号,原因}], 成功数, 失败数}
      */
     @PostMapping("/create/batch")
@@ -290,7 +291,7 @@ public class MobilePickController {
             row.put("工单行号", line);
             if (!kind.isEmpty()) row.put("领料类型", kind);
             try {
-                Map<String, Object> r = generateOne(woNo, line, wantPrint, kind);
+                Map<String, Object> r = generateOne(woNo, line, wantPrint, kind, it.get("请领生产数量"));
                 row.putAll(r);
                 ok.add(row);
             } catch (RuntimeException e) {
@@ -482,6 +483,16 @@ public class MobilePickController {
         return out;
     }
 
+    /** 混料批量队列逐行查询，扫码未传行号时与生单使用同一行。 */
+    @GetMapping("/mixLimit")
+    public ApiResult<Map<String,Object>> mixLimit(@RequestParam String woNo,
+                                                   @RequestParam(required = false) Integer line) {
+        perm.requirePanelView(PagePanelRegistry.MOBILE_PICK_CREATE);
+        requireLedger();
+        var wo = resolveWoLine(str(woNo), line == null ? 0 : line);
+        return ApiResult.ok(MixPickRequest.preview(wo, demand, docs));
+    }
+
     /** 旧入口只保留混料，组装必须经逐项请领校验。 */
     @PostMapping("/generate")
     public ApiResult<Map<String, Object>> generate(@RequestBody Map<String, Object> body) {
@@ -492,28 +503,30 @@ public class MobilePickController {
         String woNo = str(body.get("woNo"));
         int wantLine = toInt(body.get("line"));
         if (woNo.isEmpty()) throw new IllegalArgumentException("请先扫描或输入工单号");
-        return ApiResult.ok(generateOne(woNo, wantLine, true, normalizePickKind(str(body.get("kind")))));
+        return ApiResult.ok(generateOne(woNo, wantLine, true, str(body.get("kind")), body.get("请领生产数量")));
     }
 
-    private Map<String, Object> generateOne(String woNo, int wantLine, boolean wantPrint, String wantKind) {
+    private Map<String, Object> generateOne(String woNo, int wantLine, boolean wantPrint, String wantKind,
+                                            Object requested) {
         String kind = normalizePickKind(wantKind);
         if (!KIND_MIX.equals(kind))
             throw new IllegalArgumentException("组装请使用生产领料申请，逐项填写本次请领数量");
-        return docs.inMixOrderTransaction(() -> generateMix(woNo, wantLine, wantPrint, kind));
+        return docs.inMixOrderTransaction(() -> generateMix(woNo, wantLine, wantPrint, kind, requested));
     }
 
-    private Map<String, Object> generateMix(String woNo, int wantLine, boolean wantPrint, String kind) {
+    private Map<String, Object> generateMix(String woNo, int wantLine, boolean wantPrint, String kind,
+                                            Object requested) {
         int selectedLine = wantLine > 0 ? wantLine : toInt(resolveWoLine(woNo, wantLine).get("工单行号"));
         ProductionOrderGuard.requireCanRequest(jdbc,woNo,selectedLine);
         Map<String, Object> wo = resolveWoLine(woNo, selectedLine);
         String lineWoNo = str(wo.get("工单号"));
         int line = toInt(wo.get("工单行号"));
-        double planned = num(wo.get("排产数量"));
-
+        // 已开单只返回原单。重复扫码、重打和多轮发料均沿用开单快照。
         WoPickDocService.PickDoc exist = docs.findActive(lineWoNo, line, KIND_MIX);
         if (exist != null) {
             return existingResult(exist, lineWoNo, line, wo, wantPrint, kind);
         }
+        double productionQty = MixPickRequest.quantity(wo, requested, demand);
 
         // BOM 取数(2026-11-13 收口到 WorkOrderBomService):
         //   **临时工单用料(wo_bom)优先** → 产品标准组装物料清单(bs_asm_bom)兜底。
@@ -569,7 +582,7 @@ public class MobilePickController {
                 noMixBom.add(semiCode);
                 continue;
             }
-            double base = mixBomService.demandBase(toLong(wo.get("行id")), mixBom, planned, num(b.get("用量")));
+            double base = mixBomService.demandBase(toLong(wo.get("行id")), mixBom, productionQty, num(b.get("用量")));
             String mixNo = mixBom.docNo();
             String mixLabel = "生产领料·混料物料清单 " + mixNo;
             mix = createPickDoc(wo, semiCode, str(b.get("物料名")),

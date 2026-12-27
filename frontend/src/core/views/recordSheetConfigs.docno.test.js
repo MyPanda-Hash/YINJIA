@@ -94,7 +94,7 @@ test('三条不比设计松的通用约束:三段跨度=grid 列数、编号格�
 // 「DT-2026-」/「10-0002」两行。设计原表 J2 本来也是 1 列,但那时纸面印的是 6 位受控表单号
 // (YJ-XS002),2026-10-29 起这一格改印 15 位的单据号 ⇒ 按原宽度必然折行。
 test('RD_DOM_TEST 销售端页 编号格加宽到「文件管理员」左边缘,单据号不再折行', () => {
-  const page = recordSheetConfigs.RD_DOM_TEST.pages.find((p) => p.title === '销售端-测试/检测申请表')
+  const page = recordSheetConfigs.RD_DOM_TEST.pages.find((p) => p.title === '销售端-测试申请单')
   assert.ok(page, '销售端页配置必须存在')
   const nCols = page.grid.length
   const h = page.head

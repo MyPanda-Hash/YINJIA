@@ -3,7 +3,7 @@
        外购、自制待检验目录共用纸面和行操作，后端按目录单号隔离两类采购记录。
        数据来源:检验单生单(暂收单→来料检验单)时按检验明细逐行生成,检测物料类别取自商品档案「所属类别」;
        数量=检验单送检数量+单位;批次号靠回填;每行带 检验单号 与 检验数据记录单号(数据挂靠键)。
-       行上动作:「完成」(校验挂靠单据已审批→已完成检验+是否合格)/「删除记录」(挂靠单据还在时拒绝)。
+       行上动作:「完成」校验两张关联单据已审批；「删除记录」只移除失去挂靠的目录行。
        2026-12-02 用户口径:「合不合格用标准库来维护。可以增加,并且是必填才能完成。」
        ⇒ 「是否合格」= 标准库字段(yj_field.data_type=标准库 + dict_sql=qc.catalog_result),
          候选在弹窗里的「⧉ 标准库维护」增删;未选不能完成(前端挡一次,服务端 QcCatalogService 再挡一次)。
@@ -101,15 +101,21 @@
             </td>
             <!-- 行操作:完成检验 / 删除记录。取消完成在对应的检验数据汇总表中。 -->
             <td class="c-op no-print">
-              <span
-                class="cs-act"
-                :class="{ disabled: row[K.STATUS] === QC_STATUS_DONE || !row[K.INSP] || !row[K.REC] || !!deadOfRow(row) }"
-                :title="row[K.STATUS] === QC_STATUS_DONE
-                  ? tt('该行已完成检验')
-                  : (deadOfRow(row) ? deadReason(row) : tt('完成检验（需关联的检验单与检验数据记录都已审批）'))"
-                @click.stop="openComplete(row)"
-              >{{ tt('完成检验') }}</span>
-              <span class="cs-act danger" :title="tt('删除该目录记录（需先删除挂靠的检验单与检验数据记录）')" @click.stop="doDelete(row)">✕</span>
+              <div class="cs-actions">
+                <button
+                  type="button" class="cs-act"
+                  :class="{ disabled: row[K.STATUS] === QC_STATUS_DONE || !row[K.INSP] || !row[K.REC] || !!deadOfRow(row) }"
+                  :title="row[K.STATUS] === QC_STATUS_DONE
+                    ? tt('该行已完成检验')
+                    : (deadOfRow(row) ? deadReason(row) : tt('完成检验（需关联的检验单与检验数据记录都已审批）'))"
+                  @click.stop="openComplete(row)"
+                >{{ tt('完成检验') }}</button>
+                <button
+                  type="button" class="cs-act danger"
+                  :title="tt('删除目录记录')" :aria-label="tt('删除目录记录')"
+                  @click.stop="doDelete(row)"
+                >✕</button>
+              </div>
               <!-- 挂靠单据已作废:行上常驻一句原因(不只藏 tooltip),点它看完整说明 -->
               <div v-if="deadOfRow(row)" class="cs-dead-note" :title="deadReason(row)" @click.stop="showDeadReason(row)">
                 ⚠ {{ tt('挂靠单据已作废，无法完成') }}
@@ -163,7 +169,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
@@ -394,12 +400,15 @@ async function callCatalog(buttonName, payload) {
 }
 
 async function doDelete(row) {
-  const dead = deadOfRow(row)
+  // 同一检验单下可能有多个批次，确认时展示当前明细；提交仍只认真实目录行 id。
+  const target = [row[K.MAT] || row[K.CODE], row[K.BATCH], inspectionLabel(row), row[K.REC]]
+    .filter(Boolean).join(' · ')
+  const prompt = deadOfRow(row)
+    ? tt('该行挂靠的单据已作废，删除本目录记录不会影响已保留的检验单/检验数据记录。确定删除吗？')
+    : tt('检验单和检验数据记录都有效时，不能删除目录行。确定只删除本行吗？')
   try {
     await ElMessageBox.confirm(
-      dead
-        ? tt('该行挂靠的单据已作废，删除本目录记录不会影响已保留的检验单/检验数据记录。确定删除吗？')
-        : tt('删除该目录记录前，需先删除挂靠的检验单与检验数据记录。确定删除吗？'),
+      h('div', [h('strong', target), h('div', prompt)]),
       tt('删除目录记录'),
       { confirmButtonText: tt('确定'), cancelButtonText: tt('取消'), type: 'warning' },
     )
@@ -577,13 +586,21 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
 .c-ok { width: 72px; text-align: center; }
 .c-no { width: 172px; }
 .c-op { width: 122px; text-align: center; }
-/* 操作列表头:无内容 → 无框无底色(用户口径:把没数据的空框去掉),仍占列以稳住固定布局 */
+/* 两份目录都把行操作固定在滚动区右端，窄屏无需先横滚到末列。 */
+.cs-table .c-op {
+  position: sticky;
+  right: 0;
+  box-shadow: -1px 0 #9a9a9a;
+}
+.cs-table td.c-op { z-index: 1; }
 .cs-table th.c-op-plain {
+  z-index: 4;
   border: none;
-  background: transparent;
+  background: #fff;
 }
 .cs-status-tag {
-  display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 12px; line-height: 18px; white-space: nowrap;
+  display: inline-block; padding: 1px 7px; border-radius: 9px; font-size: 12px; line-height: 18px;
+  max-width: 100%; word-break: normal; overflow-wrap: anywhere;
 }
 .cs-status-tag.doing { background: #eaf4fe; color: #1677ff; border: 1px solid #b9dcff; }
 .cs-status-tag.done { background: #e8f7ee; color: #1a7f37; border: 1px solid #b7e3c6; }
@@ -593,12 +610,14 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
 .cs-no-text.is-approved { color: #1f5fa8; font-weight: 600; }
 .cs-link { flex: none; cursor: pointer; font-size: 12px; opacity: 0.45; }
 .cs-link:hover { opacity: 1; }
+.cs-actions { display: flex; justify-content: center; align-items: center; gap: 3px; }
 .cs-act {
-  display: inline-block; margin: 0 2px; padding: 0 6px; border-radius: 3px; font-size: 12px;
+  padding: 0 4px; border-radius: 3px; font-family: inherit; font-size: 11.5px;
+  word-break: normal; overflow-wrap: anywhere;
   line-height: 20px; cursor: pointer; color: #1c4f8a; background: #f4f9ff; border: 1px solid #8fb4e0;
 }
 .cs-act:hover { background: #e8f2ff; }
-.cs-act.danger { color: #c0392b; background: #fff5f5; border-color: #f0b4ae; }
+.cs-act.danger { flex: 0 0 24px; color: #c0392b; background: #fff5f5; border-color: #f0b4ae; }
 .cs-act.disabled { opacity: 0.45; cursor: not-allowed; }
 /* 挂靠单据已作废(2026-12-11):行上红标 + 常驻一句原因(见用户口径「需要存在提示,说明是什么原因」) */
 .cs-dead-tag {
@@ -606,14 +625,14 @@ defineExpose({ exportCatalogExcel, applyLocate, clearLocate })
   color: #c0392b; background: #fdecea; border: 1px solid #f0b4ae;
 }
 .cs-dead-note {
-  margin-top: 2px; font-size: 11px; line-height: 14px; color: #c0392b; cursor: help; word-break: break-all;
+  margin-top: 2px; font-size: 11px; line-height: 14px; color: #c0392b; cursor: help;
+  word-break: normal; overflow-wrap: anywhere; text-wrap: balance;
 }
 .cs-dead-note:hover { text-decoration: underline; }
 .csd-dead-warn {
   margin: 0 0 10px; padding: 6px 10px; font-size: 12.5px; line-height: 1.6;
   color: #c0392b; background: #fdf3f2; border: 1px solid #f0b4ae; border-radius: 4px;
 }
-.c-op .cs-act { margin: 1px 1px; padding: 0 4px; font-size: 11.5px; }
 /* ═══ 脚注(原表第16行 + 只读说明) ═══ */
 .cs-note {
   border-top: 1px solid #8a8a8a; padding: 6px 12px; background: #f7fbff; color: #5a6b7d; font-size: 12.5px;

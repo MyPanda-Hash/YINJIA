@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs'
 import { parse, compileScript } from 'vue/compiler-sfc'
 import {
   toMixRows, mixProgress, applyConfirm, buildScanPayload, buildSaveDocPayload,
-  checkScaleReading, scaleReadingOf, scaleQty,
+  scaleQty,
 } from './mixScan.js'
-import { changedLoad, draftLimit, mixDraftKey, reweighState } from './mixWeighing.js'
+import { draftLimit, mixDraftKey, reweighState } from './mixWeighing.js'
 import { fmtWeight } from './mobileWeight.js'
 import en from '../i18n/locales/en.js'
 import ja from '../i18n/locales/ja.js'
@@ -64,22 +64,6 @@ test('HP-08 按 kg 核对，写入原单位 g 的增量、计划与前次实投'
   assert.equal(body.实际用量, 2049.1444)
   assert.equal(body.前次实投, 10000)
   assert.equal(body.计划用量, 12049.1444)
-})
-
-test('卸秤后可再称同重的下一份，旧样本、报警和未变化的读数不重复记录', () => {
-  const previous = { value: 10, at: new Date(10_000) }
-  const next = { value: 10, at: new Date(11_000) }
-  assert.equal(changedLoad(previous, next), false)
-  assert.equal(changedLoad(previous, { ...next, value: 0 }), true)
-  assert.equal(changedLoad(previous, { ...next, value: 14.8428 }), true)
-  assert.equal(changedLoad(previous, { ...previous, value: 14.8428 }), false)
-  assert.equal(changedLoad(previous, null), false)
-  assert.equal(scaleReadingOf({ points: [{ name: '温度', valueNum: 32, unit: '℃' }] }), null)
-  for (const status of ['alarm', 'stale']) {
-    const reading = scaleReadingOf({ points: [{ name: '重量', valueNum: 9, unit: 'kg', at: next.at, status }] })
-    assert.equal(changedLoad(previous, reading), false)
-    assert.equal(checkScaleReading(reading, reading, { now: 11_001 }).ok, false)
-  }
 })
 
 test('刷新同账套同工单行同锅才能取回已投料草稿的锅重，撤空后清掉', () => {

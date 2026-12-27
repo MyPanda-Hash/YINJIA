@@ -1012,7 +1012,7 @@ public class PanelConfigService {
      *  2026-09-09:本单自身标识字段(分组列/单据号列/日期列/主键列)永不参与带回——
      *  单据→单据参照(数据记录表→立项申请)同名标签会冲掉本单的单据编号/单据日期,
      *  保存时唯一性校验把本单当成重复单据而拒绝。 */
-    private List<Map<String, String>> buildRefMap(PanelRegistry.PanelDef def, PanelRegistry.FieldDef f) {
+    List<Map<String, String>> buildRefMap(PanelRegistry.PanelDef def, PanelRegistry.FieldDef f) {
         List<Map<String, String>> out = new ArrayList<>();
         if (def == null || f.refPanel() == null) return out;
         try {
@@ -2065,7 +2065,7 @@ public class PanelConfigService {
     }
 
     /** 列名 → 引用面板对应字段的中文标签(找不到则原样返回) */
-    private String refLabelOf(String refPanelCode, String colName) {
+    String refLabelOf(String refPanelCode, String colName) {
         if (colName == null || colName.isBlank()) return colName;
         try {
             PanelRegistry.PanelDef refDef = registry.panel(refPanelCode);
@@ -2299,10 +2299,13 @@ public class PanelConfigService {
             List<Object> args = new ArrayList<>();
             if (hasDocNo) args.add(no);
             if (hasLink) args.add(no);
+            args.add(p[0]);
             try {
                 for (Map<String, Object> r : jdbc.queryForList(
-                        "SELECT 单据编号 AS docNo, 单据日期 AS docDate FROM dbo." + table
-                                + " WHERE (" + where + ") ORDER BY 单据日期 DESC, id DESC", args.toArray())) {
+                        "SELECT 单据编号 AS docNo, 单据日期 AS docDate FROM dbo." + table + " r"
+                                + " WHERE (" + where + ") AND ISNULL(r.asp_cancel,'N')<>'Y'"
+                                + " AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=?"
+                                + " AND s.doc_no=r.单据编号 AND s.canceled='Y') ORDER BY 单据日期 DESC, id DESC", args.toArray())) {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("panelCode", p[0]);
                     m.put("panelName", panelDisplayName(p[0]));

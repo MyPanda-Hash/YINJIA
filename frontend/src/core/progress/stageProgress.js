@@ -42,15 +42,16 @@ function isOverdue(stage, today) {
 }
 
 /**
- * 抽取有效阶段(计划内容或旧版阶段标题非空),按阶段号升序。
+ * 默认取有计划内容或旧版标题的阶段。汇总表按实施计划纸面统计，另含只填日期或责任人的阶段。
  * @param {Object} planHead 实施计划单据表头
+ * @param {{includePartial?: boolean}} options 按纸面字段是否有值识别未填计划内容的阶段
  */
-export function pickStages(planHead) {
+export function pickStages(planHead, { includePartial = false } = {}) {
   if (!planHead) return []
   const out = []
   for (let no = 1; no <= MAX_STAGE; no += 1) {
     const content = text(planHead[`阶段${no}_计划内容`]) || text(planHead[`阶段${no}`])
-    if (!content) continue
+    if (!content && !(includePartial && hasPhaseContent(planHead, no))) continue
     out.push({
       no,
       content,

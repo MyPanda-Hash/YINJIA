@@ -41,11 +41,11 @@ public class MessageService {
     public static final String APPROVAL_APPROVED_INSPECTOR = "APPROVAL_APPROVED_INSPECTOR";
     /** 消息码:审批驳回 → **单据上的检验人**(同上) */
     public static final String APPROVAL_REJECTED_INSPECTOR = "APPROVAL_REJECTED_INSPECTOR";
-    /** 消息码:申请修改 → 管理员 */
+    /** 消息码:申请修改 → 当前审批人 */
     public static final String MODIFY_REQUESTED = "MODIFY_REQUESTED";
-    /** 消息码:申请删除 → 管理员 */
+    /** 消息码:申请删除 → 当前审批人 */
     public static final String DELETE_REQUESTED = "DELETE_REQUESTED";
-    /** 消息码:规格书检验项目及标准已改 → 关联出货检验计划表的经办人+管理员(核对一致性提醒) */
+    /** 消息码:规格书检验项目及标准已改 → 关联出货检验计划表的经办人(核对一致性提醒) */
     public static final String SPEC_ITEMS_CHANGED = "SPEC_ITEMS_CHANGED";
     /** 消息码:产品信息表申请修改 / 被弃审(会变质)→ 引用它的四文件责任人(核对数据提醒,2026-10-16 用户口径) */
     public static final String PRODINFO_CHANGED = "PRODINFO_CHANGED";
@@ -115,10 +115,12 @@ public class MessageService {
 
     private final JdbcTemplate jdbc;
     private final PanelRegistry registry;
+    private final ApprovalInbox inbox;
 
     public MessageService(JdbcTemplate jdbc, PanelRegistry registry) {
         this.jdbc = jdbc;
         this.registry = registry;
+        this.inbox = new ApprovalInbox(jdbc, registry, this::approvalNotifyTargets);
     }
 
     /** 面板显示名(供消息参数用;前端按面板译名再翻译一次) */
@@ -132,19 +134,14 @@ public class MessageService {
 
     // ==================== 收件人解析 ====================
 
-    /** 该面板的审批人:管理员 + 角色勾了 can_approve 的账号 */
-    public List<String> approversOf(String panelCode) {
-        Set<String> out = new LinkedHashSet<>(admins());
-        out.addAll(jdbc.queryForList(
-                "SELECT DISTINCT u.username FROM yj_user u JOIN yj_role_panel rp ON rp.role_id = u.role_id"
-                        + " WHERE rp.panel_code = ? AND rp.can_approve = 'Y'",
-                String.class, panelCode));
-        return new ArrayList<>(out);
+    List<ApprovalInbox.Task> approvalTasks(String user) {
+        return inbox.tasks(user);
     }
 
     /** 全部管理员账号 */
     public List<String> admins() {
-        return jdbc.queryForList("SELECT username FROM yj_user WHERE is_admin = 'Y'", String.class);
+        return jdbc.queryForList("SELECT username FROM yj_user WHERE is_admin='Y' AND ISNULL(enabled,1)=1"
+                + " AND ISNULL(asp_cancel,'N')<>'Y'", String.class);
     }
 
     /** 单据制单人(头表创建人 asp_user1);查不到返回空 */
@@ -230,9 +227,8 @@ public class MessageService {
 
     /** 便捷:按面板审批人发送(排除操作者自己) */
     public int sendToApprovers(String panelCode, String code, String docNo, Map<String, Object> params, String actor) {
-        List<String> configured = approvalNotifyTargets(panelCode);
-        List<String> targets = (configured.isEmpty() ? approversOf(panelCode) : configured)
-                .stream().filter((a) -> !a.equals(actor)).toList();
+        List<String> targets = inbox.recipients(panelCode, actor, APPROVAL_SUBMITTED.equals(code))
+                .stream().filter(a -> !AccountIdentity.same(a, actor)).toList();
         return send(targets, code, panelCode, docNo, params, actor);
     }
 
@@ -245,7 +241,7 @@ public class MessageService {
      * 「谁能审批」仍由 {@code yj_role_panel.can_approve} 决定,两者刻意分开:很多场景是
      * 「多人都能审,但只在某个人的消息里提醒」。
      *
-     * <p>没配(或配成空数组/解析失败)⇒ 维持原口径:管理员 ∪ 该面板所有 can_approve 角色的账号。
+     * <p>没配时按启用的审批角色发送，无人可处理才提醒管理员。
      *
      * @return 配置的账号列表;未配置返回空列表(调用方据此判断走哪条口径)
      */
@@ -282,7 +278,7 @@ public class MessageService {
     /**
      * 角色编码 → 账号(2026-11-17)。只取**启用且未作废**的账号。
      *
-     * <p>存在的理由:{@link #approversOf} 按**审批权**找人,而有些角色只需要**知情**
+     * <p>存在的理由:{@link #sendToApprovers} 按**审批权**找人,而有些角色只需要**知情**
      * (例:生产销售、仓库审核对「来料检验单审核自动生成的入库单/退料单草稿」)。
      * 角色编码取 {@code yj_role.role_code}(如 {@code scxs} 生产销售、{@code cksh} 仓库审核)。
      */
@@ -374,22 +370,75 @@ public class MessageService {
 
     // ==================== 查询与已读 ====================
 
-    /** 未读数 */
+    /**
+     * 留痕与提醒分开。审批待办和未开发任务各有自己的实时入口，消息中心不重复亮灯；
+     * 结果和知会仍留在收件记录里，不改原有已读状态。业务角色变动后不再提示无权进入的单据。
+     */
+    private static final String MAILBOX = """
+            WITH inbox AS (
+              SELECT m.id,m.消息码,m.参数,m.面板编码,m.单据编号,m.已读,m.读取时间,m.创建时间,m.asp_user1,
+                CASE WHEN m.已读='N' AND ISNULL(s.canceled,'N')<>'Y' AND ISNULL(s.stopped,'N')<>'Y'
+                  AND ISNULL(s.erp_close_state,'') NOT IN ('H','D','Z')
+                  AND ROW_NUMBER() OVER(PARTITION BY m.消息码,m.面板编码,m.单据编号 ORDER BY m.id DESC)=1
+                  AND (
+                    (m.消息码 IN ('AUTO_DRAFT_TO_FILL','CHANGE_EFFECTIVE','APPROVAL_REJECTED','CHANGE_REJECTED','SIGNOFF_REJECTED')
+                       AND s.shr IS NULL AND ISNULL(s.pending,'N')<>'Y' AND ISNULL(s.archived,'N')<>'Y')
+                    OR (m.消息码='MODIFY_APPROVED' AND s.modify_state='Y' AND s.modify_req_by=m.收件人 AND ISNULL(s.pending,'N')<>'Y')
+                    OR (m.消息码='SIGNOFF_REQUESTED' AND EXISTS (SELECT 1 FROM yj_form_approval a
+                       WHERE a.panel_code=m.面板编码 AND a.form_no=m.单据编号 AND a.operator=m.收件人
+                         AND a.action='SIGNOFF' AND a.result='PENDING'))
+                    OR (m.消息码 IN ('TERM_REQUESTED','TERM_TO_ADMIN') AND EXISTS (SELECT 1 FROM yj_plan_term t
+                       WHERE t.panel_code=m.面板编码 AND t.doc_no=m.单据编号
+                         AND ((m.消息码='TERM_REQUESTED' AND t.state='P1') OR (m.消息码='TERM_TO_ADMIN' AND t.state='P2' AND u.is_admin='Y'))))
+                    OR (m.面板编码='RD_APPROVAL' AND m.消息码 IN ('LIAISON_ASSIGNED','OWNER_CONFIRMED')
+                       AND EXISTS (SELECT 1 FROM rd_approval h WHERE h.单据编号=m.单据编号 AND ISNULL(h.asp_cancel,'N')<>'Y'
+                         AND ((m.消息码='LIAISON_ASSIGNED' AND h.备用1=m.收件人 AND ISNULL(h.备用2,'')='')
+                             OR (m.消息码='OWNER_CONFIRMED' AND h.备用2=m.收件人 AND ISNULL(h.备用3,'')=''))))
+                    OR (m.消息码='LIAISON_ASSIGNED' AND m.面板编码='RD_DOM_TEST' AND EXISTS (SELECT 1 FROM rd_dom_test_head h
+                       WHERE h.单据编号=m.单据编号 AND h.测试负责人=m.收件人 AND ISNULL(h.asp_cancel,'N')<>'Y'))
+                    OR (m.消息码='SPEC_ASSIGNED' AND s.shr IS NULL AND ISNULL(s.pending,'N')<>'Y'
+                       AND EXISTS (SELECT 1 FROM rd_spec_assign a WHERE a.单据编号=m.单据编号 AND a.责任人=m.收件人 AND ISNULL(a.asp_cancel,'N')<>'Y'))
+                    OR (m.消息码 IN ('SPEC_DISPATCHED','PRODINFO_CHANGED') AND EXISTS (SELECT 1 FROM rd_dev_task d
+                       WHERE d.源单据号=m.单据编号 AND d.负责人=m.收件人 AND ISNULL(d.asp_cancel,'N')<>'Y'))
+                    OR (m.消息码='SPEC_ITEMS_CHANGED' AND EXISTS (SELECT 1 FROM rd_insp_plan_head h
+                       WHERE h.单据编号=m.单据编号 AND h.asp_user1=m.收件人 AND ISNULL(h.asp_cancel,'N')<>'Y'))
+                  ) THEN 1 ELSE 0 END AS 提醒
+              FROM yj_message m JOIN yj_user u ON u.username=m.收件人
+              LEFT JOIN yj_doc_status s ON s.panel_code=m.面板编码 AND s.doc_no=m.单据编号
+              WHERE m.收件人=? AND ISNULL(m.asp_cancel,'N')<>'Y' AND ISNULL(u.enabled,1)=1 AND ISNULL(u.asp_cancel,'N')<>'Y'
+                AND (u.is_admin='Y' OR ISNULL(m.面板编码,'')='' OR EXISTS
+                     (SELECT 1 FROM yj_role_panel rp WHERE rp.role_id=u.role_id AND rp.panel_code=m.面板编码
+                       AND ','+REPLACE(rp.perms,' ','')+',' LIKE '%,view,%'))
+            )
+            """;
+
     public int unreadCount(String user) {
-        Integer n = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM yj_message WHERE 收件人 = ? AND 已读 = 'N' AND ISNULL(asp_cancel,'N') <> 'Y'",
-                Integer.class, user);
-        return n == null ? 0 : n;
+        var rows = jdbc.queryForList(MAILBOX + "SELECT 面板编码,单据编号,提醒 FROM inbox WHERE 提醒=1", user);
+        return checkSources(rows);
     }
 
-    /** 消息列表(未读优先,再按时间倒序) */
+    private ApprovalInbox.Doc sourceOf(Map<String, Object> r) {
+        return new ApprovalInbox.Doc((String) r.get("面板编码"), (String) r.get("单据编号"));
+    }
+
+    private int checkSources(List<Map<String, Object>> rows) {
+        var candidates = rows.stream().filter(row -> Integer.valueOf(1).equals(row.get("提醒"))).toList();
+        var active = inbox.activeDocs(candidates.stream().map(this::sourceOf).toList());
+        int count = 0;
+        for (var row : candidates) {
+            if (active.contains(sourceOf(row))) count++;
+            else row.put("提醒", 0);
+        }
+        return count;
+    }
+
+    /** 当前任务排前面，历史记录仍可手动查阅。 */
     public List<Map<String, Object>> list(String user, boolean onlyUnread, int limit) {
-        String sql = "SELECT TOP " + Math.max(1, Math.min(limit, 500))
-                + " id, 消息码, 参数, 面板编码, 单据编号, 已读, 读取时间, 创建时间, asp_user1"
-                + " FROM yj_message WHERE 收件人 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
-                + (onlyUnread ? " AND 已读 = 'N'" : "")
-                + " ORDER BY CASE WHEN 已读 = 'N' THEN 0 ELSE 1 END, 创建时间 DESC";
+        String sql = MAILBOX + "SELECT TOP " + Math.max(1, Math.min(limit, 500))
+                + " * FROM inbox" + (onlyUnread ? " WHERE 已读 = 'N'" : "")
+                + " ORDER BY 提醒 DESC, 创建时间 DESC, id DESC";
         List<Map<String, Object>> rows = jdbc.queryForList(sql, user);
+        checkSources(rows);
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             Map<String, Object> m = new LinkedHashMap<>(r);

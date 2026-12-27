@@ -13,7 +13,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { scaleDeviceIdOf } from '../../business/mixScan.js'
 
 const vue = readFileSync(new URL('./MobileMixDoc.vue', import.meta.url), 'utf8')
 const scale = readFileSync(new URL('./useMixScale.js', import.meta.url), 'utf8')
@@ -30,6 +29,7 @@ test('页面没有可编辑的数量控件(不能手填)', () => {
 })
 
 test('实投重量是只读实时读数', () => {
+  assert.doesNotMatch(vue, /电子秤当前读数/, '不要把扫码时的重量留在顶部静态提示中')
   assert.match(vue, /data-test="mix-live-qty"/, '缺少实时读数容器')
   assert.match(vue, /liveQty > 0 \? fmtWeight\(liveQty, cur.单位\) : '—'/, '读数区按 kg 渲染 liveQty')
   const at = vue.indexOf('const liveQty = computed(')
@@ -67,36 +67,20 @@ test('电子秤 1 秒一抓(实时)', () => {
   assert.match(seg, /setInterval\(readScale, 1000\)/, '用户要的是实时读数,轮询间隔应为 1 秒')
 })
 
-test('先认准电子秤设备,再按 deviceId 取它的读数', () => {
-  // 后端 /dc/monitor 不带 deviceId 时取「排序第一台设备」,实测不是秤 ⇒ 必须自己找秤
-  const at = scale.indexOf('async function readScale()')
-  assert.ok(at > 0, '缺 readScale')
-  const seg = scale.slice(at, scale.indexOf('function isFresh()', at))
-  assert.match(seg, /scaleDeviceIdOf\(/, '必须用 scaleDeviceIdOf 找秤设备')
-  assert.match(seg, /params: \{ deviceId: scaleDeviceId\.value \}/, '取数要带 deviceId,否则永远读不到秤')
-
-  const dev = (id, type, name, code) => ({ id, type, name, code })
-  // 秤排在后面也要挑出来(实测设备表里第一台是「加工设备」)
-  assert.equal(scaleDeviceIdOf({
-    devices: [dev(7, '加工设备', '成型机 01', 'LW-001'), dev(1, '电子秤', '电子秤', 'DZ-001')],
-  }), 1, '要跳过排在前面的非秤设备')
-  // 只有名称能认出来,也认
-  assert.equal(scaleDeviceIdOf({ devices: [dev(3, '计量设备', '台车电子秤', 'X-9')] }), 3, '名称含「秤」也要认')
-  // 只有设备号像秤,也认(老数据 device_type 可能为空)
-  assert.equal(scaleDeviceIdOf({ devices: [dev(5, '', '', 'DZ-007')] }), 5, 'DZ- 前缀是兜底识别')
-  // 一台秤都没有:返回 null,页面退回默认 payload(不报错、不编数)
-  assert.equal(scaleDeviceIdOf({ devices: [dev(7, '加工设备', '成型机 01', 'LW-001')] }), null)
-  assert.equal(scaleDeviceIdOf(null), null, '载荷缺失也不能抛')
+test('混料与复称共用专用称重接口，不请求整页设备、报警和流水', () => {
+  const semi = readFileSync(new URL('./MobileSemiPrintDoc.vue', import.meta.url), 'utf8')
+  assert.match(semi, /useMixScale\(computed\(\(\) => !!docNo.value && !piece.value\)\)/)
+  assert.match(scale, /request\.get\('\/dc\/scale'/)
+  assert.doesNotMatch(scale, /\/dc\/monitor/)
+  assert.match(semi, /if \(!snapshot \|\| !canAppend.value\) return/)
+  assert.match(vue, /if \(!snapshot\) return/)
+  assert.match(semi, /markUsed\(snapshot\)/)
 })
 
 test('新增文案 en / ja 都有译名', () => {
   const keys = [
     '实时',
-    '未稳定',
-    '电子秤当前读数',
     '核对净重后记入本秤。',
-    '取不到秤读数:请把料放上台车电子秤(或检查秤与网关是否在线)',
-    '读数还在跳动,稳定后才可确认',
     '请扫描配方原料或可替代料，重量由电子秤实时读取。',
     '同一物料可分次称重，每次只称新增的净重。',
     '未达标物料 {n} 项。少投请补称，多投请撤回上一秤。',
@@ -105,6 +89,10 @@ test('新增文案 en / ja 都有译名', () => {
     assert.ok(vue.includes(k), `页面上应出现文案「${k}」`)
     assert.ok(en.includes(`'${k}'`), `en.js 缺译名:${k}`)
     assert.ok(ja.includes(`'${k}'`), `ja.js 缺译名:${k}`)
+  }
+  for (const [, k] of scale.matchAll(/tt\('([^']+)'\)/g)) {
+    assert.ok(en.includes(`'${k}'`), `en.js 缺读秤译名:${k}`)
+    assert.ok(ja.includes(`'${k}'`), `ja.js 缺读秤译名:${k}`)
   }
 })
 

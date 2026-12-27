@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import english from '../../i18n/locales/en.js'
+import japanese from '../../i18n/locales/ja.js'
 import {
   STEP_STATE, currentStepOf, docMetaOf, filterFlowRows, flowKpisOf, flowStatusOf, flowStepsOf,
   nextStepOf, stateLabelOf, stepStateOf,
@@ -48,6 +50,38 @@ test('① 5 步 = 产品信息表 + 4 张文件，顺序与后端 nodes 一致',
     ['产品信息表', '规格书', '烧结工艺清单', '组装工艺清单', '出货检验计划表'])
   assert.equal(steps[0].docNo, 'CP-A-1', '第一步的单号取产品信息表的单据编号')
   assert.equal(steps[1].docNo, 'S-1')
+})
+
+test('整单等待审批时，产品信息表下仍显示本单有效的 BOM 审核人和时间，保持五步进度', () => {
+  const product = row('A-1', '甲', '审批中', ZERO, {
+    actor: '填写人甲', submitBy: '提交人乙', pending: true,
+    bomApproval: { state: 'APPROVED', operator: '审核人丙', time: '2026-12-26 13:30:45' },
+  })
+  const steps = flowStepsOf(product)
+  assert.deepEqual(steps[0].bomApproval, { label: '已审批', tone: 'done', operator: '审核人丙', at: '2026-12-26 13:30' })
+  assert.equal(steps[0].pending, true)
+  assert.equal(steps[0].approveBy, '')
+  assert.equal(steps.filter(s => s.bomApproval).length, 1)
+  assert.equal(currentStepOf(steps).text, '1/5')
+  assert.equal(flowStatusOf(product), 'none')
+})
+
+test('未签认、变更和读取失败时不保留历史签名，专项状态不影响已完成筛选', () => {
+  for (const [state, label] of [['PENDING', '待审批'], ['CHANGED', '需重审'], ['EMPTY', '待填写'], [null, '加载失败']]) {
+    const product = row('B-1', '乙', '已归档', FULL, {
+      approveBy: '整单审核人', bomApproval: state && { state, operator: '旧签名', time: '2026-12-26 13:30' },
+    })
+    const [head] = flowStepsOf(product)
+    assert.equal(head.bomApproval.label, label)
+    assert.equal(head.bomApproval.operator, '')
+    assert.equal(head.bomApproval.at, '')
+    assert.equal(head.approveBy, '整单审核人')
+    assert.deepEqual(filterFlowRows([product], '', true), [])
+  }
+  for (const lang of [english, japanese]) {
+    for (const key of ['展开行可查看五步进度和规格与BOM审批', '规格与BOM审批', 'BOM审核人', '审批时间',
+      '已审批', '待审批', '需重审', '待填写', '加载失败', '等待审批']) assert.ok(lang.biz[key], key)
+  }
 })
 
 test('② 步骤态三档：已完成 / 已建单未完成 / 未开始', () => {

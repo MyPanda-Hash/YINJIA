@@ -8,15 +8,31 @@
  * 【数据来源，不另立口径】
  *   GET /px/rdDevOverview 的 `products`（与「产品文件列表 · 流程全览」「项目进度查询 · 开发产品」
  *   同一份事实）：每行 = 一个产品，含
- *     · 产品信息表那一步：`单据编号` / `state`
+ *     · 产品信息表那一步：`单据编号` / `state` / `bomApproval`（独立的规格与BOM签认）
  *     · `nodes`：4 张文件（规格书 / 烧结工艺清单 / 组装工艺清单 / 出货检验计划表），
  *       每个节点 {panel,label,docNo,state,done,reaudited}
  *     · `doneCount` / `allDone`
  *   本模块只做**判定与分组**（KPI、步骤态、下一步），不发请求、不碰 Vue，便于单测。
  */
 
+import { productBomSignature, productBomStateLabel } from '../views/productBomApproval.js'
+
 /** 步骤态三档（与 ProjectFlow 的时间轴同一套语义，便于两个页面看起来是一家的） */
 export const STEP_STATE = { done: 'done', doing: 'doing', none: 'none' }
+
+/** 专项签认只挂在产品信息表下。整单审批人、填写人均不能代替 BOM 审核人。 */
+function bomApprovalOf(row) {
+  const status = row.bomApproval
+  const state = status?.state
+  const signature = productBomSignature(row['单据编号'], state, status)
+  return {
+    label: productBomStateLabel(state),
+    tone: state === 'APPROVED' ? STEP_STATE.done
+      : (state === 'PENDING' || state === 'CHANGED' ? STEP_STATE.doing : STEP_STATE.none),
+    operator: signature?.name || '',
+    at: signature ? String(status.time || '').slice(0, 16) : '',
+  }
+}
 
 /** 单个文件节点的步骤态：已完成 > 已建单未完成 > 未开始 */
 export function stepStateOf(node) {
@@ -83,6 +99,7 @@ export function flowStepsOf(row) {
     // 2026-11-23 用户口径：「提交的单据，应该是要和立项申请表一样，可以再展开查看到
     //   谁提交了单据等待审批中，谁审批通过了」⇒ 产品信息表这一步也带提交/审批信息
     ...approvalOf(row),
+    bomApproval: bomApprovalOf(row),
     state: String(row.state || ''),
     tone: String(row.state || '') === '已归档' ? STEP_STATE.done
       : (String(row.state || '').trim() && String(row.state) !== '草稿' ? STEP_STATE.doing : STEP_STATE.none),
@@ -119,13 +136,13 @@ export function flowStepsOf(row) {
  *   <li>还没提交：空串（步骤行已经写了「未开始」）</li>
  * </ul>
  */
-export function approvalLineOf(step) {
+export function approvalLineOf(step, translate = (text) => text) {
   if (!step) return ''
   const join = (who, at) => [who, at].filter(Boolean).join(' ')
   const parts = []
-  if (step.submitBy || step.submitAt) parts.push(`提交 ${join(step.submitBy, step.submitAt)}`.trim())
-  if (step.approveBy || step.approveAt) parts.push(`审批通过 ${join(step.approveBy, step.approveAt)}`.trim())
-  else if (step.pending) parts.push('等待审批')
+  if (step.submitBy || step.submitAt) parts.push(`${translate('提交')} ${join(step.submitBy, step.submitAt)}`.trim())
+  if (step.approveBy || step.approveAt) parts.push(`${translate('审批通过')} ${join(step.approveBy, step.approveAt)}`.trim())
+  else if (step.pending) parts.push(translate('等待审批'))
   return parts.join(' · ')
 }
 

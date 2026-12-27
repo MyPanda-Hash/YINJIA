@@ -101,9 +101,12 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
-import { usePanelRuntime } from '@core/panel-runtime'
+import { useAppContext, usePanelRuntime } from '@core/panel-runtime'
+import { canViewPanel } from '@core/auth/panelAccess'
+import { referenceColumnsForRows } from '@core/ref/refColumns'
 
 const engine = usePanelRuntime()
+const { user } = useAppContext()
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -138,6 +141,7 @@ async function searchLeft() {
   try {
     leftCols.value = await engine.refColumns(props.field)
     const list = await engine.queryRefRows(props.field, { keyword: leftKeyword.value, row: null })
+    if (!canViewPanel(user, props.field.refPanel)) leftCols.value = referenceColumnsForRows(leftCols.value, list)
     // markRaw 必须在进入响应式之前打在原始行对象上(与 RefPickDialog 同款,避免大表深度代理)
     for (let i = 0; i < list.length; i++) list[i].__rk = String(i)
     leftRows.value = list
@@ -174,7 +178,7 @@ async function searchRight() {
   try {
     // 与汇总表/列表同一份真源:面板列表接口(返回 {list:[...]})
     const res = await engine.queryFormDataList({
-      panelCode: props.rightPanel,
+      panelCode: props.rightPanel, reference: true,
       keyword: rightKeyword.value,
       condition: {},
       pageNo: 1,

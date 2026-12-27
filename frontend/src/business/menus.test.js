@@ -48,8 +48,13 @@ test('样品组：两张单 + 进度页（外部-开发 / 外部-非开发 / 样
  * 2026-10-20 用户口径:「填完立项申请提交审批后不知道文件到哪个流程了……在项目管理里面加上一个项目流程管控,
  *   通过立项申请表的编号查流程走到哪里」。⇒ 项目管理组多一张只读盯单页 PROJECT_FLOW(排最后)。
  */
-test('项目管理组:立项申请 → 项目实施计划 → 项目控制列表 → 项目进度查询（2026-11-19 改名）', () => {
-  assert.deepEqual(leafCodes(group('rdProject')), ['RD_APPROVAL', 'RD_PLAN', 'RD_PROGRESS', 'PROJECT_FLOW'])
+test('项目管理组保留原有四个入口，项目汇总表复用立项申请的查看权', () => {
+  assert.deepEqual(leafCodes(group('rdProject')), ['RD_APPROVAL', 'RD_PLAN', 'RD_PROGRESS', 'PROJECT_FLOW', 'RD_APPROVAL'])
+  const summary = group('rdProject').children.find(c => c.code === 'rdProjectSummary')
+  assert.equal(summary.title, '项目汇总表')
+  assert.equal(summary.path, '/rd/projectSummary')
+  assert.deepEqual(filterMenuTree([summary], ['RD_PLAN', 'PROJECT_FLOW'], false), [])
+  assert.deepEqual(filterMenuTree([summary], ['RD_APPROVAL'], false), [summary])
   const flow = group('rdProject').children.find((c) => c.panelCode === 'PROJECT_FLOW')
   assert.equal(flow.title, '项目进度查询')   // 2026-11-19 销售问题汇总 P13：项目流程管控 → 项目进度查询
   assert.equal(flow.path, '/rd/projectFlow', '页面级虚拟面板走专用路由,不是 /panelx/list')
@@ -288,7 +293,7 @@ test('研发管理 30 个面板一个不少(含新增 项目流程管控 与两�
   //   ⇒ 合并两侧后：叶子项 34、去重面板仍 30（INSTR_SUMMARY 新码 +1，测试申请汇总表复用不增）。
   // 2026-12-10：实验室使用记录表下新增「设备使用汇总表」EQUIP_SUMMARY（页面级虚拟面板）
   //   ⇒ 叶子项 35、去重面板 31。
-  assert.equal(codes.length, 35, '叶子项 35 个，加标水配置记录汇总表沿用原单权限')
+  assert.equal(codes.length, 36, '叶子项 36 个，项目汇总表沿用立项申请权限')
   assert.equal(new Set(codes).size, 30, '去重后 30 张面板（+ RD_SELFMADE + INSTR_SUMMARY + EQUIP_SUMMARY）')
   assert.ok(codes.includes('RD_SELFMADE'), '自制料面板必须登记面板码（权限矩阵同源）')
   assert.ok(codes.includes('RD_SAMPLE_EXT'), '样品进度跟踪复用 RD_SAMPLE_EXT 的权限')
@@ -366,18 +371,18 @@ test('手机扫码:二级 = 生产扫码登记(原 4 项)+ 实验室记录手机
   //   (2026-12-06:「半成品打印」并入「扫码混料」不再单独占菜单 —— 混料提交后自动进那一单的称重/打标页)
   const prod = scan.children.find((c) => c.code === 'prodScanReg')
   assert.deepEqual((prod.children || []).map((c) => c.code),
-    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPickCreate', 'mobileOtherPick', 'mobileOtherRet',
+    ['mobilePickCreate', 'mobilePick', 'mobileReturn', 'mobileOtherPickCreate', 'mobileOtherPick', 'mobileOtherRet', 'mobileReceipt',
       'mobileMixScan', 'mobileMixConfirm', 'mobileMixQuery', 'mobileFrameLabel', 'mobileWoBomSheet', 'mobileSemiPick', 'mobileReport', 'mobileFinishPick', 'mobileFinishMove', 'mobileFinishLabel', 'printStation'])
   assert.deepEqual((prod.children || []).map((c) => c.panelCode),
-    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'MOBILE_OTHER_PICK_CREATE', 'MOBILE_OTHER_PICK', 'MOBILE_OTHER_RET',
+    ['MOBILE_PICK_CREATE', 'MOBILE_PICK', 'MOBILE_RETURN', 'MOBILE_OTHER_PICK_CREATE', 'MOBILE_OTHER_PICK', 'MOBILE_OTHER_RET', 'MOBILE_RECEIPT',
       'MIX_SCAN', 'MOBILE_MIX_CONFIRM', 'MOBILE_MIX_QUERY', 'MOBILE_FRAME_LABEL', 'MOBILE_WO_BOM_SHEET', 'SEMI_PICK', 'MOBILE_REPORT', 'FINISH_PICK', 'FINISH_MOVE', 'FINISH_LABEL', 'PRINT_STATION'])
   assert.deepEqual((prod.children || []).map((c) => c.title),
-    ['生产领料申请', '仓库发料', '生产退料', '其他领料申请', '其他领料', '其他退料',
+    ['生产领料申请', '仓库发料', '生产退料', '其他领料申请', '其他领料', '其他退料', '仓库收货确认',
       '扫码混料', '混料完成确认', '混料记录扫码', '灌料打标', '工单物料表', '半成品领料', '工序报工', '成品扫码出库', '扫码调拨仓位', '成品打码', '自动打印'])
   assert.deepEqual((prod.children || []).map((c) => c.path), [
     '/panelx/list/MOBILE_PICK_CREATE', '/panelx/list/MOBILE_PICK', '/panelx/list/MOBILE_RETURN',
     '/panelx/list/MOBILE_OTHER_PICK_CREATE', '/panelx/list/MOBILE_OTHER_PICK', '/panelx/list/MOBILE_OTHER_RET',
-    '/panelx/list/MOBILE_MIX_SCAN',
+    '/panelx/list/MOBILE_RECEIPT', '/panelx/list/MOBILE_MIX_SCAN',
     '/panelx/list/MOBILE_MIX_CONFIRM', '/panelx/list/MOBILE_MIX_QUERY',
     '/panelx/list/MOBILE_FRAME_LABEL', '/panelx/list/MOBILE_WO_BOM_SHEET',
     '/panelx/list/MOBILE_SEMI_PICK',
@@ -961,9 +966,11 @@ test('成型检验单 / 切炭检验单 / 成品检验规范 已下架:菜单树
       'QC_OQC_REPORT', 'QC_LINE_PATROL'])
   // 2026-11-24 用户口径「表观就转向不合格处理(成品)」⇒ 质量单据组 7 → 8 张(不合格品处理单(成品) QC_BHCP)
   // 2026-12-08 用户口径「帮我将当前的不合格处理单移动到质量单据中」⇒ 来料处理单从「来料品质」并进来,8 → 9 张
-  assert.equal((group('qcDoc').children || []).length, 9)
+  const testSheet = group('qcDoc').children.find(c => c.code === 'qcMaterialTest')
+  assert.equal(testSheet.title, '委托测试单')
+  assert.equal(testSheet.path, '/panelx/list/QC_MATERIAL_TEST')
   assert.deepEqual((group('qcDoc').children || []).map((c) => c.panelCode),
-    ['QC_BHG', 'QC_BHC', 'QC_BHCP', 'QC_BHZ', 'QC_JJF', 'QC_SCP', 'QC_LYB', 'QC_SCY', 'QC_TC_IN'])
+    ['QC_BHG', 'QC_BHC', 'QC_BHCP', 'QC_BHZ', 'QC_JJF', 'QC_SCP', 'QC_MATERIAL_TEST', 'QC_LYB', 'QC_SCY', 'QC_TC_IN'])
   assert.ok((group('qcDoc').children || []).some((c) => c.panelCode === 'QC_BHCP'), '质量单据组应有「不合格品处理单(成品)」')
 })
 
@@ -1011,8 +1018,7 @@ test('手机扫码:生产扫码登记里有「扫码混料」入口(MIX_SCAN)', 
   assert.equal(mix.title, '扫码混料')
   assert.equal(mix.panelCode, 'MIX_SCAN', '扫码混料应挂页面级面板码 MIX_SCAN')
   assert.equal(mix.path, '/panelx/list/MOBILE_MIX_SCAN')
-  // 顺序:紧跟「其他退料」之后(混料是首道工序,与其他扫码登记同属现场作业页)
   const codes = (reg.children || []).map((c) => c.code)
-  assert.equal(codes.indexOf('mobileMixScan'), codes.indexOf('mobileOtherRet') + 1,
-    '扫码混料应紧跟其他退料')
+  assert.equal(codes.indexOf('mobileReceipt'), codes.indexOf('mobileOtherRet') + 1)
+  assert.equal(codes.indexOf('mobileMixScan'), codes.indexOf('mobileReceipt') + 1)
 })

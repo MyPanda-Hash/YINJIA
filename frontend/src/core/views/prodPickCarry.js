@@ -24,13 +24,24 @@ export function overallSizeText(row) {
   return size ? '产品整体尺寸：' + size : ''
 }
 
-function overallDimensions(row) {
+function overallDimensions(row, label = name => name) {
   const parts = []
   for (const name of ['外径', '内径', '长度']) {
     const value = norm(row?.['整体' + name])
-    if (value) parts.push(name + ' ' + value)
+    if (value) parts.push(label(name) + ' ' + value)
   }
   return parts.join(' / ')
+}
+
+// 参照显示只翻译三格的标签，历史整串按原文显示。回填仍用原行，不把语言写进业务字段。
+export function displayOverallSize(row, label) {
+  return overallDimensions(row, label) || row?.产品整体尺寸 || ''
+}
+
+// 保留当前参照列在首位，让产品编号和尺寸在同一屏内可核对，不补回隐藏列。
+export function assemblyProductColumns(columns) {
+  const first = [columns[0], '产品编号', '产品整体尺寸'].filter(k => columns.includes(k))
+  return [...new Set([...first, ...columns])]
 }
 
 // 参照弹窗与选中回填共用同一行。保留历史整串，不修改其他参照共用的缓存。

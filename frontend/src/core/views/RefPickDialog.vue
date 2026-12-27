@@ -49,24 +49,29 @@
           </template>
         </el-table-column>
         <el-table-column v-else type="selection" width="45" reserve-selection />
-        <el-table-column v-for="c in displayColumns" :key="c" :prop="c" :label="tt(c)" min-width="110" show-overflow-tooltip>
+        <el-table-column v-for="c in displayColumns" :key="c" :prop="c" :label="tt(c)"
+          :min-width="assemblyProduct && c === '产品整体尺寸' ? 326 : 110" show-overflow-tooltip>
           <template v-if="c === '开发状态'" #default="{ row }">
             <span class="rpd-dev" :class="devTone(row['开发状态'])">{{ tt(row['开发状态']) }}</span>
+          </template>
+          <template v-else-if="assemblyProduct && c === '产品整体尺寸'" #default="{ row }">
+            {{ displayOverallSize(row, tt) }}
           </template>
         </el-table-column>
       </el-table>
       <!-- 大数据参照分页(2026-09-16):数据全量驻内存(keyword 过滤后),DOM 只渲染当前页 ——
            商品 3850 行×75 列全量渲染曾把弹窗冻住数十秒;形态对齐档案页(总数+每页条数+箭头+跳页) -->
-      <div v-if="total > PAGE_SIZES[0]" class="rpd-pager">
+      <div v-if="loadPage || total > PAGE_SIZES[0]" class="rpd-pager">
         <el-pagination
           small background
           v-model:page-size="pageSize"
-          layout="total, sizes, prev, next, jumper"
+          :layout="loadPage ? 'sizes, prev, pager, next, jumper' : 'total, sizes, prev, next, jumper'"
+          :pager-count="5"
           :page-sizes="PAGE_SIZES"
           :total="total"
           :current-page="page"
           @size-change="onSizeChange"
-          @current-change="(p) => (page = p)"
+          @update:current-page="changePage"
         />
       </div>
     </div>
@@ -83,10 +88,14 @@
 import { ref, computed, markRaw, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
-import { usePanelRuntime } from '@core/panel-runtime'
+import { useAppContext, usePanelRuntime } from '@core/panel-runtime'
+import { canViewPanel } from '@core/auth/panelAccess'
+import { referenceColumnsForRows } from '@core/ref/refColumns'
+import { assemblyProductColumns, displayOverallSize } from './prodPickCarry.js'
 import { tt } from '@/i18n'
 
 const engine = usePanelRuntime()
+const { user } = useAppContext()
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -102,6 +111,8 @@ const props = defineProps({
   row: { type: Object, default: null },
   // 传入数组时按参照编码保留完整记录，支持多次换关键词后一起导入。
   initialRows: { type: Array, default: null },
+  // 单选单据可按页查询，翻页清掉前一页的勾选。
+  loadPage: { type: Function, default: null },
   selectable: { type: Function, default: () => true },
   // 跳过「单据状态=已审核」候选过滤(2026-11-01,纸面单据关联单号专用):
   // 纸面单据(不合格报告/不合格品处理单等)表头 单据状态 是历史遗留列、MES 不维护,
@@ -138,11 +149,12 @@ const total = ref(0)
 
 // ── 大数据参照分页(2026-09-16):档案参照(商品 3850 行×75 列)此前全量渲染把弹窗冻住。
 // 数据全量驻内存(同档案页口径),DOM 只渲染当前页;行对象 markRaw 避免 ~29 万属性深度代理。
-const PAGE_SIZES = [50, 100, 200, 500]
+const PAGE_SIZES = props.loadPage ? [10, 20, 50, 100] : [50, 100, 200, 500]
 const pageSize = ref(PAGE_SIZES[0])
 const page = ref(1)
 const tableRef = ref(null)
 const pagedRows = computed(() => {
+  if (props.loadPage) return rows.value
   const s = (page.value - 1) * pageSize.value
   return rows.value.slice(s, s + pageSize.value)
 })
@@ -171,7 +183,16 @@ function onRowClick(row, column, event) {
   const isOn = selected.value.some((r) => r && r.__rk === row.__rk)
   tableRef.value?.toggleRowSelection(row, !isOn)
 }
-function onSizeChange() { page.value = 1 }
+let appliedKeyword = ''
+function changePage(p) {
+  if (page.value === p) return
+  if (props.loadPage) loadRows(p)
+  else page.value = p
+}
+function onSizeChange() {
+  if (props.loadPage) loadRows(1)
+  else page.value = 1
+}
 /** reserve-selection 的稳定行键:载入时按序分配(过滤/翻页后仍指向同一行对象) */
 function rowKeyOf(r) { return r.__rk }
 
@@ -179,7 +200,11 @@ function rowKeyOf(r) { return r.__rk }
 const DEV_PANEL_CODES = ['RD_MOLD_PROC', 'RD_X_SINTER', 'RD_ASM_PROC', 'RD_SPEC_DOC', 'RD_INSP_PLAN']
 const showDevStatus = computed(() => props.field?.refPanel === 'RD_PROD_INFO'
   && DEV_PANEL_CODES.includes(String(props.ownerPanel || '')))
-const displayColumns = computed(() => (showDevStatus.value ? [...columns.value, '开发状态'] : columns.value))
+const assemblyProduct = computed(() => showDevStatus.value && props.ownerPanel === 'RD_ASM_PROC')
+const displayColumns = computed(() => {
+  const cols = assemblyProduct.value ? assemblyProductColumns(columns.value) : columns.value
+  return showDevStatus.value ? [...cols, '开发状态'] : cols
+})
 function devTone(status) {
   return status === '已开发' ? 'done' : 'none'
 }
@@ -219,8 +244,14 @@ watch(() => props.modelValue, visible => {
   else queryVersion++
 }, { immediate: true, flush: 'post' })
 
-async function open() {
+function open() {
+  appliedKeyword = keyword.value
+  return loadRows(1)
+}
+
+async function loadRows(pageNo) {
   if (!props.field) return
+  page.value = pageNo
   const version = ++queryVersion
   loading.value = true
   tableRef.value?.clearSelection() // 重新查询后旧勾选(含跨页保留)整体作废
@@ -233,11 +264,17 @@ async function open() {
     const cols = await engine.refColumns(props.field)
     if (version !== queryVersion) return
     columns.value = cols
-    const list = await engine.queryRefRows(props.field, {
-      keyword: keyword.value, row: props.row, skipAuditFilter: props.skipAuditFilter,
-      devFilePanel: showDevStatus.value && (props.field.dataName || props.field.code || props.field.refField) === '产品编号' ? props.ownerPanel : '',
+    const limited = !canViewPanel(user, props.field.refPanel)
+    const result = props.loadPage && await props.loadPage({
+      panelCode: props.field.refPanel, keyword: appliedKeyword, pageNo, pageSize: pageSize.value,
+    })
+    const list = result ? result.list : await engine.queryRefRows(props.field, {
+      keyword: keyword.value, row: props.row, skipAuditFilter: props.skipAuditFilter, ownerPanel: props.ownerPanel,
+      devFilePanel: showDevStatus.value && (limited || (props.field.dataName || props.field.code || props.field.refField) === '产品编号')
+        ? props.ownerPanel : '',
     })
     if (version !== queryVersion) return
+    if (limited) columns.value = referenceColumnsForRows(cols, list)
     if (showDevStatus.value) {
       const codes = list.map((r) => r['产品编号']).filter((v) => v !== undefined && v !== null && v !== '')
       let devMap
@@ -253,8 +290,7 @@ async function open() {
     // markRaw 必须在进入响应式系统(rows.value 赋值)之前打在原始行对象上
     for (let i = 0; i < list.length; i++) { list[i].__rk = String(i); markRaw(list[i]) }
     rows.value = list
-    total.value = list.length
-    page.value = 1
+    total.value = Number(result?.totalSize ?? list.length)
   } catch (e) {
     if (version === queryVersion) {
       total.value = 0

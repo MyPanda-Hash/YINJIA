@@ -5,7 +5,6 @@ const powers = new Map([
 ])
 const power = unit => powers.get(String(unit ?? '').trim().toLowerCase())
 export const isGram = unit => power(unit) === -3
-export const kgPerUnit = unit => 10 ** (power(unit) ?? 0)
 export const weightUnit = unit => power(unit) == null ? unit : 'kg'
 
 // 原数量有四位小数。先按原精度转成整数再移动小数点，避免 12049.1444 g 显示成 12.0491 kg。

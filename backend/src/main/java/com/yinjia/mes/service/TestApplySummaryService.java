@@ -21,7 +21,7 @@ import java.util.Set;
  * 测试申请汇总面板,还可以点击跳转到对应的测试申请单」;补充确认:「内部和销售端放在同一张表里查询,
  * 按申请人分组,列按你拟的」。
  *
- * <p><b>数据源(2026-11-19 实测)</b>:「内部委托-测试申请单」「销售端-测试/检测申请表」<b>不是两张面板</b>,
+ * <p><b>数据源(2026-11-19 实测)</b>:「内部委托-测试申请单」「销售端-测试申请单」<b>不是两张面板</b>,
  * 而是同一张 {@code RD_DOM_TEST}(测试申请单)的三个页签中的前两个 —— 两张申请表共用行表
  * {@code rd_dom_test_detail},靠物理列 {@code [表区]} 分块({@code 内部申请} / {@code 外部申请},
  * 见 {@code tools/migrate-rd-test-apply.sql})。所以「合并查询」= 一张头表 + 一张行表,不需要 UNION。
@@ -100,15 +100,16 @@ public class TestApplySummaryService {
      *
      * @param from      日期起(YYYY-MM-DD;缺省 = 今天)
      * @param to        日期止(缺省 = 日期起;传反了按同一区间查,不报错)
+     * @param allDates true 时不限制单据日期，仍按原有权限和状态过滤
      * @param applicant 申请人(模糊)
      * @param status    单据状态(草稿/审批中/已审核/已作废/已中止;空或「全部」= 全部且排除已作废/已中止)
      * @param keyword   单据编号 / 申请人 / 样品 / 检测项目 / 备注 任一段
      * @return {@code {数据时间, 查询条件, 汇总, 按申请人:[{…, 单据明细:[…]}], 按单据:[{…, 明细:[…]}]}}
      */
-    public Map<String, Object> summary(String from, String to, String applicant, String status, String keyword) {
-        String f = nz(from).trim();
-        String t = nz(to).trim();
-        if (f.isEmpty()) f = LocalDate.now().toString();
+    public Map<String, Object> summary(String from, String to, String applicant, String status, String keyword, boolean allDates) {
+        String f = allDates ? "" : nz(from).trim();
+        String t = allDates ? "" : nz(to).trim();
+        if (!allDates && f.isEmpty()) f = LocalDate.now().toString();
         if (t.isEmpty()) t = f;
         if (f.compareTo(t) > 0) {                     // 传反了不报错:按同一区间查(与汇总表同族口径一致)
             String x = f;
@@ -135,6 +136,11 @@ public class TestApplySummaryService {
             rows = query(f, t, ap, st, kw, detailCols);
         }
 
+        // 不将截断的最后一张单或不完整的汇总作为真实统计展示。
+        if (rows.size() > MAX_ROWS) {
+            out.put("超出上限", true);
+            rows = List.of();
+        }
         List<Map<String, Object>> docs = foldDocs(rows);
         List<Map<String, Object>> groups = foldGroups(docs);
         out.put("按申请人", groups);
@@ -172,7 +178,7 @@ public class TestApplySummaryService {
         String feeExpr = feeExpr(headCols, detailCols);
 
         List<Object> args = new ArrayList<>();
-        StringBuilder sql = new StringBuilder("SELECT TOP ").append(MAX_ROWS)
+        StringBuilder sql = new StringBuilder("SELECT TOP ").append(MAX_ROWS + 1)
                 .append(" h.[单据编号] AS [单据编号], ").append(dateExpr).append(" AS [单据日期],")
                 .append(" ").append(typeExpr).append(" AS [申请类型],")
                 .append(" ").append(applicantExpr).append(" AS [申请人],")
@@ -190,10 +196,12 @@ public class TestApplySummaryService {
                 .append("   FROM dbo.[yj_doc_status] s")
                 .append("  WHERE s.[panel_code] = N'").append(PANEL_CODE).append("' AND s.[doc_no] = h.[单据编号]")
                 .append("  ORDER BY s.[id] DESC) ds")
-                .append(" WHERE ISNULL(h.[asp_cancel], N'N') <> N'Y'")
-                .append("   AND ").append(dateExpr).append(" >= ? AND ").append(dateExpr).append(" <= ?");
-        args.add(from);
-        args.add(to);
+                .append(" WHERE ISNULL(h.[asp_cancel], N'N') <> N'Y'");
+        if (!from.isEmpty()) {
+            sql.append(" AND ").append(dateExpr).append(" >= ? AND ").append(dateExpr).append(" <= ?");
+            args.add(from);
+            args.add(to);
+        }
 
         String st = nz(status).trim();
         if (!st.isEmpty() && !"全部".equals(st)) {

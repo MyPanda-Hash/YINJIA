@@ -4,8 +4,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   toSheetRows, planRemaining, sheetTotals, buildGeneratePayload, appendWorkOrders,
-  prioritizeWorkOrders, saveSheetDraft, resolveAssemblySheet,
+  prioritizeWorkOrders, saveSheetDraft, resolveAssemblySheet, resolveMixLine, mixRequestItem, mixQuantityError, pendingMixLines,
 } from './pickSheet.js'
+import { en, ja } from '../i18n/workOrderPickTrace.js'
+import { productionSettingsEn, productionSettingsJa } from '../i18n/productionSettings.js'
 
 function sheet() {
   return {
@@ -81,6 +83,80 @@ test('按接口给出的含超产比例上限请领，已达计划量仍有额�
   assert.deepEqual(buildGeneratePayload(rows, data).行, [{ 物料编码: 'A', 数量: 15, 行序: 1 }])
   rows[0].请领 = 16
   assert.equal(buildGeneratePayload(rows, data), null)
+})
+
+test('组装在计划余额内隐藏超产提示，上道折成品提高上限时只按服务端余额提交', () => {
+  for (const [incoming, limit] of [[0,330], [200,330], [300,330], [320,352], [340,374]]) {
+    const data = sheet()
+    data.请领依据 = { 允许超产比例: 10, 上道折成品: incoming, 按上道实绩: incoming > 300 }
+    Object.assign(data.行[0], { 总需求数量: 300, 待发数量: 20, 待审核数量: 10, 净已领数量: 70,
+      请领上限: limit, 剩余数量: limit - 100 })
+    const rows = toSheetRows(data)
+    assert.equal(planRemaining(rows[0]), 200)
+    rows[0].请领 = limit - 100
+    assert.equal(buildGeneratePayload(rows, data).行[0].数量, limit - 100)
+    rows[0].请领++
+    assert.equal(buildGeneratePayload(rows, data), null)
+  }
+})
+
+test('混料默认不传数量，调整后仅传成品数，上限随上道折成品数变化，重复开单沿用原单', () => {
+  const q = { woNo: 'GD-1', line: 1 }
+  const original = { ...q, kind: '混料' }
+  assert.deepEqual(mixRequestItem(q), original)
+  q.mix = { 排产数量: 300, 小数位数: 0, 允许超产比例: 10, 请领上限: 330, 请领生产数量: 300 }
+  assert.deepEqual(mixRequestItem(q), original)
+  q.mix.请领生产数量 = 330
+  assert.deepEqual(mixRequestItem(q), { ...original, 请领生产数量: 330 })
+  q.mix.请领生产数量 = 374
+  assert.equal(mixRequestItem(q), null)
+  Object.assign(q.mix, { 上道折成品: 340, 按上道实绩: true, 请领上限: 374 })
+  assert.deepEqual(mixRequestItem(q), { ...original, 请领生产数量: 374 })
+  q.mix.请领生产数量++
+  assert.equal(mixRequestItem(q), null)
+  q.mix.已开单 = true
+  assert.deepEqual(mixRequestItem(q), original)
+})
+
+test('混料上限读取中、读取失败、少领或精度无效时均不能悄悄按原计划生成', () => {
+  const q = { woNo: 'GD-1', line: 1, mix: { 排产数量: 300, 小数位数: 2, 请领上限: 330, 请领生产数量: 300.12 } }
+  assert.equal(mixRequestItem(q).请领生产数量, 300.12)
+  assert.equal(mixRequestItem({ ...q, loading: true }), null)
+  assert.equal(mixRequestItem({ ...q, error: '加载失败' }), null)
+  for (const qty of [null, undefined, NaN, 299.99, 300.123]) {
+    q.mix.请领生产数量 = qty
+    assert.ok(mixQuantityError(q.mix))
+    assert.equal(mixRequestItem(q), null)
+  }
+})
+
+test('混料不带行号的工单解析后合并重复扫码，保留调整数并按刷新后的上限重验', () => {
+  const q = { woNo: 'GD-1', line: 0 }
+  const saved = { woNo: 'GD-1', line: 1, mix: { 排产数量: 300, 请领生产数量: 374 } }
+  const other = { woNo: 'GD-1', line: 2 }
+  const basis = { 工单行号: 1, 排产数量: 300, 小数位数: 0, 请领上限: 330 }
+  assert.deepEqual(pendingMixLines([q, other]), [])
+  assert.deepEqual(pendingMixLines([q, saved, other]), [q])
+  const queue = resolveMixLine([q, saved, other], q, basis)
+  assert.deepEqual(queue, [q, other])
+  assert.equal(q.line, 1)
+  assert.equal(q.mix.请领生产数量, 374)
+  assert.equal(mixRequestItem(q), null)
+  assert.deepEqual(appendWorkOrders(queue, [{ woNo: 'gd-1', line: 0 }, other]), queue)
+})
+
+test('组装和混料只有超出原计划才显示比例和上道实绩，提示支持英日文', () => {
+  const src = readFileSync(new URL('../views/mobile/MobilePickCreate.vue', import.meta.url), 'utf8')
+  const hint = readFileSync(new URL('../views/mobile/PickRequestLimit.vue', import.meta.url), 'utf8')
+  assert.match(src, /PickRequestLimit v-if="sheetEditable && r\.请领 > planRemaining\(r\)"/)
+  assert.match(src, /PickRequestLimit v-if="q\.mix\.请领生产数量 > q\.mix\.排产数量"/)
+  assert.doesNotMatch(src, /tt\('允许超产比例'\)/)
+  assert.match(hint, /basis\?\.允许超产比例 != null/)
+  assert.match(hint, /v-if="basis\?\.按上道实绩"/)
+  for (const key of ['按上道实绩计算', '恢复原计划', '调整数量', '按成品数量请领', '超计划请领']) {
+    assert.ok(en[key] && ja[key], key)
+  }
+  assert.ok(productionSettingsEn.允许超产比例 && productionSettingsJa.允许超产比例)
 })
 
 test('工单总量已被占满或历史超额，当前可申请量为 0', () => {
@@ -173,7 +249,8 @@ test('已填数量随工单行切换，不串行；省略行号解析到同一�
 
 test('申请页只有混料走批量生成，组装逐单提交，明细只读且无仓库操作入口', () => {
   const src = readFileSync(new URL('../views/mobile/MobilePickCreate.vue', import.meta.url), 'utf8')
-  assert.match(src, /items: mixQueue\.value\.map\(.*kind: '混料'/)
+  assert.match(src, /mixQueue\.value\.map\(mixRequestItem\)/)
+  assert.match(src, /items: mixItems\.value/)
   assert.match(src, /assemblyQueue\.value\.shift\(\)/)
   assert.deepEqual([...src.matchAll(/request\.post\('([^']+)'/g)].map((m) => m[1]).sort(),
     ['/px/mobilePick/create/batch', '/px/mobilePick/generateBatch'])

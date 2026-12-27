@@ -34,6 +34,13 @@ test('没分格的列自动补 rowspan:2（否则表头两行会把它挤掉半�
   assert.equal(r.cols[1].rowspan, undefined, '有分格的列由分格占第一行，自己不再 rowspan')
 })
 
+test('关联单号及面板码不能被自定义模板改成文本录入格，显示名相同但键独立的普通列不受影响', () => {
+  const { cols } = parseLayout({ cols: [
+    { key: '数据记录面板' }, { key: ' 数据记录单号 ' }, { key: '自定义', label: '数据记录单号' },
+  ] })
+  assert.deepEqual(cols.map(c => c.key), ['自定义'])
+})
+
 test('JSON 写坏 → 退回内置列集，不抛错（标准库内容是人手改的）', () => {
   const r = parseLayout('{ cols: [ {key:"a"} ] }')
   assert.equal(r.ok, false)

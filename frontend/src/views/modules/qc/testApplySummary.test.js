@@ -7,7 +7,7 @@
  *   补充确认:「内部和销售端放在同一张表里查询,按申请人分组,列按你拟的」。
  *
  * 【数据源取证(2026-11-19,本机 + 生产库只读查询)】
- *   「内部委托-测试申请单」「销售端-测试/检测申请表」**不是两张面板**,而是同一张
+ *   「内部委托-测试申请单」「销售端-测试申请单」**不是两张面板**,而是同一张
  *   `RD_DOM_TEST`(测试申请单,yj_panel 实测存在)的三个页签中的前两个 ——
  *   两张申请表共用行表 `rd_dom_test_detail`,靠物理列 `[表区]` 分块
  *   (`内部申请` / `外部申请`,见 tools/migrate-rd-test-apply.sql)。
@@ -47,6 +47,32 @@ const EXPECTED_COLUMNS = [
   '单据日期', '单据编号', '申请人', '申请类型', '样品名称', '样品型号/规格',
   '样品数量', '检测项目', '检测项目数', '收费合计', '单据状态', '面板码',
 ]
+
+test('全部日期不带本周区间，仍保留申请人、状态、关键词及原有默认日期', () => {
+  assert.match(page, /value="all">{{ tt\('全部'\) }}/)
+  assert.match(page, /allDates \? \{ allDates: true \} : \{ from: range.value\[0\], to: range.value\[1\] \}/)
+  assert.match(pxCtl, /@RequestParam\(defaultValue = "false"\) boolean allDates/)
+  assert.match(svc, /if \(!allDates && f.isEmpty\(\)\) f = LocalDate.now/)
+  assert.match(svc, /if \(!from.isEmpty\(\)\) \{[^}]+args.add\(from\);[^}]+args.add\(to\);/)
+  assert.match(svc, /if \(rows.size\(\) > MAX_ROWS\)/)
+  assert.match(page, /if \(data.超出上限\)/)
+  assert.match(page, /if \(id !== queryId\) return/)
+})
+
+test('手工清空范围立即查全部，编辑未提交日期不改变已查出的导出区间', () => {
+  let searches = 0
+  const quick = { value: 'week' }
+  const onChange = new Function('quick', 'search', 'function onRangeChange' + between(page, 'function onRangeChange', 'let queryId') + '\nreturn onRangeChange')(quick, () => searches++)
+  onChange(['2026-12-01', '2026-12-25'])
+  assert.equal(quick.value, 'custom')
+  assert.equal(searches, 0)
+  onChange(null)
+  assert.equal(quick.value, 'all')
+  assert.equal(searches, 1)
+  const exportCode = between(page, 'async function exportExcel()', 'onMounted(')
+  assert.match(exportCode, /const \[s, e\] = appliedRange.value/)
+  assert.doesNotMatch(exportCode, /\bquick\.value|\brange\.value/)
+})
 
 test('① 后端只读接口:GET /api/px/testApplySummary + requirePanelView(RD_DOM_TEST)', () => {
   const hits = pxCtl.match(/@GetMapping\("\/testApplySummary"\)/g) || []

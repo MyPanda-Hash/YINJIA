@@ -3,25 +3,18 @@ package com.yinjia.mes.service;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
-import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Set;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 门户通知(移植自 light-mes 的三分类结构,数据源换成 HSDZ_MES):
- * - todo:未审核单据(yj_doc_status 有留痕但未审核)
- * - message:系统操作日志(s_log 最近记录)
- * - alarm:低库存预警(kucun 结余低于阈值)
- */
+/** 个人待办及通知。角标与明细必须走相同的账号、面板和当前节点过滤。 */
 @Service
 public class PortalNotificationService {
 
-    static final BigDecimal LOW_STOCK_THRESHOLD = new BigDecimal("100");
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final int LIST_LIMIT = 100;
 
@@ -29,102 +22,68 @@ public class PortalNotificationService {
     private final PanelRegistry registry;
     private final DevTaskService devTaskService;
 
-    public PortalNotificationService(JdbcTemplate jdbc, PanelRegistry registry, DevTaskService devTaskService) {
+    private final MessageService messages;
+    private final PanelPermissionService permissions;
+
+    public PortalNotificationService(JdbcTemplate jdbc, PanelRegistry registry, DevTaskService devTaskService,
+                                     MessageService messages, PanelPermissionService permissions) {
         this.jdbc = jdbc;
         this.registry = registry;
         this.devTaskService = devTaskService;
+        this.messages = messages;
+        this.permissions = permissions;
     }
 
     public Map<String, Integer> badge(String userName) {
         Map<String, Integer> result = new LinkedHashMap<>();
-        result.put("todo", todos(userName).size());
-        result.put("message", messages().size());
-        result.put("alarm", alarms().size());
+        var tasks = messages.approvalTasks(userName);
+        result.put("todo", tasks.size());
+        result.put("msg", messages.unreadCount(userName));
+        result.put("message", 0); // 历史操作日志全部为已读，不参与提示。
+        result.put("alarm", alarms(userName).size());
         result.put("dev", devTasks(userName).size());
         return result;
     }
 
     public List<Map<String, Object>> list(String userName, String type) {
         return switch (type == null ? "" : type) {
-            case "todo" -> todos(userName);
-            case "message" -> messages();
-            case "alarm" -> alarms();
+            case "todo" -> todos(messages.approvalTasks(userName));
+            case "message" -> messages(userName);
+            case "alarm" -> alarms(userName);
             case "dev" -> devTasks(userName);
             default -> List.of();
         };
     }
 
-    /** 待办:当前账号有权审批的面板上的待审单据(审批中/修改申请中/删除申请中),按审批权限过滤 */
-    private List<Map<String, Object>> todos(String userName) {
-        List<String> panels = approverPanels(userName);
-        if (panels.isEmpty()) return List.of();
-        List<Map<String, Object>> result = new ArrayList<>();
-        appendTodos(result, "pending", "待审批", "已提交", panels);
-        appendTodos(result, "modify", "待修改审批", "已申请修改", panels);
-        appendTodos(result, "delete", "待删除审批", "已申请删除", panels);
-        return result;
-    }
-
-    /** 按状态拼接待办(panels=["*"] 表示管理员不过滤) */
-    private void appendTodos(List<Map<String, Object>> out, String kind, String label, String verb, List<String> panels) {
-        String cond;
-        String by;
-        switch (kind) {
-            case "modify" -> { cond = "ISNULL(modify_state,'') = 'R'"; by = "modify_req_by"; }
-            case "delete" -> { cond = "ISNULL(deleting,'N') = 'Y'"; by = "delete_req_by"; }
-            default -> { cond = "ISNULL(pending,'N') = 'Y'"; by = "pending_by"; }
-        }
-        StringBuilder sql = new StringBuilder(
-                "SELECT TOP " + LIST_LIMIT + " panel_code, doc_no, " + by + " AS req_by, update_at"
-                        + " FROM yj_doc_status WHERE " + cond + " AND ISNULL(canceled,'N') <> 'Y'");
-        List<Object> args = new ArrayList<>();
-        if (!panels.contains("*")) {
-            sql.append(" AND panel_code IN (")
-                    .append(String.join(",", panels.stream().map(p -> "?").toList())).append(")");
-            args.addAll(panels);
-        }
-        sql.append(" ORDER BY update_at DESC");
-        List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
-        for (Map<String, Object> row : rows) {
-            String panelCode = String.valueOf(row.get("panel_code"));
-            String docNo = String.valueOf(row.get("doc_no"));
-            String panelName = panelName(panelCode);
-            Timestamp time = (Timestamp) row.get("update_at");
-            String submitter = row.get("req_by") == null ? "未知账号" : String.valueOf(row.get("req_by"));
-            Map<String, Object> item = base("todo:" + kind + ':' + panelCode + ':' + docNo, "todo",
-                    panelName + " " + docNo + " " + label, time,
-                    "提交人「" + submitter + "」" + verb + panelName + " " + docNo + ",等待当前账号审批。",
-                    panelCode, docNo);
+    private List<Map<String, Object>> todos(List<ApprovalInbox.Task> tasks) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (var task : tasks) {
+            String name = panelName(task.panel());
+            String submitter = text(task.submitter(), "未知账号");
+            String title = name + " " + task.no() + " " + task.label();
+            var item = base("todo:" + task.kind() + ':' + task.panel() + ':' + task.no(), "todo",
+                    title, task.at(), "提交人「" + submitter + "」：" + title, task.panel(), task.no());
+            item.put("panelName", name);
+            item.put("state", task.label());
             item.put("submitter", submitter);
             item.put("actionLabel", "去审批");
             out.add(item);
         }
+        return out;
     }
 
-    /** 审批权限面板:管理员=全部("*");普通用户=角色勾了审批的面板(can_approve='Y') */
-    private List<String> approverPanels(String userName) {
-        List<Integer> admin = jdbc.query(
-                "SELECT CASE WHEN is_admin = 'Y' THEN 1 ELSE 0 END FROM yj_user WHERE username = ?",
-                (rs, i) -> rs.getInt(1), userName);
-        if (!admin.isEmpty() && admin.get(0) == 1) return List.of("*");
-        return jdbc.query(
-                "SELECT rp.panel_code FROM yj_role_panel rp JOIN yj_user u ON u.role_id = rp.role_id"
-                        + " WHERE u.username = ? AND rp.can_approve = 'Y'",
-                (rs, i) -> rs.getString(1), userName);
-    }
-
-    /** 消息:HSDZ_MES 操作日志(s_log)最近记录 */
-    private List<Map<String, Object>> messages() {
+    /** 旧客户端仍读操作日志，限制为本人，不再返回全账套最近操作。 */
+    private List<Map<String, Object>> messages(String userName) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT TOP " + LIST_LIMIT + " ID, USERID, RQ, MODULENA, GN, REMARK, COMM"
-                        + " FROM s_log ORDER BY ID DESC");
+                        + " FROM s_log WHERE USERID = ? ORDER BY ID DESC", userName);
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             String module = text(row.get("MODULENA"), "系统");
             String gn = text(row.get("GN"), "");
             String remark = text(row.get("REMARK"), "");
             String comm = text(row.get("COMM"), "");
-            Timestamp time = (Timestamp) row.get("RQ");
+            Timestamp time = toTimestamp(row.get("RQ"));
             Map<String, Object> item = base("message:" + row.get("ID"), "message",
                     module + (gn.isBlank() ? "" : " · " + gn), time,
                     (comm.isBlank() ? "" : comm + " ") + "用户 " + text(row.get("USERID"), "-")
@@ -136,12 +95,15 @@ public class PortalNotificationService {
         return result;
     }
 
-    /** 预警:kucun 结余低于预警阈值 —— 行级预警数量优先(ISNULL(NULLIF(预警数量,0),50)),未设回退默认 50 */
-    private List<Map<String, Object>> alarms() {
+    /** 只提示已设置正数阈值且实际低于阈值的库存，未配置预警的批次不产生个人待办。 */
+    private List<Map<String, Object>> alarms(String userName) {
+        // 个人预警只提示明确负责预警配置的角色。超管的兜底操作权不代表要处理每条预警。
+        var stock = permissions.permsOf(userName).getOrDefault("STOCK_STATUS", Set.of());
+        if (!stock.contains("view") || !stock.contains(PanelPermissionService.PERM_WARN)) return List.of();
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT TOP " + LIST_LIMIT + " wzdm, ckdm, lot_no, yl, ISNULL(NULLIF([预警数量],0),50) AS thr FROM kucun"
+                "SELECT TOP " + LIST_LIMIT + " wzdm, ckdm, lot_no, yl, [预警数量] AS thr FROM kucun"
                         + " WHERE ISNULL(asp_cancel,'N') <> 'Y' AND yl IS NOT NULL"
-                        + " AND yl < ISNULL(NULLIF([预警数量],0),50)"
+                        + " AND [预警数量] > 0 AND yl < [预警数量]"
                         + " ORDER BY yl");
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> row : rows) {
@@ -155,18 +117,18 @@ public class PortalNotificationService {
             item.put("warehouse", warehouse);
             item.put("inventoryCode", code);
             item.put("quantity", row.get("yl"));
-            item.put("threshold", LOW_STOCK_THRESHOLD);
+            item.put("threshold", row.get("thr"));
             item.put("actionLabel", "查看库存");
             result.add(item);
         }
         return result;
     }
 
-    /** 产品开发:已下发且本面板仍未开发的产品(按用户可见面板过滤) */
+    /** 产品开发:仅本人被指派且可见的未开发产品。 */
     private List<Map<String, Object>> devTasks(String userName) {
-        List<String> panels = visiblePanels(userName);
+        Set<String> panels = permissions.isAdmin(userName) ? Set.of("*") : permissions.visiblePanels(userName);
         if (panels.isEmpty()) return List.of();
-        List<Map<String, Object>> rows = devTaskService.pendingFor(panels, LIST_LIMIT);
+        List<Map<String, Object>> rows = devTaskService.pendingFor(userName, panels, LIST_LIMIT);
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> r : rows) {
             String code = text(r.get("产品编号"), "-");
@@ -185,18 +147,6 @@ public class PortalNotificationService {
             result.add(item);
         }
         return result;
-    }
-
-    /** 可见面板:管理员=全部("*");普通用户=角色勾了 view 的面板 */
-    private List<String> visiblePanels(String userName) {
-        List<Integer> admin = jdbc.query(
-                "SELECT CASE WHEN is_admin = 'Y' THEN 1 ELSE 0 END FROM yj_user WHERE username = ?",
-                (rs, i) -> rs.getInt(1), userName);
-        if (!admin.isEmpty() && admin.get(0) == 1) return List.of("*");
-        return jdbc.query(
-                "SELECT rp.panel_code FROM yj_role_panel rp JOIN yj_user u ON u.role_id = rp.role_id"
-                        + " WHERE u.username = ? AND rp.perms LIKE '%view%'",
-                (rs, i) -> rs.getString(1), userName);
     }
 
     private Timestamp toTimestamp(Object v) {

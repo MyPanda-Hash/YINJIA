@@ -8,6 +8,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { orderedSheetRows, numberSheetRows } from './sheetRowOrder.js'
 import { readFileSync } from 'node:fs'
 import { ref } from 'vue'
 import { placePickedRows, isBlankSheetRow } from './libPlacement.js'
@@ -161,7 +162,7 @@ test('规格书插行后直接勾选两条重量，删除后重插仍在原处�
     '＋和×不能冒泡触发旧行的选中事件')
   // 在 Vue 响应式数组上运行组件的增删、勾选和分组函数，检验新增行的原始对象和代理能正确匹配。
   const methods = vue.match(/^function (?:rowsOf|subBatchFull|applySubBatch|addRow|removeRow|placeLibRows|designGroupRows)\([^]*?^}/gm)
-  const sheet = new Function('items', 'ref', 'placePickedRows', `
+  const sheet = new Function('items', 'ref', 'placePickedRows', 'orderedSheetRows', 'numberSheetRows', `
     const cfg = ref({}), groupBy = ref(null), libInsertRow = ref(null)
     const touch = () => items.value, emit = () => {}
     ${methods.join('\n')}
@@ -169,7 +170,7 @@ test('规格书插行后直接勾选两条重量，删除后重插仍在原处�
   `)
   const dt = { filterKey: '表区', filterVal: '检验要求', design: { groupCol: true } }
   const items = ref([尺寸('外径'), { 表区: '修订记录' }, 尺寸('长度'), { 表区: '检验要求', 检验项目: '强度' }])
-  const { addRow, removeRow, placeLibRows, designGroupRows } = sheet(items, ref, placePickedRows)
+  const { addRow, removeRow, placeLibRows, designGroupRows } = sheet(items, ref, placePickedRows, orderedSheetRows, numberSheetRows)
   const picked = ['表观-重量·炭棒干重', '表观-重量·出货重量']
   const insert = () => {
     placeLibRows(items.value, dt, picked.map(检验项目 => ({ 表区: '检验要求', 检验项目 })))

@@ -828,8 +828,8 @@ public class PxController {
     @PostMapping("/rdDev/annotate")
     @SuppressWarnings("unchecked")
     public ApiResult<Map<String, String>> rdDevAnnotate(@RequestBody Map<String, Object> body) {
-        perm.requirePanelView("RD_PROD_INFO");
         String panelCode = body.get("panelCode") == null ? "" : String.valueOf(body.get("panelCode"));
+        perm.requirePanelList("RD_PROD_INFO", true, Map.of("_devFilePanel", panelCode));
         Object codes = body.get("productCodes");
         List<String> list = codes instanceof List<?> l
                 ? l.stream().map(v -> v == null ? "" : String.valueOf(v)).toList()
@@ -1517,11 +1517,12 @@ public class PxController {
     public ApiResult<Map<String, Object>> queryFormDataList(@RequestBody Map<String, Object> body) {
         String panelCode = String.valueOf(body.getOrDefault("panelCode", ""));
         ApiLogFilter.panel(panelCode, "查询");
-        perm.requirePanelView(panelCode);
+        Map<String, Object> condition = (Map<String, Object>) body.getOrDefault("condition", Map.of());
+        var scope = perm.requirePanelList(panelCode, Boolean.TRUE.equals(body.get("reference"))
+                && !body.containsKey("preview"), condition);
         String keyword = body.get("keyword") == null ? null : String.valueOf(body.get("keyword"));
         int pageNo = body.get("pageNo") == null ? 1 : Integer.parseInt(String.valueOf(body.get("pageNo")));
         int pageSize = body.get("pageSize") == null ? 20 : Integer.parseInt(String.valueOf(body.get("pageSize")));
-        Map<String, Object> condition = (Map<String, Object>) body.getOrDefault("condition", Map.of());
         // 研发预览沿用列表查询的权限和筛选链，避免引入第二套查询接口。
         if (body.get("preview") instanceof Map<?, ?> preview) {
             condition = new java.util.LinkedHashMap<>(condition == null ? Map.of() : condition);
@@ -1542,11 +1543,12 @@ public class PxController {
                 advFilters.add(row);
             }
         }
-        return ApiResult.ok(service.queryFormDataList(panelCode, keyword, condition, pageNo, pageSize, advFilters,
+        var rows = service.queryFormDataList(panelCode, keyword, scope.condition(condition), pageNo, pageSize, advFilters,
                 Boolean.parseBoolean(String.valueOf(body.getOrDefault("countOnly", "false"))),
                 // 列表排序方式(2026-12-03):time(缺省)/pending(未处理优先)。
                 // 只对带 是否已转ERP 列的单据面板生效,其余面板后端直接忽略 ⇒ 老调用零影响。
-                body.get("sortMode") == null ? null : String.valueOf(body.get("sortMode"))));
+                body.get("sortMode") == null ? null : String.valueOf(body.get("sortMode")));
+        return ApiResult.ok(scope.project(rows, configService));
     }
 
     // 2026-11-20:「实验室仪器使用记录汇总」端点随仪器使用记录表面板内的「使用记录汇总」页签一并撤除
@@ -1575,12 +1577,16 @@ public class PxController {
     @GetMapping("/linkedRecordSheets")
     public ApiResult<List<Map<String, Object>>> linkedRecordSheets(@RequestParam String domNo) {
         perm.requirePanelView("RD_DOM_TEST");
-        return ApiResult.ok(configService.linkedRecordSheets(domNo));
+        // 申请单的可见权限不覆盖实验室记录表。按命中的面板各核一次，数量和弹窗都只含可打开的记录。
+        Map<String, Boolean> visible = new LinkedHashMap<>();
+        return ApiResult.ok(configService.linkedRecordSheets(domNo).stream()
+                .filter(row -> visible.computeIfAbsent((String) row.get("panelCode"), code -> perm.hasAnyPerm(code, "view")))
+                .toList());
     }
 
     /**
      * 测试申请汇总表(2026-11-19,只读)—— 按**申请人**汇总「内部委托-测试申请单」与
-     * 「销售端-测试/检测申请表」,并给出每张单的明细(前端展开 + 点单号跳转用)。
+     * 「销售端-测试申请单」,并给出每张单的明细(前端展开 + 点单号跳转用)。
      *
      * <p>用户口径(原话):「做一个类似于样品检验汇总单一样的按照人员进行一个汇总分类的有关测试申请单的
      * 测试申请汇总面板,还可以点击跳转到对应的测试申请单」;补充确认:「内部和销售端放在同一张表里查询,
@@ -1593,6 +1599,7 @@ public class PxController {
      *
      * @param from      日期起 YYYY-MM-DD(缺省 = 今天)
      * @param to        日期止 YYYY-MM-DD(缺省 = 日期起)
+     * @param allDates 显式查询全部日期，默认 false，其他过滤条件不变
      * @param applicant 申请人模糊匹配(申请人口径见 {@link com.yinjia.mes.service.TestApplySummaryService})
      * @param status    草稿/审批中/已审核/已作废/已中止;空或「全部」= 全部(排除已作废/已中止)
      * @param keyword   单据编号 / 申请人 / 样品 / 检测项目 / 备注
@@ -1603,9 +1610,10 @@ public class PxController {
             @RequestParam(required = false) String to,
             @RequestParam(required = false) String applicant,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) String keyword) {
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "false") boolean allDates) {
         perm.requirePanelView("RD_DOM_TEST");
-        return ApiResult.ok(testApplySummaryService.summary(from, to, applicant, status, keyword));
+        return ApiResult.ok(testApplySummaryService.summary(from, to, applicant, status, keyword, allDates));
     }
 
     @PostMapping("/callButton")

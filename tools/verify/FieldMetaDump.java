@@ -4,7 +4,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 
 /**
- * FieldMetaDump —— 把 RD_* 面板的 yj_field 元数据按 **TSV** 全量打到 stdout。
+ * FieldMetaDump —— 把研发及品质委托测试纸面的 yj_field 元数据按 **TSV** 全量打到 stdout。
  *
  * 为什么不用 SqlRunner：它给迁移脚本做的是**人读**输出，SELECT 结果**只打 50 行**
  * （SqlRunner.java 的 `rs.next() && n < 50`），而 yj_field 的 RD 面板有 950+ 行 ——
@@ -40,7 +40,7 @@ public class FieldMetaDump {
                 + " + CONVERT(NVARCHAR(5), ISNULL(required, 0)) + NCHAR(9)"
                 + " + CONVERT(NVARCHAR(5), ISNULL(hidden, 0)) + NCHAR(9)"
                 + " + CONVERT(NVARCHAR(5), ISNULL(visible, 1))"
-                + " FROM yj_field WHERE panel_code LIKE 'RD[_]%' ORDER BY panel_code, place, seq";
+                + " FROM yj_field WHERE panel_code LIKE 'RD[_]%' OR panel_code='QC_MATERIAL_TEST' ORDER BY panel_code, place, seq";
         try (Connection c = DriverManager.getConnection(url, user, pass);
              Statement st = c.createStatement();
              ResultSet rs = st.executeQuery(sql)) {

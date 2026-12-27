@@ -1,4 +1,4 @@
-import { createApp } from 'vue'
+import { createApp, watch } from 'vue'
 import { createPinia } from 'pinia'
 // Element Plus 按需引入(2026-09-28 性能优化,原先全量 app.use(ElementPlus)+全量 CSS 主包 2.5MB):
 // 模板组件由 vite Components 插件自动注册并按组件带样式;这里只补 resolver 覆盖不到的部分——
@@ -77,6 +77,8 @@ app.use(ElLoading)
 // core 视图不认 pinia(分层约束:core 只依赖注入进来的东西),所以把应用外壳状态
 // (账号/页签/语言)显式注入;必须在 createPinia() 之后,store 实例才可用。
 installAppContext({ user: useUserStore(), tabs: useTabsStore(), locale: useLocaleStore() })
+// 换账号、账套或刷新权限会替换可见面板列表。参照缓存不得沿用上个会话的完整单据。
+watch(() => useUserStore().visiblePanels, () => sqlPanelRuntime.invalidateRefCache(), { flush: 'sync' })
 
 // 应用启动时把检测到的 locale 应用到 i18n 与 <html lang>;
 // 拉取动态语言列表(yj_locale 注册表);外语缺失词典(翻译表/机翻)后台补齐

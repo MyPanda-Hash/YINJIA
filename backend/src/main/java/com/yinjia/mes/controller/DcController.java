@@ -1,7 +1,12 @@
 package com.yinjia.mes.controller;
 
+import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.DcPlatformService;
+import com.yinjia.mes.service.PagePanelRegistry;
 import com.yinjia.mes.service.PanelPermissionService;
+import com.yinjia.mes.service.ScaleReadingService;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -11,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -44,6 +50,7 @@ public class DcController {
 
     private final DcPlatformService dcPlatform;
     private final PanelPermissionService perm;
+    private final ScaleReadingService scale;
     /** 文本上报口复用它的单点写入(采样/在线/越限报警同一条链路,不另写一份) */
     private final com.yinjia.mes.service.DcService dc;
     /**
@@ -58,10 +65,11 @@ public class DcController {
     private static final double TEXT_MIN_WEIGHT_KG = 0.005;
 
     public DcController(DcPlatformService dcPlatform, PanelPermissionService perm,
-                        com.yinjia.mes.service.DcService dc) {
+                        com.yinjia.mes.service.DcService dc, ScaleReadingService scale) {
         this.dcPlatform = dcPlatform;
         this.perm = perm;
         this.dc = dc;
+        this.scale = scale;
     }
 
     // ───────────────────────────── ① IOT设备配置 ─────────────────────────────
@@ -178,6 +186,14 @@ public class DcController {
         return ok(dcPlatform.monitor(deviceId));
     }
 
+    /** 手机只读取台车秤当前状态。混料、复称的查看权限不扩展到完整数采监控页。 */
+    @GetMapping("/scale")
+    public ResponseEntity<ApiResult<Map<String, Object>>> scale() {
+        perm.requirePanelViewAny(PagePanelRegistry.MIX_SCAN, PagePanelRegistry.SEMI_PRINT,
+                PagePanelRegistry.DC_MONITOR);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResult.ok(scale.read()));
+    }
+
     /** 处理报警(任何人可认领):body {id, note}。 */
     @PostMapping("/alarm/handle")
     public Map<String, Object> handleAlarm(@RequestBody Map<String, Object> body) {
@@ -256,8 +272,10 @@ public class DcController {
         //   ⚠ 但仍刷新一次在线心跳:秤开着连续发送、台面一直空着时,若连心跳都不刷,
         //     设备会被判「离线」(3 分钟阈值),看着像是断线,其实是"空秤不记流水"。
         if (Math.abs(kg) <= TEXT_MIN_WEIGHT_KG) {
-            try { dc.heartbeat(new java.util.HashMap<>(java.util.Map.of("deviceCode", dev)),
-                    request.getHeader("X-DC-Key")); } catch (RuntimeException ignored) { }
+            // 零帧不写流水，但必须让手机立刻作废上一秤。只有鉴权和心跳均成功才接受。
+            LocalDateTime received = LocalDateTime.now();
+            dc.heartbeat(Map.of("deviceCode", dev), request.getHeader("X-DC-Key"));
+            scale.recordZero(dev, pt, received);
             java.util.Map<String, Object> skip = new java.util.LinkedHashMap<>();
             skip.put("deviceCode", dev);
             skip.put("weight", kg);

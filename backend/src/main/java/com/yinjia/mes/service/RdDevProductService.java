@@ -1,5 +1,7 @@
 package com.yinjia.mes.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -30,9 +32,11 @@ import java.util.Map;
 @Service
 public class RdDevProductService {
 
+    private static final Logger log = LoggerFactory.getLogger(RdDevProductService.class);
     private final JdbcTemplate jdbc;
     private final PanelRegistry registry;
     private final ButtonService buttons;
+    private final ProductBomApprovalService bomApprovals;
 
     /** 四个受控文件(顺序=开发顺序,与设计「文件汇总表」一致) */
     private static final String[][] DEV_FILES = {
@@ -42,10 +46,12 @@ public class RdDevProductService {
             {"RD_INSP_PLAN", "出货检验计划表"},
     };
 
-    public RdDevProductService(JdbcTemplate jdbc, PanelRegistry registry, ButtonService buttons) {
+    public RdDevProductService(JdbcTemplate jdbc, PanelRegistry registry, ButtonService buttons,
+                               ProductBomApprovalService bomApprovals) {
         this.jdbc = jdbc;
         this.registry = registry;
         this.buttons = buttons;
+        this.bomApprovals = bomApprovals;
     }
 
     /**
@@ -104,6 +110,14 @@ public class RdDevProductService {
                         // 2026-11-17 用户口径「新增的产品信息应该放最上面，不要放下面」:
                         //   按 id 倒序 ⇒ 最新建的那张产品信息表排第一行(旧口径 ORDER BY h.id 升序,新单沉底)
                         + " ORDER BY h.id DESC");
+        if (pis.isEmpty()) return rows;
+        Map<String, ProductBomApprovalService.Progress> bomByDoc;
+        try {
+            bomByDoc = bomApprovals.progressByDoc();
+        } catch (RuntimeException e) {
+            log.warn("产品进度查询读取规格与BOM审批失败，保留整单和四份文件的进度", e);
+            bomByDoc = Map.of();
+        }
         for (Map<String, Object> pi : pis) {
             String no = str(pi.get("no"));
             String code = str(pi.get("code"));
@@ -128,6 +142,8 @@ public class RdDevProductService {
             one.put("actor", lastActorOf("RD_PROD_INFO", no));
             // 2026-11-23：产品信息表这一步同样要显示「谁提交、等谁审批 / 谁已审批通过」
             one.putAll(approvalInfoOf("RD_PROD_INFO", no));
+            // 专项签认独立于整单审批，不计入下游四份文件的完成数。未读到时不能当作待审批。
+            one.put("bomApproval", no == null ? null : bomByDoc.get(no));
             Map<String, String> owners = devTaskOwners();
             List<Map<String, Object>> nodes = new ArrayList<>();
             int done = 0;

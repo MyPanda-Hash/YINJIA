@@ -566,6 +566,15 @@ public class ButtonService {
             ensureSelfmadeInspQtyOk(body);
         }
         if (def.isDoc()) {
+            // 纸面结论独立于字段配置渲染。缺少表头映射时 labelsToCols 会静默跳过，不能继续送审。
+            if (DATA_REC_AUDITOR_PANELS.contains(def.code())) {
+                for (String key : List.of("数据结论", "测试结论", "实验结论")) {
+                    if (!body.containsKey(key)) continue;
+                    var field = def.byLabel(key);
+                    if (field == null || !field.inPlace("header"))
+                        throw new IllegalStateException("结论字段未配置，未保存，请联系管理员检查表头字段");
+                }
+            }
             // 工艺路线(2026-12-04 用户口径「已经在使用的工序不能修改」):在用的路线只许改标题/备注,
             //   工序一增删/改序/改换算率就拦 —— 否则存量工单按旧路线生成的台账立刻对不上
             //   (2026-12-02 给全部路线加首道「投料」= 463 张在制单成型可加工量归零)。
@@ -1849,7 +1858,7 @@ public class ButtonService {
                     "SELECT [单据编号] FROM rd_insp_plan_head WHERE [产品编号] = ? AND ISNULL(asp_cancel, 'N') <> 'Y'",
                     String.class, specNo);
             for (String planNo : plans) {
-                List<String> targets = new ArrayList<>(messageService.admins());
+                List<String> targets = new ArrayList<>();
                 String author = messageService.authorOf("rd_insp_plan_head", planNo);
                 if (!author.isBlank()) targets.add(author);
                 notify(() -> messageService.send(targets, MessageService.SPEC_ITEMS_CHANGED, "RD_INSP_PLAN", planNo,
@@ -3019,6 +3028,9 @@ public class ButtonService {
     /** 行表 upsert:有 id 更新,无 id 插入(回填自增 id),缺席行软删(asp_cancel='Y') */
     private void upsertLineRows(PanelRegistry.PanelDef def, List<Map<String, Object>> items,
                                 String no, Map<String, String> l2c, String user) {
+        if ("RD_SPIKE_WATER".equals(def.code())) {
+            SpikeRecordLinks.check(def, no, items, tableCols(def.lineTable()), jdbc, panelPermissionService, queryService);
+        }
         Set<Object> liveIds = new HashSet<>();
         // 明细派生列(金额/含税单价/含税金额/税额/折扣金额/总重/损耗率…)在**落库前**由服务端重算一遍。
         // 改前只有前端在改单元格时算 ⇒ 生单(来料检验单审核自动生成采购入库单等)与保存两条路径
@@ -3982,6 +3994,8 @@ public class ButtonService {
         // 位置在竞态守卫**之后**:被守卫挡下的那次不该留痕。
         // 2026-11-13:带 self_audit 标记(与「审批通过」同口径),审批情况里本人审自己的单会显示「自审」。
         recordApproval(def.code(), no, "AUDIT", "APPROVED", auditOpinionOf(formData), 1, selfAudit);
+        // 非开发样品也允许直审，建档时机与提交审批后通过一致。
+        SampleProducts.onApproval(jdbc, def, no, auditor);
         // 2026-11-20 产品信息表：管理员直审（一步到已审核/已归档）同样补「一级审批人」姓名，
         //   否则纸面门禁放行了状态、格子里却没有名字。普通用户直审本面板仍被上面的两级门禁拦着。
         if ("RD_PROD_INFO".equals(def.code())) writeBackL1Approver(def.code(), no, auditor);
@@ -4368,7 +4382,7 @@ public class ButtonService {
             int xc = (int) numOr(row.get("xc"));
             if (wo.isEmpty() || xc <= 0) continue;
             if (mode == FinishReportDraft.Mode.REVERSE && !str(row.get("op")).equals(lastProcessOf(wo, xc))) continue;
-            reconcileFinishIn(wo, xc, user, mode, null);
+            reconcileFinishIn(wo, xc, user, mode, null, new FinishReportDraft.Trigger(reportNo, str(row.get("op"))));
         }
     }
 
@@ -4425,6 +4439,11 @@ public class ButtonService {
      * </ul>
      */
     private Map<String, Object> reconcileFinishIn(String wo, int xc, String user, FinishReportDraft.Mode mode, String checkNo) {
+        return reconcileFinishIn(wo, xc, user, mode, checkNo, null);
+    }
+
+    private Map<String, Object> reconcileFinishIn(String wo, int xc, String user, FinishReportDraft.Mode mode,
+                                                  String checkNo, FinishReportDraft.Trigger trigger) {
         java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("新建单据", 0);
         out.put("更新明细", 0);
@@ -4626,7 +4645,8 @@ public class ButtonService {
         }
         head.put("detail", java.util.Map.of("items", items));
         java.util.Map<String, Object> saved = save(registry.panel("FINISH_IN"), head, false);
-        FinishReportDraft.link(jdbc, str(saved.get("编号")), wo, xc, user);
+        FinishReportDraft.link(jdbc, str(saved.get("编号")), wo, xc, user,
+                trigger == null ? null : trigger.forLastOp(lastOp));
         out.put("新建单据", 1);
         log.info("[FINISH_IN] 工单 {} 行 {} 自动生成产成品入库草稿 {} (最后一道工序 {};批次 {})",
                 wo, xc, saved.get("编号"), lastOp,
@@ -5015,12 +5035,6 @@ public class ButtonService {
         // 紧急放行申请单:右上「责任部门」= 责任人所属部门 ⇒ 与上面「责任人=提交人」同一步刷新,
         // 否则提交后会出现「责任人=张三(生产部) 但 责任部门=李四的技术部」的错位。
         if (respDeptPanel(def)) syncRespDeptToSubmitter(def, no, operator);
-        // 规格书(RD_SPEC_DOC):「制订」格 = **提交审批的人**（2026-11-06 用户口径
-        // 「规格书的底部的首先制定是填写提交审批的账号名字和日期」）。
-        // 与质量单据同一时机（提交这一刻），但落的是单列合写「姓名/yyyy.M.d」。
-        if ("RD_SPEC_DOC".equals(def.code())) {
-            writeSpecSignCell(def.code(), no, SPEC_SIGN_MAKE, operator);
-        }
         // 消息:提交审批 → 该面板审批人
         notify(() -> messageService.sendToApprovers(def.code(), MessageService.APPROVAL_SUBMITTED, no,
                 Map.of("docNo", no, "actor", operator), operator));
@@ -5162,6 +5176,7 @@ public class ButtonService {
         }
         // 两张外部样品单都在单级通过时落款，确认格只用于已在二级的旧单。
         writeSampleSign(def.code(), no, SAMPLE_SIGN_AUDIT, operator);
+        SampleProducts.onApproval(jdbc, def, no, operator);
         // 立项申请:审批与定级是**同一步骤的两个动作**(2026-10-08 用户口径②「冯总审核及定级」)——
         // 审批弹窗里一并选项目等级,通过即定级,省掉"审完再点一次项目定级"。载荷没带等级时跳过
         // (兼容旧前端/老单:仍可事后用侧栏「项目定级」按钮补定级)。
@@ -5280,6 +5295,7 @@ public class ButtonService {
         recordApproval(def.code(), no, "APPROVE", "APPROVED", opinion, 2);
         // 外部开发样品申请单(两级):纸面「确认」格 = 二级确认通过的人(确认人=冯总)
         writeSampleSign(def.code(), no, SAMPLE_SIGN_CONFIRM, operator);
+        SampleProducts.onApproval(jdbc, def, no, operator);
         // 2026-10-15:二级(最终)审批通过同样要跑生产报工的审核后副作用 —— 见 approveApproval 的同款注释
         shipInspNgGenerate(def.code(), no, operator);
         runWoAuditHooks(def, no, operator);
@@ -5566,11 +5582,21 @@ public class ButtonService {
      */
     private void recordApproval(String panelCode, String formNo, String action, String result, String opinion,
                                 int node, boolean selfAudit) {
-        jdbc.update("INSERT INTO yj_form_approval (panel_code, form_no, action, result, node_no, operator, opinion, self_audit, create_time) "
-                        + "VALUES (?,?,?,?,?,?,?,?,SYSDATETIME())",
-                panelCode, formNo, action, result, node, currentUserName(),
-                opinion == null || opinion.isEmpty() ? null : opinion,
-                selfAudit ? "Y" : null);
+        // 规格书「保存」自动送审和修改后「提交审批」都在此留痕，制订签名和本次送审同一事务。
+        boolean specSubmit = "RD_SPEC_DOC".equals(panelCode) && "SUBMIT".equals(action) && "PENDING".equals(result);
+        String actor = currentUserName(specSubmit);
+        String sql = "INSERT INTO yj_form_approval (panel_code, form_no, action, result, node_no, operator, opinion, self_audit, create_time) "
+                + (specSubmit ? "OUTPUT INSERTED.create_time " : "") + "VALUES (?,?,?,?,?,?,?,?,SYSDATETIME())";
+        Object[] args = {panelCode, formNo, action, result, node, actor,
+                opinion == null || opinion.isEmpty() ? null : opinion, selfAudit ? "Y" : null};
+        if (!specSubmit) {
+            jdbc.update(sql, args);
+            return;
+        }
+        // 直接取本条留痕落库的时间，避免应用与数据库时钟不同或跨午夜；未返回唯一一行时抛错回滚。
+        var submitted = jdbc.queryForObject(sql, java.sql.Timestamp.class, args);
+        if (submitted == null) throw new IllegalStateException(PendingApproval.CHANGED);
+        writeSpecSignCell(panelCode, formNo, SPEC_SIGN_MAKE, actor, submitted.toLocalDateTime().toLocalDate());
     }
 
     /**
@@ -6552,18 +6578,27 @@ public class ButtonService {
      * @param which  {@link #SPEC_SIGN_MAKE} / {@link #SPEC_SIGN_AUDIT} / {@link #SPEC_SIGN_APPROVE}
      * @param account 要落的人（空 ⇒ 该格置空，用于驳回/弃审回草稿）
      *
-     * 列缺失/面板不对时静默跳过，不阻断审批（与 {@link #writeBackSignCell} 同一容错口径）。
+     * 制订落款失败必须回滚送审。其余两格保留原有容错行为。
      */
     private void writeSpecSignCell(String panelCode, String no, String which, String account) {
         if (!"RD_SPEC_DOC".equals(panelCode) || no == null || no.isBlank()) return;
+        writeSpecSignCell(panelCode, no, which, account, LocalDate.now());
+    }
+
+    private void writeSpecSignCell(String panelCode, String no, String which, String account, LocalDate date) {
+        boolean maker = SPEC_SIGN_MAKE.equals(which);
+        String col = which;
         try {
+            if (maker) col = registry.panel(panelCode).byLabel(which).col();
             String val = account == null || account.isBlank()
                     ? null
-                    : signNameOf(account) + "/" + LocalDateTime.now().format(SIGN_DATE_FMT);
-            jdbc.update("UPDATE rd_spec_doc_head SET [" + which + "] = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+                    : signNameOf(account) + "/" + date.format(SIGN_DATE_FMT);
+            int rows = jdbc.update("UPDATE rd_spec_doc_head SET [" + col + "] = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
                     + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", val, currentUserName(), no);
-        } catch (Exception e) {
-            log.warn("[规格书落款] 写回 {} 失败 no={}: {}", which, no, e.getMessage());
+            if (maker && rows != 1) throw new IllegalStateException("affected rows=" + rows);
+        } catch (RuntimeException e) {
+            log.warn("[规格书落款] 写回失败 panel={} no={} col={}", panelCode, no, col, e);
+            if (maker) throw new IllegalStateException("保存失败", e);
         }
     }
 
@@ -6991,8 +7026,8 @@ public class ButtonService {
         int n = jdbc.update("UPDATE yj_doc_status SET deleting='Y', delete_req_by=?, delete_req_at=GETDATE(), update_at=GETDATE()"
                 + " WHERE panel_code=? AND doc_no=?", user, def.code(), no);
         if (n == 0) throw new IllegalStateException("单据不存在或状态已变更");
-        // 消息:申请删除 → 管理员
-        notify(() -> messageService.sendToAdmins(def.code(), no, MessageService.DELETE_REQUESTED,
+        // 与待办同一收件范围，审批资格不变。
+        notify(() -> messageService.sendToApprovers(def.code(), MessageService.DELETE_REQUESTED, no,
                 Map.of("docNo", no, "actor", user), user));
         return result(no, "删除申请中");
     }
@@ -7342,7 +7377,7 @@ public class ButtonService {
      * </ul>
      *
      * <p>角色编码取 {@code yj_role.role_code}。⚠ 刻意**不用**审批权解析
-     * ({@code MessageService.approversOf}):生产销售在这两张单上没有 audit 权限
+     * ({@code MessageService.sendToApprovers}):生产销售在这两张单上没有 audit 权限
      * (perms 只有 view/query/export/print/warn)⇒ 按审批权找人它永远收不到;
      * 而且自动生成的是**草稿**,草稿不进门户「待办」(待办只认 {@code pending='Y'})。
      * 面板级要改收件人不必改代码:{@code yj_panel.config} 的
@@ -11771,8 +11806,8 @@ public class ButtonService {
                         + "VALUES (s.panel_code, s.doc_no, 'R', ?, GETDATE(), ?, GETDATE());",
                 def.code(), no, user, reason, user, reason);
         recordApproval(def.code(), no, "MODIFY_REQ", "PENDING", reason);
-        // 消息:申请修改 → 管理员(把原因一并带上,管理员不用打开单据就知道要改什么)
-        notify(() -> messageService.sendToAdmins(def.code(), no, MessageService.MODIFY_REQUESTED,
+        // 消息:申请修改 → 当前审批人，保留申请原因。
+        notify(() -> messageService.sendToApprovers(def.code(), MessageService.MODIFY_REQUESTED, no,
                 Map.of("docNo", no, "actor", user, "opinion", reason), user));
         // 2026-10-16 用户口径「产品信息表要是申请修改,那些引用产品信息表的怎么办?应该也做一个提示通知」:
         // 产品信息表是四文件的**数据源头**(产品编号/尺寸/客户项目名称…),它一进修改流程,
@@ -12421,8 +12456,14 @@ public class ButtonService {
     }
 
     private String currentUserName() {
+        return currentUserName(false);
+    }
+
+    private String currentUserName(boolean required) {
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getName() != null && !auth.getName().isBlank() ? auth.getName() : "system";
+        if (auth != null && auth.getName() != null && !auth.getName().isBlank()) return auth.getName();
+        if (required) throw new IllegalStateException("保存失败");
+        return "system";
     }
 
     /** 支持「库存月结」三按钮的面板(与 PanelConfigService.MONTH_CLOSE_PANELS 同集合) */

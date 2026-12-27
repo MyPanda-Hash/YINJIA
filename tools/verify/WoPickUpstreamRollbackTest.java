@@ -34,7 +34,7 @@ public class WoPickUpstreamRollbackTest {
     }
 
     private void seed() {
-        ProductionSettingsService.save(db, Map.of("允许超产比例", 3), "admin");
+        ProductionSettingsService.save(db, Map.of("允许超产比例", 10), "admin");
         db.update("""
                 INSERT INTO dbo.bs_route(工艺路线编码,工艺路线名称,工序编码,工序名称,加工顺序,换算率,状态,asp_cancel)
                 VALUES (?,N'请领回归','OP-CX',N'成型',1,1,N'启用','N'),
@@ -90,27 +90,27 @@ public class WoPickUpstreamRollbackTest {
         db.execute("SAVE TRANSACTION beforeUpstreamPick");
         try {
             seed();
-            submit(sheet(1, 0, 1000, 1000), 1000);
+            submit(sheet(1, 0, 1100, 1100), 1100);
             report(2, "切炭", 1030, "A", "Y");
             report(1, "成型", 515, "B", "Y");
             report(1, "切炭", 960, "C", "Y");
             report(1, "切炭", 60, "D", null);
-            sheet(2, 1030, 1030, 1030);
-            sheet(1, 960, 1000, 0);
+            sheet(2, 1030, 1133, 1133);
+            sheet(1, 960, 1100, 0);
             db.update("UPDATE dbo.scjl SET wgzt='Y' WHERE gldh=? AND sc_no=?", no, no + "D");
-            var earned = sheet(1, 1020, 1020, 20);
-            WoPickRollbackTest.reject(() -> submit(earned, 21), "超出可请领");
+            var earned = sheet(1, 1020, 1122, 22);
+            WoPickRollbackTest.reject(() -> submit(earned, 23), "超出可请领");
             // 复现手机撤回后的报工状态，已打开的超额申请必须在锁内再核算。
             db.update("UPDATE dbo.scjl SET wgzt=NULL,asp_cancel='Y' WHERE gldh=? AND sc_no=?", no, no + "D");
-            sheet(1, 960, 1000, 0);
-            WoPickRollbackTest.reject(() -> submit(earned, 20), "进度已变化");
+            sheet(1, 960, 1100, 0);
+            WoPickRollbackTest.reject(() -> submit(earned, 22), "进度已变化");
             report(1, "切炭", 60, "E", "Y");
-            submit(sheet(1, 1020, 1020, 20), 20);
+            submit(sheet(1, 1020, 1122, 22), 22);
+            sheet(1, 1020, 1122, 0);
+            // 比例收紧不作废原申请，新的上限仍按已审实绩放宽。
+            ProductionSettingsService.save(db, Map.of("允许超产比例", 0), "admin");
             sheet(1, 1020, 1020, 0);
-            // 历史实绩超过现行比例时，超出的部分不再授权请领。
-            ProductionSettingsService.save(db, Map.of("允许超产比例", 1), "admin");
-            sheet(1, 1020, 1010, 0);
-            sheet(2, 1030, 1010, 1010);
+            sheet(2, 1030, 1030, 1030);
         } finally {
             db.execute("ROLLBACK TRANSACTION beforeUpstreamPick");
             WoPickRollbackTest.check(residue() == 0 && ProductionSettingsService.overPercent(db) == percent,

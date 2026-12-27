@@ -2,6 +2,7 @@ package com.yinjia.mes.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -57,6 +58,10 @@ import java.util.Map;
 public class InvCostService {
 
     private final JdbcTemplate jdbc;
+
+    // 仅限制启动自检时的自动写入。日常单据过账、手动重算和只读对账仍按原流程执行。
+    @Value("${yinjia.inventory.recalculate-on-startup:true}")
+    private boolean recalculateOnStartup = true;
 
     private static final Logger log = LoggerFactory.getLogger(InvCostService.class);
 
@@ -233,6 +238,10 @@ public class InvCostService {
             boolean same = num(r.get("mv_cnt")).compareTo(num(r.get("c_cnt"))) == 0
                     && num(r.get("mv_sum")).compareTo(num(r.get("c_sum"))) == 0;
             if (same) return;
+            if (!recalculateOnStartup) {
+                log.warn("库存成本物化表与流水不一致，本次启动已配置为仅检查，未自动重算");
+                return;
+            }
             int n = recalcAll();
             log.info("库存成本物化表与流水不一致，已全量重算 {} 行", n);
         } catch (Exception e) {

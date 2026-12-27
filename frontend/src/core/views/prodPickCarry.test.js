@@ -9,7 +9,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { buildCoverPatch, carryValueOf, withOverallSize } from './prodPickCarry.js'
+import { buildCoverPatch, carryValueOf, withOverallSize, assemblyProductColumns, displayOverallSize } from './prodPickCarry.js'
+
+test('参照的显示语言不会改变回填内容或翻译历史整串', () => {
+  const en = key => ({ 外径: 'OD', 内径: 'ID', 长度: 'Length' })[key]
+  const row = Object.freeze(withOverallSize({ 整体外径: '48±0.5', 整体内径: '16±0.2', 整体长度: '180±1' }))
+  assert.equal(displayOverallSize(row, en), 'OD 48±0.5 / ID 16±0.2 / Length 180±1')
+  assert.equal(row.产品整体尺寸, '外径 48±0.5 / 内径 16±0.2 / 长度 180±1')
+  assert.equal(displayOverallSize({ 产品整体尺寸: '原规格 76mm' }, en), '原规格 76mm')
+})
+
+test('组装工艺按产品、客户项目或尺寸查询时保留选取列，不恢复隐藏的尺寸', () => {
+  const cols = Object.freeze(['客户项目名称', '单据编号', '产品编号', '产品整体尺寸'])
+  assert.deepEqual(assemblyProductColumns(cols), ['客户项目名称', '产品编号', '产品整体尺寸', '单据编号'])
+  assert.deepEqual(assemblyProductColumns(['产品整体尺寸', '单据编号', '产品编号']), ['产品整体尺寸', '产品编号', '单据编号'])
+  assert.deepEqual(assemblyProductColumns(['产品编号', '单据编号']), ['产品编号', '单据编号'])
+  assert.deepEqual(assemblyProductColumns([]), [])
+})
 
 test('组装工艺参照按整体三格合成，保留公差和缺项，不改共享原行', () => {
   const row = Object.freeze({ 产品整体尺寸: '旧尺寸', 整体外径: ' 33±0.5 ', 整体内径: '12', 整体长度: '110mm' })

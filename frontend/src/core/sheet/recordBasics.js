@@ -10,15 +10,19 @@ export function sampleCountOf(head) {
 
 // 纸面统一，保留老单的真实数据键和各表原有字段长度。压降精度的“测试时间”已用于明细。
 const layouts = {
-  RD_FILTER_EFF: { objectiveLen: 2000 },
-  RD_ALKALINE: { spec: '炭棒尺寸', specLen: 100, objectiveLen: 500 },
-  RD_MINERAL: { spec: '产品规格', specLen: 100, objective: '本次试验目的' },
-  RD_ANTIBACT: { standardLen: 100, timeLen: 100 },
-  RD_SCALE: { spec: '炭棒尺寸', specLen: 100, objectiveLen: 500 },
-  RD_RO_PROTECT: { background: '测试背景/目的', spec: '产品名/规格', backgroundLen: 1000 },
-  RD_SOAK: { timeLen: 100 },
-  RD_DROP_PREC: { spec: '炭棒尺寸', specLen: 100, time: '本次测试时间', requirementsLen: 500 },
+  RD_FILTER_EFF: { name: '功能性滤效', objectiveLen: 2000 },
+  RD_ALKALINE: { name: '碱性', spec: '炭棒尺寸', specLen: 100, objectiveLen: 500 },
+  RD_MINERAL: { name: '矿化', spec: '产品规格', specLen: 100, objective: '本次试验目的' },
+  RD_ANTIBACT: { name: '抑菌', standardLen: 100, timeLen: 100 },
+  RD_SCALE: { name: '阻垢性能', spec: '炭棒尺寸', specLen: 100, objectiveLen: 500 },
+  RD_RO_PROTECT: { name: 'RO保护', background: '测试背景/目的', spec: '产品名/规格', backgroundLen: 1000 },
+  RD_SOAK: { name: '浸泡安全', timeLen: 100 },
+  RD_DROP_PREC: { name: '压降、精度', spec: '炭棒尺寸', specLen: 100, time: '本次测试时间', requirementsLen: 500 },
 }
+
+// 测试申请单、加标水的单据链接仅接受这八种记录表。
+export const recordPanelCodes = Object.freeze(Object.keys(layouts))
+export const recordPanelName = code => recordPanelCodes.includes(code) ? layouts[code].name : ''
 
 export function recordBasicRows(panelCode) {
   const cfg = layouts[panelCode]

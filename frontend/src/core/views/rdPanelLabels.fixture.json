@@ -1,4 +1,179 @@
 {
+  "QC_MATERIAL_TEST": {
+    "cols": {
+      "行号": "行号",
+      "测试项目": "测试项目",
+      "测试方法": "测试方法",
+      "测试标准": "测试标准",
+      "测试结果": "测试结果",
+      "单项判定": "单项判定",
+      "备注": "备注",
+      "样品数量": "样品数量",
+      "样品单位": "样品单位",
+      "测试目的": "测试目的",
+      "评估意见": "评估意见",
+      "单据编号": "单据编号",
+      "单据日期": "单据日期",
+      "申请人": "申请人",
+      "紧急程度": "紧急程度",
+      "物料名称": "物料名称",
+      "规格型号": "规格型号",
+      "拟用物料编码": "拟用物料编码",
+      "供应商名称": "供应商名称",
+      "期望完成日期": "期望完成日期",
+      "测试负责人": "测试负责人",
+      "测试日期": "测试日期",
+      "评估结论": "评估结论",
+      "单据状态": "单据状态"
+    },
+    "labels": [
+      "行号",
+      "测试项目",
+      "测试方法",
+      "测试标准",
+      "测试结果",
+      "单项判定",
+      "备注",
+      "样品数量",
+      "样品单位",
+      "测试目的",
+      "评估意见",
+      "单据编号",
+      "单据日期",
+      "申请人",
+      "紧急程度",
+      "物料名称",
+      "规格型号",
+      "拟用物料编码",
+      "供应商名称",
+      "期望完成日期",
+      "测试负责人",
+      "测试日期",
+      "评估结论",
+      "单据状态"
+    ],
+    "req": {
+      "行号": {
+        "required": false,
+        "hidden": true
+      },
+      "测试项目": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试方法": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试标准": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试结果": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "单项判定": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "备注": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品数量": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "样品单位": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试目的": {
+        "required": true,
+        "hidden": false,
+        "visible": true
+      },
+      "评估意见": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "单据编号": {
+        "required": true,
+        "hidden": false,
+        "visible": true
+      },
+      "单据日期": {
+        "required": true,
+        "hidden": false,
+        "visible": true
+      },
+      "申请人": {
+        "required": true,
+        "hidden": false,
+        "visible": true
+      },
+      "紧急程度": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "物料名称": {
+        "required": true,
+        "hidden": false,
+        "visible": true
+      },
+      "规格型号": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "拟用物料编码": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "供应商名称": {
+        "required": true,
+        "hidden": false,
+        "visible": true
+      },
+      "期望完成日期": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试负责人": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "测试日期": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "评估结论": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      },
+      "单据状态": {
+        "required": false,
+        "hidden": false,
+        "visible": true
+      }
+    }
+  },
   "RD_ALKALINE": {
     "cols": {
       "测试时间": "测试时间",
@@ -6981,6 +7156,8 @@
       "浊度值": "浊度值（NTU）\\n＜1NTU",
       "负责人": "负责人",
       "手机照片": "手机照片",
+      "数据记录面板": "数据记录面板",
+      "数据记录单号": "数据记录单号",
       "项目归属": "项目归属",
       "单据编号": "单据编号",
       "单据日期": "单据日期",
@@ -7010,6 +7187,8 @@
       "浊度值（NTU）\\n＜1NTU",
       "负责人",
       "手机照片",
+      "数据记录面板",
+      "数据记录单号",
       "项目归属",
       "单据编号",
       "单据日期",

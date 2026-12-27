@@ -5904,3 +5904,12 @@ migrate-qc-catalog-inspection-suffix-20261225.sql
 
 # 自制检验报告的合格与不合格数量仅由来源检验单维护
 migrate-self-report-qty-20261225.sql
+
+# 品质管理 · 采购新物料委托测试单与测试项目明细
+migrate-qc-material-test-20261227.sql
+
+# 加标水按明细行选填数据记录表和单号
+migrate-rd-spike-link-20261227.sql
+
+# 手机仓库收货确认，生产退料与产成品入库只核量送审
+migrate-mobile-receipt-20261227.sql

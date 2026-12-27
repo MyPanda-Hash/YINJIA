@@ -261,7 +261,7 @@ async function remoteSearch(field, keyword) {
   if (refCache.has(ck)) { refOptions[ck] = refCache.get(ck); return }
   refLoading.value = true
   try {
-    const result = await engine.queryFormDataList({ panelCode: field.refPanel, condition: field.filter || {}, pageNo: 1, pageSize: 100 })
+    const result = await engine.queryFormDataList({ panelCode: field.refPanel, reference: true, condition: field.filter || {}, pageNo: 1, pageSize: 100 })
     const display = field.displayField || field.refField
     const list = (result.list || []).map((row) => ({ value: row[display] ?? '', label: row[display] ?? '' })).filter((item) => item.value)
     refCache.set(ck, list)

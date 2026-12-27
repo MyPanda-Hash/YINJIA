@@ -7,13 +7,13 @@
 
   形态(照 `qc/InspSummary.vue`,同一套版式与交互):
     ① 顶部 KPI(申请人数 / 申请单据数 / 检测项目项次 / 收费合计 / 已审核单数 / 待处理单数);
-    ② 时间范围(今天/本周/本月/自定义)+ 申请人筛选 + 单据状态 + 关键字;
+    ② 时间范围(今天/本周/本月/上月/全部/自定义)+ 申请人筛选 + 单据状态 + 关键字;
     ③ 「按申请人」「按单据」两个页签,按申请人表格可展开列出该人的单据;
     ④ 点单号 = 跳 `/panelx/list/RD_DOM_TEST?docNo=<单号>` 定向取单(无查看权只提示);
     ⑤ 导出 Excel(前端 xlsx 现生成,列序 = 页面列序 = 后端 SUMMARY_COLUMNS)。
 
   数据:GET /api/px/testApplySummary(后端 TestApplySummaryService,只读)。
-    两张申请表 = **同一张面板 RD_DOM_TEST** 的两个页签(内部委托-测试申请单 / 销售端-测试/检测申请表),
+    两张申请表 = **同一张面板 RD_DOM_TEST** 的两个页签(内部委托-测试申请单 / 销售端-测试申请单),
     共用行表 rd_dom_test_detail(按 [表区] 分块)—— 所以「合并查询」就是一张头表 + 一张行表。
     状态真源 yj_doc_status;申请人按字段存在性兜底(申请人 → 发起人 → 委托人 → 业务员)。
   权限:复用测试申请单的查看权(RD_DOM_TEST),不新造页面级虚拟面板码 —— 能看到这张单的人才看得到汇总;
@@ -34,6 +34,7 @@
           <el-radio-button value="week">{{ tt('本周') }}</el-radio-button>
           <el-radio-button value="month">{{ tt('本月') }}</el-radio-button>
           <el-radio-button value="lastMonth">{{ tt('上月') }}</el-radio-button>
+          <el-radio-button value="all">{{ tt('全部') }}</el-radio-button>
           <el-radio-button value="custom">{{ tt('自定义') }}</el-radio-button>
         </el-radio-group>
 
@@ -200,7 +201,7 @@ import { rangeOf, selectedApplications, statusTag } from '../rd/labSummary.js'
 
 defineOptions({ name: 'TestApplySummary' })
 
-/** 面板码:内部委托-测试申请单 + 销售端-测试/检测申请表 = 同一面板 RD_DOM_TEST 的两个页签 */
+/** 面板码:内部委托-测试申请单 + 销售端-测试申请单 = 同一面板 RD_DOM_TEST 的两个页签 */
 const PANEL_CODE = 'RD_DOM_TEST'
 /** 只读汇总接口(契约见 PxController.testApplySummary:GET,参数全可选,日期缺省=今天) */
 const API_SUMMARY = '/px/testApplySummary'
@@ -249,6 +250,7 @@ const tab = ref('applicant')
 const loading = ref(false)
 const error = ref('')
 const dataTime = ref('')
+const appliedRange = ref([])
 const stat = ref({})
 const groups = ref([])
 const docs = ref([])
@@ -282,32 +284,46 @@ function onQuickChange(v) {
   search()
 }
 function onRangeChange(v) {
-  if (!v || v.length !== 2) return
-  quick.value = 'custom'
+  quick.value = v?.length === 2 ? 'custom' : 'all'
+  if (quick.value === 'all') search()
 }
 
+let queryId = 0
 async function load() {
+  const id = ++queryId
   clearSelection()
-  if (!range.value || range.value.length !== 2) range.value = rangeOf('week')
+  const allDates = quick.value === 'all'
+  if (!allDates && range.value?.length !== 2) {
+    quick.value = 'week'
+    range.value = rangeOf('week')
+  }
   loading.value = true
   error.value = ''
   try {
     const res = await request.get(API_SUMMARY, {
       params: {
-        from: range.value[0],
-        to: range.value[1],
+        ...(allDates ? { allDates: true } : { from: range.value[0], to: range.value[1] }),
         applicant: applicant.value.trim(),
         status: status.value,
         keyword: keyword.value.trim(),
       },
     })
+    if (id !== queryId) return
     if (!res || res.code !== 200) throw new Error(res?.message || tt('请求失败'))
     const data = res.data || {}
+    // 旧后端忽略 allDates 并返回今天，不能把一天的结果标成全部。
+    if (allDates && (data.查询条件?.日期起 || data.查询条件?.日期止)) {
+      throw new Error(tt('当前服务暂不支持查询全部日期，请选择日期范围'))
+    }
+    if (data.超出上限) throw new Error(tt('查询结果超过两万行，请缩小查询范围'))
     stat.value = data['汇总'] || {}
     groups.value = Array.isArray(data['按申请人']) ? data['按申请人'] : []
     docs.value = Array.isArray(data['按单据']) ? data['按单据'] : []
     dataTime.value = data['数据时间'] || ''
+    // 导出按本次结果标日期，不能用尚未按查询的自定义日期给旧结果命名。
+    appliedRange.value = allDates ? [] : [data.查询条件?.日期起, data.查询条件?.日期止]
   } catch (e) {
+    if (id !== queryId) return
     const msg = e?.response?.data?.message || e?.message || tt('请求失败')
     error.value = msg
     stat.value = {}
@@ -315,7 +331,7 @@ async function load() {
     docs.value = []
     ElMessage.error(msg)
   } finally {
-    loading.value = false
+    if (id === queryId) loading.value = false
   }
 }
 
@@ -374,8 +390,9 @@ async function exportExcel() {
     ws['!cols'] = SUMMARY_COLUMNS.map((c) => ({ wch: c === '检测项目' || c === '样品名称' ? 34 : 16 }))
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(wb, ws, tt('测试申请汇总表'))
-    const [s, e] = range.value || []
-    XLSX.writeFile(wb, `${tt('测试申请汇总表')}_${(s || '').replace(/-/g, '')}-${(e || '').replace(/-/g, '')}.xlsx`)
+    const [s, e] = appliedRange.value
+    const span = s && e ? `${s.replace(/-/g, '')}-${e.replace(/-/g, '')}` : tt('全部')
+    XLSX.writeFile(wb, `${tt('测试申请汇总表')}_${span}.xlsx`)
     ElMessage.success(tt('已导出'))
   } catch (e) {
     ElMessage.error(e?.message || tt('导出失败'))

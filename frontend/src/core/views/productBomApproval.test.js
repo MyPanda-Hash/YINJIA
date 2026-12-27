@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { canPanelDo } from '../auth/panelAccess.js'
 import { recordSheetConfigs } from './recordSheetConfigs.js'
-import { canApproveProductBom, canRevokeProductBom, productBomSheet } from './productBomApproval.js'
+import { canApproveProductBom, canRevokeProductBom, productBomSheet, productBomSignature } from './productBomApproval.js'
 import english from '../../i18n/locales/en.js'
 import japanese from '../../i18n/locales/ja.js'
 
@@ -28,6 +28,20 @@ test('审批范围严格对应产品信息表二、三节可见格，其他章�
   head.整体外径 = '36±1'
   head.detail.items[1].数量 = 1
   assert.notDeepEqual(obj, productBomSheet('PI1', head))
+})
+
+test('签署区显示本单有效的 BOM 审核人，变更、弃审和未保存时不留旧签名', () => {
+  const stamp = { operator: '专项审核人' }
+  assert.deepEqual(productBomSignature('PI-12', 'APPROVED', stamp), { docNo: 'PI-12', name: '专项审核人' })
+  for (const state of ['CHANGED', 'PENDING', 'LOADING', 'DIRTY', 'ERROR', 'EMPTY', 'STALE']) {
+    assert.equal(productBomSignature('PI-12', state, stamp), null)
+  }
+  assert.equal(productBomSignature('PI-12', 'APPROVED', {}), null)
+  assert.equal(productBomSignature('', 'APPROVED', stamp), null)
+  assert.equal(sheet.sections.find(s => s.bar === '五、文件与签署').showBomApprover, true)
+  assert.match(read('./PanelxList.vue'), /bomApprovalRef\?\.signature\?\.docNo === curDocNo/)
+  assert.match(read('./RecordSheetPanels.vue'), /v-if="sec.showBomApprover"[\s\S]{1,250}{{ bomApprover }}/)
+  for (const lang of [english, japanese]) assert.ok(lang.biz['BOM审核人'])
 })
 
 test('只有独立审批权限和管理员可确认，未保存、过期、空单、已确认均不可操作', () => {

@@ -66,11 +66,11 @@
         <el-button v-if="weigh.last" class="sd-remove" type="danger" link :disabled="busy || loading" @click="removeLast">
           {{ tt('撤回上一秤') }} {{ fmtQty(weigh.last.重量) }} kg
         </el-button>
-        <div class="sd-qty-tip">
-          {{ tt('每份只称净重，重量不能手填。每次点「记入本秤」，全部称完再确认。') }}
+        <div v-if="scaleVal == null" class="sd-qty-tip is-warn">
+          {{ tt('本页不接受手工填写重量，请等待读秤恢复。') }}
         </div>
-        <div v-if="!scaleOk && !consumed && !weigh.last" class="sd-qty-tip is-warn">
-          {{ tt('电子秤没有稳定读数:请确认秤已接通;本页不接受手工填写重量。') }}
+        <div v-else class="sd-qty-tip">
+          {{ tt('每份只称净重，重量不能手填。每次点「记入本秤」，全部称完再确认。') }}
         </div>
       </template>
       <div class="sd-moist">
@@ -182,9 +182,9 @@ const sum = computed(() => pieceSummary(pieces.value))
 /** 这一单的成品(只有一件;还没称就是 null) */
 const piece = computed(() => pieces.value[0] || null)
 const allPrinted = computed(() => pieces.value.length > 0 && sum.value.未打印件数 === 0)
-const { scaleVal, scaleOk, scaleHint, sample, markUsed, consumed } = useMixScale(computed(() => !!docNo.value && !piece.value))
+const { scaleVal, scaleOk, scaleHint, sample, markUsed } = useMixScale(computed(() => !!docNo.value && !piece.value))
 const liveQty = computed(() => scaleOk.value ? round4(scaleVal.value) : 0)
-const scaleText = computed(() => scaleVal.value > 0 ? fmtQty(scaleVal.value) + ' kg' : '—')
+const scaleText = computed(() => scaleVal.value != null ? fmtQty(scaleVal.value) + ' kg' : '—')
 const canAppend = computed(() => !!head.value.混料单号 && !piece.value && !loading.value && !busy.value && liveQty.value > 0)
 
 function errTextOf(e) { return weighError(errMsg(e), tt) }

@@ -32,9 +32,7 @@ public class PortalController {
     @GetMapping("/badge")
     public ApiResult<Map<String, Integer>> badge(Authentication authentication) {
         String user = authentication == null ? "" : authentication.getName();
-        Map<String, Integer> out = new LinkedHashMap<>(notificationService.badge(user));
-        out.put("msg", messageService.unreadCount(user)); // 业务事件消息未读数(2026-09-09)
-        return ApiResult.ok(out);
+        return ApiResult.ok(notificationService.badge(user));
     }
 
     /** 业务事件消息列表(未读优先,时间倒序) */

@@ -81,29 +81,56 @@ public class WoPickDemandService {
 
     /** 查询、锁内提交及重开共用同一工单行和报工口径，不读取客户端提供的前道数量。 */
     public AssemblyDemand assembly(Map<String,Object> wo, List<Map<String,Object>> bom) {
-        String no = text(wo.get("工单号"));
         var plan = decimal(wo.get("排产数量"));
+        return assembly(text(wo.get("工单号")), ((Number)wo.get("工单行号")).intValue(), plan, bom, flowOf(wo,plan));
+    }
+
+    private List<ProcessFlow.Step> flowOf(Map<String,Object> wo, BigDecimal plan) {
         long id = ((Number)wo.get("行id")).longValue();
-        List<ProcessFlow.Step> flow = id > 0
-                ? ProcessFlow.steps(jdbc,no,id,plan.doubleValue(),text(wo.get("工艺路线"))) : List.of();
-        return assembly(no, ((Number)wo.get("工单行号")).intValue(), plan, bom, flow);
+        return id > 0 ? ProcessFlow.steps(jdbc,text(wo.get("工单号")),id,plan.doubleValue(),
+                text(wo.get("工艺路线"))) : List.of();
+    }
+
+    private record Allowance(double percent, BigDecimal base, Map<String,Object> basis) {}
+
+    /** 仅影响生产请领。上道已审折成品只能抬高备料基数，比例在取大后只加一次。 */
+    private Allowance allowance(BigDecimal planned, List<ProcessFlow.Step> flow,
+                                java.util.function.Predicate<String> matches) {
+        // 组装和装箱分开时取第一道的入口。没有对应工序或该工序排首道时按排产放宽。
+        ProcessFlow.Step previous = null;
+        for (int i = 0; i < flow.size(); i++) {
+            if (!matches.test(flow.get(i).op())) continue;
+            if (i > 0) previous = flow.get(i - 1);
+            break;
+        }
+        double percent = ProductionSettingsService.overPercent(jdbc);
+        var incoming = incomingQty(previous);
+        var base = ProcessFlow.planLimit(planned.max(incoming), percent);
+        var basis = Map.<String,Object>of("上道工序", previous == null ? "" : previous.op(),
+                "上道已报工", previous == null ? 0d : previous.done(), "上道折成品", incoming,
+                "按上道实绩", incoming.compareTo(planned) > 0, "允许超产比例", percent, "请领基数", base);
+        return new Allowance(percent, base, basis);
+    }
+
+    /** 混料按对应的成品数调整整张配方，沿用成品单位精度。 */
+    public Map<String,Object> mixBasis(Map<String,Object> wo) {
+        return mixBasis(wo, flowOf(wo,decimal(wo.get("排产数量"))));
+    }
+
+    Map<String,Object> mixBasis(Map<String,Object> wo, List<ProcessFlow.Step> flow) {
+        var planned = decimal(wo.get("排产数量"));
+        var allowance = allowance(planned, flow, op -> op.contains("混料"));
+        var result = new LinkedHashMap<>(allowance.basis());
+        int digits = precision(wo);
+        result.put("小数位数", digits);
+        result.put("请领上限", allowance.base().setScale(digits, RoundingMode.DOWN).max(planned));
+        return result;
     }
 
     AssemblyDemand assembly(String wo, int line, BigDecimal planned, List<Map<String,Object>> bom,
                             List<ProcessFlow.Step> flow) {
-        double percent = ProductionSettingsService.overPercent(jdbc);
-        // 组装和装箱分开时取第一道的入口。首道即组装、缺前道时均只保留计划内用料。
-        ProcessFlow.Step previous = null;
-        for (int i = 0; i < flow.size(); i++) {
-            if (!AsmInspEntry.isAsmOp(flow.get(i).op())) continue;
-            if (i > 0) previous = flow.get(i - 1);
-            break;
-        }
-        var incoming = incomingQty(previous);
-        var base = planned.max(incoming.min(ProcessFlow.planLimit(planned, percent)));
-        var basis = Map.<String,Object>of("上道工序", previous == null ? "" : previous.op(),
-                "上道已报工", previous == null ? 0d : previous.done(), "上道折成品", incoming,
-                "允许超产比例", percent, "请领基数", base);
+        var allowance = allowance(planned, flow, AsmInspEntry::isAsmOp);
+        var base = allowance.base();
         var held = progress.reservations(wo, line);
         var movements = new TreeMap<String,Movement>(String.CASE_INSENSITIVE_ORDER);
         jdbc.query(MOVEMENTS, rs -> {
@@ -116,7 +143,7 @@ public class WoPickDemandService {
             boolean semi = code.toUpperCase(Locale.ROOT).contains("**TB");
             var unit = decimal(b.get("用量"));
             var need = semi ? BigDecimal.ZERO : unit.multiply(planned).setScale(4, RoundingMode.HALF_UP);
-            // 先按前道转入和比例确定成品数，再乘合并单耗。计划内保留原需求的四位舍入。
+            // 先算可备料成品数，再乘合并单耗。计划内保留原需求的四位舍入。
             var actual = base.compareTo(planned) > 0 ? base.multiply(unit).setScale(4, RoundingMode.DOWN) : need;
             var limit = semi ? BigDecimal.ZERO : need.max(actual).setScale(precision(b), RoundingMode.DOWN);
             var movement = movements.getOrDefault(code, Movement.EMPTY);
@@ -132,7 +159,7 @@ public class WoPickDemandService {
             row.put("是否半成品",semi);
             row.put("单件用量",unit);
             row.put("总需求数量",need);
-            row.put("允许超产比例",percent);
+            row.put("允许超产比例",allowance.percent());
             row.put("请领上限",limit);
             row.put("待发数量",unissued);
             row.put("待审核数量",movement.draft());
@@ -143,7 +170,7 @@ public class WoPickDemandService {
             row.put("超额数量",free.negate().max(BigDecimal.ZERO));
             rows.add(row);
         }
-        return new AssemblyDemand(rows, basis);
+        return new AssemblyDemand(rows, allowance.basis());
     }
 
     private static BigDecimal incomingQty(ProcessFlow.Step previous) {
@@ -234,7 +261,7 @@ public class WoPickDemandService {
         return checkedQuantity(raw).doubleValue();
     }
 
-    private static BigDecimal checkedQuantity(Object raw) {
+    static BigDecimal checkedQuantity(Object raw) {
         try {
             var q = new BigDecimal(text(raw));
             if (q.signum() >= 0 && q.stripTrailingZeros().scale() <= 4 && q.compareTo(BigDecimal.TEN.pow(14))<0)

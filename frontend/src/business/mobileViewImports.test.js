@@ -25,6 +25,7 @@ const viewsDir = join(here, '..', 'views', 'mobile')
 const FILES = [
   'FinishBin.vue',
   'MobilePickCreate.vue',
+  'PickRequestLimit.vue',
   'MobilePickList.vue',
   'MobilePickDoc.vue',
   'MobileOtherPickCreate.vue',
@@ -35,6 +36,7 @@ const FILES = [
   'SubstitutionTargets.vue',
   'MobileReturnList.vue',
   'MobileReturnDoc.vue',
+  'MobileReceipt.vue',
 ]
 
 /**

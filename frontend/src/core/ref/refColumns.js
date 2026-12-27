@@ -100,3 +100,11 @@ export function pickRefColumns(cfg, ref) {
 
   return tidy([ref?.refField, ref?.displayField])
 }
+
+
+/** 仅有参照权时，来源单据会裁剪字段。弹窗不显示取不到值的原表列，保留值为空的授权列。 */
+export function referenceColumnsForRows(columns, rows) {
+  if (!rows?.length || !columns?.length) return columns
+  const available = columns.filter((key) => rows.some((row) => Object.hasOwn(row, key)))
+  return available.length ? available : columns
+}

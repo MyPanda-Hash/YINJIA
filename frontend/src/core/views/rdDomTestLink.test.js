@@ -18,6 +18,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { recordPanelCodes } from '../sheet/recordBasics.js'
+import { canViewPanel } from '../auth/panelAccess.js'
 
 const root = new URL('../../../../', import.meta.url)
 const read = (p) => readFileSync(new URL(p, root), 'utf8')
@@ -67,6 +69,8 @@ test('③ 关联判据读「文档编号」（用户实际填的那格），不�
   assert.match(body, /ISNULL\(\[文档编号\]/, '文档编号要进 WHERE 条件')
   // 后端反查接口
   assert.match(pxCtl, /\/linkedRecordSheets/, '要有反查端点')
+  assert.match(pxCtl, /linkedRecordSheets\(domNo\)[\s\S]{0,200}perm\.hasAnyPerm\(code, "view"\)/, '只返回可打开的关联记录')
+  assert.match(body, /r\.asp_cancel[\s\S]*s\.canceled='Y'/, '两种作废标记的单据都应排除')
   assert.match(cfgSvc, /public List<Map<String, Object>> linkedRecordSheets/, '反查实现要在 PanelConfigService')
   // 隐藏列已被删除(见 migrate-drop-domtest-link-col-20261029.sql),代码仍兼容但不作为唯一判据
   assert.ok(!/only.*测试申请单编号/.test(body), '不能只查隐藏列')
@@ -90,15 +94,99 @@ test('④ 汇总表有「数据记录表」列，且是可点入口（不是纯�
   assert.match(panels, /viewLinkedSheet\(r\)/, '要能点开单张记录表看数据')
   // 数量未取到时显示「查询」而不是 0（0 会被读成"没有关联"）
   const fn = panels.slice(panels.indexOf('function linkedCountOf'), panels.indexOf('function linkedCountOf') + 400)
-  assert.match(fn, /return '查询'/, '未取过时提示「查询」，不能显示 0')
+  assert.match(fn, /return tt\('查询'\)/, '未取过时提示「查询」，不能显示 0')
 })
 
-test('④b 「查看数据」取数走列表接口（getFormDescriptor 层级两次取错，已弃用）', () => {
-  const idx = panels.indexOf('async function viewLinkedSheet')
-  const fn = panels.slice(idx, idx + 2000)
-  assert.match(fn, /\/px\/queryFormDataList/, '要用列表接口取单据数据')
-  assert.ok(!fn.includes('getFormDescriptor'), '不要再用 getFormDescriptor（返回表单描述符，不是单据数据）')
-  assert.match(fn, /doc\?\.detail\?\.items/, '明细从行的 detail.items 取')
+test('④b 查看数据打开正常记录表页签，面板码和单据号来自同一行', () => {
+  const nav = [], opened = [], warnings = []
+  const warn = message => warnings.push(message)
+  const state = {
+    tabs: { open: target => opened.push(target) }, router: { push: target => nav.push(target) },
+    ElMessage: { warning: warn, info: warn }, tt: s => s, linkedVisible: { value: true },
+    recordPanelCodes, canViewPanel, user: { visiblePanels: recordPanelCodes },
+    tabDraftStash: new Map(), unsavedGuard: { apiOf: () => null },
+  }
+  const extract = (source, name) => {
+    const start = source.indexOf('function ' + name + '(')
+    assert.ok(start > 0)
+    return source.slice(start, source.indexOf('\n}', start) + 2)
+  }
+  const view = new Function(...Object.keys(state),
+    extract(list, 'onOpenLinkedFile') + "\nconst emit = (event, args) => { if (event === 'open-file') onOpenLinkedFile(args) }\n"
+    + extract(panels, 'viewLinkedSheet') + '\nreturn viewLinkedSheet')(...Object.values(state))
+  assert.equal(recordPanelCodes.length, 8)
+  for (const panelCode of recordPanelCodes) {
+    const docNo = 'NO-' + panelCode
+    view({ panelCode, docNo: ' ' + docNo + ' ' })
+    assert.equal(state.linkedVisible.value, false)
+    assert.deepEqual(nav.at(-1), { path: '/panelx/list/' + panelCode, query: { docNo } })
+    assert.equal(opened.at(-1).path, nav.at(-1).path)
+  }
+  const row = { panelCode: 'RD_FILTER_EFF', docNo: 'FE-2026-12-0004' }
+  view({ ...row, docNo: ' ' })
+  view({ ...row, panelCode: 'RD_SAMPLE_EXT' })
+  state.tabDraftStash.set(row.panelCode, {})
+  view(row)
+  state.tabDraftStash.clear()
+  state.unsavedGuard.apiOf = () => ({ hasUnsaved: () => true })
+  view(row)
+  state.user.visiblePanels = []
+  view(row)
+  assert.equal(warnings.length, 5)
+  assert.equal(opened.length, 8)
+  assert.equal(nav.length, 8)
+  assert.doesNotMatch(panels, /sheetViewVisible|sheetViewFields|sheetViewItemCols/)
+  assert.match(list, /recordPanelCodes\.includes\(loadCode\)[\s\S]{0,230}fetchPreviewTarget\(engine\.queryFormDataList, loadCode, recordNo\)/)
+})
+
+test('④c 缓存只供数量显示，重新打开时取最新关联，慢应答不能串到另一张申请单', async () => {
+  const refs = { linkedVisible: {}, linkedLoading: {}, linkedRows: {}, linkedDomNo: {}, linkedMap: { value: { A: [] } } }
+  let resolveA
+  const request = { get: (_, { params }) => params.domNo === 'A'
+    ? new Promise(resolve => { resolveA = resolve })
+    : Promise.resolve({ data: [{ docNo: 'B-1' }] }) }
+  const block = panels.slice(panels.indexOf('async function loadLinked('), panels.indexOf('function viewLinkedSheet('))
+  const open = new Function('request', ...Object.keys(refs), block + '\nreturn openLinkedSheets')(request, ...Object.values(refs))
+  const first = open({ 编号: 'A' })
+  assert.deepEqual(refs.linkedRows.value, [])
+  await open({ 编号: 'B' })
+  resolveA({ data: [{ docNo: 'A-1' }] })
+  await first
+  assert.deepEqual(refs.linkedRows.value, [{ docNo: 'B-1' }])
+  assert.equal(refs.linkedDomNo.value, 'B')
+  assert.equal(refs.linkedLoading.value, false)
+})
+
+test('④d 切回缓存的记录表只精确取单一次，不被第二个查询覆盖', async () => {
+  const frames = [], calls = []
+  const code = 'RD_FILTER_EFF'
+  const route = { path: '/panelx/list/' + code, query: { docNo: 'FE-0004' } }
+  const state = {
+    route, recordPanelCodes, panelCode: { value: code }, isFrontPage: () => true,
+    tabDraftStash: new Map(), restorePanelDraft: () => {},
+    requestAnimationFrame: fn => frames.push(fn),
+    applyDocNoQuery: () => {
+      if (!route.query.docNo) return false
+      delete route.query.docNo
+      return true
+    },
+    loadDocNoTarget: () => calls.push('exact'), search: () => calls.push('search'),
+  }
+  const start = list.indexOf('let switchFrameToken =')
+  const declarations = list.slice(start, list.indexOf('watch(', start))
+  const switched = list.slice(list.indexOf('const tok = ++switchFrameToken'), list.indexOf('let lastDocJumpAt')).trim()
+  const docWatch = list.slice(list.indexOf('// 同一面板内跳另一张单据'), list.indexOf('// 同面板的外部 focus'))
+  const [select, jump] = new Function(...Object.keys(state),
+    declarations + '\nlet jump, lastDocJumpAt = 0; const watch = (_, fn) => { jump = fn }\n'
+    + docWatch + '\nreturn [async code => {\n' + switched.slice(0, -1) + ', jump]')(...Object.values(state))
+  const pending = select(code)
+  jump(route.query.docNo)
+  while (frames.length) frames.shift()()
+  await pending
+  assert.deepEqual(calls, ['exact'])
+  route.query.docNo = 'FE-0005'
+  jump(route.query.docNo)
+  assert.deepEqual(calls, ['exact', 'exact'])
 })
 
 test('⑤ 编号弹窗改为左右双源（左=项目编号，右=测试申请单）', () => {

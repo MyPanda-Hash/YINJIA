@@ -13,10 +13,27 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canViewPanel, canConfigFields, canConfigWarn, canDo, canDoAny, canPanelDo, PAGE_PANELS } from './panelAccess.js'
+import { canViewPanel, canVisitPanelRoute, canConfigFields, canConfigWarn, canDo, canDoAny, canPanelDo, PAGE_PANELS } from './panelAccess.js'
 
 const ADMIN = { isAdmin: true, visiblePanels: [] }
 const LIMITED = { isAdmin: false, visiblePanels: ['RD_PROD_DOCLIST', 'RD_SPEC_DOC'] }
+
+test('单据列表、表单及旧收藏按实际面板授权，参照与查看全部不授予进入权限', () => {
+  const user = { ...LIMITED, viewAllPanels: ['RD_APPROVAL'] }
+  for (const path of ['/panelx/list/RD_APPROVAL', '/panelx/form/RD_APPROVAL']) {
+    const route = { path, meta: {}, params: { panelCode: 'RD_APPROVAL' }, query: { docNo: 'D-1' } }
+    assert.equal(canVisitPanelRoute(user, route), false)
+    assert.equal(canVisitPanelRoute({ visiblePanels: ['RD_APPROVAL'] }, route), true)
+    assert.equal(canVisitPanelRoute(ADMIN, route), true)
+  }
+})
+
+test('专页沿用静态面板守卫，不影响账号设置等无面板页面', () => {
+  const special = { meta: { panelCode: 'MOBILE_LAB_SPIKE_WATER' }, params: { panelCode: 'RD_SPIKE_WATER' } }
+  assert.equal(canVisitPanelRoute({ visiblePanels: ['MOBILE_LAB_SPIKE_WATER'] }, special), true)
+  assert.equal(canVisitPanelRoute({ visiblePanels: ['RD_SPIKE_WATER'] }, special), false)
+  assert.equal(canVisitPanelRoute(LIMITED, { path: '/sys/account' }), true)
+})
 
 test('admin 全量放行', () => {
   assert.equal(canViewPanel(ADMIN, 'RD_MOLD_PROC'), true)

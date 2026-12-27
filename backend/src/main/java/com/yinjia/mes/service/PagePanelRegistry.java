@@ -232,6 +232,7 @@ public final class PagePanelRegistry {
      * (migrate-pick-two-docs-20261116.sql 已给全部角色授 view,query,pick)。
      */
     public static final String MOBILE_RETURN = "MOBILE_RETURN";
+    public static final String MOBILE_RECEIPT = "MOBILE_RECEIPT";
 
     /**
      * 手机扫码 · **半成品打印**(2026-12-05,新增)。
@@ -681,6 +682,7 @@ public final class PagePanelRegistry {
 
     /** 手机菜单独立授权，业务数据仍使用原单据面板。 */
     private static final String[][] MOBILE_QUERY = {{"view","可见"},{"query","查询"}};
+    private static final String[][] RECEIPT_ACTIONS = {{"view","可见"},{"query","查询"},{"submit","提交审批"}};
     private static final String[][] MOBILE_OTHER_PICK_CREATE_ACTIONS = {{"view","可见"},{"query","查询"},{"create","提交请领"}};
     private static final String[][] MOBILE_ENTRY = {{"view","可见"},{"query","查询"},{"add","新增"}};
     private static final String[][] MOBILE_QUALITY = {{"view","可见"},{"query","查询"},{"add","新增"},{"modify","修改"}};
@@ -712,6 +714,7 @@ public final class PagePanelRegistry {
             new PagePanelDef(MOBILE_OTHER_PICK_CREATE, "其他领料申请", "手机扫码", MOBILE_OTHER_PICK_CREATE_ACTIONS),
             new PagePanelDef(MOBILE_OTHER_PICK, "其他领料", "手机扫码", MOBILE_ENTRY),
             new PagePanelDef(MOBILE_OTHER_RET, "其他退料", "手机扫码", MOBILE_ENTRY),
+            new PagePanelDef(MOBILE_RECEIPT, "仓库收货确认", "手机扫码", RECEIPT_ACTIONS),
             new PagePanelDef(MOBILE_MIX_CONFIRM, "混料完成确认", "手机扫码", MOBILE_CONFIRM),
             new PagePanelDef(MOBILE_MIX_QUERY, "混料记录扫码", "手机扫码", MOBILE_QUERY),
             new PagePanelDef(MOBILE_FRAME_LABEL, "灌料打标", "手机扫码", MOBILE_PRINT),

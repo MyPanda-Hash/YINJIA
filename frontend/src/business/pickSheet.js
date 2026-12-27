@@ -59,18 +59,59 @@ export function buildGeneratePayload(rows, sheet) {
   }
 }
 
+const orderNo = q => String(q.woNo).trim().toUpperCase()
+const orderKey = q => orderNo(q) + '#' + Number(q.line || 0)
+
 /** 组装、混料分开排队。组装逐张打开用料表，只有混料可以直接批量生成。 */
 export function appendWorkOrders(queue, targets) {
   const result = [...queue]
   for (const t of targets) {
-    if (!result.some((q) => q.woNo === t.woNo && q.line === t.line)) {
+    if (!result.some(q => orderNo(q) === orderNo(t) && (Number(q.line || 0) === Number(t.line || 0)
+      || (!t.line && q.defaultLine)))) {
       result.push({ woNo: t.woNo, line: t.line })
     }
   }
   return result
 }
 
-const orderKey = q => String(q.woNo).trim().toUpperCase() + '#' + Number(q.line || 0)
+/** 只扫单号时接口取第一条有效行。与带行号的扫码合并，保留已填写数量。 */
+export function resolveMixLine(queue, target, basis) {
+  const line = Number(basis.工单行号)
+  const resolvedKey = orderKey({ woNo: target.woNo, line })
+  const other = queue.find(q => q !== target && orderKey(q) === resolvedKey)
+  const draft = target.mix ?? other?.mix
+  if (!target.line) target.defaultLine = true
+  target.line = line
+  target.mix = { ...basis, 请领生产数量: draft && !draft.已开单 ? draft.请领生产数量 : basis.排产数量 }
+  return other ? queue.filter(q => q !== other) : queue
+}
+
+/** 混料每行只开一张单，按成品数量整单展开配方。默认请领量由服务端取最新排产量。 */
+export function mixQuantityError(mix) {
+  if (!mix || mix.已开单) return ''
+  const qty = mix.请领生产数量
+  if (!Number.isFinite(qty) || qty < mix.排产数量) return '混料请领生产数量不能低于排产数量'
+  if (qty !== mix.排产数量 && Number(qty.toFixed(mix.小数位数)) !== qty)
+    return '混料请领生产数量不符合计量单位精度'
+  return ''
+}
+
+export function mixRequestItem(q) {
+  const { woNo, line, mix } = q
+  if (q.loading || q.error || mixQuantityError(mix)) return null
+  const item = { woNo, line, kind: '混料' }
+  if (mix && !mix.已开单 && mix.请领生产数量 > mix.排产数量) {
+    if (mix.请领生产数量 > mix.请领上限) return null
+    item.请领生产数量 = mix.请领生产数量
+  }
+  return item
+}
+
+/** 混扫时先确认省略的行号，避免默认单先生成而吞掉同一行手填的追加数量。 */
+export function pendingMixLines(queue) {
+  const adjusted = new Set(queue.filter(q => q.mix?.请领生产数量 > q.mix?.排产数量).map(orderNo))
+  return queue.filter(q => !q.line && adjusted.has(orderNo(q)))
+}
 
 /** 新扫的一批优先，批内按扫码顺序。重扫时复用已有条目，保留切换前暂存的数量。 */
 export function prioritizeWorkOrders(queue, targets) {

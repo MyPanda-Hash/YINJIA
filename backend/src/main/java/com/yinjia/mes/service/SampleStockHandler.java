@@ -13,9 +13,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
 
 /** 外部样品单整单生成库存草稿。审批、批号、取号和删除释放占用均沿用目标单据流程。 */
 @Service
@@ -75,14 +73,23 @@ public class SampleStockHandler implements PanelActionHandler {
         if (!"已审核".equals(state) && !"已归档".equals(state))
             throw new IllegalStateException("样品单通过审核后才能生单");
 
-        // 同一方向有有效关联时只打开原单，绝不覆盖仓库人员已补录的物料、仓库或批次。
+        // 同方向只复用原单。旧版样品入库草稿仅可按原始行关联补缺码。
         var existing = jdbc.queryForList("""
                 SELECT DISTINCT target_form_no FROM form_flow_link
                 WHERE source_panel_code=? AND source_form_no=? AND target_panel_code=? AND link_status='ACTIVE'
                 """, String.class, panel, no, target);
-        if (!existing.isEmpty()) return result(target, existing.getFirst(), true);
-
         boolean receipt = "FINISH_IN".equals(target);
+        if (!existing.isEmpty()) {
+            String linked = existing.getFirst();
+            if (receipt && existing.size() == 1)
+                repairReceipt(def, no, source, linked, context.userName());
+            return result(target, linked, true);
+        }
+
+        var items = items(source);
+        var products = SampleProducts.plan(panel, no, items);
+        // 兼容建档功能启用前已审核的样品单。
+        SampleProducts.ensure(jdbc, def, no, products, context.userName());
         var form = new LinkedHashMap<String, Object>();
         form.put("单据日期", LocalDate.now().toString());
         form.put("业务类型", receipt ? "产成品入库" : "普通销售");
@@ -104,7 +111,7 @@ public class SampleStockHandler implements PanelActionHandler {
                 if (codes.size() == 1) form.put("客户编码", codes.getFirst());
             }
         }
-        form.put("detail", Map.of("items", lines(no, source, receipt)));
+        form.put("detail", Map.of("items", lines(items, products, receipt)));
         var saved = buttons.save(registry.panel(target), form, false);
         String newNo = text(saved.get("编号"));
         if (newNo.isEmpty()) throw new IllegalStateException("生单失败");
@@ -117,43 +124,66 @@ public class SampleStockHandler implements PanelActionHandler {
                 "单据状态", buttons.docStatus(target, no).get("status"));
     }
 
-    private static String specification(Map<?, ?> sample) {
-        String spec = text(sample.get("产品整体规格"));
-        return spec.isEmpty() ? text(sample.get("炭棒规格")) : spec;
+    private void repairReceipt(PanelRegistry.PanelDef def, String no, Map<String, Object> source,
+                               String receipt, String user) {
+        var locked = jdbc.queryForList("""
+                SELECT h.单据编号 FROM bd_finish_in h WITH (UPDLOCK,HOLDLOCK)
+                JOIN yj_doc_status s WITH (UPDLOCK,HOLDLOCK) ON s.panel_code='FINISH_IN' AND s.doc_no=h.单据编号
+                WHERE h.单据编号=? AND h.匹配来源单号=? AND ISNULL(h.asp_cancel,'N')<>'Y'
+                  AND ISNULL(h.是否已转ERP,N'否')<>N'是' AND ISNULL(h.ERP单号,N'')=N'' AND ISNULL(h.外部单据号,N'')=N''
+                """, receipt, no);
+        if (locked.size() != 1 || !"草稿".equals(buttons.docStatus("FINISH_IN", receipt).get("status"))) return;
+        var missing = jdbc.queryForList("""
+                SELECT f.source_line_key, l.id, l.规格型号 FROM form_flow_link f WITH (HOLDLOCK)
+                JOIN bl_finish_in l WITH (UPDLOCK,HOLDLOCK) ON l.单据编号=f.target_form_no
+                    AND f.target_line_key=CONCAT(l.单据编号,'#',l.id)
+                WHERE f.source_panel_code=? AND f.source_form_no=? AND f.link_status='ACTIVE'
+                  AND f.target_panel_code='FINISH_IN' AND f.target_form_no=? AND ISNULL(l.asp_cancel,'N')<>'Y'
+                  AND ISNULL(LTRIM(RTRIM(l.产品编码)),N'')=N''
+                """, def.code(), no, receipt);
+        if (missing.isEmpty()) return;
+        var items = items(source);
+        var products = SampleProducts.plan(def.code(), no, items);
+        SampleProducts.ensure(jdbc, def, no, products, user);
+        var byLine = new LinkedHashMap<String, SampleProducts.Product>();
+        for (var item : items) {
+            var sample = (Map<?, ?>) item;
+            byLine.put(no + "#" + sample.get("id"), products.forLine(sample));
+        }
+        for (var row : missing) {
+            var product = byLine.get(row.get("source_line_key"));
+            if (product == null || !product.spec().equals(text(row.get("规格型号")))) continue;
+            jdbc.update("""
+                    UPDATE bl_finish_in SET 产品编码=?,
+                        产品名称=CASE WHEN ISNULL(产品名称,N'')=N'' THEN ? ELSE 产品名称 END,
+                        asp_user2=?,asp_time2=GETDATE()
+                    WHERE 单据编号=? AND id=? AND ISNULL(asp_cancel,'N')<>'Y' AND ISNULL(LTRIM(RTRIM(产品编码)),N'')=N''
+                    """, product.code(), product.name(), user, receipt, row.get("id"));
+        }
     }
 
-    static List<Map<String, Object>> lines(String no, Map<String, Object> source, boolean receipt) {
+    private static List<?> items(Map<String, Object> source) {
         if (!(source.get("detail") instanceof Map<?, ?> detail)
-                || !(detail.get("items") instanceof List<?> items) || items.isEmpty())
+                || !(detail.get("items") instanceof List<?> items))
             throw new IllegalStateException("样品单没有明细，无法生单");
-        // 按已审源单的完整规格排序分号，避免两次转单读取顺序不同或规格显示截断导致串码。
-        var codes = new TreeMap<String, String>();
-        for (var item : items) {
-            if (!(item instanceof Map<?, ?> sample)) throw new IllegalArgumentException("样品单没有明细，无法生单");
-            codes.put(specification(sample), no);
-        }
-        if (codes.size() > 1) {
-            int index = 1;
-            for (var entry : codes.entrySet())
-                entry.setValue(no + String.format(Locale.ROOT, "-%02d", index++));
-        }
+        return items;
+    }
+
+    static List<Map<String, Object>> lines(List<?> items, SampleProducts.Plan products, boolean receipt) {
         var rows = new ArrayList<Map<String, Object>>();
         for (var item : items) {
             var sample = (Map<?, ?>) item;
-            String spec = specification(sample);
+            String spec = SampleProducts.specification(sample);
+            var product = products.forLine(sample);
             BigDecimal qty = quantity(text(sample.get("样品数量")), rows.size() + 1);
             var row = new LinkedHashMap<String, Object>();
-            // 非开发样品优先沿用已有产品档案，缺码时与开发样品共用规格分号。
             row.put(receipt ? "序号" : "行号", rows.size() + 1);
-            String code = text(sample.get("产品编码"));
-            row.put(receipt ? "产品编码" : "存货编码", code.isEmpty() ? codes.get(spec) : code);
-            row.put(receipt ? "产品名称" : "存货名称", text(sample.get("产品名称")));
+            row.put(receipt ? "产品编码" : "存货编码", product.code());
+            row.put(receipt ? "产品名称" : "存货名称", product.name());
             row.put("计量单位", "");
             row.put("仓库", "");
             String carbon = text(sample.get("炭棒规格"));
-            // 样品规格可写 500 字，库存规格仅 200 字。超长时明确标出省略，完整内容仍可按来源单号查阅。
-            if (!spec.isEmpty()) row.put("规格型号", spec.length() <= 200 ? spec :
-                    spec.substring(0, Character.isHighSurrogate(spec.charAt(198)) ? 198 : 199) + "…");
+            if (!spec.isEmpty()) row.put("规格型号", product.spec());
             if (receipt) {
                 row.put("生产数量", qty);
                 row.put("实收数量", qty);

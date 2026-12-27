@@ -14,6 +14,12 @@ final class FinishReportDraft {
 
     enum Mode { GENERATE, LOWER, REVERSE, CHECK }
 
+    record Trigger(String report, String operation) {
+        String forLastOp(String lastOp) {
+            return operation.equals(lastOp) && report != null && report.length() <= 50 ? report : null;
+        }
+    }
+
     /** 未填批次沿用最新可扣批次。余额不得猜分到更早的批次，需由品质补全处理单。 */
     static BigDecimal assignLoose(List<Map<String,Object>> need, BigDecimal loose) {
         if (loose.signum() <= 0) return BigDecimal.ZERO;
@@ -44,13 +50,14 @@ final class FinishReportDraft {
     static final String AUTO_COLUMN = "CASE WHEN " + LEGACY + " OR EXISTS (" + SOURCE
             + ") THEN 1 ELSE 0 END AS autoDoc,";
 
-    static void link(JdbcTemplate db, String no, String wo, int xc, String user) {
+    // 工单行仍是汇总来源。仅新建时记录触发生单的报工单，后续追加数量不能改变原始来源。
+    static void link(JdbcTemplate db, String no, String wo, int xc, String user, String triggerReport) {
         if (no.isBlank()) throw new IllegalStateException("报工入库单未取得单号");
         db.update("""
-                INSERT INTO dbo.form_flow_link (source_panel_code,source_form_no,source_line_key,
+                INSERT INTO dbo.form_flow_link (source_panel_code,source_form_no,source_line_key,source_detail_key,
                     target_panel_code,target_form_no,link_status,create_by,create_time)
-                VALUES ('WO_FINISH',?,?,'FINISH_IN',?,'ACTIVE',?,GETDATE())
-                """, wo, wo + "#" + xc, no, user);
+                VALUES ('WO_FINISH',?,?,?,'FINISH_IN',?,'ACTIVE',?,GETDATE())
+                """, wo, wo + "#" + xc, triggerReport, no, user);
     }
 
     static void rememberLegacy(JdbcTemplate db, String no, String user) {
@@ -59,7 +66,7 @@ final class FinishReportDraft {
                 + " WHERE f.单据编号=? AND f.工单行号>0 AND ISNULL(f.加工单号,N'')<>N''"
                 + " AND ISNULL(f.外部单据号,N'')=N'' AND ISNULL(f.asp_cancel,'N')<>'Y'"
                 + " AND " + LEGACY + " AND NOT EXISTS (" + SOURCE + ")", no);
-        for (var r : rows) link(db, no, text(r.get("加工单号")), ((Number) r.get("工单行号")).intValue(), user);
+        for (var r : rows) link(db, no, text(r.get("加工单号")), ((Number) r.get("工单行号")).intValue(), user, null);
     }
 
     static boolean isAutomatic(JdbcTemplate db, String no, String wo, int xc) {

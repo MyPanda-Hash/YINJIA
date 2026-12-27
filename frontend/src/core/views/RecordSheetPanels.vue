@@ -244,7 +244,8 @@
               <el-select v-if="editable && !effInfo[0].readonly && effInfo[0].type === 'select'" v-model="head[effInfo[0].key]" size="small" :clearable="false" @change="emit('dirty')">
                 <el-option v-for="o in selectOptions(effInfo[0].key)" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
-              <el-input v-else-if="editable && !effInfo[0].readonly" v-model="head[effInfo[0].key]" size="small" maxlength="80" class="rs-c-in" @input="emit('dirty')" />
+              <RecordTypedCell v-else-if="isTypedCell(effInfo[0])" v-model="head[effInfo[0].key]" v-bind="typedCellProps(effInfo[0])" @update:model-value="emit('dirty')" />
+              <el-input v-else-if="editable && !effInfo[0].readonly" v-model="head[effInfo[0].key]" size="small" :maxlength="effInfo[0].max || 80" class="rs-c-in" @input="emit('dirty')" />
               <template v-else>{{ head[effInfo[0].key] || '' }}</template>
             </td>
           </template>
@@ -257,7 +258,8 @@
               <el-select v-if="editable && !effInfo[ii].readonly && effInfo[ii].type === 'select'" v-model="head[effInfo[ii].key]" size="small" :clearable="false" @change="emit('dirty')">
                 <el-option v-for="o in selectOptions(effInfo[ii].key)" :key="o.value" :label="o.label" :value="o.value" />
               </el-select>
-              <el-input v-else-if="editable && !effInfo[ii].readonly" v-model="head[effInfo[ii].key]" size="small" maxlength="80" class="rs-c-in" @input="emit('dirty')" />
+              <RecordTypedCell v-else-if="isTypedCell(effInfo[ii])" v-model="head[effInfo[ii].key]" v-bind="typedCellProps(effInfo[ii])" @update:model-value="emit('dirty')" />
+              <el-input v-else-if="editable && !effInfo[ii].readonly" v-model="head[effInfo[ii].key]" size="small" :maxlength="effInfo[ii].max || 80" class="rs-c-in" @input="emit('dirty')" />
               <template v-else>{{ head[effInfo[ii].key] || '' }}</template>
             </td>
           </tr>
@@ -411,6 +413,7 @@
                   <span v-if="devStatus && devKey === c.key" class="rs-dev-badge" :class="devStatus === '已开发' ? 'done' : 'none'">{{ tt(devStatus) }}</span>
                   <el-icon class="rs-ref-ico"><Search /></el-icon>
                 </div>
+                <RecordTypedCell v-else-if="isTypedCell(c)" v-model="head[c.key]" v-bind="typedCellProps(c)" @update:model-value="emit('dirty')" />
                 <template v-else-if="editable && c.type === 'select'">
                   <!-- 标准库型字段(成型工艺的 烧结炉参数/烧结时间调速器参数/冷却参数设置):
                        选项来自可维护库,故 filterable+allow-create —— 能选预设也能直接敲新值
@@ -834,7 +837,9 @@
                   />
                   <span v-else class="rs-file-hint">{{ row[c.key] || tt('保存后可上传照片') }}</span>
                 </div>
-                <el-input v-else-if="cellEditable(dt, row, c) && c.area" v-model="row[c.key]" type="textarea" :autosize="{ minRows: 2, maxRows: 10 }" size="small" class="rs-t-in" :style="designInputStyle(dt)" @input="emit('dirty')" />
+                <span v-else-if="c.seq === true" class="rs-txt rsp-cell rsp-center">{{ i + 1 }}</span>
+                <RecordTypedCell v-else-if="isTypedCell(c)" v-model="row[c.key]" v-bind="typedCellProps(c, cellEditable(dt, row, c))" @update:model-value="emit('dirty')" />
+                <el-input v-else-if="cellEditable(dt, row, c) && c.area" v-model="row[c.key]" type="textarea" :maxlength="c.max" :autosize="{ minRows: 2, maxRows: 10 }" size="small" class="rs-t-in" :style="designInputStyle(dt)" @input="emit('dirty')" />
                 <!-- 下拉列(配置 c.type='select'):配方表「物料种类」用它 —— 自由文本会让引擎
                      静默认不出、把折算料当比例算(见 core/mold/materialKinds.js 注释)。
                      filterable+allow-create:预设档案类别(2026-10-15 起五个,含「折算物料」),
@@ -960,8 +965,10 @@
                   @change="onDetailTextCommit(row, c.key)"
                 />
                 <span v-else class="rs-txt rsp-cell" :title="isLockedCell(dt, row, c) ? tt('非本部门栏目（只读）') : ''">{{ readCellText(c, row[c.key]) || ' / ' }}</span>
+                <SpikeRecordLink v-if="isSpikeWater && c.key === spikeLinkColumn" :row="row"
+                  :editable="editable && spikeLinkReady" @dirty="emit('dirty')" @open-file="emit('open-file', $event)" />
               </td>
-              <td v-if="editable && !dt.fixedRows" class="rs-td-op"><span class="rs-op-add" :title="tt('在本行下方插入一行')" @click="addRow(dt, row)">＋</span><span class="rs-op-del" @click="removeRow(row)">×</span></td>
+              <td v-if="editable && !dt.fixedRows" class="rs-td-op"><span class="rs-op-add" :title="tt('在本行下方插入一行')" @click="addRow(dt, row)">＋</span><span class="rs-op-del" @click="removeRow(row, dt)">×</span></td>
             </tr>
             <!-- 只读态补齐「预铺行数」(dt.blankRows):单据提交/归档后整页转只读,blankRows watch
                  不再铺行,修订记录页就只剩一行「—」,打印出来不是 A4 那张 18 行空表
@@ -1053,6 +1060,10 @@
             <span v-if="si === (cfg.sections || []).length - 1 && !(cfg.dataTables || []).length" class="rs-tool no-print" @click.stop="openFieldEdit"><el-icon><EditPen /></el-icon>{{ tt('字段编辑') }}</span>
           </span>
         </td></tr>
+        <tr v-if="sec.showBomApprover" data-bom-signature>
+          <td class="rs-td rs-label">{{ tt('BOM审核人') }}</td>
+          <td class="rs-td" :colspan="secCols(sec).length - 1"><span class="rs-txt">{{ bomApprover }}</span></td>
+        </tr>
 
         <!-- 文档式行(规格书 P4 章节:2.炭棒处理要求/3.包装方式/4.出货检验报告/5.运输要求/6.存储环境 无表格线;
              1.关键物料列表 只有 bar、rows 为空 —— 表体由 dataTables 渲染在 sections 之后) -->
@@ -1160,6 +1171,7 @@
                   <span v-if="devStatus && devKey === c.key" class="rs-dev-badge" :class="devStatus === '已开发' ? 'done' : 'none'">{{ tt(devStatus) }}</span>
                   <el-icon class="rs-ref-ico"><Search /></el-icon>
                 </div>
+                <RecordTypedCell v-else-if="isTypedCell(c)" v-model="head[c.key]" v-bind="typedCellProps(c)" @update:model-value="emit('dirty')" />
                 <template v-else-if="editable && c.type === 'select'">
                   <!-- 标准库型字段(成型工艺的 烧结炉参数/烧结时间调速器参数/冷却参数设置):
                        选项来自可维护库,故 filterable+allow-create —— 能选预设也能直接敲新值
@@ -1407,7 +1419,8 @@
                 </div>
               </td>
               <td v-else class="rs-td" :class="{ 'rs-focus': isFocus(c.key) }" :colspan="c.span || 1" :rowspan="c.rowspan || 1">
-                <template v-if="editable && c.type === 'select'">
+                <RecordTypedCell v-if="isTypedCell(c)" v-model="head[c.key]" v-bind="typedCellProps(c)" @update:model-value="emit('dirty')" />
+                <template v-else-if="editable && c.type === 'select'">
                   <el-select v-model="head[c.key]" size="small" :clearable="false"
                              :placeholder="c.ph ? tt(c.ph) : ''"
                              :filterable="!!stdLibOf(c.key)" :allow-create="!!stdLibOf(c.key)" default-first-option
@@ -1497,11 +1510,11 @@
           </tr>
           <tr v-for="(row, ri) in ledgerRows" :key="'lr' + ri">
             <td v-for="c in ledgerCfg.cols" :key="'lc' + c.label" class="rs-td" :class="{ 'rsp-center': c.align === 'center' }">
-              <!-- 关联列(数据记录表):渲染成可点入口,点开弹窗看关联了哪几张、并逐张查看数据
-                   (2026-10-29 用户口径「点击可以弹窗显示对应的数据记录表的数据」) -->
+              <!-- 关联列先列出匹配的单据，再打开选中的记录表。 -->
               <span v-if="c.link === 'recordSheets'" class="rsp-link-cell no-print" @click="openLinkedSheets(row)">
                 <el-icon><Document /></el-icon>{{ linkedCountOf(row) }}
               </span>
+              <RecordTypedCell v-else-if="isTypedCell(c)" :type="c.type" :model-value="ledgerCell(c, row, ri)" />
               <span v-else class="rs-txt rsp-cell">{{ ledgerCell(c, row, ri) }}</span>
             </td>
           </tr>
@@ -1931,12 +1944,13 @@
          右栏是 RD_DOM_TEST 的单据编号清单 —— 用户口径「改为左右两边」。 -->
     <DocNoPickDialog v-model="docNoPickVisible" :field="prodRefField" @confirm="onDocNoPickConfirm" />
 
-    <!-- ═══ 关联数据记录表(汇总表里点「数据记录表」那格):先列关联了哪几张,
-         再可单张打开看它的数据(2026-10-29 用户口径「点击可以弹窗显示对应的数据记录表的数据」) -->
+    <!-- ═══ 测试申请单汇总表的关联单据 ═══ -->
     <el-dialog v-model="linkedVisible" :title="tt('关联的数据记录表') + (linkedDomNo ? ' · ' + linkedDomNo : '')" width="880px" append-to-body>
-      <div class="lib-tip">{{ tt('这些记录表的「文档编号」填的就是这张测试申请单的编号。点「查看数据」显示该表内容。') }}</div>
+      <div class="lib-tip">{{ tt('点击「查看数据」打开对应单据的完整数据记录表。') }}</div>
       <el-table :data="linkedRows" size="small" border max-height="300">
-        <el-table-column prop="panelName" :label="tt('记录表')" min-width="160" />
+        <el-table-column prop="panelName" :label="tt('记录表')" min-width="160">
+          <template #default="{ row }">{{ tt(row.panelName || row.panelCode) }}</template>
+        </el-table-column>
         <el-table-column prop="docNo" :label="tt('单据编号')" width="180" />
         <el-table-column prop="date" :label="tt('单据日期')" width="120" />
         <el-table-column :label="tt('操作')" width="110" align="center">
@@ -1950,31 +1964,6 @@
       </el-table>
       <template #footer>
         <el-button @click="linkedVisible = false">{{ tt('关闭') }}</el-button>
-      </template>
-    </el-dialog>
-
-    <!-- ═══ 单张数据记录表的数据(只读预览) ═══ -->
-    <el-dialog v-model="sheetViewVisible" :title="sheetViewTitle" width="980px" append-to-body>
-      <div v-if="sheetViewLoading" class="lib-tip">{{ tt('加载中…') }}</div>
-      <template v-else>
-        <table v-if="sheetViewFields.length" class="rs-t rsp-view-t">
-          <tbody>
-            <tr v-for="f in sheetViewFields" :key="f.key">
-              <td class="rs-td rs-label rsp-view-lb">{{ tt(f.label) }}</td>
-              <td class="rs-td rsp-view-vl">{{ f.value || ' / ' }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-if="sheetViewItems.length" class="rsp-view-rows">
-          <div class="rsp-view-rows-t">{{ tt('明细') }}</div>
-          <el-table :data="sheetViewItems" size="small" border max-height="320">
-            <el-table-column v-for="k in sheetViewItemCols" :key="k" :prop="k" :label="tt(k)" min-width="110" show-overflow-tooltip />
-          </el-table>
-        </div>
-        <div v-if="!sheetViewFields.length && !sheetViewItems.length" class="lib-tip">{{ tt('该单据没有可显示的数据') }}</div>
-      </template>
-      <template #footer>
-        <el-button @click="sheetViewVisible = false">{{ tt('关闭') }}</el-button>
       </template>
     </el-dialog>
 
@@ -2002,7 +1991,7 @@ import { toCanonical, toSpecSub, toInspRow, toContentJson, emptyEntry, orderSpec
 // 「从标准库勾选」的行落位(纯函数 + 单测;2026-12-10 从本文件抽出,修「落点是空白行时第二个勾选项飞表头」)
 import { placePickedRows } from '@/core/panel/libPlacement'
 import { docNoKeyOf, docNoKeyFor, docnoPrefixOf } from '@/core/panel/sheetDocNo'
-import { parseLayout } from '@/core/panel/spikeWaterLayout.js'
+import { parseLayout, SPIKE_LINK_KEYS } from '@/core/panel/spikeWaterLayout.js'
 import StdLibTemplateManager from './StdLibTemplateManager.vue'
 import { sumKeepScale } from '@/core/panel/sumTotals'
 import { groupRows, stampGroup, groupValues } from '@/core/panel/recordGroup'
@@ -2011,16 +2000,20 @@ import { mergeExtCols } from '@core/panel/extCols.js'
 import RecordBasicInfo from './RecordBasicInfo.vue'
 import RecordGroupFields from './RecordGroupFields.vue'
 import { groupTitle } from '@core/sheet/recordGroupLabels.js'
+import { recordPanelCodes } from '@core/sheet/recordBasics.js'
 import { matchKeyword } from '@core/panel/goodsPick.js'
 import { splitSigners, joinSigners, signerNames } from '@core/panel/signerText.js'
 import { deptRowsBySigners, parkRemovedRows, rebuildDeptRows } from './changeDeptRows.js'
 import RefPickDialog from './RefPickDialog.vue'
+import SpikeRecordLink from './SpikeRecordLink.vue'
 import DocNoPickDialog from './DocNoPickDialog.vue'
 import StdLibManager from './StdLibManager.vue'
 import FileAttachCell from './FileAttachCell.vue'
 // 纸面只读值格:按「标注笔/橡皮擦」的标注切段着色(屏幕与打印同一套 DOM ⇒ 打印带色)
 import AnnotatedText from './AnnotatedText.vue'
 import MoistureCell from './MoistureCell.vue'
+import RecordTypedCell from './RecordTypedCell.vue'
+import { orderedSheetRows, numberSheetRows } from '../panel/sheetRowOrder.js'
 import RecipeCalcDialog from './RecipeCalcDialog.vue'
 // 2026-10-30 X烧结工艺清单的配方计算器:公式体系与 RecipeCalcDialog 不同,独立组件
 import XsinterCalcDialog from '@/core/xsinter/XsinterCalcDialog.vue'
@@ -2087,6 +2080,7 @@ async function loadStdLibs() {
 
 const props = defineProps({
   head: { type: Object, required: true },
+  bomApprover: { type: String, default: '' },
   fields: { type: Array, default: () => [] },
   /** **明细字段元数据**(yj_field place=detail):用来发现「明细里的附件字段」并自动补一列
    *  (2026-11-09 手机照片按下行存;见 rowAttachCols)。由 PanelxList 从 cfgCache.detail 传下来。 */
@@ -2117,6 +2111,13 @@ const cfg = computed(() => recordSheetConfigs[props.panelCode] || null)
  *  ⚠ 必须声明在 cfg 旁边：模板里多处用它做 v-if，声明在文件后半段时
  *  编译产物里 const 的 TDZ 顺序会让模板首次求值拿到 undefined（实测按钮不出现）。 */
 const isSpikeWater = computed(() => props.panelCode === 'RD_SPIKE_WATER')
+// 模板可删改列；跟随项目名称，未设置该列时放在第一格，不占用任何模板字段或印刷列。
+const spikeLinkColumn = computed(() => {
+  const cols = visCols(cfg.value?.dataTables?.[0] || {})
+  return (cols.find(c => c.key === '项目名称') || cols[0])?.key
+})
+const spikeLinkReady = computed(() => SPIKE_LINK_KEYS.every(key =>
+  props.detailFields.some(field => field.dataName === key && !field.hidden && field.visible !== false)))
 /** 模板里用的同义判断：直接读 props，不经 computed（排除响应式包装带来的求值问题） */
 function spikeWaterPanel() { return props.panelCode === 'RD_SPIKE_WATER' }
 /**
@@ -2828,10 +2829,10 @@ async function loadLedger() {
         .filter(Boolean)
         .slice(0, 60)   // 台账上限 200 行;前 60 张够看清概览,其余点开时现查
       const pairs = await Promise.all(nos.map(async (no) => {
-        try { return [no, await loadLinked(no)] } catch { return [no, []] }
+        try { return [no, linkedMap.value[no] || await loadLinked(no)] } catch { return [no, null] }
       }))
       const next = { ...linkedMap.value }
-      for (const [no, list] of pairs) next[no] = list
+      for (const [no, list] of pairs) if (list && !next[no]) next[no] = list
       linkedMap.value = next
     }
   } catch {
@@ -2847,8 +2848,7 @@ async function loadLedger() {
  */
 const ledgerCell = ledgerCellOf
 // ── 关联数据记录表(2026-10-29):汇总表里一单关联了哪几张记录表、点开看它们的数 ──
-// 取数走后端 /px/linkedRecordSheets:按 8 张记录表表头的「测试申请单编号」反查。
-// 缓存按单据号存,避免同一张单反复点就反复请求(汇总表一屏有几十行)。
+// 通过表头「文档编号」反查。数量可缓存，点击时重新取，避免打开后关联单已更改。
 const linkedMap = ref({})       // { docNo: [{panelCode,panelName,docNo,date}] }
 const linkedVisible = ref(false)
 const linkedRows = ref([])
@@ -2861,99 +2861,53 @@ const linkedDomNo = ref('')
  * 而实际上只是还没查;用户点开才发现有关系,观感像坏了)。
  */
 function linkedCountOf(row) {
-  const no = String(row?.['单据编号'] ?? row?.['编号'] ?? '')
+  const no = String(row?.['单据编号'] || row?.['编号'] || '').trim()
   const hit = linkedMap.value[no]
-  if (!hit) return '查询'
-  return hit.length ? String(hit.length) : '无'
+  if (!hit) return tt('查询')
+  return hit.length ? String(hit.length) : tt('无')
 }
 
 async function loadLinked(no) {
   if (!no) return []
-  if (linkedMap.value[no]) return linkedMap.value[no]
-  const res = await request.get('/px/linkedRecordSheets', { params: { domNo: no } }).catch(() => null)
-  const list = res?.data || []
-  linkedMap.value = { ...linkedMap.value, [no]: Array.isArray(list) ? list : [] }
-  return linkedMap.value[no]
+  const res = await request.get('/px/linkedRecordSheets', { params: { domNo: no } })
+  if (!Array.isArray(res?.data)) throw new Error(tt('查询失败'))
+  return res.data
 }
 
 /** 汇总表点「数据记录表」那格 */
+let linkedRequest = 0
 async function openLinkedSheets(row) {
-  const no = String(row?.['单据编号'] ?? row?.['编号'] ?? '')
+  const no = String(row?.['单据编号'] || row?.['编号'] || '').trim()
+  if (!no) return
+  const requestId = ++linkedRequest
   linkedDomNo.value = no
+  linkedRows.value = []
   linkedVisible.value = true
   linkedLoading.value = true
   try {
-    linkedRows.value = await loadLinked(no)
+    const list = await loadLinked(no)
+    if (requestId !== linkedRequest) return
+    linkedRows.value = list
+    linkedMap.value = { ...linkedMap.value, [no]: list }
+  } catch {
+    if (requestId !== linkedRequest) return
+    linkedVisible.value = false
+    ElMessage.warning(tt('查询失败'))
   } finally {
-    linkedLoading.value = false
+    if (requestId === linkedRequest) linkedLoading.value = false
   }
 }
 
-// ── 单张记录表的数据预览 ──
-const sheetViewVisible = ref(false)
-const sheetViewLoading = ref(false)
-const sheetViewTitle = ref('')
-const sheetViewFields = ref([])
-const sheetViewItems = ref([])
-const sheetViewItemCols = ref([])
-
-/**
- * 打开某张关联记录表的数据(只读)。
- * 走面板自身的表单描述接口拿"这张单的完整内容",与打开单据同源 ——
- * 不另写一套取数 SQL,字段顺序/取值口径自然一致。
- */
-/**
- * 打开某张关联记录表的数据(只读)。
- *
- * ⚠ 为什么用 queryFormDataList 而不用 getFormDescriptor(2026-10-29 两轮实测):
- *   getFormDescriptor 返回的是**编辑表单描述符**(data + detailData + meta/privilege/selectConfig…),
- *   外层还包了一层 ApiResult,前端不同调用点解出来的层级不一致 —— 我连写两版层级都取错,
- *   弹窗里列出的是 selectConfig/meta 这类**配置键**,不是单据数据。
- *   queryFormDataList 是**列表接口**,返回 {list:[{表头字段…, detail:{items:[]}}]},
- *   形状单一、且台账页本身就在用它(同一份真源)。按单据编号精确过滤后取第一行即可。
- */
-async function viewLinkedSheet(r) {
-  sheetViewVisible.value = true
-  sheetViewLoading.value = true
-  sheetViewTitle.value = (r?.panelName || '') + ' · ' + (r?.docNo || '')
-  sheetViewFields.value = []
-  sheetViewItems.value = []
-  sheetViewItemCols.value = []
-  try {
-    const res = await request.post('/px/queryFormDataList', {
-      panelCode: r.panelCode,
-      condition: { 单据编号: r.docNo },
-      pageNo: 1,
-      pageSize: 5,
-    })
-    const data = res?.data || res || {}
-    const list = Array.isArray(data.list) ? data.list : (Array.isArray(data) ? data : [])
-    // 条件过滤是 LIKE 语义 ⇒ 再按单号精确挑一次,避免把相似号也带进来
-    const doc = list.find((x) => String(x?.['单据编号'] ?? x?.['编号'] ?? '') === String(r.docNo)) || list[0] || {}
-    // 表头:只列有值的键;排除内部字段与明细容器
-    const SKIP = new Set(['id', '编号', '单据状态', '单据编号', 'detail', 'detailData', 'saved', '审核人', '审核时间', '审批状态', '审批版本', '提交人', '提交时间'])
-    sheetViewFields.value = Object.keys(doc || {})
-      .filter((k) => !SKIP.has(k) && !/^备用\d+$/.test(k) && !/^asp_/.test(k))
-      .filter((k) => String(doc[k] ?? '').trim() !== '')
-      .slice(0, 60)
-      .map((k) => ({ key: k, label: k, value: String(doc[k] ?? '') }))
-    // 明细:列表行的 detail.items(QueryService 的行契约)
-    const items = Array.isArray(doc?.detail?.items) ? doc.detail.items : []
-    sheetViewItems.value = items
-    const cols = []
-    for (const it of items.slice(0, 20)) {
-      for (const k of Object.keys(it || {})) {
-        if (k === 'id' || /^备用\d+$/.test(k) || /^asp_/.test(k)) continue
-        if (!cols.includes(k)) cols.push(k)
-      }
-    }
-    sheetViewItemCols.value = cols.slice(0, 20)
-  } catch (e) {
-    sheetViewFields.value = []
-    sheetViewItems.value = []
-  } finally {
-    sheetViewLoading.value = false
+// 复用完整纸面的路由入口，保留汇总页签。面板码和单据号都来自同一行。
+function viewLinkedSheet(r) {
+  const panel = r?.panelCode
+  const docNo = String(r?.docNo || '').trim()
+  if (!recordPanelCodes.includes(panel) || !docNo) {
+    ElMessage.warning(tt('未找到该单据（可能已作废或没有查看权限）'))
+    return
   }
+  linkedVisible.value = false
+  emit('open-file', { panel, docNo })
 }
 
 // 台账只在「切到台账页 / 换面板 / 换单(载入或保存后单据号变化)」时重取 —— 不跟随每一下击键
@@ -4126,6 +4080,14 @@ function selectOptions(key) {
   return opts.map((o) => (typeof o === 'object' ? { value: o.value ?? o.label, label: o.label ?? o.value } : { value: o, label: o }))
 }
 
+// 固定枚举只取字段字典，和可手填标准库的 select 分开。
+function isTypedCell(c) {
+  return c.type === 'date' || c.type === 'decimal' || c.type === 'enum'
+}
+function typedCellProps(c, editable = props.editable) {
+  return { type: c.type, editable: editable && !c.readonly && !c.ro, options: c.type === 'enum' ? selectOptions(c.key) : [] }
+}
+
 // ── 参照字段(产品编号等 -> 产品信息表):点击单元格弹参照,确认后按 refMap 带回(产品名称等) ──
 function isRefKey(key) {
   if (!key) return false
@@ -4818,7 +4780,7 @@ function rowsOf(dt) {
   else if (dt.metric) list = list.filter((r) => (r['指标'] || '') === dt.metric)
   const g = groupBy.value
   if (g?.detailKey) list = groupRows(list, g.detailKey, currentGroupValue())
-  return list
+  return orderedSheetRows(dt, list)
 }
 /**
  * 只读态补齐「预铺行数」(dt.blankRows) —— 纯显示，不写 head.detail、不参与保存。
@@ -4926,6 +4888,8 @@ function addRow(dt, afterRow) {
   const arr = touch()
   const autoSeq = !!(dt.autoSeqBar || cfg.value?.autoSeq)
   if (autoSeq && !afterRow) row['序号'] = String(rowsOf(dt).length + 1)
+  // 物理 id 只能反映创建先后，插行前按当前纸面顺序给新旧行重新编号。
+  if (dt.cols?.[0]?.seq === true) numberSheetRows(dt, rowsOf(dt), row, afterRow)
   const at = afterRow ? arr.indexOf(afterRow) : -1
   if (afterRow && at >= 0) arr.splice(at + 1, 0, row)
   else arr.push(row)
@@ -4944,6 +4908,7 @@ function removeRow(row, dt) {
     libInsertRow.value = at < 0 ? null : rows[at + 1] ?? null
   }
   if (i >= 0) arr.splice(i, 1)
+  if (dt?.cols?.[0]?.seq === true) numberSheetRows(dt, rowsOf(dt))
   // 子批次表：删行后重排，保证 `主批次-1..N` 连续
   for (const dt of (cfg.value?.dataTables || [])) if (dt && dt.subBatch) applySubBatch(dt)
   emit('dirty')
@@ -5276,7 +5241,7 @@ async function openMaterialPick(dt) {
       // ── 源 ①:物料清单(WLBOM)—— 勾的是**整张单**,子件挂在 __kids 上等确认时展开 ──
       // 用户可以点名的四列:物料编码 / 单据日期 / 物料代码 / 物料名称。
       // WLBOM 是单据面板,子件在 detail.items(children 是旧 BOM 主从形状,留作兜底)。
-      const res = await request.post('/px/queryFormDataList', { panelCode: 'WLBOM', condition: {}, pageNo: 1, pageSize: 500 })
+      const res = await request.post('/px/queryFormDataList', { panelCode: 'WLBOM', reference: true, condition: {}, pageNo: 1, pageSize: 500 })
       const masters = res?.data?.list || res?.data?.rows || res?.data?.data || []
       matPickRows.value = (Array.isArray(masters) ? masters : []).map((m, i) => {
         const kids = m?.detail?.items || m?.detail?.children || []
@@ -5455,7 +5420,7 @@ async function openProdPick() {
   try {
     const [candRes, usedRes] = await Promise.all([
       request.post('/px/queryFormDataList', {
-        panelCode: pp.fromPanel || 'RD_PROD_INFO', condition: { _devFilePanel: props.panelCode }, pageNo: 1, pageSize: 500,
+        panelCode: pp.fromPanel || 'RD_PROD_INFO', reference: true, condition: { _devFilePanel: props.panelCode }, pageNo: 1, pageSize: 500,
       }),
       request.post('/px/queryFormDataList', {
         panelCode: pp.usedPanel || props.panelCode, condition: {}, pageNo: 1, pageSize: 1000,
@@ -5558,7 +5523,7 @@ async function carryBomFromProdBom(prodRow) {
   try {
     // 取那张产品信息表的**明细行**:单据面板列表接口回的 list 行带 detail.items(与其它链路同款形状)
     const res = await request.post('/px/queryFormDataList', {
-      panelCode: 'RD_PROD_INFO', condition: {}, pageNo: 1, pageSize: 500,
+      panelCode: 'RD_PROD_INFO', reference: true, condition: { _devFilePanel: props.panelCode, _docNo: docNo }, pageNo: 1, pageSize: 500,
     })
     const hit = (listOfRes(res) || []).find((r) => String(r?.['单据编号'] ?? '').trim() === docNo)
     const items = hit?.detail?.items || hit?.detail?.children || []
@@ -6400,28 +6365,6 @@ body.approval-printing .rs-mold-pick { display: none !important; }
 .rsp-link-cell:hover {
   background: #e2eefc;
 }
-/* 关联记录表的只读预览:标签列 | 值列两栏 */
-.rsp-view-t {
-  width: 100%;
-}
-.rsp-view-lb {
-  width: 180px;
-  white-space: nowrap;
-}
-.rsp-view-vl {
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-.rsp-view-rows {
-  margin-top: 12px;
-}
-.rsp-view-rows-t {
-  font-size: 13px;
-  font-weight: 600;
-  color: #303133;
-  margin-bottom: 6px;
-}
-
 /* ═══ 像素级还原数据表(dt.design):单元格垂直居中,输入/文本随单元格字号 ═══ */
 .rsp-design-t .rs-td,
 .rsp-design-t .rs-th {

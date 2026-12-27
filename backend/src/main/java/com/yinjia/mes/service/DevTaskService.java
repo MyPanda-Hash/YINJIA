@@ -782,16 +782,16 @@ public class DevTaskService {
         return out;
     }
 
-    /** 待办/通知:已下发但本面板仍未开发的产品(按面板可见范围过滤,由调用方传面板集合) */
-    public List<Map<String, Object>> pendingFor(List<String> visiblePanels, int limit) {
-        if (visiblePanels == null || visiblePanels.isEmpty()) return List.of();
+    /** 通知只取发给当前账号的未开发任务；查看面板或管理系统不等于被分配任务。 */
+    public List<Map<String, Object>> pendingFor(String user, Set<String> visiblePanels, int limit) {
+        if (user == null || user.isBlank() || visiblePanels == null || visiblePanels.isEmpty()) return List.of();
         List<Map<String, Object>> out = new ArrayList<>();
         for (String panel : DEV_PANELS.keySet()) {
             if (!visiblePanels.contains("*") && !visiblePanels.contains(panel)) continue;
             List<Map<String, Object>> rows = jdbc.queryForList(
                     "SELECT DISTINCT 产品编号, 产品名称, 源单据号, 下发人, 下发时间 FROM rd_dev_task "
-                            + "WHERE 目标面板 = ? AND ISNULL(asp_cancel,'N') <> 'Y' "
-                            + "ORDER BY 下发时间 DESC", panel);
+                            + "WHERE 目标面板 = ? AND 负责人 = ? AND ISNULL(asp_cancel,'N') <> 'Y' "
+                            + "ORDER BY 下发时间 DESC", panel, user);
             for (Map<String, Object> r : rows) {
                 String code = String.valueOf(r.get("产品编号"));
                 String st = statusOf(code, panel);

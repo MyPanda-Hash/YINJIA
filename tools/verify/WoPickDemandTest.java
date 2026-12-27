@@ -151,7 +151,28 @@ public class WoPickDemandTest {
         });
         var service = new WoPickDemandService(jdbc,progress,units);
         var plan = BigDecimal.valueOf(500);
-        var actual = cutToAssembly(500,510);
+        jdbc.percent = "10";
+        var mixOrder = Map.<String,Object>of("排产数量",300,"计量单位","支","行id",0);
+        check(equal(service.mixBasis(mixOrder),"请领上限",330));
+        for (int[] scenario : List.of(new int[]{0,330},new int[]{200,330},new int[]{300,330},
+                new int[]{320,352},new int[]{330,363},new int[]{340,374})) {
+            int approved=scenario[0], limit=scenario[1];
+            var demand=service.assembly("W",1,BigDecimal.valueOf(300),List.of(line("支",1)),
+                    cutToAssembly(300,approved));
+            check(equal(demand.rows().getFirst(),"请领上限",limit));
+            check(equal(demand.rows().getFirst(),"总需求数量",300));
+            check(demand.basis().get("按上道实绩").equals(approved>300));
+            check(service.select(demand.rows(),List.of(Map.of("物料编码","A","数量",limit))).size()==1);
+            blocked(()->service.select(demand.rows(),List.of(Map.of("物料编码","A","数量",limit+1))));
+            var route = List.of(Map.<String,Object>of("工序名称","备料","换算率",2d),
+                    Map.<String,Object>of("工序名称","混料"),Map.<String,Object>of("工序名称","组装"));
+            var mixing=ProcessFlow.steps(route,300,Map.of(),Map.of("备料",approved*2d,"混料",600d));
+            var info=service.mixBasis(mixOrder,mixing);
+            check(equal(info,"上道折成品",approved) && equal(info,"请领上限",limit));
+            check(equal(service.mixBasis(mixOrder,mixing.subList(1,3)),"请领上限",330));
+        }
+        jdbc.percent="2";
+        var actual = cutToAssembly(500,0);
         // 同料分两行时 0.1 + 0.7 不能先产生浮点尾差，再向下截成 407.9999。
         for (var parts : List.of(List.of(line("支",0.8)),List.of(line("支",0.1),line("支",0.7)))) {
             var all = service.assembly("W",1,plan,parts,actual).rows();
@@ -165,7 +186,8 @@ public class WoPickDemandTest {
             jdbc.audited=0;
         }
         var bom = List.of(line("支",0.5),line("支",0.5));
-        var full = cutToAssembly(500,520);
+        jdbc.percent="3";
+        var full = cutToAssembly(500,500);
         var rows = service.assembly("W",1,plan,bom,full).rows();
         var row = rows.getFirst();
         check(rows.size()==1 && equal(row,"总需求数量",500) && equal(row,"允许超产比例",3));
@@ -179,14 +201,14 @@ public class WoPickDemandTest {
         WoPickDemandService.checkOrder(next,Map.of("A",new WoPickProgressService.Balance(15,0)),true);
         blocked(()->WoPickDemandService.checkOrder(next,Map.of("A",new WoPickProgressService.Balance(16,0)),true));
         var partial = service.assembly("W",1,plan,bom,cutToAssembly(500,508));
-        check(partial.basis().get("上道工序").equals("切炭") && equal(partial.basis(),"请领基数",508));
-        check(equal(partial.rows().getFirst(),"剩余数量",8));
-        blocked(()->service.select(partial.rows(),List.of(Map.of("物料编码","A","数量",9))));
-        blocked(()->WoPickDemandService.checkOrder(partial.rows(),Map.of("A",new WoPickProgressService.Balance(9,0)),true));
+        check(partial.basis().get("上道工序").equals("切炭") && equal(partial.basis(),"请领基数",523.24));
+        check(equal(partial.rows().getFirst(),"剩余数量",23));
+        blocked(()->service.select(partial.rows(),List.of(Map.of("物料编码","A","数量",24))));
+        blocked(()->WoPickDemandService.checkOrder(partial.rows(),Map.of("A",new WoPickProgressService.Balance(24,0)),true));
         var none = service.assembly("W",1,plan,bom,List.of());
         var early = service.assembly("W",1,plan,bom,cutToAssembly(500,480));
-        check(equal(none.rows().getFirst(),"请领上限",500));
-        check(equal(early.rows().getFirst(),"剩余数量",0));
+        check(equal(none.rows().getFirst(),"请领上限",515));
+        check(equal(early.rows().getFirst(),"剩余数量",15));
         check(WoPickDemandService.revision(none.rows()).equals(WoPickDemandService.revision(early.rows())));
         check(!WoPickDemandService.revision(partial.rows()).equals(WoPickDemandService.revision(early.rows())));
         check(service.assembly("W",1,plan,bom,full.subList(2,4)).rows().equals(none.rows()));
@@ -196,13 +218,13 @@ public class WoPickDemandTest {
         var formed = ProcessFlow.steps(route,500,Map.of(),Map.of("成型",254d));
         var converted = service.assembly("W",1,plan,List.of(line("支",2)),formed);
         check(equal(converted.basis(),"上道已报工",254) && equal(converted.basis(),"上道折成品",508));
-        check(equal(converted.rows().getFirst(),"请领上限",1016));
+        check(equal(converted.rows().getFirst(),"请领上限",1046));
         check(free(100,350,30,515,90,5));
         check(free(20,500,0,515,0,-5));
         service.checkIssue(row,520); // 仓库按实发，超过请领上限也只提示。
         progress.held=0;
-        check(equal(service.assembly("W",1,BigDecimal.ONE,List.of(line("kg",1.234)),cutToAssembly(1,2)).rows().getFirst(),"请领上限",1.271));
-        check(equal(service.assembly("W",1,BigDecimal.ONE,List.of(line("米",1.2345)),cutToAssembly(1,2)).rows().getFirst(),"请领上限",1.2715));
+        check(equal(service.assembly("W",1,BigDecimal.ONE,List.of(line("kg",1.234)),cutToAssembly(1,0)).rows().getFirst(),"请领上限",1.271));
+        check(equal(service.assembly("W",1,BigDecimal.ONE,List.of(line("米",1.2345)),cutToAssembly(1,0)).rows().getFirst(),"请领上限",1.2715));
         var semi = service.assembly("W",1,plan,List.of(Map.of("物料编号","A**TB","用量",1,"计量单位","支")),full).rows();
         check(equal(semi.getFirst(),"请领上限",0));
         blocked(()->service.select(semi,List.of(Map.of("物料编码","A**TB","数量",1))));
@@ -210,6 +232,7 @@ public class WoPickDemandTest {
         jdbc.percent="0";
         var zero = service.assembly("W",1,plan,bom,full).rows();
         check(equal(zero.getFirst(),"请领上限",500));
+        check(equal(service.assembly("W",1,plan,bom,cutToAssembly(500,508)).rows().getFirst(),"请领上限",508));
         blocked(()->service.select(zero,List.of(Map.of("物料编码","A","数量",501))));
         // 两种比例下小单取整后的上限相同，比例变化仍须让旧申请版本失效。
         check(!WoPickDemandService.revision(small).equals(WoPickDemandService.revision(

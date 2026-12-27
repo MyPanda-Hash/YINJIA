@@ -6,8 +6,6 @@
  *   · toMixRows         → 后端 /px/mix/task 的明细 → 页面行(应投/实投/待投/已确认)
  *   · toSavedRows       → 已保存单据(/px/mix/doc,纸面口径字符串)→ 只读明细行
  *   · applyConfirm      → 同批追加、换批拦截、超投标记
- *   · checkScaleReading → 脏值(-1)/过期/跳动 的拦截
- *   · scaleReadingOf    → /dc/monitor 扁平 points 的形状归一(重量点位 / 状态 / 设备码)
  *   · mixProgress       → 「全部物料确认完毕才能提交」的判据
  *   · buildScanPayload  → 确认写入 POST /px/mix/scan 的字段名(与后端正文字段逐一对应)
  *   · checkMixParams / buildSaveDocPayload → 提交前工艺参数(图1:开始/结束时间、转速手填;
@@ -26,8 +24,6 @@ import {
   toMixRows,
   toSavedRows,
   applyConfirm,
-  checkScaleReading,
-  scaleReadingOf,
   scaleQty,
   mixProgress,
   buildScanPayload,
@@ -217,78 +213,10 @@ test('applyConfirm:超投不拦死,但待投为负且标 exceed', () => {
   assert.equal(rows[0].待投, -3.828)
 })
 
-test('checkScaleReading:正常稳定读数通过', () => {
-  const now = 1000000
-  const r = checkScaleReading({ value: 9.44, at: new Date(now - 1000) }, null, { now })
-  assert.equal(r.ok, false)   // 无 stable 标志且无上一次 → 不稳定
-  const r2 = checkScaleReading({ value: 9.44, at: new Date(now - 1000), stable: true }, null, { now })
-  assert.equal(r2.ok, true)
-  assert.equal(r2.value, 9.44)
-})
-
-test('checkScaleReading:连续两次一致才认稳定', () => {
-  const now = 1000000
-  const prev = { value: 9.44, at: new Date(now - 2000) }
-  const r = checkScaleReading({ value: 9.44, at: new Date(now - 1000) }, prev, { now })
-  assert.equal(r.ok, true)
-  // 跳动的值不认
-  const r2 = checkScaleReading({ value: 9.51, at: new Date(now - 1000) }, prev, { now })
-  assert.equal(r2.ok, false)
-  assert.equal(r2.reason, 'unstable')
-})
-
-test('checkScaleReading:库里出现过的 -1 脏值必须拦下', () => {
-  const now = 1000000
-  const r = checkScaleReading({ value: -1, at: new Date(now - 500), stable: true }, null, { now })
-  assert.equal(r.ok, false)
-  assert.equal(r.reason, 'negative')
-})
-
-test('checkScaleReading:0 也拦下(空秤)', () => {
-  const now = 1000000
-  assert.equal(checkScaleReading({ value: 0, at: new Date(now - 500) }, null, { now }).reason, 'negative')
-})
-
-test('checkScaleReading:过期读数(超窗口)→ stale', () => {
-  const now = 1000000
-  const r = checkScaleReading({ value: 9.44, at: new Date(now - 30000), stable: true }, null, { now, windowMs: 10000 })
-  assert.equal(r.ok, false)
-  assert.equal(r.reason, 'stale')
-})
-
-test('checkScaleReading:非数字/无时间 → 拒绝', () => {
-  const now = 1000000
-  assert.equal(checkScaleReading({ value: 'x', at: new Date(now) }, null, { now }).reason, 'no-value')
-  assert.equal(checkScaleReading({ value: 5 }, null, { now }).reason, 'stale')
-})
-
-test('scaleReadingOf:扁平 points 里取「重量」点位(2026-10-21 的踩坑结构)', () => {
-  const r = scaleReadingOf({ data: { deviceCode: 'DZ-001', points: [
-    { name: '温度', valueNum: 25, unit: 'C', at: '2026-11-18T09:00:00', status: 'normal' },
-    { name: '重量(kg)', valueNum: 0.39, unit: 'kg', at: '2026-11-18T09:00:01', status: 'normal' },
-  ] } })
-  assert.equal(r.value, 0.39)
-  assert.equal(r.stable, true)
-  assert.equal(r.deviceCode, 'DZ-001')
-})
-
-test('电子秤换算为 kg 后再按物料单位记实投，同一重量不受单位影响', () => {
-  const reading = scaleReadingOf({ points: [{ name: '重量', valueNum: 390, unit: 'g' }] })
-  assert.equal(reading.value, 0.39)
-  assert.equal(scaleQty(reading.value, 'g'), 390)
-  assert.equal(scaleQty(reading.value, '公斤'), .39)
+test('电子秤按 kg 返回，按物料原单位记实投', () => {
+  assert.equal(scaleQty(0.39, 'g'), 390)
+  assert.equal(scaleQty(0.39, '公斤'), .39)
   assert.equal(scaleQty(10, '吨'), .01)
-})
-
-test('scaleReadingOf:没有点位/没有重量列 → null(页面显示「等待称重」)', () => {
-  assert.equal(scaleReadingOf({ data: {} }), null)
-  assert.equal(scaleReadingOf(null), null)
-})
-
-test('scaleReadingOf:非 normal 状态不算稳定(报警/超限不取值)', () => {
-  const r = scaleReadingOf({ points: [{ name: '重量', valueNum: 2, unit: 'kg', status: 'alarm' }] })
-  assert.equal(r.value, 2)
-  assert.equal(r.stable, false)
 })
 
 test('mixProgress:每一行都确认过才可提交', () => {

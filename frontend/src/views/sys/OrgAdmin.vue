@@ -99,7 +99,7 @@
             <el-select v-model="copyFromRoleId" size="small" style="width: 130px" clearable :placeholder="tt('选择角色')">
               <el-option v-for="r in copyableRoles" :key="r.id" :label="r.roleName" :value="r.id" />
             </el-select>
-            <el-button size="small" type="primary" plain :disabled="!copyFromRoleId" @click="copyRolePerms">{{ tt('复制权限') }}</el-button>
+            <el-button size="small" type="primary" plain :disabled="!copyFromRoleId || !panelRows.length || saving" @click="copyRolePerms">{{ tt('复制权限') }}</el-button>
           </span>
         </div>
         <div v-if="selRole.isAdmin" class="admin-tip">{{ tt('管理员为超级权限：默认拥有全部操作权限，无需配置。') }}</div>
@@ -161,14 +161,16 @@
                           />
                         </td>
                       </tr>
-                      <tr v-if="r.sampleActions.length" class="sample-stock-perms">
+                      <tr v-if="r.sampleActions.length && r === visiblePanels(g).findLast(p => p.sampleActions.length)" class="sample-stock-perms">
                         <td class="pt-panel">{{ tt('样品生单') }}</td>
                         <td :colspan="actsOf(g).length + 1">
-                          <label v-for="[code, label] in r.sampleActions" :key="code">
-                            <input type="checkbox" :data-action="code" :checked="hasPerm(r, code)"
-                                   :disabled="!canAct(r, code)" @change="togglePerm(r, code, $event.target.checked)" />
-                            {{ tt(label) }}
+                          <label v-for="grant in sampleGrants" :key="grant.code">
+                            <input type="checkbox" :data-action="grant.code" :checked="grant.checked"
+                                   :indeterminate.prop="grant.mixed" :disabled="grant.disabled" @change="grant.set($event.target.checked)" />
+                            {{ tt(grant.label) }}
                           </label>
+                          <span>{{ tt('开发与非开发样品共用，仅适用于已勾选可见的申请单。') }}</span>
+                          <span v-if="sampleGrants.some(a => a.mixed)">{{ tt('半选表示原权限不一致，重新勾选可统一。') }}</span>
                           <span>{{ tt('生单还需对应出入库单的可见和新增权限。') }}</span>
                         </td>
                       </tr>
@@ -182,7 +184,7 @@
             </el-collapse-item>
           </el-collapse>
           <div class="perm-actions">
-            <el-button type="primary" size="small" :loading="saving" @click="savePanels">{{ tt('保存面板权限') }}</el-button>
+            <el-button type="primary" size="small" :disabled="!panelRows.length" :loading="saving" @click="savePanels">{{ tt('保存面板权限') }}</el-button>
             <el-button size="small" @click="loadRolePanels(selRole)">{{ tt('刷新') }}</el-button>
             <span class="paint-tip">{{ tt('提示：按住左键拖动框选，批量勾选/取消经过的权限') }}</span>
           </div>
@@ -292,7 +294,7 @@
 </template>
 
 <script setup>
-import { sampleStockRoleActions } from '@core/views/sampleStock'
+import { sampleStockRoleActions, sharedSampleGrants, isSampleStockGrant } from '@core/views/sampleStock'
 import { groupActs, rowHasAct } from '@/business/permissionColumns'
 import { ref, reactive, computed, onMounted, onBeforeUnmount, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -385,6 +387,9 @@ function hasPerm(row, code) {
 function togglePerm(row, code, val) {
   if (!row.permsSet) row.permsSet = new Set()
   if (val) {
+    if (code === 'view' && row.sampleActions.length) {
+      for (const grant of sampleGrants.value) if (grant.checked) row.permsSet.add(grant.code)
+    }
     row.permsSet.add(code)
     if (code !== 'view') row.permsSet.add('view') // 其他权限隐含可见
   } else {
@@ -397,15 +402,16 @@ function isAllPerms(row) {
 }
 function toggleAllPerms(row, val) {
   if (val) {
-    row.permsSet = new Set(row.actions.map((a) => a[0]))
+    togglePerm(row, 'view', true)
+    for (const [code] of row.actions) row.permsSet.add(code)
   } else {
     row.permsSet = new Set()
   }
 }
 function setGroupPerms(g, mode) {
-  for (const r of g.panels) {
-    if (mode === 'all') r.permsSet = new Set(r.actions.map((a) => a[0]))
-    else r.permsSet = new Set()
+  for (const r of g.panels) toggleAllPerms(r, mode === 'all')
+  if (g.panels.some(r => r.sampleActions.length)) {
+    for (const grant of sampleGrants.value) grant.set(mode === 'all')
   }
   refreshHeadMarks()
 }
@@ -767,6 +773,7 @@ async function applyBatchRole() {
 const copyFromRoleId = ref(null)
 const copyableRoles = computed(() => roles.value.filter((r) => !r.isAdmin && selRole.value && r.id !== selRole.value.id))
 async function copyRolePerms() {
+  const version = roleVersion
   const src = roles.value.find((r) => r.id === copyFromRoleId.value)
   if (!src) return
   try {
@@ -780,6 +787,7 @@ async function copyRolePerms() {
   }
   try {
     const r = await request.get('/sys/role/' + src.id + '/panels')
+    if (version !== roleVersion || !selRole.value || saving.value) return
     const granted = r?.data?.granted || []
     const byCode = {}
     for (const g of granted) byCode[g.panelCode] = g.perms || ''
@@ -795,6 +803,8 @@ const selRole = ref(null)
 /** 角色表实例:返回时要一并清 currentRow(否则同一个角色点不开第二次) */
 const roleTableRef = ref(null)
 const panelRows = ref([])
+const sampleGrants = computed(() => sharedSampleGrants(panelRows.value))
+let roleVersion = 0
 const saving = ref(false)
 const savingUser = ref(false)
 const savingRole = ref(false)
@@ -1015,6 +1025,9 @@ async function delRole(row) {
 }
 
 async function onRoleSelect(row) {
+  roleVersion++
+  panelRows.value = []
+  copyFromRoleId.value = null
   selRole.value = row
   if (row && !row.isAdmin) await loadRolePanels(row)
 }
@@ -1026,14 +1039,18 @@ async function onRoleSelect(row) {
  *   表现为"这个角色的权限再也打不开了"(比退不回去更难查)。
  */
 function closeRolePerms() {
+  roleVersion++
   selRole.value = null
   roleTableRef.value?.setCurrentRow?.(null)
 }
 
 async function loadRolePanels(row) {
+  const version = ++roleVersion
+  panelRows.value = []
   try {
     const r = await request.get('/sys/role/' + row.id + '/panels')
-    const d = r?.data || {}
+    if (version !== roleVersion || selRole.value?.id !== row.id) return
+    const d = unwrapStrict(r)
     applyPanelModules(d.modules, d.actions)
     const all = (d.modules || []).flatMap((m) => m.panels || [])
     const granted = d.granted || []
@@ -1044,7 +1061,7 @@ async function loadRolePanels(row) {
       panelName: p.panelName,
       hasApproval: !!p.hasApproval,
       sampleActions: sampleStockRoleActions(p),
-      actions: (p.actions && p.actions.length ? p.actions : permActions.value),
+      actions: (p.actions && p.actions.length ? p.actions : permActions.value).filter(([code]) => !isSampleStockGrant(code)),
       permsSet: new Set((grantedPerms[p.panelCode] || '').split(',').filter(Boolean)),
     }))
     buildHeadMarkCache() // 首次渲染前备好快照(thead 三态绑定读缓存)
@@ -1054,14 +1071,16 @@ async function loadRolePanels(row) {
 }
 
 async function savePanels() {
+  const role = selRole.value
+  if (!role || role.isAdmin || !panelRows.value.length || saving.value) return
   saving.value = true
   try {
     const panels = panelRows.value
       .filter((p) => p.permsSet && p.permsSet.size > 0)
       .map((p) => ({ panelCode: p.panelCode, perms: [...p.permsSet].join(',') }))
-    unwrapStrict(await request.post('/sys/role/' + selRole.value.id + '/panels', { panels }))
+    unwrapStrict(await request.post('/sys/role/' + role.id + '/panels', { panels }))
     ElMessage.success(tt('面板权限已保存'))
-    if (selRole.value.roleCode === user.roleCode) await user.fetchPerms()
+    if (role.roleCode === user.roleCode) await user.fetchPerms()
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || tt('保存失败'))
   } finally {

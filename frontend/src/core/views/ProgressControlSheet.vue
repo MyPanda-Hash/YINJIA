@@ -483,7 +483,7 @@ async function loadRefOptions() {
   if (refOptions.value.length) return
   refLoading.value = true
   try {
-    const res = await engine.queryFormDataList({ panelCode: 'RD_PLAN', condition: {}, pageNo: 1, pageSize: 200 })
+    const res = await engine.queryFormDataList({ panelCode: 'RD_PLAN', reference: true, condition: {}, pageNo: 1, pageSize: 200 })
     const rows = res.list || []
     refRows.value = rows
     // 选项:项目名称（实施计划单号）;同时按阶段进度口径(共用 core/progress 纯函数)提取阶段与汇总

@@ -32,7 +32,7 @@
       </el-input>
       <el-checkbox v-model="onlyOpen">{{ tt('只看未完成') }}</el-checkbox>
       <el-button type="primary" :loading="loading" @click="load">{{ tt('查询') }}</el-button>
-      <span class="pfl-tip">{{ tt('展开行可看 5 步时间轴') }}</span>
+      <span class="pfl-tip">{{ tt('展开行可查看五步进度和规格与BOM审批') }}</span>
     </div>
 
     <section v-if="denied" class="pfl-card pfl-denied">
@@ -87,6 +87,14 @@
                          谁提交了单据等待审批中，谁审批通过了，现在只有进行中」）。
                          有数据才渲染；没有就整行不出现（不占高度、不印「—」凑数）。 -->
                     <p v-if="approvalLine(st)" class="pfl-step-approval">{{ approvalLine(st) }}</p>
+                    <div v-if="st.bomApproval" class="pfl-step-row pfl-bom">
+                      <span class="pfl-bom-label">{{ tt('规格与BOM审批') }}</span>
+                      <el-tag size="small" :type="tagTypeOf(st.bomApproval.tone)" effect="plain">
+                        {{ tt(st.bomApproval.label) }}
+                      </el-tag>
+                      <span v-if="st.bomApproval.operator" :title="tt('BOM审核人')">{{ st.bomApproval.operator }}</span>
+                      <span v-if="st.bomApproval.at" class="pfl-step-at" :title="tt('审批时间')">{{ st.bomApproval.at }}</span>
+                    </div>
                     <!-- 多单据清单：保留单据编号（区分同类多张单），并补产品编号 / 日期 / 填写人。
                          点单号跳转的行为不变（openDoc 按前缀判面板）。 -->
                     <ul v-if="openDocs.has(st.key) && st.docs && st.docs.length" class="pfl-docs">
@@ -244,7 +252,7 @@ function metaOf(row) { return docMetaOf(row) }
 /** 状态文案三档(已完成/进行中/未开始) —— 不再显示「草稿」这种单据状态原文 */
 function stateLabel(st) { return stateLabelOf(st) }
 /** 这一步「谁提交 / 谁审批通过」的一句话（2026-11-23；没有就返回空串，不渲染那一行） */
-function approvalLine(st) { return approvalLineOf(st) }
+function approvalLine(st) { return approvalLineOf(st, tt) }
 /** el-tag 的 type 映射(与项目流程管控的 tagType 同款) */
 function tagTypeOf(tone) {
   if (tone === STEP_STATE.done) return 'success'
@@ -377,6 +385,8 @@ onBeforeUnmount(() => window.removeEventListener('resize', syncWidth))
 .pfl-step-detail { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: #a0641a; }
 /* 提交/审批副行：比主行弱一档（12px 次级灰），只在有数据时出现 */
 .pfl-step-approval { margin: 2px 0 0; font-size: 12px; line-height: 18px; color: #5c6b7a; }
+.pfl-bom { margin-top: 6px; padding-left: 10px; border-left: 2px solid #cedce7; align-items: center; font-size: 12px; color: #43576b; }
+.pfl-bom-label { font-weight: 600; }
 
 /* 展开行底部「单据信息」区(与 ProjectFlow 的 .pf-meta 同构:虚线分隔 + 横排 label/value) */
 .pfl-meta {

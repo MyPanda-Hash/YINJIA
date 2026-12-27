@@ -57,6 +57,7 @@
 // ⚠ 必须带 .js 扩展名:Node 的 ESM 解析不做扩展名补全(node --test 直接跑源码时
 //   无扩展名会 ERR_MODULE_NOT_FOUND);Vite 两种写法都接受,故带扩展名对两端都安全。
 import { SPEC_TEST_LIB } from './specTestLib.js'
+import { qcMaterialTestSheet } from './qcMaterialTestSheet.js'
 import { overallSizeText } from './prodPickCarry.js'
 // 炭棒规格三格(炭棒规格1/2/3)的纸面前缀 `外：/内：/长：` —— **2026-11-06 退役**
 // (用户口径「研发管理的烧结工艺清单的炭棒规格的外：、内：、长：,这些表格内背景词去掉」):
@@ -558,6 +559,7 @@ const RD_MOLD_FORMULA = {
  *     subBatch 逻辑），避免手改出错、也保证重号不存在。
  */
 export const recordSheetConfigs = {
+  QC_MATERIAL_TEST: qcMaterialTestSheet,
 
   // ── 研发管理·自制料：制程记录录入 ──────────────────────────────────────
   RD_SELFMADE: {
@@ -953,7 +955,7 @@ export const recordSheetConfigs = {
 
   // ═══ 测试申请单 RD_DOM_TEST —— **一张单 三个页签**(2026-09-30 按《3.实验室使用记录表\测试申请单.xlsx》复刻)═══
   //   页 0 内部委托-测试申请单      ← sheet「内部1」(受控表单编号 YJ-RIR001)
-  //   页 1 销售端-测试/检测申请表   ← sheet「外部」 (受控表单编号 YJ-XS002)
+  //   页 1 销售端-测试申请单   ← sheet「外部」 (受控表单编号 YJ-XS002)
   //   页 2 委托测试汇总表           ← sheet「汇总表」(只读派生台账:本面板全部单据)
   // 两张申请表共用行表 rd_dom_test_detail,靠物理列 [表区] 分块(内部申请/外部申请)——
   // 与成型工艺清单 RD_MOLD_PROC / 组装工艺清单 RD_ASM_PROC 同一套做法(见 CONTEXT「表区是物理列」)。
@@ -997,8 +999,8 @@ export const recordSheetConfigs = {
         showHead: true,
       },
       {
-        title: '销售端-测试/检测申请表',
-        staticTitle: '销售端-测试/检测申请表',
+        title: '销售端-测试申请单',
+        staticTitle: '销售端-测试申请单',
         docNoStatic: 'YJ-XS002',
         grid: [46, 116, 80, 188, 218, 311, 104, 104, 92],
         // 设计 merges:B2:E2 公司名 = 4 列 / 空 F..I = 4 列 / J2 编号 = 1 列;
@@ -1752,10 +1754,10 @@ export const recordSheetConfigs = {
         ]},
       ]},
       // 四、文件与签署 = 设计 B33 客户图纸或规格书 / B34-B35 两级审核 / B36 产品负责人 / B37 备注
-      // 2026-11-19 用户口径：第五节只保留**两级审核**（客户图纸/备注已上移到第四节）；
+      // 第五节先列专项 BOM 审核人（审批留痕），再列两级整单审核人；
       //   「审核人（二级审核）」= 产品负责人（用户 Excel：二级审核那一格写的就是「产品负责人，需审核后填充」），
       //   因此不再单列「产品负责人」一行。
-      { bar: '五、文件与签署', rows: [
+      { bar: '五、文件与签署', showBomApprover: true, rows: [
         // 两级审批人各占一行(用户口径:原来挤在同一行)；**三格全部只读**(2026-11-11 用户口径):
         //   「产品信息表的一级审核人名字改为：陈秀丽，这个是固定的
         //    二级审核人是分配的产品责任人（规格书的责任人）是谁就回填显示谁的名字

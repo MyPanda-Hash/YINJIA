@@ -1,87 +1,83 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import request from '@core/request'
 import { tt } from '@/i18n'
-import { checkScaleReading, scaleDeviceIdOf, scaleReadingOf } from '@/business/mixScan'
-import { changedLoad } from '@/business/mixWeighing'
+import { releasedSince, scaleFailure, scaleResponse } from '@/business/scaleReading'
 
-// 投料、复称共用同一取数和防重规则。只接受目标设备的数据，不拿其它机器的默认点位充当重量。
+// 混料、复称共用同一台秤。只取称重接口，取不到时不回退到可能包含旧值的监控页。
 export function useMixScale(enabled) {
-  const scaleVal = ref(0)
-  const scaleOk = ref(false)
+  const reading = ref({ status: 'waiting' })
   const consumed = ref(null)
-  const scaleDeviceId = ref(null)
-  let prev = null
-  let version = 0
-  let timer = null
-  let reading = false
+  const scaleVal = computed(() => reading.value.value ?? null)
+  const scaleOk = computed(() => reading.value.status === 'stable' && !consumed.value)
   let active = false
+  let timer = null
+  let pending = null
+  let zeroGeneration = 0
 
-  function applyReading(payload) {
-    const next = scaleReadingOf(payload)
-    const valid = checkScaleReading(next, prev)
-    if (changedLoad(consumed.value, next) && (valid.ok || valid.reason === 'negative')) consumed.value = null
-    prev = next
-    scaleVal.value = next?.value > 0 ? next.value : 0
-    scaleOk.value = valid.ok && !consumed.value
-  }
-
-  async function readScale() {
-    if (scaleOk.value && !isFresh()) scaleOk.value = false
-    if (reading) return
-    reading = true
-    const current = version
-    try {
-      if (!scaleDeviceId.value) {
-        const first = (await request.get('/dc/monitor')).data
-        if (current !== version) return
-        const body = first?.data || first
-        const id = scaleDeviceIdOf(body)
-        if (!id) return applyReading(null)
-        scaleDeviceId.value = id
-        if (Number(body?.deviceId) === id) return applyReading(body)
-      }
-      const res = (await request.get('/dc/monitor', { params: { deviceId: scaleDeviceId.value } })).data
-      if (current === version) applyReading(res?.data || res)
-    } catch {
-      if (current === version) applyReading(null)
-    } finally {
-      if (current === version) reading = false
+  function expire() {
+    const { status, expires, sampleId } = reading.value
+    if (status !== 'stale' && performance.now() >= expires) {
+      reading.value = { status: 'stale', expires, sampleId }
     }
   }
 
-  function isFresh() {
-    return scaleOk.value && checkScaleReading(prev, prev).ok
+  async function readScale() {
+    expire()
+    if (pending) return
+    const controller = new AbortController()
+    pending = controller
+    const started = performance.now()
+    try {
+      const res = await request.get('/dc/scale', { signal: controller.signal, timeout: 5000 })
+      if (pending !== controller) return
+      const next = scaleResponse(res, started, performance.now(), reading.value)
+      if (next.status === 'zero') zeroGeneration++
+      if (releasedSince(consumed.value, next)) consumed.value = null
+      reading.value = next
+    } catch (e) {
+      if (pending === controller) reading.value = scaleFailure(e)
+    } finally {
+      if (pending === controller) pending = null
+    }
   }
 
-  // 先拍下点击时的样本，成功后标记。网络往返中若已卸秤，不应丢掉下一份净重。
+  // 按下按钮时复查，不能使用轮询后、下次定时检查前已过期的读数。
   function sample() {
-    if (!isFresh()) { scaleOk.value = false; return null }
-    return prev
+    expire()
+    return scaleOk.value ? { ...reading.value, zeroGeneration } : null
   }
 
   function markUsed(snapshot) {
-    if (changedLoad(snapshot, prev)) return
+    if (snapshot.zeroGeneration !== zeroGeneration || releasedSince(snapshot, reading.value)) return
     consumed.value = snapshot
-    scaleOk.value = false
   }
 
   function startScalePolling() {
-    if (timer || !active || !enabled.value) return
+    if (timer || !active || !enabled.value || document.hidden) return
     readScale()
     timer = setInterval(readScale, 1000)
   }
 
   function stopScalePolling() {
-    version++
     clearInterval(timer)
     timer = null
-    reading = false
-    scaleDeviceId.value = null
-    applyReading(null)
+    pending?.abort()
+    pending = null
+    reading.value = { status: 'waiting' }
   }
 
-  function activate() { active = true; startScalePolling() }
-  function deactivate() { active = false; stopScalePolling() }
+  // 安卓休眠期间单调时钟可能暂停。切后台时撤销读数，恢复后等待新响应。
+  function visibility() { document.hidden ? stopScalePolling() : startScalePolling() }
+  function activate() {
+    active = true
+    document.addEventListener('visibilitychange', visibility)
+    startScalePolling()
+  }
+  function deactivate() {
+    active = false
+    document.removeEventListener('visibilitychange', visibility)
+    stopScalePolling()
+  }
   onMounted(activate)
   onActivated(activate)
   onDeactivated(deactivate)
@@ -89,9 +85,25 @@ export function useMixScale(enabled) {
   watch(enabled, value => value ? startScalePolling() : stopScalePolling())
 
   const scaleHint = computed(() => {
-    if (consumed.value) return tt('请移走上一份，等读数变化后再放下一份。')
-    if (scaleOk.value) return tt('读数稳定，可取值')
-    return scaleVal.value > 0 ? tt('读数跳动中') : tt('等待称重')
+    const status = reading.value.status
+    if (consumed.value && (status === 'stable' || status === 'moving')) {
+      return tt('本秤已记入，请移走物料并等秤归零。')
+    }
+    switch (status) {
+      case 'stable': return tt('读数稳定，可取值')
+      case 'moving': return tt('正在称重，请等待稳定。')
+      case 'zero': return tt('已归零，请放上物料。')
+      case 'negative': return tt('读数为负，请检查归零和去皮。')
+      case 'alarm': return tt('秤读数超限，请检查秤面。')
+      case 'stale': return tt('秤读数已过期，正在重新读取。')
+      case 'offline': return tt('电子秤离线，请检查秤和网关。')
+      case 'missing': return tt('未找到电子秤读数，请检查采集配置。')
+      case 'timeout': return tt('读秤超时，正在重试。')
+      case 'network': return tt('网络连接失败，请检查手机网络。')
+      case 'denied': return tt('无读秤权限，请联系管理员。')
+      case 'failed': return tt('读秤服务异常，正在重试。')
+      default: return tt('等待称重')
+    }
   })
-  return { scaleVal, scaleOk, scaleHint, consumed, sample, markUsed }
+  return { scaleVal, scaleOk, scaleHint, sample, markUsed, consumed }
 }

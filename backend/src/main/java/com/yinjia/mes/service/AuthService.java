@@ -54,11 +54,8 @@ public class AuthService {
      * 前端 filterMenuTree 据此保留面板叶子,分组节点在子项全不可见时隐藏(= 有可见面板才显示模块)。
      */
     public List<String> visiblePanelsOf(boolean admin, Object roleId) {
-        if (admin) return List.of("*");
-        if (roleId == null) return List.of();
-        return jdbc.query(
-                "SELECT panel_code FROM yj_role_panel WHERE role_id = ? AND perms LIKE '%view%'",
-                (rs, i) -> rs.getString(1), roleId);
+        // view_all 是已授权面板内的数据范围，不能单独授予面板可见性。
+        return panelsWithPerm(admin, roleId, "view");
     }
 
     /** 审批权限面板:管理员=全部;普通用户=角色勾了审批(面板权限含 audit → can_approve='Y')的面板码 */
@@ -98,7 +95,7 @@ public class AuthService {
     }
 
     /** csv 权限词表是否含某词(trim + 逐词精确匹配;null/空表 = 不含) */
-    private static boolean hasPermWord(String perms, String word) {
+    static boolean hasPermWord(String perms, String word) {
         if (perms == null || perms.isBlank()) return false;
         for (String p : perms.split(",")) {
             if (word.equals(p.trim())) return true;

@@ -25,10 +25,8 @@ import java.util.Set;
  * 就能提交),审批才是 audit(审批通过/驳回)。此前两者共用 audit,导致"只有主管能提交、主管又不能
  * 审自己的单"的循环死路(普通员工连提交按钮都点不动)。
  *
- * 读权限放行集合 = 可见面板 ∪ 可见面板字段的参照目标(yj_field.ref_panel) ∪ 同模块(module_group)面板。
- * 参照/选单/BOM 勾选/进度表等跨面板读取大量存在(SelectVoucherDialog/RecordSheetPanels/ProgressControlSheet),
- * 只按 view 硬拦会打断合法参照链,故按三层推导放行;跨模块的越权读仍被拦。
- * 因缺失放行而被拦的合法场景,解法是给角色补一个该模块任意面板的「可见」(管理员界面一个勾)。
+ * 进入面板和读取整单使用明确的 view。元数据、档案字典和选取单据的候选数据另行校验，
+ * 不把“同模块”或“可被引用”作为查看整张业务单据的理由。
  */
 @Service
 public class PanelPermissionService {
@@ -336,7 +334,8 @@ public class PanelPermissionService {
         return n != null && n > 0;
     }
 
-    /** 面板查看权限校验(数据读取类接口:列表/单据/审批历史/报表导出) */    public void requirePanelView(String panelCode) {
+    /** 完整单据、审批历史、报表导出等入口需要该面板本身的可见权。 */
+    public void requirePanelView(String panelCode) {
         if (MobilePageAccess.check(this, panelCode, null)) return;
         // 2026-10-18 用户口径变更:数据建模(FIELDMGR/ZDGL)对非管理员**开放只读**(授权 view,query),
         // 读入口不再按"管理员专属"硬拦 —— 写操作仍由 requireAdminOnlyWritable 拦住。
@@ -347,7 +346,22 @@ public class PanelPermissionService {
         // 数据范围由 QueryService.enforceSupplierScope 在 SQL 里强制(登录态编码覆盖前端条件),
         // 写动作仍由 SupplierPortalGuardFilter(供应商会话其余 /api 一律 403)挡住。
         if (isSupplierScope(user, panelCode)) return;
-        if (readablePanels(user).contains(panelCode)) return;
+        if (visiblePanels(user).contains(panelCode)) return;
+        throw new AccessDeniedException("当前角色无该面板的查看权限：" + panelCode);
+    }
+
+    /** 允许选取候选项不等于允许查看来源单。客户端的 reference 只表达用途，授权关系由服务端核对。 */
+    public PanelListScope requirePanelList(String panelCode, boolean reference, Map<String, Object> condition) {
+        if (MobilePageAccess.check(this, panelCode, null)) return PanelListScope.DIRECT;
+        String user = currentUserName();
+        if (isAdmin(user) || isSupplierScope(user, panelCode)) return PanelListScope.DIRECT;
+        Set<String> visible = visiblePanels(user);
+        if (visible.contains(panelCode)) return PanelListScope.DIRECT;
+        var target = registry.find(panelCode);
+        if (target != null && (!target.isDoc() || reference) && readablePanels(visible).contains(panelCode)) {
+            if (target.isDoc()) return PanelListScope.reference(registry, target, visible, condition);
+            if (PanelListScope.isCatalogLookup(registry, visible, panelCode, reference)) return PanelListScope.DIRECT;
+        }
         throw new AccessDeniedException("当前角色无该面板的查看权限：" + panelCode);
     }
 
@@ -377,7 +391,7 @@ public class PanelPermissionService {
         // 同上:读入口按 view 授权判定,不再按管理员专属硬拦
         String user = currentUserName();
         if (isAdmin(user)) return;
-        Set<String> readable = readablePanels(user);
+        Set<String> readable = visiblePanels(user);
         for (String code : panelCodes) {
             if (readable.contains(code)) return;
         }
@@ -386,8 +400,8 @@ public class PanelPermissionService {
 
     /**
      * 面板**读取**权限校验(元数据/配置/个人表格偏好这类入口,2026-09-22 补):
-     * 放行集合与 requirePanelView 相同(readablePanels = 可见 ∪ 参照目标 ∪ 同模块),
-     * 但**语义分家** —— 前端对"参照面板"也要取配置(business/engine.js 的 refPanel 分支)、
+     * 元数据保留原有配置读取范围(readablePanels = 可见 ∪ 参照目标 ∪ 同模块)。
+     * 前端对"参照面板"也要取配置(business/engine.js 的 refPanel 分支)、
      * 选单目标面板也要取配置(该流程本身已按 view 校验),若这里硬按 view 拦会打断合法参照链。
      *
      * 起因:`GET /px/getPanelConfig` / `getPermMatrix` / `getNewFormPermMatrix` /
@@ -427,15 +441,19 @@ public class PanelPermissionService {
 
     /** 可见面板(perms 含 view) */
     public Set<String> visiblePanels(String user) {
-        return new HashSet<>(jdbc.queryForList(
-                "SELECT rp.panel_code FROM yj_user u JOIN yj_role_panel rp ON rp.role_id = u.role_id"
-                        + " WHERE u.username = ? AND rp.perms LIKE '%view%'",
-                String.class, user));
+        Set<String> visible = new HashSet<>();
+        permsOf(user).forEach((code, words) -> {
+            if (words.contains("view")) visible.add(code);
+        });
+        return visible;
     }
 
     /** 读放行集合:可见 ∪ 参照目标(yj_field.ref_panel) ∪ 同模块面板(module_group) */
     public Set<String> readablePanels(String user) {
-        Set<String> visible = visiblePanels(user);
+        return readablePanels(visiblePanels(user));
+    }
+
+    private Set<String> readablePanels(Set<String> visible) {
         Set<String> out = new HashSet<>(visible);
         for (String p : visible) {
             PanelRegistry.PanelDef def = panelOf(p);

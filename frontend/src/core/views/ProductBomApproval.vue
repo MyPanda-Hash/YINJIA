@@ -36,7 +36,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '../request'
-import { canApproveProductBom, canRevokeProductBom, productBomSheet } from './productBomApproval.js'
+import { canApproveProductBom, canRevokeProductBom, productBomSheet, productBomSignature, productBomStateLabel } from './productBomApproval.js'
 
 const props = defineProps({
   head: { type: Object, required: true },
@@ -53,18 +53,10 @@ const state = computed(() => {
   if (!props.docNo || checked.value !== JSON.stringify(snapshot())) return 'DIRTY'
   return status.value?.state || 'LOADING'
 })
-const stateLabel = computed(() => {
-  switch (state.value) {
-    case 'PENDING': return tt('待审批')
-    case 'APPROVED': return tt('已审批')
-    case 'CHANGED': return tt('需重审')
-    case 'DIRTY': return tt('未保存')
-    case 'EMPTY': return tt('待填写')
-    case 'STALE': return tt('需刷新')
-    case 'ERROR': return tt('加载失败')
-    default: return tt('加载中…')
-  }
-})
+// 纸面和操作区共用同一次核验。当前内容与已批版本不一致时立即撤下签名。
+const signature = computed(() => productBomSignature(props.docNo, state.value, status.value))
+defineExpose({ signature })
+const stateLabel = computed(() => tt(productBomStateLabel(state.value)))
 const canApprove = computed(() => canApproveProductBom(props.allowed, state.value))
 const canRevoke = computed(() => canRevokeProductBom(props.allowed, state.value, status.value))
 let generation = 0

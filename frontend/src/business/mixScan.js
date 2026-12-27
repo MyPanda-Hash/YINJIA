@@ -1,5 +1,5 @@
 import { mixSheetLine } from './materialSubstitution.js'
-import { displayWeight, fmtWeight, kgPerUnit, sourceWeight, weightUnit } from './mobileWeight.js'
+import { displayWeight, fmtWeight, sourceWeight, weightUnit } from './mobileWeight.js'
 
 // 下限、上限和称量目标均由服务端按原单位提供，手机只比较四位原始数量。
 export function mixLimits(line) {
@@ -234,98 +234,6 @@ export function applyConfirm(rows, p) {
   if (batch) line.批号 = batch
   // 超投不拦死(现场常有多投一点),只把超出量标出来由页面提示
   return { ok: true, line, index: idx, exceed: line.待投 < 0 }
-}
-
-/**
- * 从 `/api/dc/monitor` 的响应里取出「电子秤 · 重量」这一个点位的最新读数。
- *
- * ⚠ 返回结构是**扁平的**:`data.points` 是当前选中设备的点位数组(不是嵌在 devices 里),
- * 每个点位 { code, name, valueNum, valueText, unit, at, status }。
- * 2026-10-21 在「工单扫码领料」里实测踩过:按 `devices[].points` 取会永远拿不到值
- * ⇒ 秤一直显示「等待称重」。扫码混料沿用同一口径(同一个数采点位、同一个前端库)。
- *
- * 纯函数:只做形状归一,不碰网络(请求在页面里发),因此可以直接单测。
- *
- * @param {any} payload `/dc/monitor` 的响应体(或它的 data)
- * @returns {{ value:number, at:string, stable:boolean, deviceCode:string }|null}
- */
-export function scaleReadingOf(payload) {
-  const d = (payload && (payload.data || payload)) || {}
-  const points = Array.isArray(d.points) ? d.points : []
-  if (!points.length) return null
-  // 优先明确的重量点位，兼容名称为空的重量单位点位，不能拿温度等读数当重量。
-  const w = points.find(p => /重量|净重|weight/i.test(p.name || '') && (!p.unit || weightUnit(p.unit) === 'kg'))
-    || points.find(p => weightUnit(p.unit) === 'kg')
-  if (!w) return null
-  const v = w.valueNum != null ? Number(w.valueNum) : Number(w.valueText)
-  return {
-    value: Number.isFinite(v) ? v * kgPerUnit(w.unit) : NaN,
-    at: w.at || w.collectAt || '',
-    // 数采侧给 status='normal' 才算稳定;报警/超限一律不算
-    stable: String(w.status || '') === 'normal',
-    invalid: ['alarm', 'stale'].includes(w.status),
-    deviceCode: String(d.deviceCode || w.deviceCode || ''),
-  }
-}
-
-/**
- * 从 `/dc/monitor` 的 `devices[]` 里挑出**电子秤**那台设备的 id。
- *
- * <h3>为什么必须有这一步(2026-11-19 实测)</h3>
- * `/dc/monitor` 不带 `deviceId` 时,后端取的是 `ORDER BY device_type, code` 的**第一台设备**
- * (`DcPlatformService.monitor` 的 {@code target} 默认值)—— 本项目数采表里排在最前的是
- * 「加工设备」,于是扫码混料页永远读到别的设备的点位,秤一直显示「等待称重」。
- * 用户口径是「应该实时抓取电子秤的数据」,所以页面先认准秤设备,再按 `deviceId` 取它的读数。
- *
- * 识别口径(宽进,宁可认错也不认漏——只需在这几台设备里挑):
- * ① `type`(device_type)含「电子秤」或「秤」;② 名称含「秤」;③ 设备号以 `DZ-` 开头。
- *
- * @param {any} payload `/dc/monitor` 的响应体(或它的 data)
- * @returns {number|null} 电子秤设备 id。没有秤则不解锁称重。
- */
-export function scaleDeviceIdOf(payload) {
-  const d = (payload && (payload.data || payload)) || {}
-  const list = Array.isArray(d.devices) ? d.devices : []
-  const looksScale = (x) => {
-    const type = String(x?.type || x?.deviceType || '')
-    const name = String(x?.name || x?.deviceName || '')
-    const code = String(x?.code || x?.deviceCode || '')
-    return /电子秤|秤/.test(type) || /秤/.test(name) || /^DZ-/i.test(code)
-  }
-  const hit = list.find(looksScale)
-  if (!hit) return null
-  const id = Number(hit.id ?? hit.deviceId)
-  return Number.isFinite(id) ? id : null
-}
-
-/**
- * 判定电子秤读数是否可用于记录实际用量。
- *
- * 实测教训(2026-10-19 采样):库里出现过 `-1.0000` 的脏值,以及同一时刻重复上报。
- * 故取值必须同时满足:重量 > 0、采样时间在窗口内、与上一次读数一致(连续两次相同才认稳定)。
- *
- * @param {any} reading 一次秤读数 { value:number, at:string|Date, stable?:boolean }
- * @param {any} [prev] 上一次读数
- * @param {{ windowMs?: number, now?: number }} [opt]
- * @returns {{ ok: boolean, reason?: 'no-value'|'negative'|'stale'|'unstable', value?: number }}
- */
-export function checkScaleReading(reading, prev, opt = {}) {
-  const windowMs = opt.windowMs == null ? 10000 : opt.windowMs
-  const now = opt.now == null ? Date.now() : opt.now
-  const v = Number(reading?.value)
-  if (!Number.isFinite(v)) return { ok: false, reason: 'no-value' }
-  if (reading?.invalid) return { ok: false, reason: 'unstable' }
-  if (v <= 0) return { ok: false, reason: 'negative' }
-  const at = reading?.at ? new Date(reading.at).getTime() : NaN
-  if (!Number.isFinite(at)) return { ok: false, reason: 'stale' }
-  if (Math.abs(now - at) > windowMs) return { ok: false, reason: 'stale' }
-  // 秤本身报了稳定标志就直接认
-  if (reading?.stable === true) return { ok: true, value: v }
-  // 否则要求与上一次读数一致(按 0.001 比较),避免把称重过程中的跳动值抓进去
-  const pv = Number(prev?.value)
-  if (!Number.isFinite(pv)) return { ok: false, reason: 'unstable' }
-  if (Math.abs(v - pv) > 0.001) return { ok: false, reason: 'unstable' }
-  return { ok: true, value: v }
 }
 
 /**

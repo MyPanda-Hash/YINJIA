@@ -21,7 +21,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { pickRefColumns } from './refColumns.js'
+import { pickRefColumns, referenceColumnsForRows } from './refColumns.js'
 
 /** 造一份 buildMeta 形状的配置(singleDoc=true 的形态与后端 archive/singleDoc 面板一致) */
 const cfg = ({ head = null, grid = null, singleDoc = false } = {}) => ({
@@ -131,4 +131,12 @@ test('⑩ refField 与 displayField 同名时不重复出列（工序参照:工�
     pickRefColumns(c, { refField: '工序名称', displayField: '工序名称' }),
     ['工序名称', '工序编码', '默认车间'],
   )
+})
+
+
+test('只读参照显示实际返回的列，空值仍在，其他单据列隐藏', () => {
+  const columns = ['文档编号', '说明', '项目名称', '项目责任人']
+  const rows = [{ 文档编号: 'A', 项目名称: null }, { 文档编号: 'B', 项目责任人: 'U' }]
+  assert.deepEqual(referenceColumnsForRows(columns, rows), ['文档编号', '项目名称', '项目责任人'])
+  assert.equal(referenceColumnsForRows(columns, []), columns)
 })
