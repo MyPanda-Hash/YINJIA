@@ -15,6 +15,7 @@ import android.os.Looper;
 import android.os.Vibrator;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.OrientationEventListener;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -99,6 +100,10 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback {
 
     /** 拍照模式(2026-11-09):不扫码,用同一台相机拍一张照片回传(实验室记录手机登记的逐行附件) */
     private boolean photoMode = false;
+    private OrientationEventListener photoOrientation;
+    private int deviceAngle = OrientationEventListener.ORIENTATION_UNKNOWN;
+    private int sensorAngle = 90;
+    private int displayAngle;
     /** 正在保存照片:takePicture 回调回来前禁止连点 */
     private boolean taking = false;
     private Button shootBtn;
@@ -213,11 +218,13 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback {
         if (shootBtn != null) shootBtn.setEnabled(false);
         hint.setText("正在保存照片…");
         try {
+            // 快门按下时锁定角度，避免回调期间移动手机影响成片。
+            final int rotation = PhotoRotation.clockwise(sensorAngle, deviceAngle, displayAngle);
             camera.takePicture(null, null, new Camera.PictureCallback() {
                 @Override public void onPictureTaken(byte[] raw, Camera cam) {
                     String path = null;
                     try {
-                        path = compressToCache(raw);
+                        path = compressToCache(raw, rotation);
                     } catch (Throwable t) {
                         Log.e(TAG, "保存照片失败: " + t.getMessage());
                     }
@@ -243,27 +250,27 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback {
     }
 
     /** 原图 JPEG → 缩到长边 ≤1280 → JPEG 80 → 缓存文件;失败返回 null */
-    private String compressToCache(byte[] raw) throws Exception {
+    private String compressToCache(byte[] raw, int rotation) throws Exception {
         Bitmap bmp = BitmapFactory.decodeByteArray(raw, 0, raw.length);
         if (bmp == null) return null;
         int w = bmp.getWidth(), h = bmp.getHeight();
         int max = Math.max(w, h);
         float k = max > 1280 ? 1280f / max : 1f;
         Bitmap outBmp = bmp;
-        if (k < 1f) {
+        if (k < 1f || rotation != 0) {
             Matrix m = new Matrix();
             m.postScale(k, k);
+            m.postRotate(rotation);
             outBmp = Bitmap.createBitmap(bmp, 0, 0, w, h, m, true);
         }
-        java.io.File f = new java.io.File(getCacheDir(), "yj_photo_" + System.currentTimeMillis() + ".jpg");
-        java.io.FileOutputStream fos = new java.io.FileOutputStream(f);
-        try {
-            outBmp.compress(Bitmap.CompressFormat.JPEG, 80, fos);
-            fos.flush();
+        // v2 已经旋正像素，电脑端仅对旧版纯时间戳文件做方向补偿。
+        java.io.File f = new java.io.File(getCacheDir(), "yj_photo_" + System.currentTimeMillis() + "_v2.jpg");
+        try (java.io.FileOutputStream fos = new java.io.FileOutputStream(f)) {
+            if (!outBmp.compress(Bitmap.CompressFormat.JPEG, 80, fos)) return null;
         } finally {
-            try { fos.close(); } catch (Exception ignore) { }
+            if (outBmp != bmp) bmp.recycle();
+            outBmp.recycle();
         }
-        if (outBmp != bmp) bmp.recycle();
         return f.getAbsolutePath();
     }
 
@@ -283,7 +290,24 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback {
     @Override
     public void surfaceCreated(SurfaceHolder h) {
         try {
-            camera = Camera.open();
+            if (photoMode) {
+                Camera.CameraInfo info = new Camera.CameraInfo();
+                for (int id = 0; id < Camera.getNumberOfCameras(); id++) {
+                    Camera.getCameraInfo(id, info);
+                    if (info.facing != Camera.CameraInfo.CAMERA_FACING_BACK) continue;
+                    camera = Camera.open(id);
+                    sensorAngle = info.orientation;
+                    break;
+                }
+                if (camera == null) throw new IllegalStateException("没有后置摄像头");
+                displayAngle = getWindowManager().getDefaultDisplay().getRotation() * 90;
+                photoOrientation = new OrientationEventListener(this) {
+                    @Override public void onOrientationChanged(int angle) { deviceAngle = angle; }
+                };
+                if (photoOrientation.canDetectOrientation()) photoOrientation.enable();
+            } else {
+                camera = Camera.open();
+            }
         } catch (Exception e) {
             Log.e(TAG, "打开相机失败: " + e.getMessage());
             hint.setText("打不开相机:请检查权限,或用「设置」里的手动输入");
@@ -294,8 +318,11 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback {
             p.setPreviewFormat(ImageFormat.NV21);
             Camera.Size size = pickSize(p.getSupportedPreviewSizes());
             if (size != null) p.setPreviewSize(size.width, size.height);
+            // 驱动不旋转 JPEG，压缩时一次完成缩放与转向，避免依赖 EXIF 或重复旋转。
+            if (photoMode) p.setRotation(0);
             camera.setParameters(p);
-            camera.setDisplayOrientation(90);   // 竖屏
+            camera.setDisplayOrientation(photoMode
+                    ? PhotoRotation.clockwise(sensorAngle, -1, displayAngle) : 90);
             camera.setPreviewDisplay(h);
             camera.setPreviewCallback(new Camera.PreviewCallback() {
                 @Override public void onPreviewFrame(byte[] data, Camera cam) {
@@ -646,6 +673,11 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback {
     public void surfaceDestroyed(SurfaceHolder h) { release(); }
 
     private void release() {
+        if (photoOrientation != null) {
+            photoOrientation.disable();
+            photoOrientation = null;
+            deviceAngle = OrientationEventListener.ORIENTATION_UNKNOWN;
+        }
         if (camera != null) {
             try { camera.setPreviewCallback(null); } catch (Exception ignore) { }
             try { camera.stopPreview(); } catch (Exception ignore) { }

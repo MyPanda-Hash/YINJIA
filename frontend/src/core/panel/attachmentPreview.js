@@ -24,6 +24,9 @@
  * ⚠ 占位窗口必须**同步**开(在用户点击手势内),否则 await 之后会被浏览器当弹窗拦截。
  */
 
+import { tt } from '@/i18n'
+import { isNativePhoto, renderNativePhoto } from './nativePhotoPreview.js'
+
 /** 扩展名(小写,不含点);取不到返回空串 */
 export function extOf(fileName) {
   const s = String(fileName || '')
@@ -69,7 +72,8 @@ export function isNativeInline(file) {
  * @returns {boolean}
  */
 export function canPreview(file) {
-  return isNativeInline(file) || isDocxLike(file) || isLegacyDoc(file) || isSheetLike(file)
+  return isNativePhoto(file?.fileName || file?.name) || isNativeInline(file)
+    || isDocxLike(file) || isLegacyDoc(file) || isSheetLike(file)
 }
 
 /** 触发下载(不可预览类型的保底;也用于预览失败降级) */
@@ -231,6 +235,10 @@ export async function openAttachmentPreview(file, opts = {}) {
         onInfo('该文件无法在线预览，已转为下载')
         return 'download'
       }
+    }
+    if (win && isNativePhoto(name)) {
+      renderNativePhoto(win, blob, name, tt)
+      return 'preview'
     }
     // 原生可渲染类型
     const url = URL.createObjectURL(blob)
