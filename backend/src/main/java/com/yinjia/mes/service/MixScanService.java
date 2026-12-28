@@ -28,10 +28,18 @@ public class MixScanService extends MixData {
         this(jdbc, mixBom, new MaterialSubstituteService(jdbc));
     }
 
-    @org.springframework.beans.factory.annotation.Autowired
+    private final ScaleReadingService scale;
+
     public MixScanService(JdbcTemplate jdbc, MixBomService mixBom, MaterialSubstituteService substitutes) {
+        this(jdbc, mixBom, substitutes, new ScaleReadingService(jdbc));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public MixScanService(JdbcTemplate jdbc, MixBomService mixBom, MaterialSubstituteService substitutes,
+                          ScaleReadingService scale) {
         super(jdbc, mixBom);
         this.substitutes = substitutes;
+        this.scale = scale;
         this.weigh = new MixWeigh(jdbc,mixBom);
         this.records = new MixRecords(jdbc,mixBom,weigh);
     }
@@ -632,6 +640,7 @@ public class MixScanService extends MixData {
             throw new IllegalStateException("物料计量单位已变更，请刷新核对后再称");
         if (body.containsKey("前次实投") && !round4(hit.get("实投")).equals(round4(body.get("前次实投"))))
             throw new IllegalStateException("累计实投已变动，请刷新核对本锅称量明细");
+        scale.claim(body,user,round4(body.get("实际用量")),trim(hit.get("单位")));
         return weigh.append(body,user,hit);
     }
 

@@ -18,6 +18,38 @@
 
 const norm = (v) => (v === null || v === undefined ? '' : String(v).trim())
 
+// 占位行可能已经有序号和数据库 id。只要填过任一业务格，就不允许一键补带覆盖。
+export function hasSpecMaterials(items) {
+  return items.some(r => r.表区 === '物料清单' &&
+    ['物料编码', '物料名称', '规格参数', '数量', '备注'].some(k => norm(r[k])))
+}
+
+/** 参照查询是模糊匹配。只取唯一的精确产品，未返回明细和真实空 BOM 分开处理。 */
+export function productBomRows(candidates, code, docNo) {
+  if (!norm(code)) return null
+  const matches = candidates.filter(r => norm(r.产品编号) === norm(code) &&
+    (!docNo || norm(r.单据编号) === docNo))
+  if (matches.length !== 1) return null
+  const detail = matches[0].detail
+  const lines = detail?.items ?? detail?.children
+  if (!Array.isArray(lines)) return null
+  const rows = []
+  for (const r of lines) {
+    if (!norm(r.物料编号)) continue
+    rows.push({
+      表区: '物料清单', 序号: String(rows.length + 1),
+      物料编码: norm(r.物料编号), 物料名称: String(r.物料名称 ?? ''),
+      规格参数: String(r.尺寸规格 ?? ''), 数量: String(r.数量 ?? ''),
+    })
+  }
+  return rows
+}
+
+// rowsOf(dt) 是 filter 返回的副本。改原数组，保留其他表区的行对象和相对顺序。
+export function replaceSpecMaterials(items, rows) {
+  items.splice(0, items.length, ...items.filter(r => r.表区 !== '物料清单'), ...rows)
+}
+
 /** 与 ButtonService.specSizeText 一致，按产品信息表的整体尺寸三格原样带入公差。 */
 export function overallSizeText(row) {
   const size = overallDimensions(row)
@@ -80,4 +112,17 @@ export function buildCoverPatch(row, map) {
     if (v) out[key] = v
   }
   return out
+}
+
+/** 每个不同的 BOM 炭棒各占一个候选，缺号时保留产品供用户识别和补录。 */
+export function moldRodCandidates(products) {
+  return products.flatMap(product => {
+    const lines = product.detail?.items ?? product.detail?.children
+    const rods = new Map()
+    for (const line of Array.isArray(lines) ? lines : []) {
+      const code = norm(line?.物料编号)
+      if (/^.+tb$/i.test(code) && !rods.has(code.toUpperCase())) rods.set(code.toUpperCase(), code)
+    }
+    return (rods.size ? [...rods.values()] : ['']).map(炭棒编号 => ({ ...product, 炭棒编号 }))
+  })
 }

@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-/** 产品信息表第 2、3 节的独立确认。整单的提交、撤回、一级及二级审批不推进或清除此确认。 */
+/** 产品信息表第 2、3 节独立签认。提交人撤回整单时，同步撤销有效签认。 */
 @Service
 public class ProductBomApprovalService {
     static final String PANEL = "RD_PROD_INFO";
@@ -113,7 +113,7 @@ public class ProductBomApprovalService {
                 throw new IllegalStateException("规格与BOM审批记录已变化，请刷新后核对");
             if (!canRevoke(previous, user))
                 throw new AccessDeniedException("仅原审批人或管理员可弃审规格与BOM");
-            append(no, "BOM_REVOKE", "REVOKED", user, null);
+            appendRevocation(no, user);
             return new Status("PENDING");
         }
         if (approved) return previous.status(canRevoke(previous, user));
@@ -159,6 +159,19 @@ public class ProductBomApprovalService {
 
     private boolean canRevoke(Stamp stamp, String user) {
         return user.equalsIgnoreCase(stamp.account()) ? perm.hasAnyPerm(PANEL, "bomapprove") : perm.isAdmin(user);
+    }
+
+    /** 整单撤回已核验本轮提交人，且 DocEditService 已锁定单头。仅在该事务内联动，不授予单独弃审权。 */
+    void revokeOnWithdrawal(PanelRegistry.PanelDef def, String no, String actor) {
+        Stamp previous = last(no);
+        if (previous == null || !previous.approved()) return;
+        Content saved = savedContent(def, no, false);
+        if (saved != null && "APPROVED".equals(progressOf(saved, previous).state()))
+            appendRevocation(no, actor);
+    }
+
+    private void appendRevocation(String no, String user) {
+        append(no, "BOM_REVOKE", "REVOKED", user, null);
     }
 
     /** 保存方已更新并锁定头行。在同一事务追加失效事件，即使之后改回原值也必须重新确认。 */

@@ -213,7 +213,7 @@
           <el-table-column :label="tt('下游单号')" prop="下游单号" width="140" show-overflow-tooltip />
         </el-table>
         <div class="wb-trace-sub">
-          {{ tt('首件检验单与出货检验（功能）在建工单时生成，组装出出货检验（表观）；切炭/混料/装箱不出检验单') }}
+          {{ tt('首件按成型工艺清单检验。出货计划中 1PCS 对应功能，1% 对应表观，未设置的项目免检。') }}
         </div>
       </div>
 

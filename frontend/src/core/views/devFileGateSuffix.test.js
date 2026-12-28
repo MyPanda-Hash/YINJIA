@@ -69,7 +69,7 @@ test('DevTaskService 提供 baseProductCode / productCodeForms,规则与前端�
 
 test('assignsOf 先还原再查 rd_dev_task(否则责任人被误判「尚未分发」)', () => {
   const body = region(devTask, 'public Map<String, String> assignsOf(String productCode)')
-  assert.match(body, /String code = baseProductCode\(productCode\)/,
+  assert.match(body, /return assignmentsForProduct\(baseProductCode\(productCode\)\)/,
     'assignsOf 必须先把 A-54-12-tb 还原成 A-54-12')
   assert.match(body, /FROM rd_dev_task WHERE 产品编号 = \?/, '查 rd_dev_task 用的是还原后的 code')
   assert.match(body, /\}, code\);/, '查询参数必须是还原后的 code,不能是入参原值')
@@ -89,17 +89,21 @@ test('specByProduct 还原后才查 rd_spec_assign / rd_spec_doc_head(否则「�
   assert.match(body, /String code = baseProductCode\(productCode\)/, 'specByProduct 必须还原')
 })
 
-test('查 head 表的地方用 IN (?, ?) 兜两种形态(老单据存原值、新单据存带后缀)', () => {
-  const status = region(devTask, 'private Map<String, String> statusAndDocNo(String productCode, String panelCode)')
-  assert.match(status, /productCodeForms\(productCode\)/, 'statusAndDocNo 必须取两种形态')
-  assert.match(status, /IN \(\?, \?\) AND ISNULL\(h\.asp_cancel,'N'\) <> 'Y'/, 'statusAndDocNo 的 SQL 必须是 IN (?, ?)')
-
-  // 2026-11-24:nodeOf 在 11-19/11-23 又长出「多单据列表 + 提交/审批人」两段,
-  //   查 head 的 SQL 落到默认 1600 字窗之外(实测偏移 1590)⇒ 显式给 2600。
-  //   行为没变(仍是 IN (?, ?) 兜两种形态),只是切片窗口不够了。
+test('成型按实际 BOM 和未被占用的历史编号查单，开发进度与矩阵使用同一组候选', () => {
+  const rods = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/MoldRodCodes.java', import.meta.url), 'utf8')
+  assert.match(devTask, /"RD_MOLD_PROC".equals\(panel\) \? MoldRodCodes.forProduct\(jdbc, product\) : productCodeForms\(product\)/)
+  assert.match(rods, /DevTaskService\.productCodeForms\(code\)/)
+  assert.match(rods, /!taken\.contains\(key\(form\)\)/)
+  assert.match(rods, /products\.size\(\) == 1 \? products\.getFirst\(\) : ""/)
+  assert.match(btn, /devTaskService\.moldAssignments\(productCode\)/)
+  const status = region(devTask, 'private Map<String, String> statusAndDocNo(String productCode, String panelCode)', 2400)
   const node = region(rdDev, 'private Map<String, Object> nodeOf(String panelCode, String label, String productCode)', 2600)
-  assert.match(node, /DevTaskService\.productCodeForms\(productCode\)/, 'nodeOf 必须取两种形态')
-  assert.match(node, /AND h\.\[产品编号\] IN \(\?, \?\)/, 'nodeOf 的 SQL 必须是 IN (?, ?)')
+  for (const body of [status, node]) {
+    assert.match(body, /fileCodes\(jdbc, panelCode, productCode\)/)
+    assert.match(body, /IN \(" \+ MoldRodCodes\.marks\(forms\)/)
+    assert.match(body, /MoldRodCodes\.panelArgs\(panelCode, forms\)/)
+    assert.match(body, /ISNULL\(h\.asp_cancel,'N'\) <> 'Y'/)
+  }
 })
 
 test('产品信息表漂移提示:prodInfoNoOf 先还原再查(否则黄条永不出现)', () => {

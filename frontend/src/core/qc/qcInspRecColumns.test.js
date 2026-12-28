@@ -134,6 +134,21 @@ test('表尾按模板排成两行两对:检验人|检验结论 / 审核人|处�
   assert.notEqual(QC_INSP_REC_VERDICT_LIB, QC_INSP_REC_DISPOSAL_LIB)
 })
 
+test('自制报告的试产由字段标准库提供，维护和下拉同源，旧结论仍能触发原申请', () => {
+  const read = relative => readFileSync(new URL(relative, import.meta.url), 'utf8')
+  const sheet = read('../views/QcInspRecSheet.vue')
+  assert.match(sheet, /openStdLib\(VERDICT_LIB, '检验结论'\)/)
+  assert.match(sheet, /fieldMap\.value\.get\(VERDICT_KEY\)\?\.stdLib/)
+  assert.doesNotMatch(sheet, /试采|value:\s*'试产'/)
+  assert.match(sheet, /optionsOf\(VERDICT_KEY\)\.map/)
+  const migration = read('../../../../tools/migrate-qc-self-trial-verdict-20261228.sql')
+  assert.match(migration, /qc\.self_insp_verdict/)
+  assert.match(migration, /UPDATE dbo\.yj_field SET dict_sql=@lib\s+WHERE panel_code=N'QC_SELF_INSP_REC'/)
+  assert.match(migration, /VALUES \(@lib,N'默认',N'试产'/)
+  const buttons = read('../../../../backend/src/main/java/com/yinjia/mes/service/ButtonService.java')
+  assert.match(buttons, /Set\.of\("试产", "试采"\).*检验结论.*createTrialDraft/)
+})
+
 test('导出:结果列数跟着该单的列数走(默认 1 列)', () => {
   // 默认 1 格(2026-11-19 第二版用户口径「默认是1格」):不传列数就只导出 结果1
   assert.deepEqual(exportHeaderRow(), ['检验项', '检测标准', '检验方法', '结果1', '单项判定'])

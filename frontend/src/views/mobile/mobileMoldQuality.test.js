@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { firstSamples, hasReading, moldKeyword, newPatrol } from './mobileMoldQuality.js'
+import { canSubmitPatrol, patrolSubmitBody, firstSamples, hasReading, moldKeyword, newPatrol } from './mobileMoldQuality.js'
 import { rowsForColumn, seedDefaultColumns } from '../../core/qc/firstInspCols.js'
 
 test('扫码和手输保留工单行，产品码不把批次当作行号', () => {
@@ -45,4 +45,20 @@ test('同日再次选择产品只带一个巡线块，标准不算实测，实�
   assert.equal(next.detail.items[0].巡线人员,'乙')
   assert.equal(hasReading(next.detail.items[0]), false)
   assert.equal(next.单据编号,undefined)
+})
+
+test('巡线送审要求手机与电脑均可编制，且仅提交核对过的草稿编号和版本', () => {
+  const page = 'MOBILE_LINE_PATROL', panel = 'QC_LINE_PATROL'
+  const head = {单据编号:'XJ01',单据状态:'草稿',巡线版本:'版本1',detail:{items:[{长度实测1:'165.2'}]}}
+  const user = {panelPerms:{[page]:'view,query,add',[panel]:'view,query,modify'}}
+  assert.equal(canSubmitPatrol(user,page,head), true)
+  for (const code of [page,panel]) {
+    assert.equal(canSubmitPatrol({panelPerms:{...user.panelPerms,[code]:'view,query'}},page,head),false)
+  }
+  assert.equal(canSubmitPatrol(user,page,{...head,单据状态:'审批中'}),false)
+  assert.deepEqual(patrolSubmitBody(head), {
+    panelCode:panel,buttonName:'提交审批',formData:{编号:'XJ01',巡线版本:'版本1'},
+  })
+  assert.throws(()=>patrolSubmitBody({...head,巡线版本:''}),/刷新/)
+  assert.equal(head.detail.items[0].长度实测1,'165.2')
 })

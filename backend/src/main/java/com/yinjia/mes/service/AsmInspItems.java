@@ -71,10 +71,7 @@ public final class AsmInspItems {
         if (mark.isEmpty()) return new Result(null, List.of());
         String code = productCode == null ? "" : productCode.trim();
         if (code.isEmpty()) return new Result(null, List.of());
-        List<Map<String, Object>> plans = jdbc.queryForList(
-                "SELECT TOP 1 [单据编号] AS planNo FROM dbo.rd_insp_plan_head"
-                        + " WHERE [产品编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " ORDER BY id DESC", code);
+        List<Map<String, Object>> plans = ProcessInspPlanGate.latestPlan(jdbc, code);
         if (plans.isEmpty()) return new Result(null, List.of());
         String planNo = str(plans.get(0).get("planNo"));
         if (planNo.isEmpty()) return new Result(null, List.of());
@@ -83,8 +80,8 @@ public final class AsmInspItems {
                 "SELECT ISNULL([控制项目],N'') AS item, ISNULL([控制标准及要求],N'') AS req,"
                         + " ISNULL([控制方法],N'') AS method, ISNULL([检测频率],N'') AS freq,"
                         + " ISNULL([检验内容],N'') AS category, ISNULL([备注],N'') AS remark"
-                        + " FROM dbo.rd_insp_plan_detail"
-                        + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                        + " FROM dbo.rd_insp_plan_detail d"
+                        + " WHERE d.[单据编号] = ?" + ProcessInspPlanGate.ITEM_FILTER
                         + " ORDER BY ISNULL(TRY_CAST([序号] AS int), 999999), id", planNo);
 
         List<Map<String, Object>> rows = new ArrayList<>();

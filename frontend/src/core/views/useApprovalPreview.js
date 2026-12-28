@@ -3,6 +3,13 @@ import { approvalStatusTree, filterApprovalPreview } from '../panel/docPreview.j
 
 const fieldKey = f => typeof f === 'string' ? f : f?.dataName || f?.code || f?.label
 
+// 仅旧接口的本地分页需要转换，和 RdPreviewPage.completion 保持一致。
+function legacyCompletion(state) {
+  if (['已审核', '已归档', '已生效', '已完成'].includes(state)) return '已完成'
+  if (['已作废', '已中止', '已终止', '金蝶已删除', '金蝶已作废'].includes(state)) return state
+  return '未完成'
+}
+
 /** 研发预览统一用综合搜索，按面板保留日期和等级筛选。 */
 export function previewSearchConfig(panelCode, fields) {
   const byName = new Map(fields.map(f => [fieldKey(f), f]))
@@ -22,8 +29,10 @@ function legacyPage(rows, request, me, grade) {
   const mine = filterApprovalPreview(all, { me, ownerKey: preview.ownerKey, scope: 'mine' })
   const scope = preview.scope === 'auto' ? (mine.length ? 'mine' : 'all') : preview.scope
   const scoped = scope === 'mine' ? mine : all
-  const statusCounts = Object.fromEntries(approvalStatusTree(scoped).map(n => [n.label, n.count]))
-  const hits = preview.status ? scoped.filter(row => row.单据状态 === preview.status) : scoped
+  const stateOf = row => preview.statusGroup === 'completion' ? legacyCompletion(row.单据状态) : row.单据状态
+  const groups = scoped.map(row => ({ 单据状态: stateOf(row) }))
+  const statusCounts = Object.fromEntries(approvalStatusTree(groups).map(n => [n.label, n.count]))
+  const hits = preview.status ? scoped.filter(row => stateOf(row) === preview.status) : scoped
   return {
     scope, statusCounts, scopeCounts: { 全部: all.length, 我的: mine.length },
     totalSize: hits.length, list: hits.slice((pageNo - 1) * pageSize, pageNo * pageSize),
@@ -42,6 +51,7 @@ export function useApprovalPreview(props, onError) {
   const draft = ref(blank())
   const scope = ref('auto')
   const status = ref('')
+  const byCompletion = computed(() => props.panelCode === 'RD_INSP_PLAN')
   const legacy = shallowRef(null)
   let applied = blank()
   let base = {}
@@ -49,6 +59,11 @@ export function useApprovalPreview(props, onError) {
 
   const treeNodes = computed(() => {
     const counts = result.value.statusCounts
+    if (byCompletion.value) {
+      return ['未完成', '已完成', '全部'].map(label => ({
+        key: label === '全部' ? '' : label, label, count: counts[label] || 0,
+      }))
+    }
     const keys = new Set(Object.keys(counts).filter(key => key !== '全部' && counts[key] > 0))
     if (status.value) keys.add(status.value)
     // 只借用已有的业务顺序，数量直接读后端分组结果。
@@ -65,6 +80,7 @@ export function useApprovalPreview(props, onError) {
       ...base, panelCode, pageNo: page, pageSize: pageSize.value, keyword: applied.keyword.trim(),
       advFilters: [...(base.advFilters || [])],
       preview: {
+        ...(byCompletion.value ? { statusGroup: 'completion' } : {}),
         scope: scope.value, status: status.value, ownerKey: props.ownerKey, dateField,
         dateFrom: applied.dateRange?.[0] || '', dateTo: applied.dateRange?.[1] || '',
       },
@@ -75,7 +91,10 @@ export function useApprovalPreview(props, onError) {
       if (!legacy.value) {
         response = await props.queryPreview(request)
         if (id !== sequence) return
-        if (!response?.statusCounts || !response?.scopeCounts) {
+        // 已支持状态分页、尚不识别完成分组的旧服务会返回「草稿 / 已归档」等原始统计。
+        const rawCounts = byCompletion.value && Object.keys(response?.statusCounts || {})
+          .some(key => key !== '全部' && key !== '未完成' && legacyCompletion(key) !== key)
+        if (rawCounts || !response?.statusCounts || !response?.scopeCounts) {
           const headers = []
           for (let number = 1; ; number++) {
             const old = await props.queryPreview({ ...base, panelCode, pageNo: number, pageSize: 200 })
@@ -109,7 +128,7 @@ export function useApprovalPreview(props, onError) {
   }
   function resetFilter() {
     draft.value = blank()
-    status.value = ''
+    status.value = byCompletion.value ? '未完成' : ''
     return search()
   }
   function open() {
@@ -118,7 +137,7 @@ export function useApprovalPreview(props, onError) {
     scope.value = 'auto'
     pageNo.value = 1
     pageSize.value = 20
-    status.value = ''
+    status.value = byCompletion.value ? '未完成' : ''
     legacy.value = null
     result.value = emptyResult()
     return search()

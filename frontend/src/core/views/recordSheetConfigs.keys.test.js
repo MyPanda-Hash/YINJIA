@@ -134,7 +134,14 @@ test('报告头(info/subtitle/conclusion/titleFromKey)的键必须是该面板�
   for (const [panel, cfg] of Object.entries(recordSheetConfigs)) {
     if (!FIXTURE[panel]) continue
     const { labels, cols } = fxOf(panel)
-    ;(cfg.info || []).forEach((e, i) => push(panel, `info[${i}]`, e.key, labels, cols))
+    ;(cfg.info || []).forEach((e, i) => {
+      // QueryService 从审批状态返回最终签名，非 yj_field 可写字段。回读见 MoldRecipeInputsTest。
+      if (panel === 'RD_X_SINTER' && e.key === '审核人') {
+        assert.equal(e.readonly, true, 'X烧结实际审核人只能从审批状态读取')
+        return
+      }
+      push(panel, `info[${i}]`, e.key, labels, cols)
+    })
     if (cfg.subtitle) push(panel, 'subtitle', cfg.subtitle.key, labels, cols)
     if (cfg.conclusion) push(panel, 'conclusion', cfg.conclusion.key, labels, cols)
     if (cfg.titleFromKey) push(panel, 'titleFromKey', cfg.titleFromKey, labels, cols)

@@ -61,8 +61,13 @@ public class SemiPrintService {
     private final SemiReweigh reweigh;
 
     public SemiPrintService(JdbcTemplate jdbc) {
+        this(jdbc, new ScaleReadingService(jdbc));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SemiPrintService(JdbcTemplate jdbc, ScaleReadingService scale) {
         this.jdbc = jdbc;
-        this.reweigh = new SemiReweigh(jdbc);
+        this.reweigh = new SemiReweigh(jdbc, scale);
     }
 
     /**

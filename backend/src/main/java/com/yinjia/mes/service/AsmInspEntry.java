@@ -256,7 +256,7 @@ public final class AsmInspEntry {
     }
 
     /** 批量解析:工艺路线编码 → 末道工序名(有「是否末道工序」标记以标记为准,否则取加工顺序最后一道) */
-    private static Map<String, String> lastOps(JdbcTemplate jdbc, Set<String> routes) {
+    static Map<String, String> lastOps(JdbcTemplate jdbc, Set<String> routes) {
         Map<String, String> flagged = new LinkedHashMap<>();
         Map<String, String> bySeq = new LinkedHashMap<>();
         if (jdbc == null || routes == null || routes.isEmpty()) return bySeq;

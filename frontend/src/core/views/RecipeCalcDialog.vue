@@ -66,18 +66,20 @@
         <span v-if="invTip" class="rcd-muted">{{ invTip }}</span>
       </div>
       <div class="rcd-note rcd-note-tip">
-        {{ tt('先选「物料种类」可按类别缩小候选；不选就直接按关键字联网查（输入后稍候）——商品档案生产上有几千行，下拉一次最多显示前 50 条，继续输入可缩小范围。') }}
+        {{ tt('直接下拉选择物料，或按物料种类、编号、名称筛选。每页显示 50 条。') }}
         <span v-if="invKindTip" class="rcd-muted">{{ invKindTip }}</span>
       </div>
-      <table class="rcd-tb">
+      <div class="rcd-material-scroll">
+      <table class="rcd-tb rcd-materials">
         <thead>
           <tr>
             <th style="width:44px">No.</th>
             <th style="width:132px">{{ tt('物料种类') }}</th>
-            <th style="width:150px">{{ tt('物料编号') }}</th>
-            <th>{{ tt('物料名称') }}</th>
+            <th>{{ tt('物料编号') }}</th>
+            <th style="width:27%">{{ tt('物料名称') }}</th>
             <th style="width:110px">{{ tt('设计添加量') }}</th>
-            <th style="width:104px">{{ tt('实际添加比例') }}</th>
+            <th style="width:134px">{{ tt('含水率%') }}</th>
+            <th style="width:122px">{{ tt('实际添加比例') }}</th>
             <th style="width:96px">{{ tt('单支物料含量') }}</th>
             <th style="width:44px"></th>
           </tr>
@@ -95,19 +97,16 @@
               </el-select>
             </td>
             <td>
-              <!-- 物料编号 / 物料名称:**远程搜索的下拉**(两格共用一套取数,只是取值列不同)。
-                   选了种类 ⇒ 候选只在该类里(本地过滤,零请求);没选种类 ⇒ 打字才联网查(keyword);
-                   两边的候选**封顶 50 项** ⇒ 几千行档案也不会一次性渲成几千个 el-option。
-                   allow-create 保留:档案里没有的编号/名称照样能手打输入。 -->
               <el-select v-model="r['物料编号']" size="small" class="rcd-sel" clearable filterable allow-create default-first-option
                          remote :debounce="300" :remote-method="(q) => searchInv(i, '物料编号', q)"
                          :loading="!!invOptLoading[optKey(i, '物料编号')]"
+                         :title="r['物料编号']" @visible-change="(open) => open && searchInv(i, '物料编号', '')"
                          @change="onMaterialPick(i, '物料编号')">
                 <!-- 选中后**只回显编号**（2026-10-30 用户口径，与 X烧结 同一口径）：右边紧邻的就是
                      「物料名称」列，两格都带名字等于同一行写两遍，还把编号挤成省略号。
                      下拉里仍然给「编号 — 名称」（候选 label），编号与名称两头都能搜。 -->
                 <template #label="{ value }">{{ value }}</template>
-                <el-option v-for="o in optSlice(i, '物料编号').items" :key="o.value" :label="o.label" :value="o.value" />
+                <el-option v-for="o in optSlice(i, '物料编号').items" :key="o.value" :label="o.label" :title="o.label" :value="o.value" />
                 <!-- remote 下拉必须给 empty 槽:否则"没候选"时下拉整个不弹(点了没反应),
                      用户根本看不到"先选种类"这句提示(Element Plus 的 dropdownMenuVisible 依赖它有槽) -->
                 <template #empty>
@@ -127,8 +126,9 @@
               <el-select v-model="r['物料名称']" size="small" class="rcd-sel" clearable filterable allow-create default-first-option
                          remote :debounce="300" :remote-method="(q) => searchInv(i, '物料名称', q)"
                          :loading="!!invOptLoading[optKey(i, '物料名称')]"
+                         :title="r['物料名称']" @visible-change="(open) => open && searchInv(i, '物料名称', '')"
                          @change="onMaterialPick(i, '物料名称')">
-                <el-option v-for="o in optSlice(i, '物料名称').items" :key="o.value" :label="o.label" :value="o.value" />
+                <el-option v-for="o in optSlice(i, '物料名称').items" :key="o.value" :label="o.label" :title="o.label" :value="o.value" />
                 <template #empty>
                   <div class="rcd-sel-empty">{{ tt('没有候选 —— 先在上面选「物料种类」收窄范围，或换个关键字') }}</div>
                 </template>
@@ -150,14 +150,20 @@
               </template>
               <el-input v-else v-model="r['设计添加量']" size="small" class="rcd-mini" />
             </td>
+            <td class="rcd-c">
+              <el-input v-if="powderIndex[i] != null" v-model="moisture[powderIndex[i]]" size="small" class="rcd-mini" @input="onMoistureInput(powderIndex[i])" />
+              <span v-else class="rcd-muted">—</span>
+              <span v-if="powderIndex[i] != null && archiveFilled.includes(powderIndex[i] + 1)" class="rcd-src" :title="tt('来自物料档案')">{{ tt('档案') }}</span>
+            </td>
             <!-- 两列是算出来的(引擎输出),这里只读展示输入旁边 —— 回填预览那张表还要拿它跟旧值比 -->
             <td class="rcd-c">{{ rowCalc(i, '实际添加比例') }}</td>
             <td class="rcd-c">{{ rowCalc(i, '单支物料含量') }}</td>
             <td class="rcd-c"><span class="rcd-del" :title="tt('删除这一行')" @click="removeMaterialRow(i)">✕</span></td>
           </tr>
-          <tr v-if="!editRows.length"><td colspan="8" class="rcd-muted">{{ tt('还没有物料行 —— 点上面「加一行」开始录') }}</td></tr>
+          <tr v-if="!editRows.length"><td colspan="9" class="rcd-muted">{{ tt('还没有物料行 —— 点上面「加一行」开始录') }}</td></tr>
         </tbody>
       </table>
+      </div>
 
       <!-- ③ 料位(按上面这份物料行分组)+ 含水率 -->
       <div class="rcd-sec-h">
@@ -173,7 +179,6 @@
             <th style="width:130px">{{ tt('物料编号') }}</th>
             <th>{{ tt('物料名称') }}</th>
             <th style="width:150px">{{ tt('设计值(来自物料行)') }}</th>
-            <th style="width:110px">{{ tt('含水率%') }}</th>
             <th style="width:110px">{{ tt('最终比例') }}</th>
             <th style="width:110px">{{ tt('单支克重g') }}</th>
           </tr>
@@ -185,11 +190,6 @@
             <td>{{ s.code }}</td>
             <td>{{ s.name }}</td>
             <td class="rcd-c">{{ designText(s) }}</td>
-            <td class="rcd-c">
-              <el-input v-if="isPowder(s)" v-model="moisture[i]" size="small" class="rcd-mini" @input="onMoistureInput(i)" />
-              <span v-else class="rcd-muted">—</span>
-              <span v-if="archiveFilled.includes(s.slot)" class="rcd-src" :title="tt('来自物料档案')">{{ tt('档案') }}</span>
-            </td>
             <td class="rcd-c">{{ cell(i, 'ratio') }}</td>
             <td class="rcd-c">{{ cell(i, 'amount') }}</td>
           </tr>
@@ -271,7 +271,7 @@ import { compute } from '@/core/mold/recipeEngine.js'
 import { applyArchiveMoisture, buildPatch, densityOf, matchSinterModel, moisturePercent, NO_RECIPE_ROWS, paramsFromHead,
   slot1RowIndex, slotsFromRows, specCarryFrom, sinterLengthWarning, sinterParams, sinterPatch, sinterRowsForWorkshop,
   sinterRowsFromQuery, unfilledDesignRows } from '@/core/mold/recipeSheet.js'
-import { blankRecipeRow, buildRecipeRows, editRowsFrom, invRowsOfKind, invSearchOptions, materialClearFor, materialFillFor,
+import { blankRecipeRow, buildRecipeRows, invRowsOfKind, invSearchOptions, materialClearFor, materialFillFor,
   uniqueInvRowBy } from '@/core/mold/recipeRows.js'
 import { MATERIAL_KINDS } from '@/core/mold/materialKinds.js'
 // 产品编号带 -tb 后缀(成型工艺清单/烧结工艺清单,见 core/panel/productCodeSuffix.js):
@@ -281,7 +281,7 @@ import { slicePage } from '@/core/ui/selectPage.js'
 import SelectPager from '@/core/ui/SelectPager.vue'
 import { invRowsOf } from '@/core/panel/invCarry.js'
 import { PARAM_FIELDS, builtinDefaults, decodeRecipeInputs, encodeRecipeInputs,
-  readRecipeInputs, saveRecipeInputs } from '@/core/mold/recipeInputs.js'
+  initialRecipeRows, powderRows, recipeTemplateForm, readRecipeInputs, saveRecipeInputs } from '@/core/mold/recipeInputs.js'
 
 /**
  * 配方计算弹窗(2026-09-20)。
@@ -412,7 +412,22 @@ const overrides = computed(() => {
   return base
 })
 
-const slots = computed(() => slotsFromRows(editRows.value).slots
+const layout = computed(() => slotsFromRows(editRows.value))
+const powders = computed(() => powderRows(layout.value.slots, editRows.value))
+const powderIndex = computed(() => editRows.value.map((row) => {
+  const slot = powders.value.indexOf(row)
+  return slot < 0 ? null : slot
+}))
+// 改种类或删除行可能让后面的粉料前移。按行身份搬运水分和来源，绝不沿用前一物料的输入。
+watch(powders, (next, old) => {
+  if (next.every((row, i) => row === old[i])) return
+  const from = next.map((row) => row ? old.indexOf(row) : -1)
+  moisture.value = from.map((i) => moisture.value[i] ?? '')
+  moistureTouched.value = from.flatMap((i, j) => moistureTouched.value.includes(i) ? [j] : [])
+  archiveFilled.value = from.flatMap((i, j) => archiveFilled.value.includes(i + 1) ? [j + 1] : [])
+}, { flush: 'sync' })
+
+const slots = computed(() => layout.value.slots
   // 弹窗输入是百分数(exe 前端同款),引擎吃小数 —— 换算在 recipeSheet.moisturePercent 里,有单测
   .map((s, i) => ({ ...s, moisture: moisturePercent(moisture.value[i]) })))
 
@@ -453,7 +468,7 @@ const patch = computed(() => (result.value
   : null))
 /** 配方表自己的问题:分组/容量告警 + 「设计添加量」没填(会被静默按 0 算,最需要点名的一条) */
 const rowWarnings = computed(() => {
-  const list = [...slotsFromRows(editRows.value).warnings]
+  const list = [...layout.value.warnings]
   const unfilled = unfilledDesignRows(editRows.value, slots.value)
   if (unfilled.length) {
     // 空着 = 引擎按 0 算;料位 1 是补差位会把差额吃下来 ⇒ 两行全空也照样"出结果",这条告警就是拦这个。
@@ -532,25 +547,7 @@ function removeMaterialRow(i) {
   editRows.value = next
   resetRowOptions()   // 行号是候选表的键,删行会让后面的行号整体前移 ⇒ 旧候选必须作废
 }
-/* ── 商品档案(INV → bs_inv):按「物料种类」按需取数 + 两格远程搜索(2026-10-15 性能优化)──────
-   用户口径:「现在的数据是 100 多条在商品里面,**实际上的服务器上的数据是几千条**,
-   现在加上一个优化的点,**可以先通过前面的物料种类先进行一个筛选,方便后面的物料编码、物料名称的查找**」。
-
-   规模事实(2026-10-15 实测):本机两个账套 bs_inv 都是 **114 行**,生产几千行
-   (`QueryService` 里 ARCH_LOAD_CAP 的注释记着 2026-09-16 已 3850 行)。
-   旧实现是"弹窗打开就全量拉 + 全量渲 option"——114 行看不出问题,生产上就是几千个 el-option。改成:
-
-   · **选了物料种类** ⇒ 按种类拉一次(`condition:{所属类别:种类}`),拉回来的**再按 trim 全等筛一遍**
-     (后端 `appendDirectFilters` 对普通文本字段走 `LIKE %值%`,服务端返回多少行不构成判据 —— 见
-     core/mold/recipeRows.js 头注),结果**按种类缓存**,同一种类只拉一次、切回来不再请求;
-     候选在本地过滤(不打请求),但**最多渲 OPTION_CAP=50 项**。
-   · **没选种类** ⇒ 打字才远程查(服务端 `keyword`,空关键字**一个请求都不发** ——
-     实测空 keyword 等于不过滤,会把整个档案拉回来);候选同样封顶 50 项。
-
-   两格共用同一套取数与候选生成(物料编号取 `存货编码`、物料名称取 `存货名称`,互为反向带出):
-   候选生成/去重/封顶 = recipeRows.invSearchOptions,防打架 = recipeRows.materialFillFor。
-   缓存(种类池 + 见过的档案行)与旧实现一样**不随弹窗开关重置**:同一会话反复开弹窗不再重复请求。 */
-const INV_PAGE_SIZE = 1000             // pageSize 被档案分支忽略(见旧实现注释);写大一点表明要全量
+// 有种类时精确过滤；未选种类时，展开先列配方可用类别，输入后仍可跨类别联网查档案。
 const invKindRows = ref({})            // { 种类: 档案行[] } 按种类缓存 —— 同一种类只拉一次
 const invKindTip = ref('')             // 该种类缓存的状态提示(条数/读不到)
 const invSeen = ref([])                // 见过的档案行(种类池/远程搜索/逐码补查的并集);查过的不再打请求
@@ -577,7 +574,12 @@ function setOptPage(i, field, page) {
 const optSlice = (i, field) => slicePage(optList(i, field), optPage(i, field))
 function setOpts(key, val) { invOpts.value = { ...invOpts.value, [key]: val } }
 /** 行结构变了(加行/删行)⇒ 行号做键的候选表整体作废 */
-function resetRowOptions() { invOpts.value = {}; invOptLoading.value = {}; invPages.value = {} }
+function resetRowOptions() {
+  invSearchSeq.clear()
+  invOpts.value = {}
+  invOptLoading.value = {}
+  invPages.value = {}
+}
 
 /** 把取回来的档案行并进"见过"的缓存(按 编码+名称 去重:同码不同名是真重码,必须保留两条给唯一命中判据用) */
 function rememberRows(rows) {
@@ -596,10 +598,10 @@ function rememberRows(rows) {
  * ⚠ 服务端 LIKE %值% 只当收窄,判据是本地 trim 全等(invRowsOfKind)——
  * 实测 `condition {存货编码:'M-001'}` 会带回 `YJ-HSM-001`,类别同理。
  */
-async function ensureKindRows(kind) {
+async function ensureKindRows(kind, showTip = true) {
   const k = String(kind ?? '').trim()
   if (!k) return []
-  if (invKindRows.value[k]) return invKindRows.value[k]
+  if (Object.hasOwn(invKindRows.value, k)) return invKindRows.value[k]
   if (kindPending.has(k)) return kindPending.get(k)
   const p = (async () => {
     try {
@@ -614,13 +616,13 @@ async function ensureKindRows(kind) {
       rememberRows(raw)
       const rows = invRowsOfKind(raw, k)
       invKindRows.value = { ...invKindRows.value, [k]: rows }
-      invKindTip.value = rows.length
+      if (showTip) invKindTip.value = rows.length
         ? `· ${tt('该类别商品')} ${rows.length} ${tt('条，候选只在这一类里找')}`
         : `· ${tt('商品档案里没有这一类的物料，可手打编号')}`
       return rows
     } catch {
       // 无权限/接口异常 ⇒ 下拉只剩手打,不阻断计算(与带出失败同一口径);不缓存,下次重试
-      invKindTip.value = `· ${tt('读不到商品档案（可能没有该面板权限），请手打编号')}`
+      if (showTip) invKindTip.value = `· ${tt('读不到商品档案（可能没有该面板权限），请手打编号')}`
       return []
     } finally { kindPending.delete(k) }
   })()
@@ -637,20 +639,21 @@ async function remoteInvSearch(kw) {
   rememberRows(rows)
   return rows
 }
-/**
- * 两格共用的 remote-method(el-select 自带 300ms debounce)。
- * 选了种类 ⇒ 用该类缓存本地过滤;没选种类 ⇒ 打字才联网。两条路都封顶 OPTION_CAP 项。
- */
+// 没有筛选条件时复用分类缓存，不拉整套商品档案。
+async function candidateRows(kind, q) {
+  if (kind) return ensureKindRows(kind, false)
+  if (q) return remoteInvSearch(q)
+  return (await Promise.all(MATERIAL_KINDS.map((k) => ensureKindRows(k, false)))).flat()
+}
 async function searchInv(i, field, kw) {
   const key = optKey(i, field)
   const kind = String(editRows.value[i]?.['物料种类'] ?? '').trim()
   const q = String(kw ?? '').trim()
-  if (!kind && !q) { setOpts(key, { options: [], matched: 0 }); return }   // 没选种类又没打字 ⇒ 一个请求都不发
-  const seq = (invSearchSeq.get(key) || 0) + 1
+  const seq = Symbol(key)
   invSearchSeq.set(key, seq)
   invOptLoading.value = { ...invOptLoading.value, [key]: true }
   try {
-    const rows = kind ? await ensureKindRows(kind) : await remoteInvSearch(q)
+    const rows = await candidateRows(kind, q)
     if (invSearchSeq.get(key) !== seq) return       // 这一格已经发起了更新的一次搜索 ⇒ 本次结果作废
     // cap=0 = 不封顶：命中多少给多少，界面上按 50 条一页翻（core/ui/selectPage.js）
     setOpts(key, invSearchOptions(rows, field, q, 0))
@@ -670,8 +673,12 @@ function onKindChange(i) {
   invTip.value = ''
   const kind = String(editRows.value[i]?.['物料种类'] ?? '').trim()
   const next = { ...invOpts.value }
-  delete next[optKey(i, '物料编号')]
-  delete next[optKey(i, '物料名称')]
+  for (const field of ['物料编号', '物料名称']) {
+    const key = optKey(i, field)
+    invSearchSeq.delete(key)
+    delete invOptLoading.value[key]
+    delete next[key]
+  }
   invOpts.value = next
   // 清空种类 ⇒ 同行的编号/名称跟着退回空白（2026-10-30 用户口径「叉掉分类、编号、名称自己退回空白」）。
   // 候选范围本来就是靠它收窄的，种类没了还留着那对值 = 假装这颗料仍属于刚被清掉的类别。
@@ -735,9 +742,13 @@ async function onMaterialPick(i, field) {
     }
     return
   }
-  const inv = await lookupInvRow(field, typed)
+  const kind = String(row['物料种类'] ?? '').trim()
+  const inv = kind
+    ? uniqueInvRowBy(await ensureKindRows(kind), field === '物料编号' ? '存货编码' : '存货名称', typed)
+    : await lookupInvRow(field, typed)
   // 等请求期间用户又改了这一格 ⇒ 这次带出作废(异步竞态不许把旧结果写回去)
-  if (row !== editRows.value[i] || String(row?.[field] ?? '').trim() !== typed) return
+  if (row !== editRows.value[i] || String(row?.[field] ?? '').trim() !== typed
+      || String(row['物料种类'] ?? '').trim() !== kind) return
   if (!inv) {
     invTip.value = field === '物料编号'
       ? `· ${tt('这些物料编号在商品档案里查不到，物料名称/物料种类请手填')}`
@@ -745,10 +756,15 @@ async function onMaterialPick(i, field) {
     return
   }
   const fill = materialFillFor(row, inv, field)
+  // 从候选直接换编号时同步替换旧档案名称，手填的自定义名称继续保留。
+  if (field === '物料编号' && inv['存货名称'] && row['物料名称']
+      && invSeen.value.some((r) => r['存货名称'] === row['物料名称'])) {
+    fill['物料名称'] = inv['存货名称']
+  }
   if (Object.keys(fill).length) {
     fillingAt.value = i
     try { Object.assign(editRows.value[i], fill) } finally { fillingAt.value = null }
-    invTip.value = `· ${tt('已按商品档案带出')}：${Object.keys(fill).join('、')}`
+    invTip.value = `· ${tt('已按商品档案带出')}：${Object.keys(fill).map((k) => tt(k)).join('、')}`
   }
   // 含水率:同一份档案行顺带更新(只粉料位参与计算;用户手改过的格不覆盖 —— 复用已测的 applyArchiveMoisture)
   const code = String(fill['物料编号'] ?? row['物料编号'] ?? '').trim()
@@ -756,7 +772,7 @@ async function onMaterialPick(i, field) {
   if (!code || !Number.isFinite(pct) || pct <= 0) return
   const merged = applyArchiveMoisture(slots.value, moisture.value, moistureTouched.value, { [code]: pct })
   moisture.value = merged.values
-  archiveFilled.value = merged.filledSlots
+  archiveFilled.value = [...new Set([...archiveFilled.value, ...merged.filledSlots])]
 }
 const footTip = computed(() => {
   if (blockReason.value) return blockReason.value
@@ -782,8 +798,7 @@ async function onOpen() {
   paramScopeTip.value = scopeTip()
   sinterModel.value = ''
   sinterWorkshop.value = String(props.head?.['生产车间'] ?? '').trim()
-  // 物料行:页 2 已有的行拷贝进弹窗(用户在页 2 填过的接着编);页 2 为空就是空的,由「加一行」从零加
-  editRows.value = editRowsFrom(props.rows)
+  editRows.value = initialRecipeRows(props.rows)
   resetRowOptions()
   invKindTip.value = ''
   const molds = loadSinterRows(session)
@@ -852,8 +867,7 @@ async function loadTemplate(session, systemOnly = false) {
     const entry = (item && await fetchParam(item)) || await fetchParam(DEFAULT_ITEM)
     if (session !== opened) return
     const obj = entry ? JSON.parse(entry.content) : {}
-    Object.assign(form, builtinDefaults())
-    PARAM_FIELDS.forEach(({ key }) => { if (obj[key] != null) form[key] = String(obj[key]) })
+    Object.assign(form, recipeTemplateForm(obj, entry && entry.item !== DEFAULT_ITEM))
     paramScopeTip.value = entry ? `${scopeTip()}；${tt('已载入')}「${entry.item}」${tt('的参数')}` : tt('已载入内置默认值')
   } catch {
     if (session !== opened) return
@@ -1024,6 +1038,8 @@ function apply() {
 .rcd-pf-lb { width: 132px; color: #606266; text-align: right; }
 .rcd-pf-in { flex: 1; min-width: 0; }
 .rcd-tb { width: 100%; border-collapse: collapse; }
+.rcd-material-scroll { overflow-x: auto; }
+.rcd-materials { table-layout: fixed; min-width: 1160px; }
 .rcd-tb th, .rcd-tb td { border: 1px solid #dcdfe6; padding: 2px 6px; height: 26px; }
 .rcd-tb th { background: #fafafa; font-weight: 500; color: #606266; }
 .rcd-c { text-align: center; }

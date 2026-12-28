@@ -2782,6 +2782,7 @@
       :panel-code="String(panelCode || '')"
       :ship-source="SHIP_PLAN_SOURCE_PANELS.includes(panelCode)"
       @pick="applyInspItems"
+      @pick-ship="applyShipPlanItems"
     />
     <!-- 选生产工单(2026-10-15 制程检验单 / 2026-10-16 首件检验单):列生产工单行
          (工单号+工单行号唯一确定),选中即生成一张草稿并跳过去(mode 决定建哪种单、走哪套接口)。 -->
@@ -3068,6 +3069,7 @@ import PurInMultiWhDialog from './PurInMultiWhDialog.vue'
 import PurchaseOrderPrintDialog from './PurchaseOrderPrintDialog.vue'
 import FieldManagerDialog from './FieldManagerDialog.vue'
 import QcInspPlanDialog from '@core/qc/QcInspPlanDialog.vue'
+import { missingInspections } from '@core/qc/qcProcInspGroups'
 import { defaultShipRows, shipRowType } from '@core/qc/shipPlanDefaults'
 import QcProcInspSheet from '@core/qc/QcProcInspSheet.vue'
 import QcFirstInspSheet from '@core/qc/QcFirstInspSheet.vue'
@@ -3118,6 +3120,7 @@ import {
   LINK_WO_LINE_COL,
   detailLinkKind,
   docJumpTarget,
+  progressTarget,
   workOrderJumpTarget,
 } from '@core/qc/qcInspDetailLinks'
 import { applyRefCarry, refConfigOf, refShowsCode } from '@core/ref/refCarry'
@@ -7396,6 +7399,11 @@ const showGenerationStatus = computed(() => showsGenerationStatus(panelCode.valu
 const generationColumns = computed(() => showGenerationStatus.value
   ? [{ label: '生单状态', keys: ['生单状态'], align: 'center', tag: true }]
   : [])
+function openRailProgress(row) {
+  const target = progressTarget(user, row)
+  if (target) router.push(target)
+  else ElMessage.warning(tt('无查看该面板的权限') + ' · ' + tt('生产工序进度看板'))
+}
 const docRailCfg = computed(() => {
   const middles = DOC_RAIL_PANELS[panelCode.value]
   if (!middles) return null
@@ -7409,6 +7417,10 @@ const docRailCfg = computed(() => {
     { label: '审核状态', keys: ['单据状态', '审核状态'], align: 'center', tag: true },
     ...generationColumns.value,
   ]
+  if (['QC_PROC_INSP', 'QC_ASM_INSP'].includes(panelCode.value)) {
+    const workOrder = columns.find(c => c.label === '工单号')
+    if (workOrder) workOrder.onClick = openRailProgress
+  }
   return { title: railTitle(panelName.value), columns }
 })
 /** 左栏状态页签(2026-11-10):只有登记在 railStatusTabs.js 里的面板才有,其余面板恒为 [](零影响) */
@@ -7927,7 +7939,12 @@ function blockData(b) {
 }
 
 function blockRows(b) {
-  const filtered = applyAdvFilters(applyColFilters(blockData(b).map((r) => r), blockCols(b)))
+  const source = blockData(b)
+  const filtered = applyAdvFilters(applyColFilters(source.slice(), blockCols(b)))
+  // 加模具时筛选只作用于已存档行。空白新行即使还没填车间，也要留在末页供录入。
+  if (isProdMold.value && filtered.length < source.length) {
+    for (const row of source) if (!archiveRowIdOf(row) && !filtered.includes(row)) filtered.push(row)
+  }
   // 视图排序(不改行数据):占位行在排序之后补,不参与比较
   const out = sortViewRows(filtered, blockSortOf(b))
   // 工艺路线(ROUTE)口径(2026-10-06 用户口径「直接选工序就能带进来并新增一行,不必先点新增数据」):
@@ -7998,8 +8015,7 @@ function areaKeyOf(tabKey) {
  * (一边 Java 一边 JS),改动必须两处同改:
  *   含「外观」→ 外观;含「尺寸」→ 尺寸(重要尺寸/主要尺寸都算);含「重量」→ 出货重量(重量/净重都算);
  *   归不上(性能/功能性测试…)⇒ **原样返回** —— 手动「取出货检验计划」是全量带入,那一类不该被改写。
- * 为什么必须归一:前端的**判重键 = 类别 + 检验项目**,生单预铺写的是归一后的「尺寸/出货重量」,
- * 计划带回的却是「重要尺寸/重量」—— 不归一就会被当成两条不同的行重复带进来。
+ * 生单预铺写的是归一后的「尺寸/出货重量」，手工带入时保持分组名称一致。
  */
 function normInspType(v) {
   const s = String(v ?? '').trim()
@@ -11366,6 +11382,7 @@ function detailEditable(b) {
  * 只作用于**加行**:保存/删除/行内编辑一律不经过这里(它们的词表见后端 BUTTON_PERMS)。
  */
 const canAddRowsHere = computed(() => canPanelDo(user, panelCode.value, 'add'))
+const isProdMold = computed(() => ownPanelCode.value === 'PROD_MOLD')
 const isMixSubstitute = computed(() => ownPanelCode.value === 'MIX_SUBSTITUTE')
 function canEditSubstitute(row) {
   return archiveRowIdOf(row) ? canPanelDo(user, panelCode.value, 'modify') : canAddRowsHere.value
@@ -11479,6 +11496,14 @@ function newDetailRow(tabKey) {
   return blankRowOf(detailTabDefOf(tabKey)?.fields || [])
 }
 
+// 生产模具表只有一份档案。顶部、快捷入口与明细工具栏共用加行逻辑和 add 权限。
+function addMoldRow() {
+  if (!canAddRowsHere.value) return ElMessage.warning(tt('没有新增权限'))
+  const block = blocks.value.find(b => b.isMain)
+  if (!canAddDetailRow(block)) return ElMessage.warning(tt('没有编辑权限'))
+  addInlineDetailRow(block)
+}
+
 function addInlineDetailRow(b) {
   // 加行闸门(2026-11-24):不只隐藏按钮,函数自身也拦 —— 占位行点击/下拉命令等其它入口
   // 都汇到这里;判据见 canAddDetailRow(面板「新增保存」add 词)。
@@ -11491,7 +11516,9 @@ function addInlineDetailRow(b) {
   if (state.order) { state.prop = ''; state.order = '' }
   const row = newDetailRow(tabKey)
   rows.push(row)
-  archPage.value = Math.ceil(rows.length / archPageSize.value) // 档案分页:新行在末尾,跳到末页立即可见
+  markInlineDirty() // 先刷新档案行缓存，再按筛选后的行数定位新行
+  const count = isProdMold.value ? archRows(b).filter(r => !r._placeholder).length : rows.length
+  archPage.value = Math.ceil(count / archPageSize.value)
   // 新行首个可编辑格直接激活并聚焦(2026-09-28):「新增数据」后懒激活格子只显示空文本、
   // 无任何编辑器视觉痕迹,用户不知道要点它(仓位档案 仓位编码/仓位地址 因此被报"无法填写")。
   // 这里替用户完成那第一击:跳过参照列(常驻编辑器,一击即选不需要预激活)、图片列、
@@ -11508,7 +11535,6 @@ function addInlineDetailRow(b) {
     activeCell.value = { row, tabKey, prop: firstEditable.dataName }
     syncActiveCellEcho(row, firstEditable.dataName)
   }
-  markInlineDirty() // 新增明细行 = 未保存修改
 }
 
 /* ══════════════════════════════════════════════════════════════════════════════
@@ -11605,7 +11631,7 @@ function applyProductRows(items) {
  * 「选生产工单」弹窗的回执 → 提示并跳到新单(2026-10-15 制程检验单 / 2026-10-16 首件检验单 /
  * 2026-11-12 出货检验表观)。
  *
- * 草稿已由服务端建好(表头带 工单号/工单行号/产品/批次/产线;制程明细留空、首件按工艺清单预铺、
+ * 草稿已由服务端建好(表头带 工单号/工单行号/产品/批次/产线;首件按工艺清单预铺、功能和
  * 表观按出货检验计划预铺),这里只做两件事:说清结果 + 让用户看到那张单。幂等命中时服务端回
  * `已存在=true` 并给**原来那张**单号,故提示用「已有」而不是「已生成」,避免用户以为又建了一张。
  * 目标面板与本面板相同时(本入口就是同面板自建)不关页签,直接刷新列表即可,免得关了又开。
@@ -11630,7 +11656,9 @@ async function openPickedProcInsp(res) {
     //   不守卫就会把用户正在填的明细静默冲掉(与翻页/点行走 guardPageAction 同一口径)。
     //   脏单时 guardPageAction 只弹三态窗并返回,真正的切单在 onLeaveChoice 里执行。
     await guardPageAction(async () => {
+      if (target !== panelCode.value) return
       await openDocByNo(no)
+      if (target !== panelCode.value || docNoOf(cur.value) !== no) return
       // 命中已审核的旧单时表单是只读的(用户会以为"填不进去"),明确提示先弃审
       if (String(cur.value?.['单据状态'] || '') === '已审核') {
         ElMessage.info(tt('该检验单已审核，如需修改请先点「弃审」退回草稿'))
@@ -11652,12 +11680,36 @@ async function openPickedProcInsp(res) {
  * 定位完**立刻撤掉该条件**,避免筛选粘住后续的查询/刷新。</p>
  */
 async function openDocByNo(no) {
+  const code = panelCode.value
+  const shipping = SHIP_PLAN_SOURCE_PANELS.includes(code)
+  // 例如从已删除的检验单深链重选工单，旧定位不能继续挡住新单。
+  if (shipping && condition._docNo && condition._docNo !== no) {
+    delete condition._docNo
+    docQueryNo.value = ''
+  }
   if (docNoOf(cur.value) !== String(no)) {
     query.pageNo = 1
     curIdx.value = 0
   }
   await load()
+  if (panelCode.value !== code) return
   let i = findDocIndex(list.value, no)
+  if (shipping && i < 0) {
+    // 已完成页签、关键字或高级筛选会拦住新草稿。只取回执指定的检验单，避免误开列表首行。
+    const prior = cur.value
+    try {
+      const row = await fetchPreviewTarget(engine.queryFormDataList, code, no)
+      if (panelCode.value !== code || cur.value !== prior || hasUnsavedChanges()) return
+      if (!row) return ElMessage.warning(await missingDocHint(no))
+      railStatusTab.value = 'all'
+      query.pageNo = 1
+      curIdx.value = 0
+      list.value = [row]
+      total.value = 1
+      refreshRefModes()
+    } catch (e) { ElMessage.error(engine.errMsg(e) || tt('加载失败')) }
+    return
+  }
   if (i < 0) {
     query.pageNo = 1
     const previous = condition._docNo
@@ -11682,23 +11734,17 @@ async function openDocByNo(no) {
  * 比标准库多带一个「检查频率」。同样**追加**到明细行尾、不自动保存;
  * 只对有值的键赋值(空值不写,避免把空串覆盖上去)。
  */
-function applyShipPlanItems(items) {
+function applyShipPlanItems(items, planNo, total) {
+  if (!SHIP_PLAN_SOURCE_PANELS.includes(panelCode.value)) return
+  if (!cur.value || !draftEditable.value || inlineSaving.value) return ElMessage.warning(disabledReason('保存'))
   const b = blocks.value[0]
   const tabKey = b ? activeTab(b).key : 'items'
   if (!cur.value.detail) cur.value.detail = {}
   const rows = cur.value.detail[tabKey] || (cur.value.detail[tabKey] = [])
-  const cols = new Set(b ? (activeTab(b).cols || []) : [])
-  const has = (k) => cols.size === 0 || cols.has(k)
-  // 类别列:**本面板实际有的那一列** —— 组装成品检验单 = 检验类型(2026-10-17 正名,明细第一列),
-  // 其余四张检验单 = 表区(见 areaKeyOf)。
+  // 纸面和报表会读取列表隐藏列。按全部明细元数据写入，避免用户隐藏列后丢失要求或方法。
   const areaKey = areaKeyOf(tabKey)
-  // ⚠ 这一列多数单上是**隐藏列**(2026-10-17 取证:QC_ASM_INSP 原 表区 hidden=1 seq=170;
-  //   QC_FIRST_INSP 同款),而 activeTab(b).cols 只装 visible 的列 ⇒ 走 has() 判断时它永远为假,
-  //   带入的行类别全空,打印时「外观 / 尺寸 / 重量」分组随之丢失(组装成品检验单报表按它归组,
-  //   见 QcAsmInspReportSupport)。故它单独按**该页签全部明细字段**(含隐藏)判断:
-  //   它是报表分组键,不是给人看的列。
   const dataCols = new Set((detailTabDefOf(tabKey)?.fields || []).map((f) => f.dataName))
-  const hasArea = (k) => dataCols.size === 0 || dataCols.has(k)
+  const has = (k) => dataCols.size === 0 || dataCols.has(k)
   // 计划行 → 本单的类别值:组装成品检验单按三类(外观/尺寸/出货重量)归一(否则与生单预铺写出的值
   // 对不上,判重会失效),其余面板原样;本面板没有类别列 ⇒ 空串(不写这一格)。
   // 2026-10-30:计划明细的「检验内容」列普遍为空(实测全 NULL)⇒ 回退按检验项目名判
@@ -11712,34 +11758,28 @@ function applyShipPlanItems(items) {
   }
   // 后端已用这些键名下发(与 yj_field.label 对齐);本面板没有的列自动跳过(类别列单独处理)
   const KEYS = ['检验项目', '检验要求', '检验方法', '检查频率', '检验仪器', '不合格应对措施', '备注']
-  const norm = (v) => String(v ?? '').trim().replace(/\s+/g, '')
-  // 明细里已经有的检验项目(判重复用):同名项目可能分属不同类别,故键 = 类别 + 检验项目
-  const seen = new Set(rows.map((r) => norm(r[areaKey]) + '|' + norm(r['检验项目'])).filter((k) => k !== '|'))
-  const dupes = []
-  const fresh = []
-  for (const it of items || []) {
-    const k = norm(catOf(it)) + '|' + norm(it['检验项目'])
-    if (seen.has(k)) dupes.push(it['检验项目'] || '')   // 已带入过 ⇒ 不再重复加
-    else { seen.add(k); fresh.push(it) }
-  }
-  let n = 0
-  for (const it of fresh) {
-    const row = newDetailRow(tabKey)
+  const candidates = items.map((it) => {
+    const row = {}
     const cat = catOf(it)
-    if (areaKey && cat && hasArea(areaKey)) row[areaKey] = cat   // 隐藏列也要写(报表分组键)
+    if (areaKey && cat && has(areaKey)) row[areaKey] = cat
     for (const k of KEYS) {
       if (!has(k)) continue
       const v = String(it[k] ?? '').trim()
       if (v) row[k] = v
     }
-    rows.push(row)
-    n++
-  }
+    return row
+  })
+  const fresh = missingInspections(rows, candidates)
+  for (const item of fresh) rows.push(Object.assign(newDetailRow(tabKey), item))
+  const n = fresh.length
   if (n) {
     archPage.value = Math.ceil(rows.length / archPageSize.value) // 新行在末尾,跳末页立即可见
     markInlineDirty()
   }
-  return { added: n, total: (items || []).length, dupes }
+  const skipped = items.length - n
+  if (!n) return ElMessage.warning(`${tt('勾选的检验项目已全部带入')}(${skipped})${tt('，不重复添加')}`)
+  const dupTip = skipped ? `，${tt('跳过已带入')}${skipped}${tt('项(带入结果)')}` : ''
+  ElMessage.success(`${tt('已按出货检验计划')} ${planNo} ${tt('带入')} ${n}/${total} ${tt('行(带入结果)')}${dupTip}${tt('，请填写实测数值与判定')}`)
 }
 
 /* 2026-10-16 注:原先的「带入固定检验项」动作与 applyFixedItems/normItemName 已删 —— 用户口径
@@ -13135,6 +13175,9 @@ async function loadCrg() {
 
 
 function isDisabled(action) {
+  if (isProdMold.value && ['新增', '新增流程', '新建', '保存新增'].includes(action)) {
+    return !canAddRowsHere.value || loading.value || inlineSaving.value || !draftEditable.value
+  }
   if (blockedSelfAction(action)) return true
   if (localPaper.value && ['删除', '删除单据', '复制单据'].includes(action)) return true
   if (productDraftReadOnly.value && ['删除', '删除单据', '审核', '提交审批', '扫描填单', '保存', '保存为草稿', '保存新增'].includes(action)) return true
@@ -13228,6 +13271,7 @@ const EDIT_ACTIONS = ['保存', '保存为草稿', '保存新增']
  *   文案口径与侧栏 :310-320 完全一致(受控文件/规格书分发两句直接复用),不另起一套说法。
  */
 function disabledReason(action) {
+  if (isProdMold.value && !canAddRowsHere.value && ['新增', '新增流程', '新建', '保存新增'].includes(action)) return tt('没有新增权限')
   if (localPaper.value && ['删除', '删除单据', '复制单据'].includes(action)) return tt('请先保存当前单据的修改')
   if (productDraftReadOnly.value) return editHint.value
   const st = current.value?.['单据状态']
@@ -13361,6 +13405,7 @@ async function refreshRdPaper({ panelCode: code, docNo: no, conclusionKey, submi
 }
 
 async function directAdd() {
+  if (isProdMold.value) return addMoldRow()
   const code = panelCode.value
   if (isRdEditPanel(code)) {
     if (!rdCanEdit.value) return ElMessage.warning(tt('没有编辑权限'))
@@ -14395,10 +14440,12 @@ async function onButton(action) {
   //   规则本体见 core/qc/shipPlanDefaults.js(与弹窗里「出货检验计划」页签的默认勾选同源;
   //   型式检验这类两边都不命中的行要带,请走「检验项目/检验方案」弹窗手动勾)。
   if (action === '取出货检验计划') {
+    const original = cur.value
     const code = String(cur.value?.['产品编码'] || '').trim()
     if (!code) return ElMessage.warning(tt('请先填写产品编码'))
     try {
       const res = await request.get('/qc/inspPlan/fromShipPlan', { params: { productCode: code } })
+      if (cur.value !== original || String(cur.value?.['产品编码'] || '').trim() !== code) return
       const data = res.data || {}
       const planRows = data.rows || []
       if (!planRows.length) {
@@ -14413,18 +14460,7 @@ async function onButton(action) {
         qcInspPlanVisible.value = true
         return
       }
-      const r = applyShipPlanItems(pickedRows)
-      if (!r.added) {
-        // 一条都没加进来 ⇒ 默认要带的项目都在明细里了,明确告知不重复添加
-        return ElMessage.warning(
-          `${tt('该产品')}${code}${tt('的检验项目已全部带入')}(${r.dupes.length})${tt('，不重复添加')}`)
-      }
-      // 有新增也有重复:说明新增几条、跳过几条,避免用户以为整张计划都进来了。
-      // 分母用**整张计划**的行数(= 默认勾选/整张计划),让人一眼看出「其余项没带」而不是计划只有这么点。
-      const dupTip = r.dupes.length
-        ? `，${tt('跳过已带入')}${r.dupes.length}${tt('项(带入结果)')}`
-        : ''
-      ElMessage.success(`${tt('已按出货检验计划')} ${data.planNo} ${tt('带入')} ${r.added}/${planRows.length} ${tt('行(带入结果)')}${dupTip}${tt('，请填写实测数值与判定')}`)
+      applyShipPlanItems(pickedRows, data.planNo, planRows.length)
     } catch (error) {
       ElMessage.error(engine.errMsg(error) || tt('取出货检验计划失败'))
     }
@@ -14464,6 +14500,7 @@ async function onButton(action) {
     return
   }
   if (action === '新增' || action === '新建' || action === '新增流程') {
+    if (isProdMold.value) return addMoldRow()
     if (cfgCache.value?.metadata?.singleDoc && current.value && current.value['编号']) {
       // 档案/单单据面板（存货档案、员工、部门等）：直接在当前单据页填写（列表页已内联可编辑），不弹新增弹窗
       ElMessage.info('请在下方列表页直接填写并保存')
@@ -15296,6 +15333,7 @@ async function load(clamping = false) {
     inlineDirtyFlag.value = false
     restoreFreshDraft() // 刷新/重进后恢复「本次新增未保存草稿」标记,守卫仍可撤回
     openInitialPaper(loadCode, focus)
+    if (isProdMold.value && route.query.new) handleNewQuery()
   } catch (e) {
     const msg = engine.errMsg(e) || '加载失败'
     ElMessage.error(msg)
@@ -15681,6 +15719,11 @@ watch(queryRefVisible, (visible) => {
 let newQueryHandled = false
 async function handleNewQuery() {
   if (newQueryHandled) return
+  if (isProdMold.value) {
+    if (loadedPanelCode !== panelCode.value) return
+    newQueryHandled = true
+    return addMoldRow()
+  }
   if (isRdEditPanel(panelCode.value) && loadedPanelCode !== panelCode.value) return
   if (cfgCache.value?.metadata?.singleDoc && current.value && current.value['编号']) {
     newQueryHandled = true

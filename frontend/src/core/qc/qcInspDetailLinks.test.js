@@ -21,8 +21,29 @@ import {
   detailLinkKind,
   docJumpTarget,
   isQcInspDetailPanel,
+  progressTarget,
+  matchesProgressOrder,
   workOrderJumpTarget,
 } from './qcInspDetailLinks.js'
+
+test('检验纸面工单号按看板查看权跳转，传真实行号，缺少行号时定位整单', () => {
+  const row = { 工单号: ' GD-123 ', 工单行号: '2.00', 工单行id: 900 }
+  const user = { visiblePanels: ['WORK_ORDER_PROGRESS'] }
+  assert.deepEqual(progressTarget(user, row), {
+    path: '/prod/plan/workOrderProgress', query: { wo: 'GD-123', line: '2' },
+  })
+  assert.deepEqual(progressTarget({ isAdmin: true }, { 工单号: 'GD' }).query, { wo: 'GD' })
+  assert.equal(progressTarget({ visiblePanels: ['WORK_ORDER_LIST'] }, row), null)
+  assert.equal(progressTarget(user, { 工单号: '  ' }), null)
+})
+
+test('旧看板模糊查询结果中排除相似单号和同单其他行', () => {
+  const focus = { 工单号: 'GD-123', 工单行号: '2' }
+  assert.equal(matchesProgressOrder({ 工单号: 'GD-123 ', 工单行号: 2 }, focus), true)
+  assert.equal(matchesProgressOrder({ 工单号: 'GD-1234', 工单行号: 2 }, focus), false)
+  assert.equal(matchesProgressOrder({ 工单号: 'GD-123', 工单行号: 1 }, focus), false)
+  assert.equal(matchesProgressOrder({ 工单号: 'GD-123', 工单行号: 1 }, { 工单号: 'GD-123' }), true)
+})
 
 /** 管理员:面板权限与页面权限都放行(panelAccess 的两个判据各自认 isAdmin) */
 const ADMIN = { isAdmin: true, visiblePanels: [], pagePerms: {} }

@@ -7,7 +7,7 @@
      ⇒ **同一个弹窗**按 mode 分流,不复制一份:
 
        mode='proc' (默认) → /qc/procInsp/woLines  + /qc/procInsp/fromWoLine  → 生成**制程检验单**草稿
-                            (表头带产品/批次/产线,明细留空,检验项目随后用「取出货检验计划」带入);
+                            (表头带产品/批次/产线,明细按《出货检验计划表》的 1PCS 项预铺);
        mode='first'      → /qc/firstInsp/woLines + /qc/firstInsp/fromWoLine → 生成**首件检验单**草稿
                             (表头多带客户代码/客户名称,明细按《成型工艺清单》预铺 —— 与报工审核
                              自动出单同源,故手工建的与自动出的长得一样);
@@ -15,13 +15,7 @@
                             (2026-11-12:与自动出单同一份表头组装、明细按《出货检验计划表》预铺;
                              准入 = **已进入末道工序**(组装/装箱/组装装箱都算;判据/话术在后端 AsmInspEntry)。
 
-     🔴 2026-10-20 口径(首件检验单):用户口径「首件检验单需要关联当前的生产工单即可,不需要实现成型
-        报工完成流程才产生。就是当前检验单能选取工单,未完工的工单就可以选取,但是已经完成的就不需要
-        能被选取,已经被当前的检验单选取的也不能被再次选取。」⇒
-          · 首件这边**不再有成型报工门禁**:服务端只回「未完工 + 未被本单占用」的行,每行都可选,
-            故成型完工量/成型计划量/可开单/已建单号四列**只在制程模式显示**,首件模式改显示「生产状态」
-            (与「生产工单」列表同一套判据:未排产/在产/未完工;完工与已结案的行不会出现在本列表);
-          · 制程检验单保持原样(已排产 + 成型报工门禁 + 强制开单通道)。
+     首件只列未完工、未结案的工单行。同日可另开首件，显示今日最新单号供核对。
 
      🔴 2026-11-12 口径(出货检验表观,mode='asm'):准入 = **已进入末道工序**(2026-11-18 修订:
         用户口径「这个出货检验表观应该修改为进入末道工序的就能在这里被选择」;判据在后端 AsmInspEntry):
@@ -44,7 +38,7 @@
     <div v-if="isAbnormal" class="wopick-tip">{{ tt('选择一条工单行关联生产异常分析报告。') }}</div>
     <div v-else class="wopick-tip">
       {{ isFirst
-        ? tt('选择一条未完工的生产工单行（工单号 + 工单行号唯一确定）生成今天的首件检验单草稿（每天一张，明细按成型工艺清单预铺）。')
+        ? tt('同日可多次新建首件，每张单独审批。')
         : (isAsm
           ? tt('选择一条已进入末道工序的生产工单行（工单号 + 工单行号唯一确定）生成出货检验（表观）草稿；已建单的行会标出来，重复选择不会重复建单。')
           : tt('选择一条生产工单行（工单号 + 工单行号唯一确定）生成出货检验（功能）草稿；已建单的行会标出来，重复选择不会重复建单。')) }}
@@ -53,12 +47,9 @@
          后端 woLines 只回**已排产入线**(有预排台账的还要求成型那道已排)的工单行,见 WoInspGate.pickable。
          门禁(2026-10-19「成型完成后的生产工单才能生成检验单」)仍逐行判定:置灰 + 写明原因,
          真正的拦截在后端(422)。
-         🔴 2026-10-20:首件检验单**已退出**这道门禁(用户口径「未完工的工单就可以选取」)——
-         服务端只回未完工、且**今天**还没有首件检验单的工单行,每行都可选。
-         🔴 2026-11-12:首件检验单按「每天一个生产批次」出(**一天一张**),故准入按**天**判:
-         昨天出过单不影响今天再建;今天已出过的行不再列出。 -->
+         首件不受此门禁限制。 -->
     <div v-if="!isAbnormal" class="wopick-gate">{{ isFirst
-      ? tt('只列未完工的工单行；已完工、已结案或今天已有首件检验单的工单行不再列出。')
+      ? tt('只列未完工、未结案的工单行。')
       : (isAsm
         ? tt('只列末道工序是「组装/装箱」的工单行（组装、装箱、组装装箱都算）；尚未进入末道工序的行会置灰并写明原因。')
         : tt('只列已排产（成型已排）的工单行；成型未报工的行会置灰并写明原因。')) }}</div>
@@ -123,7 +114,7 @@
         </template>
       </el-table-column>
       <el-table-column v-if="!isAbnormal" :label="tt('客户')" prop="客户" width="80" />
-      <!-- 已建单号:制程仍按原样标出来;首件那边「已有首件单」的行后端直接不列(用户口径:不能再选取) -->
+      <el-table-column v-if="isFirst" :label="tt('今日最新首件')" prop="已有单号" width="160" />
       <el-table-column v-if="!isFirst && !isAbnormal" :label="tt('已建单号')" prop="已建单号" width="140">
         <template #default="{ row }">
           <el-tag v-if="row['已建单号']" size="small" type="info">{{ row['已建单号'] }}</el-tag>
@@ -144,7 +135,7 @@
       <!-- 强制开单(2026-10-16):门禁拦截行的**人工通道**(行业口径:金蝶/畅捷通都保留"下推补生成",
            留通道 = 特殊场景不必改库)。仅当后端下发「可强制开单」时出现;必须填原因,写 yj_usage_log 留痕。 -->
       <el-button v-if="canForce" type="warning" :loading="saving" @click="forceCreate">{{ tt('强制开单') }}</el-button>
-      <el-button type="primary" :loading="saving" :disabled="!cur || !canConfirm" @click="confirm">{{ tt('确定') }}</el-button>
+      <el-button type="primary" :loading="saving" :disabled="!cur || !canConfirm" @click="confirm">{{ tt(isFirst ? '新建今日首件' : '确定') }}</el-button>
     </template>
   </el-dialog>
 </template>
@@ -290,12 +281,17 @@ async function submit(extra) {
     const data = unwrapStrict(await request.post(`${base.value}/fromWoLine`, {
       工单号: cur.value['工单号'],
       工单行号: cur.value['工单行号'],
-      ...(isFirst.value ? { 工艺清单单号: cur.value.工艺清单单号 || '' } : {}),
+      ...(isFirst.value ? { 工艺清单单号: cur.value.工艺清单单号 || '', 已有单号: cur.value.已有单号 || '' } : {}),
       ...extra,
     }))
     emit('update:modelValue', false)
     emit('picked', data || {})
   } catch (error) {
+    const msg = error?.response?.data?.message || error?.message
+    if (isFirst.value && msg === '今日首件已变化，请刷新工单列表后核对') {
+      ElMessage.warning(tt(msg))
+      return load(pageNo.value)
+    }
     ElMessage.error(error?.message || (isFirst.value ? tt('生成首件检验单失败')
       : (isAsm.value ? tt('生成出货检验（表观）失败') : tt('生成出货检验（功能）失败'))))
   } finally {

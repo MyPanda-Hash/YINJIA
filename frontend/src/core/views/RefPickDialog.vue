@@ -85,6 +85,7 @@
 </template>
 
 <script setup>
+import { moldRodCandidates } from './prodPickCarry.js'
 import { ref, computed, markRaw, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
@@ -201,7 +202,10 @@ const DEV_PANEL_CODES = ['RD_MOLD_PROC', 'RD_X_SINTER', 'RD_ASM_PROC', 'RD_SPEC_
 const showDevStatus = computed(() => props.field?.refPanel === 'RD_PROD_INFO'
   && DEV_PANEL_CODES.includes(String(props.ownerPanel || '')))
 const assemblyProduct = computed(() => showDevStatus.value && props.ownerPanel === 'RD_ASM_PROC')
+const moldProduct = computed(() => showDevStatus.value && props.ownerPanel === 'RD_MOLD_PROC'
+  && (props.field.dataName || props.field.code || props.field.refField) === '产品编号')
 const displayColumns = computed(() => {
+  if (moldProduct.value) return ['炭棒编号', ...columns.value.filter(c => c !== '炭棒编号'), '开发状态']
   const cols = assemblyProduct.value ? assemblyProductColumns(columns.value) : columns.value
   return showDevStatus.value ? [...cols, '开发状态'] : cols
 })
@@ -268,7 +272,7 @@ async function loadRows(pageNo) {
     const result = props.loadPage && await props.loadPage({
       panelCode: props.field.refPanel, keyword: appliedKeyword, pageNo, pageSize: pageSize.value,
     })
-    const list = result ? result.list : await engine.queryRefRows(props.field, {
+    let list = result ? result.list : await engine.queryRefRows(props.field, {
       keyword: keyword.value, row: props.row, skipAuditFilter: props.skipAuditFilter, ownerPanel: props.ownerPanel,
       devFilePanel: showDevStatus.value && (limited || (props.field.dataName || props.field.code || props.field.refField) === '产品编号')
         ? props.ownerPanel : '',
@@ -287,6 +291,7 @@ async function loadRows(pageNo) {
       // 标注写进行对象,须在 rows.value 赋值(raw 进响应式)之前完成,渲染时即带值
       for (const r of list) r['开发状态'] = devMap[r['产品编号']] || ''
     }
+    if (moldProduct.value) list = moldRodCandidates(list)
     // markRaw 必须在进入响应式系统(rows.value 赋值)之前打在原始行对象上
     for (let i = 0; i < list.length; i++) { list[i].__rk = String(i); markRaw(list[i]) }
     rows.value = list

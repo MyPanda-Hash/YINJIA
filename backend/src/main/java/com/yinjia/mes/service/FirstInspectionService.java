@@ -49,7 +49,7 @@ public class FirstInspectionService {
     }
 
     @Transactional
-    public Map<String, Object> fromLine(String woNo, int xc, String requestedMold) {
+    public Map<String, Object> fromLine(String woNo, int xc, String requestedMold, String seenNo) {
         permissions.requirePanelView(FIRST);
         LocalDate today = LocalDate.now();
         String scope = orders.scope("");
@@ -76,7 +76,7 @@ public class FirstInspectionService {
         }
         var line = lines.getFirst();
         String existing = text(line.get("已有单号"));
-        if (!existing.isEmpty()) return created(existing, true);
+        if (reuseToday(seenNo, existing)) return created(existing, true);
         permissions.requireButton(FIRST, "新增");
         String product = text(line.get("dm"));
         String pinned = text(line.get("成型配方单号"));
@@ -88,7 +88,7 @@ public class FirstInspectionService {
         }
         if (choice.selected().number().isEmpty()) {
             if (!pinned.isEmpty()) throw new IllegalArgumentException("工单已关联的工艺清单已失效，请核对来源");
-            if (!choice.options().isEmpty()) throw new IllegalArgumentException("存在多版工艺草稿，请选择工艺清单");
+            if (!choice.options().isEmpty()) throw new IllegalArgumentException("存在多份工艺，请选择工艺清单");
         }
         var items = FirstInspItems.fromSource(choice, product);
         var head = new LinkedHashMap<String, Object>(items.head());
@@ -107,6 +107,15 @@ public class FirstInspectionService {
         head.put("detail", Map.of("items", items.rows()));
         var saved = buttons.save(registry.panel(FIRST), head, false);
         return created(text(saved.get("编号")), false);
+    }
+
+    static boolean reuseToday(String seenNo, String existing) {
+        // 旧客户端未传已有单号，沿用打开原单的行为。新客户端以看到的最新单号为准，
+        // 在工单行锁内比较，防止双击或超时重试另开第二张，也不把其他人的新单当成自己的。
+        if (seenNo == null && !existing.isEmpty()) return true;
+        if (seenNo != null && !seenNo.equals(existing))
+            throw new IllegalStateException("今日首件已变化，请刷新工单列表后核对");
+        return false;
     }
 
     private static Map<String, Object> created(String no, boolean existed) {

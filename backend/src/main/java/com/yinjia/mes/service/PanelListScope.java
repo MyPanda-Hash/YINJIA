@@ -76,6 +76,8 @@ public final class PanelListScope {
         }
         if ("RD_PROD_INFO".equals(code)) {
             if (!devPanel.isBlank()) scope.fields.addAll(Set.of("整体外径", "整体内径", "整体长度"));
+            // 成型工艺参照只需 BOM 编号，不下发用量、价格等其他明细。
+            if ("RD_MOLD_PROC".equals(devPanel)) scope.detail.add("物料编号");
             if ("RD_SPEC_DOC".equals(devPanel)) {
                 scope.fields.addAll(Set.of("产品功能类别", "产品类别", "客户料号", "客户编码", "客户名称",
                         "客户项目名称", "应用场景", "产品整体尺寸", "主要性能描述"));

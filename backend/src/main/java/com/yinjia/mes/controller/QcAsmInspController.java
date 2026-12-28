@@ -3,6 +3,7 @@ package com.yinjia.mes.controller;
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.AsmInspEntry;
 import com.yinjia.mes.service.ButtonService;
+import com.yinjia.mes.service.ProductionInspection;
 import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.PanelRegistry;
 import com.yinjia.mes.service.PlangClose;
@@ -51,7 +52,6 @@ import java.util.Map;
 public class QcAsmInspController {
 
     private static final String PANEL = "QC_ASM_INSP";
-    private static final String HEAD_TABLE = "qc_asm_insp_head";
 
     private final JdbcTemplate jdbc;
     private final PanelPermissionService perm;
@@ -113,9 +113,7 @@ public class QcAsmInspController {
                         + " ISNULL(p.[工艺路线],N'') AS 工艺路线, ISNULL(p.[完工状态],N'') AS 完工状态,"
                         + " " + PlangClose.closedFlag("p") + " AS 结案,"
                         // 该行已有的存活表观单(列表上直接标「已建单」,并供幂等提示)
-                        + " ISNULL((SELECT TOP 1 h.[单据编号] FROM dbo." + HEAD_TABLE + " h"
-                        + "          WHERE h.[工单号]=p.pl_no AND ISNULL(h.[工单行号],0)=ISNULL(p.pl_xc,0)"
-                        + "            AND ISNULL(h.asp_cancel,'N')<>'Y'), N'') AS 已建单号"
+                        + ProductionInspection.selectedNoColumn(PANEL)
                         + " FROM dbo.plang p" + where
                         + " ORDER BY p.pl_no DESC, p.pl_xc"
                         + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
@@ -156,6 +154,8 @@ public class QcAsmInspController {
                         + " ORDER BY p.id DESC", woNo, xc);
         if (lines.isEmpty()) return ApiResult.error(400, "该生产工单行不存在、已作废或已结案：" + woNo + " #" + xc);
         long rowId = ((Number) lines.get(0).get("行id")).longValue();
+        if (!ProductionInspection.lockLine(jdbc, rowId))
+            return ApiResult.error(400, "该生产工单行不存在、已作废或已结案：" + woNo + " #" + xc);
 
         // 准入:已进入末道工序(前端虽已置灰,这里**再硬校验一次** —— 直连接口同样拦得住)
         AsmInspEntry.Status st = AsmInspEntry.of(jdbc, rowId);
@@ -167,11 +167,8 @@ public class QcAsmInspController {
         }
 
         // 幂等:已有存活单直接返回
-        List<String> exist = jdbc.queryForList(
-                "SELECT TOP 1 [单据编号] FROM dbo." + HEAD_TABLE
-                        + " WHERE [工单号]=? AND ISNULL([工单行号],0)=? AND ISNULL(asp_cancel,'N')<>'Y'"
-                        + " ORDER BY id DESC", String.class, woNo, xc);
-        if (!exist.isEmpty()) return ApiResult.ok(created(exist.get(0), true));
+        String existing = ProductionInspection.selectedNo(jdbc, PANEL, rowId);
+        if (!existing.isEmpty()) return ApiResult.ok(created(existing, true));
 
         Map<String, Object> head = qcInspAuto.asmInspHeadForRow(rowId, xc);
         if (head == null) return ApiResult.error(422, AsmInspEntry.REASON_NOT_ENTERED);

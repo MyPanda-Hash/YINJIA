@@ -111,8 +111,38 @@ public final class ScaleReadingJdbcTest {
         sample("78.82", "moving");
         sample("78.82", "stable");
         measure();
+        var a = "verify-scale-a";
+        var b = "verify-scale-b";
+        var prior = scale.choices(b).get("selected");
+        scale.choose(a, "DZ-001");
+        check("DZ-001".equals(new ScaleReadingService(jdbc).choices(a).get("selected")), "跨会话恢复选秤");
+        check(prior.equals(scale.choices(b).get("selected")), "选秤按人员隔离");
+        try {
+            scale.choose(a, "missing-test");
+            throw new AssertionError("拒绝无效设备");
+        } catch (IllegalArgumentException expected) { }
+        // 事务中复用同一组采样，切换台账编码模拟另一台秤。回滚后编码和两份个人偏好都必须恢复。
+        String second = "DZ-VERIFY-02";
+        check(jdbc.update("UPDATE dbo.bs_dc_device SET code=? WHERE id=?",second,device)==1,"临时第二秤");
+        scale.choose(b, second);
+        check(second.equals(scale.choices(b).get("selected")), "第二用户选择第二台秤");
+        check("DZ-001".equals(scale.choices(a).get("selected")), "第一用户偏好不变");
+        check("stable".equals(scale.read(second).get("status")), "按第二秤编码读数");
+        scale.recordZero(second,"W01",clock.at);
+        check("zero".equals(scale.read(second).get("status")), "第二秤归零");
+        check(jdbc.update("UPDATE dbo.bs_dc_device SET code='DZ-001' WHERE id=?",device)==1,"恢复第一秤");
+        expect("stable");
+        scale.choose(b, "DZ-001");
         clock.at = clock.at.plusSeconds(3);
         check(Long.valueOf(3000).equals(expect("stable").get("ageMs")), "静置三秒仍稳");
+        var body = Map.<String,Object>of("电子秤编码","DZ-001","采样编号",expect("stable").get("sampleId"));
+        scale.claim(body,a,new BigDecimal("78820"),"g");
+        expect("used");
+        try {
+            scale.claim(body,b,new BigDecimal("78.82"),"kg");
+            throw new AssertionError("同一秤未卸料，其他账号不能重复记入");
+        } catch (IllegalStateException expected) { }
+        System.out.println("PASS user preference / invalid scale / shared unload guard");
         clock.at = clock.at.plusSeconds(1);
         heartbeat();
         scale.recordZero("DZ-001", "W01", clock.at);
@@ -151,6 +181,9 @@ public final class ScaleReadingJdbcTest {
             var source = localTestDb();
             var jdbc = new JdbcTemplate(source);
             var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+            String settings = "SELECT setting_key,setting_value FROM dbo.yj_app_setting WHERE setting_key IN "
+                    + "('scale.user.verify-scale-a','scale.user.verify-scale-b','scale.used.DZ-001') ORDER BY setting_key";
+            var saved = jdbc.queryForList(settings);
             var before = tx.execute(status -> {
                 status.setRollbackOnly();
                 check("HSDZ_MES_TEST".equals(jdbc.queryForObject("SELECT DB_NAME()", String.class)), "仅测试账套");
@@ -159,7 +192,8 @@ public final class ScaleReadingJdbcTest {
                 return test.before;
             });
             check(jdbc.queryForList(SNAPSHOT).equals(before), "回滚后心跳与三条样本应完全恢复");
-            System.out.println("PASS rollback verified (1 device heartbeat + 3 samples)");
+            check(saved.equals(jdbc.queryForList(settings)), "回滚后个人设置和记入标识应完全恢复");
+            System.out.println("PASS rollback verified (device + 3 samples + preferences + claim)");
         } finally {
             DataSourceRouter.clear();
         }

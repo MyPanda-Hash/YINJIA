@@ -48,8 +48,10 @@ record MoldStandards(Map<String, Object> fields) {
     }
 
     Map<String, Object> patrol(String productCode) {
+        String actual = get("产品编号");
+        String rod = actual.toUpperCase(Locale.ROOT).endsWith("TB") ? actual : rodCode(productCode);
         return Map.of("工艺清单单号", number(), "工艺版本", get("版本号"),
-                "编号1", rodCode(productCode), "型号1", model(), "内径标准1", diameter("内径"),
+                "编号1", rod, "型号1", model(), "内径标准1", diameter("内径"),
                 "长度标准1", length(), "重量标准1", weight());
     }
 

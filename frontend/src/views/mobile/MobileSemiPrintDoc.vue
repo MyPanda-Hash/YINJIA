@@ -54,7 +54,7 @@
       <template v-if="!piece">
         <div class="sd-scale" :class="{ live: scaleOk }">
           <div class="sd-scale-main">
-            <span class="sd-scale-label">{{ tt('台车电子秤') }}</span>
+            <ScalePicker :disabled="busy" @select="selectScale" />
             <span class="sd-scale-num">{{ scaleText }}</span>
             <span class="sd-scale-hint">{{ scaleHint }}</span>
           </div>
@@ -133,6 +133,7 @@
  * 称量草稿与成品都按当前混料记录号读取。确认后打印仍复用标签模块。
  */
 import { computed, onActivated, onMounted, ref, watch } from 'vue'
+import ScalePicker from './ScalePicker.vue'
 import { useMixScale } from './useMixScale'
 import { reweighState, weighError } from '@/business/mixWeighing'
 import { finishRequestId } from '@/business/finishLabel'
@@ -182,7 +183,7 @@ const sum = computed(() => pieceSummary(pieces.value))
 /** 这一单的成品(只有一件;还没称就是 null) */
 const piece = computed(() => pieces.value[0] || null)
 const allPrinted = computed(() => pieces.value.length > 0 && sum.value.未打印件数 === 0)
-const { scaleVal, scaleOk, scaleHint, sample, markUsed } = useMixScale(computed(() => !!docNo.value && !piece.value))
+const { selectScale, scaleVal, scaleOk, scaleHint, sample, markUsed } = useMixScale(computed(() => !!docNo.value && !piece.value))
 const liveQty = computed(() => scaleOk.value ? round4(scaleVal.value) : 0)
 const scaleText = computed(() => scaleVal.value != null ? fmtQty(scaleVal.value) + ' kg' : '—')
 const canAppend = computed(() => !!head.value.混料单号 && !piece.value && !loading.value && !busy.value && liveQty.value > 0)
@@ -268,9 +269,10 @@ async function appendWeight() {
   const w = Number(liveQty.value)
   const last = weigh.value.last?.行id || 0
   const current = version
-  if (!retry || retry.最后行id !== last || retry.重量 !== w) {
+  if (!retry || retry.电子秤编码 !== snapshot.deviceCode || retry.最后行id !== last || retry.重量 !== w) {
     retry = { 混料单号: docNo.value, 重量: w, 最后行id: last, 请求号: finishRequestId(), 来源: 'MIX' }
   }
+  Object.assign(retry, { 电子秤编码: snapshot.deviceCode, 采样编号: snapshot.sampleId, 归零标识: snapshot.unloadedId })
   appending.value = true
   errText.value = ''
   okText.value = ''
@@ -450,7 +452,6 @@ async function printPieces(list, copies) {
 .sd-scale { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 10px; border-radius: 6px; background: var(--el-fill-color-lighter); border-left: 3px solid var(--el-color-warning); }
 .sd-scale.live { border-left-color: var(--el-color-success); }
 .sd-scale-main { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; }
-.sd-scale-label { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; }
 .sd-scale-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sd-scale-hint { font-size: 11px; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
 .sd-totals { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }

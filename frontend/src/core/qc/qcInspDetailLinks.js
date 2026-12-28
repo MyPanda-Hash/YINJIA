@@ -35,6 +35,23 @@ export const LINK_WO_LINE_COL = '工单行id'
 /** 生产工单页(页面级虚拟面板 WORK_ORDER_LIST,权限走 pagePerms 的 view 词) */
 export const WORK_ORDER_ROUTE = '/prod/plan/workOrderList'
 
+// 纸面左栏只有工单号和工单行号，不能把行号当成 plang.id。
+export const PROGRESS_ROUTE = '/prod/plan/workOrderProgress'
+export function progressTarget(user, row) {
+  const wo = String(row?.工单号 ?? '').trim()
+  if (!wo || !canViewPanel(user, PAGE_PANELS.WORK_ORDER_PROGRESS)) return null
+  const line = Number(row.工单行号)
+  const query = { wo }
+  if (Number.isSafeInteger(line) && line > 0) query.line = String(line)
+  return { path: PROGRESS_ROUTE, query }
+}
+
+// 旧看板仅支持 keyword 模糊检索。排除相似单号和同单其他行，避免指向错误的批次。
+export function matchesProgressOrder(row, focus) {
+  if (!focus || String(row?.工单号 ?? '').trim() !== focus.工单号) return false
+  return !focus.工单行号 || Number(row.工单行号) === Number(focus.工单行号)
+}
+
 /** 该面板是不是出货检验明细表 */
 export function isQcInspDetailPanel(panelCode) {
   return !!QC_INSP_DETAIL_PANELS[String(panelCode ?? '').trim()]

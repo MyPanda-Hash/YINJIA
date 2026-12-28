@@ -12,7 +12,10 @@ import static com.yinjia.mes.service.MixData.*;
 final class SemiReweigh {
     private final JdbcTemplate jdbc;
 
-    SemiReweigh(JdbcTemplate jdbc) {
+    private final ScaleReadingService scale;
+
+    SemiReweigh(JdbcTemplate jdbc, ScaleReadingService scale) {
+        this.scale = scale;
         this.jdbc = jdbc;
     }
 
@@ -108,6 +111,7 @@ final class SemiReweigh {
             return weights.asMap();
         }
         weights.requireLast(longOf(body.get("最后行id")));
+        scale.claim(body,user,weight,"kg");
         jdbc.update("INSERT dbo.wo_semi_weigh(混料单号,重量,请求号,asp_user1,asp_time1) VALUES(?,?,?,?,?)",
                 no,weight,key,user,factoryNow());
         return current(no).asMap();

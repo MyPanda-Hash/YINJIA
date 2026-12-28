@@ -528,9 +528,10 @@ const RESULT_COUNT_KEY = QC_INSP_REC_RESULT_COUNT_KEY
 const MIN_RESULT_COLS = QC_INSP_REC_MIN_RESULT_COLS
 const MAX_RESULT_COLS = QC_INSP_REC_MAX_RESULT_COLS
 
-/** 检验结论(表尾右列第 1 行):2026-11-11 第二轮起改为**标准库**(qc.insp_verdict:合格/不合格) */
+/** 检验结论(表尾右列第 1 行)，自制和外部来料分别维护候选。 */
 const VERDICT_KEY = '检验结论'
-const VERDICT_LIB = QC_INSP_REC_VERDICT_LIB
+// 自制报告的试产会触发申请单，维护入口和下拉必须使用同一份字段配置。
+const VERDICT_LIB = computed(() => fieldMap.value.get(VERDICT_KEY)?.stdLib || QC_INSP_REC_VERDICT_LIB)
 /** 处理意见(表尾右列第 2 行,2026-11-11 起是**标准库**下拉;必填) */
 const DISPOSAL_KEY = '处理意见'
 const DISPOSAL_LIB = QC_INSP_REC_DISPOSAL_LIB
@@ -708,14 +709,10 @@ function isRequired(key) {
 const itemOptions = computed(() => optionsOf(K.ITEM))
 /** 单项判定:下拉(合格/不合格),字典值=中文数据键 */
 const judgeOptions = computed(() => optionsOf(K.JUDGE))
-/** 检验结论候选:来自标准库 qc.insp_verdict(2026-11-11 第二轮:只要 合格 / 不合格,没有特采),
- *  条目在「⧉ 标准库维护」里增删;`allow-create` 让老单上的历史值仍能回显/再选 */
-const verdictOptions = computed(() => {
-  const options = optionsOf(VERDICT_KEY)
-  if (!isSelf.value) return options
-  // 试采只在自制报告触发生单，不改共用的来料标准库。
-  return [...options.filter(o => o.value !== '试采'), { value: '试采', label: tt('试采') }]
-})
+/** 候选完全来自字段绑定的标准库。历史单据仍可显示原结论。 */
+const verdictOptions = computed(() => optionsOf(VERDICT_KEY).map(o => ({
+  ...o, label: o.value === '试产' ? tt('试产') : o.label,
+})))
 /** 处理意见候选:来自标准库 qc.insp_disposal(2026-11-11 用户口径「处理意见做成标准库的形式」),
  *  条目在「⧉ 标准库维护」里增删;同样允许敲新词(allow-create) */
 const disposalOptions = computed(() => optionsOf(DISPOSAL_KEY))
@@ -865,6 +862,7 @@ function onRefConfirm(rows) {
  */
 function signText(cell) {
   const v = headVal(cell.key) || (cell.auditKey ? headVal(cell.auditKey) : '')
+  if (cell.key === VERDICT_KEY && v === '试产') return tt('试产')
   return v || ''
 }
 /** 空值格的悬停说明:检验人由提交审批的人填入(默认留空,不再在新增时预填) */

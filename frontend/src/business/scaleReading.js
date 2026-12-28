@@ -9,12 +9,12 @@ export function scaleFailure(error) {
   return { status: error?.response || Number.isInteger(code) ? 'failed' : 'network' }
 }
 
-export function scaleResponse(response, started, now, previous) {
+export function scaleResponse(response, started, now, previous, expected) {
   if (response?.code !== 200) return response?.code ? scaleFailure(response) : { status: 'failed' }
   const data = response.data
-  if (data?.deviceCode !== 'DZ-001' || data.pointCode !== 'W01') return { status: 'missing' }
+  if (!expected || data?.deviceCode !== expected || data.pointCode !== 'W01') return { status: 'missing' }
   const { status, ageMs, valueNum, sampleId, unloadedId, deviceCode } = data
-  if (['missing', 'offline', 'stale', 'alarm', 'negative'].includes(status)) return { status }
+  if (['used', 'missing', 'offline', 'stale', 'alarm', 'negative'].includes(status)) return { status }
   if (!['stable', 'moving', 'zero'].includes(status)) return { status: 'failed' }
   if (!Number.isFinite(ageMs) || ageMs < 0) return { status: 'stale' }
   if (!Number.isFinite(valueNum) || (status === 'zero' ? valueNum !== 0 : valueNum <= 0)) {

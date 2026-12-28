@@ -453,7 +453,8 @@ public class ButtonService {
         body.remove("单据状态");
         body.remove("创建时间");
         body.remove("更新时间");
-        body.remove("审核人");
+        // 出货检验计划的审核人是可编辑的纸面字段，保存不改变 yj_doc_status 的审批人。
+        if (!"RD_INSP_PLAN".equals(def.code())) body.remove("审核人");
         body.remove("审核时间");
         // 组装工艺管控清单：表单管理人**固定柴善银**（2026-11-17 用户口径
         //   「这个表单管理员应该是柴善银，是固定的」）—— 覆盖 2026-10-28「=当前编辑人」那条，
@@ -2803,9 +2804,7 @@ public class ButtonService {
             }
 
             // ── 明细:物料编号 / 物料名称 / 尺寸规格 / 数量 ──
-            java.util.List<java.util.Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT [物料编号],[物料名称],[尺寸规格],[数量] FROM [" + dtlTbl + "] WHERE ["
-                            + def.groupCol() + "] = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY [序号]", no);
+            var rows = ProductBomRows.read(jdbc, def, no);
             if (rows.isEmpty()) {
                 log.info("[BOM→物料清单] 产品信息表 {} (产品编号 {}) 没有 BOM 明细,跳过同步", no, prodNo);
                 return null;
@@ -5435,7 +5434,8 @@ public class ButtonService {
         if (!"审批中".equals(docStatusOf(def.code(), no).get("status"))
                 || (CHANGE_PANEL.equals(def.code()) && "是".equals(changeHead(no, "需会签"))))
             throw new IllegalStateException(PendingApproval.NOT_FIRST);
-        pending.requireOwner(currentUserName());
+        String actor = currentUserName();
+        pending.requireOwner(actor);
         ensureDocExists(def, no);
         ensureLostApprovalSubmitTrail(def.code(), no);
         pending.withdraw(jdbc);
@@ -5443,6 +5443,8 @@ public class ButtonService {
         if (!"草稿".equals(status) && !"修改中".equals(status))
             throw new IllegalStateException(PendingApproval.CHANGED);
         recordApproval(def.code(), no, "WITHDRAW", "WITHDRAWN", "");
+        if (ProductBomApprovalService.PANEL.equals(def.code()))
+            productBomApprovals.revokeOnWithdrawal(def, no, actor);
         return result(no, status);
     }
 
@@ -9162,7 +9164,8 @@ public class ButtonService {
                         + " FROM qc_self_insp_rec WITH (UPDLOCK) WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
         if (recs.isEmpty()) return null;
         Map<String, Object> rec = recs.get(0);
-        if ("试采".equals(nz(rec.get("检验结论")))) return createTrialDraft(rec, no, user);
+        // 历史单据保留原结论，重新审批时沿用同一条试产申请链。
+        if (Set.of("试产", "试采").contains(nz(rec.get("检验结论")))) return createTrialDraft(rec, no, user);
         if (!"不合格".equals(nz(rec.get("检验结论")))) return null;       // 只对「不合格」进处理单
         // 幂等①:记录上已有活着的处理单号
         String existed = nz(rec.get("不合格品处理单号"));
@@ -9225,7 +9228,7 @@ public class ButtonService {
         return null;
     }
 
-    /** 来源报告已加更新锁。试采只建申请草稿，靠生单链追溯，不占用不合格品处理单号。 */
+    /** 来源报告已加更新锁。试产只建申请草稿，靠生单链追溯，不占用不合格品处理单号。 */
     private String createTrialDraft(Map<String, Object> rec, String no, String user) {
         List<String> linked = jdbc.queryForList("""
                 SELECT target_form_no FROM form_flow_link
@@ -11045,7 +11048,9 @@ public class ButtonService {
             putIfVal(draft, "产品主要性能", src.get("特殊性能描述"));
             putIfVal(draft, "整体规格参数", specSizeText(src));
             if (draft.isEmpty()) return "";
-            Map<String, Object> r = saveDoc(specDef, draft, new ArrayList<>(), null, user, false, true);
+            var bom = ProductBomRows.read(jdbc, registry.panel("RD_PROD_INFO"), prodInfoNo);
+            var materials = ProductBomRows.specMaterials(bom);
+            Map<String, Object> r = saveDoc(specDef, draft, materials, null, user, false, true);
             return nz(r.get("编号"));
         } catch (Exception e) {
             log.warn("自动建规格书草稿失败(product={}): {}", productCode, e.getMessage());
@@ -11165,7 +11170,8 @@ public class ButtonService {
         }
         if (productCode.isEmpty()) return DevFileEdit.notApplicable();   // 历史单(无产品编号)豁免
         String owner = null, ownerName = "";
-        Map<String, String> assigns = devTaskService.assignsOf(productCode);
+        Map<String, String> assigns = "RD_MOLD_PROC".equals(def.code())
+                ? devTaskService.moldAssignments(productCode) : devTaskService.assignsOf(productCode);
         if (assigns.isEmpty())
             return new DevFileEdit(true, false,
                     "该产品(" + productCode + ")尚未分发责任人，请先在产品信息表点「分发责任人」",

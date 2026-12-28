@@ -216,10 +216,7 @@ public class RdDevProductService {
         // 取不到就是空串,前端显示「—」,不编造时间。
         n.put("at", "");
         if (productCode == null || productCode.isBlank()) return n;
-        // ⚠ 这里入参是**原始产品编号**(产品信息表/rd_dev_task 侧),而本层查的是 head 表 ——
-        //   烧结工艺清单(RD_MOLD_PROC)存的是 `原值-tb`。只认一种形态 ⇒ 该类节点永远显示「未开始」,
-        //   不报错、看起来像"还没建单"(2026-11-02 同类排查发现)。
-        List<String> forms = DevTaskService.productCodeForms(productCode);
+        List<String> forms = DevTaskService.fileCodes(jdbc, panelCode, productCode);
         if (forms.isEmpty()) return n;
         try {
             PanelRegistry.PanelDef def = registry.panel(panelCode);
@@ -231,8 +228,8 @@ public class RdDevProductService {
                     "SELECT h.[单据编号] AS no FROM " + def.headTable() + " h"
                             + " LEFT JOIN yj_doc_status s ON s.panel_code = ? AND s.doc_no = h.[单据编号]"
                             + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y' AND ISNULL(s.canceled,'N') <> 'Y'"
-                            + " AND h.[产品编号] IN (?, ?) ORDER BY h.id DESC",
-                    panelCode, forms.get(0), forms.get(1));
+                            + " AND h.[产品编号] IN (" + MoldRodCodes.marks(forms) + ") ORDER BY h.id DESC",
+                    MoldRodCodes.panelArgs(panelCode, forms));
             if (ds.isEmpty()) return n;
             java.util.List<Map<String, Object>> docs = new java.util.ArrayList<>();
             for (Map<String, Object> d : ds) {

@@ -50,6 +50,8 @@ public class MoldRecipeInputsTest {
                     check("HSDZ_MES_TEST".equals(db.queryForObject("SELECT DB_NAME()", String.class)),
                             "写入事务仍在测试库");
                     exercise(db, api);
+                    exerciseX(db, api, ctx.getBean(QueryService.class),
+                            ctx.getBean(PanelRegistry.class).panel("RD_X_SINTER"));
                 });
             } finally {
                 check(remaining(db) == 0, "回滚后临时单头及状态残留 0");
@@ -63,8 +65,9 @@ public class MoldRecipeInputsTest {
     private static int remaining(JdbcTemplate db) {
         return db.queryForObject("""
                 SELECT (SELECT COUNT(*) FROM dbo.rd_mold_proc_head WHERE 单据编号 IN (?,?))
-                     + (SELECT COUNT(*) FROM dbo.yj_doc_status WHERE panel_code='RD_MOLD_PROC' AND doc_no IN (?,?))
-                """, Integer.class, A, B, A, B);
+                     + (SELECT COUNT(*) FROM dbo.rd_x_sinter_head WHERE 单据编号 IN (?,?))
+                     + (SELECT COUNT(*) FROM dbo.yj_doc_status WHERE panel_code IN ('RD_MOLD_PROC','RD_X_SINTER') AND doc_no IN (?,?))
+                """, Integer.class, A, B, A, B, A, B);
     }
 
     private static Map<String, Object> request(String no, String content, String previous) {
@@ -114,5 +117,45 @@ public class MoldRecipeInputsTest {
         blocked(IllegalStateException.class, () -> api.save(request(A, FIRST, NEXT)), "状态作废不可写");
         blocked(IllegalStateException.class, () -> api.read(B), "单头作废不可读");
         blocked(IllegalStateException.class, () -> api.save(request(B, NEXT, null)), "单头作废不可写");
+    }
+
+    // 复用普通烧结的单号，验证状态与参数都由面板隔离。
+    private static void exerciseX(JdbcTemplate db, MoldRecipeInputsController api,
+                                  QueryService query, PanelRegistry.PanelDef panel) {
+        String empty = "{\"code\":\"\",\"name\":\"\",\"design\":\"\"}";
+        String first = """
+                {"version":1,"form":{"rodOuter":"45.00","rodInner":"25","shipLength":"178",
+                "dieOutlet":"45.5","rodDiameter":"26.5","granuleFactor":"0.65",
+                "lengthFix":"0.5","densLow":"0.55","densHigh":"0.58"},
+                "rows":[%s,{"code":"TF-01","name":"炭粉","design":"0.00"},%s]}
+                """.formatted(empty + "," + empty, (empty + ",").repeat(6) + empty);
+        String next = first.replace("炭粉", "复测");
+        db.update("INSERT INTO dbo.rd_x_sinter_head(单据编号,产品编号,炭棒外径,炭棒内径) VALUES(?,?,N'45.00',N'25'),(?,?,NULL,NULL)", A, KEY, B, KEY);
+        check(api.readX(A).getData().content() == null, "X烧结同号不读取普通烧结参数");
+        blocked(IllegalArgumentException.class, () -> api.saveX(request(A, FIRST, null)), "拒绝普通烧结的参数结构");
+        blocked(IllegalArgumentException.class, () -> api.saveX(request(A, first.replace(empty + ",", ""), null)), "X烧结料位缺失");
+        check(first.equals(api.saveX(request(A, first, null)).getData().content())
+                && first.equals(api.readX(A).getData().content()), "X烧结输入原文保存、读取一致");
+        check(api.readX(B).getData().content() == null, "X烧结同产品不同单参数隔离");
+        check(next.equals(api.saveX(request(B, next, null)).getData().content())
+                && first.equals(api.readX(A).getData().content()), "X烧结新单保存不覆盖旧单");
+        blocked(IllegalStateException.class, () -> api.saveX(request(A, next, null)), "X烧结拒绝旧版本覆盖");
+        actor(KEY);
+        try {
+            blocked(AccessDeniedException.class, () -> api.readX(A), "X烧结无面板权限不可读");
+            blocked(AccessDeniedException.class, () -> api.saveX(request(A, next, first)), "X烧结无面板权限不可写");
+        } finally {
+            actor("admin");
+        }
+        db.update("INSERT INTO dbo.yj_doc_status(panel_code,doc_no,pending) VALUES('RD_X_SINTER',?,'Y')", A);
+        blocked(IllegalStateException.class, () -> api.saveX(request(A, next, first)), "X烧结审批中不可写");
+        check(first.equals(api.readX(A).getData().content()), "X烧结拒绝保存后原参数未变");
+        var pending = query.loadOneDoc(panel, A);
+        check("".equals(pending.get("审核人")), "X烧结审批中不显示审核签名");
+        check(Double.parseDouble(pending.get("炭棒外径").toString()) == 45 &&
+                Double.parseDouble(pending.get("炭棒内径").toString()) == 25, "X烧结纸面内外径分列回读");
+        db.update("UPDATE dbo.yj_doc_status SET pending='N', archived='Y', shr='admin', shsj=GETDATE() WHERE panel_code='RD_X_SINTER' AND doc_no=?", A);
+        String name = db.queryForObject("SELECT real_name FROM dbo.yj_user WHERE username='admin'", String.class);
+        check(name != null && name.equals(query.loadOneDoc(panel, A).get("审核人")), "X烧结归档后显示最终审核人姓名");
     }
 }

@@ -40,7 +40,8 @@ public final class MobilePageAccess {
             case MOBILE_WO_BOM_SHEET -> button == null && (path.equals("/api/px/woBomSheet/preview")
                     || path.equals("/api/px/woBomSheet/lines"));
             case MOBILE_FIRST_INSP -> qualityAllowed(path, button);
-            case MOBILE_LINE_PATROL -> !path.equals("/api/px/callButton") && qualityAllowed(path, button);
+            case MOBILE_LINE_PATROL -> path.equals("/api/px/callButton")
+                    ? "提交审批".equals(button) : qualityAllowed(path, button);
             case MOBILE_LAB_SPIKE_WATER, MOBILE_LAB_EQUIP_USE, MOBILE_LAB_INSTR_USE -> button == null
                     ? LAB_READ.contains(path) || path.matches("/api/attachment/[0-9]+/download")
                     : switch (button) {
@@ -59,7 +60,8 @@ public final class MobilePageAccess {
                 permissions.requireAnyPerm(page, button, "add", "modify");
             else permissions.requireAnyPerm(page, button, "add");
         }
-        return true;
+        // 手机可追加明细，但整单送审还须继续走电脑端同一面板的按钮授权。
+        return !(MOBILE_LINE_PATROL.equals(page) && "提交审批".equals(button));
     }
 
     private static boolean qualityAllowed(String path, String button) {

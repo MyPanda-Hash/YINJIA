@@ -39,18 +39,33 @@ final class MoldInspectionSource {
             """;
 
     static Map<String, List<MoldStandards>> loadPage(JdbcTemplate jdbc, Collection<String> products) {
-        var codes = new LinkedHashSet<String>();
-        for (String product : products) codes.addAll(ProcessInspPlanGate.moldCodes(product));
-        if (codes.isEmpty()) return Map.of();
-        List<Map<String, Object>> rows = jdbc.queryForList(FIELDS
-                + ProcessInspPlanGate.liveMoldSource(codes.size()) + " ORDER BY 采用顺序 DESC, h.id DESC", codes.toArray());
+        var forms = MoldRodCodes.forWorkOrders(jdbc, products.stream().filter(p -> !text(p).isEmpty())
+                .map(String::trim).distinct().toList());
+        Map<String, LinkedHashSet<String>> owners = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        forms.forEach((product, rods) -> rods.forEach(rod ->
+                owners.computeIfAbsent(rod, ignored -> new LinkedHashSet<>())
+                        .add(product.toUpperCase(Locale.ROOT))));
+        var codes = List.copyOf(owners.keySet());
         Map<String, List<MoldStandards>> grouped = new LinkedHashMap<>();
-        for (var row : rows) {
-            var mold = new MoldStandards(row);
-            if (!mold.number().isEmpty()) {
-                grouped.computeIfAbsent(key(row.get("产品编号")), ignored -> new ArrayList<>()).add(mold);
+        for (int i = 0; i < codes.size(); i += 1000) {
+            var page = codes.subList(i, Math.min(i + 1000, codes.size()));
+            var rows = jdbc.queryForList(FIELDS + ", h.id AS 工艺ID" + ProcessInspPlanGate.liveMoldSource(page.size())
+                    + " ORDER BY 采用顺序 DESC, h.id DESC", page.toArray());
+            for (var row : rows) {
+                var mold = new MoldStandards(row);
+                if (mold.number().isEmpty()) continue;
+                var source = text(row.get("产品编号"));
+                for (String product : owners.get(source))
+                    grouped.computeIfAbsent(product, ignored -> new ArrayList<>()).add(mold);
             }
         }
+        if (codes.size() > 1000) {
+            var byVersion = java.util.Comparator.comparingInt((MoldStandards m) ->
+                    m.fields().get("采用顺序") instanceof Number n ? n.intValue() : 0)
+                    .thenComparingLong(m -> ((Number) m.fields().get("工艺ID")).longValue());
+            grouped.values().forEach(ms -> ms.sort(byVersion.reversed()));
+        }
+        for (String product : forms.keySet()) grouped.putIfAbsent(product.toUpperCase(Locale.ROOT), List.of());
         return grouped;
     }
 
@@ -60,13 +75,16 @@ final class MoldInspectionSource {
 
     /** 顺序与工单配方一致，先归档再已审。保留只有一张未审工艺时的原有建单行为。 */
     static Choice choose(Map<String, List<MoldStandards>> grouped, String product, String pinned) {
-        var matches = grouped.getOrDefault(key(product), List.of());
+        var matches = grouped.getOrDefault(text(product).toUpperCase(Locale.ROOT),
+                grouped.getOrDefault(key(product), List.of()));
         if (!text(pinned).isEmpty()) {
             var exact = matches.stream().filter(m -> m.number().equalsIgnoreCase(pinned.trim())).findFirst();
             return new Choice(exact.orElse(EMPTY), List.of());
         }
         var usable = matches.stream()
                 .filter(m -> m.fields().get("采用顺序") instanceof Number n && n.intValue() > 0).toList();
+        if (MoldRodCodes.multipleRods(usable.stream().map(m -> text(m.fields().get("产品编号")))))
+            return new Choice(EMPTY, usable);
         if (!usable.isEmpty()) return new Choice(usable.getFirst(), usable);
         // 多份未审稿由品质人员明确选择，不得因最近保存的草稿而改变检验要求。
         return new Choice(matches.size() == 1 ? matches.getFirst() : EMPTY, matches);

@@ -74,7 +74,17 @@ public class WorkOrderProgressService {
 
         List<Object> args = new ArrayList<>();
         StringBuilder w = new StringBuilder(" WHERE ISNULL(p.asp_cancel,'N') <> 'Y'");
-        if (keyword != null) {
+        // 出货检验深链按工单行精确定位，在 TOP 截取和看板汇总前排除相似单号。
+        String workOrder = str(b.get("工单号"));
+        if (workOrder != null) {
+            w.append(" AND p.pl_no = ?");
+            args.add(workOrder);
+            int workLine = intOf(b.get("工单行号"), 0);
+            if (workLine > 0) {
+                w.append(" AND p.pl_xc = ?");
+                args.add(workLine);
+            }
+        } else if (keyword != null) {
             String like = "%" + keyword + "%";
             w.append(" AND (p.pl_no LIKE ? OR p.mc LIKE ? OR p.dm LIKE ? OR p.khdm LIKE ? OR ISNULL(p.od_no,N'') LIKE ?)");
             for (int i = 0; i < 5; i++) args.add(like);
@@ -242,7 +252,12 @@ public class WorkOrderProgressService {
         // 工序检验单(2026-11-08):批量取三张工序检验单并按工单行归属 —— 用于工序步骤上的
         // 「待品质检验」提示与完工后「合格绿/不合格红」结论(只认已审核单据,弃审后结果自动回退)
         Map<Long, List<Map<String, Object>>> inspByRow = inspection.docsByRow(rows);
+        var requirements = ProcessInspPlanGate.byProduct(jdbc,
+                rows.stream().map(r -> nz(str(r.get("产品编码")))).toList());
 
+        // 看板最多 500 行，批量沿用表观出单的末道标记，避免逐行查路线。
+        var lastOps = AsmInspEntry.lastOps(jdbc, new LinkedHashSet<>(
+                rows.stream().map(r -> nz(str(r.get("工艺路线")))).toList()));
         // 路线缓存:同一路线只查一次 bs_route(看板常见只有 2~3 条路线)
         Map<String, List<Map<String, Object>>> routeCache = new HashMap<>();
         int active = 0;
@@ -266,7 +281,8 @@ public class WorkOrderProgressService {
             // 工序检验状态(应检工序:成型=首件+制程、组装=组装成品)+ 行级质检状态/汇总/待检验工序
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> steps = (List<Map<String, Object>>) summary.get("工序步骤");
-            inspection.attach(r, steps, inspByRow.getOrDefault((long) num(r.get("行id")), List.of()));
+            inspection.attach(r, steps, inspByRow.getOrDefault((long) num(r.get("行id")), List.of()),
+                    requirements.get(nz(str(r.get("产品编码")))), lastOps.get(route));
             // 每步补「生产线 / 台账状态 / 已排产」(契约 §2,2026-11-13):
             //   匹配顺序与 currentProcessOf 一致 —— 本行 工单行id = 行.行id 优先,工单级(工单行id IS NULL)兜底;
             //   都不命中 = **无台账**(生产线/台账状态给 '',已排产 false),不猜、不回落到 行.生产线 ——

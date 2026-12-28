@@ -104,7 +104,10 @@ public class ProductBomApprovalRollbackTest {
         checkUnsignedProgress(service, no, "PENDING");
 
         // 在临时单上构造首审提交。用实际撤回入口验证专项操作不能冒充整单审批或覆盖提交记录。
-        submit(db, no);
+        submit(db, no, "admin");
+        withdrawOnly(buttons, no, "从未签认");
+        String owner = "s" + no;
+        submit(db, no, owner);
         actor(no);
         var regular = new ProductBomApprovalService(db, registry, permission(db, registry, "audit", "specapprove"));
         blocked(AccessDeniedException.class, () -> regular.approve(sheet), "整单审批和规格书批准不包含专项权限");
@@ -124,22 +127,27 @@ public class ProductBomApprovalRollbackTest {
         check(expected.equals(row.get("bomApproval")) && row.get("nodes") instanceof List<?> nodes
                 && nodes.size() == 4 && Integer.valueOf(0).equals(row.get("doneCount")),
                 "产品进度按单号展示专项审核，签认不计入四个受控文件的完成数");
-        var history = buttons.queryApprovalHistory(PANEL, no);
-        check(history.size() == 2 && history.stream().anyMatch(r -> "BOM_APPROVE".equals(r.get("action"))
-                && "".equals(r.get("opinion")) && r.get("nodeNo") == null), "审批情况只追加一次，不泄露指纹或冒充首审");
-        buttons.callButton(PANEL, "撤回审批", Map.of("编号", no), Map.of());
-        check(stamp.equals(service.status(sheet)), "撤回整单保留确认");
-        submit(db, no);
-        check(stamp.equals(service.status(sheet)), "重新送审保留确认");
-        stamp = exerciseRevoke(db, buttons, service, regular, reviewer, sheet, stamp.approvalId());
-        buttons.callButton(PANEL, "撤回审批", Map.of("编号", no), Map.of());
+        var signed = buttons.queryApprovalHistory(PANEL, no).stream()
+                .filter(r -> "BOM_APPROVE".equals(r.get("action"))).toList();
+        check(signed.size() == 1 && "".equals(signed.getFirst().get("opinion")) && signed.getFirst().get("nodeNo") == null,
+                "审批情况只追加一次，不泄露指纹或冒充首审");
+        exerciseWithdraw(buttons, service, permission(db, registry, "view", "add"), sheet, owner, stamp);
+        submit(db, no, "admin");
+        check("PENDING".equals(service.status(sheet).state()), "重新送审不恢复旧签认");
+        actor(no);
+        var renewed = reviewer.approve(sheet);
+        check(!renewed.approvalId().equals(stamp.approvalId()), "重提后重新签认生成新版本");
+        exerciseRevoke(db, buttons, service, regular, reviewer, sheet, renewed.approvalId());
+        withdrawOnly(buttons, no, "已单独弃审");
+        var draftStamp = service.approve(sheet);
+        check("APPROVED".equals(draftStamp.state()), "撤回后的草稿仍可重新签认");
 
         var current = edits.edit(new DocEditService.Command(PANEL, no, "status", null, null), "admin");
         var lease = edits.edit(new DocEditService.Command(PANEL, no, "acquire", null, current.revision()), "admin");
         check(lease.granted(), "撤回后按最新版本重新获得编辑权");
         payload.put("备注", "仅改备注");
         long revision = saveDraft(buttons, payload, lease.leaseId(), lease.revision());
-        check(stamp.equals(service.status(sheet)), "保存其他章节不丢确认");
+        check(draftStamp.equals(service.status(sheet)), "保存其他章节不丢确认");
         payload.put("整体长度", "200±1");
         revision = saveDraft(buttons, payload, lease.leaseId(), revision);
         check("STALE".equals(service.status(sheet).state()), "旧尺寸不得显示已确认");
@@ -156,6 +164,9 @@ public class ProductBomApprovalRollbackTest {
         checkUnsignedProgress(service, no, "CHANGED");
         check(buttons.queryApprovalHistory(PANEL, no).stream().filter(r -> "BOM_EXPIRE".equals(r.get("action"))).count() == 2,
                 "尺寸和 BOM 两次改动均有失效留痕");
+        submit(db, no, "admin");
+        withdrawOnly(buttons, no, "签认已失效");
+        checkUnsignedProgress(service, no, "CHANGED");
         check(db.update("UPDATE rd_prod_info_detail SET asp_cancel='Y' WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'", no) == 1,
                 "仅将本次临时单的唯一有效明细标为作废");
         check("EMPTY".equals(service.status(new Sheet(no, SIZE, List.of())).state()), "缺少有效明细时待填写");
@@ -185,7 +196,47 @@ public class ProductBomApprovalRollbackTest {
         }
     }
 
-    static ProductBomApprovalService.Status exerciseRevoke(JdbcTemplate db, ButtonService buttons,
+    static void exerciseWithdraw(ButtonService buttons, ProductBomApprovalService service, PanelPermissionService editor,
+            Sheet sheet, String owner, ProductBomApprovalService.Status stamp) {
+        String no = sheet.docNo();
+        var before = buttons.queryApprovalHistory(PANEL, no);
+        blocked(AccessDeniedException.class, () -> buttons.callButton(PANEL, "撤回审批", Map.of("编号", no), Map.of()),
+                "管理员不能代替本轮提交人撤回");
+        actor(owner);
+        editor.requireButton(PANEL, "撤回审批");
+        check(!editor.hasAnyPerm(PANEL, "bomapprove"), "本轮提交人仅有编制权，无专项审批权");
+        blocked(IllegalStateException.class, () -> buttons.callButton(PANEL, "撤回审批",
+                Map.of("编号", no, "审批版本", "过期"), Map.of()), "本轮提交人不能用过期审批版本撤回");
+        actor("admin");
+        check(before.equals(buttons.queryApprovalHistory(PANEL, no)) && stamp.equals(service.status(sheet)),
+                "撤回被拒时保留原签认和全部留痕");
+        actor(owner);
+        var result = buttons.callButton(PANEL, "撤回审批", Map.of("编号", no), Map.of());
+        actor("admin");
+        var status = service.status(sheet);
+        check("草稿".equals(result.get("单据状态")) && "PENDING".equals(status.state())
+                && status.operator().isEmpty() && status.time().isEmpty() && status.approvalId().isEmpty()
+                && !status.canRevoke(), "提交人撤回整单同步撤销他人专项签认，清空签名和版本");
+        checkUnsignedProgress(service, no, "PENDING");
+        var after = buttons.queryApprovalHistory(PANEL, no);
+        var added = after.subList(before.size(), after.size());
+        check(after.subList(0, before.size()).equals(before) && added.size() == 2
+                && added.stream().allMatch(r -> owner.equals(r.get("operator")))
+                && added.stream().anyMatch(r -> "WITHDRAW".equals(r.get("action")) && "WITHDRAWN".equals(r.get("result")))
+                && added.stream().anyMatch(r -> "BOM_REVOKE".equals(r.get("action"))
+                        && "REVOKED".equals(r.get("result")) && r.get("nodeNo") == null),
+                "整单撤回与专项弃审各记一次，均记录实际撤回人");
+    }
+
+    static void withdrawOnly(ButtonService buttons, String no, String state) {
+        int size = buttons.queryApprovalHistory(PANEL, no).size();
+        var result = buttons.callButton(PANEL, "撤回审批", Map.of("编号", no), Map.of());
+        var after = buttons.queryApprovalHistory(PANEL, no);
+        check("草稿".equals(result.get("单据状态")) && after.size() == size + 1
+                && "WITHDRAW".equals(after.getLast().get("action")), state + "时只记整单撤回");
+    }
+
+    static void exerciseRevoke(JdbcTemplate db, ButtonService buttons,
             ProductBomApprovalService admin, ProductBomApprovalService regular, ProductBomApprovalService reviewer,
             Sheet sheet, String id) {
         String no = sheet.docNo();
@@ -226,7 +277,6 @@ public class ProductBomApprovalRollbackTest {
                 && added.stream().allMatch(r -> r.get("nodeNo") == null && "".equals(r.get("opinion")))
                 && added.stream().filter(r -> "REVOKED".equals(r.get("result"))).map(r -> r.get("operator")).toList()
                         .equals(List.of(no, "admin")), "仅成功操作追加专项历史，弃审保留实际操作账号且不占整单节点");
-        return admin.approve(sheet);
     }
 
     // 只替换角色词的来源，不改任何账号、角色或授权数据。实际 requireAnyPerm 仍检查面板和权限词。
@@ -237,10 +287,10 @@ public class ProductBomApprovalRollbackTest {
         };
     }
 
-    static void submit(JdbcTemplate db, String no) {
-        check(db.update("UPDATE yj_doc_status SET pending='Y', pending_by='admin', pending_at=GETDATE(), approve_node=1"
-                + " WHERE panel_code=? AND doc_no=?", PANEL, no) == 1, "仅本次临时单进入审批中");
+    static void submit(JdbcTemplate db, String no, String owner) {
+        check(db.update("UPDATE yj_doc_status SET pending='Y', pending_by=?, pending_at=GETDATE(), approve_node=1"
+                + " WHERE panel_code=? AND doc_no=?", owner, PANEL, no) == 1, "仅本次临时单进入审批中");
         db.update("INSERT INTO yj_form_approval (panel_code, form_no, action, result, node_no, operator, create_time)"
-                + " VALUES (?, ?, 'SUBMIT','PENDING',1,'admin',SYSDATETIME())", PANEL, no);
+                + " VALUES (?, ?, 'SUBMIT','PENDING',1,?,SYSDATETIME())", PANEL, no, owner);
     }
 }

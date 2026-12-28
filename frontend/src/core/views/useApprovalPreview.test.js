@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { previewSearchConfig, useApprovalPreview } from './useApprovalPreview.js'
 
 const sample = {
-  panelCode: 'RD_INSP_PLAN',
+  panelCode: 'RD_SPEC_DOC',
   fields: ['单据编号', '产品编号', '单据日期', '编写人'],
   ownerKey: '编写人', me: '张伟',
   baseQuery: { condition: { 客户: 'A' }, keyword: 'test' },
@@ -12,6 +12,36 @@ const result = {
   scope: 'all', totalSize: 450, list: [{ 单据编号: 'IP1' }],
   scopeCounts: { 全部: 450, 我的: 0 }, statusCounts: { 全部: 450, 已归档: 400, 草稿: 50 },
 }
+
+test('出货检验计划按完成情况分页，重置和重新打开默认未完成，零数量分组仍能切换', async () => {
+  const calls = []
+  const page = useApprovalPreview({ ...sample, panelCode: 'RD_INSP_PLAN', queryPreview: async req => {
+    calls.push(req.preview)
+    return { ...result, statusCounts: { 全部: 42, 已完成: 40, 已作废: 2 } }
+  } }, assert.fail)
+  await page.open()
+  assert.deepEqual(page.treeNodes.value.map(n => [n.label, n.count]), [['未完成', 0], ['已完成', 40], ['全部', 42]])
+  await page.pickTree('已完成')
+  await page.pickTree('')
+  await page.resetFilter()
+  page.close()
+  await page.open()
+  assert.deepEqual(calls.map(c => c.status), ['未完成', '已完成', '', '未完成', '未完成'])
+  assert.ok(calls.every(c => c.statusGroup === 'completion'))
+})
+
+test('旧版接口同样按计划完成情况筛选，保留真实状态，作废仅全部可查', async () => {
+  const page = useApprovalPreview({ ...sample, panelCode: 'RD_INSP_PLAN', baseQuery: {},
+    queryPreview: async req => req.preview ? result :
+      { list: ['草稿', '审批中', '已归档', '已作废'].map(单据状态 => ({ 单据状态 })) },
+  }, assert.fail)
+  await page.open()
+  assert.deepEqual(page.result.value.list.map(r => r.单据状态), ['草稿', '审批中'])
+  await page.pickTree('已完成')
+  assert.deepEqual(page.result.value.list, [{ 单据状态: '已归档' }])
+  await page.pickTree('')
+  assert.equal(page.result.value.totalSize, 4)
+})
 
 test('综合搜索兼容立项日期、项目等级及缺日期面板', () => {
   const approval = previewSearchConfig('RD_APPROVAL', [

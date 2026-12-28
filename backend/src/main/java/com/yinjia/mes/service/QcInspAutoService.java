@@ -108,12 +108,6 @@ public class QcInspAutoService {
     /** 出货检验表观(2026-11-11 起由「组装成品检验单」改显示名;代号/表/单号前缀不动) */
     public static final String ASM_PANEL = "QC_ASM_INSP";
 
-    /** 面板 → 头表(幂等查重;取值全是本类常量,无拼接注入面) */
-    private static final Map<String, String> HEAD_TABLE = Map.of(
-            FIRST_PANEL, "qc_first_insp_head",
-            PROC_PANEL, "qc_proc_insp_head",
-            ASM_PANEL, "qc_asm_insp_head");
-
     private final JdbcTemplate jdbc;
 
     public QcInspAutoService(JdbcTemplate jdbc) {
@@ -147,7 +141,6 @@ public class QcInspAutoService {
     public Result buildForWorkOrder(long rowId) {
         Map<String, Object> p = plangRowById(rowId);
         if (p == null) return new Result(List.of(), "工单行不存在或已作废,不出检验单", "", 0, 0);
-        String wo = str(p.get("pl_no"));
         int xc = (int) num(p.get("pl_xc"));
         String productCode = str(p.get("dm"));
         ProcessInspPlanGate.Needs needs;
@@ -177,7 +170,7 @@ public class QcInspAutoService {
 
         // ② 出货检验(功能):计划最新版明细有 1PCS 才出;同一工单行已有存活单 ⇒ 跳过(幂等)
         if (needs.func()) {
-            if (existsLive(PROC_PANEL, wo, xc)) {
+            if (!ProductionInspection.lockLine(jdbc, rowId) || ProductionInspection.alreadyIssued(jdbc, PROC_PANEL, rowId)) {
                 skipped.add(PROC_PANEL);
             } else {
                 drafts.add(new Draft(PROC_PANEL, procInspHeadForRow(p, xc, workOrderDay(p))));
@@ -228,7 +221,8 @@ public class QcInspAutoService {
             return new Result(List.of(), "定位不到唯一工单行(缺工单行号/gd_id,批次也不唯一),暂不出单", op, 0, 0);
         }
         long rowId = (long) num(p.get("id"));
-        if (xc == 0) xc = (int) num(p.get("pl_xc"));
+        // gd_id 或唯一批次可能纠正报工单上的旧行号。落单与查重必须使用同一工单行。
+        xc = (int) num(p.get("pl_xc"));
 
         // ── ⓪ 出单判据(2026-11-24 用户口径,取代 2026-11-14 的商品档案「是否过程检验」开关)──
         //    用户原话:「需要实现当前产品编码存在对应的出货检验计划就出什么单:存在 1PCS 就出功能,
@@ -265,7 +259,7 @@ public class QcInspAutoService {
         if (asm.entered() && !needs.look()) {
             reasons.add("出货检验计划最新版明细里没有「1%」行,不出出货检验(表观)单");
         } else if (asm.entered()) {
-            if (existsLive(ASM_PANEL, wo, xc)) {
+            if (!ProductionInspection.lockLine(jdbc, rowId) || ProductionInspection.alreadyIssued(jdbc, ASM_PANEL, rowId)) {
                 skipped.add(ASM_PANEL);
             } else {
                 drafts.add(new Draft(ASM_PANEL, asmInspHead(r, p, asm, xc, repNo), true));
@@ -292,9 +286,8 @@ public class QcInspAutoService {
     private void addMissingFirst(Map<String, Object> p, List<Draft> drafts, List<String> skipped) {
         String wo = str(p.get("pl_no"));
         int xc = (int) num(p.get("pl_xc"));
-        if (jdbc.queryForList("SELECT id FROM dbo.plang WITH (UPDLOCK, ROWLOCK)"
-                + " WHERE id=? AND ISNULL(asp_cancel,'N')<>'Y'", Long.class, p.get("id")).isEmpty()) return;
-        if (existsLive(FIRST_PANEL, wo, xc)) {
+        if (!ProductionInspection.lockLine(jdbc, (long) num(p.get("id")))) return;
+        if (existsFirst(wo, xc)) {
             skipped.add(FIRST_PANEL);
             return;
         }
@@ -389,7 +382,8 @@ public class QcInspAutoService {
     private Map<String, Object> asmInspHead(Map<String, Object> r, Map<String, Object> p,
                                             AsmInspEntry.Status e, int xc, String repNo) {
         String today = LocalDate.now().toString();
-        String productCode = firstNonBlank(str(r.get("产品编码")), str(p.get("dm")));
+        // 与出单判据使用同一个工单行产品，报工行可能填的是上道半成品编码。
+        String productCode = firstNonBlank(str(p.get("dm")), str(r.get("产品编码")));
         Map<String, Object> head = new LinkedHashMap<>();
         head.put("单据日期", today);
         head.put("工单号", firstNonBlank(str(r.get("工单号")), str(p.get("pl_no"))));
@@ -515,16 +509,13 @@ public class QcInspAutoService {
             + " CASE WHEN p.完工状态=N'生产完工' THEN CONVERT(varchar(10), p.完工时间, 120) END AS 完工日期"
             + " FROM dbo.plang p LEFT JOIN dbo.dm_kh dk ON dk.dm = p.khdm";
 
-    /** 自动出单按工单号 + 工单行号查重，跨天也不重复。 */
-    private boolean existsLive(String panel, String wo, int xc) {
-        String table = HEAD_TABLE.get(panel);
-        if (table == null) return false;
-        String firstStatus = FIRST_PANEL.equals(panel)
-                ? " AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code=N'QC_FIRST_INSP'"
-                + " AND s.doc_no=h.单据编号 AND s.canceled='Y')" : "";
+    /** 首件按工单行查重，允许报工补建已作废首件。 */
+    private boolean existsFirst(String wo, int xc) {
         Integer n = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM dbo." + table + " h WHERE h.工单号=? AND ISNULL(h.工单行号,0)=?"
-                        + " AND ISNULL(h.asp_cancel,'N')<>'Y'" + firstStatus,
+                "SELECT COUNT(*) FROM dbo.qc_first_insp_head h WHERE h.工单号=? AND ISNULL(h.工单行号,0)=?"
+                        + " AND ISNULL(h.asp_cancel,'N')<>'Y'"
+                        + " AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code=N'QC_FIRST_INSP'"
+                        + " AND s.doc_no=h.单据编号 AND s.canceled='Y')",
                 Integer.class, wo, xc);
         return n != null && n > 0;
     }

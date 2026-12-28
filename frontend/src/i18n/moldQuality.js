@@ -1,4 +1,10 @@
 export const en = {
+  "存在多份工艺，请选择工艺清单": "Multiple process sheets are available. Select one.",
+  "该产品有多种炭棒，无法自动确定混料配方": "This product has several carbon rods. The mixing formula cannot be selected automatically.",
+  "同日可多次新建首件，每张单独审批。": "You can create multiple first article inspections on the same day. Each is approved separately.",
+  "只列未完工、未结案的工单行。": "Only unfinished, open work order lines are shown.",
+  "今日最新首件": "Latest inspection today",
+  "今日首件已变化，请刷新工单列表后核对": "Today’s inspections changed. Refresh the work order list and check again.",
   "报工已提交并生效": "Work report posted",
   "中间值": "Midpoint",
   "成型品质": "Molding quality",
@@ -53,6 +59,12 @@ export const en = {
 }
 
 export const ja = {
+  "存在多份工艺，请选择工艺清单": "工程表が複数あります。使用する工程表を選択してください。",
+  "该产品有多种炭棒，无法自动确定混料配方": "この製品には複数の炭素棒があるため、混合配合を自動的に選択できません。",
+  "同日可多次新建首件，每张单独审批。": "同日に複数の初品検査票を作成できます。承認は各票ごとに行います。",
+  "只列未完工、未结案的工单行。": "未完了で未クローズの製造指図行のみ表示します。",
+  "今日最新首件": "本日の最新初品検査",
+  "今日首件已变化，请刷新工单列表后核对": "本日の初品検査が変更されました。製造指図一覧を更新して確認してください。",
   "提交报工": "作業実績を登録",
   "报工已提交并生效": "作業実績を登録しました",
   "中间值": "中間値",

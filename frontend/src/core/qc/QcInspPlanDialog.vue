@@ -353,7 +353,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import request from '@core/request'
 import { tt } from '@/i18n'
 import { QC_PLAN_DOC_OPTIONS, docCodesOf, docCodesToText, docLabelsOf } from './qcPlanApplicableDocs.js'
-import { defaultShipRows, shipRowType } from './shipPlanDefaults.js'
+import { defaultShipRows } from './shipPlanDefaults.js'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -365,7 +365,7 @@ const props = defineProps({
    *  2026-10-18 起制程检验单 QC_PROC_INSP 也开,见 PanelxList SHIP_PLAN_SOURCE_PANELS) */
   shipSource: { type: Boolean, default: false },
 })
-const emit = defineEmits(['update:modelValue', 'changed', 'pick'])
+const emit = defineEmits(['update:modelValue', 'changed', 'pick', 'pick-ship'])
 /** 勾选的项目行(带入当前单据用) */
 const picked = ref([])
 const itemTable = ref(null)
@@ -457,31 +457,10 @@ async function applyDefaultShipSelection() {
   for (const r of rows) if (want.has(r.__k)) table.toggleRowSelection(r, true)
 }
 
-/**
- * 出货检验计划来源 → 带入明细。
- * 归一成**标准库条目形状**再 emit('pick'),复用 PanelxList.applyInspItems 的带入链路
- * (判重/写表区/写检查频率/成功话术都只有一份实现,不复制粘贴)。
- */
+// 保留计划原始字段，和工具栏共用同一个追加、判重入口。
 function confirmPickShip() {
   if (!shipPicked.value.length) return
-  emit('pick', shipPicked.value.map((r) => ({
-    项目名称: r['检验项目'] || '',
-    // 类别(**只影响显示分组,不参与取数**):后端把计划表里填了但界面隐藏的「检验内容」
-    // 映射成 表区 / 检验类型;它决定本单明细归到哪一类(组装成品检验单就是明细第一列「检验类型」,
-    // 打印报表也按它归组),故照样带过去 —— 本单没有这一列时 applyInspItems 会自己跳过。
-    // 2026-10-30:「检验内容」这一列库里普遍为空(实测全 NULL)⇒ 回退按检验项目名判
-    // (shipRowType:含 外观/尺寸/重量),否则成品明细的「检验类型」会落成「检验项目」这种占位值。
-    // ⚠ 2026-11-22 起**取哪几行**改由「检查频率」决定(表观=1%、功能=1PCS,见 shipPlanDefaults.js),
-    //   这里判类别与取数无关,只补那一格分组文字。
-    检验内容: r['表区'] || shipRowType(r) || '',
-    检验标准: r['检验要求'] || '',
-    检验方法: r['检验方法'] || '',
-    检查频率: r['检查频率'] || '',
-    不合格应对措施: r['不合格应对措施'] || '',
-    检验仪器: r['检验仪器'] || '',
-    备注: r['备注'] || '',
-    来源: '出货检验计划',
-  })))
+  emit('pick-ship', shipPicked.value, shipMeta.value.planNo, shipRows.value.length)
   emit('update:modelValue', false)
 }
 

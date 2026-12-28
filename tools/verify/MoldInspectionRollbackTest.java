@@ -4,6 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yinjia.mes.config.DataSourceRouter;
 import com.yinjia.mes.controller.MoldInspectionController;
 import com.yinjia.mes.controller.QcFirstInspController;
+import com.yinjia.mes.controller.PxController;
+import jakarta.servlet.http.HttpServletRequest;
+import java.lang.reflect.Proxy;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.beans.factory.config.YamlPropertiesFactoryBean;
 import org.springframework.context.annotation.*;
 import org.springframework.core.io.ClassPathResource;
@@ -13,6 +18,8 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -28,9 +35,9 @@ import java.util.UUID;
  * 默认只跑纯函数。传 --rollback-test-db 才连本机测试库，独立工单和单据在一个外层事务内回滚。
  */
 @Configuration
-@EnableTransactionManagement
+@EnableTransactionManagement(proxyTargetClass = true)
 @ComponentScan(basePackages = {"com.yinjia.mes.service", "com.yinjia.mes.panel"}, lazyInit = true)
-@Import({MoldInspectionController.class, QcFirstInspController.class})
+@Import({MoldInspectionController.class, QcFirstInspController.class, PxController.class})
 public class MoldInspectionRollbackTest {
     @Bean DataSource dataSource() {
         var yaml = new YamlPropertiesFactoryBean();
@@ -45,6 +52,7 @@ public class MoldInspectionRollbackTest {
     @Bean JdbcTemplate jdbc(DataSource source) { return new JdbcTemplate(source); }
     @Bean DataSourceTransactionManager txManager(DataSource source) { return new DataSourceTransactionManager(source); }
     @Bean ObjectMapper json() { return new ObjectMapper(); }
+    @Bean PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
 
     static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
@@ -116,6 +124,7 @@ public class MoldInspectionRollbackTest {
                            (SELECT COUNT(*) FROM qc_first_insp_head) firstHead, (SELECT COUNT(*) FROM qc_first_insp_detail) firstRows,
                            (SELECT COUNT(*) FROM qc_line_patrol_head) patrolHead, (SELECT COUNT(*) FROM qc_line_patrol_detail) patrolRows,
                            (SELECT COUNT(*) FROM yj_doc_status) statuses, (SELECT COUNT(*) FROM yj_form_approval) approvals,
+                           (SELECT COUNT(*) FROM yj_message) messages, (SELECT COUNT(*) FROM yj_usage_log) usageRows,
                            (SELECT COUNT(*) FROM s_allno) numbers, (SELECT COUNT(*) FROM form_flow_link) links
                     """;
             var before = jdbc.queryForMap(counts);
@@ -124,10 +133,11 @@ public class MoldInspectionRollbackTest {
                     status.setRollbackOnly();
                     exercise(jdbc, code, requestId, ctx.getBean(MoldInspectionController.class),
                             ctx.getBean(QcFirstInspController.class), ctx.getBean(FirstInspectionService.class),
-                            ctx.getBean(WorkOrderInspDraftService.class), ctx.getBean(ButtonService.class));
+                            ctx.getBean(WorkOrderInspDraftService.class), ctx.getBean(ButtonService.class),
+                            ctx.getBean(PxController.class));
                 });
             } finally {
-                check(before.equals(jdbc.queryForMap(counts)), "13 表计数与测试前一致");
+                check(before.equals(jdbc.queryForMap(counts)), "15 表计数与测试前一致");
                 check(0 == jdbc.queryForObject("""
                         SELECT (SELECT COUNT(*) FROM dbo.plang WHERE dm=?)
                              + (SELECT COUNT(*) FROM dbo.rd_mold_proc_head WHERE 单据编号=?)
@@ -148,7 +158,7 @@ public class MoldInspectionRollbackTest {
 
     static void exercise(JdbcTemplate db, String code, String id, MoldInspectionController api,
                          QcFirstInspController firstApi, FirstInspectionService first, WorkOrderInspDraftService drafts,
-                         ButtonService buttons) {
+                         ButtonService buttons, PxController px) {
         LocalDate date = LocalDate.now();
         String wo = "GD-" + code;
         for (int i = 1; i <= 3; i++) {
@@ -188,23 +198,37 @@ public class MoldInspectionRollbackTest {
         check("示例管理人".equals(auto.get("表单管理人")) && "35×10×121".equals(auto.get("规格型号"))
                 && "保密".equals(auto.get("密级")) && "银嘉内部".equals(auto.get("使用范围"))
                 && code.equals(auto.get("产品编码")), "自动首件保留关联编码，按工艺带入表头");
-        var result = first.fromLine(wo, 2, code);
+        var result = first.fromLine(wo, 2, code, "");
         String no = (String) result.get("编号");
-        check(no.equals(first.fromLine(wo, 2, code).get("编号")), "手工首件同一行当天防重");
+        check(no.equals(first.fromLine(wo, 2, code, null).get("编号")), "旧客户端仍打开当天已有首件");
         var std = db.queryForObject("SELECT 标准 FROM dbo.qc_first_insp_detail WHERE 单据编号=? AND 行类型=N'标准' AND 检验列='weight'",
                 String.class, no);
         check(std.equals(option.get("重量标准1")), "手工首件与巡线脱模重量一致");
-        check(Integer.valueOf(2).equals(firstApi.woLines(code, 1, 20).getData().get("totalSize")), "桌面排除当天已开首件");
+        check(Integer.valueOf(3).equals(firstApi.woLines(code, 1, 20).getData().get("totalSize")), "桌面保留当天已开首件的工单行");
         var phone = api.woLines("QC_FIRST_INSP", code, null, "", "", 1, 20).getData();
         var lines = (List<?>) phone.get("list");
         check(lines.size() == 3 && no.equals(((Map<?, ?>) lines.get(1)).get("已有单号"))
                 && auto.get("单据编号").equals(((Map<?, ?>) lines.getFirst()).get("历史单号")), "手机可打开今天和历史记录");
+        String second = (String) first.fromLine(wo, 2, code, no).get("编号");
+        check(!no.equals(second) && !second.isBlank(), "同一天同一工单行可以另开独立首件");
+        blocked(IllegalStateException.class, () -> first.fromLine(wo, 2, code, no), "重复另开请求不产生第三张首件");
+        check(second.equals(first.fromLine(wo, 2, code, null).get("编号"))
+                && db.queryForObject("SELECT COUNT(*) FROM qc_first_insp_head WHERE 工单号=? AND 工单行号=2 AND 单据编号 IN (?,?)",
+                Integer.class, wo, no, second) == 2, "两张首件均保留，选择器指向最新单号");
         var form = new LinkedHashMap<String, Object>();
         form.put("单据日期", date.toString());
         form.put("detail", Map.of("items", List.of(Map.of("编号1", option.get("编号1"), "长度实测1", "124", "两液密度", "0.58"))));
         var source = Map.<String, Object>of("工单号", wo, "工单行号", 1, "工艺清单单号", code);
         var request = new MobilePatrolSaveService.Request(id, form, source);
-        var saved = api.firstPatrolSave(request).getData();
+        // 只允许送审本次新建的单。锁定空日，不能把测试库中原有的日单送审。
+        check(PatrolDay.lockDay(db, date).isEmpty(), "巡线测试日没有已有单据");
+        Map<String, Object> saved;
+        try {
+            mobileRequest("/api/qc/mold/firstPatrolSave");
+            saved = api.firstPatrolSave(request).getData();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
         String patrolNo = (String) saved.get("编号");
         var retry = api.firstPatrolSave(request).getData();
         check(Boolean.TRUE.equals(retry.get("已存在")) && patrolNo.equals(retry.get("编号")), "手机巡线断网重试取回原单");
@@ -216,6 +240,7 @@ public class MoldInspectionRollbackTest {
         check("admin".equals(stored.get("asp_user1")) && stored.get("mobile_payload_hash").toString().length()==64
                 && "124".equals(stored.get("长度实测1")) && "0.58".equals(stored.get("两液密度"))
                 && std.equals(stored.get("重量标准1")), "巡线首存账号、回执、实测和标准落库");
+        String reviewed = patrolVersion(px, patrolNo);
         var update = new LinkedHashMap<>(form);
         update.put("编号", patrolNo);
         update.put("detail", Map.of("items", List.of(Map.of("id",stored.get("id"), "编号1", option.get("编号1"), "长度实测1", "124.2"))));
@@ -223,6 +248,7 @@ public class MoldInspectionRollbackTest {
         check(patrolNo.equals(api.firstPatrolSave(request).getData().get("编号"))
                 && "124.2".equals(db.queryForObject("SELECT 长度实测1 FROM dbo.qc_line_patrol_detail"
                 + " WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'", String.class, patrolNo)), "后续面板编辑后重试不覆盖新值");
+        submitPatrol(db, px, patrolNo, reviewed, code);
         patrolWorkshops(db, api, code, date, form);
         var altered = new LinkedHashMap<>(form);
         altered.put("单据日期", date.minusDays(1).toString());
@@ -241,9 +267,70 @@ public class MoldInspectionRollbackTest {
         blocked(AccessDeniedException.class, () -> api.firstPatrolSave(request), "无权限账号不能取回他人回执");
         blocked(AccessDeniedException.class, () -> api.woLines("QC_FIRST_INSP", code, null, "", "", 1, 20),
                 "无权限账号不能查看首件候选");
-        blocked(AccessDeniedException.class, () -> first.fromLine(wo, 2, code), "无权限账号不能通过建单接口取回已有首件");
+        blocked(AccessDeniedException.class, () -> first.fromLine(wo, 2, code, null), "无权限账号不能通过建单接口取回已有首件");
         blocked(AccessDeniedException.class, () -> firstApi.fromMoldProc(code, code), "无权限账号不能直接取工艺标准");
         actor("admin");
+    }
+
+    // 使用真实的控制器和权限服务，仅模拟手机请求上下文。全程复用外层回滚事务。
+    static HttpServletRequest mobileRequest(String path) {
+        var request = (HttpServletRequest) Proxy.newProxyInstance(MoldInspectionRollbackTest.class.getClassLoader(),
+                new Class<?>[]{HttpServletRequest.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getHeader" -> "X-Mobile-Page".equalsIgnoreCase((String) args[0]) ? "MOBILE_LINE_PATROL" : null;
+                    case "getServletPath", "getRequestURI" -> path;
+                    case "getMethod" -> path.endsWith("getFormDescriptor") ? "GET" : "POST";
+                    case "getRemoteAddr" -> "127.0.0.1";
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "equals" -> proxy == args[0];
+                    default -> null;
+                });
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        return request;
+    }
+
+    static String patrolVersion(PxController px, String no) {
+        try {
+            mobileRequest("/api/px/getFormDescriptor");
+            var doc = px.getFormDescriptor("QC_LINE_PATROL", no).getData();
+            var head = (Map<?, ?>) doc.get("data");
+            String version = (String) head.get("巡线版本");
+            check(no.equals(head.get("单据编号")) && "草稿".equals(head.get("单据状态"))
+                    && version != null && version.length() == 64, "手机读取巡线草稿及其版本");
+            return version;
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    static void submitPatrol(JdbcTemplate db, PxController px, String no, String reviewed, String deniedUser) {
+        String current = patrolVersion(px, no);
+        check(!current.equals(reviewed), "电脑修改后巡线版本更新");
+        var request = mobileRequest("/api/px/callButton");
+        try {
+            var form = new LinkedHashMap<String, Object>(Map.of("编号", no, "巡线版本", current));
+            var body = Map.<String, Object>of("panelCode", "QC_LINE_PATROL", "buttonName", "提交审批", "formData", form);
+            actor(deniedUser);
+            blocked(AccessDeniedException.class, () -> px.callButton(body, request), "手机无权限账号不能送审");
+            actor("admin");
+            form.put("巡线版本", reviewed);
+            blocked(IllegalStateException.class, () -> px.callButton(body, request), "手机不能用已过期版本送审");
+            form.put("巡线版本", current);
+            var result = px.callButton(body, request).getData();
+            check("审批中".equals(result.get("单据状态")) && db.queryForObject("""
+                    SELECT COUNT(*) FROM yj_doc_status
+                    WHERE panel_code='QC_LINE_PATROL' AND doc_no=? AND pending='Y' AND pending_by='admin'
+                    """, Integer.class, no) == 1, "手机首存账号用核对后的版本送审，原单进入审批中");
+            blocked(IllegalStateException.class, () -> px.callButton(body, request), "重复提交不再次送审");
+            check(db.queryForObject("""
+                    SELECT COUNT(*) FROM yj_form_approval
+                    WHERE panel_code='QC_LINE_PATROL' AND form_no=? AND action='SUBMIT' AND result='PENDING'
+                    """, Integer.class, no) == 1 && db.queryForObject("""
+                    SELECT COUNT(*) FROM qc_line_patrol_detail WHERE 单据编号=? AND ISNULL(asp_cancel,'N')<>'Y'
+                    """, Integer.class, no) == 1, "同一巡线单仅一条送审留痕，实测行未重复追加");
+        } finally {
+            actor("admin");
+            RequestContextHolder.resetRequestAttributes();
+        }
     }
 
     static void patrolWorkshops(JdbcTemplate db, MoldInspectionController api, String code, LocalDate day,

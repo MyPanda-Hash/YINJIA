@@ -34,6 +34,7 @@ function setup() {
     watch: () => {}, setInterval: fn => { hooks.tick = fn; return 1 }, clearInterval: () => { delete hooks.tick },
   })
   const ui = useScale(ref(true))
+  ui.selectScale('DZ-001')
   hooks.mount()
   async function receive(body, delay = 0) {
     if (!requests.length) hooks.tick()
@@ -168,4 +169,23 @@ test('后台切换与页面停用取消在途请求，迟到响应不能覆盖�
   assert.equal(ui.sample().sampleId, '3')
   ui.hooks.close()
   assert.equal(ui.hooks.visibilitychange, undefined)
+})
+
+test('换秤中止旧请求，忽略迟到或串秤响应，未选时不能取值', async () => {
+  const ui = setup()
+  const old = ui.requests.shift()
+  ui.selectScale('DZ-002')
+  assert.equal(old.options.signal.aborted, true)
+  assert.equal(ui.requests[0].options.params.deviceCode, 'DZ-002')
+  await ui.receive(response())
+  assert.equal(ui.sample(), null)
+  await ui.receive(response({ deviceCode: 'DZ-002', valueNum: 2 }))
+  old.resolve(response())
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(ui.sample().value, 2)
+  await ui.receive(response({ deviceCode: 'DZ-002', status: 'used' }))
+  assert.equal(ui.sample(), null)
+  ui.selectScale('')
+  assert.equal(ui.hooks.tick, undefined)
+  assert.equal(ui.sample(), null)
 })

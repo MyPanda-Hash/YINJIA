@@ -18,7 +18,7 @@
       <div class="mp-actions">
         <el-button v-if="!patrol && (row.已有单号 || row.历史单号)" size="large" :disabled="disabled"
           @click="emit('open',row.已有单号 || row.历史单号)">{{ tt('打开已有首件') }} {{ row.已有单号 || row.历史单号 }}</el-button>
-        <el-button v-if="allowSelect && (patrol || !row.已有单号)" type="primary" size="large"
+        <el-button v-if="allowSelect" type="primary" size="large"
           :disabled="disabled || !row.工艺清单单号" @click="emit('select',row)">{{ tt(patrol ? '选用此产品' : '新建今日首件') }}</el-button>
       </div>
     </article>

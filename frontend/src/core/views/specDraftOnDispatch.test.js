@@ -34,7 +34,7 @@ test('幂等:该产品已有规格书单(任何未作废的单)就不再建', ()
 })
 
 test('真实写入:走「保存为草稿」同一条引擎路径(markSaved=false),不是参照显示', () => {
-  assert.match(buttons, /saveDoc\(specDef, draft, new ArrayList<>\(\), null, user, false, true\)/)
+  assert.match(buttons, /saveDoc\(specDef, draft, materials, null, user, false, true\)/)
   assert.match(buttons, /private String createSpecDraftFromProduct\(String prodInfoNo, String productCode, String user\)/)
 })
 

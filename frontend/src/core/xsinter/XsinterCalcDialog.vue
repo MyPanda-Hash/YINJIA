@@ -11,7 +11,8 @@
     T205-X冰箱炭棒-26102901.xlsx 的缓存值）。本组件只做「输入收集 → 显示 → 填入」，
     **不写任何公式** —— 公式散在模板里就没人测得住。
 
-  【为什么不落库输入参数】
+  【本单参数与纸面分开保存】
+    「保存本单参数」单独保存本单输入快照，「填入单据」才更新纸面。
     与既有配方计算器同口径：设计添加量/比例/含量这类**结果**落明细表（历史单据要能追），
     折算系数/修正长度/密度上下限这类**参数**落单头（重算/复核要用）；
     一次性试算的中间量（体积、折算重量）只在弹窗里显示，不落库。
@@ -37,6 +38,16 @@
     destroy-on-close
     @update:model-value="(v) => emit('update:modelValue', v)"
   >
+    <template #header>
+      <div class="xc-heading">
+        <span class="el-dialog__title">{{ tt('X烧结配方计算') }}</span>
+        <el-button size="small" type="primary" :disabled="busy || previous === undefined" :loading="saving" @click="saveParams">{{ tt('保存本单参数') }}</el-button>
+        <span v-if="tip">{{ tip }}</span>
+      </div>
+      <small>{{ tt('「保存本单参数」保存本次输入，下次打开本单自动恢复。要更新纸面结果，请点「填入单据」后保存单据。') }}</small>
+      <el-alert v-if="readFailed" type="error" :closable="false" :title="tt('本单参数读取失败，已暂停参数保存。请重新打开配方计算。')" />
+    </template>
+    <div v-loading="busy" :inert="busy">
     <!-- ── 输入参数 ── -->
     <div class="xc-sec">{{ tt('一、输入参数') }}</div>
     <!-- ⚠ 表头必须显示（2026-10-30 用户口径「不太清楚每个代表什么，麻烦按我那个标识清楚」）：
@@ -213,15 +224,19 @@
       <template #title>{{ tt('还不能计算，请先补全：') }}{{ probs.join('；') }}</template>
     </el-alert>
 
+    </div>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">{{ tt('取消') }}</el-button>
-      <el-button type="primary" :disabled="probs.length > 0" @click="apply">{{ tt('填入单据') }}</el-button>
+      <el-button type="primary" :disabled="busy || probs.length > 0" @click="apply">{{ tt('填入单据') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
 import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { readRecipeInputs, saveRecipeInputs } from '../mold/recipeInputs.js'
+import { HEAD_MAP, inputUrl, sheetForm, sheetSlots, decodeInputs, encodeInputs, validRecipeNumbers } from './recipeInputs.js'
 import { tt } from '@/i18n'
 import request from '@/core/request'
 import { invRowsOf } from '@/core/panel/invCarry'
@@ -241,24 +256,7 @@ const props = defineProps({
 })
 const emit = defineEmits(['update:modelValue', 'applied'])
 
-const INPUT_KEYS = [
-  'rodOuter', 'rodInner', 'shipLength', 'dieOutlet', 'rodDiameter',
-  'granuleFactor', 'lengthFix', 'densLow', 'densHigh',
-]
-/** 表单键 → 单据头的字段 label（顺序即回填顺序） */
-const HEAD_MAP = {
-  rodOuter: '炭棒外径', rodInner: '炭棒内径', shipLength: '炭棒出货长度',
-  dieOutlet: '模具出料口内径', rodDiameter: '中心杆外径',
-  granuleFactor: '颗粒物料折算系数', lengthFix: '成型修正长度参数mm',
-  densLow: '密度参数下限', densHigh: '密度参数上限',
-}
-const DEFAULTS = { granuleFactor: '0.65', lengthFix: '0.5', densLow: '0.55', densHigh: '0.64' }
-
-const form = reactive({
-  rodOuter: '', rodInner: '', shipLength: '', dieOutlet: '', rodDiameter: '',
-  granuleFactor: DEFAULTS.granuleFactor, lengthFix: DEFAULTS.lengthFix,
-  densLow: DEFAULTS.densLow, densHigh: DEFAULTS.densHigh,
-})
+const form = reactive(sheetForm({}))
 
 const lines = ref(ROW_KINDS.map((kind) => ({ kind, code: '', name: '', design: '', options: [], loading: false })))
 
@@ -272,7 +270,9 @@ const input = computed(() => ({
   designs: engineDesignsOf(lines.value),
 }))
 const calc = computed(() => computeXsinter(input.value))
-const probs = computed(() => problemsOf(input.value))
+const invalidNumbers = computed(() => !validRecipeNumbers(form, lines.value))
+const numberHint = () => tt('请检查输入参数和设计添加量的数字格式，颗粒料请填写克数。')
+const probs = computed(() => invalidNumbers.value ? [numberHint()] : problemsOf(input.value).map(msg => tt(msg)))
 
 /**
  * 数值落库格式（2026-11-17 用户口径，Excel #10「各项数值的小数位数错误」）。
@@ -312,36 +312,72 @@ const fmt = (v, kind = 'plain') => {
  * 2026-11-05 报障：颗粒料那格显示 "9 g"、并被当成比例乘总重，导致含量 722 与比例合计 10。
  */
 function ratioText(actual) {
-  return fmt(percentOf(actual))
+  const value = fmt(percentOf(actual))
+  return value ? value + '%' : ''
 }
 
-/** 打开时把单据头/已有行带进来（每次打开都重算，避免残留上一次的试算） */
-watch(() => props.modelValue, (open) => {
+const docNo = computed(() => String(props.head?.单据编号 || props.head?.编号 || '').trim())
+const previous = ref()
+const loading = ref(false)
+const saving = ref(false)
+const busy = computed(() => loading.value || saving.value)
+const readFailed = ref(false)
+const tip = ref('')
+let session = 0
+
+function initLines(rows) {
+  lines.value = ROW_KINDS.map((kind, i) => ({
+    kind, ...rows[i], all: [], optionsLoaded: false, loading: false, query: '', page: 1,
+  }))
+}
+
+watch([() => props.modelValue, docNo], async ([open, no]) => {
+  const current = ++session
   if (!open) return
-  const h = props.head || {}
-  for (const k of INPUT_KEYS) {
-    const fromHead = h[HEAD_MAP[k]]
-    if (fromHead !== undefined && fromHead !== null && String(fromHead).trim() !== '') form[k] = String(fromHead)
-    else if (!form[k]) form[k] = DEFAULTS[k] || ''
-  }
-  // 已有配方表行按「序号」对位回填；不足 10 行时保留空行
-  const exist = [...(props.rows || [])].sort((a, b) => Number(a['序号'] || 0) - Number(b['序号'] || 0))
-  lines.value = ROW_KINDS.map((kind, i) => {
-    const r = exist[i] || {}
-    return {
-      kind: String(r['物料种类'] || kind),
-      code: String(r['物料编号'] || ''),
-      name: String(r['物料名称'] || ''),
-      design: String(r['设计添加量'] ?? ''),
-      // 候选列表：optionsLoaded 与 all 分开记 —— 空类别也是"加载过"，否则每次聚焦都重拉一遍；
-      // all 存**全量**（不封顶），query/page 是这行的搜索词与页码（翻页见 shownOptions）
-      all: [], optionsLoaded: false, loading: false, query: '', page: 1,
-    }
-  })
-  // 预热物料候选。必须放到下一个 tick：本 watch 是 immediate，此刻下面那些
-  // `const invKindRows / kindPending` 还没初始化（TDZ），同步调 ensureKindRows 会直接 ReferenceError。
+  previous.value = undefined
+  tip.value = no ? '' : tt('取得单据编号后可保存本单参数')
+  readFailed.value = saving.value = loading.value = false
+  Object.assign(form, sheetForm(props.head))
+  initLines(sheetSlots(props.rows))
   nextTick(prefetchRowOptions)
+  if (!no) return
+  loading.value = true
+  try {
+    const content = await readRecipeInputs(request, no, inputUrl)
+    if (session !== current) return
+    if (content !== null) {
+      const saved = decodeInputs(content)
+      Object.assign(form, saved.form)
+      initLines(saved.rows)
+      tip.value = tt('已载入本单上次保存的参数')
+    }
+    previous.value = content
+  } catch {
+    if (session === current) readFailed.value = true
+  } finally {
+    if (session === current) loading.value = false
+  }
 }, { immediate: true })
+
+async function saveParams() {
+  if (busy.value || previous.value === undefined) return
+  if (invalidNumbers.value) return ElMessage.warning(numberHint())
+  const current = session
+  saving.value = true
+  try {
+    const content = encodeInputs(form, lines.value)
+    const stored = await saveRecipeInputs(request, docNo.value, content, previous.value, inputUrl)
+    if (session !== current) return
+    previous.value = stored
+    tip.value = tt('已保存本单参数')
+    ElMessage.success(tip.value)
+  } catch (err) {
+    if (session === current) ElMessage.error(err?.response?.status === 409
+      ? tt('单据或参数已变化，请重新打开并核对。') : tt('未能确认本单参数已保存，请重新打开核对。'))
+  } finally {
+    if (session === current) saving.value = false
+  }
+}
 
 // ── 按料位预筛商品档案（物料编号下拉）────────────────────────────────────
 // 与成型工艺清单的配方计算器同一套后端接口与判据（RecipeCalcDialog.ensureKindRows）：
@@ -466,6 +502,8 @@ function apply() {
   if (probs.value.length) return
   const c = calc.value
   const head = {
+    [HEAD_MAP.rodOuter]: form.rodOuter,
+    [HEAD_MAP.rodInner]: form.rodInner,
     [HEAD_MAP.dieOutlet]: form.dieOutlet,
     [HEAD_MAP.rodDiameter]: form.rodDiameter,
     [HEAD_MAP.granuleFactor]: form.granuleFactor,
@@ -519,6 +557,7 @@ function apply() {
 </script>
 
 <style scoped>
+.xc-heading { display: flex; gap: 12px; align-items: center; }
 .xc-sec {
   font-size: 13px; font-weight: 600; color: #303133;
   margin: 14px 0 6px;

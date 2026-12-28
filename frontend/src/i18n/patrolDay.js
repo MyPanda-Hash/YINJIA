@@ -1,4 +1,6 @@
 export const patrolDayEn = {
+  '已核对全部巡线记录，确认提交整单审批？': 'Have you reviewed all entries? Submit the entire inspection for approval?',
+  '巡线单状态或内容已变化，请刷新后核对': 'The inspection status or content changed. Refresh and review it.',
   '已打开当天巡线单': 'Opened the existing inspection for today',
   '巡线单已有记录，已保留': 'The inspection already has entries and was kept.',
   '巡线单已更新，请刷新并核对全部记录后重新提交': 'The inspection changed. Refresh and review all entries before submitting again.',
@@ -13,6 +15,8 @@ export const patrolDayEn = {
 }
 
 export const patrolDayJa = {
+  '已核对全部巡线记录，确认提交整单审批？': '巡回記録をすべて確認しましたか？検査票全体を承認申請しますか？',
+  '巡线单状态或内容已变化，请刷新后核对': '巡回検査票の状態または内容が変更されました。更新して確認してください。',
   '已打开当天巡线单': '本日の巡回検査票を開きました',
   '巡线单已有记录，已保留': '記録があるため巡回検査票を残しました。',
   '巡线单已更新，请刷新并核对全部记录后重新提交': '巡回検査票が更新されました。再読み込みし、全記録を確認してから再提出してください。',

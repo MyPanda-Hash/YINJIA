@@ -1,3 +1,5 @@
+import { patrolPanel, patrolSubmission } from '../../core/qc/patrolDay.js'
+import { canPanelDo } from '../../core/auth/panelAccess.js'
 import { parseWorkOrderCode } from '../../business/scanCode.js'
 import { columnsOf, isFillableCell } from '../../core/qc/firstInspCols.js'
 import { patrolRow, patrolValues } from '../../core/qc/moldStandards.js'
@@ -26,4 +28,17 @@ export function newPatrol(order, day, inspector) {
 
 export function hasReading(row) {
   return patrolValues.some(key => String(row?.[key] ?? '').trim())
+}
+
+export function canSubmitPatrol(user, page, head) {
+  const canWrite = code => canPanelDo(user, code, 'add') || canPanelDo(user, code, 'modify')
+  return !!head?.单据编号 && head.单据状态 === '草稿' && canWrite(page) && canWrite(patrolPanel)
+}
+
+// 只提交核对过的整单版本。不要再追加录入行，也不要在提交前悄悄重取新版。
+export function patrolSubmitBody(head) {
+  const no = head.单据编号
+  const action = patrolSubmission(patrolPanel, '提交审批', no)
+  action.capture({编号:no, 巡线版本:head.巡线版本})
+  return {panelCode:patrolPanel, buttonName:'提交审批', formData:{编号:no, ...action.fields(patrolPanel,no)}}
 }

@@ -46,7 +46,11 @@ public class QcReportQuantityRollbackTest {
             check(service.syncFromInspection(no,"test")==2 && signed.equals(db.queryForList(snapshot,no)),
                     "报告先审核，检验单后填135和48，保存保留报告和处理单号");
             String pi = "PI-"+key;
-            db.update("INSERT INTO bd_purchase_in (单据编号) VALUES (?)",pi);
+            // 部分本机测试账套没有采购入库表头的默认值。
+            db.update("""
+                    INSERT INTO bd_purchase_in (单据编号,单据日期,业务类型,币种,汇率,供应商)
+                    VALUES (?,CONVERT(date,GETDATE()),N'采购入库',N'人民币',1,?)
+                    """, pi, SelfPurchase.CODE);
             db.update("UPDATE qc_insp_detail SET 入库单号=? WHERE 单据编号=?",pi,no);
             service.syncPurchaseIn(no,"test");
             check(signed.equals(db.queryForList(snapshot,no)) && db.queryForObject(

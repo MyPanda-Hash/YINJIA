@@ -75,8 +75,19 @@ final class ApprovalInbox {
         return groups;
     }
 
-    List<String> recipients(String panel, String submitter, boolean approval) {
-        return groups(Set.of(panel)).get(panel).reviewers(submitter, approval);
+    // 产品负责人存姓名。只认本单唯一启用账号，空白、重名和停用均不猜人。
+    private static final String PRODUCT_OWNER = """
+            SELECT CASE WHEN COUNT(*)=1 THEN MAX(u.username) END
+              FROM rd_prod_info_head h JOIN yj_user u ON u.real_name=NULLIF(LTRIM(RTRIM(h.责任人)),N'')
+             WHERE h.单据编号=%s AND ISNULL(h.asp_cancel,'N')<>'Y'
+               AND ISNULL(u.enabled,1)=1 AND ISNULL(u.asp_cancel,'N')<>'Y'
+            """;
+
+    List<String> recipients(String panel, String no, String submitter, boolean approval) {
+        Group group = groups(Set.of(panel)).get(panel);
+        String owner = "RD_PROD_INFO".equals(panel) && group.configured.isEmpty()
+                ? jdbc.queryForObject(PRODUCT_OWNER.formatted("?"), String.class, no) : null;
+        return group.reviewers(submitter, approval, owner);
     }
 
     List<Task> tasks(String user) {
@@ -85,6 +96,7 @@ final class ApprovalInbox {
                 SELECT panel_code, doc_no, pending, pending_by, pending_at, approve_node, l2_approver,
                        modify_state, modify_req_by, modify_req_at, deleting, delete_req_by, delete_req_at,
                        canceled, stopped, erp_close_state, update_at,
+                       CASE WHEN s.panel_code='RD_PROD_INFO' THEN (%s) END AS product_owner,
                        (SELECT RTRIM(t.state) FROM yj_plan_term t WHERE s.panel_code='RD_PLAN'
                           AND t.panel_code=s.panel_code AND t.doc_no=s.doc_no) AS term_state,
                        CASE WHEN s.panel_code='RD_CHANGE' AND EXISTS (SELECT 1 FROM yj_form_approval a
@@ -94,7 +106,7 @@ final class ApprovalInbox {
                  WHERE (pending='Y' OR modify_state='R' OR deleting='Y')
                    AND ISNULL(canceled,'N')<>'Y' AND ISNULL(stopped,'N')<>'Y'
                  ORDER BY update_at DESC, id DESC
-                """);
+                """.formatted(PRODUCT_OWNER.formatted("s.doc_no")));
         Set<String> panels = new LinkedHashSet<>();
         for (var row : rows) panels.add((String) row.get("panel_code"));
         var groups = groups(panels);
@@ -142,18 +154,21 @@ final class ApprovalInbox {
                     && !"RD_PROD_INFO".equals(panel) && !"RD_SAMPLE_EXT".equals(panel));
         }
 
-        /** 点名优先。没有指定人时分给有实际审批权的账号，只在无人可办时提醒管理员。 */
-        List<String> reviewers(String submitter, boolean approval) {
+        /** 明确配置优先，产品信息表可由本单负责人接收。未点名不群发、不转管理员。 */
+        List<String> reviewers(String submitter, boolean approval, String owner) {
+            List<String> targets = configured;
+            if (targets.isEmpty()) {
+                if (!"RD_PROD_INFO".equals(panel) || owner == null || owner.isBlank()) return List.of();
+                targets = List.of(owner);
+            }
             List<String> out = new ArrayList<>();
             for (String user : reviewers) {
-                if (!configured.isEmpty() && !has(configured, user)) continue;
+                if (!has(targets, user)) continue;
                 if (AccountIdentity.same(user, submitter) && (!approval || !mayReviewOwn(user))) continue;
                 out.add(user);
             }
-            if (configured.isEmpty() && !out.isEmpty()) return out;
             for (String admin : admins) {
-                if (!configured.isEmpty() && !has(configured, admin)) continue;
-                if (!AccountIdentity.same(admin, submitter) || approval) out.add(admin);
+                if (has(targets, admin) && (!AccountIdentity.same(admin, submitter) || approval)) out.add(admin);
             }
             return out;
         }
@@ -182,7 +197,7 @@ final class ApprovalInbox {
                     if (!AccountIdentity.same((String) row.get("l2_approver"), user)
                             || !(has(visible, user) || has(admins, user))) return null;
                 }
-            } else if (!has(reviewers(submitter, "pending".equals(kind)), user)) return null;
+            } else if (!has(reviewers(submitter, "pending".equals(kind), (String) row.get("product_owner")), user)) return null;
             return new Task(panel, (String) row.get("doc_no"), kind, label, submitter,
                     (Timestamp) row.get(row.get(at) == null ? "update_at" : at));
         }

@@ -6,7 +6,7 @@
        报告头/条件区/数据表竖线全页对齐;数据键=字段 label(中文)
        特例块:碱性原水水质条 / 浸泡安全(浸泡液用量+仪器检出限) / 矿化(4 指标块+散点图)
        ═══════════════════════════════════════════════════════════════════ -->
-  <div ref="rootEl" class="record-sheet rsp-sheet" :class="{ 'rs-align-center': cfg.cellAlign === 'center' }">
+  <div ref="rootEl" class="record-sheet rsp-sheet" :class="{ 'rs-align-center': cfg.cellAlign === 'center', 'rs-xsinter': panelCode === 'RD_X_SINTER' }">
     <!-- ═══ 页签(规格书多页结构:封面/修订与范围/检验要求/关键物料/包装运输) ═══ -->
     <div v-if="pageList.length" class="rsp-pages">
       <div
@@ -293,6 +293,9 @@
             <span>{{ tt(sec.bar) }}</span>
             <button v-if="sec.assemblyPick && editable" type="button" class="rs-tool no-print"
                     @click.stop="assembly.commit(true)">{{ tt('带入组装清单') }}</button>
+            <button v-if="editable && panelCode === 'RD_SPEC_DOC' && sec.bar === '1.关键物料列表' && head?.产品编号 && !hasSpecMaterials(items)"
+                    type="button" class="rs-tool no-print" :disabled="bomLoading"
+                    @click.stop="carryBomFromProdBom()">{{ tt('从产品信息表带入 BOM') }}</button>
             <!-- 从商品引用:本节后面紧跟的表要它时挂在本节标题行上(2026-09-20 引入,
                  2026-10-21 起数据源由 WLBOM 物料清单改为**商品档案**)
                  —— 规格书第 4 页「1.关键物料列表」那张表**故意没有 bar 行**(标题由本节出),
@@ -407,7 +410,9 @@
                   </el-select>
                 </div>
               </td>
-              <td v-else class="rs-td" :class="{ 'rs-focus': isFocus(c.key) }" :colspan="c.span || 1" :rowspan="c.rowspan || 1">
+              <td v-else class="rs-td" :class="{ 'rs-focus': isFocus(c.key), 'rs-stacked-ref': c.stackedRef, 'rs-fit-spec': c.fitSpec }"
+                  :style="c.fitSpec || c.stackedRef ? { '--spec-chars': Math.max(1, String(head[c.key] ?? '').length) } : null"
+                  :colspan="c.span || 1" :rowspan="c.rowspan || 1">
                 <div v-if="editable && isRefKey(c.key)" class="rs-ref-ctl" :title="tt('点击选择')" @click="openProdRef(c.key)">
                   <span class="rs-ref-text">{{ head[c.key] || tt('点击选择') }}</span>
                   <span v-if="devStatus && devKey === c.key" class="rs-dev-badge" :class="devStatus === '已开发' ? 'done' : 'none'">{{ tt(devStatus) }}</span>
@@ -944,6 +949,11 @@
                      现在是会被截断」——原来这里是单行 el-input,长文本横向溢出被格子切掉)。
                      现在:area 声明 → 多行编辑域(minRows 2);其余文本列 → autosize textarea 起步 1 行、
                      随内容长高,长值不再被截断。需要严格单行的列(编码/短代号)写 singleLine:true 保持原样。 -->
+                <div v-else-if="c.percentUnit && cellEditable(dt, row, c)" class="rs-percent">
+                  <el-input :model-value="percentValue(row[c.key])" size="small" class="rs-c-in"
+                            @update:model-value="v => { row[c.key] = percentValue(v); emit('dirty') }" />
+                  <span v-if="percentValue(row[c.key])">%</span>
+                </div>
                 <el-input
                   v-else-if="cellEditable(dt, row, c) && c.singleLine"
                   v-model="row[c.key]"
@@ -1016,7 +1026,7 @@
             </tr>
           </tbody>
         </table>
-        <div v-if="editable && !dt.fixedRows" class="rs-add" :style="{ width: (effPlain ? plainW(dt) : (dtOwnsWidth(dt) ? dtTableW(dt) : gridW)) + 'px' }" @click="addRow(dt)">＋ {{ tt('新增数据记录行') }}</div>
+        <div v-if="editable && !dt.fixedRows" class="rs-add" :class="{ 'no-print': panelCode === 'RD_X_SINTER' }" :style="{ width: (effPlain ? plainW(dt) : (dtOwnsWidth(dt) ? dtTableW(dt) : gridW)) + 'px' }" @click="addRow(dt)">＋ {{ tt('新增数据记录行') }}</div>
       </div>
       <!-- 矿化:Excel 原表右侧 4 张散点图(RO出水/浸泡30min/煮沸晾凉 × 累计流量) -->
       <div v-if="dt.charts" class="rsp-chart">
@@ -1979,11 +1989,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Document } from '@element-plus/icons-vue'
 import request from '@/core/request'
 import { recordSheetConfigs } from './recordSheetConfigs'
-import { buildCoverPatch } from './prodPickCarry.js'
+import { buildCoverPatch, hasSpecMaterials, productBomRows, replaceSpecMaterials } from './prodPickCarry.js'
 import { useProductAssembly } from '@core/rd/useProductAssembly.js'
 import { pageOfKeyIn, pageOfLabelIn } from './recordSheetFocus'
 import { signoffPaperText } from '@core/panel/paperSignoff.js'
-import { productCodeWithSuffix, rawProductCode } from '@core/panel/productCodeSuffix.js'
+import { rawProductCode } from '@core/panel/productCodeSuffix.js'
 import { sectionLibText } from './sectionLibText'
 // 动态样品列判定（样品N 由「样品数」驱动）：字段编辑里只允许改别名、不许隐藏
 import { isDynamicSampleKey } from '@core/sheet/sampleCols.js'
@@ -1995,6 +2005,7 @@ import { parseLayout, SPIKE_LINK_KEYS } from '@/core/panel/spikeWaterLayout.js'
 import StdLibTemplateManager from './StdLibTemplateManager.vue'
 import { sumKeepScale } from '@/core/panel/sumTotals'
 import { groupRows, stampGroup, groupValues } from '@/core/panel/recordGroup'
+import { planCellValue } from '@/core/insp/inspectionPlan'
 import { specCarryFailure, specDrift, specCarryRequest, specNotApprovedTip, specDriftEnabled, headFromSpecDetail, specCarryRows, detailRowsOf, slashFillHead } from '@/core/insp/specCarry'
 import { mergeExtCols } from '@core/panel/extCols.js'
 import RecordBasicInfo from './RecordBasicInfo.vue'
@@ -2016,6 +2027,7 @@ import RecordTypedCell from './RecordTypedCell.vue'
 import { orderedSheetRows, numberSheetRows } from '../panel/sheetRowOrder.js'
 import RecipeCalcDialog from './RecipeCalcDialog.vue'
 // 2026-10-30 X烧结工艺清单的配方计算器:公式体系与 RecipeCalcDialog 不同,独立组件
+import { percentValue } from '@/core/xsinter/recipeInputs.js'
 import XsinterCalcDialog from '@/core/xsinter/XsinterCalcDialog.vue'
 // 只读台账页(委托测试汇总表)的单元格取值:抽成纯函数便于 node --test 直接断言
 import { ledgerCell as ledgerCellOf } from '@/core/panel/ledgerCols'
@@ -2107,6 +2119,14 @@ const emit = defineEmits(['dirty', 'refresh-config', 'open-file'])
 const assembly = useProductAssembly(props, emit)
 
 const cfg = computed(() => recordSheetConfigs[props.panelCode] || null)
+// 历史草稿进入编辑时清理旧前缀。只读单只在 paperCellText 里格式化。
+watch([() => props.panelCode, () => props.editable, () => props.head], ([panel, editable, head]) => {
+  if (panel !== 'RD_INSP_PLAN' || !editable || !head) return
+  for (const key of ['产品整体尺寸', '审核人']) {
+    const value = planCellValue(panel, key, head[key])
+    if (value !== head[key]) head[key] = value
+  }
+}, { immediate: true })
 /** 本面板是不是加标水（表格结构由标准库条目决定，2026-11-06）。
  *  ⚠ 必须声明在 cfg 旁边：模板里多处用它做 v-if，声明在文件后半段时
  *  编译产物里 const 的 TDZ 顺序会让模板首次求值拿到 undefined（实测按钮不出现）。 */
@@ -2200,7 +2220,9 @@ const docStatusNow = computed(() => String(props.head?.['单据状态'] || ''))
  *  ⚠ 只影响**显示**：不往 head 里写值，保存报文与库里的 NULL 都不变（写值会被当成真实数据存下去）。</p>
  */
 function paperCellText(key, value) {
-  const text = signoffPaperText(cfg.value, key, value, docStatusNow.value)
+  // 只读的历史签名以已保存的记录为准，不能用新草稿默认值补签。
+  const display = key === '产品整体尺寸' ? planCellValue(props.panelCode, key, value) : value
+  const text = signoffPaperText(cfg.value, key, display, docStatusNow.value)
   if (String(text ?? '').trim() !== '') return text
   return emptyMark.value
 }
@@ -2282,6 +2304,10 @@ function needsPercentSuffix(c) {
 
 /** 只读态的格文本：数值列补单位（目前只有百分比） */
 function readCellText(c, v) {
+  if (c.percentUnit) {
+    const number = percentValue(v)
+    return number ? number + '%' : ''
+  }
   const text = cellText(cellKind(c), v)
   if (!text) return ''
   if (!needsPercentSuffix(c)) return text
@@ -4162,24 +4188,13 @@ async function onProdRefConfirm(rows) {
   const source = rows?.[0]
   if (!f || !source) return
   const refField = f.refField || f.dataName
-  // 2026-10-27 用户口径(1027系统使用-产品工艺文件问题点待改善 #2):
-  //   「【成型工艺清单页】点击选择产品编号之后,在产品编号后面自动添加 -tb 编号后缀」——
-  //   只对**成型工艺清单的「产品编号」这一格**生效;其它面板、其它参照格保持原样。
-  //
-  // ⚠ 为什么写进值本身而不是只在纸面显示后缀:用户明确说「加在产品编号本身」。
-  //   后果与配套(都已落实,缺一条就会查不到数据):
-  //     ① 本面板的「产品编号」从此是 00011-tb 形态,**下游一律按原始编号查询** ——
-  //        前端三处反查先过 rawProductCode();后端两处 SQL 同时认两种形态
-  //        (FirstInspItems / WorkOrderRecipeService,见两处注释);
-  //     ② 重复点参照时不能叠成 00011-tb-tb ⇒ productCodeWithSuffix 内部先剥一层再拼。
-  //   历史单据(无后缀)不报错:所有读取方都接受两种形态。
-  //
-  // ⚠ 必须显式判 `prodRefKey === '产品编号'`:本面板还有别的**参照**格(生产车间→DEPT 等),
-  //   2026-10-27 起 产品管控类型/外观要求(产品形态)也改成参照 RD_PROD_INFO ——
-  //   不判就会把 `-tb` 拼到「重点产品」「包布」这种值后面,直接写坏数据。
   const isRod = props.panelCode === 'RD_MOLD_PROC' && prodRefKey.value === '产品编号'
   const slots = ['炭棒规格1','炭棒规格2','炭棒规格3']
-  const nextCode = prodRefKey.value === '产品编号' ? productCodeWithSuffix(source[refField], props.panelCode) : ''
+  const nextCode = isRod ? source.炭棒编号 : String(source[refField] ?? '').trim()
+  if (isRod && !nextCode) {
+    ElMessage.warning(tt('请先在产品BOM表中填写以 TB 结尾的炭棒编号'))
+    return
+  }
   const switching = isRod && !!props.head.产品编号 && props.head.产品编号 !== nextCode
   const selectedHead = props.head
   if (switching && slots.some(k => selectedHead[k])) {
@@ -4192,6 +4207,7 @@ async function onProdRefConfirm(rows) {
     ? nextCode
     : (source[refField] ?? '')
   for (const m of f.refMap || []) {
+    if (isRod && (m?.to || m?.from) === '产品编号') continue
     if (props.panelCode === 'RD_MOLD_PROC' && slots.includes(m?.to || m?.from)) continue
     if (m && source[m.from] !== undefined) props.head[m.to || m.from] = source[m.from]
   }
@@ -4218,7 +4234,7 @@ async function onProdRefConfirm(rows) {
   // 「自动填充规格书」:面板块若配了 autoFillSpec 且本次选中的就是它的 fromKey(产品编号),
   // 紧接着按该编号拉规格书内容回填 —— 用户点「确定」后不用再点第二下按钮。
   const afs = cfg.value?.autoFillSpec
-  if (afs && prodRefKey.value === afs.fromKey) autoFillFromSpec(props.head[afs.fromKey], afs)
+  if (afs && prodRefKey.value === afs.fromKey) autoFillFromSpec(isRod ? source[refField] : props.head[afs.fromKey], afs)
 }
 
 /** 该面板承载 autoFillSpec.detail 落点的明细表。
@@ -4331,7 +4347,7 @@ async function autoFillFromSpecInner(code, afs) {
 
   // 表头逐格回填(空值不回填,免得把已录内容清成空白)
   for (const m of afs.head || []) {
-    const v = payload[m.from]
+    const v = planCellValue(props.panelCode, m.to, payload[m.from])
     if (v !== undefined && v !== null && String(v).trim() !== '') props.head[m.to] = String(v)
   }
   // 表头格 ← 规格书**明细**按「检验项目」名匹配(成型工艺清单 检验要求区那四格,见
@@ -5500,62 +5516,43 @@ async function confirmProdPick() {
   await carryBomFromProdBom(row)
 }
 
-/**
- * 规格书「1.关键物料列表」← 产品信息表的 BOM 明细。
- *
- * 数据源 = **产品信息表的 BOM 明细**(rd_prod_info_detail),不是物料清单 —— 用户 2026-10-29 口径:
- * 「从产品信息表的 BOM 明细带,然后产品信息表的BOM明细在产品信息表归档之后,
- *  同时保存到物料清单里面去」。⇒ 两条链是**同源**:产品信息表是权威,BOM 随归档流进物料清单。
- *
- * 覆盖语义 = 用户选的 B:「清空后整表重带」。所以这里先删本表区的行,再整批重建
- * (而不是追加) —— 换成另一个产品编号时不会把上一个产品的料留着。
- *
- * 映射(BOM 明细 → 规格书物料清单列):
- *   物料编码 ← 物料编号 / 物料名称 ← 物料名称 / 规格参数 ← 尺寸规格 / 数量 ← 数量 /
- *   备注 ← (产品信息表 BOM 没有备注列,留空)
- */
+// 选产品时整表重带。旧草稿补带只填空表，不修改封面或已录入的物料。
+const bomLoading = ref(false)
+let bomRequest = 0
 async function carryBomFromProdBom(prodRow) {
-  const dt = (cfg.value?.dataTables || []).find((d) => d.tablesAfterBar === '1.关键物料列表')
-  if (!dt) return
-  const docNo = String(prodRow?.['单据编号'] ?? '').trim()
-  if (!docNo) return
-  let rows = []
+  const head = props.head
+  const code = String(head?.产品编号 ?? '').trim()
+  if (!props.editable || props.panelCode !== 'RD_SPEC_DOC' || !code) return
+  const docNo = String(prodRow?.单据编号 ?? '').trim()
+  const requestId = ++bomRequest
+  bomLoading.value = true
   try {
-    // 取那张产品信息表的**明细行**:单据面板列表接口回的 list 行带 detail.items(与其它链路同款形状)
     const res = await request.post('/px/queryFormDataList', {
-      panelCode: 'RD_PROD_INFO', reference: true, condition: { _devFilePanel: props.panelCode, _docNo: docNo }, pageNo: 1, pageSize: 500,
+      panelCode: 'RD_PROD_INFO', reference: true, pageNo: 1, pageSize: docNo ? 1 : 500,
+      condition: { _devFilePanel: props.panelCode, ...(docNo ? { _exactDocNo: docNo } : { 产品编号: code }) },
     })
-    const hit = (listOfRes(res) || []).find((r) => String(r?.['单据编号'] ?? '').trim() === docNo)
-    const items = hit?.detail?.items || hit?.detail?.children || []
-    rows = Array.isArray(items) ? items : []
+    if (requestId !== bomRequest || props.head !== head || !props.editable ||
+        String(head.产品编号 ?? '').trim() !== code || (!prodRow && hasSpecMaterials(items.value))) return
+    const rows = productBomRows(listOfRes(res), code, docNo)
+    if (!rows) {
+      ElMessage.warning(tt('取产品信息表 BOM 明细失败，关键物料列表未带入'))
+      return
+    }
+    if (!prodRow && !rows.length) {
+      ElMessage.info(tt('该产品信息表还没有 BOM 明细'))
+      return
+    }
+    replaceSpecMaterials(touch(), rows)
+    emit('dirty')
+    if (rows.length) {
+      ElMessage.success(tt('已按产品信息表的 BOM 明细带入 {n} 行关键物料').replace('{n}', String(rows.length)))
+    } else {
+      ElMessage.info(tt('该产品信息表还没有 BOM 明细，关键物料列表已清空'))
+    }
   } catch (e) {
-    ElMessage.warning(tt('取产品信息表 BOM 明细失败，关键物料列表未带入'))
-    return
-  }
-  // 清空后整表重带(B 方案)
-  const cur = rowsOf(dt)
-  cur.splice(0, cur.length)
-  const colKeys = (dt.cols || []).map((c) => c.key)
-  let n = 0
-  for (const r of rows) {
-    const code = String(r['物料编号'] ?? '').trim()
-    if (!code) continue
-    addRow(dt)
-    const list = rowsOf(dt)
-    const row = list[list.length - 1]
-    if (!row) continue
-    if (colKeys.includes('序号')) row['序号'] = String(list.length)
-    if (colKeys.includes('物料编码')) row['物料编码'] = code
-    if (colKeys.includes('物料名称')) row['物料名称'] = String(r['物料名称'] ?? '')
-    if (colKeys.includes('规格参数')) row['规格参数'] = String(r['尺寸规格'] ?? '')
-    if (colKeys.includes('数量')) row['数量'] = String(r['数量'] ?? '')
-    n++
-  }
-  emit('dirty')
-  if (n) {
-    ElMessage.success(tt('已按产品信息表的 BOM 明细带入 {n} 行关键物料').replace('{n}', String(n)))
-  } else {
-    ElMessage.info(tt('该产品信息表还没有 BOM 明细，关键物料列表已清空'))
+    if (requestId === bomRequest && props.head === head) ElMessage.warning(tt('取产品信息表 BOM 明细失败，关键物料列表未带入'))
+  } finally {
+    if (requestId === bomRequest) bomLoading.value = false
   }
 }
 
@@ -5976,6 +5973,15 @@ body.approval-printing .rs-mold-pick { display: none !important; }
   word-break: break-all;
   line-height: 1.7;
 }
+/* 配方页的尺寸一般是短数字，历史整串公差按格内宽度缩放，打印及录入显示同一份值。 */
+.rs-td.rs-fit-spec { padding-inline: 2px; }
+.rs-fit-spec :deep(.el-input__wrapper) { padding-inline: 0; }
+.rsp-sheet .rs-td.rs-fit-spec :deep(.rs-txt),
+.rsp-sheet .rs-td.rs-fit-spec :deep(.el-input__inner) {
+  white-space: nowrap !important;
+  /* 84px 固定格宽，扣除边框和左右留白，按规格中数字、单位与公差符号估宽。 */
+  font-size: min(14px, calc(126px / var(--spec-chars))) !important;
+}
 .rsp-pre {
   display: block;
   min-height: 60px;
@@ -6120,6 +6126,16 @@ body.approval-printing .rs-mold-pick { display: none !important; }
   font-size: 13px;
   color: var(--el-color-primary, #409eff);
 }
+/* X烧结编号独占首行，开发状态放第二行，图标不占用编号宽度。 */
+.rs-stacked-ref .rs-ref-ctl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px; }
+.rs-stacked-ref .rs-ref-text, .rs-stacked-ref :deep(.rs-txt) {
+  white-space: nowrap !important;
+  font-size: min(12.5px, calc(128px / var(--spec-chars))) !important;
+}
+.rs-stacked-ref .rs-dev-badge { grid-area: 2 / 1 / 3 / -1; justify-self: center; }
+.rs-stacked-ref .rs-ref-ico { grid-area: 1 / 2; }
+.rs-percent { display: flex; align-items: center; justify-content: center; }
+.rs-percent .rs-c-in { min-width: 0; }
 /* 产品开发状态角标 */
 .rs-dev-badge {
   flex-shrink: 0;
@@ -7405,6 +7421,10 @@ body.approval-printing .rs-mold-pick { display: none !important; }
 
 <!-- 打印/导出整张文书:只保留文书纸张,隐藏布局菜单/侧栏/其它页面元素 -->
 <style>
+body.approval-printing .rs-xsinter :is(.rs-dev-badge, .rs-add, .rs-td-op, .rs-ref-ico) { display: none !important; }
+@media print {
+  .rs-xsinter :is(.rs-dev-badge, .rs-add, .rs-td-op, .rs-ref-ico) { display: none !important; }
+}
 /* 标准库维护入口:屏幕可见,打印不出现(纸张上不留"标准库"字样) */
 .no-print { }
 /* 0 层:标准库入口(⧉ 标准库维护 / ⌄ 标准库)都是编辑控件,纸张上不留「标准库」字样

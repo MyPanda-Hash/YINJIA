@@ -12,10 +12,12 @@
  * ⚠ 身份键口径：
  *   · 本组件手工「＋新增检验项」造的行带内存 Symbol token（不写进行、不进 JSON、不落库），
  *     连点两次产生的两个空名字行才不会塌成一组；
- *   · 库里读出来的行没有 token ⇒ 按「检验项目」文本分组（同名 = 同一项目，数据模型如此）。
+ *   · 库里读出来的行没有 token ⇒ 按项目、要求和方法分组，同名的外径、内径和长度各占一行。
  *   ⚠ token 用 Symbol 直接挂在行上：经 reactive 代理读照样拿得到；Object.keys/展开/JSON.stringify
  *     都带不走它 ⇒ 不会进"未保存修改"快照、也不会随明细提交给后端。
  */
+
+import { shipRowType } from './shipPlanDefaults.js'
 
 /** 行身份 token（Symbol 键，只存在内存） */
 export const ROW_TOKEN = Symbol('qcProcInspRowToken')
@@ -30,11 +32,43 @@ export function setToken(row, token) {
   if (row && typeof row === 'object' && token) row[ROW_TOKEN] = token
 }
 
-/** 行 → 分组身份：有 token 用 token（手工新增的空名字行），否则按检验项目文本 */
+/** 同一计划项跨批次复用，不能用可重复的序号或项目名独自判重。 */
+export function inspectionKey(row) {
+  const category = row?.检验类型 || row?.表区 || shipRowType(row)
+  return JSON.stringify([category, row?.检验项目, row?.检验要求, row?.检验方法].map((v) => String(v ?? '').trim()))
+}
+
+/** 两个带入入口均只追加尚不存在的明细，保留原有批次、判断和实测值。 */
+export function missingInspections(rows, candidates) {
+  const seen = new Set(rows.map(inspectionKey))
+  return candidates.filter((row) => {
+    const key = inspectionKey(row)
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+/** 改要求的中间值可能恰好与另一项相同，编辑期间须保留原分组边界。 */
+export function editInspection(group, key, value, nextToken) {
+  const token = tokenOf(group.rows[0]) || nextToken()
+  for (const row of group.rows) {
+    setToken(row, token)
+    row[key] = String(value ?? '')
+  }
+}
+
+/** 未录内部批次的旧明细归首列，与草稿首次规范化的写入口径一致。 */
+export function rowAtBatch(group, batch, firstBatch) {
+  const name = String(batch ?? '').trim()
+  const batchOf = (row) => String(row?.内部批次 ?? '').trim()
+  return group.rows.find((r) => batchOf(r) === name)
+    || (name === firstBatch ? group.rows.find((r) => !batchOf(r)) : null) || null
+}
+
 export function groupKeyOf(row) {
   const token = tokenOf(row)
-  if (token) return 't:' + token
-  return 'n:' + String(row?.['检验项目'] ?? '')
+  return token ? 't:' + token : 'n:' + inspectionKey(row)
 }
 
 /**

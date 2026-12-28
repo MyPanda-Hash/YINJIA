@@ -2,6 +2,8 @@ package com.yinjia.mes.controller;
 
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.ButtonService;
+import com.yinjia.mes.service.ProductionInspection;
+import com.yinjia.mes.service.AsmInspItems;
 import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.PanelRegistry;
 import com.yinjia.mes.service.WoInspGateGuard;
@@ -44,7 +46,6 @@ import java.util.Map;
 public class QcProcInspController {
 
     private static final String PANEL = "QC_PROC_INSP";
-    private static final String HEAD_TABLE = "qc_proc_insp_head";
 
     private final JdbcTemplate jdbc;
     private final PanelPermissionService perm;
@@ -101,9 +102,7 @@ public class QcProcInspController {
                         + " ISNULL(p.scx,N'') AS 生产线, ISNULL(p.pl_sl,0) AS 排产数量,"
                         + " ISNULL(p.khdm,N'') AS 客户, ISNULL(p.[工艺路线],N'') AS 工艺路线,"
                         // 该行已有的存活制程检验单(列表上直接标「已建单」,并供幂等提示)
-                        + " ISNULL((SELECT TOP 1 h.[单据编号] FROM dbo." + HEAD_TABLE + " h"
-                        + "          WHERE h.[工单号]=p.pl_no AND h.[工单行号]=p.pl_xc"
-                        + "            AND ISNULL(h.asp_cancel,'N')<>'Y'), N'') AS 已建单号"
+                        + ProductionInspection.selectedNoColumn(PANEL)
                         + " FROM dbo.plang p" + where
                         + " ORDER BY p.pl_no DESC, p.pl_xc"
                         + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
@@ -122,10 +121,9 @@ public class QcProcInspController {
     }
 
     /**
-     * 按生产工单行生成一张制程检验单**草稿**(表头带工单行键,明细留空)。
+     * 按生产工单行生成一张制程检验单**草稿**(表头带工单行键,明细取出货检验计划的 1PCS 项)。
      *
-     * <p>明细恒空:沿用 2026-10-15 口径「检验单自动生成不需要实现明细行的自动填入」,
-     * 检验项目由品质在单上点「取出货检验计划」按产品编码带入。</p>
+     * <p>沿用自动生单的预铺口径，品质仍可点「取出货检验计划」补充缺项。</p>
      *
      * <p>幂等:同一 (工单号,工单行号) 已有存活制程检验单 ⇒ 直接返回那张,不重复建单。</p>
      */
@@ -139,7 +137,7 @@ public class QcProcInspController {
         if (woNo.isEmpty() || xc == null) return ApiResult.error(400, "请先选择生产工单行(工单号 + 工单行号)");
 
         List<Map<String, Object>> lines = jdbc.queryForList(
-                "SELECT TOP 1 p.pl_no, p.pl_xc, ISNULL(p.dm,N'') AS dm, ISNULL(p.mc,N'') AS mc, ISNULL(p.gg,N'') AS gg,"
+                "SELECT TOP 1 p.id AS 行id, p.pl_no, p.pl_xc, ISNULL(p.dm,N'') AS dm, ISNULL(p.mc,N'') AS mc, ISNULL(p.gg,N'') AS gg,"
                         + " ISNULL(p.[批次号],N'') AS lot, ISNULL(p.scx,N'') AS scx,"
                         // 客户名称(2026-12-02 用户口径「新建的出货检验单表头要有客户名称」):
                         //   客户档案 dm_kh 按工单行 khdm 取名;与 QcInspAutoService.PLANG_COLS 同一 JOIN 口径。
@@ -148,9 +146,12 @@ public class QcProcInspController {
                         + " ISNULL(p.khdm,N'') AS khdm, ISNULL(dk.mc,N'') AS khmc"
                         + " FROM dbo.plang p LEFT JOIN dbo.dm_kh dk ON dk.dm = p.khdm"
                         + " WHERE p.pl_no=? AND p.pl_xc=? AND ISNULL(p.asp_cancel,'N')<>'Y'"
-                        + "   AND " + com.yinjia.mes.service.PlangClose.notClosed("p"), woNo, xc);
+                        + "   AND " + com.yinjia.mes.service.PlangClose.notClosed("p") + " ORDER BY p.id DESC", woNo, xc);
         if (lines.isEmpty()) return ApiResult.error(400, "该生产工单行不存在、已作废或已结案：" + woNo + " #" + xc);
         Map<String, Object> line = lines.get(0);
+        long rowId = ((Number) line.get("行id")).longValue();
+        if (!ProductionInspection.lockLine(jdbc, rowId))
+            return ApiResult.error(400, "该生产工单行不存在、已作废或已结案：" + woNo + " #" + xc);
 
         // 门禁(2026-10-19 用户口径「成型完成后的生产工单才能生成检验单」):
         //   前端虽已置灰,这里**再硬校验一次** —— 直连接口/绕过界面同样拦得住。
@@ -159,11 +160,8 @@ public class QcProcInspController {
         if (!d.allowed()) return ApiResult.error(d.code(), d.error());
 
         // 幂等:已有存活单直接返回
-        List<String> exist = jdbc.queryForList(
-                "SELECT TOP 1 [单据编号] FROM dbo." + HEAD_TABLE
-                        + " WHERE [工单号]=? AND [工单行号]=? AND ISNULL(asp_cancel,'N')<>'Y'"
-                        + " ORDER BY id DESC", String.class, woNo, xc);
-        if (!exist.isEmpty()) return ApiResult.ok(created(exist.get(0), true));
+        String existing = ProductionInspection.selectedNo(jdbc, PANEL, rowId);
+        if (!existing.isEmpty()) return ApiResult.ok(created(existing, true));
 
         String today = LocalDate.now().toString();
         Map<String, Object> head = new LinkedHashMap<>();
@@ -192,7 +190,7 @@ public class QcProcInspController {
         // 检验员不在这里预填(2026-10-21 用户口径「默认当前电脑端的用户」):统一由
         // ButtonService.defaultQcInspector 在保存时按**当前登录人姓名**填(空值/历史 system 占位才填);
         // 这里再写账号名会把姓名盖成 username。
-        head.put("detail", Map.of("items", List.of()));
+        head.put("detail", Map.of("items", AsmInspItems.load(jdbc, str(line.get("dm")), "1PCS").rows()));
         Map<String, Object> saved = buttonService.save(registry.panel(PANEL), head, false);
         return ApiResult.ok(created(str(saved.get("编号")), false));
     }

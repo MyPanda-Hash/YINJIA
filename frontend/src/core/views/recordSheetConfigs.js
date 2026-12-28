@@ -476,7 +476,8 @@ const RD_MOLD_FORMULA = {
       { page: 1, label: '使用范围', key: '使用范围', type: 'select' },
       { page: 1, label: '版本号', key: '版本号', type: 'text' },
     ],
-    grid: [76, 45, 82, 64, 39, 39, 39, 110, 48, 48, 91, 58, 41],
+    // 纸宽保持 780。车间留四个汉字，外径、内径、长度各占 84，兼容带公差的旧规格。
+    grid: [72, 45, 74, 56, 84, 84, 84, 104, 48, 48, 32, 26, 23],
     // 横向对齐:报告头三段跨度合计 = 网格列数(13),右缘与 产品基本信息/配方表/配料要求 平齐
     head: { title: 7, infoLabel: 2, infoValue: 4 },
     sections: [
@@ -492,9 +493,9 @@ const RD_MOLD_FORMULA = {
         { grid: [
           { key: '产品编号', span: 2 },
           { key: '产品名称', span: 2 },
-          { key: '炭棒规格1' },
-          { key: '炭棒规格2' },
-          { key: '炭棒规格3' },
+          { key: '炭棒规格1', fitSpec: true },
+          { key: '炭棒规格2', fitSpec: true },
+          { key: '炭棒规格3', fitSpec: true },
           { key: '产品管控类型', type: 'select' },
           { key: '外观要求', type: 'select', span: 2 },
           { key: '生产车间', type: 'select', span: 3 },
@@ -1251,7 +1252,7 @@ export const recordSheetConfigs = {
       { title: '成型工艺清单', grid: [98, 68, 68, 64, 52, 58, 58, 75, 52, 94, 93], showHead: true },
       // 原页 3 的 13 列网格;报告头三段跨度合计 = 13,右缘与 产品基本信息/配方表/配料要求 平齐
       // 页级 docNoStatic 覆盖顶层：这一页是「烧结配方管控清单」= YJ-QR-154（顶层给的是工艺管控清单 146）
-      { title: '成型配方', grid: [76, 45, 82, 64, 39, 39, 39, 110, 48, 48, 91, 58, 41], head: { title: 7, infoLabel: 2, infoValue: 4 }, showHead: true, staticTitle: '炭棒配方管控清单', docNoStatic: 'YJ-QR-154' },
+      { title: '成型配方', grid: RD_MOLD_FORMULA.grid, head: RD_MOLD_FORMULA.head, showHead: true, staticTitle: '炭棒配方管控清单', docNoStatic: 'YJ-QR-154' },
       // 修订记录页不出报告头(设计只有一行居中大标题 + 一行表头,由 dt.pageTitle 出标题)
       { title: '修订记录', headMode: 'report', showHead: false, grid: [98, 68, 68, 64, 52, 58, 58, 75, 52, 94, 93] },
     ],
@@ -1358,6 +1359,7 @@ export const recordSheetConfigs = {
       { label: '密级', key: '密级', type: 'select' },
       { label: '使用范围', key: '使用范围', type: 'select' },
       { label: '版本号', key: '版本号', type: 'text' },
+      { label: '审核人', key: '审核人', type: 'text', readonly: true },
     ],
     grid: [81, 52, 88, 70, 50, 50, 57, 122, 60, 50, 50, 50],
     // 报告头三段跨度 7+2+3 = 12
@@ -1386,7 +1388,7 @@ export const recordSheetConfigs = {
           //   （那边注释写明「只是纸面的字：数据键仍是 产品编号」）。
           //   必须用 产品编号 做键，`autoFillSpec.fromKey` 才选得中它可以带规格书；
           //   元数据里的「炭棒编号」字段保留（编辑面板可填），只是不上这张纸。
-          { key: '产品编号', span: 2 },
+          { key: '产品编号', span: 2, stackedRef: true },
           // 产品名称可能很长（实测「高效除重金属炭棒滤芯 YKRS-200」）——单行 el-input 会截断成
           // 「高效除重金属炭棒滤芯 ＼」（2026-10-30 用户报障「这个没有自动换行」）。
           // 加 area 走多行域(autosize minRows 1)：短名字仍是一行高，长名字自动换行撑高整行。
@@ -1503,15 +1505,15 @@ export const recordSheetConfigs = {
         // ⚠ 列宽合计**必须等于纸面 grid 合计 780**，否则表格比上面的 sections 宽出来一截
         //   （2026-10-30 用户实测：「配方表要和上边的对齐呀，现在上面窄下面宽」——
         //    上一版 70+150+300+315+105+105=1045，比 grid 多 265px）。
-        //   60+130+215+230+72+73 = 780。
+        //   60+130+150+265+90+85 = 780。
         cols: [
           { key: '表区', label: '表区', hiddenCol: true },
           { key: '序号', label: 'No.', w: 60, align: 'center' },
           { key: '物料种类', label: '物料种类', w: 130 },
-          { key: '物料编号', label: '物料编号', w: 215 },
-          { key: '物料名称', label: '物料名称', w: 230 },
-          { key: '添加比例', label: '添加比例%', w: 72 },
-          { key: '单支含量g', label: '单支含量g', w: 73 },
+          { key: '物料编号', label: '物料编号', w: 150 },
+          { key: '物料名称', label: '物料名称', w: 265 },
+          { key: '添加比例', label: '添加比例%', w: 90, percentUnit: true },
+          { key: '单支含量g', label: '单支含量g', w: 85 },
         ],
       },
       {

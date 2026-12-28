@@ -24,7 +24,7 @@ public final class ApprovalInboxTest {
     }
 
     public static void main(String[] args) {
-        var panel = new ApprovalInbox.Group("RD_APPROVAL", ADMINS, List.of());
+        var panel = new ApprovalInbox.Group("RD_APPROVAL", ADMINS, List.of("one", "two", "read", "noReview", "noView"));
         panel.add("one", "view,query,audit", true);
         panel.add("two", "view, audit,selfaudit", true);
         panel.add("read", "view", false);
@@ -51,12 +51,29 @@ public final class ApprovalInboxTest {
         var appointed = new ApprovalInbox.Group("QC_INSP_REC", ADMINS, List.of("ONE"));
         appointed.add("one", "view,audit", true);
         appointed.add("two", "view,audit", true);
-        check(appointed.reviewers("author", true).equals(List.of("one")), "点名配置只通知该审批人");
+        check(appointed.reviewers("author", true, null).equals(List.of("one")), "点名配置只通知该审批人");
         check(appointed.task("two", row("author")) == null, "审批权与待办区分");
-        var lone = new ApprovalInbox.Group("RD_PLAN", ADMINS, List.of());
-        check(lone.task("supervisor", request) != null, "无人可处理才提醒管理员");
-        lone.add("one", "view,audit", true);
-        check(lone.task("one", request) != null, "保留单人审批兜底");
+        var unassigned = new ApprovalInbox.Group("RD_PLAN", ADMINS, List.of());
+        check(unassigned.task("supervisor", request) == null, "无点名不转给管理员");
+        unassigned.add("one", "view,audit", true);
+        check(unassigned.task("one", request) == null, "单一角色也不能代替点名");
+        unassigned.add("two", "view,audit", true);
+        check(unassigned.reviewers("other", true, null).isEmpty(), "未分配不群发");
+        check(unassigned.reviewers("other", false, null).isEmpty(), "未点名的修改删除不群发");
+        var named = new ApprovalInbox.Group("RD_PLAN", ADMINS, List.of("one"));
+        named.add("one", "view,audit", true);
+        check(named.task("one", request) != null, "点名后保留单人自审规则");
+        var owners = new ApprovalInbox.Group("RD_PROD_INFO", ADMINS, List.of());
+        owners.add("one", "view,audit", true);
+        owners.add("two", "view,audit", true);
+        owners.add("read", "view", false);
+        var sheet = row("author");
+        check(owners.task("two", sheet) == null, "未填产品负责人不派单");
+        sheet.put("product_owner", "TWO");
+        check(owners.task("two", sheet) != null && owners.task("one", sheet) == null, "只派给有审批权限的产品负责人");
+        check(owners.reviewers("author", true, "read").isEmpty(), "产品负责人无权审批时不转派");
+        check(owners.reviewers("two", true, "two").isEmpty(), "产品负责人不绕过自审限制");
+        check(appointed.reviewers("author", true, "two").equals(List.of("one")), "配置不被其他字段替代");
         var product = new ApprovalInbox.Group("RD_PROD_INFO", ADMINS, List.of("one"));
         product.add("one", "view,audit", true);
         product.add("chosen", "view", false);

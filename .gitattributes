@@ -23,6 +23,8 @@ tools/migrate-qc-catalog-inspection-suffix-20261225.sql text eol=lf
 tools/migrate-qc-material-test-20261227.sql text eol=lf
 tools/migrate-rd-spike-link-20261227.sql text eol=lf
 tools/migrate-mobile-receipt-20261227.sql text eol=lf
+tools/migrate-qc-self-trial-verdict-20261228.sql text eol=lf
+tools/migrate-x-sinter-recipe-inputs-20261228.sql text eol=lf
 # 两账套登记的原始脚本含混合行尾，禁止 Git 改写。
 tools/migrate-self-report-qty-20261225.sql -text
 

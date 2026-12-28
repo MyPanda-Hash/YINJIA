@@ -5913,3 +5913,9 @@ migrate-rd-spike-link-20261227.sql
 
 # 手机仓库收货确认，生产退料与产成品入库只核量送审
 migrate-mobile-receipt-20261227.sql
+
+# 检验数据记录（自制）独立维护检验结论，增加试产
+migrate-qc-self-trial-verdict-20261228.sql
+
+# X烧结工艺清单独立保存本单配方计算输入
+migrate-x-sinter-recipe-inputs-20261228.sql

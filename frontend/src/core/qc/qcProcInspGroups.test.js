@@ -11,7 +11,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildGroups, isContiguouslyGrouped, groupKeyOf, setToken, tokenOf } from './qcProcInspGroups.js'
+import { buildGroups, editInspection, rowAtBatch, isContiguouslyGrouped, groupKeyOf, setToken, tokenOf } from './qcProcInspGroups.js'
 
 /** 造一行(可带内部批次) */
 const row = (name, batch, extra = {}) => ({ 检验项目: name, 内部批次: batch, ...extra })
@@ -54,7 +54,7 @@ test('④ 不存在 token 时按检验项目文本分组(库里来的行)', () =
   const rows = [row('外观', 'A'), row('外观', 'B')]
   const gs = buildGroups(rows)
   assert.equal(gs.length, 1)
-  assert.equal(gs[0].key, 'n:外观')
+  assert.equal(gs[0].key, groupKeyOf(rows[0]))
   assert.equal(gs[0].rows.length, 2)
 })
 
@@ -70,4 +70,30 @@ test('⑤ 连续性判定:批量顺序(项目1-批1,项目2-批1,项目1-批2)�
   ]
   assert.equal(isContiguouslyGrouped(itemMajor), true)
   assert.equal(isContiguouslyGrouped([]), true)
+})
+
+test('编辑要求时暂时与另一尺寸重名，按原组写穿，不合并其他尺寸的实测值', () => {
+  const rows = ['外径', '内径'].flatMap((检验要求) => ['A', 'B'].map((b) =>
+    row('炭棒尺寸', b, { 检验要求, 检验结果: 检验要求 + b })))
+  let seq = 0
+  const nextToken = () => 'g' + (++seq)
+  editInspection(buildGroups(rows)[0], '检验要求', '内径', nextToken)
+  assert.equal(buildGroups(rows).length, 2)
+  editInspection(buildGroups(rows)[0], '检验要求', '外径44.5mm', nextToken)
+  assert.equal(seq, 1)
+  assert.deepEqual(rows.map((r) => r.检验要求), ['外径44.5mm', '外径44.5mm', '内径', '内径'])
+  const saved = buildGroups(JSON.parse(JSON.stringify(rows)))
+  assert.equal(rowAtBatch(saved[1], 'B', 'A').检验结果, '内径B')
+})
+
+test('旧批次空行仅在首批回显，有明确批次时优先取该批实测值', () => {
+  const old = row('尺寸', '', { 实测数值: '15.5' })
+  const second = row('尺寸', 'B', { 实测数值: '15.6' })
+  const first = row('尺寸', 'A', { 实测数值: '15.4' })
+  const [group] = buildGroups([old, second])
+  assert.equal(rowAtBatch(group, 'A', 'A'), old)
+  assert.equal(rowAtBatch(group, 'B', 'A'), second)
+  assert.equal(rowAtBatch(group, 'C', 'A'), null)
+  group.rows.push(first)
+  assert.equal(rowAtBatch(group, 'A', 'A'), first)
 })

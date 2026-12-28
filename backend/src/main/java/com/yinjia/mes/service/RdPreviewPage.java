@@ -64,14 +64,25 @@ final class RdPreviewPage {
         }
         var counts = new Counts(text(request.get("scope")), text(request.get("status")),
                 identities(login, name), pageNo, pageSize, countOnly);
+        boolean byCompletion = "RD_INSP_PLAN".equals(def.code()) && "completion".equals(request.get("statusGroup"));
         jdbc.query(sql + " ORDER BY p.pos", (RowCallbackHandler) rs -> {
             Map<String, Object> st = new HashMap<>();
             for (String key : STATUS_COLUMNS) st.put(key, rs.getObject(key));
             if ("RD_CHANGE".equals(def.code())) st.put("signoff_pending", rs.getString("signoff_pending"));
             if ("RD_PLAN".equals(def.code())) st.put("term_state", rs.getString("term_state"));
-            counts.add(rs.getString("num"), rs.getString("ownerValue"), QueryService.docStatus(def.code(), st));
+            String state = QueryService.docStatus(def.code(), st);
+            counts.add(rs.getString("num"), rs.getString("ownerValue"), byCompletion ? completion(state) : state);
         }, args.toArray());
         return counts.result();
+    }
+
+    // 只对预览分组，表格仍显示真实审批状态。无效终态只能从「全部」查到。
+    static String completion(String state) {
+        return switch (state) {
+            case "已审核", "已归档", "已生效", "已完成" -> "已完成";
+            case "已作废", "已中止", "已终止", "金蝶已删除", "金蝶已作废" -> state;
+            default -> "未完成";
+        };
     }
 
     // 对齐 QueryService.loadStatus 补充的两个研发状态。缺少状态行时仍为草稿。

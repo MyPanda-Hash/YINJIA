@@ -155,7 +155,7 @@
             </td>
           </tr>
           <!-- 一行 = 一个检验项目;每个批次两格(批次号 | 本批结果判断) -->
-          <tr v-for="(g, gi) in groups" :key="g.key">
+          <tr v-for="(g, gi) in groups" :key="renderKey(g)">
             <td class="c-item">
               <!-- 2026-11-23 用户口径「文本显示不完全的内容需要能够自动换行」:
                    原来是**单行** el-input,而检验项目列只有 9%(窄屏 ~54px),
@@ -395,7 +395,6 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { appendFieldOption, saveFieldOptions } from '@/business/engine'
 import { useUserStore } from '@/stores/user'
 import {
-  batchListOf,
   buildProcInspExport,
   PROC_INSP_EMPTY_BATCH,
   PROC_INSP_FORM_CODE,
@@ -404,7 +403,7 @@ import {
 // 审批后生成的处理单号回填在 head['不合格品处理单号'];本组件只按来源面板映射到目标面板做跳转
 import { ngTargetOf } from '@/core/qc/shipInspNg.js'
 // 项目行分组(按身份全局归并,不按"连续行"分组)—— 纯函数 + 单测,避免"新增批次后内容出现第二块"
-import { buildGroups, isContiguouslyGrouped, setToken, tokenOf } from '@/core/qc/qcProcInspGroups.js'
+import { buildGroups, editInspection, isContiguouslyGrouped, rowAtBatch, setToken, tokenOf } from '@/core/qc/qcProcInspGroups.js'
 
 const props = defineProps({
   /** 当前单据(列表行:表头字段平铺 + detail.items 明细) */
@@ -521,6 +520,13 @@ function isReq(key) {
  *  ⚠ 旧实机 bug:用 WeakMap 记身份时,props.head 的 reactive 代理与 addItem 时的对象引用对不上,
  *    token 查不到 ⇒ 两个空名字行被塌成同一组;改用 Symbol 直接挂行上后解决(保持原口径)。 */
 let tokenSeq = 0
+// 编辑要求或方法时分组键会变化。用首行对象维持输入控件，避免每个字都重建 DOM。
+const renderKeys = new WeakMap()
+function renderKey(group) {
+  const row = group.rows[0]
+  if (!renderKeys.has(row)) renderKeys.set(row, ++tokenSeq)
+  return renderKeys.get(row)
+}
 
 /** 检验项目分组(顺序 = 身份首次出现顺序;不做排序,保存时数组顺序原样落库) */
 const groups = computed(() => {
@@ -548,7 +554,7 @@ function groupCell(group, key) {
 
 /** 组内「有没有填过东西」(删项目要不要弹确认看它) */
 function groupHasContent(group) {
-  return group.rows.some((r) => ['检验项目', '检验要求', '检验方法', '结果判断']
+  return group.rows.some((r) => ['检验项目', '检验要求', '检验方法', '结果判断', props.resultTextField]
     .some((k) => String(r?.[k] ?? '').trim()))
 }
 
@@ -585,20 +591,10 @@ const batches = computed(() => {
   return [legacyBatchName()]
 })
 
-/** 旧单判定:清单空 **且** 所有行都没 内部批次 ⇒ 单批次列,结果取行「结果判断」。 */
-const legacyMode = computed(() => {
-  bump.value
-  if (splitBatchCsv(props.head?.['内部批次清单']).length) return false
-  return !items.value.some((r) => String(r?.['内部批次'] ?? '').trim())
-})
-
 /** 组 × 批次 → 该单元格对应的明细行(一行 = 项目 × 批次) */
 function cellRow(group, batch) {
   const g = liveGroup(group)
-  if (!g) return null
-  if (legacyMode.value) return g.rows[0] || null
-  const name = String(batch ?? '').trim()
-  return g.rows.find((r) => String(r?.['内部批次'] ?? '').trim() === name) || null
+  return g ? rowAtBatch(g, batch, batches.value[0]) : null
 }
 /** 单元格「结果判断」值(空值统一成空串) */
 function cellValue(group, batch) {
@@ -739,8 +735,7 @@ function setItemField(group, key, v) {
   ensureNormalized()
   const g = liveGroup(group)
   if (!g) return
-  const val = String(v ?? '')
-  for (const row of g.rows) row[key] = val
+  editInspection(g, key, v, () => 'g' + (++tokenSeq))
   bump.value++
   emit('dirty')
 }
@@ -832,8 +827,7 @@ async function removeItem(group) {
 /** 批次里有没有已填的判定(删批次要不要弹确认看它) */
 function batchHasData(name) {
   const key = String(name ?? '').trim()
-  return items.value.some((r) => String(r?.['内部批次'] ?? '').trim() === key
-    && String(r?.['结果判断'] ?? '').trim())
+  return groups.value.some((g) => cellValue(g, key).trim() || cellResultText(g, key).trim())
 }
 
 /** 默认新批次名(数据值,不翻译;紧随现有批次数顺延,避开重名) */
@@ -1073,7 +1067,7 @@ async function exportProcInspExcel() {
   const XLSX = await import('xlsx')
   const head = props.head || {}
   // 批次列:头清单优先;再并上"行上出现过但清单没写"的批次(与本纸张显示的列完全一致)
-  const batchNames = uniqueNames([...batchListOf(head), ...batches.value])
+  const batchNames = batches.value.slice()
   const detailRows = groups.value.map((g) => {
     const verdicts = {}
     const texts = {}

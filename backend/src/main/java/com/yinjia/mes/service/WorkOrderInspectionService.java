@@ -171,13 +171,45 @@ public class WorkOrderInspectionService {
         return out;
     }
 
+    /** 没有产品编码时不推断免检。其他情况与出单、入库按同一份计划逐项判断。 */
+    static boolean required(ProcessInspPlanGate.Needs needs, String type) {
+        if (needs == null || type == null) return true;
+        return switch (type) {
+            case "首件检验" -> needs.first();
+            case "制程检验" -> needs.func();
+            case "出货检验表观", "组装成品检验" -> needs.look();
+            default -> true;
+        };
+    }
+
+    /** 追溯可以看整单多行，任一产品有该项要求就保留该类型。首件和功能可能属于同一工序。 */
+    static Map<String,List<String>> tracePlan(JdbcTemplate jdbc, String wo, Long rowId) {
+        var products = jdbc.queryForList("SELECT DISTINCT ISNULL(dm,N'') FROM dbo.plang"
+                + " WHERE pl_no=? AND ISNULL(asp_cancel,'N')<>'Y'" + (rowId == null ? "" : " AND id=?"),
+                String.class, rowId == null ? new Object[]{wo} : new Object[]{wo, rowId});
+        var needs = products.isEmpty() || products.stream().anyMatch(String::isBlank)
+                ? List.of(new ProcessInspPlanGate.Needs(true, true, true))
+                : ProcessInspPlanGate.byProduct(jdbc, products).values();
+        var plan = new LinkedHashMap<String,List<String>>();
+        OP_TYPES.forEach((op, types) -> {
+            var expected = types.stream().filter(t -> needs.stream().anyMatch(n -> required(n, t)))
+                    .map(WorkOrderInspectionService::displayOfType).toList();
+            if (!expected.isEmpty()) plan.put(op, expected);
+        });
+        return plan;
+    }
+
     /** 单行:把检验信息套进工序步骤(写 step.检验)并在 row 上写 质检状态/待检验工序/质检汇总 */
     @SuppressWarnings("unchecked")
-    public void attach(Map<String, Object> row, List<Map<String, Object>> steps, List<Map<String, Object>> docs) {
+    public void attach(Map<String, Object> row, List<Map<String, Object>> steps, List<Map<String, Object>> docs,
+                       ProcessInspPlanGate.Needs needs, String lastOp) {
         List<Map<String, Object>> valid = new ArrayList<>();
         for (Map<String, Object> d : docs == null ? List.<Map<String, Object>>of() : docs) {
             String st = nz(str(d.get("单据状态")));
-            if (!("已作废".equals(st) || "已中止".equals(st))) valid.add(d);
+            if ("已作废".equals(st) || "已中止".equals(st)) continue;
+            // 免检的旧草稿仍可从原面板查阅。已送审和已检的事实必须保留，尤其不能隐藏不合格结果。
+            if ("草稿".equals(st) && !required(needs, str(d.get("检验类型")))) continue;
+            valid.add(d);
         }
 
         // 🔴 2026-12-03 用户口径:首件/出货检验(功能)改成**建工单时就出单**(见 QcInspAutoService
@@ -196,26 +228,34 @@ public class WorkOrderInspectionService {
         List<String> expectedOps = new ArrayList<>();
         List<String> existedOps = new ArrayList<>();
         List<String> waitOps = new ArrayList<>();
-        boolean anyNg = false;
+        // 同出单判定，优先按路线标记定位，找不到才取加工顺序最后一步。
+        var lastStep = steps.stream().filter(s -> lastOp != null && lastOp.equals(str(s.get("工序"))))
+                .findFirst().orElse(steps.isEmpty() ? null : steps.getLast());
         boolean anyPending = false;
         boolean allPass = true;
 
         for (Map<String, Object> step : steps) {
             String op = nz(str(step.get("工序")));
-            List<String> types = OP_TYPES.get(op);
-            if (types == null) continue;                 // 非应检工序(切炭/装箱/混料…)不显示检验
-            expectedOps.add(op);
+            if (AsmInspEntry.isAsmOp(op) && step != lastStep) continue;
+            String stage = AsmInspEntry.isAsmOp(op) ? "组装" : op;
+            List<String> types = OP_TYPES.get(stage);
+            if (types == null) continue;
 
             List<Map<String, Object>> docsOp = new ArrayList<>();
             for (Map<String, Object> d : valid) {
-                if (op.equals(nz(str(d.get("检验工序"))))) docsOp.add(d);
+                if (stage.equals(nz(str(d.get("检验工序"))))) docsOp.add(d);
             }
+            var expected = types.stream().filter(t -> required(needs, t)).map(WorkOrderInspectionService::displayOfType).toList();
+            if (expected.isEmpty() && docsOp.isEmpty()) continue;
+            expectedOps.add(op);
+            var shown = new LinkedHashSet<>(expected);
+            for (var doc : docsOp) shown.add(str(doc.get("检验类型")));
 
             List<Map<String, Object>> audited = new ArrayList<>();
             boolean ngStep = false;
             for (Map<String, Object> d : docsOp) {
                 if (!"已审核".equals(nz(str(d.get("单据状态"))))) continue;
-                if (isNg(d)) { ngStep = true; anyNg = true; }
+                if (isNg(d)) ngStep = true;
                 else if (isPass(d)) audited.add(d);
             }
             double done = num(step.get("完工量"));
@@ -235,7 +275,8 @@ public class WorkOrderInspectionService {
             if (ngStep) st = "不合格";
             else if (!canInsp) st = "未开始";
             else if (docsOp.isEmpty()) st = "待检验";
-            else if (audited.size() == docsOp.size()) st = "合格";
+            else if (audited.size() == docsOp.size()
+                    && audited.stream().map(d -> str(d.get("检验类型"))).toList().containsAll(expected)) st = "合格";
             else if (hasPending(docsOp)) { st = "待审核"; anyPending = true; }
             else st = "待检验";
 
@@ -244,7 +285,7 @@ public class WorkOrderInspectionService {
             Map<String, Object> insp = new LinkedHashMap<>();
             insp.put("应检", true);
             // 「应检类型」也下发显示名,与单据上的「检验类型」同一套词(2026-11-11 组装成品检验 → 出货检验表观)
-            insp.put("类型", types.stream().map(WorkOrderInspectionService::displayOfType).toList());
+            insp.put("类型", List.copyOf(shown));
             insp.put("状态", st);
             // 品质提示(2026-12-03):可检验且检验未完成 ⇒ 提示品质去检验(开工前预建草稿不提示)。
             boolean prompt = ("待检验".equals(st) || "待审核".equals(st)) && canInsp;
@@ -276,6 +317,8 @@ public class WorkOrderInspectionService {
         for (String op : expectedOps) if (!existedOps.contains(op)) missOps.add(op);
         double inspQty = 0, passQty = 0, ngQty = 0;
         int auditedAll = 0;
+        // 工艺路线变更或工序缺失也不能掩盖已审核的不合格记录。
+        boolean anyNg = false;
         for (Map<String, Object> d : valid) {
             if (!"已审核".equals(nz(str(d.get("单据状态"))))) continue;
             auditedAll++;
@@ -283,7 +326,8 @@ public class WorkOrderInspectionService {
             double ng = num(d.get("不合格数量"));
             inspQty += q;
             ngQty += ng;
-            if (!isNg(d)) passQty += Math.max(q - ng, 0);
+            if (isNg(d)) anyNg = true;
+            else passQty += Math.max(q - ng, 0);
         }
         Map<String, Object> sum = new LinkedHashMap<>();
         sum.put("应检工序", expectedOps);
@@ -294,12 +338,12 @@ public class WorkOrderInspectionService {
         sum.put("检验数量合计", round(inspQty));
         sum.put("合格数量合计", round(passQty));
         sum.put("不合格数量合计", round(ngQty));
-        sum.put("结论", anyNg ? "存在不合格"
-                : (inspQty <= 0 ? "未检验" : (!missOps.isEmpty() ? "缺检" : "全部合格")));
+        sum.put("结论", anyNg ? "存在不合格" : expectedOps.isEmpty() ? "无需检验"
+                : allPass ? "全部合格" : auditedAll == 0 ? "未检验" : "缺检");
 
         String qcState;
-        if (expectedOps.isEmpty()) qcState = "无需检验";
-        else if (anyNg) qcState = "不合格";
+        if (anyNg) qcState = "不合格";
+        else if (expectedOps.isEmpty()) qcState = "无需检验";
         else if (allPass && expectedOps.size() == existedOps.size()) qcState = "合格";
         else if (anyPending) qcState = "检验中";
         else qcState = "待检验";

@@ -2,7 +2,10 @@ package com.yinjia.mes.service;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 「这个产品要不要做过程检验」的**唯一判据**(2026-11-24 用户口径,取代商品档案
@@ -69,43 +72,14 @@ public final class ProcessInspPlanGate {
     public static Needs of(JdbcTemplate jdbc, String productCode) {
         String code = productCode == null ? "" : productCode.trim();
         if (code.isEmpty()) return new Needs(false, false, false);
-        return new Needs(hasMoldProc(jdbc, code),
-                planHasFreq(jdbc, code, FUNC_FREQ_MARK),
-                planHasFreq(jdbc, code, LOOK_FREQ_MARK));
-    }
-
-    /**
-     * 首件判据:《成型工艺清单》里有没有该产品编码的存活单据。
-     *
-     * <p>⚠ 2026-10-27 起清单的产品编号带 {@code -tb} 后缀(选产品编号后自动加),而调用方拿到的是
-     * 工单/产品侧**原始编码** ⇒ 这里两种形态都认(与 {@code FirstInspItems.load} 同一套匹配规则):
-     * 原值、原值+{@code -tb};入参本身带后缀时另加去后缀的原值。</p>
-     */
-    public static boolean hasMoldProc(JdbcTemplate jdbc, String productCode) {
-        List<String> codes = moldCodes(productCode);
-        if (codes.isEmpty()) return false;
-        Integer yes = jdbc.queryForObject(
-                "SELECT CASE WHEN EXISTS (SELECT 1" + liveMoldSource(codes.size()) + ") THEN 1 ELSE 0 END",
-                Integer.class, codes.toArray());
-        return yes != null && yes == 1;
-    }
-
-    /** 判定和实际带入标准共用编码与有效性条件，避免命中清单却铺出空标准。 */
-    static List<String> moldCodes(String productCode) {
-        String raw = productCode == null ? "" : productCode.trim();
-        if (raw.isEmpty()) return List.of();
-        String base = raw.replaceAll("(?i)-tb$", "").trim();
-        java.util.LinkedHashSet<String> codes = new java.util.LinkedHashSet<>();
-        if (!base.isEmpty()) {
-            codes.add(base);
-            codes.add(base + "-tb");
-        }
-        codes.add(raw);
-        return List.copyOf(codes);
+        return byProduct(jdbc, List.of(code)).get(code);
     }
 
     static String liveMoldSource(int codeCount) {
-        String in = String.join(",", java.util.Collections.nCopies(codeCount, "?"));
+        return liveMoldSource(String.join(",", java.util.Collections.nCopies(codeCount, "?")));
+    }
+
+    private static String liveMoldSource(String in) {
         return " FROM dbo.rd_mold_proc_head h"
                 + " WHERE LTRIM(RTRIM(ISNULL(h.[产品编号],N''))) IN (" + in + ")"
                 + " AND ISNULL(h.asp_cancel,'N')<>'Y'"
@@ -113,24 +87,91 @@ public final class ProcessInspPlanGate {
                 + " AND s.doc_no=h.单据编号 AND s.canceled='Y')";
     }
 
-    /**
-     * 出货检验计划里(最新一张存活计划的明细)**是否含指定频率标记**。
-     * 只认最新一张计划:品质改版后旧计划的频率不该再决定今天出不出单。
-     */
-    public static boolean planHasFreq(JdbcTemplate jdbc, String productCode, String marker) {
-        String code = productCode == null ? "" : productCode.trim();
-        String mark = marker == null ? "" : marker.trim();
-        if (code.isEmpty() || mark.isEmpty()) return false;
-        java.util.List<String> planNo = jdbc.queryForList(
-                "SELECT TOP 1 h.[单据编号] FROM dbo.rd_insp_plan_head h"
-                        + " WHERE LTRIM(RTRIM(ISNULL(h.[产品编号],N'')))=? AND ISNULL(h.asp_cancel,'N')<>'Y'"
-                        + " ORDER BY h.id DESC", String.class, code);
-        if (planNo.isEmpty()) return false;
-        Integer yes = jdbc.queryForObject(
-                "SELECT CASE WHEN EXISTS (SELECT 1 FROM dbo.rd_insp_plan_detail d"
-                        + "   WHERE d.[单据编号]=? AND ISNULL(d.asp_cancel,'N')<>'Y'"
-                        + "     AND CHARINDEX(?, UPPER(ISNULL(d.[检测频率],N'')))>0)"
-                        + " THEN 1 ELSE 0 END", Integer.class, planNo.get(0), mark.toUpperCase());
-        return yes != null && yes == 1;
+    private static String planSource(String product) {
+        return " FROM dbo.rd_insp_plan_head h WHERE LTRIM(RTRIM(h.产品编号))=" + product
+                + " AND ISNULL(h.asp_cancel,'N')<>'Y'"
+                + " AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status s WHERE s.panel_code=N'RD_INSP_PLAN'"
+                + " AND s.doc_no=h.单据编号 AND (s.canceled='Y' OR s.stopped='Y')) ORDER BY h.id DESC";
+    }
+
+    /** 手工带入和自动出单始终读取同一张有效计划。 */
+    public static List<Map<String,Object>> latestPlan(JdbcTemplate jdbc, String code) {
+        return jdbc.queryForList("SELECT TOP 1 h.单据编号 AS planNo,ISNULL(h.标题,N'') AS title,"
+                + " ISNULL(h.版本号,N'') AS version,ISNULL(h.客户项目名称,N'') AS customerProject,"
+                + " ISNULL(h.产品整体尺寸,N'') AS productSize" + planSource("?"), code.trim());
+    }
+
+    static final String ITEM_FILTER = " AND ISNULL(d.asp_cancel,'N')<>'Y'"
+            + " AND LTRIM(RTRIM(ISNULL(d.控制项目,N'')))<>N'' AND ISNULL(d.表区,N'')<>N'修订记录'";
+
+    /** 旧工单的免检空草稿不占待办，仍可从全部和单号打开。人工录入、送审或已有结论的不能隐藏。 */
+    static void excludeExemptShells(PanelRegistry.PanelDef def, StringBuilder where, List<Object> args) {
+        String marker = switch (def.code()) {
+            case "QC_ASM_INSP" -> LOOK_FREQ_MARK;
+            case "QC_PROC_INSP" -> FUNC_FREQ_MARK;
+            default -> null;
+        };
+        if (marker == null || def.byLabel("产品编码") == null) return;
+        String no = "t.[" + def.groupCol() + "]";
+        String product = "LTRIM(RTRIM(t.[" + def.byLabel("产品编码").col() + "]))";
+        where.append(" AND NOT (ISNULL(").append(product).append(",N'')<>N''")
+                .append(" AND ISNULL(t.[工单号],N'')<>N'' AND ISNULL(t.[总结论],N'')=N'' AND ISNULL(t.[检验数量],0)=0")
+                .append(" AND NOT EXISTS (SELECT 1 FROM dbo.yj_doc_status st WHERE st.panel_code=? AND st.doc_no=")
+                .append(no).append(" AND (st.pending='Y' OR st.shr IS NOT NULL OR st.deleting='Y' OR st.stopped='Y'))")
+                .append(" AND NOT EXISTS (SELECT 1 FROM ").append(def.lineTable()).append(" l WHERE l.[")
+                .append(def.groupCol()).append("]=").append(no).append(" AND ISNULL(l.asp_cancel,'N')<>'Y')")
+                .append(" AND NOT EXISTS (SELECT 1 FROM dbo.rd_insp_plan_detail d WHERE d.单据编号=(SELECT TOP 1 h.单据编号")
+                .append(planSource(product)).append(")").append(ITEM_FILTER)
+                .append(" AND CHARINDEX(?,UPPER(d.检测频率))>0))");
+        args.add(def.code());
+        args.add(marker);
+    }
+
+    /** 批量取实际工艺编号。一个产品可有多根炭棒，不能把候选截成固定三列。 */
+    private static java.util.Set<String> firstRequired(JdbcTemplate jdbc, List<String> products) {
+        var forms = MoldRodCodes.forWorkOrders(jdbc, products);
+        var codes = forms.values().stream().flatMap(List::stream).distinct().toList();
+        var live = new java.util.TreeSet<String>(String.CASE_INSENSITIVE_ORDER);
+        for (int i = 0; i < codes.size(); i += 1000) {
+            var page = codes.subList(i, Math.min(i + 1000, codes.size()));
+            live.addAll(jdbc.queryForList("SELECT DISTINCT LTRIM(RTRIM(h.[产品编号]))"
+                    + liveMoldSource(page.size()), String.class, page.toArray()));
+        }
+        var required = new java.util.HashSet<String>();
+        forms.forEach((product, candidates) -> {
+            if (candidates.stream().anyMatch(live::contains)) required.add(product);
+        });
+        return required;
+    }
+
+    static Map<String,Needs> byProduct(JdbcTemplate jdbc, List<String> products) {
+        var codes = products.stream().filter(java.util.Objects::nonNull)
+                .map(String::trim).filter(s -> !s.isEmpty()).distinct().toList();
+        if (codes.isEmpty()) return Map.of();
+        // 整单追溯的行数可能高于看板上限，分批避免超过 SQL Server 的 2100 个参数。
+        if (codes.size() > 500) {
+            var result = new HashMap<String,Needs>();
+            for (int i = 0; i < codes.size(); i += 500)
+                result.putAll(byProduct(jdbc, codes.subList(i, Math.min(i + 500, codes.size()))));
+            return result;
+        }
+        var first = firstRequired(jdbc, codes);
+        var params = new ArrayList<>(codes);
+        String values = String.join(",", java.util.Collections.nCopies(codes.size(), "(?)"));
+        String sql = "SELECT k.code, flags.needFunc, flags.needLook FROM (VALUES " + values + ") k(code)"
+                + " OUTER APPLY (SELECT TOP 1 h.单据编号" + planSource("k.code") + ") p"
+                + " OUTER APPLY (SELECT MAX(CHARINDEX(?,UPPER(d.检测频率))) AS needFunc,"
+                + " MAX(CHARINDEX(?,UPPER(d.检测频率))) AS needLook FROM dbo.rd_insp_plan_detail d"
+                + " WHERE d.单据编号=p.单据编号" + ITEM_FILTER + ") flags";
+        params.add(FUNC_FREQ_MARK);
+        params.add(LOOK_FREQ_MARK);
+        var result = new HashMap<String,Needs>();
+        jdbc.query(sql, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+            String code = rs.getString("code");
+            result.put(code, new Needs(first.contains(code),
+                    rs.getInt("needFunc") > 0, rs.getInt("needLook") > 0));
+        }, params.toArray());
+        if (result.size() != codes.size()) throw new IllegalStateException("未能完整核对产品检验计划");
+        return result;
     }
 }

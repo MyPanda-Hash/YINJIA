@@ -135,7 +135,8 @@
         </div>
         <!-- 2026-11-24 用户口径「需要点击对应的工单号才跳转而不是点击这一行就跳转」:
              整行不再可点,只有工单号本身是链接(其余区域可正常选择/点工序) -->
-        <div v-for="row in rows" :key="rowKey(row)" class="wpb-grid wpb-grid-row">
+        <div v-for="row in rows" :key="rowKey(row)" class="wpb-grid wpb-grid-row"
+             :class="{ 'wpb-focus': matchesProgressOrder(row, focusOrder) }">
           <!-- ① 生产工单:工单号 + 生产状态 / 工单行号 + 当前工序 / 生产线 / 订单号(带 #行号) -->
           <div class="wpb-cell">
             <div class="wpb-no-row">
@@ -320,7 +321,8 @@
 
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteUpdate } from 'vue-router'
+import { matchesProgressOrder, PROGRESS_ROUTE } from '@core/qc/qcInspDetailLinks'
 import { ElMessage } from 'element-plus'
 import { Refresh, Tickets, WarningFilled } from '@element-plus/icons-vue'
 import request from '@core/request'
@@ -383,12 +385,14 @@ function panelCodeOf(inspType) {
 }
 
 const router = useRouter()
+const route = useRoute()
 
 const viewMode = ref('board') // 默认看板(两种视图都保留,用户拍板)
 const statusFilter = ref('未完工')
 const qcFilter = ref('全部')
 const lineFilter = ref('')
 const keyword = ref('')
+const focusOrder = ref(null)
 const autoRefresh = ref(true) // 看板常态 = 开着自动刷新;切走/卸载时清定时器
 
 const rows = ref([])
@@ -417,6 +421,28 @@ function todayStr() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
+// 深链定位不继承上一次看板的未完工、产线和检验状态；手动换关键词后恢复普通搜索。
+function applyOrderFocus(to) {
+  const wo = String(to.query.wo || '').trim()
+  if (to.path !== PROGRESS_ROUTE || !wo) return
+  statusFilter.value = qcFilter.value = '全部'
+  lineFilter.value = ''
+  keyword.value = wo
+  focusOrder.value = { 工单号: wo, 工单行号: to.query.line || '' }
+  rows.value = []
+  summary.value = {}
+  return true
+}
+watch(keyword, value => {
+  if (value.trim() !== focusOrder.value?.工单号) focusOrder.value = null
+})
+onBeforeRouteUpdate(to => {
+  if (to.query.wo) {
+    applyOrderFocus(to)
+    load()
+  }
+})
+
 function reload() {
   load()
 }
@@ -431,14 +457,20 @@ async function load(opts = {}) {
   if (qcFilter.value && qcFilter.value !== '全部') payload['检验状态'] = qcFilter.value
   const kw = keyword.value.trim()
   if (kw) payload.keyword = kw
+  if (kw && kw === focusOrder.value?.工单号) Object.assign(payload, focusOrder.value)
   if (lineFilter.value) payload['生产线'] = lineFilter.value
   try {
     const res = await request.post(API_LIST, payload)
     if (seq !== loadSeq) return
     if (!res || res.code !== 200) throw new Error(res?.message || tt('请求失败'))
     const data = res.data || {}
-    rows.value = Array.isArray(data['行']) ? data['行'] : []
-    summary.value = data['汇总'] || {}
+    const items = Array.isArray(data['行']) ? data['行'] : []
+    const hits = payload.工单号 ? items.filter(row => matchesProgressOrder(row, payload)) : items
+    rows.value = hits
+    // 旧服务的汇总还包含模糊命中的其他行，数量回退到 stat 按行计算。
+    summary.value = hits.length === items.length ? data['汇总'] || {} : {
+      平均进度: hits.reduce((sum, row) => sum + Number(row.进度 || 0), 0) / (hits.length || 1),
+    }
     dataTime.value = data['数据时间'] || ''
   } catch (e) {
     if (seq !== loadSeq) return
@@ -736,8 +768,8 @@ function onQcHintClick(row) {
 }
 
 /** 列表模式 el-table 行样式(整行可点击) */
-function rowClass() {
-  return 'wpb-row-clickable'
+function rowClass({ row }) {
+  return matchesProgressOrder(row, focusOrder.value) ? 'wpb-row-clickable wpb-focus' : 'wpb-row-clickable'
 }
 
 /** 数字显示:整数千分位;非整数保留 2 位(数量单位是件,报表里也这么显示) */
@@ -778,6 +810,7 @@ function stopTimers() {
 watch(autoRefresh, () => startTimers())
 
 onMounted(() => {
+  applyOrderFocus(route)
   syncRingSize()
   window.addEventListener('resize', syncRingSize)
   load()
@@ -793,7 +826,8 @@ onActivated(() => {
     firstActivate = false
     return
   }
-  load({ silent: true })
+  const focused = applyOrderFocus(route)
+  load({ silent: !focused })
 })
 
 onDeactivated(stopTimers)
@@ -1031,6 +1065,14 @@ onBeforeUnmount(() => {
 }
 .wpb-grid-row:last-child {
   border-bottom: none;
+}
+.wpb-grid-row.wpb-focus,
+:deep(.el-table__row.wpb-focus > td.el-table__cell) {
+  background: var(--el-color-primary-light-9);
+}
+.wpb-grid-row.wpb-focus,
+:deep(.el-table__row.wpb-focus > td:first-child) {
+  box-shadow: inset 3px 0 var(--el-color-primary);
 }
 .wpb-grid-row:hover,
 .wpb-grid-row:focus-visible {

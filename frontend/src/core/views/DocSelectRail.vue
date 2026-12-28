@@ -119,6 +119,8 @@
               :title="r.titles[ci] || r.cells[ci]"
             >
               <span v-if="c.tag && r.cells[ci]" class="dsr-tag" :class="tagClass(r.cells[ci])">{{ tt(r.cells[ci]) }}</span>
+              <button v-else-if="c.onClick && String(r.cells[ci]).trim()" type="button" class="dsr-link"
+                      @click.stop="c.onClick(rows[r.idx])">{{ r.cells[ci] }}</button>
               <template v-else>{{ r.cells[ci] }}</template>
             </td>
           </tr>
@@ -398,6 +400,15 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.dsr-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.dsr-link:hover, .dsr-link:focus-visible { text-decoration: underline; }
 .doc-select-rail {
   position: relative;
   flex-shrink: 0;

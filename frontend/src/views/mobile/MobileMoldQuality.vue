@@ -89,6 +89,11 @@
           <el-button size="large" type="primary" :loading="busy" @click="saveFirst(true)">{{ tt('提交审批') }}</el-button>
         </template>
       </footer>
+      <footer v-else-if="patrol && head.单据编号">
+        <el-button size="large" :disabled="busy" @click="open(head.单据编号)">{{ tt('刷新') }}</el-button>
+        <el-button v-if="canSubmitPatrol(user,pageCode,head)" size="large" type="primary" :loading="busy"
+          @click="submitPatrol">{{ tt('提交审批') }}</el-button>
+      </footer>
     </template>
   </main>
 </template>
@@ -106,7 +111,7 @@ import request from '@core/request'
 import MoldProductPicker from '@/core/qc/MoldProductPicker.vue'
 import { isCheckColumn, mergeFetchedColumns } from '@/core/qc/firstInspCols.js'
 import { localDay, mergeMoldHead, rodCode, firstInfoFields, needsC95Notice, patrolHeader, patrolValues, rangeText, checkOptions, stopOptions } from '@/core/qc/moldStandards.js'
-import { firstSamples, hasReading, moldKeyword, newPatrol } from './mobileMoldQuality.js'
+import { firstSamples, hasReading, moldKeyword, newPatrol, canSubmitPatrol, patrolSubmitBody } from './mobileMoldQuality.js'
 import { patrolError } from '@/i18n/patrolDay.js'
 
 const route = useRoute(), user = useUserStore(), native = hasNativeScan()
@@ -144,7 +149,12 @@ function unwrap(res) {
 async function guarded(fn) {
   if (busy.value) return
   busy.value = true
-  try { await fn() } catch (e) { ElMessage.error(patrolError(e?.response?.data?.message || e?.message, tt) || tt('操作失败')) }
+  try { await fn() } catch (e) {
+    const msg = e?.response?.data?.message || (patrol && e?.response?.status === 409
+      ? '巡线单状态或内容已变化，请刷新后核对' : e?.message)
+    if (msg === '今日首件已变化，请刷新工单列表后核对') ElMessage.warning(tt(msg))
+    else ElMessage.error(patrolError(msg, tt) || tt('操作失败'))
+  }
   finally { busy.value = false }
 }
 async function listDocs(reset = true) {
@@ -194,7 +204,7 @@ function selectOrder(row) {
   return guarded(async()=>{
     const line = {工单号:row.工单号, 工单行号:row.工单行号, 工艺清单单号:row.工艺清单单号}
     if (!patrol) {
-      const created = unwrap(await request.post('/qc/firstInsp/fromWoLine',line,{headers:qualityHeaders}))
+      const created = unwrap(await request.post('/qc/firstInsp/fromWoLine',{...line,已有单号:row.已有单号 || ''},{headers:qualityHeaders}))
       await read(created.编号)
       return
     }
@@ -222,6 +232,19 @@ function savePatrol() {
     },{headers:qualityHeaders}))
     if (!data?.编号) throw new Error(tt('未返回单据编号'))
     ElMessage.success([tt('已保存'),data.编号,data.行号 && '#' + data.行号].filter(Boolean).join(' · '))
+    // 已有回执就退出追加模式。即使重读失败也保留录入值，只能按单号刷新。
+    head.value.单据编号 = data.编号
+    dirty.value = false
+    await read(data.编号)
+  })
+}
+function submitPatrol() {
+  if (!patrol || !canSubmitPatrol(user,pageCode,head.value)) return
+  return guarded(async()=>{
+    const body = patrolSubmitBody(head.value)
+    if (!await confirmAction('已核对全部巡线记录，确认提交整单审批？')) return
+    unwrap(await request.post('/px/callButton',body,{headers:qualityHeaders}))
+    ElMessage.success(tt('已提交审批'))
     showList()
   })
 }

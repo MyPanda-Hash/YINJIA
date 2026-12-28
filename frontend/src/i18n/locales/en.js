@@ -77,7 +77,7 @@ export default {
     '原始大小': 'Actual size',
     '适应窗口': 'Fit to window',
     '下载原图': 'Download original',
-    '试采': 'Trial use',
+    '试产': 'Trial production',
     '我的': 'Mine',
     '编辑人': 'Editor',
     '编制人': 'Prepared by',
@@ -284,6 +284,15 @@ export default {
     '仅限原物料与替代物料单位相同。可替代产品留空表示不限，不可替代产品优先。': 'Units must match. Leave allowed products blank for all products. Exclusions take priority.',
     ...productionSettingsEn,
     '保存本单参数': 'Save for this document',
+    '请检查输入参数和设计添加量的数字格式，颗粒料请填写克数。': 'Check the numbers in the parameters and design amounts. Enter granules in grams.',
+    '炭棒外径未填': 'Enter the outer diameter',
+    '炭棒内径未填': 'Enter the inner diameter',
+    '炭棒外径必须大于内径': 'The outer diameter must exceed the inner diameter',
+    '炭棒出货长度未填': 'Enter the shipping length',
+    '密度参数上下限未填': 'Enter both density limits',
+    '密度参数下限不能大于上限': 'The lower density limit cannot exceed the upper limit',
+    '至少填一个粉料或胶粉的设计添加量': 'Enter a design amount for at least one powder or binder',
+    '直接下拉选择物料，或按物料种类、编号、名称筛选。每页显示 50 条。': 'Open the list to select a material, or filter by type, code or name. Each page shows 50 items.',
     '「保存本单参数」保存本次输入，下次打开本单自动恢复。要更新纸面结果，请点「填入单据」后保存单据。': '“Save for this document” restores these inputs the next time you open this calculator for this document. To update the form, click “Write to Document” and save the document.',
     '本单参数读取失败，已暂停参数保存。请重新打开配方计算。': 'Could not load the saved inputs. Reopen the calculator before saving.',
     '优先使用本单上次保存的物料行，未保存过则从第 2 页配方表带入。': 'Uses the material rows last saved for this document. On first use, rows come from the recipe on page 2.',
@@ -4819,6 +4828,8 @@ export default {
     '共 {n} 张物料清单、{m} 个子件；勾选物料清单后点「引用」，整单子件追加到本表明细':
       '{n} BOM documents, {m} components. Check the BOMs you want, then Reference to append all their components.',
     '从物料清单引用': 'Pick from Materials',
+    '从产品信息表带入 BOM': 'Import BOM from Product Info',
+    '该产品信息表还没有 BOM 明细': 'This Product Info document has no BOM lines.',
     '搜索物料名/编号/规格': 'Search name / code / spec',
     '物料名': 'Material Name',
     '物料编号': 'Material Code',
@@ -5316,6 +5327,7 @@ export default {
     /* 从标准库勾选/标准库维护 的措辞与既有页面一致(此前只有机翻兜底) */
     '从标准库勾选': 'Pick from Library',
     /* ── 成型工艺清单(页1)按设计图重排:纸面新标签(数据键不变,改名走 yj_field.alias) ── */
+    '请先在产品BOM表中填写以 TB 结尾的炭棒编号': 'Enter a carbon rod code ending in TB in the product BOM first.',
     '炭棒编号': 'Rod No.',
     '炭棒外径mm': 'Rod OD (mm)',
     '炭棒外径公差mm': 'Rod OD Tol. (mm)',
@@ -6430,6 +6442,12 @@ export default {
     '没找到这张工单': 'Work order not found',
     '工单行': 'Work order line',
     '换工单': 'Change work order',
+    '选择电子秤': 'Select scale',
+    '下次将自动使用你选择的电子秤': 'Your choice will be used next time',
+    '暂无可用电子秤': 'No scales available',
+    '确认选择': 'Confirm selection',
+    '电子秤列表加载失败，请刷新': 'Could not load scales. Refresh to retry.',
+    '未能确认选秤结果，请刷新后重试': 'Could not confirm your selection. Refresh and try again.',
     '台车电子秤': 'Trolley scale',
     '等待称重': 'Waiting for weight',
     '本秤已记入，请移走物料并等秤归零。': 'Weight recorded. Remove the material and wait for zero.',
@@ -8085,8 +8103,8 @@ export default {
       'Used by "Outgoing Inspection (Functional)" only; changes affect this panel only (values already saved stay unchanged).',
     '方案按「适用单据」分套：首件检验单 / 出货检验（功能） / 出货检验（表观）各看自己适用的方案；勾「显示全部单据的方案」可维护所有方案（未填适用单据的旧方案也只在全部里显示）。':
       'Plans are grouped by "Applicable Document": the first-article, outgoing functional and outgoing appearance sheets each see only the plans that apply to them. Tick "Show plans for all documents" to maintain every plan (legacy plans without an applicable document also appear only there).',
-    '首件检验单与出货检验（功能）在建工单时生成，组装出出货检验（表观）；切炭/混料/装箱不出检验单':
-      'The first-article and outgoing functional inspection sheets are created together with the work order; assembly produces the outgoing appearance inspection sheet; cutting, mixing and packing produce none',
+    '首件按成型工艺清单检验。出货计划中 1PCS 对应功能，1% 对应表观，未设置的项目免检。':
+      'The molding process sheet determines first article inspection. The outgoing plan uses 1PCS for function and 1% for appearance. Unspecified checks are skipped.',
     '出货检验（功能）(成型产出)': 'Outgoing functional inspection (moulding output)',
     // ---- 测试申请汇总表(2026-11-24:按申请人汇总内部委托/销售端两张测试申请表 + 点单号跳转)----
     // 数据源 = 测试申请单 RD_DOM_TEST 的两个页签;列序见 TestApplySummary.vue 的 SUMMARY_COLUMNS。

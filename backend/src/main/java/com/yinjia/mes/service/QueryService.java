@@ -1575,6 +1575,7 @@ public class QueryService {
                 : Map.of();
 
         List<Map<String, Object>> docs = new ArrayList<>();
+        Map<String, String> planReviewerNames = new HashMap<>();
         for (String no : byDoc.keySet()) {
             List<Map<String, Object>> items = byDoc.get(no);
             Map<String, Object> doc = new LinkedHashMap<>();
@@ -1654,6 +1655,17 @@ public class QueryService {
                     doc.put("审核时间", auditTimeText(st.get("shsj")));
                 }
                 doc.put("审批状态", "已通过");
+            }
+            // X烧结仅显示最终审核签名，草稿、审批中、弃审和作废均不沿用旧签名。
+            if ("RD_X_SINTER".equals(def.code())) {
+                String signer = st != null && ("已审核".equals(statusText) || "已归档".equals(statusText))
+                        ? blankSafe(st.get("shr")) : "";
+                doc.put("审核人", signer.isEmpty() ? "" : planReviewerNames.computeIfAbsent(signer, this::realNameOf));
+            }
+            // 计划表已审核时沿用上面的真实审批人，历史账号按页去重转姓名，查不到保留原值。
+            if ("RD_INSP_PLAN".equals(def.code())) {
+                String reviewer = blankSafe(doc.get("审核人"));
+                if (!reviewer.isEmpty()) doc.put("审核人", planReviewerNames.computeIfAbsent(reviewer, this::realNameOf));
             }
             // 纸面右上「时间」= 提交审批时间戳(含时分;草稿回退首次填写时间) —— 见 DOC_SUBMIT_TIME_PANELS。
             // ⚠ 放在状态分支**之后**:上面「审批中」分支会写一次 auditTimeText(pending_at)(带秒),
@@ -2722,6 +2734,7 @@ public class QueryService {
         if (!STATUS_TAB_PANELS.contains(def.code())) return;
         if (tab.isEmpty() || "all".equals(tab)) return;            // 全部 = 不加任何条件
         if (!"done".equals(tab) && !"todo".equals(tab)) return;    // 认不出的值当「全部」,不猜
+        if ("todo".equals(tab)) ProcessInspPlanGate.excludeExemptShells(def, where, args);
         // 与 docStatus() 同口径:异常终态(作废/中止/删除申请中)先排除,再认"过了审核/归档/生效/金蝶关单"。
         // CAST 统一为 nvarchar:组列类型与 doc_no 比较时不会隐式转换失败(同上面 canceled 过滤的写法)。
         String done = "EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code = ?"

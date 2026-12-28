@@ -30,18 +30,19 @@ public class ScaleReadingService {
 
     // IX_bs_dc_sample_point_at(point_id, collect_at DESC)。保留坏帧，不能跳过坏帧凑足三条。
     private static final String SQL = """
-            SELECT d.last_seen_at, d.heartbeat_seconds, p.id AS point_id, p.unit, p.low_limit, p.high_limit,
+            SELECT used.setting_value AS claimed, d.last_seen_at, d.heartbeat_seconds, p.id AS point_id, p.unit, p.low_limit, p.high_limit,
                    s.id, s.collect_at, s.value_num, s.quality
               FROM dbo.bs_dc_device d
               JOIN dbo.bs_dc_gateway g ON g.id = d.gateway_id
               JOIN dbo.bs_dc_point p ON p.device_id = d.id AND p.code = ?
+              LEFT JOIN dbo.yj_app_setting used ON used.setting_key=CONCAT(N'scale.used.',d.code)
              OUTER APPLY (
                    SELECT TOP (3) x.id, x.collect_at, x.value_num, x.quality
                      FROM dbo.bs_dc_sample x
                     WHERE x.point_id = p.id AND x.device_id = d.id AND ISNULL(x.asp_cancel,'N') <> 'Y'
                     ORDER BY x.collect_at DESC, x.id DESC
              ) s
-             WHERE d.code = ? AND d.enabled = 'Y' AND p.enabled = 'Y' AND g.enabled = 'Y'
+             WHERE d.code = ? AND d.device_type=N'电子秤' AND d.enabled = 'Y' AND p.enabled = 'Y' AND g.enabled = 'Y'
                AND ISNULL(d.asp_cancel,'N') <> 'Y' AND ISNULL(p.asp_cancel,'N') <> 'Y'
                AND ISNULL(g.asp_cancel,'N') <> 'Y'
              ORDER BY p.id, s.collect_at DESC, s.id DESC
@@ -66,15 +67,78 @@ public class ScaleReadingService {
 
     /** 仅在空秤帧已通过网关鉴权并刷新心跳后调用。零值不写历史，迟到的旧请求不得倒退卸秤时间。 */
     public void recordZero(String deviceCode, String pointCode, LocalDateTime at) {
-        if (DEVICE.equalsIgnoreCase(deviceCode) && POINT.equalsIgnoreCase(pointCode)
+        if (deviceCode != null && !deviceCode.isBlank() && POINT.equalsIgnoreCase(pointCode)
                 && at != null && !at.isBefore(started) && !at.isAfter(LocalDateTime.now(clock))) {
-            zeroAt.merge(DataSourceRouter.current(), at, (old, next) -> old.isAfter(next) ? old : next);
+            zeroAt.merge(scope(deviceCode), at, (old, next) -> old.isAfter(next) ? old : next);
         }
     }
 
     public Map<String, Object> read() {
+        return read(DEVICE);
+    }
+
+    private static String scope(String device) {
+        return DataSourceRouter.current() + ":" + device.trim().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    private List<Map<String,Object>> devices() {
+        var devices = jdbc.queryForList("""
+                SELECT d.code,d.name,d.last_seen_at,d.heartbeat_seconds,s.collect_at,s.quality,s.value_num
+                FROM dbo.bs_dc_device d JOIN dbo.bs_dc_gateway g ON g.id=d.gateway_id
+                JOIN dbo.bs_dc_point p ON p.device_id=d.id AND p.code='W01' AND p.unit='kg'
+                OUTER APPLY (SELECT TOP (1) x.collect_at,x.quality,x.value_num FROM dbo.bs_dc_sample x
+                    WHERE x.point_id=p.id AND x.device_id=d.id AND ISNULL(x.asp_cancel,'N')<>'Y'
+                    ORDER BY x.collect_at DESC,x.id DESC) s
+                WHERE d.device_type=N'电子秤' AND d.enabled='Y' AND p.enabled='Y' AND g.enabled='Y'
+                  AND ISNULL(d.asp_cancel,'N')<>'Y' AND ISNULL(p.asp_cancel,'N')<>'Y'
+                  AND ISNULL(g.asp_cancel,'N')<>'Y'
+                ORDER BY d.code
+                """);
+        var now = LocalDateTime.now(clock);
+        for (var row : devices) {
+            var at = time(row.get("collect_at"));
+            var zero = zeroAt.get(scope(row.get("code").toString()));
+            row.put("online", online(row, now));
+            if (zero != null && (at == null || !zero.isBefore(at))) {
+                if (zero.isAfter(now.minus(FRESH))) row.put("kg", BigDecimal.ZERO);
+            } else if (at != null && at.isAfter(now.minus(FRESH)) && !at.isAfter(now) && "G".equals(row.get("quality"))) {
+                row.put("kg", row.get("value_num"));
+            }
+            row.keySet().retainAll(List.of("name","code","online","kg"));
+        }
+        return devices;
+    }
+
+    private String setting(String key, boolean lock) {
+        var values = jdbc.queryForList("SELECT setting_value FROM dbo.yj_app_setting "
+                + (lock ? "WITH (UPDLOCK,HOLDLOCK) " : "") + "WHERE setting_key=?", String.class, key);
+        return values.isEmpty() ? "" : values.getFirst();
+    }
+
+    private void put(String key, String value, String user, String remark) {
+        if (jdbc.update("UPDATE dbo.yj_app_setting WITH (UPDLOCK,HOLDLOCK) SET setting_value=?,"
+                + " asp_user1=?,asp_time2=SYSDATETIME() WHERE setting_key=?", value,user,key) == 0) {
+            jdbc.update("INSERT dbo.yj_app_setting(setting_key,setting_value,remark,asp_user1,asp_time1)"
+                    + " VALUES(?,?,?,?,SYSDATETIME())",key,value,remark,user);
+        }
+    }
+
+    public Map<String,Object> choices(String user) {
+        return Map.of("devices", devices(), "selected", setting("scale.user." + user, false));
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void choose(String user, String code) {
+        if (devices().stream().filter(d -> code.equals(d.get("code"))).count() != 1)
+            throw new IllegalArgumentException("电子秤不可用，请重新选择");
+        put("scale.user." + user, code, user, "个人默认电子秤");
+    }
+
+    public Map<String,Object> read(String device) {
+        if (device == null || device.isBlank() || device.length() > 60)
+            throw new IllegalArgumentException("请选择电子秤");
         String factory = DataSourceRouter.current();
-        var rows = jdbc.queryForList(SQL, POINT, DEVICE);
+        var rows = jdbc.queryForList(SQL, POINT, device);
         boolean configured = !rows.isEmpty() && rows.stream().allMatch(row ->
                 row.get("point_id").equals(rows.getFirst().get("point_id"))
                         && "kg".equalsIgnoreCase(String.valueOf(row.get("unit")).trim()));
@@ -83,11 +147,11 @@ public class ScaleReadingService {
         // 同时兼容普通 JSON 入口已写入的零重。坏帧及负值不视为已卸秤。
         for (Sample sample : samples) {
             if (sample.valid() && sample.value().signum() == 0) {
-                recordZero(DEVICE, POINT, sample.at());
+                recordZero(device, POINT, sample.at());
                 break;
             }
         }
-        LocalDateTime zero = zeroAt.get(factory);
+        LocalDateTime zero = zeroAt.get(scope(device));
         LocalDateTime now = LocalDateTime.now(clock);
         Sample current = samples.isEmpty() ? null : samples.getFirst();
         if (current != null && current.at().isBefore(started)) current = null;
@@ -103,9 +167,11 @@ public class ScaleReadingService {
         else if (current.value() != null && current.value().signum() < 0) status = "negative";
         else if (!current.valid()) status = "alarm";
         else if (current.value().signum() == 0) status = "zero";
+        else if (rows.getFirst().get("claimed") instanceof String claimed
+                && (zero == null || !zero.isAfter(LocalDateTime.parse(claimed)))) status = "used";
         else status = stable(samples, zero) ? "stable" : "moving";
         var out = new LinkedHashMap<String, Object>();
-        out.put("deviceCode", DEVICE);
+        out.put("deviceCode", device);
         out.put("pointCode", POINT);
         out.put("status", status);
         out.put("valueNum", current == null ? null : current.value());
@@ -113,11 +179,53 @@ public class ScaleReadingService {
         out.put("at", current == null ? null : current.at().toString());
         out.put("ageMs", age == null ? null : Math.max(0, age.toMillis()));
         out.put("unloadedId", zero == null ? null : zero.toString());
-        if (!status.equals(lastStatus.put(factory, status))) {
+        if (!rows.isEmpty() && !status.equals(lastStatus.put(scope(device), status))) {
             log.info("电子秤状态 factory={} device={} point={} status={} sample={} ageMs={}",
-                    factory, DEVICE, POINT, status, out.get("sampleId"), out.get("ageMs"));
+                    factory, device, POINT, status, out.get("sampleId"), out.get("ageMs"));
         }
         return out;
+    }
+
+    /** 同一业务事务内，先按请求号重放，再按设备锁住最后一次记入。归零前换人、换页也不能再记。 */
+    void claim(Map<String,Object> body, String user, BigDecimal quantity, String unit) {
+        // 旧版单秤客户端未上送采样标识，保留升级兼容。
+        if (!body.containsKey("电子秤编码") && !body.containsKey("采样编号")) return;
+        String code = String.valueOf(body.get("电子秤编码"));
+        if (!code.equals(setting("scale.user." + user, true)))
+            throw new IllegalStateException("选用的电子秤已变更，请重新选择");
+        String key = "scale.used." + code;
+        setting(key, true);
+        var current = read(code);
+        if (!"stable".equals(current.get("status"))
+                || !java.util.Objects.equals(current.get("unloadedId"), body.get("归零标识")))
+            throw new IllegalStateException("秤已记入或读数已变更，请重新核对");
+        var kg = (BigDecimal) current.get("valueNum");
+        int shift = switch (unit.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "mg","毫克" -> 6;
+            case "g","克" -> 3;
+            case "t","吨" -> -3;
+            default -> 0;
+        };
+        long sampleId;
+        try {
+            sampleId = Long.parseLong(String.valueOf(body.get("采样编号")));
+        } catch (NumberFormatException invalid) {
+            throw new IllegalArgumentException("采样编号无效");
+        }
+        var samples = jdbc.queryForList("""
+                SELECT s.collect_at FROM dbo.bs_dc_sample s
+                  JOIN dbo.bs_dc_device d ON d.id=s.device_id
+                  JOIN dbo.bs_dc_point p ON p.id=s.point_id AND p.device_id=d.id
+                 WHERE d.code=? AND p.code=? AND s.id=?
+                   AND s.quality='G' AND s.value_num=? AND ISNULL(s.asp_cancel,'N')<>'Y'
+                """,code,POINT,sampleId,kg);
+        var at = samples.size()==1 ? time(samples.getFirst().get("collect_at")) : null;
+        var zero = zeroAt.get(scope(code));
+        if (at == null || at.isBefore(started) || !at.isAfter(LocalDateTime.now(clock).minus(FRESH))
+                || (zero != null && !at.isAfter(zero))
+                || kg.movePointRight(shift).setScale(4,java.math.RoundingMode.HALF_UP).compareTo(quantity)!=0)
+            throw new IllegalStateException("秤读数已变更，请重新核对");
+        put(key, current.get("at").toString(), user, "电子秤最后记入的采样时间");
     }
 
     private boolean stable(List<Sample> samples, LocalDateTime zero) {

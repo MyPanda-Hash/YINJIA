@@ -240,12 +240,18 @@ public class DevTaskService {
         return ids.isEmpty() || ids.get(0) == null ? 0 : ids.get(0);
     }
 
-    /** 该产品的四文件分工:{ 面板编码: 责任人账号 }(未分发/挂起时该面板不在表里或值为 null) */
+    /** 成型按实际炭棒归属查分发。来源产品已经确定，不能再剥一次后缀。 */
+    Map<String, String> moldAssignments(String rod) {
+        return assignmentsForProduct(MoldRodCodes.sourceProduct(jdbc, rod));
+    }
+
+    /** 该产品的四文件分工。 */
     public Map<String, String> assignsOf(String productCode) {
+        return assignmentsForProduct(baseProductCode(productCode));
+    }
+
+    private Map<String, String> assignmentsForProduct(String code) {
         Map<String, String> out = new LinkedHashMap<>();
-        // ⚠ 必过 baseProductCode:烧结工艺清单单据存 A-54-12-tb,rd_dev_task 存 A-54-12。
-        //   不过这一层 ⇒ 门禁判成「尚未分发责任人」,责任人也存不了单(2026-11-02 报障)
-        String code = baseProductCode(productCode);
         if (code.isEmpty()) return out;
         jdbc.query("SELECT 目标面板, 负责人 FROM rd_dev_task WHERE 产品编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id",
                 rs -> {
@@ -529,6 +535,10 @@ public class DevTaskService {
         return !rows.isEmpty() && "Y".equals(String.valueOf(rows.get(0).get("is_admin")));
     }
 
+    static List<String> fileCodes(JdbcTemplate jdbc, String panel, String product) {
+        return "RD_MOLD_PROC".equals(panel) ? MoldRodCodes.forProduct(jdbc, product) : productCodeForms(product);
+    }
+
     /** 单产品 × 单面板的开发状态(实时推导) */
     public String statusOf(String productCode, String panelCode) {
         return statusTextOf(statusAndDocNo(productCode, panelCode).get("lvl"));
@@ -551,8 +561,7 @@ public class DevTaskService {
         if (meta == null || productCode == null || productCode.isBlank()) {
             return Map.of("lvl", "0", "docNo", "");
         }
-        // 这一层查的是 **head 表**(成型工艺清单存的是 A-54-12-tb),而入参是原始编号 ⇒ 两种形态都认
-        List<String> forms = productCodeForms(productCode);
+        List<String> forms = fileCodes(jdbc, panelCode, productCode);
         if (forms.isEmpty()) return Map.of("lvl", "0", "docNo", "");
         String table = meta[0];
         String key = meta[1];
@@ -561,11 +570,11 @@ public class DevTaskService {
                         + " ISNULL(s.archived,'N') AS arc, ISNULL(s.pending,'N') AS pend "
                         + "FROM " + table + " h "
                         + "LEFT JOIN yj_doc_status s ON s.panel_code = ? AND s.doc_no = h.[单据编号] "
-                        + "WHERE h." + key + " IN (?, ?) AND ISNULL(h.asp_cancel,'N') <> 'Y' "
+                        + "WHERE h." + key + " IN (" + MoldRodCodes.marks(forms) + ") AND ISNULL(h.asp_cancel,'N') <> 'Y' "
                         + "AND ISNULL(s.canceled,'N') <> 'Y' "
                         + "ORDER BY CASE WHEN ISNULL(s.archived,'N')='Y' THEN 3"
                         + " WHEN ISNULL(s.pending,'N')='Y' THEN 2 ELSE 1 END DESC, h.id DESC",
-                panelCode, forms.get(0), forms.get(1));
+                MoldRodCodes.panelArgs(panelCode, forms));
         if (rows.isEmpty() || rows.get(0) == null) return Map.of("lvl", "0", "docNo", "");
         Map<String, Object> r = rows.get(0);
         String lvl = "Y".equals(String.valueOf(r.get("arc"))) ? "3"
@@ -834,6 +843,10 @@ public class DevTaskService {
                 "SELECT DISTINCT 产品编号 FROM rd_dev_task "
                         + "WHERE 目标面板 = ? AND 负责人 = ? AND ISNULL(asp_cancel,'N') <> 'Y' "
                         + "ORDER BY 产品编号", panelCode, user);
+        Map<String,List<String>> rods = "RD_MOLD_PROC".equals(panelCode)
+                ? MoldRodCodes.forProducts(jdbc, tasks.stream()
+                    .map(t -> java.util.Objects.toString(t.get("产品编号"), "").trim()).toList())
+                : Map.of();
         for (Map<String, Object> t : tasks) {
             String code = t.get("产品编号") == null ? "" : String.valueOf(t.get("产品编号")).trim();
             if (code.isEmpty()) continue;
@@ -858,15 +871,16 @@ public class DevTaskService {
             String docNo = "";
             String status = STATUS_NONE;
             try {
-                List<Map<String, Object>> rows = jdbc.queryForList(
+                var forms = rods.getOrDefault(code, List.of(code));
+                List<Map<String, Object>> rows = forms.isEmpty() ? List.of() : jdbc.queryForList(
                         "SELECT TOP 1 h.[单据编号] AS no, ISNULL(s.archived,'N') AS arc, ISNULL(s.shr, N'') AS shr "
                                 + "FROM " + table + " h "
                                 + "LEFT JOIN yj_doc_status s ON s.panel_code = ? AND s.doc_no = h.[单据编号] "
-                                + "WHERE h." + key + " = ? AND ISNULL(h.asp_cancel,'N') <> 'Y' "
+                                + "WHERE h." + key + " IN (" + MoldRodCodes.marks(forms) + ") AND ISNULL(h.asp_cancel,'N') <> 'Y' "
                                 + "AND ISNULL(s.canceled,'N') <> 'Y' "
                                 + "ORDER BY CASE WHEN ISNULL(s.archived,'N')='Y' THEN 3 "
                                 + "WHEN LEN(ISNULL(s.shr, N'')) > 0 THEN 2 ELSE 1 END DESC, h.id DESC",
-                        panelCode, code);
+                        MoldRodCodes.panelArgs(panelCode, forms));
                 if (!rows.isEmpty()) {
                     Map<String, Object> r = rows.get(0);
                     docNo = r.get("no") == null ? "" : String.valueOf(r.get("no"));

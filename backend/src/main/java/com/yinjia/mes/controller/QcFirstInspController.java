@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
-/** 首件桌面和手机共用。自动按工单行预建，人工按工单行及当天防重。 */
+/** 首件桌面和手机共用。自动按工单行预建，人工可按当天最新单号另开一张。 */
 @RestController
 @RequestMapping("/api/qc/firstInsp")
 public class QcFirstInspController {
@@ -39,13 +39,13 @@ public class QcFirstInspController {
         return ApiResult.ok(service.fromMold(productCode, moldProcNo));
     }
 
-    /** 保留原桌面选择器准入，仅列当天尚未开首件的未完工行。 */
+    /** 未完工行带出当天最新首件，供人工核对后另开。 */
     @GetMapping("/woLines")
     public ApiResult<Map<String, Object>> woLines(@RequestParam(required = false) String keyword,
                                                   @RequestParam(defaultValue = "1") int pageNo,
                                                   @RequestParam(defaultValue = "20") int pageSize) {
         var query = new MoldInspectionOrders.Query(PANEL, keyword, null, "", "", pageNo, pageSize);
-        return ApiResult.ok(orders.page(query, true));
+        return ApiResult.ok(orders.page(query));
     }
 
     @PostMapping("/fromWoLine")
@@ -57,7 +57,8 @@ public class QcFirstInspController {
         if (woNo.isEmpty() || xc == null) return ApiResult.error(400, "请先选择生产工单行(工单号 + 工单行号)");
         WoInspGateGuard.Decision d = gate.enforce(PANEL, woNo, xc, body, clientIp(request));
         if (!d.allowed()) return ApiResult.error(d.code(), d.error());
-        return ApiResult.ok(service.fromLine(woNo, xc, str(body.get("工艺清单单号"))));
+        return ApiResult.ok(service.fromLine(woNo, xc, str(body.get("工艺清单单号")),
+                body.containsKey("已有单号") ? str(body.get("已有单号")) : null));
     }
 
     private static String str(Object o) {

@@ -227,9 +227,6 @@ public class ScheduleBoardService {
             //   面板代号 QC_ASM_INSP / 表名 qc_asm_insp_* / 单号前缀 ZJ / 历史数据一律不动。
             "QC_ASM_INSP", new InspSpec("qc_asm_insp_head", "不合格数量", "出货检验表观"));
 
-    /** 应检工序:成型、组装 —— 与 {@code WorkOrderInspectionService.OP_TYPES} 同源 */
-    private static final List<String> INSP_OPS = List.of("成型", "组装");
-
     public ScheduleBoardService(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
@@ -1592,7 +1589,7 @@ public class ScheduleBoardService {
             qcArgs.addAll(qcRowArgs);
             qc.addAll(jdbc.queryForList(
                     "SELECT h.单据编号 AS 检验单号, N'" + spec.label() + "' AS 检验类型,"
-                            + " ISNULL(h.工序,N'') AS 工序,"
+                            + " ISNULL(h.工序,N'') AS 工序, CASE WHEN d.单据编号 IS NULL THEN 0 ELSE 1 END AS 有明细,"
                             + " CONVERT(varchar(10), h.单据日期, 120) AS 检验日期,"
                             + " CASE WHEN ISNULL(s.canceled,'N')='Y' THEN N'已作废'"
                             + "      WHEN ISNULL(s.stopped,'N')='Y' THEN N'已中止'"
@@ -1644,24 +1641,36 @@ public class ScheduleBoardService {
             if (ia != ib) return Integer.compare(ia < 0 ? 99 : ia, ib < 0 ? 99 : ib);
             return String.valueOf(a.get("检验单号")).compareTo(String.valueOf(b.get("检验单号")));
         });
-        // 汇总(「对上」用):应检 = 成型(首件+制程)/组装(组装成品),与 WorkOrderInspectionService.OP_TYPES 同源;
-        // 已检 = 存活检验单上出现的工序;缺检 = 应检 − 已检。
-        // 合格/不合格取各单派生值求和(未检验的合格数为 NULL，Num.of 按 0 计)。
+        var plan = WorkOrderInspectionService.tracePlan(jdbc, doc, byRow ? rowId : null);
+        var requiredOps = List.copyOf(plan.keySet());
+        // 免检的空草稿不进追溯信息栏。保留手工填写的数据和历史审批事实。
+        qc.removeIf(m -> "草稿".equals(m.get("单据状态")) && Num.of(m.get("有明细")) == 0
+                && Num.of(m.get("检验数量")) == 0 && String.valueOf(m.get("总结论")).isBlank()
+                && plan.values().stream().noneMatch(types -> types.contains(m.get("检验类型"))));
+        // 同一工序的应检类型须全部已审核，草稿不能凑成「全部合格」。
+        var auditedTypes = new LinkedHashSet<String>();
         LinkedHashSet<String> doneOps = new LinkedHashSet<>();
         double passQty = 0, ngQty = 0, inspQty = 0;
         int auditedCnt = 0;
+        boolean anyNg = false;
         for (Map<String, Object> m : qc) {
-            String op = String.valueOf(m.get("工序")).trim();
-            if (!op.isEmpty()) doneOps.add(op);
+            if (!"已审核".equals(m.get("单据状态"))) continue;
+            auditedCnt++;
+            boolean ng = "不合格".equals(m.get("总结论")) || Num.of(m.get("不合格数量")) > 0;
+            anyNg |= ng;
+            if (ng || "合格".equals(m.get("总结论")) || Num.of(m.get("检验数量")) > 0)
+                auditedTypes.add(String.valueOf(m.get("检验类型")));
             passQty += Num.of(m.get("合格数量"));
             ngQty += Num.of(m.get("不合格数量"));
             inspQty += Num.of(m.get("检验数量"));
-            if ("已审核".equals(String.valueOf(m.get("单据状态")))) auditedCnt++;
         }
+        plan.forEach((op, types) -> {
+            if (auditedTypes.containsAll(types)) doneOps.add(op);
+        });
         List<String> missOps = new ArrayList<>();
-        for (String op : INSP_OPS) if (!doneOps.contains(op)) missOps.add(op);
+        for (String op : requiredOps) if (!doneOps.contains(op)) missOps.add(op);
         Map<String, Object> qcSum = new LinkedHashMap<>();
-        qcSum.put("应检工序", INSP_OPS);
+        qcSum.put("应检工序", requiredOps);
         qcSum.put("已检工序", new ArrayList<>(doneOps));
         qcSum.put("缺检工序", missOps);
         qcSum.put("检验单数", qc.size());
@@ -1669,13 +1678,8 @@ public class ScheduleBoardService {
         qcSum.put("检验数量合计", Math.round(inspQty * 10000d) / 10000d);
         qcSum.put("合格数量合计", Math.round(passQty * 10000d) / 10000d);
         qcSum.put("不合格数量合计", Math.round(ngQty * 10000d) / 10000d);
-        // 结论(2026-10-15 数据一致性修订):「全部合格」的判据从 passQty>0 改为 **检验过**
-        // (inspQty>0)。旧口径下"报工审核自动生成的空检验单"也能凑出 passQty>0 ⇒ 一条没检
-        // 就报「全部合格」。现在:有不合格 → 存在不合格;没检过(inspQty=0) → 未检验;
-        // 否则三道都出单且检过 → 全部合格;还有工序没出单 → 缺检。
-        qcSum.put("结论", ngQty > 0 ? "存在不合格"
-                : (inspQty <= 0 ? "未检验"
-                : (!missOps.isEmpty() ? "缺检" : "全部合格")));
+        qcSum.put("结论", anyNg ? "存在不合格" : requiredOps.isEmpty() ? "无需检验"
+                : auditedTypes.isEmpty() ? "未检验" : !missOps.isEmpty() ? "缺检" : "全部合格");
 
         // 父子工单(切单,9.29 批次① 2026-10-05):本单切出的子单 + 本单的来源父单 —— 追溯「同一产品」
         // 行级收敛(2026-10-15 步3):**本行**切出的子单(plang.源工单行id = 本行 id),不是整单切出的全部;

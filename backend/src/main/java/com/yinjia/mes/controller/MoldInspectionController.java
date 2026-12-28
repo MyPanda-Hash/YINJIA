@@ -41,6 +41,6 @@ public class MoldInspectionController {
             @RequestParam(defaultValue = "1") int pageNo,
             @RequestParam(defaultValue = "20") int pageSize) {
         var query = new MoldInspectionOrders.Query(panelCode, keyword, date, workshop, team, pageNo, pageSize);
-        return ApiResult.ok(orders.page(query, false));
+        return ApiResult.ok(orders.page(query));
     }
 }

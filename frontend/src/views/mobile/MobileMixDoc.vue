@@ -142,7 +142,7 @@
       <!-- 电子秤(与生产领料的唯一硬件差别):只读实时读数,稳定才允许确认,页面不提供任何手输入口 -->
       <div class="mp-scale" :class="{ live: scaleOk }">
         <div class="mp-scale-main">
-          <span class="mp-scale-label">{{ tt('台车电子秤') }}</span>
+          <ScalePicker :disabled="saving || submitting" @select="selectScale" />
           <span class="mp-scale-num">{{ scaleText }}</span>
           <span class="mp-scale-hint">{{ scaleHint }}</span>
         </div>
@@ -361,6 +361,7 @@ import { useUserStore } from '@/stores/user'
 import { finishRequestId } from '@/business/finishLabel'
 import { draftLimit, mixDraftKey, weighError } from '@/business/mixWeighing'
 import { fmtWeight, weightUnit } from '@/business/mobileWeight'
+import ScalePicker from './ScalePicker.vue'
 import { useMixScale } from './useMixScale'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -483,7 +484,7 @@ function querySpeeds(query, cb) {
 const hasParams = computed(() => ['开始时间', '结束时间', '转速', '物料水分'].some((k) => String(head.value[k] || '').trim()))
 
 /** 电子秤实时读数 */
-const { scaleVal, scaleOk, scaleHint, sample, markUsed, consumed } = useMixScale(computed(() => !readOnly.value))
+const { selectScale, scaleVal, scaleOk, scaleHint, sample, markUsed, consumed } = useMixScale(computed(() => !readOnly.value))
 const progress = computed(() => mixProgress(rows.value, readOnly.value))
 const weighed = progress
 const scaleText = computed(() => (scaleVal.value != null ? `${fmtQty(scaleVal.value)} kg` : '—'))
@@ -748,6 +749,7 @@ async function saveQty() {
       requestId: cur.value.请求号,
       maxWeight: Number(maxWeightText.value) || 0,
     })
+    Object.assign(body, { 电子秤编码: snapshot.deviceCode, 采样编号: snapshot.sampleId, 归零标识: snapshot.unloadedId })
     const res = await request.post('/px/mix/scan', body)
     if (current !== version || !cur.value) return
     const total = unwrapStrict(res).实际用量
@@ -1057,7 +1059,6 @@ function goSemiPrint() {
 }
 .mp-scale.live { border-left-color: var(--el-color-success); }
 .mp-scale-main { display: flex; align-items: baseline; gap: 8px; flex: 1; min-width: 0; flex-wrap: wrap; }
-.mp-scale-label { font-size: 12px; color: var(--el-text-color-secondary); white-space: nowrap; }
 .mp-scale-num { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .mp-scale-hint { font-size: 11px; color: var(--el-text-color-secondary); overflow-wrap: anywhere; }
 

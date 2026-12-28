@@ -13,7 +13,7 @@ import java.util.Map;
 
 import static com.yinjia.mes.service.MoldStandards.text;
 
-/** 工单行候选。手机与桌面共用车间约束、工艺版本选择和首件当天防重规则。 */
+/** 工单行候选。手机与桌面共用车间约束、工艺版本选择和当天最新首件单号。 */
 @Service
 public class MoldInspectionOrders {
     public static final String FIRST = "QC_FIRST_INSP";
@@ -35,9 +35,9 @@ public class MoldInspectionOrders {
     public record Query(String panelCode, String keyword, LocalDate date, String workshop, String team,
                         int pageNo, int pageSize) {}
 
-    public Map<String, Object> page(Query query, boolean onlyNewFirst) {
+    public Map<String, Object> page(Query query) {
         boolean first = FIRST.equals(query.panelCode());
-        if (!first && (!PATROL.equals(query.panelCode()) || onlyNewFirst)) {
+        if (!first && !PATROL.equals(query.panelCode())) {
             throw new IllegalArgumentException("不支持的检验面板");
         }
         permissions.requirePanelView(query.panelCode());
@@ -60,7 +60,6 @@ public class MoldInspectionOrders {
                 .append(SHOP).append(" WHERE ISNULL(p.asp_cancel,'N')<>'Y' AND ").append(PlangClose.notClosed("p"));
         if (first) {
             from.append(" AND ").append(PlangDone.notDone("p"));
-            if (onlyNewFirst) from.append(" AND td.单据编号 IS NULL");
         } else {
             from.append(PATROL_SCOPE);
             args.add(ProcessShop.resolve("成型", ""));

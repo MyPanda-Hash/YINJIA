@@ -2,6 +2,7 @@ package com.yinjia.mes.controller;
 
 import com.yinjia.mes.dto.ApiResult;
 import com.yinjia.mes.service.PanelPermissionService;
+import com.yinjia.mes.service.ProcessInspPlanGate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.annotation.Transactional;
@@ -371,13 +372,7 @@ public class QcInspPlanController {
         String code = str(productCode);
         if (code.isEmpty()) return ApiResult.error(400, "请先填写产品编码");
 
-        List<Map<String, Object>> plans = jdbc.queryForList(
-                "SELECT TOP 1 [单据编号] AS planNo, ISNULL([标题],N'') AS title,"
-                        + " ISNULL([版本号],N'') AS version, ISNULL([客户项目名称],N'') AS customerProject,"
-                        + " ISNULL([产品整体尺寸],N'') AS productSize"
-                        + " FROM dbo.rd_insp_plan_head"
-                        + " WHERE [产品编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
-                        + " ORDER BY id DESC", code);
+        List<Map<String, Object>> plans = ProcessInspPlanGate.latestPlan(jdbc, code);
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("productCode", code);

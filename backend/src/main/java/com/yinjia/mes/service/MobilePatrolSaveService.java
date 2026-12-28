@@ -22,7 +22,7 @@ import java.util.UUID;
 import static com.yinjia.mes.service.MoldInspectionOrders.PATROL;
 import static com.yinjia.mes.service.MoldStandards.text;
 
-/** 手机每次只提交一条，按巡线日期合入同一张草稿，整单核对和送审由电脑完成。 */
+/** 手机每次只提交一条，按巡线日期合入同一张草稿，整单核对和送审另走带版本号的通用接口。 */
 @Service
 public class MobilePatrolSaveService {
     public record Request(String requestId, Map<String, Object> formData, Map<String, Object> source) {}
@@ -133,7 +133,7 @@ public class MobilePatrolSaveService {
             throw new IllegalArgumentException("请选择工单行及对应的工艺清单");
         }
         var query = new MoldInspectionOrders.Query(PATROL, wo + "#" + xc, day, "", "", 1, 200);
-        var matches = (List<?>) orders.page(query, false).get("list");
+        var matches = (List<?>) orders.page(query).get("list");
         var line = matches.stream().map(Map.class::cast).filter(r -> wo.equals(text(r.get("工单号")))
                         && xc.equals(text(r.get("工单行号")))).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("所选行不在该日可见的在产工单内"));

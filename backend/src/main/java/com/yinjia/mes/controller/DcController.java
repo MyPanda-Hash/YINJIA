@@ -187,10 +187,35 @@ public class DcController {
     }
 
     /** 手机只读取台车秤当前状态。混料、复称的查看权限不扩展到完整数采监控页。 */
-    @GetMapping("/scale")
-    public ResponseEntity<ApiResult<Map<String, Object>>> scale() {
+    @GetMapping("/scale/choices")
+    public ResponseEntity<ApiResult<Map<String,Object>>> scaleChoices() {
+        requireScale();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResult.ok(scale.choices(currentUser())));
+    }
+
+    @PostMapping("/scale/choice")
+    public ApiResult<String> chooseScale(@RequestBody Map<String,Object> body) {
+        requireScale();
+        String code = str(body.get("deviceCode"));
+        scale.choose(currentUser(), code);
+        return ApiResult.ok(code);
+    }
+
+    private void requireScale() {
         perm.requirePanelViewAny(PagePanelRegistry.MIX_SCAN, PagePanelRegistry.SEMI_PRINT,
                 PagePanelRegistry.DC_MONITOR);
+    }
+
+    @GetMapping(value="/scale", params="deviceCode")
+    public ResponseEntity<ApiResult<Map<String,Object>>> scale(@RequestParam String deviceCode) {
+        requireScale();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResult.ok(scale.read(deviceCode)));
+    }
+
+    // 兼容尚未升级的单秤客户端。
+    @GetMapping(value="/scale", params="!deviceCode")
+    public ResponseEntity<ApiResult<Map<String, Object>>> scale() {
+        requireScale();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResult.ok(scale.read()));
     }
 

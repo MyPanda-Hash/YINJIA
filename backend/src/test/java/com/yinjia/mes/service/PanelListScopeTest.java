@@ -46,10 +46,11 @@ public final class PanelListScopeTest {
         var other = panel("RD_SAMPLE_ND", "研发管理", field("样品", null));
         var record = panel("RD_FILTER_EFF", "研发管理", field("文档编号", "RD_APPROVAL"));
         var test = panel("RD_DOM_TEST", "研发管理", field("申请单类型", null));
+        var mold = panel("RD_MOLD_PROC", "研发管理", field("产品编号", "RD_PROD_INFO"));
         var spec = panel("RD_SPEC_DOC", "研发管理", field("产品编号", "RD_PROD_INFO"));
         var product = panel("RD_PROD_INFO", "研发管理", field("产品编号", null));
         var registry = new PanelRegistry(null) {
-            @Override public List<PanelDef> all() { return List.of(approval, plan, other, record, test, spec, product); }
+            @Override public List<PanelDef> all() { return List.of(approval, plan, other, record, test, spec, product, mold); }
             @Override public PanelDef find(String code) {
                 return all().stream().filter(p -> p.code().equals(code)).findFirst().orElse(null);
             }
@@ -112,6 +113,12 @@ public final class PanelListScopeTest {
         var doc = (Map<?, ?>) ((List<?>) data.get("list")).get(0);
         check(doc.get("detail").equals(Map.of("items", List.of(Map.of("物料编号", "A", "数量", 3))))
                 && doc.containsKey("整体内径") && !doc.containsKey("审批版本"), "规格书候选保留尺寸及 BOM 必需字段");
+        granted.put("RD_MOLD_PROC", Set.of("view"));
+        var moldScope = access.requirePanelList("RD_PROD_INFO", true, Map.of("_devFilePanel", "RD_MOLD_PROC"));
+        var moldRows = moldScope.project(Map.of("list", List.of(line)), config);
+        var candidate = (Map<?, ?>) ((List<?>) moldRows.get("list")).get(0);
+        check(Map.of("items", List.of(Map.of("物料编号", "A"))).equals(candidate.get("detail")),
+                "成型工艺参照只投影 BOM 物料编号");
         granted.put("RD_APPROVAL", Set.of("view"));
         check(access.requirePanelList("RD_APPROVAL", false, Map.of()).project(raw, config) == raw, "已授权维持原结果");
         granted.clear();

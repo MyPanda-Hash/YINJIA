@@ -3,12 +3,13 @@ import request from '@core/request'
 import { tt } from '@/i18n'
 import { releasedSince, scaleFailure, scaleResponse } from '@/business/scaleReading'
 
-// 混料、复称共用同一台秤。只取称重接口，取不到时不回退到可能包含旧值的监控页。
+// 混料、复称共用个人选秤设置。只取称重接口，取不到时不回退到可能包含旧值的监控页。
 export function useMixScale(enabled) {
   const reading = ref({ status: 'waiting' })
   const consumed = ref(null)
   const scaleVal = computed(() => reading.value.value ?? null)
   const scaleOk = computed(() => reading.value.status === 'stable' && !consumed.value)
+  let deviceCode = ''
   let active = false
   let timer = null
   let pending = null
@@ -23,14 +24,14 @@ export function useMixScale(enabled) {
 
   async function readScale() {
     expire()
-    if (pending) return
+    if (pending || !deviceCode) return
     const controller = new AbortController()
     pending = controller
     const started = performance.now()
     try {
-      const res = await request.get('/dc/scale', { signal: controller.signal, timeout: 5000 })
+      const res = await request.get('/dc/scale', { params: { deviceCode }, signal: controller.signal, timeout: 5000 })
       if (pending !== controller) return
-      const next = scaleResponse(res, started, performance.now(), reading.value)
+      const next = scaleResponse(res, started, performance.now(), reading.value, deviceCode)
       if (next.status === 'zero') zeroGeneration++
       if (releasedSince(consumed.value, next)) consumed.value = null
       reading.value = next
@@ -53,7 +54,7 @@ export function useMixScale(enabled) {
   }
 
   function startScalePolling() {
-    if (timer || !active || !enabled.value || document.hidden) return
+    if (!deviceCode || timer || !active || !enabled.value || document.hidden) return
     readScale()
     timer = setInterval(readScale, 1000)
   }
@@ -64,6 +65,14 @@ export function useMixScale(enabled) {
     pending?.abort()
     pending = null
     reading.value = { status: 'waiting' }
+  }
+
+  function selectScale(code) {
+    stopScalePolling()
+    consumed.value = null
+    zeroGeneration++
+    deviceCode = code
+    startScalePolling()
   }
 
   // 安卓休眠期间单调时钟可能暂停。切后台时撤销读数，恢复后等待新响应。
@@ -90,6 +99,7 @@ export function useMixScale(enabled) {
       return tt('本秤已记入，请移走物料并等秤归零。')
     }
     switch (status) {
+      case 'used': return tt('本秤已记入，请移走物料并等秤归零。')
       case 'stable': return tt('读数稳定，可取值')
       case 'moving': return tt('正在称重，请等待稳定。')
       case 'zero': return tt('已归零，请放上物料。')
@@ -105,5 +115,5 @@ export function useMixScale(enabled) {
       default: return tt('等待称重')
     }
   })
-  return { scaleVal, scaleOk, scaleHint, sample, markUsed, consumed }
+  return { selectScale, scaleVal, scaleOk, scaleHint, sample, markUsed, consumed }
 }

@@ -35,6 +35,14 @@ public final class RdPreviewPageTest {
         eq(List.of(), countOnly.result().numbers());
         eq(1, countOnly.result().total());
 
+        var plans = new RdPreviewPage.Counts("all", "未完成", identities, 2, 1, false);
+        for (String state : List.of("草稿", "已归档", "已中止", "已作废", "审批中", "已审核", "已生效", "修改中")) {
+            plans.add(state, null, RdPreviewPage.completion(state));
+        }
+        eq(List.of("审批中"), plans.result().numbers());
+        eq(3, plans.result().total());
+        eq(Map.of("全部", 8, "已完成", 3, "未完成", 3, "已中止", 1, "已作废", 1), plans.result().statusCounts());
+
         var date = new PanelRegistry.FieldDef("日期列", "单据日期", null, "日期", null, null, null, null,
                 null, "header", 0, false, false, false, null, null, true, null, null);
         var def = new PanelRegistry.PanelDef("RD_INSP_PLAN", null, null, null, "doc", "lines", "heads",
