@@ -120,7 +120,7 @@ test('⑦ 按打印记录带入后:只锁「本次打印数量」,「每箱数�
 
 test('⑥ 弹窗放大:宽度跟屏幕走(不再写死 1000px),表高自适应', () => {  assert.ok(!/width="1000px"/.test(src), '不得再写死 1000px')
   assert.ok(/:width="dlgWidth"/.test(src), '宽度应绑 dlgWidth')
-  assert.ok(/const dlgWidth = 'min\(1560px, 96vw\)'/.test(src), 'dlgWidth = min(1560px, 96vw)')
+  assert.ok(/const dlgWidth = 'min\(1780px, 97vw\)'/.test(src), 'dlgWidth = min(1780px, 97vw)')
   assert.ok(/top="3vh"/.test(src), '向上扩(3vh 顶距),把纵向空间也吃满')
   assert.ok(/:height="tableHeight"/.test(src), '表高应绑 tableHeight')
   assert.ok(/onWinResize/.test(src), '应有窗口尺寸变化时重算表高')

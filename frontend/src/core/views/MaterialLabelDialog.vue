@@ -44,7 +44,7 @@
           <el-date-picker v-model="prodDate" type="date" size="small" class="mlq-prod-inp" clearable
             value-format="YYYY-MM-DD" :placeholder="tt('选择日期')" />
         </span>
-        <span class="mlq-chip mlq-tip">{{ tt('打印上限 = 订单数量 − 已送 + 已退回 − 已打印未生单（不允许超送，按计量单位精度取整）') }}；{{ tt('已完成或被生单占用的明细不能打印（可查看）') }}</span>
+        <span class="mlq-chip mlq-tip">{{ tt('材料码按可收数量扣除未生单材料码，关联送货单不重复扣减') }}；{{ tt('已完成或被生单占用的明细不能打印（可查看）') }}</span>
         <!-- 2026-12-22 用户口径「供应商打印不能设置超送,必须等于订单数量,赠品保留」:
              「最高超额比例」显示撤掉,材料码上限固定 = 订单数量(不再给任何超送比例)。 -->
       </div>
@@ -52,7 +52,8 @@
       <!-- 一次可以勾**多行**,但服务端会**每行各出一张打印单**(用户口径「作废不希望连坐」+
            追加「一次是可以打印多行的」)—— 多行并进一张单会让作废连坐,所以粒度落在单上,不在弹窗上 -->
       <div class="mlq-oneline">{{ tt('可一次勾选多行；每行各自出一张打印单（作废只影响对应那一行）') }} · {{ tt('未勾选的明细行置灰、不能填写') }}</div>
-      <!-- 每箱数量(2026-11-11 用户口径「材料码多加一个每箱数量打印,每箱数量才等于标识卡上的数量」;
+      <PurchaseQuotaStatus />
+        <!-- 每箱数量(2026-11-11 用户口径「材料码多加一个每箱数量打印,每箱数量才等于标识卡上的数量」;
            同日追加「打印份数还是通过 打印数量/每箱数量 计算出来,零头箱也根据计算带出」):
            卡面「数量」印每箱数量,张数 = ⌈本次打印数量 ÷ 每箱数量⌉,最后一箱不足则单独一张印零头。
            ⚠ 原来这里有一条「打几张卡在打印预览里设份数」的提示 —— 用户明确不要,已撤掉。 -->
@@ -84,26 +85,7 @@
         <el-table-column prop="物料名称" :label="tt('物料名称')" min-width="130" show-overflow-tooltip />
         <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="110" show-overflow-tooltip />
         <el-table-column prop="数量" :label="tt('订单数量')" width="95" align="right" />
-        <el-table-column prop="已送数量" :label="tt('已送')" width="80" align="right" />
-        <el-table-column prop="已打印数量" :label="tt('已打印')" width="85" align="right" />
-        <!-- 2026-12-22:占用数量 / 已完成状态(与打印送货单对齐;已完成明细只可查看不可打印) -->
-        <el-table-column :label="tt('占用数量')" width="86" align="right">
-          <template #default="{ row }">
-            <span :class="{ 'mlq-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
-              {{ occupiedQtyText(row) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tt('状态')" width="90" align="center">
-          <template #default="{ row }">
-            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning" :title="occupiedTip(row, tt)">
-              {{ tt('全部占用') }}
-            </el-tag>
-            <el-tag v-else-if="pendingOf(row).done" size="small" type="info">{{ tt('已完成') }}</el-tag>
-            <span v-else class="mlq-tip">{{ tt('可加入') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="剩余可打" :label="tt('剩余可打')" width="90" align="right" />
+        <PurchaseQuotaColumns />
         <el-table-column :label="tt('本次打印数量')" width="150">
           <template #default="{ row }">
             <el-input-number v-model="qtyOf[row.id]" :min="0" :max="inputMaxOf(row)" :controls="false"
@@ -301,7 +283,9 @@ import { usePanelRuntime } from '@core/panel-runtime'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
 // 2026-12-22:占用数量 / 已完成(与打印送货单/生单弹窗同一份判定:金蝶未入库 − 在途占用)
-import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
+import { pendingOf } from '@core/selection/orderPending'
+import PurchaseQuotaColumns from './PurchaseQuotaColumns.vue'
+import PurchaseQuotaStatus from './PurchaseQuotaStatus.vue'
 import { fullBoxes, remainderQty, cardsOfQty } from '@/business/materialCardSplit'
 // 2026-12-22 供应商打印材料码改为**按送货单打**(走供应商门户的送货单打码接口:数量取送货单行,不信前端)
 import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
@@ -326,10 +310,10 @@ const supplierMode = computed(() => props.panelCode === 'SUPPLIER_PU_ORDER')
 /**
  * 弹窗尺寸(2026-11-11 用户口径「弹窗需要尽量大,减少左右横拉」):
  * 原来写死 1000px,而这张表已经有 11 列(加「每箱数量」后 12 列)⇒ 首屏就出横向滚动条。
- * 改成**跟屏幕走**:宽度 min(1560px, 96vw),表格高度随窗口高算(减去弹窗头/工具栏/提示/页脚),
+ * 改成**跟屏幕走**:宽度 min(1780px, 97vw),表格高度随窗口高算(减去弹窗头/工具栏/提示/页脚),
  * 大屏一次看全,小屏也留得住纵向滚动,不再左右横拉。
  */
-const dlgWidth = 'min(1560px, 96vw)'
+const dlgWidth = 'min(1780px, 97vw)'
 /**
  * 明细表高度:① 窗口高 − 弹窗占位(3vh 顶距 + 标题 + 工具栏 2 行 + 表头 + 合计/提示 + 折叠标题 + 页脚);
  * ② 再按行数收口 —— 只有 1 行时不要留一大片空白(与采购订单打印弹窗同款自适应)。
@@ -899,7 +883,7 @@ async function doVoid(row) {
 
 <style>
 /* 弹窗放大(2026-11-11 用户口径「弹窗需要尽量大,减少左右横拉」):
-   宽度由 :width="min(1560px, 96vw)" 给,这里只兜住**纵向** —— 内容超过视口时在弹窗内部滚动,
+   宽度由 :width="min(1780px, 97vw)" 给,这里只兜住**纵向** —— 内容超过视口时在弹窗内部滚动,
    不把整页顶出滚动条;页脚按钮始终可见。 */
 .mlq-dlg.el-dialog { max-height: 94vh; display: flex; flex-direction: column; }
 .mlq-dlg .el-dialog__body { overflow: auto; }

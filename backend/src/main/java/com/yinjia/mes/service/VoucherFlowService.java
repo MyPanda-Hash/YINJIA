@@ -115,13 +115,16 @@ public class VoucherFlowService {
             Map<String, Object> doc = (Map<String, Object>) o;
             if (!"已审核".equals(String.valueOf(doc.get("单据状态")))) continue;
             String no = String.valueOf(doc.get("编号"));
-            Map<String, Double> sent = batchService.sentByLineKey(sourcePanel, no);
-            Map<String, Double> returned = batchService.returnedByOrderLine(no);
-            Map<Integer, Double> printedByLine = deliveryPicker
-                    ? puPrint.printedByLine(no, "无金额") : Map.of();
+            Map<String, Double> sent = deliveryPicker ? Map.of() : batchService.sentByLineKey(sourcePanel, no);
+            if ("PU_ORDER".equals(sourcePanel)) sent = PurchasePrintBalance.totals(sent);
+            Map<String, Double> returned = deliveryPicker ? Map.of() : batchService.returnedByOrderLine(no);
+            Map<String, Map<String, Object>> deliveryRows = new LinkedHashMap<>();
+            if (deliveryPicker) {
+                for (var q : puPrint.quotaRows(no, "无金额")) deliveryRows.put(q.get("采购订单行id").toString(), q);
+            }
             List<Map<String, Object>> items = detailItems(doc);
             // 2026-12-12:这一单的行还欠多少,要扣掉 MES 已生单未转ERP 的在途量(见 OrderLinePending)
-            Map<String, OrderLinePending.Occ> pendingByLine = OrderLinePending.load(jdbc, List.of(no));
+            Map<String, OrderLinePending.Occ> pendingByLine = deliveryPicker ? Map.of() : OrderLinePending.load(jdbc, List.of(no));
             List<Map<String, Object>> remain = new ArrayList<>();
             // 本单里有没有**还能加**的行(2026-12-04):有 ⇒ 这张单值得留在选单里;
             // 一行都没有 ⇒ 整张单都"全部完成"(见方法注释 includeDone),默认不给选。
@@ -129,6 +132,17 @@ public class VoucherFlowService {
             for (Map<String, Object> item : items) {
                 String lineKey = lineKey(no, item);
                 item.put("_lineKey", lineKey);
+                if (deliveryPicker) {
+                    var q = deliveryRows.get(String.valueOf(item.get("id")));
+                    if (q == null) continue;
+                    item.putAll(q);
+                    item.put("已生单数量", q.get("已送数量"));
+                    item.put("剩余数量", q.get("剩余可打"));
+                    item.put("可送上限", q.get("剩余可打"));
+                    anyPickable |= ((Number) q.get("剩余可打")).doubleValue() > 0;
+                    remain.add(item);
+                    continue;
+                }
                 OrderLinePending.apply(item, pendingByLine, no);
                 double qty = qtyOf(item);
                 double used = sent.getOrDefault(lineKey, 0.0);
@@ -141,11 +155,6 @@ public class VoucherFlowService {
                 Object unit = item.get("计量单位") != null ? item.get("计量单位") : item.get("单位");
                 int nd = batchService.unitDecimals(unit == null ? "" : String.valueOf(unit));
                 item.put("小数位数", nd);
-                if (deliveryPicker) {
-                    Object idObj = item.get("id");
-                    int lineId = idObj instanceof Number idNum ? idNum.intValue() : 0;
-                    item.put("已打印数量", round(printedByLine.getOrDefault(lineId, 0d)));
-                }
                 double cap = BatchService.overAllowance(qty, used, ret, overRatio, nd);
                 item.put("已生单数量", round(used));
                 item.put("已退回数量", round(ret));

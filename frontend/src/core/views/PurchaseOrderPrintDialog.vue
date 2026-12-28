@@ -5,7 +5,7 @@
        ⇒ 选「像材料码那样」:每次打印落一份快照,弹窗底部列「已打印记录」,可重打 / 作废。
 
        与「打印材料码」弹窗同一套交互语言:上面单据信息、中间勾选表格、下面合计 + 已打印记录。
-       差别:报表打印**不占用订单量**(没有预约),所以作废只作废这张纸,不释放任何余量。 -->
+       差别:无金额送货单只占用尚未生单的数量。 -->
   <el-dialog
     :model-value="modelValue"
     :title="title"
@@ -33,7 +33,7 @@
       <!-- 这句话是口径本身,别删:用户最容易误解的就是"是不是改了订单数量";
            末句是 2026-11-17 客户口径(未勾选的行置灰且不可填)的说明 -->
       <div class="pup-tip">
-        {{ tt('勾选要打印的明细行，并填写本次打印数量；只影响这张报表，不改动订单数据') }}
+        {{ showAmount ? tt('勾选要打印的明细行，并填写本次打印数量；只影响这张报表，不改动订单数据') : tt('勾选明细并填写本次打印数量，送货单生单后自动转为生单占用') }}
         · {{ tt('未勾选的明细行置灰、不能填写') }}
         · {{ tt('双击行添加备注') }}
         <!-- 赠品行只有无金额(送货单)有:这一句只在那个版式下挂出来 -->
@@ -102,32 +102,9 @@
         <el-table-column prop="规格型号" :label="tt('规格型号')" min-width="110" show-overflow-tooltip />
         <el-table-column prop="单位" :label="tt('单位')" width="56" />
         <el-table-column prop="数量" :label="tt('订单数量')" width="90" align="right" />
-        <!-- 2026-11-09 用户口径「和材料码一样,这些都要有」:已送/已打印/剩余可打三列与材料码弹窗同口径 -->
-        <el-table-column :label="tt('已送')" width="76" align="right">
-          <template #default="{ row }">{{ rowText(row, '已送数量') }}</template>
-        </el-table-column>
-        <el-table-column :label="tt('已打印')" width="80" align="right">
+        <PurchaseQuotaColumns v-if="!showAmount" />
+        <el-table-column v-else :label="tt('已打印')" width="88" align="right">
           <template #default="{ row }">{{ rowText(row, '已打印数量') }}</template>
-        </el-table-column>
-        <!-- 2026-12-22:打印送货单也要显示「占用数量 / 已完成」,并与生单/材料码同一口径 -->
-        <el-table-column :label="tt('占用数量')" width="86" align="right">
-          <template #default="{ row }">
-            <span :class="{ 'pup-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
-              {{ occupiedQtyText(row) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tt('状态')" width="92" align="center">
-          <template #default="{ row }">
-            <el-tag v-if="pendingOf(row).occupied" size="small" type="warning" :title="occupiedTip(row, tt)">
-              {{ tt('全部占用') }}
-            </el-tag>
-            <el-tag v-else-if="pendingOf(row).done" size="small" type="info">{{ tt('已完成') }}</el-tag>
-            <span v-else class="pup-state">{{ tt('可加入') }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column :label="tt('剩余可打')" width="96" align="right">
-          <template #default="{ row }">{{ rowText(row, '剩余可打') }}</template>
         </el-table-column>
         <el-table-column :label="tt('本次打印数量')" width="132">
           <template #default="{ row }">
@@ -144,6 +121,7 @@
               :controls="false" :disabled="pickRowLocked(pickedKeys, row.__key)" style="width: 92px" />
           </template>
         </el-table-column>
+        <PurchaseQuotaStatus v-if="!showAmount" />
         <!-- 单价/小计只属于"有金额"版式:无金额版纸面本来就没这两列,弹窗跟着收起,避免看成两张报表 -->
         <el-table-column v-if="showAmount" prop="单价" :label="tt('单价')" width="92" align="right" />
         <el-table-column v-if="showAmount" :label="tt('小计')" width="104" align="right">
@@ -187,7 +165,7 @@
       <div class="pup-rec">
         <div class="pup-rec-title">
           {{ tt('已打印记录（本订单）') }}
-          <span class="pup-tip">{{ tt('两个版式各自一块、各自登记：已打印只统计本版式，重打只累加次数，作废只作废这张纸') }}</span>
+          <span class="pup-tip">{{ tt('重打只增加次数，历史打印数量不重复扣减') }}</span>
           <span class="pup-tip">{{ tt('点击记录行可查看明细') }}</span>
         </div>
         <!-- 下面两块**可以收缩**(2026-11-09 用户口径:上面明细不能收缩要全列出来,下面两个可以设置收缩) -->
@@ -345,7 +323,7 @@
  *     保证「记录 = 纸」永远同源;打印层挂不上时把刚落的记录作废掉,不留"有记录没纸";
  *   · 勾选决定哪些行落纸;每行「本次打印数量」默认=订单数量,改过的行小计=单价×数量,
  *     没改的行沿用订单原金额(折扣/分摊不会被打印抹掉);
- *   · 重打只累加打印次数、不新增记录;作废只软删这张记录(报表打印不占用订单量,没有余量要释放);
+ *   · 重打只累加打印次数、不新增记录;作废只软删这张记录(未生单送货数量随作废释放);
  *   · 与材料码弹窗的区别:材料码打印会**预约**订单余量,报表打印不会。
  *
  * 取数同「打印采购订单」既有口径:`engine.getFormDescriptor`(已保存的最新行,不读编辑中的草稿)。
@@ -366,7 +344,9 @@ import { newDeliveryHeader, printDocument } from '../panel/deliveryHeader.js'
 // 未勾选的行置灰 + 不可填(2026-11-17 客户口径;四个打印/生单弹窗共用同一份,见该模块头注释)
 import { pickRowClass, pickRowLocked } from '@core/selection/pickRowStyle'
 // 2026-12-22:「占用数量 / 已完成」与生单弹窗同一份判定(金蝶未入库 − 在途占用)
-import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
+import { pendingOf } from '@core/selection/orderPending'
+import PurchaseQuotaColumns from './PurchaseQuotaColumns.vue'
+import PurchaseQuotaStatus from './PurchaseQuotaStatus.vue'
 
 const engine = usePanelRuntime()
 
@@ -394,7 +374,7 @@ const showAmount = computed(() => fmt.value === 'amount')
 const paper = ref('auto')
 const delivery = ref(newDeliveryHeader())
 /** 宽表(带金额 13 列,含 已送/已打印/剩余可打)按 1460px 排;小屏退回 96vw */
-const dlgWidth = 'min(1460px, 96vw)'
+const dlgWidth = 'min(1780px, 97vw)'
 const tableRef = ref(null)
 const picked = ref([])
 /** 下面两个「已打印记录」框的展开状态(可收缩;默认只展开本版式那块) */
@@ -699,7 +679,7 @@ async function load() {
   Object.keys(giftOf).forEach((k) => delete giftOf[k])
   Object.keys(remarkOf).forEach((k) => delete remarkOf[k])
   // 需方联系人:候选名单每次开窗重取(别人刚加过的人这里也能看到);默认选第一条
-  loadBuyerContacts()
+  if (showAmount.value) loadBuyerContacts()
   try {
     // 额度与单据**并发**取,但额度先落地再渲染明细:
     // el-input-number 的 precision 只在首渲染时定形,若先渲染(精度缺省 2)再改 prop,
@@ -707,6 +687,7 @@ async function load() {
     const [res, quota] = await Promise.all([
       engine.getFormDescriptor({ panelCode: props.panelCode, code: props.docNo }),
       engine.puPrintQuotas(props.docNo, fmtLabel()).catch((e) => {
+        if (!showAmount.value) throw e
         console.warn('[pu-print] 打印额度加载失败:', e?.message || e)
         return null
       }),
@@ -759,6 +740,7 @@ async function load() {
  */
 async function onFormatChange() {
   if (!props.docNo) return
+  if (showAmount.value) loadBuyerContacts()
   try {
     const q = await engine.puPrintQuotas(props.docNo, fmtLabel())
     const m = {}
@@ -773,9 +755,11 @@ async function onFormatChange() {
       qtyOf[r.__key] = Number.isFinite(v) ? v : undefined
       if (giftOf[r.__key] === undefined) giftOf[r.__key] = 0
     }
-    if (printLimited.value) syncPick(picked.value.map((r) => r.__key))
+    await nextTick()
+    selectAll()
   } catch (e) {
-    console.warn('[pu-print] 切换版式后额度加载失败:', e?.message || e)
+    clearAll()
+    await load()
   }
 }
 
@@ -861,7 +845,7 @@ async function confirm() {
   busy.value = true
   try {
     // 先把这次的需方联系人记进候选名单(用户口径「可以新增」;失败不挡打印)
-    await rememberBuyerContact()
+    if (showAmount.value) await rememberBuyerContact()
     const res = await engine.puPrintSave({
       orderNo: props.docNo,
       format: showAmount.value ? '有金额' : '无金额',
@@ -996,18 +980,18 @@ async function doTwin(row) {
   }
 }
 
-/** 作废打印记录(只作废这张纸;报表打印不占用订单量,没有余量要释放) */
+/** 作废打印记录(只作废这张纸;未生单送货数量随作废释放) */
 async function doVoid(row) {
   try {
     await ElMessageBox.confirm(
-      `${tt('作废后这张打印记录不再显示（报表打印不占用订单量，没有余量要释放），确定继续吗？')}\n${tt('打印单号')} ${row['单据编号']} / ${tt('打印次数')} ${row['打印次数'] ?? 0}`,
+      `${tt('作废后释放未生单的送货数量，确定继续吗？')}\n${tt('打印单号')} ${row['单据编号']} / ${tt('打印次数')} ${row['打印次数'] ?? 0}`,
       tt('作废打印记录'), { type: 'warning' })
   } catch { return }
   busy.value = true
   try {
     await engine.puPrintVoid(row['单据编号'])
     ElMessage.success(tt('已作废打印记录'))
-    await loadRecords()
+    await load()
   } catch (e) {
     ElMessage.error(engine.errMsg(e) || tt('作废失败'))
   } finally {

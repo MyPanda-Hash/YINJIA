@@ -20,7 +20,7 @@
   <el-dialog
     :model-value="modelValue"
     :title="tt('合单送货单')"
-    width="min(1460px, 96vw)"
+    width="min(1780px, 97vw)"
     top="3vh"
     append-to-body
     destroy-on-close
@@ -81,27 +81,8 @@
           <el-table-column :label="tt('订单数量')" width="88" align="right">
             <template #default="{ row }">{{ qtyText(row['订单数量']) }}</template>
           </el-table-column>
-          <el-table-column :label="tt('已打印')" width="78" align="right">
-            <template #default="{ row }">{{ qtyText(row['已打印']) }}</template>
-          </el-table-column>
-          <!-- 2026-12-22:合单送货单也显示占用数量/已完成,已完成/占用满的行不可勾选打印(可查看) -->
-          <el-table-column :label="tt('占用数量')" width="82" align="right">
-            <template #default="{ row }">
-              <span :class="{ 'mdn-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
-                {{ occupiedQtyText(row) }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column :label="tt('状态')" width="88" align="center">
-            <template #default="{ row }">
-              <el-tag v-if="pendingOf(row).occupied" size="small" type="warning" :title="occupiedTip(row, tt)">
-                {{ tt('全部占用') }}
-              </el-tag>
-              <el-tag v-else-if="pendingOf(row).done" size="small" type="info">{{ tt('已完成') }}</el-tag>
-              <span v-else class="mdn-state">{{ tt('可加入') }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column :label="tt('本次送货数量')" width="128">
+          <PurchaseQuotaColumns />
+          <el-table-column :label="tt('本次打印数量')" width="128">
             <template #default="{ row }">
               <el-input-number v-model="row['本次数量']" :min="0"
                 :precision="row['小数位数']" :controls="false" :disabled="!isPicked(doc, row)"
@@ -114,6 +95,7 @@
                 :controls="false" :disabled="!isPicked(doc, row)" style="width: 92px" />
             </template>
           </el-table-column>
+          <PurchaseQuotaStatus />
           <el-table-column :label="tt('备注')" min-width="160">
             <template #default="{ row }">
               <span class="mdn-remark" :class="{ 'mdn-remark-empty': !row['备注'] }"
@@ -181,7 +163,9 @@ import DeliveryHeaderFields from './DeliveryHeaderFields.vue'
 import { newDeliveryHeader, printDocument } from '../panel/deliveryHeader.js'
 import MergePickDocsDialog from './MergePickDocsDialog.vue'
 // 2026-12-22:占用数量 / 已完成(与生单/材料码/单张送货单同一口径)
-import { pendingOf, occupiedQtyOf, occupiedQtyText, occupiedTip } from '@core/selection/orderPending'
+import { pendingOf } from '@core/selection/orderPending'
+import PurchaseQuotaColumns from './PurchaseQuotaColumns.vue'
+import PurchaseQuotaStatus from './PurchaseQuotaStatus.vue'
 
 const engine = usePanelRuntime()
 
@@ -349,7 +333,7 @@ async function quotaInfoOf(orderNo) {
     }
   } catch (e) {
     console.warn('[merged-delivery] 打印额度加载失败:', orderNo, e?.message || e)
-    return { byId: new Map(), limit: false, ratio: 0 }
+    throw e
   }
 }
 
@@ -373,6 +357,7 @@ function linesOf(raw, info) {
       : Number(it['可送上限'] ?? it['剩余数量'] ?? 0)
     const nd = Number(q?.['小数位数'] ?? it['小数位数'] ?? 2)
     const row = {
+      ...q,
       __key: `${orderNo}#${lineId}`,
       来源订单号: orderNo,
       采购订单行id: lineId,

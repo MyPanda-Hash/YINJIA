@@ -60,7 +60,7 @@ test('③ 材料码上限=订单数量,历史送货单打码仍封顶且供应�
   assert.match(puLabel, /lineUsed != null && lineUsed > 0/, '已有材料码的行仍按行判重')
   assert.match(puLabel, /数量就取送货单行/, '按送货单打码:数量取送货单行')
   assert.doesNotMatch(puLabel, /超出可打印材料码数量/, '送货单打码不再拿订单剩余可打二次卡')
-  assert.match(materialLabel, /打印上限 = 订单数量 − 已送 \+ 已退回 − 已打印未生单（不允许超送/, '材料码弹窗提示新公式')
+  assert.match(materialLabel, /材料码按可收数量扣除未生单材料码，关联送货单不重复扣减/, '材料码弹窗提示新公式')
   assert.doesNotMatch(materialLabel, /最高超额比例.*Math\.round|最高超额比例.*overRatio/, '材料码弹窗不再显示超送比例')
 })
 

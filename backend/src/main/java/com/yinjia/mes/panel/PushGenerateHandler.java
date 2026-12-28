@@ -523,7 +523,9 @@ public class PushGenerateHandler implements PanelActionHandler {
             double carved = Math.max(0d, orderQty - printed);     // ★ 切走打印量后的"原行数量"
             double used = sent.getOrDefault(orderKey, 0d);        // 只认订单行自己的 link(隔离行的键不同)
             // 2026-12-08:退货回冲夹在「本系统已生单量」以内(剩余 ≤ 订单数量,见 BatchService.effectiveReturned)
-            double ret = BatchService.effectiveReturned(used, returned.getOrDefault(lineNoOf(it), 0d));
+            // 材料码已生单的部分同样允许退货回冲，未使用的码不产生退货额度。
+            double generated = mine.stream().mapToDouble(lb -> numOf(lb.get("已生单量"))).sum();
+            double ret = BatchService.effectiveReturned(used + generated, returned.getOrDefault(lineNoOf(it), 0d));
 
             Map<String, Object> row = baseRow(it, orderKey, id);
             row.put("rowKind", "order");
@@ -535,7 +537,7 @@ public class PushGenerateHandler implements PanelActionHandler {
             row.put("数量", precision.round(carved));
             row.put("已送数量", precision.round(used));
             row.put("已退回数量", precision.round(ret));
-            row.put("剩余数量", precision.round(Math.max(0d, carved - used + ret)));
+            row.put("剩余数量", precision.round(Math.max(0d, orderQty - printed - used + ret)));
             // 打印分单只分配数量。打印行已送部分已包含在 printed，不能再扣一次。
             // 即使打印量超过原单数量，也要从整行额度中扣足，不能用已截到 0 的 carved 反推。
             int rowDecimals = intOf(row.get("小数位数"));

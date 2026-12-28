@@ -104,9 +104,9 @@ public class PuLabelService {
         String supplierCode = str(head.get("supplierCode"));
 
         double ratio = printOverRatio();
-        Map<String, Double> sentByKey = batchService.sentByLineKey(PANEL, orderNo);
         Map<String, Double> returnedByLine = batchService.returnedByOrderLine(orderNo);
         List<Map<String, Object>> labels = labelRows(orderNo);
+        var balances = PurchasePrintBalance.load(jdbc, orderNo);
         Map<Integer, List<Map<String, Object>>> byLine = groupByLine(labels);
         // 每箱数量预填(2026-11-11):取该订单行**最近一次打印**填过的值 —— 同一个物料包装规格不变,
         // 每次重新抄一遍纯属重复劳动;从没填过的行给 0(前端按"未填"处理,卡面回退本次打印数量)。
@@ -121,28 +121,30 @@ public class PuLabelService {
         for (Map<String, Object> it : jdbc.queryForList(
                 "SELECT id, [行号] AS 行号, [物料编码] AS 物料编码, [物料名称] AS 物料名称, [规格型号] AS 规格型号,"
                         + " [单位] AS 计量单位, ISNULL([数量],0) AS 数量,"
-                        + " [行未执行数量] AS 金蝶未入库数量"
+                        + " [行未执行数量] AS 金蝶未入库数量, [行已执行数量] AS 已执行数量"
                         + " FROM " + LINE_TABLE + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY id", orderNo)) {
             int lineId = (int) num(it.get("id"));
             double qty = num(it.get("数量"));
             // 该行单位精度(2026-11-09):超送/可打上限按它取整(个/卷=整数,kg/米=3 位)
             int nd = batchService.unitDecimals(str(it.get("计量单位")));
-            double used = sentByKey.getOrDefault(orderNo + "#" + lineId, 0d);
-            double ret = returnedByLine.getOrDefault(str(it.get("行号")), 0d);
+            double used = balances.getOrDefault(lineId, PurchasePrintBalance.EMPTY).sent();
+            double ret = returnedByLine.getOrDefault(BatchService.normLineNo(str(it.get("行号"))), 0d);
             List<Map<String, Object>> mine = byLine.getOrDefault(lineId, List.of());
             double reserved = sumPending(mine);                                   // 已打印未生单(不含补登)
             double printed = mine.stream().filter(r -> !isSupplement(r)).mapToDouble(r -> num(r.get("打印数量"))).sum();
             double marked = mine.stream().filter(PuLabelService::isSupplement)
                     .mapToDouble(r -> num(r.get("打印数量"))).sum();              // 已补登打印量
-            double allowed = batchService.overAllowance(qty, used, ret, ratio, nd);   // 该行还能收多少(2026-12-22 起不允许超送)
+            double allowed = batchService.overAllowance(qty, used, BatchService.effectiveReturned(used, ret), ratio, nd);   // 该行还能收多少(2026-12-22 起不允许超送)
             Map<String, Object> guard = new LinkedHashMap<>();
             guard.put("行号", it.get("行号"));
             guard.put("金蝶未入库数量", it.get("金蝶未入库数量"));
             OrderLinePending.apply(guard, pendingByLine, orderNo);
+            Map<String, Object> row = new LinkedHashMap<>();
+            PurchasePrintBalance.decorate(row, guard, balances.getOrDefault(lineId, PurchasePrintBalance.EMPTY),
+                    qty, ret, it.get("已执行数量"));
             boolean done = OrderLinePending.isDone(guard);
             Object availObj = guard.get("可用数量");
             double limitBase = availObj == null ? allowed : Math.min(allowed, Math.max(0d, num(availObj)));
-            Map<String, Object> row = new LinkedHashMap<>();
             row.put("id", lineId);
             row.put("行号", it.get("行号"));
             row.put("物料编码", it.get("物料编码"));
@@ -406,6 +408,7 @@ public class PuLabelService {
                                      List<Map<String, Object>> rows, String user) {
         if (orderNo == null || orderNo.isBlank()) throw new IllegalArgumentException("缺少采购订单号");
         String no = str(batchNo);
+        PurchasePrintBalance.lock(jdbc, orderNo);
         String srcPrint = str(sourcePrintNo);
         LocalDate prod = parseDate(prodDate);   // 格式不对直接拒(张冠李戴的日期比空值更坏)
         // 来源打印记录校验(2026-11-09):只认本订单的「有金额」版式,且只能打一次
@@ -449,7 +452,7 @@ public class PuLabelService {
                 + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", orderNo);
         if (head == null) throw new IllegalArgumentException("采购订单不存在:" + orderNo);
 
-        Map<String, Double> sentByKey = batchService.sentByLineKey(PANEL, orderNo);
+        Map<String, Double> sentByKey = PurchasePrintBalance.totals(batchService.sentByLineKey(PANEL, orderNo));
         Map<String, Double> returnedByLine = batchService.returnedByOrderLine(orderNo);
         double ratio = printOverRatio();
         List<Map<String, Object>> orderLines = jdbc.queryForList(
@@ -531,10 +534,10 @@ public class PuLabelService {
             } else {
                 double orderQty = num(line.get("数量"));
                 double used = sentByKey.getOrDefault(orderNo + "#" + lineId, 0d);
-                double ret = returnedByLine.getOrDefault(str(line.get("行号")), 0d);
+                double ret = returnedByLine.getOrDefault(BatchService.normLineNo(str(line.get("行号"))), 0d);
                 // 上限按该行单位精度取整(2026-11-09):计件单位整数、kg/米 3 位 —— 与弹窗显示同源
                 int nd = batchService.unitDecimals(str(line.get("计量单位")));
-                double allowed = batchService.overAllowance(orderQty, used, ret, ratio, nd);
+                double allowed = batchService.overAllowance(orderQty, used, BatchService.effectiveReturned(used, ret), ratio, nd);
                 Map<String, Object> guard = new LinkedHashMap<>();
                 guard.put("行号", line.get("行号"));
                 guard.put("金蝶未入库数量", line.get("金蝶未入库数量"));
@@ -771,6 +774,8 @@ public class PuLabelService {
             }
         }
         LocalDate prod = parseDate(prodDate);
+        heads.values().stream().map(h -> str(h.get("orderNo"))).distinct().sorted()
+                .forEach(no -> PurchasePrintBalance.lock(jdbc, no));
         // ② 取所选单的全部行(键 = 送货单号 + 行id —— 同一订单行可能被两张送货单各送一次)
         String in = String.join(",", java.util.Collections.nCopies(docs.size(), "?"));
         List<Map<String, Object>> lines = jdbc.queryForList(
@@ -807,9 +812,10 @@ public class PuLabelService {
         // 「生单占用」限制、已完成明细不可打印(与送货单/材料码弹窗同一口径)。
         Map<String, Map<String, Object>> orderLineCache = new HashMap<>();
         Map<String, Map<String, OrderLinePending.Occ>> pendingByOrder = new HashMap<>();
-        Map<String, Map<String, Double>> sentByOrder = new HashMap<>();
         Map<String, Map<String, Double>> returnedByOrder = new HashMap<>();
         Map<String, List<Map<String, Object>>> labelsByOrder = new HashMap<>();
+        Map<String, Map<Integer, PurchasePrintBalance.Line>> balances = new HashMap<>();
+        Map<String, Double> requested = new HashMap<>();
         // ④ 逐行落库(每行一张材料码打印单;单头带来源送货单号)
         List<Map<String, Object>> outRows = new ArrayList<>();
         List<String> docNos = new ArrayList<>();
@@ -840,7 +846,8 @@ public class PuLabelService {
             // 这一行已经打过材料码 ⇒ 跳过并报出来(部分补打时只打没打过的行)
             Integer lineUsed = jdbc.queryForObject("SELECT COUNT(*) FROM bl_pu_label l"
                     + " JOIN bd_pu_label h ON h.[单据编号] = l.[单据编号] AND ISNULL(h.asp_cancel,'N') <> 'Y'"
-                    + " WHERE l.[采购订单行id] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'", Integer.class, lineId);
+                    + " WHERE h.[来源打印单号]=? AND l.[采购订单行id] = ? AND ISNULL(l.asp_cancel,'N') <> 'Y'",
+                    Integer.class, docNo, lineId);
             if (lineUsed != null && lineUsed > 0) {
                 over.add("送货单 " + docNo + " 第 " + lineNo + " 行已打过材料码(要重打请先作废那张打印单)");
                 continue;
@@ -880,11 +887,12 @@ public class PuLabelService {
                 if (unit.isEmpty()) unit = str(line.get("计量单位"));
                 int nd = batchService.unitDecimals(unit);
                 double orderQty = num(line.get("订单数量"));
-                Map<String, Double> sentMap = sentByOrder.computeIfAbsent(orderNo, k -> batchService.sentByLineKey(PANEL, k));
+                var paper = balances.computeIfAbsent(orderNo, k -> PurchasePrintBalance.load(jdbc, k))
+                        .getOrDefault(lineId, PurchasePrintBalance.EMPTY);
                 Map<String, Double> retMap = returnedByOrder.computeIfAbsent(orderNo, k -> batchService.returnedByOrderLine(k));
-                double used = sentMap.getOrDefault(orderNo + "#" + lineId, 0d);
+                double used = paper.sent();
                 double ret = retMap.getOrDefault(BatchService.normLineNo(orderLineNo), 0d);
-                double allowed = batchService.overAllowance(orderQty, used, ret, printOverRatio(), nd);
+                double allowed = batchService.overAllowance(orderQty, used, BatchService.effectiveReturned(used, ret), printOverRatio(), nd);
                 Object availObj = guard.get("可用数量");
                 double limitBase = availObj == null ? allowed : Math.min(allowed, Math.max(0d, num(availObj)));
                 double others = 0d;
@@ -892,7 +900,10 @@ public class PuLabelService {
                     if ((int) num(lb.get("采购订单行id")) != lineId || isSupplement(lb)) continue;
                     others += num(lb.get("未生单量"));
                 }
-                double cap = UnitPrecision.floorTo(limitBase - others, nd);
+                others += requested.getOrDefault(orderLineKey, 0d);
+                double cap = UnitPrecision.floorTo(Math.min(limitBase - others,
+                        paper.waiting().getOrDefault(docNo, 0d)), nd);
+                requested.merge(orderLineKey, qty, Double::sum);
                 if (qty > cap + 0.000001) {
                     over.add("送货单 " + docNo + " 第 " + lineNo + " 行:送货数量 " + trim(qty)
                             + " 超出可打印量 " + trim(cap)

@@ -222,21 +222,14 @@ test('②-合单送货单:整单完成才过滤 + 行级已完成不显示 + 0 �
   assert.match(mergedDialog, /remarkByKey/, '纸面按行键用本次备注(不引用订单行备注)')
 })
 
-test('采购订单打印不设额度上限(单张/合单,有金额/无金额;2026-12-07 用户口径)', () => {
-  assert.ok(!singlePrint.includes(':max="capOf(row)"'), '单张弹窗不再按剩余可打封顶')
-  assert.ok(!singlePrint.includes('本次打印数量超出可打印上限'), '单张弹窗不再拦超额')
-  assert.match(singlePrint, /按订单数量填充/, '填充按钮改为按订单数量')
-  assert.match(singlePrint, /打印数量不设上限/, '弹窗提示不设上限')
-  assert.ok(!puPrint.includes('超出剩余可打'), '后端 printInternal 不再校验剩余可打')
-  assert.ok(!mergedDialog.includes('可打印: printable'), '合单弹窗不再按额度禁用行')
-  assert.match(mergedDialog, /打印数量不设上限/, '合单弹窗提示不设上限')
-  // 2026-12-07 用户口径「不需要显示已送和剩余打印。选单界面只需要显示采购订单数量和已打印数量」。
-  assert.ok(!mergedDialog.includes("tt('已送')"), '合单弹窗不再显示已送')
-  assert.ok(!mergedDialog.includes("tt('剩余可打')"), '合单弹窗不再显示剩余可打')
-  assert.match(pickDialog, /tt\('采购订单数量'\)/, '送货单选单显示采购订单数量')
-  assert.match(pickDialog, /tt\('已打印数量'\)/, '送货单选单显示已打印数量')
-  assert.match(voucherFlow, /已打印数量/, 'sources 回已打印数量')
-  assert.match(puPrint, /printedByLine/, '已打印量按订单行汇总')
+test('有金额版式保留不限额，送货单选单、弹窗与提交共用可打印数量', () => {
+  assert.match(singlePrint, /打印数量不设上限/)
+  assert.match(singlePrint, /<PurchaseQuotaColumns v-if="!showAmount"/)
+  assert.match(mergedDialog, /<PurchaseQuotaColumns/)
+  assert.match(pickDialog, /tt\('采购订单数量'\)/)
+  assert.match(pickDialog, /tt\('已打印待收货'\)/)
+  assert.match(voucherFlow, /puPrint\.quotaRows\(no, "无金额"\)/)
+  assert.match(puPrint, /printedByLine/)
 })
 
 test('②-数量列:选单窗的数量列 = 金蝶未入库(2026-12-02 客户口径「剩余数量改为显示金蝶未入库数量」)', () => {

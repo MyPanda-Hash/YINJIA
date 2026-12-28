@@ -84,10 +84,10 @@ test('⑤ 单张送货单弹窗:显示占用数量/状态,已完成行禁选但�
   assert.match(singlePrint, /function rowDone\(row\) \{\s*\n\s*return pendingOf\(row\)\.done/, '已完成走统一 pendingOf')
   assert.match(singlePrint, /function rowSelectable\(row\)[\s\S]{0,200}?return !rowDone\(row\) && limitMaxOf\(row\) > 0/,
     '无金额版式已完成/余量 0 不可勾选')
-  assert.match(singlePrint, /:label="tt\('占用数量'\)"/, '占用数量列')
-  assert.match(singlePrint, /:label="tt\('状态'\)"/, '状态列')
-  assert.match(singlePrint, /occupiedQtyText\(row\)/, '占用数量显示')
-  assert.match(singlePrint, /pendingOf\(row\)\.done/, '已完成标签')
+  assert.match(singlePrint, /<PurchaseQuotaColumns/, '复用打印数量列')
+  assert.match(singlePrint, /<PurchaseQuotaStatus/, '复用行状态')
+
+  assert.match(read('./PurchaseQuotaStatus.vue'), /row\.已完成/, '已完成标签')
   assert.match(singlePrint, /已完成或被占用的明细不能打印（可查看）/, '提示/兜底')
 })
 
@@ -96,18 +96,18 @@ test('⑥ 合单送货单弹窗:显示占用/状态,已完成不可勾选但仍�
   assert.match(mergedDialog, /function rowPickable\(row\)[\s\S]{0,120}?if \(!row \|\| rowBlocked\(row\)\) return false/,
     '已完成不可勾选')
   assert.match(mergedDialog, /:disabled="!rowPickable\(row\)"/, '勾选框禁选')
-  assert.match(mergedDialog, /:label="tt\('占用数量'\)"/, '占用数量列')
-  assert.match(mergedDialog, /:label="tt\('状态'\)"/, '状态列')
-  assert.match(mergedDialog, /occupiedQtyText\(row\)/, '占用数量显示')
+  assert.match(mergedDialog, /<PurchaseQuotaColumns/, '复用打印数量列')
+  assert.match(mergedDialog, /<PurchaseQuotaStatus/, '复用行状态')
+
   assert.match(mergedDialog, /const blocked = pickedRows\.value\.find\(rowBlocked\)/, '提交兜底拦截已完成行')
 })
 
 test('⑦ 材料码弹窗:显示占用/状态,已完成行禁选、带入不带已完成行', () => {
   assert.match(materialLabel, /function rowDone\(row\) \{\s*\n\s*return pendingOf\(row\)\.done/, '已完成判定')
   assert.match(materialLabel, /return !lockedBySource\.value && capOf\(row\) > 0 && !rowDone\(row\)/, '已完成禁选')
-  assert.match(materialLabel, /:label="tt\('占用数量'\)"/, '占用数量列')
-  assert.match(materialLabel, /:label="tt\('状态'\)"/, '状态列')
-  assert.match(materialLabel, /occupiedQtyText\(row\)/, '占用数量显示')
+  assert.match(materialLabel, /<PurchaseQuotaColumns/, '复用打印数量列')
+  assert.match(materialLabel, /<PurchaseQuotaStatus/, '复用行状态')
+
   assert.match(materialLabel, /if \(rowDone\(r\)\) \{ qtyOf\[r\.id\] = 0; continue \}/, '带入跳过已完成行')
   assert.match(materialLabel, /const v = cap > 0 \? Math\.min\(q, cap\) : 0/, '供应商/内部统一按可用余量封顶')
 })
@@ -121,7 +121,7 @@ test('⑧ 历史送货单页与打码弹窗:显示占用/状态,已完成行只�
   assert.match(deliveryLabel, /:label="tt\('占用数量'\)"/, '弹窗占用数量列')
   assert.match(deliveryLabel, /pendingOf\(row\)\.done/, '弹窗已完成标签')
   assert.match(deliveryLabel, /已完成或被占用的明细不能打印（可查看）/, '提交兜底')
-  assert.match(pickDialog, /v-if="isDelivery" :label="tt\('占用数量'\)"/, '送货单选单窗也显示占用数量')
+  assert.match(pickDialog, /v-if="isDelivery" :label="tt\('生单占用'\)"/, '送货单选单窗也显示占用数量')
   assert.match(pickDialog, /v-if="isDelivery" :label="tt\('状态'\)"/, '送货单选单窗也显示状态')
 })
 
@@ -135,4 +135,15 @@ test('⑨ 新增 UI 文案有英文译名', () => {
     assert.ok(m, `en.js 缺少词条:${k}`)
     assert.ok(!/[\u4e00-\u9fa5]/.test(m[1]), `en.js 的 ${k} 译文不应含中文`)
   }
+})
+
+test('数量按业务顺序显示，提交时重新读取同一份待收余额', () => {
+  const columns = read('./PurchaseQuotaColumns.vue')
+  const order = ['已打印待收货', '生单占用', '已执行数量', '已退货数量', '未执行数量', '剩余可打']
+  const positions = order.map(k => columns.indexOf("tt('" + k + "')"))
+  assert.ok(positions.every((p, i) => p >= 0 && (!i || p > positions[i-1])))
+  assert.match(puPrint, /double printed = balance\.pending\(\)/)
+  assert.match(puPrint, /for \(var q : quotaRows\(no, fmt\)\)/)
+  assert.match(puLabel, /WHERE h\.\[来源打印单号\]=\? AND l\.\[采购订单行id\] = \?/)
+  for (const k of order) for (const lang of ['en', 'ja']) assert.ok(read('../../i18n/locales/' + lang + '.js').includes("'" + k + "':"))
 })

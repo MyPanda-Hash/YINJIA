@@ -180,8 +180,8 @@
         </el-table-column>
         <!-- 送货单选单(2026-12-07 用户口径「选单界面只需要显示采购订单数量和已打印数量」):
              只多一列已打印数量(无金额版式),不再摆 已退回/金蝶未入库。 -->
-        <el-table-column v-if="isDelivery" :label="tt('已打印数量')" width="86" align="right">
-          <template #default="{ row }">{{ lineNum(row, '已打印数量') }}</template>
+        <el-table-column v-if="isDelivery" :label="tt('已打印待收货')" width="114" align="right">
+          <template #default="{ row }">{{ lineNum(row, '已打印待收货') }}</template>
         </el-table-column>
         <!-- 【2026-12-08 用户口径】「现在生单界面有退回数量但是合单生单界面没有，是不是需要补充完整」
              —— 后端 sources 一直有回这个键(VoucherFlowService 已退回数量)，只是合单这里没摆出来。
@@ -234,18 +234,23 @@
           </template>
         </el-table-column>
         <!-- 2026-12-22:送货单模式也显示占用数量/已完成(可查看;已完成明细在合单送货单里不能勾选打印) -->
-        <el-table-column v-if="isDelivery" :label="tt('占用数量')" width="78" align="right">
+        <el-table-column v-if="isDelivery" :label="tt('生单占用')" width="78" align="right">
           <template #default="{ row }">
             <span :class="{ 'mpd-occ': occupiedQtyOf(row) > 0 }" :title="occupiedTip(row, tt)">
               {{ occupiedQtyText(row) }}
             </span>
           </template>
         </el-table-column>
+        <el-table-column v-for="key in (isDelivery ? ['已执行数量', '已退货数量', '未执行数量', '剩余可打'] : [])"
+          :key="key" :label="tt(key)" width="96" align="right">
+          <template #default="{ row }">{{ lineNum(row, key) }}</template>
+        </el-table-column>
         <el-table-column v-if="isDelivery" :label="tt('状态')" width="86" align="center">
           <template #default="{ row }">
             <el-tag v-if="pendingOf(row).occupied" size="small" type="warning"
                     :title="occupiedTip(row, tt)">{{ tt('全部占用') }}</el-tag>
             <el-tag v-else-if="row.__line && row.__line.已完成" size="small" type="info">{{ tt('已完成') }}</el-tag>
+            <el-tag v-else-if="isDelivery && row.__line?.剩余可打 === 0" size="small" type="warning">{{ tt('待收货') }}</el-tag>
             <el-tag v-else-if="isLineAdded(row)" size="small" type="success">{{ tt('已添加') }}</el-tag>
             <el-tag v-else size="small">{{ tt('可加入') }}</el-tag>
           </template>
@@ -585,7 +590,7 @@ function rowClassName({ row }) { return isLineAdded(row) ? 'mpd-added-line' : ''
  */
 function usableLinesOf(doc) {
   const items = itemsOf(doc)
-  // 合单送货单:不做"已完成"剔除 —— 已完成只代表金蝶收满,打印额度(未打印量)仍可能 >0
+  // 展开时保留整张订单，合单打印弹窗按每行可打数量禁用已满行。
   return isDelivery.value ? items : items.filter((it) => !it.已完成)
 }
 
