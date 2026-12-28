@@ -66,6 +66,14 @@ public class QcCatalogService {
     /** 检验数据记录号前缀 */
     private static final String REC_PREFIX = "JYSJ";
 
+    // 外购和自制共用。只有可编辑的报告才跟随检验单，送审后保留签字时的内容。
+    private static final String REPORT_EDITABLE = """
+            AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WITH (UPDLOCK,HOLDLOCK)
+                WHERE s.panel_code=? AND s.doc_no=r.单据编号
+                  AND (s.canceled='Y' OR s.stopped='Y' OR s.pending='Y' OR s.archived='Y'
+                       OR s.deleting='Y' OR ISNULL(s.shr,N'')<>N''))
+            """;
+
     private final JdbcTemplate jdbc;
     private final FormNoService formNoService;
 
@@ -155,9 +163,7 @@ public class QcCatalogService {
         jdbc.update("""
                 UPDATE r SET 来料数量=?, 计量单位=?, 规格型号=COALESCE(NULLIF(r.规格型号,N''),?), asp_user2=?, asp_time2=GETDATE()
                 FROM qc_insp_rec r WHERE r.单据编号=?
-                  AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=? AND s.doc_no=r.单据编号
-                    AND (s.canceled='Y' OR s.stopped='Y' OR s.pending='Y' OR s.archived='Y'
-                         OR s.deleting='Y' OR ISNULL(s.shr,N'')<>N''))
+                """ + REPORT_EDITABLE + """
                   AND (ISNULL(r.来料数量,N'')<>? OR ISNULL(r.计量单位,N'')<>?
                        OR (ISNULL(r.规格型号,N'')=N'' AND ?<>N''))
                 """, nv(qty), nv(unit), nv(spec), user, no, REC_PANEL, qty, unit, spec);
@@ -298,15 +304,16 @@ public class QcCatalogService {
         return lots;
     }
 
-    /** 审核和弃审时核对数量、刷新入库号，不生成报告或入库单。 */
+    /** 审核和弃审时同步草稿数量、刷新入库号，不生成报告或入库单。 */
     @Transactional
     public void syncPurchaseIn(String inspNo, String user) {
         if (SelfPurchase.isInspection(jdbc, inspNo)) refreshPurchaseIn(inspNo, user);
     }
 
     private void refreshPurchaseIn(String inspNo, String user) {
-        // 先锁定有差异的报告与审批状态，整单通过后再同步。按报告列精度比较，EXCEPT 区分 NULL 和零。
-        String changes = """
+        // 合格与不合格数量由检验单确定。逐批跳过锁定报告，同单的其他草稿仍按批汇总。
+        // 在同一条 UPDATE 中检查审批状态，避免送审与数量回写交错。EXCEPT 区分 NULL 和零。
+        jdbc.update("""
                 ;WITH lots AS (
                     SELECT d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''),h.批次号,N'') AS 批次号,
                            CAST(SUM(COALESCE(d.送检数量,d.数量)) AS decimal(18,4)) AS 送检数量,
@@ -315,25 +322,12 @@ public class QcCatalogService {
                       FROM qc_insp_detail d JOIN qc_insp h ON h.单据编号=d.单据编号
                      WHERE d.单据编号=? AND ISNULL(d.asp_cancel,'N')<>'Y'
                      GROUP BY d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''),h.批次号,N'')
-                ), changed AS (
-                    SELECT r.id, l.送检数量, l.合格数量, l.不合格数量,
-                           s.pending, s.shr, s.archived, s.stopped, s.deleting
-                      FROM qc_self_insp_rec r WITH (UPDLOCK)
-                      JOIN lots l ON r.物料编码=l.物料编码 AND ISNULL(r.主批次,N'')=l.批次号
-                      LEFT JOIN yj_doc_status s WITH (UPDLOCK,HOLDLOCK) ON s.panel_code=? AND s.doc_no=r.单据编号
-                     WHERE r.来源单号=? AND ISNULL(r.asp_cancel,'N')<>'Y' AND ISNULL(s.canceled,'N')<>'Y'
-                       AND EXISTS (SELECT r.送检数量,r.合格数量,r.不合格数量 EXCEPT SELECT l.送检数量,l.合格数量,l.不合格数量)
                 )
-                """;
-        if (firstValue(changes + """
-                SELECT TOP 1 id FROM changed WHERE pending='Y' OR ISNULL(shr,N'')<>N''
-                    OR archived='Y' OR stopped='Y' OR deleting='Y'
-                """, inspNo, SELF_REC_PANEL, inspNo) != null)
-            throw new IllegalStateException("自制检验报告已锁定，请先将报告恢复为草稿再修改检验数量");
-        jdbc.update(changes + """
-                UPDATE r SET 送检数量=c.送检数量, 合格数量=c.合格数量, 不合格数量=c.不合格数量, asp_user2=?, asp_time2=GETDATE()
-                  FROM qc_self_insp_rec r JOIN changed c ON c.id=r.id
-                """, inspNo, SELF_REC_PANEL, inspNo, user);
+                UPDATE r SET 送检数量=l.送检数量, 合格数量=l.合格数量, 不合格数量=l.不合格数量, asp_user2=?, asp_time2=GETDATE()
+                  FROM qc_self_insp_rec r JOIN lots l ON r.物料编码=l.物料编码 AND ISNULL(r.主批次,N'')=l.批次号
+                 WHERE r.来源单号=? AND ISNULL(r.asp_cancel,'N')<>'Y'
+                   AND EXISTS (SELECT r.送检数量,r.合格数量,r.不合格数量 EXCEPT SELECT l.送检数量,l.合格数量,l.不合格数量)
+                """ + REPORT_EDITABLE, inspNo, user, inspNo, SELF_REC_PANEL);
         // 同批多行可指向同一入库单。优先取行级占用，历史无占用时用检验明细回填值。
         var rows = jdbc.queryForList("""
                 SELECT DISTINCT d.物料编码, COALESCE(NULLIF(LTRIM(RTRIM(d.批次号)),N''), h.批次号) AS 批次号,
@@ -390,9 +384,7 @@ public class QcCatalogService {
             jdbc.update("""
                     UPDATE r SET 物料名称=?, 物料批次=?, 计量单位=?, asp_user2=?, asp_time2=GETDATE()
                     FROM qc_self_insp_rec r WHERE r.单据编号=?
-                      AND NOT EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code=? AND s.doc_no=r.单据编号
-                          AND (s.canceled='Y' OR s.stopped='Y' OR s.pending='Y' OR s.archived='Y'
-                               OR s.deleting='Y' OR ISNULL(s.shr,N'')<>N''))
+                    """ + REPORT_EDITABLE + """
                       AND EXISTS (SELECT r.物料名称, r.物料批次, r.计量单位 EXCEPT SELECT ?, ?, ?)
                     """, nv(name), nv(batch), nv(unit), user, no, SELF_REC_PANEL,
                     nv(name), nv(batch), nv(unit));
