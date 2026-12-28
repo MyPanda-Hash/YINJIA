@@ -4,6 +4,7 @@ import com.yinjia.mes.service.BatchService;
 import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.PanelConfigService;
 import com.yinjia.mes.service.PanelRegistry;
+import com.yinjia.mes.service.PurchasePrintBalance;
 import com.yinjia.mes.service.QueryService;
 import com.yinjia.mes.service.QcCatalogService;
 import com.yinjia.mes.service.ReceiptGiftGroups;
@@ -489,8 +490,7 @@ public class PushGenerateHandler implements PanelActionHandler {
      *       `数量` = 打印数量、`已送数量` = 已生单量、`剩余数量` = 未生单量,`批次号` = 材料码上的号;
      *       已生单的行(未生单 = 0)**仍在列表里**但只剩一个"已生单"标记,不可再勾(用户口径)。</li>
      * </ol>
-     * 两类行的已送量**各记各的**:订单行只认自己那个 lineKey 的 link,隔离行只能认自己专属 lineKey 的
-     * link(见 {@link #isolatedLineKey})。
+     * 活码单独显示已送量。历史作废码不再显示，已生单的部分仍计入订单行，未送部分才释放。
      */
     private List<Map<String, Object>> batchRows(String sourcePanel, String sourceNo,
                                                 List<Map<String, Object>> srcItems,
@@ -498,6 +498,7 @@ public class PushGenerateHandler implements PanelActionHandler {
                                                 double ratio, BatchQty precision) {
         // 材料码打印记录(只有采购订单这条链有;其余来源面板为空)
         List<Map<String, Object>> labels = "PU_ORDER".equals(sourcePanel) ? puLabel.labelRows(sourceNo) : List.of();
+        Map<String, Double> totals = "PU_ORDER".equals(sourcePanel) ? PurchasePrintBalance.totals(sent) : sent;
         Map<Integer, List<Map<String, Object>>> byLine = new LinkedHashMap<>();
         for (Map<String, Object> lb : labels) {
             // ★「已生单补登」的打印(给已收的量补打码)**不参与**这里的两件事:
@@ -516,16 +517,21 @@ public class PushGenerateHandler implements PanelActionHandler {
             int lineId = intOf(id);
             String orderKey = sourceNo + "#" + (id == null ? "" : String.valueOf(id));
             List<Map<String, Object>> mine = byLine.getOrDefault(lineId, List.of());
-            double printed = 0d;
-            for (Map<String, Object> lb : mine) printed += numOf(lb.get("打印数量"));
+            double printed = 0d, covered = 0d;
+            for (Map<String, Object> lb : mine) {
+                double qty = numOf(lb.get("打印数量"));
+                printed += qty;
+                // 与下方隔离行共用本轮有效关联。只有活码打印量已覆盖的已送部分才免于再次扣减。
+                double delivered = sent.getOrDefault(isolatedLineKey(orderKey, lb.get("行id")), 0d);
+                covered += Math.min(qty, delivered);
+            }
             printed = precision.round(printed);
             double orderQty = numOf(it.get("数量"));
             double carved = Math.max(0d, orderQty - printed);     // ★ 切走打印量后的"原行数量"
-            double used = sent.getOrDefault(orderKey, 0d);        // 只认订单行自己的 link(隔离行的键不同)
-            // 2026-12-08:退货回冲夹在「本系统已生单量」以内(剩余 ≤ 订单数量,见 BatchService.effectiveReturned)
-            // 材料码已生单的部分同样允许退货回冲，未使用的码不产生退货额度。
-            double generated = mine.stream().mapToDouble(lb -> numOf(lb.get("已生单量"))).sum();
-            double ret = BatchService.effectiveReturned(used + generated, returned.getOrDefault(lineNoOf(it), 0d));
+            double totalSent = totals.getOrDefault(orderKey, 0d);
+            double used = Math.max(0d, totalSent - covered);
+            // 退货额度只由真实已送量产生，含材料码生单，不含未送的打印预约。
+            double ret = BatchService.effectiveReturned(totalSent, returned.getOrDefault(lineNoOf(it), 0d));
 
             Map<String, Object> row = baseRow(it, orderKey, id);
             row.put("rowKind", "order");
@@ -781,6 +787,8 @@ public class PushGenerateHandler implements PanelActionHandler {
         // 3) 行级剩余量核算(含退货回冲) + 本次送料量校验
         //    候选行 = 订单行(数量已切掉打印量) + 各已打印批次的**隔离行** —— 与 batchLines 共用 batchRows,
         //    保证"弹窗看到的"与"生单校验用的"永远是同一份口径(两处各算一套迟早对不上)。
+        // 与材料码作废按同一采购订单串行校验，锁持有至写完下游关联。
+        if ("PU_ORDER".equals(sourcePanel)) puLabel.lockOrder(sourceNo);
         Map<String, Double> sent = batchService.sentByLineKey(sourcePanel, sourceNo);
         Map<String, Double> returned = batchService.returnedByOrderLine(sourceNo);
         // 超送比例:弹窗可临时覆盖(夹 0~**0.5**,2026-09-22 用户口径:超送最高 50%),
@@ -1812,6 +1820,9 @@ public class PushGenerateHandler implements PanelActionHandler {
             srcOf.put(no, src);
         }
         if (orderNos.size() < 2) throw new IllegalStateException("合单生单至少要两张来源单据");
+
+        // srcOf 按单号排序，合单并发时统一加锁顺序。
+        if ("PU_ORDER".equals(sourcePanel)) srcOf.keySet().forEach(puLabel::lockOrder);
 
         // ── 第二轮:逐单逐行取本次送料量并校验上限 ──
         for (Map<String, Object> doc : docs) {

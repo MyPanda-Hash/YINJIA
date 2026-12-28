@@ -37,20 +37,18 @@ import java.util.Map;
  *       **废掉**(见 tools/migrate-pu-label-one-line-per-print.sql),否则同号打第二行会被唯一键顶掉;</li>
  *   <li>**重打**走 {@link #reprint}:同一张纸原样再打一遍,只把 打印次数 +1,**不新增任何预约**
  *       (原先靠"复用头"实现的"重打不重复占用",现在由这个显式入口承担);</li>
- *   <li>作废打印记录 = 软删(asp_cancel='Y'),预约**立即释放**;一行一张单 ⇒ 作废只影响那一行;</li>
+ *   <li>没有有效下游单据的材料码才允许作废(asp_cancel='Y')，作废即释放预约。</li>
  *   <li>**不建面板**(用户明确不要):不插 yj_panel/yj_field、不进菜单、不配权限。</li>
  * </ul>
  *
  * <h3>「已生单量」不落表,由 form_flow_link 派生(核心设计)</h3>
  * <pre>
- *   已生单量(订单行 × 批次号) = Σ form_flow_link.linked_quantity
- *        WHERE source_line_key = "{采购订单号}#{行id}" AND batch_no = 该批次号 AND link_status='ACTIVE'
+ *   已生单量(材料码明细) = Σ form_flow_link.linked_quantity
+ *        WHERE source_line_key = "{采购订单号}#{订单行id}@{打印行id}" AND link_status='ACTIVE'
  *   未生单预约量 = bl_pu_label.打印数量 − 已生单量
  * </pre>
  * 好处:下游单作废/删除时 {@link VoucherFlowService#release} 把 link 置 RELEASED ⇒ 预约**自动回落**,
  * 零额外回滚代码,且与「余量」口径同一真源(不会出现"预约说已生单、link 说没生"的两套账)。
- * 前置条件(2026-10-04 已具备):生单时把批次号写进 link,见
- * {@code PushGenerateHandler.generateBatch} 里那句 {@code UPDATE form_flow_link SET batch_no=...}。
  */
 @Service
 public class PuLabelService {
@@ -955,8 +953,26 @@ public class PuLabelService {
 
     // ==================== ③ 作废(软删,预约自动释放) ====================
 
+    /** 生单、打印和材料码作废均在各自事务中先锁同一采购订单，随后再检查占用。 */
+    public void lockOrder(String orderNo) {
+        PurchasePrintBalance.lock(jdbc, orderNo);
+    }
+
+    private void requireUnusedLabel(String no, String orderNo) {
+        // 按整张材料码的所有明细查完整行键，同批次的其他材料码、已释放的下游均不占用。
+        Map<String, Object> linked = firstRow("""
+                SELECT TOP 1 f.target_form_no AS targetNo
+                FROM bl_pu_label l JOIN form_flow_link f
+                  ON f.source_line_key = CONCAT(f.source_form_no, N'#', l.[采购订单行id], N'@', l.id)
+                WHERE l.[单据编号] = ? AND f.source_panel_code = 'PU_ORDER'
+                  AND f.source_form_no = ? AND f.link_status = 'ACTIVE'
+                """, no, orderNo);
+        if (linked != null) throw new IllegalStateException("材料码 " + no + " 已生成下游单据 "
+                + str(linked.get("targetNo")) + "，仍有有效关联，不能作废。");
+    }
+
     /**
-     * 作废一张材料码打印单:头 + 行一并软删(asp_cancel='Y')。
+     * 作废一张材料码打印单:任一行仍被下游占用就拒绝整单，否则头 + 行一并软删(asp_cancel='Y')。
      * 预约量因此立刻从余量里**释放**(预约是"存活打印行"派生出来的,软删即消失)——
      * 这是方案里"打印即占用"必须配的释放出口:打错了、货不来了都能回到可送状态。
      *
@@ -969,9 +985,16 @@ public class PuLabelService {
     public Map<String, Object> voidDoc(String docNo, String user) {
         String no = str(docNo);
         if (no.isEmpty()) throw new IllegalArgumentException("缺少打印单号");
-        Map<String, Object> row = firstRow("SELECT TOP 1 [采购订单号] AS orderNo, [批次号] AS batchNo FROM bd_pu_label"
-                + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'", no);
+        String head = "SELECT TOP 1 [采购订单号] AS orderNo, [批次号] AS batchNo FROM bd_pu_label"
+                + " WHERE [单据编号] = ? AND ISNULL(asp_cancel,'N') <> 'Y'";
+        Map<String, Object> row = firstRow(head, no);
         if (row == null) throw new IllegalStateException("打印记录不存在或已作废:" + no);
+        String orderNo = str(row.get("orderNo"));
+        lockOrder(orderNo);
+        // 等锁期间打印单可能已作废，须锁后复查归属与状态，避免重复回收批次号。
+        row = firstRow(head + " AND [采购订单号] = ?", no, orderNo);
+        if (row == null) throw new IllegalStateException("打印记录已变更或已作废:" + no);
+        requireUnusedLabel(no, orderNo);
         // 号池回收要按「物料」认(批次号是按物料各算各的):取这张单第一行的物料编码
         Map<String, Object> firstLine = firstRow("SELECT TOP 1 [物料编码] FROM bl_pu_label WHERE [单据编号] = ?"
                 + " ORDER BY id", no);

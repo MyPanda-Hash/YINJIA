@@ -15,6 +15,7 @@ public class PrintedDeliveryAllowanceTest {
     private double ratio = 0.2;
     private List<Double> savedQty;
     private final List<Double> linkedQty = new ArrayList<>();
+    private final List<String> locks = new ArrayList<>();
     private double batchQty;
 
     private final JdbcTemplate db = new JdbcTemplate() {
@@ -22,6 +23,10 @@ public class PrintedDeliveryAllowanceTest {
             if (!sql.contains("FROM bl_purchase_in") && !sql.contains("FROM sl_recv_detail")) throw new AssertionError(sql);
         }
         @Override public List<Map<String,Object>> queryForList(String sql, Object... args) {
+            if (sql.contains("FROM bd_pu_order WITH (UPDLOCK,HOLDLOCK)")) {
+                locks.add(String.valueOf(args[0]));
+                return List.of(Map.of("单据编号", args[0]));
+            }
             if (!sql.contains("FROM bl_pu_label")) throw new AssertionError(sql);
             return labels.stream().map(row -> {
                 Map<String,Object> label = new HashMap<>(row);
@@ -38,7 +43,6 @@ public class PrintedDeliveryAllowanceTest {
             return 0;
         }
     };
-    private final PuLabelService printing = new PuLabelService(db,null,null,null);
     private final VoucherFlowService links = new VoucherFlowService(null,null,null,null,null) {
         @Override public void linkBatch(String source,String no,String target,String targetNo,
                                         String batch,Integer id,List<BatchLine> lines) {
@@ -57,6 +61,7 @@ public class PrintedDeliveryAllowanceTest {
         @Override public void bind(int id, String target, String no, double qty) { batchQty=qty; }
         @Override public List<Map<String, Object>> batches(String panel, String no) { return List.of(); }
     };
+    private final PuLabelService printing = new PuLabelService(db,null,batches,null);
     private final PanelRegistry registry = new PanelRegistry(null) {
         @Override public PanelDef panel(String panel) {
             var batch = new FieldDef("批次号", "批次号", null, "文本", null, null, null, null,
@@ -111,6 +116,7 @@ public class PrintedDeliveryAllowanceTest {
 
     // 末行故意超过标签余量。只有首行通过数量校验才会走到末行，且两条路径都在写入前终止。
     private void checkSubmit(boolean merge, Double override, double qty, String expected) {
+        locks.clear();
         var picks = new LinkedHashMap<String, Double>();
         picks.put(KEY, qty);
         picks.put(KEY + "@1", 651d);
@@ -128,6 +134,8 @@ public class PrintedDeliveryAllowanceTest {
             throw new AssertionError("应在数量校验阶段停止");
         } catch (IllegalStateException e) {
             if (!e.getMessage().contains(expected)) throw new AssertionError(e);
+            if (!locks.equals(merge ? List.of(PO, "DEMO-B") : List.of(PO)))
+                throw new AssertionError("生单未与材料码作废共用订单锁 " + locks);
             System.out.println("[PASS] " + (merge ? "合单" : "逐单") + " 比例 " + override + " 数量 " + qty);
         }
     }
@@ -189,6 +197,63 @@ public class PrintedDeliveryAllowanceTest {
         System.out.println("[PASS] 送料、占用和台账 "+expected+" 合计 "+total);
     }
 
+    @SuppressWarnings("unchecked")
+    private void checkVoidedLabels() {
+        item.put("数量", 500);
+        item.put("金蝶未入库数量", 7);
+        ratio = 0.5;
+        sent.put(KEY + "@145", 260d);   // 历史打印行已作废，已生成的暂收单仍有效
+        sent.put(KEY + "@258", 233d);
+        sent.put(PO + "#70@145", 999d);
+        label(258, 233, false);
+        expect("废码已送260，活码已送233不重复扣", 7, 257, 0);
+        var rows = (List<Map<String, Object>>) handler.batchLines("PU_ORDER", "QC_RECV", PO).get("lines");
+        if (!rows.getFirst().get("已送数量").equals(260d) || !rows.getLast().get("已送数量").equals(233d)
+                || !rows.getLast().get("lineKey").equals(KEY + "@258") || !locks.isEmpty())
+            throw new AssertionError("预览不得锁单或恢复作废码 " + rows);
+        for (boolean merge : List.of(false, true)) {
+            checkSubmit(merge, 0d, 8, "超出允许上限 7");
+            checkSubmit(merge, null, 267, "超出允许上限 257");
+        }
+        String action = "生成送料暂收单";
+        try {
+            handler.generateOne("PU_ORDER", action, PO, "demo", Map.of(KEY + "@145", 1d),
+                    "NEW-BATCH", null, null, null);
+            throw new AssertionError("不可使用作废前已打开的打印行");
+        } catch (IllegalStateException e) {
+            if (!e.getMessage().contains("已失效")) throw e;
+        }
+        if (!linkedQty.isEmpty()) throw new AssertionError("无效提交写入占用");
+        var saved = handler.generateOne("PU_ORDER", action, PO, "demo", null, "NEW-BATCH", null, null, null);
+        checkSaved(saved, List.of(7d), 7d);
+        item.remove("金蝶未入库数量");
+        ratio = 0;
+        sent.put(KEY + "@258", 100d);
+        expect("活码剩余133仍归原码", 7, 7, 133);
+        returned.put("1", 20d);
+        expect("退回只冲一次", 27, 27, 133);
+        returned.put("1", 800d);
+        expect("退回最多冲抵实际已送360", 367, 367, 133);
+        returned.clear();
+        sent.remove(KEY + "@145");
+        expect("废码关联已释放", 267, 267, 133);
+        sent.put(KEY + "@258", 240d);
+        expect("暂收量超过打印量的部分不漏扣", 260, 260, 0);
+        sent.clear();
+        labels.clear();
+        item.put("数量", 1050);
+        item.put("金蝶未入库数量", 0);
+        sent.put(KEY, 1001d);
+        sent.put(KEY + "@78", 49d);
+        expect("原行1001加废码49已收满", 0, 0);
+        item.remove("金蝶未入库数量");
+        item.put("单位", "kg");
+        item.put("数量", 10000);
+        sent.clear();
+        sent.put(KEY + "@289", 9.5d);
+        expect("废码已送9.5千克", 9990.5, 9990.5);
+    }
+
     private void run() {
         expect("未打印", 1000, 1200);
         label(1, 650, false);
@@ -233,6 +298,7 @@ public class PrintedDeliveryAllowanceTest {
     }
 
     public static void main(String[] args) {
+        new PrintedDeliveryAllowanceTest().checkVoidedLabels();
         new PrintedDeliveryAllowanceTest().run();
     }
 }
