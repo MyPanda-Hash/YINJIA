@@ -231,25 +231,16 @@ public class PuLabelService {
      */
     private List<Map<String, Object>> supplementRows(String orderNo, List<Map<String, Object>> labels) {
         Map<String, Map<String, Object>> received = new LinkedHashMap<>();
-        try {
-            jdbc.query("SELECT source_line_key AS k, ISNULL(batch_no, N'') AS b, SUM(COALESCE(linked_quantity,0)) AS q,"
-                            + " MAX(target_form_no) AS t"
-                            + " FROM form_flow_link"
-                            + " WHERE source_panel_code = ? AND source_form_no = ? AND link_status = 'ACTIVE'"
-                            + "   AND source_line_key NOT LIKE N'%@%' AND ISNULL(batch_no, N'') <> N''"
-                            + " GROUP BY source_line_key, ISNULL(batch_no, N'')",
-                    rs -> {
-                        String key = rs.getString("k");
-                        String batch = str(rs.getString("b"));
-                        int hash = key == null ? -1 : key.lastIndexOf('#');
-                        if (hash < 0 || batch.isEmpty()) return;
-                        String lineId = key.substring(hash + 1).trim();
-                        received.put(lineId + "\u0001" + batch, new LinkedHashMap<>(Map.of(
-                                "lineId", lineId, "批次号", batch,
-                                "已收数量", rs.getDouble("q"),
-                                "去向单据", str(rs.getString("t")))));
-                    }, PANEL, orderNo);
-        } catch (Exception ignore) { /* 表未建:退化为没有可补登的行 */ }
+        for (var link : PurchaseReceiptLinks.load(jdbc, List.of(orderNo), false)) {
+            String key = link.key();
+            String batch = str(link.batch());
+            int hash = key == null ? -1 : key.lastIndexOf('#');
+            if (hash < 0 || key.contains("@") || batch.isEmpty()) continue;
+            String lineId = key.substring(hash + 1).trim();
+            var entry = received.computeIfAbsent(lineId + "\u0001" + batch, k -> new LinkedHashMap<>(Map.of(
+                    "lineId", lineId, "批次号", batch, "去向单据", str(link.target()))));
+            entry.put("已收数量", num(entry.get("已收数量")) + link.qty());
+        }
 
         // 已补登量:按 (行id, 批次号) 聚合
         Map<String, Double> marked = new LinkedHashMap<>();
@@ -1049,19 +1040,14 @@ public class PuLabelService {
                         + " h.[单据编号] AS 单据编号, h.[批次号] AS 批次号,"
                         + " CONVERT(varchar(10), h.[生产日期], 120) AS 生产日期,"
                         + " h.[打印人] AS 打印人, CONVERT(varchar(19), h.[打印时间], 120) AS 打印时间,"
-                        + " ISNULL(h.[打印次数],0) AS 打印次数,"
-                        // 已生单量:**派生**,不落表 —— 下游单作废/删除时 link 置 RELEASED,这里自动回落
-                        + " ISNULL((SELECT SUM(COALESCE(f.linked_quantity,0)) FROM form_flow_link f"
-                        + "         WHERE f.source_panel_code = 'PU_ORDER'"
-                        + "           AND f.source_line_key = h.[采购订单号] + N'#' + CAST(l.[采购订单行id] AS nvarchar(20))"
-                        + "                                 + N'@' + CAST(l.id AS nvarchar(20))"
-                        + "           AND f.link_status = 'ACTIVE'), 0) AS 已生单量"
+                        + " ISNULL(h.[打印次数],0) AS 打印次数"
                         + " FROM bl_pu_label l JOIN bd_pu_label h ON h.[单据编号] = l.[单据编号]"
                         + " WHERE h.[采购订单号] = ? AND ISNULL(h.asp_cancel,'N') <> 'Y' AND ISNULL(l.asp_cancel,'N') <> 'Y'"
                         + " ORDER BY h.[批次号], l.[采购订单行号], l.id", orderNo);
+        var sent = batchService.sentByLineKey(PANEL, orderNo);
         for (Map<String, Object> r : rows) {
             double printed = num(r.get("打印数量"));
-            double generated = num(r.get("已生单量"));
+            double generated = sent.getOrDefault(orderNo + "#" + r.get("采购订单行id") + "@" + r.get("行id"), 0d);
             boolean sup = isSupplement(r);
             r.put("打印数量", labelQty(printed));
             r.put("每箱数量", labelQty(num(r.get("每箱数量"))));   // 2026-11-11:重打/记录展示用(0=未填)

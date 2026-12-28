@@ -46,7 +46,13 @@ public class GenerationStatusService {
         args.addAll(numbers);
         Map<String, Double> used = new HashMap<>();
         Set<String> linked = new HashSet<>();
-        jdbc.query("SELECT source_form_no,source_line_key,SUM(linked_quantity) FROM form_flow_link"
+        if ("PU_ORDER".equals(def.code())) {
+            for (var link : PurchaseReceiptLinks.load(jdbc, numbers, true)) {
+                if (link.key() == null || link.qty() <= 0) continue;
+                linked.add(link.order());
+                used.merge(orderKey(link.key()), link.qty(), Double::sum);
+            }
+        } else jdbc.query("SELECT source_form_no,source_line_key,SUM(linked_quantity) FROM form_flow_link"
                 + " WHERE link_status='ACTIVE' AND source_panel_code=? AND target_panel_code IN ("
                 + String.join(",", Collections.nCopies(targets.size(), "?")) + ")"
                 + " AND source_form_no IN (" + marks + ") GROUP BY source_form_no,source_line_key",

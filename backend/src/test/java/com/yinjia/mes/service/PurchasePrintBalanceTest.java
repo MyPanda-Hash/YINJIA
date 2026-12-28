@@ -41,6 +41,19 @@ public class PurchasePrintBalanceTest {
         eq(1650, outstanding(tickets,List.of()).get("MP1"));
         eq(200, outstanding(tickets,List.of(new Receipt("other",6,600))).get("MP2"));
         eq(1850, totals(Map.of("PO#11751@342",1650d,"PO#11751",200d,"PO#1175",500d)).get("PO#11751"));
+        eq(200, outstanding(tickets,List.of(new Receipt("  ",3,1650))).get("MP2"));
+        eq(0, outstanding(tickets,List.of(new Receipt("",3,1650))).get("MP1"));
+        var plain = new PurchaseReceiptLinks.Link("PO","PO#1","SL","SL#1","B",1,null,497,497d,null);
+        var tag = new PurchaseReceiptLinks.Link("PO","PO#1@2","SL","SL#1","B",1,"MP",497,497d,102d);
+        var next = new PurchaseReceiptLinks.Link("PO","PO#1","SL","SL#2","B",2,null,497,497d,null);
+        var allocated = PurchaseReceiptLinks.allocate(List.of(plain, tag, next));
+        eq(102, allocated.get(0).qty());
+        eq(395, allocated.get(1).qty());
+        eq(497, allocated.get(2).qty());
+        eq(994, allocated.stream().mapToDouble(PurchaseReceiptLinks.Link::qty).sum());
+        var split = PurchaseReceiptLinks.allocate(List.of(plain.withQty(420), tag.withQty(77)));
+        eq(420, split.get(0).qty());
+        eq(77, split.get(1).qty());
         System.out.println("PurchasePrintBalance PASS "+checks);
     }
 }

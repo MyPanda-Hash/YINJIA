@@ -8,9 +8,11 @@ public final class PurchasePrintBalance {
     private PurchasePrintBalance() {}
 
     record Ticket(String doc, long created, double qty) {}
-    record Receipt(String doc, long created, double qty) {}
+    record Receipt(String doc, long created, double qty) {
+        Receipt { doc = doc == null || doc.isBlank() ? null : doc.trim(); }
+    }
 
-    // 有标签的收货精确核销原送货单。无标签生单没有纸面外键，只核销当时已有的待收量。
+    // 有标签的收货精确核销原送货单。旧材料码及普通行没有纸面外键时，只核销当时已有的待收量。
     static Map<String, Double> outstanding(List<Ticket> tickets, List<Receipt> receipts) {
         Map<String, Double> left = new LinkedHashMap<>();
         for (Ticket t : tickets) left.merge(t.doc(), t.qty(), Double::sum);
@@ -50,29 +52,18 @@ public final class PurchasePrintBalance {
             tickets.computeIfAbsent(rs.getInt(1), k -> new ArrayList<>())
                     .add(new Ticket(rs.getString(2), time == null ? Long.MAX_VALUE : time.getTime(), rs.getDouble(4)));
         }, order);
-        jdbc.query("""
-                SELECT f.source_line_key,f.linked_quantity,f.create_time,h.来源打印单号
-                FROM form_flow_link f
-                LEFT JOIN bl_pu_label l ON l.id=TRY_CAST(SUBSTRING(f.source_line_key,
-                    NULLIF(CHARINDEX('@',f.source_line_key),0)+1,30) AS int)
-                LEFT JOIN bd_pu_label h ON h.单据编号=l.单据编号 AND h.采购订单号=f.source_form_no
-                  AND f.source_line_key=CONCAT(f.source_form_no,'#',l.采购订单行id,'@',l.id)
-                WHERE f.source_panel_code='PU_ORDER' AND f.source_form_no=? AND f.link_status='ACTIVE'
-                ORDER BY f.create_time,f.id
-                """, rs -> {
-            String key = rs.getString(1);
-            if (key == null || !key.startsWith(order + "#")) return;
+        for (var link : PurchaseReceiptLinks.load(jdbc, List.of(order), false)) {
+            String key = link.key();
+            if (key == null || !key.startsWith(order + "#")) continue;
             String[] parts = key.substring(order.length() + 1).split("@", 2);
             int id;
-            try { id = Integer.parseInt(parts[0]); } catch (NumberFormatException e) { return; }
-            double qty = rs.getDouble(2);
-            sent.merge(id, qty, Double::sum);
-            var time = rs.getTimestamp(3);
-            // 独立材料码不应抵消另一张未收的送货单。
-            String doc = parts.length == 1 ? null : Objects.toString(rs.getString(4), "").trim();
+            try { id = Integer.parseInt(parts[0]); } catch (NumberFormatException e) { continue; }
+            sent.merge(id, link.qty(), Double::sum);
+            // 旧材料码无来源打印单号，跟普通生单一样按当时已打印的先后顺序核销。
+            String doc = parts.length == 1 ? null : link.doc();
             receipts.computeIfAbsent(id, k -> new ArrayList<>())
-                    .add(new Receipt(doc, time == null ? Long.MIN_VALUE : time.getTime(), qty));
-        }, order);
+                    .add(new Receipt(doc, link.time(), link.qty()));
+        }
         Map<Integer, Line> result = new HashMap<>();
         sent.forEach((id, qty) -> result.put(id, new Line(qty, Map.of())));
         tickets.forEach((id, rows) -> result.put(id, new Line(sent.getOrDefault(id, 0d),

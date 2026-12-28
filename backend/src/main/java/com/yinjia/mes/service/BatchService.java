@@ -1429,6 +1429,12 @@ public class BatchService {
     /** 该来源单各来源行的**已送量**:form_flow_link.source_line_key → Σlinked_quantity(仅 ACTIVE) */
     public Map<String, Double> sentByLineKey(String srcPanel, String srcNo) {
         Map<String, Double> out = new LinkedHashMap<>();
+        if ("PU_ORDER".equals(srcPanel)) {
+            for (var link : PurchaseReceiptLinks.load(jdbc, List.of(srcNo), false)) {
+                if (link.key() != null) out.merge(link.key(), link.qty(), Double::sum);
+            }
+            return out;
+        }
         try {
             jdbc.query("SELECT source_line_key, SUM(COALESCE(linked_quantity,0)) FROM form_flow_link"
                             + " WHERE source_panel_code=? AND source_form_no=? AND link_status='ACTIVE'"
