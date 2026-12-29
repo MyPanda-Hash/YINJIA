@@ -15097,7 +15097,7 @@ async function onButton(action) {
     // 转ERP 超时不等于失败:服务端可能还在推(金蝶慢),提示"先刷新确认"而不是英文的 timeout 报错
     const erpFail = action === '转ERP' ? erpFailureOutcome(e) : { key: '' }
     if (erpFail.key) { ElMessage.warning(tt(erpFail.key)); return }
-    const msg = patrolError(approvalError(engine.errMsg(e), tt), tt) || '按钮执行失败'
+    const msg = patrolError(approvalError(engine.errMsg(e), tt, action, e?.code), tt) || '按钮执行失败'
     // 按钮(保存/提交)被服务端必填拦下时,同样翻到缺失字段所在页并高亮
     focusMissingField(missingKeyFromMessage(msg))
     if (msg.includes('演示环境暂未实现')) ElMessage.info(msg)

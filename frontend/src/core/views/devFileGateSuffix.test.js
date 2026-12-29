@@ -97,13 +97,15 @@ test('成型按实际 BOM 和未被占用的历史编号查单，开发进度与
   assert.match(rods, /products\.size\(\) == 1 \? products\.getFirst\(\) : ""/)
   assert.match(btn, /devTaskService\.moldAssignments\(productCode\)/)
   const status = region(devTask, 'private Map<String, String> statusAndDocNo(String productCode, String panelCode)', 2400)
-  const node = region(rdDev, 'private Map<String, Object> nodeOf(String panelCode, String label, String productCode)', 2600)
-  for (const body of [status, node]) {
-    assert.match(body, /fileCodes\(jdbc, panelCode, productCode\)/)
-    assert.match(body, /IN \(" \+ MoldRodCodes\.marks\(forms\)/)
-    assert.match(body, /MoldRodCodes\.panelArgs\(panelCode, forms\)/)
-    assert.match(body, /ISNULL\(h\.asp_cancel,'N'\) <> 'Y'/)
-  }
+  assert.match(status, /fileCodes\(jdbc, panelCode, productCode\)/)
+  assert.match(status, /IN \(" \+ MoldRodCodes\.marks\(forms\)/)
+  assert.match(status, /MoldRodCodes\.panelArgs\(panelCode, forms\)/)
+  assert.match(status, /ISNULL\(h\.asp_cancel,'N'\) <> 'Y'/)
+  assert.match(rdDev, /MoldRodCodes\.forProducts\(jdbc, codes\)/)
+  assert.match(rdDev, /"RD_MOLD_PROC"\.equals\(panel\) \? rods.get\(code\) : DevTaskService.productCodeForms\(code\)/)
+  assert.match(rdDev, /h\.\[产品编号\] = p\.code/)
+  assert.match(rdDev, /ISNULL\(h\.asp_cancel,'N'\) <> 'Y' AND ISNULL\(s\.canceled,'N'\) <> 'Y'/)
+  assert.match(rdDev, /rows\.descendingMap\(\)\.values\(\)/)
 })
 
 test('产品信息表漂移提示:prodInfoNoOf 先还原再查(否则黄条永不出现)', () => {

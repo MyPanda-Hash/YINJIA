@@ -109,12 +109,12 @@ test('⑥ 桌面看板「面板单据量」必须与面板列表同口径（排�
   //   看板 docStats 只按 asp_cancel 判活 ⇒ 19 张。两边差 19。
   const seg = slice(dashSvc, 'private List<Map<String, Object>> docStats(', 'return docStats', 3000)
   assert.ok(seg, 'docStats 要能找到')
-  assert.match(
-    seg,
-    /yj_doc_status/,
-    '看板只按 asp_cancel 判活 ⇒ 已作废单据仍被计数，与面板列表对不上（实测 19 vs 0）',
-  )
-  assert.match(seg, /canceled/, '必须判 yj_doc_status.canceled')
+  assert.match(seg, /DashboardDocCounts\.append/)
+  const counts = read('backend/src/main/java/com/yinjia/mes/service/DashboardDocCounts.java')
+  assert.match(counts, /LEFT JOIN yj_doc_status s/)
+  assert.match(counts, /ISNULL\(s\.canceled,'N'\)<>'Y'/)
+  assert.match(counts, /ISNULL\(h\.asp_cancel,'N'\)<>'Y'/)
+  assert.match(counts, /s\.shr IS NOT NULL AND h\.\[%2\$s\]=s\.doc_no/)
 })
 
 test('④ 作废/删除单据后立刻清理进度行（不用等下一次同步）', () => {

@@ -1612,7 +1612,7 @@ async function onButton(action) {
     // 转ERP 超时 ≠ 失败(金蝶侧慢;服务端可能已推完),提示先刷新确认,别弹英文 timeout
     const erpFail = action === '转ERP' ? erpFailureOutcome(e) : { key: '' }
     if (erpFail.key) { ElMessage.warning(tt(erpFail.key)); return }
-    const msg = draftError(patrolError(approvalError(engine.errMsg(e), tt), tt), tt) || '按钮执行失败'
+    const msg = draftError(patrolError(approvalError(engine.errMsg(e), tt, action, e?.code), tt), tt) || '按钮执行失败'
     if (msg.includes('演示环境暂未实现')) ElMessage.info(msg)
     else ElMessage.error(msg)
   } finally {

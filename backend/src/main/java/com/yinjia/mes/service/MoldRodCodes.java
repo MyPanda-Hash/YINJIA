@@ -56,18 +56,22 @@ public final class MoldRodCodes {
         var products = codes.stream().filter(c -> c != null && !c.isBlank()).map(String::strip).distinct().toList();
         Map<String,Map<String,String>> found = new LinkedHashMap<>();
         var taken = new java.util.HashSet<String>();
-        // 每产品至多 3 个参数。先圈出候选炭棒，再跨所有产品判定归属，不能只查本页责任人。
+        // 唯一归属必须跨所有产品统计。聚合后再筛本页，避免重复展开 BOM 自关联。
+        // 工单保留一棒多产品的明细口径。两条路径每产品至多 3 个参数。
         for (int start = 0; start < products.size(); start += 600) {
             var page = products.subList(start, Math.min(start + 600, products.size()));
             var args = new ArrayList<>(page);
-            String filter = "rod IN (SELECT rod FROM rods WHERE product IN (" + marks(page) + "))";
+            String productsInPage = "product IN (" + marks(page) + ")";
+            String filter = uniqueOwner
+                    ? "MAX(CASE WHEN " + productsInPage + " THEN 1 ELSE 0 END)=1"
+                    : "rod IN (SELECT rod FROM rods WHERE " + productsInPage + ")";
             var forms = page.stream().flatMap(c -> DevTaskService.productCodeForms(c).stream()).distinct().toList();
             if (!forms.isEmpty()) {
                 filter += " OR rod IN (" + marks(forms) + ")";
                 args.addAll(forms);
             }
             String sql = uniqueOwner ? BOM + "SELECT rod, CASE WHEN COUNT(DISTINCT product)=1 THEN MAX(product) END AS ownerCode "
-                    + "FROM rods WHERE " + filter + " GROUP BY rod ORDER BY rod"
+                    + "FROM rods GROUP BY rod HAVING " + filter + " ORDER BY rod"
                     : BOM + "SELECT DISTINCT rod, product AS ownerCode FROM rods WHERE " + filter + " ORDER BY rod";
             for (var row : jdbc.queryForList(sql, args.toArray())) {
                 String rod = (String) row.get("rod");

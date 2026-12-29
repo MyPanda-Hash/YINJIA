@@ -59,6 +59,9 @@ export default {
     logout: 'Sign out',
   },
   biz: {
+    '正在加载产品文件列表…': 'Loading product documents…',
+    '加载流程进度…': 'Loading workflow progress…',
+    '查询超时，请重试': 'The request timed out. Please try again.',
     '已打印待收货': 'Awaiting receipt',
     '生单占用': 'In process',
     '已执行数量': 'Received',
@@ -2894,6 +2897,7 @@ export default {
     '确认撤回单据 {no} 的审批申请？撤回后可修改，修改后需重新送审。': 'Withdraw document {no} from review? You can edit it and will need to submit it for approval again.',
     '已撤回审批，可继续修改单据': 'Request withdrawn. You can now edit the document.',
     '仅本次提交人可以撤回审批': 'Only the person who submitted this request can withdraw it.',
+    '你没有权限撤回此删除申请，请联系删除申请人或审批人。': 'You do not have permission to withdraw this deletion request. Contact the requester or an approver.',
     '仅首审通过前的审批中单据可撤回': 'Only documents awaiting first approval can be withdrawn.',
     '单据状态已变化，请刷新后重试': 'The document status has changed. Refresh and try again.',
     '本次提交记录异常，无法撤回审批': 'The submission record could not be verified. Withdrawal failed.',

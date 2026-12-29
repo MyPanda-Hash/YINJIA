@@ -33,7 +33,8 @@ export function approvalIdentity(target, panel, doc) {
 }
 
 // 只翻译固定提示，勿将含有姓名、单号等业务信息的错误送入翻译字典。
-export function approvalError(message, tt) {
+export function approvalError(message, tt, action, code) {
+  if (action === '撤回删除申请' && code === 403) return tt('你没有权限撤回此删除申请，请联系删除申请人或审批人。')
   return [
     '仅本次提交人可以撤回审批', '仅首审通过前的审批中单据可撤回',
     '单据状态已变化，请刷新后重试', '本次提交记录异常，无法撤回审批',

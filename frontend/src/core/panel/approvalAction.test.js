@@ -4,6 +4,26 @@ import { readFileSync } from 'node:fs'
 import { approvalError, approvalIdentity, approvalTarget, canWithdrawApproval, isApprovalDecision } from './approvalAction.js'
 import en from '../../i18n/locales/en.js'
 import ja from '../../i18n/locales/ja.js'
+import { errMsg, unwrapStrict } from '../panel-engine.js'
+
+test('撤回删除申请按业务码拒绝，显示权限提示且不覆盖其他错误', () => {
+  const action = '撤回删除申请'
+  assert.match(read('../../business/engine.js'), /apiName === '撤回删除申请' \|\| isApprovalDecision\(apiName\) \? unwrapStrict\(response\)/)
+  for (const view of ['PanelxList', 'PanelxForm']) {
+    assert.ok(read(`../views/${view}.vue`).includes('approvalError(engine.errMsg(e), tt, action, e?.code)'))
+  }
+  const denied = { code: 403, message: '仅申请人本人或审批人可撤回该申请' }
+  assert.throws(() => unwrapStrict(denied), e => {
+    for (const translate of [key => key, key => en.biz[key], key => ja.biz[key]]) {
+      const message = approvalError(errMsg(e), translate, action, e.code)
+      assert.match(message, /没有权限|do not have permission|権限がありません/)
+    }
+    return true
+  })
+  assert.equal(approvalError('状态已变化', String, action, 400), '状态已变化')
+  assert.equal(approvalError('原提示', String, '保存', 403), '原提示')
+  assert.deepEqual(unwrapStrict({ code: 200, data: { status: '审批中' } }), { status: '审批中' })
+})
 
 const doc = { 编号: 'LXA-1', 单据状态: '审批中', 提交人: 'writer', 审批版本: '2026-12-17T10:11:12.123/1' }
 const user = { account: 'writer', panelPerms: { RD_APPROVAL: 'view,add' } }

@@ -332,10 +332,10 @@ test('⑰ 产品信息表那步：后端 actor 优先，缺失时回落「填写
 
 test('⑱ 后端产品信息表行也下发 actor；姓名解析走 displayName，兜底列必须真实存在', () => {
   const svc = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/RdDevProductService.java', import.meta.url), 'utf8')
-  assert.match(svc, /one\.put\("actor", lastActorOf\("RD_PROD_INFO", no\)\)/,
-    '产品信息表行必须下发 actor（上一轮只给 nodeOf 加了）')
-  assert.match(svc, /displayName\(str\(/, 'actor 要解析成姓名（取不到姓名回落账号）')
-  assert.doesNotMatch(svc, /SELECT shr, archived_by/, 'yj_doc_status 没有 archived_by 列（实测 207），不能再查')
-  assert.match(svc, /SELECT shr, pending_by, modify_appr_by FROM yj_doc_status/,
-    '第二级兜底改查真实列：shr / pending_by / modify_appr_by')
+  const facts = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/RdProgressFacts.java', import.meta.url), 'utf8')
+  assert.match(svc, /one\.putAll\(facts.approvalInfoOf\("RD_PROD_INFO", no, pi\)\)/)
+  assert.match(facts, /info.put\("actor", displayName\(first\(t.actor, r.get\("shr"\), r.get\("pending_by"\)/)
+  assert.doesNotMatch(facts, /archived_by/)
+  assert.match(facts, /shr, pending_by, modify_appr_by, shsj/)
+  assert.match(facts, /r.get\("modify_appr_by"\), head.get\("asp_user2"\), head.get\("asp_user1"\)/)
 })

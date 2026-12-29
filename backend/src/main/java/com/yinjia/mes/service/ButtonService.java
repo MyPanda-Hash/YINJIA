@@ -12363,10 +12363,15 @@ public class ButtonService {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT shr, canceled, stopped, pending, pending_by, pending_at, archived, deleting, modify_state, modify_req_by, modify_req_at, modify_appr_by, modify_appr_at, modify_reason, approve_node, l2_approver, effective, erp_close_state FROM yj_doc_status WHERE panel_code = ? AND doc_no = ?",
                 panelCode, no);
-        Map<String, Object> out = new HashMap<>();
         Map<String, Object> r = rows.isEmpty() ? null : rows.get(0);
         // 项目实施计划:终止二级审批状态(2026-09-11)——已终止 > 终止审批中,排在删除申请中之后
         String ts = "RD_PLAN".equals(panelCode) && r != null ? termStateOf(no) : null;
+        return resolveDocStatus(panelCode, no, r, ts);
+    }
+
+    /** 单据操作与批量进度共用状态优先级。调用方提供本次读取的状态行与计划终止状态。 */
+    Map<String, Object> resolveDocStatus(String panelCode, String no, Map<String, Object> r, String ts) {
+        Map<String, Object> out = new HashMap<>();
         if (r == null) {
             out.put("status", "草稿");
         } else if ("Y".equals(r.get("canceled"))) {

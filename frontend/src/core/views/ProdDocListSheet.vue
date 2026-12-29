@@ -41,7 +41,7 @@
     </div>
 
     <!-- ③′ 筛选中横幅(侧栏模糊搜索/查询产品/产品预览 → 本表按产品行筛选) -->
-    <div v-if="activeFilter" class="pds-filter">
+    <div v-if="activeFilter && !loading && !error" class="pds-filter">
       <span class="pds-filter-txt">
         {{ tt('筛选中') }}：{{ filterText }}
         <span class="pds-filter-count">{{ shownRows.length }} / {{ rows.length }}</span>
@@ -49,11 +49,18 @@
       <span class="pds-filter-clear" @click="emit('clear-filter')">✕ {{ tt('清除筛选') }}</span>
     </div>
 
+    <div v-if="viewLoading" class="pds-load-state" role="status">
+      {{ flowMode ? tt('加载流程进度…') : tt('正在加载产品文件列表…') }}
+    </div>
+    <div v-else-if="viewError" class="pds-load-state" role="alert">
+      {{ tt(viewError) }}
+      <button type="button" class="pds-retry" @click="retryView">{{ tt('重试') }}</button>
+    </div>
+
     <!-- ③″ 流程全览(只读):每行一个产品,展开看「产品信息表 → 4 张文件」五步走到哪;
          数据源 = GET /px/rdDevOverview(与「项目进度查询 · 开发产品」同一份事实,不另造口径)。 -->
-    <div v-if="flowMode" class="pds-scroll pds-flow">
-      <div v-if="flowLoading" class="pds-flow-empty">{{ tt('加载流程进度…') }}</div>
-      <div v-else-if="!flowRows.length" class="pds-flow-empty">{{ tt('没有可展示的产品') }}</div>
+    <div v-else-if="flowMode" class="pds-scroll pds-flow">
+      <div v-if="!flowRows.length" class="pds-flow-empty">{{ tt('没有可展示的产品') }}</div>
       <template v-else>
         <div v-for="r in flowRows" :key="r.产品编号" class="pds-flow-row" :class="{ 'is-target': r.产品编号 === focusProduct }">
           <div class="pds-flow-main" @click="toggleFlowRow(r.产品编号)">
@@ -177,6 +184,7 @@ import request from '@/core/request'
 import { useAppContext } from '@/core/panel-runtime'
 import { canViewPanel } from '@/core/auth/panelAccess'
 import { PROD_DOC_FIELD_OPTIONS, filterProdDocRows } from '@/core/prod/prodDocSearch'
+import { useProdDocLoad } from '@/core/prod/useProdDocLoad'
 
 const props = defineProps({
   head: { type: Object, default: () => ({}) },
@@ -202,9 +210,7 @@ const rows = ref([])
    不另立口径。无 RD_PROGRESS 权限时接口 403,这里降级成一句提示,不影响矩阵视图。 */
 const FLOW_KEY = 'pds.flowMode'
 const flowMode = ref(false)
-const flowLoading = ref(false)
 const flowRows = ref([])
-const flowDenied = ref(false)
 const expanded = ref(new Set())
 /** 从产品信息表提交审批跳过来时带的产品编号(高亮那一行) */
 const focusProduct = ref('')
@@ -231,22 +237,12 @@ function toneOfState(st) {
   return 'none'
 }
 
-async function loadFlow() {
-  if (flowLoading.value) return
-  flowLoading.value = true
-  flowDenied.value = false
-  try {
-    const res = await request.get('/px/rdDevOverview')
-    const list = (res && res.data && res.data.products) || []
-    flowRows.value = list.filter((r) => String(r.产品编号 || '').trim() !== '')
-    emit('rows', rows.value, columns.value)
-  } catch (e) {
-    flowRows.value = []
-    flowDenied.value = true
-  } finally {
-    flowLoading.value = false
-  }
-}
+const { loading: flowLoading, error: flowError, load: loadFlow } = useProdDocLoad(
+  () => request.get('/px/rdDevOverview'),
+  ({ products }) => {
+    flowRows.value = products.filter((r) => String(r.产品编号 || '').trim() !== '')
+  },
+)
 
 /** 生效中的筛选(横幅与"没有符合条件的产品"空态都看它) */
 const activeFilter = computed(() => (props.filter && props.filter.valid ? props.filter : null))
@@ -410,17 +406,20 @@ function onStatusClick(c, row) {
   router.push({ path: `/panelx/list/${c.panelCode}`, query: no ? { docNo: no } : {} })
 }
 
-async function load() {
-  try {
-    const res = await request.get('/px/prodDocList')
-    const data = (res && res.data) || {}
-    columns.value = data.columns || []
-    rows.value = data.rows || []
-  } catch (e) {
-    columns.value = []
-    rows.value = []
-  }
-  emit('rows', rows.value, columns.value)
+const { loading, error, load } = useProdDocLoad(
+  () => request.get('/px/prodDocList'),
+  (data) => {
+    if (!Array.isArray(data?.columns) || !Array.isArray(data.rows)) throw new TypeError('prodDocList')
+    columns.value = data.columns
+    rows.value = data.rows
+    emit('rows', rows.value, columns.value)
+  },
+)
+const viewLoading = computed(() => flowMode.value ? flowLoading.value : loading.value)
+const viewError = computed(() => flowMode.value ? flowError.value : error.value)
+
+function retryView() {
+  return flowMode.value ? loadFlow() : load()
 }
 
 onMounted(async () => {
@@ -429,7 +428,8 @@ onMounted(async () => {
   if (String(q.flow || '') === '1') flowMode.value = true
   focusProduct.value = String(q.product || '').trim()
   if (flowMode.value && focusProduct.value) expanded.value = new Set([focusProduct.value])
-  await load()
+  // 侧栏需要矩阵数据，流程全览无需等待矩阵完成。
+  load()
   if (flowMode.value) await loadFlow()
   // 从产品信息表提交审批跳过来时,流程全览里把该产品展开并滚到眼前
   if (focusProduct.value && flowMode.value) {
@@ -439,7 +439,7 @@ onMounted(async () => {
   }
 })
 // 单据切换(单单据面板下通常只有一张)或面板编码变化时重取
-watch(() => [props.panelCode, props.head && props.head['单据编号']], load)
+watch([() => props.panelCode, () => props.head && props.head['单据编号']], load)
 </script>
 
 <style scoped>
@@ -479,6 +479,12 @@ watch(() => [props.panelCode, props.head && props.head['单据编号']], load)
   transition: color .15s ease, border-color .15s ease, background-color .15s ease;
 }
 .pds-view-toggle:hover { color: #1668dc; border-color: #bcd2f5; background: #f2f7ff; }
+.pds-load-state { padding: 28px 4px; color: var(--pds-ink-2); text-align: center; }
+.pds-retry {
+  margin-left: 8px; padding: 4px 12px; color: #1668dc; background: #fff;
+  border: 1px solid #bcd2f5; border-radius: 4px; cursor: pointer;
+}
+.pds-retry:hover { background: #f2f7ff; }
 
 /* ── 流程全览 ── */
 .pds-flow { display: flex; flex-direction: column; gap: 6px; }

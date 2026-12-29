@@ -102,6 +102,9 @@ public class DevTaskService {
 
     private final JdbcTemplate jdbc;
     private final PanelRegistry registry;
+    private record BoardData(List<Map<String, Object>> tasks, ProductDocBoard snapshot) {}
+    private final InFlightRead<BoardData> boardRead = new InFlightRead<>();
+    private final InFlightRead<Map<String, Map<String, String>>> controlRead = new InFlightRead<>();
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DevTaskService.class);
 
@@ -464,21 +467,6 @@ public class DevTaskService {
         return out;
     }
 
-    /**
-     * 该产品规格书的「批准」落款（rd_spec_doc_head.批准日期；未批准/无规格书 = 空串）。
-     * 2026-11-06 用户口径：批准那格是「账号名加日期」，列表里已批准的产品直接显示它。
-     */
-    private String specApprovedOf(String productCode) {
-        try {
-            List<String> rows = jdbc.queryForList(
-                    "SELECT TOP 1 批准日期 FROM rd_spec_doc_head WHERE 产品编号 = ?"
-                            + " AND ISNULL(asp_cancel,'N') <> 'Y' ORDER BY 单据编号 DESC", String.class, productCode);
-            return rows.isEmpty() || rows.get(0) == null ? "" : String.valueOf(rows.get(0)).trim();
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
     /** 当前登录账号（与 PanelPermissionService.currentUserName 同口径，这里只做落款取人） */
     private String currentUserNameOf() {
         var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
@@ -583,37 +571,6 @@ public class DevTaskService {
         return Map.of("lvl", lvl, "docNo", no == null ? "" : String.valueOf(no));
     }
 
-    /**
-     * 主文件 + 同族模板里**状态最好**的那一份（矩阵那一格用它）。
-     *
-     * <p>排序口径与 {@link #statusAndDocNo} 一致：已归档(3) &gt; 审批中(2) &gt; 有单(1) &gt; 无单(0)。
-     * 同级别时优先「有单据号」的那份 —— 前端点状态要能直达那张单，取不到单号点了没反应。
-     *
-     * <p>例：某产品只填了 X烧结且已归档 ⇒ 烧结那一格显示「开发完毕」、点进去是 X烧结那张单；
-     * 两个模板都建了单时，取归档的那份（都归档则取主文件 RD_MOLD_PROC）。
-     */
-    private Map<String, String> bestOfFile(String productCode, String mainPanel) {
-        Map<String, String> best = null;
-        for (String p : panelsOfFile(mainPanel)) {
-            Map<String, String> sd = statusAndDocNo(productCode, p);
-            if (best == null || lvlRank(sd.get("lvl")) > lvlRank(best.get("lvl"))
-                    || (lvlRank(sd.get("lvl")) == lvlRank(best.get("lvl"))
-                        && String.valueOf(best.get("docNo")).isBlank() && !sd.get("docNo").isBlank())) {
-                best = sd;
-            }
-        }
-        return best == null ? Map.of("lvl", "0", "docNo", "") : best;
-    }
-
-    /** "3"/"2"/"1"/"0" → 可比较的整数（无法识别按 0 处理，不抛错） */
-    private static int lvlRank(String lvl) {
-        try {
-            return Integer.parseInt(String.valueOf(lvl).trim());
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
     /** 状态级别 → 文案(口径:已归档 → 开发完毕 | 审批中 → 开发审核中 | 有单 → 开发中 | 无单 → 未开发) */
     private static String statusTextOf(String lvl) {
         return switch (lvl == null ? "0" : lvl) {
@@ -673,6 +630,12 @@ public class DevTaskService {
      * 所有缺编号的下发行上,等于又放开了一道口子。
      */
     public List<Map<String, Object>> board() {
+        var data = boardRead.load(this::loadBoard);
+        // 控制器还要填受控标记和日期，各请求分别构造行及其子映射。
+        return boardRows(data.tasks(), data.snapshot());
+    }
+
+    private BoardData loadBoard() {
         List<Map<String, Object>> tasks = jdbc.queryForList(
                 "SELECT t.产品编号, MAX(t.产品名称) AS 产品名称, MAX(t.源单据号) AS 源单据号,"
                         + " MAX(t.下发人) AS 下发人, MAX(t.下发时间) AS 下发时间"
@@ -686,6 +649,10 @@ public class DevTaskService {
                         + "       WHERE s.panel_code = N'RD_PROD_INFO' AND s.doc_no = h.[单据编号]"
                         + "         AND ISNULL(s.canceled,'N') = 'Y'))"
                         + " GROUP BY t.产品编号 ORDER BY MAX(t.下发时间) DESC");
+        return new BoardData(tasks, new ProductDocBoard(jdbc, tasks, DEV_PANELS));
+    }
+
+    private List<Map<String, Object>> boardRows(List<Map<String, Object>> tasks, ProductDocBoard snapshot) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> t : tasks) {
             String productCode = String.valueOf(t.get("产品编号"));
@@ -699,10 +666,10 @@ public class DevTaskService {
                 // 同族文件(烧结工艺清单 + X烧结工艺清单)：取两个模板里**状态更好**的那个 ——
                 // 用户口径「属于同一份文件，只是模板不一样」⇒ 任一归档即算这一份开发完毕。
                 // 只填一个模板的产品不会因此卡在「开发中」。
-                Map<String, String> sd = bestOfFile(productCode, panel);
-                String st = statusTextOf(sd.get("lvl"));
+                var sd = snapshot.best(productCode, panel);
+                String st = statusTextOf(String.valueOf(sd.level()));
                 cells.put(panel, st);
-                if (!STATUS_NONE.equals(st) && !sd.get("docNo").isBlank()) docNos.put(panel, sd.get("docNo"));
+                if (!STATUS_NONE.equals(st) && !sd.no().isBlank()) docNos.put(panel, sd.no());
                 if (STATUS_DONE.equals(st)) done++;
                 else if (!STATUS_NONE.equals(st)) doing++;
             }
@@ -712,72 +679,10 @@ public class DevTaskService {
             row.put("totalCount", DEV_PANELS.size());
             row.put("overall", done >= DEV_PANELS.size() ? STATUS_DONE
                     : (done + doing > 0 ? STATUS_DOING : STATUS_NONE));
-            // 产品负责人(2026-10-19 用户口径:「产品文件列表的产品负责人填写对应的产品编号的
-            //   规格书的负责人」)—— 此前 board() 压根没这个键,列表那一列一直是空的。
-            row.put("产品负责人", specOwnerNameOf(productCode));
-            // 规格书「批准」落款（2026-11-06）：已批准的产品在列表里显示「姓名/日期」而不是按钮。
-            row.put("批准日期", specApprovedOf(productCode));
-            // 产品信息表的填写人（2026-11-11 用户口径）：矩阵在 4 列文件之前先显示来源单据的信息。
-            row.put("填写人", prodInfoFillerOf(productCode));
+            snapshot.fill(productCode, row);
             out.add(row);
         }
         return out;
-    }
-
-    /**
-     * 产品文件列表「产品负责人」= 该产品**规格书的负责人**(2026-10-19 用户口径)。
-     *
-     * 取法:rd_dev_task 里 目标面板=RD_SPEC_DOC 那行的负责人(存的是账号) → 转姓名显示;
-     *   未分发/挂起(没有那一行或负责人为空)时退回产品信息表的总负责人(supervisorOf),
-     *   再没有就空串 —— 不让这一列因为分发缺失而整片空白。
-     */
-    /**
-     * 产品信息表的「填写人」—— 该产品那条产品信息表的**编辑人**（2026-12-12 用户口径）。
-     *
-     * <p>2026-11-11 首版取的是**制单人** asp_user1（"这张单是谁建的"）；2026-12-12 用户报障
-     * 「产品文件列表的填写人应该是对应的产品信息表的编辑人，第一行的 B-97-02 错了」⇒ 改为取
-     * 纸面那格「编辑人」（ButtonService 每次保存都会把当前操作人姓名写进 rd_prod_info_head.编辑人）。
-     * 两者语义不同：制单人是**建单人**，编辑人是**最后保存这张单的人** —— 用户要看的是后者。</p>
-     *
-     * <p>兜底顺序：编辑人（存的就是姓名）→ 制单人账号转姓名 → 制单人账号本身。
-     * 历史单据若 编辑人 为空（早期批量导入），退回制单人，不让这一列空着 —— 空着会被误读成"没人填"。
-     * 同产品多条（历史作废）取最新一条、跳过已作废。</p>
-     */
-    private String prodInfoFillerOf(String productCode) {
-        if (productCode == null || productCode.isBlank()) return "";
-        try {
-            Map<String, Object> row = jdbc.queryForMap(
-                    "SELECT TOP 1 ISNULL(h.编辑人,N'') AS editor, ISNULL(h.asp_user1,N'') AS creator"
-                            + " FROM rd_prod_info_head h"
-                            + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y'"
-                            + "   AND LTRIM(RTRIM(ISNULL(h.产品编号, N''))) = LTRIM(RTRIM(?))"
-                            + " ORDER BY h.id DESC",
-                    productCode);
-            String editor = row.get("editor") == null ? "" : String.valueOf(row.get("editor")).trim();
-            if (!editor.isEmpty()) return editor;
-            String acc = row.get("creator") == null ? "" : String.valueOf(row.get("creator")).trim();
-            if (!acc.isEmpty()) {
-                String name = realNameOf(acc);
-                return (name == null || name.isBlank()) ? acc : name;
-            }
-        } catch (Exception e) {
-            log.warn("[RD_PROD_DOCLIST] 取产品信息表填写人失败 product={}: {}", productCode, e.getMessage());
-        }
-        return "";
-    }
-
-    private String specOwnerNameOf(String productCode) {
-        try {
-            String acc = jdbc.queryForObject(
-                    "SELECT TOP 1 负责人 FROM rd_dev_task WHERE 产品编号 = ? AND 目标面板 = 'RD_SPEC_DOC'"
-                            + " AND ISNULL(asp_cancel,'N') <> 'Y' AND 负责人 IS NOT NULL ORDER BY id DESC",
-                    String.class, productCode);
-            if (acc != null && !acc.isBlank()) return realNameOf(acc);
-        } catch (Exception e) {
-            log.warn("[RD_PROD_DOCLIST] 取规格书负责人失败 product={}: {}", productCode, e.getMessage());
-        }
-        String sup = supervisorOf(productCode);
-        return sup == null ? "" : realNameOf(sup);
     }
 
     /** 产品信息表侧边栏「产品开发」按钮状态:disabled / dispatched / ready;
@@ -927,6 +832,10 @@ public class DevTaskService {
      * <p>某面板表/列缺失时降级:该面板不参与受控推导(空表),矩阵主体仍可用。
      */
     public Map<String, Map<String, String>> controlledAt() {
+        return controlRead.load(this::loadControlledAt);
+    }
+
+    private Map<String, Map<String, String>> loadControlledAt() {
         Map<String, Map<String, String>> controlledAt = new LinkedHashMap<>();  // 面板 → (产品键 → 受控日期)
         for (String panel : DEV_PANELS.keySet()) {
             Map<String, String> m = new LinkedHashMap<>();
