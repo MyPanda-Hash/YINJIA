@@ -120,6 +120,8 @@
 <script setup>
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useDocLinkCleanup, watchTabTarget } from '@core/panel/watchTabTarget'
+import { fetchPreviewTarget } from '@core/panel/docFocus'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@/core/request'
@@ -129,6 +131,7 @@ import SelfmadeLabelDialog from './SelfmadeLabelDialog.vue'
 import { numberSubBatches } from '@/business/selfmadeRows'
 
 const route = useRoute()
+const clearOldLink = useDocLinkCleanup(route)
 
 const head = reactive({ 单据编号: '', 单据日期: new Date().toISOString().slice(0, 10), 材料名: '', 主批次: '', 录入人: '练庆文' })
 const rows = ref([])
@@ -168,10 +171,18 @@ function addRow() {
 }
 function removeRow(i) { rows.value.splice(i, 1); if (!rows.value.length) addRow(); renumber() }
 
+let loadId = 0
+const queryRecord = async params => (await request.post('/px/queryFormDataList', params)).data || {}
 async function load(no) {
-  const res = await request.post('/px/queryFormDataList', { panelCode: 'RD_SELFMADE', keyword: no || '', pageNo: 1, pageSize: 1 })
-  const row = ((res?.data?.list) || [])[0]
-  if (!row) { rows.value = []; addRow(); return false }
+  if (!no) return false
+  const id = ++loadId
+  const row = await fetchPreviewTarget(queryRecord, 'RD_SELFMADE', no)
+  if (id !== loadId) return false
+  if (!row) {
+    ElMessage.warning(tt('未找到该单据（可能已作废或没有查看权限）'))
+    return false
+  }
+  clearOldLink(no)
   head['单据编号'] = row['单据编号'] || ''
   head['单据日期'] = row['单据日期'] || head['单据日期']
   head['材料名'] = row['材料名'] || ''
@@ -266,24 +277,14 @@ async function openDoc(no) {
   await load(no)
 }
 
-onMounted(async () => {
-  // 2026-11-19 用户口径「不同材料不同单据」：进页面**空白新单**，不再自动打开上一张（避免误改）
-  rows.value = [newRow()]
-  renumber()
-  await fetchDocs()
-  // 2026-12-04：支持 `?docNo=<制程记录单号>` 直达（入口 = 检验数据记录（自制）纸面标题右侧那条
-  //   「制程记录 <来源单号>」链接、以及任何按单号跳过来的地方）。没有 docNo 就保持上面的空白新单。
+// 首次打开默认空白。最近单据独立读取，避免等候期间路由切走后读取别页的单号。
+rows.value = [newRow()]
+renumber()
+onMounted(fetchDocs)
+watchTabTarget(route, () => String(route.query.docNo || '').trim(), async () => {
   const no = String(route.query?.docNo || '').trim()
   if (no) await load(no)
 })
-
-// 2026-12-04：页签已经打开时，再点另一张「制程记录 <单号>」链接 —— 路由 query 变了但组件
-// 不会重新挂载（同一个 path，keep-alive），onMounted 不会再跑。这里跟着 docNo 换单；
-// docNo 为空（例如从菜单重新进入）不动当前单，保持「进来自动空白新单」的既有口径。
-watch(
-  () => String(route.query?.docNo || '').trim(),
-  (no) => { if (no) load(no) },
-)
 </script>
 
 <style scoped>

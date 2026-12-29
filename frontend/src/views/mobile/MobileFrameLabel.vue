@@ -32,6 +32,9 @@
       <dl v-if="piece">
         <dt>{{ tt('混料单号') }}</dt><dd>{{ piece.混料单号 }}</dd>
         <dt>{{ tt('配料批次号') }}</dt><dd>{{ piece.配料批次号 }}</dd>
+        <template v-if="piece.袋号">
+          <dt>{{ tt('袋号') }}</dt><dd>#{{ piece.袋号 }}</dd>
+        </template>
         <dt>{{ tt('重量') }}</dt><dd>{{ piece.重量 }}</dd>
         <dt v-if="piece.领料单号">{{ tt('领料单号') }}</dt><dd v-if="piece.领料单号">{{ piece.领料单号 }}</dd>
       </dl>

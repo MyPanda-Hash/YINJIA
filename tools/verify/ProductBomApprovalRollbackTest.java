@@ -90,6 +90,7 @@ public class ProductBomApprovalRollbackTest {
         var registry = ctx.getBean(PanelRegistry.class);
         var buttons = ctx.getBean(ButtonService.class);
         var service = ctx.getBean(ProductBomApprovalService.class);
+        var query = ctx.getBean(QueryService.class);
         var edits = ctx.getBean(DocEditService.class);
         var payload = new LinkedHashMap<String, Object>(SIZE);
         payload.put("产品编号", product);
@@ -102,6 +103,7 @@ public class ProductBomApprovalRollbackTest {
         edits.edit(new DocEditService.Command(PANEL, no, "release", (String) draft.get("__editLease"), null), "admin");
         check("PENDING".equals(service.status(sheet).state()), "从真实字段和物理列读取未确认状态");
         checkUnsignedProgress(service, no, "PENDING");
+        checkPreview(query, no, "PENDING", "草稿");
 
         // 在临时单上构造首审提交。用实际撤回入口验证专项操作不能冒充整单审批或覆盖提交记录。
         submit(db, no, "admin");
@@ -121,6 +123,7 @@ public class ProductBomApprovalRollbackTest {
         actor("admin");
         var expected = new Progress("APPROVED", stamp.operator(), stamp.time());
         check(expected.equals(service.progressByDoc().get(no)), "产品进度与专项审批的签认人和时间一致");
+        checkPreview(query, no, "APPROVED", "审批中");
         var products = (List<?>) ctx.getBean(RdDevProductService.class).overview().get("products");
         var row = products.stream().map(item -> (Map<?, ?>) item)
                 .filter(item -> no.equals(item.get("单据编号"))).findFirst().orElseThrow();
@@ -138,6 +141,7 @@ public class ProductBomApprovalRollbackTest {
         var renewed = reviewer.approve(sheet);
         check(!renewed.approvalId().equals(stamp.approvalId()), "重提后重新签认生成新版本");
         exerciseRevoke(db, buttons, service, regular, reviewer, sheet, renewed.approvalId());
+        checkPreview(query, no, "PENDING", "审批中");
         withdrawOnly(buttons, no, "已单独弃审");
         var draftStamp = service.approve(sheet);
         check("APPROVED".equals(draftStamp.state()), "撤回后的草稿仍可重新签认");
@@ -161,6 +165,7 @@ public class ProductBomApprovalRollbackTest {
         payload.put("detail", Map.of("items", List.of(new LinkedHashMap<>(updated))));
         saveDraft(buttons, payload, lease.leaseId(), revision);
         check("CHANGED".equals(service.status(new Sheet(no, SIZE, List.of(updated))).state()), "改 BOM 数量后失效");
+        checkPreview(query, no, "CHANGED", "草稿");
         checkUnsignedProgress(service, no, "CHANGED");
         check(buttons.queryApprovalHistory(PANEL, no).stream().filter(r -> "BOM_EXPIRE".equals(r.get("action"))).count() == 2,
                 "尺寸和 BOM 两次改动均有失效留痕");
@@ -171,6 +176,17 @@ public class ProductBomApprovalRollbackTest {
                 "仅将本次临时单的唯一有效明细标为作废");
         check("EMPTY".equals(service.status(new Sheet(no, SIZE, List.of())).state()), "缺少有效明细时待填写");
         checkUnsignedProgress(service, no, "EMPTY");
+        checkPreview(query, no, "EMPTY", "草稿");
+    }
+
+    static void checkPreview(QueryService query, String no, String bomState, String docState) {
+        var condition = Map.<String, Object>of("_exactDocNo", no, "_rdPreview",
+                Map.of("scope", "all", "ownerKey", "编辑人", "status", docState));
+        var page = query.queryFormDataList(PANEL, "", condition, 1, 20);
+        var rows = (List<?>) page.get("list");
+        check(rows.size() == 1 && rows.getFirst() instanceof Map<?, ?> row && no.equals(row.get("编号"))
+                && docState.equals(row.get("单据状态")) && bomState.equals(row.get("BOM审核状态")),
+                "产品搜索按整单 " + docState + " 筛选，独立显示 BOM " + bomState);
     }
 
     static void checkUnsignedProgress(ProductBomApprovalService service, String no, String state) {

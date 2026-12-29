@@ -18,7 +18,7 @@
           :aria-label="`${cfg.title}${badge[cfg.type] ? `，${badge[cfg.type]} 条` : ''}`"
           @click="visible = visible === cfg.type ? null : cfg.type"
         >
-          <el-tooltip :content="tt(cfg.title)" placement="bottom">
+          <el-tooltip :content="failed ? tt('数据同步异常') : tt(cfg.title)" placement="bottom">
             <el-badge :value="badge[cfg.type]" :max="99" :hidden="!badge[cfg.type]" class="nc-badge">
               <el-icon><component :is="cfg.icon" /></el-icon>
             </el-badge>
@@ -31,12 +31,16 @@
           <span class="nc-scope">{{ user.account || user.realName }}</span>
         </div>
         <div class="nc-head-actions">
-          <span v-if="cfg.type === 'msg' && badge.msg" class="nc-more" @click.stop="readAllMsg">{{ tt('全部已读') }}</span>
+          <span v-if="cfg.type === 'msg' && badge.msg" class="nc-more" @click.stop="markRead()">{{ tt('全部已读') }}</span>
           <span class="nc-more" @click="openHistory(cfg)">
             <template v-if="cfg.type === 'msg'">{{ tt('全部记录') }}</template>
-            <template v-else>{{ tt('全部') }} {{ badge[cfg.type] || 0 }} {{ tt('项') }}</template>
+            <template v-else>{{ tt('全部') }} {{ badge[cfg.type] ?? '—' }} {{ tt('项') }}</template>
           </span>
         </div>
+      </div>
+      <div v-if="failed || errors[cfg.type]" role="status">
+        {{ tt('数据同步异常') }}
+        <el-button link type="primary" @click="retry()">{{ tt('重试') }}</el-button>
       </div>
       <div v-loading="loadingMap[cfg.type]" class="nc-list">
         <div
@@ -53,7 +57,7 @@
           <div class="nc-item-summary">{{ n.content }}</div>
           <div class="nc-item-time">{{ n.time }}</div>
         </div>
-        <el-empty v-if="!currentNotices(cfg.type).length" :description="tt('暂无数据')" :image-size="50" />
+        <el-empty v-if="!errors[cfg.type] && !currentNotices(cfg.type).length" :description="tt('暂无数据')" :image-size="50" />
       </div>
     </el-popover>
 
@@ -101,9 +105,9 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiGetBadge, apiGetNotices, apiGetMessages, apiReadMessage, apiReadAllMessages } from '@/business/api'
+import { useNoticeFeed } from './useNoticeFeed'
 import { useUserStore } from '@/stores/user'
 import { canViewPanel } from '@core/auth/panelAccess'
 import { tt } from '@/i18n'
@@ -120,11 +124,6 @@ const types = [
 ]
 
 const TAG_TYPE = { todo: 'warning', msg: 'primary', dev: 'primary', alarm: 'danger' }
-
-const visible = ref(null)
-const badge = ref({ todo: 0, msg: 0, dev: 0, alarm: 0 })
-const listMap = reactive({ todo: [], msg: [], dev: [], alarm: [] })
-const loadingMap = reactive({ todo: false, msg: false, dev: false, alarm: false })
 
 // ── 业务事件消息(2026-09-09):消息码 + 参数 → i18n 模板渲染(键即中文模板,切语言消息跟着变) ──
 const MSG_TPL = {
@@ -230,50 +229,21 @@ function mapTask(row) {
   }
 }
 
-async function load(type) {
-  if (loadingMap[type]) return
-  loadingMap[type] = true
-  try {
-    if (type === 'msg') {
-      const rows = await apiGetMessages({ limit: 100 })
-      listMap.msg = (rows || []).map(mapMsg)
-      // 不能拿前 100 条的未读条数覆盖后端的完整个人角标。
-      await refreshBadge()
-    } else {
-      listMap[type] = (await apiGetNotices(type) || []).map(mapTask)
-      badge.value = { ...badge.value, [type]: listMap[type].length }
-    }
-  } catch (e) {
-    listMap[type] = []
-  } finally {
-    loadingMap[type] = false
-  }
-}
-
-/** 全部已读(仅「消息」页签) */
-async function readAllMsg() {
-  try {
-    const res = await apiReadAllMessages()
-    badge.value = { ...badge.value, msg: res?.unread ?? 0 }
-    listMap.msg = listMap.msg.map((m) => ({ ...m, read: true }))
-    ElMessage.success(tt('已全部标记为已读'))
-  } catch (e) {
-    ElMessage.error(tt('操作失败'))
-  }
-}
-
 const detailVisible = ref(false)
 const historyVisible = ref(false)
 const current = ref(null)
 const currentCrg = ref(types[0])
 const historyCrg = ref(types[0])
-const historyList = ref([])
-
-async function refreshBadge() {
-  try {
-    badge.value = { ...badge.value, ...(await apiGetBadge()) }
-  } catch (e) {}
-}
+const { visible, badge, listMap, loadingMap, errors, failed, load, markRead, retry } = useNoticeFeed(user, {
+  mapMsg, mapTask,
+  close() {
+    detailVisible.value = historyVisible.value = false
+    current.value = null
+  },
+  success: () => ElMessage.success(tt('已全部标记为已读')),
+  failure: () => ElMessage.error(tt('操作失败')),
+})
+const historyList = computed(() => listMap[historyCrg.value.type].map(decorate))
 
 function decorate(n) {
   return { ...n, typeTitle: types.find((t) => t.type === n.type)?.title || n.type, tagType: TAG_TYPE[n.type] || 'info' }
@@ -286,10 +256,7 @@ function handleHide(type) {
 function openDetail(n, cfg) {
   // 业务消息:点开即已读(2026-09-09)
   if (n.type === 'msg' && !n.read && n.rawId) {
-    n.read = true
-    apiReadMessage(n.rawId)
-      .then((res) => { badge.value = { ...badge.value, msg: res?.unread ?? 0 } })
-      .catch(() => {})
+    markRead(n)
   }
   current.value = decorate(n)
   currentCrg.value = cfg
@@ -300,7 +267,6 @@ function openDetail(n, cfg) {
 
 function openHistory(cfg) {
   historyCrg.value = cfg
-  historyList.value = listMap[cfg.type].map(decorate)
   visible.value = null
   detailVisible.value = false
   historyVisible.value = true
@@ -345,19 +311,6 @@ function step(dir) {
   if (next) current.value = decorate(next)
 }
 
-let refreshTimer = null
-
-onMounted(() => {
-  refreshBadge()
-  refreshTimer = window.setInterval(() => {
-    if (visible.value !== 'msg') refreshBadge()
-    if (visible.value) load(visible.value)
-  }, 60_000)
-})
-
-onBeforeUnmount(() => {
-  if (refreshTimer) window.clearInterval(refreshTimer)
-})
 </script>
 
 <style scoped>

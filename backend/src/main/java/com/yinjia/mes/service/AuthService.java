@@ -4,6 +4,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -32,16 +34,57 @@ public class AuthService {
 
     /** 登录校验用账号行(含口令哈希);不存在返回 null */
     public Map<String, Object> findForLogin(String username) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT username, password_hash, real_name, is_admin, role_id FROM yj_user WHERE username = ?", username);
-        return rows.isEmpty() ? null : rows.get(0);
+        return internalAccount(jdbc, username, true);
     }
 
     /** 会话还原用账号行(不含口令哈希);不存在返回 null */
     public Map<String, Object> findProfile(String username) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT username, real_name, is_admin, role_id FROM yj_user WHERE username = ?", username);
-        return rows.isEmpty() ? null : rows.get(0);
+        return internalAccount(jdbc, username, false);
+    }
+
+    /** 仅内部记录缺失时才转查供应商。不能把停用或作废误判成“不是内部账号”。 */
+    public static Map<String, Object> internalAccount(JdbcTemplate jdbc, String username, boolean login) {
+        var rows = jdbc.queryForList("SELECT username, real_name, is_admin, role_id, " + ACTIVE + " AS active"
+                + (login ? ", password_hash" : "") + " FROM yj_user WHERE username = ?", username);
+        if (rows.isEmpty()) return null;
+        if (rows.size() != 1 || !Integer.valueOf(1).equals(rows.get(0).get("active"))) {
+            throw new IllegalStateException(login ? "用户名或密码错误" : "该账号已停用");
+        }
+        return rows.get(0);
+    }
+
+    static final String ACTIVE = "CASE WHEN ISNULL(enabled,'1')='1' AND ISNULL(asp_cancel,'N')<>'Y' THEN 1 ELSE 0 END";
+
+    /**
+     * 登录和刷新共用本次已查出的权限矩阵，不跨请求缓存。审批资格（can_approve）和本人自审
+     * 还有各自的独立判据，仍由原入口处理。view_all 只控制范围，不能授予 view。
+     */
+    public static void applyPanelVisibility(Map<String, Object> user, boolean admin) {
+        var panels = (Map<?, ?>) user.get("panelPerms");
+        var visible = new ArrayList<>(matchingPanels(panels, admin, "view"));
+        user.put("fieldPanels", matchingPanels(panels, admin, "field"));
+        user.put("warnPanels", matchingPanels(panels, admin, "warn"));
+        user.put("viewAllPanels", matchingPanels(panels, admin, "view_all"));
+
+        Map<String, Object> page = new LinkedHashMap<>();
+        for (String code : PagePanelRegistry.codes()) {
+            page.put(code, admin ? "*" : java.util.Objects.toString(panels.get(code), ""));
+        }
+        String supplierPanel = PagePanelRegistry.SUPPLIER_ACCOUNT;
+        boolean configureSupplier = hasPermWord((String) panels.get(supplierPanel), SupplierPortalService.PERM_SUPPLIER_ACCOUNT);
+        if (!admin && configureSupplier) {
+            page.put(supplierPanel, "view,supplier");
+            if (!visible.contains(supplierPanel)) visible.add(supplierPanel);
+        }
+        user.put("visiblePanels", visible);
+        user.put("pagePerms", page);
+        user.put("canConfigSupplierAccount", admin || configureSupplier);
+    }
+
+    private static List<String> matchingPanels(Map<?, ?> panels, boolean admin, String word) {
+        if (admin) return List.of("*");
+        return panels.entrySet().stream().filter(e -> hasPermWord((String) e.getValue(), word))
+                .map(e -> String.valueOf(e.getKey())).toList();
     }
 
     /** 口令校验:哈希为空或不匹配都算失败(行为等价于原 Controller 的 rows.isEmpty() || !matches) */

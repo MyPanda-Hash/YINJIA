@@ -55,6 +55,7 @@ export function useApprovalPreview(props, onError) {
   const legacy = shallowRef(null)
   let applied = blank()
   let base = {}
+  let previewKey
   let sequence = 0
 
   const treeNodes = computed(() => {
@@ -133,6 +134,14 @@ export function useApprovalPreview(props, onError) {
   }
   function open() {
     base = { ...props.baseQuery }
+    // 预览跳转后保留已提交的条件和页码，仍按最新数据取数。
+    // 出货检验计划约定每次打开默认未完成，主查询或目标单号变化也需重新开始。
+    const key = byCompletion.value ? undefined : JSON.stringify([props.panelCode, base])
+    if (key && key === previewKey) {
+      draft.value = { ...applied, dateRange: [...applied.dateRange] }
+      return load(pageNo.value)
+    }
+    previewKey = key
     draft.value = { ...blank(), keyword: base.keyword || '' }
     scope.value = 'auto'
     pageNo.value = 1
@@ -144,6 +153,7 @@ export function useApprovalPreview(props, onError) {
   }
   function close() {
     sequence++
+    if (!props.panelCode) previewKey = undefined
     loading.value = false
     legacy.value = null
     result.value = emptyResult()

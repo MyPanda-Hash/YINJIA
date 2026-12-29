@@ -52,6 +52,7 @@ public class ScaleReadingService {
     private final Clock clock;
     private final LocalDateTime started;
     private final Map<String, LocalDateTime> zeroAt = new ConcurrentHashMap<>();
+    private final Map<String, LocalDateTime> invalidAt = new ConcurrentHashMap<>();
     private final Map<String, String> lastStatus = new ConcurrentHashMap<>();
 
     @Autowired
@@ -67,10 +68,23 @@ public class ScaleReadingService {
 
     /** 仅在空秤帧已通过网关鉴权并刷新心跳后调用。零值不写历史，迟到的旧请求不得倒退卸秤时间。 */
     public void recordZero(String deviceCode, String pointCode, LocalDateTime at) {
+        mark(zeroAt, deviceCode, pointCode, at);
+    }
+
+    /** 异常帧只切断判稳和历史采样引用，不能当做卸秤，更不能解除已记入保护。 */
+    void recordInvalid(String deviceCode, String pointCode, LocalDateTime at) {
+        mark(invalidAt, deviceCode, pointCode, at);
+    }
+
+    private void mark(Map<String, LocalDateTime> times, String deviceCode, String pointCode, LocalDateTime at) {
         if (deviceCode != null && !deviceCode.isBlank() && POINT.equalsIgnoreCase(pointCode)
                 && at != null && !at.isBefore(started) && !at.isAfter(LocalDateTime.now(clock))) {
-            zeroAt.merge(scope(deviceCode), at, (old, next) -> old.isAfter(next) ? old : next);
+            times.merge(scope(deviceCode), at, (old, next) -> old.isAfter(next) ? old : next);
         }
+    }
+
+    private static boolean covers(LocalDateTime boundary, LocalDateTime at) {
+        return boundary != null && (at == null || !boundary.isBefore(at));
     }
 
     public Map<String, Object> read() {
@@ -97,9 +111,13 @@ public class ScaleReadingService {
         var now = LocalDateTime.now(clock);
         for (var row : devices) {
             var at = time(row.get("collect_at"));
-            var zero = zeroAt.get(scope(row.get("code").toString()));
+            String source = scope(row.get("code").toString());
+            var zero = zeroAt.get(source);
+            var invalid = invalidAt.get(source);
             row.put("online", online(row, now));
-            if (zero != null && (at == null || !zero.isBefore(at))) {
+            if (covers(invalid, zero) && covers(invalid, at)) {
+                row.remove("kg");
+            } else if (covers(zero, at)) {
                 if (zero.isAfter(now.minus(FRESH))) row.put("kg", BigDecimal.ZERO);
             } else if (at != null && at.isAfter(now.minus(FRESH)) && !at.isAfter(now) && "G".equals(row.get("quality"))) {
                 row.put("kg", row.get("value_num"));
@@ -152,11 +170,16 @@ public class ScaleReadingService {
             }
         }
         LocalDateTime zero = zeroAt.get(scope(device));
+        LocalDateTime invalid = invalidAt.get(scope(device));
         LocalDateTime now = LocalDateTime.now(clock);
         Sample current = samples.isEmpty() ? null : samples.getFirst();
         if (current != null && current.at().isBefore(started)) current = null;
         if (configured && zero != null && (current == null || !zero.isBefore(current.at()))) {
             current = new Sample(null, zero, BigDecimal.ZERO, true);
+        }
+        if (configured && covers(invalid, current == null ? null : current.at())
+                && (current == null || current.value() == null || current.value().signum() >= 0)) {
+            current = new Sample(null, invalid, null, false);
         }
         Duration age = current == null ? null : Duration.between(current.at(), now);
         String status;
@@ -169,7 +192,7 @@ public class ScaleReadingService {
         else if (current.value().signum() == 0) status = "zero";
         else if (rows.getFirst().get("claimed") instanceof String claimed
                 && (zero == null || !zero.isAfter(LocalDateTime.parse(claimed)))) status = "used";
-        else status = stable(samples, zero) ? "stable" : "moving";
+        else status = stable(samples, covers(invalid, zero) ? invalid : zero) ? "stable" : "moving";
         var out = new LinkedHashMap<String, Object>();
         out.put("deviceCode", device);
         out.put("pointCode", POINT);
@@ -222,7 +245,7 @@ public class ScaleReadingService {
         var at = samples.size()==1 ? time(samples.getFirst().get("collect_at")) : null;
         var zero = zeroAt.get(scope(code));
         if (at == null || at.isBefore(started) || !at.isAfter(LocalDateTime.now(clock).minus(FRESH))
-                || (zero != null && !at.isAfter(zero))
+                || covers(zero, at) || covers(invalidAt.get(scope(code)), at)
                 || kg.movePointRight(shift).setScale(4,java.math.RoundingMode.HALF_UP).compareTo(quantity)!=0)
             throw new IllegalStateException("秤读数已变更，请重新核对");
         put(key, current.get("at").toString(), user, "电子秤最后记入的采样时间");

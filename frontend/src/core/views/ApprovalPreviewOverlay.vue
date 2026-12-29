@@ -1,7 +1,7 @@
 <template>
   <Teleport to="body">
     <div v-if="visible" class="apv-mask" :style="{ zIndex: overlayZIndex }" @click.self="emit('close')">
-      <section class="apv-panel" :class="{ 'apv-approval': isApproval }" role="dialog" aria-modal="true" :aria-label="tt(titleText || '单据预览')">
+      <section class="apv-panel" :class="{ 'apv-approval': isApproval, 'apv-product': isProduct }" role="dialog" aria-modal="true" :aria-label="tt(titleText || '单据预览')">
         <!-- ① 页头：标题 + 计数 + 返回（返回放在**左侧**，符合「返回类按钮靠左」的导航习惯） -->
         <header class="apv-head">
           <div class="apv-head-main">
@@ -111,7 +111,7 @@
             class="apv-table"
             @row-click="(row) => emit('jump', row)"
           >
-            <el-table-column :label="tt('序号')" width="64" align="right">
+            <el-table-column :label="tt('序号')" :width="isProduct ? 50 : 64" align="right">
               <template #default="{ $index }">
                 <span class="apv-num">{{ (pageNo - 1) * pageSize + $index + 1 }}</span>
               </template>
@@ -122,13 +122,17 @@
               :key="c.key"
               :label="tt(c.label)"
               :min-width="c.minWidth || undefined"
-              :width="c.width || undefined"
-              :align="c.kind === 'num' ? 'right' : undefined"
+              :width="previewColumnWidth(c)"
+              :fixed="c.fixed"
+              :align="c.kind === 'num' ? 'right' : c.fixed ? 'center' : undefined"
               show-overflow-tooltip
             >
               <template #default="{ row }">
                 <span v-if="c.kind === 'status'" class="apv-chip" :class="'is-' + statusTone(row[c.key])">
                   {{ tt(String(row[c.key] || '—')) }}
+                </span>
+                <span v-else-if="c.kind === 'bom'" class="apv-chip apv-bom" :data-state="row[c.key]">
+                  {{ tt(productBomStateLabel(row[c.key])) }}
                 </span>
                 <span v-else :class="c.kind === 'num' ? 'apv-num' : (previewCellText(row, c.key) ? '' : 'apv-muted')">
                   {{ previewCellText(row, c.key) || '—' }}
@@ -136,7 +140,7 @@
               </template>
             </el-table-column>
             <!-- 操作列固定右侧：文字按钮（表格内面积小、视觉最弱） -->
-            <el-table-column :label="tt('操作')" :width="isApproval || panelCode === 'RD_PROD_INFO' ? 80 : 120" fixed="right" align="center">
+            <el-table-column :label="tt('操作')" :width="isProduct ? 64 : isApproval ? 80 : 120" fixed="right" align="center">
               <template #default="{ row }">
                 <el-button link type="primary" @click.stop="emit('jump', row)">
                   {{ tt('跳转') }}
@@ -160,6 +164,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, useZIndex } from 'element-plus'
 import { useApprovalPreview } from './useApprovalPreview'
+import { productBomStateLabel } from './productBomApproval.js'
 import { Search } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
 import { previewCellText, previewColumnsOf } from '@/core/panel/docPreview'
@@ -192,6 +197,12 @@ const gradeOptions = computed(() => config.value.gradeOptions)
 const meName = computed(() => String(props.me || '').trim())
 
 const isApproval = computed(() => props.panelCode === 'RD_APPROVAL')
+const isProduct = computed(() => props.panelCode === 'RD_PROD_INFO')
+// 英文 Pending approval 等长译文要留足标签宽度。
+function previewColumnWidth(column) {
+  if (column.kind === 'bom' && tt('待审批').length > 6) return 146
+  return column.width || undefined
+}
 
 /**
  * 搜索提示按面板给（2026-11-19 产品信息表/立项申请各有专名；
@@ -200,7 +211,7 @@ const isApproval = computed(() => props.panelCode === 'RD_APPROVAL')
  */
 const searchHint = computed(() => {
   const p = String(props.panelCode || '')
-  if (p === 'RD_PROD_INFO') return '搜索产品编号 / 产品名称 / 客户名称'
+  if (p === 'RD_PROD_INFO') return '产品编号 / 产品名称 / 客户名称'
   if (isApproval.value) return '立项编号、项目名称、客户、申请人或单据编号'
   return '输入编号或任意内容快速筛选'
 })
@@ -329,6 +340,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 .apv-pagination { max-width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .apv-search { width: 320px; max-width: 100%; }
 .apv-approval .apv-search { width: 360px; }
+.apv-product .apv-search { width: 260px; }
 .apv-date-range {
   display: flex;
   align-items: center;
@@ -415,9 +427,12 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
   font-size: 12px;
   border: 1px solid transparent;
 }
-.apv-chip.is-done { color: #389e0d; background: #f6ffed; border-color: #b7eb8f; }
+.apv-chip.is-done, .apv-bom[data-state="APPROVED"] { color: #389e0d; background: #f6ffed; border-color: #b7eb8f; }
+.apv-product .apv-chip { padding: 0 5px; line-height: 20px; }
+.apv-bom[data-state="PENDING"] { color: #975606; background: #fffbe6; border-color: #ffe58f; }
+.apv-bom[data-state="CHANGED"] { color: #ad2102; background: #fff2e8; border-color: #ffbb96; }
 .apv-chip.is-doing { color: #0958d9; background: #e6f4ff; border-color: #91caff; }
-.apv-chip.is-none { color: rgba(0, 0, 0, 0.45); background: #fafafa; border-color: #f0f0f0; }
+.apv-chip.is-none, .apv-bom[data-state="EMPTY"] { color: rgba(0, 0, 0, 0.45); background: #fafafa; border-color: #f0f0f0; }
 
 /* 空态：标题 + 一句话说明 + 一个可点的下一步（不是裸的「暂无数据」） */
 .apv-empty {
@@ -436,7 +451,15 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
 /* 响应式三档：1440 / 768 / 375 都不得横向溢出 */
 @media (max-width: 1440px) {
-  .apv-approval .apv-tree { width: 148px; }
+  .apv-approval .apv-tree, .apv-product .apv-tree { width: 148px; }
+  .apv-product .apv-body { padding-inline: 16px; gap: 12px; }
+}
+@media (min-width: 901px) and (max-width: 1340px) {
+  .apv-mask:has(.apv-product) { padding-inline: 10px; }
+  .apv-product .apv-tree { width: 128px; }
+}
+@media (max-width: 600px) {
+  .apv-product :deep(.el-table-fixed-column--right:not(:last-child)) { position: static; }
 }
 @media (max-width: 900px) {
   /* 窄屏：树改成横向一排，不占满高度 */

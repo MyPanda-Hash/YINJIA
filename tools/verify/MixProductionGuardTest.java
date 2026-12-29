@@ -62,6 +62,10 @@ public class MixProductionGuardTest {
 
         @Override public <T> List<T> queryForList(String sql, Class<T> type, Object... args) {
             if (sql.contains("SELECT 混料单号 FROM dbo.wo_semi_print")) return List.of(type.cast(POT));
+            if (sql.startsWith("SELECT id FROM dbo.wo_semi_print WITH")) {
+                check(sql.contains("UPDLOCK") && sql.contains("asp_cancel") && POT.equals(args[0]), sql);
+                return piece ? List.of(type.cast(12L)) : List.of();
+            }
             if (sql.contains("SELECT TOP 2 pl_xc"))
                 return ambiguous ? List.of(type.cast(1), type.cast(LINE)) : List.of(type.cast(LINE));
             if (sql.startsWith("SELECT id FROM dbo.plang WITH")) return List.of(type.cast(101L));

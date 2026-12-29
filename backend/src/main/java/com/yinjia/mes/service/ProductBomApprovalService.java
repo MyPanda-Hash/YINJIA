@@ -142,12 +142,7 @@ public class ProductBomApprovalService {
         var lines = jdbc.queryForList("SELECT " + key + " AS docNo, " + columns(def, BOM)
                 + " FROM [" + def.lineTable() + "]" + active + " ORDER BY " + key + ", " + SpecDetailOrder.orderBy(PANEL, ""))
                 .stream().collect(Collectors.groupingBy(row -> row.get("docNo").toString().trim()));
-        Map<String, Stamp> stamps = new HashMap<>();
-        jdbc.query("SELECT " + STAMP_FIELDS + " FROM yj_form_approval a"
-                        + " JOIN (SELECT MAX(id) AS id FROM yj_form_approval WHERE panel_code = ?"
-                        + " AND form_no IS NOT NULL GROUP BY form_no) latest"
-                        + " ON latest.id = a.id LEFT JOIN yj_user u ON u.username = a.operator",
-                rs -> { stamps.put(rs.getString("form_no").trim(), stamp(rs)); }, TRAIL);
+        var stamps = latestStamps(jdbc, List.of());
         Map<String, Progress> result = new HashMap<>();
         for (var head : heads) {
             String no = head.get("docNo").toString().trim();
@@ -155,6 +150,44 @@ public class ProductBomApprovalService {
             result.put(no, progressOf(saved, stamps.get(no)));
         }
         return result;
+    }
+
+    /** 产品搜索复用 loadDocs 已按纸面顺序读取的明细。只补本页的专项状态，不返回签认信息。 */
+    @SuppressWarnings("unchecked")
+    static void fillPreviewStates(JdbcTemplate jdbc, List<Map<String, Object>> rows) {
+        if (rows.isEmpty()) return;
+        var numbers = rows.stream().map(row -> row.get("编号").toString().trim()).toList();
+        Map<String, Stamp> stamps;
+        try {
+            stamps = latestStamps(jdbc, numbers);
+        } catch (org.springframework.dao.DataAccessException e) {
+            org.slf4j.LoggerFactory.getLogger(ProductBomApprovalService.class)
+                    .warn("产品搜索读取规格与BOM审批失败，保留整单状态", e);
+            rows.forEach(row -> row.put("BOM审核状态", "ERROR"));
+            return;
+        }
+        for (var row : rows) {
+            var detail = (Map<?, ?>) row.get("detail");
+            var items = (List<Map<String, Object>>) detail.get("items");
+            var stamp = stamps.get(row.get("编号").toString().trim());
+            row.put("BOM审核状态", progressOf(Content.of(row, items), stamp).state());
+        }
+    }
+
+    /** 研发概览读全部，产品搜索限定本页单号（最多 200 个）。 */
+    private static Map<String, Stamp> latestStamps(JdbcTemplate jdbc, List<String> numbers) {
+        var args = new java.util.ArrayList<String>();
+        args.add(TRAIL);
+        args.addAll(numbers);
+        String filter = numbers.isEmpty() ? "form_no IS NOT NULL"
+                : "form_no IN (" + String.join(",", java.util.Collections.nCopies(numbers.size(), "?")) + ")";
+        Map<String, Stamp> stamps = new HashMap<>();
+        jdbc.query("SELECT " + STAMP_FIELDS + " FROM yj_form_approval a"
+                        + " JOIN (SELECT MAX(id) AS id FROM yj_form_approval WHERE panel_code = ?"
+                        + " AND " + filter + " GROUP BY form_no) latest"
+                        + " ON latest.id = a.id LEFT JOIN yj_user u ON u.username = a.operator",
+                rs -> { stamps.put(rs.getString("form_no").trim(), stamp(rs)); }, args.toArray());
+        return stamps;
     }
 
     private boolean canRevoke(Stamp stamp, String user) {

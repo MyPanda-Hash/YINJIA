@@ -92,6 +92,12 @@ final class ApprovalInbox {
 
     List<Task> tasks(String user) {
         if (user == null || user.isBlank()) return List.of();
+        try (var trace = new PortalReadTrace("approvalTasks", "candidates")) {
+            return tasks(user, trace);
+        }
+    }
+
+    private List<Task> tasks(String user, PortalReadTrace trace) {
         var rows = jdbc.queryForList("""
                 SELECT panel_code, doc_no, pending, pending_by, pending_at, approve_node, l2_approver,
                        modify_state, modify_req_by, modify_req_at, deleting, delete_req_by, delete_req_at,
@@ -107,14 +113,17 @@ final class ApprovalInbox {
                    AND ISNULL(canceled,'N')<>'Y' AND ISNULL(stopped,'N')<>'Y'
                  ORDER BY update_at DESC, id DESC
                 """.formatted(PRODUCT_OWNER.formatted("s.doc_no")));
+        trace.next("roles");
         Set<String> panels = new LinkedHashSet<>();
         for (var row : rows) panels.add((String) row.get("panel_code"));
         var groups = groups(panels);
+        trace.next("recipients");
         List<Task> result = new ArrayList<>();
         for (var row : rows) {
             Task task = groups.get(row.get("panel_code")).task(user, row);
             if (task != null) result.add(task);
         }
+        trace.next("sourceDocs");
         var active = activeDocs(result.stream().map(t -> new Doc(t.panel, t.no)).toList());
         result.removeIf(t -> !active.contains(new Doc(t.panel, t.no)));
         return result;

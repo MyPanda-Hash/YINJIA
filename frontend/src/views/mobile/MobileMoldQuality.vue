@@ -99,6 +99,7 @@
 </template>
 
 <script setup>
+import { notifyPortalRefresh } from '@/business/portalRefresh.js'
 import { computed, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -244,6 +245,7 @@ function submitPatrol() {
     const body = patrolSubmitBody(head.value)
     if (!await confirmAction('已核对全部巡线记录，确认提交整单审批？')) return
     unwrap(await request.post('/px/callButton',body,{headers:qualityHeaders}))
+    notifyPortalRefresh()
     ElMessage.success(tt('已提交审批'))
     showList()
   })
@@ -260,7 +262,10 @@ async function saveFirst(submit) {
     if (!no) throw new Error(tt('未返回单据编号'))
     h.单据编号=no
     dirty.value=false
-    if (submit) unwrap(await request.post('/px/callButton',{panelCode:panel,buttonName:'提交审批',formData:{编号:no}},{headers:qualityHeaders}))
+    if (submit) {
+      unwrap(await request.post('/px/callButton',{panelCode:panel,buttonName:'提交审批',formData:{编号:no}},{headers:qualityHeaders}))
+      notifyPortalRefresh()
+    }
     await read(no)
     ElMessage.success(tt(submit?'已提交审批':'已保存'))
   })

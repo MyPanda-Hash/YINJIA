@@ -48,6 +48,9 @@ public class SemiPickServiceTest {
                 var id = entry.getKey();
                 var row = entry.getValue();
                 if (sql.contains("领料单号") && (taken.contains(id) || canceled.contains(id))) continue;
+                var qr = row.getOrDefault("二维码内容", "").toString();
+                if (sql.contains("COLLATE") && !qr.equals(args[1])) continue;
+                if (sql.contains("NOT LIKE") && qr.chars().filter(c -> c == '|').count() >= 3) continue;
                 if (byId) {
                     if (!id.equals(args[0])) continue;
                 } else {
@@ -115,6 +118,22 @@ public class SemiPickServiceTest {
         pick.submit(List.of(old, external), "仓管");
         check(db.writes.size() == 3 && db.writes.get(2)[11] == null
                 && db.writes.get(2)[13].equals("未匹配半成品打印记录"), "外部标签不能冒用系统件");
+        for (long id : List.of(4L,5L)) {
+            db.add(id, "BAG", "15.0000");
+            var bag = new HashMap<>(db.pieces.get(id));
+            bag.put("二维码内容", "A|BAG|15|B1" + id);
+            db.pieces.put(id, bag);
+        }
+        var right = pick.scan("A", "BAG", 15, "A|BAG|15|B15");
+        var left = pick.scan("A", "BAG", 15, "A|BAG|15|B14");
+        check(right.get("打印记录id").equals(5L) && left.get("打印记录id").equals(4L), "同重反序扫码");
+        reject(() -> pick.scan("A", "BAG", 15, "A|BAG|15"));
+        reject(() -> pick.scan("A", "OTHER", 15, "A|OTHER|15|B99"));
+        var swapped = new HashMap<>(right);
+        swapped.put("打印记录id", 4L);
+        reject(() -> pick.submit(List.of(swapped), "仓管"));
+        check(pick.submit(List.of(right, left), "仓管").get("件重合计").equals(30d), "两袋合计");
+        reject(() -> pick.scan("A", "BAG", 15, "A|BAG|15|B15"));
         System.out.println("[PASS] SemiPickServiceTest");
     }
 }

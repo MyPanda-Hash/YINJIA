@@ -6,7 +6,7 @@
  *    就可以提交领走(是半成品仓实际不入库)。但是要有一个和混料记录一样的记录表在电脑端。」
  *
  * 【这一页的口径】
- *   · 扫的是**半成品标签**(内容是 `存货编码|批次号`,与半成品打印出的标签同一个码制);
+ *   · 新袋码为 `存货编码|批次号|重量|B复称流水号`，同时兼容原有标签;
  *   · 扫到的每一件都进清单,**同一件不能进两次**(件 id 是身份;没有件 id 时用「编码|批次」兜底);
  *   · 提交 = 生成一张领料记录(单号 BLL…)—— 不动库存、不出纸(用户口径)。
  *
@@ -14,22 +14,27 @@
  */
 
 import { parseBarcode } from './scanPick.js'
+import { isBagCode } from './semiLabel.js'
 
 /**
- * 扫到的原始码 → {编码, 批次号, 码内重量}(复用 `scanPick.parseBarcode`:三种码形都认)。
- *
- * 为什么要复用而不是自己 split `|`:`编码|批号`、`编码|批号|数量或重量` 与
- * `公司代码@编码@批号[@每箱数量]` 并存,自己切一遍迟早和领料/混料两页的解析口径分叉。
- *
- * <p>🔴 2026-12-05 用户口径:现场标签码有 3 种(编码 / 编码+批次+数量 / 编码+批次+重量),
- * **三种都要能扫**。第 3 段单看字符串分不出数量还是重量,统一当"码内数值"用:
- * 半成品标签出的是重量 ⇒ 拿它精确挑那一件。</p>
+ * 仅半成品页识别第四段。提交原串供服务端核验，复称流水号不能当作打印记录 id。
+ * 旧标签、公司码和自制料码继续由 parseBarcode 解析。
  *
  * @param {string} raw 扫码枪/手输原串
  * @returns {{ok:boolean, code:string, batch:string, qty:number, boxQty:number, reason?:string}}
  */
 export function parseSemiCode(raw) {
-  const p = parseBarcode(raw)
+  const text = String(raw ?? '').trim()
+  const parts = text.split('|')
+  if (parts.length >= 4) {
+    const [code, batch, weight] = parts
+    const qty = Number(weight)
+    if (!isBagCode(text) || !code.trim() || !batch.trim() || !Number.isFinite(qty) || qty <= 0) {
+      return { ok: false, code: '', batch: '', qty: 0, boxQty: 0, reason: 'too-many' }
+    }
+    return { ok: true, code: code.trim(), batch: batch.trim(), qty, boxQty: qty }
+  }
+  const p = parseBarcode(text)
   if (!p.ok) return { ok: false, code: '', batch: '', qty: 0, boxQty: 0, reason: p.reason || 'no-code' }
   const qty = Number(p.qty ?? p.boxQty ?? 0)
   const q = Number.isFinite(qty) && qty > 0 ? qty : 0

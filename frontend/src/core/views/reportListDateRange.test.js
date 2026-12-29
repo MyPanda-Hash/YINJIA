@@ -54,12 +54,18 @@ test('日期段只在 change 落 condition 的两个控制键(中途只有一端
 })
 
 test('切面板 / reset / 弹窗应用后控件按 condition 回显(否则显示的区间与生效条件不一致)', () => {
-  const calls = vue.match(/syncPageDateRange\(\)/g) || []
-  // 定义 1 次 + 三个清空点(resetHeaderQuery / reset / 切面板 watch)+ 弹窗应用 1 次
-  assert.ok(calls.length >= 5, `syncPageDateRange 调用点不足(实际 ${calls.length} 处):reset、切面板、弹窗应用都要回显`)
-  const sw = vue.slice(vue.indexOf("Object.keys(condition).forEach((key) => delete condition[key])", vue.indexOf('watch(')))
-  assert.match(sw.slice(0, 500), /syncPageDateRange\(\)/,
-    '切面板清空 condition 后必须同步清空日期段控件')
+  const body = name => {
+    const start = vue.indexOf('function ' + name + '(')
+    assert.ok(start >= 0, name)
+    return vue.slice(start, vue.indexOf('\n}', start))
+  }
+  for (const name of ['clearQueryConditions', 'reset', 'applyHeaderQueryAsync']) {
+    assert.match(body(name), /syncPageDateRange\(\)/, name)
+  }
+  assert.match(body('resetHeaderQuery'), /clearQueryConditions\(\)/)
+  assert.match(body('clearDocFilters'), /clearQueryConditions\(\)/)
+  const sw = vue.slice(vue.indexOf('let switchFrameToken'), vue.indexOf('function applyDocNoQuery'))
+  assert.match(sw, /clearDocFilters\(\)/, '切面板也须通过共用清理逻辑同步日期段控件')
 })
 
 test('页脚合计必须把「数值」当数值列(报工数量 data_type=数值),且只作用于报表页脚', () => {

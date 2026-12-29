@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { docNoOf, findDocIndex, fetchPreviewTarget, shouldRestoreAfterDocNo } from './docFocus.js'
+import { docNoOf, findDocIndex, fetchPreviewTarget, generatedDocTarget, shouldRestoreAfterDocNo } from './docFocus.js'
 
 const list = readFileSync(new URL('../views/PanelxList.vue', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
 
@@ -56,6 +56,7 @@ test('shouldRestoreAfterDocNo: ?docNo= 定向取数 0 行 = 目标不可见/不�
   assert.equal(shouldRestoreAfterDocNo('SPW-1', []), true, '有单号但 0 行 ⇒ 要回退')
   assert.equal(shouldRestoreAfterDocNo('  SPW-1  ', []), true, '空白要吃掉')
   assert.equal(shouldRestoreAfterDocNo('SPW-1', [{ 编号: 'SPW-1' }]), false, '取到了就不动')
+  assert.equal(shouldRestoreAfterDocNo('SPW-1', [{ 编号: 'SPW-10' }]), true, '不能误开同前缀单据')
   assert.equal(shouldRestoreAfterDocNo('', []), false, '没单号 = 没发起定向取数，别误伤正常空列表')
   assert.equal(shouldRestoreAfterDocNo('   ', []), false)
   assert.equal(shouldRestoreAfterDocNo('SPW-1', null), false, '非数组按"没有结果集"处理，不误判')
@@ -76,10 +77,16 @@ function sliceBetween(src, anchor, endMarker) {
 const consumeSrc = sliceBetween(list, 'async function consumeFocusQuery(', 'watch(')
 const jumpSrc = sliceBetween(list, 'async function jumpToApprovalDoc(row) {', 'function previewSummaryFor(')
 
-test('watch(route.query.focus)：同 path 只改 query 的那次跳转必须由它消费', () => {
-  assert.match(list, /watch\(\s*\(\) => route\.query\.focus,/, '缺 ?focus= 的路由 query 监听')
+test('下游面板已在后台，按本次生成的单号跳转，不能默认取第一行', () => {
+  const path = '/panelx/list/QC_SELF_INSP'
+  assert.deepEqual(generatedDocTarget(path, ' I-2 '), { path, query: { docNo: 'I-2' } })
+  assert.equal(generatedDocTarget(path, undefined), path)
+})
+
+test('watch(route.query.focus)：只有目标页签消费同 path 只改 query 的跳转', () => {
+  assert.match(list, /watch\(\s*\(\) => isFrontPage\(\) \? route\.query\.focus : undefined,/, '缺前台页签的 ?focus= 监听')
   // 不是 immediate：首次挂载/外部深链那次仍交给 load()（watch 只接"已挂载后又来一个 focus"）
-  const watchBlock = sliceBetween(list, 'watch(\n  () => route.query.focus,', 'watch(cfgCache')
+  const watchBlock = sliceBetween(list, 'watch(\n  () => isFrontPage() ? route.query.focus', 'watch(detailRefVisible')
   assert.ok(!/immediate:\s*true/.test(watchBlock), 'focus watch 不能 immediate（会与 onMounted 的首次 load 抢）')
   assert.match(watchBlock, /if \(loadedPanelCode !== String\(panelCode\.value\)\) return/,
     '切面板时（list 已被 panelCode watcher 清空）不许抢跑，深链交给那一趟 load 消费')
@@ -87,14 +94,16 @@ test('watch(route.query.focus)：同 path 只改 query 的那次跳转必须由�
 })
 
 test('consumeFocusQuery：命中当前 list 只设 curIdx、不 load；未命中才 load 一次并摘 focus', () => {
-  assert.match(consumeSrc, /let fi = findDocIndex\(list\.value, key\)/, '先按统一键序在当前 list 里找')
-  assert.match(consumeSrc, /if \(fi >= 0\) curIdx\.value = fi/, '命中即把 curIdx 设到目标下标（这是报障的正面需求）')
+  assert.match(consumeSrc, /const fi = findDocIndex\(list\.value, key\)/, '先按统一键序在当前 list 里找')
+  assert.match(consumeSrc, /if \(fi >= 0\) \{ curIdx\.value = fi; return \}/, '命中即把 curIdx 设到目标下标并返回')
   assert.match(consumeSrc, /railStatusTab\.value = 'all'/, '被默认页签挡住时回退「全部」（与深链口径一致）')
-  const loads = [...consumeSrc.matchAll(/await load\(/g)].length
+  assert.match(consumeSrc, /setDocTarget\(key\)\s*await loadDocNoTarget\(\)/, '未命中时绕开旧查询条件按目标号取数')
+  const loads = [...consumeSrc.matchAll(/await load(?:DocNoTarget)?\(/g)].length
   assert.equal(loads, 1, `focus 消费最多 load 一次（幂等，不重复取数）；实际 ${loads} 次`)
-  assert.match(consumeSrc, /router\.replace\(\{ path: route\.path, query: \{ \.\.\.route\.query, focus: undefined \} \}\)/,
+  assert.match(consumeSrc, /router\.replace\(\{ path: route\.path, query: \{ \.\.\.route\.query, focus: undefined, new: undefined \} \}\)/,
     '定位后必须 replace 摘掉 focus（否则后退回来又跳一次）')
-  assert.match(consumeSrc, /focusConsuming = true/, '要有重入闸，避免 watch 与 load 里的消费互相触发')
+  assert.match(list, /if \(focus && !docDeepPending\)/, '定向取数中不能再次消费 focus')
+  assert.match(list, /if \(requestId !== listRequestId \|\| String\(panelCode\.value\) !== loadCode\) return/, '晚到的旧查询不能覆盖新选择')
 })
 
 test('jumpToApprovalDoc：按当前面板跳（产品信息表不能跑去立项申请）+ 保留离开守卫和独立分页', () => {
@@ -110,7 +119,7 @@ test('jumpToApprovalDoc：按当前面板跳（产品信息表不能跑去立项
 /* ── ③ 深链不被改坏 + ④ 产品信息表沿用同一函数 ─────────────── */
 
 test('load() 里既有的 ?focus= 深链消费保持原样（外部带 focus 进入仍按原逻辑定位）', () => {
-  assert.match(list, /const focus = route\.query\.focus/, 'load() 的深链消费段不能被删')
+  assert.match(list, /const focus = isFrontPage\(\) \? route\.query\.focus : undefined/, '只处理前台页签的链接')
   assert.match(list, /const fi = findDocIndex\(list\.value, String\(focus\)\)/, '深链定位改用同一份键序（两处不打架）')
   // 默认页签挡住 ⇒ 回退「全部」只重取一次（既有 2026-11-11 口径）
   assert.match(list,

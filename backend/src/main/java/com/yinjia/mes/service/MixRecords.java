@@ -594,11 +594,13 @@ final class MixRecords extends MixData {
         return out;
     }
 
-    public Map<String, Object> semiLookup(String code, String batch) {
+    public Map<String, Object> semiLookup(String code, String batch, String qr) {
         String c = trim(code);
         String b = trim(batch);
+        String raw = trim(qr);
+        boolean bag = !raw.isEmpty();
         if (c.isEmpty()) throw new IllegalArgumentException("请扫描半成品标识卡上的二维码(或输入物料编码)");
-        String base = "SELECT TOP 200 id, ISNULL(混料单号,N'') AS no, ISNULL(工单号,N'') AS wo,"
+        String base = "SELECT " + (bag ? "二维码内容," : "TOP 200 ") + "id, ISNULL(混料单号,N'') AS no, ISNULL(工单号,N'') AS wo,"
                 + " ISNULL(工单行号,0) AS wl, ISNULL(序号,0) AS seq, ISNULL(重量,0) AS w,"
                 + " ISNULL(批次号,N'') AS batch,"
 
@@ -607,15 +609,30 @@ final class MixRecords extends MixData {
                 + " FROM dbo.wo_semi_print WHERE 产品编码 = ? AND ISNULL(asp_cancel,'N') <> 'Y'";
         List<Map<String, Object>> rows = new ArrayList<>();
         String mode = "";
-        if (!b.isEmpty()) {
+        if (bag) {
+            // 只从有效原件定位混料单，再取整锅；作废、错码或多余段都不降级查询。
+            mode = "完整袋码";
+            String[] parts = raw.split("\\|", -1);
+            if (SemiBagCode.valid(raw) && c.equals(parts[0]) && (b.isEmpty() || b.equals(parts[1]))) {
+                b = parts[1];
+                rows = jdbc.queryForList(base + """
+                         AND 混料单号 = (
+                            SELECT NULLIF(s.混料单号,N'') FROM dbo.wo_semi_print s
+                            WHERE s.二维码内容 COLLATE Latin1_General_100_BIN2=?
+                              AND s.产品编码=? AND s.批次号=? AND s.重量>0 AND ISNULL(s.asp_cancel,'N')<>'Y'
+                         ) ORDER BY 序号,id
+                        """, c, raw, c, b);
+            }
+        } else if (!b.isEmpty()) {
             rows = jdbc.queryForList(base + " AND 批次号 = ? ORDER BY id DESC", c, b);
             if (!rows.isEmpty()) mode = "编码+批次";
         }
-        if (rows.isEmpty()) {
+        if (!bag && rows.isEmpty()) {
             rows = jdbc.queryForList(base + " ORDER BY id DESC", c);
             if (!rows.isEmpty()) mode = b.isEmpty() ? "编码" : "编码(该批次没有件,退回按编码)";
         }
         List<Map<String, Object>> pieces = new ArrayList<>();
+        int bagNo = 0;
         Map<String, List<Map<String, Object>>> byDoc = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {
             Map<String, Object> p = new LinkedHashMap<>();
@@ -624,6 +641,11 @@ final class MixRecords extends MixData {
             p.put("工单号", trim(r.get("wo")));
             p.put("工单行号", intOf(r.get("wl")));
             p.put("序号", intOf(r.get("seq")));
+            if (bag) {
+                boolean current = raw.equals(trim(r.get("二维码内容")));
+                p.put("当前袋", current);
+                if (current) bagNo = intOf(r.get("seq"));
+            }
             p.put("重量", round4(r.get("w")).doubleValue());
             p.put("物料批次号", trim(r.get("batch")));
             p.put("生产日期", trim(r.get("madeAt")));
@@ -669,6 +691,7 @@ final class MixRecords extends MixData {
         out.put("物料编码", c);
         out.put("物料批次号", b);
         out.put("匹配方式", mode);
+        if (bagNo > 0) out.put("袋号", bagNo);
         out.put("件", pieces);
         out.put("单据", docs);
         return out;

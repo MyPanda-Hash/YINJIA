@@ -1,6 +1,8 @@
 package com.yinjia.mes.controller;
 
 import com.yinjia.mes.dto.ApiResult;
+import com.yinjia.mes.service.XsinterToleranceService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,9 +26,17 @@ import java.util.Map;
 public class StdLibController {
 
     private final JdbcTemplate jdbc;
+    private final XsinterToleranceService tolerances;
 
+    /** 兼容直接构造的旧标准库探针。没有权限上下文时禁止访问 X 烧结公差。 */
     public StdLibController(JdbcTemplate jdbc) {
+        this(jdbc, new XsinterToleranceService(jdbc, null));
+    }
+
+    @Autowired
+    public StdLibController(JdbcTemplate jdbc, XsinterToleranceService tolerances) {
         this.jdbc = jdbc;
+        this.tolerances = tolerances;
     }
 
     /**
@@ -39,6 +49,7 @@ public class StdLibController {
                                                      @RequestParam(required = false) String item,
                                                      @RequestParam(required = false) String all) {
         boolean includeDisabled = all != null && !all.isBlank() && !"0".equals(all) && !"false".equalsIgnoreCase(all);
+        if (tolerances.isToleranceLibrary(lib)) return ApiResult.ok(tolerances.list(lib, item, includeDisabled));
         // ⚠ seq 必须在 SELECT 里:下面 ORDER BY 用它,而**调用方也要用**它自行重排 ——
         //   `ORDER BY item_code, seq` 在"单条 item_code"的库里会退化成字母序(如 asm.proc 的
         //   裸棒/机器包布/复合半成品/成品 会按拼音倒过来),设计序只能由前端按 seq 恢复。
@@ -71,6 +82,7 @@ public class StdLibController {
         if (content.length() > 4000) {
             return ApiResult.error(400, "内容过长(≤4000 字)");
         }
+        tolerances.checkAdd(lib, item, content);
         // seq 必须给值:INSERT 不写 seq 时该列为 NULL,而所有读取路径都是 ORDER BY seq,...
         // —— NULL 在 SQL Server 的升序里排**最前**,于是用户新加的条目会窜到下拉第一项、
         //    把「每批次/裸棒」这类业务首项挤下去(2026-10-29 实测:新增「自动化测试形态」后
@@ -112,6 +124,7 @@ public class StdLibController {
         if (content.length() > 4000) {
             return ApiResult.error(400, "内容过长(≤4000 字)");
         }
+        if (!tolerances.checkWrite(n, content)) return ApiResult.error(404, "条目不存在");
         int rows = jdbc.update("UPDATE yj_std_lib SET content = ?, asp_user2 = ?, asp_time2 = SYSDATETIME() WHERE id = ?",
                 content, username, n.intValue());
         if (rows == 0) {
@@ -140,6 +153,7 @@ public class StdLibController {
         if (!(id instanceof Number n)) {
             return ApiResult.error(400, "id 无效");
         }
+        if (!tolerances.checkWrite(n, null)) return ApiResult.error(404, "条目不存在");
         int rows = jdbc.update("DELETE FROM yj_std_lib WHERE id = ?", n.intValue());
         if (rows == 0) {
             return ApiResult.error(404, "条目不存在");
@@ -156,6 +170,7 @@ public class StdLibController {
         if (!(id instanceof Number n)) {
             return ApiResult.error(400, "id 无效");
         }
+        if (!tolerances.checkWrite(n, null)) return ApiResult.error(404, "条目不存在");
         int rows = jdbc.update("UPDATE yj_std_lib SET enabled = ?, asp_user2 = ?, asp_time2 = SYSDATETIME() WHERE id = ?",
                 enabled, username, n.intValue());
         if (rows == 0) {

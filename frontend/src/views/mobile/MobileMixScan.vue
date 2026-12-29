@@ -177,7 +177,7 @@
               <el-icon><Ticket /></el-icon>
               <span>{{ tt('补打标识卡') }}</span>
             </el-button>
-            <span class="mm-reprint-hint">{{ tt('可选择打印张数') }}</span>
+            <span class="mm-reprint-hint">{{ tt('整锅补打，每袋打印相同份数。单袋补打请进入称重页。') }}</span>
           </div>
         </div>
       </template>
@@ -424,9 +424,11 @@ async function reprintLabels(d) {
       goWeigh(no)
       return
     }
-    const copies = await askLabelCopies(tt('补打标识卡'), no)
+    const multiple = pieces.length > 1
+    const summary = multiple ? [no, '·', tt('袋数'), pieces.length].join(' ') : no
+    const copies = await askLabelCopies(tt('补打标识卡'), summary, multiple)
     if (!copies) return
-    const r = await printPieceLabels({ paper: labelPaper.value, docNo: no, head: body, pieces, copies })
+    const r = await printPieceLabels({ reprint: true, paper: labelPaper.value, docNo: no, head: body, pieces, copies })
     if (!r.ok) {
       showErr(tt('打印没能调起:请检查本机打印通道'))
       return

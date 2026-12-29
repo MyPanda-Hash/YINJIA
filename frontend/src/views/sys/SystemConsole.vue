@@ -126,7 +126,6 @@ async function changePwd() {
 async function loadMe() {
   try {
     await user.fetchUserInfo()
-    await user.fetchPerms()
     ElMessage.success(tt('已刷新'))
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || e?.message || tt('刷新失败'))
@@ -138,7 +137,7 @@ function go(path) {
 }
 
 onMounted(() => {
-  // 本页只展示已登录账号自身信息,不额外请求;「刷新」按钮才重拉 user/fetchPerms。
+  // 本页只展示已登录账号自身信息，手动刷新一次即可取得完整账号和权限。
 })
 </script>
 

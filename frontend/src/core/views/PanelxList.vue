@@ -3168,11 +3168,12 @@ import {
 } from '@core/panel/docPreview.js'
 // 列表按单号定位的公共口径（2026-11-20）：单号键序 编号→单据编号→锭号、预览下标换页码。
 // load() 的 ?focus= 深链与「预览点跳转」的 focus 消费共用，纯函数 + 单测见 docFocus.test.js
-import { docNoOf, findDocIndex, fetchPreviewTarget, shouldRestoreAfterDocNo } from '@core/panel/docFocus.js'
+import { docNoOf, findDocIndex, fetchPreviewTarget, generatedDocTarget, shouldRestoreAfterDocNo } from '@core/panel/docFocus.js'
 import { draftError, followSavedNumber, stripBlankSampleRows } from './sampleDraft.js'
 import { patrolPanel, patrolSubmission } from '../qc/patrolDay.js'
 import { patrolError } from '../../i18n/patrolDay.js'
 import { copyRdInputs, editConflict, isDraftState, isRdEditPanel, localRdDraft } from './productDraft.js'
+import { useNewEntry, usePanelTabIdentity } from './panelTabIdentity.js'
 import { useRdEdit } from './useRdEdit.js'
 import { archivePage, ARCH_SIZE_OPTS } from './archivePage.js'
 // 左栏列表排序方式「时间倒序 / 未处理优先」(2026-12-03):口径、记忆键、传参判据全在纯函数里 + 单测
@@ -3244,8 +3245,7 @@ watch(() => localeStore.locale, async () => {
  */
 // eslint-disable-next-line vue/require-prop-types
 const routeProps = defineProps({ panelCode: { type: String, default: '' }, selfInspection: Boolean })
-const panelCode = computed(() => routeProps.panelCode || route.params.panelCode)
-const operationName = computed(() => route.meta.operationName || route.query.operationName || '新增流程')
+const { panelCode, operationName } = usePanelTabIdentity(route, routeProps, tabs)
 const invalidPanel = computed(() => !panelCode.value || panelCode.value === 'undefined')
 
 // 立项申请表/项目实施计划/项目进度查询/数据记录表(功能性滤效+其余7张)+实验室使用记录表4张:文件类文书式特例面板
@@ -4505,7 +4505,7 @@ function dialogFieldHint(field) {
 /** 弹窗关闭:查询弹窗面板在未完成过一次查询时,关闭(✕/取消)即退出页面(对齐 T+ 报表交互) */
 function onQueryDialogClose() {
   rqdOpening.value = false // 关掉即解除"正在自动开",否则退页后回来自动开会被自己的闸挡住
-  if (reportQueryDialog.value && !rqdDone.value) router.push('/dashboard')
+  if (isFrontPage() && reportQueryDialog.value && !rqdDone.value) router.push('/dashboard')
 }
 // YINJIA 适配:单单据面板(基础档案)只有一张虚拟单,隐藏单据切换按钮(◁◀ 第X/Y张 ▶▷)
 const singleDocMode = computed(() => cfgCache.value?.metadata?.singleDoc === true)
@@ -6765,7 +6765,7 @@ function onGenerateDone({ panel, no, count, docs }) {
   onBatchGenerated({ panel, no, silent: true, self: docs?.[0]?.['自制采购'] })
 }
 
-/** 分批生单完成:跳到目标面板继续填写(与推式生单同款:关源页签、开目标页签、新单按创建时间倒序在第一张) */
+/** 分批生单完成:按回执单号打开目标面板继续填写。 */
 function onBatchGenerated({ panel, no, batchNo, silent, self }) {
   const targetPanel = panel || batchSend.value?.targetPanel || ''
   if (!targetPanel) return
@@ -6778,7 +6778,7 @@ function onBatchGenerated({ panel, no, batchNo, silent, self }) {
   }
   const targetPath = self ? SELF_PURCHASE_PATH : `/panelx/list/${targetPanel}`
   tabs.close(ownPath.value)
-  router.push(targetPanel === 'QC_INSP' && no ? { path: targetPath, query: { docNo: no } } : targetPath)
+  router.push(generatedDocTarget(targetPath, no))
   tabs.open({ path: targetPath, title: targetPanel })
 }
 const newVisible = ref(false)
@@ -12944,7 +12944,7 @@ function planSummary(plan) {
   return parts.join(' + ') || '-'
 }
 
-function resetHeaderQuery() {
+function clearQueryConditions() {
   Object.keys(queryDraft).forEach((key) => delete queryDraft[key])
   Object.keys(condition).forEach((key) => delete condition[key])
   syncQueryInputText() // 「输入即查」输入框草稿一并清空(condition 已空 ⇒ 回显为空)
@@ -12958,7 +12958,25 @@ function resetHeaderQuery() {
   query.keyword = ''
   queryDialogVisible.value = false
   rqdOpening.value = false
+}
+
+function resetHeaderQuery() {
+  clearQueryConditions()
   search()
+}
+
+// 仅在明确换单或新增时移除挡住目标单据的旧条件。账套、供应商和检验范围仍由 load 派生。
+function clearDocFilters() {
+  clearQueryConditions()
+  docQueryNo.value = ''
+  docQueryRange.value = null
+  fuzzyRows.value = [{ field: '', value: '' }]
+  fuzzyApplied.value = null
+  fuzzySearched.value = false
+  fuzzyMode.value = false
+  if (fuzzyPrevPageSize !== null) query.pageSize = fuzzyPrevPageSize
+  fuzzyPrevPageSize = null
+  query.pageNo = 1
 }
 
 const qOptCache = new Map()
@@ -13440,20 +13458,12 @@ async function directAdd() {
     freshAdded.value = true // 本次新增尚未成功保存过：离开守卫「不保存」时据此撤回整单
     freshAddedNo.value = no // 撤回只允许命中这张新建单
     markFreshDraft(no) // 持久化标记：刷新/重进后守卫仍能识别并撤回这张草稿
-    // 姓名首字母排序可能将新号排在旧号之后，跨页时按正式取号定位，不能回落到另一张单。
-    if (code === 'RD_SAMPLE_EXT') {
-      await openDocByNo(no)
-      if (docNoOf(cur.value) !== no) return ElMessage.warning(tt('未找到单据') + ' ' + no)
-      markSavedSnapshot()
-      return ElMessage.success(tt('新增') + ' ' + panelName.value + ' ' + no)
-    }
-    await load()
-    // 定位到新单:列表按单据号排序,新单号不一定排在首位(如存在 WW-/旧格式单号时 WO 新单不在第 1 位),
-    // 必须按编号精确定位,否则新增后仍显示旧单,看起来像"新增复制了当前页面的内容"
-    const idx = list.value.findIndex((item) => item['编号'] === no)
-    if (idx >= 0) curIdx.value = idx
-    else curIdx.value = 0
+    // 旧筛选、分页和排序都可能让新单不在首行，按回执号定位。
+    clearDocFilters()
+    await openDocByNo(no)
+    if (docNoOf(cur.value) !== no) return ElMessage.warning(tt('未找到单据') + ' ' + no)
     markSavedSnapshot()
+    if (code === 'RD_SAMPLE_EXT') return ElMessage.success(tt('新增') + ' ' + panelName.value + ' ' + no)
     ElMessage.success(`已新增 ${panelName.value}-${no}，请在列表页填写并保存`)
   } catch (e) {
     const msg = engine.errMsg(e)
@@ -13465,7 +13475,7 @@ function openInitialPaper(code, focused) {
   if (!isRdEditPanel(code) || rdEntry === code) return
   rdEntry = code
   if (focused || docQueryNo.value || condition._docNo || tabDraftStash.has(code) || !rdCanEdit.value) return
-  if (route.query.new) newQueryHandled = true
+  if (isFrontPage() && route.query.new) consumeNewQuery()
   newRdPaper()
 }
 
@@ -15033,7 +15043,7 @@ async function onButton(action) {
       const targetPath = made[0]['自制采购'] ? SELF_PURCHASE_PATH : `/panelx/list/${targetPanel}`
       tabs.close(ownPath.value)
       const docNo = made[0]['编号']
-      router.push(targetPanel === 'QC_INSP' && docNo ? { path: targetPath, query: { docNo } } : targetPath)
+      router.push(generatedDocTarget(targetPath, docNo))
       tabs.open({ path: targetPath, title: targetPanel })
       return
     }
@@ -15046,11 +15056,11 @@ async function onButton(action) {
         tabs.open({ path: '/prod/plan/workOrderList', title: '生产工单' })
         return
       }
-      // 推式生单：直接跳转到目标面板列表页（不新开标签页），新生成的单据按创建时间倒序显示在第一张（草稿内联可编辑）
+      // 推式生单：即使目标页签已经打开，也要定位到本次生成的单据。
       ElMessage.success(`已生成${res.gotoPanel}：${res['编号']}，请在列表页继续填写`)
       const targetPath = `/panelx/list/${res.gotoPanel}`
       tabs.close(ownPath.value) // 关闭当前源面板页签（页签被目标面板替换）
-      router.push(targetPath)
+      router.push(generatedDocTarget(targetPath, res['编号']))
       tabs.open({ path: targetPath, title: res.gotoPanel })
       return
     }
@@ -15153,8 +15163,10 @@ async function onScanApply(payload) {
 
 /** 当前 list 属于哪个面板（load 成功时落账；切面板清空 list 时归零）。见 consumeFocusQuery 的时序闸门 */
 let loadedPanelCode = ''
+let listRequestId = 0
 
-async function load(clamping = false) {
+async function load(clamping = false, retainNo = '') {
+  const requestId = ++listRequestId
   // 本次取数对应的面板码：响应回来时若已切走面板，不能把"新面板的 list 已就绪"记错
   const loadCode = String(panelCode.value)
   delMode.value = false
@@ -15186,6 +15198,7 @@ async function load(clamping = false) {
   await loadCrg() // 配置先行(弹窗门依赖 metadata.reportQueryDialog)
   // 左栏日期范围(2026-12-07 供应商采购打印):初值来自后端「当前会话生效值」,只取一次
   await ensureRailDateRange()
+  if (requestId !== listRequestId || String(panelCode.value) !== loadCode) return
   // 库存报表弹窗门(台账/收发存汇总):没查过就先把条件弹窗亮着,并跳过列表取数。
   // ⚠ 2026-10-20 重写:原判据 `reportQueryDialog && !rqdDone` 不认"弹窗已经开着" ——
   //   load() 在一轮里会被十几处调用(切面板双触发 / 刷新 / 弹窗关闭后…),于是弹窗会被重开,
@@ -15261,7 +15274,7 @@ async function load(clamping = false) {
     let res
     if (recordNo) {
       const row = await fetchPreviewTarget(engine.queryFormDataList, loadCode, recordNo)
-      if (!isFrontPage() || String(panelCode.value) !== loadCode || recordNo !== String(condition._docNo || '').trim()) return
+      if (requestId !== listRequestId || String(panelCode.value) !== loadCode || recordNo !== String(condition._docNo || '').trim()) return
       query.pageNo = 1
       curIdx.value = 0
       res = { list: row ? [row] : [], totalSize: row ? 1 : 0 }
@@ -15272,11 +15285,17 @@ async function load(clamping = false) {
     } else {
       res = await engine.queryFormDataList(params)
     }
-    if (String(panelCode.value) !== loadCode) return
+    if (requestId !== listRequestId || String(panelCode.value) !== loadCode) return
+    // 生单来源回切需要刷新状态。请求期间已换单或开始编辑，不能用旧响应覆盖纸面。
+    if (retainNo && (docNoOf(cur.value) !== retainNo || hasUnsavedChanges())) return
     markArchListRaw(res.list) // 档案:进入响应式系统前 markRaw 明细行(赋值后打在代理上无效)
     // 整段合计(见 reportSums 注释):只对报表取,非对象/空 = 没有服务端合计 ⇒ 页脚落回本页合计
     reportSums.value = reportMode.value && res && res.sums && typeof res.sums === 'object' ? res.sums : null
     list.value = res.list || []
+    if (retainNo) {
+      const index = findDocIndex(list.value, retainNo)
+      if (index >= 0) curIdx.value = index
+    }
     total.value = res.totalSize || 0
     // focus 消费的时序闸门：只有"当前 list 确实属于当前面板"时才让 watch 抢跑消费；
     // 切面板的深链继续由 panelCode watcher 那趟 load() 消费（详见 consumeFocusQuery 注释）
@@ -15296,8 +15315,8 @@ async function load(clamping = false) {
     //   （典型：「查看单据」打开一张已审核的检验单，URL 带 ?focus=ZC-…，但它落在「已完成」页签）。
     //   此时退回「全部」再取一次，deep link 优先于页签 —— 否则点「查看单据」只会停在第一张，
     //   用户以为单子丢了。只回退一次（第二趟 railStatusTab 已是 all，不会来回跳）。
-    const focus = route.query.focus
-    if (focus) {
+    const focus = isFrontPage() ? route.query.focus : undefined
+    if (focus && !docDeepPending) {
       // 单号键序统一走 core/panel/docFocus（编号 → 单据编号 → 锭号），
       // 与「预览点跳转」的 focus 消费同一套，避免两处各写一份慢慢漂移。
       const fi = findDocIndex(list.value, String(focus))
@@ -15307,8 +15326,9 @@ async function load(clamping = false) {
         await load(true) // clamping=true:与上面「页码越界自愈」同一套防递归口径
         return
       }
-      if (fi >= 0) curIdx.value = fi
-      router.replace({ path: route.path, query: { ...route.query, focus: undefined } })
+      if (fi < 0) return await consumeFocusQuery(focus)
+      curIdx.value = fi
+      router.replace({ path: route.path, query: { ...route.query, focus: undefined, new: undefined } })
     }
     // ?docNo= 深链的页签兜底(2026-11-23):与上面的 ?focus= 同一口径 —— **深链优先于页签**。
     // 左栏「未完成/已完成/全部」默认停在「未完成」(RAIL_STATUS_TABS 首项),而明细表里点
@@ -15318,14 +15338,15 @@ async function load(clamping = false) {
     // 之后用户自己切页签也不能被这条兜底抢回来。
     if (docDeepPending && docDeepPanel === String(panelCode.value || '')) {
       const deepNo = String(docQueryNo.value || '').trim()
-      const deepFound = !!deepNo && list.value.some((r) => String(r['单据编号'] || r['编号'] || r['锭号'] || '') === deepNo)
-      docDeepPending = false
-      if (deepNo && !deepFound && railStatusTabs.value.length && railStatusTab.value !== 'all') {
+      const targetIndex = findDocIndex(list.value, deepNo)
+      if (deepNo && targetIndex < 0 && railStatusTabs.value.length && railStatusTab.value !== 'all') {
         railStatusTab.value = 'all'
         query.pageNo = 1
         await load(true) // clamping=true:同一套防递归口径
         return
       }
+      docDeepPending = false
+      if (targetIndex >= 0) curIdx.value = targetIndex
     }
     // 参照字段模式跟随最新数据量(增删档案跨越 20 条阈值时下拉↔弹窗自动切换)
     refreshRefModes()
@@ -15333,12 +15354,13 @@ async function load(clamping = false) {
     inlineDirtyFlag.value = false
     restoreFreshDraft() // 刷新/重进后恢复「本次新增未保存草稿」标记,守卫仍可撤回
     openInitialPaper(loadCode, focus)
-    if (isProdMold.value && route.query.new) handleNewQuery()
+    if (isFrontPage() && route.query.new && !focus) handleNewQuery()
   } catch (e) {
+    if (requestId !== listRequestId || !isFrontPage()) return
     const msg = engine.errMsg(e) || '加载失败'
     ElMessage.error(msg)
   } finally {
-    loading.value = false
+    if (requestId === listRequestId) loading.value = false
   }
 }
 
@@ -15487,7 +15509,7 @@ function selectProduct(code) {
 let switchFrameToken = 0
 let switchingRecord = false
 watch(
-  () => [panelCode.value, operationName.value],
+  [panelCode, operationName],
   async (now, prev) => {
     scanVisible.value = false
     const code = String(now?.[0] ?? '')
@@ -15521,18 +15543,8 @@ watch(
     qrSel.value = new Set() // 二维码标签勾选集随面板清空(行键属于上一个档案)
     resetDictModes()
     resetTableSorts() // 切面板清排序(同一面板内保留:切单据/翻页/查询都在)
-    // 切面板退出模糊搜索态并清条件(条件字段属于上一个面板)
-    fuzzyMode.value = false
-    fuzzyRows.value = [{ field: '', value: '' }]
-    fuzzySearched.value = false
-    fuzzyApplied.value = null
-    fuzzyPrevPageSize = null
     qOptCache.clear()
-    Object.keys(condition).forEach((key) => delete condition[key])
-    Object.keys(queryDraft).forEach((key) => delete queryDraft[key])
-    syncQueryInputText() // 「输入即查」输入框草稿属于上一个面板(同名字段也不能把片段带过去)
-    syncPageDateRange() // 内联查询区日期段随面板条件清空(2026-11-18)
-    query.keyword = ''
+    clearDocFilters()
     queryFields.value = []
     gridTabs.value = []
     queryRefVisible.value = false
@@ -15548,7 +15560,7 @@ watch(
     const tok = ++switchFrameToken
     // 已缓存的记录表切回时两个 watcher 都会触发。单号交给下方切面板逻辑消费一次，
     // 避免精确取数先返回，随后双 rAF 的普通 search 又把同前缀的其他单据带回来。
-    switchingRecord = recordPanelCodes.includes(code)
+    switchingRecord = true
     // 双 rAF:任务里注册的 rAF 在**同一帧**绘制前执行,拆装之间并不会发生绘制;
     // 嵌套一层才真正等到"旧 DOM 已提交绘制"之后的下一帧(实测单层时 INV→SO_ORDER 仍有 200ms 同帧)。
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
@@ -15566,7 +15578,13 @@ watch(
   }
 )
 
-let lastDocJumpAt = 0
+function setDocTarget(no) {
+  clearDocFilters()
+  docQueryNo.value = String(no)
+  condition['_docNo'] = String(no)
+  docDeepPending = true
+  docDeepPanel = String(panelCode.value || '')
+}
 /** 消费 URL 上的 ?docNo=(定位到指定单据);消费后从地址栏摘除,避免污染后续切换。挂载与路由变化共用 */
 function applyDocNoQuery() {
   // 只让目标页签消费单号，避免缓存中的其他表单也启动查询并在新页弹出误报。
@@ -15578,12 +15596,15 @@ function applyDocNoQuery() {
   if (!String(route.path || '').startsWith('/panelx/list/')) return false
   const no = route.query.docNo
   if (!no) return false
-  docQueryNo.value = String(no)
-  condition['_docNo'] = String(no)
-  docDeepPending = true
-  docDeepPanel = String(panelCode.value || '')
-  lastDocJumpAt = Date.now()
-  router.replace({ path: route.path, query: { ...route.query, docNo: undefined } })
+  router.replace({ path: route.path, query: { ...route.query, docNo: undefined, focus: undefined, new: undefined } })
+  if (loadedPanelCode === panelCode.value && hasUnsavedChanges()) {
+    if (docNoOf(cur.value) !== String(no)) guardPageAction(async () => {
+      setDocTarget(no)
+      await loadDocNoTarget()
+    })
+    return false
+  }
+  setDocTarget(no)
   return true
 }
 /**
@@ -15656,9 +15677,9 @@ async function missingDocHint(no) {
 }
 // 同一面板内跳另一张单据(panelCode 不变,上面的 watcher 不触发)
 watch(
-  () => route.query.docNo,
+  () => isFrontPage() ? route.query.docNo : undefined,
   (v) => {
-    if (!v || switchingRecord || Date.now() - lastDocJumpAt < 400) return
+    if (!v || switchingRecord) return
     // 只认「发给面板列表页」的 docNo:路由已经切到 /rd/selfmadeEntry 等自定义页时,
     // 后台/失活实例不许把别人的单号从地址栏摘掉(2026-12-04 制程记录链接踩到)。
     if (!String(route.path || '').startsWith('/panelx/list/')) return
@@ -15666,37 +15687,28 @@ watch(
   }
 )
 
-// 同面板的外部 focus 深链仍需主动消费，跨面板由 load() 处理。
-let focusConsuming = false
+// 当前页找不到时直接按单号取数，避免旧筛选或分页把目标挡住。
 async function consumeFocusQuery(no) {
   const key = String(no || '').trim()
-  if (!key || focusConsuming) return
-  focusConsuming = true
-  try {
-    let fi = findDocIndex(list.value, key)
-    if (fi < 0) {
-      // 目标不在当前 list：被「未完成/已完成」页签挡住时就回退「全部」（与 load() 的深链口径一致）
-      if (railStatusTabs.value.length && railStatusTab.value !== 'all') railStatusTab.value = 'all'
-      query.pageNo = 1
-      await load()
-      fi = findDocIndex(list.value, key)
-    }
-    if (fi >= 0) curIdx.value = fi
-    // 定位结束就摘掉 focus（不论是否命中）：否则后退/刷新回来会再跳一次，且 URL 长期留脏参数。
-    // load() 里若有消费会先 replace 一次，这里用 route.query.focus 判空避免重复导航。
-    if (route.query.focus) router.replace({ path: route.path, query: { ...route.query, focus: undefined } })
-  } finally {
-    focusConsuming = false
-  }
+  if (!key || !isFrontPage()) return
+  if (route.query.focus === no) router.replace({ path: route.path, query: { ...route.query, focus: undefined, new: undefined } })
+  const fi = findDocIndex(list.value, key)
+  if (fi >= 0) { curIdx.value = fi; return }
+  if (railStatusTabs.value.length && railStatusTab.value !== 'all') railStatusTab.value = 'all'
+  setDocTarget(key)
+  await loadDocNoTarget()
 }
 watch(
-  () => route.query.focus,
+  () => isFrontPage() ? route.query.focus : undefined,
   (v) => {
-    if (!v) return
+    if (!v || !isFrontPage() || route.query.docNo) return
     // 切面板的深链由 panelCode watcher 的 load() 消费（它已把 list 清空并归零 loadedPanelCode）；
     // 这里抢跑只会在旧/空列表上白找一趟，所以让路。
     if (loadedPanelCode !== String(panelCode.value)) return
-    consumeFocusQuery(v)
+    if (hasUnsavedChanges()) {
+      router.replace({ path: route.path, query: { ...route.query, focus: undefined, new: undefined } })
+      if (String(v) !== docNoOf(cur.value)) guardPageAction(() => consumeFocusQuery(v))
+    } else consumeFocusQuery(v)
   }
 )
 
@@ -15716,38 +15728,27 @@ watch(queryRefVisible, (visible) => {
 })
 
 // 快捷入口「新增单据」（?new=1）统一走直接新增（不弹窗）；singleDoc 无单据时兜底弹窗新建
-let newQueryHandled = false
+const consumeNewQuery = useNewEntry(route, router)
 async function handleNewQuery() {
-  if (newQueryHandled) return
-  if (isProdMold.value) {
-    if (loadedPanelCode !== panelCode.value) return
-    newQueryHandled = true
-    return addMoldRow()
-  }
-  if (isRdEditPanel(panelCode.value) && loadedPanelCode !== panelCode.value) return
+  if (loadedPanelCode !== panelCode.value || !consumeNewQuery()) return
+  if (isProdMold.value) return addMoldRow()
   if (cfgCache.value?.metadata?.singleDoc && current.value && current.value['编号']) {
-    newQueryHandled = true
     ElMessage.info('请在下方列表页直接填写并保存')
     return
   }
   if (cfgCache.value?.metadata?.singleDoc) {
-    newQueryHandled = true
     newVisible.value = true
     return
   }
-  newQueryHandled = true
-  await directAdd()
+  if (isRdEditPanel(panelCode.value)) return directAdd()
+  await guardPageAction(directAdd)
 }
 watch(
-  () => route.query.new,
+  () => isFrontPage() ? route.query.new : undefined,
   (v) => {
-    if (v) handleNewQuery()
+    if (v && !loading.value) handleNewQuery()
   }
 )
-watch(cfgCache, (cfg) => {
-  // 配置加载完成后处理初始 ?new=1（此时才能判断 singleDoc）
-  if (cfg && route.query.new) handleNewQuery()
-})
 
 onMounted(() => {
   document.addEventListener('click', closeToolbarMenus)
@@ -15768,7 +15769,7 @@ onMounted(() => {
   else load()
   // 把"未保存状态 + 保存/放弃"登记给页签栏:× 关闭时由它弹三态问句
   // (2026-10-16 用户口径「叉掉时还应该弹窗提示是否保存」;守卫只覆盖"导航离开",覆盖不到点 × 关后台页签)
-  unsavedGuard.register(route.path, {
+  unsavedGuard.register(ownPath.value, {
     hasUnsaved: () => hasUnsavedChanges(),
     save: () => saveInlineDraft('保存', { silent: true }),
     discard: () => discardUnsavedChanges(),
@@ -15778,11 +15779,12 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  unsavedGuard.unregister(route.path)
+  unsavedGuard.unregister(ownPath.value)
 })
 
 onDeactivated(() => {
   // keep-alive 切离时关闭弹窗（防止 append-to-body 弹窗残留）
+  closeApprovalPreview()
   newVisible.value = false
   queryDialogVisible.value = false
   queryRefVisible.value = false
@@ -15813,8 +15815,9 @@ onDeactivated(() => {
 onActivated(async () => {
   // 下游草稿可能在另一个页签删除或作废。回到已加载的来源页时重查，保护未保存编辑。
   if (!instanceActive.value && loadedPanelCode === panelCode.value && hasGeneration.value
-      && !loading.value && !delMode.value && !hasUnsavedChanges() && !route.query.focus && !route.query.docNo) {
-    load()
+      && !loading.value && !delMode.value && !hasUnsavedChanges() && !route.query.focus && !route.query.docNo
+      && !route.query.new && !localPaper.value) {
+    load(false, docNoOf(cur.value))
   }
   instanceActive.value = true // 先立"我回到前台"——弹窗 v-if 才能渲染出来
   rqdOpening.value = false

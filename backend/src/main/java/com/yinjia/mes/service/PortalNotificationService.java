@@ -36,12 +36,19 @@ public class PortalNotificationService {
 
     public Map<String, Integer> badge(String userName) {
         Map<String, Integer> result = new LinkedHashMap<>();
-        var tasks = messages.approvalTasks(userName);
-        result.put("todo", tasks.size());
-        result.put("msg", messages.unreadCount(userName));
-        result.put("message", 0); // 历史操作日志全部为已读，不参与提示。
-        result.put("alarm", alarms(userName).size());
-        result.put("dev", devTasks(userName).size());
+        try (var trace = new PortalReadTrace("badge", "approvalTasks")) {
+            result.put("todo", messages.approvalTasks(userName).size());
+            trace.next("unread");
+            result.put("msg", messages.unreadCount(userName));
+            result.put("message", 0); // 历史操作日志全部为已读，不参与提示。
+            trace.next("permissions");
+            var grants = permissions.permsOf(userName);
+            Set<String> panels = permissions.isAdmin(userName) ? Set.of("*") : PanelPermissionService.visiblePanelsOf(grants);
+            trace.next("stock");
+            result.put("alarm", canSeeAlarms(grants) ? alarmCount() : 0);
+            trace.next("development");
+            result.put("dev", panels.isEmpty() ? 0 : devTaskService.pendingFor(userName, panels, LIST_LIMIT).size());
+        }
         return result;
     }
 
@@ -95,16 +102,25 @@ public class PortalNotificationService {
         return result;
     }
 
+    private static final String BELOW_LIMIT = " FROM kucun WHERE ISNULL(asp_cancel,'N') <> 'Y'"
+            + " AND yl IS NOT NULL AND [预警数量] > 0 AND yl < [预警数量]";
+
+    private static boolean canSeeAlarms(Map<String, Set<String>> grants) {
+        // 个人预警只提示明确负责预警配置的角色。超管的兜底操作权不代表要处理每条预警。
+        var stock = grants.getOrDefault("STOCK_STATUS", Set.of());
+        return stock.contains("view") && stock.contains(PanelPermissionService.PERM_WARN);
+    }
+
+    private int alarmCount() {
+        return jdbc.queryForObject("SELECT COUNT(*) FROM (SELECT TOP " + LIST_LIMIT
+                + " 1 AS hit" + BELOW_LIMIT + ") hits", Integer.class);
+    }
+
     /** 只提示已设置正数阈值且实际低于阈值的库存，未配置预警的批次不产生个人待办。 */
     private List<Map<String, Object>> alarms(String userName) {
-        // 个人预警只提示明确负责预警配置的角色。超管的兜底操作权不代表要处理每条预警。
-        var stock = permissions.permsOf(userName).getOrDefault("STOCK_STATUS", Set.of());
-        if (!stock.contains("view") || !stock.contains(PanelPermissionService.PERM_WARN)) return List.of();
+        if (!canSeeAlarms(permissions.permsOf(userName))) return List.of();
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT TOP " + LIST_LIMIT + " wzdm, ckdm, lot_no, yl, [预警数量] AS thr FROM kucun"
-                        + " WHERE ISNULL(asp_cancel,'N') <> 'Y' AND yl IS NOT NULL"
-                        + " AND [预警数量] > 0 AND yl < [预警数量]"
-                        + " ORDER BY yl");
+                "SELECT TOP " + LIST_LIMIT + " wzdm, ckdm, lot_no, yl, [预警数量] AS thr" + BELOW_LIMIT + " ORDER BY yl");
         List<Map<String, Object>> result = new ArrayList<>();
         for (Map<String, Object> row : rows) {
             String code = text(row.get("wzdm"), "-");

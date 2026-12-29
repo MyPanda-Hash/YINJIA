@@ -63,7 +63,7 @@ const ctx = ref({ tab: null, x: 0, y: 0 })
 function go(t) {
   tabs.setActive(t.path)
   // 恢复页签携带的 query（如 ?code=单据号），修复切换单据回来数据丢失
-  router.push({ path: t.path, query: t.query || {} })
+  router.push(tabs.locationFor(t.path))
 }
 
 function refresh() {
@@ -123,8 +123,7 @@ async function closeAndGo(path) {
   if (!(await confirmCloseIfDirty(path))) return
   tabs.close(path)
   if (route.path === path) {
-    const act = tabs.tabs.find((t) => t.path === tabs.active)
-    router.replace(act ? { path: act.path, query: act.query || {} } : tabs.active)
+    router.replace(tabs.locationFor(tabs.active))
   }
 }
 
@@ -139,7 +138,7 @@ async function closeOthersGuarded(keepPath) {
     }
   }
   tabs.closeOthers(keepPath)
-  router.replace(keepPath)
+  router.replace(tabs.locationFor(keepPath))
 }
 
 /** 关闭全部页签:同样逐个问 */
@@ -164,8 +163,7 @@ function onMore(cmd) {
   if (cmd.startsWith('go:')) {
     const p = cmd.slice(3)
     tabs.setActive(p)
-    const t = tabs.tabs.find((x) => x.path === p)
-    router.push({ path: p, query: t ? t.query || {} : {} })
+    router.push(tabs.locationFor(p))
   } else if (cmd === 'others') {
     tabs.closeOthers(tabs.active)
   } else if (cmd === 'all') {

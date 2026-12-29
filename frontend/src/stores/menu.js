@@ -21,6 +21,7 @@ export const useMenuStore = defineStore('menu', () => {
   const loaded = ref(false)     // 是否成功拉过一次(失败也算拉过,避免每次进页面都重试刷屏)
   const updatedAt = ref('')
   let inflight = null           // 同一次拉取的共享 Promise(见下方 load 头注)
+  let generation = 0
 
   const tree = computed(() => applyMenuOverrides(BASE_TREE, rows.value))
   const visibleTree = computed(() => pickVisibleTree(tree.value))
@@ -35,21 +36,26 @@ export const useMenuStore = defineStore('menu', () => {
   async function load(force = false) {
     if (!force && loaded.value) return
     if (inflight) return inflight
+    const ticket = generation
     inflight = (async () => {
       loading.value = true
       try {
         const r = await request.get('/sys/menu/nodes')
+        if (ticket !== generation) return
         const d = r?.data || {}
         rows.value = Array.isArray(d.nodes) ? d.nodes : []
         updatedAt.value = d.nodes?.[0]?.updatedAt || ''
         loaded.value = true
       } catch (e) {
+        if (ticket !== generation) return
         // 覆盖层不可用不影响导航:按代码基线渲染,仅留痕
         console.warn('[menu] 读取菜单覆盖失败,按代码基线显示:', e?.message || e)
         loaded.value = true
       } finally {
-        loading.value = false
-        inflight = null
+        if (ticket === generation) {
+          loading.value = false
+          inflight = null
+        }
       }
     })()
     return inflight
@@ -63,6 +69,9 @@ export const useMenuStore = defineStore('menu', () => {
 
   /** 退出登录时清空,换账号/账套不会带着上一个的菜单 */
   function clear() {
+    ++generation
+    inflight = null
+    loading.value = false
     rows.value = []
     loaded.value = false
     updatedAt.value = ''

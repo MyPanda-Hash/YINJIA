@@ -37,6 +37,16 @@ record PendingApproval(String panel, String no, String submitter, int node) {
             throw new AccessDeniedException("仅本次提交人可以撤回审批");
     }
 
+    /** 等待状态行锁期间可能已撤权或换了二审人。锁后重新走原按钮权限，保留点名二审例外。 */
+    void checkActor(JdbcTemplate jdbc, PanelPermissionService permissions, String actor, String action,
+                    Map<String, Object> form) {
+        Integer active = jdbc.queryForObject("SELECT COUNT(*) FROM yj_user WHERE username=?"
+                + " AND ISNULL(enabled,1)=1 AND ISNULL(asp_cancel,'N')<>'Y'", Integer.class, actor);
+        if (active == null || active != 1) throw new AccessDeniedException("账号不存在或已停用");
+        if (node == 2 && permissions.isL2ApproverOf(panel, panel, action, form)) return;
+        permissions.requireButton(panel, action);
+    }
+
     /** 首审通过、驳回、撤回都必须紧跟有效提交。撤回另核对本轮提交账号和节点，管理员也不代撤。 */
     void requireSubmission(JdbcTemplate jdbc, boolean withdrawing) {
         var rows = jdbc.queryForList("SELECT TOP 1 action, result, operator, node_no FROM yj_form_approval"

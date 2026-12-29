@@ -1,9 +1,12 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import request from '@core/request'
+import { captureStoredLogin } from '../auth/session.js'
 import { editTarget, ownsEdit } from './productDraft.js'
 
 // 每个面板实例独立持有令牌。同一账号的另一个窗口也必须重新向服务器申请。
 export function useRdEdit({ panelCode, cur, active, canEdit, saving, dirty, refresh }) {
+  const sameLogin = captureStoredLogin()
+  const token = localStorage.getItem('mes_token')
   const target = computed(() => editTarget(panelCode.value, cur.value))
   const lease = shallowRef(null)
   const editor = ref('')
@@ -15,12 +18,11 @@ export function useRdEdit({ panelCode, cur, active, canEdit, saving, dirty, refr
   const identity = t => t && JSON.stringify([t.panelCode, t.docNo])
   const matches = (a, b) => identity(a) === identity(b)
   function release(lock, closing = false) {
-    if (!lock?.leaseId) return
+    if (!lock?.leaseId || !sameLogin()) return
     const { panelCode, docNo, leaseId } = lock
     const payload = { panelCode, docNo, leaseId, action: 'release' }
     if (closing) {
       // pagehide 不等 axios 完成；网络已断则由服务端 60 秒租期兜底。
-      const token = localStorage.getItem('mes_token')
       if (token) fetch(request.defaults.baseURL + '/px/docEdit', {
         method: 'POST', keepalive: true, body: JSON.stringify(payload),
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
@@ -54,7 +56,7 @@ export function useRdEdit({ panelCode, cur, active, canEdit, saving, dirty, refr
   async function poll() {
     clearTimeout(timer)
     const t = target.value
-    if (!t || !active.value) return
+    if (!t || !active.value || !sameLogin()) return
     if (saving.value) return schedule()
     const lock = lease.value
     const seq = ++generation
@@ -115,7 +117,7 @@ export function useRdEdit({ panelCode, cur, active, canEdit, saving, dirty, refr
   }
   function headers(panel, no) {
     const t = target.value
-    if (!t || blocked.value || panel !== t.panelCode || String(no) !== t.docNo) return {}
+    if (!sameLogin() || !t || blocked.value || panel !== t.panelCode || String(no) !== t.docNo) return {}
     return { 'X-Edit-Lease': lease.value.leaseId, 'X-Edit-Revision': String(t.revision) }
   }
   function conflict() {

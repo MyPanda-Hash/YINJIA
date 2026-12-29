@@ -270,17 +270,18 @@ public class MixScanController {
      * **扫半成品标识卡 → 反查混料记录**(2026-12-07 用户口径:「手机端再加一个混料记录扫码面版,
      * 通过扫半成品的二维码查询物料编码和物料批次号,显示混料记录的详细信息」)。
      *
-     * <p>标签二维码 = `物料编码|批次号|重量`;前端拆段后把 code / batch 传进来(重量不参与定位)。
+     * <p>旧标签按编码和批次查询。带袋号的新标签须同时传完整二维码。
      *
      * @param code  物料编码
      * @param batch 物料批次号(可空;为空时按编码找)
      */
     @GetMapping("/bySemi")
     public ApiResult<Map<String, Object>> bySemi(@RequestParam String code,
-                                                 @RequestParam(required = false) String batch) {
+                                                 @RequestParam(required = false) String batch,
+                                                 @RequestParam(required = false) String qr) {
         perm.requirePanelView(PagePanelRegistry.MOBILE_MIX_QUERY);
         perm.requireAnyPerm(PagePanelRegistry.MOBILE_MIX_QUERY, "查询", "query");
-        return ApiResult.ok(mix.semiLookup(code, batch));
+        return ApiResult.ok(mix.semiLookup(code, batch, qr));
     }
 
     /**

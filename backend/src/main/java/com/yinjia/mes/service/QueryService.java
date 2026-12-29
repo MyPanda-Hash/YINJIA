@@ -1496,7 +1496,11 @@ public class QueryService {
             String login = currentLogin();
             var result = RdPreviewPage.query(jdbc, def, preview, login, realNameOf(login),
                     docTable, docJoin, where, args, orderBy, pageNo, pageSize, countOnly);
-            return result.response(result.numbers().isEmpty() ? List.of() : loadDocs(def, result.numbers()));
+            if (result.numbers().isEmpty()) return result.response(List.of());
+            var rows = loadDocs(def, result.numbers());
+            if (ProductBomApprovalService.PANEL.equals(def.code()))
+                ProductBomApprovalService.fillPreviewStates(jdbc, rows);
+            return result.response(rows);
         }
         String pageSql = "SELECT t.[" + g + "] AS __no FROM " + docTable + " t " + docJoin + where
                 + " GROUP BY t.[" + g + "]"

@@ -255,7 +255,7 @@ test('产品信息表复用同一套预览：归属人字段可参数化为「�
 })
 
 /* ── 2026-11-17：表格列按面板配置（「单据编号是固定的，应展示重点字段」）── */
-test('产品信息表的预览列以业务字段为主，单据编号退到最后', () => {
+test('产品搜索末尾并排展示整单状态和独立的 BOM 审核状态', () => {
   const cols = previewColumnsOf('RD_PROD_INFO', '编辑人')
   const keys = cols.map((c) => c.key)
   // 业务识别字段必须在前
@@ -270,7 +270,11 @@ test('产品信息表的预览列以业务字段为主，单据编号退到最�
   assert.equal(resolvePreviewOwnerKey(keys), '编辑人')
   // 单据编号不能在首位（它可能是 YJ-QR-152 这类固定表单编号）
   assert.notEqual(keys[0], '单据编号', '单据编号不能当第一列')
-  assert.equal(keys[keys.length - 1], '单据编号', '单据编号退到最后一列（仍保留，便于对账）')
+  assert.deepEqual(keys.slice(-3), ['单据编号', '单据状态', 'BOM审核状态'])
+  assert.deepEqual(cols.slice(-2).map(c => c.kind), ['status', 'bom'])
+  assert.equal(cols.at(-1).label, 'BOM状态')
+  assert.ok(cols.at(-1).width < cols.at(-2).width)
+  assert.equal(previewColumnsOf('RD_APPROVAL').some(c => c.kind === 'bom'), false)
 })
 
 const application = {

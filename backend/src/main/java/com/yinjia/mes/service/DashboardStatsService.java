@@ -57,7 +57,14 @@ public class DashboardStatsService {
      */
     public Map<String, Object> stats(String from, String to) {
         Range r = Range.of(from, to);
+        try (var trace = new PortalReadTrace("dashboard", "charts")) {
+            return loadStats(r, trace);
+        }
+    }
+
+    private Map<String, Object> loadStats(Range r, PortalReadTrace trace) {
         var snapshot = charts.load(r, () -> publicCharts(r));
+        trace.next("approvalTasks");
         // 权限由入口每次检查，用户待办绝不放进共享对象。等图表取完再读，避免慢查询期间审批已变化。
         var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
         var tasks = messages.approvalTasks(auth == null ? null : auth.getName());
@@ -66,6 +73,7 @@ public class DashboardStatsService {
         kpis.put("approvePending", tasks.size());
         out.put("kpis", kpis);
         out.put("todos", todos(tasks));
+        trace.next("latest");
         out.put("latest", latestActivities(r));
         return out;
     }

@@ -8,13 +8,8 @@
  *     **去掉「供应商名称」**、**「数  量」改成「重  量」**;
  *     二维码内容 = `物料编码|批次号|重量`。
  *
- * 【与扫码端的契约(最容易踩的一条)】
- *   现场三种码并存,都要能扫:
- *     ① 物料编码
- *     ② 物料编码|批次号|数量
- *     ③ 物料编码|批次号|重量(本标签出的就是这一种)
- *   ⇒ 码制必须落在 {@code business/scanPick.parseBarcode} 认得的形态里(第 3 段 = 正数);
- *     多一段会被判 `too-many` 直接拒掉 —— 这条有单测钉着(semiLabel.test.js)。
+ * 新袋码由服务端在重量后附加 |B复称流水号。首打和补打都原样使用保存的码，
+ * 由半成品领料专用解析器和灌料接口核对。旧件缺码才使用下面的三段兜底。
  */
 
 /** 纸面大标题(不印在纸上,只作打印任务名/文件名) */
@@ -27,8 +22,14 @@ export const LABEL_TITLE = '半成品标签'
  */
 export const LABEL_SIZE = Object.freeze({ w: 75, h: 100 })
 
+// 旧两段码的批号也可能是 B123，不能只判断末段。
+export function isBagCode(raw) {
+  const text = String(raw ?? '').trim()
+  return text.length <= 120 && /^[^|\r\n]{1,60}\|[^|\r\n]{1,60}\|\d+(?:\.\d+)?\|B[1-9]\d*$/.test(text)
+}
+
 /**
- * 标签二维码内容 = `物料编码|批次号|重量`。
+ * 历史标签二维码内容 = `物料编码|批次号|重量`。
  *
  * ⚠ 三段制**必须与扫码端同构**(`scanPick.parseBarcode` 第 ② 种形态,第 3 段要能被 Number 解析成正数)。
  *  - 批次为空 ⇒ 中间段留空(`编码||重量`),扫码端照样拆成 3 段(code/batch=''/qty);
@@ -108,6 +109,10 @@ export function buildLabel(piece, doc, opt = {}) {
   const at = String(opt.at ?? '').trim()
   const woNo = String(d.工单号 ?? '').trim()
   const woLine = Number(d.工单行号) || 0
+  const qr = String(p.二维码内容 ?? '').trim() || qrTextOf(code, batch, weight)
+  const count = Number(d.件数 || d.明细?.length)
+  const bag = isBagCode(qr) && p.序号 > 0 && p.序号 <= count
+    ? `${p.序号}/${count}` : ''
   return {
     标题: LABEL_TITLE,
     序号: Number(p.序号) || 0,
@@ -126,9 +131,15 @@ export function buildLabel(piece, doc, opt = {}) {
     工单号: woNo,
     工单行号: woLine,
     混料单号: String(d.混料单号 ?? d.单据编号 ?? '').trim(),
-    二维码内容: String(p.二维码内容 ?? '').trim() || qrTextOf(code, batch, weight),
+    袋号: bag,
+    二维码内容: qr,
     二维码图: String(opt.qrImage ?? ''),
   }
+}
+
+// 复用打印代理已有的混料编号栏，避免增加第八行或要求工位升级。单号和批次数据保持原值。
+export function labelMixNo(label) {
+  return label.袋号 ? `${label.混料单号}  [${label.袋号}]` : label.混料单号
 }
 
 /** HTML 转义(名称/批次都来自现场数据,不转义会被 `<` 这类字符打断排版) */
@@ -180,7 +191,7 @@ export function semiLabelHtml(labels, size = {}) {
   // 七行文案(2026-12-07 用户口径:「第一个是混料编号,第二个才是工单号#行号,剩下的信息不变」)。
   // 「重　　量」用全角空格对齐(与样张「数　　量」同一写法)。
   const rowsOf = (l) => ([
-    ['混料编号', l.混料单号],
+    ['混料编号', labelMixNo(l)],
     ['工 单 号', l.工单号 ? (l.工单行号 > 0 ? `${l.工单号}#${l.工单行号}` : l.工单号) : l.订单编号],
     ['物料编码', l.物料编码],
     ['物料规格', l.物料规格],

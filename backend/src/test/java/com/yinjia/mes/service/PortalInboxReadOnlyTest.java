@@ -19,16 +19,38 @@ public final class PortalInboxReadOnlyTest {
                 var registry = new PanelRegistry(jdbc);
                 var access = new PanelPermissionService(jdbc, registry);
                 var mail = new MessageService(jdbc, registry);
-                var portal = new PortalNotificationService(jdbc, registry, new DevTaskService(jdbc, registry), mail, access);
+                var dev = new DevTaskService(jdbc, registry);
+                var portal = new PortalNotificationService(jdbc, registry, dev, mail, access);
+                var session = new SupplierPortalService(jdbc, null, null);
                 var users = jdbc.queryForList("SELECT username FROM yj_user WHERE ISNULL(enabled,1)=1"
                         + " AND ISNULL(asp_cancel,'N')<>'Y'", String.class);
                 if (users.isEmpty()) throw new AssertionError("没有可验证的本机账号");
                 var voided = Set.copyOf(jdbc.queryForList("SELECT 单据编号 FROM rd_approval WHERE asp_cancel='Y'", String.class));
                 int total = 0;
                 for (String name : users) {
+                    if (session.supplierCodeOf(name) != null || AuthService.internalAccount(jdbc,name,false) == null)
+                        throw new AssertionError("启用的本地内部账号未通过会话核验");
                     var badge = portal.badge(name);
                     for (String type : List.of("todo", "alarm", "dev")) {
                         var rows = portal.list(name, type);
+                        if ("dev".equals(type)) {
+                            var panels = access.isAdmin(name) ? DevTaskService.devPanelCodes() : access.visiblePanels(name);
+                            var expected = new java.util.ArrayList<String>();
+                            for (String panel : DevTaskService.devPanelCodes()) {
+                                if (!panels.contains(panel)) continue;
+                                // 改动前逐产品的查询作为对照，核实分页、重复分派、已作废及炭棒归属规则。
+                                var assigned = jdbc.queryForList("SELECT DISTINCT 产品编号,产品名称,源单据号,下发人,下发时间"
+                                        + " FROM rd_dev_task WHERE 目标面板=? AND 负责人=? AND ISNULL(asp_cancel,'N')<>'Y'"
+                                        + " ORDER BY 下发时间 DESC", panel, name);
+                                for (var record : assigned) {
+                                    if (expected.size() >= 100) break;
+                                    String code = String.valueOf(record.get("产品编号"));
+                                    if (DevTaskService.STATUS_NONE.equals(dev.statusOf(code, panel))) expected.add(panel + ":" + code);
+                                }
+                            }
+                            var actual = rows.stream().map(r -> r.get("panelCode") + ":" + r.get("productCode")).toList();
+                            if (!expected.equals(actual)) throw new AssertionError("研发角标按产品逐项对照不符");
+                        }
                         if (badge.get(type) != rows.size()) throw new AssertionError(type + " 角标与明细不一致");
                         for (var row : rows) {
                             String panel = (String) row.get("panelCode");

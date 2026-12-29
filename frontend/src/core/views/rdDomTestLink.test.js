@@ -174,10 +174,12 @@ test('④d 切回缓存的记录表只精确取单一次，不被第二个查询
   }
   const start = list.indexOf('let switchFrameToken =')
   const declarations = list.slice(start, list.indexOf('watch(', start))
-  const switched = list.slice(list.indexOf('const tok = ++switchFrameToken'), list.indexOf('let lastDocJumpAt')).trim()
-  const docWatch = list.slice(list.indexOf('// 同一面板内跳另一张单据'), list.indexOf('// 同面板的外部 focus'))
+  const switched = list.slice(list.indexOf('const tok = ++switchFrameToken'), list.indexOf('function setDocTarget(')).trim()
+  const watchStart = list.search(/watch\(\s*\(\) => isFrontPage\(\) \? route\.query\.docNo/)
+  assert.ok(watchStart >= 0)
+  const docWatch = list.slice(watchStart, list.indexOf('async function consumeFocusQuery('))
   const [select, jump] = new Function(...Object.keys(state),
-    declarations + '\nlet jump, lastDocJumpAt = 0; const watch = (_, fn) => { jump = fn }\n'
+    declarations + '\nlet jump; const watch = (_, fn) => { jump = fn }\n'
     + docWatch + '\nreturn [async code => {\n' + switched.slice(0, -1) + ', jump]')(...Object.values(state))
   const pending = select(code)
   jump(route.query.docNo)

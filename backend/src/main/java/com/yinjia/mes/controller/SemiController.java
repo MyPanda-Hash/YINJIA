@@ -34,11 +34,11 @@ import java.util.Map;
  *   GET  /api/px/semi/print/doc      一张单:混料抬头 + 已称的件
  *   POST /api/px/semi/print/append   追加一秤净重
  *   POST /api/px/semi/print/undoLast 撤回未提交的最后一秤
- *   POST /api/px/semi/print/weigh    称重提交(这一单唯一一件成品;第二件拒绝)
- *   POST /api/px/semi/print/undo     撤回一件(未领走的才允许)
+ *   POST /api/px/semi/print/weigh    整锅提交，按复称顺序一秤一袋
+ *   POST /api/px/semi/print/undo     按当前件撤回整锅，任一件已领走或已灌料则禁止
  *   POST /api/px/semi/print/printed  记一次标签打印(件 asp_print + 1)
  *  半成品领料(页面码 SEMI_PICK;写词 pick)
- *   POST /api/px/semi/pick/scan      扫标签 → 这一件的身份(匹配不到也不拦)
+ *   POST /api/px/semi/pick/scan      扫标签 → 这一件的身份
  *   POST /api/px/semi/pick/submit    提交领走 → 生成一张领料记录(BLL…)
  *   GET  /api/px/semi/pick/today     今天的领料记录
  * </pre>
@@ -118,7 +118,7 @@ public class SemiController {
         return ApiResult.ok(print.undoLast(body, currentUser()));
     }
 
-    /** 校验末秤并累计本锅，最终只生成一件。 */
+    /** 校验末秤并累计本锅。传按袋打印=true 时使用返回明细逐袋打印。 */
     @PostMapping("/print/weigh")
     public ApiResult<Map<String, Object>> weigh(@RequestBody Map<String, Object> body) {
         perm.requireAnyPerm(PagePanelRegistry.SEMI_PRINT, "称重", PERM_WEIGH);
@@ -126,8 +126,7 @@ public class SemiController {
     }
 
     /**
-     * 重新过秤(称错重量):只删**还没被半成品领料领走**的那一件。
-     *
+     * 重新过秤：按当前有效件定位整锅，作废全部件及其复称流水。
      * @param body {行id}
      */
     @PostMapping("/print/undo")
@@ -162,11 +161,7 @@ public class SemiController {
     /**
      * 扫半成品标签 → 这一件的身份(重量/混料单号从半成品打印记录里带过来)。
      *
-     * <p>码里带的第 3 段数值(数量或重量)会用于**精确挑那一件**:同一批次打了多件时,
-     * 扫哪张标签就领哪一件;第 3 段没有/对不上则退回"同批次最早未领"。
-     *
-     * <p>匹配不到**不拦**:仍然回一份"可提交"的行,只是 `匹配=false`,由页面黄条提示。
-     *
+     * <p>新袋码按完整二维码匹配，旧标签沿用历史匹配规则。
      * @param body {编码, 批次号?, 重量?, 二维码内容?}  重量 = 码里第 3 段的数值
      */
     @PostMapping("/pick/scan")

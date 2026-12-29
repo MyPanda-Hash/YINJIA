@@ -40,13 +40,15 @@ public class FrameLabelService {
 
     private List<Map<String,Object>> matches(Scan input, boolean printing) {
         String qr = input.二维码内容() == null ? "" : input.二维码内容().trim();
+        boolean bag = SemiBagCode.valid(qr);
         if (input.工单号() == null || input.工单号().isBlank() || input.工单行号() <= 0
-                || qr.length() > 120 || !qr.matches("[^|]+\\|[^|]+\\|[0-9]+(?:\\.[0-9]+)?"))
+                || qr.length() > 120 || (!bag && !qr.matches("[^|]+\\|[^|]+\\|[0-9]+(?:\\.[0-9]+)?")))
             throw new IllegalArgumentException("请扫混料称重标识卡");
+        // 领料后仍可灌料。新标按完整袋码区分同重袋，确认时另核对扫码返回的半成品件 id。
         // 旧标的第二段是称重日，沿原件反查真实配料批次。同批同重量可能对应多锅，交给现场选印在卡上的 PL 号。
         var rows = jdbc.queryForList("""
                 SELECT s.id 半成品件id,s.混料单号,s.工单号,s.工单行号,s.产品编码,s.产品名称,s.规格型号,
-                       s.重量,s.领料单号,m.配料批次号
+                       s.重量,s.领料单号,m.配料批次号%s
                 FROM dbo.wo_semi_print s %s
                 JOIN dbo.plang p ON p.pl_no=s.工单号 AND p.pl_xc=s.工单行号 AND p.dm=s.产品编码
                 CROSS APPLY (
@@ -56,10 +58,11 @@ public class FrameLabelService {
                       AND l.标记='Y' AND ISNULL(l.asp_cancel,'N')<>'Y'
                     HAVING COUNT(DISTINCT NULLIF(TRIM(l.配料批次号),N''))=1
                 ) m
-                WHERE s.工单号=? AND s.工单行号=? AND s.二维码内容=? AND s.重量>0
+                WHERE s.工单号=? AND s.工单行号=? AND s.二维码内容%s=? AND s.重量>0
                   AND ISNULL(p.asp_cancel,'N')<>'Y' AND ISNULL(s.asp_cancel,'N')<>'Y'
                   AND (?=0 OR s.id=?) ORDER BY s.id DESC
-                """.formatted(printing ? "WITH (UPDLOCK,HOLDLOCK)" : ""),
+                """.formatted(bag ? ",s.序号 AS 袋号" : "", printing ? "WITH (UPDLOCK,HOLDLOCK)" : "",
+                        bag ? " COLLATE Latin1_General_100_BIN2" : ""),
                 input.工单号().trim(),input.工单行号(),qr,input.半成品件id(),input.半成品件id());
         if (rows.isEmpty()) throw new IllegalArgumentException("标识卡与工单行不符或没有有效的混料批次");
         return rows;

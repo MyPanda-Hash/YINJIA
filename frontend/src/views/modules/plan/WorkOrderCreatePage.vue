@@ -218,6 +218,7 @@ import { tt } from '@/i18n'
 // 直接 res.data.list 会拿到 0 行(RecipeCalcDialog/XsinterCalcDialog 同一套取数)
 import { invRowsOf } from '@/core/panel/invCarry.js'
 import { useUserStore } from '@/stores/user'
+import { useTabsStore } from '@/stores/tabs'
 import { canDo } from '@core/auth/panelAccess'
 import {
   KIND_NORMAL, KIND_TEMP, WORK_ORDER_PANEL,
@@ -230,6 +231,8 @@ const LIST_PATH = '/prod/plan/workOrderList'
 
 const route = useRoute()
 const router = useRouter()
+const tabs = useTabsStore()
+const ownPath = route.path
 // 页面级动作权限(与 WorkOrderList 同一词表):无 create 词 ⇒ 提示并回列表(后端同口径兜底)
 const user = useUserStore()
 
@@ -311,7 +314,7 @@ function routeLabel(r) {
 // ══════════════════════════════════════════════════════════════════════════════════
 
 /** 本实例当前初始化所对应的「地址栏目标」(仅这两项会影响本页初值) */
-const routeTarget = () => `${str(route.query.draftId)}|${str(route.query.kind)}`
+const routeTarget = (query = route.query) => `${str(query.draftId)}|${str(query.kind)}`
 /** 上一次 initPage 时的 routeTarget(keep-alive 切回来时据此判断要不要重载) */
 let loadedKey = ''
 /** 下一次激活时强制重开空白单(提交成功 / 用户确认放弃未保存修改) */
@@ -336,6 +339,7 @@ async function initPage() {
   draftSaving.value = false
   submitting.value = false
   const draftIdFromRoute = Number(route.query.draftId) || 0
+  const temporary = str(route.query.kind) === KIND_TEMP
   const tasks = [loadOptions(), loadRoutes()]
   if (draftIdFromRoute) tasks.push(loadDraft(draftIdFromRoute))
   try {
@@ -343,7 +347,7 @@ async function initPage() {
   } finally {
     loading.value = false
   }
-  if (!draftIdFromRoute && str(route.query.kind) === KIND_TEMP) kind.value = KIND_TEMP
+  if (!draftIdFromRoute && temporary) kind.value = KIND_TEMP
   // 草稿里没存工艺路线(或新单还没选产品)⇒ 取默认路线(只取已审核的,绝不预填未审核的)
   if (!str(form.value.工艺路线)) {
     form.value.工艺路线 = pickDefaultRoute({ routes: routes.value, fallback: options.value.默认工艺路线 })
@@ -581,6 +585,7 @@ async function saveDraft() {
     return
   }
   draftSaving.value = true
+  const sourceQuery = route.query
   try {
     const payload = buildDraftPayload(form.value, lines.value, kind.value, draftId.value)
     const res = await request.post('/px/workOrderList/draft/save', payload)
@@ -590,9 +595,11 @@ async function saveDraft() {
     savedAt.value = str(d.更新时间) || savedAt.value
     markSaved()
     // 新草稿要在地址栏留下 draftId:刷新/回退都不丢草稿上下文(之后点「新增」= 没 draftId ⇒ 重开空白单)
-    if (draftId.value && Number(route.query.draftId) !== draftId.value) {
-      await router.replace({ path: route.path, query: { ...route.query, draftId: String(draftId.value) } })
-      loadedKey = routeTarget()
+    if (draftId.value && Number(sourceQuery.draftId) !== draftId.value) {
+      const query = { ...sourceQuery, draftId: String(draftId.value) }
+      if (route.path === ownPath) await router.replace({ path: ownPath, query })
+      else tabs.sync({ path: ownPath, query })
+      loadedKey = routeTarget(query)
     }
     ElMessage.success(`${tt('草稿已保存')} ${draftNo.value}`.trim())
   } catch (e) {
@@ -634,6 +641,7 @@ async function submit() {
     ElMessage.success(`${tt('已新增生产工单')} ${工单号}`.trim())
     markSaved()
     needsReset = true                     // 本单已产出正式工单,再进本页应是一张空白单
+    tabs.close(ownPath)                    // 提交后原草稿地址不再可用
     leavingBySubmit = true
     try {
       await router.push({ path: LIST_PATH, query: 工单号 ? { keyword: 工单号 } : {} })
@@ -672,6 +680,7 @@ onBeforeRouteLeave(async () => {
     needsReset = true
     return true
   } catch {
+    if (route.path === ownPath) tabs.activateRoute(route) // 取消关闭时恢复页签和草稿地址
     return false
   }
 })

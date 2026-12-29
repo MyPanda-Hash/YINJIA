@@ -98,7 +98,23 @@ export const useTabsStore = defineStore('tabs', {
       }
       this.active = path
     },
-    // 路由变化时同步活动页签的 query/标题——保证切换页签回来能恢复（含 ?code= 单据参数，修复「生单后切换单据数据丢失」）
+    // 直接从地址进入的表单、单据和工单草稿可能没有对应菜单，也要能从页签返回。
+    activateRoute(route, menu) {
+      const { path, query, meta } = route
+      this.setActive(path)
+      if (this.tabs.some(t => t.path === path)) return
+      if (menu) this.open({ ...menu, query })
+      else if (meta.code === 'workOrderCreate' || (path.startsWith('/panelx/') && route.params.panelCode)) {
+        this.open({ path, title: meta.title || route.params.panelCode, query })
+      }
+    },
+    locationFor(path) {
+      const tab = this.tabs.find(t => t.path === path)
+      const query = { ...tab?.query }
+      // 即使在首次加载完成前切走，返回也不能重放新增指令。
+      if (path.startsWith('/panelx/list/')) delete query.new
+      return { path, query }
+    },
     sync(route) {
       // 只同步查询参数（如 ?code=单据号），不覆盖标题——标题由打开方设置（如 生产加工单-MO-xxx）
       const t = this.tabs.find((x) => x.path === route.path)

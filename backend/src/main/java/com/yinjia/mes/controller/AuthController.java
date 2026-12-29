@@ -4,6 +4,7 @@ import com.yinjia.mes.config.ApiLogFilter;
 import com.yinjia.mes.config.DataSourceRouter;
 import com.yinjia.mes.config.JwtUtil;
 import com.yinjia.mes.dto.ApiResult;
+import com.yinjia.mes.service.AuthService;
 import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.PagePanelRegistry;
 import com.yinjia.mes.service.QueryService;
@@ -20,7 +21,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.servlet.http.HttpServletRequest;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -72,12 +72,11 @@ public class AuthController {
         }
         DataSourceRouter.use(factory);
         try {
-            List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT username, password_hash, real_name, is_admin, role_id FROM yj_user WHERE username = ?", username);
+            Map<String, Object> u = AuthService.internalAccount(jdbc, username, true);
             // 供应商账号(2026-10-25 用户口径「供应商配置的账号不属于用户账号,单独一个表吧」):
             //   yj_user 里查不到时**再查 yj_supplier_account**(口令就存在那张表),校验通过直接签令牌返回。
             //   两边不会同名 —— 新建供应商账号时会拒绝与内部账号重名,所以这个先后顺序不产生歧义。
-            if (rows.isEmpty()) {
+            if (u == null) {
                 Map<String, Object> s = supplierPortal.authenticate(username, password);
                 if (s == null) throw new IllegalStateException("用户名或密码错误");
                 String supName = String.valueOf(s.get("username"));
@@ -88,13 +87,12 @@ public class AuthController {
                 out.put("user", supplierSession(s, factory));
                 return ApiResult.ok(out);
             }
-            if (!encoder.matches(password, String.valueOf(rows.get(0).get("password_hash")))) {
+            if (!encoder.matches(password, String.valueOf(u.get("password_hash")))) {
                 throw new IllegalStateException("用户名或密码错误");
             }
             // 过渡期收口:存量 BCrypt 哈希在登录成功时顺手升级成自写格式(
             // BCrypt 不可逆、拿不到明文,只能借"用户自己带明文来登录"这一次机会换掉)
-            upgradeStoredHashIfNeeded(username, password, String.valueOf(rows.get(0).get("password_hash")));
-            Map<String, Object> u = rows.get(0);
+            upgradeStoredHashIfNeeded(username, password, String.valueOf(u.get("password_hash")));
             // 2026-10-24:用户名按库里存的原文对齐(SQL Server 库排序规则不区分大小写,`WHERE username = ?`
             // 可能命中大小写不同的行;下游 SupplierPortalService 按 username 查归属表,必须用原文)
             final String loginName = String.valueOf(u.get("username"));
@@ -109,58 +107,10 @@ public class AuthController {
             user.put("isAdmin", admin);
             user.put("roles", rolesOf(u.get("role_id")));
             user.put("factory", factory);
-            // 供应商门户(2026-10-24 / 2026-10-25 独立成表后):
-            //   供应商账号**不再来自 yj_user** —— 上面 rows 为空时已由 supplierPortal.authenticate 分支返回,
-            //   走到这里的一定是内部账号,权限按角色正常下发,不做任何降权。
-            //   真闸门在 SupplierPortalGuardFilter:供应商会话的 /api 只放行门户接口。
-            user.put("visiblePanels", visiblePanelsOf(admin, u.get("role_id")));
-            // 审批权限面板:管理员=全部;普通用户=角色勾了审批(yj_role_panel.can_approve)的面板
             user.put("approvePanels", approvePanelsOf(admin, u.get("role_id")));
-            // 自定义字段配置权限面板(2026-10-09):管理员=全部;普通用户=角色勾了「自定义字段」的面板。
-            // 前端据此决定「字段管理 / 自定义字段」入口显不显示;真闸门在服务端
-            // PanelPermissionService.requireFieldConfig(同词 = field)。
-            user.put("fieldPanels", panelsWithPerm(admin, u.get("role_id"), "field"));
-            // 库存预警数量配置权限面板(2026-10-15,同 field 机制):管理员=全部;普通用户=角色勾了「预警配置」的面板。
-            // 前端据此决定「预警数量」编辑入口显不显示;真闸门在服务端
-            // PanelPermissionService.requireWarnConfig(同词 = warn)。
-            user.put("warnPanels", panelsWithPerm(admin, u.get("role_id"), "warn"));
-            // 「可见全部单据」权限面板(2026-11-11 样品申请单):管理员=全部;其余=角色勾了 view_all 的面板。
-            // 用户口径「刘磊账号需要看到全部外部开发样品单信息」(刘磊是文件负责人、非管理员)。
-            // 真闸门在 QueryService.queryDocs / loadOneDoc(同词),前端只用它决定"是否提示本人范围"。
-            user.put("viewAllPanels", panelsWithPerm(admin, u.get("role_id"), "view_all"));
-            // 本人自审权限面板(2026-10-28):管理员=全部;普通用户=角色勾了「本人自审」的面板。
-            // 前端据此把「审批通过」对提交人本人放开;真闸门 ButtonService.canSelfAudit(同词)。
             user.put("selfAuditPanels", selfAuditPanelsFull(admin, u.get("role_id"), loginName));
-            // 单据面板权限词（2026-11-17 修「规格书批准按钮不见了」）：
-            //   pagePerms 只覆盖 PagePanelRegistry 的**页面级虚拟面板**（看板/流程管控那批），
-            //   真实单据面板（RD_SPEC_DOC 等）从来不在里面 —— 而 ProductDocListSheet 的
-            //   canApprove() 读的正是 pagePerms.RD_SPEC_DOC ⇒ 恒 undefined ⇒ 非管理员永远
-            //   看不到那颗「批准」按钮（哪怕库里已勾了 specapprove 词）。
-            //   这里补一张**角色已授权面板**的 code → perms 全表；管理员给 "*"。
-            //   只读下发、不改任何闸门：真闸门仍是 PanelPermissionService（服务端逐词判定）。
             user.put("panelPerms", panelPermsOf(admin, u.get("role_id")));
-            // 页面级面板权限词(2026-10-16):订单结转/快速排产/工单排产/生产工单四个**看板页面**不是
-            // 单据面板,按钮不能走面板元数据(yj_button)—— 由本表下发 code → perms csv,前端 canDo 判显隐;
-            // 真闸门在服务端 PanelPermissionService.requirePanelView/requireButton(同一份 yj_role_panel.perms)。
-            user.put("pagePerms", pagePermsOf(admin, u.get("role_id")));
-            // 供应商权限配置入口(2026-10-25 用户口径「不只是管理员可以来配置,需要能够通过组织架构
-            //   添加可以配置的账号」):管理员 ∪ 角色持有 SUPPLIER_ACCOUNT 的 supplier 词。
-            //   前端据此显隐菜单/页签;真闸门是 SupplierPortalService.requireAccountConfig(同一句判定)。
-            boolean canConfigSupplier = !admin && canConfigSupplierAccount(u.get("role_id"));
-            if (canConfigSupplier) {
-                // 让前端能看见并进入该页:页面级权限补上「可见」+ supplier 词,导航里才留得住这一条
-                Object raw = user.get("pagePerms");
-                if (raw instanceof Map<?, ?> m) {
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> pagePerms = (Map<String, Object>) m;
-                    pagePerms.put(PagePanelRegistry.SUPPLIER_ACCOUNT, "view,supplier");
-                }
-                @SuppressWarnings("unchecked")
-                List<Object> vis = user.get("visiblePanels") instanceof List<?> l ? new ArrayList<>(l) : new ArrayList<>();
-                vis.add(PagePanelRegistry.SUPPLIER_ACCOUNT);
-                user.put("visiblePanels", vis);
-            }
-            user.put("canConfigSupplierAccount", admin || canConfigSupplier);
+            AuthService.applyPanelVisibility(user, admin);
             Map<String, Object> out = new HashMap<>();
             out.put("token", jwtUtil.generate(loginName, factory));
             out.put("user", user);
@@ -180,12 +130,14 @@ public class AuthController {
         out.put("approvePanels", user.get("approvePanels"));
         out.put("fieldPanels", user.get("fieldPanels"));
         out.put("warnPanels", user.get("warnPanels"));
+        out.put("viewAllPanels", user.get("viewAllPanels"));
         out.put("selfAuditPanels", user.get("selfAuditPanels"));
         // 单据面板权限词（2026-11-17）：这里必须一起下发，否则前端 refreshPerms()
         // 会把 panelPerms 丢掉 —— 用户点一次「刷新权限」，产品文件列表的「批准」按钮就又没了。
         out.put("panelPerms", user.get("panelPerms"));
         out.put("pagePerms", user.get("pagePerms"));
         out.put("supplierCode", user.get("supplierCode"));
+        out.put("supplierName", user.get("supplierName"));
         out.put("supplierPanelPerms", user.get("supplierPanelPerms"));
         out.put("canConfigSupplierAccount", user.get("canConfigSupplierAccount"));
         return ApiResult.ok(out);
@@ -284,6 +236,9 @@ public class AuthController {
         user.put("approvePanels", List.of());
         user.put("fieldPanels", List.of());
         user.put("warnPanels", List.of());
+        user.put("viewAllPanels", List.of());
+        user.put("selfAuditPanels", List.of());
+        user.put("panelPerms", Map.of());
         user.put("canConfigSupplierAccount", false);
         return user;
     }
@@ -292,9 +247,8 @@ public class AuthController {
         String username = SecurityContextHolder.getContext().getAuthentication() == null ? null
                 : SecurityContextHolder.getContext().getAuthentication().getName();
         if (username == null) throw new IllegalStateException("未登录");
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT username, real_name, is_admin, role_id FROM yj_user WHERE username = ?", username);
-        if (rows.isEmpty()) {
+        Map<String, Object> u = AuthService.internalAccount(jdbc, username, false);
+        if (u == null) {
             // 供应商账号(2026-10-25 独立成表):不在 yj_user ⇒ 到本表取,并按供应商会话下发权限。
             // 与 {@link #login} 同源(共用 supplierSession),否则"刷新一次页面权限就回来了"。
             Map<String, Object> s = supplierAccountRow(username);
@@ -304,7 +258,6 @@ public class AuthController {
             }
             return supplierSession(s, DataSourceRouter.current());
         }
-        Map<String, Object> u = rows.get(0);
         boolean admin = "Y".equals(u.get("is_admin"));
         Map<String, Object> user = new HashMap<>();
         user.put("userName", u.get("username"));
@@ -316,44 +269,11 @@ public class AuthController {
         // 2026-09-22 补:原先这里不含 factory,前端启动时用本响应覆盖 mes_user,
         // 会把登录时带进来的 factory 抹掉,顶栏账套名只能靠可能陈旧的 localStorage 缓存 —— 又是"显示与实查不一致"的老坑。
         user.put("factory", DataSourceRouter.current());
-        user.put("visiblePanels", visiblePanelsOf(admin, u.get("role_id")));
         user.put("approvePanels", approvePanelsOf(admin, u.get("role_id")));
-        user.put("fieldPanels", panelsWithPerm(admin, u.get("role_id"), "field"));
-        user.put("warnPanels", panelsWithPerm(admin, u.get("role_id"), "warn"));
-        // 本人自审(2026-10-28):管理员=全部;普通用户 = 角色勾了「本人自审」的面板 ∪「我是唯一审批人」的面板。
-        // 前端据此把「审批通过」对**提交人本人**放开(展示层);真闸门在 ButtonService.canSelfAudit(同一判据)。
         user.put("selfAuditPanels", selfAuditPanelsFull(admin, u.get("role_id"), username));
-        // 单据面板权限词（同 login()：pagePerms 不含真实单据面板，见 panelPermsOf 注释）
         user.put("panelPerms", panelPermsOf(admin, u.get("role_id")));
-        user.put("pagePerms", pagePermsOf(admin, u.get("role_id")));
-        // 供应商权限配置(2026-10-25):与 {@link #login} 同源下发,否则刷新页面后入口又消失
-        boolean canConfigSupplier = !admin && canConfigSupplierAccount(u.get("role_id"));
-        if (canConfigSupplier) {
-            Object raw = user.get("pagePerms");
-            if (raw instanceof Map<?, ?> m) {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> pagePerms = (Map<String, Object>) m;
-                pagePerms.put(PagePanelRegistry.SUPPLIER_ACCOUNT, "view,supplier");
-            }
-            @SuppressWarnings("unchecked")
-            List<Object> vis = user.get("visiblePanels") instanceof List<?> l ? new ArrayList<>(l) : new ArrayList<>();
-            vis.add(PagePanelRegistry.SUPPLIER_ACCOUNT);
-            user.put("visiblePanels", vis);
-        }
-        user.put("canConfigSupplierAccount", admin || canConfigSupplier);
+        AuthService.applyPanelVisibility(user, admin);
         return user;
-    }
-
-    /**
-     * 该角色是否持有「供应商权限配置 · 配置供应商账号」词(2026-10-25)。
-     * 判定 = yj_role_panel 里 SUPPLIER_ACCOUNT 这一行的 perms 含 `supplier`(逐词精确匹配,
-     * 不用 LIKE '%supplier%' 免得将来出现同前缀词被误命中);与
-     * SupplierPortalService.requireAccountConfig() 的真闸门**同一口径**。
-     */
-    private boolean canConfigSupplierAccount(Object roleId) {
-        if (roleId == null) return false;
-        return panelsWithPerm(false, roleId, SupplierPortalService.PERM_SUPPLIER_ACCOUNT)
-                .contains(PagePanelRegistry.SUPPLIER_ACCOUNT);
     }
 
     /** 角色名(2026-10-18 补)。顶栏「账号信息」弹窗与新的系统管理平台入口页都显示「角色」,
@@ -363,13 +283,6 @@ public class AuthController {
     private List<String> rolesOf(Object roleId) {
         if (roleId == null) return List.of();
         return jdbc.query("SELECT role_name FROM yj_role WHERE id = ?", (rs, i) -> rs.getString(1), roleId);
-    }
-
-    /** 可见面板(角色口径):管理员=全部("*");普通用户=yj_role_panel 中勾了可见(view)的面板码。
-     *  前端 filterMenuTree 据此保留面板叶子,分组节点在子项全不可见时隐藏(= 有可见面板才显示模块)。 */
-    private List<String> visiblePanelsOf(boolean admin, Object roleId) {
-        // view_all 是已授权面板内的数据范围，不能单独授予面板可见性。
-        return panelsWithPerm(admin, roleId, "view");
     }
 
     /** 审批权限面板:管理员=全部;普通用户=角色勾了审批(面板权限含 audit → can_approve='Y')的面板码 */
@@ -436,15 +349,9 @@ public class AuthController {
     }
 
     /**
-     * 页面级虚拟面板的权限词表(2026-10-16):code → perms csv,只含
-     * {@link PagePanelRegistry} 登记的四个看板页面(不把整张权限矩阵发给前端)。
-     * 管理员 = 每个页面面板都给 `*`(通配"全部动作",与 fieldPanels 的 admin 口径一致)。
-     * 未授权的页面给空串(前端按"拿不到权限 = 不放行"处理,宁可看不到按钮也别点出 403)。
-     */
-    /**
      * 角色已授权的**单据面板**权限词：panel_code → perms csv。
      *
-     * <p>为什么另开一个方法（2026-11-17）：{@link #pagePermsOf} 只遍历
+     * <p>为什么另开一个方法（2026-11-17）：pagePerms 只遍历
      * {@code PagePanelRegistry.codes()}（页面级虚拟面板：我的桌面/订单结转/快速排产/流程管控…），
      * 真实单据面板（RD_SPEC_DOC / QC_FIRST_INSP …）**一个都不在里面**。
      * 而产品文件列表的「批准」按钮按 {@code pagePerms.RD_SPEC_DOC} 判显隐 ⇒ 恒为空 ⇒
@@ -466,22 +373,6 @@ public class AuthController {
                 "SELECT panel_code, perms FROM yj_role_panel WHERE role_id = ?", roleId)) {
             Object perms = r.get("perms");
             out.put(String.valueOf(r.get("panel_code")), perms == null ? "" : String.valueOf(perms));
-        }
-        return out;
-    }
-
-    private Map<String, Object> pagePermsOf(boolean admin, Object roleId) {
-        Map<String, String> granted = new HashMap<>();
-        if (!admin && roleId != null) {
-            for (Map<String, Object> r : jdbc.queryForList(
-                    "SELECT panel_code, perms FROM yj_role_panel WHERE role_id = ?", roleId)) {
-                Object perms = r.get("perms");
-                granted.put(String.valueOf(r.get("panel_code")), perms == null ? "" : String.valueOf(perms));
-            }
-        }
-        Map<String, Object> out = new LinkedHashMap<>();
-        for (String code : PagePanelRegistry.codes()) {
-            out.put(code, admin ? "*" : granted.getOrDefault(code, ""));
         }
         return out;
     }

@@ -6,6 +6,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.core.annotation.Order;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -35,7 +36,7 @@ import java.nio.charset.StandardCharsets;
  * (PxController/ReportController/StockController/… 几十个控制器,将来还会加新的),
  * 逐个加判断必然漏;这里按"身份"一刀切,新增的接口**默认对供应商不可见**,不需要回头登记。
  *
- * <p>性能:每个已认证请求多一次主键唯一索引查询(约几十微秒)。换来的是**停用/改绑立即生效**
+ * <p>性能:每个需要认证的请求一次查询，同时验证内部和供应商账号。停用/改绑立即生效
  * —— 不必等令牌过期,也不必维护一份会长歪的缓存。
  *
  * <p>顺序:`@Order(0)` 使其排在 Spring Security 过滤器链(默认 -100 区间之后)之前被注册;
@@ -61,7 +62,8 @@ public class SupplierPortalGuardFilter extends OncePerRequestFilter {
             return;
         }
         var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || auth.getName() == null || auth.getName().isBlank()) {
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken
+                || "OPTIONS".equals(request.getMethod()) || PUBLIC_PATHS.contains(path)) {
             chain.doFilter(request, response);   // 未登录:交给 SecurityConfig 的 permitAll / 401 规则
             return;
         }
@@ -69,8 +71,12 @@ public class SupplierPortalGuardFilter extends OncePerRequestFilter {
         try {
             supplierCode = portal.supplierCodeOf(auth.getName());
         } catch (RuntimeException e) {
-            // supplierCodeOf 自身已吞异常;这里兜底:库不可用不能把全员打成 500,照常放行(= 不误伤内部账号)
-            chain.doFilter(request, response);
+            logger.warn("账号状态查询失败 " + DiagnosticLog.trace(e));
+            deny(response, 503, 503, "服务暂时不可用");
+            return;
+        }
+        if ("".equals(supplierCode)) {
+            deny(response, 401, 401, "账号已停用或不存在");
             return;
         }
         if (supplierCode == null) {
@@ -81,10 +87,13 @@ public class SupplierPortalGuardFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        deny(response, supplierCode.isEmpty()
-                ? "供应商账号已停用,请联系采购部"
-                : "供应商账号仅可使用「供应商采购打印」,无其它权限");
+        deny(response, 200, 403, "供应商账号仅可使用「供应商采购打印」,无其它权限");
     }
+
+    // 与 SecurityConfig 的公开接口一致。工厂选择、重登和网关上报不依赖旧账号状态。
+    private static final java.util.Set<String> PUBLIC_PATHS = java.util.Set.of(
+            "/api/auth/login", "/api/base/factory/list", "/api/locale/list", "/api/locale/dict",
+            "/api/dc/ingest", "/api/dc/ingest/text", "/api/dc/heartbeat");
 
     /** 供应商会话唯一放行清单(全是只读/自身接口,永不含写接口) */
     private static boolean allowed(String path, jakarta.servlet.http.HttpServletRequest request) {
@@ -150,12 +159,12 @@ public class SupplierPortalGuardFilter extends OncePerRequestFilter {
      * 403 走项目既定形状(HTTP 200 + body code 403,见 GlobalExceptionHandler)——前端
      * request.js 据此提示而不是整页登出(登出会让供应商以为"账号坏了")。
      */
-    private static void deny(HttpServletResponse response, String message) throws IOException {
-        ApiLogFilter.result(403);
-        response.setStatus(HttpServletResponse.SC_OK);
+    private static void deny(HttpServletResponse response, int status, int code, String message) throws IOException {
+        ApiLogFilter.result(code);
+        response.setStatus(status);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setContentType("application/json;charset=UTF-8");
-        String body = "{\"code\":403,\"message\":\"" + message.replace("\"", "\\\"") + "\",\"data\":null}";
+        String body = "{\"code\":" + code + ",\"message\":\"" + message.replace("\"", "\\\"") + "\",\"data\":null}";
         response.getWriter().write(body);
     }
 }

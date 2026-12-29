@@ -757,12 +757,17 @@ function onUserSel(rows) {
 }
 const batchRoleVisible = ref(false)
 const batchRoleId = ref(null)
+// 登录仅区分 user/admin。角色调整完成后重新取本人的实际权限，刷新失败不重复提交。
+function refreshPermissions() {
+  return user.permissionsChanged().catch(() => ElMessage.warning(tt('刷新失败')))
+}
 async function applyBatchRole() {
   try {
-    await request.post('/sys/user/batch-role', { userIds: userSel.value.map((u) => u.id), roleId: batchRoleId.value })
+    unwrapStrict(await request.post('/sys/user/batch-role', { userIds: userSel.value.map((u) => u.id), roleId: batchRoleId.value }))
     ElMessage.success(`${tt('已为')} ${userSel.value.length} ${tt('个用户分配角色')}`)
     batchRoleVisible.value = false
     batchRoleId.value = null
+    await refreshPermissions()
     await loadUsers()
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || tt('批量分配失败'))
@@ -931,8 +936,9 @@ async function delUser(row) {
     return
   }
   try {
-    await request.delete('/sys/user/' + row.id)
+    unwrapStrict(await request.delete('/sys/user/' + row.id))
     ElMessage.success(tt('账号已删除'))
+    await refreshPermissions()
     if (editingUser.value && editingUser.value.id === row.id) editingUser.value = null
     userSel.value = []
     await loadUsers()
@@ -975,6 +981,7 @@ async function saveUser() {
     unwrapStrict(await request.post('/sys/user/save', built.body))
     ElMessage.success(tt('用户已保存'))
     userVisible.value = false
+    await refreshPermissions()
     await loadUsers()
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || tt('保存失败'))
@@ -1012,8 +1019,9 @@ async function delRole(row) {
     return
   }
   try {
-    await request.delete('/sys/role/' + row.id)
+    unwrapStrict(await request.delete('/sys/role/' + row.id))
     ElMessage.success(tt('角色已删除'))
+    await refreshPermissions()
     if (selRole.value && selRole.value.id === row.id) {
       selRole.value = null
       panelRows.value = []
@@ -1080,7 +1088,7 @@ async function savePanels() {
       .map((p) => ({ panelCode: p.panelCode, perms: [...p.permsSet].join(',') }))
     unwrapStrict(await request.post('/sys/role/' + role.id + '/panels', { panels }))
     ElMessage.success(tt('面板权限已保存'))
-    if (role.roleCode === user.roleCode) await user.fetchPerms()
+    await refreshPermissions()
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || tt('保存失败'))
   } finally {

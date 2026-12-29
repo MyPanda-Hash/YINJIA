@@ -11,9 +11,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  qrTextOf, fmtWeight, pieceSummary, buildLabel, semiLabelHtml, LABEL_TITLE, LABEL_SIZE,
+  qrTextOf, fmtWeight, pieceSummary, buildLabel, labelMixNo, semiLabelHtml, LABEL_TITLE, LABEL_SIZE,
 } from './semiLabel.js'
 import { parseBarcode } from './scanPick.js'
+
+test('同锅逐袋标签按实重出纸，同重也分袋，旧批号 B123 不显示为袋号', () => {
+  const doc = { 混料单号: 'PL1', 产品编码: 'CB', 件数: 3, 件重合计: 46.8428 }
+  const labels = [15, 15, 16.8428].map((重量, i) => buildLabel({
+    序号: i + 1, 重量, 批次号: 'B123', 二维码内容: ['CB', 'B123', 重量, 'B' + (11 + i)].join('|'),
+  }, doc))
+  assert.notEqual(labels[0].二维码内容, labels[1].二维码内容)
+  assert.deepEqual(labels.map(labelMixNo), ['PL1  [1/3]', 'PL1  [2/3]', 'PL1  [3/3]'])
+  const html = semiLabelHtml(labels)
+  assert.equal(html.match(/class="rows"/g).length, 3)
+  assert.match(html, /16\.8428/)
+  assert.doesNotMatch(html, /46\.8428/)
+  for (const 二维码内容 of ['CB|B123', 'CB|B123|15']) {
+    assert.equal(labelMixNo(buildLabel({ 序号: 1, 重量: 15, 二维码内容 }, doc)), 'PL1')
+  }
+})
 
 test('标签码 = 编码|批次|重量,且能被扫码端原样解析回来', () => {
   assert.equal(qrTextOf('CB-001', 'SX-20261205', 1.5), 'CB-001|SX-20261205|1.5')

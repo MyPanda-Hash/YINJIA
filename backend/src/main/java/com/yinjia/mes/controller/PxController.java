@@ -593,15 +593,22 @@ public class PxController {
     /** 产品开发:产品信息表侧边栏按钮状态(是否已下发 / 能否分发责任人 / 二级审核人) */
     @GetMapping("/rdDev/buttonState")
     public ApiResult<Map<String, Object>> rdDevButtonState(@RequestParam String docNo) {
-        perm.requirePanelView("RD_PROD_INFO");
-        String productCode = productCodeOf(docNo);
-        Map<String, Object> out = new LinkedHashMap<>(devTaskService.buttonState(productCode));
-        // 2026-09-20 两级审批:分发责任人是**二级审核人的动作**,前端据此置灰/显示
-        out.put("canAssign", buttons.canAssignDev(docNo));
-        out.put("l2Approver", buttons.l2ApproverName(docNo));
-        out.put("isL2Approver", buttons.isL2Approver(docNo));
-        out.put("assigns", devTaskService.assignsOf(productCode));
-        return ApiResult.ok(out);
+        try (var trace = new com.yinjia.mes.service.PortalReadTrace("rdDev/buttonState", "view")) {
+            perm.requirePanelView("RD_PROD_INFO");
+            trace.next("product");
+            String productCode = productCodeOf(docNo);
+            trace.next("dispatch");
+            Map<String, Object> out = new LinkedHashMap<>(devTaskService.buttonState(productCode));
+            // 资格始终实时核对，慢请求日志仅输出各阶段耗时。
+            trace.next("canAssign");
+            out.put("canAssign", buttons.canAssignDev(docNo));
+            trace.next("l2");
+            out.put("l2Approver", buttons.l2ApproverName(docNo));
+            out.put("isL2Approver", buttons.isL2Approver(docNo));
+            trace.next("assignments");
+            out.put("assigns", devTaskService.assignsOf(productCode));
+            return ApiResult.ok(out);
+        }
     }
 
     /** 产品开发:四文件分工状态(分发责任人弹窗回显) */

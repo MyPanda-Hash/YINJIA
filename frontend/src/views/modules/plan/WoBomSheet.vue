@@ -69,7 +69,8 @@
 </template>
 
 <script setup>
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
+import { watchTabTarget } from '@core/panel/watchTabTarget'
 import { useRoute } from 'vue-router'
 import { Filter } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
@@ -119,11 +120,10 @@ function setLineFilter(values) {
 }
 
 let listId = 0
-watch([canBrowse, () => route.fullPath], ([allowed]) => {
-  if (route.meta.code !== 'woBomSheet') return
-  if (allowed) loadOrders()
+watchTabTarget(route, () => [canBrowse.value, filters.value], () => {
+  if (canBrowse.value) loadOrders()
   else { listId++; reset(); orders.value = []; pending.value = false }
-}, { immediate: true })
+})
 
 async function loadOrders() {
   const id = ++listId

@@ -224,16 +224,18 @@ export const PREVIEW_TABLE_COLUMNS = {
     { key: '单据状态', label: '状态', width: 108, kind: 'status' },
     { key: '单据编号', label: '单据编号', minWidth: 140 },
   ],
-  // 产品信息表：产品编号 / 产品名称 / 客户名称 才是识别字段；单据编号排最后（它可能是固定表单号）
+  // 产品搜索将整单和专项审批并排固定在跳转按钮前，分类树仍按整单状态统计。
   RD_PROD_INFO: [
-    { key: '产品编号', label: '产品编号', minWidth: 104 },
-    { key: '产品名称', label: '产品名称', minWidth: 156 },
-    { key: '客户名称', label: '客户名称', minWidth: 148 },
-    { key: '产品管控等级', label: '产品管控等级', width: 104 },
-    { key: '编辑人', label: '编辑人', width: 84 },
-    { key: '产品负责人', label: '产品负责人', width: 112 },
-    { key: '单据日期', label: '单据日期', width: 102 },
-    { key: '单据编号', label: '单据编号', minWidth: 140 },
+    { key: '产品编号', label: '产品编号', minWidth: 84 },
+    { key: '产品名称', label: '产品名称', minWidth: 118 },
+    { key: '客户名称', label: '客户名称', minWidth: 110 },
+    { key: '产品管控等级', label: '产品管控等级', width: 94 },
+    { key: '编辑人', label: '编辑人', minWidth: 78 },
+    { key: '产品负责人', label: '产品负责人', width: 88 },
+    { key: '单据日期', label: '单据日期', width: 92 },
+    { key: '单据编号', label: '单据编号', minWidth: 130 },
+    { key: '单据状态', label: '状态', width: 96, kind: 'status', fixed: 'right' },
+    { key: 'BOM审核状态', label: 'BOM状态', width: 82, kind: 'bom', fixed: 'right' },
   ],
 
   /* ── 2026-11-20：研发管理其余面板接入同一套全屏预览，列按各自真实字段登记 ──

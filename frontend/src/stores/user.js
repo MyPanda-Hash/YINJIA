@@ -1,15 +1,42 @@
-import { defineStore } from 'pinia'
-import { apiLogin, apiGetUserInfo } from '@/business/api'
+import { defineStore, getActivePinia } from 'pinia'
+import { apiLogin, apiGetUserInfo, apiGetPerms } from '@/business/api'
 import { pickCurrentFactory } from '@core/auth/factory'
+import { captureSession, captureStoredLogin, isCurrentSession, newGeneration, PERMISSIONS_KEY, SESSION_KEY } from '@core/auth/session'
 import { useTabsStore } from '@/stores/tabs'
 import { useMenuStore } from '@/stores/menu'
+
+function permissionsOf(user) {
+  const sorted = values => [...(values || [])].sort()
+  return JSON.stringify([
+    user.account, user.userInfo?.factory, user.roleCode, user.isAdmin, user.supplierCode, user.canConfigSupplierAccount,
+    ...[user.visiblePanels, user.approvePanels, user.fieldPanels, user.warnPanels,
+      user.viewAllPanels, user.selfAuditPanels].map(sorted),
+    ...[user.pagePerms, user.panelPerms, user.supplierPanelPerms].map(map => Object.entries(map).sort()),
+  ])
+}
+
+function requireProfile(data) {
+  // 旧版 API 封装也会返回 HTTP 200 的业务错误，不能把错误对象写进权限快照。
+  if (!data || !Array.isArray(data.visiblePanels) || (data.code && data.code !== 200)) {
+    throw new Error(data?.message || '刷新失败')
+  }
+}
 
 export const useUserStore = defineStore('user', {
   state: () => {
     let ui = null
-    try { ui = JSON.parse(localStorage.getItem('mes_user') || 'null') } catch {}
+    const token = localStorage.getItem('mes_token')
+    const loggedIn = token && token !== 'undefined'
+    if (loggedIn) {
+      try { ui = JSON.parse(localStorage.getItem('mes_user') || 'null') } catch {}
+    }
     return {
-      token: (() => { const t = localStorage.getItem('mes_token'); return t && t !== 'undefined' ? t : '' })(),
+      token: loggedIn ? token : '',
+      sessionGeneration: loggedIn ? localStorage.getItem(SESSION_KEY) || '' : '',
+      loginRequest: 0,
+      permissionRequest: 0,
+      permissionVersion: 0,
+      lastPermissionCheck: 0,
       userInfo: ui,
       factory: (() => { try { return JSON.parse(localStorage.getItem('mes_factory') || 'null') } catch { return null } })(),
       factories: [],
@@ -66,15 +93,26 @@ export const useUserStore = defineStore('user', {
   },
   actions: {
     async login(payload) {
+      if (this.token && !isCurrentSession(this)) throw new Error('登录失败')
+      const ticket = ++this.loginRequest
+      const unchanged = captureStoredLogin()
       const res = await apiLogin(payload)
+      if (!unchanged() || ticket !== this.loginRequest || !res?.token || !res?.user) throw new Error('登录失败')
+      requireProfile(res.user)
+      const generation = newGeneration()
       // 换账号或账套后重新取得菜单覆盖，避免继承上一会话隐藏的入口。
       useMenuStore().clear()
+      ++this.permissionRequest
+      this.sessionGeneration = generation
+      localStorage.setItem(SESSION_KEY, generation)
+      localStorage.setItem('mes_token', res.token)
       this.token = res.token
       this.userInfo = res.user
       this.applyPerms(res.user)
+      this.permissionVersion++
+      this.lastPermissionCheck = Date.now()
       const today = new Date().toISOString().slice(0, 10)
       this.loginDate = today
-      localStorage.setItem('mes_token', res.token)
       localStorage.setItem('mes_user', JSON.stringify(res.user))
       localStorage.setItem('mes_login_date', today)
       // 换账号必须清页签（2026-11-17 用户报障）：
@@ -116,41 +154,68 @@ export const useUserStore = defineStore('user', {
     },
     // 刷新权限（角色/面板配置变更后调用）
     async fetchPerms() {
-      const { apiGetPerms } = await import('@/business/api')
+      if (!isCurrentSession(this)) return
+      const current = captureSession(this, false)
+      const ticket = ++this.permissionRequest
       const p = await apiGetPerms()
-      if (!p) return
+      if (!current() || ticket !== this.permissionRequest) return
+      requireProfile(p)
+      const before = permissionsOf(this)
       this.roleCode = p.roleCode || ''
       this.isAdmin = !!p.isAdmin
       this.visiblePanels = Array.isArray(p.visiblePanels) ? p.visiblePanels : []
       this.approvePanels = Array.isArray(p.approvePanels) ? p.approvePanels : []
       this.fieldPanels = Array.isArray(p.fieldPanels) ? p.fieldPanels : []
-      this.viewAllPanels = Array.isArray(p.viewAllPanels) ? p.viewAllPanels : this.viewAllPanels || []
+      this.viewAllPanels = Array.isArray(p.viewAllPanels) ? p.viewAllPanels : []
       this.warnPanels = Array.isArray(p.warnPanels) ? p.warnPanels : []
       this.selfAuditPanels = Array.isArray(p.selfAuditPanels) ? p.selfAuditPanels : []
       this.pagePerms = p.pagePerms && typeof p.pagePerms === 'object' ? p.pagePerms : {}
       // 同 fetchPerms 的其它字段：后端 /perms 一并下发，缺了这里会导致
       // 「点一次刷新权限，规格书批准按钮消失」（2026-11-17）
-      this.panelPerms = p.panelPerms && typeof p.panelPerms === 'object' ? p.panelPerms : this.panelPerms || {}
+      this.panelPerms = p.panelPerms && typeof p.panelPerms === 'object' ? p.panelPerms : {}
       this.supplierCode = typeof p.supplierCode === 'string' ? p.supplierCode : ''
       this.supplierName = p.supplierName || ''
-      // /auth/perms 不下发该布尔位时保持原值(只有登录/userinfo 是它的真源)
-      if (p.canConfigSupplierAccount !== undefined) this.canConfigSupplierAccount = !!p.canConfigSupplierAccount
+      this.canConfigSupplierAccount = !!p.canConfigSupplierAccount
       this.supplierPanelPerms = p.supplierPanelPerms && typeof p.supplierPanelPerms === 'object' ? p.supplierPanelPerms : {}
-      if (p.supplierCode !== undefined) this.supplierCode = typeof p.supplierCode === 'string' ? p.supplierCode : this.supplierCode
       if (this.userInfo) {
-        this.userInfo = { ...this.userInfo, roleCode: this.roleCode, isAdmin: this.isAdmin, visiblePanels: this.visiblePanels, approvePanels: this.approvePanels, fieldPanels: this.fieldPanels, warnPanels: this.warnPanels, selfAuditPanels: this.selfAuditPanels, pagePerms: this.pagePerms, panelPerms: this.panelPerms, supplierCode: this.supplierCode, supplierName: this.supplierName, canConfigSupplierAccount: this.canConfigSupplierAccount, supplierPanelPerms: this.supplierPanelPerms }
+        this.userInfo = {
+          ...this.userInfo, roleCode: this.roleCode, isAdmin: this.isAdmin, visiblePanels: this.visiblePanels,
+          approvePanels: this.approvePanels, fieldPanels: this.fieldPanels, warnPanels: this.warnPanels,
+          viewAllPanels: this.viewAllPanels, selfAuditPanels: this.selfAuditPanels, pagePerms: this.pagePerms,
+          panelPerms: this.panelPerms, supplierCode: this.supplierCode, supplierName: this.supplierName,
+          canConfigSupplierAccount: this.canConfigSupplierAccount, supplierPanelPerms: this.supplierPanelPerms,
+        }
         localStorage.setItem('mes_user', JSON.stringify(this.userInfo))
       }
+      this.lastPermissionCheck = Date.now()
+      if (before !== permissionsOf(this)) this.permissionVersion++
+    },
+    async permissionsChanged() {
+      if (!isCurrentSession(this)) return
+      // 仅广播失效信号。其他页面依照各自的令牌向服务端取权限，不信任存储事件中的权限数据。
+      try { localStorage.setItem(PERMISSIONS_KEY, newGeneration()) } catch {}
+      await this.fetchUserInfo()
     },
     async fetchUserInfo() {
+      if (!isCurrentSession(this)) return
+      const current = captureSession(this, false)
+      const ticket = ++this.permissionRequest
       const info = await apiGetUserInfo()
+      if (!current() || ticket !== this.permissionRequest) return
+      requireProfile(info)
+      const before = permissionsOf(this)
       this.userInfo = info
       this.applyPerms(info)
       localStorage.setItem('mes_user', JSON.stringify(info))
+      this.lastPermissionCheck = Date.now()
+      if (before !== permissionsOf(this)) this.permissionVersion++
     },
     async fetchFactories() {
+      const unchanged = captureStoredLogin()
       const { apiGetFactories } = await import('@/business/api')
-      this.factories = await apiGetFactories()
+      const result = await apiGetFactories()
+      if (!unchanged() || !Array.isArray(result)) return
+      this.factories = result
       // 当前账套 = 会话里那个(令牌声明随登录响应进来),缓存只作兜底 —— 见 core/auth/factory.js
       const latest = pickCurrentFactory(this.factories, {
         sessionCode: this.userInfo && this.userInfo.factory,
@@ -160,7 +225,9 @@ export const useUserStore = defineStore('user', {
         // Replace the whole cached object so corrected names/addresses take effect
         // after a database repair without requiring users to clear localStorage.
         this.factory = latest
-        localStorage.setItem('mes_factory', JSON.stringify(this.factory))
+        if (isCurrentSession(this) || !localStorage.getItem('mes_token')) {
+          localStorage.setItem('mes_factory', JSON.stringify(this.factory))
+        }
       }
     },
     /**
@@ -182,23 +249,22 @@ export const useUserStore = defineStore('user', {
       return res
     },
     logout() {
+      const ownsSession = isCurrentSession(this)
+      ++this.loginRequest
+      ++this.permissionRequest
+      this.sessionGeneration = ''
       this.token = ''
       this.userInfo = null
-      this.roleCode = ''
-      this.isAdmin = false
-      this.visiblePanels = []
-      this.approvePanels = []
-      this.fieldPanels = []
-      this.warnPanels = []
-      this.selfAuditPanels = []
-      this.pagePerms = {}
-      this.panelPerms = {}
-      this.supplierCode = ''
-      this.supplierName = ''
-      this.canConfigSupplierAccount = false
-      this.supplierPanelPerms = {}
-      localStorage.removeItem('mes_token')
-      localStorage.removeItem('mes_user')
+      this.applyPerms(null)
+      this.permissionVersion++
+      this.lastPermissionCheck = 0
+      useMenuStore().clear()
+      // 其他窗口已换人时只清本页，不删除对方的令牌。
+      if (ownsSession) {
+        localStorage.removeItem('mes_token')
+        localStorage.removeItem('mes_user')
+        localStorage.removeItem(SESSION_KEY)
+      }
       // 页签一并清空（同 login() 的注释）：否则同一浏览器里换账号会继承上一个账号的页签与 active，
       // 表现就是「切换账号进来还停在原来那个面板」。
       try { useTabsStore().closeAll() } catch { /* 无 pinia 实例（单测）时忽略 */ }
@@ -206,3 +272,35 @@ export const useUserStore = defineStore('user', {
 
   },
 })
+
+function syncSession(event) {
+  if (event.type === 'pageshow' && !event.persisted) return
+  if (!getActivePinia()) return
+  const user = useUserStore()
+  if (!user.token) return
+  if (!isCurrentSession(user)) {
+    user.logout()
+    window.location.hash = '#/login'
+    return
+  }
+  if (event.key === PERMISSIONS_KEY) user.lastPermissionCheck = 0
+  if (!document.hidden && Date.now() - user.lastPermissionCheck >= 60_000) {
+    // 从浏览器缓存恢复时 pageshow 和 visibilitychange 可能紧邻到达。
+    user.lastPermissionCheck = Date.now()
+    user.fetchUserInfo().catch(() => { /* 暂时离线时保留原显示，写入由服务器重新检查。 */ })
+  }
+}
+
+if (typeof window !== 'undefined') {
+  const onStorage = e => {
+    if (e.key == null || ['mes_token', SESSION_KEY, PERMISSIONS_KEY].includes(e.key)) syncSession(e)
+  }
+  window.addEventListener('storage', onStorage)
+  document.addEventListener('visibilitychange', syncSession)
+  window.addEventListener('pageshow', syncSession)
+  import.meta.hot?.dispose(() => {
+    window.removeEventListener('storage', onStorage)
+    document.removeEventListener('visibilitychange', syncSession)
+    window.removeEventListener('pageshow', syncSession)
+  })
+}

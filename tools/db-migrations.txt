@@ -5919,3 +5919,6 @@ migrate-qc-self-trial-verdict-20261228.sql
 
 # X烧结工艺清单独立保存本单配方计算输入
 migrate-x-sinter-recipe-inputs-20261228.sql
+
+# X 烧结按车间选择模具，内外径公差分别绑定标准库
+migrate-xsinter-mold-tolerance-20261230.sql

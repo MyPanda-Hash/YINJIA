@@ -177,7 +177,8 @@
  * 出纸:工具栏「打印」→ `business/print-formats.js#mixSheetHtml`(A4 横向)。
  * 纯逻辑(列契约 / rowspan / 单元格取值)在 `business/mixRecordRows.js`。
  */
-import { computed, onActivated, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, ref } from 'vue'
+import { useDocLinkCleanup, watchTabTarget } from '../panel/watchTabTarget'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Expand, Fold, Printer, Search } from '@element-plus/icons-vue'
@@ -264,10 +265,22 @@ function isActive(d) {
   return !!key && key === pickedKey.value
 }
 
+let listId = 0
+let sheetId = 0
 /** 取左侧列表的一页(页码即服务端页码) */
 async function load(page = 1) {
+  const id = ++listId
   pageNo.value = Math.max(1, Number(page) || 1)
-  if (!canView.value) { error.value = tt('没有该面板的查看权限'); docs.value = []; totalSize.value = 0; return }
+  if (!canView.value) {
+    sheetId++
+    loading.value = sheetLoading.value = false
+    sheet.value = null
+    pickedKey.value = ''
+    error.value = tt('没有该面板的查看权限')
+    docs.value = []
+    totalSize.value = 0
+    return
+  }
   loading.value = true
   error.value = ''
   const from = String(dateFrom.value || '').trim()
@@ -282,6 +295,7 @@ async function load(page = 1) {
         pageSize: PAGE_SIZE,
       },
     })
+    if (id !== listId) return
     const body = res?.data && typeof res.data === 'object' ? res.data : res || {}
     docs.value = Array.isArray(body.list) ? body.list : []
     totalSize.value = Number(body.totalSize) || 0
@@ -292,22 +306,23 @@ async function load(page = 1) {
     }
     // 换页/换条件后,右侧仍显示刚才那张单;它若已不在本页也不再重取(只是不再高亮)
   } catch (e) {
+    if (id !== listId) return
     docs.value = []
     totalSize.value = 0
-    pickedKey.value = ''
-    sheet.value = null
     error.value = e?.response?.data?.message || e?.message || tt('查询失败')
   } finally {
-    loading.value = false
+    if (id === listId) loading.value = false
   }
 }
 
 /** 选中一张单 → 取它的纸面 */
 async function selectDoc(d) {
+  const id = ++sheetId
   const no = String(d['单据编号'] || '').trim()
   pickedKey.value = String(d['分组键'] || no || '')
   sheetError.value = ''
   if (!no) {
+    sheetLoading.value = false
     // 兜底:2026-12-04 起后端 `GET /px/mix/records` **只返回已提交单据**(草稿不进混料记录),
     // 正常走不到这一支;留着是防"某张单没有单据编号"的异常数据把页面点崩。
     // (文案沿用旧串,不新增未翻译文案 —— 这一支实际不可达。)
@@ -318,12 +333,15 @@ async function selectDoc(d) {
   sheetLoading.value = true
   try {
     const res = await request.get('/px/mix/doc', { params: { docNo: no } })
+    if (id !== sheetId) return
+    clearOldLink(no)
     sheet.value = res?.data?.data || res?.data || null
   } catch (e) {
+    if (id !== sheetId) return
     sheet.value = null
     sheetError.value = e?.response?.data?.message || e?.message || tt('加载失败')
   } finally {
-    sheetLoading.value = false
+    if (id === sheetId) sheetLoading.value = false
   }
 }
 
@@ -389,29 +407,26 @@ async function recordPrinted(no) {
 
 // 追溯按原锅单号打开，避免切到同一主单的另一锅。
 const route = useRoute()
-async function loadSelection(page) {
+const clearOldLink = useDocLinkCleanup(route)
+watchTabTarget(route, () => String(route.query.docNo || '').trim(), () => {
   const no = String(route.query.docNo || '').trim()
-  if (!no) return load(page)
+  if (!no) return load(pageNo.value)
   keyword.value = no
   dateFrom.value = dateTo.value = ''
   sheet.value = null
-  await load(1)
-  if (canView.value && route.query.docNo === no) await selectDoc({ 单据编号: no })
-}
-onMounted(() => loadSelection(1))
-watch(() => route.query.docNo, (no, prev) => {
-  if (route.meta.panelCode === PANEL && no && prev) loadSelection(1)
+  load(1)
+  if (canView.value) return selectDoc({ 单据编号: no })
 })
 
 /**
  * keep-alive 下切回本页签时**重拉当前页**(与手机端列表页 onActivated 同一条理由):
  * 组件实例被缓存 ⇒ onMounted 只跑一次,不重拉就会一直显示上次进来时的数据。
- * 首次激活紧接 onMounted,跳过以免重复请求。
+ * 首次打开或切换目标已有请求。普通切回只刷新列表，保留后续手选的纸面和筛选条件。
  */
 let activatedOnce = false
 onActivated(() => {
   if (!activatedOnce) { activatedOnce = true; return }
-  loadSelection(pageNo.value)
+  if (!loading.value) load(pageNo.value)
 })
 </script>
 

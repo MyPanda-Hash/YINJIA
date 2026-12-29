@@ -22,30 +22,33 @@ final class ProductDocBoard {
     ProductDocBoard(JdbcTemplate jdbc, List<Map<String, Object>> tasks, Map<String, String[]> panels) {
         if (tasks.isEmpty()) return;
         var codes = tasks.stream().map(t -> t.get("产品编号").toString()).toList();
-        var rods = MoldRodCodes.forProducts(jdbc, codes);
         for (var entry : panels.entrySet()) {
-            String panel = entry.getKey();
-            String[] meta = entry.getValue();
-            Map<String, Hit> hits = new HashMap<>();
-            files.put(panel, hits);
-            var args = new ArrayList<Object>();
-            for (int i = 0; i < codes.size(); i++) {
-                String code = codes.get(i);
-                var forms = "RD_MOLD_PROC".equals(panel) ? rods.get(code) : DevTaskService.productCodeForms(code);
-                for (String form : forms) {
-                    args.add(i);
-                    args.add(form);
-                    if (args.size() == PAGE * 2) {
-                        readFiles(jdbc, panel, meta, codes, args, hits);
-                        args.clear();
-                    }
-                }
-            }
-            if (!args.isEmpty()) readFiles(jdbc, panel, meta, codes, args, hits);
+            files.put(entry.getKey(), fileHits(jdbc, entry.getKey(), entry.getValue(), codes));
         }
         for (int start = 0; start < codes.size(); start += PAGE) {
             readDetails(jdbc, codes.subList(start, Math.min(codes.size(), start + PAGE)));
         }
+    }
+
+    // 角标只查本人有权查看且被分配的面板，沿用单品的产品编号和炭棒唯一归属规则。
+    static Map<String, Hit> fileHits(JdbcTemplate jdbc, String panel, String[] meta, List<String> codes) {
+        var rods = "RD_MOLD_PROC".equals(panel) ? MoldRodCodes.forProducts(jdbc, codes) : null;
+        Map<String, Hit> hits = new HashMap<>();
+        var args = new ArrayList<Object>();
+        for (int i = 0; i < codes.size(); i++) {
+            String code = codes.get(i);
+            var forms = rods != null ? rods.get(code) : DevTaskService.productCodeForms(code);
+            for (String form : forms) {
+                args.add(i);
+                args.add(form);
+                if (args.size() == PAGE * 2) {
+                    readFiles(jdbc, panel, meta, codes, args, hits);
+                    args.clear();
+                }
+            }
+        }
+        if (!args.isEmpty()) readFiles(jdbc, panel, meta, codes, args, hits);
+        return hits;
     }
 
     Hit best(String product, String mainPanel) {

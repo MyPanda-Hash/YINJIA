@@ -11,6 +11,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { parseSemiCode, keyOfPiece, addSemiPiece, pickTotals, buildPickBody } from './semiPick.js'
+import { parseBarcode } from './scanPick.js'
+
+test('袋码只在半成品页解析，原码和打印记录 id 分别提交，同批同重仍按件去重', () => {
+  const raw = 'A|L|1.25|B123'
+  assert.equal(parseBarcode(raw).ok, false)
+  assert.deepEqual(parseSemiCode(raw), { ok: true, code: 'A', batch: 'L', qty: 1.25, boxQty: 1.25 })
+  const bag = { 半成品编码: 'A', 批次号: 'L', 重量: 1.25, 打印记录id: 7, 二维码内容: raw }
+  const next = { ...bag, 打印记录id: 8, 二维码内容: 'A|L|1.25|B124' }
+  const { list } = addSemiPiece([bag], next)
+  assert.equal(addSemiPiece(list, bag).added, false)
+  assert.deepEqual(buildPickBody(list).明细.map(p => [p.打印记录id, p.二维码内容]),
+    [[7, raw], [8, next.二维码内容]])
+})
+
+test('缺段、非法袋号、异常重量和多余段不退回旧标签解析', () => {
+  for (const raw of ['|L|1|B1', 'A||1|B1', 'A|L|0|B1', 'A|L|-1|B1', 'A|L|1e1|B1',
+    'A|L|1|', 'A|L|1|B0', 'A|L|1|B01', 'A|L|1|b1', 'A|L|1|123', 'A|L|1|B1|B2']) {
+    assert.equal(parseSemiCode(raw).ok, false, raw)
+  }
+  assert.equal(parseSemiCode('外部##L#10').qty, 10)
+})
 
 test('扫码解析:三种标签码都认,第 3 段数值当"码内重量"', () => {
   // ① 直接物料编码(不带批次、不带数值)

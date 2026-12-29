@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -38,7 +37,7 @@ import java.util.Map;
  *
  * <p><b>硬件侧</b>:{@code POST /ingest} 与 {@code POST /heartbeat} 在 SecurityConfig 里 permitAll
  * (网关/电子秤没有登录账号),鉴权靠请求头 {@code X-DC-Key} = 设备所绑网关的 api_key,
- * 校验在 {@code DcService.requireGatewayKey},非空才放行。
+ * 校验在 {@code DcIngest.requireGatewayKey},非空才放行。
  *
  * <p><b>数据真实性</b>:没有硬件上报就是"离线 / 无数据 / 未配置",接口不编造任何演示数字
  * (沿用用户 2026-10-18 对看板的口径)。接通硬件前可用
@@ -53,16 +52,6 @@ public class DcController {
     private final ScaleReadingService scale;
     /** 文本上报口复用它的单点写入(采样/在线/越限报警同一条链路,不另写一份) */
     private final com.yinjia.mes.service.DcService dc;
-    /**
-     * 文本口节流(2026-10-19 用户口径「1 秒抓一次,空重量不抓」):
-     * deviceCode → 上次写入的时间戳(ms)。秤开连续发送后会 5~10Hz 地发,不节流会把流水刷爆。
-     */
-    private static final java.util.concurrent.ConcurrentHashMap<String, Long> LAST_TEXT_WRITE =
-            new java.util.concurrent.ConcurrentHashMap<>();
-    /** 最小写入间隔(ms)—— 1 秒一条 */
-    private static final long TEXT_MIN_INTERVAL_MS = 1000L;
-    /** 空重量阈值(kg):≤ 这个值视为空秤,不记流水(留 5g 容差,避免零点漂移也算"有重量") */
-    private static final double TEXT_MIN_WEIGHT_KG = 0.005;
 
     public DcController(DcPlatformService dcPlatform, PanelPermissionService perm,
                         com.yinjia.mes.service.DcService dc, ScaleReadingService scale) {
@@ -259,13 +248,12 @@ public class DcController {
      * <ol>
      *   <li>查询串 {@code data} / {@code v} / {@code value};</li>
      *   <li>POST 正文(模块 HTPC 模式下一般为串口帧原文);</li>
-     *   <li>整个请求行(模块 GET 模式可能把串口数据拼在 URL 后面)。</li>
+     *   <li>仅含完整重量帧的查询串（模块 GET 模式）。</li>
      * </ol>
      * 设备号取 {@code device} / {@code deviceCode} 查询参数,或请求头 {@code X-DC-Device}(默认 DZ-001);
      * 鉴权与 JSON 口一致:{@code X-DC-Key} 必须等于该设备所绑网关的 api_key。
      *
-     * <p>重量解析口径与现场实测一致:先按「净重6位紧跟皮重6位 + kg」(如 {@code +000.39000.00kg}),
-     * 再退回「第一个带小数的数」(兼容 ST,GS / wn+00.52kg 等机型)。
+     * <p>支持现场净重紧跟皮重格式（如 {@code +000.39000.00kg}）及 ST,GS / wn 等单字段帧。
      */
     @org.springframework.web.bind.annotation.RequestMapping(value = "/ingest/text",
             method = { org.springframework.web.bind.annotation.RequestMethod.GET,
@@ -288,74 +276,12 @@ public class DcController {
                 raw = new String(request.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             } catch (java.io.IOException ignored) { /* 读不到正文就退回请求行 */ }
         }
-        if (raw.isBlank()) raw = request.getQueryString() == null ? "" : request.getQueryString();
-        if (raw.isBlank()) raw = request.getRequestURI();
-        Double kg = parseWeightText(raw);
-        if (kg == null) throw new IllegalArgumentException("报文里没解析出重量：" + raw);
+        String query = request.getQueryString();
+        if (raw.isBlank() && query != null && !query.contains("=")) {
+            raw = java.net.URLDecoder.decode(query, java.nio.charset.StandardCharsets.UTF_8);
+        }
         String pt = !str(pointCode).isEmpty() ? str(pointCode) : (!str(point).isEmpty() ? str(point) : "W01");
-        // 闸①:空重量不记(用户口径「空重量不抓」)
-        //   ⚠ 但仍刷新一次在线心跳:秤开着连续发送、台面一直空着时,若连心跳都不刷,
-        //     设备会被判「离线」(3 分钟阈值),看着像是断线,其实是"空秤不记流水"。
-        if (Math.abs(kg) <= TEXT_MIN_WEIGHT_KG) {
-            // 零帧不写流水，但必须让手机立刻作废上一秤。只有鉴权和心跳均成功才接受。
-            LocalDateTime received = LocalDateTime.now();
-            dc.heartbeat(Map.of("deviceCode", dev), request.getHeader("X-DC-Key"));
-            scale.recordZero(dev, pt, received);
-            java.util.Map<String, Object> skip = new java.util.LinkedHashMap<>();
-            skip.put("deviceCode", dev);
-            skip.put("weight", kg);
-            skip.put("raw", raw.length() > 120 ? raw.substring(0, 120) : raw);
-            skip.put("skipped", "空重量(≤" + TEXT_MIN_WEIGHT_KG + "kg)不记流水");
-            return ok(skip);
-        }
-        // 闸②:同一设备 1 秒最多一条(用户口径「1 秒抓一次」;秤连续发送时其余帧丢弃)
-        long nowMs = System.currentTimeMillis();
-        Long prev = LAST_TEXT_WRITE.get(dev);
-        if (prev != null && nowMs - prev < TEXT_MIN_INTERVAL_MS) {
-            java.util.Map<String, Object> skip = new java.util.LinkedHashMap<>();
-            skip.put("deviceCode", dev);
-            skip.put("weight", kg);
-            skip.put("raw", raw.length() > 120 ? raw.substring(0, 120) : raw);
-            skip.put("skipped", "距上次写入不足 " + TEXT_MIN_INTERVAL_MS + "ms,丢弃该帧");
-            return ok(skip);
-        }
-        LAST_TEXT_WRITE.put(dev, nowMs);
-        java.util.Map<String, Object> one = new java.util.LinkedHashMap<>();
-        one.put("deviceCode", dev);
-        one.put("pointCode", pt);
-        one.put("value", kg);
-        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
-        out.put("deviceCode", dev);
-        out.put("weight", kg);
-        out.put("raw", raw.length() > 120 ? raw.substring(0, 120) : raw);
-        out.put("result", dc.ingest(one, request.getHeader("X-DC-Key")));
-        return ok(out);
-    }
-
-    /**
-     * 串口帧里的重量:先按「符号+净重(1~2位小数) + 皮重(可选) + kg」精确匹配(现场 +000.39000.00kg),
-     * 否则退回通用规则(第一个带小数点的数,或末尾整数)。
-     */
-    private static Double parseWeightText(String raw) {
-        String s = raw == null ? "" : raw.replace('\r', ' ').replace('\n', ' ').trim();
-        // ① 现场格式:+000.39000.00kg(净重紧跟皮重,中间无分隔符)
-        java.util.regex.Matcher exact = java.util.regex.Pattern
-                .compile("([+-]?\\d{1,4}\\.\\d{1,2})(?:[+-]?\\d{1,4}\\.\\d{1,2})?\\s*(?:kg|KG|g|G)?")
-                .matcher(s);
-        if (exact.find()) {
-            try { return Double.parseDouble(exact.group(1)); } catch (NumberFormatException ignored) { }
-        }
-        // ② 通用:第一个带小数点的数(ST,GS,+ 0.520kg / wn+00.520kg)
-        java.util.regex.Matcher any = java.util.regex.Pattern.compile("(-?\\d{1,4}\\.\\d{1,3})").matcher(s);
-        if (any.find()) {
-            try { return Double.parseDouble(any.group(1)); } catch (NumberFormatException ignored) { }
-        }
-        // ③ 兜底:末尾整数(如 "+12kg")
-        java.util.regex.Matcher whole = java.util.regex.Pattern.compile("(-?\\d{1,4})\\s*(?:kg|KG|g|G)?\\s*$").matcher(s);
-        if (whole.find()) {
-            try { return Double.parseDouble(whole.group(1)); } catch (NumberFormatException ignored) { }
-        }
-        return null;
+        return ok(dc.ingestText(dev, pt, raw, request.getHeader("X-DC-Key"), scale));
     }
 
     /** 硬件心跳:{deviceCode};刷新在线状态(在线/离线切换会写 bs_dc_status_log)。 */

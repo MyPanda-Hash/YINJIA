@@ -706,14 +706,17 @@ public class DevTaskService {
                     "SELECT DISTINCT 产品编号, 产品名称, 源单据号, 下发人, 下发时间 FROM rd_dev_task "
                             + "WHERE 目标面板 = ? AND 负责人 = ? AND ISNULL(asp_cancel,'N') <> 'Y' "
                             + "ORDER BY 下发时间 DESC", panel, user);
-            for (Map<String, Object> r : rows) {
-                String code = String.valueOf(r.get("产品编号"));
-                String st = statusOf(code, panel);
-                if (STATUS_NONE.equals(st)) {
+            // 不跨请求缓存。按原任务顺序分批，足够展示时不继续查后续产品。
+            for (int start = 0; start < rows.size(); start += 200) {
+                var batch = rows.subList(start, Math.min(start + 200, rows.size()));
+                var codes = batch.stream().map(r -> String.valueOf(r.get("产品编号"))).distinct().toList();
+                var hits = ProductDocBoard.fileHits(jdbc, panel, DEV_PANELS.get(panel), codes);
+                for (var r : batch) {
+                    if (hits.containsKey(String.valueOf(r.get("产品编号")))) continue;
                     Map<String, Object> item = new LinkedHashMap<>(r);
                     item.put("panelCode", panel);
                     item.put("panelName", DEV_PANELS.get(panel)[2]);
-                    item.put("status", st);
+                    item.put("status", STATUS_NONE);
                     out.add(item);
                     if (out.size() >= limit) return out;
                 }

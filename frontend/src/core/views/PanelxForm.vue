@@ -398,6 +398,8 @@ const props = defineProps({
 const emit = defineEmits(['saved'])
 import { tt } from '@/i18n'
 import { actionCaption } from '@core/panel/actionCaption.js'
+import { usePanelTabIdentity } from './panelTabIdentity.js'
+import { generatedDocTarget } from '../panel/docFocus.js'
 import { showsGenerationStatus } from '@core/panel/generationStatus.js'
 import request from '@core/request'
 import { sourceHintOf, sourceHintText as sourceHintTextOf, sourceHintTitle as sourceHintTitleOf, hasHiddenSourceColumn } from '@core/panel/sourceHint'
@@ -449,9 +451,7 @@ watch(() => localeStore.locale, async () => {
   } catch { /* 重拉失败保持现状 */ }
 })
 
-const panelCode = computed(() => props.panelCodeProp || route.params.panelCode)
-const operationName = computed(() => route.query.operationName || '新增流程')
-const code = computed(() => props.codeProp || route.query.code)
+const { panelCode, operationName, code } = usePanelTabIdentity(route, props, tabsStore)
 const isEdit = computed(() => !!code.value)
 /**
  * 采购入库单专属:明细行「拆分仓库」(2026-11-17 客户口径「草稿状态下要可以实现一个明细划分多个仓库来存放」)。
@@ -1297,9 +1297,11 @@ function validate() {
   return ''
 }
 
+let loadId = 0
 async function load() {
   // 缓存实例(不是前台页签)不取数:panelCode/code 都是路由派生值,取回来的是别人页签的单据
   if (!isFrontPage()) return
+  const id = ++loadId
   loading.value = true
   try {
     const configPromise = engine.getPanelConfig(panelCode.value).catch(() => null)
@@ -1309,6 +1311,8 @@ async function load() {
     } else {
       payload = await engine.getNewFormPermMatrix({ panelCode: panelCode.value, operationName: operationName.value })
     }
+    const panelConfig = await configPromise
+    if (id !== loadId || !panelCode.value) return
     Object.keys(detailData).forEach((k) => delete detailData[k])
     const dd = payload.detailData
     if (Array.isArray(dd)) detailData.detail = dd
@@ -1320,7 +1324,6 @@ async function load() {
     // 参照字段双模检查(≤20 弹窗,>20 下拉)
     const refFields = (meta.value || []).filter(isRef)
     for (const rf of refFields) checkRefMode(rf)
-    const panelConfig = await configPromise
     const panelMetadata = panelConfig?.metadata || payload.metadata || {}
     const configuredGroups = payload.buttonGroups?.length
       ? payload.buttonGroups
@@ -1348,10 +1351,11 @@ async function load() {
       }
     }
   } catch (e) {
+    if (id !== loadId || !isFrontPage()) return
     ElMessage.error(draftError(engine.errMsg(e), tt) || tt('加载失败'))
     back()
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
 }
 
@@ -1567,7 +1571,7 @@ async function onButton(action) {
       ElMessage.success(`已生成${res.gotoPanel}：${res['编号']}，请在列表页继续填写`)
       const targetPath = `/panelx/list/${res.gotoPanel}`
       tabsStore.close(ownPath.value) // 关闭当前源表单页签（页签被目标面板替换）
-      router.push(targetPath)
+      router.push(generatedDocTarget(targetPath, res['编号']))
       tabsStore.open({ path: targetPath, title: res.gotoPanel })
       return
     }
@@ -1749,16 +1753,13 @@ onDeactivated(() => {
 
 // 从列表页「选单」入口（?select=1）跳转而来：load 完成后自动弹出选单对话框（payloadCache 异步赋值）
 watch(payloadCache, (v) => {
-  if (route.query.select && v && v.selectConfig && !selVisible.value) openSelectDialog()
+  if (isFrontPage() && route.query.select && v && v.selectConfig && !selVisible.value) openSelectDialog()
 })
 
-watch(() => [panelCode.value, code.value], () => {
+watch([panelCode, code, operationName], () => {
   scanVisible.value = false
   // 2026-08-20：关闭页签/切走时 panelCode 变 undefined——不触发加载
   if (!panelCode.value || panelCode.value === 'undefined') return
-  // 🔴 不是本实例的页面(路由已切到别的页签)⇒ 不重载:缓存实例读到的 panelCode/code 是**别人**的,
-  //   照它 load() 会取回别的单据、再把别人的页签改成"面板名-单号"(2026-11-11 名字横跳)。
-  //   真正切回本页时这条 watch 会再触发一次,照常重载。
   if (!isFrontPage()) return
   // 路由参数变化（同组件切换面板）时关闭所有弹窗，防止 append-to-body 弹窗残留
   selectVisible.value = false

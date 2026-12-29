@@ -36,6 +36,29 @@ import { createPinia, setActivePinia } from 'pinia'
 import { useTabsStore } from './tabs.js'
 import { isMobileMode, MOBILE_HOME } from '../business/mobileMode.js'
 
+test('地址直达的独立表单和工单草稿能从页签返回，关闭其他页签也保留目标', () => {
+  setActivePinia(createPinia())
+  const tabs = useTabsStore()
+  const form = { path: '/panelx/form/PU_ORDER', params: { panelCode: 'PU_ORDER' }, meta: { title: '表单' }, query: { code: 'PO1' } }
+  const draft = { path: '/prod/plan/workOrderCreate', params: {}, meta: { code: 'workOrderCreate', title: '新增生产工单' }, query: { draftId: '17', kind: '临时' } }
+  tabs.activateRoute(form)
+  tabs.activateRoute(draft)
+  assert.deepEqual(tabs.locationFor(form.path), { path: form.path, query: form.query })
+  tabs.closeOthers(draft.path)
+  assert.deepEqual(tabs.locationFor(draft.path), { path: draft.path, query: draft.query })
+  tabs.sync({ path: draft.path, query: { draftId: '18' } })
+  assert.deepEqual(tabs.locationFor(draft.path).query, { draftId: '18' })
+})
+
+test('返回打开的面板不重放新增动作，直达单号仍可用', () => {
+  setActivePinia(createPinia())
+  const tabs = useTabsStore()
+  const route = { path: '/panelx/list/PU_ORDER', params: { panelCode: 'PU_ORDER' }, meta: {}, query: { new: '1', docNo: 'PO2' } }
+  tabs.activateRoute(route)
+  assert.deepEqual(tabs.locationFor(route.path).query, { docNo: 'PO2' })
+  assert.equal(route.query.new, '1')
+})
+
 /** 当前端的首页(桌面 = 我的桌面 / 手机 = 手机扫码),与 stores/tabs.js 的 homeTab() 同口径 */
 function homeOf() {
   return isMobileMode() ? { title: '手机扫码', path: MOBILE_HOME } : { title: '我的桌面', path: '/dashboard' }

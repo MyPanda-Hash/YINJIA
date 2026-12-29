@@ -426,7 +426,7 @@
                   <el-select v-model="head[c.key]" size="small" :clearable="false"
                              :placeholder="c.ph ? tt(c.ph) : ''"
                              :filterable="!!stdLibOf(c.key)" :allow-create="!!stdLibOf(c.key)" default-first-option
-                             @change="emit('dirty')">
+                             @change="c.xWorkshop && xMold.fillWorkshop(); emit('dirty')">
                     <el-option v-for="o in selectOptions(c.key)" :key="o.value" :label="o.label" :value="o.value" />
                   </el-select>
                   <span v-if="stdLibOf(c.key)" class="rs-lib-btn no-print" @click.stop="openStdLib(stdLibOf(c.key))">⧉ {{ tt('标准库维护') }}</span>
@@ -1162,6 +1162,8 @@
               <td v-if="c.label" class="rs-td rs-label" :class="{ 'rs-req': isReq(c.key || c.label) }" :colspan="c.span || 1" :rowspan="c.rowspan || 1"
                   :style="c.cap ? 'background:#9c9c9c;color:#fff;font-weight:600;font-size:12.5px' : ''">
                 <span>{{ tt(effColLabel(c.label, c.label)) }}</span>
+                <XsinterMoldCell v-if="editable && (c.moldStatus || c.toleranceKey)"
+                                 :cell="c" :link="xMold" :head="head" @manage="openStdLib" />
                 <!-- 标签格里的「选型号」(2026-11-11 用户口径):下拉挂在**标签下面**而不是数据格里,
                      选型号仍一次填四格。editable 才出现;整块带 no-print ⇒ 打印/导出不印控件。 -->
                 <div v-if="editable && c.moldPick" class="rs-mold-pick no-print">
@@ -1182,6 +1184,7 @@
                   <el-icon class="rs-ref-ico"><Search /></el-icon>
                 </div>
                 <RecordTypedCell v-else-if="isTypedCell(c)" v-model="head[c.key]" v-bind="typedCellProps(c)" @update:model-value="emit('dirty')" />
+                <XsinterMoldCell v-else-if="editable && c.type === 'xMold'" :cell="c" :link="xMold" :head="head" />
                 <template v-else-if="editable && c.type === 'select'">
                   <!-- 标准库型字段(成型工艺的 烧结炉参数/烧结时间调速器参数/冷却参数设置):
                        选项来自可维护库,故 filterable+allow-create —— 能选预设也能直接敲新值
@@ -1934,7 +1937,7 @@
         @changed="onStdLibChanged"
         @saved="onTemplateSaved"
       />
-      <StdLibManager v-else :lib="stdLibCode" @changed="onStdLibChanged" />
+      <StdLibManager v-else :lib="stdLibCode" :tolerance-default="!!toleranceName(stdLibCode)" @changed="onStdLibChanged" />
       <template #footer>
         <el-button @click="stdLibVisible = false">{{ tt('关闭') }}</el-button>
       </template>
@@ -2029,6 +2032,9 @@ import RecipeCalcDialog from './RecipeCalcDialog.vue'
 // 2026-10-30 X烧结工艺清单的配方计算器:公式体系与 RecipeCalcDialog 不同,独立组件
 import { percentValue } from '@/core/xsinter/recipeInputs.js'
 import XsinterCalcDialog from '@/core/xsinter/XsinterCalcDialog.vue'
+import XsinterMoldCell from '@/core/xsinter/XsinterMoldCell.vue'
+import { useXsinterMold } from '@/core/xsinter/useXsinterMold.js'
+import { toleranceName } from '@/core/xsinter/moldLink.js'
 // 只读台账页(委托测试汇总表)的单元格取值:抽成纯函数便于 node --test 直接断言
 import { ledgerCell as ledgerCellOf } from '@/core/panel/ledgerCols'
 // 日期/时间格:控件种类按 yj_field.data_type 决定,取值归一同上(纯函数 + 单测)
@@ -2117,6 +2123,7 @@ const props = defineProps({
 // 真正开页签交给 PanelxList(它持有 tabs store 与面板元数据)。
 const emit = defineEmits(['dirty', 'refresh-config', 'open-file'])
 const assembly = useProductAssembly(props, emit)
+const xMold = useXsinterMold(props, emit)
 
 const cfg = computed(() => recordSheetConfigs[props.panelCode] || null)
 // 历史草稿进入编辑时清理旧前缀。只读单只在 paperCellText 里格式化。
@@ -2440,12 +2447,16 @@ const stdLibName = ref('')
 function openStdLib(lib) {
   if (!lib) return
   stdLibCode.value = lib
-  stdLibName.value = cfg.value?.subtitle?.label ? String(cfg.value.subtitle.label).replace(/[：:]\s*$/, '') : lib
+  stdLibName.value = toleranceName(lib) || (cfg.value?.subtitle?.label ? String(cfg.value.subtitle.label).replace(/[：:]\s*$/, '') : lib)
   stdLibVisible.value = true
 }
 
 /** 标准库条目变了:刷新字段选项,新增/改名立刻反映到下拉(不影响已录入单据的文本) */
 function onStdLibChanged() {
+  if (toleranceName(stdLibCode.value)) {
+    xMold.reload()
+    return
+  }
   emit('refresh-config')
   loadStdLibs()   // 2026-10-19:标准库型下拉列(检查频率)立刻用上新条目
 }
@@ -5673,6 +5684,8 @@ function onXSinterApplied(payload) {
   for (const [k, v] of Object.entries(headPatch)) {
     if (v !== undefined && v !== null) h[k] = String(v)
   }
+  // 配方计算的出料口、中心杆优先，按新内外径同步未手改的公差。
+  if (h.生产车间) xMold.fillWorkshop(true)
   const detail = Array.isArray(payload?.detail) ? payload.detail : []
   if (dt) {
     const arr = touch()

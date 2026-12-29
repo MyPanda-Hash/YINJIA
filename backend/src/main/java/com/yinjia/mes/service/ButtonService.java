@@ -468,6 +468,7 @@ public class ButtonService {
         if ("RD_PROD_INFO".equals(def.code())) {
             body.remove("审核人（一级审批人）");
             body.remove("审核人（二级审批人）");
+            body.remove("产品负责人"); // 仅由审批和分发写入，防止旧页面把退回时清掉的姓名再写回来。
         }
         // 立项申请(2026-10-08 研发流程图③④):「对接人/项目责任人」是流程动作写下的只读格
         // (字段在 yj_field 已 editable=0,这里再剥一次 —— 前端题面能改的键,服务端一律不收),
@@ -4262,6 +4263,7 @@ public class ButtonService {
         // 2026-10-16 用户口径:产品信息表**被弃审**(退回草稿、重新走审核)同样会让四文件里的数据过期
         // ⇒ 与「申请修改」同一条通知(recordApproval 已写 UNAUDIT 留痕,故放在它之后)。
         if ("RD_PROD_INFO".equals(def.code())) notifyProdInfoChanged(no, currentUserName(), "弃审");
+        ProductOwnerCleanup.onReturn(jdbc, def, no);
         // 2026-11-20 用户口径「审批之后才有对应审批人的名字」：弃审回草稿 ⇒ 两级签名作废，
         //   再走审批时由 writeBackL1Approver / writeBackL2Approver 重新写。
         //   方法内部只认 RD_PROD_INFO，其它面板调用无副作用。
@@ -5061,6 +5063,7 @@ public class ButtonService {
     private Map<String, Object> approveApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
         PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
+        pending.checkActor(jdbc, panelPermissionService, currentUserName(), "审批通过", formData);
         if ("FINISH_IN".equals(def.code())) assertFinishInInspLink(no);
         // 2026-12-15:审批留痕表被整链重放删表(见 tools/archive/_approval-trail-recover-20261209/)后,
         //   12-08 21:03 ~ 12-09 13:32 的在途单据可能只剩 yj_doc_status.pending='Y'、审批留痕 0 行。
@@ -5353,6 +5356,7 @@ public class ButtonService {
     private Map<String, Object> rejectApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
         PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
+        pending.checkActor(jdbc, panelPermissionService, currentUserName(), "审批驳回", formData);
         // 同一病根(见 approveApproval 顶部注释):审批中但留痕整条缺失的历史在途单,先补回原 SUBMIT。
         ensureLostApprovalSubmitTrail(def.code(), no);
         int node = pending.node();
@@ -5386,6 +5390,7 @@ public class ButtonService {
                 + " WHERE panel_code = ? AND doc_no = ? AND pending = 'Y'", def.code(), no);
         if (n == 0) throw new IllegalStateException("单据已被审批或驳回，请刷新后查看");
         recordApproval(def.code(), no, "REJECT", "REJECTED", opinion, node);
+        ProductOwnerCleanup.onReturn(jdbc, def, no);
         // 2026-11-20 产品信息表：驳回即回草稿，两级审批人签名随审批作废清空（重审时再由审批动作写）。
         //   方法内部只认 RD_PROD_INFO，其它面板调用无副作用。
         clearProdInfoApprovers(def.code(), no);
@@ -5431,6 +5436,7 @@ public class ButtonService {
     private Map<String, Object> withdrawApproval(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         String no = requireNo(formData);
         PendingApproval pending = PendingApproval.lock(jdbc, def.code(), no, formData);
+        pending.checkActor(jdbc, panelPermissionService, currentUserName(), "撤回审批", formData);
         if (!"审批中".equals(docStatusOf(def.code(), no).get("status"))
                 || (CHANGE_PANEL.equals(def.code()) && "是".equals(changeHead(no, "需会签"))))
             throw new IllegalStateException(PendingApproval.NOT_FIRST);
@@ -5443,6 +5449,7 @@ public class ButtonService {
         if (!"草稿".equals(status) && !"修改中".equals(status))
             throw new IllegalStateException(PendingApproval.CHANGED);
         recordApproval(def.code(), no, "WITHDRAW", "WITHDRAWN", "");
+        ProductOwnerCleanup.onReturn(jdbc, def, no);
         if (ProductBomApprovalService.PANEL.equals(def.code()))
             productBomApprovals.revokeOnWithdrawal(def, no, actor);
         return result(no, status);
@@ -6203,7 +6210,8 @@ public class ButtonService {
     private boolean isEnabledUser(String username) {
         if (username == null || username.isBlank()) return false;
         Integer n = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM yj_user WHERE username = ? AND ISNULL(enabled,'1') = '1'", Integer.class, username);
+                "SELECT COUNT(*) FROM yj_user WHERE username = ? AND ISNULL(enabled,'1') = '1'"
+                        + " AND ISNULL(asp_cancel,'N')<>'Y'", Integer.class, username);
         return n != null && n > 0;
     }
 

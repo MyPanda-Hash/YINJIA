@@ -10,14 +10,15 @@
 import request from '@core/request'
 import { unwrapStrict } from '@core/panel-engine'
 
-/** 半成品标签二维码 = `物料编码|批次号|重量` —— 只取前两段做定位(重量不参与) */
+/** 四段及以上保留整串，交给服务端校验，避免错误袋码回退到同批其他锅。 */
 export function parseSemiQr(raw) {
   const s = String(raw ?? '').trim()
   if (!s) return { ok: false, code: '', batch: '', reason: 'empty' }
   const parts = s.split('|').map((x) => String(x ?? '').trim())
   const code = parts[0] || ''
   if (!code) return { ok: false, code: '', batch: '', reason: 'no-code' }
-  return { ok: true, code, batch: parts[1] || '', weight: parts[2] || '', reason: '' }
+  return { ok: true, code, batch: parts[1] || '', weight: parts[2] || '', reason: '',
+    ...(parts.length >= 4 ? { qr: s } : {}) }
 }
 
 /** 待确认清单 */
@@ -36,9 +37,9 @@ export async function confirmDoc(docNo) {
 }
 
 /** 扫半成品码 → 反查混料记录 */
-export async function lookupBySemi(code, batch) {
+export async function lookupBySemi(code, batch, qr) {
   const res = await request.get('/px/mix/bySemi', {
-    params: { code: String(code || '').trim(), batch: String(batch || '').trim() || undefined },
+    params: { code: String(code || '').trim(), batch: String(batch || '').trim() || undefined, qr },
   })
   return unwrapStrict(res) || {}
 }

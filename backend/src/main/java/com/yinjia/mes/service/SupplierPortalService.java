@@ -58,15 +58,6 @@ public class SupplierPortalService {
     private final PasswordEncoder encoder;
     /** 批次号预览/取号(与材料码打印、采购订单生单共用一个号池) */
     private final BatchService batchService;
-    /**
-     * 查不到归属表时的兜底结论({@code null} 或 {@code "Y"} ⇒ 内部账号照常放行)。
-     *
-     * <p>为什么需要它:过滤器按"是不是供应商"一刀切,若库还停在旧结构(未跑
-     * {@code migrate-supplier-portal-20261024.sql})而服务已更新,异常会**把人全挡在门外**
-     * (所有内部账号一律被当成非供应商 —— 反过来不挡又等于大门敞开,只有真供应商账号存在时才挡)。
-     * 所以一次异常就把它钉成"不挡",直到进程重启:是安全的默认,也不会把故障放大成全员 403。
-     */
-    private volatile String unavailable = null;
 
     public SupplierPortalService(JdbcTemplate jdbc, PasswordEncoder encoder, BatchService batchService) {
         this.jdbc = jdbc;
@@ -83,37 +74,29 @@ public class SupplierPortalService {
     }
 
     /**
-     * 当前会话若为供应商账号,返回其绑定供应商编码;内部账号返回 null。
-     * 每次请求查一次主键唯一索引,开销可忽略 —— 换来的是"停用/改绑立即生效"(不用等令牌过期)。
-     *
-     * <p>⚠ 本方法**吞掉**查库异常(返回 null = 不是供应商),原因见 {@link #unavailable}:
-     * 它是过滤器层的判据,抛异常会把整个 /api 打成 500。
+     * 一次查询同时检查两个账号来源。仅明确启用的内部账号返回 null，供应商返回绑定编码。
+     * 空串表示已停用、已删除、同名冲突或缺少绑定。单次故障交给调用方处理，不能跨请求或账套缓存。
      */
     public String supplierCodeOf(String username) {
-        if (username == null || username.isBlank() || "system".equals(username)) return null;
-        if ("Y".equals(unavailable)) return null;
-        try {
-            List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT supplier_code, enabled FROM yj_supplier_account WHERE username = ?", username);
-            if (rows.isEmpty()) return null;                                  // 内部账号
-            if (!"1".equals(String.valueOf(rows.get(0).get("enabled")))) return "";   // 已停用
-            String code = rows.get(0).get("supplier_code") == null ? "" : String.valueOf(rows.get(0).get("supplier_code")).trim();
-            return code.isEmpty() ? null : code;
-        } catch (RuntimeException e) {
-            unavailable = "Y";
-            org.slf4j.LoggerFactory.getLogger(SupplierPortalService.class)
-                    .error("供应商账号表不可用，本次进程内不启用供应商会话收口，请核查供应商门户迁移", e);
-            return null;
-        }
+        if (username == null || username.isBlank()) return "";
+        var rows = jdbc.queryForList(
+                "SELECT " + AuthService.ACTIVE + " AS active, CAST(NULL AS nvarchar(200)) AS supplier_code"
+                        + " FROM yj_user WHERE username = ? UNION ALL"
+                        + " SELECT CASE WHEN enabled='1' THEN 1 ELSE 0 END, ISNULL(supplier_code,N'')"
+                        + " FROM yj_supplier_account WHERE username = ?", username, username);
+        if (rows.size() != 1 || !Integer.valueOf(1).equals(rows.get(0).get("active"))) return "";
+        Object code = rows.get(0).get("supplier_code");
+        return code == null ? null : code.toString().trim();
     }
 
     public String currentSupplierCode() {
-        return supplierCodeOf(currentUserName());
+        // 没有请求上下文的后台任务沿用内部路径，登录名恰好是 system 的请求照常验账号。
+        return SecurityContextHolder.getContext().getAuthentication() == null ? null : supplierCodeOf(currentUserName());
     }
 
     /** 当前请求是不是供应商会话(停用中的供应商账号也算 —— 它同样不该看到任何东西) */
     public boolean isSupplierSession() {
-        return supplierCodeOf(currentUserName()) != null;
+        return currentSupplierCode() != null;
     }
 
     /**

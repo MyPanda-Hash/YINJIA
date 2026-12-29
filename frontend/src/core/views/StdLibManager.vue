@@ -2,15 +2,19 @@
   <div class="slm" v-loading="busy">
     <div class="slm-tip">
       {{ tt('下拉即可从标准库选择；勾选条目后可「编辑 / 停用 / 恢复启用」。编辑只改标准库条目本身，已录入单据里的内容不会被改动。') }}
+      <div v-if="toleranceDefault">{{ tt('选模具时优先填入默认公差，未设默认则按模具表填入。手输只改本单。') }}</div>
     </div>
     <div v-if="showAdd" class="slm-add">
-      <el-input v-model="newText" size="small" :placeholder="tt('新增条目')" @keyup.enter="add" />
+      <el-input v-model="newText" size="small" :maxlength="toleranceDefault ? 20 : undefined" :placeholder="tt('新增条目')" @keyup.enter="add" />
       <el-button size="small" type="primary" @click="add">{{ tt('加入标准库') }}</el-button>
     </div>
     <div class="slm-actions">
       <el-button size="small" :disabled="checked.length !== 1" @click="startEdit">{{ tt('编辑') }}</el-button>
       <el-button size="small" :disabled="!checkedEnabled.length" @click="switchEnabled(0)">{{ tt('停用') }}</el-button>
       <el-button size="small" :disabled="!checkedDisabled.length" @click="switchEnabled(1)">{{ tt('恢复启用') }}</el-button>
+      <el-button v-if="toleranceDefault" size="small" type="primary" plain
+                 :disabled="busy || editingId || checked.length !== 1 || (!checkedEnabled.length && !clearing)"
+                 @click="toggleDefault">{{ clearing ? tt('取消默认') : tt('设为默认') }}</el-button>
       <el-button v-if="pickable" size="small" type="primary" plain :disabled="checked.length !== 1" @click="pick">{{ tt('填入') }}</el-button>
     </div>
     <el-table :data="rows" size="small" border max-height="360" row-key="id" @selection-change="(s) => (checked = s)">
@@ -23,8 +27,9 @@
       <el-table-column :label="tt('条目内容')" min-width="260">
         <template #default="{ row }">
           <el-input v-if="editingId === row.id && multiline" v-model="editText" type="textarea" :autosize="{ minRows: 1, maxRows: 6 }" size="small" @keyup.ctrl.enter="saveEdit" />
-          <el-input v-else-if="editingId === row.id" v-model="editText" size="small" @keyup.enter="saveEdit" />
+          <el-input v-else-if="editingId === row.id" v-model="editText" size="small" :maxlength="toleranceDefault ? 20 : undefined" @keyup.enter="saveEdit" />
           <span v-else class="slm-text" :class="{ 'slm-off': !isOn(row) }" @dblclick="startEditRow(row)">{{ row.content }}</span>
+          <el-tag v-if="toleranceDefault && row.seq === 0" size="small" :type="isOn(row) ? 'primary' : 'info'">{{ tt('默认') }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column :label="tt('状态')" width="82" align="center">
@@ -68,6 +73,7 @@ const props = defineProps({
   showAdd: { type: Boolean, default: true },
   /** 是否显示「条目名」列:一条=一个键的库需要它(配方计算参数:条目名=产品编号);默认关,不影响既有调用方 */
   showItem: { type: Boolean, default: false },
+  toleranceDefault: { type: Boolean, default: false },
 })
 const emit = defineEmits(['pick', 'changed'])
 
@@ -82,6 +88,27 @@ const isOn = (r) => Number(r.enabled) !== 0
 const checkedEnabled = computed(() => checked.value.filter(isOn))
 const checkedDisabled = computed(() => checked.value.filter((r) => !isOn(r)))
 const multiline = computed(() => String(editText.value || '').includes('\n'))
+const clearing = computed(() => checked.value.length === 1 && checked.value[0].seq === 0)
+
+async function write(url, payload) {
+  const res = await request.post(url, payload)
+  if (res?.code != null && Number(res.code) !== 200) throw Error(res.message)
+}
+
+async function toggleDefault() {
+  if (!props.toleranceDefault || checked.value.length !== 1 || busy.value) return
+  busy.value = true
+  try {
+    await write('/stdlib/xSinterDefault', { lib: props.lib, id: checked.value[0].id, clear: clearing.value })
+    await load()
+    emit('changed')
+    ElMessage.success(tt('已保存'))
+  } catch {
+    ElMessage.error(tt('默认公差设置失败，请刷新后重试'))
+  } finally {
+    busy.value = false
+  }
+}
 
 async function load() {
   if (!props.lib) return
@@ -89,7 +116,9 @@ async function load() {
   try {
     // all=1:维护界面要看得见已停用条目(灰显),业务下拉用的是默认列表(enabled=1)
     const res = await request.get('/stdlib/list', { params: { lib: props.lib, item: props.item || undefined, all: 1 } })
-    rows.value = (res?.data || []).map((r) => ({ id: r.id, content: r.content, enabled: r.enabled, item: r.item }))
+    if (res?.code != null && Number(res.code) !== 200) throw Error(res.message)
+    checked.value = []
+    rows.value = (res?.data || []).map((r) => ({ id: r.id, content: r.content, enabled: r.enabled, item: r.item, seq: r.seq }))
   } catch (e) {
     rows.value = []
   } finally {
@@ -105,7 +134,7 @@ async function add() {
   const v = String(newText.value || '').trim()
   if (!v) return ElMessage.warning(tt('内容不能为空'))
   try {
-    await request.post('/stdlib/add', { lib: props.lib, item: props.item || props.addItem, content: v })
+    await write('/stdlib/add', { lib: props.lib, item: props.item || props.addItem, content: v })
     ElMessage.success(tt('已加入标准库'))
     newText.value = ''
     await load()
@@ -134,7 +163,7 @@ async function saveEdit() {
   const v = String(editText.value ?? '')
   if (!v.trim()) return ElMessage.warning(tt('内容不能为空'))
   try {
-    await request.post('/stdlib/update', { id, content: v })
+    await write('/stdlib/update', { id, content: v })
     ElMessage.success(tt('已保存'))
     cancelEdit()
     await load()
@@ -149,7 +178,7 @@ async function switchEnabled(enabled) {
   if (!list.length) return
   try {
     for (const r of list) {
-      await request.post(enabled ? '/stdlib/enable' : '/stdlib/remove', { id: r.id })
+      await write(enabled ? '/stdlib/enable' : '/stdlib/remove', { id: r.id })
     }
     ElMessage.success(enabled ? tt('已恢复启用') : tt('已停用该条目'))
     await load()

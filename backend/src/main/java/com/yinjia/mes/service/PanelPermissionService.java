@@ -441,8 +441,12 @@ public class PanelPermissionService {
 
     /** 可见面板(perms 含 view) */
     public Set<String> visiblePanels(String user) {
+        return visiblePanelsOf(permsOf(user));
+    }
+
+    static Set<String> visiblePanelsOf(Map<String, Set<String>> grants) {
         Set<String> visible = new HashSet<>();
-        permsOf(user).forEach((code, words) -> {
+        grants.forEach((code, words) -> {
             if (words.contains("view")) visible.add(code);
         });
         return visible;

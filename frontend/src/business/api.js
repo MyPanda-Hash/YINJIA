@@ -1,4 +1,5 @@
 import request from '@core/request'
+import { unwrapStrict } from '@core/panel-engine'
 
 export async function apiLogin(payload) {
   const res = await request.post('/auth/login', payload)
@@ -33,30 +34,25 @@ export async function apiGetFactories() {
   return res?.data ?? res
 }
 
-export async function apiGetBadge() {
-  const res = await request.get('/portal/badge')
-  return res?.data ?? res
+export async function apiGetBadge(signal) {
+  return unwrapStrict(await request.get('/portal/badge', { signal }))
 }
 
-export async function apiGetNotices(type) {
-  const res = await request.get('/portal/notice/list', { params: { type } })
-  return res?.data ?? res
+export async function apiGetNotices(type, signal) {
+  return unwrapStrict(await request.get('/portal/notice/list', { params: { type }, signal }))
 }
 
 // ---- 业务事件消息(2026-09-09) ----
-export async function apiGetMessages({ onlyUnread = false, limit = 100 } = {}) {
-  const res = await request.get('/portal/message/list', { params: { onlyUnread, limit } })
-  return res?.data ?? res
+export async function apiGetMessages({ onlyUnread = false, limit = 100, signal } = {}) {
+  return unwrapStrict(await request.get('/portal/message/list', { params: { onlyUnread, limit }, signal }))
 }
 
 export async function apiReadMessage(id) {
-  const res = await request.post('/portal/message/read', { id })
-  return res?.data ?? res
+  return unwrapStrict(await request.post('/portal/message/read', { id }))
 }
 
 export async function apiReadAllMessages() {
-  const res = await request.post('/portal/message/readAll', {})
-  return res?.data ?? res
+  return unwrapStrict(await request.post('/portal/message/readAll', {}))
 }
 
 // 2026-10-28:旧生产加工单 MANU_ORDER 下架,其 /manu/order/* 五个接口封装一并删除

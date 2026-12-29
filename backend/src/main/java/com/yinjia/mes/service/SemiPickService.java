@@ -49,8 +49,8 @@ public class SemiPickService {
         this.jdbc = jdbc;
     }
 
-    /** 与手机 parseBarcode 的编码、编码|批次|重量、公司码和自制料码兼容。提交时也核对原码。 */
-    private record Tag(String code, String batch, BigDecimal weight, String raw, boolean hasBatch) {
+    /** B 后是复称流水号，不能用它当打印记录 id。扫码与提交都按完整袋码核对。 */
+    private record Tag(String code, String batch, BigDecimal weight, String raw, boolean hasBatch, boolean bag) {
         static Tag read(String code, String batch, double weight, String raw) {
             code = trim(code);
             batch = trim(batch);
@@ -58,26 +58,29 @@ public class SemiPickService {
             if (code.isEmpty() || weight < 0 || !Double.isFinite(weight))
                 throw new IllegalArgumentException("请扫描半成品的标签二维码");
             if (raw.isEmpty()) raw = SemiPrintService.qrTextOf(code, batch, weight);
-            String[] parts;
-            if (raw.startsWith("0@")) {
+            String[] parts = raw.split("\\|", -1);
+            boolean bag = parts.length == 4;
+            if (parts.length > 4) throw new IllegalArgumentException(UNAVAILABLE);
+            if (bag) {
+                if (!SemiBagCode.valid(raw) || parts[1].isBlank())
+                    throw new IllegalArgumentException(UNAVAILABLE);
+            } else if (raw.startsWith("0@")) {
                 parts = raw.substring(2).split("@", -1);
             } else if (raw.startsWith(code + "#") && !raw.contains("|") && !raw.contains("@")) {
                 parts = (code + "|" + raw.substring(code.length()+1).replace('#','|')).split("\\|", -1);
-            } else {
-                parts = raw.split("\\|", -1);
             }
-            if (parts.length > 3 || !code.equalsIgnoreCase(trim(parts[0]))
+            if ((!bag && parts.length > 3) || !code.equalsIgnoreCase(trim(parts[0]))
                     || (parts.length >= 2 && !batch.isEmpty() && !batch.equalsIgnoreCase(trim(parts[1]))))
                 throw new IllegalArgumentException(UNAVAILABLE);
             if (parts.length >= 2) batch = trim(parts[1]);
             BigDecimal amount = round4(weight);
-            if (parts.length == 3) {
+            if (parts.length >= 3) {
                 double value = dbl(parts[2]);
                 if (!Double.isFinite(value) || value <= 0 || (weight > 0 && !amount.equals(round4(value))))
                     throw new IllegalArgumentException(UNAVAILABLE);
                 amount = round4(value);
             }
-            return new Tag(code, batch, amount, raw, parts.length >= 2 || !batch.isEmpty());
+            return new Tag(code, batch, amount, raw, parts.length >= 2 || !batch.isEmpty(), bag);
         }
     }
 
@@ -92,7 +95,7 @@ public class SemiPickService {
         out.put("二维码内容", tag.raw());
         if (rows.isEmpty()) {
             // 提交时绝不把原件换成另一件，也不允许去掉打印记录 id 把系统件降级为无来源记录。
-            if (pieceId != null || knownLabel(tag, submit)) throw new IllegalStateException(UNAVAILABLE);
+            if (tag.bag() || pieceId != null || knownLabel(tag, submit)) throw new IllegalStateException(UNAVAILABLE);
             var inv = invOf(tag.code());
             out.put("匹配", false);
             out.put("按重量匹配", false);
@@ -114,7 +117,9 @@ public class SemiPickService {
         String actualCode = trim(row.get("产品编码"));
         String actualBatch = trim(row.get("批次号"));
         BigDecimal actualWeight = round4(row.get("重量"));
-        if (!actualCode.equalsIgnoreCase(tag.code())
+        String stored = trim(row.get("二维码内容"));
+        if ((tag.bag() ? !tag.raw().equals(stored) : stored.chars().filter(c -> c == '|').count() >= 3)
+                || !actualCode.equalsIgnoreCase(tag.code())
                 || (tag.hasBatch() && !actualBatch.equalsIgnoreCase(tag.batch()))
                 || (tag.weight().signum() > 0 && !tag.weight().equals(actualWeight)))
             throw new IllegalStateException(UNAVAILABLE);
@@ -122,6 +127,7 @@ public class SemiPickService {
         out.put("匹配", true);
         out.put("按重量匹配", tag.weight().signum() > 0);
         out.put("打印记录id", longOf(row.get("id")));
+        if (tag.bag()) out.put("袋号", intOf(row.get("序号")));
         out.put("半成品编码", actualCode);
         out.put("批次号", actualBatch);
         out.put("半成品名称", nonEmpty(trim(row.get("产品名称")), trim(inv.get("存货名称"))));
@@ -138,7 +144,7 @@ public class SemiPickService {
     private List<Map<String,Object>> findPiece(Tag tag, Long pieceId, boolean submit) {
         if (submit && pieceId == null) return List.of();
         StringBuilder sql = new StringBuilder("SELECT TOP 1 id,混料单号,工单号,工单行号,产品编码,产品名称,"
-                + "规格型号,计量单位,批次号,重量 FROM dbo.wo_semi_print"
+                + "规格型号,计量单位,批次号,重量,二维码内容,序号 FROM dbo.wo_semi_print"
                 + (submit ? " WITH (UPDLOCK, ROWLOCK)" : "")
                 + " WHERE ISNULL(领料单号,N'')=N'' AND ISNULL(asp_cancel,'N')<>'Y'");
         List<Object> args = new ArrayList<>();
@@ -148,11 +154,18 @@ public class SemiPickService {
         } else {
             sql.append(" AND 产品编码=?");
             args.add(tag.code());
-            if (tag.hasBatch()) {
+        }
+        if (tag.bag()) {
+            sql.append(" AND 二维码内容 COLLATE Latin1_General_100_BIN2=?");
+            args.add(tag.raw());
+        } else {
+            // 先排除所有四段码再取 TOP 1，防止旧标签领到同批同重的新袋。
+            sql.append(" AND ISNULL(二维码内容,N'') NOT LIKE N'%|%|%|%'");
+            if (pieceId == null && tag.hasBatch()) {
                 sql.append(" AND ISNULL(批次号,N'')=?");
                 args.add(tag.batch());
             }
-            if (tag.weight().signum() > 0) {
+            if (pieceId == null && tag.weight().signum() > 0) {
                 sql.append(" AND ROUND(重量,4)=?");
                 args.add(tag.weight());
             }

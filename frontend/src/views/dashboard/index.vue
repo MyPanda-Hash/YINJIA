@@ -66,8 +66,14 @@
       </div>
     </div>
 
+    <div v-if="loadError" class="card" role="status">
+      {{ tt('数据同步异常') }}
+      <el-button type="primary" link :loading="loadingStats" @click="load">{{ tt('重试') }}</el-button>
+    </div>
     <!-- ===== 概览 ===== -->
-    <template v-if="mod === 'overview'">
+    <div v-if="denied" class="card">{{ tt('无查看该面板的权限') }}</div>
+    <div v-else-if="mod === 'overview' && !lastUpdated" class="card">{{ tt(loadingStats ? '同步中' : '等待同步') }}</div>
+    <template v-else-if="mod === 'overview'">
       <div class="dash-grid">
         <template v-if="desk.showKpi">
           <article
@@ -469,7 +475,7 @@
 
     <!-- ===== 流程管控(2026-10-16:生产过程 + 库存流转的节点级链路视图)===== -->
     <template v-else-if="mod === 'flow'">
-      <FlowBoard :data="flowData" :blocks="flowBlocks" :at="flowAt" @open="onFlowOpen" />
+      <FlowBoard :data="flowData" :blocks="flowData?.blocks || []" :at="flowData?.at || ''" @open="onFlowOpen" />
     </template>
 
     <!-- ===== 质量 ===== -->
@@ -535,6 +541,9 @@ import { useUserStore } from '@/stores/user'
 import { useTabsStore } from '@/stores/tabs'
 import { useAppStore } from '@/stores/app'
 import request from '@core/request'
+import { captureSession } from '@core/auth/session'
+import { unwrapStrict } from '@core/panel-engine'
+import { useDashboardStats } from './useDashboardStats'
 import { ElNotification, ElMessage } from 'element-plus'
 import SBars from './SBars.vue'
 import SDonut from './SDonut.vue'
@@ -547,7 +556,7 @@ import { recordSheetConfigs } from '@core/views/recordSheetConfigs'
 import { pickQuickEntries } from '@core/dashboard/deskQuick'
 import {
   PRESETS as RANGE_PRESETS, bucketLabel, defaultRange, matchPreset, normalizeRange,
-  presetRange, rangeLabel, rangeQuery,
+  presetRange, rangeLabel,
 } from '@core/dashboard/dateRange'
 import { tt } from '@/i18n'
 
@@ -570,8 +579,6 @@ function applyRange(r) {
   range.value = r
   rangePick.value = [r.from, r.to]
   presetKey.value = matchPreset(r)
-  load()
-  if (rdLoaded) loadRd()
 }
 function applyPreset(key) {
   applyRange(presetRange(key))
@@ -602,43 +609,11 @@ const MODULES = [
 ]
 const mod = ref('overview')
 
-// ---------- 流程管控模块:两条链路(生产/库存)的节点在办量与卡点 ----------
-// 数据只来自 /dashboard/flow(FlowBoardService);链路排布在 @core/dashboard/flowSpec.js。
-// 与 rd 同款懒加载:切到该页签才算一次,不用把整桌面的 KPI/库存聚合跟着重跑。
-const flowData = ref(null)
-const flowBlocks = ref([])
-const flowAt = ref('')
-let flowLoaded = false
-async function loadFlow(force = false) {
-  if (flowLoaded && !force) return
-  try {
-    const r = await request.get('/dashboard/flow')
-    const d = r?.data || {}
-    flowData.value = d
-    flowBlocks.value = d.blocks || []
-    flowAt.value = d.at || ''
-    flowLoaded = true
-  } catch { /* 静默:看板不该因为一个接口失败而弹错 */ }
-}
 /** 流程卡片/卡点点击:与桌面其它卡片走同一跳转口径 */
 function onFlowOpen(path) {
   if (path) router.push(path)
 }
 
-// ---------- 研发管理模块:修改申请动态 + 最新单据 + 面板档案本 ----------
-const rdData = ref({ modifyRequests: [], newDocs: [], panels: [] })
-let rdLoaded = false
-async function loadRd() {
-  try {
-    const r = await request.get('/dashboard/rd', { params: rangeQuery(range.value) })
-    if (r?.data) rdData.value = r.data
-    rdLoaded = true
-  } catch { /* 静默 */ }
-}
-watch(mod, (v) => {
-  if (v === 'rd' && !rdLoaded) loadRd()
-  if (v === 'flow') loadFlow()
-}, { immediate: true })
 function goPanel(panelCode, docNo) {
   if (!panelCode) return
   router.push({ path: `/panelx/list/${panelCode}`, query: docNo ? { focus: docNo } : {} })
@@ -666,6 +641,8 @@ const archIsSheet = computed(() => RECORD_SHEET_SET.has(archPanel.value))
 const archDoc = computed(() => archDocs.value[archIdx.value] || null)
 const archHeaderFields = computed(() => archFields.value.filter((f) => !f.hidden))
 async function openArchive(code) {
+  const session = captureSession(user)
+  const current = () => session() && archPanel.value === code
   archPanel.value = code
   const p = rdData.value.panels.find((x) => x.code === code)
   archPanelName.value = p ? p.name : code
@@ -677,15 +654,17 @@ async function openArchive(code) {
       request.get('/px/getPanelConfig', { params: { panelCode: code } }),
       request.post('/px/queryFormDataList', { panelCode: code, condition: {}, pageNo: 1, pageSize: 500 }),
     ])
+    if (!current()) return
     const header = (cfg?.data?.dataSchema?.fields || []).filter((f) => !f.hidden)
     const detail = cfg?.data?.detail?.tabs?.[0]?.fields || []
     archFields.value = [...header, ...detail]
     archDocs.value = docs?.data?.list || []
   } catch {
+    if (!current()) return
     archDocs.value = []
     archFields.value = []
   } finally {
-    archLoading.value = false
+    if (current()) archLoading.value = false
   }
 }
 
@@ -725,32 +704,15 @@ function startShiftTimer() {
 }
 
 // ---------- 数据加载（真实接口 /dashboard/stats，每 5 分钟刷新） ----------
-const stats = ref({
-  kpis: {}, docStats: [], progress: [], todos: [], archives: {}, latest: [],
-  production: {}, stock: {}, sales: {}, quality: {},
-})
-const loadingStats = ref(false)
-const loadError = ref(false)
-const lastUpdated = ref(null)
-const refreshLeft = ref(300)
-async function load() {
-  if (loadingStats.value) return
-  loadingStats.value = true
-  try {
-    const r = await request.get('/dashboard/stats', { params: rangeQuery(range.value) })
-    if (r?.data) {
-      stats.value = { ...stats.value, ...r.data }
-      lastUpdated.value = new Date()
-      refreshLeft.value = 300
-      loadError.value = false
-    }
-  } catch (e) {
-    loadError.value = true
-  } finally {
-    loadingStats.value = false
-  }
-}
-let refreshTimer = null
+const { stats, lastUpdated, rdData, flowData, load, loadingStats, loadError, nextAt, foreground, denied } =
+  useDashboardStats(user, range, mod, () => {
+    archVisible.value = archLoading.value = devLoading.value = false
+    archPanel.value = archPanelName.value = flowPanel.value = ''
+    archDocs.value = []
+    archFields.value = []
+    devBoard.value = []
+    devMeta.value = []
+  })
 
 // ── 产品开发业务流(2026-09-09):实时业务事件流里可选「产品信息表」查看下发开发情况 ──
 const flowPanel = ref('')
@@ -758,19 +720,23 @@ const devBoard = ref([])
 const devMeta = ref([])
 const devLoading = ref(false)
 async function loadDevBoard() {
+  if (devLoading.value) return
+  const session = captureSession(user)
   devLoading.value = true
   try {
     const [metaRes, boardRes] = await Promise.all([
       request.get('/px/rdDev/meta'),
       request.get('/px/rdDev/board'),
     ])
-    devMeta.value = Array.isArray(metaRes?.data) ? metaRes.data : []
-    devBoard.value = Array.isArray(boardRes?.data) ? boardRes.data : []
+    if (!session()) return
+    const meta = unwrapStrict(metaRes)
+    const board = unwrapStrict(boardRes)
+    devMeta.value = Array.isArray(meta) ? meta : []
+    devBoard.value = Array.isArray(board) ? board : []
   } catch (e) {
-    devMeta.value = []
-    devBoard.value = []
+    if (session()) ElMessage.warning(tt('数据同步异常'))
   } finally {
-    devLoading.value = false
+    if (session()) devLoading.value = false
   }
 }
 function onFlowChange(v) {
@@ -791,6 +757,7 @@ function devClickable(row, m) {
   return row.cells && row.cells[m.panelCode] === '开发审核中' && canApprovePanel(m.panelCode)
 }
 async function onDevCell(row, m) {
+  const session = captureSession(user)
   const st = row.cells ? row.cells[m.panelCode] : ''
   if (st !== '开发审核中') return
   if (!canApprovePanel(m.panelCode)) {
@@ -802,6 +769,7 @@ async function onDevCell(row, m) {
     const res = await request.post('/px/queryFormDataList', {
       panelCode: m.panelCode, condition: {}, pageNo: 1, pageSize: 300,
     })
+    if (!session()) return
     const list = res?.data?.list || []
     // 按「产品编号」找该产品对应的在审单据。规格书 RD_SPEC_DOC 原先把本面板的字段键特判成
     // 「编号」—— 那是它当时唯一的产品键;2026-09-30 该字段已改名「产品编号」(旧键名「编号」
@@ -813,26 +781,31 @@ async function onDevCell(row, m) {
     const docNo = hit ? (hit['单据编号'] || hit['编号'] || '') : ''
     router.push(docNo ? { path: target, query: { docNo } } : target)
   } catch (e) {
-    router.push(target)
+    if (session()) router.push(target)
   }
 }
-let countdownTimer = null
+const refreshLeft = ref(300)
+watch([foreground, nextAt], ([active, due], _, cleanup) => {
+  if (!active || !due) return
+  const tick = () => { refreshLeft.value = Math.max(0, Math.ceil((due - Date.now()) / 1000)) }
+  tick()
+  const countdown = setInterval(tick, 1000)
+  cleanup(() => clearInterval(countdown))
+})
+watch(foreground, active => {
+  clearInterval(shiftTimer)
+  if (!active) return
+  now.value = new Date()
+  startShiftTimer()
+})
 
 onMounted(() => {
   // 首次进入桌面:按角色套一次预设(用户已自定义过则不动)—— 2026-09-22 展示优化
   app.applyRoleDeskPreset(user.isAdmin)
   // 老用户增量补新候选(项目申请/产品开发),不动用户自己的勾选
   app.upgradeDeskSettings(user.isAdmin)
-  load()
-  refreshTimer = setInterval(load, 300000)
-  countdownTimer = setInterval(() => {
-    if (!loadingStats.value && refreshLeft.value > 0) refreshLeft.value -= 1
-  }, 1000)
-  startShiftTimer()
 })
 onBeforeUnmount(() => {
-  clearInterval(refreshTimer)
-  clearInterval(countdownTimer)
   clearInterval(shiftTimer)
 })
 

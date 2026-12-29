@@ -10,6 +10,7 @@ export const FinishLabelView = defineAsyncComponent(() => import('@/views/mobile
 import request from '@core/request'
 import { unwrap, unwrapStrict, errMsg } from '@core/panel-engine'
 import { isApprovalDecision } from '@core/panel/approvalAction.js'
+import { affectsPortal, notifyPortalRefresh } from './portalRefresh.js'
 import { fetchAllRows } from './pagedQuery.js'
 import { withMixBomLabels } from './mixBomLabels.js'
 import { withOverallSize } from '@core/views/prodPickCarry.js'
@@ -540,8 +541,9 @@ export async function callButton({ panelCode, buttonName, formData, buttonParam,
   if (editHeaders) cfg.headers = { ...cfg.headers, ...editHeaders }
   // 手机提交和审批被拒时可能是 HTTP 200 + 业务 403，不能向操作者报告成功。
   const response = await request.post('/px/callButton', { panelCode, buttonName: apiName, formData, buttonParam }, cfg)
+  if (affectsPortal(apiName, response)) notifyPortalRefresh()
   // 撤回删除申请不走审批版本校验，但同样必须拦截 HTTP 200 中的业务错误。
-  return mobilePage || apiName === '撤回删除申请' || isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)
+  return mobilePage || apiName === '提交审批' || apiName === '撤回删除申请' || isApprovalDecision(apiName) ? unwrapStrict(response) : unwrap(response)
 }
 
 /**

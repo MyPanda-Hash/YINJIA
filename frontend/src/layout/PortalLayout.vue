@@ -218,11 +218,7 @@ watch(
 
 watch(
   () => route.path,
-  (p) => {
-    tabs.setActive(p)
-    const menu = findMenuByPath(p)
-    if (menu && !tabs.tabs.find((t) => t.path === p)) tabs.open(menu)
-  },
+  (p) => tabs.activateRoute(route, findMenuByPath(p)),
   { immediate: true }
 )
 </script>

@@ -4,15 +4,13 @@
   【用户口径(原话)】
   「手机端再加一个混料记录扫码面版,通过扫半成品的二维码查询物料编码和物料批次号,
    显示混料记录的详细信息。」
-  ⇒ 扫一张**半成品标识卡**上的二维码(内容 = `物料编码|批次号|重量`)→
+  ⇒ 扫一张**半成品标识卡**上的二维码 →
     页面摆出扫到的 **物料编码 / 物料批次号**,并把这两项对应的**混料记录详情**列出来:
     混料单号 / 工单号#行号 / 产品 / 车间 / 配料人 / 确认人 / 工艺参数(开始结束时间、转速、物料水分)/
     该批次称过几件 / 整锅的物料明细(应投、实投、物料批次)。
 
-  【为什么按「物料编码+批次号」找,而不是找混料单号】
-  标识卡上的码里**没有混料单号**(码是 物料编码|批次号|重量,见 business/semiLabel.js),
-  但 `wo_semi_print` 的每一件都带「混料单号」——所以路径是:
-  码 → 件(产品编码+批次号)→ 件上的混料单号 → 混料记录(documentRows)。
+  新袋码按完整码找到所属锅，列全锅所有有效袋并标出当前袋。
+  旧标签按物料编码和批次反查混料单号。
   一个批次可能对应多张混料单(补料/换锅),页面按单分组**全部列出来**,不替人挑一张。
   码里没有批次(老标签)时退回只按编码找,并在页面上写明"按编码匹配"。
 -->
@@ -37,7 +35,7 @@
         <el-button type="primary" size="large" :loading="loading" @click="lookup">{{ tt('查询') }}</el-button>
         <el-button v-if="nativeScan" size="large" @click="scanInto">{{ tt('扫码') }}</el-button>
       </div>
-      <div class="mq-hint">{{ tt('码内容 = 物料编码|批次号|重量；查不到时会退回按物料编码找') }}</div>
+      <div class="mq-hint">{{ tt('新标签按完整袋码查找所属锅，旧标签按物料编码和批次查询') }}</div>
     </section>
 
     <!-- 扫到的东西 + 命中结果 -->
@@ -49,6 +47,7 @@
         </div>
         <div class="mq-kv"><span>{{ tt('物料编码') }}</span><b class="mono">{{ hit['物料编码'] || code }}</b></div>
         <div class="mq-kv"><span>{{ tt('物料批次号') }}</span><b class="mono">{{ hit['物料批次号'] || '—' }}</b></div>
+        <div v-if="hit.袋号" class="mq-kv"><span>{{ tt('袋号') }}</span><b class="num">#{{ hit.袋号 }}</b></div>
         <div class="mq-kv"><span>{{ tt('称过的件') }}</span><b class="num">{{ pieceRows.length }}</b></div>
       </section>
 
@@ -78,9 +77,11 @@
         <div class="mq-kv"><span>{{ tt('配方版本号') }}</span><b class="mono">{{ d['配方版本号'] || '—' }}</b></div>
         <div class="mq-kv"><span>{{ tt('这锅称过的件') }}</span><b class="num">{{ d['件数'] || 0 }}</b></div>
 
-        <div class="mq-sub2">{{ tt('本码对应的件') }}</div>
-        <div v-for="p in d['件']" :key="p['行id']" class="mq-piece">
-          <span>{{ tt('第') }} {{ p['序号'] }} {{ tt('件') }}</span>
+        <div class="mq-sub2">{{ hit.袋号 ? tt('这锅称过的件') : tt('本码对应的件') }}</div>
+        <div v-for="p in d['件']" :key="p['行id']" class="mq-piece" :class="{ current: p.当前袋 }">
+          <span v-if="hit.袋号">{{ tt('袋号') }} #{{ p.序号 }}</span>
+          <span v-else>{{ tt('第') }} {{ p['序号'] }} {{ tt('件') }}</span>
+          <b v-if="p.当前袋">{{ tt('当前袋') }}</b>
           <b class="num">{{ fmtQty(p['重量']) }} kg</b>
           <span class="mono">{{ p['物料批次号'] || '—' }}</span>
           <span class="mq-piece-t">{{ p['生产日期'] || '' }}</span>
@@ -147,7 +148,7 @@ const user = useUserStore()
 const canQuery = computed(() => canDo(user, 'MOBILE_MIX_QUERY', 'query'))
 const docs = computed(() => (Array.isArray(hit.value?.['单据']) ? hit.value['单据'] : []))
 const hitTree = computed(() => ({
-  modeLabel: String(hit.value?.['匹配方式'] || '') || tt('按物料编码'),
+  modeLabel: hit.value?.匹配方式 === '完整袋码' ? tt('完整袋码') : (hit.value?.匹配方式 || tt('按物料编码')),
 }))
 
 const code = computed(() => parseSemiQr(codeText.value).code)
@@ -155,13 +156,13 @@ function errMsgOf(e) { return e?.response?.data?.message || e?.message || tt('�
 
 async function lookup() {
   if (!canQuery.value) return
+  hit.value = null
   const p = parseSemiQr(codeText.value)
   if (!p.ok) { errText.value = tt('请扫半成品标识卡二维码，或输入物料编码'); return }
   loading.value = true
   errText.value = ''
-  hit.value = null
   try {
-    hit.value = await lookupBySemi(p.code, p.batch)
+    hit.value = await lookupBySemi(p.code, p.batch, p.qr)
   } catch (e) {
     errText.value = errMsgOf(e)
   } finally {
@@ -236,6 +237,7 @@ onActivated(() => {
 .mq-sub2 { margin: 10px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--el-text-color-regular); }
 .mq-piece { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 12px; padding: 4px 0; border-bottom: 1px dashed var(--el-border-color-lighter); }
 .mq-piece-t { color: var(--el-text-color-secondary); }
+.mq-piece.current { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 /* 投料明细:物料名一行 + 带标签的字段(自动换行)。
    ⚠ 别改成固定列宽表格:390px 手机上会撑出横向滚动条(2026-12-07 已按手机宽度实测)。 */
 .mq-line { padding: 6px 0; border-bottom: 1px dashed var(--el-border-color-lighter); font-size: 12px; }

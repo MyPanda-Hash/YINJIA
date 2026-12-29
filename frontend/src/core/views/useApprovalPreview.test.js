@@ -93,6 +93,47 @@ test('跨过 200 条后仍查后端，按全量统计，未提交输入不随翻
   assert.deepEqual(calls.at(-1).condition, { 客户: 'A' })
 })
 
+for (const panelCode of ['RD_SPEC_DOC', 'RD_PROD_INFO', 'RD_APPROVAL']) {
+  test(panelCode + ' 重开预览沿用已提交的条件、范围和分页，以新查询结果为准', async () => {
+    const calls = []
+    const props = { ...sample, panelCode, queryPreview: async req => {
+      calls.push(req)
+      return { ...result, scope: req.preview.scope === 'auto' ? 'all' : req.preview.scope }
+    } }
+    const page = useApprovalPreview(props, assert.fail)
+    await page.open()
+    page.draft.value.keyword = 'SD-11'
+    page.draft.value.dateRange = ['2026-11-01', '2026-11-30']
+    await page.search()
+    await page.setScope('mine')
+    await page.pickTree('已归档')
+    await page.setSize(10)
+    await page.load(3)
+    const last = calls.at(-1)
+    page.draft.value.keyword = '未提交'
+    page.close()
+    assert.equal(page.result.value.list.length, 0)
+    props.baseQuery = structuredClone(sample.baseQuery)
+    await page.open()
+    assert.notEqual(calls.at(-1), last)
+    assert.deepEqual(calls.at(-1), last)
+    assert.equal(page.draft.value.keyword, 'SD-11')
+    page.close()
+    props.baseQuery = { condition: { _docNo: 'SD-12' } }
+    await page.open()
+    assert.equal(calls.at(-1).keyword, '')
+    assert.equal(calls.at(-1).pageNo, 1)
+    assert.equal(calls.at(-1).preview.scope, 'auto')
+    page.draft.value.keyword = 'SD-12'
+    await page.search()
+    props.panelCode = ''
+    page.close()
+    props.panelCode = panelCode
+    await page.open()
+    assert.equal(calls.at(-1).keyword, '')
+  })
+}
+
 test('过期请求不覆盖新结果，关闭后不再写入', async () => {
   const resolvers = []
   const page = useApprovalPreview({ ...sample, queryPreview: () => new Promise(r => resolvers.push(r)) }, assert.fail)

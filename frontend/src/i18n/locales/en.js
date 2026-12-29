@@ -8,6 +8,7 @@ import { en as otherPickRequest } from '../otherPickRequest.js'
 import { en as otherPickIssue } from '../otherPickIssue.js'
 import { en as selfmadePhoto } from '../selfmadePhoto.js'
 import { en as moldQuality } from '../moldQuality.js'
+import { en as xsinterMold } from '../xsinterMold.js'
 import { en as rdAssembly } from '../rdAssembly.js'
 import { en as projectSummary } from '../projectSummary.js'
 import { en as qualityFieldReview } from '../qualityFieldReview.js'
@@ -234,6 +235,30 @@ export default {
     '仅提交已记入的重量，确认整锅都已称完吗？': 'Only saved readings will count. Have you weighed the entire batch?',
     '请移走上一份，等读数变化后再放下一份。': 'Remove the last portion and wait for the reading to change before loading the next.',
     '本锅已完成复称，请刷新查看成品': 'Reweighing is complete. Refresh to see the product.',
+    '混料单已提交。每秤一袋，整锅确认后每袋打印一张标识卡。': 'Mixing record submitted. Weigh each bag separately. Confirm the batch to print one label per bag.',
+    '袋数': 'Bags',
+    '袋号': 'Bag',
+    '当前袋': 'Scanned bag',
+    '完整袋码': 'Exact bag code',
+    '新标签按完整袋码查找所属锅，旧标签按物料编码和批次查询': 'New labels identify the batch by bag code. Old labels use the item code and lot.',
+    '每袋只称净重，重量不能手填。每称一袋点「记入本秤」，全部称完再确认。': 'Weigh each bag net of tare. Record each reading, then confirm the entire batch. Manual entry is disabled.',
+    '已灌料': 'Used for filling',
+    '每秤一袋，确认后每袋打印一张标识卡。': 'Each reading represents one bag. Confirm to print one label per bag.',
+    '称重已提交，袋明细未核对成功。请刷新核对后再补打。': 'Weights saved. Bag details could not be verified. Refresh and check before reprinting.',
+    '称重已提交，请核对出纸情况，缺少的标识卡可逐袋补打。': 'Weights saved. Check the printer and reprint any missing labels by bag.',
+    '撤回整锅称重？本锅所有标识卡将作废。': 'Undo the entire batch weighing? All labels for this batch will become invalid.',
+    '整锅补打，每袋打印相同份数。单袋补打请进入称重页。': 'Reprint the same number of copies for each bag. To reprint one bag, open the weighing page.',
+    '每袋打印张数': 'Copies per bag',
+    '袋未打标': 'bags without labels',
+    '尚未称重': 'Awaiting weighing',
+    '请先更新服务端，再按袋提交称重': 'Update the server before submitting weights by bag.',
+    '请逐袋扫描，支持带袋号的新标签和原有标签。同一袋只记一次': 'Scan one bag at a time. Both new and old labels work. Each bag is counted once.',
+    '标签码格式有误，请重新扫描完整标签': 'Invalid code. Scan the full label again.',
+    '请更新手机端后按袋打印': 'Update the mobile app to print by bag.',
+    '半成品编码或批次号无效，无法生成袋码': 'Invalid semi-finished item code or lot number. Cannot generate bag codes.',
+    '半成品袋码超过 120 个字符': 'The bag code exceeds 120 characters.',
+    '本锅已完成复称，请先撤回再重新过秤': 'Weights already saved. Undo the batch weighing before weighing again.',
+    '本锅有成品已领走或已灌料，不能重新过秤': 'A bag has already been issued or used for filling. This batch cannot be reweighed.',
     '本锅复称记录已变动，请刷新后核对': 'The batch readings changed. Refresh and review.',
     '本锅已有复称记录，请刷新页面后按累计重量提交': 'This batch already has readings. Refresh and submit the total weight.',
     '请先确认至少一秤净重': 'Add at least one net weight first.',
@@ -327,6 +352,7 @@ export default {
     ...otherPickIssue,
     ...selfmadePhoto,
     ...moldQuality,
+    ...xsinterMold,
     '仓库收货确认': 'Warehouse receipt confirmation',
     '仅补填未指定仓库的明细，已有仓库保持不变': 'Only lines without a warehouse will use this selection.',
     '暂无可用仓库': 'No warehouses are available.',
@@ -8562,6 +8588,11 @@ export default {
     '仅涉及第2、3节，不影响整单审批。': 'Only sections 2 and 3 are affected. Document approval stays unchanged.',
     '整单弃审': 'Unapprove document',
     'BOM审核人': 'BOM approver',
+    'BOM状态': 'BOM approval',
+    '产品搜索': 'Product search',
+    '产品信息查询': 'Product information search',
+    '产品编号 / 产品名称 / 客户名称': 'Product code, name or customer',
+    '产品管控等级': 'Control level',
     '产品整体尺寸': 'Overall dimensions',
     '数据结论': 'Conclusion',
     '规格与BOM审批': 'Specs & BOM approval',

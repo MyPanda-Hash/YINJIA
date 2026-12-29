@@ -1,6 +1,10 @@
 package com.yinjia.mes.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -30,7 +34,7 @@ import java.util.Map;
  *
  * <h3>硬件侧鉴权</h3>
  * 设备没有登录账号,故 {@code /api/dc/ingest}、{@code /api/dc/heartbeat} 在 SecurityConfig 里
- * permitAll,由 {@link #requireGatewayKey} 校验请求头 X-DC-Key = 设备所绑网关 bs_dc_gateway.api_key。
+ * permitAll,由 {@link DcIngest} 校验请求头 X-DC-Key = 设备所绑网关 bs_dc_gateway.api_key。
  * 未绑网关或密钥为空 ⇒ 拒绝(与「绑定网关」检查项同一口径,不允许绕过配置直接上报)。
  */
 @Service
@@ -53,8 +57,20 @@ public class DcService {
             {"debug", "数据调试"},
     };
 
+    private final DcIngest ingress;
+
+    @Autowired
+    public DcService(JdbcTemplate jdbc, PlatformTransactionManager manager, ScaleReadingService scale) {
+        this(jdbc, new TransactionTemplate(manager), scale);
+    }
+
     public DcService(JdbcTemplate jdbc) {
+        this(jdbc, TransactionOperations.withoutTransaction(), new ScaleReadingService(jdbc));
+    }
+
+    DcService(JdbcTemplate jdbc, TransactionOperations tx, ScaleReadingService scale) {
         this.jdbc = jdbc;
+        this.ingress = new DcIngest(jdbc, tx, scale);
     }
 
     // ───────────────────────────── IOT设备配置 ─────────────────────────────
@@ -642,128 +658,16 @@ public class DcService {
 
     // ───────────────────────────── 硬件侧接入 ─────────────────────────────
 
-    /**
-     * 硬件上报一条采集值:
-     * body = {deviceCode, pointCode(或 pointId), value(数值) | text(文本), quality?, at?(ISO 时间)}。
-     * 副作用:写 bs_dc_sample、刷新设备在线状态与 last_debug_at(收到数据=调试通过)、
-     *        数值越过采集点上下限则写一条 bs_dc_alarm(state=未处理)。
-     */
     public Map<String, Object> ingest(Map<String, Object> body, String key) {
-        Map<String, Object> device = requireGatewayKey(str(body.get("deviceCode")), key);
-        int deviceId = num(device.get("id"));
-        String pointCode = str(body.get("pointCode"));
-        Integer pointId = intOrNull(body.get("pointId"));
-        Map<String, Object> point;
-        if (pointId != null) {
-            List<Map<String, Object>> rows = jdbc.queryForList(
-                    "SELECT id, code, name, unit, low_limit, high_limit FROM bs_dc_point WHERE id = ? AND device_id = ? AND ISNULL(asp_cancel,'N') <> 'Y'",
-                    pointId, deviceId);
-            if (rows.isEmpty()) throw new IllegalArgumentException("采集点不属于该设备：" + pointId);
-            point = rows.get(0);
-        } else if (!pointCode.isEmpty()) {
-            List<Map<String, Object>> rows = jdbc.queryForList("""
-                    SELECT id, code, name, unit, low_limit, high_limit FROM bs_dc_point
-                     WHERE device_id = ? AND code = ? AND ISNULL(asp_cancel,'N') <> 'Y'
-                    """, deviceId, pointCode);
-            if (rows.isEmpty()) throw new IllegalArgumentException("采集点不存在：" + pointCode);
-            point = rows.get(0);
-        } else {
-            throw new IllegalArgumentException("缺少采集点(pointCode 或 pointId)");
-        }
-        BigDecimal valueNum = decOrNull(body.get("value"));
-        String valueText = blank(body.get("text")) ? null : str(body.get("text"));
-        if (valueNum == null && valueText == null) throw new IllegalArgumentException("缺少采集值(value 或 text)");
-        LocalDateTime at = blank(body.get("at")) ? LocalDateTime.now() : LocalDateTime.parse(str(body.get("at")));
-        String quality = blank(body.get("quality")) ? "G" : str(body.get("quality")).substring(0, 1).toUpperCase();
-
-        jdbc.update("""
-                INSERT INTO bs_dc_sample (device_id, point_id, value_num, value_text, quality, collect_at, asp_user1, asp_time1)
-                VALUES (?,?,?,?,?,?, N'ingest', SYSDATETIME())
-                """, deviceId, point.get("id"), valueNum, valueText, quality, java.sql.Timestamp.valueOf(at));
-
-        touchOnline(deviceId, at, "采集上报");
-        boolean over = isOver(point.get("low_limit"), point.get("high_limit"), valueNum);
-        if (over) {
-            String msg = String.format("%s(%s) 采集值 %s 超出限值 [%s, %s]",
-                    point.get("name"), point.get("code"), valueNum == null ? valueText : valueNum.toPlainString(),
-                    point.get("low_limit") == null ? "-" : point.get("low_limit"),
-                    point.get("high_limit") == null ? "-" : point.get("high_limit"));
-            jdbc.update("""
-                    INSERT INTO bs_dc_alarm (device_id, point_id, level, message, value_text, occur_at, state, asp_user1, asp_time1)
-                    VALUES (?,?,?,?,?,?,N'未处理', N'ingest', SYSDATETIME())
-                    """, deviceId, point.get("id"), "预警", msg,
-                    valueNum == null ? valueText : valueNum.toPlainString(), java.sql.Timestamp.valueOf(at));
-        }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("deviceId", deviceId);
-        out.put("pointId", point.get("id"));
-        out.put("collectAt", at.toString());
-        out.put("overLimit", over);
-        return out;
+        return ingress.ingest(body, key);
     }
 
-    /** 硬件心跳:body = {deviceCode};刷新在线状态(在线/离线切换会写 bs_dc_status_log)。 */
     public Map<String, Object> heartbeat(Map<String, Object> body, String key) {
-        Map<String, Object> device = requireGatewayKey(str(body.get("deviceCode")), key);
-        int deviceId = num(device.get("id"));
-        LocalDateTime at = LocalDateTime.now();
-        touchOnline(deviceId, at, "心跳");
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("deviceId", deviceId);
-        out.put("status", "online");
-        out.put("at", at.withNano(0).toString());
-        return out;
+        return ingress.heartbeat(body, key);
     }
 
-    /**
-     * 硬件侧鉴权:设备必须已绑定网关,且请求头 X-DC-Key = 该网关 api_key(非空)。
-     * 这些请求没有登录态(SecurityConfig 对这两条路径 permitAll),所以密钥是唯一凭据。
-     */
-    private Map<String, Object> requireGatewayKey(String deviceCode, String key) {
-        if (deviceCode.isEmpty()) throw new IllegalArgumentException("缺少 deviceCode");
-        List<Map<String, Object>> rows = jdbc.queryForList("""
-                SELECT d.id, d.code, ISNULL(g.api_key, N'') AS api_key, ISNULL(g.enabled,'N') AS gw_enabled,
-                       ISNULL(g.asp_cancel,'N') AS gw_cancel
-                  FROM bs_dc_device d
-                  LEFT JOIN bs_dc_gateway g ON g.id = d.gateway_id
-                 WHERE d.code = ? AND ISNULL(d.asp_cancel,'N') <> 'Y'
-                """, deviceCode);
-        if (rows.isEmpty()) throw new IllegalArgumentException("设备不存在：" + deviceCode);
-        Map<String, Object> r = rows.get(0);
-        String expect = str(r.get("api_key"));
-        if (expect.isEmpty()) throw new IllegalArgumentException("设备未绑定网关或网关未配置接入密钥：" + deviceCode);
-        if (!"Y".equalsIgnoreCase(str(r.get("gw_enabled"))) || "Y".equalsIgnoreCase(str(r.get("gw_cancel")))) {
-            throw new IllegalArgumentException("设备所绑网关已停用：" + deviceCode);
-        }
-        if (blank(key) || !expect.equals(str(key))) throw new IllegalArgumentException("接入密钥不正确");
-        return r;
-    }
-
-    /** 刷新设备在线状态;状态变化写日志(在线率的历史依据)。 */
-    private void touchOnline(int deviceId, LocalDateTime at, String reason) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT ISNULL(status,'offline') AS status FROM bs_dc_device WHERE id = ?", deviceId);
-        String prev = rows.isEmpty() ? "offline" : str(rows.get(0).get("status"));
-        jdbc.update("""
-                UPDATE bs_dc_device SET status = N'online', last_seen_at = ?, last_debug_at = ?,
-                       asp_user2 = N'ingest', asp_time2 = SYSDATETIME()
-                 WHERE id = ?
-                """, java.sql.Timestamp.valueOf(at), java.sql.Timestamp.valueOf(at), deviceId);
-        if (!"online".equalsIgnoreCase(prev)) logStatus(deviceId, "online", at, reason);
-        // 网关随设备上报刷新(2026-10-18):原先只有设备在线、网关永远显示「离线 / 最近上报 -」,
-        // 设备卡片与网关表自相矛盾。上报经过网关才到得了 MES,故同一时刻把网关也标在线。
-        jdbc.update("""
-                UPDATE bs_dc_gateway SET status = N'online', last_seen_at = ?,
-                       asp_user2 = N'ingest', asp_time2 = SYSDATETIME()
-                 WHERE id = (SELECT gateway_id FROM bs_dc_device WHERE id = ?) AND ISNULL(asp_cancel,'N') <> 'Y'
-                """, java.sql.Timestamp.valueOf(at), deviceId);
-    }
-
-    private void logStatus(int deviceId, String status, LocalDateTime at, String reason) {
-        jdbc.update("""
-                INSERT INTO bs_dc_status_log (device_id, status, changed_at, reason, asp_user1, asp_time1)
-                VALUES (?,?,?,?, N'ingest', SYSDATETIME())
-                """, deviceId, status, java.sql.Timestamp.valueOf(at), reason);
+    public Map<String, Object> ingestText(String dev, String point, String raw, String key, ScaleReadingService scale) {
+        return ingress.text(dev, point, raw, key, scale, this::heartbeat);
     }
 
     // ───────────────────────────── 工具方法 ─────────────────────────────
@@ -783,7 +687,7 @@ public class DcService {
         return Duration.between(seen, LocalDateTime.now()).getSeconds() <= window;
     }
 
-    private boolean isOver(Object low, Object high, Object value) {
+    static boolean isOver(Object low, Object high, Object value) {
         if (value == null) return false;
         BigDecimal v = decOrNull(value);
         if (v == null) return false;
@@ -801,7 +705,7 @@ public class DcService {
         return LocalDateTime.now();
     }
 
-    private static String str(Object o) {
+    static String str(Object o) {
         return o == null ? "" : String.valueOf(o).trim();
     }
 
@@ -811,7 +715,7 @@ public class DcService {
         return t == null ? null : t.withNano(0).toString();
     }
 
-    private static boolean blank(Object o) {
+    static boolean blank(Object o) {
         return o == null || String.valueOf(o).trim().isEmpty();
     }
 
@@ -819,7 +723,7 @@ public class DcService {
         return blank(o) ? def : String.valueOf(o).trim();
     }
 
-    private static int num(Object o) {
+    static int num(Object o) {
         return o instanceof Number n ? n.intValue() : (blank(o) ? 0 : Integer.parseInt(String.valueOf(o).trim()));
     }
 
@@ -828,7 +732,7 @@ public class DcService {
         return v == null ? def : v;
     }
 
-    private static Integer intOrNull(Object o) {
+    static Integer intOrNull(Object o) {
         if (blank(o)) return null;
         if (o instanceof Number n) return n.intValue();
         try {
@@ -838,7 +742,7 @@ public class DcService {
         }
     }
 
-    private static BigDecimal decOrNull(Object o) {
+    static BigDecimal decOrNull(Object o) {
         if (blank(o)) return null;
         if (o instanceof BigDecimal b) return b;
         if (o instanceof Number n) return new BigDecimal(n.toString());

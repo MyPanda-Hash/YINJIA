@@ -1399,7 +1399,7 @@ export const recordSheetConfigs = {
           { key: '炭棒出货长度' },
           { key: '产品管控类型', type: 'select' },
           { key: '产品形态', type: 'select', span: 2 },
-          { key: '生产车间', type: 'select', span: 2 },
+          { key: '生产车间', type: 'select', span: 2, xWorkshop: true },
         ]},
       ]},
       /* ── 配料要求(Excel A22)── */
@@ -1407,22 +1407,23 @@ export const recordSheetConfigs = {
         { grid: [{ key: '配料要求', span: 12, area: true }] },
       ]},
       /* ── 成型管控要求(Excel A23 + 五段;每段「标签行 + 值行」)── */
-      { page: 0, bar: '成型管控要求', rows: [
+      // 保持纸宽 780，给两格公差留出不对称公差（+0.5-1）的输入、打印空间。
+      { page: 0, bar: '成型管控要求', cols: [81,52,76,74,45,45,46,47,68,89,68,89], rows: [
         // 模具段:模具尺寸 竖跨两行;外径/内径 各「值|公差」两格
         { grid: [
-          { label: '模具尺寸', rowspan: 2, span: 2 },
+          { label: '模具尺寸', rowspan: 2, span: 2, moldStatus: true },
           { label: '模具出料口', span: 2 },
           { label: '中心杆', span: 4 },
-          { label: '外径(值/公差)', span: 2 },
-          { label: '内径(值/公差)', span: 2 },
+          { label: '外径(值/公差)', span: 2, toleranceKey: '炭棒外径公差' },
+          { label: '内径(值/公差)', span: 2, toleranceKey: '炭棒内径公差' },
         ]},
         { grid: [
           { key: '模具出料口内径', span: 2 },
           { key: '中心杆外径', span: 4 },
-          { key: '炭棒外径' },
-          { key: '炭棒外径公差' },
-          { key: '炭棒内径' },
-          { key: '炭棒内径公差' },
+          { key: '炭棒外径', type: 'xMold' },
+          { key: '炭棒外径公差', type: 'xMold' },
+          { key: '炭棒内径', type: 'xMold' },
+          { key: '炭棒内径公差', type: 'xMold' },
         ]},
         // 成型切炭长度
         { grid: [

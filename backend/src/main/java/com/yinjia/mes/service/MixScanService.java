@@ -601,8 +601,8 @@ public class MixScanService extends MixData {
         return records.docRows(no);
     }
 
-    public Map<String, Object> semiLookup(String code,String batch) {
-        return records.semiLookup(code,batch);
+    public Map<String, Object> semiLookup(String code, String batch, String qr) {
+        return records.semiLookup(code, batch, qr);
     }
 
     public List<Map<String, Object>> unconfirmedDocs(String keyword,int limit) {
