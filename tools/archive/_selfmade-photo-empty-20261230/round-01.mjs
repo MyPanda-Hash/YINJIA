@@ -1,0 +1,7 @@
+const task = await createTaskSpace(EGO_CLOUD_TASK_SPACE_NAME)
+const page = task.page('p1')
+const {readFile} = await import('node:fs/promises')
+const {server} = JSON.parse(await readFile('D:/YINJIA-main/deploy/winrm/config.json','utf8'))
+await page.goto(`http://${server.host}:${server.app_port}/#/panelx/list/MOBILE_SELFMADE_PHOTO`)
+await page.waitForFunction(()=>document.querySelector('.sm-doc-no, input[type="password"]'),undefined,{timeout:15000})
+console.log(await page.evaluate(()=>location.hash))

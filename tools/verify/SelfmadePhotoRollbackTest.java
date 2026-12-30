@@ -30,7 +30,8 @@ public class SelfmadePhotoRollbackTest {
             SELECT (SELECT COUNT(*) FROM dbo.rd_selfmade_head WHERE 单据编号=?)
                  + (SELECT COUNT(*) FROM dbo.rd_selfmade_detail WHERE 单据编号=?)
                  + (SELECT COUNT(*) FROM dbo.yj_attachment WHERE panel_code='RD_SELFMADE' AND doc_no=?)
-            """, Integer.class, no, no, no);
+                 + (SELECT COUNT(*) FROM dbo.yj_doc_status WHERE panel_code='RD_SELFMADE' AND doc_no=?)
+            """, Integer.class, no, no, no, no);
     }
 
     public static void main(String[] args) throws Exception {
@@ -97,11 +98,22 @@ public class SelfmadePhotoRollbackTest {
         var registry = new PanelRegistry(jdbc);
         var attachments = new AttachmentService(jdbc, dir.toString(), 20);
         var files = new SelfmadePhotoFiles(attachments, jdbc, registry);
-        var c = new SelfmadePhotoController(new SelfmadePhotoService(jdbc),
+        var service = new SelfmadePhotoService(jdbc);
+        var c = new SelfmadePhotoController(service,
                 new PanelPermissionService(jdbc, registry), files);
         jdbc.update("INSERT INTO dbo.rd_selfmade_head (单据编号,材料名,主批次) VALUES (?,N'回滚验证',?)", no, no);
+        jdbc.update("INSERT INTO dbo.yj_doc_status(panel_code,doc_no,saved) VALUES ('RD_SELFMADE',?,'Y')", no);
+        check(service.docs(no).isEmpty(), "已保存但没有明细的单不能拍照");
         long row = jdbc.queryForObject("INSERT INTO dbo.rd_selfmade_detail (单据编号,序号,子批次)"
-                + " OUTPUT INSERTED.id VALUES (?,N'1',N'S1')", Long.class, no);
+                + " OUTPUT INSERTED.id VALUES (?,N'1',N'   ')", Long.class, no);
+        check(service.docs(no).isEmpty(), "空白子批次不能单凭保存标志进入列表");
+        jdbc.update("UPDATE dbo.rd_selfmade_detail SET 反面照片=N'old.jpg' WHERE id=?", row);
+        check(service.docs(no).getFirst().get("已拍数").equals(1), "保留有照片的历史记录");
+        jdbc.update("UPDATE dbo.rd_selfmade_detail SET 子批次=N'S1',asp_cancel='Y' WHERE id=?", row);
+        check(service.docs(no).isEmpty(), "作废明细不计入子批次或照片");
+        jdbc.update("UPDATE dbo.rd_selfmade_detail SET asp_cancel='N',反面照片=N'' WHERE id=?", row);
+        jdbc.update("DELETE FROM dbo.yj_doc_status WHERE panel_code='RD_SELFMADE' AND doc_no=?", no);
+        check(service.docs(no).getFirst().get("已填子批次行数").equals(1), "保留已录子批次的草稿");
         check(c.doc(no).getData().get("行数").equals(1), "一件记录");
         for (int i = 2; i <= 10; i++) {
             jdbc.update("INSERT INTO dbo.rd_selfmade_detail (单据编号,序号,子批次) VALUES (?,?,?)", no, "" + i, "S" + i);

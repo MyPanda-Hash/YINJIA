@@ -50,28 +50,10 @@ public class SelfmadePhotoService {
     }
 
     /**
-     * 手机端可拍照的单据清单:**电脑上已经新增并保存**的单(草稿也算,只要有单据编号)。
-     *
-     * <p>为什么只认"已保存":用户口径「需要在电脑上新增并且已经保存,登录手机后才可以看到」
-     * —— 手机端**不在这一页建单**,建单仍在电脑端「制程记录录入」里做。
-     *
-     * <p>🔴 2026-12-07 修「一堆空单」:电脑端「新增」走的是 `directAdd`
-     * ({@code PanelxList.vue} → {@code ButtonService} 的空表单分支),它会**先建一张只有单据编号的
-     * 空白草稿**({@code yj_doc_status.saved='N'}),用户再往里填并「保存」({@code saved='Y'})。
-     * 原查询只认「没作废」,于是每点一次「新增」又不填/不保存,就在手机端多一条
-     * 「ZL-2026-12-0005 / — / 子批次 0 / 0/0」的空记录 —— 用户实测手机 19 条、现场只剩 2 张真要拍的。
-     *
-     * <p>🔴 2026-12-08 用户口径(原话):「自制料拍照,单据显示只显示已保存的单据(现在显示的垃圾单据
-     * 太多了)」⇒ 12-07 那四条「任一满足」太宽了(**只要填了个材料名就算**),现场看到的仍是十几张
-     * 一行子批次都没录的空壳。现在的口径收紧成**两条,任一满足才列出**:
-     * <ol>
-     *   <li>{@code yj_doc_status.saved='Y'} —— 电脑端点过「保存」;</li>
-     *   <li>明细里**至少有一行的子批次号填了** —— 电脑端把子批次录完整了(哪怕只是「保存为草稿」)。</li>
-     * </ol>
-     * 挡掉的正是「只有单号 / 只有材料名 / 建了单没录子批次」的半成品 —— 那些单点进去也拍不了。
-     *
-     * <p>⚠ **已经拍过照片的单永远不挡**:手机上拍了一半、电脑端又没保存的,不能让它从列表消失
-     * (否则拍了的照片现场再也找不回来)。前端 {@code isSavedDoc} 是同一口径的第二道,两处要一起改。
+     * 与电脑端制程记录查询一样，单据必须有有效明细。保存标记只描述单头，
+     * 历史换号或删行后可能仍为 Y，不能据此判定可拍照。
+     * 至少录入一个子批次才列出，已拍过照片的有效明细保留，方便查看和重拍。
+     * 在 TOP 200 之前过滤，避免空单挤掉正常单据。已保存字段继续供旧版客户端读取。
      *
      * @param keyword 可选:单据编号 / 材料名 / 主批次 片段
      * @return [{单据编号, 单据日期, 材料名, 主批次, 录入人, 行数, 完成行数, 已拍数, 总照片数,
@@ -93,7 +75,7 @@ public class SelfmadePhotoService {
                         + "                    WHERE s.panel_code = ? AND s.doc_no = h.单据编号 AND s.saved = 'Y')"
                         + "      THEN 1 ELSE 0 END AS 已保存"
                         + " FROM dbo.rd_selfmade_head h"
-                        + " LEFT JOIN dbo.rd_selfmade_detail d ON d.单据编号 = h.单据编号"
+                        + " JOIN dbo.rd_selfmade_detail d ON d.单据编号 = h.单据编号"
                         + "   AND ISNULL(d.asp_cancel,'N') <> 'Y'"
                         + " WHERE ISNULL(h.asp_cancel,'N') <> 'Y'" + SelfmadeRowService.ACTIVE_DOC);
         List<Object> args = new ArrayList<>();
@@ -106,6 +88,9 @@ public class SelfmadePhotoService {
             args.add(like);
         }
         sql.append(" GROUP BY h.单据编号, h.单据日期, h.材料名, h.主批次, h.录入人, h.asp_time1")
+                .append(" HAVING MAX(NULLIF(LTRIM(RTRIM(d.子批次)), N'')) IS NOT NULL")
+                .append(" OR MAX(NULLIF(d.正面照片, N'')) IS NOT NULL")
+                .append(" OR MAX(NULLIF(d.反面照片, N'')) IS NOT NULL")
                 .append(" ORDER BY h.asp_time1 DESC, h.单据编号 DESC");
         List<Map<String, Object>> rows = jdbc.queryForList(sql.toString(), args.toArray());
         List<Map<String, Object>> out = new ArrayList<>();
@@ -117,9 +102,6 @@ public class SelfmadePhotoService {
             int filledBatch = intOf(r.get("已填子批次行数"));
             boolean saved = intOf(r.get("已保存")) > 0;
             int shot = front + back;
-            // ── 「只显示已保存的单据」(2026-12-08) ──
-            //   ① 点过保存;② 录过子批次号;③ 已经拍过照片(拍了一半的单不许消失,见方法注释)。
-            if (!saved && filledBatch <= 0 && shot <= 0) continue;
             Map<String, Object> v = new LinkedHashMap<>();
             v.put("单据编号", trim(r.get("单据编号")));
             v.put("单据日期", trim(r.get("单据日期")));
@@ -134,8 +116,7 @@ public class SelfmadePhotoService {
             v.put("总照片数", lines * 2);
             v.put("已保存", saved);
             v.put("已填子批次行数", filledBatch);
-            // 状态:没有子批次 / 已拍完 / 待拍照(另有“无明细行”的根本拍不了,前端自己判 行数===0)
-            v.put("状态", lines == 0 ? "无子批次" : (done == lines ? "已拍完" : "待拍照"));
+            v.put("状态", done == lines ? "已拍完" : "待拍照");
             out.add(v);
         }
         return out;
