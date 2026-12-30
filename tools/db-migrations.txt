@@ -5922,3 +5922,6 @@ migrate-x-sinter-recipe-inputs-20261228.sql
 
 # X 烧结按车间选择模具，内外径公差分别绑定标准库
 migrate-xsinter-mold-tolerance-20261230.sql
+
+# 按单据查询操作结果，保留失败原因及旧记录
+migrate-doc-operation-history-20261230.sql

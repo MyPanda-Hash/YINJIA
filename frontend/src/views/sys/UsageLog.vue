@@ -47,7 +47,12 @@
               </template>
             </el-table-column>
             <el-table-column :label="tt('面板')" prop="panelName" min-width="150" show-overflow-tooltip />
-            <el-table-column :label="tt('动作')" prop="actionName" width="130" show-overflow-tooltip />
+            <el-table-column :label="tt('动作')" prop="actionName" min-width="170" show-overflow-tooltip>
+              <template #default="{ row }">
+                {{ row.actionName }}
+                <el-tag v-if="row.actionResult === 'FAILED'" type="danger" size="small">{{ tt('失败') }}</el-tag>
+              </template>
+            </el-table-column>
             <el-table-column :label="tt('单据号')" prop="docNo" min-width="170" show-overflow-tooltip />
             <el-table-column :label="tt('来源IP')" prop="ip" width="140" show-overflow-tooltip />
           </el-table>

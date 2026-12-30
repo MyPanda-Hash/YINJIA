@@ -2094,7 +2094,7 @@
          不自动保存(与 ImportDialog 同口径,保存仍由用户点「保存」)。 -->
     <ProductImportDialog v-model="productImpVisible" @confirm="applyProductRows" />
     <ApprovalHistoryDialog v-model="approvalVisible" :panelCode="panelCode" :formNo="approvalNo" />
-    <!-- 修改记录弹窗:滚动3条(字段变化/补充/清空 + 明细变化摘要) -->
+    <ApprovalHistoryDialog v-model="modifyLogVisible" :panelCode="panelCode" :formNo="modifyLogNo" modifications />
     <!-- ═══ 项目进度查询:该项目的数据记录表单据(点项目编号弹出;多张先选取再查看,单张直接查看) ═══ -->
     <el-dialog v-model="dataSheetsVisible" :title="tt('数据记录表单据') + ' · ' + dataSheetsCode" width="1240px" top="4vh" append-to-body>
       <div v-loading="dataSheetsLoading">
@@ -2302,40 +2302,6 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="modifyLogVisible" :title="tt('修改记录') + ' · ' + modifyLogNo" width="720px" append-to-body>
-      <div v-if="!modifyLogRecords.length" class="mod-log-empty">{{ tt('暂无修改记录') }}</div>
-      <div v-else class="mod-log-list">
-        <div v-for="(r, ri) in modifyLogRecords" :key="ri" class="mod-log-card">
-          <div v-if="!r.rearchiveAt" class="mod-log-open">{{ tt('修改进行中——内容随保存实时更新，再归档审批后定格') }}</div>
-          <div class="mod-log-head">
-            <span class="mod-log-seq">{{ tt('第') }} {{ modifyLogRecords.length - ri }} {{ tt('次修改') }}</span>
-            <span>{{ tt('申请') }}：{{ r.applyBy || '-' }} {{ r.applyAt || '' }}</span>
-            <span>{{ tt('修改审批') }}：{{ r.approveBy || '-' }} {{ r.approveAt || '' }}</span>
-            <span>{{ tt('再归档') }}：{{ r.rearchiveBy || '-' }} {{ r.rearchiveAt || tt('未归档') }}</span>
-          </div>
-          <!-- 修改原因(2026-09-30):申请时必填的那句话,逐条展示 —— 需求原文
-               「修改:不需要反审核,只需填写修改原因」,原因就是这条闭环的全部新增信息 -->
-          <div v-if="r.reason" class="mod-log-reason">{{ tt('修改原因') }}：{{ r.reason }}</div>
-          <table v-if="(r.changes || []).length" class="mod-log-table">
-            <thead><tr><th style="width:70px">{{ tt('类型') }}</th><th style="width:140px">{{ tt('字段') }}</th><th>{{ tt('原内容') }}</th><th>{{ tt('新内容') }}</th></tr></thead>
-            <tbody>
-              <tr v-for="(c, ci) in r.changes" :key="ci">
-                <td><span class="mod-kind" :class="String(c.kind)">{{ tt(String(c.kind)) }}</span></td>
-                <td>{{ c.label }}</td>
-                <td class="mod-old">{{ c.old || '—' }}</td>
-                <td class="mod-new">{{ c.new || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-else class="mod-log-nodata">{{ tt('本次修改未变更头字段') }}</div>
-          <div v-if="r.changeMeta && (r.changeMeta.addedRows || r.changeMeta.removedRows || r.changeMeta.changedRows)" class="mod-log-meta">
-            {{ tt('明细变化') }}：{{ tt('新增') }} {{ r.changeMeta.addedRows || 0 }} {{ tt('行') }} / {{ tt('删除') }} {{ r.changeMeta.removedRows || 0 }} {{ tt('行') }} / {{ tt('修改') }} {{ r.changeMeta.changedRows || 0 }} {{ tt('行') }}
-            <span v-if="(r.changeMeta.addedSamples || []).length">（{{ tt('新增') }}：{{ r.changeMeta.addedSamples.join('、') }}{{ (r.changeMeta.addedRows || 0) > (r.changeMeta.addedSamples || []).length ? ' …' : '' }}）</span>
-            <span v-if="(r.changeMeta.removedSamples || []).length">（{{ tt('删除') }}：{{ r.changeMeta.removedSamples.join('、') }}{{ (r.changeMeta.removedRows || 0) > (r.changeMeta.removedSamples || []).length ? ' …' : '' }}）</span>
-          </div>
-        </div>
-      </div>
-    </el-dialog>
     <!-- 规格书分发弹窗(两级分发第二级):总负责人把已有规格书单逐张绑定责任人(2026-09-12 改口径,不按种类建单) -->
     <el-dialog v-model="specAssignVisible" :title="tt('规格书分发') + (specAssignStateData?.productName ? ' · ' + specAssignStateData.productName : '')" width="640px" append-to-body>
       <div class="dq-form">
@@ -4840,7 +4806,7 @@ const docOutputHiddenSet = computed(() => new Set(docOutputHidden.value))
 // 删除组单独渲染(带下拉:删除=整单删除;管理员含 删除审批通过/驳回)
 const openDelMenu = ref(false)
 
-// ---------- 修改组(文书归档面板):归档后申请修改(管理员审批进入修改态)+ 修改记录(滚动3条) ----------
+// ---------- 修改组(文书归档面板):归档后申请修改(管理员审批进入修改态)+ 修改记录(分页) ----------
 // 面板集合真源 = 后端 ButtonService.DOC_ARCHIVE_PANELS,经面板配置 metadata.docArchive 下发;
 // 2026-09-11 从产品文件 7 面板放开到全部保存即归档面板(实验室 4/数据记录表 8/立项申请/实施计划等),
 // 前端不再维护清单——新文书面板在后端登记即自动获得修改闭环。
@@ -5866,7 +5832,6 @@ async function loadDevFileGate() {
   }
 }
 const modifyLogVisible = ref(false)
-const modifyLogRecords = ref([])
 const modifyLogNo = ref('')
 
 // ── 「本单引用的规格书变了」提示(2026-10-16 用户口径)──
@@ -6173,25 +6138,10 @@ function pickModAction(action) {
   onSideAction(action)
 }
 
-function safeParseJson(s) {
-  try { return JSON.parse(s) } catch { return null }
-}
-
-async function openModifyLog() {
+function openModifyLog() {
   if (!current.value) return ElMessage.warning(tt('请先选择一行数据'))
-  const no = current.value['编号'] || current.value['单据编号'] || ''
-  try {
-    const res = await engine.callButton({ panelCode: panelCode.value, buttonName: '修改记录', formData: { 编号: no }, buttonParam: {} })
-    modifyLogNo.value = no
-    modifyLogRecords.value = (res?.records || []).map((r) => ({
-      ...r,
-      changes: typeof r.changes === 'string' ? (safeParseJson(r.changes) || []) : (r.changes || []),
-      changeMeta: typeof r.changeMeta === 'string' ? (safeParseJson(r.changeMeta) || {}) : (r.changeMeta || {}),
-    }))
-    modifyLogVisible.value = true
-  } catch (e) {
-    ElMessage.error(engine.errMsg(e) || tt('查询失败'))
-  }
+  modifyLogNo.value = current.value['编号'] || current.value['单据编号'] || ''
+  modifyLogVisible.value = true
 }
 const approvalSideGroups = computed(() => toolbarGroups.value
   .map((g) => ({
@@ -16163,31 +16113,6 @@ onUnmounted(() => {
   border: 1px solid #bfdbfe;
   background: #eff6ff;
 }
-/* 修改记录弹窗 */
-.mod-log-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-height: 60vh;
-  overflow: auto;
-}
-.mod-log-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
-  padding: 10px 12px;
-}
-.mod-log-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  color: #6b7280;
-  margin-bottom: 8px;
-}
-.mod-log-seq {
-  font-weight: 600;
-  color: #374151;
-}
 .mod-log-table {
   width: 100%;
   border-collapse: collapse;
@@ -16205,33 +16130,7 @@ onUnmounted(() => {
   background: #f3f4f6;
   font-weight: 500;
 }
-.mod-old {
-  color: #9ca3af;
-}
-.mod-new {
-  color: #111827;
-}
-.mod-kind {
-  display: inline-block;
-  padding: 0 6px;
-  border-radius: 3px;
-  font-size: 11px;
-  line-height: 18px;
-}
-.mod-kind.变化 {
-  color: #1d4ed8;
-  background: #eff6ff;
-}
-.mod-kind.补充 {
-  color: #047857;
-  background: #ecfdf5;
-}
-.mod-kind.清空 {
-  color: #b45309;
-  background: #fffbeb;
-}
-.mod-log-empty,
-.mod-log-nodata {
+.mod-log-empty {
   color: #9ca3af;
   font-size: 13px;
   padding: 8px 0;
@@ -16300,14 +16199,6 @@ onUnmounted(() => {
   margin-top: 6px;
   font-size: 12px;
   color: #6b7280;
-}
-.mod-log-open {
-  margin-bottom: 8px;
-  padding: 4px 10px;
-  border-radius: 4px;
-  font-size: 12px;
-  color: #1d4ed8;
-  background: #eff6ff;
 }
 /* 查询单据弹窗 */
 /* 一级审批回填弹窗(外部样品单,2026-11-06):每个样品一行,配方及工艺要求必填 */

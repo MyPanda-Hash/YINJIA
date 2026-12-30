@@ -328,7 +328,7 @@ public class ButtonService {
             case "修改审批驳回" -> modifyReject(def, formData);
             // 修改记录:文书面板=归档后申请修改/审批/再归档的闭环留痕;档案式面板(如 QC_INSP_REQ
             // 来料检验要求)没有该闭环,取存档留痕表(每次保存一条:行增删改摘要 + 字段级变化)
-            case "修改记录" -> def.isDoc() ? modifyHistory(def, formData) : archiveChangeHistory(def);
+            case "修改记录" -> modifyHistory(def, formData, buttonParam);
             // 卡死单据出口(2026-09-11):删除/修改申请提交后无人审批,发起人或审批人可撤回
             case "撤回删除申请" -> withdrawDeleteRequest(def, formData);
             case "撤回修改申请" -> withdrawModifyRequest(def, formData);
@@ -6657,44 +6657,12 @@ public class ButtonService {
     }
 
     public List<Map<String, Object>> queryApprovalHistory(String panelCode, String formNo) {
-        // 按**时间**排序而不是 id(2026-10-17):历史补录(migrate-qc-proc-insp-audit-trail-20261017.sql)
-        // 是后插的行,id 比当时的弃审行大 —— 按 id 排会把"审核 → 弃审"显示成"弃审 → 审核"(时间倒挂)。
-        // 同一秒内多行用 id 兜底定序。
-        // 2026-12-12 用户报障「填写人是李梓维，为什么这里显示是 lily」：
-        //   operator 存的是**登录账号**（Lily），而账号 Lily 的真实姓名是「张莉」—— 弹窗只显示账号，
-        //   用户自然认不出是谁、还以为是别人。这里顺带把 real_name 查出来，前端显示「姓名（账号）」。
-        //   取不到姓名（账号已删/历史迁移账号）时前端退回账号本身，不影响历史记录显示。
-        // 仅在展示审批情况时合并独立确认留痕，整单审批的节点、撤回和提交判据仍只查原范围。
-        boolean product = ProductBomApprovalService.PANEL.equals(panelCode);
-        String scope = product ? "a.panel_code IN (?, ?)" : "a.panel_code = ?";
-        Object[] args = product ? new Object[]{panelCode, ProductBomApprovalService.TRAIL, formNo}
-                : new Object[]{panelCode, formNo};
-        List<Map<String, Object>> rows = jdbc.query("SELECT a.action, a.result, a.node_no, a.operator,"
-                        + " ISNULL(u.real_name, N'') AS operator_name,"
-                        + " a.opinion, a.self_audit, a.create_time"
-                        + " FROM yj_form_approval a LEFT JOIN yj_user u ON u.username = a.operator"
-                        + " WHERE " + scope + " AND a.form_no = ? ORDER BY a.create_time ASC, a.id ASC",
-                (rs, i) -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("action", rs.getString("action"));
-                    m.put("result", rs.getString("result"));
-                    m.put("operator", rs.getString("operator"));
-                    m.put("operatorName", rs.getString("operator_name"));
-                    boolean section = rs.getString("action").startsWith("BOM_");
-                    m.put("opinion", section ? "" : rs.getString("opinion"));
-                    // 自审标记(2026-10-28):前端「审批情况」据此显示「自审」—— 编制人=审批人的单据
-                    // 必须一眼可辨,不能与正常他人审批长得一样。
-                    m.put("selfAudit", "Y".equals(rs.getString("self_audit")));
-                    m.put("nodeNo", section ? null : rs.getInt("node_no"));
-                    m.put("createTime", rs.getTimestamp("create_time") == null ? ""
-                            : rs.getTimestamp("create_time").toLocalDateTime()
-                            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-                    return m;
-                }, args);
+        List<Map<String, Object>> rows = new DocumentHistory(jdbc).approvals(panelCode, registry.panel(panelCode).name(), formNo);
         // 2026-12-15:12-09 删表事故窗口内的在途单整条留痕丢失(见 ensureLostApprovalSubmitTrail),
         // 审批情况弹窗不能一直显示「暂无审批记录」—— 按状态行把原提交人/原提交时间显示成一条 SUBMIT。
         // 只在一条留痕都没有时兜底;有点击审批动作时该行会由 ensureLostApprovalSubmitTrail 真正落库。
-        if (rows.isEmpty() || (product && rows.stream().allMatch(row -> row.get("nodeNo") == null))) {
+        if (rows.stream().noneMatch(row -> row.get("nodeNo") != null
+                || ("提交审批".equals(row.get("action")) && "SUCCESS".equals(row.get("result"))))) {
             Map<String, Object> lost = syntheticLostSubmitRow(panelCode, formNo);
             if (lost != null) {
                 rows.add(lost);
@@ -7124,7 +7092,7 @@ public class ButtonService {
         return rows.isEmpty() || rows.get(0).get(col) == null ? "" : String.valueOf(rows.get(0).get(col));
     }
 
-    // ============ 文件类面板:归档后申请修改 + 修改记录(全量留痕,展示取最近3条) ============
+    // ============ 文件类面板:归档后申请修改 + 修改记录(全量留痕,按时间倒序分页) ============
 
     /** 新增库存(库存状况):向 kucun 插一行记录;存货编码/仓库编码按基础档案校验(绑定编码,改名不影响) */
     private Map<String, Object> addStock(PanelRegistry.PanelDef def, Map<String, Object> formData) {
@@ -10227,7 +10195,7 @@ public class ButtonService {
         return new ArrayList<>(seen);
     }
 
-    /** 会签结果(会签人账号 → result);重发会签时旧行已删,故一账号一行 */
+    /** 会签结果(会签人账号 → result);重发时上一轮转入历史，当前轮一账号一行 */
     private Map<String, String> signoffResults(String no) {
         Map<String, String> out = new LinkedHashMap<>();
         jdbc.query("SELECT operator, result FROM yj_form_approval WHERE panel_code = ? AND form_no = ? AND action = 'SIGNOFF' ORDER BY id",
@@ -10297,7 +10265,7 @@ public class ButtonService {
 
     /**
      * 提交会签(发起人 ∪ 管理员):勾了「需会签=是」且填了会签人才能提交。
-     * 重发会签会清掉上一轮签名(驳回后再发起=新一轮),每个会签人收 SIGNOFF_REQUESTED。
+     * 重发会签保留上一轮签名(驳回后再发起=新一轮),每个会签人收 SIGNOFF_REQUESTED。
      */
     private Map<String, Object> submitSignoff(PanelRegistry.PanelDef def, Map<String, Object> formData) {
         if (!CHANGE_PANEL.equals(def.code())) throw new IllegalStateException("仅产品变更申请单可提交会签");
@@ -10325,7 +10293,9 @@ public class ButtonService {
             throw new IllegalStateException("发起人不能是会签人（编制与会签分离）");
         for (String s : signers)
             if (!isEnabledUser(s)) throw new IllegalStateException("会签人账号不存在或已停用：" + s);
-        jdbc.update("DELETE FROM yj_form_approval WHERE panel_code = ? AND form_no = ? AND action = 'SIGNOFF'", CHANGE_PANEL, no);
+        // 当前轮的状态、签名、收件和待办均限定 action='SIGNOFF'。旧行不删，保留原操作人、结果、时间和意见。
+        jdbc.update("UPDATE yj_form_approval SET action='SIGNOFF_HISTORY'"
+                + " WHERE panel_code = ? AND form_no = ? AND action = 'SIGNOFF'", CHANGE_PANEL, no);
         for (String s : signers) recordSignoff(no, s, "PENDING", "");
         recordApproval(def.code(), no, "SIGNOFF_SUBMIT", "PENDING", "会签人：" + String.join("、", signers));
         notify(() -> messageService.send(signers, MessageService.SIGNOFF_REQUESTED, def.code(), no,
@@ -12016,25 +11986,6 @@ public class ButtonService {
         return picks.isEmpty() ? "(空行)" : String.join(" ", picks);
     }
 
-    /** 档案式面板修改记录:近 3 条存档留痕(库内全量保留不删) */
-    private Map<String, Object> archiveChangeHistory(PanelRegistry.PanelDef def) {
-        List<Map<String, Object>> records = jdbc.queryForList(
-                "SELECT TOP 3 user_name, saved_at, changes, change_meta FROM yj_archive_change_log"
-                        + " WHERE panel_code=? ORDER BY id DESC", def.code());
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (Map<String, Object> r : records) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("applyBy", pickCol(r, "user_name"));
-            m.put("applyAt", fmtTime(pickCol(r, "saved_at")));
-            m.put("changes", pickCol(r, "changes"));
-            m.put("changeMeta", pickCol(r, "change_meta"));
-            list.add(m);
-        }
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("编号", def.name());
-        out.put("records", list);
-        return out;
-    }
 
     /** 结果集取值:列名大小写/别名兜底(驱动回传的键名不一定与 SQL 字面一致) */
     private static Object pickCol(Map<String, Object> row, String key) {
@@ -12051,33 +12002,12 @@ public class ButtonService {
         return s == null ? "" : s;
     }
 
-    /** 修改记录:展示最近3条(库内全量留痕不删,2026-09-12);打开即刷新未收尾记录的 diff */
-    private Map<String, Object> modifyHistory(PanelRegistry.PanelDef def, Map<String, Object> formData) {
-        String no = requireNo(formData);
-        // 修改中/审批中随时打开可见当前已改内容(快照 vs 当前实时 diff)
-        refreshModifyDiff(def, no);
-        List<Map<String, Object>> records = jdbc.queryForList(
-                "SELECT TOP 3 apply_by, apply_at, approve_by, approve_at, rearchive_by, rearchive_at, changes, change_meta, modify_reason"
-                        + " FROM yj_doc_modify_log WHERE panel_code=? AND doc_no=? ORDER BY id DESC", def.code(), no);
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (Map<String, Object> r : records) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("applyBy", r.get("apply_by"));
-            m.put("applyAt", fmtTime(r.get("apply_at")));
-            m.put("approveBy", r.get("approve_by"));
-            m.put("approveAt", fmtTime(r.get("approve_at")));
-            m.put("rearchiveBy", r.get("rearchive_by"));
-            m.put("rearchiveAt", fmtTime(r.get("rearchive_at")));
-            // 修改原因(2026-09-30):申请时必填的那句话,在「修改记录」弹窗里逐条展示
-            m.put("reason", r.get("modify_reason") == null ? "" : String.valueOf(r.get("modify_reason")));
-            m.put("changes", r.get("changes"));
-            m.put("changeMeta", r.get("change_meta"));
-            list.add(m);
-        }
-        Map<String, Object> out = new HashMap<>();
-        out.put("编号", no);
-        out.put("records", list);
-        return out;
+    /** 归档面板按面板，单据按编号。旧快照在读取前刷新，覆盖修改尚未收尾的场景。 */
+    private Map<String, Object> modifyHistory(PanelRegistry.PanelDef def, Map<String, Object> formData,
+                                              Map<String, Object> buttonParam) {
+        String no = def.isDoc() ? requireNo(formData) : def.name();
+        if (def.isDoc()) refreshModifyDiff(def, no);
+        return new DocumentHistory(jdbc).modifications(def, no, buttonParam);
     }
 
     /** 刷新修改记录 diff:未收尾记录的快照 vs 当前(头字段 变化/补充/清空 + 明细行摘要);返回是否存在未收尾记录 */
@@ -12108,7 +12038,7 @@ public class ButtonService {
 
     /** 再归档收尾:存在未收尾修改记录(申请修改闭环,或弃审后再编辑——2026-09-12 泛化,不再只认修改态)
      *  时:刷新 diff → 盖章再归档留痕 → 修改态归位。修改记录全量保留,不再物理删到只剩3条
-     *  (审计要求:删掉的旧改动无法追溯;展示侧 modifyHistory 仍只列最近3条)。 */
+     *  (审计要求:删掉的旧改动无法追溯)。 */
     private boolean finalizeOpenModify(PanelRegistry.PanelDef def, String no, String user) {
         List<Map<String, Object>> open = jdbc.queryForList(
                 "SELECT TOP 1 id FROM yj_doc_modify_log WHERE panel_code=? AND doc_no=? AND rearchive_by IS NULL ORDER BY id DESC",
@@ -12236,12 +12166,6 @@ public class ButtonService {
         }
     }
 
-    private String fmtTime(Object t) {
-        if (t == null) return "";
-        if (t instanceof java.sql.Timestamp ts) return ts.toLocalDateTime()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        return String.valueOf(t);
-    }
 
     private boolean isAdminUser(String user) {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT is_admin FROM yj_user WHERE username=?", user);

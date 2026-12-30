@@ -8,6 +8,7 @@ import com.yinjia.mes.service.ButtonService;
 import com.yinjia.mes.service.DevTaskService;
 import com.yinjia.mes.service.InvOptionRank;
 import com.yinjia.mes.service.PanelConfigService;
+import com.yinjia.mes.service.PanelOperationLog;
 import com.yinjia.mes.service.PanelPermissionService;
 import com.yinjia.mes.service.PanelRegistry;
 import com.yinjia.mes.service.ReportColumnSettingsService;
@@ -39,6 +40,7 @@ public class PxController {
     private final VoucherFlowService voucherFlowService;
     private final PanelRegistry registry;
     private final UsageLogService usageLog;
+    private final PanelOperationLog operations;
     private final DevTaskService devTaskService;
     private final ButtonService buttons;
     /** 产品开发概览(项目进度 ↔ 产品信息表 关联视图,2026-10-16) */
@@ -83,7 +85,7 @@ public class PxController {
     public PxController(PanelRuntimeService service, PanelConfigService configService,
                         ReportColumnSettingsService reportColumnSettingsService,
                         VoucherFlowService voucherFlowService,
-                        PanelRegistry registry, UsageLogService usageLog,
+                        PanelRegistry registry, UsageLogService usageLog, PanelOperationLog operations,
                         DevTaskService devTaskService, ButtonService buttons,
                         com.yinjia.mes.service.RdDevProductService rdDevProducts,
                         PanelPermissionService perm,
@@ -105,6 +107,7 @@ public class PxController {
         this.voucherFlowService = voucherFlowService;
         this.registry = registry;
         this.usageLog = usageLog;
+        this.operations = operations;
         this.devTaskService = devTaskService;
         this.buttons = buttons;
         this.rdDevProducts = rdDevProducts;
@@ -1629,24 +1632,15 @@ public class PxController {
         String panelCode = String.valueOf(body.getOrDefault("panelCode", ""));
         String buttonName = String.valueOf(body.getOrDefault("buttonName", ""));
         ApiLogFilter.panel(panelCode, buttonName);
-        // 服务端按钮权限(2026-09-12):按 yj_role_panel.perms 词表映射校验,管理员恒过;
-        // 此前仅审批类动作在 ButtonService 内校验,保存/删除/提交等对任何登录用户开放
-        // 2026-09-20 例外:产品信息表的二级节点——被一级选定的二级审核人即使没有 audit 词
-        //   (如 cp 这类普通账号)也可「审批通过/审批驳回」,否则两级审批第二级无人能点。
-        Map<String, Object> formData0 = (Map<String, Object>) body.getOrDefault("formData", Map.of());
-        // 2026-11-06:首参改成**当前面板码**（原写死 "RD_PROD_INFO"）。isL2ApproverOf 内部本就按
-        //   `panelCode.equals(targetPanel)` 判等 —— 写死会让外部开发样品申请单（一级选人、二级确认）
-        //   的确认人在「待二级审批」节点被前门 403。改成 panelCode 后对其它面板零影响。
-        if (!perm.isL2ApproverOf(panelCode, panelCode, buttonName, formData0)) {
-            perm.requireButton(panelCode, buttonName);
-        }
-        Map<String, Object> formData = formData0;
+        Map<String, Object> formData = (Map<String, Object>) body.getOrDefault("formData", Map.of());
         Map<String, Object> buttonParam = (Map<String, Object>) body.getOrDefault("buttonParam", Map.of());
-        Map<String, Object> data = service.callButton(panelCode, buttonName, formData, buttonParam);
-        ApiResult<Map<String, Object>> result = ApiResult.ok(data);
-        // 使用记录:业务按钮动作(成功后才记;表单类动作附单据号)
-        recordUsage(panelCode, buttonName, docNoOf(panelCode, formData), request);
-        return result;
+        return ApiResult.ok(operations.call(panelCode, buttonName, formData, clientIp(request), () -> {
+            // 当前面板被一级指定的二级审核人可通过/驳回。两处都要传当前面板，不能写死产品信息表。
+            if (!perm.isL2ApproverOf(panelCode, panelCode, buttonName, formData)) {
+                perm.requireButton(panelCode, buttonName);
+            }
+            return service.callButton(panelCode, buttonName, formData, buttonParam);
+        }));
     }
 
     @PostMapping("/deleteForms")
@@ -1654,11 +1648,11 @@ public class PxController {
     public ApiResult<Void> deleteForms(@RequestBody Map<String, Object> body, HttpServletRequest request) {
         String panelCode = String.valueOf(body.getOrDefault("panelCode", ""));
         ApiLogFilter.panel(panelCode, "删除");
-        perm.requireButton(panelCode, "删除");
         List<String> rowCodes = (List<String>) body.getOrDefault("rowCodes", List.of());
-        service.deleteForms(panelCode, rowCodes);
-        // 使用记录:删除动作(单据号为删除清单)
-        recordUsage(panelCode, "删除", String.join(",", rowCodes), request);
+        operations.delete(panelCode, rowCodes, clientIp(request), () -> {
+            perm.requireButton(panelCode, "删除");
+            service.deleteForms(panelCode, rowCodes);
+        });
         return ApiResult.ok(null);
     }
 
@@ -1682,28 +1676,6 @@ public class PxController {
         } catch (Exception e) {
             log.warn("收集使用记录失败 panel={} doc={} table=yj_usage_log {}", panelCode, docNo, DiagnosticLog.trace(e));
         }
-    }
-
-    /** 单据号:优先前端审批动作传的「编号」键,其次面板单号字段(自动编号列)在当前表单数据中的值;取不到返回 null。 */
-    private String docNoOf(String panelCode, Map<String, Object> formData) {
-        if (formData == null || formData.isEmpty()) return null;
-        // 前端提交审批/审批通过/审批驳回的 formData 只带 {编号, 审批意见}(见 PanelxList/PanelxForm)
-        for (String key : List.of("编号", "单据编号", "记录编号")) {
-            Object v = formData.get(key);
-            if (v != null && !String.valueOf(v).isBlank()) return String.valueOf(v);
-        }
-        try {
-            PanelRegistry.PanelDef def = registry.panel(panelCode);
-            if (def != null) {
-                PanelRegistry.FieldDef g = def.byCol(def.groupCol());
-                String label = g == null ? "单据编号" : g.label();
-                Object v = formData.get(label);
-                if (v != null && !String.valueOf(v).isBlank()) return String.valueOf(v);
-            }
-        } catch (Exception e) {
-            // 面板名取不到时忽略
-        }
-        return null;
     }
 
     /** 客户端 IP(同 AuthController;带代理时取 X-Forwarded-For 首段)。 */

@@ -27,7 +27,7 @@
     <!-- 第二行(2026-09-22):与立项申请同义的「模糊搜索」+ 本表「修改记录」(每次保存留痕) -->
     <div v-if="showToolbar" class="qc-bar qc-bar2">
       <span class="qc-bar-btn" :title="tt('按字段+内容多条件查找(可跨页签,点结果跳到该行)')" @click="toggleFuzzy">🔍 {{ tt('模糊搜索') }}</span>
-      <span class="qc-bar-btn" :title="tt('查看本表的修改记录(每次保存留痕,近 3 次)')" @click="openModifyLog">🕘 {{ tt('修改记录') }}</span>
+      <span class="qc-bar-btn" @click="openModifyLog">🕘 {{ tt('修改记录') }}</span>
       <!-- 自定义字段:每张表各有各的自定义列(动态字段/备用列池),
            在弹窗里选「所属页签」;加完该表立刻多一列,检验报告里带入的检验项也跟着多一项。
            入口权限(2026-10-09 用户口径):不再是「仅管理员」——组织架构 →「角色与面板权限」
@@ -176,53 +176,16 @@
       @done="onExtFieldDone"
     />
 
-    <!-- 修改记录(2026-09-22):每次保存留痕——操作人/时间 + 行变化摘要 + 字段级 原值→新值(近 3 次) -->
-    <el-dialog v-model="modLogVisible" :title="tt('修改记录') + (modLogNo ? ' · ' + modLogNo : '')" width="760px" append-to-body>
-      <div v-if="modLogLoading" class="mod-log-empty">{{ tt('查询中…') }}</div>
-      <div v-else-if="!modLogRecords.length" class="mod-log-empty">{{ tt('暂无修改记录') }}</div>
-      <div v-else class="mod-log-list">
-        <div v-for="(r, ri) in modLogRecords" :key="'ml' + ri" class="mod-log-card">
-          <div class="mod-log-head">
-            <span class="mod-log-seq">{{ tt('第') }} {{ modLogRecords.length - ri }} {{ tt('次保存') }}</span>
-            <span>{{ tt('操作人') }}：{{ r.applyBy || '-' }} {{ r.applyAt || '' }}</span>
-          </div>
-          <table v-if="(r.changes || []).length" class="mod-log-table">
-            <thead>
-              <tr>
-                <th style="width: 70px">{{ tt('类型') }}</th>
-                <th style="width: 260px">{{ tt('字段') }}</th>
-                <th>{{ tt('原内容') }}</th>
-                <th>{{ tt('新内容') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(c, ci) in r.changes" :key="ci">
-                <td><span class="mod-kind" :class="String(c.kind)">{{ tt(String(c.kind)) }}</span></td>
-                <td>{{ c.label }}</td>
-                <td class="mod-old">{{ c.old || '—' }}</td>
-                <td class="mod-new">{{ c.new || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-else class="mod-log-nodata">{{ tt('本次保存未变更字段值') }}</div>
-          <div v-if="r.changeMeta && (r.changeMeta.addedRows || r.changeMeta.removedRows || r.changeMeta.changedRows)" class="mod-log-meta">
-            {{ tt('行变化') }}：{{ tt('新增') }} {{ r.changeMeta.addedRows || 0 }} {{ tt('行') }} / {{ tt('删除') }} {{ r.changeMeta.removedRows || 0 }} {{ tt('行') }} / {{ tt('修改') }} {{ r.changeMeta.changedRows || 0 }} {{ tt('行') }}
-            <span v-if="(r.changeMeta.addedSamples || []).length">（{{ tt('新增') }}：{{ r.changeMeta.addedSamples.join('、') }}）</span>
-            <span v-if="(r.changeMeta.removedSamples || []).length">（{{ tt('删除') }}：{{ r.changeMeta.removedSamples.join('、') }}）</span>
-            <span v-if="r.changeMeta.truncated">（{{ tt('字段变化过多，仅显示前 80 条') }}）</span>
-          </div>
-        </div>
-      </div>
-    </el-dialog>
+    <ApprovalHistoryDialog v-model="modLogVisible" :panelCode="panelCode" :formNo="modLogNo" modifications archive />
   </div>
 </template>
 
 <script setup>
 import { computed, nextTick, ref, toRaw, watch } from 'vue'
 import { tt } from '@/i18n'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { useAppContext, usePanelRuntime } from '@core/panel-runtime'
-import { errMsg } from '@core/panel-engine'
+import { ElMessageBox } from 'element-plus'
+import { useAppContext } from '@core/panel-runtime'
+import ApprovalHistoryDialog from './ApprovalHistoryDialog.vue'
 import { detailRowsOf, ensureDetailRows } from '@core/panel/detailRows'
 import { fetchExtOverview, invalidateExtFields } from '@core/qc/qcInspReqApi'
 import { DEFAULT_EXT_COL_W, colsOfTab, parentOptionsOfTab } from '@core/qc/qcInspReqCols'
@@ -248,7 +211,6 @@ const props = defineProps({
   extraTabs: { type: Array, default: () => [] },
 })
 const emit = defineEmits(['dirty', 'save', 'refresh', 'refresh-config'])
-const engine = usePanelRuntime()
 const { user } = useAppContext()
 
 /** 「自定义字段」入口可见性(2026-10-09 用户口径:不再只给超级管理员)——
@@ -513,30 +475,10 @@ function openFuzzyResult(r) {
 
 // ── 修改记录(本表每次保存留痕:操作人/时间 + 行变化摘要 + 字段级变化) ──
 const modLogVisible = ref(false)
-const modLogLoading = ref(false)
-const modLogRecords = ref([])
 const modLogNo = ref('')
-async function openModifyLog() {
-  const no = props.head?.['编号'] || props.head?.['单据编号'] || ''
+function openModifyLog() {
+  modLogNo.value = props.head?.['编号'] || props.head?.['单据编号'] || ''
   modLogVisible.value = true
-  modLogLoading.value = true
-  try {
-    const res = await engine.callButton({ panelCode: props.panelCode, buttonName: '修改记录', formData: { 编号: no }, buttonParam: {} })
-    modLogNo.value = res?.编号 || no
-    modLogRecords.value = (res?.records || []).map((r) => ({
-      ...r,
-      changes: typeof r.changes === 'string' ? (safeParseJson(r.changes) || []) : (r.changes || []),
-      changeMeta: typeof r.changeMeta === 'string' ? (safeParseJson(r.changeMeta) || {}) : (r.changeMeta || {}),
-    }))
-  } catch (e) {
-    modLogRecords.value = []
-    ElMessage.error(errMsg(e) || tt('查询失败'))
-  } finally {
-    modLogLoading.value = false
-  }
-}
-function safeParseJson(s) {
-  try { return JSON.parse(s) } catch { return null }
 }
 
 // ── 表头(同 RecordSheetPanels 两行分组表头算法,配置源=页签 cols) ──
@@ -726,85 +668,6 @@ async function onExtFieldDone() {
 .qc-flash > td {
   background: #fff8dc !important;
   transition: background 0.6s ease;
-}
-
-/* ── 修改记录弹窗(同 PanelxList 版式) ── */
-.mod-log-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-height: 60vh;
-  overflow: auto;
-}
-.mod-log-card {
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
-  padding: 10px 12px;
-}
-.mod-log-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  color: #6b7280;
-  margin-bottom: 8px;
-}
-.mod-log-seq {
-  font-weight: 600;
-  color: #374151;
-}
-.mod-log-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
-}
-.mod-log-table th,
-.mod-log-table td {
-  border: 1px solid #e5e7eb;
-  padding: 4px 8px;
-  text-align: left;
-  vertical-align: top;
-  word-break: break-all;
-}
-.mod-log-table th {
-  background: #f3f4f6;
-  font-weight: 500;
-}
-.mod-old {
-  color: #9ca3af;
-}
-.mod-new {
-  color: #111827;
-}
-.mod-kind {
-  display: inline-block;
-  padding: 0 6px;
-  border-radius: 3px;
-  font-size: 11px;
-  line-height: 18px;
-}
-.mod-kind.变化 {
-  color: #1d4ed8;
-  background: #eff6ff;
-}
-.mod-kind.补充 {
-  color: #047857;
-  background: #ecfdf5;
-}
-.mod-kind.清空 {
-  color: #b45309;
-  background: #fffbeb;
-}
-.mod-log-meta {
-  margin-top: 8px;
-  font-size: 12px;
-  color: #6b7280;
-}
-.mod-log-empty,
-.mod-log-nodata {
-  font-size: 12.5px;
-  color: #9ca3af;
-  padding: 6px 0;
 }
 
 /* ── 页签条(规格书式,同 RecordSheetPanels rsp-pages) ── */

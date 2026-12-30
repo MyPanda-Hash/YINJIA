@@ -106,7 +106,8 @@ test('自审留痕：写 self_audit=Y，审批情况查询回 selfAudit', () => 
     '单节点「审批通过」必须把 selfAudit 传进留痕')
   assert.match(button, /recordApproval\(def\.code\(\), no, "APPROVE_L1", "L1_PASSED", opinion, 1, selfAudit\);/,
     '两级面板的一级通过同样要标记')
-  assert.match(button, /m\.put\("selfAudit", "Y"\.equals\(rs\.getString\("self_audit"\)\)\)/,
+  const historyService = readFileSync(new URL('../../../../backend/src/main/java/com/yinjia/mes/service/DocumentHistory.java', import.meta.url), 'utf8')
+  assert.match(historyService, /m\.put\("selfAudit", "Y"\.equals\(rs\.getString\("self_audit"\)\)\)/,
     'queryApprovalHistory 必须把 self_audit 带出去，否则前端无从显示')
 })
 

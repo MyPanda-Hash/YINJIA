@@ -49,8 +49,12 @@ record PendingApproval(String panel, String no, String submitter, int node) {
 
     /** 首审通过、驳回、撤回都必须紧跟有效提交。撤回另核对本轮提交账号和节点，管理员也不代撤。 */
     void requireSubmission(JdbcTemplate jdbc, boolean withdrawing) {
+        // 删除申请撤回或被驳回只清除 deleting，原审批仍在途。仅跳过这两种留痕，
+        // 不能直接找最近一次 SUBMIT，否则会越过整单撤回、驳回或作废等终止记录。
         var rows = jdbc.queryForList("SELECT TOP 1 action, result, operator, node_no FROM yj_form_approval"
-                + " WHERE panel_code = ? AND form_no = ? ORDER BY id DESC", panel, no);
+                + " WHERE panel_code = ? AND form_no = ?"
+                + " AND (action IS NULL OR action NOT IN ('DELETE_WITHDRAW','DELETE_REJECT'))"
+                + " ORDER BY id DESC", panel, no);
         Map<String, Object> last = rows.isEmpty() ? Map.of() : rows.get(0);
         if (!"SUBMIT".equals(last.get("action")) || !"PENDING".equals(last.get("result"))
                 || (withdrawing && (!AccountIdentity.same(submitter, (String) last.get("operator"))

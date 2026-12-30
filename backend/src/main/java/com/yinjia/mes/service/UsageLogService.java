@@ -5,6 +5,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -36,6 +38,33 @@ public class UsageLogService {
     /** 面板业务动作(buttonName 为按钮中文名;docNo 为单据号,取不到传 null)。 */
     public void recordAction(String userName, String realName, String panelName, String actionName, String docNo, String ip) {
         insert("action", userName, realName, panelName, actionName, docNo, ip);
+    }
+
+    /** 权限被拒或业务事务回滚也须保留。批量操作按单据分行，避免拼接单号造成截断、无法追溯。 */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordPanelAction(String user, String panel, String name, String action,
+                                  List<String> numbers, String ip, String failure) {
+        String realName = realNameOf(user, user);
+        jdbc.batchUpdate("""
+                INSERT INTO yj_usage_log (user_name, real_name, event_type, panel_code, panel_name,
+                    action_name, doc_no, ip, action_result, failure_reason)
+                VALUES (?,?, 'action', ?,?,?,?,?,?,?)
+                """, numbers, 100, (stmt, no) -> {
+            stmt.setString(1, limit(user, 50));
+            stmt.setString(2, limit(realName, 50));
+            stmt.setString(3, limit(panel, 100));
+            stmt.setString(4, limit(name, 100));
+            stmt.setString(5, limit(action, 50));
+            stmt.setString(6, limit(no, 200));
+            stmt.setString(7, limit(ip, 50));
+            stmt.setString(8, failure == null ? "SUCCESS" : "FAILED");
+            stmt.setString(9, limit(failure, 500));
+        });
+    }
+
+    private static String limit(String s, int max) {
+        if (s == null || s.length() <= max) return s;
+        return s.substring(0, Character.isHighSurrogate(s.charAt(max - 1)) ? max - 1 : max);
     }
 
     /**
@@ -86,7 +115,7 @@ public class UsageLogService {
                 "SELECT TOP " + size + " * FROM ("
                         + "SELECT ROW_NUMBER() OVER (ORDER BY created_at DESC, id DESC) AS rn, "
                         + "id, user_name AS userName, real_name AS realName, event_type AS eventType, "
-                        + "panel_name AS panelName, action_name AS actionName, doc_no AS docNo, ip, created_at AS createdAt "
+                        + "panel_name AS panelName, action_name AS actionName, action_result AS actionResult, doc_no AS docNo, ip, created_at AS createdAt "
                         + "FROM yj_usage_log" + cond
                         + ") t WHERE t.rn > " + (page - 1) * size,
                 args.toArray());
@@ -113,7 +142,7 @@ public class UsageLogService {
 
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT TOP 2000 id, user_name AS userName, real_name AS realName, event_type AS eventType, "
-                        + "panel_name AS panelName, action_name AS actionName, doc_no AS docNo, ip, created_at AS createdAt "
+                        + "panel_name AS panelName, action_name AS actionName, action_result AS actionResult, doc_no AS docNo, ip, created_at AS createdAt "
                         + "FROM yj_usage_log" + cond + " ORDER BY created_at DESC, id DESC",
                 args.toArray());
 
