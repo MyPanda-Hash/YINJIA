@@ -1,10 +1,11 @@
 <template>
   <div class="label-paper">
     <div class="paper-options">
-      <span>{{ tt('标签纸') }}</span>
+      <span>{{ tt('标签纸') }}<template v-if="orderRoll"> 75 × 100 mm</template></span>
       <el-radio-group v-model="paper" size="small" :disabled="disabled" :aria-label="tt('标签纸')">
         <el-radio-button v-for="id in labelPaperChoices(extra)" :key="id" :value="id">
-          {{ id === 'A4' ? id : id.replace('x', ' × ') + ' mm' }}
+          <template v-if="orderRoll">{{ id === '100x75' ? tt('横向') : tt('纵向') }}</template>
+          <template v-else>{{ id === 'A4' ? id : id.replace('x', ' × ') + ' mm' }}</template>
         </el-radio-button>
       </el-radio-group>
       <el-button v-if="onTestPrint" size="small" :disabled="disabled" @click="onTestPrint">
@@ -12,7 +13,8 @@
       </el-button>
     </div>
     <div class="paper-hint" aria-live="polite">
-      <template v-if="paper === 'A4'">{{ tt('打印机选 A4，每页多张标签。浏览器打印时关闭页眉和页脚。') }}</template>
+      <template v-if="orderRoll">{{ tt('打印机固定纸宽 75 mm、走纸 100 mm。横向只旋转卡片，打印窗口保持纵向并适合纸张。') }}</template>
+      <template v-else-if="paper === 'A4'">{{ tt('打印机选 A4，每页多张标签。浏览器打印时关闭页眉和页脚。') }}</template>
       <template v-else>
         <span>{{ tt('打印机设为纸宽 {w} mm、走纸长度 {h} mm，间隙另计。').replace('{w}', dimensions[0]).replace('{h}', dimensions[1]) }}</span>
         <span v-if="onTestPrint">{{ tt('每张标签一页 PDF，按实际大小（100%）打印。若跨标签，请校准打印机的纸张间隙。') }}</span>
@@ -27,7 +29,7 @@ import { computed } from 'vue'
 import { tt } from '@/i18n'
 import { labelPaperChoices } from '../panel/labelPaper.js'
 
-defineProps({ extra: String, disabled: Boolean, onTestPrint: Function })
+defineProps({ extra: String, disabled: Boolean, onTestPrint: Function, orderRoll: Boolean })
 const paper = defineModel({ type: String, required: true })
 const dimensions = computed(() => paper.value.split('x'))
 </script>

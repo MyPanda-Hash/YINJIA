@@ -127,10 +127,24 @@ test('历史送货单初打与补打均交给所选纸型，重打请求按接�
   const mainTable = material.slice(material.indexOf('<el-table ref="tableRef"'), material.indexOf('</el-table>'))
   assert.ok(mainTable.includes('<PurchaseQuotaStatus />'), '状态列须挂在主表里，否则开发版打开材料码弹窗就报错')
   for (const source of [dialog, material]) {
-    assert.match(source, /\{ paper, busy, printProductCards, printSample \} = useMaterialLabelPrint\(/)
+    assert.match(source, /\{ paper, busy, printProductCards, printSample(?:, orderRoll)? \} = useMaterialLabelPrint\(/)
     assert.match(source, /<LabelPaperSelect v-model="paper"[^>]*:on-test-print="printSample"/)
   }
   assert.ok(dialog.includes('return printProductCards(cards)'))
   assert.match(shared, /const size = paper\.value[\s\S]*engine\.printProductCards\(rows, \{\s*paper: size,[\s\S]*onPdf\(pdf, sent\)/)
   assert.equal(dialog.split('await printResult(').length, 3)
+})
+
+test('仅采购订单固定 75 × 100 纸卷，试打和下载区分纸型与卡片方向', () => {
+  const shared = readFileSync(new URL('../ui/useMaterialLabelPrint.js', import.meta.url), 'utf8')
+  const material = readFileSync(new URL('./MaterialLabelDialog.vue', import.meta.url), 'utf8')
+  const select = readFileSync(new URL('./LabelPaperSelect.vue', import.meta.url), 'utf8')
+  assert.ok(shared.includes("computed(() => toValue(scope) === 'material:PU_ORDER')"))
+  assert.ok(shared.includes('...(orderRoll.value ? { orderRoll: true } : {})'))
+  assert.ok(shared.includes("orderRoll.value ? '75x100' : paper.value"))
+  assert.ok(shared.includes("规格: paperSize.value.replace('x', ' × ') + ' mm'"))
+  assert.ok(shared.includes("download: title + '-' + sheet + (direction ? '-' + direction : '')"))
+  assert.ok(material.includes(':order-roll="orderRoll"'))
+  assert.ok(select.includes("id === '100x75' ? tt('横向') : tt('纵向')"))
+  assert.ok(select.includes('横向只旋转卡片'))
 })

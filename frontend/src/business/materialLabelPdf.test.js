@@ -55,3 +55,38 @@ test('空单、超长字段和缺字不输出残缺的 PDF', () => {
   assert.throws(() => generate([{ 规格: '长'.repeat(2000) }]), /exceeds/)
   assert.throws(() => generate([{ 规格: '🧪' }]), /Missing glyph/)
 })
+
+test('采购订单保留原竖卡，横向在同一纸型上逐页顺时针旋转并居中', async () => {
+  const rows = [
+    ['订单编号'], ['供应商名称'], ['编码', '物料编码'], ['规格', '物料规格'],
+    ['数量', '数　　量'], ['批次', '批　　次'], ['生产日期'],
+  ]
+  const card = { 订单编号: 'PO-1', 供应商名称: '样张', 编码: 'TEST', 规格: '测试', 数量: 10, 批次: 'LOT-1', 生产日期: '2026-12-30' }
+  const cards = [card, { ...card, 数量: 2 }, card]
+  async function render(paper, orderRoll) {
+    const blob = assembleLabelPdf(cards, rows, c => '0@TEST@LOT-1@' + c.数量, paper, font, orderRoll)
+    const data = Buffer.from(await blob.arrayBuffer()).toString('latin1')
+    const pages = [...data.matchAll(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/g)]
+    assert.equal(pages.length, cards.length)
+    for (const [, width, height] of pages) {
+      assert.ok(Math.abs(width * 25.4 / 72 - 75) < 0.01)
+      assert.ok(Math.abs(height * 25.4 / 72 - 100) < 0.01)
+    }
+    assert.doesNotMatch(data, /\/Subtype \/Image/)
+    return [...data.matchAll(/\nstream\n([\s\S]*?)\nendstream/g)].slice(0, cards.length)
+      .map(m => inflateSync(Buffer.from(m[1], 'latin1')).toString())
+  }
+  const original = await render('75x100')
+  assert.deepEqual(await render('75x100', true), original)
+  const streams = await render('100x75', true)
+  streams.forEach((page, i) => {
+    assert.deepEqual(page.match(/^(?:q|Q|.* cm)$/gm)?.map(line => line.split(' ').pop()), ['q', 'cm', 'Q'])
+    const [, matrix, body] = page.match(/\nq\n([^\n]+) cm\n([\s\S]+)\nQ$/)
+    const actual = matrix.split(' ').map(Number)
+    assert.deepEqual(actual.slice(0, 5), [0, -0.75, 0.75, 0, 0])
+    assert.ok(Math.abs(actual[5] * 25.4 / 72 - 78.125) < 0.001)
+    assert.ok(original[i].endsWith(body))
+    assert.equal(body.match(/ Tj/g).length, 14)
+    assert.ok(body.split(' re').length > 50)
+  })
+})

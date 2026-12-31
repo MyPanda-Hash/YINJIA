@@ -21,7 +21,7 @@
     @open="load"
   >
     <div v-loading="loading" class="mlq">
-      <LabelPaperSelect v-model="paper" :disabled="busy" :on-test-print="printSample" />
+      <LabelPaperSelect v-model="paper" :order-roll="orderRoll" :disabled="busy" :on-test-print="printSample" />
       <div class="mlq-bar">
         <span class="mlq-chip">{{ tt('供应商') }}: {{ head['供应商'] || head['供应商编码'] || '—' }}</span>
         <!-- 批次号(2026-12-09 用户口径「一张送货单就算一个批次号,跟采购订单无关」+「整单一个号、
@@ -305,7 +305,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'printed'])
 /** 供应商采购打印(送货单制):材料码只能基于已打印的送货单(无金额) */
 const supplierMode = computed(() => props.panelCode === 'SUPPLIER_PU_ORDER')
-const { paper, busy, printProductCards, printSample } = useMaterialLabelPrint(() => 'material:' + props.panelCode)
+const { paper, busy, printProductCards, printSample, orderRoll } = useMaterialLabelPrint(() => 'material:' + props.panelCode)
 
 /**
  * 弹窗尺寸(2026-11-11 用户口径「弹窗需要尽量大,减少左右横拉」):

@@ -543,7 +543,7 @@ async function printCards(title, cards, qrText, fields, opts) {
     // APK 不提供采购材料码打印。构建时移除动态导入，避免打包整份中文字体。
     if (import.meta.env?.MODE === 'android') return false
     const { materialLabelPdf } = await import('./materialLabelPdf.js')
-    const pdf = await materialLabelPdf(cards, fields, codeFor, paper)
+    const pdf = await materialLabelPdf(cards, fields, codeFor, paper, opts.orderRoll)
     const sent = printInPage(title, '', { pdf, onDone: opts.onDone })
     opts.onPdf(pdf, sent)
     return sent

@@ -1,6 +1,6 @@
 import { jsPDF } from 'jspdf'
 import QRCode from 'qrcode'
-import { labelSize } from '../core/panel/labelPaper.js'
+import { labelSize, PORTRAIT } from '../core/panel/labelPaper.js'
 
 // 与后端报表共用同一份字体。只在首次打印时加载，PDF 仅嵌入实际使用的字形。
 async function loadFont() {
@@ -17,9 +17,9 @@ async function loadFont() {
 }
 
 let font
-export async function materialLabelPdf(cards, fields, codeFor, paper) {
+export async function materialLabelPdf(cards, fields, codeFor, paper, orderRoll) {
   font ??= await loadFont()
-  return assembleLabelPdf(cards, fields, codeFor, paper, font)
+  return assembleLabelPdf(cards, fields, codeFor, paper, font, orderRoll)
 }
 
 // 合并同一行相邻的黑块，四边保留四个模块的静区。直接画实心矩形，避免图片插值。
@@ -55,13 +55,17 @@ function layout(pdf, rows, width, height) {
   throw new Error('Label content exceeds paper size')
 }
 
-export function assembleLabelPdf(cards, fields, codeFor, paper, ttf) {
+export function assembleLabelPdf(cards, fields, codeFor, paper, ttf, orderRoll) {
   if (!cards.length) throw new Error('No labels')
-  const { w, h } = labelSize(paper)
+  const rotate = orderRoll === true && paper === '100x75'
+  const { w, h } = rotate ? PORTRAIT : labelSize(paper)
   const format = [w, h]
   const landscape = w > h
   const orientation = landscape ? 'l' : 'p'
   const pdf = new jsPDF({ unit: 'mm', format, orientation, compress: true, putOnlyUsedFonts: true })
+  // 采购订单横向只旋转原竖卡，按纸宽等比缩放居中。PDF 原点在左下，平移量用点。
+  const s = w / h
+  const matrix = rotate && new pdf.Matrix(0, -s, s, 0, 0, (h + w * s) / 2 * pdf.internal.scaleFactor)
   pdf.viewerPreferences({ PrintScaling: landscape ? 'None' : 'AppDefault', PickTrayByPDFSize: true })
   pdf.addFileToVFS('Label.ttf', ttf)
   pdf.addFont('Label.ttf', 'Label', 'normal')
@@ -76,8 +80,7 @@ export function assembleLabelPdf(cards, fields, codeFor, paper, ttf) {
   const x = left + (landscape ? 3 : 6)
   const right = w - left - 3 - (landscape ? 25 : 0)
   const height = h - 2 * (top + 3) - (landscape ? 0 : 29)
-  for (const [index, card] of cards.entries()) {
-    if (index) pdf.addPage(format, orientation)
+  function drawCard(card) {
     pdf.setLineWidth(0.35).rect(left, top, w - left * 2, h - top * 2)
     pdf.setFontSize(10).setLineWidth(0.25)
     const rows = fields.map(([key, name = key]) => {
@@ -104,6 +107,20 @@ export function assembleLabelPdf(cards, fields, codeFor, paper, ttf) {
     const code = codeFor(card)
     if (!codes.has(code)) codes.set(code, QRCode.create(code, { errorCorrectionLevel: 'M' }).modules)
     drawQr(pdf, codes.get(code), w - left - 26, h - top - (landscape ? 26 : 30), 23)
+  }
+  for (const [index, card] of cards.entries()) {
+    if (index) pdf.addPage(format, orientation)
+    if (!matrix) {
+      drawCard(card)
+      continue
+    }
+    pdf.saveGraphicsState()
+    try {
+      pdf.setCurrentTransformationMatrix(matrix)
+      drawCard(card)
+    } finally {
+      pdf.restoreGraphicsState()
+    }
   }
   return pdf.output('blob')
 }
