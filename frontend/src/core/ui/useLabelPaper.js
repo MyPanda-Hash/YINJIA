@@ -1,39 +1,45 @@
-import { computed, shallowRef } from 'vue'
+import { computed, shallowRef, toValue } from 'vue'
 import { useAppContext } from '../panel-runtime.js'
 import { DEFAULT_LABEL_PAPER, labelPaperChoices } from '../panel/labelPaper.js'
 
-// 页签可能一直挂载。同账号共用选择记录，特殊纸型只在支持它的入口回填。
+// 同一标签可以同时打开多个页签。记忆按账套、账号、打印入口隔离。
 const preferences = new Map()
-const valid = new Set([...labelPaperChoices('A4'), ...labelPaperChoices('70x50')])
 
-function historyFor(key) {
-  if (!preferences.has(key)) {
-    let recent = []
-    try {
-      const stored = JSON.parse(globalThis.localStorage?.getItem(key) || '[]')
-      if (Array.isArray(stored)) recent = stored.filter(id => valid.has(id))
-    } catch { /* 存储被禁用或记录损坏时，仍可选择和打印。 */ }
-    preferences.set(key, shallowRef(recent))
-  }
-  return preferences.get(key)
+function initialPaper(key, account, choices) {
+  try {
+    const storage = globalThis.localStorage
+    const saved = storage?.getItem(key)
+    if (saved != null) return choices.includes(saved) ? saved : DEFAULT_LABEL_PAPER
+    // 旧版只存账号的共用历史。首次沿用该入口原本会回填的纸型，以后不再写旧键。
+    const recent = JSON.parse(storage?.getItem('yj.print.labelPaper.' + account) || '[]')
+    if (Array.isArray(recent)) return recent.find(id => choices.includes(id)) || DEFAULT_LABEL_PAPER
+  } catch { /* 记录损坏或禁用存储时仍可选纸 */ }
+  return DEFAULT_LABEL_PAPER
 }
 
-export function useLabelPaper(extra) {
+// 复用弹窗时传入返回当前用途的 getter。不要用单号、译名或打印份数作 scope。
+export function useLabelPaper(scope, extra) {
   const { user } = useAppContext()
   const choices = labelPaperChoices(extra)
-  const storageKey = () => 'yj.print.labelPaper.' + (user.account || '')
+  const selection = computed(() => {
+    const name = toValue(scope)
+    if (typeof name !== 'string' || !name.trim()) throw new TypeError('Label print scope required')
+    const account = user.account || ''
+    const factory = user.userInfo?.factory || user.factory?.code || ''
+    const key = 'yj.print.labelPaperByScope.' + JSON.stringify([factory, account, name])
+    if (!preferences.has(key)) {
+      preferences.set(key, shallowRef(initialPaper(key, account, choices)))
+    }
+    return { key, paper: preferences.get(key) }
+  })
   return computed({
-    get() {
-      const recent = historyFor(storageKey()).value
-      return recent.find(id => choices.includes(id)) || DEFAULT_LABEL_PAPER
-    },
+    get: () => selection.value.paper.value,
     set(id) {
       if (!choices.includes(id)) return
-      const key = storageKey()
-      const history = historyFor(key)
-      history.value = [id, ...history.value.filter(old => old !== id)]
+      const { key, paper } = selection.value
+      paper.value = id
       try {
-        globalThis.localStorage?.setItem(key, JSON.stringify(history.value))
+        globalThis.localStorage?.setItem(key, id)
       } catch { /* 隐私模式下仅在本页保留。 */ }
     },
   })

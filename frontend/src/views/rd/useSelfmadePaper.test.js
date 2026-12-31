@@ -31,7 +31,7 @@ test('自制料不继承其他标签的横版，录入和查询间同步，刷�
   const sharedKey = 'yj.print.labelPaper.a'
   const values = new Map([[sharedKey, '["100x75"]']])
   const user = setup(t, { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) }, 'a')
-  const other = useLabelPaper()
+  const other = useLabelPaper('material:PU_ORDER')
   const entry = useSelfmadePaper()
   const query = useSelfmadePaper()
   assert.deepEqual([other.value, entry.value, query.value], ['100x75', '75x100', '75x100'])

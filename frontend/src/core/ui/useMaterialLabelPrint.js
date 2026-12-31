@@ -4,10 +4,10 @@ import { tt } from '@/i18n'
 import { usePanelRuntime } from '../panel-runtime.js'
 import { useLabelPaper } from './useLabelPaper.js'
 
-// 采购订单和历史送货单的初打、补打、试打全部走同一纸型和 PDF。下载复用本次文件，绝不重新登记。
-export function useMaterialLabelPrint() {
+// 初打、补打、试打使用当前入口的纸型。采购、供应商、历史送货单分别记忆。
+export function useMaterialLabelPrint(scope) {
   const engine = usePanelRuntime()
-  const paper = useLabelPaper()
+  const paper = useLabelPaper(scope)
   const busy = ref(false)
   let notice
 

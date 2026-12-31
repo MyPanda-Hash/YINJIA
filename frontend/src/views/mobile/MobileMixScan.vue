@@ -206,7 +206,7 @@ import { parseWorkOrderQr } from '@/business/mixScan'
 import { askLabelCopies, printPieceLabels } from '@/business/semiLabelPrint'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
 import { useLabelPaper } from '@core/ui/useLabelPaper'
-const labelPaper = useLabelPaper()
+const labelPaper = useLabelPaper('MOBILE_MIX_SCAN')
 import { scanOnce, hasNativeScan } from '@/business/nativeScan'
 import { focusScanNow } from '@/business/scanFocus'
 

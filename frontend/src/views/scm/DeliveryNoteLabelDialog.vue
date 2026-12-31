@@ -154,7 +154,7 @@ const open = computed({
 })
 const rows = ref([])
 const picked = ref([])
-const { paper, busy, printProductCards, printSample } = useMaterialLabelPrint()
+const { paper, busy, printProductCards, printSample } = useMaterialLabelPrint('material:delivery-history')
 const prodDate = ref('')
 /** 整张单统一的批次号(默认取后端按物料预取的那个号,可改) */
 const batchNo = ref('')

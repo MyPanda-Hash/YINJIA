@@ -46,6 +46,7 @@ import { printInPage } from '@/core/panel/printChannel'
 
 const props = defineProps({
   modelValue: Boolean,
+  paperScope: { type: String, required: true },
   /** [{code, name, lot, qty, unit, doc, qrText?}] */
   labels: { type: Array, default: () => [] },
   /** 标题/提示可覆盖(工单二维码标签等复用本对话框) */
@@ -55,7 +56,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue'])
 const visibleModel = computed({ get: () => props.modelValue, set: v => emit('update:modelValue', v) })
 const gridRef = ref(null)
-const paper = useLabelPaper('A4')
+const paper = useLabelPaper(() => props.paperScope, 'A4')
 
 async function renderQr() {
   for (const lb of props.labels) {

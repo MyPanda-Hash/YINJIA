@@ -80,7 +80,7 @@ import { frameLabels, validFrameCount } from '@/business/frameLabel'
 import { qrDataUrl, sendLabels } from '@/business/semiLabelPrint'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
 import { useLabelPaper } from '@core/ui/useLabelPaper'
-const labelPaper = useLabelPaper()
+const labelPaper = useLabelPaper('MOBILE_FRAME_LABEL')
 
 const native = hasNativeScan()
 const woInput = ref(), mixInput = ref()

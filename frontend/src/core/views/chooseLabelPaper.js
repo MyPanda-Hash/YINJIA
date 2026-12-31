@@ -5,8 +5,8 @@ import LabelPaperSelect from './LabelPaperSelect.vue'
 import { useLabelPaper } from '../ui/useLabelPaper'
 
 // 没有独立打印表单的档案和采购入库单，在这里确认纸型。
-export async function chooseLabelPaper() {
-  const paper = useLabelPaper()
+export async function chooseLabelPaper(panelCode) {
+  const paper = useLabelPaper('card:' + panelCode)
   try {
     await ElMessageBox.confirm(() => h(LabelPaperSelect, {
       modelValue: paper.value, 'onUpdate:modelValue': value => { paper.value = value },

@@ -2669,7 +2669,7 @@
       :close-on-click-modal="false" @close="finishLabelNo = ''">
       <component :is="engine.FinishLabelView" :receipt="finishLabelNo" />
     </el-dialog>
-    <QrLabelDialog v-model="qrVisible" :labels="qrLabels" :title="qrDialogTitle" :tip="qrDialogTip" />
+    <QrLabelDialog v-model="qrVisible" :paper-scope="`qr:${panelCode}:${qrKind}`" :labels="qrLabels" :title="qrDialogTitle" :tip="qrDialogTip" />
     <!-- 单号弹窗(条码三面板):复制编号 / 查看对应单据 —— 后者受**面板查看权限**限制,无权限置灰不跳 -->
     <el-dialog v-model="docNoDlg.visible" :title="tt('单据编号')" width="420px" append-to-body>
       <div class="doc-no-dlg-row">
@@ -6744,6 +6744,13 @@ const PU_PRINT_PANELS = ['PU_ORDER', 'SUPPLIER_PU_ORDER']
 const finishBinNo = ref('')
 const finishLabelNo = ref('')
 const qrLabels = ref([])
+const qrKind = ref('lot')
+
+// 同一面板的工单码与产品码也可能贴在不同尺寸的纸上。
+function showQrLabels(kind) {
+  qrKind.value = kind
+  qrVisible.value = true
+}
 
 function openQrLabels() {
   const rows = current.value?.detail?.items || []
@@ -6755,7 +6762,7 @@ function openQrLabels() {
     ElMessage.warning(tt('当前单据明细行均无批号——请先保存(保存时自动取批号)后再打印'))
     return
   }
-  qrVisible.value = true
+  showQrLabels('lot')
 }
 
 /**
@@ -6785,7 +6792,7 @@ async function openBarcodeLabels() {
     return
   }
   qrLabels.value = labels
-  qrVisible.value = true
+  showQrLabels('barcode')
   ElMessage.success(tt('已登记打印 {n} 张').replace('{n}', labels.length))
 }
 
@@ -13937,7 +13944,7 @@ async function onButton(action) {
       doc: `交期 ${due}` + (cur['生产线'] ? ` · ${cur['生产线']}` : ''),
       qrText: woQrText(cur), qr: '',
     }]
-    qrVisible.value = true
+    showQrLabels('work-order')
     return
   }
   // 采购订单·打印材料码(2026-10-04 用户口径:供应商自己打码):
@@ -13984,7 +13991,7 @@ async function onButton(action) {
           生产日期: l['生产日期'] || '',
         }))
       if (!rows.length) return ElMessage.warning(tt('当前单据没有可打印的明细行'))
-      const paper = await chooseLabelPaper()
+      const paper = await chooseLabelPaper(panelCode.value)
       if (paper) await printProductCards(rows, { paper })
     } catch (e) {
       ElMessage.error(engine.errMsg(e) || tt('打印失败'))
@@ -14079,7 +14086,7 @@ async function onButton(action) {
         lot, qty: fresh['订单数量'] ?? cur['订单数量'], unit: fresh['单位'] || cur['单位'] || '',
         doc: `工单 ${no} · 交期 ${fresh['交期'] || cur['交期'] || '-'}`, qr: '',
       }]
-      qrVisible.value = true
+      showQrLabels('product')
     } catch (e) {
       ElMessage.error(engine.errMsg(e) || '生成产品批号失败')
     }
@@ -14489,7 +14496,7 @@ async function onButton(action) {
       }
     }
     if (!rows.length) return ElMessage.warning(tt(whloc ? '请先勾选要打印的仓位' : '请先勾选要导出的商品'))
-    const paper = await chooseLabelPaper()
+    const paper = await chooseLabelPaper(panelCode.value)
     if (paper) await (whloc ? printLocationCards(rows, { paper }) : printProductCards(rows, { paper }))
     return
   }

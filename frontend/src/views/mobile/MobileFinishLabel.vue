@@ -170,7 +170,7 @@ const keyword = ref(''), rows = ref([]), current = ref(null), groups = ref([]), 
 const busy = ref(false), problem = ref(false), notice = ref(''), noticeEl = ref(null)
 const today = ref(''), days = ref([]), spec = ref(''), carbon = ref(''), assembly = ref('')
 const perBox = ref(''), qty = ref(''), withQr = ref(true)
-const paper = useLabelPaper('70x50')
+const paper = useLabelPaper(() => props.receipt ? 'FINISH_IN' : 'MOBILE_FINISH_LABEL', '70x50')
 const channel = ref(props.receipt ? 'page' : 'station')
 const previewHint = ref('')
 const confirming = ref(false), repeat = ref(null), samples = ref([])

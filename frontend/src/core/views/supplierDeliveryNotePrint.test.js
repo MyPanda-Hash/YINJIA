@@ -122,8 +122,12 @@ test('历史送货单初打与补打均交给所选纸型，重打请求按接�
   assert.ok(!dialog.includes("request.post('/px/puLabel/void', { 单据编号: no })"), '作废不得传「单据编号」键')
   const shared = readFileSync(new URL('../ui/useMaterialLabelPrint.js', import.meta.url), 'utf8')
   const material = readFileSync(new URL('./MaterialLabelDialog.vue', import.meta.url), 'utf8')
+  assert.ok(dialog.includes("useMaterialLabelPrint('material:delivery-history')"))
+  assert.ok(material.includes("useMaterialLabelPrint(() => 'material:' + props.panelCode)"))
+  const mainTable = material.slice(material.indexOf('<el-table ref="tableRef"'), material.indexOf('</el-table>'))
+  assert.ok(mainTable.includes('<PurchaseQuotaStatus />'), '状态列须挂在主表里，否则开发版打开材料码弹窗就报错')
   for (const source of [dialog, material]) {
-    assert.match(source, /\{ paper, busy, printProductCards, printSample \} = useMaterialLabelPrint\(\)/)
+    assert.match(source, /\{ paper, busy, printProductCards, printSample \} = useMaterialLabelPrint\(/)
     assert.match(source, /<LabelPaperSelect v-model="paper"[^>]*:on-test-print="printSample"/)
   }
   assert.ok(dialog.includes('return printProductCards(cards)'))

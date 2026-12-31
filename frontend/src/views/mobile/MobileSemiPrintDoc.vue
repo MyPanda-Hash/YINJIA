@@ -147,7 +147,7 @@ import { isBagCode, pieceSummary } from '@/business/semiLabel'
 import { askLabelCopies, printPieceLabels } from '@/business/semiLabelPrint'
 import LabelPaperSelect from '@core/views/LabelPaperSelect.vue'
 import { useLabelPaper } from '@core/ui/useLabelPaper'
-const labelPaper = useLabelPaper()
+const labelPaper = useLabelPaper('MOBILE_SEMI_PRINT')
 import { checkMoisture, round4 } from '@/business/mixScan'
 
 const route = useRoute()

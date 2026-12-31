@@ -52,8 +52,7 @@
       <!-- 一次可以勾**多行**,但服务端会**每行各出一张打印单**(用户口径「作废不希望连坐」+
            追加「一次是可以打印多行的」)—— 多行并进一张单会让作废连坐,所以粒度落在单上,不在弹窗上 -->
       <div class="mlq-oneline">{{ tt('可一次勾选多行；每行各自出一张打印单（作废只影响对应那一行）') }} · {{ tt('未勾选的明细行置灰、不能填写') }}</div>
-      <PurchaseQuotaStatus />
-        <!-- 每箱数量(2026-11-11 用户口径「材料码多加一个每箱数量打印,每箱数量才等于标识卡上的数量」;
+      <!-- 每箱数量(2026-11-11 用户口径「材料码多加一个每箱数量打印,每箱数量才等于标识卡上的数量」;
            同日追加「打印份数还是通过 打印数量/每箱数量 计算出来,零头箱也根据计算带出」):
            卡面「数量」印每箱数量,张数 = ⌈本次打印数量 ÷ 每箱数量⌉,最后一箱不足则单独一张印零头。
            ⚠ 原来这里有一条「打几张卡在打印预览里设份数」的提示 —— 用户明确不要,已撤掉。 -->
@@ -107,6 +106,7 @@
           </template>
         </el-table-column>
         <el-table-column prop="计量单位" :label="tt('计量单位')" width="85" />
+        <PurchaseQuotaStatus />
       </el-table>
 
       <div class="mlq-foot">
@@ -293,7 +293,6 @@ import { printDeliveryLabels } from '@/business/supplierDeliveryNoteApi'
 import LabelPaperSelect from './LabelPaperSelect.vue'
 import { useMaterialLabelPrint } from '../ui/useMaterialLabelPrint'
 
-const { paper, busy, printProductCards, printSample } = useMaterialLabelPrint()
 const engine = usePanelRuntime()
 
 const props = defineProps({
@@ -306,6 +305,7 @@ const props = defineProps({
 const emit = defineEmits(['update:modelValue', 'printed'])
 /** 供应商采购打印(送货单制):材料码只能基于已打印的送货单(无金额) */
 const supplierMode = computed(() => props.panelCode === 'SUPPLIER_PU_ORDER')
+const { paper, busy, printProductCards, printSample } = useMaterialLabelPrint(() => 'material:' + props.panelCode)
 
 /**
  * 弹窗尺寸(2026-11-11 用户口径「弹窗需要尽量大,减少左右横拉」):
