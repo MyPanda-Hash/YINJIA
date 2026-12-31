@@ -61,7 +61,7 @@
 
     <div class="dsp-pager">
       <el-pagination layout="prev, pager, next, total" :total="total" :page-size="size"
-        :current-page="pageNo" small @current-change="onPage" />
+        :current-page="pageNo" size="small" @current-change="onPage" />
     </div>
 
     <div class="dsp-foot">

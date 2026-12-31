@@ -1,7 +1,9 @@
 /** 自制料标识卡。纸宽是横跨纸卷的尺寸，纸高是单张标签沿走纸方向的长度。 */
 import { printWeight, selfmadeQrText } from './selfmadeQty.js'
-import { LANDSCAPE, PORTRAIT, labelPageCss } from '../core/panel/labelPaper.js'
-export { PORTRAIT as LABEL_SIZE, PORTRAIT as PORTRAIT_SIZE }
+
+export const LABEL_SIZE = Object.freeze({ w: 75, h: 100 })
+export const PORTRAIT_SIZE = LABEL_SIZE
+export const LANDSCAPE_SIZE = Object.freeze({ w: 100, h: 75 })
 export const LABEL_TITLE = '自制料标识卡'
 
 /** 卡面三行(顺序 = 用户口径的顺序,值不带冒号;冒号由渲染层加) */
@@ -69,34 +71,52 @@ function esc(v) {
     .replace(/"/g, '&quot;')
 }
 
+// 纸面、预览均保留长材料名和主批次的全部文字，不能挤走二维码。
+export function compactSelfmadeLabel(label) {
+  return LABEL_ROW_KEYS.some(key => String(label[key] ?? '').length > 16)
+}
+
 /**
- * 四周内缩 3mm，外盒比纸矮 1mm，避免驱动取整后卡底进入下一页。
- * 相邻卡之间才强制分页。专属类名避免打印层里的样式覆盖业务页或其他标签。
+ * 自制料单独排版。竖版在同一行显示字段名和值，二维码放在右下角。
+ * 纸高少 0.4 mm 避免驱动取整多出一页。仅明确选用横卷时才改成左右排版。
  */
-export function selfmadeLabelHtml(labels, size = PORTRAIT, translate = (key) => key) {
-  const landscape = size?.w === LANDSCAPE.w && size?.h === LANDSCAPE.h
-  const style = labelPageCss(landscape ? '100x75' : '75x100', '.sm-sheet') + `
-    .sm-sheet *{box-sizing:border-box}
-    .sm-sheet{color:#000;font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif}
-    .sm-label{display:flex;flex-direction:${landscape ? 'row' : 'column'};align-items:center;
-      height:100%;border:0.35mm solid #000;padding:3mm;gap:3mm}
-    .sm-fields{flex:1;min-width:0;width:100%;display:flex;flex-direction:column;justify-content:space-evenly;height:100%}
-    .sm-field{font-size:3.6mm;line-height:1.2}
-    .sm-value{display:block;word-break:break-all;font-weight:700;font-size:5mm;
-      border-bottom:0.25mm solid #000;padding-bottom:0.5mm}
-    .sm-compact .sm-field,.sm-compact .sm-value{font-size:2.8mm;line-height:1.1}
-    .sm-label img{display:block;width:30mm;height:30mm;flex:none}
+export function selfmadeLabelHtml(labels, size = LABEL_SIZE, translate = (key) => key) {
+  const landscape = size?.w === LANDSCAPE_SIZE.w && size?.h === LANDSCAPE_SIZE.h
+  const { w, h } = landscape ? LANDSCAPE_SIZE : PORTRAIT_SIZE
+  const cardH = h - 0.4
+  const style = `
+    @page{size:${w}mm ${h}mm;margin:0}
+    .sm-sheet,.sm-sheet *{box-sizing:border-box}
+    .sm-sheet{width:${w}mm;height:${cardH}mm;max-height:${cardH}mm;
+      border:0.35mm solid #000;padding:6mm;overflow:hidden;break-inside:avoid;page-break-inside:avoid;
+      display:flex;flex-direction:${landscape ? 'row' : 'column'};justify-content:space-between;
+      color:#000;font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif}
+    .sm-sheet + .sm-sheet{break-before:page;page-break-before:always}
+    .sm-sheet .sm-fields{display:flex;flex-direction:column;gap:5mm;min-width:0}
+    .sm-sheet .sm-field{display:flex;align-items:flex-start;gap:1mm;font-size:4.4mm;line-height:1.2}
+    .sm-sheet .sm-key{flex:none;max-width:55%;overflow-wrap:anywhere;letter-spacing:0.2mm}
+    .sm-sheet .sm-value{flex:1;min-width:0;padding:0 1mm 0.6mm;border-bottom:0.3mm solid #000;
+      font-weight:600;word-break:break-all}
+    .sm-sheet img{align-self:flex-end;display:block;width:30mm;height:30mm;flex:none}
+    ${landscape ? `
+    .sm-sheet{align-items:center;gap:3mm}
+    .sm-sheet .sm-fields{flex:1}
+    .sm-sheet .sm-field{display:block;font-size:4mm}
+    .sm-sheet .sm-value{display:block;padding-left:0}
+    .sm-sheet img{align-self:center}` : ''}
+    .sm-sheet .sm-compact{gap:2mm}
+    .sm-sheet .sm-compact .sm-field{font-size:2.6mm;line-height:1.1}
+    .sm-sheet .sm-compact .sm-key{max-width:40%;letter-spacing:0}
+    .sm-sheet .sm-compact + img{width:36mm;height:36mm}
   `
   const cards = labels.map((label) => {
-    // 最长材料名 100 字、主批次 60 字。长内容换行并缩小字号，二维码保持方形。
-    const compact = label.物料编码.length > 20 || label.物料批次.length > 20
     const fields = labelRows(label).map(([k, v]) =>
-      `<div class="sm-field">${esc(translate(k))}：<span class="sm-value">${esc(v)}</span></div>`,
+      `<div class="sm-field"><span class="sm-key">${esc(translate(k))}：</span><span class="sm-value">${esc(v)}</span></div>`,
     ).join('')
-    return `<div class="sm-sheet"><div class="sm-label${compact ? ' sm-compact' : ''}">
-      <div class="sm-fields">${fields}</div>
+    return `<div class="sm-sheet">
+      <div class="sm-fields${compactSelfmadeLabel(label) ? ' sm-compact' : ''}">${fields}</div>
       <img src="${esc(label.二维码图)}" alt="QR">
-    </div></div>`
+    </div>`
   })
   return '<style>' + style + '</style>' + cards.join('')
 }

@@ -15,13 +15,59 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { ALL_FIELDS } from '../search/fuzzyQuery.js'
+import { filterReportRows, reportFilterOptions } from '../report/reportColumnSettings.js'
 import {
+  prodDocHeaders, prodDocValue,
   PROD_DOC_STATUS_FIELD,
   PROD_DOC_FIELD_OPTIONS,
   buildProdDocFilter,
   matchProdDocRow,
   filterProdDocRows,
 } from './prodDocSearch.js'
+
+test('矩阵表头按面板区分四个状态，叠加侧栏条件，支持单列清除和全部重置', () => {
+  const panels = ['A', 'B', 'C', 'D'].map(panelCode => ({ panelCode, panelName: panelCode }))
+  const headers = prodDocHeaders(panels, x => x)
+  const states = headers.filter(h => h.label === '状态')
+  assert.equal(new Set(states.map(h => h.prop)).size, 4)
+  const rows = Array.from({ length: 101 }, (_, i) => ({
+    产品编号: 'TEST-' + i, cells: { A: i % 2 ? '未开发' : '开发完毕', B: i >= 90 ? '未开发' : '开发中' },
+  }))
+  const filters = { [states[0].prop]: ['开发完毕'], [states[1].prop]: ['未开发'] }
+  const apply = list => filterReportRows(list, filters, undefined, prodDocValue)
+  const subset = filterProdDocRows(rows, panels, buildProdDocFilter([{ field: '产品编号', value: 'test-1' }]))
+  assert.deepEqual(apply(subset), [rows[100]])
+  assert.equal(apply(rows).length, 6)
+  const options = prop => reportFilterOptions(rows, filters, prop, prodDocValue)
+  assert.deepEqual(new Set(options(states[1].prop)), new Set(['未开发', '开发中']))
+  assert.deepEqual(options('产品编号').sort(), apply(rows).map(r => r.产品编号).sort())
+  filters[states[0].prop].push('未开发')
+  assert.equal(apply(rows).length, 11)
+  delete filters[states[0].prop]
+  assert.equal(apply(rows).length, 11)
+  delete filters[states[1].prop]
+  assert.equal(apply(rows), rows)
+})
+
+test('原值精确匹配、空值去重，切换语言只改变选项文字', () => {
+  const headers = prodDocHeaders([{ panelCode: 'X', panelName: '规格书' }],
+    key => ({ 规格书: 'Spec', 否: 'No', 开发中: 'In progress' }[key] || key))
+  const rows = [{ 填写人: 'TestUser', cells: { X: '开发中' } }, { 填写人: 'TestUser2' }, { 填写人: null }, {}]
+  const first = prop => headers.find(h => h.prop === prop).format(prodDocValue(rows[0], prop))
+  assert.equal(first('文件:X'), 'Spec')
+  assert.equal(first('状态:X'), 'In progress')
+  assert.equal(first('是否受控'), 'No')
+  const filters = { '文件:X': ['X'], 是否受控: ['否'] }
+  const apply = () => filterReportRows(rows, filters, undefined, prodDocValue)
+  assert.deepEqual(reportFilterOptions(rows, filters, '填写人', prodDocValue), ['', 'TestUser', 'TestUser2'])
+  filters.填写人 = ['TestUser']
+  assert.deepEqual(apply(), [rows[0]])
+  filters.填写人 = ['']
+  assert.deepEqual(apply(), rows.slice(2))
+  delete filters.填写人
+  filters['状态:X'] = ['—']
+  assert.deepEqual(apply(), rows.slice(1))
+})
 
 const COLS = [
   { panelCode: 'RD_SPEC_DOC', panelName: '规格书' },

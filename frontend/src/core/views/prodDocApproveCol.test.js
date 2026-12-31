@@ -10,6 +10,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { prodDocHeaders } from '../prod/prodDocSearch.js'
 
 const vue = readFileSync(new URL('./ProdDocListSheet.vue', import.meta.url), 'utf8')
 const px = readFileSync(
@@ -17,7 +18,8 @@ const px = readFileSync(
 
 test('「批准」是表格最右一列，且按钮不在「状态」格里', () => {
   // 表头：受控日期之后紧跟「批准」列
-  assert.match(vue, /pds-c-date">{{ tt\('受控日期'\) }}<\/th>[\s\S]{0,400}class="pds-c-approve">{{ tt\('批准'\) }}<\/th>/,
+  assert.equal(prodDocHeaders([], x => x).at(-1).label, '受控日期')
+  assert.match(vue, /<th v-for="h in headers"[\s\S]*?<\/th>\s*<!--[\s\S]*?-->\s*<th class="pds-c-approve">{{ tt\('批准'\) }}<\/th>/,
     '表头必须在「受控日期」之后新增「批准」列')
   // 行体：批准格在「受控日期」格之后
   assert.match(vue, /pds-c-date">{{ row\['受控日期'\] \|\| '' }}<\/td>[\s\S]{0,600}class="pds-c-approve"/,

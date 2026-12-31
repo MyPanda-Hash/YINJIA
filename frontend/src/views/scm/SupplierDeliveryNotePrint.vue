@@ -117,7 +117,7 @@
 
     <div class="sdn-pager">
       <el-pagination layout="prev, pager, next, total" :total="total" :page-size="filter.pageSize"
-        :current-page="filter.pageNo" small @current-change="onPage" />
+        :current-page="filter.pageNo" size="small" @current-change="onPage" />
     </div>
     <!-- 选中这张单 → 打开「打材料码」弹窗(填每箱数量/批次号、看打印记录、补打) -->
     <div class="sdn-printbar">
@@ -130,7 +130,7 @@
         <el-button size="small" :loading="busy" @click="reprintDeliveryNote">
           {{ tt('补打送货单') }}
         </el-button>
-        <el-button type="primary" size="small" @click="openDialog">
+        <el-button v-if="canPrintLabels" type="primary" size="small" @click="openDialog">
           {{ dialogReadOnly ? tt('查看打印记录') : (selected.labelDocs > 0 ? tt('打印 / 补打') : tt('打印材料码')) }}
         </el-button>
         <span class="sdn-hint">{{ tt('点按钮进去填每箱数量与批次号；已打印的行需先作废那张打印单才能补打') }}
@@ -274,10 +274,12 @@ function onPage(p) {
 
 /** 这一行所属的采购订单号:行上有(合单里不同订单)就用行上的,否则用单头的 */
 /** 打开「打材料码」弹窗:填每箱数量/批次号、看打印记录、补打(2026-12-15 第四轮) */
+const canPrintLabels = import.meta.env.MODE !== 'android'
 const dialogOpen = ref(false)
 const dialogReadOnly = ref(false)
 /** 双击任意一行 = 选中这张单并进入「打材料码」界面(2026-12-15 用户口径「双击可以进入界面」) */
 function onRowDblClick(row) {
+  if (!canPrintLabels) return
   if (!row) return
   if (selectedKey.value !== row.gkey) selectByKey(row.gkey)
   dialogReadOnly.value = !selected.value?.anyLineLeft

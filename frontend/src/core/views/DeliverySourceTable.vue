@@ -53,7 +53,7 @@
 
     <div class="dst-pager">
       <el-pagination layout="prev, pager, next, total" :total="total" :page-size="size"
-        :current-page="pageNo" small @current-change="onPage" />
+        :current-page="pageNo" size="small" @current-change="onPage" />
       <span class="dst-hint">{{ tt('一张单占一组行，组内一行一个物料；一次只能勾选一张单') }}</span>
     </div>
   </div>

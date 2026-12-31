@@ -4,7 +4,9 @@ import { dailyLayout } from './assemblyDailyLayout.js'
 
 const clean = value => String(value ?? '').trim()
 const compare = new Intl.Collator('zh-CN', { numeric: true }).compare
-export const dailyFields = ['单据日期', '生产线', '工序', '工单号', '工单行号', '产品编码', '产品名称', '产品规格', '批次号', '报工人', '报工数量']
+export const dailyFields = ['单据日期', '工序', '工单号', '产品编码', '产品名称', '产品规格', '报工人', '报工数量']
+// 产线、行号和批次仅参与分组、排序和筛选，不作为报表列输出。
+const sourceFields = [...dailyFields, '生产线', '工单行号', '批次号']
 export const textFilters = ['工单号', '产品编码/名称', '批次号', '报工人']
 
 export function emptyCriteria() {
@@ -18,7 +20,7 @@ export function clearDailyScope(params) {
   return { ...params, condition, keyword: '', advFilters: [] }
 }
 
-// 沿用列表的作废过滤和工厂权限。与 AsmInspEntry.isAsmOp 一致，按工序识别组装段。
+// 沿用列表的作废过滤和工厂权限。所有已完工工序均可查询。
 // 每条记录保留原始 id；同一人同日同工单的多笔补报也分别列出。
 export async function loadAssemblyRows(queryPage, params, filters = {}, cancelled = () => false) {
   const rows = []
@@ -26,10 +28,10 @@ export async function loadAssemblyRows(queryPage, params, filters = {}, cancelle
     ...(params.advFilters || []), { field: '完工状态', op: 'eq', value: 'Y' },
   ] }
   const complete = await scanWorkRows(queryPage, query, filters, cancelled, row => {
-    if (clean(row.完工状态) !== 'Y' || !/组装|装箱/.test(clean(row.工序))) return
+    if (clean(row.完工状态) !== 'Y') return
     const date = clean(row.单据日期).slice(0, 10)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return
-    const item = Object.fromEntries(dailyFields.map(field => [field, clean(row[field])]))
+    const item = Object.fromEntries(sourceFields.map(field => [field, clean(row[field])]))
     const line = item.工单行号
     if (/^\d+$/.test(line) && Number.isSafeInteger(Number(line))) item.工单行号 = Number(line)
     rows.push({ ...item, id: row.id, 单据日期: date, 报工数量: units(row.报工数量) / scale })
@@ -102,12 +104,9 @@ export function inheritedConditions(params, filters, tt) {
 
 // 页面、文件名、Excel 的筛选说明和汇总行使用同一个结果。
 export function dailyView(report, criteria, inherited, factory, tt, options) {
-  const { from, to, days, count, total } = report
+  const { from, to, count, total } = report
   const period = from === to ? from : from + ' – ' + to
   const dateText = criteria.range.length ? period : [tt('全部日期'), period].filter(Boolean).join(' · ')
-  const lines = [...new Set(days.flatMap(day => day.lines.map(group => group.line)))]
-  const selected = criteria.生产线.length ? criteria.生产线 : lines
-  const lineText = selected.map(line => line || tt('未填写')).join(', ') || tt('全部生产线')
   const conditions = [inherited && tt('报工记录') + ' · ' + inherited]
   for (const field of ['生产线', '工序', ...textFilters]) {
     const value = criteria[field]
@@ -118,9 +117,9 @@ export function dailyView(report, criteria, inherited, factory, tt, options) {
   const allDates = !criteria.range.length
   const layout = dailyLayout(report, dailyFields, allDates, tt, options)
   return {
-    ...layout, title: tt('组装日报表'), factory, dateText, lineText,
+    ...layout, title: tt('报工汇总'), factory, dateText,
     detailLayout: layout.byProduct ? dailyLayout(report, dailyFields, allDates, tt) : null,
     count, total, conditionText, from, to,
-    note: tt('仅统计已完工的组装、装箱及合并工序，各工序分别计量。补报或弃审后请刷新。'),
+    note: tt('仅统计已完工的报工。各工序分别汇总，总量为所选工序的报工数量之和。'),
   }
 }

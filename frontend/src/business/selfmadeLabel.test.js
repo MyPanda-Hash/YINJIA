@@ -14,33 +14,33 @@ test('卡面三行:物料编码 / 物料批次 / 物料重量(顺序 = 用户口
 })
 
 test('忽略旧单数量和旧码，未填重量无法打印', async () => {
-  const old = { 材料名: ' BK1-D/10 ', 主批次: ' 261025 ', 数量: 20, 总数量: 99, 二维码内容: '旧码', 二维码图: '旧图' }
+  const old = { 材料名: ' TEST-A/1 ', 主批次: ' 010101 ', 数量: 20, 总数量: 99, 二维码内容: '旧码', 二维码图: '旧图' }
   const empty = selfmadeLabelOf(old)
-  assert.deepEqual(labelRows(empty), [['物料编码', 'BK1-D/10'], ['物料批次', '261025'], ['物料重量', '']])
+  assert.deepEqual(labelRows(empty), [['物料编码', 'TEST-A/1'], ['物料批次', '010101'], ['物料重量', '']])
   assert.equal(empty.二维码内容, '')
   assert.equal(await prepareSelfmadeLabel(old), null)
   assert.equal(printSelfmadeLabel(empty, {}), false)
   const card = await prepareSelfmadeLabel({ ...old, 物料重量: '12.5000' })
   assert.equal(card.物料重量, '12.5')
-  assert.equal(card.二维码内容, 'BK1-D/10#261025#12.5')
+  assert.equal(card.二维码内容, 'TEST-A/1#010101#12.5')
   assert.match(card.二维码图, /^data:image\/png;base64,/)
   const next = await prepareSelfmadeLabel({ ...card, 物料重量: 10 })
-  assert.equal(next.二维码内容, 'BK1-D/10#261025#10')
+  assert.equal(next.二维码内容, 'TEST-A/1#010101#10')
   assert.notEqual(next.二维码图, card.二维码图)
   assert.equal(old.总数量, 99)
 })
 
 test('自制料卡面与扫码保留材料名中的 #，从右侧识别批次和重量', async () => {
-  for (const code of ['破碎料2#', '#A#1##', '普通料']) {
-    const label = await prepareSelfmadeLabel({ 材料名: code, 主批次: '260925', 物料重量: '800' })
-    assert.equal(label.二维码内容, `${code}#260925#800`)
+  for (const code of ['样料2#', '#A#1##', '普通料']) {
+    const label = await prepareSelfmadeLabel({ 材料名: code, 主批次: '010102', 物料重量: '800' })
+    assert.equal(label.二维码内容, `${code}#010102#800`)
     assert.match(label.二维码图, /^data:image\/png;base64,/)
     assert.ok(selfmadeLabelHtml([label], PORTRAIT_SIZE).includes(`>${code}</span>`))
-    const expected = { ok: true, code, batch: '260925', boxQty: 800 }
+    const expected = { ok: true, code, batch: '010102', boxQty: 800 }
     assert.deepEqual(parseBarcode(label.二维码内容), { ...expected, qty: 800 })
     assert.deepEqual(parseMaterialCode(label.二维码内容), expected)
   }
-  assert.deepEqual(parseBarcode('破碎料2#'), { ok: true, code: '破碎料2#', batch: '' })
+  assert.deepEqual(parseBarcode('样料2#'), { ok: true, code: '样料2#', batch: '' })
 })
 
 test('卡面三行:值空也保留这一行(少一行现场就不知道那格填什么)', () => {
@@ -66,22 +66,40 @@ test('物料重量带单位 kg:值 + 单位、空值不留单位、手带单位�
   assert.equal(l.二维码内容, 'A#B#175')
 })
 
-test('自制料默认竖版 75×100，横版可选，两种纸型都内缩', async () => {
+test('自制料竖版恢复 75×99.6 卡面、三行同排和右下角 30 mm 码，保留手动横版', async () => {
   const label = await prepareSelfmadeLabel({ 材料名: 'CB<1>', 主批次: 'B&1', 物料重量: 175 })
   const html = selfmadeLabelHtml([label])
   assert.deepEqual(LABEL_SIZE, { w: 75, h: 100 })
   assert.match(html, /@page\{size:75mm 100mm;margin:0\}/)
-  assert.match(html, /width:74mm;height:99mm/)
-  assert.match(html, /flex-direction:column/)
-  assert.match(html, /物料重量：<span class="sm-value">175 kg<\/span>/)
+  assert.match(html, /width:75mm;height:99\.6mm;max-height:99\.6mm/)
+  assert.match(html, /padding:6mm/)
+  assert.match(html, /flex-direction:column;justify-content:space-between/)
+  assert.match(html, /\.sm-field\{display:flex;align-items:flex-start;gap:1mm;font-size:4\.4mm/)
+  assert.match(html, /物料重量：<\/span><span class="sm-value">175 kg<\/span>/)
+  assert.match(html, /\.sm-sheet img\{align-self:flex-end;display:block;width:30mm;height:30mm;flex:none/)
+  const png = Buffer.from(label.二维码图.split(',')[1], 'base64')
+  assert.equal(png.readUInt32BE(16), 240)
+  assert.equal(png.readUInt32BE(20), 240)
   assert.match(html, /CB&lt;1&gt;/)
   assert.match(html, /B&amp;1/)
   assert.ok(html.includes(label.二维码图))
   const landscape = selfmadeLabelHtml([label], { w: 100, h: 75 }, (key) => key === '物料重量' ? 'Weight' : key)
   assert.match(landscape, /@page\{size:100mm 75mm;margin:0\}/)
-  assert.match(landscape, /width:99mm;height:74mm/)
+  assert.match(landscape, /width:100mm;height:74\.6mm/)
   assert.match(landscape, /flex-direction:row/)
   assert.match(landscape, /Weight：/)
+})
+
+test('自制料非法纸型回到竖版，长材料名和批次完整保留且只压缩长卡', async () => {
+  const long = await prepareSelfmadeLabel({ 材料名: '料'.repeat(99) + '#', 主批次: '批'.repeat(60), 物料重量: '99999999999999.9999' })
+  const short = selfmadeLabelOf({ 材料名: 'DEMO-A', 主批次: 'LOT-0001', 物料重量: '12345' })
+  const html = selfmadeLabelHtml([long, short], { w: 70, h: 50 })
+  assert.match(html, /@page\{size:75mm 100mm;margin:0\}/)
+  assert.equal((html.match(/class="sm-fields sm-compact"/g) || []).length, 1)
+  assert.match(html, /\.sm-compact \+ img\{width:36mm;height:36mm/)
+  assert.ok(Buffer.from(long.二维码图.split(',')[1], 'base64').readUInt32BE(16) > 240)
+  for (const [, value] of labelRows(long)) assert.ok(html.includes('>' + value + '</span>'))
+  assert.equal(short.二维码内容, 'DEMO-A#LOT-0001#12345')
 })
 
 test('只在相邻标签间换页，空数组不补空白卡', () => {

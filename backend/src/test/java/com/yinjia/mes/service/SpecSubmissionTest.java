@@ -38,8 +38,14 @@ public class SpecSubmissionTest {
                 check(!sql.contains("OUTPUT") && sql.contains("SYSDATETIME()"), "其他留痕沿用原来的插入方式");
                 return trailRows;
             }
+            if (sql.startsWith("UPDATE rd_spec_doc_head SET [测试审核列] = ?")) {
+                check(sql.contains("[测试批准列] = NULL") && !sql.contains("[测试制订列]"), "审核不能沿用旧批准");
+                check(args[0].toString().startsWith("测试员-second/"), "审核必须带签名");
+                return 1;
+            }
             check(sql.contains("UPDATE rd_spec_doc_head SET [测试制订列]") && sql.contains("asp_cancel"),
                     "应按元数据更新有效规格书的制订列");
+            check(sql.contains("[测试审核列] = NULL") && sql.contains("[测试批准列] = NULL"), "送审时同时清空两格");
             check(NO.equals(args[2]) && actor.equals(args[1]), "单号、操作人应与本次送审一致");
             if (signRows < 0) throw new IllegalStateException("模拟写入失败");
             signature = (String) args[0];
@@ -52,10 +58,11 @@ public class SpecSubmissionTest {
         var registry = new PanelRegistry(db) {
             @Override public PanelDef panel(String code) {
                 check(PANEL.equals(code), "不应查询其他面板的签名列");
-                var field = new FieldDef("测试制订列", "制订日期", null, "文本", null, null, null, null, null,
-                        "header", 1, false, false, false, null, null, true, null, null);
+                var fields = List.of("制订", "审核", "批准").stream().map(name ->
+                        new FieldDef("测试" + name + "列", name + "日期", null, "文本", null, null, null, null, null,
+                                "header", 1, false, false, false, null, null, true, null, null)).toList();
                 return new PanelDef(code, "规格书", null, null, "doc", null, "rd_spec_doc_head", "单据编号",
-                        null, null, null, null, null, null, null, null, List.of(field));
+                        null, null, null, null, null, null, null, null, fields);
             }
         };
         var deps = Map.of(JdbcTemplate.class, db, PanelRegistry.class, registry);
@@ -85,6 +92,10 @@ public class SpecSubmissionTest {
                 check(expected.equals(db.signature), "签名应为提交人姓名和留痕日期");
             }
             record.invoke(buttons, PANEL, NO, "APPROVE", "APPROVED", "");
+            var sign = ButtonService.class.getDeclaredMethod("writeSpecSignCell",
+                    String.class, String.class, String.class, String.class);
+            sign.setAccessible(true);
+            sign.invoke(buttons, PANEL, NO, "审核日期", "second");
             record.invoke(buttons, PANEL, NO, "REJECT", "REJECTED", "");
             record.invoke(buttons, "RD_APPROVAL", "AP-test", "SUBMIT", "PENDING", "");
             check(db.stamps == 2, "审核、驳回和其他文书不能重签制订");

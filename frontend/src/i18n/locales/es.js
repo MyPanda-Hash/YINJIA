@@ -1,6 +1,10 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '只补检验子项': 'Completar subpruebas',
+    '按规格书 {no} 补齐以下项目名称，保留原有行和其他内容。': 'Completar estos nombres según la especificación {no}. Se conservarán las filas y los demás datos.',
+    '单据或规格书已变化，请重新核对': 'El plan o la especificación ha cambiado. Vuelve a revisarlos.',
+    '已补齐检验子项，请核对后保存': 'Subpruebas completadas. Revisa los cambios y guarda.',
     '成型换算率小于 1 时，每行按整根向上取整': 'Si el factor de moldeo es inferior a 1, se redondea al alza el número de barras de cada línea',
     '（按原订单行数量计算，最高 50%）': '(Hasta el 50 % de la cantidad original de la línea del pedido)',
     '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Límite sin imprimir = cantidad original + exceso permitido − cantidad impresa − entregas de esta línea + devoluciones (exceso redondeado hacia abajo según la unidad)',

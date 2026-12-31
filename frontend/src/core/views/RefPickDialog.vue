@@ -63,7 +63,7 @@
            商品 3850 行×75 列全量渲染曾把弹窗冻住数十秒;形态对齐档案页(总数+每页条数+箭头+跳页) -->
       <div v-if="loadPage || total > PAGE_SIZES[0]" class="rpd-pager">
         <el-pagination
-          small background
+          size="small" background
           v-model:page-size="pageSize"
           :layout="loadPage ? 'sizes, prev, pager, next, jumper' : 'total, sizes, prev, next, jumper'"
           :pager-count="5"

@@ -22,7 +22,18 @@ public class FrameLabelService {
     }
 
     public record Scan(String 工单号, int 工单行号, String 二维码内容, long 半成品件id,
-                       String 张数, String 请求号) {}
+                       String 张数, String 请求号, String 已确认上次混料单号, String 已确认本次混料单号) {}
+
+    public static final class MixChanged extends RuntimeException {
+        private final Map<String,Object> details;
+
+        MixChanged(String previous, String current) {
+            super("混料编号已更换，请核对后再打印");
+            details = Map.of("上次混料单号", previous, "本次混料单号", current);
+        }
+
+        public Map<String,Object> details() { return details; }
+    }
 
     public List<Map<String,Object>> orders(String wo, int line) {
         var rows = jdbc.queryForList("""
@@ -35,7 +46,21 @@ public class FrameLabelService {
     }
 
     public Map<String,Object> scan(Scan input) {
-        return Map.of("候选", matches(input,false), "生产日期",LocalDateTime.now(FACTORY).toLocalDate().toString());
+        var candidates = matches(input,false);
+        return Map.of("候选", candidates, "生产日期",LocalDateTime.now(FACTORY).toLocalDate().toString(),
+                "上次混料单号", lastPrintedMix(input.工单号().trim()));
+    }
+
+    // 按整张工单取最近一笔已打印登记。补打只增加次数，不改变原登记顺序。
+    private String lastPrintedMix(String wo) {
+        var rows = jdbc.queryForList("""
+                SELECT TOP 1 f.混料单号
+                FROM dbo.wo_frame_label f JOIN dbo.wo_carb_batch b ON b.批次号=f.批次号
+                WHERE b.工单号=? AND b.asp_cancel='N' AND f.asp_cancel='N'
+                  AND f.框序号=1 AND f.打印次数>0
+                ORDER BY f.id DESC
+                """, wo);
+        return rows.isEmpty() ? "" : MixData.trim(rows.getFirst().get("混料单号"));
     }
 
     private List<Map<String,Object>> matches(Scan input, boolean printing) {
@@ -83,6 +108,12 @@ public class FrameLabelService {
                 + " WHERE 请求号=?",input.请求号()).isEmpty())
             throw new IllegalStateException("已登记，请在最近打印中核对");
         var piece = matches(input,true).getFirst();
+        // 扫码到提交之间，其他工位可能已打印。确认只对锁内复核的这对单号生效。
+        String previous = lastPrintedMix(input.工单号().trim());
+        String current = MixData.trim(piece.get("混料单号"));
+        if (!previous.isEmpty() && !previous.equals(current)
+                && !(previous.equals(input.已确认上次混料单号()) && current.equals(input.已确认本次混料单号())))
+            throw new MixChanged(previous,current);
         LocalDateTime now = LocalDateTime.now(FACTORY);
         String batch = allocate(piece,now,user);
         String day = now.format(DateTimeFormatter.ofPattern("yyMMdd"));

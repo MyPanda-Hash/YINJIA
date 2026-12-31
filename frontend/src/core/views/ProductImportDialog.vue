@@ -70,7 +70,7 @@
 
     <div v-if="filtered.length > pageSize" class="pi-pager">
       <el-pagination
-        small
+        size="small"
         background
         v-model:page-size="pageSize"
         v-model:current-page="pageNo"

@@ -82,7 +82,7 @@
         </el-table>
         <div class="sf-pager">
           <el-pagination
-            small background layout="total, sizes, prev, pager, next, jumper"
+            size="small" background layout="total, sizes, prev, pager, next, jumper"
             :total="total" v-model:current-page="pageNo" v-model:page-size="pageSize"
             :page-sizes="[20, 50, 100]" @size-change="reload" @current-change="load"
           />

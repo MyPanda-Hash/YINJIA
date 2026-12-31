@@ -41,7 +41,7 @@
     </div>
 
     <!-- ③′ 筛选中横幅(侧栏模糊搜索/查询产品/产品预览 → 本表按产品行筛选) -->
-    <div v-if="activeFilter && !loading && !error" class="pds-filter">
+    <div v-if="activeFilter && !flowMode && !loading && !error" class="pds-filter">
       <span class="pds-filter-txt">
         {{ tt('筛选中') }}：{{ filterText }}
         <span class="pds-filter-count">{{ shownRows.length }} / {{ rows.length }}</span>
@@ -94,23 +94,12 @@
       <table class="pds-table">
         <thead>
           <tr>
-            <th class="pds-c-no">{{ tt('产品编号') }}</th>
-            <!-- 产品信息表信息（2026-11-11 用户口径：「给产品文件列表前面加上对应的产品信息表信息，
-                 填写人这些」）：矩阵第一列是产品编号，紧接着给它所属**来源单据**（RD_PROD_INFO）的
-                 产品名称与填写人，再往后才是 4 张文件 —— 这样一眼能看出"这份文件是给谁填的/谁填的"。
-                 填写人 = 产品信息表单据的制单人（后端 board() 的「填写人」，asp_user1 → 姓名）。 -->
-            <th class="pds-c-name">{{ tt('产品名称') }}</th>
-            <th class="pds-c-filler">{{ tt('填写人') }}</th>
-            <!-- 表头一律叫「文件N」(设计第 8 行 C8/D8 = 文件1/状态 …):**文件名写在数据格里**
-                 (设计第 9 行 C9=规格书),不再把面板名放到表头上 —— 这样 4 列的文件名各自可读,
-                 与 状态 列一一成对。文件列顺序由后端 DevTaskService.DEV_PANELS 给出(规格书在前)。 -->
-            <template v-for="(c, ci) in columns" :key="'h' + c.panelCode">
-              <th class="pds-c-file">{{ tt('文件' + (ci + 1)) }}</th>
-              <th class="pds-c-status">{{ tt('状态') }}</th>
-            </template>
-            <th class="pds-c-owner">{{ tt('产品负责人') }}</th>
-            <th class="pds-c-ctrl">{{ tt('是否受控') }}</th>
-            <th class="pds-c-date">{{ tt('受控日期') }}</th>
+            <th v-for="h in headers" :key="h.prop" :class="'pds-c-' + h.css" @click.stop="openColumn(h, $event)">
+              <button type="button" class="pds-col-filter" :class="{ on: columnFilters[h.prop]?.length }"
+                      :aria-expanded="popup?.prop === h.prop" :title="tt('筛选') + ' · ' + (h.caption || h.label)">
+                {{ h.label }} <el-icon><Filter /></el-icon>
+              </button>
+            </th>
             <!-- 2026-12-01 用户口径：「把这个批准按钮挪到最后边」⇒ 独立成一列放在表格最右侧，
                  不再挤在「状态」格里（状态格只留状态徽标，点它照旧跳单据）。 -->
             <th class="pds-c-approve">{{ tt('批准') }}</th>
@@ -161,9 +150,7 @@
             </td>
           </tr>
           <tr v-if="!shownRows.length">
-            <!-- 列数 = 产品编号 1 + 产品名称/填写人 2 + 4×(文件+状态) 8
-                 + 产品负责人/是否受控/受控日期 3 + 批准 1 = 15 -->
-            <td :colspan="15" class="pds-empty">
+            <td :colspan="headers.length + 1" class="pds-empty">
               {{ activeFilter
                 ? tt('没有符合筛选条件的产品（点上方「清除筛选」看全部）')
                 : tt('暂无已下发的产品文件记录（先在产品信息表归档后点「产品开发」下发）') }}
@@ -171,19 +158,25 @@
           </tr>
         </tbody>
       </table>
+      <ColumnChecklist v-if="popup" :key="popup.prop" v-model="popup.draft"
+                       :x="popup.x" :y="popup.y" :options="popup.options" :format="popup.format" show-empty
+                       @clear="applyColumn([])" @confirm="applyColumn(popup.draft)" />
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onDeactivated, onMounted, ref, watch } from 'vue'
+import { Filter } from '@element-plus/icons-vue'
 import { tt } from '@/i18n'
 import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import request from '@/core/request'
 import { useAppContext } from '@/core/panel-runtime'
 import { canViewPanel } from '@/core/auth/panelAccess'
-import { PROD_DOC_FIELD_OPTIONS, filterProdDocRows } from '@/core/prod/prodDocSearch'
+import { prodDocStatus, prodDocValue } from '@/core/prod/prodDocSearch'
+import { reportFilterOptions } from '@/core/report/reportColumnSettings'
+import ColumnChecklist from '@/core/ui/ColumnChecklist.vue'
 import { useProdDocLoad } from '@/core/prod/useProdDocLoad'
 
 const props = defineProps({
@@ -191,7 +184,11 @@ const props = defineProps({
   panelCode: { type: String, default: '' },
   // 侧栏搜索生效中的矩阵行筛选({conditions, valid});无则整表显示
   filter: { type: Object, default: null },
+  headers: { type: Array, required: true },
+  baseRows: { type: Array, required: true },
+  shownRows: { type: Array, required: true },
 })
+const columnFilters = defineModel('columnFilters', { type: Object, required: true })
 // rows:取到矩阵行后上报(侧栏的结果清单/预览卡片要用同一份数据;本组件自己不存搜索结果)
 const emit = defineEmits(['rows', 'clear-filter'])
 
@@ -200,6 +197,7 @@ const { user } = useAppContext()
 
 const columns = ref([])
 const rows = ref([])
+const statusOf = prodDocStatus
 
 /* ── 流程全览(2026-11-06) ─────────────────────────────────────────────────
    用户口径:「产品信息表在提交审批之后跳转到产品文件列表，可以查看流程信息；现在给这个产品文件列表
@@ -244,23 +242,55 @@ const { loading: flowLoading, error: flowError, load: loadFlow } = useProdDocLoa
   },
 )
 
-/** 生效中的筛选(横幅与"没有符合条件的产品"空态都看它) */
-const activeFilter = computed(() => (props.filter && props.filter.valid ? props.filter : null))
-const shownRows = computed(() => filterProdDocRows(rows.value, columns.value, activeFilter.value))
-/** 横幅文案:字段 包含 "值" [+ …] */
-const filterText = computed(() => (activeFilter.value?.conditions || [])
-  .map((c) => `${tt(c.field)} ${tt('包含')} "${c.value}"`)
-  .join('  '))
-
-/**
- * 一行里某面板的状态。
- * 后端 board() 把 4 个面板的状态放在 row.cells[panelCode](键=面板编码)。
- * 兜底:缺该面板(历史 rd_dev_task 只指向已下线面板)时记「—」而不是空白。
- */
-function statusOf(row, panelCode) {
-  const c = row && row.cells ? row.cells[panelCode] : null
-  return c || '—'
+// 只在确认或清除时更新已应用条件，换列和点外部均丢弃本次勾选。
+const popup = ref(null)
+function closeColumn() { popup.value = null }
+function openColumn({ prop, format }, event) {
+  if (popup.value?.prop === prop) return closeColumn()
+  const { left, bottom } = event.currentTarget.getBoundingClientRect()
+  const draft = [...(columnFilters.value[prop] || [])]
+  const values = reportFilterOptions(props.baseRows, columnFilters.value, prop, prodDocValue)
+  popup.value = {
+    prop, format, draft, options: [...new Set([...values, ...draft])],
+    x: Math.max(4, Math.min(left, window.innerWidth - 228)),
+    y: Math.max(4, Math.min(bottom + 4, window.innerHeight - 204)),
+  }
 }
+function applyColumn(values) {
+  const next = { ...columnFilters.value }
+  if (values.length) next[popup.value.prop] = values
+  else delete next[popup.value.prop]
+  columnFilters.value = next
+  closeColumn()
+}
+onDeactivated(closeColumn)
+watch(popup, (current, _, cleanup) => {
+  if (!current) return
+  const outside = e => {
+    if (!e.target.closest?.('.report-filter-panel, .pds-table thead th:not(.pds-c-approve)')) closeColumn()
+  }
+  const escape = e => { if (e.key === 'Escape') closeColumn() }
+  const events = new AbortController()
+  const options = { capture: true, signal: events.signal }
+  document.addEventListener('pointerdown', outside, options)
+  document.addEventListener('scroll', outside, options)
+  document.addEventListener('keydown', escape, options)
+  window.addEventListener('resize', closeColumn, options)
+  cleanup(() => events.abort())
+})
+
+/** 横幅和空态显示侧栏与各列的组合条件，重复的状态列标明文件序号。 */
+const filterText = computed(() => {
+  const labels = (props.filter?.conditions || []).map(c => tt(c.field) + ' ' + tt('包含') + ' "' + c.value + '"')
+  for (const h of props.headers) {
+    const values = columnFilters.value[h.prop]
+    if (!values?.length) continue
+    const names = values.map(v => v === '' ? tt('（空）') : h.format ? h.format(v) : v)
+    labels.push((h.caption || h.label) + ' = ' + names.join(', '))
+  }
+  return labels.join(' · ')
+})
+const activeFilter = computed(() => !!filterText.value)
 
 /** 状态色调:沿用项目既有语义(开发完毕=绿 / 开发中·开发审核中=蓝 / 未开发=灰) */
 function toneOf(st) {
@@ -415,6 +445,7 @@ const { loading, error, load } = useProdDocLoad(
     emit('rows', rows.value, columns.value)
   },
 )
+watch([flowMode, loading, () => props.baseRows], closeColumn)
 const viewLoading = computed(() => flowMode.value ? flowLoading.value : loading.value)
 const viewError = computed(() => flowMode.value ? flowError.value : error.value)
 
@@ -553,8 +584,10 @@ watch([() => props.panelCode, () => props.head && props.head['单据编号']], l
   background: var(--pds-surface); border: 1px solid var(--pds-line);
   border-radius: 6px; color: var(--pds-ink-2);
 }
+.pds-filter-txt { min-width: 0; overflow-wrap: anywhere; }
 .pds-filter-count { margin-left: 8px; color: var(--pds-ink-3); }
 .pds-filter-clear {
+  flex: none;
   cursor: pointer; color: var(--pds-ink-2); text-decoration: none;
   border-bottom: 1px solid currentColor; padding-bottom: 1px;
 }
@@ -577,6 +610,14 @@ watch([() => props.panelCode, () => props.head && props.head['单据编号']], l
   white-space: nowrap; color: var(--pds-ink-2); letter-spacing: .3px;
   border-bottom: 1px solid var(--pds-line);
 }
+.pds-table th:not(.pds-c-approve) { cursor: pointer; }
+.pds-col-filter {
+  display: inline-flex; align-items: center; gap: 3px; border: 0; background: none;
+  font: inherit; font-size: 12px; color: inherit; padding: 0; cursor: pointer;
+}
+.pds-col-filter .el-icon { opacity: .55; }
+.pds-col-filter.on, .pds-col-filter[aria-expanded="true"], th:hover .pds-col-filter { color: var(--el-color-primary); }
+.pds-col-filter.on .el-icon { opacity: 1; }
 .pds-table tbody tr:last-child td { border-bottom: none; }
 .pds-table tbody tr:hover td { background: #fafbfc; }
 
@@ -621,7 +662,7 @@ watch([() => props.panelCode, () => props.head && props.head['单据编号']], l
 
 /* ── 状态标签：同色系浅底 + 细边，降饱和 ── */
 .pds-badge {
-  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  display: inline-block; padding: 2px 9px; border-radius: 999px; white-space: nowrap;
   font-size: 11.5px; line-height: 18px; letter-spacing: .2px;
   background: #fff; border: 1px solid var(--pds-line); color: var(--pds-ink-2);
 }
@@ -631,7 +672,7 @@ watch([() => props.panelCode, () => props.head && props.head['单据编号']], l
 .pds-badge.none { background: #fafbfc; color: #9aa3ae; border-color: #e8eaee; }
 
 @media print {
-  .pds-note { display: none; }
+  .pds-note, .pds-col-filter .el-icon { display: none; }
   .prod-doc-sheet { padding: 0; }
   .pds-title-row { border-bottom: 1px solid #c9ccd2; }
 }

@@ -36,7 +36,13 @@ public class FrameLabelController {
     @PostMapping("/print")
     public ApiResult<Map<String,Object>> print(@RequestBody FrameLabelService.Scan input, Principal user) {
         requirePrint();
-        return ApiResult.ok(frames.print(input,user.getName()));
+        try {
+            return ApiResult.ok(frames.print(input,user.getName()));
+        } catch (FrameLabelService.MixChanged warning) {
+            var result = ApiResult.<Map<String,Object>>fail(409,warning.getMessage());
+            result.setData(warning.details());
+            return result;
+        }
     }
 
     @GetMapping("/docs")

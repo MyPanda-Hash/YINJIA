@@ -1596,6 +1596,11 @@ public class QueryService {
             Map<String, Object> st = status.get(no);
             String statusText = docStatus(def.code(), st);
             doc.put("单据状态", statusText);
+            if ("RD_SPEC_DOC".equals(def.code()) && st != null && "Y".equals(st.get("pending"))) {
+                // 对已在途的旧单同样生效，查询不回写历史数据。
+                doc.put("审核日期", null);
+                doc.put("批准日期", null);
+            }
             if (generationStatuses.containsKey(no)) doc.put("生单状态", generationStatuses.get(no));
             if (DocEditService.applies(def.code()))
                 doc.put("__editRevision", editVersions.getOrDefault(no, 0L));

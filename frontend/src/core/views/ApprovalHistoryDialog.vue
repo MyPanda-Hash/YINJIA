@@ -41,7 +41,7 @@
     </el-table>
     <template #footer>
       <div class="history-footer">
-        <el-pagination v-if="!error" small background layout="total, sizes, prev, pager, next"
+        <el-pagination v-if="!error" size="small" background layout="total, sizes, prev, pager, next"
           :pager-count="5" :current-page="page" :page-size="size" :page-sizes="[10, 20, 50]" :total="total"
           :disabled="loading" @update:current-page="load" @update:page-size="load(1, $event)" />
         <el-button v-else @click="load()">{{ tt('重试') }}</el-button>

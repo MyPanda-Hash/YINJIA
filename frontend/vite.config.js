@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { fileURLToPath, URL } from 'node:url'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 
@@ -31,7 +31,19 @@ try {
   // 建不出来(只读盘等)就保持系统 TEMP:构建可能仍因 G11 失败,但不该在这里把 vite 打死
 }
 
-export default defineConfig({
+// 与原生设置页共用默认地址。桌面构建使用同源接口，不读取或打包移动端的部署地址。
+function androidDefaultOrigin() {
+  const activity = new URL('../android/app/src/com/yinjia/mes/app/MainActivity.java', import.meta.url)
+  const source = readFileSync(activity, 'utf8')
+  const origin = source.match(/^\s*public static final String DEFAULT_BASE\s*=\s*"(https?:\/\/[^"\s]+)";/m)?.[1]
+  if (!origin) throw new Error('Missing Android DEFAULT_BASE')
+  return origin
+}
+
+export default defineConfig(({ mode }) => ({
+  define: {
+    __ANDROID_DEFAULT_ORIGIN__: JSON.stringify(mode === 'android' ? androidDefaultOrigin() : ''),
+  },
   // 相对路径(2026-10-20):整包塞进安卓 APK 的 assets/www 后,页面是 file:///android_asset/www/index.html,
   //   `/assets/xxx` 这种根路径会指到文件系统根 ⇒ 白屏。
   //   本项目用 hash 路由(/#/...),页面始终落在 `/` 或 `/index.html` 上,相对路径对 Web 端
@@ -53,6 +65,9 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
+      // Android 已在 printCards 中关闭此分支。提前跳过模块解析，
+      // 避免 Vite 在删除不可达代码之前先输出 new URL 引用的整份字体。
+      external: mode === 'android' ? ['./materialLabelPdf.js'] : [],
       output: {
         // vendor 分包:业务代码迭代不击穿框架库的浏览器长效缓存
         manualChunks: {
@@ -98,4 +113,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

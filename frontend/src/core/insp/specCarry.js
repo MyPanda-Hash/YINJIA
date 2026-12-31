@@ -115,6 +115,16 @@ function normProject(v) {
   return String(v ?? '').replace(/\s+/g, '').replace(/[*#＊＃]/g, '')
 }
 
+// 与规格书纸面的 designGroupRows 一致：独立子项优先，旧单才从「组名·子项」取后半段。
+// 同时存在两种写法时只保留一个子项，分组和序号仍取原始检验项目。
+export function specProjectName(project, subitem) {
+  const label = String(project ?? '').trim()
+  const sub = String(subitem ?? '').trim()
+  if (!sub) return label
+  const group = label.split('·', 1)[0].trim()
+  return !group || group === sub ? sub : `${group}·${sub}`
+}
+
 /**
  * 规格书的项目名 → **要写进下游面板**的名字(2026-10-16 用户选 A:
  *   「只规范带下去的名字(`强度·*抗压强度` → `*抗压强度`),不碰标准库与历史单据」)。
@@ -142,7 +152,9 @@ export function carryProjectName(v) {
 }
 
 /** 明细落点里可声明的**名字归一**器(与 DETAIL_PARSERS 同一套注册口径;新增在此登记) */
-const NAME_NORMS = { projectName: carryProjectName }
+const NAME_NORMS = {
+  projectName: (value, row) => carryProjectName(specProjectName(value, row?.['检验子项'])),
+}
 
 /** 项目名的三个可比形态:整串 / 组名(`·` 前)/ 子项名(`·` 后) */
 function projectNames(v) {
@@ -304,10 +316,7 @@ export function detailRowsOf(afs, srcRows) {
       // 名字归一(可选):如 projectName —— 把规格书的「组名·子项名」规范成带下去的名字,
       // 认不出来的归一名字 ⇒ 原样写(不静默吞掉值)
       const normName = String(m?.norm ?? '').trim()
-      if (normName && v.trim()) {
-        const fn = NAME_NORMS[normName]
-        if (fn) v = fn(v)
-      }
+      if (Object.hasOwn(NAME_NORMS, normName)) v = NAME_NORMS[normName](v, r)
       row[to] = v
     }
     return row
@@ -349,20 +358,17 @@ const norm = (v) => String(v ?? '').replace(/\s+/g, '')
  * 对齐键 = 检验项目名(本单字段叫 控制项目,纸面都显示"检验项目");
  * 逐项比 检验要求 与 检验方法(本单 控制标准及要求 / 控制方法)。
  *
- * @param {Array<{检验项目?: string, 检验要求?: string, 检验方法?: string}>|null} specRows 规格书「检验要求」行
+ * @param {Array<{检验项目?: string, 检验子项?: string, 检验要求?: string, 检验方法?: string}>|null} specRows 规格书「检验要求」行
  * @param {Array<Record<string, any>>|null} planRows 本单明细行(键用本面板字段名)
  * @returns {{added: string[], removed: string[], changed: Array<{item: string, fields: string[]}>, drifted: boolean}}
  */
 export function specDrift(specRows, planRows) {
   const empty = { added: [], removed: [], changed: [], drifted: false }
-  // 对齐键 = `组名·子项名` 的**末段**(归一后取最后一个 · 之后)——
-  // 2026-10-16:带下去的名字会被 carryProjectName 规范成 `*抗压强度`(去冗余组名前缀),
-  // 而规格书上仍是 `强度·*抗压强度`、改名前落库的行也是整串 ⇒ 三种形态必须算同一个检验项目,
-  // 否则一进页面就误报"规格书已变动"。
-  const keyOf = (v) => norm(v).split('·').pop()
+  // 只省略带入时会去掉的冗余组名。仅按末段比会把不同组的「初始去除率」混在一起。
+  const keyOf = (v) => norm(carryProjectName(v))
   const pick = (item, req, method) => ({ item: norm(item), key: keyOf(item), req: norm(req), method: norm(method) })
   const specs = (specRows || [])
-    .map((r) => pick(r?.['检验项目'], r?.['检验要求'], r?.['检验方法']))
+    .map((r) => pick(specProjectName(r?.['检验项目'], r?.['检验子项']), r?.['检验要求'], r?.['检验方法']))
     .filter((r) => r.item && r.key)
   const plans = (planRows || [])
     .map((r) => pick(r?.['控制项目'], r?.['控制标准及要求'], r?.['控制方法']))

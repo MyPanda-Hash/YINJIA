@@ -560,6 +560,7 @@ public class ButtonService {
         //      (采购检验单生成报告、审批钩子回填下游单号),保存入参一律剥离 ——
         //      否则前端旧缓存/直连接口就能改掉链路锚点,改完再也找不到下游单(与 RD_PROD_INFO 两级签核同理)。
         SelfPurchase.checkSave(jdbc, def.code(), no, body);
+        if ("QC_JJF".equals(def.code())) QcQuantity.normalize(body, "申请放行数量");
         if ("QC_SELF_INSP_REC".equals(def.code())) {
             SelfPurchase.protectReport(jdbc, no, body);
             body.remove("入库单号");
@@ -600,20 +601,7 @@ public class ButtonService {
      * 前端算错/绕过界面填大数会让那张入库单凭空多出库存。
      */
     private static void ensureSelfmadeInspQtyOk(Map<String, Object> body) {
-        // 纸面是文本框。审核前自动保存时先解析，再参与数量校验，防止通用数值转换把非空文本写成 NULL。
-        for (String field : java.util.List.of("送检数量", "合格数量", "不合格数量")) {
-            Object raw = body.get(field);
-            if (raw == null || raw.toString().isBlank()) continue;
-            String value = raw.toString().strip().replaceFirst("(?i)kg$", "").strip();
-            if (!value.matches("[+-]?(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)")) {
-                throw new IllegalStateException("「" + field + "」格式错误，请填写数字或带 kg 的数量，例如 80kg");
-            }
-            BigDecimal qty = new BigDecimal(value).stripTrailingZeros();
-            if (qty.scale() > 4 || qty.precision() - qty.scale() > 14) {
-                throw new IllegalStateException("「" + field + "」最多允许 14 位整数和 4 位小数");
-            }
-            body.put(field, qty.setScale(Math.max(0, qty.scale())));
-        }
+        QcQuantity.normalize(body, "送检数量", "合格数量", "不合格数量");
         BigDecimal pass = decimalOf(body.get("合格数量"));
         BigDecimal fail = decimalOf(body.get("不合格数量"));
         BigDecimal send = decimalOf(body.get("送检数量"));
@@ -967,7 +955,12 @@ public class ButtonService {
             } else PatrolDay.guardSave(jdbc, no, head, items);
         }
         // 分发自动建草稿与手工保存共用，带入的客户名称也要写到封面字段。
-        if ("RD_SPEC_DOC".equals(def.code())) SpecCover.fillCustomerProject(head);
+        if ("RD_SPEC_DOC".equals(def.code())) {
+            SpecCover.fillCustomerProject(head);
+            // 普通保存不能把纸面输入、复制件或旧页面的落款当成审批结果。
+            head.remove(SPEC_SIGN_AUDIT);
+            head.remove(SPEC_SIGN_APPROVE);
+        }
         no = draftNumbers.adopt(def, head, items, no, user,
                 key -> "草稿".equals(docStatusOf(def.code(), key).get("status")));
         if ("RD_APPROVAL".equals(def.code())) {
@@ -6588,7 +6581,7 @@ public class ButtonService {
      * @param which  {@link #SPEC_SIGN_MAKE} / {@link #SPEC_SIGN_AUDIT} / {@link #SPEC_SIGN_APPROVE}
      * @param account 要落的人（空 ⇒ 该格置空，用于驳回/弃审回草稿）
      *
-     * 制订落款失败必须回滚送审。其余两格保留原有容错行为。
+     * 送审、审核与落款同事务，写入失败时一起回滚。
      */
     private void writeSpecSignCell(String panelCode, String no, String which, String account) {
         if (!"RD_SPEC_DOC".equals(panelCode) || no == null || no.isBlank()) return;
@@ -6599,16 +6592,21 @@ public class ButtonService {
         boolean maker = SPEC_SIGN_MAKE.equals(which);
         String col = which;
         try {
-            if (maker) col = registry.panel(panelCode).byLabel(which).col();
+            var def = registry.panel(panelCode);
+            col = def.byLabel(which).col();
+            // 旧草稿可能留有纯日期。重新送审清空两格，旧单首次通过时也不得沿用旧批准。
+            String reset = maker ? ", [" + def.byLabel(SPEC_SIGN_AUDIT).col() + "] = NULL" : "";
+            if (maker || (SPEC_SIGN_AUDIT.equals(which) && account != null))
+                reset += ", [" + def.byLabel(SPEC_SIGN_APPROVE).col() + "] = NULL";
             String val = account == null || account.isBlank()
                     ? null
                     : signNameOf(account) + "/" + date.format(SIGN_DATE_FMT);
-            int rows = jdbc.update("UPDATE rd_spec_doc_head SET [" + col + "] = ?, asp_user2 = ?, asp_time2 = SYSDATETIME()"
+            int rows = jdbc.update("UPDATE rd_spec_doc_head SET [" + col + "] = ?" + reset + ", asp_user2 = ?, asp_time2 = SYSDATETIME()"
                     + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", val, currentUserName(), no);
-            if (maker && rows != 1) throw new IllegalStateException("affected rows=" + rows);
+            if (rows != 1) throw new IllegalStateException("affected rows=" + rows);
         } catch (RuntimeException e) {
             log.warn("[规格书落款] 写回失败 panel={} no={} col={}", panelCode, no, col, e);
-            if (maker) throw new IllegalStateException("保存失败", e);
+            throw new IllegalStateException("保存失败", e);
         }
     }
 

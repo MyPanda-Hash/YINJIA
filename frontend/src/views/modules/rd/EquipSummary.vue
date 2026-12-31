@@ -146,7 +146,7 @@
           :total="rows.length"
           layout="total, prev, pager, next, jumper"
           background
-          small
+          size="small"
         />
       </div>
     </section>

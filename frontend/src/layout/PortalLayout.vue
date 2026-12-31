@@ -73,18 +73,10 @@
         <TabsBar />
         <div class="portal-content">
           <router-view v-slot="{ Component }">
-            <!-- ⚠ `:key="route.path"`(2026-10-16 用户口径「切换 tab 页…填写的表格数据要保留」):
-                 不同面板列表页**(同一个 PanelxList 组件)**原先共用一个 keep-alive 缓存条目 ——
-                 切页签回来时复用同一实例、路由参数一变就重新 load,没保存的填写内容当场没了。
-                 按页签路径给 key ⇒ 每个页签一份实例与状态(未保存内容、当前单据、页签内滚动位置),
-                 页签关掉这个 key 也随之释放。键用 path(不是 fullPath):同一页签内换单据走 ?code=,
-                 仍是同一个页签、同一份实例(单据内切换由面板自己的守卫处理)。
-                 ⚠ **这段注释必须在 <keep-alive> 外面**:dev 模式的编译器要求 keep-alive
-                 **恰好一个子元素**(compiler-core postTransformElement:`node.children.length > 1`
-                 即报错 X_KEEP_ALIVE_INVALID_CHILDREN),而注释也算一个 child ——
-                 放进里面会把整页顶成 vite 错误遮罩(生产构建只警告,所以构建期看不出来)。 -->
-            <keep-alive :max="20">
-              <component :is="Component" :key="route.path" />
+            <!-- 每个打开的页签独占一份缓存。切走只失活，关闭才随父节点一起卸载。
+                 不能按组件名过滤：不同单据共用 PanelxList。也不能按最近访问顺序淘汰草稿。 -->
+            <keep-alive v-for="path in cachedPaths" :key="path">
+              <component v-if="path === route.path" :is="Component" :key="path" />
             </keep-alive>
           </router-view>
         </div>
@@ -133,6 +125,14 @@ const tabs = useTabsStore()
 const menus = useMenuStore()
 const route = useRoute()
 const router = useRouter()
+
+// 关闭当前页签时，先从 tabs 移除、随后才执行路由守卫。导航完成前仍要保留当前页，
+// 也覆盖没有菜单页签的直达链接。query 变化不重建同路径的实例。
+const cachedPaths = computed(() => {
+  const paths = tabs.tabs.map(tab => tab.path)
+  if (!paths.includes(route.path)) paths.push(route.path)
+  return paths
+})
 
 /**
  * 供应商会话(2026-10-24):后端在登录/会话还原时下发 supplierCode —— 该账号**只有**供应商采购打印一页。

@@ -499,11 +499,15 @@ public class DevTaskService {
         String name = realNameOf(who);
         String stamp = (name.isBlank() ? who : name) + "/"
                 + java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy.M.d"));
-        int n = jdbc.update("UPDATE rd_spec_doc_head SET 批准日期 = ?,"
+        String approvalCol = registry.panel("RD_SPEC_DOC").byLabel("批准日期").col();
+        int n = jdbc.update("UPDATE rd_spec_doc_head SET [" + approvalCol + "] = ?,"
                         + " 备用1 = N'是', 备用2 = CONVERT(nvarchar(20), GETDATE(), 120),"
                         + " asp_user2 = ?, asp_time2 = SYSDATETIME()"
-                        + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'", stamp, who, docNo);
-        if (n == 0) throw new IllegalStateException("规格书不存在或已作废：" + docNo);
+                        + " WHERE 单据编号 = ? AND ISNULL(asp_cancel,'N') <> 'Y'"
+                        + " AND EXISTS (SELECT 1 FROM yj_doc_status s WHERE s.panel_code='RD_SPEC_DOC'"
+                        + " AND s.doc_no=rd_spec_doc_head.单据编号 AND ISNULL(s.pending,'N')<>'Y'"
+                        + " AND ISNULL(s.canceled,'N')<>'Y' AND (s.shr IS NOT NULL OR s.archived='Y'))", stamp, who, docNo);
+        if (n == 0) throw new IllegalStateException("规格书不存在、已作废或未完成审核：" + docNo);
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("docNo", docNo);
         out.put("批准日期", stamp);

@@ -1,6 +1,10 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '只补检验子项': 'Bổ sung mục kiểm tra con',
+    '按规格书 {no} 补齐以下项目名称，保留原有行和其他内容。': 'Bổ sung các tên sau theo quy cách {no}. Giữ nguyên các dòng và nội dung khác.',
+    '单据或规格书已变化，请重新核对': 'Phiếu hoặc quy cách đã thay đổi. Vui lòng kiểm tra lại.',
+    '已补齐检验子项，请核对后保存': 'Đã bổ sung mục kiểm tra con. Vui lòng kiểm tra và lưu.',
     '成型换算率小于 1 时，每行按整根向上取整': 'Khi hệ số quy đổi tạo hình nhỏ hơn 1, số thanh trên mỗi dòng được làm tròn lên đến số nguyên',
     '（按原订单行数量计算，最高 50%）': '(Tối đa 50% số lượng ban đầu của dòng đơn hàng)',
     '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Mức tối đa cho dòng chưa in = số lượng đặt ban đầu + mức vượt cho phép − đã in − đã giao ở dòng này + đã trả (mức vượt làm tròn xuống theo đơn vị tính)',

@@ -53,7 +53,7 @@
       </span>
     </div>
     <div v-if="failed" role="alert">
-      {{ tt('日报查询失败，请重试') }}
+      {{ tt('报工汇总查询失败，请重试') }}
       <el-button link type="primary" @click="refresh">{{ tt('重试') }}</el-button>
     </div>
     <template v-else-if="!loading">
@@ -64,16 +64,21 @@
         <span class="count">{{ tt('记录数') }} <b>{{ view.count }}</b></span>
         <span class="grand">{{ tt('报工数量') }} <b>{{ format(view.total) }}</b></span>
       </div>
-      <div class="line-text">{{ tt('生产线') }} · {{ view.lineText }}</div>
       <div v-if="view.count" class="scroll" ref="scroll">
         <table :aria-label="view.title" :class="{ 'product-table': view.byProduct }">
           <thead><tr>
             <th v-for="(field, i) in view.fields" :key="i" scope="col">{{ field }}</th>
           </tr></thead>
-          <tbody>
-            <tr v-for="(entry, index) in view.entries" :key="entry.kind + (entry.id ?? index)" :class="entry.kind">
+          <tbody v-for="(entry, index) in view.entries" :key="entry.kind + (entry.id ?? index)">
+            <tr :class="entry.kind" @click="entry.kind === 'product' && toggle(entry)">
               <template v-if="entry.values">
-                <td v-for="(value, i) in entry.values" :key="i">{{ i === view.fields.length - 1 ? format(value) : value }}</td>
+                <td v-for="(value, i) in entry.values" :key="i">
+                  <button v-if="entry.kind === 'product' && i === view.fields.length - 2"
+                          type="button" class="workers" :aria-expanded="expanded === entry" @click.stop="toggle(entry)">
+                    {{ expanded === entry ? tt('收起明细') : tt('员工报工') }} ({{ value }}) {{ expanded === entry ? '▴' : '▾' }}
+                  </button>
+                  <template v-else>{{ i === view.fields.length - 1 ? format(value) : value }}</template>
+                </td>
               </template>
               <template v-else>
                 <th :colspan="view.fields.length - 3" scope="row">{{ entry.label }}</th>
@@ -82,10 +87,24 @@
                 <td>{{ format(entry.total) }}</td>
               </template>
             </tr>
+            <tr v-if="expanded === entry">
+              <td class="breakdown" :colspan="view.fields.length">
+                <table :aria-label="tt('员工报工')">
+                  <thead><tr><th v-for="field in workerFields" :key="field" scope="col">{{ tt(field) }}</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in entry.rows" :key="row.id">
+                      <td v-for="field in workerFields" :key="field">
+                        {{ field === '报工数量' ? format(row[field]) : row[field] || tt('未填写') }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
-      <el-empty v-else :image-size="75" :description="tt('当前筛选范围内没有已完工的组装或装箱报工')" />
+      <el-empty v-else :image-size="75" :description="tt('当前筛选范围内没有已完工的报工')" />
       <p>{{ view.note }}</p>
     </template>
   </section>
@@ -117,7 +136,7 @@ const exportedAt = ref('')
 const scroll = ref(null)
 const single = ref(true)
 const criteria = reactive(emptyCriteria())
-const layout = reactive({ order: 'date', byProduct: false })
+const layout = reactive({ order: 'date', byProduct: true })
 const orders = computed(() => orderChoices(tt))
 const options = computed(() => assemblyOptions(rows.value))
 const selectedDate = computed({
@@ -128,7 +147,13 @@ const report = computed(() => assemblyReport(rows.value, criteria))
 const view = computed(() => dailyView(report.value, criteria, inherited.value,
   user.factoryName || user.userInfo?.factory || tt('未填写'), tt, layout))
 const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 }).format
+const workerFields = ['报工人', '单据日期', '工序', '工单号', '报工数量']
+const expanded = shallowRef(null)
+function toggle(entry) {
+  expanded.value = expanded.value === entry ? null : entry
+}
 watch(view, () => {
+  expanded.value = null
   exportedAt.value = ''
   if (scroll.value) scroll.value.scrollTop = scroll.value.scrollLeft = 0
 })
@@ -181,7 +206,7 @@ async function download() {
     if (snapshot === view.value) exportedAt.value = timestamp
   } catch (error) {
     console.warn('[WO_REPORT_LIST] export', error)
-    ElMessage.error(tt('日报导出失败，请重试或缩小日期范围'))
+    ElMessage.error(tt('报工汇总导出失败，请重试或缩小日期范围'))
   } finally {
     exporting.value = false
   }
@@ -190,7 +215,7 @@ async function download() {
 
 <style scoped>
 .assembly-day { min-height: 140px; font-variant-numeric: tabular-nums; color: var(--t-text-1); font-size: 13px; }
-.scope, .line-text, p { color: var(--t-text-2); font-size: 12px; overflow-wrap: anywhere; }
+.scope, p { color: var(--t-text-2); font-size: 12px; overflow-wrap: anywhere; }
 .scope { margin-bottom: 10px; }
 .daily-filters { display: grid; grid-template-columns: 1.25fr 1fr 1fr 1.1fr; gap: 12px 20px; align-items: end; }
 .daily-filters span { display: block; margin-bottom: 5px; }
@@ -202,24 +227,31 @@ async function download() {
 .daily-layout, .daily-layout > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .daily-layout { margin-top: 13px; column-gap: 24px; }
 .scope-text { font-size: 12px; color: var(--t-text-2); }
-.daily-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 22px; border-top: 1px solid var(--t-border); padding-top: 10px; margin-top: 14px; }
+.daily-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 22px; border-top: 1px solid var(--t-border); padding-top: 10px; margin: 14px 0 10px; }
 .daily-bar b { margin-left: 4px; }
 .count { margin-left: auto; }
 .grand b { color: var(--t-primary); font-size: 20px; }
-.line-text { margin: 5px 0 10px; }
 p { margin: 10px 0 0; }
 [role=alert] { text-align: center; margin: 28px 0; }
 .scroll { max-height: 49vh; overflow: auto; border: 1px solid var(--t-border); border-radius: 5px; }
-table { width: 100%; min-width: 1210px; border-spacing: 0; }
+table { width: 100%; min-width: 910px; border-spacing: 0; }
 th, td { padding: 9px; text-align: left; border-bottom: 1px solid var(--t-border-light); }
 thead th { position: sticky; top: 0; background: var(--t-content-bg); }
-td:not(:nth-child(7), :nth-child(8)), th:last-child { white-space: nowrap; }
-.detail td:nth-child(7), .detail td:nth-child(8) { min-width: 125px; overflow-wrap: anywhere; }
+td:not(:nth-child(5), :nth-child(6)), th:last-child { white-space: nowrap; }
+.detail td:nth-child(5), .detail td:nth-child(6) { min-width: 125px; overflow-wrap: anywhere; }
 td:last-child, th:last-child { text-align: right; }
-.product-table { min-width: 920px; }
+.product-table { min-width: 800px; }
 .product-table .product td { white-space: normal; overflow-wrap: anywhere; }
 .product-table .product td:nth-last-child(-n+2) { white-space: nowrap; }
-.product-table th:nth-last-child(2), .product-table td:nth-last-child(2) { text-align: right; }
+.product { cursor: pointer; }
+.workers { border: 0; background: transparent; color: var(--t-primary); font: inherit; font-weight: 600; cursor: pointer; }
+.product-table .breakdown { padding: 0 12px 10px; background: var(--el-fill-color-light); }
+.breakdown table { min-width: 0; font-size: 12px; background: var(--t-content-bg); }
+.breakdown th { position: static; color: var(--t-text-2); }
+.breakdown td { white-space: normal; overflow-wrap: anywhere; }
+.breakdown td:first-child { font-weight: 600; }
+.breakdown td:last-child { white-space: nowrap; }
+.product-table > thead th:nth-last-child(2), .product td:nth-last-child(2) { text-align: right; }
 .detail:hover, .product:hover { background: var(--t-hover-bg); }
 .line, .code, .day, .range { font-weight: 600; }
 .line, .code { background: var(--el-color-primary-light-9); color: var(--t-primary); }

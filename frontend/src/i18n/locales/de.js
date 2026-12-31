@@ -1,6 +1,10 @@
 /** 自动合并(ours+theirs 词条并集) */
 export default {
   biz: {
+    '只补检验子项': 'Unterpunkte ergänzen',
+    '按规格书 {no} 补齐以下项目名称，保留原有行和其他内容。': 'Diese Prüfnamen gemäß Spezifikation {no} ergänzen. Alle Zeilen und sonstigen Werte bleiben erhalten.',
+    '单据或规格书已变化，请重新核对': 'Der Prüfplan oder die Spezifikation wurde geändert. Bitte erneut prüfen.',
+    '已补齐检验子项，请核对后保存': 'Unterpunkte ergänzt. Bitte prüfen und speichern.',
     '成型换算率小于 1 时，每行按整根向上取整': 'Bei einem Formungsfaktor unter 1 wird je Zeile auf ganze Stäbe aufgerundet',
     '（按原订单行数量计算，最高 50%）': '(Bis zu 50 % der ursprünglichen Bestellpositionsmenge)',
     '未打印行上限 = 原订单量 + 超送量 − 已打印 − 本行已送 + 已退回（超送量按计量单位取整）': 'Obergrenze der ungedruckten Zeile = Bestellmenge + Mehrliefermenge − gedruckte Menge − Lieferungen dieser Zeile + Retouren (Mehrliefermenge gemäß Einheit abgerundet)',

@@ -1,8 +1,8 @@
-const detailWidths = [16, 25, 18, 23, 15, 20, 33, 32, 20, 19, 19]
+const detailWidths = [16, 18, 23, 20, 33, 32, 19, 19]
 const summaryWidths = {
-  date: [19, 25, 21, 33, 32, 19, 18, 25],
-  line: [25, 21, 33, 32, 19, 29, 18, 25],
-  product: [21, 33, 32, 25, 19, 29, 18, 25],
+  date: [19, 26, 33, 32, 19, 18, 25],
+  line: [21, 33, 32, 19, 29, 18, 25],
+  product: [21, 33, 32, 19, 29, 18, 25],
 }
 const headerRows = 6
 const numberFormat = '#,##0.######'
@@ -42,18 +42,15 @@ function makeSheet(XLSX, view, timestamp, tt) {
   write(view.title, 0, last, 'title')
   r++
   write(tt('统计日期'), 0, 0, 'label')
-  const factoryCol = view.byProduct ? 3 : 4
-  const timeCol = view.byProduct ? 6 : 8
+  const factoryCol = view.byProduct ? 2 : 3
+  const timeCol = last - 1
   write(view.dateText, 1, factoryCol - 1)
   write(tt('当前工厂'), factoryCol, factoryCol, 'label')
   write(view.factory, factoryCol + 1, timeCol - 1)
   write(tt('导出时间'), timeCol, timeCol, 'label')
   write(timestamp, timeCol + 1, last)
   r++
-  write(tt('生产线'), 0, 0, 'label')
-  const countCol = view.byProduct ? 4 : 6
-  write(view.lineText, 1, countCol - 1)
-  write(tt('记录数'), countCol, last - 3, 'label')
+  write(tt('记录数'), 0, last - 3, 'label')
   write(view.count, last - 2, last - 2, '', true)
   write(tt('报工数量'), last - 1, last - 1, 'label')
   write(view.total, last)
@@ -70,7 +67,7 @@ function makeSheet(XLSX, view, timestamp, tt) {
   for (const entry of view.entries) {
     r++
     if (entry.values) {
-      entry.values.forEach((value, c) => write(value, c, c, '', c === (view.byProduct ? last - 1 : 4)))
+      entry.values.forEach((value, c) => write(value, c, c, '', view.byProduct && c === last - 1))
     } else {
       write(entry.label, 0, last - 3, entry.kind)
       write(tt('记录数'), last - 2, last - 2, entry.kind)

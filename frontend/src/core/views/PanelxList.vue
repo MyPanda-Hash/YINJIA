@@ -1,5 +1,5 @@
 <template>
-  <div class="panelx-list" @click="closeToolbarMenus">
+  <div ref="panelRoot" class="panelx-list" @click="closeToolbarMenus">
     <!-- ══════════ ① 顶部工具栏（T+ 灰条 + 单据翻页）══════════ -->
     <!-- 来料检验要求(档案特例):7 页签 Excel 复刻整表,工具栏/单据卡片/明细表格/页脚全部不渲染,由组件自带迷你工具栏接管 -->
     <div v-if="!isApprovalDoc && !isQcInspReq" class="tools">
@@ -46,8 +46,6 @@
         :disabled="withdrawing" @click="onButton('撤回审批')">{{ tt('撤回审批') }}</button>
       <button v-if="reportListSelectable" class="tb-group tb-main" type="button"
         :disabled="loading || !workReportQuery" @click="workSummary.open()">{{ tt('报工汇总') }}</button>
-      <button v-if="reportListSelectable" class="tb-group tb-main" type="button"
-        :disabled="loading || !workReportQuery" @click="workSummary.open(true)">{{ tt('组装日报表') }}</button>
       <!-- 对外正式报表:后端 JasperReports 模板(IT 维护版式:公司抬头+页眉页脚+页码)。
            该面板在 reports/report-templates.properties 里登记了模板才出现 —— 没有模板时前端完全无感。
            2026-11-24 报工记录(WO_REPORT_LIST)例外:它是平表,「导出报表」改为**按勾选行导出 Excel**
@@ -317,7 +315,8 @@
           v-else-if="panelCode === 'RD_PROD_DOCLIST'"
           ref="approvalSheetRef"
           :head="cur" :panel-code="panelCode"
-          :filter="prodDocFilter"
+          :filter="prodDocFilter" :headers="prodHeaders"
+          v-model:column-filters="prodColumnFilters" :base-rows="prodBaseRows" :shown-rows="prodDocFilteredRows"
           @rows="onProdDocRows"
           @clear-filter="clearProdDocFilter"
         />
@@ -1383,7 +1382,7 @@
           <el-table-column type="index" :label="tt('序号')" width="60" align="center" :index="(i) => i + 1" />
           <el-table-column v-for="c in mainCols" :key="c" :prop="c" :label="tt(c)" min-width="110" show-overflow-tooltip>
             <template #header>
-              <div class="col-hdr" :class="{ filtering: hasColFilter(c) }" @click.stop="toggleColFilter(c)">
+              <ColumnFilterHeader :filters="columnFilters" :prop="c">
                 <span>{{ tt(c) }}</span>
                 <span
                   class="col-hdr-sort"
@@ -1391,10 +1390,7 @@
                   :title="tt('点击排序：升序 → 降序 → 取消')"
                   @click.stop="cycleSort(mainSort, c)"
                 >{{ sortCaret(mainSort, c) }}</span>
-                <span v-if="hasColFilter(c)" class="col-hdr-tag" @click.stop="clearColFilter(c)" :title="tt('清除')">{{ colFilterText[c] }} ×</span>
-                <el-icon v-else class="col-hdr-ic"><Search /></el-icon>
-              </div>
-              <el-input v-if="filterColProp === c" v-model="colFilterText[c]" size="small" :placeholder="tt('筛选...')" clearable class="col-filter-inp" @click.stop @clear="clearColFilter(c)" @keyup.escape="clearColFilter(c)" />
+              </ColumnFilterHeader>
             </template>
           </el-table-column>
         </el-table>
@@ -1437,7 +1433,7 @@
           <span v-if="b.isMain && isMixSubstitute" class="arch-hint">{{ tt('可多选同单位替代料，默认适用全部产品。开启不可替代产品可排除多个编号。') }}</span>
           <span v-else-if="b.isMain && cfgCache?.metadata?.archiveHint" class="arch-hint">{{ tt(cfgCache.metadata.archiveHint) }}</span>
           <el-pagination v-if="archPages[b.id]?.visible"
-            small background
+            size="small" background
             v-model:page-size="archPageSize"
             layout="total, sizes, prev, next, jumper"
             :page-sizes="ARCH_SIZE_OPTS"
@@ -1606,7 +1602,7 @@
               :show-overflow-tooltip="false"
             >
             <template #header>
-              <div class="col-hdr" :class="{ filtering: hasColFilter(c.prop) }" @click.stop="toggleColFilter(c.prop)">
+              <ColumnFilterHeader :filters="columnFilters" :prop="c.prop">
                 <span class="col-hdr-text" :class="{ req: c.field?.isRequired }">{{ c.label }}</span>
                 <span
                   class="col-hdr-sort"
@@ -1614,20 +1610,7 @@
                   :title="tt('点击排序：升序 → 降序 → 取消')"
                   @click.stop="cycleSort(blockSortOf(b), c.prop)"
                 >{{ sortCaret(blockSortOf(b), c.prop) }}</span>
-                <span v-if="hasColFilter(c.prop)" class="col-hdr-tag" @click.stop="clearColFilter(c.prop)" :title="tt('清除筛选')">{{ colFilterText[c.prop] }} ×</span>
-                <el-icon v-else class="col-hdr-ic"><Search /></el-icon>
-              </div>
-              <el-input
-                v-if="filterColProp === c.prop"
-                v-model="colFilterText[c.prop]"
-                size="small"
-                :placeholder="tt('筛选...')"
-                clearable
-                class="col-filter-inp"
-                @click.stop
-                @clear="clearColFilter(c.prop)"
-                @keyup.escape="clearColFilter(c.prop)"
-              />
+              </ColumnFilterHeader>
             </template>
             <template #default="{ row }">
               <!-- 列级虚拟化后,走到这里的都是可见列,不再需要单元格级占位(原 col-lazy-empty 分支已随五期机制下线) -->
@@ -2965,40 +2948,23 @@
       </template>
     </el-dialog>
 
-    <!-- ══════════ 报表表头筛选面板(teleport 到 body,按列头位置定位) ══════════ -->
-    <teleport to="body">
-      <div v-if="reportFilterVisible"
-           class="report-filter-panel"
-           :style="{ left: reportFilterX + 'px', top: reportFilterY + 'px' }"
-           @click.stop>
-        <div class="filter-panel-header">{{ tt('筛选') }}<template v-if="reportListSelectable"> · {{ tt(reportFilterProp) }}</template></div>
-        <el-input v-if="reportListSelectable" v-model="filterSearch" size="small" clearable
+    <ColumnChecklist v-if="reportFilterVisible" v-model="reportCols.headerFilters[reportFilterProp]"
+                     :x="reportFilterX" :y="reportFilterY" :options="filterOptions"
+                     :loading="filterLoading" :show-empty="reportListSelectable"
+                     @clear="reportCols.clearFilter(reportFilterProp)" @confirm="reportFilterVisible = false">
+      <template v-if="reportListSelectable" #title> · {{ tt(reportFilterProp) }}</template>
+      <template v-if="reportListSelectable" #search>
+        <el-input v-model="filterSearch" size="small" clearable
                   :placeholder="tt('输入搜索')" @keydown.esc="reportFilterVisible = false" />
-        <div class="filter-panel-body" v-loading="filterLoading">
-          <div v-if="reportListSelectable && !filterLoading && !filterOptions.length">{{ tt('暂无数据') }}</div>
-          <el-checkbox-group v-if="!filterLoading" v-model="reportCols.headerFilters[reportFilterProp]">
-            <el-checkbox v-for="v in filterOptions"
-                         :key="String(v)" :value="v" class="filter-panel-item">
-              <span class="filter-panel-text">
-                {{ v === '' || v == null ? tt('（空）') : v }}
-              </span>
-            </el-checkbox>
-          </el-checkbox-group>
-        </div>
-        <div class="filter-panel-footer">
-          <el-button size="small"
-                     @click="reportCols.clearFilter(reportFilterProp)">{{ tt('清除') }}</el-button>
-          <el-button size="small" type="primary"
-                     @click="reportFilterVisible = false">{{ tt('确定') }}</el-button>
-        </div>
-      </div>
-    </teleport>
+      </template>
+    </ColumnChecklist>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, onDeactivated, onActivated, watch, nextTick, markRaw, shallowRef, toRaw, provide } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
+import { usePanelEvents } from './usePanelEvents.js'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Filter, Plus, Search, WarningFilled, ArrowDown, Tickets } from '@element-plus/icons-vue'
 import { tt, ttOption } from '@/i18n'
@@ -3052,6 +3018,7 @@ import { mergeMoldHead } from '@core/qc/moldStandards.js'
 import QcProcInspWoPicker from '@core/qc/QcProcInspWoPicker.vue'
 import ZonePickDialog from './ZonePickDialog.vue'
 import request from '@core/request'
+import { filterReportRows } from '@core/report/reportColumnSettings'
 import { useReportColumns } from '@core/report/useReportColumns'
 import WorkReportSummary from '@core/report/WorkReportSummary.vue'
 import { checkedWorkRows, useWorkReportRows } from '@core/report/useWorkReportRows.js'
@@ -3077,7 +3044,7 @@ import { ALL_FIELDS, buildFuzzyQuery } from '@core/search/fuzzyQuery'
 // 查询区参照字段「输入即查」(2026-11-13):条件写入/摘 `_fuzzy` 标记的纯函数(单测见 queryInput.test.js)
 import { applyCodes, applyFuzzy, applyPicked, clearField, normalizeCodeList } from '@core/search/queryInput'
 // 产品文件列表的矩阵行筛选(单一口径,与 ProdDocListSheet 共用;纯函数 + 单测)
-import { PROD_DOC_FIELD_OPTIONS, buildProdDocFilter, filterProdDocRows } from '@core/prod/prodDocSearch'
+import { PROD_DOC_FIELD_OPTIONS, buildProdDocFilter, filterProdDocRows, prodDocHeaders, prodDocValue } from '@core/prod/prodDocSearch'
 import { nextSortState, sortRows } from '@core/sort/rowSort'
 import { canConfigFields, canConfigWarn, canPanelDo, canViewPanel, canReverseFinish } from '@core/auth/panelAccess'
 // 出货检验明细表(QC_PROC_INSP_DETAIL / QC_ASM_INSP_DETAIL)的单号跳转契约(2026-11-23):
@@ -3118,6 +3085,9 @@ import { ANNOTATION_COLORS } from '@core/panel/docAnnotation.js'
 import ProgressControlSheet from './ProgressControlSheet.vue'
 import QcCatalogSheet from './QcCatalogSheet.vue'
 import QcInspRecSheet from './QcInspRecSheet.vue'
+import ColumnChecklist from '@core/ui/ColumnChecklist.vue'
+import ColumnFilterHeader from '@core/ui/ColumnFilterHeader.vue'
+import { useColumnFilters } from '@core/ui/useColumnFilters'
 import ProdDocListSheet from './ProdDocListSheet.vue'
 import DataRecordSheet from './DataRecordSheet.vue'
 import RecordSheetPanels from './RecordSheetPanels.vue'
@@ -3349,39 +3319,8 @@ const detailRefPick = ref(null)
 const detailRefSaving = ref(false)
 const inlineSaving = ref(false)
 // ---- 列头点击筛选(所有表格) ----
-const colFilterText = reactive({})   // { [colProp]: 'filter text' }
-const filterColProp = ref(null)      // 当前打开筛选输入的列 prop
-
-function toggleColFilter(prop) {
-  if (filterColProp.value === prop) {
-    filterColProp.value = null
-  } else {
-    filterColProp.value = prop
-    if (colFilterText[prop] === undefined) colFilterText[prop] = ''
-  }
-}
-
-function clearColFilter(prop) {
-  colFilterText[prop] = ''
-  filterColProp.value = null
-}
-
-function hasColFilter(prop) {
-  return !!(colFilterText[prop] && String(colFilterText[prop]).trim())
-}
-
-/** 对行数组应用列筛选 */
-function applyColFilters(rows, cols) {
-  let out = rows
-  for (const c of cols) {
-    const kw = colFilterText[c.prop]
-    if (kw && String(kw).trim()) {
-      const k = String(kw).toLowerCase()
-      out = out.filter((row) => String(row[c.prop] ?? '').toLowerCase().includes(k))
-    }
-  }
-  return out
-}
+const columnFilters = useColumnFilters()
+const { apply: applyColFilters } = columnFilters
 
 // ---- 高级筛选(查询弹窗):字段 + 匹配运算符 + 值,前端过滤主表/明细行 ----
 const ADV_OPS = [
@@ -4653,8 +4592,7 @@ function closeFilterPanel(e) {
   reportFilterVisible.value = false
 }
 
-onMounted(() => document.addEventListener('click', closeFilterPanel))
-onUnmounted(() => document.removeEventListener('click', closeFilterPanel))
+
 
 const reportColumnTree = computed(() => {
   const groups = gridTabs.value[0]?.columnGroups || []
@@ -5257,9 +5195,15 @@ const prodDocRows = ref([])
 const prodDocCols = ref([])
 /** 生效中的行筛选({conditions, valid});经 :filter 下发给 ProdDocListSheet */
 const prodDocFilter = ref(null)
+const prodColumnFilters = ref({})
+const prodHeaders = computed(() => prodDocHeaders(prodDocCols.value, tt))
 function onProdDocRows(rows, cols) {
   prodDocRows.value = Array.isArray(rows) ? rows : []
   prodDocCols.value = Array.isArray(cols) ? cols : []
+  const keys = new Set(prodHeaders.value.map(c => c.prop))
+  for (const key of Object.keys(prodColumnFilters.value)) {
+    if (!keys.has(key)) delete prodColumnFilters.value[key]
+  }
 }
 function setProdDocFilter(rows) {
   const built = buildProdDocFilter(rows)
@@ -5268,8 +5212,10 @@ function setProdDocFilter(rows) {
 }
 function clearProdDocFilter() {
   prodDocFilter.value = null
+  prodColumnFilters.value = {}
 }
-const prodDocFilteredRows = computed(() => filterProdDocRows(prodDocRows.value, prodDocCols.value, prodDocFilter.value))
+const prodBaseRows = computed(() => filterProdDocRows(prodDocRows.value, prodDocCols.value, prodDocFilter.value))
+const prodDocFilteredRows = computed(() => filterReportRows(prodBaseRows.value, prodColumnFilters.value, undefined, prodDocValue))
 
 // ---------- 文书侧栏「模糊搜索」:字段+内容(可加多条件 AND) → 查找 → 单条跳转/多条出清单 ----------
 // 复用现有查询:具体字段 → condition[字段](后端 LIKE '%值%';明细字段走 EXISTS 行匹配),
@@ -8765,8 +8711,9 @@ function measureBodyAvailH(body) {
 /** 逐块量「表格内容自然高」(见 naturalTableH 注释)。值没变就不写 ref —— 内层 RO 每次
  *  量完都赋一个新数组会白白触发一轮重渲染,而重渲染本身又会惊动 RO */
 function measureNaturalTableH() {
+  if (!panelRoot.value?.isConnected) return
   const out = []
-  for (const d of document.querySelectorAll('.panelx-list .body .detail')) {
+  for (const d of panelRoot.value.querySelectorAll('.body .detail')) {
     const head = d.querySelector('.el-table__header-wrapper')
     const bodyTbl = d.querySelector('.el-table__body-wrapper table')
     const foot = d.querySelector('.el-table__footer-wrapper')
@@ -8776,10 +8723,12 @@ function measureNaturalTableH() {
   if (prev.length !== out.length || out.some((v, i) => v !== prev[i])) naturalTableH.value = out
 }
 
+const panelRoot = ref(null)
 function measureDetailW() {
-  const el = document.querySelector('.panelx-list .detail')
+  if (!panelRoot.value?.isConnected) return
+  const el = panelRoot.value.querySelector('.detail')
   detailW.value = el ? el.clientWidth - 2 /*左右边框*/ : 0
-  const body = document.querySelector('.panelx-list .body')
+  const body = panelRoot.value.querySelector('.body')
   bodyH.value = body ? body.clientHeight : 0
   bodyAvailH.value = measureBodyAvailH(body)
   measureNaturalTableH()
@@ -8795,34 +8744,36 @@ let naturalRO = null
 let naturalObserved = []
 function observeNaturalTables() {
   if (!window.ResizeObserver) return
-  const els = [...document.querySelectorAll('.panelx-list .body .detail .el-table__body-wrapper table')]
+  const els = [...panelRoot.value.querySelectorAll('.body .detail .el-table__body-wrapper table')]
   if (els.length === naturalObserved.length && els.every((el, i) => el === naturalObserved[i])) return
   naturalRO?.disconnect()
   naturalRO = new ResizeObserver(() => measureNaturalTableH())
   for (const t of els) naturalRO.observe(t)
   naturalObserved = els
 }
-onMounted(() => {
-  nextTick(() => { measureDetailW(); observeNaturalTables() })
-  // ResizeObserver 监听根容器:窗口缩放/侧栏拖拽等一切布局变化都触发重测(比 window.resize 可靠)
-  const root = document.querySelector('.panelx-list')
-  if (root && window.ResizeObserver) {
-    detailRO = new ResizeObserver(() => measureDetailW())
-    detailRO.observe(root)
+function startMeasuring() {
+  if (panelRoot.value && window.ResizeObserver) {
+    detailRO = new ResizeObserver(measureDetailW)
+    detailRO.observe(panelRoot.value)
   }
-  window.addEventListener('resize', measureDetailW)
-})
-onUnmounted(() => {
+  nextTick(measureDetailW)
+}
+function stopMeasuring() {
   detailRO?.disconnect()
   naturalRO?.disconnect()
-  window.removeEventListener('resize', measureDetailW)
+  detailRO = naturalRO = null
+  naturalObserved = []
+}
+onUnmounted(() => {
+  clearTimeout(colExpandTimer)
+  cancelAnimationFrame(colLazyRaf)
 })
 watch(loading, () => !loading.value && nextTick(measureDetailW))
 // 区块集合/行数变化(载入单据、新增数据、带入检验项目、切换明细页签)后重测:
 // 自然高变了、根容器尺寸没变 ⇒ 只有这里能唤醒重算
 watch(
   () => blocks.value.map((b) => `${b.id}:${archRows(b).length}:${activeTab(b).key}:${tabView(b, activeTab(b))}`).join('|'),
-  () => nextTick(() => { measureDetailW(); observeNaturalTables() })
+  () => nextTick(measureDetailW)
 )
 function archColW(b, c) {
   if (!singleDocMode.value) return undefined
@@ -13090,6 +13041,15 @@ async function loadCrg() {
     cfg?.metadata?.buttonGroups,
     cfg?.metadata,
   ))
+  if (import.meta.env.MODE === 'android') {
+    groups.value = groups.value
+      .filter(g => g.name !== '打印材料码')
+      .flatMap(g => {
+        if (!g.actions?.includes('打印材料码')) return [g]
+        const actions = g.actions.filter(a => a !== '打印材料码')
+        return actions.length ? [{ ...g, actions }] : []
+      })
+  }
   // 字段管理(动态字段):没有该面板「自定义字段」权限的角色隐藏入口。
   // 2026-10-09 用户口径:不再是「仅管理员」——权限来自组织架构 →「角色与面板权限」勾的
   // 「自定义字段」列(管理员恒可);服务端真闸门 = PanelPermissionService.requireFieldConfig。
@@ -13724,13 +13684,6 @@ async function onLeaveChoice(choice) {
   if (to) router.push(typeof to === 'string' ? to : (to.fullPath || to.path))
 }
 
-// 刷新/关闭浏览器兜底：未保存时浏览器原生确认
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', (e) => {
-    if (hasUnsavedChanges()) { e.preventDefault(); e.returnValue = '' }
-  })
-}
-
 /**
  * **跳检审核**(2026-12-09 用户口径,只用来料检验单)。
  *
@@ -13996,6 +13949,7 @@ async function onButton(action) {
   // ⚠ 判据用**面板族** MATERIAL_LABEL_PANELS,不能写死 'PU_ORDER' ——
   //   供应商采购打印(SUPPLIER_PU_ORDER)也要弹这个窗(2026-10-29 用户报障修)。
   if (action === '打印材料码' && MATERIAL_LABEL_PANELS.includes(String(panelCode.value))) {
+    if (import.meta.env.MODE === 'android') return
     const cur = current.value || {}
     const no = cur['单据编号'] || cur['编号'] || ''
     if (!no) return ElMessage.warning(tt('请先选择一张单据'))
@@ -15700,13 +15654,12 @@ watch(
   }
 )
 
+usePanelEvents({
+  closeToolbarMenus, closeFilterPanel, onBeforePrintDoc, onAfterPrintDoc, onDocPrintKey,
+  hasUnsavedChanges, measureDetailW, startMeasuring, stopMeasuring,
+})
+
 onMounted(() => {
-  document.addEventListener('click', closeToolbarMenus)
-  // 单据打印版式:Ctrl+P 直打印同样走 .doc-print 层;打印结束还原屏幕
-  window.addEventListener('beforeprint', onBeforePrintDoc)
-  window.addEventListener('afterprint', onAfterPrintDoc)
-  // 懒渲染打印层的 Ctrl+P 拦截(见 onDocPrintKey:已就绪时不拦截)
-  window.addEventListener('keydown', onDocPrintKey)
   if (invalidPanel.value) {
     // 2026-10-28:原先兜底跳旧生产加工单面板(该面板已下架),改为回工作台
     router.replace('/dashboard')
@@ -15776,13 +15729,6 @@ onActivated(async () => {
   openReportQueryIfNeeded(false)
 })
 
-onUnmounted(() => {
-  document.removeEventListener('click', closeToolbarMenus)
-  window.removeEventListener('beforeprint', onBeforePrintDoc)
-  window.removeEventListener('afterprint', onAfterPrintDoc)
-  window.removeEventListener('keydown', onDocPrintKey)
-  document.body.classList.remove('doc-printing')
-})
 </script>
 
 <style scoped>
@@ -17865,14 +17811,6 @@ onUnmounted(() => {
 .fz-no { color: #303133; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fz-meta { color: #909399; font-size: 11px; white-space: nowrap; }
 .fuzzy-empty { font-size: 12px; color: #909399; padding: 4px; }
-/* 列头点击筛选 */
-.col-hdr {
-  display: inline-flex; align-items: center; gap: 3px;
-  cursor: pointer; user-select: none; font-size: 12px;
-}
-.col-hdr:hover .col-hdr-ic { color: #409eff; }
-.col-hdr.filtering { color: #409eff; font-weight: 600; }
-.col-hdr-ic { font-size: 12px; color: #c0c4cc; transition: color 0.15s; }
 /* 列头点击排序角标:⇅ 未排序(淡) / ▲ 升序 / ▼ 降序 */
 .col-hdr-sort {
   font-size: 10px; line-height: 1; color: #c8ccd4;
@@ -17881,13 +17819,7 @@ onUnmounted(() => {
 .col-hdr:hover .col-hdr-sort { color: #9aa3af; }
 .col-hdr-sort:hover { color: #409eff; }
 .col-hdr-sort.on { color: #409eff; font-weight: 700; }
-.col-hdr-tag {
-  font-size: 10px; color: #fff; background: #409eff;
-  border-radius: 8px; padding: 0 5px; line-height: 16px;
-  white-space: nowrap; max-width: 60px; overflow: hidden; text-overflow: ellipsis;
-}
-.col-filter-inp { margin-top: 2px; width: 100%; }
-.col-filter-inp .el-input__inner { font-size: 12px; padding: 0 6px; height: 24px; }
+
 
 /* 表格列自定义对话框 */
 .col-pref-scope { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
@@ -17994,50 +17926,6 @@ onUnmounted(() => {
 }
 .report-col-filter.on {
   color: #1677ff;
-}
-/* ---- 筛选面板 ---- */
-.report-filter-panel {
-  position: fixed;
-  z-index: 9999;
-  background: #fff;
-  border: 1px solid #e4e7ed;
-  border-radius: 4px;
-  box-shadow: 0 6px 16px rgba(0,0,0,.08);
-  min-width: 160px;
-  max-width: 220px;
-}
-.filter-panel-header {
-  padding: 8px 12px 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #606266;
-  border-bottom: 1px solid #f0f0f0;
-}
-.filter-panel-body {
-  min-height: 40px;
-  max-height: 240px;
-  overflow-y: auto;
-  padding: 6px 12px;
-}
-.report-filter-panel > .el-input { margin: 8px 10px 0; width: calc(100% - 20px); }
-.filter-panel-item {
-  display: flex !important;
-  margin-left: 0 !important;
-  height: 26px;
-}
-.filter-panel-text {
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 140px;
-}
-.filter-panel-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  padding: 8px 12px;
-  border-top: 1px solid #f0f0f0;
 }
 /* ── 侧栏高级灰调新增块(导航合并/分组标题/危险警示/菜单防溢出) ── */
 .as-side-nav {

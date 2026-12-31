@@ -729,9 +729,15 @@
                     class="rs-lib-btn"
                     @click.stop="onSpecImportClick"
                   >⤓ {{ tt(cfg.autoFillSpec.manual) }}</span>
+                  <PlanSubitemRepair
+                    v-if="specDriftState?.repairable && editable && cfg.autoFillSpec && autoFillTargetDt(cfg.autoFillSpec) === dt"
+                    class="rs-lib-btn no-print"
+                    :spec="specDriftState" :rows="rowsOf(dt)"
+                    @repaired="emit('dirty'); checkSpecDrift()"
+                  />
                   <!-- 规格书变动:单子填完之后规格书又变了 ⇒ 就地表态并可一键按规格书更新 -->
                   <span
-                    v-if="specDriftState && editable && cfg.autoFillSpec && autoFillTargetDt(cfg.autoFillSpec) === dt"
+                    v-if="specDriftState?.drifted && editable && cfg.autoFillSpec && autoFillTargetDt(cfg.autoFillSpec) === dt"
                     class="rs-lib-btn rs-drift-btn"
                     :title="specDriftText"
                     @click.stop="autoFillFromSpec(props.head[cfg.autoFillSpec.fromKey], cfg.autoFillSpec)"
@@ -1557,9 +1563,8 @@
 
     <!-- ═══ 标准库勾选弹窗(规格书检验项目:分组库;出货检验计划:必测项+型式项扁平表;
              组装工艺:4 变体整表替换) ═══ -->
-    <el-dialog v-model="libVisible" :title="tt(libDialogTitle)" width="880px" append-to-body>
-      <!-- 变体库:本弹窗只提供「选一条→替换」,条目正文的编辑在「标准库维护」——
-           这句通用提示里的「勾选一条可编辑」对它不成立,故不显示(见 isAsmProcLib) -->
+    <el-dialog v-model="libVisible" :title="tt(libDialogTitle)" width="880px" :align-center="isAsmProcLib" append-to-body>
+      <!-- 变体库有独立的编辑和替换提示。 -->
       <div v-if="!isAsmProcLib" class="lib-tip">{{ tt('库条目均可维护：勾选一条可「编辑」，✕ 停用、↩ 恢复启用；改库只影响以后的勾选，已录入单据不变。') }}</div>
       <!-- 组装工艺 4 变体:一变体一条目,勾选即整表替换 -->
       <template v-if="libTargetDt && libTargetDt.lib === 'asm.proc'">
@@ -1568,7 +1573,7 @@
           :data="libRows"
           size="small"
           border
-          max-height="480"
+          max-height="clamp(112px, 60vh - 195px, 480px)"
           highlight-current-row
           :row-class-name="({ row }) => (row.off ? 'lib-row-off' : '')"
           @current-change="(row) => (libChecked = row && !row.off ? [row] : [])"
@@ -1597,25 +1602,18 @@
         <!-- 新增/修改**自己的**变体(2026-10-29 用户口径「组装工艺清单的这个标准库不能新增,
              要改为可以新增自己维护的」):原来这一态只给了「选一条替换 + 停用」,
              想加变体或改工序只能去「标准库维护」当纯文本编辑 JSON,实际用不了。 -->
-        <div class="lib-custom">
-          <div class="lib-custom-title">
-            {{ asmEditName ? tt('修改变体') + '：' + asmEditName : tt('新增变体') }}
-            <span class="lib-custom-hint">{{ tt('变体名 + 工序一行一条（工序|工序控制内容|管控要求|检查比例，后三列可空）') }}</span>
+        <div class="lib-custom asm-form">
+          <div class="asm-toolbar">
+            <span class="asm-label">{{ asmEditItem ? tt('修改变体') : tt('新增变体') }}</span>
+            <el-input v-model="asmDraftName" size="small" :placeholder="tt('变体名（如 裸棒/成品/半成品A）')"
+                      :aria-label="tt('变体')" :disabled="!!asmEditItem" />
+            <span class="asm-hint">{{ tt('每行填写一道工序，后三列可空') }}</span>
+            <div class="asm-actions">
+              <el-button size="small" type="primary" @click="saveAsmVariant">{{ asmEditItem ? tt('保存修改') : tt('存入标准库') }}</el-button>
+              <el-button size="small" @click="resetAsmVariant">{{ asmEditItem ? tt('取消编辑') : tt('清空') }}</el-button>
+            </div>
           </div>
-          <div class="lib-custom-form">
-            <el-input v-model="asmDraftName" size="small" :placeholder="tt('变体名（如 裸棒/成品/半成品A）')" :disabled="!!asmEditItem" />
-            <el-input
-              v-model="asmDraftRows"
-              size="small"
-              type="textarea"
-              :autosize="{ minRows: 4, maxRows: 14 }"
-              class="lib-wide"
-              :placeholder="tt('一行一道工序，用 | 分隔：无黑处理|无黑时间|12-24小时|随机取2支')"
-            />
-            <el-button size="small" type="primary" @click="saveAsmVariant">{{ asmEditItem ? tt('保存修改') : tt('存入标准库') }}</el-button>
-            <el-button v-if="asmEditItem" size="small" @click="resetAsmVariant">{{ tt('取消编辑') }}</el-button>
-            <el-button v-else size="small" @click="resetAsmVariant">{{ tt('清空') }}</el-button>
-          </div>
+          <AsmVariantGrid :rows="asmDraftRows" />
         </div>
       </template>
       <template v-else-if="libRows.length && Array.isArray(libRows[0].subs)">
@@ -1842,7 +1840,7 @@
             :total="matPickFiltered.length"
             layout="prev, pager, next, total"
             background
-            small
+            size="small"
             @current-change="(p) => (matPickPage = p)"
           />
         </div>
@@ -2005,10 +2003,14 @@ import { toCanonical, toSpecSub, toInspRow, toContentJson, emptyEntry, orderSpec
 import { placePickedRows } from '@/core/panel/libPlacement'
 import { docNoKeyOf, docNoKeyFor, docnoPrefixOf } from '@/core/panel/sheetDocNo'
 import { parseLayout, SPIKE_LINK_KEYS } from '@/core/panel/spikeWaterLayout.js'
+import AsmVariantGrid from './AsmVariantGrid.vue'
+import { asmDraftOf, asmVariantContent } from './asmVariantRows.js'
 import StdLibTemplateManager from './StdLibTemplateManager.vue'
 import { sumKeepScale } from '@/core/panel/sumTotals'
 import { groupRows, stampGroup, groupValues } from '@/core/panel/recordGroup'
 import { planCellValue } from '@/core/insp/inspectionPlan'
+import PlanSubitemRepair from './PlanSubitemRepair.vue'
+import { planSpecReview } from '@/core/insp/planSubitems'
 import { specCarryFailure, specDrift, specCarryRequest, specNotApprovedTip, specDriftEnabled, headFromSpecDetail, specCarryRows, detailRowsOf, slashFillHead } from '@/core/insp/specCarry'
 import { mergeExtCols } from '@core/panel/extCols.js'
 import RecordBasicInfo from './RecordBasicInfo.vue'
@@ -3732,60 +3734,32 @@ const hasDbFlat = computed(() => libRows.value.some((r) => r.dbId))
  *        点「存入标准库」还会把条目写进 **insp.plan**;
  *     ② 「编辑」会把该行喂给扁平编辑器(扁平键在变体条目上全取不到 ⇒ 显示空表单),
  *        再点「保存修改」就 POST /stdlib/update **用扁平 content 覆盖掉变体的 rows** ——
- *        整套工序没了。所以下面 oneEditableChecked() 对该库直接返回 null(编辑按钮置灰),
- *        条目的增删改走「标准库维护」(StdLibManager,它把正文当字符串原样往返)。
+ *        整套工序没了。变体库的新增和编辑由专用四列输入区处理。
  */
 const isAsmProcLib = computed(() => libTargetDt.value?.lib === 'asm.proc')
 // ── 组装工艺变体:自己新增/修改(2026-10-29)──────────────────────────────
 // 条目正文结构 = {v:1, rows:[{工序,工序控制内容,管控要求,检查比例}]}(见 tools/gen/gen-asm-proc-lib.cjs)。
-// 表单用「一行一道工序、竖线分隔」的纯文本:比让人手写 JSON 现实,也比四列表格少一半控件。
 const asmDraftName = ref('')
-const asmDraftRows = ref('')
+const asmDraftRows = ref(asmDraftOf())
 /** 正在编辑的变体 item_code(null = 新增) */
 const asmEditItem = ref(null)
-const asmEditName = computed(() => asmEditItem.value || '')
-const ASM_ROW_KEYS = ['工序', '工序控制内容', '管控要求', '检查比例']
-/** 变体条目 → 表单文本(工序行反序列化) */
-function asmRowsToText(rows) {
-  return (rows || [])
-    .map((r) => ASM_ROW_KEYS.map((k) => String(r[k] ?? '').replace(/[\r\n]+/g, ' ')).join('|'))
-    .join('\n')
-}
-/** 表单文本 → 变体条目 JSON(空行忽略;竖线后三列可空) */
-function asmTextToContent(text) {
-  const rows = String(text || '')
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const parts = line.split('|')
-      const row = {}
-      ASM_ROW_KEYS.forEach((k, i) => { row[k] = String(parts[i] ?? '').trim() })
-      return row
-    })
-    .filter((r) => r['工序'])
-  return JSON.stringify({ v: 1, rows })
-}
-/** 勾选某条 → 带入表单改名改工序 */
 function editAsmVariant(row) {
   if (!row) return
   asmEditItem.value = row.item
   asmDraftName.value = row.name || row.item
-  asmDraftRows.value = asmRowsToText(row.rows)
+  asmDraftRows.value = asmDraftOf(row.rows)
 }
 function resetAsmVariant() {
   asmEditItem.value = null
   asmDraftName.value = ''
-  asmDraftRows.value = ''
+  asmDraftRows.value = asmDraftOf()
 }
 /** 存入/保存变体:新增走 /stdlib/add,改名改工序走 /stdlib/update(条目 id 不变) */
 async function saveAsmVariant() {
   const name = String(asmDraftName.value || '').trim()
   if (!name) { ElMessage.warning(tt('请填写变体名')); return }
-  const content = asmTextToContent(asmDraftRows.value)
-  let rowCount = 0
-  try { rowCount = (JSON.parse(content).rows || []).length } catch { rowCount = 0 }
-  if (!rowCount) { ElMessage.warning(tt('请至少填写一道工序')); return }
+  const { content, error } = asmVariantContent(asmDraftRows.value)
+  if (error) { ElMessage.warning(tt(error)); return }
   try {
     if (asmEditItem.value) {
       // 找到该条目的 dbId(表单里只有 item_code)
@@ -4386,6 +4360,7 @@ async function autoFillFromSpecInner(code, afs) {
   const more = Number(payload.matched) > 1 ? tt('（该产品有多张规格书，按最新的填）') : ''
   ElMessage.success(tt('已按规格书 {no} 自动填充').replace('{no}', payload.单据编号 || '') + more)
   // 刚按规格书填过 ⇒ 与规格书一致,把"变动"提示清掉
+  ++specDriftRequest
   specDriftState.value = null
 }
 
@@ -4413,9 +4388,12 @@ function onSpecImportClick() {
 const specDriftState = ref(null)   // { specNo, added[], removed[], changed[], drifted }
 let specDriftCheckedKey = ''       // 同一次载入只查一次(表头每次编辑都会触发 watch,不能每次都打接口)
 let specDriftCheckedHead = null    // 记表头对象:对象换了=重新载入了(重开同一张单也要重查,不能只看单据号)
+let specDriftRequest = 0
 
 /** 按当前明细 + 规格书算差异(取规格书走与自动填充同一个受门禁保护的口径) */
 async function checkSpecDrift() {
+  const requestId = ++specDriftRequest
+  specDriftState.value = null
   const afs = cfg.value?.autoFillSpec
   // 该链不参与变动比对时直接跳过:组装BOM表的明细是物料行,比的是检验项目的 要求/方法 —— 比了只会误报
   if (!afs || !props.editable || !specDriftEnabled(afs)) return
@@ -4426,16 +4404,16 @@ async function checkSpecDrift() {
     const req = specCarryRequest(code, afs)
     const res = await request.get(req.url, { params: req.params })
     const payload = res?.data ?? res ?? null
-    if (!payload || !payload.found) { specDriftState.value = null; return }
-    const specRows = (Array.isArray(payload.items) ? payload.items : []).map((r) => ({
-      检验项目: r['检验项目'], 检验要求: r['检验要求'], 检验方法: r['检验方法'],
-    }))
-    const drift = specDrift(specRows, rowsOf(dt))
-    specDriftState.value = drift.drifted
-      ? { ...drift, specNo: payload.单据编号 || '', specVersion: payload['版本'] || props.head?.['版本号'] || '' }
+    if (requestId !== specDriftRequest || !payload?.found) return
+    const specRows = specCarryRows(payload)
+    const drift = props.panelCode === 'RD_INSP_PLAN'
+      ? planSpecReview(specRows, rowsOf(dt))
+      : specDrift(specRows, rowsOf(dt))
+    specDriftState.value = drift.drifted || drift.repairable
+      ? { ...drift, code, specRows, specNo: payload.单据编号 || '', specVersion: payload['版本'] || props.head?.['版本号'] || '' }
       : null
   } catch {
-    specDriftState.value = null   // 读不到就不提示(不打扰),但绝不假装"一致"
+    // 请求前已清空提示，旧请求失败时不能清掉新单据的比对结果。
   }
 }
 
@@ -5056,7 +5034,12 @@ watch(() => [props.editable, props.head], ([v]) => {
 watch(
   () => [props.editable, props.head, cfg.value?.autoFillSpec ? props.head?.[cfg.value.autoFillSpec.fromKey] : ''],
   async ([v, head, code]) => {
-    if (!v || !cfg.value?.autoFillSpec || !head || !head['单据编号'] || !code) { specDriftState.value = null; return }
+    if (!v || !cfg.value?.autoFillSpec || !head || !head['单据编号'] || !code) {
+      ++specDriftRequest
+      specDriftState.value = null
+      specDriftCheckedHead = null
+      return
+    }
     const key = `${head['单据编号']}|${code}`
     if (key === specDriftCheckedKey && head === specDriftCheckedHead) return
     specDriftCheckedKey = key
@@ -6511,6 +6494,15 @@ body.approval-printing .rs-mold-pick { display: none !important; }
 .lib-custom-form .el-textarea {
   width: 200px;
 }
+.asm-toolbar {
+  display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap;
+  margin: 3px 0 10px;
+}
+.asm-label { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary); }
+.asm-toolbar .el-input { width: 200px; }
+.asm-hint { flex: 1 1 160px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.5; }
+.asm-actions { display: flex; gap: 8px; margin-left: auto; }
+.asm-actions .el-button { margin: 0; }
 /* 长文本编辑域:加宽 + 自适应高度(autosize);换行不断词 */
 .lib-custom-form .lib-wide {
   width: 460px;

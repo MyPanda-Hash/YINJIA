@@ -22,6 +22,37 @@ export const PROD_DOC_STATUS_FIELD = '状态（任一文件）'
 /** 字段下拉顺序(产品编号在最前:设计原表就写着「可通过产品编号直接搜索」) */
 export const PROD_DOC_FIELD_OPTIONS = ['产品编号', '是否受控', '受控日期', PROD_DOC_STATUS_FIELD]
 
+/** 矩阵表头与筛选共用同一列定义。文件顺序可以改变，条件始终跟随面板。 */
+export function prodDocHeaders(columns, tt) {
+  const field = (prop, css, format) => ({ prop, css, label: tt(prop), format })
+  return [
+    field('产品编号', 'no'), field('产品名称', 'name'), field('填写人', 'filler'),
+    ...columns.flatMap(({ panelCode, panelName }, i) => {
+      const file = tt('文件' + (i + 1))
+      const name = tt(panelName)
+      return [
+        { prop: '文件:' + panelCode, css: 'file', label: file, format: () => name },
+        { prop: '状态:' + panelCode, css: 'status', label: tt('状态'), caption: file + ' ' + tt('状态'),
+          format: tt },
+      ]
+    }),
+    field('产品负责人', 'owner'), field('是否受控', 'ctrl', tt),
+    field('受控日期', 'date'),
+  ]
+}
+
+/** 以原值做精确匹配，仅在浮层和横幅中翻译，切换语言保留勾选。 */
+export function prodDocValue(row, prop) {
+  if (prop.startsWith('状态:')) return prodDocStatus(row, prop.slice(3))
+  if (prop.startsWith('文件:')) return prop.slice(3)
+  if (prop === '是否受控') return row[prop] || '否'
+  return String(row[prop] ?? '')
+}
+
+export function prodDocStatus(row, panelCode) {
+  return row?.cells?.[panelCode] || '—'
+}
+
 /** 单元格 → 可比文本 */
 function txt(v) {
   return v === undefined || v === null ? '' : String(v)

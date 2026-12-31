@@ -78,7 +78,10 @@ test('行内「＋」是「在本行下方插入」，表底按钮才是追加�
 })
 
 test('组装工艺清单的标准库可新增/修改变体（不能只剩「选一条替换」）', () => {
-  assert.match(panels, /新增变体/, '变体库弹窗要有「新增变体」表单标题')
+  const variant = panels.slice(panels.indexOf('<el-dialog v-model="libVisible"'), panels.indexOf('<template v-else-if="libRows.length'))
+  assert.match(variant, /<el-table[\s\S]*?tt\('工序一览'\)[\s\S]*?<\/el-table>[\s\S]*?tt\('新增变体'\)/)
+  assert.match(variant, /class="asm-toolbar">[\s\S]*?v-model="asmDraftName"[\s\S]*?@click="saveAsmVariant"[\s\S]*?@click="resetAsmVariant"[\s\S]*?<\/div>\s*<\/div>\s*<AsmVariantGrid :rows="asmDraftRows" \/>/,
+    '变体名和操作按钮放在同一工具行，四列编辑区独占下一行')
   assert.match(panels, /async function saveAsmVariant\(/, '要有保存变体的实现')
   const fn = panels.slice(panels.indexOf('async function saveAsmVariant'), panels.indexOf('async function saveAsmVariant') + 1800)
   assert.match(fn, /lib: 'asm\.proc'/, '新增走 asm.proc 库')

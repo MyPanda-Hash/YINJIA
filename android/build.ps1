@@ -8,13 +8,13 @@
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1            # 出包
 #   powershell -ExecutionPolicy Bypass -File android\build.ps1 -Install   # 出包并 adb 安装到已连的手机
 #
-# 不传 -WebDist 时先重建 frontend\dist。显式指定目录时直接使用该目录的产物。
+# 不传 -WebDist 时先重建 Android 专用前端。指定目录也必须使用 android 模式。
 #   本仓库常有**别的任务没提交的前端改动**(多会话并行),直接打 frontend\dist 会把别人的
 #   半成品烘进工人手机的 APK。要出「只含已提交状态」的包时,先建一个指向 HEAD 的临时工作树:
 #     git worktree add --detach .tmp/apk-head HEAD
 #     New-Item -ItemType Junction .tmp/apk-head\frontend\node_modules  frontend\node_modules
-#     cd .tmp\apk-head\frontend; npm run build
-#   再 `build.ps1 -WebDist .tmp\apk-head\frontend\dist`。
+#     cd .tmp\apk-head\frontend; npm run build -- --mode android --outDir ../android/dist/web --emptyOutDir
+#   再 `build.ps1 -WebDist .tmp\apk-head\android\dist\web`。
 #
 # 产物:android\dist\yinjia-mes-<version>.apk(debug 签名,可直接侧载)
 param(
@@ -70,7 +70,7 @@ if (-not $javaHome -or -not (Test-Path (Join-Path $javaHome 'bin\javac.exe'))) {
 }
 if (-not $javaHome) { throw '找不到 JDK 25(设 JAVA_HOME)' }
 
-$version = '1.0.66'
+$version = '1.0.68'
 # ── 版本 —— versionName / versionCode 的**唯一真源**(Manifest 里不写,见 README §0)──
 # 1.0.51 = 52 成型配方替代料扫码、生产领退料追溯、品质汇总权限修复及样品明细换行
 # 1.0.50 = 51 研发测试表、品质签字、采购送货单和登录修复
@@ -227,7 +227,7 @@ $version = '1.0.66'
 # 1.0.12 = 13 / 1.0.11 = 12 / 1.0.10 = 11 / 1.0.9 = 10 / 1.0.8 = 9 / 1.0.7 = 8(更早)。
 # 本项目每次出包必须升版本名和 versionCode，签名必须与上一版同一把钥匙
 # (debug.keystore 随仓库保留,丢了就只能卸载重装)。
-$versionCode = 67
+$versionCode = 69
 
 # 在删除中间文件、构建前端或签名前拦截。即使本机没有旧 APK，也不能复用已登记的版本。
 $releases = Join-Path $proj 'releases'
@@ -250,12 +250,16 @@ if ($WebDist) {
   $www = (Resolve-Path -LiteralPath $WebDist).Path
 } else {
   $frontend = Join-Path $root 'frontend'
-  & npm.cmd --prefix $frontend run build
+  & npm.cmd --prefix $frontend run build -- --mode android --outDir ../android/dist/web --emptyOutDir
   if ($LASTEXITCODE -ne 0) { throw '前端构建失败，停止出包' }
-  $www = Join-Path $frontend 'dist'
+  $www = Join-Path $dist 'web'
 }
 if (-not (Test-Path -LiteralPath (Join-Path $www 'index.html') -PathType Leaf)) {
   throw "前端目录缺少 index.html：$www"
+}
+if ((Get-ChildItem -LiteralPath $www -Recurse -File -Include 'NotoSansSC*.ttf','materialLabelPdf*.js') -or
+    (Get-ChildItem -LiteralPath $www -Recurse -File -Filter '*.js' | Select-String -SimpleMatch 'materialLabelPdf.js' -List)) {
+  throw '检测到采购材料标签 PDF 或字体，请用 --mode android 重新构建'
 }
 if (Test-Path -LiteralPath $build) {
   $dir = Get-Item -LiteralPath $build -Force

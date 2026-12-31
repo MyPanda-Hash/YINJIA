@@ -26,7 +26,8 @@
         <el-button v-if="native" size="large" :disabled="!canQuery || busy || !order" @click="camera(false)">{{ tt('扫码') }}</el-button>
         <el-button v-if="!native || (qr && !pieces.length)" size="large" :disabled="!canQuery || busy || !order || !qr" @click="lookupMix">{{ tt('查询') }}</el-button>
       </div>
-      <el-select v-if="pieces.length > 1" v-model="pieceId" :disabled="!canQuery || busy" :placeholder="tt('同码多锅，请选卡上的混料编号')">
+      <el-select v-if="pieces.length > 1" :model-value="pieceId" :disabled="!canQuery || busy"
+        :placeholder="tt('同码多锅，请选卡上的混料编号')" @change="id => run(() => selectPiece(id))">
         <el-option v-for="p in pieces" :key="p.半成品件id" :value="p.半成品件id" :label="p.混料单号 + ' · ' + p.配料批次号" />
       </el-select>
       <dl v-if="piece">
@@ -69,7 +70,8 @@
 <script setup>
 import { useUserStore } from '@/stores/user'
 import { canDo } from '@core/auth/panelAccess'
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, h, nextTick, onMounted, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { tt } from '@/i18n'
 import request from '@core/request'
 import { parseWorkOrderCode } from '@/business/scanCode'
@@ -93,6 +95,8 @@ const canQuery = computed(() => canDo(user, 'MOBILE_FRAME_LABEL', 'query'))
 const canPrint = computed(() => canDo(user, 'MOBILE_FRAME_LABEL', 'print'))
 const base = '/px/semi/frame/'
 let requestId = ''
+let previousMix = ''
+let confirmedChange = null
 
 function copies(n) {
   return tt('{n} 张框标').replace('{n}', n || 0)
@@ -106,6 +110,8 @@ async function data(promise) {
 function clearMix() {
   pieces.value = []
   pieceId.value = undefined
+  previousMix = ''
+  confirmedChange = null
   message.value = day.value = ''
   requestId = ''
 }
@@ -166,11 +172,50 @@ function lookupMix() {
   return run(async () => {
     clearMix()
     const res = await data(request.post(base + 'scan', source()))
+    if (typeof res.上次混料单号 !== 'string') throw new Error('请更新服务器后再核对混料编号')
+    previousMix = res.上次混料单号
     pieces.value = res.候选
     day.value = res.生产日期
-    if (pieces.value.length === 1) pieceId.value = pieces.value[0].半成品件id
     requestId = Date.now() + '-' + Math.random().toString(36).slice(2)
+    if (pieces.value.length === 1) await selectPiece(pieces.value[0].半成品件id)
   })
+}
+async function selectPiece(id, printing = false) {
+  // 先撤销旧选择。只有核对通过的袋码才可进入打印步骤。
+  pieceId.value = undefined
+  confirmedChange = null
+  const current = pieces.value.find(p => p.半成品件id === id)?.混料单号?.trim()
+  if (!current) throw new Error('请重新扫描混料标识卡')
+  if (previousMix && previousMix !== current) {
+    const row = (label, value) => h('div', [h('span', label), h('strong', value)])
+    try {
+      await ElMessageBox.confirm(h('div', { class: 'frame-mix-check' }, [
+        row(tt('上次打印'), previousMix), row(tt('本次扫码'), current),
+      ]), tt('混料编号已更换'), {
+        type: 'warning', closeOnClickModal: false,
+        confirmButtonText: printing ? tt('确认打印') : tt('确认继续'), cancelButtonText: tt('取消'),
+      })
+    } catch (e) {
+      if (e !== 'cancel' && e !== 'close') throw e
+      if (pieces.value.length === 1) changeLine()
+      return false
+    }
+    confirmedChange = { 已确认上次混料单号: previousMix, 已确认本次混料单号: current }
+  }
+  pieceId.value = id
+  return true
+}
+async function registerPrint() {
+  const body = { ...source(), 半成品件id: pieceId.value, 张数: count.value, 请求号: requestId }
+  const send = () => request.post(base + 'print', { ...body, ...confirmedChange })
+  let res = await send()
+  // 另一个工位可能在扫码后打印了新锅。沿用原请求号，只对最新的一对编号重新确认。
+  while (res.code === 409 && res.data?.上次混料单号 && res.data.本次混料单号 === piece.value.混料单号.trim()) {
+    previousMix = res.data.上次混料单号
+    if (!await selectPiece(body.半成品件id, true)) return null
+    res = await send()
+  }
+  return data(res)
 }
 async function history() {
   recent.value = await data(request.get(base + 'docs'))
@@ -182,7 +227,8 @@ function submit(old) {
     try {
       const doc = old
         ? await data(request.post(base + 'reprint', null, { params: { no: old.单据编号 } }))
-        : await data(request.post(base + 'print', { ...source(), 半成品件id: pieceId.value, 张数: count.value, 请求号: requestId }))
+        : await registerPrint()
+      if (!doc) return
       if (!old) { changeLine(); count.value = 1 }
       const labels = frameLabels(doc, await qrDataUrl(doc.二维码内容))
       const result = labels.length && await sendLabels(doc, doc.单据编号, labels, true, labelPaper.value)
@@ -206,6 +252,9 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+:global(.frame-mix-check) { display: grid; gap: 12px; overflow-wrap: anywhere; }
+:global(.frame-mix-check strong) { display: block; color: var(--el-text-color-primary); font-size: 17px; }
+:global(.frame-mix-check div:last-child strong) { color: var(--el-color-primary); }
 .frame-page { box-sizing: border-box; width: 100%; max-width: 560px; padding: 8px 12px 24px; margin: auto; color: var(--el-text-color-primary); overflow-wrap: anywhere; }
 header, article, h3, .row { display: flex; align-items: center; gap: 8px; }
 header, article, .quantity { justify-content: space-between; }

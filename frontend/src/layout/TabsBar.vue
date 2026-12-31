@@ -24,7 +24,7 @@
       </el-tooltip>
 
       <el-tooltip content="关闭全部页签" placement="bottom">
-        <el-icon class="action-icon" @click="closeAll"><Close /></el-icon>
+        <el-icon class="action-icon" @click="closeAllGuarded"><Close /></el-icon>
       </el-tooltip>
     </div>
 
@@ -115,63 +115,33 @@ async function confirmCloseIfDirty(path) {
     const ok = await api.discard()
     if (!ok) return false
   }
-  api?.confirmLeave?.() // 已问过:放行随后那次导航,别让路由守卫再问一遍
   return true
 }
 
 async function closeAndGo(path) {
   if (!(await confirmCloseIfDirty(path))) return
+  if (route.path === path) unsaved.apiOf(path)?.confirmLeave?.()
   tabs.close(path)
   if (route.path === path) {
     router.replace(tabs.locationFor(tabs.active))
   }
 }
 
-/** 关闭其他页签:逐个问(有未保存内容的不经确认不关) */
-async function closeOthersGuarded(keepPath) {
-  for (const t of [...tabs.tabs]) {
-    if (t.affix || t.path === keepPath) continue
-    if (!(await confirmCloseIfDirty(t.path))) {
-      // 中途取消:已经关掉的保持关掉,剩下的留着(与「关闭其他」的语义一致,不静默丢弃未保存内容)
-      if (route.path !== tabs.active) return
-      break
-    }
+// 先确认整批。取消、验证失败或保存失败时不卸载任何尚未关闭的页签。
+// 只有即将离开的当前页可以放行下一次导航，不能给后台页残留免确认标记。
+async function closeBatch(keepPath) {
+  const targets = tabs.tabs.filter(t => !t.affix && t.path !== keepPath)
+  for (const tab of targets) {
+    if (!(await confirmCloseIfDirty(tab.path))) return
   }
-  tabs.closeOthers(keepPath)
-  router.replace(tabs.locationFor(keepPath))
+  if (targets.some(t => t.path === route.path)) unsaved.apiOf(route.path)?.confirmLeave?.()
+  if (keepPath) tabs.closeOthers(keepPath)
+  else tabs.closeAll()
+  router.replace(tabs.locationFor(tabs.active))
 }
 
-/** 关闭全部页签:同样逐个问 */
-async function closeAllGuarded() {
-  for (const t of [...tabs.tabs]) {
-    if (t.affix) continue
-    if (!(await confirmCloseIfDirty(t.path))) {
-      if (route.path !== tabs.active) return
-      break
-    }
-  }
-  closeAll()
-}
-
-function closeAll() {
-  tabs.closeAll()
-  router.replace(tabs.active)
-}
-
-function onMore(cmd) {
-  if (!cmd) return
-  if (cmd.startsWith('go:')) {
-    const p = cmd.slice(3)
-    tabs.setActive(p)
-    router.push(tabs.locationFor(p))
-  } else if (cmd === 'others') {
-    tabs.closeOthers(tabs.active)
-  } else if (cmd === 'all') {
-    closeAll()
-  } else if (cmd === 'refresh') {
-    refresh()
-  }
-}
+function closeOthersGuarded(path) { return closeBatch(path) }
+function closeAllGuarded() { return closeBatch() }
 
 // 2026-10-28:旧「快速查找生产加工单」整段删除 —— 模板里从来没有输入框,且它调的
 // /manu/order/page 后端无此接口(遗留死代码),随生产加工单 MANU_ORDER 下架一并清理。

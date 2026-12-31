@@ -2,25 +2,15 @@
  * appConfig.js — App 壳的运行时配置(2026-10-21)
  *
  * 为什么单独一个文件:App 里前端是打包进 APK 的静态资源,没有 Vite dev server 代理,
- * 所有请求必须打到**后端的绝对地址**。改服务器只改这一处。
+ * 所有请求必须打到**后端的绝对地址**。默认值由 Android 构建提供。
  *
  * 环境判定:
  *   · isNative()  —— 是否跑在 Capacitor 壳里(App)。浏览器里恒为 false。
  *   · apiBase()   —— 后端基地址。App 内用 apiOrigin,浏览器内用空串(走 vite 代理 /api)。
  */
 
-/**
- * 默认后端地址 = **服务器的 IP 和端口**(deploy/部署说明.md:公网 `36.140.66.163` / `8090`)。
- *
- * 🔴 2026-11-17 用户口径:「手机端的登录界面的配置默认为服务器的 ip 和端口」——
- * 手机端(壳内)首装**不用再手填地址**,默认就连这台服务器;要连别的服务器/账套,
- * 点顶部原生工具条的「设置」覆盖(见 apiOrigin()),改动写进 SharedPreferences。
- *
- * ⚠ 这个值必须与安卓壳的默认值一致:`android/app/src/com/yinjia/mes/app/MainActivity.java`
- * 的 `DEFAULT_BASE`。壳内的取值优先级是「原生 SharedPreferences → localStorage → 本默认值」
- * (见 {@link apiOrigin}),两处不一致时首装会显示一个地址、请求却打到另一个。
- */
-export const API_ORIGIN = 'http://36.140.66.163:8090'
+// 手机构建从原生壳提取默认地址。桌面与独立运行的测试不内置部署地址。
+export const API_ORIGIN = typeof __ANDROID_DEFAULT_ORIGIN__ === 'string' ? __ANDROID_DEFAULT_ORIGIN__ : ''
 
 /** 本地存储键:App 内设置的服务器地址 */
 export const API_ORIGIN_KEY = 'mes_api_origin'
@@ -41,7 +31,7 @@ export const API_ORIGIN_KEY = 'mes_api_origin'
  *   <li>默认值 {@link API_ORIGIN}。</li>
  * </ol>
  *
- * @returns {string} 形如 http://192.168.0.238:8090(不带尾斜杠)
+ * @returns {string} 形如 https://mes.example.test(不带尾斜杠)
  */
 export function apiOrigin() {
   // ① 壳内:读原生 SharedPreferences(顶部工具条「设置」写的就是它)
@@ -67,7 +57,7 @@ export function apiOrigin() {
  * 因为 {@link apiOrigin} 现在优先读原生 SharedPreferences —— 只写 localStorage 会"改了不生效"
  * (下次读还是原生里的旧值),这种"看起来保存成功、实际没变"的坑最难查。
  *
- * @param {string} v 形如 http://192.168.1.10:8090(传空串恢复默认)
+ * @param {string} v 形如 https://mes.example.test(传空串恢复默认)
  * @returns {boolean} 是否成功
  */
 export function setApiOrigin(v) {
