@@ -2248,6 +2248,7 @@ export default {
     // 采购入库单·明细行打印(2026-09-28):复用商品二维码标签的 75×100mm 产品标识卡版式
     '打印标识卡': 'Print ID Cards',
     '自制料标识卡': 'In-house material label',
+    '打印机固定纸宽 75 mm、走纸 100 mm。横向只旋转卡片，打印窗口保持纵向并适合纸张。': 'Set the roll width to 75 mm and feed length to 100 mm. Landscape rotates the card only. Keep the print dialog in portrait and select Fit to page.',
     '删除选中行': 'Delete selected rows',
     '确认删除以下 {n} 行制程记录？': 'Delete the following process record rows ({n})?',
     '当前服务版本不支持按行删除，请更新后端': 'Update the server to enable row deletion.',

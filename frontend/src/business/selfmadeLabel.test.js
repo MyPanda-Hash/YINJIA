@@ -66,7 +66,7 @@ test('物料重量带单位 kg:值 + 单位、空值不留单位、手带单位�
   assert.equal(l.二维码内容, 'A#B#175')
 })
 
-test('自制料竖版恢复 75×99.6 卡面、三行同排和右下角 30 mm 码，保留手动横版', async () => {
+test('自制料固定 75×100 走纸，横向只旋转原三行和右下二维码', async () => {
   const label = await prepareSelfmadeLabel({ 材料名: 'CB<1>', 主批次: 'B&1', 物料重量: 175 })
   const html = selfmadeLabelHtml([label])
   assert.deepEqual(LABEL_SIZE, { w: 75, h: 100 })
@@ -84,9 +84,13 @@ test('自制料竖版恢复 75×99.6 卡面、三行同排和右下角 30 mm 码
   assert.match(html, /B&amp;1/)
   assert.ok(html.includes(label.二维码图))
   const landscape = selfmadeLabelHtml([label], { w: 100, h: 75 }, (key) => key === '物料重量' ? 'Weight' : key)
-  assert.match(landscape, /@page\{size:100mm 75mm;margin:0\}/)
-  assert.match(landscape, /width:100mm;height:74\.6mm/)
-  assert.match(landscape, /flex-direction:row/)
+  assert.match(landscape, /@page\{size:75mm 100mm;margin:0\}/)
+  assert.match(landscape, /width:75mm;height:99\.6mm/)
+  assert.match(landscape, /rotate\(90deg\) scale\(0\.7\)/)
+  assert.doesNotMatch(landscape, /flex-direction:row|\.sm-field\{display:block/)
+  const rotated = selfmadeLabelHtml([label], { rotate: true })
+  assert.equal(rotated.split('</style>')[1], html.split('</style>')[1])
+  assert.doesNotMatch(html, /rotate\(/)
   assert.match(landscape, /Weight：/)
 })
 
@@ -106,7 +110,7 @@ test('只在相邻标签间换页，空数组不补空白卡', () => {
   const labels = ['A', 'B', 'C'].map((材料名) => selfmadeLabelOf({ 材料名, 主批次: 'Lot', 物料重量: 1 }))
   const html = selfmadeLabelHtml(labels)
   assert.equal((html.match(/class="sm-sheet"/g) || []).length, 3)
-  assert.match(html, /\.sm-sheet \+ \.sm-sheet\{break-before:page/)
+  assert.match(html, /\.sm-page \+ \.sm-page\{break-before:page/)
   assert.match(html, /break-inside:avoid/)
   assert.doesNotMatch(html, /break-after/)
   assert.doesNotMatch(selfmadeLabelHtml([]), /class="sm-sheet"/)

@@ -13,8 +13,8 @@ export async function prepareSelfmadeLabel(src) {
   return Object.freeze({ ...label, 二维码图: image })
 }
 
-export function printSelfmadeLabel(label, { no, size, translate }) {
+export function printSelfmadeLabel(label, { no, rotate = false, translate }) {
   if (!label?.二维码图 || !label.二维码内容) return false
   const title = translate(LABEL_TITLE)
-  return printInPage(no ? `${title} ${no}` : title, selfmadeLabelHtml([label], size, translate))
+  return printInPage(no ? `${title} ${no}` : title, selfmadeLabelHtml([label], { rotate }, translate))
 }

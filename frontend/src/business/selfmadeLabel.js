@@ -3,7 +3,8 @@ import { printWeight, selfmadeQrText } from './selfmadeQty.js'
 
 export const LABEL_SIZE = Object.freeze({ w: 75, h: 100 })
 export const PORTRAIT_SIZE = LABEL_SIZE
-export const LANDSCAPE_SIZE = Object.freeze({ w: 100, h: 75 })
+// 横向只旋转原卡片。99.6 mm 长边按 70% 缩放，放入 75 mm 纸宽，左右各留 2.64 mm。
+export const SELFMADE_ROTATION_SCALE = 0.7
 export const LABEL_TITLE = '自制料标识卡'
 
 /** 卡面三行(顺序 = 用户口径的顺序,值不带冒号;冒号由渲染层加) */
@@ -78,32 +79,30 @@ export function compactSelfmadeLabel(label) {
 
 /**
  * 自制料单独排版。竖版在同一行显示字段名和值，二维码放在右下角。
- * 纸高少 0.4 mm 避免驱动取整多出一页。仅明确选用横卷时才改成左右排版。
+ * 两个方向都按宽 75、走纸 100 mm 分页，卡高少 0.4 mm，防止设备像素取整多出一页。
  */
 export function selfmadeLabelHtml(labels, size = LABEL_SIZE, translate = (key) => key) {
-  const landscape = size?.w === LANDSCAPE_SIZE.w && size?.h === LANDSCAPE_SIZE.h
-  const { w, h } = landscape ? LANDSCAPE_SIZE : PORTRAIT_SIZE
+  const rotate = size?.rotate === true || (size?.w === 100 && size?.h === 75)
+  const { w, h } = LABEL_SIZE
   const cardH = h - 0.4
   const style = `
     @page{size:${w}mm ${h}mm;margin:0}
     .sm-sheet,.sm-sheet *{box-sizing:border-box}
     .sm-sheet{width:${w}mm;height:${cardH}mm;max-height:${cardH}mm;
       border:0.35mm solid #000;padding:6mm;overflow:hidden;break-inside:avoid;page-break-inside:avoid;
-      display:flex;flex-direction:${landscape ? 'row' : 'column'};justify-content:space-between;
+      display:flex;flex-direction:column;justify-content:space-between;
       color:#000;font-family:"Microsoft YaHei","PingFang SC",Arial,sans-serif}
-    .sm-sheet + .sm-sheet{break-before:page;page-break-before:always}
+    .sm-page{width:${w}mm;height:${cardH}mm;position:relative;overflow:hidden;break-inside:avoid;page-break-inside:avoid}
+    .sm-page + .sm-page{break-before:page;page-break-before:always}
     .sm-sheet .sm-fields{display:flex;flex-direction:column;gap:5mm;min-width:0}
     .sm-sheet .sm-field{display:flex;align-items:flex-start;gap:1mm;font-size:4.4mm;line-height:1.2}
     .sm-sheet .sm-key{flex:none;max-width:55%;overflow-wrap:anywhere;letter-spacing:0.2mm}
     .sm-sheet .sm-value{flex:1;min-width:0;padding:0 1mm 0.6mm;border-bottom:0.3mm solid #000;
       font-weight:600;word-break:break-all}
     .sm-sheet img{align-self:flex-end;display:block;width:30mm;height:30mm;flex:none}
-    ${landscape ? `
-    .sm-sheet{align-items:center;gap:3mm}
-    .sm-sheet .sm-fields{flex:1}
-    .sm-sheet .sm-field{display:block;font-size:4mm}
-    .sm-sheet .sm-value{display:block;padding-left:0}
-    .sm-sheet img{align-self:center}` : ''}
+    ${rotate ? `
+    .sm-page .sm-sheet{position:absolute;left:50%;top:50%;transform-origin:center;
+      transform:translate(-50%,-50%) rotate(90deg) scale(${SELFMADE_ROTATION_SCALE})}` : ''}
     .sm-sheet .sm-compact{gap:2mm}
     .sm-sheet .sm-compact .sm-field{font-size:2.6mm;line-height:1.1}
     .sm-sheet .sm-compact .sm-key{max-width:40%;letter-spacing:0}
@@ -113,10 +112,10 @@ export function selfmadeLabelHtml(labels, size = LABEL_SIZE, translate = (key) =
     const fields = labelRows(label).map(([k, v]) =>
       `<div class="sm-field"><span class="sm-key">${esc(translate(k))}：</span><span class="sm-value">${esc(v)}</span></div>`,
     ).join('')
-    return `<div class="sm-sheet">
+    return `<div class="sm-page"><div class="sm-sheet">
       <div class="sm-fields${compactSelfmadeLabel(label) ? ' sm-compact' : ''}">${fields}</div>
       <img src="${esc(label.二维码图)}" alt="QR">
-    </div>`
+    </div></div>`
   })
   return '<style>' + style + '</style>' + cards.join('')
 }

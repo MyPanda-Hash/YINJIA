@@ -1,14 +1,16 @@
 <template>
   <el-dialog v-model="visible" :title="tt('自制料标识卡')" width="470px" top="5vh" append-to-body destroy-on-close
     class="sm-print-dialog" @opened="weightInput?.focus()">
-    <div class="sm-preview" :class="{ portrait, compact: compactSelfmadeLabel(card) }">
-      <div class="sm-details">
-        <div v-for="[key, value] in labelRows(card)" :key="key">
-          <span>{{ tt(key) }}：</span>
-          <strong>{{ value || '—' }}</strong>
+    <div class="sm-page-preview" :style="{ '--rotate-scale': SELFMADE_ROTATION_SCALE }">
+      <div class="sm-preview" :class="{ rotated: !portrait, compact: compactSelfmadeLabel(card) }">
+        <div class="sm-details">
+          <div v-for="[key, value] in labelRows(card)" :key="key">
+            <span>{{ tt(key) }}：</span>
+            <strong>{{ value || '—' }}</strong>
+          </div>
         </div>
+        <img v-if="ready" :src="ready.二维码图" alt="QR" />
       </div>
-      <img v-if="ready" :src="ready.二维码图" alt="QR" />
     </div>
     <div v-if="ready" class="sm-code">{{ ready.二维码内容 }}</div>
     <label class="sm-weight">
@@ -20,15 +22,14 @@
     </label>
     <div v-if="error" class="sm-error" role="alert">{{ tt(error) }}</div>
     <div class="sm-paper">
-      <span>{{ tt('标签纸') }}</span>
-      <el-radio-group v-model="paper" size="small" :aria-label="tt('标签纸')">
-        <el-radio-button value="75x100">75 × 100 mm · {{ tt('纵向') }}</el-radio-button>
-        <el-radio-button value="100x75">100 × 75 mm · {{ tt('横向') }}</el-radio-button>
+      <span>{{ tt('标签纸') }} 75 × 100 mm</span>
+      <el-radio-group v-model="paper" size="small" :aria-label="tt('打印方向')">
+        <el-radio-button value="75x100">{{ tt('纵向') }}</el-radio-button>
+        <el-radio-button value="100x75">{{ tt('横向') }}</el-radio-button>
       </el-radio-group>
     </div>
     <div class="sm-note">
-      {{ tt('打印机设为纸宽 {w} mm、走纸长度 {h} mm，间隙另计。').replace('{w}', size.w).replace('{h}', size.h) }}
-      {{ tt('浏览器选无边距，缩放 100%，关闭页眉和页脚。') }}
+      {{ tt('打印机固定纸宽 75 mm、走纸 100 mm。横向只旋转卡片，打印窗口保持纵向并适合纸张。') }}
     </div>
     <template #footer>
       <el-button @click="visible = false">{{ tt('关闭') }}</el-button>
@@ -42,14 +43,14 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { tt } from '@/i18n'
 import { useSelfmadePaper } from './useSelfmadePaper'
-import { compactSelfmadeLabel, LANDSCAPE_SIZE, PORTRAIT_SIZE, labelRows, selfmadeLabelOf } from '@/business/selfmadeLabel'
+import { compactSelfmadeLabel, SELFMADE_ROTATION_SCALE, labelRows, selfmadeLabelOf } from '@/business/selfmadeLabel'
 import { prepareSelfmadeLabel, printSelfmadeLabel } from '@/business/selfmadeLabelPrint'
 
 const emit = defineEmits(['submitted'])
 const visible = ref(false)
 const paper = useSelfmadePaper()
+// 沿用已保存的选项值，不将方向选择写成物理纸张尺寸。
 const portrait = computed(() => paper.value === '75x100')
-const size = computed(() => portrait.value ? PORTRAIT_SIZE : LANDSCAPE_SIZE)
 const source = shallowRef({})
 const weight = ref('')
 const weightInput = ref(null)
@@ -88,7 +89,7 @@ watch([card, visible], async ([current, showing], _, onCleanup) => {
 function print() {
   if (!ready.value) return
   const ok = printSelfmadeLabel(ready.value, {
-    no: source.value.单据编号, size: size.value, translate: tt,
+    no: source.value.单据编号, rotate: !portrait.value, translate: tt,
   })
   if (ok) emit('submitted', ready.value)
   else ElMessage.error(tt('打印失败'))
@@ -96,19 +97,18 @@ function print() {
 </script>
 
 <style scoped>
-.sm-preview { display: flex; align-items: center; gap: 12px; box-sizing: border-box; margin: auto;
-  width: 100mm; max-width: 100%; min-height: 75mm; border: 1px solid #555; padding: 6mm; color: #000; background: white; }
-.sm-preview.portrait { flex-direction: column; justify-content: space-between; width: 75mm; min-height: 100mm; }
+.sm-page-preview { position: relative; width: 75mm; height: 99.6mm; margin: auto; outline: 1px solid #ccc; background: white; }
+.sm-preview { display: flex; flex-direction: column; justify-content: space-between; box-sizing: border-box;
+  width: 100%; height: 100%; border: 1px solid #555; padding: 6mm; color: #000; background: white; }
+.sm-preview.rotated { transform: rotate(90deg) scale(var(--rotate-scale)); }
 .sm-details { width: 100%; min-width: 0; display: grid; gap: 5mm; font-size: 4mm; line-height: 1.2; }
-.portrait .sm-details > div { display: flex; align-items: flex-start; gap: 1mm; font-size: 4.4mm; }
-.portrait .sm-details span { max-width: 55%; overflow-wrap: anywhere; letter-spacing: 0.2mm; }
-.sm-details strong { display: block; flex: 1; min-width: 0; word-break: break-all; border-bottom: 1px solid; padding-bottom: 0.6mm; }
-.portrait strong { padding-inline: 1mm; }
+.sm-details > div { display: flex; align-items: flex-start; gap: 1mm; font-size: 4.4mm; }
+.sm-details span { max-width: 55%; overflow-wrap: anywhere; letter-spacing: 0.2mm; }
+.sm-details strong { display: block; flex: 1; min-width: 0; word-break: break-all; border-bottom: 1px solid; padding: 0 1mm 0.6mm; }
 .compact .sm-details { gap: 2mm; }
 .compact .sm-details > div { font-size: 2.6mm; }
-.sm-preview img { width: 30mm; height: 30mm; }
+.sm-preview img { width: 30mm; height: 30mm; align-self: flex-end; }
 .compact img { width: 36mm; height: 36mm; }
-.portrait img { align-self: flex-end; }
 .sm-code, .sm-note { color: var(--el-text-color-secondary); font-size: 12px; }
 .sm-code { margin-top: 6px; word-break: break-all; }
 .sm-paper { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; margin: 10px 0 6px; }
