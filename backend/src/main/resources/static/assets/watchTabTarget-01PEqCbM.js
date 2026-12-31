@@ -1,0 +1,1 @@
+import{aH as u,k as c}from"./vue-vendor-Dxl-CFzW.js";function o(t,n=u()){const e=t.path;return r=>{const a=String(t.query.docNo||"").trim();t.path===e&&a&&a!==r&&n.replace({path:e,query:{...t.query,docNo:void 0}})}}function p(t,n,e){const r=t.path;let a;return c(()=>t.path!==r?a:JSON.stringify([n(),t.query._t]),i=>(a=i,e()),{immediate:!0})}export{o as u,p as w};
